@@ -1,0 +1,15 @@
+# Go build and test output
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+
+# Local Exaix state
+.exa/
+Memory/
+Workspace/
+
+# Tool caches
+node_modules/
+.deno/
