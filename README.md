@@ -4,9 +4,12 @@ Private target repository for the Exaix Go port (strategy D4).
 
 ## Status
 
-Created 2026-11-19 as the port's owner prerequisite for GP-0a. The W0a feasibility phase is
-not started: there is no Go module, no `reference/` submodule and no `tools/exaport` yet.
-The TypeScript repository remains the shipping implementation.
+Created 2026-11-19 as the port's owner prerequisite. GP-0a then added the Go 1.27.4 module,
+`go.mod`, the public `sdk/` and `runtime/` packages, the role-dispatch command, the
+`internal/platform` seam, the separate `editionstub/` module and `tools/exaport/`.
+D24 returned **revise** because the cost pilot is tool-only; Phase 214 remains blocked.
+There is no `reference/` submodule yet (GP-11). The TypeScript repository remains the shipping
+implementation.
 
 ## Planned layout
 
@@ -26,10 +29,11 @@ reviewed submodule pointer and manifest update.
 
 ## Work order
 
-1. GP-0a: baseline manifest, preserved snapshot, scenario-verdict baseline, benchmarks and
-   the `exaport` prototype; record the D24 proceed/revise/stop decision.
+1. GP-0a: **complete with D24 revise.** The baseline manifest, preserved snapshot,
+   scenario-verdict baseline, Go toolchain, edition stub, benchmarks, `exaport` prototype and
+   two-arm cost pilot are recorded in `exaix-dev-docs/evidence/go-port/`.
 2. GP-01: create the persistent `go-port` lines in the TypeScript repositories and record the
-   trace baseline from the preserved snapshot.
+   trace baseline from the preserved snapshot. Blocked until the D24 revise is addressed.
 3. GP-03 onwards: build `exaport` here and prepare the TypeScript reference on `go-port`.
 
 The TS-side preparation phases are planned in `exaix-dev-docs` and refer to paths in this
