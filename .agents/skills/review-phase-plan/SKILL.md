@@ -9,28 +9,661 @@ scope: dev
 title: "Review a Go Phase Plan"
 description: Find gaps in a Go phase plan before implementation starts.
 short_summary: "Find gaps in a Go phase plan before implementation starts."
-version: "1.0.0"
+version: "1.1.0"
 topics: ["go", "workflow"]
 qwen_skill: review-phase-plan
 ---
 
-# Review a Go phase plan
+```text
+Key points
 
-Read the parent plan and every Go path it names. Compare the plan to
-[AGENTS.md](../../../AGENTS.md), [layout](../../../docs/layout.md) and
-[tooling](../../../docs/tooling.md).
+- PRE-implementation analysis — no Go code exists yet. Make the plan SAFE to implement.
 
-## Check
+- Read the parent plan, then every Go path it names, and verify assumptions against the
+  source. Supplied documents are context — use them.
 
-- Every step has actions, notes, planned Go tests, criteria and a step manifest.
-- The layer tree and cgo/addon boundary are named before packages land.
-- The plan does not require Deno or TypeScript inside this repository.
-- A conformance step names the suite, reference revision and digest checks.
-- A parser step names the reference versions and the rejection categories.
-- Owner-only actions are marked as owner-gated, not agent steps.
-- Every step has a production caller or a Reachability Ledger row.
+- **A claim about unreadable code is `⛔ UNVERIFIED`, never a finding.** If the plan depends
+  on an uninitialized parent submodule or a missing planning checkout, STOP and record the
+  prerequisite as a gap. A review of code you cannot read is guesswork.
 
-## Output
+- **A Go plan needs the real entry path, not a package list.** Whenever a plan asserts
+  runtime behavior, trace the call from `cmd/exaix/main.go:main` (or `cmd/exaix_native`)
+  into the named package. A package that compiles and passes its own tests can still have
+  no importer. `go build ./...` proves syntax and types, never reachability.
 
-Write gaps into the parent plan as a Pre-Gap section with numbered findings. Classify
-each as Critical, Security, Feasibility, Testing or Conceptual. Do not invent scope.
+- **The edition stub is a runtime, not a tier label.** Before accepting an edition claim,
+  read the `stub` target in the Makefile, `editionstub/`, the build tags and the
+  `cmd/exaix_native` boundary. Run `make stub` and require `edition stub ok`. A tier map
+  proves eligibility; a built and executed stub proves a runtime exists.
+
+- Classify gaps by severity and write them INTO the plan (appended), plus amendments.
+
+- Phase 2 architectural alignment and necessity is MANDATORY for every plan: does it fill
+  a real gap or duplicate existing Go infrastructure? Redundancy hides in the NEGATIVE
+  SPACE — survey `internal/`, `tools/`, `runtime/`, `sdk/`, `port/decisions/` and
+  `port/inventory/` independently by capability before answering "does it exist". Verifying
+  the plan's own citations can never reveal what it failed to cite. Flag 🟡 Feasibility or
+  recommend cancellation or postponement when the value is already covered.
+
+- Phase 6 security is mandatory for input, path, secrets, subprocess, cgo and network
+  steps. Findings are 🔒 and rank above 🟡.
+
+- Phase 7 traceability and configurability is mandatory for state-change, cross-component,
+  new-record, threshold, timeout and opt-in steps. Go has no AST event checker, so a
+  missing record is a hand finding. An untyped `map[string]any` payload is a gap. A
+  load-bearing component with no named record is 🔵 Conceptual at minimum.
+
+- Phase 8 integration feasibility and reachability is MANDATORY and is the most valuable
+  phase in Go: Phase 3 proves symbols resolve, never that a step WIRES them. Verify a
+  production call-site plus an integration test for each runtime-claiming step, no
+  forward-deferral chains, a non-deferrable cutover, opt-in proof and a seeded Reachability
+  Ledger. A runtime criterion with no wiring path is 🔴 Critical.
+
+- Phase 4A step workload balance is MANDATORY: compare implementation effort across steps.
+  Flag overloaded steps and propose smaller steps with their own criteria and tests.
+
+- Phase 2D is MANDATORY: plan sufficiency is not runtime completion, and pending code is
+  not a defect.
+
+- A blocker cites the exact requirement and the plan evidence. A preference without a
+  violated requirement is a suggestion.
+
+- Reviewing more than ~20 files: read in batches of 5–10.
+
+- **Trivial gaps (typos, wrong paths, formatting, a clarifying sentence) are fixed
+  IN-PLACE — no gap entry.** Only non-trivial gaps get full entries. Append an
+  "In-Place Fixes" subsection afterward.
+
+- Bump the plan version after writing gaps in.
+
+Canonical prompt (short):
+"Pre-gap-analyse the Go phase plan <phase>.md in the parent planning tree. Read every Go
+file it references and report every ambiguity, missing contract and implementation risk
+before we start coding. Write the gaps into the document."
+
+Examples:
+- "#review-phase-plan a Go phase plan"
+- "#review-phase-plan planning/phase-248-go-port-stage-2a-core-layer-0.md, plus
+  internal/core/l0, docs/layout.md and docs/dependencies.md"
+
+Do / Don't
+
+- ✅ Apply the Phase 2 architectural-alignment checklist to EVERY plan before touching
+  source — verify it fills a real gap, not duplicate infrastructure.
+
+- ✅ Survey the subsystem INDEPENDENTLY before accepting its problem statement — real
+  functions, the reserved trees, the conformance reader, the parser case record, the
+  inventory file and same-domain helpers by capability grep.
+
+- ✅ Read every cited Go file — never trust the plan's description.
+
+- ✅ Price each costly requirement against its standard-library or configuration-only
+  alternative (Phase 2 requirement-cost check) before adding defenses for it.
+
+- ✅ Check `git submodule status` and the planning checkout FIRST. An uninitialized
+  submodule the plan depends on is a blocking prerequisite, not a note.
+
+- ✅ Trace the entry path from `cmd/exaix/main.go:main` into every runtime-claiming symbol.
+
+- ✅ Read the Makefile `stub` target, `editionstub/` and `cmd/exaix_native` before accepting
+  an edition claim.
+
+- ✅ Follow every input/output data-flow chain end-to-end.
+
+- ✅ Check constructor, struct-field and interface signatures of every new dependency.
+
+- ✅ Verify that an absent value and a null value stay distinct through the parser and the
+  schema boundary.
+
+- ✅ Verify exported identifiers have doc comments that start with the identifier.
+
+- ✅ `ls` and `stat` every doc path the §3D step names — a missing path is 🟡 Feasibility,
+  not implementation-time discovery.
+
+- ✅ Verify value-specification depth — which value each component emits, not just the set.
+
+- ✅ Survey package conventions before accepting a pattern choice.
+
+- ✅ Trace every prose behavioral claim to a named Go test.
+
+- ✅ Check the decision record, terminology and ADR threshold before calling a plan ready.
+
+- ❌ Require expand/migrate/contract for ordinary feature work.
+
+- ❌ Treat a design preference as a blocker without a cited requirement.
+
+- ✅ Compare every step's workload under Phase 4A and specify concrete splits for overloaded
+  steps before implementation.
+
+- ❌ Treat sub-bullets inside one large step as separate acceptance checkpoints.
+
+- ✅ Look for magic numbers and strings that belong in named constants (`mnd` will fail
+  them).
+
+- ✅ Classify gaps 🔴/🔒/🟡/🟠/🔵 and include a numbered gap summary table.
+
+- ✅ Run Phase 6 security on input, auth, path, secrets, subprocess and cgo steps.
+
+- ✅ Write all gaps and a Pre-Implementation Actions list into the doc.
+
+- ✅ Grep-verify every action that claims a Go source change. A doc-only edit claiming code
+  changed is `⛔ UNVERIFIED`; the grep must find the symbol in production Go.
+
+- ❌ Accept a doc-only edit as resolving a code-change gap. Editing the plan does not create
+  the field.
+
+- ✅ Re-read the ACTUAL current text of every section a Resolution names before marking
+  ✅ APPLIED. A Resolution is an unverified claim about the edit, not the edit.
+
+- ❌ Mark a 🔴/🔒 ✅ APPLIED when its Resolution defers the decision to
+  "before/during implementation" — mark `⏳ DEFERRED-TO-IMPLEMENTATION` and keep the
+  verdict `⚠️ GAPS FOUND`.
+
+- ✅ Run Phase 7 on state-change, cross-component, new-record, threshold and opt-in steps —
+  check for MISSING observability, not only typing.
+
+- ✅ Run Phase 5 conformance and inventory coverage on parse → schema → layer → command
+  steps.
+
+- ✅ Run Phase 8 reachability on every plan: call-site plus integration test per runtime
+  step; flag non-terminating deferral chains, ordering inversion, missing cutover, an opt-in
+  field with no real-config proof, and a missing Reachability Ledger.
+
+- ✅ Escalate a runtime criterion with no wiring path to 🔴 Critical.
+
+- ❌ Pass a plan as READY TO IMPLEMENT with an open 🔴 reachability gap.
+
+- ❌ Accept "wired in a later step" without the concrete wiring in that step's Actions.
+
+- ❌ Trust `go build ./...` as proof the tree is wired — an unused package still builds.
+
+- ❌ Trust `go vet` or a green `go test ./...` for layering. The compiler allows the
+  import; `tools/layercheck` and `depguard` reject it.
+
+- ❌ Trust the compiler to enforce the cgo or Layer 0 I/O rule. `import "C"` and `os` both
+  compile. Only `tools/layercheck` fails them.
+
+- ❌ Accept a conformance claim without the suite ID, reference revision and digest.
+
+- ❌ Accept a parser divergence without a case in [parser_cases.json](../../../port/decisions/parser_cases.json).
+
+- ❌ Accept a new module without a `docs/dependencies.md` row, licence and rejection note.
+
+- ❌ Accept an `editionstub`-only build as an edition runtime.
+
+- ❌ Mark a step gap-free without fully specified sources, types and tests.
+
+- ❌ Skip Phase 2 for any plan, even a straightforward one.
+
+- ❌ Satisfy Phase 2 from the plan's cited symbols or problem statement — survey
+  independently.
+
+- ❌ Skip Phase 6 on external-data or path steps.
+
+- ❌ Report gaps only in chat.
+
+- ❌ Skip the gap summary table.
+
+- ❌ Ignore backward-compatibility risk on a frozen suite, manifest or inventory file.
+
+- ❌ Assume tests cover a path the planned tests do not name.
+
+- ❌ Accept an unexplained literal threshold or timeout.
+
+- ❌ Register trivial gaps as full entries — fix in-place and note it.
+
+- ❌ Add any Deno or TypeScript work to this repository, or a plan step that needs it.
+
+Related: [plan](../plan/SKILL.md); [remediate-plan-gaps](../remediate-plan-gaps/SKILL.md);
+[next-steps](../next-steps/SKILL.md); [review-phase-code](../review-phase-code/SKILL.md);
+[commit](../commit/SKILL.md); [go-test-development](../go-test-development/SKILL.md).
+
+Workflow chain: plan → review-phase-plan → remediate-plan-gaps → next-steps →
+review-phase-code → commit
+```
+
+## See also
+
+- [plan](../plan/SKILL.md) — structure, remediation format
+- [remediate-plan-gaps](../remediate-plan-gaps/SKILL.md) — closes these gaps
+- [review-phase-code](../review-phase-code/SKILL.md) — post-implementation review
+- [go-development](../go-development/SKILL.md) — layers, gates, Factory classes
+
+---
+
+## Instructions for Agent
+
+Pre-implementation gap analysis. Output: (1) chat summary; (2) edits into the parent plan —
+gap table, detailed entries, Pre-Implementation Actions list.
+
+### Phase 1 — Ingest
+
+Read the whole plan: version, status, goals, metrics, every step and sub-section, every Go
+path, symbol, field and constant. Read supplied documents as ground truth; note conflicts.
+
+**Readability gate (run before anything else).** From the repository and the parent
+checkout, run:
+
+```bash
+git submodule status
+git -C <planning-checkout> status --short
+go version && go env GOTOOLCHAIN
+```
+
+- **Initialized and readable** → proceed.
+- **Uninitialized or missing** (`-<sha>` prefix, empty directory, no checkout) → this is a
+  blocking prerequisite. Either get it initialized (it needs repository access, so ask),
+  or continue with a hard rule: every finding, resolution and action touching that tree is
+  `⛔ UNVERIFIED`, and do NOT adjudicate the design question it underpins. Record the
+  prerequisite as a 🔴 gap of its own.
+- **Toolchain mismatch** → a plan that requires a Go version other than the pinned 1.27.4
+  is a 🟡 Feasibility gap. Read `go.mod` and the workflow pin.
+
+Why this gate exists: a review that assesses a mechanism while its source is unreadable
+produces confident, wrong verdicts. Findings about _presence_ (paths, names) look verified
+because the plan supplied them. Findings about _mechanism_ silently become assumptions.
+Treat "I cannot read the subsystem" as the first finding, not a caveat.
+
+**Edition-runtime gate (only when the plan asserts edition-gated behavior).** Read the
+build, not the tier map:
+
+```bash
+grep -n "^stub:\|^build:\|TARGETS" Makefile
+find editionstub cmd/exaix_native -name '*.go' | sort
+grep -rn "go:build" --include='*.go' .
+make stub
+```
+
+A capability table or a tier enum proves only that a tier _ranks high enough_. It never
+proves that the artifact shipping the feature exists, builds or can import the seam the plan
+reuses. The stub must build and print `edition stub ok`. `make build` cross-compiles four
+targets; a plan that adds a platform-specific file must say which targets change. If the
+edition entry point is a placeholder, its runtime criteria are unsatisfiable no matter how
+correct the mapping is.
+
+**Conformance-claim gate (only when the plan asserts replay).** Read the plan's suite ID,
+generation digest, reference revision and lockfile. Run `make conformance` when the suite
+exists. A claimed replay with no digest, or an edited published generation, is 🔴 Critical:
+the corpus is immutable by contract.
+
+### Phase 2 — Architectural Alignment & Necessity Check
+
+BEFORE verifying source. Failure → 🟡 Feasibility, or recommend cancellation.
+
+1. **Independently survey the repository first** — never answer "does it already exist"
+   from the plan or memory. Map where the capability would ALREADY be represented: the
+   reserved trees (`internal/leaf`, `internal/schemas`, `internal/core/l0`,
+   `internal/core/l1`), `internal/platform`, `runtime/`, `sdk/`, `parsers/`, `tools/` and
+   `cmd/`. Grep by capability (`*parse*`, `*validat*`, `*normal*`, `*digest*`, `*layer*`,
+   `*inventory*`), including built-but-dormant code. **Redundancy lives in the negative
+   space** — the components the plan never cites.
+2. **Map each claimed improvement to existing Go infrastructure** — does it exist already?
+   Can it reach the goal with a minimal change (a new schema field, a validator rule, a
+   layer rule, a parser case) without a new package? Document as a table.
+3. **Devil's advocate** per new concept: what does it buy that a simpler shape cannot? Is
+   this a real runtime problem or author discipline, where a doc or test is cheaper? Who
+   races or conflicts in a local-first, single-user system? Can an operator with filesystem
+   access bypass it, and what boundary does it really provide?
+4. **Architectural drift**: does it align with file-driven, artifact-centric, local-first,
+   single-user, human-governed behavior? Does it bypass the layer contract or the cgo
+   boundary? Does it behave identically on all four supported targets?
+5. **Complexity-to-value ratio**: implementation surface versus how often it is exercised.
+   A poor ratio → 🟡 plus a simpler alternative or postponement. A "should not proceed"
+   conclusion → 🟡 Feasibility with `Resolution: "Recommend cancellation — see Phase 2
+   findings"`, written into the doc.
+6. **Requirement-cost check** (plan §2J): for each requirement or user decision that forces
+   a runtime package, generated artifact, new module or tool setting, confirm the plan
+   records the standard-library or configuration-only alternative and what it gives up.
+   Missing → 🟡 Feasibility, Resolution "ask the user to keep or drop the requirement". A
+   security gap whose only fix adds another defense layer gets two options: the defense, and
+   narrowing or dropping the requirement that creates the attack surface.
+7. **Delivery-vehicle check** (mandatory when the plan gates on an edition, a feature field
+   or an optional package): name the exact binary and command that will exercise the new
+   behavior, and prove the binary can reach the code. "The edition enables it" is not an
+   answer. Identify the entry point (`cmd/exaix/main.go:main`,
+   `runtime.Bootstrap.Run`, `cmd/exaix_native`) and the selector, then confirm the entry
+   point is a real runtime rather than a placeholder. If no artifact exists, every runtime
+   Success Criterion in the plan is 🔴 Critical.
+
+### Phase 2A — Interface Verification (codebase-level)
+
+Verify every Go type, interface, function and schema field the plan creates or extends:
+
+1. Catalogue create/extend references and locate each one with
+   `grep -rn "<Symbol>" --include='*.go' .` plus `go doc ./<pkg> <Symbol>`. Classify:
+   🟢 EXISTS-MATCH; 🟡 EXISTS-MISMATCH (real signature → gap); 🔴 NOT-FOUND-NEW (expected);
+   🔴 NOT-FOUND-EXTEND (says "extend" but the symbol does not exist → Critical); ⚪
+   NOT-FOUND-DELETED (expected).
+1. Check placement: a shared contract belongs in `internal/schemas`; a leaf primitive in
+   `internal/leaf`; platform reads in `internal/core/l1`. A type in the wrong tree is a
+   🟡 Feasibility gap naming the correct tree.
+1. Check the export boundary: a symbol consumed outside its package is exported and has a
+   doc comment that starts with its name. An `internal/` symbol consumed from `cmd/` is
+   legal only inside this module; a cross-module consumer needs a public package.
+1. `ls` and `stat` every §3D doc path — a missing path is 🟡 Feasibility naming the real
+   file. Grep `docs/*.md` and `AGENTS.md` for the nearest section. A hedged "(or the
+   tooling guide)" is undecided, not resolved.
+
+Rationale: "extend IModelOptions" for a symbol that does not exist is invisible to Phase 3,
+which reads only the files the plan names.
+
+### Phase 2B — Call-Site Tracing (codebase-level)
+
+For every function, method or call chain the plan claims to modify or rely on, read the
+actual call site. Extract behavioral claims ("X calls Y with Z", "Parse takes options",
+"the reader rejects extra files"), read each and classify: 🟢 CLAIM-MATCHES; 🟡
+CLAIM-OMISSION (unmentioned behavior such as environment reads or caching); 🔴
+CLAIM-CONTRADICTS (the plan is wrong about a core dependency → revision); ⚪
+CLAIM-AMBIGUOUS. Trace injection chains: read the signature plus every construction site;
+verify field order, types, optionality and error returns. Phase 3 proves files and symbols
+exist; 2B proves the code WORKS THE WAY the plan thinks.
+
+Go adds three checks:
+
+- **Interface satisfaction** — a struct claimed to implement an interface compiles or does
+  not. Name the interface, the method set and the assignment site.
+- **`context.Context`** — a cancellable call takes `ctx` as its first parameter. A plan that
+  adds a timeout without a context is a CLAIM-OMISSION.
+- **Error contract** — a caller that must inspect an error needs `%w` wrapping. A plan that
+  adds a sentinel error without `errors.Is` at the consumer is incomplete.
+
+Configuration claims need the same trace. For every config field or block the plan says
+reaches a component, name the schema field, the constructor or factory that passes it and
+the consumer that reads it. Grep each one. Require a planned test that sets a non-default
+value through the real constructor and observes the effect. A field that is set and never
+read is dead.
+
+### Phase 2C — Side-Effect Audit (codebase-level)
+
+Scan each touched function for:
+
+- `os.Getenv` and friends. A request-time read is a gap; a boot-time read into a struct
+  field is acceptable when documented.
+- `init()` functions and package-level mutable state. Timeliness: boot, not lazy.
+- Goroutines and shared state without synchronization.
+- `time.Now` used for logic rather than a stamp. An uninjected clock blocks deterministic
+  tests.
+- Filesystem writes: temporary file plus atomic rename, or a plain write. A half-written
+  manifest is a durability gap.
+- `os/exec` and `syscall`. Allowed only in `internal/core/l1` or a command tree.
+- `import "C"`. Allowed only under `cmd/exaix_native`.
+
+Classify: 🟢 ACCEPTABLE (boot-scoped and documented); 🟡 UNMENTIONED (the model is
+incomplete); 🔴 RETAINED (the plan replaces X but leaves a side effect unhandled); 🔴
+VESTIGIAL (a helper that exists only to mutate state before a constructor — a bypass). A
+plan-proposed new impure pattern: boot-time or request-time? Lifecycle? Concurrent access?
+
+### Phase 2D — Plan sufficiency, decisions and migrations
+
+Run this on every plan. It decides whether the plan is ready to implement, not whether the
+feature already works.
+
+1. **Decision record** — verify the plan carries the accepted terms, the recorded decisions
+   and the selective ADR threshold. A term the plan redefines without evidence is a
+   blocker; a reversible label choice is not.
+1. **Migration form** — expand/migrate/contract belongs to a broad migration with mixed
+   callers. Reject it for ordinary feature work. When a migration is real, verify
+   compatibility and dependency edges, per-batch tests, rollback conditions and final
+   contraction evidence. A migrate batch that depends on an unlisted batch is a blocker.
+   Contracting while an old caller remains is a blocker.
+1. **Fixture and artifact compatibility** — a schema or JSON change states whether existing
+   frozen suites still decode, whether a field is optional, and whether a published
+   generation is replaced or kept. An edited published generation is 🔴 Critical.
+1. **Inventory class** — a ported area has a class (keep, redesign, omit, move) and its
+   class-specific evidence. A missing class is 🟡 Feasibility.
+1. **Sufficiency, not status** — check that decisions, contracts, dependency edges and
+   planned verification are sufficient for implementation. Pending code alone is not a
+   planning defect. Do not demand implemented behavior from a pre-implementation plan.
+1. **Evidence rule** — a blocker cites the exact requirement and the plan location that
+   fails it. An unsupported design preference is a suggestion. A missing contract is a cited
+   blocker.
+
+### Phase 3 — Source Verification (exhaustive file-by-file)
+
+Read every referenced Go file and verify symbols and signatures. Trace each data flow
+(origin, consumer, undefined risk). Check construction contracts at every call site. Audit
+schema compatibility: an optional field decodes as its zero value or a pointer, existing
+fixtures still parse, and a migration exists when required. Audit algorithm completeness
+(fully specified sort, cap and comparison; named constants). Verify one authoritative
+definition per concept, imported rather than copied. Verify value-specification depth
+(per-component values, not just the set). Survey package conventions (5–10 examples;
+divergence → gap). Trace each prose behavioral claim to a named Planned Test.
+
+Go-specific checks:
+
+- Absent versus null stays distinct through parser and schema.
+- Integers above 2^53 and dates keep their reference behavior, or the divergence is a
+  recorded D28-pending case.
+- Error categories are stable and comparable. A caller compares with `errors.Is` or a
+  typed error, not a string.
+- Exported identifiers have doc comments; `revive` fails a missing one.
+- A loop that can be quadratic names its input bound, or the plan records the accepted cost.
+- A cross-target file uses build tags correctly and `tools/layercheck` sees it.
+
+### Phase 4 — Standards Compliance
+
+Every step has Actions / Architecture Notes / Planned Tests / Success Criteria. A missing
+subsection is a gap, with severity by which one. No h2 "blank containers" — every h2 has
+content at its own level before `###` (🟠 Conceptual, especially Executive Summary, Current
+State Analysis, Technical Architecture and Security Constraints; write content, do not
+remove sub-sections). Test coverage is specified: named unit and integration cases, edge
+cases and error paths. A §3D doc step exists for each interface, schema or command change.
+Export paths are named. Missing constants are flagged.
+
+Check the step-manifest on every step: `step`, `title`, `agent_role`, `skills`, `portal`,
+`target_branch`, `depends_on`, `acceptance`. `skills:` lists `.agents/skills` folders only.
+`target_branch` is the same `feat/phase-NN` on every step. A parent-only skill name is a
+gap: it loads no Go guidance.
+
+Gate evidence must be named per step: the focused `go test ./path/...`, the host race suite
+`go test -race ./...` (run by `make test`), and `make check`, which is the same list that
+`make ci` runs. `make hooks` installs both hooks once per clone.
+
+### Phase 4A — Step Scope & Workload Balance
+
+Compare all steps before implementation. Distribute work reasonably evenly so each step has
+a bounded review and validation checkpoint.
+
+1. **Workload inventory** — write a Step Workload Assessment table into the review. Include
+   each step's deliverables, affected layers, dependencies, relative effort, testing burden
+   and balance verdict with reasons. Assess algorithm complexity, fixture migration,
+   compatibility, security, wiring and unresolved decisions. File counts and prose length
+   alone do not measure effort. Documentation and final validation steps can be smaller;
+   explain justified differences.
+1. **Overload detection** — flag a step that carries substantially more implementation or
+   validation work than its peers. Check for several independent capabilities, a
+   leaf-to-command change in one step, or criteria requiring many unrelated test suites.
+   Check Step 1 and the cutover step explicitly. A vertical path can still be small.
+1. **Concrete split** — register overload as a non-trivial 🟡 Feasibility gap. Its
+   Resolution proposes replacement steps with titles, bounded deliverables, dependencies and
+   explicit exclusions. Each replacement gets its own Actions, Architecture Notes, Planned
+   Tests and measurable Success Criteria. Map every original action, criterion and test to a
+   replacement so nothing is lost or added. Sub-bullets or a promise to split later do not
+   resolve the gap.
+1. **Independent checkpoints** — each replacement passes its focused tests and applicable
+   gates without an unimplemented later dependency. Name the `_test.go` files, cases and the
+   criteria they prove. Record a temporary production-dead package in the Reachability
+   Ledger with a concrete wiring step. Missing replacement tests are 🟠 Testing gaps.
+1. **Reachability and scope** — preserve Phase 8 with the smallest complete production
+   path, then add breadth. Do not pack the whole feature into one step to satisfy
+   vertical-slice ordering. Do not move all wiring to the final cutover. Keep the original
+   phase scope and required end-to-end evidence.
+1. **Closure verification** — require the split before `✅ READY TO IMPLEMENT`. Re-read the
+   revised steps, dependency references, manifests and Reachability Ledger. Reassess their
+   workload and verify criteria and test coverage. Until the concrete split is applied, keep
+   `⚠️ GAPS FOUND`.
+
+### Phase 5 — Conformance and Inventory Coverage
+
+For every step affecting the parse → schema → layer → command pipeline:
+
+- Does the change need a new or updated suite under `testdata/conformance`?
+- Does it change the reader, the digest, the reference revision or the case set?
+- Does a ported area need an inventory row and a class?
+- Does a parser or format change need a case in [parser_cases.json](../../../port/decisions/parser_cases.json)?
+
+A behavior change with no conformance or parser case is 🟠 Testing. A published generation
+edit is 🔴 Critical. `make inventory` accepts planned evidence; `make inventory-close`
+requires verified evidence. A plan that claims closure on planned evidence is 🟡.
+
+### Phase 6 — Security Feasibility
+
+Per step touching input, filesystem, auth, secrets, network, subprocess, cgo or shared
+state, apply the checklist. Findings are 🔒 and triage above 🟡.
+
+1. Input validation at the parse boundary. Untrusted bytes become a typed value before use.
+1. Path containment for every fixture read: reject traversal, absolute paths, symlinks,
+   duplicates, missing files and extra files.
+1. Permission check before each side effect.
+1. Secrets never logged. `slog` fields do not carry a token, key or credential.
+1. Subprocesses use an explicit argument vector and no shell string. Allowed only in
+   `internal/core/l1` or a command tree.
+1. `import "C"` only under `cmd/exaix_native`. No `os`, `net`, `os/exec` or `syscall` in
+   `internal/core/l0`.
+1. A containment criterion needs a hostile test that tries to escape it.
+1. `gosec` runs through `make lint`; a suppression needs a comment with a reason.
+1. Error messages returned to a user contain no absolute host path unless the design says so.
+
+### Phase 7 — Traceability & Configurability
+
+Per new-behavior step:
+
+- **Coverage, not typing**: a state change or cross-component call the Actions describe with
+  NO named `log/slog` record is a gap. Do not only type-check records the plan mentions.
+- **Record shape**: the name is a package constant; the fields are typed or explicitly named
+  key-value pairs. `map[string]any` payload and raw string names are gaps.
+- **Correlation**: a request-scoped ID appears on every record of the operation. Without it,
+  records cannot be joined.
+- **A load-bearing component** (parse → schema → layer → command critical path, or
+  security-sensitive) with no record and no explicit "no record needed" decision is 🔵
+  Conceptual at minimum. On a security boundary it is 🔒.
+- Configurability: a tunable value is a named constant with a default and one read site, or
+  a schema field with a documented default. It has an enable/disable path and a validation
+  test. An unexplained literal is a gap (`mnd` fails it).
+- **Mechanized cross-check on the module the step extends** — `make layercheck` for the
+  import boundary and `make lint` for `depguard` and `gosec`. Go has no AST event checker;
+  a record claim is verified by reading the code and the planned test.
+
+### Phase 8 — Integration Feasibility & Reachability
+
+The most expensive gap: components buildable and testable but never wired into a live path.
+Run on every plan. Default 🟡 Feasibility; **🔴 Critical when a step's runtime criteria have
+no wiring path anywhere**.
+
+1. **Reachability anchor** — every runtime-claiming step names (a) the call-site
+   (`file:Symbol`, for example `cmd/exaix/main.go:main`) and (b) a Go integration test
+   driving it. A package-internal caller alone is a gap: the test is the only caller.
+1. **Forward-deferral audit** — every "consumed by Step M" must have the concrete wiring in
+   M's Actions. Flag dangling pointers, deferral to "follow-ups" or "future phases", and a
+   chain whose LAST step still defers.
+1. **Dependency-inversion check** — Step N consuming something Step N+k builds needs
+   re-sequencing, or a stub that a later step replaces.
+1. **Terminal cutover** — a non-deferrable "Integration & cutover" step whose criterion is
+   an end-to-end binary run. Absence is a gap. `make build` alone is not a cutover.
+1. **Opt-in proof** — every `enabled` field has "with field=true, behavior B" plus a test
+   that sets the REAL config struct. A unit test of the gated component does not count.
+1. **Vertical-slice ordering** — reject horizontal layers ("all schemas, then all core, then
+   wire last"). Require the smallest complete path first, then breadth. Apply Phase 4A so
+   this does not force the whole feature into one overloaded step.
+1. **Reachability Ledger seeded** — the `## Reachability Ledger` section exists, even
+   empty. Absence is 🔵 Conceptual; seed it.
+
+Also check the cross-target claim: a runtime criterion that only holds on one host is not
+proven by `make check` alone. `tools/layercheck` evaluates four target contexts; say which
+is required.
+
+### Phase 9 — Gap Classification
+
+| Symbol         | Meaning                                                               |
+| -------------- | --------------------------------------------------------------------- |
+| 🔴 Critical    | Blocks implementation — contradictory plan or missing required symbol |
+| 🔒 Security    | Control unspecified or missing (OWASP)                                |
+| 🟡 Feasibility | Risky assumption or unspecified algorithm — needs a decision          |
+| 🟠 Testing     | Missing or under-specified test                                       |
+| 🔵 Conceptual  | Minor ambiguity or style — low risk, clarify                          |
+
+Reachability → 🟡 by default, 🔴 when a runtime criterion has no wiring path. An open 🔴
+blocks `✅ READY TO IMPLEMENT`. A Resolution that defers the decision to implementation time
+("choose (a) or (b)", "to be defined") does NOT close a 🔴/🔒 — mark the action
+`⏳ DEFERRED-TO-IMPLEMENTATION`, keep `⚠️ GAPS FOUND` until the decision is made in text, or
+down-weight the severity with a reason.
+
+Build the gap summary table before the detailed entries.
+
+### Phase 10 — Apply In-Place Fixes and Write Gaps
+
+1. Fix trivial gaps in-place first; list them under `### In-Place Fixes`:
+
+   ```text
+   ### In-Place Fixes
+   - Corrected the test path to the package-local `_test.go` convention.
+   - Fixed the struct field name on `ReaderOptions`.
+   - Added a clarifying sentence to Architecture Notes.
+   ```
+
+1. Register non-trivial gaps. Required format:
+
+```markdown
+---
+
+## Pre-Gap Analysis — <ISO date> — Verdict: ⚠️ GAPS FOUND / ✅ READY TO IMPLEMENT
+
+<!-- READY TO IMPLEMENT requires zero open 🔴 gaps, including 🔴 reachability gaps. -->
+
+### Gap Summary
+
+| # | Step | Severity | Description |
+| - | ---- | -------- | ----------- |
+
+### Gap Detail
+
+#### GAP-1 — 🔴 Critical — Step N: <title>
+
+**Finding:** <detailed explanation>
+**Impact:** <what breaks if not fixed>
+**Resolution:** <what must be added to the plan>
+
+---
+
+### Pre-Implementation Actions (ordered by severity)
+
+1. 🔴 [GAP-1] <action> — ✅ [grep: `Symbol` in `internal/schemas/x.go:N`]
+2. 🟡 [GAP-2] <action> — ⛔ UNVERIFIED [grep: `Symbol` not found]
+3. 🔴 [GAP-3] <action deferring the choice> — ⏳ DEFERRED-TO-IMPLEMENTATION
+```
+
+Verification rules: (1) grep every code-change claim — a missing symbol is `⛔ UNVERIFIED`
+and the step is ⏳; (2) cross-reference step markers — "implemented" on a CORE step is a
+contradiction; (3) no doc-only resolution of a code-change gap; (4) re-verify EVERY
+Resolution's text against the document, in every named location. Three names and two edits
+is not closed.
+
+### Phase 11 — Finalize
+
+1. Bump the plan frontmatter version.
+1. No Reachability Ledger? Append an empty one.
+1. Grep-verify code-change resolutions; re-read doc-only resolutions one final time.
+1. Step markers: every step `⏳ pending` — reset a premature `✅ WIRED`, `✅ CORE` or `[x]`
+   (exempt prior-phase shipped steps).
+1. Run the parent Markdown lint from the parent checkout in check-only mode. Never run fix
+   mode on a committed plan. If you did, re-verify every `# step-manifest` fence keeps its
+   `step: N` key with the parent manifest checker.
+1. If this repository's docs changed during the review, run `go run ./tools/agentsdoc` and
+   `make check` here. Fix the first failing gate; do not bypass it.
+
+## Output format
+
+1. Chat summary: gaps by severity, in-place fixes, implementable verdict.
+1. Gap summary table.
+1. Step Workload Assessment table, with concrete split proposals for overloaded steps.
+1. Confirmation that the doc was updated — fixes, gap sections and actions list.
+1. Version bump confirmation.
+1. Blocking issues, each with the exact requirement and location it violates.
+
+## Examples
+
+- `#review-phase-plan a Go phase plan`
+- `#review-phase-plan planning/phase-249-go-port-stage-2b-core-layer-1.md, plus
+  docs/layout.md, docs/tooling.md and internal/core/l1`
+- `#review-phase-plan Continue the Stage 1 pre-gap analysis — write the remaining
+  reachability gaps into the plan`

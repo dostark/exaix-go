@@ -9,26 +9,190 @@ scope: dev
 title: "Remediate Go Plan Gaps"
 description: Close plan-level gaps in the parent Go phase plan.
 short_summary: "Close plan-level gaps in the parent Go phase plan."
-version: "1.0.0"
+version: "1.1.0"
 topics: ["go", "workflow"]
 qwen_skill: remediate-plan-gaps
 ---
 
-# Remediate Go plan gaps
+```text
+Key points
 
-This skill consumes findings from `review-phase-plan`.
+- Consume the parent plan's Pre-Gap Analysis. Close every non-trivial gap by editing the step
+  definitions: Actions, Architecture Notes, Planned Tests and Success Criteria.
+- Close only the gaps that the analysis explicitly opened. No new analysis and no scope creep.
+- Per gap: read the step text, then edit it to satisfy the gap's Resolution. Clarify an
+  imprecise Resolution from the Finding, but stay in the gap's scope.
+- Go shape: Actions name exact paths in this repository, Planned Tests name `_test.go` cases,
+  and Success Criteria name the observable evidence and the gate command.
+- A remediation step must be implementable in Go with `make check`. Do not add Deno or
+  TypeScript work to this repository.
+- Layer and boundary: a step that adds a package names its reserved tree, keeps its imports
+  inside the layer table and keeps `import "C"` under `cmd/exaix_native` only.
+- A conformance step names the suite, reference revision, generation digest and case set. A
+  parser step names the reference versions and the rejection categories. An inventory step
+  names the class and the verified evidence.
+- An owner action (branch protection, hosted scan, owner decision) is marked owner-gated, not
+  written as an agent step.
+- New remediation steps continue after the last step, use the same `target_branch`, and carry a
+  valid `step-manifest`. A documentation step is final when interfaces, schemas, the CLI or a
+  corpus format change.
+- After remediation: re-run the planned Go tests and the gates the steps name, bump the
+  document version and update the Status line.
+- Status follows the gaps. Every gap closed: `status: READY_FOR_IMPLEMENTATION`, Status line
+  "✅ Ready for implementation", and the Pre-Gap verdict "✅ READY TO IMPLEMENT". Any gap still
+  open: `status: GAP_REMEDIATION_IN_PROGRESS` and "🚧 Gap Remediation In Progress". An ordering
+  dependency on another phase is not an open gap. Name it in the Status line.
+- Work gaps in severity order: 🔴 → 🔒 → 🟡 → 🟠 → 🔵.
 
-## Procedure
+Canonical prompt (short):
+"Remediate the gaps in the parent Go phase plan's Pre-Gap Analysis section. Edit each step to
+close its gaps, re-run the Go tests and gates, bump the version, update Status."
 
-1. Read each finding and the affected parent plan step.
-2. Edit the plan actions, notes, tests or criteria. Do not renumber completed steps.
-3. Append new remediation steps after the last step.
-4. Add a valid `step-manifest` to every new step.
-5. Bump the plan version and keep the status in gap remediation.
-6. Run `deno run --allow-read scripts/check_step_manifests.ts <plan>` from the parent.
+Examples
+- "#remediate-plan-gaps exaix-dev-docs/planning/phase-249-go-port-stage-2b-core-layer-1.md"
 
-## Rules
+Do / Don't
+- ✅ Read each gap entry and its Resolution before editing.
+- ✅ Scope edits to exactly what the gap resolution requires.
+- ✅ Escalate scope instead of growing it: when closing a gap needs a new runtime package or
+  defense layer, or one capability keeps growing across steps, stop and ask the user whether
+  to narrow the requirement. Present both options with their cost. Never add the code
+  silently and never drop the requirement silently.
+- ✅ Re-run the affected Go tests and gates after each edit.
+- ✅ Bump the version. Set Status to "✅ Ready for implementation" when every gap is closed, or
+  to "🚧 Gap Remediation In Progress" while any gap is open.
+- ❌ Leave "Gap Remediation In Progress" on a plan whose gaps are all closed.
+- ✅ Add a documentation step last if interfaces, schemas, the CLI or a corpus format changed.
+- ✅ Keep owner actions owner-gated.
+- ✅ Keep the plan self-contained: an agent step needs an exact Go path and a gate command.
+- ❌ Add new analysis or gaps. Only close existing ones.
+- ❌ Change steps with no open gap.
+- ❌ Edit Go source files. This skill edits the planning document only.
+- ❌ Renumber completed steps.
+- ❌ Write a Deno or TypeScript step for work in this repository.
+- ❌ Reference the private planning tree as a Markdown link from this repository. Name it in
+  prose or inline code.
 
-- A remediation step must be implementable in Go with `make check`.
-- Do not add Deno or TypeScript work inside this repository.
-- A plan gap that requires an owner action is marked owner-gated.
+Related: #review-phase-plan (produces the gaps); #next-steps; #review-phase-code; #commit;
+#go-test-development; #conformance-corpus.
+
+Workflow chain: #plan → #review-phase-plan → **#remediate-plan-gaps** → #next-steps →
+#review-phase-code → #remediate-code-gaps → #commit → #self-improvement
+```
+
+## See also
+
+- [plan](../plan/SKILL.md) — step shape, Go requirements, step-manifest
+- [review-phase-plan](../review-phase-plan/SKILL.md) — produces the Pre-Gap Analysis
+- [next-steps](../next-steps/SKILL.md) — implements the remediated steps
+- [AGENTS.md](../../../AGENTS.md) — branches, layers, gates, owner actions
+- [docs/tooling.md](../../../docs/tooling.md) — the gate commands
+- [docs/layout.md](../../../docs/layout.md) — reserved trees and the cgo boundary
+- [docs/factory-model.md](../../../docs/factory-model.md) — keep, redesign, omit, move
+- [docs/dependencies.md](../../../docs/dependencies.md) — parser versions and corrections
+
+---
+
+## Instructions for Agent
+
+Close every gap in the parent plan's Pre-Gap Analysis by editing its step definitions. Do not
+edit Go source.
+
+### Phase 1 — Ingest
+
+1. Read the plan in full: version, status, every step, the Pre-Gap Analysis and the
+   Reachability Ledger.
+1. Read each gap entry: Finding, Impact and Resolution.
+1. Identify which steps each gap affects.
+1. Read this repository's [AGENTS.md](../../../AGENTS.md), [layout](../../../docs/layout.md) and
+   [tooling](../../../docs/tooling.md) so that the edited steps stay inside the real layer and
+   gate rules.
+1. Read the Factory classification for a ported area in
+   [docs/factory-model.md](../../../docs/factory-model.md).
+
+### Phase 2 — Remediate
+
+Severity order; per gap:
+
+1. Locate the affected step or steps.
+1. Apply the Resolution to the step's Actions, Architecture Notes, Planned Tests or Success
+   Criteria.
+1. Ambiguous Resolution? Clarify it from the Finding and stay in scope.
+1. Do NOT change a step with no open gap.
+
+Write Go-specific detail into the step:
+
+- Actions: the exact package path, file and function or type.
+- Architecture Notes: the reserved tree, the allowed imports, the cgo and addon boundary, the
+  dependency injection point and the Factory class.
+- Planned Tests: the `_test.go` case name, the package, and the observable assertion.
+- Gates: `go test ./<package> -run <Test>` for the focused case, then `make check`. Name
+  `make layercheck`, `make conformance`, `make inventory`, `make inventory-close`, `make parsers`
+  or `make vuln` when the gap concerns that surface.
+- Conformance evidence: suite ID, reference revision and lockfile, generation digest, case set
+  and the expected rejection categories.
+- Parser evidence: the reference versions and the D28-pending corrections with their recorded
+  reference outcome.
+- Inventory evidence: the class and the verified evidence that closes it. Planned evidence
+  classifies, verified evidence closes.
+- Owner action: mark it owner-gated. Do not write it as an agent step.
+
+If the gap needs a new step, append it after the last existing step and keep the sequence
+continuous. Do not renumber an existing step.
+
+### Phase 3 — Validate
+
+1. Re-run each affected step's Planned Tests; confirm they pass.
+1. Run `make check` from this repository. Stage any Go change first: `make check` refuses
+   unstaged tracked changes.
+1. Run the gates that the edited steps name, even when `make check` also runs them. Record the
+   result for each: `make layercheck`, `make conformance`, `make inventory`,
+   `make inventory-close`, `make parsers`, `make vuln`.
+1. A test that now fails because the Resolution changed behavior? Update the test only when the
+   old expectation is wrong. Otherwise fix the step or the source. Never bypass a gate.
+1. Confirm that no new test claims a behavior that has no production caller. A pending symbol
+   needs a live Reachability Ledger row.
+
+### Phase 4 — Finalize
+
+1. Bump the document version (for example 2.0 to 2.1).
+1. Count the open gaps. A gap is open while its Resolution is unapplied, its pre-implementation
+   action is `⛔ UNVERIFIED` or `⏳ DEFERRED-TO-IMPLEMENTATION`, or a decision it needs is
+   unmade.
+   - No open gap: set frontmatter `status: READY_FOR_IMPLEMENTATION`, the Status line to
+     `✅ Ready for implementation`, and the Pre-Gap verdict heading to
+     `✅ READY TO IMPLEMENT`.
+   - Any open gap: set frontmatter `status: GAP_REMEDIATION_IN_PROGRESS` and the Status line
+     to `🚧 Gap Remediation In Progress`, and list the open gaps.
+   - A step that waits for another phase's task is not an open gap when that task is in the
+     other plan. Name the dependency in the Status line.
+1. Interfaces, schemas, the CLI or a corpus format changed? Ensure that a documentation step is
+   final.
+1. Validate every `step-manifest` from the parent checkout with the parent's manifest checker
+   (`scripts/check_step_manifests.ts`). A missing or invalid manifest fails the parent gate at
+   commit time, not at write time.
+1. Run the parent's Markdown lint on the plan from the parent checkout.
+1. Every new step keeps a valid internal path. Do not add a Deno or TypeScript instruction for
+   work inside this repository.
+
+### Phase 5 — Commit
+
+Use #commit. Type: `fix`. Fields: `what:`, `rationale:`, `tests:`, `who:`, `impact:`.
+
+- A plan-only edit that changes step definitions and adds steps is a documentation commit in
+  the private `exaix-dev-docs` tree from the parent checkout, followed by the parent pointer
+  commit. Do not commit the child repositories first.
+- When the edit also marks step criteria or tests done, it is a plan-step commit through the
+  parent plan-step orchestrator (`scripts/commit_plan_step.ts <message> --commit`) with
+  `plan: <doc>#<step>`. The orchestrator commits the plan tree, this repository and the parent
+  gitlinks.
+- Check `git branch --show-current` before and after the commit. Concurrent sessions share one
+  worktree, so a branch switch misplaces the commit.
+
+## Output Format
+
+1. Gaps closed (count by severity).
+1. Steps edited, and what changed in each.
+1. Confirmation that the planned Go tests and the named gates pass.
+1. Version bump and Status update (ready, or the open gaps that keep it in remediation).
+1. Commit payload.
