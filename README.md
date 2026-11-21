@@ -1,46 +1,65 @@
 # exaix-go
 
-Private target repository for the Exaix Go port (strategy D4).
+Private target repository for the Exaix Go port (strategy D4). The TypeScript repository
+remains the shipping implementation.
 
 ## Status
 
-Created 2026-11-19 as the port's owner prerequisite. GP-0a then added the Go 1.27.4 module,
-`go.mod`, the public `sdk/` and `runtime/` packages, the role-dispatch command, the
-`internal/platform` seam, the separate `editionstub/` module and `tools/exaport/`.
-D24 returned **revise** because the cost pilot is tool-only; Phase 214 remains blocked.
-There is no `reference/` submodule yet (GP-11). The TypeScript repository remains the shipping
-implementation.
+The Go 1.27.4 module, the public `sdk/` and `runtime/` packages, the role-dispatch
+command, the `internal/platform` seam and the separate `editionstub/` module exist from
+the feasibility work. Phase 246 added the Stage 0 foundation: the parent submodule, the
+shared Make gates, the pinned linter, the layer checker, the vulnerability scanner, the
+commit-message validator and the Go agent guidance.
+
+No production Go package lands before its phase plan says so. There is no
+`reference/` submodule yet (GP-11).
 
 ## Parent checkout
 
 The TypeScript parent tracks this repository at `exaix-go/`. Initialize it with
-`git submodule update --init exaix-go` from the parent. Its first gitlink uses
+`git submodule update --init exaix-go` from the parent. Its first gitlink used
 `8257d6b690ac6b8b698606948691eac4a6672d27` as the base for plan-step changes.
 
-## Planned layout
+## Layout
 
-The layout follows the port strategy §8.1:
-
-- `cmd/` — edition entry points.
+- `cmd/` — edition entry points, including the reserved `cmd/exaix_native` addon.
 - `sdk/` — public contracts.
 - `runtime/` — bootstrap and capability composition.
-- `internal/` — implementation packages, including `internal/platform`.
-- `tools/exaport/` — the temporary Deno readiness and conversion tool.
-- `docs/CODE_STYLE.md` — Go guidance and the review checklist.
-- `reference/` — the TypeScript repository pinned at `ts-reference` (read-only; added after
-  GP-11).
+- `internal/leaf` — leaf layer with no internal imports.
+- `internal/schemas` — schema layer that imports only leaf.
+- `internal/core/l0` — Layer 0 with no Layer 1 or platform I/O imports.
+- `internal/core/l1` — Layer 1 boundary.
+- `internal/platform` — the platform seam.
+- `tools/` — the exaport prototype, the linter bootstrap, the layer checker and the
+  commit-message validator.
+- `docs/` — [layout](docs/layout.md), [tooling](docs/tooling.md), [style](docs/style.md)
+  and the [Factory model](docs/factory-model.md).
 
-Nothing writes into `reference/`. Selecting a new immutable `ts-reference-N` tag requires a
-reviewed submodule pointer and manifest update.
+Nothing writes into a reference checkout. Selecting a new immutable `ts-reference-N` tag
+requires a reviewed submodule pointer and manifest update.
+
+## Gates
+
+```bash
+make check        # local gate list
+make ci           # the same list for CI
+make hooks        # install the pre-commit and commit-msg hooks
+make lint         # pinned golangci-lint and formatters
+make layercheck   # package layers and the addon boundary
+make vuln         # pinned govulncheck against both modules
+make test         # host race suite
+```
+
+The gate details are in [docs/tooling.md](docs/tooling.md). Agent procedures are in
+[AGENTS.md](AGENTS.md) and [.agents/skills](.agents/skills).
 
 ## Work order
 
-1. GP-0a: **complete with D24 revise.** The baseline manifest, preserved snapshot,
-   scenario-verdict baseline, Go toolchain, edition stub, benchmarks, `exaport` prototype and
-   two-arm cost pilot are recorded in `exaix-dev-docs/evidence/go-port/`.
-2. GP-01: create the persistent `go-port` lines in the TypeScript repositories and record the
-   trace baseline from the preserved snapshot. Blocked until the D24 revise is addressed.
-3. GP-03 onwards: build `exaport` here and prepare the TypeScript reference on `go-port`.
+1. GP-0a: complete with D24 revise. The baseline manifest, preserved snapshot,
+   scenario-verdict baseline, Go toolchain, edition stub, benchmarks, `exaport` prototype
+   and two-arm cost pilot are recorded in `exaix-dev-docs/evidence/go-port/`.
+2. Phase 246: complete Stage 0 tooling and agent guidance.
+3. Later Go phases: classify each area, then port kept areas with conformance suites.
 
-The TS-side preparation phases are planned in `exaix-dev-docs` and refer to paths in this
-repository.
+The TypeScript-side preparation phases are planned in `exaix-dev-docs` and refer to paths
+in this repository.

@@ -6,9 +6,9 @@ TARGETS := linux/amd64 linux/arm64 darwin/arm64 windows/amd64
 HOOKS := $(shell git rev-parse --path-format=absolute --git-path hooks 2>/dev/null)
 VULN_DB ?= https://vuln.go.dev
 
-.PHONY: check ci check-index fmt layercheck vet tidy lint lint-version vuln test build stub hooks
+.PHONY: check ci check-index fmt agentsdoc layercheck vet tidy lint lint-version vuln test build stub hooks
 
-check: check-index fmt layercheck vet tidy lint vuln test build stub
+check: check-index fmt agentsdoc layercheck vet tidy lint vuln test build stub
 
 ci: check
 
@@ -35,6 +35,9 @@ tidy:
 	GOWORK=off $(GO) mod tidy -diff; \
 	GOWORK=off $(GO) mod verify; \
 	(cd editionstub && GOWORK=off $(GO) mod tidy -diff && GOWORK=off $(GO) mod verify)
+
+agentsdoc:
+	@GOWORK=off $(GO) run ./tools/agentsdoc
 
 layercheck:
 	@GOWORK=off $(GO) run ./tools/layercheck
