@@ -20,5 +20,16 @@ jobs:
         with:
           go-version: "1.27.4"
           cache: false
+      - name: Validate commit messages
+        run: |
+          set -eu
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            range="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
+          elif [ "${{ github.event.before }}" = "0000000000000000000000000000000000000000" ]; then
+            range="$(git merge-base origin/${{ github.event.repository.default_branch }} HEAD)..HEAD"
+          else
+            range="${{ github.event.before }}..${{ github.event.after }}"
+          fi
+          go run ./tools/commitmsg -range "$range"
       - name: Run the shared Go gates
         run: make ci

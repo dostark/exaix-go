@@ -4,10 +4,11 @@ GOFMT ?= $(shell $(GO) env GOROOT)/bin/gofmt
 GO_FILES := $(shell find . -name '*.go' -not -path './.build/*' -not -path './vendor/*')
 TARGETS := linux/amd64 linux/arm64 darwin/arm64 windows/amd64
 HOOKS := $(shell git rev-parse --path-format=absolute --git-path hooks 2>/dev/null)
+VULN_DB ?= https://vuln.go.dev
 
-.PHONY: check ci check-index fmt layercheck vet tidy lint lint-version test build stub hooks
+.PHONY: check ci check-index fmt layercheck vet tidy lint lint-version vuln test build stub hooks
 
-check: check-index fmt layercheck vet tidy lint test build stub
+check: check-index fmt layercheck vet tidy lint vuln test build stub
 
 ci: check
 
@@ -48,6 +49,12 @@ lint: lint-version
 lint-version:
 	@GOWORK=off $(GO) run ./tools/lint version
 
+vuln:
+	@set -eu; \
+	$(GO) tool govulncheck -db "$(VULN_DB)" -version; \
+	$(GO) tool govulncheck -db "$(VULN_DB)" ./...; \
+	$(GO) tool govulncheck -db "$(VULN_DB)" -C editionstub ./...
+
 test:
 	@set -eu; \
 	GOWORK=off CGO_ENABLED=1 $(GO) test -race ./...
@@ -74,4 +81,6 @@ hooks:
 	@set -eu; \
 	mkdir -p "$(HOOKS)"; \
 	printf '#!/bin/sh\nexec make -C "%s" check\n' "$(CURDIR)" > "$(HOOKS)/pre-commit"; \
-	chmod +x "$(HOOKS)/pre-commit"
+	chmod +x "$(HOOKS)/pre-commit"; \
+	printf '#!/bin/sh\nset -eu\ncd "%s"\ncount="$$(git diff --cached --name-only | wc -l | tr -d " ")"\nexec %s run ./tools/commitmsg -files "$$count" "$$1"\n' "$(CURDIR)" "$(GO)" > "$(HOOKS)/commit-msg"; \
+	chmod +x "$(HOOKS)/commit-msg"

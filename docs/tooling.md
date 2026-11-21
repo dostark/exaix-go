@@ -38,6 +38,24 @@ third-party directories are excluded when they appear.
 Both the root module and the nested `editionstub` module run the same linter and
 formatters.
 
+## Vulnerability scanning
+
+The `govulncheck` tool is pinned by the `tool` directive in `go.mod` and by `go.sum`.
+The accepted pin is `v1.10.0`; the initial `v1.1.4` pin panicked during an SSA build
+with Go 1.27.4. `make vuln` runs the scanner against both modules and prints the scanner
+version, Go version, database URL and database update time. `VULN_DB` can point the
+scanner at another database. A scanner error or an unreachable database fails the gate.
+
+## Commit messages
+
+`tools/commitmsg` validates the structured message format. The commit-msg hook and the
+workflow call the same tool. It checks the subject, `what:`, `rationale:`, `tests:`,
+`who:` and `impact:`, the component name inside `what:`, the optional `plan:` shape, and
+the two-bullet rule when a commit changes more than three files. Range mode validates
+every commit in the supplied Git range, so a valid final message cannot hide an earlier
+failure. `make hooks` installs both the pre-commit and commit-msg hooks through the Git
+hook path.
+
 ## Targets
 
 ```bash
