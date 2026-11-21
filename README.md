@@ -11,6 +11,12 @@ D24 returned **revise** because the cost pilot is tool-only; Phase 214 remains b
 There is no `reference/` submodule yet (GP-11). The TypeScript repository remains the shipping
 implementation.
 
+## Parent checkout
+
+The TypeScript parent tracks this repository at `exaix-go/`. Initialize it with
+`git submodule update --init exaix-go` from the parent. Its first gitlink uses
+`8257d6b690ac6b8b698606948691eac4a6672d27` as the base for plan-step changes.
+
 ## Planned layout
 
 The layout follows the port strategy §8.1:
