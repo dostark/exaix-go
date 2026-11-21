@@ -9,13 +9,19 @@ import (
 	"github.com/dostark/exaix-go/sdk"
 )
 
+const (
+	expectedArgs = 2
+	exitUsage    = 2
+	exitFailure  = 1
+)
+
 func main() {
-	if len(os.Args) != 2 {
+	if len(os.Args) != expectedArgs {
 		fmt.Fprintln(os.Stderr, "usage: exaix <daemon|exactl>")
-		os.Exit(2)
+		os.Exit(exitUsage)
 	}
 	if err := (runtime.Bootstrap{}).Run(sdk.Role(os.Args[1])); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		os.Exit(exitFailure)
 	}
 }
