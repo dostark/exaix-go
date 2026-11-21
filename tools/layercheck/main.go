@@ -1,0 +1,243 @@
+// Command layercheck enforces the reserved package layers and the addon boundary.
+package main
+
+import (
+	"fmt"
+	"go/build"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+const exitFailure = 1
+
+type module struct {
+	root string
+	path string
+}
+
+type target struct {
+	goos   string
+	goarch string
+}
+
+type diagnostic struct {
+	file   string
+	rule   string
+	detail string
+}
+
+var targets = []target{
+	{"linux", "amd64"},
+	{"linux", "arm64"},
+	{"darwin", "arm64"},
+	{"windows", "amd64"},
+}
+
+func main() {
+	root, err := repoRoot()
+	if err != nil {
+		fail(err)
+	}
+	modules, err := loadModules(root)
+	if err != nil {
+		fail(err)
+	}
+	found := map[string]diagnostic{}
+	for _, target := range targets {
+		for _, module := range modules {
+			for _, item := range moduleDiagnostics(module, target) {
+				found[item.file+"\x00"+item.rule+"\x00"+item.detail] = item
+			}
+		}
+	}
+	if len(found) == 0 {
+		fmt.Println("layercheck: ok")
+		return
+	}
+	items := make([]diagnostic, 0, len(found))
+	for _, item := range found {
+		items = append(items, item)
+	}
+	sort.Slice(items, func(left, right int) bool {
+		if items[left].file != items[right].file {
+			return items[left].file < items[right].file
+		}
+		if items[left].rule != items[right].rule {
+			return items[left].rule < items[right].rule
+		}
+		return items[left].detail < items[right].detail
+	})
+	for _, item := range items {
+		fmt.Printf("%s: %s: %s\n", item.file, item.rule, item.detail)
+	}
+	os.Exit(exitFailure)
+}
+
+func fail(err error) {
+	fmt.Fprintln(os.Stderr, "layercheck:", err)
+	os.Exit(exitFailure)
+}
+
+func repoRoot() (string, error) {
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "tools", "layercheck", "main.go")); err == nil {
+			return dir, nil
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", fmt.Errorf("tools/layercheck not found")
+		}
+		dir = parent
+	}
+}
+
+func loadModules(root string) ([]module, error) {
+	roots := []string{root, filepath.Join(root, "editionstub")}
+	modules := make([]module, 0, len(roots))
+	for _, candidate := range roots {
+		if _, err := os.Stat(filepath.Join(candidate, "go.mod")); err != nil {
+			continue
+		}
+		name, err := modulePath(filepath.Join(candidate, "go.mod"))
+		if err != nil {
+			return nil, err
+		}
+		modules = append(modules, module{root: candidate, path: name})
+	}
+	return modules, nil
+}
+
+func modulePath(goMod string) (string, error) {
+	// #nosec G304 -- The module path is under the repository root.
+	data, err := os.ReadFile(goMod)
+	if err != nil {
+		return "", err
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "module ") {
+			return strings.TrimSpace(strings.TrimPrefix(line, "module ")), nil
+		}
+	}
+	return "", fmt.Errorf("module path missing in %s", goMod)
+}
+
+func moduleDiagnostics(module module, target target) []diagnostic {
+	context := build.Default
+	context.GOOS = target.goos
+	context.GOARCH = target.goarch
+	context.CgoEnabled = true
+	var items []diagnostic
+	err := filepath.WalkDir(module.root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return skipDir(entry.Name())
+		}
+		found, err := fileDiagnostics(module, context, path, entry)
+		items = append(items, found...)
+		return err
+	})
+	if err != nil {
+		items = append(items, diagnostic{file: ".", rule: "walk", detail: err.Error()})
+	}
+	return items
+}
+
+func skipDir(name string) error {
+	switch name {
+	case ".git", "vendor", "testdata", ".build":
+		return filepath.SkipDir
+	default:
+		return nil
+	}
+}
+
+func fileDiagnostics(module module, context build.Context, path string, entry fs.DirEntry) ([]diagnostic, error) {
+	if !strings.HasSuffix(entry.Name(), ".go") {
+		return nil, nil
+	}
+	dir := filepath.Dir(path)
+	matched, err := context.MatchFile(dir, entry.Name())
+	if err != nil || !matched {
+		return nil, err
+	}
+	relativeDir, err := filepath.Rel(module.root, dir)
+	if err != nil {
+		return nil, err
+	}
+	relativeDir = filepath.ToSlash(relativeDir)
+	if relativeDir == "." {
+		relativeDir = ""
+	}
+	relativeFile, err := filepath.Rel(module.root, path)
+	if err != nil {
+		return nil, err
+	}
+	relativeFile = filepath.ToSlash(relativeFile)
+	file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
+	if err != nil {
+		return []diagnostic{{file: relativeFile, rule: "parse", detail: err.Error()}}, nil
+	}
+	var items []diagnostic
+	for _, spec := range file.Imports {
+		importPath, err := strconv.Unquote(spec.Path.Value)
+		if err != nil {
+			continue
+		}
+		items = append(items, importDiagnostics(module, relativeDir, relativeFile, importPath)...)
+	}
+	return items, nil
+}
+
+func importDiagnostics(module module, relativeDir, relativeFile, importPath string) []diagnostic {
+	var items []diagnostic
+	internal := isUnderImport(importPath, module.path+"/internal")
+	switch {
+	case isUnderPath(relativeDir, "internal/leaf") && internal:
+		items = append(items, diagnostic{relativeFile, "leaf", "leaf packages import no internal package: " + importPath})
+	case isUnderPath(relativeDir, "internal/schemas") && internal &&
+		!isUnderImport(importPath, module.path+"/internal/leaf"):
+		items = append(items, diagnostic{relativeFile, "schemas", "schemas may import only internal/leaf: " + importPath})
+	}
+	if isUnderPath(relativeDir, "internal/core/l0") {
+		if isUnderImport(importPath, module.path+"/internal/core/l1") {
+			items = append(items, diagnostic{relativeFile, "l0-layer", "Layer 0 imports Layer 1: " + importPath})
+		}
+		if isIO(importPath) {
+			items = append(items, diagnostic{relativeFile, "l0-io", "Layer 0 imports I/O package: " + importPath})
+		}
+	}
+	if importPath == "C" && !isUnderPath(relativeDir, "cmd/exaix_native") {
+		items = append(items, diagnostic{relativeFile, "cgo", `import "C" is allowed only under cmd/exaix_native`})
+	}
+	return items
+}
+
+func isUnderPath(path, prefix string) bool {
+	return path == prefix || strings.HasPrefix(path, prefix+"/")
+}
+
+func isUnderImport(path, prefix string) bool {
+	return path == prefix || strings.HasPrefix(path, prefix+"/")
+}
+
+func isIO(path string) bool {
+	switch path {
+	case "os", "net", "os/exec", "syscall":
+		return true
+	default:
+		return false
+	}
+}

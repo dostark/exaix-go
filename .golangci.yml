@@ -22,10 +22,33 @@ linters:
   settings:
     depguard:
       rules:
-        main:
+        leaf:
+          list-mode: strict
+          files:
+            - "**/internal/leaf/**"
           allow:
             - $gostd
-            - github.com/dostark/exaix-go
+        schemas:
+          list-mode: strict
+          files:
+            - "**/internal/schemas/**"
+          allow:
+            - $gostd
+            - github.com/dostark/exaix-go/internal/leaf
+        l0:
+          list-mode: strict
+          files:
+            - "**/internal/core/l0/**"
+          allow:
+            - $gostd
+            - github.com/dostark/exaix-go/internal/leaf
+            - github.com/dostark/exaix-go/internal/schemas
+        default:
+          list-mode: lax
+          files:
+            - $all
+          allow:
+            - $gostd
     gocognit:
       min-complexity: 15
     gocyclo:

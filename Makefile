@@ -5,9 +5,9 @@ GO_FILES := $(shell find . -name '*.go' -not -path './.build/*' -not -path './ve
 TARGETS := linux/amd64 linux/arm64 darwin/arm64 windows/amd64
 HOOKS := $(shell git rev-parse --path-format=absolute --git-path hooks 2>/dev/null)
 
-.PHONY: check ci check-index fmt vet tidy lint lint-version test build stub hooks
+.PHONY: check ci check-index fmt layercheck vet tidy lint lint-version test build stub hooks
 
-check: check-index fmt vet tidy lint test build stub
+check: check-index fmt layercheck vet tidy lint test build stub
 
 ci: check
 
@@ -34,6 +34,9 @@ tidy:
 	GOWORK=off $(GO) mod tidy -diff; \
 	GOWORK=off $(GO) mod verify; \
 	(cd editionstub && GOWORK=off $(GO) mod tidy -diff && GOWORK=off $(GO) mod verify)
+
+layercheck:
+	@GOWORK=off $(GO) run ./tools/layercheck
 
 lint: lint-version
 	@set -eu; \

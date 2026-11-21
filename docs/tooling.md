@@ -30,10 +30,10 @@ Nonempty output or a tool error fails the gate.
 and `depguard`. Cyclomatic and cognitive complexity both stop at 15. The formatter
 section enables `gofmt` and `goimports`.
 
-`depguard` starts with standard-library and module imports. Phase 246 Step 4 adds the
-layer rules. Test files exclude `dupl`, `mnd` and `gosec` because fixture setup repeats
-intentionally and tests use named numeric inputs. Generated, example and third-party
-directories are excluded when they appear.
+`depguard` enforces the leaf, schema and Layer 0 import rules described in
+[layout.md](layout.md). Test files exclude `dupl`, `mnd` and `gosec` because fixture
+setup repeats intentionally and tests use named numeric inputs. Generated, example and
+third-party directories are excluded when they appear.
 
 Both the root module and the nested `editionstub` module run the same linter and
 formatters.
