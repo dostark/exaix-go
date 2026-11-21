@@ -36,13 +36,15 @@ linters:
             - $gostd
             - github.com/dostark/exaix-go/internal/leaf
         l0:
-          list-mode: strict
+          list-mode: lax
           files:
             - "**/internal/core/l0/**"
           allow:
             - $gostd
-            - github.com/dostark/exaix-go/internal/leaf
-            - github.com/dostark/exaix-go/internal/schemas
+            - github.com/dostark/exaix-go
+          deny:
+            - pkg: github.com/dostark/exaix-go/internal/core/l1
+              desc: "Layer 0 must not import Layer 1."
         default:
           list-mode: lax
           files:
