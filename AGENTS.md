@@ -14,6 +14,12 @@ publishes branches and supplies the required-check receipt.
 
 ## Required context
 
+Use the [Factory and security contract](docs/factory-model.md#security-and-the-factory-lifecycle) from the first phase.
+In the initialized parent checkout, the [port strategy](../exaix-dev-docs/dev/Exaix_Go_Port_Strategy.md)
+owns compatibility, the [Factory design](../exaix-dev-docs/dev/Exaix_Software_Factory_Design.md)
+owns workflow decisions, and the [security register](../exaix-dev-docs/dev/security/Security_Concept_Doc_13_Security_Roadmap_and_Gap_Register.md)
+owns controls and acceptance by deployment profile.
+
 Read this file and the task skill before editing code. The skill chain mirrors the parent:
 
 - [Plan](.agents/skills/plan/SKILL.md)

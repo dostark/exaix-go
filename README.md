@@ -1,7 +1,10 @@
 # exaix-go
 
 Private target repository for the Exaix Go port (strategy D4). The TypeScript repository
-remains the shipping implementation.
+remains the shipping implementation. From the first Go phase, preserve the required Exaix behavior and design
+the Factory workflow together with its security boundaries. The
+[Factory and security contract](docs/factory-model.md#security-and-the-factory-lifecycle)
+defines how authorization, isolated attempts, validation and recovery fit together.
 
 ## Status
 
@@ -61,8 +64,8 @@ The gate details are in [docs/tooling.md](docs/tooling.md). Agent procedures are
 1. GP-0a: complete with D24 revise. The baseline manifest, preserved snapshot,
    scenario-verdict baseline, Go toolchain, edition stub, benchmarks, `exaport` prototype
    and two-arm cost pilot are recorded in `exaix-dev-docs/evidence/go-port/`.
-2. Phase 246: complete Stage 0 tooling and agent guidance.
-3. Later Go phases: classify each area, then port kept areas with conformance suites.
+1. Phase 246: complete Stage 0 tooling and agent guidance.
+1. Later Go phases: classify each area, prove kept behavior by conformance and test redesigned Factory operations against their security controls.
 
 The TypeScript-side preparation phases are planned in `exaix-dev-docs` and refer to paths
 in this repository.
