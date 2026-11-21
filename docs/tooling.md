@@ -56,6 +56,12 @@ every commit in the supplied Git range, so a valid final message cannot hide an 
 failure. `make hooks` installs both the pre-commit and commit-msg hooks through the Git
 hook path.
 
+## Factory inventory
+
+`make inventory` classifies the committed example. `make inventory-close` requires the
+verified replay, spec results and phase catalog. The format and the two modes are
+documented in [port/inventory/README.md](../port/inventory/README.md).
+
 ## Conformance replay
 
 `make conformance` replays the selected `testdata/conformance/<suite>/suite.json`.
@@ -71,6 +77,8 @@ make ci           # the same list used by CI
 make lint         # pinned golangci-lint plus formatter checks
 make lint-version # verified linter version
 make conformance  # replay the selected frozen suite
+make inventory    # classify the committed Factory inventory
+make inventory-close # require verified inventory evidence
 make hooks        # install the pre-commit and commit-msg hooks through the Git hook path
 ```
 
