@@ -64,9 +64,11 @@ Phase plans live in the parent at [exaix-dev-docs/planning](../exaix-dev-docs/pl
 Repository-qualified links that start with `exaix-dev-docs/` are external to this
 checkout. Verify them from an initialized parent checkout.
 
-A plan-step commit spans the parent, `exaix-dev-docs` and `exaix-go`. From the parent,
-run `deno run -A scripts/commit_plan_step.ts <message> --commit`. Do not commit the docs
-or Go child first. The parent validates plan provenance and the three gitlinks.
+A plan-step commit spans the parent, `exaix-dev-docs` and `exaix-go`. From the parent
+checkout only, run `deno run -A scripts/commit_plan_step.ts <message> --commit`. Do not
+commit the docs or Go child first. The parent validates plan provenance and the three
+gitlinks. This repository has no Deno runtime; every Deno command in this guidance is a
+parent-side action.
 
 ## Documentation
 

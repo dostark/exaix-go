@@ -42,7 +42,10 @@ var requiredAliases = map[string]string{
 	".github/copilot-instructions.md": "../AGENTS.md",
 }
 
-var linkPattern = regexp.MustCompile(`\[[^\]]*\]\(([^)]+)\)`)
+var (
+	linkPattern        = regexp.MustCompile(`\[[^\]]*\]\(([^)]+)\)`)
+	denoCommandPattern = regexp.MustCompile(`deno (run|task|test|check|lint|fmt)\b`)
+)
 
 func main() {
 	parent := flag.String("parent", "", "initialized parent checkout for external references")
@@ -83,6 +86,7 @@ func repoRoot() (string, error) {
 func validate(root, parent string) []string {
 	problems := skills(root)
 	problems = append(problems, aliases(root)...)
+	problems = append(problems, denoCommands(root)...)
 	files, err := markdownFiles(root)
 	if err != nil {
 		return append(problems, err.Error())
@@ -138,6 +142,37 @@ func frontmatter(text string) (map[string]string, error) {
 		fields[line[:index]] = strings.TrimSpace(line[index+1:])
 	}
 	return nil, errors.New("unterminated frontmatter")
+}
+
+func denoCommands(root string) []string {
+	files, err := markdownFiles(root)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	var problems []string
+	for _, file := range files {
+		// #nosec G304 -- Markdown files are enumerated under the repository root.
+		data, err := os.ReadFile(file)
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("%s: %v", file, err))
+			continue
+		}
+		relative, _ := filepath.Rel(root, file)
+		lines := strings.Split(string(data), "\n")
+		for index, line := range lines {
+			if !denoCommandPattern.MatchString(line) {
+				continue
+			}
+			context := strings.ToLower(line)
+			if index > 0 {
+				context += " " + strings.ToLower(lines[index-1])
+			}
+			if !strings.Contains(context, "parent") {
+				problems = append(problems, fmt.Sprintf("%s: unlabelled parent Deno command: %s", filepath.ToSlash(relative), strings.TrimSpace(line)))
+			}
+		}
+	}
+	return problems
 }
 
 func aliases(root string) []string {

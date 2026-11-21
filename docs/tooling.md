@@ -85,7 +85,12 @@ their frontmatter and links.
 `make conformance` replays the selected `testdata/conformance/<suite>/suite.json`.
 The reader verifies the generation digest, every case digest, the reference parent and
 lockfile, the case set and the path rules before scoring. It ignores unpublished
-generations. The manual parent task is `deno task go-port:conformance`.
+generations. The following command runs only from the parent checkout:
+
+```bash
+# Parent checkout only
+deno task go-port:conformance
+```
 
 ## Targets
 
