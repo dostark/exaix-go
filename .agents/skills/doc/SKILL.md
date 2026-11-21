@@ -161,8 +161,8 @@ touches one of these, check the others in the same commit:
   README gate summary and [docs/tooling.md](../../../docs/tooling.md)
 - the pinned module versions in [go.mod](../../../go.mod) and the table in
   [docs/dependencies.md](../../../docs/dependencies.md)
-- the Go toolchain version in `go.mod`, the workflow file and
-  [docs/tooling.md](../../../docs/tooling.md)
+- the Go toolchain version in `go.mod`, the workflow file, the README environment setup
+  and [docs/tooling.md](../../../docs/tooling.md)
 - the target list in the `Makefile` and the gate list in the README and tooling document
 
 ## Output format

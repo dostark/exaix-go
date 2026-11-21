@@ -5,6 +5,57 @@
 The repository contains no Deno or TypeScript source. The parent owns the exaport prototype
 and the conformance-case generator. The Go tools consume frozen JSON and Go modules only.
 
+## Toolchain setup
+
+Every gate needs Go 1.27.4, the version in [go.mod](../go.mod) and in the
+[workflow](../.github/workflows/go.yml). The [README](../README.md#environment-setup) lists the
+quick steps. This section gives the reasons and the failure modes.
+
+**Host tools.** The gates call `git`, `make`, `find`, `curl`, `tar` and `sha256sum`. The
+race suite in `make test` runs with `CGO_ENABLED=1`, so it also needs a C compiler
+(`gcc` or `clang`). Without one, report the missing compiler. Do not drop `-race`.
+
+**Install.** Download the archive for the host from <https://go.dev/dl/>. Compare its
+SHA-256 with the digest on that page before you extract it. The user-level layout keeps one
+directory per version, for example `~/sdk/go1.27.4`, and needs no `sudo`. A system install
+under `/usr/local/go` works too. Do not extract over an older version: remove the old
+directory first, because Go files from two releases do not mix.
+
+For Linux x86_64 the verified archive is `go1.27.4.linux-amd64.tar.gz` with SHA-256
+`7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840`. The pinned linter
+lock covers `linux/amd64`, `linux/arm64`, `darwin/amd64` and `darwin/arm64`. Windows
+hosts use WSL2 with the Linux archive.
+
+**PATH.** The `Makefile` finds `gofmt` through `go env GOROOT`, so `go` must be on `PATH`
+for every caller. A git hook and an editor task start a non-interactive shell. Bash skips
+the rest of `~/.bashrc` in that case, so put the `export PATH=...` line above the
+"not running interactively" guard.
+
+**Toolchain selection.** Local runs use the default `GOTOOLCHAIN=auto`. With Go 1.27.4
+installed, `go.mod` needs no other toolchain, so nothing downloads. CI sets
+`GOTOOLCHAIN=local`. To get the same behavior, run `export GOTOOLCHAIN=local`. Then a
+mismatch fails at once instead of fetching another Go version.
+
+**Network.** The first `make check` downloads the modules, the pinned `golangci-lint`
+archive (see below) and the `govulncheck` database from `VULN_DB`. A later run reuses the
+module cache and the lint cache. The vulnerability database still needs the network.
+
+**Verify.** In a new shell run `go version`, then `make check`. A clean run takes under a
+minute on a warm cache and ends with `edition stub ok`.
+
+| Symptom | Cause | Action |
+| --- | --- | --- |
+| `make: go: No such file or directory` | `go` is not on `PATH` | Add the `export` line to `~/.bashrc` and open a new shell |
+| `gofmt: not found` from `make fmt` | `go env GOROOT` printed nothing, so the same cause | Same as above |
+| A hook or editor task fails with `go: not found` | The `export` line is below the interactive guard | Move it above the guard |
+| `go: downloading go1.27.4` | A different Go is first on `PATH` and `GOTOOLCHAIN=auto` | Fix `PATH`, or set `GOTOOLCHAIN=local` to see the mismatch |
+| `Unstaged tracked changes are present` | `make check-index` found worktree edits | Stage or revert them |
+| `C compiler "gcc" not found` during `make test` | No C compiler for `-race` | Install `gcc` or `clang` |
+| `govulncheck` cannot reach `https://vuln.go.dev` | No network, or a proxy blocks it | Restore access, or set `VULN_DB` to a reachable mirror |
+
+To change the Go version, update `go.mod`, the workflow file, this section and the README
+in one commit, then run `make check` on the new toolchain.
+
 ## Pinned linter
 
 [tools/lint/lock.json](../tools/lint/lock.json) pins `golangci-lint` 2.15.0, built with Go 1.27.0.

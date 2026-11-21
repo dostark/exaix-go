@@ -23,6 +23,39 @@ The TypeScript parent tracks this repository at `exaix-go/`. Initialize it with
 `git submodule update --init exaix-go` from the parent. Its first gitlink used
 `8257d6b690ac6b8b698606948691eac4a6672d27` as the base for plan-step changes.
 
+## Environment setup
+
+Every gate needs the pinned Go toolchain. The steps below are verified on Linux x86_64
+(including WSL2). Other hosts: [docs/tooling.md](docs/tooling.md#toolchain-setup).
+
+1. Install the host tools: `git`, `make`, `curl`, `tar`, `sha256sum` and a C compiler
+   (`gcc` or `clang`). `make test` needs the C compiler for the race detector.
+1. Install Go 1.27.4, the version in [go.mod](go.mod). The user-level install needs no `sudo`:
+
+   ```bash
+   cd "$(mktemp -d)"
+   curl -fsSLO https://go.dev/dl/go1.27.4.linux-amd64.tar.gz
+   echo "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840  go1.27.4.linux-amd64.tar.gz" | sha256sum -c -
+   mkdir -p ~/sdk && tar -C ~/sdk -xzf go1.27.4.linux-amd64.tar.gz && mv ~/sdk/go ~/sdk/go1.27.4
+   ```
+
+1. Put Go on `PATH`. In `~/.bashrc`, add the line above the "not running interactively"
+   guard, so that git hooks and editor tasks also find Go:
+
+   ```bash
+   export PATH="$HOME/sdk/go1.27.4/bin:$PATH"
+   ```
+
+1. Check the install in a new shell: `go version` must print `go1.27.4 linux/amd64`.
+1. Initialize this repository from the parent: `git submodule update --init exaix-go`.
+1. Run `make check`. The first run downloads the modules, the pinned `golangci-lint` and the
+   `govulncheck` database, so it needs network access. A clean run ends with
+   `edition stub ok`.
+1. Run `make hooks` once. It installs the pre-commit and commit-msg hooks.
+
+`make check` stops with `Unstaged tracked changes are present` when the worktree has
+unstaged edits. Stage or revert them first.
+
 ## Layout
 
 - `cmd/` — edition entry points, including the reserved `cmd/exaix_native` addon.
