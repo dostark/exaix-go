@@ -23,6 +23,8 @@ Key points
 - Stage a batch completely. `make check` refuses to run while an unstaged tracked change
   exists, so a partly staged worktree blocks the pre-commit hook.
 - Run the Go gates for the touched code before proposing the command.
+- Preflight every message: each `impact:` component word appears in `what:`, and a batch
+  over three staged files has two `what:` bullets.
 - Subject line: `<type>(<scope>): <summary>`. Body: the structured fields.
 - The commit-msg hook runs `tools/commitmsg -files <count> <message-file>`. CI runs the
   same tool with `-range`.
@@ -63,6 +65,10 @@ Plan-step commits (phase-plan implementation)
   parent commit runs the parent validator. The same message must pass both.
 - For a direct commit inside `exaix-go` with no plan step, omit `plan:` and let the Go
   commit-msg hook validate the message.
+- The orchestrator stores a receipt and compares the message byte-for-byte. If the parent
+  hook rejects after a child commit and you change the message, reset the child or docs
+  commit with `reset --soft HEAD~1` or update the receipt message. A different message
+  fails with "A different plan-step commit is pending".
 
 Required validation before commit
 

@@ -79,6 +79,8 @@ Do / Don't
 - ✅ Verify each new exported symbol has a production caller or a live Reachability Ledger row.
 - ✅ Verify conformance evidence by suite ID, reference revision and lockfile, generation digest,
   case digest and case set. Verify parser evidence by reference version and error category.
+- ✅ When a fix moves parent code, update the parent workspace, root lock, lint and
+  duplication exemptions and the owning tests in the same change.
 - ❌ Add refactoring or polish beyond the named gaps.
 - ❌ Commit without checking `git branch --show-current` before and after the orchestrator.
   Concurrent sessions share one worktree, so a branch switch misplaces the commit.

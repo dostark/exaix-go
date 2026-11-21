@@ -247,8 +247,12 @@ restructure the sentence so no backtick span straddles a likely wrap point. A lo
        A link escapes the repository, or points at a missing file, when it is broken. A
        private planning-tree reference must be repository-qualified
        (`exaix-dev-docs/...` or `../exaix-dev-docs/...`) or written as plain text.
+   - Write every in-repo path as a relative Markdown link. A bare backticked path still
+     fails the parent path checker.
    - Run `make check`. It runs `tools/agentsdoc` plus the format, layer, conformance,
      inventory, parser, vet, tidy, lint, vulnerability, test, build and stub gates.
+   - A delegated skill edit is not accepted until `go run ./tools/agentsdoc` passes and the
+     parent checkout's `deno task check:md-path` passes.
    - There is no manifest, chunk index or prompt wrapper to rebuild in this repository.
    - A private planning-tree edit is validated by the parent checkout's documentation
      gates. The Go repository does not run them, and it must not add them to `make check`.
