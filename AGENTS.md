@@ -3,6 +3,9 @@
 This repository is the Go side of Exaix. The TypeScript repository remains the shipping
 implementation. No production Go package lands before its phase plan says so.
 
+This repository contains no Deno or TypeScript source. The parent owns the exaport
+prototype and the conformance-case generator. The Go tools consume frozen JSON.
+
 ## Branches and owner actions
 
 Work on a `feat/<phase>` branch cut from `go-port`. `main` stays the released line.
@@ -11,19 +14,31 @@ publishes branches and supplies the required-check receipt.
 
 ## Required context
 
-Read this file and the task skill before editing code:
+Read this file and the task skill before editing code. The skill chain mirrors the parent:
 
+- [Plan](.agents/skills/plan/SKILL.md)
+- [Review phase plan](.agents/skills/review-phase-plan/SKILL.md)
+- [Next steps](.agents/skills/next-steps/SKILL.md)
 - [Go development](.agents/skills/go-development/SKILL.md)
 - [Go TDD workflow](.agents/skills/go-tdd-workflow/SKILL.md)
 - [Go test development](.agents/skills/go-test-development/SKILL.md)
 - [Go review](.agents/skills/go-review-code/SKILL.md)
+- [Review phase code](.agents/skills/review-phase-code/SKILL.md)
+- [Remediate plan gaps](.agents/skills/remediate-plan-gaps/SKILL.md)
+- [Remediate code gaps](.agents/skills/remediate-code-gaps/SKILL.md)
+- [Fix a bug](.agents/skills/fix-bug/SKILL.md)
+- [Refactor](.agents/skills/refactor/SKILL.md)
+- [Explore](.agents/skills/explore/SKILL.md)
+- [Security audit](.agents/skills/audit-security/SKILL.md)
 - [Conformance corpus](.agents/skills/conformance-corpus/SKILL.md)
 - [Commit](.agents/skills/commit/SKILL.md)
-- [Next steps](.agents/skills/next-steps/SKILL.md)
+- [Self improvement](.agents/skills/self-improvement/SKILL.md)
+- [Documentation](.agents/skills/doc/SKILL.md)
 
 ## Layout and layers
 
-The layer contract is in [docs/layout.md](docs/layout.md). The reserved trees are
+The layer contract is in [docs/layout.md](docs/layout.md). The Factory classification is in
+[docs/factory-model.md](docs/factory-model.md). The reserved trees are
 `internal/leaf`, `internal/schemas`, `internal/core/l0`, `internal/core/l1` and
 `cmd/exaix_native`. `import "C"` is allowed only under `cmd/exaix_native`.
 

@@ -30,13 +30,16 @@ The TypeScript parent tracks this repository at `exaix-go/`. Initialize it with
 - `internal/core/l0` — Layer 0 with no Layer 1 or platform I/O imports.
 - `internal/core/l1` — Layer 1 boundary.
 - `internal/platform` — the platform seam.
-- `tools/` — the exaport prototype, the linter bootstrap, the layer checker and the
-  commit-message validator.
+- `tools/` — the linter bootstrap, the layer checker, the conformance replay, the
+  inventory checker, the parser decision replay and the commit-message validator.
 - `docs/` — [layout](docs/layout.md), [tooling](docs/tooling.md), [style](docs/style.md)
   and the [Factory model](docs/factory-model.md).
 
 Nothing writes into a reference checkout. Selecting a new immutable `ts-reference-N` tag
 requires a reviewed submodule pointer and manifest update.
+
+This repository contains no Deno or TypeScript source. The parent owns the exaport
+prototype and the conformance-case generator. The Go side consumes frozen JSON.
 
 ## Gates
 

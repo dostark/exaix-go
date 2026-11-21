@@ -16,13 +16,24 @@ import (
 const exitFailure = 1
 
 var requiredSkills = []string{
+	"plan",
+	"review-phase-plan",
+	"next-steps",
 	"go-development",
 	"go-tdd-workflow",
 	"go-test-development",
 	"go-review-code",
+	"review-phase-code",
+	"remediate-plan-gaps",
+	"remediate-code-gaps",
+	"fix-bug",
+	"refactor",
+	"explore",
+	"audit-security",
 	"conformance-corpus",
 	"commit",
-	"next-steps",
+	"self-improvement",
+	"doc",
 }
 
 var requiredAliases = map[string]string{

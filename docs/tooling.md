@@ -2,6 +2,9 @@
 
 `exaix-go` uses one gate list for the local hook and CI. No Deno command runs here.
 
+The repository contains no Deno or TypeScript source. The parent owns the exaport prototype
+and the conformance-case generator. The Go tools consume frozen JSON and Go modules only.
+
 ## Pinned linter
 
 [tools/lint/lock.json](../tools/lint/lock.json) pins `golangci-lint` 2.15.0, built with Go 1.27.0.
@@ -67,6 +70,15 @@ licences, rejected alternatives and the D28-pending corrections are in
 `make inventory` classifies the committed example. `make inventory-close` requires the
 verified replay, spec results and phase catalog. The format and the two modes are
 documented in [port/inventory/README.md](../port/inventory/README.md).
+
+## Skill chain
+
+The Go skill chain mirrors the parent and is canonical in `.agents/skills`:
+`plan`, `review-phase-plan`, `next-steps`, `go-development`, `go-tdd-workflow`,
+`go-test-development`, `go-review-code`, `review-phase-code`, `remediate-plan-gaps`,
+`remediate-code-gaps`, `fix-bug`, `refactor`, `explore`, `audit-security`,
+`conformance-corpus`, `commit`, `self-improvement` and `doc`. `tools/agentsdoc` validates
+their frontmatter and links.
 
 ## Conformance replay
 

@@ -16,6 +16,14 @@ qwen_skill: next-steps
 
 # Next steps
 
+This is the Go variant of the parent step loop. The chain is:
+
+`plan` → `review-phase-plan` → `next-steps` → `review-phase-code` → `remediate-plan-gaps`
+or `remediate-code-gaps` → `commit` → `self-improvement`.
+
+The parent owns the private planning tree and the conformance-case generator. This
+repository contains no Deno or TypeScript source.
+
 ## Per step
 
 1. Read the step's actions, success criteria and planned tests from the parent plan.
@@ -25,6 +33,7 @@ qwen_skill: next-steps
 5. Run `make check` and the step's focused tests.
 6. Re-read the criteria and annotate each with evidence.
 7. Commit through the parent plan-step orchestrator.
+8. After the step, run the review or self-improvement skill when the step exposes a gap.
 
 ## Stop conditions
 
