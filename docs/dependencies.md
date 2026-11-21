@@ -15,6 +15,10 @@
 their BSD-3-Clause licences. `github.com/google/go-cmp` is an indirect BSD-3-Clause test
 dependency.
 
+Only these modules may be imported directly: the standard library, this module, the two
+libraries above. The `default` rule in `.golangci.yml` enforces the list through
+`depguard`. Adding a module means a decision here and a rule change in the same commit.
+
 ## Decision
 
 - **YAML:** use `goccy/go-yaml` with the presence-aware normalization in

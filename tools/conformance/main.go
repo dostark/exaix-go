@@ -183,7 +183,8 @@ func validateManifest(manifest generationManifest) error {
 }
 
 func loadCase(directory string, entry caseEntry) (caseFile, error) {
-	if !caseIDPattern.MatchString(entry.ID) || entry.File != filepath.ToSlash(filepath.Join("cases", entry.ID+".json")) {
+	expectedFile := filepath.ToSlash(filepath.Join("cases", entry.ID+".json"))
+	if !caseIDPattern.MatchString(entry.ID) || entry.File != expectedFile {
 		return caseFile{}, fmt.Errorf("invalid case path %s", entry.File)
 	}
 	data, err := readContained(directory, entry.File)
@@ -264,7 +265,7 @@ func ParseAcceptance(content string) []string {
 		rest = rest[:next[0]]
 	}
 	var items []string
-	for _, line := range strings.Split(rest, "\n") {
+	for line := range strings.SplitSeq(rest, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "- ") || strings.HasPrefix(trimmed, "* ") {
 			item := strings.TrimSpace(trimmed[2:])

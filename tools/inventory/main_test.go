@@ -66,7 +66,8 @@ func TestDuplicateAndExportCoverage(t *testing.T) {
 		t.Fatalf("missing coverage: %v", problems)
 	}
 	item.Symbol = "Unknown"
-	if problems := validate(validInventory(item), contextFor(), classify); !has(problems, "not in the frozen export list") {
+	problems := validate(validInventory(item), contextFor(), classify)
+	if !has(problems, "not in the frozen export list") {
 		t.Fatalf("missing export check: %v", problems)
 	}
 }
@@ -178,6 +179,7 @@ func TestCommittedExample(t *testing.T) {
 }
 
 func repoRoot(t *testing.T) string {
+	t.Helper()
 	dir, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)

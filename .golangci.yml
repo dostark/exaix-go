@@ -3,22 +3,69 @@ version: "2"
 run:
   timeout: 5m
 
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+  uniq-by-line: false
+
 linters:
   default: none
   enable:
+    - bodyclose
+    - contextcheck
+    - copyloopvar
     - depguard
     - dupl
+    - dupword
+    - durationcheck
     - errcheck
+    - errname
+    - errorlint
+    - exhaustive
+    - forbidigo
+    - forcetypeassert
+    - funlen
+    - gochecknoglobals
+    - gochecknoinits
+    - gocheckcompilerdirectives
     - gocognit
+    - goconst
     - gocritic
     - gocyclo
+    - godoclint
+    - godot
+    - gomoddirectives
     - gosec
     - govet
     - ineffassign
+    - intrange
+    - lll
+    - makezero
+    - misspell
     - mnd
+    - modernize
+    - nakedret
+    - nestif
+    - nilerr
+    - nilnil
+    - noctx
+    - nolintlint
+    - perfsprint
+    - prealloc
+    - predeclared
+    - reassign
     - revive
+    - sloglint
     - staticcheck
+    - thelper
+    - tparallel
+    - unconvert
+    - unparam
     - unused
+    - usestdlibvars
+    - usetesting
+    - wastedassign
+    - whitespace
   settings:
     depguard:
       rules:
@@ -46,15 +93,59 @@ linters:
             - pkg: github.com/dostark/exaix-go/internal/core/l1
               desc: "Layer 0 must not import Layer 1."
         default:
-          list-mode: lax
+          list-mode: strict
           files:
             - $all
           allow:
             - $gostd
+            - github.com/dostark/exaix-go
+            - github.com/goccy/go-yaml
+            - github.com/pelletier/go-toml/v2
+    errcheck:
+      check-type-assertions: true
+    exhaustive:
+      default-signifies-exhaustive: true
+    forbidigo:
+      forbid:
+        - pattern: ^(fmt\.Print(f|ln)?|print|println)$
+          msg: Write to an injected writer or use log/slog.
+        - pattern: ^log\.(Print|Fatal|Panic)(f|ln)?$
+          msg: Use log/slog.
+    funlen:
+      lines: 100
+      statements: -1
+      ignore-comments: true
+    goconst:
+      min-len: 4
+      min-occurrences: 3
     gocognit:
       min-complexity: 15
+    gocritic:
+      enabled-tags:
+        - diagnostic
+        - style
     gocyclo:
       min-complexity: 15
+    godoclint:
+      default: basic
+      enable:
+        - require-doc
+        - require-pkg-doc
+      options:
+        require-doc:
+          ignore-unexported: true
+    godot:
+      scope: declarations
+      capital: true
+    gomoddirectives:
+      replace-local: true
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment
+    lll:
+      line-length: 120
+      tab-width: 4
     mnd:
       checks:
         - argument
@@ -63,11 +154,52 @@ linters:
         - operation
         - return
         - assign
+    nakedret:
+      max-func-lines: 0
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+      allow-unused: false
     revive:
       rules:
+        - name: argument-limit
+          arguments: [7]
+        - name: blank-imports
+        - name: bool-literal-in-expr
+        - name: comment-spacings
+        - name: constant-logical-expr
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: dot-imports
+        - name: duplicated-imports
+        - name: early-return
+        - name: empty-block
+        - name: error-naming
+        - name: error-return
+        - name: error-strings
+        - name: errorf
         - name: exported
           arguments:
             - disableStutteringCheck
+        - name: function-result-limit
+          arguments: [3]
+        - name: increment-decrement
+        - name: indent-error-flow
+        - name: package-comments
+        - name: range
+        - name: receiver-naming
+        - name: redefines-builtin-id
+        - name: superfluous-else
+        - name: time-naming
+        - name: unreachable-code
+        - name: unused-parameter
+        - name: var-declaration
+    sloglint:
+      no-mixed-args: true
+      static-msg: true
+    staticcheck:
+      checks:
+        - all
   exclusions:
     generated: lax
     paths:
@@ -78,10 +210,25 @@ linters:
       - path: _test\.go
         linters:
           - dupl
-          - mnd
+          - funlen
+          - goconst
+          - godoclint
           - gosec
+          - mnd
+      - path: ^(tools|cmd|editionstub)/
+        linters:
+          - forbidigo
 
 formatters:
   enable:
     - gofmt
+    - gofumpt
     - goimports
+  settings:
+    gofumpt:
+      extra:
+        group-params: true
+        clothe-returns: true
+    goimports:
+      local-prefixes:
+        - github.com/dostark/exaix-go

@@ -8,6 +8,7 @@ import (
 )
 
 func repoRoot(t *testing.T) string {
+	t.Helper()
 	dir, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
@@ -25,6 +26,7 @@ func repoRoot(t *testing.T) string {
 }
 
 func committed(t *testing.T) document {
+	t.Helper()
 	value, err := load(filepath.Join(repoRoot(t), "port", "decisions", "parser_cases.json"))
 	if err != nil {
 		t.Fatal(err)

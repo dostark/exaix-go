@@ -13,33 +13,40 @@ import (
 	"strings"
 )
 
-const exitFailure = 1
+const (
+	exitFailure = 1
+	agentsDir   = ".agents"
+)
 
-var requiredSkills = []string{
-	"plan",
-	"review-phase-plan",
-	"next-steps",
-	"go-development",
-	"go-tdd-workflow",
-	"go-test-development",
-	"go-review-code",
-	"review-phase-code",
-	"remediate-plan-gaps",
-	"remediate-code-gaps",
-	"fix-bug",
-	"refactor",
-	"explore",
-	"audit-security",
-	"conformance-corpus",
-	"commit",
-	"self-improvement",
-	"doc",
+func requiredSkills() []string {
+	return []string{
+		"plan",
+		"review-phase-plan",
+		"next-steps",
+		"go-development",
+		"go-tdd-workflow",
+		"go-test-development",
+		"go-review-code",
+		"review-phase-code",
+		"remediate-plan-gaps",
+		"remediate-code-gaps",
+		"fix-bug",
+		"refactor",
+		"explore",
+		"audit-security",
+		"conformance-corpus",
+		"commit",
+		"self-improvement",
+		"doc",
+	}
 }
 
-var requiredAliases = map[string]string{
-	".claude":                         ".agents",
-	".cursor":                         ".agents",
-	".github/copilot-instructions.md": "../AGENTS.md",
+func requiredAliases() map[string]string {
+	return map[string]string{
+		".claude":                         agentsDir,
+		".cursor":                         agentsDir,
+		".github/copilot-instructions.md": "../AGENTS.md",
+	}
 }
 
 var (
@@ -99,12 +106,12 @@ func validate(root, parent string) []string {
 
 func skills(root string) []string {
 	var problems []string
-	for _, name := range requiredSkills {
-		path := filepath.Join(root, ".agents", "skills", name, "SKILL.md")
+	for _, name := range requiredSkills() {
+		path := filepath.Join(root, agentsDir, "skills", name, "SKILL.md")
 		// #nosec G304 -- The skill path is fixed under the repository root.
 		data, err := os.ReadFile(path)
 		if err != nil {
-			problems = append(problems, fmt.Sprintf("missing skill: %s", name))
+			problems = append(problems, "missing skill: "+name)
 			continue
 		}
 		fields, err := frontmatter(string(data))
@@ -168,7 +175,8 @@ func denoCommands(root string) []string {
 				context += " " + strings.ToLower(lines[index-1])
 			}
 			if !strings.Contains(context, "parent") {
-				problems = append(problems, fmt.Sprintf("%s: unlabelled parent Deno command: %s", filepath.ToSlash(relative), strings.TrimSpace(line)))
+				problems = append(problems, fmt.Sprintf("%s: unlabelled parent Deno command: %s",
+					filepath.ToSlash(relative), strings.TrimSpace(line)))
 			}
 		}
 	}
@@ -177,7 +185,7 @@ func denoCommands(root string) []string {
 
 func aliases(root string) []string {
 	var problems []string
-	for alias, target := range requiredAliases {
+	for alias, target := range requiredAliases() {
 		actual, err := os.Readlink(filepath.Join(root, alias))
 		if err != nil || filepath.Clean(actual) != target {
 			problems = append(problems, fmt.Sprintf("%s must resolve to %s", alias, target))
@@ -188,7 +196,7 @@ func aliases(root string) []string {
 
 func markdownFiles(root string) ([]string, error) {
 	files := []string{filepath.Join(root, "AGENTS.md"), filepath.Join(root, "README.md")}
-	for _, tree := range []string{"docs", ".agents", ".github"} {
+	for _, tree := range []string{"docs", agentsDir, ".github"} {
 		err := filepath.WalkDir(filepath.Join(root, tree), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -219,7 +227,7 @@ func links(root, parent, file string) []string {
 	directory := filepath.Dir(file)
 	var problems []string
 	for _, match := range linkPattern.FindAllStringSubmatch(string(data), -1) {
-		target := strings.Split(match[1], "#")[0]
+		target, _, _ := strings.Cut(match[1], "#")
 		if skipTarget(target) {
 			continue
 		}

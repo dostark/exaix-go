@@ -17,6 +17,7 @@ import (
 const (
 	exitFailure = 1
 	schema      = 1
+	kindString  = "string"
 )
 
 type expected struct {
@@ -147,7 +148,7 @@ func normalize(raw any) value {
 	case nil:
 		return value{Kind: "null"}
 	case string:
-		return value{Kind: "string", Text: item}
+		return value{Kind: kindString, Text: item}
 	case bool:
 		return value{Kind: "bool", Bool: item}
 	case map[string]any:
@@ -186,7 +187,7 @@ func normalizeScalar(raw any) value {
 	case toml.LocalTime:
 		return value{Kind: "time", Text: item.String()}
 	default:
-		return value{Kind: "string", Text: fmt.Sprint(item)}
+		return value{Kind: kindString, Text: fmt.Sprint(item)}
 	}
 }
 
@@ -197,7 +198,7 @@ func compare(want expected, got value) error {
 	switch want.Kind {
 	case "null", "absent":
 		return nil
-	case "string":
+	case kindString:
 		return compareString(want, got.Text)
 	case "bool":
 		return compareBool(want, got.Bool)

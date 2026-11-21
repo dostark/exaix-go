@@ -164,6 +164,9 @@ touches one of these, check the others in the same commit:
 - the Go toolchain version in `go.mod`, the workflow file, the README environment setup
   and [docs/tooling.md](../../../docs/tooling.md)
 - the target list in the `Makefile` and the gate list in the README and tooling document
+- the enabled linters and limits in `.golangci.yml`, the parity table in
+  [docs/tooling.md](../../../docs/tooling.md) and the style rules in
+  [docs/style.md](../../../docs/style.md)
 
 ## Output format
 

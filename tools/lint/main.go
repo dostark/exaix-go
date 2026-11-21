@@ -4,12 +4,14 @@ package main
 import (
 	"archive/tar"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -93,7 +95,7 @@ func hashFile(path string) (string, error) {
 }
 
 func download(url, path string) error {
-	request, err := http.NewRequest(http.MethodGet, url, nil)
+	request, err := http.NewRequestWithContext(context.Background(), http.MethodGet, url, http.NoBody)
 	if err != nil {
 		return err
 	}
@@ -170,7 +172,10 @@ func ensure(base string, lock toolLock, selected asset) (string, error) {
 
 func cached(target string, selected asset) (bool, error) {
 	if _, err := os.Stat(target); err != nil {
-		return false, nil
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
 	}
 	hash, err := hashFile(target)
 	if err != nil || hash != selected.BinarySHA256 {
@@ -208,10 +213,12 @@ func install(target string, lock toolLock, selected asset) error {
 		return err
 	}
 	defer func() { _ = os.Remove(archive) }()
-	if err := download(lock.BaseURL+"/"+selected.Archive, archive); err != nil {
+	err = download(lock.BaseURL+"/"+selected.Archive, archive)
+	if err != nil {
 		return err
 	}
-	if err := verify(archive, selected.SHA256, "archive"); err != nil {
+	err = verify(archive, selected.SHA256, "archive")
+	if err != nil {
 		return err
 	}
 	binary, err := temporary(filepath.Dir(target), "binary-*")
@@ -259,7 +266,7 @@ func printVersion() error {
 		return err
 	}
 	// #nosec G204 -- The binary path comes from the verified lock.
-	output, err := exec.Command(binary, "--version").CombinedOutput()
+	output, err := exec.CommandContext(context.Background(), binary, "--version").CombinedOutput()
 	if err != nil {
 		return err
 	}
@@ -289,7 +296,7 @@ func main() {
 		args = []string{"run"}
 	}
 	// #nosec G204,G702 -- The binary path comes from the verified tool lock.
-	command := exec.Command(binary, args...)
+	command := exec.CommandContext(context.Background(), binary, args...)
 	command.Stdin = os.Stdin
 	command.Stdout = os.Stdout
 	command.Stderr = os.Stderr

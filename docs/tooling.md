@@ -79,15 +79,89 @@ Nonempty output or a tool error fails the gate.
 
 ## Lint configuration
 
-`.golangci.yml` enables `staticcheck`, `errcheck`, `govet`, `ineffassign`, `unused`,
-`revive` exported comments, `gocritic`, `gocyclo`, `gocognit`, `dupl`, `mnd`, `gosec`
-and `depguard`. Cyclomatic and cognitive complexity both stop at 15. The formatter
-section enables `gofmt` and `goimports`.
+`.golangci.yml` is the single linter configuration. It turns every linter off, then
+enables the list below by name, so a new default in a later `golangci-lint` release never
+changes a gate. Every finding is an error. The run reports all findings: there is no
+per-linter or per-line cap, because a capped report hides a violation.
 
-`depguard` enforces the leaf, schema and Layer 0 import rules described in
-[layout.md](layout.md). Test files exclude `dupl`, `mnd` and `gosec` because fixture
-setup repeats intentionally and tests use named numeric inputs. Generated, example and
-third-party directories are excluded when they appear.
+The set mirrors the TypeScript rule catalog (`unslop-ts` and the Exaix `lint-policy`
+catalog) wherever a Go equivalent exists. The numeric limits are the same:
+
+| Concern | TypeScript rule | Go control | Setting |
+| --- | --- | --- | --- |
+| Cyclomatic complexity | `max-cyclomatic-complexity` | `gocyclo` | 15 |
+| Cognitive complexity | `max-cognitive-complexity` | `gocognit` | 15 |
+| Function length | `max-function-lines` | `funlen` | 100 lines, comments and blank lines not counted |
+| Parameter count | `max-params` | `revive` `argument-limit` | 7 |
+| Result count | none | `revive` `function-result-limit` | 3 |
+| Magic literals | `magic-literals` | `mnd`, `goconst` | `goconst`: length 4, three occurrences |
+| Duplicate code | `duplicate-code` | `dupl` | default token threshold |
+| Line width | the TypeScript formatter line width | `lll`, `gofumpt` | 120 columns, tab width 4 |
+| Module documentation | `require-module-header` | `godoclint`, `revive` `package-comments` | package comment required |
+| Exported documentation | module and symbol headers | `godoclint`, `revive` `exported` | exported symbols documented, starting with their name |
+| Comment prose | `decorative-comment`, comment style | `godot`, `dupword`, `misspell`, `revive` `comment-spacings` | sentences end in a period and start with a capital |
+| Suppressions | `ignore-needs-reason`, `no-forbidden-lint-ignore` | `nolintlint`, `gocritic` `whyNoLint` | a directive names its linter, gives a reason and is never stale |
+| Type assertions | `no-chained-type-assertions`, `require-safety-comment` | `forcetypeassert`, `errcheck` `check-type-assertions` | an assertion is always checked |
+| Import boundaries | `import-boundaries`, `package-boundary` | `depguard`, `tools/layercheck` | see below |
+| Import cycles | `import-cycles` | the Go compiler | not configurable |
+| Dead code | `unused-exports`, `unused-files` | `unused`, `unparam`, `unconvert` | unexported and unused parameters only |
+| Test quality | the `test` scope rules | `thelper`, `tparallel`, `usetesting` | helpers call `t.Helper()` |
+| Logging | none | `forbidigo`, `sloglint` | no `fmt.Print*`, `print` or `log.Print*` outside `tools/`, `cmd/` and `editionstub/` |
+| Security | audit rules | `gosec`, `noctx`, `bodyclose`, `contextcheck` | defaults |
+
+The set also holds Go-specific checks with no TypeScript counterpart: `errorlint`,
+`errname`, `nilerr`, `nilnil`, `exhaustive`, `copyloopvar`, `intrange`, `makezero`,
+`prealloc`, `perfsprint`, `predeclared`, `reassign`, `modernize`, `nakedret`, `nestif`,
+`whitespace`, `wastedassign`, `durationcheck`, `usestdlibvars`, `gochecknoglobals`,
+`gochecknoinits`, `gocheckcompilerdirectives` and `gomoddirectives`. `govet` runs every
+analyzer except `fieldalignment`. `staticcheck` runs every check group.
+
+`depguard` allows `leaf` only the standard library, `schemas` the standard library and
+`internal/leaf`, and `l0` everything except `internal/core/l1`, as described in
+[layout.md](layout.md). All other code may import only the standard library, this module,
+`github.com/goccy/go-yaml` and `github.com/pelletier/go-toml/v2`. A new dependency needs
+an entry in [dependencies.md](dependencies.md) and in the `default` rule in the same
+commit.
+
+Test files exclude `dupl`, `funlen`, `goconst`, `godoclint`, `gosec` and `mnd`, because
+fixtures repeat intentionally and tests use named numeric inputs. Files under `tools/`,
+`cmd/` and `editionstub/` are command-line programs and may print, so they are exempt from
+`forbidigo`. The `editionstub` module replaces this module with its parent directory, so
+`gomoddirectives` allows a local `replace`.
+Generated, example and third-party directories are excluded when they appear.
+
+The formatters are `gofmt`, `gofumpt` with its extra rules, and `goimports`. `goimports`
+puts this module's imports in their own group.
+
+A suppression is the only way to accept a finding. Write `//nolint:<linter> // <reason>`.
+`nolintlint` rejects a directive with no reason, no linter name, or no matching finding.
+A `gosec` finding uses `// #nosec <rule> -- <reason>` instead.
+
+### Not adopted
+
+- `wrapcheck`: forces a wrap at every package boundary. The style rule wraps with `%w`
+  only when the caller must inspect the error. `errorlint` covers the inspection rules.
+- `paralleltest` and `testpackage`: tests sit next to their package and share fixtures, so
+  a blanket `t.Parallel()` and an external test package add churn without a defect class.
+- `revive` `deep-exit`: a command's `fail` helper calls `os.Exit` by design.
+- The `gocritic` performance tag: `hugeParam` and `rangeValCopy` ask for pointers to small
+  value types and add noise.
+
+### Not covered by a Go linter
+
+These TypeScript rules need a custom Go analyzer, or have no Go meaning:
+
+- `ephemeral-comment`, `long-comment` and the comment sentence limits in the Exaix
+  style guide. A comment may name a phase or step today; only review catches it.
+- `duplicate-constant` and `constant-restatement`. `goconst` covers repeated literals in
+  one package only.
+- `no-explicit-unknown` and `no-unsafe-dictionary`. Nothing blocks `any` or
+  `map[string]any` in a signature.
+- `unused-exports` for an exported symbol that no package imports.
+- The rule-ceiling ratchet and the health report. The Go tree has no parked rule, so every
+  rule runs at zero.
+- The rules about `typeof`, `Promise<Response>`, `@ts-*` pragmas, import placement and
+  re-exports. They have no Go equivalent.
 
 Both the root module and the nested `editionstub` module run the same linter and
 formatters.

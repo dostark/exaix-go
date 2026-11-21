@@ -2,6 +2,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"go/build"
 	"go/parser"
@@ -32,11 +33,13 @@ type diagnostic struct {
 	detail string
 }
 
-var targets = []target{
-	{"linux", "amd64"},
-	{"linux", "arm64"},
-	{"darwin", "arm64"},
-	{"windows", "amd64"},
+func targets() []target {
+	return []target{
+		{"linux", "amd64"},
+		{"linux", "arm64"},
+		{"darwin", "arm64"},
+		{"windows", "amd64"},
+	}
 }
 
 func main() {
@@ -49,7 +52,7 @@ func main() {
 		fail(err)
 	}
 	found := map[string]diagnostic{}
-	for _, target := range targets {
+	for _, target := range targets() {
 		for _, module := range modules {
 			for _, item := range moduleDiagnostics(module, target) {
 				found[item.file+"\x00"+item.rule+"\x00"+item.detail] = item
@@ -95,7 +98,7 @@ func repoRoot() (string, error) {
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return "", fmt.Errorf("tools/layercheck not found")
+			return "", errors.New("tools/layercheck not found")
 		}
 		dir = parent
 	}
@@ -123,10 +126,10 @@ func modulePath(goMod string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "module ") {
-			return strings.TrimSpace(strings.TrimPrefix(line, "module ")), nil
+		if rest, found := strings.CutPrefix(line, "module "); found {
+			return strings.TrimSpace(rest), nil
 		}
 	}
 	return "", fmt.Errorf("module path missing in %s", goMod)
@@ -188,6 +191,7 @@ func fileDiagnostics(module module, context build.Context, path string, entry fs
 	relativeFile = filepath.ToSlash(relativeFile)
 	file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
 	if err != nil {
+		//nolint:nilerr // A file that does not parse becomes a diagnostic, not a tool failure.
 		return []diagnostic{{file: relativeFile, rule: "parse", detail: err.Error()}}, nil
 	}
 	var items []diagnostic
@@ -206,10 +210,14 @@ func importDiagnostics(module module, relativeDir, relativeFile, importPath stri
 	internal := isUnderImport(importPath, module.path+"/internal")
 	switch {
 	case isUnderPath(relativeDir, "internal/leaf") && internal:
-		items = append(items, diagnostic{relativeFile, "leaf", "leaf packages import no internal package: " + importPath})
+		items = append(items, diagnostic{
+			relativeFile, "leaf", "leaf packages import no internal package: " + importPath,
+		})
 	case isUnderPath(relativeDir, "internal/schemas") && internal &&
 		!isUnderImport(importPath, module.path+"/internal/leaf"):
-		items = append(items, diagnostic{relativeFile, "schemas", "schemas may import only internal/leaf: " + importPath})
+		items = append(items, diagnostic{
+			relativeFile, "schemas", "schemas may import only internal/leaf: " + importPath,
+		})
 	}
 	if isUnderPath(relativeDir, "internal/core/l0") {
 		if isUnderImport(importPath, module.path+"/internal/core/l1") {

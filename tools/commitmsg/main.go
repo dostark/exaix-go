@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -17,13 +18,20 @@ const exitFailure = 1
 var (
 	subjectPattern = regexp.MustCompile(`^(feat|fix|chore|docs|test|refactor|perf|build|ci)(\([a-z0-9-]+\))?: .+$`)
 	planPattern    = regexp.MustCompile(`^[^#]+\.md#\d+$`)
-	requiredFields = []string{"what", "rationale", "tests", "who", "impact"}
-	knownFields    = map[string]bool{
-		"what": true, "rationale": true, "tests": true, "who": true, "impact": true,
-		"plan": true, "conversation_id": true, "links": true, "prompt": true,
-		"tool_audit": true, "model": true,
-	}
 )
+
+func requiredFields() []string {
+	return []string{"what", "rationale", "tests", "who", "impact"}
+}
+
+func isKnownField(name string) bool {
+	switch name {
+	case "what", "rationale", "tests", "who", "impact",
+		"plan", "conversation_id", "links", "prompt", "tool_audit", "model":
+		return true
+	}
+	return false
+}
 
 func main() {
 	files := flag.Int("files", 0, "number of changed files")
@@ -73,7 +81,7 @@ func validate(message []byte, files int) error {
 		return fmt.Errorf("invalid subject %q", subject)
 	}
 	fields := parseFields(lines[start:])
-	for _, name := range requiredFields {
+	for _, name := range requiredFields() {
 		if strings.TrimSpace(fields[name]) == "" {
 			return fmt.Errorf("missing %s: field", name)
 		}
@@ -85,7 +93,7 @@ func validate(message []byte, files int) error {
 		return err
 	}
 	if plan := strings.TrimSpace(fields["plan"]); plan != "" && !planPattern.MatchString(plan) {
-		return fmt.Errorf("plan: must be <path>.md#<step>")
+		return errors.New("plan: must be <path>.md#<step>")
 	}
 	return nil
 }
@@ -106,13 +114,13 @@ func parseFields(lines []string) map[string]string {
 	return fields
 }
 
-func field(line string) (string, string, bool) {
+func field(line string) (name, value string, ok bool) {
 	index := strings.Index(line, ":")
 	if index <= 0 {
 		return "", "", false
 	}
-	name := line[:index]
-	if !knownFields[name] {
+	name = line[:index]
+	if !isKnownField(name) {
 		return "", "", false
 	}
 	return name, strings.TrimSpace(line[index+1:]), true
@@ -120,7 +128,7 @@ func field(line string) (string, string, bool) {
 
 func countBullets(value string) int {
 	count := 0
-	for _, line := range strings.Split(value, "\n") {
+	for line := range strings.SplitSeq(value, "\n") {
 		if strings.HasPrefix(strings.TrimSpace(line), "- ") {
 			count++
 		}
@@ -131,7 +139,7 @@ func countBullets(value string) int {
 func validateImpact(what, impact string) error {
 	whatLower := strings.ToLower(what)
 	entries := 0
-	for _, part := range strings.Split(impact, ";") {
+	for part := range strings.SplitSeq(impact, ";") {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
@@ -187,7 +195,7 @@ func changedFiles(sha string) (int, error) {
 		return 0, err
 	}
 	count := 0
-	for _, line := range strings.Split(output, "\n") {
+	for line := range strings.SplitSeq(output, "\n") {
 		if strings.TrimSpace(line) != "" {
 			count++
 		}
@@ -197,7 +205,7 @@ func changedFiles(sha string) (int, error) {
 
 func git(args ...string) (string, error) {
 	// #nosec G204 -- The arguments are fixed git options and a validated revision range.
-	command := exec.Command("git", args...)
+	command := exec.CommandContext(context.Background(), "git", args...)
 	output, err := command.Output()
 	return string(output), err
 }
