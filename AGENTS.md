@@ -61,6 +61,12 @@ in an ordinary clone and in a submodule checkout.
 Run `go version` before any gate. It must print `go1.27.4`. When `go` is missing, follow the
 [environment setup](README.md#environment-setup) and stop: do not skip a gate for a missing tool.
 
+## Prose
+
+Write Go comments, skill text, status messages and commit message bodies in ASD-STE100 and
+the Exaix STE Extension v1. The limits are in
+[docs/style.md](docs/style.md#comments-and-prose). Review enforces them: no gate does yet.
+
 ## Tests
 
 Place Go tests next to the package under test as `_test.go`. Use table-driven tests.
