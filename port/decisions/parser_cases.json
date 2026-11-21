@@ -1,0 +1,172 @@
+{
+  "schema_version": 1,
+  "reference": {
+    "yaml": "@std/yaml@1.2.0",
+    "toml": "@std/toml@1.0.11",
+    "go_yaml": "github.com/goccy/go-yaml v1.19.2",
+    "go_toml": "github.com/pelletier/go-toml/v2 v2.4.3"
+  },
+  "cases": [
+    {
+      "parser": "yaml",
+      "id": "yaml-yes",
+      "input": "yes",
+      "expected": {"kind": "string", "value": "yes"}
+    },
+    {
+      "parser": "yaml",
+      "id": "yaml-on",
+      "input": "on",
+      "expected": {"kind": "string", "value": "on"}
+    },
+    {
+      "parser": "yaml",
+      "id": "yaml-octal",
+      "input": "0o12",
+      "expected": {"kind": "int", "value": "10"},
+      "d28": true,
+      "reference": {"kind": "string", "value": "0o12"}
+    },
+    {
+      "parser": "yaml",
+      "id": "yaml-exponent",
+      "input": "1e3",
+      "expected": {"kind": "string", "value": "1e3"},
+      "d28": true,
+      "reference": {"kind": "int", "value": "1000"}
+    },
+    {
+      "parser": "yaml",
+      "id": "yaml-date",
+      "input": "2020-01-01",
+      "expected": {"kind": "string", "value": "2020-01-01"},
+      "d28": true,
+      "reference": {"kind": "datetime", "value": "2020-01-01T00:00:00Z"}
+    },
+    {
+      "parser": "yaml",
+      "id": "yaml-duplicate",
+      "input": "a: 1\na: 2",
+      "expected": {"kind": "error", "error": "syntax"},
+      "d28": true,
+      "reference": {"kind": "accepted"}
+    },
+    {
+      "parser": "yaml",
+      "id": "yaml-multiline",
+      "input": "a: |\n  line1\n  line2\n",
+      "expected": {"kind": "string", "value": "line1\nline2\n"},
+      "path": ["a"]
+    },
+    {
+      "parser": "yaml",
+      "id": "yaml-invalid",
+      "input": "a: [1, 2",
+      "expected": {"kind": "error", "error": "syntax"}
+    },
+    {
+      "parser": "yaml",
+      "id": "yaml-big-int",
+      "input": "9007199254740993",
+      "expected": {"kind": "int", "value": "9007199254740993"},
+      "d28": true,
+      "reference": {"kind": "int", "value": "9007199254740992"}
+    },
+    {
+      "parser": "yaml",
+      "id": "yaml-float",
+      "input": "1.5",
+      "expected": {"kind": "float", "value": "1.5"}
+    },
+    {
+      "parser": "yaml",
+      "id": "yaml-null",
+      "input": "a: null",
+      "path": ["a"],
+      "expected": {"kind": "null"}
+    },
+    {
+      "parser": "yaml",
+      "id": "yaml-absent",
+      "input": "b: 1",
+      "path": ["a"],
+      "expected": {"kind": "absent"}
+    },
+    {
+      "parser": "toml",
+      "id": "toml-offset",
+      "input": "a = 1979-05-27T07:32:00Z",
+      "path": ["a"],
+      "expected": {"kind": "datetime", "value": "1979-05-27T07:32:00Z"}
+    },
+    {
+      "parser": "toml",
+      "id": "toml-local-datetime",
+      "input": "a = 1979-05-27T07:32:00",
+      "path": ["a"],
+      "expected": {"kind": "local_datetime", "value": "1979-05-27T07:32:00"},
+      "d28": true,
+      "reference": {"kind": "string", "value": "host-local Date"}
+    },
+    {
+      "parser": "toml",
+      "id": "toml-local-date",
+      "input": "a = 1979-05-27",
+      "path": ["a"],
+      "expected": {"kind": "date", "value": "1979-05-27"},
+      "d28": true,
+      "reference": {"kind": "datetime", "value": "1979-05-27T00:00:00Z"}
+    },
+    {
+      "parser": "toml",
+      "id": "toml-local-time",
+      "input": "a = 07:32:00",
+      "path": ["a"],
+      "expected": {"kind": "time", "value": "07:32:00"},
+      "d28": true,
+      "reference": {"kind": "string", "value": "07:32:00"}
+    },
+    {
+      "parser": "toml",
+      "id": "toml-duplicate",
+      "input": "a = 1\na = 2",
+      "expected": {"kind": "error", "error": "syntax"},
+      "d28": true,
+      "reference": {"kind": "accepted"}
+    },
+    {
+      "parser": "toml",
+      "id": "toml-invalid",
+      "input": "a = 1\nb = [1, 2",
+      "expected": {"kind": "error", "error": "syntax"}
+    },
+    {
+      "parser": "toml",
+      "id": "toml-int",
+      "input": "a = 1",
+      "path": ["a"],
+      "expected": {"kind": "int", "value": "1"}
+    },
+    {
+      "parser": "toml",
+      "id": "toml-float",
+      "input": "a = 1.5",
+      "path": ["a"],
+      "expected": {"kind": "float", "value": "1.5"}
+    },
+    {
+      "parser": "toml",
+      "id": "toml-bool",
+      "input": "a = true",
+      "path": ["a"],
+      "expected": {"kind": "bool", "value": true}
+    },
+    {
+      "parser": "toml",
+      "id": "toml-absent",
+      "input": "b = 1",
+      "path": ["a"],
+      "expected": {"kind": "absent"}
+    }
+  ]
+}

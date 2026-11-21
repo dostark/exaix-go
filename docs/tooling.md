@@ -56,6 +56,12 @@ every commit in the supplied Git range, so a valid final message cannot hide an 
 failure. `make hooks` installs both the pre-commit and commit-msg hooks through the Git
 hook path.
 
+## Parser decisions
+
+`make parsers` replays the recorded YAML and TOML cases. The library choice, versions,
+licences, rejected alternatives and the D28-pending corrections are in
+[dependencies.md](dependencies.md).
+
 ## Factory inventory
 
 `make inventory` classifies the committed example. `make inventory-close` requires the
@@ -79,6 +85,7 @@ make lint-version # verified linter version
 make conformance  # replay the selected frozen suite
 make inventory    # classify the committed Factory inventory
 make inventory-close # require verified inventory evidence
+make parsers      # replay the YAML and TOML decision cases
 make hooks        # install the pre-commit and commit-msg hooks through the Git hook path
 ```
 
