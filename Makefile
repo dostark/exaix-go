@@ -6,9 +6,9 @@ TARGETS := linux/amd64 linux/arm64 darwin/arm64 windows/amd64
 HOOKS := $(shell git rev-parse --path-format=absolute --git-path hooks 2>/dev/null)
 VULN_DB ?= https://vuln.go.dev
 
-.PHONY: check ci check-index fmt agentsdoc layercheck vet tidy lint lint-version vuln test build stub hooks
+.PHONY: check ci check-index fmt agentsdoc layercheck conformance vet tidy lint lint-version vuln test build stub hooks
 
-check: check-index fmt agentsdoc layercheck vet tidy lint vuln test build stub
+check: check-index fmt agentsdoc layercheck conformance vet tidy lint vuln test build stub
 
 ci: check
 
@@ -41,6 +41,9 @@ agentsdoc:
 
 layercheck:
 	@GOWORK=off $(GO) run ./tools/layercheck
+
+conformance:
+	@GOWORK=off $(GO) run ./tools/conformance
 
 lint: lint-version
 	@set -eu; \

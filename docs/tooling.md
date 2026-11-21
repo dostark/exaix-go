@@ -56,14 +56,22 @@ every commit in the supplied Git range, so a valid final message cannot hide an 
 failure. `make hooks` installs both the pre-commit and commit-msg hooks through the Git
 hook path.
 
+## Conformance replay
+
+`make conformance` replays the selected `testdata/conformance/<suite>/suite.json`.
+The reader verifies the generation digest, every case digest, the reference parent and
+lockfile, the case set and the path rules before scoring. It ignores unpublished
+generations. The manual parent task is `deno task go-port:conformance`.
+
 ## Targets
 
 ```bash
-make check        # index, format, vet, tidy, lint, race, targets and stub
+make check        # index, format, docs, layers, conformance, vet, tidy, lint, scan, tests, targets and stub
 make ci           # the same list used by CI
 make lint         # pinned golangci-lint plus formatter checks
 make lint-version # verified linter version
-make hooks        # install the pre-commit hook through the Git hook path
+make conformance  # replay the selected frozen suite
+make hooks        # install the pre-commit and commit-msg hooks through the Git hook path
 ```
 
 `make check` refuses to run with unstaged tracked changes, because a staged snapshot
