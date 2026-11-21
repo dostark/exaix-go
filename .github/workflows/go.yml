@@ -10,21 +10,15 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      GOTOOLCHAIN: local
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
           go-version: "1.27.4"
           cache: false
-      - name: Build the module
-        run: go build ./...
-      - name: Build without the workspace
-        run: GOWORK=off go build ./...
-      - name: Test the module
-        run: go test ./...
-      - name: Build the edition stub
-        run: GOWORK=off go build ./...
-        working-directory: editionstub
-      - name: Run the edition stub
-        run: GOWORK=off go run .
-        working-directory: editionstub
+      - name: Run the shared Go gates
+        run: make ci

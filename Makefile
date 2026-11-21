@@ -1,0 +1,64 @@
+# Shared Go gates for exaix-go. The pre-commit hook and CI both call this file.
+GO ?= go
+GOFMT ?= $(shell $(GO) env GOROOT)/bin/gofmt
+GO_FILES := $(shell find . -name '*.go' -not -path './.build/*' -not -path './vendor/*')
+TARGETS := linux/amd64 linux/arm64 darwin/arm64 windows/amd64
+HOOKS := $(shell git rev-parse --path-format=absolute --git-path hooks 2>/dev/null)
+
+.PHONY: check ci check-index fmt vet tidy test build stub hooks
+
+check: check-index fmt vet tidy test build stub
+
+ci: check
+
+check-index:
+	@set -eu; \
+	if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then \
+	  git diff --quiet || { echo "Unstaged tracked changes are present. Stage or revert them before check."; exit 1; }; \
+	fi
+
+fmt:
+	@set -eu; \
+	unformatted="$$($(GOFMT) -l $(GO_FILES))"; \
+	if [ -n "$$unformatted" ]; then echo "gofmt needs to format:"; echo "$$unformatted"; exit 1; fi; \
+	unformatted="$$($(GO) tool goimports -l $(GO_FILES))"; \
+	if [ -n "$$unformatted" ]; then echo "goimports needs to format:"; echo "$$unformatted"; exit 1; fi
+
+vet:
+	@set -eu; \
+	GOWORK=off $(GO) vet ./...; \
+	(cd editionstub && GOWORK=off $(GO) vet ./...)
+
+tidy:
+	@set -eu; \
+	GOWORK=off $(GO) mod tidy -diff; \
+	GOWORK=off $(GO) mod verify; \
+	(cd editionstub && GOWORK=off $(GO) mod tidy -diff && GOWORK=off $(GO) mod verify)
+
+test:
+	@set -eu; \
+	GOWORK=off CGO_ENABLED=1 $(GO) test -race ./...
+
+build:
+	@set -eu; \
+	tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT INT TERM; \
+	GOWORK=off CGO_ENABLED=0 $(GO) build ./...; \
+	for target in $(TARGETS); do \
+	  os="$${target%/*}"; arch="$${target#*/}"; \
+	  echo "build $$os/$$arch"; \
+	  GOWORK=off CGO_ENABLED=0 GOOS="$$os" GOARCH="$$arch" $(GO) build -o "$$tmp/exaix-$$os-$$arch" ./cmd/exaix; \
+	done
+
+stub:
+	@set -eu; \
+	tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT INT TERM; \
+	(cd editionstub && GOWORK=off CGO_ENABLED=0 $(GO) build -o "$$tmp/editionstub" .); \
+	status=0; out="$$("$$tmp/editionstub")" || status=$$?; \
+	echo "$$out"; \
+	test "$$status" -eq 0 && test "$$out" = "edition stub ok" || { echo "edition stub failed with status $$status"; exit 1; }
+
+hooks:
+	@set -eu; \
+	mkdir -p "$(HOOKS)"; \
+	printf '#!/bin/sh\nexec make -C "%s" check\n' "$(CURDIR)" > "$(HOOKS)/pre-commit"; \
+	chmod +x "$(HOOKS)/pre-commit"
