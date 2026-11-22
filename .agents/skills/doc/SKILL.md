@@ -9,7 +9,7 @@ scope: dev
 title: "Document Go Work"
 description: Write Go documentation that links and validates.
 short_summary: "Write Go documentation that links and validates."
-version: "1.1.0"
+version: "1.2.0"
 topics: ["go", "workflow"]
 qwen_skill: doc
 ---
@@ -42,6 +42,7 @@ Doc target map
   Pinned modules, parser decisions     →  [dependencies](../../../docs/dependencies.md)
   Factory keep/redesign/omit/move      →  [factory model](../../../docs/factory-model.md)
   Go style and local additions         →  [style](../../../docs/style.md)
+  Terms, legacy meanings, divergences  →  [glossary](../../../docs/glossary.md)
   Agent branch, gate and work contract →  AGENTS.md
   Agent procedure for one task         →  .agents/skills/<name>/SKILL.md
   Repository overview and status       →  README.md
@@ -95,6 +96,9 @@ Do / Don't
 - ✅ Write `docs/` facts as facts of this repository. Plans, evidence and design history
   stay in the parent tree.
 - ❌ Add a Deno or TypeScript command to a Go document.
+- ❌ Name a development phase, a decision number, the TypeScript implementation or the parent
+  repository in `README.md` or `docs/`. Write them as production documentation. These
+  facts live in the parent `exaix-dev-docs/` tree.
 - ❌ Reference this repository from a parent public document.
 - ❌ Create a new `docs/` file when an existing file owns the topic.
 - ❌ Restate the layer table or the gate list in a skill.
@@ -128,8 +132,8 @@ gate proves the work, and where the plan lives. It stays short and links out.
 The documentation directory holds the durable facts: the layer table in [layout.md](../../../docs/layout.md),
 the gate and pin details in [tooling.md](../../../docs/tooling.md), the module decisions in
 [dependencies.md](../../../docs/dependencies.md), the classification vocabulary in
-[factory-model.md](../../../docs/factory-model.md) and the style additions in
-[style.md](../../../docs/style.md).
+[factory-model.md](../../../docs/factory-model.md), the style additions in
+[style.md](../../../docs/style.md) and the terms in [glossary.md](../../../docs/glossary.md).
 
 **Go doc comments** hold the package and API contract. An exported identifier has a doc
 comment that starts with its name. A package with no obvious home file gets `doc.go`.
@@ -164,6 +168,8 @@ touches one of these, check the others in the same commit:
 - the Go toolchain version in `go.mod`, the workflow file, the README environment setup
   and [docs/tooling.md](../../../docs/tooling.md)
 - the target list in the `Makefile` and the gate list in the README and tooling document
+- a term that a document defines, its entry in [docs/glossary.md](../../../docs/glossary.md) and
+  the divergence table there
 - the enabled linters and limits in `.golangci.yml`, the parity table in
   [docs/tooling.md](../../../docs/tooling.md) and the style rules in
   [docs/style.md](../../../docs/style.md)

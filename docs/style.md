@@ -65,19 +65,17 @@ func NewPlanner(logger *slog.Logger, store Store) *Planner {
   variable for a setting.
 - Read the environment only at the edge: `cmd/`, `runtime/` and `tools/`. Layer 0 imports no
   `os`, and `tools/layercheck` enforces that.
-- A variable that the runtime reads keeps its parent name, such as `EXA_LLM_PROVIDER`, so the
-  TypeScript and Go hosts read the same variables. A test-only variable starts with
-  `EXA_TEST_`. A variable of a Go tool starts with `EXAIX_GO_`, for example
-  `EXAIX_GO_LINT_CACHE`.
+- A variable that the runtime reads uses the `EXA_` prefix, such as `EXA_LLM_PROVIDER`. A
+  test-only variable starts with `EXA_TEST_`. A variable of a Go tool starts with
+  `EXAIX_GO_`, for example `EXAIX_GO_LINT_CACHE`.
 - Document every variable in [tooling.md](tooling.md) in the same commit that adds it.
 
 ## Paths
 
 - Build and validate every workspace path in one package. No caller joins workspace segments
   by hand, and no caller opens a path from a request without validation.
-- The TypeScript reference validates paths in `PathResolver`, in
-  `packages/portal/src/path_resolver.ts` of the parent. No Go package owns this yet. The first
-  phase that opens a workspace path creates it.
+- The first package that opens a workspace path owns this validation. No Go package owns it
+  yet.
 - Path authority is a security control. See the
   [Factory and security contract](factory-model.md#security-and-the-factory-lifecycle).
 
@@ -116,7 +114,7 @@ func NewPlanner(logger *slog.Logger, store Store) *Planner {
 ## Comments and prose
 
 Go comments and agent-authored prose follow ASD-STE100 and the Exaix STE Extension v1. The
-parent repository defines both. Agent-authored prose is skill and task text, status
+Exaix project defines both. Agent-authored prose is skill and task text, status
 messages, commit message bodies and structured responses.
 
 - State the result or the required action first.
@@ -133,16 +131,14 @@ messages, commit message bodies and structured responses.
 
 - A comment states what the code cannot show: an invariant, a constraint or the reason for a
   choice. Write comments as sentences.
-- Keep a comment to three lines. Put a longer explanation in the README, in `docs/` or in
-  the plan.
-- Name no date, no phase or step number, no gap identifier and no section reference in a
+- Keep a comment to three lines. Put a longer explanation in the README or in `docs/`.
+- Name no date, no plan or step number, no gap identifier and no section reference in a
   comment. Do not record what you tried or what did not work.
 - Use no decorative separator: no line of repeated punctuation and no dash-wrapped title.
-- Give a test file no numbered plan phase in its name.
+- Give a test file no plan number in its name.
 
 No gate in this repository checks the sentence limits or the discipline rules. Review
-enforces them. The parent comment gates read TypeScript only. `godot`, `dupword` and
-`misspell` check the surface form of Go comments.
+enforces them. `godot`, `dupword` and `misspell` check the surface form of Go comments.
 
 ## Tests
 
@@ -162,8 +158,8 @@ enforces them. The parent comment gates read TypeScript only. `godot`, `dupword`
 
 - An event name is a named constant in the package that owns the event. No call site writes
   the literal.
-- A name in the journal contract equals the kept TypeScript value. Conformance replay proves
-  the match. See [factory-model.md](factory-model.md).
+- A name in the journal contract never changes its value. Compatibility replay proves the
+  match. See [factory-model.md](factory-model.md).
 
 ## Commands
 

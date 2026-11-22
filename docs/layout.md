@@ -27,10 +27,9 @@ Each diagnostic names the file, the rule and the offending import. The rules are
 ## Fixtures
 
 Passive fixtures live under `tools/layercheck/testdata`. Go tools ignore that directory, so
-no forbidden package joins a clean build. The parent tests copy one fixture at a time into
-the matching production path of a disposable checkout, then run `make check` and require
-the expected file and rule from the diagnostic. The allowed fixtures prove that leaf,
-schema, Layer 0 and `cmd/exaix_native` edges pass.
+no forbidden package joins a clean build. A fixture copied into the matching production
+path of a disposable checkout makes `make check` fail with the expected file and rule. The
+allowed fixtures prove that leaf, schema, Layer 0 and `cmd/exaix_native` edges pass.
 
 ## Adding a package
 

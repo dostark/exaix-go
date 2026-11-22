@@ -1,9 +1,7 @@
 # Go tooling
 
-`exaix-go` uses one gate list for the local hook and CI. No Deno command runs here.
-
-The repository contains no Deno or TypeScript source. The parent owns the exaport prototype
-and the conformance-case generator. The Go tools consume frozen JSON and Go modules only.
+`exaix-go` uses one gate list for the local hook and CI. The Go tools consume frozen JSON
+and Go modules only.
 
 ## Toolchain setup
 
@@ -84,32 +82,31 @@ enables the list below by name, so a new default in a later `golangci-lint` rele
 changes a gate. Every finding is an error. The run reports all findings: there is no
 per-linter or per-line cap, because a capped report hides a violation.
 
-The set mirrors the TypeScript rule catalog (`unslop-ts` and the Exaix `lint-policy`
-catalog) wherever a Go equivalent exists. The numeric limits are the same:
+Every limit below is enforced at zero findings:
 
-| Concern | TypeScript rule | Go control | Setting |
-| --- | --- | --- | --- |
-| Cyclomatic complexity | `max-cyclomatic-complexity` | `gocyclo` | 15 |
-| Cognitive complexity | `max-cognitive-complexity` | `gocognit` | 15 |
-| Function length | `max-function-lines` | `funlen` | 100 lines, comments and blank lines not counted |
-| Parameter count | `max-params` | `revive` `argument-limit` | 7 |
-| Result count | none | `revive` `function-result-limit` | 3 |
-| Magic literals | `magic-literals` | `mnd`, `goconst` | `goconst`: length 4, three occurrences |
-| Duplicate code | `duplicate-code` | `dupl` | default token threshold |
-| Line width | the TypeScript formatter line width | `lll`, `gofumpt` | 120 columns, tab width 4 |
-| Module documentation | `require-module-header` | `godoclint`, `revive` `package-comments` | package comment required |
-| Exported documentation | module and symbol headers | `godoclint`, `revive` `exported` | exported symbols documented, starting with their name |
-| Comment prose | `decorative-comment`, comment style | `godot`, `dupword`, `misspell`, `revive` `comment-spacings` | sentences end in a period and start with a capital |
-| Suppressions | `ignore-needs-reason`, `no-forbidden-lint-ignore` | `nolintlint`, `gocritic` `whyNoLint` | a directive names its linter, gives a reason and is never stale |
-| Type assertions | `no-chained-type-assertions`, `require-safety-comment` | `forcetypeassert`, `errcheck` `check-type-assertions` | an assertion is always checked |
-| Import boundaries | `import-boundaries`, `package-boundary` | `depguard`, `tools/layercheck` | see below |
-| Import cycles | `import-cycles` | the Go compiler | not configurable |
-| Dead code | `unused-exports`, `unused-files` | `unused`, `unparam`, `unconvert` | unexported and unused parameters only |
-| Test quality | the `test` scope rules | `thelper`, `tparallel`, `usetesting` | helpers call `t.Helper()` |
-| Logging | none | `forbidigo`, `sloglint` | no `fmt.Print*`, `print` or `log.Print*` outside `tools/`, `cmd/` and `editionstub/` |
-| Security | audit rules | `gosec`, `noctx`, `bodyclose`, `contextcheck` | defaults |
+| Concern | Go control | Setting |
+| --- | --- | --- |
+| Cyclomatic complexity | `gocyclo` | 15 |
+| Cognitive complexity | `gocognit` | 15 |
+| Function length | `funlen` | 100 lines, comments and blank lines not counted |
+| Parameter count | `revive` `argument-limit` | 7 |
+| Result count | `revive` `function-result-limit` | 3 |
+| Magic literals | `mnd`, `goconst` | `goconst`: length 4, three occurrences |
+| Duplicate code | `dupl` | default token threshold |
+| Line width | `lll`, `gofumpt` | 120 columns, tab width 4 |
+| Package documentation | `godoclint`, `revive` `package-comments` | package comment required |
+| Exported documentation | `godoclint`, `revive` `exported` | exported symbols documented, starting with their name |
+| Comment prose | `godot`, `dupword`, `misspell`, `revive` `comment-spacings` | sentences end in a period and start with a capital |
+| Suppressions | `nolintlint`, `gocritic` `whyNoLint` | a directive names its linter, gives a reason and is never stale |
+| Type assertions | `forcetypeassert`, `errcheck` `check-type-assertions` | an assertion is always checked |
+| Import boundaries | `depguard`, `tools/layercheck` | see below |
+| Import cycles | the Go compiler | not configurable |
+| Dead code | `unused`, `unparam`, `unconvert` | unexported and unused parameters only |
+| Test quality | `thelper`, `tparallel`, `usetesting` | helpers call `t.Helper()` |
+| Logging | `forbidigo`, `sloglint` | no `fmt.Print*`, `print` or `log.Print*` outside `tools/`, `cmd/` and `editionstub/` |
+| Security | `gosec`, `noctx`, `bodyclose`, `contextcheck` | defaults |
 
-The set also holds Go-specific checks with no TypeScript counterpart: `errorlint`,
+The set also holds these checks: `errorlint`,
 `errname`, `nilerr`, `nilnil`, `exhaustive`, `copyloopvar`, `intrange`, `makezero`,
 `prealloc`, `perfsprint`, `predeclared`, `reassign`, `modernize`, `nakedret`, `nestif`,
 `whitespace`, `wastedassign`, `durationcheck`, `usestdlibvars`, `gochecknoglobals`,
@@ -147,21 +144,15 @@ A `gosec` finding uses `// #nosec <rule> -- <reason>` instead.
 - The `gocritic` performance tag: `hugeParam` and `rangeValCopy` ask for pointers to small
   value types and add noise.
 
-### Not covered by a Go linter
+### Not covered by a linter
 
-These TypeScript rules need a custom Go analyzer, or have no Go meaning:
+These rules need a custom analyzer, so review enforces them:
 
-- `ephemeral-comment`, `long-comment` and the comment sentence limits in the Exaix
-  style guide. A comment may name a phase or step today; only review catches it.
-- `duplicate-constant` and `constant-restatement`. `goconst` covers repeated literals in
-  one package only.
-- `no-explicit-unknown` and `no-unsafe-dictionary`. Nothing blocks `any` or
-  `map[string]any` in a signature.
-- `unused-exports` for an exported symbol that no package imports.
-- The rule-ceiling ratchet and the health report. The Go tree has no parked rule, so every
-  rule runs at zero.
-- The rules about `typeof`, `Promise<Response>`, `@ts-*` pragmas, import placement and
-  re-exports. They have no Go equivalent.
+- The comment sentence limits and the ephemeral-comment rules in the
+  [style guide](style.md#comment-discipline).
+- Repeated constants across packages. `goconst` covers repeated literals in one package only.
+- `any` and `map[string]any` in a signature. Nothing blocks them.
+- An exported symbol that no package imports.
 
 Both the root module and the nested `editionstub` module run the same linter and
 formatters.
@@ -169,8 +160,7 @@ formatters.
 ## Vulnerability scanning
 
 The `govulncheck` tool is pinned by the `tool` directive in `go.mod` and by `go.sum`.
-The accepted pin is `v1.10.0`; the initial `v1.1.4` pin panicked during an SSA build
-with Go 1.27.4. `make vuln` runs the scanner against both modules and prints the scanner
+The accepted pin is `v1.10.0`. `make vuln` runs the scanner against both modules and prints the scanner
 version, Go version, database URL and database update time. `VULN_DB` can point the
 scanner at another database. A scanner error or an unreachable database fails the gate.
 
@@ -184,38 +174,27 @@ every commit in the supplied Git range, so a valid final message cannot hide an 
 failure. `make hooks` installs both the pre-commit and commit-msg hooks through the Git
 hook path.
 
-## Parser decisions
+## Parser cases
 
 `make parsers` replays the recorded YAML and TOML cases. The library choice, versions,
-licences, rejected alternatives and the D28-pending corrections are in
-[dependencies.md](dependencies.md).
+licences and rejected alternatives are in [dependencies.md](dependencies.md).
 
-## Factory inventory
+## Inventory
 
-`make inventory` classifies the committed example. `make inventory-close` requires the
-verified replay, spec results and phase catalog. The format and the two modes are
-documented in [port/inventory/README.md](../port/inventory/README.md).
+`make inventory` validates the committed inventory data. `make inventory-close` also
+requires verified evidence for every entry. The format and the two modes
+are documented in [port/inventory/README.md](../port/inventory/README.md).
 
-## Skill chain
+## Agent procedures
 
-The Go skill chain mirrors the parent and is canonical in `.agents/skills`:
-`plan`, `review-phase-plan`, `next-steps`, `go-development`, `go-tdd-workflow`,
-`go-test-development`, `go-review-code`, `review-phase-code`, `remediate-plan-gaps`,
-`remediate-code-gaps`, `fix-bug`, `refactor`, `explore`, `audit-security`,
-`conformance-corpus`, `commit`, `self-improvement` and `doc`. `tools/agentsdoc` validates
-their frontmatter and links.
+The agent procedures are in `.agents/skills`. `tools/agentsdoc` validates their frontmatter,
+their required set and every Markdown link.
 
-## Conformance replay
+## Compatibility replay
 
 `make conformance` replays the selected `testdata/conformance/<suite>/suite.json`.
-The reader verifies the generation digest, every case digest, the reference parent and
-lockfile, the case set and the path rules before scoring. It ignores unpublished
-generations. The following command runs only from the parent checkout:
-
-```bash
-# Parent checkout only
-deno task go-port:conformance
-```
+The reader verifies the generation digest, every case digest, the lockfile, the case set
+and the path rules before scoring. It ignores unpublished generations.
 
 ## Targets
 
@@ -224,10 +203,10 @@ make check        # index, format, docs, layers, conformance, vet, tidy, lint, s
 make ci           # the same list used by CI
 make lint         # pinned golangci-lint plus formatter checks
 make lint-version # verified linter version
-make conformance  # replay the selected frozen suite
-make inventory    # classify the committed Factory inventory
+make conformance  # replay the selected frozen compatibility suite
+make inventory    # validate the committed inventory data
 make inventory-close # require verified inventory evidence
-make parsers      # replay the YAML and TOML decision cases
+make parsers      # replay the YAML and TOML cases
 make hooks        # install the pre-commit and commit-msg hooks through the Git hook path
 ```
 
@@ -242,4 +221,4 @@ history. It does not use a separate lint Action.
 2. Download every supported host archive from the official release URL.
 3. Compute the archive and extracted-binary SHA-256 for each host.
 4. Update [tools/lint/lock.json](../tools/lint/lock.json) and run `make lint-version` on each supported host.
-5. Run `make check` and the lint seed tests in the parent.
+5. Run `make check`.

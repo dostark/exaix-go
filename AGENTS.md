@@ -20,6 +20,9 @@ owns compatibility, the [Factory design](../exaix-dev-docs/dev/Exaix_Software_Fa
 owns workflow decisions, and the [security register](../exaix-dev-docs/dev/security/Security_Concept_Doc_13_Security_Roadmap_and_Gap_Register.md)
 owns controls and acceptance by deployment profile.
 
+Use the terms of the [glossary](docs/glossary.md) in plans, names, comments and commit
+messages. The Go meaning wins over the legacy meaning. Record each divergence there.
+
 Read this file and the task skill before editing code. The skill chain mirrors the parent:
 
 - [Plan](.agents/skills/plan/SKILL.md)
@@ -87,6 +90,8 @@ parent-side action.
 
 ## Documentation
 
-Write the result first. Keep paths and commands exact. Record consequential decisions in
+Write `README.md` and `docs/` as production documentation: name no development phase,
+decision number, TypeScript implementation or parent repository there. Write the result
+first. Keep paths and commands exact. Record consequential decisions in
 the phase plan or the owning document. Do not add a second copy of the layer or tooling
 rules.

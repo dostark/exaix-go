@@ -1,25 +1,9 @@
-# Factory model and port classification
+# Factory model
 
-The port follows strategy D38. Every TypeScript area is classified before it is ported.
-
-## Classes
-
-| Class    | Meaning                                                        | Required evidence                          |
-| -------- | -------------------------------------------------------------- | ------------------------------------------ |
-| keep     | The behavior moves to Go with the same contract.               | A planned or frozen conformance suite.     |
-| redesign | The behavior moves with a named replacement and new tests.     | A spec test and the replacement name.      |
-| omit     | The behavior is not ported.                                    | The caller disposition and the reason.     |
-| move     | The behavior belongs to another phase or component.            | An existing target phase.                  |
-
-## Inventory
-
-An inventory entry is keyed by the frozen repository-relative TypeScript module and the
-exported symbol. Each entry records its class, Factory concept, reason and known callers.
-An empty caller set names the audited roots and the lookup basis.
-
-Classification accepts planned evidence. Closure requires verified evidence: a kept suite
-that replays, a redesigned spec test that passes, an omit disposition, or a move target
-that exists. A classification that is only planned does not close.
+The Factory is the workflow that Exaix runs for software work: it plans and admits work,
+executes isolated attempts, validates and integrates the result, records effects and
+produces evidence. This document defines the Factory vocabulary and the security contract
+that every Go package must keep. The [glossary](glossary.md) lists all terms.
 
 ## Factory concepts
 
@@ -29,20 +13,14 @@ that exists. A classification that is only planned does not close.
 - Composition: the selection and wiring of modules for an edition.
 - Evidence: tests, conformance results and recorded decisions.
 
-## Port order
-
-Classify first. Then port kept areas, redesign with a spec test, omit with a disposition,
-or move with a target phase. Do not port an area whose class is missing.
-
 ## Security and the Factory lifecycle
 
-Every Go phase has three design inputs: the Exaix architecture and functionality it
-preserves, the Factory operation it serves, and the security control governing that
-operation. Record the affected control ID, the component holding authority, and a
-permitted and denied case in the phase plan. A pure transformation can identify its
-untrusted inputs and decoding limits without acquiring runtime authority. D38 keeps
-observed contracts. A permissive reference result that violates a control requires a
-documented D28 disposition before it can become an acceptance fixture.
+Every change has three design inputs: the Exaix behavior it preserves, the Factory
+operation it serves, and the security control that governs that operation. Record the
+affected control ID, the component that holds authority, and a permitted and a denied
+case. A pure transformation can identify its untrusted inputs and decoding limits without
+acquiring runtime authority. A result that violates a security control is never an
+acceptance fixture.
 
 | Factory operation | Security contract for the Go implementation |
 | --- | --- |
@@ -52,12 +30,9 @@ documented D28 disposition before it can become an acceptance fixture.
 | Record and recover effects (F4/F7, SEC-07/11) | Persist intent before dispatch. Bind each effect to its operation ID, approved inputs and current grant. After interruption, use an independent receipt or an attributable reconciliation. An unresolved external outcome stays parked. A retry budget cannot authorize another dispatch. |
 | Produce evidence (F6/F6a, SEC-11/13) | Preserve the journal format and hash chain. Record redacted facts and protected references. A signed local checkpoint supports offline verification. Rollback detection requires a trusted prior checkpoint, and regulated retention requires independently enforced storage. |
 
-Phase 247 defines the wire and persisted data, Phase 248 defines pure admission and
-recovery rules, and Phase 249 scopes platform access, evidence writers and policy
-loading. The mixed native addon shares the host's privileges and carries plain data
-under D34. Standalone acceptance must exercise the real broker and deployed worker
-before enabling the corresponding operation. These are implementation contracts.
-The current Go bootstrap dispatches roles.
-
-The [repository instructions](../AGENTS.md#required-context) link the Factory design,
-security control register and port strategy in the initialized parent checkout.
+The data model carries who may assert each field. Admission and recovery rules are pure
+functions of that data. Platform access, evidence writers and policy loading are scoped
+separately. The native addon shares the host's privileges and carries plain data only.
+Acceptance of an operation exercises the real broker and the deployed worker before the
+operation is enabled. These are implementation contracts. The current Go bootstrap
+dispatches roles.

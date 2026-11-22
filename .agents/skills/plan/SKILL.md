@@ -9,7 +9,7 @@ scope: dev
 title: "Plan a Go Phase"
 description: Create a Go phase plan with TDD steps, layers, gates and conformance evidence.
 short_summary: "Create a Go phase plan with TDD steps, layers, gates and conformance evidence."
-version: "1.1.0"
+version: "1.2.0"
 topics: ["go", "workflow"]
 qwen_skill: plan
 ---
@@ -217,7 +217,7 @@ Refine the goal into a formal planning document in the private parent planning t
 
 ### 0. Resolve decisions before drafting
 
-Read the parent glossary, the relevant accepted decisions and the user's recorded choices.
+Read the [glossary](../../../docs/glossary.md), the relevant accepted decisions and the user's recorded choices.
 Use established meanings in the plan and its acceptance criteria. If a term has multiple
 meanings, use a concrete scenario to establish which meaning affects the required result.
 
