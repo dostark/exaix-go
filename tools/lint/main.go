@@ -1,4 +1,6 @@
 // Command lint downloads, verifies and runs the pinned golangci-lint binary.
+//
+// Boundary: tool. It downloads the pinned linter into a cache, verifies its digest and runs it.
 package main
 
 import (

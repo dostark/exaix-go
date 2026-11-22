@@ -201,6 +201,32 @@ Both commands read the flag declarations without loading inventory data.
 | `-suites` | [port/inventory/suites.json](../port/inventory/suites.json) | known suite list |
 <!-- END inventory flags -->
 
+## Package comments
+
+`make pkgdoc` runs `tools/pkgdoc` over both modules. Every package has exactly one package
+comment, and that comment has two parts. The first sentence states the purpose. It starts with
+`Package <name>`, or `Command <directory>` for a `main` package, and has at least five words.
+A later paragraph starts with `Boundary: <layer>.` and adds a sentence of at least four words
+that says what the package may import or must not do. The layer label must match the tree of
+the directory:
+
+| Directory | Layer label |
+| --- | --- |
+| `internal/leaf` | `leaf` |
+| `internal/schemas` | `schemas` |
+| `internal/core/l0` | `layer 0` |
+| `internal/core/l1` | `layer 1` |
+| `internal/platform` | `platform` |
+| `sdk`, `runtime` | `public` |
+| `cmd/...` | `command` |
+| `tools/...` | `tool` |
+| `editionstub` | `edition stub` |
+
+A directory with no row in this table fails the check. Add the row to the table in
+`tools/pkgdoc` and to this guide in the same change that adds the tree. The check proves that
+a package states a purpose and the right layer. It cannot prove that the boundary sentence is
+true: `make layercheck` and `make lint` enforce the import rules themselves.
+
 ## Agent procedures
 
 The agent procedures are in `.agents/skills`. `tools/agentsdoc` validates their frontmatter,
@@ -256,6 +282,7 @@ make inventory    # validate the committed inventory data
 make inventory-close # require verified inventory evidence
 make parsers      # replay the YAML and TOML cases
 make hooks        # install the pre-commit and commit-msg hooks through the Git hook path
+make pkgdoc       # check the purpose and boundary of every package comment
 ```
 
 `make check` refuses to run with unstaged tracked changes, because a staged snapshot

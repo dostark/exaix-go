@@ -1,4 +1,6 @@
 // Command conformance replays a frozen conformance suite against the Go implementation.
+//
+// Boundary: tool. It reads the frozen suites and the approvals file and writes nothing.
 package main
 
 import (

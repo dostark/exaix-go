@@ -54,7 +54,7 @@ The layer contract is in [docs/layout.md](docs/layout.md). The Factory classific
 ## Gates
 
 `make check` is the local gate list. `make ci` is the same list for CI. Both run
-formatting, the layer checker, vet, tidy, lint, vulnerability scanning, race tests,
+formatting, the package comment check, the layer checker, vet, tidy, lint, vulnerability scanning, race tests,
 target builds, the edition stub and the message validator. The details are in
 [docs/tooling.md](docs/tooling.md).
 

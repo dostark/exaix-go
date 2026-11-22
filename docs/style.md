@@ -164,5 +164,7 @@ enforces them. `godot`, `dupword` and `misspell` check the surface form of Go co
 ## Commands
 
 - A command's package comment starts with `Command <name>` and states what the command does.
+- Every package comment has a purpose sentence and a `Boundary: <layer>.` paragraph. The
+  format and the layer labels are in [tooling.md](tooling.md#package-comments).
 - Document every flag, argument and variable of a command in [tooling.md](tooling.md) in the
   same commit that adds it.

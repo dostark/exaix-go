@@ -1,4 +1,6 @@
 // Package runtime wires the public roles for an edition binary.
+//
+// Boundary: public. It imports the sdk package and the standard library and composes the roles of an edition.
 package runtime
 
 import (

@@ -1,4 +1,6 @@
 // Command parsers replays the recorded YAML and TOML decision cases.
+//
+// Boundary: tool. It reads the recorded parser cases and writes nothing.
 package main
 
 import (

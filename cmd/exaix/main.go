@@ -1,4 +1,6 @@
 // Command exaix is the feasibility role-dispatch stub.
+//
+// Boundary: command. It reads the role from the arguments and dispatches it through the runtime package.
 package main
 
 import (

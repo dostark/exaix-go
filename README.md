@@ -61,7 +61,8 @@ unstaged edits. Stage or revert them first.
 - `internal/core/l1` — Layer 1 boundary.
 - `internal/platform` — the platform seam.
 - `tools/` — the linter bootstrap, the layer checker, the compatibility replay, the
-  inventory checker, the parser case replay and the commit-message validator.
+  inventory checker, the package comment checker, the parser case replay and the commit-message
+  validator.
 - `docs/` — [layout](docs/layout.md), [tooling](docs/tooling.md), [style](docs/style.md),
   [dependencies](docs/dependencies.md), the [Factory model](docs/factory-model.md) and the
   [glossary](docs/glossary.md).
@@ -75,6 +76,7 @@ make hooks        # install the pre-commit and commit-msg hooks
 make docs-check   # check the generated inventory flag reference
 make docs-update  # refresh the inventory flag reference
 make lint         # pinned golangci-lint and formatters
+make pkgdoc       # package comments with purpose and boundary
 make layercheck   # package layers and the addon boundary
 make vuln         # pinned govulncheck against both modules
 make test         # host race suite

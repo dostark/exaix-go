@@ -1,4 +1,6 @@
 // Command commitmsg validates the structured commit message format.
+//
+// Boundary: tool. It reads a commit message, runs git to inspect a range and writes nothing.
 package main
 
 import (

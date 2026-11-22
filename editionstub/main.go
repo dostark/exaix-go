@@ -1,4 +1,6 @@
 // Command editionstub proves that a separate module can import the public surface.
+//
+// Boundary: edition stub. It is a separate module that imports only the public sdk and runtime packages.
 package main
 
 import (

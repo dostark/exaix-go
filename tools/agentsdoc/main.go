@@ -1,4 +1,6 @@
 // Command agentsdoc checks AGENTS.md, skill frontmatter, aliases and Markdown links.
+//
+// Boundary: tool. It reads Markdown and skill files under the repository and writes nothing.
 package main
 
 import (

@@ -1,0 +1,214 @@
+// Command pkgdoc checks that every Go package states its purpose and its boundary in one package comment.
+//
+// Boundary: tool. It reads Go source files under the working directory and writes nothing.
+package main
+
+import (
+	"fmt"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+const (
+	exitFailure      = 1
+	minPurposeWords  = 5
+	minBoundaryWords = 4
+	boundaryPrefix   = "Boundary:"
+)
+
+// layerRule maps a directory tree to the layer label that its package comments must claim.
+type layerRule struct {
+	prefix string
+	label  string
+}
+
+// layers lists the trees of docs/layout.md. The first matching rule wins.
+func layers() []layerRule {
+	return []layerRule{
+		{"internal/leaf", "leaf"},
+		{"internal/schemas", "schemas"},
+		{"internal/core/l0", "layer 0"},
+		{"internal/core/l1", "layer 1"},
+		{"internal/platform", "platform"},
+		{"sdk", "public"},
+		{"runtime", "public"},
+		{"cmd", "command"},
+		{"tools", "tool"},
+		{"editionstub", "edition stub"},
+	}
+}
+
+type sourceFile struct {
+	name    string
+	pkg     string
+	comment string
+}
+
+func main() {
+	root := "."
+	if len(os.Args) > 1 {
+		root = os.Args[1]
+	}
+	problems, count, err := check(root)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(exitFailure)
+	}
+	if len(problems) > 0 {
+		for _, problem := range problems {
+			fmt.Fprintln(os.Stderr, problem)
+		}
+		os.Exit(exitFailure)
+	}
+	fmt.Printf("pkgdoc: ok (%d packages)\n", count)
+}
+
+// check returns one problem per violation and the number of packages that it inspected.
+func check(root string) (problems []string, count int, err error) {
+	packages, err := collect(root)
+	if err != nil {
+		return nil, 0, err
+	}
+	directories := make([]string, 0, len(packages))
+	for directory := range packages {
+		directories = append(directories, directory)
+	}
+	sort.Strings(directories)
+	for _, directory := range directories {
+		problems = append(problems, checkPackage(directory, packages[directory])...)
+	}
+	return problems, len(directories), nil
+}
+
+// collect parses the package clause and comment of every non-test Go file, grouped by directory.
+func collect(root string) (map[string][]sourceFile, error) {
+	packages := map[string][]sourceFile{}
+	fset := token.NewFileSet()
+	// #nosec G703 -- The root is the working directory or an argument of a developer-run tool.
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			if path != root && skipDirectory(entry.Name()) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		file, err := parseFile(fset, path)
+		if err != nil {
+			return err
+		}
+		relative, err := filepath.Rel(root, filepath.Dir(path))
+		if err != nil {
+			return err
+		}
+		directory := filepath.ToSlash(relative)
+		packages[directory] = append(packages[directory], file)
+		return nil
+	})
+	return packages, err
+}
+
+func skipDirectory(name string) bool {
+	return strings.HasPrefix(name, ".") || name == "testdata" || name == "vendor"
+}
+
+func parseFile(fset *token.FileSet, path string) (sourceFile, error) {
+	// #nosec G703 -- The path comes from walking the working tree.
+	parsed, err := parser.ParseFile(fset, path, nil, parser.ParseComments|parser.PackageClauseOnly)
+	if err != nil {
+		return sourceFile{}, err
+	}
+	file := sourceFile{name: filepath.Base(path), pkg: parsed.Name.Name}
+	if parsed.Doc != nil {
+		file.comment = parsed.Doc.Text()
+	}
+	return file, nil
+}
+
+func checkPackage(directory string, files []sourceFile) []string {
+	var documented []sourceFile
+	for _, file := range files {
+		if file.comment != "" {
+			documented = append(documented, file)
+		}
+	}
+	switch len(documented) {
+	case 0:
+		return []string{directory + ": missing package comment"}
+	case 1:
+	default:
+		names := make([]string, len(documented))
+		for i, file := range documented {
+			names[i] = file.name
+		}
+		return []string{fmt.Sprintf("%s: package comment in several files: %s", directory, strings.Join(names, ", "))}
+	}
+	paragraphs := strings.Split(strings.TrimSpace(documented[0].comment), "\n\n")
+	problems := checkPurpose(directory, documented[0].pkg, paragraphs[0])
+	return append(problems, checkBoundary(directory, paragraphs[1:])...)
+}
+
+func checkPurpose(directory, pkg, first string) []string {
+	want := "Package " + pkg
+	if pkg == "main" {
+		want = "Command " + filepath.Base(directory)
+	}
+	sentence := firstSentence(first)
+	if !strings.HasPrefix(sentence, want+" ") || len(strings.Fields(sentence)) < minPurposeWords {
+		return []string{fmt.Sprintf(
+			"%s: purpose sentence must start with %q and have at least %d words",
+			directory, want+" ...", minPurposeWords)}
+	}
+	return nil
+}
+
+func checkBoundary(directory string, paragraphs []string) []string {
+	label := layerOf(directory)
+	if label == "" {
+		return []string{directory + ": no layer for this directory: add it to the layer table and docs/layout.md"}
+	}
+	for _, paragraph := range paragraphs {
+		if !strings.HasPrefix(paragraph, boundaryPrefix) {
+			continue
+		}
+		claimed, sentence, _ := strings.Cut(strings.TrimSpace(strings.TrimPrefix(paragraph, boundaryPrefix)), ".")
+		if strings.TrimSpace(claimed) != label {
+			return []string{fmt.Sprintf("%s: boundary layer %q does not match layer %q of this directory",
+				directory, strings.TrimSpace(claimed), label)}
+		}
+		if len(strings.Fields(sentence)) < minBoundaryWords {
+			return []string{fmt.Sprintf("%s: boundary sentence needs at least %d words", directory, minBoundaryWords)}
+		}
+		return nil
+	}
+	return []string{fmt.Sprintf("%s: boundary missing: add a paragraph that starts with %q and the layer %q",
+		directory, boundaryPrefix, label)}
+}
+
+// firstSentence returns the text up to the first full stop, with whitespace collapsed.
+func firstSentence(paragraph string) string {
+	flat := strings.Join(strings.Fields(paragraph), " ")
+	if before, _, found := strings.Cut(flat, ". "); found {
+		return before + "."
+	}
+	return flat
+}
+
+func layerOf(directory string) string {
+	for _, rule := range layers() {
+		if directory == rule.prefix || strings.HasPrefix(directory, rule.prefix+"/") {
+			return rule.label
+		}
+	}
+	return ""
+}

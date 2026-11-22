@@ -80,7 +80,8 @@ Package ownership, layout, and authoring
      layer edge.
   3. Add a rule to `tools/layercheck` when the package introduces a new external boundary.
      `depguard` cannot express a per-layer I/O ban.
-  4. Add package documentation and exported doc comments.
+  4. Add package documentation and exported doc comments. A package comment has a purpose
+     sentence and a `Boundary: <layer>.` paragraph, and `make pkgdoc` checks both.
   5. Run `make check`. A new layer or boundary without both rules does not land.
 
   REFINING EXISTING PACKAGES — preserve boundaries:

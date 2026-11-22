@@ -1,4 +1,6 @@
 // Command inventory validates Factory port classifications in classify and close modes.
+//
+// Boundary: tool. It reads the inventory files and writes only the generated flag table of the tooling guide.
 package main
 
 import (

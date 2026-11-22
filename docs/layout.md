@@ -81,6 +81,7 @@ allowed fixtures prove that leaf, schema, Layer 0 and `cmd/exaix_native` edges p
 
 ## Adding a package
 
-Place the package in its reserved tree, keep its imports inside the table above, and run
-`make check`. A new layer or a new external boundary needs a matching rule in
+Place the package in its reserved tree, keep its imports inside the table above, give it a
+package comment with a purpose sentence and a `Boundary:` paragraph (see
+[tooling.md](tooling.md#package-comments)), and run `make check`. A new layer or a new external boundary needs a matching rule in
 `tools/layercheck` and a depguard rule before the first package lands.
