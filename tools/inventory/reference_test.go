@@ -118,7 +118,11 @@ func checkHelpTable(t *testing.T, help, guide string) {
 		t.Fatalf("help and table flag counts differ: %s, %s", help, guide)
 	}
 	for _, row := range rows {
-		want := "| `" + row[1] + "` | `" + row[3] + "` | " + row[2] + " |"
+		cell := "`" + row[3] + "`"
+		if strings.Contains(row[3], "/") {
+			cell = "[" + row[3] + "](../" + row[3] + ")"
+		}
+		want := "| `" + row[1] + "` | " + cell + " | " + row[2] + " |"
 		if !strings.Contains(guide, want) {
 			t.Errorf("reference missing help row %q", want)
 		}

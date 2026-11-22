@@ -21,13 +21,26 @@ func flagTable(flags *flag.FlagSet) string {
 	var table strings.Builder
 	table.WriteString("| Flag | Default | Purpose |\n| --- | --- | --- |\n")
 	flags.VisitAll(func(f *flag.Flag) {
-		fmt.Fprintf(&table, "| %s | %s | %s |\n", codeCell("-"+f.Name), codeCell(f.DefValue), textCell(f.Usage))
+		fmt.Fprintf(&table, "| %s | %s | %s |\n", codeCell("-"+f.Name), defaultCell(f.DefValue), textCell(f.Usage))
 	})
 	return table.String()
 }
 
 func textCell(s string) string {
 	return strings.NewReplacer("|", "\\|", "\r\n", "<br>", "\n", "<br>", "\r", "<br>").Replace(html.EscapeString(s))
+}
+
+// defaultCell links a repository-relative path default, so a renamed file fails the link check.
+func defaultCell(s string) string {
+	if isRepositoryPath(s) {
+		return "[" + s + "](../" + s + ")"
+	}
+	return codeCell(s)
+}
+
+func isRepositoryPath(s string) bool {
+	return strings.Contains(s, "/") && !strings.HasPrefix(s, "/") && !strings.Contains(s, "..") &&
+		!strings.ContainsAny(s, " \t\r\n|`()[]<>")
 }
 
 func codeCell(s string) string {

@@ -192,13 +192,13 @@ Both commands read the flag declarations without loading inventory data.
 <!-- BEGIN inventory flags -->
 | Flag | Default | Purpose |
 | --- | --- | --- |
-| `-exports` | `port/inventory/reference_exports.json` | frozen export list |
-| `-inventory` | `port/inventory/example.json` | inventory JSON |
+| `-exports` | [port/inventory/reference_exports.json](../port/inventory/reference_exports.json) | frozen export list |
+| `-inventory` | [port/inventory/example.json](../port/inventory/example.json) | inventory JSON |
 | `-mode` | `classify` | classify, close, docs-check, or docs-update |
-| `-phases` | `port/inventory/phases.json` | known phase list |
-| `-replay` | `port/inventory/replay.json` | replay receipt |
-| `-results` | `port/inventory/specs.json` | spec results |
-| `-suites` | `port/inventory/suites.json` | known suite list |
+| `-phases` | [port/inventory/phases.json](../port/inventory/phases.json) | known phase list |
+| `-replay` | [port/inventory/replay.json](../port/inventory/replay.json) | replay receipt |
+| `-results` | [port/inventory/specs.json](../port/inventory/specs.json) | spec results |
+| `-suites` | [port/inventory/suites.json](../port/inventory/suites.json) | known suite list |
 <!-- END inventory flags -->
 
 ## Agent procedures
