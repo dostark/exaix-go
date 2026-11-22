@@ -90,6 +90,13 @@ parent-side action.
 
 ## Documentation
 
+At the start of an implementation task, identify what changes for a caller, contributor or
+operator. If the task adds or changes a contract they rely on, apply the
+[doc skill](.agents/skills/doc/SKILL.md) before writing its behavior test. Check the final
+diff for changes to that contract. Include the owning documentation and the observed test
+result in the same change. A private refactor that preserves the contract needs only its
+usual regression checks.
+
 Write `README.md` and `docs/` as production documentation: name no development phase,
 decision number, TypeScript implementation or parent repository there. Write the result
 first. Keep paths and commands exact. Record consequential decisions in

@@ -10,6 +10,26 @@ The reserved trees are:
 | `internal/core/l1`     | May use the lower layers. It is the boundary that may read platform state.                  |
 | `cmd/exaix_native`     | The only package tree that may contain `import "C"`.                                        |
 
+## Why this layout
+
+The module has no `packages/` or `apps/` directory. The layout follows Go's unit of
+organization, the module with its import graph, and not a workspace of separate packages.
+
+- **Layers, not products.** The reserved trees split code by dependency layer. A layer rule
+  says what a package may import, and `depguard` and `tools/layercheck` enforce it. A split by
+  product or component would give no such rule to enforce.
+- **`internal/` is the boundary.** Code outside the module cannot import an `internal/`
+  package, so the directory does what a package boundary does elsewhere. Only `sdk/` and
+  `runtime/` are public, because editions import them.
+- **Commands live in `cmd/`.** An application is a `main` package under `cmd/`, for example
+  `cmd/exaix` and `cmd/exaix_native`.
+- **Few packages, placed with their consumers.** A service lives in the package that it
+  depends on and not in a catch-all `core`. An interface sits with its consumer and appears
+  when a second implementation exists. These rules keep the package count low and the import
+  graph acyclic, which Go requires.
+- **No name carried over.** The layout is named for what each tree does. It does not mirror
+  the directory names of another implementation, so the module can stand alone.
+
 ## The schemas package
 
 `internal/schemas` is one central package. It holds the data types and the decoders for

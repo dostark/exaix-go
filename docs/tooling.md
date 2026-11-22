@@ -185,10 +185,31 @@ licences and rejected alternatives are in [dependencies.md](dependencies.md).
 requires verified evidence for every entry. The format and the two modes
 are documented in [port/inventory/README.md](../port/inventory/README.md).
 
+Run `make docs-update` after a flag change. It replaces the table between the markers.
+`make docs-check` displays the difference if the table is stale and leaves the guide intact.
+Both commands read the flag declarations without loading inventory data.
+
+<!-- BEGIN inventory flags -->
+| Flag | Default | Purpose |
+| --- | --- | --- |
+| `-exports` | `port/inventory/reference_exports.json` | frozen export list |
+| `-inventory` | `port/inventory/example.json` | inventory JSON |
+| `-mode` | `classify` | classify, close, docs-check, or docs-update |
+| `-phases` | `port/inventory/phases.json` | known phase list |
+| `-replay` | `port/inventory/replay.json` | replay receipt |
+| `-results` | `port/inventory/specs.json` | spec results |
+| `-suites` | `port/inventory/suites.json` | known suite list |
+<!-- END inventory flags -->
+
 ## Agent procedures
 
 The agent procedures are in `.agents/skills`. `tools/agentsdoc` validates their frontmatter,
-their required set and every Markdown link.
+their required set and local inline links. A link to a Markdown section must match an ATX
+heading (`#` through `######`), an explicit heading ID, or an HTML anchor. Heading IDs use
+lowercase letters, keep numbers, underscores and hyphens, and replace spaces with hyphens.
+Repeated headings use suffixes such as `-1`. Fenced examples do not define headings.
+Run `go run ./tools/agentsdoc -parent ..` in an initialized parent checkout to check its
+private document links too.
 
 ## Compatibility replay
 

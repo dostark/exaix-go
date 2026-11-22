@@ -12,6 +12,12 @@ the `internal/platform` seam, the separate `editionstub/` module and the enginee
 the pinned linter, the layer checker, the vulnerability scanner and the commit-message
 validator.
 
+## Go API
+
+From the module root, read the role dispatch contract with `go doc ./runtime Bootstrap.Run`.
+The [caller example](runtime/example_test.go) shows how to check for an accepted role and
+handle an unknown one. Run it with `go test -v -run '^ExampleBootstrap_Run$' ./runtime`.
+
 ## Environment setup
 
 Every gate needs the pinned Go toolchain. The steps below are verified on Linux x86_64
@@ -66,6 +72,8 @@ unstaged edits. Stage or revert them first.
 make check        # local gate list
 make ci           # the same list for CI
 make hooks        # install the pre-commit and commit-msg hooks
+make docs-check   # check the generated inventory flag reference
+make docs-update  # refresh the inventory flag reference
 make lint         # pinned golangci-lint and formatters
 make layercheck   # package layers and the addon boundary
 make vuln         # pinned govulncheck against both modules

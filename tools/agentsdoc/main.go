@@ -224,50 +224,71 @@ func links(root, parent, file string) []string {
 	}
 	relative, _ := filepath.Rel(root, file)
 	relative = filepath.ToSlash(relative)
-	directory := filepath.Dir(file)
 	var problems []string
 	for _, match := range linkPattern.FindAllStringSubmatch(string(data), -1) {
-		target, _, _ := strings.Cut(match[1], "#")
-		if skipTarget(target) {
-			continue
-		}
-		if strings.Contains(target, "exaix-dev-docs/") {
-			problems = append(problems, external(root, parent, relative, target)...)
-			continue
-		}
-		candidate := filepath.Join(directory, target)
-		if filepath.IsAbs(target) || !contained(root, candidate) {
-			problems = append(problems, fmt.Sprintf("%s: escaping link %s", relative, target))
-			continue
-		}
-		// #nosec G703 -- The target is checked for containment under the repository.
-		if _, err := os.Stat(candidate); err != nil {
-			problems = append(problems, fmt.Sprintf("%s: broken link %s", relative, target))
+		if err := checkLink(root, parent, file, match[1]); err != nil {
+			problems = append(problems, fmt.Sprintf("%s: %v", relative, err))
 		}
 	}
 	return problems
 }
 
-func skipTarget(target string) bool {
-	return target == "" || strings.HasPrefix(target, "#") ||
-		strings.HasPrefix(target, "http://") || strings.HasPrefix(target, "https://") ||
-		strings.HasPrefix(target, "mailto:")
-}
-
-func external(root, parent, relative, target string) []string {
-	if parent == "" {
-		if strings.HasPrefix(target, "../exaix-dev-docs/") || strings.HasPrefix(target, "exaix-dev-docs/") {
+func checkLink(root, parent, file, link string) error {
+	target, fragment, _ := strings.Cut(link, "#")
+	if link == "" || strings.HasPrefix(link, "https://") || strings.HasPrefix(link, "http://") ||
+		strings.HasPrefix(link, "mailto:") {
+		return nil
+	}
+	candidate := filepath.Join(filepath.Dir(file), target)
+	if target == "" {
+		candidate = file
+	}
+	if strings.Contains(target, "exaix-dev-docs/") {
+		qualified := strings.TrimPrefix(target, "../")
+		if !strings.HasPrefix(qualified, "exaix-dev-docs/") {
+			return fmt.Errorf("external reference is not repository-qualified: %s", link)
+		}
+		if parent == "" {
 			return nil
 		}
-		return []string{fmt.Sprintf("%s: external reference is not repository-qualified: %s", relative, target)}
+		candidate = filepath.Join(parent, qualified)
+		if !contained(parent, candidate) {
+			return fmt.Errorf("external link escapes the parent: %s", link)
+		}
+		if err := checkTarget(parent, candidate, link, fragment); err != nil {
+			return fmt.Errorf("external link missing from parent: %w", err)
+		}
+		return nil
 	}
-	candidate := filepath.Join(parent, strings.TrimPrefix(target, "../"))
-	if !contained(root, candidate) && !contained(parent, candidate) {
-		return []string{fmt.Sprintf("%s: external link escapes the parent: %s", relative, target)}
+	if filepath.IsAbs(target) || !contained(root, candidate) {
+		return fmt.Errorf("escaping link %s", link)
 	}
-	// #nosec G703 -- The target is checked for containment under the parent checkout.
-	if _, err := os.Stat(candidate); err != nil {
-		return []string{fmt.Sprintf("%s: external link missing from parent: %s", relative, target)}
+	return checkTarget(root, candidate, link, fragment)
+}
+
+func checkTarget(root, candidate, link, fragment string) error {
+	name, err := filepath.Rel(root, candidate)
+	if err != nil {
+		return err
+	}
+	base, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = base.Close() }()
+	info, err := base.Stat(name)
+	if err != nil {
+		return fmt.Errorf("broken link %s: %w", link, err)
+	}
+	if fragment == "" || !info.Mode().IsRegular() || !strings.EqualFold(filepath.Ext(name), ".md") {
+		return nil
+	}
+	data, err := base.ReadFile(name)
+	if err != nil {
+		return err
+	}
+	if !hasAnchor(string(data), fragment) {
+		return fmt.Errorf("missing heading or anchor %s", link)
 	}
 	return nil
 }

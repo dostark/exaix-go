@@ -9,7 +9,7 @@ scope: dev
 title: "Go Development"
 description: Develop Go packages in exaix-go under the layer, gate and plan conventions.
 short_summary: "Develop Go packages in exaix-go under the layer, gate and plan conventions."
-version: "1.1.0"
+version: "1.2.0"
 topics: ["go", "development", "layers", "gates"]
 qwen_skill: go-development
 ---
@@ -18,6 +18,8 @@ qwen_skill: go-development
 Key points
 
 - TDD-first: a failing Go test exists before a behavior change. No implementation first.
+- Before RED, apply [doc](../doc/SKILL.md) when the change affects a contract a reader
+  relies on. Identify the owning comment or guide and the result its reader should observe.
 - Layer contract first: choose the reserved tree before writing code, then keep every import
   inside [docs/layout.md](../../../docs/layout.md).
 - Walking skeleton: build the smallest end-to-end slice (schema → Layer 0 logic → Layer 1
@@ -282,6 +284,8 @@ Prohibited anti-patterns
 
 Implementation verification checklist
 
+  [ ] Check the final diff for changed contracts. For each, verify the example or fixture
+      through the reader's interface and report the result with the owning documentation.
   [ ] Focused tests pass, including the canary from the test skill. Coverage is manual-only
       under the parent policy and needs an explicit user request.
   [ ] `go test -race ./...` passes (`make test`).

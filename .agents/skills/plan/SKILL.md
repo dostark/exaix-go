@@ -9,7 +9,7 @@ scope: dev
 title: "Plan a Go Phase"
 description: Create a Go phase plan with TDD steps, layers, gates and conformance evidence.
 short_summary: "Create a Go phase plan with TDD steps, layers, gates and conformance evidence."
-version: "1.2.0"
+version: "1.3.0"
 topics: ["go", "workflow"]
 qwen_skill: plan
 ---
@@ -258,7 +258,7 @@ unclear without its rationale. Do not create an ADR or a glossary hierarchy auto
    step: 1
    title: Schema and constants
    agent_role: senior-coder
-   skills: [go-development, go-tdd-workflow]
+   skills: [go-development, go-tdd-workflow, doc]
    portal: exaix-go
    target_branch: feat/phase-NN
    depends_on: []
@@ -267,6 +267,7 @@ unclear without its rationale. Do not create an ADR or a glossary hierarchy auto
        - "absent and null stay distinct in the decoded result"
        - "[regression] each Layer 0 constant accepts and returns its declared type"
      outcomes:
+       - "the format guide shows both inputs and the decoder fixture verifies their results"
        - "make check clean"
        - "go test ./internal/schemas/... passes"
    ```
@@ -276,6 +277,10 @@ unclear without its rationale. Do not create an ADR or a glossary hierarchy auto
    `conformance-corpus`, `commit`, `review-phase-code`, `fix-bug`, `refactor` and `plan`.
    Do not list parent-only runtime skills such as `exaix-development` or `tdd-methodology`;
    they describe TypeScript packages and load no Go guidance.
+
+   For each step that changes a reader-facing contract, include [doc](../doc/SKILL.md) in
+   its `skills:` list. Name the reader, where they will find the contract, and the example
+   or fixture that will verify it. Use the final documentation step to check the whole guide.
 
    **Self-check:** run the parent manifest checker from the parent checkout against the
    plan path after drafting. The parent CI runs it across all planning docs. A manifest-less

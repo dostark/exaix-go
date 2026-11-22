@@ -8,7 +8,7 @@ scope: dev
 title: "Go Code Review"
 description: Review Go changes for correctness, layers, tests, security and conventions.
 short_summary: "Review Go changes for correctness, layers, tests and conventions."
-version: "1.1.0"
+version: "1.2.0"
 topics: ["go", "review", "security", "layers"]
 qwen_skill: go-review-code
 ---
@@ -296,6 +296,11 @@ For changed tests, including test-only rewrites:
 
 ### Phase 9 — Documentation Compliance
 
+Use the diff to identify changes a reader can observe. For each changed contract, use
+[doc](../doc/SKILL.md) to locate the reader's entry point, the owning documentation and
+the test that exercises the promise. Check its observed result. Keep the change open
+when an affected contract lacks documentation or behavioral evidence.
+
 If the change introduces or modifies:
 
 - A package or an exported contract → package documentation and doc comments in the same
@@ -306,7 +311,7 @@ If the change introduces or modifies:
   and, for a parser, [port/decisions/parser_cases.json](../../../port/decisions/parser_cases.json).
 - A ported area → the Factory classification and inventory evidence under `port/inventory`
   ([port/inventory/README.md](../../../port/inventory/README.md)).
-- A user-facing command behavior → the Go owner document or the parent plan step.
+- A user-facing command behavior → the owning Go guide or command help.
 - A new pattern or convention → [docs/style.md](../../../docs/style.md).
 - A phase step → the parent plan records the step evidence and the commit message passes
   `tools/commitmsg`. The subject has the type and scope; the body has `what:`,

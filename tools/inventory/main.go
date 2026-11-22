@@ -94,7 +94,7 @@ type context struct {
 }
 
 func main() {
-	mode := flag.String("mode", classify, "classify or close")
+	mode := flag.String("mode", classify, "classify, close, docs-check, or docs-update")
 	inventoryPath := flag.String("inventory", "port/inventory/example.json", "inventory JSON")
 	exportsPath := flag.String("exports", "port/inventory/reference_exports.json", "frozen export list")
 	suitesPath := flag.String("suites", "port/inventory/suites.json", "known suite list")
@@ -102,6 +102,12 @@ func main() {
 	replayPath := flag.String("replay", "port/inventory/replay.json", "replay receipt")
 	resultsPath := flag.String("results", "port/inventory/specs.json", "spec results")
 	flag.Parse()
+	if *mode == docsCheck || *mode == docsUpdate {
+		if err := syncReference(flag.CommandLine, *mode); err != nil {
+			fail(err)
+		}
+		return
+	}
 	ctx, err := loadContext(*exportsPath, *suitesPath, *phasesPath, *replayPath, *resultsPath)
 	if err != nil {
 		fail(err)

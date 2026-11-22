@@ -9,7 +9,7 @@ scope: dev
 title: "Document Go Work"
 description: Write Go documentation that links and validates.
 short_summary: "Write Go documentation that links and validates."
-version: "1.2.0"
+version: "1.4.0"
 topics: ["go", "workflow"]
 qwen_skill: doc
 ---
@@ -31,9 +31,9 @@ Key points
   format updates its document in the same commit.
 
 Canonical prompt (short):
-"Create/update documentation for {component/feature} in exaix-go.
-Target file: {see the map below}. State the result first. Include purpose, usage,
-working commands, edge cases and the Go test or gate that proves each claim."
+"Identify the reader and the question they need answered about {component/feature}.
+Update the source that owns the answer. Exercise an observable promise through the
+reader's interface. Report the promise, the command or fixture, and the observed result."
 
 Doc target map
 
@@ -75,7 +75,7 @@ validated in the parent checkout, not here.
 
 Quality checklist
   [ ] Purpose stated in the first paragraph
-  [ ] Each rule has a working command or a Go example
+  [ ] Each observable promise has evidence from the reader's interface
   [ ] Edge cases and failure behavior covered
   [ ] Related documents linked with a relative path
   [ ] `go run ./tools/agentsdoc` passes
@@ -92,7 +92,7 @@ Do / Don't
 - ✅ Link the owning document instead of copying its rule.
 - ✅ Name the plan step a document describes when the parent plan owns the decision.
 - ✅ Check every code-facing claim against the Go source before writing it.
-- ✅ Keep `README.md` status current: it names the completed phases and the next work order.
+- ✅ Keep the README current with shipped capabilities and reader entry points.
 - ✅ Write `docs/` facts as facts of this repository. Plans, evidence and design history
   stay in the parent tree.
 - ❌ Add a Deno or TypeScript command to a Go document.
@@ -115,8 +115,8 @@ Do / Don't
   context and skill chain, the layout summary and the gate entry points.
 - **`.agents/skills/`** — Procedures for one task each. `.claude` and `.cursor` are
   symlinks to `.agents`, so one edit updates every mirror.
-- **`README.md`** — Repository overview, current status, gate quick reference and work
-  order.
+- **`README.md`** — Repository overview, shipped capabilities, reader entry points and
+  gate quick reference.
 - **Parent `exaix-dev-docs/`** — Phase plans, design analyses and evidence. It is external
   to this checkout. A repository-qualified reference starts with `exaix-dev-docs/` or
   `../exaix-dev-docs/`; otherwise write the path as plain text.
@@ -139,6 +139,21 @@ the gate and pin details in [tooling.md](../../../docs/tooling.md), the module d
 comment that starts with its name. A package with no obvious home file gets `doc.go`.
 
 Do not restate a fact in all three places. Name the owner and link to it.
+
+## Verify a reader-facing change
+
+- **Go API.** Put caller obligations on the declaration. For a usage example with a
+  visible result, write an external-package Go example with expected output and run it.
+  See [ExampleBootstrap_Run](../../../runtime/example_test.go).
+- **Command or input format.** Test a default by invoking the command with the option
+  omitted. Test a format constraint by passing accepted and rejected fixtures to its
+  decoder. After an inventory flag change, run `make docs-update`, inspect the table,
+  and run `make docs-check`. Run `go run ./tools/agentsdoc` after renaming a heading.
+- **Factory or security behavior.** Exercise the rule for a policy decision. For a claim
+  about stopping and resuming work, exercise the controller and inspect the operator's
+  view. Use synthetic data to check both permitted and denied views.
+- **Reserved package or design rationale.** Verify its purpose against the source or
+  link to the owning design. A purpose statement alone needs no executable example.
 
 ## Style guide
 
@@ -178,13 +193,15 @@ touches one of these, check the others in the same commit:
 
 1. **Target file** — created or updated.
 2. **Summary** — what changed and which rule or fact now has an owner.
-3. **Validation run** — `go run ./tools/agentsdoc`, `make check` and any focused Go test,
-   with the result.
+3. **Validation run** — for each changed promise, report the command or fixture and its
+   observed result. Include the documentation and Make gate results.
 4. **Quality checklist result** — examples, edge cases, links, formatting, runtime claims.
 5. **Commit payload** — use `#commit`.
 
 ## Examples
 
+- Document the role accepted by `Bootstrap.Run`. From the module root, run
+  `go test -v -run '^ExampleBootstrap_Run$' ./runtime` and check the accepted and rejected cases.
 - `#doc` Add the new `make inventory-close` target to [tooling](../../../docs/tooling.md) and the README
   gate list
 - `#doc` Record the TOML library divergence in [dependencies](../../../docs/dependencies.md) with its replay case

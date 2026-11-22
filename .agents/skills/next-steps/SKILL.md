@@ -9,7 +9,7 @@ scope: dev
 title: "Next Steps"
 description: Implement a parent phase plan one Go step at a time with evidence.
 short_summary: "Implement a parent phase plan one Go step at a time with evidence."
-version: "1.1.0"
+version: "1.2.0"
 topics: ["go", "plan", "workflow", "tdd"]
 qwen_skill: next-steps
 ---
@@ -94,6 +94,8 @@ Validation policy
 RED phase
    1. Restate the step: read its Architecture Notes, Success Criteria and Planned Tests.
       Confirm what will be built.
+      If the step changes a reader-facing contract, apply [doc](../doc/SKILL.md) before
+      writing the test. Use this rule even when an older manifest omits the skill.
    1a. **Verify the previous step first.** Do not trust status markers alone. Re-read its
        Success Criteria and confirm each is ✅ and verifiable by a passing test or a
        production grep (re-run if needed), or is a tracked gap. A previous-step gap
@@ -184,6 +186,9 @@ SUCCESS CRITERION VERIFICATION GATE — mandatory, before the doc update
   14a. Re-read the criteria AFTER implementation and annotate each with evidence (test
        path:line or source path:line). An unannotatable criterion means the step is not
        done.
+  14b. Check the final diff for additional changes to a reader-facing contract. Apply
+       [doc](../doc/SKILL.md) to each affected contract. Record the owning documentation
+       and the result observed through the reader's interface before closing the step.
 
 REFACTOR + CI gates
   15. `gofmt` and `goimports` the touched files. `make fmt` checks both in list mode.
