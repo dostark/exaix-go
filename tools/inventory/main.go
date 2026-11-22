@@ -10,10 +10,17 @@ import (
 )
 
 const (
-	exitFailure = 1
-	schema      = 1
-	classify    = "classify"
-	closeMode   = "close"
+	exitFailure        = 1
+	versionBasic       = 1
+	versionSchemas     = 2
+	classify           = "classify"
+	closeMode          = "close"
+	unknownStrict      = "strict"
+	unknownStrip       = "strip"
+	unknownPassthrough = "passthrough"
+	unknownNotObject   = "not_applicable"
+	classKeep          = "keep"
+	classRedesign      = "redesign"
 )
 
 type audit struct {
@@ -38,6 +45,8 @@ type entry struct {
 	Callers        []string `json:"callers"`
 	Audit          *audit   `json:"audit"`
 	Evidence       evidence `json:"evidence"`
+	UnknownKeys    string   `json:"unknown_keys"`
+	Step           int      `json:"step"`
 }
 
 type inventory struct {
@@ -183,7 +192,7 @@ func validate(inv inventory, ctx context, mode string) []string {
 	if mode != classify && mode != closeMode {
 		return []string{"unknown mode " + mode}
 	}
-	if inv.SchemaVersion != schema {
+	if inv.SchemaVersion != versionBasic && inv.SchemaVersion != versionSchemas {
 		problems = append(problems, "unsupported schema version")
 	}
 	if strings.TrimSpace(inv.Area) == "" {
@@ -193,6 +202,9 @@ func validate(inv inventory, ctx context, mode string) []string {
 	covered := map[string]bool{}
 	for _, item := range inv.Entries {
 		problems = append(problems, validateEntry(item, ctx, mode)...)
+		if inv.SchemaVersion == versionSchemas {
+			problems = append(problems, validateSchemasFields(item)...)
+		}
 		identity := item.Module + "#" + item.Symbol
 		if identities[identity] {
 			problems = append(problems, "duplicate entry "+identity)
@@ -231,6 +243,25 @@ func validateEntry(item entry, ctx context, mode string) []string {
 	return problems
 }
 
+// validateSchemasFields checks the fields that only a version 2 inventory carries.
+func validateSchemasFields(item entry) []string {
+	var problems []string
+	identity := item.Module + "#" + item.Symbol
+	if item.Class == classKeep {
+		switch item.UnknownKeys {
+		case unknownStrict, unknownStrip, unknownPassthrough, unknownNotObject:
+		case "":
+			problems = append(problems, identity+": keep needs unknown_keys")
+		default:
+			problems = append(problems, identity+": invalid unknown_keys "+item.UnknownKeys)
+		}
+	}
+	if (item.Class == classKeep || item.Class == classRedesign) && item.Step <= 0 {
+		problems = append(problems, identity+": "+item.Class+" needs a step")
+	}
+	return problems
+}
+
 func knownExport(item entry, ctx context) bool {
 	for _, exported := range ctx.exports.Exports {
 		if exported.Module == item.Module && exported.Symbol == item.Symbol {
@@ -242,9 +273,9 @@ func knownExport(item entry, ctx context) bool {
 
 func validateClass(item entry, ctx context, mode string) []string {
 	switch item.Class {
-	case "keep":
+	case classKeep:
 		return validateKeep(item, ctx, mode)
-	case "redesign":
+	case classRedesign:
 		return validateRedesign(item, ctx, mode)
 	case "omit":
 		return validateOmit(item)

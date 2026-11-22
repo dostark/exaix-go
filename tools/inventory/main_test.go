@@ -178,6 +178,133 @@ func TestCommittedExample(t *testing.T) {
 	}
 }
 
+func v2Inventory(item entry) inventory {
+	return inventory{SchemaVersion: 2, Area: "schemas", Entries: []entry{item}}
+}
+
+func v2Keep() entry {
+	item := baseEntry()
+	item.UnknownKeys = "strict"
+	item.Step = 7
+	return item
+}
+
+func TestVersion2KeepEntryRequiresUnknownKeysAndStep(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*entry)
+		want   string
+	}{
+		{"missing unknown_keys", func(e *entry) { e.UnknownKeys = "" }, "keep needs unknown_keys"},
+		{"invalid unknown_keys", func(e *entry) { e.UnknownKeys = "loose" }, "invalid unknown_keys"},
+		{"missing step", func(e *entry) { e.Step = 0 }, "needs a step"},
+		{"negative step", func(e *entry) { e.Step = -1 }, "needs a step"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			item := v2Keep()
+			tc.mutate(&item)
+			problems := validate(v2Inventory(item), contextFor(), classify)
+			if !has(problems, tc.want) {
+				t.Fatalf("want %q in %v", tc.want, problems)
+			}
+		})
+	}
+	for _, mode := range []string{"strict", "strip", "passthrough", "not_applicable"} {
+		item := v2Keep()
+		item.UnknownKeys = mode
+		if problems := validate(v2Inventory(item), contextFor(), classify); len(problems) > 0 {
+			t.Fatalf("%s: %v", mode, problems)
+		}
+	}
+}
+
+func TestVersion2RedesignEntryRequiresStep(t *testing.T) {
+	item := baseEntry()
+	item.Class = "redesign"
+	item.Evidence = evidence{Replacement: "Run", SpecTest: "TestSpec"}
+	if problems := validate(v2Inventory(item), contextFor(), classify); !has(problems, "needs a step") {
+		t.Fatalf("missing step: %v", problems)
+	}
+	item.Step = 10
+	if problems := validate(v2Inventory(item), contextFor(), classify); len(problems) > 0 {
+		t.Fatalf("redesign with step: %v", problems)
+	}
+}
+
+func TestVersion2OmitAndMoveNeedNoStep(t *testing.T) {
+	omit := baseEntry()
+	omit.Class = "omit"
+	omit.Evidence = evidence{Disposition: "no caller"}
+	if problems := validate(v2Inventory(omit), contextFor(), classify); len(problems) > 0 {
+		t.Fatalf("omit: %v", problems)
+	}
+	move := baseEntry()
+	move.Class = "move"
+	move.Evidence = evidence{Phase: "phase-247"}
+	if problems := validate(v2Inventory(move), contextFor(), classify); len(problems) > 0 {
+		t.Fatalf("move: %v", problems)
+	}
+}
+
+func TestExampleInventoryVersion1StillClassifies(t *testing.T) {
+	root := repoRoot(t)
+	inv, err := loadInventory(filepath.Join(root, "port", "inventory", "example.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inv.SchemaVersion != 1 {
+		t.Fatalf("example inventory version = %d, want 1", inv.SchemaVersion)
+	}
+	if problems := validate(inv, contextFor(), classify); len(problems) > 0 {
+		t.Fatalf("version 1 entry without v2 fields: %v", problems)
+	}
+}
+
+func TestUnsupportedVersionIsRejected(t *testing.T) {
+	inv := validInventory(baseEntry())
+	inv.SchemaVersion = 3
+	if problems := validate(inv, contextFor(), classify); !has(problems, "unsupported schema version") {
+		t.Fatalf("version 3: %v", problems)
+	}
+}
+
+func TestSchemasInventoryListsEveryExportOnce(t *testing.T) {
+	root := repoRoot(t)
+	dir := filepath.Join(root, "port", "inventory")
+	inv, err := loadInventory(filepath.Join(dir, "schemas.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, err := loadContext(
+		filepath.Join(dir, "schemas_exports.json"),
+		filepath.Join(dir, "suites.json"),
+		filepath.Join(dir, "phases.json"),
+		filepath.Join(dir, "replay.json"),
+		filepath.Join(dir, "specs.json"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inv.SchemaVersion != 2 {
+		t.Fatalf("schemas inventory version = %d, want 2", inv.SchemaVersion)
+	}
+	if problems := validate(inv, ctx, classify); len(problems) > 0 {
+		t.Fatalf("classify: %v", problems)
+	}
+	seen := map[string]bool{}
+	for _, item := range ctx.exports.Exports {
+		identity := item.Module + "#" + item.Symbol
+		if seen[identity] {
+			t.Fatalf("export list repeats %s", identity)
+		}
+		seen[identity] = true
+	}
+	if len(inv.Entries) != len(ctx.exports.Exports) {
+		t.Fatalf("entries = %d, exports = %d", len(inv.Entries), len(ctx.exports.Exports))
+	}
+}
+
 func repoRoot(t *testing.T) string {
 	t.Helper()
 	dir, err := os.Getwd()
