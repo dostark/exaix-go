@@ -40,6 +40,6 @@ parser libraries above. The `default` rule in `.golangci.yml` enforces the list 
 
 ## Evidence
 
-`tools/parsers` replays the cases in `port/decisions/parser_cases.json`. The tests reject a
+`tools/parsers` replays the cases in [parser_cases.json](../port/decisions/parser_cases.json). The tests reject a
 seeded scalar coercion, a different error category and an unapproved difference. They also
 prove that missing and null remain distinct.
