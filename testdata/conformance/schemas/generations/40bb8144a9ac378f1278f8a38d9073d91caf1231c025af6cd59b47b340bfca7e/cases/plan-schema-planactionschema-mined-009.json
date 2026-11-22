@@ -1,0 +1,1 @@
+{"id":"plan-schema-planactionschema-mined-009","input":{"content":"{\"tool\":\"run_command\",\"params\":{}}","kind":"json"},"reference":{"kind":"value","value":{"params":{},"tool":"run_command"}},"schema":"plan_schema.PlanActionSchema"}

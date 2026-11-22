@@ -1,0 +1,1 @@
+{"id":"tool-result-toolresultschemarequestschema-edge-002","input":{"content":"{}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["tool"]}],"kind":"issues"},"schema":"tool_result.ToolResultSchemaRequestSchema"}

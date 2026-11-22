@@ -1,0 +1,1 @@
+{"id":"memory-bank-skillqualitycriterionschema-edge-001","input":{"content":"{\"name\":\"x\",\"__unknown_key__\":1}","kind":"json"},"reference":{"kind":"value","value":{"name":"x","weight":50}},"schema":"memory_bank.SkillQualityCriterionSchema"}

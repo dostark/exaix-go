@@ -1,0 +1,1 @@
+{"id":"step-manifest-stepmanifestschema-mined-003","input":{"content":"{\"step\":1,\"title\":\"\"}","kind":"json"},"reference":{"issues":[{"code":"too_small","path":["title"]}],"kind":"issues"},"schema":"step_manifest.StepManifestSchema"}

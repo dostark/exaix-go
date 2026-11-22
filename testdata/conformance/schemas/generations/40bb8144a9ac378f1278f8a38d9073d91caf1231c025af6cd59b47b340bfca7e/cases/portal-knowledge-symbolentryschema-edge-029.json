@@ -1,0 +1,1 @@
+{"id":"portal-knowledge-symbolentryschema-edge-029","input":{"content":"{\"name\":\"RequestService\",\"kind\":\"class\",\"file\":\"\",\"signature\":\"export class RequestService\"}","kind":"json"},"reference":{"issues":[{"code":"too_small","path":["file"]}],"kind":"issues"},"schema":"portal_knowledge.SymbolEntrySchema"}

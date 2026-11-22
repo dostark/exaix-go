@@ -1,0 +1,1 @@
+{"id":"mcp-deletefiletoolargsschema-edge-009","input":{"content":"{\"portal\":\"x\",\"path\":123}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["path"]}],"kind":"issues"},"schema":"mcp.DeleteFileToolArgsSchema"}

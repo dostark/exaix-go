@@ -1,0 +1,1 @@
+{"id":"opencode-config-opencodeconfigschema-edge-001","input":{"content":"{\"agent\":{},\"__unknown_key__\":1}","kind":"json"},"reference":{"kind":"value","value":{"agent":{}}},"schema":"opencode_config.OpencodeConfigSchema"}

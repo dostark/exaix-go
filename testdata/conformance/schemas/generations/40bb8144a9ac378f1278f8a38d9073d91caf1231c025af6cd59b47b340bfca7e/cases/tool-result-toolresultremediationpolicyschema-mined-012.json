@@ -1,0 +1,1 @@
+{"id":"tool-result-toolresultremediationpolicyschema-mined-012","input":{"content":"{\"tool\":\"read_file\",\"mode\":\"retry_with_backoff\",\"maxRetries\":4}","kind":"json"},"reference":{"issues":[{"code":"too_big","path":["maxRetries"]}],"kind":"issues"},"schema":"tool_result.ToolResultRemediationPolicySchema"}

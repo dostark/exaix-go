@@ -1,0 +1,1 @@
+{"id":"model-binding-catalogserviceschema-edge-012","input":{"content":"{\"adapter\":\"x\",\"transport\":\"cloud\",\"interface\":\"\",\"serves\":{}}","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":["interface"]}],"kind":"issues"},"schema":"model_binding.CatalogServiceSchema"}

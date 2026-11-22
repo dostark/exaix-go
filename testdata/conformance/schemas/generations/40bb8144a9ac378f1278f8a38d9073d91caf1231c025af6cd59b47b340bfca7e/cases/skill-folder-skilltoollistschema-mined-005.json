@@ -1,0 +1,1 @@
+{"id":"skill-folder-skilltoollistschema-mined-005","input":{"content":"[\"not_a_tool\"]","kind":"json"},"reference":{"issues":[{"code":"invalid_union","path":[0]}],"kind":"issues"},"schema":"skill_folder.SkillToolListSchema"}

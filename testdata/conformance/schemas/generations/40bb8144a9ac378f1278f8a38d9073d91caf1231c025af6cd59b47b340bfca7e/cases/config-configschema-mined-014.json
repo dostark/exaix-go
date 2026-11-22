@@ -1,0 +1,1 @@
+{"id":"config-configschema-mined-014","input":{"content":"{\"system\":{\"root\":\"/tmp\"},\"paths\":{},\"tokenizer\":{\"backend\":\"invalid\"}}","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":["tokenizer","backend"]}],"kind":"issues"},"schema":"config.ConfigSchema"}

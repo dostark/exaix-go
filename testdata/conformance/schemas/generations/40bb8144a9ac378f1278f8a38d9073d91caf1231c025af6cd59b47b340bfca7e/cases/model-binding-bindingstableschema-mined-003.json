@@ -1,0 +1,1 @@
+{"id":"model-binding-bindingstableschema-mined-003","input":{"content":"{\"flow:../escape\":{\"service\":\"mock\"}}","kind":"json"},"reference":{"issues":[{"code":"invalid_key","path":["flow:../escape"]}],"kind":"issues"},"schema":"model_binding.BindingsTableSchema"}

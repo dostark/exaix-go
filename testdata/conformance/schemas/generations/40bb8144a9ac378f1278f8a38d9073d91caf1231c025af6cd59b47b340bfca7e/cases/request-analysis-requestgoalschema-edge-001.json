@@ -1,0 +1,1 @@
+{"id":"request-analysis-requestgoalschema-edge-001","input":{"content":"{\"description\":\"x\",\"explicit\":true,\"priority\":1,\"__unknown_key__\":1}","kind":"json"},"reference":{"kind":"value","value":{"description":"x","explicit":true,"priority":1}},"schema":"request_analysis.RequestGoalSchema"}

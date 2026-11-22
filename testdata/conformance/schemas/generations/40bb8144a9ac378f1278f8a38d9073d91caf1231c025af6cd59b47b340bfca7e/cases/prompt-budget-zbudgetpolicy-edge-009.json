@@ -1,0 +1,1 @@
+{"id":"prompt-budget-zbudgetpolicy-edge-009","input":{"content":"{\"cloud\":false,\"local\":true,\"enabled\":true}","kind":"json"},"reference":{"kind":"value","value":{"cloud":false,"enabled":true,"local":true}},"schema":"prompt_budget.ZBudgetPolicy"}

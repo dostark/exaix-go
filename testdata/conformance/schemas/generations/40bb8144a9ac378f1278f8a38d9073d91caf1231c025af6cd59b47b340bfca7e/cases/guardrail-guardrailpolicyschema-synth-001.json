@@ -1,0 +1,1 @@
+{"id":"guardrail-guardrailpolicyschema-synth-001","input":{"content":"{\"policy_id\":\"x\",\"description\":\"x\",\"blueprint\":\"x\"}","kind":"json"},"reference":{"kind":"value","value":{"blueprint":"x","description":"x","model_slot":"fast","policy_id":"x","severity":"block"}},"schema":"guardrail.GuardrailPolicySchema"}

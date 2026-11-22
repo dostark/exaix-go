@@ -1,0 +1,1 @@
+{"id":"guardrail-guardrailconfigschema-mined-001","input":{"content":"{}","kind":"json"},"reference":{"kind":"value","value":{"check_interval_iterations":1,"enabled":false,"policies":[],"screen_final_output":true}},"schema":"guardrail.GuardrailConfigSchema"}

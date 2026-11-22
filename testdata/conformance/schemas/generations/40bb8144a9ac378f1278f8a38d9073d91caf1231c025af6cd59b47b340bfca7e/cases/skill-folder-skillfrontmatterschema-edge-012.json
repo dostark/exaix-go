@@ -1,0 +1,1 @@
+{"id":"skill-folder-skillfrontmatterschema-edge-012","input":{"content":"{\"name\":null,\"description\":\"Comprehensive checklist for thorough code reviews\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["name"]}],"kind":"issues"},"schema":"skill_folder.SkillFrontmatterSchema"}

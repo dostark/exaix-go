@@ -1,0 +1,1 @@
+{"id":"tool-name-declaredtoolnameschema-synth-001","input":{"content":"\"read_file\"","kind":"json"},"reference":{"kind":"value","value":"read_file"},"schema":"tool_name.DeclaredToolNameSchema"}

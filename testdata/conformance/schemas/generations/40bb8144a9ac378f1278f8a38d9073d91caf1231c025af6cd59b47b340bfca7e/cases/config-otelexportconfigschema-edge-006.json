@@ -1,0 +1,1 @@
+{"id":"config-otelexportconfigschema-edge-006","input":{"content":"{\"max_request_bytes\":9007199254740992}","kind":"json"},"reference":{"issues":[{"code":"too_big","path":["max_request_bytes"]}],"kind":"issues"},"schema":"config.OtelExportConfigSchema"}

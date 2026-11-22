@@ -1,0 +1,1 @@
+{"id":"flow-zflowparallelconfig-synth-001","input":{"content":"{\"group\":\"x\"}","kind":"json"},"reference":{"kind":"value","value":{"group":"x","mergeMode":"all"}},"schema":"flow.ZFlowParallelConfig"}

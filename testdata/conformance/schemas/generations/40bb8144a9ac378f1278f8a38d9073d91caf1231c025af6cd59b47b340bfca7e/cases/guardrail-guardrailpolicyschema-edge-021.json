@@ -1,0 +1,1 @@
+{"id":"guardrail-guardrailpolicyschema-edge-021","input":{"content":"{\"policy_id\":\"p1\",\"description\":\"\",\"blueprint\":\"bp\"}","kind":"json"},"reference":{"issues":[{"code":"too_small","path":["description"]}],"kind":"issues"},"schema":"guardrail.GuardrailPolicySchema"}

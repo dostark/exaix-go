@@ -1,0 +1,1 @@
+{"id":"input-validation-planschema-probe-004","input":{"content":"true","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":[]}],"kind":"issues"},"schema":"input_validation.PlanSchema"}

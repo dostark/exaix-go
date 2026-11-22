@@ -1,0 +1,1 @@
+{"id":"aci-doc-acidocschema-probe-003","input":{"content":"\"x\"","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":[]}],"kind":"issues"},"schema":"aci_doc.AciDocSchema"}

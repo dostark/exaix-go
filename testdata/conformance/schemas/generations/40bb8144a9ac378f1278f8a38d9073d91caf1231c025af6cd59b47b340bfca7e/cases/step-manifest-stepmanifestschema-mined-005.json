@@ -1,0 +1,1 @@
+{"id":"step-manifest-stepmanifestschema-mined-005","input":{"content":"{\"step\":1,\"title\":\"foo\",\"skills\":\"tdd\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["skills"]}],"kind":"issues"},"schema":"step_manifest.StepManifestSchema"}

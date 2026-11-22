@@ -1,0 +1,1 @@
+{"id":"skill-folder-skillauthoringschema-edge-008","input":{"content":"{\"name\":\"x\",\"description\":\"\",\"instructions\":\"x\"}","kind":"json"},"reference":{"issues":[{"code":"too_small","path":["description"]}],"kind":"issues"},"schema":"skill_folder.SkillAuthoringSchema"}

@@ -1,0 +1,1 @@
+{"id":"plan-schema-planschema-mined-001","input":{"content":"{\"subject\":\"Basic Analysis\",\"description\":\"Simple code analysis\",\"analysis\":{}}","kind":"json"},"reference":{"kind":"value","value":{"analysis":{},"description":"Simple code analysis","subject":"Basic Analysis","title":"Basic Analysis"}},"schema":"plan_schema.PlanSchema"}

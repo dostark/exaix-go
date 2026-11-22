@@ -1,0 +1,1 @@
+{"id":"input-validation-portalnameschema-mined-006","input":{"content":"portal'; DROP TABLE users; --","kind":"text"},"reference":{"issues":[{"code":"invalid_format","path":[]}],"kind":"issues"},"schema":"input_validation.PortalNameSchema"}

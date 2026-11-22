@@ -1,0 +1,1 @@
+{"id":"request-quality-assessment-requestqualityissueschema-synth-001","input":{"content":"{\"type\":\"vague\",\"description\":\"x\",\"severity\":\"blocker\",\"suggestion\":\"x\"}","kind":"json"},"reference":{"kind":"value","value":{"description":"x","severity":"blocker","suggestion":"x","type":"vague"}},"schema":"request_quality_assessment.RequestQualityIssueSchema"}

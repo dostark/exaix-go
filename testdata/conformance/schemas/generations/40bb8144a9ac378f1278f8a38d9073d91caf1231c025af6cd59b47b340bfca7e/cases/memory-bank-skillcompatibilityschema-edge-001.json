@@ -1,0 +1,1 @@
+{"id":"memory-bank-skillcompatibilityschema-edge-001","input":{"content":"{\"__unknown_key__\":1}","kind":"json"},"reference":{"kind":"value","value":{"agents":["*"]}},"schema":"memory_bank.SkillCompatibilitySchema"}

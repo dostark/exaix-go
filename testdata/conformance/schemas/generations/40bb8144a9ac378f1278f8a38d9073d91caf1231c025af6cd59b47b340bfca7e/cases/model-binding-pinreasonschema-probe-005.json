@@ -1,0 +1,1 @@
+{"id":"model-binding-pinreasonschema-probe-005","input":{"content":"true","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":[]}],"kind":"issues"},"schema":"model_binding.PinReasonSchema"}

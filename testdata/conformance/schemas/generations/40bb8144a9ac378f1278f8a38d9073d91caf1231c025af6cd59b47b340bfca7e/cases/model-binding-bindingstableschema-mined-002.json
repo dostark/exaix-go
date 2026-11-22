@@ -1,0 +1,1 @@
+{"id":"model-binding-bindingstableschema-mined-002","input":{"content":"{\"flow:research/step:compose\":{\"model\":\"openai/gpt-6-luna\"}}","kind":"json"},"reference":{"kind":"value","value":{"flow:research/step:compose":{"model":"openai/gpt-6-luna"}}},"schema":"model_binding.BindingsTableSchema"}

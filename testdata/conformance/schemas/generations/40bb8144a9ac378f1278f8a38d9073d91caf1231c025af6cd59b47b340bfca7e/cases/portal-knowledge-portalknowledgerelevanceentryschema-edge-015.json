@@ -1,0 +1,1 @@
+{"id":"portal-knowledge-portalknowledgerelevanceentryschema-edge-015","input":{"content":"{\"kind\":\"symbol\",\"id\":\"x\",\"label\":\"x\",\"detail\":null,\"score\":1,\"reference\":\"x\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["detail"]}],"kind":"issues"},"schema":"portal_knowledge.PortalKnowledgeRelevanceEntrySchema"}

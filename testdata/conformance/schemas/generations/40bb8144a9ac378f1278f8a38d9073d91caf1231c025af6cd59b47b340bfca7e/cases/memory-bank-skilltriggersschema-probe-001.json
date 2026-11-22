@@ -1,0 +1,1 @@
+{"id":"memory-bank-skilltriggersschema-probe-001","input":{"content":"null","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":[]}],"kind":"issues"},"schema":"memory_bank.SkillTriggersSchema"}

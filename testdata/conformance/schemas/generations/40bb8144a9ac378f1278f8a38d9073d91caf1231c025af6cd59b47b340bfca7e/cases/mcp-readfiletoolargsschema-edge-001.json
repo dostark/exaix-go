@@ -1,0 +1,1 @@
+{"id":"mcp-readfiletoolargsschema-edge-001","input":{"content":"{\"portal\":\"x\",\"path\":\"x\",\"__unknown_key__\":1}","kind":"json"},"reference":{"kind":"value","value":{"agent_role":"system","path":"x","portal":"x"}},"schema":"mcp.ReadFileToolArgsSchema"}

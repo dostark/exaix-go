@@ -1,0 +1,1 @@
+{"id":"session-delegate-clidelegateprovidertoolsschema-synth-001","input":{"content":"{}","kind":"json"},"reference":{"kind":"value","value":{"codex_sandbox":"read-only","opencode_bash":"deny","workspace_tmp":false}},"schema":"session_delegate.CliDelegateProviderToolsSchema"}

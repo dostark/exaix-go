@@ -1,0 +1,1 @@
+{"id":"portal-knowledge-filesignificanceschema-edge-014","input":{"content":"{\"path\":\"src/main.ts\",\"role\":\"entrypoint\",\"description\":\"Application entry point\",\"__unknown_key__\":1}","kind":"json"},"reference":{"kind":"value","value":{"description":"Application entry point","path":"src/main.ts","role":"entrypoint"}},"schema":"portal_knowledge.FileSignificanceSchema"}

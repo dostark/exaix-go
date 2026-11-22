@@ -1,0 +1,1 @@
+{"id":"model-binding-bindingoverlayschema-probe-005","input":{"content":"true","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":[]}],"kind":"issues"},"schema":"model_binding.BindingOverlaySchema"}

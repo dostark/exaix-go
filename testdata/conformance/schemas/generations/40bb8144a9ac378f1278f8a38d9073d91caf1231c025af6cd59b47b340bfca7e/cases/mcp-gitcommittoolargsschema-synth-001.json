@@ -1,0 +1,1 @@
+{"id":"mcp-gitcommittoolargsschema-synth-001","input":{"content":"{\"portal\":\"x\",\"message\":\"x\"}","kind":"json"},"reference":{"kind":"value","value":{"agent_role":"system","amend":false,"message":"x","portal":"x","signoff":false}},"schema":"mcp.GitCommitToolArgsSchema"}

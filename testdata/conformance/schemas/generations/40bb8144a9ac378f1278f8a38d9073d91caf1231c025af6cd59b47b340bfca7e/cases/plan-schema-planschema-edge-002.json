@@ -1,0 +1,1 @@
+{"id":"plan-schema-planschema-edge-002","input":{"content":"{\"description\":\"Simple code analysis\",\"analysis\":{}}","kind":"json"},"reference":{"kind":"value","value":{"analysis":{},"description":"Simple code analysis"}},"schema":"plan_schema.PlanSchema"}

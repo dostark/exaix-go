@@ -1,0 +1,1 @@
+{"id":"model-binding-bindingspecschema-edge-006","input":{"content":"{\"effort\":123,\"thinking\":true}","kind":"json"},"reference":{"issues":[{"code":"invalid_union","path":["effort"]}],"kind":"issues"},"schema":"model_binding.BindingSpecSchema"}

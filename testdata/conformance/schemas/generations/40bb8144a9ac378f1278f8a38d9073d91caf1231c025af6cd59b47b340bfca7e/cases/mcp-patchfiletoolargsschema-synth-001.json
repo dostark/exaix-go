@@ -1,0 +1,1 @@
+{"id":"mcp-patchfiletoolargsschema-synth-001","input":{"content":"{\"portal\":\"x\",\"path\":\"x\",\"search\":\"x\",\"replace\":\"x\"}","kind":"json"},"reference":{"kind":"value","value":{"agent_role":"system","path":"x","portal":"x","replace":"x","search":"x"}},"schema":"mcp.PatchFileToolArgsSchema"}

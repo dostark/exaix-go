@@ -1,0 +1,1 @@
+{"id":"input-validation-modelconfigschema-edge-006","input":{"content":"{\"provider\":\"openai\"}","kind":"json"},"reference":{"issues":[{"code":"custom","path":["model"]}],"kind":"issues"},"schema":"input_validation.ModelConfigSchema"}

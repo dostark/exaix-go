@@ -1,0 +1,1 @@
+{"id":"input-validation-traceidschema-mined-002","input":{"content":"123","kind":"text"},"reference":{"issues":[{"code":"invalid_format","path":[]}],"kind":"issues"},"schema":"input_validation.TraceIdSchema"}

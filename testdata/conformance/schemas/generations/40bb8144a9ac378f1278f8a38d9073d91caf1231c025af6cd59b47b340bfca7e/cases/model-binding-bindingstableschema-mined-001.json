@@ -1,0 +1,1 @@
+{"id":"model-binding-bindingstableschema-mined-001","input":{"content":"{\"default\":{\"service\":\"mock\"}}","kind":"json"},"reference":{"kind":"value","value":{"default":{"service":"mock"}}},"schema":"model_binding.BindingsTableSchema"}

@@ -1,0 +1,1 @@
+{"id":"flow-zflownamespacewrite-synth-001","input":{"content":"{\"key\":\"x\"}","kind":"json"},"reference":{"kind":"value","value":{"key":"x","mode":"write"}},"schema":"flow.ZFlowNamespaceWrite"}

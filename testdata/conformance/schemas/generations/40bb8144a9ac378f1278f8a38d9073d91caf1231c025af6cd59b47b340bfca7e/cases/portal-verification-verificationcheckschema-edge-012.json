@@ -1,0 +1,1 @@
+{"id":"portal-verification-verificationcheckschema-edge-012","input":{"content":"{\"kind\":\"deno_task\",\"task\":null,\"path\":\"src\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":["task"]}],"kind":"issues"},"schema":"portal_verification.VerificationCheckSchema"}

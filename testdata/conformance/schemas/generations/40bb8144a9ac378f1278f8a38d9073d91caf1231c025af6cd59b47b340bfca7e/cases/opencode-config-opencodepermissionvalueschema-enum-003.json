@@ -1,0 +1,1 @@
+{"id":"opencode-config-opencodepermissionvalueschema-enum-003","input":{"content":"\"__not_an_option__\"","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":[]}],"kind":"issues"},"schema":"opencode_config.OpencodePermissionValueSchema"}

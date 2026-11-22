@@ -1,0 +1,1 @@
+{"id":"mcp-searchfilestoolargsschema-edge-004","input":{"content":"{\"portal\":\"\",\"pattern\":\"x\"}","kind":"json"},"reference":{"issues":[{"code":"too_small","path":["portal"]}],"kind":"issues"},"schema":"mcp.SearchFilesToolArgsSchema"}

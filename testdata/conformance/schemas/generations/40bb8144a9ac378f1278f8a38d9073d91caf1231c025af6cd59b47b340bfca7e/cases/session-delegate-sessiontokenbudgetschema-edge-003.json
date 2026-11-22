@@ -1,0 +1,1 @@
+{"id":"session-delegate-sessiontokenbudgetschema-edge-003","input":{"content":"{\"max_input_tokens\":null,\"max_output_tokens\":1,\"max_total_tokens\":1}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["max_input_tokens"]}],"kind":"issues"},"schema":"session_delegate.SessionTokenBudgetSchema"}

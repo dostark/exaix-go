@@ -461,6 +461,51 @@ func TestVersion2TamperingIsRejected(t *testing.T) {
 	}
 }
 
+func TestEachPublishedSuiteHasExactlyOneSubject(t *testing.T) {
+	root := filepath.Join(repoRoot(t), "testdata", "conformance")
+	registry := subjects()
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	published := map[string]bool{}
+	for _, entry := range entries {
+		if _, statErr := os.Stat(filepath.Join(root, entry.Name(), "suite.json")); statErr != nil {
+			continue
+		}
+		loaded, loadErr := LoadSuite(filepath.Join(root, entry.Name()))
+		if loadErr != nil {
+			t.Fatal(loadErr)
+		}
+		published[loaded.Name] = true
+		if registry[loaded.Name] == nil {
+			t.Errorf("published suite %s has no subject", loaded.Name)
+		}
+	}
+	for name := range registry {
+		if !published[name] {
+			t.Errorf("subject %s has no published suite", name)
+		}
+	}
+}
+
+func TestSchemasSubjectReportsEveryCaseUnported(t *testing.T) {
+	loaded, err := LoadSuite(filepath.Join(repoRoot(t), "testdata", "conformance", "schemas"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Version != 2 || len(loaded.Cases) == 0 {
+		t.Fatalf("loaded %s version %d with %d cases", loaded.Name, loaded.Version, len(loaded.Cases))
+	}
+	result, err := Replay(loaded, subjects()["schemas"], nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Unported != result.Cases || result.Cases != len(loaded.Cases) {
+		t.Fatalf("report %+v for %d cases", result, len(loaded.Cases))
+	}
+}
+
 func TestVersion1SuiteStillReplays(t *testing.T) {
 	root := filepath.Join(repoRoot(t), "testdata", "conformance")
 	approvals, err := loadApprovals(filepath.Join(repoRoot(t), "port", "decisions", "d28_approvals.json"))

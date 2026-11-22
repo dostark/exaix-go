@@ -1,0 +1,1 @@
+{"id":"portal-verification-verificationcheckschema-edge-010","input":{"content":"{\"kind\":123,\"task\":\"test\",\"path\":\"src\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_union","path":["kind"]}],"kind":"issues"},"schema":"portal_verification.VerificationCheckSchema"}

@@ -1,0 +1,1 @@
+{"id":"flow-flowstepschema-edge-012","input":{"content":"{\"id\":\"x\",\"name\":\"x\",\"agent_role\":\"\"}","kind":"json"},"reference":{"issues":[{"code":"too_small","path":["agent_role"]}],"kind":"issues"},"schema":"flow.FlowStepSchema"}

@@ -1,0 +1,1 @@
+{"id":"plan-schema-planfrontmatterschema-edge-012","input":{"content":"{\"trace_id\":\"test-id\",\"status\":null}","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":["status"]}],"kind":"issues"},"schema":"plan_schema.PlanFrontmatterSchema"}

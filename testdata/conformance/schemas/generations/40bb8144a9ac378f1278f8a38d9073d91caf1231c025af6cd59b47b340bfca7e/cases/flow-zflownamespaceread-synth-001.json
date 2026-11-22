@@ -1,0 +1,1 @@
+{"id":"flow-zflownamespaceread-synth-001","input":{"content":"{\"key\":\"x\"}","kind":"json"},"reference":{"kind":"value","value":{"key":"x","required":false}},"schema":"flow.ZFlowNamespaceRead"}

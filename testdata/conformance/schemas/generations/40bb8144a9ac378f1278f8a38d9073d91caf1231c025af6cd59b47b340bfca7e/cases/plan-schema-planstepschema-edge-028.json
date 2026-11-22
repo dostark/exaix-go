@@ -1,0 +1,1 @@
+{"id":"plan-schema-planstepschema-edge-028","input":{"content":"{\"step\":1,\"title\":123,\"description\":\"desc\",\"tools\":[\"write_file\"]}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["title"]}],"kind":"issues"},"schema":"plan_schema.PlanStepSchema"}

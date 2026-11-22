@@ -1,0 +1,1 @@
+{"id":"model-binding-bindingspecschema-edge-002","input":{"content":"{\"effort\":\"high\",\"thinking\":true,\"__unknown_key__\":1}","kind":"json"},"reference":{"issues":[{"code":"unrecognized_keys","path":[]}],"kind":"issues"},"schema":"model_binding.BindingSpecSchema"}

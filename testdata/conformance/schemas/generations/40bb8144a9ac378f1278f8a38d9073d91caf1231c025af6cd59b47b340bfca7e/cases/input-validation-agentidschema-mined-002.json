@@ -1,0 +1,1 @@
+{"id":"input-validation-agentidschema-mined-002","input":{"content":"TestAgent","kind":"text"},"reference":{"kind":"value","value":"TestAgent"},"schema":"input_validation.AgentIdSchema"}

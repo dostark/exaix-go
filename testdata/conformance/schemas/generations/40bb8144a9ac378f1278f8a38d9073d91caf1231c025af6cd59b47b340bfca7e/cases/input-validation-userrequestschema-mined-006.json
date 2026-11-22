@@ -1,0 +1,1 @@
+{"id":"input-validation-userrequestschema-mined-006","input":{"content":"<img src=x onerror=alert('xss')>","kind":"text"},"reference":{"issues":[{"code":"custom","path":[]}],"kind":"issues"},"schema":"input_validation.UserRequestSchema"}

@@ -1,0 +1,1 @@
+{"id":"model-binding-bindingcatalogschema-edge-010","input":{"content":"{\"models\":{\"openai/gpt-6-luna\":{\"model_provider\":\"openai\"}},\"services\":[]}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["services"]}],"kind":"issues"},"schema":"model_binding.BindingCatalogSchema"}

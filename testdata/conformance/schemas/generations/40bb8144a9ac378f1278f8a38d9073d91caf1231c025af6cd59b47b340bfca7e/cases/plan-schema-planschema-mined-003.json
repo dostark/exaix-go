@@ -1,0 +1,1 @@
+{"id":"plan-schema-planschema-mined-003","input":{"content":"{\"description\":\"no name at all\",\"steps\":[{\"step\":1,\"title\":\"Do it\",\"description\":\"the thing\"}]}","kind":"json"},"reference":{"kind":"value","value":{"description":"no name at all","steps":[{"description":"the thing","step":1,"title":"Do it"}]}},"schema":"plan_schema.PlanSchema"}

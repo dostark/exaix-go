@@ -1,0 +1,1 @@
+{"id":"voting-votingstrategyschema-synth-001","input":{"content":"\"majority\"","kind":"json"},"reference":{"kind":"value","value":"majority"},"schema":"voting.VotingStrategySchema"}

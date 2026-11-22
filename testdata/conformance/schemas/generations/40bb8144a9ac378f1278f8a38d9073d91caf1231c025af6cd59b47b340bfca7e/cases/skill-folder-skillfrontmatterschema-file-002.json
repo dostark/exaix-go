@@ -1,0 +1,1 @@
+{"id":"skill-folder-skillfrontmatterschema-file-002","input":{"content":"name: commit-message\ndescription: \"Write clear, conventional commit messages for readable history\"","kind":"yaml"},"reference":{"kind":"value","value":{"description":"Write clear, conventional commit messages for readable history","name":"commit-message"}},"schema":"skill_folder.SkillFrontmatterSchema"}

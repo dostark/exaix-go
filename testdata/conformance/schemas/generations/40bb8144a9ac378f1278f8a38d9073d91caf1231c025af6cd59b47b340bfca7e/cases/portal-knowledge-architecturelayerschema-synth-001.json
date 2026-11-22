@@ -1,0 +1,1 @@
+{"id":"portal-knowledge-architecturelayerschema-synth-001","input":{"content":"{\"name\":\"x\",\"paths\":[],\"responsibility\":\"x\",\"keyFiles\":[]}","kind":"json"},"reference":{"kind":"value","value":{"keyFiles":[],"name":"x","paths":[],"responsibility":"x"}},"schema":"portal_knowledge.ArchitectureLayerSchema"}

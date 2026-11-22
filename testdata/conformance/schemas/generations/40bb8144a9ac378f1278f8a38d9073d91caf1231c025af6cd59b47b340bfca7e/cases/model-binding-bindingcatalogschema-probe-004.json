@@ -1,0 +1,1 @@
+{"id":"model-binding-bindingcatalogschema-probe-004","input":{"content":"[]","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":[]}],"kind":"issues"},"schema":"model_binding.BindingCatalogSchema"}

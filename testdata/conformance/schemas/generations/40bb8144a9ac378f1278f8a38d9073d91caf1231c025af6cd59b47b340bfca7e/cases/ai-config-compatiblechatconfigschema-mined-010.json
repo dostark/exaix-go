@@ -1,0 +1,1 @@
+{"id":"ai-config-compatiblechatconfigschema-mined-010","input":{"content":"{\"max_response_bytes\":2048}","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":["profile"]}],"kind":"issues"},"schema":"ai_config.CompatibleChatConfigSchema"}

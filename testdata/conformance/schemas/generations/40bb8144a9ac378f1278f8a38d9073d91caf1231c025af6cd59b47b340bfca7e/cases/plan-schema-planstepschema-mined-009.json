@@ -1,0 +1,1 @@
+{"id":"plan-schema-planstepschema-mined-009","input":{"content":"{\"step\":1.5,\"title\":\"Invalid Step\",\"description\":\"Step number must be integer\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["step"]}],"kind":"issues"},"schema":"plan_schema.PlanStepSchema"}

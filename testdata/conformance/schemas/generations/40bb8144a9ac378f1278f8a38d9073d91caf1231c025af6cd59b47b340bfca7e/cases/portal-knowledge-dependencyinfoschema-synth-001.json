@@ -1,0 +1,1 @@
+{"id":"portal-knowledge-dependencyinfoschema-synth-001","input":{"content":"{\"packageManager\":\"npm\",\"configFile\":\"x\",\"keyDependencies\":[]}","kind":"json"},"reference":{"kind":"value","value":{"configFile":"x","keyDependencies":[],"packageManager":"npm"}},"schema":"portal_knowledge.DependencyInfoSchema"}

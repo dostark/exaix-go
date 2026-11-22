@@ -1,0 +1,1 @@
+{"id":"model-binding-catalogserviceschema-edge-001","input":{"content":"{\"adapter\":\"x\",\"transport\":\"cloud\",\"interface\":\"api\",\"serves\":{},\"__unknown_key__\":1}","kind":"json"},"reference":{"issues":[{"code":"unrecognized_keys","path":[]}],"kind":"issues"},"schema":"model_binding.CatalogServiceSchema"}

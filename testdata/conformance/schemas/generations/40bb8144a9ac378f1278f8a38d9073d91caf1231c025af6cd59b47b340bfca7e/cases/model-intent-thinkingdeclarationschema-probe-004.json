@@ -1,0 +1,1 @@
+{"id":"model-intent-thinkingdeclarationschema-probe-004","input":{"content":"[]","kind":"json"},"reference":{"issues":[{"code":"invalid_union","path":[]}],"kind":"issues"},"schema":"model_intent.ThinkingDeclarationSchema"}

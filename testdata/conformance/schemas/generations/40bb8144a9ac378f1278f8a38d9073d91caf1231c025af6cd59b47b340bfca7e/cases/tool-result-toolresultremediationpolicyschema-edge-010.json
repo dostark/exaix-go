@@ -1,0 +1,1 @@
+{"id":"tool-result-toolresultremediationpolicyschema-edge-010","input":{"content":"{\"tool\":\"write_file\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":["mode"]}],"kind":"issues"},"schema":"tool_result.ToolResultRemediationPolicySchema"}

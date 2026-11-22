@@ -1,0 +1,1 @@
+{"id":"ai-config-compatiblechatconfigschema-mined-013","input":{"content":"{\"profile\":\"deepseek\",\"key_env\":\"LITELLM_KEY\"}","kind":"json"},"reference":{"issues":[{"code":"custom","path":[]}],"kind":"issues"},"schema":"ai_config.CompatibleChatConfigSchema"}

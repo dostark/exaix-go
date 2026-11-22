@@ -1,0 +1,1 @@
+{"id":"prompt-budget-zpromptbudget-probe-005","input":{"content":"true","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":[]}],"kind":"issues"},"schema":"prompt_budget.ZPromptBudget"}

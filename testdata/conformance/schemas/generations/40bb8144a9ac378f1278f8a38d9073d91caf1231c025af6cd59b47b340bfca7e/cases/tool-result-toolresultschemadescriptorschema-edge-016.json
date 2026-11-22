@@ -1,0 +1,1 @@
+{"id":"tool-result-toolresultschemadescriptorschema-edge-016","input":{"content":"{\"tool\":\"write_file\",\"schemaVersion\":\"1.0.0\",\"envelopeSchema\":{},\"remediationPolicy\":[]}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["remediationPolicy"]}],"kind":"issues"},"schema":"tool_result.ToolResultSchemaDescriptorSchema"}

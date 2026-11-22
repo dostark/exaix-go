@@ -1,0 +1,1 @@
+{"id":"context-budget-contextbudgetsnapshotschema-edge-033","input":{"content":"{\"traceId\":\"trace-abc\",\"stepId\":\"\",\"model\":\"anthropic:claude-sonnet-5\",\"maxContextTokens\":200000,\"usedInputTokens\":1500}","kind":"json"},"reference":{"issues":[{"code":"too_small","path":["stepId"]}],"kind":"issues"},"schema":"context_budget.ContextBudgetSnapshotSchema"}

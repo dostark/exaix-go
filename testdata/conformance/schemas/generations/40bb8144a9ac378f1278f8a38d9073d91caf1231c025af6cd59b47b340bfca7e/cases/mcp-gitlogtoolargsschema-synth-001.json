@@ -1,0 +1,1 @@
+{"id":"mcp-gitlogtoolargsschema-synth-001","input":{"content":"{\"portal\":\"x\"}","kind":"json"},"reference":{"kind":"value","value":{"agent_role":"system","decorate":false,"format":"oneline","max_count":50,"no_merges":false,"portal":"x","reverse":false,"skip":0}},"schema":"mcp.GitLogToolArgsSchema"}

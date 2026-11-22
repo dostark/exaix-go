@@ -1,0 +1,1 @@
+{"id":"model-binding-bindingtransportschema-probe-001","input":{"content":"null","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":[]}],"kind":"issues"},"schema":"model_binding.BindingTransportSchema"}

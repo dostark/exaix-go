@@ -1,0 +1,1 @@
+{"id":"tool-result-toolresultvalidationfailureschema-edge-003","input":{"content":"{\"tool\":null,\"stage\":\"executor_boundary\",\"severity\":\"error\",\"retryAllowed\":true,\"sideEffectRisk\":\"none\",\"issues\":[]}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["tool"]}],"kind":"issues"},"schema":"tool_result.ToolResultValidationFailureSchema"}

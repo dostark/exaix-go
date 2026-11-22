@@ -1,0 +1,1 @@
+{"id":"input-validation-blueprintnameschema-mined-001","input":{"content":"agent_1","kind":"text"},"reference":{"kind":"value","value":"agent_1"},"schema":"input_validation.BlueprintNameSchema"}

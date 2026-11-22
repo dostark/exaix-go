@@ -1,0 +1,1 @@
+{"id":"skill-folder-skillsidecarschema-mined-006","input":{"content":"{\"tools\":[\"grep_search\"]}","kind":"json"},"reference":{"kind":"value","value":{"tools":["search_text"]}},"schema":"skill_folder.SkillSidecarSchema"}

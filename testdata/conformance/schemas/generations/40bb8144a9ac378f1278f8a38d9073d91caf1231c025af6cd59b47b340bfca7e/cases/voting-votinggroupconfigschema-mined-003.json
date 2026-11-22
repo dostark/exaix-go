@@ -1,0 +1,1 @@
+{"id":"voting-votinggroupconfigschema-mined-003","input":{"content":"{\"runners\":[{\"blueprint\":\"agent-a\"},{\"blueprint\":\"agent-b\"}],\"strategy\":\"llm-judge\"}","kind":"json"},"reference":{"issues":[{"code":"custom","path":["judge_blueprint"]}],"kind":"issues"},"schema":"voting.VotingGroupConfigSchema"}

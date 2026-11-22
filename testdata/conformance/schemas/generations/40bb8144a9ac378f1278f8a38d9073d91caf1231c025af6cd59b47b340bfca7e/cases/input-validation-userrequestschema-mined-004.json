@@ -1,0 +1,1 @@
+{"id":"input-validation-userrequestschema-mined-004","input":{"content":"<script>alert('xss')</script>","kind":"text"},"reference":{"issues":[{"code":"custom","path":[]}],"kind":"issues"},"schema":"input_validation.UserRequestSchema"}

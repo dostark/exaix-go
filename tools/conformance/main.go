@@ -127,19 +127,6 @@ type approvalFile struct {
 	} `json:"approvals"`
 }
 
-// subjects returns the registered subject of each suite, keyed by suite ID.
-func subjects() map[string]Subject {
-	return map[string]Subject{
-		"acceptance-bullets": func(item suiteCase) (outcome, bool) {
-			items := ParseAcceptance(item.Input.Content)
-			if items == nil {
-				items = []string{}
-			}
-			return outcome{Kind: kindValue, Value: items}, true
-		},
-	}
-}
-
 func main() {
 	approvals, err := loadApprovals(approvalsPath)
 	if err != nil {

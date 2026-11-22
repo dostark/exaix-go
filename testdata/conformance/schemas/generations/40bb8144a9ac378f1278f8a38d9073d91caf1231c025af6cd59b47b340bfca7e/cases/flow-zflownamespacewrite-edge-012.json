@@ -1,0 +1,1 @@
+{"id":"flow-zflownamespacewrite-edge-012","input":{"content":"{\"key\":\"review.summary\",\"from\":null}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["from"]}],"kind":"issues"},"schema":"flow.ZFlowNamespaceWrite"}

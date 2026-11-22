@@ -1,0 +1,1 @@
+{"id":"mcp-createdirectorytoolargsschema-edge-005","input":{"content":"{\"portal\":123,\"path\":\"x\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["portal"]}],"kind":"issues"},"schema":"mcp.CreateDirectoryToolArgsSchema"}

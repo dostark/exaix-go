@@ -1,0 +1,1 @@
+{"id":"flow-zflownamespaceconfig-mined-001","input":{"content":"{\"enabled\":true}","kind":"json"},"reference":{"kind":"value","value":{"enabled":true,"format":"markdown","maxBytes":65536}},"schema":"flow.ZFlowNamespaceConfig"}

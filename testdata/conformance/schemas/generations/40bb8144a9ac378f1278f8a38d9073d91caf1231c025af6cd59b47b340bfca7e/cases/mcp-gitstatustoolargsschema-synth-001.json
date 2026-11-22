@@ -1,0 +1,1 @@
+{"id":"mcp-gitstatustoolargsschema-synth-001","input":{"content":"{\"portal\":\"x\"}","kind":"json"},"reference":{"kind":"value","value":{"agent_role":"system","format":"porcelain","include_untracked":true,"portal":"x"}},"schema":"mcp.GitStatusToolArgsSchema"}

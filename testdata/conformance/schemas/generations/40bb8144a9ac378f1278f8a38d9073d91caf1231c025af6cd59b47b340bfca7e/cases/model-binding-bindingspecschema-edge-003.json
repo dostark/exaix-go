@@ -1,0 +1,1 @@
+{"id":"model-binding-bindingspecschema-edge-003","input":{"content":"{\"thinking\":true}","kind":"json"},"reference":{"kind":"value","value":{"thinking":true}},"schema":"model_binding.BindingSpecSchema"}

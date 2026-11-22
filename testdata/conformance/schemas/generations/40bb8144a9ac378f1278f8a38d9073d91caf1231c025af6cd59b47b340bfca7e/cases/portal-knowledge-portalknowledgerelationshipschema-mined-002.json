@@ -1,0 +1,1 @@
+{"id":"portal-knowledge-portalknowledgerelationshipschema-mined-002","input":{"content":"{\"from\":\"src/a.ts\",\"to\":\"src/b.ts#Helper\",\"kind\":\"symbol_references_symbol\"}","kind":"json"},"reference":{"kind":"value","value":{"from":"src/a.ts","kind":"symbol_references_symbol","to":"src/b.ts#Helper"}},"schema":"portal_knowledge.PortalKnowledgeRelationshipSchema"}

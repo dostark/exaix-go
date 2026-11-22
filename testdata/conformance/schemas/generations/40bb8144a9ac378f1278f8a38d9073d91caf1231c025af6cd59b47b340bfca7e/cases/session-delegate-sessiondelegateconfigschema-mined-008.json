@@ -1,0 +1,1 @@
+{"id":"session-delegate-sessiondelegateconfigschema-mined-008","input":{"content":"{\"enabled\":true,\"tool\":\"opencode\",\"gates\":[\"code_changes\"],\"provider\":{\"name\":\"openrouter\",\"key_env\":\"\"}}","kind":"json"},"reference":{"issues":[{"code":"too_small","path":["provider","key_env"]}],"kind":"issues"},"schema":"session_delegate.SessionDelegateConfigSchema"}

@@ -1,0 +1,1 @@
+{"id":"session-delegate-clidelegateconfigschema-mined-011","input":{"content":"{\"enabled\":true,\"tool\":\"claude-code\",\"provider_tools\":{\"codex_sandbox\":\"danger-full-access\"}}","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":["provider_tools","codex_sandbox"]}],"kind":"issues"},"schema":"session_delegate.CliDelegateConfigSchema"}

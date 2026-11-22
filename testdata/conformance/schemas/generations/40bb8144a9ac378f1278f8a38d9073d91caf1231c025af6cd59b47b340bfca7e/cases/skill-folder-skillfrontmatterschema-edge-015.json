@@ -1,0 +1,1 @@
+{"id":"skill-folder-skillfrontmatterschema-edge-015","input":{"content":"{\"name\":\"code-review\",\"description\":null}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["description"]}],"kind":"issues"},"schema":"skill_folder.SkillFrontmatterSchema"}

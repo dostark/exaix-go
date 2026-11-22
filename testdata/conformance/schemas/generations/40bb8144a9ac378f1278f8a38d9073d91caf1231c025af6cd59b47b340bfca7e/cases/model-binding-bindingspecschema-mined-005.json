@@ -1,0 +1,1 @@
+{"id":"model-binding-bindingspecschema-mined-005","input":{"content":"{\"service\":\"mock\",\"secret\":\"key\"}","kind":"json"},"reference":{"issues":[{"code":"unrecognized_keys","path":[]}],"kind":"issues"},"schema":"model_binding.BindingSpecSchema"}

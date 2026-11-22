@@ -1,0 +1,1 @@
+{"id":"tool-result-toolresultenvelopeschema-mined-006","input":{"content":"{\"success\":\"yes\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["success"]}],"kind":"issues"},"schema":"tool_result.ToolResultEnvelopeSchema"}

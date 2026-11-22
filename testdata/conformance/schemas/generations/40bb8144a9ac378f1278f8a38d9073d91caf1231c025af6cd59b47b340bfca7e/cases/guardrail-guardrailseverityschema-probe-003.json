@@ -1,0 +1,1 @@
+{"id":"guardrail-guardrailseverityschema-probe-003","input":{"content":"\"x\"","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":[]}],"kind":"issues"},"schema":"guardrail.GuardrailSeveritySchema"}

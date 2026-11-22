@@ -1,0 +1,1 @@
+{"id":"portal-knowledge-monorepopackageschema-synth-001","input":{"content":"{\"name\":\"x\",\"path\":\"x\",\"primaryLanguage\":\"x\",\"layers\":[],\"conventions\":[]}","kind":"json"},"reference":{"kind":"value","value":{"conventions":[],"layers":[],"name":"x","path":"x","primaryLanguage":"x"}},"schema":"portal_knowledge.MonorepoPackageSchema"}

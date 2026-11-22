@@ -1,0 +1,1 @@
+{"id":"portal-knowledge-portalknowledgerelationshipschema-edge-024","input":{"content":"{\"from\":\"src/a.ts\",\"to\":\"src/b.ts\",\"kind\":null}","kind":"json"},"reference":{"issues":[{"code":"invalid_union","path":["kind"]}],"kind":"issues"},"schema":"portal_knowledge.PortalKnowledgeRelationshipSchema"}

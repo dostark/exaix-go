@@ -1,0 +1,1 @@
+{"id":"session-delegate-sessiondelegateconfigschema-mined-001","input":{"content":"{\"tool\":\"cursor\",\"gates\":[\"review\"]}","kind":"json"},"reference":{"kind":"value","value":{"enabled":false,"gates":["review"],"harden_permissions":false,"launch_mode":"advisory","tool":"cursor"}},"schema":"session_delegate.SessionDelegateConfigSchema"}

@@ -1,0 +1,1 @@
+{"id":"plan-schema-planactionschema-edge-006","input":{"content":"{\"tool\":\"git_info\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["params"]}],"kind":"issues"},"schema":"plan_schema.PlanActionSchema"}

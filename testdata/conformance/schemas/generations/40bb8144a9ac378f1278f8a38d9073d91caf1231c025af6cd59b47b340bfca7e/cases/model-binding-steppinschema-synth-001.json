@@ -1,0 +1,1 @@
+{"id":"model-binding-steppinschema-synth-001","input":{"content":"{\"fields\":[\"service\"],\"reason\":\"provider-qualification\"}","kind":"json"},"reference":{"kind":"value","value":{"fields":["service"],"reason":"provider-qualification"}},"schema":"model_binding.StepPinSchema"}

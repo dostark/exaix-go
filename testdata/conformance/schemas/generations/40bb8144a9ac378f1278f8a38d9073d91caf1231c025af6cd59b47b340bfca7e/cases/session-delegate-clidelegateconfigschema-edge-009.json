@@ -1,0 +1,1 @@
+{"id":"session-delegate-clidelegateconfigschema-edge-009","input":{"content":"{\"enabled\":false,\"tool\":\"opencode\"}","kind":"json"},"reference":{"kind":"value","value":{"enabled":false,"tool":"opencode","tool_exposure":"default"}},"schema":"session_delegate.CliDelegateConfigSchema"}

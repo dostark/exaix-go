@@ -1,0 +1,1 @@
+{"id":"otel-export-otelexportstartedpayloadschema-edge-011","input":{"content":"{\"destination_scheme\":\"http\",\"destination_host\":\"x\",\"destination_port\":null,\"record_count\":1}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["destination_port"]}],"kind":"issues"},"schema":"otel_export.OtelExportStartedPayloadSchema"}

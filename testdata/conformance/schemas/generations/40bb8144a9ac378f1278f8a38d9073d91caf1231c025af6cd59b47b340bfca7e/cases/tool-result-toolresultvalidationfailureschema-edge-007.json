@@ -1,0 +1,1 @@
+{"id":"tool-result-toolresultvalidationfailureschema-edge-007","input":{"content":"{\"tool\":\"x\",\"stage\":null,\"severity\":\"error\",\"retryAllowed\":true,\"sideEffectRisk\":\"none\",\"issues\":[]}","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":["stage"]}],"kind":"issues"},"schema":"tool_result.ToolResultValidationFailureSchema"}

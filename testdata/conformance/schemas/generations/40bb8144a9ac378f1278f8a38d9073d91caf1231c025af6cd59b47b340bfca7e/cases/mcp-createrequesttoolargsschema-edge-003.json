@@ -1,0 +1,1 @@
+{"id":"mcp-createrequesttoolargsschema-edge-003","input":{"content":"{\"description\":null}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["description"]}],"kind":"issues"},"schema":"mcp.CreateRequestToolArgsSchema"}

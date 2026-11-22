@@ -1,0 +1,1 @@
+{"id":"skill-folder-skillauthoringupdateschema-mined-002","input":{"content":"{\"name\":\"renamed\"}","kind":"json"},"reference":{"issues":[{"code":"unrecognized_keys","path":[]}],"kind":"issues"},"schema":"skill_folder.SkillAuthoringUpdateSchema"}

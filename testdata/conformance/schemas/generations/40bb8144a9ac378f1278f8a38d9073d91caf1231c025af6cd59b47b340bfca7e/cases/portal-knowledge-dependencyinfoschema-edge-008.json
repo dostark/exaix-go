@@ -1,0 +1,1 @@
+{"id":"portal-knowledge-dependencyinfoschema-edge-008","input":{"content":"{\"packageManager\":\"npm\",\"configFile\":\"\",\"keyDependencies\":[]}","kind":"json"},"reference":{"issues":[{"code":"too_small","path":["configFile"]}],"kind":"issues"},"schema":"portal_knowledge.DependencyInfoSchema"}

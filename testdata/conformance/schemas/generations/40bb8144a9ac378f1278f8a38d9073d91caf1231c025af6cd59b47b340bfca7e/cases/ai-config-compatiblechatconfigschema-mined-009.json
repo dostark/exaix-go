@@ -1,0 +1,1 @@
+{"id":"ai-config-compatiblechatconfigschema-mined-009","input":{"content":"{\"profile\":\"self-hosted\"}","kind":"json"},"reference":{"issues":[{"code":"custom","path":[]}],"kind":"issues"},"schema":"ai_config.CompatibleChatConfigSchema"}

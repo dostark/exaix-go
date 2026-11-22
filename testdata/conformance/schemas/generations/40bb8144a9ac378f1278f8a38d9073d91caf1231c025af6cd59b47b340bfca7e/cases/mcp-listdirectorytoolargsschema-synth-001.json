@@ -1,0 +1,1 @@
+{"id":"mcp-listdirectorytoolargsschema-synth-001","input":{"content":"{\"portal\":\"x\"}","kind":"json"},"reference":{"kind":"value","value":{"agent_role":"system","path":"","portal":"x"}},"schema":"mcp.ListDirectoryToolArgsSchema"}

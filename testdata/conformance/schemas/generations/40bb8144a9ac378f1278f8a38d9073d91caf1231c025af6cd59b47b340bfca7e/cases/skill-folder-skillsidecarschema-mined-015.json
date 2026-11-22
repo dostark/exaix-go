@@ -1,0 +1,1 @@
+{"id":"skill-folder-skillsidecarschema-mined-015","input":{"content":"{\"tools\":[\"who_depends_on\"]}","kind":"json"},"reference":{"issues":[{"code":"invalid_union","path":["tools",0]}],"kind":"issues"},"schema":"skill_folder.SkillSidecarSchema"}

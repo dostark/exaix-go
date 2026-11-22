@@ -1,0 +1,1 @@
+{"id":"mcp-movefiletoolargsschema-edge-005","input":{"content":"{\"portal\":123,\"from\":\"x\",\"to\":\"x\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["portal"]}],"kind":"issues"},"schema":"mcp.MoveFileToolArgsSchema"}

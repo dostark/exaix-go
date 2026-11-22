@@ -1,0 +1,1 @@
+{"id":"portal-permissions-portalpermissionsschema-edge-018","input":{"content":"{\"alias\":\"workspace\",\"target_path\":123}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["target_path"]}],"kind":"issues"},"schema":"portal_permissions.PortalPermissionsSchema"}

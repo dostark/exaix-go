@@ -1,0 +1,1 @@
+{"id":"tool-result-toolresultremediationpolicyschema-edge-008","input":{"content":"{\"tool\":\"x\",\"mode\":123}","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":["mode"]}],"kind":"issues"},"schema":"tool_result.ToolResultRemediationPolicySchema"}

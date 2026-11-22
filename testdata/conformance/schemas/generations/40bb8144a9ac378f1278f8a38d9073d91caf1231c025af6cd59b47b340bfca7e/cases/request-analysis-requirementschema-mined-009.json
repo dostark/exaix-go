@@ -1,0 +1,1 @@
+{"id":"request-analysis-requirementschema-mined-009","input":{"content":"{\"description\":\"All existing tests must continue to pass\",\"confidence\":1.1,\"type\":\"functional\",\"explicit\":true}","kind":"json"},"reference":{"issues":[{"code":"too_big","path":["confidence"]}],"kind":"issues"},"schema":"request_analysis.RequirementSchema"}

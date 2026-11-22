@@ -1,0 +1,1 @@
+{"id":"mcp-runcommandtoolargsschema-synth-001","input":{"content":"{\"portal\":\"x\",\"command\":\"x\"}","kind":"json"},"reference":{"kind":"value","value":{"agent_role":"system","command":"x","portal":"x"}},"schema":"mcp.RunCommandToolArgsSchema"}

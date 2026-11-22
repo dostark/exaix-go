@@ -1,0 +1,1 @@
+{"id":"aci-doc-acidocschema-edge-018","input":{"content":"{\"summary\":\"xxxxxxxxxx\",\"when_to_use\":\"xxxxxxxxxx\",\"when_not_to_use\":\"xxxxxxxxxx\",\"example\":{\"input\":{},\"output\":\"x\",\"rationale\":\"xxxxxxxxxx\"}}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["anti_example"]}],"kind":"issues"},"schema":"aci_doc.AciDocSchema"}

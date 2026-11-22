@@ -1,0 +1,1 @@
+{"id":"runtime-skill-skilltriggerssourceschema-enum-002","input":{"content":"\"__not_an_option__\"","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":[]}],"kind":"issues"},"schema":"runtime_skill.SkillTriggersSourceSchema"}

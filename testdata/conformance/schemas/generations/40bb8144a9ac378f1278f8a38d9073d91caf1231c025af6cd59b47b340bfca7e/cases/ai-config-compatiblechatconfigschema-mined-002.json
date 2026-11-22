@@ -1,0 +1,1 @@
+{"id":"ai-config-compatiblechatconfigschema-mined-002","input":{"content":"{\"profile\":\"deepseek\"}","kind":"json"},"reference":{"kind":"value","value":{"allow_insecure_loopback":false,"max_history_bytes":8388608,"max_response_bytes":8388608,"max_tool_argument_bytes":65536,"profile":"deepseek"}},"schema":"ai_config.CompatibleChatConfigSchema"}

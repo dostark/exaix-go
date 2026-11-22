@@ -1,0 +1,1 @@
+{"id":"config-modelregistryconfigschema-edge-005","input":{"content":"{\"usage_tiebreak\":\"true\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["usage_tiebreak"]}],"kind":"issues"},"schema":"config.ModelRegistryConfigSchema"}

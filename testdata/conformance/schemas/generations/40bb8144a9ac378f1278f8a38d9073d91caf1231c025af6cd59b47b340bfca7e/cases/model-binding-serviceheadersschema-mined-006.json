@@ -1,0 +1,1 @@
+{"id":"model-binding-serviceheadersschema-mined-006","input":{"content":"{\"x-trace\":\"\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_format","path":["x-trace"]}],"kind":"issues"},"schema":"model_binding.ServiceHeadersSchema"}

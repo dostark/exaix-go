@@ -1,0 +1,1 @@
+{"id":"memory-bank-projectmemoryschema-edge-005","input":{"content":"{\"portal\":123,\"overview\":\"x\",\"patterns\":[],\"decisions\":[],\"references\":[]}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["portal"]}],"kind":"issues"},"schema":"memory_bank.ProjectMemorySchema"}

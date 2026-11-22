@@ -1,0 +1,1 @@
+{"id":"mcp-mcpconfigschema-synth-001","input":{"content":"{}","kind":"json"},"reference":{"kind":"value","value":{"auth_token_env":"MCP_AUTH_TOKEN","auth_token_expiry_seconds":3153600000,"enabled":true,"require_auth":false,"server_name":"exaix","transport":"stdio","version":"1.0.0"}},"schema":"mcp.MCPConfigSchema"}

@@ -1,0 +1,1 @@
+{"id":"memory-bank-projectmemoryschema-mined-005","input":{"content":"{\"overview\":\"Some overview\",\"patterns\":[],\"decisions\":[],\"references\":[]}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["portal"]}],"kind":"issues"},"schema":"memory_bank.ProjectMemorySchema"}

@@ -1,0 +1,1 @@
+{"id":"portal-verification-verificationcheckschema-mined-001","input":{"content":"{\"kind\":\"deno_lint\"}","kind":"json"},"reference":{"kind":"value","value":{"exclude":["node_modules/**","vendor/**"],"include":["**/*.ts","**/*.tsx","**/*.mts","**/*.cts"],"kind":"deno_lint","policy":"unslop"}},"schema":"portal_verification.VerificationCheckSchema"}

@@ -1,0 +1,1 @@
+{"id":"plan-schema-planstepschema-mined-007","input":{"content":"{\"step\":1,\"title\":\"\",\"description\":\"Title cannot be empty\"}","kind":"json"},"reference":{"issues":[{"code":"too_small","path":["title"]}],"kind":"issues"},"schema":"plan_schema.PlanStepSchema"}

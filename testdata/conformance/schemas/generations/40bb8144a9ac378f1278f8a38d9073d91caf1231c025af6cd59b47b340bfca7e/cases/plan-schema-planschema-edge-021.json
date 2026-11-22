@@ -1,0 +1,1 @@
+{"id":"plan-schema-planschema-edge-021","input":{"content":"{\"description\":\"Missing name\",\"steps\":\"x\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["steps"]}],"kind":"issues"},"schema":"plan_schema.PlanSchema"}

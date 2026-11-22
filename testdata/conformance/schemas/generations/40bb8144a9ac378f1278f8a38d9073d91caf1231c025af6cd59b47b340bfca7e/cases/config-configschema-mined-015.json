@@ -1,0 +1,1 @@
+{"id":"config-configschema-mined-015","input":{"content":"{\"system\":{\"watcher_timeout_sec\":60},\"flow\":{\"namespace_prompt_max_bytes\":0}}","kind":"json"},"reference":{"issues":[{"code":"too_small","path":["flow","namespace_prompt_max_bytes"]}],"kind":"issues"},"schema":"config.ConfigSchema"}

@@ -1,0 +1,1 @@
+{"id":"session-delegate-sessiondelegateconfigschema-synth-001","input":{"content":"{\"tool\":\"claude-code\",\"gates\":[\"refinement\"]}","kind":"json"},"reference":{"kind":"value","value":{"enabled":false,"gates":["refinement"],"harden_permissions":false,"launch_mode":"advisory","tool":"claude-code"}},"schema":"session_delegate.SessionDelegateConfigSchema"}

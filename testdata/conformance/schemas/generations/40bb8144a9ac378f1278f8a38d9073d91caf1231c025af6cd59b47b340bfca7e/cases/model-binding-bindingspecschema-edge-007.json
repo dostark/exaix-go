@@ -1,0 +1,1 @@
+{"id":"model-binding-bindingspecschema-edge-007","input":{"content":"{\"effort\":\"high\"}","kind":"json"},"reference":{"kind":"value","value":{"effort":"high"}},"schema":"model_binding.BindingSpecSchema"}

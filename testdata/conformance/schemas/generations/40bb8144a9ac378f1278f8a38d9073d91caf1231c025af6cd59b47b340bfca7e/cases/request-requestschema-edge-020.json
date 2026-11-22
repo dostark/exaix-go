@@ -1,0 +1,1 @@
+{"id":"request-requestschema-edge-020","input":{"content":"{\"trace_id\":\"550e8400-e29b-41d4-a716-446655440000\",\"agent_role\":\"\",\"status\":\"pending\"}","kind":"json"},"reference":{"issues":[{"code":"too_small","path":["agent_role"]}],"kind":"issues"},"schema":"request.RequestSchema"}

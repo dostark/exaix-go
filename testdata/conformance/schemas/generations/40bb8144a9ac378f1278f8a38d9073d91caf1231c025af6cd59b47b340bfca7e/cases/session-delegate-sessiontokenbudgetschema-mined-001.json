@@ -1,0 +1,1 @@
+{"id":"session-delegate-sessiontokenbudgetschema-mined-001","input":{"content":"{\"max_input_tokens\":0,\"max_output_tokens\":50000,\"max_total_tokens\":100000}","kind":"json"},"reference":{"issues":[{"code":"too_small","path":["max_input_tokens"]}],"kind":"issues"},"schema":"session_delegate.SessionTokenBudgetSchema"}

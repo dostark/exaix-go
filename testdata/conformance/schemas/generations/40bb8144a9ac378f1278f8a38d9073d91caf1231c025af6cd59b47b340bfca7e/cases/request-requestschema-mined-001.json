@@ -1,0 +1,1 @@
+{"id":"request-requestschema-mined-001","input":{"content":"{\"trace_id\":\"550e8400-e29b-41d4-a716-446655440000\",\"agent_role\":\"coder-agent\",\"status\":\"pending\"}","kind":"json"},"reference":{"kind":"value","value":{"agent_role":"coder-agent","priority":5,"status":"pending","tags":[],"trace_id":"550e8400-e29b-41d4-a716-446655440000"}},"schema":"request.RequestSchema"}

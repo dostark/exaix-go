@@ -1,0 +1,1 @@
+{"id":"mcp-gitcommittoolargsschema-edge-007","input":{"content":"{\"portal\":\"x\",\"message\":null}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["message"]}],"kind":"issues"},"schema":"mcp.GitCommitToolArgsSchema"}

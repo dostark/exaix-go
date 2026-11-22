@@ -1,0 +1,1 @@
+{"id":"input-validation-userrequestschema-mined-001","input":{"content":"Please help me with this task","kind":"text"},"reference":{"kind":"value","value":"Please help me with this task"},"schema":"input_validation.UserRequestSchema"}

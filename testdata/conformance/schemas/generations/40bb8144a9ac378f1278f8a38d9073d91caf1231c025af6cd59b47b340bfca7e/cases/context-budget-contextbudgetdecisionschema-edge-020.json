@@ -1,0 +1,1 @@
+{"id":"context-budget-contextbudgetdecisionschema-edge-020","input":{"content":"{\"segmentId\":\"x\",\"kind\":\"system\",\"action\":\"keep\",\"originalTokens\":\"x\",\"resultingTokens\":1,\"reason\":\"x\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["originalTokens"]}],"kind":"issues"},"schema":"context_budget.ContextBudgetDecisionSchema"}

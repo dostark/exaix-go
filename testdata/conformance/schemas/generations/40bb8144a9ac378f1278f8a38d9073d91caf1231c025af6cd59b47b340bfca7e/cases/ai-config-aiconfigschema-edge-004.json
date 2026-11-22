@@ -1,0 +1,1 @@
+{"id":"ai-config-aiconfigschema-edge-004","input":{"content":"{\"provider\":null,\"compatible\":{\"profile\":\"local-test\",\"allow_insecure_loopback\":true,\"max_response_bytes\":1048576}}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["provider"]}],"kind":"issues"},"schema":"ai_config.AiConfigSchema"}

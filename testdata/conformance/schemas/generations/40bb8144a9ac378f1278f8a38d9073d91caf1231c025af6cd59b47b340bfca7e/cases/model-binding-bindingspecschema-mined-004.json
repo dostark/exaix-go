@@ -1,0 +1,1 @@
+{"id":"model-binding-bindingspecschema-mined-004","input":{"content":"{\"model\":\"missing-provider\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_format","path":["model"]}],"kind":"issues"},"schema":"model_binding.BindingSpecSchema"}

@@ -1,0 +1,1 @@
+{"id":"skill-folder-skillsidecarschema-mined-013","input":{"content":"{\"tools\":[\"deno_task\"]}","kind":"json"},"reference":{"issues":[{"code":"invalid_union","path":["tools",0]}],"kind":"issues"},"schema":"skill_folder.SkillSidecarSchema"}

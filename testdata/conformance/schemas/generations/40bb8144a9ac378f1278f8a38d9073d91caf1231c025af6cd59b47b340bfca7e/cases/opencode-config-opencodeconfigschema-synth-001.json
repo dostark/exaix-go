@@ -1,0 +1,1 @@
+{"id":"opencode-config-opencodeconfigschema-synth-001","input":{"content":"{\"agent\":{}}","kind":"json"},"reference":{"kind":"value","value":{"agent":{}}},"schema":"opencode_config.OpencodeConfigSchema"}

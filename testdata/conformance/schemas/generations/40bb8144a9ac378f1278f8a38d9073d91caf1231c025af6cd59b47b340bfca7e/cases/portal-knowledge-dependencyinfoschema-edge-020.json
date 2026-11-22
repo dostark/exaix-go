@@ -1,0 +1,1 @@
+{"id":"portal-knowledge-dependencyinfoschema-edge-020","input":{"content":"{\"packageManager\":\"deno\",\"configFile\":\"\",\"keyDependencies\":[{\"name\":\"zod\"}]}","kind":"json"},"reference":{"issues":[{"code":"too_small","path":["configFile"]}],"kind":"issues"},"schema":"portal_knowledge.DependencyInfoSchema"}

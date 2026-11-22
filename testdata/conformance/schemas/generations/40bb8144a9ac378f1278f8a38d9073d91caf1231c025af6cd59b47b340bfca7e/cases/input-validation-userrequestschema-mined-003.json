@@ -1,0 +1,1 @@
+{"id":"input-validation-userrequestschema-mined-003","input":{"content":"Request\u0000with\u0001control\u0002chars","kind":"text"},"reference":{"issues":[{"code":"custom","path":[]}],"kind":"issues"},"schema":"input_validation.UserRequestSchema"}

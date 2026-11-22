@@ -1,0 +1,1 @@
+{"id":"config-modelregistryconfigschema-mined-005","input":{"content":"{\"task_type_map\":{\"senior-coder\":\"not_a_real_task_type\"}}","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":["task_type_map","senior-coder"]}],"kind":"issues"},"schema":"config.ModelRegistryConfigSchema"}

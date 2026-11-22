@@ -1,0 +1,1 @@
+{"id":"tool-name-declaredtoolnameschema-probe-002","input":{"content":"42","kind":"json"},"reference":{"issues":[{"code":"invalid_union","path":[]}],"kind":"issues"},"schema":"tool_name.DeclaredToolNameSchema"}

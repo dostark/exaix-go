@@ -1,0 +1,1 @@
+{"id":"otel-export-otelexportstartedpayloadschema-probe-004","input":{"content":"[]","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":[]}],"kind":"issues"},"schema":"otel_export.OtelExportStartedPayloadSchema"}

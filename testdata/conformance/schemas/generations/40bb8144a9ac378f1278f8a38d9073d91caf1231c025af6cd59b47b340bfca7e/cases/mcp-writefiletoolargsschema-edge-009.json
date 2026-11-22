@@ -1,0 +1,1 @@
+{"id":"mcp-writefiletoolargsschema-edge-009","input":{"content":"{\"portal\":\"x\",\"path\":123,\"content\":\"x\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["path"]}],"kind":"issues"},"schema":"mcp.WriteFileToolArgsSchema"}

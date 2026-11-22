@@ -1,0 +1,1 @@
+{"id":"ai-config-compatiblechatoverrideschema-mined-004","input":{"content":"{\"profile\":\"local-test\",\"max_response_bytes\":2048}","kind":"json"},"reference":{"kind":"value","value":{"max_response_bytes":2048,"profile":"local-test"}},"schema":"ai_config.CompatibleChatOverrideSchema"}

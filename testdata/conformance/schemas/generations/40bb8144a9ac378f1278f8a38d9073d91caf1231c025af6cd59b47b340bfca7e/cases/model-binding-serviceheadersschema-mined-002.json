@@ -1,0 +1,1 @@
+{"id":"model-binding-serviceheadersschema-mined-002","input":{"content":"{\"x-opencode-session\":\"{session_id}\"}","kind":"json"},"reference":{"kind":"value","value":{"x-opencode-session":"{session_id}"}},"schema":"model_binding.ServiceHeadersSchema"}

@@ -1,0 +1,1 @@
+{"id":"mcp-readfiletoolargsschema-edge-003","input":{"content":"{\"portal\":null,\"path\":\"x\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["portal"]}],"kind":"issues"},"schema":"mcp.ReadFileToolArgsSchema"}

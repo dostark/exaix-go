@@ -1,0 +1,1 @@
+{"id":"flow-zflownamespaceread-mined-001","input":{"content":"{\"key\":\"review.summary\"}","kind":"json"},"reference":{"kind":"value","value":{"key":"review.summary","required":false}},"schema":"flow.ZFlowNamespaceRead"}

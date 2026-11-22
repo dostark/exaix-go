@@ -1,0 +1,1 @@
+{"id":"input-validation-modelconfigschema-probe-003","input":{"content":"\"x\"","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":[]}],"kind":"issues"},"schema":"input_validation.ModelConfigSchema"}

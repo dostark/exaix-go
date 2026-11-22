@@ -1,0 +1,1 @@
+{"id":"mcp-createrequesttoolargsschema-edge-001","input":{"content":"{\"description\":\"x\",\"__unknown_key__\":1}","kind":"json"},"reference":{"kind":"value","value":{"agent":"default","agent_role":"system","assigned_agent_role":"default","description":"x"}},"schema":"mcp.CreateRequestToolArgsSchema"}

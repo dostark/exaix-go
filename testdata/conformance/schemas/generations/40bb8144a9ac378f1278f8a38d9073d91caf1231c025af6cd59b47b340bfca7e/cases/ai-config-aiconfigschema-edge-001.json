@@ -1,0 +1,1 @@
+{"id":"ai-config-aiconfigschema-edge-001","input":{"content":"{\"__unknown_key__\":1}","kind":"json"},"reference":{"kind":"value","value":{"mock":{"strategy":"recorded"},"provider":"mock"}},"schema":"ai_config.AiConfigSchema"}

@@ -1,0 +1,1 @@
+{"id":"mcp-querysymbolreferencestoolargsschema-edge-003","input":{"content":"{\"portal\":null,\"symbol\":\"x\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["portal"]}],"kind":"issues"},"schema":"mcp.QuerySymbolReferencesToolArgsSchema"}

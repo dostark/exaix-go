@@ -1,0 +1,1 @@
+{"id":"model-binding-bindingcatalogschema-mined-003","input":{"content":"{\"services\":{\"../escape\":{}}}","kind":"json"},"reference":{"issues":[{"code":"invalid_key","path":["services","../escape"]}],"kind":"issues"},"schema":"model_binding.BindingCatalogSchema"}

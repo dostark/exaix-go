@@ -1,0 +1,1 @@
+{"id":"input-validation-modelconfigschema-mined-003","input":{"content":"{\"provider\":\"openai-chat\",\"model\":\"compat-fixture-v1\",\"compatible\":{\"max_response_bytes\":2048}}","kind":"json"},"reference":{"kind":"value","value":{"compatible":{"max_response_bytes":2048},"model":"compat-fixture-v1","provider":"openai-chat"}},"schema":"input_validation.ModelConfigSchema"}
