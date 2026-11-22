@@ -17,7 +17,7 @@ not restate it.
 | --- | --- | --- |
 | Reserved tree | A package tree with a fixed import rule: `internal/leaf`, `internal/schemas`, `internal/core/l0`, `internal/core/l1` and `cmd/exaix_native`. | [layout.md](layout.md) |
 | Leaf | The lowest layer. It imports no internal package and uses the standard library only. | [layout.md](layout.md) |
-| Schemas | The layer above leaf. It imports only leaf from this module. | [layout.md](layout.md) |
+| Schemas | The one central package of data types and decoders, above leaf. It imports only leaf from this module and holds no interface. | [layout.md](layout.md#the-schemas-package) |
 | Layer 0 (L0) | The pure-logic layer. It may import lower internal packages and performs no `os`, `net`, `os/exec` or `syscall` I/O. | [layout.md](layout.md) |
 | Layer 1 (L1) | The boundary layer. It may read platform state. | [layout.md](layout.md) |
 | Platform seam | The `internal/platform` package. It is an internal seam that an edition module must not import. | [internal/platform/platform.go](../internal/platform/platform.go) |

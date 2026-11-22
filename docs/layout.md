@@ -10,6 +10,34 @@ The reserved trees are:
 | `internal/core/l1`     | May use the lower layers. It is the boundary that may read platform state.                  |
 | `cmd/exaix_native`     | The only package tree that may contain `import "C"`.                                        |
 
+## The schemas package
+
+`internal/schemas` is one central package. It holds the data types and the decoders for
+every format that Exaix reads, writes or exchanges, and for the Factory data model. It
+holds no interface and no logic beyond decoding and validation.
+
+- **One package, one file per domain.** Organize the package by file, for example
+  `config.go`, `request.go` and `plan.go`. Add no sub-package. The file-size rule in
+  [style.md](style.md#complexity-and-size) forces a split before a file grows too large.
+- **Interfaces live with their consumers.** A store, a clock or a provider interface belongs
+  in the package that uses it, usually in `internal/core`. Do not define it in `schemas`.
+- **Why central.** Types of different domains refer to each other. A run holds decisions,
+  effects and evidence, and a decision refers back to its run. Go forbids import cycles, so
+  per-domain packages would need a carefully acyclic domain graph and would widen the
+  import fan-in of every consumer. One package keeps these references free and keeps the
+  dependency one-way: leaf, then schemas, then core.
+- **Why separate from `core`.** Decoding is the trust boundary for untrusted input. It
+  bounds bytes and nesting, rejects duplicate, unknown and case-variant fields, and
+  distinguishes an absent value from a zero value. A small package with no I/O and no
+  logic is easy to audit. Mixed into `core`, the same code would sit inside larger
+  packages.
+- **Why `schemas`.** The name describes the job: defined data shapes and their validation.
+  The alternatives collide with existing vocabulary: `model` with an LLM model and
+  `contract` with the Factory term. `types` and `data_types` say less. A package name
+  contains no underscore.
+- **Vocabulary.** Shared enums and identifiers stay in `internal/leaf`. `schemas` imports
+  them and adds the structs and decoders.
+
 `depguard` enforces the three import layers. `tools/layercheck` enforces the
 `import "C"` boundary and the Layer 0 I/O ban that `depguard` cannot express per layer.
 
