@@ -1,1 +1,0 @@
-{"id":"mcp-approveplantoolargsschema-edge-004","input":{"content":"{\"plan_id\":\"\"}","kind":"json"},"reference":{"issues":[{"code":"too_small","path":["plan_id"]}],"kind":"issues"},"schema":"mcp.ApprovePlanToolArgsSchema"}

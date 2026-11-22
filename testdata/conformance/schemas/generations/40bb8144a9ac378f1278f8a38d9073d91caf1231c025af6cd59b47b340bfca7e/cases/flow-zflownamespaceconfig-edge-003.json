@@ -1,1 +1,0 @@
-{"id":"flow-zflownamespaceconfig-edge-003","input":{"content":"{\"enabled\":null}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["enabled"]}],"kind":"issues"},"schema":"flow.ZFlowNamespaceConfig"}

@@ -1,1 +1,0 @@
-{"id":"mcp-patchfiletoolargsschema-edge-017","input":{"content":"{\"portal\":\"x\",\"path\":\"x\",\"search\":\"x\",\"replace\":123}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["replace"]}],"kind":"issues"},"schema":"mcp.PatchFileToolArgsSchema"}

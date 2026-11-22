@@ -1,1 +1,0 @@
-{"id":"skill-folder-skillsidecarschema-mined-011","input":{"content":"{\"thinking\":\"auto\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["thinking"]}],"kind":"issues"},"schema":"skill_folder.SkillSidecarSchema"}

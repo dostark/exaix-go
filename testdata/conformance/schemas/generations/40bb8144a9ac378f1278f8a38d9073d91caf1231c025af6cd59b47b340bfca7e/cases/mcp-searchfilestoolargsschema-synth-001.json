@@ -1,1 +1,0 @@
-{"id":"mcp-searchfilestoolargsschema-synth-001","input":{"content":"{\"portal\":\"x\",\"pattern\":\"x\"}","kind":"json"},"reference":{"kind":"value","value":{"agent_role":"system","path":"","pattern":"x","portal":"x"}},"schema":"mcp.SearchFilesToolArgsSchema"}

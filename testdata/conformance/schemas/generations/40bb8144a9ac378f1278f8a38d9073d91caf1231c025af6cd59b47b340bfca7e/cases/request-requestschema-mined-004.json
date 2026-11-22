@@ -1,1 +1,0 @@
-{"id":"request-requestschema-mined-004","input":{"content":"{\"agent_role\":\"coder-agent\",\"status\":\"pending\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["trace_id"]}],"kind":"issues"},"schema":"request.RequestSchema"}

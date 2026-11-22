@@ -1,1 +1,0 @@
-{"id":"portal-knowledge-monorepopackageschema-edge-016","input":{"content":"{\"name\":\"x\",\"path\":\"x\",\"primaryLanguage\":\"x\",\"layers\":\"x\",\"conventions\":[]}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["layers"]}],"kind":"issues"},"schema":"portal_knowledge.MonorepoPackageSchema"}

@@ -1,1 +1,0 @@
-{"id":"ai-config-providertypeschema-probe-003","input":{"content":"[]","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":[]},{"code":"too_small","path":[]}],"kind":"issues"},"schema":"ai_config.ProviderTypeSchema"}

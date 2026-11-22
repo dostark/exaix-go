@@ -1,1 +1,0 @@
-{"id":"mcp-runcommandtoolargsschema-edge-008","input":{"content":"{\"portal\":\"x\",\"command\":\"\"}","kind":"json"},"reference":{"issues":[{"code":"too_small","path":["command"]}],"kind":"issues"},"schema":"mcp.RunCommandToolArgsSchema"}

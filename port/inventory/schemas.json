@@ -13,7 +13,7 @@
         "scripts/validate_aci_docs.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "aci_doc.AciDocSchema"
       },
       "unknown_keys": "strip",
       "step": 12
@@ -85,7 +85,7 @@
         "packages/ai/tests/helpers/test_config.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "ai_config.AiConfigSchema"
       },
       "unknown_keys": "strip",
       "step": 7
@@ -100,7 +100,7 @@
         "packages/ai/src/provider_factory.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "ai_config.CompatibleChatConfigSchema"
       },
       "unknown_keys": "strict",
       "step": 7
@@ -121,7 +121,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "ai_config.CompatibleChatOverrideSchema"
       },
       "unknown_keys": "strict",
       "step": 7
@@ -142,7 +142,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "ai_config.ProviderTypeSchema"
       },
       "unknown_keys": "not_applicable",
       "step": 7
@@ -159,7 +159,7 @@
         "packages/flow/tests/helpers/dynamic_executor.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "blueprint.BlueprintFrontmatterSchema"
       },
       "unknown_keys": "strip",
       "step": 8
@@ -238,7 +238,7 @@
         "scripts/run_persona_isolation.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "config.ConfigSchema"
       },
       "unknown_keys": "strip",
       "step": 7
@@ -259,7 +259,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "config.LintSettingsSchema"
       },
       "unknown_keys": "strict",
       "step": 7
@@ -275,7 +275,7 @@
         "apps/exactl/src/commands/model_commands.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "config.ModelRegistryConfigSchema"
       },
       "unknown_keys": "strip",
       "step": 7
@@ -296,7 +296,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "config.OtelExportConfigSchema"
       },
       "unknown_keys": "strip",
       "step": 7
@@ -317,7 +317,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "config.ToolsConfigSchema"
       },
       "unknown_keys": "strip",
       "step": 7
@@ -332,7 +332,7 @@
         "packages/session/src/context_record_store.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "dogfood_context.ContextRecordSchema"
       },
       "unknown_keys": "strict",
       "step": 12
@@ -353,7 +353,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "dogfood_context.ContextRecordSummarySchema"
       },
       "unknown_keys": "strict",
       "step": 12
@@ -374,7 +374,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "context_budget.ContextBudgetDecisionSchema"
       },
       "unknown_keys": "strip",
       "step": 12
@@ -395,7 +395,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "context_budget.ContextBudgetSnapshotSchema"
       },
       "unknown_keys": "strip",
       "step": 12
@@ -412,7 +412,7 @@
         "packages/execution/src/context/context_compactor.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "context_budget.ContextSegmentKindSchema"
       },
       "unknown_keys": "not_applicable",
       "step": 12
@@ -431,7 +431,7 @@
         "packages/flow/tests/helpers/gate_retry_controls.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "flow.FlowSchema"
       },
       "unknown_keys": "strip",
       "step": 8
@@ -446,7 +446,7 @@
         "packages/flow/src/flow_runtime_validator.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "flow.FlowStepSchema"
       },
       "unknown_keys": "strip",
       "step": 8
@@ -467,7 +467,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "flow.GateEvaluateSchema"
       },
       "unknown_keys": "strip",
       "step": 8
@@ -626,7 +626,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "flow.ZFlowNamespaceConfig"
       },
       "unknown_keys": "strip",
       "step": 8
@@ -647,7 +647,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "flow.ZFlowNamespaceEntry"
       },
       "unknown_keys": "strip",
       "step": 8
@@ -668,7 +668,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "flow.ZFlowNamespaceRead"
       },
       "unknown_keys": "strip",
       "step": 8
@@ -689,7 +689,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "flow.ZFlowNamespaceWrite"
       },
       "unknown_keys": "strip",
       "step": 8
@@ -710,7 +710,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "flow.ZFlowParallelConfig"
       },
       "unknown_keys": "strip",
       "step": 8
@@ -731,7 +731,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "flow.ZFlowStepNamespace"
       },
       "unknown_keys": "strip",
       "step": 8
@@ -752,7 +752,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "flow.ZFlowStepOnError"
       },
       "unknown_keys": "strip",
       "step": 8
@@ -788,7 +788,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "flow.ZParallelMergeMode"
       },
       "unknown_keys": "not_applicable",
       "step": 8
@@ -809,7 +809,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "guardrail.GuardrailConfigSchema"
       },
       "unknown_keys": "strip",
       "step": 7
@@ -851,7 +851,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "guardrail.GuardrailPolicySchema"
       },
       "unknown_keys": "strip",
       "step": 7
@@ -872,7 +872,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "guardrail.GuardrailSeveritySchema"
       },
       "unknown_keys": "not_applicable",
       "step": 7
@@ -945,7 +945,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "input_validation.AgentIdSchema"
       },
       "unknown_keys": "not_applicable",
       "step": 9
@@ -966,7 +966,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "input_validation.BlueprintNameSchema"
       },
       "unknown_keys": "not_applicable",
       "step": 9
@@ -1002,7 +1002,7 @@
         "packages/ai/src/provider_factory.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "input_validation.ModelConfigSchema"
       },
       "unknown_keys": "strict",
       "step": 9
@@ -1020,7 +1020,7 @@
         "packages/tool-runtime/src/output_validator.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "input_validation.PlanSchema"
       },
       "unknown_keys": "not_applicable",
       "step": 9
@@ -1041,7 +1041,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "input_validation.PortalNameSchema"
       },
       "unknown_keys": "not_applicable",
       "step": 9
@@ -1062,7 +1062,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "input_validation.TraceIdSchema"
       },
       "unknown_keys": "not_applicable",
       "step": 9
@@ -1083,7 +1083,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "input_validation.UserRequestSchema"
       },
       "unknown_keys": "not_applicable",
       "step": 9
@@ -1104,7 +1104,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "mcp.ApprovePlanToolArgsSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -1125,7 +1125,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "mcp.CreateDirectoryToolArgsSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -1146,7 +1146,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "mcp.CreateRequestToolArgsSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -1167,7 +1167,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "mcp.DeleteFileToolArgsSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -1188,7 +1188,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "mcp.GitCommitToolArgsSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -1209,7 +1209,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "mcp.GitCreateBranchToolArgsSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -1230,7 +1230,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "mcp.GitLogToolArgsSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -1251,7 +1251,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "mcp.GitStatusToolArgsSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -1272,7 +1272,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "mcp.GitWorktreeToolArgsSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -1293,7 +1293,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "mcp.ListDirectoryToolArgsSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -1314,7 +1314,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "mcp.ListPlansToolArgsSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -1335,7 +1335,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "mcp.MCPConfigSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -1356,7 +1356,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "mcp.MCPToolResponseSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -1377,7 +1377,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "mcp.MoveFileToolArgsSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -1398,7 +1398,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "mcp.PatchFileToolArgsSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -1419,7 +1419,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "mcp.PortalSymbolsToolArgsSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -1440,7 +1440,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "mcp.QueryJournalToolArgsSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -1461,7 +1461,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "mcp.QuerySymbolReferencesToolArgsSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -1482,7 +1482,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "mcp.ReadFileToolArgsSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -1503,7 +1503,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "mcp.RunCommandToolArgsSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -1524,7 +1524,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "mcp.SearchFilesToolArgsSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -1545,7 +1545,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "mcp.WriteFileToolArgsSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -1560,7 +1560,7 @@
         "packages/memory/src/bank/memory_bank.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "memory_bank.ExecutionMemorySchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -1575,7 +1575,7 @@
         "packages/memory/src/bank/memory_bank.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "memory_bank.GlobalMemorySchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -1591,7 +1591,7 @@
         "packages/memory/src/dedup/semantic_dedup.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "memory_bank.LearningSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -1606,7 +1606,7 @@
         "packages/memory/src/extraction/memory_extractor.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "memory_bank.MemoryUpdateProposalSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -1621,7 +1621,7 @@
         "packages/memory/src/bank/memory_bank.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "memory_bank.ProjectMemorySchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -1637,7 +1637,7 @@
         "packages/memory/src/reflection/memory_reflection_service.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "memory_bank.ProposalLearningSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -1658,7 +1658,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "memory_bank.SkillCompatibilitySchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -1679,7 +1679,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "memory_bank.SkillQualityCriterionSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -1700,7 +1700,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "memory_bank.SkillTriggersSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -1721,7 +1721,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "milestone_event.ExecutionMilestoneSchema"
       },
       "unknown_keys": "strip",
       "step": 12
@@ -1737,7 +1737,7 @@
         "apps/exactl/src/handlers/request_create_handler.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "model_binding.BindOneOffSchema"
       },
       "unknown_keys": "not_applicable",
       "step": 7
@@ -1758,7 +1758,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "model_binding.BindingCatalogSchema"
       },
       "unknown_keys": "strict",
       "step": 7
@@ -1779,7 +1779,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "model_binding.BindingFieldSchema"
       },
       "unknown_keys": "not_applicable",
       "step": 7
@@ -1796,7 +1796,7 @@
         "packages/ai/src/bindings/binding_replay.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "model_binding.BindingLockSchema"
       },
       "unknown_keys": "strict",
       "step": 7
@@ -1814,7 +1814,7 @@
         "packages/ai/src/bindings/net_grant.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "model_binding.BindingOverlaySchema"
       },
       "unknown_keys": "strict",
       "step": 7
@@ -1835,7 +1835,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "model_binding.BindingSpecSchema"
       },
       "unknown_keys": "strict",
       "step": 7
@@ -1850,7 +1850,7 @@
         "packages/model-registry/src/binding_catalog.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "model_binding.BindingTransportSchema"
       },
       "unknown_keys": "not_applicable",
       "step": 7
@@ -1871,7 +1871,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "model_binding.BindingsTableSchema"
       },
       "unknown_keys": "not_applicable",
       "step": 7
@@ -1892,7 +1892,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "model_binding.CatalogServiceSchema"
       },
       "unknown_keys": "strict",
       "step": 7
@@ -1908,7 +1908,7 @@
         "packages/model-registry/src/binding_catalog.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "model_binding.ModelCapabilitySchema"
       },
       "unknown_keys": "not_applicable",
       "step": 7
@@ -1929,7 +1929,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "model_binding.PinReasonSchema"
       },
       "unknown_keys": "not_applicable",
       "step": 7
@@ -1950,7 +1950,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "model_binding.RunBindingsFileSchema"
       },
       "unknown_keys": "strict",
       "step": 7
@@ -1971,7 +1971,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "model_binding.ServiceHeadersSchema"
       },
       "unknown_keys": "not_applicable",
       "step": 7
@@ -1992,7 +1992,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "model_binding.StepPinSchema"
       },
       "unknown_keys": "strict",
       "step": 7
@@ -2010,7 +2010,7 @@
         "packages/request/src/processing/parser.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "model_intent.EffortDeclarationSchema"
       },
       "unknown_keys": "not_applicable",
       "step": 7
@@ -2029,7 +2029,7 @@
         "packages/execution/src/strategies/cli_delegate_strategy.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "model_intent.EffortTierSchema"
       },
       "unknown_keys": "not_applicable",
       "step": 7
@@ -2047,7 +2047,7 @@
         "packages/request/src/processing/parser.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "model_intent.ThinkingDeclarationSchema"
       },
       "unknown_keys": "not_applicable",
       "step": 7
@@ -2062,7 +2062,7 @@
         "packages/session/src/opencode_permission_generator.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "opencode_config.OpencodeConfigSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -2077,7 +2077,7 @@
         "packages/ai-clidelegate/src/cli_delegate_model_provider.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "opencode_config.OpencodePermissionValueSchema"
       },
       "unknown_keys": "not_applicable",
       "step": 9
@@ -2098,7 +2098,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "otel_export.OtelExportCompletedPayloadSchema"
       },
       "unknown_keys": "strict",
       "step": 12
@@ -2119,7 +2119,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "otel_export.OtelExportFailedPayloadSchema"
       },
       "unknown_keys": "strict",
       "step": 12
@@ -2140,7 +2140,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "otel_export.OtelExportStartedPayloadSchema"
       },
       "unknown_keys": "strict",
       "step": 12
@@ -2209,7 +2209,7 @@
         "packages/execution/src/strategies/react_response_parser.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "plan_schema.PlanActionSchema"
       },
       "unknown_keys": "strip",
       "step": 8
@@ -2225,7 +2225,7 @@
         "packages/execution/src/execution_plan_reader.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "plan_schema.PlanFrontmatterSchema"
       },
       "unknown_keys": "passthrough",
       "step": 8
@@ -2243,7 +2243,7 @@
         "packages/tool-runtime/src/output_validator.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "plan_schema.PlanSchema"
       },
       "unknown_keys": "passthrough",
       "step": 8
@@ -2258,7 +2258,7 @@
         "packages/tool-runtime/src/output_validator.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "plan_schema.PlanStepSchema"
       },
       "unknown_keys": "strip",
       "step": 8
@@ -2279,7 +2279,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "portal_knowledge.ArchitectureLayerSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -2300,7 +2300,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "portal_knowledge.CodeConventionSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -2321,7 +2321,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "portal_knowledge.DependencyInfoSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -2342,7 +2342,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "portal_knowledge.FileSignificanceSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -2363,7 +2363,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "portal_knowledge.MonorepoPackageSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -2384,7 +2384,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "portal_knowledge.PortalKnowledgeRelationshipSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -2405,7 +2405,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "portal_knowledge.PortalKnowledgeRelevanceEntrySchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -2420,7 +2420,7 @@
         "packages/core/src/func/portal_knowledge_selector.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "portal_knowledge.PortalKnowledgeRelevanceResultSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -2435,7 +2435,7 @@
         "packages/portal/knowledge/knowledge_persistence.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "portal_knowledge.PortalKnowledgeSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -2456,7 +2456,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "portal_knowledge.SymbolEntrySchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -2477,7 +2477,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "portal_permissions.PortalPermissionsSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -2498,7 +2498,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "portal_verification.DenoLintCheckSchema"
       },
       "unknown_keys": "strict",
       "step": 9
@@ -2592,7 +2592,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "portal_verification.PortalVerificationSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -2613,7 +2613,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "portal_verification.VerificationCheckSchema"
       },
       "unknown_keys": "not_applicable",
       "step": 9
@@ -2634,7 +2634,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "prompt_budget.ZBudgetPolicy"
       },
       "unknown_keys": "strip",
       "step": 7
@@ -2655,7 +2655,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "prompt_budget.ZPromptBudget"
       },
       "unknown_keys": "strip",
       "step": 12
@@ -2671,7 +2671,7 @@
         "packages/flow/src/plan_context_resolver.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "request.PlanContextRefSchema"
       },
       "unknown_keys": "not_applicable",
       "step": 8
@@ -2688,7 +2688,7 @@
         "scripts/plan_to_requests.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "request.RequestSchema"
       },
       "unknown_keys": "strip",
       "step": 8
@@ -2709,7 +2709,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "request_analysis.AmbiguitySchema"
       },
       "unknown_keys": "strip",
       "step": 8
@@ -2724,7 +2724,7 @@
         "packages/request/src/analysis/llm.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "request_analysis.RequestAnalysisCoreSchema"
       },
       "unknown_keys": "strip",
       "step": 8
@@ -2739,7 +2739,7 @@
         "packages/request/src/analysis/persistence.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "request_analysis.RequestAnalysisSchema"
       },
       "unknown_keys": "strip",
       "step": 8
@@ -2760,7 +2760,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "request_analysis.RequestGoalSchema"
       },
       "unknown_keys": "strip",
       "step": 8
@@ -2781,7 +2781,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "request_analysis.RequirementSchema"
       },
       "unknown_keys": "strip",
       "step": 8
@@ -2796,7 +2796,7 @@
         "packages/quality-gate/src/llm_assessor.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "request_quality_assessment.RequestQualityAssessmentSchema"
       },
       "unknown_keys": "strip",
       "step": 8
@@ -2817,7 +2817,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "request_quality_assessment.RequestQualityIssueSchema"
       },
       "unknown_keys": "strip",
       "step": 8
@@ -2832,7 +2832,7 @@
         "packages/quality-gate/src/clarification_engine.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "request_specification.RequestSpecificationSchema"
       },
       "unknown_keys": "strip",
       "step": 8
@@ -2931,7 +2931,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "runtime_skill.RuntimeSkillSchema"
       },
       "unknown_keys": "strip",
       "step": 8
@@ -2946,7 +2946,7 @@
         "packages/core/src/skills/skill_snapshot.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "runtime_skill.SkillTriggersSourceSchema"
       },
       "unknown_keys": "not_applicable",
       "step": 8
@@ -2967,7 +2967,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "session_delegate.CliDelegateConfigSchema"
       },
       "unknown_keys": "strip",
       "step": 7
@@ -2988,7 +2988,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "session_delegate.CliDelegateProviderToolsSchema"
       },
       "unknown_keys": "strict",
       "step": 7
@@ -3036,7 +3036,7 @@
         "packages/core/src/blueprint/blueprint_loader.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "session_delegate.SessionDelegateConfigSchema"
       },
       "unknown_keys": "strip",
       "step": 7
@@ -3069,7 +3069,7 @@
         "packages/session/src/session_adapter_registry.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "session_delegate.SessionLaunchModeSchema"
       },
       "unknown_keys": "not_applicable",
       "step": 7
@@ -3123,7 +3123,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "session_delegate.SessionTokenBudgetSchema"
       },
       "unknown_keys": "strip",
       "step": 7
@@ -3159,7 +3159,7 @@
         "packages/execution/src/strategies/cli_delegate_strategy.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "session_delegate.SessionToolSchema"
       },
       "unknown_keys": "not_applicable",
       "step": 7
@@ -3189,7 +3189,7 @@
         "packages/core/src/skills/skills.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "skill_folder.SkillAuthoringSchema"
       },
       "unknown_keys": "strict",
       "step": 8
@@ -3204,7 +3204,7 @@
         "packages/core/src/skills/skills.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "skill_folder.SkillAuthoringUpdateSchema"
       },
       "unknown_keys": "strict",
       "step": 8
@@ -3220,7 +3220,7 @@
         "packages/core/src/skills/skills.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "skill_folder.SkillFrontmatterSchema"
       },
       "unknown_keys": "strict",
       "step": 8
@@ -3237,7 +3237,7 @@
         "packages/core/src/skills/skills.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "skill_folder.SkillSidecarSchema"
       },
       "unknown_keys": "strict",
       "step": 8
@@ -3258,7 +3258,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "skill_folder.SkillToolListSchema"
       },
       "unknown_keys": "not_applicable",
       "step": 8
@@ -3279,7 +3279,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "skill_pin.SkillPinSchema"
       },
       "unknown_keys": "strict",
       "step": 8
@@ -3296,7 +3296,7 @@
         "packages/core/src/skills/skills.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "skill_pin.SkillPinVectorSchema"
       },
       "unknown_keys": "not_applicable",
       "step": 8
@@ -3312,7 +3312,7 @@
         "scripts/check_step_manifests.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "step_manifest.StepManifestSchema"
       },
       "unknown_keys": "strip",
       "step": 8
@@ -3333,7 +3333,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "streaming_event.ZStreamingEvent"
       },
       "unknown_keys": "strip",
       "step": 12
@@ -3396,7 +3396,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "tool_name.DeclaredToolNameSchema"
       },
       "unknown_keys": "not_applicable",
       "step": 9
@@ -3411,7 +3411,7 @@
         "packages/core/src/types/i_tool_registry.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "tool_result.ToolResultEnvelopeSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -3426,7 +3426,7 @@
         "packages/mcp/src/tool_result_metadata.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "tool_result.ToolResultRemediationPolicySchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -3441,7 +3441,7 @@
         "packages/mcp/src/tool_result_metadata.ts"
       ],
       "evidence": {
-        "suite": "schemas"
+        "decoder": "tool_result.ToolResultSchemaDescriptorSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -3462,7 +3462,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "tool_result.ToolResultSchemaRequestSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -3483,7 +3483,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "tool_result.ToolResultValidationFailureSchema"
       },
       "unknown_keys": "strip",
       "step": 9
@@ -3504,7 +3504,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "voting.VotingGroupConfigSchema"
       },
       "unknown_keys": "strip",
       "step": 8
@@ -3546,7 +3546,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "suite": "schemas"
+        "decoder": "voting.VotingStrategySchema"
       },
       "unknown_keys": "not_applicable",
       "step": 8

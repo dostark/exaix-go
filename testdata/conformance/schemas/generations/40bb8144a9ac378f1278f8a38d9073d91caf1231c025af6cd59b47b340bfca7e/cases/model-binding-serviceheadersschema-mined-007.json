@@ -1,1 +1,0 @@
-{"id":"model-binding-serviceheadersschema-mined-007","input":{"content":"{\"X-Upper\":\"v\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_key","path":["X-Upper"]}],"kind":"issues"},"schema":"model_binding.ServiceHeadersSchema"}

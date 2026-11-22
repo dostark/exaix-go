@@ -1,1 +1,0 @@
-{"id":"ai-config-compatiblechatconfigschema-edge-002","input":{"content":"{}","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":["profile"]}],"kind":"issues"},"schema":"ai_config.CompatibleChatConfigSchema"}

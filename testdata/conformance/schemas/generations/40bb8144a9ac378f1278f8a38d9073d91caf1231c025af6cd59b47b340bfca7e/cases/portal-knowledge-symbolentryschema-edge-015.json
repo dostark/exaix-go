@@ -1,1 +1,0 @@
-{"id":"portal-knowledge-symbolentryschema-edge-015","input":{"content":"{\"name\":\"x\",\"kind\":\"function\",\"file\":\"x\",\"signature\":null}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["signature"]}],"kind":"issues"},"schema":"portal_knowledge.SymbolEntrySchema"}

@@ -1,1 +1,0 @@
-{"id":"skill-folder-skillfrontmatterschema-mined-004","input":{"content":"{\"name\":\"code-review\",\"description\":\"Comprehensive checklist for thorough code reviews\",\"compatible_with\":{\"agents\":[\"*\"]}}","kind":"json"},"reference":{"issues":[{"code":"unrecognized_keys","path":[]}],"kind":"issues"},"schema":"skill_folder.SkillFrontmatterSchema"}

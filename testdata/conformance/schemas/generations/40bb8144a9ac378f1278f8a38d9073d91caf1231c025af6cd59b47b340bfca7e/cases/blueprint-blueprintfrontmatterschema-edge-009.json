@@ -1,1 +1,0 @@
-{"id":"blueprint-blueprintfrontmatterschema-edge-009","input":{"content":"{\"agent_role\":\"test-agent\",\"name\":123,\"created\":\"2026-01-01T00:00:00.000Z\",\"created_by\":\"test@example.com\",\"effort\":\"low\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["name"]}],"kind":"issues"},"schema":"blueprint.BlueprintFrontmatterSchema"}

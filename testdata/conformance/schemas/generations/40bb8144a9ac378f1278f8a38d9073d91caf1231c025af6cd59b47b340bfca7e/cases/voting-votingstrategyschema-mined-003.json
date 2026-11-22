@@ -1,1 +1,0 @@
-{"id":"voting-votingstrategyschema-mined-003","input":{"content":"llm-judge","kind":"text"},"reference":{"kind":"value","value":"llm-judge"},"schema":"voting.VotingStrategySchema"}

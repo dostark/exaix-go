@@ -1,1 +1,0 @@
-{"id":"ai-config-aiconfigschema-edge-007","input":{"content":"{\"provider\":\"openai-chat\"}","kind":"json"},"reference":{"kind":"value","value":{"mock":{"strategy":"recorded"},"provider":"openai-chat"}},"schema":"ai_config.AiConfigSchema"}

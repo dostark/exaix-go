@@ -1,1 +1,0 @@
-{"id":"skill-folder-skillsidecarschema-edge-004","input":{"content":"{\"effort\":\"\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":["effort"]}],"kind":"issues"},"schema":"skill_folder.SkillSidecarSchema"}

@@ -1,1 +1,0 @@
-{"id":"mcp-deletefiletoolargsschema-synth-001","input":{"content":"{\"portal\":\"x\",\"path\":\"x\"}","kind":"json"},"reference":{"kind":"value","value":{"agent_role":"system","path":"x","portal":"x"}},"schema":"mcp.DeleteFileToolArgsSchema"}

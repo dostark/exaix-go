@@ -1,1 +1,0 @@
-{"id":"request-analysis-ambiguityschema-edge-008","input":{"content":"{\"description\":\"x\",\"impact\":123}","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":["impact"]}],"kind":"issues"},"schema":"request_analysis.AmbiguitySchema"}

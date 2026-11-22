@@ -4,7 +4,6 @@ package main
 func subjects() map[string]Subject {
 	return map[string]Subject{
 		"acceptance-bullets": replayAcceptanceBullets,
-		"schemas":            reportUnported,
 	}
 }
 
@@ -14,9 +13,4 @@ func replayAcceptanceBullets(item suiteCase) (outcome, bool) {
 		items = []string{}
 	}
 	return outcome{Kind: kindValue, Value: items}, true
-}
-
-// reportUnported is the subject of a suite whose schemas have no Go decoder yet. Every case is unported.
-func reportUnported(suiteCase) (outcome, bool) {
-	return outcome{}, false
 }

@@ -5,7 +5,8 @@ the frozen repository-relative module and the exported symbol.
 
 ## Classes
 
-- `keep`: the behavior moves with a planned or frozen suite.
+- `keep`: the behavior moves with a planned or frozen suite. A version 2 inventory, used for the
+  schemas area, names the Go decoder that reads the schema instead of a suite.
 - `redesign`: the behavior moves with a named replacement and a spec test.
 - `omit`: the behavior is not ported. Record the caller disposition.
 - `move`: the behavior belongs to another phase. Record the target phase.

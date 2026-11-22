@@ -1,1 +1,0 @@
-{"id":"context-budget-contextbudgetsnapshotschema-edge-018","input":{"content":"{\"traceId\":\"x\",\"stepId\":\"x\",\"model\":\"x\",\"maxContextTokens\":1.5,\"usedInputTokens\":1}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["maxContextTokens"]}],"kind":"issues"},"schema":"context_budget.ContextBudgetSnapshotSchema"}

@@ -1,1 +1,0 @@
-{"id":"request-analysis-requirementschema-mined-004","input":{"content":"{\"description\":\"x\",\"confidence\":0.9,\"type\":\"non-functional\",\"explicit\":true}","kind":"json"},"reference":{"kind":"value","value":{"confidence":0.9,"description":"x","explicit":true,"type":"non-functional"}},"schema":"request_analysis.RequirementSchema"}

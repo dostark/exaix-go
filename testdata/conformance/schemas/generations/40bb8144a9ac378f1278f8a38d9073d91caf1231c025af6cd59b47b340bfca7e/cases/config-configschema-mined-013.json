@@ -1,1 +1,0 @@
-{"id":"config-configschema-mined-013","input":{"content":"{\"system\":{\"root\":\"/tmp/x\"},\"ai_openrouter\":{\"cache_control\":\"false\"}}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["ai_openrouter","cache_control"]}],"kind":"issues"},"schema":"config.ConfigSchema"}

@@ -1,1 +1,0 @@
-{"id":"flow-gateevaluateschema-edge-002","input":{"content":"{\"criteria\":[]}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["agent_role"]}],"kind":"issues"},"schema":"flow.GateEvaluateSchema"}

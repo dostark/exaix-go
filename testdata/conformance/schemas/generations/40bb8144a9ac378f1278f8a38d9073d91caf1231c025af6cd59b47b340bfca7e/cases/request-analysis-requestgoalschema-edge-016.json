@@ -1,1 +1,0 @@
-{"id":"request-analysis-requestgoalschema-edge-016","input":{"content":"{\"description\":\"Add unit tests for UserService\",\"explicit\":true,\"priority\":1,\"__unknown_key__\":1}","kind":"json"},"reference":{"kind":"value","value":{"description":"Add unit tests for UserService","explicit":true,"priority":1}},"schema":"request_analysis.RequestGoalSchema"}

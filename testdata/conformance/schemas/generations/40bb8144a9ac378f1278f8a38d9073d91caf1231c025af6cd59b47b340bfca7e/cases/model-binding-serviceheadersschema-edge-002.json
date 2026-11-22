@@ -1,1 +1,0 @@
-{"id":"model-binding-serviceheadersschema-edge-002","input":{"content":"{\"user-agent\":\"exaix-live-tests/1.0\",\"__unknown_key__\":1}","kind":"json"},"reference":{"issues":[{"code":"invalid_key","path":["__unknown_key__"]}],"kind":"issues"},"schema":"model_binding.ServiceHeadersSchema"}

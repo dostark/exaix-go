@@ -1,1 +1,0 @@
-{"id":"mcp-movefiletoolargsschema-synth-001","input":{"content":"{\"portal\":\"x\",\"from\":\"x\",\"to\":\"x\"}","kind":"json"},"reference":{"kind":"value","value":{"agent_role":"system","from":"x","portal":"x","to":"x"}},"schema":"mcp.MoveFileToolArgsSchema"}

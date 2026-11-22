@@ -1,1 +1,0 @@
-{"id":"ai-config-compatiblechatconfigschema-edge-001","input":{"content":"{\"profile\":\"openai\",\"__unknown_key__\":1}","kind":"json"},"reference":{"issues":[{"code":"unrecognized_keys","path":[]}],"kind":"issues"},"schema":"ai_config.CompatibleChatConfigSchema"}

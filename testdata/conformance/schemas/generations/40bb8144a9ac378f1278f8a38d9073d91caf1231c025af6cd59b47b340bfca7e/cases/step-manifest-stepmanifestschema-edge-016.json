@@ -1,1 +1,0 @@
-{"id":"step-manifest-stepmanifestschema-edge-016","input":{"content":"{\"step\":1.5,\"title\":\"foo\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["step"]}],"kind":"issues"},"schema":"step_manifest.StepManifestSchema"}

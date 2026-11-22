@@ -489,23 +489,6 @@ func TestEachPublishedSuiteHasExactlyOneSubject(t *testing.T) {
 	}
 }
 
-func TestSchemasSubjectReportsEveryCaseUnported(t *testing.T) {
-	loaded, err := LoadSuite(filepath.Join(repoRoot(t), "testdata", "conformance", "schemas"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if loaded.Version != 2 || len(loaded.Cases) == 0 {
-		t.Fatalf("loaded %s version %d with %d cases", loaded.Name, loaded.Version, len(loaded.Cases))
-	}
-	result, err := Replay(loaded, subjects()["schemas"], nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Unported != result.Cases || result.Cases != len(loaded.Cases) {
-		t.Fatalf("report %+v for %d cases", result, len(loaded.Cases))
-	}
-}
-
 func TestVersion1SuiteStillReplays(t *testing.T) {
 	root := filepath.Join(repoRoot(t), "testdata", "conformance")
 	approvals, err := loadApprovals(filepath.Join(repoRoot(t), "port", "decisions", "d28_approvals.json"))

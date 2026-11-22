@@ -184,9 +184,26 @@ func v2Inventory(item entry) inventory {
 
 func v2Keep() entry {
 	item := baseEntry()
+	item.Evidence = evidence{Decoder: "config.ConfigSchema"}
 	item.UnknownKeys = "strict"
 	item.Step = 7
 	return item
+}
+
+func TestVersion2KeepEntryNeedsADecoderNotASuite(t *testing.T) {
+	item := v2Keep()
+	item.Evidence = evidence{Suite: "acceptance-bullets"}
+	if problems := validate(v2Inventory(item), contextFor(), classify); !has(problems, "keep needs a decoder") {
+		t.Fatalf("a suite is not evidence of a version 2 keep entry: %v", problems)
+	}
+	item.Evidence = evidence{Decoder: "not a key"}
+	if problems := validate(v2Inventory(item), contextFor(), classify); !has(problems, "invalid decoder") {
+		t.Fatalf("a malformed decoder name: %v", problems)
+	}
+	item.Evidence = evidence{Decoder: "plan_schema.PlanSchema"}
+	if problems := validate(v2Inventory(item), contextFor(), classify); len(problems) > 0 {
+		t.Fatalf("a decoder name: %v", problems)
+	}
 }
 
 func TestVersion2KeepEntryRequiresUnknownKeysAndStep(t *testing.T) {
@@ -216,6 +233,18 @@ func TestVersion2KeepEntryRequiresUnknownKeysAndStep(t *testing.T) {
 		if problems := validate(v2Inventory(item), contextFor(), classify); len(problems) > 0 {
 			t.Fatalf("%s: %v", mode, problems)
 		}
+	}
+}
+
+func TestVersion2DecoderNamesAreUnique(t *testing.T) {
+	first := v2Keep()
+	second := v2Keep()
+	second.Symbol = "Other"
+	ctx := contextFor()
+	ctx.exports.Exports = append(ctx.exports.Exports, export{Module: second.Module, Symbol: second.Symbol})
+	inv := inventory{SchemaVersion: 2, Area: "schemas", Entries: []entry{first, second}}
+	if problems := validate(inv, ctx, classify); !has(problems, "duplicate decoder") {
+		t.Fatalf("two entries with one decoder: %v", problems)
 	}
 }
 

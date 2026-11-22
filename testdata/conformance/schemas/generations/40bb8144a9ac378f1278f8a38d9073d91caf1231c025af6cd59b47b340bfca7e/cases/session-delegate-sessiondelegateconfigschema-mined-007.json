@@ -1,1 +1,0 @@
-{"id":"session-delegate-sessiondelegateconfigschema-mined-007","input":{"content":"{\"enabled\":true,\"tool\":\"claude-code\",\"gates\":[\"code_changes\"],\"permitted_paths\":[]}","kind":"json"},"reference":{"issues":[{"code":"too_small","path":["permitted_paths"]}],"kind":"issues"},"schema":"session_delegate.SessionDelegateConfigSchema"}

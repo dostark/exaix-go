@@ -1,1 +1,0 @@
-{"id":"context-budget-contextbudgetsnapshotschema-mined-004","input":{"content":"{\"traceId\":\"trace-abc\",\"model\":\"anthropic:claude-sonnet-5\",\"maxContextTokens\":200000,\"usedInputTokens\":1500}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["stepId"]}],"kind":"issues"},"schema":"context_budget.ContextBudgetSnapshotSchema"}

@@ -1,1 +1,0 @@
-{"id":"portal-verification-denolintcheckschema-edge-002","input":{"content":"{}","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":["kind"]}],"kind":"issues"},"schema":"portal_verification.DenoLintCheckSchema"}

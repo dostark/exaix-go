@@ -1,1 +1,0 @@
-{"id":"session-delegate-sessiondelegateconfigschema-mined-006","input":{"content":"{\"tool\":\"vim\",\"gates\":[\"review\"]}","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":["tool"]}],"kind":"issues"},"schema":"session_delegate.SessionDelegateConfigSchema"}

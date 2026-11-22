@@ -1,1 +1,0 @@
-{"id":"model-binding-bindingstableschema-edge-005","input":{"content":"{\"default\":[]}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["default"]}],"kind":"issues"},"schema":"model_binding.BindingsTableSchema"}

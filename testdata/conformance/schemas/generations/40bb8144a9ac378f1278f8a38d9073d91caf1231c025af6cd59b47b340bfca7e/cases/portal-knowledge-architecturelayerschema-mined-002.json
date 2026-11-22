@@ -1,1 +1,0 @@
-{"id":"portal-knowledge-architecturelayerschema-mined-002","input":{"content":"{\"paths\":[\"src/services/\"],\"responsibility\":\"Core business logic\",\"keyFiles\":[\"src/services/request.ts\"]}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["name"]}],"kind":"issues"},"schema":"portal_knowledge.ArchitectureLayerSchema"}

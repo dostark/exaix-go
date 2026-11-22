@@ -1,1 +1,0 @@
-{"id":"step-manifest-stepmanifestschema-synth-001","input":{"content":"{\"step\":1,\"title\":\"x\"}","kind":"json"},"reference":{"kind":"value","value":{"agent_role":"senior-coder","step":1,"title":"x"}},"schema":"step_manifest.StepManifestSchema"}

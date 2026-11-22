@@ -1,1 +1,0 @@
-{"id":"guardrail-guardrailpolicyschema-mined-001","input":{"content":"{\"policy_id\":\"p1\",\"description\":\"desc\",\"blueprint\":\"bp\"}","kind":"json"},"reference":{"kind":"value","value":{"blueprint":"bp","description":"desc","model_slot":"fast","policy_id":"p1","severity":"block"}},"schema":"guardrail.GuardrailPolicySchema"}

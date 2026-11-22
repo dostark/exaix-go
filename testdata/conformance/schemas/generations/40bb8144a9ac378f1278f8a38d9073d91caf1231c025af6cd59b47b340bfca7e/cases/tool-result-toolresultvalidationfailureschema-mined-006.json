@@ -1,1 +1,0 @@
-{"id":"tool-result-toolresultvalidationfailureschema-mined-006","input":{"content":"{\"tool\":\"read_file\",\"stage\":\"registry_boundary\",\"severity\":\"error\",\"retryAllowed\":false,\"sideEffectRisk\":\"none\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["issues"]}],"kind":"issues"},"schema":"tool_result.ToolResultValidationFailureSchema"}

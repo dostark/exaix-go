@@ -1,1 +1,0 @@
-{"id":"config-otelexportconfigschema-mined-007","input":{"content":"{\"max_response_bytes\":-1}","kind":"json"},"reference":{"issues":[{"code":"too_small","path":["max_response_bytes"]}],"kind":"issues"},"schema":"config.OtelExportConfigSchema"}

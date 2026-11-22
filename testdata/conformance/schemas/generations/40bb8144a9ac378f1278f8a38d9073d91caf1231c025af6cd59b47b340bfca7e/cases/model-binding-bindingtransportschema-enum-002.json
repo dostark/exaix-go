@@ -1,1 +1,0 @@
-{"id":"model-binding-bindingtransportschema-enum-002","input":{"content":"\"__not_an_option__\"","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":[]}],"kind":"issues"},"schema":"model_binding.BindingTransportSchema"}

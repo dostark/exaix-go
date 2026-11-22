@@ -1,1 +1,0 @@
-{"id":"config-configschema-edge-002","input":{"content":"{}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["system"]}],"kind":"issues"},"schema":"config.ConfigSchema"}

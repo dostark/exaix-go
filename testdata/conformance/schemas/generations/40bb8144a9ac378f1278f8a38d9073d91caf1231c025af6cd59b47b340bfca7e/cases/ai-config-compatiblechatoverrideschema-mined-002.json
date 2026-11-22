@@ -1,1 +1,0 @@
-{"id":"ai-config-compatiblechatoverrideschema-mined-002","input":{"content":"{\"profile\":\"self-hosted\"}","kind":"json"},"reference":{"kind":"value","value":{"profile":"self-hosted"}},"schema":"ai_config.CompatibleChatOverrideSchema"}

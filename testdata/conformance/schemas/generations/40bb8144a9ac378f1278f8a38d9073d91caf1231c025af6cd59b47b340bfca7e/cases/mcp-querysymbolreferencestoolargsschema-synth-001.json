@@ -1,1 +1,0 @@
-{"id":"mcp-querysymbolreferencestoolargsschema-synth-001","input":{"content":"{\"portal\":\"x\",\"symbol\":\"x\"}","kind":"json"},"reference":{"kind":"value","value":{"agent_role":"system","direction":"references","limit":50,"portal":"x","symbol":"x"}},"schema":"mcp.QuerySymbolReferencesToolArgsSchema"}

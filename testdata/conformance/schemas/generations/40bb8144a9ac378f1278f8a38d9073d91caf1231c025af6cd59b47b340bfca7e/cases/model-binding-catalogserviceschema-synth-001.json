@@ -1,1 +1,0 @@
-{"id":"model-binding-catalogserviceschema-synth-001","input":{"content":"{\"adapter\":\"x\",\"transport\":\"cloud\",\"interface\":\"api\",\"serves\":{}}","kind":"json"},"reference":{"kind":"value","value":{"adapter":"x","interface":"api","serves":{},"transport":"cloud"}},"schema":"model_binding.CatalogServiceSchema"}

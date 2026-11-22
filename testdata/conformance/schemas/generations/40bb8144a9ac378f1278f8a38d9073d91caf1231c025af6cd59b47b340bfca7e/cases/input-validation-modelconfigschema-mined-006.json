@@ -1,1 +1,0 @@
-{"id":"input-validation-modelconfigschema-mined-006","input":{"content":"{\"provider\":\"openai\",\"model\":\"gpt-4\",\"constructor\":{\"prototype\":{\"polluted\":true}}}","kind":"json"},"reference":{"issues":[{"code":"unrecognized_keys","path":[]}],"kind":"issues"},"schema":"input_validation.ModelConfigSchema"}

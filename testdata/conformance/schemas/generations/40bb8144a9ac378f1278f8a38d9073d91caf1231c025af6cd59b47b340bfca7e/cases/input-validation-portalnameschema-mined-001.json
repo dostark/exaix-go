@@ -1,1 +1,0 @@
-{"id":"input-validation-portalnameschema-mined-001","input":{"content":"my_portal","kind":"text"},"reference":{"kind":"value","value":"my_portal"},"schema":"input_validation.PortalNameSchema"}

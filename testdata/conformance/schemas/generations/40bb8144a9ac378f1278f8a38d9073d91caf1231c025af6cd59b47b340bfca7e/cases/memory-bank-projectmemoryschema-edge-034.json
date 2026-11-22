@@ -1,1 +1,0 @@
-{"id":"memory-bank-projectmemoryschema-edge-034","input":{"content":"{\"portal\":\"minimal-project\",\"overview\":\"Minimal project with no patterns or decisions yet\",\"patterns\":[],\"decisions\":[]}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["references"]}],"kind":"issues"},"schema":"memory_bank.ProjectMemorySchema"}

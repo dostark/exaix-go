@@ -1,1 +1,0 @@
-{"id":"request-requestschema-edge-005","input":{"content":"{\"trace_id\":123,\"agent_role\":\"x\",\"status\":\"pending\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["trace_id"]}],"kind":"issues"},"schema":"request.RequestSchema"}

@@ -1,1 +1,0 @@
-{"id":"skill-folder-skilltoollistschema-mined-009","input":{"content":"[\"exaix_create_request\"]","kind":"json"},"reference":{"issues":[{"code":"invalid_union","path":[0]}],"kind":"issues"},"schema":"skill_folder.SkillToolListSchema"}

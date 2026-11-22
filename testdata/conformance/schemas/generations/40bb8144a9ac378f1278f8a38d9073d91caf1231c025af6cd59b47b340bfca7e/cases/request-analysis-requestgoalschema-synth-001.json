@@ -1,1 +1,0 @@
-{"id":"request-analysis-requestgoalschema-synth-001","input":{"content":"{\"description\":\"x\",\"explicit\":true,\"priority\":1}","kind":"json"},"reference":{"kind":"value","value":{"description":"x","explicit":true,"priority":1}},"schema":"request_analysis.RequestGoalSchema"}

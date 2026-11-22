@@ -1,1 +1,0 @@
-{"id":"plan-schema-planschema-mined-015","input":{"content":"{\"subject\":\"Has Subject\",\"description\":\"Has description but no steps or specialized fields\"}","kind":"json"},"reference":{"issues":[{"code":"custom","path":[]}],"kind":"issues"},"schema":"plan_schema.PlanSchema"}

@@ -260,14 +260,6 @@ equal `go`, not `reference`. Approvals live in [d28_approvals.json](../port/deci
 suite and case ID, outside the immutable generation. A divergence without an approval record
 prints a `pending` line. An approval changes that report and never a generation digest.
 
-The `schemas` suite holds the reference results of every schema that Go reads unchanged. A
-reference result is computed with a fixed clock, `2026-01-01T00:00:00.000Z`, so a default of
-the current time is the same on every run. A generated identifier is a counter per case, from
-`00000000-0000-4000-8000-000000000001`. A host path in a result appears as `<ROOT>` for the
-working directory and `<HOME>` for the home directory. A Go decoder that fills such a default
-uses the same values when it replays the suite. Until a schema has a Go decoder, its cases
-are reported as unported.
-
 `go run ./tools/conformance <suite directory>` replays one suite.
 
 ## Targets

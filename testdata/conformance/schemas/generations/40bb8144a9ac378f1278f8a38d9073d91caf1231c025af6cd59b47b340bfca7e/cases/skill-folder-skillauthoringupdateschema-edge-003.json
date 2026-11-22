@@ -1,1 +1,0 @@
-{"id":"skill-folder-skillauthoringupdateschema-edge-003","input":{"content":"{\"critical\":null}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["critical"]}],"kind":"issues"},"schema":"skill_folder.SkillAuthoringUpdateSchema"}

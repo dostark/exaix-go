@@ -1,1 +1,0 @@
-{"id":"mcp-queryjournaltoolargsschema-edge-001","input":{"content":"{\"__unknown_key__\":1}","kind":"json"},"reference":{"kind":"value","value":{"agent_role":"system","limit":50}},"schema":"mcp.QueryJournalToolArgsSchema"}

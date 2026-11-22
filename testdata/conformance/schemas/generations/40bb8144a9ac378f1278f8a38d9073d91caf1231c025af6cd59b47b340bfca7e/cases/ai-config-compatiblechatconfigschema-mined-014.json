@@ -1,1 +1,0 @@
-{"id":"ai-config-compatiblechatconfigschema-mined-014","input":{"content":"{\"profile\":\"self-hosted\",\"model\":\"llama3.1:8b\"}","kind":"json"},"reference":{"issues":[{"code":"custom","path":[]}],"kind":"issues"},"schema":"ai_config.CompatibleChatConfigSchema"}

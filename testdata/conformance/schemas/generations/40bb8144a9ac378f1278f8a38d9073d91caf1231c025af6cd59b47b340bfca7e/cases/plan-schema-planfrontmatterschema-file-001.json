@@ -1,1 +1,0 @@
-{"id":"plan-schema-planfrontmatterschema-file-001","input":{"content":"trace_id: \"test-id\"\nstatus: approved","kind":"yaml"},"reference":{"kind":"value","value":{"created_at":"2026-01-01T00:00:00.000Z","request_id":"unknown","status":"approved","trace_id":"test-id"}},"schema":"plan_schema.PlanFrontmatterSchema"}

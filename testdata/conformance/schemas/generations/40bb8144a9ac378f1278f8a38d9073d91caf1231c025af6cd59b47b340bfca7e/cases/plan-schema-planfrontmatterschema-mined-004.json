@@ -1,1 +1,0 @@
-{"id":"plan-schema-planfrontmatterschema-mined-004","input":{"content":"{\"status\":\"review\",\"resolved_skills\":\"code-review\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["resolved_skills"]}],"kind":"issues"},"schema":"plan_schema.PlanFrontmatterSchema"}

@@ -1,1 +1,0 @@
-{"id":"request-quality-assessment-requestqualityassessmentschema-edge-021","input":{"content":"{\"score\":1,\"level\":\"excellent\",\"issues\":[],\"recommendation\":\"proceed\",\"metadata\":null}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["metadata"]}],"kind":"issues"},"schema":"request_quality_assessment.RequestQualityAssessmentSchema"}

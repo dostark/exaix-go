@@ -1,1 +1,0 @@
-{"id":"portal-knowledge-architecturelayerschema-edge-025","input":{"content":"{\"name\":\"services\",\"paths\":[\"src/services/\"],\"responsibility\":null,\"keyFiles\":[\"src/services/request.ts\"]}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["responsibility"]}],"kind":"issues"},"schema":"portal_knowledge.ArchitectureLayerSchema"}

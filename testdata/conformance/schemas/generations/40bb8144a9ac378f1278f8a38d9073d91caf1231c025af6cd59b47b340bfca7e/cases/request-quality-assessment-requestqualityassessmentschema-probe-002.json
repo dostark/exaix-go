@@ -1,1 +1,0 @@
-{"id":"request-quality-assessment-requestqualityassessmentschema-probe-002","input":{"content":"42","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":[]}],"kind":"issues"},"schema":"request_quality_assessment.RequestQualityAssessmentSchema"}

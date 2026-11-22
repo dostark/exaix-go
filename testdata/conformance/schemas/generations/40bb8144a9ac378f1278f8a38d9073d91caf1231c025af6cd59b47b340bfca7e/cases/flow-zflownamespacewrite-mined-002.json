@@ -1,1 +1,0 @@
-{"id":"flow-zflownamespacewrite-mined-002","input":{"content":"{\"key\":\"review.summary\",\"mode\":\"merge\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":["mode"]}],"kind":"issues"},"schema":"flow.ZFlowNamespaceWrite"}

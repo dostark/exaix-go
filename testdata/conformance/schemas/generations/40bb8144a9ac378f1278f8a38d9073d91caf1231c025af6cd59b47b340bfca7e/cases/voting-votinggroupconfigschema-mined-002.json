@@ -1,1 +1,0 @@
-{"id":"voting-votinggroupconfigschema-mined-002","input":{"content":"{\"runners\":[{\"blueprint\":\"agent-a\"}]}","kind":"json"},"reference":{"issues":[{"code":"too_small","path":["runners"]}],"kind":"issues"},"schema":"voting.VotingGroupConfigSchema"}

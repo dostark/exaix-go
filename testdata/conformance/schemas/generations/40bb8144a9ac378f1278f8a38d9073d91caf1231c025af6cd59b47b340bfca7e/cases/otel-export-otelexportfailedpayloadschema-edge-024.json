@@ -1,1 +1,0 @@
-{"id":"otel-export-otelexportfailedpayloadschema-edge-024","input":{"content":"{\"destination_scheme\":\"http\",\"destination_host\":\"x\",\"destination_port\":1,\"record_count\":1,\"error_code\":\"x\",\"retry_count\":1}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["duration_ms"]}],"kind":"issues"},"schema":"otel_export.OtelExportFailedPayloadSchema"}

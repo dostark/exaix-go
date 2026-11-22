@@ -1,1 +1,0 @@
-{"id":"request-quality-assessment-requestqualityissueschema-edge-013","input":{"content":"{\"type\":\"vague\",\"description\":\"x\",\"severity\":123,\"suggestion\":\"x\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":["severity"]}],"kind":"issues"},"schema":"request_quality_assessment.RequestQualityIssueSchema"}

@@ -1,1 +1,0 @@
-{"id":"input-validation-planschema-mined-003","input":{"content":"Plan: <script>evil()</script>","kind":"text"},"reference":{"issues":[{"code":"custom","path":[]}],"kind":"issues"},"schema":"input_validation.PlanSchema"}

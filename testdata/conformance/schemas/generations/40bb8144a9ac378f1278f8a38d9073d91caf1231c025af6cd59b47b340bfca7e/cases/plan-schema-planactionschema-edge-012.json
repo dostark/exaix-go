@@ -1,1 +1,0 @@
-{"id":"plan-schema-planactionschema-edge-012","input":{"content":"{\"tool\":\"copy_file\",\"params\":[]}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["params"]}],"kind":"issues"},"schema":"plan_schema.PlanActionSchema"}

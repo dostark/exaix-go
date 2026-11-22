@@ -1,1 +1,0 @@
-{"id":"ai-config-compatiblechatconfigschema-probe-004","input":{"content":"[]","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":[]}],"kind":"issues"},"schema":"ai_config.CompatibleChatConfigSchema"}

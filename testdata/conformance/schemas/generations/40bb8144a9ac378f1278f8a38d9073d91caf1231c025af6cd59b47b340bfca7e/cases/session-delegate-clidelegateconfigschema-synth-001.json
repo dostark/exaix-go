@@ -1,1 +1,0 @@
-{"id":"session-delegate-clidelegateconfigschema-synth-001","input":{"content":"{\"tool\":\"claude-code\"}","kind":"json"},"reference":{"kind":"value","value":{"enabled":false,"tool":"claude-code","tool_exposure":"default"}},"schema":"session_delegate.CliDelegateConfigSchema"}

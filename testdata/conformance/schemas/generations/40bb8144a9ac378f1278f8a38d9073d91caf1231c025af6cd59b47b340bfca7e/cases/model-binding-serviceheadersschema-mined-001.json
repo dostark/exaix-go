@@ -1,1 +1,0 @@
-{"id":"model-binding-serviceheadersschema-mined-001","input":{"content":"{\"user-agent\":\"exaix-live-tests/1.0\"}","kind":"json"},"reference":{"kind":"value","value":{"user-agent":"exaix-live-tests/1.0"}},"schema":"model_binding.ServiceHeadersSchema"}

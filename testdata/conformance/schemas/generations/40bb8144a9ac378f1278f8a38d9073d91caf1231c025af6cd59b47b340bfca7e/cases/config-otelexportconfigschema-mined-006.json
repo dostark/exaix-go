@@ -1,1 +1,0 @@
-{"id":"config-otelexportconfigschema-mined-006","input":{"content":"{\"endpoint\":\"collector\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_format","path":["endpoint"]}],"kind":"issues"},"schema":"config.OtelExportConfigSchema"}

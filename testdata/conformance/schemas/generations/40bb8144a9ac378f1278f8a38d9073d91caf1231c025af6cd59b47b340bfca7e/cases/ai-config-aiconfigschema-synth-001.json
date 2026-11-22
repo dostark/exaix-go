@@ -1,1 +1,0 @@
-{"id":"ai-config-aiconfigschema-synth-001","input":{"content":"{}","kind":"json"},"reference":{"kind":"value","value":{"mock":{"strategy":"recorded"},"provider":"mock"}},"schema":"ai_config.AiConfigSchema"}

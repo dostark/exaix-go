@@ -1,1 +1,0 @@
-{"id":"request-specification-requestspecificationschema-edge-012","input":{"content":"{\"summary\":\"x\",\"goals\":[],\"successCriteria\":[],\"constraints\":[],\"context\":[],\"originalBody\":\"x\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["scope"]}],"kind":"issues"},"schema":"request_specification.RequestSpecificationSchema"}

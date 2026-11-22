@@ -1,1 +1,0 @@
-{"id":"input-validation-modelconfigschema-mined-002","input":{"content":"{\"provider\":\"openai\",\"model\":\"openai-gpt-4.1\",\"temperature\":0.7}","kind":"json"},"reference":{"kind":"value","value":{"model":"openai-gpt-4.1","provider":"openai","temperature":0.7}},"schema":"input_validation.ModelConfigSchema"}

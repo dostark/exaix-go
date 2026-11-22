@@ -1,1 +1,0 @@
-{"id":"skill-folder-skillfrontmatterschema-mined-002","input":{"content":"{\"name\":\"code-review\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["description"]}],"kind":"issues"},"schema":"skill_folder.SkillFrontmatterSchema"}

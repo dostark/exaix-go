@@ -1,1 +1,0 @@
-{"id":"tool-result-toolresultschemarequestschema-edge-001","input":{"content":"{\"tool\":\"x\",\"__unknown_key__\":1}","kind":"json"},"reference":{"kind":"value","value":{"tool":"x"}},"schema":"tool_result.ToolResultSchemaRequestSchema"}

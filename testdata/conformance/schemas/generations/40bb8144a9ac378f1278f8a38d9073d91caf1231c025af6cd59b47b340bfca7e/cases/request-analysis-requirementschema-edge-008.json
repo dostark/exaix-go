@@ -1,1 +1,0 @@
-{"id":"request-analysis-requirementschema-edge-008","input":{"content":"{\"description\":\"x\",\"confidence\":0}","kind":"json"},"reference":{"kind":"value","value":{"confidence":0,"description":"x","explicit":true,"type":"functional"}},"schema":"request_analysis.RequirementSchema"}

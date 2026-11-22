@@ -1,1 +1,0 @@
-{"id":"request-requestschema-edge-001","input":{"content":"{\"trace_id\":\"00000000-0000-4000-8000-000000000000\",\"agent_role\":\"x\",\"status\":\"pending\",\"__unknown_key__\":1}","kind":"json"},"reference":{"kind":"value","value":{"agent_role":"x","priority":5,"status":"pending","tags":[],"trace_id":"00000000-0000-4000-8000-000000000000"}},"schema":"request.RequestSchema"}

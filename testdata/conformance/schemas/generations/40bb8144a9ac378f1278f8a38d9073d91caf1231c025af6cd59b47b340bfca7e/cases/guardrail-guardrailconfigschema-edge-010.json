@@ -1,1 +1,0 @@
-{"id":"guardrail-guardrailconfigschema-edge-010","input":{"content":"{\"enabled\":true,\"policies\":\"x\",\"check_interval_iterations\":2,\"screen_final_output\":false}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["policies"]}],"kind":"issues"},"schema":"guardrail.GuardrailConfigSchema"}

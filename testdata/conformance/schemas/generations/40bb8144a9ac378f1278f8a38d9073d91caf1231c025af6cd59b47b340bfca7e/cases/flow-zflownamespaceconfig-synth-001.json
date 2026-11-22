@@ -1,1 +1,0 @@
-{"id":"flow-zflownamespaceconfig-synth-001","input":{"content":"{}","kind":"json"},"reference":{"kind":"value","value":{"enabled":false,"format":"markdown","maxBytes":65536}},"schema":"flow.ZFlowNamespaceConfig"}

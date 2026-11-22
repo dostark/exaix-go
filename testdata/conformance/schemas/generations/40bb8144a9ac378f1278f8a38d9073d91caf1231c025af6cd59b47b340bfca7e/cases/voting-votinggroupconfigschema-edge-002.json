@@ -1,1 +1,0 @@
-{"id":"voting-votinggroupconfigschema-edge-002","input":{"content":"{}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["runners"]}],"kind":"issues"},"schema":"voting.VotingGroupConfigSchema"}

@@ -1,1 +1,0 @@
-{"id":"guardrail-guardrailseverityschema-mined-001","input":{"content":"warn","kind":"text"},"reference":{"kind":"value","value":"warn"},"schema":"guardrail.GuardrailSeveritySchema"}

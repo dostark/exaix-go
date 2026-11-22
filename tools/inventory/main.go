@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 )
 
@@ -25,6 +26,9 @@ const (
 	classRedesign      = "redesign"
 )
 
+// decoderPattern is the name of a decoder: the file stem of its module and the exported symbol.
+var decoderPattern = regexp.MustCompile(`^[a-z0-9_]+\.[A-Za-z0-9_]+$`)
+
 type audit struct {
 	Roots  []string `json:"roots"`
 	Lookup string   `json:"lookup"`
@@ -32,6 +36,7 @@ type audit struct {
 
 type evidence struct {
 	Suite       string `json:"suite"`
+	Decoder     string `json:"decoder"`
 	Replacement string `json:"replacement"`
 	SpecTest    string `json:"spec_test"`
 	Disposition string `json:"disposition"`
@@ -208,8 +213,9 @@ func validate(inv inventory, ctx context, mode string) []string {
 	}
 	identities := map[string]bool{}
 	covered := map[string]bool{}
+	decoders := map[string]bool{}
 	for _, item := range inv.Entries {
-		problems = append(problems, validateEntry(item, ctx, mode)...)
+		problems = append(problems, validateEntry(item, ctx, mode, inv.SchemaVersion)...)
 		if inv.SchemaVersion == versionSchemas {
 			problems = append(problems, validateSchemasFields(item)...)
 		}
@@ -219,6 +225,7 @@ func validate(inv inventory, ctx context, mode string) []string {
 		}
 		identities[identity] = true
 		covered[identity] = true
+		problems = append(problems, trackDecoder(item, inv.SchemaVersion, decoders)...)
 	}
 	for _, item := range ctx.exports.Exports {
 		identity := item.Module + "#" + item.Symbol
@@ -229,7 +236,7 @@ func validate(inv inventory, ctx context, mode string) []string {
 	return problems
 }
 
-func validateEntry(item entry, ctx context, mode string) []string {
+func validateEntry(item entry, ctx context, mode string, version int) []string {
 	var problems []string
 	identity := item.Module + "#" + item.Symbol
 	if strings.HasPrefix(item.Module, "/") || strings.Contains(item.Module, "..") {
@@ -247,8 +254,21 @@ func validateEntry(item entry, ctx context, mode string) []string {
 	if len(item.Callers) == 0 && (item.Audit == nil || len(item.Audit.Roots) == 0 || item.Audit.Lookup == "") {
 		problems = append(problems, identity+": empty callers need audited roots and lookup basis")
 	}
-	problems = append(problems, validateClass(item, ctx, mode)...)
+	problems = append(problems, validateClass(item, ctx, mode, version)...)
 	return problems
+}
+
+// trackDecoder records the decoder of a version 2 keep entry and reports a name that two entries share.
+func trackDecoder(item entry, version int, decoders map[string]bool) []string {
+	name := item.Evidence.Decoder
+	if version != versionSchemas || item.Class != classKeep || name == "" {
+		return nil
+	}
+	if decoders[name] {
+		return []string{"duplicate decoder " + name}
+	}
+	decoders[name] = true
+	return nil
 }
 
 // validateSchemasFields checks the fields that only a version 2 inventory carries.
@@ -279,10 +299,10 @@ func knownExport(item entry, ctx context) bool {
 	return false
 }
 
-func validateClass(item entry, ctx context, mode string) []string {
+func validateClass(item entry, ctx context, mode string, version int) []string {
 	switch item.Class {
 	case classKeep:
-		return validateKeep(item, ctx, mode)
+		return validateKeep(item, ctx, mode, version)
 	case classRedesign:
 		return validateRedesign(item, ctx, mode)
 	case "omit":
@@ -294,8 +314,11 @@ func validateClass(item entry, ctx context, mode string) []string {
 	}
 }
 
-func validateKeep(item entry, ctx context, mode string) []string {
+func validateKeep(item entry, ctx context, mode string, version int) []string {
 	identity := item.Module + "#" + item.Symbol
+	if version == versionSchemas {
+		return validateDecoder(item, identity)
+	}
 	if strings.TrimSpace(item.Evidence.Suite) == "" {
 		return []string{identity + ": keep needs a suite"}
 	}
@@ -307,6 +330,18 @@ func validateKeep(item entry, ctx context, mode string) []string {
 		if !ok || !receipt.OK || len(receipt.Digest) != 64 {
 			return []string{identity + ": keep suite has no verified replay"}
 		}
+	}
+	return nil
+}
+
+// validateDecoder checks the evidence of a version 2 keep entry: the name of the Go decoder that reads the schema.
+func validateDecoder(item entry, identity string) []string {
+	name := strings.TrimSpace(item.Evidence.Decoder)
+	if name == "" {
+		return []string{identity + ": keep needs a decoder"}
+	}
+	if !decoderPattern.MatchString(name) {
+		return []string{identity + ": invalid decoder " + name}
 	}
 	return nil
 }

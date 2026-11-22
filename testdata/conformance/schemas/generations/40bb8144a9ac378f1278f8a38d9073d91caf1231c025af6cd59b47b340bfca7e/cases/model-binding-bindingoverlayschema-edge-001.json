@@ -1,1 +1,0 @@
-{"id":"model-binding-bindingoverlayschema-edge-001","input":{"content":"{\"schema\":1,\"__unknown_key__\":1}","kind":"json"},"reference":{"issues":[{"code":"unrecognized_keys","path":[]}],"kind":"issues"},"schema":"model_binding.BindingOverlaySchema"}

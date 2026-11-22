@@ -1,1 +1,0 @@
-{"id":"session-delegate-sessiondelegateconfigschema-edge-017","input":{"content":"{\"tool\":\"claude-code\",\"gates\":[]}","kind":"json"},"reference":{"issues":[{"code":"too_small","path":["gates"]}],"kind":"issues"},"schema":"session_delegate.SessionDelegateConfigSchema"}

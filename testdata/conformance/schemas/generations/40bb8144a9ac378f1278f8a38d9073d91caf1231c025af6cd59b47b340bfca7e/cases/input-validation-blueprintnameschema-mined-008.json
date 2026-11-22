@@ -1,1 +1,0 @@
-{"id":"input-validation-blueprintnameschema-mined-008","input":{"content":"agent|pipe","kind":"text"},"reference":{"issues":[{"code":"invalid_format","path":[]},{"code":"custom","path":[]}],"kind":"issues"},"schema":"input_validation.BlueprintNameSchema"}

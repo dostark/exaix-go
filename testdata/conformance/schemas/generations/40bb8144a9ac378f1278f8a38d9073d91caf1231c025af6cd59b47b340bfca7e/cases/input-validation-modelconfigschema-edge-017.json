@@ -1,1 +1,0 @@
-{"id":"input-validation-modelconfigschema-edge-017","input":{"content":"{\"provider\":\"openai\",\"model\":\"\",\"temperature\":0.7}","kind":"json"},"reference":{"issues":[{"code":"too_small","path":["model"]}],"kind":"issues"},"schema":"input_validation.ModelConfigSchema"}

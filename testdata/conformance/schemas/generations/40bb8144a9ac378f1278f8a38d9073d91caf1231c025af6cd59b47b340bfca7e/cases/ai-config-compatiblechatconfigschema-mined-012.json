@@ -1,1 +1,0 @@
-{"id":"ai-config-compatiblechatconfigschema-mined-012","input":{"content":"{\"profile\":\"openai\",\"key_env\":\"LITELLM_KEY\"}","kind":"json"},"reference":{"issues":[{"code":"custom","path":[]}],"kind":"issues"},"schema":"ai_config.CompatibleChatConfigSchema"}

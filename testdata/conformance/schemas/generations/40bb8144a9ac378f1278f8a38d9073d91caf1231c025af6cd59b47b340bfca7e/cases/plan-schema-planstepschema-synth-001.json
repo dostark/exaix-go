@@ -1,1 +1,0 @@
-{"id":"plan-schema-planstepschema-synth-001","input":{"content":"{\"step\":1,\"title\":\"x\",\"description\":\"x\"}","kind":"json"},"reference":{"kind":"value","value":{"description":"x","step":1,"title":"x"}},"schema":"plan_schema.PlanStepSchema"}

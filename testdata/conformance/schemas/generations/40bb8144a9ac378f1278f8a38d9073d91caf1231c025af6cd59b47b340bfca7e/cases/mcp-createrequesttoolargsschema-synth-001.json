@@ -1,1 +1,0 @@
-{"id":"mcp-createrequesttoolargsschema-synth-001","input":{"content":"{\"description\":\"x\"}","kind":"json"},"reference":{"kind":"value","value":{"agent":"default","agent_role":"system","assigned_agent_role":"default","description":"x"}},"schema":"mcp.CreateRequestToolArgsSchema"}

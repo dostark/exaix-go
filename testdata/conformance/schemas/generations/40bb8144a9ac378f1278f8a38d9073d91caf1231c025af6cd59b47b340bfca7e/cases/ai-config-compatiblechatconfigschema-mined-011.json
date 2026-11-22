@@ -1,1 +1,0 @@
-{"id":"ai-config-compatiblechatconfigschema-mined-011","input":{"content":"{\"profile\":\"not-a-profile\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":["profile"]}],"kind":"issues"},"schema":"ai_config.CompatibleChatConfigSchema"}

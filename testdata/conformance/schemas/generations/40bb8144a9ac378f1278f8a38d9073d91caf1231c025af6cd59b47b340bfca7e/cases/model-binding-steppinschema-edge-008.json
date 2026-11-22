@@ -1,1 +1,0 @@
-{"id":"model-binding-steppinschema-edge-008","input":{"content":"{\"fields\":[\"service\"],\"reason\":\"\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":["reason"]}],"kind":"issues"},"schema":"model_binding.StepPinSchema"}

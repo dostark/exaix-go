@@ -1,1 +1,0 @@
-{"id":"step-manifest-stepmanifestschema-edge-012","input":{"content":"{\"step\":1,\"title\":\"foo\",\"__unknown_key__\":1}","kind":"json"},"reference":{"kind":"value","value":{"agent_role":"senior-coder","step":1,"title":"foo"}},"schema":"step_manifest.StepManifestSchema"}

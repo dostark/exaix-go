@@ -1,1 +1,0 @@
-{"id":"guardrail-guardrailseverityschema-enum-001","input":{"content":"\"block\"","kind":"json"},"reference":{"kind":"value","value":"block"},"schema":"guardrail.GuardrailSeveritySchema"}

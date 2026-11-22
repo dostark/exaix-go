@@ -1,1 +1,0 @@
-{"id":"model-binding-bindingspecschema-mined-002","input":{"content":"{\"service\":\"mock\",\"model\":\"openai/gpt-6-luna\"}","kind":"json"},"reference":{"kind":"value","value":{"model":"openai/gpt-6-luna","service":"mock"}},"schema":"model_binding.BindingSpecSchema"}

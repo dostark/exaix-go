@@ -1,1 +1,0 @@
-{"id":"portal-knowledge-filesignificanceschema-synth-001","input":{"content":"{\"path\":\"x\",\"role\":\"entrypoint\",\"description\":\"x\"}","kind":"json"},"reference":{"kind":"value","value":{"description":"x","path":"x","role":"entrypoint"}},"schema":"portal_knowledge.FileSignificanceSchema"}

@@ -1,1 +1,0 @@
-{"id":"model-binding-serviceheadersschema-edge-003","input":{"content":"{\"user-agent\":null}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["user-agent"]}],"kind":"issues"},"schema":"model_binding.ServiceHeadersSchema"}

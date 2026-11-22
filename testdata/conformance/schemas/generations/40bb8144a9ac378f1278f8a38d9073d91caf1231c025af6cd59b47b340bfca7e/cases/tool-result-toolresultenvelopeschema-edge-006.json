@@ -1,1 +1,0 @@
-{"id":"tool-result-toolresultenvelopeschema-edge-006","input":{"content":"{\"success\":true,\"data\":null,\"__unknown_key__\":1}","kind":"json"},"reference":{"kind":"value","value":{"data":null,"success":true}},"schema":"tool_result.ToolResultEnvelopeSchema"}

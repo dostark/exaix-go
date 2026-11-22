@@ -1,1 +1,0 @@
-{"id":"plan-schema-planstepschema-mined-008","input":{"content":"{\"step\":0,\"title\":\"Invalid Step\",\"description\":\"Step number cannot be zero\"}","kind":"json"},"reference":{"issues":[{"code":"too_small","path":["step"]}],"kind":"issues"},"schema":"plan_schema.PlanStepSchema"}

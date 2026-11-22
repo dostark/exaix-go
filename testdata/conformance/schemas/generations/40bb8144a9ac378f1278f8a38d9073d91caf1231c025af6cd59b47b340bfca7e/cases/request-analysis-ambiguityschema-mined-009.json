@@ -1,1 +1,0 @@
-{"id":"request-analysis-ambiguityschema-mined-009","input":{"content":"{\"description\":\"x\",\"impact\":\"catastrophic\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":["impact"]}],"kind":"issues"},"schema":"request_analysis.AmbiguitySchema"}

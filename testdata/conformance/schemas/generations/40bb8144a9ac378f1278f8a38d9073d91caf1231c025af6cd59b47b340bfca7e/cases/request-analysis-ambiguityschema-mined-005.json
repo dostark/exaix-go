@@ -1,1 +1,0 @@
-{"id":"request-analysis-ambiguityschema-mined-005","input":{"content":"{\"description\":\"some ambiguity\",\"impact\":\"medium\"}","kind":"json"},"reference":{"kind":"value","value":{"description":"some ambiguity","impact":"medium","interpretations":[]}},"schema":"request_analysis.AmbiguitySchema"}

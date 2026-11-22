@@ -1,1 +1,0 @@
-{"id":"portal-knowledge-dependencyinfoschema-mined-001","input":{"content":"{\"packageManager\":\"deno\",\"configFile\":\"deno.json\",\"keyDependencies\":[{\"name\":\"zod\"}]}","kind":"json"},"reference":{"kind":"value","value":{"configFile":"deno.json","keyDependencies":[{"name":"zod"}],"packageManager":"deno"}},"schema":"portal_knowledge.DependencyInfoSchema"}

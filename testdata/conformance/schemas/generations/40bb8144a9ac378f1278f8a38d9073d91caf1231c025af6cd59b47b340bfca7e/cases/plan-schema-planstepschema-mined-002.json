@@ -1,1 +1,0 @@
-{"id":"plan-schema-planstepschema-mined-002","input":{"content":"{\"step\":1,\"title\":\"Simple Step\",\"description\":\"This is a simple step with no optional fields\"}","kind":"json"},"reference":{"kind":"value","value":{"description":"This is a simple step with no optional fields","step":1,"title":"Simple Step"}},"schema":"plan_schema.PlanStepSchema"}

@@ -1,1 +1,0 @@
-{"id":"model-binding-steppinschema-edge-001","input":{"content":"{\"fields\":[\"service\"],\"reason\":\"provider-qualification\",\"__unknown_key__\":1}","kind":"json"},"reference":{"issues":[{"code":"unrecognized_keys","path":[]}],"kind":"issues"},"schema":"model_binding.StepPinSchema"}

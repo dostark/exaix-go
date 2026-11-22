@@ -1,1 +1,0 @@
-{"id":"portal-knowledge-dependencyinfoschema-edge-025","input":{"content":"{\"packageManager\":\"deno\",\"configFile\":\"deno.json\",\"keyDependencies\":\"x\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["keyDependencies"]}],"kind":"issues"},"schema":"portal_knowledge.DependencyInfoSchema"}

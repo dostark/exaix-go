@@ -1,1 +1,0 @@
-{"id":"portal-verification-portalverificationschema-mined-003","input":{"content":"{\"checks\":[{\"kind\":\"deno_task\",\"task\":\"deploy\"}]}","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":["checks",0,"task"]}],"kind":"issues"},"schema":"portal_verification.PortalVerificationSchema"}

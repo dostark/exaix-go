@@ -1,1 +1,0 @@
-{"id":"plan-schema-planstepschema-mined-011","input":{"content":"{\"step\":1,\"title\":\"Invalid Tools\",\"description\":\"Tools must be from valid enum\",\"actions\":[{\"tool\":\"invalid_tool\",\"params\":{}}]}","kind":"json"},"reference":{"issues":[{"code":"custom","path":["actions",0,"tool"]}],"kind":"issues"},"schema":"plan_schema.PlanStepSchema"}

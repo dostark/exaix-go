@@ -1,1 +1,0 @@
-{"id":"model-binding-bindingoverlayschema-edge-006","input":{"content":"{\"schema\":1.5}","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":["schema"]}],"kind":"issues"},"schema":"model_binding.BindingOverlaySchema"}

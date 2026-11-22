@@ -1,1 +1,0 @@
-{"id":"streaming-event-zstreamingevent-probe-002","input":{"content":"42","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":[]}],"kind":"issues"},"schema":"streaming_event.ZStreamingEvent"}

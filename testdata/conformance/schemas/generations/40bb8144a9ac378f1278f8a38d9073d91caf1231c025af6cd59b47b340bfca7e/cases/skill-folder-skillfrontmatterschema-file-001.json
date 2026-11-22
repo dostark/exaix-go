@@ -1,1 +1,0 @@
-{"id":"skill-folder-skillfrontmatterschema-file-001","input":{"content":"name: code-review\ndescription: \"Comprehensive checklist for thorough code reviews\"","kind":"yaml"},"reference":{"kind":"value","value":{"description":"Comprehensive checklist for thorough code reviews","name":"code-review"}},"schema":"skill_folder.SkillFrontmatterSchema"}

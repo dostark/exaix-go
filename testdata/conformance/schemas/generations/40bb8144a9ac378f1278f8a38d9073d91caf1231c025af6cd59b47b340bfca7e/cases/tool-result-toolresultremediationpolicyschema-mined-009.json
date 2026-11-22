@@ -1,1 +1,0 @@
-{"id":"tool-result-toolresultremediationpolicyschema-mined-009","input":{"content":"{\"mode\":\"fail_closed\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["tool"]}],"kind":"issues"},"schema":"tool_result.ToolResultRemediationPolicySchema"}

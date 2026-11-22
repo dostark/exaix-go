@@ -1,1 +1,0 @@
-{"id":"portal-knowledge-filesignificanceschema-mined-001","input":{"content":"{\"path\":\"src/main.ts\",\"role\":\"entrypoint\",\"description\":\"Application entry point\"}","kind":"json"},"reference":{"kind":"value","value":{"description":"Application entry point","path":"src/main.ts","role":"entrypoint"}},"schema":"portal_knowledge.FileSignificanceSchema"}

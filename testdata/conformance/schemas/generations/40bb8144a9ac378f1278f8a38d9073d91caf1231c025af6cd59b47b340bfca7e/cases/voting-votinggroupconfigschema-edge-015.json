@@ -1,1 +1,0 @@
-{"id":"voting-votinggroupconfigschema-edge-015","input":{"content":"{\"runners\":[{\"blueprint\":\"agent-a\"},{\"blueprint\":\"agent-b\"}],\"strategy\":\"llm-judge\",\"judge_blueprint\":null}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["judge_blueprint"]}],"kind":"issues"},"schema":"voting.VotingGroupConfigSchema"}

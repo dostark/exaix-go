@@ -1,1 +1,0 @@
-{"id":"flow-zflownamespaceentry-edge-004","input":{"content":"{\"key\":\"\",\"value\":\"Looks good\",\"authorStepId\":\"review\",\"updatedAt\":\"2026-04-08T12:00:00.000Z\"}","kind":"json"},"reference":{"kind":"value","value":{"authorStepId":"review","key":"","updatedAt":"2026-04-08T12:00:00.000Z","value":"Looks good"}},"schema":"flow.ZFlowNamespaceEntry"}

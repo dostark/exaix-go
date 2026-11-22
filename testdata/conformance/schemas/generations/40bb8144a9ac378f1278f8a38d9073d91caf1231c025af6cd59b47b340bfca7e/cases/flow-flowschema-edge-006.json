@@ -1,1 +1,0 @@
-{"id":"flow-flowschema-edge-006","input":{"content":"{\"id\":\"x\",\"description\":\"x\",\"steps\":[{\"id\":\"x\",\"name\":\"x\",\"agent_role\":\"x\"}],\"output\":{\"from\":\"x\"}}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["name"]}],"kind":"issues"},"schema":"flow.FlowSchema"}

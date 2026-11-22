@@ -1,1 +1,0 @@
-{"id":"config-otelexportconfigschema-mined-004","input":{"content":"{\"protocol\":\"grpc\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":["protocol"]}],"kind":"issues"},"schema":"config.OtelExportConfigSchema"}

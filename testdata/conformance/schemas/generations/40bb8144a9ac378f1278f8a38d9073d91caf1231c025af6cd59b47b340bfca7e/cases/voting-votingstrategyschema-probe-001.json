@@ -1,1 +1,0 @@
-{"id":"voting-votingstrategyschema-probe-001","input":{"content":"null","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":[]}],"kind":"issues"},"schema":"voting.VotingStrategySchema"}

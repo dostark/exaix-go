@@ -1,1 +1,0 @@
-{"id":"guardrail-guardrailseverityschema-synth-001","input":{"content":"\"warn\"","kind":"json"},"reference":{"kind":"value","value":"warn"},"schema":"guardrail.GuardrailSeveritySchema"}

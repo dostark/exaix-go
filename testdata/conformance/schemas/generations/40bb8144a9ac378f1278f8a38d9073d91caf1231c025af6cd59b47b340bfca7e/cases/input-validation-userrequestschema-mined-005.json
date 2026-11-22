@@ -1,1 +1,0 @@
-{"id":"input-validation-userrequestschema-mined-005","input":{"content":"<iframe src='evil.com'></iframe>","kind":"text"},"reference":{"issues":[{"code":"custom","path":[]}],"kind":"issues"},"schema":"input_validation.UserRequestSchema"}

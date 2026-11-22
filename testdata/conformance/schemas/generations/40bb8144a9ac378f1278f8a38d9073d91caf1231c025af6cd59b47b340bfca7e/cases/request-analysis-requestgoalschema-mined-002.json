@@ -1,1 +1,0 @@
-{"id":"request-analysis-requestgoalschema-mined-002","input":{"content":"{\"description\":\"Implied: maintain backward compatibility\",\"explicit\":false,\"priority\":2}","kind":"json"},"reference":{"kind":"value","value":{"description":"Implied: maintain backward compatibility","explicit":false,"priority":2}},"schema":"request_analysis.RequestGoalSchema"}

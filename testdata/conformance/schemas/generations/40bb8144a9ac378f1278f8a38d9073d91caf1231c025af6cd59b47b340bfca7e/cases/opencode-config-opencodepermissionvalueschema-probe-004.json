@@ -1,1 +1,0 @@
-{"id":"opencode-config-opencodepermissionvalueschema-probe-004","input":{"content":"[]","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":[]}],"kind":"issues"},"schema":"opencode_config.OpencodePermissionValueSchema"}

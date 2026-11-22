@@ -1,1 +1,0 @@
-{"id":"flow-zflownamespaceread-edge-002","input":{"content":"{}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["key"]}],"kind":"issues"},"schema":"flow.ZFlowNamespaceRead"}

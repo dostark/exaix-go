@@ -1,1 +1,0 @@
-{"id":"request-quality-assessment-requestqualityissueschema-edge-033","input":{"content":"{\"type\":\"vague\",\"description\":\"Request body is too vague\",\"severity\":\"major\",\"suggestion\":\"\"}","kind":"json"},"reference":{"issues":[{"code":"too_small","path":["suggestion"]}],"kind":"issues"},"schema":"request_quality_assessment.RequestQualityIssueSchema"}

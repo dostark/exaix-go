@@ -1,1 +1,0 @@
-{"id":"portal-knowledge-codeconventionschema-edge-003","input":{"content":"{\"name\":null,\"description\":\"x\",\"examples\":[],\"category\":\"naming\",\"evidenceCount\":1,\"confidence\":\"low\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["name"]}],"kind":"issues"},"schema":"portal_knowledge.CodeConventionSchema"}

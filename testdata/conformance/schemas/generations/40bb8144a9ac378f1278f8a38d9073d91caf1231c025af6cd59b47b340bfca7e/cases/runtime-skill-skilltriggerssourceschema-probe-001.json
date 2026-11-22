@@ -1,1 +1,0 @@
-{"id":"runtime-skill-skilltriggerssourceschema-probe-001","input":{"content":"null","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":[]}],"kind":"issues"},"schema":"runtime_skill.SkillTriggersSourceSchema"}

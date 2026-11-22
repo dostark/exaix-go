@@ -1,1 +1,0 @@
-{"id":"flow-zflowparallelconfig-edge-004","input":{"content":"{\"group\":\"\"}","kind":"json"},"reference":{"issues":[{"code":"too_small","path":["group"]}],"kind":"issues"},"schema":"flow.ZFlowParallelConfig"}

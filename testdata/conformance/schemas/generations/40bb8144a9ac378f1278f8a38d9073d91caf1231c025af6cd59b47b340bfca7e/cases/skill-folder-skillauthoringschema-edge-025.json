@@ -1,1 +1,0 @@
-{"id":"skill-folder-skillauthoringschema-edge-025","input":{"content":"{\"name\":\"code-review\",\"description\":\"Comprehensive checklist for thorough code reviews\",\"instructions\":\"\",\"critical\":true,\"tools\":[\"git_commit\"]}","kind":"json"},"reference":{"issues":[{"code":"too_small","path":["instructions"]}],"kind":"issues"},"schema":"skill_folder.SkillAuthoringSchema"}

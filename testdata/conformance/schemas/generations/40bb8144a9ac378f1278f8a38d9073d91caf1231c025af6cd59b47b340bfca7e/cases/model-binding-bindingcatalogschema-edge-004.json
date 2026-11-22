@@ -1,1 +1,0 @@
-{"id":"model-binding-bindingcatalogschema-edge-004","input":{"content":"{\"models\":null,\"services\":{\"local\":{\"adapter\":\"mock\",\"transport\":\"local\",\"interface\":\"api\",\"serves\":{}}}}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["models"]}],"kind":"issues"},"schema":"model_binding.BindingCatalogSchema"}

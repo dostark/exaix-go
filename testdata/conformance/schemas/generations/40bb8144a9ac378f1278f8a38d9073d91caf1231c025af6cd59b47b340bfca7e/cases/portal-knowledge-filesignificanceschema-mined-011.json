@@ -1,1 +1,0 @@
-{"id":"portal-knowledge-filesignificanceschema-mined-011","input":{"content":"{\"path\":\"src/main.ts\",\"role\":\"unknown-role\",\"description\":\"Application entry point\",\"lineCount\":42}","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":["role"]}],"kind":"issues"},"schema":"portal_knowledge.FileSignificanceSchema"}

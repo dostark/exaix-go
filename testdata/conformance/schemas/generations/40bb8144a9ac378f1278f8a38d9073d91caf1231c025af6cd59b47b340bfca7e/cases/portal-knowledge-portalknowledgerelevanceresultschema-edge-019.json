@@ -1,1 +1,0 @@
-{"id":"portal-knowledge-portalknowledgerelevanceresultschema-edge-019","input":{"content":"{\"core\":\"x\",\"relevant\":[],\"content\":\"x\",\"budgetUsedTokens\":\"x\",\"inclusion\":\"summary\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["budgetUsedTokens"]}],"kind":"issues"},"schema":"portal_knowledge.PortalKnowledgeRelevanceResultSchema"}

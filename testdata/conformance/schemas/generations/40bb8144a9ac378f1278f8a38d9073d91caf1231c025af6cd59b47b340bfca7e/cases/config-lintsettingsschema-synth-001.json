@@ -1,1 +1,0 @@
-{"id":"config-lintsettingsschema-synth-001","input":{"content":"{}","kind":"json"},"reference":{"kind":"value","value":{"batch_max_files":32,"findings_limit":50,"git_max_bytes":16777216,"json_max_bytes":8388608,"policy_root":"lint","stderr_max_bytes":65536}},"schema":"config.LintSettingsSchema"}

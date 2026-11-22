@@ -1,1 +1,0 @@
-{"id":"model-binding-serviceheadersschema-mined-004","input":{"content":"{\"host\":\"v\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_key","path":["host"]}],"kind":"issues"},"schema":"model_binding.ServiceHeadersSchema"}

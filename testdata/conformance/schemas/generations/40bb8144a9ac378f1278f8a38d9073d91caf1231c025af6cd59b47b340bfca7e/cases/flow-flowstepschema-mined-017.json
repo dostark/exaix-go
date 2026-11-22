@@ -1,1 +1,0 @@
-{"id":"flow-flowstepschema-mined-017","input":{"content":"{\"id\":\"test\",\"name\":\"Test\",\"agent_role\":\"agent1\",\"tier\":\"ULTRA_CHEAP\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":["tier"]}],"kind":"issues"},"schema":"flow.FlowStepSchema"}

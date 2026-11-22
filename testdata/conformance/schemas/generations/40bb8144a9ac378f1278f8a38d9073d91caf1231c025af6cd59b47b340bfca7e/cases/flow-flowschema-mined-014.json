@@ -1,1 +1,0 @@
-{"id":"flow-flowschema-mined-014","input":{"content":"{\"id\":\"test\",\"name\":\"Test\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["description"]},{"code":"invalid_type","path":["steps"]},{"code":"invalid_type","path":["output"]}],"kind":"issues"},"schema":"flow.FlowSchema"}

@@ -1,1 +1,0 @@
-{"id":"flow-zflowsteponerror-edge-002","input":{"content":"{}","kind":"json"},"reference":{"issues":[{"code":"invalid_value","path":["action"]}],"kind":"issues"},"schema":"flow.ZFlowStepOnError"}

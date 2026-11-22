@@ -1,1 +1,0 @@
-{"id":"opencode-config-opencodeconfigschema-edge-004","input":{"content":"{\"agent\":[]}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["agent"]}],"kind":"issues"},"schema":"opencode_config.OpencodeConfigSchema"}

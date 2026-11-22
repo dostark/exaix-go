@@ -1,1 +1,0 @@
-{"id":"portal-permissions-portalpermissionsschema-edge-008","input":{"content":"{\"alias\":\"x\",\"target_path\":\"\"}","kind":"json"},"reference":{"kind":"value","value":{"agents_allowed":["*"],"alias":"x","default_branch":"main","operations":["read","write","git"],"target_path":""}},"schema":"portal_permissions.PortalPermissionsSchema"}

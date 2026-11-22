@@ -1,1 +1,0 @@
-{"id":"mcp-portalsymbolstoolargsschema-synth-001","input":{"content":"{\"portal\":\"x\"}","kind":"json"},"reference":{"kind":"value","value":{"agent_role":"system","limit":50,"portal":"x"}},"schema":"mcp.PortalSymbolsToolArgsSchema"}

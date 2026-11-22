@@ -1,1 +1,0 @@
-{"id":"plan-schema-planschema-mined-016","input":{"content":"{\"subject\":\"\",\"description\":\"Valid description\",\"steps\":[{\"step\":1,\"title\":\"Step\",\"description\":\"Description\"}]}","kind":"json"},"reference":{"issues":[{"code":"too_small","path":["subject"]}],"kind":"issues"},"schema":"plan_schema.PlanSchema"}

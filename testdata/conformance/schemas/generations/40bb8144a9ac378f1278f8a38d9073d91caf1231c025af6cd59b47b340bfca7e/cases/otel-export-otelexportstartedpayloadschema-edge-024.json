@@ -1,1 +1,0 @@
-{"id":"otel-export-otelexportstartedpayloadschema-edge-024","input":{"content":"{\"destination_scheme\":\"https\",\"destination_host\":\"otel.example\",\"destination_port\":443,\"record_count\":2,\"__unknown_key__\":1}","kind":"json"},"reference":{"issues":[{"code":"unrecognized_keys","path":[]}],"kind":"issues"},"schema":"otel_export.OtelExportStartedPayloadSchema"}

@@ -1,1 +1,0 @@
-{"id":"prompt-budget-zpromptbudget-edge-002","input":{"content":"{\"totalBudgetTokens\":1,\"safetyBufferTokens\":1,\"sections\":{\"system\":1,\"plan\":1,\"portalKnowledge\":1,\"memory\":1,\"skills\":1,\"loopHistory\":1}}","kind":"json"},"reference":{"issues":[{"code":"invalid_type","path":["model"]}],"kind":"issues"},"schema":"prompt_budget.ZPromptBudget"}

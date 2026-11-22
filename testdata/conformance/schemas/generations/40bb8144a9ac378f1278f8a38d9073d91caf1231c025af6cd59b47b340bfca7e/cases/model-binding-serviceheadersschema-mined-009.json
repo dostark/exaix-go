@@ -1,1 +1,0 @@
-{"id":"model-binding-serviceheadersschema-mined-009","input":{"content":"{\"x-cookie\":\"v\"}","kind":"json"},"reference":{"issues":[{"code":"invalid_key","path":["x-cookie"]}],"kind":"issues"},"schema":"model_binding.ServiceHeadersSchema"}
