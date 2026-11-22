@@ -325,22 +325,24 @@
     {
       "module": "packages/schemas/src/dogfood_context.ts",
       "symbol": "ContextRecordSchema",
-      "class": "omit",
-      "factory_concept": "tooling",
-      "reason": "The dogfood context record belongs to TS development tooling, not to the product.",
+      "class": "keep",
+      "factory_concept": "journal payload",
+      "reason": "The owner keeps the dogfood context record shape (review of 2026-11-22), so the Go decoder reads it unchanged.",
       "callers": [
         "packages/session/src/context_record_store.ts"
       ],
       "evidence": {
-        "disposition": "TS dogfood launch tooling with no Factory or Solo use."
-      }
+        "suite": "schemas"
+      },
+      "unknown_keys": "strict",
+      "step": 12
     },
     {
       "module": "packages/schemas/src/dogfood_context.ts",
       "symbol": "ContextRecordSummarySchema",
-      "class": "omit",
-      "factory_concept": "tooling",
-      "reason": "The dogfood context record belongs to TS development tooling, not to the product.",
+      "class": "keep",
+      "factory_concept": "journal payload",
+      "reason": "The owner keeps the dogfood context record shape (review of 2026-11-22), so the Go decoder reads it unchanged.",
       "callers": [],
       "audit": {
         "roots": [
@@ -351,8 +353,10 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "disposition": "TS dogfood launch tooling with no Factory or Solo use."
-      }
+        "suite": "schemas"
+      },
+      "unknown_keys": "strict",
+      "step": 12
     },
     {
       "module": "packages/schemas/src/execution/context_budget.ts",
@@ -1704,9 +1708,9 @@
     {
       "module": "packages/schemas/src/milestone_event.ts",
       "symbol": "ExecutionMilestoneSchema",
-      "class": "omit",
-      "factory_concept": "notification",
-      "reason": "Milestones are a UI projection with no Factory or Solo consumer in the Go port.",
+      "class": "keep",
+      "factory_concept": "journal payload",
+      "reason": "The owner keeps the milestone event shape (review of 2026-11-22), so the Go decoder reads it unchanged.",
       "callers": [],
       "audit": {
         "roots": [
@@ -1717,8 +1721,10 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "disposition": "UX projection of domain events. Factory notifications are designed in Stage 4."
-      }
+        "suite": "schemas"
+      },
+      "unknown_keys": "strip",
+      "step": 12
     },
     {
       "module": "packages/schemas/src/model_binding.ts",
@@ -3314,9 +3320,9 @@
     {
       "module": "packages/schemas/src/streaming_event.ts",
       "symbol": "ZStreamingEvent",
-      "class": "omit",
-      "factory_concept": "notification",
-      "reason": "Streaming events serve TUI surfaces that the Go port does not carry in this stage.",
+      "class": "keep",
+      "factory_concept": "journal payload",
+      "reason": "The owner keeps the streaming event shape (review of 2026-11-22), so the Go decoder reads it unchanged.",
       "callers": [],
       "audit": {
         "roots": [
@@ -3327,8 +3333,10 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "disposition": "Live UI stream events. Factory notifications are designed in Stage 4."
-      }
+        "suite": "schemas"
+      },
+      "unknown_keys": "strip",
+      "step": 12
     },
     {
       "module": "packages/schemas/src/tool_confirmation.ts",
