@@ -134,11 +134,11 @@ func compare(want expected, got value) error {
 		return fmt.Errorf("kind %s != %s", want.Kind, got.Kind)
 	}
 	switch want.Kind {
-	case "null", "absent":
+	case schemas.KindNull, schemas.KindAbsent:
 		return nil
 	case schemas.KindString:
 		return compareString(want, got.Text)
-	case "bool":
+	case schemas.KindBool:
 		return compareBool(want, got.Bool)
 	default:
 		return compareScalar(want, got)
@@ -172,7 +172,7 @@ func compareScalar(want expected, got value) error {
 	if err := json.Unmarshal(want.Value, &text); err != nil {
 		return err
 	}
-	if want.Kind == "int" || want.Kind == "float" {
+	if want.Kind == schemas.KindInt || want.Kind == schemas.KindFloat {
 		text = normalizeNumber(want.Kind, text)
 	}
 	if text != got.Text && text != got.Number {
@@ -182,7 +182,7 @@ func compareScalar(want expected, got value) error {
 }
 
 func normalizeNumber(kind, text string) string {
-	if kind == "int" {
+	if kind == schemas.KindInt {
 		if number, err := strconv.ParseInt(text, 10, 64); err == nil {
 			return strconv.FormatInt(number, 10)
 		}

@@ -23,8 +23,9 @@ import (
 )
 
 const (
-	dirMode  = 0o750
-	fileMode = 0o755
+	linterBinary = "golangci-lint"
+	dirMode      = 0o750
+	fileMode     = 0o755
 )
 
 type asset struct {
@@ -79,7 +80,7 @@ func cacheBase() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(base, "exaix-go", "golangci-lint"), nil
+	return filepath.Join(base, "exaix-go", linterBinary), nil
 }
 
 func hashFile(path string) (string, error) {
@@ -140,7 +141,7 @@ func extract(archive, binary string) error {
 		if err != nil {
 			return err
 		}
-		if header.Typeflag != tar.TypeReg || filepath.Base(header.Name) != "golangci-lint" {
+		if header.Typeflag != tar.TypeReg || filepath.Base(header.Name) != linterBinary {
 			continue
 		}
 		// #nosec G304 -- The binary path is a temporary cache file.
@@ -158,7 +159,7 @@ func extract(archive, binary string) error {
 }
 
 func ensure(base string, lock toolLock, selected asset) (string, error) {
-	target := filepath.Join(base, lock.Version, runtime.GOOS+"-"+runtime.GOARCH, selected.SHA256[:16], "golangci-lint")
+	target := filepath.Join(base, lock.Version, runtime.GOOS+"-"+runtime.GOARCH, selected.SHA256[:16], linterBinary)
 	if ok, err := cached(target, selected); ok || err != nil {
 		return target, err
 	}

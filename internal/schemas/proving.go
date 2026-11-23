@@ -22,6 +22,28 @@ const (
 	msgExpectedBool          = "expected bool"
 )
 
+const (
+	guardrailEnabledKey     = "enabled"
+	guardrailPoliciesKey    = "policies"
+	guardrailIntervalKey    = "check_interval_iterations"
+	guardrailScreenFinalKey = "screen_final_output"
+	policyIDKey             = "policy_id"
+	policyDescriptionKey    = "description"
+	policyBlueprintKey      = "blueprint"
+	policyModelSlotKey      = "model_slot"
+	policySeverityKey       = "severity"
+	manifestStepKey         = "step"
+	manifestTitleKey        = "title"
+	manifestAgentRoleKey    = "agent_role"
+	manifestSkillsKey       = "skills"
+	manifestPortalKey       = "portal"
+	manifestTargetBranchKey = "target_branch"
+	manifestDependsOnKey    = "depends_on"
+	manifestAcceptanceKey   = "acceptance"
+	acceptanceTestsKey      = "tests"
+	acceptanceOutcomesKey   = "outcomes"
+)
+
 // GuardrailSeverity classifies whether a guardrail violation warns or blocks.
 type GuardrailSeverity string
 
@@ -130,7 +152,7 @@ func decodeGuardrailConfigValue(val Value, base Path) (GuardrailConfig, error) {
 			Path: base, Code: IssueInvalidType, Message: msgExpectedObject,
 		}}}
 	}
-	known := []string{"enabled", "policies", "check_interval_iterations", "screen_final_output"}
+	known := []string{guardrailEnabledKey, guardrailPoliciesKey, guardrailIntervalKey, guardrailScreenFinalKey}
 	kept, _ := ValidateObjectKeys(val.Fields, known, UnknownKeysStrip, base)
 	out := GuardrailConfig{
 		Enabled:                 false,
@@ -139,18 +161,18 @@ func decodeGuardrailConfigValue(val Value, base Path) (GuardrailConfig, error) {
 		ScreenFinalOutput:       true,
 	}
 	var issues []Issue
-	out.Enabled, issues = optionalBool(kept, "enabled", out.Enabled, base, issues)
-	out.ScreenFinalOutput, issues = optionalBool(kept, "screen_final_output", out.ScreenFinalOutput, base, issues)
-	if v, ok := kept["check_interval_iterations"]; ok {
-		n, err := parsePositiveInt(v, base.Append(KeySeg("check_interval_iterations")))
+	out.Enabled, issues = optionalBool(kept, guardrailEnabledKey, out.Enabled, base, issues)
+	out.ScreenFinalOutput, issues = optionalBool(kept, guardrailScreenFinalKey, out.ScreenFinalOutput, base, issues)
+	if v, ok := kept[guardrailIntervalKey]; ok {
+		n, err := parsePositiveInt(v, base.Append(KeySeg(guardrailIntervalKey)))
 		if err != nil {
 			issues = append(issues, extractIssues(err)...)
 		} else {
 			out.CheckIntervalIterations = n
 		}
 	}
-	if v, ok := kept["policies"]; ok {
-		policies, err := decodeGuardrailPolicies(v, base.Append(KeySeg("policies")))
+	if v, ok := kept[guardrailPoliciesKey]; ok {
+		policies, err := decodeGuardrailPolicies(v, base.Append(KeySeg(guardrailPoliciesKey)))
 		if err != nil {
 			issues = append(issues, extractIssues(err)...)
 		} else {
@@ -199,23 +221,23 @@ func decodeGuardrailPolicyValue(val Value, base Path) (GuardrailPolicy, error) {
 			Path: base, Code: IssueInvalidType, Message: msgExpectedObject,
 		}}}
 	}
-	known := []string{"policy_id", "description", "blueprint", "model_slot", "severity"}
+	known := []string{policyIDKey, policyDescriptionKey, policyBlueprintKey, policyModelSlotKey, policySeverityKey}
 	kept, _ := ValidateObjectKeys(val.Fields, known, UnknownKeysStrip, base)
 	out := GuardrailPolicy{ModelSlot: defaultGuardrailSlot, Severity: defaultGuardrailSeverity}
 	var issues []Issue
-	out.PolicyID, issues = requireNonEmptyString(kept, "policy_id", base, issues)
-	out.Description, issues = requireNonEmptyString(kept, "description", base, issues)
-	out.Blueprint, issues = requireNonEmptyString(kept, "blueprint", base, issues)
-	if v, ok := kept["model_slot"]; ok {
-		slot, err := parseEnumField(v, base.Append(KeySeg("model_slot")), leaf.ParseVotingModelSlot)
+	out.PolicyID, issues = requireNonEmptyString(kept, policyIDKey, base, issues)
+	out.Description, issues = requireNonEmptyString(kept, policyDescriptionKey, base, issues)
+	out.Blueprint, issues = requireNonEmptyString(kept, policyBlueprintKey, base, issues)
+	if v, ok := kept[policyModelSlotKey]; ok {
+		slot, err := parseEnumField(v, base.Append(KeySeg(policyModelSlotKey)), leaf.ParseVotingModelSlot)
 		if err != nil {
 			issues = append(issues, extractIssues(err)...)
 		} else {
 			out.ModelSlot = slot
 		}
 	}
-	if v, ok := kept["severity"]; ok {
-		sev, err := parseEnumField(v, base.Append(KeySeg("severity")), ParseGuardrailSeverity)
+	if v, ok := kept[policySeverityKey]; ok {
+		sev, err := parseEnumField(v, base.Append(KeySeg(policySeverityKey)), ParseGuardrailSeverity)
 		if err != nil {
 			issues = append(issues, extractIssues(err)...)
 		} else {
@@ -237,26 +259,29 @@ func DecodeStepManifest(raw []byte, limits Limits) (StepManifest, error) {
 	if val.Kind != KindMap {
 		return StepManifest{}, &ValidationError{Issues: []Issue{{Code: IssueInvalidType, Message: msgExpectedObject}}}
 	}
-	known := []string{"step", "title", "agent_role", "skills", "portal", "target_branch", "depends_on", "acceptance"}
+	known := []string{
+		manifestStepKey, manifestTitleKey, manifestAgentRoleKey, manifestSkillsKey,
+		manifestPortalKey, manifestTargetBranchKey, manifestDependsOnKey, manifestAcceptanceKey,
+	}
 	kept, _ := ValidateObjectKeys(val.Fields, known, UnknownKeysStrip, nil)
 	var out StepManifest
 	var issues []Issue
-	stepVal, ok := kept["step"]
+	stepVal, ok := kept[manifestStepKey]
 	if !ok {
-		issues = append(issues, Issue{Path: Path{KeySeg("step")}, Code: IssueInvalidType, Message: "required"})
-	} else if n, err := parsePositiveInt(stepVal, Path{KeySeg("step")}); err != nil {
+		issues = append(issues, Issue{Path: Path{KeySeg(manifestStepKey)}, Code: IssueInvalidType, Message: "required"})
+	} else if n, err := parsePositiveInt(stepVal, Path{KeySeg(manifestStepKey)}); err != nil {
 		issues = append(issues, extractIssues(err)...)
 	} else {
 		out.Step = n
 	}
-	out.Title, issues = requireNonEmptyString(kept, "title", nil, issues)
-	issues = append(issues, ApplyRefines(out.Title, Path{KeySeg("title")}, checkStepTitleLength)...)
-	role := ApplyDefault(objectField(kept, "agent_role"), Value{Kind: KindString, Text: defaultAgentRole})
-	out.AgentRole, issues = nonEmptyString(role, Path{KeySeg("agent_role")}, issues)
-	out.Portal, issues = optionalNonEmptyString(kept, "portal", "", nil, issues)
-	out.TargetBranch, issues = optionalNonEmptyString(kept, "target_branch", "", nil, issues)
-	out.Skills, issues = optionalStringSlice(kept, "skills", nil, issues)
-	out.DependsOn, issues = optionalPositiveIntSlice(kept, "depends_on", nil, issues)
+	out.Title, issues = requireNonEmptyString(kept, manifestTitleKey, nil, issues)
+	issues = append(issues, ApplyRefines(out.Title, Path{KeySeg(manifestTitleKey)}, checkStepTitleLength)...)
+	role := ApplyDefault(objectField(kept, manifestAgentRoleKey), Value{Kind: KindString, Text: defaultAgentRole})
+	out.AgentRole, issues = nonEmptyString(role, Path{KeySeg(manifestAgentRoleKey)}, issues)
+	out.Portal, issues = optionalNonEmptyString(kept, manifestPortalKey, "", nil, issues)
+	out.TargetBranch, issues = optionalNonEmptyString(kept, manifestTargetBranchKey, "", nil, issues)
+	out.Skills, issues = optionalStringSlice(kept, manifestSkillsKey, nil, issues)
+	out.DependsOn, issues = optionalPositiveIntSlice(kept, manifestDependsOnKey, nil, issues)
 	out.Acceptance, issues = optionalStepAcceptance(kept, nil, issues)
 	if len(issues) > 0 {
 		return StepManifest{}, &ValidationError{Issues: issues}
@@ -360,18 +385,18 @@ func optionalStepAcceptance(
 	base Path,
 	issues []Issue,
 ) (*StepManifestAcceptance, []Issue) {
-	v, ok := fields["acceptance"]
+	v, ok := fields[manifestAcceptanceKey]
 	if !ok {
 		return nil, issues
 	}
-	p := base.Append(KeySeg("acceptance"))
+	p := base.Append(KeySeg(manifestAcceptanceKey))
 	if v.Kind != KindMap {
 		return nil, append(issues, Issue{Path: p, Code: IssueInvalidType, Message: msgExpectedObject})
 	}
-	kept, _ := ValidateObjectKeys(v.Fields, []string{"tests", "outcomes"}, UnknownKeysStrip, p)
+	kept, _ := ValidateObjectKeys(v.Fields, []string{acceptanceTestsKey, acceptanceOutcomesKey}, UnknownKeysStrip, p)
 	acc := &StepManifestAcceptance{}
-	acc.Tests, issues = optionalStringSlice(kept, "tests", p, issues)
-	acc.Outcomes, issues = optionalStringSlice(kept, "outcomes", p, issues)
+	acc.Tests, issues = optionalStringSlice(kept, acceptanceTestsKey, p, issues)
+	acc.Outcomes, issues = optionalStringSlice(kept, acceptanceOutcomesKey, p, issues)
 	return acc, issues
 }
 

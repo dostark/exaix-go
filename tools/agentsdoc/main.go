@@ -56,6 +56,8 @@ var (
 	denoCommandPattern = regexp.MustCompile(`deno (run|task|test|check|lint|fmt)\b`)
 )
 
+const skillNameField = "name"
+
 func main() {
 	parent := flag.String("parent", "", "initialized parent checkout for external references")
 	flag.Parse()
@@ -121,13 +123,13 @@ func skills(root string) []string {
 			problems = append(problems, fmt.Sprintf("%s: %v", name, err))
 			continue
 		}
-		for _, key := range []string{"name", "description", "version"} {
+		for _, key := range []string{skillNameField, "description", "version"} {
 			if strings.TrimSpace(fields[key]) == "" {
 				problems = append(problems, fmt.Sprintf("%s: missing %s frontmatter", name, key))
 			}
 		}
-		if fields["name"] != name {
-			problems = append(problems, fmt.Sprintf("%s: frontmatter name is %q", name, fields["name"]))
+		if fields[skillNameField] != name {
+			problems = append(problems, fmt.Sprintf("%s: frontmatter name is %q", name, fields[skillNameField]))
 		}
 	}
 	return problems

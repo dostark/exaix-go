@@ -62,6 +62,7 @@ parsers:
 	@GOWORK=off $(GO) run ./tools/parsers
 
 lint: lint-version
+	@GOWORK=off $(GO) run ./tools/magicvalues
 	@set -eu; \
 	GOWORK=off $(GO) run ./tools/lint run; \
 	GOWORK=off $(GO) run ./tools/lint fmt --diff; \

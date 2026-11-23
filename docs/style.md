@@ -81,7 +81,7 @@ func NewPlanner(logger *slog.Logger, store Store) *Planner {
 
 ## Constants and magic values
 
-- Name every literal that carries meaning. `mnd` and `goconst` enforce this outside tests.
+- Name every literal that carries meaning. See the [magic-value checks](tooling.md#magic-values).
 - A closed set of strings is a named type with typed constants. Code compares with the
   constant, never with the literal.
 

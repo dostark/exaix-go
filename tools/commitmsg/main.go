@@ -22,14 +22,23 @@ var (
 	planPattern    = regexp.MustCompile(`^[^#]+\.md#\d+$`)
 )
 
+const (
+	whatField      = "what"
+	rationaleField = "rationale"
+	testsField     = "tests"
+	whoField       = "who"
+	impactField    = "impact"
+	planField      = "plan"
+)
+
 func requiredFields() []string {
-	return []string{"what", "rationale", "tests", "who", "impact"}
+	return []string{whatField, rationaleField, testsField, whoField, impactField}
 }
 
 func isKnownField(name string) bool {
 	switch name {
-	case "what", "rationale", "tests", "who", "impact",
-		"plan", "conversation_id", "links", "prompt", "tool_audit", "model":
+	case whatField, rationaleField, testsField, whoField, impactField,
+		planField, "conversation_id", "links", "prompt", "tool_audit", "model":
 		return true
 	}
 	return false
@@ -88,13 +97,13 @@ func validate(message []byte, files int) error {
 			return fmt.Errorf("missing %s: field", name)
 		}
 	}
-	if files > 3 && countBullets(fields["what"]) < 2 {
+	if files > 3 && countBullets(fields[whatField]) < 2 {
 		return fmt.Errorf("what: needs at least two bullets for %d changed files", files)
 	}
-	if err := validateImpact(fields["what"], fields["impact"]); err != nil {
+	if err := validateImpact(fields[whatField], fields[impactField]); err != nil {
 		return err
 	}
-	if plan := strings.TrimSpace(fields["plan"]); plan != "" && !planPattern.MatchString(plan) {
+	if plan := strings.TrimSpace(fields[planField]); plan != "" && !planPattern.MatchString(plan) {
 		return errors.New("plan: must be <path>.md#<step>")
 	}
 	return nil

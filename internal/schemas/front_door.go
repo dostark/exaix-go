@@ -166,21 +166,21 @@ func decodeJSONValue(dec *jsontext.Decoder, depth int, limits Limits) (Value, er
 
 func decodeJSONToken(dec *jsontext.Decoder, tok jsontext.Token, depth int, limits Limits) (Value, error) {
 	switch tok.Kind() {
-	case 'n':
+	case jsontext.KindNull:
 		return Value{Kind: KindNull}, nil
-	case 't', 'f':
+	case jsontext.KindTrue, jsontext.KindFalse:
 		return Value{Kind: KindBool, Bool: tok.Bool()}, nil
-	case '"':
+	case jsontext.KindString:
 		return Value{Kind: KindString, Text: tok.String()}, nil
-	case '0':
+	case jsontext.KindNumber:
 		rawNum := tok.String()
 		if isFloatToken(rawNum) {
 			return Value{Kind: KindFloat, Number: rawNum}, nil
 		}
 		return Value{Kind: KindInt, Number: rawNum}, nil
-	case '{':
+	case jsontext.KindBeginObject:
 		return decodeJSONObject(dec, depth, limits)
-	case '[':
+	case jsontext.KindBeginArray:
 		return decodeJSONArray(dec, depth, limits)
 	default:
 		return Value{}, &ValidationError{Issues: []Issue{{
@@ -192,7 +192,7 @@ func decodeJSONToken(dec *jsontext.Decoder, tok jsontext.Token, depth int, limit
 
 func decodeJSONObject(dec *jsontext.Decoder, depth int, limits Limits) (Value, error) {
 	fields := make(map[string]Value)
-	for dec.PeekKind() != '}' {
+	for dec.PeekKind() != jsontext.KindEndObject {
 		if len(fields) >= limits.MaxCollectionEntries {
 			return Value{}, collectionLimitError(objectCollection, limits.MaxCollectionEntries)
 		}
@@ -221,7 +221,7 @@ func decodeJSONObject(dec *jsontext.Decoder, depth int, limits Limits) (Value, e
 
 func decodeJSONArray(dec *jsontext.Decoder, depth int, limits Limits) (Value, error) {
 	var items []Value
-	for dec.PeekKind() != ']' {
+	for dec.PeekKind() != jsontext.KindEndArray {
 		if len(items) >= limits.MaxCollectionEntries {
 			return Value{}, collectionLimitError(listCollection, limits.MaxCollectionEntries)
 		}

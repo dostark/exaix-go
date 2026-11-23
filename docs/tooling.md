@@ -91,7 +91,7 @@ Every limit below is enforced at zero findings:
 | Function length | `funlen` | 100 lines, comments and blank lines not counted |
 | Parameter count | `revive` `argument-limit` | 7 |
 | Result count | `revive` `function-result-limit` | 3 |
-| Magic literals | `mnd`, `goconst` | `goconst`: length 4, three occurrences |
+| Magic literals | `mnd`, `goconst`, `tools/magicvalues` | See [Magic values](#magic-values) |
 | Duplicate code | `dupl` | default token threshold |
 | Line width | `lll`, `gofumpt` | 120 columns, tab width 4 |
 | Package documentation | `godoclint`, `revive` `package-comments` | package comment required |
@@ -131,9 +131,20 @@ Generated, example and third-party directories are excluded when they appear.
 The formatters are `gofmt`, `gofumpt` with its extra rules, and `goimports`. `goimports`
 puts this module's imports in their own group.
 
-A suppression is the only way to accept a finding. Write `//nolint:<linter> // <reason>`.
+To suppress a golangci-lint finding, write `//nolint:<linter> // <reason>`.
 `nolintlint` rejects a directive with no reason, no linter name, or no matching finding.
 A `gosec` finding uses `// #nosec <rule> -- <reason>` instead.
+
+### Magic values
+
+`make lint` runs `mnd` for unnamed numbers and `goconst` for repeated package literals.
+`tools/magicvalues` also checks string uses in expressions throughout the Go tree.
+It reports three uses in one package or four uses across multiple packages.
+The string must start with a letter and have at least four characters.
+Letters, digits, underscores, hyphens and dots are allowed.
+The check excludes constant declarations, import paths, struct tags and `filepath.Join` arguments.
+It scans production Go files, with tests, fixtures, generated files and vendor directories excluded.
+Each finding names the source location and value.
 
 ### Not adopted
 
@@ -151,7 +162,7 @@ These rules need a custom analyzer, so review enforces them:
 
 - The comment sentence limits and the ephemeral-comment rules in the
   [style guide](style.md#comment-discipline).
-- Repeated constants across packages. `goconst` covers repeated literals in one package only.
+- Duplicate named constant declarations and repeated numeric values across packages.
 - `any` and `map[string]any` in a signature. Nothing blocks them.
 - An exported symbol that no package imports.
 
