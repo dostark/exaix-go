@@ -1,0 +1,447 @@
+package schemas
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/dostark/exaix-go/internal/leaf"
+)
+
+func TestAbsentModelsDeriveFromAI(t *testing.T) {
+	t.Parallel()
+
+	t.Run("derives from explicit ai section", func(t *testing.T) {
+		t.Parallel()
+		raw := []byte("[system]\nroot = \"/workspace\"\n\n[ai]\n" +
+			"provider = \"anthropic\"\nmodel = \"claude-sonnet-4-6\"\n" +
+			"timeout_ms = 45000\nmax_tokens = 4096\ntemperature = 0.2\n" +
+			"base_url = \"https://api.anthropic.com\"\n")
+		cfg := mustDecodeConfig(t, raw)
+		assertModelEntry(t, cfg.Models, "default", "anthropic", "claude-sonnet-4-6", 45000)
+		assertModelEntry(t, cfg.Models, "fast", "anthropic", "claude-sonnet-4-6", 45000)
+		assertModelEntry(t, cfg.Models, "local", "ollama", "llama3.2", 120000)
+	})
+
+	t.Run("uses historical defaults when ai and models are absent", func(t *testing.T) {
+		t.Parallel()
+		cfg := mustDecodeConfig(t, []byte("[system]\nroot = \"/workspace\"\n"))
+		assertModelEntry(t, cfg.Models, "default", "google", "gemini-3.8-flash", 30000)
+		assertModelEntry(t, cfg.Models, "local", "ollama", "llama3.2", 120000)
+	})
+
+	t.Run("openai-chat omits derived model when ai.model is absent", func(t *testing.T) {
+		t.Parallel()
+		raw := []byte("[system]\nroot = \"/workspace\"\n\n[ai]\nprovider = \"openai-chat\"\n" +
+			"[ai.compatible]\nprofile = \"openai\"\n")
+		cfg := mustDecodeConfig(t, raw)
+		def, ok := cfg.Models["default"]
+		if !ok || def.Provider != "openai-chat" || def.Model != "" {
+			t.Fatalf("derived openai-chat default = %+v, want openai-chat with empty model", def)
+		}
+	})
+}
+
+func TestSuppliedModelsAreKeptUnchanged(t *testing.T) {
+	t.Parallel()
+	raw := []byte("[system]\nroot = \"/workspace\"\n\n" +
+		"[ai]\nprovider = \"anthropic\"\nmodel = \"claude-sonnet-4-6\"\n\n" +
+		"[models.default]\nprovider = \"mock\"\nmodel = \"mock-model\"\ntimeout_ms = 5000\n\n" +
+		"[models.custom]\nprovider = \"openai\"\nmodel = \"gpt-5\"\n")
+	cfg := mustDecodeConfig(t, raw)
+	if len(cfg.Models) != 2 {
+		t.Fatalf("got %d models, want 2: %#v", len(cfg.Models), cfg.Models)
+	}
+	assertModelEntry(t, cfg.Models, "default", "mock", "mock-model", 5000)
+	custom, ok := cfg.Models["custom"]
+	if !ok || custom.Provider != "openai" || custom.Model != "gpt-5" {
+		t.Fatalf("custom model = %+v, want openai/gpt-5", custom)
+	}
+}
+
+func TestRealConfigurationFilesDecode(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join("testdata", "config")
+	files := listTOMLFixtures(t, dir)
+	decoder := registeredDecoder(t, "config.ConfigSchema")
+	for _, name := range files {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			raw, err := os.ReadFile(filepath.Join(dir, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			val, err := decoder(raw, DefaultLimits())
+			if err != nil {
+				t.Fatalf("ConfigSchema rejected %s: %v", name, err)
+			}
+			cfg, ok := val.(Config)
+			if !ok || len(cfg.Models) == 0 {
+				t.Fatalf("decoded %s as %T (models=%d), want non-empty Config", name, val, len(cfg.Models))
+			}
+		})
+	}
+}
+
+func TestStep7DecodersRegistered(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "port", "inventory", "schemas.json"))
+	if err != nil {
+		t.Fatalf("read inventory: %v", err)
+	}
+	var inv struct {
+		Entries []struct {
+			Step     int `json:"step"`
+			Evidence struct {
+				Decoder string `json:"decoder"`
+			} `json:"evidence"`
+		} `json:"entries"`
+	}
+	if err := json.Unmarshal(raw, &inv); err != nil {
+		t.Fatalf("parse inventory: %v", err)
+	}
+	decoders := Decoders()
+	checked := 0
+	for _, entry := range inv.Entries {
+		if entry.Step != 7 {
+			continue
+		}
+		checked++
+		if _, ok := decoders[entry.Evidence.Decoder]; !ok {
+			t.Errorf("Step 7 decoder %q is not registered in Decoders()", entry.Evidence.Decoder)
+		}
+	}
+	if checked == 0 {
+		t.Fatal("inventory contains zero Step 7 entries")
+	}
+}
+
+func TestAIConfigAndModelIntentDecoders(t *testing.T) {
+	t.Parallel()
+
+	t.Run("accepts valid ai_config and intent values", func(t *testing.T) {
+		t.Parallel()
+		assertDecodeOK(t, "ai_config.ProviderTypeSchema", `"anthropic"`)
+		if got := assertDecodeOK(t, "model_intent.EffortTierSchema", `"xhigh"`); got != EffortTierXHigh {
+			t.Fatalf("EffortTierSchema = %v, want %q", got, EffortTierXHigh)
+		}
+		if got := assertDecodeOK(t, "model_intent.EffortDeclarationSchema", `"auto"`); got != EffortDeclarationAuto {
+			t.Fatalf("EffortDeclarationSchema = %v, want %q", got, EffortDeclarationAuto)
+		}
+		gotTrue := assertDecodeOK(t, "model_intent.ThinkingDeclarationSchema", `"true"`)
+		if gotTrue != (ThinkingDeclaration{Enabled: true}) {
+			t.Fatalf("ThinkingDeclarationSchema = %#v, want enabled=true", gotTrue)
+		}
+		gotAuto := assertDecodeOK(t, "model_intent.ThinkingDeclarationSchema", `"auto"`)
+		if gotAuto != (ThinkingDeclaration{Auto: true}) {
+			t.Fatalf("ThinkingDeclarationSchema auto = %#v, want auto=true", gotAuto)
+		}
+		compat := "profile = \"self-hosted\"\nendpoint = \"http://localhost:8000\"\n" +
+			"model = \"qwen\"\nkey_env = \"LOCAL_KEY\"\n"
+		assertDecodeOK(t, "ai_config.CompatibleChatConfigSchema", compat)
+		assertDecodeOK(t, "ai_config.CompatibleChatOverrideSchema", "profile = \"openai\"\n")
+		assertDecodeOK(t, "ai_config.AiConfigSchema", "provider = \"mock\"\ntemperature = 1.5\n")
+	})
+
+	t.Run("rejects invalid compatible chat and ai config", func(t *testing.T) {
+		t.Parallel()
+		cases := []struct {
+			name, decoder, raw string
+			code               IssueCode
+		}{
+			{"empty provider", "ai_config.ProviderTypeSchema", `""`, IssueTooSmall},
+			{
+				"self-hosted missing endpoint", "ai_config.CompatibleChatConfigSchema",
+				"profile = \"self-hosted\"\nmodel = \"qwen\"\n", IssueCustom,
+			},
+			{
+				"non-self-hosted key_env", "ai_config.CompatibleChatConfigSchema",
+				"profile = \"openai\"\nkey_env = \"MY_KEY\"\n", IssueCustom,
+			},
+			{
+				"strict unknown override", "ai_config.CompatibleChatOverrideSchema",
+				"profile = \"openai\"\nextra = 1\n", IssueUnrecognizedKeys,
+			},
+			{"temperature above max", "ai_config.AiConfigSchema", "temperature = 2.5\n", IssueTooBig},
+			{"bad effort tier", "model_intent.EffortTierSchema", `"extreme"`, IssueInvalidValue},
+			{"bad thinking", "model_intent.ThinkingDeclarationSchema", `"maybe"`, IssueInvalidValue},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				assertValidationIssue(t, tc.decoder, tc.raw, tc.code)
+			})
+		}
+	})
+}
+
+func TestModelBindingDecoders(t *testing.T) {
+	t.Parallel()
+	digest := strings.Repeat("a", 64)
+	uuid := "550e8400-e29b-41d4-a716-446655440000"
+	ts := "2026-11-23T12:00:00Z"
+	lockJSON := `{"schema":1,"trace_id":"` + uuid + `","flow_id":"f1","created_at":"` + ts +
+		`","flow_content_sha256":"` + digest + `","pin_sha256":"` + digest +
+		`","catalog_sha256":"` + digest + `","step_ids":["s1"],"config_checksum":"abc",` +
+		`"overlay_sha256":[],"run_overlays":0,"env_ignored":false,"hosts":[],` +
+		`"entries":[{"step_id":"s1","agent_role":"coder","outcome":{"kind":"unbound"}}]}`
+	runJSON := `{"schema":1,"trace_id":"` + uuid + `","request_path":"Workspace/Requests/r.md",` +
+		`"request_sha256":"` + digest + `","created_at":"` + ts + `","overlays":[],"binds":[]}`
+
+	t.Run("accepts valid binding schemas", func(t *testing.T) {
+		t.Parallel()
+		validCases := []struct {
+			name, decoder, raw string
+		}{
+			{"transport", "model_binding.BindingTransportSchema", `"local"`},
+			{"capability", "model_binding.ModelCapabilitySchema", `"native_tools"`},
+			{"pin reason", "model_binding.PinReasonSchema", `"compliance"`},
+			{"binding field", "model_binding.BindingFieldSchema", `"service"`},
+			{"service headers", "model_binding.ServiceHeadersSchema", `{"x-client-id":"exaix","user-agent":"exaix/1"}`},
+			{
+				"catalog service", "model_binding.CatalogServiceSchema",
+				`{"adapter":"openai-chat","transport":"local","interface":"api","serves":{"openai/gpt-5":"gpt-5"}}`,
+			},
+			{
+				"binding catalog", "model_binding.BindingCatalogSchema",
+				`{"models":{"openai/gpt-5":{"model_provider":"openai"}},"preferences":{"openai":["openai-direct"]}}`,
+			},
+			{
+				"binding spec", "model_binding.BindingSpecSchema",
+				`{"service":"openai-direct","model":"openai/gpt-5",` +
+					`"transport":"cloud","effort":"auto","thinking":"true"}`,
+			},
+			{
+				"bindings table", "model_binding.BindingsTableSchema",
+				`{"default":{"service":"openai-direct"},"flow:build/step:plan":{"effort":"high"}}`,
+			},
+			{
+				"binding overlay", "model_binding.BindingOverlaySchema",
+				`{"schema":1,"bindings":{"default":{"service":"openai-direct"}}}`,
+			},
+			{
+				"step pin", "model_binding.StepPinSchema",
+				`{"fields":["service","model"],"reason":"compliance","note":"audited"}`,
+			},
+			{
+				"bind one off", "model_binding.BindOneOffSchema",
+				`[{"selector":"role:coder","spec":{"service":"openai-direct"}}]`,
+			},
+			{"binding lock", "model_binding.BindingLockSchema", lockJSON},
+			{"run bindings file", "model_binding.RunBindingsFileSchema", runJSON},
+		}
+		for _, tc := range validCases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				assertDecodeOK(t, tc.decoder, tc.raw)
+			})
+		}
+	})
+
+	t.Run("rejects invalid binding inputs", func(t *testing.T) {
+		t.Parallel()
+		tooManyHdrs := `{"x-a":"1","x-b":"2","x-c":"3","x-d":"4","x-e":"5",` +
+			`"x-f":"6","x-g":"7","x-h":"8","x-i":"9"}`
+		invalidCases := []struct {
+			name, decoder, raw string
+			code               IssueCode
+		}{
+			{"credential header", "model_binding.ServiceHeadersSchema", `{"x-api-key":"secret"}`, IssueCustom},
+			{"too many headers", "model_binding.ServiceHeadersSchema", tooManyHdrs, IssueCustom},
+			{
+				"unpinnable effort", "model_binding.StepPinSchema",
+				`{"fields":["effort"],"reason":"compliance"}`, IssueInvalidValue,
+			},
+			{
+				"strict unknown spec key", "model_binding.BindingSpecSchema",
+				`{"service":"ok","extra":true}`, IssueUnrecognizedKeys,
+			},
+			{"bad overlay schema version", "model_binding.BindingOverlaySchema", `{"schema":2}`, IssueInvalidValue},
+			{
+				"bad selector key", "model_binding.BindingsTableSchema",
+				`{"BAD_KEY":{"service":"ok"}}`, IssueInvalidString,
+			},
+		}
+		for _, tc := range invalidCases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				assertValidationIssue(t, tc.decoder, tc.raw, tc.code)
+			})
+		}
+	})
+}
+
+func TestSessionDelegateAndBudgetDecoders(t *testing.T) {
+	t.Parallel()
+	assertDecodeOK(t, "session_delegate.SessionToolSchema", `"claude-code"`)
+	assertDecodeOK(t, "session_delegate.SessionLaunchModeSchema", `"headless"`)
+	assertDecodeOK(t, "session_delegate.SessionTokenBudgetSchema",
+		"max_input_tokens=100\nmax_output_tokens=50\nmax_total_tokens=150\n")
+	assertDecodeOK(t, "session_delegate.CliDelegateProviderToolsSchema", "codex_sandbox=\"read-only\"\n")
+	assertDecodeOK(t, "session_delegate.CliDelegateConfigSchema", "tool=\"codex\"\n")
+	assertDecodeOK(t, "session_delegate.SessionDelegateConfigSchema",
+		"tool=\"claude-code\"\ngates=[\"code_changes\"]\n")
+	bp := assertDecodeOK(t, "prompt_budget.ZBudgetPolicy", "costTargetTokens = 8000\n")
+	policy, ok := bp.(BudgetPolicy)
+	if !ok || !policy.Cloud || !policy.Local || policy.CostTargetTokens.Value != 8000 {
+		t.Fatalf("ZBudgetPolicy = %#v, want cloud=true local=true costTarget=8000", bp)
+	}
+	assertValidationIssue(t, "prompt_budget.ZBudgetPolicy", "costTargetTokens = 100\n", IssueTooSmall)
+	assertValidationIssue(t, "session_delegate.CliDelegateProviderToolsSchema",
+		"unknown_flag = true\n", IssueUnrecognizedKeys)
+}
+
+func TestConfigSubSchemasAndRefinements(t *testing.T) {
+	t.Parallel()
+
+	t.Run("sub-schemas accept defaults and valid inputs", func(t *testing.T) {
+		t.Parallel()
+		assertConfigSubSchemaDefaults(t)
+	})
+
+	t.Run("rejects retired keys, stale flow path, and violated invariants", func(t *testing.T) {
+		t.Parallel()
+		cases := []struct {
+			name, decoder, raw, path string
+			code                     IssueCode
+		}{
+			{"lint escape", "config.LintSettingsSchema", "policy_root = \"../etc\"\n", "policy_root", IssueCustom},
+			{"lint strict unknown", "config.LintSettingsSchema", "extra = 1\n", "", IssueUnrecognizedKeys},
+			{
+				"otel bad protocol", "config.OtelExportConfigSchema",
+				"protocol = \"grpc\"\n", "protocol", IssueInvalidValue,
+			},
+			{
+				"retired model_presets", "config.ConfigSchema",
+				"[system]\nroot=\"/w\"\n[model_presets.S]\nmax_cost_per_mtok=1\n",
+				"model_presets", IssueInvalidType,
+			},
+			{
+				"stale paths.flows", "config.ConfigSchema",
+				"[system]\nroot=\"/w\"\n[paths]\nflows=\"Flows\"\n", "paths.flows", IssueCustom,
+			},
+			{
+				"response calls below turn cap", "config.ConfigSchema",
+				"[system]\nroot=\"/w\"\n[tools]\nmax_calls_per_turn=8\nmax_response_calls=4\n",
+				"tools.max_response_calls", IssueCustom,
+			},
+			{
+				"unknown default_model", "config.ConfigSchema",
+				"[system]\nroot=\"/w\"\n[agents]\ndefault_model=\"missing\"\n",
+				"agents.default_model", IssueCustom,
+			},
+			{
+				"unknown fallback target", "config.ConfigSchema",
+				"[system]\nroot=\"/w\"\n[provider_strategy.fallback_chains]\nbad=[\"missing\"]\n",
+				"provider_strategy.fallback_chains.bad[0]", IssueCustom,
+			},
+			{
+				"dogfood reserve >= input", "config.ConfigSchema",
+				"[system]\nroot=\"/w\"\n[dogfood.context]\nmax_input_tokens=1000\noutput_reserve_tokens=1000\n",
+				"dogfood.context.output_reserve_tokens", IssueCustom,
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				assertValidationIssueAt(t, tc.decoder, tc.raw, tc.path, tc.code)
+			})
+		}
+	})
+}
+
+func assertConfigSubSchemaDefaults(t *testing.T) {
+	t.Helper()
+	lintVal, ok := assertDecodeOK(t, "config.LintSettingsSchema", "").(LintSettings)
+	if !ok || lintVal.PolicyRoot != "lint" {
+		t.Fatalf("LintSettings.PolicyRoot = %q, want lint", lintVal.PolicyRoot)
+	}
+	otelVal, ok := assertDecodeOK(t, "config.OtelExportConfigSchema", "").(OtelExportConfig)
+	if !ok || otelVal.Protocol != "http/json" {
+		t.Fatalf("OtelExportConfig.Protocol = %q, want http/json", otelVal.Protocol)
+	}
+	toolsVal, ok := assertDecodeOK(t, "config.ToolsConfigSchema", "").(ToolsConfig)
+	if !ok || toolsVal.ParallelCalls != leaf.ToolsRoundModeAuto {
+		t.Fatalf("ToolsConfig.ParallelCalls = %q, want auto", toolsVal.ParallelCalls)
+	}
+	regVal, ok := assertDecodeOK(t, "config.ModelRegistryConfigSchema", "enabled = true\n").(ModelRegistryConfig)
+	if !ok || !regVal.Enabled {
+		t.Fatal("ModelRegistryConfig.Enabled = false, want true")
+	}
+}
+
+func mustDecodeConfig(t *testing.T, raw []byte) Config {
+	t.Helper()
+	cfg, err := DecodeConfig(raw, DefaultLimits())
+	if err != nil {
+		t.Fatalf("DecodeConfig failed: %v", err)
+	}
+	return cfg
+}
+
+func assertModelEntry(
+	t *testing.T,
+	models map[string]NamedModelConfig,
+	slot, provider, model string,
+	timeoutMs float64,
+) {
+	t.Helper()
+	got, ok := models[slot]
+	if !ok || got.Provider != provider || got.Model != model || got.TimeoutMs.Value != timeoutMs {
+		t.Fatalf("models[%q] = %+v, want %s/%s/%g", slot, got, provider, model, timeoutMs)
+	}
+}
+
+func listTOMLFixtures(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read %s: %v", dir, err)
+	}
+	var files []string
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".toml") {
+			files = append(files, entry.Name())
+		}
+	}
+	if len(files) == 0 {
+		t.Fatalf("no .toml fixtures found in %s", dir)
+	}
+	return files
+}
+
+func assertDecodeOK(t *testing.T, decoderName, raw string) any {
+	t.Helper()
+	val, err := registeredDecoder(t, decoderName)([]byte(raw), DefaultLimits())
+	if err != nil {
+		t.Fatalf("%s failed: %v", decoderName, err)
+	}
+	return val
+}
+
+func assertValidationIssue(t *testing.T, decoderName, raw string, wantCode IssueCode) {
+	t.Helper()
+	_, err := registeredDecoder(t, decoderName)([]byte(raw), DefaultLimits())
+	verr, ok := errors.AsType[*ValidationError](err)
+	if !ok || len(verr.Issues) == 0 || verr.Issues[0].Code != wantCode {
+		t.Fatalf("got %v, want ValidationError with code %q", err, wantCode)
+	}
+}
+
+func assertValidationIssueAt(t *testing.T, decoderName, raw, wantPath string, wantCode IssueCode) {
+	t.Helper()
+	_, err := registeredDecoder(t, decoderName)([]byte(raw), DefaultLimits())
+	verr, ok := errors.AsType[*ValidationError](err)
+	if !ok || len(verr.Issues) == 0 {
+		t.Fatalf("got %v, want ValidationError", err)
+	}
+	for _, iss := range verr.Issues {
+		if iss.Code == wantCode && iss.Path.String() == wantPath {
+			return
+		}
+	}
+	t.Fatalf("got issues %+v, want code %q at %q", verr.Issues, wantCode, wantPath)
+}

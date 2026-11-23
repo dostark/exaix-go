@@ -1,0 +1,41 @@
+[system]
+root = "__DOGFOOD_ROOT__"
+log_level = "info"
+allow_net = ["api.deepseek.com"]
+
+# Qualified deepseek compatible profile. It reaches the DeepSeek Chat Completions endpoint through the shared ai-openai compatible provider.
+# Requires DEEPSEEK_API_KEY in the daemon environment. The key is never stored in this file.
+# Requalify the preset if the returned model or its capabilities change. Thinking mode stays off, which is the schema default.
+[ai]
+provider = "openai-chat"
+model = "deepseek-v4-pro"
+
+[ai.compatible]
+profile = "deepseek"
+
+[models.default]
+provider = "openai-chat"
+model = "deepseek-v4-pro"
+timeout_ms = 180000
+
+[agents]
+default_model = "default"
+
+[rate_limiting]
+enabled = true
+max_calls_per_minute = 300
+
+[portal_knowledge]
+auto_analyze_on_mount = true
+
+[quality_gate]
+enabled = false
+
+[execution]
+native_tools_enabled = true
+
+[request_analysis]
+enabled = true
+
+# No [session_delegate] block: omitting it entirely defaults session_delegate to disabled,
+# mirroring openai-chat.toml.

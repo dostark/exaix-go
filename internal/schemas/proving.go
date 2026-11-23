@@ -322,7 +322,7 @@ func nonEmptyString(v Value, p Path, issues []Issue) (string, []Issue) {
 		return "", append(issues, Issue{Path: p, Code: IssueInvalidType, Message: msgExpectedString})
 	}
 	if v.Text == "" {
-		return "", append(issues, Issue{Path: p, Code: IssueTooSmall, Message: "must not be empty"})
+		return "", append(issues, Issue{Path: p, Code: IssueTooSmall, Message: msgMustNotBeEmpty})
 	}
 	return v.Text, issues
 }

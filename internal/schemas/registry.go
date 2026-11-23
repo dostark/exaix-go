@@ -8,5 +8,8 @@ func Decoders() map[string]Decoder {
 	registry := make(map[string]Decoder)
 	registerEnumDecoders(registry)
 	registerProvingDecoders(registry)
+	registerAIConfigDecoders(registry)
+	registerBindingDecoders(registry)
+	registerConfigDecoders(registry)
 	return registry
 }
