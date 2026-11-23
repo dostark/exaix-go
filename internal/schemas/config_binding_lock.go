@@ -36,11 +36,9 @@ const (
 	keyBinds             = "binds"
 	keyLocked            = "locked"
 	keyLockedSHA256      = "locked_sha256"
-	keyOutcome           = "outcome"
 
 	// Bindings.
-	maxStepPinNoteLength        = 200
-	bindingOverlaySchemaVersion = 1
+	maxStepPinNoteLength = 200
 )
 
 // BindingOverlay holds a versioned binding overlay document.
@@ -166,7 +164,7 @@ func decodeBindingOverlayValue(val Value, base Path) (BindingOverlay, error) {
 		return BindingOverlay{}, &ValidationError{Issues: issues}
 	}
 	var out BindingOverlay
-	out.Schema, issues = requireLiteralInt(kept, keySchema, bindingOverlaySchemaVersion, base, issues)
+	out.Schema, issues = requireSchemaVersion(kept, keySchema, base, issues)
 	out.Catalog, issues = decodeOptionalPtr(kept, keyCatalog, base, decodeBindingCatalogValue, issues)
 	if bv, ok := kept[keyBindings]; ok {
 		tbl, err := decodeBindingsTableValue(bv, base.Append(KeySeg(keyBindings)))
@@ -269,7 +267,7 @@ func decodeBindingLockValue(val Value, base Path) (BindingLock, error) {
 		return BindingLock{}, &ValidationError{Issues: issues}
 	}
 	var out BindingLock
-	out.Schema, issues = requireLiteralInt(kept, keySchema, bindingOverlaySchemaVersion, base, issues)
+	out.Schema, issues = requireSchemaVersion(kept, keySchema, base, issues)
 	out.TraceID, issues = requireUUID(kept, keyTraceID, base, issues)
 	out.FlowID, issues = requireString(kept, keyFlowID, base, issues)
 	out.CreatedAt, issues = requireDateTime(kept, keyCreatedAt, base, issues)
@@ -466,7 +464,7 @@ func decodeRunBindingsFileValue(val Value, base Path) (RunBindingsFile, error) {
 		return RunBindingsFile{}, &ValidationError{Issues: issues}
 	}
 	var out RunBindingsFile
-	out.Schema, issues = requireLiteralInt(kept, keySchema, bindingOverlaySchemaVersion, base, issues)
+	out.Schema, issues = requireSchemaVersion(kept, keySchema, base, issues)
 	out.TraceID, issues = requireUUID(kept, keyTraceID, base, issues)
 	out.RequestPath, issues = requireNonEmptyString(kept, keyRequestPath, base, issues)
 	out.RequestSHA256, issues = requireDigest(kept, keyRequestSHA256, base, issues)

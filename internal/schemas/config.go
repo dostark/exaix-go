@@ -7,6 +7,7 @@ import (
 
 const (
 	// Config keys.
+	keyPolicySection     = "policy"
 	keyFlow              = "flow"
 	keyHitl              = "hitl"
 	keyOtelExport        = "otel_export"
@@ -53,6 +54,7 @@ type Config struct {
 	Hitl              HitlConfig
 	Dogfood           DogfoodConfig
 	Planning          PlanningConfig
+	Policy            PolicyConfig
 }
 
 // DecodeConfig decodes a TOML Exaix configuration file under limits.
@@ -72,7 +74,7 @@ func configKnownKeys() []string {
 		"ai_endpoints", "ai_retry", "ai_timeout", keyAIAnthropic, keyAIVertex, keyAIOpenRouter,
 		keyMCP, "mcp_defaults", "quality_gate", "amendment", keyBudgetEnforcement, "budget",
 		keyFlow, "max_flow_retry_cost_usd", "request_analysis", "rate_limiting", "git",
-		keyProviderStrategy, keyRouting, keyModelRegistry, keySessionDelegate, keyCliDelegate,
+		keyProviderStrategy, keyPolicySection, keyRouting, keyModelRegistry, keySessionDelegate, keyCliDelegate,
 		keyGuardrail, keyHitl, "providers", "mock", "ui", "cost_tracking", "health",
 		"portal_knowledge", keyDogfood, "tokenizer", "execution", keyPlanning,
 	}
@@ -124,6 +126,7 @@ func defaultConfig() Config {
 		Hitl:             defaultHitlConfig(),
 		Dogfood:          DogfoodConfig{Context: defaultDogfoodContextConfig()},
 		Planning:         defaultPlanningConfig(),
+		Policy:           defaultPolicyConfig(),
 	}
 }
 
@@ -180,6 +183,14 @@ func decodeConfigBehaviorSections(kept map[string]Value, out *Config, base Path,
 func decodeConfigOptionalSections(kept map[string]Value, out *Config, base Path, issues []Issue) []Issue {
 	out.AI, issues = decodeOptionalPtr(kept, keyAI, base, decodeAiConfigValue, issues)
 	out.ProviderOptions, issues = decodeProviderOptions(kept, base, issues)
+	if pv, ok := kept[keyPolicySection]; ok {
+		policy, err := decodePolicyConfigValue(pv, base.Append(KeySeg(keyPolicySection)))
+		if err != nil {
+			issues = append(issues, extractIssues(err)...)
+		} else {
+			out.Policy = policy
+		}
+	}
 	if bv, ok := kept[keyBindings]; ok {
 		tbl, err := decodeBindingsTableValue(bv, base.Append(KeySeg(keyBindings)))
 		if err != nil {

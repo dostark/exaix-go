@@ -2,7 +2,6 @@ package schemas
 
 const (
 	// Config keys.
-	keyAgent             = "agent"
 	keyEditPerm          = "edit"
 	keyExternalDirectory = "external_directory"
 	keyBash              = "bash"

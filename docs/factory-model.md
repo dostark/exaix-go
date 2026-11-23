@@ -13,6 +13,22 @@ that every Go package must keep. The [glossary](glossary.md) lists all terms.
 - Composition: the selection and wiring of modules for an edition.
 - Evidence: tests, conformance results and recorded decisions.
 
+## Run, criterion and policy data
+
+The `internal/schemas` package decodes the persisted forms of a run, its state, its acceptance
+criteria and its policy. Each form carries `schema_version` 1 and rejects unknown keys.
+
+- A run names its requester as a claim. The subject and tenant in a run are what the request says. A
+  later admission step resolves them against trusted bindings.
+- A run state is one of a closed set. `RunStateTransitions` lists the allowed moves as data.
+- An acceptance criterion states its behavior in EARS form and always records its visibility. A
+  record without visibility is rejected, so a hidden criterion never becomes visible by omission.
+- `ProjectImplementerView` shows the implementer a hidden criterion only as a reference. Its text,
+  check kind, digest and fixtures are not part of the view.
+- The `[policy]` configuration section lists ordered rules and the checks that integration
+  requires. An operator cannot set a default outcome. A request that no rule covers asks, so a
+  missing or empty policy grants nothing.
+
 ## Security and the Factory lifecycle
 
 Every change has three design inputs: the Exaix behavior it preserves, the Factory

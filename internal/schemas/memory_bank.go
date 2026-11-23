@@ -13,7 +13,6 @@ const (
 	keyDecision       = "decision"
 	keyRationale      = "rationale"
 	keyAlternatives   = "alternatives"
-	keyRequestIDMem   = "request_id"
 	keyStartedAt      = "started_at"
 	keyCompletedAt    = "completed_at"
 	keyRunnerID       = "runner_id"

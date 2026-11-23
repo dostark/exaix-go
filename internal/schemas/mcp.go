@@ -9,7 +9,6 @@ const (
 	keyLimit       = "limit"
 	keyContentList = "content"
 	keyIsError     = "isError"
-	keyText        = "text"
 
 	// Names.
 	contentTypeText       = "text"

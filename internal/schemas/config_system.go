@@ -4,11 +4,10 @@ import "github.com/dostark/exaix-go/internal/leaf"
 
 const (
 	// Config keys.
-	keyLint          = "lint"
-	keyRoot          = "root"
-	keyLogLevel      = "log_level"
-	keySchemaVersion = "schema_version"
-	keyAllowNet      = "allow_net"
+	keyLint     = "lint"
+	keyRoot     = "root"
+	keyLogLevel = "log_level"
+	keyAllowNet = "allow_net"
 
 	// Defaults.
 	defaultSystemRoot          = "."

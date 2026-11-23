@@ -26,7 +26,6 @@ const (
 	keyReviewedBy          = "reviewed_by"
 	keyResolvedSkills      = "resolved_skills"
 	keyRequestAnalysis     = "request_analysis"
-	keySubject             = "subject"
 	keyAmendmentID         = "amendment_id"
 	keyAmendmentProposedAt = "amendment_proposed_at"
 	keyActions             = "actions"

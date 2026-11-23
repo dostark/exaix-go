@@ -18,6 +18,9 @@ const (
 	// Names.
 	uuidLayout = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
 
+	// Schema.
+	supportedSchemaVersion = 1
+
 	// Messages.
 	msgInvalidDateTime   = "invalid datetime"
 	msgMustBePositive    = "must be positive"
@@ -563,24 +566,20 @@ func requireNonEmptyStringMap(
 	return out, issues
 }
 
-func requireLiteralInt(
-	fields map[string]Value,
-	key string,
-	expected int,
-	base Path,
-	issues []Issue,
-) (int, []Issue) {
+// requireSchemaVersion requires the schema version that every persisted record of this package carries.
+func requireSchemaVersion(fields map[string]Value, key string, base Path, issues []Issue) (int, []Issue) {
 	v, ok := fields[key]
 	p := base.Append(KeySeg(key))
+	msg := fmt.Sprintf("expected %d", supportedSchemaVersion)
 	if !ok {
-		return 0, append(issues, Issue{Path: p, Code: IssueInvalidValue, Message: fmt.Sprintf("expected %d", expected)})
+		return 0, append(issues, Issue{Path: p, Code: IssueInvalidValue, Message: msg})
 	}
 	n, err := parseSafeInt(v, p)
 	if err != nil {
 		return 0, append(issues, extractIssues(err)...)
 	}
-	if n != expected {
-		return 0, append(issues, Issue{Path: p, Code: IssueInvalidValue, Message: fmt.Sprintf("expected %d", expected)})
+	if n != supportedSchemaVersion {
+		return 0, append(issues, Issue{Path: p, Code: IssueInvalidValue, Message: msg})
 	}
 	return n, issues
 }

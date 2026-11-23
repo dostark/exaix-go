@@ -2,6 +2,15 @@ package schemas
 
 const (
 	// Config keys.
+	keyAgent                 = "agent"
+	keyText                  = "text"
+	keyRequestIDMem          = "request_id"
+	keySchemaVersion         = "schema_version"
+	keyDigest                = "digest"
+	keyRunID                 = "run_id"
+	keyState                 = "state"
+	keyOutcome               = "outcome"
+	keySubject               = "subject"
 	keySummary               = "summary"
 	keyExamples2             = "examples"
 	keyConfidenceMem         = "confidence"
@@ -168,6 +177,7 @@ const (
 	// Other.
 	// Blueprints.
 	maxBlueprintNameLength = 100
+	// Factory records.
 )
 
 // Constants shared by two or more files in this package. See docs/style.md.

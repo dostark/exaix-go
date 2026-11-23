@@ -1,6 +1,7 @@
 package schemas
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -293,3 +294,6 @@ func requireNumberMap(fields map[string]Value, key string, base Path, issues []I
 func oneOf(label string, values ...string) func(string) (string, error) {
 	return func(raw string) (string, error) { return parseLocalEnum(label, raw, values...) }
 }
+
+// errAllowDefault rejects an allow outcome as a default: no rule means no grant.
+var errAllowDefault = errors.New("a default outcome must not allow")
