@@ -2,6 +2,15 @@ package schemas
 
 const (
 	// Config keys.
+	keyCheckKind             = "check_kind"
+	keyDecisionID            = "decision_id"
+	keyGate                  = "gate"
+	keyOutcomeRecord         = "outcome"
+	keyKindRecord            = "kind"
+	keyTenantID              = "tenant_id"
+	keyResourceID            = "resource_id"
+	keyOperationID           = "operation_id"
+	keyActionKind            = "action"
 	keyAgent                 = "agent"
 	keyText                  = "text"
 	keyRequestIDMem          = "request_id"
@@ -132,6 +141,7 @@ const (
 	keyErrorMessage          = "error_message"
 	keyDelayMs               = "delay_ms"
 	keyMock                  = "mock"
+	keyPolicyRevision        = "policy_revision"
 
 	// Defaults.
 	defaultAgentModelName = "default"
@@ -142,6 +152,7 @@ const (
 	wildcardAgent    = "*"
 
 	// Patterns.
+	gitRevisionPattern     = `^([0-9a-f]{40}|[0-9a-f]{64})$`
 	skillNamePattern       = `^[a-z0-9]+(-[a-z0-9]+)*$`
 	envVarNamePattern      = `^[A-Z][A-Z0-9_]*$`
 	bindingIDPattern       = `^[a-z0-9][a-z0-9-]*$`
@@ -177,7 +188,6 @@ const (
 	// Other.
 	// Blueprints.
 	maxBlueprintNameLength = 100
-	// Factory records.
 )
 
 // Constants shared by two or more files in this package. See docs/style.md.

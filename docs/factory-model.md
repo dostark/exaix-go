@@ -29,6 +29,26 @@ criteria and its policy. Each form carries `schema_version` 1 and rejects unknow
   requires. An operator cannot set a default outcome. A request that no rule covers asks, so a
   missing or empty policy grants nothing.
 
+## Decision, effect, evidence and escalation data
+
+The same package decodes the persisted forms of a decision, an approval grant, an effect intent,
+a piece of evidence, an escalation and a security event. Each form rejects unknown keys.
+
+- A decision names its gate and carries the scope of that gate. A plan decision binds the plan
+  digest and every criterion digest and holds no candidate. An action decision binds one action on
+  one resource. An integration decision binds the repository, the target ref, the base revision and
+  the candidate tree, and it is rejected when any of them is missing.
+- An approval grant has one of five states: pending, approved, consumed, revoked or expired. An
+  authority binding record keeps the binding ID and its digest, and `MatchesEnvelope` checks the
+  digest against an envelope.
+- An effect intent always has an idempotency key. A finished effect records its observed result. An
+  effect with an unknown outcome records none and stays parked until it is reconciled.
+- Evidence names the check kind, the criterion and the tree hash and parent revision that the
+  check judged.
+- An escalation always names the decision it waits for.
+- A security event records version 1 of the decision reference, the optional effect reference, the
+  policy revision, the outcome and the cause.
+
 ## Security and the Factory lifecycle
 
 Every change has three design inputs: the Exaix behavior it preserves, the Factory

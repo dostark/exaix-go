@@ -18,13 +18,14 @@ const (
 	// Names.
 	uuidLayout = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
 
-	// Schema.
-	supportedSchemaVersion = 1
-
 	// Messages.
 	msgInvalidDateTime   = "invalid datetime"
 	msgMustBePositive    = "must be positive"
 	msgMustBeNonNegative = "must be non-negative"
+
+	// Other.
+	// Schema.
+	supportedSchemaVersion = 1
 )
 
 type intBounds struct {

@@ -297,3 +297,6 @@ func oneOf(label string, values ...string) func(string) (string, error) {
 
 // errAllowDefault rejects an allow outcome as a default: no rule means no grant.
 var errAllowDefault = errors.New("a default outcome must not allow")
+
+// errNotUUID rejects an identifier that must be a UUID.
+var errNotUUID = errors.New("expected a UUID")

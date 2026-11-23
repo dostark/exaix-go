@@ -19,9 +19,6 @@ const (
 	keyWorkflowVersion = "workflow_version"
 	keyClaimState      = "claim_state"
 	keyTerminalOutcome = "terminal_outcome"
-
-	// Patterns.
-	gitRevisionPattern = `^([0-9a-f]{40}|[0-9a-f]{64})$`
 )
 
 // RunClaimState tells whether a worker slot holds the run.

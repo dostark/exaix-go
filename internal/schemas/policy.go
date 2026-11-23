@@ -9,7 +9,6 @@ const (
 	keyPolicyID       = "policy_id"
 	keyRules          = "rules"
 	keyNamespace      = "namespace"
-	keyActionKind     = "action"
 	keyIntegration    = "integration"
 	keyRequiredChecks = "required_checks"
 	keyDefaultOutcome = "default_outcome"

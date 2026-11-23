@@ -7,7 +7,6 @@ import (
 const (
 	// Config keys.
 	keyCriterionID = "criterion_id"
-	keyCheckKind   = "check_kind"
 	keyVisibility  = "visibility"
 	keyFixtures    = "fixtures"
 
