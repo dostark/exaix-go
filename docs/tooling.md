@@ -121,6 +121,9 @@ may import only the standard library, this module, `github.com/goccy/go-yaml` an
 an entry in [dependencies.md](dependencies.md) and in the `default` rule in the same
 commit.
 
+The `schemas-test` rule also lets an external schema test import the exact schema package.
+The layer checker verifies the test file and package name for that edge.
+
 Test files exclude `dupl`, `funlen`, `goconst`, `godoclint`, `gosec` and `mnd`, because
 fixtures repeat intentionally and tests use named numeric inputs. Files under `tools/`,
 `cmd/` and `editionstub/` are command-line programs and may print, so they are exempt from

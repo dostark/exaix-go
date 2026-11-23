@@ -30,6 +30,8 @@ parser libraries above. The `default` rule in `.golangci.yml` enforces the list 
 - **JSON:** use `encoding/json/jsontext` to reject duplicate names and enforce depth and
   collection limits during token decoding. Raw objects and maps preserve case-sensitive keys.
   Typed schemas use case-sensitive field matching by default and can reject unknown members.
+- **Authority digest:** `EnvelopeDigest` hashes the canonical JSON of a bounded authority envelope.
+  It uses [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785.html) via the standard library.
 - **Logging:** use standard-library `log/slog` from the pinned distribution. No external
   logging module is added.
 

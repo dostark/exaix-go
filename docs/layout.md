@@ -57,6 +57,8 @@ holds no interface and no logic beyond decoding and validation.
   contains no underscore.
 - **Vocabulary.** Shared enums and identifiers stay in `internal/leaf`. `schemas` imports
   them and adds the structs and decoders.
+- **External tests.** A `schemas_test` file in `internal/schemas` can import the schema
+  package to exercise its exported API.
 
 `depguard` enforces the three import layers. `tools/layercheck` enforces the
 `import "C"` boundary and the Layer 0 I/O ban that `depguard` cannot express per layer.

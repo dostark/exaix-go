@@ -202,9 +202,17 @@ func fileDiagnostics(module module, context build.Context, path string, entry fs
 		if err != nil {
 			continue
 		}
+		if externalSchemaSelfImport(module, relativeDir, relativeFile, file.Name.Name, importPath) {
+			continue
+		}
 		items = append(items, importDiagnostics(module, relativeDir, relativeFile, importPath)...)
 	}
 	return items, nil
+}
+
+func externalSchemaSelfImport(module module, directory, filename, packageName, importPath string) bool {
+	return directory == "internal/schemas" && strings.HasSuffix(filename, "_test.go") &&
+		packageName == "schemas_test" && importPath == module.path+"/internal/schemas"
 }
 
 func importDiagnostics(module module, relativeDir, relativeFile, importPath string) []diagnostic {

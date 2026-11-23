@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "binding_id": "00000000-0000-4000-8000-000000000001",
+  "digest": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "operator_policy_revision": "00000000-0000-4000-8000-000000000002",
+  "principal_grant_revision": "00000000-0000-4000-8000-000000000003",
+  "entitlement_revision": "00000000-0000-4000-8000-000000000004",
+  "approved_plan": null,
+  "blueprint": null,
+  "skills": [],
+  "security_mode": "sandboxed",
+  "portal_roots": [],
+  "worker": null,
+  "route": null
+}
