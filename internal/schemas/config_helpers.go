@@ -9,15 +9,20 @@ import (
 	"regexp"
 	"strconv"
 	"time"
+	"unicode/utf16"
+
+	"github.com/dostark/exaix-go/internal/leaf"
 )
 
 const (
-	// Messages.
-	msgMustBePositive    = "must be positive"
-	msgMustBeNonNegative = "must be non-negative"
-
 	// Names.
 	uuidLayout = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+
+	// Messages.
+	msgInvalidUUID       = "invalid uuid"
+	msgInvalidDateTime   = "invalid datetime"
+	msgMustBePositive    = "must be positive"
+	msgMustBeNonNegative = "must be non-negative"
 )
 
 type intBounds struct {
@@ -474,4 +479,199 @@ func validatePatternString(val Value, pattern string, path Path) (string, []Issu
 		return "", []Issue{{Path: path, Code: IssueInvalidString, Message: msgInvalidPattern}}
 	}
 	return val.Text, nil
+}
+
+func utf16Length(s string) int {
+	n := 0
+	for _, r := range s {
+		n += utf16.RuneLen(r)
+	}
+	return n
+}
+
+func optionalPatternField(
+	fields map[string]Value,
+	key, pattern string,
+	base Path,
+	issues []Issue,
+) (Field[string], []Issue) {
+	v, ok := fields[key]
+	if !ok {
+		return Absent[string](), issues
+	}
+	s, errs := validatePatternString(v, pattern, base.Append(KeySeg(key)))
+	if len(errs) > 0 {
+		return Absent[string](), append(issues, errs...)
+	}
+	return Set(s), issues
+}
+
+func requirePatternString(
+	fields map[string]Value,
+	key, pattern string,
+	base Path,
+	issues []Issue,
+) (string, []Issue) {
+	v, ok := fields[key]
+	p := base.Append(KeySeg(key))
+	if !ok {
+		return "", append(issues, Issue{Path: p, Code: IssueInvalidType, Message: msgExpectedString})
+	}
+	s, errs := validatePatternString(v, pattern, p)
+	return s, append(issues, errs...)
+}
+
+func optionalURLField(
+	fields map[string]Value,
+	key string,
+	base Path,
+	issues []Issue,
+) (Field[string], []Issue) {
+	v, ok := fields[key]
+	if !ok {
+		return Absent[string](), issues
+	}
+	p := base.Append(KeySeg(key))
+	if v.Kind != KindString {
+		return Absent[string](), append(issues, Issue{Path: p, Code: IssueInvalidType, Message: msgExpectedString})
+	}
+	if !isValidURL(v.Text) {
+		return Absent[string](), append(issues, Issue{Path: p, Code: IssueInvalidString, Message: msgInvalidURL})
+	}
+	return Set(v.Text), issues
+}
+
+func requireNonEmptyStringMap(
+	fields map[string]Value,
+	key string,
+	base Path,
+	issues []Issue,
+) (map[string]string, []Issue) {
+	v, ok := fields[key]
+	p := base.Append(KeySeg(key))
+	if !ok || v.Kind != KindMap {
+		return nil, append(issues, Issue{Path: p, Code: IssueInvalidType, Message: msgExpectedObject})
+	}
+	out := make(map[string]string, len(v.Fields))
+	for k, item := range v.Fields {
+		s, errs := nonEmptyString(item, p.Append(KeySeg(k)), nil)
+		if len(errs) > 0 {
+			issues = append(issues, errs...)
+			continue
+		}
+		out[k] = s
+	}
+	return out, issues
+}
+
+func requireLiteralInt(
+	fields map[string]Value,
+	key string,
+	expected int,
+	base Path,
+	issues []Issue,
+) (int, []Issue) {
+	v, ok := fields[key]
+	p := base.Append(KeySeg(key))
+	if !ok {
+		return 0, append(issues, Issue{Path: p, Code: IssueInvalidValue, Message: fmt.Sprintf("expected %d", expected)})
+	}
+	n, err := parseSafeInt(v, p)
+	if err != nil {
+		return 0, append(issues, extractIssues(err)...)
+	}
+	if n != expected {
+		return 0, append(issues, Issue{Path: p, Code: IssueInvalidValue, Message: fmt.Sprintf("expected %d", expected)})
+	}
+	return n, issues
+}
+
+func requireString(fields map[string]Value, key string, base Path, issues []Issue) (string, []Issue) {
+	v, ok := fields[key]
+	p := base.Append(KeySeg(key))
+	if !ok || v.Kind != KindString {
+		return "", append(issues, Issue{Path: p, Code: IssueInvalidType, Message: msgExpectedString})
+	}
+	return v.Text, issues
+}
+
+func requireBool(fields map[string]Value, key string, base Path, issues []Issue) (bool, []Issue) {
+	v, ok := fields[key]
+	p := base.Append(KeySeg(key))
+	if !ok || v.Kind != KindBool {
+		return false, append(issues, Issue{Path: p, Code: IssueInvalidType, Message: msgExpectedBool})
+	}
+	return v.Bool, issues
+}
+
+func requireStringSlice(fields map[string]Value, key string, base Path, issues []Issue) ([]string, []Issue) {
+	if _, ok := fields[key]; !ok {
+		return nil, append(issues, Issue{
+			Path: base.Append(KeySeg(key)), Code: IssueInvalidType, Message: msgExpectedArray,
+		})
+	}
+	return optionalStringSlice(fields, key, base, issues)
+}
+
+func requireIntBounded(
+	fields map[string]Value,
+	key string,
+	b intBounds,
+	base Path,
+	issues []Issue,
+) (int, []Issue) {
+	v, ok := fields[key]
+	p := base.Append(KeySeg(key))
+	if !ok {
+		return 0, append(issues, Issue{Path: p, Code: IssueInvalidType, Message: msgExpectedInteger})
+	}
+	n, errs := parseIntBounded(v, p, b)
+	return n, append(issues, errs...)
+}
+
+func requireUUID(fields map[string]Value, key string, base Path, issues []Issue) (string, []Issue) {
+	s, next := requireString(fields, key, base, issues)
+	if len(next) > len(issues) {
+		return "", next
+	}
+	if !isValidUUID(s) {
+		return "", append(next, Issue{
+			Path: base.Append(KeySeg(key)), Code: IssueInvalidString, Message: msgInvalidUUID,
+		})
+	}
+	return s, next
+}
+
+func requireDateTime(fields map[string]Value, key string, base Path, issues []Issue) (string, []Issue) {
+	s, next := requireString(fields, key, base, issues)
+	if len(next) > len(issues) {
+		return "", next
+	}
+	if !isValidDateTime(s) {
+		return "", append(next, Issue{
+			Path: base.Append(KeySeg(key)), Code: IssueInvalidString, Message: msgInvalidDateTime,
+		})
+	}
+	return s, next
+}
+
+func parseDigestValue(val Value, path Path) (leaf.Digest, []Issue) {
+	if val.Kind != KindString {
+		return "", []Issue{{Path: path, Code: IssueInvalidType, Message: msgExpectedString}}
+	}
+	d, err := leaf.ParseDigest(val.Text)
+	if err != nil {
+		return "", []Issue{{Path: path, Code: IssueInvalidString, Message: err.Error()}}
+	}
+	return d, nil
+}
+
+func requireDigest(fields map[string]Value, key string, base Path, issues []Issue) (leaf.Digest, []Issue) {
+	v, ok := fields[key]
+	p := base.Append(KeySeg(key))
+	if !ok {
+		return "", append(issues, Issue{Path: p, Code: IssueInvalidType, Message: msgExpectedString})
+	}
+	d, errs := parseDigestValue(v, p)
+	return d, append(issues, errs...)
 }

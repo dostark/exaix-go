@@ -39,6 +39,15 @@ holds no interface and no logic beyond decoding and validation.
 - **One package, one file per domain.** Organize the package by file, for example
   `config.go`, `request.go` and `plan.go`. Add no sub-package. The file-size rule in
   [style.md](style.md#complexity-and-size) forces a split before a file grows too large.
+- **Name a file for its domain.** A file name such as `config_agents.go` or `config_catalog.go`
+  names what the file decodes. Do not use a name without a domain, such as `*_extra.go`,
+  `*_sections.go` or `*_misc.go`.
+- **Keep a section together.** A configuration section's type, its constants, and the
+  `default*`, `decode*` and `parse*` functions named after it live in one file. The root
+  `config.go` holds only `Config`, the top-level decode flow and the decoder registry.
+  `TestSectionDeclarationsLiveTogether` in `internal/schemas` enforces the rule for functions
+  and the file-name check. The [constants rules](style.md#constants-and-magic-values) place
+  each constant.
 - **Interfaces live with their consumers.** A store, a clock or a provider interface belongs
   in the package that uses it, usually in `internal/core`. Do not define it in `schemas`.
 - **Why central.** Types of different domains refer to each other. A run holds decisions,

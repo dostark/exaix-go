@@ -37,6 +37,16 @@ const (
 	keyMaxResponseCalls      = "max_response_calls"
 	keyDefaultModel          = "default_model"
 	keyFallbackChains        = "fallback_chains"
+	keyMemory                = "memory"
+	keyPortals               = "portals"
+	keyFlows                 = "flows"
+	keyService               = "service"
+	keyModelProvider         = "model_provider"
+	keyServiceModelID        = "service_model_id"
+	keyInterface             = "interface"
+	keyThinking              = "thinking"
+	keyAdapter               = "adapter"
+	keyOverlay               = "overlay"
 
 	// Defaults.
 	defaultAgentModelName = "default"
@@ -46,7 +56,12 @@ const (
 	listCollection   = "list"
 
 	// Patterns.
-	envVarNamePattern = `^[A-Z][A-Z0-9_]*$`
+	envVarNamePattern      = `^[A-Z][A-Z0-9_]*$`
+	bindingIDPattern       = `^[a-z0-9][a-z0-9-]*$`
+	canonicalModelPattern  = `^[a-z0-9][a-z0-9-]*/[A-Za-z0-9._:-]+$`
+	serviceModelIDPattern  = `^[A-Za-z0-9._:/@-]+$`
+	bindingSelectorPattern = `^(default|judge|judge:[A-Za-z0-9._-]+|role:[a-z0-9-]+|` +
+		`flow:[A-Za-z0-9._*-]+(/step:[A-Za-z0-9._*-]+)?)$`
 
 	// Messages.
 	msgExpectedArray   = "expected array"
