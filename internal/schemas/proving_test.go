@@ -31,6 +31,9 @@ func TestProvingDecodersUseSourceFixtures(t *testing.T) {
 			Step: 2, Title: "Second step", AgentRole: "senior-coder",
 		}},
 		{"policy", policyDecoder, "guardrail_policy.toml", policy},
+		{"default config", guardrailDecoder, "guardrail_defaults.toml", GuardrailConfig{
+			Policies: []GuardrailPolicy{}, CheckIntervalIterations: 1, ScreenFinalOutput: true,
+		}},
 		{"documented config", guardrailDecoder, "guardrail_config.toml", GuardrailConfig{
 			Policies: []GuardrailPolicy{policy}, CheckIntervalIterations: 1, ScreenFinalOutput: true,
 		}},

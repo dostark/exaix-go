@@ -143,3 +143,37 @@ func TestOutOfRangeDateIsRejected(t *testing.T) {
 		t.Fatal("DecodeTOML accepted out-of-range calendar date")
 	}
 }
+
+func TestDefaultLimits(t *testing.T) {
+	t.Parallel()
+	want := Limits{
+		MaxDocumentBytes: 1 << 20, MaxNestingDepth: 64,
+		MaxCollectionEntries: 10_000, MaxYAMLAliases: 10,
+	}
+	if got := DefaultLimits(); got != want {
+		t.Fatalf("got default limits %+v, want %+v", got, want)
+	}
+
+	var yamlAliases strings.Builder
+	for index := 0; index <= want.MaxYAMLAliases; index++ {
+		fmt.Fprintf(&yamlAliases, "- &item%d 0\n", index)
+	}
+	tests := []struct {
+		name   string
+		decode func([]byte, Limits) (Value, error)
+		raw    string
+	}{
+		{"bytes", DecodeJSON, strings.Repeat(" ", want.MaxDocumentBytes+1)},
+		{"depth", DecodeJSON, strings.Repeat("[", want.MaxNestingDepth+1) + "0" +
+			strings.Repeat("]", want.MaxNestingDepth+1)},
+		{"entries", DecodeJSON, "[" + strings.Repeat("0,", want.MaxCollectionEntries) + "0]"},
+		{"aliases", DecodeYAML, yamlAliases.String()},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := tc.decode([]byte(tc.raw), Limits{})
+			assertDecodeIssue(t, err, IssueLimitExceeded)
+		})
+	}
+}

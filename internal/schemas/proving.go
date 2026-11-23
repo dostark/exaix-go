@@ -11,15 +11,17 @@ import (
 )
 
 const (
-	maxStepTitleLength       = 200
-	maxSafeInteger           = 1<<53 - 1
-	defaultAgentRole         = "senior-coder"
-	defaultCheckInterval     = 1
-	defaultGuardrailSlot     = leaf.VotingModelSlotFast
-	defaultGuardrailSeverity = GuardrailSeverityBlock
-	msgExpectedObject        = "expected object"
-	msgExpectedString        = "expected string"
-	msgExpectedBool          = "expected bool"
+	maxStepTitleLength                = 200
+	maxSafeInteger                    = 1<<53 - 1
+	defaultAgentRole                  = "senior-coder"
+	defaultGuardrailEnabled           = false
+	defaultGuardrailScreenFinalOutput = true
+	defaultCheckInterval              = 1
+	defaultGuardrailSlot              = leaf.VotingModelSlotFast
+	defaultGuardrailSeverity          = GuardrailSeverityBlock
+	msgExpectedObject                 = "expected object"
+	msgExpectedString                 = "expected string"
+	msgExpectedBool                   = "expected bool"
 )
 
 const (
@@ -155,10 +157,10 @@ func decodeGuardrailConfigValue(val Value, base Path) (GuardrailConfig, error) {
 	known := []string{guardrailEnabledKey, guardrailPoliciesKey, guardrailIntervalKey, guardrailScreenFinalKey}
 	kept, _ := ValidateObjectKeys(val.Fields, known, UnknownKeysStrip, base)
 	out := GuardrailConfig{
-		Enabled:                 false,
+		Enabled:                 defaultGuardrailEnabled,
 		Policies:                []GuardrailPolicy{},
 		CheckIntervalIterations: defaultCheckInterval,
-		ScreenFinalOutput:       true,
+		ScreenFinalOutput:       defaultGuardrailScreenFinalOutput,
 	}
 	var issues []Issue
 	out.Enabled, issues = optionalBool(kept, guardrailEnabledKey, out.Enabled, base, issues)

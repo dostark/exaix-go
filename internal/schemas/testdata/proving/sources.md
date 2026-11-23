@@ -4,6 +4,7 @@ The fixture values come from these sources at reference revision `a956e0c8a`.
 
 | Fixture | Source |
 | --- | --- |
+| `guardrail_defaults.toml` | The empty object in `guardrail-config-defaults` in `packages/schemas/tests/guardrail_test.ts`, encoded as TOML. |
 | `guardrail_config.toml` | The guardrail block in `docs/user_guide/security-and-safety.md`, scoped to the block body. |
 | `guardrail_policy.toml` | The documented policy block, with optional fields omitted as in `guardrail-policy-defaults`. |
 | `guardrail_explicit.toml` | The input of `guardrail-config-roundtrip` in `packages/schemas/tests/guardrail_test.ts`, encoded as TOML. |
