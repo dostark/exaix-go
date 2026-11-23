@@ -62,18 +62,22 @@ type Config struct {
 	System            SystemConfig
 	Paths             PathsConfig
 	Agents            AgentsConfig
+	Skills            SkillsConfig
 	AI                *AiConfig
+	AIOpenRouter      AIOpenRouterConfig
 	Bindings          map[string]BindingSpec
 	Catalog           *BindingCatalog
 	Models            map[string]NamedModelConfig
 	ModelSizes        map[string]ModelSizeProfile
 	MCP               MCPConfig
 	BudgetEnforcement *BudgetPolicy
+	Flow              *FlowConfig
 	ProviderStrategy  ProviderStrategyConfig
 	ModelRegistry     *ModelRegistryConfig
 	SessionDelegate   *SessionDelegateConfig
 	CliDelegate       *CliDelegateConfig
 	Guardrail         *GuardrailConfig
+	Hitl              HitlConfig
 	Dogfood           DogfoodConfig
 	Planning          PlanningConfig
 }
@@ -90,13 +94,13 @@ func DecodeConfig(raw []byte, limits Limits) (Config, error) {
 func configKnownKeys() []string {
 	return []string{
 		keyTools, keyOtelExport, keyVerification, keySystem, keyPaths,
-		"database", "watcher", keyAgents, keyMemory, "skills", keyPortals,
+		"database", "watcher", keyAgents, keyMemory, keySkills, keyPortals,
 		keyAI, keyBindings, keyCatalog, keyModels, keyModelSizes, keyModelPresets,
-		"ai_endpoints", "ai_retry", "ai_timeout", "ai_anthropic", "ai_vertex", "ai_openrouter",
+		"ai_endpoints", "ai_retry", "ai_timeout", "ai_anthropic", "ai_vertex", keyAIOpenRouter,
 		keyMCP, "mcp_defaults", "quality_gate", "amendment", keyBudgetEnforcement, "budget",
-		"flow", "max_flow_retry_cost_usd", "request_analysis", "rate_limiting", "git",
-		keyProviderStrategy, "routing", keyModelRegistry, keySessionDelegate, keyCliDelegate,
-		keyGuardrail, "hitl", "providers", "mock", "ui", "cost_tracking", "health",
+		keyFlow, "max_flow_retry_cost_usd", "request_analysis", "rate_limiting", "git",
+		keyProviderStrategy, keyRouting, keyModelRegistry, keySessionDelegate, keyCliDelegate,
+		keyGuardrail, keyHitl, "providers", "mock", "ui", "cost_tracking", "health",
 		"portal_knowledge", keyDogfood, "tokenizer", "execution", keyPlanning,
 	}
 }
@@ -140,9 +144,12 @@ func defaultConfig() Config {
 		Verification:     VerificationConfig{Lint: defaultLintSettings()},
 		Paths:            defaultPathsConfig(),
 		Agents:           defaultAgentsConfig(),
+		Skills:           defaultSkillsConfig(),
+		AIOpenRouter:     defaultAIOpenRouterConfig(),
 		ModelSizes:       defaultModelSizes(),
 		MCP:              defaultMCPConfig(),
 		ProviderStrategy: defaultProviderStrategyConfig(),
+		Hitl:             defaultHitlConfig(),
 		Dogfood:          DogfoodConfig{Context: defaultDogfoodContextConfig()},
 		Planning:         defaultPlanningConfig(),
 	}
@@ -181,6 +188,9 @@ func decodeConfigBehaviorSections(kept map[string]Value, out *Config, base Path,
 	if av, ok := kept[keyAgents]; ok {
 		out.Agents, issues = decodeAgentsConfig(av, out.Agents, base.Append(KeySeg(keyAgents)), issues)
 	}
+	if skv, ok := kept[keySkills]; ok {
+		out.Skills, issues = decodeSkillsConfig(skv, out.Skills, base.Append(KeySeg(keySkills)), issues)
+	}
 	if plv, ok := kept[keyPlanning]; ok {
 		out.Planning, issues = decodePlanningConfig(plv, out.Planning, base.Append(KeySeg(keyPlanning)), issues)
 	}
@@ -197,6 +207,11 @@ func decodeConfigBehaviorSections(kept map[string]Value, out *Config, base Path,
 
 func decodeConfigOptionalSections(kept map[string]Value, out *Config, base Path, issues []Issue) []Issue {
 	out.AI, issues = decodeOptionalPtr(kept, keyAI, base, decodeAiConfigValue, issues)
+	if orv, ok := kept[keyAIOpenRouter]; ok {
+		out.AIOpenRouter, issues = decodeAIOpenRouterConfig(
+			orv, out.AIOpenRouter, base.Append(KeySeg(keyAIOpenRouter)), issues,
+		)
+	}
 	if bv, ok := kept[keyBindings]; ok {
 		tbl, err := decodeBindingsTableValue(bv, base.Append(KeySeg(keyBindings)))
 		if err != nil {
@@ -213,12 +228,16 @@ func decodeConfigOptionalSections(kept map[string]Value, out *Config, base Path,
 		out.MCP, issues = decodeMCPConfig(mcpv, out.MCP, base.Append(KeySeg(keyMCP)), issues)
 	}
 	out.BudgetEnforcement, issues = decodeOptionalPtr(kept, keyBudgetEnforcement, base, decodeBudgetPolicyValue, issues)
+	out.Flow, issues = decodeOptionalPtr(kept, keyFlow, base, decodeFlowConfigValue, issues)
 	out.ModelRegistry, issues = decodeOptionalPtr(kept, keyModelRegistry, base, decodeModelRegistryConfigValue, issues)
 	out.SessionDelegate, issues = decodeOptionalPtr(
 		kept, keySessionDelegate, base, decodeSessionDelegateConfigValue, issues,
 	)
 	out.CliDelegate, issues = decodeOptionalPtr(kept, keyCliDelegate, base, decodeCliDelegateConfigValue, issues)
 	out.Guardrail, issues = decodeOptionalPtr(kept, keyGuardrail, base, decodeGuardrailConfigValue, issues)
+	if hv, ok := kept[keyHitl]; ok {
+		out.Hitl, issues = decodeHitlConfig(hv, out.Hitl, base.Append(KeySeg(keyHitl)), issues)
+	}
 	return issues
 }
 
@@ -341,10 +360,14 @@ func deriveModelsFromAI(ai AiConfig) map[string]NamedModelConfig {
 }
 
 func defaultModelForProvider(provider string) string {
-	if provider == string(leaf.ProviderMock) {
+	switch provider {
+	case string(leaf.ProviderMock):
 		return defaultMockModelName
+	case string(leaf.ProviderOllama):
+		return defaultLocalModelName
+	default:
+		return defaultFastModelName
 	}
-	return defaultFastModelName
 }
 
 func decodeExplicitModels(

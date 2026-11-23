@@ -445,3 +445,144 @@ func assertValidationIssueAt(t *testing.T, decoderName, raw, wantPath string, wa
 	}
 	t.Fatalf("got issues %+v, want code %q at %q", verr.Issues, wantCode, wantPath)
 }
+
+func TestOllamaAIDerivesLlamaDefaultWithoutTimeout(t *testing.T) {
+	t.Parallel()
+	cfg := mustDecodeConfig(t, []byte("[system]\nroot = \"/w\"\n[ai]\nprovider = \"ollama\"\n"))
+	def, ok := cfg.Models["default"]
+	if !ok || def.Provider != "ollama" || def.Model != "llama3.2" || !def.TimeoutMs.IsAbsent() {
+		t.Fatalf("ollama derived default = %+v, want ollama/llama3.2 with absent timeout", def)
+	}
+	fast := cfg.Models["fast"]
+	if fast.Provider != "ollama" || fast.Model != "llama3.2" {
+		t.Fatalf("ollama derived fast = %+v, want ollama/llama3.2", fast)
+	}
+}
+
+func TestConfigAuditSkillsValidation(t *testing.T) {
+	t.Parallel()
+	def := mustDecodeConfig(t, []byte("[system]\nroot = \"/w\"\n"))
+	if def.Skills.MainMaxBytes != 262144 || def.Skills.ReferenceMaxCount != 16 || len(def.Skills.Roots) != 0 {
+		t.Fatalf("default skills = %+v, want MainMaxBytes=262144 ReferenceMaxCount=16 empty roots", def.Skills)
+	}
+	withRoots := mustDecodeConfig(t, []byte("[system]\nroot = \"/w\"\n"+
+		"[[skills.roots]]\nkind = \"dogfood\"\npath = \"/opt/skills\"\n"+
+		"[[skills.roots]]\nkind = \"blueprint\"\npath = \"Blueprints/Skills\"\n"))
+	if len(withRoots.Skills.Roots) != 2 || withRoots.Skills.Roots[0].Kind != leaf.SkillRootDogfood {
+		t.Fatalf("skills.roots = %+v, want 2 ordered roots", withRoots.Skills.Roots)
+	}
+	badSkills := []string{
+		"[system]\nroot=\"/w\"\n[[skills.roots]]\nkind=\"eval_overlay\"\npath=\"x\"\n",
+		"[system]\nroot=\"/w\"\n[[skills.roots]]\nkind=\"learned\"\npath=\"\"\n",
+		"[system]\nroot=\"/w\"\n[[skills.roots]]\nkind=\"learned\"\npath=\"x\"\nextra=true\n",
+		"[system]\nroot=\"/w\"\n[skills]\nmain_max_bytes=10\n",
+		"[system]\nroot=\"/w\"\n[skills]\nreference_max_count=-1\n",
+		"[system]\nroot=\"/w\"\n[skills]\nfallback_max_keywords=0\n",
+	}
+	assertAllConfigsRejected(t, badSkills)
+}
+
+func TestConfigAuditFlowAndOpenRouterValidation(t *testing.T) {
+	t.Parallel()
+	cfg := mustDecodeConfig(t, []byte("[system]\nroot=\"/w\"\n[flow]\nnamespace_prompt_max_bytes=2048\n"))
+	if cfg.Flow == nil || cfg.Flow.NamespacePromptMaxBytes.Value != 2048 || cfg.Flow.MaxGateEvaluations != 10 {
+		t.Fatalf("flow = %+v, want namespace_prompt_max_bytes=2048 max_gate_evaluations=10", cfg.Flow)
+	}
+	assertAllConfigsRejected(t, []string{
+		"[system]\nroot=\"/w\"\n[flow]\nnamespace_prompt_max_bytes=1023\n",
+		"[system]\nroot=\"/w\"\n[flow]\nnamespace_prompt_max_bytes=65537\n",
+		"[system]\nroot=\"/w\"\n[flow]\nnamespace_prompt_max_bytes=0\n",
+		"[system]\nroot=\"/w\"\n[flow]\nnamespace_prompt_max_bytes=-1\n",
+	})
+	orCfg := mustDecodeConfig(t, []byte("[system]\nroot=\"/w\"\n"+
+		"[ai_openrouter]\ncache_control=false\n"+
+		"[ai_openrouter.routing.provider]\nrequire_parameters=false\nallow_fallbacks=true\n"+
+		"quantizations=[\"fp8\",\"bf16\"]\n"))
+	if orCfg.AIOpenRouter.CacheControl || orCfg.AIOpenRouter.Routing == nil ||
+		orCfg.AIOpenRouter.Routing.Provider == nil {
+		t.Fatalf("ai_openrouter = %+v, want cache_control=false and routing.provider", orCfg.AIOpenRouter)
+	}
+	assertAllConfigsRejected(t, []string{
+		"[system]\nroot=\"/w\"\n[ai_openrouter]\ncache_control=\"false\"\n",
+		"[system]\nroot=\"/w\"\n[ai_openrouter.routing.provider]\nrequire_parameters=\"yes\"\n",
+		"[system]\nroot=\"/w\"\n[ai_openrouter.routing.provider]\nallow_fallbacks=1\n",
+		"[system]\nroot=\"/w\"\n[ai_openrouter.routing.provider]\nquantizations=[\"fp7\"]\n",
+	})
+}
+
+func TestConfigAuditHitlValidation(t *testing.T) {
+	t.Parallel()
+	cfg := mustDecodeConfig(t, []byte("[system]\nroot=\"/w\"\n[hitl]\nenabled=true\n"+
+		"[[hitl.mandatory_rules]]\ntool=\"Write\"\npath_pattern=\"**/.env*\"\n"+
+		"[[hitl.mandatory_rules]]\ntool=\"grep_search\"\npath_pattern=\"**/*.ts\"\n"))
+	if !cfg.Hitl.Enabled || len(cfg.Hitl.MandatoryRules) != 2 {
+		t.Fatalf("hitl = %+v, want enabled with 2 rules", cfg.Hitl)
+	}
+	if cfg.Hitl.MandatoryRules[0].Tool != "write_file" || cfg.Hitl.MandatoryRules[1].Tool != "search_text" {
+		t.Fatalf("canonicalized tools = %+v, want write_file and search_text", cfg.Hitl.MandatoryRules)
+	}
+	assertAllConfigsRejected(t, []string{
+		"[system]\nroot=\"/w\"\n[[hitl.mandatory_rules]]\ntool=\"list_symbols\"\n",
+		"[system]\nroot=\"/w\"\n[[hitl.mandatory_rules]]\ntool=\"deno_task\"\n",
+		"[system]\nroot=\"/w\"\n[[hitl.mandatory_rules]]\ntool=\"who_depends_on\"\n",
+	})
+}
+
+func assertAllConfigsRejected(t *testing.T, inputs []string) {
+	t.Helper()
+	for _, raw := range inputs {
+		if _, err := DecodeConfig([]byte(raw), DefaultLimits()); err == nil {
+			t.Fatalf("expected config rejection for:\n%s", raw)
+		}
+	}
+}
+
+func TestAuditSecurityAndBoundaryContracts(t *testing.T) {
+	t.Parallel()
+
+	t.Run("service headers reject CRLF, framing headers, and uppercase names", func(t *testing.T) {
+		t.Parallel()
+		badHeaders := []string{
+			`{"authorization":"v"}`, `{"host":"v"}`, `{"content-length":"10"}`,
+			`{"cookie":"a=b"}`, `{"X-Upper":"v"}`, `{"x-trace":"a\r\nx-evil: 1"}`,
+			`{"x-trace":"a\nb"}`, `{"x-trace":"tab\there"}`, `{"x-trace":"é"}`,
+			`{"x-trace":"` + strings.Repeat("x", 257) + `"}`,
+		}
+		hdrDecoder := registeredDecoder(t, "model_binding.ServiceHeadersSchema")
+		for _, raw := range badHeaders {
+			if _, err := hdrDecoder([]byte(raw), DefaultLimits()); err == nil {
+				t.Fatalf("expected ServiceHeadersSchema rejection for %s", raw)
+			}
+		}
+		eight := `{"x-h0":"v","x-h1":"v","x-h2":"v","x-h3":"v","x-h4":"v","x-h5":"v","x-h6":"v","x-h7":"v"}`
+		assertDecodeOK(t, "model_binding.ServiceHeadersSchema", eight)
+	})
+
+	t.Run("otel ceiling, dogfood equality, tools planning cap, registry TaskType, delegate", func(t *testing.T) {
+		t.Parallel()
+		assertDecodeOK(t, "config.OtelExportConfigSchema", "max_request_bytes = 4194304\n")
+		assertValidationIssueAt(t, "config.OtelExportConfigSchema",
+			"max_request_bytes = 4194305\n", "max_request_bytes", IssueTooBig)
+		assertValidationIssueAt(t, "config.OtelExportConfigSchema",
+			"headers_env = \"bad-name\"\n", "headers_env", IssueInvalidString)
+		assertDecodeOK(t, "config.ConfigSchema",
+			"[system]\nroot=\"/w\"\n[dogfood.context]\nmax_input_tokens=1000\n"+
+				"portal_tokens=500\nmemory_tokens=500\noutput_reserve_tokens=0\n")
+		assertValidationIssueAt(t, "config.ConfigSchema",
+			"[system]\nroot=\"/w\"\n[dogfood.context]\nmax_input_tokens=1000\n"+
+				"portal_tokens=600\nmemory_tokens=600\noutput_reserve_tokens=0\n",
+			"dogfood.context.portal_tokens", IssueCustom)
+		assertValidationIssueAt(t, "config.ConfigSchema",
+			"[system]\nroot=\"/w\"\n[planning]\nmax_tool_calls_per_round=3\n"+
+				"[tools]\nmax_calls_per_turn=2\nmax_response_calls=2\n",
+			"tools.max_response_calls", IssueCustom)
+		assertValidationIssue(t, "config.ModelRegistryConfigSchema",
+			"[benchmark_map]\nnot_a_real_task_type = [\"gpqa\"]\n", IssueInvalidValue)
+		assertValidationIssue(t, "config.ModelRegistryConfigSchema",
+			"[task_type_map]\ncoder = \"not_a_real_task_type\"\n", IssueInvalidValue)
+		assertValidationIssue(t, "session_delegate.SessionDelegateConfigSchema",
+			"tool=\"claude-code\"\ngates=[\"code_changes\"]\npermitted_paths=[]\n", IssueTooSmall)
+		assertValidationIssue(t, "session_delegate.CliDelegateProviderToolsSchema",
+			"codex_sandbox=\"danger-full-access\"\n", IssueInvalidValue)
+	})
+}

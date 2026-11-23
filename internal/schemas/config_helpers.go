@@ -2,6 +2,7 @@ package schemas
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"math"
 	"net/url"
@@ -67,8 +68,17 @@ func decodeStructuredBytes(raw []byte, limits Limits) (Value, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) > 0 {
 		switch trimmed[0] {
-		case '{', '[', '"':
+		case '{', '"':
 			return DecodeJSON(raw, limits)
+		case '[':
+			val, err := DecodeJSON(raw, limits)
+			if err == nil {
+				return val, nil
+			}
+			if isSyntaxValidationError(err) {
+				return DecodeTOML(raw, limits)
+			}
+			return Value{}, err
 		}
 		if bytes.Equal(trimmed, []byte("true")) ||
 			bytes.Equal(trimmed, []byte("false")) ||
@@ -77,6 +87,11 @@ func decodeStructuredBytes(raw []byte, limits Limits) (Value, error) {
 		}
 	}
 	return DecodeTOML(raw, limits)
+}
+
+func isSyntaxValidationError(err error) bool {
+	verr, ok := errors.AsType[*ValidationError](err)
+	return ok && len(verr.Issues) > 0 && verr.Issues[0].Code == IssueSyntaxError
 }
 
 func structuredDecoder[T any](fn func(Value, Path) (T, error)) Decoder {
