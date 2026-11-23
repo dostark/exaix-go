@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"unicode/utf8"
 
 	"github.com/goccy/go-yaml"
 	"github.com/goccy/go-yaml/lexer"
@@ -46,6 +47,12 @@ func DecodeYAML(raw []byte, limits Limits) (Value, error) {
 	if err := checkByteLimit(raw, resolved); err != nil {
 		return Value{}, err
 	}
+	if !utf8.Valid(raw) {
+		return Value{}, &ValidationError{Issues: []Issue{{
+			Code:    IssueSyntaxError,
+			Message: "YAML input must be UTF-8",
+		}}}
+	}
 	if err := checkYAMLInput(raw, resolved.MaxYAMLAliases); err != nil {
 		return Value{}, err
 	}
@@ -53,10 +60,19 @@ func DecodeYAML(raw []byte, limits Limits) (Value, error) {
 	if err := yaml.Unmarshal(raw, &decoded); err != nil {
 		return Value{}, &ValidationError{Issues: []Issue{{
 			Code:    IssueSyntaxError,
-			Message: fmt.Sprintf("yaml syntax: %v", err),
+			Message: yamlSyntaxMessage(err),
 		}}}
 	}
 	return normalizeBoundedValue(decoded, 0, resolved)
+}
+
+func yamlSyntaxMessage(err error) string {
+	if diagnostic, ok := errors.AsType[yaml.Error](err); ok {
+		if tok := diagnostic.GetToken(); tok != nil && tok.Position != nil {
+			return fmt.Sprintf("invalid YAML at line %d, column %d", tok.Position.Line, tok.Position.Column)
+		}
+	}
+	return "invalid YAML document"
 }
 
 func checkYAMLInput(raw []byte, maxAliases int) error {

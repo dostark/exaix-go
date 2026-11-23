@@ -2,6 +2,7 @@ package schemas
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -88,6 +89,26 @@ func TestDecodeYAMLAcceptsSingleDocumentMarkers(t *testing.T) {
 	if err != nil || got.Step != 1 || got.Title != "---\n" {
 		t.Fatalf("single document: got %+v, error %v", got, err)
 	}
+}
+
+func TestDecodeYAMLSyntaxErrorOmitsSource(t *testing.T) {
+	t.Parallel()
+	const marker = "test-placeholder"
+	raw := []byte("credential: " + marker + "\ninvalid: [unterminated\n")
+	_, err := DecodeYAML(raw, DefaultLimits())
+	assertDecodeIssue(t, err, IssueSyntaxError)
+	if strings.Contains(err.Error(), marker) {
+		t.Fatal("YAML diagnostic includes an input value")
+	}
+	if !strings.Contains(err.Error(), "line ") {
+		t.Fatalf("YAML diagnostic lacks a source position: %v", err)
+	}
+}
+
+func TestDecodeYAMLRejectsInvalidUTF8(t *testing.T) {
+	t.Parallel()
+	_, err := DecodeYAML([]byte("value: \xff\n"), DefaultLimits())
+	assertDecodeIssue(t, err, IssueSyntaxError)
 }
 
 func assertDecodeIssue(t *testing.T, err error, code IssueCode) {

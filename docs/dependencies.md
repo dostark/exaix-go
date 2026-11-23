@@ -19,8 +19,9 @@ parser libraries above. The `default` rule in `.golangci.yml` enforces the list 
 
 ## Decision
 
-- **YAML:** use `goccy/go-yaml`. The schema entry point accepts a single document.
+- **YAML:** use `goccy/go-yaml`. The schema entry point accepts a single UTF-8 document.
   The lexer checks its document markers and counts anchors and aliases before unmarshaling.
+  A syntax diagnostic can report a line and column. It omits document contents.
 - **TOML:** use `pelletier/go-toml/v2`. It preserves offset datetimes, local datetimes,
   local dates and local times, and it rejects duplicate keys.
 - **Validation:** the schema entry points check input bytes before parsing. The TOML and YAML
