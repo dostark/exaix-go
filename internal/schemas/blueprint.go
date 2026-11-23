@@ -12,7 +12,6 @@ const (
 	keyPreferredProv   = "preferred_provider"
 	keyCapabilities2   = "capabilities"
 	keyDeprecated      = "deprecated"
-	keyCreated         = "created"
 	keyCreatedBy       = "created_by"
 	keyVersion2        = "version"
 	keyRoutingHint     = "routing_hint"
@@ -28,10 +27,6 @@ const (
 	// Patterns.
 	agentRolePattern      = `^[a-z0-9-]+$`
 	blueprintModelPattern = `^[a-z]+:[a-z0-9.:/-]+$`
-
-	// Other.
-	// Blueprints.
-	maxBlueprintNameLength = 100
 )
 
 // BlueprintFrontmatter holds the frontmatter of an agent blueprint file.

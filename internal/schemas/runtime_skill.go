@@ -7,13 +7,11 @@ import (
 const (
 	// Config keys.
 	keySkillID        = "skill_id"
-	keyProject        = "project"
 	keyTriggersSource = "triggers_source"
 	keyCompatibleWith = "compatible_with"
 	keyReferences     = "references"
 	keyLinked         = "linked"
 	keyContent        = "content"
-	keySource         = "source"
 	keyID             = "id"
 
 	// Patterns.

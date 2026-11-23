@@ -2,6 +2,13 @@ package schemas
 
 const (
 	// Config keys.
+	keySummary               = "summary"
+	keyExamples2             = "examples"
+	keyConfidenceMem         = "confidence"
+	keyCategoryMem           = "category"
+	keyMCP                   = "mcp"
+	keyAction                = "action"
+	keyMode2                 = "mode"
 	keyContentSHA256         = "content_sha256"
 	keyRootKind              = "root_kind"
 	keyPortal                = "portal"
@@ -106,6 +113,16 @@ const (
 	keyFormat                = "format"
 	keyFrom                  = "from"
 	keyMergeMode             = "mergeMode"
+	keyData                  = "data"
+	keyCreated               = "created"
+	keyProject               = "project"
+	keySource                = "source"
+	keyMessage               = "message"
+	keyPaths                 = "paths"
+	keyFixturesDir           = "fixtures_dir"
+	keyErrorMessage          = "error_message"
+	keyDelayMs               = "delay_ms"
+	keyMock                  = "mock"
 
 	// Defaults.
 	defaultAgentModelName = "default"
@@ -113,6 +130,7 @@ const (
 	// Names.
 	objectCollection = "object"
 	listCollection   = "list"
+	wildcardAgent    = "*"
 
 	// Patterns.
 	skillNamePattern       = `^[a-z0-9]+(-[a-z0-9]+)*$`
@@ -134,6 +152,7 @@ const (
 	msgExpectedObject  = "expected object"
 	msgExpectedString  = "expected string"
 	msgExpectedBool    = "expected bool"
+	msgRequired        = "required"
 
 	// AI provider.
 	defaultAITemperatureMax = 2.0
@@ -145,6 +164,10 @@ const (
 	// Numeric widths.
 	maxSafeInteger = 1<<53 - 1
 	floatBits      = 64
+
+	// Other.
+	// Blueprints.
+	maxBlueprintNameLength = 100
 )
 
 // Constants shared by two or more files in this package. See docs/style.md.

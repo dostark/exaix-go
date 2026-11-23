@@ -18,11 +18,7 @@ const (
 	// Config keys.
 	keyMaxToolArgumentBytes = "max_tool_argument_bytes"
 	keyMaxHistoryBytes      = "max_history_bytes"
-	keyFixturesDir          = "fixtures_dir"
-	keyErrorMessage         = "error_message"
-	keyDelayMs              = "delay_ms"
 	keyStrict               = "strict"
-	keyMock                 = "mock"
 	keyCloud                = "cloud"
 	keyLocal                = "local"
 	keyCostTargetTokens     = "costTargetTokens"

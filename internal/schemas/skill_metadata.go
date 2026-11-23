@@ -5,9 +5,6 @@ const (
 	keyKeywords  = "keywords"
 	keyTaskTypes = "task_types"
 
-	// Names.
-	wildcardAgent = "*"
-
 	// Patterns.
 	keyFilePatterns = "file_patterns"
 

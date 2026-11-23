@@ -11,6 +11,11 @@ type shapeKind int
 const (
 	shapeString shapeKind = iota
 	shapeNumber
+	shapeInt
+	shapeBool
+	shapePercent
+	shapeNonEmpty
+	shapeMap
 	shapeEnum
 	shapeList
 	shapeObject
@@ -37,6 +42,14 @@ func stringShape() shape { return shape{kind: shapeString} }
 
 func numberShape() shape { return shape{kind: shapeNumber} }
 
+func boolShape() shape { return shape{kind: shapeBool} }
+
+func percentShape() shape { return shape{kind: shapePercent} }
+
+func nonEmptyStringShape() shape { return shape{kind: shapeNonEmpty} }
+
+func mapShape(item shape) shape { return shape{kind: shapeMap, item: &item} }
+
 func enumShape(values ...string) shape { return shape{kind: shapeEnum, enum: values} }
 
 func listShape(item shape) shape { return shape{kind: shapeList, item: &item} }
@@ -57,6 +70,21 @@ func optional(name string, s shape) shapeField {
 
 func validateShape(val Value, p Path, s shape) []Issue {
 	switch s.kind {
+	case shapeList:
+		return validateListShape(val, p, s)
+	case shapeObject:
+		return validateObjectShape(val, p, s)
+	case shapeOneOf:
+		return validateOneOfShape(val, p, s)
+	case shapeMap:
+		return validateMapShape(val, p, s)
+	default:
+		return validateScalarShape(val, p, s)
+	}
+}
+
+func validateScalarShape(val Value, p Path, s shape) []Issue {
+	switch s.kind {
 	case shapeString:
 		if val.Kind != KindString {
 			return []Issue{{Path: p, Code: IssueInvalidType, Message: msgExpectedString}}
@@ -65,16 +93,25 @@ func validateShape(val Value, p Path, s shape) []Issue {
 		if val.Kind != KindInt && val.Kind != KindFloat {
 			return []Issue{{Path: p, Code: IssueInvalidType, Message: msgExpectedNumber}}
 		}
+	case shapeInt:
+		_, issues := parseIntBounded(val, p, minInt(0))
+		return issues
+	case shapeBool:
+		if val.Kind != KindBool {
+			return []Issue{{Path: p, Code: IssueInvalidType, Message: msgExpectedBool}}
+		}
+	case shapePercent:
+		_, issues := parseFloatBounded(val, p, rangeFloat(0, percentMax))
+		return issues
+	case shapeNonEmpty:
+		return nonEmptyIssues(val, p)
 	case shapeEnum:
 		if val.Kind != KindString || !slices.Contains(s.enum, val.Text) {
 			return []Issue{{Path: p, Code: IssueInvalidValue, Message: "expected one of " + strings.Join(s.enum, ", ")}}
 		}
-	case shapeList:
-		return validateListShape(val, p, s)
-	case shapeObject:
-		return validateObjectShape(val, p, s)
-	case shapeOneOf:
-		return validateOneOfShape(val, p, s)
+	case shapeList, shapeObject, shapeOneOf, shapeMap:
+		// validateShape handles composite shapes before it reaches this function.
+		return nil
 	}
 	return nil
 }
@@ -142,4 +179,22 @@ func extraFields(fields map[string]Value, known []string) map[string]Value {
 		}
 	}
 	return extra
+}
+
+const percentMax = 100
+
+func nonEmptyIssues(val Value, p Path) []Issue {
+	_, issues := nonEmptyString(val, p, nil)
+	return issues
+}
+
+func validateMapShape(val Value, p Path, s shape) []Issue {
+	if val.Kind != KindMap {
+		return []Issue{{Path: p, Code: IssueInvalidType, Message: msgExpectedObject}}
+	}
+	var issues []Issue
+	for name, item := range val.Fields {
+		issues = append(issues, validateShape(item, p.Append(KeySeg(name)), *s.item)...)
+	}
+	return issues
 }

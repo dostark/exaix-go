@@ -10,7 +10,6 @@ import (
 
 const (
 	// Config keys.
-	keyAction        = "action"
 	keyFallbackStep  = "fallbackStep"
 	keyBackoffMs     = "backoffMs"
 	keyCompensate    = "compensate"

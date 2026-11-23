@@ -60,3 +60,11 @@ type MCPConfig struct {
 	AuthTokenEnv           string
 	AuthTokenExpirySeconds int
 }
+
+func decodeMCPConfigValue(val Value, base Path) (MCPConfig, error) {
+	cfg, issues := decodeMCPConfig(val, defaultMCPConfig(), base, nil)
+	if len(issues) > 0 {
+		return MCPConfig{}, &ValidationError{Issues: issues}
+	}
+	return cfg, nil
+}

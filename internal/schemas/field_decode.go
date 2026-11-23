@@ -3,6 +3,7 @@ package schemas
 import (
 	"fmt"
 	"slices"
+	"strconv"
 )
 
 // optionalDecoded decodes an optional nested value with decode. A present value that fails
@@ -253,4 +254,42 @@ func decodeRequiredObject[T any](
 		return zero, append(issues, extractIssues(err)...)
 	}
 	return parsed, issues
+}
+
+// boolDefault reads an optional bool and applies fallback when the key is absent.
+func boolDefault(fields map[string]Value, key string, fallback bool, base Path, issues []Issue) (bool, []Issue) {
+	field, next := optionalBoolField(fields, key, base, issues)
+	return ApplyDefault(field, fallback), next
+}
+
+func itoa(n int) string { return strconv.Itoa(n) }
+
+// optionalUUID reads an optional UUID string.
+func optionalUUID(fields map[string]Value, key string, base Path, issues []Issue) (Field[string], []Issue) {
+	v, ok := fields[key]
+	if !ok {
+		return Absent[string](), issues
+	}
+	return optionalUUIDField(v, base.Append(KeySeg(key)), issues)
+}
+
+// requireNumberMap reads a required object whose values are numbers.
+func requireNumberMap(fields map[string]Value, key string, base Path, issues []Issue) (map[string]float64, []Issue) {
+	v, ok := fields[key]
+	p := base.Append(KeySeg(key))
+	if !ok || v.Kind != KindMap {
+		return nil, append(issues, Issue{Path: p, Code: IssueInvalidType, Message: msgExpectedObject})
+	}
+	out := make(map[string]float64, len(v.Fields))
+	for name, item := range v.Fields {
+		n, errs := parseNumber(item, p.Append(KeySeg(name)))
+		issues = append(issues, errs...)
+		out[name] = n
+	}
+	return out, issues
+}
+
+// oneOf builds a parser for a closed set of plain strings.
+func oneOf(label string, values ...string) func(string) (string, error) {
+	return func(raw string) (string, error) { return parseLocalEnum(label, raw, values...) }
 }

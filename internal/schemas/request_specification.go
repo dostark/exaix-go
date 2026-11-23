@@ -2,7 +2,6 @@ package schemas
 
 const (
 	// Config keys.
-	keySummary         = "summary"
 	keySuccessCriteria = "successCriteria"
 	keyIncludes        = "includes"
 	keyExcludes        = "excludes"

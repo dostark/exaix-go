@@ -198,3 +198,19 @@ func TestSkillTriggersSourceDecoder(t *testing.T) {
 	}
 	assertRejected(t, schema, `"other"`, "skill triggers source")
 }
+
+func TestDeclaredToolNameDecoder(t *testing.T) {
+	t.Parallel()
+	const schema = "tool_name.DeclaredToolNameSchema"
+
+	for _, name := range []string{"read_file", "search_text", "git_commit"} {
+		if _, err := decodeNamed(t, schema, `"`+name+`"`); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for _, bad := range []string{`"READ_FILE"`, `"read file"`, `""`, `7`} {
+		if _, err := decodeNamed(t, schema, bad); err == nil {
+			t.Errorf("%s must be rejected", bad)
+		}
+	}
+}

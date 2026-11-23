@@ -24,5 +24,13 @@ func Decoders() map[string]Decoder {
 	registerFlowNamespaceDecoders(registry)
 	registerFlowGateDecoders(registry)
 	registerFlowDecoders(registry)
+	registerMCPDecoders(registry)
+	registerToolResultDecoders(registry)
+	registerOpencodeConfigDecoders(registry)
+	registerPortalVerificationDecoders(registry)
+	registerPortalPermissionsDecoders(registry)
+	registerInputValidationDecoders(registry)
+	registerMemoryBankDecoders(registry)
+	registerPortalKnowledgeDecoders(registry)
 	return registry
 }
