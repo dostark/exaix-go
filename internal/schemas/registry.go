@@ -1,0 +1,12 @@
+package schemas
+
+// Decoder parses raw bytes under limits into a typed schema value.
+type Decoder func(raw []byte, limits Limits) (any, error)
+
+// Decoders builds and returns the registry of implemented schema decoders.
+func Decoders() map[string]Decoder {
+	registry := make(map[string]Decoder)
+	registerEnumDecoders(registry)
+	registerProvingDecoders(registry)
+	return registry
+}

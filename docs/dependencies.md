@@ -19,13 +19,16 @@ parser libraries above. The `default` rule in `.golangci.yml` enforces the list 
 
 ## Decision
 
-- **YAML:** use `goccy/go-yaml` with the presence-aware normalization in `tools/parsers`.
-  The wrapper keeps absent and null values distinct.
+- **YAML:** use `goccy/go-yaml`. The schema entry point accepts a single document.
+  The lexer checks its document markers and counts anchors and aliases before unmarshaling.
 - **TOML:** use `pelletier/go-toml/v2`. It preserves offset datetimes, local datetimes,
   local dates and local times, and it rejects duplicate keys.
-- **Validation:** a presence-aware wrapper is required because neither library alone
-  keeps absent and null distinct. The wrapper adds no transformation without a case in
-  [parser_cases.json](../port/decisions/parser_cases.json).
+- **Validation:** the schema entry points check input bytes before parsing. The TOML and YAML
+  entry points check depth and collection size while constructing the normalized value from
+  the parser result. The normalized value keeps absent and null distinct.
+- **JSON:** use `encoding/json/jsontext` to reject duplicate names and enforce depth and
+  collection limits during token decoding. Raw objects and maps preserve case-sensitive keys.
+  Typed schemas use case-sensitive field matching by default and can reject unknown members.
 - **Logging:** use standard-library `log/slog` from the pinned distribution. No external
   logging module is added.
 
@@ -40,6 +43,7 @@ parser libraries above. The `default` rule in `.golangci.yml` enforces the list 
 
 ## Evidence
 
-`tools/parsers` replays the cases in [parser_cases.json](../port/decisions/parser_cases.json). The tests reject a
+`tools/parsers` runs the cases in [parser_cases.json](../port/decisions/parser_cases.json)
+through the YAML and TOML schema entry points. The tests reject a
 seeded scalar coercion, a different error category and an unapproved difference. They also
 prove that missing and null remain distinct.

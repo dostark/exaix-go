@@ -1,0 +1,7 @@
+enabled = true
+extra_ignored_key = "stripped"
+
+[[policies]]
+policy_id = "secret-leak-check"
+description = "Blocks responses containing raw credentials."
+blueprint = "security-reviewer"

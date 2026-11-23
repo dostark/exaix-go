@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 func repoRoot(t *testing.T) string {
@@ -64,6 +67,15 @@ func TestDifferentErrorCategory(t *testing.T) {
 	item.Expected.Error = "semantic"
 	if err := run(document{Cases: []testCase{item}}); err == nil {
 		t.Fatal("different error category accepted")
+	}
+}
+
+func TestReplaySeparatesLimitsFromSyntax(t *testing.T) {
+	t.Parallel()
+	item := find(committed(t), "yaml-invalid")
+	item.Input = strings.Repeat(" ", schemas.MaxDocumentBytes+1)
+	if err := run(document{Cases: []testCase{item}}); err == nil {
+		t.Fatal("replay counted an input limit error as a syntax error")
 	}
 }
 

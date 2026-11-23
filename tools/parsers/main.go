@@ -10,16 +10,13 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"time"
 
-	"github.com/goccy/go-yaml"
-	"github.com/pelletier/go-toml/v2"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 const (
 	exitFailure = 1
 	schema      = 1
-	kindString  = "string"
 )
 
 type expected struct {
@@ -48,14 +45,7 @@ type document struct {
 	Cases         []testCase `json:"cases"`
 }
 
-type value struct {
-	Kind   string
-	Number string
-	Text   string
-	Bool   bool
-	Items  []value
-	Fields map[string]value
-}
+type value = schemas.Value
 
 func main() {
 	path := "port/decisions/parser_cases.json"
@@ -78,19 +68,19 @@ func fail(err error) {
 }
 
 func load(path string) (document, error) {
-	var value document
+	var doc document
 	// #nosec G304,G703 -- The case path is fixed under the repository root.
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return value, err
+		return doc, err
 	}
-	if err := json.Unmarshal(data, &value); err != nil {
-		return value, err
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return doc, err
 	}
-	if value.SchemaVersion != schema {
-		return value, errors.New("unsupported case schema")
+	if doc.SchemaVersion != schema {
+		return doc, errors.New("unsupported case schema")
 	}
-	return value, nil
+	return doc, nil
 }
 
 func run(cases document) error {
@@ -100,7 +90,7 @@ func run(cases document) error {
 		}
 		actual, err := parseCase(item)
 		if err != nil {
-			if item.Expected.Kind == "error" && item.Expected.Error == "syntax" {
+			if item.Expected.Kind == "error" && item.Expected.Error == "syntax" && isSyntaxError(err) {
 				continue
 			}
 			return fmt.Errorf("%s: %w", item.ID, err)
@@ -115,82 +105,28 @@ func run(cases document) error {
 	return nil
 }
 
+func isSyntaxError(err error) bool {
+	var validation *schemas.ValidationError
+	return errors.As(err, &validation) &&
+		len(validation.Issues) == 1 && validation.Issues[0].Code == schemas.IssueSyntaxError
+}
+
 func parseCase(item testCase) (value, error) {
+	var decoded value
+	var err error
+	limits := schemas.DefaultLimits()
 	switch item.Parser {
 	case "yaml":
-		var decoded any
-		if err := yaml.Unmarshal([]byte(item.Input), &decoded); err != nil {
-			return value{}, fmt.Errorf("yaml: %w", err)
-		}
-		return selectPath(normalize(decoded), item.Path), nil
+		decoded, err = schemas.DecodeYAML([]byte(item.Input), limits)
 	case "toml":
-		var decoded map[string]any
-		if err := toml.Unmarshal([]byte(item.Input), &decoded); err != nil {
-			return value{}, fmt.Errorf("toml: %w", err)
-		}
-		return selectPath(normalize(decoded), item.Path), nil
+		decoded, err = schemas.DecodeTOML([]byte(item.Input), limits)
 	default:
 		return value{}, fmt.Errorf("unknown parser %s", item.Parser)
 	}
-}
-
-func selectPath(current value, path []string) value {
-	for _, key := range path {
-		next, ok := current.Fields[key]
-		if !ok {
-			return value{Kind: "absent"}
-		}
-		current = next
+	if err != nil {
+		return value{}, err
 	}
-	return current
-}
-
-func normalize(raw any) value {
-	switch item := raw.(type) {
-	case nil:
-		return value{Kind: "null"}
-	case string:
-		return value{Kind: kindString, Text: item}
-	case bool:
-		return value{Kind: "bool", Bool: item}
-	case map[string]any:
-		fields := map[string]value{}
-		for key, child := range item {
-			fields[key] = normalize(child)
-		}
-		return value{Kind: "map", Fields: fields}
-	case []any:
-		items := make([]value, 0, len(item))
-		for _, child := range item {
-			items = append(items, normalize(child))
-		}
-		return value{Kind: "list", Items: items}
-	default:
-		return normalizeScalar(item)
-	}
-}
-
-func normalizeScalar(raw any) value {
-	switch item := raw.(type) {
-	case int:
-		return value{Kind: "int", Number: strconv.Itoa(item)}
-	case int64:
-		return value{Kind: "int", Number: strconv.FormatInt(item, 10)}
-	case uint64:
-		return value{Kind: "int", Number: strconv.FormatUint(item, 10)}
-	case float64:
-		return value{Kind: "float", Number: strconv.FormatFloat(item, 'g', -1, 64)}
-	case time.Time:
-		return value{Kind: "datetime", Text: item.UTC().Format(time.RFC3339)}
-	case toml.LocalDateTime:
-		return value{Kind: "local_datetime", Text: item.String()}
-	case toml.LocalDate:
-		return value{Kind: "date", Text: item.String()}
-	case toml.LocalTime:
-		return value{Kind: "time", Text: item.String()}
-	default:
-		return value{Kind: kindString, Text: fmt.Sprint(item)}
-	}
+	return schemas.SelectPath(decoded, item.Path), nil
 }
 
 func compare(want expected, got value) error {
@@ -200,7 +136,7 @@ func compare(want expected, got value) error {
 	switch want.Kind {
 	case "null", "absent":
 		return nil
-	case kindString:
+	case schemas.KindString:
 		return compareString(want, got.Text)
 	case "bool":
 		return compareBool(want, got.Bool)

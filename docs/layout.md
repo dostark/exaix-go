@@ -5,7 +5,7 @@ The reserved trees are:
 | Tree                   | Rule                                                                                       |
 | ---------------------- | ------------------------------------------------------------------------------------------ |
 | `internal/leaf`        | Imports no internal package. Standard library only.                                        |
-| `internal/schemas`     | Imports only `internal/leaf` from this module.                                             |
+| `internal/schemas`     | Imports only `internal/leaf`, the standard library, `github.com/goccy/go-yaml` and `github.com/pelletier/go-toml/v2`. |
 | `internal/core/l0`     | May import lower internal packages except `internal/core/l1`. Imports no `os`, `net`, `os/exec` or `syscall`. |
 | `internal/core/l1`     | May use the lower layers. It is the boundary that may read platform state.                  |
 | `cmd/exaix_native`     | The only package tree that may contain `import "C"`.                                        |
@@ -47,7 +47,7 @@ holds no interface and no logic beyond decoding and validation.
   import fan-in of every consumer. One package keeps these references free and keeps the
   dependency one-way: leaf, then schemas, then core.
 - **Why separate from `core`.** Decoding is the trust boundary for untrusted input. It
-  bounds bytes and nesting, rejects duplicate, unknown and case-variant fields, and
+  bounds bytes and nesting, rejects duplicate keys, rejects unknown fields in strict schemas, and
   distinguishes an absent value from a zero value. A small package with no I/O and no
   logic is easy to audit. Mixed into `core`, the same code would sit inside larger
   packages.

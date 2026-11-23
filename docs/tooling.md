@@ -113,10 +113,11 @@ The set also holds these checks: `errorlint`,
 `gochecknoinits`, `gocheckcompilerdirectives` and `gomoddirectives`. `govet` runs every
 analyzer except `fieldalignment`. `staticcheck` runs every check group.
 
-`depguard` allows `leaf` only the standard library, `schemas` the standard library and
-`internal/leaf`, and `l0` everything except `internal/core/l1`, as described in
-[layout.md](layout.md). All other code may import only the standard library, this module,
-`github.com/goccy/go-yaml` and `github.com/pelletier/go-toml/v2`. A new dependency needs
+`depguard` allows `leaf` only the standard library, `schemas` the standard library,
+`internal/leaf`, `github.com/goccy/go-yaml` and `github.com/pelletier/go-toml/v2`, and `l0`
+everything except `internal/core/l1`, as described in [layout.md](layout.md). All other code
+may import only the standard library, this module, `github.com/goccy/go-yaml` and
+`github.com/pelletier/go-toml/v2`. A new dependency needs
 an entry in [dependencies.md](dependencies.md) and in the `default` rule in the same
 commit.
 
