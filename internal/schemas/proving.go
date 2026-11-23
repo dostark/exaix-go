@@ -1,14 +1,18 @@
 package schemas
 
 import (
+	"errors"
 	"fmt"
+	"math"
 	"strconv"
+	"unicode/utf16"
 
 	"github.com/dostark/exaix-go/internal/leaf"
 )
 
 const (
 	maxStepTitleLength       = 200
+	maxSafeInteger           = 1<<53 - 1
 	defaultAgentRole         = "senior-coder"
 	defaultCheckInterval     = 1
 	defaultGuardrailSlot     = leaf.VotingModelSlotFast
@@ -81,6 +85,7 @@ type StepManifestAcceptance struct {
 }
 
 // StepManifest holds one phase-plan step-manifest YAML block.
+// A title holds at most 200 UTF-16 code units. Step numbers are positive safe integers.
 type StepManifest struct {
 	Step         int
 	Title        string
@@ -159,10 +164,7 @@ func decodeGuardrailConfigValue(val Value, base Path) (GuardrailConfig, error) {
 }
 
 func optionalBool(fields map[string]Value, key string, fallback bool, base Path, issues []Issue) (bool, []Issue) {
-	v, ok := fields[key]
-	if !ok {
-		return fallback, issues
-	}
+	v := ApplyDefault(objectField(fields, key), Value{Kind: KindBool, Bool: fallback})
 	if v.Kind != KindBool {
 		return fallback, append(issues, Issue{
 			Path: base.Append(KeySeg(key)), Code: IssueInvalidType, Message: msgExpectedBool,
@@ -237,7 +239,7 @@ func DecodeStepManifest(raw []byte, limits Limits) (StepManifest, error) {
 	}
 	known := []string{"step", "title", "agent_role", "skills", "portal", "target_branch", "depends_on", "acceptance"}
 	kept, _ := ValidateObjectKeys(val.Fields, known, UnknownKeysStrip, nil)
-	out := StepManifest{AgentRole: defaultAgentRole}
+	var out StepManifest
 	var issues []Issue
 	stepVal, ok := kept["step"]
 	if !ok {
@@ -248,10 +250,9 @@ func DecodeStepManifest(raw []byte, limits Limits) (StepManifest, error) {
 		out.Step = n
 	}
 	out.Title, issues = requireNonEmptyString(kept, "title", nil, issues)
-	if len(out.Title) > maxStepTitleLength {
-		issues = append(issues, Issue{Path: Path{KeySeg("title")}, Code: IssueTooBig, Message: "exceeds 200 chars"})
-	}
-	out.AgentRole, issues = optionalNonEmptyString(kept, "agent_role", out.AgentRole, nil, issues)
+	issues = append(issues, ApplyRefines(out.Title, Path{KeySeg("title")}, checkStepTitleLength)...)
+	role := ApplyDefault(objectField(kept, "agent_role"), Value{Kind: KindString, Text: defaultAgentRole})
+	out.AgentRole, issues = nonEmptyString(role, Path{KeySeg("agent_role")}, issues)
 	out.Portal, issues = optionalNonEmptyString(kept, "portal", "", nil, issues)
 	out.TargetBranch, issues = optionalNonEmptyString(kept, "target_branch", "", nil, issues)
 	out.Skills, issues = optionalStringSlice(kept, "skills", nil, issues)
@@ -263,10 +264,34 @@ func DecodeStepManifest(raw []byte, limits Limits) (StepManifest, error) {
 	return out, nil
 }
 
+func checkStepTitleLength(title string, path Path) []Issue {
+	length := 0
+	for _, r := range title {
+		length += utf16.RuneLen(r)
+	}
+	if length <= maxStepTitleLength {
+		return nil
+	}
+	return []Issue{{Path: path, Code: IssueTooBig, Message: fmt.Sprintf("exceeds %d chars", maxStepTitleLength)}}
+}
+
+func objectField(fields map[string]Value, key string) Field[Value] {
+	value, ok := fields[key]
+	if !ok {
+		return Absent[Value]()
+	}
+	if value.Kind == KindNull {
+		return Null[Value]()
+	}
+	return Set(value)
+}
+
 func requireNonEmptyString(fields map[string]Value, key string, base Path, issues []Issue) (string, []Issue) {
-	p := base.Append(KeySeg(key))
-	v, ok := fields[key]
-	if !ok || v.Kind != KindString {
+	return nonEmptyString(fields[key], base.Append(KeySeg(key)), issues)
+}
+
+func nonEmptyString(v Value, p Path, issues []Issue) (string, []Issue) {
+	if v.Kind != KindString {
 		return "", append(issues, Issue{Path: p, Code: IssueInvalidType, Message: msgExpectedString})
 	}
 	if v.Text == "" {
@@ -351,43 +376,49 @@ func optionalStepAcceptance(
 }
 
 func parsePositiveInt(val Value, path Path) (int, error) {
-	if val.Kind != KindInt {
+	if val.Kind != KindInt && val.Kind != KindFloat {
 		return 0, &ValidationError{Issues: []Issue{{Path: path, Code: IssueInvalidType, Message: "expected integer"}}}
 	}
-	n, err := strconv.Atoi(val.Number)
-	if err != nil || n <= 0 {
-		return 0, &ValidationError{Issues: []Issue{{Path: path, Code: IssueTooSmall, Message: "must be positive"}}}
+	number, err := strconv.ParseFloat(val.Number, floatBits)
+	if err != nil || math.IsInf(number, 0) || math.Trunc(number) != number {
+		return 0, &ValidationError{Issues: []Issue{{Path: path, Code: IssueInvalidType, Message: "expected integer"}}}
 	}
-	return n, nil
+	if number > maxSafeInteger {
+		return 0, &ValidationError{Issues: []Issue{{
+			Path: path, Code: IssueTooBig, Message: "exceeds safe integer range",
+		}}}
+	}
+	if number <= 0 {
+		return 0, &ValidationError{Issues: nonPositiveIntegerIssues(number, path)}
+	}
+	return int(number), nil
+}
+
+func nonPositiveIntegerIssues(number float64, path Path) []Issue {
+	positive := Issue{Path: path, Code: IssueTooSmall, Message: "must be positive"}
+	if number < -maxSafeInteger {
+		return []Issue{{Path: path, Code: IssueTooSmall, Message: "below safe integer range"}, positive}
+	}
+	return []Issue{positive}
 }
 
 func parseEnumField[T ~string](val Value, path Path, parse func(string) (T, error)) (T, error) {
 	if val.Kind != KindString {
-		return "", &ValidationError{Issues: []Issue{{Path: path, Code: IssueInvalidType, Message: msgExpectedString}}}
+		return "", &ValidationError{Issues: []Issue{{Path: path, Code: IssueInvalidValue, Message: msgExpectedString}}}
 	}
 	parsed, err := parse(val.Text)
 	if err != nil {
-		return "", &ValidationError{Issues: []Issue{{Path: path, Code: IssueInvalidEnumValue, Message: err.Error()}}}
+		return "", &ValidationError{Issues: []Issue{{Path: path, Code: IssueInvalidValue, Message: err.Error()}}}
 	}
 	return parsed, nil
 }
 
 func extractIssues(err error) []Issue {
-	var verr *ValidationError
 	if err == nil {
 		return nil
 	}
-	if ok := asValidationError(err, &verr); ok {
+	if verr, ok := errors.AsType[*ValidationError](err); ok {
 		return verr.Issues
 	}
 	return []Issue{{Code: IssueCustom, Message: err.Error()}}
-}
-
-func asValidationError(err error, target **ValidationError) bool {
-	verr, ok := err.(*ValidationError) //nolint:errorlint // ValidationError is constructed locally without wrapping.
-	if !ok {
-		return false
-	}
-	*target = verr
-	return true
 }

@@ -1,0 +1,4 @@
+# Policy excerpt with optional fields omitted.
+policy_id = "safety-policy"
+description = "Detect harmful content in agent output"
+blueprint = "guardrail/safety"

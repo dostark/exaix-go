@@ -1,13 +1,2 @@
-step: 5
-title: "Decoding engine and front doors"
-agent_role: senior-coder
-skills: [go-development, go-tdd-workflow, doc]
-portal: exaix-self
-target_branch: feat/phase-247
-depends_on: [3, 4]
-acceptance:
-  tests:
-    - "an omitted field differs from a zero value"
-    - "every front door rejects an oversized, deeply nested, duplicate and alias-bomb input"
-  outcomes:
-    - "Decoders share presence, default, issue and bound mechanics"
+step: 2
+title: Second step

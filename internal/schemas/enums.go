@@ -8,18 +8,9 @@ func stringEnumDecoder[T ~string](parse func(string) (T, error)) Decoder {
 		if err != nil {
 			return nil, err
 		}
-		if val.Kind != KindString {
-			return nil, &ValidationError{Issues: []Issue{{
-				Code:    IssueInvalidType,
-				Message: "expected string, got " + val.Kind,
-			}}}
-		}
-		parsed, err := parse(val.Text)
+		parsed, err := parseEnumField(val, nil, parse)
 		if err != nil {
-			return nil, &ValidationError{Issues: []Issue{{
-				Code:    IssueInvalidEnumValue,
-				Message: err.Error(),
-			}}}
+			return nil, err
 		}
 		return parsed, nil
 	}

@@ -1,6 +1,7 @@
 package schemas
 
 import (
+	"reflect"
 	"testing"
 )
 
@@ -49,8 +50,9 @@ func TestDefaultAppliesBeforeValidation(t *testing.T) {
 func TestStrictModeRejectsUnknownKeyWithPath(t *testing.T) {
 	t.Parallel()
 	obj := map[string]Value{
-		"known": {Kind: KindString, Text: "ok"},
-		"extra": {Kind: KindInt, Number: "1"},
+		"known":   {Kind: KindString, Text: "ok"},
+		"extra":   {Kind: KindInt, Number: "1"},
+		"another": {Kind: KindNull},
 	}
 	_, issues := ValidateObjectKeys(obj, []string{"known"}, UnknownKeysStrict, Path{KeySeg("root")})
 	if len(issues) != 1 {
@@ -59,8 +61,11 @@ func TestStrictModeRejectsUnknownKeyWithPath(t *testing.T) {
 	if issues[0].Code != IssueUnrecognizedKeys {
 		t.Fatalf("got code %q, want %q", issues[0].Code, IssueUnrecognizedKeys)
 	}
-	if got := issues[0].Path.String(); got != "root.extra" {
-		t.Fatalf("got path %q, want %q", got, "root.extra")
+	if got := issues[0].Path.String(); got != "root" {
+		t.Fatalf("got path %q, want root", got)
+	}
+	if got := issues[0].Keys; !reflect.DeepEqual(got, []string{"another", "extra"}) {
+		t.Fatalf("got unknown keys %v", got)
 	}
 }
 

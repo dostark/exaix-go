@@ -1,7 +1,10 @@
-enabled = true
-extra_ignored_key = "stripped"
+# Guardrail block from the documented exa.config.toml example.
+enabled = false
+check_interval_iterations = 1
+screen_final_output = true
 
 [[policies]]
-policy_id = "secret-leak-check"
-description = "Blocks responses containing raw credentials."
-blueprint = "security-reviewer"
+policy_id = "safety-policy"
+description = "Detect harmful content in agent output"
+blueprint = "guardrail/safety"
+severity = "block"

@@ -12,7 +12,7 @@ type IssueCode string
 // IssueCode values mirror Zod issue codes plus front-door limit and syntax failures.
 const (
 	IssueInvalidType      IssueCode = "invalid_type"
-	IssueInvalidEnumValue IssueCode = "invalid_enum_value"
+	IssueInvalidValue     IssueCode = "invalid_value"
 	IssueUnrecognizedKeys IssueCode = "unrecognized_keys"
 	IssueTooSmall         IssueCode = "too_small"
 	IssueTooBig           IssueCode = "too_big"
@@ -73,6 +73,7 @@ type Issue struct {
 	Path    Path
 	Code    IssueCode
 	Message string
+	Keys    []string // Unknown member names for an unrecognized-keys issue.
 }
 
 // ValidationError collects one or more structured validation issues.

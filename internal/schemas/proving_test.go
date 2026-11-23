@@ -1,69 +1,123 @@
 package schemas
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 )
 
-func TestProvingSchemasRegistered(t *testing.T) {
+const (
+	manifestDecoder   = "step_manifest.StepManifestSchema"
+	policyDecoder     = "guardrail.GuardrailPolicySchema"
+	guardrailDecoder  = "guardrail.GuardrailConfigSchema"
+	severityDecoder   = "guardrail.GuardrailSeveritySchema"
+	permissionDecoder = "opencode_config.OpencodePermissionValueSchema"
+)
+
+func TestProvingDecodersUseSourceFixtures(t *testing.T) {
 	t.Parallel()
-	decoders := Decoders()
-	required := []string{
-		"guardrail.GuardrailSeveritySchema",
-		"guardrail.GuardrailPolicySchema",
-		"guardrail.GuardrailConfigSchema",
-		"opencode_config.OpencodePermissionValueSchema",
-		"step_manifest.StepManifestSchema",
+	policy := GuardrailPolicy{
+		PolicyID: "safety-policy", Description: "Detect harmful content in agent output",
+		Blueprint: "guardrail/safety", ModelSlot: "fast", Severity: "block",
 	}
-	for _, name := range required {
-		if _, ok := decoders[name]; !ok {
-			t.Fatalf("Decoders() missing proving schema %q", name)
-		}
+	tests := []struct {
+		name, decoder, file string
+		want                any
+	}{
+		{"manifest", manifestDecoder, "step_manifest.yaml", StepManifest{
+			Step: 2, Title: "Second step", AgentRole: "senior-coder",
+		}},
+		{"policy", policyDecoder, "guardrail_policy.toml", policy},
+		{"documented config", guardrailDecoder, "guardrail_config.toml", GuardrailConfig{
+			Policies: []GuardrailPolicy{policy}, CheckIntervalIterations: 1, ScreenFinalOutput: true,
+		}},
+		{"explicit config", guardrailDecoder, "guardrail_explicit.toml", GuardrailConfig{
+			Enabled: true, CheckIntervalIterations: 2, Policies: []GuardrailPolicy{{
+				PolicyID: "test-policy", Description: "Test policy", Blueprint: "test-blueprint",
+				ModelSlot: "fast", Severity: "block",
+			}},
+		}},
+		{"severity", severityDecoder, "guardrail_severity.json", GuardrailSeverity("warn")},
+		{"permission", permissionDecoder, "opencode_permission.json", OpencodePermissionValue("deny")},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			raw, err := os.ReadFile(filepath.Join("testdata", "proving", tc.file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := registeredDecoder(t, tc.decoder)(raw, DefaultLimits())
+			if err != nil || !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("decoded %s as %#v, error %v, want %#v", tc.file, got, err, tc.want)
+			}
+		})
 	}
 }
 
-func TestProvingStepManifestRealFile(t *testing.T) {
+func TestProvingDecoderContracts(t *testing.T) {
 	t.Parallel()
-	raw, err := os.ReadFile(filepath.Join("testdata", "proving", "step_manifest.yaml"))
-	if err != nil {
-		t.Fatalf("read fixture: %v", err)
+	tests := []struct {
+		name, decoder, raw, path string
+		code                     IssueCode
+	}{
+		{
+			"title above UTF-16 limit", manifestDecoder,
+			"step: 1\ntitle: " + strings.Repeat("😀", 101), "title", "too_big",
+		},
+		{"step above safe range", manifestDecoder, "step: 9007199254740992\ntitle: ok", "step", "too_big"},
+		{"fractional step", manifestDecoder, "step: 1.5\ntitle: ok", "step", "invalid_type"},
+		{"explicit null role", manifestDecoder, "step: 1\ntitle: ok\nagent_role: null", "agent_role", "invalid_type"},
+		{"empty role", manifestDecoder, "step: 1\ntitle: ok\nagent_role: ''", "agent_role", "too_small"},
+		{"dependency index", manifestDecoder, "step: 1\ntitle: ok\ndepends_on: [1, 0]", "depends_on[1]", "too_small"},
+		{"wrong severity", severityDecoder, `"bad"`, "", "invalid_value"},
+		{"nonstring permission", permissionDecoder, `false`, "", "invalid_value"},
+		{
+			"policy slot", policyDecoder,
+			"policy_id='p'\ndescription='d'\nblueprint='b'\nmodel_slot='bad'", "model_slot", "invalid_value",
+		},
+		{
+			"policy item", guardrailDecoder,
+			"[[policies]]\npolicy_id='p'\ndescription='d'\nblueprint='b'\nseverity='bad'",
+			"policies[0].severity", "invalid_value",
+		},
+		{"zero interval", guardrailDecoder, "check_interval_iterations=0", "check_interval_iterations", "too_small"},
 	}
-	got, err := DecodeStepManifest(raw, DefaultLimits())
-	if err != nil {
-		t.Fatalf("DecodeStepManifest: %v", err)
-	}
-	if got.Step != 5 || got.AgentRole != "senior-coder" || got.Portal != "exaix-self" {
-		t.Fatalf("unexpected manifest: %+v", got)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := registeredDecoder(t, tc.decoder)([]byte(tc.raw), DefaultLimits())
+			validation, ok := errors.AsType[*ValidationError](err)
+			if !ok || len(validation.Issues) != 1 {
+				t.Fatalf("got %v, want one issue", err)
+			}
+			issue := validation.Issues[0]
+			if issue.Code != tc.code || issue.Path.String() != tc.path {
+				t.Fatalf("got %+v, want %q at %q", issue, tc.code, tc.path)
+			}
+		})
 	}
 }
 
-func TestProvingGuardrailConfigRealFile(t *testing.T) {
+func TestManifestAcceptsReferenceNumberAndTitleBoundaries(t *testing.T) {
 	t.Parallel()
-	raw, err := os.ReadFile(filepath.Join("testdata", "proving", "guardrail_config.toml"))
-	if err != nil {
-		t.Fatalf("read fixture: %v", err)
-	}
-	got, err := DecodeGuardrailConfig(raw, DefaultLimits())
-	if err != nil {
-		t.Fatalf("DecodeGuardrailConfig: %v", err)
-	}
-	if !got.Enabled || got.CheckIntervalIterations != 1 || !got.ScreenFinalOutput || len(got.Policies) != 1 {
-		t.Fatalf("unexpected guardrail config: %+v", got)
-	}
-	if got.Policies[0].ModelSlot != "fast" || got.Policies[0].Severity != GuardrailSeverityBlock {
-		t.Fatalf("unexpected policy defaults: %+v", got.Policies[0])
+	title := strings.Repeat("😀", 100)
+	raw := []byte("step: 1.0\ntitle: " + title + "\ndepends_on: [9007199254740991]\nagent_role: reviewer")
+	result, err := registeredDecoder(t, manifestDecoder)(raw, DefaultLimits())
+	want := StepManifest{Step: 1, Title: title, AgentRole: "reviewer", DependsOn: []int{9007199254740991}}
+	if err != nil || !reflect.DeepEqual(result, want) {
+		t.Fatalf("got %#v, error %v, want %#v", result, err, want)
 	}
 }
 
-func TestProvingOpencodePermissionValue(t *testing.T) {
-	t.Parallel()
-	decoder := Decoders()["opencode_config.OpencodePermissionValueSchema"]
-	val, err := decoder([]byte(`"ask"`), DefaultLimits())
-	if err != nil || val != OpencodePermissionAsk {
-		t.Fatalf("got (%v, %v), want (%q, nil)", val, err, OpencodePermissionAsk)
+func registeredDecoder(t *testing.T, name string) Decoder {
+	t.Helper()
+	decoder, ok := Decoders()[name]
+	if !ok {
+		t.Fatalf("missing decoder %q", name)
 	}
-	if _, err := decoder([]byte(`"bogus"`), DefaultLimits()); err == nil {
-		t.Fatal("accepted invalid opencode permission value")
-	}
+	return decoder
 }

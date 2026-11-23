@@ -1,0 +1,9 @@
+enabled = true
+check_interval_iterations = 2
+screen_final_output = false
+
+[[policies]]
+policy_id = "test-policy"
+description = "Test policy"
+blueprint = "test-blueprint"
+severity = "block"

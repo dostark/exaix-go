@@ -41,13 +41,10 @@ func ValidateObjectKeys(
 		return kept, nil
 	}
 	slices.Sort(unknown)
-	issues := make([]Issue, 0, len(unknown))
-	for _, key := range unknown {
-		issues = append(issues, Issue{
-			Path:    base.Append(KeySeg(key)),
-			Code:    IssueUnrecognizedKeys,
-			Message: fmt.Sprintf("unrecognized key %q", key),
-		})
-	}
-	return kept, issues
+	return kept, []Issue{{
+		Path:    base,
+		Code:    IssueUnrecognizedKeys,
+		Message: fmt.Sprintf("unrecognized keys %q", unknown),
+		Keys:    unknown,
+	}}
 }
