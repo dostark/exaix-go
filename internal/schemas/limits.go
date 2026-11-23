@@ -10,11 +10,6 @@ const (
 	MaxYAMLAliases       = 10
 )
 
-const (
-	objectCollection = "object"
-	listCollection   = "list"
-)
-
 // Limits holds the byte, nesting, collection, and YAML alias bounds for a decode call.
 type Limits struct {
 	MaxDocumentBytes     int

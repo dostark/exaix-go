@@ -9,45 +9,53 @@ import (
 )
 
 const (
-	defaultSkillsMaxPerRequest      = 5
-	defaultSkillsMatchThreshold     = 0.3
+	// Config keys.
+	keyRoots          = "roots"
+	keyPath           = "path"
+	keyMaxPrice       = "max_price"
+	keyMandatoryRules = "mandatory_rules"
+	keyQuantizations  = "quantizations"
+	keySiteURL        = "site_url"
+
+	// Defaults.
+	defaultOpenRouterKeyEnv   = "OPENROUTER_API_KEY"
+	defaultOpenRouterSiteName = "Exaix"
+	defaultOpenRouterSiteURL  = "https://exaix.dev"
+
+	// Flow.
+	defaultFlowMaxGateEvals = 10
+	minFlowGateEvals        = 2
+	maxFlowGateEvals        = 100
+	minFlowNsPromptBytes    = 1024
+	maxFlowNsPromptBytes    = 65536
+
+	// OpenRouter.
+	maxOpenRouterModels = 3
+
+	// Skills.
 	defaultSkillsContextBudgetChars = 32000
+	defaultSkillsMaxKeywords        = 32
+	maxSkillsKeywords               = 256
 	defaultSkillsMainMaxBytes       = 262144
-	defaultSkillsSidecarMaxBytes    = 65536
+	minSkillsMainMaxBytes           = 1024
+	maxSkillsMainMaxBytes           = 4194304
+	defaultSkillsMatchThreshold     = 0.3
+	defaultSkillsMaxPerRequest      = 5
 	defaultSkillsRefMaxBytes        = 65536
 	defaultSkillsRefMaxChars        = 16384
 	defaultSkillsRefMaxCount        = 16
+	maxSkillsRefCount               = 256
 	defaultSkillsRefTotalMaxBytes   = 262144
-	defaultSkillsSnapshotMaxBytes   = 524288
-	defaultSkillsMinWordChars       = 4
-	defaultSkillsMaxKeywords        = 32
 	defaultSkillsKeywordSaturation  = 2
-	minSkillsMainMaxBytes           = 1024
-	maxSkillsMainMaxBytes           = 4194304
+	maxSkillsSaturation             = 20
+	defaultSkillsSidecarMaxBytes    = 65536
 	minSkillsSidecarBytes           = 256
 	maxSkillsSidecarBytes           = 1048576
-	maxSkillsRefCount               = 256
+	defaultSkillsSnapshotMaxBytes   = 524288
 	maxSkillsSnapshotBytes          = 8388608
+	defaultSkillsMinWordChars       = 4
 	minSkillsWordChars              = 2
 	maxSkillsWordChars              = 16
-	maxSkillsKeywords               = 256
-	maxSkillsSaturation             = 20
-	defaultFlowMaxGateEvals         = 10
-	defaultOpenRouterKeyEnv         = "OPENROUTER_API_KEY"
-	defaultOpenRouterSiteName       = "Exaix"
-	defaultOpenRouterSiteURL        = "https://exaix.dev"
-	maxOpenRouterModels             = 3
-	keySkills                       = "skills"
-	keyFlow                         = "flow"
-	keyAIOpenRouter                 = "ai_openrouter"
-	keyHitl                         = "hitl"
-	keyRoots                        = "roots"
-	keyPath                         = "path"
-	keyRouting                      = "routing"
-	keyMaxPrice                     = "max_price"
-	keyMandatoryRules               = "mandatory_rules"
-	keyQuantizations                = "quantizations"
-	keySiteURL                      = "site_url"
 )
 
 // SkillConfigRoot holds one ordered skill root entry under [skills.roots].
@@ -291,6 +299,85 @@ func decodeFlowConfigValue(val Value, base Path) (FlowConfig, error) {
 		return FlowConfig{}, &ValidationError{Issues: issues}
 	}
 	return out, nil
+}
+
+// DecodeOpenRouterOptions decodes an OpenRouter provider-options value from Config.ProviderOptions.
+func DecodeOpenRouterOptions(val Value) (AIOpenRouterConfig, error) {
+	cfg, issues := decodeAIOpenRouterConfig(val, defaultAIOpenRouterConfig(), nil, nil)
+	if len(issues) > 0 {
+		return AIOpenRouterConfig{}, &ValidationError{Issues: issues}
+	}
+	return cfg, nil
+}
+
+func decodeProviderOptions(
+	kept map[string]Value,
+	base Path,
+	issues []Issue,
+) (map[string]Value, []Issue) {
+	specs := []struct {
+		section  string
+		provider string
+		validate func(Value, Path, []Issue) []Issue
+	}{
+		{
+			section:  keyAIOpenRouter,
+			provider: string(leaf.ProviderOpenRouter),
+			validate: func(v Value, p Path, iss []Issue) []Issue {
+				_, next := decodeAIOpenRouterConfig(v, defaultAIOpenRouterConfig(), p, iss)
+				return next
+			},
+		},
+		{
+			section:  keyAIAnthropic,
+			provider: string(leaf.ProviderAnthropic),
+			validate: validateAIAnthropicOptions,
+		},
+		{
+			section:  keyAIVertex,
+			provider: string(leaf.ProviderVertex),
+			validate: validateAIVertexOptions,
+		},
+	}
+	var out map[string]Value
+	for _, spec := range specs {
+		v, ok := kept[spec.section]
+		if !ok {
+			continue
+		}
+		issues = spec.validate(v, base.Append(KeySeg(spec.section)), issues)
+		if out == nil {
+			out = make(map[string]Value)
+		}
+		out[spec.provider] = v
+	}
+	return out, issues
+}
+
+func validateAIAnthropicOptions(val Value, base Path, issues []Issue) []Issue {
+	known := []string{"api_version", keyDefaultModel, "max_tokens_default", "thinking_default"}
+	kept, kIssues := decodeObjectKeys(val, known, UnknownKeysStrip, base)
+	issues = append(issues, kIssues...)
+	if val.Kind != KindMap {
+		return issues
+	}
+	_, issues = optionalStringField(kept, "api_version", base, issues)
+	_, issues = optionalStringField(kept, keyDefaultModel, base, issues)
+	_, issues = optionalFloatField(kept, "max_tokens_default", posFloat(), base, issues)
+	_, issues = optionalBoolField(kept, "thinking_default", base, issues)
+	return issues
+}
+
+func validateAIVertexOptions(val Value, base Path, issues []Issue) []Issue {
+	known := []string{"service_account_env", "region"}
+	kept, kIssues := decodeObjectKeys(val, known, UnknownKeysStrip, base)
+	issues = append(issues, kIssues...)
+	if val.Kind != KindMap {
+		return issues
+	}
+	_, issues = optionalStringField(kept, "service_account_env", base, issues)
+	_, issues = optionalStringField(kept, "region", base, issues)
+	return issues
 }
 
 func defaultAIOpenRouterConfig() AIOpenRouterConfig {

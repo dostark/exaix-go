@@ -94,9 +94,29 @@ func NewPlanner(logger *slog.Logger, store Store) *Planner {
   )
   ```
 
-- Keep a package's constants in one `const` block at the top of the file that uses them. Move
-  them to `constants.go` when more than one file uses them. A constant that only tests use
-  stays in a `_test.go` file.
+- Place a constant by who uses it:
+  - A constant that one file uses lives in the `const` block at the top of that file.
+  - A constant that two or more files use lives in `constants.go`. An exported constant stays
+    beside the API it bounds, such as the limits in `limits.go`.
+  - A constant that only tests use stays in a `_test.go` file.
+  - A typed constant belongs to a closed set. It stays in its own block next to its type.
+- Group the untyped constants of a block under a one-line comment that names the group, such
+  as `// Config keys.` or `// Agents.` Put string constants first, by kind:
+  - `// Config keys.`: the `key*` names of fields in the configuration document. Keep keys of
+    one section together.
+  - `// Defaults.`: the `default*` string and boolean defaults.
+  - `// Names.`: other fixed names and identifiers.
+  - `// Patterns.`: regular expressions, named `*Pattern`.
+  - `// Messages.`: shared issue texts, named `msg*`.
+- Put numeric constants after the strings, grouped by domain, such as `// Agents.` or
+  `// Dogfood context.` Put each setting's `default*` constant next to its `min*` and `max*`
+  bounds. Keep one setting in one group.
+- Three or more untyped constants that share a leading word have one role. Make them a named
+  type with typed constants, or a struct or layout value. A set of numbers that fills a table
+  may stay untyped only when the magic-number lint rejects inline literals. Record that
+  exception, with its reason, in `setAllowances` in `internal/schemas`.
+- `TestConstantsFollowLayoutRules` and `TestUntypedConstantSetsAreTypes` in `internal/schemas`
+  enforce the placement rule and the set rule. Grouping inside a block is a review rule.
 - A user-tunable default is a named constant in the package that owns it. Never write it
   inline at the call site. Go has no configuration registry yet, so a tunable default has no
   registration step.

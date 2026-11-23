@@ -7,75 +7,66 @@ import (
 )
 
 const (
-	compatibleByteLimitCeiling    = 64 * 1024 * 1024
+	compatibleSelfHostedProfile = CompatibleChatProfile("self-hosted")
+	defaultMockStrategy         = leaf.MockStrategyRecorded
+	defaultAIProvider           = string(leaf.ProviderMock)
+	defaultSessionLaunchMode    = SessionLaunchModeAdvisory
+	defaultCodexSandbox         = CodexSandboxReadOnly
+	defaultOpencodeBash         = OpencodeBashDeny
+	defaultCliToolExposure      = CliToolExposureDefault
+
+	// Config keys.
+	keyMaxToolArgumentBytes = "max_tool_argument_bytes"
+	keyMaxHistoryBytes      = "max_history_bytes"
+	keyStrategy             = "strategy"
+	keyFixturesDir          = "fixtures_dir"
+	keyErrorMessage         = "error_message"
+	keyDelayMs              = "delay_ms"
+	keyStrict               = "strict"
+	keyMock                 = "mock"
+	keyCloud                = "cloud"
+	keyLocal                = "local"
+	keyCostTargetTokens     = "costTargetTokens"
+	keyMaxOutputTokens      = "max_output_tokens"
+	keyMaxTotalTokens       = "max_total_tokens"
+	keyClaudeAllowedTools   = "claude_allowed_tools"
+	keyCodexSandbox         = "codex_sandbox"
+	keyOpencodeBash         = "opencode_bash"
+	keyWorkspaceTmp         = "workspace_tmp"
+	keyToolExposure         = "tool_exposure"
+	keyProviderTools        = "provider_tools"
+	keyBinOverrides         = "bin_overrides"
+	keyName                 = "name"
+	keyGates                = "gates"
+	keyLaunchMode           = "launch_mode"
+	keyTokenBudget          = "token_budget"
+	keyPermittedPaths       = "permitted_paths"
+	keyHardenPermissions    = "harden_permissions"
+
+	// Defaults.
+	defaultBudgetCloudEnabled    = true
+	defaultBudgetLocalEnabled    = true
+	defaultHardenPermissions     = false
+	defaultDelegateEnabled       = false
+	defaultWorkspaceTmp          = false
+	defaultAllowInsecureLoopback = false
+
+	// Names.
+	effortAutoLiteral = "auto"
+	boolTrueLiteral   = "true"
+	boolFalseLiteral  = "false"
+
+	// CLI tools.
+	maxClaudeAllowedTools = 20
+
+	// Compatible chat limits.
+	defaultCompatibleMaxHistBytes = 8 * 1024 * 1024
 	defaultCompatibleMaxRespBytes = 8 * 1024 * 1024
 	defaultCompatibleMaxToolBytes = 64 * 1024
-	defaultCompatibleMaxHistBytes = 8 * 1024 * 1024
-	defaultAITemperatureMin       = 0.0
-	defaultAITemperatureMax       = 2.0
+	compatibleByteLimitCeiling    = 64 * 1024 * 1024
+
+	// Cost targets.
 	minCostTargetTokensPerRequest = 5043
-	maxClaudeAllowedTools         = 20
-	envVarNamePattern             = `^[A-Z][A-Z0-9_]*$`
-	effortAutoLiteral             = "auto"
-	boolTrueLiteral               = "true"
-	boolFalseLiteral              = "false"
-	compatibleSelfHostedProfile   = CompatibleChatProfile("self-hosted")
-	defaultBudgetCloudEnabled     = true
-	defaultBudgetLocalEnabled     = true
-	defaultHardenPermissions      = false
-	defaultDelegateEnabled        = false
-	defaultWorkspaceTmp           = false
-	defaultAllowInsecureLoopback  = false
-	defaultMockStrategy           = leaf.MockStrategyRecorded
-	defaultAIProvider             = string(leaf.ProviderMock)
-	defaultSessionLaunchMode      = SessionLaunchModeAdvisory
-	defaultCodexSandbox           = CodexSandboxReadOnly
-	defaultOpencodeBash           = OpencodeBashDeny
-	defaultCliToolExposure        = CliToolExposureDefault
-	keyProfile                    = "profile"
-	keyEndpoint                   = "endpoint"
-	keyModel                      = "model"
-	keyAllowInsecureLoopback      = "allow_insecure_loopback"
-	keySupportsToolChoice         = "supports_tool_choice"
-	keyHeaders                    = "headers"
-	keyKeyEnv                     = "key_env"
-	keyMaxResponseBytes           = "max_response_bytes"
-	keyMaxToolArgumentBytes       = "max_tool_argument_bytes"
-	keyMaxHistoryBytes            = "max_history_bytes"
-	keyStrategy                   = "strategy"
-	keyFixturesDir                = "fixtures_dir"
-	keyErrorMessage               = "error_message"
-	keyDelayMs                    = "delay_ms"
-	keyStrict                     = "strict"
-	keyProvider                   = "provider"
-	keyBaseURL                    = "base_url"
-	keyTimeoutMs                  = "timeout_ms"
-	keyMaxTokens                  = "max_tokens"
-	keyTemperature                = "temperature"
-	keyMock                       = "mock"
-	keyCompatible                 = "compatible"
-	keyCloud                      = "cloud"
-	keyLocal                      = "local"
-	keyEnabled                    = "enabled"
-	keyCostTargetTokens           = "costTargetTokens"
-	keyMaxInputTokens             = "max_input_tokens"
-	keyMaxOutputTokens            = "max_output_tokens"
-	keyMaxTotalTokens             = "max_total_tokens"
-	keyClaudeAllowedTools         = "claude_allowed_tools"
-	keyCodexSandbox               = "codex_sandbox"
-	keyOpencodeBash               = "opencode_bash"
-	keyWorkspaceTmp               = "workspace_tmp"
-	keyTool                       = "tool"
-	keyEffort                     = "effort"
-	keyToolExposure               = "tool_exposure"
-	keyProviderTools              = "provider_tools"
-	keyBinOverrides               = "bin_overrides"
-	keyName                       = "name"
-	keyGates                      = "gates"
-	keyLaunchMode                 = "launch_mode"
-	keyTokenBudget                = "token_budget"
-	keyPermittedPaths             = "permitted_paths"
-	keyHardenPermissions          = "harden_permissions"
 )
 
 // EffortTier names a normalized reasoning effort tier.
@@ -137,7 +128,8 @@ func decodeThinkingDeclarationValue(val Value, base Path) (ThinkingDeclaration, 
 		case effortAutoLiteral:
 			return ThinkingDeclaration{Auto: true}, nil
 		}
-	case KindNull, KindInt, KindFloat, KindList, KindMap, KindTime:
+	case KindAbsent, KindNull, KindInt, KindFloat, KindDatetime, KindLocalDatetime, KindDate,
+		KindTime, KindList, KindMap:
 	}
 	return ThinkingDeclaration{}, []Issue{{
 		Path: base, Code: IssueInvalidValue, Message: "expected boolean or auto",

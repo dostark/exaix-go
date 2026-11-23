@@ -8,6 +8,10 @@ import (
 )
 
 const (
+	// Config keys.
+	keySkills            = "skills"
+	keyFlow              = "flow"
+	keyHitl              = "hitl"
 	keyTools             = "tools"
 	keyOtelExport        = "otel_export"
 	keyVerification      = "verification"
@@ -28,25 +32,49 @@ const (
 	keyDogfood           = "dogfood"
 	keyPlanning          = "planning"
 	keyDefaultSlot       = "default"
-	keyFastSlot          = "fast"
 	keyLocalSlot         = "local"
-	modelSizeS           = "S"
-	modelSizeM           = "M"
-	modelSizeL           = "L"
-	modelSizeXL          = "XL"
-	sizeSCost            = 0.5
-	sizeMCost            = 3.0
-	sizeLCost            = 15.0
-	sizeXLCost           = 75.0
-	sizeSContext         = 8192
-	sizeMContext         = 32000
-	sizeLContext         = 128000
-	sizeXLContext        = 200000
-	defaultMaxDailyCost  = 5.0
-	maxDailyCostLimit    = 1000.0
 	keyMemory            = "memory"
 	keyPortals           = "portals"
-	keyTaskRouting       = "task_routing"
+	keyRoot              = "root"
+	keyLogLevel          = "log_level"
+	keySchemaVersion     = "schema_version"
+	keyAllowNet          = "allow_net"
+	keyFlows             = "flows"
+
+	// Defaults.
+	defaultSystemRoot          = "."
+	defaultWorkspaceSchemaVer  = "1.6.0"
+	defaultFlowPathStale       = "Flows"
+	defaultPathWorkspace       = "Workspace"
+	defaultPathRuntime         = ".exa"
+	defaultPathMemory          = "Memory"
+	defaultPathPortals         = "Portals"
+	defaultPathBlueprints      = "Blueprints"
+	defaultPathActive          = "Active"
+	defaultPathArchive         = "Archive"
+	defaultPathPlans           = "Plans"
+	defaultPathRequests        = "Requests"
+	defaultPathRejected        = "Rejected"
+	defaultPathAgents          = "Agents"
+	defaultPathFlows           = "Blueprints/Flows"
+	defaultPathWaitStates      = "WaitStates"
+	defaultPathMemoryProjects  = "Memory/Projects"
+	defaultPathMemoryExecution = "Memory/Execution"
+	defaultPathMemoryIndex     = "Memory/Index"
+	defaultPathMemorySkills    = "Memory/Skills"
+	defaultPathMemoryPending   = "Memory/Pending"
+	defaultPathMemoryTasks     = "Memory/Tasks"
+	defaultPathMemoryGlobal    = "Memory/Global"
+	defaultFastModelName       = "gemini-3.8-flash"
+	defaultLocalModelName      = "llama3.2"
+	defaultMockModelName       = "mock-model"
+
+	// Patterns.
+	allowNetEntryPattern = `^[\w.-]+(:\d+)?$`
+
+	// AI provider.
+	defaultAITimeoutMs    = 30000.0
+	defaultLocalTimeoutMs = 120000.0
 )
 
 // VerificationConfig holds the [verification] configuration block.
@@ -64,7 +92,7 @@ type Config struct {
 	Agents            AgentsConfig
 	Skills            SkillsConfig
 	AI                *AiConfig
-	AIOpenRouter      AIOpenRouterConfig
+	ProviderOptions   map[string]Value
 	Bindings          map[string]BindingSpec
 	Catalog           *BindingCatalog
 	Models            map[string]NamedModelConfig
@@ -96,7 +124,7 @@ func configKnownKeys() []string {
 		keyTools, keyOtelExport, keyVerification, keySystem, keyPaths,
 		"database", "watcher", keyAgents, keyMemory, keySkills, keyPortals,
 		keyAI, keyBindings, keyCatalog, keyModels, keyModelSizes, keyModelPresets,
-		"ai_endpoints", "ai_retry", "ai_timeout", "ai_anthropic", "ai_vertex", keyAIOpenRouter,
+		"ai_endpoints", "ai_retry", "ai_timeout", keyAIAnthropic, keyAIVertex, keyAIOpenRouter,
 		keyMCP, "mcp_defaults", "quality_gate", "amendment", keyBudgetEnforcement, "budget",
 		keyFlow, "max_flow_retry_cost_usd", "request_analysis", "rate_limiting", "git",
 		keyProviderStrategy, keyRouting, keyModelRegistry, keySessionDelegate, keyCliDelegate,
@@ -145,7 +173,6 @@ func defaultConfig() Config {
 		Paths:            defaultPathsConfig(),
 		Agents:           defaultAgentsConfig(),
 		Skills:           defaultSkillsConfig(),
-		AIOpenRouter:     defaultAIOpenRouterConfig(),
 		ModelSizes:       defaultModelSizes(),
 		MCP:              defaultMCPConfig(),
 		ProviderStrategy: defaultProviderStrategyConfig(),
@@ -207,11 +234,7 @@ func decodeConfigBehaviorSections(kept map[string]Value, out *Config, base Path,
 
 func decodeConfigOptionalSections(kept map[string]Value, out *Config, base Path, issues []Issue) []Issue {
 	out.AI, issues = decodeOptionalPtr(kept, keyAI, base, decodeAiConfigValue, issues)
-	if orv, ok := kept[keyAIOpenRouter]; ok {
-		out.AIOpenRouter, issues = decodeAIOpenRouterConfig(
-			orv, out.AIOpenRouter, base.Append(KeySeg(keyAIOpenRouter)), issues,
-		)
-	}
+	out.ProviderOptions, issues = decodeProviderOptions(kept, base, issues)
 	if bv, ok := kept[keyBindings]; ok {
 		tbl, err := decodeBindingsTableValue(bv, base.Append(KeySeg(keyBindings)))
 		if err != nil {
@@ -528,336 +551,6 @@ func decodePathsConfig(val Value, fallback PathsConfig, base Path, issues []Issu
 	for _, t := range targets {
 		*t.dst, issues = optionalStringDefault(kept, t.key, *t.dst, base, issues)
 	}
-	return out, issues
-}
-
-func defaultAgentsConfig() AgentsConfig {
-	return AgentsConfig{
-		DefaultModel:         defaultAgentModelName,
-		TimeoutSec:           defaultAgentTimeoutSec,
-		MaxIterations:        defaultAgentMaxIterations,
-		InjectAciDocs:        false,
-		AciDocPromptMaxChars: defaultAgentAciMaxChars,
-	}
-}
-
-func decodeAgentsConfig(val Value, fallback AgentsConfig, base Path, issues []Issue) (AgentsConfig, []Issue) {
-	known := []string{
-		keyDefaultModel, keyTimeoutSec, keyMaxIterations,
-		keyInjectAciDocs, keyAciDocPromptMaxChars, keyConvergence,
-	}
-	kept, kIssues := decodeObjectKeys(val, known, UnknownKeysStrip, base)
-	issues = append(issues, kIssues...)
-	if val.Kind != KindMap {
-		return fallback, issues
-	}
-	out := fallback
-	out.DefaultModel, issues = optionalStringDefault(kept, keyDefaultModel, out.DefaultModel, base, issues)
-	out.TimeoutSec, issues = optionalIntDefault(
-		kept, keyTimeoutSec, out.TimeoutSec, rangeInt(minAgentTimeoutSec, maxAgentTimeoutSec), base, issues,
-	)
-	out.MaxIterations, issues = optionalIntDefault(
-		kept, keyMaxIterations, out.MaxIterations, rangeInt(1, maxAgentIterations), base, issues,
-	)
-	out.InjectAciDocs, issues = optionalBool(kept, keyInjectAciDocs, out.InjectAciDocs, base, issues)
-	out.AciDocPromptMaxChars, issues = optionalIntDefault(
-		kept, keyAciDocPromptMaxChars, out.AciDocPromptMaxChars, rangeInt(minAgentAciMaxChars, maxAgentAciMaxChars),
-		base, issues,
-	)
-	return out, issues
-}
-
-func defaultPlanningConfig() PlanningConfig {
-	return PlanningConfig{
-		ToolsEnabled:         defaultPlanningToolsEnabled,
-		MaxToolRounds:        defaultPlanningMaxRounds,
-		MaxToolResultTokens:  defaultPlanningMaxResTokens,
-		MaxToolCallsPerRound: defaultPlanningMaxCallsRound,
-	}
-}
-
-func decodePlanningConfig(val Value, fallback PlanningConfig, base Path, issues []Issue) (PlanningConfig, []Issue) {
-	known := []string{keyToolsEnabled, keyMaxToolRounds, keyMaxToolResultTokens, keyMaxToolCallsPerRound}
-	kept, kIssues := decodeObjectKeys(val, known, UnknownKeysStrip, base)
-	issues = append(issues, kIssues...)
-	if val.Kind != KindMap {
-		return fallback, issues
-	}
-	out := fallback
-	out.ToolsEnabled, issues = optionalBool(kept, keyToolsEnabled, out.ToolsEnabled, base, issues)
-	out.MaxToolRounds, issues = optionalIntDefault(
-		kept, keyMaxToolRounds, out.MaxToolRounds, rangeInt(minPlanningMaxRounds, maxPlanningMaxRounds), base, issues,
-	)
-	out.MaxToolResultTokens, issues = optionalIntDefault(
-		kept, keyMaxToolResultTokens, out.MaxToolResultTokens,
-		rangeInt(minPlanningMaxResTokens, maxPlanningMaxResTokens), base, issues,
-	)
-	out.MaxToolCallsPerRound, issues = optionalIntDefault(
-		kept, keyMaxToolCallsPerRound, out.MaxToolCallsPerRound, rangeInt(1, maxPlanningMaxCalls), base, issues,
-	)
-	return out, issues
-}
-
-func defaultProviderStrategyConfig() ProviderStrategyConfig {
-	return ProviderStrategyConfig{
-		PreferFree:         true,
-		AllowLocal:         true,
-		MaxDailyCostUSD:    defaultMaxDailyCost,
-		HealthCheckEnabled: true,
-		FallbackEnabled:    true,
-		FallbackChains: map[string][]string{
-			"balanced":    {string(leaf.ProviderOpenAI), string(leaf.ProviderAnthropic), string(leaf.ProviderGoogle)},
-			keyFastSlot:   {string(leaf.ProviderGoogle), string(leaf.ProviderOpenAI)},
-			"local_first": {string(leaf.ProviderOllama), string(leaf.ProviderOpenAI)},
-		},
-		RateLimitWeight: 0,
-	}
-}
-
-func decodeProviderStrategyConfig(
-	val Value,
-	fallback ProviderStrategyConfig,
-	base Path,
-	issues []Issue,
-) (ProviderStrategyConfig, []Issue) {
-	known := []string{
-		"prefer_free", "allow_local", "max_daily_cost_usd", "health_check_enabled",
-		"fallback_enabled", keyFallbackChains, "budgets", keyTaskRouting, "rate_limit_weight",
-	}
-	kept, kIssues := decodeObjectKeys(val, known, UnknownKeysStrip, base)
-	issues = append(issues, kIssues...)
-	if val.Kind != KindMap {
-		return fallback, issues
-	}
-	out := fallback
-	out.PreferFree, issues = optionalBool(kept, "prefer_free", out.PreferFree, base, issues)
-	out.AllowLocal, issues = optionalBool(kept, "allow_local", out.AllowLocal, base, issues)
-	out.MaxDailyCostUSD, issues = optionalFloatDefault(
-		kept, "max_daily_cost_usd", out.MaxDailyCostUSD, rangeFloat(0, maxDailyCostLimit), base, issues,
-	)
-	out.HealthCheckEnabled, issues = optionalBool(kept, "health_check_enabled", out.HealthCheckEnabled, base, issues)
-	out.FallbackEnabled, issues = optionalBool(kept, "fallback_enabled", out.FallbackEnabled, base, issues)
-	if _, ok := kept[keyFallbackChains]; ok {
-		out.FallbackChains, issues = optionalStringSliceMap(kept, keyFallbackChains, base, issues)
-	}
-	if _, ok := kept[keyTaskRouting]; ok {
-		out.TaskRouting, issues = optionalStringSliceMap(kept, keyTaskRouting, base, issues)
-	}
-	out.RateLimitWeight, issues = optionalFloatDefault(
-		kept, "rate_limit_weight", out.RateLimitWeight, rangeFloat(0, 1), base, issues,
-	)
-	return out, issues
-}
-
-func defaultDogfoodContextConfig() DogfoodContextConfig {
-	return DogfoodContextConfig{
-		Enabled:             false,
-		PortalAlias:         defaultDogfoodPortalAlias,
-		PortalTopK:          defaultDogfoodTopK,
-		MemoryTopK:          defaultDogfoodTopK,
-		PortalTokens:        defaultDogfoodPortalTokens,
-		MemoryTokens:        defaultDogfoodMemoryTokens,
-		MaxInputTokens:      defaultDogfoodMaxInputTokens,
-		OutputReserveTokens: defaultDogfoodOutputReserve,
-		QueryChars:          defaultDogfoodQueryChars,
-		QueryTimeoutMs:      defaultDogfoodQueryTimeoutMs,
-		MaxQueryCalls:       defaultDogfoodMaxQueryCalls,
-		MaxQueryTokens:      defaultDogfoodMaxQueryTokens,
-		MaxResponseBytes:    defaultDogfoodMaxRespBytes,
-		MaxRequestBytes:     defaultDogfoodMaxReqBytes,
-		MaxRecordBytes:      defaultDogfoodMaxRecBytes,
-		MaxRecordsPerTrace:  defaultDogfoodMaxRecsTrace,
-		RetentionDays:       defaultDogfoodRetentionDays,
-		ConnectionTTLMs:     defaultDogfoodConnTTLMs,
-		TrustedAgentRoles:   []string{"dogfood-coder", "quality-judge"},
-	}
-}
-
-func decodeDogfoodConfig(val Value, fallback DogfoodConfig, base Path, issues []Issue) (DogfoodConfig, []Issue) {
-	kept, kIssues := decodeObjectKeys(val, []string{keyContext}, UnknownKeysStrip, base)
-	issues = append(issues, kIssues...)
-	if val.Kind != KindMap {
-		return fallback, issues
-	}
-	out := fallback
-	if cv, ok := kept[keyContext]; ok {
-		out.Context, issues = decodeDogfoodContextConfig(cv, out.Context, base.Append(KeySeg(keyContext)), issues)
-	}
-	return out, issues
-}
-
-func decodeDogfoodContextConfig(
-	val Value,
-	fallback DogfoodContextConfig,
-	base Path,
-	issues []Issue,
-) (DogfoodContextConfig, []Issue) {
-	known := []string{
-		keyEnabled, keyPortalAlias, keyPortalTopK, keyMemoryTopK, keyPortalTokens,
-		keyMemoryTokens, keyMaxInputTokens, keyOutputReserveTokens, keyQueryChars,
-		keyQueryTimeoutMs, keyMaxQueryCalls, keyMaxQueryTokens, keyMaxResponseBytes,
-		keyMaxRequestBytes, keyMaxRecordBytes, keyMaxRecordsPerTrace, keyRetentionDays,
-		keyConnectionTTLMs, keyTrustedAgentRoles,
-	}
-	kept, kIssues := decodeObjectKeys(val, known, UnknownKeysStrip, base)
-	issues = append(issues, kIssues...)
-	if val.Kind != KindMap {
-		return fallback, issues
-	}
-	out := fallback
-	out.Enabled, issues = optionalBool(kept, keyEnabled, out.Enabled, base, issues)
-	out.PortalAlias, issues = optionalNonEmptyString(kept, keyPortalAlias, out.PortalAlias, base, issues)
-	out.PortalTopK, issues = optionalIntDefault(
-		kept, keyPortalTopK, out.PortalTopK, rangeInt(1, maxDogfoodTopK), base, issues,
-	)
-	out.MemoryTopK, issues = optionalIntDefault(
-		kept, keyMemoryTopK, out.MemoryTopK, rangeInt(1, maxDogfoodTopK), base, issues,
-	)
-	out.PortalTokens, issues = optionalIntDefault(
-		kept, keyPortalTokens, out.PortalTokens, rangeInt(0, maxDogfoodSectionTokens), base, issues,
-	)
-	out.MemoryTokens, issues = optionalIntDefault(
-		kept, keyMemoryTokens, out.MemoryTokens, rangeInt(0, maxDogfoodSectionTokens), base, issues,
-	)
-	out.MaxInputTokens, issues = optionalIntDefault(
-		kept, keyMaxInputTokens, out.MaxInputTokens, minInt(1), base, issues,
-	)
-	out.OutputReserveTokens, issues = optionalIntDefault(
-		kept, keyOutputReserveTokens, out.OutputReserveTokens, minInt(0), base, issues,
-	)
-	out.QueryChars, issues = optionalIntDefault(
-		kept, keyQueryChars, out.QueryChars, rangeInt(1, maxDogfoodQueryChars), base, issues,
-	)
-	out.QueryTimeoutMs, issues = optionalIntDefault(
-		kept, keyQueryTimeoutMs, out.QueryTimeoutMs, rangeInt(1, maxDogfoodQueryTimeoutMs), base, issues,
-	)
-	out.MaxQueryCalls, issues = optionalIntDefault(kept, keyMaxQueryCalls, out.MaxQueryCalls, minInt(0), base, issues)
-	out.MaxQueryTokens, issues = optionalIntDefault(
-		kept, keyMaxQueryTokens, out.MaxQueryTokens, minInt(0), base, issues,
-	)
-	out.MaxResponseBytes, issues = optionalIntDefault(
-		kept, keyMaxResponseBytes, out.MaxResponseBytes, minInt(1), base, issues,
-	)
-	out.MaxRequestBytes, issues = optionalIntDefault(
-		kept, keyMaxRequestBytes, out.MaxRequestBytes, minInt(1), base, issues,
-	)
-	out.MaxRecordBytes, issues = optionalIntDefault(
-		kept, keyMaxRecordBytes, out.MaxRecordBytes, minInt(1), base, issues,
-	)
-	out.MaxRecordsPerTrace, issues = optionalIntDefault(
-		kept, keyMaxRecordsPerTrace, out.MaxRecordsPerTrace, minInt(1), base, issues,
-	)
-	out.RetentionDays, issues = optionalIntDefault(
-		kept, keyRetentionDays, out.RetentionDays, rangeInt(1, maxDogfoodRetentionDays), base, issues,
-	)
-	out.ConnectionTTLMs, issues = optionalIntDefault(
-		kept, keyConnectionTTLMs, out.ConnectionTTLMs, minInt(minDogfoodConnTTLMs), base, issues,
-	)
-	if tv, ok := kept[keyTrustedAgentRoles]; ok {
-		roles, rIssues := decodeNonEmptyStringSlice(tv, base.Append(KeySeg(keyTrustedAgentRoles)), 0, 0)
-		issues = append(issues, rIssues...)
-		out.TrustedAgentRoles = roles
-	}
-	if out.OutputReserveTokens >= out.MaxInputTokens {
-		issues = append(issues, Issue{
-			Path:    base.Append(KeySeg(keyOutputReserveTokens)),
-			Code:    IssueCustom,
-			Message: "dogfood.context.output_reserve_tokens must be less than max_input_tokens",
-		})
-	}
-	if out.PortalTokens+out.MemoryTokens > out.MaxInputTokens {
-		issues = append(issues, Issue{
-			Path:    base.Append(KeySeg(keyPortalTokens)),
-			Code:    IssueCustom,
-			Message: "dogfood.context.portal_tokens + memory_tokens must not exceed max_input_tokens",
-		})
-	}
-	return out, issues
-}
-
-func defaultModelSizes() map[string]ModelSizeProfile {
-	return map[string]ModelSizeProfile{
-		modelSizeS:  {MaxCostPerMTok: sizeSCost, MinContextWindow: sizeSContext, SupportsThinking: false},
-		modelSizeM:  {MaxCostPerMTok: sizeMCost, MinContextWindow: sizeMContext, SupportsThinking: true},
-		modelSizeL:  {MaxCostPerMTok: sizeLCost, MinContextWindow: sizeLContext, SupportsThinking: true},
-		modelSizeXL: {MaxCostPerMTok: sizeXLCost, MinContextWindow: sizeXLContext, SupportsThinking: true},
-	}
-}
-
-func decodeModelSizesMap(val Value, base Path, issues []Issue) (map[string]ModelSizeProfile, []Issue) {
-	if val.Kind != KindMap {
-		return nil, append(issues, Issue{Path: base, Code: IssueInvalidType, Message: msgExpectedObject})
-	}
-	out := make(map[string]ModelSizeProfile, len(val.Fields))
-	known := []string{"max_cost_per_mtok", "min_context_window", "supports_thinking", "candidates", "characteristics"}
-	for k, v := range val.Fields {
-		kp := base.Append(KeySeg(k))
-		kept, kIssues := decodeObjectKeys(v, known, UnknownKeysStrip, kp)
-		if v.Kind != KindMap {
-			issues = append(issues, kIssues...)
-			continue
-		}
-		var prof ModelSizeProfile
-		prof.MaxCostPerMTok, issues = requireFloatBounded(kept, "max_cost_per_mtok", minFloat(0), kp, issues)
-		prof.MinContextWindow, issues = requireIntBounded(kept, "min_context_window", minInt(1), kp, issues)
-		prof.SupportsThinking, issues = requireBool(kept, "supports_thinking", kp, issues)
-		prof.Candidates, issues = optionalStringSlice(kept, "candidates", kp, issues)
-		prof.Characteristics, issues = optionalStringSliceMap(kept, "characteristics", kp, issues)
-		out[k] = prof
-	}
-	return out, issues
-}
-
-func requireFloatBounded(
-	fields map[string]Value,
-	key string,
-	b floatBounds,
-	base Path,
-	issues []Issue,
-) (float64, []Issue) {
-	v, ok := fields[key]
-	p := base.Append(KeySeg(key))
-	if !ok {
-		return 0, append(issues, Issue{Path: p, Code: IssueInvalidType, Message: msgExpectedNumber})
-	}
-	n, errs := parseFloatBounded(v, p, b)
-	return n, append(issues, errs...)
-}
-
-func defaultMCPConfig() MCPConfig {
-	return MCPConfig{
-		Enabled:                defaultMCPEnabled,
-		Transport:              leaf.MCPTransportStdio,
-		ServerName:             defaultMCPServerName,
-		Version:                defaultMCPVersion,
-		RequireAuth:            false,
-		AuthTokenEnv:           defaultMCPAuthTokenEnv,
-		AuthTokenExpirySeconds: defaultMCPAuthExpirySec,
-	}
-}
-
-func decodeMCPConfig(val Value, fallback MCPConfig, base Path, issues []Issue) (MCPConfig, []Issue) {
-	known := []string{
-		keyEnabled, keyTransport, "server_name", keyVersion,
-		"require_auth", "auth_token_env", "auth_token_expiry_seconds",
-	}
-	kept, kIssues := decodeObjectKeys(val, known, UnknownKeysStrip, base)
-	issues = append(issues, kIssues...)
-	if val.Kind != KindMap {
-		return fallback, issues
-	}
-	out := fallback
-	out.Enabled, issues = optionalBool(kept, keyEnabled, out.Enabled, base, issues)
-	out.Transport, issues = optionalEnumDefault(
-		kept, keyTransport, out.Transport, leaf.ParseMCPTransportType, base, issues,
-	)
-	out.ServerName, issues = optionalStringDefault(kept, "server_name", out.ServerName, base, issues)
-	out.Version, issues = optionalStringDefault(kept, keyVersion, out.Version, base, issues)
-	out.RequireAuth, issues = optionalBool(kept, "require_auth", out.RequireAuth, base, issues)
-	out.AuthTokenEnv, issues = optionalStringDefault(kept, "auth_token_env", out.AuthTokenEnv, base, issues)
-	out.AuthTokenExpirySeconds, issues = optionalIntDefault(
-		kept, "auth_token_expiry_seconds", out.AuthTokenExpirySeconds, minInt(1), base, issues,
-	)
 	return out, issues
 }
 

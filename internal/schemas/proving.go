@@ -11,20 +11,10 @@ import (
 )
 
 const (
-	maxStepTitleLength                = 200
-	maxSafeInteger                    = 1<<53 - 1
-	defaultAgentRole                  = "senior-coder"
-	defaultGuardrailEnabled           = false
-	defaultGuardrailScreenFinalOutput = true
-	defaultCheckInterval              = 1
-	defaultGuardrailSlot              = leaf.VotingModelSlotFast
-	defaultGuardrailSeverity          = GuardrailSeverityBlock
-	msgExpectedObject                 = "expected object"
-	msgExpectedString                 = "expected string"
-	msgExpectedBool                   = "expected bool"
-)
+	defaultGuardrailSlot     = leaf.VotingModelSlotFast
+	defaultGuardrailSeverity = GuardrailSeverityBlock
 
-const (
+	// Config keys.
 	guardrailEnabledKey     = "enabled"
 	guardrailPoliciesKey    = "policies"
 	guardrailIntervalKey    = "check_interval_iterations"
@@ -36,7 +26,6 @@ const (
 	policySeverityKey       = "severity"
 	manifestStepKey         = "step"
 	manifestTitleKey        = "title"
-	manifestAgentRoleKey    = "agent_role"
 	manifestSkillsKey       = "skills"
 	manifestPortalKey       = "portal"
 	manifestTargetBranchKey = "target_branch"
@@ -44,6 +33,17 @@ const (
 	manifestAcceptanceKey   = "acceptance"
 	acceptanceTestsKey      = "tests"
 	acceptanceOutcomesKey   = "outcomes"
+
+	// Defaults.
+	defaultAgentRole                  = "senior-coder"
+	defaultGuardrailEnabled           = false
+	defaultGuardrailScreenFinalOutput = true
+
+	// Guardrail.
+	defaultCheckInterval = 1
+
+	// Plan manifest.
+	maxStepTitleLength = 200
 )
 
 // GuardrailSeverity classifies whether a guardrail violation warns or blocks.

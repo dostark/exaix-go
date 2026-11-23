@@ -8,6 +8,60 @@ import (
 )
 
 const (
+	// Config keys.
+	keyService           = "service"
+	keyModelProvider     = "model_provider"
+	keyServiceModelID    = "service_model_id"
+	keyInterface         = "interface"
+	keyThinking          = "thinking"
+	keyContextWindow     = "context_window"
+	keyCapabilities      = "capabilities"
+	keyAdapter           = "adapter"
+	keyRequiresOptin     = "requires_optin"
+	keyServes            = "serves"
+	keyDailyCostCapUSD   = "daily_cost_cap_usd"
+	keyServices          = "services"
+	keyPreferences       = "preferences"
+	keySchema            = "schema"
+	keyFields            = "fields"
+	keyNote              = "note"
+	keySelector          = "selector"
+	keySpec              = "spec"
+	keyLayer             = "layer"
+	keyPinKept           = "pin_kept"
+	keySkippedSelector   = "skipped_selector"
+	keySkippedLayer      = "skipped_layer"
+	keySources           = "sources"
+	keyFingerprint       = "fingerprint"
+	keyBinding           = "binding"
+	keyTraceID           = "trace_id"
+	keyFlowID            = "flow_id"
+	keyCreatedAt         = "created_at"
+	keyFlowContentSHA256 = "flow_content_sha256"
+	keyPinSHA256         = "pin_sha256"
+	keyCatalogSHA256     = "catalog_sha256"
+	keyStepIDs           = "step_ids"
+	keyConfigChecksum    = "config_checksum"
+	keyOverlaySHA256     = "overlay_sha256"
+	keyRunOverlays       = "run_overlays"
+	keyEnvIgnored        = "env_ignored"
+	keyHosts             = "hosts"
+	keyEntries           = "entries"
+	keyStepID            = "step_id"
+	keyRequestPath       = "request_path"
+	keyRequestSHA256     = "request_sha256"
+	keyOverlays          = "overlays"
+	keySourcePath        = "source_path"
+	keySHA256            = "sha256"
+	keyOverlay           = "overlay"
+	keyBinds             = "binds"
+	keyLocked            = "locked"
+	keyLockedSHA256      = "locked_sha256"
+	keyOutcome           = "outcome"
+
+	// Names.
+
+	// Patterns.
 	bindingIDPattern       = `^[a-z0-9][a-z0-9-]*$`
 	canonicalModelPattern  = `^[a-z0-9][a-z0-9-]*/[A-Za-z0-9._:-]+$`
 	serviceModelIDPattern  = `^[A-Za-z0-9._:/@-]+$`
@@ -16,66 +70,17 @@ const (
 	serviceHeaderNamePattern       = `^(?:x-[a-z0-9-]{1,64}|user-agent)$`
 	serviceHeaderCredentialPattern = `key|token|auth|secret|password|cookie|credential`
 	serviceHeaderValuePattern      = `^[\x20-\x7e]{1,256}$`
-	serviceHeaderMaxCount          = 8
-	bindingOverlaySchemaVersion    = 1
-	maxStepPinNoteLength           = 200
-	outcomeKindBound               = "bound"
-	outcomeKindUnbound             = "unbound"
-	keyService                     = "service"
-	keyModelProvider               = "model_provider"
-	keyServiceModelID              = "service_model_id"
-	keyTransport                   = "transport"
-	keyInterface                   = "interface"
-	keyThinking                    = "thinking"
-	keyContextWindow               = "context_window"
-	keyCapabilities                = "capabilities"
-	keyAdapter                     = "adapter"
-	keyRequiresOptin               = "requires_optin"
-	keyServes                      = "serves"
-	keyDailyCostCapUSD             = "daily_cost_cap_usd"
-	keyModels                      = "models"
-	keyServices                    = "services"
-	keyPreferences                 = "preferences"
-	keySchema                      = "schema"
-	keyCatalog                     = "catalog"
-	keyBindings                    = "bindings"
-	keyFields                      = "fields"
-	keyReason                      = "reason"
-	keyNote                        = "note"
-	keySelector                    = "selector"
-	keySpec                        = "spec"
-	keyLayer                       = "layer"
-	keyPinKept                     = "pin_kept"
-	keySkippedSelector             = "skipped_selector"
-	keySkippedLayer                = "skipped_layer"
-	keySources                     = "sources"
-	keyFingerprint                 = "fingerprint"
-	keyKind                        = "kind"
-	keyBinding                     = "binding"
-	keyTraceID                     = "trace_id"
-	keyFlowID                      = "flow_id"
-	keyCreatedAt                   = "created_at"
-	keyFlowContentSHA256           = "flow_content_sha256"
-	keyPinSHA256                   = "pin_sha256"
-	keyCatalogSHA256               = "catalog_sha256"
-	keyStepIDs                     = "step_ids"
-	keyConfigChecksum              = "config_checksum"
-	keyOverlaySHA256               = "overlay_sha256"
-	keyRunOverlays                 = "run_overlays"
-	keyEnvIgnored                  = "env_ignored"
-	keyHosts                       = "hosts"
-	keyEntries                     = "entries"
-	keyStepID                      = "step_id"
-	keyRequestPath                 = "request_path"
-	keyRequestSHA256               = "request_sha256"
-	keyOverlays                    = "overlays"
-	keySourcePath                  = "source_path"
-	keySHA256                      = "sha256"
-	keyOverlay                     = "overlay"
-	keyBinds                       = "binds"
-	keyLocked                      = "locked"
-	keyLockedSHA256                = "locked_sha256"
-	keyOutcome                     = "outcome"
+
+	// Messages.
+	msgInvalidUUID     = "invalid uuid"
+	msgInvalidDateTime = "invalid datetime"
+
+	// Bindings.
+	maxStepPinNoteLength        = 200
+	bindingOverlaySchemaVersion = 1
+
+	// Service headers.
+	serviceHeaderMaxCount = 8
 )
 
 // BindingTransport classifies whether a model service is cloud or local.
@@ -319,9 +324,18 @@ type ResolvedBinding struct {
 	Fingerprint           leaf.Digest
 }
 
+// BindingOutcomeKind tells whether a step binding is bound or deliberately unbound.
+type BindingOutcomeKind string
+
+// BindingOutcomeKind values are the closed set of binding outcomes.
+const (
+	BindingOutcomeBound   BindingOutcomeKind = "bound"
+	BindingOutcomeUnbound BindingOutcomeKind = "unbound"
+)
+
 // BindingOutcome holds either a bound resolved binding or an unbound marker.
 type BindingOutcome struct {
-	Kind    string
+	Kind    BindingOutcomeKind
 	Binding *ResolvedBinding
 }
 
@@ -823,22 +837,22 @@ func decodeBindingOutcomeValue(val Value, base Path) (BindingOutcome, []Issue) {
 			Path: base.Append(KeySeg(keyKind)), Code: IssueInvalidValue, Message: msgExpectedString,
 		}}
 	}
-	switch kv.Text {
-	case outcomeKindUnbound:
+	switch BindingOutcomeKind(kv.Text) {
+	case BindingOutcomeUnbound:
 		_, issues := ValidateObjectKeys(val.Fields, []string{keyKind}, UnknownKeysStrict, base)
-		return BindingOutcome{Kind: outcomeKindUnbound}, issues
-	case outcomeKindBound:
+		return BindingOutcome{Kind: BindingOutcomeUnbound}, issues
+	case BindingOutcomeBound:
 		kept, issues := ValidateObjectKeys(val.Fields, []string{keyKind, keyBinding}, UnknownKeysStrict, base)
 		bv, hasB := kept[keyBinding]
 		if !hasB {
 			issues = append(issues, Issue{
 				Path: base.Append(KeySeg(keyBinding)), Code: IssueInvalidType, Message: msgExpectedObject,
 			})
-			return BindingOutcome{Kind: outcomeKindBound}, issues
+			return BindingOutcome{Kind: BindingOutcomeBound}, issues
 		}
 		rb, rbIssues := decodeResolvedBindingValue(bv, base.Append(KeySeg(keyBinding)))
 		issues = append(issues, rbIssues...)
-		return BindingOutcome{Kind: outcomeKindBound, Binding: &rb}, issues
+		return BindingOutcome{Kind: BindingOutcomeBound, Binding: &rb}, issues
 	default:
 		return BindingOutcome{}, []Issue{{
 			Path: base.Append(KeySeg(keyKind)), Code: IssueInvalidValue, Message: "expected bound or unbound",

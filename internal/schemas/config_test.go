@@ -497,16 +497,29 @@ func TestConfigAuditFlowAndOpenRouterValidation(t *testing.T) {
 	orCfg := mustDecodeConfig(t, []byte("[system]\nroot=\"/w\"\n"+
 		"[ai_openrouter]\ncache_control=false\n"+
 		"[ai_openrouter.routing.provider]\nrequire_parameters=false\nallow_fallbacks=true\n"+
-		"quantizations=[\"fp8\",\"bf16\"]\n"))
-	if orCfg.AIOpenRouter.CacheControl || orCfg.AIOpenRouter.Routing == nil ||
-		orCfg.AIOpenRouter.Routing.Provider == nil {
-		t.Fatalf("ai_openrouter = %+v, want cache_control=false and routing.provider", orCfg.AIOpenRouter)
+		"quantizations=[\"fp8\",\"bf16\"]\n"+
+		"[ai_anthropic]\ndefault_model=\"claude-sonnet-4-6\"\nmax_tokens_default=8192\n"+
+		"[ai_vertex]\nregion=\"us-central1\"\n"))
+	orRaw, ok := orCfg.ProviderOptions[string(leaf.ProviderOpenRouter)]
+	if !ok {
+		t.Fatalf("missing ProviderOptions[%q] in %#v", leaf.ProviderOpenRouter, orCfg.ProviderOptions)
+	}
+	orOpts, err := DecodeOpenRouterOptions(orRaw)
+	if err != nil || orOpts.CacheControl || orOpts.Routing == nil || orOpts.Routing.Provider == nil {
+		t.Fatalf("DecodeOpenRouterOptions = %+v, %v; want cache_control=false and routing.provider", orOpts, err)
+	}
+	if _, hasAnthropic := orCfg.ProviderOptions[string(leaf.ProviderAnthropic)]; !hasAnthropic {
+		t.Fatalf("missing ProviderOptions[%q]", leaf.ProviderAnthropic)
+	}
+	if _, hasVertex := orCfg.ProviderOptions[string(leaf.ProviderVertex)]; !hasVertex {
+		t.Fatalf("missing ProviderOptions[%q]", leaf.ProviderVertex)
 	}
 	assertAllConfigsRejected(t, []string{
 		"[system]\nroot=\"/w\"\n[ai_openrouter]\ncache_control=\"false\"\n",
 		"[system]\nroot=\"/w\"\n[ai_openrouter.routing.provider]\nrequire_parameters=\"yes\"\n",
 		"[system]\nroot=\"/w\"\n[ai_openrouter.routing.provider]\nallow_fallbacks=1\n",
 		"[system]\nroot=\"/w\"\n[ai_openrouter.routing.provider]\nquantizations=[\"fp7\"]\n",
+		"[system]\nroot=\"/w\"\n[ai_anthropic]\nmax_tokens_default=0\n",
 	})
 }
 
@@ -585,4 +598,27 @@ func TestAuditSecurityAndBoundaryContracts(t *testing.T) {
 		assertValidationIssue(t, "session_delegate.CliDelegateProviderToolsSchema",
 			"codex_sandbox=\"danger-full-access\"\n", IssueInvalidValue)
 	})
+}
+
+func TestDefaultModelSizeProfilesMatchCurrentModelTiers(t *testing.T) {
+	t.Parallel()
+
+	cfg := mustDecodeConfig(t, []byte("[system]\nroot = \"/w\"\n"))
+	want := map[string]ModelSizeProfile{
+		"S":  {MaxCostPerMTok: 0.5, MinContextWindow: 32_000, SupportsThinking: false},
+		"M":  {MaxCostPerMTok: 3, MinContextWindow: 128_000, SupportsThinking: true},
+		"L":  {MaxCostPerMTok: 5, MinContextWindow: 200_000, SupportsThinking: true},
+		"XL": {MaxCostPerMTok: 10, MinContextWindow: 1_000_000, SupportsThinking: true},
+	}
+	for size, profile := range want {
+		got, ok := cfg.ModelSizes[size]
+		if !ok {
+			t.Fatalf("missing default size %q", size)
+		}
+		if got.MaxCostPerMTok != profile.MaxCostPerMTok ||
+			got.MinContextWindow != profile.MinContextWindow ||
+			got.SupportsThinking != profile.SupportsThinking {
+			t.Errorf("size %s = %+v, want %+v", size, got, profile)
+		}
+	}
 }

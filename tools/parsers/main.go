@@ -20,14 +20,14 @@ const (
 )
 
 type expected struct {
-	Kind  string          `json:"kind"`
-	Value json.RawMessage `json:"value"`
-	Error string          `json:"error"`
+	Kind  schemas.ValueKind `json:"kind"`
+	Value json.RawMessage   `json:"value"`
+	Error string            `json:"error"`
 }
 
 type reference struct {
-	Kind  string `json:"kind"`
-	Value any    `json:"value"`
+	Kind  schemas.ValueKind `json:"kind"`
+	Value any               `json:"value"`
 }
 
 type testCase struct {
@@ -181,7 +181,7 @@ func compareScalar(want expected, got value) error {
 	return nil
 }
 
-func normalizeNumber(kind, text string) string {
+func normalizeNumber(kind schemas.ValueKind, text string) string {
 	if kind == schemas.KindInt {
 		if number, err := strconv.ParseInt(text, 10, 64); err == nil {
 			return strconv.FormatInt(number, 10)

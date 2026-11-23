@@ -9,30 +9,33 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
-// ValueKind constants identify normalized value representations across TOML, YAML, and JSON.
+// ValueKind identifies a normalized value representation across TOML, YAML, and JSON.
+type ValueKind string
+
+// ValueKind values are the closed set of normalized representations.
 const (
-	KindAbsent        = "absent"
-	KindNull          = "null"
-	KindString        = "string"
-	KindBool          = "bool"
-	KindInt           = "int"
-	KindFloat         = "float"
-	KindDatetime      = "datetime"
-	KindLocalDatetime = "local_datetime"
-	KindDate          = "date"
-	KindTime          = "time"
-	KindList          = "list"
-	KindMap           = "map"
+	KindAbsent        ValueKind = "absent"
+	KindNull          ValueKind = "null"
+	KindString        ValueKind = "string"
+	KindBool          ValueKind = "bool"
+	KindInt           ValueKind = "int"
+	KindFloat         ValueKind = "float"
+	KindDatetime      ValueKind = "datetime"
+	KindLocalDatetime ValueKind = "local_datetime"
+	KindDate          ValueKind = "date"
+	KindTime          ValueKind = "time"
+	KindList          ValueKind = "list"
+	KindMap           ValueKind = "map"
 )
 
 const (
+	// Numeric widths.
 	decimalBase = 10
-	floatBits   = 64
 )
 
 // Value is a presence-aware normalized value produced by any schema front door.
 type Value struct {
-	Kind   string
+	Kind   ValueKind
 	Number string
 	Text   string
 	Bool   bool

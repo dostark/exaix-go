@@ -12,21 +12,12 @@ import (
 )
 
 const (
-	msgExpectedArray     = "expected array"
-	msgExpectedNumber    = "expected number"
-	msgExpectedInteger   = "expected integer"
+	// Messages.
 	msgMustBePositive    = "must be positive"
 	msgMustBeNonNegative = "must be non-negative"
-	msgMustNotBeEmpty    = "must not be empty"
-	msgInvalidURL        = "invalid url"
-	msgInvalidUUID       = "invalid uuid"
-	msgInvalidDateTime   = "invalid datetime"
-	msgInvalidPattern    = "invalid string format"
-	uuidLength           = 36
-	uuidDash1            = 8
-	uuidDash2            = 13
-	uuidDash3            = 18
-	uuidDash4            = 23
+
+	// Names.
+	uuidLayout = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
 )
 
 type intBounds struct {
@@ -446,12 +437,12 @@ func isValidURL(raw string) bool {
 }
 
 func isValidUUID(raw string) bool {
-	if len(raw) != uuidLength {
+	if len(raw) != len(uuidLayout) {
 		return false
 	}
 	for i := range len(raw) {
 		ch := raw[i]
-		if i == uuidDash1 || i == uuidDash2 || i == uuidDash3 || i == uuidDash4 {
+		if uuidLayout[i] == '-' {
 			if ch != '-' {
 				return false
 			}

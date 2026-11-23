@@ -22,6 +22,7 @@ const (
 )
 
 const (
+	// Config keys.
 	authorityVersionKey = "schema_version"
 	authorityBindingKey = "binding_id"
 	authorityDigestKey  = "digest"

@@ -9,197 +9,95 @@ import (
 )
 
 const (
-	defaultSystemRoot            = "."
-	defaultWorkspaceSchemaVer    = "1.6.0"
-	defaultFlowPathStale         = "Flows"
-	defaultPathWorkspace         = "Workspace"
-	defaultPathRuntime           = ".exa"
-	defaultPathMemory            = "Memory"
-	defaultPathPortals           = "Portals"
-	defaultPathBlueprints        = "Blueprints"
-	defaultPathActive            = "Active"
-	defaultPathArchive           = "Archive"
-	defaultPathPlans             = "Plans"
-	defaultPathRequests          = "Requests"
-	defaultPathRejected          = "Rejected"
-	defaultPathAgents            = "Agents"
-	defaultPathFlows             = "Blueprints/Flows"
-	defaultPathWaitStates        = "WaitStates"
-	defaultPathMemoryProjects    = "Memory/Projects"
-	defaultPathMemoryExecution   = "Memory/Execution"
-	defaultPathMemoryIndex       = "Memory/Index"
-	defaultPathMemorySkills      = "Memory/Skills"
-	defaultPathMemoryPending     = "Memory/Pending"
-	defaultPathMemoryTasks       = "Memory/Tasks"
-	defaultPathMemoryGlobal      = "Memory/Global"
-	defaultAgentModelName        = "default"
-	defaultFastModelName         = "gemini-3.8-flash"
-	defaultLocalModelName        = "llama3.2"
-	defaultMockModelName         = "mock-model"
-	defaultLocalTimeoutMs        = 120000.0
-	defaultAITimeoutMs           = 30000.0
-	defaultAgentTimeoutSec       = 60
-	defaultAgentMaxIterations    = 10
-	defaultAgentAciMaxChars      = 12000
-	defaultPlanningMaxRounds     = 2
-	defaultPlanningMaxResTokens  = 2000
-	defaultPlanningMaxCallsRound = 3
-	defaultPlanningToolsEnabled  = false
-	defaultOtelEndpoint          = "http://127.0.0.1:4318/v1/traces"
-	defaultOtelProtocol          = "http/json"
-	defaultOtelHeadersEnv        = "OTEL_EXPORTER_OTLP_HEADERS"
-	defaultOtelTimeoutMs         = 10000.0
-	defaultOtelMaxBytes          = 4194304.0
-	defaultLintPolicyRoot        = "lint"
-	defaultLintFindingsLimit     = 50
-	defaultLintJSONMaxBytes      = 8388608
-	defaultLintStderrMaxBytes    = 65536
-	defaultLintBatchMaxFiles     = 32
-	defaultLintGitMaxBytes       = 16777216
-	defaultToolsStrictParams     = false
-	defaultToolsMaxCallsTurn     = 4
-	defaultToolsMaxConcurrent    = 4
-	defaultToolsMaxResponseCalls = 64
-	defaultToolsMaxArgBytes      = 65536
-	defaultToolsMaxReplayBytes   = 1048576
-	defaultToolsMaxResultTokens  = 2048
-	defaultFetchTimeoutMs        = 5000.0
-	defaultFetchMaxRespKB        = 50.0
-	defaultGrepMaxResults        = 50.0
-	defaultModelRegPriceDays     = 90
-	defaultModelRegTimeoutMs     = 15000
-	defaultModelRegTopN          = 25
-	defaultModelRegPriceTol      = 0.05
-	defaultModelRegCostTolPct    = 5.0
-	defaultBenchmarkFetchMs      = 30000
-	defaultDogfoodPortalAlias    = "exaix-self"
-	defaultDogfoodTopK           = 5
-	defaultDogfoodPortalTokens   = 2048
-	defaultDogfoodMemoryTokens   = 1024
-	defaultDogfoodMaxInputTokens = 16384
-	defaultDogfoodOutputReserve  = 4096
-	defaultDogfoodQueryChars     = 4096
-	defaultDogfoodQueryTimeoutMs = 5000
-	defaultDogfoodMaxQueryCalls  = 16
-	defaultDogfoodMaxQueryTokens = 8192
-	defaultDogfoodMaxRespBytes   = 32768
-	defaultDogfoodMaxReqBytes    = 8192
-	defaultDogfoodMaxRecBytes    = 262144
-	defaultDogfoodMaxRecsTrace   = 128
-	defaultDogfoodRetentionDays  = 7
-	defaultDogfoodConnTTLMs      = 1800000
-	defaultMCPEnabled            = true
-	defaultMCPServerName         = "exaix"
-	defaultMCPVersion            = "1.0.0"
-	defaultMCPAuthTokenEnv       = "MCP_AUTH_TOKEN" //nolint:gosec // Environment variable name, not a credential.
-	defaultMCPAuthExpirySec      = 3153600000
-	allowNetEntryPattern         = `^[\w.-]+(:\d+)?$`
-	otelHeadersEnvPattern        = `^[A-Z_][A-Z0-9_]*$`
-	minToolsMaxCalls             = 1
-	maxToolsMaxCalls             = 20
-	maxToolsMaxConcurrent        = 8
-	maxToolsMaxResponseCalls     = 128
-	minToolsArgBytes             = 1024
-	maxToolsArgBytes             = 1048576
-	minToolsReplayBytes          = 16384
-	maxToolsReplayBytes          = 16777216
-	minToolsResultTokens         = 128
-	maxToolsResultTokens         = 16384
+	// Config keys.
+	keyPolicyRoot           = "policy_root"
+	keyFindingsLimit        = "findings_limit"
+	keyJSONMaxBytes         = "json_max_bytes"
+	keyStderrMaxBytes       = "stderr_max_bytes"
+	keyBatchMaxFiles        = "batch_max_files"
+	keyGitMaxBytes          = "git_max_bytes"
+	keyProtocol             = "protocol"
+	keyHeadersEnv           = "headers_env"
+	keyStrictParams         = "strict_params"
+	keyParallelCalls        = "parallel_calls"
+	keyMaxCallsPerTurn      = "max_calls_per_turn"
+	keyMaxConcurrentCalls   = "max_concurrent_calls"
+	keyMaxCallArgumentBytes = "max_call_argument_bytes"
+	keyMaxRoundReplayBytes  = "max_round_replay_bytes"
+	keyMaxResultTokens      = "max_result_tokens"
+	keyFetchURL             = "fetch_url"
+	keyGrepSearch           = "grep_search"
+	keyConfirmationTimeoutS = "confirmation_timeout_s"
+	keyAllowedDomains       = "allowed_domains"
+	keyMaxResponseSizeKB    = "max_response_size_kb"
+	keyMaxResults           = "max_results"
+	keyExcludeDirs          = "exclude_dirs"
+	keyAdapterBaseURLs      = "adapter_base_urls"
+	keyAdmission            = "admission"
+	keyBenchmarkMap         = "benchmark_map"
+	keyBenchmarkSource      = "benchmark_source"
+	keyRouteOrder           = "route_order"
+	keyTaskTypeMap          = "task_type_map"
+
+	// Defaults.
+	defaultOtelEndpoint      = "http://127.0.0.1:4318/v1/traces"
+	defaultOtelProtocol      = "http/json"
+	defaultOtelHeadersEnv    = "OTEL_EXPORTER_OTLP_HEADERS"
+	defaultLintPolicyRoot    = "lint"
+	defaultToolsStrictParams = false
+
+	// Names.
+
+	// Patterns.
+	otelHeadersEnvPattern = `^[A-Z_][A-Z0-9_]*$`
+
+	// Lint.
+	defaultLintBatchMaxFiles  = 32
+	maxLintBatchFiles         = 128
+	defaultLintFindingsLimit  = 50
+	maxLintFindings           = 1000
+	defaultLintGitMaxBytes    = 16777216
+	defaultLintJSONMaxBytes   = 8388608
+	minLintJSONBytes          = 65536
+	maxLintJSONBytes          = 67108864
+	defaultLintStderrMaxBytes = 65536
+
+	// Model registry.
+	defaultBenchmarkFetchMs   = 30000
+	defaultModelRegCostTolPct = 5.0
+	defaultModelRegPriceDays  = 90
+	defaultModelRegPriceTol   = 0.05
+	defaultModelRegTimeoutMs  = 15000
+	defaultModelRegTopN       = 25
+
+	// OpenTelemetry export.
+	defaultOtelMaxBytes  = 4194304.0
+	defaultOtelTimeoutMs = 10000.0
+
+	// Tools.
 	minConfirmTimeoutS           = 10.0
 	maxConfirmTimeoutS           = 3600.0
-	maxLintFindings              = 1000
-	minLintJSONBytes             = 65536
-	maxLintJSONBytes             = 67108864
-	maxLintBatchFiles            = 128
-	minPlanningMaxRounds         = 1
-	maxPlanningMaxRounds         = 10
-	minPlanningMaxResTokens      = 256
-	maxPlanningMaxResTokens      = 50000
-	maxPlanningMaxCalls          = 20
-	minAgentTimeoutSec           = 1
-	maxAgentTimeoutSec           = 300
-	maxAgentIterations           = 100
-	minAgentAciMaxChars          = 1000
-	maxAgentAciMaxChars          = 50000
-	maxDogfoodTopK               = 20
-	maxDogfoodSectionTokens      = 8192
-	maxDogfoodQueryChars         = 16384
-	maxDogfoodQueryTimeoutMs     = 30000
-	maxDogfoodRetentionDays      = 30
-	minDogfoodConnTTLMs          = 60000
-	minFlowGateEvals             = 2
-	maxFlowGateEvals             = 100
-	minFlowNsPromptBytes         = 1024
-	maxFlowNsPromptBytes         = 65536
-	minPortalMaxTokens           = 100
-	maxPortalMaxTokens           = 100000
-	maxPortalRelevantEntries     = 500
-	keyRoot                      = "root"
-	keyLogLevel                  = "log_level"
-	keyVersion                   = "version"
-	keySchemaVersion             = "schema_version"
-	keyAllowNet                  = "allow_net"
-	keyFlows                     = "flows"
-	keyPolicyRoot                = "policy_root"
-	keyFindingsLimit             = "findings_limit"
-	keyJSONMaxBytes              = "json_max_bytes"
-	keyStderrMaxBytes            = "stderr_max_bytes"
-	keyBatchMaxFiles             = "batch_max_files"
-	keyGitMaxBytes               = "git_max_bytes"
-	keyProtocol                  = "protocol"
-	keyMaxRequestBytes           = "max_request_bytes"
-	keyHeadersEnv                = "headers_env"
-	keyStrictParams              = "strict_params"
-	keyParallelCalls             = "parallel_calls"
-	keyMaxCallsPerTurn           = "max_calls_per_turn"
-	keyMaxConcurrentCalls        = "max_concurrent_calls"
-	keyMaxResponseCalls          = "max_response_calls"
-	keyMaxCallArgumentBytes      = "max_call_argument_bytes"
-	keyMaxRoundReplayBytes       = "max_round_replay_bytes"
-	keyMaxResultTokens           = "max_result_tokens"
-	keyFetchURL                  = "fetch_url"
-	keyGrepSearch                = "grep_search"
-	keyConfirmationTimeoutS      = "confirmation_timeout_s"
-	keyAllowedDomains            = "allowed_domains"
-	keyMaxResponseSizeKB         = "max_response_size_kb"
-	keyMaxResults                = "max_results"
-	keyExcludeDirs               = "exclude_dirs"
-	keyDefaultModel              = "default_model"
-	keyTimeoutSec                = "timeout_sec"
-	keyMaxIterations             = "max_iterations"
-	keyInjectAciDocs             = "inject_aci_docs"
-	keyAciDocPromptMaxChars      = "aci_doc_prompt_max_chars"
-	keyConvergence               = "convergence"
-	keyFallbackChains            = "fallback_chains"
-	keyToolsEnabled              = "tools_enabled"
-	keyMaxToolRounds             = "max_tool_rounds"
-	keyMaxToolResultTokens       = "max_tool_result_tokens"
-	keyMaxToolCallsPerRound      = "max_tool_calls_per_round"
-	keyContext                   = "context"
-	keyPortalAlias               = "portal_alias"
-	keyPortalTopK                = "portal_top_k"
-	keyMemoryTopK                = "memory_top_k"
-	keyPortalTokens              = "portal_tokens"
-	keyMemoryTokens              = "memory_tokens"
-	keyOutputReserveTokens       = "output_reserve_tokens"
-	keyQueryChars                = "query_chars"
-	keyQueryTimeoutMs            = "query_timeout_ms"
-	keyMaxQueryCalls             = "max_query_calls"
-	keyMaxQueryTokens            = "max_query_tokens" //nolint:gosec // Schema field name, not a credential.
-	keyMaxRecordBytes            = "max_record_bytes"
-	keyMaxRecordsPerTrace        = "max_records_per_trace"
-	keyRetentionDays             = "retention_days"
-	keyConnectionTTLMs           = "connection_ttl_ms"
-	keyTrustedAgentRoles         = "trusted_agent_roles"
-	keyAdapterBaseURLs           = "adapter_base_urls"
-	keyAdmission                 = "admission"
-	keyBenchmarkMap              = "benchmark_map"
-	keyBenchmarkSource           = "benchmark_source"
-	keyRouteOrder                = "route_order"
-	keyTaskTypeMap               = "task_type_map"
-	benchmarkSweBenchVerified    = "swe_bench_verified"
-	benchmarkSweBenchPro         = "swe_bench_pro"
-	benchmarkGPQA                = "gpqa"
+	defaultToolsMaxArgBytes      = 65536
+	minToolsArgBytes             = 1024
+	maxToolsArgBytes             = 1048576
+	defaultToolsMaxCallsTurn     = 4
+	minToolsMaxCalls             = 1
+	maxToolsMaxCalls             = 20
+	defaultToolsMaxConcurrent    = 4
+	maxToolsMaxConcurrent        = 8
+	defaultToolsMaxReplayBytes   = 1048576
+	minToolsReplayBytes          = 16384
+	maxToolsReplayBytes          = 16777216
+	defaultToolsMaxResponseCalls = 64
+	maxToolsMaxResponseCalls     = 128
+	defaultToolsMaxResultTokens  = 2048
+	minToolsResultTokens         = 128
+	maxToolsResultTokens         = 16384
+
+	// Web fetch and search.
+	defaultFetchMaxRespKB = 50.0
+	defaultFetchTimeoutMs = 5000.0
+	defaultGrepMaxResults = 50.0
 )
 
 // LintSettings holds bounded operator settings for verification lint checks.
@@ -409,6 +307,28 @@ type NamedModelConfig struct {
 	BaseURL     Field[string]
 	Compatible  *CompatibleChatOverride
 }
+
+// ModelSize names a built-in model size profile.
+type ModelSize string
+
+// ModelSize values are the built-in profile names. Operators may add other names in the
+// configuration.
+const (
+	ModelSizeS  ModelSize = "S"
+	ModelSizeM  ModelSize = "M"
+	ModelSizeL  ModelSize = "L"
+	ModelSizeXL ModelSize = "XL"
+)
+
+// Benchmark names a benchmark that the model registry tracks.
+type Benchmark string
+
+// Benchmark values are the benchmarks that the default registry tracks.
+const (
+	BenchmarkSweBenchVerified Benchmark = "swe_bench_verified"
+	BenchmarkSweBenchPro      Benchmark = "swe_bench_pro"
+	BenchmarkGPQA             Benchmark = "gpqa"
+)
 
 // ModelSizeProfile holds one capability profile under [model_sizes].
 type ModelSizeProfile struct {
@@ -667,17 +587,17 @@ func defaultModelRegistryConfig() ModelRegistryConfig {
 		BenchmarkSource: BenchmarkSourceConfig{
 			Enabled:           true,
 			DatasetURL:        "https://models.dev/models.json",
-			TrackedBenchmarks: []string{benchmarkSweBenchVerified, benchmarkSweBenchPro, benchmarkGPQA},
+			TrackedBenchmarks: benchmarkNames(BenchmarkSweBenchVerified, BenchmarkSweBenchPro, BenchmarkGPQA),
 			RefreshCron:       "0 5 * * 0",
 			FetchTimeoutMs:    defaultBenchmarkFetchMs,
 		},
 		CostDivergenceTolerancePct: defaultModelRegCostTolPct,
 		BenchmarkMap: map[leaf.TaskType][]string{
-			leaf.TaskTypeFeature:  {benchmarkSweBenchVerified},
-			leaf.TaskTypeBugfix:   {benchmarkSweBenchVerified},
-			leaf.TaskTypeRefactor: {benchmarkSweBenchVerified, benchmarkSweBenchPro},
-			leaf.TaskTypeTest:     {benchmarkSweBenchVerified},
-			leaf.TaskTypeAnalysis: {benchmarkGPQA},
+			leaf.TaskTypeFeature:  benchmarkNames(BenchmarkSweBenchVerified),
+			leaf.TaskTypeBugfix:   benchmarkNames(BenchmarkSweBenchVerified),
+			leaf.TaskTypeRefactor: benchmarkNames(BenchmarkSweBenchVerified, BenchmarkSweBenchPro),
+			leaf.TaskTypeTest:     benchmarkNames(BenchmarkSweBenchVerified),
+			leaf.TaskTypeAnalysis: benchmarkNames(BenchmarkGPQA),
 		},
 		TaskTypeMap:     map[string]leaf.TaskType{},
 		UsageTiebreak:   false,
@@ -837,4 +757,12 @@ func decodeTaskTypeMap(val Value, base Path, issues []Issue) (map[string]leaf.Ta
 		out[k] = tt
 	}
 	return out, issues
+}
+
+func benchmarkNames(names ...Benchmark) []string {
+	out := make([]string, len(names))
+	for i, name := range names {
+		out[i] = string(name)
+	}
+	return out
 }
