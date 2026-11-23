@@ -137,6 +137,29 @@ type BindingSpec struct {
 	Thinking       Field[ThinkingDeclaration]
 }
 
+// Has reports whether the spec sets field.
+func (b BindingSpec) Has(field BindingField) bool {
+	switch field {
+	case BindingFieldService:
+		return b.Service.IsSet()
+	case BindingFieldModelProvider:
+		return b.ModelProvider.IsSet()
+	case BindingFieldModel:
+		return b.Model.IsSet()
+	case BindingFieldServiceModelID:
+		return b.ServiceModelID.IsSet()
+	case BindingFieldTransport:
+		return b.Transport.IsSet()
+	case BindingFieldInterface:
+		return b.Interface.IsSet()
+	case BindingFieldEffort:
+		return b.Effort.IsSet()
+	case BindingFieldThinking:
+		return b.Thinking.IsSet()
+	}
+	return false
+}
+
 func decodeBindingSpecValue(val Value, base Path) (BindingSpec, error) {
 	known := []string{
 		keyService, keyModelProvider, keyModel, keyServiceModelID,

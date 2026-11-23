@@ -19,7 +19,6 @@ const (
 	uuidLayout = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
 
 	// Messages.
-	msgInvalidUUID       = "invalid uuid"
 	msgInvalidDateTime   = "invalid datetime"
 	msgMustBePositive    = "must be positive"
 	msgMustBeNonNegative = "must be non-negative"

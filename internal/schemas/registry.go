@@ -11,5 +11,18 @@ func Decoders() map[string]Decoder {
 	registerAIConfigDecoders(registry)
 	registerBindingDecoders(registry)
 	registerConfigDecoders(registry)
+	registerVotingDecoders(registry)
+	registerSkillFolderDecoders(registry)
+	registerSkillPinDecoders(registry)
+	registerRuntimeSkillDecoders(registry)
+	registerRequestDecoders(registry)
+	registerRequestSpecificationDecoders(registry)
+	registerRequestQualityDecoders(registry)
+	registerRequestAnalysisDecoders(registry)
+	registerPlanSchemaDecoders(registry)
+	registerBlueprintDecoders(registry)
+	registerFlowNamespaceDecoders(registry)
+	registerFlowGateDecoders(registry)
+	registerFlowDecoders(registry)
 	return registry
 }

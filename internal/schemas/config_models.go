@@ -240,3 +240,8 @@ type ModelSizeProfile struct {
 	Candidates       []string
 	Characteristics  map[string][]string
 }
+
+// ParseModelSize validates a built-in ModelSize string.
+func ParseModelSize(raw string) (ModelSize, error) {
+	return parseLocalEnum("model size", raw, ModelSizeS, ModelSizeM, ModelSizeL, ModelSizeXL)
+}

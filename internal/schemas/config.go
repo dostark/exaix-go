@@ -7,15 +7,12 @@ import (
 
 const (
 	// Config keys.
-	keySkills            = "skills"
 	keyFlow              = "flow"
 	keyHitl              = "hitl"
-	keyTools             = "tools"
 	keyOtelExport        = "otel_export"
 	keyVerification      = "verification"
 	keySystem            = "system"
 	keyPaths             = "paths"
-	keyAgents            = "agents"
 	keyAI                = "ai"
 	keyModelSizes        = "model_sizes"
 	keyModelPresets      = "model_presets"
@@ -23,7 +20,6 @@ const (
 	keyBudgetEnforcement = "budget_enforcement"
 	keyProviderStrategy  = "provider_strategy"
 	keyModelRegistry     = "model_registry"
-	keySessionDelegate   = "session_delegate"
 	keyCliDelegate       = "cli_delegate"
 	keyGuardrail         = "guardrail"
 	keyDogfood           = "dogfood"

@@ -2,7 +2,6 @@ package schemas
 
 const (
 	// Config keys.
-	keyContext             = "context"
 	keyPortalAlias         = "portal_alias"
 	keyPortalTopK          = "portal_top_k"
 	keyMemoryTopK          = "memory_top_k"

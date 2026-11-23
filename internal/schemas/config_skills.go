@@ -9,7 +9,6 @@ import (
 const (
 	// Config keys.
 	keyRoots = "roots"
-	keyPath  = "path"
 
 	// Skills.
 	defaultSkillsContextBudgetChars = 32000

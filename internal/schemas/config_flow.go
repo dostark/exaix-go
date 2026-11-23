@@ -2,11 +2,10 @@ package schemas
 
 const (
 	// Flow.
-	defaultFlowMaxGateEvals = 10
-	minFlowGateEvals        = 2
-	maxFlowGateEvals        = 100
-	minFlowNsPromptBytes    = 1024
-	maxFlowNsPromptBytes    = 65536
+	minFlowGateEvals     = 2
+	maxFlowGateEvals     = 100
+	minFlowNsPromptBytes = 1024
+	maxFlowNsPromptBytes = 65536
 )
 
 // FlowConfig holds the optional [flow] configuration section.

@@ -1,0 +1,122 @@
+id: refactoring
+name: Code Refactoring Flow
+description: "Safe code refactoring with analysis, implementation, and validation"
+version: 1.1.0
+steps:
+  - id: analyze-current-code
+    name: Analyze Current Code
+    type: agent
+    agent_role: code-analyst
+    strategy: cli_delegate
+    dependsOn: []
+    input:
+      source: request
+      transform: passthrough
+    retry:
+      maxAttempts: 2
+      backoffMs: 1000
+  - id: identify-improvements
+    skills: [implementation-plan]
+    name: Plan Refactoring Improvements
+    type: agent
+    agent_role: software-architect
+    strategy: cli_delegate
+    dependsOn:
+      - analyze-current-code
+    input:
+      source: step
+      stepId: analyze-current-code
+      transform: mergeAsContext
+    retry:
+      maxAttempts: 1
+      backoffMs: 1000
+  - id: assess-risks
+    name: Assess Refactoring Risks
+    type: agent
+    agent_role: qa-engineer
+    strategy: cli_delegate
+    dependsOn:
+      - identify-improvements
+    input:
+      source: step
+      stepId: identify-improvements
+      transform: mergeAsContext
+    timeout: 30000
+    retry:
+      maxAttempts: 1
+      backoffMs: 1000
+  - id: write-safety-tests
+    name: Write Safety Tests
+    type: agent
+    agent_role: test-engineer
+    strategy: cli_delegate
+    dependsOn:
+      - analyze-current-code
+    input:
+      source: step
+      stepId: analyze-current-code
+      transform: mergeAsContext
+    retry:
+      maxAttempts: 2
+      backoffMs: 1000
+  - id: implement-refactoring
+    name: Implement Refactoring
+    type: agent
+    agent_role: senior-coder
+    strategy: cli_delegate
+    dependsOn:
+      - identify-improvements
+      - assess-risks
+      - write-safety-tests
+    input:
+      source: aggregate
+      from:
+        - identify-improvements
+        - assess-risks
+        - write-safety-tests
+      transform: mergeAsContext
+    timeout: 90000
+    retry:
+      maxAttempts: 2
+      backoffMs: 2000
+  - id: validate-refactoring
+    name: Validate Refactoring
+    type: agent
+    agent_role: qa-engineer
+    strategy: cli_delegate
+    dependsOn:
+      - implement-refactoring
+    input:
+      source: aggregate
+      from:
+        - write-safety-tests
+        - implement-refactoring
+      transform: mergeAsContext
+    retry:
+      maxAttempts: 1
+      backoffMs: 1000
+  - id: final-review
+    name: Final Code Review
+    type: agent
+    agent_role: quality-judge
+    strategy: cli_delegate
+    dependsOn:
+      - validate-refactoring
+    input:
+      source: aggregate
+      from:
+        - analyze-current-code
+        - implement-refactoring
+        - validate-refactoring
+      transform: mergeAsContext
+    retry:
+      maxAttempts: 1
+      backoffMs: 1000
+output:
+  from: final-review
+  format: markdown
+settings:
+  maxParallelism: 2
+  failFast: true
+  timeout: 360000
+  includeRequestCriteria: false

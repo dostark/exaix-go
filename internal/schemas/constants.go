@@ -2,6 +2,62 @@ package schemas
 
 const (
 	// Config keys.
+	keyContentSHA256         = "content_sha256"
+	keyRootKind              = "root_kind"
+	keyPortal                = "portal"
+	keyConfidence            = "confidence"
+	keyRequired              = "required"
+	keySkills                = "skills"
+	keyTools                 = "tools"
+	keyAgents                = "agents"
+	keySessionDelegate       = "session_delegate"
+	keySteps                 = "steps"
+	keyCategory              = "category"
+	keyOnFail                = "onFail"
+	keyMaxRetries            = "maxRetries"
+	keyIncludeRequestCrit    = "includeRequestCriteria"
+	keyCondition             = "condition"
+	keyPath                  = "path"
+	keyGoals                 = "goals"
+	keyScope                 = "scope"
+	keyConstraints           = "constraints"
+	keyFields                = "fields"
+	keyBinding               = "binding"
+	keyTraceID               = "trace_id"
+	keyCreatedAt             = "created_at"
+	keyStepID                = "step_id"
+	keySourcePath            = "source_path"
+	keyTags                  = "tags"
+	keyWeight                = "weight"
+	keyDescription           = "description"
+	keyContext               = "context"
+	keyTitle                 = "title"
+	keyStatus                = "status"
+	keyTriggers              = "triggers"
+	keyOutputRequirements    = "output_requirements"
+	keyQualityCriteria       = "quality_criteria"
+	keyCritical              = "critical"
+	keyDerivedFrom           = "derived_from"
+	keyRelatedSkills         = "related_skills"
+	keyMetadata              = "metadata"
+	keyInstructions          = "instructions"
+	keyExamples              = "examples"
+	keyID2                   = "id"
+	keyBranches              = "branches"
+	keyNamespaceStep         = "namespace"
+	keyAgentRole             = "agent_role"
+	keyPriority              = "priority"
+	keyOutputContract        = "output_contract"
+	keyPermittedTools        = "permitted_tools"
+	keyTimeout               = "timeout"
+	keyParams                = "params"
+	keyIssues                = "issues"
+	keyDurationMs            = "durationMs"
+	keyType                  = "type"
+	keySeverity              = "severity"
+	keyMode                  = "mode"
+	keyStrategy              = "strategy"
+	keyName                  = "name"
 	keyProfile               = "profile"
 	keyEndpoint              = "endpoint"
 	keyModel                 = "model"
@@ -47,6 +103,9 @@ const (
 	keyThinking              = "thinking"
 	keyAdapter               = "adapter"
 	keyOverlay               = "overlay"
+	keyFormat                = "format"
+	keyFrom                  = "from"
+	keyMergeMode             = "mergeMode"
 
 	// Defaults.
 	defaultAgentModelName = "default"
@@ -56,6 +115,7 @@ const (
 	listCollection   = "list"
 
 	// Patterns.
+	skillNamePattern       = `^[a-z0-9]+(-[a-z0-9]+)*$`
 	envVarNamePattern      = `^[A-Z][A-Z0-9_]*$`
 	bindingIDPattern       = `^[a-z0-9][a-z0-9-]*$`
 	canonicalModelPattern  = `^[a-z0-9][a-z0-9-]*/[A-Za-z0-9._:-]+$`
@@ -64,6 +124,7 @@ const (
 		`flow:[A-Za-z0-9._*-]+(/step:[A-Za-z0-9._*-]+)?)$`
 
 	// Messages.
+	msgInvalidUUID     = "invalid uuid"
 	msgExpectedArray   = "expected array"
 	msgExpectedNumber  = "expected number"
 	msgExpectedInteger = "expected integer"
@@ -77,6 +138,9 @@ const (
 	// AI provider.
 	defaultAITemperatureMax = 2.0
 	defaultAITemperatureMin = 0.0
+
+	// Flow.
+	defaultFlowMaxGateEvals = 10
 
 	// Numeric widths.
 	maxSafeInteger = 1<<53 - 1

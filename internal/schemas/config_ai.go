@@ -18,7 +18,6 @@ const (
 	// Config keys.
 	keyMaxToolArgumentBytes = "max_tool_argument_bytes"
 	keyMaxHistoryBytes      = "max_history_bytes"
-	keyStrategy             = "strategy"
 	keyFixturesDir          = "fixtures_dir"
 	keyErrorMessage         = "error_message"
 	keyDelayMs              = "delay_ms"
@@ -36,7 +35,6 @@ const (
 	keyToolExposure         = "tool_exposure"
 	keyProviderTools        = "provider_tools"
 	keyBinOverrides         = "bin_overrides"
-	keyName                 = "name"
 	keyGates                = "gates"
 	keyLaunchMode           = "launch_mode"
 	keyTokenBudget          = "token_budget"
