@@ -160,15 +160,7 @@ func TestCommittedExample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, err := loadContext(
-		filepath.Join(root, "port", "inventory", "reference_exports.json"),
-		filepath.Join(root, "port", "inventory", "suites.json"),
-		filepath.Join(root, "port", "inventory", "phases.json"),
-		filepath.Join(root, "port", "inventory", "replay.json"),
-		filepath.Join(root, "port", "inventory", "specs.json"),
-		filepath.Join(root, "port", "inventory", "schema_evidence.json"),
-		filepath.Join(root, "internal", "schemas"),
-	)
+	ctx, err := loadContext(exampleContextPaths(root))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,15 +312,8 @@ func TestSchemasInventoryListsEveryExportOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, err := loadContext(
-		filepath.Join(dir, "schemas_exports.json"),
-		filepath.Join(dir, "suites.json"),
-		filepath.Join(dir, "phases.json"),
-		filepath.Join(dir, "replay.json"),
-		filepath.Join(dir, "specs.json"),
-		filepath.Join(dir, "schema_evidence.json"),
-		filepath.Join(root, "internal", "schemas"),
-	)
+	ctx, err := loadContext(schemaContextPaths(root, filepath.Join(dir, "schema_evidence.json"),
+		filepath.Join(root, "internal", "schemas", "testdata", "sensitivity", "harness_schemas.json")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,15 +355,8 @@ func TestCloseAcceptsTheSchemasInventory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, err := loadContext(
-		filepath.Join(dir, "schemas_exports.json"),
-		filepath.Join(dir, "suites.json"),
-		filepath.Join(dir, "phases.json"),
-		filepath.Join(dir, "replay.json"),
-		filepath.Join(dir, "specs.json"),
-		filepath.Join(dir, "schema_evidence.json"),
-		filepath.Join(root, "internal", "schemas"),
-	)
+	ctx, err := loadContext(schemaContextPaths(root, filepath.Join(dir, "schema_evidence.json"),
+		filepath.Join(root, "internal", "schemas", "testdata", "sensitivity", "harness_schemas.json")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -428,10 +406,38 @@ func TestCloseRejectsDecoderAssignedToTheWrongIdentity(t *testing.T) {
 	}
 }
 
+func exampleContextPaths(root string) contextPaths {
+	dir := filepath.Join(root, "port", "inventory")
+	return contextPaths{
+		exports: filepath.Join(dir, "reference_exports.json"),
+		suites:  filepath.Join(dir, "suites.json"),
+		phases:  filepath.Join(dir, "phases.json"),
+		replay:  filepath.Join(dir, "replay.json"),
+		results: filepath.Join(dir, "specs.json"),
+	}
+}
+
+func schemaContextPaths(root, evidence, harness string) contextPaths {
+	dir := filepath.Join(root, "port", "inventory")
+	return contextPaths{
+		exports:  filepath.Join(dir, "schemas_exports.json"),
+		suites:   filepath.Join(dir, "suites.json"),
+		phases:   filepath.Join(dir, "phases.json"),
+		replay:   filepath.Join(dir, "replay.json"),
+		results:  filepath.Join(dir, "specs.json"),
+		evidence: evidence,
+		tests:    filepath.Join(root, "internal", "schemas"),
+		harness:  harness,
+	}
+}
+
 func evidenceContext(rows ...evidenceRow) context {
 	ctx := v2Context()
 	ctx.evidenceLoaded = true
 	ctx.evidence = evidenceIndex{SchemaVersion: evidenceVersion, Area: "schemas", Entries: rows}
+	ctx.harnessLoaded = true
+	ctx.harnessTyped = map[string]bool{"config.ConfigSchema": true}
+	ctx.harnessReal = map[string]bool{}
 	return ctx
 }
 
@@ -570,6 +576,7 @@ func TestNonFieldEvidenceNeedsAMentionedTest(t *testing.T) {
 	row.Reason = "a TOML front door"
 	row.Positive = []string{"TestRunStateTransitionTableIsClosed"}
 	ctx := evidenceContext(row)
+	ctx.harnessTyped = map[string]bool{}
 	ctx.tests = map[string]bool{"TestRunStateTransitionTableIsClosed": true}
 	ctx.testBodies = map[string]string{"TestRunStateTransitionTableIsClosed": "unrelated body"}
 	if problems := validate(v2Inventory(item), ctx, closeMode); !has(problems, "mentions") {
@@ -604,19 +611,62 @@ func TestEmptyEvidenceIndexFailsClosure(t *testing.T) {
 	if writeErr := os.WriteFile(empty, []byte("{}\n"), 0o600); writeErr != nil {
 		t.Fatal(writeErr)
 	}
-	ctx, err := loadContext(
-		filepath.Join(dir, "schemas_exports.json"),
-		filepath.Join(dir, "suites.json"),
-		filepath.Join(dir, "phases.json"),
-		filepath.Join(dir, "replay.json"),
-		filepath.Join(dir, "specs.json"),
-		empty,
-		filepath.Join(root, "internal", "schemas"),
-	)
+	ctx, err := loadContext(schemaContextPaths(root, empty,
+		filepath.Join(root, "internal", "schemas", "testdata", "sensitivity", "harness_schemas.json")))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if problems := validate(inv, ctx, closeMode); !has(problems, "has no evidence row") {
 		t.Fatalf("an empty evidence index must fail closure: %v", problems)
+	}
+}
+
+func TestCloseRejectsAFieldRowMissingFromTheHarness(t *testing.T) {
+	item := v2Keep()
+	ctx := evidenceContext(keepEvidenceRow(item))
+	ctx.harnessTyped = map[string]bool{}
+	ctx.harnessReal = map[string]bool{}
+	ctx.tests = map[string]bool{"TestKeptDecoderFieldSensitivity": true}
+	if problems := validate(v2Inventory(item), ctx, closeMode); !has(problems, "not in the harness manifest") {
+		t.Fatalf("a field row without a manifest entry: %v", problems)
+	}
+}
+
+func TestCloseRejectsAHarnessEntryWithoutEvidence(t *testing.T) {
+	ctx := evidenceContext()
+	ctx.harnessTyped = map[string]bool{"config.ConfigSchema": true}
+	ctx.tests = map[string]bool{"TestKeptDecoderFieldSensitivity": true}
+	problems := validate(v2Inventory(v2Keep()), ctx, closeMode)
+	if !has(problems, "has no field-sensitivity evidence") {
+		t.Fatalf("a manifest entry without a field row: %v", problems)
+	}
+}
+
+func TestCloseRejectsTheWrongHarnessTestForAKind(t *testing.T) {
+	item := v2Keep()
+	row := keepEvidenceRow(item)
+	row.Positive = []string{"TestRealFileFieldSensitivity"}
+	ctx := evidenceContext(row)
+	ctx.harnessTyped = map[string]bool{"config.ConfigSchema": true}
+	ctx.harnessReal = map[string]bool{}
+	ctx.tests = map[string]bool{"TestRealFileFieldSensitivity": true}
+	problems := validate(v2Inventory(item), ctx, closeMode)
+	if !has(problems, "typed subject needs TestKeptDecoderFieldSensitivity") {
+		t.Fatalf("a typed subject with the real-file test: %v", problems)
+	}
+}
+
+func TestLoadContextRejectsAMissingHarness(t *testing.T) {
+	root := repoRoot(t)
+	dir := filepath.Join(root, "port", "inventory")
+	inv, err := loadInventory(filepath.Join(dir, "schemas.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = inv
+	_, err = loadContext(schemaContextPaths(root, filepath.Join(dir, "schema_evidence.json"),
+		filepath.Join(t.TempDir(), "missing.json")))
+	if err == nil {
+		t.Fatal("a missing harness manifest must fail")
 	}
 }

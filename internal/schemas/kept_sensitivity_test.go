@@ -2,6 +2,7 @@ package schemas
 
 import (
 	"encoding/json"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -877,21 +878,17 @@ func fixConfigAndProviders(opt *sensitivity, schema string) {
 	}
 }
 
-type evidenceRow struct {
-	Class    string   `json:"class"`
-	Decoder  string   `json:"decoder"`
-	Oracle   string   `json:"oracle"`
-	Positive []string `json:"positive"`
-	Reason   string   `json:"reason"`
+type harnessManifest struct {
+	Typed     []string `json:"typed"`
+	RealFiles []string `json:"real_files"`
 }
 
-// TestKeptHarnessMatchesEvidenceIndex keeps the evidence index and the harness in step. Every recorded
-// field-sensitivity row names a subject that the harness runs, and every harness subject has a field-sensitivity row.
-func TestKeptHarnessMatchesEvidenceIndex(t *testing.T) {
+// TestKeptHarnessManifestMatchesSubjects keeps the harness manifest in step with the subjects that the tests run.
+// The manifest is the only artifact that tools/inventory reads; it never reads this package's test source.
+func TestKeptHarnessManifestMatchesSubjects(t *testing.T) {
 	t.Parallel()
 
-	rows := readEvidenceRows(t)
-	harness := harnessSchemas()
+	manifest := readHarnessManifest(t)
 	typed := map[string]bool{}
 	for _, subject := range keptSubjects() {
 		typed[subject.schema] = true
@@ -900,64 +897,20 @@ func TestKeptHarnessMatchesEvidenceIndex(t *testing.T) {
 	for _, kind := range realFileKinds() {
 		realFiles[kind.schema] = true
 	}
-	recorded := map[string]bool{}
-	for _, row := range rows {
-		if row.Class != "keep" {
-			continue
-		}
-		if row.Oracle == "field-sensitivity" {
-			recorded[row.Decoder] = true
-			checkFieldRow(t, row, harness, typed, realFiles)
-			continue
-		}
-		checkNonFieldRow(t, row)
+	if got := slices.Sorted(maps.Keys(typed)); !slices.Equal(got, manifest.Typed) {
+		t.Errorf("typed manifest = %v, want %v", manifest.Typed, got)
 	}
-	for decoder := range harness {
-		if !recorded[decoder] {
-			t.Errorf("the harness runs %s but the evidence index does not record field sensitivity", decoder)
-		}
+	if got := slices.Sorted(maps.Keys(realFiles)); !slices.Equal(got, manifest.RealFiles) {
+		t.Errorf("real-file manifest = %v, want %v", manifest.RealFiles, got)
 	}
 }
 
-func checkFieldRow(t *testing.T, row evidenceRow, harness, typed, realFiles map[string]bool) {
+func readHarnessManifest(t *testing.T) harnessManifest {
 	t.Helper()
-	if !harness[row.Decoder] {
-		t.Errorf("%s claims field sensitivity but the harness does not run it", row.Decoder)
-	}
-	if typed[row.Decoder] && !slices.Contains(row.Positive, "TestKeptDecoderFieldSensitivity") {
-		t.Errorf("%s is a typed subject but does not name the typed harness test", row.Decoder)
-	}
-	if realFiles[row.Decoder] && !slices.Contains(row.Positive, "TestRealFileFieldSensitivity") {
-		t.Errorf("%s is a real-file kind but does not name the real-file harness test", row.Decoder)
-	}
-}
-
-func checkNonFieldRow(t *testing.T, row evidenceRow) {
-	t.Helper()
-	if row.Reason == "" {
-		t.Errorf("%s has the %s oracle and no reason", row.Decoder, row.Oracle)
-	}
-}
-
-func readEvidenceRows(t *testing.T) []evidenceRow {
-	t.Helper()
-	var index struct {
-		Entries []evidenceRow `json:"entries"`
-	}
-	raw := readFile(t, filepath.Join("..", "..", "port", "inventory", "schema_evidence.json"))
-	if err := json.Unmarshal([]byte(raw), &index); err != nil {
+	var manifest harnessManifest
+	raw := readFile(t, filepath.Join("testdata", "sensitivity", "harness_schemas.json"))
+	if err := json.Unmarshal([]byte(raw), &manifest); err != nil {
 		t.Fatal(err)
 	}
-	return index.Entries
-}
-
-func harnessSchemas() map[string]bool {
-	harness := map[string]bool{}
-	for _, subject := range keptSubjects() {
-		harness[subject.schema] = true
-	}
-	for _, kind := range realFileKinds() {
-		harness[kind.schema] = true
-	}
-	return harness
+	return manifest
 }

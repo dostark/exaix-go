@@ -50,6 +50,13 @@ A non-field row must also name a positive test whose body contains the decoder n
 The index declares `schema_version: 1` and the inventory area; a different version or area
 fails closure.
 
+The schemas package records the decoders that its property tests run in
+[harness_schemas.json](../../internal/schemas/testdata/sensitivity/harness_schemas.json).
+`close` requires the field-sensitivity rows and this manifest to name the same decoders, and
+each row to name the harness test for its kind: `TestKeptDecoderFieldSensitivity` for a typed
+subject and `TestRealFileFieldSensitivity` for a real-file kind.
+`TestKeptHarnessManifestMatchesSubjects` keeps the manifest and the test subjects in step.
+
 The example is [example.json](example.json). It keeps
 `packages/core/src/planning/delegate_brief.ts:parseAcceptanceFromContent` through the
 `acceptance-bullets` suite. `replay.json` records the verified generation.

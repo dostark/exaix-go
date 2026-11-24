@@ -202,7 +202,10 @@ frozen identity: the module stem and the exported symbol. A decoder that another
 owns fails closure. The schemas evidence index names the test or property check for every
 entry; closure rejects a missing row, an unknown identity, a test name that no Go test
 defines, a non-field row whose positive test does not name its decoder, and an index of the
-wrong version or area. The format and the two modes
+wrong version or area. The harness manifest in
+[harness_schemas.json](../internal/schemas/testdata/sensitivity/harness_schemas.json) lists the
+typed and real-file subjects; closure requires the field-sensitivity rows to match it and each
+row to name the harness test for its kind. The format and the two modes
 are documented in [port/inventory/README.md](../port/inventory/README.md).
 
 Run `make docs-update` after a flag change. It replaces the table between the markers.
@@ -214,6 +217,7 @@ Both commands read the flag declarations without loading inventory data.
 | --- | --- | --- |
 | `-evidence` | [port/inventory/schema_evidence.json](../port/inventory/schema_evidence.json) | schemas behavior evidence |
 | `-exports` | [port/inventory/reference_exports.json](../port/inventory/reference_exports.json) | frozen export list |
+| `-harness` | [internal/schemas/testdata/sensitivity/harness_schemas.json](../internal/schemas/testdata/sensitivity/harness_schemas.json) | schemas property-test subjects |
 | `-inventory` | [port/inventory/example.json](../port/inventory/example.json) | inventory JSON |
 | `-mode` | `classify` | classify, close, docs-check, or docs-update |
 | `-phases` | [port/inventory/phases.json](../port/inventory/phases.json) | known phase list |

@@ -90,6 +90,12 @@ type evidenceIndex struct {
 	Entries       []evidenceRow `json:"entries"`
 }
 
+// harnessManifest lists the decoders that the schemas property tests run, split by subject kind.
+type harnessManifest struct {
+	Typed     []string `json:"typed"`
+	RealFiles []string `json:"real_files"`
+}
+
 type inventory struct {
 	SchemaVersion int     `json:"schema_version"`
 	Area          string  `json:"area"`
@@ -135,6 +141,9 @@ type context struct {
 	decoders       map[string]bool
 	evidence       evidenceIndex
 	evidenceLoaded bool
+	harnessLoaded  bool
+	harnessTyped   map[string]bool
+	harnessReal    map[string]bool
 	tests          map[string]bool
 	testBodies     map[string]string
 }
@@ -148,6 +157,8 @@ func main() {
 	replayPath := flag.String("replay", "port/inventory/replay.json", "replay receipt")
 	resultsPath := flag.String("results", "port/inventory/specs.json", "spec results")
 	evidencePath := flag.String("evidence", "port/inventory/schema_evidence.json", "schemas behavior evidence")
+	harnessPath := flag.String("harness", "internal/schemas/testdata/sensitivity/harness_schemas.json",
+		"schemas property-test subjects")
 	testsPath := flag.String("tests", "internal/schemas", "Go test directory for the evidence names")
 	flag.Parse()
 	if *mode == docsCheck || *mode == docsUpdate {
@@ -162,11 +173,16 @@ func main() {
 	}
 	evidence := ""
 	tests := ""
+	harness := ""
 	if inv.SchemaVersion == versionSchemas {
 		evidence = *evidencePath
 		tests = *testsPath
+		harness = *harnessPath
 	}
-	ctx, err := loadContext(*exportsPath, *suitesPath, *phasesPath, *replayPath, *resultsPath, evidence, tests)
+	ctx, err := loadContext(contextPaths{
+		exports: *exportsPath, suites: *suitesPath, phases: *phasesPath, replay: *replayPath,
+		results: *resultsPath, evidence: evidence, tests: tests, harness: harness,
+	})
 	if err != nil {
 		fail(err)
 	}
@@ -198,42 +214,52 @@ func loadInventory(file string) (inventory, error) {
 	return value, nil
 }
 
-func loadContext(exportsPath, suitesPath, phasesPath, replayPath, resultsPath, evidencePath, testsPath string) (
-	context, error,
-) {
+type contextPaths struct {
+	exports  string
+	suites   string
+	phases   string
+	replay   string
+	results  string
+	evidence string
+	tests    string
+	harness  string
+}
+
+type evidenceData struct {
+	index         evidenceIndex
+	tests         map[string]bool
+	bodies        map[string]string
+	harnessTyped  map[string]bool
+	harnessReal   map[string]bool
+	loaded        bool
+	harnessLoaded bool
+}
+
+func loadContext(paths contextPaths) (context, error) {
 	var ctx context
 	var list exports
-	if err := decode(exportsPath, &list); err != nil {
+	if err := decode(paths.exports, &list); err != nil {
 		return ctx, err
 	}
 	var suiteList suites
-	if err := decode(suitesPath, &suiteList); err != nil {
+	if err := decode(paths.suites, &suiteList); err != nil {
 		return ctx, err
 	}
 	var phaseList phases
-	if err := decode(phasesPath, &phaseList); err != nil {
+	if err := decode(paths.phases, &phaseList); err != nil {
 		return ctx, err
 	}
 	var replayList replays
-	if err := decode(replayPath, &replayList); err != nil {
+	if err := decode(paths.replay, &replayList); err != nil {
 		return ctx, err
 	}
 	var specList specs
-	if err := decode(resultsPath, &specList); err != nil {
+	if err := decode(paths.results, &specList); err != nil {
 		return ctx, err
 	}
-	var index evidenceIndex
-	var tests map[string]bool
-	var bodies map[string]string
-	if evidencePath != "" {
-		if err := decode(evidencePath, &index); err != nil {
-			return ctx, err
-		}
-		names, bodyText, err := goTestNames(testsPath)
-		if err != nil {
-			return ctx, err
-		}
-		tests, bodies = names, bodyText
+	data, err := loadEvidenceData(paths.evidence, paths.tests, paths.harness)
+	if err != nil {
+		return ctx, err
 	}
 	ctx = context{
 		exports:        list,
@@ -241,12 +267,43 @@ func loadContext(exportsPath, suitesPath, phasesPath, replayPath, resultsPath, e
 		phases:         set(phaseList.Phases),
 		replays:        replayList.Suites,
 		specs:          specList.Specs,
-		evidence:       index,
-		evidenceLoaded: evidencePath != "",
-		tests:          tests,
-		testBodies:     bodies,
+		evidence:       data.index,
+		evidenceLoaded: data.loaded,
+		harnessLoaded:  data.harnessLoaded,
+		harnessTyped:   data.harnessTyped,
+		harnessReal:    data.harnessReal,
+		tests:          data.tests,
+		testBodies:     data.bodies,
 	}
 	return ctx, nil
+}
+
+func loadEvidenceData(evidencePath, testsPath, harnessPath string) (evidenceData, error) {
+	var data evidenceData
+	if evidencePath != "" {
+		if err := decode(evidencePath, &data.index); err != nil {
+			return data, err
+		}
+		names, bodies, err := goTestNames(testsPath)
+		if err != nil {
+			return data, err
+		}
+		data.tests, data.bodies = names, bodies
+		data.loaded = true
+	}
+	if harnessPath != "" {
+		var manifest harnessManifest
+		if err := decode(harnessPath, &manifest); err != nil {
+			return data, err
+		}
+		if len(manifest.Typed) == 0 && len(manifest.RealFiles) == 0 {
+			return data, fmt.Errorf("harness manifest %s has no entries", harnessPath)
+		}
+		data.harnessTyped = set(manifest.Typed)
+		data.harnessReal = set(manifest.RealFiles)
+		data.harnessLoaded = true
+	}
+	return data, nil
 }
 
 // goTestNames returns the test function names and bodies in the Go test files of dir.
@@ -319,12 +376,52 @@ func validateEvidence(inv inventory, ctx context) []string {
 	}
 	expected := expectedEvidence(inv)
 	seen := map[string]bool{}
+	fieldRows := map[string]evidenceRow{}
 	for _, row := range ctx.evidence.Entries {
 		problems = append(problems, validateEvidenceRow(row, expected, ctx, seen)...)
+		if row.Class == classKeep && row.Oracle == oracleFieldSensitivity {
+			fieldRows[row.Decoder] = row
+		}
 	}
 	for identity := range expected {
 		if !seen[identity] {
 			problems = append(problems, identity+": has no evidence row")
+		}
+	}
+	problems = append(problems, validateHarness(ctx, fieldRows)...)
+	return problems
+}
+
+// validateHarness requires the evidence field-sensitivity rows and the harness manifest to name the same decoders,
+// with the harness test that matches each subject kind.
+func validateHarness(ctx context, rows map[string]evidenceRow) []string {
+	if !ctx.harnessLoaded {
+		return []string{"harness manifest is not loaded"}
+	}
+	var problems []string
+	for name := range ctx.harnessTyped {
+		row, ok := rows[name]
+		if !ok {
+			problems = append(problems, "harness entry "+name+" has no field-sensitivity evidence")
+			continue
+		}
+		if !slices.Contains(row.Positive, typedHarnessTest) {
+			problems = append(problems, name+": a typed subject needs "+typedHarnessTest)
+		}
+	}
+	for name := range ctx.harnessReal {
+		row, ok := rows[name]
+		if !ok {
+			problems = append(problems, "harness entry "+name+" has no field-sensitivity evidence")
+			continue
+		}
+		if !slices.Contains(row.Positive, realHarnessTest) {
+			problems = append(problems, name+": a real-file subject needs "+realHarnessTest)
+		}
+	}
+	for name := range rows {
+		if !ctx.harnessTyped[name] && !ctx.harnessReal[name] {
+			problems = append(problems, name+": field-sensitivity evidence is not in the harness manifest")
 		}
 	}
 	return problems
@@ -434,8 +531,13 @@ func knownOracle(name string) bool {
 	return false
 }
 
+const (
+	typedHarnessTest = "TestKeptDecoderFieldSensitivity"
+	realHarnessTest  = "TestRealFileFieldSensitivity"
+)
+
 func harnessTests() []string {
-	return []string{"TestKeptDecoderFieldSensitivity", "TestRealFileFieldSensitivity"}
+	return []string{typedHarnessTest, realHarnessTest}
 }
 
 func namesOneOf(names []string, wanted ...string) bool {
