@@ -334,6 +334,54 @@ func TestSchemasInventoryListsEveryExportOnce(t *testing.T) {
 	}
 }
 
+func TestCloseFailsWhenAKeepEntryHasNoDecoder(t *testing.T) {
+	item := v2Keep()
+	item.Evidence = evidence{Decoder: "missing_module.MissingSchema"}
+	ctx := contextFor()
+	if problems := validate(v2Inventory(item), ctx, classify); len(problems) > 0 {
+		t.Fatalf("classify must not require a registered decoder: %v", problems)
+	}
+	if problems := validate(v2Inventory(item), ctx, closeMode); !has(problems, "no registered decoder") {
+		t.Fatalf("close must fail when a v2 keep entry has no decoder: %v", problems)
+	}
+}
+
+func TestCloseAcceptsTheSchemasInventory(t *testing.T) {
+	root := repoRoot(t)
+	dir := filepath.Join(root, "port", "inventory")
+	inv, err := loadInventory(filepath.Join(dir, "schemas.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, err := loadContext(
+		filepath.Join(dir, "schemas_exports.json"),
+		filepath.Join(dir, "suites.json"),
+		filepath.Join(dir, "phases.json"),
+		filepath.Join(dir, "replay.json"),
+		filepath.Join(dir, "specs.json"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if problems := validate(inv, ctx, closeMode); len(problems) > 0 {
+		t.Fatalf("close schemas.json failed (%d problems): %v", len(problems), problems)
+	}
+}
+
+func TestExampleInventoryVersion1StillCloses(t *testing.T) {
+	root := repoRoot(t)
+	inv, err := loadInventory(filepath.Join(root, "port", "inventory", "example.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inv.SchemaVersion != 1 {
+		t.Fatalf("example inventory version = %d, want 1", inv.SchemaVersion)
+	}
+	if problems := validate(inv, contextFor(), closeMode); len(problems) > 0 {
+		t.Fatalf("version 1 entry must close without decoder resolution: %v", problems)
+	}
+}
+
 func repoRoot(t *testing.T) string {
 	t.Helper()
 	dir, err := os.Getwd()

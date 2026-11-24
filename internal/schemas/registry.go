@@ -32,5 +32,12 @@ func Decoders() map[string]Decoder {
 	registerInputValidationDecoders(registry)
 	registerMemoryBankDecoders(registry)
 	registerPortalKnowledgeDecoders(registry)
+	registerAciDocDecoders(registry)
+	registerDogfoodContextDecoders(registry)
+	registerContextBudgetDecoders(registry)
+	registerMilestoneEventDecoders(registry)
+	registerOtelExportDecoders(registry)
+	registerPromptBudgetDecoders(registry)
+	registerStreamingEventDecoders(registry)
 	return registry
 }

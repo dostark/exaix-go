@@ -10,6 +10,8 @@ import (
 	"os"
 	"regexp"
 	"strings"
+
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 const (
@@ -93,11 +95,12 @@ type specs struct {
 }
 
 type context struct {
-	exports exports
-	suites  map[string]bool
-	phases  map[string]bool
-	replays map[string]replay
-	specs   map[string]bool
+	exports  exports
+	suites   map[string]bool
+	phases   map[string]bool
+	replays  map[string]replay
+	specs    map[string]bool
+	decoders map[string]bool
 }
 
 func main() {
@@ -211,6 +214,9 @@ func validate(inv inventory, ctx context, mode string) []string {
 	if strings.TrimSpace(inv.Area) == "" {
 		problems = append(problems, "area is empty")
 	}
+	if mode == closeMode && inv.SchemaVersion == versionSchemas && ctx.decoders == nil {
+		ctx.decoders = registeredDecoders()
+	}
 	identities := map[string]bool{}
 	covered := map[string]bool{}
 	decoders := map[string]bool{}
@@ -317,7 +323,7 @@ func validateClass(item entry, ctx context, mode string, version int) []string {
 func validateKeep(item entry, ctx context, mode string, version int) []string {
 	identity := item.Module + "#" + item.Symbol
 	if version == versionSchemas {
-		return validateDecoder(item, identity)
+		return validateDecoder(item, identity, ctx, mode)
 	}
 	if strings.TrimSpace(item.Evidence.Suite) == "" {
 		return []string{identity + ": keep needs a suite"}
@@ -335,7 +341,7 @@ func validateKeep(item entry, ctx context, mode string, version int) []string {
 }
 
 // validateDecoder checks the evidence of a version 2 keep entry: the name of the Go decoder that reads the schema.
-func validateDecoder(item entry, identity string) []string {
+func validateDecoder(item entry, identity string, ctx context, mode string) []string {
 	name := strings.TrimSpace(item.Evidence.Decoder)
 	if name == "" {
 		return []string{identity + ": keep needs a decoder"}
@@ -343,7 +349,18 @@ func validateDecoder(item entry, identity string) []string {
 	if !decoderPattern.MatchString(name) {
 		return []string{identity + ": invalid decoder " + name}
 	}
+	if mode == closeMode && !ctx.decoders[name] {
+		return []string{identity + ": no registered decoder " + name}
+	}
 	return nil
+}
+
+func registeredDecoders() map[string]bool {
+	names := make(map[string]bool)
+	for name := range schemas.Decoders() {
+		names[name] = true
+	}
+	return names
 }
 
 func validateRedesign(item entry, ctx context, mode string) []string {

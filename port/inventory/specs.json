@@ -1,1 +1,15 @@
-{"specs":{}}
+{
+  "specs": {
+    "TestDecisionConsumedEventNamesItsDecision": true,
+    "TestDecisionWithoutScopeIsRejected": true,
+    "TestEffectFinishedEventCarriesObservedResult": true,
+    "TestEffectWithoutIdempotencyKeyIsRejected": true,
+    "TestEscalationNamesItsRequiredDecision": true,
+    "TestEvidenceRecordsCheckKindAndTestedRevision": true,
+    "TestIntegrationDecisionMissingItsBaseFailsValidation": true,
+    "TestMissingWorkflowPolicyDecodesWithoutAnImplicitGrant": true,
+    "TestPlanCanBeApprovedBeforeACandidateExists": true,
+    "TestRunDecodesRequesterAsClaimAndRejectsBadForms": true,
+    "TestRunStateOutsideTheClosedSetIsRejected": true
+  }
+}

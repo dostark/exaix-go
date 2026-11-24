@@ -11,7 +11,6 @@ const (
 	keyError            = "error"
 	keyMeta             = "meta"
 	keyResultType       = "resultType"
-	keySchemaVersion2   = "schemaVersion"
 	keyRetryable        = "retryable"
 	keyStage            = "stage"
 	keyRetryAllowed     = "retryAllowed"

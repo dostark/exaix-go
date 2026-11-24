@@ -12,7 +12,6 @@ const (
 	keyHitl              = "hitl"
 	keyOtelExport        = "otel_export"
 	keyVerification      = "verification"
-	keySystem            = "system"
 	keyAI                = "ai"
 	keyModelSizes        = "model_sizes"
 	keyModelPresets      = "model_presets"
