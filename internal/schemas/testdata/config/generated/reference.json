@@ -167,6 +167,7 @@
     }
    ]
   },
+  "max_flow_retry_cost_usd": 0.75,
   "mcp": {
    "auth_token_env": "MCP_AUTH_TOKENx",
    "auth_token_expiry_seconds": 3153600001,

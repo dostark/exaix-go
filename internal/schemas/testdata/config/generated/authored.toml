@@ -1,3 +1,4 @@
+max_flow_retry_cost_usd = 0.75
 
 [tools]
 strict_params = true
@@ -394,7 +395,6 @@ max_tool_calls_per_round = 4
 
 [budget]
 cost_target_tokens_per_request = 6001
-max_flow_retry_cost_usd = 0.75
 
 [flow]
 max_gate_evaluations = 6

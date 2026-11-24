@@ -1,0 +1,1294 @@
+[
+ {
+  "path": [
+   "tools",
+   "max_calls_per_turn"
+  ],
+  "value": 5,
+  "accepted": false
+ },
+ {
+  "path": [
+   "tools",
+   "max_concurrent_calls"
+  ],
+  "value": 5,
+  "accepted": false
+ },
+ {
+  "path": [
+   "tools",
+   "max_response_calls"
+  ],
+  "value": 65,
+  "accepted": false
+ },
+ {
+  "path": [
+   "tools",
+   "max_call_argument_bytes"
+  ],
+  "value": 65537,
+  "accepted": false
+ },
+ {
+  "path": [
+   "tools",
+   "max_round_replay_bytes"
+  ],
+  "value": 1048577,
+  "accepted": false
+ },
+ {
+  "path": [
+   "tools",
+   "max_result_tokens"
+  ],
+  "value": 2049,
+  "accepted": false
+ },
+ {
+  "path": [
+   "tools",
+   "fetch_url",
+   "timeout_ms"
+  ],
+  "value": 5001,
+  "accepted": true
+ },
+ {
+  "path": [
+   "tools",
+   "fetch_url",
+   "max_response_size_kb"
+  ],
+  "value": 51,
+  "accepted": true
+ },
+ {
+  "path": [
+   "tools",
+   "grep_search",
+   "max_results"
+  ],
+  "value": 51,
+  "accepted": true
+ },
+ {
+  "path": [
+   "otel_export",
+   "timeout_ms"
+  ],
+  "value": 10001,
+  "accepted": true
+ },
+ {
+  "path": [
+   "otel_export",
+   "max_request_bytes"
+  ],
+  "value": 4194303,
+  "accepted": true
+ },
+ {
+  "path": [
+   "otel_export",
+   "max_response_bytes"
+  ],
+  "value": 4194305,
+  "accepted": true
+ },
+ {
+  "path": [
+   "verification",
+   "lint",
+   "findings_limit"
+  ],
+  "value": 51,
+  "accepted": false
+ },
+ {
+  "path": [
+   "verification",
+   "lint",
+   "json_max_bytes"
+  ],
+  "value": 8388609,
+  "accepted": false
+ },
+ {
+  "path": [
+   "verification",
+   "lint",
+   "stderr_max_bytes"
+  ],
+  "value": 65537,
+  "accepted": false
+ },
+ {
+  "path": [
+   "verification",
+   "lint",
+   "batch_max_files"
+  ],
+  "value": 33,
+  "accepted": false
+ },
+ {
+  "path": [
+   "verification",
+   "lint",
+   "git_max_bytes"
+  ],
+  "value": 16777217,
+  "accepted": false
+ },
+ {
+  "path": [
+   "database",
+   "batch_flush_ms"
+  ],
+  "value": 1001,
+  "accepted": true
+ },
+ {
+  "path": [
+   "database",
+   "batch_max_size"
+  ],
+  "value": 101,
+  "accepted": true
+ },
+ {
+  "path": [
+   "database",
+   "sqlite",
+   "busy_timeout_ms"
+  ],
+  "value": 5001,
+  "accepted": true
+ },
+ {
+  "path": [
+   "database",
+   "failure_threshold"
+  ],
+  "value": 6,
+  "accepted": true
+ },
+ {
+  "path": [
+   "database",
+   "reset_timeout_ms"
+  ],
+  "value": 60001,
+  "accepted": true
+ },
+ {
+  "path": [
+   "database",
+   "half_open_success_threshold"
+  ],
+  "value": 3,
+  "accepted": true
+ },
+ {
+  "path": [
+   "watcher",
+   "debounce_ms"
+  ],
+  "value": 201,
+  "accepted": true
+ },
+ {
+  "path": [
+   "agents",
+   "timeout_sec"
+  ],
+  "value": 61,
+  "accepted": true
+ },
+ {
+  "path": [
+   "agents",
+   "max_iterations"
+  ],
+  "value": 11,
+  "accepted": true
+ },
+ {
+  "path": [
+   "agents",
+   "aci_doc_prompt_max_chars"
+  ],
+  "value": 12001,
+  "accepted": true
+ },
+ {
+  "path": [
+   "agents",
+   "convergence",
+   "quality_exit_threshold"
+  ],
+  "value": 86,
+  "accepted": true
+ },
+ {
+  "path": [
+   "agents",
+   "convergence",
+   "min_improvement_delta"
+  ],
+  "value": 4,
+  "accepted": true
+ },
+ {
+  "path": [
+   "agents",
+   "convergence",
+   "oscillation_window"
+  ],
+  "value": 3,
+  "accepted": false
+ },
+ {
+  "path": [
+   "agents",
+   "convergence",
+   "base_max_iterations"
+  ],
+  "value": 11,
+  "accepted": false
+ },
+ {
+  "path": [
+   "agents",
+   "convergence",
+   "complexity_scale_factor"
+  ],
+  "value": 2,
+  "accepted": true
+ },
+ {
+  "path": [
+   "agents",
+   "convergence",
+   "absolute_max_iterations"
+  ],
+  "value": 13,
+  "accepted": false
+ },
+ {
+  "path": [
+   "agents",
+   "convergence",
+   "score_every_n_iterations"
+  ],
+  "value": 2,
+  "accepted": false
+ },
+ {
+  "path": [
+   "memory",
+   "auto_approve",
+   "delay_hours"
+  ],
+  "value": 25,
+  "accepted": false
+ },
+ {
+  "path": [
+   "memory",
+   "auto_approve",
+   "max_batch_size"
+  ],
+  "value": 21,
+  "accepted": false
+ },
+ {
+  "path": [
+   "memory",
+   "embedding",
+   "dimension"
+  ],
+  "value": 1025,
+  "accepted": false
+ },
+ {
+  "path": [
+   "memory",
+   "embedding",
+   "chunkSize"
+  ],
+  "value": 11,
+  "accepted": false
+ },
+ {
+  "path": [
+   "memory",
+   "embedding",
+   "timeoutMs"
+  ],
+  "value": 5001,
+  "accepted": false
+ },
+ {
+  "path": [
+   "skills",
+   "max_per_request"
+  ],
+  "value": 6,
+  "accepted": false
+ },
+ {
+  "path": [
+   "skills",
+   "match_threshold"
+  ],
+  "value": 0.15,
+  "accepted": true
+ },
+ {
+  "path": [
+   "skills",
+   "context_budget_chars"
+  ],
+  "value": 32001,
+  "accepted": false
+ },
+ {
+  "path": [
+   "skills",
+   "main_max_bytes"
+  ],
+  "value": 262145,
+  "accepted": true
+ },
+ {
+  "path": [
+   "skills",
+   "sidecar_max_bytes"
+  ],
+  "value": 65537,
+  "accepted": true
+ },
+ {
+  "path": [
+   "skills",
+   "reference_max_bytes"
+  ],
+  "value": 65537,
+  "accepted": true
+ },
+ {
+  "path": [
+   "skills",
+   "reference_max_chars"
+  ],
+  "value": 16385,
+  "accepted": true
+ },
+ {
+  "path": [
+   "skills",
+   "reference_max_count"
+  ],
+  "value": 17,
+  "accepted": true
+ },
+ {
+  "path": [
+   "skills",
+   "reference_total_max_bytes"
+  ],
+  "value": 262145,
+  "accepted": true
+ },
+ {
+  "path": [
+   "skills",
+   "snapshot_max_bytes"
+  ],
+  "value": 524289,
+  "accepted": true
+ },
+ {
+  "path": [
+   "skills",
+   "fallback_min_word_chars"
+  ],
+  "value": 5,
+  "accepted": true
+ },
+ {
+  "path": [
+   "skills",
+   "fallback_max_keywords"
+  ],
+  "value": 33,
+  "accepted": true
+ },
+ {
+  "path": [
+   "skills",
+   "keyword_match_saturation"
+  ],
+  "value": 3,
+  "accepted": true
+ },
+ {
+  "path": [
+   "model_sizes",
+   "S",
+   "max_cost_per_mtok"
+  ],
+  "value": 0.25,
+  "accepted": true
+ },
+ {
+  "path": [
+   "model_sizes",
+   "S",
+   "min_context_window"
+  ],
+  "value": 8193,
+  "accepted": false
+ },
+ {
+  "path": [
+   "model_sizes",
+   "M",
+   "max_cost_per_mtok"
+  ],
+  "value": 4,
+  "accepted": true
+ },
+ {
+  "path": [
+   "model_sizes",
+   "M",
+   "min_context_window"
+  ],
+  "value": 32001,
+  "accepted": false
+ },
+ {
+  "path": [
+   "model_sizes",
+   "L",
+   "max_cost_per_mtok"
+  ],
+  "value": 16,
+  "accepted": true
+ },
+ {
+  "path": [
+   "model_sizes",
+   "L",
+   "min_context_window"
+  ],
+  "value": 128001,
+  "accepted": false
+ },
+ {
+  "path": [
+   "model_sizes",
+   "XL",
+   "max_cost_per_mtok"
+  ],
+  "value": 76,
+  "accepted": true
+ },
+ {
+  "path": [
+   "model_sizes",
+   "XL",
+   "min_context_window"
+  ],
+  "value": 200001,
+  "accepted": false
+ },
+ {
+  "path": [
+   "ai_retry",
+   "max_attempts"
+  ],
+  "value": 4,
+  "accepted": true
+ },
+ {
+  "path": [
+   "ai_retry",
+   "backoff_base_ms"
+  ],
+  "value": 1001,
+  "accepted": true
+ },
+ {
+  "path": [
+   "ai_retry",
+   "timeout_per_request_ms"
+  ],
+  "value": 30001,
+  "accepted": true
+ },
+ {
+  "path": [
+   "ai_retry",
+   "retry_after_max_ms"
+  ],
+  "value": 60001,
+  "accepted": true
+ },
+ {
+  "path": [
+   "ai_retry",
+   "providers",
+   "openai",
+   "max_attempts"
+  ],
+  "value": 3,
+  "accepted": true
+ },
+ {
+  "path": [
+   "ai_retry",
+   "providers",
+   "openai",
+   "backoff_base_ms"
+  ],
+  "value": 501,
+  "accepted": true
+ },
+ {
+  "path": [
+   "ai_timeout",
+   "default_ms"
+  ],
+  "value": 30001,
+  "accepted": true
+ },
+ {
+  "path": [
+   "ai_timeout",
+   "providers",
+   "openai"
+  ],
+  "value": 20001,
+  "accepted": true
+ },
+ {
+  "path": [
+   "ai_anthropic",
+   "max_tokens_default"
+  ],
+  "value": 4097,
+  "accepted": true
+ },
+ {
+  "path": [
+   "mcp",
+   "auth_token_expiry_seconds"
+  ],
+  "value": 3153600001,
+  "accepted": false
+ },
+ {
+  "path": [
+   "quality_gate",
+   "max_clarification_rounds"
+  ],
+  "value": 6,
+  "accepted": false
+ },
+ {
+  "path": [
+   "quality_gate",
+   "thresholds",
+   "minimum"
+  ],
+  "value": 21,
+  "accepted": false
+ },
+ {
+  "path": [
+   "quality_gate",
+   "thresholds",
+   "enrichment"
+  ],
+  "value": 51,
+  "accepted": false
+ },
+ {
+  "path": [
+   "quality_gate",
+   "thresholds",
+   "proceed"
+  ],
+  "value": 71,
+  "accepted": false
+ },
+ {
+  "path": [
+   "amendment",
+   "threshold"
+  ],
+  "value": 61,
+  "accepted": true
+ },
+ {
+  "path": [
+   "amendment",
+   "expiryMs"
+  ],
+  "value": 86400001,
+  "accepted": false
+ },
+ {
+  "path": [
+   "amendment",
+   "hitl_timeout_ms"
+  ],
+  "value": 300001,
+  "accepted": false
+ },
+ {
+  "path": [
+   "request_analysis",
+   "actionability_threshold"
+  ],
+  "value": 61,
+  "accepted": false
+ },
+ {
+  "path": [
+   "rate_limiting",
+   "max_calls_per_minute"
+  ],
+  "value": 61,
+  "accepted": true
+ },
+ {
+  "path": [
+   "rate_limiting",
+   "max_tokens_per_hour"
+  ],
+  "value": 100001,
+  "accepted": true
+ },
+ {
+  "path": [
+   "rate_limiting",
+   "max_cost_per_day"
+  ],
+  "value": 11,
+  "accepted": true
+ },
+ {
+  "path": [
+   "rate_limiting",
+   "cost_per_1k_tokens"
+  ],
+  "value": 0.001,
+  "accepted": true
+ },
+ {
+  "path": [
+   "git",
+   "operations",
+   "status_timeout_ms"
+  ],
+  "value": 10001,
+  "accepted": true
+ },
+ {
+  "path": [
+   "git",
+   "operations",
+   "ls_files_timeout_ms"
+  ],
+  "value": 15001,
+  "accepted": true
+ },
+ {
+  "path": [
+   "git",
+   "operations",
+   "checkout_timeout_ms"
+  ],
+  "value": 30001,
+  "accepted": true
+ },
+ {
+  "path": [
+   "git",
+   "operations",
+   "clean_timeout_ms"
+  ],
+  "value": 20001,
+  "accepted": true
+ },
+ {
+  "path": [
+   "git",
+   "operations",
+   "log_timeout_ms"
+  ],
+  "value": 20001,
+  "accepted": true
+ },
+ {
+  "path": [
+   "git",
+   "operations",
+   "diff_timeout_ms"
+  ],
+  "value": 30001,
+  "accepted": true
+ },
+ {
+  "path": [
+   "git",
+   "operations",
+   "command_timeout_ms"
+  ],
+  "value": 59999,
+  "accepted": true
+ },
+ {
+  "path": [
+   "git",
+   "operations",
+   "max_retries"
+  ],
+  "value": 4,
+  "accepted": true
+ },
+ {
+  "path": [
+   "git",
+   "operations",
+   "retry_backoff_base_ms"
+  ],
+  "value": 1001,
+  "accepted": true
+ },
+ {
+  "path": [
+   "git",
+   "operations",
+   "branch_name_collision_max_retries"
+  ],
+  "value": 6,
+  "accepted": true
+ },
+ {
+  "path": [
+   "git",
+   "operations",
+   "trace_id_short_length"
+  ],
+  "value": 9,
+  "accepted": true
+ },
+ {
+  "path": [
+   "git",
+   "operations",
+   "branch_suffix_length"
+  ],
+  "value": 9,
+  "accepted": true
+ },
+ {
+  "path": [
+   "provider_strategy",
+   "max_daily_cost_usd"
+  ],
+  "value": 6,
+  "accepted": true
+ },
+ {
+  "path": [
+   "provider_strategy",
+   "rate_limit_weight"
+  ],
+  "value": 1,
+  "accepted": true
+ },
+ {
+  "path": [
+   "provider_strategy",
+   "budgets",
+   "openai"
+  ],
+  "value": 1.25,
+  "accepted": true
+ },
+ {
+  "path": [
+   "provider_strategy",
+   "budgets",
+   "anthropic"
+  ],
+  "value": 5,
+  "accepted": true
+ },
+ {
+  "path": [
+   "providers",
+   "openai",
+   "free_quota_requests_per_day"
+  ],
+  "value": 101,
+  "accepted": true
+ },
+ {
+  "path": [
+   "providers",
+   "openai",
+   "timeout_ms"
+  ],
+  "value": 5001,
+  "accepted": true
+ },
+ {
+  "path": [
+   "providers",
+   "openai",
+   "rate_limit_rpm"
+  ],
+  "value": 31,
+  "accepted": true
+ },
+ {
+  "path": [
+   "mock",
+   "delay_ms"
+  ],
+  "value": 101,
+  "accepted": true
+ },
+ {
+  "path": [
+   "mock",
+   "input_tokens"
+  ],
+  "value": 101,
+  "accepted": true
+ },
+ {
+  "path": [
+   "mock",
+   "output_tokens"
+  ],
+  "value": 201,
+  "accepted": true
+ },
+ {
+  "path": [
+   "ui",
+   "prompt_preview_length"
+  ],
+  "value": 101,
+  "accepted": true
+ },
+ {
+  "path": [
+   "ui",
+   "prompt_preview_extended"
+  ],
+  "value": 501,
+  "accepted": true
+ },
+ {
+  "path": [
+   "cost_tracking",
+   "batch_delay_ms"
+  ],
+  "value": 5001,
+  "accepted": true
+ },
+ {
+  "path": [
+   "cost_tracking",
+   "max_batch_size"
+  ],
+  "value": 51,
+  "accepted": true
+ },
+ {
+  "path": [
+   "cost_tracking",
+   "rates",
+   "openai"
+  ],
+  "value": 0.001,
+  "accepted": true
+ },
+ {
+  "path": [
+   "cost_tracking",
+   "rates",
+   "anthropic"
+  ],
+  "value": 0.0025,
+  "accepted": true
+ },
+ {
+  "path": [
+   "cost_tracking",
+   "rates",
+   "google"
+  ],
+  "value": 0.001875,
+  "accepted": true
+ },
+ {
+  "path": [
+   "cost_tracking",
+   "rates",
+   "vertex-ai"
+  ],
+  "value": 0.00125,
+  "accepted": true
+ },
+ {
+  "path": [
+   "cost_tracking",
+   "rates",
+   "openrouter"
+  ],
+  "value": 1,
+  "accepted": true
+ },
+ {
+  "path": [
+   "cost_tracking",
+   "rates",
+   "ollama"
+  ],
+  "value": 1,
+  "accepted": true
+ },
+ {
+  "path": [
+   "cost_tracking",
+   "rates",
+   "mock"
+  ],
+  "value": 1,
+  "accepted": true
+ },
+ {
+  "path": [
+   "health",
+   "check_timeout_ms"
+  ],
+  "value": 30001,
+  "accepted": true
+ },
+ {
+  "path": [
+   "health",
+   "cache_ttl_ms"
+  ],
+  "value": 300001,
+  "accepted": true
+ },
+ {
+  "path": [
+   "health",
+   "poll_interval_ms"
+  ],
+  "value": 60001,
+  "accepted": false
+ },
+ {
+  "path": [
+   "health",
+   "memory_warn_percent"
+  ],
+  "value": 81,
+  "accepted": true
+ },
+ {
+  "path": [
+   "health",
+   "memory_critical_percent"
+  ],
+  "value": 96,
+  "accepted": true
+ },
+ {
+  "path": [
+   "portal_knowledge",
+   "max_tokens"
+  ],
+  "value": 3001,
+  "accepted": false
+ },
+ {
+  "path": [
+   "portal_knowledge",
+   "quick_scan_limit"
+  ],
+  "value": 201,
+  "accepted": false
+ },
+ {
+  "path": [
+   "portal_knowledge",
+   "max_files_to_read"
+  ],
+  "value": 51,
+  "accepted": false
+ },
+ {
+  "path": [
+   "portal_knowledge",
+   "staleness_hours"
+  ],
+  "value": 169,
+  "accepted": true
+ },
+ {
+  "path": [
+   "portal_knowledge",
+   "max_pattern_detector_sample_size"
+  ],
+  "value": 51,
+  "accepted": false
+ },
+ {
+  "path": [
+   "portal_knowledge",
+   "min_pattern_detector_sample_size"
+  ],
+  "value": 11,
+  "accepted": false
+ },
+ {
+  "path": [
+   "portal_knowledge",
+   "git_history_commit_limit"
+  ],
+  "value": 501,
+  "accepted": false
+ },
+ {
+  "path": [
+   "portal_knowledge",
+   "core_max_tokens"
+  ],
+  "value": 513,
+  "accepted": false
+ },
+ {
+  "path": [
+   "portal_knowledge",
+   "relevant_max_entries"
+  ],
+  "value": 21,
+  "accepted": false
+ },
+ {
+  "path": [
+   "dogfood",
+   "context",
+   "portal_top_k"
+  ],
+  "value": 6,
+  "accepted": false
+ },
+ {
+  "path": [
+   "dogfood",
+   "context",
+   "memory_top_k"
+  ],
+  "value": 6,
+  "accepted": false
+ },
+ {
+  "path": [
+   "dogfood",
+   "context",
+   "portal_tokens"
+  ],
+  "value": 2049,
+  "accepted": false
+ },
+ {
+  "path": [
+   "dogfood",
+   "context",
+   "memory_tokens"
+  ],
+  "value": 1025,
+  "accepted": false
+ },
+ {
+  "path": [
+   "dogfood",
+   "context",
+   "max_input_tokens"
+  ],
+  "value": 16385,
+  "accepted": false
+ },
+ {
+  "path": [
+   "dogfood",
+   "context",
+   "output_reserve_tokens"
+  ],
+  "value": 4097,
+  "accepted": false
+ },
+ {
+  "path": [
+   "dogfood",
+   "context",
+   "query_chars"
+  ],
+  "value": 4097,
+  "accepted": false
+ },
+ {
+  "path": [
+   "dogfood",
+   "context",
+   "query_timeout_ms"
+  ],
+  "value": 5001,
+  "accepted": false
+ },
+ {
+  "path": [
+   "dogfood",
+   "context",
+   "max_query_calls"
+  ],
+  "value": 17,
+  "accepted": false
+ },
+ {
+  "path": [
+   "dogfood",
+   "context",
+   "max_query_tokens"
+  ],
+  "value": 8193,
+  "accepted": false
+ },
+ {
+  "path": [
+   "dogfood",
+   "context",
+   "max_response_bytes"
+  ],
+  "value": 32769,
+  "accepted": false
+ },
+ {
+  "path": [
+   "dogfood",
+   "context",
+   "max_request_bytes"
+  ],
+  "value": 8193,
+  "accepted": false
+ },
+ {
+  "path": [
+   "dogfood",
+   "context",
+   "max_record_bytes"
+  ],
+  "value": 262145,
+  "accepted": false
+ },
+ {
+  "path": [
+   "dogfood",
+   "context",
+   "max_records_per_trace"
+  ],
+  "value": 129,
+  "accepted": false
+ },
+ {
+  "path": [
+   "dogfood",
+   "context",
+   "retention_days"
+  ],
+  "value": 8,
+  "accepted": false
+ },
+ {
+  "path": [
+   "dogfood",
+   "context",
+   "connection_ttl_ms"
+  ],
+  "value": 1800001,
+  "accepted": false
+ },
+ {
+  "path": [
+   "planning",
+   "max_tool_rounds"
+  ],
+  "value": 3,
+  "accepted": true
+ },
+ {
+  "path": [
+   "planning",
+   "max_tool_result_tokens"
+  ],
+  "value": 2001,
+  "accepted": true
+ },
+ {
+  "path": [
+   "planning",
+   "max_tool_calls_per_round"
+  ],
+  "value": 4,
+  "accepted": true
+ },
+ {
+  "path": [
+   "max_flow_retry_cost_usd"
+  ],
+  "value": 0.75,
+  "accepted": true
+ },
+ {
+  "path": [
+   "budget",
+   "cost_target_tokens_per_request"
+  ],
+  "value": 6001,
+  "accepted": false
+ },
+ {
+  "path": [
+   "flow",
+   "max_gate_evaluations"
+  ],
+  "value": 6,
+  "accepted": false
+ },
+ {
+  "path": [
+   "flow",
+   "namespace_prompt_max_bytes"
+  ],
+  "value": 2049,
+  "accepted": false
+ }
+]

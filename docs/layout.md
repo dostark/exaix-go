@@ -103,6 +103,8 @@ export and lint verification. They also include the provider and workflow settin
 portals, AI endpoints, retry and timeouts, provider overrides, the mock provider, rate
 limiting, routing, the quality gate, plan amendment, request analysis, portal knowledge,
 the tokenizer, execution, the agent convergence loop and provider strategy budgets.
+A numeric limit accepts a fractional value when its schema declares a number, such as
+`agents.timeout_sec`, and rejects one when its schema declares an integer, such as `health.poll_interval_ms`.
 Explicit values override their defaults. A partial table retains defaults for its omitted
 members. An explicit `cost_tracking.rates` table replaces the default rate table,
 including when it is empty. An optional block without a default stays absent when the

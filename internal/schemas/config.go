@@ -370,7 +370,7 @@ func decodeConfigOptionalSections(kept map[string]Value, out *Config, base Path,
 func validateConfigRefinements(cfg Config, explicitModels map[string]NamedModelConfig, base Path) []Issue {
 	var issues []Issue
 	if cfg.Tools.MaxResponseCalls < cfg.Tools.MaxCallsPerTurn ||
-		cfg.Tools.MaxResponseCalls < cfg.Planning.MaxToolCallsPerRound {
+		float64(cfg.Tools.MaxResponseCalls) < cfg.Planning.MaxToolCallsPerRound {
 		issues = append(issues, Issue{
 			Path: base.Append(KeySeg(keyTools)).Append(KeySeg(keyMaxResponseCalls)),
 			Code: IssueCustom,

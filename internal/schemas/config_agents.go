@@ -127,15 +127,15 @@ func decodeAgentsConfig(val Value, fallback AgentsConfig, base Path, issues []Is
 	}
 	out := fallback
 	out.DefaultModel, issues = optionalStringDefault(kept, keyDefaultModel, out.DefaultModel, base, issues)
-	out.TimeoutSec, issues = optionalIntDefault(
-		kept, keyTimeoutSec, out.TimeoutSec, rangeInt(minAgentTimeoutSec, maxAgentTimeoutSec), base, issues,
+	out.TimeoutSec, issues = optionalFloatDefault(
+		kept, keyTimeoutSec, out.TimeoutSec, rangeFloat(minAgentTimeoutSec, maxAgentTimeoutSec), base, issues,
 	)
-	out.MaxIterations, issues = optionalIntDefault(
-		kept, keyMaxIterations, out.MaxIterations, rangeInt(1, maxAgentIterations), base, issues,
+	out.MaxIterations, issues = optionalFloatDefault(
+		kept, keyMaxIterations, out.MaxIterations, rangeFloat(1, maxAgentIterations), base, issues,
 	)
 	out.InjectAciDocs, issues = optionalBool(kept, keyInjectAciDocs, out.InjectAciDocs, base, issues)
-	out.AciDocPromptMaxChars, issues = optionalIntDefault(
-		kept, keyAciDocPromptMaxChars, out.AciDocPromptMaxChars, rangeInt(minAgentAciMaxChars, maxAgentAciMaxChars),
+	out.AciDocPromptMaxChars, issues = optionalFloatDefault(
+		kept, keyAciDocPromptMaxChars, out.AciDocPromptMaxChars, rangeFloat(minAgentAciMaxChars, maxAgentAciMaxChars),
 		base, issues,
 	)
 	out.Convergence, issues = decodeConfigBlock(
@@ -162,15 +162,15 @@ func decodePlanningConfig(val Value, fallback PlanningConfig, base Path, issues 
 	}
 	out := fallback
 	out.ToolsEnabled, issues = optionalBool(kept, keyToolsEnabled, out.ToolsEnabled, base, issues)
-	out.MaxToolRounds, issues = optionalIntDefault(
-		kept, keyMaxToolRounds, out.MaxToolRounds, rangeInt(minPlanningMaxRounds, maxPlanningMaxRounds), base, issues,
+	out.MaxToolRounds, issues = optionalFloatDefault(
+		kept, keyMaxToolRounds, out.MaxToolRounds, rangeFloat(minPlanningMaxRounds, maxPlanningMaxRounds), base, issues,
 	)
-	out.MaxToolResultTokens, issues = optionalIntDefault(
+	out.MaxToolResultTokens, issues = optionalFloatDefault(
 		kept, keyMaxToolResultTokens, out.MaxToolResultTokens,
-		rangeInt(minPlanningMaxResTokens, maxPlanningMaxResTokens), base, issues,
+		rangeFloat(minPlanningMaxResTokens, maxPlanningMaxResTokens), base, issues,
 	)
-	out.MaxToolCallsPerRound, issues = optionalIntDefault(
-		kept, keyMaxToolCallsPerRound, out.MaxToolCallsPerRound, rangeInt(1, maxPlanningMaxCalls), base, issues,
+	out.MaxToolCallsPerRound, issues = optionalFloatDefault(
+		kept, keyMaxToolCallsPerRound, out.MaxToolCallsPerRound, rangeFloat(1, maxPlanningMaxCalls), base, issues,
 	)
 	return out, issues
 }
@@ -178,10 +178,10 @@ func decodePlanningConfig(val Value, fallback PlanningConfig, base Path, issues 
 // AgentsConfig holds the [agents] configuration block.
 type AgentsConfig struct {
 	DefaultModel         string
-	TimeoutSec           int
-	MaxIterations        int
+	TimeoutSec           float64
+	MaxIterations        float64
 	InjectAciDocs        bool
-	AciDocPromptMaxChars int
+	AciDocPromptMaxChars float64
 	Convergence          AgentConvergenceConfig
 }
 
@@ -199,7 +199,7 @@ type AgentConvergenceConfig struct {
 // PlanningConfig holds the [planning] configuration block.
 type PlanningConfig struct {
 	ToolsEnabled         bool
-	MaxToolRounds        int
-	MaxToolResultTokens  int
-	MaxToolCallsPerRound int
+	MaxToolRounds        float64
+	MaxToolResultTokens  float64
+	MaxToolCallsPerRound float64
 }

@@ -52,16 +52,16 @@ type SkillsConfig struct {
 	RenderMode             leaf.SkillRenderMode
 	Roots                  []SkillConfigRoot
 	HasRoots               bool
-	MainMaxBytes           int
-	SidecarMaxBytes        int
-	ReferenceMaxBytes      int
-	ReferenceMaxChars      int
-	ReferenceMaxCount      int
-	ReferenceTotalMaxBytes int
-	SnapshotMaxBytes       int
-	FallbackMinWordChars   int
-	FallbackMaxKeywords    int
-	KeywordMatchSaturation int
+	MainMaxBytes           float64
+	SidecarMaxBytes        float64
+	ReferenceMaxBytes      float64
+	ReferenceMaxChars      float64
+	ReferenceMaxCount      float64
+	ReferenceTotalMaxBytes float64
+	SnapshotMaxBytes       float64
+	FallbackMinWordChars   float64
+	FallbackMaxKeywords    float64
+	KeywordMatchSaturation float64
 }
 
 func defaultSkillsConfig() SkillsConfig {
@@ -131,41 +131,42 @@ func decodeSkillsCaps(
 	base Path,
 	issues []Issue,
 ) (SkillsConfig, []Issue) {
-	out.MainMaxBytes, issues = optionalIntDefault(
-		kept, "main_max_bytes", out.MainMaxBytes, rangeInt(minSkillsMainMaxBytes, maxSkillsMainMaxBytes), base, issues,
+	out.MainMaxBytes, issues = optionalFloatDefault(
+		kept, "main_max_bytes", out.MainMaxBytes,
+		rangeFloat(minSkillsMainMaxBytes, maxSkillsMainMaxBytes), base, issues,
 	)
-	out.SidecarMaxBytes, issues = optionalIntDefault(
+	out.SidecarMaxBytes, issues = optionalFloatDefault(
 		kept, "sidecar_max_bytes", out.SidecarMaxBytes,
-		rangeInt(minSkillsSidecarBytes, maxSkillsSidecarBytes), base, issues,
+		rangeFloat(minSkillsSidecarBytes, maxSkillsSidecarBytes), base, issues,
 	)
-	out.ReferenceMaxBytes, issues = optionalIntDefault(
+	out.ReferenceMaxBytes, issues = optionalFloatDefault(
 		kept, "reference_max_bytes", out.ReferenceMaxBytes,
-		rangeInt(minSkillsSidecarBytes, maxSkillsSidecarBytes), base, issues,
+		rangeFloat(minSkillsSidecarBytes, maxSkillsSidecarBytes), base, issues,
 	)
-	out.ReferenceMaxChars, issues = optionalIntDefault(
+	out.ReferenceMaxChars, issues = optionalFloatDefault(
 		kept, "reference_max_chars", out.ReferenceMaxChars,
-		rangeInt(minSkillsSidecarBytes, maxSkillsSidecarBytes), base, issues,
+		rangeFloat(minSkillsSidecarBytes, maxSkillsSidecarBytes), base, issues,
 	)
-	out.ReferenceMaxCount, issues = optionalIntDefault(
-		kept, "reference_max_count", out.ReferenceMaxCount, rangeInt(0, maxSkillsRefCount), base, issues,
+	out.ReferenceMaxCount, issues = optionalFloatDefault(
+		kept, "reference_max_count", out.ReferenceMaxCount, rangeFloat(0, maxSkillsRefCount), base, issues,
 	)
-	out.ReferenceTotalMaxBytes, issues = optionalIntDefault(
+	out.ReferenceTotalMaxBytes, issues = optionalFloatDefault(
 		kept, "reference_total_max_bytes", out.ReferenceTotalMaxBytes,
-		rangeInt(minSkillsSidecarBytes, maxSkillsMainMaxBytes), base, issues,
+		rangeFloat(minSkillsSidecarBytes, maxSkillsMainMaxBytes), base, issues,
 	)
-	out.SnapshotMaxBytes, issues = optionalIntDefault(
+	out.SnapshotMaxBytes, issues = optionalFloatDefault(
 		kept, "snapshot_max_bytes", out.SnapshotMaxBytes,
-		rangeInt(minSkillsMainMaxBytes, maxSkillsSnapshotBytes), base, issues,
+		rangeFloat(minSkillsMainMaxBytes, maxSkillsSnapshotBytes), base, issues,
 	)
-	out.FallbackMinWordChars, issues = optionalIntDefault(
+	out.FallbackMinWordChars, issues = optionalFloatDefault(
 		kept, "fallback_min_word_chars", out.FallbackMinWordChars,
-		rangeInt(minSkillsWordChars, maxSkillsWordChars), base, issues,
+		rangeFloat(minSkillsWordChars, maxSkillsWordChars), base, issues,
 	)
-	out.FallbackMaxKeywords, issues = optionalIntDefault(
-		kept, "fallback_max_keywords", out.FallbackMaxKeywords, rangeInt(1, maxSkillsKeywords), base, issues,
+	out.FallbackMaxKeywords, issues = optionalFloatDefault(
+		kept, "fallback_max_keywords", out.FallbackMaxKeywords, rangeFloat(1, maxSkillsKeywords), base, issues,
 	)
-	out.KeywordMatchSaturation, issues = optionalIntDefault(
-		kept, "keyword_match_saturation", out.KeywordMatchSaturation, rangeInt(1, maxSkillsSaturation), base, issues,
+	out.KeywordMatchSaturation, issues = optionalFloatDefault(
+		kept, "keyword_match_saturation", out.KeywordMatchSaturation, rangeFloat(1, maxSkillsSaturation), base, issues,
 	)
 	return out, issues
 }
