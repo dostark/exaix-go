@@ -9,7 +9,7 @@ scope: dev
 title: "Go TDD Workflow"
 description: Run RED, GREEN, REFACTOR and verification for Go changes in exaix-go.
 short_summary: "Run RED, GREEN, REFACTOR and verification for Go changes."
-version: "1.1.0"
+version: "1.1.1"
 topics: ["go", "tdd", "testing"]
 qwen_skill: go-tdd-workflow
 ---
@@ -67,7 +67,10 @@ RED
      - Assert behavior, not internal fields. Do not pin a literal count of a registry,
        corpus, inventory or ceiling. Derive the expectation from its source or compare the
        explicit set.
-     - Cover the happy path, the edge cases and the error path.
+     - Cover success, boundary and error cases. When the contract spans a family of
+       inputs, add a bounded property test at the Go entry point before implementation.
+       Compare with the pinned reference when compatibility is the contract.
+       See [go-test-development](../go-test-development/SKILL.md) for the failure evidence.
   6. Confirm RED with the focused command and capture the output:
          go test ./internal/core/l0/...
          go test -run 'TestReaderRejectsTraversal' ./internal/schemas

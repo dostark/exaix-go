@@ -1,6 +1,7 @@
 package schemas
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -17,12 +18,19 @@ func effectJSON(extra string) string {
 func TestEffectWithoutIdempotencyKeyIsRejected(t *testing.T) {
 	t.Parallel()
 
-	if _, err := DecodeEffectIntent([]byte(effectJSON("")), DefaultLimits()); err != nil {
-		t.Fatalf("an effect with a key: %v", err)
+	got, err := DecodeEffectIntent([]byte(effectJSON("")), DefaultLimits())
+	wantPreconditions := []EffectPrecondition{{Name: "expected_old_ref", Value: specSHA}}
+	if err != nil || got.IdempotencyKey != "k-123" || !slices.Equal(got.Preconditions, wantPreconditions) ||
+		got.PinnedCommitDate != Absent[string]() {
+		t.Fatalf("effect = %+v, want the authored key and precondition without a pinned date: %v", got, err)
 	}
+	noKey := strings.Replace(effectJSON(""), `"idempotency_key":"k-123",`, "", 1)
+	_, err = DecodeEffectIntent([]byte(noKey), DefaultLimits())
+	assertIssueAt(t, err, "idempotency_key", IssueInvalidType)
+	emptyKey := strings.Replace(effectJSON(""), `"k-123"`, `""`, 1)
+	_, err = DecodeEffectIntent([]byte(emptyKey), DefaultLimits())
+	assertIssueAt(t, err, "idempotency_key", IssueTooSmall)
 	for name, doc := range map[string]string{
-		"missing key":  strings.Replace(effectJSON(""), `"idempotency_key":"k-123",`, ``, 1),
-		"empty key":    strings.Replace(effectJSON(""), `"k-123"`, `""`, 1),
 		"missing id":   strings.Replace(effectJSON(""), `"effect_id":"eff-1",`, ``, 1),
 		"missing op":   strings.Replace(effectJSON(""), `"operation_id":"op-1",`, ``, 1),
 		"bad kind":     strings.Replace(effectJSON(""), `"ref_update"`, `"teleport"`, 1),
@@ -30,14 +38,14 @@ func TestEffectWithoutIdempotencyKeyIsRejected(t *testing.T) {
 		"bad pin date": effectJSON(`,"pinned_commit_date":"soon"`),
 		"empty pre":    strings.Replace(effectJSON(""), `"name":"expected_old_ref"`, `"name":""`, 1),
 	} {
-		if _, err := DecodeEffectIntent([]byte(doc), DefaultLimits()); err == nil {
+		if _, rejectErr := DecodeEffectIntent([]byte(doc), DefaultLimits()); rejectErr == nil {
 			t.Errorf("%s must be rejected", name)
 		}
 	}
 	pinned, err := DecodeEffectIntent(
 		[]byte(effectJSON(`,"pinned_commit_date":"2026-01-01T00:00:00Z"`)), DefaultLimits(),
 	)
-	if err != nil || !pinned.PinnedCommitDate.IsSet() || pinned.EffectID != "eff-1" {
+	if err != nil || pinned.PinnedCommitDate != Set("2026-01-01T00:00:00Z") || pinned.EffectID != "eff-1" {
 		t.Errorf("a pinned commit date is content: %v %+v", err, pinned)
 	}
 }

@@ -121,6 +121,20 @@ func decodeOptionalPtr[T any](
 	return &parsed, issues
 }
 
+func decodeConfigBlock[T any](
+	fields map[string]Value,
+	key string,
+	fallback T,
+	base Path,
+	issues []Issue,
+	decode func(Value, T, Path, []Issue) (T, []Issue),
+) (T, []Issue) {
+	if value, ok := fields[key]; ok {
+		return decode(value, fallback, base.Append(KeySeg(key)), issues)
+	}
+	return fallback, issues
+}
+
 func decodeObjectKeys(
 	val Value,
 	known []string,

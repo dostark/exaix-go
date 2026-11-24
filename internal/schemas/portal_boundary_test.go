@@ -1,6 +1,8 @@
 package schemas
 
 import (
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -48,7 +50,9 @@ func TestDenoLintCheckRules(t *testing.T) {
 	const schema = "portal_verification.DenoLintCheckSchema"
 
 	got, err := decodeAs[DenoLintCheck](t, schema, `{"kind":"deno_lint"}`)
-	if err != nil || got.Policy != "unslop" || len(got.Include) != 4 || len(got.Exclude) != 2 {
+	wantInclude := []string{"**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts"}
+	if err != nil || got.Policy != "unslop" || !slices.Equal(got.Include, wantInclude) ||
+		!slices.Equal(got.Exclude, []string{"node_modules/**", "vendor/**"}) {
 		t.Fatalf("defaults: %v %+v", err, got)
 	}
 	assertRejected(t, schema, `{"kind":"deno_lint","policy":"Bad Policy"}`, "policy")
@@ -97,9 +101,11 @@ func TestPortalPermissionsRules(t *testing.T) {
 		`"ipWhitelist":["10.0.0.0/8"],"maxOperations":5}},{"resource":"/q","action":"delete"}],` +
 		`"security":{"mode":"hybrid"},"verification":{"checks":[{"kind":"deno_lint"}]},"session_delegate":{"tool":` +
 		`"claude-code","gates":["code_changes"]}}`
-	if _, err := decodeAs[PortalPermissions](t, schema, full); err != nil {
-		t.Errorf("full document: %v", err)
+	authored, err := decodeAs[PortalPermissions](t, schema, full)
+	if err != nil {
+		t.Fatalf("full document: %v", err)
 	}
+	assertPortalPermissionProjection(t, authored)
 	assertRejected(t, schema, `{"alias":"a"}`, "target_path")
 	assertRejected(t, schema, `{"alias":"a","target_path":"/p","operations":["sudo"]}`, "operations[0]")
 	assertRejected(
@@ -125,17 +131,48 @@ func TestPortalPermissionsRules(t *testing.T) {
 	assertRejected(t, schema, `{"alias":"a","target_path":"/p","verification":{"checks":[]}}`, "verification.checks")
 }
 
+func assertPortalPermissionProjection(t *testing.T, got PortalPermissions) {
+	t.Helper()
+	want := []PortalPermission{
+		{Resource: "/p/*", Actions: []leaf.PermissionAction{"read", "write"}, Conditions: Set(PermissionConditions{
+			TimeStart: Set("09:00"), TimeEnd: Set("17:00"), IPWhitelist: Set([]string{"10.0.0.0/8"}),
+			MaxOperations: Set(5.0),
+		})},
+		{Resource: "/q", Actions: []leaf.PermissionAction{"delete"}},
+	}
+	if got.Alias != "a" || got.TargetPath != "/p" || got.Description != Set("d") ||
+		got.DefaultBranch != "dev" || got.ExecutionStrategy != Set(leaf.PortalExecutionStrategy("worktree")) ||
+		got.Created != Set("x") || !slices.Equal(got.AgentsAllowed, []string{"coder"}) ||
+		!slices.Equal(got.Operations, []leaf.PortalOperation{"read"}) ||
+		!reflect.DeepEqual(got.Permissions, Set(want)) {
+		t.Errorf("permissions = %+v, want %+v and the authored portal fields", got, want)
+	}
+	if !got.Security.IsSet() || got.Security.Value.Mode != "hybrid" || !got.Verification.IsSet() ||
+		!got.SessionDelegate.IsSet() {
+		t.Errorf("portal policy sections = %+v", got)
+	}
+}
+
 func TestOpencodeConfigRules(t *testing.T) {
 	t.Parallel()
 	const schema = "opencode_config.OpencodeConfigSchema"
 
 	valid := `{"agent":{"build":{"edit":{"*":"ask"},"external_directory":{"*":"deny"},"bash":{"git *":"allow"}}},` +
 		`"mcp":{"exaix":{"type":"remote","url":"http://x","oauth":false,"headers":{"a":"b"}}}}`
-	if _, err := decodeAs[OpencodeConfig](t, schema, valid); err != nil {
-		t.Fatalf("valid: %v", err)
+	want := OpencodeConfig{
+		Agent: map[string]OpencodeAgentPermission{"build": {
+			Edit: map[string]string{"*": "ask"}, ExternalDirectory: map[string]string{"*": "deny"},
+			Bash: map[string]string{"git *": "allow"},
+		}},
+		MCP: Set(map[string]OpencodeRemoteServer{"exaix": {URL: "http://x", Headers: map[string]string{"a": "b"}}}),
 	}
-	if _, err := decodeAs[OpencodeConfig](t, schema, `{"agent":{}}`); err != nil {
-		t.Errorf("an empty agent map and no mcp must pass: %v", err)
+	got, err := decodeAs[OpencodeConfig](t, schema, valid)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("opencode config = %+v, want %+v, error %v", got, want, err)
+	}
+	empty, err := decodeAs[OpencodeConfig](t, schema, `{"agent":{}}`)
+	if err != nil || empty.Agent == nil || len(empty.Agent) != 0 || !empty.MCP.IsAbsent() {
+		t.Errorf("empty agent map = %+v, error %v", empty, err)
 	}
 	assertRejected(t, schema, `{}`, "agent")
 	assertRejected(

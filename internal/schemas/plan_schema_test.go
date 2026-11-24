@@ -1,6 +1,8 @@
 package schemas
 
 import (
+	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -19,9 +21,10 @@ func TestPlanActionDecoder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if a := got; a.Tool != "read_file" || len(a.Params) != 2 {
-		t.Errorf("action = %+v", a)
+	if got.Tool != "read_file" || got.Description != Set("d") {
+		t.Errorf("action = %+v", got)
 	}
+	assertReportValue(t, Set(Value{Kind: KindMap, Fields: got.Params}), `{"path":"a","n":[1,{"x":null}]}`)
 	if got, err := decodeAs[PlanAction](t, schema, `{"tool":"grep","params":{}}`); err != nil || got.Tool != "grep" {
 		t.Errorf("alias must pass and keep the written name: %v %+v", err, got)
 	}
@@ -35,10 +38,17 @@ func TestPlanStepDecoder(t *testing.T) {
 	t.Parallel()
 	const schema = "plan_schema.PlanStepSchema"
 
-	if _, err := decodeNamed(t, schema, `{"step":2,"title":"t","description":"d","actions":[{"tool":"read_file",`+
-		`"params":{}}],`+
-		`"successCriteria":["c"],"dependencies":[1,"setup"],"rollback":"r","extra":1}`); err != nil {
-		t.Fatalf("decode: %v", err)
+	step, err := decodeAs[PlanStep](t, schema, `{"step":2,"title":"t","description":"d",`+
+		`"actions":[{"tool":"read_file","params":{}}],"successCriteria":["c"],"dependencies":[1,"setup"],`+
+		`"rollback":"r","extra":1}`)
+	want := PlanStep{
+		Step: 2, Title: "t", Description: "d",
+		Actions:         Set([]PlanAction{{Tool: "read_file", Params: map[string]Value{}}}),
+		SuccessCriteria: Set([]string{"c"}), Rollback: Set("r"),
+		Dependencies: Set([]Value{{Kind: KindInt, Number: "1"}, {Kind: KindString, Text: "setup"}}),
+	}
+	if err != nil || !reflect.DeepEqual(step, want) {
+		t.Fatalf("step = %+v, want %+v, error %v", step, want, err)
 	}
 	assertRejected(t, schema, `{"step":0,"title":"t","description":"d"}`, "step")
 	assertRejected(t, schema, `{"step":1.5,"title":"t","description":"d"}`, "step")
@@ -69,10 +79,12 @@ func TestPlanDecoder(t *testing.T) {
 	if plan.Title.Value != "Legacy" || plan.Subject.Value != "Legacy" || plan.Extra["unknown"].Kind != KindMap {
 		t.Errorf("subject must surface as title and extras must be kept: %+v", plan)
 	}
-	if _, err := decodeNamed(t, schema, `{"description":"d","analysis":{"totalFiles":3,"modules":[{"name":"n",`+
-		`"purpose":"p","exports":[],"dependencies":[]}]}}`); err != nil {
-		t.Errorf("analysis-only plan: %v", err)
+	const analysis = `{"totalFiles":3,"modules":[{"name":"n","purpose":"p","exports":["Read"],"dependencies":["lib"]}]}`
+	report, err := decodeAs[Plan](t, schema, `{"description":"d","analysis":`+analysis+`}`)
+	if err != nil {
+		t.Fatalf("analysis-only plan: %v", err)
 	}
+	assertReportValue(t, report.Analysis, analysis)
 	assertRejected(t, schema, `{"description":"d"}`, "Plan must contain either")
 	assertRejected(t, schema, `{"description":"d","steps":[]}`, "steps")
 	assertRejected(t, schema, `{"description":"","steps":[`+validPlanStep+`]}`, "description")
@@ -95,7 +107,7 @@ func TestPlanSpecializedSections(t *testing.T) {
 		`"qa":{"testSummary":[{"category":"c","planned":1,"executed":1,"passed":1,"failed":0}],` +
 			`"coverage":{"e2e":[{"journey":"j","scenario":"s","preconditions":"p","steps":[],"verificationPoints":[],` +
 			`"status":"PASS"}],` +
-			`"unit":[{"scenario":"s","setup":"x","steps":["a"],"expectedResult":"e","status":"FAIL","extra":1}]},` +
+			`"unit":[{"scenario":"s","setup":"x","steps":["a"],"expectedResult":"e","status":"FAIL"}]},` +
 			`"issues":[{"title":"t","severity":"Low","component":"c","stepsToReproduce":[]}]}`,
 		`"performance":{"findings":[{"title":"t","impact":"LOW","category":"IO","location":"l","currentBehavior":"c",` +
 			`"expectedImprovement":"e","recommendation":"r"}],"scalability":{"currentCapacity":"c",` +
@@ -104,9 +116,19 @@ func TestPlanSpecializedSections(t *testing.T) {
 			`"a"}]}`,
 	}
 	for _, section := range valid {
-		if _, err := decodeNamed(t, schema, base(section)); err != nil {
-			t.Errorf("%s: %v", section, err)
-		}
+		key, payload, _ := strings.Cut(section, ":")
+		t.Run(key, func(t *testing.T) {
+			t.Parallel()
+			report, err := decodeAs[Plan](t, schema, base(section))
+			if err != nil {
+				t.Fatal(err)
+			}
+			sections := map[string]Field[Value]{
+				`"security"`: report.Security, `"qa"`: report.QA,
+				`"performance"`: report.Performance, `"analysis"`: report.Analysis,
+			}
+			assertReportValue(t, sections[key], payload)
+		})
 	}
 	invalid := map[string]string{
 		`"security":{"findings":[{"title":"t","severity":"SEVERE","location":"l","description":"d","impact":"i",` +
@@ -122,6 +144,17 @@ func TestPlanSpecializedSections(t *testing.T) {
 	}
 	for section, want := range invalid {
 		assertRejected(t, schema, base(section), want)
+	}
+}
+
+func assertReportValue(t *testing.T, got Field[Value], raw string) {
+	t.Helper()
+	var want any
+	if err := json.Unmarshal([]byte(raw), &want); err != nil {
+		t.Fatalf("invalid expected report: %v", err)
+	}
+	if actual := valueToAny(got.Value); !got.IsSet() || !reflect.DeepEqual(actual, want) {
+		t.Errorf("report got %+v, want %+v", actual, want)
 	}
 }
 

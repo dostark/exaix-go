@@ -1,6 +1,7 @@
 package schemas
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -21,7 +22,9 @@ func TestEscalationNamesItsRequiredDecision(t *testing.T) {
 		t.Fatalf("decode: %v", err)
 	}
 	if got.Kind != leaf.EscalationKindApprovalRequired || got.RequiredDecision.Gate != leaf.DecisionGateIntegration ||
-		got.RequiredDecision.DecisionID.Value != "dec-9" {
+		got.RequiredDecision.DecisionID.Value != "dec-9" || got.EscalationID != "esc-1" || got.RunID != "run-1" ||
+		got.Context != "the base moved" || !slices.Equal(got.Options, []string{"approve", "reject"}) ||
+		!slices.Equal(got.NotDone, []string{"merge"}) {
 		t.Errorf("escalation = %+v", got)
 	}
 	resolved, err := DecodeFactoryEvent(
@@ -31,10 +34,17 @@ func TestEscalationNamesItsRequiredDecision(t *testing.T) {
 	if err != nil || resolved.Outcome.Value != leaf.DecisionOutcomeApproved || resolved.ResolvedBy.Value != "user-2" {
 		t.Errorf("resolved escalation: %v %+v", err, resolved)
 	}
+}
+
+func TestEscalationRejectsMalformedDocuments(t *testing.T) {
+	t.Parallel()
+
+	noDecision := strings.Replace(
+		escalationJSON(""), `"required_decision":{"gate":"integration","decision_id":"dec-9"},`, "", 1,
+	)
+	_, err := DecodeEscalation([]byte(noDecision), DefaultLimits())
+	assertIssueAt(t, err, "required_decision", IssueInvalidType)
 	for name, doc := range map[string]string{
-		"no required decision": strings.Replace(
-			escalationJSON(""), `"required_decision":{"gate":"integration","decision_id":"dec-9"},`, ``, 1,
-		),
 		"empty decision": strings.Replace(
 			escalationJSON(""), `{"gate":"integration","decision_id":"dec-9"}`, `{}`, 1,
 		),

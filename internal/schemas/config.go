@@ -22,6 +22,12 @@ const (
 	keyGuardrail         = "guardrail"
 	keyDogfood           = "dogfood"
 	keyPlanning          = "planning"
+	keyDatabase          = "database"
+	keyWatcher           = "watcher"
+	keyGit               = "git"
+	keyUI                = "ui"
+	keyCostTracking      = "cost_tracking"
+	keyHealth            = "health"
 
 	// Defaults.
 	defaultFlowPathStale = "Flows"
@@ -34,6 +40,12 @@ type Config struct {
 	Verification      VerificationConfig
 	System            SystemConfig
 	Paths             PathsConfig
+	Database          DatabaseConfig
+	Watcher           WatcherConfig
+	Git               GitConfig
+	UI                UIConfig
+	CostTracking      CostTrackingConfig
+	Health            HealthConfig
 	Agents            AgentsConfig
 	Skills            SkillsConfig
 	AI                *AiConfig
@@ -68,13 +80,13 @@ func DecodeConfig(raw []byte, limits Limits) (Config, error) {
 func configKnownKeys() []string {
 	return []string{
 		keyTools, keyOtelExport, keyVerification, keySystem, keyPaths,
-		"database", "watcher", keyAgents, keyMemory, keySkills, keyPortals,
+		keyDatabase, keyWatcher, keyAgents, keyMemory, keySkills, keyPortals,
 		keyAI, keyBindings, keyCatalog, keyModels, keyModelSizes, keyModelPresets,
 		"ai_endpoints", "ai_retry", "ai_timeout", keyAIAnthropic, keyAIVertex, keyAIOpenRouter,
 		keyMCP, "mcp_defaults", "quality_gate", "amendment", keyBudgetEnforcement, "budget",
-		keyFlow, "max_flow_retry_cost_usd", "request_analysis", "rate_limiting", "git",
+		keyFlow, "max_flow_retry_cost_usd", "request_analysis", "rate_limiting", keyGit,
 		keyProviderStrategy, keyPolicySection, keyRouting, keyModelRegistry, keySessionDelegate, keyCliDelegate,
-		keyGuardrail, keyHitl, "providers", "mock", "ui", "cost_tracking", "health",
+		keyGuardrail, keyHitl, "providers", "mock", keyUI, keyCostTracking, keyHealth,
 		"portal_knowledge", keyDogfood, "tokenizer", "execution", keyPlanning,
 	}
 }
@@ -93,6 +105,7 @@ func decodeConfigValue(val Value, base Path) (Config, error) {
 		})
 	}
 	issues = decodeConfigCoreSections(kept, &out, base, issues)
+	issues = decodeOperationalConfig(kept, &out, base, issues)
 	issues = decodeConfigOptionalSections(kept, &out, base, issues)
 	explicitModels, hasModels, mIssues := decodeExplicitModels(kept, base)
 	issues = append(issues, mIssues...)
@@ -117,6 +130,12 @@ func defaultConfig() Config {
 		OtelExport:       defaultOtelExportConfig(),
 		Verification:     VerificationConfig{Lint: defaultLintSettings()},
 		Paths:            defaultPathsConfig(),
+		Database:         defaultDatabaseConfig(),
+		Watcher:          defaultWatcherConfig(),
+		Git:              defaultGitConfig(),
+		UI:               defaultUIConfig(),
+		CostTracking:     defaultCostTrackingConfig(),
+		Health:           defaultHealthConfig(),
 		Agents:           defaultAgentsConfig(),
 		Skills:           defaultSkillsConfig(),
 		ModelSizes:       defaultModelSizes(),
@@ -127,6 +146,18 @@ func defaultConfig() Config {
 		Planning:         defaultPlanningConfig(),
 		Policy:           defaultPolicyConfig(),
 	}
+}
+
+func decodeOperationalConfig(kept map[string]Value, out *Config, base Path, issues []Issue) []Issue {
+	out.Database, issues = decodeConfigBlock(kept, keyDatabase, out.Database, base, issues, decodeDatabaseConfig)
+	out.Watcher, issues = decodeConfigBlock(kept, keyWatcher, out.Watcher, base, issues, decodeWatcherConfig)
+	out.Git, issues = decodeConfigBlock(kept, keyGit, out.Git, base, issues, decodeGitConfig)
+	out.UI, issues = decodeConfigBlock(kept, keyUI, out.UI, base, issues, decodeUIConfig)
+	out.CostTracking, issues = decodeConfigBlock(
+		kept, keyCostTracking, out.CostTracking, base, issues, decodeCostTrackingConfig,
+	)
+	out.Health, issues = decodeConfigBlock(kept, keyHealth, out.Health, base, issues, decodeHealthConfig)
+	return issues
 }
 
 func decodeConfigCoreSections(kept map[string]Value, out *Config, base Path, issues []Issue) []Issue {

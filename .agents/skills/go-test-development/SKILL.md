@@ -9,7 +9,7 @@ scope: dev
 title: "Go Test Development"
 description: Write Go tests and fixtures that match the exaix-go layer and gate conventions.
 short_summary: "Write Go tests and fixtures under the exaix-go conventions."
-version: "1.1.0"
+version: "1.1.1"
 topics: ["go", "testing", "fixtures"]
 qwen_skill: go-test-development
 ---
@@ -205,16 +205,22 @@ Assertion sensitivity — a test that cannot fail is worse than no test
 
 Verification method selection — match the method to the defect
 
-  Default to an example-based test for one named behavior with a known input and output.
-  Choose another method only when it detects a defect the example misses.
+  Use a property test when a rule must hold for varying inputs. Compare with the
+  independent reference when porting a contract. A fixed case can use an example.
 
   | Method               | Use when                                               | Required control                                                |
   | -------------------- | ------------------------------------------------------ | --------------------------------------------------------------- |
   | Example-based        | One behavior, one known input and output               | A canary that breaks the behavior                               |
-  | Table / property     | A rule holds across many inputs and a generator exists | Rule from the contract, fixed seed, bounded cases               |
+  | Property-based       | A rule applies to a family of inputs                  | Independent property, bounded generation, reproducible inputs |
   | Differential         | A replacement must match an independent reference      | Expectation from the frozen suite; investigate every difference |
   | Fuzz                 | Malformed input is the defect model                    | `testing.F` seed, bounded `-fuzztime`, minimized failing input  |
   | Mutation (selective) | Assertion sensitivity is uncertain                     | A named mutation set and a bounded run; no new dependency       |
+
+  Build valid values from seeds with a bounded loop or `testing.F`. Vary independent
+  inputs and include boundaries. Call the public Go API and assert the relation.
+  For a partial config override, check that the supplied value reaches the output
+  and compare the rest with the omitted-input result. Report the seed or minimized
+  input and show that dropping or misrouting a value makes the test fail.
 
   For each proposed test, record:
   - Behavior and the production entry point that must show it.

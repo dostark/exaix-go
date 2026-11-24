@@ -11,7 +11,6 @@ const (
 	keyTargetPath          = "target_path"
 	keyExecStrategy        = "execution_strategy"
 	keyAgentsAllowed       = "agents_allowed"
-	keyOperations          = "operations"
 	keyPermissions         = "permissions"
 	keySecurityMode        = "security"
 	keyVerification2       = "verification"

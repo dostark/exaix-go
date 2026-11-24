@@ -2,8 +2,10 @@ package schemas
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -38,7 +40,7 @@ func TestFlowDefaults(t *testing.T) {
 
 func assertFlowRootDefaults(t *testing.T, flow Flow) {
 	t.Helper()
-	if flow.Version != defaultFlowVersion || flow.Output.Format != leaf.FlowOutputFormatMarkdown {
+	if flow.Version != "1.0.0" || flow.Output.Format != leaf.FlowOutputFormatMarkdown {
 		t.Errorf("flow defaults = %+v", flow)
 	}
 	if flow.Settings.MaxParallelism != 3 || !flow.Settings.FailFast || flow.Settings.IncludeRequestCriteria {
@@ -55,7 +57,7 @@ func assertFlowStepDefaults(t *testing.T, step FlowStep) {
 	if step.Input.Source != leaf.FlowInputSourceRequest || step.Input.Transform != "passthrough" {
 		t.Errorf("input defaults = %+v", step.Input)
 	}
-	if step.Retry.MaxAttempts != 1 || step.Retry.BackoffMs != defaultFlowStepBackoffMs {
+	if step.Retry.MaxAttempts != 1 || step.Retry.BackoffMs != 1000 {
 		t.Errorf("retry defaults = %+v", step.Retry)
 	}
 	if step.OnError.IsSet() || step.Evaluate.IsSet() {
@@ -75,8 +77,8 @@ func TestOmittedFlowOnErrorDiffersFromSuppliedZero(t *testing.T) {
 		t.Fatalf("supplied onError: %v", err)
 	}
 	policy := supplied.Steps[0].OnError.Value
-	if !supplied.Steps[0].OnError.IsSet() || policy.MaxRetries != defaultFlowMaxRetries ||
-		policy.BackoffMs != defaultFlowStepBackoffMs {
+	if !supplied.Steps[0].OnError.IsSet() || policy.MaxRetries != 1 ||
+		policy.BackoffMs != 1000 {
 		t.Errorf("supplied onError must apply defaults: %+v", policy)
 	}
 	for _, zero := range []string{"maxRetries: 0", "backoffMs: 0"} {
@@ -202,18 +204,25 @@ func TestFlowStepAcceptsValidControlSteps(t *testing.T) {
 func TestFlowBranchTargetsMustDependOnBranch(t *testing.T) {
 	t.Parallel()
 
-	branch := "  - id: b\n    name: B\n    type: branch\n    agent_role: r\n    branches: [{condition: x, goto: t}]\n"
-	_, err := decodeFlow(t, flowDoc(branch+"  - id: t\n    name: T\n    agent_role: r\n"))
-	if err == nil || !strings.Contains(err.Error(), "Branch target 't' must directly depend on 'b'") {
-		t.Fatalf("error = %v", err)
-	}
-	if _, depErr := decodeFlow(t, flowDoc(branch+"  - id: t\n    name: T\n    agent_role: r\n    dependsOn: "+
-		"[b]\n")); depErr != nil {
-		t.Errorf("a dependent target must pass: %v", depErr)
-	}
-	_, err = decodeFlow(t, flowDoc(branch))
-	if err == nil {
-		t.Errorf("a missing target must be rejected")
+	for _, target := range []string{"xyz", "implementation", "short"} {
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+			branch := fmt.Sprintf(
+				"  - id: b\n    name: B\n    type: branch\n    agent_role: r\n"+
+					"    branches: [{condition: x, goto: %s}]\n",
+				target,
+			)
+			targetStep := fmt.Sprintf("  - id: %s\n    name: T\n    agent_role: r\n", target)
+			for _, steps := range []string{branch + targetStep, branch} {
+				_, err := decodeFlow(t, flowDoc(steps))
+				assertIssueAt(t, err, "steps[0].branches", IssueCustom)
+			}
+			accepted, err := decodeFlow(t, flowDoc(branch+targetStep+"    dependsOn: [b]\n"))
+			if err != nil || len(accepted.Steps) != 2 || accepted.Steps[1].ID != target ||
+				!slices.Equal(accepted.Steps[1].DependsOn, []string{"b"}) {
+				t.Errorf("dependent target: got %+v, error %v", accepted, err)
+			}
+		})
 	}
 }
 
@@ -246,7 +255,7 @@ func TestFlowNamespaceAndParallelDecoders(t *testing.T) {
 	t.Parallel()
 
 	got, err := decodeAs[FlowNamespaceConfig](t, "flow.ZFlowNamespaceConfig", `{}`)
-	if err != nil || got.Format != leaf.FlowOutputFormatMarkdown || got.MaxBytes != defaultNamespaceMaxBytes {
+	if err != nil || got.Format != leaf.FlowOutputFormatMarkdown || got.MaxBytes != 65536 {
 		t.Errorf("namespace config defaults: %v %+v", err, got)
 	}
 	assertRejected(t, "flow.ZFlowNamespaceConfig", `{"format":"json"}`, "format")
@@ -349,13 +358,74 @@ func TestRealWorkflowAndRequestFilesDecode(t *testing.T) {
 // README.md that is not a blueprint, so that file is skipped.
 func decodeAllFixtures(t *testing.T, schema, dir, pattern string, read func(*testing.T, string) string) {
 	t.Helper()
+	base := filepath.Join("testdata", "authored")
+	// This reference projection was produced by the corresponding TypeScript schemas at a956e0c8.
+	var reference map[string]map[string]any
+	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(base, "reference.json"))), &reference); err != nil {
+		t.Fatal(err)
+	}
 	for _, path := range globFiles(t, dir, pattern) {
 		if filepath.Base(path) == "README.md" {
 			continue
 		}
-		if _, err := decodeNamed(t, schema, read(t, path)); err != nil {
-			t.Errorf("%s: %v", path, err)
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			key, err := filepath.Rel(base, path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, ok := reference[filepath.ToSlash(key)]
+			if !ok {
+				t.Fatalf("fixture has no pinned reference")
+			}
+			got, err := decodeNamed(t, schema, read(t, path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertOperationalValues(t, authoredProjection(t, got), want)
+		})
+	}
+}
+
+func authoredProjection(t *testing.T, value any) map[string]any {
+	t.Helper()
+	switch v := value.(type) {
+	case Flow:
+		steps := make([][]any, 0, len(v.Steps))
+		for _, step := range v.Steps {
+			steps = append(steps, []any{step.ID, step.Name, step.Type, step.AgentRole, step.DependsOn})
 		}
+		return map[string]any{
+			"id": v.ID, "name": v.Name, "version": v.Version, "steps": steps,
+			"output": map[string]any{"from": valueToAny(v.Output.From), "format": v.Output.Format},
+		}
+	case BlueprintFrontmatter:
+		return map[string]any{
+			"role": v.AgentRole, "name": v.Name, "version": v.Version,
+			"capabilities": v.Capabilities, "creator": v.CreatedBy,
+		}
+	case SkillFrontmatter:
+		return map[string]any{
+			"name": v.Name, "description": v.Description, "tools": append([]string{}, v.AllowedTools...),
+		}
+	case SkillSidecar:
+		var status any
+		if v.Status.IsSet() {
+			status = v.Status.Value
+		}
+		return map[string]any{
+			"status": status, "triggers": append([]string{}, v.Triggers.Value.Keywords.Value...),
+			"constraints": append([]string{}, v.Constraints.Value...),
+		}
+	case PlanFrontmatter:
+		var branch any
+		if v.TargetBranch.IsSet() {
+			branch = v.TargetBranch.Value
+		}
+		return map[string]any{"status": v.Status, "request": v.RequestID, "targetBranch": branch}
+	default:
+		t.Fatalf("unsupported fixture projection %T", v)
+		return nil
 	}
 }
 

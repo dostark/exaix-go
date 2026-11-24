@@ -1,6 +1,7 @@
 package schemas
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -30,8 +31,13 @@ func TestRequestDecoder(t *testing.T) {
 	}
 	full := strings.TrimSuffix(validRequestJSON, "}") + `,"priority":10,"tags":["x"],"skills":["s"],"runner_kind":"",` +
 		`"created_at":"2026-01-01T00:00:00Z","plan_context_ref":".exa/PlanContext/a-b.md","extra":1}`
-	if _, err := decodeNamed(t, schema, full); err != nil {
-		t.Errorf("full request: %v", err)
+	want := Request{
+		TraceID: "123e4567-e89b-42d3-a456-426614174000", AgentRole: "coder", Status: "pending",
+		Priority: 10, Tags: []string{"x"}, Skills: Set([]string{"s"}), RunnerKind: Set(""),
+		CreatedAt: Set("2026-01-01T00:00:00Z"), PlanContextRef: Set(".exa/PlanContext/a-b.md"),
+	}
+	if actual, err := decodeAs[Request](t, schema, full); err != nil || !reflect.DeepEqual(actual, want) {
+		t.Errorf("full request = %+v, want %+v, error %v", actual, want, err)
 	}
 	assertRejected(
 		t, schema, strings.Replace(validRequestJSON, "123e4567-e89b-42d3-a456-426614174000", "nope", 1), "trace_id",
@@ -62,8 +68,13 @@ func TestRequestSpecificationDecoder(t *testing.T) {
 
 	valid := `{"summary":"s","goals":[],"successCriteria":[],"scope":{"includes":[],"excludes":["x"]},` +
 		`"constraints":[],"context":[],"originalBody":""}`
-	if _, err := decodeNamed(t, schema, valid); err != nil {
-		t.Fatalf("decode: %v", err)
+	got, err := decodeAs[RequestSpecification](t, schema, valid)
+	want := RequestSpecification{
+		Summary: "s", Goals: []string{}, SuccessCriteria: []string{}, Scope: RequestScope{[]string{}, []string{"x"}},
+		Constraints: []string{}, Context: []string{},
+	}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("request specification = %+v, want %+v, error %v", got, want, err)
 	}
 	assertRejected(t, schema, strings.Replace(valid, `"summary":"s"`, `"summary":""`, 1), "summary")
 	assertRejected(
@@ -125,14 +136,27 @@ func TestRequestAnalysisDecoders(t *testing.T) {
 	}
 	a := got
 	if a.Requirements[0].Type != RequirementTypeFunctional || !a.Requirements[0].Explicit ||
-		a.Ambiguities[0].Interpretations == nil || a.Metadata.AnalyzerVersion != defaultAnalyzerVersion {
+		a.Ambiguities[0].Interpretations == nil || a.Metadata != (RequestAnalysisMetadata{
+		AnalyzedAt: "2026-01-01T00:00:00Z", DurationMs: 5, Mode: "heuristic", AnalyzerVersion: "1.0.0",
+	}) {
 		t.Errorf("defaults = %+v", a)
 	}
-	if _, err := decodeNamed(t, core, `{`+validAnalysisCoreJSON+`}`); err != nil {
-		t.Errorf("core: %v", err)
+	want := RequestAnalysisCore{
+		Goals:        []RequestGoal{{Description: "g", Explicit: true, Priority: 1}},
+		Requirements: []Requirement{{Description: "r", Confidence: 0.5, Type: "functional", Explicit: true}},
+		Constraints:  []string{}, AcceptanceCriteria: []string{"a"},
+		Ambiguities:        []Ambiguity{{Description: "d", Impact: "high", Interpretations: []string{}}},
+		ActionabilityScore: 80, Complexity: "medium", TaskType: "feature", Tags: []string{},
+		ReferencedFiles: []string{"a.ts"},
 	}
-	if _, err := decodeNamed(t, core, doc); err != nil {
-		t.Errorf("core strips metadata: %v", err)
+	for _, input := range []string{`{` + validAnalysisCoreJSON + `}`, doc} {
+		coreValue, err := decodeAs[RequestAnalysisCore](t, core, input)
+		if err != nil || !reflect.DeepEqual(coreValue, want) {
+			t.Errorf("core = %+v, want %+v, error %v", coreValue, want, err)
+		}
+	}
+	if !reflect.DeepEqual(a.RequestAnalysisCore, want) {
+		t.Errorf("full analysis core = %+v, want %+v", a.RequestAnalysisCore, want)
 	}
 	assertRejected(t, full, `{`+validAnalysisCoreJSON+`}`, "metadata")
 	assertRejected(t, full, strings.Replace(doc, `"priority":1`, `"priority":0`, 1), "goals[0].priority")
@@ -160,19 +184,24 @@ func TestRequestAnalysisDecoders(t *testing.T) {
 func TestAmbiguityRequirementAndGoalDecoders(t *testing.T) {
 	t.Parallel()
 
-	if _, err := decodeNamed(t, "request_analysis.AmbiguitySchema",
-		`{"description":"d","impact":"low","interpretations":["a"],"clarificationQuestion":"q?"}`); err != nil {
-		t.Errorf("ambiguity: %v", err)
+	want := Ambiguity{Description: "d", Impact: "low", Interpretations: []string{"a"}, ClarificationQuestion: Set("q?")}
+	got, err := decodeAs[Ambiguity](t, "request_analysis.AmbiguitySchema",
+		`{"description":"d","impact":"low","interpretations":["a"],"clarificationQuestion":"q?"}`)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("ambiguity = %+v, want %+v, error %v", got, want, err)
 	}
 	assertRejected(t, "request_analysis.AmbiguitySchema", `{"description":"","impact":"low"}`, "description")
-	if _, err := decodeNamed(t, "request_analysis.RequirementSchema",
-		`{"description":"d","confidence":1,"type":"non-functional","explicit":false}`); err != nil {
-		t.Errorf("requirement: %v", err)
+	req, err := decodeAs[Requirement](t, "request_analysis.RequirementSchema",
+		`{"description":"d","confidence":1,"type":"non-functional","explicit":false}`)
+	if err != nil || req != (Requirement{Description: "d", Confidence: 1, Type: "non-functional"}) {
+		t.Errorf("requirement = %+v, error %v", req, err)
 	}
 	assertRejected(t, "request_analysis.RequirementSchema", `{"description":"d"}`, "confidence")
-	if _, err := decodeNamed(t, "request_analysis.RequestGoalSchema", `{"description":"d","explicit":false,"priority":`+
-		`3}`); err != nil {
-		t.Errorf("goal: %v", err)
+	goal, err := decodeAs[RequestGoal](
+		t, "request_analysis.RequestGoalSchema", `{"description":"d","explicit":false,"priority":3}`,
+	)
+	if err != nil || goal != (RequestGoal{Description: "d", Priority: 3}) {
+		t.Errorf("goal = %+v, error %v", goal, err)
 	}
 	assertRejected(
 		t, "request_analysis.RequestGoalSchema", `{"description":"d","explicit":"yes","priority":3}`, "explicit",

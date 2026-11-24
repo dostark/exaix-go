@@ -3,8 +3,11 @@ package schemas
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -21,16 +24,22 @@ func TestAbsentModelsDeriveFromAI(t *testing.T) {
 			"timeout_ms = 45000\nmax_tokens = 4096\ntemperature = 0.2\n" +
 			"base_url = \"https://api.anthropic.com\"\n")
 		cfg := mustDecodeConfig(t, raw)
-		assertModelEntry(t, cfg.Models, "default", "anthropic", "claude-sonnet-4-6", 45000)
-		assertModelEntry(t, cfg.Models, "fast", "anthropic", "claude-sonnet-4-6", 45000)
-		assertModelEntry(t, cfg.Models, "local", "ollama", "llama3.2", 120000)
+		want := NamedModelConfig{
+			Provider: "anthropic", Model: "claude-sonnet-4-6", TimeoutMs: Set(45000.0),
+			MaxTokens: Set(4096.0), Temperature: Set(0.2), BaseURL: Set("https://api.anthropic.com"),
+		}
+		assertModelBindings(t, cfg.Models, map[string]NamedModelConfig{
+			"default": want, "fast": want, "local": {Provider: "ollama", Model: "llama3.2", TimeoutMs: Set(120000.0)},
+		})
 	})
 
 	t.Run("uses historical defaults when ai and models are absent", func(t *testing.T) {
 		t.Parallel()
 		cfg := mustDecodeConfig(t, []byte("[system]\nroot = \"/workspace\"\n"))
-		assertModelEntry(t, cfg.Models, "default", "google", "gemini-3.8-flash", 30000)
-		assertModelEntry(t, cfg.Models, "local", "ollama", "llama3.2", 120000)
+		want := NamedModelConfig{Provider: "google", Model: "gemini-3.8-flash", TimeoutMs: Set(30000.0)}
+		assertModelBindings(t, cfg.Models, map[string]NamedModelConfig{
+			"default": want, "fast": want, "local": {Provider: "ollama", Model: "llama3.2", TimeoutMs: Set(120000.0)},
+		})
 	})
 
 	t.Run("openai-chat omits derived model when ai.model is absent", func(t *testing.T) {
@@ -38,10 +47,13 @@ func TestAbsentModelsDeriveFromAI(t *testing.T) {
 		raw := []byte("[system]\nroot = \"/workspace\"\n\n[ai]\nprovider = \"openai-chat\"\n" +
 			"[ai.compatible]\nprofile = \"openai\"\n")
 		cfg := mustDecodeConfig(t, raw)
-		def, ok := cfg.Models["default"]
-		if !ok || def.Provider != "openai-chat" || def.Model != "" {
-			t.Fatalf("derived openai-chat default = %+v, want openai-chat with empty model", def)
+		want := NamedModelConfig{
+			Provider:   "openai-chat",
+			Compatible: &CompatibleChatOverride{Profile: Set(CompatibleChatProfile("openai"))},
 		}
+		assertModelBindings(t, cfg.Models, map[string]NamedModelConfig{
+			"default": want, "fast": want, "local": {Provider: "ollama", Model: "llama3.2", TimeoutMs: Set(120000.0)},
+		})
 	})
 }
 
@@ -52,13 +64,18 @@ func TestSuppliedModelsAreKeptUnchanged(t *testing.T) {
 		"[models.default]\nprovider = \"mock\"\nmodel = \"mock-model\"\ntimeout_ms = 5000\n\n" +
 		"[models.custom]\nprovider = \"openai\"\nmodel = \"gpt-5\"\n")
 	cfg := mustDecodeConfig(t, raw)
-	if len(cfg.Models) != 2 {
-		t.Fatalf("got %d models, want 2: %#v", len(cfg.Models), cfg.Models)
-	}
-	assertModelEntry(t, cfg.Models, "default", "mock", "mock-model", 5000)
-	custom, ok := cfg.Models["custom"]
-	if !ok || custom.Provider != "openai" || custom.Model != "gpt-5" {
-		t.Fatalf("custom model = %+v, want openai/gpt-5", custom)
+	assertModelBindings(t, cfg.Models, map[string]NamedModelConfig{
+		"default": {Provider: "mock", Model: "mock-model", TimeoutMs: Set(5000.0)},
+		"custom":  {Provider: "openai", Model: "gpt-5"},
+	})
+	empty := mustDecodeConfig(t, []byte("[system]\n[ai]\nprovider = 'mock'\n[models]"))
+	assertModelBindings(t, empty.Models, map[string]NamedModelConfig{})
+}
+
+func assertModelBindings(t *testing.T, got, want map[string]NamedModelConfig) {
+	t.Helper()
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("model bindings: got %+v, want %+v", got, want)
 	}
 }
 
@@ -67,6 +84,10 @@ func TestRealConfigurationFilesDecode(t *testing.T) {
 	dir := filepath.Join("testdata", "config")
 	files := listTOMLFixtures(t, dir)
 	decoder := registeredDecoder(t, "config.ConfigSchema")
+	reference := readOperationalReference(t)
+	if want := slices.Sorted(maps.Keys(reference.Fixtures)); !slices.Equal(files, want) {
+		t.Fatalf("fixture names: got %v, reference has %v", files, want)
+	}
 	for _, name := range files {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -79,10 +100,86 @@ func TestRealConfigurationFilesDecode(t *testing.T) {
 				t.Fatalf("ConfigSchema rejected %s: %v", name, err)
 			}
 			cfg, ok := val.(Config)
-			if !ok || len(cfg.Models) == 0 {
-				t.Fatalf("decoded %s as %T (models=%d), want non-empty Config", name, val, len(cfg.Models))
+			if !ok {
+				t.Fatalf("decoded %s as %T, want Config", name, val)
 			}
+			want := maps.Clone(reference.Defaults)
+			maps.Copy(want, reference.Fixtures[name])
+			got := operationalProjection(cfg)
+			maps.Copy(got, configFileProjection(cfg))
+			assertOperationalValues(t, got, want)
 		})
+	}
+}
+
+// configFileProjection holds the sections that real configuration files author: system, agents, the
+// derived or supplied model bindings, and the ai section. Keys match the wire names of the reference.
+func configFileProjection(cfg Config) map[string]any {
+	system := map[string]any{
+		"root": cfg.System.Root, "log_level": string(cfg.System.LogLevel), "schema_version": cfg.System.SchemaVersion,
+	}
+	if cfg.System.Version.IsSet() {
+		system["version"] = cfg.System.Version.Value
+	}
+	if cfg.System.HasAllowNet {
+		system["allow_net"] = cfg.System.AllowNet
+	}
+	models := map[string]any{}
+	for slot, m := range cfg.Models {
+		entry := map[string]any{"provider": m.Provider}
+		setIfPresent(entry, "model", m.Model)
+		setIfSet(entry, "timeout_ms", m.TimeoutMs)
+		setIfSet(entry, "max_tokens", m.MaxTokens)
+		setIfSet(entry, "temperature", m.Temperature)
+		setIfSet(entry, "base_url", m.BaseURL)
+		if m.Compatible != nil {
+			entry["compatible"] = compatibleProjection(*m.Compatible)
+		}
+		models[slot] = entry
+	}
+	out := map[string]any{
+		"system": system, "models": models,
+		"agents": map[string]any{
+			"default_model": cfg.Agents.DefaultModel, "timeout_sec": cfg.Agents.TimeoutSec,
+			"max_iterations": cfg.Agents.MaxIterations,
+		},
+	}
+	if ai := cfg.AI; ai != nil {
+		entry := map[string]any{"provider": ai.Provider}
+		setIfSet(entry, "model", ai.Model)
+		if ai.Compatible != nil {
+			entry["compatible"] = compatibleProjection(*ai.Compatible)
+		}
+		if ai.Mock != nil {
+			mock := map[string]any{"strategy": string(ai.Mock.Strategy)}
+			setIfSet(mock, "fixtures_dir", ai.Mock.FixturesDir)
+			entry["mock"] = mock
+		}
+		out["ai"] = entry
+	}
+	return out
+}
+
+func compatibleProjection(c CompatibleChatOverride) map[string]any {
+	out := map[string]any{}
+	if c.Profile.IsSet() {
+		out["profile"] = string(c.Profile.Value)
+	}
+	setIfSet(out, "endpoint", c.Endpoint)
+	setIfSet(out, "model", c.Model)
+	setIfSet(out, "allow_insecure_loopback", c.AllowInsecureLoopback)
+	return out
+}
+
+func setIfSet[T any](dst map[string]any, key string, f Field[T]) {
+	if f.IsSet() {
+		dst[key] = f.Value
+	}
+}
+
+func setIfPresent(dst map[string]any, key, value string) {
+	if value != "" {
+		dst[key] = value
 	}
 }
 
@@ -382,19 +479,6 @@ func mustDecodeConfig(t *testing.T, raw []byte) Config {
 	return cfg
 }
 
-func assertModelEntry(
-	t *testing.T,
-	models map[string]NamedModelConfig,
-	slot, provider, model string,
-	timeoutMs float64,
-) {
-	t.Helper()
-	got, ok := models[slot]
-	if !ok || got.Provider != provider || got.Model != model || got.TimeoutMs.Value != timeoutMs {
-		t.Fatalf("models[%q] = %+v, want %s/%s/%g", slot, got, provider, model, timeoutMs)
-	}
-}
-
 func listTOMLFixtures(t *testing.T, dir string) []string {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
@@ -434,9 +518,14 @@ func assertValidationIssue(t *testing.T, decoderName, raw string, wantCode Issue
 func assertValidationIssueAt(t *testing.T, decoderName, raw, wantPath string, wantCode IssueCode) {
 	t.Helper()
 	_, err := registeredDecoder(t, decoderName)([]byte(raw), DefaultLimits())
+	assertIssueAt(t, err, wantPath, wantCode)
+}
+
+func assertIssueAt(t *testing.T, err error, wantPath string, wantCode IssueCode) {
+	t.Helper()
 	verr, ok := errors.AsType[*ValidationError](err)
 	if !ok || len(verr.Issues) == 0 {
-		t.Fatalf("got %v, want ValidationError", err)
+		t.Fatalf("got %v, want ValidationError with code %q at %q", err, wantCode, wantPath)
 	}
 	for _, iss := range verr.Issues {
 		if iss.Code == wantCode && iss.Path.String() == wantPath {

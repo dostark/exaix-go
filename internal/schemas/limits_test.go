@@ -12,15 +12,12 @@ func TestOversizedDocumentIsRejected(t *testing.T) {
 	limits.MaxDocumentBytes = 32
 	oversized := []byte(`{"k": "` + strings.Repeat("a", 40) + `"}`)
 
-	if _, err := DecodeJSON(oversized, limits); err == nil {
-		t.Fatal("DecodeJSON accepted oversized document")
-	}
-	if _, err := DecodeYAML([]byte("k: "+strings.Repeat("a", 40)), limits); err == nil {
-		t.Fatal("DecodeYAML accepted oversized document")
-	}
-	if _, err := DecodeTOML([]byte(`k = "`+strings.Repeat("a", 40)+`"`), limits); err == nil {
-		t.Fatal("DecodeTOML accepted oversized document")
-	}
+	_, err := DecodeJSON(oversized, limits)
+	assertDecodeIssue(t, err, IssueLimitExceeded)
+	_, err = DecodeYAML([]byte("k: "+strings.Repeat("a", 40)), limits)
+	assertDecodeIssue(t, err, IssueLimitExceeded)
+	_, err = DecodeTOML([]byte(`k = "`+strings.Repeat("a", 40)+`"`), limits)
+	assertDecodeIssue(t, err, IssueLimitExceeded)
 }
 
 func TestDeepNestingIsRejected(t *testing.T) {
@@ -29,17 +26,14 @@ func TestDeepNestingIsRejected(t *testing.T) {
 	limits.MaxNestingDepth = 4
 
 	jsonDeep := []byte(strings.Repeat(`{"a":`, 6) + "1" + strings.Repeat("}", 6))
-	if _, err := DecodeJSON(jsonDeep, limits); err == nil {
-		t.Fatal("DecodeJSON accepted overly nested document")
-	}
+	_, err := DecodeJSON(jsonDeep, limits)
+	assertDecodeIssue(t, err, IssueLimitExceeded)
 	yamlDeep := []byte(strings.Repeat("[", 6) + "1" + strings.Repeat("]", 6))
-	if _, err := DecodeYAML(yamlDeep, limits); err == nil {
-		t.Fatal("DecodeYAML accepted overly nested document")
-	}
+	_, err = DecodeYAML(yamlDeep, limits)
+	assertDecodeIssue(t, err, IssueLimitExceeded)
 	tomlDeep := []byte("a = " + strings.Repeat("[", 6) + "1" + strings.Repeat("]", 6))
-	if _, err := DecodeTOML(tomlDeep, limits); err == nil {
-		t.Fatal("DecodeTOML accepted overly nested document")
-	}
+	_, err = DecodeTOML(tomlDeep, limits)
+	assertDecodeIssue(t, err, IssueLimitExceeded)
 }
 
 func TestYAMLAliasBombIsRejected(t *testing.T) {
@@ -47,9 +41,8 @@ func TestYAMLAliasBombIsRejected(t *testing.T) {
 	limits := DefaultLimits()
 	limits.MaxYAMLAliases = 2
 	bomb := []byte("a: &a [1, 2]\nb: [*a, *a, *a]\n")
-	if _, err := DecodeYAML(bomb, limits); err == nil {
-		t.Fatal("DecodeYAML accepted alias count above MaxYAMLAliases")
-	}
+	_, err := DecodeYAML(bomb, limits)
+	assertDecodeIssue(t, err, IssueLimitExceeded)
 }
 
 func TestOversizedCollectionIsRejected(t *testing.T) {
@@ -66,9 +59,8 @@ func TestOversizedCollectionIsRejected(t *testing.T) {
 		fmt.Fprintf(&sb, "%d", i)
 	}
 	sb.WriteString("]")
-	if _, err := DecodeJSON([]byte(sb.String()), limits); err == nil {
-		t.Fatal("DecodeJSON accepted collection larger than MaxCollectionEntries")
-	}
+	_, err := DecodeJSON([]byte(sb.String()), limits)
+	assertDecodeIssue(t, err, IssueLimitExceeded)
 }
 
 func TestFrontDoorStructuralBounds(t *testing.T) {

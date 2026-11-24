@@ -86,6 +86,13 @@ drop them, or `UnknownKeysPassthrough` to retain them. A field with type `Field[
 has state `StateAbsent` when the key is omitted, `StateNull` when the value is
 explicitly null, and `StateSet` when the value is present, including zero or false.
 
+`DecodeConfig` decodes the operational settings for the system, paths, database,
+watcher, Git, UI, cost tracking, health, OTLP export, and lint verification. Explicit
+values override their defaults. Partial `database.sqlite` and `git.operations` tables
+retain defaults for omitted members. An explicit `cost_tracking.rates` table replaces
+the default rate table, including when it is empty. Invalid operational values
+return a structured issue at the offending field.
+
 `EnvelopeDigest` first validates a bounded, version 1 authority envelope. It omits the
 top-level members in `DigestSpec.Exclude`, sorts the arrays in `DigestSpec.Sets` by their
 canonical bytes, and rejects duplicate set elements. Other arrays keep their order.

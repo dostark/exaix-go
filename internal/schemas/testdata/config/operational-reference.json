@@ -1,0 +1,458 @@
+{
+  "defaults": {
+    "database": {
+      "batch_flush_ms": 1000,
+      "batch_max_size": 100,
+      "sqlite": {
+        "journal_mode": "WAL",
+        "foreign_keys": true,
+        "busy_timeout_ms": 5000
+      },
+      "failure_threshold": 5,
+      "reset_timeout_ms": 60000,
+      "half_open_success_threshold": 2
+    },
+    "watcher": {
+      "debounce_ms": 200,
+      "stability_check": true
+    },
+    "git": {
+      "branch_prefix_pattern": "^(feature|bugfix|hotfix|chore)/",
+      "allowed_prefixes": [
+        "feature/",
+        "bugfix/",
+        "hotfix/",
+        "chore/"
+      ],
+      "operations": {
+        "status_timeout_ms": 10000,
+        "ls_files_timeout_ms": 15000,
+        "checkout_timeout_ms": 30000,
+        "clean_timeout_ms": 20000,
+        "log_timeout_ms": 20000,
+        "diff_timeout_ms": 30000,
+        "command_timeout_ms": 60000,
+        "max_retries": 3,
+        "retry_backoff_base_ms": 1000,
+        "branch_name_collision_max_retries": 5,
+        "trace_id_short_length": 8,
+        "branch_suffix_length": 8
+      }
+    },
+    "ui": {
+      "prompt_preview_length": 100,
+      "prompt_preview_extended": 500
+    },
+    "cost_tracking": {
+      "batch_delay_ms": 5000,
+      "max_batch_size": 50,
+      "rates": {
+        "openai": 0.002,
+        "anthropic": 0.005,
+        "google": 0.00375,
+        "vertex-ai": 0.0025,
+        "openrouter": 0,
+        "ollama": 0,
+        "mock": 0
+      }
+    },
+    "health": {
+      "check_timeout_ms": 30000,
+      "cache_ttl_ms": 300000,
+      "poll_interval_ms": 60000,
+      "memory_warn_percent": 80,
+      "memory_critical_percent": 95
+    }
+  },
+  "fixtures": {
+    "deepseek-chat.toml": {
+      "system": {
+        "root": "__DOGFOOD_ROOT__",
+        "log_level": "info",
+        "schema_version": "1.6.0",
+        "allow_net": [
+          "api.deepseek.com"
+        ]
+      },
+      "agents": {
+        "default_model": "default",
+        "timeout_sec": 60,
+        "max_iterations": 10
+      },
+      "models": {
+        "default": {
+          "provider": "openai-chat",
+          "model": "deepseek-v4-pro",
+          "timeout_ms": 180000
+        }
+      },
+      "ai": {
+        "provider": "openai-chat",
+        "model": "deepseek-v4-pro",
+        "compatible": {
+          "profile": "deepseek"
+        },
+        "mock": {
+          "strategy": "recorded"
+        }
+      }
+    },
+    "dogfood-context-cutover.toml": {
+      "system": {
+        "root": "__ROOT__",
+        "log_level": "info",
+        "schema_version": "1.6.0"
+      },
+      "agents": {
+        "default_model": "default",
+        "timeout_sec": 60,
+        "max_iterations": 10
+      },
+      "models": {
+        "default": {
+          "provider": "google",
+          "model": "gemini-3.8-flash",
+          "timeout_ms": 30000
+        },
+        "fast": {
+          "provider": "google",
+          "model": "gemini-3.8-flash",
+          "timeout_ms": 30000
+        },
+        "local": {
+          "provider": "ollama",
+          "model": "llama3.2",
+          "timeout_ms": 120000
+        }
+      }
+    },
+    "dogfood.claude.toml": {
+      "system": {
+        "root": "__DOGFOOD_ROOT__",
+        "log_level": "info",
+        "schema_version": "1.6.0",
+        "allow_net": [
+          "127.0.0.1"
+        ]
+      },
+      "agents": {
+        "default_model": "default",
+        "timeout_sec": 60,
+        "max_iterations": 10
+      },
+      "models": {
+        "default": {
+          "provider": "claude-cli",
+          "model": "claude-haiku-4-5",
+          "timeout_ms": 300000
+        },
+        "fast": {
+          "provider": "claude-cli",
+          "model": "claude-haiku-4-5",
+          "timeout_ms": 300000
+        }
+      },
+      "ai": {
+        "provider": "claude-cli",
+        "model": "claude-haiku-4-5",
+        "mock": {
+          "strategy": "recorded"
+        }
+      }
+    },
+    "dogfood.codex.toml": {
+      "system": {
+        "root": "__DOGFOOD_ROOT__",
+        "log_level": "info",
+        "schema_version": "1.6.0",
+        "allow_net": [
+          "127.0.0.1"
+        ]
+      },
+      "agents": {
+        "default_model": "default",
+        "timeout_sec": 60,
+        "max_iterations": 10
+      },
+      "models": {
+        "default": {
+          "provider": "codex-cli",
+          "model": "gpt-5.6-terra",
+          "timeout_ms": 300000
+        }
+      },
+      "ai": {
+        "provider": "codex-cli",
+        "model": "gpt-5.6-terra",
+        "mock": {
+          "strategy": "recorded"
+        }
+      }
+    },
+    "dogfood.openrouter.toml": {
+      "system": {
+        "root": "__DOGFOOD_ROOT__",
+        "log_level": "info",
+        "schema_version": "1.6.0",
+        "allow_net": [
+          "api.anthropic.com",
+          "api.openai.com",
+          "api.openrouter.ai",
+          "localhost:11434"
+        ]
+      },
+      "agents": {
+        "default_model": "default",
+        "timeout_sec": 60,
+        "max_iterations": 10
+      },
+      "models": {
+        "default": {
+          "provider": "ollama",
+          "model": "ollama/llama3"
+        },
+        "fast": {
+          "provider": "ollama",
+          "model": "ollama/llama3"
+        },
+        "local": {
+          "provider": "ollama",
+          "model": "llama3.2",
+          "timeout_ms": 120000
+        }
+      },
+      "ai": {
+        "provider": "ollama",
+        "model": "ollama/llama3",
+        "mock": {
+          "strategy": "recorded"
+        }
+      }
+    },
+    "dogfood.toml": {
+      "system": {
+        "root": "__DOGFOOD_ROOT__",
+        "log_level": "info",
+        "schema_version": "1.6.0",
+        "allow_net": [
+          "api.anthropic.com",
+          "api.openai.com",
+          "localhost:11434",
+          "generativelanguage.googleapis.com",
+          "127.0.0.1"
+        ]
+      },
+      "agents": {
+        "default_model": "default",
+        "timeout_sec": 60,
+        "max_iterations": 10
+      },
+      "models": {
+        "default": {
+          "provider": "ollama",
+          "model": "ollama/llama3"
+        },
+        "fast": {
+          "provider": "ollama",
+          "model": "ollama/llama3"
+        },
+        "local": {
+          "provider": "ollama",
+          "model": "llama3.2",
+          "timeout_ms": 120000
+        }
+      },
+      "ai": {
+        "provider": "ollama",
+        "model": "ollama/llama3",
+        "mock": {
+          "strategy": "recorded"
+        }
+      }
+    },
+    "exa.config.sample.toml": {
+      "system": {
+        "root": "./",
+        "log_level": "info",
+        "schema_version": "1.0.0"
+      },
+      "agents": {
+        "default_model": "default",
+        "timeout_sec": 60,
+        "max_iterations": 10
+      },
+      "models": {
+        "default": {
+          "provider": "google",
+          "model": "gemini-3.8-flash",
+          "timeout_ms": 30000
+        },
+        "fast": {
+          "provider": "google",
+          "model": "gemini-3.8-flash",
+          "timeout_ms": 30000
+        },
+        "local": {
+          "provider": "ollama",
+          "model": "llama3.2",
+          "timeout_ms": 120000
+        }
+      }
+    },
+    "exa.config.toml": {
+      "system": {
+        "root": ".",
+        "log_level": "info",
+        "version": "1.0.0",
+        "schema_version": "1.6.0"
+      },
+      "agents": {
+        "default_model": "default",
+        "timeout_sec": 60,
+        "max_iterations": 10
+      },
+      "models": {
+        "default": {
+          "provider": "google",
+          "model": "gemini-3.8-flash",
+          "timeout_ms": 30000
+        },
+        "fast": {
+          "provider": "google",
+          "model": "gemini-3.8-flash",
+          "timeout_ms": 30000
+        },
+        "local": {
+          "provider": "ollama",
+          "model": "llama3.2",
+          "timeout_ms": 120000
+        }
+      }
+    },
+    "exactl.exa.config.toml": {
+      "system": {
+        "root": ".",
+        "log_level": "info",
+        "version": "1.0.0",
+        "schema_version": "1.6.0"
+      },
+      "agents": {
+        "default_model": "default",
+        "timeout_sec": 60,
+        "max_iterations": 10
+      },
+      "models": {
+        "default": {
+          "provider": "google",
+          "model": "gemini-3.8-flash",
+          "timeout_ms": 30000
+        },
+        "fast": {
+          "provider": "google",
+          "model": "gemini-3.8-flash",
+          "timeout_ms": 30000
+        },
+        "local": {
+          "provider": "ollama",
+          "model": "llama3.2",
+          "timeout_ms": 120000
+        }
+      }
+    },
+    "ollama-chat.toml": {
+      "system": {
+        "root": "__DOGFOOD_ROOT__",
+        "log_level": "info",
+        "schema_version": "1.6.0",
+        "allow_net": [
+          "127.0.0.1:11434"
+        ]
+      },
+      "agents": {
+        "default_model": "default",
+        "timeout_sec": 60,
+        "max_iterations": 10
+      },
+      "models": {
+        "default": {
+          "provider": "openai-chat",
+          "model": "llama3.1:8b",
+          "timeout_ms": 180000
+        }
+      },
+      "ai": {
+        "provider": "openai-chat",
+        "model": "llama3.1:8b",
+        "compatible": {
+          "profile": "self-hosted",
+          "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+          "model": "llama3.1:8b",
+          "allow_insecure_loopback": true
+        },
+        "mock": {
+          "strategy": "recorded"
+        }
+      }
+    },
+    "openai-chat.toml": {
+      "system": {
+        "root": "__DOGFOOD_ROOT__",
+        "log_level": "info",
+        "schema_version": "1.6.0",
+        "allow_net": [
+          "api.openai.com"
+        ]
+      },
+      "agents": {
+        "default_model": "default",
+        "timeout_sec": 60,
+        "max_iterations": 20
+      },
+      "models": {
+        "default": {
+          "provider": "openai-chat",
+          "model": "gpt-6-luna",
+          "timeout_ms": 60000
+        }
+      },
+      "ai": {
+        "provider": "openai-chat",
+        "model": "gpt-6-luna",
+        "compatible": {
+          "profile": "openai"
+        },
+        "mock": {
+          "strategy": "recorded"
+        }
+      }
+    },
+    "scenario.exa.config.toml": {
+      "system": {
+        "root": ".",
+        "log_level": "info",
+        "version": "1.0.0",
+        "schema_version": "1.6.0"
+      },
+      "agents": {
+        "default_model": "mock",
+        "timeout_sec": 60,
+        "max_iterations": 10
+      },
+      "models": {
+        "mock": {
+          "provider": "mock",
+          "model": "test"
+        }
+      },
+      "ai": {
+        "provider": "mock",
+        "model": "test",
+        "mock": {
+          "strategy": "recorded",
+          "fixtures_dir": "$FRAMEWORK_HOME/fixtures/mock_recordings/flow_blueprints"
+        }
+      }
+    }
+  },
+  "referenceRevision": "a956e0c8"
+}

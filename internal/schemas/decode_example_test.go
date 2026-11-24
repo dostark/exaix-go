@@ -19,8 +19,8 @@ func TestDecodeRealFileThroughTheExportedAPI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode sample config: %v", err)
 	}
-	if cfg.System.Root == "" {
-		t.Fatalf("decoded config has empty system root: %+v", cfg.System)
+	if cfg.System.Root != "./" {
+		t.Fatalf("decoded config root does not match the sample: %+v", cfg.System)
 	}
 
 	flowBytes, err := os.ReadFile(filepath.Join("testdata", "authored", "flows", "feature-development.flow.yaml"))
@@ -36,7 +36,8 @@ func TestDecodeRealFileThroughTheExportedAPI(t *testing.T) {
 		t.Fatalf("decode real flow: %v", err)
 	}
 	flow, ok := decodedFlow.(schemas.Flow)
-	if !ok || flow.Name == "" || len(flow.Steps) == 0 {
+	if !ok || flow.ID != "feature-development" || flow.Name != "Feature Development Flow" ||
+		len(flow.Steps) == 0 || flow.Steps[0].ID != "analyze-requirements" {
 		t.Fatalf("decoded flow = %#v", decodedFlow)
 	}
 
@@ -45,7 +46,7 @@ func TestDecodeRealFileThroughTheExportedAPI(t *testing.T) {
 		t.Fatalf("read canonical envelope: %v", err)
 	}
 	digest, err := schemas.EnvelopeDigest(envBytes, schemas.AuthorityBindingsDigestSpec())
-	if err != nil || len(digest) != 64 {
+	if err != nil || digest != "a3aaeedf07138f74ccd4f6faef217eecebfd8f42b92a4fea019c917f97483634" {
 		t.Fatalf("envelope digest = %q, err = %v", digest, err)
 	}
 }

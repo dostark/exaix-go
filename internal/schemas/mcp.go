@@ -19,8 +19,6 @@ const (
 
 	// Other.
 	defaultGitLogMax = 50
-	// MCP.
-	mcpToolArgsCount = 20
 )
 
 // MCPContent is one content item of a tool response.

@@ -533,6 +533,8 @@ func decodeAiConfigValue(val Value, base Path) (AiConfig, error) {
 		mockCfg, mIssues := decodeMockConfigValue(mv, base.Append(KeySeg(keyMock)))
 		issues = append(issues, mIssues...)
 		out.Mock = &mockCfg
+	} else {
+		out.Mock = &MockConfig{Strategy: defaultMockStrategy}
 	}
 	if cv, ok := kept[keyCompatible]; ok {
 		compat, cErr := decodeCompatibleChatOverrideValue(cv, base.Append(KeySeg(keyCompatible)))

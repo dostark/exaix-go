@@ -1,6 +1,7 @@
 package schemas
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -34,7 +35,7 @@ func actionDecisionJSON() string {
 
 func integrationDecisionJSON() string {
 	return decisionHead + `"gate":"integration","scope":{"repository_id":"repo-1","target_ref":"main",` +
-		`"base_revision":"` + specSHA + `","candidate_tree":"` + specSHA + `"},` + decisionTail
+		`"base_revision":"` + specSHA + `","candidate_tree":"` + otherSpecSHA + `"},` + decisionTail
 }
 
 func mustDecodeDecision(t *testing.T, doc string) Decision {
@@ -89,7 +90,8 @@ func TestPlanCanBeApprovedBeforeACandidateExists(t *testing.T) {
 		plan.Scope.Action.IsSet() {
 		t.Errorf("a plan decision holds only the plan scope: %+v", plan)
 	}
-	if plan.Scope.Plan.Value.PlanDigest != specDigest || len(plan.Scope.Plan.Value.CriteriaDigests) != 1 {
+	if plan.Scope.Plan.Value.PlanDigest != specDigest ||
+		!slices.Equal(plan.Scope.Plan.Value.CriteriaDigests, []leaf.Digest{specDigest}) {
 		t.Errorf("plan scope = %+v", plan.Scope.Plan.Value)
 	}
 	if plan.Outcome != leaf.DecisionOutcomeApproved || plan.Approver.Kind != ApproverKindPerson {
@@ -107,7 +109,7 @@ func TestIntegrationDecisionMissingItsBaseFailsValidation(t *testing.T) {
 	ok := mustDecodeDecision(t, integrationDecisionJSON())
 	scope := ok.Scope.Integration.Value
 	if scope.RepositoryID != "repo-1" || scope.TargetRef != "main" ||
-		scope.BaseRevision != specSHA || scope.CandidateTree != specSHA {
+		scope.BaseRevision != specSHA || scope.CandidateTree != otherSpecSHA {
 		t.Errorf("integration scope = %+v", scope)
 	}
 	for _, field := range []string{"repository_id", "target_ref", "base_revision", "candidate_tree"} {
@@ -115,12 +117,10 @@ func TestIntegrationDecisionMissingItsBaseFailsValidation(t *testing.T) {
 		end := strings.Index(integrationDecisionJSON()[start:], `,`) + start + 1
 		doc := integrationDecisionJSON()[:start] + integrationDecisionJSON()[end:]
 		if field == "candidate_tree" {
-			doc = strings.Replace(integrationDecisionJSON(), `,"candidate_tree":"`+specSHA+`"`, ``, 1)
+			doc = strings.Replace(integrationDecisionJSON(), `,"candidate_tree":"`+otherSpecSHA+`"`, ``, 1)
 		}
 		_, err := DecodeDecision([]byte(doc), DefaultLimits())
-		if err == nil || !strings.Contains(err.Error(), field) {
-			t.Errorf("an integration decision without %s must fail: %v", field, err)
-		}
+		assertIssueAt(t, err, "scope."+field, IssueInvalidType)
 	}
 	bad := strings.Replace(integrationDecisionJSON(), `"base_revision":"`+specSHA+`"`, `"base_revision":"main"`, 1)
 	if _, err := DecodeDecision([]byte(bad), DefaultLimits()); err == nil {

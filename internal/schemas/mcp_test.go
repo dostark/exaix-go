@@ -6,15 +6,18 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/leaf"
 )
 
-func TestValidMCPRequestNamingAnotherTenantDecodesAsAClaim(t *testing.T) {
+func TestMCPRequestRetainsAuthoredPortalAndRoleClaims(t *testing.T) {
 	t.Parallel()
 
 	args, err := decodeAs[MCPToolArgs](t, "mcp.ReadFileToolArgsSchema",
@@ -30,7 +33,7 @@ func TestValidMCPRequestNamingAnotherTenantDecodesAsAClaim(t *testing.T) {
 	}
 }
 
-func TestMCPDecoderReturnsClaimsNotAPrincipal(t *testing.T) {
+func TestSchemaExportNamesExcludeAuthorityTerms(t *testing.T) {
 	t.Parallel()
 
 	files, err := filepath.Glob("*.go")
@@ -41,35 +44,42 @@ func TestMCPDecoderReturnsClaimsNotAPrincipal(t *testing.T) {
 		if strings.HasSuffix(name, testFileSuffix) {
 			continue
 		}
-		file, perr := parser.ParseFile(token.NewFileSet(), name, nil, 0)
-		if perr != nil {
-			t.Fatalf("parse %s: %v", name, perr)
-		}
-		for _, decl := range file.Decls {
-			if id := declaredName(decl); id != nil && id.IsExported() && grantsAuthority(id.Name) {
-				t.Errorf("%s declares %s: schemas decode claims and never name a principal or a permit", name, id.Name)
+		assertNoAuthorityNames(t, name)
+	}
+}
+
+func assertNoAuthorityNames(t *testing.T, name string) {
+	t.Helper()
+	file, err := parser.ParseFile(token.NewFileSet(), name, nil, 0)
+	if err != nil {
+		t.Fatalf("parse %s: %v", name, err)
+	}
+	for _, decl := range file.Decls {
+		for _, id := range declaredNames(decl) {
+			if id.IsExported() && namesAuthority(id.Name) {
+				t.Errorf("%s declares %s: schema names describe claims", name, id.Name)
 			}
 		}
 	}
 }
 
-func declaredName(decl ast.Decl) *ast.Ident {
+func declaredNames(decl ast.Decl) []*ast.Ident {
 	switch d := decl.(type) {
 	case *ast.FuncDecl:
-		if d.Recv == nil {
-			return d.Name
-		}
+		return []*ast.Ident{d.Name}
 	case *ast.GenDecl:
+		var names []*ast.Ident
 		for _, spec := range d.Specs {
 			if ts, ok := spec.(*ast.TypeSpec); ok {
-				return ts.Name
+				names = append(names, ts.Name)
 			}
 		}
+		return names
 	}
 	return nil
 }
 
-func grantsAuthority(name string) bool {
+func namesAuthority(name string) bool {
 	for _, word := range []string{"Principal", "Permit", "Trusted", "Authenticated"} {
 		if strings.Contains(name, word) {
 			return true
@@ -82,20 +92,24 @@ func TestMCPRequestOverTheLimitIsRejected(t *testing.T) {
 	t.Parallel()
 
 	oversize := `{"portal":"p","path":"` + strings.Repeat("x", 2048) + `"}`
-	checked := 0
+	want := make(map[string]bool)
+	for _, c := range mcpArgumentFixtures() {
+		want["mcp."+c.schema+"ToolArgsSchema"] = true
+	}
+	got := make(map[string]bool)
 	for name, decode := range Decoders() {
 		if !strings.HasPrefix(name, "mcp.") || !strings.HasSuffix(name, "ToolArgsSchema") {
 			continue
 		}
-		checked++
+		got[name] = true
 		_, err := decode([]byte(oversize), Limits{MaxDocumentBytes: 512})
 		var verr *ValidationError
 		if !errors.As(err, &verr) || len(verr.Issues) == 0 || verr.Issues[0].Code != IssueLimitExceeded {
 			t.Errorf("%s: error = %v, want a limit_exceeded issue", name, err)
 		}
 	}
-	if checked < mcpToolArgsCount {
-		t.Errorf("checked %d MCP argument decoders, want all %d", checked, mcpToolArgsCount)
+	if !maps.Equal(got, want) {
+		t.Errorf("MCP argument schemas: got %v, want %v", slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(want)))
 	}
 }
 
@@ -131,32 +145,63 @@ func TestMCPToolArgsDefaultsAndRejections(t *testing.T) {
 	for _, c := range rejected {
 		assertRejected(t, "mcp."+c.schema+"ToolArgsSchema", c.raw, c.want)
 	}
-	accepted := []tc{
-		{"ReadFile", `{"portal":"p","path":"a"}`, ""},
-		{"WriteFile", `{"portal":"p","path":"a","content":""}`, ""},
-		{"ListDirectory", `{"portal":"p"}`, ""},
-		{"GitCreateBranch", `{"portal":"p","branch":"feat/x","track":"origin/x","force":true}`, ""},
-		{"GitCommit", `{"portal":"p","message":"m","files":["a"],"amend":true}`, ""},
-		{"GitStatus", `{"portal":"p"}`, ""},
-		{"GitLog", `{"portal":"p","ref":"main","max_count":5,"format":"oneline","custom_format":"%h"}`, ""},
-		{"GitWorktree", `{"portal":"p","action":"list"}`, ""},
-		{"GitWorktree", `{"portal":"p","action":"add","path":"../w","branch":"b"}`, ""},
-		{"PatchFile", `{"portal":"p","path":"a","search":"s","replace":""}`, ""},
-		{"DeleteFile", `{"portal":"p","path":"a"}`, ""},
-		{"MoveFile", `{"portal":"p","from":"a","to":"b"}`, ""},
-		{"CreateDirectory", `{"portal":"p","path":"d"}`, ""},
-		{"CreateRequest", `{"description":"d"}`, ""},
-		{"ListPlans", `{"status":"review"}`, ""},
-		{"ApprovePlan", `{"plan_id":"x"}`, ""},
-		{"QueryJournal", `{}`, ""},
-		{"RunCommand", `{"portal":"p","command":"ls","args":["-l"]}`, ""},
-		{"SearchFiles", `{"portal":"p","pattern":"*.go"}`, ""},
-		{"PortalSymbols", `{"portal":"p","kind":"function","limit":3}`, ""},
-		{"QuerySymbolReferences", `{"portal":"p","symbol":"s","direction":"referenced_by"}`, ""},
+	for _, c := range mcpArgumentFixtures() {
+		t.Run(c.schema+" "+c.raw, func(t *testing.T) {
+			t.Parallel()
+			assertMCPAuthoredProjection(t, c)
+		})
 	}
-	for _, c := range accepted {
-		if _, err := decodeAs[MCPToolArgs](t, "mcp."+c.schema+"ToolArgsSchema", c.raw); err != nil {
-			t.Errorf("%s %s: %v", c.schema, c.raw, err)
+}
+
+type mcpArgumentFixture struct{ schema, raw string }
+
+func mcpArgumentFixtures() []mcpArgumentFixture {
+	return []mcpArgumentFixture{
+		{"ReadFile", `{"portal":"p","path":"a"}`},
+		{"WriteFile", `{"portal":"p","path":"a","content":""}`},
+		{"ListDirectory", `{"portal":"p"}`},
+		{"GitCreateBranch", `{"portal":"p","branch":"feat/x","track":"origin/x","force":true}`},
+		{"GitCommit", `{"portal":"p","message":"m","files":["a"],"amend":true}`},
+		{"GitStatus", `{"portal":"p"}`},
+		{"GitLog", `{"portal":"p","ref":"main","max_count":5,"format":"oneline","custom_format":"%h"}`},
+		{"GitWorktree", `{"portal":"p","action":"list"}`},
+		{"GitWorktree", `{"portal":"p","action":"add","path":"../w","branch":"b"}`},
+		{"PatchFile", `{"portal":"p","path":"a","search":"s","replace":""}`},
+		{"DeleteFile", `{"portal":"p","path":"a"}`},
+		{"MoveFile", `{"portal":"p","from":"a","to":"b"}`},
+		{"CreateDirectory", `{"portal":"p","path":"d"}`},
+		{"CreateRequest", `{"description":"d"}`},
+		{"ListPlans", `{"status":"review"}`},
+		{"ApprovePlan", `{"plan_id":"x"}`},
+		{"QueryJournal", `{}`},
+		{"RunCommand", `{"portal":"p","command":"ls","args":["-l"]}`},
+		{"SearchFiles", `{"portal":"p","pattern":"*.go"}`},
+		{"PortalSymbols", `{"portal":"p","kind":"function","limit":3}`},
+		{"QuerySymbolReferences", `{"portal":"p","symbol":"s","direction":"referenced_by"}`},
+	}
+}
+
+func assertMCPAuthoredProjection(t *testing.T, c mcpArgumentFixture) {
+	t.Helper()
+	got, err := decodeAs[MCPToolArgs](t, "mcp."+c.schema+"ToolArgsSchema", c.raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var authored map[string]any
+	if err := json.Unmarshal([]byte(c.raw), &authored); err != nil {
+		t.Fatal(err)
+	}
+	wantPortal := Absent[string]()
+	if portal, ok := authored["portal"].(string); ok {
+		wantPortal = Set(portal)
+	}
+	delete(authored, "portal")
+	if got.Claims.Portal != wantPortal || got.Claims.AgentRole != "system" {
+		t.Errorf("claims = %+v, want authored portal %v and system role", got.Claims, wantPortal)
+	}
+	for key, want := range authored {
+		if actual := valueToAny(got.Args[key]); !reflect.DeepEqual(actual, want) {
+			t.Errorf("argument %s: got %#v, want %#v", key, actual, want)
 		}
 	}
 }
@@ -168,7 +213,7 @@ func TestMCPToolArgsFillDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if log.Claims.AgentRole != defaultMCPAgentRole || log.Args["max_count"].Number != "50" ||
+	if log.Claims.AgentRole != "system" || log.Args["max_count"].Number != "50" ||
 		log.Args["format"].Text != string(leaf.GitLogOneline) || log.Args["no_merges"].Bool {
 		t.Errorf("defaults = %+v", log)
 	}
@@ -190,9 +235,13 @@ func TestMCPConfigAndResponseDecoders(t *testing.T) {
 
 	ok := `{"content":[{"type":"text","text":"hi"},{"type":"exaix_structured_data","data":{"a":[1,null]}}],"isError":` +
 		`false}`
-	if _, err := decodeAs[MCPToolResponse](t, "mcp.MCPToolResponseSchema", ok); err != nil {
-		t.Errorf("response: %v", err)
+	response, err := decodeAs[MCPToolResponse](t, "mcp.MCPToolResponseSchema", ok)
+	if err != nil || len(response.Content) != 2 || response.IsError != Set(false) ||
+		response.Content[0].Type != "text" || response.Content[0].Text != "hi" ||
+		response.Content[1].Type != "exaix_structured_data" {
+		t.Fatalf("response = %+v, error %v", response, err)
 	}
+	assertReportValue(t, Set(response.Content[1].Data), `{"a":[1,null]}`)
 	assertRejected(t, "mcp.MCPToolResponseSchema", `{"content":[{"type":"image","text":"x"}]}`, "content[0].type")
 	assertRejected(t, "mcp.MCPToolResponseSchema", `{"content":[{"type":"text"}]}`, "content[0].text")
 	assertRejected(t, "mcp.MCPToolResponseSchema", `{"content":[{"type":"exaix_structured_data"}]}`, "content[0].data")

@@ -30,8 +30,8 @@ func TestInputNameSchemas(t *testing.T) {
 	}
 	for _, r := range rules {
 		for _, ok := range []string{"a", "My-Name_1", strings.Repeat("a", r.max)} {
-			if _, err := decodeAs[string](t, r.schema, quoteJSON(t, ok)); err != nil {
-				t.Errorf("%s %q: %v", r.schema, ok, err)
+			if got, err := decodeAs[string](t, r.schema, quoteJSON(t, ok)); err != nil || got != ok {
+				t.Errorf("%s: got %q, want %q, error %v", r.schema, got, ok, err)
 			}
 		}
 		bad := append([]string{"", strings.Repeat("a", r.max+1), "a\x00b", "a\nb", "a\x7fb", "../etc"}, r.extra...)
@@ -48,8 +48,9 @@ func TestTraceIDSchema(t *testing.T) {
 	t.Parallel()
 	const schema = "input_validation.TraceIdSchema"
 
-	if _, err := decodeAs[string](t, schema, `"123e4567-e89b-12d3-a456-426614174000"`); err != nil {
-		t.Fatalf("valid: %v", err)
+	const authored = "123e4567-e89b-12d3-a456-426614174000"
+	if got, err := decodeAs[string](t, schema, quoteJSON(t, authored)); err != nil || got != authored {
+		t.Fatalf("trace ID: got %q, want %q, error %v", got, authored, err)
 	}
 	for _, bad := range []string{
 		"", "123E4567-E89B-12D3-A456-426614174000", "123e4567e89b12d3a456426614174000", "trace-1",
@@ -66,8 +67,8 @@ func TestUserRequestAndPlanTextRules(t *testing.T) {
 	for _, ok := range []string{
 		"Build a thing", "multi\nline\r\ntext\twith tabs", "π ≈ 3.14", strings.Repeat("x", 10000),
 	} {
-		if _, err := decodeAs[string](t, request, quoteJSON(t, ok)); err != nil {
-			t.Errorf("request %q: %v", ok[:min(len(ok), 20)], err)
+		if got, err := decodeAs[string](t, request, quoteJSON(t, ok)); err != nil || got != ok {
+			t.Errorf("request %q was not preserved: %v", ok[:min(len(ok), 20)], err)
 		}
 	}
 	bad := map[string]string{
@@ -95,12 +96,14 @@ func TestUserRequestAndPlanTextRules(t *testing.T) {
 func TestInputLengthCountsUTF16Units(t *testing.T) {
 	t.Parallel()
 
-	// One astral character takes two UTF-16 units, as in the reference length check.
-	astral := strings.Repeat("😀", 5001)
-	assertRejected(t, "input_validation.UserRequestSchema", quoteJSON(t, astral), "too long")
-	exact := quoteJSON(t, strings.Repeat("😀", 5000))
-	if _, err := decodeAs[string](t, "input_validation.UserRequestSchema", exact); err != nil {
-		t.Errorf("5000 astral characters are exactly 10000 units: %v", err)
+	const schema = "input_validation.UserRequestSchema"
+	// Astral characters take two UTF-16 units and BMP characters take one.
+	for _, numAstral := range []int{0, 1, 2499, 4999, 5000} {
+		atLimit := strings.Repeat("😀", numAstral) + strings.Repeat("π", 10000-2*numAstral)
+		if got, err := decodeAs[string](t, schema, quoteJSON(t, atLimit)); err != nil || got != atLimit {
+			t.Errorf("10,000 UTF-16 units with %d astral characters: %v", numAstral, err)
+		}
+		assertValidationIssueAt(t, schema, quoteJSON(t, atLimit+"x"), "", IssueTooBig)
 	}
 }
 
@@ -110,8 +113,11 @@ func TestModelConfigRules(t *testing.T) {
 
 	valid := `{"provider":"anthropic","model":"m","temperature":1.5,"max_tokens":100000,"base_url":"https://x.test",` +
 		`"timeout_ms":1000,"mock":{"strategy":"recorded","delay_ms":5}}`
-	if _, err := decodeAs[ModelConfig](t, schema, valid); err != nil {
-		t.Fatalf("valid: %v", err)
+	got, err := decodeAs[ModelConfig](t, schema, valid)
+	if err != nil || got.Provider != "anthropic" || got.Model != Set("m") || got.Temp != Set(1.5) ||
+		got.MaxTokens != Set(100000) || got.BaseURL != Set("https://x.test") || got.TimeoutMs != Set(1000) ||
+		!got.Mock.IsSet() || got.Mock.Value.DelayMs != Set(5) {
+		t.Fatalf("model config = %+v, error %v", got, err)
 	}
 	for _, provider := range []string{"gpt-4o", " LLAMA3 ", "Ollama"} {
 		doc := `{"provider":` + quoteJSON(t, provider) + `,"model":"m"}`

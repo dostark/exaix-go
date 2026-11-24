@@ -25,7 +25,7 @@ func TestOmittedFieldDiffersFromZeroValue(t *testing.T) {
 	}
 }
 
-func TestDefaultAppliesBeforeValidation(t *testing.T) {
+func TestDefaultHelperDistinguishesSuppliedEmptyBeforeRefinement(t *testing.T) {
 	t.Parallel()
 	const fallback = "senior-coder"
 	gotAbsent := ApplyDefault(Absent[string](), fallback)
@@ -82,8 +82,8 @@ func TestStripModeDropsUnknownKeysWithoutAnIssue(t *testing.T) {
 	if _, ok := kept["extra"]; ok {
 		t.Fatal("strip mode kept unknown key")
 	}
-	if _, ok := kept["known"]; !ok {
-		t.Fatal("strip mode dropped known key")
+	if !reflect.DeepEqual(kept, map[string]Value{"known": {Kind: KindString, Text: "ok"}}) {
+		t.Errorf("strip mode did not preserve the exact known value: %+v", kept)
 	}
 }
 
@@ -101,4 +101,16 @@ func TestRefineFailureReportsPathAndCode(t *testing.T) {
 	if issues[0].Code != IssueCustom || issues[0].Path.String() != "items[2].count" {
 		t.Fatalf("got (%q, %q), want (%q, %q)", issues[0].Code, issues[0].Path.String(), IssueCustom, "items[2].count")
 	}
+}
+
+func TestConfigDefaultDoesNotReplaceInvalidAuthoredValue(t *testing.T) {
+	t.Parallel()
+	const schema = "config.ConfigSchema"
+	cfg := mustDecodeConfig(t, []byte("[system]"))
+	if cfg.Health.PollIntervalMs != 60000 {
+		t.Errorf("omitted poll interval = %d, want 60000", cfg.Health.PollIntervalMs)
+	}
+	assertValidationIssueAt(
+		t, schema, "[system]\n[health]\npoll_interval_ms = 0", "health.poll_interval_ms", IssueTooSmall,
+	)
 }

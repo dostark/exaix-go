@@ -10,6 +10,7 @@ const (
 	keyTenantID              = "tenant_id"
 	keyResourceID            = "resource_id"
 	keyOperationID           = "operation_id"
+	keyOperations            = "operations"
 	keyActionKind            = "action"
 	keyAgent                 = "agent"
 	keyText                  = "text"

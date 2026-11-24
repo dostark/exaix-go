@@ -1,7 +1,7 @@
 package schemas
 
 import (
-	"strings"
+	"slices"
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -32,11 +32,12 @@ func TestVotingGroupConfigDefaults(t *testing.T) {
 	if cfg.Strategy != leaf.VotingStrategyMajority || !cfg.HaltOnNoConsensus || cfg.TimeoutMs != 30000 {
 		t.Errorf("defaults = %+v", cfg)
 	}
-	if cfg.Runners[0].ModelSlot != leaf.VotingModelSlotDefault || cfg.Runners[1].ModelSlot != leaf.VotingModelSlotFast {
-		t.Errorf("model slots = %+v", cfg.Runners)
+	want := []VotingRunner{
+		{Blueprint: "a", ModelSlot: "default"},
+		{Blueprint: "b", ModelSlot: "fast", PromptVariant: Set("v2")},
 	}
-	if !cfg.Runners[1].PromptVariant.IsSet() || cfg.Runners[0].PromptVariant.IsSet() {
-		t.Errorf("prompt variant presence = %+v", cfg.Runners)
+	if !slices.Equal(cfg.Runners, want) || !cfg.JudgeBlueprint.IsAbsent() {
+		t.Errorf("runners = %+v, want %+v and no judge", cfg.Runners, want)
 	}
 }
 
@@ -44,25 +45,32 @@ func TestVotingGroupConfigRejections(t *testing.T) {
 	t.Parallel()
 
 	two := `"runners":[{"blueprint":"a"},{"blueprint":"b"}]`
-	cases := map[string]struct{ raw, want string }{
-		"one runner":           {`{"runners":[{"blueprint":"a"}]}`, "runners"},
-		"missing runners":      {`{}`, "runners"},
-		"empty blueprint":      {`{"runners":[{"blueprint":""},{"blueprint":"b"}]}`, "runners[0].blueprint"},
-		"bad slot":             {`{"runners":[{"blueprint":"a","model_slot":"x"},{"blueprint":"b"}]}`, "model_slot"},
-		"bad strategy":         {`{` + two + `,"strategy":"coin"}`, "strategy"},
-		"judge missing":        {`{` + two + `,"strategy":"llm-judge"}`, "judge_blueprint"},
-		"zero timeout":         {`{` + two + `,"timeout_ms":0}`, "timeout_ms"},
-		"fractional timeout":   {`{` + two + `,"timeout_ms":1.5}`, "timeout_ms"},
-		"non-boolean halt":     {`{` + two + `,"halt_on_no_consensus":"yes"}`, "halt_on_no_consensus"},
-		"runner not an object": {`{"runners":["a","b"]}`, "runners[0]"},
+	cases := map[string]struct {
+		raw, path string
+		code      IssueCode
+	}{
+		"one runner":      {`{"runners":[{"blueprint":"a"}]}`, "runners", IssueTooSmall},
+		"missing runners": {`{}`, "runners", IssueInvalidType},
+		"empty blueprint": {
+			`{"runners":[{"blueprint":""},{"blueprint":"b"}]}`, "runners[0].blueprint", IssueTooSmall,
+		},
+		"bad slot": {
+			`{"runners":[{"blueprint":"a","model_slot":"x"},{"blueprint":"b"}]}`,
+			"runners[0].model_slot", IssueInvalidValue,
+		},
+		"bad strategy":       {`{` + two + `,"strategy":"coin"}`, "strategy", IssueInvalidValue},
+		"judge missing":      {`{` + two + `,"strategy":"llm-judge"}`, "judge_blueprint", IssueCustom},
+		"zero timeout":       {`{` + two + `,"timeout_ms":0}`, "timeout_ms", IssueTooSmall},
+		"fractional timeout": {`{` + two + `,"timeout_ms":1.5}`, "timeout_ms", IssueInvalidType},
+		"non-boolean halt": {
+			`{` + two + `,"halt_on_no_consensus":"yes"}`, "halt_on_no_consensus", IssueInvalidType,
+		},
+		"runner not an object": {`{"runners":["a","b"]}`, "runners[0]", IssueInvalidType},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			_, err := decodeVoting(t, tc.raw)
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("error = %v, want mention of %q", err, tc.want)
-			}
+			assertValidationIssueAt(t, "voting.VotingGroupConfigSchema", tc.raw, tc.path, tc.code)
 		})
 	}
 }
@@ -76,7 +84,7 @@ func TestVotingGroupConfigJudgeStrategyAccepted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if cfg.Strategy != leaf.VotingStrategyLLMJudge || !cfg.JudgeBlueprint.IsSet() ||
+	if cfg.Strategy != leaf.VotingStrategyLLMJudge || cfg.JudgeBlueprint != Set("j") ||
 		cfg.HaltOnNoConsensus || cfg.TimeoutMs != 500 {
 		t.Errorf("config = %+v", cfg)
 	}

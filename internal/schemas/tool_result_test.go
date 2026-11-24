@@ -1,6 +1,7 @@
 package schemas
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -9,15 +10,21 @@ func TestToolResultEnvelopeRules(t *testing.T) {
 	t.Parallel()
 	const schema = "tool_result.ToolResultEnvelopeSchema"
 
-	for _, ok := range []string{
-		`{"success":true}`,
-		`{"success":true,"data":{"a":[1,null,"x"]},"meta":{"tool":"t","resultType":"r","schemaVersion":"1",` +
-			`"retryable":false}}`,
-		`{"success":false,"error":"boom"}`,
-	} {
-		if _, err := decodeAs[ToolResultEnvelope](t, schema, ok); err != nil {
-			t.Errorf("%s: %v", ok, err)
-		}
+	minimal, err := decodeAs[ToolResultEnvelope](t, schema, `{"success":true}`)
+	if err != nil || !reflect.DeepEqual(minimal, ToolResultEnvelope{Success: true}) {
+		t.Errorf("minimal envelope = %+v, error %v", minimal, err)
+	}
+	full, err := decodeAs[ToolResultEnvelope](t, schema,
+		`{"success":true,"data":{"a":[1,null,"x"]},`+
+			`"meta":{"tool":"t","resultType":"r","schemaVersion":"1","retryable":false}}`)
+	wantMeta := ToolResultEnvelopeMeta{Tool: "t", ResultType: "r", SchemaVersion: "1", Retryable: Set(false)}
+	if err != nil || !full.Success || full.Meta != Set(wantMeta) || !full.Error.IsAbsent() {
+		t.Fatalf("full envelope = %+v, error %v", full, err)
+	}
+	assertReportValue(t, full.Data, `{"a":[1,null,"x"]}`)
+	failed, err := decodeAs[ToolResultEnvelope](t, schema, `{"success":false,"error":"boom"}`)
+	if err != nil || !reflect.DeepEqual(failed, ToolResultEnvelope{Error: Set("boom")}) {
+		t.Errorf("failed envelope = %+v, error %v", failed, err)
 	}
 	assertRejected(t, schema, `{"success":true,"error":"x"}`, "must not include an error message")
 	assertRejected(t, schema, `{"success":false}`, "must include an error message")
@@ -32,8 +39,13 @@ func TestToolResultValidationFailureRules(t *testing.T) {
 
 	valid := `{"tool":"t","stage":"mcp_boundary","severity":"error","retryAllowed":false,"sideEffectRisk":"none",` +
 		`"issues":[{"path":["a","b"],"message":"m","code":"c"}]}`
-	if _, err := decodeAs[ToolResultValidationFailure](t, schema, valid); err != nil {
-		t.Fatalf("valid: %v", err)
+	got, err := decodeAs[ToolResultValidationFailure](t, schema, valid)
+	want := ToolResultValidationFailure{
+		Tool: "t", Stage: "mcp_boundary", Severity: "error", SideEffectRisk: "none",
+		Issues: []ToolResultIssue{{Path: []string{"a", "b"}, Message: "m", Code: "c"}},
+	}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("failure = %+v, want %+v, error %v", got, want, err)
 	}
 	assertRejected(t, schema, strings.Replace(valid, `"mcp_boundary"`, `"somewhere"`, 1), "stage")
 	assertRejected(t, schema, strings.Replace(valid, `"error"`, `"fatal"`, 1), "severity")
@@ -72,7 +84,9 @@ func TestToolResultSchemaDescriptorAndRequest(t *testing.T) {
 	valid := `{"tool":"t","schemaVersion":"1","envelopeSchema":{"type":"object"},` +
 		`"remediationPolicy":{"tool":"t","mode":"escalate_only"}}`
 	got, err := decodeAs[ToolResultSchemaDescriptor](t, descriptor, valid)
-	if err != nil || !got.Experimental {
+	if err != nil || !got.Experimental || got.Tool != "t" || got.SchemaVersion != "1" ||
+		got.RemediationPolicy.Tool != "t" || got.RemediationPolicy.Mode != "escalate_only" ||
+		!got.ResultDataSchema.IsAbsent() {
 		t.Fatalf("descriptor: %v %+v", err, got)
 	}
 	assertRejected(
@@ -84,9 +98,11 @@ func TestToolResultSchemaDescriptorAndRequest(t *testing.T) {
 	assertRejected(
 		t, descriptor, strings.Replace(valid, `"schemaVersion":"1"`, `"schemaVersion":""`, 1), "schemaVersion",
 	)
+	assertReportValue(t, got.EnvelopeSchema, `{"type":"object"}`)
 	const request = "tool_result.ToolResultSchemaRequestSchema"
-	if _, err := decodeAs[ToolResultSchemaRequest](t, request, `{"tool":"run_command"}`); err != nil {
-		t.Errorf("request: %v", err)
+	req, err := decodeAs[ToolResultSchemaRequest](t, request, `{"tool":"run_command"}`)
+	if err != nil || req.Tool != "run_command" {
+		t.Errorf("request = %+v, error %v", req, err)
 	}
 	assertRejected(t, "tool_result.ToolResultSchemaRequestSchema", `{"tool":""}`, "tool")
 }

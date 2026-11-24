@@ -120,12 +120,18 @@ func TestPortalKnowledgeRules(t *testing.T) {
 		`"gitHistory":{"totalCommits":1,"totalAuthors":1,"hasSufficientHistory":false,"topAuthors":[{"name":"n",` +
 		`"commitCount":1,"percentage":100}]},` +
 		`"relationships":[{"from":"a","to":"b","kind":"file_imports_file_internal"}]`)
-	if _, err := decodeAs[PortalKnowledge](t, schema, full); err != nil {
+	complete, err := decodeAs[PortalKnowledge](t, schema, full)
+	if err != nil {
 		t.Fatalf("full document: %v", err)
 	}
+	assertPortalReports(t, complete)
+	t.Run("negative module count", func(t *testing.T) {
+		t.Parallel()
+		invalid := strings.Replace(full, `"totalModules":1`, `"totalModules":-1`, 1)
+		assertValidationIssueAt(t, schema, invalid, "astDiagnostics.totalModules", IssueTooSmall)
+	})
 	cases := map[string]string{
 		`,"headCommitSha":"abc"`:                                       "headCommitSha",
-		`,"astDiagnostics":{"totalModules":-1}`:                        "astDiagnostics",
 		`,"testInfo":{"testFiles":[],"testCount":0,"detected":"x"}`:    "testInfo.detected",
 		`,"licenses":[{"type":"","source":"file","confidence":"low"}]`: "licenses[0].type",
 		`,"vulnerabilities":{"totalVulnerabilities":0,"bySeverity":{},"scannerUsed":` +
@@ -147,4 +153,16 @@ func TestPortalKnowledgeRules(t *testing.T) {
 	)
 	assertRejected(t, schema, strings.Replace(knowledgeDoc(""), `"mode":"quick"`, `"mode":"slow"`, 1), "metadata.mode")
 	assertRejected(t, schema, strings.Replace(knowledgeDoc(""), `"portal":"p",`, ``, 1), "portal")
+}
+
+func assertPortalReports(t *testing.T, got PortalKnowledge) {
+	t.Helper()
+	assertReportValue(t, got.AstDiagnostics, `{"totalModules":1,"totalImports":1,`+
+		`"diagnostics":[{"file":"f","message":"m"}],"importGraph":{"a":["b"]},"errorCount":0}`)
+	assertReportValue(t, got.TestInfo, `{"testFiles":[],"testCount":0,"detected":"inferred"}`)
+	assertReportValue(t, got.Licenses, `[{"type":"MIT","source":"spdx","confidence":"high"}]`)
+	assertReportValue(t, got.Vulnerabilities, `{"totalVulnerabilities":0,`+
+		`"bySeverity":{"critical":0,"high":0,"medium":0,"low":0},"scannerUsed":"none"}`)
+	assertReportValue(t, got.GitHistory, `{"totalCommits":1,"totalAuthors":1,"hasSufficientHistory":false,`+
+		`"topAuthors":[{"name":"n","commitCount":1,"percentage":100}]}`)
 }

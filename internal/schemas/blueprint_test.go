@@ -1,6 +1,7 @@
 package schemas
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -16,7 +17,7 @@ func TestBlueprintFrontmatterDefaults(t *testing.T) {
 		t.Fatalf("decode: %v", err)
 	}
 	bp := got
-	if bp.Version != defaultBlueprintVersion || bp.Capabilities == nil || len(bp.Capabilities) != 0 ||
+	if bp.Version != "1.0.0" || bp.Capabilities == nil || len(bp.Capabilities) != 0 ||
 		bp.Model.IsSet() {
 		t.Errorf("defaults = %+v", bp)
 	}
@@ -35,9 +36,26 @@ func TestBlueprintFrontmatterAcceptsFullDocument(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	bp := got
-	if bp.ModelSize.Value != ModelSizeXL || bp.PermittedTools.Value[1] != "search_text" || !bp.Hitl.IsSet() {
+	assertFullBlueprintScalars(t, got)
+	assertFullBlueprintLists(t, got)
+}
+
+func assertFullBlueprintScalars(t *testing.T, bp BlueprintFrontmatter) {
+	t.Helper()
+	if bp.AgentRole != "code-analyst" || bp.Name != "Code Analyst" || bp.Created != "2026-01-02T03:04:05Z" ||
+		bp.CreatedBy != "me" || bp.Model != Set("anthropic:claude-sonnet-4-6") || bp.ModelSize != Set(ModelSizeXL) ||
+		bp.Version != "2.1.0" || bp.Description != Set("d") || bp.RoutingHint != Set("h") ||
+		bp.Deprecated != Set(true) {
 		t.Errorf("blueprint = %+v", bp)
+	}
+}
+
+func assertFullBlueprintLists(t *testing.T, bp BlueprintFrontmatter) {
+	t.Helper()
+	if !slices.Equal(bp.PermittedTools.Value, []string{"read_file", "search_text"}) ||
+		!slices.Equal(bp.Capabilities, []string{"code"}) || !slices.Equal(bp.DefaultSkills.Value, []string{"s"}) ||
+		!slices.Equal(bp.Characteristics.Value, []string{"fast"}) || !bp.Hitl.IsSet() {
+		t.Errorf("blueprint lists or hitl = %+v", bp)
 	}
 }
 

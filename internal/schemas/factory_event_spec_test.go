@@ -1,6 +1,7 @@
 package schemas
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -109,36 +110,51 @@ func TestTransitionEventCarriesContentDigest(t *testing.T) {
 	t.Parallel()
 
 	events := validEvents()
-	for typeName, doc := range events {
-		got, err := DecodeFactoryEvent([]byte(doc), DefaultLimits())
-		if err != nil {
-			t.Errorf("%s: %v", typeName, err)
+	want := map[string]FactoryEvent{
+		"factory.run.state_changed":      {RecordID: "run-1", RunState: Set(leaf.RunState("executing"))},
+		"factory.decision.recorded":      {RecordID: "dec-1"},
+		"factory.decision.consumed":      {RecordID: "dec-1"},
+		"factory.grant.state_changed":    {RecordID: "g-1", GrantState: Set(leaf.ApprovalGrantState("approved"))},
+		"factory.effect.intended":        {RecordID: "eff-1"},
+		"factory.effect.outcome_unknown": {RecordID: "eff-1"},
+		"factory.effect.finished": {
+			RecordID: "eff-1", EffectStatus: Set(leaf.EffectStatus("succeeded")),
+			ObservedResult: Set("ref moved"),
+		},
+		"factory.effect.reconciled": {
+			RecordID: "eff-1", EffectStatus: Set(leaf.EffectStatus("failed")),
+			ObservedResult: Set("ref unchanged"),
+		},
+		"factory.escalation.resolved": {
+			RecordID: "esc-1", Outcome: Set(leaf.DecisionOutcome("rejected")),
+			ResolvedBy: Set(leaf.SubjectID("user-2")),
+		},
+	}
+	for typeName, expected := range want {
+		expected.Type = FactoryEventType(typeName)
+		expected.Version = 1
+		expected.ContentDigest = specDigest
+		doc, exists := events[typeName]
+		if !exists {
+			t.Errorf("missing wire fixture for %q", typeName)
 			continue
 		}
-		if got.Version != 1 || string(got.Type) != typeName || got.ContentDigest != specDigest || got.RecordID == "" {
-			t.Errorf("%s: event = %+v", typeName, got)
-		}
-		if !strings.HasPrefix(typeName, "factory.") {
-			t.Errorf("%q is not a journal action type under factory.", typeName)
+		got, err := DecodeFactoryEvent([]byte(doc), DefaultLimits())
+		if err != nil || got != expected {
+			t.Errorf("%s: got %+v, want %+v, error %v", typeName, got, expected, err)
 		}
 		assertEventRejectsBadEnvelope(t, typeName, doc)
 	}
-	if len(events) != len(allFactoryEventTypes()) {
-		t.Errorf("events cover %d types, the package names %d", len(events), len(allFactoryEventTypes()))
+	for typeName := range events {
+		if _, exists := want[typeName]; !exists {
+			t.Errorf("unverified event type %q", typeName)
+		}
 	}
 	for _, name := range []string{"factory.run.moved", "run.state_changed", "", "FACTORY.RUN.STATE_CHANGED"} {
 		doc := eventJSON(name, "run-1", `,"state":"queued"`)
 		if _, err := DecodeFactoryEvent([]byte(doc), DefaultLimits()); err == nil {
 			t.Errorf("event type %q must be rejected", name)
 		}
-	}
-}
-
-func allFactoryEventTypes() []FactoryEventType {
-	return []FactoryEventType{
-		FactoryEventRunStateChanged, FactoryEventDecisionRecorded, FactoryEventDecisionConsumed,
-		FactoryEventGrantStateChanged, FactoryEventEffectIntended, FactoryEventEffectFinished,
-		FactoryEventEffectOutcomeUnknown, FactoryEventEffectReconciled, FactoryEventEscalationResolved,
 	}
 }
 
@@ -195,68 +211,51 @@ func TestEffectFinishedEventCarriesObservedResult(t *testing.T) {
 	}
 }
 
-func collectGrantTransitions(
-	t *testing.T,
-	table []ApprovalGrantTransition,
-) (seen map[ApprovalGrantTransition]bool, reachable map[leaf.ApprovalGrantState]bool) {
+func assertStateGraph[S ~string](t *testing.T, got, want map[S][]S, start S) {
 	t.Helper()
-	terminal := map[leaf.ApprovalGrantState]bool{
-		leaf.ApprovalGrantConsumed: true, leaf.ApprovalGrantRevoked: true, leaf.ApprovalGrantExpired: true,
+	for from, targets := range want {
+		if !slices.Equal(slices.Sorted(slices.Values(got[from])), slices.Sorted(slices.Values(targets))) {
+			t.Errorf("edges from %s: got %v, want %v", from, got[from], targets)
+		}
 	}
-	seen = map[ApprovalGrantTransition]bool{}
-	reachable = map[leaf.ApprovalGrantState]bool{leaf.ApprovalGrantPending: true}
-	for _, tr := range table {
-		if seen[tr] {
-			t.Errorf("duplicate transition %+v", tr)
+	for from := range got {
+		if _, ok := want[from]; !ok {
+			t.Errorf("unknown state %q has outgoing edges", from)
 		}
-		seen[tr] = true
-		if terminal[tr.From] {
-			t.Errorf("terminal state %q must have no outgoing transition: %+v", tr.From, tr)
-		}
-		if _, err := leaf.ParseApprovalGrantState(string(tr.From)); err != nil {
-			t.Errorf("transition source %q: %v", tr.From, err)
-		}
-		if _, err := leaf.ParseApprovalGrantState(string(tr.To)); err != nil {
-			t.Errorf("transition target %q: %v", tr.To, err)
-		}
-		reachable[tr.To] = true
 	}
-	return seen, reachable
+	seen := map[S]bool{start: true}
+	pending := []S{start}
+	for len(pending) > 0 {
+		from := pending[0]
+		pending = pending[1:]
+		for _, to := range got[from] {
+			if !seen[to] {
+				seen[to] = true
+				pending = append(pending, to)
+			}
+		}
+	}
+	for state := range want {
+		if !seen[state] {
+			t.Errorf("state %s is unreachable from %s", state, start)
+		}
+	}
 }
 
 func TestGrantStateTransitionsAreClosed(t *testing.T) {
 	t.Parallel()
-
-	table := ApprovalGrantStateTransitions()
-	if len(table) == 0 {
-		t.Fatal("the grant transition table is empty")
+	want := map[leaf.ApprovalGrantState][]leaf.ApprovalGrantState{
+		"pending":  {"approved", "revoked", "expired"},
+		"approved": {"consumed", "revoked", "expired"},
+		"consumed": {},
+		"revoked":  {},
+		"expired":  {},
 	}
-	seen, reachable := collectGrantTransitions(t, table)
-	for _, want := range []ApprovalGrantTransition{
-		{leaf.ApprovalGrantPending, leaf.ApprovalGrantApproved},
-		{leaf.ApprovalGrantApproved, leaf.ApprovalGrantConsumed},
-		{leaf.ApprovalGrantApproved, leaf.ApprovalGrantRevoked},
-		{leaf.ApprovalGrantApproved, leaf.ApprovalGrantExpired},
-		{leaf.ApprovalGrantPending, leaf.ApprovalGrantExpired},
-	} {
-		if !seen[want] {
-			t.Errorf("transition %+v is missing", want)
-		}
+	got := make(map[leaf.ApprovalGrantState][]leaf.ApprovalGrantState)
+	for _, edge := range ApprovalGrantStateTransitions() {
+		got[edge.From] = append(got[edge.From], edge.To)
 	}
-	for _, banned := range []ApprovalGrantTransition{
-		{leaf.ApprovalGrantPending, leaf.ApprovalGrantConsumed},
-		{leaf.ApprovalGrantConsumed, leaf.ApprovalGrantApproved},
-		{leaf.ApprovalGrantRevoked, leaf.ApprovalGrantApproved},
-	} {
-		if seen[banned] {
-			t.Errorf("transition %+v must not exist: a grant is consumed only after approval, and once", banned)
-		}
-	}
-	for _, state := range []string{"pending", "approved", "consumed", "revoked", "expired"} {
-		if !reachable[leaf.ApprovalGrantState(state)] {
-			t.Errorf("state %q is not reachable from pending", state)
-		}
-	}
+	assertStateGraph(t, got, want, leaf.ApprovalGrantState("pending"))
 }
 
 func assertEffectTransitionInvariants(t *testing.T, tr EffectTransition) {
@@ -288,18 +287,21 @@ func TestEffectOutcomeUnknownLeavesOnlyByReconciliation(t *testing.T) {
 		seen[tr] = true
 		assertEffectTransitionInvariants(t, tr)
 	}
-	for _, want := range []EffectTransition{
+	want := []EffectTransition{
 		{leaf.EffectStatusIntended, leaf.EffectStatusSucceeded, FactoryEventEffectFinished},
 		{leaf.EffectStatusIntended, leaf.EffectStatusFailed, FactoryEventEffectFinished},
 		{leaf.EffectStatusIntended, leaf.EffectStatusOutcomeUnknown, FactoryEventEffectOutcomeUnknown},
 		{leaf.EffectStatusOutcomeUnknown, leaf.EffectStatusSucceeded, FactoryEventEffectReconciled},
 		{leaf.EffectStatusOutcomeUnknown, leaf.EffectStatusFailed, FactoryEventEffectReconciled},
-	} {
-		if !seen[want] {
-			t.Errorf("transition %+v is missing", want)
+	}
+	for _, edge := range want {
+		if !seen[edge] {
+			t.Errorf("transition %+v is missing", edge)
 		}
 	}
-	if len(table) != len(seen) || len(seen) != 5 {
-		t.Errorf("the effect table holds %d distinct moves, want exactly 5", len(seen))
+	for edge := range seen {
+		if !slices.Contains(want, edge) {
+			t.Errorf("unexpected effect transition %+v", edge)
+		}
 	}
 }

@@ -1,6 +1,7 @@
 package schemas
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -98,8 +99,17 @@ func TestProjectAndExecutionMemoryRules(t *testing.T) {
 		`["t"]}],` +
 		`"decisions":[{"date":"2026-01-01","decision":"d","rationale":"r","alternatives":["x"]}],` +
 		`"references":[{"type":"url","path":"u","description":"d"}]}`
-	if _, err := decodeAs[ProjectMemory](t, "memory_bank.ProjectMemorySchema", project); err != nil {
-		t.Fatalf("project: %v", err)
+	got, err := decodeAs[ProjectMemory](t, "memory_bank.ProjectMemorySchema", project)
+	want := ProjectMemory{
+		Portal: "p", Overview: "o",
+		Patterns: []MemoryPattern{{Name: "n", Description: "d", Examples: []string{"a"}, Tags: Set([]string{"t"})}},
+		Decisions: []MemoryDecision{
+			{Date: "2026-01-01", Decision: "d", Rationale: "r", Alternatives: Set([]string{"x"})},
+		},
+		References: []MemoryReference{{Type: "url", Path: "u", Description: "d"}},
+	}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("project = %+v, want %+v, error %v", got, want, err)
 	}
 	assertRejected(
 		t,
@@ -124,8 +134,16 @@ func TestProjectAndExecutionMemoryRules(t *testing.T) {
 		`"summary":"s","context_files":[],"context_portals":[],` +
 		`"changes":{"files_created":[],"files_modified":["a"],"files_deleted":[]},` +
 		`"amendments":[{"id":"` + learningID + `","trigger":"t","summary":"s","decision":"approved"}]}`
-	if _, err := decodeAs[ExecutionMemory](t, "memory_bank.ExecutionMemorySchema", exec); err != nil {
-		t.Fatalf("execution: %v", err)
+	history, err := decodeAs[ExecutionMemory](t, "memory_bank.ExecutionMemorySchema", exec)
+	wantHistory := ExecutionMemory{
+		TraceID: learningID, RequestID: "r", StartedAt: "s", Status: "completed", Portal: "p", AgentRole: "a",
+		Summary:      "s",
+		ContextFiles: []string{}, ContextPortals: []string{},
+		Changes:    ExecutionChanges{FilesCreated: []string{}, FilesModified: []string{"a"}, FilesDeleted: []string{}},
+		Amendments: Set([]AmendmentSummary{{ID: learningID, Trigger: "t", Summary: "s", Decision: "approved"}}),
+	}
+	if err != nil || !reflect.DeepEqual(history, wantHistory) {
+		t.Fatalf("execution = %+v, want %+v, error %v", history, wantHistory, err)
 	}
 	assertRejected(
 		t,
@@ -182,7 +200,7 @@ func TestSkillPartDecoders(t *testing.T) {
 	}
 	assertRejected(t, "memory_bank.SkillTriggersSchema", `{"tags":"x"}`, "tags")
 	got, err := decodeAs[SkillQualityCriterion](t, "memory_bank.SkillQualityCriterionSchema", `{"name":"n"}`)
-	if err != nil || got.Weight != defaultSkillCriterionWeight {
+	if err != nil || got.Weight != 50 {
 		t.Errorf("criterion default weight: %v %+v", err, got)
 	}
 	assertRejected(t, "memory_bank.SkillQualityCriterionSchema", `{"name":"n","weight":101}`, "weight")

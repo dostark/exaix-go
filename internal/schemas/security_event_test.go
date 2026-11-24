@@ -20,17 +20,29 @@ func TestSecurityEventCarriesDecisionEffectPolicyOutcomeAndCause(t *testing.T) {
 		got.Outcome != SecurityOutcomeUnknown || got.Cause != "relay_crash" {
 		t.Errorf("event = %+v", got)
 	}
+}
+
+func TestSecurityEventAcceptsEveryOutcome(t *testing.T) {
+	t.Parallel()
+
 	for _, outcome := range []string{"denied", "approval_required", "approved", "outcome_unknown"} {
 		doc := strings.Replace(securityEventDoc, `"outcome_unknown"`, `"`+outcome+`"`, 1)
-		if _, err := DecodeSecurityEvent([]byte(doc), DefaultLimits()); err != nil {
-			t.Errorf("outcome %q: %v", outcome, err)
+		event, err := DecodeSecurityEvent([]byte(doc), DefaultLimits())
+		if err != nil || string(event.Outcome) != outcome || event.Cause != "relay_crash" {
+			t.Errorf("outcome %q: got %+v, error %v", outcome, event, err)
 		}
 	}
 	denial := `{"version":1,"decision_ref":"dec-1","policy_revision":"rev-3","outcome":"denied","cause":` +
 		`"missing_grant"}`
-	if got, err := DecodeSecurityEvent([]byte(denial), DefaultLimits()); err != nil || got.EffectRef.IsSet() {
+	if got, err := DecodeSecurityEvent([]byte(denial), DefaultLimits()); err != nil || !got.EffectRef.IsAbsent() ||
+		got.Outcome != SecurityOutcomeDenied || got.Cause != "missing_grant" {
 		t.Errorf("a denial before any effect has no effect reference: %v %+v", err, got)
 	}
+}
+
+func TestSecurityEventRejectsMalformedDocuments(t *testing.T) {
+	t.Parallel()
+
 	for name, doc := range map[string]string{
 		"no decision": strings.Replace(securityEventDoc, `"decision_ref":"dec-1",`, ``, 1),
 		"no policy":   strings.Replace(securityEventDoc, `"policy_revision":"rev-3",`, ``, 1),

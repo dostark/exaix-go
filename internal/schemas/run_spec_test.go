@@ -3,6 +3,7 @@ package schemas
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -10,10 +11,11 @@ import (
 )
 
 const (
-	specSHA     = "0123456789abcdef0123456789abcdef01234567"
-	specDigest  = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	hiddenText  = "WHEN the vault is sealed THE SYSTEM SHALL refuse every read"
-	fixturePath = "holdouts/vault/sealed.yaml"
+	specSHA      = "0123456789abcdef0123456789abcdef01234567"
+	otherSpecSHA = "fedcba9876543210fedcba9876543210fedcba98"
+	specDigest   = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	hiddenText   = "WHEN the vault is sealed THE SYSTEM SHALL refuse every read"
+	fixturePath  = "holdouts/vault/sealed.yaml"
 )
 
 func runJSON(extra string) string {
@@ -67,37 +69,24 @@ func TestRunStateOutsideTheClosedSetIsRejected(t *testing.T) {
 func TestRunStateTransitionTableIsClosed(t *testing.T) {
 	t.Parallel()
 
-	table := RunStateTransitions()
-	if len(table) == 0 {
-		t.Fatal("the transition table is empty")
+	// The Factory lifecycle diagram defines these edges. Empty targets denote terminal states.
+	want := map[leaf.RunState][]leaf.RunState{
+		"queued":                        {"planning"},
+		"planning":                      {"awaiting_plan_approval"},
+		"awaiting_plan_approval":        {"executing", "cancelled"},
+		"executing":                     {"verifying", "parked"},
+		"verifying":                     {"executing", "awaiting_integration_approval", "parked"},
+		"awaiting_integration_approval": {"integrating", "executing"},
+		"integrating":                   {"integrated", "executing"},
+		"parked":                        {"executing", "cancelled"},
+		"integrated":                    {},
+		"cancelled":                     {},
 	}
-	terminal := map[leaf.RunState]bool{leaf.RunStateIntegrated: true, leaf.RunStateCancelled: true}
-	seen := map[RunTransition]bool{}
-	for _, tr := range table {
-		if seen[tr] {
-			t.Errorf("duplicate transition %+v", tr)
-		}
-		seen[tr] = true
-		if terminal[tr.From] {
-			t.Errorf("terminal state %q must have no outgoing transition: %+v", tr.From, tr)
-		}
-		if _, err := leaf.ParseRunState(string(tr.To)); err != nil {
-			t.Errorf("transition target %q: %v", tr.To, err)
-		}
+	got := make(map[leaf.RunState][]leaf.RunState)
+	for _, edge := range RunStateTransitions() {
+		got[edge.From] = append(got[edge.From], edge.To)
 	}
-	for _, want := range []RunTransition{
-		{leaf.RunStateQueued, leaf.RunStatePlanning},
-		{leaf.RunStateAwaitingPlanApproval, leaf.RunStateExecuting},
-		{leaf.RunStateIntegrating, leaf.RunStateIntegrated},
-		{leaf.RunStateParked, leaf.RunStateCancelled},
-	} {
-		if !seen[want] {
-			t.Errorf("transition %+v from the lifecycle diagram is missing", want)
-		}
-	}
-	if seen[RunTransition{leaf.RunStateQueued, leaf.RunStateIntegrated}] {
-		t.Error("a queued run must not jump to integrated")
-	}
+	assertStateGraph(t, got, want, leaf.RunState("queued"))
 }
 
 func TestRunDecodesRequesterAsClaimAndRejectsBadForms(t *testing.T) {
@@ -180,11 +169,6 @@ func TestMissingWorkflowPolicyDecodesWithoutAnImplicitGrant(t *testing.T) {
 	cfg := mustDecodeConfig(t, []byte("[system]\nroot = \"/w\"\n"))
 	if len(cfg.Policy.Rules) != 0 || cfg.Policy.DefaultOutcome != leaf.PolicyOutcomeAsk {
 		t.Errorf("a missing policy must hold no rule and ask by default: %+v", cfg.Policy)
-	}
-	for _, rule := range cfg.Policy.Rules {
-		if rule.Outcome == leaf.PolicyOutcomeAllow {
-			t.Errorf("a missing policy must not hold an allow rule: %+v", rule)
-		}
 	}
 	empty := mustDecodeConfig(t, []byte("[system]\nroot = \"/w\"\n[policy]\n"))
 	if len(empty.Policy.Rules) != 0 || empty.Policy.DefaultOutcome != leaf.PolicyOutcomeAsk {
@@ -275,8 +259,18 @@ func TestImplementerProjectionOmitsHiddenCriteriaTextAndFixtures(t *testing.T) {
 	if !strings.Contains(text, "c-hidden") || !strings.Contains(text, "WHEN asked THE SYSTEM SHALL answer") {
 		t.Errorf("the view must keep the hidden reference and the visible text: %s", text)
 	}
-	if len(view.Criteria) != 2 || !view.Criteria[1].Hidden || view.Criteria[1].Text.IsSet() || view.Criteria[0].Hidden {
-		t.Errorf("criteria = %+v", view.Criteria)
+	var wire struct {
+		Criteria []map[string]any `json:"criteria"`
+	}
+	want := []map[string]any{
+		{
+			"id": "c-visible", "hidden": false, "text": "WHEN asked THE SYSTEM SHALL answer",
+			"check_kind": "holdout_scenario",
+		},
+		{"id": "c-hidden", "hidden": true},
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil || !reflect.DeepEqual(wire.Criteria, want) {
+		t.Errorf("wire criteria = %+v, want %+v, error %v", wire.Criteria, want, err)
 	}
 	if view.RunID != "run-1" || view.WorkingBranch != "feat/x" {
 		t.Errorf("view = %+v", view)

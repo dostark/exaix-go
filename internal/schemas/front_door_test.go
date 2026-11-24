@@ -2,6 +2,7 @@ package schemas
 
 import (
 	"errors"
+	"maps"
 	"strings"
 	"testing"
 )
@@ -129,8 +130,10 @@ func TestPassthroughKeepsUnknownKeys(t *testing.T) {
 	if len(issues) != 0 {
 		t.Fatalf("passthrough mode returned issues: %+v", issues)
 	}
-	if _, ok := kept["extra"]; !ok {
-		t.Fatal("passthrough mode dropped unknown key")
+	if !maps.EqualFunc(kept, obj, func(got, want Value) bool {
+		return got.Kind == want.Kind && got.Text == want.Text && got.Bool == want.Bool
+	}) {
+		t.Errorf("passthrough = %+v, want %+v", kept, obj)
 	}
 }
 
