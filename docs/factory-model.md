@@ -13,6 +13,28 @@ that every Go package must keep. The [glossary](glossary.md) lists all terms.
 - Composition: the selection and wiring of modules for an edition.
 - Evidence: tests, conformance results and recorded decisions.
 
+## Where Factory state lives
+
+Factory state has two stores, and neither is a mutable database table.
+
+- Write-once content is a file. A run specification, acceptance criteria, policy, a plan, evidence
+  and an escalation payload are content-addressed files. A writer writes a temporary file and
+  renames it into place, so a crash leaves the old state or the complete new file.
+- Every state change is a journal event. A run state change, a recorded or consumed decision, an
+  approval grant state change, an intended, finished, unknown or reconciled effect, and a resolved
+  escalation are events in the kept activity journal. Each event carries the digest of the content
+  file it refers to, so the hash chain also covers the file.
+- Current state is a fold over the events of a run. A rendered status file is a view and is never
+  read back as truth.
+- A consumer enforces single use in one journal write transaction: it takes the write lock, checks
+  the earlier events and appends the new event. The journal sequence of that event is the fencing
+  token, so a stale writer is rejected.
+- A reader verifies the recorded digest before it trusts a content file, because an agent can change
+  files in the workspace.
+- A database table other than the journal is allowed only for data that files cannot keep
+  crash-safe, and only when it commits in the same transaction as its journal event. The Factory
+  has no such table.
+
 ## Run, criterion and policy data
 
 The `internal/schemas` package decodes the persisted forms of a run, its state, its acceptance
