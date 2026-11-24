@@ -11,9 +11,6 @@ const (
 	keyContextRecord    = "context"
 	keyOptions          = "options"
 	keyNotDone          = "not_done"
-	keyResolution       = "resolution"
-	keyResolvedBy       = "resolved_by"
-	keyResolvedAt       = "resolved_at"
 )
 
 // RequiredDecision names the decision that an escalation waits for.
@@ -22,14 +19,8 @@ type RequiredDecision struct {
 	DecisionID Field[leaf.DecisionID]
 }
 
-// EscalationResolution records how an escalation ended.
-type EscalationResolution struct {
-	Outcome    leaf.DecisionOutcome
-	ResolvedBy leaf.SubjectID
-	ResolvedAt string
-}
-
-// Escalation is a durable request for a decision. It always names the decision it needs.
+// Escalation is a durable, write-once request for a decision. It always names the decision it
+// needs. Its resolution is recorded as a journal event.
 type Escalation struct {
 	EscalationID     leaf.EscalationID
 	RunID            leaf.RunID
@@ -38,7 +29,6 @@ type Escalation struct {
 	Context          string
 	Options          []string
 	NotDone          []string
-	Resolution       Field[EscalationResolution]
 }
 
 // DecodeEscalation decodes a persisted escalation under limits.
@@ -64,26 +54,10 @@ func decodeRequiredDecisionValue(val Value, base Path) (RequiredDecision, error)
 	return out, nil
 }
 
-func decodeResolutionValue(val Value, base Path) (EscalationResolution, error) {
-	known := []string{keyOutcomeRecord, keyResolvedBy, keyResolvedAt}
-	kept, issues := decodeObjectKeys(val, known, UnknownKeysStrict, base)
-	if val.Kind != KindMap {
-		return EscalationResolution{}, &ValidationError{Issues: issues}
-	}
-	var out EscalationResolution
-	out.Outcome, issues = requireEnum(kept, keyOutcomeRecord, leaf.ParseDecisionOutcome, base, issues)
-	out.ResolvedBy, issues = requireEnum(kept, keyResolvedBy, leaf.ParseSubjectID, base, issues)
-	out.ResolvedAt, issues = requireDateTime(kept, keyResolvedAt, base, issues)
-	if len(issues) > 0 {
-		return EscalationResolution{}, &ValidationError{Issues: issues}
-	}
-	return out, nil
-}
-
 func escalationKeys() []string {
 	return []string{
 		keySchemaVersion, keyEscalationID, keyRunID, keyKindRecord, keyRequiredDecision, keyContextRecord, keyOptions,
-		keyNotDone, keyResolution,
+		keyNotDone,
 	}
 }
 
@@ -103,7 +77,6 @@ func decodeEscalationValue(val Value, base Path) (Escalation, error) {
 	out.Context, issues = requireBounded(kept, keyContextRecord, 1, 0, base, issues)
 	out.Options, issues = optionalStringSliceDefault(kept, keyOptions, []string{}, base, issues)
 	out.NotDone, issues = optionalStringSliceDefault(kept, keyNotDone, []string{}, base, issues)
-	out.Resolution, issues = optionalDecoded(kept, keyResolution, base, decodeResolutionValue, issues)
 	if len(issues) > 0 {
 		return Escalation{}, &ValidationError{Issues: issues}
 	}

@@ -21,7 +21,7 @@ func runJSON(extra string) string {
 		`"tenant-a"},` +
 		`"agent":{"blueprint":"senior-coder","model":"anthropic/claude-sonnet-5-5","version":"1.0.0"},` +
 		`"repository":{"id":"repo-1","base_ref":"main","base_sha":"` + specSHA + `"},"working_branch":"feat/x",` +
-		`"workflow_version":"1.0.0","state":"queued","claim_state":"unclaimed"` + extra + `}`
+		`"workflow_version":"1.0.0"` + extra + `}`
 }
 
 func criterionJSON(id, text, visibility, extra string) string {
@@ -45,21 +45,22 @@ func TestRunStateOutsideTheClosedSetIsRejected(t *testing.T) {
 		"queued", "planning", "awaiting_plan_approval", "executing", "verifying",
 		"awaiting_integration_approval", "integrating", "integrated", "parked", "escalated", "failed", "cancelled",
 	} {
-		doc := `{"schema_version":1,"run_id":"run-1","state":"` + state + `","entered_at":"2026-01-01T00:00:00Z"}`
-		if _, err := DecodeRunStateRecord([]byte(doc), DefaultLimits()); err != nil {
-			t.Errorf("state %q must decode: %v", state, err)
+		doc := eventJSON("factory.run.state_changed", "run-1", `,"state":"`+state+`"`)
+		got, err := DecodeFactoryEvent([]byte(doc), DefaultLimits())
+		if err != nil || got.RunState.Value != leaf.RunState(state) {
+			t.Errorf("state %q must decode: %v %+v", state, err, got)
 		}
 	}
 	for _, state := range []string{"vanished", "Queued", "", "done"} {
-		doc := `{"schema_version":1,"run_id":"run-1","state":"` + state + `","entered_at":"2026-01-01T00:00:00Z"}`
-		_, err := DecodeRunStateRecord([]byte(doc), DefaultLimits())
+		doc := eventJSON("factory.run.state_changed", "run-1", `,"state":"`+state+`"`)
+		_, err := DecodeFactoryEvent([]byte(doc), DefaultLimits())
 		if err == nil || !strings.Contains(err.Error(), "state") {
 			t.Errorf("state %q must be rejected: %v", state, err)
 		}
 	}
-	vanished := strings.Replace(runJSON(""), `"queued"`, `"vanished"`, 1)
-	if _, err := DecodeRun([]byte(vanished), DefaultLimits()); err == nil {
-		t.Error("a run in a state outside the closed set must be rejected")
+	noState := eventJSON("factory.run.state_changed", "run-1", "")
+	if _, err := DecodeFactoryEvent([]byte(noState), DefaultLimits()); err == nil {
+		t.Error("a run state changed event without its state must be rejected")
 	}
 }
 
@@ -103,12 +104,11 @@ func TestRunDecodesRequesterAsClaimAndRejectsBadForms(t *testing.T) {
 	t.Parallel()
 
 	run := mustDecodeRun(t, runJSON(""))
-	if run.Requester.Subject != "user-1" || run.Requester.Tenant.Value != "tenant-a" ||
-		run.State != leaf.RunStateQueued {
+	if run.Requester.Subject != "user-1" || run.Requester.Tenant.Value != "tenant-a" {
 		t.Errorf("run = %+v", run)
 	}
-	if run.ChildRunIDs == nil || run.ParentRunID.IsSet() || run.TerminalOutcome.IsSet() {
-		t.Errorf("optional links and outcome must stay absent: %+v", run)
+	if run.ChildRunIDs == nil || run.ParentRunID.IsSet() {
+		t.Errorf("optional links must stay absent: %+v", run)
 	}
 	linked := mustDecodeRun(t, runJSON(`,"parent_run_id":"run-0","child_run_ids":["run-2","run-3"]`))
 	if linked.ParentRunID.Value != "run-0" || len(linked.ChildRunIDs) != 2 {
@@ -119,7 +119,6 @@ func TestRunDecodesRequesterAsClaimAndRejectsBadForms(t *testing.T) {
 		"bad schema version": strings.Replace(runJSON(""), `"schema_version":1`, `"schema_version":2`, 1),
 		"missing run id":     strings.Replace(runJSON(""), `"run_id":"run-1",`, ``, 1),
 		"bad base sha":       strings.Replace(runJSON(""), specSHA, `abc`, 1),
-		"bad claim state":    strings.Replace(runJSON(""), `"unclaimed"`, `"maybe"`, 1),
 		"padded id":          strings.Replace(runJSON(""), `"run-1"`, `" run-1"`, 1),
 		"missing agent": strings.Replace(
 			runJSON(""),
@@ -127,18 +126,11 @@ func TestRunDecodesRequesterAsClaimAndRejectsBadForms(t *testing.T) {
 			``,
 			1,
 		),
-		"outcome while open": runJSON(`,"terminal_outcome":"integrated"`),
-		"terminal no result": strings.Replace(runJSON(""), `"queued"`, `"integrated"`, 1),
-		"outcome mismatch":   strings.Replace(runJSON(`,"terminal_outcome":"failed"`), `"queued"`, `"integrated"`, 1),
 	}
 	for name, doc := range cases {
 		if _, err := DecodeRun([]byte(doc), DefaultLimits()); err == nil {
 			t.Errorf("%s must be rejected", name)
 		}
-	}
-	done := strings.Replace(runJSON(`,"terminal_outcome":"integrated"`), `"queued"`, `"integrated"`, 1)
-	if got := mustDecodeRun(t, done); got.TerminalOutcome.Value != leaf.RunStateIntegrated {
-		t.Errorf("terminal outcome = %+v", got.TerminalOutcome)
 	}
 }
 

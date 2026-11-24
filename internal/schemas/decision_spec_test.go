@@ -10,7 +10,15 @@ import (
 const decisionHead = `{"schema_version":1,"decision_id":"dec-1","run_id":"run-1",`
 
 const decisionTail = `"outcome":"approved","approver":{"kind":"person","subject_id":"user-2","tenant_id":"tenant-a"},` +
-	`"reason":"looks right","consumed":false,"decided_at":"2026-01-01T00:00:00Z"}`
+	`"reason":"looks right","decided_at":"2026-01-01T00:00:00Z"}`
+
+func grantJSON(extra string) string {
+	return `{"schema_version":1,"grant_id":"g-1","operation_id":"op-1",` +
+		`"approval_receipt_id":"123e4567-e89b-42d3-a456-426614174000",` +
+		`"requirement_id":"123e4567-e89b-42d3-a456-426614174001",` +
+		`"approver_subject_id":"user-2","tenant_id":"tenant-a","resource_id":"repo-1","policy_revision":"rev-3",` +
+		`"content_digest":"` + specDigest + `","expires_at":"2026-02-01T00:00:00Z"` + extra + `}`
+}
 
 func planDecisionJSON() string {
 	return decisionHead + `"gate":"plan","scope":{"plan_digest":` +
@@ -62,11 +70,10 @@ func TestDecisionWithoutScopeIsRejected(t *testing.T) {
 		"action no args": strings.Replace(
 			actionDecisionJSON(), `"arguments_digest":"`+specDigest+`"`, `"arguments_digest":"zz"`, 1,
 		),
-		"unknown key":     strings.Replace(planDecisionJSON(), `"consumed":false`, `"consumed":false,"admin":true`, 1),
-		"consumed absent": strings.Replace(planDecisionJSON(), `"consumed":false,`, ``, 1),
-		"bad outcome":     strings.Replace(planDecisionJSON(), `"approved"`, `"yes"`, 1),
-		"bad approver":    strings.Replace(planDecisionJSON(), `"kind":"person"`, `"kind":"robot"`, 1),
-		"no approver id":  strings.Replace(planDecisionJSON(), `"subject_id":"user-2",`, ``, 1),
+		"unknown key":    strings.Replace(planDecisionJSON(), `"decided_at"`, `"admin":true,"decided_at"`, 1),
+		"bad outcome":    strings.Replace(planDecisionJSON(), `"approved"`, `"yes"`, 1),
+		"bad approver":   strings.Replace(planDecisionJSON(), `"kind":"person"`, `"kind":"robot"`, 1),
+		"no approver id": strings.Replace(planDecisionJSON(), `"subject_id":"user-2",`, ``, 1),
 	} {
 		if _, err := DecodeDecision([]byte(doc), DefaultLimits()); err == nil {
 			t.Errorf("%s must be rejected", name)
@@ -85,7 +92,7 @@ func TestPlanCanBeApprovedBeforeACandidateExists(t *testing.T) {
 	if plan.Scope.Plan.Value.PlanDigest != specDigest || len(plan.Scope.Plan.Value.CriteriaDigests) != 1 {
 		t.Errorf("plan scope = %+v", plan.Scope.Plan.Value)
 	}
-	if plan.Outcome != leaf.DecisionOutcomeApproved || plan.Consumed || plan.Approver.Kind != ApproverKindPerson {
+	if plan.Outcome != leaf.DecisionOutcomeApproved || plan.Approver.Kind != ApproverKindPerson {
 		t.Errorf("decision = %+v", plan)
 	}
 	action := mustDecodeDecision(t, actionDecisionJSON())
@@ -121,28 +128,39 @@ func TestIntegrationDecisionMissingItsBaseFailsValidation(t *testing.T) {
 	}
 }
 
+// dropStringField removes a string-valued key and one adjoining comma from a compact JSON document.
+func dropStringField(doc, field string) string {
+	start := strings.Index(doc, `"`+field+`":"`)
+	end := start + len(field) + len(`"":"`)
+	end += strings.Index(doc[end:], `"`) + 1
+	if end < len(doc) && doc[end] == ',' {
+		return doc[:start] + doc[end+1:]
+	}
+	return strings.TrimSuffix(doc[:start], ",") + doc[end:]
+}
+
 func TestApprovalGrantStateOutsideTheSetIsRejected(t *testing.T) {
 	t.Parallel()
 
-	grant := func(state string) string {
-		return `{"schema_version":1,"grant_id":"g-1","operation_id":"op-1",` +
-			`"approval_receipt_id":"123e4567-e89b-42d3-a456-426614174000",` +
-			`"requirement_id":"123e4567-e89b-42d3-a456-426614174001",` +
-			`"approver_subject_id":"user-2","tenant_id":"tenant-a","resource_id":"repo-1","policy_revision":"rev-3",` +
-			`"content_digest":"` + specDigest + `","expires_at":"2026-02-01T00:00:00Z","state":"` + state + `"}`
+	if _, err := DecodeApprovalGrant([]byte(grantJSON("")), DefaultLimits()); err != nil {
+		t.Fatalf("a grant without a state: %v", err)
+	}
+	event := func(state string) string {
+		return eventJSON("factory.grant.state_changed", "g-1", `,"state":"`+state+`"`)
 	}
 	for _, state := range []string{"pending", "approved", "consumed", "revoked", "expired"} {
-		if _, err := DecodeApprovalGrant([]byte(grant(state)), DefaultLimits()); err != nil {
-			t.Errorf("state %q: %v", state, err)
+		got, err := DecodeFactoryEvent([]byte(event(state)), DefaultLimits())
+		if err != nil || got.GrantState.Value != leaf.ApprovalGrantState(state) {
+			t.Errorf("state %q: %v %+v", state, err, got)
 		}
 	}
 	for _, state := range []string{"granted", "Approved", "", "used"} {
-		if _, err := DecodeApprovalGrant([]byte(grant(state)), DefaultLimits()); err == nil {
+		if _, err := DecodeFactoryEvent([]byte(event(state)), DefaultLimits()); err == nil {
 			t.Errorf("state %q must be rejected", state)
 		}
 	}
 	for _, field := range []string{"approval_receipt_id", "requirement_id"} {
-		doc := grant("approved")
+		doc := grantJSON("")
 		start := strings.Index(doc, `"`+field+`":"`) + len(field) + 4
 		bad := doc[:start] + "not-a-uuid" + doc[start+36:]
 		if _, err := DecodeApprovalGrant([]byte(bad), DefaultLimits()); err == nil {
@@ -153,10 +171,7 @@ func TestApprovalGrantStateOutsideTheSetIsRejected(t *testing.T) {
 		"grant_id", "operation_id", "approval_receipt_id", "requirement_id", "approver_subject_id",
 		"tenant_id", "resource_id", "policy_revision", "content_digest", "expires_at",
 	} {
-		doc := grant("approved")
-		start := strings.Index(doc, `"`+field+`"`)
-		end := strings.Index(doc[start:], `,`) + start + 1
-		if _, err := DecodeApprovalGrant([]byte(doc[:start]+doc[end:]), DefaultLimits()); err == nil {
+		if _, err := DecodeApprovalGrant([]byte(dropStringField(grantJSON(""), field)), DefaultLimits()); err == nil {
 			t.Errorf("a grant without %s must be rejected", field)
 		}
 	}

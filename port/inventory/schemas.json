@@ -35,7 +35,7 @@
       },
       "evidence": {
         "replacement": "Run",
-        "spec_test": "TestRunStateOutsideTheClosedSetIsRejected"
+        "spec_test": "TestRunDecodesRequesterAsClaimAndRejectsBadForms"
       },
       "step": 10
     },
@@ -71,7 +71,7 @@
       },
       "evidence": {
         "replacement": "Run",
-        "spec_test": "TestRunStateOutsideTheClosedSetIsRejected"
+        "spec_test": "TestRunDecodesRequesterAsClaimAndRejectsBadForms"
       },
       "step": 10
     },
@@ -482,7 +482,7 @@
         "packages/flow/src/step_handlers/session_delegate_cycle_step_handler.ts"
       ],
       "evidence": {
-        "replacement": "Run",
+        "replacement": "FactoryEvent",
         "spec_test": "TestRunStateOutsideTheClosedSetIsRejected"
       },
       "step": 10
@@ -518,8 +518,8 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "replacement": "Effect",
-        "spec_test": "TestEffectWithoutIdempotencyKeyIsRejected"
+        "replacement": "EffectIntent + FactoryEvent",
+        "spec_test": "TestEffectFinishedEventCarriesObservedResult"
       },
       "step": 11
     },
@@ -539,8 +539,8 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "replacement": "Effect",
-        "spec_test": "TestEffectWithoutIdempotencyKeyIsRejected"
+        "replacement": "EffectIntent + FactoryEvent",
+        "spec_test": "TestEffectFinishedEventCarriesObservedResult"
       },
       "step": 11
     },
@@ -560,7 +560,7 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "replacement": "Effect",
+        "replacement": "EffectIntent",
         "spec_test": "TestEffectWithoutIdempotencyKeyIsRejected"
       },
       "step": 11
@@ -590,7 +590,7 @@
         "packages/flow/src/checkpoint_service.ts"
       ],
       "evidence": {
-        "replacement": "Run",
+        "replacement": "FactoryEvent",
         "spec_test": "TestRunStateOutsideTheClosedSetIsRejected"
       },
       "step": 10
@@ -605,7 +605,7 @@
         "packages/flow/src/contracts/flow_control_state.ts"
       ],
       "evidence": {
-        "replacement": "Run",
+        "replacement": "FactoryEvent",
         "spec_test": "TestRunStateOutsideTheClosedSetIsRejected"
       },
       "step": 10
@@ -767,7 +767,7 @@
         "packages/flow/src/contracts/flow_control_state.ts"
       ],
       "evidence": {
-        "replacement": "Run",
+        "replacement": "FactoryEvent",
         "spec_test": "TestRunStateOutsideTheClosedSetIsRejected"
       },
       "step": 10
@@ -988,7 +988,7 @@
       },
       "evidence": {
         "replacement": "Run",
-        "spec_test": "TestRunStateOutsideTheClosedSetIsRejected"
+        "spec_test": "TestRunDecodesRequesterAsClaimAndRejectsBadForms"
       },
       "step": 10
     },
@@ -3007,7 +3007,7 @@
       ],
       "evidence": {
         "replacement": "Run",
-        "spec_test": "TestRunStateOutsideTheClosedSetIsRejected"
+        "spec_test": "TestRunDecodesRequesterAsClaimAndRejectsBadForms"
       },
       "step": 10
     },
@@ -3139,7 +3139,7 @@
       ],
       "evidence": {
         "replacement": "Run",
-        "spec_test": "TestRunStateOutsideTheClosedSetIsRejected"
+        "spec_test": "TestRunDecodesRequesterAsClaimAndRejectsBadForms"
       },
       "step": 10
     },
@@ -3174,7 +3174,7 @@
         "packages/session/src/wait/session_wait_store.ts"
       ],
       "evidence": {
-        "replacement": "Escalation",
+        "replacement": "Escalation + FactoryEvent",
         "spec_test": "TestEscalationNamesItsRequiredDecision"
       },
       "step": 11
@@ -3354,8 +3354,8 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "replacement": "Decision",
-        "spec_test": "TestDecisionWithoutScopeIsRejected"
+        "replacement": "Decision + FactoryEvent",
+        "spec_test": "TestDecisionConsumedEventNamesItsDecision"
       },
       "step": 11
     },

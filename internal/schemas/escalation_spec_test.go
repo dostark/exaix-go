@@ -21,13 +21,14 @@ func TestEscalationNamesItsRequiredDecision(t *testing.T) {
 		t.Fatalf("decode: %v", err)
 	}
 	if got.Kind != leaf.EscalationKindApprovalRequired || got.RequiredDecision.Gate != leaf.DecisionGateIntegration ||
-		got.RequiredDecision.DecisionID.Value != "dec-9" || got.Resolution.IsSet() {
+		got.RequiredDecision.DecisionID.Value != "dec-9" {
 		t.Errorf("escalation = %+v", got)
 	}
-	resolved, err := DecodeEscalation([]byte(escalationJSON(
-		`,"resolution":{"outcome":"approved","resolved_by":"user-2","resolved_at":"2026-01-01T00:00:`+
-			`00Z"}`)), DefaultLimits())
-	if err != nil || resolved.Resolution.Value.Outcome != leaf.DecisionOutcomeApproved {
+	resolved, err := DecodeFactoryEvent(
+		[]byte(eventJSON("factory.escalation.resolved", "esc-1", `,"outcome":"approved","resolved_by":"user-2"`)),
+		DefaultLimits(),
+	)
+	if err != nil || resolved.Outcome.Value != leaf.DecisionOutcomeApproved || resolved.ResolvedBy.Value != "user-2" {
 		t.Errorf("resolved escalation: %v %+v", err, resolved)
 	}
 	for name, doc := range map[string]string{
@@ -40,15 +41,18 @@ func TestEscalationNamesItsRequiredDecision(t *testing.T) {
 		"bad gate":      strings.Replace(escalationJSON(""), `"integration"`, `"merge"`, 1),
 		"bad kind":      strings.Replace(escalationJSON(""), `"approval_required"`, `"panic"`, 1),
 		"empty context": strings.Replace(escalationJSON(""), `"the base moved"`, `""`, 1),
-		"bad resolution": escalationJSON(
-			`,"resolution":{"outcome":"maybe","resolved_by":"u","resolved_at":"2026-01-01T00:00:00Z"}`,
-		),
-		"resolution no actor": escalationJSON(
-			`,"resolution":{"outcome":"approved","resolved_at":"2026-01-01T00:00:00Z"}`,
-		),
-		"unknown key": escalationJSON(`,"snooze":true`),
+		"unknown key":   escalationJSON(`,"snooze":true`),
 	} {
 		if _, err := DecodeEscalation([]byte(doc), DefaultLimits()); err == nil {
+			t.Errorf("%s must be rejected", name)
+		}
+	}
+	for name, doc := range map[string]string{
+		"bad outcome": eventJSON("factory.escalation.resolved", "esc-1", `,"outcome":"maybe","resolved_by":"u"`),
+		"no actor":    eventJSON("factory.escalation.resolved", "esc-1", `,"outcome":"approved"`),
+		"no outcome":  eventJSON("factory.escalation.resolved", "esc-1", `,"resolved_by":"user-2"`),
+	} {
+		if _, err := DecodeFactoryEvent([]byte(doc), DefaultLimits()); err == nil {
 			t.Errorf("%s must be rejected", name)
 		}
 	}

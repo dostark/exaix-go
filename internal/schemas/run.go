@@ -17,23 +17,7 @@ const (
 	keyBaseSHA         = "base_sha"
 	keyWorkingBranch   = "working_branch"
 	keyWorkflowVersion = "workflow_version"
-	keyClaimState      = "claim_state"
-	keyTerminalOutcome = "terminal_outcome"
 )
-
-// RunClaimState tells whether a worker slot holds the run.
-type RunClaimState string
-
-// RunClaimState values are the closed set of claim states.
-const (
-	RunClaimUnclaimed RunClaimState = "unclaimed"
-	RunClaimClaimed   RunClaimState = "claimed"
-)
-
-// ParseRunClaimState validates a RunClaimState string.
-func ParseRunClaimState(raw string) (RunClaimState, error) {
-	return parseLocalEnum("run claim state", raw, RunClaimUnclaimed, RunClaimClaimed)
-}
 
 // RunRequesterClaim names who a run says requested it. Both names are claims: the admission
 // boundary resolves them against trusted bindings. Nothing in this package treats them as an
@@ -57,8 +41,9 @@ type RunRepository struct {
 	BaseSHA string          `json:"base_sha"`
 }
 
-// Run is one Factory execution of one request against one repository. The orchestrator is the
-// only writer of State, ClaimState and TerminalOutcome. Requester is a claim.
+// Run is one Factory execution of one request against one repository. It is write-once content.
+// The state, the claim and the terminal outcome of a run derive from its journal events. Requester
+// is a claim.
 type Run struct {
 	RunID           leaf.RunID
 	RequestID       leaf.RequestID
@@ -69,9 +54,6 @@ type Run struct {
 	Repository      RunRepository
 	WorkingBranch   string
 	WorkflowVersion string
-	State           leaf.RunState
-	ClaimState      RunClaimState
-	TerminalOutcome Field[leaf.RunState]
 }
 
 // DecodeRun decodes a persisted run under limits.
@@ -131,7 +113,7 @@ func decodeRunRepositoryValue(val Value, base Path) (RunRepository, error) {
 func runKeys() []string {
 	return []string{
 		keySchemaVersion, keyRunID, keyRequestIDMem, keyParentRunID, keyChildRunIDs, keyRequester, keyAgent,
-		keyRepository, keyWorkingBranch, keyWorkflowVersion, keyState, keyClaimState, keyTerminalOutcome,
+		keyRepository, keyWorkingBranch, keyWorkflowVersion,
 	}
 }
 
@@ -154,31 +136,10 @@ func decodeRunValue(val Value, base Path) (Run, error) {
 	out.Repository, issues = decodeRequiredObject(kept, keyRepository, base, decodeRunRepositoryValue, issues)
 	out.WorkingBranch, issues = requireBounded(kept, keyWorkingBranch, 1, 0, base, issues)
 	out.WorkflowVersion, issues = requireBounded(kept, keyWorkflowVersion, 1, 0, base, issues)
-	out.State, issues = requireEnum(kept, keyState, leaf.ParseRunState, base, issues)
-	out.ClaimState, issues = requireEnum(kept, keyClaimState, ParseRunClaimState, base, issues)
-	out.TerminalOutcome, issues = optionalEnumField(kept, keyTerminalOutcome, leaf.ParseRunState, base, issues)
-	if len(issues) == 0 {
-		issues = validateTerminalOutcome(out, base)
-	}
 	if len(issues) > 0 {
 		return Run{}, &ValidationError{Issues: issues}
 	}
 	return out, nil
-}
-
-// validateTerminalOutcome requires a terminal outcome exactly when the run is in a terminal state.
-func validateTerminalOutcome(run Run, base Path) []Issue {
-	path := base.Append(KeySeg(keyTerminalOutcome))
-	terminal := isTerminalRunState(run.State)
-	switch {
-	case terminal && !run.TerminalOutcome.IsSet():
-		return []Issue{{Path: path, Code: IssueCustom, Message: "a terminal run must record its outcome"}}
-	case !terminal && run.TerminalOutcome.IsSet():
-		return []Issue{{Path: path, Code: IssueCustom, Message: "only a terminal run may record an outcome"}}
-	case terminal && run.TerminalOutcome.Value != run.State:
-		return []Issue{{Path: path, Code: IssueCustom, Message: "the outcome must equal the terminal state"}}
-	}
-	return nil
 }
 
 // decodeIDList decodes an array of validated reference IDs.

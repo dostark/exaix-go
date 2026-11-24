@@ -10,7 +10,6 @@ const (
 	keyApprover        = "approver"
 	keySubjectID       = "subject_id"
 	keyReasonRecord    = "reason"
-	keyConsumed        = "consumed"
 	keyDecidedAt       = "decided_at"
 	keyPlanDigest      = "plan_digest"
 	keyCriteriaDigests = "criteria_digests"
@@ -74,7 +73,8 @@ type DecisionScope struct {
 	Integration Field[IntegrationScope]
 }
 
-// Decision is the authoritative record for one gate. The absence of a decision is never consent.
+// Decision is the authoritative record for one gate. It is write-once content. Consuming a decision
+// is the decision consumed journal event. The absence of a decision is never consent.
 type Decision struct {
 	DecisionID leaf.DecisionID
 	RunID      leaf.RunID
@@ -83,7 +83,6 @@ type Decision struct {
 	Outcome    leaf.DecisionOutcome
 	Approver   DecisionApprover
 	Reason     string
-	Consumed   bool
 	DecidedAt  string
 }
 
@@ -218,7 +217,7 @@ func decodeDecisionScope(
 func decisionKeys() []string {
 	return []string{
 		keySchemaVersion, keyDecisionID, keyRunID, keyGate, keyScopeRecord, keyOutcomeRecord, keyApprover,
-		keyReasonRecord, keyConsumed, keyDecidedAt,
+		keyReasonRecord, keyDecidedAt,
 	}
 }
 
@@ -239,7 +238,6 @@ func decodeDecisionValue(val Value, base Path) (Decision, error) {
 	out.Outcome, issues = requireEnum(kept, keyOutcomeRecord, leaf.ParseDecisionOutcome, base, issues)
 	out.Approver, issues = decodeRequiredObject(kept, keyApprover, base, decodeApproverValue, issues)
 	out.Reason, issues = requireBounded(kept, keyReasonRecord, 1, 0, base, issues)
-	out.Consumed, issues = requireBool(kept, keyConsumed, base, issues)
 	out.DecidedAt, issues = requireDateTime(kept, keyDecidedAt, base, issues)
 	if len(issues) > 0 {
 		return Decision{}, &ValidationError{Issues: issues}

@@ -6,10 +6,9 @@ import (
 
 const (
 	// Config keys.
-	keyDecisionRef  = "decision_ref"
-	keyEffectRef    = "effect_ref"
-	keyCause        = "cause"
-	keyEventVersion = "version"
+	keyDecisionRef = "decision_ref"
+	keyEffectRef   = "effect_ref"
+	keyCause       = "cause"
 )
 
 // SecurityOutcome is what a security decision or effect came to.

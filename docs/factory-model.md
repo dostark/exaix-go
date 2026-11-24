@@ -37,11 +37,13 @@ Factory state has two stores, and neither is a mutable database table.
 
 ## Run, criterion and policy data
 
-The `internal/schemas` package decodes the persisted forms of a run, its state, its acceptance
+The `internal/schemas` package decodes the write-once content forms of a run, its acceptance
 criteria and its policy. Each form carries `schema_version` 1 and rejects unknown keys.
 
-- A run names its requester as a claim. The subject and tenant in a run are what the request says. A
-  later admission step resolves them against trusted bindings.
+- A run is write-once content that names its requester as a claim. The subject and tenant in a run
+  are what the request says. A later admission step resolves them against trusted bindings. Run
+  state, worker claim and terminal outcome derive from journal events and are rejected as unknown
+  keys on the run content form.
 - A run state is one of a closed set. `RunStateTransitions` lists the allowed moves as data.
 - An acceptance criterion states its behavior in EARS form and always records its visibility. A
   record without visibility is rejected, so a hidden criterion never becomes visible by omission.
@@ -53,21 +55,29 @@ criteria and its policy. Each form carries `schema_version` 1 and rejects unknow
 
 ## Decision, effect, evidence and escalation data
 
-The same package decodes the persisted forms of a decision, an approval grant, an effect intent,
-a piece of evidence, an escalation and a security event. Each form rejects unknown keys.
+The same package decodes the write-once content forms of a decision, an approval grant, an effect
+intent, a piece of evidence and an escalation, together with journal transition events and security
+events. Each form rejects unknown keys.
 
 - A decision names its gate and carries the scope of that gate. A plan decision binds the plan
   digest and every criterion digest and holds no candidate. An action decision binds one action on
   one resource. An integration decision binds the repository, the target ref, the base revision and
-  the candidate tree, and it is rejected when any of them is missing.
-- An approval grant has one of five states: pending, approved, consumed, revoked or expired. An
-  authority binding record keeps the binding ID and its digest, and `MatchesEnvelope` checks the
+  the candidate tree, and it is rejected when any of them is missing. Consumption is recorded as a
+  journal event, not on the decision content.
+- An approval grant holds the scoped approval metadata and `content_digest`, with no stored state.
+  An authority binding record keeps the binding ID and its digest, and `MatchesEnvelope` checks the
   digest against an envelope.
-- An effect intent always has an idempotency key. A finished effect records its observed result. An
-  effect with an unknown outcome records none and stays parked until it is reconciled.
+- An effect intent always has an idempotency key and holds no stored status or observed result.
 - Evidence names the check kind, the criterion and the tree hash and parent revision that the
   check judged.
-- An escalation always names the decision it waits for.
+- An escalation always names the decision it waits for and holds no stored resolution.
+- A `FactoryEvent` records version 1 of a journal state transition under `factory.`:
+  `factory.run.state_changed`, `factory.decision.recorded`, `factory.decision.consumed`,
+  `factory.grant.state_changed`, `factory.effect.intended`, `factory.effect.finished`,
+  `factory.effect.outcome_unknown`, `factory.effect.reconciled` and `factory.escalation.resolved`.
+  Each event names `record_id` and `content_digest` and copies no other content field.
+  `ApprovalGrantStateTransitions` and `EffectStatusTransitions` list the allowed grant and effect
+  moves as data; an effect with an unknown outcome leaves that state only through reconciliation.
 - A security event records version 1 of the decision reference, the optional effect reference, the
   policy revision, the outcome and the cause.
 

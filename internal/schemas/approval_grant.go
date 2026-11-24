@@ -10,14 +10,13 @@ const (
 	keyApprovalReceiptID    = "approval_receipt_id"
 	keyRequirementID        = "requirement_id"
 	keyApproverSubjectID    = "approver_subject_id"
-	keyContentDigest        = "content_digest"
 	keyExpiresAt            = "expires_at"
 	keyAuthorityBindingID   = "authority_binding_id"
 	keyAuthorityBindingHash = "authority_binding_digest"
 )
 
-// ApprovalGrant is the persisted form of one scoped approval. A grant is pending until a person
-// approves it, and it is single-use once approved.
+// ApprovalGrant is the persisted form of one scoped approval. It is write-once content. State
+// transitions of a grant are recorded as journal events.
 type ApprovalGrant struct {
 	GrantID           leaf.GrantID
 	OperationID       leaf.OperationID
@@ -29,7 +28,6 @@ type ApprovalGrant struct {
 	PolicyRevision    string
 	ContentDigest     leaf.Digest
 	ExpiresAt         string
-	State             leaf.ApprovalGrantState
 }
 
 // AuthorityBindingRecord is the persisted identity and digest of an authority binding. The digest
@@ -69,7 +67,7 @@ func DecodeAuthorityBindingRecord(raw []byte, limits Limits) (AuthorityBindingRe
 func approvalGrantKeys() []string {
 	return []string{
 		keySchemaVersion, keyGrantID, keyOperationID, keyApprovalReceiptID, keyRequirementID, keyApproverSubjectID,
-		keyTenantID, keyResourceID, keyPolicyRevision, keyContentDigest, keyExpiresAt, keyState,
+		keyTenantID, keyResourceID, keyPolicyRevision, keyContentDigest, keyExpiresAt,
 	}
 }
 
@@ -90,7 +88,6 @@ func decodeApprovalGrantValue(val Value, base Path) (ApprovalGrant, error) {
 	out.PolicyRevision, issues = requireBounded(kept, keyPolicyRevision, 1, 0, base, issues)
 	out.ContentDigest, issues = requireDigest(kept, keyContentDigest, base, issues)
 	out.ExpiresAt, issues = requireDateTime(kept, keyExpiresAt, base, issues)
-	out.State, issues = requireEnum(kept, keyState, leaf.ParseApprovalGrantState, base, issues)
 	if len(issues) > 0 {
 		return ApprovalGrant{}, &ValidationError{Issues: issues}
 	}
