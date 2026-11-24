@@ -8,7 +8,7 @@ VULN_DB ?= https://vuln.go.dev
 
 .PHONY: docs-update check ci check-index fmt agentsdoc docs-check pkgdoc layercheck conformance inventory inventory-close parsers vet tidy lint lint-version vuln test build stub hooks
 
-check: check-index fmt agentsdoc docs-check pkgdoc layercheck conformance inventory inventory-close parsers vet tidy lint vuln test build stub
+check: check-index fmt agentsdoc layercheck docs-check pkgdoc conformance inventory inventory-close parsers vet tidy lint vuln test build stub
 
 ci: check
 

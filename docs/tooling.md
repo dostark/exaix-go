@@ -284,7 +284,7 @@ prints a `pending` line. An approval changes that report and never a generation 
 ## Targets
 
 ```bash
-make check        # index, format, docs, layers, conformance, vet, tidy, lint, scan, tests, targets and stub
+make check        # index, format, agent docs, layers, inventory reference, conformance, vet, tidy, lint, scan, tests, targets and stub
 make ci           # the same list used by CI
 make lint         # pinned golangci-lint plus formatter checks
 make lint-version # verified linter version
@@ -300,6 +300,10 @@ make pkgdoc       # check the purpose and boundary of every package comment
 must not hide a worktree fix. The pre-commit hook and the workflow both invoke this
 list. The workflow uses Go 1.27.4, `GOTOOLCHAIN=local`, `contents: read` and full
 history. It does not use a separate lint Action.
+
+The layer checker runs before every target that compiles an internal package. A forbidden
+import then reports its layer rule and its path, not a compile error such as an import cycle.
+A new target that compiles an internal package belongs after `layercheck`.
 
 ## Updating the pin
 
