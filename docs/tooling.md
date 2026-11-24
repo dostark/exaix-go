@@ -197,7 +197,11 @@ licences and rejected alternatives are in [dependencies.md](dependencies.md).
 ## Inventory
 
 `make inventory` validates the committed inventory data. `make inventory-close` also
-requires verified evidence for every entry. The format and the two modes
+requires verified evidence for every entry. A version 2 keep entry binds its decoder to the
+frozen identity: the module stem and the exported symbol. A decoder that another identity
+owns fails closure. The schemas evidence index names the test or property check for every
+entry; closure rejects a missing row, an unknown identity and a test name that no Go test
+defines. The format and the two modes
 are documented in [port/inventory/README.md](../port/inventory/README.md).
 
 Run `make docs-update` after a flag change. It replaces the table between the markers.
