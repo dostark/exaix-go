@@ -257,14 +257,18 @@ private document links too.
 `make conformance` replays every published suite under `testdata/conformance`. A directory
 with a `suite.json` is published. A generation that no `suite.json` selects is ignored. The
 reader verifies the generation digest, every case digest, the lockfile, the case set and the
-path rules before it scores a case. It accepts two suite versions. Version 1 holds text
+path rules before it scores a case. The selector, the manifest and the directory must name
+the same suite, and the selector and the manifest must name the same version pair. A case
+file holds one JSON document. It accepts two suite versions. Version 1 holds text
 cases with a list of strings or an error category as the expected result. Version 2 holds
 typed cases.
 
 A version 2 case has an input (`toml`, `yaml`, `json` or `text`), the name of the schema it
 exercises and a `reference` result. A result is one of a value, an ordered list of issues with
-a path and a code, or an error category. The reader compares values as canonical JSON, issues
-in order and error categories by name.
+a path and a code, or an error category. A value result names its `value` member, which may be
+null. An issues result names its `issues` list, which may be empty. The reader rejects a result
+that omits the member its kind needs. It compares values as canonical JSON, issues in order and
+error categories by name.
 
 Each suite has exactly one subject in `tools/conformance`, registered under the suite ID. A
 published suite without a subject fails the run. A case whose schema is not ported yet is

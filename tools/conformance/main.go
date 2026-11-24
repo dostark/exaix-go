@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -257,6 +258,9 @@ func loadSelection(directory string) (suiteSelection, error) {
 	if !shaPattern.MatchString(selection.Generation) {
 		return suiteSelection{}, errors.New("invalid generation digest")
 	}
+	if selection.Suite != filepath.Base(directory) {
+		return suiteSelection{}, errors.New("selector names another suite")
+	}
 	return selection, nil
 }
 
@@ -276,6 +280,12 @@ func loadManifest(directory string, selection suiteSelection) (generationManifes
 	}
 	if err := validateManifest(manifest); err != nil {
 		return generationManifest{}, err
+	}
+	if manifest.Suite != selection.Suite {
+		return generationManifest{}, errors.New("generation belongs to another suite")
+	}
+	if manifest.SchemaVersion != selection.SchemaVersion || manifest.GeneratorVersion != selection.GeneratorVersion {
+		return generationManifest{}, errors.New("generation version differs from the selector")
 	}
 	return manifest, nil
 }
@@ -351,6 +361,12 @@ func decodeCase(data []byte, version int) (suiteCase, error) {
 	if err := decoder.Decode(&item); err != nil {
 		return suiteCase{}, err
 	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		return suiteCase{}, errors.New("case file holds more than one JSON document")
+	}
+	if err := checkOutcomeMembers(data); err != nil {
+		return suiteCase{}, err
+	}
 	if item.Schema == "" || len(item.Schema) > maxSchemaName || !schemaPattern.MatchString(item.Schema) {
 		return suiteCase{}, errors.New("invalid schema name")
 	}
@@ -368,6 +384,46 @@ func decodeCase(data []byte, version int) (suiteCase, error) {
 		}
 	}
 	return item, nil
+}
+
+// checkOutcomeMembers requires the members that each outcome kind needs. A value outcome names its value, which
+// may be null, and an issues outcome names a list, which may be empty.
+func checkOutcomeMembers(data []byte) error {
+	var document struct {
+		Reference map[string]json.RawMessage `json:"reference"`
+		Go        map[string]json.RawMessage `json:"go"`
+	}
+	if err := json.Unmarshal(data, &document); err != nil {
+		return err
+	}
+	named := []struct {
+		name    string
+		members map[string]json.RawMessage
+	}{{"reference", document.Reference}, {"go", document.Go}}
+	for _, item := range named {
+		if item.members == nil {
+			continue
+		}
+		if err := requireOutcomeMembers(item.members); err != nil {
+			return fmt.Errorf("%s: %w", item.name, err)
+		}
+	}
+	return nil
+}
+
+func requireOutcomeMembers(members map[string]json.RawMessage) error {
+	// validateOutcome reports a kind that is missing, unknown or not a string.
+	switch string(bytes.TrimSpace(members["kind"])) {
+	case strconv.Quote(kindValue):
+		if _, ok := members["value"]; !ok {
+			return errors.New("value outcome has no value member")
+		}
+	case strconv.Quote(kindIssues):
+		if !bytes.HasPrefix(bytes.TrimSpace(members["issues"]), []byte("[")) {
+			return errors.New("issues outcome has no issue list")
+		}
+	}
+	return nil
 }
 
 func decodeLegacyCase(data []byte) (suiteCase, error) {

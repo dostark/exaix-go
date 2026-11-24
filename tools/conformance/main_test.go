@@ -115,6 +115,15 @@ func TestTamperingIsRejected(t *testing.T) {
 // writeSuite publishes a version 2 suite with the given case documents under root/<name>.
 func writeSuite(t *testing.T, root, name string, cases []map[string]any) string {
 	t.Helper()
+	return writePublished(t, root, name, cases, nil)
+}
+
+// writePublished publishes a suite like writeSuite. The tweak function changes the selector and the manifest
+// before the manifest digest is taken.
+func writePublished(
+	t *testing.T, root, name string, cases []map[string]any, tweak func(selection, manifest map[string]any),
+) string {
+	t.Helper()
 	directory := filepath.Join(root, name)
 	entries := make([]map[string]any, 0, len(cases))
 	for _, item := range cases {
@@ -140,6 +149,10 @@ func writeSuite(t *testing.T, root, name string, cases []map[string]any) string 
 		"reference":         map[string]any{"parent": testParent, "lockfile": testLockfile},
 		"cases":             entries,
 	}
+	selection := map[string]any{"schema_version": 2, "suite": name, "generator_version": "2"}
+	if tweak != nil {
+		tweak(selection, manifest)
+	}
 	body, err := json.Marshal(manifest)
 	if err != nil {
 		t.Fatal(err)
@@ -152,7 +165,7 @@ func writeSuite(t *testing.T, root, name string, cases []map[string]any) string 
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(directory, "generations", generation, "manifest.json"), content)
-	selection := map[string]any{"schema_version": 2, "suite": name, "generation": generation, "generator_version": "2"}
+	selection["generation"] = generation
 	selectionBody, err := json.Marshal(selection)
 	if err != nil {
 		t.Fatal(err)
@@ -169,9 +182,9 @@ func valueCase(id, schema string, value any) map[string]any {
 	}
 }
 
-func issuesCase(id, schema string, issues []map[string]any) map[string]any {
+func issuesCase(id string, issues []map[string]any) map[string]any {
 	return map[string]any{
-		"id": id, "schema": schema,
+		"id": id, "schema": "Alpha",
 		"input":     map[string]any{"kind": "toml", "content": "x = 1"},
 		"reference": map[string]any{"kind": "issues", "issues": issues},
 	}
@@ -193,7 +206,7 @@ func echoSubject(item suiteCase) (outcome, bool) {
 func TestLoadSuiteReadsVersion2Cases(t *testing.T) {
 	directory := writeSuite(t, t.TempDir(), "fixture", []map[string]any{
 		valueCase("a-value", "Alpha", map[string]any{"name": "x", "big": json.Number("9007199254740993")}),
-		issuesCase("an-issue", "Alpha", []map[string]any{{"path": []any{"items", 2, "name"}, "code": "invalid_type"}}),
+		issuesCase("an-issue", []map[string]any{{"path": []any{"items", 2, "name"}, "code": "invalid_type"}}),
 		errorCase("an-error", "Alpha", "SyntaxError"),
 	})
 	loaded, err := LoadSuite(directory)
@@ -235,7 +248,7 @@ func TestReplayComparesIssueListsInOrder(t *testing.T) {
 		{"path": []any{"a"}, "code": "invalid_type"},
 		{"path": []any{"b", 0}, "code": "too_small"},
 	}
-	fixture := writeSuite(t, t.TempDir(), "issues", []map[string]any{issuesCase("two-issues", "Alpha", want)})
+	fixture := writeSuite(t, t.TempDir(), "issues", []map[string]any{issuesCase("two-issues", want)})
 	loaded, err := LoadSuite(fixture)
 	if err != nil {
 		t.Fatal(err)
@@ -615,4 +628,110 @@ func list(t *testing.T, value any) []any {
 		t.Fatalf("expected a list, got %T", value)
 	}
 	return result
+}
+
+func TestPublishedGenerationMatchesSelection(t *testing.T) {
+	tests := map[string]func(selection, manifest map[string]any){
+		"selector names another suite": func(selection, _ map[string]any) {
+			selection["suite"] = "other"
+		},
+		"selector and manifest name a suite that is not the directory": func(selection, manifest map[string]any) {
+			selection["suite"] = "other"
+			manifest["suite"] = "other"
+		},
+		"manifest names another suite": func(_, manifest map[string]any) {
+			manifest["suite"] = "other"
+		},
+		"selector asks for version 1 and the manifest is version 2": func(selection, _ map[string]any) {
+			selection["schema_version"] = 1
+			selection["generator_version"] = "1"
+		},
+		"selector pairs version 2 with generator 1": func(selection, _ map[string]any) {
+			selection["generator_version"] = "1"
+		},
+		"manifest pairs version 2 with generator 1": func(_, manifest map[string]any) {
+			manifest["generator_version"] = "1"
+		},
+	}
+	for name, tweak := range tests {
+		t.Run(name, func(t *testing.T) {
+			cases := []map[string]any{valueCase("a-value", "Alpha", 1)}
+			directory := writePublished(t, t.TempDir(), "fixture", cases, tweak)
+			if _, err := LoadSuite(directory); err == nil {
+				t.Fatal("a selector that disagrees with its generation was accepted")
+			}
+		})
+	}
+	directory := writePublished(t, t.TempDir(), "fixture", []map[string]any{valueCase("a-value", "Alpha", 1)}, nil)
+	if _, err := LoadSuite(directory); err != nil {
+		t.Fatalf("an agreeing publication was rejected: %v", err)
+	}
+}
+
+func TestStructuredOutcomeRequiresCompleteDocument(t *testing.T) {
+	without := func(item map[string]any, outcomeKey, member string) map[string]any {
+		delete(object(t, item[outcomeKey]), member)
+		return item
+	}
+	rejected := map[string]map[string]any{
+		"value outcome without value": without(valueCase("no-value", "Alpha", 1), "reference", "value"),
+		"issues outcome without issues": without(
+			issuesCase("no-issues", []map[string]any{}), "reference", "issues",
+		),
+		"issues outcome with a null list": func() map[string]any {
+			item := issuesCase("null-issues", nil)
+			object(t, item["reference"])["issues"] = nil
+			return item
+		}(),
+		"go value outcome without value": func() map[string]any {
+			item := valueCase("go-no-value", "Alpha", 1)
+			item["go"] = map[string]any{"kind": "value"}
+			return item
+		}(),
+	}
+	for name, item := range rejected {
+		t.Run(name, func(t *testing.T) {
+			if _, err := LoadSuite(writeSuite(t, t.TempDir(), "fixture", []map[string]any{item})); err == nil {
+				t.Fatal("an incomplete outcome was accepted")
+			}
+		})
+	}
+	accepted := map[string]map[string]any{
+		"explicit null value": valueCase("null-value", "Alpha", nil),
+		"empty issue list":    issuesCase("empty-issues", []map[string]any{}),
+		"false value":         valueCase("false-value", "Alpha", false),
+		"empty string value":  valueCase("empty-value", "Alpha", ""),
+		"zero value":          valueCase("zero-value", "Alpha", 0),
+		"error outcome":       errorCase("an-error", "Alpha", "SyntaxError"),
+	}
+	for name, item := range accepted {
+		t.Run(name, func(t *testing.T) {
+			if _, err := LoadSuite(writeSuite(t, t.TempDir(), "fixture", []map[string]any{item})); err != nil {
+				t.Fatalf("a complete outcome was rejected: %v", err)
+			}
+		})
+	}
+}
+
+func TestCaseFileCarriesOneDocument(t *testing.T) {
+	document, err := json.Marshal(valueCase("one", "Alpha", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decodeCase(append(append([]byte{}, document...), '\n', ' ', '\n'), versionStructured); err != nil {
+		t.Fatalf("trailing whitespace was rejected: %v", err)
+	}
+	for name, tail := range map[string]string{
+		"a second document":   `{"id":"two"}`,
+		"a stray token":       `]`,
+		"a trailing literal":  `null`,
+		"trailing characters": `x`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			data := append(append([]byte{}, document...), []byte("\n"+tail)...)
+			if _, err := decodeCase(data, versionStructured); err == nil {
+				t.Fatal("a case file with trailing content was accepted")
+			}
+		})
+	}
 }
