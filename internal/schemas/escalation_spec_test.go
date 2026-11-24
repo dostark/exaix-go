@@ -1,39 +1,14 @@
 package schemas
 
 import (
-	"slices"
 	"strings"
 	"testing"
-
-	"github.com/dostark/exaix-go/internal/leaf"
 )
 
 func escalationJSON(extra string) string {
 	return `{"schema_version":1,"escalation_id":"esc-1","run_id":"run-1","kind":"approval_required",` +
 		`"required_decision":{"gate":"integration","decision_id":"dec-9"},"context":"the base moved",` +
 		`"options":["approve","reject"],"not_done":["merge"]` + extra + `}`
-}
-
-func TestEscalationNamesItsRequiredDecision(t *testing.T) {
-	t.Parallel()
-
-	got, err := DecodeEscalation([]byte(escalationJSON("")), DefaultLimits())
-	if err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if got.Kind != leaf.EscalationKindApprovalRequired || got.RequiredDecision.Gate != leaf.DecisionGateIntegration ||
-		got.RequiredDecision.DecisionID.Value != "dec-9" || got.EscalationID != "esc-1" || got.RunID != "run-1" ||
-		got.Context != "the base moved" || !slices.Equal(got.Options, []string{"approve", "reject"}) ||
-		!slices.Equal(got.NotDone, []string{"merge"}) {
-		t.Errorf("escalation = %+v", got)
-	}
-	resolved, err := DecodeFactoryEvent(
-		[]byte(eventJSON("factory.escalation.resolved", "esc-1", `,"outcome":"approved","resolved_by":"user-2"`)),
-		DefaultLimits(),
-	)
-	if err != nil || resolved.Outcome.Value != leaf.DecisionOutcomeApproved || resolved.ResolvedBy.Value != "user-2" {
-		t.Errorf("resolved escalation: %v %+v", err, resolved)
-	}
 }
 
 func TestEscalationRejectsMalformedDocuments(t *testing.T) {

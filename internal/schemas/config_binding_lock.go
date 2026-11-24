@@ -7,6 +7,7 @@ import (
 )
 
 const (
+	keyStepID = "step_id"
 	// Config keys.
 	keySchema            = "schema"
 	keyNote              = "note"

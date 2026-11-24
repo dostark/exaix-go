@@ -86,7 +86,6 @@ const (
 	keyBinding               = "binding"
 	keyTraceID               = "trace_id"
 	keyCreatedAt             = "created_at"
-	keyStepID                = "step_id"
 	keySourcePath            = "source_path"
 	keyTags                  = "tags"
 	keyWeight                = "weight"

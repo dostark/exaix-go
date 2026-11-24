@@ -9,7 +9,7 @@ scope: dev
 title: "Go Test Development"
 description: Write Go tests and fixtures that match the exaix-go layer and gate conventions.
 short_summary: "Write Go tests and fixtures under the exaix-go conventions."
-version: "1.1.1"
+version: "1.1.2"
 topics: ["go", "testing", "fixtures"]
 qwen_skill: go-test-development
 ---
@@ -47,6 +47,9 @@ Unified helpers (prefer over bespoke setup):
   - httptest.NewServer(handler)   — real HTTP boundary without a remote service
   - exec.CommandContext(ctx, ...) — child process with a bounded lifetime
   - testing.F                     — fuzz target with a fixed seed corpus
+  - fieldSensitivityViolations    — decoder property check in `internal/schemas`: change each authored leaf and
+                                    require the decoded field of the same name to change alone. Add a decoder
+                                    to `factorySubjects` or `realFileKinds` instead of writing literals.
 
 Mocking: a fake implements the consumer interface in full. No generated mock dependency
 without a recorded decision. No real network, real clock or real reference checkout in a

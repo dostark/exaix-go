@@ -494,3 +494,21 @@ func TestStep8DecodersRegistered(t *testing.T) {
 		t.Fatal("inventory contains zero Step 8 entries")
 	}
 }
+
+// TestFlowStepInputKeepsTheAuthoredStepReference checks the camel-case members of a step input, which the real flow
+// files author and the decoder once dropped.
+func TestFlowStepInputKeepsTheAuthoredStepReference(t *testing.T) {
+	t.Parallel()
+
+	steps := "  - id: a\n    name: A\n    agent_role: r\n" +
+		"  - id: b\n    name: B\n    agent_role: r\n    dependsOn: [a]\n" +
+		"    input:\n      source: step\n      stepId: a\n      transformArgs: {depth: 2}\n      feedbackStepId: a\n"
+	flow, err := decodeAs[Flow](t, "flow.FlowSchema", flowDoc(steps))
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := flow.Steps[1].Input
+	if input.StepID != Set("a") || input.FeedbackStepID != Set("a") || !input.TransformArgs.IsSet() {
+		t.Errorf("step input = %+v, want the authored step references", input)
+	}
+}

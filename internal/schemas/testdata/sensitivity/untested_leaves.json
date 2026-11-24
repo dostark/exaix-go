@@ -1,0 +1,17 @@
+{
+ "blueprint": {
+  "session_delegate.gates.*": "No tried value decodes, so the leaf has no property check yet. Step 29 reads this list as an evidence gap.",
+  "session_delegate.launch_mode": "No tried value decodes, so the leaf has no property check yet. Step 29 reads this list as an evidence gap.",
+  "session_delegate.tool": "No tried value decodes, so the leaf has no property check yet. Step 29 reads this list as an evidence gap."
+ },
+ "flow": {
+  "namespace.format": "No tried value decodes, so the leaf has no property check yet. Step 29 reads this list as an evidence gap.",
+  "requires_capabilities.*": "No tried value decodes, so the leaf has no property check yet. Step 29 reads this list as an evidence gap.",
+  "steps.*.default": "No tried value decodes, so the leaf has no property check yet. Step 29 reads this list as an evidence gap.",
+  "steps.*.delegateCycle.requireChangedPaths": "No tried value decodes, so the leaf has no property check yet. Step 29 reads this list as an evidence gap.",
+  "steps.*.delegateCycle.review.onFail": "No tried value decodes, so the leaf has no property check yet. Step 29 reads this list as an evidence gap.",
+  "steps.*.dependsOn.*": "No tried value decodes, so the leaf has no property check yet. Step 29 reads this list as an evidence gap.",
+  "steps.*.evaluate.criteria.*.category": "No tried value decodes, so the leaf has no property check yet. Step 29 reads this list as an evidence gap.",
+  "steps.*.execution_mode": "No tried value decodes, so the leaf has no property check yet. Step 29 reads this list as an evidence gap."
+ }
+}

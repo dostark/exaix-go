@@ -1,11 +1,8 @@
 package schemas
 
 import (
-	"slices"
 	"strings"
 	"testing"
-
-	"github.com/dostark/exaix-go/internal/leaf"
 )
 
 func evidenceJSON(extra string) string {
@@ -15,18 +12,9 @@ func evidenceJSON(extra string) string {
 		extra + `}`
 }
 
-func TestEvidenceRecordsCheckKindAndTestedRevision(t *testing.T) {
+func TestEvidenceDefaultsAndRejections(t *testing.T) {
 	t.Parallel()
 
-	got, err := DecodeEvidence([]byte(evidenceJSON(`,"cost_usd":0.02,"journal_rows":[4,5]`)), DefaultLimits())
-	if err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if got.CheckKind != leaf.EvidenceCheckExecutable || got.TreeHash != specSHA || got.ParentRevision != otherSpecSHA ||
-		got.CriterionID != "c-1" || got.Result != EvidenceResultPassed ||
-		!slices.Equal(got.JournalRows, []int{4, 5}) || got.CostUSD != Set(0.02) {
-		t.Errorf("evidence = %+v", got)
-	}
 	minimalDoc := []byte(evidenceJSON(""))
 	if minimal, err := DecodeEvidence(minimalDoc, DefaultLimits()); err != nil || minimal.JournalRows == nil ||
 		len(minimal.JournalRows) != 0 || minimal.CostUSD != Absent[float64]() {

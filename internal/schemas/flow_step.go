@@ -22,6 +22,7 @@ const (
 	keyTransform     = "transform"
 	keyTransformArgs = "transformArgs"
 	keyFeedbackStep  = "feedbackStepId"
+	keyInputStepID   = "stepId"
 	keyRetry         = "retry"
 	keyMaxAttempts   = "maxAttempts"
 	keyOnError       = "onError"
@@ -208,7 +209,7 @@ func decodeFlowStepOnErrorValue(val Value, base Path) (FlowStepOnError, error) {
 }
 
 func decodeFlowStepInputValue(val Value, base Path) (FlowStepInput, error) {
-	known := []string{keySourceInput, keyStepID, keyFrom, keyTransform, keyTransformArgs, keyFeedbackStep}
+	known := []string{keySourceInput, keyInputStepID, keyFrom, keyTransform, keyTransformArgs, keyFeedbackStep}
 	kept, issues := decodeObjectKeys(val, known, UnknownKeysStrip, base)
 	if val.Kind != KindMap {
 		return FlowStepInput{}, &ValidationError{Issues: issues}
@@ -217,7 +218,7 @@ func decodeFlowStepInputValue(val Value, base Path) (FlowStepInput, error) {
 	out.Source, issues = optionalEnumDefault(
 		kept, keySourceInput, leaf.FlowInputSourceRequest, leaf.ParseFlowInputSource, base, issues,
 	)
-	out.StepID, issues = optionalStringField(kept, keyStepID, base, issues)
+	out.StepID, issues = optionalStringField(kept, keyInputStepID, base, issues)
 	out.From, issues = optionalStringList(kept, keyFrom, base, issues)
 	out.Transform, issues = optionalNonEmptyOrDefault(kept, keyTransform, defaultFlowTransform, base, issues)
 	if tv, ok := kept[keyTransformArgs]; ok {

@@ -8,20 +8,6 @@ import (
 const securityEventDoc = `{"version":1,"decision_ref":"dec-1","effect_ref":"eff-1","policy_revision":"rev-3",` +
 	`"outcome":"outcome_unknown","cause":"relay_crash"}`
 
-func TestSecurityEventCarriesDecisionEffectPolicyOutcomeAndCause(t *testing.T) {
-	t.Parallel()
-
-	got, err := DecodeSecurityEvent([]byte(securityEventDoc), DefaultLimits())
-	if err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if got.Version != 1 || got.DecisionRef != "dec-1" || got.EffectRef.Value != "eff-1" ||
-		got.PolicyRevision != "rev-3" ||
-		got.Outcome != SecurityOutcomeUnknown || got.Cause != "relay_crash" {
-		t.Errorf("event = %+v", got)
-	}
-}
-
 func TestSecurityEventAcceptsEveryOutcome(t *testing.T) {
 	t.Parallel()
 

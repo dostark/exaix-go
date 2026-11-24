@@ -109,7 +109,7 @@ func dropProviderOptionSections(flat map[string]any) {
 }
 
 func normalizeName(name string) string {
-	return strings.ToLower(strings.ReplaceAll(name, "_", ""))
+	return strings.ToLower(strings.NewReplacer("_", "", "-", "").Replace(name))
 }
 
 func flattenConfig(cfg Config) map[string]any {
@@ -211,6 +211,10 @@ func flattenStruct(v reflect.Value, path string, out map[string]any) {
 	for i := range v.NumField() {
 		field := v.Type().Field(i)
 		if !field.IsExported() || isPresenceCompanion(v.Type(), field.Name) {
+			continue
+		}
+		if field.Anonymous {
+			flattenValue(v.Field(i), path, out)
 			continue
 		}
 		flattenValue(v.Field(i), path+"."+normalizeName(field.Name), out)
