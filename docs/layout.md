@@ -32,9 +32,9 @@ organization, the module with its import graph, and not a workspace of separate 
 
 ## The schemas package
 
-`internal/schemas` is one central package. It holds the data types and the decoders for
-every format that Exaix reads, writes or exchanges, and for the Factory data model. It
-holds no interface and no logic beyond decoding and validation.
+`internal/schemas` holds the data types and bounded decoders for Exaix formats and the
+[Factory data model](factory-model.md#factory-data-types). It performs pure transformations,
+including validation, envelope hashing, and the projection of criteria into an implementer view.
 
 - **One package, one file per domain.** Organize the package by file, for example
   `config.go`, `request.go` and `plan.go`. Add no sub-package. The file-size rule in
@@ -71,6 +71,27 @@ holds no interface and no logic beyond decoding and validation.
 
 `depguard` enforces the three import layers. `tools/layercheck` enforces the
 `import "C"` boundary and the Layer 0 I/O ban that `depguard` cannot express per layer.
+
+### Decoding contract
+
+`DecodeTOML`, `DecodeYAML` and `DecodeJSON` accept bytes and return a normalized `Value`
+or a `ValidationError` with structured issues. All three check `MaxDocumentBytes` before
+parsing and enforce `MaxNestingDepth` and `MaxCollectionEntries` before returning a value.
+`DecodeYAML` accepts one UTF-8 document and checks the number of anchors and aliases
+against `MaxYAMLAliases` before unmarshaling. Each non-positive `Limits` field uses the
+corresponding value from `DefaultLimits()`.
+
+Object decoders use `UnknownKeysStrict` to reject unknown keys, `UnknownKeysStrip` to
+drop them, or `UnknownKeysPassthrough` to retain them. A field with type `Field[T]`
+has state `StateAbsent` when the key is omitted, `StateNull` when the value is
+explicitly null, and `StateSet` when the value is present, including zero or false.
+
+`EnvelopeDigest` first validates a bounded, version 1 authority envelope. It omits the
+top-level members in `DigestSpec.Exclude`, sorts the arrays in `DigestSpec.Sets` by their
+canonical bytes, and rejects duplicate set elements. Other arrays keep their order.
+`AuthorityBindingsDigestSpec()` excludes `binding_id` and `digest` and treats `skills` and
+`portal_roots` as sets. The version always participates in the digest. The result is the
+lowercase SHA-256 `leaf.Digest` of the remaining object in RFC 8785 canonical JSON.
 
 ## Layer checker
 

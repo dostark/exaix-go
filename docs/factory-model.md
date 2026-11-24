@@ -35,6 +35,25 @@ Factory state has two stores, and neither is a mutable database table.
   crash-safe, and only when it commits in the same transaction as its journal event. The Factory
   has no such table.
 
+## Factory data types
+
+The data types live in `internal/schemas`. The status enums and reference identifiers
+live in `internal/leaf`.
+
+| Factory concept | Go types | API for transitions or views |
+| --- | --- | --- |
+| Run | `schemas.Run`, `schemas.RunRequesterClaim`, `schemas.RunAgent`, `schemas.RunRepository` | |
+| Run state | `leaf.RunState`, `schemas.RunTransition` | `schemas.RunStateTransitions` |
+| Acceptance criterion | `schemas.AcceptanceCriterion`, `schemas.ImplementerView`, `leaf.CriterionVisibility` | `schemas.ProjectImplementerView` |
+| Decision | `schemas.Decision`, `schemas.DecisionScope`, `schemas.PlanScope`, `schemas.ActionScope`, `schemas.IntegrationScope`, `schemas.DecisionApprover`, `leaf.DecisionGate`, `leaf.DecisionOutcome` | |
+| Approval grant and binding | `schemas.ApprovalGrant`, `schemas.AuthorityBindingRecord`, `schemas.ApprovalGrantTransition`, `leaf.ApprovalGrantState` | `schemas.ApprovalGrantStateTransitions` |
+| Effect | `schemas.EffectIntent`, `schemas.EffectPrecondition`, `schemas.EffectTransition`, `leaf.EffectKind`, `leaf.EffectStatus` | `schemas.EffectStatusTransitions` |
+| Evidence | `schemas.Evidence`, `schemas.EvidenceResult`, `leaf.EvidenceCheckKind` | |
+| Escalation | `schemas.Escalation`, `schemas.RequiredDecision`, `leaf.EscalationKind` | |
+| Policy | `schemas.Policy`, `schemas.PolicyConfig`, `schemas.PolicyRule`, `schemas.PolicyIntegration`, `leaf.PolicyOutcome` | |
+| Journal transition event | `schemas.FactoryEvent`, `schemas.FactoryEventType` | |
+| Security event | `schemas.SecurityEvent`, `schemas.SecurityOutcome` | |
+
 ## Run, criterion and policy data
 
 The `internal/schemas` package decodes the write-once content forms of a run, its acceptance
@@ -77,7 +96,7 @@ events. Each form rejects unknown keys.
   `factory.effect.outcome_unknown`, `factory.effect.reconciled` and `factory.escalation.resolved`.
   Each event names `record_id` and `content_digest` and copies no other content field.
   `ApprovalGrantStateTransitions` and `EffectStatusTransitions` list the allowed grant and effect
-  moves as data; an effect with an unknown outcome leaves that state only through reconciliation.
+  moves. An effect with an unknown outcome leaves that state only through reconciliation.
 - A security event records version 1 of the decision reference, the optional effect reference, the
   policy revision, the outcome and the cause.
 

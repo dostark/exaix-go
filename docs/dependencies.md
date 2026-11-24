@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | Go YAML | `github.com/goccy/go-yaml v1.19.2` | Go module proxy, MIT |
 | Go TOML | `github.com/pelletier/go-toml/v2 v2.4.3` | Go module proxy, MIT |
+| Go JSON | `encoding/json/v2` and `encoding/json/jsontext` | pinned Go 1.27.4 distribution |
 | Go logging | `log/slog` | pinned Go 1.27.4 distribution |
 
 `golang.org/x/vuln`, `golang.org/x/tools`, `golang.org/x/mod`, `golang.org/x/sync`,
@@ -27,11 +28,14 @@ parser libraries above. The `default` rule in `.golangci.yml` enforces the list 
 - **Validation:** the schema entry points check input bytes before parsing. The TOML and YAML
   entry points check depth and collection size while constructing the normalized value from
   the parser result. The normalized value keeps absent and null distinct.
-- **JSON:** use `encoding/json/jsontext` to reject duplicate names and enforce depth and
-  collection limits during token decoding. Raw objects and maps preserve case-sensitive keys.
-  Typed schemas use case-sensitive field matching by default and can reject unknown members.
-- **Authority digest:** `EnvelopeDigest` hashes the canonical JSON of a bounded authority envelope.
-  It uses [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785.html) via the standard library.
+- **JSON:** `DecodeJSON` uses `encoding/json/jsontext` for bounded token decoding.
+  `DecodeJSONStruct` applies that same check and uses `encoding/json/v2` to decode the
+  checked document into a struct. Both packages ship with the pinned toolchain and need
+  no external module. Token decoding rejects duplicate names. Typed decoding matches
+  fields case-sensitively by default and rejects unknown members in strict mode.
+- **Authority digest:** the standard-library canonicalizer follows
+  [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785.html). See the
+  [envelope digest contract](layout.md#decoding-contract).
 - **Logging:** use standard-library `log/slog` from the pinned distribution. No external
   logging module is added.
 
