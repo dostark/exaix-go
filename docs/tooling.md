@@ -207,6 +207,7 @@ Both commands read the flag declarations without loading inventory data.
 <!-- BEGIN inventory flags -->
 | Flag | Default | Purpose |
 | --- | --- | --- |
+| `-evidence` | [port/inventory/schema_evidence.json](../port/inventory/schema_evidence.json) | schemas behavior evidence |
 | `-exports` | [port/inventory/reference_exports.json](../port/inventory/reference_exports.json) | frozen export list |
 | `-inventory` | [port/inventory/example.json](../port/inventory/example.json) | inventory JSON |
 | `-mode` | `classify` | classify, close, docs-check, or docs-update |
@@ -214,6 +215,7 @@ Both commands read the flag declarations without loading inventory data.
 | `-replay` | [port/inventory/replay.json](../port/inventory/replay.json) | replay receipt |
 | `-results` | [port/inventory/specs.json](../port/inventory/specs.json) | spec results |
 | `-suites` | [port/inventory/suites.json](../port/inventory/suites.json) | known suite list |
+| `-tests` | [internal/schemas](../internal/schemas) | Go test directory for the evidence names |
 <!-- END inventory flags -->
 
 ## Package comments

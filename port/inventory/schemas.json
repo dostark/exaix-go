@@ -50,7 +50,7 @@
       ],
       "evidence": {
         "replacement": "Evidence",
-        "spec_test": "TestEvidenceRecordsCheckKindAndTestedRevision"
+        "spec_test": "TestEvidenceDefaultsAndRejections"
       },
       "step": 11
     },
@@ -175,7 +175,7 @@
       ],
       "evidence": {
         "replacement": "Escalation",
-        "spec_test": "TestEscalationNamesItsRequiredDecision"
+        "spec_test": "TestEscalationRejectsMalformedDocuments"
       },
       "step": 11
     },
@@ -196,7 +196,7 @@
       },
       "evidence": {
         "replacement": "Escalation",
-        "spec_test": "TestEscalationNamesItsRequiredDecision"
+        "spec_test": "TestEscalationRejectsMalformedDocuments"
       },
       "step": 11
     },
@@ -212,7 +212,7 @@
       ],
       "evidence": {
         "replacement": "Escalation",
-        "spec_test": "TestEscalationNamesItsRequiredDecision"
+        "spec_test": "TestEscalationRejectsMalformedDocuments"
       },
       "step": 11
     },
@@ -831,7 +831,7 @@
       },
       "evidence": {
         "replacement": "Evidence",
-        "spec_test": "TestEvidenceRecordsCheckKindAndTestedRevision"
+        "spec_test": "TestEvidenceDefaultsAndRejections"
       },
       "step": 11
     },
@@ -894,7 +894,7 @@
       },
       "evidence": {
         "replacement": "Evidence",
-        "spec_test": "TestEvidenceRecordsCheckKindAndTestedRevision"
+        "spec_test": "TestEvidenceDefaultsAndRejections"
       },
       "step": 11
     },
@@ -2194,7 +2194,7 @@
       },
       "evidence": {
         "replacement": "Escalation",
-        "spec_test": "TestEscalationNamesItsRequiredDecision"
+        "spec_test": "TestEscalationRejectsMalformedDocuments"
       },
       "step": 11
     },
@@ -2514,7 +2514,7 @@
       ],
       "evidence": {
         "replacement": "Evidence",
-        "spec_test": "TestEvidenceRecordsCheckKindAndTestedRevision"
+        "spec_test": "TestEvidenceDefaultsAndRejections"
       },
       "step": 11
     },
@@ -2530,7 +2530,7 @@
       ],
       "evidence": {
         "replacement": "Evidence",
-        "spec_test": "TestEvidenceRecordsCheckKindAndTestedRevision"
+        "spec_test": "TestEvidenceDefaultsAndRejections"
       },
       "step": 11
     },
@@ -2551,7 +2551,7 @@
       },
       "evidence": {
         "replacement": "Evidence",
-        "spec_test": "TestEvidenceRecordsCheckKindAndTestedRevision"
+        "spec_test": "TestEvidenceDefaultsAndRejections"
       },
       "step": 11
     },
@@ -2572,7 +2572,7 @@
       },
       "evidence": {
         "replacement": "Evidence",
-        "spec_test": "TestEvidenceRecordsCheckKindAndTestedRevision"
+        "spec_test": "TestEvidenceDefaultsAndRejections"
       },
       "step": 11
     },
@@ -3103,7 +3103,7 @@
       ],
       "evidence": {
         "replacement": "Evidence",
-        "spec_test": "TestEvidenceRecordsCheckKindAndTestedRevision"
+        "spec_test": "TestEvidenceDefaultsAndRejections"
       },
       "step": 11
     },
@@ -3175,7 +3175,7 @@
       ],
       "evidence": {
         "replacement": "Escalation + FactoryEvent",
-        "spec_test": "TestEscalationNamesItsRequiredDecision"
+        "spec_test": "TestEscalationRejectsMalformedDocuments"
       },
       "step": 11
     },
@@ -3376,7 +3376,7 @@
       },
       "evidence": {
         "replacement": "Escalation",
-        "spec_test": "TestEscalationNamesItsRequiredDecision"
+        "spec_test": "TestEscalationRejectsMalformedDocuments"
       },
       "step": 11
     },

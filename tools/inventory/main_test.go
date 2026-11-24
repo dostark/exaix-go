@@ -166,6 +166,8 @@ func TestCommittedExample(t *testing.T) {
 		filepath.Join(root, "port", "inventory", "phases.json"),
 		filepath.Join(root, "port", "inventory", "replay.json"),
 		filepath.Join(root, "port", "inventory", "specs.json"),
+		filepath.Join(root, "port", "inventory", "schema_evidence.json"),
+		filepath.Join(root, "internal", "schemas"),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -182,26 +184,39 @@ func v2Inventory(item entry) inventory {
 	return inventory{SchemaVersion: 2, Area: "schemas", Entries: []entry{item}}
 }
 
+const (
+	v2Module = "packages/schemas/src/config.ts"
+	v2Symbol = "ConfigSchema"
+)
+
 func v2Keep() entry {
 	item := baseEntry()
+	item.Module = v2Module
+	item.Symbol = v2Symbol
 	item.Evidence = evidence{Decoder: "config.ConfigSchema"}
 	item.UnknownKeys = "strict"
 	item.Step = 7
 	return item
 }
 
+func v2Context() context {
+	ctx := contextFor()
+	ctx.exports.Exports = []export{{Module: v2Module, Symbol: v2Symbol}}
+	return ctx
+}
+
 func TestVersion2KeepEntryNeedsADecoderNotASuite(t *testing.T) {
 	item := v2Keep()
 	item.Evidence = evidence{Suite: "acceptance-bullets"}
-	if problems := validate(v2Inventory(item), contextFor(), classify); !has(problems, "keep needs a decoder") {
+	if problems := validate(v2Inventory(item), v2Context(), classify); !has(problems, "keep needs a decoder") {
 		t.Fatalf("a suite is not evidence of a version 2 keep entry: %v", problems)
 	}
 	item.Evidence = evidence{Decoder: "not a key"}
-	if problems := validate(v2Inventory(item), contextFor(), classify); !has(problems, "invalid decoder") {
+	if problems := validate(v2Inventory(item), v2Context(), classify); !has(problems, "invalid decoder") {
 		t.Fatalf("a malformed decoder name: %v", problems)
 	}
 	item.Evidence = evidence{Decoder: "plan_schema.PlanSchema"}
-	if problems := validate(v2Inventory(item), contextFor(), classify); len(problems) > 0 {
+	if problems := validate(v2Inventory(item), v2Context(), classify); len(problems) > 0 {
 		t.Fatalf("a decoder name: %v", problems)
 	}
 }
@@ -221,7 +236,7 @@ func TestVersion2KeepEntryRequiresUnknownKeysAndStep(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			item := v2Keep()
 			tc.mutate(&item)
-			problems := validate(v2Inventory(item), contextFor(), classify)
+			problems := validate(v2Inventory(item), v2Context(), classify)
 			if !has(problems, tc.want) {
 				t.Fatalf("want %q in %v", tc.want, problems)
 			}
@@ -230,7 +245,7 @@ func TestVersion2KeepEntryRequiresUnknownKeysAndStep(t *testing.T) {
 	for _, mode := range []string{"strict", "strip", "passthrough", "not_applicable"} {
 		item := v2Keep()
 		item.UnknownKeys = mode
-		if problems := validate(v2Inventory(item), contextFor(), classify); len(problems) > 0 {
+		if problems := validate(v2Inventory(item), v2Context(), classify); len(problems) > 0 {
 			t.Fatalf("%s: %v", mode, problems)
 		}
 	}
@@ -239,8 +254,8 @@ func TestVersion2KeepEntryRequiresUnknownKeysAndStep(t *testing.T) {
 func TestVersion2DecoderNamesAreUnique(t *testing.T) {
 	first := v2Keep()
 	second := v2Keep()
-	second.Symbol = "Other"
-	ctx := contextFor()
+	second.Module = "packages/schemas/src/other.ts"
+	ctx := v2Context()
 	ctx.exports.Exports = append(ctx.exports.Exports, export{Module: second.Module, Symbol: second.Symbol})
 	inv := inventory{SchemaVersion: 2, Area: "schemas", Entries: []entry{first, second}}
 	if problems := validate(inv, ctx, classify); !has(problems, "duplicate decoder") {
@@ -252,7 +267,7 @@ func TestVersion2RedesignEntryRequiresStep(t *testing.T) {
 	item := baseEntry()
 	item.Class = "redesign"
 	item.Evidence = evidence{Replacement: "Run", SpecTest: "TestSpec"}
-	if problems := validate(v2Inventory(item), contextFor(), classify); !has(problems, "needs a step") {
+	if problems := validate(v2Inventory(item), v2Context(), classify); !has(problems, "needs a step") {
 		t.Fatalf("missing step: %v", problems)
 	}
 	item.Step = 10
@@ -311,6 +326,8 @@ func TestSchemasInventoryListsEveryExportOnce(t *testing.T) {
 		filepath.Join(dir, "phases.json"),
 		filepath.Join(dir, "replay.json"),
 		filepath.Join(dir, "specs.json"),
+		filepath.Join(dir, "schema_evidence.json"),
+		filepath.Join(root, "internal", "schemas"),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -337,7 +354,7 @@ func TestSchemasInventoryListsEveryExportOnce(t *testing.T) {
 func TestCloseFailsWhenAKeepEntryHasNoDecoder(t *testing.T) {
 	item := v2Keep()
 	item.Evidence = evidence{Decoder: "missing_module.MissingSchema"}
-	ctx := contextFor()
+	ctx := v2Context()
 	if problems := validate(v2Inventory(item), ctx, classify); len(problems) > 0 {
 		t.Fatalf("classify must not require a registered decoder: %v", problems)
 	}
@@ -359,6 +376,8 @@ func TestCloseAcceptsTheSchemasInventory(t *testing.T) {
 		filepath.Join(dir, "phases.json"),
 		filepath.Join(dir, "replay.json"),
 		filepath.Join(dir, "specs.json"),
+		filepath.Join(dir, "schema_evidence.json"),
+		filepath.Join(root, "internal", "schemas"),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -397,5 +416,66 @@ func repoRoot(t *testing.T) string {
 			t.Fatal("go.mod not found")
 		}
 		dir = parent
+	}
+}
+
+func TestCloseRejectsDecoderAssignedToTheWrongIdentity(t *testing.T) {
+	item := v2Keep()
+	item.Evidence = evidence{Decoder: "plan_schema.PlanSchema"}
+	problems := validate(v2Inventory(item), v2Context(), closeMode)
+	if !has(problems, "not the canonical decoder") {
+		t.Fatalf("a registered decoder of another identity must fail closure: %v", problems)
+	}
+}
+
+func TestCloseRejectsMissingEvidenceRow(t *testing.T) {
+	item := v2Keep()
+	ctx := v2Context()
+	ctx.evidence = []evidenceRow{}
+	ctx.tests = map[string]bool{"TestKeptDecoderFieldSensitivity": true}
+	if problems := validate(v2Inventory(item), ctx, closeMode); !has(problems, "has no evidence row") {
+		t.Fatalf("missing evidence: %v", problems)
+	}
+}
+
+func TestCloseRejectsUnknownEvidenceTest(t *testing.T) {
+	item := v2Keep()
+	ctx := v2Context()
+	ctx.tests = map[string]bool{}
+	ctx.evidence = []evidenceRow{{
+		Module: item.Module, Symbol: item.Symbol, Class: classKeep, Decoder: "config.ConfigSchema",
+		Oracle: oracleFieldSensitivity, Positive: []string{"TestMissing"},
+	}}
+	if problems := validate(v2Inventory(item), ctx, closeMode); !has(problems, "unknown test TestMissing") {
+		t.Fatalf("an evidence name that no test defines: %v", problems)
+	}
+}
+
+func TestCloseRejectsEvidenceForAnUnknownIdentity(t *testing.T) {
+	item := v2Keep()
+	ctx := v2Context()
+	ctx.tests = map[string]bool{"TestKeptDecoderFieldSensitivity": true}
+	ctx.evidence = []evidenceRow{{
+		Module: "packages/schemas/src/other.ts", Symbol: "Other", Class: classKeep,
+		Decoder: "other.Other", Oracle: oracleFieldSensitivity,
+		Positive: []string{"TestKeptDecoderFieldSensitivity"},
+	}}
+	if problems := validate(v2Inventory(item), ctx, closeMode); !has(problems, "unknown identity") {
+		t.Fatalf("an evidence row for a non-frozen identity: %v", problems)
+	}
+}
+
+func TestCloseRejectsStaleRedesignSpecTest(t *testing.T) {
+	item := baseEntry()
+	item.Class = classRedesign
+	item.Evidence = evidence{Replacement: "Run", SpecTest: "TestSpec"}
+	ctx := contextFor()
+	ctx.tests = map[string]bool{}
+	ctx.evidence = []evidenceRow{{
+		Module: item.Module, Symbol: item.Symbol, Class: classRedesign,
+		Replacement: "Run", SpecTest: "TestSpec",
+	}}
+	if problems := validate(v2Inventory(item), ctx, closeMode); !has(problems, "does not exist") {
+		t.Fatalf("a spec test name that no test defines must fail closure: %v", problems)
 	}
 }

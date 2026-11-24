@@ -7,25 +7,34 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
+	"path"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 const (
-	exitFailure        = 1
-	versionBasic       = 1
-	versionSchemas     = 2
-	classify           = "classify"
-	closeMode          = "close"
-	unknownStrict      = "strict"
-	unknownStrip       = "strip"
-	unknownPassthrough = "passthrough"
-	unknownNotObject   = "not_applicable"
-	classKeep          = "keep"
-	classRedesign      = "redesign"
+	exitFailure            = 1
+	versionBasic           = 1
+	versionSchemas         = 2
+	classify               = "classify"
+	closeMode              = "close"
+	unknownStrict          = "strict"
+	unknownStrip           = "strip"
+	unknownPassthrough     = "passthrough"
+	unknownNotObject       = "not_applicable"
+	classKeep              = "keep"
+	classRedesign          = "redesign"
+	oracleFieldSensitivity = "field-sensitivity"
+	oracleDifferential     = "differential"
+	oracleExample          = "example"
 )
 
 // decoderPattern is the name of a decoder: the file stem of its module and the exported symbol.
@@ -56,6 +65,27 @@ type entry struct {
 	Evidence       evidence `json:"evidence"`
 	UnknownKeys    string   `json:"unknown_keys"`
 	Step           int      `json:"step"`
+}
+
+// evidenceRow records the named tests that exercise one frozen identity. A keep row names the decoder and its
+// oracle. A redesign row names the replacement and its passing spec test.
+type evidenceRow struct {
+	Module      string   `json:"module"`
+	Symbol      string   `json:"symbol"`
+	Class       string   `json:"class"`
+	Decoder     string   `json:"decoder"`
+	Replacement string   `json:"replacement"`
+	SpecTest    string   `json:"spec_test"`
+	Oracle      string   `json:"oracle"`
+	Positive    []string `json:"positive"`
+	Negative    []string `json:"negative"`
+	Reason      string   `json:"reason"`
+}
+
+type evidenceIndex struct {
+	SchemaVersion int           `json:"schema_version"`
+	Area          string        `json:"area"`
+	Entries       []evidenceRow `json:"entries"`
 }
 
 type inventory struct {
@@ -101,6 +131,8 @@ type context struct {
 	replays  map[string]replay
 	specs    map[string]bool
 	decoders map[string]bool
+	evidence []evidenceRow
+	tests    map[string]bool
 }
 
 func main() {
@@ -111,6 +143,8 @@ func main() {
 	phasesPath := flag.String("phases", "port/inventory/phases.json", "known phase list")
 	replayPath := flag.String("replay", "port/inventory/replay.json", "replay receipt")
 	resultsPath := flag.String("results", "port/inventory/specs.json", "spec results")
+	evidencePath := flag.String("evidence", "port/inventory/schema_evidence.json", "schemas behavior evidence")
+	testsPath := flag.String("tests", "internal/schemas", "Go test directory for the evidence names")
 	flag.Parse()
 	if *mode == docsCheck || *mode == docsUpdate {
 		if err := syncReference(flag.CommandLine, *mode); err != nil {
@@ -118,11 +152,17 @@ func main() {
 		}
 		return
 	}
-	ctx, err := loadContext(*exportsPath, *suitesPath, *phasesPath, *replayPath, *resultsPath)
+	inv, err := loadInventory(*inventoryPath)
 	if err != nil {
 		fail(err)
 	}
-	inv, err := loadInventory(*inventoryPath)
+	evidence := ""
+	tests := ""
+	if inv.SchemaVersion == versionSchemas {
+		evidence = *evidencePath
+		tests = *testsPath
+	}
+	ctx, err := loadContext(*exportsPath, *suitesPath, *phasesPath, *replayPath, *resultsPath, evidence, tests)
 	if err != nil {
 		fail(err)
 	}
@@ -141,10 +181,10 @@ func fail(err error) {
 	os.Exit(exitFailure)
 }
 
-func loadInventory(path string) (inventory, error) {
+func loadInventory(file string) (inventory, error) {
 	var value inventory
 	// #nosec G304 -- The inventory path is fixed under the repository root.
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(file)
 	if err != nil {
 		return value, err
 	}
@@ -154,7 +194,9 @@ func loadInventory(path string) (inventory, error) {
 	return value, nil
 }
 
-func loadContext(exportsPath, suitesPath, phasesPath, replayPath, resultsPath string) (context, error) {
+func loadContext(exportsPath, suitesPath, phasesPath, replayPath, resultsPath, evidencePath, testsPath string) (
+	context, error,
+) {
 	var ctx context
 	var list exports
 	if err := decode(exportsPath, &list); err != nil {
@@ -176,19 +218,164 @@ func loadContext(exportsPath, suitesPath, phasesPath, replayPath, resultsPath st
 	if err := decode(resultsPath, &specList); err != nil {
 		return ctx, err
 	}
+	var index evidenceIndex
+	var tests map[string]bool
+	if evidencePath != "" {
+		if err := decode(evidencePath, &index); err != nil {
+			return ctx, err
+		}
+		names, err := goTestNames(testsPath)
+		if err != nil {
+			return ctx, err
+		}
+		tests = names
+	}
 	ctx = context{
-		exports: list,
-		suites:  set(suiteList.Suites),
-		phases:  set(phaseList.Phases),
-		replays: replayList.Suites,
-		specs:   specList.Specs,
+		exports:  list,
+		suites:   set(suiteList.Suites),
+		phases:   set(phaseList.Phases),
+		replays:  replayList.Suites,
+		specs:    specList.Specs,
+		evidence: index.Entries,
+		tests:    tests,
 	}
 	return ctx, nil
 }
 
-func decode(path string, target any) error {
+// goTestNames returns the test function names in the Go test files of dir.
+func goTestNames(dir string) (map[string]bool, error) {
+	names := map[string]bool{}
+	files, err := filepath.Glob(filepath.Join(dir, "*_test.go"))
+	if err != nil {
+		return names, err
+	}
+	for _, file := range files {
+		parsed, parseErr := parser.ParseFile(token.NewFileSet(), file, nil, 0)
+		if parseErr != nil {
+			return names, parseErr
+		}
+		for _, decl := range parsed.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if ok && fn.Recv == nil && strings.HasPrefix(fn.Name.Name, "Test") {
+				names[fn.Name.Name] = true
+			}
+		}
+	}
+	return names, nil
+}
+
+func validateEvidence(inv inventory, ctx context) []string {
+	expected := expectedEvidence(inv)
+	seen := map[string]bool{}
+	var problems []string
+	for _, row := range ctx.evidence {
+		problems = append(problems, validateEvidenceRow(row, expected, ctx, seen)...)
+	}
+	for identity := range expected {
+		if !seen[identity] {
+			problems = append(problems, identity+": has no evidence row")
+		}
+	}
+	return problems
+}
+
+func expectedEvidence(inv inventory) map[string]entry {
+	expected := map[string]entry{}
+	for _, item := range inv.Entries {
+		if item.Class == classKeep || item.Class == classRedesign {
+			expected[item.Module+"#"+item.Symbol] = item
+		}
+	}
+	return expected
+}
+
+func validateEvidenceRow(row evidenceRow, expected map[string]entry, ctx context, seen map[string]bool) []string {
+	identity := row.Module + "#" + row.Symbol
+	if seen[identity] {
+		return []string{"duplicate evidence row " + identity}
+	}
+	seen[identity] = true
+	item, ok := expected[identity]
+	if !ok {
+		return []string{identity + ": evidence row names an unknown identity"}
+	}
+	var problems []string
+	if row.Class != item.Class {
+		problems = append(problems, identity+": evidence class "+row.Class+" does not match "+item.Class)
+	}
+	switch item.Class {
+	case classKeep:
+		problems = append(problems, validateKeepEvidence(identity, row, item, ctx)...)
+	case classRedesign:
+		problems = append(problems, validateRedesignEvidence(identity, row, item)...)
+	}
+	return problems
+}
+
+func validateKeepEvidence(identity string, row evidenceRow, item entry, ctx context) []string {
+	var problems []string
+	if row.Decoder != item.Evidence.Decoder {
+		problems = append(problems, identity+": evidence decoder "+row.Decoder+" does not match "+item.Evidence.Decoder)
+	}
+	if !knownOracle(row.Oracle) {
+		problems = append(problems, identity+": unknown oracle "+row.Oracle)
+	}
+	if len(row.Positive) == 0 {
+		problems = append(problems, identity+": has no positive test")
+	}
+	if row.Oracle == oracleFieldSensitivity && !namesOneOf(row.Positive, harnessTests()...) {
+		problems = append(problems, identity+": field-sensitivity evidence needs a harness test")
+	}
+	if row.Oracle != oracleFieldSensitivity && strings.TrimSpace(row.Reason) == "" {
+		problems = append(problems, identity+": a non-property oracle needs a reason")
+	}
+	problems = append(problems, unknownTestNames(identity, row.Positive, ctx.tests)...)
+	problems = append(problems, unknownTestNames(identity, row.Negative, ctx.tests)...)
+	return problems
+}
+
+func validateRedesignEvidence(identity string, row evidenceRow, item entry) []string {
+	var problems []string
+	if row.Replacement != item.Evidence.Replacement || row.SpecTest != item.Evidence.SpecTest {
+		problems = append(problems, identity+": evidence does not name the inventory replacement and spec test")
+	}
+	return problems
+}
+
+func unknownTestNames(identity string, names []string, tests map[string]bool) []string {
+	var problems []string
+	for _, name := range names {
+		if !tests[name] {
+			problems = append(problems, identity+": unknown test "+name)
+		}
+	}
+	return problems
+}
+
+func knownOracle(name string) bool {
+	switch name {
+	case oracleFieldSensitivity, oracleDifferential, oracleExample:
+		return true
+	}
+	return false
+}
+
+func harnessTests() []string {
+	return []string{"TestKeptDecoderFieldSensitivity", "TestRealFileFieldSensitivity"}
+}
+
+func namesOneOf(names []string, wanted ...string) bool {
+	for _, name := range names {
+		if slices.Contains(wanted, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func decode(file string, target any) error {
 	// #nosec G304 -- The path is fixed under the repository root.
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(file)
 	if err != nil {
 		return err
 	}
@@ -204,10 +391,10 @@ func set(values []string) map[string]bool {
 }
 
 func validate(inv inventory, ctx context, mode string) []string {
-	var problems []string
 	if mode != classify && mode != closeMode {
 		return []string{"unknown mode " + mode}
 	}
+	var problems []string
 	if inv.SchemaVersion != versionBasic && inv.SchemaVersion != versionSchemas {
 		problems = append(problems, "unsupported schema version")
 	}
@@ -217,8 +404,17 @@ func validate(inv inventory, ctx context, mode string) []string {
 	if mode == closeMode && inv.SchemaVersion == versionSchemas && ctx.decoders == nil {
 		ctx.decoders = registeredDecoders()
 	}
+	problems = append(problems, validateEntries(inv, ctx, mode)...)
+	if mode == closeMode && inv.SchemaVersion == versionSchemas && ctx.evidence != nil {
+		problems = append(problems, validateEvidence(inv, ctx)...)
+	}
+	problems = append(problems, validateExports(inv, ctx)...)
+	return problems
+}
+
+func validateEntries(inv inventory, ctx context, mode string) []string {
+	var problems []string
 	identities := map[string]bool{}
-	covered := map[string]bool{}
 	decoders := map[string]bool{}
 	for _, item := range inv.Entries {
 		problems = append(problems, validateEntry(item, ctx, mode, inv.SchemaVersion)...)
@@ -230,8 +426,16 @@ func validate(inv inventory, ctx context, mode string) []string {
 			problems = append(problems, "duplicate entry "+identity)
 		}
 		identities[identity] = true
-		covered[identity] = true
 		problems = append(problems, trackDecoder(item, inv.SchemaVersion, decoders)...)
+	}
+	return problems
+}
+
+func validateExports(inv inventory, ctx context) []string {
+	var problems []string
+	covered := map[string]bool{}
+	for _, item := range inv.Entries {
+		covered[item.Module+"#"+item.Symbol] = true
 	}
 	for _, item := range ctx.exports.Exports {
 		identity := item.Module + "#" + item.Symbol
@@ -342,6 +546,7 @@ func validateKeep(item entry, ctx context, mode string, version int) []string {
 
 // validateDecoder checks the evidence of a version 2 keep entry: the name of the Go decoder that reads the schema.
 func validateDecoder(item entry, identity string, ctx context, mode string) []string {
+	var problems []string
 	name := strings.TrimSpace(item.Evidence.Decoder)
 	if name == "" {
 		return []string{identity + ": keep needs a decoder"}
@@ -349,10 +554,22 @@ func validateDecoder(item entry, identity string, ctx context, mode string) []st
 	if !decoderPattern.MatchString(name) {
 		return []string{identity + ": invalid decoder " + name}
 	}
-	if mode == closeMode && !ctx.decoders[name] {
-		return []string{identity + ": no registered decoder " + name}
+	if mode == closeMode {
+		canonical := canonicalDecoder(item)
+		if name != canonical {
+			problems = append(problems, identity+": decoder "+name+" is not the canonical decoder "+canonical)
+		}
 	}
-	return nil
+	if mode == closeMode && !ctx.decoders[name] {
+		problems = append(problems, identity+": no registered decoder "+name)
+	}
+	return problems
+}
+
+// canonicalDecoder derives the decoder name from the frozen identity: the module stem and the exported symbol.
+func canonicalDecoder(item entry) string {
+	base := path.Base(item.Module)
+	return strings.TrimSuffix(base, path.Ext(base)) + "." + item.Symbol
 }
 
 func registeredDecoders() map[string]bool {
@@ -370,6 +587,9 @@ func validateRedesign(item entry, ctx context, mode string) []string {
 	}
 	if mode == closeMode && !ctx.specs[item.Evidence.SpecTest] {
 		return []string{identity + ": redesign spec test has not passed"}
+	}
+	if mode == closeMode && ctx.tests != nil && !ctx.tests[item.Evidence.SpecTest] {
+		return []string{identity + ": redesign spec test " + item.Evidence.SpecTest + " does not exist"}
 	}
 	return nil
 }
