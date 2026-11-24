@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("# Guardrail block from the documented exa.config.toml example.\nenabled = false\ncheck_interval_iterations = 1\nscreen_final_output = true\n\n[[policies]]\npolicy_id = \"safety-policy\"\ndescription = \"Detect harmful content in agent output\"\nblueprint = \"guardrail/safety\"\nseverity = \"block\"\n")
