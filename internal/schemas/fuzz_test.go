@@ -11,50 +11,67 @@ import (
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
-func assertValueWithinLimits(t *testing.T, v schemas.Value, depth int, limits schemas.Limits) {
-	t.Helper()
+// valueWithinLimits checks a decoded value against the published limits. The root value has depth 0.
+func valueWithinLimits(v schemas.Value, depth int, limits schemas.Limits) error {
 	if depth > limits.MaxNestingDepth {
-		t.Fatalf("decoded value depth %d exceeds limit %d", depth, limits.MaxNestingDepth)
+		return fmt.Errorf("decoded value depth %d exceeds limit %d", depth, limits.MaxNestingDepth)
 	}
+	var children []schemas.Value
 	switch v.Kind {
 	case schemas.KindList:
 		if len(v.Items) > limits.MaxCollectionEntries {
-			t.Fatalf("decoded list length %d exceeds limit %d", len(v.Items), limits.MaxCollectionEntries)
+			return fmt.Errorf("decoded list length %d exceeds limit %d", len(v.Items), limits.MaxCollectionEntries)
 		}
-		for _, item := range v.Items {
-			assertValueWithinLimits(t, item, depth+1, limits)
-		}
+		children = v.Items
 	case schemas.KindMap:
 		if len(v.Fields) > limits.MaxCollectionEntries {
-			t.Fatalf("decoded map length %d exceeds limit %d", len(v.Fields), limits.MaxCollectionEntries)
+			return fmt.Errorf("decoded map length %d exceeds limit %d", len(v.Fields), limits.MaxCollectionEntries)
 		}
 		for _, item := range v.Fields {
-			assertValueWithinLimits(t, item, depth+1, limits)
+			children = append(children, item)
 		}
 	default:
 	}
+	for _, item := range children {
+		if err := valueWithinLimits(item, depth+1, limits); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// frontDoorViolation decodes data twice and reports the first property that a front door breaks: a different
+// result for the same bytes, or a decoded value that is larger or deeper than the limits allow.
+func frontDoorViolation(
+	data []byte, decode func([]byte, schemas.Limits) (schemas.Value, error), limits schemas.Limits,
+) error {
+	v1, err1 := decode(data, limits)
+	v2, err2 := decode(data, limits)
+	if (err1 == nil) != (err2 == nil) {
+		return fmt.Errorf("non-deterministic error presence: %w", errors.Join(err1, err2))
+	}
+	if err1 != nil {
+		if err1.Error() != err2.Error() {
+			return fmt.Errorf("non-deterministic error text: %q vs %q", err1.Error(), err2.Error())
+		}
+		return nil
+	}
+	if len(data) > limits.MaxDocumentBytes {
+		return fmt.Errorf("decoded input of %d bytes past MaxDocumentBytes=%d", len(data), limits.MaxDocumentBytes)
+	}
+	if err := valueWithinLimits(v1, 0, limits); err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(v1, v2) {
+		return errors.New("non-deterministic decoded value for identical input")
+	}
+	return nil
 }
 
 func runFrontDoorFuzz(t *testing.T, data []byte, decode func([]byte, schemas.Limits) (schemas.Value, error)) {
 	t.Helper()
-	limits := schemas.DefaultLimits()
-	v1, err1 := decode(data, limits)
-	v2, err2 := decode(data, limits)
-	if (err1 == nil) != (err2 == nil) {
-		t.Fatalf("non-deterministic error presence: first=%v second=%v", err1, err2)
-	}
-	if err1 != nil {
-		if err1.Error() != err2.Error() {
-			t.Fatalf("non-deterministic error text: %q vs %q", err1.Error(), err2.Error())
-		}
-		return
-	}
-	if len(data) > limits.MaxDocumentBytes {
-		t.Fatalf("decoded input of %d bytes past MaxDocumentBytes=%d", len(data), limits.MaxDocumentBytes)
-	}
-	assertValueWithinLimits(t, v1, 0, limits)
-	if !reflect.DeepEqual(v1, v2) {
-		t.Fatalf("non-deterministic decoded value for identical input")
+	if err := frontDoorViolation(data, decode, schemas.DefaultLimits()); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -89,6 +106,12 @@ type frontDoorCase struct {
 	deepPrefix  string
 	deepSuffix  string
 	syntaxError string
+}
+
+// nested returns a document whose innermost value sits at the given depth below the root.
+func (tc frontDoorCase) nested(depth int) []byte {
+	open, closing := strings.Repeat("[", depth-1), strings.Repeat("]", depth-1)
+	return []byte(tc.deepPrefix + open + "7" + closing + tc.deepSuffix)
 }
 
 func frontDoorCases() []frontDoorCase {
@@ -129,10 +152,7 @@ func TestFrontDoorFuzzBoundarySeeds(t *testing.T) {
 	for _, tc := range frontDoorCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			nested := func(depth int) []byte {
-				open, closing := strings.Repeat("[", depth-1), strings.Repeat("]", depth-1)
-				return []byte(tc.deepPrefix + open + "7" + closing + tc.deepSuffix)
-			}
+			nested := tc.nested
 			atLimit := nested(limits.MaxNestingDepth)
 			got, err := tc.decode(atLimit, limits)
 			if err != nil {
@@ -162,5 +182,33 @@ func assertFrontDoorIssue(t *testing.T, err error, code schemas.IssueCode) {
 	var validation *schemas.ValidationError
 	if !errors.As(err, &validation) || len(validation.Issues) != 1 || validation.Issues[0].Code != code {
 		t.Fatalf("got %v, want one %q issue", err, code)
+	}
+}
+
+// TestFrontDoorOracleDetectsADepthRegression shows that the fuzz oracle accepts a document at the published depth,
+// accepts the limit rejection above it, and reports a decoder that lets a deeper value through.
+func TestFrontDoorOracleDetectsADepthRegression(t *testing.T) {
+	t.Parallel()
+	limits := schemas.DefaultLimits()
+	const extraDepth = 5
+	for _, tc := range frontDoorCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			for _, depth := range []int{limits.MaxNestingDepth, limits.MaxNestingDepth + 1} {
+				if err := frontDoorViolation(tc.nested(depth), tc.decode, limits); err != nil {
+					t.Errorf("depth %d: the oracle reported a violation for the published decoder: %v", depth, err)
+				}
+			}
+			widened := func(data []byte, in schemas.Limits) (schemas.Value, error) {
+				in.MaxNestingDepth += extraDepth
+				return tc.decode(data, in)
+			}
+			if err := frontDoorViolation(tc.nested(limits.MaxNestingDepth+1), widened, limits); err == nil {
+				t.Error("the oracle accepted a decoder that returns a value deeper than the limit")
+			}
+			if err := frontDoorViolation(tc.nested(limits.MaxNestingDepth), widened, limits); err != nil {
+				t.Errorf("a regression above the limit must not change a value at the limit: %v", err)
+			}
+		})
 	}
 }
