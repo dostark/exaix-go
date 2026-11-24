@@ -428,39 +428,99 @@ func TestCloseRejectsDecoderAssignedToTheWrongIdentity(t *testing.T) {
 	}
 }
 
-func TestCloseRejectsMissingEvidenceRow(t *testing.T) {
-	item := v2Keep()
+func evidenceContext(rows ...evidenceRow) context {
 	ctx := v2Context()
-	ctx.evidence = []evidenceRow{}
+	ctx.evidenceLoaded = true
+	ctx.evidence = evidenceIndex{SchemaVersion: evidenceVersion, Area: "schemas", Entries: rows}
+	return ctx
+}
+
+func keepEvidenceRow(item entry) evidenceRow {
+	return evidenceRow{
+		Module: item.Module, Symbol: item.Symbol, Class: classKeep, Decoder: "config.ConfigSchema",
+		Oracle: oracleFieldSensitivity, Positive: []string{"TestKeptDecoderFieldSensitivity"},
+	}
+}
+
+func TestCloseRejectsMissingEvidenceRow(t *testing.T) {
+	ctx := evidenceContext()
 	ctx.tests = map[string]bool{"TestKeptDecoderFieldSensitivity": true}
-	if problems := validate(v2Inventory(item), ctx, closeMode); !has(problems, "has no evidence row") {
+	if problems := validate(v2Inventory(v2Keep()), ctx, closeMode); !has(problems, "has no evidence row") {
 		t.Fatalf("missing evidence: %v", problems)
+	}
+}
+
+func TestCloseRejectsEmptyEvidenceIndex(t *testing.T) {
+	ctx := v2Context()
+	ctx.evidenceLoaded = true
+	ctx.evidence = evidenceIndex{}
+	problems := validate(v2Inventory(v2Keep()), ctx, closeMode)
+	if !has(problems, "unsupported evidence schema version") || !has(problems, "has no evidence row") {
+		t.Fatalf("an empty index must fail on its version and its rows: %v", problems)
+	}
+}
+
+func TestCloseRejectsEvidenceFromAnotherArea(t *testing.T) {
+	item := v2Keep()
+	ctx := evidenceContext(keepEvidenceRow(item))
+	ctx.evidence.Area = "other"
+	ctx.tests = map[string]bool{"TestKeptDecoderFieldSensitivity": true}
+	if problems := validate(v2Inventory(item), ctx, closeMode); !has(problems, "evidence area") {
+		t.Fatalf("an evidence file for another area: %v", problems)
+	}
+}
+
+func TestCloseRejectsAForeignEvidenceVersion(t *testing.T) {
+	item := v2Keep()
+	ctx := evidenceContext(keepEvidenceRow(item))
+	ctx.evidence.SchemaVersion = 2
+	ctx.tests = map[string]bool{"TestKeptDecoderFieldSensitivity": true}
+	if problems := validate(v2Inventory(item), ctx, closeMode); !has(problems, "unsupported evidence schema version") {
+		t.Fatalf("an evidence file of another version: %v", problems)
 	}
 }
 
 func TestCloseRejectsUnknownEvidenceTest(t *testing.T) {
 	item := v2Keep()
-	ctx := v2Context()
-	ctx.tests = map[string]bool{}
-	ctx.evidence = []evidenceRow{{
+	ctx := evidenceContext(evidenceRow{
 		Module: item.Module, Symbol: item.Symbol, Class: classKeep, Decoder: "config.ConfigSchema",
 		Oracle: oracleFieldSensitivity, Positive: []string{"TestMissing"},
-	}}
+	})
+	ctx.tests = map[string]bool{}
 	if problems := validate(v2Inventory(item), ctx, closeMode); !has(problems, "unknown test TestMissing") {
 		t.Fatalf("an evidence name that no test defines: %v", problems)
 	}
 }
 
-func TestCloseRejectsEvidenceForAnUnknownIdentity(t *testing.T) {
+func TestCloseRejectsDuplicateEvidenceRow(t *testing.T) {
 	item := v2Keep()
-	ctx := v2Context()
+	row := keepEvidenceRow(item)
+	ctx := evidenceContext(row, row)
 	ctx.tests = map[string]bool{"TestKeptDecoderFieldSensitivity": true}
-	ctx.evidence = []evidenceRow{{
+	if problems := validate(v2Inventory(item), ctx, closeMode); !has(problems, "duplicate evidence row") {
+		t.Fatalf("a duplicate evidence row: %v", problems)
+	}
+}
+
+func TestCloseRejectsEvidenceWithAMismatchedClass(t *testing.T) {
+	item := v2Keep()
+	row := keepEvidenceRow(item)
+	row.Class = classRedesign
+	ctx := evidenceContext(row)
+	ctx.tests = map[string]bool{"TestKeptDecoderFieldSensitivity": true}
+	if problems := validate(v2Inventory(item), ctx, closeMode); !has(problems, "does not match") {
+		t.Fatalf("an evidence class that differs from the inventory: %v", problems)
+	}
+}
+
+func TestCloseRejectsEvidenceForAnUnknownIdentity(t *testing.T) {
+	ctx := evidenceContext(evidenceRow{
 		Module: "packages/schemas/src/other.ts", Symbol: "Other", Class: classKeep,
 		Decoder: "other.Other", Oracle: oracleFieldSensitivity,
 		Positive: []string{"TestKeptDecoderFieldSensitivity"},
-	}}
-	if problems := validate(v2Inventory(item), ctx, closeMode); !has(problems, "unknown identity") {
+	})
+	ctx.tests = map[string]bool{"TestKeptDecoderFieldSensitivity": true}
+	if problems := validate(v2Inventory(v2Keep()), ctx, closeMode); !has(problems, "unknown identity") {
 		t.Fatalf("an evidence row for a non-frozen identity: %v", problems)
 	}
 }
@@ -469,13 +529,94 @@ func TestCloseRejectsStaleRedesignSpecTest(t *testing.T) {
 	item := baseEntry()
 	item.Class = classRedesign
 	item.Evidence = evidence{Replacement: "Run", SpecTest: "TestSpec"}
-	ctx := contextFor()
-	ctx.tests = map[string]bool{}
-	ctx.evidence = []evidenceRow{{
+	ctx := evidenceContext(evidenceRow{
 		Module: item.Module, Symbol: item.Symbol, Class: classRedesign,
 		Replacement: "Run", SpecTest: "TestSpec",
-	}}
+	})
+	ctx.tests = map[string]bool{}
 	if problems := validate(v2Inventory(item), ctx, closeMode); !has(problems, "does not exist") {
 		t.Fatalf("a spec test name that no test defines must fail closure: %v", problems)
+	}
+}
+
+func TestCloseRejectsANonPropertyRowWithoutAReason(t *testing.T) {
+	item := v2Keep()
+	row := keepEvidenceRow(item)
+	row.Oracle = oracleExample
+	row.Mentions = "config.ConfigSchema"
+	ctx := evidenceContext(row)
+	ctx.tests = map[string]bool{"TestKeptDecoderFieldSensitivity": true}
+	ctx.testBodies = map[string]string{"TestKeptDecoderFieldSensitivity": "config.ConfigSchema"}
+	if problems := validate(v2Inventory(item), ctx, closeMode); !has(problems, "needs a reason") {
+		t.Fatalf("a non-property row without a reason: %v", problems)
+	}
+}
+
+func TestCloseRejectsAFieldRowWithoutAHarnessTest(t *testing.T) {
+	item := v2Keep()
+	row := keepEvidenceRow(item)
+	row.Positive = []string{"TestRealConfigurationFilesDecode"}
+	ctx := evidenceContext(row)
+	ctx.tests = map[string]bool{"TestRealConfigurationFilesDecode": true}
+	if problems := validate(v2Inventory(item), ctx, closeMode); !has(problems, "needs a harness test") {
+		t.Fatalf("a field-sensitivity row without a harness test: %v", problems)
+	}
+}
+
+func TestNonFieldEvidenceNeedsAMentionedTest(t *testing.T) {
+	item := v2Keep()
+	row := keepEvidenceRow(item)
+	row.Oracle = oracleExample
+	row.Reason = "a TOML front door"
+	row.Positive = []string{"TestRunStateTransitionTableIsClosed"}
+	ctx := evidenceContext(row)
+	ctx.tests = map[string]bool{"TestRunStateTransitionTableIsClosed": true}
+	ctx.testBodies = map[string]string{"TestRunStateTransitionTableIsClosed": "unrelated body"}
+	if problems := validate(v2Inventory(item), ctx, closeMode); !has(problems, "mentions") {
+		t.Fatalf("an unrelated test must not stand as evidence: %v", problems)
+	}
+	ctx.testBodies = map[string]string{"TestRunStateTransitionTableIsClosed": "config.ConfigSchema"}
+	if problems := validate(v2Inventory(item), ctx, closeMode); len(problems) > 0 {
+		t.Fatalf("a test that names the decoder must pass: %v", problems)
+	}
+}
+
+func TestGoTestNamesRejectsAMissingDirectory(t *testing.T) {
+	if _, _, err := goTestNames(filepath.Join(t.TempDir(), "missing")); err == nil {
+		t.Fatal("a missing test directory must fail")
+	}
+}
+
+func TestGoTestNamesRejectsAnEmptyDirectory(t *testing.T) {
+	if _, _, err := goTestNames(t.TempDir()); err == nil {
+		t.Fatal("a test directory without test files must fail")
+	}
+}
+
+func TestEmptyEvidenceIndexFailsClosure(t *testing.T) {
+	root := repoRoot(t)
+	dir := filepath.Join(root, "port", "inventory")
+	inv, err := loadInventory(filepath.Join(dir, "schemas.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty := filepath.Join(t.TempDir(), "evidence.json")
+	if writeErr := os.WriteFile(empty, []byte("{}\n"), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	ctx, err := loadContext(
+		filepath.Join(dir, "schemas_exports.json"),
+		filepath.Join(dir, "suites.json"),
+		filepath.Join(dir, "phases.json"),
+		filepath.Join(dir, "replay.json"),
+		filepath.Join(dir, "specs.json"),
+		empty,
+		filepath.Join(root, "internal", "schemas"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if problems := validate(inv, ctx, closeMode); !has(problems, "has no evidence row") {
+		t.Fatalf("an empty evidence index must fail closure: %v", problems)
 	}
 }

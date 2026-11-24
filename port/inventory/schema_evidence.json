@@ -134,7 +134,7 @@
       "symbol": "ConfigSchema",
       "class": "keep",
       "decoder": "config.ConfigSchema",
-      "oracle": "example",
+      "oracle": "differential",
       "positive": [
         "TestDecodeConfigMatchesTypeScriptReference",
         "TestRealConfigurationFilesDecode"
@@ -265,12 +265,13 @@
       "decoder": "context_budget.ContextSegmentKindSchema",
       "oracle": "example",
       "positive": [
-        "TestDogfoodContextSchemas"
+        "TestContextBudgetDecisionSchema"
       ],
       "negative": [
-        "TestDogfoodContextSchemas"
+        "TestContextBudgetDecisionSchema"
       ],
-      "reason": "A scalar or value decoder has no authored field to vary; its example test covers the accepted and rejected values."
+      "reason": "A scalar or value decoder has no authored field to vary; its example test covers the accepted and rejected values.",
+      "mentions": "budgetKindSchema"
     },
     {
       "module": "packages/schemas/src/flow.ts",
@@ -500,7 +501,8 @@
       "negative": [
         "TestProvingDecoderContracts"
       ],
-      "reason": "TOML front door; the source fixture test and the issue-path test cover the values."
+      "reason": "TOML front door; the source fixture test and the issue-path test cover the values.",
+      "mentions": "guardrailDecoder"
     },
     {
       "module": "packages/schemas/src/guardrail.ts",
@@ -521,7 +523,8 @@
       "negative": [
         "TestProvingDecoderContracts"
       ],
-      "reason": "TOML front door; the source fixture test and the issue-path test cover the values."
+      "reason": "TOML front door; the source fixture test and the issue-path test cover the values.",
+      "mentions": "policyDecoder"
     },
     {
       "module": "packages/schemas/src/guardrail.ts",
@@ -535,7 +538,8 @@
       "negative": [
         "TestProvingDecoderContracts"
       ],
-      "reason": "A scalar enum has no authored field to vary; the source fixture and the rejection test cover the value."
+      "reason": "A scalar enum has no authored field to vary; the source fixture and the rejection test cover the value.",
+      "mentions": "severityDecoder"
     },
     {
       "module": "packages/schemas/src/guardrail.ts",
@@ -1383,7 +1387,8 @@
       "negative": [
         "TestProvingDecoderContracts"
       ],
-      "reason": "A scalar enum has no authored field to vary; the source fixture and the rejection test cover the value."
+      "reason": "A scalar enum has no authored field to vary; the source fixture and the rejection test cover the value.",
+      "mentions": "permissionDecoder"
     },
     {
       "module": "packages/schemas/src/otel_export.ts",
@@ -2202,7 +2207,8 @@
       "negative": [
         "TestProvingDecoderContracts"
       ],
-      "reason": "A step manifest carries a YAML block; the source fixture and the boundary test cover the values."
+      "reason": "A step manifest carries a YAML block; the source fixture and the boundary test cover the values.",
+      "mentions": "manifestDecoder"
     },
     {
       "module": "packages/schemas/src/streaming_event.ts",
@@ -2350,7 +2356,8 @@
       "negative": [
         "TestVotingGroupConfigRejections"
       ],
-      "reason": "A scalar enum has no authored field to vary; the voting tests cover the accepted and rejected values."
+      "reason": "A scalar enum has no authored field to vary; the voting tests cover the accepted and rejected values.",
+      "mentions": "VotingStrategy"
     }
   ]
 }

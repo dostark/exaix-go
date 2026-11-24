@@ -45,6 +45,10 @@ The schemas area records the named tests that exercise each frozen identity in
 
 A redesign row names the replacement and the spec test that proves it. `close` requires
 every listed test to exist in the Go test tree and every spec test to appear in the results.
+A non-field row must also name a positive test whose body contains the decoder name, or a
+`mentions` token that the body contains. The token links a grouped test to the decoder.
+The index declares `schema_version: 1` and the inventory area; a different version or area
+fails closure.
 
 The example is [example.json](example.json). It keeps
 `packages/core/src/planning/delegate_brief.ts:parseAcceptanceFromContent` through the

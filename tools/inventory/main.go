@@ -35,6 +35,7 @@ const (
 	oracleFieldSensitivity = "field-sensitivity"
 	oracleDifferential     = "differential"
 	oracleExample          = "example"
+	evidenceVersion        = 1
 )
 
 // decoderPattern is the name of a decoder: the file stem of its module and the exported symbol.
@@ -79,6 +80,7 @@ type evidenceRow struct {
 	Oracle      string   `json:"oracle"`
 	Positive    []string `json:"positive"`
 	Negative    []string `json:"negative"`
+	Mentions    string   `json:"mentions"`
 	Reason      string   `json:"reason"`
 }
 
@@ -125,14 +127,16 @@ type specs struct {
 }
 
 type context struct {
-	exports  exports
-	suites   map[string]bool
-	phases   map[string]bool
-	replays  map[string]replay
-	specs    map[string]bool
-	decoders map[string]bool
-	evidence []evidenceRow
-	tests    map[string]bool
+	exports        exports
+	suites         map[string]bool
+	phases         map[string]bool
+	replays        map[string]replay
+	specs          map[string]bool
+	decoders       map[string]bool
+	evidence       evidenceIndex
+	evidenceLoaded bool
+	tests          map[string]bool
+	testBodies     map[string]string
 }
 
 func main() {
@@ -220,55 +224,102 @@ func loadContext(exportsPath, suitesPath, phasesPath, replayPath, resultsPath, e
 	}
 	var index evidenceIndex
 	var tests map[string]bool
+	var bodies map[string]string
 	if evidencePath != "" {
 		if err := decode(evidencePath, &index); err != nil {
 			return ctx, err
 		}
-		names, err := goTestNames(testsPath)
+		names, bodyText, err := goTestNames(testsPath)
 		if err != nil {
 			return ctx, err
 		}
-		tests = names
+		tests, bodies = names, bodyText
 	}
 	ctx = context{
-		exports:  list,
-		suites:   set(suiteList.Suites),
-		phases:   set(phaseList.Phases),
-		replays:  replayList.Suites,
-		specs:    specList.Specs,
-		evidence: index.Entries,
-		tests:    tests,
+		exports:        list,
+		suites:         set(suiteList.Suites),
+		phases:         set(phaseList.Phases),
+		replays:        replayList.Suites,
+		specs:          specList.Specs,
+		evidence:       index,
+		evidenceLoaded: evidencePath != "",
+		tests:          tests,
+		testBodies:     bodies,
 	}
 	return ctx, nil
 }
 
-// goTestNames returns the test function names in the Go test files of dir.
-func goTestNames(dir string) (map[string]bool, error) {
-	names := map[string]bool{}
+// goTestNames returns the test function names and bodies in the Go test files of dir.
+func goTestNames(dir string) (names map[string]bool, bodies map[string]string, err error) {
+	files, err := testFiles(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	names = map[string]bool{}
+	bodies = map[string]string{}
+	for _, file := range files {
+		if err := parseTestFile(file, names, bodies); err != nil {
+			return nil, nil, err
+		}
+	}
+	return names, bodies, nil
+}
+
+func testFiles(dir string) ([]string, error) {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return nil, fmt.Errorf("test directory %s: %w", dir, err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("test path %s is not a directory", dir)
+	}
 	files, err := filepath.Glob(filepath.Join(dir, "*_test.go"))
 	if err != nil {
-		return names, err
+		return nil, err
 	}
-	for _, file := range files {
-		parsed, parseErr := parser.ParseFile(token.NewFileSet(), file, nil, 0)
-		if parseErr != nil {
-			return names, parseErr
+	if len(files) == 0 {
+		return nil, fmt.Errorf("no Go test files in %s", dir)
+	}
+	return files, nil
+}
+
+func parseTestFile(file string, names map[string]bool, bodies map[string]string) error {
+	// #nosec G304 -- The test directory is a tool flag under the repository root.
+	src, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	fset := token.NewFileSet()
+	parsed, err := parser.ParseFile(fset, file, src, 0)
+	if err != nil {
+		return err
+	}
+	for _, decl := range parsed.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Recv != nil || !strings.HasPrefix(fn.Name.Name, "Test") {
+			continue
 		}
-		for _, decl := range parsed.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if ok && fn.Recv == nil && strings.HasPrefix(fn.Name.Name, "Test") {
-				names[fn.Name.Name] = true
-			}
+		names[fn.Name.Name] = true
+		if fn.Body != nil {
+			start := fset.Position(fn.Body.Pos()).Offset
+			end := fset.Position(fn.Body.End()).Offset
+			bodies[fn.Name.Name] = string(src[start:end])
 		}
 	}
-	return names, nil
+	return nil
 }
 
 func validateEvidence(inv inventory, ctx context) []string {
+	var problems []string
+	if ctx.evidence.SchemaVersion != evidenceVersion {
+		problems = append(problems, fmt.Sprintf("unsupported evidence schema version %d", ctx.evidence.SchemaVersion))
+	}
+	if ctx.evidence.Area != inv.Area {
+		problems = append(problems, "evidence area "+ctx.evidence.Area+" does not match "+inv.Area)
+	}
 	expected := expectedEvidence(inv)
 	seen := map[string]bool{}
-	var problems []string
-	for _, row := range ctx.evidence {
+	for _, row := range ctx.evidence.Entries {
 		problems = append(problems, validateEvidenceRow(row, expected, ctx, seen)...)
 	}
 	for identity := range expected {
@@ -326,8 +377,13 @@ func validateKeepEvidence(identity string, row evidenceRow, item entry, ctx cont
 	if row.Oracle == oracleFieldSensitivity && !namesOneOf(row.Positive, harnessTests()...) {
 		problems = append(problems, identity+": field-sensitivity evidence needs a harness test")
 	}
-	if row.Oracle != oracleFieldSensitivity && strings.TrimSpace(row.Reason) == "" {
-		problems = append(problems, identity+": a non-property oracle needs a reason")
+	if row.Oracle != oracleFieldSensitivity {
+		if strings.TrimSpace(row.Reason) == "" {
+			problems = append(problems, identity+": a non-property oracle needs a reason")
+		}
+		if !evidenceMentions(row, ctx.testBodies) {
+			problems = append(problems, identity+": no positive test mentions "+mentionToken(row))
+		}
 	}
 	problems = append(problems, unknownTestNames(identity, row.Positive, ctx.tests)...)
 	problems = append(problems, unknownTestNames(identity, row.Negative, ctx.tests)...)
@@ -340,6 +396,24 @@ func validateRedesignEvidence(identity string, row evidenceRow, item entry) []st
 		problems = append(problems, identity+": evidence does not name the inventory replacement and spec test")
 	}
 	return problems
+}
+
+// evidenceMentions reports whether a positive test body names the decoder or the declared mention token.
+func evidenceMentions(row evidenceRow, bodies map[string]string) bool {
+	mention := mentionToken(row)
+	for _, name := range row.Positive {
+		if strings.Contains(bodies[name], mention) {
+			return true
+		}
+	}
+	return false
+}
+
+func mentionToken(row evidenceRow) string {
+	if mention := strings.TrimSpace(row.Mentions); mention != "" {
+		return mention
+	}
+	return row.Decoder
 }
 
 func unknownTestNames(identity string, names []string, tests map[string]bool) []string {
@@ -405,7 +479,7 @@ func validate(inv inventory, ctx context, mode string) []string {
 		ctx.decoders = registeredDecoders()
 	}
 	problems = append(problems, validateEntries(inv, ctx, mode)...)
-	if mode == closeMode && inv.SchemaVersion == versionSchemas && ctx.evidence != nil {
+	if mode == closeMode && inv.SchemaVersion == versionSchemas && ctx.evidenceLoaded {
 		problems = append(problems, validateEvidence(inv, ctx)...)
 	}
 	problems = append(problems, validateExports(inv, ctx)...)

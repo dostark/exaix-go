@@ -3,6 +3,7 @@ package schemas
 import (
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -877,10 +878,11 @@ func fixConfigAndProviders(opt *sensitivity, schema string) {
 }
 
 type evidenceRow struct {
-	Class   string `json:"class"`
-	Decoder string `json:"decoder"`
-	Oracle  string `json:"oracle"`
-	Reason  string `json:"reason"`
+	Class    string   `json:"class"`
+	Decoder  string   `json:"decoder"`
+	Oracle   string   `json:"oracle"`
+	Positive []string `json:"positive"`
+	Reason   string   `json:"reason"`
 }
 
 // TestKeptHarnessMatchesEvidenceIndex keeps the evidence index and the harness in step. Every recorded
@@ -890,6 +892,14 @@ func TestKeptHarnessMatchesEvidenceIndex(t *testing.T) {
 
 	rows := readEvidenceRows(t)
 	harness := harnessSchemas()
+	typed := map[string]bool{}
+	for _, subject := range keptSubjects() {
+		typed[subject.schema] = true
+	}
+	realFiles := map[string]bool{}
+	for _, kind := range realFileKinds() {
+		realFiles[kind.schema] = true
+	}
 	recorded := map[string]bool{}
 	for _, row := range rows {
 		if row.Class != "keep" {
@@ -897,19 +907,35 @@ func TestKeptHarnessMatchesEvidenceIndex(t *testing.T) {
 		}
 		if row.Oracle == "field-sensitivity" {
 			recorded[row.Decoder] = true
-			if !harness[row.Decoder] {
-				t.Errorf("%s claims field sensitivity but the harness does not run it", row.Decoder)
-			}
+			checkFieldRow(t, row, harness, typed, realFiles)
 			continue
 		}
-		if row.Reason == "" {
-			t.Errorf("%s has the %s oracle and no reason", row.Decoder, row.Oracle)
-		}
+		checkNonFieldRow(t, row)
 	}
 	for decoder := range harness {
 		if !recorded[decoder] {
 			t.Errorf("the harness runs %s but the evidence index does not record field sensitivity", decoder)
 		}
+	}
+}
+
+func checkFieldRow(t *testing.T, row evidenceRow, harness, typed, realFiles map[string]bool) {
+	t.Helper()
+	if !harness[row.Decoder] {
+		t.Errorf("%s claims field sensitivity but the harness does not run it", row.Decoder)
+	}
+	if typed[row.Decoder] && !slices.Contains(row.Positive, "TestKeptDecoderFieldSensitivity") {
+		t.Errorf("%s is a typed subject but does not name the typed harness test", row.Decoder)
+	}
+	if realFiles[row.Decoder] && !slices.Contains(row.Positive, "TestRealFileFieldSensitivity") {
+		t.Errorf("%s is a real-file kind but does not name the real-file harness test", row.Decoder)
+	}
+}
+
+func checkNonFieldRow(t *testing.T, row evidenceRow) {
+	t.Helper()
+	if row.Reason == "" {
+		t.Errorf("%s has the %s oracle and no reason", row.Decoder, row.Oracle)
 	}
 }
 
