@@ -1,7 +1,5 @@
 package schemas
 
-import "time"
-
 const (
 	// Config keys.
 	keySegmentID         = "segmentId"
@@ -67,7 +65,9 @@ type ContextBudgetDecision struct {
 	OriginalTokens  int
 	ResultingTokens int
 	Reason          string
-	CreatedAt       string
+	// CreatedAt is absent when the document omits the time. The consumer that records the decision supplies
+	// the time of recording, so the decoder returns the same value for the same bytes.
+	CreatedAt Field[string]
 }
 
 // ContextBudgetSnapshot records the full budgeting snapshot for one step.
@@ -103,12 +103,7 @@ func decodeContextBudgetDecisionValue(val Value, base Path) (ContextBudgetDecisi
 	out.OriginalTokens, issues = requireIntBounded(kept, keyOriginalTokens, minInt(0), base, issues)
 	out.ResultingTokens, issues = requireIntBounded(kept, keyResultingTokens, minInt(0), base, issues)
 	out.Reason, issues = requireBounded(kept, keyReason, 1, 0, base, issues)
-	createdAt, issues := optionalDateTime(kept, keyCreatedAtCamel, base, issues)
-	if createdAt.IsSet() {
-		out.CreatedAt = createdAt.Value
-	} else {
-		out.CreatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	}
+	out.CreatedAt, issues = optionalDateTime(kept, keyCreatedAtCamel, base, issues)
 	if len(issues) > 0 {
 		return ContextBudgetDecision{}, &ValidationError{Issues: issues}
 	}

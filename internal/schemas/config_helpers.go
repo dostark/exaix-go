@@ -19,6 +19,8 @@ import (
 const (
 	// Names.
 	uuidLayout = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+	// DateTimePattern is the UTC date-time form with whole or fractional seconds.
+	dateTimePattern = `^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d+)?Z$`
 
 	// Messages.
 	msgInvalidDateTime   = "invalid datetime"
@@ -488,8 +490,13 @@ func isValidUUID(raw string) bool {
 	return true
 }
 
+// isValidDateTime accepts an ISO 8601 date-time in UTC with whole or fractional seconds and a four-digit year.
+// It rejects numeric offsets, comma fractions, lower-case designators and dates that do not exist.
 func isValidDateTime(raw string) bool {
-	_, err := time.Parse(time.RFC3339Nano, raw)
+	if !matchesPattern(dateTimePattern, raw) {
+		return false
+	}
+	_, err := time.Parse(time.DateOnly, raw[:len(time.DateOnly)])
 	return err == nil
 }
 

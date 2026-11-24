@@ -86,6 +86,12 @@ drop them, or `UnknownKeysPassthrough` to retain them. A field with type `Field[
 has state `StateAbsent` when the key is omitted, `StateNull` when the value is
 explicitly null, and `StateSet` when the value is present, including zero or false.
 
+A date-time field accepts a UTC time such as `2026-01-01T00:00:00Z` or `2026-01-01T00:00:00.123456Z`. It
+rejects numeric offsets, comma fractions, lower-case designators, a missing second and a date that does not
+exist. `DecodeTOML` returns an offset date-time as a UTC time that keeps the fractional seconds that the author
+wrote. A decoder never reads the clock: a context budget decision without `createdAt` decodes with an absent
+`CreatedAt`, and the consumer that records the decision supplies the time.
+
 The nested plan and portal knowledge reports are normalized. A report root, the QA coverage
 object and the QA coverage cases keep unknown keys. Every other nested object drops them, and
 an open map keeps every key. A decoder reports the issues for the entries of a map in

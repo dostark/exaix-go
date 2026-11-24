@@ -4,7 +4,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestAciDocSchemaRules(t *testing.T) {
@@ -113,6 +112,8 @@ func TestDogfoodContextSchemas(t *testing.T) {
 }
 
 const (
+	budgetSnapshotDoc = `{"traceId":"tr-1","stepId":"st-1","model":"m-1",` +
+		`"maxContextTokens":4096,"usedInputTokens":500}`
 	budgetKindSchema     = "context_budget.ContextSegmentKindSchema"
 	budgetDecisionSchema = "context_budget.ContextBudgetDecisionSchema"
 	budgetSnapshotSchema = "context_budget.ContextBudgetSnapshotSchema"
@@ -121,7 +122,7 @@ const (
 	authoredBudgetTime = "2026-01-02T03:04:05.123456789Z"
 )
 
-func wantBudgetDecision(createdAt string) ContextBudgetDecision {
+func wantBudgetDecision(createdAt Field[string]) ContextBudgetDecision {
 	return ContextBudgetDecision{
 		SegmentID: "seg-1", Kind: ContextSegmentKindSystem, Action: ContextBudgetActionKeep,
 		OriginalTokens: 50, ResultingTokens: 50, Reason: "required", CreatedAt: createdAt,
@@ -141,21 +142,12 @@ func TestContextBudgetDecisionSchema(t *testing.T) {
 	}
 	assertRejected(t, budgetKindSchema, `"unknown_segment"`, "invalid")
 
-	before := time.Now()
 	got, err := decodeAs[ContextBudgetDecision](t, budgetDecisionSchema, budgetDecisionDoc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	produced, parseErr := time.Parse(time.RFC3339Nano, got.CreatedAt)
-	if parseErr != nil || produced.Before(before) || produced.After(time.Now()) ||
-		!strings.HasSuffix(got.CreatedAt, "Z") {
-		t.Errorf("omitted createdAt: got %q, want a UTC timestamp from this decode", got.CreatedAt)
-	}
-	if want := wantBudgetDecision(got.CreatedAt); got != want {
-		t.Errorf("decision = %+v, want %+v", got, want)
+	if want := wantBudgetDecision(Absent[string]()); err != nil || got != want {
+		t.Fatalf("decision without createdAt: got %+v, want %+v, error %v", got, want, err)
 	}
 	got, err = decodeAs[ContextBudgetDecision](t, budgetDecisionSchema, authoredBudgetDecisionDoc())
-	if want := wantBudgetDecision(authoredBudgetTime); err != nil || got != want {
+	if want := wantBudgetDecision(Set(authoredBudgetTime)); err != nil || got != want {
 		t.Fatalf("authored decision: got %+v, want %+v, error %v", got, want, err)
 	}
 	assertRejected(t, budgetDecisionSchema, strings.Replace(budgetDecisionDoc, `"keep"`, `"delete"`, 1), "action")
@@ -172,7 +164,8 @@ func TestContextBudgetSnapshotSchema(t *testing.T) {
 	withDecision := strings.TrimSuffix(snap, "}") + `,"decisions":[` + authoredBudgetDecisionDoc() + `],"durationMs":0}`
 	for range 2 {
 		got, decodeErr := decodeAs[ContextBudgetSnapshot](t, budgetSnapshotSchema, withDecision)
-		if decodeErr != nil || len(got.Decisions) != 1 || got.Decisions[0] != wantBudgetDecision(authoredBudgetTime) ||
+		wantDecision := wantBudgetDecision(Set(authoredBudgetTime))
+		if decodeErr != nil || len(got.Decisions) != 1 || got.Decisions[0] != wantDecision ||
 			got.DurationMs != Set(0) || got.TraceID != "tr-1" || got.StepID != "st-1" || got.Model != "m-1" ||
 			got.MaxContextTokens != 4096 || got.UsedInputTokens != 500 {
 			t.Errorf("snapshot with explicit decision: %+v, error %v", got, decodeErr)

@@ -116,7 +116,7 @@ func normalizeScalar(raw any) Value {
 	case float64:
 		return Value{Kind: KindFloat, Number: strconv.FormatFloat(item, 'g', -1, floatBits)}
 	case time.Time:
-		return Value{Kind: KindDatetime, Text: item.UTC().Format(time.RFC3339)}
+		return Value{Kind: KindDatetime, Text: item.UTC().Format(time.RFC3339Nano)}
 	case toml.LocalDateTime:
 		return Value{Kind: KindLocalDatetime, Text: item.String()}
 	case toml.LocalDate:

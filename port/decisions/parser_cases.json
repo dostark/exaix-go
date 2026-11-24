@@ -101,6 +101,29 @@
     },
     {
       "parser": "toml",
+      "id": "toml-offset-milliseconds",
+      "input": "a = 1979-05-27T07:32:00.123Z",
+      "path": ["a"],
+      "expected": {"kind": "datetime", "value": "1979-05-27T07:32:00.123Z"}
+    },
+    {
+      "parser": "toml",
+      "id": "toml-offset-microseconds",
+      "input": "a = 1979-05-27T07:32:00.999999Z",
+      "path": ["a"],
+      "expected": {"kind": "datetime", "value": "1979-05-27T07:32:00.999999Z"},
+      "d28": true,
+      "reference": {"kind": "datetime", "value": "1979-05-27T07:32:00.999Z"}
+    },
+    {
+      "parser": "toml",
+      "id": "toml-offset-converted",
+      "input": "a = 1979-05-27T07:32:00.25+01:00",
+      "path": ["a"],
+      "expected": {"kind": "datetime", "value": "1979-05-27T06:32:00.25Z"}
+    },
+    {
+      "parser": "toml",
       "id": "toml-local-datetime",
       "input": "a = 1979-05-27T07:32:00",
       "path": ["a"],
