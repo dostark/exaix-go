@@ -100,6 +100,19 @@ events. Each form rejects unknown keys.
 - A security event records version 1 of the decision reference, the optional effect reference, the
   policy revision, the outcome and the cause.
 
+## Retrieved memory and content trust
+
+Retrieved text is data. It is never an instruction, whatever its level. The `Trust` field of a
+decoded memory learning or update proposal holds a `leaf.ContentTrust` level: `untrusted`,
+`reviewed_untrusted` or `operator_authored`. The decoders derive the level from the review record
+and never from a claim in the document. They return `reviewed_untrusted` only for a proposal
+that has status `approved`, a person as reviewer and a review time. Every other document,
+including each stored learning and each proposal that automation approved, is `untrusted`.
+A document member that names a trust level is an unknown key and is dropped. Only the consuming
+boundary assigns `operator_authored`, from an authenticated operator source. A document written
+before the classification existed decodes as `untrusted`, so a missing field fails closed.
+Authorization of retrieval stays with the consuming memory boundary.
+
 ## Security and the Factory lifecycle
 
 Every change has three design inputs: the Exaix behavior it preserves, the Factory

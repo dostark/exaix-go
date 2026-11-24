@@ -43,6 +43,7 @@ not restate it.
 | Attempt | One isolated execution of work. Each attempt has its own container. | [factory-model.md](factory-model.md#security-and-the-factory-lifecycle) |
 | Broker | The component that prepares verified inputs for an attempt and mediates approved egress. | [factory-model.md](factory-model.md#security-and-the-factory-lifecycle) |
 | Control | A numbered security requirement, for example SEC-01. A change names the controls that govern its operation. | [factory-model.md](factory-model.md#security-and-the-factory-lifecycle) |
+| Content trust | The level that tells a consumer how far it may rely on retrieved text. Retrieved text is data, never an instruction. A review records provenance and does not promote the text. | [factory-model.md](factory-model.md#retrieved-memory-and-content-trust) |
 | Effect | An external change that the system dispatches. Its intent is persisted before dispatch. | [factory-model.md](factory-model.md#security-and-the-factory-lifecycle) |
 
 ## Product terms

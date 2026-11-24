@@ -153,9 +153,10 @@ type LearningProvenance struct {
 	Project  Field[string]
 }
 
-// Learning is one stored learning.
+// Learning is one stored learning. Trust is untrusted: the stored document records no review.
 type Learning struct {
 	LearningProvenance
+	Trust        leaf.ContentTrust
 	ID           string
 	CreatedAt    string
 	Title        string
@@ -209,9 +210,11 @@ type GlobalMemory struct {
 	Statistics   GlobalMemoryStats
 }
 
-// ProposalLearning is the learning inside a memory update proposal.
+// ProposalLearning is the learning inside a memory update proposal. Trust is untrusted when the proposal stands
+// alone. The enclosing MemoryUpdateProposal sets it from its review.
 type ProposalLearning struct {
 	LearningProvenance
+	Trust        leaf.ContentTrust
 	ID           string
 	CreatedAt    string
 	Title        string
@@ -224,8 +227,10 @@ type ProposalLearning struct {
 	References   Field[[]LearningReference]
 }
 
-// MemoryUpdateProposal asks to change the memory.
+// MemoryUpdateProposal asks to change the memory. Trust is reviewed_untrusted only when a person approved the
+// proposal and recorded the review time. Every other proposal is untrusted, including one that automation approved.
 type MemoryUpdateProposal struct {
+	Trust         leaf.ContentTrust
 	ID            string
 	CreatedAt     string
 	Operation     leaf.MemoryOperation
@@ -483,6 +488,7 @@ func decodeLearningValue(val Value, base Path) (Learning, error) {
 	if len(issues) > 0 {
 		return Learning{}, &ValidationError{Issues: issues}
 	}
+	out.Trust = leaf.ContentTrustUntrusted
 	return out, nil
 }
 
@@ -584,6 +590,7 @@ func decodeProposalLearningValue(val Value, base Path) (ProposalLearning, error)
 	if len(issues) > 0 {
 		return ProposalLearning{}, &ValidationError{Issues: issues}
 	}
+	out.Trust = leaf.ContentTrustUntrusted
 	return out, nil
 }
 
@@ -615,5 +622,17 @@ func decodeMemoryUpdateProposalValue(val Value, base Path) (MemoryUpdateProposal
 	if len(issues) > 0 {
 		return MemoryUpdateProposal{}, &ValidationError{Issues: issues}
 	}
+	out.Trust = classifyProposal(out)
+	out.Learning.Trust = out.Trust
 	return out, nil
+}
+
+// classifyProposal derives the trust level from the review record only. A member of the document that names a
+// trust level is an unknown key and is dropped. Automation review gives no evidence of a person's review.
+func classifyProposal(p MemoryUpdateProposal) leaf.ContentTrust {
+	reviewedByPerson := p.ReviewedBy.IsSet() && p.ReviewedBy.Value == leaf.ReviewSourceUser && p.ReviewedAt.IsSet()
+	if p.Status == leaf.MemoryStatusApproved && reviewedByPerson {
+		return leaf.ContentTrustReviewedUntrusted
+	}
+	return leaf.ContentTrustUntrusted
 }

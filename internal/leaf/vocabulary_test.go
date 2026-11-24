@@ -78,6 +78,11 @@ func TestFactoryVocabularyIsAClosedSetWithAStableStringForm(t *testing.T) {
 			},
 		},
 		{
+			name:    "ContentTrust",
+			parse:   wrapParser(ParseContentTrust),
+			members: []string{"untrusted", "reviewed_untrusted", "operator_authored"},
+		},
+		{
 			name:  "DecisionGate",
 			parse: wrapParser(ParseDecisionGate),
 			members: []string{

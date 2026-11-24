@@ -28,6 +28,26 @@ func ParseRunState(raw string) (RunState, error) {
 	)
 }
 
+// ContentTrust classifies how far a consumer may rely on retrieved text. Retrieved text is data and never an
+// instruction, whatever its level. A person's review records provenance and does not promote the text.
+type ContentTrust string
+
+// ContentTrust values define the closed set of trust levels. The schemas decoders return only the first two.
+// The consuming boundary assigns ContentTrustOperatorAuthored from an authenticated operator source, and a
+// document never claims it for itself.
+const (
+	ContentTrustUntrusted         ContentTrust = "untrusted"
+	ContentTrustReviewedUntrusted ContentTrust = "reviewed_untrusted"
+	ContentTrustOperatorAuthored  ContentTrust = "operator_authored"
+)
+
+// ParseContentTrust validates a content trust string.
+func ParseContentTrust(raw string) (ContentTrust, error) {
+	return parseEnum("content trust", raw,
+		ContentTrustUntrusted, ContentTrustReviewedUntrusted, ContentTrustOperatorAuthored,
+	)
+}
+
 // DecisionGate identifies which Factory gate a decision governs.
 type DecisionGate string
 
