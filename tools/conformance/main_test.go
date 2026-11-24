@@ -735,3 +735,11 @@ func TestCaseFileCarriesOneDocument(t *testing.T) {
 		})
 	}
 }
+
+func TestFixConformanceRejectsAnEscapedOutcomeKind(t *testing.T) {
+	raw := []byte(`{"id":"escaped","schema":"config.ConfigSchema","input":{"kind":"text","content":"x"},` +
+		`"reference":{"kind":"\u0076alue"}}`)
+	if _, err := decodeCase(raw, versionStructured); err == nil {
+		t.Fatal("a value outcome with an escaped kind and no value member was accepted")
+	}
+}

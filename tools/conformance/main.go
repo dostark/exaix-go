@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 )
 
@@ -412,13 +411,20 @@ func checkOutcomeMembers(data []byte) error {
 }
 
 func requireOutcomeMembers(members map[string]json.RawMessage) error {
-	// validateOutcome reports a kind that is missing, unknown or not a string.
-	switch string(bytes.TrimSpace(members["kind"])) {
-	case strconv.Quote(kindValue):
+	// Decode the kind first, so a JSON escape such as "\u0076alue" selects the same member check as the plain
+	// spelling. A missing or non-string kind is rejected here or by validateOutcome.
+	var kind string
+	if raw, ok := members["kind"]; ok {
+		if err := json.Unmarshal(raw, &kind); err != nil {
+			return fmt.Errorf("outcome kind: %w", err)
+		}
+	}
+	switch kind {
+	case kindValue:
 		if _, ok := members["value"]; !ok {
 			return errors.New("value outcome has no value member")
 		}
-	case strconv.Quote(kindIssues):
+	case kindIssues:
 		if !bytes.HasPrefix(bytes.TrimSpace(members["issues"]), []byte("[")) {
 			return errors.New("issues outcome has no issue list")
 		}
