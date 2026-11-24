@@ -476,7 +476,8 @@ func decodeCountMap(kept map[string]Value, key string, base Path, issues []Issue
 		return nil, append(issues, Issue{Path: p, Code: IssueInvalidType, Message: msgExpectedObject})
 	}
 	out := make(map[string]int, len(v.Fields))
-	for name, item := range v.Fields {
+	for _, name := range sortedKeys(v.Fields) {
+		item := v.Fields[name]
 		n, errs := parseIntBounded(item, p.Append(KeySeg(name)), minInt(0))
 		issues = append(issues, errs...)
 		out[name] = n

@@ -124,7 +124,8 @@ func decodeExplicitModels(
 	}
 	out := make(map[string]NamedModelConfig, len(mv.Fields))
 	known := []string{keyProvider, keyModel, keyTimeoutMs, keyMaxTokens, keyTemperature, keyBaseURL, keyCompatible}
-	for name, entryVal := range mv.Fields {
+	for _, name := range sortedKeys(mv.Fields) {
+		entryVal := mv.Fields[name]
 		ep := p.Append(KeySeg(name))
 		ek, kIssues := decodeObjectKeys(entryVal, known, UnknownKeysStrip, ep)
 		if entryVal.Kind != KindMap {
@@ -174,7 +175,8 @@ func decodeModelSizesMap(val Value, base Path, issues []Issue) (map[string]Model
 	}
 	out := make(map[string]ModelSizeProfile, len(val.Fields))
 	known := []string{"max_cost_per_mtok", "min_context_window", "supports_thinking", "candidates", "characteristics"}
-	for k, v := range val.Fields {
+	for _, k := range sortedKeys(val.Fields) {
+		v := val.Fields[k]
 		kp := base.Append(KeySeg(k))
 		kept, kIssues := decodeObjectKeys(v, known, UnknownKeysStrip, kp)
 		if v.Kind != KindMap {

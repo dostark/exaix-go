@@ -418,7 +418,8 @@ func decodeBindingSources(
 		return nil, append(issues, Issue{Path: p, Code: IssueInvalidType, Message: msgExpectedObject})
 	}
 	out := make(map[BindingField]BindingFieldSource, len(sv.Fields))
-	for k, v := range sv.Fields {
+	for _, k := range sortedKeys(sv.Fields) {
+		v := sv.Fields[k]
 		kp := p.Append(KeySeg(k))
 		field, err := ParseBindingField(k)
 		if err != nil {

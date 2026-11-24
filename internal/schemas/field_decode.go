@@ -282,7 +282,8 @@ func requireNumberMap(fields map[string]Value, key string, base Path, issues []I
 		return nil, append(issues, Issue{Path: p, Code: IssueInvalidType, Message: msgExpectedObject})
 	}
 	out := make(map[string]float64, len(v.Fields))
-	for name, item := range v.Fields {
+	for _, name := range sortedKeys(v.Fields) {
+		item := v.Fields[name]
 		n, errs := parseNumber(item, p.Append(KeySeg(name)))
 		issues = append(issues, errs...)
 		out[name] = n

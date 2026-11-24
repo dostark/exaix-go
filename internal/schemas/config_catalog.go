@@ -79,7 +79,8 @@ func decodeServiceHeadersValue(val Value, base Path) (map[string]string, error) 
 	}
 	out := make(map[string]string, len(val.Fields))
 	var issues []Issue
-	for k, v := range val.Fields {
+	for _, k := range sortedKeys(val.Fields) {
+		v := val.Fields[k]
 		kp := base.Append(KeySeg(k))
 		if !matchesPattern(serviceHeaderNamePattern, k) {
 			issues = append(issues, Issue{Path: kp, Code: IssueInvalidString, Message: msgInvalidPattern})
@@ -206,7 +207,8 @@ func decodeCatalogModelsMap(
 		return nil, append(issues, Issue{Path: p, Code: IssueInvalidType, Message: msgExpectedObject})
 	}
 	out := make(map[string]CatalogModel, len(mv.Fields))
-	for k, v := range mv.Fields {
+	for _, k := range sortedKeys(mv.Fields) {
+		v := mv.Fields[k]
 		kp := p.Append(KeySeg(k))
 		if !matchesPattern(canonicalModelPattern, k) {
 			issues = append(issues, Issue{Path: kp, Code: IssueInvalidString, Message: msgInvalidPattern})
@@ -233,7 +235,8 @@ func decodeCatalogServicesMap(
 		return nil, append(issues, Issue{Path: p, Code: IssueInvalidType, Message: msgExpectedObject})
 	}
 	out := make(map[string]CatalogService, len(sv.Fields))
-	for k, v := range sv.Fields {
+	for _, k := range sortedKeys(sv.Fields) {
+		v := sv.Fields[k]
 		kp := p.Append(KeySeg(k))
 		if !matchesPattern(bindingIDPattern, k) {
 			issues = append(issues, Issue{Path: kp, Code: IssueInvalidString, Message: msgInvalidPattern})
@@ -263,7 +266,8 @@ func decodeCatalogPreferencesMap(
 		return nil, append(issues, Issue{Path: p, Code: IssueInvalidType, Message: msgExpectedObject})
 	}
 	out := make(map[string][]string, len(pv.Fields))
-	for k, v := range pv.Fields {
+	for _, k := range sortedKeys(pv.Fields) {
+		v := pv.Fields[k]
 		kp := p.Append(KeySeg(k))
 		if !matchesPattern(bindingIDPattern, k) {
 			issues = append(issues, Issue{Path: kp, Code: IssueInvalidString, Message: msgInvalidPattern})

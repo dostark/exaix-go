@@ -42,7 +42,8 @@ func decodeGlobPermissions(val Value, base Path) (map[string]string, error) {
 	}
 	var issues []Issue
 	out := make(map[string]string, len(val.Fields))
-	for glob, item := range val.Fields {
+	for _, glob := range sortedKeys(val.Fields) {
+		item := val.Fields[glob]
 		perm, err := parseEnumField(item, base.Append(KeySeg(glob)), ParseOpencodePermissionValue)
 		if err != nil {
 			issues = append(issues, extractIssues(err)...)
@@ -123,7 +124,8 @@ func decodeOpencodeMapValue[T any](decode func(Value, Path) (T, error)) func(Val
 		}
 		var issues []Issue
 		out := make(map[string]T, len(val.Fields))
-		for name, item := range val.Fields {
+		for _, name := range sortedKeys(val.Fields) {
+			item := val.Fields[name]
 			parsed, err := decode(item, base.Append(KeySeg(name)))
 			if err != nil {
 				issues = append(issues, extractIssues(err)...)

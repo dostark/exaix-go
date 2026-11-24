@@ -17,7 +17,7 @@ const (
 func stringListShape() shape { return listShape(stringShape()) }
 
 func analysisShape() shape {
-	return objectShape(
+	return openShape(objectShape(
 		optional("totalFiles", numberShape()),
 		optional("linesOfCode", numberShape()),
 		optional("mainLanguage", stringShape()),
@@ -44,11 +44,11 @@ func analysisShape() shape {
 			),
 		))),
 		optional(keyRecommendations, stringListShape()),
-	)
+	))
 }
 
 func securityShape() shape {
-	return objectShape(
+	return openShape(objectShape(
 		optional(keyExecSummary, stringShape()),
 		optional(keyFindings, listShape(objectShape(
 			required(keyTitle, stringShape()),
@@ -59,52 +59,52 @@ func securityShape() shape {
 		))),
 		optional(keyRecommendations, stringListShape()),
 		optional("compliance", stringListShape()),
-	)
+	))
 }
 
 func qaStatusShape() shape { return enumShape("PASS", "FAIL") }
 
 func qaCaseShape() shape {
-	return objectShape(
+	return openShape(objectShape(
 		required(keyScenario, stringShape()), required("setup", stringShape()), required(keySteps, stringListShape()),
 		required("expectedResult", stringShape()), required(keyStatusQA, qaStatusShape()), optional(
 			"notes", stringShape(),
 		),
-	)
+	))
 }
 
 func qaE2EShape() shape {
-	return objectShape(
+	return openShape(objectShape(
 		required("journey", stringShape()), required(keyScenario, stringShape()),
 		required("preconditions", stringShape()), required(keySteps, stringListShape()),
 		required("verificationPoints", stringListShape()), required(keyStatusQA, qaStatusShape()),
-	)
+	))
 }
 
 func qaShape() shape {
-	return objectShape(
+	return openShape(objectShape(
 		optional("testSummary", listShape(objectShape(
 			required(keyCategory, stringShape()), required("planned", numberShape()), required(
 				"executed", numberShape(),
 			),
 			required("passed", numberShape()), required("failed", numberShape()),
 		))),
-		optional("coverage", objectShape(
+		optional("coverage", openShape(objectShape(
 			optional("unit", listShape(qaCaseShape())),
 			optional("integration", listShape(qaCaseShape())),
 			optional("e2e", listShape(oneOfShape(qaE2EShape(), qaCaseShape()))),
-		)),
+		))),
 		optional(keyIssues, listShape(objectShape(
 			required(keyTitle, stringShape()),
 			required(keySeverity, enumShape("Critical", "High", "Medium", "Low")),
 			required(keyComponent, stringShape()), required("stepsToReproduce", stringListShape()),
 			optional(keyDescription, stringShape()),
 		))),
-	)
+	))
 }
 
 func performanceShape() shape {
-	return objectShape(
+	return openShape(objectShape(
 		optional(keyExecSummary, stringShape()),
 		optional(keyFindings, listShape(objectShape(
 			required(keyTitle, stringShape()),
@@ -119,5 +119,5 @@ func performanceShape() shape {
 			required("currentCapacity", stringShape()), required("bottleneckPoints", stringListShape()),
 			required("scalingStrategy", stringShape()),
 		)),
-	)
+	))
 }

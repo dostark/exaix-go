@@ -220,7 +220,8 @@ func decodeConsensusWeights(kept map[string]Value, base Path, issues []Issue) (F
 		)
 	}
 	out := make(map[string]float64, len(wv.Fields))
-	for k, item := range wv.Fields {
+	for _, k := range sortedKeys(wv.Fields) {
+		item := wv.Fields[k]
 		n, errs := parseNumber(item, p.Append(KeySeg(k)))
 		issues = append(issues, errs...)
 		out[k] = n

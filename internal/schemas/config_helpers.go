@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"time"
 	"unicode/utf16"
@@ -61,6 +63,12 @@ func posFloat() floatBounds {
 
 func rangeFloat(lo, hi float64) floatBounds {
 	return floatBounds{minVal: lo, maxVal: hi, hasMin: true, hasMax: true}
+}
+
+// sortedKeys returns the keys of m in ascending order. A decoder that ranges over a map uses it, so that the
+// same input always produces the same issue order.
+func sortedKeys[V any](m map[string]V) []string {
+	return slices.Sorted(maps.Keys(m))
 }
 
 func decodeStructuredBytes(raw []byte, limits Limits) (Value, error) {
@@ -405,7 +413,8 @@ func optionalStringMap(
 		return nil, append(issues, Issue{Path: p, Code: IssueInvalidType, Message: msgExpectedObject})
 	}
 	out := make(map[string]string, len(v.Fields))
-	for k, item := range v.Fields {
+	for _, k := range sortedKeys(v.Fields) {
+		item := v.Fields[k]
 		if item.Kind != KindString {
 			issues = append(issues, Issue{
 				Path: p.Append(KeySeg(k)), Code: IssueInvalidType, Message: msgExpectedString,
@@ -432,7 +441,8 @@ func optionalStringSliceMap(
 		return nil, append(issues, Issue{Path: p, Code: IssueInvalidType, Message: msgExpectedObject})
 	}
 	out := make(map[string][]string, len(v.Fields))
-	for k, item := range v.Fields {
+	for _, k := range sortedKeys(v.Fields) {
+		item := v.Fields[k]
 		kp := p.Append(KeySeg(k))
 		if item.Kind != KindList {
 			issues = append(issues, Issue{Path: kp, Code: IssueInvalidType, Message: msgExpectedArray})
@@ -570,7 +580,8 @@ func requireNonEmptyStringMap(
 		return nil, append(issues, Issue{Path: p, Code: IssueInvalidType, Message: msgExpectedObject})
 	}
 	out := make(map[string]string, len(v.Fields))
-	for k, item := range v.Fields {
+	for _, k := range sortedKeys(v.Fields) {
+		item := v.Fields[k]
 		s, errs := nonEmptyString(item, p.Append(KeySeg(k)), nil)
 		if len(errs) > 0 {
 			issues = append(issues, errs...)

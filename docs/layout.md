@@ -86,6 +86,11 @@ drop them, or `UnknownKeysPassthrough` to retain them. A field with type `Field[
 has state `StateAbsent` when the key is omitted, `StateNull` when the value is
 explicitly null, and `StateSet` when the value is present, including zero or false.
 
+The nested plan and portal knowledge reports are normalized. A report root, the QA coverage
+object and the QA coverage cases keep unknown keys. Every other nested object drops them, and
+an open map keeps every key. A decoder reports the issues for the entries of a map in
+ascending key order, so identical input always yields the same issue list.
+
 `DecodeConfig` decodes every kept configuration section. These include the operational
 settings for the system, paths, database, watcher, Git, UI, cost tracking, health, OTLP
 export and lint verification. They also include the provider and workflow settings: memory,

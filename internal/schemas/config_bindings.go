@@ -197,7 +197,8 @@ func decodeBindingsTableValue(val Value, base Path) (map[string]BindingSpec, err
 	}
 	out := make(map[string]BindingSpec, len(val.Fields))
 	var issues []Issue
-	for k, v := range val.Fields {
+	for _, k := range sortedKeys(val.Fields) {
+		v := val.Fields[k]
 		kp := base.Append(KeySeg(k))
 		if !matchesPattern(bindingSelectorPattern, k) {
 			issues = append(issues, Issue{Path: kp, Code: IssueInvalidString, Message: msgInvalidPattern})

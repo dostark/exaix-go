@@ -1,0 +1,632 @@
+[
+ {
+  "input": {
+   "analysis": {
+    "components": [
+     {
+      "drop": 1,
+      "location": "l",
+      "name": "c",
+      "purpose": "p"
+     }
+    ],
+    "extraRoot": {
+     "k": 1
+    },
+    "metrics": [
+     {
+      "assessment": "a",
+      "drop": 1,
+      "metric": "m",
+      "value": 2
+     },
+     {
+      "assessment": "a",
+      "metric": "m2",
+      "value": "high"
+     }
+    ],
+    "modules": [
+     {
+      "dependencies": [
+       "d"
+      ],
+      "drop": 1,
+      "exports": [
+       "e"
+      ],
+      "name": "n",
+      "purpose": "p"
+     }
+    ],
+    "patterns": [
+     {
+      "drop": 1,
+      "location": "l",
+      "pattern": "p",
+      "usage": "u"
+     }
+    ],
+    "totalFiles": 3
+   },
+   "description": "d"
+  },
+  "name": "plan analysis",
+  "schema": "plan_schema.PlanSchema",
+  "section": "analysis",
+  "want": {
+   "components": [
+    {
+     "location": "l",
+     "name": "c",
+     "purpose": "p"
+    }
+   ],
+   "extraRoot": {
+    "k": 1
+   },
+   "metrics": [
+    {
+     "assessment": "a",
+     "metric": "m",
+     "value": 2
+    },
+    {
+     "assessment": "a",
+     "metric": "m2",
+     "value": "high"
+    }
+   ],
+   "modules": [
+    {
+     "dependencies": [
+      "d"
+     ],
+     "exports": [
+      "e"
+     ],
+     "name": "n",
+     "purpose": "p"
+    }
+   ],
+   "patterns": [
+    {
+     "location": "l",
+     "pattern": "p",
+     "usage": "u"
+    }
+   ],
+   "totalFiles": 3
+  }
+ },
+ {
+  "input": {
+   "description": "d",
+   "security": {
+    "executiveSummary": "s",
+    "extraRoot": 1,
+    "findings": [
+     {
+      "description": "d",
+      "drop": 1,
+      "impact": "i",
+      "location": "l",
+      "remediation": "r",
+      "severity": "LOW",
+      "title": "t"
+     }
+    ]
+   }
+  },
+  "name": "plan security",
+  "schema": "plan_schema.PlanSchema",
+  "section": "security",
+  "want": {
+   "executiveSummary": "s",
+   "extraRoot": 1,
+   "findings": [
+    {
+     "description": "d",
+     "impact": "i",
+     "location": "l",
+     "remediation": "r",
+     "severity": "LOW",
+     "title": "t"
+    }
+   ]
+  }
+ },
+ {
+  "input": {
+   "description": "d",
+   "qa": {
+    "coverage": {
+     "e2e": [
+      {
+       "journey": "j",
+       "keep": 3,
+       "preconditions": "p",
+       "scenario": "s",
+       "status": "PASS",
+       "steps": [],
+       "verificationPoints": []
+      },
+      {
+       "expectedResult": "e",
+       "keep": 4,
+       "scenario": "s",
+       "setup": "x",
+       "status": "FAIL",
+       "steps": [
+        "a"
+       ]
+      }
+     ],
+     "extraCoverage": 1,
+     "integration": [
+      {
+       "expectedResult": "e",
+       "keep": 2,
+       "scenario": "s",
+       "setup": "x",
+       "status": "PASS",
+       "steps": [
+        "a"
+       ]
+      }
+     ],
+     "unit": [
+      {
+       "expectedResult": "e",
+       "keep": 1,
+       "scenario": "s",
+       "setup": "x",
+       "status": "PASS",
+       "steps": [
+        "a"
+       ]
+      }
+     ]
+    },
+    "extraRoot": 1,
+    "issues": [
+     {
+      "component": "c",
+      "drop": 1,
+      "severity": "Low",
+      "stepsToReproduce": [],
+      "title": "t"
+     }
+    ],
+    "testSummary": [
+     {
+      "category": "c",
+      "drop": 1,
+      "executed": 1,
+      "failed": 0,
+      "passed": 1,
+      "planned": 1
+     }
+    ]
+   }
+  },
+  "name": "plan qa",
+  "schema": "plan_schema.PlanSchema",
+  "section": "qa",
+  "want": {
+   "coverage": {
+    "e2e": [
+     {
+      "journey": "j",
+      "keep": 3,
+      "preconditions": "p",
+      "scenario": "s",
+      "status": "PASS",
+      "steps": [],
+      "verificationPoints": []
+     },
+     {
+      "expectedResult": "e",
+      "keep": 4,
+      "scenario": "s",
+      "setup": "x",
+      "status": "FAIL",
+      "steps": [
+       "a"
+      ]
+     }
+    ],
+    "extraCoverage": 1,
+    "integration": [
+     {
+      "expectedResult": "e",
+      "keep": 2,
+      "scenario": "s",
+      "setup": "x",
+      "status": "PASS",
+      "steps": [
+       "a"
+      ]
+     }
+    ],
+    "unit": [
+     {
+      "expectedResult": "e",
+      "keep": 1,
+      "scenario": "s",
+      "setup": "x",
+      "status": "PASS",
+      "steps": [
+       "a"
+      ]
+     }
+    ]
+   },
+   "extraRoot": 1,
+   "issues": [
+    {
+     "component": "c",
+     "severity": "Low",
+     "stepsToReproduce": [],
+     "title": "t"
+    }
+   ],
+   "testSummary": [
+    {
+     "category": "c",
+     "executed": 1,
+     "failed": 0,
+     "passed": 1,
+     "planned": 1
+    }
+   ]
+  }
+ },
+ {
+  "input": {
+   "description": "d",
+   "performance": {
+    "extraRoot": 1,
+    "findings": [
+     {
+      "category": "IO",
+      "currentBehavior": "c",
+      "drop": 1,
+      "expectedImprovement": "e",
+      "impact": "LOW",
+      "location": "l",
+      "recommendation": "r",
+      "title": "t"
+     }
+    ],
+    "scalability": {
+     "bottleneckPoints": [
+      "b"
+     ],
+     "currentCapacity": "c",
+     "drop": 1,
+     "scalingStrategy": "s"
+    }
+   }
+  },
+  "name": "plan performance",
+  "schema": "plan_schema.PlanSchema",
+  "section": "performance",
+  "want": {
+   "extraRoot": 1,
+   "findings": [
+    {
+     "category": "IO",
+     "currentBehavior": "c",
+     "expectedImprovement": "e",
+     "impact": "LOW",
+     "location": "l",
+     "recommendation": "r",
+     "title": "t"
+    }
+   ],
+   "scalability": {
+    "bottleneckPoints": [
+     "b"
+    ],
+    "currentCapacity": "c",
+    "scalingStrategy": "s"
+   }
+  }
+ },
+ {
+  "input": {
+   "architectureOverview": "o",
+   "astDiagnostics": {
+    "diagnostics": [
+     {
+      "drop": 1,
+      "file": "f",
+      "message": "m"
+     }
+    ],
+    "drop": 1,
+    "errorCount": 0,
+    "importGraph": {
+     "a.ts": [
+      "b.ts"
+     ],
+     "other-key": [
+      "x"
+     ]
+    },
+    "totalImports": 1,
+    "totalModules": 1
+   },
+   "conventions": [],
+   "dependencies": [],
+   "gatheredAt": "2026-01-01T00:00:00Z",
+   "keyFiles": [],
+   "layers": [],
+   "metadata": {
+    "durationMs": 1,
+    "filesRead": 1,
+    "filesScanned": 1,
+    "mode": "quick"
+   },
+   "portal": "p",
+   "stats": {
+    "extensionDistribution": {
+     "ts": 1
+    },
+    "totalDirectories": 1,
+    "totalFiles": 1
+   },
+   "techStack": {
+    "primaryLanguage": "ts"
+   },
+   "version": 1
+  },
+  "name": "portal astDiagnostics",
+  "schema": "portal_knowledge.PortalKnowledgeSchema",
+  "section": "astDiagnostics",
+  "want": {
+   "diagnostics": [
+    {
+     "file": "f",
+     "message": "m"
+    }
+   ],
+   "errorCount": 0,
+   "importGraph": {
+    "a.ts": [
+     "b.ts"
+    ],
+    "other-key": [
+     "x"
+    ]
+   },
+   "totalImports": 1,
+   "totalModules": 1
+  }
+ },
+ {
+  "input": {
+   "architectureOverview": "o",
+   "conventions": [],
+   "dependencies": [],
+   "gatheredAt": "2026-01-01T00:00:00Z",
+   "keyFiles": [],
+   "layers": [],
+   "metadata": {
+    "durationMs": 1,
+    "filesRead": 1,
+    "filesScanned": 1,
+    "mode": "quick"
+   },
+   "portal": "p",
+   "stats": {
+    "extensionDistribution": {
+     "ts": 1
+    },
+    "totalDirectories": 1,
+    "totalFiles": 1
+   },
+   "techStack": {
+    "primaryLanguage": "ts"
+   },
+   "testInfo": {
+    "detected": "none",
+    "drop": 1,
+    "testCount": 0,
+    "testFiles": []
+   },
+   "version": 1
+  },
+  "name": "portal testInfo",
+  "schema": "portal_knowledge.PortalKnowledgeSchema",
+  "section": "testInfo",
+  "want": {
+   "detected": "none",
+   "testCount": 0,
+   "testFiles": []
+  }
+ },
+ {
+  "input": {
+   "architectureOverview": "o",
+   "conventions": [],
+   "dependencies": [],
+   "gatheredAt": "2026-01-01T00:00:00Z",
+   "keyFiles": [],
+   "layers": [],
+   "licenses": [
+    {
+     "confidence": "high",
+     "drop": 1,
+     "source": "spdx",
+     "type": "MIT"
+    }
+   ],
+   "metadata": {
+    "durationMs": 1,
+    "filesRead": 1,
+    "filesScanned": 1,
+    "mode": "quick"
+   },
+   "portal": "p",
+   "stats": {
+    "extensionDistribution": {
+     "ts": 1
+    },
+    "totalDirectories": 1,
+    "totalFiles": 1
+   },
+   "techStack": {
+    "primaryLanguage": "ts"
+   },
+   "version": 1
+  },
+  "name": "portal licenses",
+  "schema": "portal_knowledge.PortalKnowledgeSchema",
+  "section": "licenses",
+  "want": [
+   {
+    "confidence": "high",
+    "source": "spdx",
+    "type": "MIT"
+   }
+  ]
+ },
+ {
+  "input": {
+   "architectureOverview": "o",
+   "conventions": [],
+   "dependencies": [],
+   "gatheredAt": "2026-01-01T00:00:00Z",
+   "keyFiles": [],
+   "layers": [],
+   "metadata": {
+    "durationMs": 1,
+    "filesRead": 1,
+    "filesScanned": 1,
+    "mode": "quick"
+   },
+   "portal": "p",
+   "stats": {
+    "extensionDistribution": {
+     "ts": 1
+    },
+    "totalDirectories": 1,
+    "totalFiles": 1
+   },
+   "techStack": {
+    "primaryLanguage": "ts"
+   },
+   "version": 1,
+   "vulnerabilities": {
+    "bySeverity": {
+     "critical": 0,
+     "drop": 1,
+     "high": 0,
+     "low": 0,
+     "medium": 0
+    },
+    "drop": 1,
+    "scannerUsed": "none",
+    "totalVulnerabilities": 0
+   }
+  },
+  "name": "portal vulnerabilities",
+  "schema": "portal_knowledge.PortalKnowledgeSchema",
+  "section": "vulnerabilities",
+  "want": {
+   "bySeverity": {
+    "critical": 0,
+    "high": 0,
+    "low": 0,
+    "medium": 0
+   },
+   "scannerUsed": "none",
+   "totalVulnerabilities": 0
+  }
+ },
+ {
+  "input": {
+   "architectureOverview": "o",
+   "conventions": [],
+   "dependencies": [],
+   "gatheredAt": "2026-01-01T00:00:00Z",
+   "gitHistory": {
+    "drop": 1,
+    "hasSufficientHistory": false,
+    "hotspots": [
+     {
+      "commitCount": 1,
+      "drop": 1,
+      "file": "f"
+     }
+    ],
+    "topAuthors": [
+     {
+      "commitCount": 1,
+      "drop": 1,
+      "name": "n",
+      "percentage": 100
+     }
+    ],
+    "topChangedFiles": [
+     {
+      "commitCount": 1,
+      "drop": 1,
+      "file": "f"
+     }
+    ],
+    "totalAuthors": 1,
+    "totalCommits": 1
+   },
+   "keyFiles": [],
+   "layers": [],
+   "metadata": {
+    "durationMs": 1,
+    "filesRead": 1,
+    "filesScanned": 1,
+    "mode": "quick"
+   },
+   "portal": "p",
+   "stats": {
+    "extensionDistribution": {
+     "ts": 1
+    },
+    "totalDirectories": 1,
+    "totalFiles": 1
+   },
+   "techStack": {
+    "primaryLanguage": "ts"
+   },
+   "version": 1
+  },
+  "name": "portal gitHistory",
+  "schema": "portal_knowledge.PortalKnowledgeSchema",
+  "section": "gitHistory",
+  "want": {
+   "hasSufficientHistory": false,
+   "hotspots": [
+    {
+     "commitCount": 1,
+     "file": "f"
+    }
+   ],
+   "topAuthors": [
+    {
+     "commitCount": 1,
+     "name": "n",
+     "percentage": 100
+    }
+   ],
+   "topChangedFiles": [
+    {
+     "commitCount": 1,
+     "file": "f"
+    }
+   ],
+   "totalAuthors": 1,
+   "totalCommits": 1
+  }
+ }
+]

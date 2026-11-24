@@ -235,7 +235,8 @@ func decodeBenchmarkMap(val Value, base Path, issues []Issue) (map[leaf.TaskType
 		return nil, append(issues, Issue{Path: base, Code: IssueInvalidType, Message: msgExpectedObject})
 	}
 	out := make(map[leaf.TaskType][]string, len(val.Fields))
-	for k, v := range val.Fields {
+	for _, k := range sortedKeys(val.Fields) {
+		v := val.Fields[k]
 		kp := base.Append(KeySeg(k))
 		tt, err := leaf.ParseTaskType(k)
 		if err != nil {
@@ -266,7 +267,8 @@ func decodeTaskTypeMap(val Value, base Path, issues []Issue) (map[string]leaf.Ta
 		return nil, append(issues, Issue{Path: base, Code: IssueInvalidType, Message: msgExpectedObject})
 	}
 	out := make(map[string]leaf.TaskType, len(val.Fields))
-	for k, v := range val.Fields {
+	for _, k := range sortedKeys(val.Fields) {
+		v := val.Fields[k]
 		tt, err := parseEnumField(v, base.Append(KeySeg(k)), leaf.ParseTaskType)
 		if err != nil {
 			issues = append(issues, extractIssues(err)...)
