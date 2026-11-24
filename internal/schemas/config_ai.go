@@ -60,7 +60,6 @@ const (
 	compatibleByteLimitCeiling    = 64 * 1024 * 1024
 
 	// Cost targets.
-	minCostTargetTokensPerRequest = 5043
 )
 
 // EffortTier names a normalized reasoning effort tier.

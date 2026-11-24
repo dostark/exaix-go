@@ -6,6 +6,42 @@ import (
 )
 
 const (
+	keyRateLimiting = "rate_limiting"
+
+	keyTokenizer = "tokenizer"
+)
+
+const (
+	keyPortalKnowledgeConfig = "portal_knowledge"
+
+	keyQualityGate = "quality_gate"
+)
+
+const (
+	keyMaxFlowRetryCostUSD = "max_flow_retry_cost_usd"
+
+	keyMockProvider = "mock"
+)
+
+const (
+	keyExecution = "execution"
+
+	keyMCPDefaults = "mcp_defaults"
+)
+
+const (
+	keyAmendment = "amendment"
+
+	keyBudget = "budget"
+)
+
+const (
+	keyAIRetry = "ai_retry"
+
+	keyAITimeout = "ai_timeout"
+)
+
+const (
 	// Config keys.
 	keyPolicySection     = "policy"
 	keyFlow              = "flow"
@@ -31,6 +67,8 @@ const (
 
 	// Defaults.
 	defaultFlowPathStale = "Flows"
+
+	keyAIEndpoints = "ai_endpoints"
 )
 
 // Config holds the decoded top-level Exaix configuration document.
@@ -66,6 +104,25 @@ type Config struct {
 	Dogfood           DogfoodConfig
 	Planning          PlanningConfig
 	Policy            PolicyConfig
+	Memory            MemoryConfig
+	Portals           []PortalPermissions
+	AIEndpoints       map[string]string
+	AIRetry           AIRetryConfig
+	AITimeout         AITimeoutConfig
+	MCPDefaults       MCPDefaultsConfig
+	QualityGate       QualityGateConfig
+	Amendment         AmendmentConfig
+	Budget            *BudgetConfig
+	// MaxFlowRetryCostUSD caps the cost of flow retries. An absent value leaves the guard off.
+	MaxFlowRetryCostUSD Field[float64]
+	RequestAnalysis     RequestAnalysisConfig
+	RateLimiting        RateLimitingConfig
+	Routing             RoutingConfig
+	Providers           map[string]ProviderOverride
+	Mock                MockProviderConfig
+	PortalKnowledge     PortalKnowledgeConfig
+	Tokenizer           TokenizerConfig
+	Execution           ExecutionConfig
 }
 
 // DecodeConfig decodes a TOML Exaix configuration file under limits.
@@ -106,6 +163,8 @@ func decodeConfigValue(val Value, base Path) (Config, error) {
 	}
 	issues = decodeConfigCoreSections(kept, &out, base, issues)
 	issues = decodeOperationalConfig(kept, &out, base, issues)
+	issues = decodeRuntimeConfig(kept, &out, base, issues)
+	issues = decodeGateConfig(kept, &out, base, issues)
 	issues = decodeConfigOptionalSections(kept, &out, base, issues)
 	explicitModels, hasModels, mIssues := decodeExplicitModels(kept, base)
 	issues = append(issues, mIssues...)
@@ -145,6 +204,22 @@ func defaultConfig() Config {
 		Dogfood:          DogfoodConfig{Context: defaultDogfoodContextConfig()},
 		Planning:         defaultPlanningConfig(),
 		Policy:           defaultPolicyConfig(),
+		Memory:           defaultMemoryConfig(),
+		Portals:          []PortalPermissions{},
+		AIEndpoints:      map[string]string{},
+		AIRetry:          defaultAIRetryConfig(),
+		AITimeout:        AITimeoutConfig{DefaultMs: defaultAITimeoutMs},
+		MCPDefaults:      MCPDefaultsConfig{AgentRole: defaultMCPAgentRole},
+		QualityGate:      defaultQualityGateConfig(),
+		Amendment:        defaultAmendmentConfig(),
+		RequestAnalysis:  defaultRequestAnalysisConfig(),
+		RateLimiting:     defaultRateLimitingConfig(),
+		Routing:          defaultRoutingConfig(),
+		Providers:        map[string]ProviderOverride{},
+		Mock:             defaultMockProviderConfig(),
+		PortalKnowledge:  defaultPortalKnowledgeConfig(),
+		Tokenizer:        defaultTokenizerConfig(),
+		Execution:        defaultExecutionConfig(),
 	}
 }
 
@@ -157,6 +232,48 @@ func decodeOperationalConfig(kept map[string]Value, out *Config, base Path, issu
 		kept, keyCostTracking, out.CostTracking, base, issues, decodeCostTrackingConfig,
 	)
 	out.Health, issues = decodeConfigBlock(kept, keyHealth, out.Health, base, issues, decodeHealthConfig)
+	return issues
+}
+
+func decodeRuntimeConfig(kept map[string]Value, out *Config, base Path, issues []Issue) []Issue {
+	out.Memory, issues = decodeConfigBlock(kept, keyMemory, out.Memory, base, issues, decodeMemoryConfig)
+	if pv, ok := kept[keyPortals]; ok {
+		out.Portals, issues = decodeList(pv, base.Append(KeySeg(keyPortals)), decodePortalPermissionsValue, issues)
+	}
+	if _, ok := kept[keyAIEndpoints]; ok {
+		out.AIEndpoints, issues = optionalStringMap(kept, keyAIEndpoints, base, issues)
+	}
+	out.AIRetry, issues = decodeConfigBlock(kept, keyAIRetry, out.AIRetry, base, issues, decodeAIRetryConfig)
+	out.AITimeout, issues = decodeConfigBlock(kept, keyAITimeout, out.AITimeout, base, issues, decodeAITimeoutConfig)
+	if pv, ok := kept[keyProviders]; ok {
+		out.Providers, issues = decodeProviderOverrides(pv, base.Append(KeySeg(keyProviders)), issues)
+	}
+	out.Mock, issues = decodeConfigBlock(kept, keyMockProvider, out.Mock, base, issues, decodeMockProviderConfig)
+	out.RateLimiting, issues = decodeConfigBlock(
+		kept, keyRateLimiting, out.RateLimiting, base, issues, decodeRateLimitingConfig,
+	)
+	out.Routing, issues = decodeConfigBlock(kept, keyRouting, out.Routing, base, issues, decodeRoutingConfig)
+	return issues
+}
+
+func decodeGateConfig(kept map[string]Value, out *Config, base Path, issues []Issue) []Issue {
+	out.MCPDefaults, issues = decodeConfigBlock(
+		kept, keyMCPDefaults, out.MCPDefaults, base, issues, decodeMCPDefaultsConfig,
+	)
+	out.QualityGate, issues = decodeConfigBlock(
+		kept, keyQualityGate, out.QualityGate, base, issues, decodeQualityGateConfig,
+	)
+	out.Amendment, issues = decodeConfigBlock(kept, keyAmendment, out.Amendment, base, issues, decodeAmendmentConfig)
+	out.Budget, issues = decodeOptionalPtr(kept, keyBudget, base, decodeBudgetConfigValue, issues)
+	out.MaxFlowRetryCostUSD, issues = optionalFloatField(kept, keyMaxFlowRetryCostUSD, minFloat(0), base, issues)
+	out.RequestAnalysis, issues = decodeConfigBlock(
+		kept, keyRequestAnalysis, out.RequestAnalysis, base, issues, decodeRequestAnalysisConfig,
+	)
+	out.PortalKnowledge, issues = decodeConfigBlock(
+		kept, keyPortalKnowledgeConfig, out.PortalKnowledge, base, issues, decodePortalKnowledgeConfig,
+	)
+	out.Tokenizer, issues = decodeConfigBlock(kept, keyTokenizer, out.Tokenizer, base, issues, decodeTokenizerConfig)
+	out.Execution, issues = decodeConfigBlock(kept, keyExecution, out.Execution, base, issues, decodeExecutionConfig)
 	return issues
 }
 

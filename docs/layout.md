@@ -86,12 +86,18 @@ drop them, or `UnknownKeysPassthrough` to retain them. A field with type `Field[
 has state `StateAbsent` when the key is omitted, `StateNull` when the value is
 explicitly null, and `StateSet` when the value is present, including zero or false.
 
-`DecodeConfig` decodes the operational settings for the system, paths, database,
-watcher, Git, UI, cost tracking, health, OTLP export, and lint verification. Explicit
-values override their defaults. Partial `database.sqlite` and `git.operations` tables
-retain defaults for omitted members. An explicit `cost_tracking.rates` table replaces
-the default rate table, including when it is empty. Invalid operational values
-return a structured issue at the offending field.
+`DecodeConfig` decodes every kept configuration section. These include the operational
+settings for the system, paths, database, watcher, Git, UI, cost tracking, health, OTLP
+export and lint verification. They also include the provider and workflow settings: memory,
+portals, AI endpoints, retry and timeouts, provider overrides, the mock provider, rate
+limiting, routing, the quality gate, plan amendment, request analysis, portal knowledge,
+the tokenizer, execution, the agent convergence loop and provider strategy budgets.
+Explicit values override their defaults. A partial table retains defaults for its omitted
+members. An explicit `cost_tracking.rates` table replaces the default rate table,
+including when it is empty. An optional block without a default stays absent when the
+file omits it: `budget`, `memory.embedding`, `max_flow_retry_cost_usd` and
+`provider_strategy.budgets`. Invalid values return a structured issue at the offending
+field.
 
 `EnvelopeDigest` first validates a bounded, version 1 authority envelope. It omits the
 top-level members in `DigestSpec.Exclude`, sorts the arrays in `DigestSpec.Sets` by their

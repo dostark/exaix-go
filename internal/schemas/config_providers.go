@@ -2,6 +2,7 @@ package schemas
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -10,6 +11,7 @@ import (
 const (
 	// Config keys.
 	keyTaskRouting   = "task_routing"
+	keyBudgets       = "budgets"
 	keyMaxPrice      = "max_price"
 	keyQuantizations = "quantizations"
 	keySiteURL       = "site_url"
@@ -51,7 +53,7 @@ func decodeProviderStrategyConfig(
 ) (ProviderStrategyConfig, []Issue) {
 	known := []string{
 		"prefer_free", "allow_local", "max_daily_cost_usd", "health_check_enabled",
-		"fallback_enabled", keyFallbackChains, "budgets", keyTaskRouting, "rate_limit_weight",
+		"fallback_enabled", keyFallbackChains, keyBudgets, keyTaskRouting, "rate_limit_weight",
 	}
 	kept, kIssues := decodeObjectKeys(val, known, UnknownKeysStrip, base)
 	issues = append(issues, kIssues...)
@@ -69,12 +71,28 @@ func decodeProviderStrategyConfig(
 	if _, ok := kept[keyFallbackChains]; ok {
 		out.FallbackChains, issues = optionalStringSliceMap(kept, keyFallbackChains, base, issues)
 	}
+	if bv, ok := kept[keyBudgets]; ok {
+		out.Budgets, issues = decodeProviderBudgets(bv, base.Append(KeySeg(keyBudgets)), issues)
+	}
 	if _, ok := kept[keyTaskRouting]; ok {
 		out.TaskRouting, issues = optionalStringSliceMap(kept, keyTaskRouting, base, issues)
 	}
 	out.RateLimitWeight, issues = optionalFloatDefault(
 		kept, "rate_limit_weight", out.RateLimitWeight, rangeFloat(0, 1), base, issues,
 	)
+	return out, issues
+}
+
+func decodeProviderBudgets(val Value, base Path, issues []Issue) (map[string]float64, []Issue) {
+	if val.Kind != KindMap {
+		return nil, append(issues, Issue{Path: base, Code: IssueInvalidType, Message: msgExpectedObject})
+	}
+	out := make(map[string]float64, len(val.Fields))
+	for _, provider := range slices.Sorted(maps.Keys(val.Fields)) {
+		budget, errs := parseFloatBounded(val.Fields[provider], base.Append(KeySeg(provider)), minFloat(0))
+		issues = append(issues, errs...)
+		out[provider] = budget
+	}
 	return out, issues
 }
 

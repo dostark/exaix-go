@@ -1,6 +1,34 @@
 package schemas
 
 const (
+	minCostTargetTokensPerRequest = 5043
+)
+
+const (
+	keyRequestAnalysis = "request_analysis"
+
+	keyThreshold = "threshold"
+)
+
+const (
+	keyOutputTokens = "output_tokens"
+
+	keyProviders = "providers"
+)
+
+const (
+	keyInputTokens = "input_tokens"
+
+	keyMaxBatchSize = "max_batch_size"
+)
+
+const (
+	defaultMCPAgentRole = "system"
+
+	keyInclusion = "inclusion"
+)
+
+const (
 	// Config keys.
 	keyCheckKind             = "check_kind"
 	keyDecisionID            = "decision_id"
@@ -196,6 +224,8 @@ const (
 	// Other.
 	// Blueprints.
 	maxBlueprintNameLength = 100
+
+	defaultAITimeoutMs = 30000.0
 )
 
 // Constants shared by two or more files in this package. See docs/style.md.

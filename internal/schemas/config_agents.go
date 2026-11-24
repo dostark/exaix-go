@@ -28,12 +28,34 @@ const (
 	// Planning.
 	defaultPlanningMaxCallsRound = 3
 	maxPlanningMaxCalls          = 20
-	defaultPlanningMaxResTokens  = 2000
-	minPlanningMaxResTokens      = 256
-	maxPlanningMaxResTokens      = 50000
-	defaultPlanningMaxRounds     = 2
-	minPlanningMaxRounds         = 1
-	maxPlanningMaxRounds         = 10
+
+	// Convergence.
+	keyQualityExitThreshold     = "quality_exit_threshold"
+	keyMinImprovementDelta      = "min_improvement_delta"
+	keyOscillationWindow        = "oscillation_window"
+	keyBaseMaxIterations        = "base_max_iterations"
+	keyComplexityScaleFactor    = "complexity_scale_factor"
+	keyAbsoluteMaxIterations    = "absolute_max_iterations"
+	keyScoreEveryNIterations    = "score_every_n_iterations"
+	defaultConvergenceQuality   = 85
+	maxConvergenceQuality       = 100
+	defaultConvergenceDelta     = 3
+	maxConvergenceDelta         = 20
+	defaultConvergenceWindow    = 2
+	minConvergenceWindow        = 2
+	maxConvergenceWindow        = 4
+	defaultConvergenceScale     = 1.0
+	maxConvergenceScale         = 3
+	defaultConvergenceAbsolute  = 12
+	maxConvergenceAbsolute      = 20
+	defaultConvergenceScoreN    = 1
+	maxConvergenceScoreN        = 5
+	defaultPlanningMaxResTokens = 2000
+	minPlanningMaxResTokens     = 256
+	maxPlanningMaxResTokens     = 50000
+	defaultPlanningMaxRounds    = 2
+	minPlanningMaxRounds        = 1
+	maxPlanningMaxRounds        = 10
 )
 
 func defaultAgentsConfig() AgentsConfig {
@@ -43,7 +65,54 @@ func defaultAgentsConfig() AgentsConfig {
 		MaxIterations:        defaultAgentMaxIterations,
 		InjectAciDocs:        false,
 		AciDocPromptMaxChars: defaultAgentAciMaxChars,
+		Convergence:          defaultAgentConvergenceConfig(),
 	}
+}
+
+func defaultAgentConvergenceConfig() AgentConvergenceConfig {
+	return AgentConvergenceConfig{
+		QualityExitThreshold: defaultConvergenceQuality, MinImprovementDelta: defaultConvergenceDelta,
+		OscillationWindow: defaultConvergenceWindow, BaseMaxIterations: defaultAgentMaxIterations,
+		ComplexityScaleFactor: defaultConvergenceScale, AbsoluteMaxIterations: defaultConvergenceAbsolute,
+		ScoreEveryNIterations: defaultConvergenceScoreN,
+	}
+}
+
+func decodeAgentConvergenceConfig(
+	val Value, out AgentConvergenceConfig, base Path, issues []Issue,
+) (AgentConvergenceConfig, []Issue) {
+	known := []string{
+		keyQualityExitThreshold, keyMinImprovementDelta, keyOscillationWindow, keyBaseMaxIterations,
+		keyComplexityScaleFactor, keyAbsoluteMaxIterations, keyScoreEveryNIterations,
+	}
+	kept, kIssues := decodeObjectKeys(val, known, UnknownKeysStrip, base)
+	issues = append(issues, kIssues...)
+	if val.Kind != KindMap {
+		return out, issues
+	}
+	out.QualityExitThreshold, issues = optionalFloatDefault(
+		kept, keyQualityExitThreshold, out.QualityExitThreshold, rangeFloat(0, maxConvergenceQuality), base, issues,
+	)
+	out.MinImprovementDelta, issues = optionalFloatDefault(
+		kept, keyMinImprovementDelta, out.MinImprovementDelta, rangeFloat(0, maxConvergenceDelta), base, issues,
+	)
+	out.OscillationWindow, issues = optionalIntDefault(
+		kept, keyOscillationWindow, out.OscillationWindow, rangeInt(minConvergenceWindow, maxConvergenceWindow),
+		base, issues,
+	)
+	out.BaseMaxIterations, issues = optionalIntDefault(
+		kept, keyBaseMaxIterations, out.BaseMaxIterations, rangeInt(1, maxAgentIterations), base, issues,
+	)
+	out.ComplexityScaleFactor, issues = optionalFloatDefault(
+		kept, keyComplexityScaleFactor, out.ComplexityScaleFactor, rangeFloat(0, maxConvergenceScale), base, issues,
+	)
+	out.AbsoluteMaxIterations, issues = optionalIntDefault(
+		kept, keyAbsoluteMaxIterations, out.AbsoluteMaxIterations, rangeInt(1, maxConvergenceAbsolute), base, issues,
+	)
+	out.ScoreEveryNIterations, issues = optionalIntDefault(
+		kept, keyScoreEveryNIterations, out.ScoreEveryNIterations, rangeInt(1, maxConvergenceScoreN), base, issues,
+	)
+	return out, issues
 }
 
 func decodeAgentsConfig(val Value, fallback AgentsConfig, base Path, issues []Issue) (AgentsConfig, []Issue) {
@@ -68,6 +137,9 @@ func decodeAgentsConfig(val Value, fallback AgentsConfig, base Path, issues []Is
 	out.AciDocPromptMaxChars, issues = optionalIntDefault(
 		kept, keyAciDocPromptMaxChars, out.AciDocPromptMaxChars, rangeInt(minAgentAciMaxChars, maxAgentAciMaxChars),
 		base, issues,
+	)
+	out.Convergence, issues = decodeConfigBlock(
+		kept, keyConvergence, out.Convergence, base, issues, decodeAgentConvergenceConfig,
 	)
 	return out, issues
 }
@@ -110,6 +182,18 @@ type AgentsConfig struct {
 	MaxIterations        int
 	InjectAciDocs        bool
 	AciDocPromptMaxChars int
+	Convergence          AgentConvergenceConfig
+}
+
+// AgentConvergenceConfig holds the [agents.convergence] reflexive-loop settings.
+type AgentConvergenceConfig struct {
+	QualityExitThreshold  float64
+	MinImprovementDelta   float64
+	OscillationWindow     int
+	BaseMaxIterations     int
+	ComplexityScaleFactor float64
+	AbsoluteMaxIterations int
+	ScoreEveryNIterations int
 }
 
 // PlanningConfig holds the [planning] configuration block.

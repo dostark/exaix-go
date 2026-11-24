@@ -9,7 +9,6 @@ import (
 
 const (
 	keyBatchDelayMs = "batch_delay_ms"
-	keyMaxBatchSize = "max_batch_size"
 	keyRates        = "rates"
 
 	defaultCostTrackingBatchDelayMs = 5000

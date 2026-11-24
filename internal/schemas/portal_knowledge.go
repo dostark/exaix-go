@@ -48,7 +48,6 @@ const (
 	keyRelevant          = "relevant"
 	keyContentKnow       = "content"
 	keyBudgetUsedTokens  = "budgetUsedTokens"
-	keyInclusion         = "inclusion"
 	keyTestFramework     = "testFramework"
 	keyBuildTool         = "buildTool"
 	keyTotalFiles        = "totalFiles"

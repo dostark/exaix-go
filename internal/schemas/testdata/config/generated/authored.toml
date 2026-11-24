@@ -1,0 +1,401 @@
+
+[tools]
+strict_params = true
+parallel_calls = "auto"
+max_calls_per_turn = 5
+max_concurrent_calls = 5
+max_response_calls = 65
+max_call_argument_bytes = 65537
+max_round_replay_bytes = 1048577
+max_result_tokens = 2049
+
+[tools.fetch_url]
+enabled = true
+allowed_domains = ["deno.land","docs.deno.com","npmjs.com","github.com","stackoverflow.com","extra"]
+timeout_ms = 5001
+max_response_size_kb = 51
+
+[tools.grep_search]
+max_results = 51
+exclude_dirs = [".git","node_modules","dist","coverage","extra"]
+
+[otel_export]
+endpoint = "http://127.0.0.1:4318/v1/tracesx"
+protocol = "http/json"
+timeout_ms = 10001
+max_request_bytes = 4194303
+max_response_bytes = 4194305
+headers_env = "WAL"
+
+[verification.lint]
+policy_root = "lint"
+findings_limit = 51
+json_max_bytes = 8388609
+stderr_max_bytes = 65537
+batch_max_files = 33
+git_max_bytes = 16777217
+
+[system]
+root = "/srv/exaix"
+log_level = "debug"
+schema_version = "1.6.0"
+allow_net = ["api.example.com:443","localhost","extra"]
+version = "9.9.9x"
+
+[paths]
+workspace = "Workspacex"
+runtime = ".exax"
+memory = "Memoryx"
+portals = "Portalsx"
+blueprints = "Blueprintsx"
+active = "Activex"
+archive = "Archivex"
+plans = "Plansx"
+requests = "Requestsx"
+rejected = "Rejectedx"
+agents = "Agentsx"
+flows = "Blueprints/Flowsx"
+waitStates = "WaitStatesx"
+memoryProjects = "Memory/Projectsx"
+memoryExecution = "Memory/Executionx"
+memoryIndex = "Memory/Indexx"
+memorySkills = "Memory/Skillsx"
+memoryPending = "Memory/Pendingx"
+memoryTasks = "Memory/Tasksx"
+memoryGlobal = "Memory/Globalx"
+
+[database]
+batch_flush_ms = 1001
+batch_max_size = 101
+failure_threshold = 6
+reset_timeout_ms = 60001
+half_open_success_threshold = 3
+
+[database.sqlite]
+journal_mode = "WAL"
+foreign_keys = false
+busy_timeout_ms = 5001
+
+[watcher]
+debounce_ms = 201
+stability_check = false
+
+[agents]
+default_model = "fast"
+timeout_sec = 61
+max_iterations = 11
+inject_aci_docs = true
+aci_doc_prompt_max_chars = 12001
+
+[agents.convergence]
+quality_exit_threshold = 86
+min_improvement_delta = 4
+oscillation_window = 3
+base_max_iterations = 11
+complexity_scale_factor = 2
+absolute_max_iterations = 13
+score_every_n_iterations = 2
+
+[memory.auto_approve]
+enabled = true
+confidence_threshold = "very_low"
+delay_hours = 25
+sources_allowed = []
+max_batch_size = 21
+
+[memory.session]
+expand_links = true
+
+[memory.embedding]
+provider = "openai"
+model = "text-embedx"
+dimension = 1025
+baseUrl = "http://127.0.0.1:9000x"
+apiKey = "secret-refx"
+chunkSize = 11
+timeoutMs = 5001
+
+[skills]
+max_per_request = 6
+match_threshold = 0.15
+inject_in_prompt = false
+log_matched_ids = false
+context_budget_chars = 32001
+render_mode = "full"
+main_max_bytes = 262145
+sidecar_max_bytes = 65537
+reference_max_bytes = 65537
+reference_max_chars = 16385
+reference_max_count = 17
+reference_total_max_bytes = 262145
+snapshot_max_bytes = 524289
+fallback_min_word_chars = 5
+fallback_max_keywords = 33
+keyword_match_saturation = 3
+
+[[skills.roots]]
+kind = "learned"
+path = "skills/projectx"
+
+[[portals]]
+alias = "mainx"
+target_path = "/srv/portalx"
+description = "dx"
+default_branch = "devx"
+
+[model_sizes.S]
+max_cost_per_mtok = 0.25
+min_context_window = 8193
+supports_thinking = true
+
+[model_sizes.M]
+max_cost_per_mtok = 4
+min_context_window = 32001
+supports_thinking = false
+
+[model_sizes.L]
+max_cost_per_mtok = 16
+min_context_window = 128001
+supports_thinking = false
+
+[model_sizes.XL]
+max_cost_per_mtok = 76
+min_context_window = 200001
+supports_thinking = false
+
+[ai_endpoints]
+ollama = "http://localhost:11434x"
+openai = "https://api.example.com/v1x"
+
+[ai_retry]
+max_attempts = 4
+backoff_base_ms = 1001
+timeout_per_request_ms = 30001
+retry_after_max_ms = 60001
+
+[ai_retry.providers.openai]
+max_attempts = 3
+backoff_base_ms = 501
+
+[ai_timeout]
+default_ms = 30001
+
+[ai_timeout.providers]
+openai = 20001
+
+[ai_anthropic]
+api_version = "2023-06-01x"
+default_model = "claude-haiku-5-5x"
+max_tokens_default = 4097
+thinking_default = true
+
+[ai_vertex]
+service_account_env = "VERTEX_AI_SERVICE_ACCOUNTx"
+region = "globalx"
+
+[ai_openrouter]
+api_key_env = "OPENROUTER_API_KEYx"
+site_name = "Exaixx"
+site_url = "https://exaix.devx"
+cache_control = false
+
+[mcp]
+enabled = false
+transport = "sse"
+server_name = "exaixx"
+version = "1.0.0x"
+require_auth = true
+auth_token_env = "MCP_AUTH_TOKENx"
+auth_token_expiry_seconds = 3153600001
+
+[mcp_defaults]
+agent_role = "systemx"
+
+[quality_gate]
+enabled = false
+mode = "heuristic"
+auto_enrich = false
+block_unactionable = true
+max_clarification_rounds = 6
+
+[quality_gate.thresholds]
+minimum = 21
+enrichment = 51
+proceed = 71
+
+[amendment]
+enabled = true
+threshold = 61
+expiryMs = 86400001
+hitl_timeout_ms = 300001
+on_timeout = "reject"
+
+[request_analysis]
+enabled = false
+mode = "heuristic"
+actionability_threshold = 61
+infer_acceptance_criteria = false
+persist_analysis = false
+
+[rate_limiting]
+enabled = false
+max_calls_per_minute = 61
+max_tokens_per_hour = 100001
+max_cost_per_day = 11
+cost_per_1k_tokens = 0.001
+
+[git]
+branch_prefix_pattern = "^(feature|bugfix|hotfix|chore)/x"
+allowed_prefixes = ["feature/","bugfix/","hotfix/","chore/","extra"]
+
+[git.operations]
+status_timeout_ms = 10001
+ls_files_timeout_ms = 15001
+checkout_timeout_ms = 30001
+clean_timeout_ms = 20001
+log_timeout_ms = 20001
+diff_timeout_ms = 30001
+command_timeout_ms = 59999
+max_retries = 4
+retry_backoff_base_ms = 1001
+branch_name_collision_max_retries = 6
+trace_id_short_length = 9
+branch_suffix_length = 9
+
+[provider_strategy]
+prefer_free = false
+allow_local = false
+max_daily_cost_usd = 6
+health_check_enabled = false
+fallback_enabled = false
+rate_limit_weight = 1
+
+[provider_strategy.fallback_chains]
+balanced = ["openai","anthropic"]
+fast = ["google"]
+local_first = ["ollama"]
+
+[provider_strategy.budgets]
+openai = 1.25
+anthropic = 5
+
+[provider_strategy.task_routing]
+code = ["anthropic","openai","extra"]
+
+[routing]
+enabled = false
+policy_path = ".exaix/routing.policy.yamlx"
+experiment_salt = "exaix-routing-experimentsx"
+enable_dynamic_routing = true
+
+[hitl]
+enabled = false
+
+[[hitl.mandatory_rules]]
+tool = "DELETE"
+path_pattern = "src/.*x"
+reason = "reviewx"
+
+[providers.openai]
+cost_tier = "local"
+free_quota_requests_per_day = 101
+base_url = "https://api.example.comx"
+timeout_ms = 5001
+rate_limit_rpm = 31
+
+[mock]
+delay_ms = 101
+input_tokens = 101
+output_tokens = 201
+
+[ui]
+prompt_preview_length = 101
+prompt_preview_extended = 501
+
+[cost_tracking]
+batch_delay_ms = 5001
+max_batch_size = 51
+
+[cost_tracking.rates]
+openai = 0.001
+anthropic = 0.0025
+google = 0.001875
+vertex-ai = 0.00125
+openrouter = 1
+ollama = 1
+mock = 1
+
+[health]
+check_timeout_ms = 30001
+cache_ttl_ms = 300001
+poll_interval_ms = 60001
+memory_warn_percent = 81
+memory_critical_percent = 96
+
+[portal_knowledge]
+injection_enabled = false
+max_tokens = 3001
+auto_analyze_on_mount = true
+default_mode = "standard"
+quick_scan_limit = 201
+max_files_to_read = 51
+staleness_hours = 169
+use_llm_inference = false
+ignore_patterns = ["node_modules",".git","dist","build",".next",".nuxt","coverage","cov_profile",".cache","__pycache__","target","vendor",".venv","venv",".DS_Store","extra"]
+relevance_search_embedding_enabled = true
+max_pattern_detector_sample_size = 51
+min_pattern_detector_sample_size = 11
+enable_ast_analysis = false
+enable_test_execution = true
+enable_vulnerability_scan = true
+enable_git_history_analysis = false
+git_history_commit_limit = 501
+git_history_since = "1.yearx"
+enable_symbol_level_dependency_graph = true
+inclusion = "adaptive"
+core_max_tokens = 513
+relevant_max_entries = 21
+
+[dogfood.context]
+enabled = true
+portal_alias = "exaix-selfx"
+portal_top_k = 6
+memory_top_k = 6
+portal_tokens = 2049
+memory_tokens = 1025
+max_input_tokens = 16385
+output_reserve_tokens = 4097
+query_chars = 4097
+query_timeout_ms = 5001
+max_query_calls = 17
+max_query_tokens = 8193
+max_response_bytes = 32769
+max_request_bytes = 8193
+max_record_bytes = 262145
+max_records_per_trace = 129
+retention_days = 8
+connection_ttl_ms = 1800001
+trusted_agent_roles = ["dogfood-coder","quality-judge","extra"]
+
+[tokenizer]
+backend = "local"
+
+[execution]
+milestone_streaming_enabled = false
+native_tools_enabled = true
+summarization_model = "smallx"
+milestone_journal_path = "journal.ndjsonx"
+
+[planning]
+tools_enabled = true
+max_tool_rounds = 3
+max_tool_result_tokens = 2001
+max_tool_calls_per_round = 4
+
+[budget]
+cost_target_tokens_per_request = 6001
+max_flow_retry_cost_usd = 0.75
+
+[flow]
+max_gate_evaluations = 6
+namespace_prompt_max_bytes = 2049

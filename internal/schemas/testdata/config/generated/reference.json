@@ -1,0 +1,920 @@
+{
+ "authored": {
+  "agents": {
+   "aci_doc_prompt_max_chars": 12001,
+   "convergence": {
+    "absolute_max_iterations": 13,
+    "base_max_iterations": 11,
+    "complexity_scale_factor": 2,
+    "min_improvement_delta": 4,
+    "oscillation_window": 3,
+    "quality_exit_threshold": 86,
+    "score_every_n_iterations": 2
+   },
+   "default_model": "fast",
+   "inject_aci_docs": true,
+   "max_iterations": 11,
+   "timeout_sec": 61
+  },
+  "ai_anthropic": {
+   "api_version": "2023-06-01x",
+   "default_model": "claude-haiku-5-5x",
+   "max_tokens_default": 4097,
+   "thinking_default": true
+  },
+  "ai_endpoints": {
+   "ollama": "http://localhost:11434x",
+   "openai": "https://api.example.com/v1x"
+  },
+  "ai_openrouter": {
+   "api_key_env": "OPENROUTER_API_KEYx",
+   "cache_control": false,
+   "site_name": "Exaixx",
+   "site_url": "https://exaix.devx"
+  },
+  "ai_retry": {
+   "backoff_base_ms": 1001,
+   "max_attempts": 4,
+   "providers": {
+    "openai": {
+     "backoff_base_ms": 501,
+     "max_attempts": 3
+    }
+   },
+   "retry_after_max_ms": 60001,
+   "timeout_per_request_ms": 30001
+  },
+  "ai_timeout": {
+   "default_ms": 30001,
+   "providers": {
+    "openai": 20001
+   }
+  },
+  "ai_vertex": {
+   "region": "globalx",
+   "service_account_env": "VERTEX_AI_SERVICE_ACCOUNTx"
+  },
+  "amendment": {
+   "enabled": true,
+   "expiryMs": 86400001,
+   "hitl_timeout_ms": 300001,
+   "on_timeout": "reject",
+   "threshold": 61
+  },
+  "budget": {
+   "cost_target_tokens_per_request": 6001
+  },
+  "cost_tracking": {
+   "batch_delay_ms": 5001,
+   "max_batch_size": 51,
+   "rates": {
+    "anthropic": 0.0025,
+    "google": 0.001875,
+    "mock": 1,
+    "ollama": 1,
+    "openai": 0.001,
+    "openrouter": 1,
+    "vertex-ai": 0.00125
+   }
+  },
+  "database": {
+   "batch_flush_ms": 1001,
+   "batch_max_size": 101,
+   "failure_threshold": 6,
+   "half_open_success_threshold": 3,
+   "reset_timeout_ms": 60001,
+   "sqlite": {
+    "busy_timeout_ms": 5001,
+    "foreign_keys": false,
+    "journal_mode": "WAL"
+   }
+  },
+  "dogfood": {
+   "context": {
+    "connection_ttl_ms": 1800001,
+    "enabled": true,
+    "max_input_tokens": 16385,
+    "max_query_calls": 17,
+    "max_query_tokens": 8193,
+    "max_record_bytes": 262145,
+    "max_records_per_trace": 129,
+    "max_request_bytes": 8193,
+    "max_response_bytes": 32769,
+    "memory_tokens": 1025,
+    "memory_top_k": 6,
+    "output_reserve_tokens": 4097,
+    "portal_alias": "exaix-selfx",
+    "portal_tokens": 2049,
+    "portal_top_k": 6,
+    "query_chars": 4097,
+    "query_timeout_ms": 5001,
+    "retention_days": 8,
+    "trusted_agent_roles": [
+     "dogfood-coder",
+     "quality-judge",
+     "extra"
+    ]
+   }
+  },
+  "execution": {
+   "milestone_journal_path": "journal.ndjsonx",
+   "milestone_streaming_enabled": false,
+   "native_tools_enabled": true,
+   "summarization_model": "smallx"
+  },
+  "flow": {
+   "max_gate_evaluations": 6,
+   "namespace_prompt_max_bytes": 2049
+  },
+  "git": {
+   "allowed_prefixes": [
+    "feature/",
+    "bugfix/",
+    "hotfix/",
+    "chore/",
+    "extra"
+   ],
+   "branch_prefix_pattern": "^(feature|bugfix|hotfix|chore)/x",
+   "operations": {
+    "branch_name_collision_max_retries": 6,
+    "branch_suffix_length": 9,
+    "checkout_timeout_ms": 30001,
+    "clean_timeout_ms": 20001,
+    "command_timeout_ms": 59999,
+    "diff_timeout_ms": 30001,
+    "log_timeout_ms": 20001,
+    "ls_files_timeout_ms": 15001,
+    "max_retries": 4,
+    "retry_backoff_base_ms": 1001,
+    "status_timeout_ms": 10001,
+    "trace_id_short_length": 9
+   }
+  },
+  "health": {
+   "cache_ttl_ms": 300001,
+   "check_timeout_ms": 30001,
+   "memory_critical_percent": 96,
+   "memory_warn_percent": 81,
+   "poll_interval_ms": 60001
+  },
+  "hitl": {
+   "enabled": false,
+   "mandatory_rules": [
+    {
+     "path_pattern": "src/.*x",
+     "reason": "reviewx",
+     "tool": "delete_file"
+    }
+   ]
+  },
+  "mcp": {
+   "auth_token_env": "MCP_AUTH_TOKENx",
+   "auth_token_expiry_seconds": 3153600001,
+   "enabled": false,
+   "require_auth": true,
+   "server_name": "exaixx",
+   "transport": "sse",
+   "version": "1.0.0x"
+  },
+  "mcp_defaults": {
+   "agent_role": "systemx"
+  },
+  "memory": {
+   "auto_approve": {
+    "confidence_threshold": "very_low",
+    "delay_hours": 25,
+    "enabled": true,
+    "max_batch_size": 21,
+    "sources_allowed": []
+   },
+   "embedding": {
+    "apiKey": "secret-refx",
+    "baseUrl": "http://127.0.0.1:9000x",
+    "chunkSize": 11,
+    "dimension": 1025,
+    "model": "text-embedx",
+    "provider": "openai",
+    "timeoutMs": 5001
+   },
+   "session": {
+    "expand_links": true
+   }
+  },
+  "mock": {
+   "delay_ms": 101,
+   "input_tokens": 101,
+   "output_tokens": 201
+  },
+  "model_sizes": {
+   "L": {
+    "max_cost_per_mtok": 16,
+    "min_context_window": 128001,
+    "supports_thinking": false
+   },
+   "M": {
+    "max_cost_per_mtok": 4,
+    "min_context_window": 32001,
+    "supports_thinking": false
+   },
+   "S": {
+    "max_cost_per_mtok": 0.25,
+    "min_context_window": 8193,
+    "supports_thinking": true
+   },
+   "XL": {
+    "max_cost_per_mtok": 76,
+    "min_context_window": 200001,
+    "supports_thinking": false
+   }
+  },
+  "models": {
+   "default": {
+    "model": "gemini-3.8-flash",
+    "provider": "google",
+    "timeout_ms": 30000
+   },
+   "fast": {
+    "model": "gemini-3.8-flash",
+    "provider": "google",
+    "timeout_ms": 30000
+   },
+   "local": {
+    "model": "llama3.2",
+    "provider": "ollama",
+    "timeout_ms": 120000
+   }
+  },
+  "otel_export": {
+   "endpoint": "http://127.0.0.1:4318/v1/tracesx",
+   "headers_env": "WAL",
+   "max_request_bytes": 4194303,
+   "max_response_bytes": 4194305,
+   "protocol": "http/json",
+   "timeout_ms": 10001
+  },
+  "paths": {
+   "active": "Activex",
+   "agents": "Agentsx",
+   "archive": "Archivex",
+   "blueprints": "Blueprintsx",
+   "flows": "Blueprints/Flowsx",
+   "memory": "Memoryx",
+   "memoryExecution": "Memory/Executionx",
+   "memoryGlobal": "Memory/Globalx",
+   "memoryIndex": "Memory/Indexx",
+   "memoryPending": "Memory/Pendingx",
+   "memoryProjects": "Memory/Projectsx",
+   "memorySkills": "Memory/Skillsx",
+   "memoryTasks": "Memory/Tasksx",
+   "plans": "Plansx",
+   "portals": "Portalsx",
+   "rejected": "Rejectedx",
+   "requests": "Requestsx",
+   "runtime": ".exax",
+   "waitStates": "WaitStatesx",
+   "workspace": "Workspacex"
+  },
+  "planning": {
+   "max_tool_calls_per_round": 4,
+   "max_tool_result_tokens": 2001,
+   "max_tool_rounds": 3,
+   "tools_enabled": true
+  },
+  "portal_knowledge": {
+   "auto_analyze_on_mount": true,
+   "core_max_tokens": 513,
+   "default_mode": "standard",
+   "enable_ast_analysis": false,
+   "enable_git_history_analysis": false,
+   "enable_symbol_level_dependency_graph": true,
+   "enable_test_execution": true,
+   "enable_vulnerability_scan": true,
+   "git_history_commit_limit": 501,
+   "git_history_since": "1.yearx",
+   "ignore_patterns": [
+    "node_modules",
+    ".git",
+    "dist",
+    "build",
+    ".next",
+    ".nuxt",
+    "coverage",
+    "cov_profile",
+    ".cache",
+    "__pycache__",
+    "target",
+    "vendor",
+    ".venv",
+    "venv",
+    ".DS_Store",
+    "extra"
+   ],
+   "inclusion": "adaptive",
+   "injection_enabled": false,
+   "max_files_to_read": 51,
+   "max_pattern_detector_sample_size": 51,
+   "max_tokens": 3001,
+   "min_pattern_detector_sample_size": 11,
+   "quick_scan_limit": 201,
+   "relevance_search_embedding_enabled": true,
+   "relevant_max_entries": 21,
+   "staleness_hours": 169,
+   "use_llm_inference": false
+  },
+  "portals": [
+   {
+    "agents_allowed": [
+     "*"
+    ],
+    "alias": "mainx",
+    "default_branch": "devx",
+    "description": "dx",
+    "operations": [
+     "read",
+     "write",
+     "git"
+    ],
+    "target_path": "/srv/portalx"
+   }
+  ],
+  "provider_strategy": {
+   "allow_local": false,
+   "budgets": {
+    "anthropic": 5,
+    "openai": 1.25
+   },
+   "fallback_chains": {
+    "balanced": [
+     "openai",
+     "anthropic"
+    ],
+    "fast": [
+     "google"
+    ],
+    "local_first": [
+     "ollama"
+    ]
+   },
+   "fallback_enabled": false,
+   "health_check_enabled": false,
+   "max_daily_cost_usd": 6,
+   "prefer_free": false,
+   "rate_limit_weight": 1,
+   "task_routing": {
+    "code": [
+     "anthropic",
+     "openai",
+     "extra"
+    ]
+   }
+  },
+  "providers": {
+   "openai": {
+    "base_url": "https://api.example.comx",
+    "cost_tier": "local",
+    "free_quota_requests_per_day": 101,
+    "rate_limit_rpm": 31,
+    "timeout_ms": 5001
+   }
+  },
+  "quality_gate": {
+   "auto_enrich": false,
+   "block_unactionable": true,
+   "enabled": false,
+   "max_clarification_rounds": 6,
+   "mode": "heuristic",
+   "thresholds": {
+    "enrichment": 51,
+    "minimum": 21,
+    "proceed": 71
+   }
+  },
+  "rate_limiting": {
+   "cost_per_1k_tokens": 0.001,
+   "enabled": false,
+   "max_calls_per_minute": 61,
+   "max_cost_per_day": 11,
+   "max_tokens_per_hour": 100001
+  },
+  "request_analysis": {
+   "actionability_threshold": 61,
+   "enabled": false,
+   "infer_acceptance_criteria": false,
+   "mode": "heuristic",
+   "persist_analysis": false
+  },
+  "routing": {
+   "enable_dynamic_routing": true,
+   "enabled": false,
+   "experiment_salt": "exaix-routing-experimentsx",
+   "policy_path": ".exaix/routing.policy.yamlx"
+  },
+  "skills": {
+   "context_budget_chars": 32001,
+   "fallback_max_keywords": 33,
+   "fallback_min_word_chars": 5,
+   "inject_in_prompt": false,
+   "keyword_match_saturation": 3,
+   "log_matched_ids": false,
+   "main_max_bytes": 262145,
+   "match_threshold": 0.15,
+   "max_per_request": 6,
+   "reference_max_bytes": 65537,
+   "reference_max_chars": 16385,
+   "reference_max_count": 17,
+   "reference_total_max_bytes": 262145,
+   "render_mode": "full",
+   "roots": [
+    {
+     "kind": "learned",
+     "path": "skills/projectx"
+    }
+   ],
+   "sidecar_max_bytes": 65537,
+   "snapshot_max_bytes": 524289
+  },
+  "system": {
+   "allow_net": [
+    "api.example.com:443",
+    "localhost",
+    "extra"
+   ],
+   "log_level": "debug",
+   "root": "/srv/exaix",
+   "schema_version": "1.6.0",
+   "version": "9.9.9x"
+  },
+  "tokenizer": {
+   "backend": "local"
+  },
+  "tools": {
+   "fetch_url": {
+    "allowed_domains": [
+     "deno.land",
+     "docs.deno.com",
+     "npmjs.com",
+     "github.com",
+     "stackoverflow.com",
+     "extra"
+    ],
+    "enabled": true,
+    "max_response_size_kb": 51,
+    "timeout_ms": 5001
+   },
+   "grep_search": {
+    "exclude_dirs": [
+     ".git",
+     "node_modules",
+     "dist",
+     "coverage",
+     "extra"
+    ],
+    "max_results": 51
+   },
+   "max_call_argument_bytes": 65537,
+   "max_calls_per_turn": 5,
+   "max_concurrent_calls": 5,
+   "max_response_calls": 65,
+   "max_result_tokens": 2049,
+   "max_round_replay_bytes": 1048577,
+   "parallel_calls": "auto",
+   "strict_params": true
+  },
+  "ui": {
+   "prompt_preview_extended": 501,
+   "prompt_preview_length": 101
+  },
+  "verification": {
+   "lint": {
+    "batch_max_files": 33,
+    "findings_limit": 51,
+    "git_max_bytes": 16777217,
+    "json_max_bytes": 8388609,
+    "policy_root": "lint",
+    "stderr_max_bytes": 65537
+   }
+  },
+  "watcher": {
+   "debounce_ms": 201,
+   "stability_check": false
+  }
+ },
+ "defaults": {
+  "agents": {
+   "aci_doc_prompt_max_chars": 12000,
+   "convergence": {
+    "absolute_max_iterations": 12,
+    "base_max_iterations": 10,
+    "complexity_scale_factor": 1,
+    "min_improvement_delta": 3,
+    "oscillation_window": 2,
+    "quality_exit_threshold": 85,
+    "score_every_n_iterations": 1
+   },
+   "default_model": "default",
+   "inject_aci_docs": false,
+   "max_iterations": 10,
+   "timeout_sec": 60
+  },
+  "ai_anthropic": {
+   "api_version": "2023-06-01",
+   "default_model": "claude-haiku-5-5",
+   "max_tokens_default": 4096
+  },
+  "ai_endpoints": {},
+  "ai_openrouter": {
+   "api_key_env": "OPENROUTER_API_KEY",
+   "cache_control": true,
+   "site_name": "Exaix",
+   "site_url": "https://exaix.dev"
+  },
+  "ai_retry": {
+   "backoff_base_ms": 1000,
+   "max_attempts": 3,
+   "retry_after_max_ms": 60000,
+   "timeout_per_request_ms": 30000
+  },
+  "ai_timeout": {
+   "default_ms": 30000
+  },
+  "ai_vertex": {
+   "region": "global",
+   "service_account_env": "VERTEX_AI_SERVICE_ACCOUNT"
+  },
+  "amendment": {
+   "enabled": false,
+   "expiryMs": 86400000,
+   "hitl_timeout_ms": 300000,
+   "on_timeout": "abort",
+   "threshold": 60
+  },
+  "cost_tracking": {
+   "batch_delay_ms": 5000,
+   "max_batch_size": 50,
+   "rates": {
+    "anthropic": 0.005,
+    "google": 0.00375,
+    "mock": 0,
+    "ollama": 0,
+    "openai": 0.002,
+    "openrouter": 0,
+    "vertex-ai": 0.0025
+   }
+  },
+  "database": {
+   "batch_flush_ms": 1000,
+   "batch_max_size": 100,
+   "failure_threshold": 5,
+   "half_open_success_threshold": 2,
+   "reset_timeout_ms": 60000,
+   "sqlite": {
+    "busy_timeout_ms": 5000,
+    "foreign_keys": true,
+    "journal_mode": "WAL"
+   }
+  },
+  "dogfood": {
+   "context": {
+    "connection_ttl_ms": 1800000,
+    "enabled": false,
+    "max_input_tokens": 16384,
+    "max_query_calls": 16,
+    "max_query_tokens": 8192,
+    "max_record_bytes": 262144,
+    "max_records_per_trace": 128,
+    "max_request_bytes": 8192,
+    "max_response_bytes": 32768,
+    "memory_tokens": 1024,
+    "memory_top_k": 5,
+    "output_reserve_tokens": 4096,
+    "portal_alias": "exaix-self",
+    "portal_tokens": 2048,
+    "portal_top_k": 5,
+    "query_chars": 4096,
+    "query_timeout_ms": 5000,
+    "retention_days": 7,
+    "trusted_agent_roles": [
+     "dogfood-coder",
+     "quality-judge"
+    ]
+   }
+  },
+  "execution": {
+   "milestone_streaming_enabled": true,
+   "native_tools_enabled": false
+  },
+  "git": {
+   "allowed_prefixes": [
+    "feature/",
+    "bugfix/",
+    "hotfix/",
+    "chore/"
+   ],
+   "branch_prefix_pattern": "^(feature|bugfix|hotfix|chore)/",
+   "operations": {
+    "branch_name_collision_max_retries": 5,
+    "branch_suffix_length": 8,
+    "checkout_timeout_ms": 30000,
+    "clean_timeout_ms": 20000,
+    "command_timeout_ms": 60000,
+    "diff_timeout_ms": 30000,
+    "log_timeout_ms": 20000,
+    "ls_files_timeout_ms": 15000,
+    "max_retries": 3,
+    "retry_backoff_base_ms": 1000,
+    "status_timeout_ms": 10000,
+    "trace_id_short_length": 8
+   }
+  },
+  "health": {
+   "cache_ttl_ms": 300000,
+   "check_timeout_ms": 30000,
+   "memory_critical_percent": 95,
+   "memory_warn_percent": 80,
+   "poll_interval_ms": 60000
+  },
+  "hitl": {
+   "enabled": false,
+   "mandatory_rules": []
+  },
+  "mcp": {
+   "auth_token_env": "MCP_AUTH_TOKEN",
+   "auth_token_expiry_seconds": 3153600000,
+   "enabled": true,
+   "require_auth": false,
+   "server_name": "exaix",
+   "transport": "stdio",
+   "version": "1.0.0"
+  },
+  "mcp_defaults": {
+   "agent_role": "system"
+  },
+  "memory": {
+   "auto_approve": {
+    "confidence_threshold": "high",
+    "delay_hours": 24,
+    "enabled": false,
+    "max_batch_size": 20,
+    "sources_allowed": [
+     "AGENT"
+    ]
+   },
+   "session": {
+    "expand_links": false
+   }
+  },
+  "mock": {
+   "delay_ms": 100,
+   "input_tokens": 100,
+   "output_tokens": 200
+  },
+  "model_sizes": {
+   "L": {
+    "max_cost_per_mtok": 15,
+    "min_context_window": 128000,
+    "supports_thinking": true
+   },
+   "M": {
+    "max_cost_per_mtok": 3,
+    "min_context_window": 32000,
+    "supports_thinking": true
+   },
+   "S": {
+    "max_cost_per_mtok": 0.5,
+    "min_context_window": 8192,
+    "supports_thinking": false
+   },
+   "XL": {
+    "max_cost_per_mtok": 75,
+    "min_context_window": 200000,
+    "supports_thinking": true
+   }
+  },
+  "models": {
+   "default": {
+    "model": "gemini-3.8-flash",
+    "provider": "google",
+    "timeout_ms": 30000
+   },
+   "fast": {
+    "model": "gemini-3.8-flash",
+    "provider": "google",
+    "timeout_ms": 30000
+   },
+   "local": {
+    "model": "llama3.2",
+    "provider": "ollama",
+    "timeout_ms": 120000
+   }
+  },
+  "otel_export": {
+   "endpoint": "http://127.0.0.1:4318/v1/traces",
+   "headers_env": "OTEL_EXPORTER_OTLP_HEADERS",
+   "max_request_bytes": 4194304,
+   "max_response_bytes": 4194304,
+   "protocol": "http/json",
+   "timeout_ms": 10000
+  },
+  "paths": {
+   "active": "Active",
+   "agents": "Agents",
+   "archive": "Archive",
+   "blueprints": "Blueprints",
+   "flows": "Blueprints/Flows",
+   "memory": "Memory",
+   "memoryExecution": "Memory/Execution",
+   "memoryGlobal": "Memory/Global",
+   "memoryIndex": "Memory/Index",
+   "memoryPending": "Memory/Pending",
+   "memoryProjects": "Memory/Projects",
+   "memorySkills": "Memory/Skills",
+   "memoryTasks": "Memory/Tasks",
+   "plans": "Plans",
+   "portals": "Portals",
+   "rejected": "Rejected",
+   "requests": "Requests",
+   "runtime": ".exa",
+   "waitStates": "WaitStates",
+   "workspace": "Workspace"
+  },
+  "planning": {
+   "max_tool_calls_per_round": 3,
+   "max_tool_result_tokens": 2000,
+   "max_tool_rounds": 2,
+   "tools_enabled": false
+  },
+  "portal_knowledge": {
+   "auto_analyze_on_mount": false,
+   "core_max_tokens": 512,
+   "default_mode": "quick",
+   "enable_ast_analysis": true,
+   "enable_git_history_analysis": true,
+   "enable_symbol_level_dependency_graph": false,
+   "enable_test_execution": false,
+   "enable_vulnerability_scan": false,
+   "git_history_commit_limit": 500,
+   "git_history_since": "1.year",
+   "ignore_patterns": [
+    "node_modules",
+    ".git",
+    "dist",
+    "build",
+    ".next",
+    ".nuxt",
+    "coverage",
+    "cov_profile",
+    ".cache",
+    "__pycache__",
+    "target",
+    "vendor",
+    ".venv",
+    "venv",
+    ".DS_Store"
+   ],
+   "inclusion": "summary",
+   "injection_enabled": true,
+   "max_files_to_read": 50,
+   "max_pattern_detector_sample_size": 50,
+   "max_tokens": 3000,
+   "min_pattern_detector_sample_size": 10,
+   "quick_scan_limit": 200,
+   "relevance_search_embedding_enabled": false,
+   "relevant_max_entries": 20,
+   "staleness_hours": 168,
+   "use_llm_inference": true
+  },
+  "portals": [],
+  "provider_strategy": {
+   "allow_local": true,
+   "fallback_chains": {
+    "balanced": [
+     "openai",
+     "anthropic",
+     "google"
+    ],
+    "fast": [
+     "google",
+     "openai"
+    ],
+    "local_first": [
+     "ollama",
+     "openai"
+    ]
+   },
+   "fallback_enabled": true,
+   "health_check_enabled": true,
+   "max_daily_cost_usd": 5,
+   "prefer_free": true,
+   "rate_limit_weight": 0
+  },
+  "providers": {},
+  "quality_gate": {
+   "auto_enrich": true,
+   "block_unactionable": false,
+   "enabled": true,
+   "max_clarification_rounds": 5,
+   "mode": "hybrid",
+   "thresholds": {
+    "enrichment": 50,
+    "minimum": 20,
+    "proceed": 70
+   }
+  },
+  "rate_limiting": {
+   "cost_per_1k_tokens": 0.002,
+   "enabled": true,
+   "max_calls_per_minute": 60,
+   "max_cost_per_day": 10,
+   "max_tokens_per_hour": 100000
+  },
+  "request_analysis": {
+   "actionability_threshold": 60,
+   "enabled": true,
+   "infer_acceptance_criteria": true,
+   "mode": "hybrid",
+   "persist_analysis": true
+  },
+  "routing": {
+   "enable_dynamic_routing": false,
+   "enabled": true,
+   "experiment_salt": "exaix-routing-experiments",
+   "policy_path": ".exaix/routing.policy.yaml"
+  },
+  "skills": {
+   "context_budget_chars": 32000,
+   "fallback_max_keywords": 32,
+   "fallback_min_word_chars": 4,
+   "inject_in_prompt": true,
+   "keyword_match_saturation": 2,
+   "log_matched_ids": true,
+   "main_max_bytes": 262144,
+   "match_threshold": 0.3,
+   "max_per_request": 5,
+   "reference_max_bytes": 65536,
+   "reference_max_chars": 16384,
+   "reference_max_count": 16,
+   "reference_total_max_bytes": 262144,
+   "render_mode": "full",
+   "sidecar_max_bytes": 65536,
+   "snapshot_max_bytes": 524288
+  },
+  "system": {
+   "log_level": "info",
+   "root": ".",
+   "schema_version": "1.6.0"
+  },
+  "tokenizer": {
+   "backend": "auto"
+  },
+  "tools": {
+   "fetch_url": {
+    "allowed_domains": [
+     "deno.land",
+     "docs.deno.com",
+     "npmjs.com",
+     "github.com",
+     "stackoverflow.com"
+    ],
+    "enabled": false,
+    "max_response_size_kb": 50,
+    "timeout_ms": 5000
+   },
+   "grep_search": {
+    "exclude_dirs": [
+     ".git",
+     "node_modules",
+     "dist",
+     "coverage"
+    ],
+    "max_results": 50
+   },
+   "max_call_argument_bytes": 65536,
+   "max_calls_per_turn": 4,
+   "max_concurrent_calls": 4,
+   "max_response_calls": 64,
+   "max_result_tokens": 2048,
+   "max_round_replay_bytes": 1048576,
+   "parallel_calls": "auto",
+   "strict_params": false
+  },
+  "ui": {
+   "prompt_preview_extended": 500,
+   "prompt_preview_length": 100
+  },
+  "verification": {
+   "lint": {
+    "batch_max_files": 32,
+    "findings_limit": 50,
+    "git_max_bytes": 16777216,
+    "json_max_bytes": 8388608,
+    "policy_root": "lint",
+    "stderr_max_bytes": 65536
+   }
+  },
+  "watcher": {
+   "debounce_ms": 200,
+   "stability_check": true
+  }
+ },
+ "referenceRevision": "a956e0c8"
+}

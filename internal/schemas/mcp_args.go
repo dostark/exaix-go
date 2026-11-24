@@ -6,11 +6,6 @@ import (
 	"strconv"
 )
 
-const (
-	// Defaults.
-	defaultMCPAgentRole = "system"
-)
-
 type argKind int
 
 const (

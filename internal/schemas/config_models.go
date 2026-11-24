@@ -13,7 +13,6 @@ const (
 	defaultMockModelName  = "mock-model"
 
 	// AI provider.
-	defaultAITimeoutMs    = 30000.0
 	defaultLocalTimeoutMs = 120000.0
 
 	// Model size profiles.

@@ -7,7 +7,6 @@ import (
 const (
 	// Config keys.
 	keyCriteria       = "criteria"
-	keyThreshold      = "threshold"
 	keyRequiredCrit   = "required"
 	keyMaxIterations2 = "maxIterations"
 	keyTargetScore    = "targetScore"
