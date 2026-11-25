@@ -299,9 +299,9 @@ func TestExampleInventoryVersion1StillClassifies(t *testing.T) {
 
 func TestUnsupportedVersionIsRejected(t *testing.T) {
 	inv := validInventory(baseEntry())
-	inv.SchemaVersion = 3
+	inv.SchemaVersion = 4
 	if problems := validate(inv, contextFor(), classify); !has(problems, "unsupported schema version") {
-		t.Fatalf("version 3: %v", problems)
+		t.Fatalf("version 4: %v", problems)
 	}
 }
 

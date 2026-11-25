@@ -49,6 +49,7 @@ type audit struct {
 type evidence struct {
 	Suite       string `json:"suite"`
 	Decoder     string `json:"decoder"`
+	Target      string `json:"target"`
 	Replacement string `json:"replacement"`
 	SpecTest    string `json:"spec_test"`
 	Disposition string `json:"disposition"`
@@ -58,6 +59,7 @@ type evidence struct {
 type entry struct {
 	Module         string   `json:"module"`
 	Symbol         string   `json:"symbol"`
+	Kind           string   `json:"kind"`
 	Class          string   `json:"class"`
 	FactoryConcept string   `json:"factory_concept"`
 	Reason         string   `json:"reason"`
@@ -571,7 +573,7 @@ func validate(inv inventory, ctx context, mode string) []string {
 		return []string{"unknown mode " + mode}
 	}
 	var problems []string
-	if inv.SchemaVersion != versionBasic && inv.SchemaVersion != versionSchemas {
+	if inv.SchemaVersion != versionBasic && inv.SchemaVersion != versionSchemas && inv.SchemaVersion != versionCoreL0 {
 		problems = append(problems, "unsupported schema version")
 	}
 	if strings.TrimSpace(inv.Area) == "" {
@@ -596,6 +598,9 @@ func validateEntries(inv inventory, ctx context, mode string) []string {
 		problems = append(problems, validateEntry(item, ctx, mode, inv.SchemaVersion)...)
 		if inv.SchemaVersion == versionSchemas {
 			problems = append(problems, validateSchemasFields(item)...)
+		}
+		if inv.SchemaVersion == versionCoreL0 {
+			problems = append(problems, validateCoreL0Fields(item)...)
 		}
 		identity := item.Module + "#" + item.Symbol
 		if identities[identity] {
@@ -704,6 +709,9 @@ func validateKeep(item entry, ctx context, mode string, version int) []string {
 	identity := item.Module + "#" + item.Symbol
 	if version == versionSchemas {
 		return validateDecoder(item, identity, ctx, mode)
+	}
+	if version == versionCoreL0 {
+		return validateCoreL0Keep(item, identity)
 	}
 	if strings.TrimSpace(item.Evidence.Suite) == "" {
 		return []string{identity + ": keep needs a suite"}
