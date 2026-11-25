@@ -200,6 +200,8 @@ func policyDecision(in PolicyEvalInput) (outcome leaf.PolicyOutcome, cause strin
 			matchedAsk = true
 		case leaf.PolicyOutcomeAllow:
 			matchedAllow = true
+		default:
+			return leaf.PolicyOutcomeDeny, causePolicyInvalid
 		}
 	}
 	switch {
@@ -224,7 +226,7 @@ func hasPersonApprover(in PolicyEvalInput) bool {
 }
 
 func hasIndependentApprover(in PolicyEvalInput) bool {
-	return hasPersonApprover(in) && in.Approver.Value.SubjectID != in.RunRequester
+	return hasPersonApprover(in) && in.RunRequester != "" && in.Approver.Value.SubjectID != in.RunRequester
 }
 
 // gateDecision applies the F3, SEC-05 and SEC-07 rules to an action that the policy did not deny.

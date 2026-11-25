@@ -299,6 +299,36 @@ func TestEffectFoldRejectsIllegalSequences(t *testing.T) {
 	}
 }
 
+func TestEffectReconcileRejectsUnknownStatusAndReturnsZeroOnError(t *testing.T) {
+	unknown := []schemas.FactoryEvent{intendedEvent(), unknownEvent()}
+	for name, status := range map[string]leaf.EffectStatus{"empty": "", "bogus": "bogus"} {
+		event, sec, err := ReconcileEffect(testIntent(), testDigest, unknown, EffectReport{
+			Status: status, ObservedResult: "ok",
+		}, testDecisionRef, testPolicyRev)
+		if !errors.Is(err, ErrInvalidFactoryEventInput) {
+			t.Errorf("%s status: want invalid input, got %v (event=%+v sec=%+v)", name, err, event, sec)
+		}
+		if event != (schemas.FactoryEvent{}) || sec != (schemas.SecurityEvent{}) {
+			t.Errorf("%s status: want zero values on error, got %+v %+v", name, event, sec)
+		}
+	}
+	reconcileEvent, reconcileSec, err := ReconcileEffect(testIntent(), testDigest, unknown, EffectReport{
+		Status: leaf.EffectStatusSucceeded, ObservedResult: "ok",
+	}, "", testPolicyRev)
+	if !errors.Is(err, ErrInvalidFactoryEventInput) ||
+		reconcileEvent != (schemas.FactoryEvent{}) || reconcileSec != (schemas.SecurityEvent{}) {
+		t.Errorf("bad decision ref in reconcile: got %+v %+v %v", reconcileEvent, reconcileSec, err)
+	}
+	intended := []schemas.FactoryEvent{intendedEvent()}
+	recordEvent, recordSec, err := RecordEffectOutcome(testIntent(), testDigest, intended, EffectReport{
+		Status: leaf.EffectStatusOutcomeUnknown,
+	}, "", testPolicyRev)
+	if !errors.Is(err, ErrInvalidFactoryEventInput) ||
+		recordEvent != (schemas.FactoryEvent{}) || recordSec != nil {
+		t.Errorf("bad decision ref in record outcome: got %+v %+v %v", recordEvent, recordSec, err)
+	}
+}
+
 func FuzzEffectEventFold(f *testing.F) {
 	f.Add([]byte{0, 1})
 	f.Add([]byte{0, 2, 3})

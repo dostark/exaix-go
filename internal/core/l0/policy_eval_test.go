@@ -343,6 +343,24 @@ func TestPolicyIntegrationRequiresIndependentHumanApprover(t *testing.T) {
 	requireOutcome(t, "an approver cannot override a deny rule", EvaluatePolicy(denied), EvalOutcomeDenied)
 }
 
+func TestPolicyRejectsEmptyRequesterAndUnknownRuleOutcome(t *testing.T) {
+	in := testInput(t, schemas.PolicyRule{
+		Namespace: leaf.PolicyNamespaceIntegration, Outcome: leaf.PolicyOutcomeAllow,
+		Action: leaf.ActionKindIntegrate, Resource: "*",
+	})
+	in.Action = leaf.ActionKindIntegrate
+	in.Gate = leaf.DecisionGateIntegration
+	in.RunRequester = ""
+	in.Approver = person(testApproverID)
+	requireOutcome(t, "empty requester at integration gate", EvaluatePolicy(in), EvalOutcomeApprovalRequired)
+
+	badRule := testInput(t,
+		rule(leaf.PolicyNamespaceRepository, leaf.PolicyOutcomeAllow, "*"),
+		rule(leaf.PolicyNamespaceSecurity, leaf.PolicyOutcome("bogus"), "*"),
+	)
+	requireOutcome(t, "unknown rule outcome fails closed", EvaluatePolicy(badRule), EvalOutcomeDenied)
+}
+
 func TestMatchResourcePattern(t *testing.T) {
 	cases := []struct {
 		pattern, resource string

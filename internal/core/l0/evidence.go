@@ -47,6 +47,21 @@ func summarizeCriterion(
 	return summary
 }
 
+func validateCriteria(criteria []schemas.AcceptanceCriterion) error {
+	if len(criteria) == 0 {
+		return ErrNoCriteria
+	}
+	for _, criterion := range criteria {
+		if criterion.CriterionID == "" {
+			return invalidInput("criterion id must not be empty")
+		}
+		if _, err := leaf.ParseEvidenceCheckKind(string(criterion.CheckKind)); err != nil {
+			return invalidInput("criterion check kind: %v", err)
+		}
+	}
+	return nil
+}
+
 // VerifyIntegrationEvidence checks that every criterion has a passing evidence record of its own check kind
 // for the exact target base and candidate tree. A record that binds another base or tree is stale, and any
 // stale record rejects the candidate. A changed binding needs fresh checks.
@@ -54,8 +69,8 @@ func summarizeCriterion(
 func VerifyIntegrationEvidence(
 	criteria []schemas.AcceptanceCriterion, evidence []schemas.Evidence, targetBase, candidateTree string,
 ) (EvidenceVerdict, error) {
-	if len(criteria) == 0 {
-		return EvidenceVerdict{}, ErrNoCriteria
+	if err := validateCriteria(criteria); err != nil {
+		return EvidenceVerdict{}, err
 	}
 	if targetBase == "" || candidateTree == "" {
 		return EvidenceVerdict{}, invalidInput("target base and candidate tree must not be empty")

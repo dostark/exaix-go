@@ -244,8 +244,11 @@ func RecordEffectOutcome(
 		security, err := effectSecurityEvent(
 			schemas.SecurityOutcomeUnknown, "effect outcome is unknown", intent.EffectID, decisionRef, policyRevision,
 		)
+		if err != nil {
+			return schemas.FactoryEvent{}, nil, err
+		}
 		base.Type = schemas.FactoryEventEffectOutcomeUnknown
-		return base, &security, err
+		return base, &security, nil
 	case leaf.EffectStatusIntended:
 	}
 	return schemas.FactoryEvent{}, nil, invalidInput("effect status %q is not an outcome", report.Status)
@@ -275,16 +278,22 @@ func ReconcileEffect(
 	case leaf.EffectStatusIntended, leaf.EffectStatusOutcomeUnknown:
 		return schemas.FactoryEvent{}, schemas.SecurityEvent{},
 			invalidInput("receipt status %q does not settle", receipt.Status)
+	default:
+		return schemas.FactoryEvent{}, schemas.SecurityEvent{},
+			invalidInput("receipt status %q does not settle", receipt.Status)
 	}
 	if receipt.ObservedResult == "" {
 		return schemas.FactoryEvent{}, schemas.SecurityEvent{}, invalidInput("observed result is empty")
 	}
 	security, err := effectSecurityEvent(
 		outcome, "reconciliation receipt settled the effect", intent.EffectID, decisionRef, policyRevision)
+	if err != nil {
+		return schemas.FactoryEvent{}, schemas.SecurityEvent{}, err
+	}
 	event := schemas.FactoryEvent{
 		Version: 1, Type: schemas.FactoryEventEffectReconciled, RecordID: string(intent.EffectID),
 		ContentDigest: contentDigest, EffectStatus: schemas.Set(receipt.Status),
 		ObservedResult: schemas.Set(receipt.ObservedResult),
 	}
-	return event, security, err
+	return event, security, nil
 }

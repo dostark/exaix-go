@@ -172,3 +172,19 @@ func TestEvidenceRejectsEmptyArguments(t *testing.T) {
 		}
 	}
 }
+
+func TestEvidenceRejectsEmptyOrUnknownCheckKind(t *testing.T) {
+	cases := map[string]schemas.AcceptanceCriterion{
+		"empty check kind":   criterion("c1", ""),
+		"unknown check kind": criterion("c1", "bogus"),
+		"empty criterion id": criterion("", executable),
+	}
+	for name, badCriterion := range cases {
+		ev := passing("e1", string(badCriterion.CriterionID), badCriterion.CheckKind)
+		verdict, err := VerifyIntegrationEvidence([]schemas.AcceptanceCriterion{badCriterion}, []schemas.Evidence{ev},
+			testBase, testTree)
+		if !errors.Is(err, ErrInvalidFactoryEventInput) || verdict.Satisfied {
+			t.Errorf("%s: want invalid input, got %+v %v", name, verdict, err)
+		}
+	}
+}
