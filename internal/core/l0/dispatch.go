@@ -1,0 +1,137 @@
+package l0
+
+import (
+	"math"
+
+	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
+)
+
+// DispatchStatus is the outcome of a dispatch evaluation.
+type DispatchStatus string
+
+// DispatchStatus values are the closed set of dispatch outcomes.
+const (
+	DispatchAllowed       DispatchStatus = "allowed"
+	DispatchQueued        DispatchStatus = "queued"
+	DispatchBlockedPolicy DispatchStatus = "blocked_policy"
+	DispatchBlockedBudget DispatchStatus = "blocked_budget"
+	DispatchBlockedGrant  DispatchStatus = "blocked_grant"
+)
+
+// Budget scopes that can block a dispatch.
+const (
+	BudgetScopeRun   = "run"
+	BudgetScopeRepo  = "repo"
+	BudgetScopeDaily = "daily"
+)
+
+// DispatchBudget is the spend, the caps and the slots that count against a dispatch. A nil cap is no cap.
+type DispatchBudget struct {
+	RunSpendUSD          float64
+	RunCapUSD            *float64
+	RepoSpendUSD         float64
+	RepoCapUSD           *float64
+	DailySpendUSD        float64
+	DailyCapUSD          *float64
+	EstimatedNextCallUSD float64
+	RunningSlots         int
+	MaxSlots             int
+}
+
+// GrantClaim is an approval grant and the run that the daemon issued it to.
+type GrantClaim struct {
+	Grant schemas.ApprovalGrant
+	RunID leaf.RunID
+}
+
+// DispatchRequest is a trigger that asks to start or continue a run. Policy holds the authority and the action.
+// Decision and Grant are the approvals that the caller supplies for the run.
+type DispatchRequest struct {
+	Run      schemas.Run
+	Decision *schemas.Decision
+	Grant    *GrantClaim
+	Policy   PolicyEvalInput
+	Budget   DispatchBudget
+}
+
+// DispatchDecision is the typed result of a dispatch evaluation. Security records the decision. BlockedScope names the
+// budget that blocked the dispatch.
+type DispatchDecision struct {
+	Status       DispatchStatus
+	Security     schemas.SecurityEvent
+	BlockedScope string
+}
+
+// childGrantDenial returns the cause when an approval of a child run binds another run or another repository.
+// A grant or a decision of the parent run or of a sibling run never authorizes a child run (F9).
+func childGrantDenial(request DispatchRequest) string {
+	run := request.Run
+	if request.Decision != nil {
+		if request.Decision.RunID != run.RunID {
+			return "decision binds another run"
+		}
+		scope := request.Decision.Scope.Integration
+		if scope.IsSet() && scope.Value.RepositoryID != run.Repository.ID {
+			return "decision binds another repository"
+		}
+	}
+	if request.Grant != nil {
+		if request.Grant.RunID != run.RunID {
+			return "grant was issued to another run"
+		}
+		if request.Grant.Grant.ResourceID != run.Repository.ID {
+			return "grant binds another repository"
+		}
+	}
+	return ""
+}
+
+func budgetBlock(budget DispatchBudget) string {
+	for _, limit := range []struct {
+		scope string
+		spend float64
+		limit *float64
+	}{
+		{BudgetScopeRun, budget.RunSpendUSD, budget.RunCapUSD},
+		{BudgetScopeRepo, budget.RepoSpendUSD, budget.RepoCapUSD},
+		{BudgetScopeDaily, budget.DailySpendUSD, budget.DailyCapUSD},
+	} {
+		if limit.limit == nil {
+			continue
+		}
+		estimate := budget.EstimatedNextCallUSD
+		if math.IsNaN(estimate) || math.IsInf(estimate, 0) || limit.spend+estimate > *limit.limit {
+			return limit.scope
+		}
+	}
+	return ""
+}
+
+// EvaluateDispatch decides whether a trigger may start a run. The policy and authority come first, so a denial
+// blocks at once. Then a child run needs its own approvals (F9). Then the budget. A free slot allows the dispatch
+// and a full queue defers it. A budget block is a typed state and never only a log line.
+func EvaluateDispatch(request DispatchRequest) DispatchDecision {
+	policy := EvaluatePolicy(request.Policy)
+	if policy.Outcome != EvalOutcomeApproved {
+		return DispatchDecision{Status: DispatchBlockedPolicy, Security: policy.Event}
+	}
+	if request.Run.ParentRunID.IsSet() {
+		if cause := childGrantDenial(request); cause != "" {
+			return DispatchDecision{
+				Status: DispatchBlockedGrant, Security: evalResult(request.Policy, EvalOutcomeDenied, cause).Event,
+			}
+		}
+	}
+	if scope := budgetBlock(request.Budget); scope != "" {
+		cause := "dispatch would exceed the " + scope + " budget"
+		return DispatchDecision{
+			Status: DispatchBlockedBudget, BlockedScope: scope,
+			Security: evalResult(request.Policy, EvalOutcomeApprovalRequired, cause).Event,
+		}
+	}
+	if request.Budget.RunningSlots >= request.Budget.MaxSlots {
+		return DispatchDecision{Status: DispatchQueued, Security: policy.Event}
+	}
+	return DispatchDecision{Status: DispatchAllowed, Security: policy.Event}
+}

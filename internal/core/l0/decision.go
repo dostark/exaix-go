@@ -70,14 +70,25 @@ func ConsumeDecision(
 	decision schemas.Decision, contentDigest leaf.Digest, expected ExpectedDecisionScope,
 	priorEvents []schemas.FactoryEvent,
 ) (schemas.FactoryEvent, error) {
+	if decision.Outcome != leaf.DecisionOutcomeApproved {
+		if decision.DecisionID == "" {
+			return schemas.FactoryEvent{}, ErrMissingDecision
+		}
+		return schemas.FactoryEvent{}, ErrDecisionNotApproved
+	}
+	return consumeDecision(decision, contentDigest, expected, priorEvents)
+}
+
+// consumeDecision spends a decision of any outcome. The resolution of an escalation uses it for a rejection too.
+func consumeDecision(
+	decision schemas.Decision, contentDigest leaf.Digest, expected ExpectedDecisionScope,
+	priorEvents []schemas.FactoryEvent,
+) (schemas.FactoryEvent, error) {
 	if decision.DecisionID == "" {
 		return schemas.FactoryEvent{}, ErrMissingDecision
 	}
 	if _, err := leaf.ParseDigest(string(contentDigest)); err != nil {
 		return schemas.FactoryEvent{}, invalidInput("content digest: %v", err)
-	}
-	if decision.Outcome != leaf.DecisionOutcomeApproved {
-		return schemas.FactoryEvent{}, ErrDecisionNotApproved
 	}
 	if expected.RunID == "" || decision.RunID != expected.RunID || decision.Gate != expected.Gate ||
 		!scopeMatches(decision, expected) {
@@ -146,22 +157,33 @@ func grantStateError(state leaf.ApprovalGrantState) error {
 	return ErrGrantNotApproved
 }
 
+// checkGrantUsable checks that a grant is approved, unexpired, unrevoked and unconsumed, and that it binds the
+// expected scope. It changes nothing.
+func checkGrantUsable(
+	grant schemas.ApprovalGrant, expected ExpectedGrantScope, priorEvents []schemas.FactoryEvent, now time.Time,
+) error {
+	state, err := FoldApprovalGrant(grant, priorEvents, now)
+	if err != nil {
+		return err
+	}
+	if state != leaf.ApprovalGrantApproved {
+		return grantStateError(state)
+	}
+	if grant.OperationID != expected.OperationID || grant.TenantID != expected.TenantID ||
+		grant.ResourceID != expected.ResourceID || grant.PolicyRevision != expected.PolicyRevision ||
+		grant.ContentDigest != expected.ContentDigest {
+		return ErrGrantScopeMismatch
+	}
+	return nil
+}
+
 // ConsumeApprovalGrant spends an approved grant once. The grant must be unexpired, unrevoked and unconsumed,
 // and it must bind the expected operation, tenant, resource, policy revision and content digest.
 func ConsumeApprovalGrant(
 	grant schemas.ApprovalGrant, expected ExpectedGrantScope, priorEvents []schemas.FactoryEvent, now time.Time,
 ) (schemas.FactoryEvent, error) {
-	state, err := FoldApprovalGrant(grant, priorEvents, now)
-	if err != nil {
+	if err := checkGrantUsable(grant, expected, priorEvents, now); err != nil {
 		return schemas.FactoryEvent{}, err
-	}
-	if state != leaf.ApprovalGrantApproved {
-		return schemas.FactoryEvent{}, grantStateError(state)
-	}
-	if grant.OperationID != expected.OperationID || grant.TenantID != expected.TenantID ||
-		grant.ResourceID != expected.ResourceID || grant.PolicyRevision != expected.PolicyRevision ||
-		grant.ContentDigest != expected.ContentDigest {
-		return schemas.FactoryEvent{}, ErrGrantScopeMismatch
 	}
 	return schemas.FactoryEvent{
 		Version: 1, Type: schemas.FactoryEventGrantStateChanged, RecordID: string(grant.GrantID),
