@@ -31,24 +31,25 @@ const (
 
 // Causes that a security event carries. They name the first check that decided the outcome.
 const (
-	causeBindingMismatch   = "authority binding does not match its envelope"
-	causeIncomplete        = "authority, resource or action is empty or not registered"
-	causeCrossTenant       = "resource belongs to another tenant"
-	causeStaleGeneration   = "resource generation is stale"
-	causePolicyRevision    = "policy revision does not match the authority"
-	causeOutsideDelegation = "request is outside the delegated authority"
-	causePatternInvalid    = "policy rule resource pattern is invalid"
-	causePolicyDeny        = "policy denies the action"
-	causePolicyDefaultDeny = "policy default denies the action"
-	causePolicyInvalid     = "policy default outcome is not valid"
-	causeUnknownGate       = "decision gate is not known"
-	causeUnknownProfile    = "deployment profile is not known"
-	causeAskNeedsHuman     = "policy asks for a human approval"
-	causePrivilegedHuman   = "a privileged effect needs an explicit human grant"
-	causePlanNeedsHuman    = "plan approval needs a human, an opt in and a critic review"
-	causeIntegrationHuman  = "integration needs an independent human approver"
-	causeApproved          = "policy and approvals permit the action"
-	unboundReference       = "unbound"
+	causeBindingMismatch    = "authority binding does not match its envelope"
+	causeIncomplete         = "authority, resource or action is empty or not registered"
+	causeCrossTenant        = "resource belongs to another tenant"
+	causeStaleGeneration    = "resource generation is stale"
+	causePolicyRevision     = "policy revision does not match the authority"
+	causeOutsideDelegation  = "request is outside the delegated authority"
+	causePatternInvalid     = "policy rule resource pattern is invalid"
+	causePolicyDeny         = "policy denies the action"
+	causePolicyDefaultDeny  = "policy default denies the action"
+	causePolicyInvalid      = "policy default outcome is not valid"
+	causePolicyDefaultAllow = "policy default outcome allow is not permitted"
+	causeUnknownGate        = "decision gate is not known"
+	causeUnknownProfile     = "deployment profile is not known"
+	causeAskNeedsHuman      = "policy asks for a human approval"
+	causePrivilegedHuman    = "a privileged effect needs an explicit human grant"
+	causePlanNeedsHuman     = "plan approval needs a human, an opt in and a critic review"
+	causeIntegrationHuman   = "integration needs an independent human approver"
+	causeApproved           = "policy and approvals permit the action"
+	unboundReference        = "unbound"
 )
 
 // VerifiedAuthority is the authority of a caller after the daemon verified it. The raw envelope is the signed
@@ -216,6 +217,7 @@ func policyDecision(in PolicyEvalInput) (outcome leaf.PolicyOutcome, cause strin
 	case leaf.PolicyOutcomeAsk:
 		return leaf.PolicyOutcomeAsk, causeAskNeedsHuman
 	case leaf.PolicyOutcomeAllow:
+		return leaf.PolicyOutcomeDeny, causePolicyDefaultAllow
 	}
 	return leaf.PolicyOutcomeDeny, causePolicyInvalid
 }

@@ -302,3 +302,45 @@ func TestEscalationResumeRejectsInvalidIDAndEmptyApprover(t *testing.T) {
 		t.Errorf("empty approver subject on rejection: got %+v %v", got, err)
 	}
 }
+
+func TestEscalationResumeRejectsDecisionOfAnotherRun(t *testing.T) {
+	const otherRun leaf.RunID = "run-other"
+	parked := func(runID leaf.RunID) []schemas.FactoryEvent {
+		states := []leaf.RunState{
+			leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval, leaf.RunStateExecuting, leaf.RunStateParked,
+		}
+		return eventsFor(runID, states...)
+	}
+
+	foreign := resumeInput(t)
+	foreign.RunID = otherRun
+	foreign.Escalation.RunID = otherRun
+	foreign.Events = parked(otherRun)
+	if got, err := ResolveEscalationAndResume(foreign); !errors.Is(err, ErrEscalationMismatch) ||
+		len(got.Events) != 0 || got.Blocked {
+		t.Errorf("a decision of another run: got %+v %v", got, err)
+	}
+
+	scope := resumeInput(t)
+	scope.ExpectedScope.RunID = otherRun
+	if got, err := ResolveEscalationAndResume(scope); !errors.Is(err, ErrDecisionScopeMismatch) ||
+		len(got.Events) != 0 {
+		t.Errorf("an expected scope of another run: got %+v %v", got, err)
+	}
+
+	own := resumeInput(t)
+	own.RunID = testRunID
+	if got, err := ResolveEscalationAndResume(own); err != nil || len(got.Events) != 3 {
+		t.Errorf("the base case: got %+v %v", got, err)
+	}
+}
+
+func TestEscalationRaiseRejectsUnknownKind(t *testing.T) {
+	for _, kind := range []leaf.EscalationKind{"", "bogus_kind"} {
+		request := testEscalation(kind)
+		got, err := RaiseEscalation(testRunID, testDigest, executingRun(), request, testDecisionRef, testPolicyRev)
+		if !errors.Is(err, ErrInvalidFactoryEventInput) || got.Security != nil || got.RunEvent.Type != "" {
+			t.Errorf("kind %q: got %+v %v", kind, got, err)
+		}
+	}
+}

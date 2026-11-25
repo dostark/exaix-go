@@ -46,6 +46,9 @@ func RaiseEscalation(
 	if _, err := leaf.ParseEscalationID(string(request.EscalationID)); err != nil {
 		return EscalationRaiseResult{}, invalidInput("%v", err)
 	}
+	if _, err := leaf.ParseEscalationKind(string(request.Kind)); err != nil {
+		return EscalationRaiseResult{}, invalidInput("%v", err)
+	}
 	if request.RunID != runID {
 		return EscalationRaiseResult{}, ErrEscalationMismatch
 	}
@@ -117,7 +120,7 @@ func validateResume(in ResumeInput) error {
 		return invalidInput("decision approver subject id must not be empty")
 	}
 	required := in.Escalation.RequiredDecision
-	if in.Escalation.RunID != in.RunID || required.Gate != in.Decision.Gate ||
+	if in.Escalation.RunID != in.RunID || in.Decision.RunID != in.RunID || required.Gate != in.Decision.Gate ||
 		(required.DecisionID.IsSet() && required.DecisionID.Value != in.Decision.DecisionID) {
 		return ErrEscalationMismatch
 	}

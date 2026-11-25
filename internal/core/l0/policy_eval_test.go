@@ -427,3 +427,18 @@ func FuzzMatchResourcePatternAndEvaluatePolicy(f *testing.F) {
 		requireValidSecurityEvent(t, got.Event)
 	})
 }
+
+func TestPolicyAllowDefaultHasItsOwnCause(t *testing.T) {
+	cases := map[leaf.PolicyOutcome]string{
+		leaf.PolicyOutcomeAllow: causePolicyDefaultAllow, "": causePolicyInvalid,
+	}
+	for outcome, wantCause := range cases {
+		input := testInput(t)
+		input.Policy.DefaultOutcome = outcome
+		got := EvaluatePolicy(input)
+		if got.Outcome != EvalOutcomeDenied || got.Event.Cause != wantCause {
+			t.Errorf("default %q: got %q with cause %q, want denied with %q",
+				outcome, got.Outcome, got.Event.Cause, wantCause)
+		}
+	}
+}
