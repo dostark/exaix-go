@@ -300,3 +300,47 @@ func TestApprovalGrantRejectsAnOutOfScopeUse(t *testing.T) {
 		t.Error("a malformed expiry was accepted")
 	}
 }
+
+func TestApprovalGrantRejectsZeroClockAndInvalidIdentifiers(t *testing.T) {
+	grant, expected := testGrant()
+	approved := []schemas.FactoryEvent{grantEvent(testGrantID, leaf.ApprovalGrantApproved)}
+	now := grantNow(t, -time.Hour)
+
+	if _, err := FoldApprovalGrant(grant, approved, time.Time{}); !errors.Is(err, ErrInvalidFactoryEventInput) {
+		t.Errorf("zero clock: want invalid input, got %v", err)
+	}
+	noID := grant
+	noID.GrantID = ""
+	if _, err := FoldApprovalGrant(noID, approved, now); !errors.Is(err, ErrInvalidFactoryEventInput) {
+		t.Errorf("empty grant id: want invalid input, got %v", err)
+	}
+	badDigest := grant
+	badDigest.ContentDigest = "not-a-digest"
+	badExpected := expected
+	badExpected.ContentDigest = "not-a-digest"
+	if _, err := ConsumeApprovalGrant(
+		badDigest, badExpected, approved, now,
+	); !errors.Is(err, ErrInvalidFactoryEventInput) {
+		t.Errorf("bad content digest: want invalid input, got %v", err)
+	}
+	for name, clearBoth := range map[string]func(*schemas.ApprovalGrant, *ExpectedGrantScope){
+		"empty operation": func(g *schemas.ApprovalGrant, e *ExpectedGrantScope) {
+			g.OperationID, e.OperationID = "", ""
+		},
+		"empty tenant": func(g *schemas.ApprovalGrant, e *ExpectedGrantScope) {
+			g.TenantID, e.TenantID = "", ""
+		},
+		"empty resource": func(g *schemas.ApprovalGrant, e *ExpectedGrantScope) {
+			g.ResourceID, e.ResourceID = "", ""
+		},
+		"empty revision": func(g *schemas.ApprovalGrant, e *ExpectedGrantScope) {
+			g.PolicyRevision, e.PolicyRevision = "", ""
+		},
+	} {
+		g, e := grant, expected
+		clearBoth(&g, &e)
+		if _, err := ConsumeApprovalGrant(g, e, approved, now); !errors.Is(err, ErrInvalidFactoryEventInput) {
+			t.Errorf("%s: want invalid input, got %v", name, err)
+		}
+	}
+}

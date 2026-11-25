@@ -156,3 +156,41 @@ func TestDispatchF9RejectsSiblingOrParentGrantForChildRun(t *testing.T) {
 	root.Grant = &GrantClaim{Grant: grant, RunID: "run-other"}
 	requireDispatch(t, "a run without a parent is not checked by F9", EvaluateDispatch(root), DispatchAllowed)
 }
+
+func TestDispatchRejectsNegativeOrNaNBudgetAndEmptyChildIDs(t *testing.T) {
+	budgetCases := map[string]func(*DispatchBudget){
+		"negative estimate": func(b *DispatchBudget) {
+			b.RunCapUSD, b.RunSpendUSD, b.EstimatedNextCallUSD = new(1.0), 2.0, -1.5
+		},
+		"NaN spend": func(b *DispatchBudget) {
+			b.RunCapUSD, b.RunSpendUSD = new(1.0), math.NaN()
+		},
+		"negative spend": func(b *DispatchBudget) {
+			b.RepoCapUSD, b.RepoSpendUSD = new(1.0), -0.5
+		},
+		"NaN cap": func(b *DispatchBudget) {
+			b.DailyCapUSD = new(math.NaN())
+		},
+		"negative cap": func(b *DispatchBudget) {
+			b.DailyCapUSD = new(-1.0)
+		},
+	}
+	for name, change := range budgetCases {
+		request := dispatchRequest(t)
+		change(&request.Budget)
+		requireDispatch(t, name, EvaluateDispatch(request), DispatchBlockedBudget)
+	}
+
+	parent := schemas.Set(testRunID)
+	emptyChild := dispatchRequest(t)
+	emptyChild.Run = testRun(parent)
+	emptyChild.Run.RunID = ""
+	emptyChild.Decision = &schemas.Decision{}
+	requireDispatch(t, "empty child run id", EvaluateDispatch(emptyChild), DispatchBlockedGrant)
+
+	emptyRepo := dispatchRequest(t)
+	emptyRepo.Run = testRun(parent)
+	emptyRepo.Run.Repository.ID = ""
+	emptyRepo.Grant = &GrantClaim{RunID: testChildRunID}
+	requireDispatch(t, "empty child repo id", EvaluateDispatch(emptyRepo), DispatchBlockedGrant)
+}

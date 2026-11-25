@@ -67,6 +67,9 @@ type DispatchDecision struct {
 // A grant or a decision of the parent run or of a sibling run never authorizes a child run (F9).
 func childGrantDenial(request DispatchRequest) string {
 	run := request.Run
+	if run.RunID == "" || run.Repository.ID == "" {
+		return "child run id or repository id is empty"
+	}
 	if request.Decision != nil {
 		if request.Decision.RunID != run.RunID {
 			return "decision binds another run"
@@ -87,6 +90,10 @@ func childGrantDenial(request DispatchRequest) string {
 	return ""
 }
 
+func invalidAmount(value float64) bool {
+	return math.IsNaN(value) || math.IsInf(value, 0) || value < 0
+}
+
 func budgetBlock(budget DispatchBudget) string {
 	for _, limit := range []struct {
 		scope string
@@ -101,7 +108,8 @@ func budgetBlock(budget DispatchBudget) string {
 			continue
 		}
 		estimate := budget.EstimatedNextCallUSD
-		if math.IsNaN(estimate) || math.IsInf(estimate, 0) || limit.spend+estimate > *limit.limit {
+		if invalidAmount(estimate) || invalidAmount(limit.spend) || invalidAmount(*limit.limit) ||
+			limit.spend+estimate > *limit.limit {
 			return limit.scope
 		}
 	}

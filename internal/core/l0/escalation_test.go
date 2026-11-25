@@ -284,3 +284,21 @@ func TestEscalationResumeRejectsInconsistentInputs(t *testing.T) {
 		}
 	}
 }
+
+func TestEscalationResumeRejectsInvalidIDAndEmptyApprover(t *testing.T) {
+	noID := resumeInput(t)
+	noID.Decision.Outcome = leaf.DecisionOutcomeRejected
+	noID.Escalation.EscalationID = ""
+	if got, err := ResolveEscalationAndResume(noID); !errors.Is(err, ErrInvalidFactoryEventInput) ||
+		len(got.Events) != 0 {
+		t.Errorf("empty escalation id: got %+v %v", got, err)
+	}
+
+	noApprover := resumeInput(t)
+	noApprover.Decision.Outcome = leaf.DecisionOutcomeRejected
+	noApprover.Decision.Approver.SubjectID = ""
+	if got, err := ResolveEscalationAndResume(noApprover); !errors.Is(err, ErrInvalidFactoryEventInput) ||
+		len(got.Events) != 0 {
+		t.Errorf("empty approver subject on rejection: got %+v %v", got, err)
+	}
+}

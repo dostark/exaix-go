@@ -121,6 +121,12 @@ func isLegalGrantMove(from, to leaf.ApprovalGrantState) bool {
 func FoldApprovalGrant(
 	grant schemas.ApprovalGrant, priorEvents []schemas.FactoryEvent, now time.Time,
 ) (leaf.ApprovalGrantState, error) {
+	if _, err := leaf.ParseGrantID(string(grant.GrantID)); err != nil {
+		return "", invalidInput("%v", err)
+	}
+	if now.IsZero() {
+		return "", invalidInput("clock time must not be zero")
+	}
 	expiresAt, err := time.Parse(time.RFC3339, grant.ExpiresAt)
 	if err != nil {
 		return "", invalidInput("grant expiry: %v", err)
@@ -157,11 +163,25 @@ func grantStateError(state leaf.ApprovalGrantState) error {
 	return ErrGrantNotApproved
 }
 
+func validateGrantScope(grant schemas.ApprovalGrant, expected ExpectedGrantScope) error {
+	if _, err := leaf.ParseDigest(string(grant.ContentDigest)); err != nil {
+		return invalidInput("grant content digest: %v", err)
+	}
+	if expected.OperationID == "" || expected.TenantID == "" || expected.ResourceID == "" ||
+		expected.PolicyRevision == "" || expected.ContentDigest == "" {
+		return invalidInput("expected grant scope has an empty field")
+	}
+	return nil
+}
+
 // checkGrantUsable checks that a grant is approved, unexpired, unrevoked and unconsumed, and that it binds the
 // expected scope. It changes nothing.
 func checkGrantUsable(
 	grant schemas.ApprovalGrant, expected ExpectedGrantScope, priorEvents []schemas.FactoryEvent, now time.Time,
 ) error {
+	if err := validateGrantScope(grant, expected); err != nil {
+		return err
+	}
 	state, err := FoldApprovalGrant(grant, priorEvents, now)
 	if err != nil {
 		return err

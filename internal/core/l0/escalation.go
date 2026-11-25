@@ -110,6 +110,12 @@ func validateResume(in ResumeInput) error {
 	if in.Decision.DecisionID == "" {
 		return ErrMissingDecision
 	}
+	if _, err := leaf.ParseEscalationID(string(in.Escalation.EscalationID)); err != nil {
+		return invalidInput("%v", err)
+	}
+	if in.Decision.Approver.SubjectID == "" {
+		return invalidInput("decision approver subject id must not be empty")
+	}
 	required := in.Escalation.RequiredDecision
 	if in.Escalation.RunID != in.RunID || required.Gate != in.Decision.Gate ||
 		(required.DecisionID.IsSet() && required.DecisionID.Value != in.Decision.DecisionID) {
