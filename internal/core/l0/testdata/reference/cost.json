@@ -1,0 +1,66 @@
+{
+  "estimate_cases": [
+    {
+      "provider": "anthropic",
+      "tokens": 1000,
+      "prompt_tokens": 400,
+      "cost_usd": 0.005
+    },
+    {
+      "provider": "openai",
+      "tokens": 2500,
+      "prompt_tokens": 1000,
+      "cost_usd": 0.005
+    },
+    {
+      "provider": "google",
+      "tokens": 1000,
+      "prompt_tokens": 600,
+      "cost_usd": 0.00195
+    },
+    {
+      "provider": "google",
+      "tokens": 500,
+      "prompt_tokens": 800,
+      "cost_usd": 0.000375
+    },
+    {
+      "provider": "ollama",
+      "tokens": 10000,
+      "prompt_tokens": 5000,
+      "cost_usd": 0
+    }
+  ],
+  "split_price_cases": [
+    {
+      "input_per_mtok": 3,
+      "output_per_mtok": 15,
+      "prompt_tokens": 100000,
+      "completion_tokens": 50000,
+      "cost_usd": 1.05
+    },
+    {
+      "input_per_mtok": 0.15,
+      "output_per_mtok": 0.6,
+      "prompt_tokens": 12345,
+      "completion_tokens": 6789,
+      "cost_usd": 0.00592515
+    }
+  ],
+  "divergence_cases": [
+    {
+      "reported": 1.2,
+      "computed": 1,
+      "tolerance_pct": 15,
+      "delta_pct": 19.999999999999996,
+      "exceeds": true
+    },
+    {
+      "reported": 1.05,
+      "computed": 1,
+      "tolerance_pct": 15,
+      "delta_pct": 5.000000000000004,
+      "exceeds": false
+    }
+  ]
+}

@@ -1,0 +1,54 @@
+{
+  "split_and_strip": [
+    {
+      "body": "Follow rule A.\n\n## Examples\nExample 1\n\n## Constraints\nKeep it pure.",
+      "split": {
+        "instructions": "Follow rule A.\n\n## Examples\nExample 1\n\n## Constraints\nKeep it pure.",
+        "examples": "Example 1"
+      },
+      "stripped": "Follow rule A.\n\n## Constraints\nKeep it pure."
+    },
+    {
+      "body": "Follow rule B.\n\n## Examples\nOnly example.",
+      "split": {
+        "instructions": "Follow rule B.\n\n## Examples\nOnly example.",
+        "examples": "Only example."
+      },
+      "stripped": "Follow rule B."
+    },
+    {
+      "body": "Plain body without examples.",
+      "split": {
+        "instructions": "Plain body without examples."
+      },
+      "stripped": "Plain body without examples."
+    }
+  ],
+  "render_skill_entry_full": "#### go-tdd\nTest-driven Go workflow\n\n**Instructions:**\nFollow rule A.\n\n## Examples\nExample 1\n\n## Constraints\nKeep it pure.\n\n##### Reference: refs/a.md\nA ref\n\n##### Reference: refs/b.md\nB ref\n\n*Tags: go, tdd*\n\n",
+  "render_skill_entry_trimmed": "#### go-tdd\nTest-driven Go workflow\n\n**Instructions:**\nFollow rule A.\n\n## Constraints\nKeep it pure.\n\n*Tags: go, tdd*\n\n",
+  "render_skills_section_full": "### APPLICABLE SKILLS & PROCEDURES\nThe following specialized procedures should be applied to this task:\n\n#### go-tdd\nTest-driven Go workflow\n\n**Instructions:**\nFollow rule A.\n\n## Examples\nExample 1\n\n## Constraints\nKeep it pure.\n\n##### Reference: refs/a.md\nA ref\n\n##### Reference: refs/b.md\nB ref\n\n*Tags: go, tdd*\n\n*(Note: 2 additional skills were matched but omitted due to context budget)*",
+  "render_skills_section_trimmed": "### APPLICABLE SKILLS & PROCEDURES\nThe following specialized procedures should be applied to this task:\n\n#### go-tdd\nTest-driven Go workflow\n\n**Instructions:**\nFollow rule A.\n\n## Constraints\nKeep it pure.\n\n*Tags: go, tdd*\n\n*(Note: 2 additional skills were matched but omitted due to context budget)*",
+  "render_critical_skills_section": "### REQUIRED SKILLS & CONTRACT\nThe following procedures are MANDATORY and must be applied in full:\n\n#### sec-hard\nHard security contract\n\n**Instructions:**\nFollow rule B.\n\n## Examples\nOnly example.\n\n*Tags: security*",
+  "token_counts": [
+    {
+      "text": "",
+      "tokens": 0
+    },
+    {
+      "text": "a",
+      "tokens": 1
+    },
+    {
+      "text": "abcd",
+      "tokens": 1
+    },
+    {
+      "text": "abcde",
+      "tokens": 2
+    },
+    {
+      "text": "hello world 12345",
+      "tokens": 5
+    }
+  ]
+}

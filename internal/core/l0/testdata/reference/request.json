@@ -1,0 +1,32 @@
+{
+  "min_request_id_prefix_chars": 8,
+  "backoff_cases": [
+    {
+      "base_ms": 1000,
+      "max_ms": 30000,
+      "multiplier": 2,
+      "jitter_factor": 0.25,
+      "attempt": 0,
+      "jitter_sample": 0.5,
+      "delay_ms": 1125
+    },
+    {
+      "base_ms": 1000,
+      "max_ms": 30000,
+      "multiplier": 2,
+      "jitter_factor": 0.25,
+      "attempt": 3,
+      "jitter_sample": 0,
+      "delay_ms": 8000
+    },
+    {
+      "base_ms": 1000,
+      "max_ms": 30000,
+      "multiplier": 2,
+      "jitter_factor": 0.25,
+      "attempt": 6,
+      "jitter_sample": 1,
+      "delay_ms": 37500
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "editions": {
+    "solo": "solo",
+    "team": "team",
+    "enterprise": "enterprise"
+  },
+  "cost_constants": {
+    "tokens_per_cost_unit": 1000,
+    "tokens_per_mtok": 1000000,
+    "percent_scale": 100,
+    "token_estimation_chars_per_token": 4,
+    "min_request_id_prefix_chars": 8,
+    "skill_examples_heading": "## Examples"
+  },
+  "default_rates": {
+    "anthropic": 0.005,
+    "openai": 0.002,
+    "google": 0.00375,
+    "google_input": 0.00075,
+    "ollama": 0,
+    "llamacpp": 0,
+    "openrouter": 0,
+    "vertex": 0.0025,
+    "mock": 0
+  },
+  "provider_types": {
+    "anthropic": "anthropic",
+    "openai": "openai",
+    "google": "google",
+    "ollama": "ollama",
+    "llamacpp": "llamacpp",
+    "openrouter": "openrouter",
+    "vertex": "vertex-ai",
+    "mock": "mock"
+  }
+}

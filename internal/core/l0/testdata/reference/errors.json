@@ -1,0 +1,46 @@
+{
+  "cancel_not_allowed": [
+    {
+      "request_id": "req-1",
+      "status": "planned",
+      "name": "RequestCancelNotAllowedError",
+      "message": "Request req-1 is planned. Reject its plan with 'exactl plan reject <plan-id>' instead."
+    },
+    {
+      "request_id": "req-2",
+      "status": "analyzing",
+      "name": "RequestCancelNotAllowedError",
+      "message": "Request req-2 is analyzing and in flight. Retry when it settles."
+    },
+    {
+      "request_id": "req-3",
+      "status": "in_progress",
+      "name": "RequestCancelNotAllowedError",
+      "message": "Request req-3 is in_progress and in flight. Retry when it settles."
+    },
+    {
+      "request_id": "req-4",
+      "status": "completed",
+      "name": "RequestCancelNotAllowedError",
+      "message": "Request req-4 is already completed."
+    }
+  ],
+  "not_found": {
+    "request_id": "req-missing",
+    "name": "RequestNotFoundError",
+    "message": "Request not found: req-missing"
+  },
+  "status_invalid": {
+    "request_id": "req-bad",
+    "name": "RequestStatusInvalidError",
+    "message": "Request req-bad has no valid status."
+  },
+  "id_error": {
+    "name": "RequestIdError",
+    "message": "Ambiguous prefix",
+    "matches": [
+      "req-a1",
+      "req-a2"
+    ]
+  }
+}

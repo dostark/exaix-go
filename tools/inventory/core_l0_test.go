@@ -101,3 +101,35 @@ func TestCoreL0InventoryClassifies(t *testing.T) {
 		t.Fatalf("classify core-l0.json: %v", problems)
 	}
 }
+
+func TestCoreL0EvidenceIndexMatchesInventoryShape(t *testing.T) {
+	root := repoRoot(t)
+	dir := filepath.Join(root, "port", "inventory")
+	inv, err := loadInventory(filepath.Join(dir, "core-l0.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var idx evidenceIndex
+	if err := decode(filepath.Join(dir, "core_l0_evidence.json"), &idx); err != nil {
+		t.Fatal(err)
+	}
+	if idx.SchemaVersion != evidenceVersion || idx.Area != inv.Area {
+		t.Fatalf("unexpected evidence header: version=%d area=%q", idx.SchemaVersion, idx.Area)
+	}
+	expected := expectedEvidence(inv)
+	if len(idx.Entries) != len(expected) {
+		t.Fatalf("evidence rows = %d, want %d", len(idx.Entries), len(expected))
+	}
+	seen := map[string]bool{}
+	for _, row := range idx.Entries {
+		id := row.Module + "#" + row.Symbol
+		if seen[id] {
+			t.Fatalf("duplicate evidence row %s", id)
+		}
+		seen[id] = true
+		item, ok := expected[id]
+		if !ok || row.Class != item.Class {
+			t.Fatalf("mismatched evidence row %s (class=%q)", id, row.Class)
+		}
+	}
+}

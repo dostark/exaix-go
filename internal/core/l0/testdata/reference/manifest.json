@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "reference_parent": "a956e0c8a413919cd0be3099eaec83e2b100b9fc",
+  "files": {
+    "vocabulary.json": "9b10c47b191440ed3fb748c6c36fd966bb8394a67c7bae55914007ba8050c690",
+    "errors.json": "e6d56069aeb5a559fbafb7ef6f3b7cfed1e0afb8144855904c846db745e74f98",
+    "prompts.json": "e52d72b7cc1e4d5d46ff22ae4515dfd39d8a54490989f77655227a090a57ad41",
+    "parsing.json": "ad38b72895c8a7195e62a470cee218ade48d3e09f9ce44dd8733d891e0d2e004",
+    "cost.json": "3edc71ebec789094512e5a79c05af1c65a243180724427bc8efa8024a91ea64f",
+    "capabilities.json": "95b6e7471c13e9d7883147f6e0e9e85f6a09134030051e5ff3b37117ed23469c",
+    "request.json": "88e8ace2e54f2abb76173efd06f8a3e9e8a1fc3fc86567768598e109e6453930"
+  }
+}

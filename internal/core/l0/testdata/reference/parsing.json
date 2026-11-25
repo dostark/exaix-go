@@ -1,0 +1,21 @@
+{
+  "valid": {
+    "input": "---\ntitle: \"Test Request\"\ntrace_id: \"11111111-2222-4333-8444-555555555555\"\nagent_role: \"senior-coder\"\nstatus: \"pending\"\n---\n\n# Body\nDo the work.\n",
+    "body": "\n# Body\nDo the work.\n",
+    "trace_id": "11111111-2222-4333-8444-555555555555",
+    "agent_role": "senior-coder",
+    "status": "pending"
+  },
+  "invalid": [
+    {
+      "name": "no_frontmatter",
+      "input": "# Just markdown\nNo frontmatter here.",
+      "error": "No frontmatter found: markdown must start with --- and end with ---"
+    },
+    {
+      "name": "non_object_yaml",
+      "input": "---\n- a\n- b\n---\nbody",
+      "error": "Request validation failed:\n  - : Invalid input: expected object, received array"
+    }
+  ]
+}

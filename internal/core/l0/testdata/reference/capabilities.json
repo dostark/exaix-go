@@ -1,0 +1,365 @@
+{
+  "capability_edition": {
+    "voting": "team",
+    "hitl_governance": "team",
+    "guardrail_advanced": "team",
+    "extended_lang_extraction": "team",
+    "model_registry_live": "team",
+    "model_routing_rigor": "team",
+    "model_registry_governance": "enterprise",
+    "otel_export": "team",
+    "symbol_level_dependency_graph": "enterprise"
+  },
+  "matrix": [
+    {
+      "capability": "voting",
+      "edition": "solo",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "voting",
+      "edition": "team",
+      "eligible": true,
+      "available_when_installed": true,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "voting",
+      "edition": "enterprise",
+      "eligible": true,
+      "available_when_installed": true,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "voting",
+      "edition": "unknown",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "voting",
+      "edition": "",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "hitl_governance",
+      "edition": "solo",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "hitl_governance",
+      "edition": "team",
+      "eligible": true,
+      "available_when_installed": true,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "hitl_governance",
+      "edition": "enterprise",
+      "eligible": true,
+      "available_when_installed": true,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "hitl_governance",
+      "edition": "unknown",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "hitl_governance",
+      "edition": "",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "guardrail_advanced",
+      "edition": "solo",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "guardrail_advanced",
+      "edition": "team",
+      "eligible": true,
+      "available_when_installed": true,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "guardrail_advanced",
+      "edition": "enterprise",
+      "eligible": true,
+      "available_when_installed": true,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "guardrail_advanced",
+      "edition": "unknown",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "guardrail_advanced",
+      "edition": "",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "extended_lang_extraction",
+      "edition": "solo",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "extended_lang_extraction",
+      "edition": "team",
+      "eligible": true,
+      "available_when_installed": true,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "extended_lang_extraction",
+      "edition": "enterprise",
+      "eligible": true,
+      "available_when_installed": true,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "extended_lang_extraction",
+      "edition": "unknown",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "extended_lang_extraction",
+      "edition": "",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "model_registry_live",
+      "edition": "solo",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "model_registry_live",
+      "edition": "team",
+      "eligible": true,
+      "available_when_installed": true,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "model_registry_live",
+      "edition": "enterprise",
+      "eligible": true,
+      "available_when_installed": true,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "model_registry_live",
+      "edition": "unknown",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "model_registry_live",
+      "edition": "",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "model_routing_rigor",
+      "edition": "solo",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "model_routing_rigor",
+      "edition": "team",
+      "eligible": true,
+      "available_when_installed": true,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "model_routing_rigor",
+      "edition": "enterprise",
+      "eligible": true,
+      "available_when_installed": true,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "model_routing_rigor",
+      "edition": "unknown",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "model_routing_rigor",
+      "edition": "",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "model_registry_governance",
+      "edition": "solo",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "model_registry_governance",
+      "edition": "team",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "model_registry_governance",
+      "edition": "enterprise",
+      "eligible": true,
+      "available_when_installed": true,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "model_registry_governance",
+      "edition": "unknown",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "model_registry_governance",
+      "edition": "",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "otel_export",
+      "edition": "solo",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "otel_export",
+      "edition": "team",
+      "eligible": true,
+      "available_when_installed": true,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "otel_export",
+      "edition": "enterprise",
+      "eligible": true,
+      "available_when_installed": true,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "otel_export",
+      "edition": "unknown",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "otel_export",
+      "edition": "",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "symbol_level_dependency_graph",
+      "edition": "solo",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "symbol_level_dependency_graph",
+      "edition": "team",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "symbol_level_dependency_graph",
+      "edition": "enterprise",
+      "eligible": true,
+      "available_when_installed": true,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "symbol_level_dependency_graph",
+      "edition": "unknown",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "symbol_level_dependency_graph",
+      "edition": "",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "unknown_capability",
+      "edition": "solo",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "unknown_capability",
+      "edition": "team",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "unknown_capability",
+      "edition": "enterprise",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "unknown_capability",
+      "edition": "unknown",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    },
+    {
+      "capability": "unknown_capability",
+      "edition": "",
+      "eligible": false,
+      "available_when_installed": false,
+      "available_when_not_installed": false
+    }
+  ]
+}
