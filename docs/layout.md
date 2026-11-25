@@ -6,7 +6,7 @@ The reserved trees are:
 | ---------------------- | ------------------------------------------------------------------------------------------ |
 | `internal/leaf`        | Imports no internal package. Standard library only.                                        |
 | `internal/schemas`     | Imports only `internal/leaf`, the standard library, `github.com/goccy/go-yaml` and `github.com/pelletier/go-toml/v2`. |
-| `internal/core/l0`     | May import lower internal packages except `internal/core/l1`. Imports no `os`, `net`, `os/exec` or `syscall`. |
+| `internal/core/l0`     | May import lower internal packages except `internal/core/l1`, and `golang.org/x/text/unicode/norm`. Imports no `os`, `net`, `os/exec` or `syscall`. |
 | `internal/core/l1`     | May use the lower layers. It is the boundary that may read platform state.                  |
 | `cmd/exaix_native`     | The only package tree that may contain `import "C"`.                                        |
 

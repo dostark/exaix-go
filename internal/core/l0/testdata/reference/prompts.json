@@ -1,4 +1,63 @@
 {
+  "skills_context": {
+    "totalAvailable": 4,
+    "retrievalLatencyMs": 12,
+    "matched": [
+      {
+        "skillId": "go-tdd",
+        "revisionId": "11111111-2222-4333-8444-555555555555",
+        "contentSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "rootKind": "project",
+        "sourcePath": "skills/go-tdd",
+        "name": "go-tdd",
+        "description": "Test-driven Go workflow",
+        "content": "Follow rule A.\n\n## Examples\nExample 1\n\n## Constraints\nKeep it pure.",
+        "confidence": 0.9,
+        "matchedTriggers": {},
+        "source": "matched",
+        "tags": [
+          "go",
+          "tdd"
+        ],
+        "critical": false,
+        "references": [
+          {
+            "path": "refs/b.md",
+            "content": "B ref",
+            "linked": true
+          },
+          {
+            "path": "refs/a.md",
+            "content": "A ref",
+            "linked": true
+          },
+          {
+            "path": "refs/unlinked.md",
+            "content": "Hidden",
+            "linked": false
+          }
+        ]
+      },
+      {
+        "skillId": "sec-hard",
+        "revisionId": "22222222-3333-4444-8555-666666666666",
+        "contentSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "rootKind": "blueprint",
+        "sourcePath": "skills/sec-hard",
+        "name": "sec-hard",
+        "description": "Hard security contract",
+        "content": "Follow rule B.\n\n## Examples\nOnly example.",
+        "confidence": 1,
+        "matchedTriggers": {},
+        "source": "pinned",
+        "tags": [
+          "security"
+        ],
+        "critical": true,
+        "references": []
+      }
+    ]
+  },
   "split_and_strip": [
     {
       "body": "Follow rule A.\n\n## Examples\nExample 1\n\n## Constraints\nKeep it pure.",
@@ -50,5 +109,13 @@
       "text": "hello world 12345",
       "tokens": 5
     }
-  ]
+  ],
+  "empty_sections": {
+    "null_context": "",
+    "null_critical": "",
+    "no_matches": "",
+    "only_critical_ordinary": "",
+    "only_ordinary_critical": "",
+    "omitted_note": "### APPLICABLE SKILLS & PROCEDURES\nThe following specialized procedures should be applied to this task:\n\n#### go-tdd\nTest-driven Go workflow\n\n**Instructions:**\nFollow rule A.\n\n## Examples\nExample 1\n\n## Constraints\nKeep it pure.\n\n##### Reference: refs/a.md\nA ref\n\n##### Reference: refs/b.md\nB ref\n\n*Tags: go, tdd*\n\n*(Note: 8 additional skills were matched but omitted due to context budget)*"
+  }
 }

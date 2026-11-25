@@ -17,5 +17,78 @@
       "input": "---\n- a\n- b\n---\nbody",
       "error": "Request validation failed:\n  - : Invalid input: expected object, received array"
     }
+  ],
+  "extra": [
+    {
+      "input": "---\ntrace_id: \"11111111-2222-4333-8444-555555555555\"\nagent_role: coder\nstatus: pending\npriority: 7\ntags: [a, b]\nrunner_kind: cli\n---\nbody text",
+      "body": "body text",
+      "trace_id": "11111111-2222-4333-8444-555555555555",
+      "agent_role": "coder",
+      "status": "pending",
+      "priority": 7,
+      "tags": [
+        "a",
+        "b"
+      ],
+      "runner_kind": "cli"
+    },
+    {
+      "input": "---\ntrace_id: \"11111111-2222-4333-8444-555555555555\"\nagent_role: coder\nstatus: pending\n---\n",
+      "body": "",
+      "trace_id": "11111111-2222-4333-8444-555555555555",
+      "agent_role": "coder",
+      "status": "pending",
+      "priority": 5,
+      "tags": [],
+      "runner_kind": null
+    },
+    {
+      "input": "---\ntrace_id: \"11111111-2222-4333-8444-555555555555\"\nagent_role: coder\nstatus: pending\n---",
+      "body": "",
+      "trace_id": "11111111-2222-4333-8444-555555555555",
+      "agent_role": "coder",
+      "status": "pending",
+      "priority": 5,
+      "tags": [],
+      "runner_kind": null
+    },
+    {
+      "input": "---\ntrace_id: \"11111111-2222-4333-8444-555555555555\"\nagent_role: coder\nstatus: pending\nextra: ignored\n---\nbody\n---\nmore",
+      "body": "body\n---\nmore",
+      "trace_id": "11111111-2222-4333-8444-555555555555",
+      "agent_role": "coder",
+      "status": "pending",
+      "priority": 5,
+      "tags": [],
+      "runner_kind": null
+    },
+    {
+      "input": "---\ntrace_id: not-a-uuid\nagent_role: coder\nstatus: pending\n---\nbody",
+      "error": "Request validation failed:\n  - trace_id: Invalid trace_id: must be a valid UUID"
+    },
+    {
+      "input": "---\ntrace_id: \"11111111-2222-4333-8444-555555555555\"\nagent_role: \"\"\nstatus: bogus\n---\nbody",
+      "error": "Request validation failed:\n  - agent_role: agent_role cannot be empty\n  - status: Invalid option: expected one of \"pending\"|\"planned\"|\"in_progress\"|\"completed\"|\"failed\"|\"cancelled\"|\"needs_clarification\"|\"refining\"|\"enriching\"|\"analyzing\""
+    },
+    {
+      "input": "---\nkey: [unclosed\n---\nbody",
+      "error": "Failed to parse YAML frontmatter: Cannot read flow collection: unexpected end of the stream within a flow collection at line 2, column 1:\n    \n    ^"
+    },
+    {
+      "input": "---\nplain scalar\n---\nbody",
+      "error": "Failed to parse YAML frontmatter: Frontmatter must be a YAML object"
+    },
+    {
+      "input": "---\n\n---\nbody",
+      "error": "Failed to parse YAML frontmatter: Frontmatter must be a YAML object"
+    },
+    {
+      "input": "---\r\ntrace_id: x\r\n---\r\nbody",
+      "error": "No frontmatter found: markdown must start with --- and end with ---"
+    },
+    {
+      "input": "body first\n---\ntrace_id: \"11111111-2222-4333-8444-555555555555\"\n---\n",
+      "error": "No frontmatter found: markdown must start with --- and end with ---"
+    }
   ]
 }

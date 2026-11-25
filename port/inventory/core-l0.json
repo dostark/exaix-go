@@ -475,7 +475,7 @@
         "apps/exactl/src/command_builders/request_actions.ts"
       ],
       "evidence": {
-        "target": "l0.RequestIdError"
+        "target": "l0.RequestIDError"
       },
       "step": 5
     },
@@ -833,9 +833,9 @@
       "module": "packages/core/src/func/async_utils.ts",
       "symbol": "delay",
       "kind": "function",
-      "class": "keep",
+      "class": "omit",
       "factory_concept": "pure helper",
-      "reason": "Pure helper function/type kept in Layer 0 (stdlib equivalents deduplicated at port time).",
+      "reason": "Go uses time.Sleep and context timers.",
       "callers": [
         "packages/ai-openrouter/src/constants.ts",
         "packages/ai-ollama/src/constants.ts",
@@ -844,9 +844,8 @@
         "packages/ai/src/providers/mock_llm_provider.ts"
       ],
       "evidence": {
-        "target": "l0.Delay"
-      },
-      "step": 5
+        "disposition": "Go uses time.Sleep and context timers."
+      }
     },
     {
       "module": "packages/core/src/func/code_parser.ts",
@@ -873,12 +872,12 @@
       "module": "packages/core/src/func/code_parser.ts",
       "symbol": "countOperations",
       "kind": "function",
-      "class": "keep",
+      "class": "omit",
       "factory_concept": "pure helper",
-      "reason": "Pure helper function/type kept in Layer 0 (stdlib equivalents deduplicated at port time).",
+      "reason": "No production importer; a Go caller counts the changes it needs.",
       "callers": [],
       "evidence": {
-        "target": "l0.CountOperations"
+        "disposition": "No production code imports the reference helper."
       },
       "audit": {
         "roots": [
@@ -887,19 +886,18 @@
           "scripts"
         ],
         "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
-      },
-      "step": 5
+      }
     },
     {
       "module": "packages/core/src/func/code_parser.ts",
       "symbol": "extractFilePaths",
       "kind": "function",
-      "class": "keep",
+      "class": "omit",
       "factory_concept": "pure helper",
-      "reason": "Pure helper function/type kept in Layer 0 (stdlib equivalents deduplicated at port time).",
+      "reason": "No production importer; a Go caller ranges over the changes.",
       "callers": [],
       "evidence": {
-        "target": "l0.ExtractFilePaths"
+        "disposition": "No production code imports the reference helper."
       },
       "audit": {
         "roots": [
@@ -908,8 +906,7 @@
           "scripts"
         ],
         "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
-      },
-      "step": 5
+      }
     },
     {
       "module": "packages/core/src/func/code_parser.ts",
@@ -1032,12 +1029,12 @@
       "module": "packages/core/src/func/define_flow.ts",
       "symbol": "defineFlow",
       "kind": "function",
-      "class": "keep",
+      "class": "omit",
       "factory_concept": "pure helper",
-      "reason": "Pure helper function/type kept in Layer 0 (stdlib equivalents deduplicated at port time).",
+      "reason": "No production importer; a flow is built from the Go flow schema type.",
       "callers": [],
       "evidence": {
-        "target": "l0.DefineFlow"
+        "disposition": "No production code imports the reference helper; tests build the flow schema type directly."
       },
       "audit": {
         "roots": [
@@ -1046,8 +1043,7 @@
           "scripts"
         ],
         "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
-      },
-      "step": 5
+      }
     },
     {
       "module": "packages/core/src/func/dogfood_trusted_caller.ts",
@@ -1085,17 +1081,16 @@
       "module": "packages/core/src/func/pipeline.ts",
       "symbol": "MiddlewarePipeline",
       "kind": "class",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "pure helper",
-      "reason": "Pure helper function/type kept in Layer 0 (stdlib equivalents deduplicated at port time).",
+      "reason": "Middleware chains are service composition; they move to the Stage 4 Go runtime with their consumers.",
       "callers": [
         "packages/execution/src/reflexive_agent.ts",
         "packages/request/src/processor.ts"
       ],
       "evidence": {
-        "target": "l0.MiddlewarePipeline"
-      },
-      "step": 5
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/func/portal_knowledge_scorer.ts",
@@ -1255,12 +1250,12 @@
       "module": "packages/core/src/func/secure_random.ts",
       "symbol": "SecureRandom",
       "kind": "class",
-      "class": "keep",
+      "class": "omit",
       "factory_concept": "pure helper",
-      "reason": "Pure helper function/type kept in Layer 0 (stdlib equivalents deduplicated at port time).",
+      "reason": "Go uses crypto/rand and has no production importer.",
       "callers": [],
       "evidence": {
-        "target": "l0.SecureRandom"
+        "disposition": "Go uses crypto/rand; no production code imports the reference class."
       },
       "audit": {
         "roots": [
@@ -1269,8 +1264,7 @@
           "scripts"
         ],
         "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
-      },
-      "step": 5
+      }
     },
     {
       "module": "packages/core/src/func/skill_body.ts",
@@ -1333,27 +1327,26 @@
       "module": "packages/core/src/func/token_counter.ts",
       "symbol": "TokenCounter",
       "kind": "class",
-      "class": "keep",
+      "class": "omit",
       "factory_concept": "pure helper",
-      "reason": "Pure helper function/type kept in Layer 0 (stdlib equivalents deduplicated at port time).",
+      "reason": "Deprecated class with no production importer.",
       "callers": [
         "packages/tool-runtime/src/tool_registry.ts"
       ],
       "evidence": {
-        "target": "l0.TokenCounter"
-      },
-      "step": 5
+        "disposition": "Go Layer 0 keeps the pure character ratio estimator as l0.EstimateTokens."
+      }
     },
     {
       "module": "packages/core/src/func/token_counter.ts",
       "symbol": "trackStreamTokens",
       "kind": "function",
-      "class": "keep",
+      "class": "omit",
       "factory_concept": "pure helper",
-      "reason": "Pure helper function/type kept in Layer 0 (stdlib equivalents deduplicated at port time).",
+      "reason": "Deprecated helper with no production importer.",
       "callers": [],
       "evidence": {
-        "target": "l0.TrackStreamTokens"
+        "disposition": "Go Layer 0 keeps the pure character ratio estimator as l0.EstimateTokens."
       },
       "audit": {
         "roots": [
@@ -1362,8 +1355,7 @@
           "scripts"
         ],
         "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
-      },
-      "step": 5
+      }
     },
     {
       "module": "packages/core/src/func/tokenizer.ts",
@@ -1689,7 +1681,7 @@
       "reason": "Pure markdown/frontmatter parsing contract kept in Layer 0 (returns structured issues).",
       "callers": [],
       "evidence": {
-        "target": "l0.FrontmatterParser"
+        "target": "l0.ParseFrontmatter"
       },
       "audit": {
         "roots": [

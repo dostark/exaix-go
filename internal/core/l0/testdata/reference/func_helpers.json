@@ -1,0 +1,1079 @@
+{
+  "default_delimiter": "\n\n---\n\n",
+  "git_tracking": [
+    {
+      "capabilities": [],
+      "permitted_tools": null,
+      "requires_git_tracking": false,
+      "read_only": true
+    },
+    {
+      "capabilities": [
+        "read_file"
+      ],
+      "permitted_tools": null,
+      "requires_git_tracking": false,
+      "read_only": true
+    },
+    {
+      "capabilities": [
+        "write_file"
+      ],
+      "permitted_tools": null,
+      "requires_git_tracking": true,
+      "read_only": false
+    },
+    {
+      "capabilities": [
+        "read_file"
+      ],
+      "permitted_tools": [
+        "git_commit"
+      ],
+      "requires_git_tracking": true,
+      "read_only": false
+    },
+    {
+      "capabilities": [
+        "read_file"
+      ],
+      "permitted_tools": [
+        "git_create_branch"
+      ],
+      "requires_git_tracking": true,
+      "read_only": false
+    },
+    {
+      "capabilities": [],
+      "permitted_tools": [
+        "read_file"
+      ],
+      "requires_git_tracking": false,
+      "read_only": true
+    },
+    {
+      "capabilities": [],
+      "permitted_tools": [],
+      "requires_git_tracking": false,
+      "read_only": true
+    }
+  ],
+  "fit_context_items": [
+    {
+      "items": [
+        "alpha beta",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "gamma",
+        "delta epsilon zeta",
+        "eta"
+      ],
+      "budget_tokens": 0,
+      "delimiter": null,
+      "selected": [],
+      "used_tokens": 0
+    },
+    {
+      "items": [],
+      "budget_tokens": 50,
+      "delimiter": null,
+      "selected": [],
+      "used_tokens": 0
+    },
+    {
+      "items": [
+        "alpha beta",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "gamma",
+        "delta epsilon zeta",
+        "eta"
+      ],
+      "budget_tokens": 10,
+      "delimiter": null,
+      "selected": [
+        "alpha beta",
+        "gamma",
+        "eta"
+      ],
+      "used_tokens": 10
+    },
+    {
+      "items": [
+        "alpha beta",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "gamma",
+        "delta epsilon zeta",
+        "eta"
+      ],
+      "budget_tokens": 30,
+      "delimiter": null,
+      "selected": [
+        "alpha beta",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "gamma",
+        "eta"
+      ],
+      "used_tokens": 27
+    },
+    {
+      "items": [
+        "alpha beta",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "gamma",
+        "delta epsilon zeta",
+        "eta"
+      ],
+      "budget_tokens": 200,
+      "delimiter": null,
+      "selected": [
+        "alpha beta",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "gamma",
+        "delta epsilon zeta",
+        "eta"
+      ],
+      "used_tokens": 34
+    },
+    {
+      "items": [
+        "alpha beta",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "gamma",
+        "delta epsilon zeta",
+        "eta"
+      ],
+      "budget_tokens": 30,
+      "delimiter": "",
+      "selected": [
+        "alpha beta",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "gamma",
+        "delta epsilon zeta",
+        "eta"
+      ],
+      "used_tokens": 26
+    },
+    {
+      "items": [
+        "alpha beta",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "gamma",
+        "delta epsilon zeta",
+        "eta"
+      ],
+      "budget_tokens": 30,
+      "delimiter": " | ",
+      "selected": [
+        "alpha beta",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "gamma",
+        "delta epsilon zeta",
+        "eta"
+      ],
+      "used_tokens": 30
+    },
+    {
+      "items": [
+        "alpha beta",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "gamma",
+        "delta epsilon zeta",
+        "eta"
+      ],
+      "budget_tokens": -1,
+      "delimiter": null,
+      "error": "fitContextItems: budgetTokens must be a non-negative finite number, got -1"
+    }
+  ],
+  "redaction": {
+    "redact": [
+      {
+        "text": "token=abc123 and again abc123",
+        "secrets": [
+          "abc123",
+          "s1",
+          "s2",
+          ""
+        ],
+        "result": {
+          "text": "token=[REDACTED] and again [REDACTED]",
+          "redactedCount": 2
+        }
+      },
+      {
+        "text": "key follows -----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY----- done",
+        "secrets": [
+          "abc123",
+          "s1",
+          "s2",
+          ""
+        ],
+        "result": {
+          "text": "key follows [REDACTED] done",
+          "redactedCount": 1
+        }
+      },
+      {
+        "text": "Authorization: Bearer abc.def-ghi_jkl== trailing",
+        "secrets": [
+          "abc123",
+          "s1",
+          "s2",
+          ""
+        ],
+        "result": {
+          "text": "Authorization: [REDACTED] trailing",
+          "redactedCount": 1
+        }
+      },
+      {
+        "text": "nothing secret here",
+        "secrets": [
+          "abc123",
+          "s1",
+          "s2",
+          ""
+        ],
+        "result": {
+          "text": "nothing secret here",
+          "redactedCount": 0
+        }
+      },
+      {
+        "text": "two secrets s1 and s2 and s1",
+        "secrets": [
+          "abc123",
+          "s1",
+          "s2",
+          ""
+        ],
+        "result": {
+          "text": "two secrets [REDACTED] and [REDACTED] and [REDACTED]",
+          "redactedCount": 3
+        }
+      }
+    ],
+    "contains": [
+      {
+        "text": "token=abc123 and again abc123",
+        "secrets": [
+          "abc123",
+          "s1",
+          "s2",
+          ""
+        ],
+        "contains": true
+      },
+      {
+        "text": "key follows -----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY----- done",
+        "secrets": [
+          "abc123",
+          "s1",
+          "s2",
+          ""
+        ],
+        "contains": false
+      },
+      {
+        "text": "Authorization: Bearer abc.def-ghi_jkl== trailing",
+        "secrets": [
+          "abc123",
+          "s1",
+          "s2",
+          ""
+        ],
+        "contains": false
+      },
+      {
+        "text": "nothing secret here",
+        "secrets": [
+          "abc123",
+          "s1",
+          "s2",
+          ""
+        ],
+        "contains": false
+      },
+      {
+        "text": "two secrets s1 and s2 and s1",
+        "secrets": [
+          "abc123",
+          "s1",
+          "s2",
+          ""
+        ],
+        "contains": true
+      }
+    ],
+    "contains_empty_secret": false,
+    "strip": [
+      {
+        "text": "a\u0000b\u001b[31mc\td\ne",
+        "stripped": "ab[31mc\td\ne"
+      },
+      {
+        "text": "plain",
+        "stripped": "plain"
+      },
+      {
+        "text": "\b\u000b\u001f",
+        "stripped": ""
+      }
+    ]
+  },
+  "trusted_caller": [
+    {
+      "agent_role": "role",
+      "trusted_roles": [
+        "role",
+        "other"
+      ],
+      "trusted": true
+    },
+    {
+      "agent_role": "",
+      "trusted_roles": [
+        "",
+        "role"
+      ],
+      "trusted": false
+    },
+    {
+      "agent_role": "missing",
+      "trusted_roles": [
+        "role"
+      ],
+      "trusted": false
+    }
+  ],
+  "repair_json": [
+    {
+      "input": "{\"a\": 1}",
+      "repaired": "{\"a\": 1}",
+      "appliedRepairs": []
+    },
+    {
+      "input": "{\"a\": 1,}",
+      "repaired": "{\"a\": 1}",
+      "appliedRepairs": [
+        "trailing_comma_object"
+      ]
+    },
+    {
+      "input": "{\"a\": [1, 2,]}",
+      "repaired": "{\"a\": [1, 2]}",
+      "appliedRepairs": [
+        "trailing_comma_array"
+      ]
+    },
+    {
+      "input": "{'a': 1}",
+      "repaired": "{\"a\": 1}",
+      "appliedRepairs": [
+        "single_quotes"
+      ]
+    },
+    {
+      "input": "{a: 1, b: 2}",
+      "repaired": "{\"a\": 1,\"b\": 2}",
+      "appliedRepairs": [
+        "unquoted_keys"
+      ]
+    },
+    {
+      "input": "{\"a\": 1} // note",
+      "repaired": "{\"a\": 1}",
+      "appliedRepairs": [
+        "extract_json_object"
+      ]
+    },
+    {
+      "input": "{\"a\": /* c */ 1}",
+      "repaired": "{\"a\":  1}",
+      "appliedRepairs": [
+        "block_comments"
+      ]
+    },
+    {
+      "input": "Here is JSON:\n```json\n{\"a\": \"x\"}\n```",
+      "repaired": "{\"a\": \"x\"}",
+      "appliedRepairs": [
+        "extract_json_object"
+      ]
+    },
+    {
+      "input": "{\"a\": \"line1\nline2\"}",
+      "repaired": "{\"a\": \"line1\\nline2\"}",
+      "appliedRepairs": [
+        "newlines_in_strings"
+      ]
+    },
+    {
+      "input": "{\"a\": 'it\\'s'}",
+      "repaired": "{\"a\": 'it's'}",
+      "appliedRepairs": [
+        "escaped_quotes"
+      ]
+    },
+    {
+      "input": "no json at all",
+      "repaired": "no json at all",
+      "appliedRepairs": []
+    },
+    {
+      "input": "  {a: 1,}  ",
+      "repaired": "{\"a\": 1}",
+      "appliedRepairs": [
+        "trailing_comma_object",
+        "unquoted_keys"
+      ]
+    },
+    {
+      "input": "{\"url\": \"http://example.com/a\"}",
+      "repaired": "{\"url\": \"http:",
+      "appliedRepairs": [
+        "line_comments"
+      ]
+    }
+  ],
+  "transforms": {
+    "passthrough": "same",
+    "merge": [
+      {
+        "inputs": [],
+        "merged": ""
+      },
+      {
+        "inputs": [
+          "one"
+        ],
+        "merged": "## Step 1\none"
+      },
+      {
+        "inputs": [
+          "# Title\nfirst body",
+          "second"
+        ],
+        "merged": "# Title\n\n## Step 1\n\nfirst body\n\n## Step 2\nsecond"
+      },
+      {
+        "inputs": [
+          "alpha\n## Sub\nbeta",
+          "## Heading\ntext"
+        ],
+        "merged": "## Step 1\nalpha\n## Sub\n\nbeta\n\n## Step 2\n\n## Heading\n\ntext\n"
+      },
+      {
+        "inputs": [
+          "# Title\n\nfirst",
+          "# Second\nbody"
+        ],
+        "merged": "# Title\n\n## Step 1\n\n\nfirst\n\n## Step 2\n\n# Second\n\nbody\n"
+      },
+      {
+        "inputs": [
+          "plain\n# Mid\nline",
+          "x"
+        ],
+        "merged": "## Step 1\nplain\n# Mid\n\nline\n\n## Step 2\nx"
+      }
+    ],
+    "extract": [
+      {
+        "input": "# Doc\n\n## Alpha\nline a\n\n\n## Beta section\nline b\n",
+        "section": "Alpha",
+        "value": "line a",
+        "error": ""
+      },
+      {
+        "input": "# Doc\n\n## Alpha\nline a\n\n\n## Beta section\nline b\n",
+        "section": "Beta",
+        "value": "line b",
+        "error": ""
+      },
+      {
+        "input": "# Doc\n\n## Alpha\nline a\n\n\n## Beta section\nline b\n",
+        "section": "Gamma",
+        "value": null,
+        "error": "Section 'Gamma' not found"
+      }
+    ],
+    "append": [
+      {
+        "request": "",
+        "step_output": "",
+        "value": "Original:\n\nStep Output:"
+      },
+      {
+        "request": "req",
+        "step_output": "",
+        "value": "Original: req\n\nStep Output:"
+      },
+      {
+        "request": "",
+        "step_output": "out",
+        "value": "Original:\n\nStep Output: out"
+      },
+      {
+        "request": "req",
+        "step_output": "out",
+        "value": "Original: req\n\nStep Output: out"
+      }
+    ],
+    "template": [
+      {
+        "template": "Hello {{name}}, {{name}}!",
+        "context": {
+          "name": "World"
+        },
+        "value": "Hello World, World!",
+        "error": ""
+      },
+      {
+        "template": "{{a}}-{{b}}-{{c}}",
+        "context": {
+          "a": 1,
+          "b": true,
+          "c": null
+        },
+        "value": "1-true-null",
+        "error": ""
+      },
+      {
+        "template": "{{obj}} and {{list}}",
+        "context": {
+          "obj": {
+            "k": "v",
+            "n": [
+              1,
+              2
+            ]
+          },
+          "list": [
+            1,
+            "two"
+          ]
+        },
+        "value": "{\"k\":\"v\",\"n\":[1,2]} and [1,\"two\"]",
+        "error": ""
+      },
+      {
+        "template": "no placeholders",
+        "context": {},
+        "value": "no placeholders",
+        "error": ""
+      },
+      {
+        "template": "{{count}} items",
+        "context": {
+          "count": 12.5
+        },
+        "value": "12.5 items",
+        "error": ""
+      },
+      {
+        "template": "missing {{nope}}",
+        "context": {},
+        "value": null,
+        "error": "Missing context variable: nope"
+      }
+    ]
+  },
+  "portal_context": [
+    {
+      "args": {
+        "portalAlias": "main",
+        "portalRoot": "/p/main"
+      },
+      "block": "## Portal Context (SYSTEM CONTROLLED)\nPortal Alias: main\nPortal Root: /p/main\nRepository Root: /p/main\n\nRequired Actions:\n- Use list_directory and read_file to inspect the portal before responding.\n- Base analysis and changes only on files under the portal root.\n- Start in src/ when present; otherwise inspect top-level folders."
+    },
+    {
+      "args": {
+        "portalAlias": "main",
+        "portalRoot": "/p/main",
+        "repositoryRoot": "/repo"
+      },
+      "block": "## Portal Context (SYSTEM CONTROLLED)\nPortal Alias: main\nPortal Root: /p/main\nRepository Root: /repo\n\nRequired Actions:\n- Use list_directory and read_file to inspect the portal before responding.\n- Base analysis and changes only on files under the portal root.\n- Start in src/ when present; otherwise inspect top-level folders."
+    },
+    {
+      "args": {
+        "portalAlias": "main",
+        "portalRoot": "/p/main",
+        "fileList": "a.ts\nb.ts"
+      },
+      "block": "## Portal Context (SYSTEM CONTROLLED)\nPortal Alias: main\nPortal Root: /p/main\nRepository Root: /p/main\n\n### File List:\na.ts\nb.ts\n\nRequired Actions:\n- Use list_directory and read_file to inspect the portal before responding.\n- Base analysis and changes only on files under the portal root.\n- Start in src/ when present; otherwise inspect top-level folders."
+    },
+    {
+      "args": {
+        "portalAlias": "main",
+        "portalRoot": "/p/main",
+        "repositoryRoot": "/repo",
+        "fileList": ""
+      },
+      "block": "## Portal Context (SYSTEM CONTROLLED)\nPortal Alias: main\nPortal Root: /p/main\nRepository Root: /repo\n\nRequired Actions:\n- Use list_directory and read_file to inspect the portal before responding.\n- Base analysis and changes only on files under the portal root.\n- Start in src/ when present; otherwise inspect top-level folders."
+    }
+  ],
+  "code_parser": {
+    "portal_root": "/tmp/portal",
+    "parse": [
+      {
+        "response": "no headers here",
+        "result": {
+          "changes": [],
+          "invalidPaths": [],
+          "errors": []
+        }
+      },
+      {
+        "response": "### src/a.ts (create)\n```ts\nconst a = 1;\n```\n### src/b.ts (modify)\n```\nlet b;\n```",
+        "result": {
+          "changes": [
+            {
+              "path": "src/a.ts",
+              "operation": "create",
+              "content": "const a = 1;\n"
+            },
+            {
+              "path": "src/b.ts",
+              "operation": "modify",
+              "content": "\nlet b;\n"
+            }
+          ],
+          "invalidPaths": [],
+          "errors": []
+        }
+      },
+      {
+        "response": "### old.ts (delete)\n",
+        "result": {
+          "changes": [
+            {
+              "path": "old.ts",
+              "operation": "delete"
+            }
+          ],
+          "invalidPaths": [],
+          "errors": []
+        }
+      },
+      {
+        "response": "### /abs.ts (create)\n```\nx\n```\n### ../up.ts (create)\n```\ny\n```",
+        "result": {
+          "changes": [],
+          "invalidPaths": [
+            "/abs.ts",
+            "../up.ts"
+          ],
+          "errors": [
+            "Absolute paths not allowed: /abs.ts",
+            "Directory traversal not allowed: ../up.ts"
+          ]
+        }
+      },
+      {
+        "response": "### dup.ts (create)\n```\n1\n```\n### dup.ts (modify)\n```\n2\n```",
+        "result": {
+          "changes": [
+            {
+              "path": "dup.ts",
+              "operation": "create",
+              "content": "\n1\n"
+            }
+          ],
+          "invalidPaths": [],
+          "errors": [
+            "Duplicate file path detected: dup.ts"
+          ]
+        }
+      },
+      {
+        "response": "### nocode.ts (create)\nno fence follows",
+        "result": {
+          "changes": [],
+          "invalidPaths": [],
+          "errors": [
+            "No code block found for create operation on nocode.ts"
+          ]
+        }
+      },
+      {
+        "response": "### c.ts (create)\n```python\nprint(1)\n```\ntrailing text",
+        "result": {
+          "changes": [
+            {
+              "path": "c.ts",
+              "operation": "create",
+              "content": "print(1)\n"
+            }
+          ],
+          "invalidPaths": [],
+          "errors": []
+        }
+      }
+    ],
+    "validate": [
+      {
+        "root": "/tmp/portal",
+        "path": "src/a.ts",
+        "result": {
+          "valid": true
+        }
+      },
+      {
+        "root": "/tmp/portal",
+        "path": "/abs",
+        "result": {
+          "valid": false,
+          "error": "Absolute paths not allowed: /abs"
+        }
+      },
+      {
+        "root": "/tmp/portal",
+        "path": "../x",
+        "result": {
+          "valid": false,
+          "error": "Directory traversal not allowed: ../x"
+        }
+      },
+      {
+        "root": "/tmp/portal",
+        "path": "a/../b",
+        "result": {
+          "valid": false,
+          "error": "Directory traversal not allowed: a/../b"
+        }
+      },
+      {
+        "root": "/tmp/portal",
+        "path": "..",
+        "result": {
+          "valid": false,
+          "error": "Path escapes portal boundary: .."
+        }
+      },
+      {
+        "root": "/tmp/portal",
+        "path": "a/..",
+        "result": {
+          "valid": true
+        }
+      },
+      {
+        "root": "/tmp/portal",
+        "path": "./a",
+        "result": {
+          "valid": true
+        }
+      },
+      {
+        "root": "/tmp/portal",
+        "path": "a//b",
+        "result": {
+          "valid": true
+        }
+      },
+      {
+        "root": "/tmp/portal",
+        "path": "",
+        "result": {
+          "valid": true
+        }
+      },
+      {
+        "root": "/tmp/portal",
+        "path": "a/./b/../c",
+        "result": {
+          "valid": false,
+          "error": "Directory traversal not allowed: a/./b/../c"
+        }
+      },
+      {
+        "root": "/tmp/portal",
+        "path": "..a/b",
+        "result": {
+          "valid": true
+        }
+      },
+      {
+        "root": "/tmp/portal/",
+        "path": "src/a.ts",
+        "result": {
+          "valid": true
+        }
+      },
+      {
+        "root": "/tmp/portal/",
+        "path": "/abs",
+        "result": {
+          "valid": false,
+          "error": "Absolute paths not allowed: /abs"
+        }
+      },
+      {
+        "root": "/tmp/portal/",
+        "path": "../x",
+        "result": {
+          "valid": false,
+          "error": "Directory traversal not allowed: ../x"
+        }
+      },
+      {
+        "root": "/tmp/portal/",
+        "path": "a/../b",
+        "result": {
+          "valid": false,
+          "error": "Directory traversal not allowed: a/../b"
+        }
+      },
+      {
+        "root": "/tmp/portal/",
+        "path": "..",
+        "result": {
+          "valid": false,
+          "error": "Path escapes portal boundary: .."
+        }
+      },
+      {
+        "root": "/tmp/portal/",
+        "path": "a/..",
+        "result": {
+          "valid": false,
+          "error": "Path escapes portal boundary: a/.."
+        }
+      },
+      {
+        "root": "/tmp/portal/",
+        "path": "./a",
+        "result": {
+          "valid": true
+        }
+      },
+      {
+        "root": "/tmp/portal/",
+        "path": "a//b",
+        "result": {
+          "valid": true
+        }
+      },
+      {
+        "root": "/tmp/portal/",
+        "path": "",
+        "result": {
+          "valid": true
+        }
+      },
+      {
+        "root": "/tmp/portal/",
+        "path": "a/./b/../c",
+        "result": {
+          "valid": false,
+          "error": "Directory traversal not allowed: a/./b/../c"
+        }
+      },
+      {
+        "root": "/tmp/portal/",
+        "path": "..a/b",
+        "result": {
+          "valid": true
+        }
+      },
+      {
+        "root": "",
+        "path": "src/a.ts",
+        "result": {
+          "valid": false,
+          "error": "Path escapes portal boundary: src/a.ts"
+        }
+      },
+      {
+        "root": "",
+        "path": "/abs",
+        "result": {
+          "valid": false,
+          "error": "Absolute paths not allowed: /abs"
+        }
+      },
+      {
+        "root": "",
+        "path": "../x",
+        "result": {
+          "valid": false,
+          "error": "Directory traversal not allowed: ../x"
+        }
+      },
+      {
+        "root": "",
+        "path": "a/../b",
+        "result": {
+          "valid": false,
+          "error": "Directory traversal not allowed: a/../b"
+        }
+      },
+      {
+        "root": "",
+        "path": "..",
+        "result": {
+          "valid": true
+        }
+      },
+      {
+        "root": "",
+        "path": "a/..",
+        "result": {
+          "valid": true
+        }
+      },
+      {
+        "root": "",
+        "path": "./a",
+        "result": {
+          "valid": false,
+          "error": "Path escapes portal boundary: ./a"
+        }
+      },
+      {
+        "root": "",
+        "path": "a//b",
+        "result": {
+          "valid": false,
+          "error": "Path escapes portal boundary: a//b"
+        }
+      },
+      {
+        "root": "",
+        "path": "",
+        "result": {
+          "valid": true
+        }
+      },
+      {
+        "root": "",
+        "path": "a/./b/../c",
+        "result": {
+          "valid": false,
+          "error": "Directory traversal not allowed: a/./b/../c"
+        }
+      },
+      {
+        "root": "",
+        "path": "..a/b",
+        "result": {
+          "valid": true
+        }
+      },
+      {
+        "root": ".",
+        "path": "src/a.ts",
+        "result": {
+          "valid": false,
+          "error": "Path escapes portal boundary: src/a.ts"
+        }
+      },
+      {
+        "root": ".",
+        "path": "/abs",
+        "result": {
+          "valid": false,
+          "error": "Absolute paths not allowed: /abs"
+        }
+      },
+      {
+        "root": ".",
+        "path": "../x",
+        "result": {
+          "valid": false,
+          "error": "Directory traversal not allowed: ../x"
+        }
+      },
+      {
+        "root": ".",
+        "path": "a/../b",
+        "result": {
+          "valid": false,
+          "error": "Directory traversal not allowed: a/../b"
+        }
+      },
+      {
+        "root": ".",
+        "path": "..",
+        "result": {
+          "valid": true
+        }
+      },
+      {
+        "root": ".",
+        "path": "a/..",
+        "result": {
+          "valid": true
+        }
+      },
+      {
+        "root": ".",
+        "path": "./a",
+        "result": {
+          "valid": false,
+          "error": "Path escapes portal boundary: ./a"
+        }
+      },
+      {
+        "root": ".",
+        "path": "a//b",
+        "result": {
+          "valid": false,
+          "error": "Path escapes portal boundary: a//b"
+        }
+      },
+      {
+        "root": ".",
+        "path": "",
+        "result": {
+          "valid": true
+        }
+      },
+      {
+        "root": ".",
+        "path": "a/./b/../c",
+        "result": {
+          "valid": false,
+          "error": "Directory traversal not allowed: a/./b/../c"
+        }
+      },
+      {
+        "root": ".",
+        "path": "..a/b",
+        "result": {
+          "valid": true
+        }
+      }
+    ]
+  },
+  "estimate_tokens": [
+    {
+      "text": "",
+      "tokens": 0
+    },
+    {
+      "text": "a",
+      "tokens": 1
+    },
+    {
+      "text": "abcd",
+      "tokens": 1
+    },
+    {
+      "text": "abcde",
+      "tokens": 2
+    },
+    {
+      "text": "héllo wörld",
+      "tokens": 3
+    },
+    {
+      "text": "😀😀😀",
+      "tokens": 2
+    },
+    {
+      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "tokens": 11
+    }
+  ]
+}

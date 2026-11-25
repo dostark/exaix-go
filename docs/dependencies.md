@@ -7,6 +7,7 @@
 | Go YAML | `github.com/goccy/go-yaml v1.19.2` | Go module proxy, MIT |
 | Go TOML | `github.com/pelletier/go-toml/v2 v2.4.3` | Go module proxy, MIT |
 | Go JSON | `encoding/json/v2` and `encoding/json/jsontext` | pinned Go 1.27.4 distribution |
+| Go Unicode | `golang.org/x/text v0.42.0` (`unicode/norm` only) | Go module proxy, BSD-3-Clause |
 | Go logging | `log/slog` | pinned Go 1.27.4 distribution |
 
 `golang.org/x/vuln`, `golang.org/x/tools`, `golang.org/x/mod`, `golang.org/x/sync`,
@@ -17,6 +18,8 @@ dependency.
 Only these modules may be imported directly: the standard library, this module and the two
 parser libraries above. The `default` rule in `.golangci.yml` enforces the list through
 `depguard`. Adding a module means a decision here and a rule change in the same commit.
+The `l0` rule replaces the `default` rule for `internal/core/l0`. It also allows
+`golang.org/x/text/unicode/norm`.
 
 ## Decision
 
@@ -36,6 +39,9 @@ parser libraries above. The `default` rule in `.golangci.yml` enforces the list 
 - **Authority digest:** the standard-library canonicalizer follows
   [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785.html). See the
   [envelope digest contract](layout.md#decoding-contract).
+- **Unicode normalization:** use `golang.org/x/text/unicode/norm` in Layer 0. The portal
+  knowledge functions apply NFKC like the JavaScript `String.prototype.normalize`, and the
+  standard library has no NFKC. The package is the only use of the module.
 - **Logging:** use standard-library `log/slog` from the pinned distribution. No external
   logging module is added.
 

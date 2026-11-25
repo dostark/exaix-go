@@ -174,7 +174,7 @@
       "target": "l0.ContextBudgetExceededError",
       "oracle": "differential",
       "positive": [
-        "TestErrorKindsMatchWithErrorsIsAndAs"
+        "TestContextBudgetExceededErrorCarriesTheBreakdown"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -186,7 +186,7 @@
       "target": "l0.ContextError",
       "oracle": "differential",
       "positive": [
-        "TestErrorKindsMatchWithErrorsIsAndAs"
+        "TestContextErrorKeepsContextAndCause"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -207,7 +207,7 @@
       "module": "packages/core/src/errors/request_cancel_errors.ts",
       "symbol": "RequestIdError",
       "class": "keep",
-      "target": "l0.RequestIdError",
+      "target": "l0.RequestIDError",
       "oracle": "differential",
       "positive": [
         "TestErrorKindsMatchWithErrorsIsAndAs"
@@ -246,7 +246,7 @@
       "target": "l0.SafeError",
       "oracle": "differential",
       "positive": [
-        "TestErrorKindsMatchWithErrorsIsAndAs"
+        "TestSafeErrorHidesInternalDetails"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -381,49 +381,13 @@
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
-      "module": "packages/core/src/func/async_utils.ts",
-      "symbol": "delay",
-      "class": "keep",
-      "target": "l0.Delay",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptFuncHelpersMatchReference"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
       "module": "packages/core/src/func/code_parser.ts",
       "symbol": "IFileChange",
       "class": "keep",
       "target": "l0.FileChange",
       "oracle": "differential",
       "positive": [
-        "TestKeptFuncHelpersMatchReference"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/func/code_parser.ts",
-      "symbol": "countOperations",
-      "class": "keep",
-      "target": "l0.CountOperations",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptFuncHelpersMatchReference"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/func/code_parser.ts",
-      "symbol": "extractFilePaths",
-      "class": "keep",
-      "target": "l0.ExtractFilePaths",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptFuncHelpersMatchReference"
+        "TestCodeParserMatchesReference"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -435,7 +399,7 @@
       "target": "l0.ParseCodeGeneration",
       "oracle": "differential",
       "positive": [
-        "TestKeptFuncHelpersMatchReference"
+        "TestCodeParserMatchesReference"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -447,7 +411,7 @@
       "target": "l0.ValidateFilePath",
       "oracle": "differential",
       "positive": [
-        "TestKeptFuncHelpersMatchReference"
+        "TestCodeParserMatchesReference"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -513,18 +477,6 @@
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
-      "module": "packages/core/src/func/define_flow.ts",
-      "symbol": "defineFlow",
-      "class": "keep",
-      "target": "l0.DefineFlow",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptFuncHelpersMatchReference"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
       "module": "packages/core/src/func/dogfood_trusted_caller.ts",
       "symbol": "isTrustedDogfoodCaller",
       "class": "keep",
@@ -549,25 +501,13 @@
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
-      "module": "packages/core/src/func/pipeline.ts",
-      "symbol": "MiddlewarePipeline",
-      "class": "keep",
-      "target": "l0.MiddlewarePipeline",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptFuncHelpersMatchReference"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
       "module": "packages/core/src/func/portal_knowledge_scorer.ts",
       "symbol": "IPortalKnowledgeRequestSignals",
       "class": "keep",
       "target": "l0.PortalKnowledgeRequestSignals",
       "oracle": "differential",
       "positive": [
-        "TestKeptFuncHelpersMatchReference"
+        "TestPortalKnowledgeScoringMatchesReference"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -579,7 +519,7 @@
       "target": "l0.NormalizePortalPath",
       "oracle": "differential",
       "positive": [
-        "TestKeptFuncHelpersMatchReference"
+        "TestPortalTextHelpersMatchReference"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -591,7 +531,7 @@
       "target": "l0.SanitizePortalKnowledgeText",
       "oracle": "differential",
       "positive": [
-        "TestKeptFuncHelpersMatchReference"
+        "TestPortalTextHelpersMatchReference"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -603,7 +543,7 @@
       "target": "l0.ScorePortalKnowledge",
       "oracle": "differential",
       "positive": [
-        "TestKeptFuncHelpersMatchReference"
+        "TestPortalKnowledgeScoringMatchesReference"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -615,7 +555,7 @@
       "target": "l0.BuildAdaptivePortalKnowledge",
       "oracle": "differential",
       "positive": [
-        "TestKeptFuncHelpersMatchReference"
+        "TestAdaptivePortalKnowledgeMatchesReference"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -627,7 +567,7 @@
       "target": "l0.BuildPortalContextBlock",
       "oracle": "differential",
       "positive": [
-        "TestPromptFormattingMatchesReferenceByteForByte"
+        "TestPromptContextBlockMatchesReference"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -669,25 +609,13 @@
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
-      "module": "packages/core/src/func/secure_random.ts",
-      "symbol": "SecureRandom",
-      "class": "keep",
-      "target": "l0.SecureRandom",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptFuncHelpersMatchReference"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
       "module": "packages/core/src/func/skill_body.ts",
       "symbol": "SKILL_EXAMPLES_HEADING",
       "class": "keep",
       "target": "l0.SkillExamplesHeading",
       "oracle": "differential",
       "positive": [
-        "TestKeptFuncHelpersMatchReference"
+        "TestSkillBodySplitAndStripMatchReference"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -699,7 +627,7 @@
       "target": "l0.SplitInstructionsAndExamples",
       "oracle": "differential",
       "positive": [
-        "TestKeptFuncHelpersMatchReference"
+        "TestSkillBodySplitAndStripMatchReference"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -711,31 +639,7 @@
       "target": "l0.StripExamplesSection",
       "oracle": "differential",
       "positive": [
-        "TestKeptFuncHelpersMatchReference"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/func/token_counter.ts",
-      "symbol": "TokenCounter",
-      "class": "keep",
-      "target": "l0.TokenCounter",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptFuncHelpersMatchReference"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/func/token_counter.ts",
-      "symbol": "trackStreamTokens",
-      "class": "keep",
-      "target": "l0.TrackStreamTokens",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptFuncHelpersMatchReference"
+        "TestSkillBodySplitAndStripMatchReference"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -747,7 +651,7 @@
       "target": "l0.AppendToRequest",
       "oracle": "differential",
       "positive": [
-        "TestKeptFuncHelpersMatchReference"
+        "TestFlowTransformsMatchReference"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -759,7 +663,7 @@
       "target": "l0.ExtractSection",
       "oracle": "differential",
       "positive": [
-        "TestKeptFuncHelpersMatchReference"
+        "TestFlowTransformsMatchReference"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -771,7 +675,7 @@
       "target": "l0.MergeAsContext",
       "oracle": "differential",
       "positive": [
-        "TestKeptFuncHelpersMatchReference"
+        "TestFlowTransformsMatchReference"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -783,7 +687,7 @@
       "target": "l0.Passthrough",
       "oracle": "differential",
       "positive": [
-        "TestKeptFuncHelpersMatchReference"
+        "TestFlowTransformsMatchReference"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -795,7 +699,7 @@
       "target": "l0.TemplateFill",
       "oracle": "differential",
       "positive": [
-        "TestKeptFuncHelpersMatchReference"
+        "TestFlowTransformsMatchReference"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -814,7 +718,7 @@
       "target": "l0.FrontmatterRegex",
       "oracle": "differential",
       "positive": [
-        "TestMarkdownParsingMatchesReference"
+        "TestFrontmatterRegexAndActionTypes"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -826,7 +730,7 @@
       "target": "l0.ParserActivityActionType",
       "oracle": "differential",
       "positive": [
-        "TestMarkdownParsingMatchesReference"
+        "TestFrontmatterRegexAndActionTypes"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -835,7 +739,7 @@
       "module": "packages/core/src/parsing/markdown.ts",
       "symbol": "FrontmatterParser",
       "class": "keep",
-      "target": "l0.FrontmatterParser",
+      "target": "l0.ParseFrontmatter",
       "oracle": "differential",
       "positive": [
         "TestMarkdownParsingMatchesReference"

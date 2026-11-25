@@ -96,12 +96,13 @@ linters:
             - github.com/goccy/go-yaml
             - github.com/pelletier/go-toml/v2
         l0:
-          list-mode: lax
+          list-mode: strict
           files:
             - "**/internal/core/l0/**"
           allow:
             - $gostd
             - github.com/dostark/exaix-go
+            - golang.org/x/text/unicode/norm
           deny:
             - pkg: github.com/dostark/exaix-go/internal/core/l1
               desc: "Layer 0 must not import Layer 1."
@@ -109,6 +110,7 @@ linters:
           list-mode: strict
           files:
             - $all
+            - "!**/internal/core/l0/**"
           allow:
             - $gostd
             - github.com/dostark/exaix-go

@@ -42,5 +42,50 @@
       "req-a1",
       "req-a2"
     ]
+  },
+  "kinds": {
+    "context_error_with_cause": {
+      "name": "ContextError",
+      "message": "write failed",
+      "context": {
+        "path": "a.txt",
+        "attempt": 2,
+        "retry": true,
+        "note": null
+      },
+      "cause": {
+        "name": "Error",
+        "message": "disk full"
+      }
+    },
+    "context_error_without_cause": {
+      "name": "ContextError",
+      "message": "plain",
+      "context": {}
+    },
+    "safe_error": {
+      "json": {
+        "name": "SafeError",
+        "message": "Something went wrong",
+        "errorCode": "E_SAFE"
+      },
+      "text": "SafeError: Something went wrong (code: E_SAFE)",
+      "message": "Something went wrong"
+    },
+    "context_budget": {
+      "name": "ContextBudgetExceededError",
+      "message": "over budget",
+      "model": "model-x",
+      "context_window": 1000,
+      "estimated_tokens": 1500,
+      "section_breakdown": {
+        "system": 400,
+        "skills": 1100
+      }
+    },
+    "request_id_error_name": "RequestIdError",
+    "request_not_found_name": "RequestNotFoundError",
+    "request_status_invalid_name": "RequestStatusInvalidError",
+    "cancel_not_allowed_name": "RequestCancelNotAllowedError"
   }
 }
