@@ -119,6 +119,9 @@ func budgetBlock(budget DispatchBudget) string {
 // EvaluateDispatch decides whether a trigger may start a run. The policy and authority come first, so a denial
 // blocks at once. Then a child run needs its own approvals (F9). Then the budget. A free slot allows the dispatch
 // and a full queue defers it. A budget block is a typed state and never only a log line.
+//
+// F9 checks only the Decision and the Grant that the request supplies for a child run. It does not compare them with
+// Policy.Approver or Policy.DecisionRef. The host broker derives both from the decision of the child run itself.
 func EvaluateDispatch(request DispatchRequest) DispatchDecision {
 	policy := EvaluatePolicy(request.Policy)
 	if policy.Outcome != EvalOutcomeApproved {

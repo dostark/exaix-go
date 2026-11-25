@@ -130,7 +130,7 @@ and every security event passes `schemas.DecodeSecurityEvent`.
 | Effect | `DeriveIdempotencyKey`, `FoldEffectState`, `PlanEffectDispatch`, `RecordEffectOutcome`, `ReconcileEffect` | A key that hashes length prefixed fields, and the effect events. A finished effect returns its recorded result. An interrupted effect or an effect with an unknown outcome parks, and only a reconciliation receipt settles it. |
 | Evidence | `VerifyIntegrationEvidence` | A verdict. Each criterion needs a passing record of its check kind on the exact target base and candidate tree. Evidence of another base or tree is stale and rejects the candidate. Judged checks alone never satisfy integration. |
 | Escalation | `RaiseEscalation`, `ResolveEscalationAndResume` | The `parked` event, and the events of a resolution. An approved decision resumes the run after the authority, the policy and the grant are checked again. A rejected decision cancels the run. A blocked resume has no events. |
-| Dispatch | `EvaluateDispatch` | `allowed`, `queued`, `blocked_policy`, `blocked_budget` or `blocked_grant`. A child run never uses an approval of its parent or of a sibling. |
+| Dispatch | `EvaluateDispatch` | `allowed`, `queued`, `blocked_policy`, `blocked_budget` or `blocked_grant`. A child run never uses an approval of its parent or of a sibling. The check covers the decision and the grant that the request supplies. The host broker derives the policy approver and the decision reference from the decision of the child run itself. |
 
 `EvaluatePolicy` works in three stages:
 
