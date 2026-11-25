@@ -69,3 +69,69 @@ func validateCoreL0Keep(item entry, identity string) []string {
 	}
 	return nil
 }
+
+// validateCoreL0Evidence checks that core_l0_evidence.json covers every keep and redesign entry of core-l0.json
+// and that every named test exists in the loaded Go test suites.
+func validateCoreL0Evidence(inv inventory, ctx context) []string {
+	if !ctx.evidenceLoaded {
+		return []string{"core-l0 close requires an evidence index"}
+	}
+	var problems []string
+	if ctx.evidence.SchemaVersion != evidenceVersion {
+		problems = append(problems, "unsupported evidence schema version")
+	}
+	if ctx.evidence.Area != inv.Area {
+		problems = append(problems, "evidence area "+ctx.evidence.Area+" does not match "+inv.Area)
+	}
+	expected := expectedEvidence(inv)
+	seen := map[string]bool{}
+	for _, row := range ctx.evidence.Entries {
+		problems = append(problems, validateCoreL0EvidenceRow(row, expected, ctx, seen)...)
+	}
+	for identity := range expected {
+		if !seen[identity] {
+			problems = append(problems, identity+": has no evidence row")
+		}
+	}
+	return problems
+}
+
+func validateCoreL0EvidenceRow(
+	row evidenceRow, expected map[string]entry, ctx context, seen map[string]bool,
+) []string {
+	identity := row.Module + "#" + row.Symbol
+	if seen[identity] {
+		return []string{"duplicate evidence row " + identity}
+	}
+	seen[identity] = true
+	item, ok := expected[identity]
+	if !ok {
+		return []string{identity + ": evidence row names an unknown identity"}
+	}
+	if row.Class != item.Class {
+		return []string{identity + ": evidence class " + row.Class + " does not match " + item.Class}
+	}
+	if item.Class == classRedesign {
+		return validateRedesignEvidence(identity, row, item)
+	}
+	return validateCoreL0KeepRow(identity, row, item, ctx)
+}
+
+func validateCoreL0KeepRow(identity string, row evidenceRow, item entry, ctx context) []string {
+	var problems []string
+	if row.Target != item.Evidence.Target {
+		problems = append(problems, identity+": evidence target "+row.Target+" does not match "+item.Evidence.Target)
+	}
+	if !knownOracle(row.Oracle) {
+		problems = append(problems, identity+": unknown oracle "+row.Oracle)
+	}
+	if len(row.Positive) == 0 {
+		problems = append(problems, identity+": has no positive test")
+	}
+	if strings.TrimSpace(row.Reason) == "" {
+		problems = append(problems, identity+": keep evidence needs a reason")
+	}
+	problems = append(problems, unknownTestNames(identity, row.Positive, ctx.tests)...)
+	problems = append(problems, unknownTestNames(identity, row.Negative, ctx.tests)...)
+	return problems
+}

@@ -78,6 +78,7 @@ type evidenceRow struct {
 	Symbol      string   `json:"symbol"`
 	Class       string   `json:"class"`
 	Decoder     string   `json:"decoder"`
+	Target      string   `json:"target"`
 	Replacement string   `json:"replacement"`
 	SpecTest    string   `json:"spec_test"`
 	Oracle      string   `json:"oracle"`
@@ -181,6 +182,9 @@ func main() {
 		evidence = *evidencePath
 		tests = *testsPath
 		harness = *harnessPath
+	} else if inv.SchemaVersion == versionCoreL0 && *mode == closeMode {
+		evidence = *evidencePath
+		tests = *testsPath
 	}
 	ctx, err := loadContext(contextPaths{
 		exports: *exportsPath, suites: *suitesPath, phases: *phasesPath, replay: *replayPath,
@@ -309,17 +313,19 @@ func loadEvidenceData(evidencePath, testsPath, harnessPath string) (evidenceData
 	return data, nil
 }
 
-// goTestNames returns the test function names and bodies in the Go test files of dir.
-func goTestNames(dir string) (names map[string]bool, bodies map[string]string, err error) {
-	files, err := testFiles(dir)
-	if err != nil {
-		return nil, nil, err
-	}
+// goTestNames returns the test function names and bodies in the Go test files of one or more comma-separated dirs.
+func goTestNames(dirs string) (names map[string]bool, bodies map[string]string, err error) {
 	names = map[string]bool{}
 	bodies = map[string]string{}
-	for _, file := range files {
-		if err := parseTestFile(file, names, bodies); err != nil {
+	for rawDir := range strings.SplitSeq(dirs, ",") {
+		files, err := testFiles(strings.TrimSpace(rawDir))
+		if err != nil {
 			return nil, nil, err
+		}
+		for _, file := range files {
+			if err := parseTestFile(file, names, bodies); err != nil {
+				return nil, nil, err
+			}
 		}
 	}
 	return names, bodies, nil
@@ -356,7 +362,8 @@ func parseTestFile(file string, names map[string]bool, bodies map[string]string)
 	}
 	for _, decl := range parsed.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Recv != nil || !strings.HasPrefix(fn.Name.Name, "Test") {
+		if !ok || fn.Recv != nil ||
+			(!strings.HasPrefix(fn.Name.Name, "Test") && !strings.HasPrefix(fn.Name.Name, "Fuzz")) {
 			continue
 		}
 		names[fn.Name.Name] = true
@@ -586,6 +593,9 @@ func validate(inv inventory, ctx context, mode string) []string {
 	problems = append(problems, validateEntries(inv, ctx, mode)...)
 	if mode == closeMode && inv.SchemaVersion == versionSchemas && ctx.evidenceLoaded {
 		problems = append(problems, validateEvidence(inv, ctx)...)
+	}
+	if mode == closeMode && inv.SchemaVersion == versionCoreL0 {
+		problems = append(problems, validateCoreL0Evidence(inv, ctx)...)
 	}
 	problems = append(problems, validateExports(inv, ctx)...)
 	return problems

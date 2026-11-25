@@ -304,3 +304,75 @@ func TestCoreL0RedesignReplacementsAndSpecTestsExistForCompletedSteps(t *testing
 		t.Fatal("no completed redesign entry was checked")
 	}
 }
+
+func TestVersion3CloseValidatesCoreL0Evidence(t *testing.T) {
+	root := repoRoot(t)
+	dir := filepath.Join(root, "port", "inventory")
+	inv, err := loadInventory(filepath.Join(dir, "core-l0.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := exampleContextPaths(root)
+	paths.exports = filepath.Join(dir, "core-l0_exports.json")
+	paths.evidence = filepath.Join(dir, "core_l0_evidence.json")
+	paths.tests = filepath.Join(root, "internal", "leaf") + "," + filepath.Join(root, "internal", "core", "l0")
+	ctx, err := loadContext(paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if problems := validate(inv, ctx, closeMode); len(problems) > 0 {
+		t.Fatalf("close core-l0.json: %v", problems)
+	}
+}
+
+func TestVersion3CloseRejectsMissingOrCorruptEvidence(t *testing.T) {
+	item := v3Keep()
+	baseRow := evidenceRow{
+		Module: item.Module, Symbol: item.Symbol, Class: classKeep,
+		Target: item.Evidence.Target, Oracle: oracleDifferential,
+		Positive: []string{"TestPromptFormattingMatchesReferenceByteForByte"},
+		Reason:   "Differential reference parity.",
+	}
+	baseCtx := func(rows []evidenceRow) context {
+		ctx := v3Context(item)
+		ctx.evidenceLoaded = true
+		ctx.evidence = evidenceIndex{SchemaVersion: evidenceVersion, Area: "core-l0", Entries: rows}
+		ctx.tests = map[string]bool{"TestPromptFormattingMatchesReferenceByteForByte": true}
+		return ctx
+	}
+
+	cases := []struct {
+		name string
+		rows []evidenceRow
+		want string
+	}{
+		{"missing row", nil, "has no evidence row"},
+		{"mismatched target", func() []evidenceRow {
+			row := baseRow
+			row.Target = "l0.WrongTarget"
+			return []evidenceRow{row}
+		}(), "does not match"},
+		{"unknown positive test", func() []evidenceRow {
+			row := baseRow
+			row.Positive = []string{"TestDoesNotExist"}
+			return []evidenceRow{row}
+		}(), "unknown test TestDoesNotExist"},
+		{"unknown negative test", func() []evidenceRow {
+			row := baseRow
+			row.Negative = []string{"TestMissingNegative"}
+			return []evidenceRow{row}
+		}(), "unknown test TestMissingNegative"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			problems := validate(v3Inventory(item), baseCtx(tc.rows), closeMode)
+			if !has(problems, tc.want) {
+				t.Fatalf("want %q in %v", tc.want, problems)
+			}
+		})
+	}
+	unloaded := v3Context(item)
+	if problems := validate(v3Inventory(item), unloaded, closeMode); !has(problems, "evidence") {
+		t.Fatalf("close without loaded evidence must fail: %v", problems)
+	}
+}
