@@ -2,14 +2,20 @@
   "specs": {
     "TestDecisionConsumedEventNamesItsDecision": true,
     "TestDecisionWithoutScopeIsRejected": true,
+    "TestDispatchAllowsWithinPolicyAndBudget": true,
     "TestEffectFinishedEventCarriesObservedResult": true,
     "TestEffectWithoutIdempotencyKeyIsRejected": true,
+    "TestEscalationRaiseParksRunAndNamesRequiredDecision": true,
     "TestEscalationRejectsMalformedDocuments": true,
     "TestEvidenceDefaultsAndRejections": true,
+    "TestEvidenceMatchesExactBaseAndCandidateTree": true,
     "TestIntegrationDecisionMissingItsBaseFailsValidation": true,
     "TestMissingWorkflowPolicyDecodesWithoutAnImplicitGrant": true,
     "TestPlanCanBeApprovedBeforeACandidateExists": true,
+    "TestPolicyPermitsRoutineActionWithinAuthority": true,
+    "TestPolicyTerminalDenialSurvivesHumanApprovalAndCrossTenant": true,
     "TestRunDecodesRequesterAsClaimAndRejectsBadForms": true,
+    "TestRunStateFoldAcceptsEveryLegalTransition": true,
     "TestRunStateOutsideTheClosedSetIsRejected": true
   }
 }

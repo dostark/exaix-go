@@ -59,6 +59,7 @@ inventory:
 inventory-close:
 	@GOWORK=off $(GO) run ./tools/inventory -mode=close
 	@GOWORK=off $(GO) run ./tools/inventory -mode=close -inventory=port/inventory/schemas.json -exports=port/inventory/schemas_exports.json
+	@GOWORK=off $(GO) run ./tools/inventory -mode=close -inventory=port/inventory/core-l0.json -exports=port/inventory/core-l0_exports.json
 
 parsers:
 	@GOWORK=off $(GO) run ./tools/parsers
