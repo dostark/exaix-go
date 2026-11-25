@@ -177,6 +177,11 @@ func TestMissingDecisionNeverGrantsConsent(t *testing.T) {
 	if _, err := ConsumeDecision(decision, "", expected, nil); err == nil {
 		t.Error("an empty content digest was accepted")
 	}
+	noRun, noRunExpected := planDecision()
+	noRun.RunID, noRunExpected.RunID = "", ""
+	if _, err := ConsumeDecision(noRun, testDigest, noRunExpected, nil); !errors.Is(err, ErrDecisionScopeMismatch) {
+		t.Errorf("an empty run id on both sides: got %v", err)
+	}
 }
 
 func testGrant() (schemas.ApprovalGrant, ExpectedGrantScope) {
@@ -236,6 +241,9 @@ func TestApprovalGrantRejectsRevokedExpiredOrConsumed(t *testing.T) {
 		_, err := ConsumeApprovalGrant(grant, expected, approved, grantNow(t, offset))
 		if !errors.Is(err, ErrGrantExpired) {
 			t.Errorf("a grant %s after its end: got %v", offset, err)
+		}
+		if _, err := ConsumeApprovalGrant(grant, expected, nil, grantNow(t, offset)); !errors.Is(err, ErrGrantExpired) {
+			t.Errorf("a pending grant %s after its end: got %v", offset, err)
 		}
 	}
 	if _, err := ConsumeApprovalGrant(grant, expected, approved, grantNow(t, -time.Nanosecond)); err != nil {

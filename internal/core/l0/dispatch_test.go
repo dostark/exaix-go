@@ -174,6 +174,9 @@ func TestDispatchRejectsNegativeOrNaNBudgetAndEmptyChildIDs(t *testing.T) {
 		"negative cap": func(b *DispatchBudget) {
 			b.DailyCapUSD = new(-1.0)
 		},
+		"infinite cap": func(b *DispatchBudget) {
+			b.DailyCapUSD = new(math.Inf(1))
+		},
 	}
 	for name, change := range budgetCases {
 		request := dispatchRequest(t)

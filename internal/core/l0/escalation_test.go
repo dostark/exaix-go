@@ -344,3 +344,12 @@ func TestEscalationRaiseRejectsUnknownKind(t *testing.T) {
 		}
 	}
 }
+
+func TestEscalationResumeRejectsEmptyEscalationDigest(t *testing.T) {
+	in := resumeInput(t)
+	in.EscalationContentDigest = ""
+	if got, err := ResolveEscalationAndResume(in); !errors.Is(err, ErrInvalidFactoryEventInput) ||
+		len(got.Events) != 0 {
+		t.Errorf("empty escalation content digest: got %+v %v", got, err)
+	}
+}

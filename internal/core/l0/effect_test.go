@@ -363,3 +363,17 @@ func FuzzEffectEventFold(f *testing.F) {
 		}
 	})
 }
+
+func TestEffectRejectsEmptyIdempotencyKeyAndPolicyRevision(t *testing.T) {
+	noKey := testIntent()
+	noKey.IdempotencyKey = ""
+	if plan, err := PlanEffectDispatch(noKey, testDigest, nil, testDecisionRef, testPolicyRev); !errors.Is(
+		err, ErrInvalidFactoryEventInput) || plan.Event != nil {
+		t.Errorf("an empty idempotency key: got %+v %v", plan, err)
+	}
+	parked := []schemas.FactoryEvent{intendedEvent()}
+	if plan, err := PlanEffectDispatch(testIntent(), testDigest, parked, testDecisionRef, ""); !errors.Is(
+		err, ErrInvalidFactoryEventInput) || plan.Security != nil {
+		t.Errorf("an empty policy revision on a parked effect: got %+v %v", plan, err)
+	}
+}
