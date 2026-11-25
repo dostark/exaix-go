@@ -856,18 +856,6 @@
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
-      "module": "packages/core/src/repositories/activity_repository.ts",
-      "symbol": "ILogActivityRequest",
-      "class": "keep",
-      "target": "l0.LogActivityRequest",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
       "module": "packages/core/src/request/request_cancel.ts",
       "symbol": "IRequestCancelResult",
       "class": "keep",
@@ -1246,7 +1234,7 @@
       "target": "l0.Actor",
       "oracle": "differential",
       "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
+        "TestKeptDataVocabularyParsers"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -1272,7 +1260,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
+      ],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
@@ -1284,7 +1274,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
+      ],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
@@ -1296,19 +1288,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/audit_logger.ts",
-      "symbol": "ISecurityEvent",
-      "class": "keep",
-      "target": "l0.SecurityEvent",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
       ],
-      "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
@@ -6264,7 +6246,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
+      ],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
@@ -9820,30 +9804,6 @@
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
-      "module": "packages/core/src/types/constants.ts",
-      "symbol": "runWithConcurrency",
-      "class": "keep",
-      "target": "l0.RunWithConcurrency",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/constants.ts",
-      "symbol": "sleep",
-      "class": "keep",
-      "target": "l0.Sleep",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
       "module": "packages/core/src/types/daemon.ts",
       "symbol": "IDaemonStatus",
       "class": "keep",
@@ -9852,7 +9812,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
+      ],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
@@ -9876,19 +9838,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/database.ts",
-      "symbol": "ICostFilter",
-      "class": "keep",
-      "target": "l0.CostFilter",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
       ],
-      "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
@@ -9900,19 +9852,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/database.ts",
-      "symbol": "IJournalFilterOptions",
-      "class": "keep",
-      "target": "l0.JournalFilterOptions",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
       ],
-      "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
@@ -9924,19 +9866,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/database.ts",
-      "symbol": "SqliteParam",
-      "class": "keep",
-      "target": "l0.SqliteParam",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
       ],
-      "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
@@ -10066,7 +9998,7 @@
       "target": "l0.ChatFormat",
       "oracle": "differential",
       "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
+        "TestKeptDataVocabularyParsers"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -11764,18 +11696,6 @@
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
-      "module": "packages/core/src/types/i_application_context.ts",
-      "symbol": "IApplicationContext",
-      "class": "keep",
-      "target": "l0.ApplicationContext",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
       "module": "packages/core/src/types/i_archive_service.ts",
       "symbol": "IArchiveEntry",
       "class": "keep",
@@ -11784,19 +11704,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/i_cli_application_context.ts",
-      "symbol": "ICliApplicationContext",
-      "class": "keep",
-      "target": "l0.CliApplicationContext",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
       ],
-      "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
@@ -11808,7 +11718,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
+      ],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
@@ -11820,55 +11732,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/i_cost_tracker.ts",
-      "symbol": "CostBudgetDenialReason",
-      "class": "keep",
-      "target": "l0.CostBudgetDenialReason",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
       ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/i_cost_tracker.ts",
-      "symbol": "ICostBudgetAllowance",
-      "class": "keep",
-      "target": "l0.CostBudgetAllowance",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/i_cost_tracker.ts",
-      "symbol": "ICostBudgetReservation",
-      "class": "keep",
-      "target": "l0.CostBudgetReservation",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/i_cost_tracker.ts",
-      "symbol": "ICostDailyFilter",
-      "class": "keep",
-      "target": "l0.CostDailyFilter",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
@@ -11892,211 +11758,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/i_database_service.ts",
-      "symbol": "ILogActivityDetails",
-      "class": "keep",
-      "target": "l0.LogActivityDetails",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
       ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/i_dogfood_context.ts",
-      "symbol": "IDogfoodContextConnection",
-      "class": "keep",
-      "target": "l0.DogfoodContextConnection",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/i_dogfood_context.ts",
-      "symbol": "IDogfoodContextHandle",
-      "class": "keep",
-      "target": "l0.DogfoodContextHandle",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/i_dogfood_context.ts",
-      "symbol": "IDogfoodContextInput",
-      "class": "keep",
-      "target": "l0.DogfoodContextInput",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/i_executor.ts",
-      "symbol": "IExecutorContext",
-      "class": "keep",
-      "target": "l0.ExecutorContext",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/i_flow_validator_service.ts",
-      "symbol": "IFlowValidationResult",
-      "class": "keep",
-      "target": "l0.FlowValidationResult",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/i_gate_evaluator.ts",
-      "symbol": "IFlowJudgeCallMetadata",
-      "class": "keep",
-      "target": "l0.FlowJudgeCallMetadata",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/i_gate_evaluator.ts",
-      "symbol": "IGateConfig",
-      "class": "keep",
-      "target": "l0.GateConfig",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/i_gate_evaluator.ts",
-      "symbol": "IGateResult",
-      "class": "keep",
-      "target": "l0.GateResult",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/i_git_service.ts",
-      "symbol": "IBranchOptions",
-      "class": "keep",
-      "target": "l0.BranchOptions",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/i_git_service.ts",
-      "symbol": "ICommitOptions",
-      "class": "keep",
-      "target": "l0.CommitOptions",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/i_git_service.ts",
-      "symbol": "IGitCommandOptions",
-      "class": "keep",
-      "target": "l0.GitCommandOptions",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/i_git_service.ts",
-      "symbol": "IWorktreeInfo",
-      "class": "keep",
-      "target": "l0.WorktreeInfo",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/i_learning_contradiction_resolver.ts",
-      "symbol": "ILearningContradictionDecision",
-      "class": "keep",
-      "target": "l0.LearningContradictionDecision",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/i_log_event.ts",
-      "symbol": "ILogEvent",
-      "class": "keep",
-      "target": "l0.LogEvent",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/i_log_service.ts",
-      "symbol": "IStructuredLogger",
-      "class": "keep",
-      "target": "l0.StructuredLogger",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/i_memory_cost_router.ts",
-      "symbol": "IMemoryBudgetStatus",
-      "class": "keep",
-      "target": "l0.MemoryBudgetStatus",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
@@ -12118,7 +11782,7 @@
       "target": "l0.CostSource",
       "oracle": "differential",
       "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
+        "TestKeptDataVocabularyParsers"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -12132,7 +11796,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
+      ],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
@@ -12144,7 +11810,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
+      ],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
@@ -12156,7 +11824,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
+      ],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
@@ -12168,7 +11838,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
+      ],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
@@ -12180,7 +11852,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
+      ],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
@@ -12190,55 +11864,7 @@
       "target": "l0.PricingProvenance",
       "oracle": "differential",
       "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/i_portal_knowledge_service.ts",
-      "symbol": "IPortalContextQuery",
-      "class": "keep",
-      "target": "l0.PortalContextQuery",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/i_portal_knowledge_service.ts",
-      "symbol": "IPortalKnowledgeConfig",
-      "class": "keep",
-      "target": "l0.PortalKnowledgeConfig",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/i_portal_knowledge_service.ts",
-      "symbol": "IScoredContextItem",
-      "class": "keep",
-      "target": "l0.ScoredContextItem",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/i_portal_knowledge_service.ts",
-      "symbol": "IScoredContextResult",
-      "class": "keep",
-      "target": "l0.ScoredContextResult",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
+        "TestKeptDataVocabularyParsers"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -12252,79 +11878,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/i_request_analyzer_service.ts",
-      "symbol": "IRequestAnalysisContext",
-      "class": "keep",
-      "target": "l0.RequestAnalysisContext",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
       ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/i_request_analyzer_service.ts",
-      "symbol": "IRequestAnalyzerConfig",
-      "class": "keep",
-      "target": "l0.RequestAnalyzerConfig",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/i_request_quality_gate_service.ts",
-      "symbol": "IRequestQualityContext",
-      "class": "keep",
-      "target": "l0.RequestQualityContext",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/i_request_quality_gate_service.ts",
-      "symbol": "IRequestQualityGateConfig",
-      "class": "keep",
-      "target": "l0.RequestQualityGateConfig",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/i_tool_reflector.ts",
-      "symbol": "IToolCall",
-      "class": "keep",
-      "target": "l0.ToolCall",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/i_tool_reflector.ts",
-      "symbol": "IToolReflectorMetrics",
-      "class": "keep",
-      "target": "l0.ToolReflectorMetrics",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
@@ -12336,7 +11892,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
+      ],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
@@ -12348,7 +11906,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
+      ],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
@@ -12360,7 +11920,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
+      ],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
@@ -12372,77 +11934,19 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/json.ts",
-      "symbol": "JSONObject",
-      "class": "keep",
-      "target": "l0.JSONObject",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
       ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/json.ts",
-      "symbol": "JSONValue",
-      "class": "keep",
-      "target": "l0.JSONValue",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/json.ts",
-      "symbol": "LogMetadata",
-      "class": "keep",
-      "target": "l0.LogMetadata",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/json.ts",
-      "symbol": "SafeJsonInput",
-      "class": "keep",
-      "target": "l0.SafeJsonInput",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
       "module": "packages/core/src/types/json.ts",
       "symbol": "jsonExtract",
       "class": "keep",
-      "target": "l0.JsonExtract",
+      "target": "l0.JSONExtract",
       "oracle": "differential",
       "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/json.ts",
-      "symbol": "toSafeJson",
-      "class": "keep",
-      "target": "l0.ToSafeJson",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
+        "TestKeptJSONExtractMatchesReference"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -12456,19 +11960,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/logging.ts",
-      "symbol": "ILogQueryOptions",
-      "class": "keep",
-      "target": "l0.LogQueryOptions",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
       ],
-      "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
@@ -12480,19 +11974,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/memory.ts",
-      "symbol": "IEmbeddableMemoryEntry",
-      "class": "keep",
-      "target": "l0.EmbeddableMemoryEntry",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
       ],
-      "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
@@ -12504,7 +11988,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
+      ],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
@@ -12516,7 +12002,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
+      ],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
@@ -12528,19 +12016,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/optional_marker.ts",
-      "symbol": "Opt",
-      "class": "keep",
-      "target": "l0.Opt",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
       ],
-      "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
@@ -12564,7 +12042,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
+      ],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
@@ -12576,7 +12056,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
+      ],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
@@ -12588,7 +12070,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
+      ],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
@@ -12600,7 +12084,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
+      ],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
@@ -12612,7 +12098,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
+      ],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
@@ -12684,7 +12172,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
+      ],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
@@ -12696,19 +12186,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/provider_defaults.ts",
-      "symbol": "ProviderDefaultsRegistry",
-      "class": "keep",
-      "target": "l0.ProviderDefaultsRegistry",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
       ],
-      "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
@@ -12719,102 +12199,6 @@
       "oracle": "differential",
       "positive": [
         "TestKeptCoreVocabularyMatchesReference"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/request.ts",
-      "symbol": "EnhancedRequest",
-      "class": "keep",
-      "target": "l0.EnhancedRequest",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/request.ts",
-      "symbol": "IRequest",
-      "class": "keep",
-      "target": "l0.Request",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/request.ts",
-      "symbol": "IRequestEntry",
-      "class": "keep",
-      "target": "l0.RequestEntry",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/request.ts",
-      "symbol": "IRequestMetadata",
-      "class": "keep",
-      "target": "l0.RequestMetadata",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/request.ts",
-      "symbol": "IRequestOptions",
-      "class": "keep",
-      "target": "l0.RequestOptions",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/request.ts",
-      "symbol": "IRequestShowResult",
-      "class": "keep",
-      "target": "l0.RequestShowResult",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/service_context.ts",
-      "symbol": "IServiceContext",
-      "class": "keep",
-      "target": "l0.ServiceContext",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/skill.ts",
-      "symbol": "ISkillMatchRequest",
-      "class": "keep",
-      "target": "l0.SkillMatchRequest",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -12838,7 +12222,7 @@
       "target": "l0.CanonicalizedToolCall",
       "oracle": "differential",
       "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
+        "TestKeptToolCallCanonicalizationMatchesReference"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -12910,7 +12294,7 @@
       "target": "l0.CanonicalizeToolCall",
       "oracle": "differential",
       "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
+        "TestKeptToolCallCanonicalizationMatchesReference"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -12922,7 +12306,7 @@
       "target": "l0.CanonicalizeToolName",
       "oracle": "differential",
       "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
+        "TestKeptToolAliasHelpersMatchReference"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -12934,7 +12318,7 @@
       "target": "l0.InvalidNativeToolNamesMessage",
       "oracle": "differential",
       "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
+        "TestKeptToolAliasHelpersMatchReference"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -12946,7 +12330,7 @@
       "target": "l0.IsRejectedNativeToolName",
       "oracle": "differential",
       "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
+        "TestKeptToolAliasHelpersMatchReference"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -12958,7 +12342,7 @@
       "target": "l0.RetiredToolRenameHint",
       "oracle": "differential",
       "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
+        "TestKeptToolAliasHelpersMatchReference"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -12970,7 +12354,7 @@
       "target": "l0.RetiredToolRenameSuffix",
       "oracle": "differential",
       "positive": [
-        "TestKeptDataTypesRoundTripReferenceJSON"
+        "TestKeptToolAliasHelpersMatchReference"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -12984,7 +12368,9 @@
       "positive": [
         "TestKeptDataTypesRoundTripReferenceJSON"
       ],
-      "negative": [],
+      "negative": [
+        "TestKeptDataTypesRejectAWrongValueType"
+      ],
       "reason": "Differential reference parity against a956e0c8a fixtures."
     }
   ]

@@ -1764,12 +1764,12 @@
       "module": "packages/core/src/repositories/activity_repository.ts",
       "symbol": "ILogActivityRequest",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "journal record",
-      "reason": "Plain activity logging request data shape kept for Layer 0 data types.",
+      "reason": "Parameter of the activity repository; it moves with that service.",
       "callers": [],
       "evidence": {
-        "target": "l0.LogActivityRequest"
+        "phase": "stage-4-runtime"
       },
       "audit": {
         "roots": [
@@ -1778,8 +1778,7 @@
           "scripts"
         ],
         "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
-      },
-      "step": 4
+      }
     },
     {
       "module": "packages/core/src/request/request_cancel.ts",
@@ -2837,12 +2836,12 @@
       "module": "packages/core/src/types/audit_logger.ts",
       "symbol": "ISecurityEvent",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Parameter of the audit logger service; it moves with that service.",
       "callers": [],
       "evidence": {
-        "target": "l0.SecurityEvent"
+        "phase": "stage-4-runtime"
       },
       "audit": {
         "roots": [
@@ -2851,8 +2850,7 @@
           "scripts"
         ],
         "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
-      },
-      "step": 4
+      }
     },
     {
       "module": "packages/core/src/types/constants.ts",
@@ -14793,25 +14791,24 @@
       "module": "packages/core/src/types/constants.ts",
       "symbol": "runWithConcurrency",
       "kind": "function",
-      "class": "keep",
+      "class": "omit",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Go uses goroutines with sync.WaitGroup.",
       "callers": [
         "packages/portal/knowledge/symbol_extractor.ts",
         "scripts/sweep_terminal_bench_controls.ts"
       ],
       "evidence": {
-        "target": "l0.RunWithConcurrency"
-      },
-      "step": 4
+        "disposition": "Go uses goroutines with sync.WaitGroup."
+      }
     },
     {
       "module": "packages/core/src/types/constants.ts",
       "symbol": "sleep",
       "kind": "function",
-      "class": "keep",
+      "class": "omit",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Go uses time.Sleep and context timers.",
       "callers": [
         "packages/portal/knowledge/architecture_inferrer.ts",
         "packages/memory/src/reflection/memory_reflection_service.ts",
@@ -14820,9 +14817,8 @@
         "apps/daemon/src/session_delegation_coordinator.ts"
       ],
       "evidence": {
-        "target": "l0.Sleep"
-      },
-      "step": 4
+        "disposition": "Go uses time.Sleep and context timers."
+      }
     },
     {
       "module": "packages/core/src/types/daemon.ts",
@@ -14877,16 +14873,15 @@
       "module": "packages/core/src/types/database.ts",
       "symbol": "ICostFilter",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Parameter of the database service; it moves with that service.",
       "callers": [
         "apps/exactl/src/commands/cost_commands.ts"
       ],
       "evidence": {
-        "target": "l0.CostFilter"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/database.ts",
@@ -14907,9 +14902,9 @@
       "module": "packages/core/src/types/database.ts",
       "symbol": "IJournalFilterOptions",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Parameter of the database service; it moves with that service.",
       "callers": [
         "packages/storage-sqlite/src/database_service.ts",
         "packages/routing/src/agent_role_performance_repository.ts",
@@ -14918,9 +14913,8 @@
         "apps/common/adapters/journal_adapter.ts"
       ],
       "evidence": {
-        "target": "l0.JournalFilterOptions"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/database.ts",
@@ -14942,18 +14936,17 @@
       "module": "packages/core/src/types/database.ts",
       "symbol": "SqliteParam",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Binding parameter of the SQLite driver; it moves to Stage 4 storage-sqlite.",
       "callers": [
         "packages/storage-sqlite/src/database_service.ts",
         "packages/session/src/session_delegate_cycle_claim_store.ts",
         "apps/tui/src/tui_dashboard_mocks.ts"
       ],
       "evidence": {
-        "target": "l0.SqliteParam"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/enums.ts",
@@ -17651,9 +17644,9 @@
       "module": "packages/core/src/types/i_application_context.ts",
       "symbol": "IApplicationContext",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Service locator that aggregates service interfaces; composition moves to the Stage 4 Go runtime.",
       "callers": [
         "packages/mcp/testing/test_setup.ts",
         "packages/mcp/server/local_tool_dispatcher.ts",
@@ -17662,9 +17655,8 @@
         "packages/execution/src/agent_runner_prompts.ts"
       ],
       "evidence": {
-        "target": "l0.ApplicationContext"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/i_archive_service.ts",
@@ -17701,9 +17693,9 @@
       "module": "packages/core/src/types/i_cli_application_context.ts",
       "symbol": "ICliApplicationContext",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Service locator that extends the application context; composition moves to the Stage 4 Go runtime.",
       "callers": [
         "packages/mcp/server/tool_handler.ts",
         "packages/testing/src/helpers/test_helpers.ts",
@@ -17712,9 +17704,8 @@
         "packages/cli/src/types/cli_context.ts"
       ],
       "evidence": {
-        "target": "l0.CliApplicationContext"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/i_config_adapter.ts",
@@ -17801,12 +17792,12 @@
       "module": "packages/core/src/types/i_cost_tracker.ts",
       "symbol": "CostBudgetDenialReason",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Reason of the cost tracker service result; it moves with that service.",
       "callers": [],
       "evidence": {
-        "target": "l0.CostBudgetDenialReason"
+        "phase": "stage-4-runtime"
       },
       "audit": {
         "roots": [
@@ -17815,34 +17806,32 @@
           "scripts"
         ],
         "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
-      },
-      "step": 4
+      }
     },
     {
       "module": "packages/core/src/types/i_cost_tracker.ts",
       "symbol": "ICostBudgetAllowance",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Result of the cost tracker service; it moves with that service.",
       "callers": [
         "packages/ai/src/rate_limited_provider.ts"
       ],
       "evidence": {
-        "target": "l0.CostBudgetAllowance"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/i_cost_tracker.ts",
       "symbol": "ICostBudgetReservation",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Parameter of the cost tracker service; it moves with that service.",
       "callers": [],
       "evidence": {
-        "target": "l0.CostBudgetReservation"
+        "phase": "stage-4-runtime"
       },
       "audit": {
         "roots": [
@@ -17851,19 +17840,18 @@
           "scripts"
         ],
         "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
-      },
-      "step": 4
+      }
     },
     {
       "module": "packages/core/src/types/i_cost_tracker.ts",
       "symbol": "ICostDailyFilter",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Parameter of the cost tracker service; it moves with that service.",
       "callers": [],
       "evidence": {
-        "target": "l0.CostDailyFilter"
+        "phase": "stage-4-runtime"
       },
       "audit": {
         "roots": [
@@ -17872,8 +17860,7 @@
           "scripts"
         ],
         "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
-      },
-      "step": 4
+      }
     },
     {
       "module": "packages/core/src/types/i_cost_tracker.ts",
@@ -17982,9 +17969,9 @@
       "module": "packages/core/src/types/i_database_service.ts",
       "symbol": "ILogActivityDetails",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Parameter of the database service; it moves with that service.",
       "callers": [
         "packages/storage-sqlite/src/database_service.ts",
         "packages/testing/src/helpers/test_helpers.ts",
@@ -17992,9 +17979,8 @@
         "apps/tui/src/tui_dashboard_mocks.ts"
       ],
       "evidence": {
-        "target": "l0.LogActivityDetails"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/i_display_service.ts",
@@ -18033,9 +18019,9 @@
       "module": "packages/core/src/types/i_dogfood_context.ts",
       "symbol": "IDogfoodContextConnection",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Handle of the dogfood context service; it moves with that service.",
       "callers": [
         "packages/execution/src/strategies/cli_delegate_strategy.ts",
         "packages/session/src/dogfood_mcp_config.ts",
@@ -18043,39 +18029,36 @@
         "apps/daemon/src/session_delegation_coordinator.ts"
       ],
       "evidence": {
-        "target": "l0.DogfoodContextConnection"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/i_dogfood_context.ts",
       "symbol": "IDogfoodContextHandle",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Handle of the dogfood context service; it moves with that service.",
       "callers": [
         "apps/daemon/src/dogfood_context_service.ts"
       ],
       "evidence": {
-        "target": "l0.DogfoodContextHandle"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/i_dogfood_context.ts",
       "symbol": "IDogfoodContextInput",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Parameter of the dogfood context service; it moves with that service.",
       "callers": [
         "apps/daemon/src/dogfood_context_service.ts"
       ],
       "evidence": {
-        "target": "l0.DogfoodContextInput"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/i_dogfood_context.ts",
@@ -18131,12 +18114,12 @@
       "module": "packages/core/src/types/i_executor.ts",
       "symbol": "IExecutorContext",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Parameter of the executor service; it moves with that service.",
       "callers": [],
       "evidence": {
-        "target": "l0.ExecutorContext"
+        "phase": "stage-4-runtime"
       },
       "audit": {
         "roots": [
@@ -18145,8 +18128,7 @@
           "scripts"
         ],
         "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
-      },
-      "step": 4
+      }
     },
     {
       "module": "packages/core/src/types/i_extraction_strategy.ts",
@@ -18183,17 +18165,16 @@
       "module": "packages/core/src/types/i_flow_validator_service.ts",
       "symbol": "IFlowValidationResult",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Result of the flow validator service; it moves with that service.",
       "callers": [
         "apps/exactl/src/commands/flow_commands.ts",
         "apps/common/adapters/flow_validator_adapter.ts"
       ],
       "evidence": {
-        "target": "l0.FlowValidationResult"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/i_flow_validator_service.ts",
@@ -18233,34 +18214,32 @@
       "module": "packages/core/src/types/i_gate_evaluator.ts",
       "symbol": "IFlowJudgeCallMetadata",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Parameter of the gate evaluator service; it moves with that service.",
       "callers": [
         "packages/flow/src/judge_evaluator.ts",
         "apps/daemon/src/judge_agent_runner.ts"
       ],
       "evidence": {
-        "target": "l0.FlowJudgeCallMetadata"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/i_gate_evaluator.ts",
       "symbol": "IGateConfig",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Parameter of the gate evaluator service; it moves with that service.",
       "callers": [
         "packages/flow/src/gate_evaluator.ts",
         "packages/flow/src/flow_step_prompts.ts",
         "packages/flow/src/step_handlers/gate_step_handler.ts"
       ],
       "evidence": {
-        "target": "l0.GateConfig"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/i_gate_evaluator.ts",
@@ -18284,9 +18263,9 @@
       "module": "packages/core/src/types/i_gate_evaluator.ts",
       "symbol": "IGateResult",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Result of the gate evaluator service; it moves with that service.",
       "callers": [
         "packages/flow/src/flow_step_gates.ts",
         "packages/flow/src/errors/flow_control_errors.ts",
@@ -18295,9 +18274,8 @@
         "packages/flow/src/step_handlers/session_delegate_cycle_step_handler.ts"
       ],
       "evidence": {
-        "target": "l0.GateResult"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/i_gate_evaluator.ts",
@@ -18318,49 +18296,46 @@
       "module": "packages/core/src/types/i_git_service.ts",
       "symbol": "IBranchOptions",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Parameter of the git service; it moves with that service.",
       "callers": [
         "packages/git/mod.ts",
         "packages/git/src/git_service.ts"
       ],
       "evidence": {
-        "target": "l0.BranchOptions"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/i_git_service.ts",
       "symbol": "ICommitOptions",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Parameter of the git service; it moves with that service.",
       "callers": [
         "packages/git/mod.ts",
         "packages/git/src/git_service.ts"
       ],
       "evidence": {
-        "target": "l0.CommitOptions"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/i_git_service.ts",
       "symbol": "IGitCommandOptions",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Parameter of the git service; it moves with that service.",
       "callers": [
         "packages/git/mod.ts",
         "packages/git/src/git_service.ts"
       ],
       "evidence": {
-        "target": "l0.GitCommandOptions"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/i_git_service.ts",
@@ -18384,17 +18359,16 @@
       "module": "packages/core/src/types/i_git_service.ts",
       "symbol": "IWorktreeInfo",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Result of the git service; it moves with that service.",
       "callers": [
         "packages/git/mod.ts",
         "packages/git/src/git_service.ts"
       ],
       "evidence": {
-        "target": "l0.WorktreeInfo"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/i_git_service_factory.ts",
@@ -18454,17 +18428,16 @@
       "module": "packages/core/src/types/i_learning_contradiction_resolver.ts",
       "symbol": "ILearningContradictionDecision",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Result of the learning contradiction resolver; it moves with that service.",
       "callers": [
         "packages/memory/src/contradiction/learning_contradiction_resolver.ts",
         "packages/memory/src/bank/memory_bank.ts"
       ],
       "evidence": {
-        "target": "l0.LearningContradictionDecision"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/i_learning_contradiction_resolver.ts",
@@ -18485,9 +18458,9 @@
       "module": "packages/core/src/types/i_log_event.ts",
       "symbol": "ILogEvent",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Parameter of the event logger service; it moves with that service.",
       "callers": [
         "packages/session/src/event_payload.ts",
         "packages/testing/src/helpers/services/barrel.ts",
@@ -18496,9 +18469,8 @@
         "packages/core/mod.ts"
       ],
       "evidence": {
-        "target": "l0.LogEvent"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/i_log_service.ts",
@@ -18538,18 +18510,17 @@
       "module": "packages/core/src/types/i_log_service.ts",
       "symbol": "IStructuredLogger",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Alias of the logger service interface; the logger moves to the Stage 4 Go runtime.",
       "callers": [
         "apps/tui/src/services/tui_service_factory.ts",
         "apps/tui/src/dashboard/view_registry.ts",
         "apps/tui/src/tui_dashboard_mocks.ts"
       ],
       "evidence": {
-        "target": "l0.StructuredLogger"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/i_memory_bank_service.ts",
@@ -18573,12 +18544,12 @@
       "module": "packages/core/src/types/i_memory_cost_router.ts",
       "symbol": "IMemoryBudgetStatus",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Result of the memory cost router; it moves with that service.",
       "callers": [],
       "evidence": {
-        "target": "l0.MemoryBudgetStatus"
+        "phase": "stage-4-runtime"
       },
       "audit": {
         "roots": [
@@ -18587,8 +18558,7 @@
           "scripts"
         ],
         "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
-      },
-      "step": 4
+      }
     },
     {
       "module": "packages/core/src/types/i_memory_cost_router.ts",
@@ -18915,24 +18885,23 @@
       "module": "packages/core/src/types/i_portal_knowledge_service.ts",
       "symbol": "IPortalContextQuery",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Carries an AbortSignal for the portal knowledge service; it moves with that service.",
       "callers": [
         "packages/portal/knowledge/portal_knowledge_service.ts"
       ],
       "evidence": {
-        "target": "l0.PortalContextQuery"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/i_portal_knowledge_service.ts",
       "symbol": "IPortalKnowledgeConfig",
       "kind": "data_type",
-      "class": "keep",
+      "class": "omit",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Duplicates schemas.PortalKnowledgeConfig, which Phase 247 ported.",
       "callers": [
         "packages/portal/knowledge/portal_knowledge_service.ts",
         "packages/portal/knowledge/portal_knowledge_config.ts",
@@ -18941,9 +18910,8 @@
         "apps/exactl/src/init.ts"
       ],
       "evidence": {
-        "target": "l0.PortalKnowledgeConfig"
-      },
-      "step": 4
+        "disposition": "Duplicates schemas.PortalKnowledgeConfig, which Phase 247 ported."
+      }
     },
     {
       "module": "packages/core/src/types/i_portal_knowledge_service.ts",
@@ -18967,32 +18935,30 @@
       "module": "packages/core/src/types/i_portal_knowledge_service.ts",
       "symbol": "IScoredContextItem",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Result of the portal knowledge service; it moves with that service.",
       "callers": [
         "packages/portal/knowledge/portal_knowledge_service.ts"
       ],
       "evidence": {
-        "target": "l0.ScoredContextItem"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/i_portal_knowledge_service.ts",
       "symbol": "IScoredContextResult",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Result of the portal knowledge service; it moves with that service.",
       "callers": [
         "packages/portal/knowledge/portal_knowledge_service.ts",
         "apps/daemon/src/dogfood_context_service.ts"
       ],
       "evidence": {
-        "target": "l0.ScoredContextResult"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/i_portal_service.ts",
@@ -19066,34 +19032,32 @@
       "module": "packages/core/src/types/i_request_analyzer_service.ts",
       "symbol": "IRequestAnalysisContext",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Parameter of the request analyzer service; it moves with that service.",
       "callers": [
         "packages/request/src/analysis/llm.ts",
         "packages/request/src/analysis/heuristic.ts",
         "packages/request/src/analysis/analyzer.ts"
       ],
       "evidence": {
-        "target": "l0.RequestAnalysisContext"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/i_request_analyzer_service.ts",
       "symbol": "IRequestAnalyzerConfig",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Parameter of the request analyzer service; it moves with that service.",
       "callers": [
         "packages/request/src/analysis/analyzer.ts",
         "packages/request/src/processor.ts"
       ],
       "evidence": {
-        "target": "l0.RequestAnalyzerConfig"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/i_request_analyzer_service.ts",
@@ -19114,32 +19078,30 @@
       "module": "packages/core/src/types/i_request_quality_gate_service.ts",
       "symbol": "IRequestQualityContext",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Parameter of the request quality gate service; it moves with that service.",
       "callers": [
         "packages/quality-gate/src/request_quality_gate.ts"
       ],
       "evidence": {
-        "target": "l0.RequestQualityContext"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/i_request_quality_gate_service.ts",
       "symbol": "IRequestQualityGateConfig",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Parameter of the request quality gate service; it moves with that service.",
       "callers": [
         "packages/quality-gate/mod.ts",
         "packages/quality-gate/src/request_quality_gate.ts"
       ],
       "evidence": {
-        "target": "l0.RequestQualityGateConfig"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/i_request_quality_gate_service.ts",
@@ -19197,34 +19159,32 @@
       "module": "packages/core/src/types/i_tool_reflector.ts",
       "symbol": "IToolCall",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Parameter of the tool reflector service; it moves with that service.",
       "callers": [
         "packages/tool-runtime/mod.ts",
         "packages/tool-runtime/src/tool_reflector.ts",
         "packages/schemas/src/flow.ts"
       ],
       "evidence": {
-        "target": "l0.ToolCall"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/i_tool_reflector.ts",
       "symbol": "IToolReflectorMetrics",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Result of the tool reflector service; it moves with that service.",
       "callers": [
         "packages/tool-runtime/mod.ts",
         "packages/tool-runtime/src/tool_reflector.ts"
       ],
       "evidence": {
-        "target": "l0.ToolReflectorMetrics"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/i_tool_registry.ts",
@@ -19349,9 +19309,9 @@
       "module": "packages/core/src/types/json.ts",
       "symbol": "JSONObject",
       "kind": "data_type",
-      "class": "keep",
+      "class": "omit",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Dynamic JSON object. Go carries it as a map of encoding/json RawMessage.",
       "callers": [
         "packages/storage-sqlite/src/database_service.ts",
         "packages/ai-google/src/google_provider.ts",
@@ -19360,17 +19320,16 @@
         "packages/ai/src/openai_responses_wire.ts"
       ],
       "evidence": {
-        "target": "l0.JSONObject"
-      },
-      "step": 4
+        "disposition": "Dynamic JSON object. Go carries it as a map of encoding/json RawMessage."
+      }
     },
     {
       "module": "packages/core/src/types/json.ts",
       "symbol": "JSONValue",
       "kind": "data_type",
-      "class": "keep",
+      "class": "omit",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Dynamic JSON value. Go carries it as encoding/json RawMessage.",
       "callers": [
         "packages/ai-openrouter/src/openrouter_routing.ts",
         "packages/ai-openrouter/src/openrouter_model_capabilities.ts",
@@ -19379,9 +19338,8 @@
         "packages/ai-openrouter/src/openrouter_reasoning.ts"
       ],
       "evidence": {
-        "target": "l0.JSONValue"
-      },
-      "step": 4
+        "disposition": "Dynamic JSON value. Go carries it as encoding/json RawMessage."
+      }
     },
     {
       "module": "packages/core/src/types/json.ts",
@@ -19405,9 +19363,9 @@
       "module": "packages/core/src/types/json.ts",
       "symbol": "LogMetadata",
       "kind": "data_type",
-      "class": "keep",
+      "class": "omit",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Alias of the dynamic JSON object. Go carries it as a map of encoding/json RawMessage.",
       "callers": [
         "packages/mcp/server/tool_handler.ts",
         "packages/execution/src/verification_runner.ts",
@@ -19416,24 +19374,22 @@
         "packages/testing/src/helpers/test_helpers.ts"
       ],
       "evidence": {
-        "target": "l0.LogMetadata"
-      },
-      "step": 4
+        "disposition": "Alias of the dynamic JSON object. Go carries it as a map of encoding/json RawMessage."
+      }
     },
     {
       "module": "packages/core/src/types/json.ts",
       "symbol": "SafeJsonInput",
       "kind": "data_type",
-      "class": "keep",
+      "class": "omit",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Dynamic JSON input of toSafeJson. Go carries it as encoding/json RawMessage.",
       "callers": [
         "packages/ai/src/provider_common_utils.ts"
       ],
       "evidence": {
-        "target": "l0.SafeJsonInput"
-      },
-      "step": 4
+        "disposition": "Dynamic JSON input of toSafeJson. Go carries it as encoding/json RawMessage."
+      }
     },
     {
       "module": "packages/core/src/types/json.ts",
@@ -19441,13 +19397,13 @@
       "kind": "function",
       "class": "keep",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Kept pure helper from the types directory ported to internal/core/l0.",
       "callers": [
         "packages/core/mod.ts",
         "packages/flow/src/step_output_formatter.ts"
       ],
       "evidence": {
-        "target": "l0.JsonExtract"
+        "target": "l0.JSONExtract"
       },
       "step": 4
     },
@@ -19455,9 +19411,9 @@
       "module": "packages/core/src/types/json.ts",
       "symbol": "toSafeJson",
       "kind": "function",
-      "class": "keep",
+      "class": "omit",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Drops JavaScript undefined values. Go JSON has no undefined, so no equivalent exists.",
       "callers": [
         "packages/ai/src/provider_common_utils.ts",
         "packages/portal/src/portal_permissions.ts",
@@ -19466,9 +19422,8 @@
         "packages/ai-anthropic/src/anthropic_provider.ts"
       ],
       "evidence": {
-        "target": "l0.ToSafeJson"
-      },
-      "step": 4
+        "disposition": "Drops JavaScript undefined values. Go JSON has no undefined, so no equivalent exists."
+      }
     },
     {
       "module": "packages/core/src/types/logging.ts",
@@ -19489,18 +19444,17 @@
       "module": "packages/core/src/types/logging.ts",
       "symbol": "ILogQueryOptions",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Parameter of the log query service; it moves with that service.",
       "callers": [
         "apps/common/adapters/log_adapter.ts",
         "apps/tui/src/structured_log_viewer.ts",
         "apps/tui/src/tui_dashboard_mocks.ts"
       ],
       "evidence": {
-        "target": "l0.LogQueryOptions"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/logging.ts",
@@ -19525,9 +19479,9 @@
       "module": "packages/core/src/types/memory.ts",
       "symbol": "IEmbeddableMemoryEntry",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Union of memory record types for the embedding service; it moves with that service.",
       "callers": [
         "packages/memory/src/embedding/embeddable_entry.ts",
         "packages/memory/src/embedding/provider_embedding_service.ts",
@@ -19536,9 +19490,8 @@
         "apps/common/adapters/memory_embedding_adapter.ts"
       ],
       "evidence": {
-        "target": "l0.EmbeddableMemoryEntry"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/memory.ts",
@@ -19596,9 +19549,9 @@
       "module": "packages/core/src/types/optional_marker.ts",
       "symbol": "Opt",
       "kind": "data_type",
-      "class": "keep",
+      "class": "omit",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Marks an optional value in TypeScript only. Go carries absence with pointers and schemas.Field.",
       "callers": [
         "packages/ai-openrouter/src/openrouter_routing.ts",
         "packages/ai-openrouter/src/openrouter_upstream_text.ts",
@@ -19607,9 +19560,8 @@
         "packages/ai-openrouter/src/openrouter_errors.ts"
       ],
       "evidence": {
-        "target": "l0.Opt"
-      },
-      "step": 4
+        "disposition": "Marks an optional value in TypeScript only. Go carries absence with pointers and schemas.Field."
+      }
     },
     {
       "module": "packages/core/src/types/optional_marker.ts",
@@ -19898,9 +19850,9 @@
       "module": "packages/core/src/types/provider_defaults.ts",
       "symbol": "ProviderDefaultsRegistry",
       "kind": "class",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Process-wide mutable registry filled at bootstrap; it moves to the Stage 4 Go runtime.",
       "callers": [
         "packages/ai/src/provider_factory.ts",
         "packages/model-registry/src/binding_catalog.ts",
@@ -19909,9 +19861,8 @@
         "apps/common/registry_bootstrap.ts"
       ],
       "evidence": {
-        "target": "l0.ProviderDefaultsRegistry"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/request.ts",
@@ -19936,41 +19887,39 @@
       "module": "packages/core/src/types/request.ts",
       "symbol": "EnhancedRequest",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Result of the memory retrieval service; it moves with that service.",
       "callers": [
         "packages/memory/mod.ts",
         "packages/memory/src/session/session_memory.ts",
         "packages/request/src/processor.ts"
       ],
       "evidence": {
-        "target": "l0.EnhancedRequest"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/request.ts",
       "symbol": "IRequest",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Alias of the request service entry; it moves with that service.",
       "callers": [
         "apps/tui/src/request_manager/formatters.ts"
       ],
       "evidence": {
-        "target": "l0.Request"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/request.ts",
       "symbol": "IRequestEntry",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Result of the request service; it moves with that service.",
       "callers": [
         "packages/request/src/service.ts",
         "apps/exactl/src/commands/request_commands.ts",
@@ -19979,17 +19928,16 @@
         "apps/tui/src/request_manager_view.ts"
       ],
       "evidence": {
-        "target": "l0.RequestEntry"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/request.ts",
       "symbol": "IRequestMetadata",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Result of the request service; it moves with that service.",
       "callers": [
         "packages/request/src/service.ts",
         "packages/request/src/processor.ts",
@@ -19998,17 +19946,16 @@
         "apps/exactl/src/handlers/request_create_handler.ts"
       ],
       "evidence": {
-        "target": "l0.RequestMetadata"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/request.ts",
       "symbol": "IRequestOptions",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Parameter of the request service; it moves with that service.",
       "callers": [
         "packages/request/src/service.ts",
         "apps/exactl/src/commands/request_commands.ts",
@@ -20017,17 +19964,16 @@
         "apps/tui/src/request_manager_view.ts"
       ],
       "evidence": {
-        "target": "l0.RequestOptions"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/request.ts",
       "symbol": "IRequestShowResult",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Result of the request service; it moves with that service.",
       "callers": [
         "packages/request/src/service.ts",
         "apps/exactl/src/commands/request_commands.ts",
@@ -20036,17 +19982,16 @@
         "apps/tui/src/request_manager_view.ts"
       ],
       "evidence": {
-        "target": "l0.RequestShowResult"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/service_context.ts",
       "symbol": "IServiceContext",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Call context of the service methods; it moves with those services.",
       "callers": [
         "packages/execution/src/reflexive_agent.ts",
         "packages/tool-runtime/src/tool_registry.ts",
@@ -20055,26 +20000,24 @@
         "apps/exactl/src/init.ts"
       ],
       "evidence": {
-        "target": "l0.ServiceContext"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/skill.ts",
       "symbol": "ISkillMatchRequest",
       "kind": "data_type",
-      "class": "keep",
+      "class": "move",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Parameter of the skills service; it moves with that service.",
       "callers": [
         "packages/testing/src/helpers/stub_skills_service.ts",
         "apps/exactl/src/commands/skill_commands.ts",
         "apps/common/adapters/skills_adapter.ts"
       ],
       "evidence": {
-        "target": "l0.SkillMatchRequest"
-      },
-      "step": 4
+        "phase": "stage-4-runtime"
+      }
     },
     {
       "module": "packages/core/src/types/tool_aliases.ts",
@@ -20207,7 +20150,7 @@
       "kind": "function",
       "class": "keep",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Kept pure helper from the types directory ported to internal/core/l0.",
       "callers": [
         "packages/mcp/server/mcp_tool_call_canonicalizer.ts",
         "packages/ai-clidelegate/src/opencode_plan_schema_adapter.ts",
@@ -20224,7 +20167,7 @@
       "kind": "function",
       "class": "keep",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Kept pure helper from the types directory ported to internal/core/l0.",
       "callers": [
         "packages/ai/src/llm_client.ts",
         "packages/mcp/server/mcp_tool_call_canonicalizer.ts",
@@ -20243,7 +20186,7 @@
       "kind": "function",
       "class": "keep",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Kept pure helper from the types directory ported to internal/core/l0.",
       "callers": [
         "packages/execution/src/blueprint_service.ts",
         "packages/schemas/src/agent_composer.ts"
@@ -20259,7 +20202,7 @@
       "kind": "function",
       "class": "keep",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Kept pure helper from the types directory ported to internal/core/l0.",
       "callers": [
         "packages/execution/src/blueprint_service.ts",
         "packages/execution/src/planning_tool_loop.ts",
@@ -20277,7 +20220,7 @@
       "kind": "function",
       "class": "keep",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Kept pure helper from the types directory ported to internal/core/l0.",
       "callers": [
         "packages/schemas/src/flow.ts",
         "packages/schemas/src/tool_name.ts"
@@ -20293,7 +20236,7 @@
       "kind": "function",
       "class": "keep",
       "factory_concept": "data contract",
-      "reason": "Kept plain data type ported to internal/core/l0.",
+      "reason": "Kept pure helper from the types directory ported to internal/core/l0.",
       "callers": [],
       "evidence": {
         "target": "l0.RetiredToolRenameSuffix"

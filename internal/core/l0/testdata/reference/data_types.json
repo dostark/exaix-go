@@ -1,0 +1,1317 @@
+{
+  "samples": {
+    "ActivityRecord": [
+      {
+        "id": "a1",
+        "trace_id": "t1",
+        "actor": null,
+        "actor_type": null,
+        "agent_role": null,
+        "action_type": "request.created",
+        "target": null,
+        "payload": "{}",
+        "timestamp": "2026-03-01T10:00:00.250Z"
+      },
+      {
+        "id": "a1",
+        "trace_id": "t1",
+        "actor": "user",
+        "actor_type": "user",
+        "agent_role": "coder",
+        "action_type": "request.created",
+        "target": "Requests/a.md",
+        "payload": "{}",
+        "timestamp": "2026-03-01T10:00:00.250Z",
+        "runner_kind": null,
+        "prompt_tokens": 12,
+        "completion_tokens": 0,
+        "cost_usd": null,
+        "cache_read_tokens": 3,
+        "cache_creation_tokens": null,
+        "count": 2
+      }
+    ],
+    "GroupedCostRecord": [
+      {
+        "group": "anthropic",
+        "calls": 3,
+        "promptTokens": 1000,
+        "completionTokens": 500,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0,
+        "estimatedCostUsd": 0.0125,
+        "costBySource": {
+          "provider_reported": 0.01,
+          "registry_computed": 0.0025,
+          "estimated": 0
+        },
+        "unpricedCalls": 0
+      },
+      {
+        "group": "anthropic",
+        "calls": 3,
+        "promptTokens": 1000,
+        "completionTokens": 500,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0,
+        "estimatedCostUsd": null,
+        "costBySource": {
+          "provider_reported": 0.01,
+          "registry_computed": 0.0025,
+          "estimated": 0
+        },
+        "unpricedCalls": 0
+      }
+    ],
+    "ProviderCostRecord": [
+      {
+        "id": "c1",
+        "provider": "openai",
+        "model": "gpt-x",
+        "tokens": 15,
+        "promptTokens": 10,
+        "completionTokens": 5,
+        "estimatedCostUsd": null,
+        "timestamp": "2026-03-01T10:00:00.250Z"
+      },
+      {
+        "id": "c1",
+        "provider": "openai",
+        "model": "gpt-x",
+        "tokens": 15,
+        "promptTokens": 10,
+        "completionTokens": 5,
+        "estimatedCostUsd": 0.002,
+        "timestamp": "2026-03-01T10:00:00.250Z",
+        "requests": 1,
+        "traceId": "t1",
+        "portal": "p",
+        "agentRole": "coder",
+        "cacheReadTokens": 1,
+        "cacheCreationTokens": 2,
+        "reasoningTokens": 3,
+        "costSource": "estimated",
+        "service": "planner",
+        "transport": "api"
+      }
+    ],
+    "JournalIntegrityResult": [
+      {
+        "ok": true,
+        "rows_checked": 0,
+        "unhashed_prefix": 0,
+        "first_broken_id": null,
+        "expected_hash": null,
+        "actual_hash": null
+      },
+      {
+        "ok": false,
+        "rows_checked": 9,
+        "unhashed_prefix": 1,
+        "first_broken_id": "r7",
+        "expected_hash": "e",
+        "actual_hash": "a"
+      }
+    ],
+    "AgentHealthData": [
+      {
+        "status": "healthy",
+        "issues": [],
+        "uptime": 12.5
+      }
+    ],
+    "AgentLogEntry": [
+      {
+        "timestamp": "2026-03-01T10:00:00.250Z",
+        "level": "info",
+        "message": "m"
+      },
+      {
+        "timestamp": "2026-03-01T10:00:00.250Z",
+        "level": "warn",
+        "message": "m",
+        "traceId": "t1"
+      }
+    ],
+    "AgentStatusItem": [
+      {
+        "id": "a",
+        "name": "coder",
+        "model": "m",
+        "status": "active",
+        "lastActivity": "2026-03-01T10:00:00.250Z",
+        "capabilities": [
+          "read"
+        ],
+        "defaultSkills": []
+      }
+    ],
+    "DaemonStatus": [
+      {
+        "running": false,
+        "version": "1",
+        "workspace_schema_version": "2"
+      },
+      {
+        "running": true,
+        "pid": 42,
+        "uptime": "1h",
+        "version": "1",
+        "workspace_schema_version": "2"
+      }
+    ],
+    "ArchiveEntry": [
+      {
+        "trace_id": "t",
+        "agent_role": "coder",
+        "status": "completed",
+        "archived_at": "2026-03-01T10:00:00.250Z"
+      }
+    ],
+    "RecordedCallSite": [
+      {
+        "scenarioId": "s",
+        "stepId": "st",
+        "callIndex": 0
+      },
+      {
+        "scenarioId": "s",
+        "stepId": "st",
+        "flowStepId": "f",
+        "callIndex": 4
+      }
+    ],
+    "CapabilityProfile": [
+      {},
+      {
+        "minContextWindow": 128000,
+        "supportsThinking": false,
+        "supportsEffort": true,
+        "maxCostPerMillionTokens": 15.5
+      }
+    ],
+    "LatencyStats": [
+      {
+        "p50Ms": 100.5,
+        "p95Ms": 200,
+        "p99Ms": 300,
+        "sampleCount": 7,
+        "lastUpdated": 1760000000000
+      }
+    ],
+    "ModelEntry": [
+      {
+        "provider": "openai",
+        "model": "m",
+        "capabilities": {
+          "supportsThinking": true
+        },
+        "contextWindow": 8000,
+        "costPer1kTokens": 0.002
+      }
+    ],
+    "ModelPricing": [
+      {
+        "provider": "p",
+        "model": "m",
+        "provenance": "unknown"
+      },
+      {
+        "provider": "p",
+        "model": "m",
+        "inputPerMtok": 3,
+        "outputPerMtok": 15,
+        "cacheReadPerMtok": 0.3,
+        "cacheCreationPerMtok": 3.75,
+        "provenance": "remote_static",
+        "verifiedAt": 1760000000000,
+        "sourceUrl": "https://example.com/pricing"
+      }
+    ],
+    "RateLimitStatus": [
+      {
+        "remaining": 5,
+        "maxRpm": 60,
+        "resetAt": 1760000000000
+      }
+    ],
+    "ProviderDefaults": [
+      {
+        "defaultModel": "m",
+        "defaultEndpoint": "https://example.com",
+        "defaultTimeoutMs": 30000,
+        "defaultRetryMaxAttempts": 3,
+        "defaultRetryBackoffMs": 500
+      }
+    ],
+    "ToolParameterSchema": [
+      {
+        "type": "string"
+      },
+      {
+        "type": "object",
+        "description": "options",
+        "enum": [
+          "a",
+          "b"
+        ],
+        "items": {
+          "type": "string"
+        },
+        "properties": {
+          "inner": {
+            "type": "number",
+            "required": [
+              "x"
+            ]
+          }
+        },
+        "required": [
+          "inner"
+        ]
+      }
+    ],
+    "ToolSchema": [
+      {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        }
+      },
+      {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "file"
+          },
+          "mode": {
+            "type": "object",
+            "description": "options",
+            "enum": [
+              "a",
+              "b"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "properties": {
+              "inner": {
+                "type": "number",
+                "required": [
+                  "x"
+                ]
+              }
+            },
+            "required": [
+              "inner"
+            ]
+          }
+        },
+        "required": [
+          "path"
+        ]
+      }
+    ],
+    "Tool": [
+      {
+        "name": "read_file",
+        "description": "Read a file",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      {
+        "name": "read_file",
+        "description": "Read a file",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "file"
+            },
+            "mode": {
+              "type": "object",
+              "description": "options",
+              "enum": [
+                "a",
+                "b"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "properties": {
+                "inner": {
+                  "type": "number",
+                  "required": [
+                    "x"
+                  ]
+                }
+              },
+              "required": [
+                "inner"
+              ]
+            }
+          },
+          "required": [
+            "path"
+          ]
+        },
+        "nativeDescription": "PREFERRED for reads",
+        "sideEffectScope": "none"
+      }
+    ],
+    "ToolResult": [
+      {
+        "success": true
+      },
+      {
+        "success": true,
+        "data": {
+          "rows": [
+            1,
+            2
+          ],
+          "ok": null
+        }
+      },
+      {
+        "success": false,
+        "error": "denied"
+      }
+    ],
+    "SharedToolOperation": [
+      {
+        "canonical": "read_file",
+        "toolNameMember": "READ_FILE",
+        "mcpToolNameMember": "READ_FILE"
+      }
+    ],
+    "StructuredLogEntry": [
+      {
+        "timestamp": "2026-03-01T10:00:00.250Z",
+        "level": "info",
+        "message": "started",
+        "context": {}
+      },
+      {
+        "timestamp": "2026-03-01T10:00:00.250Z",
+        "level": "error",
+        "message": "failed",
+        "context": {
+          "trace_id": "t1",
+          "request_id": "r1",
+          "user_id": "u",
+          "agent_role": "coder",
+          "portal": "app",
+          "session_id": "s",
+          "correlation_id": "c",
+          "operation": "write",
+          "step": 3,
+          "region": "eu",
+          "attempt": 2,
+          "cached": true
+        },
+        "metadata": {
+          "files": 2,
+          "nested": {
+            "ok": true
+          },
+          "list": [
+            1,
+            "a",
+            null
+          ]
+        },
+        "error": {
+          "name": "Error",
+          "message": "boom",
+          "stack": "at x",
+          "code": "E1"
+        },
+        "performance": {
+          "duration_ms": 12.5,
+          "memory_mb": 30,
+          "cpu_percent": 1.5
+        }
+      }
+    ],
+    "EmbeddingSearchResult": [
+      {
+        "id": "i",
+        "title": "t",
+        "summary": "s",
+        "similarity": 0.5
+      },
+      {
+        "id": "i",
+        "title": "t",
+        "summary": "s",
+        "similarity": 0.5,
+        "kind": "learning"
+      }
+    ],
+    "TieredMemoryEntry": [
+      {
+        "id": "m",
+        "content": "c",
+        "tier": "working",
+        "source": {
+          "planId": "p",
+          "stepId": "s"
+        },
+        "createdAt": 1760000000000,
+        "lastAccessedAt": 1760000001000,
+        "accessCount": 2,
+        "promotionScore": 0.25
+      }
+    ],
+    "MemoryNotification": [
+      {
+        "type": "info",
+        "message": "m"
+      },
+      {
+        "id": "n",
+        "type": "memory_update_pending_digest",
+        "message": "m",
+        "proposal_id": "p",
+        "trace_id": "t",
+        "created_at": "2026-03-01T10:00:00.250Z",
+        "dismissed_at": null,
+        "metadata": "{}"
+      },
+      {
+        "type": "error",
+        "message": "m",
+        "dismissed_at": "2026-03-01T10:00:00.250Z"
+      }
+    ],
+    "PortalConfigEntry": [
+      {
+        "alias": "app",
+        "target_path": "/work/app"
+      },
+      {
+        "alias": "app",
+        "target_path": "/work/app",
+        "created": "2026-03-01T10:00:00.250Z",
+        "default_branch": "main",
+        "agents_allowed": [
+          "coder"
+        ],
+        "operations": [
+          "read",
+          "git"
+        ],
+        "execution_strategy": "branch"
+      }
+    ],
+    "ContextCardPortalInfo": [
+      {
+        "alias": "app",
+        "path": "/work/app",
+        "techStack": [
+          "ts"
+        ]
+      }
+    ],
+    "PortalInfo": [
+      {
+        "alias": "app",
+        "targetPath": "/work/app",
+        "symlinkPath": "Portals/app",
+        "contextCardPath": "Memory/cards/app.md",
+        "status": "active"
+      },
+      {
+        "alias": "app",
+        "targetPath": "/work/app",
+        "symlinkPath": "Portals/app",
+        "contextCardPath": "Memory/cards/app.md",
+        "status": "active",
+        "created": "2026-03-01T10:00:00.250Z",
+        "lastVerified": "2026-03-01T10:00:00.250Z",
+        "defaultBranch": "main",
+        "executionStrategy": "worktree"
+      }
+    ],
+    "PortalDetails": [
+      {
+        "alias": "app",
+        "targetPath": "/work/app",
+        "symlinkPath": "Portals/app",
+        "contextCardPath": "Memory/cards/app.md",
+        "status": "active",
+        "permissions": "rw"
+      },
+      {
+        "alias": "app",
+        "targetPath": "/work/app",
+        "symlinkPath": "Portals/app",
+        "contextCardPath": "Memory/cards/app.md",
+        "status": "active",
+        "created": "2026-03-01T10:00:00.250Z",
+        "lastVerified": "2026-03-01T10:00:00.250Z",
+        "defaultBranch": "main",
+        "executionStrategy": "worktree"
+      }
+    ],
+    "VerificationResult": [
+      {
+        "alias": "app",
+        "status": "ok"
+      },
+      {
+        "alias": "app",
+        "status": "failed",
+        "issues": [
+          "missing"
+        ]
+      }
+    ],
+    "PlanMetadata": [
+      {
+        "id": "plan.md",
+        "status": "approved"
+      },
+      {
+        "id": "plan.md",
+        "status": "approved",
+        "trace_id": "0b1f4f4e-3b2a-4a53-8f2e-5b6f3f1a9c11",
+        "agent_role": "coder",
+        "author": "a",
+        "request_id": "r",
+        "request_subject": "s",
+        "request_agent_role": "coder",
+        "request_portal": "p",
+        "request_priority": "high",
+        "request_created_by": "u",
+        "input_tokens": "10",
+        "output_tokens": "20",
+        "total_tokens": "30",
+        "token_provider": "openai",
+        "token_model": "m",
+        "token_cost_usd": "0.01",
+        "created_at": "2026-03-01T10:00:00.250Z",
+        "approved_by": "u",
+        "approved_at": "2026-03-01T10:00:00.250Z",
+        "rejected_by": "u",
+        "rejected_at": "2026-03-01T10:00:00.250Z",
+        "rejection_reason": "no",
+        "reviewed_by": "u",
+        "reviewed_at": "2026-03-01T10:00:00.250Z",
+        "subject": "s"
+      }
+    ],
+    "PlanDetails": [
+      {
+        "metadata": {
+          "id": "plan.md",
+          "status": "approved",
+          "trace_id": "0b1f4f4e-3b2a-4a53-8f2e-5b6f3f1a9c11",
+          "agent_role": "coder",
+          "author": "a",
+          "request_id": "r",
+          "request_subject": "s",
+          "request_agent_role": "coder",
+          "request_portal": "p",
+          "request_priority": "high",
+          "request_created_by": "u",
+          "input_tokens": "10",
+          "output_tokens": "20",
+          "total_tokens": "30",
+          "token_provider": "openai",
+          "token_model": "m",
+          "token_cost_usd": "0.01",
+          "created_at": "2026-03-01T10:00:00.250Z",
+          "approved_by": "u",
+          "approved_at": "2026-03-01T10:00:00.250Z",
+          "rejected_by": "u",
+          "rejected_at": "2026-03-01T10:00:00.250Z",
+          "rejection_reason": "no",
+          "reviewed_by": "u",
+          "reviewed_at": "2026-03-01T10:00:00.250Z",
+          "subject": "s"
+        },
+        "content": "# Plan"
+      }
+    ],
+    "SkillsContext": [
+      {
+        "matched": [
+          {
+            "skillId": "tdd",
+            "revisionId": "0b1f4f4e-3b2a-4a53-8f2e-5b6f3f1a9c11",
+            "contentSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "rootKind": "blueprint",
+            "sourcePath": "Blueprints/Skills/tdd",
+            "name": "TDD",
+            "description": "Test first",
+            "content": "body",
+            "confidence": 0.75,
+            "matchedTriggers": {
+              "keywords": [
+                "test"
+              ],
+              "task_types": [
+                "feature"
+              ],
+              "file_patterns": [
+                "*.ts"
+              ],
+              "tags": [
+                "qa"
+              ]
+            },
+            "source": "matched",
+            "tags": [
+              "qa"
+            ],
+            "critical": true,
+            "effort": "high",
+            "thinking": false,
+            "examples": "example",
+            "references": [
+              {
+                "path": "ref.md",
+                "content": "c",
+                "linked": true
+              }
+            ]
+          },
+          {
+            "skillId": "min",
+            "revisionId": "0b1f4f4e-3b2a-4a53-8f2e-5b6f3f1a9c11",
+            "contentSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "rootKind": "project",
+            "sourcePath": "p",
+            "name": "n",
+            "description": "d",
+            "content": "c",
+            "confidence": 0,
+            "matchedTriggers": {},
+            "source": "default",
+            "tags": [],
+            "critical": false,
+            "references": []
+          }
+        ],
+        "totalAvailable": 5,
+        "retrievalLatencyMs": 12
+      }
+    ],
+    "ValidationResult": [
+      {
+        "success": false,
+        "errors": [
+          {
+            "path": "a.b",
+            "message": "bad",
+            "code": "invalid",
+            "expected": "string",
+            "received": "number"
+          },
+          {
+            "path": "c",
+            "message": "m",
+            "code": "x"
+          }
+        ],
+        "repairAttempted": true,
+        "repairSucceeded": false,
+        "raw": "{}"
+      },
+      {
+        "success": true,
+        "value": "v",
+        "repairAttempted": false,
+        "repairSucceeded": false,
+        "raw": "v",
+        "parsed": "v"
+      }
+    ]
+  },
+  "tool_names": [
+    {
+      "name": "read_file",
+      "canonical": "read_file",
+      "rejected": false,
+      "hint": null
+    },
+    {
+      "name": "Read",
+      "canonical": "read_file",
+      "rejected": false,
+      "hint": null
+    },
+    {
+      "name": "  GREP ",
+      "canonical": "search_text",
+      "rejected": false,
+      "hint": null
+    },
+    {
+      "name": "ls",
+      "canonical": "list_directory",
+      "rejected": false,
+      "hint": null
+    },
+    {
+      "name": "exaix_request_create",
+      "canonical": "exaix_request_create",
+      "rejected": false,
+      "hint": null
+    },
+    {
+      "name": "Exaix_Request_Create",
+      "canonical": "Exaix_Request_Create",
+      "rejected": true,
+      "hint": null
+    },
+    {
+      "name": "exaix_create_request",
+      "canonical": "exaix_create_request",
+      "rejected": true,
+      "hint": "Use 'exaix_request_create' instead of 'exaix_create_request'."
+    },
+    {
+      "name": "EXAIX_LIST_PLANS",
+      "canonical": "EXAIX_LIST_PLANS",
+      "rejected": true,
+      "hint": "Use 'exaix_plan_list' instead of 'exaix_list_plans'."
+    },
+    {
+      "name": "deno_task",
+      "canonical": "deno_task",
+      "rejected": true,
+      "hint": null
+    },
+    {
+      "name": "run_deno_task",
+      "canonical": "run_deno_task",
+      "rejected": false,
+      "hint": null
+    },
+    {
+      "name": "Run_Deno_Task",
+      "canonical": "Run_Deno_Task",
+      "rejected": true,
+      "hint": null
+    },
+    {
+      "name": "list_symbols",
+      "canonical": "list_symbols",
+      "rejected": true,
+      "hint": null
+    },
+    {
+      "name": "custom_tool",
+      "canonical": "custom_tool",
+      "rejected": false,
+      "hint": null
+    },
+    {
+      "name": "",
+      "canonical": "",
+      "rejected": false,
+      "hint": null
+    },
+    {
+      "name": " exaix_portal_symbols ",
+      "canonical": " exaix_portal_symbols ",
+      "rejected": true,
+      "hint": null
+    },
+    {
+      "name": "unknown",
+      "canonical": "unknown",
+      "rejected": false,
+      "hint": null
+    }
+  ],
+  "tool_name_messages": [
+    {
+      "names": [],
+      "suffix": "",
+      "message": "permitted_tools contains an invalid native tool name."
+    },
+    {
+      "names": [
+        "read_file"
+      ],
+      "suffix": "",
+      "message": "permitted_tools contains an invalid native tool name."
+    },
+    {
+      "names": [
+        "exaix_create_request"
+      ],
+      "suffix": " Use 'exaix_request_create' instead of 'exaix_create_request'.",
+      "message": "permitted_tools contains an invalid native tool name. Use 'exaix_request_create' instead of 'exaix_create_request'."
+    },
+    {
+      "names": [
+        "a",
+        " Exaix_List_Plans "
+      ],
+      "suffix": " Use 'exaix_plan_list' instead of 'exaix_list_plans'.",
+      "message": "permitted_tools contains an invalid native tool name. Use 'exaix_plan_list' instead of 'exaix_list_plans'."
+    }
+  ],
+  "tool_calls": [
+    {
+      "name": "read_file",
+      "params": {
+        "path": "a"
+      },
+      "accepted": null,
+      "expected": {
+        "name": "read_file",
+        "params": {
+          "path": "a"
+        },
+        "rewritten": false,
+        "requestedName": "read_file",
+        "renamedParams": [],
+        "droppedParams": []
+      }
+    },
+    {
+      "name": "Read",
+      "params": {
+        "file_path": "a"
+      },
+      "accepted": [
+        "path"
+      ],
+      "expected": {
+        "name": "read_file",
+        "params": {
+          "path": "a"
+        },
+        "rewritten": true,
+        "requestedName": "Read",
+        "renamedParams": [
+          {
+            "from": "file_path",
+            "to": "path"
+          }
+        ],
+        "droppedParams": []
+      }
+    },
+    {
+      "name": " GREP ",
+      "params": {
+        "query": "x",
+        "regex": "y"
+      },
+      "accepted": null,
+      "expected": {
+        "name": "search_text",
+        "params": {
+          "pattern": "x"
+        },
+        "rewritten": true,
+        "requestedName": " GREP ",
+        "renamedParams": [
+          {
+            "from": "query",
+            "to": "pattern"
+          }
+        ],
+        "droppedParams": [
+          "regex"
+        ]
+      }
+    },
+    {
+      "name": "grep",
+      "params": {
+        "query": "x",
+        "pattern": "z"
+      },
+      "accepted": null,
+      "expected": {
+        "name": "search_text",
+        "params": {
+          "pattern": "z"
+        },
+        "rewritten": true,
+        "requestedName": "grep",
+        "renamedParams": [],
+        "droppedParams": [
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "edit",
+      "params": {
+        "old_string": "a",
+        "new_string": "b",
+        "oldString": "c"
+      },
+      "accepted": null,
+      "expected": {
+        "name": "patch_file",
+        "params": {
+          "search": "a",
+          "replace": "b"
+        },
+        "rewritten": true,
+        "requestedName": "edit",
+        "renamedParams": [
+          {
+            "from": "old_string",
+            "to": "search"
+          },
+          {
+            "from": "new_string",
+            "to": "replace"
+          }
+        ],
+        "droppedParams": [
+          "oldString"
+        ]
+      }
+    },
+    {
+      "name": "mv",
+      "params": {
+        "source": "a",
+        "destination": "b"
+      },
+      "accepted": null,
+      "expected": {
+        "name": "move_file",
+        "params": {
+          "from": "a",
+          "to": "b"
+        },
+        "rewritten": true,
+        "requestedName": "mv",
+        "renamedParams": [
+          {
+            "from": "source",
+            "to": "from"
+          },
+          {
+            "from": "destination",
+            "to": "to"
+          }
+        ],
+        "droppedParams": []
+      }
+    },
+    {
+      "name": "cp",
+      "params": {
+        "from": "a",
+        "to": "b",
+        "extra": 1
+      },
+      "accepted": null,
+      "expected": {
+        "name": "copy_file",
+        "params": {
+          "source": "a",
+          "destination": "b",
+          "extra": 1
+        },
+        "rewritten": true,
+        "requestedName": "cp",
+        "renamedParams": [
+          {
+            "from": "from",
+            "to": "source"
+          },
+          {
+            "from": "to",
+            "to": "destination"
+          }
+        ],
+        "droppedParams": []
+      }
+    },
+    {
+      "name": "unknown",
+      "params": {
+        "file_path": "a"
+      },
+      "accepted": [
+        "path"
+      ],
+      "expected": {
+        "name": "unknown",
+        "params": {
+          "path": "a"
+        },
+        "rewritten": true,
+        "requestedName": "unknown",
+        "renamedParams": [
+          {
+            "from": "file_path",
+            "to": "path"
+          }
+        ],
+        "droppedParams": []
+      }
+    },
+    {
+      "name": "read",
+      "params": {
+        "file_path": "a",
+        "filepath": "b"
+      },
+      "accepted": [
+        "path"
+      ],
+      "expected": {
+        "name": "read_file",
+        "params": {
+          "path": "a"
+        },
+        "rewritten": true,
+        "requestedName": "read",
+        "renamedParams": [
+          {
+            "from": "file_path",
+            "to": "path"
+          }
+        ],
+        "droppedParams": [
+          "filepath"
+        ]
+      }
+    },
+    {
+      "name": "read",
+      "params": {
+        "file_path": "a"
+      },
+      "accepted": [],
+      "expected": {
+        "name": "read_file",
+        "params": {
+          "file_path": "a"
+        },
+        "rewritten": true,
+        "requestedName": "read",
+        "renamedParams": [],
+        "droppedParams": []
+      }
+    },
+    {
+      "name": "search_files",
+      "params": {
+        "query": "q"
+      },
+      "accepted": [
+        "query"
+      ],
+      "expected": {
+        "name": "search_files",
+        "params": {
+          "query": "q"
+        },
+        "rewritten": false,
+        "requestedName": "search_files",
+        "renamedParams": [],
+        "droppedParams": []
+      }
+    },
+    {
+      "name": "Run_Deno_Task",
+      "params": {
+        "2": "y",
+        "7": "x",
+        "b": 1
+      },
+      "accepted": null,
+      "expected": {
+        "name": "Run_Deno_Task",
+        "params": {
+          "2": "y",
+          "7": "x",
+          "b": 1
+        },
+        "rewritten": false,
+        "requestedName": "Run_Deno_Task",
+        "renamedParams": [],
+        "droppedParams": []
+      }
+    },
+    {
+      "name": "QUERY_SYMBOLS",
+      "params": {
+        "query": "n"
+      },
+      "accepted": null,
+      "expected": {
+        "name": "QUERY_SYMBOLS",
+        "params": {
+          "query": "n"
+        },
+        "rewritten": false,
+        "requestedName": "QUERY_SYMBOLS",
+        "renamedParams": [],
+        "droppedParams": []
+      }
+    },
+    {
+      "name": "exaix_request_create",
+      "params": {},
+      "accepted": null,
+      "expected": {
+        "name": "exaix_request_create",
+        "params": {},
+        "rewritten": false,
+        "requestedName": "exaix_request_create",
+        "renamedParams": [],
+        "droppedParams": []
+      }
+    },
+    {
+      "name": "save_memory",
+      "params": {
+        "fact": "f"
+      },
+      "accepted": null,
+      "expected": {
+        "name": "remember_fact",
+        "params": {
+          "content": "f"
+        },
+        "rewritten": true,
+        "requestedName": "save_memory",
+        "renamedParams": [
+          {
+            "from": "fact",
+            "to": "content"
+          }
+        ],
+        "droppedParams": []
+      }
+    }
+  ],
+  "json_extract": [
+    {
+      "input": "{\"a\":{\"b\":[10,{\"c\":\"x\"}],\"n\":null},\"s\":\"t\",\"k\":1.5,\"\":{\"e\":1}}",
+      "path": "a.b.0",
+      "found": true,
+      "value": "10"
+    },
+    {
+      "input": "{\"a\":{\"b\":[10,{\"c\":\"x\"}],\"n\":null},\"s\":\"t\",\"k\":1.5,\"\":{\"e\":1}}",
+      "path": "a.b.1.c",
+      "found": true,
+      "value": "\"x\""
+    },
+    {
+      "input": "{\"a\":{\"b\":[10,{\"c\":\"x\"}],\"n\":null},\"s\":\"t\",\"k\":1.5,\"\":{\"e\":1}}",
+      "path": "a.b",
+      "found": true,
+      "value": "[10,{\"c\":\"x\"}]"
+    },
+    {
+      "input": "{\"a\":{\"b\":[10,{\"c\":\"x\"}],\"n\":null},\"s\":\"t\",\"k\":1.5,\"\":{\"e\":1}}",
+      "path": "a.n",
+      "found": true,
+      "value": "null"
+    },
+    {
+      "input": "{\"a\":{\"b\":[10,{\"c\":\"x\"}],\"n\":null},\"s\":\"t\",\"k\":1.5,\"\":{\"e\":1}}",
+      "path": "s",
+      "found": true,
+      "value": "\"t\""
+    },
+    {
+      "input": "{\"a\":{\"b\":[10,{\"c\":\"x\"}],\"n\":null},\"s\":\"t\",\"k\":1.5,\"\":{\"e\":1}}",
+      "path": "k",
+      "found": true,
+      "value": "1.5"
+    },
+    {
+      "input": "{\"a\":{\"b\":[10,{\"c\":\"x\"}],\"n\":null},\"s\":\"t\",\"k\":1.5,\"\":{\"e\":1}}",
+      "path": "a.b.2",
+      "found": false,
+      "value": null
+    },
+    {
+      "input": "{\"a\":{\"b\":[10,{\"c\":\"x\"}],\"n\":null},\"s\":\"t\",\"k\":1.5,\"\":{\"e\":1}}",
+      "path": "a.x",
+      "found": false,
+      "value": null
+    },
+    {
+      "input": "{\"a\":{\"b\":[10,{\"c\":\"x\"}],\"n\":null},\"s\":\"t\",\"k\":1.5,\"\":{\"e\":1}}",
+      "path": "s.x",
+      "found": false,
+      "value": null
+    },
+    {
+      "input": "{\"a\":{\"b\":[10,{\"c\":\"x\"}],\"n\":null},\"s\":\"t\",\"k\":1.5,\"\":{\"e\":1}}",
+      "path": "a.n.z",
+      "found": false,
+      "value": null
+    },
+    {
+      "input": "{\"a\":{\"b\":[10,{\"c\":\"x\"}],\"n\":null},\"s\":\"t\",\"k\":1.5,\"\":{\"e\":1}}",
+      "path": "",
+      "found": true,
+      "value": "{\"e\":1}"
+    },
+    {
+      "input": "{\"a\":{\"b\":[10,{\"c\":\"x\"}],\"n\":null},\"s\":\"t\",\"k\":1.5,\"\":{\"e\":1}}",
+      "path": ".e",
+      "found": true,
+      "value": "1"
+    },
+    {
+      "input": "{\"a\":{\"b\":[10,{\"c\":\"x\"}],\"n\":null},\"s\":\"t\",\"k\":1.5,\"\":{\"e\":1}}",
+      "path": "a.b.01",
+      "found": true,
+      "value": "{\"c\":\"x\"}"
+    },
+    {
+      "input": "{\"a\":{\"b\":[10,{\"c\":\"x\"}],\"n\":null},\"s\":\"t\",\"k\":1.5,\"\":{\"e\":1}}",
+      "path": "q",
+      "found": false,
+      "value": null
+    },
+    {
+      "input": "{",
+      "path": "a",
+      "found": false,
+      "value": null
+    },
+    {
+      "input": "",
+      "path": "a",
+      "found": false,
+      "value": null
+    },
+    {
+      "input": "[1,",
+      "path": "a",
+      "found": false,
+      "value": null
+    },
+    {
+      "input": "{\"a\":1} x",
+      "path": "a",
+      "found": false,
+      "value": null
+    }
+  ]
+}

@@ -1,7 +1,11 @@
 package main
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -175,5 +179,78 @@ func TestCoreL0ConfigKeysAreWellFormedAndUnique(t *testing.T) {
 	}
 	if len(owner) == 0 {
 		t.Fatal("the inventory records no config keys")
+	}
+}
+
+// completedCoreL0Steps lists the steps whose kept targets must exist in the Go tree.
+func completedCoreL0Steps() map[int]bool {
+	return map[int]bool{3: true, 4: true}
+}
+
+func declaredNames(t *testing.T, dir string) map[string]bool {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{}
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decl := range parsed.Decls {
+			collectDeclNames(decl, names)
+		}
+	}
+	return names
+}
+
+func collectDeclNames(decl ast.Decl, names map[string]bool) {
+	switch typed := decl.(type) {
+	case *ast.FuncDecl:
+		if typed.Recv == nil {
+			names[typed.Name.Name] = true
+		}
+	case *ast.GenDecl:
+		for _, spec := range typed.Specs {
+			switch s := spec.(type) {
+			case *ast.TypeSpec:
+				names[s.Name.Name] = true
+			case *ast.ValueSpec:
+				for _, name := range s.Names {
+					names[name.Name] = true
+				}
+			}
+		}
+	}
+}
+
+func TestCoreL0KeptTargetsExistForCompletedSteps(t *testing.T) {
+	root := repoRoot(t)
+	inv, err := loadInventory(filepath.Join(root, "port", "inventory", "core-l0.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	trees := map[string]map[string]bool{
+		"leaf": declaredNames(t, filepath.Join(root, "internal", "leaf")),
+		"l0":   declaredNames(t, filepath.Join(root, "internal", "core", "l0")),
+	}
+	checked := 0
+	for _, item := range inv.Entries {
+		if item.Class != classKeep || !completedCoreL0Steps()[item.Step] {
+			continue
+		}
+		pkg, name, ok := strings.Cut(item.Evidence.Target, ".")
+		if !ok || !trees[pkg][name] {
+			t.Errorf("%s#%s: target %s is not declared", item.Module, item.Symbol, item.Evidence.Target)
+		}
+		checked++
+	}
+	if checked == 0 {
+		t.Fatal("no completed kept entry was checked")
 	}
 }
