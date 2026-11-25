@@ -1,6 +1,7 @@
 package main
 
 import (
+	"regexp"
 	"strings"
 )
 
@@ -14,6 +15,17 @@ const (
 	kindFunction         = "function"
 	kindClass            = "class"
 )
+
+var screamingSnake = regexp.MustCompile(`^[A-Z][A-Z0-9]*(_[A-Z0-9]+)*$`)
+
+// pascalFromScreamingSnake converts TOKENS_PER_MTOK to TokensPerMtok.
+func pascalFromScreamingSnake(symbol string) string {
+	var out strings.Builder
+	for word := range strings.SplitSeq(symbol, "_") {
+		out.WriteString(word[:1] + strings.ToLower(word[1:]))
+	}
+	return out.String()
+}
 
 func knownCoreL0Kind(kind string) bool {
 	switch kind {
@@ -46,6 +58,12 @@ func validateCoreL0Fields(item entry) []string {
 func validateCoreL0Keep(item entry, identity string) []string {
 	if strings.TrimSpace(item.Evidence.Target) == "" {
 		return []string{identity + ": keep needs a target"}
+	}
+	if item.Kind == kindConstant && screamingSnake.MatchString(item.Symbol) {
+		name := item.Evidence.Target[strings.LastIndex(item.Evidence.Target, ".")+1:]
+		if name != pascalFromScreamingSnake(item.Symbol) {
+			return []string{identity + ": keep target does not match the symbol name"}
+		}
 	}
 	return nil
 }

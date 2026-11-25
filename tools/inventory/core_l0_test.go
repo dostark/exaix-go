@@ -84,6 +84,24 @@ func TestVersion3RequiresKindAndStep(t *testing.T) {
 	}
 }
 
+func TestVersion3RejectsConstantTargetThatDropsALetter(t *testing.T) {
+	item := v3Keep()
+	item.Module = "packages/core/src/types/constants.ts"
+	item.Symbol = "TOKENS_PER_MTOK"
+	item.Kind = kindConstant
+	item.Step = 3
+	item.Evidence = evidence{Target: "leaf.OkensPerMtok"}
+	problems := validate(v3Inventory(item), v3Context(item), classify)
+	if !has(problems, "target does not match the symbol name") {
+		t.Fatalf("a mangled constant target must fail: %v", problems)
+	}
+
+	item.Evidence = evidence{Target: "leaf.TokensPerMtok"}
+	if problems = validate(v3Inventory(item), v3Context(item), classify); len(problems) > 0 {
+		t.Fatalf("the matching constant target must pass: %v", problems)
+	}
+}
+
 func TestCoreL0InventoryClassifies(t *testing.T) {
 	root := repoRoot(t)
 	dir := filepath.Join(root, "port", "inventory")

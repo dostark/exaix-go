@@ -5468,12 +5468,12 @@
       "module": "packages/core/src/types/constants.ts",
       "symbol": "DEFAULT_COST_TARGET_TOKENS_PER_REQUEST",
       "kind": "constant",
-      "class": "keep",
+      "class": "omit",
       "factory_concept": "vocabulary",
-      "reason": "Kept vocabulary constant/enum with exact reference values.",
+      "reason": "Not a kept vocabulary value: Unset optional default (undefined).",
       "callers": [],
       "evidence": {
-        "target": "leaf.DefaultCostTargetTokensPerRequest"
+        "disposition": "Unset optional default (undefined); no Go constant carries absence. MinCostTargetTokensPerRequest keeps the bound and Phase 249 reads the optional value from config."
       },
       "audit": {
         "roots": [
@@ -5482,8 +5482,7 @@
           "scripts"
         ],
         "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
-      },
-      "step": 3
+      }
     },
     {
       "module": "packages/core/src/types/constants.ts",
@@ -9592,7 +9591,7 @@
         "packages/flow/src/feedback_loop.ts"
       ],
       "evidence": {
-        "target": "leaf.ConFailure"
+        "target": "leaf.IconFailure"
       },
       "step": 3
     },
@@ -9608,7 +9607,7 @@
         "packages/flow/src/feedback_loop.ts"
       ],
       "evidence": {
-        "target": "leaf.ConSuccess"
+        "target": "leaf.IconSuccess"
       },
       "step": 3
     },
@@ -9623,7 +9622,7 @@
         "packages/portal/knowledge/internal_import_graph.ts"
       ],
       "evidence": {
-        "target": "leaf.NternalImportGraphTimeoutMs"
+        "target": "leaf.InternalImportGraphTimeoutMs"
       },
       "step": 3
     },
@@ -14023,7 +14022,7 @@
         "packages/portal/knowledge/test_runner.ts"
       ],
       "evidence": {
-        "target": "leaf.EstRunnerTimeoutMs"
+        "target": "leaf.TestRunnerTimeoutMs"
       },
       "step": 3
     },
@@ -14039,7 +14038,7 @@
         "apps/daemon/src/session_delegation_coordinator.ts"
       ],
       "evidence": {
-        "target": "leaf.ImeMsPerHour"
+        "target": "leaf.TimeMsPerHour"
       },
       "step": 3
     },
@@ -14054,7 +14053,7 @@
         "packages/ai/src/provider_common_utils.ts"
       ],
       "evidence": {
-        "target": "leaf.OkensPerCostUnit"
+        "target": "leaf.TokensPerCostUnit"
       },
       "step": 3
     },
@@ -14069,7 +14068,7 @@
         "packages/execution/src/registry_computed_cost.ts"
       ],
       "evidence": {
-        "target": "leaf.OkensPerMtok"
+        "target": "leaf.TokensPerMtok"
       },
       "step": 3
     },
@@ -14088,7 +14087,7 @@
         "packages/execution/src/agent_runner_prompts.ts"
       ],
       "evidence": {
-        "target": "leaf.OkenEstimationCharsPerToken"
+        "target": "leaf.TokenEstimationCharsPerToken"
       },
       "step": 3
     },
@@ -14103,7 +14102,7 @@
         "packages/ai/src/rate_limited_provider.ts"
       ],
       "evidence": {
-        "target": "leaf.OkenEstimationMaxTokens"
+        "target": "leaf.TokenEstimationMaxTokens"
       },
       "step": 3
     },
@@ -14116,7 +14115,7 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.OmlActionBlockMarkerPattern"
+        "target": "leaf.TomlActionBlockMarkerPattern"
       },
       "audit": {
         "roots": [
@@ -14141,7 +14140,7 @@
         "packages/tool-runtime/src/tool_registry.ts"
       ],
       "evidence": {
-        "target": "leaf.OolAuthOnlyParams"
+        "target": "leaf.ToolAuthOnlyParams"
       },
       "step": 3
     },
@@ -14157,7 +14156,7 @@
         "packages/tool-runtime/src/notification_queue_confirmation_interceptor.ts"
       ],
       "evidence": {
-        "target": "leaf.OolConfirmationDecidedByTimeout"
+        "target": "leaf.ToolConfirmationDecidedByTimeout"
       },
       "step": 3
     },
@@ -14173,7 +14172,7 @@
         "packages/flow/src/dynamic_step_executor.ts"
       ],
       "evidence": {
-        "target": "leaf.OolConfirmationEventApproved"
+        "target": "leaf.ToolConfirmationEventApproved"
       },
       "step": 3
     },
@@ -14189,7 +14188,7 @@
         "packages/flow/src/dynamic_step_executor.ts"
       ],
       "evidence": {
-        "target": "leaf.OolConfirmationEventDenied"
+        "target": "leaf.ToolConfirmationEventDenied"
       },
       "step": 3
     },
@@ -14204,7 +14203,7 @@
         "packages/tool-runtime/src/notification_queue_confirmation_interceptor.ts"
       ],
       "evidence": {
-        "target": "leaf.OolConfirmationEventRequested"
+        "target": "leaf.ToolConfirmationEventRequested"
       },
       "step": 3
     },
@@ -14219,7 +14218,7 @@
         "packages/tool-runtime/src/notification_queue_confirmation_interceptor.ts"
       ],
       "evidence": {
-        "target": "leaf.OolConfirmationNotifyType"
+        "target": "leaf.ToolConfirmationNotifyType"
       },
       "step": 3
     },
@@ -14234,7 +14233,7 @@
         "packages/tool-runtime/src/notification_queue_confirmation_interceptor.ts"
       ],
       "evidence": {
-        "target": "leaf.OolConfirmationPollIntervalMs"
+        "target": "leaf.ToolConfirmationPollIntervalMs"
       },
       "step": 3
     },
@@ -14249,7 +14248,7 @@
         "scripts/check_tool_naming.ts"
       ],
       "evidence": {
-        "target": "leaf.OolNameVerbs"
+        "target": "leaf.ToolNameVerbs"
       },
       "step": 3
     },
@@ -14264,7 +14263,7 @@
         "packages/tool-runtime/src/tool_registry.ts"
       ],
       "evidence": {
-        "target": "leaf.OolPathParams"
+        "target": "leaf.ToolPathParams"
       },
       "step": 3
     },
@@ -14279,7 +14278,7 @@
         "packages/mcp/src/tool_result_metadata.ts"
       ],
       "evidence": {
-        "target": "leaf.OolResultSchemaVersion"
+        "target": "leaf.ToolResultSchemaVersion"
       },
       "step": 3
     },
@@ -14295,7 +14294,7 @@
         "packages/schemas/src/tool_result_remediation.ts"
       ],
       "evidence": {
-        "target": "leaf.OolResultValidationMaxRetries"
+        "target": "leaf.ToolResultValidationMaxRetries"
       },
       "step": 3
     },
@@ -14310,7 +14309,7 @@
         "packages/triggers/adapters/webhook_adapter.ts"
       ],
       "evidence": {
-        "target": "leaf.RiggerPayloadMaxBytes"
+        "target": "leaf.TriggerPayloadMaxBytes"
       },
       "step": 3
     },
@@ -14323,7 +14322,7 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.SJsDefaultImportMarker"
+        "target": "leaf.TsJsDefaultImportMarker"
       },
       "audit": {
         "roots": [
@@ -14346,7 +14345,7 @@
         "packages/portal/knowledge/portal_knowledge_service.ts"
       ],
       "evidence": {
-        "target": "leaf.SJsExtensions"
+        "target": "leaf.TsJsExtensions"
       },
       "step": 3
     },
@@ -19144,9 +19143,9 @@
       "module": "packages/core/src/types/json.ts",
       "symbol": "JSONValueSchema",
       "kind": "constant",
-      "class": "keep",
+      "class": "omit",
       "factory_concept": "vocabulary",
-      "reason": "Kept vocabulary constant/enum with exact reference values.",
+      "reason": "Not a kept vocabulary value: Zod runtime validator.",
       "callers": [
         "packages/tool-runtime/src/output_validator.ts",
         "packages/tool-runtime/src/tool_reflector.ts",
@@ -19155,9 +19154,8 @@
         "packages/schemas/src/tool_result.ts"
       ],
       "evidence": {
-        "target": "leaf.JSONValueSchema"
-      },
-      "step": 3
+        "disposition": "Zod runtime validator; Go decodes JSON through typed decoders and Phase 247 internal/schemas."
+      }
     },
     {
       "module": "packages/core/src/types/json.ts",
@@ -19597,12 +19595,12 @@
       "module": "packages/core/src/types/prompt_context.ts",
       "symbol": "ZSkillMatch",
       "kind": "constant",
-      "class": "keep",
+      "class": "omit",
       "factory_concept": "vocabulary",
-      "reason": "Kept vocabulary constant/enum with exact reference values.",
+      "reason": "Not a kept vocabulary value: Zod runtime validator for SkillMatch.",
       "callers": [],
       "evidence": {
-        "target": "leaf.ZSkillMatch"
+        "disposition": "Zod runtime validator for SkillMatch; Go validates through the typed data type in Step 4."
       },
       "audit": {
         "roots": [
@@ -19611,19 +19609,18 @@
           "scripts"
         ],
         "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
-      },
-      "step": 3
+      }
     },
     {
       "module": "packages/core/src/types/prompt_context.ts",
       "symbol": "ZSkillsContext",
       "kind": "constant",
-      "class": "keep",
+      "class": "omit",
       "factory_concept": "vocabulary",
-      "reason": "Kept vocabulary constant/enum with exact reference values.",
+      "reason": "Not a kept vocabulary value: Zod runtime validator for ISkillsContext.",
       "callers": [],
       "evidence": {
-        "target": "leaf.ZSkillsContext"
+        "disposition": "Zod runtime validator for ISkillsContext; Go validates through the typed data type in Step 4."
       },
       "audit": {
         "roots": [
@@ -19632,8 +19629,7 @@
           "scripts"
         ],
         "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
-      },
-      "step": 3
+      }
     },
     {
       "module": "packages/core/src/types/provider_defaults.ts",
@@ -19884,7 +19880,7 @@
         "packages/execution/src/blueprint_service.ts"
       ],
       "evidence": {
-        "target": "leaf.NvalidNativeToolNameMessage"
+        "target": "leaf.InvalidNativeToolNameMessage"
       },
       "step": 3
     },
@@ -19936,7 +19932,7 @@
         "scripts/check_tool_naming.ts"
       ],
       "evidence": {
-        "target": "leaf.OolAliases"
+        "target": "leaf.ToolAliases"
       },
       "step": 3
     },
@@ -19949,7 +19945,7 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.OolParamAliases"
+        "target": "leaf.ToolParamAliases"
       },
       "audit": {
         "roots": [

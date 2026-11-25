@@ -3209,18 +3209,6 @@
     },
     {
       "module": "packages/core/src/types/constants.ts",
-      "symbol": "DEFAULT_COST_TARGET_TOKENS_PER_REQUEST",
-      "class": "keep",
-      "target": "leaf.DefaultCostTargetTokensPerRequest",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptCoreVocabularyMatchesReference"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/constants.ts",
       "symbol": "DEFAULT_COST_TRACKING_BATCH_DELAY_MS",
       "class": "keep",
       "target": "leaf.DefaultCostTrackingBatchDelayMs",
@@ -6235,7 +6223,7 @@
       "module": "packages/core/src/types/constants.ts",
       "symbol": "ICON_FAILURE",
       "class": "keep",
-      "target": "leaf.ConFailure",
+      "target": "leaf.IconFailure",
       "oracle": "differential",
       "positive": [
         "TestKeptCoreVocabularyMatchesReference"
@@ -6247,7 +6235,7 @@
       "module": "packages/core/src/types/constants.ts",
       "symbol": "ICON_SUCCESS",
       "class": "keep",
-      "target": "leaf.ConSuccess",
+      "target": "leaf.IconSuccess",
       "oracle": "differential",
       "positive": [
         "TestKeptCoreVocabularyMatchesReference"
@@ -6259,7 +6247,7 @@
       "module": "packages/core/src/types/constants.ts",
       "symbol": "INTERNAL_IMPORT_GRAPH_TIMEOUT_MS",
       "class": "keep",
-      "target": "leaf.NternalImportGraphTimeoutMs",
+      "target": "leaf.InternalImportGraphTimeoutMs",
       "oracle": "differential",
       "positive": [
         "TestKeptCoreVocabularyMatchesReference"
@@ -9427,7 +9415,7 @@
       "module": "packages/core/src/types/constants.ts",
       "symbol": "TEST_RUNNER_TIMEOUT_MS",
       "class": "keep",
-      "target": "leaf.EstRunnerTimeoutMs",
+      "target": "leaf.TestRunnerTimeoutMs",
       "oracle": "differential",
       "positive": [
         "TestKeptCoreVocabularyMatchesReference"
@@ -9439,7 +9427,7 @@
       "module": "packages/core/src/types/constants.ts",
       "symbol": "TIME_MS_PER_HOUR",
       "class": "keep",
-      "target": "leaf.ImeMsPerHour",
+      "target": "leaf.TimeMsPerHour",
       "oracle": "differential",
       "positive": [
         "TestKeptCoreVocabularyMatchesReference"
@@ -9451,7 +9439,7 @@
       "module": "packages/core/src/types/constants.ts",
       "symbol": "TOKENS_PER_COST_UNIT",
       "class": "keep",
-      "target": "leaf.OkensPerCostUnit",
+      "target": "leaf.TokensPerCostUnit",
       "oracle": "differential",
       "positive": [
         "TestKeptCoreVocabularyMatchesReference"
@@ -9463,7 +9451,7 @@
       "module": "packages/core/src/types/constants.ts",
       "symbol": "TOKENS_PER_MTOK",
       "class": "keep",
-      "target": "leaf.OkensPerMtok",
+      "target": "leaf.TokensPerMtok",
       "oracle": "differential",
       "positive": [
         "TestKeptCoreVocabularyMatchesReference"
@@ -9475,7 +9463,7 @@
       "module": "packages/core/src/types/constants.ts",
       "symbol": "TOKEN_ESTIMATION_CHARS_PER_TOKEN",
       "class": "keep",
-      "target": "leaf.OkenEstimationCharsPerToken",
+      "target": "leaf.TokenEstimationCharsPerToken",
       "oracle": "differential",
       "positive": [
         "TestKeptCoreVocabularyMatchesReference"
@@ -9487,7 +9475,7 @@
       "module": "packages/core/src/types/constants.ts",
       "symbol": "TOKEN_ESTIMATION_MAX_TOKENS",
       "class": "keep",
-      "target": "leaf.OkenEstimationMaxTokens",
+      "target": "leaf.TokenEstimationMaxTokens",
       "oracle": "differential",
       "positive": [
         "TestKeptCoreVocabularyMatchesReference"
@@ -9499,7 +9487,7 @@
       "module": "packages/core/src/types/constants.ts",
       "symbol": "TOML_ACTION_BLOCK_MARKER_PATTERN",
       "class": "keep",
-      "target": "leaf.OmlActionBlockMarkerPattern",
+      "target": "leaf.TomlActionBlockMarkerPattern",
       "oracle": "differential",
       "positive": [
         "TestKeptCoreVocabularyMatchesReference"
@@ -9511,7 +9499,7 @@
       "module": "packages/core/src/types/constants.ts",
       "symbol": "TOOL_AUTH_ONLY_PARAMS",
       "class": "keep",
-      "target": "leaf.OolAuthOnlyParams",
+      "target": "leaf.ToolAuthOnlyParams",
       "oracle": "differential",
       "positive": [
         "TestKeptCoreVocabularyMatchesReference"
@@ -9523,7 +9511,7 @@
       "module": "packages/core/src/types/constants.ts",
       "symbol": "TOOL_CONFIRMATION_DECIDED_BY_TIMEOUT",
       "class": "keep",
-      "target": "leaf.OolConfirmationDecidedByTimeout",
+      "target": "leaf.ToolConfirmationDecidedByTimeout",
       "oracle": "differential",
       "positive": [
         "TestKeptCoreVocabularyMatchesReference"
@@ -9535,7 +9523,7 @@
       "module": "packages/core/src/types/constants.ts",
       "symbol": "TOOL_CONFIRMATION_EVENT_APPROVED",
       "class": "keep",
-      "target": "leaf.OolConfirmationEventApproved",
+      "target": "leaf.ToolConfirmationEventApproved",
       "oracle": "differential",
       "positive": [
         "TestKeptCoreVocabularyMatchesReference"
@@ -9547,7 +9535,7 @@
       "module": "packages/core/src/types/constants.ts",
       "symbol": "TOOL_CONFIRMATION_EVENT_DENIED",
       "class": "keep",
-      "target": "leaf.OolConfirmationEventDenied",
+      "target": "leaf.ToolConfirmationEventDenied",
       "oracle": "differential",
       "positive": [
         "TestKeptCoreVocabularyMatchesReference"
@@ -9559,7 +9547,7 @@
       "module": "packages/core/src/types/constants.ts",
       "symbol": "TOOL_CONFIRMATION_EVENT_REQUESTED",
       "class": "keep",
-      "target": "leaf.OolConfirmationEventRequested",
+      "target": "leaf.ToolConfirmationEventRequested",
       "oracle": "differential",
       "positive": [
         "TestKeptCoreVocabularyMatchesReference"
@@ -9571,7 +9559,7 @@
       "module": "packages/core/src/types/constants.ts",
       "symbol": "TOOL_CONFIRMATION_NOTIFY_TYPE",
       "class": "keep",
-      "target": "leaf.OolConfirmationNotifyType",
+      "target": "leaf.ToolConfirmationNotifyType",
       "oracle": "differential",
       "positive": [
         "TestKeptCoreVocabularyMatchesReference"
@@ -9583,7 +9571,7 @@
       "module": "packages/core/src/types/constants.ts",
       "symbol": "TOOL_CONFIRMATION_POLL_INTERVAL_MS",
       "class": "keep",
-      "target": "leaf.OolConfirmationPollIntervalMs",
+      "target": "leaf.ToolConfirmationPollIntervalMs",
       "oracle": "differential",
       "positive": [
         "TestKeptCoreVocabularyMatchesReference"
@@ -9595,7 +9583,7 @@
       "module": "packages/core/src/types/constants.ts",
       "symbol": "TOOL_NAME_VERBS",
       "class": "keep",
-      "target": "leaf.OolNameVerbs",
+      "target": "leaf.ToolNameVerbs",
       "oracle": "differential",
       "positive": [
         "TestKeptCoreVocabularyMatchesReference"
@@ -9607,7 +9595,7 @@
       "module": "packages/core/src/types/constants.ts",
       "symbol": "TOOL_PATH_PARAMS",
       "class": "keep",
-      "target": "leaf.OolPathParams",
+      "target": "leaf.ToolPathParams",
       "oracle": "differential",
       "positive": [
         "TestKeptCoreVocabularyMatchesReference"
@@ -9619,7 +9607,7 @@
       "module": "packages/core/src/types/constants.ts",
       "symbol": "TOOL_RESULT_SCHEMA_VERSION",
       "class": "keep",
-      "target": "leaf.OolResultSchemaVersion",
+      "target": "leaf.ToolResultSchemaVersion",
       "oracle": "differential",
       "positive": [
         "TestKeptCoreVocabularyMatchesReference"
@@ -9631,7 +9619,7 @@
       "module": "packages/core/src/types/constants.ts",
       "symbol": "TOOL_RESULT_VALIDATION_MAX_RETRIES",
       "class": "keep",
-      "target": "leaf.OolResultValidationMaxRetries",
+      "target": "leaf.ToolResultValidationMaxRetries",
       "oracle": "differential",
       "positive": [
         "TestKeptCoreVocabularyMatchesReference"
@@ -9643,7 +9631,7 @@
       "module": "packages/core/src/types/constants.ts",
       "symbol": "TRIGGER_PAYLOAD_MAX_BYTES",
       "class": "keep",
-      "target": "leaf.RiggerPayloadMaxBytes",
+      "target": "leaf.TriggerPayloadMaxBytes",
       "oracle": "differential",
       "positive": [
         "TestKeptCoreVocabularyMatchesReference"
@@ -9655,7 +9643,7 @@
       "module": "packages/core/src/types/constants.ts",
       "symbol": "TS_JS_DEFAULT_IMPORT_MARKER",
       "class": "keep",
-      "target": "leaf.SJsDefaultImportMarker",
+      "target": "leaf.TsJsDefaultImportMarker",
       "oracle": "differential",
       "positive": [
         "TestKeptCoreVocabularyMatchesReference"
@@ -9667,7 +9655,7 @@
       "module": "packages/core/src/types/constants.ts",
       "symbol": "TS_JS_EXTENSIONS",
       "class": "keep",
-      "target": "leaf.SJsExtensions",
+      "target": "leaf.TsJsExtensions",
       "oracle": "differential",
       "positive": [
         "TestKeptCoreVocabularyMatchesReference"
@@ -12413,18 +12401,6 @@
     },
     {
       "module": "packages/core/src/types/json.ts",
-      "symbol": "JSONValueSchema",
-      "class": "keep",
-      "target": "leaf.JSONValueSchema",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptCoreVocabularyMatchesReference"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/json.ts",
       "symbol": "LogMetadata",
       "class": "keep",
       "target": "l0.LogMetadata",
@@ -12712,30 +12688,6 @@
       "reason": "Differential reference parity against a956e0c8a fixtures."
     },
     {
-      "module": "packages/core/src/types/prompt_context.ts",
-      "symbol": "ZSkillMatch",
-      "class": "keep",
-      "target": "leaf.ZSkillMatch",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptCoreVocabularyMatchesReference"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
-      "module": "packages/core/src/types/prompt_context.ts",
-      "symbol": "ZSkillsContext",
-      "class": "keep",
-      "target": "leaf.ZSkillsContext",
-      "oracle": "differential",
-      "positive": [
-        "TestKeptCoreVocabularyMatchesReference"
-      ],
-      "negative": [],
-      "reason": "Differential reference parity against a956e0c8a fixtures."
-    },
-    {
       "module": "packages/core/src/types/provider_defaults.ts",
       "symbol": "IProviderDefaults",
       "class": "keep",
@@ -12895,7 +12847,7 @@
       "module": "packages/core/src/types/tool_aliases.ts",
       "symbol": "INVALID_NATIVE_TOOL_NAME_MESSAGE",
       "class": "keep",
-      "target": "leaf.NvalidNativeToolNameMessage",
+      "target": "leaf.InvalidNativeToolNameMessage",
       "oracle": "differential",
       "positive": [
         "TestKeptCoreVocabularyMatchesReference"
@@ -12931,7 +12883,7 @@
       "module": "packages/core/src/types/tool_aliases.ts",
       "symbol": "TOOL_ALIASES",
       "class": "keep",
-      "target": "leaf.OolAliases",
+      "target": "leaf.ToolAliases",
       "oracle": "differential",
       "positive": [
         "TestKeptCoreVocabularyMatchesReference"
@@ -12943,7 +12895,7 @@
       "module": "packages/core/src/types/tool_aliases.ts",
       "symbol": "TOOL_PARAM_ALIASES",
       "class": "keep",
-      "target": "leaf.OolParamAliases",
+      "target": "leaf.ToolParamAliases",
       "oracle": "differential",
       "positive": [
         "TestKeptCoreVocabularyMatchesReference"
