@@ -16,6 +16,8 @@ const (
 	kindClass            = "class"
 )
 
+var configKeyPattern = regexp.MustCompile(`^[a-z0-9_*-]+(\.[a-z0-9_*-]+)+$`)
+
 var screamingSnake = regexp.MustCompile(`^[A-Z][A-Z0-9]*(_[A-Z0-9]+)*$`)
 
 // pascalFromScreamingSnake converts TOKENS_PER_MTOK to TokensPerMtok.

@@ -151,3 +151,29 @@ func TestCoreL0EvidenceIndexMatchesInventoryShape(t *testing.T) {
 		}
 	}
 }
+
+func TestCoreL0ConfigKeysAreWellFormedAndUnique(t *testing.T) {
+	root := repoRoot(t)
+	inv, err := loadInventory(filepath.Join(root, "port", "inventory", "core-l0.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := map[string]string{}
+	for _, item := range inv.Entries {
+		key := item.Evidence.ConfigKey
+		if key == "" {
+			continue
+		}
+		identity := item.Module + "#" + item.Symbol
+		if !configKeyPattern.MatchString(key) {
+			t.Errorf("%s: malformed config key %q", identity, key)
+		}
+		if first, dup := owner[key]; dup {
+			t.Errorf("%s: config key %q is already owned by %s", identity, key, first)
+		}
+		owner[key] = identity
+	}
+	if len(owner) == 0 {
+		t.Fatal("the inventory records no config keys")
+	}
+}

@@ -3334,7 +3334,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.AgentExecutionExampleTimeMs"
+        "target": "leaf.AgentExecutionExampleTimeMs",
+        "config_key": "agent.execution_example_time_ms"
       },
       "audit": {
         "roots": [
@@ -3615,7 +3616,8 @@
         "packages/portal/knowledge/ast_analyzer.ts"
       ],
       "evidence": {
-        "target": "leaf.AstAnalyzerTimeoutMs"
+        "target": "leaf.AstAnalyzerTimeoutMs",
+        "config_key": "tools.ast_analyzer_timeout_ms"
       },
       "step": 3
     },
@@ -3665,7 +3667,8 @@
         "packages/ai/src/bindings/binding_layers.ts"
       ],
       "evidence": {
-        "target": "leaf.BindingOverlayMaxBytes"
+        "target": "leaf.BindingOverlayMaxBytes",
+        "config_key": "bindings.overlay_max_bytes"
       },
       "step": 3
     },
@@ -3680,7 +3683,8 @@
         "packages/ai/src/bindings/model_binding_service.ts"
       ],
       "evidence": {
-        "target": "leaf.BindingProviderPoolMaxSize"
+        "target": "leaf.BindingProviderPoolMaxSize",
+        "config_key": "bindings.provider_pool_max_size"
       },
       "step": 3
     },
@@ -3710,7 +3714,8 @@
         "apps/daemon/main.ts"
       ],
       "evidence": {
-        "target": "leaf.BindingRunFileRetentionDays"
+        "target": "leaf.BindingRunFileRetentionDays",
+        "config_key": "bindings.run_file_retention_days"
       },
       "step": 3
     },
@@ -3816,7 +3821,8 @@
         "packages/execution/src/strategies/cli_delegate_strategy.ts"
       ],
       "evidence": {
-        "target": "leaf.CliDelegateTurnTimeoutMs"
+        "target": "leaf.CliDelegateTurnTimeoutMs",
+        "config_key": "cli_delegate.turn_timeout_ms"
       },
       "step": 3
     },
@@ -3832,7 +3838,8 @@
         "packages/execution/src/context/context_compactor.ts"
       ],
       "evidence": {
-        "target": "leaf.CompactSummaryMaxTokens"
+        "target": "leaf.CompactSummaryMaxTokens",
+        "config_key": "agent.compact_summary_max_tokens"
       },
       "step": 3
     },
@@ -4225,7 +4232,8 @@
         "apps/daemon/main.ts"
       ],
       "evidence": {
-        "target": "leaf.ConfigIntegrityPollIntervalMs"
+        "target": "leaf.ConfigIntegrityPollIntervalMs",
+        "config_key": "config.integrity.poll_interval_ms"
       },
       "step": 3
     },
@@ -4652,7 +4660,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.CostRateAnthropic"
+        "target": "leaf.CostRateAnthropic",
+        "config_key": "cost_tracking.rate_anthropic"
       },
       "step": 3
     },
@@ -4668,7 +4677,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.CostRateGoogle"
+        "target": "leaf.CostRateGoogle",
+        "config_key": "cost_tracking.rate_google"
       },
       "step": 3
     },
@@ -4683,7 +4693,8 @@
         "packages/ai/src/provider_common_utils.ts"
       ],
       "evidence": {
-        "target": "leaf.CostRateGoogleInput"
+        "target": "leaf.CostRateGoogleInput",
+        "config_key": "cost_tracking.rate_google_input"
       },
       "step": 3
     },
@@ -4696,7 +4707,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.CostRateLlamacpp"
+        "target": "leaf.CostRateLlamacpp",
+        "config_key": "cost_tracking.rate_llamacpp"
       },
       "audit": {
         "roots": [
@@ -4720,7 +4732,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.CostRateMock"
+        "target": "leaf.CostRateMock",
+        "config_key": "cost_tracking.rate_mock"
       },
       "step": 3
     },
@@ -4736,7 +4749,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.CostRateOllama"
+        "target": "leaf.CostRateOllama",
+        "config_key": "cost_tracking.rate_ollama"
       },
       "step": 3
     },
@@ -4752,7 +4766,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.CostRateOpenai"
+        "target": "leaf.CostRateOpenai",
+        "config_key": "cost_tracking.rate_openai"
       },
       "step": 3
     },
@@ -4767,7 +4782,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.CostRateOpenrouter"
+        "target": "leaf.CostRateOpenrouter",
+        "config_key": "cost_tracking.rate_openrouter"
       },
       "step": 3
     },
@@ -4782,7 +4798,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.CostRateVertex"
+        "target": "leaf.CostRateVertex",
+        "config_key": "cost_tracking.rate_vertex"
       },
       "step": 3
     },
@@ -4827,7 +4844,8 @@
         "apps/daemon/src/recovery.ts"
       ],
       "evidence": {
-        "target": "leaf.CrashRecoveryLookbackMs"
+        "target": "leaf.CrashRecoveryLookbackMs",
+        "config_key": "session.crash_recovery_lookback_ms"
       },
       "step": 3
     },
@@ -4978,7 +4996,8 @@
         "apps/exactl/src/commands/daemon_commands.ts"
       ],
       "evidence": {
-        "target": "leaf.DaemonStopTimeoutMs"
+        "target": "leaf.DaemonStopTimeoutMs",
+        "config_key": "daemon.stop_timeout_ms"
       },
       "step": 3
     },
@@ -4993,7 +5012,8 @@
         "packages/storage-sqlite/src/database_service.ts"
       ],
       "evidence": {
-        "target": "leaf.DbMaxRetryDelayMs"
+        "target": "leaf.DbMaxRetryDelayMs",
+        "config_key": "database.max_retry_delay_ms"
       },
       "step": 3
     },
@@ -5008,7 +5028,8 @@
         "packages/request/src/analysis/analyzer.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultActionabilityThreshold"
+        "target": "leaf.DefaultActionabilityThreshold",
+        "config_key": "analysis.actionability_threshold"
       },
       "step": 3
     },
@@ -5024,7 +5045,8 @@
         "packages/execution/src/react_loop_adapter.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultAgentAciDocPromptMaxChars"
+        "target": "leaf.DefaultAgentAciDocPromptMaxChars",
+        "config_key": "agent.aci_doc_prompt_max_chars"
       },
       "step": 3
     },
@@ -5039,7 +5061,8 @@
         "packages/execution/src/strategies/mcp_agent_strategy.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultAgentHandshakeTimeoutMs"
+        "target": "leaf.DefaultAgentHandshakeTimeoutMs",
+        "config_key": "agent.handshake_timeout_ms"
       },
       "step": 3
     },
@@ -5054,7 +5077,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultAgentInjectAciDocs"
+        "target": "leaf.DefaultAgentInjectAciDocs",
+        "config_key": "agent.inject_aci_docs"
       },
       "step": 3
     },
@@ -5070,7 +5094,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultAgentMaxIterations"
+        "target": "leaf.DefaultAgentMaxIterations",
+        "config_key": "agent.max_iterations"
       },
       "step": 3
     },
@@ -5120,7 +5145,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.DefaultAgentTimeoutMs"
+        "target": "leaf.DefaultAgentTimeoutMs",
+        "config_key": "agent.timeout_ms"
       },
       "audit": {
         "roots": [
@@ -5143,7 +5169,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultAgentTimeoutSec"
+        "target": "leaf.DefaultAgentTimeoutSec",
+        "config_key": "agent.timeout_sec"
       },
       "step": 3
     },
@@ -5160,7 +5187,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultAiModel"
+        "target": "leaf.DefaultAiModel",
+        "config_key": "ai.model"
       },
       "step": 3
     },
@@ -5177,7 +5205,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultAiRetryAfterMaxMs"
+        "target": "leaf.DefaultAiRetryAfterMaxMs",
+        "config_key": "ai.retry.retry_after_max_ms"
       },
       "step": 3
     },
@@ -5195,7 +5224,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultAiRetryBackoffBaseMs"
+        "target": "leaf.DefaultAiRetryBackoffBaseMs",
+        "config_key": "ai.retry.backoff_base_ms"
       },
       "step": 3
     },
@@ -5213,7 +5243,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultAiRetryMaxAttempts"
+        "target": "leaf.DefaultAiRetryMaxAttempts",
+        "config_key": "ai.retry.max_attempts"
       },
       "step": 3
     },
@@ -5229,7 +5260,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultAiRetryTimeoutPerRequestMs"
+        "target": "leaf.DefaultAiRetryTimeoutPerRequestMs",
+        "config_key": "ai.retry.timeout_per_request_ms"
       },
       "step": 3
     },
@@ -5245,7 +5277,8 @@
         "packages/schemas/src/ai_config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultAiTemperatureMax"
+        "target": "leaf.DefaultAiTemperatureMax",
+        "config_key": "ai.temperature_max"
       },
       "step": 3
     },
@@ -5261,7 +5294,8 @@
         "packages/schemas/src/ai_config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultAiTemperatureMin"
+        "target": "leaf.DefaultAiTemperatureMin",
+        "config_key": "ai.temperature_min"
       },
       "step": 3
     },
@@ -5280,7 +5314,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultAiTimeoutMs"
+        "target": "leaf.DefaultAiTimeoutMs",
+        "config_key": "ai.timeout_ms"
       },
       "step": 3
     },
@@ -5296,7 +5331,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultAmendmentExpiryMs"
+        "target": "leaf.DefaultAmendmentExpiryMs",
+        "config_key": "amendment.expiry_ms"
       },
       "step": 3
     },
@@ -5311,7 +5347,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultAmendmentHitlTimeoutMs"
+        "target": "leaf.DefaultAmendmentHitlTimeoutMs",
+        "config_key": "amendment.hitl_timeout_ms"
       },
       "step": 3
     },
@@ -5327,7 +5364,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultAmendmentOnTimeout"
+        "target": "leaf.DefaultAmendmentOnTimeout",
+        "config_key": "amendment.on_timeout"
       },
       "step": 3
     },
@@ -5342,7 +5380,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultAmendmentThreshold"
+        "target": "leaf.DefaultAmendmentThreshold",
+        "config_key": "amendment.threshold"
       },
       "step": 3
     },
@@ -5357,7 +5396,8 @@
         "packages/request/src/processor.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultAnalyzerMode"
+        "target": "leaf.DefaultAnalyzerMode",
+        "config_key": "analysis.analyzer_mode"
       },
       "step": 3
     },
@@ -5386,7 +5426,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.DefaultClarificationModelKey"
+        "target": "leaf.DefaultClarificationModelKey",
+        "config_key": "quality_gate.clarification_model"
       },
       "audit": {
         "roots": [
@@ -5409,7 +5450,8 @@
         "packages/schemas/src/prompt_budget.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultCloudBudgetEnforcementEnabled"
+        "target": "leaf.DefaultCloudBudgetEnforcementEnabled",
+        "config_key": "budget.cloud_enforcement_enabled"
       },
       "step": 3
     },
@@ -5424,7 +5466,8 @@
         "apps/daemon/main.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultConfigDbPollIntervalMs"
+        "target": "leaf.DefaultConfigDbPollIntervalMs",
+        "config_key": "config_db.poll_interval_ms"
       },
       "step": 3
     },
@@ -5460,7 +5503,8 @@
         "packages/flow/src/flow_token_usage.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultCostPrecisionFactor"
+        "target": "leaf.DefaultCostPrecisionFactor",
+        "config_key": "cost_tracking.precision_factor"
       },
       "step": 3
     },
@@ -5473,7 +5517,8 @@
       "reason": "Not a kept vocabulary value: Unset optional default (undefined).",
       "callers": [],
       "evidence": {
-        "disposition": "Unset optional default (undefined); no Go constant carries absence. MinCostTargetTokensPerRequest keeps the bound and Phase 249 reads the optional value from config."
+        "disposition": "Unset optional default (undefined); no Go constant carries absence. MinCostTargetTokensPerRequest keeps the bound and Phase 249 reads the optional value from config.",
+        "config_key": "budget.cost_target_tokens_per_request"
       },
       "audit": {
         "roots": [
@@ -5495,7 +5540,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultCostTrackingBatchDelayMs"
+        "target": "leaf.DefaultCostTrackingBatchDelayMs",
+        "config_key": "cost_tracking.batch_delay_ms"
       },
       "step": 3
     },
@@ -5510,7 +5556,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultCostTrackingMaxBatchSize"
+        "target": "leaf.DefaultCostTrackingMaxBatchSize",
+        "config_key": "cost_tracking.max_batch_size"
       },
       "step": 3
     },
@@ -5525,7 +5572,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultDatabaseBatchFlushMs"
+        "target": "leaf.DefaultDatabaseBatchFlushMs",
+        "config_key": "database.batch_flush_ms"
       },
       "step": 3
     },
@@ -5540,7 +5588,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultDatabaseBatchMaxSize"
+        "target": "leaf.DefaultDatabaseBatchMaxSize",
+        "config_key": "database.batch_max_size"
       },
       "step": 3
     },
@@ -5556,7 +5605,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultDatabaseBusyTimeoutMs"
+        "target": "leaf.DefaultDatabaseBusyTimeoutMs",
+        "config_key": "database.busy_timeout_ms"
       },
       "step": 3
     },
@@ -5571,7 +5621,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultDatabaseFailureThreshold"
+        "target": "leaf.DefaultDatabaseFailureThreshold",
+        "config_key": "database.failure_threshold"
       },
       "step": 3
     },
@@ -5586,7 +5637,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultDatabaseForeignKeys"
+        "target": "leaf.DefaultDatabaseForeignKeys",
+        "config_key": "database.foreign_keys"
       },
       "step": 3
     },
@@ -5601,7 +5653,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultDatabaseHalfOpenSuccessThreshold"
+        "target": "leaf.DefaultDatabaseHalfOpenSuccessThreshold",
+        "config_key": "database.half_open_success_threshold"
       },
       "step": 3
     },
@@ -5616,7 +5669,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultDatabaseJournalMode"
+        "target": "leaf.DefaultDatabaseJournalMode",
+        "config_key": "database.journal_mode"
       },
       "step": 3
     },
@@ -5631,7 +5685,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultDatabaseResetTimeoutMs"
+        "target": "leaf.DefaultDatabaseResetTimeoutMs",
+        "config_key": "database.reset_timeout_ms"
       },
       "step": 3
     },
@@ -5663,7 +5718,8 @@
         "packages/tool-runtime/src/tool_registry.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultDenoTaskToolTimeoutMs"
+        "target": "leaf.DefaultDenoTaskToolTimeoutMs",
+        "config_key": "tool_runtime.deno_task_timeout_ms"
       },
       "step": 3
     },
@@ -5693,7 +5749,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultDogfoodContextConnectionTtlMs"
+        "target": "leaf.DefaultDogfoodContextConnectionTtlMs",
+        "config_key": "dogfood.context.connection_ttl_ms"
       },
       "step": 3
     },
@@ -5708,7 +5765,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultDogfoodContextEnabled"
+        "target": "leaf.DefaultDogfoodContextEnabled",
+        "config_key": "dogfood.context.enabled"
       },
       "step": 3
     },
@@ -5723,7 +5781,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultDogfoodContextMaxInputTokens"
+        "target": "leaf.DefaultDogfoodContextMaxInputTokens",
+        "config_key": "dogfood.context.max_input_tokens"
       },
       "step": 3
     },
@@ -5738,7 +5797,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultDogfoodContextMaxQueryCalls"
+        "target": "leaf.DefaultDogfoodContextMaxQueryCalls",
+        "config_key": "dogfood.context.max_query_calls"
       },
       "step": 3
     },
@@ -5753,7 +5813,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultDogfoodContextMaxQueryTokens"
+        "target": "leaf.DefaultDogfoodContextMaxQueryTokens",
+        "config_key": "dogfood.context.max_query_tokens"
       },
       "step": 3
     },
@@ -5768,7 +5829,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultDogfoodContextMaxRecordsPerTrace"
+        "target": "leaf.DefaultDogfoodContextMaxRecordsPerTrace",
+        "config_key": "dogfood.context.max_records_per_trace"
       },
       "step": 3
     },
@@ -5783,7 +5845,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultDogfoodContextMaxRecordBytes"
+        "target": "leaf.DefaultDogfoodContextMaxRecordBytes",
+        "config_key": "dogfood.context.max_record_bytes"
       },
       "step": 3
     },
@@ -5798,7 +5861,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultDogfoodContextMaxRequestBytes"
+        "target": "leaf.DefaultDogfoodContextMaxRequestBytes",
+        "config_key": "dogfood.context.max_request_bytes"
       },
       "step": 3
     },
@@ -5813,7 +5877,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultDogfoodContextMaxResponseBytes"
+        "target": "leaf.DefaultDogfoodContextMaxResponseBytes",
+        "config_key": "dogfood.context.max_response_bytes"
       },
       "step": 3
     },
@@ -5828,7 +5893,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultDogfoodContextMemoryTokens"
+        "target": "leaf.DefaultDogfoodContextMemoryTokens",
+        "config_key": "dogfood.context.memory_tokens"
       },
       "step": 3
     },
@@ -5843,7 +5909,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultDogfoodContextMemoryTopK"
+        "target": "leaf.DefaultDogfoodContextMemoryTopK",
+        "config_key": "dogfood.context.memory_top_k"
       },
       "step": 3
     },
@@ -5858,7 +5925,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultDogfoodContextOutputReserveTokens"
+        "target": "leaf.DefaultDogfoodContextOutputReserveTokens",
+        "config_key": "dogfood.context.output_reserve_tokens"
       },
       "step": 3
     },
@@ -5873,7 +5941,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultDogfoodContextPortalAlias"
+        "target": "leaf.DefaultDogfoodContextPortalAlias",
+        "config_key": "dogfood.context.portal_alias"
       },
       "step": 3
     },
@@ -5888,7 +5957,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultDogfoodContextPortalTokens"
+        "target": "leaf.DefaultDogfoodContextPortalTokens",
+        "config_key": "dogfood.context.portal_tokens"
       },
       "step": 3
     },
@@ -5903,7 +5973,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultDogfoodContextPortalTopK"
+        "target": "leaf.DefaultDogfoodContextPortalTopK",
+        "config_key": "dogfood.context.portal_top_k"
       },
       "step": 3
     },
@@ -5918,7 +5989,8 @@
         "apps/daemon/main.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultDogfoodContextPruneIntervalMs"
+        "target": "leaf.DefaultDogfoodContextPruneIntervalMs",
+        "config_key": "dogfood.context.prune_interval_ms"
       },
       "step": 3
     },
@@ -5933,7 +6005,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultDogfoodContextQueryChars"
+        "target": "leaf.DefaultDogfoodContextQueryChars",
+        "config_key": "dogfood.context.query_chars"
       },
       "step": 3
     },
@@ -5948,7 +6021,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultDogfoodContextQueryTimeoutMs"
+        "target": "leaf.DefaultDogfoodContextQueryTimeoutMs",
+        "config_key": "dogfood.context.query_timeout_ms"
       },
       "step": 3
     },
@@ -5963,7 +6037,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultDogfoodContextRetentionDays"
+        "target": "leaf.DefaultDogfoodContextRetentionDays",
+        "config_key": "dogfood.context.retention_days"
       },
       "step": 3
     },
@@ -5979,7 +6054,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultDogfoodContextTrustedAgentRoles"
+        "target": "leaf.DefaultDogfoodContextTrustedAgentRoles",
+        "config_key": "dogfood.context.trusted_agent_roles"
       },
       "step": 3
     },
@@ -5995,7 +6071,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultFastModelName"
+        "target": "leaf.DefaultFastModelName",
+        "config_key": "ai.fast_model"
       },
       "step": 3
     },
@@ -6014,7 +6091,8 @@
         "packages/flow/src/flow_control_state_store.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultFlowGateMaxEvaluations"
+        "target": "leaf.DefaultFlowGateMaxEvaluations",
+        "config_key": "flow.max_gate_evaluations"
       },
       "step": 3
     },
@@ -6029,7 +6107,8 @@
         "packages/schemas/src/flow.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultFlowMaxRetries"
+        "target": "leaf.DefaultFlowMaxRetries",
+        "config_key": "flow.max_retries"
       },
       "step": 3
     },
@@ -6044,7 +6123,8 @@
         "packages/flow/src/shared_namespace_prompt.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultFlowNamespacePromptMaxBytes"
+        "target": "leaf.DefaultFlowNamespacePromptMaxBytes",
+        "config_key": "flow.namespace_prompt_max_bytes"
       },
       "step": 3
     },
@@ -6060,7 +6140,8 @@
         "packages/flow/src/flow_step_recovery.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultFlowStepBackoffMs"
+        "target": "leaf.DefaultFlowStepBackoffMs",
+        "config_key": "flow.step_backoff_ms"
       },
       "step": 3
     },
@@ -6093,7 +6174,8 @@
         "packages/git/src/git_service.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultGitBranchNameCollisionMaxRetries"
+        "target": "leaf.DefaultGitBranchNameCollisionMaxRetries",
+        "config_key": "git.branch_collision_max_retries"
       },
       "step": 3
     },
@@ -6110,7 +6192,8 @@
         "packages/git/src/constants.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultGitBranchPrefixPattern"
+        "target": "leaf.DefaultGitBranchPrefixPattern",
+        "config_key": "git.branch_prefix_pattern"
       },
       "step": 3
     },
@@ -6127,7 +6210,8 @@
         "packages/git/src/git_service.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultGitBranchSuffixLength"
+        "target": "leaf.DefaultGitBranchSuffixLength",
+        "config_key": "git.branch_suffix_length"
       },
       "step": 3
     },
@@ -6144,7 +6228,8 @@
         "packages/git/src/constants.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultGitCheckoutTimeoutMs"
+        "target": "leaf.DefaultGitCheckoutTimeoutMs",
+        "config_key": "git.checkout_timeout_ms"
       },
       "step": 3
     },
@@ -6161,7 +6246,8 @@
         "packages/git/src/constants.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultGitCleanTimeoutMs"
+        "target": "leaf.DefaultGitCleanTimeoutMs",
+        "config_key": "git.clean_timeout_ms"
       },
       "step": 3
     },
@@ -6178,7 +6264,8 @@
         "packages/git/src/git_service.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultGitCommandTimeoutMs"
+        "target": "leaf.DefaultGitCommandTimeoutMs",
+        "config_key": "git.command_timeout_ms"
       },
       "step": 3
     },
@@ -6195,7 +6282,8 @@
         "packages/git/mod.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultGitDiffTimeoutMs"
+        "target": "leaf.DefaultGitDiffTimeoutMs",
+        "config_key": "git.diff_timeout_ms"
       },
       "step": 3
     },
@@ -6212,7 +6300,8 @@
         "packages/git/mod.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultGitLogTimeoutMs"
+        "target": "leaf.DefaultGitLogTimeoutMs",
+        "config_key": "git.log_timeout_ms"
       },
       "step": 3
     },
@@ -6229,7 +6318,8 @@
         "packages/git/src/constants.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultGitLsFilesTimeoutMs"
+        "target": "leaf.DefaultGitLsFilesTimeoutMs",
+        "config_key": "git.ls_files_timeout_ms"
       },
       "step": 3
     },
@@ -6246,7 +6336,8 @@
         "packages/git/src/git_service.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultGitMaxRetries"
+        "target": "leaf.DefaultGitMaxRetries",
+        "config_key": "git.max_retries"
       },
       "step": 3
     },
@@ -6263,7 +6354,8 @@
         "packages/git/src/git_service.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultGitRetryBackoffBaseMs"
+        "target": "leaf.DefaultGitRetryBackoffBaseMs",
+        "config_key": "git.retry_backoff_base_ms"
       },
       "step": 3
     },
@@ -6281,7 +6373,8 @@
         "packages/git/src/constants.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultGitStatusTimeoutMs"
+        "target": "leaf.DefaultGitStatusTimeoutMs",
+        "config_key": "git.status_timeout_ms"
       },
       "step": 3
     },
@@ -6298,7 +6391,8 @@
         "packages/git/src/git_service.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultGitTraceIdShortLength"
+        "target": "leaf.DefaultGitTraceIdShortLength",
+        "config_key": "git.trace_id_short_length"
       },
       "step": 3
     },
@@ -6326,7 +6420,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.DefaultGoalWeight"
+        "target": "leaf.DefaultGoalWeight",
+        "config_key": "agent.goal_weight"
       },
       "audit": {
         "roots": [
@@ -6349,7 +6444,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultHealthCacheTtlMs"
+        "target": "leaf.DefaultHealthCacheTtlMs",
+        "config_key": "health.cache_ttl_ms"
       },
       "step": 3
     },
@@ -6364,7 +6460,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultHealthCheckTimeoutMs"
+        "target": "leaf.DefaultHealthCheckTimeoutMs",
+        "config_key": "health.check_timeout_ms"
       },
       "step": 3
     },
@@ -6379,7 +6476,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultHealthPollIntervalMs"
+        "target": "leaf.DefaultHealthPollIntervalMs",
+        "config_key": "health.poll_interval_ms"
       },
       "step": 3
     },
@@ -6411,7 +6509,8 @@
         "packages/execution/src/history_manager.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultKeepLastNSteps"
+        "target": "leaf.DefaultKeepLastNSteps",
+        "config_key": "agent.loop_history_steps"
       },
       "step": 3
     },
@@ -6426,7 +6525,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultKnowledgeStalenessHours"
+        "target": "leaf.DefaultKnowledgeStalenessHours",
+        "config_key": "portal_knowledge.staleness_hours"
       },
       "step": 3
     },
@@ -6439,7 +6539,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.DefaultLintBatchMaxFiles"
+        "target": "leaf.DefaultLintBatchMaxFiles",
+        "config_key": "verification.lint.batch_max_files"
       },
       "audit": {
         "roots": [
@@ -6460,7 +6561,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.DefaultLintFindingsLimit"
+        "target": "leaf.DefaultLintFindingsLimit",
+        "config_key": "verification.lint.findings_limit"
       },
       "audit": {
         "roots": [
@@ -6481,7 +6583,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.DefaultLintGitMaxBytes"
+        "target": "leaf.DefaultLintGitMaxBytes",
+        "config_key": "verification.lint.git_max_bytes"
       },
       "audit": {
         "roots": [
@@ -6502,7 +6605,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.DefaultLintJsonMaxBytes"
+        "target": "leaf.DefaultLintJsonMaxBytes",
+        "config_key": "verification.lint.json_max_bytes"
       },
       "audit": {
         "roots": [
@@ -6523,7 +6627,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.DefaultLintStderrMaxBytes"
+        "target": "leaf.DefaultLintStderrMaxBytes",
+        "config_key": "verification.lint.stderr_max_bytes"
       },
       "audit": {
         "roots": [
@@ -6546,7 +6651,8 @@
         "packages/schemas/src/prompt_budget.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultLocalBudgetEnforcementEnabled"
+        "target": "leaf.DefaultLocalBudgetEnforcementEnabled",
+        "config_key": "budget.local_enforcement_enabled"
       },
       "step": 3
     },
@@ -6562,7 +6668,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultLocalModelName"
+        "target": "leaf.DefaultLocalModelName",
+        "config_key": "ai.local_model"
       },
       "step": 3
     },
@@ -6575,7 +6682,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.DefaultLogBufferSize"
+        "target": "leaf.DefaultLogBufferSize",
+        "config_key": "logging.buffer_size"
       },
       "audit": {
         "roots": [
@@ -6596,7 +6704,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.DefaultLogLevel"
+        "target": "leaf.DefaultLogLevel",
+        "config_key": "logging.level"
       },
       "audit": {
         "roots": [
@@ -6617,7 +6726,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.DefaultLogMaxFiles"
+        "target": "leaf.DefaultLogMaxFiles",
+        "config_key": "logging.max_files"
       },
       "audit": {
         "roots": [
@@ -6638,7 +6748,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.DefaultLogMaxSizeMb"
+        "target": "leaf.DefaultLogMaxSizeMb",
+        "config_key": "logging.max_size_mb"
       },
       "audit": {
         "roots": [
@@ -6663,7 +6774,8 @@
         "apps/exactl/src/command_builders/request_actions.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultMaxClarificationRounds"
+        "target": "leaf.DefaultMaxClarificationRounds",
+        "config_key": "quality_gate.max_clarification_rounds"
       },
       "step": 3
     },
@@ -6678,7 +6790,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultMaxFilesToRead"
+        "target": "leaf.DefaultMaxFilesToRead",
+        "config_key": "portal_knowledge.max_files_to_read"
       },
       "step": 3
     },
@@ -6693,7 +6806,8 @@
         "packages/portal/knowledge/internal_import_graph.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultMaxInternalGraphEntrypoints"
+        "target": "leaf.DefaultMaxInternalGraphEntrypoints",
+        "config_key": "tools.max_internal_graph_entrypoints"
       },
       "step": 3
     },
@@ -6744,7 +6858,8 @@
         "packages/schemas/src/mcp.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultMcpAuthTokenExpirySeconds"
+        "target": "leaf.DefaultMcpAuthTokenExpirySeconds",
+        "config_key": "mcp.auth_token_expiry_seconds"
       },
       "step": 3
     },
@@ -6760,7 +6875,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultMcpEnabled"
+        "target": "leaf.DefaultMcpEnabled",
+        "config_key": "mcp.enabled"
       },
       "step": 3
     },
@@ -6775,7 +6891,8 @@
         "packages/mcp/mod.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultMcpHttpPort"
+        "target": "leaf.DefaultMcpHttpPort",
+        "config_key": "mcp.http_port"
       },
       "step": 3
     },
@@ -6790,7 +6907,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultMcpRequireAuth"
+        "target": "leaf.DefaultMcpRequireAuth",
+        "config_key": "mcp.require_auth"
       },
       "step": 3
     },
@@ -6807,7 +6925,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultMcpServerName"
+        "target": "leaf.DefaultMcpServerName",
+        "config_key": "mcp.server_name"
       },
       "step": 3
     },
@@ -6855,7 +6974,8 @@
         "packages/memory/src/session/session_memory.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultMemoryContextCharLimit"
+        "target": "leaf.DefaultMemoryContextCharLimit",
+        "config_key": "budget.memory_context_char_limit"
       },
       "step": 3
     },
@@ -6870,7 +6990,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultMemoryCriticalPercent"
+        "target": "leaf.DefaultMemoryCriticalPercent",
+        "config_key": "health.memory_critical_percent"
       },
       "step": 3
     },
@@ -6883,7 +7004,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.DefaultMemoryRemoteBudgetUsd"
+        "target": "leaf.DefaultMemoryRemoteBudgetUsd",
+        "config_key": "memory.remote_budget_usd"
       },
       "audit": {
         "roots": [
@@ -6906,7 +7028,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultMemoryWarnPercent"
+        "target": "leaf.DefaultMemoryWarnPercent",
+        "config_key": "health.memory_warn_percent"
       },
       "step": 3
     },
@@ -6921,7 +7044,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultMilestoneStreamingEnabled"
+        "target": "leaf.DefaultMilestoneStreamingEnabled",
+        "config_key": "execution.milestone_streaming_enabled"
       },
       "step": 3
     },
@@ -6955,7 +7079,8 @@
         "packages/schemas/src/ai_config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultMockModel"
+        "target": "leaf.DefaultMockModel",
+        "config_key": "mock.model"
       },
       "step": 3
     },
@@ -7061,7 +7186,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultOtelExportEndpoint"
+        "target": "leaf.DefaultOtelExportEndpoint",
+        "config_key": "otel_export.endpoint"
       },
       "step": 3
     },
@@ -7089,7 +7215,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.DefaultOtelExportMaxRequestBytes"
+        "target": "leaf.DefaultOtelExportMaxRequestBytes",
+        "config_key": "otel_export.max_request_bytes"
       },
       "audit": {
         "roots": [
@@ -7110,7 +7237,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.DefaultOtelExportMaxResponseBytes"
+        "target": "leaf.DefaultOtelExportMaxResponseBytes",
+        "config_key": "otel_export.max_response_bytes"
       },
       "audit": {
         "roots": [
@@ -7146,7 +7274,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.DefaultOtelExportTimeoutMs"
+        "target": "leaf.DefaultOtelExportTimeoutMs",
+        "config_key": "otel_export.timeout_ms"
       },
       "audit": {
         "roots": [
@@ -7170,7 +7299,8 @@
         "apps/exactl/src/command_builders/request_actions.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultPlanningMaxToolCallsPerRound"
+        "target": "leaf.DefaultPlanningMaxToolCallsPerRound",
+        "config_key": "planning.max_tool_calls_per_round"
       },
       "step": 3
     },
@@ -7185,7 +7315,8 @@
         "apps/exactl/src/command_builders/request_actions.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultPlanningMaxToolResultTokens"
+        "target": "leaf.DefaultPlanningMaxToolResultTokens",
+        "config_key": "planning.max_tool_result_tokens"
       },
       "step": 3
     },
@@ -7200,7 +7331,8 @@
         "apps/exactl/src/command_builders/request_actions.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultPlanningMaxToolRounds"
+        "target": "leaf.DefaultPlanningMaxToolRounds",
+        "config_key": "planning.max_tool_rounds"
       },
       "step": 3
     },
@@ -7215,7 +7347,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultPlanningToolsEnabled"
+        "target": "leaf.DefaultPlanningToolsEnabled",
+        "config_key": "planning.tools_enabled"
       },
       "step": 3
     },
@@ -7246,7 +7379,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultPortalKnowledgeCoreMaxTokens"
+        "target": "leaf.DefaultPortalKnowledgeCoreMaxTokens",
+        "config_key": "portal_knowledge.core_max_tokens"
       },
       "step": 3
     },
@@ -7261,7 +7395,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultPortalKnowledgeInclusion"
+        "target": "leaf.DefaultPortalKnowledgeInclusion",
+        "config_key": "portal_knowledge.inclusion"
       },
       "step": 3
     },
@@ -7277,7 +7412,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultPortalKnowledgeMaxTokens"
+        "target": "leaf.DefaultPortalKnowledgeMaxTokens",
+        "config_key": "portal_knowledge.max_tokens"
       },
       "step": 3
     },
@@ -7292,7 +7428,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultPortalKnowledgeMode"
+        "target": "leaf.DefaultPortalKnowledgeMode",
+        "config_key": "portal_knowledge.analysis_mode"
       },
       "step": 3
     },
@@ -7308,7 +7445,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultPortalKnowledgeRelevantMaxEntries"
+        "target": "leaf.DefaultPortalKnowledgeRelevantMaxEntries",
+        "config_key": "portal_knowledge.relevant_max_entries"
       },
       "step": 3
     },
@@ -7323,7 +7461,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultProviderStrategyAllowLocal"
+        "target": "leaf.DefaultProviderStrategyAllowLocal",
+        "config_key": "provider_strategy.allow_local"
       },
       "step": 3
     },
@@ -7368,7 +7507,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultProviderStrategyHealthCheckEnabled"
+        "target": "leaf.DefaultProviderStrategyHealthCheckEnabled",
+        "config_key": "provider_strategy.health_check_enabled"
       },
       "step": 3
     },
@@ -7383,7 +7523,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultProviderStrategyMaxDailyCostUsd"
+        "target": "leaf.DefaultProviderStrategyMaxDailyCostUsd",
+        "config_key": "provider_strategy.max_daily_cost_usd"
       },
       "step": 3
     },
@@ -7398,7 +7539,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultProviderStrategyPreferFree"
+        "target": "leaf.DefaultProviderStrategyPreferFree",
+        "config_key": "provider_strategy.prefer_free"
       },
       "step": 3
     },
@@ -7415,7 +7557,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultQgEnrichmentThreshold"
+        "target": "leaf.DefaultQgEnrichmentThreshold",
+        "config_key": "quality_gate.enrichment_threshold"
       },
       "step": 3
     },
@@ -7432,7 +7575,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultQgMinimumThreshold"
+        "target": "leaf.DefaultQgMinimumThreshold",
+        "config_key": "quality_gate.minimum_threshold"
       },
       "step": 3
     },
@@ -7445,7 +7589,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.DefaultQgMode"
+        "target": "leaf.DefaultQgMode",
+        "config_key": "quality_gate.mode"
       },
       "audit": {
         "roots": [
@@ -7470,7 +7615,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultQgProceedThreshold"
+        "target": "leaf.DefaultQgProceedThreshold",
+        "config_key": "quality_gate.proceed_threshold"
       },
       "step": 3
     },
@@ -7489,7 +7635,8 @@
         "packages/schemas/src/mcp.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultQueryLimit"
+        "target": "leaf.DefaultQueryLimit",
+        "config_key": "system.query_limit"
       },
       "step": 3
     },
@@ -7504,7 +7651,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultQuickScanLimit"
+        "target": "leaf.DefaultQuickScanLimit",
+        "config_key": "portal_knowledge.quick_scan_limit"
       },
       "step": 3
     },
@@ -7519,7 +7667,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultRateLimitCostPer1kTokens"
+        "target": "leaf.DefaultRateLimitCostPer1kTokens",
+        "config_key": "rate_limit.cost_per_1k_tokens"
       },
       "step": 3
     },
@@ -7534,7 +7683,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultRateLimitEnabled"
+        "target": "leaf.DefaultRateLimitEnabled",
+        "config_key": "rate_limit.enabled"
       },
       "step": 3
     },
@@ -7549,7 +7699,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultRateLimitMaxCallsPerMinute"
+        "target": "leaf.DefaultRateLimitMaxCallsPerMinute",
+        "config_key": "rate_limit.max_calls_per_minute"
       },
       "step": 3
     },
@@ -7564,7 +7715,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultRateLimitMaxCostPerDay"
+        "target": "leaf.DefaultRateLimitMaxCostPerDay",
+        "config_key": "rate_limit.max_cost_per_day"
       },
       "step": 3
     },
@@ -7579,7 +7731,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultRateLimitMaxTokensPerHour"
+        "target": "leaf.DefaultRateLimitMaxTokensPerHour",
+        "config_key": "rate_limit.max_tokens_per_hour"
       },
       "step": 3
     },
@@ -7595,7 +7748,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultReflexiveConvergenceOscillationWindow"
+        "target": "leaf.DefaultReflexiveConvergenceOscillationWindow",
+        "config_key": "agent.convergence_oscillation_window"
       },
       "step": 3
     },
@@ -7611,7 +7765,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultReflexiveConvergenceQualityExitThreshold"
+        "target": "leaf.DefaultReflexiveConvergenceQualityExitThreshold",
+        "config_key": "agent.convergence_quality_exit_threshold"
       },
       "step": 3
     },
@@ -7627,7 +7782,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultReflexiveConvergenceScoreEveryNIterations"
+        "target": "leaf.DefaultReflexiveConvergenceScoreEveryNIterations",
+        "config_key": "agent.convergence_score_interval"
       },
       "step": 3
     },
@@ -7642,7 +7798,8 @@
         "packages/tui/src/base/tree_view_state.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultRefreshIntervalMs"
+        "target": "leaf.DefaultRefreshIntervalMs",
+        "config_key": "ui.refresh_interval_ms"
       },
       "step": 3
     },
@@ -7655,7 +7812,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.DefaultScratchpadMaxEntriesPerExecution"
+        "target": "leaf.DefaultScratchpadMaxEntriesPerExecution",
+        "config_key": "memory.scratchpad.max_entries_per_execution"
       },
       "audit": {
         "roots": [
@@ -7699,7 +7857,8 @@
         "packages/flow/src/step_handlers/session_delegate_cycle_step_handler.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultSessionDelegateCycleClaimMaxPolls"
+        "target": "leaf.DefaultSessionDelegateCycleClaimMaxPolls",
+        "config_key": "flow.session_delegate_cycle_claim_max_polls"
       },
       "step": 3
     },
@@ -7714,7 +7873,8 @@
         "packages/flow/src/step_handlers/session_delegate_cycle_step_handler.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultSessionDelegateCycleClaimPollMs"
+        "target": "leaf.DefaultSessionDelegateCycleClaimPollMs",
+        "config_key": "flow.session_delegate_cycle_claim_poll_ms"
       },
       "step": 3
     },
@@ -7729,7 +7889,8 @@
         "packages/flow/src/step_handlers/session_delegate_cycle_step_handler.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultSessionDelegateCycleMaxPlanBytes"
+        "target": "leaf.DefaultSessionDelegateCycleMaxPlanBytes",
+        "config_key": "flow.session_delegate_cycle_max_plan_bytes"
       },
       "step": 3
     },
@@ -7744,7 +7905,8 @@
         "packages/flow/src/step_handlers/session_delegate_cycle_step_handler.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultSessionDelegateCycleMaxSteps"
+        "target": "leaf.DefaultSessionDelegateCycleMaxSteps",
+        "config_key": "flow.session_delegate_cycle_max_steps"
       },
       "step": 3
     },
@@ -7759,7 +7921,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultSkillsInjectInPrompt"
+        "target": "leaf.DefaultSkillsInjectInPrompt",
+        "config_key": "skills.inject_in_prompt"
       },
       "step": 3
     },
@@ -7774,7 +7937,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultSkillsKeywordMatchSaturation"
+        "target": "leaf.DefaultSkillsKeywordMatchSaturation",
+        "config_key": "skills.keyword_match_saturation"
       },
       "step": 3
     },
@@ -7789,7 +7953,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultSkillsLogMatchedIds"
+        "target": "leaf.DefaultSkillsLogMatchedIds",
+        "config_key": "skills.log_matched_ids"
       },
       "step": 3
     },
@@ -7804,7 +7969,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultSkillsMatchThreshold"
+        "target": "leaf.DefaultSkillsMatchThreshold",
+        "config_key": "skills.match_threshold"
       },
       "step": 3
     },
@@ -7819,7 +7985,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultSkillsMaxPerRequest"
+        "target": "leaf.DefaultSkillsMaxPerRequest",
+        "config_key": "skills.max_per_request"
       },
       "step": 3
     },
@@ -7834,7 +8001,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultSkillContextCharBudget"
+        "target": "leaf.DefaultSkillContextCharBudget",
+        "config_key": "budget.skills_context_char_budget"
       },
       "step": 3
     },
@@ -7849,7 +8017,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultSkillFallbackMaxKeywords"
+        "target": "leaf.DefaultSkillFallbackMaxKeywords",
+        "config_key": "skills.fallback_max_keywords"
       },
       "step": 3
     },
@@ -7864,7 +8033,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultSkillFallbackMinWordChars"
+        "target": "leaf.DefaultSkillFallbackMinWordChars",
+        "config_key": "skills.fallback_min_word_chars"
       },
       "step": 3
     },
@@ -7900,7 +8070,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultSkillMainMaxBytes"
+        "target": "leaf.DefaultSkillMainMaxBytes",
+        "config_key": "skills.main_max_bytes"
       },
       "step": 3
     },
@@ -7915,7 +8086,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultSkillReferenceMaxBytes"
+        "target": "leaf.DefaultSkillReferenceMaxBytes",
+        "config_key": "skills.reference_max_bytes"
       },
       "step": 3
     },
@@ -7930,7 +8102,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultSkillReferenceMaxChars"
+        "target": "leaf.DefaultSkillReferenceMaxChars",
+        "config_key": "skills.reference_max_chars"
       },
       "step": 3
     },
@@ -7945,7 +8118,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultSkillReferenceMaxCount"
+        "target": "leaf.DefaultSkillReferenceMaxCount",
+        "config_key": "skills.reference_max_count"
       },
       "step": 3
     },
@@ -7960,7 +8134,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultSkillReferenceTotalMaxBytes"
+        "target": "leaf.DefaultSkillReferenceTotalMaxBytes",
+        "config_key": "skills.reference_total_max_bytes"
       },
       "step": 3
     },
@@ -7975,7 +8150,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultSkillRenderMode"
+        "target": "leaf.DefaultSkillRenderMode",
+        "config_key": "skills.render_mode"
       },
       "step": 3
     },
@@ -7990,7 +8166,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultSkillSidecarMaxBytes"
+        "target": "leaf.DefaultSkillSidecarMaxBytes",
+        "config_key": "skills.sidecar_max_bytes"
       },
       "step": 3
     },
@@ -8005,7 +8182,8 @@
         "scripts/check_skill_size.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultSkillSizeWarningChars"
+        "target": "leaf.DefaultSkillSizeWarningChars",
+        "config_key": "budget.skill_size_warning_chars"
       },
       "step": 3
     },
@@ -8020,7 +8198,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultSkillSnapshotMaxBytes"
+        "target": "leaf.DefaultSkillSnapshotMaxBytes",
+        "config_key": "skills.snapshot_max_bytes"
       },
       "step": 3
     },
@@ -8033,7 +8212,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.DefaultSubprocessTimeoutMs"
+        "target": "leaf.DefaultSubprocessTimeoutMs",
+        "config_key": "execution.subprocess_timeout_ms"
       },
       "audit": {
         "roots": [
@@ -8057,7 +8237,8 @@
         "packages/portal/knowledge/symbol_extractor.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultSymbolMapLimit"
+        "target": "leaf.DefaultSymbolMapLimit",
+        "config_key": "tools.symbol_map_limit"
       },
       "step": 3
     },
@@ -8070,7 +8251,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.DefaultSymbolReferenceEdgeLimit"
+        "target": "leaf.DefaultSymbolReferenceEdgeLimit",
+        "config_key": "portal_knowledge.symbol_reference_edge_limit"
       },
       "audit": {
         "roots": [
@@ -8096,7 +8278,8 @@
         "packages/git/testing/helpers/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultTimeoutMs"
+        "target": "leaf.DefaultTimeoutMs",
+        "config_key": "default.timeout_ms"
       },
       "step": 3
     },
@@ -8125,7 +8308,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.DefaultToolsMaxCallsPerTurn"
+        "target": "leaf.DefaultToolsMaxCallsPerTurn",
+        "config_key": "tools.max_calls_per_turn"
       },
       "audit": {
         "roots": [
@@ -8146,7 +8330,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.DefaultToolsMaxCallArgumentBytes"
+        "target": "leaf.DefaultToolsMaxCallArgumentBytes",
+        "config_key": "tools.max_call_argument_bytes"
       },
       "audit": {
         "roots": [
@@ -8167,7 +8352,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.DefaultToolsMaxConcurrentCalls"
+        "target": "leaf.DefaultToolsMaxConcurrentCalls",
+        "config_key": "tools.max_concurrent_calls"
       },
       "audit": {
         "roots": [
@@ -8188,7 +8374,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.DefaultToolsMaxResponseCalls"
+        "target": "leaf.DefaultToolsMaxResponseCalls",
+        "config_key": "tools.max_response_calls"
       },
       "audit": {
         "roots": [
@@ -8209,7 +8396,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.DefaultToolsMaxResultTokens"
+        "target": "leaf.DefaultToolsMaxResultTokens",
+        "config_key": "tools.max_result_tokens"
       },
       "audit": {
         "roots": [
@@ -8230,7 +8418,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.DefaultToolsMaxRoundReplayBytes"
+        "target": "leaf.DefaultToolsMaxRoundReplayBytes",
+        "config_key": "tools.max_round_replay_bytes"
       },
       "audit": {
         "roots": [
@@ -8253,7 +8442,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultToolsParallelCalls"
+        "target": "leaf.DefaultToolsParallelCalls",
+        "config_key": "tools.parallel_calls"
       },
       "step": 3
     },
@@ -8268,7 +8458,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultToolsStrictParams"
+        "target": "leaf.DefaultToolsStrictParams",
+        "config_key": "tools.strict_params"
       },
       "step": 3
     },
@@ -8287,7 +8478,8 @@
         "packages/flow/src/dynamic_step_executor.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultToolConfirmationTimeoutS"
+        "target": "leaf.DefaultToolConfirmationTimeoutS",
+        "config_key": "tools.confirmation_timeout_s"
       },
       "step": 3
     },
@@ -8340,7 +8532,8 @@
         "packages/schemas/src/portal_verification.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultVerificationCheckTimeoutMs"
+        "target": "leaf.DefaultVerificationCheckTimeoutMs",
+        "config_key": "verification.check_timeout_ms"
       },
       "step": 3
     },
@@ -8355,7 +8548,8 @@
         "packages/schemas/src/portal_verification.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultVerificationMaxRepairAttempts"
+        "target": "leaf.DefaultVerificationMaxRepairAttempts",
+        "config_key": "verification.max_repair_attempts"
       },
       "step": 3
     },
@@ -8370,7 +8564,8 @@
         "packages/schemas/src/portal_verification.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultVerificationOutputMaxChars"
+        "target": "leaf.DefaultVerificationOutputMaxChars",
+        "config_key": "verification.output_max_chars"
       },
       "step": 3
     },
@@ -8385,7 +8580,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultWatcherDebounceMs"
+        "target": "leaf.DefaultWatcherDebounceMs",
+        "config_key": "watcher.debounce_ms"
       },
       "step": 3
     },
@@ -8415,7 +8611,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultWatcherStabilityCheck"
+        "target": "leaf.DefaultWatcherStabilityCheck",
+        "config_key": "watcher.stability_check"
       },
       "step": 3
     },
@@ -8430,7 +8627,8 @@
         "apps/daemon/src/watcher.ts"
       ],
       "evidence": {
-        "target": "leaf.DefaultWatcherStabilityMaxAttempts"
+        "target": "leaf.DefaultWatcherStabilityMaxAttempts",
+        "config_key": "watcher.stability_max_attempts"
       },
       "step": 3
     },
@@ -8443,7 +8641,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.DefaultWatcherStabilityMinFileSize"
+        "target": "leaf.DefaultWatcherStabilityMinFileSize",
+        "config_key": "watcher.stability_min_file_size"
       },
       "audit": {
         "roots": [
@@ -8466,7 +8665,8 @@
         "apps/daemon/src/headless_session_launcher.ts"
       ],
       "evidence": {
-        "target": "leaf.DelegateLaunchTimeoutMs"
+        "target": "leaf.DelegateLaunchTimeoutMs",
+        "config_key": "delegate.launch_timeout_ms"
       },
       "step": 3
     },
@@ -8481,7 +8681,8 @@
         "apps/daemon/src/headless_session_launcher.ts"
       ],
       "evidence": {
-        "target": "leaf.DelegateStdoutDrainMs"
+        "target": "leaf.DelegateStdoutDrainMs",
+        "config_key": "delegate.stdout_drain_ms"
       },
       "step": 3
     },
@@ -8496,7 +8697,8 @@
         "apps/daemon/src/headless_session_launcher.ts"
       ],
       "evidence": {
-        "target": "leaf.DelegateStreamMaxBytes"
+        "target": "leaf.DelegateStreamMaxBytes",
+        "config_key": "delegate.stream_max_bytes"
       },
       "step": 3
     },
@@ -8529,7 +8731,8 @@
         "packages/portal/knowledge/symbol_extractor.ts"
       ],
       "evidence": {
-        "target": "leaf.DenoDocTimeoutMs"
+        "target": "leaf.DenoDocTimeoutMs",
+        "config_key": "tools.deno_doc_timeout_ms"
       },
       "step": 3
     },
@@ -8777,7 +8980,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.EventBusMaxSubscriberQueue"
+        "target": "leaf.EventBusMaxSubscriberQueue",
+        "config_key": "execution.event_bus_max_queue"
       },
       "audit": {
         "roots": [
@@ -8860,7 +9064,8 @@
         "packages/execution/src/strategies/react_journal.ts"
       ],
       "evidence": {
-        "target": "leaf.ExecutionHeartbeatIntervalMs"
+        "target": "leaf.ExecutionHeartbeatIntervalMs",
+        "config_key": "execution.heartbeat_interval_ms"
       },
       "step": 3
     },
@@ -8889,7 +9094,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.ExecutionReportPromptMaxChars"
+        "target": "leaf.ExecutionReportPromptMaxChars",
+        "config_key": "execution.report_prompt_max_chars"
       },
       "audit": {
         "roots": [
@@ -8910,7 +9116,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.ExecutionReportToolOutputMaxChars"
+        "target": "leaf.ExecutionReportToolOutputMaxChars",
+        "config_key": "execution.report_tool_output_max_chars"
       },
       "audit": {
         "roots": [
@@ -9331,7 +9538,8 @@
         "packages/portal/knowledge/git_history_analyzer.ts"
       ],
       "evidence": {
-        "target": "leaf.GitHistoryTimeoutMs"
+        "target": "leaf.GitHistoryTimeoutMs",
+        "config_key": "tools.git_history_timeout_ms"
       },
       "step": 3
     },
@@ -9406,7 +9614,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.GuardrailScreenTimeoutMs"
+        "target": "leaf.GuardrailScreenTimeoutMs",
+        "config_key": "guardrail.screen_timeout_ms"
       },
       "audit": {
         "roots": [
@@ -9504,7 +9713,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.HitlEvalBudgetMs"
+        "target": "leaf.HitlEvalBudgetMs",
+        "config_key": "hitl.eval_budget_ms"
       },
       "audit": {
         "roots": [
@@ -9622,7 +9832,8 @@
         "packages/portal/knowledge/internal_import_graph.ts"
       ],
       "evidence": {
-        "target": "leaf.InternalImportGraphTimeoutMs"
+        "target": "leaf.InternalImportGraphTimeoutMs",
+        "config_key": "tools.internal_import_graph_timeout_ms"
       },
       "step": 3
     },
@@ -9844,7 +10055,8 @@
         "packages/memory/src/bank/memory_bank.ts"
       ],
       "evidence": {
-        "target": "leaf.LockAcquireTimeoutMs"
+        "target": "leaf.LockAcquireTimeoutMs",
+        "config_key": "system.lock_acquire_timeout_ms"
       },
       "step": 3
     },
@@ -10178,7 +10390,8 @@
         "packages/memory/src/reflection/memory_reflection_service.ts"
       ],
       "evidence": {
-        "target": "leaf.MemoryDedupSimilarityThreshold"
+        "target": "leaf.MemoryDedupSimilarityThreshold",
+        "config_key": "memory.dedup.similarity_threshold"
       },
       "step": 3
     },
@@ -10214,7 +10427,8 @@
         "packages/memory/src/session/session_memory.ts"
       ],
       "evidence": {
-        "target": "leaf.MemoryHybridVectorWeight"
+        "target": "leaf.MemoryHybridVectorWeight",
+        "config_key": "memory.retrieval.vector_weight"
       },
       "step": 3
     },
@@ -10242,7 +10456,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.MemoryMinVectorsForLocalSearch"
+        "target": "leaf.MemoryMinVectorsForLocalSearch",
+        "config_key": "memory.min_vectors_local_search"
       },
       "audit": {
         "roots": [
@@ -10265,7 +10480,8 @@
         "packages/memory/src/embedding/embeddable_entry.ts"
       ],
       "evidence": {
-        "target": "leaf.MemoryOverviewEmbedCharBudget"
+        "target": "leaf.MemoryOverviewEmbedCharBudget",
+        "config_key": "memory.embedding.overview_char_budget"
       },
       "step": 3
     },
@@ -10280,7 +10496,8 @@
         "packages/memory/src/reflection/memory_reflection_service.ts"
       ],
       "evidence": {
-        "target": "leaf.MemoryReflectionRelatedSimilarityThreshold"
+        "target": "leaf.MemoryReflectionRelatedSimilarityThreshold",
+        "config_key": "memory.reflection.related_similarity_threshold"
       },
       "step": 3
     },
@@ -10296,7 +10513,8 @@
         "packages/memory/src/bank/memory_search.ts"
       ],
       "evidence": {
-        "target": "leaf.MemoryTemporalRecencyHalfLifeDays"
+        "target": "leaf.MemoryTemporalRecencyHalfLifeDays",
+        "config_key": "memory.temporal.recency_half_life_days"
       },
       "step": 3
     },
@@ -10764,7 +10982,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.MockDelayMs"
+        "target": "leaf.MockDelayMs",
+        "config_key": "mock.delay_ms"
       },
       "step": 3
     },
@@ -10781,7 +11000,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.MockInputTokens"
+        "target": "leaf.MockInputTokens",
+        "config_key": "mock.input_tokens"
       },
       "step": 3
     },
@@ -10798,7 +11018,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.MockOutputTokens"
+        "target": "leaf.MockOutputTokens",
+        "config_key": "mock.output_tokens"
       },
       "step": 3
     },
@@ -10879,7 +11100,8 @@
         "packages/schemas/src/ai_config.ts"
       ],
       "evidence": {
-        "target": "leaf.OpenaiCompatibleMaxHistoryBytes"
+        "target": "leaf.OpenaiCompatibleMaxHistoryBytes",
+        "config_key": "openai_compatible.max_history_bytes"
       },
       "step": 3
     },
@@ -10894,7 +11116,8 @@
         "packages/schemas/src/ai_config.ts"
       ],
       "evidence": {
-        "target": "leaf.OpenaiCompatibleMaxResponseBytes"
+        "target": "leaf.OpenaiCompatibleMaxResponseBytes",
+        "config_key": "openai_compatible.max_response_bytes"
       },
       "step": 3
     },
@@ -10909,7 +11132,8 @@
         "packages/schemas/src/ai_config.ts"
       ],
       "evidence": {
-        "target": "leaf.OpenaiCompatibleMaxToolArgumentBytes"
+        "target": "leaf.OpenaiCompatibleMaxToolArgumentBytes",
+        "config_key": "openai_compatible.max_tool_argument_bytes"
       },
       "step": 3
     },
@@ -11603,7 +11827,8 @@
         "packages/request/src/portal_knowledge_summary.ts"
       ],
       "evidence": {
-        "target": "leaf.PortalKnowledgePromptMaxLines"
+        "target": "leaf.PortalKnowledgePromptMaxLines",
+        "config_key": "portal_knowledge.prompt_max_lines"
       },
       "step": 3
     },
@@ -11817,7 +12042,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.PromptPreviewExtended"
+        "target": "leaf.PromptPreviewExtended",
+        "config_key": "ui.prompt_preview_extended"
       },
       "step": 3
     },
@@ -11862,7 +12088,8 @@
         "packages/schemas/src/config.ts"
       ],
       "evidence": {
-        "target": "leaf.PromptPreviewLength"
+        "target": "leaf.PromptPreviewLength",
+        "config_key": "ui.prompt_preview_length"
       },
       "step": 3
     },
@@ -12474,7 +12701,8 @@
         "packages/execution/src/strategies/react_native_conversation.ts"
       ],
       "evidence": {
-        "target": "leaf.ReactDefaultMaxTokens"
+        "target": "leaf.ReactDefaultMaxTokens",
+        "config_key": "react.max_tokens"
       },
       "step": 3
     },
@@ -12489,7 +12717,8 @@
         "packages/execution/src/strategies/react_native_conversation.ts"
       ],
       "evidence": {
-        "target": "leaf.ReactDefaultTemperature"
+        "target": "leaf.ReactDefaultTemperature",
+        "config_key": "react.temperature"
       },
       "step": 3
     },
@@ -12583,7 +12812,8 @@
         "packages/execution/src/strategies/react_loop_strategy.ts"
       ],
       "evidence": {
-        "target": "leaf.ReactToolResultHistoryMax"
+        "target": "leaf.ReactToolResultHistoryMax",
+        "config_key": "react.tool_result_history_max_chars"
       },
       "step": 3
     },
@@ -13048,7 +13278,8 @@
         "apps/daemon/src/session_delegation_coordinator.ts"
       ],
       "evidence": {
-        "target": "leaf.SessionDefaultDeadlineHours"
+        "target": "leaf.SessionDefaultDeadlineHours",
+        "config_key": "session.default_deadline_hours"
       },
       "step": 3
     },
@@ -13063,7 +13294,8 @@
         "apps/daemon/src/session_delegation_coordinator.ts"
       ],
       "evidence": {
-        "target": "leaf.SessionDefaultMaxInputTokens"
+        "target": "leaf.SessionDefaultMaxInputTokens",
+        "config_key": "session.max_input_tokens"
       },
       "step": 3
     },
@@ -13078,7 +13310,8 @@
         "apps/daemon/src/session_delegation_coordinator.ts"
       ],
       "evidence": {
-        "target": "leaf.SessionDefaultMaxOutputTokens"
+        "target": "leaf.SessionDefaultMaxOutputTokens",
+        "config_key": "session.max_output_tokens"
       },
       "step": 3
     },
@@ -13093,7 +13326,8 @@
         "apps/daemon/src/session_delegation_coordinator.ts"
       ],
       "evidence": {
-        "target": "leaf.SessionDefaultMaxTotalTokens"
+        "target": "leaf.SessionDefaultMaxTotalTokens",
+        "config_key": "session.max_total_tokens"
       },
       "step": 3
     },
@@ -13828,7 +14062,8 @@
       "reason": "Kept vocabulary constant/enum with exact reference values.",
       "callers": [],
       "evidence": {
-        "target": "leaf.SubsystemEvalScoreThreshold"
+        "target": "leaf.SubsystemEvalScoreThreshold",
+        "config_key": "eval.subsystem_score_threshold"
       },
       "audit": {
         "roots": [
@@ -13914,7 +14149,8 @@
         "packages/portal/knowledge/symbol_extractor.ts"
       ],
       "evidence": {
-        "target": "leaf.SymbolExtractorConcurrency"
+        "target": "leaf.SymbolExtractorConcurrency",
+        "config_key": "symbol_extraction.concurrency"
       },
       "step": 3
     },
@@ -13929,7 +14165,8 @@
         "packages/portal/knowledge/tree_sitter_symbol_extractor.ts"
       ],
       "evidence": {
-        "target": "leaf.SymbolExtractMaxFiles"
+        "target": "leaf.SymbolExtractMaxFiles",
+        "config_key": "symbol_extraction.max_files"
       },
       "step": 3
     },
@@ -13944,7 +14181,8 @@
         "packages/portal/knowledge/tree_sitter_symbol_extractor.ts"
       ],
       "evidence": {
-        "target": "leaf.SymbolExtractMaxFileBytes"
+        "target": "leaf.SymbolExtractMaxFileBytes",
+        "config_key": "symbol_extraction.max_file_bytes"
       },
       "step": 3
     },
@@ -13974,7 +14212,8 @@
         "packages/portal/knowledge/tree_sitter_symbol_extractor.ts"
       ],
       "evidence": {
-        "target": "leaf.SymbolExtractTimeoutMs"
+        "target": "leaf.SymbolExtractTimeoutMs",
+        "config_key": "symbol_extraction.timeout_ms"
       },
       "step": 3
     },
@@ -14022,7 +14261,8 @@
         "packages/portal/knowledge/test_runner.ts"
       ],
       "evidence": {
-        "target": "leaf.TestRunnerTimeoutMs"
+        "target": "leaf.TestRunnerTimeoutMs",
+        "config_key": "tools.test_runner_timeout_ms"
       },
       "step": 3
     },
@@ -14053,7 +14293,8 @@
         "packages/ai/src/provider_common_utils.ts"
       ],
       "evidence": {
-        "target": "leaf.TokensPerCostUnit"
+        "target": "leaf.TokensPerCostUnit",
+        "config_key": "cost_tracking.tokens_per_unit"
       },
       "step": 3
     },
@@ -14233,7 +14474,8 @@
         "packages/tool-runtime/src/notification_queue_confirmation_interceptor.ts"
       ],
       "evidence": {
-        "target": "leaf.ToolConfirmationPollIntervalMs"
+        "target": "leaf.ToolConfirmationPollIntervalMs",
+        "config_key": "tools.confirmation_poll_interval_ms"
       },
       "step": 3
     },
@@ -14294,7 +14536,8 @@
         "packages/schemas/src/tool_result_remediation.ts"
       ],
       "evidence": {
-        "target": "leaf.ToolResultValidationMaxRetries"
+        "target": "leaf.ToolResultValidationMaxRetries",
+        "config_key": "tools.validation_max_retries"
       },
       "step": 3
     },
@@ -14541,7 +14784,8 @@
         "packages/portal/knowledge/vulnerability_scanner.ts"
       ],
       "evidence": {
-        "target": "leaf.VulnScannerTimeoutMs"
+        "target": "leaf.VulnScannerTimeoutMs",
+        "config_key": "tools.vuln_scanner_timeout_ms"
       },
       "step": 3
     },

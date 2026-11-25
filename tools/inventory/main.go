@@ -54,6 +54,7 @@ type evidence struct {
 	SpecTest    string `json:"spec_test"`
 	Disposition string `json:"disposition"`
 	Phase       string `json:"phase"`
+	ConfigKey   string `json:"config_key"`
 }
 
 type entry struct {
