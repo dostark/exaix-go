@@ -65,10 +65,14 @@ Plan-step commits (phase-plan implementation)
   parent commit runs the parent validator. The same message must pass both.
 - For a direct commit inside `exaix-go` with no plan step, omit `plan:` and let the Go
   commit-msg hook validate the message.
-- The orchestrator stores a receipt and compares the message byte-for-byte. If the parent
-  hook rejects after a child commit and you change the message, reset the child or docs
-  commit with `reset --soft HEAD~1` or update the receipt message. A different message
-  fails with "A different plan-step commit is pending".
+- The orchestrator stores a receipt at `.git/plan-step-receipt.json` in the parent and
+  compares the message byte-for-byte. If the parent hook rejects after a child commit and
+  you change the message, reset the child or docs commit with `reset --soft HEAD~1` or
+  update the receipt message. A different message fails with "A different plan-step
+  commit is pending".
+- Keep the message file after a failed commit. Fix the cause and rerun with the same
+  bytes: the receipt then matches and needs no edit. Run the gates before the commit so
+  the first run succeeds.
 
 Required validation before commit
 

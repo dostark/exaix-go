@@ -258,6 +258,21 @@ God object prevention
 
   See the [refactor skill](../refactor/SKILL.md) for a decomposition workflow.
 
+Decision functions fail closed
+
+  A function that allows, approves, admits or dispatches denies on input it cannot judge.
+  Write the denial before the success path.
+
+  - A `switch` over a status or outcome type ends in a `default:` that denies. An unknown
+    value never reaches the approving branch.
+  - Validate numbers before use: reject `NaN`, `Inf` and negative values.
+  - Validate identifiers and timestamps with the `leaf.Parse*` functions. Reject an empty
+    ID and a zero `time.Time`. An empty value never matches another empty value.
+  - An error path returns the zero value of every other result.
+  - The step's Planned Tests hold one hostile-input case per decision function. The
+    [test skill](../go-test-development/SKILL.md) lists the input dimensions. No linter
+    enforces this rule.
+
 Prohibited anti-patterns
 
   - `import "C"` outside `cmd/exaix_native`.
@@ -296,6 +311,8 @@ Implementation verification checklist
   [ ] No Layer 0 `os`, `net`, `os/exec` or `syscall` import.
   [ ] Every external operation has a context and a finite timeout.
   [ ] Every path is validated before use.
+  [ ] Every decision function denies on an unknown value, an empty ID, a zero time and a
+      `NaN` or negative number.
   [ ] Every returned error is handled, wrapped with `%w` or deliberately returned.
   [ ] Named constants replace meaningful literals.
   [ ] Injected dependencies are interfaces declared at the consumer.

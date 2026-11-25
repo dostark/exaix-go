@@ -250,7 +250,9 @@ Commit (plan-step — spans the parent, the planning tree and this repository)
       must be added lines of the diff, and every `→ path` must name a file staged in this
       commit. When a criterion's module IS the plan doc, use the docs gitlink arrow
       (`→ exaix-dev-docs`) in backticks, never the internal plan path: it is not a parent
-      staged file and the gate rejects it.
+      staged file and the gate rejects it. A Go-source criterion, or a gate that reran
+      unchanged tests, cites `exaix-go`: see
+      [remediate-code-gaps](../remediate-code-gaps/SKILL.md).
   26. Run the parent orchestrator from the parent checkout:
       `deno run -A scripts/commit_plan_step.ts <message-file> --commit`.
       The orchestrator validates plan provenance and commits the children, then records
