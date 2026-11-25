@@ -1,66 +1,923 @@
 {
-  "estimate_cases": [
+  "now_ms": 1780272000000,
+  "generation": [
     {
+      "name": "anthropic blended",
+      "config": {},
       "provider": "anthropic",
-      "tokens": 1000,
-      "prompt_tokens": 400,
-      "cost_usd": 0.005
+      "model": "m",
+      "usage": {
+        "promptTokens": 400,
+        "completionTokens": 600,
+        "totalTokens": 1000
+      },
+      "cost_usd": 0.005,
+      "cost_source": "estimated",
+      "divergence": [],
+      "stale": []
     },
     {
+      "name": "openai blended",
+      "config": {},
       "provider": "openai",
-      "tokens": 2500,
-      "prompt_tokens": 1000,
-      "cost_usd": 0.005
+      "model": "m",
+      "usage": {
+        "promptTokens": 1000,
+        "completionTokens": 1500,
+        "totalTokens": 2500
+      },
+      "cost_usd": 0.005,
+      "cost_source": "estimated",
+      "divergence": [],
+      "stale": []
     },
     {
+      "name": "google input rate",
+      "config": {},
       "provider": "google",
-      "tokens": 1000,
-      "prompt_tokens": 600,
-      "cost_usd": 0.00195
+      "model": "m",
+      "usage": {
+        "promptTokens": 600,
+        "completionTokens": 400,
+        "totalTokens": 1000
+      },
+      "cost_usd": 0.00195,
+      "cost_source": "estimated",
+      "divergence": [],
+      "stale": []
     },
     {
+      "name": "google prompt above total",
+      "config": {},
       "provider": "google",
-      "tokens": 500,
-      "prompt_tokens": 800,
-      "cost_usd": 0.000375
+      "model": "m",
+      "usage": {
+        "promptTokens": 800,
+        "completionTokens": 0,
+        "totalTokens": 500
+      },
+      "cost_usd": 0.000375,
+      "cost_source": "estimated",
+      "divergence": [],
+      "stale": []
     },
     {
+      "name": "ollama free",
+      "config": {},
       "provider": "ollama",
-      "tokens": 10000,
-      "prompt_tokens": 5000,
-      "cost_usd": 0
-    }
-  ],
-  "split_price_cases": [
-    {
-      "input_per_mtok": 3,
-      "output_per_mtok": 15,
-      "prompt_tokens": 100000,
-      "completion_tokens": 50000,
-      "cost_usd": 1.05
+      "model": "m",
+      "usage": {
+        "promptTokens": 5000,
+        "completionTokens": 5000,
+        "totalTokens": 10000
+      },
+      "cost_usd": 0,
+      "cost_source": "estimated",
+      "divergence": [],
+      "stale": []
     },
     {
-      "input_per_mtok": 0.15,
-      "output_per_mtok": 0.6,
-      "prompt_tokens": 12345,
-      "completion_tokens": 6789,
-      "cost_usd": 0.00592515
-    }
-  ],
-  "divergence_cases": [
-    {
-      "reported": 1.2,
-      "computed": 1,
-      "tolerance_pct": 15,
-      "delta_pct": 19.999999999999996,
-      "exceeds": true
+      "name": "unknown provider",
+      "config": {},
+      "provider": "other",
+      "model": "m",
+      "usage": {
+        "promptTokens": 10,
+        "completionTokens": 10,
+        "totalTokens": 20
+      },
+      "cost_usd": 0,
+      "cost_source": "estimated",
+      "divergence": [],
+      "stale": []
     },
     {
-      "reported": 1.05,
-      "computed": 1,
-      "tolerance_pct": 15,
-      "delta_pct": 5.000000000000004,
-      "exceeds": false
+      "name": "provider rate override",
+      "config": {
+        "rates": {
+          "anthropic": 0.005
+        }
+      },
+      "provider": "anthropic",
+      "model": "m",
+      "usage": {
+        "promptTokens": 500,
+        "completionTokens": 500,
+        "totalTokens": 1000
+      },
+      "cost_usd": 0.005,
+      "cost_source": "estimated",
+      "divergence": [],
+      "stale": []
+    },
+    {
+      "name": "model rate override",
+      "config": {
+        "rates": {
+          "anthropic": 0.005,
+          "anthropic:claude": 0.01
+        }
+      },
+      "provider": "anthropic",
+      "model": "claude",
+      "usage": {
+        "promptTokens": 500,
+        "completionTokens": 500,
+        "totalTokens": 1000
+      },
+      "cost_usd": 0.01,
+      "cost_source": "estimated",
+      "divergence": [],
+      "stale": []
+    },
+    {
+      "name": "google model rate override",
+      "config": {
+        "rates": {
+          "google:gem": 0.002
+        }
+      },
+      "provider": "google",
+      "model": "gem",
+      "usage": {
+        "promptTokens": 300,
+        "completionTokens": 700,
+        "totalTokens": 1000
+      },
+      "cost_usd": 0.0016250000000000001,
+      "cost_source": "estimated",
+      "divergence": [],
+      "stale": []
+    },
+    {
+      "name": "registry computed",
+      "config": {},
+      "provider": "anthropic",
+      "model": "m",
+      "usage": {
+        "promptTokens": 100000,
+        "completionTokens": 50000,
+        "totalTokens": 150000
+      },
+      "pricing": {
+        "inputPerMtok": 3,
+        "outputPerMtok": 15,
+        "provenance": "endpoint"
+      },
+      "cost_usd": 1.05,
+      "cost_source": "registry_computed",
+      "divergence": [],
+      "stale": []
+    },
+    {
+      "name": "registry computed small",
+      "config": {},
+      "provider": "openai",
+      "model": "m",
+      "usage": {
+        "promptTokens": 12345,
+        "completionTokens": 6789,
+        "totalTokens": 19134
+      },
+      "pricing": {
+        "inputPerMtok": 0.15,
+        "outputPerMtok": 0.6,
+        "provenance": "endpoint"
+      },
+      "cost_usd": 0.00592515,
+      "cost_source": "registry_computed",
+      "divergence": [],
+      "stale": []
+    },
+    {
+      "name": "registry input only",
+      "config": {},
+      "provider": "openai",
+      "model": "m",
+      "usage": {
+        "promptTokens": 1000,
+        "completionTokens": 1000,
+        "totalTokens": 2000
+      },
+      "pricing": {
+        "inputPerMtok": 2,
+        "provenance": "endpoint"
+      },
+      "cost_usd": 0.002,
+      "cost_source": "registry_computed",
+      "divergence": [],
+      "stale": []
+    },
+    {
+      "name": "registry without price falls back",
+      "config": {},
+      "provider": "openai",
+      "model": "m",
+      "usage": {
+        "promptTokens": 1000,
+        "completionTokens": 1000,
+        "totalTokens": 2000
+      },
+      "pricing": {
+        "provenance": "unknown"
+      },
+      "cost_usd": 0.004,
+      "cost_source": "estimated",
+      "divergence": [],
+      "stale": []
+    },
+    {
+      "name": "reported wins",
+      "config": {},
+      "provider": "anthropic",
+      "model": "m",
+      "usage": {
+        "promptTokens": 100,
+        "completionTokens": 100,
+        "totalTokens": 200,
+        "costUsd": 0.42
+      },
+      "cost_usd": 0.42,
+      "cost_source": "provider_reported",
+      "divergence": [],
+      "stale": []
+    },
+    {
+      "name": "reported source kept",
+      "config": {},
+      "provider": "anthropic",
+      "model": "m",
+      "usage": {
+        "promptTokens": 100,
+        "completionTokens": 100,
+        "totalTokens": 200,
+        "costUsd": 0.42,
+        "costSource": "registry_computed"
+      },
+      "cost_usd": 0.42,
+      "cost_source": "registry_computed",
+      "divergence": [],
+      "stale": []
+    },
+    {
+      "name": "reported zero",
+      "config": {},
+      "provider": "anthropic",
+      "model": "m",
+      "usage": {
+        "promptTokens": 100,
+        "completionTokens": 100,
+        "totalTokens": 200,
+        "costUsd": 0
+      },
+      "cost_usd": 0,
+      "cost_source": "provider_reported",
+      "divergence": [],
+      "stale": []
+    },
+    {
+      "name": "reported negative ignored",
+      "config": {},
+      "provider": "anthropic",
+      "model": "m",
+      "usage": {
+        "promptTokens": 100,
+        "completionTokens": 100,
+        "totalTokens": 200,
+        "costUsd": -1
+      },
+      "cost_usd": 0.001,
+      "cost_source": "estimated",
+      "divergence": [],
+      "stale": []
+    },
+    {
+      "name": "divergence above tolerance",
+      "config": {},
+      "provider": "anthropic",
+      "model": "m",
+      "usage": {
+        "promptTokens": 100000,
+        "completionTokens": 50000,
+        "totalTokens": 150000,
+        "costUsd": 1.2
+      },
+      "pricing": {
+        "inputPerMtok": 3,
+        "outputPerMtok": 15,
+        "provenance": "endpoint"
+      },
+      "cost_usd": 1.2,
+      "cost_source": "provider_reported",
+      "divergence": [
+        {
+          "provider": "anthropic",
+          "model": "m",
+          "reported": 1.2,
+          "computed": 1.05,
+          "delta_pct": 14.285714285714276
+        }
+      ],
+      "stale": []
+    },
+    {
+      "name": "divergence within tolerance",
+      "config": {},
+      "provider": "anthropic",
+      "model": "m",
+      "usage": {
+        "promptTokens": 100000,
+        "completionTokens": 50000,
+        "totalTokens": 150000,
+        "costUsd": 1.0501
+      },
+      "pricing": {
+        "inputPerMtok": 3,
+        "outputPerMtok": 15,
+        "provenance": "endpoint"
+      },
+      "cost_usd": 1.0501,
+      "cost_source": "provider_reported",
+      "divergence": [],
+      "stale": []
+    },
+    {
+      "name": "divergence custom tolerance",
+      "config": {
+        "tolerancePct": 50
+      },
+      "provider": "anthropic",
+      "model": "m",
+      "usage": {
+        "promptTokens": 100000,
+        "completionTokens": 50000,
+        "totalTokens": 150000,
+        "costUsd": 1.2
+      },
+      "pricing": {
+        "inputPerMtok": 3,
+        "outputPerMtok": 15,
+        "provenance": "endpoint"
+      },
+      "cost_usd": 1.2,
+      "cost_source": "provider_reported",
+      "divergence": [],
+      "stale": []
+    },
+    {
+      "name": "divergence computed zero",
+      "config": {},
+      "provider": "anthropic",
+      "model": "m",
+      "usage": {
+        "promptTokens": 0,
+        "completionTokens": 0,
+        "totalTokens": 0,
+        "costUsd": 1
+      },
+      "pricing": {
+        "inputPerMtok": 3,
+        "outputPerMtok": 15,
+        "provenance": "endpoint"
+      },
+      "cost_usd": 1,
+      "cost_source": "provider_reported",
+      "divergence": [],
+      "stale": []
+    },
+    {
+      "name": "stale static price",
+      "config": {
+        "stalenessMaxDays": 30
+      },
+      "provider": "anthropic",
+      "model": "m",
+      "usage": {
+        "promptTokens": 100,
+        "completionTokens": 100,
+        "totalTokens": 200
+      },
+      "pricing": {
+        "inputPerMtok": 3,
+        "outputPerMtok": 15,
+        "provenance": "static",
+        "verifiedDaysAgo": 45.6
+      },
+      "cost_usd": 0.0018,
+      "cost_source": "registry_computed",
+      "divergence": [],
+      "stale": [
+        {
+          "provider": "anthropic",
+          "model": "m",
+          "provenance": "static",
+          "verified_at": 1776332160000,
+          "age_days": 46,
+          "staleness_max_days": 30
+        }
+      ]
+    },
+    {
+      "name": "fresh static price",
+      "config": {
+        "stalenessMaxDays": 30
+      },
+      "provider": "anthropic",
+      "model": "m",
+      "usage": {
+        "promptTokens": 100,
+        "completionTokens": 100,
+        "totalTokens": 200
+      },
+      "pricing": {
+        "inputPerMtok": 3,
+        "outputPerMtok": 15,
+        "provenance": "static",
+        "verifiedDaysAgo": 10
+      },
+      "cost_usd": 0.0018,
+      "cost_source": "registry_computed",
+      "divergence": [],
+      "stale": []
+    },
+    {
+      "name": "stale endpoint price is not reported",
+      "config": {
+        "stalenessMaxDays": 30
+      },
+      "provider": "anthropic",
+      "model": "m",
+      "usage": {
+        "promptTokens": 100,
+        "completionTokens": 100,
+        "totalTokens": 200
+      },
+      "pricing": {
+        "inputPerMtok": 3,
+        "outputPerMtok": 15,
+        "provenance": "endpoint",
+        "verifiedDaysAgo": 90
+      },
+      "cost_usd": 0.0018,
+      "cost_source": "registry_computed",
+      "divergence": [],
+      "stale": []
     }
-  ]
+  ],
+  "budget": [
+    {
+      "name": "global cap counts spend and reservations",
+      "steps": [
+        {
+          "op": "spend",
+          "service": "a",
+          "transport": "cloud",
+          "costUsd": 1
+        },
+        {
+          "op": "reserve",
+          "service": "a",
+          "transport": "cloud",
+          "estimatedUsd": 2,
+          "globalCapUsd": 5,
+          "state": {
+            "persistedCloud": 1,
+            "reservedCloud": 0,
+            "persistedService": 1,
+            "reservedService": 0
+          },
+          "allowed": true,
+          "reason": null
+        },
+        {
+          "op": "reserve",
+          "service": "b",
+          "transport": "cloud",
+          "estimatedUsd": 2,
+          "globalCapUsd": 5,
+          "state": {
+            "persistedCloud": 1,
+            "reservedCloud": 2,
+            "persistedService": 0,
+            "reservedService": 0
+          },
+          "allowed": true,
+          "reason": null
+        },
+        {
+          "op": "reserve",
+          "service": "b",
+          "transport": "cloud",
+          "estimatedUsd": 0.5,
+          "globalCapUsd": 5,
+          "state": {
+            "persistedCloud": 1,
+            "reservedCloud": 4,
+            "persistedService": 0,
+            "reservedService": 2
+          },
+          "allowed": false,
+          "reason": "budget_exceeded"
+        }
+      ]
+    },
+    {
+      "name": "service cap isolates a service",
+      "steps": [
+        {
+          "op": "reserve",
+          "service": "a",
+          "transport": "cloud",
+          "estimatedUsd": 3,
+          "serviceCapUsd": 4,
+          "state": {
+            "persistedCloud": 0,
+            "reservedCloud": 0,
+            "persistedService": 0,
+            "reservedService": 0
+          },
+          "allowed": true,
+          "reason": null
+        },
+        {
+          "op": "reserve",
+          "service": "a",
+          "transport": "cloud",
+          "estimatedUsd": 2,
+          "serviceCapUsd": 4,
+          "state": {
+            "persistedCloud": 0,
+            "reservedCloud": 3,
+            "persistedService": 0,
+            "reservedService": 3
+          },
+          "allowed": false,
+          "reason": "budget_exceeded"
+        },
+        {
+          "op": "reserve",
+          "service": "b",
+          "transport": "cloud",
+          "estimatedUsd": 2,
+          "serviceCapUsd": 4,
+          "state": {
+            "persistedCloud": 0,
+            "reservedCloud": 3,
+            "persistedService": 0,
+            "reservedService": 0
+          },
+          "allowed": true,
+          "reason": null
+        }
+      ]
+    },
+    {
+      "name": "local transport never blocks cloud",
+      "steps": [
+        {
+          "op": "spend",
+          "service": "a",
+          "transport": "local",
+          "costUsd": 100
+        },
+        {
+          "op": "reserve",
+          "service": "a",
+          "transport": "cloud",
+          "estimatedUsd": 1,
+          "globalCapUsd": 2,
+          "state": {
+            "persistedCloud": 0,
+            "reservedCloud": 0,
+            "persistedService": 0,
+            "reservedService": 0
+          },
+          "allowed": true,
+          "reason": null
+        },
+        {
+          "op": "reserve",
+          "service": "a",
+          "transport": "local",
+          "estimatedUsd": 50,
+          "globalCapUsd": 2,
+          "state": {
+            "persistedCloud": 0,
+            "reservedCloud": 1,
+            "persistedService": 0,
+            "reservedService": 1
+          },
+          "allowed": false,
+          "reason": "budget_exceeded"
+        }
+      ]
+    },
+    {
+      "name": "no cap admits",
+      "steps": [
+        {
+          "op": "reserve",
+          "service": "a",
+          "transport": "cloud",
+          "estimatedUsd": 1000,
+          "state": {
+            "persistedCloud": 0,
+            "reservedCloud": 0,
+            "persistedService": 0,
+            "reservedService": 0
+          },
+          "allowed": true,
+          "reason": null
+        }
+      ]
+    },
+    {
+      "name": "exactly at the cap is admitted",
+      "steps": [
+        {
+          "op": "reserve",
+          "service": "a",
+          "transport": "cloud",
+          "estimatedUsd": 5,
+          "globalCapUsd": 5,
+          "state": {
+            "persistedCloud": 0,
+            "reservedCloud": 0,
+            "persistedService": 0,
+            "reservedService": 0
+          },
+          "allowed": true,
+          "reason": null
+        },
+        {
+          "op": "reserve",
+          "service": "a",
+          "transport": "cloud",
+          "estimatedUsd": 0.01,
+          "globalCapUsd": 5,
+          "state": {
+            "persistedCloud": 0,
+            "reservedCloud": 5,
+            "persistedService": 0,
+            "reservedService": 5
+          },
+          "allowed": false,
+          "reason": "budget_exceeded"
+        }
+      ]
+    }
+  ],
+  "grouping": {
+    "records": [
+      {
+        "id": "record-0",
+        "provider": "openai",
+        "model": "gpt",
+        "requests": 1,
+        "tokens": 20,
+        "promptTokens": 10,
+        "completionTokens": 10,
+        "estimatedCostUsd": null,
+        "timestamp": "2020-01-01T00:00:00.000Z",
+        "service": "svc-b"
+      },
+      {
+        "id": "record-1",
+        "provider": "ollama",
+        "model": "llama",
+        "requests": 4,
+        "tokens": 400,
+        "promptTokens": 300,
+        "completionTokens": 100,
+        "estimatedCostUsd": 0,
+        "timestamp": "2020-01-01T00:00:00.000Z",
+        "costSource": "estimated"
+      },
+      {
+        "id": "record-2",
+        "provider": "anthropic",
+        "model": "haiku",
+        "requests": 1,
+        "tokens": 10,
+        "promptTokens": 5,
+        "completionTokens": 5,
+        "estimatedCostUsd": 0.01,
+        "portal": "alpha",
+        "timestamp": "2020-01-01T00:00:00.000Z",
+        "cacheReadTokens": 1,
+        "cacheCreationTokens": 2,
+        "service": "svc-b"
+      },
+      {
+        "id": "record-3",
+        "provider": "openai",
+        "model": "gpt",
+        "requests": 2,
+        "tokens": 50,
+        "promptTokens": 30,
+        "completionTokens": 20,
+        "estimatedCostUsd": 0.0625,
+        "portal": "beta",
+        "timestamp": "2020-01-01T00:00:00.000Z",
+        "costSource": "estimated"
+      },
+      {
+        "id": "record-4",
+        "provider": "anthropic",
+        "model": "sonnet",
+        "requests": 3,
+        "tokens": 300,
+        "promptTokens": 200,
+        "completionTokens": 100,
+        "estimatedCostUsd": 1.25,
+        "portal": "alpha",
+        "timestamp": "2020-01-01T00:00:00.000Z",
+        "costSource": "registry_computed",
+        "service": "svc-a"
+      },
+      {
+        "id": "record-5",
+        "provider": "anthropic",
+        "model": "sonnet",
+        "requests": 1,
+        "tokens": 100,
+        "promptTokens": 60,
+        "completionTokens": 40,
+        "estimatedCostUsd": 0.5,
+        "portal": "alpha",
+        "timestamp": "2020-01-01T00:00:00.000Z",
+        "costSource": "provider_reported",
+        "cacheReadTokens": 10,
+        "cacheCreationTokens": 5,
+        "service": "svc-a"
+      }
+    ],
+    "grouped": [
+      {
+        "group_by": "model",
+        "groups": [
+          {
+            "group": "gpt",
+            "calls": 3,
+            "promptTokens": 40,
+            "completionTokens": 30,
+            "cacheReadTokens": 0,
+            "cacheCreationTokens": 0,
+            "estimatedCostUsd": null,
+            "costBySource": {
+              "provider_reported": 0,
+              "registry_computed": 0,
+              "estimated": 0.0625
+            },
+            "unpricedCalls": 1
+          },
+          {
+            "group": "haiku",
+            "calls": 1,
+            "promptTokens": 5,
+            "completionTokens": 5,
+            "cacheReadTokens": 1,
+            "cacheCreationTokens": 2,
+            "estimatedCostUsd": 0.01,
+            "costBySource": {
+              "provider_reported": 0,
+              "registry_computed": 0,
+              "estimated": 0.01
+            },
+            "unpricedCalls": 0
+          },
+          {
+            "group": "llama",
+            "calls": 4,
+            "promptTokens": 300,
+            "completionTokens": 100,
+            "cacheReadTokens": 0,
+            "cacheCreationTokens": 0,
+            "estimatedCostUsd": 0,
+            "costBySource": {
+              "provider_reported": 0,
+              "registry_computed": 0,
+              "estimated": 0
+            },
+            "unpricedCalls": 0
+          },
+          {
+            "group": "sonnet",
+            "calls": 4,
+            "promptTokens": 260,
+            "completionTokens": 140,
+            "cacheReadTokens": 10,
+            "cacheCreationTokens": 5,
+            "estimatedCostUsd": 1.75,
+            "costBySource": {
+              "provider_reported": 0.5,
+              "registry_computed": 1.25,
+              "estimated": 0
+            },
+            "unpricedCalls": 0
+          }
+        ]
+      },
+      {
+        "group_by": "portal",
+        "groups": [
+          {
+            "group": "(unknown)",
+            "calls": 5,
+            "promptTokens": 310,
+            "completionTokens": 110,
+            "cacheReadTokens": 0,
+            "cacheCreationTokens": 0,
+            "estimatedCostUsd": null,
+            "costBySource": {
+              "provider_reported": 0,
+              "registry_computed": 0,
+              "estimated": 0
+            },
+            "unpricedCalls": 1
+          },
+          {
+            "group": "alpha",
+            "calls": 5,
+            "promptTokens": 265,
+            "completionTokens": 145,
+            "cacheReadTokens": 11,
+            "cacheCreationTokens": 7,
+            "estimatedCostUsd": 1.76,
+            "costBySource": {
+              "provider_reported": 0.5,
+              "registry_computed": 1.25,
+              "estimated": 0.01
+            },
+            "unpricedCalls": 0
+          },
+          {
+            "group": "beta",
+            "calls": 2,
+            "promptTokens": 30,
+            "completionTokens": 20,
+            "cacheReadTokens": 0,
+            "cacheCreationTokens": 0,
+            "estimatedCostUsd": 0.0625,
+            "costBySource": {
+              "provider_reported": 0,
+              "registry_computed": 0,
+              "estimated": 0.0625
+            },
+            "unpricedCalls": 0
+          }
+        ]
+      },
+      {
+        "group_by": "service",
+        "groups": [
+          {
+            "group": "(unknown)",
+            "calls": 6,
+            "promptTokens": 330,
+            "completionTokens": 120,
+            "cacheReadTokens": 0,
+            "cacheCreationTokens": 0,
+            "estimatedCostUsd": 0.0625,
+            "costBySource": {
+              "provider_reported": 0,
+              "registry_computed": 0,
+              "estimated": 0.0625
+            },
+            "unpricedCalls": 0
+          },
+          {
+            "group": "svc-a",
+            "calls": 4,
+            "promptTokens": 260,
+            "completionTokens": 140,
+            "cacheReadTokens": 10,
+            "cacheCreationTokens": 5,
+            "estimatedCostUsd": 1.75,
+            "costBySource": {
+              "provider_reported": 0.5,
+              "registry_computed": 1.25,
+              "estimated": 0
+            },
+            "unpricedCalls": 0
+          },
+          {
+            "group": "svc-b",
+            "calls": 2,
+            "promptTokens": 15,
+            "completionTokens": 15,
+            "cacheReadTokens": 1,
+            "cacheCreationTokens": 2,
+            "estimatedCostUsd": null,
+            "costBySource": {
+              "provider_reported": 0,
+              "registry_computed": 0,
+              "estimated": 0.01
+            },
+            "unpricedCalls": 1
+          }
+        ]
+      }
+    ]
+  }
 }

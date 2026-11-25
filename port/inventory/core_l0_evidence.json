@@ -826,7 +826,7 @@
       "target": "l0.RetryPolicyConfig",
       "oracle": "differential",
       "positive": [
-        "TestKeptRequestAndObservabilityMatchReference"
+        "TestRetryPolicyConfigMatchesReference"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -850,7 +850,7 @@
       "target": "l0.CreateAPIRetryPolicy",
       "oracle": "differential",
       "positive": [
-        "TestKeptRequestAndObservabilityMatchReference"
+        "TestRetryPolicyConfigMatchesReference"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -862,7 +862,7 @@
       "target": "l0.CreateLLMRetryPolicy",
       "oracle": "differential",
       "positive": [
-        "TestKeptRequestAndObservabilityMatchReference"
+        "TestRetryPolicyConfigMatchesReference"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."
@@ -874,7 +874,7 @@
       "target": "l0.CreateRetryPolicy",
       "oracle": "differential",
       "positive": [
-        "TestKeptRequestAndObservabilityMatchReference"
+        "TestRetryPolicyConfigMatchesReference"
       ],
       "negative": [],
       "reason": "Differential reference parity against a956e0c8a fixtures."

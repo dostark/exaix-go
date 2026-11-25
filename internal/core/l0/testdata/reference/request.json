@@ -1,32 +1,3040 @@
 {
   "min_request_id_prefix_chars": 8,
-  "backoff_cases": [
+  "frontmatter_samples": [
     {
-      "base_ms": 1000,
-      "max_ms": 30000,
-      "multiplier": 2,
-      "jitter_factor": 0.25,
-      "attempt": 0,
-      "jitter_sample": 0.5,
-      "delay_ms": 1125
+      "trace_id": "11111111-2222-4333-8444-555555555555",
+      "created": "2026-01-02T03:04:05.000Z",
+      "status": "pending",
+      "priority": "normal",
+      "source": "cli",
+      "created_by": "user"
     },
     {
-      "base_ms": 1000,
-      "max_ms": 30000,
-      "multiplier": 2,
-      "jitter_factor": 0.25,
+      "trace_id": "11111111-2222-4333-8444-555555555555",
+      "created": "2026-01-02T03:04:05.000Z",
+      "status": "in_progress",
+      "priority": "high",
+      "agent_role": "coder",
+      "flow": "build",
+      "source": "cli",
+      "created_by": "user",
+      "portal": "main",
+      "allow_dynamic_routing": true,
+      "target_branch": "feat/x",
+      "model": "m",
+      "model_size": "L",
+      "preferred_provider": "anthropic",
+      "thinking": "auto",
+      "effort": "high",
+      "characteristics": [
+        "cheapest"
+      ],
+      "skills": [
+        "a",
+        "b"
+      ],
+      "tags": "single",
+      "subject": "Subject",
+      "assessed_at": "2026-01-02T03:04:06.000Z",
+      "clarification_session_path": "r_clarification.json",
+      "acceptance_criteria": [
+        "done"
+      ],
+      "expected_outcomes": [
+        "out"
+      ],
+      "scope": {
+        "include": [
+          "src"
+        ],
+        "exclude": [
+          "dist"
+        ]
+      },
+      "scenario_id": "s1",
+      "step_id": "st1",
+      "recording_lanes": false,
+      "plan_context_ref": ".exa/PlanContext/p.md"
+    },
+    {
+      "trace_id": "11111111-2222-4333-8444-555555555555",
+      "created": "2026-01-02T03:04:05.000Z",
+      "status": "completed",
+      "priority": "low",
+      "source": "api",
+      "created_by": "bot",
+      "thinking": true,
+      "skills": "a,b"
+    }
+  ],
+  "parsed_file_samples": [
+    {
+      "frontmatter": {
+        "trace_id": "11111111-2222-4333-8444-555555555555",
+        "created": "2026-01-02T03:04:05.000Z",
+        "status": "pending",
+        "priority": "normal",
+        "source": "cli",
+        "created_by": "user"
+      },
+      "body": "",
+      "rawContent": "---\ntrace_id: 11111111-2222-4333-8444-555555555555\n---\n"
+    },
+    {
+      "frontmatter": {
+        "trace_id": "11111111-2222-4333-8444-555555555555",
+        "created": "2026-01-02T03:04:05.000Z",
+        "status": "in_progress",
+        "priority": "high",
+        "agent_role": "coder",
+        "flow": "build",
+        "source": "cli",
+        "created_by": "user",
+        "portal": "main",
+        "allow_dynamic_routing": true,
+        "target_branch": "feat/x",
+        "model": "m",
+        "model_size": "L",
+        "preferred_provider": "anthropic",
+        "thinking": "auto",
+        "effort": "high",
+        "characteristics": [
+          "cheapest"
+        ],
+        "skills": [
+          "a",
+          "b"
+        ],
+        "tags": "single",
+        "subject": "Subject",
+        "assessed_at": "2026-01-02T03:04:06.000Z",
+        "clarification_session_path": "r_clarification.json",
+        "acceptance_criteria": [
+          "done"
+        ],
+        "expected_outcomes": [
+          "out"
+        ],
+        "scope": {
+          "include": [
+            "src"
+          ],
+          "exclude": [
+            "dist"
+          ]
+        },
+        "scenario_id": "s1",
+        "step_id": "st1",
+        "recording_lanes": false,
+        "plan_context_ref": ".exa/PlanContext/p.md"
+      },
+      "body": "# Body\nText\n",
+      "rawContent": "---\ntrace_id: 11111111-2222-4333-8444-555555555555\n---\n"
+    },
+    {
+      "frontmatter": {
+        "trace_id": "11111111-2222-4333-8444-555555555555",
+        "created": "2026-01-02T03:04:05.000Z",
+        "status": "completed",
+        "priority": "low",
+        "source": "api",
+        "created_by": "bot",
+        "thinking": true,
+        "skills": "a,b"
+      },
+      "body": "# Body\nText\n",
+      "rawContent": "---\ntrace_id: 11111111-2222-4333-8444-555555555555\n---\n"
+    }
+  ],
+  "cancel_result_samples": [
+    {
+      "trace_id": "11111111-2222-4333-8444-555555555555",
+      "filename": "request-1.md",
+      "previous_status": "pending",
+      "status": "cancelled"
+    }
+  ],
+  "retry_samples": {
+    "context": [
+      {
+        "attempt": 1,
+        "elapsedMs": 1200,
+        "error": "rate limit",
+        "delayMs": 1000,
+        "temperature": 0.7
+      }
+    ],
+    "result": [
+      {
+        "success": true,
+        "value": "ok",
+        "totalAttempts": 1,
+        "totalTimeMs": 5,
+        "retryHistory": []
+      },
+      {
+        "success": false,
+        "error": "timeout",
+        "totalAttempts": 2,
+        "totalTimeMs": 1500,
+        "retryHistory": [
+          {
+            "attempt": 0,
+            "error": "timeout",
+            "errorType": "TimeoutError",
+            "delayMs": 0,
+            "temperature": 0.7,
+            "timestamp": "2026-01-02T03:04:05.000Z"
+          }
+        ]
+      }
+    ]
+  },
+  "retry_configs": [
+    {
+      "input": {},
+      "valid": true,
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      }
+    },
+    {
+      "input": {
+        "maxRetries": 0
+      },
+      "valid": true,
+      "config": {
+        "maxRetries": 0,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      }
+    },
+    {
+      "input": {
+        "maxRetries": 10,
+        "initialDelayMs": 60000,
+        "maxDelayMs": 300000,
+        "backoffMultiplier": 5,
+        "jitterFactor": 1
+      },
+      "valid": true,
+      "config": {
+        "maxRetries": 10,
+        "initialDelayMs": 60000,
+        "maxDelayMs": 300000,
+        "backoffMultiplier": 5,
+        "jitterFactor": 1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      }
+    },
+    {
+      "input": {
+        "maxRetries": 2.5,
+        "backoffMultiplier": 1.5,
+        "jitterFactor": 0.3
+      },
+      "valid": true,
+      "config": {
+        "maxRetries": 2.5,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 1.5,
+        "jitterFactor": 0.3,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      }
+    },
+    {
+      "input": {
+        "temperatureIncrement": 0.5,
+        "maxTemperature": 2
+      },
+      "valid": true,
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.5,
+        "maxTemperature": 2
+      }
+    },
+    {
+      "input": {
+        "retryableErrors": [
+          "CustomError"
+        ]
+      },
+      "valid": true,
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "CustomError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      }
+    },
+    {
+      "input": {
+        "retryableErrors": []
+      },
+      "valid": true,
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      }
+    },
+    {
+      "input": {
+        "maxRetries": 11
+      },
+      "valid": false
+    },
+    {
+      "input": {
+        "maxRetries": -1
+      },
+      "valid": false
+    },
+    {
+      "input": {
+        "initialDelayMs": 0
+      },
+      "valid": false
+    },
+    {
+      "input": {
+        "initialDelayMs": 60001
+      },
+      "valid": false
+    },
+    {
+      "input": {
+        "maxDelayMs": 300001
+      },
+      "valid": false
+    },
+    {
+      "input": {
+        "maxDelayMs": 0
+      },
+      "valid": false
+    },
+    {
+      "input": {
+        "backoffMultiplier": 0.9
+      },
+      "valid": false
+    },
+    {
+      "input": {
+        "backoffMultiplier": 5.1
+      },
+      "valid": false
+    },
+    {
+      "input": {
+        "jitterFactor": 1.1
+      },
+      "valid": false
+    },
+    {
+      "input": {
+        "jitterFactor": -0.1
+      },
+      "valid": false
+    },
+    {
+      "input": {
+        "temperatureIncrement": 0.6
+      },
+      "valid": false
+    },
+    {
+      "input": {
+        "maxTemperature": 2.1
+      },
+      "valid": false
+    },
+    {
+      "input": {
+        "maxTemperature": -1
+      },
+      "valid": false
+    }
+  ],
+  "retry_presets": {
+    "default": {
+      "maxRetries": 3,
+      "initialDelayMs": 1000,
+      "maxDelayMs": 30000,
+      "backoffMultiplier": 2,
+      "jitterFactor": 0.1,
+      "retryableErrors": [
+        "NetworkError",
+        "TimeoutError",
+        "RateLimitError",
+        "InternalServerError",
+        "ServiceUnavailableError",
+        "GatewayTimeoutError"
+      ],
+      "temperatureIncrement": 0.1,
+      "maxTemperature": 1
+    },
+    "llm": {
+      "maxRetries": 3,
+      "initialDelayMs": 1000,
+      "maxDelayMs": 30000,
+      "backoffMultiplier": 2,
+      "jitterFactor": 0.2,
+      "retryableErrors": [
+        "NetworkError",
+        "TimeoutError",
+        "RateLimitError",
+        "InternalServerError",
+        "ServiceUnavailableError",
+        "GatewayTimeoutError"
+      ],
+      "temperatureIncrement": 0.1,
+      "maxTemperature": 1.2
+    },
+    "api": {
+      "maxRetries": 5,
+      "initialDelayMs": 500,
+      "maxDelayMs": 60000,
+      "backoffMultiplier": 2,
+      "jitterFactor": 0.1,
+      "retryableErrors": [
+        "NetworkError",
+        "TimeoutError",
+        "RateLimitError",
+        "InternalServerError",
+        "ServiceUnavailableError",
+        "GatewayTimeoutError"
+      ],
+      "temperatureIncrement": 0,
+      "maxTemperature": 0
+    }
+  },
+  "retry_delays": [
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 0,
+      "jitter_sample": 0,
+      "delay_ms": 500
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 0,
+      "jitter_sample": 0.25,
+      "delay_ms": 512
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 0,
+      "jitter_sample": 0.5,
+      "delay_ms": 525
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 0,
+      "jitter_sample": 0.999,
+      "delay_ms": 549
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 1,
+      "jitter_sample": 0,
+      "delay_ms": 1000
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 1,
+      "jitter_sample": 0.25,
+      "delay_ms": 1025
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 1,
+      "jitter_sample": 0.5,
+      "delay_ms": 1050
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 1,
+      "jitter_sample": 0.999,
+      "delay_ms": 1099
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 2,
+      "jitter_sample": 0,
+      "delay_ms": 2000
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 2,
+      "jitter_sample": 0.25,
+      "delay_ms": 2050
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 2,
+      "jitter_sample": 0.5,
+      "delay_ms": 2100
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 2,
+      "jitter_sample": 0.999,
+      "delay_ms": 2199
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
       "attempt": 3,
+      "jitter_sample": 0,
+      "delay_ms": 4000
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 3,
+      "jitter_sample": 0.25,
+      "delay_ms": 4100
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 3,
+      "jitter_sample": 0.5,
+      "delay_ms": 4200
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 3,
+      "jitter_sample": 0.999,
+      "delay_ms": 4399
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 5,
+      "jitter_sample": 0,
+      "delay_ms": 16000
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 5,
+      "jitter_sample": 0.25,
+      "delay_ms": 16400
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 5,
+      "jitter_sample": 0.5,
+      "delay_ms": 16800
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 5,
+      "jitter_sample": 0.999,
+      "delay_ms": 17598
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 8,
+      "jitter_sample": 0,
+      "delay_ms": 30000
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 8,
+      "jitter_sample": 0.25,
+      "delay_ms": 30750
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 8,
+      "jitter_sample": 0.5,
+      "delay_ms": 31500
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 8,
+      "jitter_sample": 0.999,
+      "delay_ms": 32997
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 12,
+      "jitter_sample": 0,
+      "delay_ms": 30000
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 12,
+      "jitter_sample": 0.25,
+      "delay_ms": 30750
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 12,
+      "jitter_sample": 0.5,
+      "delay_ms": 31500
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 12,
+      "jitter_sample": 0.999,
+      "delay_ms": 32997
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 500,
+        "maxDelayMs": 60000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 0,
+      "jitter_sample": 0,
+      "delay_ms": 250
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 500,
+        "maxDelayMs": 60000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 0,
+      "jitter_sample": 0.25,
+      "delay_ms": 256
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 500,
+        "maxDelayMs": 60000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 0,
+      "jitter_sample": 0.5,
+      "delay_ms": 262
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 500,
+        "maxDelayMs": 60000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 0,
+      "jitter_sample": 0.999,
+      "delay_ms": 274
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 500,
+        "maxDelayMs": 60000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 1,
+      "jitter_sample": 0,
+      "delay_ms": 500
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 500,
+        "maxDelayMs": 60000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 1,
+      "jitter_sample": 0.25,
+      "delay_ms": 512
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 500,
+        "maxDelayMs": 60000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 1,
+      "jitter_sample": 0.5,
+      "delay_ms": 525
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 500,
+        "maxDelayMs": 60000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 1,
+      "jitter_sample": 0.999,
+      "delay_ms": 549
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 500,
+        "maxDelayMs": 60000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 2,
+      "jitter_sample": 0,
+      "delay_ms": 1000
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 500,
+        "maxDelayMs": 60000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 2,
+      "jitter_sample": 0.25,
+      "delay_ms": 1025
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 500,
+        "maxDelayMs": 60000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 2,
+      "jitter_sample": 0.5,
+      "delay_ms": 1050
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 500,
+        "maxDelayMs": 60000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 2,
+      "jitter_sample": 0.999,
+      "delay_ms": 1099
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 500,
+        "maxDelayMs": 60000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 3,
+      "jitter_sample": 0,
+      "delay_ms": 2000
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 500,
+        "maxDelayMs": 60000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 3,
+      "jitter_sample": 0.25,
+      "delay_ms": 2050
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 500,
+        "maxDelayMs": 60000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 3,
+      "jitter_sample": 0.5,
+      "delay_ms": 2100
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 500,
+        "maxDelayMs": 60000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 3,
+      "jitter_sample": 0.999,
+      "delay_ms": 2199
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 500,
+        "maxDelayMs": 60000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 5,
       "jitter_sample": 0,
       "delay_ms": 8000
     },
     {
-      "base_ms": 1000,
-      "max_ms": 30000,
-      "multiplier": 2,
-      "jitter_factor": 0.25,
-      "attempt": 6,
-      "jitter_sample": 1,
-      "delay_ms": 37500
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 500,
+        "maxDelayMs": 60000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 5,
+      "jitter_sample": 0.25,
+      "delay_ms": 8200
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 500,
+        "maxDelayMs": 60000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 5,
+      "jitter_sample": 0.5,
+      "delay_ms": 8400
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 500,
+        "maxDelayMs": 60000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 5,
+      "jitter_sample": 0.999,
+      "delay_ms": 8799
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 500,
+        "maxDelayMs": 60000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 8,
+      "jitter_sample": 0,
+      "delay_ms": 60000
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 500,
+        "maxDelayMs": 60000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 8,
+      "jitter_sample": 0.25,
+      "delay_ms": 61500
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 500,
+        "maxDelayMs": 60000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 8,
+      "jitter_sample": 0.5,
+      "delay_ms": 63000
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 500,
+        "maxDelayMs": 60000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 8,
+      "jitter_sample": 0.999,
+      "delay_ms": 65994
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 500,
+        "maxDelayMs": 60000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 12,
+      "jitter_sample": 0,
+      "delay_ms": 60000
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 500,
+        "maxDelayMs": 60000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 12,
+      "jitter_sample": 0.25,
+      "delay_ms": 61500
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 500,
+        "maxDelayMs": 60000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 12,
+      "jitter_sample": 0.5,
+      "delay_ms": 63000
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 500,
+        "maxDelayMs": 60000,
+        "backoffMultiplier": 2,
+        "jitterFactor": 0.1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 12,
+      "jitter_sample": 0.999,
+      "delay_ms": 65994
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 1.5,
+        "jitterFactor": 0.3,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 0,
+      "jitter_sample": 0,
+      "delay_ms": 666
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 1.5,
+        "jitterFactor": 0.3,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 0,
+      "jitter_sample": 0.25,
+      "delay_ms": 716
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 1.5,
+        "jitterFactor": 0.3,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 0,
+      "jitter_sample": 0.5,
+      "delay_ms": 766
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 1.5,
+        "jitterFactor": 0.3,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 0,
+      "jitter_sample": 0.999,
+      "delay_ms": 866
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 1.5,
+        "jitterFactor": 0.3,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 1,
+      "jitter_sample": 0,
+      "delay_ms": 1000
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 1.5,
+        "jitterFactor": 0.3,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 1,
+      "jitter_sample": 0.25,
+      "delay_ms": 1075
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 1.5,
+        "jitterFactor": 0.3,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 1,
+      "jitter_sample": 0.5,
+      "delay_ms": 1150
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 1.5,
+        "jitterFactor": 0.3,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 1,
+      "jitter_sample": 0.999,
+      "delay_ms": 1299
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 1.5,
+        "jitterFactor": 0.3,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 2,
+      "jitter_sample": 0,
+      "delay_ms": 1500
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 1.5,
+        "jitterFactor": 0.3,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 2,
+      "jitter_sample": 0.25,
+      "delay_ms": 1612
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 1.5,
+        "jitterFactor": 0.3,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 2,
+      "jitter_sample": 0.5,
+      "delay_ms": 1725
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 1.5,
+        "jitterFactor": 0.3,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 2,
+      "jitter_sample": 0.999,
+      "delay_ms": 1949
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 1.5,
+        "jitterFactor": 0.3,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 3,
+      "jitter_sample": 0,
+      "delay_ms": 2250
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 1.5,
+        "jitterFactor": 0.3,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 3,
+      "jitter_sample": 0.25,
+      "delay_ms": 2418
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 1.5,
+        "jitterFactor": 0.3,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 3,
+      "jitter_sample": 0.5,
+      "delay_ms": 2587
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 1.5,
+        "jitterFactor": 0.3,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 3,
+      "jitter_sample": 0.999,
+      "delay_ms": 2924
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 1.5,
+        "jitterFactor": 0.3,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 5,
+      "jitter_sample": 0,
+      "delay_ms": 5062
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 1.5,
+        "jitterFactor": 0.3,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 5,
+      "jitter_sample": 0.25,
+      "delay_ms": 5442
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 1.5,
+        "jitterFactor": 0.3,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 5,
+      "jitter_sample": 0.5,
+      "delay_ms": 5821
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 1.5,
+        "jitterFactor": 0.3,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 5,
+      "jitter_sample": 0.999,
+      "delay_ms": 6579
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 1.5,
+        "jitterFactor": 0.3,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 8,
+      "jitter_sample": 0,
+      "delay_ms": 17085
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 1.5,
+        "jitterFactor": 0.3,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 8,
+      "jitter_sample": 0.25,
+      "delay_ms": 18367
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 1.5,
+        "jitterFactor": 0.3,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 8,
+      "jitter_sample": 0.5,
+      "delay_ms": 19648
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 1.5,
+        "jitterFactor": 0.3,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 8,
+      "jitter_sample": 0.999,
+      "delay_ms": 22206
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 1.5,
+        "jitterFactor": 0.3,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 12,
+      "jitter_sample": 0,
+      "delay_ms": 30000
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 1.5,
+        "jitterFactor": 0.3,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 12,
+      "jitter_sample": 0.25,
+      "delay_ms": 32250
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 1.5,
+        "jitterFactor": 0.3,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 12,
+      "jitter_sample": 0.5,
+      "delay_ms": 34500
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 1000,
+        "maxDelayMs": 30000,
+        "backoffMultiplier": 1.5,
+        "jitterFactor": 0.3,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 12,
+      "jitter_sample": 0.999,
+      "delay_ms": 38991
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 7,
+        "maxDelayMs": 100,
+        "backoffMultiplier": 3,
+        "jitterFactor": 1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 0,
+      "jitter_sample": 0,
+      "delay_ms": 2
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 7,
+        "maxDelayMs": 100,
+        "backoffMultiplier": 3,
+        "jitterFactor": 1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 0,
+      "jitter_sample": 0.25,
+      "delay_ms": 2
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 7,
+        "maxDelayMs": 100,
+        "backoffMultiplier": 3,
+        "jitterFactor": 1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 0,
+      "jitter_sample": 0.5,
+      "delay_ms": 3
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 7,
+        "maxDelayMs": 100,
+        "backoffMultiplier": 3,
+        "jitterFactor": 1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 0,
+      "jitter_sample": 0.999,
+      "delay_ms": 4
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 7,
+        "maxDelayMs": 100,
+        "backoffMultiplier": 3,
+        "jitterFactor": 1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 1,
+      "jitter_sample": 0,
+      "delay_ms": 7
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 7,
+        "maxDelayMs": 100,
+        "backoffMultiplier": 3,
+        "jitterFactor": 1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 1,
+      "jitter_sample": 0.25,
+      "delay_ms": 8
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 7,
+        "maxDelayMs": 100,
+        "backoffMultiplier": 3,
+        "jitterFactor": 1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 1,
+      "jitter_sample": 0.5,
+      "delay_ms": 10
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 7,
+        "maxDelayMs": 100,
+        "backoffMultiplier": 3,
+        "jitterFactor": 1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 1,
+      "jitter_sample": 0.999,
+      "delay_ms": 13
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 7,
+        "maxDelayMs": 100,
+        "backoffMultiplier": 3,
+        "jitterFactor": 1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 2,
+      "jitter_sample": 0,
+      "delay_ms": 21
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 7,
+        "maxDelayMs": 100,
+        "backoffMultiplier": 3,
+        "jitterFactor": 1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 2,
+      "jitter_sample": 0.25,
+      "delay_ms": 26
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 7,
+        "maxDelayMs": 100,
+        "backoffMultiplier": 3,
+        "jitterFactor": 1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 2,
+      "jitter_sample": 0.5,
+      "delay_ms": 31
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 7,
+        "maxDelayMs": 100,
+        "backoffMultiplier": 3,
+        "jitterFactor": 1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 2,
+      "jitter_sample": 0.999,
+      "delay_ms": 41
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 7,
+        "maxDelayMs": 100,
+        "backoffMultiplier": 3,
+        "jitterFactor": 1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 3,
+      "jitter_sample": 0,
+      "delay_ms": 63
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 7,
+        "maxDelayMs": 100,
+        "backoffMultiplier": 3,
+        "jitterFactor": 1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 3,
+      "jitter_sample": 0.25,
+      "delay_ms": 78
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 7,
+        "maxDelayMs": 100,
+        "backoffMultiplier": 3,
+        "jitterFactor": 1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 3,
+      "jitter_sample": 0.5,
+      "delay_ms": 94
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 7,
+        "maxDelayMs": 100,
+        "backoffMultiplier": 3,
+        "jitterFactor": 1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 3,
+      "jitter_sample": 0.999,
+      "delay_ms": 125
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 7,
+        "maxDelayMs": 100,
+        "backoffMultiplier": 3,
+        "jitterFactor": 1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 5,
+      "jitter_sample": 0,
+      "delay_ms": 100
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 7,
+        "maxDelayMs": 100,
+        "backoffMultiplier": 3,
+        "jitterFactor": 1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 5,
+      "jitter_sample": 0.25,
+      "delay_ms": 125
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 7,
+        "maxDelayMs": 100,
+        "backoffMultiplier": 3,
+        "jitterFactor": 1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 5,
+      "jitter_sample": 0.5,
+      "delay_ms": 150
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 7,
+        "maxDelayMs": 100,
+        "backoffMultiplier": 3,
+        "jitterFactor": 1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 5,
+      "jitter_sample": 0.999,
+      "delay_ms": 199
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 7,
+        "maxDelayMs": 100,
+        "backoffMultiplier": 3,
+        "jitterFactor": 1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 8,
+      "jitter_sample": 0,
+      "delay_ms": 100
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 7,
+        "maxDelayMs": 100,
+        "backoffMultiplier": 3,
+        "jitterFactor": 1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 8,
+      "jitter_sample": 0.25,
+      "delay_ms": 125
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 7,
+        "maxDelayMs": 100,
+        "backoffMultiplier": 3,
+        "jitterFactor": 1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 8,
+      "jitter_sample": 0.5,
+      "delay_ms": 150
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 7,
+        "maxDelayMs": 100,
+        "backoffMultiplier": 3,
+        "jitterFactor": 1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 8,
+      "jitter_sample": 0.999,
+      "delay_ms": 199
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 7,
+        "maxDelayMs": 100,
+        "backoffMultiplier": 3,
+        "jitterFactor": 1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 12,
+      "jitter_sample": 0,
+      "delay_ms": 100
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 7,
+        "maxDelayMs": 100,
+        "backoffMultiplier": 3,
+        "jitterFactor": 1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 12,
+      "jitter_sample": 0.25,
+      "delay_ms": 125
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 7,
+        "maxDelayMs": 100,
+        "backoffMultiplier": 3,
+        "jitterFactor": 1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 12,
+      "jitter_sample": 0.5,
+      "delay_ms": 150
+    },
+    {
+      "config": {
+        "maxRetries": 3,
+        "initialDelayMs": 7,
+        "maxDelayMs": 100,
+        "backoffMultiplier": 3,
+        "jitterFactor": 1,
+        "retryableErrors": [
+          "NetworkError",
+          "TimeoutError",
+          "RateLimitError",
+          "InternalServerError",
+          "ServiceUnavailableError",
+          "GatewayTimeoutError"
+        ],
+        "temperatureIncrement": 0.1,
+        "maxTemperature": 1
+      },
+      "attempt": 12,
+      "jitter_sample": 0.999,
+      "delay_ms": 199
+    }
+  ],
+  "milestone_projections": [
+    {
+      "milestone": {
+        "milestoneId": "11111111-2222-4333-8444-555555555555",
+        "traceId": "trace-1",
+        "milestoneType": "flow.started",
+        "requiresAttention": false,
+        "occurredAt": "2026-01-02T03:04:05.000Z",
+        "summary": "Flow started"
+      },
+      "event": {
+        "eventId": "99999999-8888-4777-8666-555555555555",
+        "traceId": "trace-1",
+        "timestamp": "2026-06-01T00:00:00.000Z",
+        "type": "milestone",
+        "payload": {
+          "milestoneId": "11111111-2222-4333-8444-555555555555",
+          "traceId": "trace-1",
+          "milestoneType": "flow.started",
+          "requiresAttention": false,
+          "occurredAt": "2026-01-02T03:04:05.000Z",
+          "summary": "Flow started"
+        }
+      }
+    },
+    {
+      "milestone": {
+        "milestoneId": "11111111-2222-4333-8444-555555555555",
+        "traceId": "trace-2",
+        "milestoneType": "approval.gate.entered",
+        "requiresAttention": true,
+        "attentionReason": "Needs approval",
+        "progressHint": {
+          "stepsCompleted": 2,
+          "stepsTotal": 5,
+          "currentStepLabel": "review"
+        },
+        "occurredAt": "2026-01-02T03:04:06.000Z",
+        "summary": "Waiting for approval"
+      },
+      "event": {
+        "eventId": "99999999-8888-4777-8666-555555555555",
+        "traceId": "trace-2",
+        "timestamp": "2026-06-01T00:00:00.000Z",
+        "type": "milestone",
+        "payload": {
+          "milestoneId": "11111111-2222-4333-8444-555555555555",
+          "traceId": "trace-2",
+          "milestoneType": "approval.gate.entered",
+          "requiresAttention": true,
+          "attentionReason": "Needs approval",
+          "progressHint": {
+            "stepsCompleted": 2,
+            "stepsTotal": 5,
+            "currentStepLabel": "review"
+          },
+          "occurredAt": "2026-01-02T03:04:06.000Z",
+          "summary": "Waiting for approval"
+        }
+      }
+    },
+    {
+      "milestone": {
+        "milestoneId": "11111111-2222-4333-8444-555555555555",
+        "traceId": "trace-3",
+        "milestoneType": "flow.step.completed",
+        "requiresAttention": false,
+        "progressHint": {
+          "stepsTotal": 3
+        },
+        "occurredAt": "2026-01-02T03:04:07.000Z",
+        "summary": "Step done"
+      },
+      "event": {
+        "eventId": "99999999-8888-4777-8666-555555555555",
+        "traceId": "trace-3",
+        "timestamp": "2026-06-01T00:00:00.000Z",
+        "type": "milestone",
+        "payload": {
+          "milestoneId": "11111111-2222-4333-8444-555555555555",
+          "traceId": "trace-3",
+          "milestoneType": "flow.step.completed",
+          "requiresAttention": false,
+          "progressHint": {
+            "stepsTotal": 3
+          },
+          "occurredAt": "2026-01-02T03:04:07.000Z",
+          "summary": "Step done"
+        }
+      }
     }
   ]
 }
