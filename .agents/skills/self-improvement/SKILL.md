@@ -160,10 +160,9 @@ Position in the loop — this skill is the terminal step:
      "Phase-doc status hygiene" below. This is the most common gap this retro finds: the
      last step lands its own `✅` marker, but the top-line status never moves and stays
      `🚧 Planning` or `🚧 In Progress`.
-   - **Reconcile `exaix-dev-docs/planning/PHASE_REGISTRY.md` with the terminal verdict**:
-     remove a completed phase from the open and recommended-pickup rows, add or refresh its
-     completed-history entry, and search the registry for stale occurrences of the phase ID
-     before declaring the retro complete.
+   - **Leave `exaix-dev-docs/planning/PHASE_REGISTRY.md` untouched.** It is a pickup-order
+     reference, not a live tracker, and a completed phase is found through its frontmatter
+     `status: COMPLETED`. Edit the registry only when the owner asks for that edit.
    - Append a short `## Retrospective (self-improvement-retro)` section to the phase
      planning document: the four answers condensed, a findings table (finding → fix →
      status) and what the next phase should do differently. Keep it near 15 lines. The
