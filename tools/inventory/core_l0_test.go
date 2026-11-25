@@ -184,7 +184,7 @@ func TestCoreL0ConfigKeysAreWellFormedAndUnique(t *testing.T) {
 
 // completedCoreL0Steps lists the steps whose kept targets must exist in the Go tree.
 func completedCoreL0Steps() map[int]bool {
-	return map[int]bool{3: true, 4: true, 5: true, 6: true}
+	return map[int]bool{3: true, 4: true, 5: true, 6: true, 7: true}
 }
 
 func declaredNames(t *testing.T, dir string) map[string]bool {
@@ -252,5 +252,55 @@ func TestCoreL0KeptTargetsExistForCompletedSteps(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Fatal("no completed kept entry was checked")
+	}
+}
+
+// declaredTestNames returns the names of the test and fuzz functions of a directory.
+func declaredTestNames(t *testing.T, dir string) map[string]bool {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, "*_test.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{}
+	for _, file := range files {
+		parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decl := range parsed.Decls {
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil {
+				names[fn.Name.Name] = true
+			}
+		}
+	}
+	return names
+}
+
+func TestCoreL0RedesignReplacementsAndSpecTestsExistForCompletedSteps(t *testing.T) {
+	root := repoRoot(t)
+	inv, err := loadInventory(filepath.Join(root, "port", "inventory", "core-l0.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l0Dir := filepath.Join(root, "internal", "core", "l0")
+	declared := declaredNames(t, l0Dir)
+	tests := declaredTestNames(t, l0Dir)
+	checked := 0
+	for _, item := range inv.Entries {
+		if item.Class != classRedesign || !completedCoreL0Steps()[item.Step] {
+			continue
+		}
+		pkg, name, ok := strings.Cut(item.Evidence.Replacement, ".")
+		if !ok || pkg != "l0" || !declared[name] {
+			t.Errorf("%s#%s: replacement %s is not declared", item.Module, item.Symbol, item.Evidence.Replacement)
+		}
+		if !tests[item.Evidence.SpecTest] {
+			t.Errorf("%s#%s: spec test %s does not exist", item.Module, item.Symbol, item.Evidence.SpecTest)
+		}
+		checked++
+	}
+	if checked == 0 {
+		t.Fatal("no completed redesign entry was checked")
 	}
 }
