@@ -184,7 +184,7 @@ func TestCoreL0ConfigKeysAreWellFormedAndUnique(t *testing.T) {
 
 // completedCoreL0Steps lists the steps whose kept targets must exist in the Go tree.
 func completedCoreL0Steps() map[int]bool {
-	return map[int]bool{3: true, 4: true, 5: true, 6: true, 7: true, 8: true}
+	return map[int]bool{3: true, 4: true, 5: true, 6: true, 7: true, 8: true, 9: true}
 }
 
 func declaredNames(t *testing.T, dir string) map[string]bool {
