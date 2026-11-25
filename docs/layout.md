@@ -30,6 +30,28 @@ organization, the module with its import graph, and not a workspace of separate 
 - **No name carried over.** The layout is named for what each tree does. It does not mirror
   the directory names of another implementation, so the module can stand alone.
 
+## The core Layer 0 package
+
+`internal/core/l0` holds the pure rules that other code builds on. It has no sub-package. It is
+organized by file, one file per domain.
+
+| File group | Content |
+| --- | --- |
+| `data_*.go`, `vocabulary.go`, `tool_aliases.go`, `json_extract.go` | The kept plain data types with JSON forms, the enums with parsers, and the tool name helpers. |
+| `errors.go` | Error kinds that work with `errors.Is` and `errors.As`. |
+| `func_*.go`, `portal_knowledge_*.go`, `parsing.go` | Prompt and skill rendering, flow transforms, JSON repair, redaction, the code response parser, portal knowledge scoring and the request frontmatter parser. |
+| `cost.go`, `capabilities.go`, `request.go`, `retry.go`, `observability.go` | Cost arithmetic, edition tier eligibility, request types, the retry delay and the milestone projection. |
+| `run_state.go`, `decision.go`, `policy.go`, `effect.go`, `evidence.go`, `escalation.go`, `dispatch.go` | The [Factory rules](factory-model.md#factory-rules). |
+
+- **Facts come in as arguments.** A function reads no clock, file, environment variable or random
+  source. The caller passes the journal events, the identifiers, the time and the random values.
+- **Reference fixtures prove parity.** `internal/core/l0/testdata/reference` holds the expected
+  results that the tests compare with the output of the functions. A manifest records the SHA-256 digest of each fixture file.
+- **One extra module.** The portal knowledge functions normalize text with
+  `golang.org/x/text/unicode/norm`. [Dependencies](dependencies.md) records the decision.
+- **Service interfaces do not live here.** An interface appears in the package of its first
+  consumer. [The Layer 0 inventory](../port/inventory/core-l0.json) lists each moved export with its target stage.
+
 ## The schemas package
 
 `internal/schemas` holds the data types and bounded decoders for Exaix formats and the

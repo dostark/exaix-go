@@ -113,6 +113,42 @@ boundary assigns `operator_authored`, from an authenticated operator source. A d
 before the classification existed decodes as `untrusted`, so a missing field fails closed.
 Authorization of retrieval stays with the consuming memory boundary.
 
+## Factory rules
+
+The `internal/core/l0` package holds the pure rules over the Factory data. A rule reads the
+journal events of a record, the verified facts of the caller and a clock value, and it returns
+journal events, a security event or a typed error. It reads no file and no clock. The caller
+supplies the digest of each content file, so every returned event passes `schemas.DecodeFactoryEvent`
+and every security event passes `schemas.DecodeSecurityEvent`.
+
+| Rule | Function | Result |
+| --- | --- | --- |
+| Run state | `FoldRunState`, `TransitionRunState` | The state of a run from its events, starting at `queued`, and the `factory.run.state_changed` event of a legal move. A move after `integrated` or `cancelled` fails. `escalated` and `failed` have no move. |
+| Decision | `ConsumeDecision` | The `factory.decision.consumed` event of an approved decision that matches the expected run, gate and scope. A second consumption fails. A missing decision never grants consent. |
+| Approval grant | `FoldApprovalGrant`, `ConsumeApprovalGrant` | The grant state from its events and the clock. A grant that is revoked, expired or consumed fails, and so does a grant that binds another operation, tenant, resource, policy revision or digest. |
+| Policy | `EvaluatePolicy`, `MatchResourcePattern` | `denied`, `approval_required` or `approved` and a security event. See the stages below. |
+| Effect | `DeriveIdempotencyKey`, `FoldEffectState`, `PlanEffectDispatch`, `RecordEffectOutcome`, `ReconcileEffect` | A key that hashes length prefixed fields, and the effect events. A finished effect returns its recorded result. An interrupted effect or an effect with an unknown outcome parks, and only a reconciliation receipt settles it. |
+| Evidence | `VerifyIntegrationEvidence` | A verdict. Each criterion needs a passing record of its check kind on the exact target base and candidate tree. Evidence of another base or tree is stale and rejects the candidate. Judged checks alone never satisfy integration. |
+| Escalation | `RaiseEscalation`, `ResolveEscalationAndResume` | The `parked` event, and the events of a resolution. An approved decision resumes the run after the authority, the policy and the grant are checked again. A rejected decision cancels the run. A blocked resume has no events. |
+| Dispatch | `EvaluateDispatch` | `allowed`, `queued`, `blocked_policy`, `blocked_budget` or `blocked_grant`. A child run never uses an approval of its parent or of a sibling. |
+
+`EvaluatePolicy` works in three stages:
+
+1. **Authority.** The envelope digest of the binding record must match the raw envelope. The
+   principal, tenant, resource and action must be present and registered. The resource must
+   belong to the tenant, its generation and the policy revision must be current, and a delegated
+   request must stay inside the delegated actions and resources. A failure here is a denial that no
+   approval can override.
+1. **Policy rules.** Rules of the `security`, `repository` and `integration` namespaces apply
+   by action and resource pattern. A deny rule beats an ask rule, an ask rule beats an allow rule,
+   and the default outcome covers a request that no rule matches. A malformed pattern denies.
+1. **Gates and profile.** Plan approval by automation needs the repository opt in and a critic review, and it
+   never covers a privileged action. A privileged action in a shared or regulated deployment needs a
+   person to approve it. The integration gate needs a person who is not the run requester.
+
+A resource pattern is an exact resource, `*`, or whole segments followed by `/*`. Matching is case
+sensitive. An empty text, an empty or `..` segment, a NUL byte and a wildcard anywhere else are errors.
+
 ## Security and the Factory lifecycle
 
 Every change has three design inputs: the Exaix behavior it preserves, the Factory
