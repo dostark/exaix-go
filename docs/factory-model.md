@@ -201,6 +201,26 @@ and every security event passes `schemas.DecodeSecurityEvent`.
 A resource pattern is an exact resource, `*`, or whole segments followed by `/*`. Matching is case
 sensitive. An empty text, an empty or `..` segment, a NUL byte and a wildcard anywhere else are errors.
 
+### Protected release
+
+`l1.TrustedDispatch` binds one activated policy to one host-verified dispatch identity. The
+binding names the tenant, resource, run, attempt, generation, decision, expected operation and
+the remaining policy inputs. `NewTrustedDispatch` rejects a tenant mismatch or a policy revision
+that differs from the activated snapshot.
+
+`ReleaseAfterAudit` builds the evaluator input from that binding. It never accepts a ready-made
+decision or a caller-asserted verification flag. It overwrites the authority revision with the
+activated revision. For a child run it derives the decision reference and the approver from the
+child decision and requires the child run identity. Only `DispatchAllowed` proceeds. A queued,
+denied, unresolved or budget-blocked dispatch withholds the effect.
+
+On an allow the adapter encodes `factory.security.evaluated` with the exact tenant, resource,
+run, attempt, generation, revision and operation identity. The audit sink returns a receipt. The
+effect runs only when the record ID, record digest, operation reference and a positive sequence
+all match and the caller is still active. The effect holds its scoped lease until the callback
+returns. The durable commit, cross-worker fencing and restart acceptance belong to the
+production journal and broker.
+
 ## Security and the Factory lifecycle
 
 Every change has three design inputs: the Exaix behavior it preserves, the Factory
