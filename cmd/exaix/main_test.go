@@ -257,6 +257,10 @@ func checkValidCheckpointCase(t *testing.T, binary, id, level string) string {
 	if got.code != wantOK || got.stderr != "" {
 		t.Fatalf("case %s: exit %d, stderr %q, want exit 0 and no stderr", id, got.code, got.stderr)
 	}
+	wantLine := `{"valid":true,"logLevel":"` + level + `"}`
+	if strings.TrimSpace(got.stdout) != wantLine {
+		t.Errorf("case %s: stdout %q, want %q", id, got.stdout, wantLine)
+	}
 	out := decodeOutput(t, got.stdout)
 	if !out.Valid || out.LogLevel != level || len(out.Issues) != 0 {
 		t.Errorf("case %s: output %+v, want valid with log level %q", id, out, level)
