@@ -22,6 +22,7 @@ const (
 	referenceDir        = "testdata/reference"
 	referenceInputName  = "exa.config.toml"
 	journalCaseID       = "journal-chained-rows"
+	processCaseID       = "process-request-outcomes"
 	journalInputName    = "input.json"
 	minJournalRows      = 2
 	referenceObsName    = "observation.json"
@@ -195,7 +196,7 @@ func verifyReference(dir string) error {
 		return err
 	}
 	authored := authoredReferenceCases()
-	want := append([]string{referenceManifest, journalCaseID}, loaderCaseIDs()...)
+	want := append([]string{referenceManifest, journalCaseID, processCaseID}, loaderCaseIDs()...)
 	for _, entry := range authored {
 		want = append(want, entry.id)
 	}
@@ -207,7 +208,7 @@ func verifyReference(dir string) error {
 	if !slices.Equal(names, want) {
 		return fmt.Errorf("unexpected top-level entries %v", names)
 	}
-	if len(manifest.Cases) != len(authored)+1+len(loaderCaseIDs()) {
+	if len(manifest.Cases) != len(authored)+2+len(loaderCaseIDs()) {
 		return errors.New("manifest lists another case set")
 	}
 	for index, entry := range manifest.Cases[:len(authored)] {
@@ -225,7 +226,11 @@ func verifyReference(dir string) error {
 	if err := verifyJournalCase(dir, manifest.Cases[len(authored)]); err != nil {
 		return err
 	}
-	return verifyLoaderCases(dir, manifest.Cases[len(authored)+1:])
+	loaderEnd := len(authored) + 1 + len(loaderCaseIDs())
+	if err := verifyLoaderCases(dir, manifest.Cases[len(authored)+1:loaderEnd]); err != nil {
+		return err
+	}
+	return verifyProcessCase(dir, manifest.Cases[loaderEnd])
 }
 
 // verifyLoaderCases checks the case set, the file sets and the digests of the blueprint and context cases.
@@ -479,4 +484,70 @@ func TestReferenceVerificationRejectsTampering(t *testing.T) {
 			}
 		})
 	}
+}
+
+// verifyProcessCase checks the pinned process case and its normalized request and observation.
+func verifyProcessCase(dir string, entry referenceManifestCase) error {
+	if entry.ID != processCaseID {
+		return fmt.Errorf("manifest case %q, want %q", entry.ID, processCaseID)
+	}
+	input, observed, err := verifyReferenceFiles(dir, entry)
+	if err != nil {
+		return err
+	}
+	var spec struct {
+		ID          string   `json:"id"`
+		Executable  string   `json:"executable"`
+		Args        []string `json:"args"`
+		Cwd         string   `json:"cwd"`
+		Environment []struct {
+			Key   string `json:"key"`
+			Value string `json:"value"`
+		} `json:"environment"`
+		MaxOutputBytes int `json:"maxOutputBytes"`
+		TimeoutMs      int `json:"timeoutMs"`
+	}
+	var observation processReferenceObservation
+	if err := decodeStrict(input, &spec); err != nil {
+		return fmt.Errorf("%s input: %w", entry.ID, err)
+	}
+	if err := decodeStrict(observed, &observation); err != nil {
+		return fmt.Errorf("%s observation: %w", entry.ID, err)
+	}
+	keys := make([]string, len(spec.Environment))
+	for index, item := range spec.Environment {
+		keys[index] = item.Key
+	}
+	slices.Sort(keys)
+	if spec.ID != processCaseID || observation.ID != processCaseID || spec.Executable == "" || spec.Cwd == "" {
+		return fmt.Errorf("%s: identity differs", entry.ID)
+	}
+	if !processRequestMatches(spec.Args, spec.Cwd, keys, observation) {
+		return fmt.Errorf("%s: request and observation differ", entry.ID)
+	}
+	if !processOutcomeBounded(observation, spec.MaxOutputBytes) {
+		return fmt.Errorf("%s: bounded outcome differs", entry.ID)
+	}
+	return nil
+}
+
+func processRequestMatches(argv []string, cwd string, keys []string, observation processReferenceObservation) bool {
+	return slices.Equal(argv, observation.Argv) && cwd == observation.Cwd &&
+		slices.Equal(keys, observation.EnvironmentKeys)
+}
+
+func processOutcomeBounded(observation processReferenceObservation, maxBytes int) bool {
+	return observation.Category == "failed" && observation.ExitCode != 0 &&
+		len(observation.Stdout) <= maxBytes && len(observation.Stderr) <= maxBytes
+}
+
+type processReferenceObservation struct {
+	ID              string   `json:"id"`
+	Argv            []string `json:"argv"`
+	Cwd             string   `json:"cwd"`
+	EnvironmentKeys []string `json:"environment_keys"`
+	Stdout          string   `json:"stdout"`
+	Stderr          string   `json:"stderr"`
+	ExitCode        int      `json:"exit_code"`
+	Category        string   `json:"category"`
 }

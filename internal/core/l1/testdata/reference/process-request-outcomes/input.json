@@ -1,0 +1,18 @@
+{
+  "id": "process-request-outcomes",
+  "executable": "deno-eval-fixture",
+  "args": [
+    "eval",
+    "--allow-env",
+    "const keys = Object.keys(Deno.env.toObject()).sort().join(\",\"); console.log(\"O\".repeat(100)); console.error(\"E\".repeat(100) + \":\" + keys); Deno.exit(3);"
+  ],
+  "cwd": "work",
+  "environment": [
+    {
+      "key": "EXA_FIXTURE",
+      "value": "on"
+    }
+  ],
+  "maxOutputBytes": 24,
+  "timeoutMs": 5000
+}

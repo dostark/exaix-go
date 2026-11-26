@@ -156,6 +156,11 @@
       "id": "context-missing-and-empty",
       "input_sha256": "91476376c34306c5bb2c9f11769c4f400355b54e0c2c78cbbfa5c50c4db7365c",
       "observation_sha256": "642cefbba351a0b0765fbb3a37bffc040bec43cf7edbe7737e29188a8e67e1bc"
+    },
+    {
+      "id": "process-request-outcomes",
+      "input_sha256": "4105c82f4a06e2c30511ee898c3d4d9c75f5c573d77e59357eff858bc588cc4e",
+      "observation_sha256": "46cb9fb3ee473f05cd98f047870cfd10a2cfaece9fda72a6f40969f3b3c11e55"
     }
   ]
 }

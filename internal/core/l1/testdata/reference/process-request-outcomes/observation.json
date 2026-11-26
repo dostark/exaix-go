@@ -1,0 +1,16 @@
+{
+  "id": "process-request-outcomes",
+  "argv": [
+    "eval",
+    "--allow-env",
+    "const keys = Object.keys(Deno.env.toObject()).sort().join(\",\"); console.log(\"O\".repeat(100)); console.error(\"E\".repeat(100) + \":\" + keys); Deno.exit(3);"
+  ],
+  "cwd": "work",
+  "environment_keys": [
+    "EXA_FIXTURE"
+  ],
+  "stdout": "OOOOOOOOOOOOOOOOOOOOOOO\n",
+  "stderr": "ACTIVE,EXA_FIXTURE,PATH\n",
+  "exit_code": 3,
+  "category": "failed"
+}
