@@ -118,6 +118,22 @@ publications; cross-process ownership and the qualified host profile belong to t
 run controller. Slot visibility is not journal release: the journal remains the run-state
 source.
 
+### Candidate and validator view
+
+`l1.TrustedCandidateBinding` names the tenant, run, attempt, generation, target Git base,
+candidate Git tree and verifier subject. A content digest is optional and belongs to the
+checked candidate view, not to the Git tree identity.
+
+`l1.OpenValidatorView` accepts only the validator role and an access record whose tenant,
+run, attempt, generation and verifier subject equal the binding. The implementer and validator
+roots must be distinct and neither may contain the other. When the binding carries a content
+digest, the access bytes must match it. The view returns a copy and exposes no writer.
+
+`l1.AcceptValidatorEvidence` requires the submission scope to equal the view binding. Every
+evidence record must bind the same run, verifier, target base and candidate tree before it is
+counted. It then passes the base and the tree separately to `l0.VerifyIntegrationEvidence` with
+the actual criteria. Stage 4 owns the real Git broker, validator identity and durable promotion.
+
 ### Policy activation
 
 `l1.LoadTrustedPolicy` turns one host-verified policy source into an immutable snapshot for one
