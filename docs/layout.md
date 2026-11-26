@@ -71,6 +71,18 @@ source bytes and the expanded prompt. Repeated occurrences count. A missing frag
 or a cycle keeps its marker and adds a redacted warning. Plain Markdown stays
 unexpanded.
 
+### Effective Blueprint access
+
+`l1.ResolveBlueprintAccess` intersects the loaded Blueprint declaration with the trusted
+host grant for one role and generation. A missing Blueprint, an omitted declaration or an
+explicit empty declaration gives the default read-only tool set. A valid declaration may
+only narrow the base grant. It cannot create a write operation, select another role or
+change the generation.
+
+`l1.BlueprintAccessConsumer` applies the effective result to one scoped reader and writer.
+A denied read or write returns a typed refusal before the host capability is called.
+Stage 4 owns role startup and the production tool binding.
+
 ## The core Layer 1 package
 
 `internal/core/l1` loads state through interfaces that it declares. The platform implements them, and a fake
