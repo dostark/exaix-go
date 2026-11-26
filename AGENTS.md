@@ -76,6 +76,11 @@ Place Go tests next to the package under test as `_test.go`. Use table-driven te
 Put fixtures under `testdata`. Run `make test` for the host race suite. A behavior change
 starts with a failing test.
 
+Keep verification in this repository. A Go test verifies each committed fixture: the manifest,
+the exact file set, every digest and the values its author chose. Include tamper cases that
+change a file and refresh its digest. The parent holds only the code that records fixtures
+from the reference, and tests of that code. A parent test never checks a committed Go fixture.
+
 ## Plans and cross-repository commits
 
 Phase plans live in the parent at [exaix-dev-docs/planning](../exaix-dev-docs/planning/).

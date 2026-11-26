@@ -1,0 +1,363 @@
+//layercheck:host-test reads and copies the frozen reference fixtures in temporary directories
+
+package l1_test
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+const (
+	referenceDir        = "testdata/reference"
+	referenceInputName  = "exa.config.toml"
+	referenceObsName    = "observation.json"
+	referenceManifest   = "manifest.json"
+	referenceSchemaV    = 1
+	referenceParentSHA  = "a956e0c8a413919cd0be3099eaec83e2b100b9fc"
+	referenceInvalidKey = "system.log_level"
+	referenceInvalidTag = "invalid_value"
+)
+
+// referenceCase holds the values the case author chose before the pinned service ran.
+type referenceCase struct {
+	id    string
+	root  string
+	level string
+	valid bool
+}
+
+func authoredReferenceCases() []referenceCase {
+	return []referenceCase{
+		{id: "config-explicit-root", root: "workspace", level: "debug", valid: true},
+		{id: "config-explicit-root-alternate", root: "nested/alternate", level: "warn", valid: true},
+		{id: "config-invalid-field", root: "workspace", level: "verbose"},
+	}
+}
+
+type referenceIssue struct {
+	Path string `json:"path"`
+	Code string `json:"code"`
+}
+
+type referenceObservation struct {
+	ID           string           `json:"id"`
+	Outcome      string           `json:"outcome"`
+	AuthoredRoot string           `json:"authored_root"`
+	LogLevel     *string          `json:"log_level"`
+	ResolvedRoot *string          `json:"resolved_root"`
+	Issues       []referenceIssue `json:"issues"`
+}
+
+type referenceManifestCase struct {
+	ID                string `json:"id"`
+	InputSHA256       string `json:"input_sha256"`
+	ObservationSHA256 string `json:"observation_sha256"`
+}
+
+type referenceManifestFile struct {
+	SchemaVersion   int                     `json:"schema_version"`
+	ReferenceParent string                  `json:"reference_parent"`
+	Cases           []referenceManifestCase `json:"cases"`
+}
+
+func digestOf(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func decodeStrict(data []byte, target any) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	return decoder.Decode(target)
+}
+
+func dirNames(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	slices.Sort(names)
+	return names, nil
+}
+
+func loadReferenceManifest(dir string) (referenceManifestFile, error) {
+	var manifest referenceManifestFile
+	raw, err := os.ReadFile(filepath.Join(dir, referenceManifest))
+	if err != nil {
+		return manifest, err
+	}
+	if err := decodeStrict(raw, &manifest); err != nil {
+		return manifest, fmt.Errorf("manifest: %w", err)
+	}
+	if manifest.SchemaVersion != referenceSchemaV || manifest.ReferenceParent != referenceParentSHA {
+		return manifest, errors.New("manifest: wrong schema version or reference parent")
+	}
+	return manifest, nil
+}
+
+// verifyReferenceFiles checks the exact file set and the digest of every file of one case.
+func verifyReferenceFiles(dir string, entry referenceManifestCase) (inputBytes, observationBytes []byte, err error) {
+	caseDir := filepath.Join(dir, entry.ID)
+	names, err := dirNames(caseDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !slices.Equal(names, []string{referenceInputName, referenceObsName}) {
+		return nil, nil, fmt.Errorf("%s: unexpected file set %v", entry.ID, names)
+	}
+	if inputBytes, err = os.ReadFile(filepath.Join(caseDir, referenceInputName)); err != nil {
+		return nil, nil, err
+	}
+	if observationBytes, err = os.ReadFile(filepath.Join(caseDir, referenceObsName)); err != nil {
+		return nil, nil, err
+	}
+	if digestOf(inputBytes) != entry.InputSHA256 || digestOf(observationBytes) != entry.ObservationSHA256 {
+		return nil, nil, fmt.Errorf("%s: digest mismatch", entry.ID)
+	}
+	return inputBytes, observationBytes, nil
+}
+
+func verifyInvalidObservation(authored referenceCase, got referenceObservation) error {
+	issues := []referenceIssue{{Path: referenceInvalidKey, Code: referenceInvalidTag}}
+	unexpected := got.LogLevel != nil || got.ResolvedRoot != nil || !slices.Equal(got.Issues, issues)
+	if got.Outcome != "invalid" || unexpected {
+		return fmt.Errorf("%s: invalid observation differs", authored.id)
+	}
+	return nil
+}
+
+func verifyValidObservation(authored referenceCase, got referenceObservation) error {
+	if got.Outcome != "valid" || len(got.Issues) != 0 || got.LogLevel == nil || *got.LogLevel != authored.level ||
+		got.ResolvedRoot == nil || *got.ResolvedRoot != authored.root {
+		return fmt.Errorf("%s: valid observation differs", authored.id)
+	}
+	return nil
+}
+
+// verifyReferenceValues compares one case with the values its author chose.
+func verifyReferenceValues(authored referenceCase, input, observed []byte) error {
+	var got referenceObservation
+	if err := decodeStrict(observed, &got); err != nil {
+		return fmt.Errorf("%s: %w", authored.id, err)
+	}
+	wantInput := fmt.Sprintf("[system]\nroot = %q\nlog_level = %q\n", authored.root, authored.level)
+	if got.ID != authored.id || got.AuthoredRoot != authored.root || string(input) != wantInput {
+		return fmt.Errorf("%s: identity or authored input differs", authored.id)
+	}
+	if !authored.valid {
+		return verifyInvalidObservation(authored, got)
+	}
+	return verifyValidObservation(authored, got)
+}
+
+// verifyReference checks the manifest, the exact file set, every digest and every authored value.
+func verifyReference(dir string) error {
+	manifest, err := loadReferenceManifest(dir)
+	if err != nil {
+		return err
+	}
+	authored := authoredReferenceCases()
+	want := []string{referenceManifest}
+	for _, entry := range authored {
+		want = append(want, entry.id)
+	}
+	slices.Sort(want)
+	names, err := dirNames(dir)
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(names, want) {
+		return fmt.Errorf("unexpected top-level entries %v", names)
+	}
+	if len(manifest.Cases) != len(authored) {
+		return errors.New("manifest lists another case set")
+	}
+	for index, entry := range manifest.Cases {
+		if entry.ID != authored[index].id {
+			return fmt.Errorf("manifest case %d is %q, want %q", index, entry.ID, authored[index].id)
+		}
+		input, observed, err := verifyReferenceFiles(dir, entry)
+		if err != nil {
+			return err
+		}
+		if err := verifyReferenceValues(authored[index], input, observed); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func copyReference(t *testing.T) string {
+	t.Helper()
+	target := filepath.Join(t.TempDir(), "reference")
+	err := filepath.WalkDir(referenceDir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		relative, err := filepath.Rel(referenceDir, path)
+		if err != nil {
+			return err
+		}
+		destination := filepath.Join(target, relative)
+		if entry.IsDir() {
+			return os.MkdirAll(destination, 0o700)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(destination, data, 0o600)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return target
+}
+
+func TestReferenceManifestMatchesFixtures(t *testing.T) {
+	if err := verifyReference(referenceDir); err != nil {
+		t.Fatal(err)
+	}
+	levels := map[string]bool{}
+	for _, entry := range authoredReferenceCases() {
+		if !entry.valid {
+			continue
+		}
+		observed, err := os.ReadFile(filepath.Join(referenceDir, entry.id, referenceObsName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got referenceObservation
+		if err := json.Unmarshal(observed, &got); err != nil || got.LogLevel == nil {
+			t.Fatalf("%s: unreadable observation: %v", entry.id, err)
+		}
+		levels[*got.LogLevel] = true
+	}
+	if len(levels) < 2 {
+		t.Errorf("the valid cases resolve to one log level: %v", levels)
+	}
+}
+
+func replaceIn(path, old, replacement string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(string(data), old) {
+		return fmt.Errorf("%s does not contain %q", path, old)
+	}
+	return os.WriteFile(path, []byte(strings.Replace(string(data), old, replacement, 1)), 0o600)
+}
+
+func readCaseFiles(caseDir string) (input, observed []byte, err error) {
+	if input, err = os.ReadFile(filepath.Join(caseDir, referenceInputName)); err != nil {
+		return nil, nil, err
+	}
+	observed, err = os.ReadFile(filepath.Join(caseDir, referenceObsName))
+	return input, observed, err
+}
+
+// reseal recomputes every manifest digest so that only value verification can reject a changed file.
+func reseal(dir string) error {
+	manifest, err := loadReferenceManifest(dir)
+	if err != nil {
+		return err
+	}
+	for index, entry := range manifest.Cases {
+		input, observed, readErr := readCaseFiles(filepath.Join(dir, entry.ID))
+		if readErr != nil {
+			return readErr
+		}
+		manifest.Cases[index].InputSHA256 = digestOf(input)
+		manifest.Cases[index].ObservationSHA256 = digestOf(observed)
+	}
+	encoded, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, referenceManifest), encoded, 0o600)
+}
+
+// edit changes one file and reseals the manifest.
+func edit(dir, relative, old, replacement string) error {
+	if err := replaceIn(filepath.Join(dir, relative), old, replacement); err != nil {
+		return err
+	}
+	return reseal(dir)
+}
+
+func addFile(path string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte("x"), 0o600)
+}
+
+func TestReferenceVerificationRejectsTampering(t *testing.T) {
+	obs := referenceObsName
+	tests := []struct {
+		name   string
+		mutate func(dir string) error
+	}{
+		{"changed input byte without a new digest", func(dir string) error {
+			return replaceIn(filepath.Join(dir, "config-explicit-root", referenceInputName), "debug", "info")
+		}},
+		{"changed authored input with a new digest", func(dir string) error {
+			return edit(dir, filepath.Join("config-explicit-root", referenceInputName), "debug", "info")
+		}},
+		{"changed observed level with a new digest", func(dir string) error {
+			return edit(dir, filepath.Join("config-explicit-root-alternate", obs), `"warn"`, `"debug"`)
+		}},
+		{"changed resolved root with a new digest", func(dir string) error {
+			return edit(dir, filepath.Join("config-explicit-root-alternate", obs), `"nested/alternate",
+  "issues"`, `"nested",
+  "issues"`)
+		}},
+		{"changed invalid issue code with a new digest", func(dir string) error {
+			return edit(dir, filepath.Join("config-invalid-field", obs), "invalid_value", "other")
+		}},
+		{"changed manifest digest", func(dir string) error {
+			return replaceIn(filepath.Join(dir, referenceManifest), `"input_sha256": "`, `"input_sha256": "0`)
+		}},
+		{"wrong reference parent", func(dir string) error {
+			zeros := strings.Repeat("0", len(referenceParentSHA))
+			return replaceIn(filepath.Join(dir, referenceManifest), referenceParentSHA, zeros)
+		}},
+		{"extra case file", func(dir string) error {
+			return addFile(filepath.Join(dir, "config-invalid-field", "extra.txt"))
+		}},
+		{"extra case directory", func(dir string) error {
+			return addFile(filepath.Join(dir, "config-extra", referenceInputName))
+		}},
+		{"missing case file", func(dir string) error {
+			return os.Remove(filepath.Join(dir, "config-invalid-field", obs))
+		}},
+		{"unknown field in the invalid observation", func(dir string) error {
+			return edit(dir, filepath.Join("config-invalid-field", obs), `"issues"`, `"value": "verbose", "issues"`)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := copyReference(t)
+			if err := tt.mutate(dir); err != nil {
+				t.Fatal(err)
+			}
+			if err := verifyReference(dir); err == nil {
+				t.Fatal("tampered reference passed verification")
+			}
+		})
+	}
+}
