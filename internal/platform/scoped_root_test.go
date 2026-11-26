@@ -337,6 +337,7 @@ func TestScopedRootCapabilitiesAreSeparateAndIssuedOnlyForGrantedOperations(t *t
 	for name, issue := range map[string]func() error{
 		"lister":    func() error { _, issueErr := roots.Lister(testRequest(1)); return issueErr },
 		"publisher": func() error { _, issueErr := roots.Publisher(testRequest(1)); return issueErr },
+		"writer":    func() error { _, issueErr := roots.Writer(testRequest(1), "a.txt"); return issueErr },
 	} {
 		if issueErr := issue(); denialReason(issueErr) != DenialOperationNotGranted {
 			t.Errorf("%s: %v, want an operation not granted denial", name, issueErr)
@@ -345,7 +346,8 @@ func TestScopedRootCapabilitiesAreSeparateAndIssuedOnlyForGrantedOperations(t *t
 	wantMethods := map[reflect.Type][]string{
 		reflect.TypeFor[*RootReader]():    {"Read"},
 		reflect.TypeFor[*RootLister]():    {"List"},
-		reflect.TypeFor[*RootPublisher](): {"Publish", "WithWriterLock"},
+		reflect.TypeFor[*RootPublisher](): {"EnsureDir", "Publish", "WithWriterLock", "Write"},
+		reflect.TypeFor[*RootWriter]():    {"Read", "Replace"},
 	}
 	for kind, want := range wantMethods {
 		methods, fields := exportedNames(kind)
@@ -626,5 +628,24 @@ func TestScopedRootWriterRejectsUnsafeNames(t *testing.T) {
 		if _, err := roots.Writer(testRequest(1), name); err == nil {
 			t.Errorf("name %q was accepted", name)
 		}
+	}
+}
+
+func TestRunWriteRejectsUnqualifiedBackend(t *testing.T) {
+	dir := fixtureTree(t, map[string]string{"keep.txt": "old"})
+	roots := newRoots(t)
+	grant := testGrant(1, OperationRead, OperationList, OperationPublish)
+	grant.Profile = FilesystemProfile{}
+	must(t, roots.Activate(grant, dir))
+	if _, err := roots.Publisher(testRequest(1)); denialReason(err) != DenialUnqualifiedProfile {
+		t.Fatalf("got %v, want a profile denial", err)
+	}
+	if got := readText(t, filepath.Join(dir, "keep.txt")); got != "old" {
+		t.Errorf("got %q, want the original bytes", got)
+	}
+	entries, err := os.ReadDir(dir)
+	must(t, err)
+	if len(entries) != 1 {
+		t.Errorf("got %d entries, want the original file only", len(entries))
 	}
 }

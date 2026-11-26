@@ -45,6 +45,7 @@ const (
 	publishTempPrefix = ".publish-"
 	publishTempBytes  = 8
 	publishFileMode   = 0o600
+	directoryMode     = 0o700
 	currentDirectory  = "."
 	outcomeDenied     = "denied"
 )
@@ -595,4 +596,65 @@ func temporaryName(parts []string) (string, error) {
 	}
 	name := publishTempPrefix + hex.EncodeToString(suffix)
 	return strings.Join(append(slices.Clone(parts[:len(parts)-1]), name), "/"), nil
+}
+
+// Write stores content at one relative regular file under the root. A rejected name or content
+// over MaxScopedFileBytes changes nothing. The write holds the writer lock and the generation lease.
+func (p *RootPublisher) Write(ctx context.Context, to string, data []byte) error {
+	if len(data) > MaxScopedFileBytes {
+		return ErrWriteTooLarge
+	}
+	parts, err := publicationParts(to)
+	if err != nil {
+		return err
+	}
+	if hook := p.entry.hooks.beforeWriter; hook != nil {
+		hook()
+	}
+	p.entry.writerLock.Lock()
+	defer p.entry.writerLock.Unlock()
+	return p.entry.withLease(p.request, OperationPublish, func() error {
+		return p.entry.files.writeNew(ctx, to, parts, data)
+	})
+}
+
+// EnsureDir creates a directory below the root. It rejects a symlink or a non-directory at any
+// existing component. It holds the writer lock and the generation lease.
+func (p *RootPublisher) EnsureDir(ctx context.Context, dir string) error {
+	parts, ok := (&rootFiles{nested: true}).components(dir)
+	if !ok {
+		return ErrInvalidPublication
+	}
+	if hook := p.entry.hooks.beforeWriter; hook != nil {
+		hook()
+	}
+	p.entry.writerLock.Lock()
+	defer p.entry.writerLock.Unlock()
+	return p.entry.withLease(p.request, OperationPublish, func() error {
+		return p.entry.files.ensureDirectory(ctx, dir, parts)
+	})
+}
+
+func (r *rootFiles) ensureDirectory(ctx context.Context, dir string, parts []string) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("ensure directory: %w", err)
+	}
+	for index := range parts {
+		name := strings.Join(parts[:index+1], "/")
+		info, err := r.root.Lstat(name)
+		switch {
+		case err == nil && info.Mode()&fs.ModeSymlink != 0:
+			return &FileReadError{Name: dir, Kind: FileReadSymlink}
+		case err == nil && !info.IsDir():
+			return &FileReadError{Name: dir, Kind: FileReadNotRegular}
+		case err == nil:
+			continue
+		case !errors.Is(err, fs.ErrNotExist):
+			return classifyRead(dir, err)
+		}
+		if err := r.root.Mkdir(name, directoryMode); err != nil {
+			return classifyRead(dir, err)
+		}
+	}
+	return nil
 }

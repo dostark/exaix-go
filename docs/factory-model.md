@@ -99,6 +99,25 @@ criteria and its policy. Each form carries `schema_version` 1 and rejects unknow
   requires. An operator cannot set a default outcome. A request that no rule covers asks, so a
   missing or empty policy grants nothing.
 
+### Run content
+
+`l1.RunDirectory` publishes immutable content under one run identity. A `RunSlot` is a closed
+kind (`plan`, `summary` or `evidence`) and a validated item identifier. A duplicate kind or a
+bad item is refused before any write.
+
+Content lives in a content-addressed object namespace under `runs/<run>/objects/<digest>`. The
+slot descriptor under `runs/<run>/slots/<kind>/<item>` names the digest, the size and the run
+binding, and it is the last write. A reader sees either an absent slot or complete checked
+content.
+
+An equal repeat returns `unchanged` and rewrites nothing. Different bytes for an occupied slot
+return `conflict` and leave both the first object and the descriptor. A descriptor without its
+object, or an object whose digest differs, returns `corrupt`. Content over
+`MaxRunContentBytes` is refused before a write. One run directory serializes its own
+publications; cross-process ownership and the qualified host profile belong to the production
+run controller. Slot visibility is not journal release: the journal remains the run-state
+source.
+
 ### Policy activation
 
 `l1.LoadTrustedPolicy` turns one host-verified policy source into an immutable snapshot for one
