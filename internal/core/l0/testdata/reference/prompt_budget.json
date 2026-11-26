@@ -1,0 +1,5259 @@
+{
+  "cases": [
+    {
+      "name": "cloud-default-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 200000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 200000,
+          "safetyBufferTokens": 20000,
+          "sections": {
+            "system": 45000,
+            "plan": 85499,
+            "portalKnowledge": 49500,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "cloud-all-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 200000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 200000,
+          "safetyBufferTokens": 20000,
+          "sections": {
+            "system": 36000,
+            "plan": 62999,
+            "portalKnowledge": 36000,
+            "memory": 18000,
+            "skills": 18000,
+            "loopHistory": 9000
+          }
+        }
+      }
+    },
+    {
+      "name": "cloud-memory-hint-only",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 200000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 5000,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 200000,
+          "safetyBufferTokens": 20000,
+          "sections": {
+            "system": 41400,
+            "plan": 76499,
+            "portalKnowledge": 44100,
+            "memory": 18000,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "cloud-explicit-zero-hint",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 200000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 300,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 200000,
+          "safetyBufferTokens": 20000,
+          "sections": {
+            "system": 41400,
+            "plan": 76499,
+            "portalKnowledge": 44100,
+            "memory": 0,
+            "skills": 18000,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "local-default",
+      "model": "ollama:model-b",
+      "input": {
+        "context_window_tokens": 65536,
+        "window_source": "registry",
+        "local": true,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "ollama:model-b",
+          "totalBudgetTokens": 65536,
+          "safetyBufferTokens": 6553,
+          "sections": {
+            "system": 14745,
+            "plan": 28016,
+            "portalKnowledge": 16219,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "local-fallback-window",
+      "model": "ollama:model-b",
+      "input": {
+        "context_window_tokens": 32768,
+        "window_source": "local_fallback",
+        "local": true,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "ollama:model-b",
+          "totalBudgetTokens": 32768,
+          "safetyBufferTokens": 3276,
+          "sections": {
+            "system": 7372,
+            "plan": 14008,
+            "portalKnowledge": 8109,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "cloud-fallback-window",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 128000,
+        "window_source": "cloud_fallback",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 128000,
+          "safetyBufferTokens": 12800,
+          "sections": {
+            "system": 28800,
+            "plan": 54720,
+            "portalKnowledge": 31680,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "cost-target-below-window",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 200000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": 50000
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 50000,
+          "safetyBufferTokens": 5000,
+          "sections": {
+            "system": 11250,
+            "plan": 21374,
+            "portalKnowledge": 12375,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "cost-target-above-window",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 200000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": 500000
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 200000,
+          "safetyBufferTokens": 20000,
+          "sections": {
+            "system": 45000,
+            "plan": 85499,
+            "portalKnowledge": 49500,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "cost-target-equals-window",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 200000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": 200000
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 200000,
+          "safetyBufferTokens": 20000,
+          "sections": {
+            "system": 45000,
+            "plan": 85499,
+            "portalKnowledge": 49500,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "cloud-enforcement-off",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 200000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": false,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 200000,
+          "safetyBufferTokens": 0,
+          "sections": {
+            "system": 200000,
+            "plan": 200000,
+            "portalKnowledge": 200000,
+            "memory": 200000,
+            "skills": 200000,
+            "loopHistory": 200000
+          }
+        }
+      }
+    },
+    {
+      "name": "local-enforcement-off",
+      "model": "ollama:model-b",
+      "input": {
+        "context_window_tokens": 65536,
+        "window_source": "registry",
+        "local": true,
+        "policy": {
+          "cloud": true,
+          "local": false,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "ollama:model-b",
+          "totalBudgetTokens": 65536,
+          "safetyBufferTokens": 0,
+          "sections": {
+            "system": 65536,
+            "plan": 65536,
+            "portalKnowledge": 65536,
+            "memory": 65536,
+            "skills": 65536,
+            "loopHistory": 65536
+          }
+        }
+      }
+    },
+    {
+      "name": "explicit-disabled",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 200000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": false,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 200000,
+          "safetyBufferTokens": 0,
+          "sections": {
+            "system": 200000,
+            "plan": 200000,
+            "portalKnowledge": 200000,
+            "memory": 200000,
+            "skills": 200000,
+            "loopHistory": 200000
+          }
+        }
+      }
+    },
+    {
+      "name": "explicit-disabled-with-cost-target",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 200000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": false,
+          "cost_target_tokens": 40000
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 40000,
+          "safetyBufferTokens": 0,
+          "sections": {
+            "system": 40000,
+            "plan": 40000,
+            "portalKnowledge": 40000,
+            "memory": 40000,
+            "skills": 40000,
+            "loopHistory": 40000
+          }
+        }
+      }
+    },
+    {
+      "name": "explicit-enabled-over-local-off",
+      "model": "ollama:model-b",
+      "input": {
+        "context_window_tokens": 65536,
+        "window_source": "registry",
+        "local": true,
+        "policy": {
+          "cloud": true,
+          "local": false,
+          "enabled": true,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "ollama:model-b",
+          "totalBudgetTokens": 65536,
+          "safetyBufferTokens": 6553,
+          "sections": {
+            "system": 14745,
+            "plan": 28016,
+            "portalKnowledge": 16219,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "explicit-enabled-over-cloud-off",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 200000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": false,
+          "local": true,
+          "enabled": true,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 200000,
+          "safetyBufferTokens": 20000,
+          "sections": {
+            "system": 45000,
+            "plan": 85499,
+            "portalKnowledge": 49500,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "feature-task",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 200000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "feature",
+        "referenced_files": 2
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 200000,
+          "safetyBufferTokens": 20000,
+          "sections": {
+            "system": 47365,
+            "plan": 99486,
+            "portalKnowledge": 33166,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "refactor-task",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 200000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "refactor",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 200000,
+          "safetyBufferTokens": 20000,
+          "sections": {
+            "system": 47365,
+            "plan": 99486,
+            "portalKnowledge": 33166,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "analysis-task",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 200000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "analysis",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 200000,
+          "safetyBufferTokens": 20000,
+          "sections": {
+            "system": 43585,
+            "plan": 79758,
+            "portalKnowledge": 56674,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "docs-task",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 200000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "docs",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 200000,
+          "safetyBufferTokens": 20000,
+          "sections": {
+            "system": 43585,
+            "plan": 79758,
+            "portalKnowledge": 56674,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "bugfix-task-unchanged",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 200000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "bugfix",
+        "referenced_files": 3
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 200000,
+          "safetyBufferTokens": 20000,
+          "sections": {
+            "system": 45000,
+            "plan": 85499,
+            "portalKnowledge": 49500,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "files-at-threshold",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 200000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "bugfix",
+        "referenced_files": 10
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 200000,
+          "safetyBufferTokens": 20000,
+          "sections": {
+            "system": 45000,
+            "plan": 85499,
+            "portalKnowledge": 49500,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "files-above-threshold",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 200000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "bugfix",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 200000,
+          "safetyBufferTokens": 20000,
+          "sections": {
+            "system": 43200,
+            "plan": 80999,
+            "portalKnowledge": 55800,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "feature-with-many-files",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 200000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "feature",
+        "referenced_files": 25
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 200000,
+          "safetyBufferTokens": 20000,
+          "sections": {
+            "system": 45468,
+            "plan": 94743,
+            "portalKnowledge": 39789,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "docs-with-many-files-and-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 200000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "docs",
+        "referenced_files": 12
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 200000,
+          "safetyBufferTokens": 20000,
+          "sections": {
+            "system": 34866,
+            "plan": 57960,
+            "portalKnowledge": 52308,
+            "memory": 17442,
+            "skills": 8712,
+            "loopHistory": 8712
+          }
+        }
+      }
+    },
+    {
+      "name": "hints-equal-the-window",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 100000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 20000,
+          "plan_used_tokens": 35000,
+          "portal_knowledge_used_tokens": 20000,
+          "memory_used_tokens": 10000,
+          "skills_used_tokens": 10000,
+          "loop_history_used_tokens": 5000
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 100000,
+          "safetyBufferTokens": 10000,
+          "sections": {
+            "system": 18000,
+            "plan": 31499,
+            "portalKnowledge": 18000,
+            "memory": 9000,
+            "skills": 9000,
+            "loopHistory": 4500
+          }
+        }
+      }
+    },
+    {
+      "name": "hints-one-over-the-window",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 100000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 20000,
+          "plan_used_tokens": 35000,
+          "portal_knowledge_used_tokens": 20000,
+          "memory_used_tokens": 10000,
+          "skills_used_tokens": 10000,
+          "loop_history_used_tokens": 5001
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "message": "Budget exceeded for anthropic:model-a: estimated 100001 > 100000 context window (6 sections)",
+          "model": "anthropic:model-a",
+          "contextWindow": 100000,
+          "estimatedTokens": 100001,
+          "sectionBreakdown": {
+            "system": 18000,
+            "plan": 31499,
+            "portalKnowledge": 18000,
+            "memory": 9000,
+            "skills": 9000,
+            "loopHistory": 4500
+          }
+        }
+      }
+    },
+    {
+      "name": "window-too-small-for-the-floors",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 3000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "message": "Budget exceeded for anthropic:model-a: estimated 4214 > 3000 context window (6 sections)",
+          "model": "anthropic:model-a",
+          "contextWindow": 3000,
+          "estimatedTokens": 4214,
+          "sectionBreakdown": {
+            "system": 1135,
+            "plan": 2337,
+            "portalKnowledge": 742,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "tiny-window-with-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 500,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 10,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": false,
+        "error": {
+          "message": "Budget exceeded for anthropic:model-a: estimated 3201 > 500 context window (6 sections)",
+          "model": "anthropic:model-a",
+          "contextWindow": 500,
+          "estimatedTokens": 3201,
+          "sectionBreakdown": {
+            "system": 1013,
+            "plan": 2033,
+            "portalKnowledge": 110,
+            "memory": 45,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "local-fallback-with-feature-task",
+      "model": "ollama:model-b",
+      "input": {
+        "context_window_tokens": 32768,
+        "window_source": "local_fallback",
+        "local": true,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "feature",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "ollama:model-b",
+          "totalBudgetTokens": 32768,
+          "safetyBufferTokens": 3276,
+          "sections": {
+            "system": 7760,
+            "plan": 16299,
+            "portalKnowledge": 5433,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-32768-none-0-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 32768,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 32768,
+          "safetyBufferTokens": 3276,
+          "sections": {
+            "system": 7372,
+            "plan": 14008,
+            "portalKnowledge": 8109,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-32768-none-0-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 32768,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 32768,
+          "safetyBufferTokens": 3276,
+          "sections": {
+            "system": 5898,
+            "plan": 10322,
+            "portalKnowledge": 5898,
+            "memory": 2949,
+            "skills": 2949,
+            "loopHistory": 1474
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-32768-none-11-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 32768,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 32768,
+          "safetyBufferTokens": 3276,
+          "sections": {
+            "system": 7372,
+            "plan": 14008,
+            "portalKnowledge": 8109,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-32768-none-11-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 32768,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 32768,
+          "safetyBufferTokens": 3276,
+          "sections": {
+            "system": 5898,
+            "plan": 10322,
+            "portalKnowledge": 5898,
+            "memory": 2949,
+            "skills": 2949,
+            "loopHistory": 1474
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-32768-feature-0-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 32768,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "feature",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 32768,
+          "safetyBufferTokens": 3276,
+          "sections": {
+            "system": 7760,
+            "plan": 16299,
+            "portalKnowledge": 5433,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-32768-feature-0-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 32768,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "feature",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 32768,
+          "safetyBufferTokens": 3276,
+          "sections": {
+            "system": 6208,
+            "plan": 12419,
+            "portalKnowledge": 3105,
+            "memory": 3105,
+            "skills": 3105,
+            "loopHistory": 1551
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-32768-feature-11-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 32768,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "feature",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 32768,
+          "safetyBufferTokens": 3276,
+          "sections": {
+            "system": 7449,
+            "plan": 15522,
+            "portalKnowledge": 6518,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-32768-feature-11-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 32768,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "feature",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 32768,
+          "safetyBufferTokens": 3276,
+          "sections": {
+            "system": 6208,
+            "plan": 12419,
+            "portalKnowledge": 4656,
+            "memory": 3105,
+            "skills": 1551,
+            "loopHistory": 1551
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-32768-refactor-0-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 32768,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "refactor",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 32768,
+          "safetyBufferTokens": 3276,
+          "sections": {
+            "system": 7760,
+            "plan": 16299,
+            "portalKnowledge": 5433,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-32768-refactor-0-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 32768,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "refactor",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 32768,
+          "safetyBufferTokens": 3276,
+          "sections": {
+            "system": 6208,
+            "plan": 12419,
+            "portalKnowledge": 3105,
+            "memory": 3105,
+            "skills": 3105,
+            "loopHistory": 1551
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-32768-refactor-11-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 32768,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "refactor",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 32768,
+          "safetyBufferTokens": 3276,
+          "sections": {
+            "system": 7449,
+            "plan": 15522,
+            "portalKnowledge": 6518,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-32768-refactor-11-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 32768,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "refactor",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 32768,
+          "safetyBufferTokens": 3276,
+          "sections": {
+            "system": 6208,
+            "plan": 12419,
+            "portalKnowledge": 4656,
+            "memory": 3105,
+            "skills": 1551,
+            "loopHistory": 1551
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-32768-analysis-0-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 32768,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "analysis",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 32768,
+          "safetyBufferTokens": 3276,
+          "sections": {
+            "system": 7140,
+            "plan": 13066,
+            "portalKnowledge": 9284,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-32768-analysis-0-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 32768,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "analysis",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 32768,
+          "safetyBufferTokens": 3276,
+          "sections": {
+            "system": 5712,
+            "plan": 9496,
+            "portalKnowledge": 7142,
+            "memory": 2857,
+            "skills": 2857,
+            "loopHistory": 1427
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-32768-analysis-11-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 32768,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "analysis",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 32768,
+          "safetyBufferTokens": 3276,
+          "sections": {
+            "system": 6854,
+            "plan": 12351,
+            "portalKnowledge": 10283,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-32768-analysis-11-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 32768,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "analysis",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 32768,
+          "safetyBufferTokens": 3276,
+          "sections": {
+            "system": 5712,
+            "plan": 9496,
+            "portalKnowledge": 8570,
+            "memory": 2857,
+            "skills": 1427,
+            "loopHistory": 1427
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-32768-docs-0-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 32768,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "docs",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 32768,
+          "safetyBufferTokens": 3276,
+          "sections": {
+            "system": 7140,
+            "plan": 13066,
+            "portalKnowledge": 9284,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-32768-docs-0-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 32768,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "docs",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 32768,
+          "safetyBufferTokens": 3276,
+          "sections": {
+            "system": 5712,
+            "plan": 9496,
+            "portalKnowledge": 7142,
+            "memory": 2857,
+            "skills": 2857,
+            "loopHistory": 1427
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-32768-docs-11-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 32768,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "docs",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 32768,
+          "safetyBufferTokens": 3276,
+          "sections": {
+            "system": 6854,
+            "plan": 12351,
+            "portalKnowledge": 10283,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-32768-docs-11-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 32768,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "docs",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 32768,
+          "safetyBufferTokens": 3276,
+          "sections": {
+            "system": 5712,
+            "plan": 9496,
+            "portalKnowledge": 8570,
+            "memory": 2857,
+            "skills": 1427,
+            "loopHistory": 1427
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-32768-bugfix-0-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 32768,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "bugfix",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 32768,
+          "safetyBufferTokens": 3276,
+          "sections": {
+            "system": 7372,
+            "plan": 14008,
+            "portalKnowledge": 8109,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-32768-bugfix-0-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 32768,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "bugfix",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 32768,
+          "safetyBufferTokens": 3276,
+          "sections": {
+            "system": 5898,
+            "plan": 10322,
+            "portalKnowledge": 5898,
+            "memory": 2949,
+            "skills": 2949,
+            "loopHistory": 1474
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-32768-bugfix-11-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 32768,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "bugfix",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 32768,
+          "safetyBufferTokens": 3276,
+          "sections": {
+            "system": 7077,
+            "plan": 13270,
+            "portalKnowledge": 9142,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-32768-bugfix-11-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 32768,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "bugfix",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 32768,
+          "safetyBufferTokens": 3276,
+          "sections": {
+            "system": 5898,
+            "plan": 10322,
+            "portalKnowledge": 7373,
+            "memory": 2949,
+            "skills": 1474,
+            "loopHistory": 1474
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-100001-none-0-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 100001,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 100001,
+          "safetyBufferTokens": 10000,
+          "sections": {
+            "system": 22500,
+            "plan": 42750,
+            "portalKnowledge": 24750,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-100001-none-0-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 100001,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 100001,
+          "safetyBufferTokens": 10000,
+          "sections": {
+            "system": 18000,
+            "plan": 31500,
+            "portalKnowledge": 18000,
+            "memory": 9000,
+            "skills": 9000,
+            "loopHistory": 4500
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-100001-none-11-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 100001,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 100001,
+          "safetyBufferTokens": 10000,
+          "sections": {
+            "system": 22500,
+            "plan": 42750,
+            "portalKnowledge": 24750,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-100001-none-11-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 100001,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 100001,
+          "safetyBufferTokens": 10000,
+          "sections": {
+            "system": 18000,
+            "plan": 31500,
+            "portalKnowledge": 18000,
+            "memory": 9000,
+            "skills": 9000,
+            "loopHistory": 4500
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-100001-feature-0-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 100001,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "feature",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 100001,
+          "safetyBufferTokens": 10000,
+          "sections": {
+            "system": 23682,
+            "plan": 49743,
+            "portalKnowledge": 16583,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-100001-feature-0-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 100001,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "feature",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 100001,
+          "safetyBufferTokens": 10000,
+          "sections": {
+            "system": 18945,
+            "plan": 37899,
+            "portalKnowledge": 9477,
+            "memory": 9477,
+            "skills": 9477,
+            "loopHistory": 4734
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-100001-feature-11-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 100001,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "feature",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 100001,
+          "safetyBufferTokens": 10000,
+          "sections": {
+            "system": 22734,
+            "plan": 47371,
+            "portalKnowledge": 19894,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-100001-feature-11-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 100001,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "feature",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 100001,
+          "safetyBufferTokens": 10000,
+          "sections": {
+            "system": 18945,
+            "plan": 37899,
+            "portalKnowledge": 14211,
+            "memory": 9477,
+            "skills": 4734,
+            "loopHistory": 4734
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-100001-refactor-0-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 100001,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "refactor",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 100001,
+          "safetyBufferTokens": 10000,
+          "sections": {
+            "system": 23682,
+            "plan": 49743,
+            "portalKnowledge": 16583,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-100001-refactor-0-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 100001,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "refactor",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 100001,
+          "safetyBufferTokens": 10000,
+          "sections": {
+            "system": 18945,
+            "plan": 37899,
+            "portalKnowledge": 9477,
+            "memory": 9477,
+            "skills": 9477,
+            "loopHistory": 4734
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-100001-refactor-11-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 100001,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "refactor",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 100001,
+          "safetyBufferTokens": 10000,
+          "sections": {
+            "system": 22734,
+            "plan": 47371,
+            "portalKnowledge": 19894,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-100001-refactor-11-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 100001,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "refactor",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 100001,
+          "safetyBufferTokens": 10000,
+          "sections": {
+            "system": 18945,
+            "plan": 37899,
+            "portalKnowledge": 14211,
+            "memory": 9477,
+            "skills": 4734,
+            "loopHistory": 4734
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-100001-analysis-0-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 100001,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "analysis",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 100001,
+          "safetyBufferTokens": 10000,
+          "sections": {
+            "system": 21792,
+            "plan": 39879,
+            "portalKnowledge": 28337,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-100001-analysis-0-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 100001,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "analysis",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 100001,
+          "safetyBufferTokens": 10000,
+          "sections": {
+            "system": 17433,
+            "plan": 28980,
+            "portalKnowledge": 21798,
+            "memory": 8721,
+            "skills": 8721,
+            "loopHistory": 4356
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-100001-analysis-11-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 100001,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "analysis",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 100001,
+          "safetyBufferTokens": 10000,
+          "sections": {
+            "system": 20919,
+            "plan": 37696,
+            "portalKnowledge": 31383,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-100001-analysis-11-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 100001,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "analysis",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 100001,
+          "safetyBufferTokens": 10000,
+          "sections": {
+            "system": 17433,
+            "plan": 28980,
+            "portalKnowledge": 26154,
+            "memory": 8721,
+            "skills": 4356,
+            "loopHistory": 4356
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-100001-docs-0-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 100001,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "docs",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 100001,
+          "safetyBufferTokens": 10000,
+          "sections": {
+            "system": 21792,
+            "plan": 39879,
+            "portalKnowledge": 28337,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-100001-docs-0-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 100001,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "docs",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 100001,
+          "safetyBufferTokens": 10000,
+          "sections": {
+            "system": 17433,
+            "plan": 28980,
+            "portalKnowledge": 21798,
+            "memory": 8721,
+            "skills": 8721,
+            "loopHistory": 4356
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-100001-docs-11-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 100001,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "docs",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 100001,
+          "safetyBufferTokens": 10000,
+          "sections": {
+            "system": 20919,
+            "plan": 37696,
+            "portalKnowledge": 31383,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-100001-docs-11-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 100001,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "docs",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 100001,
+          "safetyBufferTokens": 10000,
+          "sections": {
+            "system": 17433,
+            "plan": 28980,
+            "portalKnowledge": 26154,
+            "memory": 8721,
+            "skills": 4356,
+            "loopHistory": 4356
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-100001-bugfix-0-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 100001,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "bugfix",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 100001,
+          "safetyBufferTokens": 10000,
+          "sections": {
+            "system": 22500,
+            "plan": 42750,
+            "portalKnowledge": 24750,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-100001-bugfix-0-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 100001,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "bugfix",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 100001,
+          "safetyBufferTokens": 10000,
+          "sections": {
+            "system": 18000,
+            "plan": 31500,
+            "portalKnowledge": 18000,
+            "memory": 9000,
+            "skills": 9000,
+            "loopHistory": 4500
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-100001-bugfix-11-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 100001,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "bugfix",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 100001,
+          "safetyBufferTokens": 10000,
+          "sections": {
+            "system": 21600,
+            "plan": 40500,
+            "portalKnowledge": 27900,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-100001-bugfix-11-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 100001,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "bugfix",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 100001,
+          "safetyBufferTokens": 10000,
+          "sections": {
+            "system": 18000,
+            "plan": 31500,
+            "portalKnowledge": 22500,
+            "memory": 9000,
+            "skills": 4500,
+            "loopHistory": 4500
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-128000-none-0-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 128000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 128000,
+          "safetyBufferTokens": 12800,
+          "sections": {
+            "system": 28800,
+            "plan": 54720,
+            "portalKnowledge": 31680,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-128000-none-0-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 128000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 128000,
+          "safetyBufferTokens": 12800,
+          "sections": {
+            "system": 23040,
+            "plan": 40320,
+            "portalKnowledge": 23040,
+            "memory": 11520,
+            "skills": 11520,
+            "loopHistory": 5760
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-128000-none-11-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 128000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 128000,
+          "safetyBufferTokens": 12800,
+          "sections": {
+            "system": 28800,
+            "plan": 54720,
+            "portalKnowledge": 31680,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-128000-none-11-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 128000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 128000,
+          "safetyBufferTokens": 12800,
+          "sections": {
+            "system": 23040,
+            "plan": 40320,
+            "portalKnowledge": 23040,
+            "memory": 11520,
+            "skills": 11520,
+            "loopHistory": 5760
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-128000-feature-0-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 128000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "feature",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 128000,
+          "safetyBufferTokens": 12800,
+          "sections": {
+            "system": 30312,
+            "plan": 63669,
+            "portalKnowledge": 21225,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-128000-feature-0-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 128000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "feature",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 128000,
+          "safetyBufferTokens": 12800,
+          "sections": {
+            "system": 24249,
+            "plan": 48510,
+            "portalKnowledge": 12130,
+            "memory": 12130,
+            "skills": 12130,
+            "loopHistory": 6059
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-128000-feature-11-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 128000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "feature",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 128000,
+          "safetyBufferTokens": 12800,
+          "sections": {
+            "system": 29098,
+            "plan": 60634,
+            "portalKnowledge": 25464,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-128000-feature-11-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 128000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "feature",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 128000,
+          "safetyBufferTokens": 12800,
+          "sections": {
+            "system": 24249,
+            "plan": 48510,
+            "portalKnowledge": 18190,
+            "memory": 12130,
+            "skills": 6059,
+            "loopHistory": 6059
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-128000-refactor-0-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 128000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "refactor",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 128000,
+          "safetyBufferTokens": 12800,
+          "sections": {
+            "system": 30312,
+            "plan": 63669,
+            "portalKnowledge": 21225,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-128000-refactor-0-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 128000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "refactor",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 128000,
+          "safetyBufferTokens": 12800,
+          "sections": {
+            "system": 24249,
+            "plan": 48510,
+            "portalKnowledge": 12130,
+            "memory": 12130,
+            "skills": 12130,
+            "loopHistory": 6059
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-128000-refactor-11-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 128000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "refactor",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 128000,
+          "safetyBufferTokens": 12800,
+          "sections": {
+            "system": 29098,
+            "plan": 60634,
+            "portalKnowledge": 25464,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-128000-refactor-11-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 128000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "refactor",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 128000,
+          "safetyBufferTokens": 12800,
+          "sections": {
+            "system": 24249,
+            "plan": 48510,
+            "portalKnowledge": 18190,
+            "memory": 12130,
+            "skills": 6059,
+            "loopHistory": 6059
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-128000-analysis-0-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 128000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "analysis",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 128000,
+          "safetyBufferTokens": 12800,
+          "sections": {
+            "system": 27893,
+            "plan": 51043,
+            "portalKnowledge": 36270,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-128000-analysis-0-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 128000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "analysis",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 128000,
+          "safetyBufferTokens": 12800,
+          "sections": {
+            "system": 22314,
+            "plan": 37094,
+            "portalKnowledge": 27901,
+            "memory": 11162,
+            "skills": 11162,
+            "loopHistory": 5575
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-128000-analysis-11-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 128000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "analysis",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 128000,
+          "safetyBufferTokens": 12800,
+          "sections": {
+            "system": 26776,
+            "plan": 48250,
+            "portalKnowledge": 40170,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-128000-analysis-11-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 128000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "analysis",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 128000,
+          "safetyBufferTokens": 12800,
+          "sections": {
+            "system": 22314,
+            "plan": 37094,
+            "portalKnowledge": 33477,
+            "memory": 11162,
+            "skills": 5575,
+            "loopHistory": 5575
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-128000-docs-0-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 128000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "docs",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 128000,
+          "safetyBufferTokens": 12800,
+          "sections": {
+            "system": 27893,
+            "plan": 51043,
+            "portalKnowledge": 36270,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-128000-docs-0-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 128000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "docs",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 128000,
+          "safetyBufferTokens": 12800,
+          "sections": {
+            "system": 22314,
+            "plan": 37094,
+            "portalKnowledge": 27901,
+            "memory": 11162,
+            "skills": 11162,
+            "loopHistory": 5575
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-128000-docs-11-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 128000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "docs",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 128000,
+          "safetyBufferTokens": 12800,
+          "sections": {
+            "system": 26776,
+            "plan": 48250,
+            "portalKnowledge": 40170,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-128000-docs-11-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 128000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "docs",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 128000,
+          "safetyBufferTokens": 12800,
+          "sections": {
+            "system": 22314,
+            "plan": 37094,
+            "portalKnowledge": 33477,
+            "memory": 11162,
+            "skills": 5575,
+            "loopHistory": 5575
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-128000-bugfix-0-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 128000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "bugfix",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 128000,
+          "safetyBufferTokens": 12800,
+          "sections": {
+            "system": 28800,
+            "plan": 54720,
+            "portalKnowledge": 31680,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-128000-bugfix-0-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 128000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "bugfix",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 128000,
+          "safetyBufferTokens": 12800,
+          "sections": {
+            "system": 23040,
+            "plan": 40320,
+            "portalKnowledge": 23040,
+            "memory": 11520,
+            "skills": 11520,
+            "loopHistory": 5760
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-128000-bugfix-11-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 128000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "bugfix",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 128000,
+          "safetyBufferTokens": 12800,
+          "sections": {
+            "system": 27648,
+            "plan": 51840,
+            "portalKnowledge": 35712,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-128000-bugfix-11-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 128000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "bugfix",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 128000,
+          "safetyBufferTokens": 12800,
+          "sections": {
+            "system": 23040,
+            "plan": 40320,
+            "portalKnowledge": 28800,
+            "memory": 11520,
+            "skills": 5760,
+            "loopHistory": 5760
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-1000000-none-0-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 1000000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 1000000,
+          "safetyBufferTokens": 100000,
+          "sections": {
+            "system": 225000,
+            "plan": 427500,
+            "portalKnowledge": 247500,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-1000000-none-0-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 1000000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 1000000,
+          "safetyBufferTokens": 100000,
+          "sections": {
+            "system": 180000,
+            "plan": 315000,
+            "portalKnowledge": 180000,
+            "memory": 90000,
+            "skills": 90000,
+            "loopHistory": 45000
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-1000000-none-11-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 1000000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 1000000,
+          "safetyBufferTokens": 100000,
+          "sections": {
+            "system": 225000,
+            "plan": 427500,
+            "portalKnowledge": 247500,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-1000000-none-11-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 1000000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 1000000,
+          "safetyBufferTokens": 100000,
+          "sections": {
+            "system": 180000,
+            "plan": 315000,
+            "portalKnowledge": 180000,
+            "memory": 90000,
+            "skills": 90000,
+            "loopHistory": 45000
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-1000000-feature-0-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 1000000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "feature",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 1000000,
+          "safetyBufferTokens": 100000,
+          "sections": {
+            "system": 236826,
+            "plan": 497430,
+            "portalKnowledge": 165834,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-1000000-feature-0-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 1000000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "feature",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 1000000,
+          "safetyBufferTokens": 100000,
+          "sections": {
+            "system": 189450,
+            "plan": 378990,
+            "portalKnowledge": 94770,
+            "memory": 94770,
+            "skills": 94770,
+            "loopHistory": 47340
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-1000000-feature-11-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 1000000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "feature",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 1000000,
+          "safetyBufferTokens": 100000,
+          "sections": {
+            "system": 227340,
+            "plan": 473715,
+            "portalKnowledge": 198945,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-1000000-feature-11-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 1000000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "feature",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 1000000,
+          "safetyBufferTokens": 100000,
+          "sections": {
+            "system": 189450,
+            "plan": 378990,
+            "portalKnowledge": 142110,
+            "memory": 94770,
+            "skills": 47340,
+            "loopHistory": 47340
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-1000000-refactor-0-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 1000000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "refactor",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 1000000,
+          "safetyBufferTokens": 100000,
+          "sections": {
+            "system": 236826,
+            "plan": 497430,
+            "portalKnowledge": 165834,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-1000000-refactor-0-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 1000000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "refactor",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 1000000,
+          "safetyBufferTokens": 100000,
+          "sections": {
+            "system": 189450,
+            "plan": 378990,
+            "portalKnowledge": 94770,
+            "memory": 94770,
+            "skills": 94770,
+            "loopHistory": 47340
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-1000000-refactor-11-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 1000000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "refactor",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 1000000,
+          "safetyBufferTokens": 100000,
+          "sections": {
+            "system": 227340,
+            "plan": 473715,
+            "portalKnowledge": 198945,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-1000000-refactor-11-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 1000000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "refactor",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 1000000,
+          "safetyBufferTokens": 100000,
+          "sections": {
+            "system": 189450,
+            "plan": 378990,
+            "portalKnowledge": 142110,
+            "memory": 94770,
+            "skills": 47340,
+            "loopHistory": 47340
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-1000000-analysis-0-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 1000000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "analysis",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 1000000,
+          "safetyBufferTokens": 100000,
+          "sections": {
+            "system": 217926,
+            "plan": 398790,
+            "portalKnowledge": 283374,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-1000000-analysis-0-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 1000000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "analysis",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 1000000,
+          "safetyBufferTokens": 100000,
+          "sections": {
+            "system": 174330,
+            "plan": 289800,
+            "portalKnowledge": 217980,
+            "memory": 87210,
+            "skills": 87210,
+            "loopHistory": 43560
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-1000000-analysis-11-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 1000000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "analysis",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 1000000,
+          "safetyBufferTokens": 100000,
+          "sections": {
+            "system": 209196,
+            "plan": 376965,
+            "portalKnowledge": 313839,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-1000000-analysis-11-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 1000000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "analysis",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 1000000,
+          "safetyBufferTokens": 100000,
+          "sections": {
+            "system": 174330,
+            "plan": 289800,
+            "portalKnowledge": 261540,
+            "memory": 87210,
+            "skills": 43560,
+            "loopHistory": 43560
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-1000000-docs-0-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 1000000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "docs",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 1000000,
+          "safetyBufferTokens": 100000,
+          "sections": {
+            "system": 217926,
+            "plan": 398790,
+            "portalKnowledge": 283374,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-1000000-docs-0-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 1000000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "docs",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 1000000,
+          "safetyBufferTokens": 100000,
+          "sections": {
+            "system": 174330,
+            "plan": 289800,
+            "portalKnowledge": 217980,
+            "memory": 87210,
+            "skills": 87210,
+            "loopHistory": 43560
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-1000000-docs-11-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 1000000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "docs",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 1000000,
+          "safetyBufferTokens": 100000,
+          "sections": {
+            "system": 209196,
+            "plan": 376965,
+            "portalKnowledge": 313839,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-1000000-docs-11-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 1000000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "docs",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 1000000,
+          "safetyBufferTokens": 100000,
+          "sections": {
+            "system": 174330,
+            "plan": 289800,
+            "portalKnowledge": 261540,
+            "memory": 87210,
+            "skills": 43560,
+            "loopHistory": 43560
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-1000000-bugfix-0-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 1000000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "bugfix",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 1000000,
+          "safetyBufferTokens": 100000,
+          "sections": {
+            "system": 225000,
+            "plan": 427500,
+            "portalKnowledge": 247500,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-1000000-bugfix-0-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 1000000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "bugfix",
+        "referenced_files": 0
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 1000000,
+          "safetyBufferTokens": 100000,
+          "sections": {
+            "system": 180000,
+            "plan": 315000,
+            "portalKnowledge": 180000,
+            "memory": 90000,
+            "skills": 90000,
+            "loopHistory": 45000
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-1000000-bugfix-11-files-no-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 1000000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 0,
+          "plan_used_tokens": 0,
+          "portal_knowledge_used_tokens": 0,
+          "memory_used_tokens": 0,
+          "skills_used_tokens": 0,
+          "loop_history_used_tokens": 0
+        },
+        "task_type": "bugfix",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 1000000,
+          "safetyBufferTokens": 100000,
+          "sections": {
+            "system": 216000,
+            "plan": 405000,
+            "portalKnowledge": 279000,
+            "memory": 0,
+            "skills": 0,
+            "loopHistory": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "grid-1000000-bugfix-11-files-hints",
+      "model": "anthropic:model-a",
+      "input": {
+        "context_window_tokens": 1000000,
+        "window_source": "registry",
+        "local": false,
+        "policy": {
+          "cloud": true,
+          "local": true,
+          "enabled": null,
+          "cost_target_tokens": null
+        },
+        "hints": {
+          "system_used_tokens": 1200,
+          "plan_used_tokens": 2500,
+          "portal_knowledge_used_tokens": 800,
+          "memory_used_tokens": 600,
+          "skills_used_tokens": 400,
+          "loop_history_used_tokens": 300
+        },
+        "task_type": "bugfix",
+        "referenced_files": 11
+      },
+      "expected": {
+        "ok": true,
+        "budget": {
+          "model": "anthropic:model-a",
+          "totalBudgetTokens": 1000000,
+          "safetyBufferTokens": 100000,
+          "sections": {
+            "system": 180000,
+            "plan": 315000,
+            "portalKnowledge": 225000,
+            "memory": 90000,
+            "skills": 45000,
+            "loopHistory": 45000
+          }
+        }
+      }
+    }
+  ],
+  "to_fixed": [
+    {
+      "input": 0.03125,
+      "output": 0.0313
+    },
+    {
+      "input": 0.00015,
+      "output": 0.0001
+    },
+    {
+      "input": 0.00035,
+      "output": 0.0003
+    },
+    {
+      "input": 0.00045,
+      "output": 0.0004
+    },
+    {
+      "input": 0.00065,
+      "output": 0.0006
+    },
+    {
+      "input": 0.00085,
+      "output": 0.0008
+    },
+    {
+      "input": 0.00105,
+      "output": 0.001
+    },
+    {
+      "input": 0.00005,
+      "output": 0.0001
+    },
+    {
+      "input": 1.00005,
+      "output": 1.0001
+    },
+    {
+      "input": 0.99995,
+      "output": 1
+    },
+    {
+      "input": 0.12345,
+      "output": 0.1235
+    },
+    {
+      "input": 0.15625,
+      "output": 0.1563
+    },
+    {
+      "input": 0.5,
+      "output": 0.5
+    },
+    {
+      "input": 0.3333333333333333,
+      "output": 0.3333
+    },
+    {
+      "input": 0.6666666666666666,
+      "output": 0.6667
+    },
+    {
+      "input": 0.2105263157894737,
+      "output": 0.2105
+    },
+    {
+      "input": 0.3684210526315789,
+      "output": 0.3684
+    },
+    {
+      "input": 0.10526315789473685,
+      "output": 0.1053
+    },
+    {
+      "input": 0.052631578947368425,
+      "output": 0.0526
+    },
+    {
+      "input": 0.2631578947368421,
+      "output": 0.2632
+    },
+    {
+      "input": 0.15789473684210525,
+      "output": 0.1579
+    }
+  ]
+}

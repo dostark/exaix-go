@@ -41,7 +41,7 @@ organized by file, one file per domain.
 | `data_*.go`, `vocabulary.go`, `tool_aliases.go`, `json_extract.go` | The kept plain data types with JSON forms, the enums with parsers, and the tool name helpers. |
 | `errors.go` | Error kinds that work with `errors.Is` and `errors.As`. |
 | `func_*.go`, `portal_knowledge_*.go`, `parsing.go` | Prompt and skill rendering, flow transforms, JSON repair, redaction, the code response parser, portal knowledge scoring and the request frontmatter parser. |
-| `cost.go`, `capabilities.go`, `request.go`, `retry.go`, `observability.go` | Cost arithmetic, edition tier eligibility, request types, the retry delay and the milestone projection. |
+| `cost.go`, `capabilities.go`, `request.go`, `retry.go`, `observability.go`, `prompt_budget.go` | Cost arithmetic, edition tier eligibility, request types, the retry delay, the milestone projection and the prompt section budgets. |
 | `run_state.go`, `decision.go`, `policy.go`, `effect.go`, `evidence.go`, `escalation.go`, `dispatch.go` | The [Factory rules](factory-model.md#factory-rules). |
 
 - **Facts come in as arguments.** A function reads no clock, file, environment variable or random

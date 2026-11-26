@@ -11,6 +11,7 @@
     "parsing.json": "d4de63c41ba33548ba01083ddd1a754dedfcb6ab76c184335ad7b28b55545117",
     "cost.json": "f58c396ad16043b65c6f6247a88709d915bd0f13f69823747d182af04e37a7ee",
     "capabilities.json": "95b6e7471c13e9d7883147f6e0e9e85f6a09134030051e5ff3b37117ed23469c",
-    "request.json": "6a503f2cca23e18617b667de989403d72de05ce35cee9b4d7e5aec5f8378be3a"
+    "request.json": "6a503f2cca23e18617b667de989403d72de05ce35cee9b4d7e5aec5f8378be3a",
+    "prompt_budget.json": "8df1d11efe74cbe1dba1ab965a5799123ba182c9dac5c58db0dd91ef8dd95356"
   }
 }

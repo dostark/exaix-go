@@ -9,6 +9,7 @@ import (
 //go:embed testdata/reference/errors.json testdata/reference/prompts.json testdata/reference/func_helpers.json
 //go:embed testdata/reference/portal_knowledge.json testdata/reference/parsing.json
 //go:embed testdata/reference/cost.json testdata/reference/capabilities.json testdata/reference/request.json
+//go:embed testdata/reference/prompt_budget.json
 var behaviorFixtures embed.FS
 
 // loadBehaviorFixture decodes one reference fixture group into dst.
