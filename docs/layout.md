@@ -6,8 +6,9 @@ The reserved trees are:
 | ---------------------- | ------------------------------------------------------------------------------------------ |
 | `internal/leaf`        | Imports no internal package. Standard library only.                                        |
 | `internal/schemas`     | Imports only `internal/leaf`, the standard library, `github.com/goccy/go-yaml` and `github.com/pelletier/go-toml/v2`. |
-| `internal/core/l0`     | May import lower internal packages except `internal/core/l1`, and `golang.org/x/text/unicode/norm`. Imports no `os`, `net`, `os/exec` or `syscall`. |
-| `internal/core/l1`     | May use the lower layers. It is the boundary that may read platform state.                  |
+| `internal/core/l0`     | May import lower internal packages except `internal/core/l1` and `internal/platform`, and `golang.org/x/text/unicode/norm`. Imports no `os`, `net`, `os/exec` or `syscall`. |
+| `internal/core/l1`     | May use the lower layers. It reads platform state only through interfaces that it declares. It imports no host package and reads no wall clock. |
+| `internal/platform`    | The only tree besides `cmd` that imports host packages and reads the wall clock. It implements the Layer 1 interfaces. |
 | `cmd/exaix_native`     | The only package tree that may contain `import "C"`.                                        |
 
 ## Why this layout
@@ -150,14 +151,31 @@ the four supported target contexts: `linux/amd64`, `linux/arm64`, `darwin/arm64`
 `windows/amd64`. It skips `vendor`, VCS directories and `testdata`.
 
 Each diagnostic names the file, the rule and the offending import. The rules are `leaf`,
-`schemas`, `l0-layer`, `l0-io`, `cgo`, `parse` and `walk`.
+`schemas`, `l0-layer`, `l0-io`, `l0-platform`, `l1-host`, `l1-clock`, `l1-exemption`, `cgo`, `parse` and `walk`.
+
+Layer 1 rules:
+
+- `l1-host` rejects an import of `os`, `os/*`, `net`, `net/*`, `syscall` or `io/ioutil`. The pure packages `net/url`,
+  `net/netip` and `net/mail` stay allowed.
+- `l1-clock` rejects a use of `time.Now`, `Since`, `Until`, `Sleep`, `After`, `AfterFunc`, `Tick`, `NewTimer` and
+  `NewTicker`, also through an import alias, and rejects a dot import of `time`. Typed values such as `time.Time` and
+  `time.Duration`, parsing and arithmetic stay allowed.
+- `l0-platform` rejects an import of `internal/platform` from Layer 0.
+- A Layer 1 test file may use host packages and the clock when a comment line states
+  `//layercheck:host-test <reason>`. A directive without a reason, and a directive in another file, fails with
+  `l1-exemption`.
+
+`depguard` repeats the import rules and `forbidigo` repeats the clock rule in `.golangci.yml`, so `make lint` reports them
+at the line.
 
 ## Fixtures
 
 Passive fixtures live under `tools/layercheck/testdata`. Go tools ignore that directory, so
 no forbidden package joins a clean build. A fixture copied into the matching production
 path of a disposable checkout makes `make check` fail with the expected file and rule. The
-allowed fixtures prove that leaf, schema, Layer 0 and `cmd/exaix_native` edges pass.
+allowed fixtures prove that leaf, schema, Layer 0, Layer 1 typed time, the platform and command adapters, and
+`cmd/exaix_native` edges pass. `go test ./tools/layercheck` plants the Layer 1 fixtures in a disposable module for
+each of the four target contexts.
 
 ## Adding a package
 

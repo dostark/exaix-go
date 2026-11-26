@@ -6,6 +6,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"go/ast"
 	"go/build"
 	"go/parser"
 	"go/token"
@@ -191,7 +192,12 @@ func fileDiagnostics(module module, context build.Context, path string, entry fs
 		return nil, err
 	}
 	relativeFile = filepath.ToSlash(relativeFile)
-	file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
+	layerOne := isUnderPath(relativeDir, "internal/core/l1")
+	mode := parser.ImportsOnly
+	if layerOne {
+		mode = parser.ParseComments | parser.SkipObjectResolution
+	}
+	file, err := parser.ParseFile(token.NewFileSet(), path, nil, mode)
 	if err != nil {
 		//nolint:nilerr // A file that does not parse becomes a diagnostic, not a tool failure.
 		return []diagnostic{{file: relativeFile, rule: "parse", detail: err.Error()}}, nil
@@ -206,6 +212,9 @@ func fileDiagnostics(module module, context build.Context, path string, entry fs
 			continue
 		}
 		items = append(items, importDiagnostics(module, relativeDir, relativeFile, importPath)...)
+	}
+	if layerOne {
+		items = append(items, layerOneDiagnostics(relativeFile, file)...)
 	}
 	return items, nil
 }
@@ -236,6 +245,11 @@ func importDiagnostics(module module, relativeDir, relativeFile, importPath stri
 		if isIO(importPath) {
 			items = append(items, diagnostic{relativeFile, "l0-io", "Layer 0 imports I/O package: " + importPath})
 		}
+		if isUnderImport(importPath, module.path+"/internal/platform") {
+			items = append(items, diagnostic{
+				relativeFile, "l0-platform", "Layer 0 imports the platform: " + importPath,
+			})
+		}
 	}
 	if importPath == "C" && !isUnderPath(relativeDir, "cmd/exaix_native") {
 		items = append(items, diagnostic{relativeFile, "cgo", `import "C" is allowed only under cmd/exaix_native`})
@@ -258,4 +272,106 @@ func isIO(path string) bool {
 	default:
 		return false
 	}
+}
+
+const (
+	hostTestDirective = "//layercheck:host-test"
+	timePackage       = "time"
+)
+
+// wallClockFunctions read the wall clock or wait on it. Typed time values and time arithmetic stay allowed.
+func wallClockFunctions() map[string]bool {
+	return map[string]bool{
+		"Now": true, "Since": true, "Until": true, "Sleep": true, "After": true,
+		"AfterFunc": true, "Tick": true, "NewTimer": true, "NewTicker": true,
+	}
+}
+
+// pureNetPackages are net subpackages that parse values and open no connection.
+func pureNetPackages() map[string]bool {
+	return map[string]bool{"net/url": true, "net/netip": true, "net/mail": true}
+}
+
+func isHostImport(path string) bool {
+	switch path {
+	case "os", "net", "syscall", "io/ioutil":
+		return true
+	}
+	if strings.HasPrefix(path, "os/") {
+		return true
+	}
+	return strings.HasPrefix(path, "net/") && !pureNetPackages()[path]
+}
+
+// layerOneDiagnostics checks one Layer 1 file for host imports and wall-clock use.
+// Only a test file that states a reason with the host-test directive may use either.
+func layerOneDiagnostics(relativeFile string, file *ast.File) []diagnostic {
+	var items []diagnostic
+	exempt := false
+	for _, group := range file.Comments {
+		for _, comment := range group.List {
+			reason, found := strings.CutPrefix(comment.Text, hostTestDirective)
+			if !found {
+				continue
+			}
+			switch {
+			case !strings.HasSuffix(relativeFile, "_test.go"):
+				items = append(items, diagnostic{
+					relativeFile, "l1-exemption", "only a test file may carry a host exemption",
+				})
+			case strings.TrimSpace(reason) == "":
+				items = append(items, diagnostic{
+					relativeFile, "l1-exemption", "the host-test exemption needs a reason",
+				})
+			default:
+				exempt = true
+			}
+		}
+	}
+	if exempt {
+		return items
+	}
+	for _, spec := range file.Imports {
+		importPath, err := strconv.Unquote(spec.Path.Value)
+		if err == nil && isHostImport(importPath) {
+			items = append(items, diagnostic{relativeFile, "l1-host", "Layer 1 imports host package: " + importPath})
+		}
+	}
+	return append(items, clockDiagnostics(relativeFile, file)...)
+}
+
+func clockDiagnostics(relativeFile string, file *ast.File) []diagnostic {
+	alias := ""
+	var items []diagnostic
+	for _, spec := range file.Imports {
+		importPath, err := strconv.Unquote(spec.Path.Value)
+		if err != nil || importPath != timePackage {
+			continue
+		}
+		switch {
+		case spec.Name == nil:
+			alias = timePackage
+		case spec.Name.Name == ".":
+			items = append(items, diagnostic{relativeFile, "l1-clock", "Layer 1 uses a dot import of time"})
+		case spec.Name.Name != "_":
+			alias = spec.Name.Name
+		}
+	}
+	if alias == "" {
+		return items
+	}
+	clock := wallClockFunctions()
+	ast.Inspect(file, func(node ast.Node) bool {
+		selector, ok := node.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		if ident, ok := selector.X.(*ast.Ident); ok && ident.Name == alias && clock[selector.Sel.Name] {
+			items = append(items, diagnostic{
+				relativeFile, "l1-clock", "Layer 1 reads the wall clock: time." + selector.Sel.Name,
+			})
+		}
+		return true
+	})
+	return items
 }

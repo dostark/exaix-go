@@ -1,0 +1,8 @@
+{
+  "id": "config-explicit-root",
+  "outcome": "valid",
+  "authored_root": "workspace",
+  "log_level": "debug",
+  "resolved_root": "workspace",
+  "issues": []
+}

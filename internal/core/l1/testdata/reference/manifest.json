@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "reference_parent": "a956e0c8a413919cd0be3099eaec83e2b100b9fc",
+  "cases": [
+    {
+      "id": "config-explicit-root",
+      "input_sha256": "e6cd17c46059aea8b3c88d0c5e7b4266b7700fcd09670f4a099713c5f031b27f",
+      "observation_sha256": "0f571b610cde2910491f78d08c2d893caa2cb913644835a96e018d8f755613e0"
+    },
+    {
+      "id": "config-explicit-root-alternate",
+      "input_sha256": "ab9e85b189ace8561d19a032850d5fe09a3700ad6e3dbffcf19828319e65c573",
+      "observation_sha256": "c08e45d64942eda0f5fdaa16ae36b3c04cc0544b27712424eb40b8fa80cb4230"
+    },
+    {
+      "id": "config-invalid-field",
+      "input_sha256": "859718dd8901fd8bd424332215cfde1e12bd324be9194544d4bc08a04f32fdfa",
+      "observation_sha256": "e570e5228ab626792ecfef157ab77fb42bfc6c03a12a4c030cad2fb339bd23b5"
+    }
+  ]
+}

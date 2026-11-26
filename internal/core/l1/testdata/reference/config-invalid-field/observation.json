@@ -1,0 +1,11 @@
+{
+  "id": "config-invalid-field",
+  "outcome": "invalid",
+  "authored_root": "workspace",
+  "issues": [
+    {
+      "path": "system.log_level",
+      "code": "invalid_value"
+    }
+  ]
+}

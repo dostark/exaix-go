@@ -1,0 +1,167 @@
+package main
+
+import (
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const (
+	testModulePath = "github.com/dostark/exaix-go"
+	l1Dir          = "internal/core/l1/"
+	l0Dir          = "internal/core/l0/"
+	seedGo         = "seed.go"
+	seedTestGo     = "seed_test.go"
+)
+
+// copyTree copies the files below source into root, keeping their relative paths.
+func copyTree(source, root string) error {
+	return filepath.WalkDir(source, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		relative, err := filepath.Rel(source, path)
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		destination := filepath.Join(root, relative)
+		if err := os.MkdirAll(filepath.Dir(destination), 0o700); err != nil {
+			return err
+		}
+		return os.WriteFile(destination, data, 0o600)
+	})
+}
+
+// copyFixture builds a disposable module root that holds the named fixture trees.
+func copyFixture(t *testing.T, names ...string) module {
+	t.Helper()
+	root := t.TempDir()
+	goMod := "module " + testModulePath + "\n\ngo 1.27\n"
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte(goMod), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		if err := copyTree(filepath.Join("testdata", name), root); err != nil {
+			t.Fatalf("copy fixture %s: %v", name, err)
+		}
+	}
+	return module{root: root, path: testModulePath}
+}
+
+func hasDiagnostic(items []diagnostic, want diagnostic) bool {
+	for _, item := range items {
+		if item.file == want.file && item.rule == want.rule && strings.Contains(item.detail, want.detail) {
+			return true
+		}
+	}
+	return false
+}
+
+type violation struct {
+	name     string
+	fixture  string
+	want     diagnostic
+	onlyGOOS string
+}
+
+// checkViolation requires the diagnostic in every target, or only in the target that builds the file.
+func checkViolation(t *testing.T, tt violation) {
+	t.Helper()
+	mod := copyFixture(t, tt.fixture)
+	for _, target := range targets() {
+		items := moduleDiagnostics(mod, target)
+		if tt.onlyGOOS != "" && target.goos != tt.onlyGOOS {
+			if len(items) != 0 {
+				t.Errorf("%s/%s: a file for another system produced %v", target.goos, target.goarch, items)
+			}
+			continue
+		}
+		if !hasDiagnostic(items, tt.want) {
+			t.Errorf("%s/%s: missing %v in %v", target.goos, target.goarch, tt.want, items)
+		}
+	}
+}
+
+func TestLayerOneHostAndClockImports(t *testing.T) {
+	tests := []violation{
+		{name: "os import", fixture: "l1_os", want: diagnostic{l1Dir + seedGo, "l1-host", "os"}},
+		{name: "net import", fixture: "l1_net", want: diagnostic{l1Dir + seedGo, "l1-host", "net"}},
+		{name: "os/exec import", fixture: "l1_exec", want: diagnostic{l1Dir + seedGo, "l1-host", "os/exec"}},
+		{name: "os/signal import", fixture: "l1_signal", want: diagnostic{l1Dir + seedGo, "l1-host", "os/signal"}},
+		{
+			name: "syscall import in a windows-only file", fixture: "l1_syscall_windows", onlyGOOS: "windows",
+			want: diagnostic{l1Dir + "seed_windows.go", "l1-host", "syscall"},
+		},
+		{name: "wall clock call", fixture: "l1_clock", want: diagnostic{l1Dir + seedGo, "l1-clock", "time.Now"}},
+		{
+			name: "wall clock call through an alias", fixture: "l1_clock_alias",
+			want: diagnostic{l1Dir + seedGo, "l1-clock", "time.Since"},
+		},
+		{
+			name: "wall clock function value", fixture: "l1_clock_value",
+			want: diagnostic{l1Dir + seedGo, "l1-clock", "time.Now"},
+		},
+		{
+			name: "dot import of time", fixture: "l1_clock_dot",
+			want: diagnostic{l1Dir + seedGo, "l1-clock", "dot import"},
+		},
+		{name: "sleep", fixture: "l1_clock_sleep", want: diagnostic{l1Dir + seedGo, "l1-clock", "time.Sleep"}},
+		{name: "after", fixture: "l1_clock_sleep", want: diagnostic{l1Dir + seedGo, "l1-clock", "time.After"}},
+		{
+			name: "test file without an exemption", fixture: "l1_test_unexempt",
+			want: diagnostic{l1Dir + seedTestGo, "l1-host", "os"},
+		},
+		{
+			name: "test clock without an exemption", fixture: "l1_test_unexempt",
+			want: diagnostic{l1Dir + seedTestGo, "l1-clock", "time.Now"},
+		},
+		{
+			name: "exemption without a reason", fixture: "l1_test_empty_reason",
+			want: diagnostic{l1Dir + seedTestGo, "l1-exemption", "reason"},
+		},
+		{
+			name: "layer 0 imports the platform", fixture: "l0_platform",
+			want: diagnostic{l0Dir + seedGo, "l0-platform", "internal/platform"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) { checkViolation(t, tt) })
+	}
+}
+
+func TestLayerOneAllowsTypedTimeAdaptersAndExemptedTests(t *testing.T) {
+	tests := []struct {
+		name    string
+		fixture string
+	}{
+		{name: "typed time and pure packages in layer 1", fixture: "allowed_l1"},
+		{name: "host access in the platform and command adapters", fixture: "allowed_adapters"},
+		{name: "test file with a stated exemption", fixture: "l1_test_exempt"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mod := copyFixture(t, tt.fixture)
+			for _, target := range targets() {
+				if items := moduleDiagnostics(mod, target); len(items) != 0 {
+					t.Errorf("%s/%s: unexpected diagnostics %v", target.goos, target.goarch, items)
+				}
+			}
+		})
+	}
+}
+
+func TestLayerZeroRulesStillApply(t *testing.T) {
+	tests := []violation{
+		{name: "os", fixture: "l0_os", want: diagnostic{l0Dir + seedGo, "l0-io", "os"}},
+		{name: "layer 1", fixture: "l0_layer", want: diagnostic{l0Dir + seedGo, "l0-layer", "internal/core/l1"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) { checkViolation(t, tt) })
+	}
+}

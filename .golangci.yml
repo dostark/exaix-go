@@ -106,6 +106,27 @@ linters:
           deny:
             - pkg: github.com/dostark/exaix-go/internal/core/l1
               desc: "Layer 0 must not import Layer 1."
+            - pkg: github.com/dostark/exaix-go/internal/platform
+              desc: "Layer 0 must not import the platform."
+        l1:
+          files:
+            - "**/internal/core/l1/**"
+            - "!**/internal/core/l1/*_test.go"
+          deny:
+            - pkg: os
+              desc: "Layer 1 reads host state through a platform interface."
+            - pkg: net/http
+              desc: "Layer 1 opens no connection."
+            - pkg: net/rpc
+              desc: "Layer 1 opens no connection."
+            - pkg: net/smtp
+              desc: "Layer 1 opens no connection."
+            - pkg: net/textproto
+              desc: "Layer 1 opens no connection."
+            - pkg: syscall
+              desc: "Layer 1 reads host state through a platform interface."
+            - pkg: io/ioutil
+              desc: "Layer 1 reads host state through a platform interface."
         default:
           list-mode: strict
           files:
@@ -121,11 +142,14 @@ linters:
     exhaustive:
       default-signifies-exhaustive: true
     forbidigo:
+      analyze-types: true
       forbid:
         - pattern: ^(fmt\.Print(f|ln)?|print|println)$
           msg: Write to an injected writer or use log/slog.
         - pattern: ^log\.(Print|Fatal|Panic)(f|ln)?$
           msg: Use log/slog.
+        - pattern: ^time\.(Now|Since|Until|Sleep|After|AfterFunc|Tick|NewTimer|NewTicker)$
+          msg: Layer 1 takes the clock from the platform.
     funlen:
       lines: 100
       statements: -1
@@ -233,6 +257,14 @@ linters:
       - path: ^(tools|cmd|editionstub)/
         linters:
           - forbidigo
+      - path-except: ^internal/core/l1/[^/]+\.go$
+        linters:
+          - forbidigo
+        text: time\.
+      - path: ^internal/core/l1/[^/]+_test\.go$
+        linters:
+          - forbidigo
+        text: time\.
 
 formatters:
   enable:

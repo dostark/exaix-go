@@ -1,0 +1,8 @@
+{
+  "id": "config-explicit-root-alternate",
+  "outcome": "valid",
+  "authored_root": "nested/alternate",
+  "log_level": "warn",
+  "resolved_root": "nested/alternate",
+  "issues": []
+}
