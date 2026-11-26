@@ -99,6 +99,31 @@ criteria and its policy. Each form carries `schema_version` 1 and rejects unknow
   requires. An operator cannot set a default outcome. A request that no rule covers asks, so a
   missing or empty policy grants nothing.
 
+### Policy activation
+
+`l1.LoadTrustedPolicy` turns one host-verified policy source into an immutable snapshot for one
+startup generation. The host supplies a `TrustedPolicyBinding`: the tenant, the source category,
+the source tenant, the generation, the expected revision and the source bytes. The loader
+rejects an absent authority, a missing source, an untrusted origin, a tenant mismatch, malformed
+bytes, a contradictory omission and a wrong revision. It has no fallback.
+
+An installation source applies to its configured scope. A tenant source applies only when its
+source tenant equals the startup tenant. An omitted `[policy]` section of valid trusted startup
+input becomes an empty policy whose default asks. Malformed or unresolved input stays distinct
+from omission.
+
+The revision is the SHA-256 of the canonical JSON for `schema_version`, `policy_id`,
+`default_outcome`, the ordered rules and the integration block including `required_checks`. The
+`digest` field is excluded. Equivalent input key order preserves the revision, so the verified
+revision identifies the bytes that the evaluator uses.
+
+`ActivatedPolicy.Snapshot` returns a copy and `Revision` returns the verified text for
+`l0.VerifiedAuthority.ExpectedPolicyRevision`. Activation writes `policy.activated` at info
+level on success and `policy.activation_rejected` at warning level on failure. Both records
+carry the trace ID; the failure record carries a bounded category. No record carries a source
+path, policy bytes or an unverified revision. Activation is separate from
+`factory.security.evaluated`.
+
 ## Decision, effect, evidence and escalation data
 
 The same package decodes the write-once content forms of a decision, an approval grant, an effect

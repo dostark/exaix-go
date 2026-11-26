@@ -22,6 +22,13 @@ const (
 	configCategoryCanceled   = "canceled"
 	configCategoryDeadline   = "deadline_exceeded"
 	configCategoryUnknown    = "unknown"
+
+	logFieldCategory   = "category"
+	logFieldGeneration = "generation"
+	logFieldRevision   = "revision"
+	logFieldSource     = "source"
+	logFieldTenant     = "tenant"
+	logFieldTraceID    = "trace_id"
 )
 
 // ConfigSourceCategory names the startup source of the configuration file.
@@ -91,7 +98,7 @@ func (l SlogConfigLifecycle) ConfigLoaded(record ConfigLoadedRecord) {
 		return
 	}
 	l.Logger.Info(configLoadedEvent,
-		"trace_id", record.TraceID, "source", string(record.Source), "generation", record.Generation)
+		logFieldTraceID, record.TraceID, logFieldSource, string(record.Source), logFieldGeneration, record.Generation)
 }
 
 // ConfigLoadFailed records a rejected activation at warning level.
@@ -99,8 +106,8 @@ func (l SlogConfigLifecycle) ConfigLoadFailed(record ConfigLoadFailedRecord) {
 	if l.Logger == nil {
 		return
 	}
-	l.Logger.Warn(configLoadFailedEvent, "trace_id", record.TraceID, "source", string(record.Source),
-		"generation", record.Generation, "category", record.Category)
+	l.Logger.Warn(configLoadFailedEvent, logFieldTraceID, record.TraceID, logFieldSource, string(record.Source),
+		logFieldGeneration, record.Generation, "category", record.Category)
 }
 
 // ActivateStartupConfig loads one startup file and records the redacted outcome.
