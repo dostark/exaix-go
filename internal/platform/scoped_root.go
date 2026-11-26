@@ -21,6 +21,7 @@ const (
 	OperationRead    Operation = "read"
 	OperationList    Operation = "list"
 	OperationPublish Operation = "publish"
+	OperationWrite   Operation = "write"
 )
 
 // DenialReason names why a scoped root refused an access.
@@ -57,6 +58,8 @@ var (
 	ErrListTooLarge = errors.New("directory exceeds the entry limit")
 	// ErrInvalidPublication reports a publication whose destination is not a safe relative file name.
 	ErrInvalidPublication = errors.New("invalid publication destination")
+	// ErrWriteTooLarge reports content over MaxScopedFileBytes.
+	ErrWriteTooLarge = errors.New("write content exceeds the byte limit")
 )
 
 // FilesystemProfile states whether the host qualified the filesystem behind a root for publication.
@@ -217,7 +220,8 @@ func validateGrant(grant RootGrant) error {
 		return fmt.Errorf("%w: no operation granted", ErrInvalidGrant)
 	}
 	for _, operation := range grant.Operations {
-		if operation != OperationRead && operation != OperationList && operation != OperationPublish {
+		if operation != OperationRead && operation != OperationList &&
+			operation != OperationPublish && operation != OperationWrite {
 			return fmt.Errorf("%w: unknown operation", ErrInvalidGrant)
 		}
 	}
@@ -299,7 +303,7 @@ func (s *ScopedRoots) entryFor(request AccessRequest, operation Operation) (*sco
 		return nil, deny(request, operation, DenialStaleGeneration)
 	case !entry.grants(operation):
 		return nil, deny(request, operation, DenialOperationNotGranted)
-	case operation == OperationPublish && !entry.grant.Profile.qualified:
+	case (operation == OperationPublish || operation == OperationWrite) && !entry.grant.Profile.qualified:
 		return nil, deny(request, operation, DenialUnqualifiedProfile)
 	}
 	return entry, nil
@@ -321,6 +325,14 @@ type RootLister struct {
 type RootPublisher struct {
 	entry   *scopedEntry
 	request AccessRequest
+}
+
+// RootWriter reads and atomically replaces one bound regular file below a managed root.
+type RootWriter struct {
+	entry   *scopedEntry
+	request AccessRequest
+	name    string
+	parts   []string
 }
 
 // Reader returns a read capability when the request matches the active grant.
@@ -349,6 +361,50 @@ func (s *ScopedRoots) Publisher(request AccessRequest) (*RootPublisher, error) {
 		return nil, err
 	}
 	return &RootPublisher{entry: entry, request: request}, nil
+}
+
+// Writer returns a capability for one regular file when the request matches the active grant,
+// the grant allows the write operation and the host qualified the filesystem profile.
+func (s *ScopedRoots) Writer(request AccessRequest, name string) (*RootWriter, error) {
+	entry, err := s.entryFor(request, OperationWrite)
+	if err != nil {
+		return nil, err
+	}
+	parts, err := publicationParts(name)
+	if err != nil {
+		return nil, err
+	}
+	return &RootWriter{entry: entry, request: request, name: name, parts: parts}, nil
+}
+
+// Read returns the bytes of the bound file. A symlink at any path component is rejected.
+func (w *RootWriter) Read(ctx context.Context) ([]byte, error) {
+	var data []byte
+	err := w.entry.withLease(w.request, OperationWrite, func() error {
+		var readErr error
+		data, _, readErr = w.entry.files.readFile(ctx, w.name, MaxScopedFileBytes)
+		return readErr
+	})
+	return data, err
+}
+
+// Replace atomically replaces the bound file with content. It holds the writer operation lock
+// and the generation lease through the path checks and the rename.
+func (w *RootWriter) Replace(ctx context.Context, content []byte) error {
+	if len(content) > MaxScopedFileBytes {
+		return ErrWriteTooLarge
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("write: %w", err)
+	}
+	if hook := w.entry.hooks.beforeWriter; hook != nil {
+		hook()
+	}
+	w.entry.writerLock.Lock()
+	defer w.entry.writerLock.Unlock()
+	return w.entry.withLease(w.request, OperationWrite, func() error {
+		return w.entry.files.writeNew(ctx, w.name, w.parts, content)
+	})
 }
 
 // Read returns the bytes of one regular file. A symlink at any path component is rejected.

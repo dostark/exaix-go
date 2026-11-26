@@ -1,0 +1,102 @@
+# Configuration
+
+This page describes startup configuration selection, the registered settings, the redacted
+lifecycle records and the two scoped TOML writes. The command that checks one file is in
+[Tooling](tooling.md#configuration-check). The layer boundary is in
+[Layout](layout.md#configuration-files).
+
+## Startup file selection
+
+`l1.StartupConfigSelection.Select` returns the file path and its source category. The first
+present source wins:
+
+| Order | Source | Category |
+| --- | --- | --- |
+| 1 | The operator-supplied path. | `explicit` |
+| 2 | `EXA_CONFIG_PATH` from the allowlisted startup environment. | `environment` |
+| 3 | `exa.config.toml` in the startup directory. | `default` |
+
+A relative path resolves against the startup directory. An absolute path stays as it is.
+The startup directory and the environment are inputs. Layer 1 reads no current directory and
+no environment variable.
+
+A relative `system.root` resolves against the directory of the selected file. An absolute
+root sets `RootAbsolute` and keeps no host path. `l1.LoadConfigFile` returns the effective log
+level, the relative root and the lowercase SHA-256 of the accepted bytes. That digest is the
+startup generation.
+
+## Registered settings
+
+`l1.ConfigRegistry` holds the settings that are registered once at startup. `Register` takes
+one `ConfigDefinition` and rejects a duplicate key without replacing the first definition.
+Each definition names its value kind, its default, its optional bounds or allowed list, its
+swap class, its edition list, its approval tier and its permitted sources.
+
+`Resolve` uses the first present source that the definition permits:
+
+1. an explicit startup override;
+2. an allowlisted startup environment key;
+3. an authored TOML value that the owning contract maps into the registry;
+4. the registered default.
+
+A source is consulted only when the definition permits it. An invalid value fails at the
+source that supplied it and returns a `ConfigValueError` with the key and a bounded category.
+An explicit null is rejected for a non-nullable definition. An unknown key returns a
+`ConfigKeyNotFoundError`. `ResolveTier` returns `dangerous` for a restart-only or team-edition
+setting, and the registered tier when it sets one.
+
+### Guardrail timeout
+
+`l1.RegisterGuardrailScreenTimeout` registers the guardrail evaluation timeout.
+
+| Property | Value |
+| --- | --- |
+| Key | `guardrail.screen_timeout_ms` |
+| Default | 10000 milliseconds |
+| Range | 100 to 60000 milliseconds, inclusive |
+| Swap class | `restart` |
+| Sources | Explicit startup override and the default |
+| Environment key | None |
+| TOML field | None |
+
+`l1.ResolveGuardrailSettings` converts the resolved value to a `time.Duration`. The
+persisted override store is outside Layer 1. The caller supplies explicit overrides from its
+trusted startup binding.
+
+## Startup records
+
+`l1.ActivateStartupConfig` loads one file and reports the outcome through a `ConfigLifecycle`.
+`l1.SlogConfigLifecycle` writes the two records. Both records carry the trace ID, the source
+category and a generation. A failure also carries a bounded category. A failure generation is
+`unavailable`.
+
+| Record | Level | Fields |
+| --- | --- | --- |
+| `config.loaded` | info | `trace_id`, `source`, `generation` |
+| `config.load_failed` | warn | `trace_id`, `source`, `generation`, `category` |
+
+The records hold no authored value, no environment value and no host path. The failure
+category is the single schema issue code when there is one, a `read_` prefix plus the read
+category, `invalid_config` for several issues, `canceled`, `deadline_exceeded` or `unknown`.
+
+## Scoped TOML writes
+
+`l1.EnsureConfigFile` writes the bootstrap file only when the file is absent. An existing
+file is decoded and never replaced. A second call changes nothing. The bootstrap bytes are
+exactly:
+
+```text
+[system]
+root = "."
+version = "1.0.0"
+log_level = "info"
+```
+
+`l1.UpdatePortalConfig` appends one `[[portals]]` entry and replaces the file atomically.
+It decodes the old and the new document before the replacement and preserves every unrelated
+field. The `created` value is the caller's UTC time with milliseconds. An invalid document,
+an unsafe field or a write fault returns an error and leaves the old file in place.
+
+An alias or path that would break out of a TOML basic string is rejected. That covers a
+quote, a backslash and a control character. Both writes take a `ConfigFileStore`, which the
+platform implements over a granted root. Layer 1 opens no file and holds no host path.

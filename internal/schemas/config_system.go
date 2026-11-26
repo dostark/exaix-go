@@ -97,6 +97,9 @@ func decodeSystemConfig(val Value, base Path, issues []Issue) (SystemConfig, []I
 	return out, issues
 }
 
+// DefaultPaths returns the path defaults of a workspace configuration.
+func DefaultPaths() PathsConfig { return defaultPathsConfig() }
+
 func defaultPathsConfig() PathsConfig {
 	return PathsConfig{
 		Workspace: defaultPathWorkspace, Runtime: defaultPathRuntime, Memory: defaultPathMemory,

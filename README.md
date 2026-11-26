@@ -63,9 +63,9 @@ unstaged edits. Stage or revert them first.
 - `tools/` — the linter bootstrap, the layer checker, the compatibility replay, the
   inventory checker, the package comment checker, the parser case replay and the commit-message
   validator.
-- `docs/` — [layout](docs/layout.md), [tooling](docs/tooling.md), [style](docs/style.md),
-  [dependencies](docs/dependencies.md), the [Factory model](docs/factory-model.md) and the
-  [glossary](docs/glossary.md).
+- `docs/` — [layout](docs/layout.md), [tooling](docs/tooling.md), [configuration](docs/config.md),
+  [style](docs/style.md), [dependencies](docs/dependencies.md), the
+  [Factory model](docs/factory-model.md) and the [glossary](docs/glossary.md).
 
 ## Gates
 

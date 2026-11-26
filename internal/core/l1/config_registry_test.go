@@ -1,0 +1,471 @@
+//layercheck:host-test opens real configuration files in temporary directories to check startup selection
+
+package l1_test
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/platform"
+	"github.com/dostark/exaix-go/internal/schemas"
+)
+
+type fakeEnv map[string]string
+
+func (e fakeEnv) Lookup(key string) (string, bool) {
+	value, found := e[key]
+	return value, found
+}
+
+func mustRegisterGuardrail(t *testing.T) *l1.ConfigRegistry {
+	t.Helper()
+	registry := l1.NewConfigRegistry()
+	if err := l1.RegisterGuardrailScreenTimeout(registry); err != nil {
+		t.Fatal(err)
+	}
+	return registry
+}
+
+func guardrailOverride(value string) l1.ConfigOverride {
+	return l1.ConfigOverride{Key: l1.GuardrailScreenTimeoutKey, Value: &value}
+}
+
+func TestConfigRegistryRejectsDuplicateKey(t *testing.T) {
+	registry := mustRegisterGuardrail(t)
+	err := l1.RegisterGuardrailScreenTimeout(registry)
+	var duplicate *l1.DuplicateConfigKeyError
+	if !errors.As(err, &duplicate) || duplicate.Key != l1.GuardrailScreenTimeoutKey {
+		t.Fatalf("got %v, want a duplicate key error", err)
+	}
+	definition, found := registry.Definition(l1.GuardrailScreenTimeoutKey)
+	if !found || definition.Description == "" {
+		t.Fatal("the first definition was replaced")
+	}
+	value, resolveErr := registry.Resolve(l1.GuardrailScreenTimeoutKey, l1.ConfigSources{})
+	if resolveErr != nil {
+		t.Fatal(resolveErr)
+	}
+	if milliseconds, ok := value.Int(); !ok || milliseconds != l1.GuardrailScreenTimeoutDefault {
+		t.Errorf("got %v, want the first default", value)
+	}
+}
+
+func TestConfigRegistryResolvesGuardrailTimeout(t *testing.T) {
+	registry := mustRegisterGuardrail(t)
+	definition, _ := registry.Definition(l1.GuardrailScreenTimeoutKey)
+	if definition.Swap != l1.SwapRestart {
+		t.Errorf("swap %q, want restart", definition.Swap)
+	}
+	if tier := registry.ResolveTier(l1.GuardrailScreenTimeoutKey); tier != l1.ConfigTierDangerous {
+		t.Errorf("tier %q, want dangerous", tier)
+	}
+	tests := []struct {
+		name    string
+		sources l1.ConfigSources
+		want    int
+	}{
+		{"default", l1.ConfigSources{}, 10_000},
+		{"override", l1.ConfigSources{Overrides: []l1.ConfigOverride{
+			guardrailOverride("2500"),
+		}}, 2500},
+		{"minimum", l1.ConfigSources{Overrides: []l1.ConfigOverride{
+			guardrailOverride("100"),
+		}}, 100},
+		{"maximum", l1.ConfigSources{Overrides: []l1.ConfigOverride{
+			guardrailOverride("60000"),
+		}}, 60_000},
+		{"toml is not a bound source", l1.ConfigSources{
+			TOML: map[string]l1.ConfigValue{l1.GuardrailScreenTimeoutKey: l1.NumberValue(9999)},
+		}, l1.GuardrailScreenTimeoutDefault},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			value, err := registry.Resolve(l1.GuardrailScreenTimeoutKey, tt.sources)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, ok := value.Int(); !ok || got != tt.want {
+				t.Errorf("got %v, want %d", value, tt.want)
+			}
+		})
+	}
+}
+
+func TestGuardrailConfigOverrideReachesConsumer(t *testing.T) {
+	registry := mustRegisterGuardrail(t)
+	tests := []struct {
+		name    string
+		sources l1.ConfigSources
+		want    time.Duration
+	}{
+		{"default", l1.ConfigSources{}, 10 * time.Second},
+		{"typed override", l1.ConfigSources{Overrides: []l1.ConfigOverride{
+			guardrailOverride("2500"),
+		}}, 2500 * time.Millisecond},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			settings, err := l1.ResolveGuardrailSettings(registry, tt.sources)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if settings.ScreenTimeout != tt.want {
+				t.Errorf("got %s, want %s", settings.ScreenTimeout, tt.want)
+			}
+		})
+	}
+}
+
+func TestConfigRegistryRejectsInvalidGuardrailTimeout(t *testing.T) {
+	registry := mustRegisterGuardrail(t)
+	tests := map[string]l1.ConfigOverride{
+		"not a number": guardrailOverride("verbose"),
+		"below range":  guardrailOverride("99"),
+		"above range":  guardrailOverride("60001"),
+		"empty":        guardrailOverride(""),
+		"explicit null": {
+			Key: l1.GuardrailScreenTimeoutKey,
+		},
+	}
+	for name, entry := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, err := registry.Resolve(l1.GuardrailScreenTimeoutKey,
+				l1.ConfigSources{Overrides: []l1.ConfigOverride{entry}})
+			var invalid *l1.ConfigValueError
+			if !errors.As(err, &invalid) {
+				t.Fatalf("got %v, want a config value error", err)
+			}
+			if invalid.Key != l1.GuardrailScreenTimeoutKey || invalid.Category == "" {
+				t.Errorf("got %+v, want the key and a category", invalid)
+			}
+			if name == "not a number" && bytes.Contains([]byte(err.Error()), []byte("verbose")) {
+				t.Errorf("the error %q carries the authored value", err)
+			}
+		})
+	}
+}
+
+func TestConfigOverrideCannotChangeDecoderLimits(t *testing.T) {
+	registry := mustRegisterGuardrail(t)
+	_, err := registry.Resolve(l1.GuardrailScreenTimeoutKey, l1.ConfigSources{Overrides: []l1.ConfigOverride{
+		guardrailOverride("2000"),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	filler := bytes.Repeat([]byte("# padding\n"), schemas.MaxDocumentBytes/10+1)
+	_, err = l1.LoadConfigFile(t.Context(), fakeReader{name: inputName, data: filler}, inputName)
+	var validation *schemas.ValidationError
+	if !errors.As(err, &validation) || len(validation.Issues) != 1 {
+		t.Fatalf("got %v, want one validation issue", err)
+	}
+	if validation.Issues[0].Code != schemas.IssueLimitExceeded {
+		t.Errorf("code %q, want %q", validation.Issues[0].Code, schemas.IssueLimitExceeded)
+	}
+	if got := schemas.DefaultLimits(); got.MaxDocumentBytes != schemas.MaxDocumentBytes {
+		t.Errorf("limits changed to %+v", got)
+	}
+}
+
+func TestStartupConfigFilePrecedence(t *testing.T) {
+	startupDir := t.TempDir()
+	files := map[string]string{
+		"exa.config.toml": "[system]\nroot = \"DefaultWS\"\n",
+		"env.toml":        "[system]\nroot = \"EnvWS\"\n",
+		"explicit.toml":   "[system]\nroot = \"ExplicitWS\"\n",
+	}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(startupDir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tests := []struct {
+		name      string
+		selection l1.StartupConfigSelection
+		wantBase  string
+		wantRoot  string
+		wantFrom  l1.ConfigSourceCategory
+	}{
+		{
+			"explicit wins",
+			l1.StartupConfigSelection{
+				ExplicitPath: "explicit.toml", Environment: fakeEnv{l1.EnvConfigPath: "env.toml"},
+				StartupDir: startupDir,
+			},
+			"explicit.toml", "ExplicitWS", l1.ConfigSourceExplicitFile,
+		},
+		{
+			"environment wins over the default",
+			l1.StartupConfigSelection{Environment: fakeEnv{l1.EnvConfigPath: "env.toml"}, StartupDir: startupDir},
+			"env.toml", "EnvWS", l1.ConfigSourceEnvironmentFile,
+		},
+		{
+			"default file",
+			l1.StartupConfigSelection{StartupDir: startupDir},
+			"exa.config.toml", "DefaultWS", l1.ConfigSourceDefaultFile,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			checkStartupSelection(t, tt.selection, tt.wantBase, tt.wantRoot, tt.wantFrom)
+		})
+	}
+}
+
+func checkStartupSelection(
+	t *testing.T, selection l1.StartupConfigSelection, wantBase, wantRoot string, wantFrom l1.ConfigSourceCategory,
+) {
+	t.Helper()
+	path, source := selection.Select()
+	if filepath.Base(path) != wantBase || source != wantFrom {
+		t.Fatalf("got %q (%s), want %q (%s)", path, source, wantBase, wantFrom)
+	}
+	reader, err := platform.OpenConfigFileSource(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = reader.Close() }()
+	result, err := l1.LoadConfigFile(t.Context(), reader, filepath.Base(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Root != wantRoot {
+		t.Errorf("root %q, want %q", result.Root, wantRoot)
+	}
+}
+
+type recordingLifecycle struct {
+	loaded []l1.ConfigLoadedRecord
+	failed []l1.ConfigLoadFailedRecord
+}
+
+func (r *recordingLifecycle) ConfigLoaded(record l1.ConfigLoadedRecord) {
+	r.loaded = append(r.loaded, record)
+}
+
+func (r *recordingLifecycle) ConfigLoadFailed(record l1.ConfigLoadFailedRecord) {
+	r.failed = append(r.failed, record)
+}
+
+func TestConfigStartupRecordsAreCorrelatedAndRedacted(t *testing.T) {
+	const traceID = "trace-9"
+	input := referenceInput(t, "config-explicit-root")
+	lifecycle := &recordingLifecycle{}
+	reader := fakeReader{name: inputName, data: input}
+	if _, err := l1.ActivateStartupConfig(
+		t.Context(), reader, inputName, l1.ConfigSourceExplicitFile, traceID, lifecycle,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if len(lifecycle.loaded) != 1 || len(lifecycle.failed) != 0 {
+		t.Fatalf("got %+v, want one success record", lifecycle)
+	}
+	loaded := lifecycle.loaded[0]
+	digest := sha256.Sum256(input)
+	if loaded.TraceID != traceID || loaded.Source != l1.ConfigSourceExplicitFile {
+		t.Errorf("got %+v, want the trace and source", loaded)
+	}
+	if loaded.Generation != hex.EncodeToString(digest[:]) || len(loaded.Generation) != 64 {
+		t.Errorf("generation %q, want the file checksum", loaded.Generation)
+	}
+
+	failed := &recordingLifecycle{}
+	invalid := referenceInput(t, "config-invalid-field")
+	invalidReader := fakeReader{name: inputName, data: invalid}
+	if _, err := l1.ActivateStartupConfig(
+		t.Context(), invalidReader, inputName, l1.ConfigSourceDefaultFile, traceID, failed,
+	); err == nil {
+		t.Fatal("an invalid file was accepted")
+	}
+	if len(failed.failed) != 1 || len(failed.loaded) != 0 {
+		t.Fatalf("got %+v, want one failure record", failed)
+	}
+	record := failed.failed[0]
+	if record.TraceID != traceID || record.Category != "invalid_value" || record.Generation != "unavailable" {
+		t.Errorf("got %+v, want the trace, category and no generation", record)
+	}
+	if bytes.Contains([]byte(record.Category), []byte("verbose")) {
+		t.Errorf("the category %q carries the authored value", record.Category)
+	}
+}
+
+func TestSlogConfigLifecycleNamesAndLevels(t *testing.T) {
+	var buffer bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&buffer, nil))
+	lifecycle := l1.SlogConfigLifecycle{Logger: logger}
+	lifecycle.ConfigLoaded(l1.ConfigLoadedRecord{
+		TraceID: "trace-9", Source: l1.ConfigSourceDefaultFile, Generation: "abc",
+	})
+	lifecycle.ConfigLoadFailed(l1.ConfigLoadFailedRecord{
+		TraceID: "trace-9", Source: l1.ConfigSourceDefaultFile, Generation: "unavailable", Category: "invalid_value",
+	})
+	lines := bytes.Split(bytes.TrimSpace(buffer.Bytes()), []byte("\n"))
+	if len(lines) != 2 {
+		t.Fatalf("got %d records, want two", len(lines))
+	}
+	want := []struct{ message, level string }{
+		{"config.loaded", "INFO"},
+		{"config.load_failed", "WARN"},
+	}
+	for index, expected := range want {
+		var record map[string]any
+		if err := json.Unmarshal(lines[index], &record); err != nil {
+			t.Fatal(err)
+		}
+		if record["msg"] != expected.message || record["level"] != expected.level {
+			t.Errorf("got %v, want %s at %s", record, expected.message, expected.level)
+		}
+		for _, key := range []string{"trace_id", "source", "generation"} {
+			if _, found := record[key]; !found {
+				t.Errorf("%s lacks %q", expected.message, key)
+			}
+		}
+	}
+	if bytes.Contains(buffer.Bytes(), []byte("workspace")) {
+		t.Error("a record carries an authored value")
+	}
+}
+
+func TestBootEnvironmentModes(t *testing.T) {
+	tests := []struct {
+		name     string
+		env      fakeEnv
+		wantCI   bool
+		wantTest bool
+	}{
+		{"empty", fakeEnv{}, false, false},
+		{"ci flag", fakeEnv{l1.EnvCI: "true"}, true, false},
+		{"explicit ci wins", fakeEnv{l1.EnvCI: "false", l1.EnvCIMode: "yes"}, true, false},
+		{"explicit ci false", fakeEnv{l1.EnvCI: "true", l1.EnvCIMode: "0"}, false, false},
+		{"test mode", fakeEnv{l1.EnvTestMode: "1"}, false, true},
+		{"test cli mode", fakeEnv{l1.EnvTestCLIMode: "1"}, false, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := l1.IsCIMode(tt.env); got != tt.wantCI {
+				t.Errorf("CI %v, want %v", got, tt.wantCI)
+			}
+			if got := l1.IsTestMode(tt.env); got != tt.wantTest {
+				t.Errorf("test mode %v, want %v", got, tt.wantTest)
+			}
+		})
+	}
+}
+
+type fakeBudgetOverrides struct {
+	value int
+	found bool
+}
+
+func (f fakeBudgetOverrides) GetInt(string) (int, bool) { return f.value, f.found }
+
+func TestResolveEffectiveBudgetPolicyPrecedence(t *testing.T) {
+	legacy := &schemas.BudgetPolicy{
+		Cloud: false, Local: true, Enabled: schemas.Set(true), CostTargetTokens: schemas.Set(1000),
+	}
+	budget := &schemas.BudgetConfig{CostTargetTokensPerRequest: schemas.Set(2000)}
+	tests := []struct {
+		name      string
+		config    schemas.Config
+		overrides l1.BudgetOverrideReader
+		want      int
+		wantSet   bool
+		wantCloud bool
+	}{
+		{"defaults", schemas.Config{}, nil, 0, false, true},
+		{"legacy", schemas.Config{BudgetEnforcement: legacy}, nil, 1000, true, false},
+		{"budget wins over legacy", schemas.Config{BudgetEnforcement: legacy, Budget: budget}, nil, 2000, true, false},
+		{
+			"override wins",
+			schemas.Config{BudgetEnforcement: legacy, Budget: budget},
+			fakeBudgetOverrides{value: 3000, found: true},
+			3000, true, false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			policy := l1.ResolveEffectiveBudgetPolicy(tt.config, tt.overrides)
+			if policy.Cloud != tt.wantCloud || !policy.Local {
+				t.Errorf("got cloud=%v local=%v", policy.Cloud, policy.Local)
+			}
+			if policy.CostTargetTokens.IsSet() != tt.wantSet {
+				t.Fatalf("got %+v, want set=%v", policy.CostTargetTokens, tt.wantSet)
+			}
+			if tt.wantSet && policy.CostTargetTokens.Value != tt.want {
+				t.Errorf("got %d, want %d", policy.CostTargetTokens.Value, tt.want)
+			}
+		})
+	}
+}
+
+func TestDefaultPathsMatchThePinnedLayout(t *testing.T) {
+	paths := l1.DefaultPaths()
+	if paths.Workspace != "Workspace" || paths.Runtime != ".exa" || paths.Memory != "Memory" {
+		t.Errorf("got %+v, want the pinned base paths", paths)
+	}
+	if paths.Flows != "Blueprints/Flows" || paths.MemoryProjects != "Memory/Projects" {
+		t.Errorf("got %+v, want the pinned composite paths", paths)
+	}
+}
+
+func TestConfigRegistryTypedSourcesAndTiers(t *testing.T) {
+	registry := mustRegisterGuardrail(t)
+	textDefinition := l1.ConfigDefinition{
+		Key: "ui.theme", Description: "Theme name", Value: l1.TextValue("dark"),
+		Allowed: []string{"dark", "light"}, Swap: l1.SwapHot, Sources: l1.SourceAuthoredTOML,
+	}
+	if err := registry.Register(textDefinition); err != nil {
+		t.Fatal(err)
+	}
+	value, err := registry.Resolve("ui.theme", l1.ConfigSources{TOML: map[string]l1.ConfigValue{
+		"ui.theme": l1.TextValue("light"),
+	}})
+	if err != nil || value.Text != "light" {
+		t.Errorf("got %v, %v, want the authored text", value, err)
+	}
+	if _, rejectedErr := registry.Resolve("ui.theme", l1.ConfigSources{TOML: map[string]l1.ConfigValue{
+		"ui.theme": l1.TextValue("neon"),
+	}}); rejectedErr == nil {
+		t.Error("a value outside the allowed list was accepted")
+	}
+	booleanDefinition := l1.ConfigDefinition{
+		Key: "feature.enabled", Description: "Feature switch", Value: l1.BoolValue(false),
+		Swap: l1.SwapHot, Sources: l1.SourceBootEnvironment, EnvKey: "EXA_FEATURE",
+	}
+	if registerErr := registry.Register(booleanDefinition); registerErr != nil {
+		t.Fatal(registerErr)
+	}
+	enabled, err := registry.Resolve("feature.enabled", l1.ConfigSources{Environment: fakeEnv{"EXA_FEATURE": "true"}})
+	if err != nil || !enabled.Boolean {
+		t.Errorf("got %v, %v, want the environment boolean", enabled, err)
+	}
+	if _, envErr := registry.Resolve("feature.enabled", l1.ConfigSources{Environment: fakeEnv{
+		"EXA_FEATURE": "maybe",
+	}}); envErr == nil {
+		t.Error("a non-boolean environment value was accepted")
+	}
+
+	if _, found := registry.Definition(l1.GuardrailScreenTimeoutKey); !found {
+		t.Error("the guardrail definition is missing")
+	}
+	if tier := registry.ResolveTier("unknown.key"); tier != l1.ConfigTierLeaf {
+		t.Errorf("unknown tier %q, want leaf", tier)
+	}
+	if tier := registry.ResolveTier("ui.theme"); tier != l1.ConfigTierLeaf {
+		t.Errorf("hot tier %q, want leaf", tier)
+	}
+	if _, unknownErr := registry.Resolve("missing.key", l1.ConfigSources{}); unknownErr == nil {
+		t.Error("an unknown key resolved")
+	} else if _, ok := errors.AsType[*l1.ConfigKeyNotFoundError](unknownErr); !ok {
+		t.Errorf("got %v, want a key-not-found error", unknownErr)
+	}
+}

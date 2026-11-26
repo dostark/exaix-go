@@ -16,8 +16,9 @@ import (
 )
 
 const (
-	testTenant   = "tenant-a"
-	testResource = "run-1"
+	testTenant     = "tenant-a"
+	testResource   = "run-1"
+	writerFileName = "exa.config.toml"
 )
 
 func testGrant(generation uint64, operations ...Operation) RootGrant {
@@ -517,5 +518,113 @@ func TestScopedRootPublishWithoutASourceCapabilityIsDenied(t *testing.T) {
 	publishErr := publisher.Publish(t.Context(), nil, "f.txt", "f.txt")
 	if denialReason(publishErr) != DenialUnknownResource {
 		t.Errorf("error = %v, want a denial for the absent source scope", publishErr)
+	}
+}
+
+func TestScopedRootWriterRequiresTheWriteOperation(t *testing.T) {
+	t.Run("read-only grant", checkWriterReadOnly)
+	t.Run("unqualified profile", checkWriterUnqualified)
+	t.Run("stale generation", checkWriterStale)
+}
+
+func checkWriterReadOnly(t *testing.T) {
+	dir := fixtureTree(t, map[string]string{writerFileName: "old"})
+	roots := newRoots(t)
+	must(t, roots.Activate(testGrant(1, OperationRead), dir))
+	if _, err := roots.Writer(testRequest(1), writerFileName); denialReason(err) != DenialOperationNotGranted {
+		t.Fatalf("got %v, want an operation denial", err)
+	}
+	if got := readText(t, filepath.Join(dir, writerFileName)); got != "old" {
+		t.Errorf("got %q, want the original bytes", got)
+	}
+}
+
+func checkWriterUnqualified(t *testing.T) {
+	dir := fixtureTree(t, map[string]string{writerFileName: "old"})
+	roots := newRoots(t)
+	grant := testGrant(1, OperationRead, OperationWrite)
+	grant.Profile = FilesystemProfile{}
+	must(t, roots.Activate(grant, dir))
+	if _, err := roots.Writer(testRequest(1), writerFileName); denialReason(err) != DenialUnqualifiedProfile {
+		t.Fatalf("got %v, want a profile denial", err)
+	}
+}
+
+func checkWriterStale(t *testing.T) {
+	dir := fixtureTree(t, map[string]string{writerFileName: "old"})
+	roots := newRoots(t)
+	must(t, roots.Activate(testGrant(2, OperationRead, OperationWrite), dir))
+	if _, err := roots.Writer(testRequest(1), writerFileName); denialReason(err) != DenialStaleGeneration {
+		t.Fatalf("got %v, want a stale generation denial", err)
+	}
+}
+
+func TestScopedRootWriterReplacesAtomically(t *testing.T) {
+	t.Run("safe replacement", checkWriterReplacement)
+	t.Run("oversized content", checkWriterOversized)
+	t.Run("symlink leaf", checkWriterSymlink)
+}
+
+func checkWriterReplacement(t *testing.T) {
+	dir := fixtureTree(t, map[string]string{writerFileName: "old"})
+	roots := newRoots(t)
+	must(t, roots.Activate(testGrant(1, OperationRead, OperationWrite), dir))
+	writer, err := roots.Writer(testRequest(1), writerFileName)
+	must(t, err)
+	got, err := writer.Read(t.Context())
+	must(t, err)
+	if string(got) != "old" {
+		t.Fatalf("got %q, want the original bytes", got)
+	}
+	must(t, writer.Replace(t.Context(), []byte("new")))
+	if got := readText(t, filepath.Join(dir, writerFileName)); got != "new" {
+		t.Errorf("got %q, want the replacement", got)
+	}
+	entries, err := os.ReadDir(dir)
+	must(t, err)
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), publishTempPrefix) {
+			t.Errorf("a temporary file %q was left behind", entry.Name())
+		}
+	}
+}
+
+func checkWriterOversized(t *testing.T) {
+	dir := fixtureTree(t, map[string]string{writerFileName: "old"})
+	roots := newRoots(t)
+	must(t, roots.Activate(testGrant(1, OperationRead, OperationWrite), dir))
+	writer, err := roots.Writer(testRequest(1), writerFileName)
+	must(t, err)
+	if err := writer.Replace(t.Context(), make([]byte, MaxScopedFileBytes+1)); !errors.Is(err, ErrWriteTooLarge) {
+		t.Fatalf("got %v, want the byte limit error", err)
+	}
+	if got := readText(t, filepath.Join(dir, writerFileName)); got != "old" {
+		t.Errorf("got %q, want the original bytes", got)
+	}
+}
+
+func checkWriterSymlink(t *testing.T) {
+	dir := fixtureTree(t, map[string]string{"target.txt": "old"})
+	must(t, os.Symlink(filepath.Join(dir, "target.txt"), filepath.Join(dir, writerFileName)))
+	roots := newRoots(t)
+	must(t, roots.Activate(testGrant(1, OperationRead, OperationWrite), dir))
+	writer, err := roots.Writer(testRequest(1), writerFileName)
+	must(t, err)
+	if err := writer.Replace(t.Context(), []byte("new")); err == nil {
+		t.Fatal("a symlink leaf was replaced")
+	}
+	if got := readText(t, filepath.Join(dir, "target.txt")); got != "old" {
+		t.Errorf("got %q, want the link target unchanged", got)
+	}
+}
+
+func TestScopedRootWriterRejectsUnsafeNames(t *testing.T) {
+	dir := t.TempDir()
+	roots := newRoots(t)
+	must(t, roots.Activate(testGrant(1, OperationRead, OperationWrite), dir))
+	for _, name := range []string{"../escape", "/tmp/escape", "", ".publish-x", `a\b`} {
+		if _, err := roots.Writer(testRequest(1), name); err == nil {
+			t.Errorf("name %q was accepted", name)
+		}
 	}
 }

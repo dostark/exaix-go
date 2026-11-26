@@ -51,6 +51,9 @@ func (e *FileReadError) Error() string {
 // Unwrap returns the host error that caused the failure, when there is one.
 func (e *FileReadError) Unwrap() error { return e.cause }
 
+// ReadKind returns the bounded category of the failed read.
+func (e *FileReadError) ReadKind() string { return string(e.Kind) }
+
 // rootFiles reads regular files below one directory root. A read holds a shared lease on the root,
 // and Close waits for the reads in flight. It follows no symlink at any path component.
 type rootFiles struct {

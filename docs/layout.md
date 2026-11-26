@@ -73,7 +73,8 @@ when the command ends. No portal or Factory authority comes from the file.
 
 `exaix exactl config check-file <path>` is the command that uses this path. The platform owns the root and the file
 checks. Layer 1 owns the decode and the root resolution. [Tooling](tooling.md#configuration-check) lists its output
-and exit status.
+and exit status. [Configuration](config.md) owns the startup selection, the registered settings, the lifecycle
+records and the scoped TOML writes.
 
 ### Blueprint files
 

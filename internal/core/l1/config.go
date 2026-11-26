@@ -2,6 +2,8 @@ package l1
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"path"
 	"path/filepath"
@@ -27,6 +29,8 @@ type ConfigFileResult struct {
 	Root string
 	// RootAbsolute reports an authored absolute root. The host path is not retained.
 	RootAbsolute bool
+	// Checksum is the lowercase SHA-256 of the file bytes. It names one startup generation.
+	Checksum string
 }
 
 // LoadConfigFile reads the named file through the reader and decodes it with the bounded schema decoder.
@@ -40,7 +44,11 @@ func LoadConfigFile(ctx context.Context, reader ConfigFileReader, name string) (
 	if err != nil {
 		return ConfigFileResult{}, fmt.Errorf("load config file: %w", err)
 	}
-	result := ConfigFileResult{LogLevel: config.System.LogLevel}
+	digest := sha256.Sum256(raw)
+	result := ConfigFileResult{
+		LogLevel: config.System.LogLevel,
+		Checksum: hex.EncodeToString(digest[:]),
+	}
 	if filepath.IsAbs(config.System.Root) || path.IsAbs(config.System.Root) {
 		result.RootAbsolute = true
 		return result, nil
