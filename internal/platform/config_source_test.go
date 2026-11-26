@@ -13,7 +13,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
@@ -23,7 +22,9 @@ const (
 	inputFileName = "exa.config.toml"
 )
 
-var _ l1.ConfigFileReader = (*platform.ConfigFileSource)(nil)
+var _ interface {
+	ReadConfigFile(context.Context, string) ([]byte, error)
+} = (*platform.ConfigFileSource)(nil)
 
 type fileKind int
 
@@ -86,7 +87,7 @@ func (f *fakeConfigFiles) Close() error {
 }
 
 type configReader interface {
-	l1.ConfigFileReader
+	ReadConfigFile(context.Context, string) ([]byte, error)
 	Close() error
 }
 
