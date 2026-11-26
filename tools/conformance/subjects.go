@@ -4,6 +4,7 @@ package main
 func subjects() map[string]Subject {
 	return map[string]Subject{
 		"acceptance-bullets": replayAcceptanceBullets,
+		coreL1Suite:          replayCoreL1,
 	}
 }
 

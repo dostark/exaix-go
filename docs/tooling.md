@@ -330,6 +330,47 @@ $ echo $?
 1
 ```
 
+## Core Layer 1 replay cases
+
+`internal/core/l1/testdata/reference/core_l1_cases.json` holds the unpublished
+version 2 cases for the kept Layer 1 operations. The conformance tool reads it,
+seeds a temporary root and compares the actual Go consumer result with the
+recorded reference. It writes nothing in the reference directory.
+
+```json
+{
+  "schema_version": 2,
+  "suite": "core-l1",
+  "reference": {"parent": "<pinned commit>", "lockfile": "<pinned lockfile digest>"},
+  "cases": [
+    {
+      "id": "config-explicit-root",
+      "schema": "config-load",
+      "input": {"kind": "json", "content": "{\"operation\":\"config-load\",\"seed\":[...],\"request\":{...}}"},
+      "reference": {"kind": "value", "value": {"result": {}, "before": {}, "after": {}}}
+    }
+  ]
+}
+```
+
+The `input.content` member names one operation, a bounded seed tree and the typed
+request. Supported operations are `config-load`, `config-writes`, `journal`,
+`blueprint-load`, `context-load`, `context-card`, `process-request` and
+`prompt-budget`. A seed path is relative, contains no `..` segment, and stays
+below the replay root. A case holds at most 64 seed files and 1 MiB of seed
+content.
+
+`reference.value.result` is the typed consumer result or a stable issue
+category. `before` and `after` map every relative file to its SHA-256 digest.
+The replay fails on a changed result, a missing file, an unexpected file or a
+result from another operation. A mismatch reports the case ID and the first
+differing field, such as `value.after["exa.config.toml"]`.
+
+The process case uses the pinned raw child observation at the recorder seam.
+Stage 4 owns the live launcher. Step 23 publishes the strict `core-l1`
+generation and owns the required replay gate. Step 24 closes the inventory
+against the executed evidence.
+
 ## Targets
 
 ```bash

@@ -27,6 +27,7 @@ const (
 	minJournalRows      = 2
 	referenceObsName    = "observation.json"
 	referenceManifest   = "manifest.json"
+	referenceCasesFile  = "core_l1_cases.json"
 	referenceSchemaV    = 1
 	referenceParentSHA  = "a956e0c8a413919cd0be3099eaec83e2b100b9fc"
 	referenceInvalidKey = "system.log_level"
@@ -196,7 +197,7 @@ func verifyReference(dir string) error {
 		return err
 	}
 	authored := authoredReferenceCases()
-	want := append([]string{referenceManifest, journalCaseID, processCaseID}, loaderCaseIDs()...)
+	want := append([]string{referenceManifest, referenceCasesFile, journalCaseID, processCaseID}, loaderCaseIDs()...)
 	for _, entry := range authored {
 		want = append(want, entry.id)
 	}
