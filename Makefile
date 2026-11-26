@@ -55,6 +55,7 @@ inventory:
 	@GOWORK=off $(GO) run ./tools/inventory -mode=classify
 	@GOWORK=off $(GO) run ./tools/inventory -mode=classify -inventory=port/inventory/schemas.json -exports=port/inventory/schemas_exports.json
 	@GOWORK=off $(GO) run ./tools/inventory -mode=classify -inventory=port/inventory/core-l0.json -exports=port/inventory/core-l0_exports.json
+	@GOWORK=off $(GO) run ./tools/inventory -mode=classify -inventory=port/inventory/core-l1.json -exports=port/inventory/core-l1_exports.json
 
 inventory-close:
 	@GOWORK=off $(GO) run ./tools/inventory -mode=close

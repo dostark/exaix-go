@@ -1,0 +1,1163 @@
+{
+  "reference": "a956e0c8a413919cd0be3099eaec83e2b100b9fc",
+  "exports": [
+    {
+      "module": "packages/core/src/blueprint/blueprint_loader.ts",
+      "symbol": "BlueprintLoadError"
+    },
+    {
+      "module": "packages/core/src/blueprint/blueprint_loader.ts",
+      "symbol": "IBlueprint"
+    },
+    {
+      "module": "packages/core/src/blueprint/blueprint_loader.ts",
+      "symbol": "IBlueprintLoader"
+    },
+    {
+      "module": "packages/core/src/blueprint/blueprint_loader.ts",
+      "symbol": "ILoadedBlueprint"
+    },
+    {
+      "module": "packages/core/src/blueprint/blueprint_loader.ts",
+      "symbol": "IUnknownFieldWarning"
+    },
+    {
+      "module": "packages/core/src/blueprint/blueprint_loader.ts",
+      "symbol": "RuntimeBlueprintFrontmatterSchema"
+    },
+    {
+      "module": "packages/core/src/blueprint/blueprint_loader.ts",
+      "symbol": "createBlueprintLoader"
+    },
+    {
+      "module": "packages/core/src/blueprint/blueprint_loader.ts",
+      "symbol": "loadBlueprint"
+    },
+    {
+      "module": "packages/core/src/blueprint/blueprint_loader.ts",
+      "symbol": "validateRuntimeFrontmatter"
+    },
+    {
+      "module": "packages/core/src/config/adapter.ts",
+      "symbol": "DaemonConfigAdapter"
+    },
+    {
+      "module": "packages/core/src/config/adapter.ts",
+      "symbol": "DirectConfigAdapter"
+    },
+    {
+      "module": "packages/core/src/config/adapter.ts",
+      "symbol": "IConfigAdapter"
+    },
+    {
+      "module": "packages/core/src/config/adapter.ts",
+      "symbol": "IConfigIntegrityPayload"
+    },
+    {
+      "module": "packages/core/src/config/adapter.ts",
+      "symbol": "IConfigLockPayload"
+    },
+    {
+      "module": "packages/core/src/config/adapter.ts",
+      "symbol": "IConfigRollbackPayload"
+    },
+    {
+      "module": "packages/core/src/config/adapter.ts",
+      "symbol": "IConfigValidationReport"
+    },
+    {
+      "module": "packages/core/src/config/adapter.ts",
+      "symbol": "IOverrideEntry"
+    },
+    {
+      "module": "packages/core/src/config/adapter.ts",
+      "symbol": "createConfigAdapter"
+    },
+    {
+      "module": "packages/core/src/config/adapter.ts",
+      "symbol": "createConfigAdapterAsync"
+    },
+    {
+      "module": "packages/core/src/config/config_reload_handler.ts",
+      "symbol": "ConfigReloadLogger"
+    },
+    {
+      "module": "packages/core/src/config/config_reload_handler.ts",
+      "symbol": "createConfigReloadHandler"
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "CONFIG_SOURCE_CLI"
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "CONFIG_SOURCE_INIT"
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "CONFIG_SOURCE_INTEGRITY"
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "CONFIG_SOURCE_ROLLBACK"
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "ConfigValue"
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "IBlocklistEntry"
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "IConfigOverrideEntry"
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "ILockedKeyEntry"
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "addBlocklistPattern"
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "compactOverrides"
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "countRecentCliWrites"
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "ensureConfigDb"
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "getAllEffectiveValues"
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "getEffectiveValue"
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "getMaxOverrideId"
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "getOverrideById"
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "getOverrideHistory"
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "globMatches"
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "insertOverride"
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "isKeyLocked"
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "isPathBlocked"
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "listBlocklistPatterns"
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "listLockedKeys"
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "lockKey"
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "migrateConfigDb"
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "removeBlocklistPattern"
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "seedConfigDb"
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "unlockKey"
+    },
+    {
+      "module": "packages/core/src/config/db_watcher_handler.ts",
+      "symbol": "createDbWatcherHandler"
+    },
+    {
+      "module": "packages/core/src/config/effective_budget_policy.ts",
+      "symbol": "resolveEffectiveBudgetPolicy"
+    },
+    {
+      "module": "packages/core/src/config/env_schema.ts",
+      "symbol": "isCIMode"
+    },
+    {
+      "module": "packages/core/src/config/env_schema.ts",
+      "symbol": "isTestMode"
+    },
+    {
+      "module": "packages/core/src/config/errors.ts",
+      "symbol": "ConfigKeyLockedError"
+    },
+    {
+      "module": "packages/core/src/config/errors.ts",
+      "symbol": "ConfigKeyNotFoundError"
+    },
+    {
+      "module": "packages/core/src/config/errors.ts",
+      "symbol": "ConfigPathBlockedError"
+    },
+    {
+      "module": "packages/core/src/config/errors.ts",
+      "symbol": "ConfigRateLimitedError"
+    },
+    {
+      "module": "packages/core/src/config/errors.ts",
+      "symbol": "ConfigValidationError"
+    },
+    {
+      "module": "packages/core/src/config/errors.ts",
+      "symbol": "EDITION_GATED_PATHS"
+    },
+    {
+      "module": "packages/core/src/config/paths.ts",
+      "symbol": "getDefaultPaths"
+    },
+    {
+      "module": "packages/core/src/config/paths.ts",
+      "symbol": "resolveMemoryExecutionRoot"
+    },
+    {
+      "module": "packages/core/src/config/registry.ts",
+      "symbol": "ConfigTier"
+    },
+    {
+      "module": "packages/core/src/config/registry.ts",
+      "symbol": "IConfigurableOpts"
+    },
+    {
+      "module": "packages/core/src/config/registry.ts",
+      "symbol": "configurable"
+    },
+    {
+      "module": "packages/core/src/config/registry.ts",
+      "symbol": "getRegisteredDefaults"
+    },
+    {
+      "module": "packages/core/src/config/registry.ts",
+      "symbol": "resolveConfigurableBounds"
+    },
+    {
+      "module": "packages/core/src/config/registry.ts",
+      "symbol": "resolveTier"
+    },
+    {
+      "module": "packages/core/src/config/service.ts",
+      "symbol": "ConfigService"
+    },
+    {
+      "module": "packages/core/src/config/store.ts",
+      "symbol": "InMemoryConfigStore"
+    },
+    {
+      "module": "packages/core/src/context/context_cache.ts",
+      "symbol": "ContextCache"
+    },
+    {
+      "module": "packages/core/src/context/context_card_generator.ts",
+      "symbol": "ContextCardGenerator"
+    },
+    {
+      "module": "packages/core/src/context/context_card_generator.ts",
+      "symbol": "IPortalInfo"
+    },
+    {
+      "module": "packages/core/src/context/context_loader.ts",
+      "symbol": "ContextLoader"
+    },
+    {
+      "module": "packages/core/src/context/context_loader.ts",
+      "symbol": "IContextConfig"
+    },
+    {
+      "module": "packages/core/src/context/context_loader.ts",
+      "symbol": "IContextLoadResult"
+    },
+    {
+      "module": "packages/core/src/execution-memory/execution_memory_store.ts",
+      "symbol": "ExecutionMemoryStore"
+    },
+    {
+      "module": "packages/core/src/execution-memory/execution_memory_store.ts",
+      "symbol": "NamespaceQuotaExceededError"
+    },
+    {
+      "module": "packages/core/src/fs/watch_fs_debounced.ts",
+      "symbol": "IFsEventLike"
+    },
+    {
+      "module": "packages/core/src/fs/watch_fs_debounced.ts",
+      "symbol": "consumeFsEvents"
+    },
+    {
+      "module": "packages/core/src/helpers/child_env.ts",
+      "symbol": "ALLOWED_PARENT_ENV_KEYS"
+    },
+    {
+      "module": "packages/core/src/helpers/child_env.ts",
+      "symbol": "SECRET_ENV_PATTERN"
+    },
+    {
+      "module": "packages/core/src/helpers/child_env.ts",
+      "symbol": "buildAllowlistChildEnv"
+    },
+    {
+      "module": "packages/core/src/helpers/child_env.ts",
+      "symbol": "buildChildEnv"
+    },
+    {
+      "module": "packages/core/src/helpers/child_env.ts",
+      "symbol": "isInjectionEnvVar"
+    },
+    {
+      "module": "packages/core/src/helpers/child_env.ts",
+      "symbol": "scrubProcessEnv"
+    },
+    {
+      "module": "packages/core/src/helpers/credential_security.ts",
+      "symbol": "SecureCredentialStore"
+    },
+    {
+      "module": "packages/core/src/helpers/subprocess.ts",
+      "symbol": "ISubprocessOptions"
+    },
+    {
+      "module": "packages/core/src/helpers/subprocess.ts",
+      "symbol": "SafeSubprocess"
+    },
+    {
+      "module": "packages/core/src/helpers/subprocess.ts",
+      "symbol": "SubprocessError"
+    },
+    {
+      "module": "packages/core/src/helpers/subprocess.ts",
+      "symbol": "SubprocessTimeoutError"
+    },
+    {
+      "module": "packages/core/src/logger/audit_logger.ts",
+      "symbol": "AuditLogger"
+    },
+    {
+      "module": "packages/core/src/logger/decorator.ts",
+      "symbol": "LogGeneratorMethod"
+    },
+    {
+      "module": "packages/core/src/logger/decorator.ts",
+      "symbol": "LogMethod"
+    },
+    {
+      "module": "packages/core/src/logger/decorator.ts",
+      "symbol": "LogSyncMethod"
+    },
+    {
+      "module": "packages/core/src/logger/event_logger.ts",
+      "symbol": "EventLogger"
+    },
+    {
+      "module": "packages/core/src/logger/event_logger.ts",
+      "symbol": "IEventLogger"
+    },
+    {
+      "module": "packages/core/src/logger/event_logger.ts",
+      "symbol": "IEventLoggerConfig"
+    },
+    {
+      "module": "packages/core/src/logger/event_logger.ts",
+      "symbol": "IEventLoggerOutput"
+    },
+    {
+      "module": "packages/core/src/logger/noop_event_logger.ts",
+      "symbol": "createNoopEventLogger"
+    },
+    {
+      "module": "packages/core/src/logger/structured_event_output.ts",
+      "symbol": "EventLoggerStructuredOutput"
+    },
+    {
+      "module": "packages/core/src/process_manager.ts",
+      "symbol": "ProcessManager"
+    },
+    {
+      "module": "packages/core/src/prompt_budget_allocator.ts",
+      "symbol": "IAllocationHints"
+    },
+    {
+      "module": "packages/core/src/prompt_budget_allocator.ts",
+      "symbol": "PromptBudgetAllocator"
+    },
+    {
+      "module": "packages/core/src/version.ts",
+      "symbol": "BINARY_VERSION"
+    },
+    {
+      "module": "packages/core/src/version.ts",
+      "symbol": "WORKSPACE_SCHEMA_VERSION"
+    }
+  ],
+  "reexports": [
+    {
+      "from_module": "packages/core/src/blueprint/mod.ts",
+      "exported_symbol": "BlueprintLoadError",
+      "target_module": "packages/core/src/blueprint/blueprint_loader.ts",
+      "target_symbol": "BlueprintLoadError",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/blueprint/mod.ts",
+      "exported_symbol": "IBlueprint",
+      "target_module": "packages/core/src/blueprint/blueprint_loader.ts",
+      "target_symbol": "IBlueprint",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/blueprint/mod.ts",
+      "exported_symbol": "IBlueprintLoader",
+      "target_module": "packages/core/src/blueprint/blueprint_loader.ts",
+      "target_symbol": "IBlueprintLoader",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/blueprint/mod.ts",
+      "exported_symbol": "ILoadedBlueprint",
+      "target_module": "packages/core/src/blueprint/blueprint_loader.ts",
+      "target_symbol": "ILoadedBlueprint",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/blueprint/mod.ts",
+      "exported_symbol": "IUnknownFieldWarning",
+      "target_module": "packages/core/src/blueprint/blueprint_loader.ts",
+      "target_symbol": "IUnknownFieldWarning",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/blueprint/mod.ts",
+      "exported_symbol": "RuntimeBlueprintFrontmatterSchema",
+      "target_module": "packages/core/src/blueprint/blueprint_loader.ts",
+      "target_symbol": "RuntimeBlueprintFrontmatterSchema",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/blueprint/mod.ts",
+      "exported_symbol": "createBlueprintLoader",
+      "target_module": "packages/core/src/blueprint/blueprint_loader.ts",
+      "target_symbol": "createBlueprintLoader",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/blueprint/mod.ts",
+      "exported_symbol": "loadBlueprint",
+      "target_module": "packages/core/src/blueprint/blueprint_loader.ts",
+      "target_symbol": "loadBlueprint",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/blueprint/mod.ts",
+      "exported_symbol": "validateRuntimeFrontmatter",
+      "target_module": "packages/core/src/blueprint/blueprint_loader.ts",
+      "target_symbol": "validateRuntimeFrontmatter",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "CONFIG_SOURCE_CLI",
+      "target_module": "packages/core/src/config/db.ts",
+      "target_symbol": "CONFIG_SOURCE_CLI",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "CONFIG_SOURCE_INIT",
+      "target_module": "packages/core/src/config/db.ts",
+      "target_symbol": "CONFIG_SOURCE_INIT",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "CONFIG_SOURCE_INTEGRITY",
+      "target_module": "packages/core/src/config/db.ts",
+      "target_symbol": "CONFIG_SOURCE_INTEGRITY",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "CONFIG_SOURCE_ROLLBACK",
+      "target_module": "packages/core/src/config/db.ts",
+      "target_symbol": "CONFIG_SOURCE_ROLLBACK",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "ConfigKeyLockedError",
+      "target_module": "packages/core/src/config/errors.ts",
+      "target_symbol": "ConfigKeyLockedError",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "ConfigKeyNotFoundError",
+      "target_module": "packages/core/src/config/errors.ts",
+      "target_symbol": "ConfigKeyNotFoundError",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "ConfigPathBlockedError",
+      "target_module": "packages/core/src/config/errors.ts",
+      "target_symbol": "ConfigPathBlockedError",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "ConfigRateLimitedError",
+      "target_module": "packages/core/src/config/errors.ts",
+      "target_symbol": "ConfigRateLimitedError",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "ConfigReloadLogger",
+      "target_module": "packages/core/src/config/config_reload_handler.ts",
+      "target_symbol": "ConfigReloadLogger",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "ConfigService",
+      "target_module": "packages/core/src/config/service.ts",
+      "target_symbol": "ConfigService",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "ConfigTier",
+      "target_module": "packages/core/src/config/registry.ts",
+      "target_symbol": "ConfigTier",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "ConfigValidationError",
+      "target_module": "packages/core/src/config/errors.ts",
+      "target_symbol": "ConfigValidationError",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "ConfigValue",
+      "target_module": "packages/core/src/config/db.ts",
+      "target_symbol": "ConfigValue",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "DaemonConfigAdapter",
+      "target_module": "packages/core/src/config/adapter.ts",
+      "target_symbol": "DaemonConfigAdapter",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "DirectConfigAdapter",
+      "target_module": "packages/core/src/config/adapter.ts",
+      "target_symbol": "DirectConfigAdapter",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "EDITION_GATED_PATHS",
+      "target_module": "packages/core/src/config/errors.ts",
+      "target_symbol": "EDITION_GATED_PATHS",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "IBlocklistEntry",
+      "target_module": "packages/core/src/config/db.ts",
+      "target_symbol": "IBlocklistEntry",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "IConfigAdapter",
+      "target_module": "packages/core/src/config/adapter.ts",
+      "target_symbol": "IConfigAdapter",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "IConfigIntegrityPayload",
+      "target_module": "packages/core/src/config/adapter.ts",
+      "target_symbol": "IConfigIntegrityPayload",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "IConfigLockPayload",
+      "target_module": "packages/core/src/config/adapter.ts",
+      "target_symbol": "IConfigLockPayload",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "IConfigOverrideEntry",
+      "target_module": "packages/core/src/config/db.ts",
+      "target_symbol": "IConfigOverrideEntry",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "IConfigRollbackPayload",
+      "target_module": "packages/core/src/config/adapter.ts",
+      "target_symbol": "IConfigRollbackPayload",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "IConfigValidationReport",
+      "target_module": "packages/core/src/config/adapter.ts",
+      "target_symbol": "IConfigValidationReport",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "IConfigurableOpts",
+      "target_module": "packages/core/src/config/registry.ts",
+      "target_symbol": "IConfigurableOpts",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "ILockedKeyEntry",
+      "target_module": "packages/core/src/config/db.ts",
+      "target_symbol": "ILockedKeyEntry",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "IOverrideEntry",
+      "target_module": "packages/core/src/config/adapter.ts",
+      "target_symbol": "IOverrideEntry",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "InMemoryConfigStore",
+      "target_module": "packages/core/src/config/store.ts",
+      "target_symbol": "InMemoryConfigStore",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "addBlocklistPattern",
+      "target_module": "packages/core/src/config/db.ts",
+      "target_symbol": "addBlocklistPattern",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "compactOverrides",
+      "target_module": "packages/core/src/config/db.ts",
+      "target_symbol": "compactOverrides",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "configurable",
+      "target_module": "packages/core/src/config/registry.ts",
+      "target_symbol": "configurable",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "countRecentCliWrites",
+      "target_module": "packages/core/src/config/db.ts",
+      "target_symbol": "countRecentCliWrites",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "createConfigAdapter",
+      "target_module": "packages/core/src/config/adapter.ts",
+      "target_symbol": "createConfigAdapter",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "createConfigAdapterAsync",
+      "target_module": "packages/core/src/config/adapter.ts",
+      "target_symbol": "createConfigAdapterAsync",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "createConfigReloadHandler",
+      "target_module": "packages/core/src/config/config_reload_handler.ts",
+      "target_symbol": "createConfigReloadHandler",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "createDbWatcherHandler",
+      "target_module": "packages/core/src/config/db_watcher_handler.ts",
+      "target_symbol": "createDbWatcherHandler",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "ensureConfigDb",
+      "target_module": "packages/core/src/config/db.ts",
+      "target_symbol": "ensureConfigDb",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "getAllEffectiveValues",
+      "target_module": "packages/core/src/config/db.ts",
+      "target_symbol": "getAllEffectiveValues",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "getDefaultPaths",
+      "target_module": "packages/core/src/config/paths.ts",
+      "target_symbol": "getDefaultPaths",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "getEffectiveValue",
+      "target_module": "packages/core/src/config/db.ts",
+      "target_symbol": "getEffectiveValue",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "getMaxOverrideId",
+      "target_module": "packages/core/src/config/db.ts",
+      "target_symbol": "getMaxOverrideId",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "getOverrideById",
+      "target_module": "packages/core/src/config/db.ts",
+      "target_symbol": "getOverrideById",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "getOverrideHistory",
+      "target_module": "packages/core/src/config/db.ts",
+      "target_symbol": "getOverrideHistory",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "getRegisteredDefaults",
+      "target_module": "packages/core/src/config/registry.ts",
+      "target_symbol": "getRegisteredDefaults",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "globMatches",
+      "target_module": "packages/core/src/config/db.ts",
+      "target_symbol": "globMatches",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "insertOverride",
+      "target_module": "packages/core/src/config/db.ts",
+      "target_symbol": "insertOverride",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "isCIMode",
+      "target_module": "packages/core/src/config/env_schema.ts",
+      "target_symbol": "isCIMode",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "isKeyLocked",
+      "target_module": "packages/core/src/config/db.ts",
+      "target_symbol": "isKeyLocked",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "isPathBlocked",
+      "target_module": "packages/core/src/config/db.ts",
+      "target_symbol": "isPathBlocked",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "isTestMode",
+      "target_module": "packages/core/src/config/env_schema.ts",
+      "target_symbol": "isTestMode",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "listBlocklistPatterns",
+      "target_module": "packages/core/src/config/db.ts",
+      "target_symbol": "listBlocklistPatterns",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "listLockedKeys",
+      "target_module": "packages/core/src/config/db.ts",
+      "target_symbol": "listLockedKeys",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "lockKey",
+      "target_module": "packages/core/src/config/db.ts",
+      "target_symbol": "lockKey",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "migrateConfigDb",
+      "target_module": "packages/core/src/config/db.ts",
+      "target_symbol": "migrateConfigDb",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "removeBlocklistPattern",
+      "target_module": "packages/core/src/config/db.ts",
+      "target_symbol": "removeBlocklistPattern",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "resolveConfigurableBounds",
+      "target_module": "packages/core/src/config/registry.ts",
+      "target_symbol": "resolveConfigurableBounds",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "resolveEffectiveBudgetPolicy",
+      "target_module": "packages/core/src/config/effective_budget_policy.ts",
+      "target_symbol": "resolveEffectiveBudgetPolicy",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "resolveMemoryExecutionRoot",
+      "target_module": "packages/core/src/config/paths.ts",
+      "target_symbol": "resolveMemoryExecutionRoot",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "resolveTier",
+      "target_module": "packages/core/src/config/registry.ts",
+      "target_symbol": "resolveTier",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "seedConfigDb",
+      "target_module": "packages/core/src/config/db.ts",
+      "target_symbol": "seedConfigDb",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/config/mod.ts",
+      "exported_symbol": "unlockKey",
+      "target_module": "packages/core/src/config/db.ts",
+      "target_symbol": "unlockKey",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/context/mod.ts",
+      "exported_symbol": "ContextCache",
+      "target_module": "packages/core/src/context/context_cache.ts",
+      "target_symbol": "ContextCache",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/context/mod.ts",
+      "exported_symbol": "ContextCardGenerator",
+      "target_module": "packages/core/src/context/context_card_generator.ts",
+      "target_symbol": "ContextCardGenerator",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/context/mod.ts",
+      "exported_symbol": "ContextLoader",
+      "target_module": "packages/core/src/context/context_loader.ts",
+      "target_symbol": "ContextLoader",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/context/mod.ts",
+      "exported_symbol": "IContextConfig",
+      "target_module": "packages/core/src/context/context_loader.ts",
+      "target_symbol": "IContextConfig",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/context/mod.ts",
+      "exported_symbol": "IContextLoadResult",
+      "target_module": "packages/core/src/context/context_loader.ts",
+      "target_symbol": "IContextLoadResult",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/context/mod.ts",
+      "exported_symbol": "IPortalInfo",
+      "target_module": "packages/core/src/context/context_card_generator.ts",
+      "target_symbol": "IPortalInfo",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/context/mod.ts",
+      "exported_symbol": "PromptBudgetAllocator",
+      "target_module": "packages/core/src/prompt_budget_allocator.ts",
+      "target_symbol": "PromptBudgetAllocator",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/context/prompt_budget_allocator.ts",
+      "exported_symbol": "PromptBudgetAllocator",
+      "target_module": "packages/core/src/prompt_budget_allocator.ts",
+      "target_symbol": "PromptBudgetAllocator",
+      "owner": "core-l1",
+      "kind": "alias"
+    },
+    {
+      "from_module": "packages/core/src/execution-memory/mod.ts",
+      "exported_symbol": "ExecutionMemoryStore",
+      "target_module": "packages/core/src/execution-memory/execution_memory_store.ts",
+      "target_symbol": "ExecutionMemoryStore",
+      "owner": "core-l1",
+      "kind": "barrel_named"
+    },
+    {
+      "from_module": "packages/core/src/execution-memory/mod.ts",
+      "exported_symbol": "IExecutionMemoryStore",
+      "target_module": "packages/core/src/types/i_execution_memory_store.ts",
+      "target_symbol": "IExecutionMemoryStore",
+      "owner": "core-l0",
+      "kind": "barrel_named"
+    },
+    {
+      "from_module": "packages/core/src/execution-memory/mod.ts",
+      "exported_symbol": "NamespaceQuotaExceededError",
+      "target_module": "packages/core/src/execution-memory/execution_memory_store.ts",
+      "target_symbol": "NamespaceQuotaExceededError",
+      "owner": "core-l1",
+      "kind": "barrel_named"
+    },
+    {
+      "from_module": "packages/core/src/fs/mod.ts",
+      "exported_symbol": "IFsEventLike",
+      "target_module": "packages/core/src/fs/watch_fs_debounced.ts",
+      "target_symbol": "IFsEventLike",
+      "owner": "core-l1",
+      "kind": "barrel_named"
+    },
+    {
+      "from_module": "packages/core/src/fs/mod.ts",
+      "exported_symbol": "consumeFsEvents",
+      "target_module": "packages/core/src/fs/watch_fs_debounced.ts",
+      "target_symbol": "consumeFsEvents",
+      "owner": "core-l1",
+      "kind": "barrel_named"
+    },
+    {
+      "from_module": "packages/core/src/logger/mod.ts",
+      "exported_symbol": "AuditLogger",
+      "target_module": "packages/core/src/logger/audit_logger.ts",
+      "target_symbol": "AuditLogger",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/logger/mod.ts",
+      "exported_symbol": "EventLogger",
+      "target_module": "packages/core/src/logger/event_logger.ts",
+      "target_symbol": "EventLogger",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/logger/mod.ts",
+      "exported_symbol": "EventLoggerStructuredOutput",
+      "target_module": "packages/core/src/logger/structured_event_output.ts",
+      "target_symbol": "EventLoggerStructuredOutput",
+      "owner": "core-l1",
+      "kind": "barrel_named"
+    },
+    {
+      "from_module": "packages/core/src/logger/mod.ts",
+      "exported_symbol": "IEventLogger",
+      "target_module": "packages/core/src/logger/event_logger.ts",
+      "target_symbol": "IEventLogger",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/logger/mod.ts",
+      "exported_symbol": "IEventLoggerConfig",
+      "target_module": "packages/core/src/logger/event_logger.ts",
+      "target_symbol": "IEventLoggerConfig",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/logger/mod.ts",
+      "exported_symbol": "IEventLoggerOutput",
+      "target_module": "packages/core/src/logger/event_logger.ts",
+      "target_symbol": "IEventLoggerOutput",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    },
+    {
+      "from_module": "packages/core/src/logger/mod.ts",
+      "exported_symbol": "LogGeneratorMethod",
+      "target_module": "packages/core/src/logger/decorator.ts",
+      "target_symbol": "LogGeneratorMethod",
+      "owner": "core-l1",
+      "kind": "barrel_named"
+    },
+    {
+      "from_module": "packages/core/src/logger/mod.ts",
+      "exported_symbol": "LogMethod",
+      "target_module": "packages/core/src/logger/decorator.ts",
+      "target_symbol": "LogMethod",
+      "owner": "core-l1",
+      "kind": "barrel_named"
+    },
+    {
+      "from_module": "packages/core/src/logger/mod.ts",
+      "exported_symbol": "LogSyncMethod",
+      "target_module": "packages/core/src/logger/decorator.ts",
+      "target_symbol": "LogSyncMethod",
+      "owner": "core-l1",
+      "kind": "barrel_named"
+    },
+    {
+      "from_module": "packages/core/src/logger/mod.ts",
+      "exported_symbol": "createNoopEventLogger",
+      "target_module": "packages/core/src/logger/noop_event_logger.ts",
+      "target_symbol": "createNoopEventLogger",
+      "owner": "core-l1",
+      "kind": "barrel_star"
+    }
+  ]
+}

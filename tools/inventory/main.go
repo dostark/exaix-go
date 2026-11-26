@@ -112,7 +112,8 @@ type export struct {
 }
 
 type exports struct {
-	Exports []export `json:"exports"`
+	Exports   []export       `json:"exports"`
+	Reexports []reexportEdge `json:"reexports,omitempty"`
 }
 
 type suites struct {
@@ -182,7 +183,7 @@ func main() {
 		evidence = *evidencePath
 		tests = *testsPath
 		harness = *harnessPath
-	} else if inv.SchemaVersion == versionCoreL0 && *mode == closeMode {
+	} else if inv.SchemaVersion == versionCoreL0 && inv.Area == areaCoreL0 && *mode == closeMode {
 		evidence = *evidencePath
 		tests = *testsPath
 	}
@@ -576,16 +577,26 @@ func set(values []string) map[string]bool {
 	return result
 }
 
-func validate(inv inventory, ctx context, mode string) []string {
-	if mode != classify && mode != closeMode {
-		return []string{"unknown mode " + mode}
-	}
+func validateHeader(inv inventory) []string {
 	var problems []string
 	if inv.SchemaVersion != versionBasic && inv.SchemaVersion != versionSchemas && inv.SchemaVersion != versionCoreL0 {
 		problems = append(problems, "unsupported schema version")
 	}
 	if strings.TrimSpace(inv.Area) == "" {
 		problems = append(problems, "area is empty")
+	}
+	return problems
+}
+
+func validate(inv inventory, ctx context, mode string) []string {
+	if mode != classify && mode != closeMode {
+		return []string{"unknown mode " + mode}
+	}
+	problems := validateHeader(inv)
+	if inv.SchemaVersion == versionCoreL0 {
+		var areaProblems []string
+		ctx, areaProblems = prepareVersion3Context(inv, ctx)
+		problems = append(problems, areaProblems...)
 	}
 	if mode == closeMode && inv.SchemaVersion == versionSchemas && ctx.decoders == nil {
 		ctx.decoders = registeredDecoders()
@@ -595,7 +606,7 @@ func validate(inv inventory, ctx context, mode string) []string {
 		problems = append(problems, validateEvidence(inv, ctx)...)
 	}
 	if mode == closeMode && inv.SchemaVersion == versionCoreL0 {
-		problems = append(problems, validateCoreL0Evidence(inv, ctx)...)
+		problems = append(problems, validateVersion3Close(inv, ctx)...)
 	}
 	problems = append(problems, validateExports(inv, ctx)...)
 	return problems
@@ -611,7 +622,12 @@ func validateEntries(inv inventory, ctx context, mode string) []string {
 			problems = append(problems, validateSchemasFields(item)...)
 		}
 		if inv.SchemaVersion == versionCoreL0 {
-			problems = append(problems, validateCoreL0Fields(item)...)
+			switch inv.Area {
+			case areaCoreL0:
+				problems = append(problems, validateCoreL0Fields(item)...)
+			case areaCoreL1:
+				problems = append(problems, validateCoreL1Fields(item, ctx)...)
+			}
 		}
 		identity := item.Module + "#" + item.Symbol
 		if identities[identity] {

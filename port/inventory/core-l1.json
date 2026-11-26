@@ -1,0 +1,1930 @@
+{
+  "schema_version": 3,
+  "area": "core-l1",
+  "entries": [
+    {
+      "module": "packages/core/src/blueprint/blueprint_loader.ts",
+      "symbol": "BlueprintLoadError",
+      "kind": "class",
+      "class": "keep",
+      "factory_concept": "blueprint loader",
+      "reason": "Kept runtime Blueprint loader format, frontmatter validation, and typed result under scoped platform readers (Steps 6, 20, 22).",
+      "callers": [],
+      "evidence": {
+        "target": "l1.BlueprintLoadError"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      },
+      "step": 6
+    },
+    {
+      "module": "packages/core/src/blueprint/blueprint_loader.ts",
+      "symbol": "IBlueprint",
+      "kind": "data_type",
+      "class": "keep",
+      "factory_concept": "blueprint loader",
+      "reason": "Kept runtime Blueprint loader format, frontmatter validation, and typed result under scoped platform readers (Steps 6, 20, 22).",
+      "callers": [
+        "packages/execution/mod.ts",
+        "packages/execution/src/agent_runner.ts",
+        "packages/execution/src/agent_runner_effort.ts",
+        "packages/execution/src/agent_runner_prompts.ts",
+        "packages/execution/src/agent_runner_skills.ts",
+        "packages/execution/src/confidence_scorer.ts",
+        "packages/execution/src/reflexive_agent.ts",
+        "packages/flow/src/agent_composer_adapter.ts"
+      ],
+      "evidence": {
+        "target": "l1.Blueprint"
+      },
+      "step": 6
+    },
+    {
+      "module": "packages/core/src/blueprint/blueprint_loader.ts",
+      "symbol": "IBlueprintLoader",
+      "kind": "class",
+      "class": "keep",
+      "factory_concept": "blueprint loader",
+      "reason": "Kept runtime Blueprint loader format, frontmatter validation, and typed result under scoped platform readers (Steps 6, 20, 22).",
+      "callers": [
+        "apps/common/adapters/routing_adapter.ts",
+        "packages/execution/src/execution_loop.ts",
+        "packages/execution/src/execution_plan_runner.ts",
+        "packages/flow/src/agent_composer_adapter.ts",
+        "packages/flow/src/flow_skill_pins.ts",
+        "packages/flow/src/flow_strategy_skills.ts",
+        "packages/flow/src/step_handlers/agent_step_handler.ts",
+        "packages/flow/src/validator.ts"
+      ],
+      "evidence": {
+        "target": "l1.LoadBlueprint"
+      },
+      "step": 6
+    },
+    {
+      "module": "packages/core/src/blueprint/blueprint_loader.ts",
+      "symbol": "ILoadedBlueprint",
+      "kind": "data_type",
+      "class": "keep",
+      "factory_concept": "blueprint loader",
+      "reason": "Kept runtime Blueprint loader format, frontmatter validation, and typed result under scoped platform readers (Steps 6, 20, 22).",
+      "callers": [
+        "packages/flow/src/flow_skill_pins.ts",
+        "packages/request/src/blueprint_resolver.ts",
+        "packages/routing/src/capability_matcher.ts",
+        "packages/routing/src/internal_types.ts"
+      ],
+      "evidence": {
+        "target": "l1.LoadedBlueprint"
+      },
+      "step": 6
+    },
+    {
+      "module": "packages/core/src/blueprint/blueprint_loader.ts",
+      "symbol": "IUnknownFieldWarning",
+      "kind": "data_type",
+      "class": "keep",
+      "factory_concept": "blueprint loader",
+      "reason": "Kept runtime Blueprint loader format, frontmatter validation, and typed result under scoped platform readers (Steps 6, 20, 22).",
+      "callers": [],
+      "evidence": {
+        "target": "l1.UnknownFieldWarning"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      },
+      "step": 6
+    },
+    {
+      "module": "packages/core/src/blueprint/blueprint_loader.ts",
+      "symbol": "RuntimeBlueprintFrontmatterSchema",
+      "kind": "constant",
+      "class": "keep",
+      "factory_concept": "blueprint loader",
+      "reason": "Kept runtime Blueprint loader format, frontmatter validation, and typed result under scoped platform readers (Steps 6, 20, 22).",
+      "callers": [],
+      "evidence": {
+        "target": "schemas.DecodeRuntimeBlueprintFrontmatter"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      },
+      "step": 6
+    },
+    {
+      "module": "packages/core/src/blueprint/blueprint_loader.ts",
+      "symbol": "createBlueprintLoader",
+      "kind": "function",
+      "class": "keep",
+      "factory_concept": "blueprint loader",
+      "reason": "Kept runtime Blueprint loader format, frontmatter validation, and typed result under scoped platform readers (Steps 6, 20, 22).",
+      "callers": [],
+      "evidence": {
+        "target": "l1.LoadBlueprint"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      },
+      "step": 6
+    },
+    {
+      "module": "packages/core/src/blueprint/blueprint_loader.ts",
+      "symbol": "loadBlueprint",
+      "kind": "function",
+      "class": "keep",
+      "factory_concept": "blueprint loader",
+      "reason": "Kept runtime Blueprint loader format, frontmatter validation, and typed result under scoped platform readers (Steps 6, 20, 22).",
+      "callers": [
+        "apps/exactl/src/command_builders/request_actions.ts",
+        "packages/execution/src/agent_composer.ts",
+        "packages/execution/src/blueprint_service.ts",
+        "packages/request/src/common.ts",
+        "packages/request/src/mod.ts",
+        "packages/request/src/router.ts",
+        "packages/testing/src/helpers/services/barrel.ts"
+      ],
+      "evidence": {
+        "target": "l1.LoadBlueprint"
+      },
+      "step": 6
+    },
+    {
+      "module": "packages/core/src/blueprint/blueprint_loader.ts",
+      "symbol": "validateRuntimeFrontmatter",
+      "kind": "function",
+      "class": "keep",
+      "factory_concept": "blueprint loader",
+      "reason": "Kept runtime Blueprint loader format, frontmatter validation, and typed result under scoped platform readers (Steps 6, 20, 22).",
+      "callers": [],
+      "evidence": {
+        "target": "schemas.DecodeRuntimeBlueprintFrontmatter"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      },
+      "step": 6
+    },
+    {
+      "module": "packages/core/src/config/adapter.ts",
+      "symbol": "DaemonConfigAdapter",
+      "kind": "class",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [
+        "apps/daemon/main.ts"
+      ],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      }
+    },
+    {
+      "module": "packages/core/src/config/adapter.ts",
+      "symbol": "DirectConfigAdapter",
+      "kind": "class",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [
+        "apps/exactl/src/commands/config_commands.ts",
+        "packages/testing/src/helpers/config.ts"
+      ],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      }
+    },
+    {
+      "module": "packages/core/src/config/adapter.ts",
+      "symbol": "IConfigAdapter",
+      "kind": "service_interface",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [
+        "apps/exactl/src/commands/config_commands.ts",
+        "packages/testing/src/helpers/config.ts"
+      ],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      }
+    },
+    {
+      "module": "packages/core/src/config/adapter.ts",
+      "symbol": "IConfigIntegrityPayload",
+      "kind": "data_type",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      }
+    },
+    {
+      "module": "packages/core/src/config/adapter.ts",
+      "symbol": "IConfigLockPayload",
+      "kind": "data_type",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      }
+    },
+    {
+      "module": "packages/core/src/config/adapter.ts",
+      "symbol": "IConfigRollbackPayload",
+      "kind": "data_type",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      }
+    },
+    {
+      "module": "packages/core/src/config/adapter.ts",
+      "symbol": "IConfigValidationReport",
+      "kind": "data_type",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [
+        "apps/exactl/src/commands/config_commands.ts",
+        "apps/exactl/src/commands/doctor_commands.ts"
+      ],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      }
+    },
+    {
+      "module": "packages/core/src/config/adapter.ts",
+      "symbol": "IOverrideEntry",
+      "kind": "data_type",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [
+        "packages/schemas/src/tools_round_policy.ts"
+      ],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      }
+    },
+    {
+      "module": "packages/core/src/config/adapter.ts",
+      "symbol": "createConfigAdapter",
+      "kind": "function",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [
+        "apps/daemon/main.ts",
+        "packages/testing/src/helpers/config.ts"
+      ],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      }
+    },
+    {
+      "module": "packages/core/src/config/adapter.ts",
+      "symbol": "createConfigAdapterAsync",
+      "kind": "function",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [
+        "apps/exactl/src/commands/config_commands.ts",
+        "apps/exactl/src/commands/daemon_commands.ts"
+      ],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      }
+    },
+    {
+      "module": "packages/core/src/config/config_reload_handler.ts",
+      "symbol": "ConfigReloadLogger",
+      "kind": "data_type",
+      "class": "move",
+      "factory_concept": "config reload watcher",
+      "reason": "Live filesystem and database config reload watchers move to the Stage 4 daemon runtime owner.",
+      "callers": [],
+      "evidence": {
+        "phase": "stage-4-runtime"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      }
+    },
+    {
+      "module": "packages/core/src/config/config_reload_handler.ts",
+      "symbol": "createConfigReloadHandler",
+      "kind": "function",
+      "class": "move",
+      "factory_concept": "config reload watcher",
+      "reason": "Live filesystem and database config reload watchers move to the Stage 4 daemon runtime owner.",
+      "callers": [
+        "apps/daemon/main.ts"
+      ],
+      "evidence": {
+        "phase": "stage-4-runtime"
+      }
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "CONFIG_SOURCE_CLI",
+      "kind": "constant",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      }
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "CONFIG_SOURCE_INIT",
+      "kind": "constant",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      }
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "CONFIG_SOURCE_INTEGRITY",
+      "kind": "constant",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      }
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "CONFIG_SOURCE_ROLLBACK",
+      "kind": "constant",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      }
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "ConfigValue",
+      "kind": "data_type",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [
+        "apps/exactl/src/commands/config_commands.ts"
+      ],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      }
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "IBlocklistEntry",
+      "kind": "data_type",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      }
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "IConfigOverrideEntry",
+      "kind": "data_type",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [
+        "apps/exactl/src/commands/config_commands.ts"
+      ],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      }
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "ILockedKeyEntry",
+      "kind": "data_type",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [
+        "apps/exactl/src/commands/config_commands.ts"
+      ],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      }
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "addBlocklistPattern",
+      "kind": "function",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      }
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "compactOverrides",
+      "kind": "function",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      }
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "countRecentCliWrites",
+      "kind": "function",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      }
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "ensureConfigDb",
+      "kind": "function",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [
+        "apps/daemon/main.ts",
+        "apps/exactl/src/commands/daemon_commands.ts",
+        "packages/testing/src/helpers/config.ts"
+      ],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      }
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "getAllEffectiveValues",
+      "kind": "function",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [
+        "apps/daemon/main.ts"
+      ],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      }
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "getEffectiveValue",
+      "kind": "function",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      }
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "getMaxOverrideId",
+      "kind": "function",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [
+        "apps/daemon/main.ts"
+      ],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      }
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "getOverrideById",
+      "kind": "function",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      }
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "getOverrideHistory",
+      "kind": "function",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      }
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "globMatches",
+      "kind": "function",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      }
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "insertOverride",
+      "kind": "function",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      }
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "isKeyLocked",
+      "kind": "function",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      }
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "isPathBlocked",
+      "kind": "function",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      }
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "listBlocklistPatterns",
+      "kind": "function",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      }
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "listLockedKeys",
+      "kind": "function",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      }
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "lockKey",
+      "kind": "function",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      }
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "migrateConfigDb",
+      "kind": "function",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [
+        "apps/daemon/main.ts",
+        "packages/testing/src/helpers/config.ts"
+      ],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      }
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "removeBlocklistPattern",
+      "kind": "function",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      }
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "seedConfigDb",
+      "kind": "function",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [
+        "apps/daemon/main.ts",
+        "packages/testing/src/helpers/config.ts"
+      ],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      }
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "unlockKey",
+      "kind": "function",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      }
+    },
+    {
+      "module": "packages/core/src/config/db_watcher_handler.ts",
+      "symbol": "createDbWatcherHandler",
+      "kind": "function",
+      "class": "move",
+      "factory_concept": "config reload watcher",
+      "reason": "Live filesystem and database config reload watchers move to the Stage 4 daemon runtime owner.",
+      "callers": [
+        "apps/daemon/main.ts"
+      ],
+      "evidence": {
+        "phase": "stage-4-runtime"
+      }
+    },
+    {
+      "module": "packages/core/src/config/effective_budget_policy.ts",
+      "symbol": "resolveEffectiveBudgetPolicy",
+      "kind": "function",
+      "class": "keep",
+      "factory_concept": "startup config resolution",
+      "reason": "Kept effective budget policy resolution from startup configuration snapshot.",
+      "callers": [
+        "apps/daemon/main.ts",
+        "apps/exactl/src/command_builders/request_actions.ts"
+      ],
+      "evidence": {
+        "target": "l1.ResolveEffectiveBudgetPolicy"
+      },
+      "step": 10
+    },
+    {
+      "module": "packages/core/src/config/env_schema.ts",
+      "symbol": "isCIMode",
+      "kind": "function",
+      "class": "keep",
+      "factory_concept": "boot environment",
+      "reason": "Kept allowlisted startup environment detection over explicit boot snapshots.",
+      "callers": [
+        "packages/ai/src/provider_factory.ts",
+        "packages/ai/src/routing/default_routing_strategy.ts"
+      ],
+      "evidence": {
+        "target": "l1.IsCIMode"
+      },
+      "step": 10
+    },
+    {
+      "module": "packages/core/src/config/env_schema.ts",
+      "symbol": "isTestMode",
+      "kind": "function",
+      "class": "keep",
+      "factory_concept": "boot environment",
+      "reason": "Kept allowlisted startup environment detection over explicit boot snapshots.",
+      "callers": [
+        "apps/exactl/src/exactl.ts",
+        "apps/exactl/src/helpers/request_enricher.ts",
+        "apps/exactl/src/init.ts",
+        "packages/ai/src/provider_factory.ts",
+        "packages/ai/src/routing/default_routing_strategy.ts",
+        "packages/storage-sqlite/src/database_service.ts",
+        "packages/tool-runtime/src/cli_confirmation_interceptor.ts",
+        "scripts/dogfood_bootstrap.ts"
+      ],
+      "evidence": {
+        "target": "l1.IsTestMode"
+      },
+      "step": 10
+    },
+    {
+      "module": "packages/core/src/config/errors.ts",
+      "symbol": "ConfigKeyLockedError",
+      "kind": "class",
+      "class": "move",
+      "factory_concept": "database config guard",
+      "reason": "SQLite override locking, blocklist, rate-limiting, and edition-gated CLI mutation move to Stage 4 storage and CLI owners.",
+      "callers": [],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      }
+    },
+    {
+      "module": "packages/core/src/config/errors.ts",
+      "symbol": "ConfigKeyNotFoundError",
+      "kind": "class",
+      "class": "keep",
+      "factory_concept": "config registry error",
+      "reason": "Kept typed missing-key error for startup configuration registry resolution.",
+      "callers": [
+        "apps/exactl/src/command_builders/command_failure.ts",
+        "apps/exactl/src/commands/config_commands.ts"
+      ],
+      "evidence": {
+        "target": "l1.ConfigKeyNotFoundError"
+      },
+      "step": 10
+    },
+    {
+      "module": "packages/core/src/config/errors.ts",
+      "symbol": "ConfigPathBlockedError",
+      "kind": "class",
+      "class": "move",
+      "factory_concept": "database config guard",
+      "reason": "SQLite override locking, blocklist, rate-limiting, and edition-gated CLI mutation move to Stage 4 storage and CLI owners.",
+      "callers": [],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      }
+    },
+    {
+      "module": "packages/core/src/config/errors.ts",
+      "symbol": "ConfigRateLimitedError",
+      "kind": "class",
+      "class": "move",
+      "factory_concept": "database config guard",
+      "reason": "SQLite override locking, blocklist, rate-limiting, and edition-gated CLI mutation move to Stage 4 storage and CLI owners.",
+      "callers": [
+        "apps/exactl/src/commands/config_commands.ts"
+      ],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      }
+    },
+    {
+      "module": "packages/core/src/config/errors.ts",
+      "symbol": "ConfigValidationError",
+      "kind": "class",
+      "class": "keep",
+      "factory_concept": "config validation error",
+      "reason": "Kept typed configuration validation error for read-only config check and startup resolution.",
+      "callers": [],
+      "evidence": {
+        "target": "l1.ConfigError"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      },
+      "step": 3
+    },
+    {
+      "module": "packages/core/src/config/errors.ts",
+      "symbol": "EDITION_GATED_PATHS",
+      "kind": "constant",
+      "class": "move",
+      "factory_concept": "database config guard",
+      "reason": "SQLite override locking, blocklist, rate-limiting, and edition-gated CLI mutation move to Stage 4 storage and CLI owners.",
+      "callers": [],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      }
+    },
+    {
+      "module": "packages/core/src/config/paths.ts",
+      "symbol": "getDefaultPaths",
+      "kind": "function",
+      "class": "keep",
+      "factory_concept": "workspace paths",
+      "reason": "Kept default workspace path derivation from resolved system.root.",
+      "callers": [],
+      "evidence": {
+        "target": "l1.DefaultPaths"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      },
+      "step": 10
+    },
+    {
+      "module": "packages/core/src/config/paths.ts",
+      "symbol": "resolveMemoryExecutionRoot",
+      "kind": "function",
+      "class": "redesign",
+      "factory_concept": "factory run directory",
+      "reason": "Legacy execution-memory path resolution is replaced by the immutable Factory run directory model.",
+      "callers": [
+        "apps/exactl/src/commands/plan_commands.ts",
+        "packages/flow/src/checkpoint_service.ts"
+      ],
+      "evidence": {
+        "replacement": "l1.PublishRunContent",
+        "spec_test": "TestRunContentPublicationIsImmutable"
+      },
+      "step": 14
+    },
+    {
+      "module": "packages/core/src/config/registry.ts",
+      "symbol": "ConfigTier",
+      "kind": "data_type",
+      "class": "keep",
+      "factory_concept": "config registry",
+      "reason": "Kept startup typed configuration registration, bounds, and resolution precedence.",
+      "callers": [],
+      "evidence": {
+        "target": "l1.ConfigTier"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      },
+      "step": 10
+    },
+    {
+      "module": "packages/core/src/config/registry.ts",
+      "symbol": "IConfigurableOpts",
+      "kind": "data_type",
+      "class": "keep",
+      "factory_concept": "config registry",
+      "reason": "Kept startup typed configuration registration, bounds, and resolution precedence.",
+      "callers": [],
+      "evidence": {
+        "target": "l1.ConfigDefinition"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      },
+      "step": 10
+    },
+    {
+      "module": "packages/core/src/config/registry.ts",
+      "symbol": "configurable",
+      "kind": "function",
+      "class": "keep",
+      "factory_concept": "config registry",
+      "reason": "Kept startup typed configuration registration, bounds, and resolution precedence.",
+      "callers": [
+        "apps/exactl/src/commands/config_commands.ts",
+        "apps/exactl/tests/helpers/stub_child_process.ts",
+        "packages/ai-anthropic/src/constants.ts",
+        "packages/ai-clidelegate/src/constants.ts",
+        "packages/ai-google/src/constants.ts",
+        "packages/ai-ollama/src/constants.ts",
+        "packages/ai-openai/src/constants.ts",
+        "packages/ai-openrouter/src/constants.ts"
+      ],
+      "evidence": {
+        "target": "l1.ConfigRegistry.Register"
+      },
+      "step": 10
+    },
+    {
+      "module": "packages/core/src/config/registry.ts",
+      "symbol": "getRegisteredDefaults",
+      "kind": "function",
+      "class": "keep",
+      "factory_concept": "config registry",
+      "reason": "Kept startup typed configuration registration, bounds, and resolution precedence.",
+      "callers": [
+        "apps/daemon/main.ts",
+        "apps/exactl/src/commands/config_commands.ts"
+      ],
+      "evidence": {
+        "target": "l1.ConfigRegistry.Resolve"
+      },
+      "step": 10
+    },
+    {
+      "module": "packages/core/src/config/registry.ts",
+      "symbol": "resolveConfigurableBounds",
+      "kind": "function",
+      "class": "keep",
+      "factory_concept": "config registry",
+      "reason": "Kept startup typed configuration registration, bounds, and resolution precedence.",
+      "callers": [
+        "packages/eval-history/src/calibration/schema.ts",
+        "packages/flow/src/flow_runtime_validator.ts",
+        "packages/flow/src/gate_evaluator.ts",
+        "packages/schemas/src/config.ts",
+        "packages/schemas/src/flow.ts"
+      ],
+      "evidence": {
+        "target": "l1.ConfigRegistry.Resolve"
+      },
+      "step": 10
+    },
+    {
+      "module": "packages/core/src/config/registry.ts",
+      "symbol": "resolveTier",
+      "kind": "function",
+      "class": "keep",
+      "factory_concept": "config registry",
+      "reason": "Kept startup typed configuration registration, bounds, and resolution precedence.",
+      "callers": [],
+      "evidence": {
+        "target": "l1.ConfigRegistry.Resolve"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      },
+      "step": 10
+    },
+    {
+      "module": "packages/core/src/config/service.ts",
+      "symbol": "ConfigService",
+      "kind": "class",
+      "class": "keep",
+      "factory_concept": "config loader",
+      "reason": "Kept file-backed TOML config loading (Step 3) and scoped TOML writes EnsureConfigFile/UpdatePortalConfig (Step 10); SQLite overlay moves to Stage 4.",
+      "callers": [
+        "apps/common/adapters/config_adapter.ts",
+        "apps/daemon/main.ts",
+        "apps/exactl/src/commands/model_commands.ts",
+        "apps/exactl/src/init.ts",
+        "apps/exactl/tests/helpers/test_setup.ts",
+        "packages/lint-policy/src/checkers/check_code_style.ts",
+        "scripts/migrate_db.ts",
+        "scripts/run_judge_calibration.ts"
+      ],
+      "evidence": {
+        "target": "l1.LoadConfigFile"
+      },
+      "step": 3
+    },
+    {
+      "module": "packages/core/src/config/store.ts",
+      "symbol": "InMemoryConfigStore",
+      "kind": "class",
+      "class": "move",
+      "factory_concept": "database config overrides",
+      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "callers": [
+        "apps/daemon/main.ts"
+      ],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      }
+    },
+    {
+      "module": "packages/core/src/context/context_cache.ts",
+      "symbol": "ContextCache",
+      "kind": "class",
+      "class": "move",
+      "factory_concept": "runtime context cache",
+      "reason": "In-memory prompt context cache moves to the Stage 4 prompt composer runtime owner.",
+      "callers": [
+        "packages/ai/src/types.ts",
+        "packages/execution/src/execution_context_service.ts"
+      ],
+      "evidence": {
+        "phase": "stage-4-runtime"
+      }
+    },
+    {
+      "module": "packages/core/src/context/context_card_generator.ts",
+      "symbol": "ContextCardGenerator",
+      "kind": "class",
+      "class": "keep",
+      "factory_concept": "portal context card",
+      "reason": "Kept portal context-card lifecycle rendering, alias sanitization, and user-notes preservation over scoped writers.",
+      "callers": [
+        "apps/common/adapters/context_card_adapter.ts",
+        "apps/exactl/src/init.ts",
+        "apps/exactl/tests/helpers/test_setup.ts",
+        "apps/tui/src/services/tui_service_factory.ts"
+      ],
+      "evidence": {
+        "target": "l1.WriteContextCard"
+      },
+      "step": 16
+    },
+    {
+      "module": "packages/core/src/context/context_card_generator.ts",
+      "symbol": "IPortalInfo",
+      "kind": "data_type",
+      "class": "keep",
+      "factory_concept": "portal context card",
+      "reason": "Kept portal context-card lifecycle rendering, alias sanitization, and user-notes preservation over scoped writers.",
+      "callers": [
+        "apps/common/adapters/portal_adapter.ts",
+        "apps/exactl/src/command_builders/portal_command.ts",
+        "apps/exactl/src/commands/portal_commands.ts",
+        "apps/tui/src/portal_manager_view.ts",
+        "apps/tui/src/tui_dashboard.ts",
+        "apps/tui/src/tui_dashboard_mocks.ts",
+        "apps/tui/tests/helpers.ts",
+        "apps/tui/tests/renderer_test_utils.ts"
+      ],
+      "evidence": {
+        "target": "l1.PortalCardInput"
+      },
+      "step": 16
+    },
+    {
+      "module": "packages/core/src/context/context_loader.ts",
+      "symbol": "ContextLoader",
+      "kind": "class",
+      "class": "keep",
+      "factory_concept": "context loader",
+      "reason": "Kept independent scoped context-file loader with pinned ordering, truncation, and UTF-16 budget estimate.",
+      "callers": [],
+      "evidence": {
+        "target": "l1.LoadContext"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      },
+      "step": 6
+    },
+    {
+      "module": "packages/core/src/context/context_loader.ts",
+      "symbol": "IContextConfig",
+      "kind": "data_type",
+      "class": "keep",
+      "factory_concept": "context loader",
+      "reason": "Kept independent scoped context-file loader with pinned ordering, truncation, and UTF-16 budget estimate.",
+      "callers": [],
+      "evidence": {
+        "target": "l1.ContextConfig"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      },
+      "step": 6
+    },
+    {
+      "module": "packages/core/src/context/context_loader.ts",
+      "symbol": "IContextLoadResult",
+      "kind": "data_type",
+      "class": "keep",
+      "factory_concept": "context loader",
+      "reason": "Kept independent scoped context-file loader with pinned ordering, truncation, and UTF-16 budget estimate.",
+      "callers": [],
+      "evidence": {
+        "target": "l1.ContextLoadResult"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      },
+      "step": 6
+    },
+    {
+      "module": "packages/core/src/execution-memory/execution_memory_store.ts",
+      "symbol": "ExecutionMemoryStore",
+      "kind": "class",
+      "class": "redesign",
+      "factory_concept": "factory run directory",
+      "reason": "Replaced by immutable, digest-checked Factory run slots and separately bound validator evidence (Steps 14, 15, 21).",
+      "callers": [
+        "apps/daemon/main.ts",
+        "packages/flow/src/flow_runner.ts"
+      ],
+      "evidence": {
+        "replacement": "l1.PublishRunContent",
+        "spec_test": "TestRunContentPublicationIsImmutable"
+      },
+      "step": 14
+    },
+    {
+      "module": "packages/core/src/execution-memory/execution_memory_store.ts",
+      "symbol": "NamespaceQuotaExceededError",
+      "kind": "class",
+      "class": "redesign",
+      "factory_concept": "factory run directory",
+      "reason": "Replaced by immutable, digest-checked Factory run slots and separately bound validator evidence (Steps 14, 15, 21).",
+      "callers": [],
+      "evidence": {
+        "replacement": "l1.PublishRunContent",
+        "spec_test": "TestRunContentPublicationIsImmutable"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      },
+      "step": 14
+    },
+    {
+      "module": "packages/core/src/fs/watch_fs_debounced.ts",
+      "symbol": "IFsEventLike",
+      "kind": "data_type",
+      "class": "move",
+      "factory_concept": "filesystem watcher",
+      "reason": "Debounced filesystem watching moves to the Stage 4 daemon runtime owner.",
+      "callers": [],
+      "evidence": {
+        "phase": "stage-4-runtime"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      }
+    },
+    {
+      "module": "packages/core/src/fs/watch_fs_debounced.ts",
+      "symbol": "consumeFsEvents",
+      "kind": "function",
+      "class": "move",
+      "factory_concept": "filesystem watcher",
+      "reason": "Debounced filesystem watching moves to the Stage 4 daemon runtime owner.",
+      "callers": [
+        "apps/daemon/src/watcher.ts",
+        "packages/portal/knowledge/git_head_resolver.ts",
+        "packages/routing/src/routing_policy_loader.ts"
+      ],
+      "evidence": {
+        "phase": "stage-4-runtime"
+      }
+    },
+    {
+      "module": "packages/core/src/helpers/child_env.ts",
+      "symbol": "ALLOWED_PARENT_ENV_KEYS",
+      "kind": "constant",
+      "class": "keep",
+      "factory_concept": "subprocess environment policy",
+      "reason": "Kept child environment allowlist, secret pattern, and injection guards for process request normalization (Step 12).",
+      "callers": [
+        "packages/core/mod.ts"
+      ],
+      "evidence": {
+        "target": "l1.AllowedParentEnvKeys"
+      },
+      "step": 12
+    },
+    {
+      "module": "packages/core/src/helpers/child_env.ts",
+      "symbol": "SECRET_ENV_PATTERN",
+      "kind": "constant",
+      "class": "keep",
+      "factory_concept": "subprocess environment policy",
+      "reason": "Kept child environment allowlist, secret pattern, and injection guards for process request normalization (Step 12).",
+      "callers": [
+        "apps/daemon/main.ts",
+        "apps/daemon/src/headless_session_launcher.ts",
+        "packages/core/mod.ts",
+        "packages/session/src/supervised_launch.ts"
+      ],
+      "evidence": {
+        "target": "l1.SecretEnvPattern"
+      },
+      "step": 12
+    },
+    {
+      "module": "packages/core/src/helpers/child_env.ts",
+      "symbol": "buildAllowlistChildEnv",
+      "kind": "function",
+      "class": "keep",
+      "factory_concept": "subprocess environment policy",
+      "reason": "Kept child environment allowlist, secret pattern, and injection guards for process request normalization (Step 12).",
+      "callers": [
+        "packages/ai-clidelegate/src/cli_delegate_model_provider.ts",
+        "packages/core/mod.ts",
+        "packages/execution/src/strategies/cli_delegate_strategy.ts",
+        "packages/session/src/supervised_launch.ts"
+      ],
+      "evidence": {
+        "target": "l1.BuildProcessRequest"
+      },
+      "step": 12
+    },
+    {
+      "module": "packages/core/src/helpers/child_env.ts",
+      "symbol": "buildChildEnv",
+      "kind": "function",
+      "class": "keep",
+      "factory_concept": "subprocess environment policy",
+      "reason": "Kept child environment allowlist, secret pattern, and injection guards for process request normalization (Step 12).",
+      "callers": [
+        "packages/core/mod.ts",
+        "packages/execution/src/verification_output.ts",
+        "packages/tool-runtime/src/tool_registry.ts"
+      ],
+      "evidence": {
+        "target": "l1.BuildProcessRequest"
+      },
+      "step": 12
+    },
+    {
+      "module": "packages/core/src/helpers/child_env.ts",
+      "symbol": "isInjectionEnvVar",
+      "kind": "function",
+      "class": "keep",
+      "factory_concept": "subprocess environment policy",
+      "reason": "Kept child environment allowlist, secret pattern, and injection guards for process request normalization (Step 12).",
+      "callers": [
+        "packages/core/mod.ts"
+      ],
+      "evidence": {
+        "target": "l1.BuildProcessRequest"
+      },
+      "step": 12
+    },
+    {
+      "module": "packages/core/src/helpers/child_env.ts",
+      "symbol": "scrubProcessEnv",
+      "kind": "function",
+      "class": "move",
+      "factory_concept": "process environment scrub",
+      "reason": "Live process environment scrubbing moves to the Stage 4 daemon bootstrap and broker owner.",
+      "callers": [
+        "apps/daemon/main.ts",
+        "apps/exactl/src/exactl.ts",
+        "packages/core/mod.ts"
+      ],
+      "evidence": {
+        "phase": "stage-4-runtime"
+      }
+    },
+    {
+      "module": "packages/core/src/helpers/credential_security.ts",
+      "symbol": "SecureCredentialStore",
+      "kind": "class",
+      "class": "move",
+      "factory_concept": "credential store",
+      "reason": "OS keychain and live credential subprocess integration moves to the Stage 4 runtime broker owner.",
+      "callers": [
+        "apps/daemon/main.ts",
+        "packages/ai-openai/src/compatible_factory.ts",
+        "packages/ai-openrouter/src/openrouter_factory.ts",
+        "packages/ai/src/provider_api_key.ts",
+        "packages/core/mod.ts"
+      ],
+      "evidence": {
+        "phase": "stage-4-runtime"
+      }
+    },
+    {
+      "module": "packages/core/src/helpers/subprocess.ts",
+      "symbol": "ISubprocessOptions",
+      "kind": "data_type",
+      "class": "keep",
+      "factory_concept": "subprocess request contract",
+      "reason": "Kept typed subprocess request options and error categories without live process launch in Phase 249 (Step 12).",
+      "callers": [
+        "packages/core/mod.ts"
+      ],
+      "evidence": {
+        "target": "l1.ProcessRequest"
+      },
+      "step": 12
+    },
+    {
+      "module": "packages/core/src/helpers/subprocess.ts",
+      "symbol": "SafeSubprocess",
+      "kind": "class",
+      "class": "move",
+      "factory_concept": "subprocess broker",
+      "reason": "Live subprocess execution, timeout teardown, and worker isolation move to the Stage 4 subprocess broker owner; request mapping is kept in Step 12.",
+      "callers": [
+        "packages/ai-clidelegate/src/cli_delegate_model_provider.ts",
+        "packages/ai-clidelegate/src/constants.ts",
+        "packages/core/mod.ts",
+        "packages/execution/src/deno_lint_process.ts",
+        "packages/execution/src/git_audit_service.ts",
+        "packages/execution/src/strategies/cli_delegate_strategy.ts",
+        "packages/execution/src/strategies/mcp_agent_strategy.ts",
+        "packages/execution/src/unauthorized_change_reverter.ts"
+      ],
+      "evidence": {
+        "phase": "stage-4-runtime"
+      }
+    },
+    {
+      "module": "packages/core/src/helpers/subprocess.ts",
+      "symbol": "SubprocessError",
+      "kind": "class",
+      "class": "keep",
+      "factory_concept": "subprocess request contract",
+      "reason": "Kept typed subprocess request options and error categories without live process launch in Phase 249 (Step 12).",
+      "callers": [
+        "packages/core/mod.ts",
+        "packages/execution/src/strategies/cli_delegate_strategy.ts"
+      ],
+      "evidence": {
+        "target": "l1.ProcessRequestError"
+      },
+      "step": 12
+    },
+    {
+      "module": "packages/core/src/helpers/subprocess.ts",
+      "symbol": "SubprocessTimeoutError",
+      "kind": "class",
+      "class": "keep",
+      "factory_concept": "subprocess request contract",
+      "reason": "Kept typed subprocess request options and error categories without live process launch in Phase 249 (Step 12).",
+      "callers": [
+        "packages/core/mod.ts",
+        "packages/execution/src/git_audit_service.ts",
+        "packages/tool-runtime/src/deno_task_runner.ts"
+      ],
+      "evidence": {
+        "target": "l1.ProcessTimeoutError"
+      },
+      "step": 12
+    },
+    {
+      "module": "packages/core/src/logger/audit_logger.ts",
+      "symbol": "AuditLogger",
+      "kind": "class",
+      "class": "redesign",
+      "factory_concept": "audit receipt gate",
+      "reason": "Standalone tamper-evident JSONL audit file is replaced by the Layer 1 journal projection, audit receipt boundary (Step 13), and Stage 4 durable journal.",
+      "callers": [],
+      "evidence": {
+        "replacement": "l1.ReleaseAfterAudit",
+        "spec_test": "TestProtectedEffectEvaluatesExactDispatch"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      },
+      "step": 13
+    },
+    {
+      "module": "packages/core/src/logger/decorator.ts",
+      "symbol": "LogGeneratorMethod",
+      "kind": "function",
+      "class": "omit",
+      "factory_concept": "ts method decorator",
+      "reason": "TypeScript method logging decorators have no Go equivalent; Go Layer 1 uses explicit structured log/slog observers.",
+      "callers": [
+        "packages/ai/src/traced_provider.ts",
+        "scripts/check_event_coverage.ts"
+      ],
+      "evidence": {
+        "disposition": "Omitted: Go uses explicit typed log/slog observers instead of TypeScript method decorators."
+      }
+    },
+    {
+      "module": "packages/core/src/logger/decorator.ts",
+      "symbol": "LogMethod",
+      "kind": "function",
+      "class": "omit",
+      "factory_concept": "ts method decorator",
+      "reason": "TypeScript method logging decorators have no Go equivalent; Go Layer 1 uses explicit structured log/slog observers.",
+      "callers": [
+        "scripts/check_event_coverage.ts"
+      ],
+      "evidence": {
+        "disposition": "Omitted: Go uses explicit typed log/slog observers instead of TypeScript method decorators."
+      }
+    },
+    {
+      "module": "packages/core/src/logger/decorator.ts",
+      "symbol": "LogSyncMethod",
+      "kind": "function",
+      "class": "omit",
+      "factory_concept": "ts method decorator",
+      "reason": "TypeScript method logging decorators have no Go equivalent; Go Layer 1 uses explicit structured log/slog observers.",
+      "callers": [
+        "packages/request/src/analysis/analyzer.ts",
+        "scripts/check_event_coverage.ts"
+      ],
+      "evidence": {
+        "disposition": "Omitted: Go uses explicit typed log/slog observers instead of TypeScript method decorators."
+      }
+    },
+    {
+      "module": "packages/core/src/logger/event_logger.ts",
+      "symbol": "EventLogger",
+      "kind": "class",
+      "class": "keep",
+      "factory_concept": "activity journal record",
+      "reason": "Kept pinned SQLite activity row projection, exact UTF-8 payload bytes, redaction, and SHA-256 hash chain (Step 4); durable SQLite sink moves to Stage 4 storage.",
+      "callers": [
+        "apps/common/adapters/display_adapter.ts",
+        "apps/common/adapters/log_adapter.ts",
+        "apps/daemon/main.ts",
+        "apps/daemon/src/flow_event_logger_adapter.ts",
+        "apps/daemon/src/session_return_watcher.ts",
+        "apps/daemon/src/watcher.ts",
+        "apps/exactl/src/commands/daemon_commands.ts",
+        "apps/exactl/src/init.ts"
+      ],
+      "evidence": {
+        "target": "l1.EncodeJournalRecord"
+      },
+      "step": 4
+    },
+    {
+      "module": "packages/core/src/logger/event_logger.ts",
+      "symbol": "IEventLogger",
+      "kind": "service_interface",
+      "class": "move",
+      "factory_concept": "consumer interface",
+      "reason": "Service interfaces are defined narrowly at their first Go consumer; durable log sink moves to Stage 4.",
+      "callers": [
+        "apps/daemon/src/bootstrap_team.ts",
+        "apps/daemon/src/build_team_mcp_client.ts",
+        "apps/daemon/src/dogfood_context_service.ts",
+        "apps/daemon/src/flow_event_logger_adapter.ts",
+        "apps/daemon/src/graceful_shutdown.ts",
+        "apps/daemon/src/on_reconciled_dispatcher.ts",
+        "apps/daemon/src/plan_file_handler.ts",
+        "apps/daemon/src/recovery.ts"
+      ],
+      "evidence": {
+        "phase": "stage-4-runtime"
+      }
+    },
+    {
+      "module": "packages/core/src/logger/event_logger.ts",
+      "symbol": "IEventLoggerConfig",
+      "kind": "data_type",
+      "class": "move",
+      "factory_concept": "sqlite log sink config",
+      "reason": "SQLite log sink and output sink configuration move to the Stage 4 storage and runtime owners.",
+      "callers": [],
+      "evidence": {
+        "phase": "stage-4-storage-sqlite"
+      },
+      "audit": {
+        "roots": [
+          "packages",
+          "apps",
+          "scripts"
+        ],
+        "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
+      }
+    },
+    {
+      "module": "packages/core/src/logger/event_logger.ts",
+      "symbol": "IEventLoggerOutput",
+      "kind": "service_interface",
+      "class": "move",
+      "factory_concept": "consumer interface",
+      "reason": "Service interfaces are defined narrowly at their first Go consumer; durable log sink moves to Stage 4.",
+      "callers": [
+        "apps/common/adapters/log_adapter.ts",
+        "apps/tui/src/services/tui_service_factory.ts"
+      ],
+      "evidence": {
+        "phase": "stage-4-runtime"
+      }
+    },
+    {
+      "module": "packages/core/src/logger/noop_event_logger.ts",
+      "symbol": "createNoopEventLogger",
+      "kind": "function",
+      "class": "move",
+      "factory_concept": "noop log sink",
+      "reason": "No-op EventLogger implementation moves with the Stage 4 runtime logger consumer.",
+      "callers": [
+        "packages/execution/src/execution_verification.ts",
+        "packages/execution/testing/mod.ts",
+        "packages/request/src/processor.ts",
+        "packages/testing/src/helpers/skill_catalog.ts",
+        "packages/tool-runtime/src/tool_registry.ts",
+        "scripts/skill_catalog_loader.ts"
+      ],
+      "evidence": {
+        "phase": "stage-4-runtime"
+      }
+    },
+    {
+      "module": "packages/core/src/logger/structured_event_output.ts",
+      "symbol": "EventLoggerStructuredOutput",
+      "kind": "class",
+      "class": "omit",
+      "factory_concept": "tui viewer jsonl sink",
+      "reason": "Omitted under D39: the TUI event-viewer JSONL rotating file sink is retired in Go Factory.",
+      "callers": [
+        "apps/common/adapters/log_adapter.ts",
+        "apps/daemon/main.ts",
+        "apps/tui/src/services/tui_service_factory.ts"
+      ],
+      "evidence": {
+        "disposition": "Omitted under D39; pinned daemon and TUI call sites are apps/daemon/main.ts, apps/tui/src/services/tui_service_factory.ts, and apps/common/adapters/log_adapter.ts."
+      }
+    },
+    {
+      "module": "packages/core/src/process_manager.ts",
+      "symbol": "ProcessManager",
+      "kind": "class",
+      "class": "move",
+      "factory_concept": "process lifecycle manager",
+      "reason": "Signal handling, child process kill, and daemon exit management move to the Stage 4 daemon runtime owner.",
+      "callers": [
+        "packages/core/mod.ts",
+        "packages/execution/src/strategies/mcp_agent_strategy.ts"
+      ],
+      "evidence": {
+        "phase": "stage-4-runtime"
+      }
+    },
+    {
+      "module": "packages/core/src/prompt_budget_allocator.ts",
+      "symbol": "IAllocationHints",
+      "kind": "data_type",
+      "class": "keep",
+      "factory_concept": "prompt budget allocation",
+      "reason": "Kept pure prompt budget policy and arithmetic in Layer 0 (Step 5); model lookup and tokenizer fallback move to Stage 4 prompt composer.",
+      "callers": [
+        "packages/core/mod.ts",
+        "packages/execution/src/agent_step_policy.ts",
+        "packages/execution/src/execution_context_service.ts"
+      ],
+      "evidence": {
+        "target": "l0.PromptBudgetInput"
+      },
+      "step": 5
+    },
+    {
+      "module": "packages/core/src/prompt_budget_allocator.ts",
+      "symbol": "PromptBudgetAllocator",
+      "kind": "class",
+      "class": "keep",
+      "factory_concept": "prompt budget allocation",
+      "reason": "Kept pure prompt budget policy and arithmetic in Layer 0 (Step 5); model lookup and tokenizer fallback move to Stage 4 prompt composer.",
+      "callers": [
+        "apps/daemon/main.ts",
+        "apps/exactl/src/command_builders/request_actions.ts",
+        "packages/ai/src/llm_client.ts",
+        "packages/core/mod.ts",
+        "packages/execution/src/agent_runner.ts",
+        "packages/execution/src/agent_runner_prompts.ts",
+        "packages/execution/src/context/context_budget_manager.ts",
+        "packages/execution/src/execution_context_service.ts"
+      ],
+      "evidence": {
+        "target": "l0.AllocatePromptBudget"
+      },
+      "step": 5
+    },
+    {
+      "module": "packages/core/src/version.ts",
+      "symbol": "BINARY_VERSION",
+      "kind": "constant",
+      "class": "move",
+      "factory_concept": "binary and workspace version",
+      "reason": "Operator-facing version command and startup workspace schema migration check move to the Stage 4 CLI and runtime owners.",
+      "callers": [
+        "apps/exactl/src/command_builders/daemon_command.ts",
+        "apps/exactl/src/commands/daemon_commands.ts",
+        "apps/exactl/src/exactl.ts",
+        "packages/eval-history/src/history_schema.ts",
+        "packages/mcp/src/external_mcp_client.ts",
+        "scripts/check_version.ts"
+      ],
+      "evidence": {
+        "phase": "stage-4-runtime"
+      }
+    },
+    {
+      "module": "packages/core/src/version.ts",
+      "symbol": "WORKSPACE_SCHEMA_VERSION",
+      "kind": "constant",
+      "class": "move",
+      "factory_concept": "binary and workspace version",
+      "reason": "Operator-facing version command and startup workspace schema migration check move to the Stage 4 CLI and runtime owners.",
+      "callers": [
+        "apps/exactl/src/command_builders/daemon_command.ts",
+        "apps/exactl/src/commands/daemon_commands.ts",
+        "packages/ai/tests/helpers/test_config.ts",
+        "packages/eval-history/src/history_schema.ts",
+        "packages/schemas/src/config.ts",
+        "scripts/check_version.ts"
+      ],
+      "evidence": {
+        "phase": "stage-4-runtime"
+      }
+    }
+  ]
+}
