@@ -16,6 +16,11 @@
       "id": "config-invalid-field",
       "input_sha256": "859718dd8901fd8bd424332215cfde1e12bd324be9194544d4bc08a04f32fdfa",
       "observation_sha256": "e570e5228ab626792ecfef157ab77fb42bfc6c03a12a4c030cad2fb339bd23b5"
+    },
+    {
+      "id": "journal-chained-rows",
+      "input_sha256": "d32924c5af8a8a7fdcb63c7a35000f2e7a97a7bf2a05ebb1853aaf6249be7825",
+      "observation_sha256": "72816821f11aa80c45b35b85c93178e7636508461b555db72038eaa42b35460c"
     }
   ]
 }

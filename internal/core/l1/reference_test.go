@@ -14,11 +14,16 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/dostark/exaix-go/internal/core/l1"
 )
 
 const (
 	referenceDir        = "testdata/reference"
 	referenceInputName  = "exa.config.toml"
+	journalCaseID       = "journal-chained-rows"
+	journalInputName    = "input.json"
+	minJournalRows      = 2
 	referenceObsName    = "observation.json"
 	referenceManifest   = "manifest.json"
 	referenceSchemaV    = 1
@@ -108,6 +113,14 @@ func loadReferenceManifest(dir string) (referenceManifestFile, error) {
 	return manifest, nil
 }
 
+// inputFileFor names the input file of a case.
+func inputFileFor(id string) string {
+	if id == journalCaseID {
+		return journalInputName
+	}
+	return referenceInputName
+}
+
 // verifyReferenceFiles checks the exact file set and the digest of every file of one case.
 func verifyReferenceFiles(dir string, entry referenceManifestCase) (inputBytes, observationBytes []byte, err error) {
 	caseDir := filepath.Join(dir, entry.ID)
@@ -115,13 +128,10 @@ func verifyReferenceFiles(dir string, entry referenceManifestCase) (inputBytes, 
 	if err != nil {
 		return nil, nil, err
 	}
-	if !slices.Equal(names, []string{referenceInputName, referenceObsName}) {
+	if !slices.Equal(names, []string{inputFileFor(entry.ID), referenceObsName}) {
 		return nil, nil, fmt.Errorf("%s: unexpected file set %v", entry.ID, names)
 	}
-	if inputBytes, err = os.ReadFile(filepath.Join(caseDir, referenceInputName)); err != nil {
-		return nil, nil, err
-	}
-	if observationBytes, err = os.ReadFile(filepath.Join(caseDir, referenceObsName)); err != nil {
+	if inputBytes, observationBytes, err = readCaseFiles(caseDir, entry.ID); err != nil {
 		return nil, nil, err
 	}
 	if digestOf(inputBytes) != entry.InputSHA256 || digestOf(observationBytes) != entry.ObservationSHA256 {
@@ -170,7 +180,7 @@ func verifyReference(dir string) error {
 		return err
 	}
 	authored := authoredReferenceCases()
-	want := []string{referenceManifest}
+	want := []string{referenceManifest, journalCaseID}
 	for _, entry := range authored {
 		want = append(want, entry.id)
 	}
@@ -182,10 +192,10 @@ func verifyReference(dir string) error {
 	if !slices.Equal(names, want) {
 		return fmt.Errorf("unexpected top-level entries %v", names)
 	}
-	if len(manifest.Cases) != len(authored) {
+	if len(manifest.Cases) != len(authored)+1 {
 		return errors.New("manifest lists another case set")
 	}
-	for index, entry := range manifest.Cases {
+	for index, entry := range manifest.Cases[:len(authored)] {
 		if entry.ID != authored[index].id {
 			return fmt.Errorf("manifest case %d is %q, want %q", index, entry.ID, authored[index].id)
 		}
@@ -196,6 +206,40 @@ func verifyReference(dir string) error {
 		if err := verifyReferenceValues(authored[index], input, observed); err != nil {
 			return err
 		}
+	}
+	return verifyJournalCase(dir, manifest.Cases[len(authored)])
+}
+
+// verifyJournalCase checks the digests, the pairing of inputs with rows and the hash links of the journal case.
+func verifyJournalCase(dir string, entry referenceManifestCase) error {
+	if entry.ID != journalCaseID {
+		return fmt.Errorf("manifest case %q, want %q", entry.ID, journalCaseID)
+	}
+	input, observed, err := verifyReferenceFiles(dir, entry)
+	if err != nil {
+		return err
+	}
+	var inputs struct {
+		Entries []pinnedEntry `json:"entries"`
+	}
+	var rows struct {
+		Rows []l1.JournalActivity `json:"rows"`
+	}
+	if err := decodeStrict(input, &inputs); err != nil {
+		return fmt.Errorf("%s input: %w", entry.ID, err)
+	}
+	if err := decodeStrict(observed, &rows); err != nil {
+		return fmt.Errorf("%s observation: %w", entry.ID, err)
+	}
+	if len(inputs.Entries) < minJournalRows || len(inputs.Entries) != len(rows.Rows) {
+		return fmt.Errorf("%s: %d inputs and %d rows", entry.ID, len(inputs.Entries), len(rows.Rows))
+	}
+	prev := ""
+	for index, row := range rows.Rows {
+		if row.ID != inputs.Entries[index].ID || row.Payload != inputs.Entries[index].Payload || row.PrevHash != prev {
+			return fmt.Errorf("%s: row %d does not follow its input and the previous row", entry.ID, index)
+		}
+		prev = row.RowHash
 	}
 	return nil
 }
@@ -262,8 +306,8 @@ func replaceIn(path, old, replacement string) error {
 	return os.WriteFile(path, []byte(strings.Replace(string(data), old, replacement, 1)), 0o600)
 }
 
-func readCaseFiles(caseDir string) (input, observed []byte, err error) {
-	if input, err = os.ReadFile(filepath.Join(caseDir, referenceInputName)); err != nil {
+func readCaseFiles(caseDir, id string) (input, observed []byte, err error) {
+	if input, err = os.ReadFile(filepath.Join(caseDir, inputFileFor(id))); err != nil {
 		return nil, nil, err
 	}
 	observed, err = os.ReadFile(filepath.Join(caseDir, referenceObsName))
@@ -277,7 +321,7 @@ func reseal(dir string) error {
 		return err
 	}
 	for index, entry := range manifest.Cases {
-		input, observed, readErr := readCaseFiles(filepath.Join(dir, entry.ID))
+		input, observed, readErr := readCaseFiles(filepath.Join(dir, entry.ID), entry.ID)
 		if readErr != nil {
 			return readErr
 		}
@@ -325,6 +369,15 @@ func TestReferenceVerificationRejectsTampering(t *testing.T) {
 			return edit(dir, filepath.Join("config-explicit-root-alternate", obs), `"nested/alternate",
   "issues"`, `"nested",
   "issues"`)
+		}},
+		{"changed journal payload with a new digest", func(dir string) error {
+			return edit(dir, filepath.Join(journalCaseID, obs), `"payload": "{}"`, `"payload": "{ }"`)
+		}},
+		{"broken journal link with a new digest", func(dir string) error {
+			return edit(dir, filepath.Join(journalCaseID, obs), `"prev_hash": "`, `"prev_hash": "0`)
+		}},
+		{"changed journal input id with a new digest", func(dir string) error {
+			return edit(dir, filepath.Join(journalCaseID, journalInputName), "000000000001", "0000000000ff")
 		}},
 		{"changed invalid issue code with a new digest", func(dir string) error {
 			return edit(dir, filepath.Join("config-invalid-field", obs), "invalid_value", "other")

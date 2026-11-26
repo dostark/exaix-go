@@ -35,6 +35,33 @@ Factory state has two stores, and neither is a mutable database table.
   crash-safe, and only when it commits in the same transaction as its journal event. The Factory
   has no such table.
 
+### Journal records
+
+The journal has a logical name and a physical form. `activity_journal` is the logical contract. The physical table
+is `activity`. A storage implementation keeps the `activity` columns, the payload text and the hash chain, and
+it may store them under another name.
+
+`l1.EncodeJournalRecord` builds one row. The row has these columns in order: `id`, `trace_id`, `actor`,
+`actor_type`, `agent_role`, `runner_kind`, `action_type`, `target`, `payload`, `prompt_tokens`,
+`completion_tokens`, `cost_usd`, `cache_read_tokens`, `cache_creation_tokens`, `timestamp`, `prev_hash` and
+`row_hash`.
+
+- The caller supplies the identity and the time. The encoder reads no clock and no database.
+- The payload is the exact UTF-8 text of one JSON object. The encoder keeps its bytes, its order and its
+  whitespace. An absent payload is `{}`. Redaction stays with the caller that builds the payload.
+- The timestamp is UTC with exactly three fractional digits, for example `2026-02-03T04:05:06.007Z`. A longer
+  fraction is cut and not rounded.
+- Absent token counts are zero. An absent cost is zero and an explicit null cost is a null column. The two
+  cache columns are null when the caller gives no value.
+- `row_hash` is the lowercase SHA-256 of the strings `prev_hash`, `id`, `trace_id`, `actor`, `action_type`,
+  `timestamp` and the lowercase SHA-256 of the payload, joined with a newline and with no trailing newline. The
+  first row of a chain has the empty `prev_hash`. The other columns are not part of the hash.
+
+`l1.EncodeFactoryJournalEvent` and `l1.EncodeSecurityJournalEvent` build a row for a typed event. The
+`action_type` is the event type, or `factory.security.evaluated` for a security event. The payload holds the
+fields of the event in a fixed order, and a security event without an effect reference omits that field. The
+enclosing row carries the correlation in `trace_id` and the scope in `target`.
+
 ## Factory data types
 
 The data types live in `internal/schemas`. The status enums and reference identifiers

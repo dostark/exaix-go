@@ -1,0 +1,400 @@
+package l1_test
+
+import (
+	"bytes"
+	"embed"
+	"encoding/json"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
+)
+
+//go:embed testdata/wire
+var wireFiles embed.FS
+
+const (
+	pinnedDir     = "testdata/reference/journal-chained-rows/"
+	wireDir       = "testdata/wire/"
+	genesisHash   = ""
+	costModeNull  = "null"
+	costModeValue = "value"
+)
+
+// pinnedEntry is what the journal caller supplied for one row. The recorder wrote it before the pinned service ran.
+type pinnedEntry struct {
+	ID               string  `json:"id"`
+	TraceID          string  `json:"trace_id"`
+	Actor            string  `json:"actor"`
+	ActorType        *string `json:"actor_type"`
+	AgentRole        *string `json:"agent_role"`
+	RunnerKind       *string `json:"runner_kind"`
+	ActionType       string  `json:"action_type"`
+	Target           *string `json:"target"`
+	Payload          string  `json:"payload"`
+	PromptTokens     int64   `json:"prompt_tokens"`
+	CompletionTokens int64   `json:"completion_tokens"`
+	Cost             struct {
+		Mode  string  `json:"mode"`
+		Value float64 `json:"value"`
+	} `json:"cost"`
+	CacheReadTokens     *int64 `json:"cache_read_tokens"`
+	CacheCreationTokens *int64 `json:"cache_creation_tokens"`
+	Timestamp           string `json:"timestamp"`
+	TraceFromGenerator  bool   `json:"trace_from_generator"`
+}
+
+func (e pinnedEntry) input(t *testing.T) l1.JournalInput {
+	t.Helper()
+	stamp, err := time.Parse(time.RFC3339Nano, e.Timestamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cost := schemas.Absent[float64]()
+	switch e.Cost.Mode {
+	case costModeNull:
+		cost = schemas.Null[float64]()
+	case costModeValue:
+		cost = schemas.Set(e.Cost.Value)
+	}
+	return l1.JournalInput{
+		ID: e.ID, TraceID: e.TraceID, Actor: e.Actor, ActorType: e.ActorType, AgentRole: e.AgentRole,
+		RunnerKind: e.RunnerKind, ActionType: e.ActionType, Target: e.Target, Payload: []byte(e.Payload),
+		PromptTokens: e.PromptTokens, CompletionTokens: e.CompletionTokens, CostUSD: cost,
+		CacheReadTokens: e.CacheReadTokens, CacheCreationTokens: e.CacheCreationTokens, Timestamp: stamp,
+	}
+}
+
+func loadPinned(t *testing.T) ([]pinnedEntry, []l1.JournalActivity) {
+	t.Helper()
+	var inputs struct {
+		Entries []pinnedEntry `json:"entries"`
+	}
+	var observed struct {
+		Rows []l1.JournalActivity `json:"rows"`
+	}
+	for name, target := range map[string]any{"input.json": &inputs, "observation.json": &observed} {
+		raw, err := referenceFiles.ReadFile(referencePath + "journal-chained-rows/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(target); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if len(inputs.Entries) < 2 || len(inputs.Entries) != len(observed.Rows) {
+		t.Fatalf("pinned fixture has %d inputs and %d rows", len(inputs.Entries), len(observed.Rows))
+	}
+	return inputs.Entries, observed.Rows
+}
+
+// chainVerifies recomputes every link from genesis the way a verifier would.
+func chainVerifies(rows []l1.JournalActivity) bool {
+	prev := genesisHash
+	for _, row := range rows {
+		if row.PrevHash != prev || row.RowHash != l1.HashJournalRecord(row.PrevHash, row) {
+			return false
+		}
+		prev = row.RowHash
+	}
+	return true
+}
+
+func TestJournalRecordsMatchPinnedBytes(t *testing.T) {
+	entries, observed := loadPinned(t)
+	prev := genesisHash
+	for index, entry := range entries {
+		got, err := l1.EncodeJournalRecord(entry.input(t), prev)
+		if err != nil {
+			t.Fatalf("row %d: %v", index, err)
+		}
+		if !reflect.DeepEqual(got, observed[index]) {
+			t.Errorf("row %d differs from the pinned row\n got  %+v\n want %+v", index, got, observed[index])
+		}
+		if hash := l1.HashJournalRecord(prev, observed[index]); hash != observed[index].RowHash {
+			t.Errorf("row %d: hash of the pinned row = %s, pinned row_hash = %s", index, hash, observed[index].RowHash)
+		}
+		prev = got.RowHash
+	}
+	if !chainVerifies(observed) {
+		t.Error("the pinned chain does not verify")
+	}
+}
+
+type rowMutation func(first, second *l1.JournalActivity)
+
+// checkHashedMutation expects a changed hash and a chain that no longer verifies.
+func checkHashedMutation(t *testing.T, observed []l1.JournalActivity, change rowMutation, target int) {
+	t.Helper()
+	rows := slicesCloneRows(observed)
+	change(&rows[0], &rows[1])
+	original, changed := observed[target], rows[target]
+	if l1.HashJournalRecord(changed.PrevHash, changed) == l1.HashJournalRecord(original.PrevHash, original) {
+		t.Error("the hash did not change")
+	}
+	if chainVerifies(rows) {
+		t.Error("the mutated chain verifies")
+	}
+}
+
+func TestJournalChainRejectsMutation(t *testing.T) {
+	_, observed := loadPinned(t)
+	hashed := map[string]struct {
+		change rowMutation
+		target int
+	}{
+		"id":          {func(first, _ *l1.JournalActivity) { first.ID += "x" }, 0},
+		"trace id":    {func(first, _ *l1.JournalActivity) { first.TraceID += "x" }, 0},
+		"actor":       {func(first, _ *l1.JournalActivity) { first.Actor += "x" }, 0},
+		"action type": {func(first, _ *l1.JournalActivity) { first.ActionType += "x" }, 0},
+		"timestamp":   {func(first, _ *l1.JournalActivity) { first.Timestamp = "2030-01-01T00:00:00.000Z" }, 0},
+		"payload": {func(first, _ *l1.JournalActivity) {
+			first.Payload = strings.Replace(first.Payload, "{", "{ ", 1)
+		}, 0},
+		"previous hash": {func(_, second *l1.JournalActivity) {
+			second.PrevHash = strings.Repeat("0", len(second.PrevHash))
+		}, 1},
+	}
+	for name, tt := range hashed {
+		t.Run("hashed "+name, func(t *testing.T) { checkHashedMutation(t, observed, tt.change, tt.target) })
+	}
+	unhashed := map[string]rowMutation{
+		"actor type": func(first, _ *l1.JournalActivity) { first.ActorType = new("other") },
+		"target":     func(first, _ *l1.JournalActivity) { first.Target = new("other") },
+		"tokens":     func(first, _ *l1.JournalActivity) { first.PromptTokens++ },
+		"cost":       func(first, _ *l1.JournalActivity) { first.CostUSD = new(99.5) },
+	}
+	for name, change := range unhashed {
+		t.Run("unhashed "+name, func(t *testing.T) {
+			rows := slicesCloneRows(observed)
+			change(&rows[0], &rows[1])
+			if !chainVerifies(rows) {
+				t.Error("a field outside the pinned hash preimage changed the chain")
+			}
+		})
+	}
+}
+
+func slicesCloneRows(rows []l1.JournalActivity) []l1.JournalActivity {
+	return append([]l1.JournalActivity(nil), rows...)
+}
+
+func validInput() l1.JournalInput {
+	return l1.JournalInput{
+		ID: "id-1", TraceID: "trace-1", Actor: "system", ActionType: "request.created",
+		Timestamp: time.Date(2026, 1, 2, 3, 4, 5, 678_000_000, time.UTC),
+	}
+}
+
+func TestEncodeJournalRecordDefaultsAndNormalization(t *testing.T) {
+	t.Run("absent payload yields an empty object and absent cost yields zero", func(t *testing.T) {
+		got, err := l1.EncodeJournalRecord(validInput(), genesisHash)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Payload != "{}" || got.CostUSD == nil || *got.CostUSD != 0 || got.CacheReadTokens != nil {
+			t.Errorf("got %+v, want payload {} cost 0 and null cache columns", got)
+		}
+	})
+	t.Run("explicit null cost stays null", func(t *testing.T) {
+		input := validInput()
+		input.CostUSD = schemas.Null[float64]()
+		got, err := l1.EncodeJournalRecord(input, genesisHash)
+		if err != nil || got.CostUSD != nil {
+			t.Fatalf("got %+v, %v, want a null cost", got, err)
+		}
+	})
+	t.Run("a zone offset is converted to UTC and fractions are truncated", func(t *testing.T) {
+		input := validInput()
+		zone := time.FixedZone("plus2", 2*60*60)
+		input.Timestamp = time.Date(2026, 1, 2, 5, 4, 5, 999_999_999, zone)
+		got, err := l1.EncodeJournalRecord(input, genesisHash)
+		if err != nil || got.Timestamp != "2026-01-02T03:04:05.999Z" {
+			t.Fatalf("timestamp = %q, %v, want 2026-01-02T03:04:05.999Z", got.Timestamp, err)
+		}
+	})
+	t.Run("payload bytes are kept exactly", func(t *testing.T) {
+		input := validInput()
+		input.Payload = []byte("{ \"b\" : 1,\n \"a\":\"é\\u00e9\" }")
+		got, err := l1.EncodeJournalRecord(input, genesisHash)
+		if err != nil || got.Payload != string(input.Payload) {
+			t.Fatalf("payload = %q, %v, want the exact input bytes", got.Payload, err)
+		}
+	})
+}
+
+func TestEncodeJournalRecordRejectsInvalidInput(t *testing.T) {
+	big := append([]byte(`{"k":"`), bytes.Repeat([]byte("a"), schemas.MaxDocumentBytes)...)
+	big = append(big, `"}`...)
+	tests := map[string]func(input *l1.JournalInput){
+		"empty id":            func(i *l1.JournalInput) { i.ID = "" },
+		"empty trace":         func(i *l1.JournalInput) { i.TraceID = "" },
+		"empty actor":         func(i *l1.JournalInput) { i.Actor = "" },
+		"empty action":        func(i *l1.JournalInput) { i.ActionType = "" },
+		"zero time":           func(i *l1.JournalInput) { i.Timestamp = time.Time{} },
+		"year beyond 9999":    func(i *l1.JournalInput) { i.Timestamp = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC) },
+		"array payload":       func(i *l1.JournalInput) { i.Payload = []byte(`[]`) },
+		"scalar payload":      func(i *l1.JournalInput) { i.Payload = []byte(`"text"`) },
+		"null payload":        func(i *l1.JournalInput) { i.Payload = []byte(`null`) },
+		"malformed payload":   func(i *l1.JournalInput) { i.Payload = []byte(`{"a":`) },
+		"trailing payload":    func(i *l1.JournalInput) { i.Payload = []byte(`{} {}`) },
+		"duplicate key":       func(i *l1.JournalInput) { i.Payload = []byte(`{"a":1,"a":2}`) },
+		"invalid utf8":        func(i *l1.JournalInput) { i.Payload = []byte("{\"a\":\"\xff\"}") },
+		"oversized payload":   func(i *l1.JournalInput) { i.Payload = big },
+		"negative prompt":     func(i *l1.JournalInput) { i.PromptTokens = -1 },
+		"negative completion": func(i *l1.JournalInput) { i.CompletionTokens = -1 },
+		"negative cost":       func(i *l1.JournalInput) { i.CostUSD = schemas.Set(-0.5) },
+	}
+	for name, change := range tests {
+		t.Run(name, func(t *testing.T) {
+			input := validInput()
+			change(&input)
+			if _, err := l1.EncodeJournalRecord(input, genesisHash); err == nil {
+				t.Fatal("invalid input was accepted")
+			}
+		})
+	}
+	for _, prev := range []string{"abc", strings.Repeat("A", 64), strings.Repeat("g", 64), strings.Repeat("a", 63)} {
+		if _, err := l1.EncodeJournalRecord(validInput(), prev); err == nil {
+			t.Errorf("previous hash %q was accepted", prev)
+		}
+	}
+}
+
+func factoryEnvelope() l1.JournalEnvelope {
+	scope := "tenant-1/run-1"
+	return l1.JournalEnvelope{
+		ID: "rec-1", TraceID: "trace-9", Actor: "factory", Target: &scope,
+		Timestamp: time.Date(2026, 3, 4, 5, 6, 7, 8_000_000, time.UTC),
+	}
+}
+
+func wireFixture(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := wireFiles.ReadFile(wireDir + name + ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func checkFactoryRecord(t *testing.T, eventType schemas.FactoryEventType) {
+	t.Helper()
+	wire := wireFixture(t, string(eventType))
+	event, err := schemas.DecodeFactoryEvent([]byte(wire), schemas.DefaultLimits())
+	if err != nil {
+		t.Fatalf("the authored fixture is not a valid event: %v", err)
+	}
+	got, err := l1.EncodeFactoryJournalEvent(event, factoryEnvelope(), genesisHash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Payload != wire {
+		t.Errorf("payload\n got  %s\n want %s", got.Payload, wire)
+	}
+	if got.ActionType != string(eventType) || got.TraceID != "trace-9" {
+		t.Errorf("action %q trace %q, want the event name and the correlation", got.ActionType, got.TraceID)
+	}
+	if got.Target == nil || *got.Target != "tenant-1/run-1" {
+		t.Errorf("target = %v, want the scope", got.Target)
+	}
+	if _, err := schemas.DecodeFactoryEvent([]byte(got.Payload), schemas.DefaultLimits()); err != nil {
+		t.Errorf("the encoded payload fails its schema: %v", err)
+	}
+	if got.RowHash != l1.HashJournalRecord(genesisHash, got) {
+		t.Error("the record hash does not match its fields")
+	}
+}
+
+func TestEveryFactoryEventHasJournalRecord(t *testing.T) {
+	types := []schemas.FactoryEventType{
+		schemas.FactoryEventRunStateChanged, schemas.FactoryEventDecisionRecorded,
+		schemas.FactoryEventDecisionConsumed, schemas.FactoryEventGrantStateChanged,
+		schemas.FactoryEventEffectIntended, schemas.FactoryEventEffectFinished,
+		schemas.FactoryEventEffectOutcomeUnknown, schemas.FactoryEventEffectReconciled,
+		schemas.FactoryEventEscalationResolved,
+	}
+	for _, eventType := range types {
+		t.Run(string(eventType), func(t *testing.T) { checkFactoryRecord(t, eventType) })
+	}
+}
+
+func TestSecurityEventHasJournalRecord(t *testing.T) {
+	for _, name := range []string{"factory.security.evaluated", "factory.security.evaluated.no_effect"} {
+		t.Run(name, func(t *testing.T) {
+			wire := wireFixture(t, name)
+			event, err := schemas.DecodeSecurityEvent([]byte(wire), schemas.DefaultLimits())
+			if err != nil {
+				t.Fatalf("the authored fixture is not a valid event: %v", err)
+			}
+			got, err := l1.EncodeSecurityJournalEvent(event, factoryEnvelope(), genesisHash)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Payload != wire || got.ActionType != l1.JournalActionSecurityEvaluated {
+				t.Errorf("payload %q action %q, want the fixture and the security action", got.Payload, got.ActionType)
+			}
+			if _, err := schemas.DecodeSecurityEvent([]byte(got.Payload), schemas.DefaultLimits()); err != nil {
+				t.Errorf("the encoded payload fails its schema: %v", err)
+			}
+		})
+	}
+	if l1.JournalActionSecurityEvaluated != "factory.security.evaluated" {
+		t.Errorf("action name = %q", l1.JournalActionSecurityEvaluated)
+	}
+}
+
+func TestFactoryEventEncodingRejectsIncompleteEvents(t *testing.T) {
+	if _, err := l1.EncodeFactoryJournalEvent(schemas.FactoryEvent{}, factoryEnvelope(), genesisHash); err == nil {
+		t.Error("an empty factory event was accepted")
+	}
+	run, err := schemas.DecodeFactoryEvent([]byte(wireFixture(t, "factory.run.state_changed")), schemas.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.RunState = schemas.Absent[leaf.RunState]()
+	if _, err := l1.EncodeFactoryJournalEvent(run, factoryEnvelope(), genesisHash); err == nil {
+		t.Error("a run event without its state was accepted")
+	}
+	if _, err := l1.EncodeSecurityJournalEvent(schemas.SecurityEvent{}, factoryEnvelope(), genesisHash); err == nil {
+		t.Error("an empty security event was accepted")
+	}
+}
+
+func TestJournalProjectionRedactsKnownSecrets(t *testing.T) {
+	const secret = "sk-synthetic-0123456789abcdef"
+	payload := `{"message":"call failed with key ` + secret + `","count":2}`
+	redacted := l0.RedactKnownSecrets(payload, []string{secret})
+	if redacted.RedactedCount != 1 || strings.Contains(redacted.Text, secret) {
+		t.Fatalf("the retained redaction left the secret: %+v", redacted)
+	}
+	input := validInput()
+	input.Payload = []byte(redacted.Text)
+	got, err := l1.EncodeJournalRecord(input, genesisHash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), secret) || got.Payload != redacted.Text {
+		t.Errorf("record %s carries the secret or rewrote the redacted payload", encoded)
+	}
+	unredacted := validInput()
+	unredacted.Payload = []byte(payload)
+	leaky, err := l1.EncodeJournalRecord(unredacted, genesisHash)
+	if err != nil || !strings.Contains(leaky.Payload, secret) {
+		t.Fatalf("the encoder must keep bytes exactly, so redaction stays with its caller: %v", err)
+	}
+	if leaky.RowHash == got.RowHash {
+		t.Error("redaction did not change the payload digest")
+	}
+}

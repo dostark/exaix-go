@@ -18,8 +18,9 @@ import (
 )
 
 const (
-	referenceDir  = "../core/l1/testdata/reference"
-	inputFileName = "exa.config.toml"
+	referenceDir     = "../core/l1/testdata/reference"
+	inputFileName    = "exa.config.toml"
+	configCasePrefix = "config-"
 )
 
 var _ interface {
@@ -229,10 +230,16 @@ func loadReferenceCases(t *testing.T) []referenceCase {
 	if err := json.Unmarshal(raw, &manifest); err != nil {
 		t.Fatal(err)
 	}
-	if len(manifest.Cases) == 0 {
-		t.Fatal("the reference manifest lists no case")
+	var cases []referenceCase
+	for _, entry := range manifest.Cases {
+		if strings.HasPrefix(entry.ID, configCasePrefix) {
+			cases = append(cases, entry)
+		}
 	}
-	return manifest.Cases
+	if len(cases) == 0 {
+		t.Fatal("the reference manifest lists no configuration case")
+	}
+	return cases
 }
 
 func readReferenceInput(t *testing.T, id string) []byte {
