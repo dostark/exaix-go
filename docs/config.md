@@ -100,3 +100,24 @@ an unsafe field or a write fault returns an error and leaves the old file in pla
 An alias or path that would break out of a TOML basic string is rejected. That covers a
 quote, a backslash and a control character. Both writes take a `ConfigFileStore`, which the
 platform implements over a granted root. Layer 1 opens no file and holds no host path.
+
+## Portal context cards
+
+`l1.WriteContextCard` renders one card from the trusted portal lifecycle input: the portal ID,
+the alias, the portal path and the technology stack. It does not use prompt context as input.
+The host supplies a `ContextCardBinding` with the tenant, the portal ID, an authoritative alias
+snapshot and a card access. The access updates one slot under the host lock and an atomic
+replace.
+
+The pinned sanitizer replaces every character outside `A-Z`, `a-z`, `0-9`, `_` and `-` with
+`_`. The card lives at `<memory>/Projects/<safe-alias>/portal.md`. Before the write, an alias
+that normalizes to the same directory as another portal, including a case-fold match, is
+refused. A control character in the alias, path or stack is refused.
+
+An existing card keeps the text after `## User Notes`. A new card uses the pinned placeholder.
+The rendered bytes are the title, the path line, the stack line, the notes heading and the
+notes. A failed read, render or replace leaves the old card in place.
+
+After a successful replace the host observer records `context_card.created` or
+`context_card.updated` at info level with the trace ID, the portal ID and the outcome. The
+record holds no path, notes, alias or technology-stack value.

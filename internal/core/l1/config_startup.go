@@ -25,6 +25,7 @@ const (
 
 	logFieldCategory   = "category"
 	logFieldGeneration = "generation"
+	logFieldPortalID   = "portal_id"
 	logFieldRevision   = "revision"
 	logFieldSource     = "source"
 	logFieldTenant     = "tenant"
