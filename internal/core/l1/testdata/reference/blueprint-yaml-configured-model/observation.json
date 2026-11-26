@@ -1,0 +1,22 @@
+{
+  "outcome": "loaded",
+  "loaded": {
+    "agentRole": "sample-agent",
+    "name": "Configured Agent",
+    "model": "anthropic:configured",
+    "capabilities": [],
+    "systemPrompt": "Body",
+    "version": "1.0.0",
+    "frontmatter": {
+      "name": "Configured Agent",
+      "capabilities": [],
+      "version": "1.0.0",
+      "reflexive": false,
+      "max_reflexion_iterations": 3,
+      "memory_enabled": false,
+      "deprecated": false
+    },
+    "path": "Blueprints/Agents/sample-agent.md"
+  },
+  "warnings": []
+}

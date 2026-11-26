@@ -73,7 +73,7 @@ func failureReport(err error) checkReport {
 		return report
 	}
 	code := failedCode
-	if readErr, ok := errors.AsType[*platform.ConfigReadError](err); ok {
+	if readErr, ok := errors.AsType[*platform.FileReadError](err); ok {
 		code = readCodePrefix + string(readErr.Kind)
 	}
 	report.Issues = []checkIssue{{Code: code}}

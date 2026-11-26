@@ -1,0 +1,7 @@
+{
+  "id": "blueprint-yaml-explicit",
+  "role": "sample-agent",
+  "default_model": null,
+  "present": true,
+  "content": "---\nagent_role: explicit-agent\nname: Explicit Agent\nmodel: anthropic:model-x\nprovider: anthropic\npreferred_provider: anthropic\nmodel_size: M\ncharacteristics:\n  - cheapest\ncapabilities:\n  - code\n  - review\nversion: 2.3.4\ndescription: An agent with every runtime field\nrouting_hint: reviews\nlanguage: en\ntask_type: review\nportal_type: app\ncreated: \"2026-01-01T00:00:00Z\"\ncreated_by: owner\nreflexive: true\nmax_reflexion_iterations: 5\nconfidence_required: 80\nmemory_enabled: true\ndefault_skills:\n  - tdd\npermitted_tools:\n  - read_file\n  - Read\noutput_contract: verdict\ndeprecated: false\nrouting_prefer_local: true\nthinking: auto\neffort: high\nhitl:\n  require_secondary_approval:\n    - tool: Write\n      path_pattern: 'src/**'\n      reason: Writes need review\nsession_delegate:\n  enabled: true\n  tool: claude\n  extra_key: kept\n---\n\n  Explicit prompt.  \n"
+}

@@ -1,0 +1,7 @@
+{
+  "id": "blueprint-crlf-is-plain",
+  "role": "sample-agent",
+  "default_model": null,
+  "present": true,
+  "content": "---\r\nname: Crlf\r\n---\r\nBody\r\n"
+}

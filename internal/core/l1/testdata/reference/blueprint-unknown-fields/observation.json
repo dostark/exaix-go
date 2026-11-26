@@ -1,0 +1,25 @@
+{
+  "outcome": "loaded",
+  "loaded": {
+    "agentRole": "sample-agent",
+    "name": "Named",
+    "model": "gemini-3.8-flash",
+    "capabilities": [],
+    "systemPrompt": "Body",
+    "version": "1.0.0",
+    "frontmatter": {
+      "name": "Named",
+      "capabilities": [],
+      "version": "1.0.0",
+      "reflexive": false,
+      "max_reflexion_iterations": 3,
+      "memory_enabled": false,
+      "deprecated": false
+    },
+    "path": "Blueprints/Agents/sample-agent.md"
+  },
+  "warnings": [
+    "Unknown frontmatter field 'zeta' in blueprint 'sample-agent' (ignored)",
+    "Unknown frontmatter field 'alpha' in blueprint 'sample-agent' (ignored)"
+  ]
+}

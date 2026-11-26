@@ -1,0 +1,217 @@
+package platform
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// FileReadKind names the category of a failed file read.
+type FileReadKind string
+
+// The categories of a failed file read.
+const (
+	FileReadInvalidName FileReadKind = "invalid_name"
+	FileReadMissing     FileReadKind = "missing"
+	FileReadNotRegular  FileReadKind = "not_regular"
+	FileReadSymlink     FileReadKind = "symlink"
+	FileReadTooLarge    FileReadKind = "too_large"
+	FileReadClosed      FileReadKind = "closed"
+	FileReadUnreadable  FileReadKind = "unreadable"
+)
+
+var errOverLimit = errors.New("file exceeds the byte limit")
+
+// FileReadError reports a failed file read with its category and relative name.
+// Its text carries no host directory. The wrapped cause stays available through errors.Unwrap.
+type FileReadError struct {
+	// Name is the requested relative name. It is empty when the request was not a valid name.
+	Name  string
+	Kind  FileReadKind
+	cause error
+}
+
+// Error returns the category and the relative name.
+func (e *FileReadError) Error() string {
+	if e.Name == "" {
+		return "file " + string(e.Kind)
+	}
+	return "file " + string(e.Kind) + ": " + e.Name
+}
+
+// Unwrap returns the host error that caused the failure, when there is one.
+func (e *FileReadError) Unwrap() error { return e.cause }
+
+// rootFiles reads regular files below one directory root. A read holds a shared lease on the root,
+// and Close waits for the reads in flight. It follows no symlink at any path component.
+type rootFiles struct {
+	mu   sync.RWMutex
+	root *os.Root
+	// nested allows a relative path with separators. Otherwise a name is one base file name.
+	nested bool
+}
+
+func openRootFiles(dir string, nested bool) (*rootFiles, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, &FileReadError{Kind: FileReadUnreadable, cause: err}
+	}
+	return &rootFiles{root: root, nested: nested}, nil
+}
+
+// readFile returns the bytes and the modification time of one regular file. A file over limit is rejected.
+func (r *rootFiles) readFile(ctx context.Context, relative string, limit int) ([]byte, time.Time, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, time.Time{}, fmt.Errorf("read file: %w", err)
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.root == nil {
+		return nil, time.Time{}, &FileReadError{Name: relative, Kind: FileReadClosed}
+	}
+	components, ok := r.components(relative)
+	if !ok {
+		return nil, time.Time{}, &FileReadError{Kind: FileReadInvalidName}
+	}
+	info, err := r.checkPath(relative, components, limit)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	data, err := r.readRegular(relative, info, limit)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	return data, info.ModTime(), nil
+}
+
+// components splits a valid name into its parts.
+func (r *rootFiles) components(relative string) ([]string, bool) {
+	if relative == "" || !filepath.IsLocal(relative) || strings.ContainsAny(relative, "\\\x00") {
+		return nil, false
+	}
+	parts := strings.Split(relative, "/")
+	if len(parts) > 1 && !r.nested {
+		return nil, false
+	}
+	if slices.ContainsFunc(parts, func(part string) bool { return part == "" || part == "." || part == ".." }) {
+		return nil, false
+	}
+	return parts, true
+}
+
+// checkPath rejects a symlink at any component and a final entry that is not a regular file within limit.
+func (r *rootFiles) checkPath(relative string, components []string, limit int) (fs.FileInfo, error) {
+	var info fs.FileInfo
+	for index := range components {
+		prefix := strings.Join(components[:index+1], "/")
+		var err error
+		if info, err = r.root.Lstat(prefix); err != nil {
+			return nil, classifyRead(relative, err)
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return nil, &FileReadError{Name: relative, Kind: FileReadSymlink}
+		}
+		if index < len(components)-1 && !info.IsDir() {
+			return nil, &FileReadError{Name: relative, Kind: FileReadNotRegular}
+		}
+	}
+	if !info.Mode().IsRegular() {
+		return nil, &FileReadError{Name: relative, Kind: FileReadNotRegular}
+	}
+	if info.Size() > int64(limit) {
+		return nil, &FileReadError{Name: relative, Kind: FileReadTooLarge}
+	}
+	return info, nil
+}
+
+func (r *rootFiles) readRegular(relative string, listed fs.FileInfo, limit int) ([]byte, error) {
+	file, err := r.root.Open(relative)
+	if err != nil {
+		return nil, classifyRead(relative, err)
+	}
+	defer func() { _ = file.Close() }()
+	opened, err := file.Stat()
+	if err != nil {
+		return nil, classifyRead(relative, err)
+	}
+	if !os.SameFile(listed, opened) {
+		return nil, &FileReadError{Name: relative, Kind: FileReadUnreadable}
+	}
+	data, err := readWithinLimit(file, limit)
+	if errors.Is(err, errOverLimit) {
+		return nil, &FileReadError{Name: relative, Kind: FileReadTooLarge}
+	}
+	if err != nil {
+		return nil, classifyRead(relative, err)
+	}
+	return data, nil
+}
+
+// regularNames lists the regular files at the top level of the root in sorted order. It skips every other entry.
+func (r *rootFiles) regularNames(ctx context.Context) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("list files: %w", err)
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.root == nil {
+		return nil, &FileReadError{Kind: FileReadClosed}
+	}
+	dir, err := r.root.Open(".")
+	if err != nil {
+		return nil, classifyRead("", err)
+	}
+	defer func() { _ = dir.Close() }()
+	entries, err := dir.ReadDir(-1)
+	if err != nil {
+		return nil, classifyRead("", err)
+	}
+	names := []string{}
+	for _, entry := range entries {
+		if entry.Type().IsRegular() {
+			names = append(names, entry.Name())
+		}
+	}
+	slices.Sort(names)
+	return names, nil
+}
+
+// close releases the root. A later read returns the closed category. A second close returns nil.
+func (r *rootFiles) close() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.root == nil {
+		return nil
+	}
+	err := r.root.Close()
+	r.root = nil
+	return err
+}
+
+// readWithinLimit reads at most one byte past the limit. A source that reports no size cannot exceed the cap.
+func readWithinLimit(source io.Reader, limit int) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(source, int64(limit)+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > limit {
+		return nil, errOverLimit
+	}
+	return data, nil
+}
+
+func classifyRead(name string, err error) error {
+	kind := FileReadUnreadable
+	if errors.Is(err, fs.ErrNotExist) {
+		kind = FileReadMissing
+	}
+	return &FileReadError{Name: name, Kind: kind, cause: err}
+}

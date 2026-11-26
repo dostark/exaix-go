@@ -1,0 +1,7 @@
+{
+  "id": "blueprint-missing-role",
+  "role": "sample-agent",
+  "default_model": null,
+  "present": false,
+  "content": ""
+}

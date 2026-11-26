@@ -1,0 +1,7 @@
+{
+  "id": "blueprint-yaml-optional",
+  "role": "sample-agent",
+  "default_model": null,
+  "present": true,
+  "content": "---\ndescription: Reviews code\n---\n\n  You review code carefully.  \n\n"
+}

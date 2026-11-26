@@ -1,0 +1,7 @@
+{
+  "id": "blueprint-plain-markdown",
+  "role": "sample-agent",
+  "default_model": null,
+  "present": true,
+  "content": "  # Plain\n\nPrompt with {{include:shared}} text.\n\n"
+}

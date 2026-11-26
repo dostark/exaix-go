@@ -1,0 +1,22 @@
+{
+  "outcome": "loaded",
+  "loaded": {
+    "agentRole": "sample-agent",
+    "name": "Sample Agent",
+    "model": "gemini-3.8-flash",
+    "capabilities": [],
+    "systemPrompt": "You review code carefully.",
+    "version": "1.0.0",
+    "frontmatter": {
+      "capabilities": [],
+      "version": "1.0.0",
+      "description": "Reviews code",
+      "reflexive": false,
+      "max_reflexion_iterations": 3,
+      "memory_enabled": false,
+      "deprecated": false
+    },
+    "path": "Blueprints/Agents/sample-agent.md"
+  },
+  "warnings": []
+}

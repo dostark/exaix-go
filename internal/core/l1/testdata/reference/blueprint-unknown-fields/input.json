@@ -1,0 +1,7 @@
+{
+  "id": "blueprint-unknown-fields",
+  "role": "sample-agent",
+  "default_model": null,
+  "present": true,
+  "content": "---\nzeta: 1\nname: Named\nalpha: two\n---\nBody\n"
+}

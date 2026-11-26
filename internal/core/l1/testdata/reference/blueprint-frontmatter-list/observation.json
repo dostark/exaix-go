@@ -1,0 +1,14 @@
+{
+  "outcome": "error",
+  "error": {
+    "kind": "invalid_frontmatter",
+    "message": "Invalid frontmatter in blueprint 'sample-agent': : Invalid input: expected object, received array",
+    "paths": [
+      ""
+    ]
+  },
+  "warnings": [
+    "Unknown frontmatter field '0' in blueprint 'sample-agent' (ignored)",
+    "Unknown frontmatter field '1' in blueprint 'sample-agent' (ignored)"
+  ]
+}

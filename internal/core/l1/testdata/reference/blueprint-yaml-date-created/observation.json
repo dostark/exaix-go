@@ -1,0 +1,11 @@
+{
+  "outcome": "error",
+  "error": {
+    "kind": "invalid_frontmatter",
+    "message": "Invalid frontmatter in blueprint 'sample-agent': created: Invalid input: expected string, received Date",
+    "paths": [
+      "created"
+    ]
+  },
+  "warnings": []
+}

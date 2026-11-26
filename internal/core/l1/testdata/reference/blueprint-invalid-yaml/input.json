@@ -1,0 +1,7 @@
+{
+  "id": "blueprint-invalid-yaml",
+  "role": "sample-agent",
+  "default_model": null,
+  "present": true,
+  "content": "---\nname: [unclosed\n---\nBody\n"
+}

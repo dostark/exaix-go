@@ -1,0 +1,14 @@
+{
+  "content": "\n[System Warning: Context Truncated]\nToken Budget: 150\nFiles Affected: 1\n\nDetails:\n  - Skipped mid.txt (300 tokens, insufficient remaining budget)\n\n\n\n## Context: small.txt\n\nssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss\n",
+  "warnings": [
+    "Skipped mid.txt (300 tokens, insufficient remaining budget)"
+  ],
+  "totalTokens": 100,
+  "includedFiles": [
+    "small.txt"
+  ],
+  "skippedFiles": [
+    "mid.txt"
+  ],
+  "truncatedFiles": []
+}

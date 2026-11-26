@@ -1,0 +1,7 @@
+{
+  "id": "blueprint-empty-frontmatter",
+  "role": "sample-agent",
+  "default_model": null,
+  "present": true,
+  "content": "---\n---\nBody after nothing\n"
+}

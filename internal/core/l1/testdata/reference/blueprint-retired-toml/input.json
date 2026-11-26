@@ -1,0 +1,7 @@
+{
+  "id": "blueprint-retired-toml",
+  "role": "sample-agent",
+  "default_model": null,
+  "present": true,
+  "content": "+++\nagent_role = \"sample-agent\"\n+++\nBody\n"
+}

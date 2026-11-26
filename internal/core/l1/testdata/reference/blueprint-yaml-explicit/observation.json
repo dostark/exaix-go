@@ -1,0 +1,70 @@
+{
+  "outcome": "loaded",
+  "loaded": {
+    "agentRole": "explicit-agent",
+    "name": "Explicit Agent",
+    "model": "anthropic:model-x",
+    "provider": "anthropic",
+    "capabilities": [
+      "code",
+      "review"
+    ],
+    "systemPrompt": "Explicit prompt.",
+    "version": "2.3.4",
+    "frontmatter": {
+      "agent_role": "explicit-agent",
+      "name": "Explicit Agent",
+      "model": "anthropic:model-x",
+      "provider": "anthropic",
+      "preferred_provider": "anthropic",
+      "model_size": "M",
+      "thinking": "auto",
+      "effort": "high",
+      "characteristics": [
+        "cheapest"
+      ],
+      "capabilities": [
+        "code",
+        "review"
+      ],
+      "version": "2.3.4",
+      "description": "An agent with every runtime field",
+      "routing_hint": "reviews",
+      "language": "en",
+      "task_type": "review",
+      "portal_type": "app",
+      "created": "2026-01-01T00:00:00Z",
+      "created_by": "owner",
+      "reflexive": true,
+      "max_reflexion_iterations": 5,
+      "confidence_required": 80,
+      "memory_enabled": true,
+      "default_skills": [
+        "tdd"
+      ],
+      "permitted_tools": [
+        "read_file",
+        "read_file"
+      ],
+      "output_contract": "verdict",
+      "deprecated": false,
+      "routing_prefer_local": true,
+      "hitl": {
+        "require_secondary_approval": [
+          {
+            "tool": "write_file",
+            "path_pattern": "src/**",
+            "reason": "Writes need review"
+          }
+        ]
+      },
+      "session_delegate": {
+        "enabled": true,
+        "tool": "claude",
+        "extra_key": "kept"
+      }
+    },
+    "path": "Blueprints/Agents/sample-agent.md"
+  },
+  "warnings": []
+}

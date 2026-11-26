@@ -2,6 +2,27 @@ package schemas
 
 const (
 	minCostTargetTokensPerRequest = 5043
+
+	// Blueprint keys shared by the creation and the runtime decoders.
+	keyBranchPattern            = "branch_pattern"
+	keyCommandPattern           = "command_pattern"
+	keyPathPattern              = "path_pattern"
+	keyTables                   = "tables"
+	keyCapabilities2            = "capabilities"
+	keyCharacteristics          = "characteristics"
+	keyCreatedBy                = "created_by"
+	keyDefaultSkills            = "default_skills"
+	keyDeprecated               = "deprecated"
+	keyHitl2                    = "hitl"
+	keyModel2                   = "model"
+	keyModelSize                = "model_size"
+	keyPreferredProv            = "preferred_provider"
+	keyRoutingHint              = "routing_hint"
+	keyVersion2                 = "version"
+	defaultBlueprintVersion     = "1.0.0"
+	keyGates                    = "gates"
+	keyLaunchMode               = "launch_mode"
+	keyRequireSecondaryApproval = "require_secondary_approval"
 )
 
 const (

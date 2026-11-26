@@ -62,21 +62,21 @@ func (f *fakeConfigFiles) ReadConfigFile(ctx context.Context, name string) ([]by
 		return nil, err
 	}
 	if f.closed {
-		return nil, &platform.ConfigReadError{Name: name, Kind: platform.ConfigReadClosed}
+		return nil, &platform.FileReadError{Name: name, Kind: platform.FileReadClosed}
 	}
 	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
-		return nil, &platform.ConfigReadError{Name: name, Kind: platform.ConfigReadInvalidName}
+		return nil, &platform.FileReadError{Name: name, Kind: platform.FileReadInvalidName}
 	}
 	seed, found := f.files[name]
 	switch {
 	case !found:
-		return nil, &platform.ConfigReadError{Name: name, Kind: platform.ConfigReadMissing}
+		return nil, &platform.FileReadError{Name: name, Kind: platform.FileReadMissing}
 	case seed.kind == kindSymlink:
-		return nil, &platform.ConfigReadError{Name: name, Kind: platform.ConfigReadSymlink}
+		return nil, &platform.FileReadError{Name: name, Kind: platform.FileReadSymlink}
 	case seed.kind != kindRegular:
-		return nil, &platform.ConfigReadError{Name: name, Kind: platform.ConfigReadNotRegular}
+		return nil, &platform.FileReadError{Name: name, Kind: platform.FileReadNotRegular}
 	case len(seed.data) > schemas.MaxDocumentBytes:
-		return nil, &platform.ConfigReadError{Name: name, Kind: platform.ConfigReadTooLarge}
+		return nil, &platform.FileReadError{Name: name, Kind: platform.FileReadTooLarge}
 	default:
 		return bytes.Clone(seed.data), nil
 	}
@@ -111,8 +111,8 @@ func seedTree(t *testing.T, dir string, seeds []seedFile) {
 	}
 }
 
-func readKind(err error) platform.ConfigReadKind {
-	if readErr, ok := errors.AsType[*platform.ConfigReadError](err); ok {
+func readKind(err error) platform.FileReadKind {
+	if readErr, ok := errors.AsType[*platform.FileReadError](err); ok {
 		return readErr.Kind
 	}
 	return ""
@@ -122,7 +122,7 @@ type readCase struct {
 	request    string
 	closeFirst bool
 	wantData   []byte
-	wantKind   platform.ConfigReadKind
+	wantKind   platform.FileReadKind
 }
 
 // checkRead runs one request against one reader and compares the bytes and the error category.
@@ -169,33 +169,33 @@ func TestScopedConfigSourceParity(t *testing.T) {
 		{
 			"one byte over the decoder limit",
 			[]seedFile{{name: inputFileName, data: overLimit}},
-			readCase{request: inputFileName, wantKind: platform.ConfigReadTooLarge},
+			readCase{request: inputFileName, wantKind: platform.FileReadTooLarge},
 		},
-		{"missing file", nil, readCase{request: inputFileName, wantKind: platform.ConfigReadMissing}},
+		{"missing file", nil, readCase{request: inputFileName, wantKind: platform.FileReadMissing}},
 		{
 			"directory",
 			[]seedFile{{name: inputFileName, kind: kindDirectory}},
-			readCase{request: inputFileName, wantKind: platform.ConfigReadNotRegular},
+			readCase{request: inputFileName, wantKind: platform.FileReadNotRegular},
 		},
 		{
 			"symlink to a file in the root",
 			[]seedFile{{name: "real.toml", data: valid}, {name: inputFileName, kind: kindSymlink, target: "real.toml"}},
-			readCase{request: inputFileName, wantKind: platform.ConfigReadSymlink},
+			readCase{request: inputFileName, wantKind: platform.FileReadSymlink},
 		},
 		{
 			"symlink to a file outside the root",
 			[]seedFile{{name: inputFileName, kind: kindSymlink, target: outside}},
-			readCase{request: inputFileName, wantKind: platform.ConfigReadSymlink},
+			readCase{request: inputFileName, wantKind: platform.FileReadSymlink},
 		},
-		{"parent traversal", nil, readCase{request: "../exa.config.toml", wantKind: platform.ConfigReadInvalidName}},
-		{"nested name", nil, readCase{request: "sub/exa.config.toml", wantKind: platform.ConfigReadInvalidName}},
-		{"absolute name", nil, readCase{request: outside, wantKind: platform.ConfigReadInvalidName}},
-		{"backslash name", nil, readCase{request: `sub\exa.config.toml`, wantKind: platform.ConfigReadInvalidName}},
-		{"empty name", nil, readCase{request: "", wantKind: platform.ConfigReadInvalidName}},
-		{"dot name", nil, readCase{request: ".", wantKind: platform.ConfigReadInvalidName}},
+		{"parent traversal", nil, readCase{request: "../exa.config.toml", wantKind: platform.FileReadInvalidName}},
+		{"nested name", nil, readCase{request: "sub/exa.config.toml", wantKind: platform.FileReadInvalidName}},
+		{"absolute name", nil, readCase{request: outside, wantKind: platform.FileReadInvalidName}},
+		{"backslash name", nil, readCase{request: `sub\exa.config.toml`, wantKind: platform.FileReadInvalidName}},
+		{"empty name", nil, readCase{request: "", wantKind: platform.FileReadInvalidName}},
+		{"dot name", nil, readCase{request: ".", wantKind: platform.FileReadInvalidName}},
 		{
 			"expired reader", regular,
-			readCase{request: inputFileName, closeFirst: true, wantKind: platform.ConfigReadClosed},
+			readCase{request: inputFileName, closeFirst: true, wantKind: platform.FileReadClosed},
 		},
 	}
 	for _, tt := range tests {
@@ -276,7 +276,7 @@ func TestScopedConfigSourceReadsPinnedReferenceCases(t *testing.T) {
 	}
 }
 
-func TestConfigReadErrorNamesOnlyTheRelativeName(t *testing.T) {
+func TestFileReadErrorNamesOnlyTheRelativeName(t *testing.T) {
 	dir := t.TempDir()
 	source, err := platform.OpenConfigFileSource(dir)
 	if err != nil {

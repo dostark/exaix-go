@@ -1,0 +1,7 @@
+{
+  "id": "blueprint-invalid-frontmatter",
+  "role": "sample-agent",
+  "default_model": null,
+  "present": true,
+  "content": "---\nmodel_size: XXL\nmax_reflexion_iterations: 99\nname: \"\"\n---\nBody\n"
+}

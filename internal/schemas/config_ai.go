@@ -31,8 +31,6 @@ const (
 	keyToolExposure         = "tool_exposure"
 	keyProviderTools        = "provider_tools"
 	keyBinOverrides         = "bin_overrides"
-	keyGates                = "gates"
-	keyLaunchMode           = "launch_mode"
 	keyTokenBudget          = "token_budget"
 	keyPermittedPaths       = "permitted_paths"
 	keyHardenPermissions    = "harden_permissions"

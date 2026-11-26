@@ -1,0 +1,7 @@
+{
+  "id": "blueprint-yaml-configured-model",
+  "role": "sample-agent",
+  "default_model": "anthropic:configured",
+  "present": true,
+  "content": "---\nname: Configured Agent\n---\nBody\n"
+}

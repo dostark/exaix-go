@@ -1,0 +1,7 @@
+{
+  "id": "blueprint-yaml-date-created",
+  "role": "sample-agent",
+  "default_model": null,
+  "present": true,
+  "content": "---\ncreated: 2026-01-01T00:00:00Z\nname: Dated\n---\nBody\n"
+}

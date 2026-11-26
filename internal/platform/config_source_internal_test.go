@@ -11,7 +11,7 @@ import (
 func checkCap(t *testing.T, size int, wantErr error) {
 	t.Helper()
 	source := bytes.NewReader(bytes.Repeat([]byte("a"), size))
-	got, err := readWithinLimit(source)
+	got, err := readWithinLimit(source, schemas.MaxDocumentBytes)
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("error = %v, want %v", err, wantErr)
 	}

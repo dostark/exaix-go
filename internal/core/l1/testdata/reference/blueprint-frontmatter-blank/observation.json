@@ -1,0 +1,9 @@
+{
+  "outcome": "error",
+  "error": {
+    "kind": "load_failed",
+    "message": "Failed to load blueprint 'sample-agent': Cannot convert undefined or null to object",
+    "paths": []
+  },
+  "warnings": []
+}

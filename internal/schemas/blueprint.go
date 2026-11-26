@@ -6,20 +6,8 @@ import (
 
 const (
 	// Config keys.
-	keyModel2          = "model"
-	keyModelSize       = "model_size"
-	keyCharacteristics = "characteristics"
-	keyPreferredProv   = "preferred_provider"
-	keyCapabilities2   = "capabilities"
-	keyDeprecated      = "deprecated"
-	keyCreatedBy       = "created_by"
-	keyVersion2        = "version"
-	keyRoutingHint     = "routing_hint"
-	keyDefaultSkills   = "default_skills"
-	keyHitl2           = "hitl"
 
 	// Defaults.
-	defaultBlueprintVersion = "1.0.0"
 
 	// Names.
 	blueprintVersionFormat = `^\d+\.\d+\.\d+$`

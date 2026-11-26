@@ -115,10 +115,25 @@ func loadReferenceManifest(dir string) (referenceManifestFile, error) {
 
 // inputFileFor names the input file of a case.
 func inputFileFor(id string) string {
-	if id == journalCaseID {
-		return journalInputName
+	if strings.HasPrefix(id, "config-") {
+		return referenceInputName
 	}
-	return referenceInputName
+	return journalInputName
+}
+
+// loaderCaseIDs lists the blueprint and context cases that the recorder authors. The replay tests compare them.
+func loaderCaseIDs() []string {
+	return []string{
+		"blueprint-yaml-optional", "blueprint-yaml-configured-model", "blueprint-yaml-explicit",
+		"blueprint-plain-markdown", "blueprint-retired-toml", "blueprint-yaml-date-created",
+		"blueprint-unknown-fields", "blueprint-invalid-frontmatter", "blueprint-invalid-yaml",
+		"blueprint-empty-frontmatter", "blueprint-crlf-is-plain", "blueprint-frontmatter-list",
+		"blueprint-frontmatter-blank", "blueprint-missing-role",
+		"context-budget-and-order", "context-drop-largest", "context-drop-oldest", "context-truncate-each",
+		"context-truncate-each-partial", "context-truncate-each-insufficient", "context-truncate-each-exact-100",
+		"context-exact-fit", "context-per-file-cap",
+		"context-fractional-margin", "context-local-agent", "context-unicode-estimate", "context-missing-and-empty",
+	}
 }
 
 // verifyReferenceFiles checks the exact file set and the digest of every file of one case.
@@ -180,7 +195,7 @@ func verifyReference(dir string) error {
 		return err
 	}
 	authored := authoredReferenceCases()
-	want := []string{referenceManifest, journalCaseID}
+	want := append([]string{referenceManifest, journalCaseID}, loaderCaseIDs()...)
 	for _, entry := range authored {
 		want = append(want, entry.id)
 	}
@@ -192,7 +207,7 @@ func verifyReference(dir string) error {
 	if !slices.Equal(names, want) {
 		return fmt.Errorf("unexpected top-level entries %v", names)
 	}
-	if len(manifest.Cases) != len(authored)+1 {
+	if len(manifest.Cases) != len(authored)+1+len(loaderCaseIDs()) {
 		return errors.New("manifest lists another case set")
 	}
 	for index, entry := range manifest.Cases[:len(authored)] {
@@ -207,7 +222,46 @@ func verifyReference(dir string) error {
 			return err
 		}
 	}
-	return verifyJournalCase(dir, manifest.Cases[len(authored)])
+	if err := verifyJournalCase(dir, manifest.Cases[len(authored)]); err != nil {
+		return err
+	}
+	return verifyLoaderCases(dir, manifest.Cases[len(authored)+1:])
+}
+
+// verifyLoaderCases checks the case set, the file sets and the digests of the blueprint and context cases.
+// The replay tests compare their values.
+func verifyLoaderCases(dir string, entries []referenceManifestCase) error {
+	ids := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		ids = append(ids, entry.ID)
+	}
+	if !slices.Equal(sortedStrings(ids), sortedStrings(loaderCaseIDs())) {
+		return fmt.Errorf("manifest lists the loader cases %v", ids)
+	}
+	for _, entry := range entries {
+		input, observed, err := verifyReferenceFiles(dir, entry)
+		if err != nil {
+			return err
+		}
+		for name, data := range map[string][]byte{journalInputName: input, referenceObsName: observed} {
+			var decoded struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal(data, &decoded); err != nil {
+				return fmt.Errorf("%s/%s: %w", entry.ID, name, err)
+			}
+			if name == journalInputName && decoded.ID != entry.ID {
+				return fmt.Errorf("%s: the input names the case %q", entry.ID, decoded.ID)
+			}
+		}
+	}
+	return nil
+}
+
+func sortedStrings(items []string) []string {
+	out := slices.Clone(items)
+	slices.Sort(out)
+	return out
 }
 
 // verifyJournalCase checks the digests, the pairing of inputs with rows and the hash links of the journal case.
@@ -378,6 +432,18 @@ func TestReferenceVerificationRejectsTampering(t *testing.T) {
 		}},
 		{"changed journal input id with a new digest", func(dir string) error {
 			return edit(dir, filepath.Join(journalCaseID, journalInputName), "000000000001", "0000000000ff")
+		}},
+		{"changed blueprint observation without a new digest", func(dir string) error {
+			return replaceIn(filepath.Join(dir, "blueprint-yaml-optional", obs), "Sample Agent", "Other Agent")
+		}},
+		{"extra file in a context case", func(dir string) error {
+			return addFile(filepath.Join(dir, "context-drop-oldest", "extra.txt"))
+		}},
+		{"missing context observation", func(dir string) error {
+			return os.Remove(filepath.Join(dir, "context-local-agent", obs))
+		}},
+		{"unknown loader case directory", func(dir string) error {
+			return addFile(filepath.Join(dir, "blueprint-extra", journalInputName))
 		}},
 		{"changed invalid issue code with a new digest", func(dir string) error {
 			return edit(dir, filepath.Join("config-invalid-field", obs), "invalid_value", "other")

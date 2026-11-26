@@ -1,0 +1,13 @@
+{
+  "outcome": "error",
+  "error": {
+    "kind": "invalid_frontmatter",
+    "message": "Invalid frontmatter in blueprint 'sample-agent': name: Too small: expected string to have >=1 characters, model_size: Invalid option: expected one of \"S\"|\"M\"|\"L\"|\"XL\", max_reflexion_iterations: Too big: expected number to be <=10",
+    "paths": [
+      "name",
+      "model_size",
+      "max_reflexion_iterations"
+    ]
+  },
+  "warnings": []
+}

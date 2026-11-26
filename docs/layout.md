@@ -53,6 +53,59 @@ organized by file, one file per domain.
 - **Service interfaces do not live here.** An interface appears in the package of its first
   consumer. [The Layer 0 inventory](../port/inventory/core-l0.json) lists each moved export with its target stage.
 
+## The core Layer 1 package
+
+`internal/core/l1` loads state through interfaces that it declares. The platform implements them, and a fake
+implements them in tests. A load reads no environment variable and no clock.
+
+### Blueprint files
+
+`l1.LoadBlueprint` reads the file `<role>.md` of one trusted role from a `BlueprintSource`. The role must be a
+kebab-case name: lower-case letters, digits and hyphens, at most 128 characters. The loader checks it before any read.
+
+| File content | Result |
+| --- | --- |
+| `---`, a newline, YAML, a newline and `---` | The YAML is the frontmatter and the rest, trimmed, is the system prompt. |
+| No leading `---` and a line break other than `\n` | The whole file, trimmed, is the system prompt. A CRLF file has no frontmatter. |
+| `---` directly followed by `---` | The whole file is the system prompt, because the delimiter needs a newline between the marks. |
+| A leading `+++` line | Rejected as the retired TOML format. |
+| YAML that does not parse, or fields that fail validation | Rejected. The error lists field paths and codes and no authored value. |
+| A YAML prompt with `{{include:name}}` | Rejected until the caller grants fragments. Plain Markdown keeps the text as it is. |
+
+Every frontmatter field is optional. The loader takes the role from the file name, derives the display name from
+it ("code-reviewer" gives "Code Reviewer"), and takes the model from the frontmatter, then from the configured
+model, then from the default model. The version defaults to `1.0.0` and the capabilities to an empty list. A key that
+the schema does not know is listed in `UnknownKeys` in sorted order and its value is dropped. A file that is not
+valid UTF-8 is rejected. Trimming removes the white space that the reference trims, including the byte order mark.
+
+A role without a file returns `ErrBlueprintAbsent`. A rejection is a `BlueprintRejectedError` with a category. An
+empty directory lists as an empty list, and a listing skips every file whose name is not a valid role.
+
+`l1.BlueprintLoader` caches the text of each successful load under the scope key of its source and the role. The
+platform builds the key from the tenant, the canonical directory and the generation, so another directory,
+tenant or generation reads its own files. The cache holds at most `MaxBlueprintCacheEntries` entries and is cleared
+when it is full. Absence and rejections are not cached.
+
+### Context files
+
+`l1.LoadContext` reads the requested files through a `ContextFileReader` and assembles them within a token budget.
+A path is relative to the granted root, uses forward slashes and has plain components. A path that leaves the root
+and a symlink at any component are refused. The estimate of a token is one quarter of the UTF-16 length of the text,
+rounded up. A file that is empty is dropped. A file that cannot be read, is not UTF-8 or has an invalid path is listed
+in `Failed` with a reason and not loaded.
+
+| Setting | Effect |
+| --- | --- |
+| `MaxTokens` and `SafetyMargin` | The load may use `MaxTokens` times `SafetyMargin` tokens. |
+| `PerFileTokenCap` | Cuts each file to that many tokens before the strategy runs. Zero means no cap. |
+| `smallest-first`, `drop-largest` | Takes files from the smallest up and skips a file that does not fit. |
+| `drop-oldest` | Takes files from the newest up and skips a file that does not fit. |
+| `truncate-each` | Keeps the request order, cuts the first file that does not fit to the room that is left, and stops. It skips that file when 100 tokens or fewer are left, and stops. |
+| `IsLocalAgent` | Loads every file without a token budget. |
+
+Two limits hold also for a local agent: a load reads at most `MaxContextFiles` files, and the platform reads at most
+`MaxContextFileBytes` from one file. A cut never splits a character that needs two UTF-16 units.
+
 ## The schemas package
 
 `internal/schemas` holds the data types and bounded decoders for Exaix formats and the

@@ -1,0 +1,9 @@
+{
+  "outcome": "error",
+  "error": {
+    "kind": "retired_format",
+    "message": "Blueprint 'sample-agent' uses retired TOML (+++) frontmatter; convert it to YAML (--- ... ---).",
+    "paths": []
+  },
+  "warnings": []
+}

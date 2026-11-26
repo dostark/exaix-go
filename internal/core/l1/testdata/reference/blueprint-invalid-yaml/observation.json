@@ -1,0 +1,9 @@
+{
+  "outcome": "error",
+  "error": {
+    "kind": "invalid_yaml",
+    "message": "Invalid YAML frontmatter in blueprint 'sample-agent': Cannot read flow collection: unexpected end of the stream within a flow collection at line 2, column 1:\n    \n    ^",
+    "paths": []
+  },
+  "warnings": []
+}

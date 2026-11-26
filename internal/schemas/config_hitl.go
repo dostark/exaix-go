@@ -51,7 +51,7 @@ func decodeHitlConfig(val Value, fallback HitlConfig, base Path, issues []Issue)
 }
 
 func decodeHitlRuleValue(val Value, base Path) (HitlRule, []Issue) {
-	known := []string{keyTool, "branch_pattern", "path_pattern", "command_pattern", "tables", keyReason}
+	known := []string{keyTool, keyBranchPattern, keyPathPattern, keyCommandPattern, keyTables, keyReason}
 	kept, issues := decodeObjectKeys(val, known, UnknownKeysStrict, base)
 	if val.Kind != KindMap {
 		return HitlRule{}, issues
@@ -69,15 +69,13 @@ func decodeHitlRuleValue(val Value, base Path) (HitlRule, []Issue) {
 			out.Tool = canonical
 		}
 	}
-	out.BranchPattern, issues = optionalStringField(kept, "branch_pattern", base, issues)
-	out.PathPattern, issues = optionalStringField(kept, "path_pattern", base, issues)
-	out.CommandPattern, issues = optionalStringField(kept, "command_pattern", base, issues)
-	out.Tables, issues = optionalStringSlice(kept, "tables", base, issues)
+	out.BranchPattern, issues = optionalStringField(kept, keyBranchPattern, base, issues)
+	out.PathPattern, issues = optionalStringField(kept, keyPathPattern, base, issues)
+	out.CommandPattern, issues = optionalStringField(kept, keyCommandPattern, base, issues)
+	out.Tables, issues = optionalStringSlice(kept, keyTables, base, issues)
 	out.Reason, issues = optionalStringField(kept, keyReason, base, issues)
 	return out, issues
 }
-
-const keyRequireSecondaryApproval = "require_secondary_approval"
 
 // HitlPolicy lists the rules that require a second approval on a blueprint.
 type HitlPolicy struct {
