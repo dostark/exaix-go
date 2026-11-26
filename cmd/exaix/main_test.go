@@ -237,6 +237,69 @@ func TestConfigReadCommandRejectsMalformedArguments(t *testing.T) {
 	}
 }
 
+// assertStandaloneBuild confirms the built command carries no cgo dependency.
+func assertStandaloneBuild(t *testing.T, binary string) {
+	t.Helper()
+	out, err := exec.CommandContext(t.Context(), "go", "version", "-m", binary).CombinedOutput()
+	if err != nil {
+		t.Fatalf("inspect binary: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "\tbuild\tCGO_ENABLED=0") {
+		t.Errorf("build info lacks CGO_ENABLED=0:\n%s", out)
+	}
+}
+
+// checkValidCheckpointCase runs one pinned valid case and returns the observed log level.
+func checkValidCheckpointCase(t *testing.T, binary, id, level string) string {
+	t.Helper()
+	before := treeDigest(t, referenceDir)
+	got := runExaix(t, binary, "exactl", "config", "check-file", filepath.Join(referenceDir, id, inputName))
+	if got.code != wantOK || got.stderr != "" {
+		t.Fatalf("case %s: exit %d, stderr %q, want exit 0 and no stderr", id, got.code, got.stderr)
+	}
+	out := decodeOutput(t, got.stdout)
+	if !out.Valid || out.LogLevel != level || len(out.Issues) != 0 {
+		t.Errorf("case %s: output %+v, want valid with log level %q", id, out, level)
+	}
+	if !sameTree(before, treeDigest(t, referenceDir)) {
+		t.Errorf("case %s: the command changed the tree", id)
+	}
+	return out.LogLevel
+}
+
+// checkSilentRoles confirms the role-only commands still succeed without output.
+func checkSilentRoles(t *testing.T, binary string) {
+	t.Helper()
+	for _, role := range []string{"daemon", "exactl"} {
+		if got := runExaix(t, binary, role); got.code != wantOK || got.stdout != "" || got.stderr != "" {
+			t.Errorf("role %q: got %+v, want a silent success", role, got)
+		}
+	}
+}
+
+// TestLayerOneReadOnlyCheckpoint ties the pinned configuration cases to the standalone binary.
+// It proves the command reaches the loader and decoder and leaves each input tree unchanged.
+func TestLayerOneReadOnlyCheckpoint(t *testing.T) {
+	binary := buildBinary(t)
+	assertStandaloneBuild(t, binary)
+	levels := map[string]string{
+		"config-explicit-root":           "debug",
+		"config-explicit-root-alternate": "warn",
+	}
+	observed := map[string]struct{}{}
+	for id, level := range levels {
+		observed[checkValidCheckpointCase(t, binary, id, level)] = struct{}{}
+	}
+	if len(observed) != len(levels) {
+		t.Fatalf("observed log levels %v, want the two distinct authored values", observed)
+	}
+	dir, tests := failureTree(t)
+	for _, tt := range tests {
+		t.Run("reject "+tt.name, func(t *testing.T) { checkFailure(t, binary, dir, tt) })
+	}
+	checkSilentRoles(t, binary)
+}
+
 func TestRoleDispatchIsUnchanged(t *testing.T) {
 	binary := buildBinary(t)
 	for _, role := range []string{"daemon", "exactl"} {
