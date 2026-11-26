@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -187,5 +188,90 @@ func assertCoreL0PathPreserved(t *testing.T) {
 	}}
 	if problems := validate(unknownArea, unknownCtx, classify); !has(problems, "unsupported version 3 area") {
 		t.Fatalf("unknown v3 area must fail: %v", problems)
+	}
+}
+
+func coreL1CloseFixture(t *testing.T) (inventory, context) {
+	t.Helper()
+	root := repoRoot(t)
+	dir := filepath.Join(root, "port", "inventory")
+	inv, err := loadInventory(filepath.Join(dir, "core-l1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := exampleContextPaths(root)
+	paths.exports = filepath.Join(dir, "core-l1_exports.json")
+	paths.evidence = filepath.Join(dir, "core_l1_evidence.json")
+	paths.tests = filepath.Join(root, "internal", "core", "l1")
+	ctx, err := loadContext(paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx.coreL1Receipt = coreL1ReplayReceipt{
+		Suite: areaCoreL1, Generation: ctx.evidence.Entries[0].Generation,
+		Cases: []coreL1ReceiptCase{},
+	}
+	seen := map[string]bool{}
+	for _, row := range ctx.evidence.Entries {
+		if row.CaseID == "" || seen[row.CaseID] {
+			continue
+		}
+		seen[row.CaseID] = true
+		ctx.coreL1Receipt.Cases = append(ctx.coreL1Receipt.Cases, coreL1ReceiptCase{
+			ID:     row.CaseID,
+			SHA256: row.CaseDigest,
+		})
+	}
+	ctx.specs = map[string]bool{
+		"TestRunContentPublicationIsImmutable":      true,
+		"TestProtectedEffectEvaluatesExactDispatch": true,
+	}
+	return inv, ctx
+}
+
+func TestCoreL1CloseBindsNamedEvidence(t *testing.T) {
+	t.Run("valid", func(t *testing.T) {
+		inv, ctx := coreL1CloseFixture(t)
+		if problems := validate(inv, ctx, closeMode); len(problems) > 0 {
+			t.Fatalf("valid close: %v", problems)
+		}
+	})
+	cases := []struct {
+		name   string
+		mutate func(*inventory, *context)
+		want   string
+	}{
+		{"wrong owner", func(_ *inventory, ctx *context) {
+			ctx.evidence.Entries[0].Owner = "other"
+		}, "needs the owner"},
+		{"unexecuted case", func(_ *inventory, ctx *context) {
+			ctx.evidence.Entries[0].CaseID = "not-executed"
+		}, "did not execute"},
+		{"changed selector", func(_ *inventory, ctx *context) {
+			ctx.coreL1Receipt.Generation = strings.Repeat("f", 64)
+		}, "generation is stale"},
+		{"substituted digest", func(_ *inventory, ctx *context) {
+			ctx.evidence.Entries[0].CaseDigest = strings.Repeat("0", 64)
+		}, "digest is substituted"},
+		{"unrelated assertion", func(_ *inventory, ctx *context) {
+			ctx.evidence.Entries[0].Assertion = "something else"
+		}, "assertion does not name the target"},
+		{"missing handoff", func(_ *inventory, ctx *context) {
+			ctx.evidence.Entries[0].Handoff = ""
+		}, "needs a Stage 4 handoff"},
+		{"zero case", func(_ *inventory, ctx *context) { ctx.coreL1Receipt.Cases = nil }, "invalid"},
+		{"bad omission", func(_ *inventory, ctx *context) {
+			ctx.evidence.Entries = ctx.evidence.Entries[1:]
+		}, "has no evidence row"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			inv, ctx := coreL1CloseFixture(t)
+			tc.mutate(&inv, &ctx)
+			problems := validate(inv, ctx, closeMode)
+			if !has(problems, tc.want) {
+				t.Fatalf("want %q in %v", tc.want, problems)
+			}
+		})
 	}
 }

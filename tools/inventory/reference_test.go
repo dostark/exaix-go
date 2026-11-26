@@ -112,15 +112,18 @@ func readGuideFixture(t *testing.T, guide string) string {
 
 func checkHelpTable(t *testing.T, help, guide string) {
 	t.Helper()
-	entry := regexp.MustCompile(`(?m)^ {2}(-[^ ]+) string\n\s+(.+) \(default "([^"]+)"\)$`)
+	entry := regexp.MustCompile(`(?m)^ {2}(-[^ ]+) string\n\s+([^\n]+?)(?: \(default "([^"]+)"\))?$`)
 	rows := entry.FindAllStringSubmatch(help, -1)
 	if len(rows) == 0 || len(rows) != strings.Count(guide, "| `-") {
 		t.Fatalf("help and table flag counts differ: %s, %s", help, guide)
 	}
 	for _, row := range rows {
-		cell := "`" + row[3] + "`"
-		if strings.Contains(row[3], "/") {
-			cell = "[" + row[3] + "](../" + row[3] + ")"
+		cell := "<code></code>"
+		if row[3] != "" {
+			cell = "`" + row[3] + "`"
+			if strings.Contains(row[3], "/") {
+				cell = "[" + row[3] + "](../" + row[3] + ")"
+			}
 		}
 		want := "| `" + row[1] + "` | " + cell + " | " + row[2] + " |"
 		if !strings.Contains(guide, want) {

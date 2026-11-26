@@ -1,0 +1,6 @@
+{
+  "specs": {
+    "TestRunContentPublicationIsImmutable": true,
+    "TestProtectedEffectEvaluatesExactDispatch": true
+  }
+}

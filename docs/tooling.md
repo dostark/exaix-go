@@ -215,6 +215,7 @@ Both commands read the flag declarations without loading inventory data.
 <!-- BEGIN inventory flags -->
 | Flag | Default | Purpose |
 | --- | --- | --- |
+| `-core-l1-evidence` | [port/inventory/core_l1_evidence.json](../port/inventory/core_l1_evidence.json) | core-l1 executed evidence |
 | `-evidence` | [port/inventory/schema_evidence.json](../port/inventory/schema_evidence.json) | schemas behavior evidence |
 | `-exports` | [port/inventory/reference_exports.json](../port/inventory/reference_exports.json) | frozen export list |
 | `-harness` | [internal/schemas/testdata/sensitivity/harness_schemas.json](../internal/schemas/testdata/sensitivity/harness_schemas.json) | schemas property-test subjects |
@@ -222,6 +223,7 @@ Both commands read the flag declarations without loading inventory data.
 | `-mode` | `classify` | classify, close, docs-check, or docs-update |
 | `-phases` | [port/inventory/phases.json](../port/inventory/phases.json) | known phase list |
 | `-replay` | [port/inventory/replay.json](../port/inventory/replay.json) | replay receipt |
+| `-replay-receipt` | <code></code> | core-l1 strict replay receipt |
 | `-results` | [port/inventory/specs.json](../port/inventory/specs.json) | spec results |
 | `-suites` | [port/inventory/suites.json](../port/inventory/suites.json) | known suite list |
 | `-tests` | [internal/schemas](../internal/schemas) | Go test directory for the evidence names |
@@ -399,6 +401,19 @@ never rewritten.
 filesystem. The final gate records the live host and filesystem profile. A profile is
 eligible for trusted publication only after real publication, interruption and recovery
 pass on it. An unqualified profile refuses publication before I/O.
+
+## Layer 1 inventory evidence
+
+`make inventory-close` runs the strict `core-l1` replay into a private temporary
+file and passes the receipt to the Layer 1 close command. The close command reads
+[port/inventory/core_l1_evidence.json](../port/inventory/core_l1_evidence.json) and binds every keep row to the exact source
+identity, Go target, suite, selected generation, executed case, case digest, named
+assertion, owner and Stage 4 handoff. A redesign row names its replacement and a
+passing Go spec test.
+
+The close rejects a stale generation, a substituted case digest, an unexecuted
+case, an unrelated assertion, a wrong owner, a missing handoff and a missing row.
+Earlier area evidence and close commands keep their wire format.
 
 ## Targets
 

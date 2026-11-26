@@ -61,6 +61,10 @@ inventory-close:
 	@GOWORK=off $(GO) run ./tools/inventory -mode=close
 	@GOWORK=off $(GO) run ./tools/inventory -mode=close -inventory=port/inventory/schemas.json -exports=port/inventory/schemas_exports.json
 	@GOWORK=off $(GO) run ./tools/inventory -mode=close -inventory=port/inventory/core-l0.json -exports=port/inventory/core-l0_exports.json -evidence=port/inventory/core_l0_evidence.json -tests=internal/leaf,internal/core/l0
+	@set -eu; \
+	tmp="$$(mktemp)"; trap 'rm -f "$$tmp"' EXIT INT TERM; \
+	GOWORK=off $(GO) run ./tools/conformance --receipt testdata/conformance/core-l1 > "$$tmp"; \
+	GOWORK=off $(GO) run ./tools/inventory -mode=close -inventory=port/inventory/core-l1.json -exports=port/inventory/core-l1_exports.json -core-l1-evidence=port/inventory/core_l1_evidence.json -replay-receipt="$$tmp" -results=port/inventory/core_l1_specs.json -tests=internal/core/l1
 
 parsers:
 	@GOWORK=off $(GO) run ./tools/parsers

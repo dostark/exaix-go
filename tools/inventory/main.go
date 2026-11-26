@@ -86,6 +86,13 @@ type evidenceRow struct {
 	Negative    []string `json:"negative"`
 	Mentions    string   `json:"mentions"`
 	Reason      string   `json:"reason"`
+	Suite       string   `json:"suite"`
+	Generation  string   `json:"generation"`
+	CaseID      string   `json:"case_id"`
+	CaseDigest  string   `json:"case_digest"`
+	Assertion   string   `json:"assertion"`
+	Owner       string   `json:"owner"`
+	Handoff     string   `json:"handoff"`
 }
 
 type evidenceIndex struct {
@@ -151,6 +158,7 @@ type context struct {
 	harnessReal    map[string]bool
 	tests          map[string]bool
 	testBodies     map[string]string
+	coreL1Receipt  coreL1ReplayReceipt
 }
 
 func main() {
@@ -162,6 +170,10 @@ func main() {
 	replayPath := flag.String("replay", "port/inventory/replay.json", "replay receipt")
 	resultsPath := flag.String("results", "port/inventory/specs.json", "spec results")
 	evidencePath := flag.String("evidence", "port/inventory/schema_evidence.json", "schemas behavior evidence")
+	coreL1EvidencePath := flag.String(
+		"core-l1-evidence", "port/inventory/core_l1_evidence.json", "core-l1 executed evidence",
+	)
+	replayReceiptPath := flag.String("replay-receipt", "", "core-l1 strict replay receipt")
 	harnessPath := flag.String("harness", "internal/schemas/testdata/sensitivity/harness_schemas.json",
 		"schemas property-test subjects")
 	testsPath := flag.String("tests", "internal/schemas", "Go test directory for the evidence names")
@@ -176,22 +188,15 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
-	evidence := ""
-	tests := ""
-	harness := ""
-	if inv.SchemaVersion == versionSchemas {
-		evidence = *evidencePath
-		tests = *testsPath
-		harness = *harnessPath
-	} else if inv.SchemaVersion == versionCoreL0 && inv.Area == areaCoreL0 && *mode == closeMode {
-		evidence = *evidencePath
-		tests = *testsPath
-	}
+	selection := selectEvidence(inv, *mode, *evidencePath, *coreL1EvidencePath, *testsPath, *harnessPath)
 	ctx, err := loadContext(contextPaths{
 		exports: *exportsPath, suites: *suitesPath, phases: *phasesPath, replay: *replayPath,
-		results: *resultsPath, evidence: evidence, tests: tests, harness: harness,
+		results: *resultsPath, evidence: selection.evidence, tests: selection.tests, harness: selection.harness,
 	})
 	if err != nil {
+		fail(err)
+	}
+	if err := attachReceipt(&ctx, *replayReceiptPath); err != nil {
 		fail(err)
 	}
 	problems := validate(inv, ctx, *mode)
@@ -202,6 +207,39 @@ func main() {
 		os.Exit(exitFailure)
 	}
 	fmt.Printf("inventory %s: ok (%d entries)\n", *mode, len(inv.Entries))
+}
+
+type evidenceSelection struct {
+	evidence string
+	tests    string
+	harness  string
+}
+
+func selectEvidence(
+	inv inventory, mode, evidencePath, coreL1Path, testsPath, harnessPath string,
+) evidenceSelection {
+	switch {
+	case inv.SchemaVersion == versionSchemas:
+		return evidenceSelection{evidencePath, testsPath, harnessPath}
+	case inv.SchemaVersion == versionCoreL0 && inv.Area == areaCoreL0 && mode == closeMode:
+		return evidenceSelection{evidencePath, testsPath, ""}
+	case inv.SchemaVersion == versionCoreL0 && inv.Area == areaCoreL1 && mode == closeMode:
+		return evidenceSelection{coreL1Path, "internal/core/l1", ""}
+	default:
+		return evidenceSelection{}
+	}
+}
+
+func attachReceipt(ctx *context, receiptPath string) error {
+	if receiptPath == "" {
+		return nil
+	}
+	receipt, err := loadCoreL1Receipt(receiptPath)
+	if err != nil {
+		return err
+	}
+	ctx.coreL1Receipt = receipt
+	return nil
 }
 
 func fail(err error) {

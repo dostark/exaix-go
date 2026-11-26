@@ -1,10 +1,18 @@
 package main
 
-import "strings"
+import (
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+)
 
 const (
-	areaCoreL0 = "core-l0"
-	areaCoreL1 = "core-l1"
+	areaCoreL0          = "core-l0"
+	areaCoreL1          = "core-l1"
+	coreL1EvidenceOwner = "senior-coder"
 )
 
 type reexportEdge struct {
@@ -64,10 +72,153 @@ func validateVersion3Close(inv inventory, ctx context) []string {
 	case areaCoreL0:
 		return validateCoreL0Evidence(inv, ctx)
 	case areaCoreL1:
-		return []string{"core-l1 close gate is not installed yet"}
+		return validateCoreL1Evidence(inv, ctx)
 	default:
 		return nil
 	}
+}
+
+const coreL1DigestLength = 64
+
+type coreL1ReceiptCase struct {
+	ID     string `json:"id"`
+	SHA256 string `json:"sha256"`
+}
+
+type coreL1ReplayReceipt struct {
+	Suite      string              `json:"suite"`
+	Generation string              `json:"generation"`
+	Cases      []coreL1ReceiptCase `json:"cases"`
+}
+
+func loadCoreL1Receipt(path string) (coreL1ReplayReceipt, error) {
+	var receipt coreL1ReplayReceipt
+	// #nosec G304 -- The receipt path is a private temporary file from the close command.
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return receipt, err
+	}
+	if err := json.Unmarshal(data, &receipt); err != nil {
+		return receipt, err
+	}
+	if receipt.Suite != areaCoreL1 || receipt.Generation == "" || len(receipt.Cases) == 0 {
+		return receipt, errors.New("invalid core-l1 replay receipt")
+	}
+	for _, item := range receipt.Cases {
+		if item.ID == "" || !validReceiptDigest(item.SHA256) {
+			return receipt, fmt.Errorf("invalid core-l1 receipt case %q", item.ID)
+		}
+	}
+	return receipt, nil
+}
+
+func validReceiptDigest(value string) bool {
+	if len(value) != coreL1DigestLength {
+		return false
+	}
+	_, err := hex.DecodeString(value)
+	return err == nil
+}
+
+// validateCoreL1Evidence binds every keep and redesign row to the selected generation and an executed case.
+func validateCoreL1Evidence(inv inventory, ctx context) []string {
+	if !ctx.evidenceLoaded {
+		return []string{"core-l1 close requires an evidence index"}
+	}
+	if ctx.coreL1Receipt.Generation == "" || len(ctx.coreL1Receipt.Cases) == 0 {
+		return []string{"invalid core-l1 replay receipt"}
+	}
+	var problems []string
+	if ctx.evidence.SchemaVersion != evidenceVersion {
+		problems = append(problems, "unsupported evidence schema version")
+	}
+	if ctx.evidence.Area != inv.Area {
+		problems = append(problems, "evidence area "+ctx.evidence.Area+" does not match "+inv.Area)
+	}
+	expected := expectedEvidence(inv)
+	seen := map[string]bool{}
+	cases := receiptCases(ctx.coreL1Receipt)
+	for _, row := range ctx.evidence.Entries {
+		problems = append(problems, validateCoreL1EvidenceRow(row, expected, ctx, cases, seen)...)
+	}
+	for identity := range expected {
+		if !seen[identity] {
+			problems = append(problems, identity+": has no evidence row")
+		}
+	}
+	return problems
+}
+
+func receiptCases(receipt coreL1ReplayReceipt) map[string]string {
+	cases := map[string]string{}
+	for _, item := range receipt.Cases {
+		cases[item.ID] = item.SHA256
+	}
+	return cases
+}
+
+func validateCoreL1EvidenceRow(
+	row evidenceRow, expected map[string]entry, ctx context, cases map[string]string, seen map[string]bool,
+) []string {
+	identity := row.Module + "#" + row.Symbol
+	if seen[identity] {
+		return []string{"duplicate evidence row " + identity}
+	}
+	seen[identity] = true
+	item, ok := expected[identity]
+	if !ok {
+		return []string{identity + ": evidence row names an unknown identity"}
+	}
+	if row.Class != item.Class {
+		return []string{identity + ": evidence class " + row.Class + " does not match " + item.Class}
+	}
+	if row.Owner != coreL1EvidenceOwner {
+		return []string{identity + ": evidence needs the owner " + coreL1EvidenceOwner}
+	}
+	if item.Class == classRedesign {
+		return validateCoreL1Redesign(identity, row, item, ctx)
+	}
+	return validateCoreL1Keep(identity, row, item, ctx, cases)
+}
+
+func validateCoreL1Redesign(identity string, row evidenceRow, item entry, ctx context) []string {
+	var problems []string
+	if row.Replacement != item.Evidence.Replacement || row.SpecTest != item.Evidence.SpecTest {
+		problems = append(problems, identity+": evidence does not name the inventory replacement and spec test")
+	}
+	if !ctx.tests[row.SpecTest] {
+		problems = append(problems, identity+": spec test "+row.SpecTest+" does not exist")
+	}
+	if row.Handoff == "" {
+		problems = append(problems, identity+": redesign needs a handoff")
+	}
+	return problems
+}
+
+func validateCoreL1Keep(identity string, row evidenceRow, item entry, ctx context, cases map[string]string) []string {
+	var problems []string
+	if row.Target != item.Evidence.Target {
+		problems = append(problems, identity+": evidence target does not match the inventory target")
+	}
+	if row.Suite != areaCoreL1 {
+		problems = append(problems, identity+": evidence suite is not core-l1")
+	}
+	if row.Generation != ctx.coreL1Receipt.Generation {
+		problems = append(problems, identity+": evidence generation is stale")
+	}
+	digest, found := cases[row.CaseID]
+	if !found {
+		problems = append(problems, identity+": evidence case "+row.CaseID+" did not execute")
+	} else if digest != row.CaseDigest {
+		problems = append(problems, identity+": evidence case digest is substituted")
+	}
+	if !strings.Contains(row.Assertion, item.Evidence.Target) {
+		problems = append(problems, identity+": evidence assertion does not name the target")
+	}
+	if row.Handoff == "" {
+		problems = append(problems, identity+": keep needs a Stage 4 handoff")
+	}
+	return problems
 }
 
 func validateCoreL1Fields(item entry, ctx context) []string {
