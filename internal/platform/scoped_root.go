@@ -618,6 +618,44 @@ func (p *RootPublisher) Write(ctx context.Context, to string, data []byte) error
 	})
 }
 
+// Remove removes one regular file below the root. It accepts a writer temporary name and refuses
+// a link or another file kind. It holds the writer lock and the generation lease.
+func (p *RootPublisher) Remove(ctx context.Context, name string) error {
+	parts, err := removeParts(name)
+	if err != nil {
+		return err
+	}
+	if hook := p.entry.hooks.beforeWriter; hook != nil {
+		hook()
+	}
+	p.entry.writerLock.Lock()
+	defer p.entry.writerLock.Unlock()
+	return p.removeLocked(ctx, name, parts)
+}
+
+// RemoveLocked removes one regular file while the caller already holds the writer lock.
+func (p *RootPublisher) RemoveLocked(ctx context.Context, name string) error {
+	parts, err := removeParts(name)
+	if err != nil {
+		return err
+	}
+	return p.removeLocked(ctx, name, parts)
+}
+
+func (p *RootPublisher) removeLocked(ctx context.Context, name string, parts []string) error {
+	return p.entry.withLease(p.request, OperationPublish, func() error {
+		return p.entry.files.removeRegular(ctx, name, parts)
+	})
+}
+
+func removeParts(name string) ([]string, error) {
+	parts, ok := (&rootFiles{nested: true}).components(name)
+	if !ok {
+		return nil, ErrInvalidPublication
+	}
+	return parts, nil
+}
+
 // EnsureDir creates a directory below the root. It rejects a symlink or a non-directory at any
 // existing component. It holds the writer lock and the generation lease.
 func (p *RootPublisher) EnsureDir(ctx context.Context, dir string) error {
@@ -633,6 +671,23 @@ func (p *RootPublisher) EnsureDir(ctx context.Context, dir string) error {
 	return p.entry.withLease(p.request, OperationPublish, func() error {
 		return p.entry.files.ensureDirectory(ctx, dir, parts)
 	})
+}
+
+func (r *rootFiles) removeRegular(ctx context.Context, name string, parts []string) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("remove: %w", err)
+	}
+	info, err := r.checkPath(name, parts, MaxScopedFileBytes)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return &FileReadError{Name: name, Kind: FileReadNotRegular}
+	}
+	if err := r.root.Remove(name); err != nil {
+		return classifyRead(name, err)
+	}
+	return nil
 }
 
 func (r *rootFiles) ensureDirectory(ctx context.Context, dir string, parts []string) error {

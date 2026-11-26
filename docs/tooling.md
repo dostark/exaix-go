@@ -376,6 +376,13 @@ Stage 4 owns the live launcher. Step 23 publishes the strict `core-l1`
 generation and owns the required replay gate. Step 24 closes the inventory
 against the executed evidence.
 
+## Run content recovery and host profiles
+
+`make check` runs the run-content publication and recovery tests on the local temporary
+filesystem. The final gate records the live host and filesystem profile. A profile is
+eligible for trusted publication only after real publication, interruption and recovery
+pass on it. An unqualified profile refuses publication before I/O.
+
 ## Targets
 
 ```bash

@@ -344,10 +344,12 @@ func TestScopedRootCapabilitiesAreSeparateAndIssuedOnlyForGrantedOperations(t *t
 		}
 	}
 	wantMethods := map[reflect.Type][]string{
-		reflect.TypeFor[*RootReader]():    {"Read"},
-		reflect.TypeFor[*RootLister]():    {"List"},
-		reflect.TypeFor[*RootPublisher](): {"EnsureDir", "Publish", "WithWriterLock", "Write"},
-		reflect.TypeFor[*RootWriter]():    {"Read", "Replace"},
+		reflect.TypeFor[*RootReader](): {"Read"},
+		reflect.TypeFor[*RootLister](): {"List"},
+		reflect.TypeFor[*RootPublisher](): {
+			"EnsureDir", "Publish", "Remove", "RemoveLocked", "WithWriterLock", "Write",
+		},
+		reflect.TypeFor[*RootWriter](): {"Read", "Replace"},
 	}
 	for kind, want := range wantMethods {
 		methods, fields := exportedNames(kind)

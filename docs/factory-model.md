@@ -118,6 +118,13 @@ publications; cross-process ownership and the qualified host profile belong to t
 run controller. Slot visibility is not journal release: the journal remains the run-state
 source.
 
+`l1.RecoverRunContent` takes the run writer lock and the active generation lease. It removes
+only writer-owned `.publish-` temporaries, keeps every completed object and descriptor, and
+reports unreferenced objects and incomplete slot bindings. A crash before object promotion
+leaves a removable temporary. A crash between object and descriptor promotion leaves an orphan
+object. A crash after descriptor promotion preserves the binding on reopen. An orphan is never
+released in the journal.
+
 ### Candidate and validator view
 
 `l1.TrustedCandidateBinding` names the tenant, run, attempt, generation, target Git base,
