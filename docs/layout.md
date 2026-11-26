@@ -47,7 +47,10 @@ organized by file, one file per domain.
 - **Facts come in as arguments.** A function reads no clock, file, environment variable or random
   source. The caller passes the journal events, the identifiers, the time and the random values.
 - **Reference fixtures prove parity.** `internal/core/l0/testdata/reference` holds the expected
-  results that the tests compare with the output of the functions. A manifest records the SHA-256 digest of each fixture file.
+  results that the tests compare with the output of the functions. A manifest records the SHA-256
+  digest of each fixture file. [internal/core/l1/testdata/reference/core_l1_cases.json](../internal/core/l1/testdata/reference/core_l1_cases.json) holds the
+  unpublished replay cases for the kept Layer 1 operations. [Tooling](tooling.md#core-layer-1-replay-cases)
+  names the case envelope and the operation tags.
 - **One extra module.** The portal knowledge functions normalize text with
   `golang.org/x/text/unicode/norm`. [Dependencies](dependencies.md) records the decision.
 - **Service interfaces do not live here.** An interface appears in the package of its first

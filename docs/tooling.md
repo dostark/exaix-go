@@ -332,7 +332,7 @@ $ echo $?
 
 ## Core Layer 1 replay cases
 
-`internal/core/l1/testdata/reference/core_l1_cases.json` holds the unpublished
+[internal/core/l1/testdata/reference/core_l1_cases.json](../internal/core/l1/testdata/reference/core_l1_cases.json) holds the unpublished
 version 2 cases for the kept Layer 1 operations. The conformance tool reads it,
 seeds a temporary root and compares the actual Go consumer result with the
 recorded reference. It writes nothing in the reference directory.
