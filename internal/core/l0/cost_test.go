@@ -10,7 +10,6 @@ import (
 )
 
 const (
-	costFixtureNow   = "now_ms"
 	millisPerDayTest = 24 * 60 * 60 * 1000
 )
 
