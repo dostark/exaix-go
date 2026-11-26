@@ -299,6 +299,11 @@ scoped reader, decodes it with the bounded schema decoder and writes nothing. Th
 under the byte limit of the decoder. It rejects a symlink, a directory and any other file kind. The command opens
 no database, activates no policy and starts no process.
 
+The pinned cases `config-explicit-root`, `config-explicit-root-alternate` and `config-invalid-field` under
+`internal/core/l1/testdata/reference` fix the expected results. `TestLayerOneReadOnlyCheckpoint` in `cmd/exaix`
+builds the command with `CGO_ENABLED=0`. It reaches `l1.LoadConfigFile` and `platform.ConfigFileSource` and compares
+each input tree before and after. [Layout](layout.md#configuration-files) records the two boundaries.
+
 | Exit status | Meaning | Output |
 | --- | --- | --- |
 | 0 | The file is valid. | One JSON line on standard output. |

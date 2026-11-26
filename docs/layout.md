@@ -58,6 +58,23 @@ organized by file, one file per domain.
 `internal/core/l1` loads state through interfaces that it declares. The platform implements them, and a fake
 implements them in tests. A load reads no environment variable and no clock.
 
+### Configuration files
+
+`l1.LoadConfigFile` reads one file through a `ConfigFileReader` and decodes it with `schemas.DecodeConfig` under
+`schemas.DefaultLimits()`. The result holds the effective log level and the authored `system.root`. A relative root
+is cleaned and kept in slash form relative to the directory of the file. An absolute root sets `RootAbsolute` and
+keeps no host path. The result holds no other authored text.
+
+`platform.ConfigFileSource` opens the directory of the selected file for one command. A read takes one base file
+name and returns only a regular file. It rejects a name with a separator, a symlink, another file kind and a file
+over `schemas.MaxDocumentBytes`. A read error names only the relative file and a category: `missing`, `symlink`,
+`not_regular`, `too_large`, `invalid_name`, `unreadable`, `not_directory` or `closed`. The caller closes the source
+when the command ends. No portal or Factory authority comes from the file.
+
+`exaix exactl config check-file <path>` is the command that uses this path. The platform owns the root and the file
+checks. Layer 1 owns the decode and the root resolution. [Tooling](tooling.md#configuration-check) lists its output
+and exit status.
+
 ### Blueprint files
 
 `l1.LoadBlueprint` reads the file `<role>.md` of one trusted role from a `BlueprintSource`. The role must be a
