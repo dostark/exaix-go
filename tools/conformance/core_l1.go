@@ -42,14 +42,17 @@ const (
 	coreL1MaxSeedPath    = 256
 	coreL1MaxCaseContent = 8 << 20
 
-	coreL1KeyOutcome  = "outcome"
-	coreL1KeyError    = "error"
-	coreL1KeyWarnings = "warnings"
-	coreL1KeyLoaded   = "loaded"
-	coreL1KeyValue    = "value"
-	coreL1KeyModel    = "model"
-	coreL1KeyVersion  = "version"
-	coreL1KeyPrompt   = "prompt"
+	coreL1KeyOutcome                  = "outcome"
+	coreL1KeyError                    = "error"
+	coreL1KeyWarnings                 = "warnings"
+	coreL1KeyLoaded                   = "loaded"
+	coreL1KeyValue                    = "value"
+	coreL1KeyModel                    = "model"
+	coreL1KeyVersion                  = "version"
+	coreL1KeyPrompt                   = "prompt"
+	coreL1KeyKind                     = "kind"
+	coreL1KeyText                     = "text"
+	coreL1OperationBlueprintFragments = "blueprint-fragments"
 
 	coreL1DirMode  = 0o700
 	coreL1FileMode = 0o600
@@ -358,8 +361,9 @@ func decodeCoreL1Content(raw string) (coreL1Content, error) {
 
 func supportedCoreL1Operations() []string {
 	return []string{
-		"config-load", "config-writes", "journal", "blueprint-load", "blueprint-fragments",
-		"context-load", "context-card", "process-request", "prompt-budget",
+		"config-load", "config-writes", "config-precedence", "journal", "blueprint-load",
+		"blueprint-fragments", "blueprint-access", "context-load", "context-card",
+		"process-request", "prompt-budget",
 	}
 }
 
@@ -496,14 +500,18 @@ func runCoreL1Operation(caseID, root string, content coreL1Content) (any, error)
 		return runCoreL1Journal(content.Request)
 	case "blueprint-load":
 		return runCoreL1Blueprint(ctx, root, content.Request)
-	case "blueprint-fragments":
+	case coreL1OperationBlueprintFragments:
 		return runCoreL1BlueprintFragments(ctx, root, content.Request)
+	case "blueprint-access":
+		return runCoreL1BlueprintAccess(ctx, root, content.Request)
 	case "context-load":
 		return runCoreL1Context(ctx, root, content.Request)
 	case "process-request":
 		return runCoreL1Process(ctx, content.Request)
 	case "config-writes":
 		return runCoreL1ConfigWrites(ctx, root, content.Request)
+	case "config-precedence":
+		return runCoreL1ConfigPrecedence(content.Request)
 	case "context-card":
 		return runCoreL1Card(ctx, root, content.Request)
 	case "prompt-budget":
@@ -797,6 +805,97 @@ func runCoreL1BlueprintFragments(ctx context.Context, root string, request json.
 		return nil, err
 	}
 	return map[string]any{coreL1KeyPrompt: loaded.SystemPrompt, coreL1KeyWarnings: loaded.Warnings}, nil
+}
+
+type coreL1Env map[string]string
+
+func (e coreL1Env) Lookup(key string) (string, bool) {
+	value, found := e[key]
+	return value, found
+}
+
+func runCoreL1ConfigPrecedence(request json.RawMessage) (any, error) {
+	var spec struct {
+		Definition struct {
+			Key         string   `json:"key"`
+			Kind        string   `json:"kind"`
+			DefaultText string   `json:"default_text"`
+			Sources     []string `json:"sources"`
+			EnvKey      string   `json:"env_key"`
+		} `json:"definition"`
+		Override    *string           `json:"override"`
+		Environment map[string]string `json:"environment"`
+		TOML        string            `json:"toml"`
+	}
+	if err := json.Unmarshal(request, &spec); err != nil {
+		return nil, err
+	}
+	var sources l1.ConfigSourceMask
+	for _, source := range spec.Definition.Sources {
+		switch source {
+		case "explicit":
+			sources |= l1.SourceExplicitOverride
+		case "environment":
+			sources |= l1.SourceBootEnvironment
+		case "toml":
+			sources |= l1.SourceAuthoredTOML
+		}
+	}
+	registry := l1.NewConfigRegistry()
+	if err := registry.Register(l1.ConfigDefinition{
+		Key: spec.Definition.Key, Description: "core-l1 precedence sample",
+		Value:   l1.TextValue(spec.Definition.DefaultText),
+		Sources: sources, EnvKey: spec.Definition.EnvKey,
+	}); err != nil {
+		return nil, err
+	}
+	resolved, err := registry.Resolve(spec.Definition.Key, l1.ConfigSources{
+		Overrides:   overrideList(spec.Definition.Key, spec.Override),
+		Environment: coreL1Env(spec.Environment),
+		TOML:        map[string]l1.ConfigValue{spec.Definition.Key: l1.TextValue(spec.TOML)},
+	})
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{coreL1KeyKind: string(resolved.Kind), coreL1KeyText: resolved.Text}, nil
+}
+
+func overrideList(key string, value *string) []l1.ConfigOverride {
+	if value == nil {
+		return nil
+	}
+	return []l1.ConfigOverride{{Key: key, Value: value}}
+}
+
+func runCoreL1BlueprintAccess(ctx context.Context, root string, request json.RawMessage) (any, error) {
+	var spec struct {
+		Role string `json:"role"`
+		Base struct {
+			Tenant     string   `json:"tenant"`
+			Generation uint64   `json:"generation"`
+			Read       bool     `json:"read"`
+			Write      bool     `json:"write"`
+			Tools      []string `json:"tools"`
+		} `json:"base"`
+	}
+	if err := json.Unmarshal(request, &spec); err != nil {
+		return nil, err
+	}
+	loaded, err := l1.LoadBlueprint(ctx, coreL1BlueprintSource{root: root}, spec.Role, "")
+	if err != nil {
+		return nil, err
+	}
+	access, err := l1.ResolveBlueprintAccess(&loaded, l1.BlueprintAccessGrant{
+		Tenant: spec.Base.Tenant, Role: spec.Role, Generation: spec.Base.Generation,
+		Read: spec.Base.Read, Write: spec.Base.Write, Tools: spec.Base.Tools,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"read": access.Read, "write": access.Write, "read_only": access.ReadOnly,
+		"tools": access.PermittedTools,
+	}, nil
 }
 
 type coreL1ContextReader struct{ root string }
@@ -1223,4 +1322,122 @@ func sortedKeys(items map[string]any) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+// requiredCoreL1CaseIDs lists the exact seeded generation cases.
+func requiredCoreL1CaseIDs() []string {
+	return []string{
+		"config-explicit-root",
+		"config-explicit-root-alternate",
+		"config-invalid-field",
+		"config-startup-precedence",
+		"config-toml-writes",
+		"journal-chained-rows",
+		"prompt-budget-enforced",
+		"prompt-budget-disabled",
+		"blueprint-yaml-optional",
+		"blueprint-yaml-explicit",
+		"blueprint-plain-markdown",
+		"blueprint-retired-toml",
+		"blueprint-fragments",
+		"blueprint-effective-access",
+		"context-budget-and-order",
+		"context-card-notes",
+		"process-request-outcomes",
+	}
+}
+
+type coreL1ReceiptCase struct {
+	ID       string   `json:"id"`
+	SHA256   string   `json:"sha256"`
+	Observed []string `json:"observed"`
+}
+
+type coreL1Receipt struct {
+	Suite      string              `json:"suite"`
+	Generation string              `json:"generation"`
+	Reference  reference           `json:"reference"`
+	Cases      []coreL1ReceiptCase `json:"cases"`
+}
+
+func replayRequired(
+	root string, approvals map[string]bool, registry map[string]Subject, out io.Writer,
+) error {
+	directory := filepath.Join(root, coreL1Suite)
+	if _, err := os.Stat(filepath.Join(directory, "suite.json")); err != nil {
+		return fmt.Errorf("required suite %s: %w", coreL1Suite, err)
+	}
+	return replayOneWithReceipt(directory, approvals, registry, out, nil)
+}
+
+func replayCoreL1Receipt(
+	directory string, approvals map[string]bool, registry map[string]Subject, out io.Writer,
+) error {
+	receipt := coreL1Receipt{}
+	if err := replayOneWithReceipt(directory, approvals, registry, io.Discard, &receipt); err != nil {
+		return err
+	}
+	data, err := json.Marshal(receipt)
+	if err != nil {
+		return err
+	}
+	_, err = out.Write(append(data, '\n'))
+	return err
+}
+
+func replayCoreL1Loaded(
+	loaded suite, subject Subject, approvals map[string]bool, out io.Writer, receipt *coreL1Receipt,
+) error {
+	if err := validateRequiredCoreL1Cases(loaded); err != nil {
+		return err
+	}
+	result, err := Replay(loaded, subject, approvals)
+	if err != nil {
+		return fmt.Errorf("suite %s: %w", loaded.Name, err)
+	}
+	if result.Unported != 0 {
+		return fmt.Errorf("suite %s: %d unported case(s)", loaded.Name, result.Unported)
+	}
+	if len(result.Pending) != 0 {
+		return fmt.Errorf("suite %s: %d pending approval(s)", loaded.Name, len(result.Pending))
+	}
+	if receipt != nil {
+		*receipt = buildCoreL1Receipt(loaded)
+	}
+	_, err = fmt.Fprintf(
+		out, "conformance %s: ok (%d cases, %d unported)\n",
+		loaded.Name, result.Cases, result.Unported,
+	)
+	return err
+}
+
+func validateRequiredCoreL1Cases(loaded suite) error {
+	seen := map[string]bool{}
+	for _, item := range loaded.Cases {
+		seen[item.ID] = true
+	}
+	missing := []string{}
+	for _, id := range requiredCoreL1CaseIDs() {
+		if !seen[id] {
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("suite %s lacks required cases: %s", loaded.Name, strings.Join(missing, ", "))
+	}
+	return nil
+}
+
+func buildCoreL1Receipt(loaded suite) coreL1Receipt {
+	receipt := coreL1Receipt{
+		Suite: loaded.Name, Generation: loaded.Generation, Reference: loaded.Reference,
+		Cases: make([]coreL1ReceiptCase, 0, len(loaded.Cases)),
+	}
+	for _, item := range loaded.Cases {
+		receipt.Cases = append(receipt.Cases, coreL1ReceiptCase{
+			ID: item.ID, SHA256: item.SHA256,
+			Observed: []string{"value.result", "value.before", "value.after"},
+		})
+	}
+	return receipt
 }

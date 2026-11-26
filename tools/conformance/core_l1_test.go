@@ -2,6 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -150,4 +153,124 @@ func checkCoreL1UnsafeSeed(t *testing.T, item suiteCase) {
 	if !strings.Contains(message, item.ID) || !strings.Contains(message, "unsafe") {
 		t.Fatalf("message %q names no unsafe seed", message)
 	}
+}
+
+func publishedCoreL1Suite(t *testing.T) suite {
+	t.Helper()
+	loaded, err := LoadSuite(filepath.Join(repoRoot(t), "testdata", "conformance", coreL1Suite))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return loaded
+}
+
+func TestCoreL1RequiredReplayRejectsSkippedCases(t *testing.T) {
+	loaded := publishedCoreL1Suite(t)
+	t.Run("omitted required id", func(t *testing.T) { checkOmittedRequiredID(t, loaded) })
+	t.Run("unported case", func(t *testing.T) { checkUnportedCase(t, loaded) })
+	t.Run("unapproved override", func(t *testing.T) { checkUnapprovedOverride(t, loaded) })
+	t.Run("prior subject still replays", func(t *testing.T) { checkPriorSubject(t) })
+}
+
+func checkOmittedRequiredID(t *testing.T, loaded suite) {
+	t.Helper()
+	broken := loaded
+	broken.Cases = nil
+	for _, item := range loaded.Cases {
+		if item.ID != "context-card-notes" {
+			broken.Cases = append(broken.Cases, item)
+		}
+	}
+	if err := validateRequiredCoreL1Cases(broken); err == nil {
+		t.Fatal("the replay accepted a missing required case")
+	}
+}
+
+func checkUnportedCase(t *testing.T, loaded suite) {
+	t.Helper()
+	subject := func(item suiteCase) (outcome, bool) {
+		if item.ID == "context-card-notes" {
+			return outcome{}, false
+		}
+		return replayCoreL1(item)
+	}
+	err := replayCoreL1Loaded(loaded, subject, map[string]bool{}, io.Discard, nil)
+	if err == nil || !strings.Contains(err.Error(), "unported") {
+		t.Fatalf("error = %v, want an unported failure", err)
+	}
+}
+
+func checkUnapprovedOverride(t *testing.T, loaded suite) {
+	t.Helper()
+	broken := loaded
+	broken.Cases = append([]suiteCase(nil), loaded.Cases...)
+	override := broken.Cases[0].Reference
+	broken.Cases[0].Go = &override
+	err := replayCoreL1Loaded(broken, replayCoreL1, map[string]bool{}, io.Discard, nil)
+	if err == nil || !strings.Contains(err.Error(), "pending") {
+		t.Fatalf("error = %v, want a pending approval failure", err)
+	}
+}
+
+func checkPriorSubject(t *testing.T) {
+	t.Helper()
+	approvals, err := loadApprovals(filepath.Join(repoRoot(t), approvalsPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := filepath.Join(repoRoot(t), "testdata", "conformance", "acceptance-bullets")
+	if err := replayOne(legacy, approvals, subjects(), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCoreL1ReplayRejectsWrongGeneration(t *testing.T) {
+	source := filepath.Join(repoRoot(t), "testdata", "conformance", coreL1Suite)
+	copySuite := func(t *testing.T) string {
+		t.Helper()
+		target := filepath.Join(t.TempDir(), coreL1Suite)
+		if err := os.CopyFS(target, os.DirFS(source)); err != nil {
+			t.Fatal(err)
+		}
+		return target
+	}
+	t.Run("selector digest", func(t *testing.T) {
+		target := copySuite(t)
+		selector := filepath.Join(target, "suite.json")
+		data, err := os.ReadFile(selector)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tampered := strings.Replace(string(data), loadedGeneration(t, source), strings.Repeat("0", 64), 1)
+		if err := os.WriteFile(selector, []byte(tampered), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadSuite(target); err == nil {
+			t.Fatal("the loader accepted a tampered selector digest")
+		}
+	})
+	t.Run("case digest", func(t *testing.T) {
+		target := copySuite(t)
+		loaded := publishedCoreL1Suite(t)
+		caseFile := filepath.Join(target, "generations", loaded.Generation, "cases", loaded.Cases[0].ID+".json")
+		data, err := os.ReadFile(caseFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(caseFile, append(data, ' '), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadSuite(target); err == nil {
+			t.Fatal("the loader accepted a tampered case digest")
+		}
+	})
+}
+
+func loadedGeneration(t *testing.T, directory string) string {
+	t.Helper()
+	loaded, err := LoadSuite(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return loaded.Generation
 }

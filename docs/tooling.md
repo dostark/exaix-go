@@ -376,6 +376,23 @@ Stage 4 owns the live launcher. Step 23 publishes the strict `core-l1`
 generation and owns the required replay gate. Step 24 closes the inventory
 against the executed evidence.
 
+## Strict core-l1 replay
+
+`make conformance` discovers the older suites and then replays the published `core-l1`
+generation through the strict path. The path requires every seeded case ID, rejects an
+unported subject or an unapproved `go` override, and fails when the selected generation
+is absent or its case digests do not match the manifest.
+
+`go run ./tools/conformance --receipt testdata/conformance/core-l1` writes one JSON
+receipt after a successful replay. It names the selected generation, the pinned parent
+and lockfile, and every executed case with its digest and matched observation keys.
+A partial or failed replay writes no receipt.
+
+The parent publishes a generation with `deno run -A scripts/go_port/conformance/publish_core_l1.ts`.
+The locked flow writes the generation first and the selector last, so an interrupted
+publication leaves the earlier selector and generation intact. A published generation is
+never rewritten.
+
 ## Run content recovery and host profiles
 
 `make check` runs the run-content publication and recovery tests on the local temporary

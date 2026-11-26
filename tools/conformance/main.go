@@ -104,13 +104,16 @@ type suiteCase struct {
 	Input     input    `json:"input"`
 	Reference outcome  `json:"reference"`
 	Go        *outcome `json:"go,omitempty"`
+	SHA256    string   `json:"-"`
 }
 
 type suite struct {
-	Directory string
-	Name      string
-	Version   int
-	Cases     []suiteCase
+	Directory  string
+	Name       string
+	Version    int
+	Generation string
+	Reference  reference
+	Cases      []suiteCase
 }
 
 // Subject replays one case against the Go implementation. The boolean is false when the schema is not ported yet.
@@ -135,14 +138,39 @@ func main() {
 		fail(err)
 	}
 	registry := subjects()
-	if len(os.Args) > 1 {
-		err = replayOne(os.Args[1], approvals, registry, os.Stdout)
-	} else {
+	args := os.Args[1:]
+	receipt := false
+	if len(args) > 0 && args[0] == "--receipt" {
+		receipt = true
+		args = args[1:]
+	}
+	switch {
+	case receipt:
+		err = runReceipt(args, approvals, registry)
+	case len(args) > 1:
+		err = errors.New("accepts one suite directory")
+	case len(args) == 1:
+		err = replayOne(args[0], approvals, registry, os.Stdout)
+	default:
 		err = replayAll(conformanceRoot, approvals, registry, os.Stdout)
+		if err == nil {
+			err = replayRequired(conformanceRoot, approvals, registry, os.Stdout)
+		}
 	}
 	if err != nil {
 		fail(err)
 	}
+}
+
+func runReceipt(args []string, approvals map[string]bool, registry map[string]Subject) error {
+	if len(args) > 1 {
+		return errors.New("--receipt accepts one core-l1 suite directory")
+	}
+	directory := conformanceRoot + "/" + coreL1Suite
+	if len(args) == 1 {
+		directory = args[0]
+	}
+	return replayCoreL1Receipt(directory, approvals, registry, os.Stdout)
 }
 
 func fail(err error) {
@@ -161,6 +189,9 @@ func replayAll(root string, approvals map[string]bool, registry map[string]Subje
 			continue
 		}
 		directory := filepath.Join(root, entry.Name())
+		if entry.Name() == coreL1Suite {
+			continue
+		}
 		if _, err := os.Stat(filepath.Join(directory, "suite.json")); errors.Is(err, os.ErrNotExist) {
 			continue
 		}
@@ -172,6 +203,13 @@ func replayAll(root string, approvals map[string]bool, registry map[string]Subje
 }
 
 func replayOne(directory string, approvals map[string]bool, registry map[string]Subject, out io.Writer) error {
+	return replayOneWithReceipt(directory, approvals, registry, out, nil)
+}
+
+func replayOneWithReceipt(
+	directory string, approvals map[string]bool, registry map[string]Subject, out io.Writer,
+	receipt *coreL1Receipt,
+) error {
 	loaded, err := LoadSuite(directory)
 	if err != nil {
 		return err
@@ -182,6 +220,9 @@ func replayOne(directory string, approvals map[string]bool, registry map[string]
 	subject, ok := registry[loaded.Name]
 	if !ok {
 		return fmt.Errorf("no subject registered for suite %s", loaded.Name)
+	}
+	if loaded.Name == coreL1Suite {
+		return replayCoreL1Loaded(loaded, subject, approvals, out, receipt)
 	}
 	result, err := Replay(loaded, subject, approvals)
 	if err != nil {
@@ -291,7 +332,10 @@ func loadManifest(directory string, selection suiteSelection) (generationManifes
 
 func loadCases(directory string, selection suiteSelection, manifest generationManifest) (suite, error) {
 	generationDir := filepath.Join(directory, "generations", selection.Generation)
-	loaded := suite{Directory: directory, Name: manifest.Suite, Version: manifest.SchemaVersion}
+	loaded := suite{
+		Directory: directory, Name: manifest.Suite, Version: manifest.SchemaVersion,
+		Generation: selection.Generation, Reference: manifest.Reference,
+	}
 	seen := map[string]bool{}
 	for _, entry := range manifest.Cases {
 		if seen[entry.ID] {
@@ -346,6 +390,7 @@ func loadCase(directory string, entry caseEntry, version int) (suiteCase, error)
 	if item.ID != entry.ID {
 		return suiteCase{}, fmt.Errorf("case %s id mismatch", entry.ID)
 	}
+	item.SHA256 = entry.SHA256
 	return item, nil
 }
 
