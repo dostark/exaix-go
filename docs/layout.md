@@ -106,6 +106,42 @@ in `Failed` with a reason and not loaded.
 Two limits hold also for a local agent: a load reads at most `MaxContextFiles` files, and the platform reads at most
 `MaxContextFileBytes` from one file. A cut never splits a character that needs two UTF-16 units.
 
+## Managed roots
+
+`internal/platform.ScopedRoots` binds a directory to a grant. The host passes a validated grant and the directory.
+A grant names the tenant, the resource, the root identity, the allowed operations, the generation and the
+filesystem profile. A consumer never receives the root, the host path or a launcher. It receives one capability for
+each operation, and each capability has one verb.
+
+| Capability | Verb | Issued when |
+| --- | --- | --- |
+| `RootReader` | `Read` | The grant allows `read`. |
+| `RootLister` | `List` | The grant allows `list`. |
+| `RootPublisher` | `Publish`, `WithWriterLock` | The grant allows `publish` and the host qualified the filesystem profile. |
+
+A request for a capability names the tenant, the resource and the generation. The platform refuses it with an
+`AccessDeniedError` when the resource is unknown, the generation is not the active one, the grant does not allow the
+operation or the profile is not qualified. The error carries an `AccessDecision`. Its `Projection` holds the tenant,
+the resource, the operation, the generation, the attempt, the policy revision when there is one, the outcome and the
+cause. It holds no host path and no file name. The caller that owns the operation records each denial with warning
+severity. The platform never falls back to trust when a check fails.
+
+Every call holds the shared lease of its activation from the authority check to the end of its host I/O.
+`Revoke` and a replacement with a higher generation hold the lease exclusively. They wait for the calls in flight,
+mark the activation, and close the old root. A call that starts later returns a denial and performs no I/O. A
+generation that is not higher than the active one cannot replace it.
+
+A read follows no symlink at any path component and returns only a regular file of at most `MaxScopedFileBytes`. A
+list returns the regular files and directories of one directory in sorted order, skips symlinks, and refuses a
+directory of more than `MaxListEntries` entries. `Publish` reads the source through a reader and checks both
+endpoints: the source scope through the reader and the destination scope through the publisher. The destination must
+be a plain relative name below existing directories. A symlink at any component, a leaf that is not a regular file and
+a name that starts with `.publish-` are refused before any change. The bytes go to a temporary file in the
+destination directory and replace the destination in one rename. A refused publication leaves both trees unchanged.
+
+Publication and recovery of one root share the writer lock. `WithWriterLock` takes it without the generation lease,
+so a long recovery does not block a revocation.
+
 ## The schemas package
 
 `internal/schemas` holds the data types and bounded decoders for Exaix formats and the

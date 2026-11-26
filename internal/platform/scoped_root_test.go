@@ -1,0 +1,521 @@
+package platform
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+)
+
+const (
+	testTenant   = "tenant-a"
+	testResource = "run-1"
+)
+
+func testGrant(generation uint64, operations ...Operation) RootGrant {
+	return RootGrant{
+		Tenant: testTenant, Resource: testResource, RootID: "root-" + testResource, Operations: operations,
+		Generation: generation, Profile: QualifiedProfile("private-fixture"),
+	}
+}
+
+func testRequest(generation uint64) AccessRequest {
+	return AccessRequest{
+		Tenant: testTenant, Resource: testResource, Generation: generation,
+		Attempt: "attempt-7", PolicyRevision: "rev-3",
+	}
+}
+
+func fixtureTree(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, content := range files {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func treeDigest(t *testing.T, root string) map[string]string {
+	t.Helper()
+	tree := map[string]string{}
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		relative, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		switch {
+		case info.Mode()&fs.ModeSymlink != 0:
+			target, linkErr := os.Readlink(path)
+			tree[relative] = "link:" + target
+			return linkErr
+		case entry.IsDir():
+			tree[relative] = "dir"
+		default:
+			data, readErr := os.ReadFile(path)
+			sum := sha256.Sum256(data)
+			tree[relative] = hex.EncodeToString(sum[:])
+			return readErr
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tree
+}
+
+func sameTree(left, right map[string]string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for key, value := range left {
+		if right[key] != value {
+			return false
+		}
+	}
+	return true
+}
+
+func denialReason(err error) DenialReason {
+	if denied, ok := errors.AsType[*AccessDeniedError](err); ok {
+		return denied.Decision.Reason
+	}
+	return ""
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func newRoots(t *testing.T) *ScopedRoots {
+	t.Helper()
+	roots := NewScopedRoots()
+	t.Cleanup(func() { _ = roots.Close() })
+	return roots
+}
+
+func activate(t *testing.T, roots *ScopedRoots, grant RootGrant, dir string) {
+	t.Helper()
+	must(t, roots.Activate(grant, dir))
+}
+
+func publishGrant(resource string) RootGrant {
+	return RootGrant{
+		Tenant: testTenant, Resource: resource, RootID: "root-" + resource,
+		Operations: []Operation{OperationPublish}, Generation: 1, Profile: QualifiedProfile("private-fixture"),
+	}
+}
+
+func publishRequest(resource string) AccessRequest {
+	return AccessRequest{Tenant: testTenant, Resource: resource, Generation: 1}
+}
+
+func mustSymlink(t *testing.T, target, link string) {
+	t.Helper()
+	must(t, os.Symlink(target, link))
+}
+
+func readText(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	must(t, err)
+	return string(data)
+}
+
+func TestScopedRootRevocationSerializesWithEffect(t *testing.T) {
+	dir := fixtureTree(t, map[string]string{"data.txt": "payload"})
+	roots := newRoots(t)
+	activate(t, roots, testGrant(1, OperationRead), dir)
+	reader, err := roots.Reader(testRequest(1))
+	must(t, err)
+
+	var (
+		mu     sync.Mutex
+		events []string
+	)
+	record := func(event string) {
+		mu.Lock()
+		defer mu.Unlock()
+		events = append(events, event)
+	}
+	entered, release, revokeReached := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	roots.hooks.insideLease = func(Operation) {
+		record("effect-started")
+		close(entered)
+		<-release
+		record("effect-finished")
+	}
+	roots.hooks.beforeExclusive = func() { close(revokeReached) }
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	var readErr, revokeErr error
+	go func() {
+		defer wg.Done()
+		_, readErr = reader.Read(t.Context(), "data.txt")
+	}()
+	<-entered
+	go func() {
+		defer wg.Done()
+		revokeErr = roots.Revoke(testTenant, testResource)
+		record("revocation-finished")
+	}()
+	<-revokeReached
+	close(release)
+	wg.Wait()
+	if readErr != nil || revokeErr != nil {
+		t.Fatalf("read error %v, revoke error %v", readErr, revokeErr)
+	}
+	want := []string{"effect-started", "effect-finished", "revocation-finished"}
+	if !slices.Equal(events, want) {
+		t.Fatalf("events = %v, want %v: the revocation must wait for the effect in flight", events, want)
+	}
+
+	calls := 0
+	roots.hooks.insideLease = func(Operation) { calls++ }
+	_, err = reader.Read(t.Context(), "data.txt")
+	if denialReason(err) != DenialRevoked || calls != 0 {
+		t.Fatalf("after revocation: error %v, %d I/O calls, want a revoked denial and none", err, calls)
+	}
+	if _, issueErr := roots.Reader(testRequest(1)); denialReason(issueErr) != DenialUnknownResource {
+		t.Errorf("a revoked root issued a capability: %v", issueErr)
+	}
+}
+
+func TestScopedRootReplacementInvalidatesTheOldGeneration(t *testing.T) {
+	first := fixtureTree(t, map[string]string{"data.txt": "first"})
+	second := fixtureTree(t, map[string]string{"data.txt": "second"})
+	roots := newRoots(t)
+	activate(t, roots, testGrant(1, OperationRead), first)
+	old, err := roots.Reader(testRequest(1))
+	must(t, err)
+	for _, stale := range []uint64{1, 0} {
+		if replaceErr := roots.Activate(testGrant(stale, OperationRead), second); replaceErr == nil {
+			t.Errorf("activation with generation %d replaced generation 1", stale)
+		}
+	}
+	activate(t, roots, testGrant(2, OperationRead), second)
+	if _, readErr := old.Read(t.Context(), "data.txt"); denialReason(readErr) != DenialStaleGeneration {
+		t.Errorf("the old capability: %v, want a stale generation denial", readErr)
+	}
+	if _, issueErr := roots.Reader(testRequest(1)); denialReason(issueErr) != DenialStaleGeneration {
+		t.Errorf("a request for generation 1: %v, want a stale generation denial", issueErr)
+	}
+	current, err := roots.Reader(testRequest(2))
+	must(t, err)
+	if data, readErr := current.Read(t.Context(), "data.txt"); readErr != nil || string(data) != "second" {
+		t.Errorf("the new capability read %q, %v, want the new root", data, readErr)
+	}
+}
+
+// publicationFixture holds a readable source, a publishable destination and a tree behind the links.
+type publicationFixture struct {
+	source, destination, outside string
+	reader                       *RootReader
+	publisher                    *RootPublisher
+}
+
+func newPublicationFixture(t *testing.T) publicationFixture {
+	t.Helper()
+	fixture := publicationFixture{
+		source:      fixtureTree(t, map[string]string{"in/file.txt": "content", "in/other.txt": "other"}),
+		outside:     fixtureTree(t, map[string]string{"secret.txt": "secret"}),
+		destination: fixtureTree(t, map[string]string{"out/existing.txt": "old"}),
+	}
+	secret := filepath.Join(fixture.outside, "secret.txt")
+	mustSymlink(t, secret, filepath.Join(fixture.source, "in", "link.txt"))
+	must(t, os.Mkdir(filepath.Join(fixture.destination, "out", "directory.txt"), 0o700))
+	mustSymlink(t, secret, filepath.Join(fixture.destination, "out", "linked.txt"))
+	mustSymlink(t, fixture.outside, filepath.Join(fixture.destination, "linkdir"))
+	mustSymlink(t, "out", filepath.Join(fixture.destination, "inner"))
+	roots := newRoots(t)
+	activate(t, roots, testGrant(1, OperationRead, OperationList), fixture.source)
+	activate(t, roots, publishGrant("published"), fixture.destination)
+	var err error
+	fixture.reader, err = roots.Reader(testRequest(1))
+	must(t, err)
+	fixture.publisher, err = roots.Publisher(publishRequest("published"))
+	must(t, err)
+	return fixture
+}
+
+func TestScopedRootChecksBothEndpoints(t *testing.T) {
+	fixture := newPublicationFixture(t)
+	must(t, fixture.publisher.Publish(t.Context(), fixture.reader, "in/file.txt", "out/new.txt"))
+	published := filepath.Join(fixture.destination, "out", "new.txt")
+	if got := readText(t, published); got != "content" {
+		t.Fatalf("published %q, want the source bytes", got)
+	}
+	entries, err := os.ReadDir(filepath.Dir(published))
+	must(t, err)
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), publishTempPrefix) {
+			t.Errorf("a temporary file %q was left behind", entry.Name())
+		}
+	}
+	must(t, os.Remove(published))
+
+	tests := map[string]struct{ from, to string }{
+		"source traversal":            {"../secret.txt", "out/x.txt"},
+		"source symlink":              {"in/link.txt", "out/x.txt"},
+		"source directory":            {"in", "out/x.txt"},
+		"source missing":              {"in/absent.txt", "out/x.txt"},
+		"destination traversal":       {"in/file.txt", "../escape.txt"},
+		"destination absolute":        {"in/file.txt", "/tmp/escape.txt"},
+		"destination symlink leaf":    {"in/file.txt", "out/linked.txt"},
+		"destination directory leaf":  {"in/file.txt", "out/directory.txt"},
+		"destination symlink parent":  {"in/file.txt", "linkdir/new.txt"},
+		"destination in-root link":    {"in/file.txt", "inner/new.txt"},
+		"destination missing parent":  {"in/file.txt", "absent/new.txt"},
+		"destination empty":           {"in/file.txt", ""},
+		"destination with backslash":  {"in/file.txt", `out\x.txt`},
+		"destination in the temp set": {"in/file.txt", "out/.publish-x"},
+	}
+	trees := []string{fixture.source, fixture.destination, fixture.outside}
+	before := make([]map[string]string, len(trees))
+	for index, tree := range trees {
+		before[index] = treeDigest(t, tree)
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			if publishErr := fixture.publisher.Publish(t.Context(), fixture.reader, tt.from, tt.to); publishErr == nil {
+				t.Fatal("an invalid endpoint was accepted")
+			}
+		})
+	}
+	for index, tree := range trees {
+		if after := treeDigest(t, tree); !sameTree(before[index], after) {
+			t.Errorf("rejected publications changed a tree\n before %v\n after  %v", before[index], after)
+		}
+	}
+}
+
+func exportedNames(kind reflect.Type) (methods, fields []string) {
+	for method := range kind.Methods() {
+		methods = append(methods, method.Name)
+	}
+	for field := range kind.Elem().Fields() {
+		if field.IsExported() {
+			fields = append(fields, field.Name)
+		}
+	}
+	slices.Sort(methods)
+	return methods, fields
+}
+
+func TestScopedRootCapabilitiesAreSeparateAndIssuedOnlyForGrantedOperations(t *testing.T) {
+	dir := fixtureTree(t, map[string]string{"a.txt": "a"})
+	roots := newRoots(t)
+	activate(t, roots, testGrant(1, OperationRead), dir)
+	_, err := roots.Reader(testRequest(1))
+	must(t, err)
+	for name, issue := range map[string]func() error{
+		"lister":    func() error { _, issueErr := roots.Lister(testRequest(1)); return issueErr },
+		"publisher": func() error { _, issueErr := roots.Publisher(testRequest(1)); return issueErr },
+	} {
+		if issueErr := issue(); denialReason(issueErr) != DenialOperationNotGranted {
+			t.Errorf("%s: %v, want an operation not granted denial", name, issueErr)
+		}
+	}
+	wantMethods := map[reflect.Type][]string{
+		reflect.TypeFor[*RootReader]():    {"Read"},
+		reflect.TypeFor[*RootLister]():    {"List"},
+		reflect.TypeFor[*RootPublisher](): {"Publish", "WithWriterLock"},
+	}
+	for kind, want := range wantMethods {
+		methods, fields := exportedNames(kind)
+		if !slices.Equal(methods, want) || len(fields) != 0 {
+			t.Errorf("%s exposes methods %v and fields %v, want only %v", kind, methods, fields, want)
+		}
+	}
+}
+
+func TestScopedRootDeniesWrongScopesAndUnqualifiedPublication(t *testing.T) {
+	dir := fixtureTree(t, map[string]string{"a.txt": "a"})
+	roots := newRoots(t)
+	grant := testGrant(1, OperationRead, OperationPublish)
+	grant.Profile = FilesystemProfile{}
+	activate(t, roots, grant, dir)
+	other := func(tenant, resource string, generation uint64) AccessRequest {
+		return AccessRequest{Tenant: tenant, Resource: resource, Generation: generation}
+	}
+	tests := map[string]struct {
+		request AccessRequest
+		want    DenialReason
+		publish bool
+	}{
+		"another tenant":       {other("tenant-b", testResource, 1), DenialUnknownResource, false},
+		"another resource":     {other(testTenant, "run-2", 1), DenialUnknownResource, false},
+		"a future generation":  {other(testTenant, testResource, 2), DenialStaleGeneration, false},
+		"an unqualified mount": {testRequest(1), DenialUnqualifiedProfile, true},
+		"an empty request":     {AccessRequest{}, DenialUnknownResource, false},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			var issueErr error
+			if tt.publish {
+				_, issueErr = roots.Publisher(tt.request)
+			} else {
+				_, issueErr = roots.Reader(tt.request)
+			}
+			if denialReason(issueErr) != tt.want {
+				t.Fatalf("error = %v, want denial %q", issueErr, tt.want)
+			}
+		})
+	}
+}
+
+func TestScopedRootDenialsCarryARedactedProjection(t *testing.T) {
+	dir := fixtureTree(t, map[string]string{"secret-name.txt": "x"})
+	roots := newRoots(t)
+	activate(t, roots, testGrant(1, OperationRead), dir)
+	_, err := roots.Reader(AccessRequest{
+		Tenant: testTenant, Resource: testResource, Generation: 9, Attempt: "attempt-7", PolicyRevision: "rev-3",
+	})
+	denied, ok := errors.AsType[*AccessDeniedError](err)
+	if !ok || !errors.Is(err, ErrAccessDenied) {
+		t.Fatalf("error = %v, want an access denial", err)
+	}
+	projection := denied.Decision.Projection()
+	want := SecurityProjection{
+		Tenant: testTenant, Resource: testResource, Operation: OperationRead, Generation: 9,
+		Attempt: "attempt-7", PolicyRevision: "rev-3", Outcome: "denied", Cause: string(DenialStaleGeneration),
+	}
+	if projection != want {
+		t.Errorf("projection = %+v, want %+v", projection, want)
+	}
+	for _, text := range []string{denied.Error(), projection.Cause} {
+		if strings.Contains(text, dir) || strings.Contains(text, "secret-name") {
+			t.Errorf("%q carries a host path or a file name", text)
+		}
+	}
+	bare := AccessDecision{Reason: DenialRevoked, Tenant: "t", Resource: "r", Operation: OperationList, Generation: 1}
+	if bare.Projection().Attempt != "" || bare.Projection().PolicyRevision != "" {
+		t.Error("an absent attempt or policy revision must stay empty")
+	}
+}
+
+func writeManyFiles(t *testing.T, dir string, count int) {
+	t.Helper()
+	must(t, os.MkdirAll(dir, 0o700))
+	for index := range count {
+		name := filepath.Join(dir, strconv.Itoa(index)+".txt")
+		must(t, os.WriteFile(name, nil, 0o600))
+	}
+}
+
+func TestScopedRootListIsBoundedSortedAndSkipsLinks(t *testing.T) {
+	dir := fixtureTree(t, map[string]string{"b.txt": "b", "a.txt": "a", "sub/inner.txt": "i"})
+	mustSymlink(t, filepath.Join(dir, "a.txt"), filepath.Join(dir, "link.txt"))
+	mustSymlink(t, "sub", filepath.Join(dir, "sublink"))
+	roots := newRoots(t)
+	activate(t, roots, testGrant(1, OperationList), dir)
+	lister, err := roots.Lister(testRequest(1))
+	must(t, err)
+	got, err := lister.List(t.Context(), ".")
+	must(t, err)
+	want := []ListedEntry{{Name: "a.txt"}, {Name: "b.txt"}, {Name: "sub", IsDir: true}}
+	if !slices.Equal(got, want) {
+		t.Errorf("listing = %v, want %v: sorted, without the links", got, want)
+	}
+	nested, err := lister.List(t.Context(), "sub")
+	must(t, err)
+	if len(nested) != 1 || nested[0].Name != "inner.txt" {
+		t.Errorf("nested listing = %v", nested)
+	}
+	for _, bad := range []string{"../", "..", "sub/../..", "a.txt", "absent", "link.txt", "sublink", "/abs"} {
+		if _, listErr := lister.List(t.Context(), bad); listErr == nil {
+			t.Errorf("List(%q) succeeded", bad)
+		}
+	}
+	writeManyFiles(t, filepath.Join(dir, "many"), MaxListEntries+1)
+	if _, listErr := lister.List(t.Context(), "many"); !errors.Is(listErr, ErrListTooLarge) {
+		t.Errorf("an oversized directory: %v, want ErrListTooLarge", listErr)
+	}
+	writeManyFiles(t, filepath.Join(dir, "exact"), MaxListEntries)
+	if entries, listErr := lister.List(t.Context(), "exact"); listErr != nil || len(entries) != MaxListEntries {
+		t.Errorf("a directory at the limit: %d entries, %v, want all of them", len(entries), listErr)
+	}
+}
+
+func TestScopedRootPublishRespectsTheWriterLock(t *testing.T) {
+	source := fixtureTree(t, map[string]string{"f.txt": "payload"})
+	destination := t.TempDir()
+	roots := newRoots(t)
+	activate(t, roots, testGrant(1, OperationRead), source)
+	activate(t, roots, publishGrant("out"), destination)
+	reader, err := roots.Reader(testRequest(1))
+	must(t, err)
+	publisher, err := roots.Publisher(publishRequest("out"))
+	must(t, err)
+	var (
+		mu    sync.Mutex
+		order []string
+	)
+	record := func(event string) {
+		mu.Lock()
+		defer mu.Unlock()
+		order = append(order, event)
+	}
+	inside, finish := make(chan struct{}), make(chan struct{})
+	done, published := make(chan error, 1), make(chan error, 1)
+	go func() {
+		done <- publisher.WithWriterLock(t.Context(), func() error {
+			close(inside)
+			<-finish
+			record("recovery")
+			return nil
+		})
+	}()
+	<-inside
+	roots.hooks.beforeWriter = func() { close(finish) }
+	roots.hooks.insideLease = func(operation Operation) {
+		if operation == OperationPublish {
+			record("publish")
+		}
+	}
+	go func() { published <- publisher.Publish(t.Context(), reader, "f.txt", "f.txt") }()
+	must(t, <-done)
+	must(t, <-published)
+	if !slices.Equal(order, []string{"recovery", "publish"}) {
+		t.Errorf("order = %v, want the writer lock to serialize recovery before publication", order)
+	}
+	if got := readText(t, filepath.Join(destination, "f.txt")); got != "payload" {
+		t.Errorf("published %q, want the source bytes", got)
+	}
+}
+
+func TestScopedRootPublishWithoutASourceCapabilityIsDenied(t *testing.T) {
+	roots := newRoots(t)
+	activate(t, roots, publishGrant("out"), t.TempDir())
+	publisher, err := roots.Publisher(publishRequest("out"))
+	must(t, err)
+	publishErr := publisher.Publish(t.Context(), nil, "f.txt", "f.txt")
+	if denialReason(publishErr) != DenialUnknownResource {
+		t.Errorf("error = %v, want a denial for the absent source scope", publishErr)
+	}
+}

@@ -19,13 +19,14 @@ type FileReadKind string
 
 // The categories of a failed file read.
 const (
-	FileReadInvalidName FileReadKind = "invalid_name"
-	FileReadMissing     FileReadKind = "missing"
-	FileReadNotRegular  FileReadKind = "not_regular"
-	FileReadSymlink     FileReadKind = "symlink"
-	FileReadTooLarge    FileReadKind = "too_large"
-	FileReadClosed      FileReadKind = "closed"
-	FileReadUnreadable  FileReadKind = "unreadable"
+	FileReadInvalidName  FileReadKind = "invalid_name"
+	FileReadMissing      FileReadKind = "missing"
+	FileReadNotRegular   FileReadKind = "not_regular"
+	FileReadNotDirectory FileReadKind = "not_directory"
+	FileReadSymlink      FileReadKind = "symlink"
+	FileReadTooLarge     FileReadKind = "too_large"
+	FileReadClosed       FileReadKind = "closed"
+	FileReadUnreadable   FileReadKind = "unreadable"
 )
 
 var errOverLimit = errors.New("file exceeds the byte limit")
