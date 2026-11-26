@@ -56,6 +56,21 @@ organized by file, one file per domain.
 - **Service interfaces do not live here.** An interface appears in the package of its first
   consumer. [The Layer 0 inventory](../port/inventory/core-l0.json) lists each moved export with its target stage.
 
+### Blueprint fragments
+
+A YAML Blueprint may include a fragment with `{{include:name}}`. Fragments live under
+`Blueprints/Fragments` and use a separate read grant, so an Agents grant cannot read a
+sibling scope. The platform facet rejects a link, a non-regular file and a path outside
+the fragment root at every component.
+
+A fragment name is a relative slash-delimited sequence of portability-safe segments.
+The loader trims the reference, rejects absolute paths, dot segments, backslashes,
+volume names and other hostile inputs before I/O. It allows 16 nested reads along one
+branch, 128 occurrences per load and `schemas.MaxDocumentBytes` for both cumulative
+source bytes and the expanded prompt. Repeated occurrences count. A missing fragment
+or a cycle keeps its marker and adds a redacted warning. Plain Markdown stays
+unexpanded.
+
 ## The core Layer 1 package
 
 `internal/core/l1` loads state through interfaces that it declares. The platform implements them, and a fake

@@ -55,6 +55,7 @@ const (
 	BlueprintInvalidYAML         BlueprintRejectionKind = "invalid_yaml"
 	BlueprintInvalidFrontmatter  BlueprintRejectionKind = "invalid_frontmatter"
 	BlueprintFragmentUnavailable BlueprintRejectionKind = "fragment_unavailable"
+	BlueprintFragmentRejected    BlueprintRejectionKind = "fragment_rejected"
 	BlueprintUnreadable          BlueprintRejectionKind = "unreadable"
 )
 
@@ -85,17 +86,26 @@ type LoadedBlueprint struct {
 	SystemPrompt string
 	Version      string
 	Frontmatter  schemas.RuntimeBlueprintFrontmatter
+	Warnings     []string
 }
 
 // LoadBlueprint loads the blueprint of one trusted role from the source.
 // It rejects a role that is not a file name before any read. It rejects a retired frontmatter,
 // an invalid one and a YAML prompt with a fragment include. It returns ErrBlueprintAbsent for a role without a file.
 func LoadBlueprint(ctx context.Context, source BlueprintSource, role, defaultModel string) (LoadedBlueprint, error) {
+	return LoadBlueprintWithFragments(ctx, source, nil, role, defaultModel)
+}
+
+// LoadBlueprintWithFragments loads one trusted role and expands YAML fragments through their own facet.
+// A nil facet keeps the closed behavior: a YAML prompt with an include is rejected before any fragment read.
+func LoadBlueprintWithFragments(
+	ctx context.Context, source BlueprintSource, fragments BlueprintFragmentSource, role, defaultModel string,
+) (LoadedBlueprint, error) {
 	text, err := readBlueprintText(ctx, source, role)
 	if err != nil {
 		return LoadedBlueprint{}, err
 	}
-	return parseBlueprint(role, text, defaultModel)
+	return parseBlueprint(ctx, role, text, defaultModel, fragments)
 }
 
 func readBlueprintText(ctx context.Context, source BlueprintSource, role string) (string, error) {
@@ -143,7 +153,9 @@ func splitFrontmatter(text string) (frontmatter, body string, found bool) {
 	return before, after, true
 }
 
-func parseBlueprint(role, text, defaultModel string) (LoadedBlueprint, error) {
+func parseBlueprint(
+	ctx context.Context, role, text, defaultModel string, fragments BlueprintFragmentSource,
+) (LoadedBlueprint, error) {
 	frontmatterText, body, found := splitFrontmatter(text)
 	if !found {
 		if strings.HasPrefix(text, retiredFrontmatterOpen) {
@@ -160,10 +172,21 @@ func parseBlueprint(role, text, defaultModel string) (LoadedBlueprint, error) {
 		return LoadedBlueprint{}, frontmatterRejection(role, err)
 	}
 	prompt := jsTrim(body)
+	warnings := []string{}
 	if includePattern.MatchString(prompt) {
-		return LoadedBlueprint{}, &BlueprintRejectedError{Role: role, Kind: BlueprintFragmentUnavailable}
+		if fragments == nil {
+			return LoadedBlueprint{}, &BlueprintRejectedError{Role: role, Kind: BlueprintFragmentUnavailable}
+		}
+		expansion, err := ExpandBlueprintFragments(ctx, fragments, prompt)
+		if err != nil {
+			return LoadedBlueprint{}, &BlueprintRejectedError{Role: role, Kind: BlueprintFragmentRejected, cause: err}
+		}
+		prompt = expansion.Prompt
+		warnings = expansion.Warnings
 	}
-	return resolveBlueprint(role, prompt, frontmatter, defaultModel), nil
+	loaded := resolveBlueprint(role, prompt, frontmatter, defaultModel)
+	loaded.Warnings = warnings
+	return loaded, nil
 }
 
 func frontmatterRejection(role string, err error) error {
@@ -231,6 +254,7 @@ type blueprintCacheKey struct {
 // Absence and rejections are never cached.
 type BlueprintLoader struct {
 	defaultModel string
+	fragments    BlueprintFragmentSource
 	mu           sync.Mutex
 	entries      map[blueprintCacheKey]string
 }
@@ -238,6 +262,13 @@ type BlueprintLoader struct {
 // NewBlueprintLoader returns a loader that gives a blueprint without a model the configured model.
 func NewBlueprintLoader(defaultModel string) *BlueprintLoader {
 	return &BlueprintLoader{defaultModel: defaultModel, entries: map[blueprintCacheKey]string{}}
+}
+
+// NewBlueprintLoaderWithFragments returns a loader that expands YAML fragments through the given facet.
+func NewBlueprintLoaderWithFragments(defaultModel string, fragments BlueprintFragmentSource) *BlueprintLoader {
+	return &BlueprintLoader{
+		defaultModel: defaultModel, fragments: fragments, entries: map[blueprintCacheKey]string{},
+	}
 }
 
 // Load returns the blueprint of one role. A repeated load for the same scope key and role reads no file.
@@ -252,7 +283,7 @@ func (l *BlueprintLoader) Load(ctx context.Context, source BlueprintSource, role
 			return LoadedBlueprint{}, err
 		}
 	}
-	loaded, err := parseBlueprint(role, text, l.defaultModel)
+	loaded, err := parseBlueprint(ctx, role, text, l.defaultModel, l.fragments)
 	if err != nil {
 		return LoadedBlueprint{}, err
 	}

@@ -21,6 +21,7 @@ import (
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
@@ -48,6 +49,7 @@ const (
 	coreL1KeyValue    = "value"
 	coreL1KeyModel    = "model"
 	coreL1KeyVersion  = "version"
+	coreL1KeyPrompt   = "prompt"
 
 	coreL1DirMode  = 0o700
 	coreL1FileMode = 0o600
@@ -356,8 +358,8 @@ func decodeCoreL1Content(raw string) (coreL1Content, error) {
 
 func supportedCoreL1Operations() []string {
 	return []string{
-		"config-load", "config-writes", "journal", "blueprint-load", "context-load",
-		"context-card", "process-request", "prompt-budget",
+		"config-load", "config-writes", "journal", "blueprint-load", "blueprint-fragments",
+		"context-load", "context-card", "process-request", "prompt-budget",
 	}
 }
 
@@ -494,6 +496,8 @@ func runCoreL1Operation(caseID, root string, content coreL1Content) (any, error)
 		return runCoreL1Journal(content.Request)
 	case "blueprint-load":
 		return runCoreL1Blueprint(ctx, root, content.Request)
+	case "blueprint-fragments":
+		return runCoreL1BlueprintFragments(ctx, root, content.Request)
 	case "context-load":
 		return runCoreL1Context(ctx, root, content.Request)
 	case "process-request":
@@ -772,6 +776,27 @@ func coreL1Delegate(delegate schemas.RuntimeSessionDelegate) map[string]any {
 		out[key] = value.Text
 	}
 	return out
+}
+
+func runCoreL1BlueprintFragments(ctx context.Context, root string, request json.RawMessage) (any, error) {
+	var spec struct {
+		Role string `json:"role"`
+	}
+	if err := json.Unmarshal(request, &spec); err != nil {
+		return nil, err
+	}
+	fragments, err := platform.OpenFragmentSource(
+		filepath.Join(root, "Blueprints", "Fragments"), coreL1Suite, 1,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = fragments.Close() }()
+	loaded, err := l1.LoadBlueprintWithFragments(ctx, coreL1BlueprintSource{root: root}, fragments, spec.Role, "")
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{coreL1KeyPrompt: loaded.SystemPrompt, coreL1KeyWarnings: loaded.Warnings}, nil
 }
 
 type coreL1ContextReader struct{ root string }

@@ -15,8 +15,11 @@ const (
 	MaxBlueprintFileBytes = schemas.MaxDocumentBytes
 	// MaxContextFileBytes is the largest context file that the platform reads, also for a local agent.
 	MaxContextFileBytes = 4 << 20
+	// MaxFragmentFileBytes is the largest fragment file that the platform reads.
+	MaxFragmentFileBytes = schemas.MaxDocumentBytes
 
 	blueprintExtension = ".md"
+	fragmentExtension  = ".md"
 )
 
 // AgentsSource reads the blueprint files of one agents directory for one tenant and generation.
@@ -71,6 +74,39 @@ func (s *AgentsSource) ListBlueprints(ctx context.Context) ([]string, error) {
 
 // Close releases the directory root.
 func (s *AgentsSource) Close() error { return s.files.close() }
+
+// FragmentSource reads Blueprint fragments from their own granted directory.
+// It exposes no raw root and no sibling scope.
+type FragmentSource struct {
+	files *rootFiles
+	key   string
+}
+
+// OpenFragmentSource opens the canonical Blueprints/Fragments directory for one tenant and generation.
+func OpenFragmentSource(dir, tenant string, generation uint64) (*FragmentSource, error) {
+	canonical, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, &FileReadError{Kind: FileReadUnreadable, cause: err}
+	}
+	files, err := openRootFiles(canonical, true)
+	if err != nil {
+		return nil, err
+	}
+	key := fmt.Sprintf("tenant=%q root=%q generation=%d", tenant, canonical, generation)
+	return &FragmentSource{files: files, key: key}, nil
+}
+
+// ScopeKey returns the identity of the tenant, directory and generation.
+func (s *FragmentSource) ScopeKey() string { return s.key }
+
+// ReadFragment returns the bytes of one fragment. A name with a separator is checked component by component.
+func (s *FragmentSource) ReadFragment(ctx context.Context, name string) ([]byte, error) {
+	data, _, err := s.files.readFile(ctx, name+fragmentExtension, MaxFragmentFileBytes)
+	return data, err
+}
+
+// Close releases the directory root.
+func (s *FragmentSource) Close() error { return s.files.close() }
 
 // ContextFileSource reads context files below one directory by their relative paths.
 type ContextFileSource struct {

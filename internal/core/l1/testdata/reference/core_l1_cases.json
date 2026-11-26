@@ -1340,6 +1340,38 @@
       }
     },
     {
+      "id": "blueprint-fragments",
+      "schema": "blueprint-fragments",
+      "input": {
+        "kind": "json",
+        "content": "{\"operation\":\"blueprint-fragments\",\"seed\":[{\"path\":\"Blueprints/Agents/fragment-agent.md\",\"content\":\"---\\nname: Fragment Agent\\n---\\nStart {{include:shared}} {{include:missing}} {{include:loop}} End\\n\"},{\"path\":\"Blueprints/Fragments/shared.md\",\"content\":\"Shared {{include:nested/deep}}\"},{\"path\":\"Blueprints/Fragments/nested/deep.md\",\"content\":\"Deep\"},{\"path\":\"Blueprints/Fragments/loop.md\",\"content\":\"Loop {{include:loop}}\"}],\"request\":{\"role\":\"fragment-agent\"}}\n"
+      },
+      "reference": {
+        "kind": "value",
+        "value": {
+          "result": {
+            "prompt": "Start Shared Deep {{include:missing}} Loop {{include:loop}} End",
+            "warnings": [
+              "fragment \"missing\" is missing",
+              "fragment \"loop\" is cyclic"
+            ]
+          },
+          "before": {
+            "Blueprints/Agents/fragment-agent.md": "8af5b5122b0b4e101198f1590361294452f66412753895ad54570dd498bac0e3",
+            "Blueprints/Fragments/loop.md": "6d363e36552d49642cb647f9feb4936ee424fb876c5bcf45272a3ea7dec23aad",
+            "Blueprints/Fragments/nested/deep.md": "c54e3625467b4fdecbd75968fc2fa16fff1e6ad1359e37d32604cadcc8947d5e",
+            "Blueprints/Fragments/shared.md": "bbe9d08f86fe02537821e1883d756f7f74135da521d99278b5aff1e67e097adc"
+          },
+          "after": {
+            "Blueprints/Agents/fragment-agent.md": "8af5b5122b0b4e101198f1590361294452f66412753895ad54570dd498bac0e3",
+            "Blueprints/Fragments/loop.md": "6d363e36552d49642cb647f9feb4936ee424fb876c5bcf45272a3ea7dec23aad",
+            "Blueprints/Fragments/nested/deep.md": "c54e3625467b4fdecbd75968fc2fa16fff1e6ad1359e37d32604cadcc8947d5e",
+            "Blueprints/Fragments/shared.md": "bbe9d08f86fe02537821e1883d756f7f74135da521d99278b5aff1e67e097adc"
+          }
+        }
+      }
+    },
+    {
       "id": "context-card-notes",
       "schema": "context-card",
       "input": {

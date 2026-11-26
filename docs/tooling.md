@@ -355,8 +355,8 @@ recorded reference. It writes nothing in the reference directory.
 
 The `input.content` member names one operation, a bounded seed tree and the typed
 request. Supported operations are `config-load`, `config-writes`, `journal`,
-`blueprint-load`, `context-load`, `context-card`, `process-request` and
-`prompt-budget`. A seed path is relative, contains no `..` segment, and stays
+`blueprint-load`, `blueprint-fragments`, `context-load`, `context-card`,
+`process-request` and `prompt-budget`. A seed path is relative, contains no `..` segment, and stays
 below the replay root. A case holds at most 64 seed files and 1 MiB of seed
 content.
 
@@ -365,6 +365,11 @@ category. `before` and `after` map every relative file to its SHA-256 digest.
 The replay fails on a changed result, a missing file, an unexpected file or a
 result from another operation. A mismatch reports the case ID and the first
 differing field, such as `value.after["exa.config.toml"]`.
+
+The `blueprint-fragments` case records the pinned nested, missing and cyclic output.
+Go adds the tighter host bounds and path policy from [Layout](layout.md#blueprint-fragments).
+This D28 security narrowing is intentional: the case keeps the safe pinned marker and
+warning behavior but refuses an unbounded read or a hostile path.
 
 The process case uses the pinned raw child observation at the recorder seam.
 Stage 4 owns the live launcher. Step 23 publishes the strict `core-l1`
