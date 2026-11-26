@@ -24,7 +24,8 @@ var screamingSnake = regexp.MustCompile(`^[A-Z][A-Z0-9]*(_[A-Z0-9]+)*$`)
 func pascalFromScreamingSnake(symbol string) string {
 	var out strings.Builder
 	for word := range strings.SplitSeq(symbol, "_") {
-		out.WriteString(word[:1] + strings.ToLower(word[1:]))
+		out.WriteString(word[:1])
+		out.WriteString(strings.ToLower(word[1:]))
 	}
 	return out.String()
 }
