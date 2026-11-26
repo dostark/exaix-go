@@ -1,0 +1,254 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const (
+	referenceDir = "../../internal/core/l1/testdata/reference"
+	inputName    = "exa.config.toml"
+	wantOK       = 0
+	wantInvalid  = 1
+	wantUsage    = 2
+)
+
+// buildBinary compiles the command into a temporary directory of the test.
+func buildBinary(t *testing.T) string {
+	t.Helper()
+	binary := filepath.Join(t.TempDir(), "exaix")
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, ".")
+	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOWORK=off")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	return binary
+}
+
+type result struct {
+	code   int
+	stdout string
+	stderr string
+}
+
+func runExaix(t *testing.T, binary string, args ...string) result {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	command := exec.CommandContext(t.Context(), binary, args...)
+	command.Stdout = &stdout
+	command.Stderr = &stderr
+	err := command.Run()
+	code := wantOK
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
+		code = exitErr.ExitCode()
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	return result{code: code, stdout: stdout.String(), stderr: stderr.String()}
+}
+
+// treeDigest lists every entry of a tree with its kind and content digest.
+func treeDigest(t *testing.T, root string) map[string]string {
+	t.Helper()
+	tree := map[string]string{}
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		relative, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			tree[relative] = "dir"
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(data)
+		tree[relative] = hex.EncodeToString(sum[:])
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tree
+}
+
+func sameTree(before, after map[string]string) bool {
+	if len(before) != len(after) {
+		return false
+	}
+	for path, digest := range before {
+		if after[path] != digest {
+			return false
+		}
+	}
+	return true
+}
+
+type checkOutput struct {
+	Valid    bool   `json:"valid"`
+	LogLevel string `json:"logLevel"`
+	Issues   []struct {
+		Path string `json:"path"`
+		Code string `json:"code"`
+	} `json:"issues"`
+}
+
+func decodeOutput(t *testing.T, text string) checkOutput {
+	t.Helper()
+	var out checkOutput
+	decoder := json.NewDecoder(strings.NewReader(text))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&out); err != nil {
+		t.Fatalf("output %q is not the documented JSON: %v", text, err)
+	}
+	return out
+}
+
+func TestConfigReadCommandUsesScopedLoader(t *testing.T) {
+	binary := buildBinary(t)
+	valid := []struct{ id, level string }{
+		{"config-explicit-root", "debug"},
+		{"config-explicit-root-alternate", "warn"},
+	}
+	for _, tt := range valid {
+		t.Run(tt.id, func(t *testing.T) {
+			before := treeDigest(t, referenceDir)
+			got := runExaix(t, binary, "exactl", "config", "check-file", filepath.Join(referenceDir, tt.id, inputName))
+			if got.code != wantOK || got.stderr != "" {
+				t.Fatalf("exit %d, stderr %q, want exit 0 and no stderr", got.code, got.stderr)
+			}
+			out := decodeOutput(t, got.stdout)
+			if !out.Valid || out.LogLevel != tt.level || len(out.Issues) != 0 {
+				t.Errorf("output %+v, want valid with log level %q", out, tt.level)
+			}
+			if !sameTree(before, treeDigest(t, referenceDir)) {
+				t.Error("the command changed the tree")
+			}
+		})
+	}
+}
+
+// failureCase is one file that the check must reject with one issue.
+type failureCase struct {
+	name     string
+	path     string
+	wantPath string
+	wantCode string
+}
+
+func checkFailure(t *testing.T, binary, dir string, tt failureCase) {
+	t.Helper()
+	before := treeDigest(t, dir)
+	got := runExaix(t, binary, "exactl", "config", "check-file", tt.path)
+	if got.code != wantInvalid || got.stdout != "" {
+		t.Fatalf("exit %d, stdout %q, want exit 1 and no stdout", got.code, got.stdout)
+	}
+	out := decodeOutput(t, got.stderr)
+	if out.Valid || len(out.Issues) != 1 {
+		t.Fatalf("output %+v, want one issue", out)
+	}
+	if out.Issues[0].Path != tt.wantPath || out.Issues[0].Code != tt.wantCode {
+		t.Errorf("issue %+v, want %q %q", out.Issues[0], tt.wantPath, tt.wantCode)
+	}
+	for _, secret := range []string{dir, "verbose", "workspace"} {
+		if strings.Contains(got.stderr, secret) {
+			t.Errorf("diagnostic %q carries %q", got.stderr, secret)
+		}
+	}
+	if !sameTree(before, treeDigest(t, dir)) {
+		t.Error("the command changed the tree")
+	}
+}
+
+// failureTree builds a temporary tree with an invalid file, a symlink and a directory.
+func failureTree(t *testing.T) (string, []failureCase) {
+	t.Helper()
+	dir := t.TempDir()
+	copyCase := func(id string) string {
+		data, err := os.ReadFile(filepath.Join(referenceDir, id, inputName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		target := filepath.Join(dir, id+".toml")
+		if err := os.WriteFile(target, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return target
+	}
+	invalid := copyCase("config-invalid-field")
+	link := filepath.Join(dir, "link.toml")
+	if err := os.Symlink(copyCase("config-explicit-root"), link); err != nil {
+		t.Fatal(err)
+	}
+	subdir := filepath.Join(dir, "subdir.toml")
+	if err := os.Mkdir(subdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return dir, []failureCase{
+		{"invalid field", invalid, "system.log_level", "invalid_value"},
+		{"missing file", filepath.Join(dir, "absent.toml"), "", "read_missing"},
+		{"symlink", link, "", "read_symlink"},
+		{"directory", subdir, "", "read_not_regular"},
+		{"missing directory", filepath.Join(dir, "no", "such", inputName), "", "read_unreadable"},
+	}
+}
+
+func TestConfigReadCommandReportsInvalidAndUnreadableFiles(t *testing.T) {
+	binary := buildBinary(t)
+	dir, tests := failureTree(t)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) { checkFailure(t, binary, dir, tt) })
+	}
+}
+
+func TestConfigReadCommandRejectsMalformedArguments(t *testing.T) {
+	binary := buildBinary(t)
+	path := filepath.Join(referenceDir, "config-explicit-root", inputName)
+	tests := map[string][]string{
+		"no path":             {"exactl", "config", "check-file"},
+		"extra argument":      {"exactl", "config", "check-file", path, path},
+		"unknown subcommand":  {"exactl", "config", "show", path},
+		"missing subcommand":  {"exactl", "config"},
+		"unknown command":     {"exactl", "status"},
+		"daemon with command": {"daemon", "config", "check-file", path},
+		"empty path":          {"exactl", "config", "check-file", ""},
+	}
+	for name, args := range tests {
+		t.Run(name, func(t *testing.T) {
+			got := runExaix(t, binary, args...)
+			if got.code != wantUsage || got.stdout != "" || !strings.Contains(got.stderr, "usage:") {
+				t.Errorf("got %+v, want exit 2, no stdout and a usage message", got)
+			}
+		})
+	}
+}
+
+func TestRoleDispatchIsUnchanged(t *testing.T) {
+	binary := buildBinary(t)
+	for _, role := range []string{"daemon", "exactl"} {
+		got := runExaix(t, binary, role)
+		if got.code != wantOK || got.stdout != "" || got.stderr != "" {
+			t.Errorf("role %q: got %+v, want a silent success", role, got)
+		}
+	}
+	if got := runExaix(t, binary, "unknown"); got.code != wantInvalid || !strings.Contains(got.stderr, "unknown role") {
+		t.Errorf("unknown role: exit %d, stderr %q, want exit 1 and the role error", got.code, got.stderr)
+	}
+	if got := runExaix(t, binary); got.code != wantUsage || !strings.Contains(got.stderr, "usage:") {
+		t.Errorf("no arguments: exit %d, stderr %q, want exit 2 and usage", got.code, got.stderr)
+	}
+}

@@ -1,10 +1,11 @@
-// Command exaix is the feasibility role-dispatch stub.
+// Command exaix is the role-dispatch binary and hosts the read-only configuration check.
 //
-// Boundary: command. It reads the role from the arguments and dispatches it through the runtime package.
+// Boundary: command. It reads the role or the configuration check from the arguments and dispatches it.
 package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/dostark/exaix-go/runtime"
@@ -12,18 +13,35 @@ import (
 )
 
 const (
-	expectedArgs = 2
-	exitUsage    = 2
-	exitFailure  = 1
+	roleArgs    = 1
+	exitOK      = 0
+	exitUsage   = 2
+	exitFailure = 1
+	usageText   = "usage: exaix <daemon|exactl>\n       exaix exactl config check-file <path>"
 )
 
 func main() {
-	if len(os.Args) != expectedArgs {
-		fmt.Fprintln(os.Stderr, "usage: exaix <daemon|exactl>")
-		os.Exit(exitUsage)
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// run dispatches the arguments after the program name and returns the exit status.
+func run(args []string, stdout, stderr io.Writer) int {
+	if isConfigFileCheck(args) {
+		return runConfigFileCheck(args[len(configFileCheckWords()):], stdout, stderr)
 	}
-	if err := (runtime.Bootstrap{}).Run(sdk.Role(os.Args[1])); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(exitFailure)
+	if len(args) != roleArgs {
+		return writeLine(stderr, usageText, exitUsage)
 	}
+	if err := (runtime.Bootstrap{}).Run(sdk.Role(args[0])); err != nil {
+		return writeLine(stderr, err.Error(), exitFailure)
+	}
+	return exitOK
+}
+
+// writeLine prints one line and returns the status, or the failure status when the write fails.
+func writeLine(out io.Writer, text string, status int) int {
+	if _, err := fmt.Fprintln(out, text); err != nil {
+		return exitFailure
+	}
+	return status
 }

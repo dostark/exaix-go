@@ -292,6 +292,39 @@ prints a `pending` line. An approval changes that report and never a generation 
 
 `go run ./tools/conformance <suite directory>` replays one suite.
 
+## Configuration check
+
+`exaix exactl config check-file <path>` checks one configuration file. It reads the file once through a
+scoped reader, decodes it with the bounded schema decoder and writes nothing. The reader accepts one regular file
+under the byte limit of the decoder. It rejects a symlink, a directory and any other file kind. The command opens
+no database, activates no policy and starts no process.
+
+| Exit status | Meaning | Output |
+| --- | --- | --- |
+| 0 | The file is valid. | One JSON line on standard output. |
+| 1 | The file is invalid or unreadable. | One JSON line on standard error. |
+| 2 | The command line is malformed. | A usage message on standard error. |
+
+A valid file prints the effective log level. The two files below set `log_level` to `debug` and `warn`:
+
+```text
+$ exaix exactl config check-file internal/core/l1/testdata/reference/config-explicit-root/exa.config.toml
+{"valid":true,"logLevel":"debug"}
+$ exaix exactl config check-file internal/core/l1/testdata/reference/config-explicit-root-alternate/exa.config.toml
+{"valid":true,"logLevel":"warn"}
+```
+
+An invalid file lists each issue with its field path and a stable code. A file that cannot be read has an empty path
+and a `read_` code: `read_missing`, `read_symlink`, `read_not_regular`, `read_too_large`, `read_invalid_name` or
+`read_unreadable`. Diagnostics hold no authored value, no host path and no error message.
+
+```text
+$ exaix exactl config check-file internal/core/l1/testdata/reference/config-invalid-field/exa.config.toml
+{"valid":false,"issues":[{"path":"system.log_level","code":"invalid_value"}]}
+$ echo $?
+1
+```
+
 ## Targets
 
 ```bash
