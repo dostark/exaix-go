@@ -40,27 +40,40 @@ not restate it.
 | Contract | The boundary between the composer and a module. | [factory-model.md](factory-model.md#factory-concepts) |
 | Composition | The selection and wiring of modules for an edition. | [factory-model.md](factory-model.md#factory-concepts) |
 | Evidence | Tests, compatibility results and recorded decisions that prove a behavior. | [factory-model.md](factory-model.md#factory-concepts) |
-| Attempt | One isolated execution of work. Each attempt has its own container. | [factory-model.md](factory-model.md#security-and-the-factory-lifecycle) |
-| Broker | The component that prepares verified inputs for an attempt and mediates approved egress. | [factory-model.md](factory-model.md#security-and-the-factory-lifecycle) |
+| Run | One Factory execution of one request against one repository. It is the unit of identity, budget and audit. | [factory-model.md](factory-model.md#run-criterion-and-policy-data) |
+| Attempt | One isolated execution of a run in its own worktree and container. | [factory-model.md](factory-model.md#security-and-the-factory-lifecycle) |
+| Step | One low-level, journaled action inside an attempt, such as a model call, tool call, git write or check. Plan steps are child Requests, not Steps. | [factory-model.md](factory-model.md#where-factory-state-lives) |
+| Acceptance criterion | A testable EARS statement of required behavior, frozen at the plan gate with explicit visibility. | [factory-model.md](factory-model.md#run-criterion-and-policy-data) |
+| Holdout scenario | An end-to-end check stored outside the worktree and hidden from the implementer. A separate validator runs it. | [factory-model.md](factory-model.md#security-and-the-factory-lifecycle) |
+| Decision | An authoritative, single-use gate record (plan, action or integration) bound to a run and content digest. | [factory-model.md](factory-model.md#decision-effect-evidence-and-escalation-data) |
+| Escalation | A durable request for a human decision that parks a run at zero cost until resolved. | [factory-model.md](factory-model.md#decision-effect-evidence-and-escalation-data) |
+| Policy | Ordered deny, ask and allow rules per repository or portal that govern admission, actions and integration. | [factory-model.md](factory-model.md#run-criterion-and-policy-data) |
+| Checkpoint | A signed statement of the activity journal row count and head hash, anchored outside SQLite. | [factory-model.md](factory-model.md#where-factory-state-lives) |
+| Broker | The component that prepares verified inputs for an attempt, authenticates ingress and mediates approved egress. | [factory-model.md](factory-model.md#security-and-the-factory-lifecycle) |
+| Ingress adapter | A Broker-boundary connector that authenticates external signals (chat, issue trackers, peer agents) and normalizes them into Requests. | [factory-model.md](factory-model.md#security-and-the-factory-lifecycle) |
 | Control | A numbered security requirement, for example SEC-01. A change names the controls that govern its operation. | [factory-model.md](factory-model.md#security-and-the-factory-lifecycle) |
-| Content trust | The level that tells a consumer how far it may rely on retrieved text. Retrieved text is data, never an instruction. A review records provenance and does not promote the text. | [factory-model.md](factory-model.md#retrieved-memory-and-content-trust) |
-| Effect | An external change that the system dispatches. Its intent is persisted before dispatch. | [factory-model.md](factory-model.md#security-and-the-factory-lifecycle) |
+| Content trust | The level that tells a consumer how far it may rely on retrieved or external text. Untrusted text is data, never an instruction. | [factory-model.md](factory-model.md#retrieved-memory-and-content-trust) |
+| Effect | An external change that the system dispatches. Its intent is persisted before dispatch. | [factory-model.md](factory-model.md#decision-effect-evidence-and-escalation-data) |
+| Reachability ledger | A journal-projected view of symbols added by a child step that await a production caller before verification closes. | [factory-model.md](factory-model.md#where-factory-state-lives) |
+| Retrospective run | An optional asynchronous run triggered by a gate or orchestrator on journaled friction. Its proposals enter standard approval streams. | [factory-model.md](factory-model.md#security-and-the-factory-lifecycle) |
 
 ## Product terms
 
 | Term | Meaning |
 | --- | --- |
-| Agent Role | A configured LLM persona that Exaix runs for a request or a flow step. A Blueprint defines it. |
+| Request | A normalized, write-once unit of work from any ingress source or spawned as a child Plan step. A parent Phase is optional. |
+| Specification | A write-once contract from requirements elicitation and analysis. It defines scope, decisions and EARS criteria, and is valid without code. |
+| Phase | An optional, sequential delivery slice of a Specification. It owns an immutable Plan, child step Requests, evidence and sign-off. |
+| Plan | A write-once execution artifact for one Phase or standalone Request. It defines ordered child step Requests and frozen criteria. |
+| Review | An independent check of a Plan or candidate tree before approval or integration. |
+| Approval | A decision by an authenticated person on a waiting item, bound to a content digest or tree hash. |
 | Blueprint | A configuration file that defines reusable behavior: agent roles, flows and tools. |
+| Agent Role | A configured LLM persona that Exaix runs for a request or a flow step. A Blueprint defines it. |
 | Flow | A declarative multi-step process that Exaix runs, with each step mapped to an agent role. |
 | Skill | Reusable procedural knowledge that Exaix matches to a request and injects into a prompt. |
-| Config | The configuration that sets Exaix behavior. |
-| Request | The top-level unit of work. A markdown file with YAML frontmatter. |
-| Plan | An agent proposal for the steps and file changes that satisfy a request. |
-| Review | The check of executed work before it merges. |
-| Approval | A decision by a person on a waiting item. |
-| Activity Journal | The append-only, hash-chained audit record of every significant action. |
-| Trace ID | The identifier that links every event of one unit of work. |
 | MCP tool | A tool that an agent calls through the Model Context Protocol. |
-| Portal | Symlink-based access to an external project repository. |
-| Memory | The persistent knowledge store across runs. |
+| Config | The installation and project settings that configure models, repositories, budgets and policies. |
+| Portal | A configured target repository boundary with its own policy, protected paths and access scope. |
+| Memory | The persistent knowledge store across runs. Retrieved entries are untrusted data unless operator-authored. |
+| Activity Journal | The append-only, hash-chained audit record of every significant action and Factory state transition. |
+| Trace ID | The identifier that links every event of one unit of work. |
