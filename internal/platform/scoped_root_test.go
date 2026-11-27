@@ -347,7 +347,7 @@ func TestScopedRootCapabilitiesAreSeparateAndIssuedOnlyForGrantedOperations(t *t
 		reflect.TypeFor[*RootReader](): {"Read"},
 		reflect.TypeFor[*RootLister](): {"List"},
 		reflect.TypeFor[*RootPublisher](): {
-			"EnsureDir", "Publish", "Remove", "RemoveLocked", "WithWriterLock", "Write",
+			"EnsureDir", "Publish", "RemoveTemp", "WithWriterLock", "Write",
 		},
 		reflect.TypeFor[*RootWriter](): {"Read", "Replace"},
 	}
@@ -523,6 +523,20 @@ func TestScopedRootPublishWithoutASourceCapabilityIsDenied(t *testing.T) {
 	if denialReason(publishErr) != DenialUnknownResource {
 		t.Errorf("error = %v, want a denial for the absent source scope", publishErr)
 	}
+}
+
+func TestScopedRootWriterLockHoldsGenerationLease(t *testing.T) {
+	roots := newRoots(t)
+	activate(t, roots, publishGrant("out"), t.TempDir())
+	publisher, err := roots.Publisher(publishRequest("out"))
+	must(t, err)
+	must(t, publisher.WithWriterLock(t.Context(), func() error {
+		if publisher.entry.mu.TryLock() {
+			publisher.entry.mu.Unlock()
+			t.Error("revocation could take the generation during the writer callback")
+		}
+		return nil
+	}))
 }
 
 func TestScopedRootWriterRequiresTheWriteOperation(t *testing.T) {

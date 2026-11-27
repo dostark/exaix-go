@@ -119,8 +119,11 @@ run controller. Slot visibility is not journal release: the journal remains the 
 source.
 
 `l1.RecoverRunContent` takes the run writer lock and the active generation lease. It removes
-only writer-owned `.publish-` temporaries, keeps every completed object and descriptor, and
-reports unreferenced objects and incomplete slot bindings. A crash before object promotion
+only regular files with the writer's `.publish-` name and a 16-digit lowercase hexadecimal
+suffix. It keeps every completed object and descriptor and reports unreferenced objects and
+incomplete slot bindings. When the caller supplies a `RunRecoveryJournal`, the result also
+lists slots with missing or mismatched journal references in `IncompleteJournal`. The run
+controller owns the durable journal. A crash before object promotion
 leaves a removable temporary. A crash between object and descriptor promotion leaves an orphan
 object. A crash after descriptor promotion preserves the binding on reopen. An orphan is never
 released in the journal.

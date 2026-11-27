@@ -217,6 +217,9 @@ func replayOneWithReceipt(
 	if loaded.Name != filepath.Base(directory) {
 		return fmt.Errorf("suite %s does not match its directory %s", loaded.Name, filepath.Base(directory))
 	}
+	if receipt != nil && loaded.Name != coreL1Suite {
+		return errors.New("--receipt requires the core-l1 suite")
+	}
 	subject, ok := registry[loaded.Name]
 	if !ok {
 		return fmt.Errorf("no subject registered for suite %s", loaded.Name)

@@ -457,7 +457,8 @@ func TestConfigRegistryTypedSourcesAndTiers(t *testing.T) {
 	if _, found := registry.Definition(l1.GuardrailScreenTimeoutKey); !found {
 		t.Error("the guardrail definition is missing")
 	}
-	if tier := registry.ResolveTier("unknown.key"); tier != l1.ConfigTierLeaf {
+	const fallbackTier l1.ConfigTier = "leaf"
+	if tier := registry.ResolveTier("unknown.key"); tier != fallbackTier {
 		t.Errorf("unknown tier %q, want leaf", tier)
 	}
 	if tier := registry.ResolveTier("ui.theme"); tier != l1.ConfigTierLeaf {

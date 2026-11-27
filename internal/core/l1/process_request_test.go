@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -90,7 +91,8 @@ func TestSubprocessRequestAndOutputMatchReference(t *testing.T) {
 	if recorder.calls != 1 {
 		t.Fatalf("got %d recorder calls, want one", recorder.calls)
 	}
-	request, err := l1.BuildProcessRequest(policy, input)
+	var request l1.ProcessRequest
+	request, err = l1.BuildProcessRequest(policy, input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,8 +139,15 @@ func TestSubprocessRequestRejectsInvalidInputBeforeRecording(t *testing.T) {
 			input.Environment = append([]l1.ProcessEnvironment{}, base.Environment...)
 			mutate(&input)
 			recorder := &recordingProcessRecorder{}
-			if _, err := l1.RunRecordedProcess(t.Context(), policy, input, recorder); err == nil {
+			_, err := l1.RunRecordedProcess(t.Context(), policy, input, recorder)
+			if err == nil {
 				t.Fatal("an invalid request was accepted")
+			}
+			if name == "zero timeout" {
+				rejected, ok := errors.AsType[*l1.ProcessRequestError](err)
+				if !ok || rejected.Field != "timeout" {
+					t.Errorf("error = %v, want the typed timeout validation error", err)
+				}
 			}
 			if recorder.calls != 0 {
 				t.Errorf("the recorder ran %d times for an invalid request", recorder.calls)
@@ -179,6 +188,10 @@ func TestBuildChildEnvironmentMatchesThePinnedPolicy(t *testing.T) {
 }
 
 func TestProcessEnvironmentClassification(t *testing.T) {
+	allowed := l1.AllowedParentEnvKeys()
+	if !slices.Contains(allowed, "PATH") || slices.Contains(allowed, "API_KEY") {
+		t.Errorf("parent allowlist = %v, want PATH and no credential key", allowed)
+	}
 	injectionKeys := []string{
 		"LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "BASH_ENV", "NODE_OPTIONS",
 		"GIT_CONFIG_PARAMETERS", "GIT_CONFIG_KEY_0",
@@ -194,12 +207,24 @@ func TestProcessEnvironmentClassification(t *testing.T) {
 		}
 	}
 	for _, key := range []string{"API_KEY", "MY_SECRET", "database_password", "GITHUB_CREDENTIAL"} {
-		if !l1.IsSecretEnvVar(key) {
+		if !l1.IsSecretEnvVar(key) || !l1.SecretEnvPattern.MatchString(key) {
 			t.Errorf("%s is not classified as secret", key)
 		}
 	}
 	if l1.IsSecretEnvVar("PATH") {
 		t.Error("PATH is classified as secret")
+	}
+}
+
+func TestRecordedProcessPreservesTypedTimeout(t *testing.T) {
+	spec, _ := loadProcessFixture(t)
+	input := processInputOf(spec)
+	policy := l1.ProcessPolicy{Approved: []string{spec.Executable}}
+	recorder := &recordingProcessRecorder{err: &l1.ProcessTimeoutError{Timeout: input.Timeout}}
+	_, err := l1.RunRecordedProcess(t.Context(), policy, input, recorder)
+	timedOut, ok := errors.AsType[*l1.ProcessTimeoutError](err)
+	if !ok || timedOut.Timeout != input.Timeout || recorder.calls != 1 {
+		t.Errorf("error = %v, calls = %d; want the recorder's typed timeout", err, recorder.calls)
 	}
 }
 

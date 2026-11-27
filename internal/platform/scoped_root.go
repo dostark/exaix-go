@@ -155,15 +155,37 @@ type scopedHooks struct {
 	beforeWriter    func()
 }
 
+// writerLock serializes writes and lets recovery cancel while it waits.
+type writerLock chan struct{}
+
+func (lock writerLock) Lock() { lock <- struct{}{} }
+
+func (lock writerLock) Unlock() { <-lock }
+
+func (lock writerLock) lockContext(ctx context.Context) error {
+	select {
+	case lock <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			lock.Unlock()
+			return err
+		}
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // scopedEntry is one activation: a root, its grant and its lease. A call holds the lease in shared mode
 // from its authority check to the end of its host I/O. Revocation and replacement hold it exclusively.
 type scopedEntry struct {
-	mu         sync.RWMutex
-	files      *rootFiles
-	grant      RootGrant
-	retired    DenialReason
-	writerLock *sync.Mutex
-	hooks      *scopedHooks
+	mu              sync.RWMutex
+	files           *rootFiles
+	grant           RootGrant
+	retired         DenialReason
+	writerLock      writerLock
+	recoveryContext context.Context
+	stopRecovery    context.CancelFunc
+	hooks           *scopedHooks
 }
 
 func (e *scopedEntry) grants(operation Operation) bool {
@@ -183,8 +205,13 @@ func (e *scopedEntry) withLease(request AccessRequest, operation Operation, fn f
 	return fn()
 }
 
+func (e *scopedEntry) cancelOnRetirement(cancel context.CancelFunc) func() bool {
+	return context.AfterFunc(e.recoveryContext, cancel)
+}
+
 // retire waits for the calls in flight, then closes the root. Later calls get the given reason.
 func (e *scopedEntry) retire(reason DenialReason) error {
+	e.stopRecovery()
 	if hook := e.hooks.beforeExclusive; hook != nil {
 		hook()
 	}
@@ -202,13 +229,13 @@ func (e *scopedEntry) retire(reason DenialReason) error {
 type ScopedRoots struct {
 	mu      sync.RWMutex
 	entries map[string]*scopedEntry
-	writers map[string]*sync.Mutex
+	writers map[string]writerLock
 	hooks   scopedHooks
 }
 
 // NewScopedRoots returns an empty set of managed roots.
 func NewScopedRoots() *ScopedRoots {
-	return &ScopedRoots{entries: map[string]*scopedEntry{}, writers: map[string]*sync.Mutex{}}
+	return &ScopedRoots{entries: map[string]*scopedEntry{}, writers: map[string]writerLock{}}
 }
 
 func scopeKey(tenant, resource string) string { return tenant + "\x00" + resource }
@@ -251,9 +278,10 @@ func (s *ScopedRoots) Activate(grant RootGrant, dir string) error {
 		return fmt.Errorf("%w: generation %d does not replace generation %d",
 			ErrInvalidGrant, grant.Generation, previous.grant.Generation)
 	}
+	entry.recoveryContext, entry.stopRecovery = context.WithCancel(context.Background())
 	writerKey := scopeKey(grant.Tenant, grant.RootID)
 	if s.writers[writerKey] == nil {
-		s.writers[writerKey] = &sync.Mutex{}
+		s.writers[writerKey] = make(writerLock, 1)
 	}
 	entry.writerLock = s.writers[writerKey]
 	s.entries[key] = entry
@@ -334,6 +362,16 @@ type RootWriter struct {
 	request AccessRequest
 	name    string
 	parts   []string
+}
+
+// ReaderMatchesScope reports whether the reader was issued for this tenant and generation.
+func ReaderMatchesScope(r *RootReader, tenant string, generation uint64) bool {
+	return r.request.Tenant == tenant && r.request.Generation == generation
+}
+
+// WriterMatchesScope reports whether the writer was issued for this tenant and generation.
+func WriterMatchesScope(w *RootWriter, tenant string, generation uint64) bool {
+	return w.request.Tenant == tenant && w.request.Generation == generation
 }
 
 // Reader returns a read capability when the request matches the active grant.
@@ -489,22 +527,17 @@ func (r *rootFiles) checkDirectories(name string, parts []string) error {
 	return nil
 }
 
-// WithWriterLock runs fn while it holds the writer operation lock of the root. Publication and
-// recovery of the same root share this lock. It does not hold the generation lease, so a long
-// recovery cannot block a revocation.
+// WithWriterLock holds the writer lock and the active generation lease for fn.
+// Use a recovery facet for file operations inside fn.
 func (p *RootPublisher) WithWriterLock(ctx context.Context, fn func() error) error {
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("writer lock: %w", err)
-	}
-	if err := p.entry.withLease(p.request, OperationPublish, func() error { return nil }); err != nil {
-		return err
-	}
 	if hook := p.entry.hooks.beforeWriter; hook != nil {
 		hook()
 	}
-	p.entry.writerLock.Lock()
+	if err := p.entry.writerLock.lockContext(ctx); err != nil {
+		return fmt.Errorf("writer lock: %w", err)
+	}
 	defer p.entry.writerLock.Unlock()
-	return fn()
+	return p.entry.withLease(p.request, OperationPublish, fn)
 }
 
 // Publish copies one regular file from the source capability into the root. It checks both endpoint
@@ -618,42 +651,31 @@ func (p *RootPublisher) Write(ctx context.Context, to string, data []byte) error
 	})
 }
 
-// Remove removes one regular file below the root. It accepts a writer temporary name and refuses
-// a link or another file kind. It holds the writer lock and the generation lease.
-func (p *RootPublisher) Remove(ctx context.Context, name string) error {
-	parts, err := removeParts(name)
-	if err != nil {
-		return err
+// IsPublishTemp identifies a name in the writer's temporary namespace.
+func IsPublishTemp(name string) bool {
+	suffix, found := strings.CutPrefix(name, publishTempPrefix)
+	if !found || len(suffix) != hex.EncodedLen(publishTempBytes) {
+		return false
 	}
-	if hook := p.entry.hooks.beforeWriter; hook != nil {
-		hook()
+	for _, char := range suffix {
+		if (char < '0' || char > '9') && (char < 'a' || char > 'f') {
+			return false
+		}
 	}
-	p.entry.writerLock.Lock()
-	defer p.entry.writerLock.Unlock()
-	return p.removeLocked(ctx, name, parts)
+	return true
 }
 
-// RemoveLocked removes one regular file while the caller already holds the writer lock.
-func (p *RootPublisher) RemoveLocked(ctx context.Context, name string) error {
-	parts, err := removeParts(name)
-	if err != nil {
-		return err
-	}
-	return p.removeLocked(ctx, name, parts)
+// RemoveTemp removes one writer temporary below the root with the writer lock and lease held.
+func (p *RootPublisher) RemoveTemp(ctx context.Context, name string) error {
+	return p.WithWriterLock(ctx, func() error { return p.entry.files.removeTemp(ctx, name) })
 }
 
-func (p *RootPublisher) removeLocked(ctx context.Context, name string, parts []string) error {
-	return p.entry.withLease(p.request, OperationPublish, func() error {
-		return p.entry.files.removeRegular(ctx, name, parts)
-	})
-}
-
-func removeParts(name string) ([]string, error) {
-	parts, ok := (&rootFiles{nested: true}).components(name)
-	if !ok {
-		return nil, ErrInvalidPublication
+func (r *rootFiles) removeTemp(ctx context.Context, name string) error {
+	parts, ok := r.components(name)
+	if !ok || !IsPublishTemp(parts[len(parts)-1]) {
+		return ErrInvalidPublication
 	}
-	return parts, nil
+	return r.removeRegular(ctx, name, parts)
 }
 
 // EnsureDir creates a directory below the root. It rejects a symlink or a non-directory at any
@@ -683,6 +705,9 @@ func (r *rootFiles) removeRegular(ctx context.Context, name string, parts []stri
 	}
 	if !info.Mode().IsRegular() {
 		return &FileReadError{Name: name, Kind: FileReadNotRegular}
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("remove: %w", err)
 	}
 	if err := r.root.Remove(name); err != nil {
 		return classifyRead(name, err)

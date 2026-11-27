@@ -65,7 +65,6 @@ type fragmentExpander struct {
 	source      BlueprintFragmentSource
 	occurrences int
 	sourceBytes int
-	promptBytes int
 	warnings    []string
 }
 
@@ -79,11 +78,14 @@ func ExpandBlueprintFragments(
 		return FragmentExpansion{}, &FragmentError{Category: FragmentUnavailable}
 	}
 	expander := &fragmentExpander{
-		ctx: ctx, source: source, promptBytes: len(prompt),
+		ctx: ctx, source: source,
 	}
 	expanded, err := expander.expand(prompt, nil)
 	if err != nil {
 		return FragmentExpansion{}, err
+	}
+	if len(expanded) > schemas.MaxDocumentBytes {
+		return FragmentExpansion{}, &FragmentError{Category: FragmentTooLarge}
 	}
 	return FragmentExpansion{Prompt: expanded, Warnings: expander.warnings}, nil
 }
@@ -98,10 +100,6 @@ func (e *fragmentExpander) expand(text string, stack []string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if e.promptBytes+len(replacement) > schemas.MaxDocumentBytes {
-			return "", &FragmentError{Category: FragmentTooLarge}
-		}
-		e.promptBytes += len(replacement)
 		builder.WriteString(replacement)
 		last = location[1]
 	}

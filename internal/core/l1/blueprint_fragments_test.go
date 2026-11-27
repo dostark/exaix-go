@@ -127,6 +127,57 @@ func checkFragmentExpandedBytes(t *testing.T) {
 	}
 }
 
+func TestBlueprintFragmentsAcceptsTheExactBoundaries(t *testing.T) {
+	t.Run("depth", func(t *testing.T) {
+		files := map[string]string{}
+		for index := range l1.MaxFragmentDepth - 1 {
+			files[fragmentName(index)] = "{{include:" + fragmentName(index+1) + "}}"
+		}
+		leaf := fragmentName(l1.MaxFragmentDepth - 1)
+		files[leaf] = "end"
+		prompt := "{{include:" + fragmentName(0) + "}}"
+		fragments := &fakeFragments{files: files}
+		if got := expand(t, fragments, prompt).Prompt; got != "end" {
+			t.Errorf("prompt at maximum depth = %q", got)
+		}
+		files[leaf] = "{{include:extra}}"
+		files["extra"] = "end"
+		if got := expandError(t, fragments, prompt); got != l1.FragmentTooDeep {
+			t.Errorf("depth beyond the limit: got %q, want too_deep", got)
+		}
+	})
+	t.Run("occurrences", func(t *testing.T) {
+		fragments := &fakeFragments{files: map[string]string{"a": "A"}}
+		marker := "{{include:a}}"
+		prompt := strings.Repeat(marker, l1.MaxFragmentOccurrences)
+		if got := expand(t, fragments, prompt).Prompt; got != strings.Repeat("A", l1.MaxFragmentOccurrences) {
+			t.Errorf("prompt at maximum occurrences = %q", got)
+		}
+		if got := expandError(t, fragments, prompt+marker); got != l1.FragmentTooMany {
+			t.Errorf("occurrences beyond the limit: got %q, want too_many", got)
+		}
+	})
+	t.Run("prompt bytes", func(t *testing.T) {
+		content := strings.Repeat("a", schemas.MaxDocumentBytes)
+		fragments := &fakeFragments{files: map[string]string{"big": content}}
+		if got := expand(t, fragments, "{{include:big}}").Prompt; got != content {
+			t.Errorf("prompt at maximum bytes has %d bytes", len(got))
+		}
+		if got := expandError(t, fragments, "x{{include:big}}"); got != l1.FragmentTooLarge {
+			t.Errorf("bytes beyond the limit: got %q, want too_large", got)
+		}
+	})
+}
+
+func TestBlueprintFragmentsCountsNestedBytesOnce(t *testing.T) {
+	const nestedMarker = "{{include:inner}}"
+	content := strings.Repeat("a", schemas.MaxDocumentBytes-len(nestedMarker))
+	fragments := &fakeFragments{files: map[string]string{"outer": nestedMarker, "inner": content}}
+	if got := expand(t, fragments, "{{include:outer}}").Prompt; got != content {
+		t.Errorf("nested prompt has %d bytes, want %d", len(got), len(content))
+	}
+}
+
 func checkFragmentNames(t *testing.T) {
 	fragments := &fakeFragments{files: map[string]string{"ok": "A"}}
 	names := []string{"../secret", "/etc/passwd", "a\\b", "a/./b", "a//b", "C:secret", "a b", "."}

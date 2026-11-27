@@ -209,6 +209,28 @@ func TestBlueprintLoaderMatchesPinnedRuntimeFormats(t *testing.T) {
 	}
 }
 
+func TestBlueprintLoadedRoleAndMetadata(t *testing.T) {
+	const id = "blueprint-yaml-optional"
+	input := readCase[blueprintInput](t, id, "input.json")
+	want := readCase[blueprintObservation](t, id, "observation.json")
+	var got l1.LoadedBlueprint
+	got, err := l1.LoadBlueprint(t.Context(), sourceFor(input), input.Role, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	compareLoaded(t, got, want)
+}
+
+func TestBlueprintLoadRejectsRetiredFormat(t *testing.T) {
+	const id = "blueprint-retired-toml"
+	input := readCase[blueprintInput](t, id, "input.json")
+	_, err := l1.LoadBlueprint(t.Context(), sourceFor(input), input.Role, "")
+	rejected, ok := errors.AsType[*l1.BlueprintRejectedError](err)
+	if !ok || rejected.Kind != l1.BlueprintRetiredFormat {
+		t.Fatalf("rejection = %v, want retired TOML", err)
+	}
+}
+
 func compareLoaded(t *testing.T, got l1.LoadedBlueprint, want blueprintObservation) {
 	t.Helper()
 	loaded := want.Loaded

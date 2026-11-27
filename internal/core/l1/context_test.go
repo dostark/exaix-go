@@ -171,6 +171,7 @@ func TestContextLoaderMatchesBudgetAndAfterTree(t *testing.T) {
 			input := readCase[contextInput](t, id, "input.json")
 			want := readCase[contextObservation](t, id, "observation.json")
 			fake := newFakeContextFiles(input.Files)
+			var got l1.ContextLoadResult
 			got, err := l1.LoadContext(t.Context(), fake, input.config(), input.Requested)
 			if err != nil {
 				t.Fatal(err)

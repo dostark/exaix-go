@@ -1,11 +1,8 @@
 package main
 
 import (
-	"encoding/hex"
-	"encoding/json"
-	"errors"
-	"fmt"
-	"os"
+	"go/ast"
+	"go/parser"
 	"strings"
 )
 
@@ -78,48 +75,6 @@ func validateVersion3Close(inv inventory, ctx context) []string {
 	}
 }
 
-const coreL1DigestLength = 64
-
-type coreL1ReceiptCase struct {
-	ID     string `json:"id"`
-	SHA256 string `json:"sha256"`
-}
-
-type coreL1ReplayReceipt struct {
-	Suite      string              `json:"suite"`
-	Generation string              `json:"generation"`
-	Cases      []coreL1ReceiptCase `json:"cases"`
-}
-
-func loadCoreL1Receipt(path string) (coreL1ReplayReceipt, error) {
-	var receipt coreL1ReplayReceipt
-	// #nosec G304 -- The receipt path is a private temporary file from the close command.
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return receipt, err
-	}
-	if err := json.Unmarshal(data, &receipt); err != nil {
-		return receipt, err
-	}
-	if receipt.Suite != areaCoreL1 || receipt.Generation == "" || len(receipt.Cases) == 0 {
-		return receipt, errors.New("invalid core-l1 replay receipt")
-	}
-	for _, item := range receipt.Cases {
-		if item.ID == "" || !validReceiptDigest(item.SHA256) {
-			return receipt, fmt.Errorf("invalid core-l1 receipt case %q", item.ID)
-		}
-	}
-	return receipt, nil
-}
-
-func validReceiptDigest(value string) bool {
-	if len(value) != coreL1DigestLength {
-		return false
-	}
-	_, err := hex.DecodeString(value)
-	return err == nil
-}
-
 // validateCoreL1Evidence binds every keep and redesign row to the selected generation and an executed case.
 func validateCoreL1Evidence(inv inventory, ctx context) []string {
 	if !ctx.evidenceLoaded {
@@ -129,6 +84,9 @@ func validateCoreL1Evidence(inv inventory, ctx context) []string {
 		return []string{"invalid core-l1 replay receipt"}
 	}
 	var problems []string
+	if !matchesCoreL1Manifest(ctx.coreL1Receipt, ctx.coreL1Manifest) {
+		problems = append(problems, "core-l1 receipt does not match the selected manifest")
+	}
 	if ctx.evidence.SchemaVersion != evidenceVersion {
 		problems = append(problems, "unsupported evidence schema version")
 	}
@@ -196,27 +154,72 @@ func validateCoreL1Redesign(identity string, row evidenceRow, item entry, ctx co
 }
 
 func validateCoreL1Keep(identity string, row evidenceRow, item entry, ctx context, cases map[string]string) []string {
+	problems := validateCoreL1Assertion(identity, row, item, ctx)
+	if item.Evidence.CaseID == "" {
+		if row.Suite != "" || row.CaseID != "" || row.Generation != "" || row.CaseDigest != "" {
+			problems = append(problems, identity+": Go spec evidence cannot claim pinned replay")
+		}
+		return problems
+	}
+	return append(problems, validateCoreL1CaseBinding(identity, row, item, ctx, cases)...)
+}
+
+func validateCoreL1Assertion(identity string, row evidenceRow, item entry, ctx context) []string {
 	var problems []string
 	if row.Target != item.Evidence.Target {
 		problems = append(problems, identity+": evidence target does not match the inventory target")
 	}
-	if row.Suite != areaCoreL1 {
-		problems = append(problems, identity+": evidence suite is not core-l1")
-	}
-	if row.Generation != ctx.coreL1Receipt.Generation {
-		problems = append(problems, identity+": evidence generation is stale")
-	}
-	digest, found := cases[row.CaseID]
-	if !found {
-		problems = append(problems, identity+": evidence case "+row.CaseID+" did not execute")
-	} else if digest != row.CaseDigest {
-		problems = append(problems, identity+": evidence case digest is substituted")
+	if row.AssertionTest == "" || row.AssertionTest != item.Evidence.AssertionTest || !ctx.tests[row.AssertionTest] {
+		problems = append(problems, identity+": needs a named assertion test from the inventory")
+	} else if !ctx.coreL1Assertions[row.AssertionTest] ||
+		!testMentionsTarget(ctx.testBodies[row.AssertionTest], item.Evidence.Target) {
+		problems = append(problems, identity+": named assertion test must pass and exercise the target")
 	}
 	if !strings.Contains(row.Assertion, item.Evidence.Target) {
 		problems = append(problems, identity+": evidence assertion does not name the target")
 	}
 	if row.Handoff == "" {
 		problems = append(problems, identity+": keep needs a Stage 4 handoff")
+	}
+	return problems
+}
+
+func testMentionsTarget(body, target string) bool {
+	// The final component is a symbol or a method selector. Parse the body so comments and
+	// string literals cannot stand in for a reference.
+	name := target[strings.LastIndex(target, ".")+1:]
+	expr, err := parser.ParseExpr("func() " + body)
+	if err != nil {
+		return false
+	}
+	found := false
+	ast.Inspect(expr, func(node ast.Node) bool {
+		if ident, ok := node.(*ast.Ident); ok && ident.Name == name {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
+func validateCoreL1CaseBinding(
+	identity string, row evidenceRow, item entry, ctx context, cases map[string]string,
+) []string {
+	var problems []string
+	if row.Suite != areaCoreL1 {
+		problems = append(problems, identity+": evidence suite is not core-l1")
+	}
+	if row.Generation != ctx.coreL1Receipt.Generation {
+		problems = append(problems, identity+": evidence generation is stale")
+	}
+	if row.CaseID != item.Evidence.CaseID {
+		problems = append(problems, identity+": evidence does not match the inventory case")
+	}
+	digest, found := cases[row.CaseID]
+	if !found {
+		problems = append(problems, identity+": evidence case "+row.CaseID+" did not execute")
+	} else if digest != row.CaseDigest {
+		problems = append(problems, identity+": evidence case digest is substituted")
 	}
 	return problems
 }

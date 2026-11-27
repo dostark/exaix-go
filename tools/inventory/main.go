@@ -47,14 +47,16 @@ type audit struct {
 }
 
 type evidence struct {
-	Suite       string `json:"suite"`
-	Decoder     string `json:"decoder"`
-	Target      string `json:"target"`
-	Replacement string `json:"replacement"`
-	SpecTest    string `json:"spec_test"`
-	Disposition string `json:"disposition"`
-	Phase       string `json:"phase"`
-	ConfigKey   string `json:"config_key"`
+	Suite         string `json:"suite"`
+	Decoder       string `json:"decoder"`
+	Target        string `json:"target"`
+	Replacement   string `json:"replacement"`
+	SpecTest      string `json:"spec_test"`
+	Disposition   string `json:"disposition"`
+	Phase         string `json:"phase"`
+	ConfigKey     string `json:"config_key"`
+	CaseID        string `json:"case_id"`
+	AssertionTest string `json:"assertion_test"`
 }
 
 type entry struct {
@@ -74,25 +76,26 @@ type entry struct {
 // evidenceRow records the named tests that exercise one frozen identity. A keep row names the decoder and its
 // oracle. A redesign row names the replacement and its passing spec test.
 type evidenceRow struct {
-	Module      string   `json:"module"`
-	Symbol      string   `json:"symbol"`
-	Class       string   `json:"class"`
-	Decoder     string   `json:"decoder"`
-	Target      string   `json:"target"`
-	Replacement string   `json:"replacement"`
-	SpecTest    string   `json:"spec_test"`
-	Oracle      string   `json:"oracle"`
-	Positive    []string `json:"positive"`
-	Negative    []string `json:"negative"`
-	Mentions    string   `json:"mentions"`
-	Reason      string   `json:"reason"`
-	Suite       string   `json:"suite"`
-	Generation  string   `json:"generation"`
-	CaseID      string   `json:"case_id"`
-	CaseDigest  string   `json:"case_digest"`
-	Assertion   string   `json:"assertion"`
-	Owner       string   `json:"owner"`
-	Handoff     string   `json:"handoff"`
+	Module        string   `json:"module"`
+	Symbol        string   `json:"symbol"`
+	Class         string   `json:"class"`
+	Decoder       string   `json:"decoder"`
+	Target        string   `json:"target"`
+	Replacement   string   `json:"replacement"`
+	SpecTest      string   `json:"spec_test"`
+	Oracle        string   `json:"oracle"`
+	Positive      []string `json:"positive"`
+	Negative      []string `json:"negative"`
+	Mentions      string   `json:"mentions"`
+	Reason        string   `json:"reason"`
+	Suite         string   `json:"suite"`
+	Generation    string   `json:"generation"`
+	CaseID        string   `json:"case_id"`
+	CaseDigest    string   `json:"case_digest"`
+	Assertion     string   `json:"assertion"`
+	AssertionTest string   `json:"assertion_test"`
+	Owner         string   `json:"owner"`
+	Handoff       string   `json:"handoff"`
 }
 
 type evidenceIndex struct {
@@ -145,20 +148,22 @@ type specs struct {
 }
 
 type context struct {
-	exports        exports
-	suites         map[string]bool
-	phases         map[string]bool
-	replays        map[string]replay
-	specs          map[string]bool
-	decoders       map[string]bool
-	evidence       evidenceIndex
-	evidenceLoaded bool
-	harnessLoaded  bool
-	harnessTyped   map[string]bool
-	harnessReal    map[string]bool
-	tests          map[string]bool
-	testBodies     map[string]string
-	coreL1Receipt  coreL1ReplayReceipt
+	exports          exports
+	suites           map[string]bool
+	phases           map[string]bool
+	replays          map[string]replay
+	specs            map[string]bool
+	decoders         map[string]bool
+	evidence         evidenceIndex
+	evidenceLoaded   bool
+	harnessLoaded    bool
+	harnessTyped     map[string]bool
+	harnessReal      map[string]bool
+	tests            map[string]bool
+	testBodies       map[string]string
+	coreL1Receipt    coreL1ReplayReceipt
+	coreL1Manifest   coreL1ReplayReceipt
+	coreL1Assertions map[string]bool
 }
 
 func main() {
@@ -174,6 +179,8 @@ func main() {
 		"core-l1-evidence", "port/inventory/core_l1_evidence.json", "core-l1 executed evidence",
 	)
 	replayReceiptPath := flag.String("replay-receipt", "", "core-l1 strict replay receipt")
+	coreL1ManifestPath := flag.String("core-l1-manifest", "", "core-l1 selector for the published manifest")
+	coreL1AssertionsPath := flag.String("core-l1-assertions", "", "core-l1 assertion results from go test -json")
 	harnessPath := flag.String("harness", "internal/schemas/testdata/sensitivity/harness_schemas.json",
 		"schemas property-test subjects")
 	testsPath := flag.String("tests", "internal/schemas", "Go test directory for the evidence names")
@@ -196,8 +203,10 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
-	if err := attachReceipt(&ctx, *replayReceiptPath); err != nil {
-		fail(err)
+	if inv.Area == areaCoreL1 && *mode == closeMode {
+		if err := attachCoreL1Proof(&ctx, *replayReceiptPath, *coreL1ManifestPath, *coreL1AssertionsPath); err != nil {
+			fail(err)
+		}
 	}
 	problems := validate(inv, ctx, *mode)
 	if len(problems) > 0 {
@@ -224,22 +233,10 @@ func selectEvidence(
 	case inv.SchemaVersion == versionCoreL0 && inv.Area == areaCoreL0 && mode == closeMode:
 		return evidenceSelection{evidencePath, testsPath, ""}
 	case inv.SchemaVersion == versionCoreL0 && inv.Area == areaCoreL1 && mode == closeMode:
-		return evidenceSelection{coreL1Path, "internal/core/l1", ""}
+		return evidenceSelection{coreL1Path, coreL1TestDirs, ""}
 	default:
 		return evidenceSelection{}
 	}
-}
-
-func attachReceipt(ctx *context, receiptPath string) error {
-	if receiptPath == "" {
-		return nil
-	}
-	receipt, err := loadCoreL1Receipt(receiptPath)
-	if err != nil {
-		return err
-	}
-	ctx.coreL1Receipt = receipt
-	return nil
 }
 
 func fail(err error) {

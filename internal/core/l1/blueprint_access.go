@@ -50,7 +50,7 @@ func DefaultReadOnlyTools() []string {
 }
 
 // ResolveBlueprintAccess intersects the loaded declaration with the trusted base grant.
-// A missing Blueprint or an empty or omitted declaration gives the default read-only set.
+// A missing Blueprint or an empty or omitted declaration uses the granted subset of the default read-only set.
 // A declaration can only narrow the base grant; it cannot create a role, generation or operation.
 func ResolveBlueprintAccess(loaded *LoadedBlueprint, grant BlueprintAccessGrant) (BlueprintAccess, error) {
 	access := BlueprintAccess{
@@ -72,8 +72,8 @@ func ResolveBlueprintAccess(loaded *LoadedBlueprint, grant BlueprintAccessGrant)
 		return BlueprintAccess{}, err
 	}
 	access.PermittedTools = intersect(tools, grant.Tools)
-	access.Capabilities = intersect(loaded.Capabilities, nil)
-	access.ReadOnly = l0.IsReadOnlyAgentCapabilities(access.Capabilities, access.PermittedTools)
+	access.Capabilities = sortedUnique(loaded.Capabilities)
+	access.ReadOnly = l0.IsReadOnlyAgentCapabilities(nil, access.PermittedTools)
 	if access.ReadOnly {
 		access.Write = false
 	}
@@ -81,7 +81,7 @@ func ResolveBlueprintAccess(loaded *LoadedBlueprint, grant BlueprintAccessGrant)
 }
 
 func withDefaultTools(access BlueprintAccess, grant BlueprintAccessGrant, capabilities []string) BlueprintAccess {
-	access.Capabilities = intersect(capabilities, nil)
+	access.Capabilities = sortedUnique(capabilities)
 	access.PermittedTools = intersect(DefaultReadOnlyTools(), grant.Tools)
 	access.ReadOnly = true
 	access.Write = false
@@ -128,9 +128,6 @@ func canonicalTool(tool string) (string, bool) {
 }
 
 func intersect(items, base []string) []string {
-	if base == nil {
-		return sortedUnique(slices.Clone(items))
-	}
 	out := make([]string, 0, len(items))
 	for _, item := range items {
 		if slices.Contains(base, item) {
@@ -159,7 +156,7 @@ func NewBlueprintAccessConsumer(
 
 // Read returns one file when the effective access permits a read.
 func (c *BlueprintAccessConsumer) Read(ctx context.Context, name string) ([]byte, error) {
-	if !c.access.Read {
+	if !c.access.Read || !platform.ReaderMatchesScope(c.reader, c.access.Tenant, c.access.Generation) {
 		return nil, &BlueprintAccessError{Category: "denied_read"}
 	}
 	return c.reader.Read(ctx, name)
@@ -167,10 +164,8 @@ func (c *BlueprintAccessConsumer) Read(ctx context.Context, name string) ([]byte
 
 // Write replaces one file when the effective access permits a write.
 func (c *BlueprintAccessConsumer) Write(ctx context.Context, content []byte) error {
-	if !c.access.Write {
-		return &BlueprintAccessError{Category: "denied_write"}
-	}
-	if c.writer == nil {
+	if !c.access.Write || c.writer == nil ||
+		!platform.WriterMatchesScope(c.writer, c.access.Tenant, c.access.Generation) {
 		return &BlueprintAccessError{Category: "denied_write"}
 	}
 	return c.writer.Replace(ctx, content)

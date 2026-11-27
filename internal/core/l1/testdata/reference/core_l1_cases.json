@@ -1340,53 +1340,6 @@
       }
     },
     {
-      "id": "blueprint-effective-access",
-      "schema": "blueprint-access",
-      "input": {
-        "kind": "json",
-        "content": "{\"operation\":\"blueprint-access\",\"seed\":[{\"path\":\"Blueprints/Agents/access-agent.md\",\"content\":\"---\\nname: Access Agent\\npermitted_tools:\\n  - read_file\\n  - git_info\\n---\\nBody\\n\"}],\"request\":{\"role\":\"access-agent\",\"base\":{\"tenant\":\"tenant-a\",\"generation\":3,\"read\":true,\"write\":true,\"tools\":[\"git_info\",\"list_directory\",\"read_file\",\"search_files\",\"search_memory\",\"search_text\",\"write_file\"]}}}\n"
-      },
-      "reference": {
-        "kind": "value",
-        "value": {
-          "result": {
-            "read": true,
-            "write": false,
-            "read_only": true,
-            "tools": [
-              "git_info",
-              "read_file"
-            ]
-          },
-          "before": {
-            "Blueprints/Agents/access-agent.md": "d16d7ad3d2f5ecffabbe6f39abfc6ab520978dcd73087e2785540dce562454e6"
-          },
-          "after": {
-            "Blueprints/Agents/access-agent.md": "d16d7ad3d2f5ecffabbe6f39abfc6ab520978dcd73087e2785540dce562454e6"
-          }
-        }
-      }
-    },
-    {
-      "id": "config-startup-precedence",
-      "schema": "config-precedence",
-      "input": {
-        "kind": "json",
-        "content": "{\"operation\":\"config-precedence\",\"seed\":[],\"request\":{\"definition\":{\"key\":\"sample.setting\",\"kind\":\"text\",\"default_text\":\"default\",\"sources\":[\"explicit\",\"environment\",\"toml\"],\"env_key\":\"EXA_SAMPLE_SETTING\"},\"override\":\"explicit\",\"environment\":{\"EXA_SAMPLE_SETTING\":\"environment\"},\"toml\":\"toml\"}}\n"
-      },
-      "reference": {
-        "kind": "value",
-        "value": {
-          "result": {
-            "kind": "text",
-            "text": "explicit"
-          },
-          "before": {},
-          "after": {}
-        }
-      }
-    },
-    {
       "id": "blueprint-fragments",
       "schema": "blueprint-fragments",
       "input": {

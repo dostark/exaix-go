@@ -64,7 +64,7 @@ func (s *memoryRunStore) WriteRunFile(_ context.Context, name string, data []byt
 
 func (s *memoryRunStore) EnsureRunDir(context.Context, string) error { return nil }
 
-func (s *memoryRunStore) RemoveRunFile(_ context.Context, name string) error {
+func (s *memoryRunStore) RemoveRunTemp(_ context.Context, name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, found := s.files[name]; !found {
@@ -74,13 +74,15 @@ func (s *memoryRunStore) RemoveRunFile(_ context.Context, name string) error {
 	return nil
 }
 
-func (s *memoryRunStore) WithWriterLock(ctx context.Context, fn func() error) error {
+func (s *memoryRunStore) WithWriterLock(
+	ctx context.Context, fn func(context.Context, platform.RunRecoveryFiles) error,
+) error {
 	s.lock.Lock()
 	defer s.lock.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return fn()
+	return fn(ctx, s)
 }
 
 func newRecoveryDirectory(t *testing.T) (*l1.RunDirectory, *memoryRunStore) {
@@ -107,6 +109,16 @@ func publishRunSlot(t *testing.T, directory *l1.RunDirectory, kind, item, conten
 }
 
 func newRealRecoveryDirectory(t *testing.T, dir string) (*l1.RunDirectory, *platform.RunRoot) {
+	t.Helper()
+	_, store := openRealRecoveryRoot(t, dir)
+	run, err := l1.NewRunDirectory("run-1", store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return run, store
+}
+
+func openRealRecoveryRoot(t *testing.T, dir string) (*platform.ScopedRoots, *platform.RunRoot) {
 	t.Helper()
 	roots := platform.NewScopedRoots()
 	t.Cleanup(func() { _ = roots.Close() })
@@ -137,11 +149,7 @@ func newRealRecoveryDirectory(t *testing.T, dir string) (*l1.RunDirectory, *plat
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := l1.NewRunDirectory("run-1", store)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return run, store
+	return roots, store
 }
 
 func TestRunRecoveryOnRealRoot(t *testing.T) {
@@ -149,39 +157,173 @@ func TestRunRecoveryOnRealRoot(t *testing.T) {
 	run, _ := newRealRecoveryDirectory(t, dir)
 	published := publishRunSlot(t, run, l1.RunSlotPlan, "item-a", "alpha")
 	objects := dir + "/runs/run-1/objects"
-	if err := os.WriteFile(objects+"/.publish-deadbeef", []byte("partial"), 0o600); err != nil {
+	if err := os.WriteFile(objects+"/.publish-deadbeefdeadbeef", []byte("partial"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(objects+"/.foreign-file", []byte("foreign"), 0o600); err != nil {
+	if err := os.WriteFile(objects+"/.publish-foreign", []byte("foreign"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	orphan := strings.Repeat("c", 64)
 	if err := os.WriteFile(objects+"/"+orphan, []byte("orphan"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	result, err := run.RecoverRunContent(t.Context())
+	result, err := run.RecoverRunContent(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(result.RemovedTemps, []string{".publish-deadbeef"}) {
+	if !slices.Equal(result.RemovedTemps, []string{".publish-deadbeefdeadbeef"}) {
 		t.Errorf("removed = %v, want the owned temporary", result.RemovedTemps)
 	}
 	if !slices.Equal(result.Orphans, []string{orphan}) {
 		t.Errorf("orphans = %v, want the unreferenced object", result.Orphans)
 	}
-	if _, statErr := os.Stat(objects + "/.foreign-file"); statErr != nil {
+	if _, statErr := os.Stat(objects + "/.publish-foreign"); statErr != nil {
 		t.Error("recovery removed a foreign file")
 	}
 	if removeErr := os.Remove(objects + "/" + published.Digest); removeErr != nil {
 		t.Fatal(removeErr)
 	}
-	result, err = run.RecoverRunContent(t.Context())
+	result, err = run.RecoverRunContent(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	wantIncomplete := []string{"objects/" + published.Digest}
 	if !slices.Equal(result.Incomplete, wantIncomplete) {
 		t.Errorf("incomplete = %v, want the missing object", result.Incomplete)
+	}
+}
+
+func TestRunRecoveryRefusesCompletedFileRemoval(t *testing.T) {
+	dir := t.TempDir()
+	run, store := newRealRecoveryDirectory(t, dir)
+	published := publishRunSlot(t, run, l1.RunSlotPlan, "item-a", "alpha")
+	for _, path := range []string{
+		"runs/run-1/slots/plan/item-a", "runs/run-1/objects/" + published.Digest,
+	} {
+		if err := store.RemoveRunTemp(t.Context(), path); !errors.Is(err, platform.ErrInvalidPublication) {
+			t.Errorf("removal error = %v, want an invalid temporary name", err)
+		}
+		if _, err := store.ReadRunFile(t.Context(), path); err != nil {
+			t.Errorf("completed file was lost: %v", err)
+		}
+	}
+	const temporaryLink = "runs/run-1/objects/.publish-aaaaaaaaaaaaaaaa"
+	if err := os.Symlink(published.Digest, dir+"/"+temporaryLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RemoveRunTemp(t.Context(), temporaryLink); err == nil {
+		t.Fatal("the temporary removal API accepted a symbolic link")
+	}
+	if _, err := os.Lstat(dir + "/" + temporaryLink); err != nil {
+		t.Fatalf("the symbolic link changed: %v", err)
+	}
+}
+
+type recoveryJournal []l1.RunRecoveryReference
+
+func (j recoveryJournal) RunReferences(_ context.Context, _ string) ([]l1.RunRecoveryReference, error) {
+	return j, nil
+}
+
+func TestRunRecoveryReportsMissingJournalReference(t *testing.T) {
+	run, _ := newRealRecoveryDirectory(t, t.TempDir())
+	published := publishRunSlot(t, run, l1.RunSlotPlan, "recorded", "alpha")
+	publishRunSlot(t, run, l1.RunSlotPlan, "unrecorded", "beta")
+	recorded := l1.RunSlot{Kind: l1.RunSlotPlan, Item: "recorded"}
+	missing := l1.RunSlot{Kind: l1.RunSlotPlan, Item: "missing"}
+	unrecorded := l1.RunSlot{Kind: l1.RunSlotPlan, Item: "unrecorded"}
+	journal := recoveryJournal{{Slot: recorded, Digest: published.Digest}, {Slot: missing, Digest: published.Digest}}
+	result, err := run.RecoverRunContent(t.Context(), journal)
+	if err != nil || !slices.Equal(result.IncompleteJournal, []l1.RunSlot{missing, unrecorded}) {
+		t.Fatalf("journal = %+v, error = %v; want the missing slot and unrecorded publication", result, err)
+	}
+}
+
+type pausedRecovery struct {
+	*platform.RunRoot
+	barrier *recoveryRemovalBarrier
+}
+
+func (s pausedRecovery) WithWriterLock(
+	ctx context.Context, fn func(context.Context, platform.RunRecoveryFiles) error,
+) error {
+	return s.RunRoot.WithWriterLock(ctx, func(recoveryCtx context.Context, files platform.RunRecoveryFiles) error {
+		s.barrier.RunRecoveryFiles = files
+		return fn(recoveryCtx, s.barrier)
+	})
+}
+
+type recoveryRemovalBarrier struct {
+	platform.RunRecoveryFiles
+	started  chan struct{}
+	canceled chan struct{}
+	release  chan struct{}
+}
+
+func (b *recoveryRemovalBarrier) RemoveRunTemp(ctx context.Context, _ string) error {
+	close(b.started)
+	<-ctx.Done()
+	close(b.canceled)
+	<-b.release
+	return ctx.Err()
+}
+
+func TestRunRecoveryHoldsLeaseThroughRemoval(t *testing.T) {
+	dir := t.TempDir()
+	roots, store := openRealRecoveryRoot(t, dir)
+	barrier := &recoveryRemovalBarrier{
+		started: make(chan struct{}), canceled: make(chan struct{}), release: make(chan struct{}),
+	}
+	run, err := l1.NewRunDirectory("run-1", pausedRecovery{RunRoot: store, barrier: barrier})
+	if err != nil {
+		t.Fatal(err)
+	}
+	publishRunSlot(t, run, l1.RunSlotPlan, "item-a", "alpha")
+	const name = "runs/run-1/objects/.publish-deadbeefdeadbeef"
+	if err := os.WriteFile(dir+"/"+name, []byte("partial"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	releaseBarrier := sync.OnceFunc(func() { close(barrier.release) })
+	defer releaseBarrier()
+	recovered := make(chan error, 1)
+	go func() {
+		_, recoverErr := run.RecoverRunContent(ctx, nil)
+		recovered <- recoverErr
+	}()
+	select {
+	case <-barrier.started:
+	case <-ctx.Done():
+		t.Fatal("recovery did not reach removal")
+	}
+	revoked := make(chan error, 1)
+	go func() { revoked <- roots.Revoke("tenant-1", "run-1") }()
+	select {
+	case <-barrier.canceled:
+		if ctx.Err() != nil {
+			t.Fatal("the caller deadline expired before revocation canceled recovery")
+		}
+	case <-ctx.Done():
+		t.Fatal("revocation did not cancel recovery")
+	}
+	select {
+	case err := <-revoked:
+		t.Fatalf("revocation completed during removal: %v", err)
+	default:
+	}
+	releaseBarrier()
+	if err := <-recovered; !errors.Is(err, context.Canceled) {
+		t.Errorf("recovery error = %v, want cancellation", err)
+	}
+	if err := <-revoked; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run.RecoverRunContent(t.Context(), nil); !errors.Is(err, platform.ErrAccessDenied) {
+		t.Errorf("recovery after revocation returned %v", err)
+	}
+	if _, err := os.Stat(dir + "/" + name); err != nil {
+		t.Errorf("the canceled recovery changed the temporary: %v", err)
 	}
 }
 
@@ -203,7 +345,7 @@ func checkRecoveryProfile(t *testing.T, dir string) {
 	t.Logf("host recovery profile: %s", profile)
 	run, _ := newRealRecoveryDirectory(t, dir)
 	publishRunSlot(t, run, l1.RunSlotSummary, "item-a", "profile")
-	if _, err := run.RecoverRunContent(t.Context()); err != nil {
+	if _, err := run.RecoverRunContent(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -240,14 +382,14 @@ func TestRunContentRecoveryRequiresCommittedBytes(t *testing.T) {
 		t.Fatal("the descriptor was not stored")
 	}
 
-	store.files["runs/run-1/objects/.publish-aaaa"] = []byte("partial")
+	store.files["runs/run-1/objects/.publish-aaaaaaaaaaaaaaaa"] = []byte("partial")
 	orphanDigest := strings.Repeat("b", 64)
 	store.files["runs/run-1/objects/"+orphanDigest] = []byte("orphan")
-	result, err := directory.RecoverRunContent(t.Context())
+	result, err := directory.RecoverRunContent(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(result.RemovedTemps, []string{".publish-aaaa"}) {
+	if !slices.Equal(result.RemovedTemps, []string{".publish-aaaaaaaaaaaaaaaa"}) {
 		t.Errorf("removed = %v, want only the owned temporary", result.RemovedTemps)
 	}
 	if !slices.Equal(result.Orphans, []string{orphanDigest}) {
@@ -264,7 +406,7 @@ func TestRunContentRecoveryRequiresCommittedBytes(t *testing.T) {
 	}
 
 	delete(store.files, object)
-	result, err = directory.RecoverRunContent(t.Context())
+	result, err = directory.RecoverRunContent(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +414,7 @@ func TestRunContentRecoveryRequiresCommittedBytes(t *testing.T) {
 		t.Errorf("incomplete = %v, want the missing object", result.Incomplete)
 	}
 	store.files[object] = []byte("corrupt")
-	result, err = directory.RecoverRunContent(t.Context())
+	result, err = directory.RecoverRunContent(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -297,7 +439,7 @@ func TestRunContentRecoveryKeepsCommittedSlotsAndRefusesConflicts(t *testing.T) 
 		t.Fatalf("error = %v, want conflict", conflictErr)
 	}
 	before := cloneRunFiles(store.files)
-	recovered, err := directory.RecoverRunContent(t.Context())
+	recovered, err := directory.RecoverRunContent(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,11 +463,13 @@ type blockingRunStore struct {
 	release chan struct{}
 }
 
-func (s *blockingRunStore) WithWriterLock(ctx context.Context, fn func() error) error {
+func (s *blockingRunStore) WithWriterLock(
+	ctx context.Context, fn func(context.Context, platform.RunRecoveryFiles) error,
+) error {
 	close(s.started)
 	select {
 	case <-s.release:
-		return fn()
+		return fn(ctx, s)
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -333,7 +477,7 @@ func (s *blockingRunStore) WithWriterLock(ctx context.Context, fn func() error) 
 
 func TestRunRecoveryWaitsForLiveWriter(t *testing.T) {
 	base := newMemoryRunStore()
-	base.files["runs/run-1/objects/.publish-live"] = []byte("live")
+	base.files["runs/run-1/objects/.publish-1111111111111111"] = []byte("live")
 	base.files["runs/run-1/objects/.foreign-file"] = []byte("foreign")
 	store := &blockingRunStore{memoryRunStore: base, started: make(chan struct{}), release: make(chan struct{})}
 	directory, err := l1.NewRunDirectory("run-1", store)
@@ -342,7 +486,7 @@ func TestRunRecoveryWaitsForLiveWriter(t *testing.T) {
 	}
 	done := make(chan l1.RunRecoveryResult, 1)
 	go func() {
-		result, recoverErr := directory.RecoverRunContent(t.Context())
+		result, recoverErr := directory.RecoverRunContent(t.Context(), nil)
 		if recoverErr != nil {
 			t.Errorf("recover: %v", recoverErr)
 		}
@@ -360,7 +504,7 @@ func TestRunRecoveryWaitsForLiveWriter(t *testing.T) {
 	}
 	close(store.release)
 	result := <-done
-	if !slices.Equal(result.RemovedTemps, []string{".publish-live"}) {
+	if !slices.Equal(result.RemovedTemps, []string{".publish-1111111111111111"}) {
 		t.Errorf("removed = %v, want only the owned temporary", result.RemovedTemps)
 	}
 	if _, found := base.files["runs/run-1/objects/.foreign-file"]; !found {
@@ -370,23 +514,25 @@ func TestRunRecoveryWaitsForLiveWriter(t *testing.T) {
 
 type canceledRunStore struct{ *memoryRunStore }
 
-func (s *canceledRunStore) WithWriterLock(ctx context.Context, _ func() error) error {
+func (s *canceledRunStore) WithWriterLock(
+	ctx context.Context, _ func(context.Context, platform.RunRecoveryFiles) error,
+) error {
 	return ctx.Err()
 }
 
 func TestRunRecoveryCancellationLeavesState(t *testing.T) {
 	base := newMemoryRunStore()
-	base.files["runs/run-1/objects/.publish-live"] = []byte("live")
+	base.files["runs/run-1/objects/.publish-1111111111111111"] = []byte("live")
 	directory, err := l1.NewRunDirectory("run-1", &canceledRunStore{memoryRunStore: base})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := directory.RecoverRunContent(ctx); !errors.Is(err, context.Canceled) {
+	if _, err := directory.RecoverRunContent(ctx, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("error = %v, want cancellation", err)
 	}
-	if _, found := base.files["runs/run-1/objects/.publish-live"]; !found {
+	if _, found := base.files["runs/run-1/objects/.publish-1111111111111111"]; !found {
 		t.Error("cancellation removed the temporary")
 	}
 }

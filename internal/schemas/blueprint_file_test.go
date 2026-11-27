@@ -36,7 +36,7 @@ func TestRuntimeBlueprintFrontmatterAppliesDefaultsToAnEmptyObject(t *testing.T)
 }
 
 func TestRuntimeBlueprintFrontmatterKeepsAuthoredValuesAndRuntimeOnlyFields(t *testing.T) {
-	got, err := decodeRuntime(t, `
+	const document = `
 agent_role: explicit-agent
 name: Explicit Agent
 model: ""
@@ -66,7 +66,8 @@ session_delegate:
   enabled: true
   tool: claude
   extra_key: kept
-`)
+`
+	got, err := schemas.DecodeRuntimeBlueprintFrontmatter([]byte(document), schemas.DefaultLimits())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +109,8 @@ func checkAccessDeclarations(t *testing.T, got schemas.RuntimeBlueprintFrontmatt
 }
 
 func TestRuntimeBlueprintFrontmatterListsUnknownKeysInSortedOrderWithoutTheirValues(t *testing.T) {
-	got, err := decodeRuntime(t, "zeta: secret-value\nname: Named\nalpha: 2\n")
+	const document = "zeta: secret-value\nname: Named\nalpha: 2\n"
+	got, err := schemas.DecodeRuntimeBlueprintFrontmatter([]byte(document), schemas.DefaultLimits())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +151,7 @@ func TestRuntimeBlueprintFrontmatterRejectionsNameTheFieldPaths(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := decodeRuntime(t, tt.input)
+			_, err := schemas.DecodeRuntimeBlueprintFrontmatter([]byte(tt.input), schemas.DefaultLimits())
 			invalid, ok := errors.AsType[*schemas.ValidationError](err)
 			if !ok {
 				t.Fatalf("error = %v, want a validation error", err)

@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -162,6 +164,61 @@ func publishedCoreL1Suite(t *testing.T) suite {
 		t.Fatal(err)
 	}
 	return loaded
+}
+
+func TestCoreL1ReceiptRejectsAnotherSuite(t *testing.T) {
+	directory := filepath.Join(repoRoot(t), "testdata", "conformance", "acceptance-bullets")
+	var out bytes.Buffer
+	err := replayCoreL1Receipt(directory, nil, subjects(), &out)
+	if err == nil || out.Len() != 0 {
+		t.Fatalf("receipt left output %q and error %v; want a refusal with no output", out.String(), err)
+	}
+}
+
+func TestCoreL1ReceiptListsOnlyPresentObservationKeys(t *testing.T) {
+	receipt := buildCoreL1Receipt(publishedCoreL1Suite(t))
+	for _, item := range receipt.Cases {
+		switch item.ID {
+		case "journal-chained-rows", "process-request-outcomes":
+			if !slices.Equal(item.Observed, []string{"value.result"}) {
+				t.Errorf("%s observes %v, want only the result", item.ID, item.Observed)
+			}
+		case "blueprint-fragments":
+			want := []string{"value.result", "value.before", "value.after"}
+			if !slices.Equal(item.Observed, want) {
+				t.Errorf("%s observes %v, want %v", item.ID, item.Observed, want)
+			}
+		}
+	}
+}
+
+func TestCoreL1PublishedCasesAreIndependentlyCaptured(t *testing.T) {
+	published := publishedCoreL1Suite(t)
+	if published.Reference.Parent != expectedParent || published.Reference.Lockfile != expectedLockfile {
+		t.Fatalf("publication reference = %+v", published.Reference)
+	}
+	const pinnedCaseCount = 35
+	if len(published.Cases) != pinnedCaseCount {
+		t.Fatalf("published %d cases, want %d pinned observations", len(published.Cases), pinnedCaseCount)
+	}
+	recorded := map[string]suiteCase{}
+	for _, item := range loadCoreL1Suite(t).Cases {
+		recorded[item.ID] = item
+	}
+	if len(recorded) != pinnedCaseCount {
+		t.Fatalf("the recorder supplied %d cases, want %d", len(recorded), pinnedCaseCount)
+	}
+	for _, item := range published.Cases {
+		switch item.ID {
+		case "config-startup-precedence", "blueprint-effective-access":
+			t.Errorf("published Go spec as a pinned case: %s", item.ID)
+		}
+		source, found := recorded[item.ID]
+		if !found || source.Schema != item.Schema || source.Input != item.Input ||
+			describe(source.Reference) != describe(item.Reference) || item.Go != nil {
+			t.Errorf("published case %s differs from the captured reference", item.ID)
+		}
+	}
 }
 
 func TestCoreL1RequiredReplayRejectsSkippedCases(t *testing.T) {

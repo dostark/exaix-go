@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -202,26 +203,23 @@ func coreL1CloseFixture(t *testing.T) (inventory, context) {
 	paths := exampleContextPaths(root)
 	paths.exports = filepath.Join(dir, "core-l1_exports.json")
 	paths.evidence = filepath.Join(dir, "core_l1_evidence.json")
-	paths.tests = filepath.Join(root, "internal", "core", "l1")
+	paths.tests = strings.Join([]string{
+		filepath.Join(root, "internal", "core", "l1"),
+		filepath.Join(root, "internal", "core", "l0"),
+		filepath.Join(root, "internal", "schemas"),
+	}, ",")
 	ctx, err := loadContext(paths)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx.coreL1Receipt = coreL1ReplayReceipt{
-		Suite: areaCoreL1, Generation: ctx.evidence.Entries[0].Generation,
-		Cases: []coreL1ReceiptCase{},
+	selector := filepath.Join(root, "testdata", "conformance", areaCoreL1, "suite.json")
+	ctx.coreL1Manifest, err = loadCoreL1Manifest(selector)
+	if err != nil {
+		t.Fatal(err)
 	}
-	seen := map[string]bool{}
-	for _, row := range ctx.evidence.Entries {
-		if row.CaseID == "" || seen[row.CaseID] {
-			continue
-		}
-		seen[row.CaseID] = true
-		ctx.coreL1Receipt.Cases = append(ctx.coreL1Receipt.Cases, coreL1ReceiptCase{
-			ID:     row.CaseID,
-			SHA256: row.CaseDigest,
-		})
-	}
+	ctx.coreL1Receipt = ctx.coreL1Manifest
+	ctx.coreL1Receipt.Cases = slices.Clone(ctx.coreL1Manifest.Cases)
+	ctx.coreL1Assertions = ctx.tests
 	ctx.specs = map[string]bool{
 		"TestRunContentPublicationIsImmutable":      true,
 		"TestProtectedEffectEvaluatesExactDispatch": true,
@@ -260,6 +258,15 @@ func TestCoreL1CloseBindsNamedEvidence(t *testing.T) {
 			ctx.evidence.Entries[0].Handoff = ""
 		}, "needs a Stage 4 handoff"},
 		{"zero case", func(_ *inventory, ctx *context) { ctx.coreL1Receipt.Cases = nil }, "invalid"},
+		{"unrelated test", func(_ *inventory, ctx *context) {
+			ctx.evidence.Entries[0].AssertionTest = "TestConfigLoadResolvesAuthoredRoot"
+		}, "needs a named assertion test"},
+		{"test output absent", func(_ *inventory, ctx *context) {
+			ctx.coreL1Assertions = nil
+		}, "named assertion test must pass"},
+		{"receipt digest substituted", func(_ *inventory, ctx *context) {
+			ctx.coreL1Receipt.Cases[0].SHA256 = strings.Repeat("0", 64)
+		}, "does not match the selected manifest"},
 		{"bad omission", func(_ *inventory, ctx *context) {
 			ctx.evidence.Entries = ctx.evidence.Entries[1:]
 		}, "has no evidence row"},
@@ -271,6 +278,45 @@ func TestCoreL1CloseBindsNamedEvidence(t *testing.T) {
 			problems := validate(inv, ctx, closeMode)
 			if !has(problems, tc.want) {
 				t.Fatalf("want %q in %v", tc.want, problems)
+			}
+		})
+	}
+}
+
+func TestCoreL1CloseRejectsAnUnrelatedCase(t *testing.T) {
+	inv, ctx := coreL1CloseFixture(t)
+	row := &ctx.evidence.Entries[0]
+	for _, item := range ctx.coreL1Receipt.Cases {
+		if item.ID == "process-request-outcomes" {
+			row.CaseID, row.CaseDigest = item.ID, item.SHA256
+		}
+	}
+	if problems := validate(inv, ctx, closeMode); !has(problems, "does not match the inventory case") {
+		t.Fatalf("expected unrelated case rejection, got %v", problems)
+	}
+}
+
+func TestCoreL1CloseRequiresANamedAssertionTest(t *testing.T) {
+	inv, ctx := coreL1CloseFixture(t)
+	ctx.evidence.Entries[0].AssertionTest = ""
+	if problems := validate(inv, ctx, closeMode); !has(problems, "needs a named assertion test") {
+		t.Fatalf("expected missing assertion test rejection, got %v", problems)
+	}
+}
+
+func TestCoreL1CloseRejectsAPartialReceipt(t *testing.T) {
+	inv, ctx := coreL1CloseFixture(t)
+	for _, id := range []string{"prompt-budget-disabled", "config-explicit-root"} {
+		t.Run(id, func(t *testing.T) {
+			candidate := ctx
+			candidate.coreL1Receipt.Cases = nil
+			for _, item := range ctx.coreL1Receipt.Cases {
+				if item.ID != id {
+					candidate.coreL1Receipt.Cases = append(candidate.coreL1Receipt.Cases, item)
+				}
+			}
+			if problems := validate(inv, candidate, closeMode); !has(problems, "does not match the selected manifest") {
+				t.Fatalf("expected partial receipt rejection, got %v", problems)
 			}
 		})
 	}

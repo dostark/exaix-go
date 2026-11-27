@@ -215,7 +215,9 @@ Both commands read the flag declarations without loading inventory data.
 <!-- BEGIN inventory flags -->
 | Flag | Default | Purpose |
 | --- | --- | --- |
+| `-core-l1-assertions` | <code></code> | core-l1 assertion results from go test -json |
 | `-core-l1-evidence` | [port/inventory/core_l1_evidence.json](../port/inventory/core_l1_evidence.json) | core-l1 executed evidence |
+| `-core-l1-manifest` | <code></code> | core-l1 selector for the published manifest |
 | `-evidence` | [port/inventory/schema_evidence.json](../port/inventory/schema_evidence.json) | schemas behavior evidence |
 | `-exports` | [port/inventory/reference_exports.json](../port/inventory/reference_exports.json) | frozen export list |
 | `-harness` | [internal/schemas/testdata/sensitivity/harness_schemas.json](../internal/schemas/testdata/sensitivity/harness_schemas.json) | schemas property-test subjects |
@@ -387,8 +389,9 @@ is absent or its case digests do not match the manifest.
 
 `go run ./tools/conformance --receipt testdata/conformance/core-l1` writes one JSON
 receipt after a successful replay. It names the selected generation, the pinned parent
-and lockfile, and every executed case with its digest and matched observation keys.
-A partial or failed replay writes no receipt.
+and lockfile, and every executed case with its digest and `observed_keys`. The keys
+include the result and any non-empty before or after tree matched in replay. The
+command writes a receipt only after all 35 required `core-l1` cases pass.
 
 The parent publishes a generation with `deno run -A scripts/go_port/conformance/publish_core_l1.ts`.
 The locked flow writes the generation first and the selector last, so an interrupted
@@ -405,15 +408,17 @@ pass on it. An unqualified profile refuses publication before I/O.
 ## Layer 1 inventory evidence
 
 `make inventory-close` runs the strict `core-l1` replay into a private temporary
-file and passes the receipt to the Layer 1 close command. The close command reads
-[port/inventory/core_l1_evidence.json](../port/inventory/core_l1_evidence.json) and binds every keep row to the exact source
-identity, Go target, suite, selected generation, executed case, case digest, named
-assertion, owner and Stage 4 handoff. A redesign row names its replacement and a
-passing Go spec test.
+file. It also runs the Go assertion tests and passes their results to the close command.
+The close command checks the replay receipt against the manifest selected by
+`-core-l1-manifest`. It reads
+[port/inventory/core_l1_evidence.json](../port/inventory/core_l1_evidence.json) and
+checks that each keep row names the classified Go target and a passing assertion test
+that exercises the target. Rows with pinned observations also name the exact replay
+case and digest. Startup registry rules use named Go spec tests. A redesign row names
+its replacement and a passing Go spec test.
 
-The close rejects a stale generation, a substituted case digest, an unexecuted
-case, an unrelated assertion, a wrong owner, a missing handoff and a missing row.
-Earlier area evidence and close commands keep their wire format.
+The close rejects a stale generation, a partial or substituted receipt, an unrelated
+case or assertion, a wrong owner, a missing handoff and a missing row.
 
 ## Targets
 

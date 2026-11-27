@@ -88,7 +88,10 @@ func TestContextCardAfterTreeMatchesReference(t *testing.T) {
 	access := &memoryCardAccess{root: root}
 	observer := &recordingCardObserver{}
 	binding := cardBinding(access)
-	input := cardInput()
+	input := l1.PortalCardInput{
+		PortalID: "portal-1", Alias: "live-portal", Path: "Portals/live",
+		TechStack: []string{"Go", "Deno"},
+	}
 	created, err := l1.WriteContextCard(t.Context(), input, binding, "trace-card", observer)
 	if err != nil {
 		t.Fatal(err)

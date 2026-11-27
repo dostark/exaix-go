@@ -40,6 +40,13 @@ func newAccessFixture(t *testing.T) accessFixture {
 
 func openAccessConsumer(t *testing.T, access l1.BlueprintAccess, fixture accessFixture) *l1.BlueprintAccessConsumer {
 	t.Helper()
+	return openAccessConsumerAtGeneration(t, access, fixture, access.Generation)
+}
+
+func openAccessConsumerAtGeneration(
+	t *testing.T, access l1.BlueprintAccess, fixture accessFixture, generation uint64,
+) *l1.BlueprintAccessConsumer {
+	t.Helper()
 	roots := platform.NewScopedRoots()
 	t.Cleanup(func() { _ = roots.Close() })
 	grant := platform.RootGrant{
@@ -47,12 +54,12 @@ func openAccessConsumer(t *testing.T, access l1.BlueprintAccess, fixture accessF
 		Operations: []platform.Operation{
 			platform.OperationRead, platform.OperationWrite, platform.OperationPublish,
 		},
-		Generation: access.Generation, Profile: platform.QualifiedProfile("private-fixture"),
+		Generation: generation, Profile: platform.QualifiedProfile("private-fixture"),
 	}
 	if err := roots.Activate(grant, filepath.Dir(fixture.path)); err != nil {
 		t.Fatal(err)
 	}
-	request := platform.AccessRequest{Tenant: "tenant-a", Resource: "agent", Generation: access.Generation}
+	request := platform.AccessRequest{Tenant: "tenant-a", Resource: "agent", Generation: generation}
 	reader, err := roots.Reader(request)
 	if err != nil {
 		t.Fatal(err)
@@ -66,6 +73,97 @@ func openAccessConsumer(t *testing.T, access l1.BlueprintAccess, fixture accessF
 		t.Fatal(err)
 	}
 	return consumer
+}
+
+func TestBlueprintAccessEmptyBaseKeepsNoTools(t *testing.T) {
+	grant := accessGrant()
+	declared := loadAccessBlueprint(t,
+		"---\ncapabilities: [write_file]\npermitted_tools: [read_file, write_file]\n---\nBody", grant.Role)
+	for _, tools := range [][]string{nil, {}} {
+		grant.Tools = tools
+		for _, loaded := range []*l1.LoadedBlueprint{nil, declared} {
+			access, err := l1.ResolveBlueprintAccess(loaded, grant)
+			if err != nil || len(access.PermittedTools) != 0 || access.Write {
+				t.Errorf("access = %+v, error = %v; want no tools or writes", access, err)
+			}
+		}
+	}
+}
+
+func TestBlueprintAccessStaleWriterIsDenied(t *testing.T) {
+	grant := accessGrant()
+	loaded := loadAccessBlueprint(t, "---\npermitted_tools: [write_file]\n---\nBody", grant.Role)
+	access, err := l1.ResolveBlueprintAccess(loaded, grant)
+	if err != nil || !access.Write {
+		t.Fatalf("access = %+v, error = %v; want write at generation %d", access, err, grant.Generation)
+	}
+	fixture := newAccessFixture(t)
+	consumer := openAccessConsumerAtGeneration(t, access, fixture, grant.Generation-1)
+	if writeErr := consumer.Write(t.Context(), []byte("changed")); !l1.IsBlueprintAccessError(writeErr) {
+		t.Errorf("write error = %v, want a denial", writeErr)
+	}
+	after, err := os.ReadFile(fixture.path)
+	if err != nil || string(after) != "original" {
+		t.Fatalf("file = %q, %v; want unchanged", after, err)
+	}
+}
+
+func TestCoreL1GoSpecCasesRemainCovered(t *testing.T) {
+	t.Run("config startup precedence", checkStartupSourcePrecedence)
+	t.Run("effective Blueprint access", checkEffectiveBlueprintAccess)
+}
+
+func checkStartupSourcePrecedence(t *testing.T) {
+	t.Helper()
+	registry := l1.NewConfigRegistry()
+	const key = "sample.setting"
+	const envKey = "EXA_SAMPLE_SETTING"
+	err := registry.Register(l1.ConfigDefinition{
+		Key: key, Description: "Sample setting", EnvKey: envKey, Value: l1.TextValue("registered"),
+		Sources: l1.SourceExplicitOverride | l1.SourceBootEnvironment | l1.SourceAuthoredTOML,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	explicit := "explicit"
+	sources := l1.ConfigSources{
+		Overrides:   []l1.ConfigOverride{{Key: key, Value: &explicit}},
+		Environment: fakeEnv{envKey: "environment"},
+		TOML:        map[string]l1.ConfigValue{key: l1.TextValue("toml")},
+	}
+	for _, want := range []string{"explicit", "environment", "toml", "registered"} {
+		got, resolveErr := registry.Resolve(key, sources)
+		if resolveErr != nil || got != l1.TextValue(want) {
+			t.Fatalf("resolved value = %+v, error = %v; want %q", got, resolveErr, want)
+		}
+		switch want {
+		case "explicit":
+			sources.Overrides = nil
+		case "environment":
+			sources.Environment = nil
+		case "toml":
+			sources.TOML = nil
+		}
+	}
+}
+
+func checkEffectiveBlueprintAccess(t *testing.T) {
+	t.Helper()
+	grant := accessGrant()
+	grant.Tools = []string{"read_file"}
+	loaded := loadAccessBlueprint(t, "---\npermitted_tools: [git_info, read_file]\n---\nBody", grant.Role)
+	access, err := l1.ResolveBlueprintAccess(loaded, grant)
+	if err != nil || !access.ReadOnly || access.Write || !slices.Equal(access.PermittedTools, grant.Tools) {
+		t.Fatalf("access = %+v, error = %v; want the granted read tool only", access, err)
+	}
+	fixture := newAccessFixture(t)
+	consumer := openAccessConsumer(t, access, fixture)
+	if got, readErr := consumer.Read(t.Context(), accessFileName); readErr != nil || string(got) != "original" {
+		t.Fatalf("read = %q, %v; want the original bytes", got, readErr)
+	}
+	if writeErr := consumer.Write(t.Context(), []byte("changed")); !l1.IsBlueprintAccessError(writeErr) {
+		t.Errorf("write error = %v, want a denial", writeErr)
+	}
 }
 
 func loadAccessBlueprint(t *testing.T, content, role string) *l1.LoadedBlueprint {

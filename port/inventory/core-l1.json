@@ -11,7 +11,9 @@
       "reason": "Kept runtime Blueprint loader format, frontmatter validation, and typed result under scoped platform readers (Steps 6, 20, 22).",
       "callers": [],
       "evidence": {
-        "target": "l1.BlueprintLoadError"
+        "target": "l1.BlueprintRejectedError",
+        "assertion_test": "TestBlueprintLoadRejectsRetiredFormat",
+        "case_id": "blueprint-retired-toml"
       },
       "audit": {
         "roots": [
@@ -41,7 +43,9 @@
         "packages/flow/src/agent_composer_adapter.ts"
       ],
       "evidence": {
-        "target": "l1.Blueprint"
+        "target": "l1.LoadedBlueprint",
+        "assertion_test": "TestBlueprintLoadedRoleAndMetadata",
+        "case_id": "blueprint-yaml-optional"
       },
       "step": 6
     },
@@ -63,7 +67,9 @@
         "packages/flow/src/validator.ts"
       ],
       "evidence": {
-        "target": "l1.LoadBlueprint"
+        "target": "l1.BlueprintLoader.Load",
+        "assertion_test": "TestBlueprintLoaderScopesCacheToScopeKeys",
+        "case_id": "blueprint-yaml-optional"
       },
       "step": 6
     },
@@ -81,7 +87,9 @@
         "packages/routing/src/internal_types.ts"
       ],
       "evidence": {
-        "target": "l1.LoadedBlueprint"
+        "target": "l1.LoadedBlueprint",
+        "assertion_test": "TestBlueprintLoadedRoleAndMetadata",
+        "case_id": "blueprint-yaml-optional"
       },
       "step": 6
     },
@@ -94,7 +102,9 @@
       "reason": "Kept runtime Blueprint loader format, frontmatter validation, and typed result under scoped platform readers (Steps 6, 20, 22).",
       "callers": [],
       "evidence": {
-        "target": "l1.UnknownFieldWarning"
+        "target": "schemas.DecodeRuntimeBlueprintFrontmatter",
+        "assertion_test": "TestRuntimeBlueprintFrontmatterListsUnknownKeysInSortedOrderWithoutTheirValues",
+        "case_id": "blueprint-unknown-fields"
       },
       "audit": {
         "roots": [
@@ -115,7 +125,9 @@
       "reason": "Kept runtime Blueprint loader format, frontmatter validation, and typed result under scoped platform readers (Steps 6, 20, 22).",
       "callers": [],
       "evidence": {
-        "target": "schemas.DecodeRuntimeBlueprintFrontmatter"
+        "target": "schemas.DecodeRuntimeBlueprintFrontmatter",
+        "assertion_test": "TestRuntimeBlueprintFrontmatterKeepsAuthoredValuesAndRuntimeOnlyFields",
+        "case_id": "blueprint-yaml-explicit"
       },
       "audit": {
         "roots": [
@@ -136,7 +148,9 @@
       "reason": "Kept runtime Blueprint loader format, frontmatter validation, and typed result under scoped platform readers (Steps 6, 20, 22).",
       "callers": [],
       "evidence": {
-        "target": "l1.LoadBlueprint"
+        "target": "l1.NewBlueprintLoader",
+        "assertion_test": "TestBlueprintLoaderScopesCacheToScopeKeys",
+        "case_id": "blueprint-yaml-optional"
       },
       "audit": {
         "roots": [
@@ -165,7 +179,9 @@
         "packages/testing/src/helpers/services/barrel.ts"
       ],
       "evidence": {
-        "target": "l1.LoadBlueprint"
+        "target": "l1.LoadBlueprint",
+        "assertion_test": "TestBlueprintLoaderUsesTheConfiguredModelThenThePinnedDefault",
+        "case_id": "blueprint-yaml-optional"
       },
       "step": 6
     },
@@ -178,7 +194,9 @@
       "reason": "Kept runtime Blueprint loader format, frontmatter validation, and typed result under scoped platform readers (Steps 6, 20, 22).",
       "callers": [],
       "evidence": {
-        "target": "schemas.DecodeRuntimeBlueprintFrontmatter"
+        "target": "schemas.DecodeRuntimeBlueprintFrontmatter",
+        "assertion_test": "TestRuntimeBlueprintFrontmatterRejectionsNameTheFieldPaths",
+        "case_id": "blueprint-invalid-frontmatter"
       },
       "audit": {
         "roots": [
@@ -929,7 +947,8 @@
         "apps/exactl/src/command_builders/request_actions.ts"
       ],
       "evidence": {
-        "target": "l1.ResolveEffectiveBudgetPolicy"
+        "target": "l1.ResolveEffectiveBudgetPolicy",
+        "assertion_test": "TestResolveEffectiveBudgetPolicyPrecedence"
       },
       "step": 10
     },
@@ -945,7 +964,8 @@
         "packages/ai/src/routing/default_routing_strategy.ts"
       ],
       "evidence": {
-        "target": "l1.IsCIMode"
+        "target": "l1.IsCIMode",
+        "assertion_test": "TestBootEnvironmentModes"
       },
       "step": 10
     },
@@ -967,7 +987,8 @@
         "scripts/dogfood_bootstrap.ts"
       ],
       "evidence": {
-        "target": "l1.IsTestMode"
+        "target": "l1.IsTestMode",
+        "assertion_test": "TestBootEnvironmentModes"
       },
       "step": 10
     },
@@ -1003,7 +1024,8 @@
         "apps/exactl/src/commands/config_commands.ts"
       ],
       "evidence": {
-        "target": "l1.ConfigKeyNotFoundError"
+        "target": "l1.ConfigKeyNotFoundError",
+        "assertion_test": "TestConfigRegistryTypedSourcesAndTiers"
       },
       "step": 10
     },
@@ -1050,7 +1072,9 @@
       "reason": "Kept typed configuration validation error for read-only config check and startup resolution.",
       "callers": [],
       "evidence": {
-        "target": "l1.ConfigError"
+        "target": "schemas.ValidationError",
+        "assertion_test": "TestConfigLoadReturnsTypedFailures",
+        "case_id": "config-invalid-field"
       },
       "audit": {
         "roots": [
@@ -1091,7 +1115,8 @@
       "reason": "Kept default workspace path derivation from resolved system.root.",
       "callers": [],
       "evidence": {
-        "target": "l1.DefaultPaths"
+        "target": "l1.DefaultPaths",
+        "assertion_test": "TestDefaultPathsMatchThePinnedLayout"
       },
       "audit": {
         "roots": [
@@ -1129,7 +1154,8 @@
       "reason": "Kept startup typed configuration registration, bounds, and resolution precedence.",
       "callers": [],
       "evidence": {
-        "target": "l1.ConfigTier"
+        "target": "l1.ConfigTier",
+        "assertion_test": "TestConfigRegistryTypedSourcesAndTiers"
       },
       "audit": {
         "roots": [
@@ -1150,7 +1176,8 @@
       "reason": "Kept startup typed configuration registration, bounds, and resolution precedence.",
       "callers": [],
       "evidence": {
-        "target": "l1.ConfigDefinition"
+        "target": "l1.ConfigDefinition",
+        "assertion_test": "TestConfigRegistryTypedSourcesAndTiers"
       },
       "audit": {
         "roots": [
@@ -1180,7 +1207,8 @@
         "packages/ai-openrouter/src/constants.ts"
       ],
       "evidence": {
-        "target": "l1.ConfigRegistry.Register"
+        "target": "l1.ConfigRegistry.Register",
+        "assertion_test": "TestConfigRegistryTypedSourcesAndTiers"
       },
       "step": 10
     },
@@ -1196,7 +1224,8 @@
         "apps/exactl/src/commands/config_commands.ts"
       ],
       "evidence": {
-        "target": "l1.ConfigRegistry.Resolve"
+        "target": "l1.ConfigRegistry.Resolve",
+        "assertion_test": "TestConfigRegistryResolvesGuardrailTimeout"
       },
       "step": 10
     },
@@ -1215,7 +1244,8 @@
         "packages/schemas/src/flow.ts"
       ],
       "evidence": {
-        "target": "l1.ConfigRegistry.Resolve"
+        "target": "l1.ConfigRegistry.Resolve",
+        "assertion_test": "TestConfigRegistryRejectsInvalidGuardrailTimeout"
       },
       "step": 10
     },
@@ -1228,7 +1258,8 @@
       "reason": "Kept startup typed configuration registration, bounds, and resolution precedence.",
       "callers": [],
       "evidence": {
-        "target": "l1.ConfigRegistry.Resolve"
+        "target": "l1.ConfigRegistry.ResolveTier",
+        "assertion_test": "TestConfigRegistryTypedSourcesAndTiers"
       },
       "audit": {
         "roots": [
@@ -1258,7 +1289,9 @@
         "scripts/run_judge_calibration.ts"
       ],
       "evidence": {
-        "target": "l1.LoadConfigFile"
+        "target": "l1.LoadConfigFile",
+        "assertion_test": "TestConfigLoadResolvesAuthoredRoot",
+        "case_id": "config-explicit-root"
       },
       "step": 3
     },
@@ -1305,7 +1338,9 @@
         "apps/tui/src/services/tui_service_factory.ts"
       ],
       "evidence": {
-        "target": "l1.WriteContextCard"
+        "target": "l1.WriteContextCard",
+        "assertion_test": "TestContextCardAfterTreeMatchesReference",
+        "case_id": "context-card-notes"
       },
       "step": 16
     },
@@ -1327,7 +1362,9 @@
         "apps/tui/tests/renderer_test_utils.ts"
       ],
       "evidence": {
-        "target": "l1.PortalCardInput"
+        "target": "l1.PortalCardInput",
+        "assertion_test": "TestContextCardAfterTreeMatchesReference",
+        "case_id": "context-card-notes"
       },
       "step": 16
     },
@@ -1340,7 +1377,9 @@
       "reason": "Kept independent scoped context-file loader with pinned ordering, truncation, and UTF-16 budget estimate.",
       "callers": [],
       "evidence": {
-        "target": "l1.LoadContext"
+        "target": "l1.LoadContext",
+        "assertion_test": "TestContextLoaderMatchesBudgetAndAfterTree",
+        "case_id": "context-budget-and-order"
       },
       "audit": {
         "roots": [
@@ -1361,7 +1400,9 @@
       "reason": "Kept independent scoped context-file loader with pinned ordering, truncation, and UTF-16 budget estimate.",
       "callers": [],
       "evidence": {
-        "target": "l1.ContextConfig"
+        "target": "l1.ContextConfig",
+        "assertion_test": "TestContextLoaderRejectsAnInvalidConfiguration",
+        "case_id": "context-budget-and-order"
       },
       "audit": {
         "roots": [
@@ -1382,7 +1423,9 @@
       "reason": "Kept independent scoped context-file loader with pinned ordering, truncation, and UTF-16 budget estimate.",
       "callers": [],
       "evidence": {
-        "target": "l1.ContextLoadResult"
+        "target": "l1.ContextLoadResult",
+        "assertion_test": "TestContextLoaderMatchesBudgetAndAfterTree",
+        "case_id": "context-budget-and-order"
       },
       "audit": {
         "roots": [
@@ -1480,7 +1523,9 @@
         "packages/core/mod.ts"
       ],
       "evidence": {
-        "target": "l1.AllowedParentEnvKeys"
+        "target": "l1.AllowedParentEnvKeys",
+        "assertion_test": "TestProcessEnvironmentClassification",
+        "case_id": "process-request-outcomes"
       },
       "step": 12
     },
@@ -1498,7 +1543,9 @@
         "packages/session/src/supervised_launch.ts"
       ],
       "evidence": {
-        "target": "l1.SecretEnvPattern"
+        "target": "l1.SecretEnvPattern",
+        "assertion_test": "TestProcessEnvironmentClassification",
+        "case_id": "process-request-outcomes"
       },
       "step": 12
     },
@@ -1516,7 +1563,9 @@
         "packages/session/src/supervised_launch.ts"
       ],
       "evidence": {
-        "target": "l1.BuildProcessRequest"
+        "target": "l1.BuildChildEnvironment",
+        "assertion_test": "TestBuildChildEnvironmentMatchesThePinnedPolicy",
+        "case_id": "process-request-outcomes"
       },
       "step": 12
     },
@@ -1533,7 +1582,9 @@
         "packages/tool-runtime/src/tool_registry.ts"
       ],
       "evidence": {
-        "target": "l1.BuildProcessRequest"
+        "target": "l1.BuildChildEnvironment",
+        "assertion_test": "TestBuildChildEnvironmentMatchesThePinnedPolicy",
+        "case_id": "process-request-outcomes"
       },
       "step": 12
     },
@@ -1548,7 +1599,9 @@
         "packages/core/mod.ts"
       ],
       "evidence": {
-        "target": "l1.BuildProcessRequest"
+        "target": "l1.IsInjectionEnvVar",
+        "assertion_test": "TestProcessEnvironmentClassification",
+        "case_id": "process-request-outcomes"
       },
       "step": 12
     },
@@ -1597,7 +1650,9 @@
         "packages/core/mod.ts"
       ],
       "evidence": {
-        "target": "l1.ProcessRequest"
+        "target": "l1.ProcessRequest",
+        "assertion_test": "TestSubprocessRequestAndOutputMatchReference",
+        "case_id": "process-request-outcomes"
       },
       "step": 12
     },
@@ -1634,7 +1689,9 @@
         "packages/execution/src/strategies/cli_delegate_strategy.ts"
       ],
       "evidence": {
-        "target": "l1.ProcessRequestError"
+        "target": "l1.ProcessRequestError",
+        "assertion_test": "TestSubprocessRequestRejectsInvalidInputBeforeRecording",
+        "case_id": "process-request-outcomes"
       },
       "step": 12
     },
@@ -1651,7 +1708,9 @@
         "packages/tool-runtime/src/deno_task_runner.ts"
       ],
       "evidence": {
-        "target": "l1.ProcessTimeoutError"
+        "target": "l1.ProcessTimeoutError",
+        "assertion_test": "TestRecordedProcessPreservesTypedTimeout",
+        "case_id": "process-request-outcomes"
       },
       "step": 12
     },
@@ -1739,7 +1798,9 @@
         "apps/exactl/src/init.ts"
       ],
       "evidence": {
-        "target": "l1.EncodeJournalRecord"
+        "target": "l1.EncodeJournalRecord",
+        "assertion_test": "TestJournalRecordsMatchPinnedBytes",
+        "case_id": "journal-chained-rows"
       },
       "step": 4
     },
@@ -1862,7 +1923,9 @@
         "packages/execution/src/execution_context_service.ts"
       ],
       "evidence": {
-        "target": "l0.PromptBudgetInput"
+        "target": "l0.PromptBudgetInput",
+        "assertion_test": "TestPromptBudgetRejectsInvalidInput",
+        "case_id": "prompt-budget-enforced"
       },
       "step": 5
     },
@@ -1884,7 +1947,9 @@
         "packages/execution/src/execution_context_service.ts"
       ],
       "evidence": {
-        "target": "l0.AllocatePromptBudget"
+        "target": "l0.AllocatePromptBudget",
+        "assertion_test": "TestPromptBudgetPreservesAllocationInvariants",
+        "case_id": "prompt-budget-enforced"
       },
       "step": 5
     },

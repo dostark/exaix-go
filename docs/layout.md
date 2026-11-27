@@ -56,33 +56,6 @@ organized by file, one file per domain.
 - **Service interfaces do not live here.** An interface appears in the package of its first
   consumer. [The Layer 0 inventory](../port/inventory/core-l0.json) lists each moved export with its target stage.
 
-### Blueprint fragments
-
-A YAML Blueprint may include a fragment with `{{include:name}}`. Fragments live under
-`Blueprints/Fragments` and use a separate read grant, so an Agents grant cannot read a
-sibling scope. The platform facet rejects a link, a non-regular file and a path outside
-the fragment root at every component.
-
-A fragment name is a relative slash-delimited sequence of portability-safe segments.
-The loader trims the reference, rejects absolute paths, dot segments, backslashes,
-volume names and other hostile inputs before I/O. It allows 16 nested reads along one
-branch, 128 occurrences per load and `schemas.MaxDocumentBytes` for both cumulative
-source bytes and the expanded prompt. Repeated occurrences count. A missing fragment
-or a cycle keeps its marker and adds a redacted warning. Plain Markdown stays
-unexpanded.
-
-### Effective Blueprint access
-
-`l1.ResolveBlueprintAccess` intersects the loaded Blueprint declaration with the trusted
-host grant for one role and generation. A missing Blueprint, an omitted declaration or an
-explicit empty declaration gives the default read-only tool set. A valid declaration may
-only narrow the base grant. It cannot create a write operation, select another role or
-change the generation.
-
-`l1.BlueprintAccessConsumer` applies the effective result to one scoped reader and writer.
-A denied read or write returns a typed refusal before the host capability is called.
-Stage 4 owns role startup and the production tool binding.
-
 ## The core Layer 1 package
 
 `internal/core/l1` loads state through interfaces that it declares. The platform implements them, and a fake
@@ -134,6 +107,34 @@ platform builds the key from the tenant, the canonical directory and the generat
 tenant or generation reads its own files. The cache holds at most `MaxBlueprintCacheEntries` entries and is cleared
 when it is full. Absence and rejections are not cached.
 
+### Blueprint fragments
+
+A YAML Blueprint may include a fragment with `{{include:name}}`. Fragments live under
+`Blueprints/Fragments` and use a separate read grant, so an Agents grant cannot read a
+sibling scope. The platform facet rejects a link, a non-regular file and a path outside
+the fragment root at every component.
+
+A fragment name is a relative slash-delimited sequence of portability-safe segments.
+The loader trims the reference, rejects absolute paths, dot segments, backslashes,
+volume names and other hostile inputs before I/O. It allows 16 nested reads along one
+branch, 128 occurrences per load and `schemas.MaxDocumentBytes` for both cumulative
+source bytes and the expanded prompt. Repeated occurrences count. A missing fragment
+or a cycle keeps its marker and adds a redacted warning. Plain Markdown stays
+unexpanded.
+
+### Effective Blueprint access
+
+`l1.ResolveBlueprintAccess` intersects the loaded Blueprint declaration with the trusted
+host grant for one role and generation. A missing Blueprint, an omitted declaration or an
+explicit empty declaration uses the granted subset of the default read-only tools. A nil
+or empty base tool set grants zero tools. A valid declaration may only narrow the base
+grant and uses the role and generation selected by the host.
+
+`l1.BlueprintAccessConsumer` applies the effective result to one scoped reader and writer.
+A read or write requires the capability's tenant and generation to match the access result.
+A denied read or write returns a typed refusal before calling the host capability.
+Stage 4 owns role startup and the production tool binding.
+
 ### Context files
 
 `l1.LoadContext` reads the requested files through a `ContextFileReader` and assembles them within a token budget.
@@ -165,7 +166,7 @@ each operation, and each capability has one verb.
 | --- | --- | --- |
 | `RootReader` | `Read` | The grant allows `read`. |
 | `RootLister` | `List` | The grant allows `list`. |
-| `RootPublisher` | `Publish`, `WithWriterLock` | The grant allows `publish` and the host qualified the filesystem profile. |
+| `RootPublisher` | `Publish`, `WithWriterLock`, `RemoveTemp` | The grant allows `publish` and the host qualified the filesystem profile. |
 
 A request for a capability names the tenant, the resource and the generation. The platform refuses it with an
 `AccessDeniedError` when the resource is unknown, the generation is not the active one, the grant does not allow the
@@ -187,8 +188,10 @@ be a plain relative name below existing directories. A symlink at any component,
 a name that starts with `.publish-` are refused before any change. The bytes go to a temporary file in the
 destination directory and replace the destination in one rename. A refused publication leaves both trees unchanged.
 
-Publication and recovery of one root share the writer lock. `WithWriterLock` takes it without the generation lease,
-so a long recovery does not block a revocation.
+Publication and recovery of one root share the writer lock. Recovery can cancel while it waits for this lock.
+After it acquires the lock, it holds the generation lease until its file operations finish. Revocation cancels
+the pass and waits for it to exit. The recovery facet then expires. It permits removal only of regular files
+with writer-owned temporary names.
 
 ## The schemas package
 
