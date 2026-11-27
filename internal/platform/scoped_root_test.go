@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -663,5 +664,105 @@ func TestRunWriteRejectsUnqualifiedBackend(t *testing.T) {
 	must(t, err)
 	if len(entries) != 1 {
 		t.Errorf("got %d entries, want the original file only", len(entries))
+	}
+}
+
+func TestScopedRootWriteHonorsContextCancellation(t *testing.T) {
+	dir := fixtureTree(t, map[string]string{"target.txt": "old"})
+	roots := newRoots(t)
+	grant := testGrant(1, OperationRead, OperationWrite, OperationPublish)
+	must(t, roots.Activate(grant, dir))
+	publisher, err := roots.Publisher(testRequest(1))
+	must(t, err)
+	writer, err := roots.Writer(testRequest(1), "target.txt")
+	must(t, err)
+	locked := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- publisher.WithWriterLock(t.Context(), func() error {
+			close(locked)
+			<-release
+			return nil
+		})
+	}()
+	<-locked
+	t.Cleanup(func() {
+		close(release)
+		if err := <-done; err != nil {
+			t.Errorf("WithWriterLock cleanup error: %v", err)
+		}
+	})
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if writeErr := publisher.Write(canceled, "other.txt", []byte("x")); !errors.Is(writeErr, context.Canceled) {
+		t.Errorf("Publisher.Write(canceled) = %v; want context.Canceled", writeErr)
+	}
+	if dirErr := publisher.EnsureDir(canceled, "sub"); !errors.Is(dirErr, context.Canceled) {
+		t.Errorf("Publisher.EnsureDir(canceled) = %v; want context.Canceled", dirErr)
+	}
+	if repErr := writer.Replace(canceled, []byte("new")); !errors.Is(repErr, context.Canceled) {
+		t.Errorf("Writer.Replace(canceled) = %v; want context.Canceled", repErr)
+	}
+}
+
+func TestScopedRootsCleansUpWritersMap(t *testing.T) {
+	dir := t.TempDir()
+	roots := NewScopedRoots()
+	grant := testGrant(1, OperationRead, OperationWrite)
+	must(t, roots.Activate(grant, dir))
+	if len(roots.writers) != 1 {
+		t.Fatalf("writers len = %d; want 1", len(roots.writers))
+	}
+	must(t, roots.Revoke(grant.Tenant, grant.Resource))
+	if len(roots.writers) != 0 {
+		t.Errorf("writers len after Revoke = %d; want 0", len(roots.writers))
+	}
+	must(t, roots.Activate(grant, dir))
+	must(t, roots.Close())
+	if len(roots.writers) != 0 {
+		t.Errorf("writers len after Close = %d; want 0", len(roots.writers))
+	}
+}
+
+func TestRemoveTempRejectsDirectoryTraversalAndSymlink(t *testing.T) {
+	dir := t.TempDir()
+	outside := filepath.Join(t.TempDir(), ".publish-0123456789abcdef")
+	must(t, os.WriteFile(outside, []byte("secret"), 0o600))
+	must(t, os.Mkdir(filepath.Join(dir, ".publish-1111111111111111"), 0o700))
+	must(t, os.Mkdir(filepath.Join(dir, "real"), 0o700))
+	mustSymlink(t, filepath.Join(dir, "real"), filepath.Join(dir, "linkdir"))
+	must(t, os.WriteFile(filepath.Join(dir, "real", ".publish-2222222222222222"), []byte("x"), 0o600))
+	roots := newRoots(t)
+	must(t, roots.Activate(testGrant(1, OperationRead, OperationPublish), dir))
+	publisher, err := roots.Publisher(testRequest(1))
+	must(t, err)
+	for _, bad := range []string{
+		".publish-1111111111111111",
+		"../.publish-0123456789abcdef",
+		"linkdir/.publish-2222222222222222",
+	} {
+		if rmErr := publisher.RemoveTemp(t.Context(), bad); rmErr == nil {
+			t.Errorf("RemoveTemp(%q) succeeded; want error", bad)
+		}
+	}
+	if _, statErr := os.Stat(outside); statErr != nil {
+		t.Errorf("outside file was affected: %v", statErr)
+	}
+}
+
+func TestScopeMatchersReturnFalseForNilHandles(t *testing.T) {
+	if ReaderMatchesScope(nil, testTenant, 1) {
+		t.Error("ReaderMatchesScope(nil, testTenant, 1) = true; want false")
+	}
+	if WriterMatchesScope(nil, testTenant, 1) {
+		t.Error("WriterMatchesScope(nil, testTenant, 1) = true; want false")
+	}
+	nilWriter := NewConfigFileWriter(nil)
+	if _, err := nilWriter.ReadConfigFile(t.Context()); err == nil {
+		t.Error("NewConfigFileWriter(nil).ReadConfigFile() succeeded; want error")
+	}
+	if err := nilWriter.ReplaceConfigFile(t.Context(), []byte("x")); err == nil {
+		t.Error("NewConfigFileWriter(nil).ReplaceConfigFile() succeeded; want error")
 	}
 }

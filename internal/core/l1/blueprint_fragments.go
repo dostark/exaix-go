@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/schemas"
 )
@@ -130,6 +131,9 @@ func (e *fragmentExpander) resolve(name string, stack []string) (string, error) 
 	}
 	if err != nil {
 		return "", &FragmentError{Category: FragmentUnreadable, cause: err}
+	}
+	if !utf8.Valid(data) {
+		return "", &FragmentError{Category: FragmentUnreadable}
 	}
 	e.sourceBytes += len(data)
 	if e.sourceBytes > schemas.MaxDocumentBytes {

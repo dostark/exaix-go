@@ -1023,6 +1023,8 @@ func runCoreL1Card(ctx context.Context, root string, request json.RawMessage) (a
 	memory := spec.Memory
 	if memory == "" {
 		memory = coreL1PortalMemory
+	} else if !validCoreL1SeedPath(memory) {
+		return nil, fmt.Errorf("unsafe card memory path %q", memory)
 	}
 	access := coreL1CardAccess{root: filepath.Join(root, memory, coreL1PortalProject)}
 	binding := l1.ContextCardBinding{

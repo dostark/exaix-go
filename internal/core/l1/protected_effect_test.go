@@ -415,3 +415,24 @@ func TestProtectedEffectAppliesOneRealScopedFile(t *testing.T) {
 		t.Errorf("got %q, want the released bytes", data)
 	}
 }
+
+func TestReleaseAfterAuditRejectsIsolatedReceiptAndChildMismatches(t *testing.T) {
+	adapter, _ := newReleaseFixture(t)
+	cases := map[string]l1.AuditReceipt{
+		"negative sequence": {Sequence: -1},
+		"wrong record id":   {RecordID: "wrong-id", Sequence: 1},
+		"wrong op ref":      {OperationRef: "wrong-op", Sequence: 1},
+	}
+	for name, receipt := range cases {
+		t.Run(name, func(t *testing.T) {
+			order := []string{}
+			effect := &recordingEffect{order: &order}
+			if err := releaseWithReceipt(t, adapter, effect, &order, receipt); err == nil {
+				t.Fatalf("releaseWithReceipt(%s) succeeded; want error", name)
+			}
+			if effect.applied {
+				t.Errorf("%s reached effect", name)
+			}
+		})
+	}
+}

@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/dostark/exaix-go/tools/conformance/corel1"
 )
 
 const coreL1ReferenceDir = "../../internal/core/l1/testdata/reference"
@@ -197,7 +199,7 @@ func TestCoreL1PublishedCasesAreIndependentlyCaptured(t *testing.T) {
 	if published.Reference.Parent != expectedParent || published.Reference.Lockfile != expectedLockfile {
 		t.Fatalf("publication reference = %+v", published.Reference)
 	}
-	const pinnedCaseCount = 35
+	pinnedCaseCount := len(corel1.RequiredCaseIDs())
 	if len(published.Cases) != pinnedCaseCount {
 		t.Fatalf("published %d cases, want %d pinned observations", len(published.Cases), pinnedCaseCount)
 	}
@@ -330,4 +332,21 @@ func loadedGeneration(t *testing.T, directory string) string {
 		t.Fatal(err)
 	}
 	return loaded.Generation
+}
+
+func TestCoreL1CardRejectsEscapingMemoryPath(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "sandbox")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	payload := json.RawMessage(
+		`{"memory":"../escaped","portal":{"portal_id":"p1","alias":"app","path":"/repo","tech_stack":["go"]}}`,
+	)
+	if _, err := runCoreL1Card(t.Context(), root, payload); err == nil {
+		t.Fatal("runCoreL1Card() accepted escaping memory path ../escaped")
+	}
+	escaped := filepath.Join(filepath.Dir(root), "escaped")
+	if _, statErr := os.Stat(escaped); statErr == nil {
+		t.Fatalf("runCoreL1Card() wrote outside replay root at %s", escaped)
+	}
 }

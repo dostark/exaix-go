@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"path"
 	"path/filepath"
@@ -36,6 +37,9 @@ type ConfigFileResult struct {
 // LoadConfigFile reads the named file through the reader and decodes it with the bounded schema decoder.
 // A read failure and a validation failure keep their types for errors.As.
 func LoadConfigFile(ctx context.Context, reader ConfigFileReader, name string) (ConfigFileResult, error) {
+	if reader == nil {
+		return ConfigFileResult{}, errors.New("load config file: missing reader")
+	}
 	raw, err := reader.ReadConfigFile(ctx, name)
 	if err != nil {
 		return ConfigFileResult{}, fmt.Errorf("load config file: %w", err)

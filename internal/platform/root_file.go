@@ -174,9 +174,12 @@ func (r *rootFiles) regularNames(ctx context.Context) ([]string, error) {
 		return nil, classifyRead("", err)
 	}
 	defer func() { _ = dir.Close() }()
-	entries, err := dir.ReadDir(-1)
+	entries, err := dir.ReadDir(MaxListEntries + 1)
 	if err != nil {
 		return nil, classifyRead("", err)
+	}
+	if len(entries) > MaxListEntries {
+		return nil, ErrListTooLarge
 	}
 	names := []string{}
 	for _, entry := range entries {

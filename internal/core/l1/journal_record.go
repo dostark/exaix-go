@@ -23,7 +23,6 @@ const (
 	maxJournalYear      = 9999
 	journalHashHexLen   = 64
 	journalHashJoiner   = "\n"
-	eventSchemaVersion  = 1
 )
 
 // ErrInvalidJournalInput marks input that no journal record can be built from.
@@ -159,7 +158,9 @@ func validateJournalInput(input JournalInput, prevHash string) error {
 }
 
 func validateJournalNumbers(input JournalInput) error {
-	if input.PromptTokens < 0 || input.CompletionTokens < 0 {
+	if input.PromptTokens < 0 || input.CompletionTokens < 0 ||
+		(input.CacheReadTokens != nil && *input.CacheReadTokens < 0) ||
+		(input.CacheCreationTokens != nil && *input.CacheCreationTokens < 0) {
 		return invalidJournal("token counts must not be negative")
 	}
 	if input.CostUSD.State == schemas.StateSet {

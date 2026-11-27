@@ -245,3 +245,13 @@ func checkEnsureInvalidExisting(t *testing.T) {
 		t.Error("an invalid document was replaced")
 	}
 }
+
+func TestConfigWriteRejectsNilStore(t *testing.T) {
+	if err := l1.EnsureConfigFile(t.Context(), nil); err == nil {
+		t.Error("EnsureConfigFile(nil) succeeded; want error")
+	}
+	entry := l1.PortalConfigEntry{Alias: "app", TargetPath: "Portals/app"}
+	if err := l1.UpdatePortalConfig(t.Context(), nil, entry, testCreatedTime()); err == nil {
+		t.Error("UpdatePortalConfig(nil) succeeded; want error")
+	}
+}

@@ -341,7 +341,7 @@ func layerOneDiagnostics(relativeFile string, file *ast.File) []diagnostic {
 }
 
 func clockDiagnostics(relativeFile string, file *ast.File) []diagnostic {
-	alias := ""
+	aliases := map[string]bool{}
 	var items []diagnostic
 	for _, spec := range file.Imports {
 		importPath, err := strconv.Unquote(spec.Path.Value)
@@ -350,14 +350,14 @@ func clockDiagnostics(relativeFile string, file *ast.File) []diagnostic {
 		}
 		switch {
 		case spec.Name == nil:
-			alias = timePackage
+			aliases[timePackage] = true
 		case spec.Name.Name == ".":
 			items = append(items, diagnostic{relativeFile, "l1-clock", "Layer 1 uses a dot import of time"})
 		case spec.Name.Name != "_":
-			alias = spec.Name.Name
+			aliases[spec.Name.Name] = true
 		}
 	}
-	if alias == "" {
+	if len(aliases) == 0 {
 		return items
 	}
 	clock := wallClockFunctions()
@@ -366,7 +366,7 @@ func clockDiagnostics(relativeFile string, file *ast.File) []diagnostic {
 		if !ok {
 			return true
 		}
-		if ident, ok := selector.X.(*ast.Ident); ok && ident.Name == alias && clock[selector.Sel.Name] {
+		if ident, ok := selector.X.(*ast.Ident); ok && aliases[ident.Name] && clock[selector.Sel.Name] {
 			items = append(items, diagnostic{
 				relativeFile, "l1-clock", "Layer 1 reads the wall clock: time." + selector.Sel.Name,
 			})

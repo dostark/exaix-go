@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -319,5 +320,34 @@ func TestCoreL1CloseRejectsAPartialReceipt(t *testing.T) {
 				t.Fatalf("expected partial receipt rejection, got %v", problems)
 			}
 		})
+	}
+}
+
+func TestCoreL1CloseRejectsUnexecutedRedesignSpec(t *testing.T) {
+	inv, ctx := coreL1CloseFixture(t)
+	cloned := maps.Clone(ctx.coreL1Assertions)
+	delete(cloned, "TestRunContentPublicationIsImmutable")
+	ctx.coreL1Assertions = cloned
+	if problems := validate(inv, ctx, closeMode); !has(problems, "did not pass in the test run") {
+		t.Fatalf("expected unexecuted redesign spec rejection, got %v", problems)
+	}
+}
+
+func TestMentionsTargetRejectsCommentsAndStringLiterals(t *testing.T) {
+	cases := map[string]string{
+		"comment only":        `{ /* LoadConfigFile */ }`,
+		"line comment only":   "{\n// LoadConfigFile\n}",
+		"string literal only": `{ _ = "LoadConfigFile" }`,
+		"unrelated body":      `{ _ = 42 }`,
+	}
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			if testMentionsTarget(body, "l1.LoadConfigFile") {
+				t.Fatalf("testMentionsTarget(%q) = true; want false", body)
+			}
+		})
+	}
+	if !testMentionsTarget(`{ _, _ = l1.LoadConfigFile(nil, nil) }`, "l1.LoadConfigFile") {
+		t.Fatal("testMentionsTarget rejected a real identifier reference")
 	}
 }

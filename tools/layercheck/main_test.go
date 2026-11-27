@@ -165,3 +165,37 @@ func TestLayerZeroRulesStillApply(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) { checkViolation(t, tt) })
 	}
 }
+
+func TestLayercheckRejectsMultipleTimeAliases(t *testing.T) {
+	root := t.TempDir()
+	mustWrite := func(rel, content string) {
+		t.Helper()
+		full := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustWrite("go.mod", "module example.com/test\n\ngo 1.27\n")
+	src := "package l1\n\nimport (\n\ta \"time\"\n\tb \"time\"\n)\n\n" +
+		"var _ = b.Second\n\nfunc bad() any { return a.Now() }\n"
+	mustWrite(l1Dir+seedGo, src)
+	mod := module{root: root, path: "example.com/test"}
+	for _, target := range targets() {
+		items := moduleDiagnostics(mod, target)
+		found := false
+		for _, item := range items {
+			if item.rule == "l1-clock" && strings.Contains(item.detail, "time.Now") {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf(
+				"%s/%s: expected l1-clock diagnostic for first time alias, got %v",
+				target.goos, target.goarch, items,
+			)
+		}
+	}
+}

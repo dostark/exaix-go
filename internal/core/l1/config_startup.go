@@ -108,7 +108,7 @@ func (l SlogConfigLifecycle) ConfigLoadFailed(record ConfigLoadFailedRecord) {
 		return
 	}
 	l.Logger.Warn(configLoadFailedEvent, logFieldTraceID, record.TraceID, logFieldSource, string(record.Source),
-		logFieldGeneration, record.Generation, "category", record.Category)
+		logFieldGeneration, record.Generation, logFieldCategory, record.Category)
 }
 
 // ActivateStartupConfig loads one startup file and records the redacted outcome.

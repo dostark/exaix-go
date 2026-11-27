@@ -112,4 +112,9 @@ func TestConfigLoadReturnsTypedFailures(t *testing.T) {
 			t.Fatalf("error = %v, want the reader error", err)
 		}
 	})
+	t.Run("nil reader fails without panic", func(t *testing.T) {
+		if _, err := l1.LoadConfigFile(t.Context(), nil, inputName); err == nil {
+			t.Fatal("nil reader was accepted")
+		}
+	})
 }

@@ -146,6 +146,8 @@ func validateCoreL1Redesign(identity string, row evidenceRow, item entry, ctx co
 	}
 	if !ctx.tests[row.SpecTest] {
 		problems = append(problems, identity+": spec test "+row.SpecTest+" does not exist")
+	} else if !ctx.coreL1Assertions[row.SpecTest] {
+		problems = append(problems, identity+": spec test "+row.SpecTest+" did not pass in the test run")
 	}
 	if row.Handoff == "" {
 		problems = append(problems, identity+": redesign needs a handoff")

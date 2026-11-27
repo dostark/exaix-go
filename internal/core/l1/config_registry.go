@@ -183,6 +183,9 @@ func (r *ConfigRegistry) Register(def ConfigDefinition) error {
 	if err := validateDefinition(def); err != nil {
 		return err
 	}
+	if r.definitions == nil {
+		r.definitions = map[string]ConfigDefinition{}
+	}
 	if _, found := r.definitions[def.Key]; found {
 		return &DuplicateConfigKeyError{Key: def.Key}
 	}
@@ -331,8 +334,14 @@ func parseTextValue(def ConfigDefinition, raw string) (ConfigValue, error) {
 }
 
 func validateTypedValue(def ConfigDefinition, value ConfigValue) (ConfigValue, error) {
-	if value.Kind != def.Value.Kind || value.Null && !def.Nullable {
+	if value.Kind != def.Value.Kind {
 		return ConfigValue{}, &ConfigValueError{Key: def.Key, Category: ConfigValueKindMismatch}
+	}
+	if value.Null {
+		if !def.Nullable {
+			return ConfigValue{}, &ConfigValueError{Key: def.Key, Category: ConfigValueNull}
+		}
+		return ConfigValue{Kind: def.Value.Kind, Null: true}, nil
 	}
 	if value.Kind == ConfigValueNumber {
 		return validateNumber(def, value.Number)
@@ -344,6 +353,9 @@ func validateTypedValue(def ConfigDefinition, value ConfigValue) (ConfigValue, e
 }
 
 func validateNumber(def ConfigDefinition, value float64) (ConfigValue, error) {
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return ConfigValue{}, &ConfigValueError{Key: def.Key, Category: ConfigValueNotANumber}
+	}
 	if def.HasBounds && (value < def.Min || value > def.Max) {
 		return ConfigValue{}, &ConfigValueError{Key: def.Key, Category: ConfigValueOutOfRange}
 	}

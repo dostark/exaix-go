@@ -431,6 +431,9 @@ func TestSlogPolicyLifecycleNamesAndLevels(t *testing.T) {
 		if _, found := record["tenant"]; !found {
 			t.Errorf("%s lacks the tenant", expected.message)
 		}
+		if record["trace_id"] != "trace-policy" {
+			t.Errorf("%s trace_id = %v; want trace-policy", expected.message, record["trace_id"])
+		}
 	}
 	if bytes.Contains(buffer.Bytes(), []byte("repo/")) {
 		t.Error("a record carries policy content")

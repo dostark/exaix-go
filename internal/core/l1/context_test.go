@@ -300,3 +300,30 @@ func TestContextLoaderRejectsAnInvalidConfiguration(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadContextRejectsOverflowingTokenBounds(t *testing.T) {
+	const overflowTokens = 1e19
+	cases := map[string]l1.ContextConfig{
+		"overflow max tokens": {
+			MaxTokens: overflowTokens, SafetyMargin: 1, Strategy: l1.ContextSmallestFirst,
+		},
+		"overflow per file cap": {
+			MaxTokens: 100, SafetyMargin: 1, Strategy: l1.ContextSmallestFirst, PerFileTokenCap: 1 << 61,
+		},
+	}
+	for name, cfg := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := l1.LoadContext(t.Context(), newFakeContextFiles(nil), cfg, nil)
+			if !errors.Is(err, l1.ErrInvalidContextConfig) {
+				t.Fatalf("LoadContext() error = %v; want ErrInvalidContextConfig", err)
+			}
+		})
+	}
+}
+
+func TestLoadContextRejectsNilReader(t *testing.T) {
+	cfg := l1.ContextConfig{MaxTokens: 100, SafetyMargin: 1, Strategy: l1.ContextSmallestFirst}
+	if _, err := l1.LoadContext(t.Context(), nil, cfg, []string{"a.txt"}); err == nil {
+		t.Fatal("LoadContext(nil reader) succeeded; want error")
+	}
+}

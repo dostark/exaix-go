@@ -281,3 +281,41 @@ func TestBlueprintAccessCannotWidenGrant(t *testing.T) {
 		t.Fatalf("file = %q, %v; want unchanged", after, err)
 	}
 }
+
+func TestBlueprintAccessResolvesCanonicalGrepSearch(t *testing.T) {
+	grant := accessGrant()
+	cases := []struct {
+		name    string
+		content string
+	}{
+		{"grep_search alias", "---\nname: Agent A\npermitted_tools: [grep_search]\n---\nBody"},
+		{"search_text canonical", "---\nname: Agent A\npermitted_tools: [search_text]\n---\nBody"},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			loaded := loadAccessBlueprint(t, tt.content, grant.Role)
+			access, err := l1.ResolveBlueprintAccess(loaded, grant)
+			if err != nil {
+				t.Fatalf("ResolveBlueprintAccess() error = %v; want nil", err)
+			}
+			want := []string{"search_text"}
+			if !slices.Equal(access.PermittedTools, want) {
+				t.Errorf("PermittedTools = %v; want %v", access.PermittedTools, want)
+			}
+		})
+	}
+}
+
+func TestBlueprintAccessStaleReaderIsDenied(t *testing.T) {
+	grant := accessGrant()
+	loaded := loadAccessBlueprint(t, "---\npermitted_tools: [read_file]\n---\nBody", grant.Role)
+	access, err := l1.ResolveBlueprintAccess(loaded, grant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := newAccessFixture(t)
+	consumer := openAccessConsumerAtGeneration(t, access, fixture, grant.Generation-1)
+	if got, readErr := consumer.Read(t.Context(), accessFileName); !l1.IsBlueprintAccessError(readErr) || got != nil {
+		t.Fatalf("Read() = %q, %v; want stale-generation denial", got, readErr)
+	}
+}

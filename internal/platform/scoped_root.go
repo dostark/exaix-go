@@ -300,6 +300,19 @@ func (s *ScopedRoots) Revoke(tenant, resource string) error {
 	s.mu.Lock()
 	entry := s.entries[key]
 	delete(s.entries, key)
+	if entry != nil {
+		writerKey := scopeKey(entry.grant.Tenant, entry.grant.RootID)
+		inUse := false
+		for _, other := range s.entries {
+			if scopeKey(other.grant.Tenant, other.grant.RootID) == writerKey {
+				inUse = true
+				break
+			}
+		}
+		if !inUse {
+			delete(s.writers, writerKey)
+		}
+	}
 	s.mu.Unlock()
 	if entry == nil {
 		return deny(AccessRequest{Tenant: tenant, Resource: resource}, "", DenialUnknownResource)
@@ -312,6 +325,7 @@ func (s *ScopedRoots) Close() error {
 	s.mu.Lock()
 	entries := s.entries
 	s.entries = map[string]*scopedEntry{}
+	s.writers = map[string]writerLock{}
 	s.mu.Unlock()
 	errs := make([]error, 0, len(entries))
 	for _, entry := range entries {
@@ -366,12 +380,12 @@ type RootWriter struct {
 
 // ReaderMatchesScope reports whether the reader was issued for this tenant and generation.
 func ReaderMatchesScope(r *RootReader, tenant string, generation uint64) bool {
-	return r.request.Tenant == tenant && r.request.Generation == generation
+	return r != nil && r.request.Tenant == tenant && r.request.Generation == generation
 }
 
 // WriterMatchesScope reports whether the writer was issued for this tenant and generation.
 func WriterMatchesScope(w *RootWriter, tenant string, generation uint64) bool {
-	return w.request.Tenant == tenant && w.request.Generation == generation
+	return w != nil && w.request.Tenant == tenant && w.request.Generation == generation
 }
 
 // Reader returns a read capability when the request matches the active grant.
@@ -439,7 +453,9 @@ func (w *RootWriter) Replace(ctx context.Context, content []byte) error {
 	if hook := w.entry.hooks.beforeWriter; hook != nil {
 		hook()
 	}
-	w.entry.writerLock.Lock()
+	if err := w.entry.writerLock.lockContext(ctx); err != nil {
+		return fmt.Errorf("write: %w", err)
+	}
 	defer w.entry.writerLock.Unlock()
 	return w.entry.withLease(w.request, OperationWrite, func() error {
 		return w.entry.files.writeNew(ctx, w.name, w.parts, content)
@@ -558,7 +574,9 @@ func (p *RootPublisher) Publish(ctx context.Context, source *RootReader, from, t
 	if hook := p.entry.hooks.beforeWriter; hook != nil {
 		hook()
 	}
-	p.entry.writerLock.Lock()
+	if err := p.entry.writerLock.lockContext(ctx); err != nil {
+		return fmt.Errorf("publish: %w", err)
+	}
 	defer p.entry.writerLock.Unlock()
 	return p.entry.withLease(p.request, OperationPublish, func() error {
 		return p.entry.files.writeNew(ctx, to, parts, data)
@@ -644,7 +662,9 @@ func (p *RootPublisher) Write(ctx context.Context, to string, data []byte) error
 	if hook := p.entry.hooks.beforeWriter; hook != nil {
 		hook()
 	}
-	p.entry.writerLock.Lock()
+	if err := p.entry.writerLock.lockContext(ctx); err != nil {
+		return fmt.Errorf("publish: %w", err)
+	}
 	defer p.entry.writerLock.Unlock()
 	return p.entry.withLease(p.request, OperationPublish, func() error {
 		return p.entry.files.writeNew(ctx, to, parts, data)
@@ -688,7 +708,9 @@ func (p *RootPublisher) EnsureDir(ctx context.Context, dir string) error {
 	if hook := p.entry.hooks.beforeWriter; hook != nil {
 		hook()
 	}
-	p.entry.writerLock.Lock()
+	if err := p.entry.writerLock.lockContext(ctx); err != nil {
+		return fmt.Errorf("publish: %w", err)
+	}
 	defer p.entry.writerLock.Unlock()
 	return p.entry.withLease(p.request, OperationPublish, func() error {
 		return p.entry.files.ensureDirectory(ctx, dir, parts)

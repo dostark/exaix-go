@@ -122,16 +122,22 @@ func AcceptValidatorEvidence(submission EvidenceSubmission) (l0.EvidenceVerdict,
 }
 
 func rootsDisjoint(left, right string) bool {
-	if left == "" || right == "" {
+	if left == "" || right == "" || filepath.IsAbs(left) != filepath.IsAbs(right) {
 		return false
 	}
-	return !pathWithin(left, right) && !pathWithin(right, left)
+	leftInRight, errLeft := pathWithin(right, left)
+	rightInLeft, errRight := pathWithin(left, right)
+	if errLeft != nil || errRight != nil {
+		return false
+	}
+	return !leftInRight && !rightInLeft
 }
 
-func pathWithin(parent, child string) bool {
+func pathWithin(parent, child string) (bool, error) {
 	relative, err := filepath.Rel(parent, child)
 	if err != nil {
-		return false
+		return false, err
 	}
-	return relative == "." || (relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)))
+	within := relative == "." || (relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)))
+	return within, nil
 }

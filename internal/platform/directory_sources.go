@@ -101,6 +101,9 @@ func (s *FragmentSource) ScopeKey() string { return s.key }
 
 // ReadFragment returns the bytes of one fragment. A name with a separator is checked component by component.
 func (s *FragmentSource) ReadFragment(ctx context.Context, name string) ([]byte, error) {
+	if name == "" || strings.HasSuffix(name, "/") {
+		return nil, &FileReadError{Kind: FileReadInvalidName}
+	}
 	data, _, err := s.files.readFile(ctx, name+fragmentExtension, MaxFragmentFileBytes)
 	return data, err
 }

@@ -207,3 +207,26 @@ func TestRunDirectorySeparatesEvidenceAndHoldouts(t *testing.T) {
 		t.Error("a caller mutated the verified bytes")
 	}
 }
+
+func TestOpenValidatorViewRejectsMixedAbsoluteAndRelativeRoots(t *testing.T) {
+	candidate := []byte("candidate bytes")
+	binding := candidateBinding(candidate)
+	cases := []struct {
+		name      string
+		implRoot  string
+		validRoot string
+	}{
+		{"absolute impl and relative validator", "/tmp/work/impl", "work/impl"},
+		{"relative impl and absolute validator", "work/impl", "/tmp/work/impl"},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			access := validatorAccess(binding, candidate, tt.implRoot, tt.validRoot)
+			_, err := l1.OpenValidatorView(binding, access)
+			var evErr *l1.EvidenceBindingError
+			if !errors.As(err, &evErr) || evErr.Category != l1.EvidenceRejectedRoots {
+				t.Fatalf("OpenValidatorView() error = %v; want %q", err, l1.EvidenceRejectedRoots)
+			}
+		})
+	}
+}

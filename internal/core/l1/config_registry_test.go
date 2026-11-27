@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -468,5 +469,73 @@ func TestConfigRegistryTypedSourcesAndTiers(t *testing.T) {
 		t.Error("an unknown key resolved")
 	} else if _, ok := errors.AsType[*l1.ConfigKeyNotFoundError](unknownErr); !ok {
 		t.Errorf("got %v, want a key-not-found error", unknownErr)
+	}
+}
+
+func TestConfigRegistryPreservesNullableTOMLAndRejectsNaN(t *testing.T) {
+	registry := l1.NewConfigRegistry()
+	defs := []l1.ConfigDefinition{
+		{
+			Key: "budget.cap", Description: "Optional numeric cap",
+			Value: l1.NumberValue(10), Nullable: true, HasBounds: true, Min: 1, Max: 100,
+			Sources: l1.SourceAuthoredTOML,
+		},
+		{
+			Key: "ui.accent", Description: "Optional accent",
+			Value: l1.TextValue("blue"), Nullable: true, Allowed: []string{"blue", "green"},
+			Sources: l1.SourceAuthoredTOML,
+		},
+		{
+			Key: "budget.required", Description: "Non-nullable bounded number",
+			Value: l1.NumberValue(5), HasBounds: true, Min: 1, Max: 10,
+			Sources: l1.SourceAuthoredTOML,
+		},
+	}
+	for _, def := range defs {
+		if err := registry.Register(def); err != nil {
+			t.Fatal(err)
+		}
+	}
+	nullNum := l1.ConfigValue{Kind: l1.ConfigValueNumber, Null: true}
+	numSources := l1.ConfigSources{TOML: map[string]l1.ConfigValue{"budget.cap": nullNum}}
+	gotNum, err := registry.Resolve("budget.cap", numSources)
+	if err != nil || !gotNum.Null || gotNum.Kind != l1.ConfigValueNumber {
+		t.Errorf("nullable number = %+v, err = %v; want Null number", gotNum, err)
+	}
+	nullText := l1.ConfigValue{Kind: l1.ConfigValueText, Null: true}
+	textSources := l1.ConfigSources{TOML: map[string]l1.ConfigValue{"ui.accent": nullText}}
+	gotText, err := registry.Resolve("ui.accent", textSources)
+	if err != nil || !gotText.Null || gotText.Kind != l1.ConfigValueText {
+		t.Errorf("nullable text = %+v, err = %v; want Null text", gotText, err)
+	}
+	if _, nullErr := registry.Resolve("budget.required", l1.ConfigSources{
+		TOML: map[string]l1.ConfigValue{"budget.required": nullNum},
+	}); nullErr == nil {
+		t.Error("non-nullable null was accepted")
+	} else if valErr, ok := errors.AsType[*l1.ConfigValueError](nullErr); !ok || valErr.Category != l1.ConfigValueNull {
+		t.Errorf("non-nullable null error = %v; want category %q", nullErr, l1.ConfigValueNull)
+	}
+	for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		_, badErr := registry.Resolve("budget.required", l1.ConfigSources{
+			TOML: map[string]l1.ConfigValue{"budget.required": l1.NumberValue(bad)},
+		})
+		valErr, ok := errors.AsType[*l1.ConfigValueError](badErr)
+		if !ok || valErr.Category != l1.ConfigValueNotANumber {
+			t.Errorf("value %v error = %v; want category %q", bad, badErr, l1.ConfigValueNotANumber)
+		}
+	}
+}
+
+func TestZeroValueConfigRegistryRegisterDoesNotPanic(t *testing.T) {
+	var registry l1.ConfigRegistry
+	err := registry.Register(l1.ConfigDefinition{
+		Key: "zero.key", Description: "Zero value registry key", Value: l1.TextValue("ok"),
+	})
+	if err != nil {
+		t.Fatalf("Register on zero-value ConfigRegistry failed: %v", err)
+	}
+	got, resolveErr := registry.Resolve("zero.key", l1.ConfigSources{})
+	if resolveErr != nil || got.Text != "ok" {
+		t.Errorf("Resolve(zero.key) = %+v, err = %v; want ok", got, resolveErr)
 	}
 }

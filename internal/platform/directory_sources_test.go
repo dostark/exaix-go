@@ -185,3 +185,42 @@ func TestContextFileSourceRejectsEscapesLinksAndOversizedFiles(t *testing.T) {
 		})
 	}
 }
+
+func TestFragmentSourceRejectsEmptyAndTrailingSlash(t *testing.T) {
+	dir := t.TempDir()
+	writeTree(t, dir, map[string]string{".md": "hidden", "sub/.md": "hidden-sub"})
+	source, err := platform.OpenFragmentSource(dir, "tenant-a", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = source.Close() })
+	for _, bad := range []string{"", "sub/"} {
+		t.Run("name="+bad, func(t *testing.T) {
+			data, readErr := source.ReadFragment(t.Context(), bad)
+			fileErr, ok := errors.AsType[*platform.FileReadError](readErr)
+			if !ok || fileErr.Kind != platform.FileReadInvalidName || data != nil {
+				t.Fatalf("ReadFragment(%q) = %q, %v; want %q", bad, data, readErr, platform.FileReadInvalidName)
+			}
+		})
+	}
+}
+
+func TestAgentsSourceRejectsOversizedDirectory(t *testing.T) {
+	dir := t.TempDir()
+	for idx := range platform.MaxListEntries + 1 {
+		leaf := "agent-" + string(rune('a'+idx%26)) + "-" +
+			string(rune('a'+(idx/26)%26)) + "-" + string(rune('a'+(idx/676)%26)) + ".md"
+		name := filepath.Join(dir, leaf)
+		if err := os.WriteFile(name, []byte("ok"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	source, err := platform.OpenAgentsSource(dir, "tenant-a", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = source.Close() })
+	if _, err := source.ListBlueprints(t.Context()); !errors.Is(err, platform.ErrListTooLarge) {
+		t.Fatalf("ListBlueprints() error = %v; want %v", err, platform.ErrListTooLarge)
+	}
+}

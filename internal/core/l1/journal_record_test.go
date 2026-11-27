@@ -398,3 +398,23 @@ func TestJournalProjectionRedactsKnownSecrets(t *testing.T) {
 		t.Error("redaction did not change the payload digest")
 	}
 }
+
+func TestEncodeJournalRecordRejectsNegativeCacheTokens(t *testing.T) {
+	neg := int64(-1)
+	cases := []struct {
+		name   string
+		mutate func(*l1.JournalInput)
+	}{
+		{"negative cache read tokens", func(i *l1.JournalInput) { i.CacheReadTokens = &neg }},
+		{"negative cache creation tokens", func(i *l1.JournalInput) { i.CacheCreationTokens = &neg }},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			input := validInput()
+			tt.mutate(&input)
+			if _, err := l1.EncodeJournalRecord(input, genesisHash); err == nil {
+				t.Fatalf("EncodeJournalRecord() accepted %s", tt.name)
+			}
+		})
+	}
+}

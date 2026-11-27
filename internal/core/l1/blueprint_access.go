@@ -110,7 +110,7 @@ func canonicalTool(tool string) (string, bool) {
 		return string(leaf.ToolListDirectory), true
 	case "search", "search_files":
 		return string(leaf.ToolSearchFiles), true
-	case "grep", "grep_search":
+	case "grep", "grep_search", "search_text":
 		return string(leaf.ToolGrepSearch), true
 	case "git_info", "git_status":
 		return string(leaf.ToolGitInfo), true

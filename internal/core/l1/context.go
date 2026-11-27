@@ -1,6 +1,7 @@
 package l1
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -102,6 +103,9 @@ type contextFile struct {
 func LoadContext(
 	ctx context.Context, reader ContextFileReader, cfg ContextConfig, paths []string,
 ) (ContextLoadResult, error) {
+	if reader == nil {
+		return ContextLoadResult{}, errors.New("load context: missing reader")
+	}
 	if err := validateContextConfig(cfg); err != nil {
 		return ContextLoadResult{}, err
 	}
@@ -123,9 +127,12 @@ func validateContextConfig(cfg ContextConfig) error {
 	default:
 		return fmt.Errorf("%w: unknown strategy", ErrInvalidContextConfig)
 	}
+	const maxSafeContextTokens = 1 << 53
 	finite := !math.IsNaN(cfg.MaxTokens) && !math.IsInf(cfg.MaxTokens, 0) &&
 		!math.IsNaN(cfg.SafetyMargin) && !math.IsInf(cfg.SafetyMargin, 0)
-	if !finite || cfg.MaxTokens <= 0 || cfg.SafetyMargin <= 0 || cfg.SafetyMargin > 1 || cfg.PerFileTokenCap < 0 {
+	if !finite || cfg.MaxTokens <= 0 || cfg.MaxTokens > maxSafeContextTokens ||
+		cfg.SafetyMargin <= 0 || cfg.SafetyMargin > 1 ||
+		cfg.PerFileTokenCap < 0 || cfg.PerFileTokenCap > maxSafeContextTokens {
 		return fmt.Errorf("%w: a limit is out of range", ErrInvalidContextConfig)
 	}
 	return nil
@@ -275,7 +282,7 @@ func orderContextFiles(strategy ContextStrategy, files []contextFile) []contextF
 	ordered := slices.Clone(files)
 	switch strategy {
 	case ContextSmallestFirst, ContextDropLargest:
-		slices.SortStableFunc(ordered, func(a, b contextFile) int { return int(a.tokens - b.tokens) })
+		slices.SortStableFunc(ordered, func(a, b contextFile) int { return cmp.Compare(a.tokens, b.tokens) })
 	case ContextDropOldest:
 		slices.SortStableFunc(ordered, func(a, b contextFile) int { return b.modified.Compare(a.modified) })
 	case ContextTruncateEach:

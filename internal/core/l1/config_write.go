@@ -47,6 +47,9 @@ func (e *PortalConfigError) Error() string { return "invalid portal configuratio
 // EnsureConfigFile writes the bootstrap file only when the file is absent.
 // An existing file is validated and never replaced. A second call changes nothing.
 func EnsureConfigFile(ctx context.Context, store ConfigFileStore) error {
+	if store == nil {
+		return errors.New("ensure config file: missing store")
+	}
 	content, err := store.ReadConfigFile(ctx)
 	if err == nil {
 		if _, decodeErr := schemas.DecodeConfig(content, schemas.DefaultLimits()); decodeErr != nil {
@@ -69,6 +72,9 @@ func EnsureConfigFile(ctx context.Context, store ConfigFileStore) error {
 func UpdatePortalConfig(
 	ctx context.Context, store ConfigFileStore, entry PortalConfigEntry, created time.Time,
 ) error {
+	if store == nil {
+		return errors.New("update portal config: missing store")
+	}
 	if err := validatePortalEntry(entry); err != nil {
 		return err
 	}

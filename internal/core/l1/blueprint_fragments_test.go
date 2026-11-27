@@ -260,3 +260,10 @@ func TestBlueprintLoaderExpandsOnlyYamlFragments(t *testing.T) {
 		t.Fatalf("error = %v, want the closed behavior without a facet", closedErr)
 	}
 }
+
+func TestBlueprintFragmentsRejectsInvalidUTF8(t *testing.T) {
+	fragments := &fakeFragments{files: map[string]string{"bad": string([]byte{0xff, 0xfe, 'x'})}}
+	if got := expandError(t, fragments, "{{include:bad}}"); got != l1.FragmentUnreadable {
+		t.Fatalf("expandError() = %q; want %q", got, l1.FragmentUnreadable)
+	}
+}
