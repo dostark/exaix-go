@@ -93,7 +93,7 @@ Write-once data types and strict decoders live in `internal/schemas`. Closed sta
 | Factory concept | Go types (`internal/schemas`, `internal/leaf`) | Transition / view helpers |
 | --- | --- | --- |
 | Run | `schemas.Run`, `schemas.RunRequesterClaim`, `schemas.RunAgent`, `schemas.RunRepository` | |
-| Run state | `leaf.RunState`, `schemas.RunTransition` | `schemas.RunStateTransitions` |
+| Run state | `leaf.RunState`, `schemas.RunTransition` | `schemas.RunStateTransitions`, `schemas.TerminalRunStates` |
 | Acceptance criterion | `schemas.AcceptanceCriterion`, `schemas.ImplementerView`, `leaf.CriterionVisibility` | `schemas.ProjectImplementerView` |
 | Decision | `schemas.Decision`, `schemas.DecisionScope`, `schemas.PlanScope`, `schemas.ActionScope`, `schemas.IntegrationScope`, `schemas.DecisionApprover`, `leaf.DecisionGate`, `leaf.DecisionOutcome` | |
 | Approval grant & binding | `schemas.ApprovalGrant`, `schemas.AuthorityBindingRecord`, `schemas.ApprovalGrantTransition`, `leaf.ApprovalGrantState` | `schemas.ApprovalGrantStateTransitions` |
@@ -107,7 +107,7 @@ Write-once data types and strict decoders live in `internal/schemas`. Closed sta
 ## Run, criterion and policy data
 
 - **Run (`schemas.Run`):** Write-once content naming the requester as an untrusted claim; admission resolves subject and tenant from trusted bindings. Mutable fields (`state`, worker claim, terminal outcome) derive from journal events and are rejected as unknown keys on the content form.
-- **Run state (`leaf.RunState`):** Closed set; `schemas.RunStateTransitions` lists all legal moves as data.
+- **Run state (`leaf.RunState`):** A closed set that includes `completed` for an accepted non-code deliverable. `schemas.RunStateTransitions` lists structurally valid moves. The caller must check the authority for a guarded move before it records the event.
 - **Acceptance criterion (`schemas.AcceptanceCriterion`):** EARS behavior statement with mandatory `visibility` (omission is rejected so hidden criteria never leak). `schemas.ProjectImplementerView` exposes hidden criteria to the implementer as references only — omitting text, check kind, digest and fixtures.
 - **Policy (`schemas.PolicyConfig`):** Ordered `[policy]` rules and required integration checks. Operators cannot set a default allow outcome; unmatched requests default to `ask`, so an empty policy grants nothing.
 
@@ -141,7 +141,7 @@ Retrieved text is **data**, never an instruction, regardless of trust level.
 
 | Rule | `l0` functions | Contract |
 | --- | --- | --- |
-| **Run state** | `FoldRunState`, `TransitionRunState` | Folds state from `queued` and emits `factory.run.state_changed` on legal moves. Terminal states (`integrated`, `cancelled`, `escalated`, `failed`) have no outgoing moves. |
+| **Run state** | `FoldRunState`, `TransitionRunState` | Folds state from `queued` and emits `factory.run.state_changed` on structurally valid moves. Terminal states (`integrated`, `completed`, `cancelled`, `escalated`, `failed`) have no outgoing moves. |
 | **Decision** | `ConsumeDecision` | Emits `factory.decision.consumed` for an approved decision matching run, gate and scope. Rejects missing decisions and double consumption. |
 | **Approval grant** | `FoldApprovalGrant`, `ConsumeApprovalGrant` | Rejects revoked, expired, consumed or scope-mismatched grants (operation, tenant, resource, policy revision or digest). |
 | **Policy** | `EvaluatePolicy`, `MatchResourcePattern` | Returns `denied`, `approval_required` or `approved` plus a security event (three stages below). |

@@ -1,6 +1,8 @@
 package schemas
 
 import (
+	"slices"
+
 	"github.com/dostark/exaix-go/internal/leaf"
 )
 
@@ -10,17 +12,22 @@ type RunTransition struct {
 	To   leaf.RunState
 }
 
-// RunStateTransitions lists the moves of the lifecycle diagram in the Factory design. It is data:
-// the orchestrator of a later phase applies it, and nothing in this package enforces it. A run
-// starts in the queued state. Each move is one run state changed event.
+// RunStateTransitions lists the structurally valid Factory lifecycle moves.
+// A run starts in the queued state. Each move is one run state changed event.
+// The caller checks the authority required for the move before it records the event.
 func RunStateTransitions() []RunTransition {
 	return []RunTransition{
 		{leaf.RunStateQueued, leaf.RunStatePlanning},
 		{leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval},
+		{leaf.RunStatePlanning, leaf.RunStateParked},
+		{leaf.RunStatePlanning, leaf.RunStateCompleted},
 		{leaf.RunStateAwaitingPlanApproval, leaf.RunStateExecuting},
 		{leaf.RunStateAwaitingPlanApproval, leaf.RunStateCancelled},
+		{leaf.RunStateAwaitingPlanApproval, leaf.RunStatePlanning},
+		{leaf.RunStateAwaitingPlanApproval, leaf.RunStateCompleted},
 		{leaf.RunStateExecuting, leaf.RunStateVerifying},
 		{leaf.RunStateExecuting, leaf.RunStateParked},
+		{leaf.RunStateExecuting, leaf.RunStateFailed},
 		{leaf.RunStateVerifying, leaf.RunStateExecuting},
 		{leaf.RunStateVerifying, leaf.RunStateAwaitingIntegrationApproval},
 		{leaf.RunStateVerifying, leaf.RunStateParked},
@@ -30,7 +37,20 @@ func RunStateTransitions() []RunTransition {
 		{leaf.RunStateIntegrating, leaf.RunStateExecuting},
 		{leaf.RunStateParked, leaf.RunStateExecuting},
 		{leaf.RunStateParked, leaf.RunStateCancelled},
+		{leaf.RunStateParked, leaf.RunStatePlanning},
+		{leaf.RunStateParked, leaf.RunStateEscalated},
 	}
+}
+
+// TerminalRunStates returns the Factory run states with no outgoing move.
+func TerminalRunStates() []leaf.RunState {
+	hasOutgoing := make(map[leaf.RunState]bool)
+	for _, move := range RunStateTransitions() {
+		hasOutgoing[move.From] = true
+	}
+	return slices.DeleteFunc(leaf.RunStates(), func(state leaf.RunState) bool {
+		return hasOutgoing[state]
+	})
 }
 
 // ApprovalGrantTransition is one allowed move of the approval grant state machine.

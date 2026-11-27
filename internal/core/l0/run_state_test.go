@@ -11,15 +11,6 @@ import (
 
 const testRunID leaf.RunID = "run-1"
 
-func allRunStates() []leaf.RunState {
-	return []leaf.RunState{
-		leaf.RunStateQueued, leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval, leaf.RunStateExecuting,
-		leaf.RunStateVerifying, leaf.RunStateAwaitingIntegrationApproval, leaf.RunStateIntegrating,
-		leaf.RunStateIntegrated, leaf.RunStateParked, leaf.RunStateEscalated, leaf.RunStateFailed,
-		leaf.RunStateCancelled,
-	}
-}
-
 func runStateEvent(runID leaf.RunID, state leaf.RunState) schemas.FactoryEvent {
 	return schemas.FactoryEvent{
 		Version: 1, Type: schemas.FactoryEventRunStateChanged, RecordID: string(runID),
@@ -99,13 +90,13 @@ func checkTransitionEvent(t *testing.T, event schemas.FactoryEvent, target leaf.
 }
 
 func TestRunStateRejectsIllegalAndTerminalTransitions(t *testing.T) {
-	for _, from := range allRunStates() {
+	for _, from := range leaf.RunStates() {
 		path, reachable := legalPathTo(from)
 		if !reachable {
 			continue
 		}
 		events := eventsFor(testRunID, path...)
-		for _, to := range allRunStates() {
+		for _, to := range leaf.RunStates() {
 			_, err := TransitionRunState(testRunID, testDigest, events, to)
 			if isLegalMove(from, to) != (err == nil) {
 				t.Errorf("%s -> %s: got %v", from, to, err)
@@ -124,22 +115,49 @@ func TestRunStateRejectsIllegalAndTerminalTransitions(t *testing.T) {
 	}
 }
 
-func TestRunStateRejectsUnreachableEscalatedAndFailedInV1(t *testing.T) {
-	for _, state := range []leaf.RunState{leaf.RunStateEscalated, leaf.RunStateFailed} {
-		if _, reachable := legalPathTo(state); reachable {
-			t.Fatalf("%s is reachable in the transition table", state)
-		}
-		for _, from := range allRunStates() {
-			path, ok := legalPathTo(from)
+func TestNewTerminalStatesRequireLegalPredecessors(t *testing.T) {
+	for _, tc := range []struct {
+		terminal leaf.RunState
+		from     []leaf.RunState
+	}{
+		{leaf.RunStateCompleted, []leaf.RunState{leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval}},
+		{leaf.RunStateEscalated, []leaf.RunState{leaf.RunStateParked}},
+		{leaf.RunStateFailed, []leaf.RunState{leaf.RunStateExecuting}},
+	} {
+		t.Run(string(tc.terminal), func(t *testing.T) {
+			checkTerminalPredecessors(t, tc.terminal, tc.from)
+			path, ok := legalPathTo(tc.terminal)
 			if !ok {
+				t.Fatalf("%s must be reachable", tc.terminal)
+			}
+			for _, next := range leaf.RunStates() {
+				events := append(eventsFor(testRunID, path...), runStateEvent(testRunID, next))
+				if _, err := FoldRunState(testRunID, events); !errors.Is(err, ErrIllegalRunTransition) {
+					t.Errorf("fold accepted %s -> %s: %v", tc.terminal, next, err)
+				}
+			}
+		})
+	}
+}
+
+func checkTerminalPredecessors(t *testing.T, terminal leaf.RunState, allowed []leaf.RunState) {
+	t.Helper()
+	for _, from := range leaf.RunStates() {
+		path, ok := legalPathTo(from)
+		if !ok {
+			continue
+		}
+		events := eventsFor(testRunID, path...)
+		event, err := TransitionRunState(testRunID, testDigest, events, terminal)
+		if slices.Contains(allowed, from) {
+			if err != nil {
+				t.Errorf("%s -> %s: %v", from, terminal, err)
 				continue
 			}
-			if _, err := TransitionRunState(testRunID, testDigest, eventsFor(testRunID, path...), state); err == nil {
-				t.Errorf("%s -> %s was accepted", from, state)
-			}
-		}
-		if _, err := FoldRunState(testRunID, eventsFor(testRunID, state)); err == nil {
-			t.Errorf("a fold that starts with %s was accepted", state)
+			checkTransitionEvent(t, event, terminal)
+			checkFoldState(t, append(events, event), terminal)
+		} else if !errors.Is(err, ErrIllegalRunTransition) {
+			t.Errorf("transition accepted %s -> %s: %v", from, terminal, err)
 		}
 	}
 }
@@ -179,28 +197,49 @@ func TestRunStateRejectsMalformedEventsAndArguments(t *testing.T) {
 }
 
 func FuzzRunStateEventFold(f *testing.F) {
-	f.Add([]byte{1, 2, 3})
-	f.Add([]byte{})
-	f.Add([]byte{1, 2, 3, 4, 5, 6, 7})
-	states := allRunStates()
+	states := leaf.RunStates()
+	addRunStateFoldSeeds(f, states)
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		sequence := make([]leaf.RunState, len(raw))
 		for i, b := range raw {
 			sequence[i] = states[int(b)%len(states)]
 		}
 		got, err := FoldRunState(testRunID, eventsFor(testRunID, sequence...))
-		if err != nil {
-			return
-		}
 		current := leaf.RunStateQueued
 		for _, state := range sequence {
 			if !isLegalMove(current, state) {
-				t.Fatalf("fold accepted %s -> %s", current, state)
+				if !errors.Is(err, ErrIllegalRunTransition) {
+					t.Fatalf("fold accepted %s -> %s: %v", current, state, err)
+				}
+				return
 			}
 			current = state
 		}
-		if got != current {
-			t.Fatalf("got %s, want %s", got, current)
+		if err != nil || got != current {
+			t.Fatalf("got %s %v, want %s", got, err, current)
 		}
 	})
+}
+
+func addRunStateFoldSeeds(f *testing.F, states []leaf.RunState) {
+	f.Helper()
+
+	f.Add([]byte{1, 2, 3})
+	f.Add([]byte{})
+	f.Add([]byte{1, 2, 3, 4, 5, 6, 7})
+	for _, sequence := range [][]leaf.RunState{
+		{leaf.RunStatePlanning, leaf.RunStateParked},
+		{leaf.RunStatePlanning, leaf.RunStateCompleted},
+		{leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval, leaf.RunStatePlanning},
+		{leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval, leaf.RunStateCompleted},
+		{leaf.RunStatePlanning, leaf.RunStateParked, leaf.RunStatePlanning},
+		{leaf.RunStatePlanning, leaf.RunStateParked, leaf.RunStateEscalated},
+		{leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval, leaf.RunStateExecuting, leaf.RunStateFailed},
+	} {
+		raw := make([]byte, len(sequence))
+		for i, state := range sequence {
+			raw[i] = byte(slices.Index(states, state))
+		}
+		f.Add(raw)
+	}
 }

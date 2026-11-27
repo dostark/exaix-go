@@ -55,7 +55,17 @@ func RaiseEscalation(
 	if _, err := leaf.ParseDecisionGate(string(request.RequiredDecision.Gate)); err != nil {
 		return EscalationRaiseResult{}, ErrEscalationMismatch
 	}
-	event, err := TransitionRunState(runID, runContentDigest, runEvents, leaf.RunStateParked)
+	if err := validateEventArguments(runID, runContentDigest); err != nil {
+		return EscalationRaiseResult{}, err
+	}
+	current, err := FoldRunState(runID, runEvents)
+	if err != nil {
+		return EscalationRaiseResult{}, err
+	}
+	if current == leaf.RunStatePlanning {
+		return EscalationRaiseResult{}, &RunTransitionError{From: current, To: leaf.RunStateParked}
+	}
+	event, err := transitionFrom(runID, runContentDigest, current, leaf.RunStateParked)
 	if err != nil {
 		return EscalationRaiseResult{}, err
 	}

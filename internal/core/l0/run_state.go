@@ -9,7 +9,7 @@ import (
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
-// ErrIllegalRunTransition reports a run state move that the transition table does not list.
+// ErrIllegalRunTransition reports a run state move that the operation cannot make.
 var ErrIllegalRunTransition = errors.New("illegal run state transition")
 
 // ErrInvalidFactoryEventInput reports an argument or an event that has no valid form.
@@ -83,6 +83,12 @@ func TransitionRunState(
 	if err != nil {
 		return schemas.FactoryEvent{}, err
 	}
+	return transitionFrom(runID, contentDigest, current, target)
+}
+
+func transitionFrom(
+	runID leaf.RunID, contentDigest leaf.Digest, current, target leaf.RunState,
+) (schemas.FactoryEvent, error) {
 	if !isLegalRunMove(current, target) {
 		return schemas.FactoryEvent{}, &RunTransitionError{From: current, To: target}
 	}

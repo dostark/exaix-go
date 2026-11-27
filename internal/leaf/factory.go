@@ -17,15 +17,22 @@ const (
 	RunStateEscalated                   RunState = "escalated"
 	RunStateFailed                      RunState = "failed"
 	RunStateCancelled                   RunState = "cancelled"
+	RunStateCompleted                   RunState = "completed"
 )
 
-// ParseRunState validates a Factory run state string.
-func ParseRunState(raw string) (RunState, error) {
-	return parseEnum("run state", raw,
+// RunStates returns the closed vocabulary of Factory run states.
+func RunStates() []RunState {
+	return []RunState{
 		RunStateQueued, RunStatePlanning, RunStateAwaitingPlanApproval, RunStateExecuting,
 		RunStateVerifying, RunStateAwaitingIntegrationApproval, RunStateIntegrating,
 		RunStateIntegrated, RunStateParked, RunStateEscalated, RunStateFailed, RunStateCancelled,
-	)
+		RunStateCompleted,
+	}
+}
+
+// ParseRunState validates a Factory run state string.
+func ParseRunState(raw string) (RunState, error) {
+	return parseEnum("run state", raw, RunStates()...)
 }
 
 // ContentTrust classifies how far a consumer may rely on retrieved text. Retrieved text is data and never an
