@@ -154,12 +154,12 @@ type VerifiedWiring struct {
 }
 
 // ExpectedReachability is the verified expected symbol set of the approved plan.
-// Verified must be true for a closure decision. An absent expectation never closes.
+// The caller verifies the approved plan digest separately. Verified must be true for a
+// closure decision. An absent expectation never closes.
 type ExpectedReachability struct {
-	Verified   bool
-	RunID      leaf.RunID
-	PlanDigest leaf.Digest
-	Wiring     []VerifiedWiring
+	Verified bool
+	RunID    leaf.RunID
+	Wiring   []VerifiedWiring
 }
 
 // CheckVerificationClosure returns the sorted unresolved keys, or a typed error.
@@ -170,9 +170,6 @@ func CheckVerificationClosure(rows []ReachabilityRow, expected ExpectedReachabil
 	}
 	if _, err := leaf.ParseRunID(string(expected.RunID)); err != nil {
 		return nil, invalidInput("invalid expected run: %v", err)
-	}
-	if _, err := leaf.ParseDigest(string(expected.PlanDigest)); err != nil {
-		return nil, invalidInput("invalid expected plan digest: %v", err)
 	}
 	expectedByKey, err := verifiedWiringByKey(expected.Wiring)
 	if err != nil {

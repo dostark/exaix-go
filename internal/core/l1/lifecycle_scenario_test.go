@@ -202,7 +202,7 @@ func integrationFixtures(t *testing.T, events []schemas.FactoryEvent) []schemas.
 		t.Fatalf("reachability fold: %v", err)
 	}
 	unresolved, err := l0.CheckVerificationClosure(rows, l0.ExpectedReachability{
-		Verified: true, RunID: scenarioRunID, PlanDigest: scenarioPlanDigest(),
+		Verified: true, RunID: scenarioRunID,
 		Wiring: []l0.VerifiedWiring{{
 			Key: scenarioSymbol, WiringStep: "Step 15", EvidenceDigest: scenarioWiringEvidence(),
 			ConsumerAssertion: "TestLifecycleScenarios closes the verified ledger",

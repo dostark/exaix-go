@@ -124,7 +124,7 @@ func assertReachabilityFoldRejections(t *testing.T) {
 }
 
 func closureExpectation() ExpectedReachability {
-	return ExpectedReachability{Verified: true, RunID: testRunID, PlanDigest: testDigest, Wiring: []VerifiedWiring{
+	return ExpectedReachability{Verified: true, RunID: testRunID, Wiring: []VerifiedWiring{
 		{
 			Key: reachabilityKeyA, WiringStep: "Step 8", EvidenceDigest: testOtherDigest,
 			ConsumerAssertion: "TestReachabilityFoldAndClosure passes",
@@ -172,12 +172,12 @@ func assertReachabilityClosure(t *testing.T) {
 		t.Errorf("missing key = %v, %v, want B and C", unresolved, err)
 	}
 	unexpected := ExpectedReachability{
-		Verified: true, RunID: testRunID, PlanDigest: testDigest, Wiring: expected.Wiring[:1],
+		Verified: true, RunID: testRunID, Wiring: expected.Wiring[:1],
 	}
 	if _, err := CheckVerificationClosure(rows, unexpected); !errors.Is(err, ErrReachabilityUnexpectedKey) {
 		t.Errorf("unexpected row: %v, want the plan rule", err)
 	}
-	empty := ExpectedReachability{Verified: true, RunID: testRunID, PlanDigest: testDigest}
+	empty := ExpectedReachability{Verified: true, RunID: testRunID}
 	if _, err := CheckVerificationClosure(nil, empty); err != nil {
 		t.Errorf("a verified empty ledger did not close: %v", err)
 	}
@@ -197,14 +197,14 @@ func assertClosureExpectationRejections(t *testing.T, expected ExpectedReachabil
 		"bad key":    {Key: "decision.go", WiringStep: "Step 8", EvidenceDigest: testDigest, ConsumerAssertion: "x"},
 	} {
 		invalidExpected := ExpectedReachability{
-			Verified: true, RunID: testRunID, PlanDigest: testDigest, Wiring: []VerifiedWiring{invalid},
+			Verified: true, RunID: testRunID, Wiring: []VerifiedWiring{invalid},
 		}
 		if _, err := CheckVerificationClosure(nil, invalidExpected); err == nil {
 			t.Errorf("%s: accepted an invalid expectation", name)
 		}
 	}
 	duplicate := ExpectedReachability{
-		Verified: true, RunID: testRunID, PlanDigest: testDigest,
+		Verified: true, RunID: testRunID,
 		Wiring: []VerifiedWiring{expected.Wiring[0], expected.Wiring[0]},
 	}
 	if _, err := CheckVerificationClosure(nil, duplicate); err == nil {
