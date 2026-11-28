@@ -334,6 +334,31 @@ $ echo $?
 1
 ```
 
+## Factory snapshot fold
+
+`exaix exactl factory fold <snapshot.json>` reads one exported snapshot and prints one JSON line. It reads the file once through the scoped reader, decodes it with `schemas.DefaultLimits` and writes nothing. It opens no journal database and makes no authority, verification or integration decision.
+
+The snapshot holds exactly two keys. `events` is an ordered array of typed Factory event payloads. Each run state row must name the snapshot run. A reachability row carries its own `run_id`, and it must match. The command rejects an unknown key, a null value, trailing data, another run reference and an event that no longer decodes.
+
+```json
+{"run_id":"run-1","events":[{"version":1,"type":"factory.run.state_changed","record_id":"run-1","content_digest":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","state":"executing"}]}
+```
+
+The output lists the folded run state and the recorded symbol keys without wiring evidence, in byte order. An empty array means no open row. This is an observed fold, not verified coverage. A row closes only through `l0.CheckVerificationClosure` with the verified expected plan.
+
+```text
+$ exaix exactl factory fold snapshot.json
+{"run_id":"run-1","state":"executing","open_reachability":["internal/core/l0/decision.go:ConsumeDecision"]}
+```
+
+| Exit status | Meaning | Output |
+| --- | --- | --- |
+| 0 | The snapshot is valid. | One JSON line on standard output. |
+| 1 | The snapshot is invalid or unreadable. | One bounded JSON error line on standard error. |
+| 2 | The command line is malformed. | A usage message on standard error. |
+
+An invalid snapshot reports `invalid_snapshot` with field paths and stable codes, or `invalid_transition` for an illegal state move. A read failure reports a `read_` code. Diagnostics hold no authored value, no host path and no error message.
+
 ## Core Layer 1 replay cases
 
 [internal/core/l1/testdata/reference/core_l1_cases.json](../internal/core/l1/testdata/reference/core_l1_cases.json) holds the unpublished

@@ -12,6 +12,11 @@ the `internal/platform` seam, the separate `editionstub/` module and the enginee
 the pinned linter, the layer checker, the vulnerability scanner and the commit-message
 validator.
 
+## Commands
+
+- `exaix exactl config check-file <path>` checks one configuration file.
+- `exaix exactl factory fold <snapshot.json>` prints the run state and the open reachability keys of one exported snapshot. It reads one file, opens no journal database and writes nothing. [Tooling](docs/tooling.md#factory-snapshot-fold) lists the input shape, limits and status codes.
+
 ## Go API
 
 From the module root, read the role dispatch contract with `go doc ./runtime Bootstrap.Run`.
