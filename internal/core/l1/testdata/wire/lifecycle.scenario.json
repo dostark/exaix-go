@@ -1,0 +1,49 @@
+{
+  "rows": [
+    {
+      "action": "factory.run.state_changed",
+      "payload": "{\"version\":1,\"type\":\"factory.run.state_changed\",\"record_id\":\"run-1\",\"content_digest\":\"acba25512100f80b56fc3ccd14c65be55d94800cda77585c5f41a887e398f9be\",\"state\":\"planning\"}",
+      "row_hash": "a9ab2d48403a2341ed45d7bbc6123a7c504d3a5aa632275b4088f0bf0cf9ba5b"
+    },
+    {
+      "action": "factory.run.state_changed",
+      "payload": "{\"version\":1,\"type\":\"factory.run.state_changed\",\"record_id\":\"run-1\",\"content_digest\":\"acba25512100f80b56fc3ccd14c65be55d94800cda77585c5f41a887e398f9be\",\"state\":\"awaiting_plan_approval\"}",
+      "row_hash": "1afc6d23a54c6f6660e934f233289b037295541e9aa26cd4d49cc15f1a431837"
+    },
+    {
+      "action": "factory.decision.consumed",
+      "payload": "{\"version\":1,\"type\":\"factory.decision.consumed\",\"record_id\":\"dec-plan\",\"content_digest\":\"87a153792f9cdddf1c20a745c6f76e3006f9a4bf0db4ed0f7ea1af59cf329034\"}",
+      "row_hash": "a4bea74726068aa39d15f378fbe3d5baffd05c7c10cc8ce7db29a161738adff9"
+    },
+    {
+      "action": "factory.run.state_changed",
+      "payload": "{\"version\":1,\"type\":\"factory.run.state_changed\",\"record_id\":\"run-1\",\"content_digest\":\"acba25512100f80b56fc3ccd14c65be55d94800cda77585c5f41a887e398f9be\",\"state\":\"executing\"}",
+      "row_hash": "4c9f29a4863c8b970e46cb3f1fac446c72eb483f00ed5232688dd93a85a818fb"
+    },
+    {
+      "action": "factory.run.state_changed",
+      "payload": "{\"version\":1,\"type\":\"factory.run.state_changed\",\"record_id\":\"run-1\",\"content_digest\":\"acba25512100f80b56fc3ccd14c65be55d94800cda77585c5f41a887e398f9be\",\"state\":\"verifying\"}",
+      "row_hash": "d0dd2daa266222e9ae672516ace9594e264bbbdc8a51d777d331b6bc6324ee85"
+    },
+    {
+      "action": "factory.decision.consumed",
+      "payload": "{\"version\":1,\"type\":\"factory.decision.consumed\",\"record_id\":\"dec-integration\",\"content_digest\":\"efeb9b5cf299c8b142548e0a26e6f56270cf19cdbfa2ad1857441a78a2f24ef0\"}",
+      "row_hash": "92b99b236b156f68ef66d881838782de6d2c1b707089f26d5dd89215ca351399"
+    },
+    {
+      "action": "factory.run.state_changed",
+      "payload": "{\"version\":1,\"type\":\"factory.run.state_changed\",\"record_id\":\"run-1\",\"content_digest\":\"acba25512100f80b56fc3ccd14c65be55d94800cda77585c5f41a887e398f9be\",\"state\":\"awaiting_integration_approval\"}",
+      "row_hash": "ff123d0e6d90729a87adfb830dfbf2c863af61f9a8c4926b9ff3bbd26e0180b7"
+    },
+    {
+      "action": "factory.run.state_changed",
+      "payload": "{\"version\":1,\"type\":\"factory.run.state_changed\",\"record_id\":\"run-1\",\"content_digest\":\"acba25512100f80b56fc3ccd14c65be55d94800cda77585c5f41a887e398f9be\",\"state\":\"integrating\"}",
+      "row_hash": "7e3d7620f270f3d916422ec16aaccfa0e0d78cd01d47c759a77bdd763d5f842b"
+    },
+    {
+      "action": "factory.run.state_changed",
+      "payload": "{\"version\":1,\"type\":\"factory.run.state_changed\",\"record_id\":\"run-1\",\"content_digest\":\"acba25512100f80b56fc3ccd14c65be55d94800cda77585c5f41a887e398f9be\",\"state\":\"integrated\"}",
+      "row_hash": "9208aebf2b07a80f1b7bce889c5ede74611123332104d0cdea262bc13f323557"
+    }
+  ]
+}
