@@ -183,17 +183,22 @@ func main() {
 	coreL1AssertionsPath := flag.String("core-l1-assertions", "", "core-l1 assertion results from go test -json")
 	harnessPath := flag.String("harness", "internal/schemas/testdata/sensitivity/harness_schemas.json",
 		"schemas property-test subjects")
+	storageSchemaPath := flag.String("storage-schema",
+		"internal/platform/journalstore/testdata/reference/storage_schema.json", "recorded storage schema")
 	testsPath := flag.String("tests", "internal/schemas", "Go test directory for the evidence names")
 	flag.Parse()
-	if *mode == docsCheck || *mode == docsUpdate {
-		if err := syncReference(flag.CommandLine, *mode); err != nil {
-			fail(err)
-		}
+	if runDocsMode(*mode) {
 		return
 	}
 	inv, err := loadInventory(*inventoryPath)
 	if err != nil {
 		fail(err)
+	}
+	if done, code := runStorageInventory(*inventoryPath, *storageSchemaPath, *phasesPath, *mode); done {
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
 	}
 	selection := selectEvidence(inv, *mode, *evidencePath, *coreL1EvidencePath, *testsPath, *harnessPath)
 	ctx, err := loadContext(contextPaths{
@@ -237,6 +242,16 @@ func selectEvidence(
 	default:
 		return evidenceSelection{}
 	}
+}
+
+func runDocsMode(mode string) bool {
+	if mode != docsCheck && mode != docsUpdate {
+		return false
+	}
+	if err := syncReference(flag.CommandLine, mode); err != nil {
+		fail(err)
+	}
+	return true
 }
 
 func fail(err error) {

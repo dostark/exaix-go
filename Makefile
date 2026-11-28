@@ -56,11 +56,13 @@ inventory:
 	@GOWORK=off $(GO) run ./tools/inventory -mode=classify -inventory=port/inventory/schemas.json -exports=port/inventory/schemas_exports.json
 	@GOWORK=off $(GO) run ./tools/inventory -mode=classify -inventory=port/inventory/core-l0.json -exports=port/inventory/core-l0_exports.json
 	@GOWORK=off $(GO) run ./tools/inventory -mode=classify -inventory=port/inventory/core-l1.json -exports=port/inventory/core-l1_exports.json
+	@GOWORK=off $(GO) run ./tools/inventory -mode=classify -inventory=port/inventory/storage_tables.json
 
 inventory-close:
 	@GOWORK=off $(GO) run ./tools/inventory -mode=close
 	@GOWORK=off $(GO) run ./tools/inventory -mode=close -inventory=port/inventory/schemas.json -exports=port/inventory/schemas_exports.json
 	@GOWORK=off $(GO) run ./tools/inventory -mode=close -inventory=port/inventory/core-l0.json -exports=port/inventory/core-l0_exports.json -evidence=port/inventory/core_l0_evidence.json -tests=internal/leaf,internal/core/l0
+	@GOWORK=off $(GO) run ./tools/inventory -mode=close -inventory=port/inventory/storage_tables.json
 	@set -eu; \
 	tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT INT TERM; \
 	GOWORK=off $(GO) run ./tools/conformance --receipt testdata/conformance/core-l1 > "$$tmp/replay.json"; \

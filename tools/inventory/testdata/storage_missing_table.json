@@ -1,0 +1,236 @@
+{
+  "schema_version": 4,
+  "area": "storage-tables",
+  "entries": [
+    {
+      "database": "journal.db",
+      "table": "leases",
+      "class": "redesign",
+      "owner": "packages/storage-sqlite",
+      "reason": "Factory state moves to journal events or files under D43",
+      "step": 0,
+      "target_phase": "",
+      "source": ""
+    },
+    {
+      "database": "journal.db",
+      "table": "reviews",
+      "class": "redesign",
+      "owner": "packages/core",
+      "reason": "Factory state moves to journal events or files under D43",
+      "step": 0,
+      "target_phase": "",
+      "source": ""
+    },
+    {
+      "database": "journal.db",
+      "table": "notifications",
+      "class": "redesign",
+      "owner": "packages/core",
+      "reason": "Factory state moves to journal events or files under D43",
+      "step": 0,
+      "target_phase": "",
+      "source": ""
+    },
+    {
+      "database": "journal.db",
+      "table": "pending_tool_confirmations",
+      "class": "redesign",
+      "owner": "packages/storage-sqlite",
+      "reason": "Factory state moves to journal events or files under D43",
+      "step": 0,
+      "target_phase": "",
+      "source": ""
+    },
+    {
+      "database": "journal.db",
+      "table": "provider_costs",
+      "class": "move",
+      "owner": "packages/core",
+      "reason": "Catalog table belongs to the storage-sqlite port",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite",
+      "source": ""
+    },
+    {
+      "database": "journal.db",
+      "table": "artifacts",
+      "class": "move",
+      "owner": "packages/core",
+      "reason": "Catalog table belongs to the storage-sqlite port",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite",
+      "source": ""
+    },
+    {
+      "database": "journal.db",
+      "table": "session_delegate_cycle_claims",
+      "class": "redesign",
+      "owner": "packages/core",
+      "reason": "Factory state moves to journal events or files under D43",
+      "step": 0,
+      "target_phase": "",
+      "source": ""
+    },
+    {
+      "database": "journal.db",
+      "table": "model_catalog",
+      "class": "move",
+      "owner": "packages/model-registry-live",
+      "reason": "Team-owned table moves after cutover under D44",
+      "step": 0,
+      "target_phase": "post-cutover-team",
+      "source": ""
+    },
+    {
+      "database": "journal.db",
+      "table": "model_pricing",
+      "class": "move",
+      "owner": "packages/model-registry-live",
+      "reason": "Team-owned table moves after cutover under D44",
+      "step": 0,
+      "target_phase": "post-cutover-team",
+      "source": ""
+    },
+    {
+      "database": "journal.db",
+      "table": "model_latency",
+      "class": "move",
+      "owner": "packages/model-registry-live",
+      "reason": "Team-owned table moves after cutover under D44",
+      "step": 0,
+      "target_phase": "post-cutover-team",
+      "source": ""
+    },
+    {
+      "database": "journal.db",
+      "table": "provider_rate_limit",
+      "class": "move",
+      "owner": "packages/model-registry-live",
+      "reason": "Team-owned table moves after cutover under D44",
+      "step": 0,
+      "target_phase": "post-cutover-team",
+      "source": ""
+    },
+    {
+      "database": "journal.db",
+      "table": "registry_refresh_audit",
+      "class": "move",
+      "owner": "packages/model-registry-live",
+      "reason": "Team-owned table moves after cutover under D44",
+      "step": 0,
+      "target_phase": "post-cutover-team",
+      "source": ""
+    },
+    {
+      "database": "journal.db",
+      "table": "model_benchmark",
+      "class": "move",
+      "owner": "packages/model-registry-live",
+      "reason": "Team-owned table moves after cutover under D44",
+      "step": 0,
+      "target_phase": "post-cutover-team",
+      "source": ""
+    },
+    {
+      "database": "journal.db",
+      "table": "skill_revisions",
+      "class": "move",
+      "owner": "packages/core",
+      "reason": "Catalog table belongs to the storage-sqlite port",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite",
+      "source": ""
+    },
+    {
+      "database": "journal.db",
+      "table": "skill_usage",
+      "class": "move",
+      "owner": "packages/core",
+      "reason": "Catalog table belongs to the storage-sqlite port",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite",
+      "source": ""
+    },
+    {
+      "database": "journal.db",
+      "table": "skill_revision_scopes",
+      "class": "move",
+      "owner": "packages/core",
+      "reason": "Catalog table belongs to the storage-sqlite port",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite",
+      "source": ""
+    },
+    {
+      "database": "config.db",
+      "table": "config_overrides",
+      "class": "move",
+      "owner": "packages/core",
+      "reason": "config.db stays with the config store in the storage-sqlite port",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite",
+      "source": "packages/core/src/config/db.ts"
+    },
+    {
+      "database": "config.db",
+      "table": "config_mcp_blocklist",
+      "class": "move",
+      "owner": "packages/core",
+      "reason": "config.db stays with the config store in the storage-sqlite port",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite",
+      "source": "packages/core/src/config/db.ts"
+    },
+    {
+      "database": "config.db",
+      "table": "config_locked_keys",
+      "class": "move",
+      "owner": "packages/core",
+      "reason": "config.db stays with the config store in the storage-sqlite port",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite",
+      "source": "packages/core/src/config/db.ts"
+    },
+    {
+      "database": "eval-history",
+      "table": "eval_schema_version",
+      "class": "move",
+      "owner": "packages/eval-history",
+      "reason": "eval-history moves to the scenario runner under D41",
+      "step": 0,
+      "target_phase": "stage-4-scenario-runner",
+      "source": "packages/eval-history/src/history_sqlite.ts"
+    },
+    {
+      "database": "eval-history",
+      "table": "eval_runs",
+      "class": "move",
+      "owner": "packages/eval-history",
+      "reason": "eval-history moves to the scenario runner under D41",
+      "step": 0,
+      "target_phase": "stage-4-scenario-runner",
+      "source": "packages/eval-history/src/history_sqlite.ts"
+    },
+    {
+      "database": "eval-history",
+      "table": "eval_run_steps",
+      "class": "move",
+      "owner": "packages/eval-history",
+      "reason": "eval-history moves to the scenario runner under D41",
+      "step": 0,
+      "target_phase": "stage-4-scenario-runner",
+      "source": "packages/eval-history/src/history_sqlite.ts"
+    },
+    {
+      "database": "eval-history",
+      "table": "eval_criteria_results",
+      "class": "move",
+      "owner": "packages/eval-history",
+      "reason": "eval-history moves to the scenario runner under D41",
+      "step": 0,
+      "target_phase": "stage-4-scenario-runner",
+      "source": "packages/eval-history/src/history_sqlite.ts"
+    }
+  ]
+}

@@ -227,6 +227,7 @@ Both commands read the flag declarations without loading inventory data.
 | `-replay` | [port/inventory/replay.json](../port/inventory/replay.json) | replay receipt |
 | `-replay-receipt` | <code></code> | core-l1 strict replay receipt |
 | `-results` | [port/inventory/specs.json](../port/inventory/specs.json) | spec results |
+| `-storage-schema` | [internal/platform/journalstore/testdata/reference/storage_schema.json](../internal/platform/journalstore/testdata/reference/storage_schema.json) | recorded storage schema |
 | `-suites` | [port/inventory/suites.json](../port/inventory/suites.json) | known suite list |
 | `-tests` | [internal/schemas](../internal/schemas) | Go test directory for the evidence names |
 <!-- END inventory flags -->
