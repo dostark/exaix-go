@@ -86,6 +86,8 @@ const (
 	keyDeliverable           = "deliverable"
 	keyRequester             = "requester"
 	keySpecificationID       = "specification_id"
+	keyPhaseID               = "phase_id"
+	keyRequestDependsOn      = "depends_on"
 	keySummary               = "summary"
 	keyExamples2             = "examples"
 	keyConfidenceMem         = "confidence"

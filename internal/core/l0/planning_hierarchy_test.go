@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -83,5 +85,114 @@ func TestResolveSpecificationHead(t *testing.T) {
 				t.Fatalf("head = %+v, error = %v, want %v", head, err, test.want)
 			}
 		})
+	}
+}
+
+func hierarchyPhase(id string, dependencies ...string) schemas.Phase {
+	phase := schemas.Phase{
+		PhaseID: leaf.PhaseID(id), SpecificationID: "spec-1",
+		SpecificationDigest: testDigest, Owner: "user-1", ParentRequestID: "req-1",
+	}
+	for _, dependency := range dependencies {
+		phase.DependsOn = append(phase.DependsOn, leaf.PhaseID(dependency))
+	}
+	return phase
+}
+
+func TestOrderPhases(t *testing.T) {
+	t.Parallel()
+
+	diamond := []schemas.Phase{
+		hierarchyPhase("a"), hierarchyPhase("b", "a"), hierarchyPhase("c", "a"),
+		hierarchyPhase("d", "b", "c"),
+	}
+	order, err := OrderPhases(diamond)
+	if err != nil || !slices.Equal(order, []leaf.PhaseID{"a", "b", "c", "d"}) {
+		t.Fatalf("diamond order = %v, %v", order, err)
+	}
+	tie, err := OrderPhases([]schemas.Phase{hierarchyPhase("z"), hierarchyPhase("m")})
+	if err != nil || !slices.Equal(tie, []leaf.PhaseID{"m", "z"}) {
+		t.Errorf("tie order = %v, %v, want byte order", tie, err)
+	}
+
+	mixed := diamond
+	mixed[0].SpecificationID = "spec-2"
+	for name, phases := range map[string][]schemas.Phase{
+		"empty":               nil,
+		"too many":            make([]schemas.Phase, schemas.MaxCollectionEntries+1),
+		"mixed specification": mixed,
+		"duplicate phase":     {hierarchyPhase("a"), hierarchyPhase("a")},
+		"duplicate dependency": {
+			hierarchyPhase("a"), hierarchyPhase("b", "a", "a"),
+		},
+		"missing endpoint": {hierarchyPhase("a", "absent")},
+		"self link":        {hierarchyPhase("a", "a")},
+		"cycle":            {hierarchyPhase("a", "b"), hierarchyPhase("b", "a")},
+	} {
+		if _, err := OrderPhases(phases); !errors.Is(err, ErrPhaseOrder) {
+			t.Errorf("%s: %v, want no order", name, err)
+		}
+	}
+}
+
+func TestPhasePlanIsStale(t *testing.T) {
+	t.Parallel()
+
+	phase := hierarchyPhase("a")
+	stale, err := PhasePlanIsStale(phase, testDigest)
+	if err != nil || stale {
+		t.Errorf("equal head: stale=%v, %v", stale, err)
+	}
+	stale, err = PhasePlanIsStale(phase, testOtherDigest)
+	if err != nil || !stale {
+		t.Errorf("other head: stale=%v, %v", stale, err)
+	}
+	phase.SpecificationDigest = "short"
+	if _, err := PhasePlanIsStale(phase, testDigest); err == nil {
+		t.Error("accepted an invalid phase digest")
+	}
+	if _, err := PhasePlanIsStale(hierarchyPhase("a"), "short"); err == nil {
+		t.Error("accepted an invalid head digest")
+	}
+}
+
+func FuzzOrderPhases(f *testing.F) {
+	f.Add([]byte{1, 0, 1, 2, 3, 0})
+	f.Add([]byte{0, 0, 0})
+	f.Fuzz(func(t *testing.T, data []byte) {
+		phases := fuzzPhases(data)
+		order, err := OrderPhases(phases)
+		if err != nil {
+			return
+		}
+		assertFuzzOrder(t, phases, order)
+	})
+}
+
+func fuzzPhases(data []byte) []schemas.Phase {
+	phases := make([]schemas.Phase, 0, len(data))
+	for index, link := range data {
+		phase := hierarchyPhase(fmt.Sprintf("p%04d", index))
+		if link%2 == 1 && index > 0 {
+			target := int(link) % index
+			phase.DependsOn = []leaf.PhaseID{leaf.PhaseID(fmt.Sprintf("p%04d", target))}
+		}
+		phases = append(phases, phase)
+	}
+	return phases
+}
+
+func assertFuzzOrder(t *testing.T, phases []schemas.Phase, order []leaf.PhaseID) {
+	t.Helper()
+	position := make(map[leaf.PhaseID]int, len(order))
+	for index, phaseID := range order {
+		position[phaseID] = index
+	}
+	for _, phase := range phases {
+		for _, dependency := range phase.DependsOn {
+			if position[dependency] >= position[phase.PhaseID] {
+				t.Fatalf("%q precedes its dependency %q", phase.PhaseID, dependency)
+			}
+		}
 	}
 }

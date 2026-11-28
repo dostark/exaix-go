@@ -6,16 +6,14 @@ import (
 
 const (
 	// Config keys.
-	keyPhaseID          = "phase_id"
-	keyParentRequestID  = "parent_request_id"
-	keyRequestDependsOn = "depends_on"
-	keyObjective        = "objective"
-	keyIngress          = "ingress"
-	keySourceRef        = "source_ref"
-	keyExternalEventID  = "external_event_id"
-	keySenderClaim      = "sender_claim"
-	keySignatureRef     = "signature_ref"
-	keyParentTraceIDs   = "parent_trace_ids"
+	keyParentRequestID = "parent_request_id"
+	keyObjective       = "objective"
+	keyIngress         = "ingress"
+	keySourceRef       = "source_ref"
+	keyExternalEventID = "external_event_id"
+	keySenderClaim     = "sender_claim"
+	keySignatureRef    = "signature_ref"
+	keyParentTraceIDs  = "parent_trace_ids"
 )
 
 // IngressProvenance records where a Factory request arrived and what the source claimed.

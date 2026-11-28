@@ -46,6 +46,8 @@ type Run struct {
 	RunID           leaf.RunID
 	RequestID       leaf.RequestID
 	Deliverable     leaf.DeliverableKind
+	SpecificationID Field[leaf.SpecificationID]
+	PhaseID         Field[leaf.PhaseID]
 	ParentRunID     Field[leaf.RunID]
 	ChildRunIDs     []leaf.RunID
 	Requester       RunRequesterClaim
@@ -113,6 +115,7 @@ func runKeys() []string {
 	return []string{
 		keySchemaVersion, keyRunID, keyRequestIDMem, keyParentRunID, keyChildRunIDs, keyRequester, keyAgent,
 		keyRepository, keyWorkingBranch, keyWorkflowVersion, keyDeliverable,
+		keySpecificationID, keyPhaseID,
 	}
 }
 
@@ -126,6 +129,8 @@ func decodeRunValue(val Value, base Path) (Run, error) {
 	out.RunID, issues = requireEnum(kept, keyRunID, leaf.ParseRunID, base, issues)
 	out.RequestID, issues = requireEnum(kept, keyRequestIDMem, leaf.ParseRequestID, base, issues)
 	out.Deliverable, issues = requireEnum(kept, keyDeliverable, leaf.ParseDeliverableKind, base, issues)
+	out.SpecificationID, issues = optionalEnumField(kept, keySpecificationID, leaf.ParseSpecificationID, base, issues)
+	out.PhaseID, issues = optionalEnumField(kept, keyPhaseID, leaf.ParsePhaseID, base, issues)
 	out.ParentRunID, issues = optionalEnumField(kept, keyParentRunID, leaf.ParseRunID, base, issues)
 	out.ChildRunIDs = []leaf.RunID{}
 	if cv, ok := kept[keyChildRunIDs]; ok {
@@ -136,6 +141,12 @@ func decodeRunValue(val Value, base Path) (Run, error) {
 	out.Repository, issues = decodeRequiredObject(kept, keyRepository, base, decodeRunRepositoryValue, issues)
 	out.WorkingBranch, issues = requireBounded(kept, keyWorkingBranch, 1, 0, base, issues)
 	out.WorkflowVersion, issues = requireBounded(kept, keyWorkflowVersion, 1, 0, base, issues)
+	if out.PhaseID.IsSet() && out.SpecificationID.IsAbsent() {
+		issues = append(issues, Issue{
+			Path: base.Append(KeySeg(keyPhaseID)), Code: IssueInvalidValue,
+			Message: "a phase link requires a specification link",
+		})
+	}
 	if len(issues) > 0 {
 		return Run{}, &ValidationError{Issues: issues}
 	}

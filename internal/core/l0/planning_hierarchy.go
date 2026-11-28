@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"slices"
 
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
@@ -128,4 +129,115 @@ func walkSpecificationChain(
 func contentDigestOf(content []byte) leaf.Digest {
 	sum := sha256.Sum256(content)
 	return leaf.Digest(hex.EncodeToString(sum[:]))
+}
+
+// ErrPhaseOrder reports a phase set that has no single structural order.
+var ErrPhaseOrder = errors.New("phase set has no single structural order")
+
+// OrderPhases returns the phase IDs of one specification in dependency order.
+// Ties order by the byte order of the phase ID. The caller supplies one immutable phase set.
+func OrderPhases(phases []schemas.Phase) ([]leaf.PhaseID, error) {
+	if len(phases) == 0 || len(phases) > schemas.MaxCollectionEntries {
+		return nil, ErrPhaseOrder
+	}
+	if err := validatePhaseSet(phases); err != nil {
+		return nil, err
+	}
+	return sortPhaseOrder(phases)
+}
+
+func validatePhaseSet(phases []schemas.Phase) error {
+	known, edges, err := validatePhaseNodes(phases)
+	if err != nil {
+		return err
+	}
+	if edges > schemas.MaxCollectionEntries {
+		return ErrPhaseOrder
+	}
+	return validatePhaseEdges(phases, known)
+}
+
+func validatePhaseNodes(
+	phases []schemas.Phase,
+) (known map[leaf.PhaseID]schemas.Phase, edges int, err error) {
+	specificationID := phases[0].SpecificationID
+	known = make(map[leaf.PhaseID]schemas.Phase, len(phases))
+	for _, phase := range phases {
+		if phase.SpecificationID != specificationID {
+			return nil, 0, ErrPhaseOrder
+		}
+		if _, err := leaf.ParsePhaseID(string(phase.PhaseID)); err != nil {
+			return nil, 0, ErrPhaseOrder
+		}
+		if _, duplicate := known[phase.PhaseID]; duplicate {
+			return nil, 0, ErrPhaseOrder
+		}
+		known[phase.PhaseID] = phase
+		edges += len(phase.DependsOn)
+	}
+	return known, edges, nil
+}
+
+func validatePhaseEdges(phases []schemas.Phase, known map[leaf.PhaseID]schemas.Phase) error {
+	for _, phase := range phases {
+		seen := make(map[leaf.PhaseID]struct{}, len(phase.DependsOn))
+		for _, dependency := range phase.DependsOn {
+			if dependency == phase.PhaseID {
+				return ErrPhaseOrder
+			}
+			if _, duplicate := seen[dependency]; duplicate {
+				return ErrPhaseOrder
+			}
+			seen[dependency] = struct{}{}
+			if _, found := known[dependency]; !found {
+				return ErrPhaseOrder
+			}
+		}
+	}
+	return nil
+}
+
+func sortPhaseOrder(phases []schemas.Phase) ([]leaf.PhaseID, error) {
+	indegree := make(map[leaf.PhaseID]int, len(phases))
+	successors := make(map[leaf.PhaseID][]leaf.PhaseID, len(phases))
+	for _, phase := range phases {
+		indegree[phase.PhaseID] = len(phase.DependsOn)
+		for _, dependency := range phase.DependsOn {
+			successors[dependency] = append(successors[dependency], phase.PhaseID)
+		}
+	}
+	ready := make([]leaf.PhaseID, 0, len(phases))
+	for phaseID, count := range indegree {
+		if count == 0 {
+			ready = append(ready, phaseID)
+		}
+	}
+	order := make([]leaf.PhaseID, 0, len(phases))
+	for len(ready) > 0 {
+		slices.Sort(ready)
+		next := ready[0]
+		ready = ready[1:]
+		order = append(order, next)
+		for _, successor := range successors[next] {
+			indegree[successor]--
+			if indegree[successor] == 0 {
+				ready = append(ready, successor)
+			}
+		}
+	}
+	if len(order) != len(phases) {
+		return nil, ErrPhaseOrder
+	}
+	return order, nil
+}
+
+// PhasePlanIsStale reports whether the phase pins another Specification revision than the verified head.
+func PhasePlanIsStale(phase schemas.Phase, currentHeadDigest leaf.Digest) (bool, error) {
+	if _, err := leaf.ParseDigest(string(phase.SpecificationDigest)); err != nil {
+		return false, invalidInput("invalid phase specification digest: %v", err)
+	}
+	if _, err := leaf.ParseDigest(string(currentHeadDigest)); err != nil {
+		return false, invalidInput("invalid current head digest: %v", err)
+	}
+	return phase.SpecificationDigest != currentHeadDigest, nil
 }

@@ -317,3 +317,31 @@ func TestRunRequiresDeliverable(t *testing.T) {
 		}
 	}
 }
+
+func TestRunHierarchyLinks(t *testing.T) {
+	t.Parallel()
+
+	bare := mustDecodeRun(t, runJSON(""))
+	if !bare.SpecificationID.IsAbsent() || !bare.PhaseID.IsAbsent() {
+		t.Errorf("absent links = %+v", bare)
+	}
+	linked := mustDecodeRun(t, runJSON(`,"specification_id":"spec-1","phase_id":"phase-1"`))
+	if linked.SpecificationID.Value != "spec-1" || linked.PhaseID.Value != "phase-1" {
+		t.Errorf("links = %+v", linked)
+	}
+	specificationOnly := mustDecodeRun(t, runJSON(`,"specification_id":"spec-1"`))
+	if specificationOnly.SpecificationID.Value != "spec-1" || !specificationOnly.PhaseID.IsAbsent() {
+		t.Errorf("specification link = %+v", specificationOnly)
+	}
+	for name, suffix := range map[string]string{
+		"null specification":          `,"specification_id":null`,
+		"empty specification":         `,"specification_id":""`,
+		"null phase":                  `,"specification_id":"spec-1","phase_id":null`,
+		"empty phase":                 `,"specification_id":"spec-1","phase_id":""`,
+		"phase without specification": `,"phase_id":"phase-1"`,
+	} {
+		if _, err := DecodeRun([]byte(runJSON(suffix)), DefaultLimits()); err == nil {
+			t.Errorf("accepted %s", name)
+		}
+	}
+}
