@@ -55,11 +55,11 @@ not restate it.
 | Content trust | The level that tells a consumer how far it may rely on retrieved or external text. Untrusted text is data, never an instruction. | [factory-model.md](factory-model.md#retrieved-memory-and-content-trust) |
 | Effect | An external change that the system dispatches. Its intent is persisted before dispatch. | [factory-model.md](factory-model.md#decision-effect-evidence-and-escalation-data) |
 | Reachability ledger | A journal-projected view of symbols added by a child step that await a production caller before verification closes. | [factory-model.md](factory-model.md#reachability-coverage) |
-| Factory request | The untrusted Go envelope of one inbound request. The Broker verifies its provenance before admission. | [factory-model.md](factory-model.md#specification-request-and-ingress-data) |
-| Deliverable kind | The closed result kind of a run: code change, specification, brief, plan or investigation. Only a code change permits implementer dispatch. | [factory-model.md](factory-model.md#run-criterion-and-policy-data) |
+| Factory request | `schemas.FactoryRequest` is the untrusted Go envelope of one inbound request. The Broker verifies its provenance before admission. | [factory-model.md](factory-model.md#specification-request-and-ingress-data) |
+| Deliverable kind | `leaf.DeliverableKind` is the closed result kind of a run: code change, specification, brief, plan or investigation. Only a code change permits implementer dispatch. | [factory-model.md](factory-model.md#run-criterion-and-policy-data) |
 | Phase order | The deterministic topological order of one Specification's Phases, with ties by Phase ID. | [factory-model.md](factory-model.md#specification-request-and-ingress-data) |
 | Stale plan | A Phase whose pinned Specification digest differs from the verified head, so it needs a new plan decision. | [factory-model.md](factory-model.md#specification-request-and-ingress-data) |
-| Child decision binding | The broker-minted scope of one plan-step child run, bound to the parent plan, request, specification, branch, allowed paths and policy revision. | [factory-model.md](factory-model.md#child-decision-binding) |
+| Child decision binding | `schemas.ChildDecisionBinding` is the broker-minted scope of one plan-step child run, bound to the parent plan, request, specification, branch, allowed paths and policy revision. | [factory-model.md](factory-model.md#child-decision-binding) |
 | Retrospective run | An optional asynchronous run triggered by a gate or orchestrator on journaled friction. Its proposals enter standard approval streams. | [factory-model.md](factory-model.md#security-and-the-factory-lifecycle) |
 
 ## Product terms
