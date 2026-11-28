@@ -56,6 +56,7 @@ type Specification struct {
 func registerFactoryDecoders(registry map[string]Decoder) {
 	registry["factory.Specification"] = structuredDecoder(decodeSpecificationValue)
 	registerFactoryRequestDecoders(registry)
+	registerChildDecisionDecoders(registry)
 }
 
 // DecodeSpecification decodes one persisted Specification revision under limits.

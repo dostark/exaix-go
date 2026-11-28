@@ -169,6 +169,7 @@ func checkUnrelatedChild(t *testing.T) {
 	activated := mustActivated(t)
 	binding := allowedBinding(t, activated)
 	binding.ParentRunID = schemas.Set(leaf.RunID("parent-1"))
+	binding.ChildClass = l0.ChildDispatchRepositoryChild
 	binding.ChildDecision = &schemas.Decision{
 		DecisionID: "dec-child", RunID: "other-run",
 		Approver: schemas.DecisionApprover{Kind: schemas.ApproverKindPerson, SubjectID: "user-2"},
@@ -483,5 +484,126 @@ func checkProtectedPurpose(
 	if !ok || refused.Category != l1.ReleaseRejectedDenied || refused.Status != l0.DispatchBlockedPolicy ||
 		len(order) != 0 {
 		t.Fatalf("refused work: %+v, %v, order %v", got, err, order)
+	}
+}
+
+func planStepBinding(t *testing.T, activated l1.ActivatedPolicy) l1.TrustedDispatchBinding {
+	t.Helper()
+	planDigest := leaf.Digest(strings.Repeat("a", 64))
+	specDigest := leaf.Digest(strings.Repeat("b", 64))
+	policyRevision := leaf.Digest(activated.Revision())
+	binding := allowedBinding(t, activated)
+	binding.ParentRunID = schemas.Set(leaf.RunID("parent-1"))
+	binding.RunID = "run-child"
+	binding.ChildClass = l0.ChildDispatchPlanStep
+	binding.ChildDecision = nil
+	binding.ChildGrant = nil
+	binding.ChildStep = &l0.ChildStepDispatch{
+		Binding: schemas.ChildDecisionBinding{
+			ParentRunID: "parent-1", ParentPlanDigest: planDigest, ChildRequestID: "req-child",
+			ChildSpecDigest: specDigest, WorkingBranchRef: "factory/parent-1",
+			AllowedPaths: []string{"src/a"}, PolicyRevision: policyRevision,
+		},
+		Facts: l0.ChildStepFacts{
+			ParentRunID: "parent-1", ParentPlanDigest: planDigest, ChildRequestID: "req-child",
+			ChildSpecDigest: specDigest, WorkingBranchRef: "factory/parent-1",
+			PolicyRevision: policyRevision, Operation: leaf.ActionKindWrite,
+			RequestedPaths: []string{"src/a/b.go"},
+		},
+	}
+	return binding
+}
+
+func TestProtectedEffectRequiresVerifiedChildBinding(t *testing.T) {
+	activated := mustActivated(t)
+	checkValidChildStep(t, activated)
+	checkRefusedChildSteps(t, activated)
+	checkChildStepReceiptMismatch(t, activated)
+}
+
+func validChildStep(
+	t *testing.T, activated l1.ActivatedPolicy,
+) (*l1.TrustedDispatch, *recordingEffect, *recordingAuditSink) {
+	t.Helper()
+	adapter, err := l1.NewTrustedDispatch(activated, planStepBinding(t, activated))
+	if err != nil {
+		t.Fatal(err)
+	}
+	order := []string{}
+	return adapter, &recordingEffect{order: &order}, &recordingAuditSink{order: &order}
+}
+
+func checkValidChildStep(t *testing.T, activated l1.ActivatedPolicy) {
+	t.Helper()
+	adapter, effect, sink := validChildStep(t, activated)
+	result, err := adapter.ReleaseAfterAudit(t.Context(), releaseTime(), l1.ProtectedEffect{
+		Operation: releaseOperation, Identity: "effect-1",
+		Lease: &recordingLease{order: effect.order}, Apply: effect.Apply,
+	}, sink)
+	if err != nil || result.Status != l0.DispatchAllowed || !effect.applied ||
+		!slicesEqual(*effect.order, []string{"sink", "lease", "effect"}) {
+		t.Fatalf("valid child step: %+v, %v, applied %v, order %v", result, err, effect.applied, *effect.order)
+	}
+}
+
+func checkRefusedChildSteps(t *testing.T, activated l1.ActivatedPolicy) {
+	t.Helper()
+	otherDigest := leaf.Digest(strings.Repeat("c", 64))
+	for name, change := range map[string]func(*l1.TrustedDispatchBinding){
+		"missing binding": func(b *l1.TrustedDispatchBinding) { b.ChildStep = nil },
+		"wrong parent plan": func(b *l1.TrustedDispatchBinding) {
+			b.ChildStep.Facts.ParentPlanDigest = otherDigest
+		},
+		"changed operation": func(b *l1.TrustedDispatchBinding) {
+			b.ChildStep.Facts.Operation = leaf.ActionKindIntegrate
+		},
+		"stale scope": func(b *l1.TrustedDispatchBinding) {
+			b.ChildStep.Facts.PolicyRevision = otherDigest
+		},
+		"denied path": func(b *l1.TrustedDispatchBinding) {
+			b.ChildStep.Facts.RequestedPaths = []string{"src/b"}
+		},
+		"privileged binding": func(b *l1.TrustedDispatchBinding) {
+			b.ChildStep.Facts.Privileged = true
+		},
+		"separate approval": func(b *l1.TrustedDispatchBinding) {
+			b.ChildDecision = &schemas.Decision{DecisionID: "dec-child", RunID: "run-child"}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			binding := planStepBinding(t, activated)
+			change(&binding)
+			adapter, err := l1.NewTrustedDispatch(activated, binding)
+			if err != nil {
+				t.Fatal(err)
+			}
+			order := []string{}
+			effect := &recordingEffect{order: &order}
+			_, releaseErr := adapter.ReleaseAfterAudit(t.Context(), releaseTime(), l1.ProtectedEffect{
+				Operation: releaseOperation, Identity: "effect-1",
+				Lease: &recordingLease{order: &order}, Apply: effect.Apply,
+			}, &recordingAuditSink{order: &order})
+			if category, ok := l1.IsReleaseError(releaseErr); !ok || category != l1.ReleaseRejectedDenied {
+				t.Fatalf("got %v, want a denied release", releaseErr)
+			}
+			if effect.applied || len(order) != 0 {
+				t.Error("a refused child step reached the effect")
+			}
+		})
+	}
+}
+
+func checkChildStepReceiptMismatch(t *testing.T, activated l1.ActivatedPolicy) {
+	t.Helper()
+	adapter, effect, _ := validChildStep(t, activated)
+	_, err := adapter.ReleaseAfterAudit(t.Context(), releaseTime(), l1.ProtectedEffect{
+		Operation: releaseOperation, Identity: "effect-1",
+		Lease: &recordingLease{order: effect.order}, Apply: effect.Apply,
+	}, &recordingAuditSink{order: effect.order, badReceipt: true})
+	if category, ok := l1.IsReleaseError(err); !ok || category != l1.ReleaseRejectedReceipt {
+		t.Fatalf("got %v, want a receipt refusal", err)
+	}
+	if effect.applied {
+		t.Error("a mismatched receipt reached the effect")
 	}
 }

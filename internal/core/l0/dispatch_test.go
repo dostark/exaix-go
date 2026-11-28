@@ -105,6 +105,7 @@ func TestDispatchF9RejectsSiblingOrParentGrantForChildRun(t *testing.T) {
 	own := func() DispatchRequest {
 		request := dispatchRequest(t)
 		request.Run = testRun(parent)
+		request.ChildClass = ChildDispatchRepositoryChild
 		request.Decision = &decision
 		request.Grant = &GrantClaim{Grant: grant, RunID: testChildRunID}
 		return request
@@ -188,12 +189,14 @@ func TestDispatchRejectsNegativeOrNaNBudgetAndEmptyChildIDs(t *testing.T) {
 	parent := schemas.Set(testRunID)
 	emptyChild := dispatchRequest(t)
 	emptyChild.Run = testRun(parent)
+	emptyChild.ChildClass = ChildDispatchRepositoryChild
 	emptyChild.Run.RunID = ""
 	emptyChild.Decision = &schemas.Decision{}
 	requireDispatch(t, "empty child run id", EvaluateDispatch(emptyChild), DispatchBlockedGrant)
 
 	emptyRepo := dispatchRequest(t)
 	emptyRepo.Run = testRun(parent)
+	emptyRepo.ChildClass = ChildDispatchRepositoryChild
 	emptyRepo.Run.Repository.ID = ""
 	emptyRepo.Grant = &GrantClaim{RunID: testChildRunID}
 	requireDispatch(t, "empty child repo id", EvaluateDispatch(emptyRepo), DispatchBlockedGrant)
@@ -218,5 +221,92 @@ func TestDispatchDeniesImplementerForNonCodeDeliverable(t *testing.T) {
 	for _, kind := range []leaf.DeliverableKind{"", "unknown"} {
 		request.Run.Deliverable = kind
 		requireDispatch(t, "invalid deliverable", EvaluateDispatch(request), DispatchBlockedPolicy)
+	}
+}
+
+func childStepDispatch() *ChildStepDispatch {
+	binding := schemas.ChildDecisionBinding{
+		ParentRunID: testRunID, ParentPlanDigest: testDigest, ChildRequestID: "req-child",
+		ChildSpecDigest: testEscalationDigest, WorkingBranchRef: "factory/run-1",
+		AllowedPaths: []string{"src/a"}, PolicyRevision: testOtherDigest,
+	}
+	return &ChildStepDispatch{
+		Binding: binding,
+		Facts: ChildStepFacts{
+			ParentRunID: binding.ParentRunID, ParentPlanDigest: binding.ParentPlanDigest,
+			ChildRequestID: binding.ChildRequestID, ChildSpecDigest: binding.ChildSpecDigest,
+			WorkingBranchRef: binding.WorkingBranchRef, PolicyRevision: binding.PolicyRevision,
+			Operation: leaf.ActionKindWrite, RequestedPaths: []string{"src/a/b.go"},
+		},
+	}
+}
+
+func childStepRequest(t *testing.T) DispatchRequest {
+	t.Helper()
+	request := dispatchRequest(t)
+	request.Run = testRun(schemas.Set(testRunID))
+	request.Run.RequestID = "req-child"
+	request.ChildClass = ChildDispatchPlanStep
+	request.ChildStep = childStepDispatch()
+	return request
+}
+
+func TestChildRunRequiresBrokerBinding(t *testing.T) {
+	requireDispatch(t, "a verified plan-step binding", EvaluateDispatch(childStepRequest(t)), DispatchAllowed)
+
+	actionDecisionValue, _ := actionDecision()
+	grantValue, _ := testGrant()
+	for name, change := range map[string]func(*DispatchRequest){
+		"no classification": func(r *DispatchRequest) { r.ChildClass = "" },
+		"unknown classification": func(r *DispatchRequest) {
+			r.ChildClass = "future"
+		},
+		"no binding": func(r *DispatchRequest) { r.ChildStep = nil },
+		"wrong parent run": func(r *DispatchRequest) {
+			r.ChildStep.Facts.ParentRunID = "run-other"
+		},
+		"wrong parent plan": func(r *DispatchRequest) {
+			r.ChildStep.Facts.ParentPlanDigest = testOtherDigest
+		},
+		"wrong request": func(r *DispatchRequest) {
+			r.ChildStep.Facts.ChildRequestID = "req-other"
+		},
+		"wrong specification": func(r *DispatchRequest) {
+			r.ChildStep.Facts.ChildSpecDigest = testDigest
+		},
+		"wrong branch": func(r *DispatchRequest) {
+			r.ChildStep.Facts.WorkingBranchRef = "factory/run-other"
+		},
+		"wrong policy revision": func(r *DispatchRequest) {
+			r.ChildStep.Facts.PolicyRevision = testDigest
+		},
+		"changed operation": func(r *DispatchRequest) {
+			r.ChildStep.Facts.Operation = leaf.ActionKindIntegrate
+		},
+		"denied path": func(r *DispatchRequest) {
+			r.ChildStep.Facts.RequestedPaths = []string{"src/b"}
+		},
+		"path sibling": func(r *DispatchRequest) {
+			r.ChildStep.Facts.RequestedPaths = []string{"src/ab"}
+		},
+		"escaped path": func(r *DispatchRequest) {
+			r.ChildStep.Facts.RequestedPaths = []string{"src/a/../b"}
+		},
+		"privileged facts":  func(r *DispatchRequest) { r.ChildStep.Facts.Privileged = true },
+		"separate decision": func(r *DispatchRequest) { r.Decision = &actionDecisionValue },
+		"separate grant": func(r *DispatchRequest) {
+			r.Grant = &GrantClaim{Grant: grantValue, RunID: testChildRunID}
+		},
+		"invalid binding": func(r *DispatchRequest) {
+			r.ChildStep.Binding.AllowedPaths = []string{"src/b", "src/a"}
+		},
+	} {
+		request := childStepRequest(t)
+		change(&request)
+		got := EvaluateDispatch(request)
+		requireDispatch(t, name, got, DispatchBlockedGrant)
+		if got.Security.Outcome != schemas.SecurityOutcomeDenied {
+			t.Errorf("%s: got %+v", name, got.Security)
+		}
 	}
 }

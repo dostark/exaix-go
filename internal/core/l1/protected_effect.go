@@ -96,6 +96,8 @@ type TrustedDispatchBinding struct {
 	Approver           schemas.Field[schemas.DecisionApprover]
 	ChildDecision      *schemas.Decision
 	ChildGrant         *l0.GrantClaim
+	ChildClass         l0.ChildDispatchClass
+	ChildStep          *l0.ChildStepDispatch
 	Budget             l0.DispatchBudget
 	ExpectedOperation  string
 }
@@ -186,11 +188,18 @@ func (d *TrustedDispatch) evaluate() (l0.DispatchDecision, error) {
 	}
 	return l0.EvaluateDispatch(l0.DispatchRequest{
 		Run: run, Purpose: d.binding.Purpose, Decision: d.binding.ChildDecision, Grant: d.binding.ChildGrant,
+		ChildClass: d.binding.ChildClass, ChildStep: d.binding.ChildStep,
 		Policy: input, Budget: d.binding.Budget,
 	}), nil
 }
 
 func (d *TrustedDispatch) applyChildDecision(input *l0.PolicyEvalInput) error {
+	if d.binding.ChildClass == l0.ChildDispatchPlanStep {
+		if d.binding.ChildDecision != nil || d.binding.ChildGrant != nil {
+			return &ReleaseError{Category: ReleaseRejectedDenied, Status: l0.DispatchBlockedGrant}
+		}
+		return nil
+	}
 	decision := d.binding.ChildDecision
 	if decision == nil || d.binding.ChildGrant == nil {
 		return &ReleaseError{Category: ReleaseRejectedDenied, Status: l0.DispatchBlockedGrant}

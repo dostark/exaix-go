@@ -54,15 +54,45 @@ type GrantClaim struct {
 	RunID leaf.RunID
 }
 
+// ChildDispatchClass classifies the host-supplied root of a child run dispatch.
+type ChildDispatchClass string
+
+// ChildDispatchClass values are the closed set of child dispatch roots.
+const (
+	ChildDispatchRepositoryChild ChildDispatchClass = "repository_child"
+	ChildDispatchPlanStep        ChildDispatchClass = "plan_step"
+)
+
+// ChildStepFacts are the host-verified admitted facts for one plan-step child run.
+type ChildStepFacts struct {
+	ParentRunID      leaf.RunID
+	ParentPlanDigest leaf.Digest
+	ChildRequestID   leaf.RequestID
+	ChildSpecDigest  leaf.Digest
+	WorkingBranchRef string
+	PolicyRevision   leaf.Digest
+	Operation        leaf.ActionKind
+	RequestedPaths   []string
+	Privileged       bool
+}
+
+// ChildStepDispatch carries the broker-minted binding and the admitted facts as separate inputs.
+type ChildStepDispatch struct {
+	Binding schemas.ChildDecisionBinding
+	Facts   ChildStepFacts
+}
+
 // DispatchRequest is a trigger that asks to start or continue a run. Policy holds the authority and the action.
-// Decision and Grant are the approvals that the caller supplies for the run.
+// Decision and Grant are the approvals that the caller supplies for the run. ChildClass names the child root.
 type DispatchRequest struct {
-	Run      schemas.Run
-	Purpose  DispatchPurpose
-	Decision *schemas.Decision
-	Grant    *GrantClaim
-	Policy   PolicyEvalInput
-	Budget   DispatchBudget
+	Run        schemas.Run
+	Purpose    DispatchPurpose
+	Decision   *schemas.Decision
+	Grant      *GrantClaim
+	ChildClass ChildDispatchClass
+	ChildStep  *ChildStepDispatch
+	Policy     PolicyEvalInput
+	Budget     DispatchBudget
 }
 
 // DispatchDecision is the typed result of a dispatch evaluation. Security records the decision. BlockedScope names the
@@ -159,7 +189,8 @@ func EvaluateDispatch(request DispatchRequest) DispatchDecision {
 		}
 	}
 	if request.Run.ParentRunID.IsSet() {
-		if cause := childGrantDenial(request); cause != "" {
+		cause := childDispatchDenial(request)
+		if cause != "" {
 			return DispatchDecision{
 				Status: DispatchBlockedGrant, Security: evalResult(request.Policy, EvalOutcomeDenied, cause).Event,
 			}
@@ -176,4 +207,74 @@ func EvaluateDispatch(request DispatchRequest) DispatchDecision {
 		return DispatchDecision{Status: DispatchQueued, Security: policy.Event}
 	}
 	return DispatchDecision{Status: DispatchAllowed, Security: policy.Event}
+}
+
+// childDispatchDenial classifies a child dispatch and checks its own approvals.
+func childDispatchDenial(request DispatchRequest) string {
+	switch request.ChildClass {
+	case ChildDispatchRepositoryChild:
+		return childGrantDenial(request)
+	case ChildDispatchPlanStep:
+		return childStepDenial(request)
+	default:
+		return "child dispatch has no classification"
+	}
+}
+
+// childStepDenial checks the F11 binding against the separately admitted facts.
+func childStepDenial(request DispatchRequest) string {
+	step := request.ChildStep
+	if step == nil {
+		return "plan-step child has no broker binding"
+	}
+	if step.Facts.Privileged {
+		return "a plan-step binding grants no privileged authority"
+	}
+	if request.Decision != nil || request.Grant != nil {
+		return "a plan-step child accepts no separate approval"
+	}
+	if err := step.Binding.Validate(); err != nil {
+		return "child binding is invalid"
+	}
+	if cause := childStepIdentityDenial(step); cause != "" {
+		return cause
+	}
+	return childStepScopeDenial(request, step)
+}
+
+func childStepIdentityDenial(step *ChildStepDispatch) string {
+	binding, facts := step.Binding, step.Facts
+	if facts.ParentRunID != binding.ParentRunID {
+		return "child binding binds another parent run"
+	}
+	if facts.ParentPlanDigest != binding.ParentPlanDigest {
+		return "child binding binds another parent plan"
+	}
+	if facts.ChildRequestID != binding.ChildRequestID || facts.ChildSpecDigest != binding.ChildSpecDigest {
+		return "child binding binds another request or specification"
+	}
+	if facts.WorkingBranchRef != binding.WorkingBranchRef {
+		return "child binding binds another working branch"
+	}
+	return ""
+}
+
+func childStepScopeDenial(request DispatchRequest, step *ChildStepDispatch) string {
+	binding, facts := step.Binding, step.Facts
+	if request.Run.ParentRunID.Value != binding.ParentRunID {
+		return "child binding binds another parent run"
+	}
+	if facts.PolicyRevision != binding.PolicyRevision ||
+		request.Policy.Authority.ExpectedPolicyRevision != string(facts.PolicyRevision) {
+		return "child binding binds a stale policy revision"
+	}
+	if facts.Operation != request.Policy.Action {
+		return "child binding binds another operation"
+	}
+	for _, requested := range facts.RequestedPaths {
+		if !binding.AllowsPath(requested) {
+			return "child binding denies a requested write path"
+		}
+	}
+	return ""
 }

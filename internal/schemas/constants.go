@@ -68,6 +68,7 @@ const (
 	keyDigest                = "digest"
 	keyEscalationID          = "escalation_id"
 	keyRunID                 = "run_id"
+	keyParentRunID           = "parent_run_id"
 	keyContentDigest         = "content_digest"
 	keyEventVersion          = "version"
 	keyTraceIDCamel          = "traceId"
