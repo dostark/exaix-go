@@ -42,8 +42,7 @@ func scenarioWiringEvidence() leaf.Digest { return scenarioDigest("reachability-
 
 // orchestratorFacts are the produced results that Stage 4 verifies before a guarded move.
 type orchestratorFacts struct {
-	IntegrationCAS  bool
-	ExecutionFailed bool
+	IntegrationCAS bool
 }
 
 func scenarioDigest(text string) leaf.Digest {
@@ -204,7 +203,7 @@ func integrationFixtures(t *testing.T, events []schemas.FactoryEvent) []schemas.
 	unresolved, err := l0.CheckVerificationClosure(rows, l0.ExpectedReachability{
 		Verified: true, RunID: scenarioRunID,
 		Wiring: []l0.VerifiedWiring{{
-			Key: scenarioSymbol, WiringStep: "Step 15", EvidenceDigest: scenarioWiringEvidence(),
+			Key: scenarioSymbol, WiringStep: "scenario", EvidenceDigest: scenarioWiringEvidence(),
 			ConsumerAssertion: "TestLifecycleScenarios closes the verified ledger",
 		}},
 	})
@@ -284,7 +283,7 @@ func TestLifecycleScenarios(t *testing.T) {
 	t.Run("declined escalation", testDeclinedEscalation)
 	t.Run("terminal escalation", testTerminalEscalation)
 	t.Run("unrecoverable execution failure", testUnrecoverableFailure)
-	t.Run("code without CAS acknowledgment", testCodeWithoutCAS)
+	t.Run("code without CAS fixture", testCodeWithoutCASFixture)
 	t.Run("denied child release", testDeniedChildRelease)
 }
 
@@ -458,9 +457,16 @@ func testUnrecoverableFailure(t *testing.T) {
 	requireScenarioState(t, events, leaf.RunStateFailed)
 }
 
-func testCodeWithoutCAS(t *testing.T) {
+// testCodeWithoutCASFixture proves the fixture route stops at integrating. Stage 4 owns the
+// production CAS acknowledgment gate.
+func testCodeWithoutCASFixture(t *testing.T) {
 	events := lifecycleCodeEvents(t, orchestratorFacts{})
 	requireScenarioState(t, events, leaf.RunStateIntegrating)
+	if slices.ContainsFunc(events, func(event schemas.FactoryEvent) bool {
+		return event.RunState.IsSet() && event.RunState.Value == leaf.RunStateIntegrated
+	}) {
+		t.Error("the no-CAS route reached integrated")
+	}
 }
 
 func testDeniedChildRelease(t *testing.T) {

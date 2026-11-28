@@ -198,6 +198,9 @@ func assertFuzzOrder(t *testing.T, phases []schemas.Phase, order []leaf.PhaseID)
 		position[phaseID] = index
 	}
 	for _, phase := range phases {
+		if _, found := position[phase.PhaseID]; !found {
+			t.Fatalf("phase %q is missing from the order", phase.PhaseID)
+		}
 		for _, dependency := range phase.DependsOn {
 			if position[dependency] >= position[phase.PhaseID] {
 				t.Fatalf("%q precedes its dependency %q", phase.PhaseID, dependency)
