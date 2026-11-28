@@ -1,6 +1,7 @@
 package schemas
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -202,5 +203,60 @@ func TestAuthorityBindingDigestMatchesTheEnvelopeDigest(t *testing.T) {
 	}
 	if _, err := DecodeAuthorityBindingRecord([]byte(`{"authority_binding_id":"b-1"}`), DefaultLimits()); err == nil {
 		t.Error("a record without its digest must be rejected")
+	}
+}
+
+func decisionWithHoldouts(items string) string {
+	return strings.Replace(planDecisionJSON(), `]},`, `],"holdout_digests":`+items+`},`, 1)
+}
+
+func TestPlanScopeHoldoutDigestsStrict(t *testing.T) {
+	first := strings.Repeat("a", 64)
+	last := strings.Repeat("b", 64)
+	legacy := mustDecodeDecision(t, planDecisionJSON()).Scope.Plan.Value
+	empty := mustDecodeDecision(t, decisionWithHoldouts("[]")).Scope.Plan.Value
+	if legacy.HoldoutDigests != nil || empty.HoldoutDigests == nil || len(empty.HoldoutDigests) != 0 {
+		t.Fatalf("empty scope forms: legacy=%#v explicit=%#v", legacy.HoldoutDigests, empty.HoldoutDigests)
+	}
+	out := mustDecodeDecision(t, decisionWithHoldouts(`["`+last+`","`+first+`"]`)).Scope.Plan.Value
+	if !slices.Equal(out.HoldoutDigests, []leaf.Digest{leaf.Digest(first), leaf.Digest(last)}) {
+		t.Errorf("holdouts are not normalized: %v", out.HoldoutDigests)
+	}
+	for _, bad := range []string{`null`, `{}`, `["short"]`, `[null]`, `["` + first + `","` + first + `"]`} {
+		if _, err := DecodeDecision([]byte(decisionWithHoldouts(bad)), DefaultLimits()); err == nil ||
+			!strings.Contains(err.Error(), "scope.holdout_digests") {
+			t.Errorf("invalid holdout list %s: %v", bad, err)
+		}
+	}
+}
+
+func TestPlanScopeMarshalsCanonicalHoldouts(t *testing.T) {
+	first, last := leaf.Digest(strings.Repeat("a", 64)), leaf.Digest(strings.Repeat("b", 64))
+	for _, test := range []struct {
+		input []leaf.Digest
+		wire  string
+	}{
+		{nil, "[]"},
+		{[]leaf.Digest{last, first}, `["` + string(first) + `","` + string(last) + `"]`},
+	} {
+		scope := mustDecodeDecision(t, planDecisionJSON()).Scope.Plan.Value
+		scope.HoldoutDigests = test.input
+		before := slices.Clone(test.input)
+		raw, err := json.Marshal(scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &fields); err != nil || len(fields) != 3 ||
+			string(fields["holdout_digests"]) != test.wire || !slices.Equal(before, scope.HoldoutDigests) {
+			t.Fatalf("invalid plan scope JSON %s: %v", raw, err)
+		}
+		decision := decisionHead + `"gate":"plan","scope":` + string(raw) + "," + decisionTail
+		mustDecodeDecision(t, decision)
+	}
+	for _, invalid := range [][]leaf.Digest{{"short"}, {first, first}} {
+		if _, err := json.Marshal(PlanScope{HoldoutDigests: invalid}); err == nil {
+			t.Errorf("marshaled invalid holdouts: %v", invalid)
+		}
 	}
 }

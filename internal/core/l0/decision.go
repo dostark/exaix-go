@@ -60,7 +60,10 @@ func scopeMatches(decision schemas.Decision, expected ExpectedDecisionScope) boo
 	case leaf.DecisionGatePlan:
 		return decision.Scope.Plan.IsSet() && expected.Plan != nil &&
 			decision.Scope.Plan.Value.PlanDigest == expected.Plan.PlanDigest &&
-			sameDigestSet(decision.Scope.Plan.Value.CriteriaDigests, expected.Plan.CriteriaDigests)
+			sameDigestSet(decision.Scope.Plan.Value.CriteriaDigests, expected.Plan.CriteriaDigests) &&
+			decision.Scope.Plan.Value.ValidateHoldoutDigests() == nil &&
+			expected.Plan.ValidateHoldoutDigests() == nil &&
+			sameDigestSet(decision.Scope.Plan.Value.HoldoutDigests, expected.Plan.HoldoutDigests)
 	case leaf.DecisionGateAction:
 		return decision.Scope.Action.IsSet() && expected.Action != nil &&
 			decision.Scope.Action.Value == *expected.Action

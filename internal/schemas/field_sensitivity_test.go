@@ -477,7 +477,7 @@ func factorySubjects() []sensitivitySubject {
 				},
 			},
 		},
-		decision("plan decision", planDecisionJSON(), "plan"),
+		decision("plan decision", decisionWithHoldouts(`["`+specDigest+`"]`), "plan"),
 		withAction(decision("action decision", actionDecisionJSON(), "action")),
 		decision("integration decision", integrationDecisionJSON(), "integration"),
 		{

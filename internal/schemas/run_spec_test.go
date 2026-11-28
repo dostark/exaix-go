@@ -249,7 +249,7 @@ func TestPersistedPolicyNeverGrantsByDefault(t *testing.T) {
 	}
 }
 
-func TestImplementerProjectionOmitsHiddenCriteriaTextAndFixtures(t *testing.T) {
+func TestImplementerViewHasNoHoldoutDigest(t *testing.T) {
 	t.Parallel()
 
 	run := mustDecodeRun(t, runJSON(""))
@@ -278,21 +278,17 @@ func TestImplementerProjectionOmitsHiddenCriteriaTextAndFixtures(t *testing.T) {
 	if !strings.Contains(text, "c-hidden") || !strings.Contains(text, "WHEN asked THE SYSTEM SHALL answer") {
 		t.Errorf("the view must keep the hidden reference and the visible text: %s", text)
 	}
-	var wire struct {
-		Criteria []map[string]any `json:"criteria"`
+	want := `{"run_id":"run-1","request_id":"req-1",` +
+		`"repository":{"id":"repo-1","base_ref":"main","base_sha":"` + specSHA + `"},` +
+		`"working_branch":"feat/x","workflow_version":"1.0.0","criteria":[` +
+		`{"id":"c-visible","hidden":false,"text":"WHEN asked THE SYSTEM SHALL answer",` +
+		`"check_kind":"holdout_scenario"},{"id":"c-hidden","hidden":true}]}`
+	var gotFields, wantFields map[string]any
+	if err := json.Unmarshal([]byte(want), &wantFields); err != nil {
+		t.Fatal(err)
 	}
-	want := []map[string]any{
-		{
-			"id": "c-visible", "hidden": false, "text": "WHEN asked THE SYSTEM SHALL answer",
-			"check_kind": "holdout_scenario",
-		},
-		{"id": "c-hidden", "hidden": true},
-	}
-	if err := json.Unmarshal(raw, &wire); err != nil || !reflect.DeepEqual(wire.Criteria, want) {
-		t.Errorf("wire criteria = %+v, want %+v, error %v", wire.Criteria, want, err)
-	}
-	if view.RunID != "run-1" || view.WorkingBranch != "feat/x" {
-		t.Errorf("view = %+v", view)
+	if err := json.Unmarshal(raw, &gotFields); err != nil || !reflect.DeepEqual(gotFields, wantFields) {
+		t.Errorf("implementer payload = %s, want %s, error %v", raw, want, err)
 	}
 }
 

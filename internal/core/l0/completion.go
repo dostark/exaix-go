@@ -9,7 +9,8 @@ import (
 
 // PlanTransitionInput carries the admitted run, verified decision bytes and current journal.
 // ExpectedScope comes from frozen plan or deliverable content. The caller derives it
-// independently of the decision. VerifiedApprover comes from the current owner or approver check.
+// independently of the decision and supplies validator-owned holdout digests for code changes.
+// VerifiedApprover comes from the current owner or approver check.
 // Policy carries the current policy context. Code execution evaluates that policy for the run.
 type PlanTransitionInput struct {
 	Run                   schemas.Run
@@ -34,6 +35,9 @@ type PlanTransitionResult struct {
 func CompleteNonCodeRun(in PlanTransitionInput) (PlanTransitionResult, error) {
 	if !isNonCodeDeliverable(in.Run.Deliverable) {
 		return refusePlanTransition(in, "completion requires a non-code deliverable"), nil
+	}
+	if in.ExpectedScope.Plan != nil && len(in.ExpectedScope.Plan.HoldoutDigests) > 0 {
+		return refusePlanTransition(in, "non-code acceptance requires an empty holdout scope"), nil
 	}
 	if !matchesVerifiedHuman(in.Decision.Approver, in.VerifiedApprover) {
 		return refusePlanTransition(in, "completion requires an authorized human"), nil

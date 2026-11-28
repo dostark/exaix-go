@@ -1,6 +1,9 @@
 package schemas
 
 import (
+	"encoding/json"
+	"slices"
+
 	"github.com/dostark/exaix-go/internal/leaf"
 )
 
@@ -13,6 +16,7 @@ const (
 	keyDecidedAt       = "decided_at"
 	keyPlanDigest      = "plan_digest"
 	keyCriteriaDigests = "criteria_digests"
+	keyHoldoutDigests  = "holdout_digests"
 	keyArgumentsDigest = "arguments_digest"
 	keyRepositoryID    = "repository_id"
 	keyTargetRef       = "target_ref"
@@ -42,11 +46,48 @@ type DecisionApprover struct {
 	TenantID  Field[leaf.TenantID]
 }
 
-// PlanScope binds a plan decision to the plan and to every frozen criterion. It holds no candidate:
-// a plan is approved before a candidate exists.
+// PlanScope binds the plan and its frozen criteria and holdout digests to a decision.
 type PlanScope struct {
 	PlanDigest      leaf.Digest
 	CriteriaDigests []leaf.Digest
+	HoldoutDigests  []leaf.Digest
+}
+
+// MarshalJSON writes the plan scope with an explicit, sorted holdout array.
+func (s PlanScope) MarshalJSON() ([]byte, error) {
+	if err := s.ValidateHoldoutDigests(); err != nil {
+		return nil, err
+	}
+	holdouts := append([]leaf.Digest{}, s.HoldoutDigests...)
+	slices.Sort(holdouts)
+	return json.Marshal(struct {
+		PlanDigest      leaf.Digest   `json:"plan_digest"`
+		CriteriaDigests []leaf.Digest `json:"criteria_digests"`
+		HoldoutDigests  []leaf.Digest `json:"holdout_digests"`
+	}{s.PlanDigest, s.CriteriaDigests, holdouts})
+}
+
+// ValidateHoldoutDigests refuses malformed or repeated digests in a typed plan scope.
+func (s PlanScope) ValidateHoldoutDigests() error {
+	return validateHoldoutDigests(s.HoldoutDigests, Path{KeySeg(keyHoldoutDigests)})
+}
+
+func validateHoldoutDigests(digests []leaf.Digest, path Path) error {
+	seen := make(map[leaf.Digest]struct{}, len(digests))
+	for index, digest := range digests {
+		if _, err := leaf.ParseDigest(string(digest)); err != nil {
+			return &ValidationError{Issues: []Issue{{
+				Path: path.Append(IndexSeg(index)), Code: IssueInvalidString, Message: err.Error(),
+			}}}
+		}
+		if _, exists := seen[digest]; exists {
+			return &ValidationError{Issues: []Issue{{
+				Path: path.Append(IndexSeg(index)), Code: IssueInvalidValue, Message: "repeated holdout digest",
+			}}}
+		}
+		seen[digest] = struct{}{}
+	}
+	return nil
 }
 
 // ActionScope binds an action decision to one concrete action on one resource.
@@ -112,13 +153,17 @@ func decodeApproverValue(val Value, base Path) (DecisionApprover, error) {
 }
 
 func decodePlanScopeValue(val Value, base Path) (PlanScope, error) {
-	kept, issues := decodeObjectKeys(val, []string{keyPlanDigest, keyCriteriaDigests}, UnknownKeysStrict, base)
+	known := []string{keyPlanDigest, keyCriteriaDigests, keyHoldoutDigests}
+	kept, issues := decodeObjectKeys(val, known, UnknownKeysStrict, base)
 	if val.Kind != KindMap {
 		return PlanScope{}, &ValidationError{Issues: issues}
 	}
 	var out PlanScope
 	out.PlanDigest, issues = requireDigest(kept, keyPlanDigest, base, issues)
 	out.CriteriaDigests, issues = decodeDigestList(kept, keyCriteriaDigests, base, issues)
+	if holdouts, present := kept[keyHoldoutDigests]; present {
+		out.HoldoutDigests, issues = decodeHoldoutDigests(holdouts, base.Append(KeySeg(keyHoldoutDigests)), issues)
+	}
 	if len(issues) > 0 {
 		return PlanScope{}, &ValidationError{Issues: issues}
 	}
@@ -135,13 +180,27 @@ func decodeDigestList(kept map[string]Value, key string, base Path, issues []Iss
 	if len(v.Items) == 0 {
 		issues = append(issues, Issue{Path: p, Code: IssueTooSmall, Message: msgMustNotBeEmpty})
 	}
-	return decodeList(v, p, func(item Value, ip Path) (leaf.Digest, error) {
-		digest, errs := parseDigestValue(item, ip)
-		if len(errs) > 0 {
-			return "", &ValidationError{Issues: errs}
-		}
-		return digest, nil
-	}, issues)
+	return decodeList(v, p, decodeDigestItem, issues)
+}
+
+func decodeDigestItem(item Value, path Path) (leaf.Digest, error) {
+	digest, issues := parseDigestValue(item, path)
+	if len(issues) > 0 {
+		return "", &ValidationError{Issues: issues}
+	}
+	return digest, nil
+}
+
+func decodeHoldoutDigests(value Value, path Path, issues []Issue) ([]leaf.Digest, []Issue) {
+	digests, next := decodeList(value, path, decodeDigestItem, issues)
+	if len(next) != len(issues) {
+		return nil, next
+	}
+	if err := validateHoldoutDigests(digests, path); err != nil {
+		return nil, append(next, extractIssues(err)...)
+	}
+	slices.Sort(digests)
+	return digests, next
 }
 
 func decodeActionScopeValue(val Value, base Path) (ActionScope, error) {

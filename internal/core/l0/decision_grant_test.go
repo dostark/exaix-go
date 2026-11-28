@@ -2,6 +2,7 @@ package l0
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -350,5 +351,86 @@ func TestApprovalGrantRejectsZeroClockAndInvalidIdentifiers(t *testing.T) {
 		if _, err := ConsumeApprovalGrant(g, e, approved, now); !errors.Is(err, ErrInvalidFactoryEventInput) {
 			t.Errorf("%s: want invalid input, got %v", name, err)
 		}
+	}
+}
+
+func decodedHoldoutDecision(t *testing.T, holdouts string) schemas.Decision {
+	t.Helper()
+	raw := fmt.Sprintf(`{"schema_version":1,"decision_id":"dec-1","run_id":"run-1","gate":"plan",`+
+		`"scope":{"plan_digest":%q,"criteria_digests":[%q]%s},"outcome":"approved",`+
+		`"approver":{"kind":"person","subject_id":"user-1"},"reason":"approved plan",`+
+		`"decided_at":"2026-01-01T00:00:00Z"}`, testDigest, testOtherDigest, holdouts)
+	decision, err := schemas.DecodeDecision([]byte(raw), schemas.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return decision
+}
+
+func TestPlanDecisionBindsHoldoutDigests(t *testing.T) {
+	nonEmpty := fmt.Sprintf(`,"holdout_digests":[%q,%q]`, testOtherDigest, testDigest)
+	for _, test := range []struct {
+		name     string
+		wire     string
+		expected []leaf.Digest
+		match    bool
+	}{
+		{"reordered", nonEmpty, []leaf.Digest{testOtherDigest, testDigest}, true},
+		{"explicit empty", `,"holdout_digests":[]`, []leaf.Digest{}, true},
+		{"legacy empty", "", []leaf.Digest{}, true},
+		{"legacy missing", "", []leaf.Digest{testDigest}, false},
+		{"explicit empty misses expected", `,"holdout_digests":[]`, []leaf.Digest{testDigest}, false},
+		{"extra", nonEmpty, []leaf.Digest{testDigest}, false},
+		{"missing", nonEmpty, []leaf.Digest{testDigest, testOtherDigest, testEscalationDigest}, false},
+		{"changed", nonEmpty, []leaf.Digest{testDigest, testEscalationDigest}, false},
+		{"invalid expected", nonEmpty, []leaf.Digest{testDigest, "bad"}, false},
+		{"duplicate expected", nonEmpty, []leaf.Digest{testOtherDigest, testDigest, testDigest}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			decision := decodedHoldoutDecision(t, test.wire)
+			expected := planExpectation(test.expected)
+			event, err := ConsumeDecision(decision, testDecisionFileDigest, expected, nil)
+			if test.match {
+				if err != nil || event.Type != schemas.FactoryEventDecisionConsumed ||
+					event.ContentDigest != testDecisionFileDigest {
+					t.Fatalf("consumption: %+v, %v", event, err)
+				}
+			} else {
+				assertHoldoutMismatch(t, event, err)
+			}
+		})
+	}
+}
+
+func planExpectation(holdouts []leaf.Digest) ExpectedDecisionScope {
+	return ExpectedDecisionScope{RunID: testRunID, Gate: leaf.DecisionGatePlan, Plan: &schemas.PlanScope{
+		PlanDigest: testDigest, CriteriaDigests: []leaf.Digest{testOtherDigest}, HoldoutDigests: holdouts,
+	}}
+}
+
+func assertHoldoutMismatch(t *testing.T, event schemas.FactoryEvent, err error) {
+	t.Helper()
+	if !errors.Is(err, ErrDecisionScopeMismatch) || event != (schemas.FactoryEvent{}) {
+		t.Fatalf("expected no consume event and a scope mismatch, got %+v, %v", event, err)
+	}
+}
+
+func TestPlanDecisionRejectsInvalidTypedHoldouts(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		decision []leaf.Digest
+		expected []leaf.Digest
+	}{
+		{"malformed on both sides", []leaf.Digest{"bad"}, []leaf.Digest{"bad"}},
+		{"duplicate on approved side", []leaf.Digest{testDigest, testDigest}, []leaf.Digest{testDigest}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			decision := decodedHoldoutDecision(t, "")
+			scope := decision.Scope.Plan.Value
+			scope.HoldoutDigests = test.decision
+			decision.Scope.Plan = schemas.Set(scope)
+			event, err := ConsumeDecision(decision, testDecisionFileDigest, planExpectation(test.expected), nil)
+			assertHoldoutMismatch(t, event, err)
+		})
 	}
 }

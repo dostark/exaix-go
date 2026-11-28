@@ -172,3 +172,32 @@ func codeTransition(t *testing.T) PlanTransitionInput {
 	in.Events = append(in.Events, runStateEvent(testRunID, leaf.RunStateAwaitingPlanApproval))
 	return in
 }
+
+func TestPlanTransitionProducersRequireTheirHoldoutScopes(t *testing.T) {
+	holdouts := []leaf.Digest{testOtherDigest, testDigest}
+	in := codeTransition(t)
+	in.ExpectedScope.Plan.HoldoutDigests = holdouts
+	refused, err := StartCodeExecution(in)
+	assertRefusedTransition(t, refused, err)
+
+	scope := in.Decision.Scope.Plan.Value
+	scope.HoldoutDigests = []leaf.Digest{testDigest, testOtherDigest}
+	in.Decision.Scope.Plan = schemas.Set(scope)
+	allowed, err := StartCodeExecution(in)
+	assertApprovedTransition(t, in, allowed, err, leaf.RunStateExecuting)
+
+	in = planTransition(t)
+	in.Decision.Scope.Plan = schemas.Set(scope)
+	refused, err = CompleteNonCodeRun(in)
+	assertRefusedTransition(t, refused, err)
+
+	in.ExpectedScope.Plan.HoldoutDigests = holdouts
+	refused, err = CompleteNonCodeRun(in)
+	assertRefusedTransition(t, refused, err)
+
+	in.ExpectedScope.Plan.HoldoutDigests = []leaf.Digest{}
+	scope.HoldoutDigests = []leaf.Digest{}
+	in.Decision.Scope.Plan = schemas.Set(scope)
+	allowed, err = CompleteNonCodeRun(in)
+	assertApprovedTransition(t, in, allowed, err, leaf.RunStateCompleted)
+}

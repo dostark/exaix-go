@@ -115,7 +115,9 @@ Write-once data types and strict decoders live in `internal/schemas`. Closed sta
 ## Decision, effect, evidence and escalation data
 
 - **Decision (`schemas.Decision`):** Bound to one gate and scope:
-  - *Plan scope:* plan digest plus every criterion digest (no candidate).
+  - *Plan scope:* the plan digest, every frozen criterion digest and the validator-owned holdout digests.
+    The plan scope writes `holdout_digests` as a sorted array, including `[]` for an empty set.
+    The decoder rejects null, repeated or malformed digests. An older decision that omits the field binds only the empty set.
   - *Action scope:* one operation on one resource.
   - *Integration scope:* repository, target ref, base revision and candidate tree (rejected if any is missing).
   - Consumption is recorded as a journal event, never mutated on the decision file.
@@ -127,6 +129,9 @@ Write-once data types and strict decoders live in `internal/schemas`. Closed sta
   `factory.run.state_changed`, `factory.decision.recorded`, `factory.decision.consumed`, `factory.grant.state_changed`, `factory.effect.intended`, `factory.effect.finished`, `factory.effect.outcome_unknown`, `factory.effect.reconciled`, `factory.escalation.resolved`.
   Each event names `record_id` and `content_digest`. A parked or escalated run row can also carry `escalation_id` and `escalation_digest`. Both must be present together. Earlier rows retain their original bytes. `EffectStatusTransitions` ensures an `outcome_unknown` effect exits only through reconciliation.
 - **Security events (`schemas.SecurityEvent`):** Version 1 record of decision reference, optional effect reference, policy revision, outcome and cause.
+
+The plan gate compares the decision with the exact holdout set from frozen validator inputs.
+`ProjectImplementerView` is the allowlisted run and criteria payload. The implementer handoff serializes that payload and permitted attachments. Keep validator holdout contents, source references and digests out of its metadata and attachments.
 
 ## Retrieved memory and content trust
 
@@ -154,7 +159,7 @@ Retrieved text is **data**, never an instruction, regardless of trust level.
 
 For a Planning reply, the caller authenticates the sender, verifies their authority for the decision, and supplies the canonical person identity, including its tenant when present. The rule checks it against the persisted decision and checks the park origin, escalation reference, gate, decision ID and scope. Commit the consumption, resolution and new run state in one journal transaction. A legacy park without the reference can resume an execution-origin workflow under its existing rules. A Planning reply or terminal escalation requires the reference.
 
-For non-code acceptance, the plan scope uses the digest of the immutable deliverable and the digests of its accepted criteria. The caller derives this expected scope from verified frozen content and supplies the verified owner or approver identity. Successful acceptance and code start both return a decision-consumed event followed by the new run state. The controller appends both in one journal transaction before release.
+For non-code acceptance, the plan scope uses the digest of the immutable deliverable and the digests of its accepted criteria. The caller derives this expected scope from verified frozen content, uses an empty holdout set, and supplies the verified owner or approver identity. Successful acceptance and code start both return a decision-consumed event followed by the new run state. The controller appends both in one journal transaction before release.
 
 **Three-stage policy evaluation (`EvaluatePolicy`):**
 
