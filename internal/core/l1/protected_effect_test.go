@@ -115,6 +115,7 @@ func allowedBinding(t *testing.T, activated l1.ActivatedPolicy) l1.TrustedDispat
 		Action: leaf.ActionKindWrite, DecisionRef: "dec-1", Profile: l0.DeploymentProfileSolo,
 		Gate: leaf.DecisionGateAction, Budget: l0.DispatchBudget{RunningSlots: 0, MaxSlots: 1},
 		ExpectedOperation: releaseOperation,
+		Deliverable:       leaf.DeliverableCodeChange, Purpose: l0.DispatchPurposeOtherWork,
 	}
 }
 
@@ -434,5 +435,53 @@ func TestReleaseAfterAuditRejectsIsolatedReceiptAndChildMismatches(t *testing.T)
 				t.Errorf("%s reached effect", name)
 			}
 		})
+	}
+}
+
+func TestProtectedDispatchUsesTrustedWorkPurpose(t *testing.T) {
+	_, activated := newReleaseFixture(t)
+	for _, test := range []struct {
+		name    string
+		kind    leaf.DeliverableKind
+		purpose l0.DispatchPurpose
+		allowed bool
+	}{
+		{"plan work", leaf.DeliverablePlan, l0.DispatchPurposeOtherWork, true},
+		{"code implementer", leaf.DeliverableCodeChange, l0.DispatchPurposeImplementer, true},
+		{"plan implementer", leaf.DeliverablePlan, l0.DispatchPurposeImplementer, false},
+		{"missing purpose", leaf.DeliverablePlan, "", false},
+		{"unknown purpose", leaf.DeliverablePlan, "unregistered", false},
+		{"unknown deliverable", "patch", l0.DispatchPurposeOtherWork, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			binding := allowedBinding(t, activated)
+			binding.Deliverable = test.kind
+			binding.Purpose = test.purpose
+			checkProtectedPurpose(t, activated, binding, test.allowed)
+		})
+	}
+}
+
+func checkProtectedPurpose(
+	t *testing.T, activated l1.ActivatedPolicy, binding l1.TrustedDispatchBinding, allowed bool,
+) {
+	t.Helper()
+	adapter, err := l1.NewTrustedDispatch(activated, binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	order := []string{}
+	sink := &recordingAuditSink{order: &order}
+	got, err := adapter.ReleaseAfterAudit(t.Context(), releaseTime(), effectWith(&order), sink)
+	if allowed {
+		if err != nil || got.Status != l0.DispatchAllowed || !slicesEqual(order, []string{"sink", "lease", "effect"}) {
+			t.Fatalf("allowed work: %+v, %v, order %v", got, err, order)
+		}
+		return
+	}
+	refused, ok := errors.AsType[*l1.ReleaseError](err)
+	if !ok || refused.Category != l1.ReleaseRejectedDenied || refused.Status != l0.DispatchBlockedPolicy ||
+		len(order) != 0 {
+		t.Fatalf("refused work: %+v, %v, order %v", got, err, order)
 	}
 }

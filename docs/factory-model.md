@@ -92,7 +92,7 @@ Write-once data types and strict decoders live in `internal/schemas`. Closed sta
 
 | Factory concept | Go types (`internal/schemas`, `internal/leaf`) | Transition / view helpers |
 | --- | --- | --- |
-| Run | `schemas.Run`, `schemas.RunRequesterClaim`, `schemas.RunAgent`, `schemas.RunRepository` | |
+| Run | `schemas.Run`, `schemas.RunRequesterClaim`, `schemas.RunAgent`, `schemas.RunRepository`, `leaf.DeliverableKind` | |
 | Run state | `leaf.RunState`, `schemas.RunTransition` | `schemas.RunStateTransitions`, `schemas.TerminalRunStates` |
 | Acceptance criterion | `schemas.AcceptanceCriterion`, `schemas.ImplementerView`, `leaf.CriterionVisibility` | `schemas.ProjectImplementerView` |
 | Decision | `schemas.Decision`, `schemas.DecisionScope`, `schemas.PlanScope`, `schemas.ActionScope`, `schemas.IntegrationScope`, `schemas.DecisionApprover`, `leaf.DecisionGate`, `leaf.DecisionOutcome` | |
@@ -107,6 +107,7 @@ Write-once data types and strict decoders live in `internal/schemas`. Closed sta
 ## Run, criterion and policy data
 
 - **Run (`schemas.Run`):** Write-once content naming the requester as an untrusted claim; admission resolves subject and tenant from trusted bindings. Mutable fields (`state`, worker claim, terminal outcome) derive from journal events and are rejected as unknown keys on the content form.
+- **Deliverable (`leaf.DeliverableKind`):** Every persisted Run requires `deliverable` to be one of `code_change`, `specification`, `brief`, `plan` or `investigation`. Only `code_change` permits implementer dispatch.
 - **Run state (`leaf.RunState`):** A closed set that includes `completed` for an accepted non-code deliverable. `schemas.RunStateTransitions` lists structurally valid moves. The caller must check the authority for a guarded move before it records the event.
 - **Acceptance criterion (`schemas.AcceptanceCriterion`):** EARS behavior statement with mandatory `visibility` (omission is rejected so hidden criteria never leak). `schemas.ProjectImplementerView` exposes hidden criteria to the implementer as references only — omitting text, check kind, digest and fixtures.
 - **Policy (`schemas.PolicyConfig`):** Ordered `[policy]` rules and required integration checks. Operators cannot set a default allow outcome; unmatched requests default to `ask`, so an empty policy grants nothing.
@@ -142,6 +143,7 @@ Retrieved text is **data**, never an instruction, regardless of trust level.
 | Rule | `l0` functions | Contract |
 | --- | --- | --- |
 | **Run state** | `FoldRunState`, `TransitionRunState` | Folds state from `queued` and emits `factory.run.state_changed` on structurally valid moves. Terminal states (`integrated`, `completed`, `cancelled`, `escalated`, `failed`) have no outgoing moves. |
+| **Plan gate** | `CompleteNonCodeRun`, `StartCodeExecution` | A verified human can accept a non-code deliverable from Planning or Awaiting Plan Approval. A code change starts from Awaiting Plan Approval after a scoped decision and current policy evaluation. |
 | **Decision** | `ConsumeDecision` | Emits `factory.decision.consumed` for an approved decision matching run, gate and scope. Rejects missing decisions and double consumption. |
 | **Approval grant** | `FoldApprovalGrant`, `ConsumeApprovalGrant` | Rejects revoked, expired, consumed or scope-mismatched grants (operation, tenant, resource, policy revision or digest). |
 | **Policy** | `EvaluatePolicy`, `MatchResourcePattern` | Returns `denied`, `approval_required` or `approved` plus a security event (three stages below). |
@@ -151,6 +153,8 @@ Retrieved text is **data**, never an instruction, regardless of trust level.
 | **Dispatch** | `EvaluateDispatch` | Returns `allowed`, `queued`, `blocked_policy`, `blocked_budget` or `blocked_grant`. A child run never reuses a parent or sibling approval; the broker derives decision reference and approver from the child run's own decision. |
 
 For a Planning reply, the caller authenticates the sender, verifies their authority for the decision, and supplies the canonical person identity, including its tenant when present. The rule checks it against the persisted decision and checks the park origin, escalation reference, gate, decision ID and scope. Commit the consumption, resolution and new run state in one journal transaction. A legacy park without the reference can resume an execution-origin workflow under its existing rules. A Planning reply or terminal escalation requires the reference.
+
+For non-code acceptance, the plan scope uses the digest of the immutable deliverable and the digests of its accepted criteria. The caller derives this expected scope from verified frozen content and supplies the verified owner or approver identity. Successful acceptance and code start both return a decision-consumed event followed by the new run state. The controller appends both in one journal transaction before release.
 
 **Three-stage policy evaluation (`EvaluatePolicy`):**
 
@@ -187,6 +191,8 @@ The `internal/core/l1` package wraps `l0` rules and `schemas` decoders with scop
 - `ActivatedPolicy.Snapshot` returns a defensive copy; `Revision` feeds `l0.VerifiedAuthority.ExpectedPolicyRevision`. Activation logs `policy.activated` (info) or `policy.activation_rejected` (warn, bounded category, no paths or policy bytes) with `trace_id`, separate from `factory.security.evaluated`.
 
 ### Protected release
+
+The host supplies the admitted deliverable and classifies the exact registered operation as `implementer` or `other_work`. Planning and review use `other_work` and still pass the policy and approval checks. Dispatch with an unknown purpose or deliverable is denied.
 
 - `l1.TrustedDispatch` binds one `ActivatedPolicy` to one host-verified dispatch identity (tenant, resource, run, attempt, generation, decision, expected operation). `NewTrustedDispatch` rejects tenant or policy-revision mismatches.
 - `ReleaseAfterAudit` builds the `l0` input from that binding (never trusting caller-supplied decisions or flags), overwrites the authority revision with the activated revision, derives child-run approver/decision from the child decision, and proceeds only on `DispatchAllowed`.

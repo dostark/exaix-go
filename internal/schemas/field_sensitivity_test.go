@@ -458,7 +458,15 @@ func factorySubjects() []sensitivitySubject {
 		}}
 	}
 	subjects := append(eventSubjects(), []sensitivitySubject{
-		{name: "run", decode: adaptDecoder(DecodeRun), sample: runJSON(""), opt: sensitivity{Fixed: oneVersion()}},
+		{
+			name: "run", decode: adaptDecoder(DecodeRun), sample: runJSON(""), opt: sensitivity{
+				Fixed: oneVersion(),
+				Alternatives: map[string][]any{"deliverable": texts(
+					leaf.DeliverableCodeChange, leaf.DeliverableSpecification, leaf.DeliverableBrief,
+					leaf.DeliverablePlan, leaf.DeliverableInvestigation,
+				)},
+			},
+		},
 		{
 			name: "acceptance criterion", decode: adaptDecoder(DecodeAcceptanceCriterion),
 			sample: criterionJSON("c-1", hiddenText, "visible", ""), opt: sensitivity{

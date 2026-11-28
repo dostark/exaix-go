@@ -6,6 +6,7 @@ import (
 
 const (
 	// Config keys.
+	keyDeliverable     = "deliverable"
 	keyParentRunID     = "parent_run_id"
 	keyChildRunIDs     = "child_run_ids"
 	keyRequester       = "requester"
@@ -47,6 +48,7 @@ type RunRepository struct {
 type Run struct {
 	RunID           leaf.RunID
 	RequestID       leaf.RequestID
+	Deliverable     leaf.DeliverableKind
 	ParentRunID     Field[leaf.RunID]
 	ChildRunIDs     []leaf.RunID
 	Requester       RunRequesterClaim
@@ -113,7 +115,7 @@ func decodeRunRepositoryValue(val Value, base Path) (RunRepository, error) {
 func runKeys() []string {
 	return []string{
 		keySchemaVersion, keyRunID, keyRequestIDMem, keyParentRunID, keyChildRunIDs, keyRequester, keyAgent,
-		keyRepository, keyWorkingBranch, keyWorkflowVersion,
+		keyRepository, keyWorkingBranch, keyWorkflowVersion, keyDeliverable,
 	}
 }
 
@@ -126,6 +128,7 @@ func decodeRunValue(val Value, base Path) (Run, error) {
 	_, issues = requireSchemaVersion(kept, keySchemaVersion, base, issues)
 	out.RunID, issues = requireEnum(kept, keyRunID, leaf.ParseRunID, base, issues)
 	out.RequestID, issues = requireEnum(kept, keyRequestIDMem, leaf.ParseRequestID, base, issues)
+	out.Deliverable, issues = requireEnum(kept, keyDeliverable, leaf.ParseDeliverableKind, base, issues)
 	out.ParentRunID, issues = optionalEnumField(kept, keyParentRunID, leaf.ParseRunID, base, issues)
 	out.ChildRunIDs = []leaf.RunID{}
 	if cv, ok := kept[keyChildRunIDs]; ok {

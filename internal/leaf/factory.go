@@ -259,3 +259,22 @@ func ParseEscalationKind(raw string) (EscalationKind, error) {
 func (kind EscalationKind) RequiresPlanning() bool {
 	return kind == EscalationKindInterviewRequired || kind == EscalationKindCriticLimit
 }
+
+// DeliverableKind classifies the result requested for a Factory run.
+type DeliverableKind string
+
+// DeliverableKind values define the closed set of run deliverables.
+const (
+	DeliverableCodeChange    DeliverableKind = "code_change"
+	DeliverableSpecification DeliverableKind = "specification"
+	DeliverableBrief         DeliverableKind = "brief"
+	DeliverablePlan          DeliverableKind = "plan"
+	DeliverableInvestigation DeliverableKind = "investigation"
+)
+
+// ParseDeliverableKind validates a Factory deliverable kind.
+func ParseDeliverableKind(raw string) (DeliverableKind, error) {
+	return parseEnum("deliverable kind", raw,
+		DeliverableCodeChange, DeliverableSpecification, DeliverableBrief, DeliverablePlan, DeliverableInvestigation,
+	)
+}

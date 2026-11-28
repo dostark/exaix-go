@@ -211,7 +211,8 @@ func ResolveEscalationAndResume(in ResumeInput) (ResumeResult, error) {
 	if err := validateResumePark(in); err != nil {
 		return ResumeResult{}, err
 	}
-	if in.Escalation.Kind.RequiresPlanning() && !authorizedPlanningReply(in) {
+	if in.Escalation.Kind.RequiresPlanning() &&
+		!matchesVerifiedHuman(in.Decision.Approver, in.VerifiedPlanningApprover) {
 		policy := in.Policy
 		policy.DecisionRef = in.Decision.DecisionID
 		security := evalResult(policy, EvalOutcomeDenied, "planning reply requires an authorized human").Event
@@ -288,21 +289,6 @@ func resumeTarget(in ResumeInput) (leaf.RunState, error) {
 	default:
 		return "", ErrDecisionNotResolvable
 	}
-}
-
-func authorizedPlanningReply(in ResumeInput) bool {
-	person := in.VerifiedPlanningApprover
-	if person.Kind != schemas.ApproverKindPerson || person != in.Decision.Approver {
-		return false
-	}
-	if _, err := leaf.ParseSubjectID(string(person.SubjectID)); err != nil {
-		return false
-	}
-	if person.TenantID.IsAbsent() {
-		return true
-	}
-	_, err := leaf.ParseTenantID(string(person.TenantID.Value))
-	return person.TenantID.IsSet() && err == nil
 }
 
 // VerifiedUnresolvableCause identifies the immutable record that the orchestrator judged unresolvable.

@@ -7,6 +7,15 @@ import (
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
+// DispatchPurpose is the work classification supplied by the host for one operation.
+type DispatchPurpose string
+
+// DispatchPurpose values permit implementer work or other Factory work under policy.
+const (
+	DispatchPurposeImplementer DispatchPurpose = "implementer"
+	DispatchPurposeOtherWork   DispatchPurpose = "other_work"
+)
+
 // DispatchStatus is the outcome of a dispatch evaluation.
 type DispatchStatus string
 
@@ -49,6 +58,7 @@ type GrantClaim struct {
 // Decision and Grant are the approvals that the caller supplies for the run.
 type DispatchRequest struct {
 	Run      schemas.Run
+	Purpose  DispatchPurpose
 	Decision *schemas.Decision
 	Grant    *GrantClaim
 	Policy   PolicyEvalInput
@@ -116,6 +126,22 @@ func budgetBlock(budget DispatchBudget) string {
 	return ""
 }
 
+func dispatchWorkDenial(request DispatchRequest) string {
+	if _, err := leaf.ParseDeliverableKind(string(request.Run.Deliverable)); err != nil {
+		return "run deliverable kind is invalid"
+	}
+	switch request.Purpose {
+	case DispatchPurposeImplementer:
+		if request.Run.Deliverable != leaf.DeliverableCodeChange {
+			return "only code-change deliverables permit implementer work"
+		}
+	case DispatchPurposeOtherWork:
+	default:
+		return "dispatch work purpose is invalid"
+	}
+	return ""
+}
+
 // EvaluateDispatch decides whether a trigger may start a run. The policy and authority come first, so a denial
 // blocks at once. Then a child run needs its own approvals (F9). Then the budget. A free slot allows the dispatch
 // and a full queue defers it. A budget block is a typed state and never only a log line.
@@ -126,6 +152,11 @@ func EvaluateDispatch(request DispatchRequest) DispatchDecision {
 	policy := EvaluatePolicy(request.Policy)
 	if policy.Outcome != EvalOutcomeApproved {
 		return DispatchDecision{Status: DispatchBlockedPolicy, Security: policy.Event}
+	}
+	if cause := dispatchWorkDenial(request); cause != "" {
+		return DispatchDecision{
+			Status: DispatchBlockedPolicy, Security: evalResult(request.Policy, EvalOutcomeDenied, cause).Event,
+		}
 	}
 	if request.Run.ParentRunID.IsSet() {
 		if cause := childGrantDenial(request); cause != "" {

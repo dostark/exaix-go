@@ -33,6 +33,20 @@ type ExpectedDecisionScope struct {
 	Integration *schemas.IntegrationScope
 }
 
+func matchesVerifiedHuman(approver, person schemas.DecisionApprover) bool {
+	if person.Kind != schemas.ApproverKindPerson || person != approver {
+		return false
+	}
+	if _, err := leaf.ParseSubjectID(string(person.SubjectID)); err != nil {
+		return false
+	}
+	if person.TenantID.IsAbsent() {
+		return true
+	}
+	_, err := leaf.ParseTenantID(string(person.TenantID.Value))
+	return person.TenantID.IsSet() && err == nil
+}
+
 func sameDigestSet(a, b []leaf.Digest) bool {
 	left := slices.Clone(a)
 	right := slices.Clone(b)

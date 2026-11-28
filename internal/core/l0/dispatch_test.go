@@ -12,7 +12,8 @@ const testChildRunID leaf.RunID = "run-child"
 
 func testRun(parent schemas.Field[leaf.RunID]) schemas.Run {
 	return schemas.Run{
-		RunID: testChildRunID, ParentRunID: parent, Repository: schemas.RunRepository{ID: testResource},
+		RunID: testChildRunID, ParentRunID: parent, Deliverable: leaf.DeliverableCodeChange,
+		Repository: schemas.RunRepository{ID: testResource},
 	}
 }
 
@@ -24,7 +25,7 @@ func dispatchRequest(t *testing.T) DispatchRequest {
 	t.Helper()
 	return DispatchRequest{
 		Run: testRun(schemas.Absent[leaf.RunID]()), Policy: testInput(t, allowRule(leaf.ActionKindWrite, "*")),
-		Budget: openBudget(),
+		Budget: openBudget(), Purpose: DispatchPurposeOtherWork,
 	}
 }
 
@@ -196,4 +197,26 @@ func TestDispatchRejectsNegativeOrNaNBudgetAndEmptyChildIDs(t *testing.T) {
 	emptyRepo.Run.Repository.ID = ""
 	emptyRepo.Grant = &GrantClaim{RunID: testChildRunID}
 	requireDispatch(t, "empty child repo id", EvaluateDispatch(emptyRepo), DispatchBlockedGrant)
+}
+
+func TestDispatchDeniesImplementerForNonCodeDeliverable(t *testing.T) {
+	request := dispatchRequest(t)
+	request.Run.Deliverable = leaf.DeliverableBrief
+	request.Purpose = DispatchPurposeImplementer
+	requireDispatch(t, "non-code implementer", EvaluateDispatch(request), DispatchBlockedPolicy)
+	request.Purpose = DispatchPurposeOtherWork
+	requireDispatch(t, "non-code review", EvaluateDispatch(request), DispatchAllowed)
+
+	request.Run.Deliverable = leaf.DeliverableCodeChange
+	request.Purpose = DispatchPurposeImplementer
+	requireDispatch(t, "code implementer", EvaluateDispatch(request), DispatchAllowed)
+	for _, purpose := range []DispatchPurpose{"", "unregistered"} {
+		request.Purpose = purpose
+		requireDispatch(t, "unclassified dispatch", EvaluateDispatch(request), DispatchBlockedPolicy)
+	}
+	request.Purpose = DispatchPurposeOtherWork
+	for _, kind := range []leaf.DeliverableKind{"", "unknown"} {
+		request.Run.Deliverable = kind
+		requireDispatch(t, "invalid deliverable", EvaluateDispatch(request), DispatchBlockedPolicy)
+	}
 }

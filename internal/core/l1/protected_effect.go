@@ -72,11 +72,14 @@ type ProtectedEffect struct {
 
 // TrustedDispatchBinding is the host-verified identity of one protected dispatch.
 type TrustedDispatchBinding struct {
-	Tenant             leaf.TenantID
-	Resource           leaf.ResourceID
-	ResourceTenant     leaf.TenantID
-	RunID              leaf.RunID
-	ParentRunID        schemas.Field[leaf.RunID]
+	Tenant         leaf.TenantID
+	Resource       leaf.ResourceID
+	ResourceTenant leaf.TenantID
+	RunID          leaf.RunID
+	ParentRunID    schemas.Field[leaf.RunID]
+	// Deliverable comes from the admitted run. Purpose comes from the registration of ExpectedOperation.
+	Deliverable        leaf.DeliverableKind
+	Purpose            l0.DispatchPurpose
 	Attempt            string
 	Generation         uint64
 	PolicyRevision     leaf.Digest
@@ -178,11 +181,11 @@ func (d *TrustedDispatch) evaluate() (l0.DispatchDecision, error) {
 		}
 	}
 	run := schemas.Run{
-		RunID: d.binding.RunID, ParentRunID: d.binding.ParentRunID,
+		RunID: d.binding.RunID, ParentRunID: d.binding.ParentRunID, Deliverable: d.binding.Deliverable,
 		Repository: schemas.RunRepository{ID: d.binding.Resource},
 	}
 	return l0.EvaluateDispatch(l0.DispatchRequest{
-		Run: run, Decision: d.binding.ChildDecision, Grant: d.binding.ChildGrant,
+		Run: run, Purpose: d.binding.Purpose, Decision: d.binding.ChildDecision, Grant: d.binding.ChildGrant,
 		Policy: input, Budget: d.binding.Budget,
 	}), nil
 }

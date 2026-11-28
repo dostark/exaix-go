@@ -20,6 +20,10 @@ const (
 )
 
 func runJSON(extra string) string {
+	return runJSONWithFields(`,"deliverable":"code_change"` + extra)
+}
+
+func runJSONWithFields(extra string) string {
 	return `{"schema_version":1,"run_id":"run-1","request_id":"req-1","requester":{"subject":"user-1","tenant":` +
 		`"tenant-a"},` +
 		`"agent":{"blueprint":"senior-coder","model":"anthropic/claude-sonnet-5-5","version":"1.0.0"},` +
@@ -299,5 +303,21 @@ func TestRunDecodersHonorTheLimits(t *testing.T) {
 	var verr *ValidationError
 	if !errors.As(err, &verr) || verr.Issues[0].Code != IssueLimitExceeded {
 		t.Errorf("error = %v, want a limit_exceeded issue", err)
+	}
+}
+
+func TestRunRequiresDeliverable(t *testing.T) {
+	for _, kind := range []string{"code_change", "specification", "brief", "plan", "investigation"} {
+		raw := runJSONWithFields(`,"deliverable":"` + kind + `"`)
+		run := mustDecodeRun(t, raw)
+		if string(run.Deliverable) != kind {
+			t.Errorf("deliverable got %q, want %q", run.Deliverable, kind)
+		}
+	}
+	for _, suffix := range []string{"", `,"deliverable":null`, `,"deliverable":""`, `,"deliverable":"patch"`} {
+		_, err := DecodeRun([]byte(runJSONWithFields(suffix)), DefaultLimits())
+		if err == nil || !strings.Contains(err.Error(), "deliverable") {
+			t.Errorf("accepted invalid deliverable %s: %v", suffix, err)
+		}
 	}
 }
