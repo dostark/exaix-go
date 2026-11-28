@@ -188,6 +188,14 @@ func EvaluateDispatch(request DispatchRequest) DispatchDecision {
 			Status: DispatchBlockedPolicy, Security: evalResult(request.Policy, EvalOutcomeDenied, cause).Event,
 		}
 	}
+	if !request.Run.ParentRunID.IsSet() && (request.ChildClass != "" || request.ChildStep != nil) {
+		return DispatchDecision{
+			Status: DispatchBlockedGrant,
+			Security: evalResult(
+				request.Policy, EvalOutcomeDenied, "root run carries a child classification",
+			).Event,
+		}
+	}
 	if request.Run.ParentRunID.IsSet() {
 		cause := childDispatchDenial(request)
 		if cause != "" {

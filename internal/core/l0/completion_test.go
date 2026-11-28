@@ -111,6 +111,17 @@ func TestCompleteNonCodeRunRejects(t *testing.T) {
 	}
 }
 
+func TestCompleteNonCodeRunRejectsInvalidDecisionID(t *testing.T) {
+	for _, id := range []leaf.DecisionID{"", "bad\nid"} {
+		in := planTransition(t)
+		in.Decision.DecisionID = id
+		got, err := CompleteNonCodeRun(in)
+		if err == nil || len(got.Events) != 0 || got.Security != nil {
+			t.Errorf("decision id %q: got %+v, %v, want a typed error", id, got, err)
+		}
+	}
+}
+
 func TestStartCodeExecutionChecksPlanGate(t *testing.T) {
 	for name, change := range map[string]func(*PlanTransitionInput){
 		"non-code": func(in *PlanTransitionInput) { in.Run.Deliverable = leaf.DeliverablePlan },

@@ -34,13 +34,13 @@ type PlanTransitionResult struct {
 // events in order in one journal transaction before releasing the run.
 func CompleteNonCodeRun(in PlanTransitionInput) (PlanTransitionResult, error) {
 	if !isNonCodeDeliverable(in.Run.Deliverable) {
-		return refusePlanTransition(in, "completion requires a non-code deliverable"), nil
+		return refusePlanTransition(in, "completion requires a non-code deliverable")
 	}
 	if in.ExpectedScope.Plan != nil && len(in.ExpectedScope.Plan.HoldoutDigests) > 0 {
-		return refusePlanTransition(in, "non-code acceptance requires an empty holdout scope"), nil
+		return refusePlanTransition(in, "non-code acceptance requires an empty holdout scope")
 	}
 	if !matchesVerifiedHuman(in.Decision.Approver, in.VerifiedApprover) {
-		return refusePlanTransition(in, "completion requires an authorized human"), nil
+		return refusePlanTransition(in, "completion requires an authorized human")
 	}
 	return planTransitionEvents(in, leaf.RunStateCompleted)
 }
@@ -54,13 +54,13 @@ func isNonCodeDeliverable(value leaf.DeliverableKind) bool {
 // The caller must append both events in order in one journal transaction before dispatch.
 func StartCodeExecution(in PlanTransitionInput) (PlanTransitionResult, error) {
 	if in.Run.Deliverable != leaf.DeliverableCodeChange {
-		return refusePlanTransition(in, "execution requires a code-change deliverable"), nil
+		return refusePlanTransition(in, "execution requires a code-change deliverable")
 	}
 	if in.Policy.ResourceID != in.Run.Repository.ID {
-		return refusePlanTransition(in, "policy resource differs from the admitted repository"), nil
+		return refusePlanTransition(in, "policy resource differs from the admitted repository")
 	}
 	if !validExecutionApprover(in.Decision.Approver, in.VerifiedApprover) {
-		return refusePlanTransition(in, "execution requires a verified approver or a policy decision"), nil
+		return refusePlanTransition(in, "execution requires a verified approver or a policy decision")
 	}
 	result, err := planTransitionEvents(in, leaf.RunStateExecuting)
 	if err != nil || result.Security != nil {
@@ -90,11 +90,11 @@ func validExecutionApprover(approver, verified schemas.DecisionApprover) bool {
 
 func planTransitionEvents(in PlanTransitionInput, target leaf.RunState) (PlanTransitionResult, error) {
 	if !validPlanTransitionScope(in) {
-		return refusePlanTransition(in, "decision scope must match the frozen run content"), nil
+		return refusePlanTransition(in, "decision scope must match the frozen run content")
 	}
 	state, err := approvedStateEvent(in, target)
 	if errors.Is(err, ErrIllegalRunTransition) {
-		return refusePlanTransition(in, "run state does not permit the approved move"), nil
+		return refusePlanTransition(in, "run state does not permit the approved move")
 	}
 	if err != nil {
 		return PlanTransitionResult{}, err
@@ -106,7 +106,7 @@ func planTransitionEvents(in PlanTransitionInput, target leaf.RunState) (PlanTra
 		return PlanTransitionResult{Events: []schemas.FactoryEvent{spent, state}}, nil
 	case errors.Is(err, ErrDecisionNotApproved), errors.Is(err, ErrDecisionScopeMismatch),
 		errors.Is(err, ErrDecisionAlreadyConsumed):
-		return refusePlanTransition(in, "decision is not approved for this move or was already consumed"), nil
+		return refusePlanTransition(in, "decision is not approved for this move or was already consumed")
 	default:
 		return PlanTransitionResult{}, err
 	}
@@ -146,9 +146,13 @@ func validPlanTransitionScope(in PlanTransitionInput) bool {
 	return len(expected.Plan.CriteriaDigests) > 0
 }
 
-func refusePlanTransition(in PlanTransitionInput, reason string) PlanTransitionResult {
+func refusePlanTransition(in PlanTransitionInput, reason string) (PlanTransitionResult, error) {
+	decisionRef, err := leaf.ParseDecisionID(string(in.Decision.DecisionID))
+	if err != nil {
+		return PlanTransitionResult{}, invalidInput("%v", err)
+	}
 	policy := in.Policy
-	policy.DecisionRef, _ = leaf.ParseDecisionID(string(in.Decision.DecisionID))
+	policy.DecisionRef = decisionRef
 	security := evalResult(policy, EvalOutcomeDenied, reason).Event
-	return PlanTransitionResult{Security: &security}
+	return PlanTransitionResult{Security: &security}, nil
 }

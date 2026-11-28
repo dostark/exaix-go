@@ -310,3 +310,17 @@ func TestChildRunRequiresBrokerBinding(t *testing.T) {
 		}
 	}
 }
+
+func TestDispatchRejectsRootChildClass(t *testing.T) {
+	withClass := dispatchRequest(t)
+	withClass.ChildClass = ChildDispatchPlanStep
+	withClass.ChildStep = childStepDispatch()
+	got := EvaluateDispatch(withClass)
+	requireDispatch(t, "root with a child class", got, DispatchBlockedGrant)
+	if got.Security.Outcome != schemas.SecurityOutcomeDenied {
+		t.Errorf("root child class: got %+v", got.Security)
+	}
+	withStep := dispatchRequest(t)
+	withStep.ChildStep = childStepDispatch()
+	requireDispatch(t, "root with a child step", EvaluateDispatch(withStep), DispatchBlockedGrant)
+}
