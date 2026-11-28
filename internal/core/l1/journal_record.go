@@ -211,6 +211,7 @@ type factoryWire struct {
 	ResolvedBy       *string `json:"resolved_by,omitempty"`
 	EscalationID     *string `json:"escalation_id,omitempty"`
 	EscalationDigest *string `json:"escalation_digest,omitempty"`
+	RunID            *string `json:"run_id,omitempty"`
 }
 
 // securityWire lists the wire fields of a security event in their fixed order.
@@ -240,6 +241,12 @@ func EncodeFactoryJournalEvent(
 	}
 	if _, err := schemas.DecodeFactoryEvent(payload, schemas.DefaultLimits()); err != nil {
 		return JournalActivity{}, invalidJournal("factory event fails its schema")
+	}
+	if isReachabilityEvent(event.Type) {
+		if envelope.TraceID != "" && envelope.TraceID != string(event.RunID.Value) {
+			return JournalActivity{}, invalidJournal("reachability trace does not match the run")
+		}
+		envelope.TraceID = string(event.RunID.Value)
 	}
 	return EncodeJournalRecord(envelopeInput(envelope, string(event.Type), payload), prevHash)
 }
@@ -311,6 +318,9 @@ func factoryWireOf(event schemas.FactoryEvent) (factoryWire, error) {
 		wire.Outcome = optionalWire(event.Outcome.IsSet(), string(event.Outcome.Value))
 		wire.ResolvedBy = optionalWire(event.ResolvedBy.IsSet(), string(event.ResolvedBy.Value))
 		return requireWire(wire, wire.Outcome != nil && wire.ResolvedBy != nil)
+	case schemas.FactoryEventReachabilityRecorded, schemas.FactoryEventReachabilityWired:
+		wire.RunID = optionalWire(event.RunID.IsSet(), string(event.RunID.Value))
+		return requireWire(wire, wire.RunID != nil)
 	case schemas.FactoryEventDecisionRecorded, schemas.FactoryEventDecisionConsumed,
 		schemas.FactoryEventEffectIntended, schemas.FactoryEventEffectOutcomeUnknown:
 		return wire, nil
@@ -331,4 +341,9 @@ func requireWire(wire factoryWire, complete bool) (factoryWire, error) {
 		return factoryWire{}, invalidJournal("factory event lacks a field its type requires")
 	}
 	return wire, nil
+}
+
+func isReachabilityEvent(eventType schemas.FactoryEventType) bool {
+	return eventType == schemas.FactoryEventReachabilityRecorded ||
+		eventType == schemas.FactoryEventReachabilityWired
 }

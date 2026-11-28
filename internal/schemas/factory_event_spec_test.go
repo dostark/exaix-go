@@ -31,6 +31,12 @@ func validEvents() map[string]string {
 		"factory.escalation.resolved": eventJSON(
 			"factory.escalation.resolved", "esc-1", `,"outcome":"rejected","resolved_by":"user-2"`,
 		),
+		"factory.reachability.recorded": eventJSON(
+			"factory.reachability.recorded", "internal/core/l0/decision.go:ConsumeDecision", `,"run_id":"run-1"`,
+		),
+		"factory.reachability.wired": eventJSON(
+			"factory.reachability.wired", "internal/core/l0/decision.go:ConsumeDecision", `,"run_id":"run-1"`,
+		),
 	}
 }
 
@@ -128,6 +134,12 @@ func TestTransitionEventCarriesContentDigest(t *testing.T) {
 		"factory.escalation.resolved": {
 			RecordID: "esc-1", Outcome: Set(leaf.DecisionOutcome("rejected")),
 			ResolvedBy: Set(leaf.SubjectID("user-2")),
+		},
+		"factory.reachability.recorded": {
+			RecordID: "internal/core/l0/decision.go:ConsumeDecision", RunID: Set(leaf.RunID("run-1")),
+		},
+		"factory.reachability.wired": {
+			RecordID: "internal/core/l0/decision.go:ConsumeDecision", RunID: Set(leaf.RunID("run-1")),
 		},
 	}
 	for typeName, expected := range want {
@@ -327,5 +339,50 @@ func TestEscalationReferenceShape(t *testing.T) {
 		if _, err := DecodeFactoryEvent([]byte(raw), DefaultLimits()); err == nil {
 			t.Errorf("accepted %s", fields)
 		}
+	}
+}
+
+func TestReachabilityEventShape(t *testing.T) {
+	t.Parallel()
+
+	key := "internal/core/l0/decision.go:ConsumeDecision"
+	for _, eventType := range []FactoryEventType{
+		FactoryEventReachabilityRecorded, FactoryEventReachabilityWired,
+	} {
+		raw := eventJSON(string(eventType), key, `,"run_id":"run-1"`)
+		event, err := DecodeFactoryEvent([]byte(raw), DefaultLimits())
+		if err != nil {
+			t.Fatalf("%s: %v", eventType, err)
+		}
+		if event.RecordID != key || !event.RunID.IsSet() || event.RunID.Value != "run-1" {
+			t.Errorf("%s payload = %+v", eventType, event)
+		}
+		for name, bad := range map[string]string{
+			"no run":        eventJSON(string(eventType), key, ""),
+			"null run":      eventJSON(string(eventType), key, `,"run_id":null`),
+			"duplicate run": eventJSON(string(eventType), key, `,"run_id":"run-1","run_id":"run-2"`),
+			"unknown field": eventJSON(string(eventType), key, `,"run_id":"run-1","step":1`),
+			"no symbol":     eventJSON(string(eventType), "internal/core/l0/decision.go", `,"run_id":"run-1"`),
+			"not go":        eventJSON(string(eventType), "internal/core/l0/decision.txt:S", `,"run_id":"run-1"`),
+			"absolute":      eventJSON(string(eventType), "/internal/core/l0/decision.go:S", `,"run_id":"run-1"`),
+			"parent":        eventJSON(string(eventType), "internal/../decision.go:S", `,"run_id":"run-1"`),
+			"dot":           eventJSON(string(eventType), "internal/./decision.go:S", `,"run_id":"run-1"`),
+			"backslash":     eventJSON(string(eventType), `internal\\decision.go:S`, `,"run_id":"run-1"`),
+			"bad symbol":    eventJSON(string(eventType), "internal/core/l0/decision.go:1bad", `,"run_id":"run-1"`),
+			"empty symbol":  eventJSON(string(eventType), "internal/core/l0/decision.go:", `,"run_id":"run-1"`),
+			"bad run":       eventJSON(string(eventType), key, `,"run_id":" "`),
+			"bad digest": strings.Replace(
+				eventJSON(string(eventType), key, `,"run_id":"run-1"`), specDigest, "short", 1,
+			),
+		} {
+			if _, err := DecodeFactoryEvent([]byte(bad), DefaultLimits()); err == nil {
+				t.Errorf("%s %s: accepted", eventType, name)
+			}
+		}
+	}
+
+	types := FactoryEventTypes()
+	if len(types) != 11 || slices.Contains(types, FactoryEventType("factory.security.evaluated")) {
+		t.Errorf("transition types = %v, want eleven and no security action", types)
 	}
 }

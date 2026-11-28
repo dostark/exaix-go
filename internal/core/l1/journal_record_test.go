@@ -5,6 +5,7 @@ import (
 	"embed"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -292,14 +293,19 @@ func checkFactoryRecord(t *testing.T, eventType schemas.FactoryEventType) {
 	if err != nil {
 		t.Fatalf("the authored fixture is not a valid event: %v", err)
 	}
-	got, err := l1.EncodeFactoryJournalEvent(event, factoryEnvelope(), genesisHash)
+	envelope := factoryEnvelope()
+	wantTrace := "trace-9"
+	if event.Type == schemas.FactoryEventReachabilityRecorded || event.Type == schemas.FactoryEventReachabilityWired {
+		envelope.TraceID, wantTrace = "", string(event.RunID.Value)
+	}
+	got, err := l1.EncodeFactoryJournalEvent(event, envelope, genesisHash)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.Payload != wire {
 		t.Errorf("payload\n got  %s\n want %s", got.Payload, wire)
 	}
-	if got.ActionType != string(eventType) || got.TraceID != "trace-9" {
+	if got.ActionType != string(eventType) || got.TraceID != wantTrace {
 		t.Errorf("action %q trace %q, want the event name and the correlation", got.ActionType, got.TraceID)
 	}
 	if got.Target == nil || *got.Target != "tenant-1/run-1" {
@@ -319,7 +325,8 @@ func TestEveryFactoryEventHasJournalRecord(t *testing.T) {
 		schemas.FactoryEventDecisionConsumed, schemas.FactoryEventGrantStateChanged,
 		schemas.FactoryEventEffectIntended, schemas.FactoryEventEffectFinished,
 		schemas.FactoryEventEffectOutcomeUnknown, schemas.FactoryEventEffectReconciled,
-		schemas.FactoryEventEscalationResolved,
+		schemas.FactoryEventEscalationResolved, schemas.FactoryEventReachabilityRecorded,
+		schemas.FactoryEventReachabilityWired,
 	}
 	for _, eventType := range types {
 		t.Run(string(eventType), func(t *testing.T) { checkFactoryRecord(t, eventType) })
@@ -434,5 +441,43 @@ func TestEscalationReferenceWire(t *testing.T) {
 				t.Fatalf("got %s, %v; want %s", row.Payload, err, raw)
 			}
 		}
+	}
+}
+
+func TestReachabilityEventCorrelation(t *testing.T) {
+	types := []schemas.FactoryEventType{
+		schemas.FactoryEventReachabilityRecorded, schemas.FactoryEventReachabilityWired,
+	}
+	for _, eventType := range types {
+		t.Run(string(eventType), func(t *testing.T) { checkReachabilityCorrelation(t, eventType) })
+	}
+	if slices.Contains(schemas.FactoryEventTypes(), schemas.FactoryEventType(l1.JournalActionSecurityEvaluated)) {
+		t.Error("the transition type set contains the security action")
+	}
+}
+
+func checkReachabilityCorrelation(t *testing.T, eventType schemas.FactoryEventType) {
+	t.Helper()
+	wire := wireFixture(t, string(eventType))
+	event, err := schemas.DecodeFactoryEvent([]byte(wire), schemas.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope := factoryEnvelope()
+	envelope.TraceID = ""
+	got, err := l1.EncodeFactoryJournalEvent(event, envelope, genesisHash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.TraceID != "run-1" || got.ActionType != string(eventType) || got.Payload != wire {
+		t.Errorf("record = %+v, want the run trace, exact action and fixture bytes", got)
+	}
+	envelope.TraceID = "run-1"
+	if _, err := l1.EncodeFactoryJournalEvent(event, envelope, genesisHash); err != nil {
+		t.Errorf("matching trace: %v", err)
+	}
+	envelope.TraceID = "trace-9"
+	if _, err := l1.EncodeFactoryJournalEvent(event, envelope, genesisHash); err == nil {
+		t.Error("accepted a mismatched reachability trace")
 	}
 }

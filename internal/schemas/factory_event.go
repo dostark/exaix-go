@@ -6,7 +6,6 @@ import (
 
 const (
 	// Config keys.
-	keyRecordID         = "record_id"
 	keyState            = "state"
 	keyEscalationDigest = "escalation_digest"
 	keyObservedResult   = "observed_result"
@@ -27,7 +26,19 @@ const (
 	FactoryEventEffectOutcomeUnknown FactoryEventType = "factory.effect.outcome_unknown"
 	FactoryEventEffectReconciled     FactoryEventType = "factory.effect.reconciled"
 	FactoryEventEscalationResolved   FactoryEventType = "factory.escalation.resolved"
+	FactoryEventReachabilityRecorded FactoryEventType = "factory.reachability.recorded"
+	FactoryEventReachabilityWired    FactoryEventType = "factory.reachability.wired"
 )
+
+// FactoryEventTypes returns the closed set of Factory transition event types.
+func FactoryEventTypes() []FactoryEventType {
+	return []FactoryEventType{
+		FactoryEventRunStateChanged, FactoryEventDecisionRecorded, FactoryEventDecisionConsumed,
+		FactoryEventGrantStateChanged, FactoryEventEffectIntended, FactoryEventEffectFinished,
+		FactoryEventEffectOutcomeUnknown, FactoryEventEffectReconciled, FactoryEventEscalationResolved,
+		FactoryEventReachabilityRecorded, FactoryEventReachabilityWired,
+	}
+}
 
 // ParseFactoryEventType validates a FactoryEventType string.
 func ParseFactoryEventType(raw string) (FactoryEventType, error) {
@@ -35,6 +46,7 @@ func ParseFactoryEventType(raw string) (FactoryEventType, error) {
 		FactoryEventRunStateChanged, FactoryEventDecisionRecorded, FactoryEventDecisionConsumed,
 		FactoryEventGrantStateChanged, FactoryEventEffectIntended, FactoryEventEffectFinished,
 		FactoryEventEffectOutcomeUnknown, FactoryEventEffectReconciled, FactoryEventEscalationResolved,
+		FactoryEventReachabilityRecorded, FactoryEventReachabilityWired,
 	)
 }
 
@@ -53,6 +65,7 @@ type FactoryEvent struct {
 	ObservedResult   Field[string]
 	Outcome          Field[leaf.DecisionOutcome]
 	ResolvedBy       Field[leaf.SubjectID]
+	RunID            Field[leaf.RunID]
 }
 
 // DecodeFactoryEvent decodes a Factory journal transition event under limits.
@@ -75,6 +88,8 @@ func factoryEventKeys(eventType FactoryEventType) []string {
 		return append(base, keyStatus, keyObservedResult)
 	case FactoryEventEscalationResolved:
 		return append(base, keyOutcomeRecord, keyResolvedBy)
+	case FactoryEventReachabilityRecorded, FactoryEventReachabilityWired:
+		return append(base, keyRunID)
 	default:
 		return base
 	}
@@ -125,6 +140,9 @@ func requireEventRecordID(
 	case FactoryEventEscalationResolved:
 		id, next := requireEnum(kept, keyRecordID, leaf.ParseEscalationID, base, issues)
 		return string(id), next
+	case FactoryEventReachabilityRecorded, FactoryEventReachabilityWired:
+		id, next := requirePatternString(kept, keyRecordID, reachabilityKeyPattern, base, issues)
+		return id, next
 	default:
 		return "", issues
 	}
@@ -149,6 +167,12 @@ func decodeFactoryEventPayload(
 		return decodeEffectResultPayload(kept, out, base, issues)
 	case FactoryEventEscalationResolved:
 		return decodeEscalationResolvedPayload(kept, out, base, issues)
+	case FactoryEventReachabilityRecorded, FactoryEventReachabilityWired:
+		runID, next := requireEnum(kept, keyRunID, leaf.ParseRunID, base, issues)
+		if len(next) == len(issues) {
+			out.RunID = Set(runID)
+		}
+		return out, next
 	default:
 		return out, issues
 	}
