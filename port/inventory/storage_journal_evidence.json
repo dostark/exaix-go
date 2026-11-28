@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "area": "storage-journal",
+  "entries": [
+    {
+      "module": "packages/storage-sqlite/src/journal_integrity.ts",
+      "symbol": "JOURNAL_CHAIN_GENESIS",
+      "class": "keep",
+      "target": "l1.JournalChainGenesis",
+      "oracle": "differential",
+      "positive": [
+        "TestVerifyJournalChainDistinguishesGenesisFromNull"
+      ],
+      "negative": [],
+      "reason": "The empty-string genesis is distinct from a NULL hash."
+    },
+    {
+      "module": "packages/storage-sqlite/src/journal_integrity.ts",
+      "symbol": "computePayloadDigest",
+      "class": "keep",
+      "target": "l1.HashJournalRecord",
+      "oracle": "differential",
+      "positive": [
+        "TestJournalRecordsMatchPinnedBytes"
+      ],
+      "negative": [],
+      "reason": "The pinned journal rows hash the exact payload bytes."
+    },
+    {
+      "module": "packages/storage-sqlite/src/journal_integrity.ts",
+      "symbol": "computeRowHash",
+      "class": "keep",
+      "target": "l1.HashJournalRecord",
+      "oracle": "differential",
+      "positive": [
+        "TestJournalChainRejectsMutation"
+      ],
+      "negative": [],
+      "reason": "A changed hashed field breaks the recomputed link."
+    },
+    {
+      "module": "packages/storage-sqlite/src/journal_integrity.ts",
+      "symbol": "sha256Hex",
+      "class": "keep",
+      "target": "l1.HashJournalRecord",
+      "oracle": "differential",
+      "positive": [
+        "TestJournalRecordsMatchPinnedBytes"
+      ],
+      "negative": [],
+      "reason": "The stored hash is lowercase SHA-256 hex."
+    },
+    {
+      "module": "packages/storage-sqlite/src/journal_integrity.ts",
+      "symbol": "verifyActivityChain",
+      "class": "keep",
+      "target": "l1.VerifyJournalChain",
+      "oracle": "differential",
+      "positive": [
+        "TestVerifyJournalChainMatchesPinnedCases"
+      ],
+      "negative": [
+        "TestVerifyJournalChainLongChainHead"
+      ],
+      "reason": "Every recorded journal-chain case replays with all six result fields equal."
+    }
+  ]
+}

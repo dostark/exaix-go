@@ -239,6 +239,8 @@ func selectEvidence(
 		return evidenceSelection{evidencePath, testsPath, ""}
 	case inv.SchemaVersion == versionCoreL0 && inv.Area == areaCoreL1 && mode == closeMode:
 		return evidenceSelection{coreL1Path, coreL1TestDirs, ""}
+	case inv.SchemaVersion == versionCoreL0 && inv.Area == areaStorageJournal && mode == closeMode:
+		return evidenceSelection{evidencePath, testsPath, ""}
 	default:
 		return evidenceSelection{}
 	}
@@ -673,7 +675,7 @@ func validateEntries(inv inventory, ctx context, mode string) []string {
 		}
 		if inv.SchemaVersion == versionCoreL0 {
 			switch inv.Area {
-			case areaCoreL0:
+			case areaCoreL0, areaStorageJournal:
 				problems = append(problems, validateCoreL0Fields(item)...)
 			case areaCoreL1:
 				problems = append(problems, validateCoreL1Fields(item, ctx)...)

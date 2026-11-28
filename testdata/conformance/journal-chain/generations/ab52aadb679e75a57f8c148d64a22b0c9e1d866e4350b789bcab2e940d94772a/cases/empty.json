@@ -1,0 +1,1 @@
+{"id":"empty","input":{"content":"{\"rows\":[]}\n","kind":"json"},"reference":{"kind":"value","value":{"head_hash":"","result":{"actual_hash":null,"expected_hash":null,"first_broken_id":null,"ok":true,"rows_checked":0,"unhashed_prefix":0}}},"schema":"journal-chain"}

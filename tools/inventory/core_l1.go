@@ -9,6 +9,7 @@ import (
 const (
 	areaCoreL0          = "core-l0"
 	areaCoreL1          = "core-l1"
+	areaStorageJournal  = "storage-journal"
 	coreL1EvidenceOwner = "senior-coder"
 )
 
@@ -49,7 +50,7 @@ func deduplicateCoreL1Exports(raw []export, edges []reexportEdge) []export {
 
 func validateVersion3Area(inv inventory) []string {
 	switch inv.Area {
-	case areaCoreL0, areaCoreL1:
+	case areaCoreL0, areaCoreL1, areaStorageJournal:
 		return nil
 	default:
 		return []string{"unsupported version 3 area " + inv.Area}
@@ -66,7 +67,7 @@ func prepareVersion3Context(inv inventory, ctx context) (prepared context, probl
 
 func validateVersion3Close(inv inventory, ctx context) []string {
 	switch inv.Area {
-	case areaCoreL0:
+	case areaCoreL0, areaStorageJournal:
 		return validateCoreL0Evidence(inv, ctx)
 	case areaCoreL1:
 		return validateCoreL1Evidence(inv, ctx)

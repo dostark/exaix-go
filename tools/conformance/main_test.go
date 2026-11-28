@@ -743,3 +743,103 @@ func TestFixConformanceRejectsAnEscapedOutcomeKind(t *testing.T) {
 		t.Fatal("a value outcome with an escaped kind and no value member was accepted")
 	}
 }
+
+// copyNamedSuite copies one published suite under testdata/conformance to a temporary directory.
+func copyNamedSuite(t *testing.T, name string) string {
+	t.Helper()
+	dest := filepath.Join(t.TempDir(), name)
+	// #nosec G204 -- The test copies its own fixture with fixed arguments.
+	source := filepath.Join(repoRoot(t), "testdata", "conformance", name)
+	command := exec.CommandContext(context.Background(), "cp", "-a", source, dest)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("copy: %v: %s", err, output)
+	}
+	return dest
+}
+
+// refreshCaseFile changes one case and reseals its digest and the selector, so only a value check can reject it.
+func refreshCaseFile(t *testing.T, directory, caseID string, mutate func(string) string) {
+	t.Helper()
+	gen := generation(t, directory)
+	casePath := filepath.Join(directory, "generations", gen, "cases", caseID+".json")
+	raw, err := os.ReadFile(casePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := mutate(string(raw))
+	write(t, casePath, changed)
+	digest := sha256.Sum256([]byte(changed))
+
+	manifestPath := filepath.Join(directory, "generations", gen, "manifest.json")
+	manifestRaw, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest map[string]any
+	if err = json.Unmarshal(manifestRaw, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range list(t, manifest["cases"]) {
+		item := object(t, entry)
+		if item["id"] == caseID {
+			item["sha256"] = hex.EncodeToString(digest[:])
+		}
+	}
+	body, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(body) + "\n"
+	write(t, manifestPath, content)
+	manifestDigest := sha256.Sum256([]byte(content))
+	generationDir := filepath.Join(directory, "generations", gen)
+	sealed := filepath.Join(directory, "generations", hex.EncodeToString(manifestDigest[:]))
+	if err = os.Rename(generationDir, sealed); err != nil {
+		t.Fatal(err)
+	}
+
+	selectionPath := filepath.Join(directory, "suite.json")
+	selectionRaw, err := os.ReadFile(selectionPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var selection map[string]any
+	if err = json.Unmarshal(selectionRaw, &selection); err != nil {
+		t.Fatal(err)
+	}
+	selection["generation"] = hex.EncodeToString(manifestDigest[:])
+	selectionBody, err := json.Marshal(selection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, selectionPath, string(selectionBody)+"\n")
+}
+
+func TestJournalChainSuiteTamper(t *testing.T) {
+	directory := copyNamedSuite(t, journalChainSchema)
+	if err := replayOne(directory, nil, subjects(), os.Stderr); err != nil {
+		t.Fatalf("the published suite does not replay: %v", err)
+	}
+
+	changedByte := filepath.Join(casesDir(t, directory), "intact-chain.json")
+	raw, err := os.ReadFile(changedByte)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, changedByte, strings.Replace(string(raw), `"ok":true`, `"ok":false`, 1))
+	if _, loadErr := LoadSuite(directory); loadErr == nil {
+		t.Fatal("a changed case byte was accepted")
+	}
+
+	directory = copyNamedSuite(t, journalChainSchema)
+	refreshCaseFile(t, directory, "intact-chain", func(content string) string {
+		return strings.Replace(content, `"ok":true`, `"ok":false`, 1)
+	})
+	loaded, err := LoadSuite(directory)
+	if err != nil {
+		t.Fatalf("a resealed case was not loaded: %v", err)
+	}
+	if _, replayErr := Replay(loaded, subjects()[journalChainSchema], nil); replayErr == nil {
+		t.Fatal("a resealed tampered value was accepted")
+	}
+}
