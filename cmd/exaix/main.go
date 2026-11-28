@@ -17,7 +17,9 @@ const (
 	exitOK      = 0
 	exitUsage   = 2
 	exitFailure = 1
-	usageText   = "usage: exaix <daemon|exactl>\n       exaix exactl config check-file <path>"
+	usageText   = "usage: exaix <daemon|exactl>\n" +
+		"       exaix exactl config check-file <path>\n" +
+		"       exaix exactl factory fold <snapshot.json>"
 )
 
 func main() {
@@ -28,6 +30,9 @@ func main() {
 func run(args []string, stdout, stderr io.Writer) int {
 	if isConfigFileCheck(args) {
 		return runConfigFileCheck(args[len(configFileCheckWords()):], stdout, stderr)
+	}
+	if isFactoryFold(args) {
+		return runFactoryFold(args[len(factoryFoldWords()):], stdout, stderr)
 	}
 	if len(args) != roleArgs {
 		return writeLine(stderr, usageText, exitUsage)
