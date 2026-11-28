@@ -6,10 +6,8 @@ import (
 
 const (
 	// Config keys.
-	keyDeliverable     = "deliverable"
 	keyParentRunID     = "parent_run_id"
 	keyChildRunIDs     = "child_run_ids"
-	keyRequester       = "requester"
 	keyTenant          = "tenant"
 	keyBlueprintRun    = "blueprint"
 	keyVersionRun      = "version"

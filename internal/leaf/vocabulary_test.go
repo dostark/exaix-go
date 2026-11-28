@@ -83,6 +83,16 @@ func TestFactoryVocabularyIsAClosedSetWithAStableStringForm(t *testing.T) {
 			members: []string{"untrusted", "reviewed_untrusted", "operator_authored"},
 		},
 		{
+			name:  "IngressSourceKind",
+			parse: wrapParser(ParseIngressSourceKind),
+			members: []string{
+				string(IngressLocal),
+				string(IngressCommunication),
+				string(IngressTracker),
+				string(IngressAgentProtocol),
+			},
+		},
+		{
 			name:  "DecisionGate",
 			parse: wrapParser(ParseDecisionGate),
 			members: []string{

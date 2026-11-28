@@ -6,7 +6,6 @@ import (
 
 const (
 	// Config keys.
-	keySpecificationID  = "specification_id"
 	keySupersedesDigest = "supersedes_digest"
 	keyProblem          = "problem"
 	keyDecisionKey      = "key"
@@ -56,6 +55,7 @@ type Specification struct {
 
 func registerFactoryDecoders(registry map[string]Decoder) {
 	registry["factory.Specification"] = structuredDecoder(decodeSpecificationValue)
+	registerFactoryRequestDecoders(registry)
 }
 
 // DecodeSpecification decodes one persisted Specification revision under limits.

@@ -278,3 +278,21 @@ func ParseDeliverableKind(raw string) (DeliverableKind, error) {
 		DeliverableCodeChange, DeliverableSpecification, DeliverableBrief, DeliverablePlan, DeliverableInvestigation,
 	)
 }
+
+// IngressSourceKind classifies the category of the source that produced a Factory request.
+type IngressSourceKind string
+
+// IngressSourceKind values define the closed set of ingress source categories.
+const (
+	IngressLocal         IngressSourceKind = "local"
+	IngressCommunication IngressSourceKind = "communication"
+	IngressTracker       IngressSourceKind = "tracker"
+	IngressAgentProtocol IngressSourceKind = "agent_protocol"
+)
+
+// ParseIngressSourceKind validates an ingress source kind.
+func ParseIngressSourceKind(raw string) (IngressSourceKind, error) {
+	return parseEnum("ingress source kind", raw,
+		IngressLocal, IngressCommunication, IngressTracker, IngressAgentProtocol,
+	)
+}
