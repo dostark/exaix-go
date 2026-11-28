@@ -483,12 +483,14 @@ func keptProtocolAndToolReferenceCases() []enumCase {
 
 func TestEscalationIDFitsARunSlot(t *testing.T) {
 	t.Parallel()
-	valid, err := ParseEscalationID("esc-123")
-	if err != nil || valid != "esc-123" {
-		t.Fatalf("valid escalation ID: got (%q, %v)", valid, err)
+	for _, valid := range []string{"esc-123", "esc-", strings.Repeat("a", 128)} {
+		got, err := ParseEscalationID(valid)
+		if err != nil || string(got) != valid {
+			t.Errorf("ParseEscalationID(%q) = (%q, %v), want the same value", valid, got, err)
+		}
 	}
 	for _, bad := range []string{
-		"", "ESC-1", "esc.1", "esc_1", "esc/1", "-esc", strings.Repeat("a", 129),
+		"", "ESC-1", "esc.1", "esc_1", "esc/1", "-esc", "esc\x7f1", strings.Repeat("a", 129),
 	} {
 		if got, err := ParseEscalationID(bad); err == nil {
 			t.Errorf("ParseEscalationID(%q) = %q, want an error", bad, got)

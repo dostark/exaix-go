@@ -320,14 +320,7 @@ func checkFactoryRecord(t *testing.T, eventType schemas.FactoryEventType) {
 }
 
 func TestEveryFactoryEventHasJournalRecord(t *testing.T) {
-	types := []schemas.FactoryEventType{
-		schemas.FactoryEventRunStateChanged, schemas.FactoryEventDecisionRecorded,
-		schemas.FactoryEventDecisionConsumed, schemas.FactoryEventGrantStateChanged,
-		schemas.FactoryEventEffectIntended, schemas.FactoryEventEffectFinished,
-		schemas.FactoryEventEffectOutcomeUnknown, schemas.FactoryEventEffectReconciled,
-		schemas.FactoryEventEscalationResolved, schemas.FactoryEventReachabilityRecorded,
-		schemas.FactoryEventReachabilityWired,
-	}
+	types := schemas.FactoryEventTypes()
 	for _, eventType := range types {
 		t.Run(string(eventType), func(t *testing.T) { checkFactoryRecord(t, eventType) })
 	}
