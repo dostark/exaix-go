@@ -190,6 +190,9 @@ func fuzzPhases(data []byte) []schemas.Phase {
 
 func assertFuzzOrder(t *testing.T, phases []schemas.Phase, order []leaf.PhaseID) {
 	t.Helper()
+	if len(order) != len(phases) {
+		t.Fatalf("order has %d phases, want %d", len(order), len(phases))
+	}
 	position := make(map[leaf.PhaseID]int, len(order))
 	for index, phaseID := range order {
 		position[phaseID] = index

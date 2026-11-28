@@ -386,3 +386,16 @@ func TestReachabilityEventShape(t *testing.T) {
 		t.Errorf("transition types = %v, want eleven and no security action", types)
 	}
 }
+
+func TestFactoryEventTypesParse(t *testing.T) {
+	t.Parallel()
+	for _, eventType := range FactoryEventTypes() {
+		parsed, err := ParseFactoryEventType(string(eventType))
+		if err != nil || parsed != eventType {
+			t.Errorf("ParseFactoryEventType(%q) = %q, %v", eventType, parsed, err)
+		}
+	}
+	if _, err := ParseFactoryEventType("factory.unknown"); err == nil {
+		t.Error("accepted an unknown Factory event type")
+	}
+}

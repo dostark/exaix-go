@@ -284,6 +284,7 @@ func TestLifecycleScenarios(t *testing.T) {
 	t.Run("declined escalation", testDeclinedEscalation)
 	t.Run("terminal escalation", testTerminalEscalation)
 	t.Run("unrecoverable execution failure", testUnrecoverableFailure)
+	t.Run("code without CAS acknowledgment", testCodeWithoutCAS)
 	t.Run("denied child release", testDeniedChildRelease)
 }
 
@@ -453,11 +454,13 @@ func testTerminalEscalation(t *testing.T) {
 func testUnrecoverableFailure(t *testing.T) {
 	events := scenarioStateEvents(t, scenarioRunContent(), leaf.RunStatePlanning,
 		leaf.RunStateAwaitingPlanApproval, leaf.RunStateExecuting)
-	facts := orchestratorFacts{ExecutionFailed: true}
-	if facts.ExecutionFailed {
-		events = scenarioTransition(t, events, leaf.RunStateFailed)
-	}
+	events = scenarioTransition(t, events, leaf.RunStateFailed)
 	requireScenarioState(t, events, leaf.RunStateFailed)
+}
+
+func testCodeWithoutCAS(t *testing.T) {
+	events := lifecycleCodeEvents(t, orchestratorFacts{})
+	requireScenarioState(t, events, leaf.RunStateIntegrating)
 }
 
 func testDeniedChildRelease(t *testing.T) {

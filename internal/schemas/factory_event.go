@@ -40,14 +40,9 @@ func FactoryEventTypes() []FactoryEventType {
 	}
 }
 
-// ParseFactoryEventType validates a FactoryEventType string.
+// ParseFactoryEventType validates a FactoryEventType string against the exported set.
 func ParseFactoryEventType(raw string) (FactoryEventType, error) {
-	return parseLocalEnum("factory event type", raw,
-		FactoryEventRunStateChanged, FactoryEventDecisionRecorded, FactoryEventDecisionConsumed,
-		FactoryEventGrantStateChanged, FactoryEventEffectIntended, FactoryEventEffectFinished,
-		FactoryEventEffectOutcomeUnknown, FactoryEventEffectReconciled, FactoryEventEscalationResolved,
-		FactoryEventReachabilityRecorded, FactoryEventReachabilityWired,
-	)
+	return parseLocalEnum("factory event type", raw, FactoryEventTypes()...)
 }
 
 // FactoryEvent is version 1 of a Factory journal transition event. Each event names the record it
