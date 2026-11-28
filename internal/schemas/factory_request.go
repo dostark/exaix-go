@@ -6,7 +6,6 @@ import (
 
 const (
 	// Config keys.
-	keyParentRequestID = "parent_request_id"
 	keyObjective       = "objective"
 	keyIngress         = "ingress"
 	keySourceRef       = "source_ref"

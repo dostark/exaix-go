@@ -232,12 +232,21 @@ func sortPhaseOrder(phases []schemas.Phase) ([]leaf.PhaseID, error) {
 }
 
 // PhasePlanIsStale reports whether the phase pins another Specification revision than the verified head.
-func PhasePlanIsStale(phase schemas.Phase, currentHeadDigest leaf.Digest) (bool, error) {
+// The head must belong to the phase's specification.
+func PhasePlanIsStale(
+	phase schemas.Phase, currentHeadID leaf.SpecificationID, currentHeadDigest leaf.Digest,
+) (bool, error) {
 	if _, err := leaf.ParseDigest(string(phase.SpecificationDigest)); err != nil {
 		return false, invalidInput("invalid phase specification digest: %v", err)
 	}
+	if _, err := leaf.ParseSpecificationID(string(currentHeadID)); err != nil {
+		return false, invalidInput("invalid current head identity: %v", err)
+	}
 	if _, err := leaf.ParseDigest(string(currentHeadDigest)); err != nil {
 		return false, invalidInput("invalid current head digest: %v", err)
+	}
+	if phase.SpecificationID != currentHeadID {
+		return false, invalidInput("current head belongs to another specification")
 	}
 	return phase.SpecificationDigest != currentHeadDigest, nil
 }

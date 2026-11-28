@@ -66,6 +66,9 @@ func assertReachabilityFold(t *testing.T) {
 	if rows[0].Open() || rows[0].WiredEvidence.Value != testOtherDigest || !rows[1].Open() {
 		t.Errorf("rows = %+v, want A wired and B open", rows)
 	}
+	if rows[0].RunID != testRunID || rows[1].RunID != testRunID {
+		t.Errorf("rows = %+v, want the folded run identity", rows)
+	}
 	otherRun, err := RecordReachability("run-2", reachabilityKeyA, testDigest)
 	if err != nil {
 		t.Fatal(err)
@@ -131,6 +134,15 @@ func closureExpectation() ExpectedReachability {
 			ConsumerAssertion: "TestFactoryFoldBinary passes",
 		},
 	}}
+}
+
+func TestReachabilityClosureRequiresMatchingRun(t *testing.T) {
+	t.Parallel()
+	expected := closureExpectation()
+	expected.RunID = "run-2"
+	if _, err := CheckVerificationClosure(reachabilityRows(t), expected); !errors.Is(err, ErrReachabilityRunMismatch) {
+		t.Errorf("got %v, want a run mismatch", err)
+	}
 }
 
 func assertReachabilityClosure(t *testing.T) {

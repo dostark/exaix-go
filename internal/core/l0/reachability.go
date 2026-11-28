@@ -15,10 +15,12 @@ var (
 	ErrReachabilityWiredBeforeRecorded = errors.New("reachability wiring precedes its recorded event")
 	ErrReachabilityExpectedAbsent      = errors.New("reachability expectations are not verified")
 	ErrReachabilityUnexpectedKey       = errors.New("reachability row is not in the approved plan")
+	ErrReachabilityRunMismatch         = errors.New("reachability row belongs to another run")
 )
 
 // ReachabilityRow is one folded symbol row of one run.
 type ReachabilityRow struct {
+	RunID         leaf.RunID
 	Key           string
 	AddedEvidence leaf.Digest
 	WiredEvidence schemas.Field[leaf.Digest]
@@ -120,7 +122,9 @@ func foldReachabilityEvent(rows map[string]*ReachabilityRow, event schemas.Facto
 	row, known := rows[event.RecordID]
 	if event.Type == schemas.FactoryEventReachabilityRecorded {
 		if !known {
-			rows[event.RecordID] = &ReachabilityRow{Key: event.RecordID, AddedEvidence: event.ContentDigest}
+			rows[event.RecordID] = &ReachabilityRow{
+				RunID: event.RunID.Value, Key: event.RecordID, AddedEvidence: event.ContentDigest,
+			}
 			return nil
 		}
 		if row.AddedEvidence != event.ContentDigest {
@@ -176,6 +180,9 @@ func CheckVerificationClosure(rows []ReachabilityRow, expected ExpectedReachabil
 	}
 	observed := make(map[string]ReachabilityRow, len(rows))
 	for _, row := range rows {
+		if row.RunID != expected.RunID {
+			return nil, ErrReachabilityRunMismatch
+		}
 		if _, planned := expectedByKey[row.Key]; !planned {
 			return nil, ErrReachabilityUnexpectedKey
 		}

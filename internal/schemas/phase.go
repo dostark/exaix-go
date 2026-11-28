@@ -10,8 +10,8 @@ const (
 	// Config keys.
 	keySpecificationDigest = "specification_digest"
 	keyOwner               = "owner"
-	keyParentRequest       = "parent_request_id"
-	keyDesignRefs          = "design_refs"
+
+	keyDesignRefs = "design_refs"
 )
 
 // Phase is one optional sequential delivery slice of a Specification. It is immutable content.
@@ -42,7 +42,7 @@ func DecodePhase(raw []byte, limits Limits) (Phase, error) {
 func phaseKeys() []string {
 	return []string{
 		keySchemaVersion, keyPhaseID, keySpecificationID, keySpecificationDigest, keyRequestDependsOn,
-		keyOwner, keyParentRequest, keyDesignRefs,
+		keyOwner, keyParentRequestID, keyDesignRefs,
 	}
 }
 
@@ -58,7 +58,7 @@ func decodePhaseValue(val Value, base Path) (Phase, error) {
 	out.SpecificationDigest, issues = requireDigest(kept, keySpecificationDigest, base, issues)
 	out.DependsOn, issues = decodePhaseDependencies(kept, base, issues)
 	out.Owner, issues = requireEnum(kept, keyOwner, leaf.ParseSubjectID, base, issues)
-	out.ParentRequestID, issues = requireEnum(kept, keyParentRequest, leaf.ParseRequestID, base, issues)
+	out.ParentRequestID, issues = requireEnum(kept, keyParentRequestID, leaf.ParseRequestID, base, issues)
 	out.DesignRefs, issues = optionalStringList(kept, keyDesignRefs, base, issues)
 	if len(issues) > 0 {
 		return Phase{}, &ValidationError{Issues: issues}

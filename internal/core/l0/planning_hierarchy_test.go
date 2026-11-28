@@ -139,20 +139,23 @@ func TestPhasePlanIsStale(t *testing.T) {
 	t.Parallel()
 
 	phase := hierarchyPhase("a")
-	stale, err := PhasePlanIsStale(phase, testDigest)
+	stale, err := PhasePlanIsStale(phase, "spec-1", testDigest)
 	if err != nil || stale {
 		t.Errorf("equal head: stale=%v, %v", stale, err)
 	}
-	stale, err = PhasePlanIsStale(phase, testOtherDigest)
+	stale, err = PhasePlanIsStale(phase, "spec-1", testOtherDigest)
 	if err != nil || !stale {
 		t.Errorf("other head: stale=%v, %v", stale, err)
 	}
 	phase.SpecificationDigest = "short"
-	if _, err := PhasePlanIsStale(phase, testDigest); err == nil {
+	if _, err := PhasePlanIsStale(phase, "spec-1", testDigest); err == nil {
 		t.Error("accepted an invalid phase digest")
 	}
-	if _, err := PhasePlanIsStale(hierarchyPhase("a"), "short"); err == nil {
+	if _, err := PhasePlanIsStale(hierarchyPhase("a"), "spec-1", "short"); err == nil {
 		t.Error("accepted an invalid head digest")
+	}
+	if _, err := PhasePlanIsStale(hierarchyPhase("a"), "spec-2", testDigest); err == nil {
+		t.Error("accepted a head of another specification")
 	}
 }
 
