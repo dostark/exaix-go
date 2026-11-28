@@ -156,6 +156,10 @@ func TestFactoryFoldBinaryRejectsInvalidInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	oversized := writeSnapshot(t, dir, "oversized.json", strings.Repeat("a", 1<<20+1))
+	folder := filepath.Join(dir, "folder")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	for name, path := range map[string]string{
 		"malformed":       writeSnapshot(t, dir, "malformed.json", "{"),
 		"oversized":       oversized,
@@ -165,6 +169,13 @@ func TestFactoryFoldBinaryRejectsInvalidInput(t *testing.T) {
 		"other run reach": writeSnapshot(t, dir, "reach.json", otherRunReachabilitySnapshot()),
 		"unknown key":     writeSnapshot(t, dir, "unknown.json", `{"run_id":"run-1","events":[],"extra":1}`),
 		"null events":     writeSnapshot(t, dir, "null.json", `{"run_id":"run-1","events":null}`),
+		"null snapshot":   writeSnapshot(t, dir, "nullsnapshot.json", `null`),
+		"trailing":        writeSnapshot(t, dir, "trailing.json", foldSnapshotJSON(foldStateRow("planning"))+` {}`),
+		"directory":       folder,
+		"event key": writeSnapshot(t, dir, "eventkey.json", foldSnapshotJSON(
+			`{"version":1,"type":"factory.run.state_changed","record_id":"run-1",`+
+				`"content_digest":"`+foldDigest+`","state":"planning","step":1}`,
+		)),
 	} {
 		t.Run(name, func(t *testing.T) {
 			before := treeDigest(t, dir)
