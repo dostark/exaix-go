@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"strings"
+	"unicode"
 
 	"github.com/dostark/exaix-go/internal/leaf"
 )
@@ -58,7 +59,7 @@ func canonicalIngressIdentity(raw string) bool {
 		return false
 	}
 	for _, r := range raw {
-		if r < ' ' || r == '\x7f' {
+		if unicode.IsControl(r) {
 			return false
 		}
 	}

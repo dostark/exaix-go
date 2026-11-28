@@ -80,6 +80,9 @@ func TestDeriveIngressKeyIsStableAndSeparated(t *testing.T) {
 		"control event": {
 			TenantID: base.TenantID, Source: base.Source, AdapterID: base.AdapterID, EventID: "evt\x7f1",
 		},
+		"C1 adapter": {
+			TenantID: base.TenantID, Source: base.Source, AdapterID: "adapter\u00801", EventID: base.EventID,
+		},
 	} {
 		if got, err := DeriveIngressKey(invalid); err == nil {
 			t.Errorf("%s: got %q, want an error", name, got)

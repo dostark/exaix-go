@@ -145,9 +145,28 @@ func (id EvidenceID) String() string { return string(id) }
 // EscalationID identifies one durable escalation record.
 type EscalationID string
 
-// ParseEscalationID validates a non-empty escalation identifier.
+// maxEscalationIDLength is the largest escalation identifier that a run slot accepts.
+const maxEscalationIDLength = 128
+
+// ParseEscalationID validates a lowercase escalation identifier that fits a run slot.
 func ParseEscalationID(raw string) (EscalationID, error) {
-	return parseRefID[EscalationID]("escalation ID", raw)
+	if _, err := parseRefID[EscalationID]("escalation ID", raw); err != nil {
+		return "", err
+	}
+	if len(raw) > maxEscalationIDLength {
+		return "", fmt.Errorf("invalid escalation ID %q", raw)
+	}
+	for index, r := range raw {
+		isLower := r >= 'a' && r <= 'z'
+		isDigit := r >= '0' && r <= '9'
+		if index == 0 && !isLower && !isDigit {
+			return "", fmt.Errorf("invalid escalation ID %q", raw)
+		}
+		if !isLower && !isDigit && r != '-' {
+			return "", fmt.Errorf("invalid escalation ID %q", raw)
+		}
+	}
+	return EscalationID(raw), nil
 }
 
 // String returns the escalation identifier as a string.

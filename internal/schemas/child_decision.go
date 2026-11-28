@@ -3,6 +3,7 @@ package schemas
 import (
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/dostark/exaix-go/internal/leaf"
 )
@@ -157,7 +158,7 @@ func canonicalAllowedPath(raw string) bool {
 		return false
 	}
 	for _, r := range raw {
-		if r < ' ' || r == '\x7f' {
+		if unicode.IsControl(r) {
 			return false
 		}
 	}

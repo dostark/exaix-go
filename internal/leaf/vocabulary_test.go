@@ -255,7 +255,6 @@ func TestReferenceIDsRejectEmptyAndControlChars(t *testing.T) {
 		{"EffectID", wrapParser(ParseEffectID)},
 		{"OperationID", wrapParser(ParseOperationID)},
 		{"EvidenceID", wrapParser(ParseEvidenceID)},
-		{"EscalationID", wrapParser(ParseEscalationID)},
 		{"PolicyID", wrapParser(ParsePolicyID)},
 		{"GrantID", wrapParser(ParseGrantID)},
 		{"ApprovalReceiptID", wrapParser(ParseApprovalReceiptID)},
@@ -479,5 +478,20 @@ func keptProtocolAndToolReferenceCases() []enumCase {
 		{"ToolSideEffectScope", wrapParser(ParseToolSideEffectScope), []string{
 			"none", "portal", "git", "network", "system",
 		}},
+	}
+}
+
+func TestEscalationIDFitsARunSlot(t *testing.T) {
+	t.Parallel()
+	valid, err := ParseEscalationID("esc-123")
+	if err != nil || valid != "esc-123" {
+		t.Fatalf("valid escalation ID: got (%q, %v)", valid, err)
+	}
+	for _, bad := range []string{
+		"", "ESC-1", "esc.1", "esc_1", "esc/1", "-esc", strings.Repeat("a", 129),
+	} {
+		if got, err := ParseEscalationID(bad); err == nil {
+			t.Errorf("ParseEscalationID(%q) = %q, want an error", bad, got)
+		}
 	}
 }

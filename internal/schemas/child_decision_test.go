@@ -67,6 +67,7 @@ func assertChildPathRejections(t *testing.T) {
 		{"backslash", `["src\\a"]`},
 		{"volume", `["C:/src/a"]`},
 		{"control", `["src/\u0007a"]`},
+		{"C1 control", `["src/\u0080a"]`},
 		{"trailing slash", `["src/a/"]`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
