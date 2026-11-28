@@ -283,6 +283,12 @@ func TestChildRunRequiresBrokerBinding(t *testing.T) {
 		},
 		"wrong run request": func(r *DispatchRequest) { r.Run.RequestID = "req-other" },
 		"wrong run branch":  func(r *DispatchRequest) { r.Run.WorkingBranch = "factory/run-other" },
+		"repository class with plan binding": func(r *DispatchRequest) {
+			r.ChildClass = ChildDispatchRepositoryChild
+			r.ChildStep = childStepDispatch()
+			r.Decision = nil
+			r.Grant = nil
+		},
 		"changed operation": func(r *DispatchRequest) {
 			r.ChildStep.Facts.Operation = leaf.ActionKindIntegrate
 		},

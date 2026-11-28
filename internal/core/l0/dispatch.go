@@ -221,6 +221,9 @@ func EvaluateDispatch(request DispatchRequest) DispatchDecision {
 func childDispatchDenial(request DispatchRequest) string {
 	switch request.ChildClass {
 	case ChildDispatchRepositoryChild:
+		if request.ChildStep != nil {
+			return "child dispatch has an inconsistent classification"
+		}
 		return childGrantDenial(request)
 	case ChildDispatchPlanStep:
 		return childStepDenial(request)
