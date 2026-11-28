@@ -35,6 +35,11 @@ func scenarioPlanDecisionFile() leaf.Digest { return scenarioDigest("plan-decisi
 func scenarioIntegrationFile() leaf.Digest  { return scenarioDigest("integration-decision") }
 func scenarioEscalationFile() leaf.Digest   { return scenarioDigest("escalation") }
 
+const scenarioSymbol = "internal/core/l0/decision.go:ConsumeDecision"
+
+func scenarioAddedEvidence() leaf.Digest  { return scenarioDigest("reachability-added") }
+func scenarioWiringEvidence() leaf.Digest { return scenarioDigest("reachability-wired") }
+
 // orchestratorFacts are the produced results that Stage 4 verifies before a guarded move.
 type orchestratorFacts struct {
 	IntegrationCAS  bool
@@ -163,6 +168,15 @@ func lifecycleCodeEvents(t *testing.T, facts orchestratorFacts) []schemas.Factor
 		t.Fatalf("start code execution: %+v, %v", started, err)
 	}
 	events = append(events, started.Events...)
+	recorded, err := l0.RecordReachability(scenarioRunID, scenarioSymbol, scenarioAddedEvidence())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wired, err := l0.WireReachability(scenarioRunID, scenarioSymbol, scenarioWiringEvidence())
+	if err != nil {
+		t.Fatal(err)
+	}
+	events = append(events, recorded, wired)
 	events = scenarioTransition(t, events, leaf.RunStateVerifying)
 	return appendIntegrationEvents(t, events, facts)
 }
@@ -182,6 +196,20 @@ func integrationFixtures(t *testing.T, events []schemas.FactoryEvent) []schemas.
 	verdict, err := l0.VerifyIntegrationEvidence(criteria, evidence, scenarioBase, scenarioTree)
 	if err != nil || !verdict.Satisfied {
 		t.Fatalf("integration evidence: %+v, %v", verdict, err)
+	}
+	rows, err := l0.FoldReachabilityLedger(scenarioRunID, events)
+	if err != nil {
+		t.Fatalf("reachability fold: %v", err)
+	}
+	unresolved, err := l0.CheckVerificationClosure(rows, l0.ExpectedReachability{
+		Verified: true, RunID: scenarioRunID, PlanDigest: scenarioPlanDigest(),
+		Wiring: []l0.VerifiedWiring{{
+			Key: scenarioSymbol, WiringStep: "Step 15", EvidenceDigest: scenarioWiringEvidence(),
+			ConsumerAssertion: "TestLifecycleScenarios closes the verified ledger",
+		}},
+	})
+	if err != nil || len(unresolved) != 0 {
+		t.Fatalf("reachability closure = %v, %v", unresolved, err)
 	}
 	scope := schemas.IntegrationScope{
 		RepositoryID: "repo/main", TargetRef: "main", BaseRevision: scenarioBase, CandidateTree: scenarioTree,
@@ -264,7 +292,7 @@ func testCodeToIntegrated(t *testing.T) {
 	requireScenarioState(t, events, leaf.RunStateIntegrated)
 	requireEventTypes(t, events[2:4],
 		schemas.FactoryEventDecisionConsumed, schemas.FactoryEventRunStateChanged)
-	requireEventTypes(t, events[5:6], schemas.FactoryEventDecisionConsumed)
+	requireEventTypes(t, events[7:8], schemas.FactoryEventDecisionConsumed)
 	for _, event := range events {
 		if event.Type == schemas.FactoryEventRunStateChanged && event.ContentDigest != scenarioRunContent() {
 			t.Errorf("state row has content digest %q", event.ContentDigest)
@@ -500,10 +528,17 @@ func TestLifecycleReplay(t *testing.T) {
 	if len(decoded) != len(events) {
 		t.Fatalf("decoded %d rows of %d", len(decoded), len(events))
 	}
+	decisionDigests := []leaf.Digest{}
 	for index, event := range events {
 		if decoded[index].Type != event.Type || records[index].ActionType != string(event.Type) {
 			t.Errorf("row %d lost its type", index)
 		}
+		if decoded[index].Type == schemas.FactoryEventDecisionConsumed {
+			decisionDigests = append(decisionDigests, decoded[index].ContentDigest)
+		}
+	}
+	if !slices.Equal(decisionDigests, []leaf.Digest{scenarioPlanDecisionFile(), scenarioIntegrationFile()}) {
+		t.Errorf("decision binding digests = %v, want the plan and integration digests", decisionDigests)
 	}
 	fixture := loadLifecycleFixture(t)
 	if len(fixture.Rows) != len(records) {
@@ -512,7 +547,8 @@ func TestLifecycleReplay(t *testing.T) {
 	prev := ""
 	for index, record := range records {
 		row := fixture.Rows[index]
-		if record.Payload != row.Payload || record.RowHash != row.RowHash || record.ActionType != row.Action {
+		if record.Payload != row.Payload || record.RowHash != row.RowHash ||
+			record.ActionType != row.Action || record.TraceID != row.Trace {
 			t.Errorf("row %d differs from the authored fixture", index)
 		}
 		if record.RowHash != l1.HashJournalRecord(prev, record) {
@@ -549,6 +585,7 @@ type lifecycleFixture struct {
 
 type lifecycleFixtureRow struct {
 	Action  string `json:"action"`
+	Trace   string `json:"trace"`
 	Payload string `json:"payload"`
 	RowHash string `json:"row_hash"`
 }
