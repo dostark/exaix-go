@@ -3,6 +3,7 @@
 package l1_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -14,7 +15,9 @@ import (
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 const runTestID = "run-1"
@@ -233,4 +236,46 @@ func (fakeRunStore) WriteRunFile(context.Context, string, []byte) error {
 
 func (fakeRunStore) EnsureRunDir(context.Context, string) error {
 	return errors.New("unused")
+}
+
+func TestParkRunPublishesEscalationBeforeRelease(t *testing.T) {
+	dir := t.TempDir()
+	run := newRunDirectory(t, dir)
+	raw := []byte(`{"schema_version":1,"run_id":"run-1","escalation_id":"esc-1",` +
+		`"kind":"critic_limit","context":"budget","required_decision":{"gate":"plan","decision_id":"dec-1"}}`)
+	runDigest := leaf.Digest(contentHashForTest([]byte("run record")))
+	events := []schemas.FactoryEvent{{
+		Type: schemas.FactoryEventRunStateChanged, RecordID: runTestID, RunState: schemas.Set(leaf.RunStatePlanning),
+	}}
+	park, err := run.ParkForEscalation(t.Context(), runDigest, events, raw, "dec-1", "policy-1")
+	if err != nil || park.RunEvent.EscalationDigest.Value != leaf.Digest(contentHashForTest(raw)) {
+		t.Fatalf("park: %+v %v", park, err)
+	}
+	slot := l1.RunSlot{Kind: l1.RunSlotEscalation, Item: "esc-1"}
+	read, err := newRunDirectory(t, dir).ReadRunContent(t.Context(), slot)
+	if err != nil || string(read) != string(raw) {
+		t.Fatalf("persisted content: %q %v", read, err)
+	}
+	changed := bytes.Replace(raw, []byte("budget"), []byte("changed"), 1)
+	got, err := run.ParkForEscalation(t.Context(), runDigest, events, changed, "dec-1", "policy-1")
+	if err == nil || got.RunEvent.Type != "" {
+		t.Fatalf("released a conflicting escalation: %+v %v", got, err)
+	}
+	recovered, err := run.RecoverRunContent(t.Context(), nil)
+	if err != nil || len(recovered.Orphans) != 0 || len(recovered.Incomplete) != 0 {
+		t.Fatalf("recovery: %+v %v", recovered, err)
+	}
+	object := filepath.Join(dir, "runs", runTestID, "objects", contentHashForTest(raw))
+	if err = os.WriteFile(object, changed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err = run.ParkForEscalation(t.Context(), runDigest, events, raw, "dec-1", "policy-1")
+	if err == nil || got.RunEvent.Type != "" {
+		t.Fatalf("released corrupt content: %+v %v", got, err)
+	}
+}
+
+func contentHashForTest(raw []byte) string {
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
 }

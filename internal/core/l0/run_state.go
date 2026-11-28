@@ -51,24 +51,36 @@ func isLegalRunMove(from, to leaf.RunState) bool {
 // Events of other runs and other event types are ignored. A move that the transition table does not list
 // is an error, and so is any move after a terminal state.
 func FoldRunState(runID leaf.RunID, events []schemas.FactoryEvent) (leaf.RunState, error) {
+	tip, err := foldRunTip(runID, events)
+	return tip.state, err
+}
+
+type runTip struct {
+	state leaf.RunState
+	from  leaf.RunState
+	event schemas.FactoryEvent
+}
+
+// foldRunTip retains the origin and reference of the latest transition for this run.
+func foldRunTip(runID leaf.RunID, events []schemas.FactoryEvent) (runTip, error) {
 	if _, err := leaf.ParseRunID(string(runID)); err != nil {
-		return "", invalidInput("%v", err)
+		return runTip{}, invalidInput("%v", err)
 	}
-	current := leaf.RunStateQueued
+	tip := runTip{state: leaf.RunStateQueued}
 	for _, event := range events {
 		if event.Type != schemas.FactoryEventRunStateChanged || event.RecordID != string(runID) {
 			continue
 		}
 		if !event.RunState.IsSet() {
-			return "", invalidInput("run state event of run %q has no state", runID)
+			return runTip{}, invalidInput("run state event of run %q has no state", runID)
 		}
 		next := event.RunState.Value
-		if !isLegalRunMove(current, next) {
-			return "", &RunTransitionError{From: current, To: next}
+		if !isLegalRunMove(tip.state, next) {
+			return runTip{}, &RunTransitionError{From: tip.state, To: next}
 		}
-		current = next
+		tip = runTip{state: next, from: tip.state, event: event}
 	}
-	return current, nil
+	return tip, nil
 }
 
 // TransitionRunState checks a move of the run to target against the transition table and returns the

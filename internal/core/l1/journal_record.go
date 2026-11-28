@@ -200,15 +200,17 @@ func validateJournalPayload(payload []byte) error {
 
 // factoryWire lists the wire fields of every Factory event in their fixed order.
 type factoryWire struct {
-	Version        int     `json:"version"`
-	Type           string  `json:"type"`
-	RecordID       string  `json:"record_id"`
-	ContentDigest  string  `json:"content_digest"`
-	State          *string `json:"state,omitempty"`
-	Status         *string `json:"status,omitempty"`
-	ObservedResult *string `json:"observed_result,omitempty"`
-	Outcome        *string `json:"outcome,omitempty"`
-	ResolvedBy     *string `json:"resolved_by,omitempty"`
+	Version          int     `json:"version"`
+	Type             string  `json:"type"`
+	RecordID         string  `json:"record_id"`
+	ContentDigest    string  `json:"content_digest"`
+	State            *string `json:"state,omitempty"`
+	Status           *string `json:"status,omitempty"`
+	ObservedResult   *string `json:"observed_result,omitempty"`
+	Outcome          *string `json:"outcome,omitempty"`
+	ResolvedBy       *string `json:"resolved_by,omitempty"`
+	EscalationID     *string `json:"escalation_id,omitempty"`
+	EscalationDigest *string `json:"escalation_digest,omitempty"`
 }
 
 // securityWire lists the wire fields of a security event in their fixed order.
@@ -289,6 +291,11 @@ func factoryWireOf(event schemas.FactoryEvent) (factoryWire, error) {
 		Version: event.Version, Type: string(event.Type), RecordID: event.RecordID,
 		ContentDigest: string(event.ContentDigest),
 	}
+	if event.EscalationID.IsNull() || event.EscalationDigest.IsNull() {
+		return factoryWire{}, invalidJournal("null escalation reference")
+	}
+	wire.EscalationID = optionalWire(event.EscalationID.IsSet(), string(event.EscalationID.Value))
+	wire.EscalationDigest = optionalWire(event.EscalationDigest.IsSet(), string(event.EscalationDigest.Value))
 	switch event.Type {
 	case schemas.FactoryEventRunStateChanged:
 		wire.State = optionalWire(event.RunState.IsSet(), string(event.RunState.Value))

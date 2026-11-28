@@ -6,7 +6,6 @@ import (
 
 const (
 	// Config keys.
-	keyEscalationID     = "escalation_id"
 	keyRequiredDecision = "required_decision"
 	keyContextRecord    = "context"
 	keyOptions          = "options"
@@ -74,6 +73,12 @@ func decodeEscalationValue(val Value, base Path) (Escalation, error) {
 	out.RequiredDecision, issues = decodeRequiredObject(
 		kept, keyRequiredDecision, base, decodeRequiredDecisionValue, issues,
 	)
+	if out.Kind.RequiresPlanning() && !out.RequiredDecision.DecisionID.IsSet() {
+		issues = append(issues, Issue{
+			Path: base.Append(KeySeg(keyRequiredDecision)).Append(KeySeg(keyDecisionID)),
+			Code: IssueInvalidValue, Message: "a planning escalation requires a decision ID",
+		})
+	}
 	out.Context, issues = requireBounded(kept, keyContextRecord, 1, 0, base, issues)
 	out.Options, issues = optionalStringSliceDefault(kept, keyOptions, []string{}, base, issues)
 	out.NotDone, issues = optionalStringSliceDefault(kept, keyNotDone, []string{}, base, issues)

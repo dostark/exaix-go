@@ -42,3 +42,15 @@ func TestEscalationRejectsMalformedDocuments(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanningEscalationNeedsDecisionID(t *testing.T) {
+	for _, kind := range []string{"interview_required", "critic_limit"} {
+		raw := strings.Replace(escalationJSON(""), "approval_required", kind, 1)
+		if _, err := DecodeEscalation([]byte(raw), DefaultLimits()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := DecodeEscalation([]byte(dropStringField(raw, "decision_id")), DefaultLimits()); err == nil {
+			t.Errorf("%s accepted an unbound decision", kind)
+		}
+	}
+}

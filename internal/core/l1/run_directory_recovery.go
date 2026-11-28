@@ -110,7 +110,7 @@ func (d *RunDirectory) recoverSlots(
 	ctx context.Context, store platform.RunRecoveryFiles, result *RunRecoveryResult,
 ) (map[RunSlot]string, error) {
 	slots := map[RunSlot]string{}
-	for _, kind := range []string{RunSlotPlan, RunSlotSummary, RunSlotEvidence} {
+	for _, kind := range []string{RunSlotPlan, RunSlotSummary, RunSlotEvidence, RunSlotEscalation} {
 		names, err := d.listRunDir(ctx, store, runSlotPrefix+kind)
 		if err != nil {
 			return nil, err

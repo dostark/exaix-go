@@ -19,6 +19,12 @@ func factoryEventJSON(tb testing.TB, event schemas.FactoryEvent) []byte {
 		"version": event.Version, "type": event.Type, "record_id": event.RecordID,
 		"content_digest": event.ContentDigest,
 	}
+	if event.EscalationID.IsSet() {
+		fields["escalation_id"] = event.EscalationID.Value
+	}
+	if event.EscalationDigest.IsSet() {
+		fields["escalation_digest"] = event.EscalationDigest.Value
+	}
 	if event.RunState.IsSet() {
 		fields["state"] = event.RunState.Value
 	}

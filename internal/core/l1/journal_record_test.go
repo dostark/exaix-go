@@ -418,3 +418,21 @@ func TestEncodeJournalRecordRejectsNegativeCacheTokens(t *testing.T) {
 		})
 	}
 }
+
+func TestEscalationReferenceWire(t *testing.T) {
+	legacy := wireFixture(t, string(schemas.FactoryEventRunStateChanged))
+	for _, state := range []string{"parked", "escalated"} {
+		base := strings.Replace(legacy, "executing", state, 1)
+		pair := `,"escalation_id":"esc-1","escalation_digest":"` + strings.Repeat("a", 64) + `"}`
+		for _, raw := range []string{base, strings.TrimSuffix(base, "}") + pair} {
+			event, err := schemas.DecodeFactoryEvent([]byte(raw), schemas.DefaultLimits())
+			if err != nil {
+				t.Fatal(err)
+			}
+			row, err := l1.EncodeFactoryJournalEvent(event, factoryEnvelope(), genesisHash)
+			if err != nil || row.Payload != raw {
+				t.Fatalf("got %s, %v; want %s", row.Payload, err, raw)
+			}
+		}
+	}
+}

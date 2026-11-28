@@ -42,7 +42,8 @@ func TestEscalationRaiseParksRunAndNamesRequiredDecision(t *testing.T) {
 	}
 	raise := func(kind leaf.EscalationKind) (EscalationRaiseResult, error) {
 		request := testEscalation(kind)
-		return RaiseEscalation(testRunID, testDigest, executingRun(), request, testDecisionRef, testPolicyRev)
+		return RaiseEscalation(testRunID, testDigest, executingRun(), request,
+			testEscalationDigest, testDecisionRef, testPolicyRev)
 	}
 	for kind, outcome := range cases {
 		got, err := raise(kind)
@@ -72,7 +73,7 @@ func TestEscalationRaiseParksRunAndNamesRequiredDecision(t *testing.T) {
 
 func TestEscalationRaiseRejectsInvalidRequests(t *testing.T) {
 	raise := func(runID leaf.RunID, events []schemas.FactoryEvent, req schemas.Escalation) error {
-		_, err := RaiseEscalation(runID, testDigest, events, req, testDecisionRef, testPolicyRev)
+		_, err := RaiseEscalation(runID, testDigest, events, req, testEscalationDigest, testDecisionRef, testPolicyRev)
 		return err
 	}
 	good := testEscalation(leaf.EscalationKindApprovalRequired)
@@ -338,7 +339,8 @@ func TestEscalationResumeRejectsDecisionOfAnotherRun(t *testing.T) {
 func TestEscalationRaiseRejectsUnknownKind(t *testing.T) {
 	for _, kind := range []leaf.EscalationKind{"", "bogus_kind"} {
 		request := testEscalation(kind)
-		got, err := RaiseEscalation(testRunID, testDigest, executingRun(), request, testDecisionRef, testPolicyRev)
+		got, err := RaiseEscalation(testRunID, testDigest, executingRun(), request,
+			testEscalationDigest, testDecisionRef, testPolicyRev)
 		if !errors.Is(err, ErrInvalidFactoryEventInput) || got.Security != nil || got.RunEvent.Type != "" {
 			t.Errorf("kind %q: got %+v %v", kind, got, err)
 		}
@@ -351,5 +353,170 @@ func TestEscalationResumeRejectsEmptyEscalationDigest(t *testing.T) {
 	if got, err := ResolveEscalationAndResume(in); !errors.Is(err, ErrInvalidFactoryEventInput) ||
 		len(got.Events) != 0 {
 		t.Errorf("empty escalation content digest: got %+v %v", got, err)
+	}
+}
+
+func planningReply(t *testing.T, kind leaf.EscalationKind) ResumeInput {
+	t.Helper()
+	in := resumeInput(t)
+	in.Escalation.Kind = kind
+	in.Decision, in.ExpectedScope = planDecision()
+	in.Escalation.RequiredDecision.Gate = in.Decision.Gate
+	in.VerifiedPlanningApprover = testApprover()
+	in.Events = eventsFor(in.RunID, leaf.RunStatePlanning)
+	park, err := RaiseEscalation(in.RunID, in.RunContentDigest, in.Events, in.Escalation,
+		in.EscalationContentDigest, testDecisionID, testPolicyRev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if park.RunEvent.EscalationID != schemas.Set(testEscalationID) ||
+		park.RunEvent.EscalationDigest != schemas.Set(testEscalationDigest) {
+		t.Fatalf("unbound park %+v", park)
+	}
+	in.Events = append(in.Events, park.RunEvent)
+	return in
+}
+
+func TestPlanningEscalationBindsActivePark(t *testing.T) {
+	for _, kind := range []leaf.EscalationKind{"interview_required", "critic_limit"} {
+		in := planningReply(t, kind)
+		in.Policy.Authority.RawAuthorityEnvelope = nil
+		for _, tc := range []struct {
+			outcome leaf.DecisionOutcome
+			target  leaf.RunState
+		}{
+			{leaf.DecisionOutcomeApproved, leaf.RunStatePlanning},
+			{leaf.DecisionOutcomeRejected, leaf.RunStateCancelled},
+		} {
+			in.Decision.Outcome = tc.outcome
+			got, err := ResolveEscalationAndResume(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireResumeEvents(t, got, tc.target, tc.outcome)
+			replay := in
+			replay.Events = append(slices.Clone(in.Events), got.Events...)
+			if again, err := ResolveEscalationAndResume(replay); err == nil || len(again.Events) != 0 {
+				t.Fatalf("replayed reply: %+v %v", again, err)
+			}
+		}
+		in.Decision.Outcome = leaf.DecisionOutcomeAmendmentRequested
+		got, err := ResolveEscalationAndResume(in)
+		if !errors.Is(err, ErrDecisionNotResolvable) || len(got.Events) != 0 {
+			t.Fatalf("amendment: %+v %v", got, err)
+		}
+	}
+}
+
+func TestPlanningEscalationRefusesMismatchedPark(t *testing.T) {
+	for name, change := range map[string]func(*ResumeInput){
+		"legacy planning park": func(in *ResumeInput) {
+			in.Events = eventsFor(testRunID, leaf.RunStatePlanning, leaf.RunStateParked)
+		},
+		"other escalation": func(in *ResumeInput) { in.Escalation.EscalationID = "other" },
+		"other digest":     func(in *ResumeInput) { in.EscalationContentDigest = testOtherDigest },
+		"wrong origin":     func(in *ResumeInput) { in.Events = append(executingRun(), in.Events[1]) },
+		"stale park": func(in *ResumeInput) {
+			next := in.Events[1]
+			next.EscalationID = schemas.Set(leaf.EscalationID("other"))
+			in.Events = append(in.Events, runStateEvent(testRunID, leaf.RunStatePlanning), next)
+		},
+		"other decision": func(in *ResumeInput) { in.Decision.DecisionID = "other" },
+		"missing decision binding": func(in *ResumeInput) {
+			in.Escalation.RequiredDecision.DecisionID = schemas.Absent[leaf.DecisionID]()
+		},
+		"ordinary kind in planning": func(in *ResumeInput) { in.Escalation.Kind = leaf.EscalationKindBlocked },
+	} {
+		in := planningReply(t, "critic_limit")
+		change(&in)
+		if got, err := ResolveEscalationAndResume(in); err == nil || len(got.Events) != 0 {
+			t.Errorf("%s: %+v %v", name, got, err)
+		}
+	}
+}
+
+func TestPlanningEscalationRefusesUnauthorizedHuman(t *testing.T) {
+	for name, change := range map[string]func(*ResumeInput){
+		"missing verified identity": func(in *ResumeInput) { in.VerifiedPlanningApprover = schemas.DecisionApprover{} },
+		"wrong subject":             func(in *ResumeInput) { in.VerifiedPlanningApprover.SubjectID = "other" },
+		"wrong tenant": func(in *ResumeInput) {
+			in.VerifiedPlanningApprover.TenantID = schemas.Set(leaf.TenantID("other"))
+		},
+		"policy identity": func(in *ResumeInput) {
+			in.Decision.Approver.Kind = schemas.ApproverKindPolicy
+			in.VerifiedPlanningApprover = in.Decision.Approver
+		},
+	} {
+		in := planningReply(t, "interview_required")
+		change(&in)
+		for _, outcome := range []leaf.DecisionOutcome{leaf.DecisionOutcomeApproved, leaf.DecisionOutcomeRejected} {
+			in.Decision.Outcome = outcome
+			got, err := ResolveEscalationAndResume(in)
+			if err != nil || !got.Blocked || len(got.Events) != 0 || got.Security == nil ||
+				got.Security.Outcome != schemas.SecurityOutcomeDenied || got.Security.DecisionRef != testDecisionID {
+				t.Fatalf("%s: %+v %v", name, got, err)
+			}
+			requireValidSecurityEvent(t, *got.Security)
+		}
+	}
+}
+
+func TestEscalateUnresolvableRequiresActivePark(t *testing.T) {
+	in := planningReply(t, "critic_limit")
+	cause := VerifiedUnresolvableCause{Kind: in.Escalation.Kind, ContentDigest: in.EscalationContentDigest}
+	finish := func(in ResumeInput, cause VerifiedUnresolvableCause) (EscalationRaiseResult, error) {
+		return EscalateUnresolvable(in.RunID, in.RunContentDigest, in.Events, in.Escalation,
+			cause, testDecisionID, testPolicyRev)
+	}
+	got, err := finish(in, cause)
+	if err != nil || got.RunEvent.RunState.Value != leaf.RunStateEscalated ||
+		got.RunEvent.EscalationID != schemas.Set(testEscalationID) ||
+		got.RunEvent.EscalationDigest != schemas.Set(testEscalationDigest) {
+		t.Fatalf("terminal: %+v %v", got, err)
+	}
+	state, err := FoldRunState(testRunID, append(slices.Clone(in.Events), got.RunEvent))
+	if err != nil || state != leaf.RunStateEscalated {
+		t.Fatalf("terminal replay: %s %v", state, err)
+	}
+	for _, bad := range []VerifiedUnresolvableCause{
+		{},
+		{Kind: leaf.EscalationKindBlocked, ContentDigest: testEscalationDigest},
+		{Kind: cause.Kind, ContentDigest: testOtherDigest},
+	} {
+		got, err := finish(in, bad)
+		if err != nil || got.RunEvent.Type != "" || got.Security == nil ||
+			got.Security.Outcome != schemas.SecurityOutcomeDenied {
+			t.Errorf("cause: %+v %v", got, err)
+		}
+	}
+	for name, events := range map[string][]schemas.FactoryEvent{
+		"no park": executingRun(), "legacy park": parkedRun(),
+		"resolved": append(slices.Clone(in.Events), schemas.FactoryEvent{
+			Type: schemas.FactoryEventEscalationResolved, RecordID: string(testEscalationID),
+		}),
+	} {
+		other := in
+		other.Events = events
+		if got, err := finish(other, cause); err == nil || got.RunEvent.Type != "" {
+			t.Errorf("%s: %+v %v", name, got, err)
+		}
+	}
+}
+
+func TestRaisePlanningEscalationRequiresFreshDecisionAndCause(t *testing.T) {
+	in := planningReply(t, leaf.EscalationKindCriticLimit)
+	resumed, err := ResolveEscalationAndResume(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	history := append(slices.Clone(in.Events), resumed.Events...)
+	for _, id := range []leaf.EscalationID{testEscalationID, "another-escalation"} {
+		request := in.Escalation
+		request.EscalationID = id
+		got, err := RaiseEscalation(in.RunID, in.RunContentDigest, history, request,
+			in.EscalationContentDigest, testDecisionID, testPolicyRev)
+		if err == nil || got.RunEvent.Type != "" {
+			t.Fatalf("raised park for spent decision: %+v %v", got, err)
+		}
 	}
 }

@@ -6,10 +6,11 @@ import (
 
 const (
 	// Config keys.
-	keyRecordID       = "record_id"
-	keyState          = "state"
-	keyObservedResult = "observed_result"
-	keyResolvedBy     = "resolved_by"
+	keyRecordID         = "record_id"
+	keyState            = "state"
+	keyEscalationDigest = "escalation_digest"
+	keyObservedResult   = "observed_result"
+	keyResolvedBy       = "resolved_by"
 )
 
 // FactoryEventType names the dotted journal action type for a Factory state change.
@@ -40,16 +41,18 @@ func ParseFactoryEventType(raw string) (FactoryEventType, error) {
 // FactoryEvent is version 1 of a Factory journal transition event. Each event names the record it
 // changes and carries the digest of the content file it refers to. It copies no other content field.
 type FactoryEvent struct {
-	Version        int
-	Type           FactoryEventType
-	RecordID       string
-	ContentDigest  leaf.Digest
-	RunState       Field[leaf.RunState]
-	GrantState     Field[leaf.ApprovalGrantState]
-	EffectStatus   Field[leaf.EffectStatus]
-	ObservedResult Field[string]
-	Outcome        Field[leaf.DecisionOutcome]
-	ResolvedBy     Field[leaf.SubjectID]
+	Version          int
+	Type             FactoryEventType
+	RecordID         string
+	ContentDigest    leaf.Digest
+	EscalationID     Field[leaf.EscalationID]
+	EscalationDigest Field[leaf.Digest]
+	RunState         Field[leaf.RunState]
+	GrantState       Field[leaf.ApprovalGrantState]
+	EffectStatus     Field[leaf.EffectStatus]
+	ObservedResult   Field[string]
+	Outcome          Field[leaf.DecisionOutcome]
+	ResolvedBy       Field[leaf.SubjectID]
 }
 
 // DecodeFactoryEvent decodes a Factory journal transition event under limits.
@@ -64,7 +67,9 @@ func DecodeFactoryEvent(raw []byte, limits Limits) (FactoryEvent, error) {
 func factoryEventKeys(eventType FactoryEventType) []string {
 	base := []string{keyEventVersion, keyType, keyRecordID, keyContentDigest}
 	switch eventType {
-	case FactoryEventRunStateChanged, FactoryEventGrantStateChanged:
+	case FactoryEventRunStateChanged:
+		return append(base, keyState, keyEscalationID, keyEscalationDigest)
+	case FactoryEventGrantStateChanged:
 		return append(base, keyState)
 	case FactoryEventEffectFinished, FactoryEventEffectReconciled:
 		return append(base, keyStatus, keyObservedResult)
@@ -133,11 +138,7 @@ func decodeFactoryEventPayload(
 ) (FactoryEvent, []Issue) {
 	switch out.Type {
 	case FactoryEventRunStateChanged:
-		state, next := requireEnum(kept, keyState, leaf.ParseRunState, base, issues)
-		if len(next) == len(issues) {
-			out.RunState = Set(state)
-		}
-		return out, next
+		return decodeRunStatePayload(kept, out, base, issues)
 	case FactoryEventGrantStateChanged:
 		state, next := requireEnum(kept, keyState, leaf.ParseApprovalGrantState, base, issues)
 		if len(next) == len(issues) {
@@ -192,4 +193,24 @@ func decodeEscalationResolvedPayload(
 // parseFinishedEffectStatus accepts only known terminal effect outcomes.
 func parseFinishedEffectStatus(raw string) (leaf.EffectStatus, error) {
 	return parseLocalEnum("finished effect status", raw, leaf.EffectStatusSucceeded, leaf.EffectStatusFailed)
+}
+
+func decodeRunStatePayload(kept map[string]Value, out FactoryEvent, base Path, issues []Issue) (FactoryEvent, []Issue) {
+	state, issues := requireEnum(kept, keyState, leaf.ParseRunState, base, issues)
+	out.RunState = Set(state)
+	_, hasID := kept[keyEscalationID]
+	_, hasDigest := kept[keyEscalationDigest]
+	if !hasID && !hasDigest {
+		return out, issues
+	}
+	if state != leaf.RunStateParked && state != leaf.RunStateEscalated {
+		issues = append(issues, Issue{
+			Path: base.Append(KeySeg(keyState)), Code: IssueInvalidValue,
+			Message: "only a parked or escalated run can reference an escalation",
+		})
+	}
+	id, issues := requireEnum(kept, keyEscalationID, leaf.ParseEscalationID, base, issues)
+	digest, issues := requireDigest(kept, keyEscalationDigest, base, issues)
+	out.EscalationID, out.EscalationDigest = Set(id), Set(digest)
+	return out, issues
 }

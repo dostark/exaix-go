@@ -235,13 +235,15 @@ type EscalationKind string
 
 // EscalationKind values define the closed set of escalation kinds.
 const (
-	EscalationKindAccessDenied     EscalationKind = "access_denied"
-	EscalationKindBudgetExceeded   EscalationKind = "budget_exceeded"
-	EscalationKindFixLimit         EscalationKind = "fix_limit"
-	EscalationKindTamperDetected   EscalationKind = "tamper_detected"
-	EscalationKindApprovalRequired EscalationKind = "approval_required"
-	EscalationKindOutcomeUnknown   EscalationKind = "outcome_unknown"
-	EscalationKindBlocked          EscalationKind = "blocked"
+	EscalationKindAccessDenied      EscalationKind = "access_denied"
+	EscalationKindBudgetExceeded    EscalationKind = "budget_exceeded"
+	EscalationKindFixLimit          EscalationKind = "fix_limit"
+	EscalationKindTamperDetected    EscalationKind = "tamper_detected"
+	EscalationKindApprovalRequired  EscalationKind = "approval_required"
+	EscalationKindOutcomeUnknown    EscalationKind = "outcome_unknown"
+	EscalationKindBlocked           EscalationKind = "blocked"
+	EscalationKindInterviewRequired EscalationKind = "interview_required"
+	EscalationKindCriticLimit       EscalationKind = "critic_limit"
 )
 
 // ParseEscalationKind validates a Factory escalation kind string.
@@ -249,6 +251,11 @@ func ParseEscalationKind(raw string) (EscalationKind, error) {
 	return parseEnum("escalation kind", raw,
 		EscalationKindAccessDenied, EscalationKindBudgetExceeded, EscalationKindFixLimit,
 		EscalationKindTamperDetected, EscalationKindApprovalRequired,
-		EscalationKindOutcomeUnknown, EscalationKindBlocked,
+		EscalationKindOutcomeUnknown, EscalationKindBlocked, EscalationKindInterviewRequired, EscalationKindCriticLimit,
 	)
+}
+
+// RequiresPlanning reports whether the cause can park only a run in Planning.
+func (kind EscalationKind) RequiresPlanning() bool {
+	return kind == EscalationKindInterviewRequired || kind == EscalationKindCriticLimit
 }

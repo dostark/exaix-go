@@ -66,6 +66,7 @@ const (
 	keyRequestIDMem          = "request_id"
 	keySchemaVersion         = "schema_version"
 	keyDigest                = "digest"
+	keyEscalationID          = "escalation_id"
 	keyRunID                 = "run_id"
 	keyContentDigest         = "content_digest"
 	keyEventVersion          = "version"

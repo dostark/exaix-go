@@ -305,3 +305,27 @@ func TestEffectOutcomeUnknownLeavesOnlyByReconciliation(t *testing.T) {
 		}
 	}
 }
+
+func TestEscalationReferenceShape(t *testing.T) {
+	id := `,"escalation_id":"esc-1"`
+	digest := `,"escalation_digest":"` + specDigest + `"`
+	for _, state := range []string{"parked", "escalated"} {
+		shape := `,"state":"` + state + `"`
+		for _, pair := range []string{"", id + digest} {
+			raw := eventJSON("factory.run.state_changed", "run-1", shape+pair)
+			if _, err := DecodeFactoryEvent([]byte(raw), DefaultLimits()); err != nil {
+				t.Errorf("%s: %v", raw, err)
+			}
+		}
+	}
+	for _, fields := range []string{
+		`,"state":"parked"` + id, `,"state":"escalated"` + digest,
+		`,"state":"planning"` + id + digest, `,"state":"parked","escalation_id":null` + digest,
+		`,"state":"parked","escalation_digest":"short"` + id,
+	} {
+		raw := eventJSON("factory.run.state_changed", "run-1", fields)
+		if _, err := DecodeFactoryEvent([]byte(raw), DefaultLimits()); err == nil {
+			t.Errorf("accepted %s", fields)
+		}
+	}
+}

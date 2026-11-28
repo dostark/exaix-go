@@ -121,10 +121,10 @@ Write-once data types and strict decoders live in `internal/schemas`. Closed sta
 - **Approval grant (`schemas.ApprovalGrant`):** Scoped metadata and `content_digest` with no stored state. `AuthorityBindingRecord.MatchesEnvelope` verifies the envelope digest.
 - **Effect intent (`schemas.EffectIntent`):** Carries an idempotency key and preconditions; holds no stored status or observed result.
 - **Evidence (`schemas.Evidence`):** Names the check kind, criterion ID, candidate tree hash and parent base revision.
-- **Escalation (`schemas.Escalation`):** Names the required decision; holds no stored resolution.
+- **Escalation (`schemas.Escalation`):** Names the required gate. An `interview_required` or `critic_limit` escalation also names the preallocated decision ID. The journal records the resolution.
 - **Factory events (`schemas.FactoryEvent`):** Version 1 transitions under `factory.`:
   `factory.run.state_changed`, `factory.decision.recorded`, `factory.decision.consumed`, `factory.grant.state_changed`, `factory.effect.intended`, `factory.effect.finished`, `factory.effect.outcome_unknown`, `factory.effect.reconciled`, `factory.escalation.resolved`.
-  Each event names `record_id` and `content_digest` only. `EffectStatusTransitions` ensures an `outcome_unknown` effect exits only through reconciliation.
+  Each event names `record_id` and `content_digest`. A parked or escalated run row can also carry `escalation_id` and `escalation_digest`. Both must be present together. Earlier rows retain their original bytes. `EffectStatusTransitions` ensures an `outcome_unknown` effect exits only through reconciliation.
 - **Security events (`schemas.SecurityEvent`):** Version 1 record of decision reference, optional effect reference, policy revision, outcome and cause.
 
 ## Retrieved memory and content trust
@@ -147,8 +147,10 @@ Retrieved text is **data**, never an instruction, regardless of trust level.
 | **Policy** | `EvaluatePolicy`, `MatchResourcePattern` | Returns `denied`, `approval_required` or `approved` plus a security event (three stages below). |
 | **Effect** | `DeriveIdempotencyKey`, `FoldEffectState`, `PlanEffectDispatch`, `RecordEffectOutcome`, `ReconcileEffect` | Hashes length-prefixed fields for idempotency. Finished effects return their recorded result; interrupted or `outcome_unknown` effects park until reconciled with a receipt. |
 | **Evidence** | `VerifyIntegrationEvidence` | Requires a passing check of the required kind for every criterion on the exact target base and candidate tree. Stale evidence rejects the candidate; judged checks alone never satisfy integration. |
-| **Escalation** | `RaiseEscalation`, `ResolveEscalationAndResume` | Parks the run on escalation. An approved decision resumes only after re-checking authority, policy and grant; rejection cancels the run. |
+| **Escalation** | `RaiseEscalation`, `ResolveEscalationAndResume`, `EscalateUnresolvable` | A verified human answer to the active interview or critic-limit escalation resumes Planning on approval and cancels on rejection. An amendment keeps the decision open. Execution resume rechecks effect authority, policy and grant. Terminal escalation requires an orchestrator finding bound to the active cause and digest. |
 | **Dispatch** | `EvaluateDispatch` | Returns `allowed`, `queued`, `blocked_policy`, `blocked_budget` or `blocked_grant`. A child run never reuses a parent or sibling approval; the broker derives decision reference and approver from the child run's own decision. |
+
+For a Planning reply, the caller authenticates the sender, verifies their authority for the decision, and supplies the canonical person identity, including its tenant when present. The rule checks it against the persisted decision and checks the park origin, escalation reference, gate, decision ID and scope. Commit the consumption, resolution and new run state in one journal transaction. A legacy park without the reference can resume an execution-origin workflow under its existing rules. A Planning reply or terminal escalation requires the reference.
 
 **Three-stage policy evaluation (`EvaluatePolicy`):**
 
@@ -166,7 +168,8 @@ The `internal/core/l1` package wraps `l0` rules and `schemas` decoders with scop
 
 `l1.RunDirectory` publishes immutable content under one run identity:
 
-- **Namespace:** objects live at `runs/<run>/objects/<digest>`; slot descriptors live at `runs/<run>/slots/<kind>/<item>` (`kind` is closed: `plan`, `summary` or `evidence`) and are written last so readers see either absent or complete verified content.
+- **Namespace:** objects live at `runs/<run>/objects/<digest>`; slot descriptors live at `runs/<run>/slots/<kind>/<item>` (`kind` is closed: `plan`, `summary`, `evidence` or `escalation`) and are written last so readers see either absent or complete verified content.
+- `ParkForEscalation` publishes the decoded escalation at its run-scoped escalation ID before returning the park event. A retry with different bytes fails. The park and terminal rows keep the run content digest and carry the escalation content digest separately.
 - **Idempotency & integrity:** equal bytes return `unchanged`; differing bytes for an occupied slot return `conflict` (preserving both); missing/mismatched objects return `corrupt`; payloads over `MaxRunContentBytes` fail before write. Slot visibility is not journal release.
 - **Recovery (`l1.RecoverRunContent`):** holds the run writer lock and generation lease, removes only `.publish-<16-hex>` temporary files, preserves completed objects/descriptors, and reports unreferenced orphans and `IncompleteJournal` mismatches when a `RunRecoveryJournal` is supplied.
 

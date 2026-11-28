@@ -16,7 +16,7 @@ var (
 	ErrDecisionNotResolvable = errors.New("decision outcome cannot resolve an escalation")
 )
 
-// EscalationRaiseResult is the run state event that parks the run, and a security event for the kinds that need one.
+// EscalationRaiseResult carries the run transition and any security event. A blocked request has no run event.
 type EscalationRaiseResult struct {
 	RunEvent schemas.FactoryEvent
 	Security *schemas.SecurityEvent
@@ -32,43 +32,47 @@ func escalationSecurity(kind leaf.EscalationKind) (outcome schemas.SecurityOutco
 		return schemas.SecurityOutcomeApprovalRequired, "run parked for an approval", true
 	case leaf.EscalationKindOutcomeUnknown:
 		return schemas.SecurityOutcomeUnknown, "run parked for an unknown effect outcome", true
-	case leaf.EscalationKindBudgetExceeded, leaf.EscalationKindFixLimit, leaf.EscalationKindBlocked:
+	case leaf.EscalationKindBudgetExceeded, leaf.EscalationKindFixLimit, leaf.EscalationKindBlocked,
+		leaf.EscalationKindInterviewRequired, leaf.EscalationKindCriticLimit:
 	}
 	return "", "", false
 }
 
-// RaiseEscalation parks a run for an escalation. The escalation is a write-once file, so the run state event is the
-// only journal event. An escalation of a security kind also returns a security event.
+// RaiseEscalation builds a park event bound to the digest of the immutable escalation bytes.
+// The caller must publish those bytes before it releases the event.
 func RaiseEscalation(
 	runID leaf.RunID, runContentDigest leaf.Digest, runEvents []schemas.FactoryEvent, request schemas.Escalation,
-	decisionRef leaf.DecisionID, policyRevision string,
+	escalationDigest leaf.Digest, decisionRef leaf.DecisionID, policyRevision string,
 ) (EscalationRaiseResult, error) {
-	if _, err := leaf.ParseEscalationID(string(request.EscalationID)); err != nil {
-		return EscalationRaiseResult{}, invalidInput("%v", err)
+	if err := validateEscalation(runID, request); err != nil {
+		return EscalationRaiseResult{}, err
 	}
-	if _, err := leaf.ParseEscalationKind(string(request.Kind)); err != nil {
-		return EscalationRaiseResult{}, invalidInput("%v", err)
-	}
-	if request.RunID != runID {
-		return EscalationRaiseResult{}, ErrEscalationMismatch
-	}
-	if _, err := leaf.ParseDecisionGate(string(request.RequiredDecision.Gate)); err != nil {
-		return EscalationRaiseResult{}, ErrEscalationMismatch
+	if _, err := leaf.ParseDigest(string(escalationDigest)); err != nil {
+		return EscalationRaiseResult{}, invalidInput("invalid escalation content digest")
 	}
 	if err := validateEventArguments(runID, runContentDigest); err != nil {
 		return EscalationRaiseResult{}, err
+	}
+	if escalationResolved(request.EscalationID, runEvents) {
+		return EscalationRaiseResult{}, ErrEscalationResolved
+	}
+	requiredID := request.RequiredDecision.DecisionID
+	if requiredID.IsSet() && wasDecisionConsumed(requiredID.Value, runEvents) {
+		return EscalationRaiseResult{}, ErrDecisionAlreadyConsumed
 	}
 	current, err := FoldRunState(runID, runEvents)
 	if err != nil {
 		return EscalationRaiseResult{}, err
 	}
-	if current == leaf.RunStatePlanning {
+	if (current == leaf.RunStatePlanning) != request.Kind.RequiresPlanning() {
 		return EscalationRaiseResult{}, &RunTransitionError{From: current, To: leaf.RunStateParked}
 	}
 	event, err := transitionFrom(runID, runContentDigest, current, leaf.RunStateParked)
 	if err != nil {
 		return EscalationRaiseResult{}, err
 	}
+	event.EscalationID = schemas.Set(request.EscalationID)
+	event.EscalationDigest = schemas.Set(escalationDigest)
 	result := EscalationRaiseResult{RunEvent: event}
 	outcome, cause, emits := escalationSecurity(request.Kind)
 	if !emits {
@@ -80,6 +84,30 @@ func RaiseEscalation(
 	}
 	result.Security = &security
 	return result, nil
+}
+
+func validateEscalation(runID leaf.RunID, request schemas.Escalation) error {
+	if _, err := leaf.ParseEscalationID(string(request.EscalationID)); err != nil {
+		return invalidInput("%v", err)
+	}
+	if _, err := leaf.ParseEscalationKind(string(request.Kind)); err != nil {
+		return invalidInput("%v", err)
+	}
+	if request.RunID != runID {
+		return ErrEscalationMismatch
+	}
+	if _, err := leaf.ParseDecisionGate(string(request.RequiredDecision.Gate)); err != nil {
+		return ErrEscalationMismatch
+	}
+	if request.Kind.RequiresPlanning() {
+		if !request.RequiredDecision.DecisionID.IsSet() {
+			return ErrEscalationMismatch
+		}
+		if _, err := leaf.ParseDecisionID(string(request.RequiredDecision.DecisionID.Value)); err != nil {
+			return ErrEscalationMismatch
+		}
+	}
+	return nil
 }
 
 // GrantBinding is an approval grant and the scope that the caller needs it to bind.
@@ -99,10 +127,12 @@ type ResumeInput struct {
 	Escalation              schemas.Escalation
 	Decision                schemas.Decision
 	ExpectedScope           ExpectedDecisionScope
-	Grant                   *GrantBinding
-	Policy                  PolicyEvalInput
-	Events                  []schemas.FactoryEvent
-	Now                     time.Time
+	// VerifiedPlanningApprover is the human the caller authenticated and authorized for this reply.
+	VerifiedPlanningApprover schemas.DecisionApprover
+	Grant                    *GrantBinding
+	Policy                   PolicyEvalInput
+	Events                   []schemas.FactoryEvent
+	Now                      time.Time
 }
 
 // ResumeResult is the events of a resolution, or the security event of a blocked resume. A blocked resume is a
@@ -123,14 +153,14 @@ func validateResume(in ResumeInput) error {
 	if in.Decision.DecisionID == "" {
 		return ErrMissingDecision
 	}
-	if _, err := leaf.ParseEscalationID(string(in.Escalation.EscalationID)); err != nil {
-		return invalidInput("%v", err)
+	if err := validateEscalation(in.RunID, in.Escalation); err != nil {
+		return err
 	}
 	if in.Decision.Approver.SubjectID == "" {
 		return invalidInput("decision approver subject id must not be empty")
 	}
 	required := in.Escalation.RequiredDecision
-	if in.Escalation.RunID != in.RunID || in.Decision.RunID != in.RunID || required.Gate != in.Decision.Gate ||
+	if in.Decision.RunID != in.RunID || required.Gate != in.Decision.Gate ||
 		(required.DecisionID.IsSet() && required.DecisionID.Value != in.Decision.DecisionID) {
 		return ErrEscalationMismatch
 	}
@@ -171,29 +201,31 @@ func revalidateAuthority(in ResumeInput) (security schemas.SecurityEvent, blocke
 	return schemas.SecurityEvent{}, false, err
 }
 
-// ResolveEscalationAndResume resolves an escalation with the decision that it waits for. An approved decision
-// resumes the run after the current authority, the policy and the grant are revalidated. A rejected decision cancels
-// the run. The result holds the decision consumed, escalation resolved and run state changed events, in that order.
+// ResolveEscalationAndResume checks the decision against the active park. The caller supplies verified
+// immutable content and its digest. A verified human can resume Planning. Resumption of execution also
+// requires current effect authority. The caller appends the three returned events in order in one transaction.
 func ResolveEscalationAndResume(in ResumeInput) (ResumeResult, error) {
 	if err := validateResume(in); err != nil {
 		return ResumeResult{}, err
 	}
-	var target leaf.RunState
-	switch in.Decision.Outcome {
-	case leaf.DecisionOutcomeApproved:
-		target = leaf.RunStateExecuting
-	case leaf.DecisionOutcomeRejected:
-		target = leaf.RunStateCancelled
-	case leaf.DecisionOutcomeAmendmentRequested:
-		return ResumeResult{}, ErrDecisionNotResolvable
-	default:
-		return ResumeResult{}, ErrDecisionNotResolvable
+	if err := validateResumePark(in); err != nil {
+		return ResumeResult{}, err
+	}
+	if in.Escalation.Kind.RequiresPlanning() && !authorizedPlanningReply(in) {
+		policy := in.Policy
+		policy.DecisionRef = in.Decision.DecisionID
+		security := evalResult(policy, EvalOutcomeDenied, "planning reply requires an authorized human").Event
+		return ResumeResult{Blocked: true, Security: &security}, nil
+	}
+	target, err := resumeTarget(in)
+	if err != nil {
+		return ResumeResult{}, err
 	}
 	consumed, err := consumeDecision(in.Decision, in.DecisionContentDigest, in.ExpectedScope, in.Events)
 	if err != nil {
 		return ResumeResult{}, err
 	}
-	runEvent, err := TransitionRunState(in.RunID, in.RunContentDigest, in.Events, target)
+	runEvent, err := transitionFrom(in.RunID, in.RunContentDigest, leaf.RunStateParked, target)
 	if err != nil {
 		return ResumeResult{}, err
 	}
@@ -212,4 +244,109 @@ func ResolveEscalationAndResume(in ResumeInput) (ResumeResult, error) {
 		ResolvedBy: schemas.Set(in.Decision.Approver.SubjectID),
 	}
 	return ResumeResult{Events: []schemas.FactoryEvent{consumed, resolved, runEvent}}, nil
+}
+
+func activePark(runID leaf.RunID, request schemas.Escalation, events []schemas.FactoryEvent) (runTip, error) {
+	tip, err := foldRunTip(runID, events)
+	if err != nil {
+		return runTip{}, err
+	}
+	if tip.state != leaf.RunStateParked {
+		return runTip{}, ErrIllegalRunTransition
+	}
+	if (tip.from == leaf.RunStatePlanning) != request.Kind.RequiresPlanning() {
+		return runTip{}, ErrEscalationMismatch
+	}
+	return tip, nil
+}
+
+func validateResumePark(in ResumeInput) error {
+	tip, err := activePark(in.RunID, in.Escalation, in.Events)
+	if err != nil {
+		return err
+	}
+	event := tip.event
+	if !in.Escalation.Kind.RequiresPlanning() && event.EscalationID.IsAbsent() && event.EscalationDigest.IsAbsent() {
+		return nil
+	}
+	if event.EscalationID != schemas.Set(in.Escalation.EscalationID) ||
+		event.EscalationDigest != schemas.Set(in.EscalationContentDigest) {
+		return ErrEscalationMismatch
+	}
+	return nil
+}
+
+func resumeTarget(in ResumeInput) (leaf.RunState, error) {
+	switch in.Decision.Outcome {
+	case leaf.DecisionOutcomeApproved:
+		if in.Escalation.Kind.RequiresPlanning() {
+			return leaf.RunStatePlanning, nil
+		}
+		return leaf.RunStateExecuting, nil
+	case leaf.DecisionOutcomeRejected:
+		return leaf.RunStateCancelled, nil
+	default:
+		return "", ErrDecisionNotResolvable
+	}
+}
+
+func authorizedPlanningReply(in ResumeInput) bool {
+	person := in.VerifiedPlanningApprover
+	if person.Kind != schemas.ApproverKindPerson || person != in.Decision.Approver {
+		return false
+	}
+	if _, err := leaf.ParseSubjectID(string(person.SubjectID)); err != nil {
+		return false
+	}
+	if person.TenantID.IsAbsent() {
+		return true
+	}
+	_, err := leaf.ParseTenantID(string(person.TenantID.Value))
+	return person.TenantID.IsSet() && err == nil
+}
+
+// VerifiedUnresolvableCause identifies the immutable record that the orchestrator judged unresolvable.
+type VerifiedUnresolvableCause struct {
+	Kind          leaf.EscalationKind
+	ContentDigest leaf.Digest
+}
+
+// EscalateUnresolvable ends a referenced park after the caller verifies its immutable cause.
+// A missing or mismatched finding returns only a redacted security event.
+func EscalateUnresolvable(runID leaf.RunID, runDigest leaf.Digest, events []schemas.FactoryEvent,
+	request schemas.Escalation, cause VerifiedUnresolvableCause, decisionRef leaf.DecisionID, policyRevision string,
+) (EscalationRaiseResult, error) {
+	if err := validateEventArguments(runID, runDigest); err != nil {
+		return EscalationRaiseResult{}, err
+	}
+	if err := validateEscalation(runID, request); err != nil {
+		return EscalationRaiseResult{}, err
+	}
+	if escalationResolved(request.EscalationID, events) {
+		return EscalationRaiseResult{}, ErrEscalationResolved
+	}
+	tip, err := activePark(runID, request, events)
+	if err != nil {
+		return EscalationRaiseResult{}, err
+	}
+	if tip.event.EscalationID != schemas.Set(request.EscalationID) || !tip.event.EscalationDigest.IsSet() {
+		return EscalationRaiseResult{}, ErrEscalationMismatch
+	}
+	if _, err = leaf.ParseDigest(string(tip.event.EscalationDigest.Value)); err != nil {
+		return EscalationRaiseResult{}, ErrEscalationMismatch
+	}
+	if cause.Kind != request.Kind || cause.ContentDigest != tip.event.EscalationDigest.Value {
+		event, auditErr := buildSecurityEvent(schemas.SecurityOutcomeDenied, "unresolvable cause is unverified",
+			schemas.Absent[leaf.EffectID](), decisionRef, policyRevision)
+		if auditErr != nil {
+			return EscalationRaiseResult{}, auditErr
+		}
+		return EscalationRaiseResult{Security: &event}, nil
+	}
+	event, err := transitionFrom(runID, runDigest, tip.state, leaf.RunStateEscalated)
+	if err != nil {
+		return EscalationRaiseResult{}, err
+	}
+	event.EscalationID, event.EscalationDigest = tip.event.EscalationID, tip.event.EscalationDigest
+	return EscalationRaiseResult{RunEvent: event}, nil
 }
