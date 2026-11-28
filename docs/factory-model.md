@@ -94,6 +94,9 @@ Write-once data types and strict decoders live in `internal/schemas`. Closed sta
 | --- | --- | --- |
 | Run | `schemas.Run`, `schemas.RunRequesterClaim`, `schemas.RunAgent`, `schemas.RunRepository`, `leaf.DeliverableKind` | |
 | Run state | `leaf.RunState`, `schemas.RunTransition` | `schemas.RunStateTransitions`, `schemas.TerminalRunStates` |
+| Specification | `schemas.Specification`, `schemas.SpecificationDecision`, `leaf.SpecificationID`, `leaf.PhaseID` | `l0.ResolveSpecificationHead` |
+| Factory request | `schemas.FactoryRequest`, `schemas.IngressProvenance`, `leaf.IngressSourceKind` | `l0.DeriveIngressKey` |
+| Child decision binding | `schemas.ChildDecisionBinding` | `schemas.ChildDecisionBinding.Validate`, `AllowsPath` |
 | Acceptance criterion | `schemas.AcceptanceCriterion`, `schemas.ImplementerView`, `leaf.CriterionVisibility` | `schemas.ProjectImplementerView` |
 | Decision | `schemas.Decision`, `schemas.DecisionScope`, `schemas.PlanScope`, `schemas.ActionScope`, `schemas.IntegrationScope`, `schemas.DecisionApprover`, `leaf.DecisionGate`, `leaf.DecisionOutcome` | |
 | Approval grant & binding | `schemas.ApprovalGrant`, `schemas.AuthorityBindingRecord`, `schemas.ApprovalGrantTransition`, `leaf.ApprovalGrantState` | `schemas.ApprovalGrantStateTransitions` |
@@ -101,14 +104,15 @@ Write-once data types and strict decoders live in `internal/schemas`. Closed sta
 | Evidence | `schemas.Evidence`, `schemas.EvidenceResult`, `leaf.EvidenceCheckKind` | |
 | Escalation | `schemas.Escalation`, `schemas.RequiredDecision`, `leaf.EscalationKind` | |
 | Policy | `schemas.Policy`, `schemas.PolicyConfig`, `schemas.PolicyRule`, `schemas.PolicyIntegration`, `leaf.PolicyOutcome` | |
-| Journal transition event | `schemas.FactoryEvent`, `schemas.FactoryEventType` | |
+| Journal transition event | `schemas.FactoryEvent`, `schemas.FactoryEventType` | `schemas.FactoryEventTypes` |
+| Reachability row | `l0.ReachabilityRow`, `l0.VerifiedWiring`, `l0.ExpectedReachability` | `l0.FoldReachabilityLedger`, `l0.CheckVerificationClosure` |
 | Security event | `schemas.SecurityEvent`, `schemas.SecurityOutcome` | |
 
 ## Run, criterion and policy data
 
 - **Run (`schemas.Run`):** Write-once content naming the requester as an untrusted claim; admission resolves subject and tenant from trusted bindings. Mutable fields (`state`, worker claim, terminal outcome) derive from journal events and are rejected as unknown keys on the content form.
 - **Deliverable (`leaf.DeliverableKind`):** Every persisted Run requires `deliverable` to be one of `code_change`, `specification`, `brief`, `plan` or `investigation`. Only `code_change` permits implementer dispatch.
-- **Run state (`leaf.RunState`):** A closed set that includes `completed` for an accepted non-code deliverable. `schemas.RunStateTransitions` lists structurally valid moves. The caller must check the authority for a guarded move before it records the event.
+- **Run state (`leaf.RunState`):** A closed set that includes `completed` for an accepted non-code deliverable. `schemas.RunStateTransitions` lists 22 structurally valid moves. `schemas.TerminalRunStates` derives the five terminal states (`integrated`, `completed`, `cancelled`, `escalated`, `failed`) from the absence of an outgoing move. The caller must check the authority for a guarded move before it records the event.
 - **Acceptance criterion (`schemas.AcceptanceCriterion`):** EARS behavior statement with mandatory `visibility` (omission is rejected so hidden criteria never leak). `schemas.ProjectImplementerView` exposes hidden criteria to the implementer as references only — omitting text, check kind, digest and fixtures.
 - **Policy (`schemas.PolicyConfig`):** Ordered `[policy]` rules and required integration checks. Operators cannot set a default allow outcome; unmatched requests default to `ask`, so an empty policy grants nothing.
 
@@ -126,12 +130,26 @@ Write-once data types and strict decoders live in `internal/schemas`. Closed sta
 - **Evidence (`schemas.Evidence`):** Names the check kind, criterion ID, candidate tree hash and parent base revision.
 - **Escalation (`schemas.Escalation`):** Names the required gate. An `interview_required` or `critic_limit` escalation also names the preallocated decision ID. The journal records the resolution.
 - **Factory events (`schemas.FactoryEvent`):** Version 1 transitions under `factory.`:
-  `factory.run.state_changed`, `factory.decision.recorded`, `factory.decision.consumed`, `factory.grant.state_changed`, `factory.effect.intended`, `factory.effect.finished`, `factory.effect.outcome_unknown`, `factory.effect.reconciled`, `factory.escalation.resolved`.
-  Each event names `record_id` and `content_digest`. A parked or escalated run row can also carry `escalation_id` and `escalation_digest`. Both must be present together. Earlier rows retain their original bytes. `EffectStatusTransitions` ensures an `outcome_unknown` effect exits only through reconciliation.
+  `factory.run.state_changed`, `factory.decision.recorded`, `factory.decision.consumed`, `factory.grant.state_changed`, `factory.effect.intended`, `factory.effect.finished`, `factory.effect.outcome_unknown`, `factory.effect.reconciled`, `factory.escalation.resolved`, `factory.reachability.recorded`, `factory.reachability.wired`.
+  Each event names `record_id` and `content_digest`. A parked or escalated run row can also carry `escalation_id` and `escalation_digest`. Both must be present together. A reachability row names the symbol key in `record_id` and its run in `run_id`. Earlier rows retain their original bytes. `EffectStatusTransitions` ensures an `outcome_unknown` effect exits only through reconciliation. `schemas.FactoryEventTypes` exports the closed set of the eleven transition types. It excludes `factory.security.evaluated`.
 - **Security events (`schemas.SecurityEvent`):** Version 1 record of decision reference, optional effect reference, policy revision, outcome and cause.
 
 The plan gate compares the decision with the exact holdout set from frozen validator inputs.
 `ProjectImplementerView` is the allowlisted run and criteria payload. The implementer handoff serializes that payload and permitted attachments. Keep validator holdout contents, source references and digests out of its metadata and attachments.
+
+## Specification, request and ingress data
+
+- **Specification (`schemas.Specification`):** One immutable revision. It carries the specification and request identity, the problem, the reused includes/excludes scope, the decision ledger, the criterion IDs and optional ADR titles. A revision names the digest of the revision it supersedes. `DecodeSpecification` rejects null, unknown, duplicate and repeated keys, statuses and IDs.
+- **Specification revision chain (`l0.ResolveSpecificationHead`):** Each revision arrives with its decoded content, its exact bytes and the reader-supplied digest. The rule recomputes SHA-256 over the bytes and rejects a mismatch. The batch must share one specification and request identity, chain without a gap or fork, have one root and yield one head. An empty batch, a second root, a cycle, a duplicate revision or a fork is rejected.
+- **Factory request (`schemas.FactoryRequest`):** The untrusted envelope of one inbound request. It carries optional specification, phase and parent links, dependencies, the deliverable kind, the objective, the scope, provenance and the requester claim. `DecodeFactoryRequest` requires the schema version, request ID, known deliverable, objective, scope, provenance and requester. It rejects an authored trust field and always returns `untrusted`. A duplicate dependency ID is an error.
+- **Ingress provenance (`schemas.IngressProvenance`):** The source category, a bounded source reference, an opaque external event ID, the sender claim and optional signature and trace references. The values are claims. The Broker verifies transport and resolves the principal and tenant.
+- **Ingress key (`l0.DeriveIngressKey`):** Hashes the verified tenant, source kind, registered adapter identity and canonical event identity, in that order, after the `exaix.ingress.v1` domain tag. Each field carries a 4 byte length prefix. A field shift changes the key. Empty, padded or control-bearing identities and unknown source kinds are rejected. The key never includes the sender claim, display text or receipt reference.
+
+## Reachability coverage
+
+`l0.FoldReachabilityLedger` projects the recorded and wired events of one run in journal order. An equal repeat is idempotent. A conflicting evidence digest and wiring before recording are rejected. `l0.CheckVerificationClosure` compares the observed rows with the verified expected keys and their wiring evidence, step and consumer assertion. A row closes only on its exact wiring digest. An observed row outside the approved plan is an error. A verified empty expectation may close. An absent expectation never closes.
+
+Stage 4 owns the producer and the verifier. The Phase 252 reader indexes the closed transition actions by `trace_id = run_id` in row order and excludes `factory.security.evaluated`.
 
 ## Retrieved memory and content trust
 
@@ -155,7 +173,7 @@ Retrieved text is **data**, never an instruction, regardless of trust level.
 | **Effect** | `DeriveIdempotencyKey`, `FoldEffectState`, `PlanEffectDispatch`, `RecordEffectOutcome`, `ReconcileEffect` | Hashes length-prefixed fields for idempotency. Finished effects return their recorded result; interrupted or `outcome_unknown` effects park until reconciled with a receipt. |
 | **Evidence** | `VerifyIntegrationEvidence` | Requires a passing check of the required kind for every criterion on the exact target base and candidate tree. Stale evidence rejects the candidate; judged checks alone never satisfy integration. |
 | **Escalation** | `RaiseEscalation`, `ResolveEscalationAndResume`, `EscalateUnresolvable` | A verified human answer to the active interview or critic-limit escalation resumes Planning on approval and cancels on rejection. An amendment keeps the decision open. Execution resume rechecks effect authority, policy and grant. Terminal escalation requires an orchestrator finding bound to the active cause and digest. |
-| **Dispatch** | `EvaluateDispatch` | Returns `allowed`, `queued`, `blocked_policy`, `blocked_budget` or `blocked_grant`. A child run never reuses a parent or sibling approval; the broker derives decision reference and approver from the child run's own decision. |
+| **Dispatch** | `EvaluateDispatch` | Returns `allowed`, `queued`, `blocked_policy`, `blocked_budget` or `blocked_grant`. A child run never reuses a parent or sibling approval; the broker derives decision reference and approver from the child run's own decision. A child dispatch names its root as a repository child (F9) or a plan step (F11), and an unclassified child is denied. A plan-step child accepts only its broker binding, compares it with the separately admitted facts, and never accepts a separate approval or privileged authority. |
 
 For a Planning reply, the caller authenticates the sender, verifies their authority for the decision, and supplies the canonical person identity, including its tenant when present. The rule checks it against the persisted decision and checks the park origin, escalation reference, gate, decision ID and scope. Commit the consumption, resolution and new run state in one journal transaction. A legacy park without the reference can resume an execution-origin workflow under its existing rules. A Planning reply or terminal escalation requires the reference.
 
@@ -177,7 +195,7 @@ The `internal/core/l1` package wraps `l0` rules and `schemas` decoders with scop
 
 `l1.RunDirectory` publishes immutable content under one run identity:
 
-- **Namespace:** objects live at `runs/<run>/objects/<digest>`; slot descriptors live at `runs/<run>/slots/<kind>/<item>` (`kind` is closed: `plan`, `summary`, `evidence` or `escalation`) and are written last so readers see either absent or complete verified content.
+- **Namespace:** objects live at `runs/<run>/objects/<digest>`; slot descriptors live at `runs/<run>/slots/<kind>/<item>` (`kind` is closed: `plan`, `summary`, `evidence`, `escalation` or `specification`) and are written last so readers see either absent or complete verified content. A specification slot uses the full lowercase content digest as its item, so each revision stays readable.
 - `ParkForEscalation` publishes the decoded escalation at its run-scoped escalation ID before returning the park event. A retry with different bytes fails. The park and terminal rows keep the run content digest and carry the escalation content digest separately.
 - **Idempotency & integrity:** equal bytes return `unchanged`; differing bytes for an occupied slot return `conflict` (preserving both); missing/mismatched objects return `corrupt`; payloads over `MaxRunContentBytes` fail before write. Slot visibility is not journal release.
 - **Recovery (`l1.RecoverRunContent`):** holds the run writer lock and generation lease, removes only `.publish-<16-hex>` temporary files, preserves completed objects/descriptors, and reports unreferenced orphans and `IncompleteJournal` mismatches when a `RunRecoveryJournal` is supplied.
@@ -202,3 +220,8 @@ The host supplies the admitted deliverable and classifies the exact registered o
 - `l1.TrustedDispatch` binds one `ActivatedPolicy` to one host-verified dispatch identity (tenant, resource, run, attempt, generation, decision, expected operation). `NewTrustedDispatch` rejects tenant or policy-revision mismatches.
 - `ReleaseAfterAudit` builds the `l0` input from that binding (never trusting caller-supplied decisions or flags), overwrites the authority revision with the activated revision, derives child-run approver/decision from the child decision, and proceeds only on `DispatchAllowed`.
 - On allow, it encodes `factory.security.evaluated` and obtains an audit sink receipt. The effect callback runs only when record ID, digest, operation reference and a positive sequence all match and the caller remains active, holding its scoped lease until return.
+- A plan-step child carries `l1.TrustedDispatchBinding.ChildClass` and `ChildStep`. `ChildStep` separates the broker binding from the admitted facts. The release applies the effect only after the exact operation scope and a matching receipt. A denied binding or path never reaches the effect.
+
+## Child decision binding
+
+The binding is the broker-minted scope of one plan-step child run. It names the parent run, the approved parent plan digest, the child request and specification digests, the working branch, the allowed paths and the policy revision. `Validate` requires the branch `factory/<parent-run-id>` and a sorted, unique list of portable slash-relative paths. It rejects absolute paths, dot components, backslashes, volume markers, controls and empty components. `AllowsPath` accepts a listed root or its descendant by whole components. An empty allowlist grants no write.

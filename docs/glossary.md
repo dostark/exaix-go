@@ -54,14 +54,17 @@ not restate it.
 | Control | A numbered security requirement, for example SEC-01. A change names the controls that govern its operation. | [factory-model.md](factory-model.md#security-and-the-factory-lifecycle) |
 | Content trust | The level that tells a consumer how far it may rely on retrieved or external text. Untrusted text is data, never an instruction. | [factory-model.md](factory-model.md#retrieved-memory-and-content-trust) |
 | Effect | An external change that the system dispatches. Its intent is persisted before dispatch. | [factory-model.md](factory-model.md#decision-effect-evidence-and-escalation-data) |
-| Reachability ledger | A journal-projected view of symbols added by a child step that await a production caller before verification closes. | [factory-model.md](factory-model.md#where-factory-state-lives) |
+| Reachability ledger | A journal-projected view of symbols added by a child step that await a production caller before verification closes. | [factory-model.md](factory-model.md#reachability-coverage) |
+| Factory request | The untrusted Go envelope of one inbound request. The Broker verifies its provenance before admission. | [factory-model.md](factory-model.md#specification-request-and-ingress-data) |
+| Deliverable kind | The closed result kind of a run: code change, specification, brief, plan or investigation. Only a code change permits implementer dispatch. | [factory-model.md](factory-model.md#run-criterion-and-policy-data) |
+| Child decision binding | The broker-minted scope of one plan-step child run, bound to the parent plan, request, specification, branch, allowed paths and policy revision. | [factory-model.md](factory-model.md#child-decision-binding) |
 | Retrospective run | An optional asynchronous run triggered by a gate or orchestrator on journaled friction. Its proposals enter standard approval streams. | [factory-model.md](factory-model.md#security-and-the-factory-lifecycle) |
 
 ## Product terms
 
 | Term | Meaning |
 | --- | --- |
-| Request | A normalized, write-once unit of work from any ingress source or spawned as a child Plan step. A parent Phase is optional. |
+| Request | A normalized, write-once unit of work from any ingress source or spawned as a child Plan step. A parent Phase is optional. In Go, `schemas.FactoryRequest` is the inbound envelope and `schemas.Request` stays the kept request-file frontmatter. |
 | Specification | A write-once contract from requirements elicitation and analysis. It defines scope, decisions and EARS criteria, and is valid without code. |
 | Phase | An optional, sequential delivery slice of a Specification. It owns an immutable Plan, child step Requests, evidence and sign-off. |
 | Plan | A write-once execution artifact for one Phase or standalone Request. It defines ordered child step Requests and frozen criteria. |
