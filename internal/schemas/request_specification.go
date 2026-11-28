@@ -3,8 +3,6 @@ package schemas
 const (
 	// Config keys.
 	keySuccessCriteria = "successCriteria"
-	keyIncludes        = "includes"
-	keyExcludes        = "excludes"
 	keyOriginalBody    = "originalBody"
 )
 

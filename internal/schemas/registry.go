@@ -20,6 +20,7 @@ func Decoders() map[string]Decoder {
 	registerRequestQualityDecoders(registry)
 	registerRequestAnalysisDecoders(registry)
 	registerPlanSchemaDecoders(registry)
+	registerFactoryDecoders(registry)
 	registerBlueprintDecoders(registry)
 	registerFlowNamespaceDecoders(registry)
 	registerFlowGateDecoders(registry)

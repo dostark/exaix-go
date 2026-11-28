@@ -238,6 +238,8 @@ func TestReferenceIDsRejectEmptyAndControlChars(t *testing.T) {
 	}{
 		{"RunID", wrapParser(ParseRunID)},
 		{"RequestID", wrapParser(ParseRequestID)},
+		{"SpecificationID", wrapParser(ParseSpecificationID)},
+		{"PhaseID", wrapParser(ParsePhaseID)},
 		{"CriterionID", wrapParser(ParseCriterionID)},
 		{"DecisionID", wrapParser(ParseDecisionID)},
 		{"EffectID", wrapParser(ParseEffectID)},

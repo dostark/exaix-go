@@ -7,7 +7,6 @@ import (
 const (
 	// Config keys.
 	keyOverview       = "overview"
-	keyDecisions      = "decisions"
 	keyReferences2    = "references"
 	keyDate           = "date"
 	keyDecision       = "decision"

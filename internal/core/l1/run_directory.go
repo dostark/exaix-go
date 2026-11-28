@@ -22,6 +22,8 @@ const (
 	RunSlotEvidence = "evidence"
 	// RunSlotEscalation holds the immutable cause and required decision of a parked run.
 	RunSlotEscalation = "escalation"
+	// RunSlotSpecification holds one immutable Specification revision.
+	RunSlotSpecification = "specification"
 
 	// MaxRunContentBytes is the largest content that one slot accepts.
 	MaxRunContentBytes = 4 << 20
@@ -65,7 +67,7 @@ type RunSlot struct {
 // NewRunSlot validates a slot kind and item identifier.
 func NewRunSlot(kind, item string) (RunSlot, error) {
 	switch kind {
-	case RunSlotPlan, RunSlotSummary, RunSlotEvidence, RunSlotEscalation:
+	case RunSlotPlan, RunSlotSummary, RunSlotEvidence, RunSlotEscalation, RunSlotSpecification:
 	default:
 		return RunSlot{}, &RunDirectoryError{Category: RunErrorInvalidSlot}
 	}

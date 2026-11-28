@@ -69,6 +69,26 @@ func ParseRequestID(raw string) (RequestID, error) { return parseRefID[RequestID
 // String returns the request identifier as a string.
 func (id RequestID) String() string { return string(id) }
 
+// SpecificationID identifies one immutable Factory Specification.
+type SpecificationID string
+
+// ParseSpecificationID validates a non-empty specification identifier.
+func ParseSpecificationID(raw string) (SpecificationID, error) {
+	return parseRefID[SpecificationID]("specification ID", raw)
+}
+
+// String returns the specification identifier as a string.
+func (id SpecificationID) String() string { return string(id) }
+
+// PhaseID identifies one phase of a Factory Specification.
+type PhaseID string
+
+// ParsePhaseID validates a non-empty phase identifier.
+func ParsePhaseID(raw string) (PhaseID, error) { return parseRefID[PhaseID]("phase ID", raw) }
+
+// String returns the phase identifier as a string.
+func (id PhaseID) String() string { return string(id) }
+
 // CriterionID identifies one acceptance criterion.
 type CriterionID string
 

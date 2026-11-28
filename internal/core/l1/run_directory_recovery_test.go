@@ -556,3 +556,43 @@ func sameRunFiles(left, right map[string][]byte) bool {
 	}
 	return true
 }
+
+func TestSpecificationSlotRecoversVerifiedRevisions(t *testing.T) {
+	directory, store := newRecoveryDirectory(t)
+	contents := []string{"revision one", "revision two"}
+	results := make([]l1.RunPublishResult, 0, len(contents))
+	for _, content := range contents {
+		results = append(results, publishRunSlot(
+			t, directory, l1.RunSlotSpecification, contentHashForTest([]byte(content)), content,
+		))
+	}
+	recovered, err := directory.RecoverRunContent(t.Context(), nil)
+	if err != nil || len(recovered.Orphans) != 0 || len(recovered.Incomplete) != 0 {
+		t.Fatalf("recovery = %+v, %v, want no action", recovered, err)
+	}
+	for _, result := range results {
+		if _, found := store.files["runs/run-1/objects/"+result.Digest]; !found {
+			t.Errorf("recovery removed object %s", result.Digest)
+		}
+	}
+	second := results[1]
+	secondObject := "runs/run-1/objects/" + second.Digest
+	store.files[secondObject] = []byte("corrupt")
+	recovered, err = directory.RecoverRunContent(t.Context(), nil)
+	if err != nil || !slices.Equal(recovered.Incomplete, []string{"objects/" + second.Digest}) {
+		t.Fatalf("recovery = %+v, %v, want the corrupt object", recovered, err)
+	}
+	store.files[secondObject] = []byte(contents[1])
+	secondSlot := "runs/run-1/slots/specification/" + second.Digest
+	store.files[secondSlot] = []byte(`{"version":1,"run_id":"run-1","kind":"specification",` +
+		`"item":"other","digest":"` + second.Digest + `","size":12}`)
+	recovered, err = directory.RecoverRunContent(t.Context(), nil)
+	if err != nil || !slices.Equal(recovered.Incomplete, []string{"slots/specification/" + second.Digest}) {
+		t.Fatalf("recovery = %+v, %v, want the mismatched descriptor", recovered, err)
+	}
+	firstSlot, _ := l1.NewRunSlot(l1.RunSlotSpecification, results[0].Item)
+	read, err := directory.ReadRunContent(t.Context(), firstSlot)
+	if err != nil || string(read) != contents[0] {
+		t.Fatalf("first revision after recovery: %q %v", read, err)
+	}
+}

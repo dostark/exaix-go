@@ -279,3 +279,41 @@ func contentHashForTest(raw []byte) string {
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }
+
+func TestSpecificationSlotPublishesImmutableRevisions(t *testing.T) {
+	dir := t.TempDir()
+	run := newRunDirectory(t, dir)
+	contents := []string{"revision one", "revision two"}
+	slots := make([]l1.RunSlot, 0, len(contents))
+	for _, content := range contents {
+		slot, err := l1.NewRunSlot(l1.RunSlotSpecification, contentHashForTest([]byte(content)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := run.PublishRunContent(t.Context(), slot, []byte(content))
+		if err != nil || result.Outcome != l1.RunPublishCreated {
+			t.Fatalf("publish %q: %+v %v", content, result, err)
+		}
+		slots = append(slots, slot)
+	}
+	afterPublish := runTreeDigest(t, dir)
+	retry, err := run.PublishRunContent(t.Context(), slots[0], []byte(contents[0]))
+	if err != nil || retry.Outcome != l1.RunPublishUnchanged {
+		t.Fatalf("same-byte retry: %+v %v", retry, err)
+	}
+	if !sameRunTree(afterPublish, runTreeDigest(t, dir)) {
+		t.Error("a retry changed the run tree")
+	}
+	_, conflictErr := run.PublishRunContent(t.Context(), slots[0], []byte("changed"))
+	if !isRunCategory(conflictErr, l1.RunErrorConflict) {
+		t.Fatalf("different bytes: %v, want conflict", conflictErr)
+	}
+
+	reader := newRunDirectory(t, dir)
+	for index, slot := range slots {
+		read, err := reader.ReadRunContent(t.Context(), slot)
+		if err != nil || string(read) != contents[index] {
+			t.Fatalf("read revision %d: %q %v", index, read, err)
+		}
+	}
+}
