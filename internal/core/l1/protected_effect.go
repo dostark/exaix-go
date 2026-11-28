@@ -186,6 +186,10 @@ func (d *TrustedDispatch) evaluate() (l0.DispatchDecision, error) {
 		RunID: d.binding.RunID, ParentRunID: d.binding.ParentRunID, Deliverable: d.binding.Deliverable,
 		Repository: schemas.RunRepository{ID: d.binding.Resource},
 	}
+	if d.binding.ChildStep != nil {
+		run.RequestID = d.binding.ChildStep.Facts.ChildRequestID
+		run.WorkingBranch = d.binding.ChildStep.Facts.WorkingBranchRef
+	}
 	return l0.EvaluateDispatch(l0.DispatchRequest{
 		Run: run, Purpose: d.binding.Purpose, Decision: d.binding.ChildDecision, Grant: d.binding.ChildGrant,
 		ChildClass: d.binding.ChildClass, ChildStep: d.binding.ChildStep,

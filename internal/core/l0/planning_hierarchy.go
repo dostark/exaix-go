@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"reflect"
 	"slices"
 
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -60,21 +61,38 @@ func verifySpecificationRevisions(
 	index := make(map[leaf.Digest]int, len(revisions))
 	digests := make([]leaf.Digest, len(revisions))
 	for position, revision := range revisions {
-		digest, err := leaf.ParseDigest(string(revision.ContentDigest))
-		if err != nil || digest != contentDigestOf(revision.Content) {
-			return nil, nil, ErrSpecificationDigestMismatch
-		}
-		if _, duplicate := index[digest]; duplicate {
-			return nil, nil, ErrSpecificationHistory
-		}
-		if revision.Specification.SpecificationID != specificationID ||
-			revision.Specification.RequestID != requestID {
-			return nil, nil, ErrSpecificationHistory
+		digest, err := verifySpecificationRevision(revision, specificationID, requestID, index)
+		if err != nil {
+			return nil, nil, err
 		}
 		index[digest] = position
 		digests[position] = digest
 	}
 	return index, digests, nil
+}
+
+func verifySpecificationRevision(
+	revision SpecificationRevision,
+	specificationID leaf.SpecificationID,
+	requestID leaf.RequestID,
+	index map[leaf.Digest]int,
+) (leaf.Digest, error) {
+	digest, err := leaf.ParseDigest(string(revision.ContentDigest))
+	if err != nil || digest != contentDigestOf(revision.Content) {
+		return "", ErrSpecificationDigestMismatch
+	}
+	decoded, err := schemas.DecodeSpecification(revision.Content, schemas.DefaultLimits())
+	if err != nil || !reflect.DeepEqual(decoded, revision.Specification) {
+		return "", ErrSpecificationHistory
+	}
+	if _, duplicate := index[digest]; duplicate {
+		return "", ErrSpecificationHistory
+	}
+	if revision.Specification.SpecificationID != specificationID ||
+		revision.Specification.RequestID != requestID {
+		return "", ErrSpecificationHistory
+	}
+	return digest, nil
 }
 
 func linkSpecificationRevisions(

@@ -20,16 +20,19 @@ func hierarchyDigest(content string) leaf.Digest {
 func hierarchyRevision(
 	specificationID, requestID string, previous leaf.Digest, content string,
 ) SpecificationRevision {
-	specification := schemas.Specification{
-		SpecificationID: leaf.SpecificationID(specificationID),
-		RequestID:       leaf.RequestID(requestID),
-		Problem:         content,
-	}
+	raw := `{"schema_version":1,"specification_id":"` + specificationID + `","request_id":"` +
+		requestID + `","problem":"` + content + `","scope":{"includes":[],"excludes":[]},` +
+		`"decisions":[],"criterion_ids":["c-1"]`
 	if previous != "" {
-		specification.SupersedesDigest = schemas.Set(previous)
+		raw += `,"supersedes_digest":"` + string(previous) + `"`
+	}
+	raw += `}`
+	specification, err := schemas.DecodeSpecification([]byte(raw), schemas.DefaultLimits())
+	if err != nil {
+		panic(err)
 	}
 	return SpecificationRevision{
-		Content: []byte(content), ContentDigest: hierarchyDigest(content), Specification: specification,
+		Content: []byte(raw), ContentDigest: hierarchyDigest(raw), Specification: specification,
 	}
 }
 
@@ -197,5 +200,14 @@ func assertFuzzOrder(t *testing.T, phases []schemas.Phase, order []leaf.PhaseID)
 				t.Fatalf("%q precedes its dependency %q", phase.PhaseID, dependency)
 			}
 		}
+	}
+}
+
+func TestResolveSpecificationHeadRejectsMismatchedStruct(t *testing.T) {
+	t.Parallel()
+	revision := hierarchyRevision("spec-1", "req-1", "", "root")
+	revision.Specification.Problem = "another problem"
+	if _, err := ResolveSpecificationHead([]SpecificationRevision{revision}); !errors.Is(err, ErrSpecificationHistory) {
+		t.Errorf("got %v, want a struct and content mismatch", err)
 	}
 }

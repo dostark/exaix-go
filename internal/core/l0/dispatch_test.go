@@ -246,6 +246,7 @@ func childStepRequest(t *testing.T) DispatchRequest {
 	request := dispatchRequest(t)
 	request.Run = testRun(schemas.Set(testRunID))
 	request.Run.RequestID = "req-child"
+	request.Run.WorkingBranch = "factory/run-1"
 	request.ChildClass = ChildDispatchPlanStep
 	request.ChildStep = childStepDispatch()
 	return request
@@ -280,6 +281,8 @@ func TestChildRunRequiresBrokerBinding(t *testing.T) {
 		"wrong policy revision": func(r *DispatchRequest) {
 			r.ChildStep.Facts.PolicyRevision = testDigest
 		},
+		"wrong run request": func(r *DispatchRequest) { r.Run.RequestID = "req-other" },
+		"wrong run branch":  func(r *DispatchRequest) { r.Run.WorkingBranch = "factory/run-other" },
 		"changed operation": func(r *DispatchRequest) {
 			r.ChildStep.Facts.Operation = leaf.ActionKindIntegrate
 		},

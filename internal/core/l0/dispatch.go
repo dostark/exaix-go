@@ -272,6 +272,9 @@ func childStepScopeDenial(request DispatchRequest, step *ChildStepDispatch) stri
 	if request.Run.ParentRunID.Value != binding.ParentRunID {
 		return "child binding binds another parent run"
 	}
+	if request.Run.RequestID != binding.ChildRequestID || request.Run.WorkingBranch != binding.WorkingBranchRef {
+		return "child run identity differs from its binding"
+	}
 	if facts.PolicyRevision != binding.PolicyRevision ||
 		request.Policy.Authority.ExpectedPolicyRevision != string(facts.PolicyRevision) {
 		return "child binding binds a stale policy revision"
