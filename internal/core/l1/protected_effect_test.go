@@ -30,7 +30,9 @@ type recordingAuditSink struct {
 	badReceipt bool
 }
 
-func (s *recordingAuditSink) Append(_ context.Context, record l1.JournalActivity) (l1.AuditReceipt, error) {
+func (s *recordingAuditSink) Append(
+	_ context.Context, record l1.JournalActivity, operationRef string,
+) (l1.AuditReceipt, error) {
 	s.calls++
 	s.record = record
 	if s.order != nil {
@@ -43,8 +45,8 @@ func (s *recordingAuditSink) Append(_ context.Context, record l1.JournalActivity
 		return l1.AuditReceipt{}, s.err
 	}
 	receipt := l1.AuditReceipt{
-		RecordID: record.ID, Digest: record.RowHash,
-		OperationRef: strings.TrimPrefix(record.ID, "security:"), Sequence: 1,
+		RecordID: record.ID, PrevHash: "", Digest: l1.HashJournalRecord("", record),
+		OperationRef: operationRef, Sequence: 1,
 	}
 	if s.badReceipt {
 		receipt.Digest = strings.Repeat("0", 64)
@@ -289,7 +291,7 @@ type fixedReceiptSink struct {
 	record  l1.JournalActivity
 }
 
-func (s *fixedReceiptSink) Append(_ context.Context, record l1.JournalActivity) (l1.AuditReceipt, error) {
+func (s *fixedReceiptSink) Append(_ context.Context, record l1.JournalActivity, _ string) (l1.AuditReceipt, error) {
 	s.record = record
 	return s.receipt, nil
 }
@@ -605,5 +607,64 @@ func checkChildStepReceiptMismatch(t *testing.T, activated l1.ActivatedPolicy) {
 	}
 	if effect.applied {
 		t.Error("a mismatched receipt reached the effect")
+	}
+}
+
+type linkingSink struct {
+	head    string
+	record  l1.JournalActivity
+	receipt l1.AuditReceipt
+}
+
+func (s *linkingSink) Append(
+	_ context.Context, record l1.JournalActivity, operationRef string,
+) (l1.AuditReceipt, error) {
+	s.record = record
+	record.PrevHash = s.head
+	s.receipt = l1.AuditReceipt{
+		RecordID: record.ID, PrevHash: s.head, Digest: l1.HashJournalRecord(s.head, record),
+		OperationRef: operationRef, Sequence: 7,
+	}
+	return s.receipt, nil
+}
+
+func TestReleaseReceiptBindsCommittedLink(t *testing.T) {
+	adapter, _ := newReleaseFixture(t)
+	head := strings.Repeat("a", 64)
+	sink := &linkingSink{head: head}
+	order := []string{}
+	effect := &recordingEffect{order: &order}
+	result, err := adapter.ReleaseAfterAudit(t.Context(), releaseTime(), l1.ProtectedEffect{
+		Operation: releaseOperation, Identity: "effect-1", Lease: &recordingLease{order: &order}, Apply: effect.Apply,
+	}, sink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !effect.applied || result.Receipt.PrevHash != head || result.Record.PrevHash != head ||
+		result.Record.RowHash != result.Receipt.Digest {
+		t.Fatalf("released result %+v, record %+v", result, result.Record)
+	}
+	good := sink.receipt
+	tests := map[string]func(*l1.AuditReceipt){
+		"changed prev hash": func(receipt *l1.AuditReceipt) { receipt.PrevHash = strings.Repeat("b", 64) },
+		"changed digest":    func(receipt *l1.AuditReceipt) { receipt.Digest = strings.Repeat("0", 64) },
+		"changed operation": func(receipt *l1.AuditReceipt) { receipt.OperationRef = "other" },
+	}
+	for name, mutate := range tests {
+		t.Run(name, func(t *testing.T) {
+			receipt := good
+			mutate(&receipt)
+			effect := &recordingEffect{order: &order}
+			_, err := adapter.ReleaseAfterAudit(t.Context(), releaseTime(), l1.ProtectedEffect{
+				Operation: releaseOperation, Identity: "effect-1", Lease: &recordingLease{order: &order},
+				Apply: effect.Apply,
+			}, &fixedReceiptSink{receipt: receipt})
+			if category, ok := l1.IsReleaseError(err); !ok || category != l1.ReleaseRejectedReceipt {
+				t.Fatalf("got %v, want a receipt mismatch", err)
+			}
+			if effect.applied {
+				t.Error("a mismatched receipt reached the effect")
+			}
+		})
 	}
 }

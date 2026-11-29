@@ -44,17 +44,18 @@ func (e *ReleaseError) Error() string {
 	return "release withheld: " + e.Category + " (" + string(e.Status) + ")"
 }
 
-// AuditReceipt is the acknowledgment of one appended record.
+// AuditReceipt is the acknowledgment of one committed record.
 type AuditReceipt struct {
 	RecordID     string
-	Digest       string
+	PrevHash     string // head that the sink linked the record to
+	Digest       string // committed row hash
 	OperationRef string
-	Sequence     int64
+	Sequence     int64 // SQLite rowid
 }
 
-// AuditSink appends one record and returns its receipt. The production sink commits durably.
+// AuditSink links the record to the current head, commits it durably and returns its receipt.
 type AuditSink interface {
-	Append(ctx context.Context, record JournalActivity) (AuditReceipt, error)
+	Append(ctx context.Context, record JournalActivity, operationRef string) (AuditReceipt, error)
 }
 
 // EffectLease holds the active scoped operation for the effect callback.
@@ -150,13 +151,15 @@ func (d *TrustedDispatch) ReleaseAfterAudit(
 	if err != nil {
 		return ReleaseResult{}, err
 	}
-	receipt, err := sink.Append(ctx, record)
+	receipt, err := sink.Append(ctx, record, operationRef)
 	if err != nil {
 		return ReleaseResult{}, &ReleaseError{Category: ReleaseRejectedSink}
 	}
 	if !receiptMatches(receipt, record, operationRef) {
 		return ReleaseResult{}, &ReleaseError{Category: ReleaseRejectedReceipt}
 	}
+	record.PrevHash = receipt.PrevHash
+	record.RowHash = receipt.Digest
 	if err := ctx.Err(); err != nil {
 		return ReleaseResult{}, &ReleaseError{Category: ReleaseRejectedCanceled}
 	}
@@ -246,8 +249,13 @@ func targetOf(resource leaf.ResourceID) *string {
 }
 
 func receiptMatches(receipt AuditReceipt, record JournalActivity, operationRef string) bool {
-	return receipt.RecordID == record.ID && receipt.Digest == record.RowHash &&
-		receipt.OperationRef == operationRef && receipt.Sequence > 0
+	if receipt.RecordID != record.ID || receipt.OperationRef != operationRef || receipt.Sequence <= 0 {
+		return false
+	}
+	if !validJournalHash(receipt.PrevHash) {
+		return false
+	}
+	return receipt.Digest == HashJournalRecord(receipt.PrevHash, record)
 }
 
 // IsReleaseError reports a withheld effect and returns its category.

@@ -16,6 +16,8 @@ const (
 	columnInteger        = "INTEGER"
 	columnReal           = "REAL"
 	columnDateTime       = "DATETIME"
+	columnActor          = "actor"
+	columnTraceID        = "trace_id"
 )
 
 // journalColumn is one expected logical column of activity.
@@ -37,8 +39,8 @@ type journalIndex struct {
 func expectedColumns() []journalColumn {
 	return []journalColumn{
 		{name: "id", columnType: columnText, primaryKey: 1},
-		{name: "trace_id", columnType: columnText, notNull: true},
-		{name: "actor", columnType: columnText, notNull: true},
+		{name: columnTraceID, columnType: columnText, notNull: true},
+		{name: columnActor, columnType: columnText, notNull: true},
 		{name: "actor_type", columnType: columnText},
 		{name: "agent_role", columnType: columnText},
 		{name: "runner_kind", columnType: columnText},

@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "reference_revision": "a956e0c8a413919cd0be3099eaec83e2b100b9fc",
+  "lockfile_sha256": "7dfc040c77813c791a86d7c79162438668e33a7a1688ef3cb6961bf6d5dae6ef",
+  "cases": [
+    {
+      "name": "verified",
+      "row": {
+        "id": "dcd4d960-5fa8-4623-a92e-ddb87a0df5f7",
+        "trace_id": "cd882cfa-031d-455a-aedb-cfc3dbdfd1d2",
+        "actor": "system",
+        "actor_type": null,
+        "agent_role": null,
+        "runner_kind": null,
+        "action_type": "journal.integrity.verified",
+        "target": "exactl-journal-verify",
+        "payload": "{\"rows_checked\":8,\"unhashed_prefix\":2,\"first_broken_id\":null,\"expected_hash\":null,\"actual_hash\":null}",
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "cost_usd": 0,
+        "cache_read_tokens": null,
+        "cache_creation_tokens": null,
+        "timestamp": "2026-11-29T19:19:45.285Z",
+        "prev_hash": "819c398b7591ed61884f15e327ddab789c791f65b49a75c4e4ce19705e3f70dc",
+        "row_hash": "e2b6dee0b23154c01da48c9f2e08f0150a3cd574f06edf649da55509028438ba"
+      }
+    },
+    {
+      "name": "failed",
+      "row": {
+        "id": "d08be0ed-744e-4ae5-9352-6cf73f1edc06",
+        "trace_id": "29c83766-d72e-4141-a968-30e183ba026b",
+        "actor": "system",
+        "actor_type": null,
+        "agent_role": null,
+        "runner_kind": null,
+        "action_type": "journal.integrity.failed",
+        "target": "exactl-journal-verify",
+        "payload": "{\"rows_checked\":2,\"unhashed_prefix\":2,\"first_broken_id\":\"00000000-0000-4000-8000-000000000003\",\"expected_hash\":\"a598b5dac7d0c0ea38973b5ff87f792d862321cf3bec3a7d30917df60743552a\",\"actual_hash\":\"2e6dc8b90a0b886356ba2195abbaccfd7de6823de6435e6dfc05d5cbff2f5f28\"}",
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "cost_usd": 0,
+        "cache_read_tokens": null,
+        "cache_creation_tokens": null,
+        "timestamp": "2026-11-29T19:19:47.298Z",
+        "prev_hash": "819c398b7591ed61884f15e327ddab789c791f65b49a75c4e4ce19705e3f70dc",
+        "row_hash": "f50869a1addfb02ecbda4783889a8bfa019a6eb2d6653ee13ba0117cd0c30e5b"
+      }
+    }
+  ]
+}

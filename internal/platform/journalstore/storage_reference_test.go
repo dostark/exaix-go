@@ -122,7 +122,34 @@ func assertSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 3 {
-		t.Errorf("fixture set has %d files, want 3", len(entries))
+	if len(entries) != 4 {
+		t.Errorf("fixture set has %d files, want 4", len(entries))
+	}
+	assertVerifyOutcomes(t)
+}
+
+func assertVerifyOutcomes(t *testing.T) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(fixtureDir(), "verify_outcome_rows.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest struct {
+		ReferenceRevision string `json:"reference_revision"`
+		Cases             []struct {
+			Name string                     `json:"name"`
+			Row  map[string]json.RawMessage `json:"row"`
+		} `json:"cases"`
+	}
+	if err = json.Unmarshal(raw, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if manifest.ReferenceRevision != referenceRevision || len(manifest.Cases) != 2 {
+		t.Fatalf("outcome manifest = %+v", manifest)
+	}
+	for index, want := range []string{"verified", "failed"} {
+		if manifest.Cases[index].Name != want || len(manifest.Cases[index].Row) != 17 {
+			t.Fatalf("case %d = %+v, want %s with 17 columns", index, manifest.Cases[index], want)
+		}
 	}
 }
