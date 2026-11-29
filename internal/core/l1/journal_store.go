@@ -1,6 +1,12 @@
 package l1
 
-import "context"
+import (
+	"context"
+	"errors"
+
+	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
+)
 
 // JournalAck acknowledges committed and synced rows.
 // Sequences are SQLite rowids. Rows is zero when nothing was appended.
@@ -15,3 +21,30 @@ type JournalAck struct {
 type JournalAppender interface {
 	AppendInputs(ctx context.Context, inputs []JournalInput) (JournalAck, error)
 }
+
+// FactoryJournalEntry is one Factory event with its envelope. The store sets the envelope trace to the run.
+type FactoryJournalEntry struct {
+	Envelope JournalEnvelope
+	Event    schemas.FactoryEvent
+}
+
+// JournalTx is the view of one write transaction. The callback must not retain it.
+// Appends return no ack: WithWriteTx returns the ack after COMMIT.
+type JournalTx interface {
+	RunEvents(runID leaf.RunID) ([]schemas.FactoryEvent, error)
+	AppendInputs(inputs []JournalInput) error
+	AppendFactoryEvents(runID leaf.RunID, entries []FactoryJournalEntry) error
+}
+
+// JournalWriter runs fn inside BEGIN IMMEDIATE.
+// An error from fn, or a failed COMMIT, rolls back and returns no ack.
+type JournalWriter interface {
+	WithWriteTx(ctx context.Context, fn func(JournalTx) error) (JournalAck, error)
+}
+
+var (
+	// ErrRunTraceMismatch refuses a Factory entry whose envelope trace is set and differs from its run.
+	ErrRunTraceMismatch = errors.New("factory event trace differs from its run")
+	// ErrJournalRowMismatch refuses a stored Factory row whose action differs from its decoded event type.
+	ErrJournalRowMismatch = errors.New("journal row action differs from its decoded event")
+)
