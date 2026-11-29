@@ -1,0 +1,1512 @@
+{
+  "events": [
+    {
+      "key": "AgentEffortResolved",
+      "value": "agent.effort_resolved"
+    },
+    {
+      "key": "AgentOutput",
+      "value": "agent.output"
+    },
+    {
+      "key": "AgentPromptAssembled",
+      "value": "agent.prompt_assembled"
+    },
+    {
+      "key": "BindingRejected",
+      "value": "binding.rejected"
+    },
+    {
+      "key": "BindingResolved",
+      "value": "binding.resolved"
+    },
+    {
+      "key": "BindingRunReleased",
+      "value": "binding.run.released"
+    },
+    {
+      "key": "BindingSnapshotCreated",
+      "value": "binding.snapshot.created"
+    },
+    {
+      "key": "RequestBlueprintLoadedFallback",
+      "value": "blueprint.loaded_fallback"
+    },
+    {
+      "key": "RequestBlueprintNotFound",
+      "value": "blueprint.not_found"
+    },
+    {
+      "key": "ChildRunCompleted",
+      "value": "child_run.completed"
+    },
+    {
+      "key": "ChildRunSpawned",
+      "value": "child_run.spawned"
+    },
+    {
+      "key": "CliConfirmationResolved",
+      "value": "cli.confirmation_resolved"
+    },
+    {
+      "key": "ConfigCutoverResolved",
+      "value": "config.cutover.resolved"
+    },
+    {
+      "key": "ConfigDbWatcherChangeDetected",
+      "value": "config.db_watcher.change_detected"
+    },
+    {
+      "key": "ConfigDbWatcherStarted",
+      "value": "config.db_watcher.started"
+    },
+    {
+      "key": "ConfigIntegrityMismatch",
+      "value": "config.integrity_mismatch"
+    },
+    {
+      "key": "ConfigIntegrityVerified",
+      "value": "config.integrity_verified"
+    },
+    {
+      "key": "ConfigKeyLocked",
+      "value": "config.key_locked"
+    },
+    {
+      "key": "ConfigKeyUnlocked",
+      "value": "config.key_unlocked"
+    },
+    {
+      "key": "ConfigLoaded",
+      "value": "config.loaded"
+    },
+    {
+      "key": "ConfigRolledBack",
+      "value": "config.rolled_back"
+    },
+    {
+      "key": "ConfigUpdated",
+      "value": "config.updated"
+    },
+    {
+      "key": "ContextBudgetAllocated",
+      "value": "context.budget.allocated"
+    },
+    {
+      "key": "ContextBudgetConsumed",
+      "value": "context.budget.consumed"
+    },
+    {
+      "key": "ContextBudgetExceeded",
+      "value": "context.budget.exceeded"
+    },
+    {
+      "key": "ContextFileLoadError",
+      "value": "context.file_load_error"
+    },
+    {
+      "key": "ContextLoaded",
+      "value": "context.loaded"
+    },
+    {
+      "key": "ContextSectionTruncated",
+      "value": "context.section.truncated"
+    },
+    {
+      "key": "CostBatchFlushed",
+      "value": "cost.batch.flushed"
+    },
+    {
+      "key": "CostBudgetReservation",
+      "value": "cost.budget.reservation"
+    },
+    {
+      "key": "CostPricingLookupSet",
+      "value": "cost.pricing_lookup.set"
+    },
+    {
+      "key": "CostQueriedByCriteria",
+      "value": "cost.query.by_criteria"
+    },
+    {
+      "key": "CostDailyCostQueried",
+      "value": "cost.query.daily"
+    },
+    {
+      "key": "CostSummaryQueried",
+      "value": "cost.query.summary"
+    },
+    {
+      "key": "DaemonErrorHandlersRegistered",
+      "value": "daemon.error_handlers_registered"
+    },
+    {
+      "key": "DaemonForceStopping",
+      "value": "daemon.force_stopping"
+    },
+    {
+      "key": "DaemonNoLogs",
+      "value": "daemon.no_logs"
+    },
+    {
+      "key": "DaemonNotRunning",
+      "value": "daemon.not_running"
+    },
+    {
+      "key": "DaemonReady",
+      "value": "daemon.ready"
+    },
+    {
+      "key": "DaemonRestarted",
+      "value": "daemon.restarted"
+    },
+    {
+      "key": "DaemonRestarting",
+      "value": "daemon.restarting"
+    },
+    {
+      "key": "DaemonStartFailed",
+      "value": "daemon.start_failed"
+    },
+    {
+      "key": "DaemonStarted",
+      "value": "daemon.started"
+    },
+    {
+      "key": "DaemonStarting",
+      "value": "daemon.starting"
+    },
+    {
+      "key": "DaemonStopped",
+      "value": "daemon.stopped"
+    },
+    {
+      "key": "DaemonStopping",
+      "value": "daemon.stopping"
+    },
+    {
+      "key": "DaemonUncaughtError",
+      "value": "daemon.uncaught_error"
+    },
+    {
+      "key": "DaemonUnhandledRejection",
+      "value": "daemon.unhandled_rejection"
+    },
+    {
+      "key": "DatabaseConnected",
+      "value": "database.connected"
+    },
+    {
+      "key": "ContextCaptureFailed",
+      "value": "dogfood.context.capture_failed"
+    },
+    {
+      "key": "ContextCaptured",
+      "value": "dogfood.context.captured"
+    },
+    {
+      "key": "ContextConnectionClosed",
+      "value": "dogfood.context.connection_closed"
+    },
+    {
+      "key": "ContextInspected",
+      "value": "dogfood.context.inspected"
+    },
+    {
+      "key": "ContextInspectionFailed",
+      "value": "dogfood.context.inspection_failed"
+    },
+    {
+      "key": "ContextQueryCompleted",
+      "value": "dogfood.context.query_completed"
+    },
+    {
+      "key": "ContextQueryDenied",
+      "value": "dogfood.context.query_denied"
+    },
+    {
+      "key": "ContextRecordsPruned",
+      "value": "dogfood.context.records_pruned"
+    },
+    {
+      "key": "AgentDynamicToolCall",
+      "value": "dynamic_tool_call"
+    },
+    {
+      "key": "DynamicToolsInitFailed",
+      "value": "dynamic_tools.init_failed"
+    },
+    {
+      "key": "CalibrationFailed",
+      "value": "eval.calibration.failed"
+    },
+    {
+      "key": "CalibrationReferenceCompleted",
+      "value": "eval.calibration.reference_completed"
+    },
+    {
+      "key": "CalibrationScored",
+      "value": "eval.calibration.scored"
+    },
+    {
+      "key": "CalibrationStarted",
+      "value": "eval.calibration.started"
+    },
+    {
+      "key": "ExecutionActionCompleted",
+      "value": "execution.action_completed"
+    },
+    {
+      "key": "ExecutionActionFailed",
+      "value": "execution.action_failed"
+    },
+    {
+      "key": "ExecutionActionStarted",
+      "value": "execution.action_started"
+    },
+    {
+      "key": "ExecutionAmendmentPending",
+      "value": "execution.amendment_pending"
+    },
+    {
+      "key": "ExecutionCompleted",
+      "value": "execution.completed"
+    },
+    {
+      "key": "ExecutionContextBudgetAllocated",
+      "value": "execution.context.budget_allocated"
+    },
+    {
+      "key": "ExecutionContextBudgetCleared",
+      "value": "execution.context.budget_cleared"
+    },
+    {
+      "key": "ExecutionContextCacheInvalidated",
+      "value": "execution.context.cache_invalidated"
+    },
+    {
+      "key": "ExecutionContextCompacted",
+      "value": "execution.context.compacted"
+    },
+    {
+      "key": "ExecutionContextSectionsStabilized",
+      "value": "execution.context.sections_stabilized"
+    },
+    {
+      "key": "ExecutionDeclarationInvalid",
+      "value": "execution.declaration_invalid"
+    },
+    {
+      "key": "ExecutionFailed",
+      "value": "execution.failed"
+    },
+    {
+      "key": "ExecutionLeaseAcquired",
+      "value": "execution.lease_acquired"
+    },
+    {
+      "key": "ExecutionLeaseReleased",
+      "value": "execution.lease_released"
+    },
+    {
+      "key": "ExecutionNoChanges",
+      "value": "execution.no_changes"
+    },
+    {
+      "key": "ExecutionReadonlyPlanExecuted",
+      "value": "execution.readonly_structured_plan_executed"
+    },
+    {
+      "key": "ExecutionReadonlyPlanSkipped",
+      "value": "execution.readonly_structured_plan_skipped"
+    },
+    {
+      "key": "ExecutionRepairCompleted",
+      "value": "execution.repair.completed"
+    },
+    {
+      "key": "ExecutionRepairStarted",
+      "value": "execution.repair.started"
+    },
+    {
+      "key": "ExecutionSkipped",
+      "value": "execution.skipped"
+    },
+    {
+      "key": "ExecutionStarted",
+      "value": "execution.started"
+    },
+    {
+      "key": "ExecutionVerificationExhausted",
+      "value": "execution.verification.exhausted"
+    },
+    {
+      "key": "ExecutionVerificationFailed",
+      "value": "execution.verification.failed"
+    },
+    {
+      "key": "ExecutionVerificationLintCheckCompleted",
+      "value": "execution.verification.lint_check.completed"
+    },
+    {
+      "key": "ExecutionVerificationLintCheckStarted",
+      "value": "execution.verification.lint_check.started"
+    },
+    {
+      "key": "ExecutionVerificationLintFindings",
+      "value": "execution.verification.lint_findings"
+    },
+    {
+      "key": "ExecutionVerificationPassed",
+      "value": "execution.verification.passed"
+    },
+    {
+      "key": "ExecutionVerificationStarted",
+      "value": "execution.verification.started"
+    },
+    {
+      "key": "DaemonFileDetected",
+      "value": "file.detected"
+    },
+    {
+      "key": "FrontmatterNotFound",
+      "value": "file.not_found"
+    },
+    {
+      "key": "FrontmatterParseFailed",
+      "value": "file.parse_failed"
+    },
+    {
+      "key": "FlowBranchDecided",
+      "value": "flow.branch.decided"
+    },
+    {
+      "key": "FlowDependenciesResolved",
+      "value": "flow.dependencies.resolved"
+    },
+    {
+      "key": "FlowDependenciesResolving",
+      "value": "flow.dependencies.resolving"
+    },
+    {
+      "key": "FlowGateCriteriaNoAnalysis",
+      "value": "flow.gate.criteria.no_analysis"
+    },
+    {
+      "key": "FlowGateEvaluated",
+      "value": "flow.gate.evaluated"
+    },
+    {
+      "key": "FlowLoopIteration",
+      "value": "flow.loop.iteration"
+    },
+    {
+      "key": "FlowOutputAggregated",
+      "value": "flow.output.aggregated"
+    },
+    {
+      "key": "FlowOutputAggregating",
+      "value": "flow.output.aggregating"
+    },
+    {
+      "key": "FlowStarted",
+      "value": "flow.started"
+    },
+    {
+      "key": "FlowStepCompleted",
+      "value": "flow.step.completed"
+    },
+    {
+      "key": "FlowStepConditionEvaluated",
+      "value": "flow.step.condition.evaluated"
+    },
+    {
+      "key": "FlowStepExecuted",
+      "value": "flow.step.executed"
+    },
+    {
+      "key": "FlowStepFailed",
+      "value": "flow.step.failed"
+    },
+    {
+      "key": "FlowStepInputPrepared",
+      "value": "flow.step.input.prepared"
+    },
+    {
+      "key": "FlowStepInvalidated",
+      "value": "flow.step.invalidated"
+    },
+    {
+      "key": "FlowStepProcessingError",
+      "value": "flow.step.processing_error"
+    },
+    {
+      "key": "FlowStepQueued",
+      "value": "flow.step.queued"
+    },
+    {
+      "key": "FlowStepReplayed",
+      "value": "flow.step.replayed"
+    },
+    {
+      "key": "FlowStepStarted",
+      "value": "flow.step.started"
+    },
+    {
+      "key": "FlowStepTransformApplied",
+      "value": "flow.step.transform.applied"
+    },
+    {
+      "key": "FlowStepUnexpectedError",
+      "value": "flow.step.unexpected_error"
+    },
+    {
+      "key": "FlowTokenSummary",
+      "value": "flow.token_summary"
+    },
+    {
+      "key": "FlowTokenSummaryError",
+      "value": "flow.token_summary.error"
+    },
+    {
+      "key": "FlowValidated",
+      "value": "flow.validated"
+    },
+    {
+      "key": "FlowValidating",
+      "value": "flow.validating"
+    },
+    {
+      "key": "RequestFlowValidationFailed",
+      "value": "flow.validation.failed"
+    },
+    {
+      "key": "FlowWaveCompleted",
+      "value": "flow.wave.completed"
+    },
+    {
+      "key": "FlowWaveErrors",
+      "value": "flow.wave.errors"
+    },
+    {
+      "key": "FlowWaveResumeSkipped",
+      "value": "flow.wave.resume.skipped"
+    },
+    {
+      "key": "FlowWaveStarted",
+      "value": "flow.wave.started"
+    },
+    {
+      "key": "FlowWorktreeCreated",
+      "value": "flow.worktree.created"
+    },
+    {
+      "key": "FlowWorktreeReleased",
+      "value": "flow.worktree.released"
+    },
+    {
+      "key": "FrontmatterAcceptanceCriteriaMalformed",
+      "value": "frontmatter.acceptance_criteria.malformed"
+    },
+    {
+      "key": "FrontmatterExpectedOutcomesMalformed",
+      "value": "frontmatter.expected_outcomes.malformed"
+    },
+    {
+      "key": "FrontmatterInvalid",
+      "value": "frontmatter.invalid"
+    },
+    {
+      "key": "FrontmatterMissingTraceId",
+      "value": "frontmatter.missing_trace_id"
+    },
+    {
+      "key": "FrontmatterScopeMalformed",
+      "value": "frontmatter.scope.malformed"
+    },
+    {
+      "key": "GitAuditFailed",
+      "value": "git.audit.failed"
+    },
+    {
+      "key": "GitAuditTimeout",
+      "value": "git.audit.timeout"
+    },
+    {
+      "key": "GitBranchCreated",
+      "value": "git.branch_created"
+    },
+    {
+      "key": "GitCheck",
+      "value": "git.check"
+    },
+    {
+      "key": "GitCheckout",
+      "value": "git.checkout"
+    },
+    {
+      "key": "GitCommandSuccess",
+      "value": "git.command.success"
+    },
+    {
+      "key": "GitCommitted",
+      "value": "git.committed"
+    },
+    {
+      "key": "GitIdentityCheck",
+      "value": "git.identity_check"
+    },
+    {
+      "key": "GitIdentityConfigured",
+      "value": "git.identity_configured"
+    },
+    {
+      "key": "GitInit",
+      "value": "git.init"
+    },
+    {
+      "key": "GitRevertCompleted",
+      "value": "git.revert.completed"
+    },
+    {
+      "key": "GitRevertPartialFailure",
+      "value": "git.revert.partial_failure"
+    },
+    {
+      "key": "GuardrailBlock",
+      "value": "guardrail.block"
+    },
+    {
+      "key": "GuardrailInitFailed",
+      "value": "guardrail.init_failed"
+    },
+    {
+      "key": "GuardrailInitialized",
+      "value": "guardrail.initialized"
+    },
+    {
+      "key": "GuardrailScreenError",
+      "value": "guardrail.screen.error"
+    },
+    {
+      "key": "GuardrailScreenPass",
+      "value": "guardrail.screen.pass"
+    },
+    {
+      "key": "GuardrailScreenViolation",
+      "value": "guardrail.screen.violation"
+    },
+    {
+      "key": "GuardrailWarn",
+      "value": "guardrail.warn"
+    },
+    {
+      "key": "HealthCheckAll",
+      "value": "health.check_all"
+    },
+    {
+      "key": "HealthCheckProvider",
+      "value": "health.check_provider"
+    },
+    {
+      "key": "HitlPolicyMatched",
+      "value": "hitl.policy.matched"
+    },
+    {
+      "key": "JournalIntegrityFailed",
+      "value": "journal.integrity.failed"
+    },
+    {
+      "key": "JournalIntegrityVerified",
+      "value": "journal.integrity.verified"
+    },
+    {
+      "key": "LlmCallCompleted",
+      "value": "llm.call.completed"
+    },
+    {
+      "key": "LlmCallFailed",
+      "value": "llm.call.failed"
+    },
+    {
+      "key": "LlmCallStarted",
+      "value": "llm.call.started"
+    },
+    {
+      "key": "LlmProviderInitialized",
+      "value": "llm.provider.initialized"
+    },
+    {
+      "key": "LlmStreamCancelled",
+      "value": "llm.stream.cancelled"
+    },
+    {
+      "key": "LlmStreamCompleted",
+      "value": "llm.stream.completed"
+    },
+    {
+      "key": "LlmStreamFailed",
+      "value": "llm.stream.failed"
+    },
+    {
+      "key": "LlmUsageRecorded",
+      "value": "llm.usage"
+    },
+    {
+      "key": "LoopHistoryEntryAdded",
+      "value": "loop_history.entry_added"
+    },
+    {
+      "key": "McpHttpServerStarted",
+      "value": "mcp.http_server.started"
+    },
+    {
+      "key": "McpInitialize",
+      "value": "mcp.initialize"
+    },
+    {
+      "key": "McpPermissionDenied",
+      "value": "mcp.permission.denied"
+    },
+    {
+      "key": "McpPromptsCommitMessage",
+      "value": "mcp.prompts.commit_message"
+    },
+    {
+      "key": "McpPromptsCreateReview",
+      "value": "mcp.prompts.create_review"
+    },
+    {
+      "key": "McpPromptsExecutePlan",
+      "value": "mcp.prompts.execute_plan"
+    },
+    {
+      "key": "McpResourcesDiscovered",
+      "value": "mcp.resources.discovered"
+    },
+    {
+      "key": "McpResourcesRead",
+      "value": "mcp.resources.read"
+    },
+    {
+      "key": "McpServerStarted",
+      "value": "mcp.server.started"
+    },
+    {
+      "key": "McpServerStopped",
+      "value": "mcp.server.stopped"
+    },
+    {
+      "key": "McpToolExecuted",
+      "value": "mcp.tool.executed"
+    },
+    {
+      "key": "McpToolFailed",
+      "value": "mcp.tool.failed"
+    },
+    {
+      "key": "McpToolNotFound",
+      "value": "mcp.tool.not_found"
+    },
+    {
+      "key": "McpToolsList",
+      "value": "mcp.tools.list"
+    },
+    {
+      "key": "MemoryAutoApprovalCycle",
+      "value": "memory.auto_approval_cycle"
+    },
+    {
+      "key": "MemoryAutoApproved",
+      "value": "memory.auto_approved"
+    },
+    {
+      "key": "MemoryCostRecorded",
+      "value": "memory.cost.recorded"
+    },
+    {
+      "key": "MemoryDecisionAdded",
+      "value": "memory.decision.added"
+    },
+    {
+      "key": "MemoryEmbeddingServiceSet",
+      "value": "memory.embedding_service.set"
+    },
+    {
+      "key": "MemoryEmbeddingsRebuilt",
+      "value": "memory.embeddings.rebuilt"
+    },
+    {
+      "key": "RequestMemoryEnhanceFailed",
+      "value": "memory.enhance_failed"
+    },
+    {
+      "key": "MemoryExecutionRecorded",
+      "value": "memory.execution.recorded"
+    },
+    {
+      "key": "MemoryGlobalInitialized",
+      "value": "memory.global.initialized"
+    },
+    {
+      "key": "MemoryGlobalLearningAdded",
+      "value": "memory.global.learning.added"
+    },
+    {
+      "key": "MemoryIndexRebuildFailed",
+      "value": "memory.index_rebuild_failed"
+    },
+    {
+      "key": "MemoryIndicesRebuilt",
+      "value": "memory.indices.rebuilt"
+    },
+    {
+      "key": "MemoryInitFailed",
+      "value": "memory.init_failed"
+    },
+    {
+      "key": "MemoryLearningDeleted",
+      "value": "memory.learning.deleted"
+    },
+    {
+      "key": "MemoryLearningDemoted",
+      "value": "memory.learning.demoted"
+    },
+    {
+      "key": "MemoryLearningExtracted",
+      "value": "memory.learning.extracted"
+    },
+    {
+      "key": "MemoryLearningPromoted",
+      "value": "memory.learning.promoted"
+    },
+    {
+      "key": "MemoryLearningSuperseded",
+      "value": "memory.learning.superseded"
+    },
+    {
+      "key": "MemoryLearningUpdated",
+      "value": "memory.learning.updated"
+    },
+    {
+      "key": "MemoryMaintenanceCycleFailed",
+      "value": "memory.maintenance_cycle_failed"
+    },
+    {
+      "key": "MemoryPatternAdded",
+      "value": "memory.pattern.added"
+    },
+    {
+      "key": "MemoryPendingDigest",
+      "value": "memory.pending_digest"
+    },
+    {
+      "key": "MemoryProjectCreated",
+      "value": "memory.project.created"
+    },
+    {
+      "key": "MemoryProjectUpdated",
+      "value": "memory.project.updated"
+    },
+    {
+      "key": "MemoryProposalApproved",
+      "value": "memory.proposal.approved"
+    },
+    {
+      "key": "MemoryProposalCreated",
+      "value": "memory.proposal.created"
+    },
+    {
+      "key": "MemoryProposalRejected",
+      "value": "memory.proposal.rejected"
+    },
+    {
+      "key": "MemoryReflectionCycleCompleted",
+      "value": "memory.reflection.cycle_completed"
+    },
+    {
+      "key": "MemoryReflectionCycleFailed",
+      "value": "memory.reflection.cycle_failed"
+    },
+    {
+      "key": "MemoryScratchpadEntryAdded",
+      "value": "memory.scratchpad.entry_added"
+    },
+    {
+      "key": "MemoryTierPromotion",
+      "value": "memory.tier_promotion"
+    },
+    {
+      "key": "MemoryTierPromotionFailed",
+      "value": "memory.tier_promotion_failed"
+    },
+    {
+      "key": "MemoryUpdateApproved",
+      "value": "memory.update.approved"
+    },
+    {
+      "key": "MemoryUpdatePending",
+      "value": "memory.update.pending"
+    },
+    {
+      "key": "MemoryUpdatePendingDigest",
+      "value": "memory.update.pending.digest"
+    },
+    {
+      "key": "MemoryUpdateRejected",
+      "value": "memory.update.rejected"
+    },
+    {
+      "key": "ModelAdmitted",
+      "value": "model.admitted"
+    },
+    {
+      "key": "ModelBenchmarkMissing",
+      "value": "model.benchmark.missing"
+    },
+    {
+      "key": "ModelBenchmarkRefreshed",
+      "value": "model.benchmark.refreshed"
+    },
+    {
+      "key": "ModelCatalogRefreshed",
+      "value": "model.catalog.refreshed"
+    },
+    {
+      "key": "ModelCostDivergence",
+      "value": "model.cost.divergence"
+    },
+    {
+      "key": "ModelPricingRefreshed",
+      "value": "model.pricing.refreshed"
+    },
+    {
+      "key": "ModelPricingStale",
+      "value": "model.pricing.stale"
+    },
+    {
+      "key": "ModelRegistryRefreshFailed",
+      "value": "model.registry.refresh.failed"
+    },
+    {
+      "key": "ModelResolved",
+      "value": "model.resolved"
+    },
+    {
+      "key": "ModelRetired",
+      "value": "model.retired"
+    },
+    {
+      "key": "ModelRetirementDue",
+      "value": "model.retirement.due"
+    },
+    {
+      "key": "ModelRouteSelected",
+      "value": "model.route.selected"
+    },
+    {
+      "key": "NetAllowlist",
+      "value": "net.allowlist"
+    },
+    {
+      "key": "OpenRouterCapabilityLookupFailed",
+      "value": "openrouter.capability_lookup.failed"
+    },
+    {
+      "key": "OtelExportCompleted",
+      "value": "otel.export.completed"
+    },
+    {
+      "key": "OtelExportFailed",
+      "value": "otel.export.failed"
+    },
+    {
+      "key": "OtelExportStarted",
+      "value": "otel.export.started"
+    },
+    {
+      "key": "PathAccessDenied",
+      "value": "path.access_denied"
+    },
+    {
+      "key": "PathInvalidAlias",
+      "value": "path.invalid_alias"
+    },
+    {
+      "key": "PathResolutionError",
+      "value": "path.resolution_error"
+    },
+    {
+      "key": "PathResolutionFailed",
+      "value": "path.resolution_failed"
+    },
+    {
+      "key": "PathResolved",
+      "value": "path.resolved"
+    },
+    {
+      "key": "PlanAmendmentApplied",
+      "value": "plan.amendment.applied"
+    },
+    {
+      "key": "PlanAmendmentApproved",
+      "value": "plan.amendment.approved"
+    },
+    {
+      "key": "PlanAmendmentAwaitingApproval",
+      "value": "plan.amendment.awaiting_approval"
+    },
+    {
+      "key": "PlanAmendmentExpired",
+      "value": "plan.amendment.expired"
+    },
+    {
+      "key": "PlanAmendmentProposed",
+      "value": "plan.amendment.proposed"
+    },
+    {
+      "key": "PlanAmendmentRejected",
+      "value": "plan.amendment.rejected"
+    },
+    {
+      "key": "PlanAmendmentTriggered",
+      "value": "plan.amendment_triggered"
+    },
+    {
+      "key": "PlanCreated",
+      "value": "plan.created"
+    },
+    {
+      "key": "PlanDetected",
+      "value": "plan.detected"
+    },
+    {
+      "key": "PlanExecutionCompleted",
+      "value": "plan.execution_completed"
+    },
+    {
+      "key": "PlanExecutionFailed",
+      "value": "plan.execution_failed"
+    },
+    {
+      "key": "PlanExecutionManaged",
+      "value": "plan.execution_managed"
+    },
+    {
+      "key": "PlanExecutionManagedFailure",
+      "value": "plan.execution_managed_failure"
+    },
+    {
+      "key": "PlanExecutionStarted",
+      "value": "plan.execution_started"
+    },
+    {
+      "key": "PlanGenerated",
+      "value": "plan.generated"
+    },
+    {
+      "key": "PlanParsed",
+      "value": "plan.parsed"
+    },
+    {
+      "key": "RequestPlanSaveRejectedFailed",
+      "value": "plan.save_rejected_failed"
+    },
+    {
+      "key": "RequestSavedRejected",
+      "value": "plan.saved_rejected"
+    },
+    {
+      "key": "PlanValidationEnriched",
+      "value": "plan.validation.enriched"
+    },
+    {
+      "key": "RequestValidationErrorDetected",
+      "value": "plan.validation.error.detected"
+    },
+    {
+      "key": "PlanValidationFailed",
+      "value": "plan.validation.failed"
+    },
+    {
+      "key": "RequestValidationRetry",
+      "value": "plan.validation.retry"
+    },
+    {
+      "key": "PlanValidationSuccess",
+      "value": "plan.validation.success"
+    },
+    {
+      "key": "PlanningToolLoopAborted",
+      "value": "planning.tools.aborted"
+    },
+    {
+      "key": "PlanningToolLoopCompleted",
+      "value": "planning.tools.completed"
+    },
+    {
+      "key": "PlanningToolsSkipped",
+      "value": "planning.tools.skipped"
+    },
+    {
+      "key": "PortalAnalyzed",
+      "value": "portal.analyzed"
+    },
+    {
+      "key": "PortalKnowledgeSelectionApplied",
+      "value": "portal.knowledge.selection_applied"
+    },
+    {
+      "key": "ProviderRetryScheduled",
+      "value": "provider.retry.scheduled"
+    },
+    {
+      "key": "RequestProviderSelected",
+      "value": "provider.selected"
+    },
+    {
+      "key": "RequestProviderSelectionFailed",
+      "value": "provider.selection_failed"
+    },
+    {
+      "key": "ReportError",
+      "value": "report.error"
+    },
+    {
+      "key": "ReportExecutionRecorded",
+      "value": "report.execution_recorded"
+    },
+    {
+      "key": "ReportGenerated",
+      "value": "report.generated"
+    },
+    {
+      "key": "RequestAnalyzed",
+      "value": "request.analyzed"
+    },
+    {
+      "key": "RequestCancelled",
+      "value": "request.cancelled"
+    },
+    {
+      "key": "RequestFailed",
+      "value": "request.failed"
+    },
+    {
+      "key": "RequestFlowValidated",
+      "value": "request.flow.validated"
+    },
+    {
+      "key": "RequestFlowValidationReportFailed",
+      "value": "request.flow.validation.failed"
+    },
+    {
+      "key": "RequestInvalid",
+      "value": "request.invalid"
+    },
+    {
+      "key": "RequestPlanned",
+      "value": "request.planned"
+    },
+    {
+      "key": "RequestProcessStarted",
+      "value": "request.process.started"
+    },
+    {
+      "key": "RequestProcessing",
+      "value": "request.processing"
+    },
+    {
+      "key": "RequestProcessingDuration",
+      "value": "request.processing.duration"
+    },
+    {
+      "key": "RequestProcessingError",
+      "value": "request.processing.error"
+    },
+    {
+      "key": "RequestQualityGateFailed",
+      "value": "request.quality_gate.failed"
+    },
+    {
+      "key": "RequestRoutingAgentRole",
+      "value": "request.routing.agent_role"
+    },
+    {
+      "key": "RequestRoutingDefault",
+      "value": "request.routing.default"
+    },
+    {
+      "key": "RequestRoutingError",
+      "value": "request.routing.error"
+    },
+    {
+      "key": "RequestRoutingFlow",
+      "value": "request.routing.flow"
+    },
+    {
+      "key": "RequestRoutingPolicyFailed",
+      "value": "request.routing.policy.failed"
+    },
+    {
+      "key": "RequestSkipped",
+      "value": "request.skipped"
+    },
+    {
+      "key": "RequestStatusUpdateFailed",
+      "value": "request.status_update_failed"
+    },
+    {
+      "key": "DaemonRequestProcessorInitialized",
+      "value": "request_processor.initialized"
+    },
+    {
+      "key": "ResourceLockAcquired",
+      "value": "resource_lock.acquired"
+    },
+    {
+      "key": "ResourceLockBlocked",
+      "value": "resource_lock.blocked"
+    },
+    {
+      "key": "ResourceLockReleased",
+      "value": "resource_lock.released"
+    },
+    {
+      "key": "ReviewApproved",
+      "value": "review.approved"
+    },
+    {
+      "key": "ReviewCountRead",
+      "value": "review.count.read"
+    },
+    {
+      "key": "ReviewCreated",
+      "value": "review.created"
+    },
+    {
+      "key": "ReviewDeleted",
+      "value": "review.deleted"
+    },
+    {
+      "key": "ReviewDiffRead",
+      "value": "review.diff.read"
+    },
+    {
+      "key": "ReviewListRead",
+      "value": "review.list.read"
+    },
+    {
+      "key": "ReviewRead",
+      "value": "review.read"
+    },
+    {
+      "key": "ReviewRejected",
+      "value": "review.rejected"
+    },
+    {
+      "key": "RoutingDecision",
+      "value": "routing.decision"
+    },
+    {
+      "key": "RoutingExperimentApplied",
+      "value": "routing.experiment_applied"
+    },
+    {
+      "key": "RoutingFallbackUsed",
+      "value": "routing.fallback_used"
+    },
+    {
+      "key": "SafeErrorInternalDetails",
+      "value": "safe_error.internal_details"
+    },
+    {
+      "key": "SecurityFileValidationFilteredAll",
+      "value": "security.file_validation_filtered_all"
+    },
+    {
+      "key": "SecurityPathAccessDenied",
+      "value": "security.path_access_denied"
+    },
+    {
+      "key": "SecurityPathTraversalAttempted",
+      "value": "security.path_traversal_attempted"
+    },
+    {
+      "key": "SecurityViolation",
+      "value": "security.violation"
+    },
+    {
+      "key": "SessionDelegateAgentMismatch",
+      "value": "session.delegate.agent_mismatch"
+    },
+    {
+      "key": "SessionDelegateBriefFailed",
+      "value": "session.delegate.brief_failed"
+    },
+    {
+      "key": "SessionDelegateBriefed",
+      "value": "session.delegate.briefed"
+    },
+    {
+      "key": "SessionDelegateBudgetExceeded",
+      "value": "session.delegate.budget_exceeded"
+    },
+    {
+      "key": "SessionDelegateCancelled",
+      "value": "session.delegate.cancelled"
+    },
+    {
+      "key": "SessionDelegateContentlessBrief",
+      "value": "session.delegate.contentless_brief"
+    },
+    {
+      "key": "SessionDelegateCrashRecovered",
+      "value": "session.delegate.crash_recovered"
+    },
+    {
+      "key": "SessionDelegateCycleCompleted",
+      "value": "session.delegate.cycle_completed"
+    },
+    {
+      "key": "SessionDelegateCycleResumed",
+      "value": "session.delegate.cycle_resumed"
+    },
+    {
+      "key": "SessionDelegateCycleStarted",
+      "value": "session.delegate.cycle_started"
+    },
+    {
+      "key": "SessionDelegateCycleStepCompleted",
+      "value": "session.delegate.cycle_step_completed"
+    },
+    {
+      "key": "SessionDelegateCycleStepRejected",
+      "value": "session.delegate.cycle_step_rejected"
+    },
+    {
+      "key": "SessionDelegateExpired",
+      "value": "session.delegate.expired"
+    },
+    {
+      "key": "SessionDelegateLaunched",
+      "value": "session.delegate.launched"
+    },
+    {
+      "key": "SessionDelegatePathRejected",
+      "value": "session.delegate.path_rejected"
+    },
+    {
+      "key": "SessionDelegateReconciled",
+      "value": "session.delegate.reconciled"
+    },
+    {
+      "key": "SessionDelegateReturned",
+      "value": "session.delegate.returned"
+    },
+    {
+      "key": "SessionDelegateScopeViolation",
+      "value": "session.delegate.scope_violation"
+    },
+    {
+      "key": "SessionDelegateTokenRejected",
+      "value": "session.delegate.token_rejected"
+    },
+    {
+      "key": "SessionDelegateVersionWarning",
+      "value": "session.delegate.version_warning"
+    },
+    {
+      "key": "ShutdownAutoApprovalStopped",
+      "value": "shutdown.auto_approval_stopped"
+    },
+    {
+      "key": "DaemonShutdownCleanupCompleted",
+      "value": "shutdown.cleanup.completed"
+    },
+    {
+      "key": "DaemonShutdownCleanupFailed",
+      "value": "shutdown.cleanup.failed"
+    },
+    {
+      "key": "DaemonShutdownCleanupRunning",
+      "value": "shutdown.cleanup.running"
+    },
+    {
+      "key": "DaemonShutdownCleanupTimedOut",
+      "value": "shutdown.cleanup.timed_out"
+    },
+    {
+      "key": "DaemonShutdownComplete",
+      "value": "shutdown.complete"
+    },
+    {
+      "key": "DaemonShutdownErrors",
+      "value": "shutdown.completed_with_errors"
+    },
+    {
+      "key": "ShutdownDatabaseClosed",
+      "value": "shutdown.database_closed"
+    },
+    {
+      "key": "DaemonShutdownDuplicate",
+      "value": "shutdown.duplicate"
+    },
+    {
+      "key": "DaemonShutdownSignal",
+      "value": "shutdown.signal_received"
+    },
+    {
+      "key": "DaemonShutdownStarting",
+      "value": "shutdown.starting"
+    },
+    {
+      "key": "ShutdownWatchersStopped",
+      "value": "shutdown.watchers_stopped"
+    },
+    {
+      "key": "SkillsCreated",
+      "value": "skill.created"
+    },
+    {
+      "key": "SkillsDeleted",
+      "value": "skill.deleted"
+    },
+    {
+      "key": "SkillsDeprecated",
+      "value": "skill.deprecated"
+    },
+    {
+      "key": "SkillsDerived",
+      "value": "skill.derived"
+    },
+    {
+      "key": "SkillsUpdated",
+      "value": "skill.updated"
+    },
+    {
+      "key": "SkillsApproved",
+      "value": "skills.approved"
+    },
+    {
+      "key": "SkillsAuditFailed",
+      "value": "skills.audit_failed"
+    },
+    {
+      "key": "SkillsInitialized",
+      "value": "skills.initialized"
+    },
+    {
+      "key": "SkillsLoadFailed",
+      "value": "skills.load_failed"
+    },
+    {
+      "key": "SkillsMatchCompleted",
+      "value": "skills.match_completed"
+    },
+    {
+      "key": "SkillsMutationFailed",
+      "value": "skills.mutation_failed"
+    },
+    {
+      "key": "SkillsPinDrifted",
+      "value": "skills.pin_drifted"
+    },
+    {
+      "key": "SkillsRevisionRecorded",
+      "value": "skills.revision_recorded"
+    },
+    {
+      "key": "SkillsShadowed",
+      "value": "skills.shadowed"
+    },
+    {
+      "key": "SkillsUsageRecorded",
+      "value": "skills.usage_recorded"
+    },
+    {
+      "key": "SecuritySymlinkDetected",
+      "value": "symlink_detected"
+    },
+    {
+      "key": "ToolAliasRewritten",
+      "value": "tool.alias.rewritten"
+    },
+    {
+      "key": "ToolParamUnknown",
+      "value": "tool.param.unknown"
+    },
+    {
+      "key": "ToolConfirmationDecided",
+      "value": "tool_confirmation.decided"
+    },
+    {
+      "key": "TriggerAccepted",
+      "value": "trigger.accepted"
+    },
+    {
+      "key": "TriggerIngested",
+      "value": "trigger.ingested"
+    },
+    {
+      "key": "TriggerRejected",
+      "value": "trigger.rejected"
+    },
+    {
+      "key": "VotingNoConsensus",
+      "value": "voting.no_consensus"
+    },
+    {
+      "key": "VotingResolved",
+      "value": "voting.resolved"
+    },
+    {
+      "key": "VotingRunnerFailed",
+      "value": "voting.runner_failed"
+    },
+    {
+      "key": "VotingStarted",
+      "value": "voting.started"
+    },
+    {
+      "key": "VotingStepConsensusResolved",
+      "value": "voting.step.consensus_resolved"
+    },
+    {
+      "key": "WaitStateCommandResolved",
+      "value": "wait_state.command_resolved"
+    },
+    {
+      "key": "WaitStateCreated",
+      "value": "wait_state.created"
+    },
+    {
+      "key": "WaitStateResolved",
+      "value": "wait_state.resolved"
+    },
+    {
+      "key": "WatcherError",
+      "value": "watcher.error"
+    },
+    {
+      "key": "WatcherFileAlreadyProcessing",
+      "value": "watcher.file_already_processing"
+    },
+    {
+      "key": "WatcherFileError",
+      "value": "watcher.file_error"
+    },
+    {
+      "key": "WatcherFileReady",
+      "value": "watcher.file_ready"
+    },
+    {
+      "key": "WatcherFileStable",
+      "value": "watcher.file_stable"
+    },
+    {
+      "key": "WatcherFileUnstable",
+      "value": "watcher.file_unstable"
+    }
+  ]
+}

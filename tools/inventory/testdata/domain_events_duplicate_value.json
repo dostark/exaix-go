@@ -1,0 +1,22 @@
+{
+  "schema_version": 5,
+  "area": "domain-events",
+  "entries": [
+    {
+      "key": "JournalIntegrityVerified",
+      "value": "journal.integrity.verified",
+      "class": "keep",
+      "reason": "",
+      "step": 7,
+      "target_phase": ""
+    },
+    {
+      "key": "JournalIntegrityVerified",
+      "value": "journal.integrity.verified",
+      "class": "keep",
+      "reason": "",
+      "step": 7,
+      "target_phase": ""
+    }
+  ]
+}

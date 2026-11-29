@@ -194,7 +194,9 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
-	if done, code := runStorageInventory(*inventoryPath, *storageSchemaPath, *phasesPath, *mode); done {
+	if done, code := runSpecialInventory(
+		*inventoryPath, *exportsPath, *storageSchemaPath, *phasesPath, *mode,
+	); done {
 		if code != 0 {
 			os.Exit(code)
 		}
@@ -254,6 +256,16 @@ func runDocsMode(mode string) bool {
 		fail(err)
 	}
 	return true
+}
+
+// runSpecialInventory dispatches an inventory that has its own kind.
+func runSpecialInventory(
+	inventoryPath, exportsPath, storageSchemaPath, phasesPath, mode string,
+) (done bool, code int) {
+	if done, code = runStorageInventory(inventoryPath, storageSchemaPath, phasesPath, mode); done {
+		return done, code
+	}
+	return runDomainEventInventory(inventoryPath, exportsPath, phasesPath, mode)
 }
 
 func fail(err error) {

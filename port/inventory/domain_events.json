@@ -1,0 +1,3022 @@
+{
+  "schema_version": 5,
+  "area": "domain-events",
+  "entries": [
+    {
+      "key": "AgentEffortResolved",
+      "value": "agent.effort_resolved",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "AgentOutput",
+      "value": "agent.output",
+      "class": "keep",
+      "reason": "",
+      "step": 3,
+      "target_phase": ""
+    },
+    {
+      "key": "AgentPromptAssembled",
+      "value": "agent.prompt_assembled",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "BindingRejected",
+      "value": "binding.rejected",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "BindingResolved",
+      "value": "binding.resolved",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "BindingRunReleased",
+      "value": "binding.run.released",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "BindingSnapshotCreated",
+      "value": "binding.snapshot.created",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "RequestBlueprintLoadedFallback",
+      "value": "blueprint.loaded_fallback",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "RequestBlueprintNotFound",
+      "value": "blueprint.not_found",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ChildRunCompleted",
+      "value": "child_run.completed",
+      "class": "keep",
+      "reason": "",
+      "step": 3,
+      "target_phase": ""
+    },
+    {
+      "key": "ChildRunSpawned",
+      "value": "child_run.spawned",
+      "class": "keep",
+      "reason": "",
+      "step": 3,
+      "target_phase": ""
+    },
+    {
+      "key": "CliConfirmationResolved",
+      "value": "cli.confirmation_resolved",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ConfigCutoverResolved",
+      "value": "config.cutover.resolved",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ConfigDbWatcherChangeDetected",
+      "value": "config.db_watcher.change_detected",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ConfigDbWatcherStarted",
+      "value": "config.db_watcher.started",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ConfigIntegrityMismatch",
+      "value": "config.integrity_mismatch",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ConfigIntegrityVerified",
+      "value": "config.integrity_verified",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ConfigKeyLocked",
+      "value": "config.key_locked",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ConfigKeyUnlocked",
+      "value": "config.key_unlocked",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ConfigLoaded",
+      "value": "config.loaded",
+      "class": "keep",
+      "reason": "",
+      "step": 3,
+      "target_phase": ""
+    },
+    {
+      "key": "ConfigRolledBack",
+      "value": "config.rolled_back",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ConfigUpdated",
+      "value": "config.updated",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ContextBudgetAllocated",
+      "value": "context.budget.allocated",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ContextBudgetConsumed",
+      "value": "context.budget.consumed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ContextBudgetExceeded",
+      "value": "context.budget.exceeded",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ContextFileLoadError",
+      "value": "context.file_load_error",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ContextLoaded",
+      "value": "context.loaded",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ContextSectionTruncated",
+      "value": "context.section.truncated",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "CostBatchFlushed",
+      "value": "cost.batch.flushed",
+      "class": "move",
+      "reason": "The Stage 4 storage-sqlite port owns this catalog event.",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite"
+    },
+    {
+      "key": "CostBudgetReservation",
+      "value": "cost.budget.reservation",
+      "class": "move",
+      "reason": "The Stage 4 storage-sqlite port owns this catalog event.",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite"
+    },
+    {
+      "key": "CostPricingLookupSet",
+      "value": "cost.pricing_lookup.set",
+      "class": "move",
+      "reason": "The Stage 4 storage-sqlite port owns this catalog event.",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite"
+    },
+    {
+      "key": "CostQueriedByCriteria",
+      "value": "cost.query.by_criteria",
+      "class": "move",
+      "reason": "The Stage 4 storage-sqlite port owns this catalog event.",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite"
+    },
+    {
+      "key": "CostDailyCostQueried",
+      "value": "cost.query.daily",
+      "class": "move",
+      "reason": "The Stage 4 storage-sqlite port owns this catalog event.",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite"
+    },
+    {
+      "key": "CostSummaryQueried",
+      "value": "cost.query.summary",
+      "class": "move",
+      "reason": "The Stage 4 storage-sqlite port owns this catalog event.",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite"
+    },
+    {
+      "key": "DaemonErrorHandlersRegistered",
+      "value": "daemon.error_handlers_registered",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "DaemonForceStopping",
+      "value": "daemon.force_stopping",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "DaemonNoLogs",
+      "value": "daemon.no_logs",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "DaemonNotRunning",
+      "value": "daemon.not_running",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "DaemonReady",
+      "value": "daemon.ready",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "DaemonRestarted",
+      "value": "daemon.restarted",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "DaemonRestarting",
+      "value": "daemon.restarting",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "DaemonStartFailed",
+      "value": "daemon.start_failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "DaemonStarted",
+      "value": "daemon.started",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "DaemonStarting",
+      "value": "daemon.starting",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "DaemonStopped",
+      "value": "daemon.stopped",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "DaemonStopping",
+      "value": "daemon.stopping",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "DaemonUncaughtError",
+      "value": "daemon.uncaught_error",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "DaemonUnhandledRejection",
+      "value": "daemon.unhandled_rejection",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "DatabaseConnected",
+      "value": "database.connected",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ContextCaptureFailed",
+      "value": "dogfood.context.capture_failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ContextCaptured",
+      "value": "dogfood.context.captured",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ContextConnectionClosed",
+      "value": "dogfood.context.connection_closed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ContextInspected",
+      "value": "dogfood.context.inspected",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ContextInspectionFailed",
+      "value": "dogfood.context.inspection_failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ContextQueryCompleted",
+      "value": "dogfood.context.query_completed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ContextQueryDenied",
+      "value": "dogfood.context.query_denied",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ContextRecordsPruned",
+      "value": "dogfood.context.records_pruned",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "AgentDynamicToolCall",
+      "value": "dynamic_tool_call",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "DynamicToolsInitFailed",
+      "value": "dynamic_tools.init_failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "CalibrationFailed",
+      "value": "eval.calibration.failed",
+      "class": "move",
+      "reason": "The Stage 4 scenario runner owns this event under D41.",
+      "step": 0,
+      "target_phase": "stage-4-scenario-runner"
+    },
+    {
+      "key": "CalibrationReferenceCompleted",
+      "value": "eval.calibration.reference_completed",
+      "class": "move",
+      "reason": "The Stage 4 scenario runner owns this event under D41.",
+      "step": 0,
+      "target_phase": "stage-4-scenario-runner"
+    },
+    {
+      "key": "CalibrationScored",
+      "value": "eval.calibration.scored",
+      "class": "move",
+      "reason": "The Stage 4 scenario runner owns this event under D41.",
+      "step": 0,
+      "target_phase": "stage-4-scenario-runner"
+    },
+    {
+      "key": "CalibrationStarted",
+      "value": "eval.calibration.started",
+      "class": "move",
+      "reason": "The Stage 4 scenario runner owns this event under D41.",
+      "step": 0,
+      "target_phase": "stage-4-scenario-runner"
+    },
+    {
+      "key": "ExecutionActionCompleted",
+      "value": "execution.action_completed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ExecutionActionFailed",
+      "value": "execution.action_failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ExecutionActionStarted",
+      "value": "execution.action_started",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ExecutionAmendmentPending",
+      "value": "execution.amendment_pending",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ExecutionCompleted",
+      "value": "execution.completed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ExecutionContextBudgetAllocated",
+      "value": "execution.context.budget_allocated",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ExecutionContextBudgetCleared",
+      "value": "execution.context.budget_cleared",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ExecutionContextCacheInvalidated",
+      "value": "execution.context.cache_invalidated",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ExecutionContextCompacted",
+      "value": "execution.context.compacted",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ExecutionContextSectionsStabilized",
+      "value": "execution.context.sections_stabilized",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ExecutionDeclarationInvalid",
+      "value": "execution.declaration_invalid",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ExecutionFailed",
+      "value": "execution.failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ExecutionLeaseAcquired",
+      "value": "execution.lease_acquired",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ExecutionLeaseReleased",
+      "value": "execution.lease_released",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ExecutionNoChanges",
+      "value": "execution.no_changes",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ExecutionReadonlyPlanExecuted",
+      "value": "execution.readonly_structured_plan_executed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ExecutionReadonlyPlanSkipped",
+      "value": "execution.readonly_structured_plan_skipped",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ExecutionRepairCompleted",
+      "value": "execution.repair.completed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ExecutionRepairStarted",
+      "value": "execution.repair.started",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ExecutionSkipped",
+      "value": "execution.skipped",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ExecutionStarted",
+      "value": "execution.started",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ExecutionVerificationExhausted",
+      "value": "execution.verification.exhausted",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ExecutionVerificationFailed",
+      "value": "execution.verification.failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ExecutionVerificationLintCheckCompleted",
+      "value": "execution.verification.lint_check.completed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ExecutionVerificationLintCheckStarted",
+      "value": "execution.verification.lint_check.started",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ExecutionVerificationLintFindings",
+      "value": "execution.verification.lint_findings",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ExecutionVerificationPassed",
+      "value": "execution.verification.passed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ExecutionVerificationStarted",
+      "value": "execution.verification.started",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "DaemonFileDetected",
+      "value": "file.detected",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "FrontmatterNotFound",
+      "value": "file.not_found",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "FrontmatterParseFailed",
+      "value": "file.parse_failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "FlowBranchDecided",
+      "value": "flow.branch.decided",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "FlowDependenciesResolved",
+      "value": "flow.dependencies.resolved",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "FlowDependenciesResolving",
+      "value": "flow.dependencies.resolving",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "FlowGateCriteriaNoAnalysis",
+      "value": "flow.gate.criteria.no_analysis",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "FlowGateEvaluated",
+      "value": "flow.gate.evaluated",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "FlowLoopIteration",
+      "value": "flow.loop.iteration",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "FlowOutputAggregated",
+      "value": "flow.output.aggregated",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "FlowOutputAggregating",
+      "value": "flow.output.aggregating",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "FlowStarted",
+      "value": "flow.started",
+      "class": "keep",
+      "reason": "",
+      "step": 3,
+      "target_phase": ""
+    },
+    {
+      "key": "FlowStepCompleted",
+      "value": "flow.step.completed",
+      "class": "keep",
+      "reason": "",
+      "step": 3,
+      "target_phase": ""
+    },
+    {
+      "key": "FlowStepConditionEvaluated",
+      "value": "flow.step.condition.evaluated",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "FlowStepExecuted",
+      "value": "flow.step.executed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "FlowStepFailed",
+      "value": "flow.step.failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "FlowStepInputPrepared",
+      "value": "flow.step.input.prepared",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "FlowStepInvalidated",
+      "value": "flow.step.invalidated",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "FlowStepProcessingError",
+      "value": "flow.step.processing_error",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "FlowStepQueued",
+      "value": "flow.step.queued",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "FlowStepReplayed",
+      "value": "flow.step.replayed",
+      "class": "keep",
+      "reason": "",
+      "step": 3,
+      "target_phase": ""
+    },
+    {
+      "key": "FlowStepStarted",
+      "value": "flow.step.started",
+      "class": "keep",
+      "reason": "",
+      "step": 3,
+      "target_phase": ""
+    },
+    {
+      "key": "FlowStepTransformApplied",
+      "value": "flow.step.transform.applied",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "FlowStepUnexpectedError",
+      "value": "flow.step.unexpected_error",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "FlowTokenSummary",
+      "value": "flow.token_summary",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "FlowTokenSummaryError",
+      "value": "flow.token_summary.error",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "FlowValidated",
+      "value": "flow.validated",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "FlowValidating",
+      "value": "flow.validating",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "RequestFlowValidationFailed",
+      "value": "flow.validation.failed",
+      "class": "keep",
+      "reason": "",
+      "step": 3,
+      "target_phase": ""
+    },
+    {
+      "key": "FlowWaveCompleted",
+      "value": "flow.wave.completed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "FlowWaveErrors",
+      "value": "flow.wave.errors",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "FlowWaveResumeSkipped",
+      "value": "flow.wave.resume.skipped",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "FlowWaveStarted",
+      "value": "flow.wave.started",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "FlowWorktreeCreated",
+      "value": "flow.worktree.created",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "FlowWorktreeReleased",
+      "value": "flow.worktree.released",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "FrontmatterAcceptanceCriteriaMalformed",
+      "value": "frontmatter.acceptance_criteria.malformed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "FrontmatterExpectedOutcomesMalformed",
+      "value": "frontmatter.expected_outcomes.malformed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "FrontmatterInvalid",
+      "value": "frontmatter.invalid",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "FrontmatterMissingTraceId",
+      "value": "frontmatter.missing_trace_id",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "FrontmatterScopeMalformed",
+      "value": "frontmatter.scope.malformed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "GitAuditFailed",
+      "value": "git.audit.failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "GitAuditTimeout",
+      "value": "git.audit.timeout",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "GitBranchCreated",
+      "value": "git.branch_created",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "GitCheck",
+      "value": "git.check",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "GitCheckout",
+      "value": "git.checkout",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "GitCommandSuccess",
+      "value": "git.command.success",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "GitCommitted",
+      "value": "git.committed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "GitIdentityCheck",
+      "value": "git.identity_check",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "GitIdentityConfigured",
+      "value": "git.identity_configured",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "GitInit",
+      "value": "git.init",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "GitRevertCompleted",
+      "value": "git.revert.completed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "GitRevertPartialFailure",
+      "value": "git.revert.partial_failure",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "GuardrailBlock",
+      "value": "guardrail.block",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "GuardrailInitFailed",
+      "value": "guardrail.init_failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "GuardrailInitialized",
+      "value": "guardrail.initialized",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "GuardrailScreenError",
+      "value": "guardrail.screen.error",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "GuardrailScreenPass",
+      "value": "guardrail.screen.pass",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "GuardrailScreenViolation",
+      "value": "guardrail.screen.violation",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "GuardrailWarn",
+      "value": "guardrail.warn",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "HealthCheckAll",
+      "value": "health.check_all",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "HealthCheckProvider",
+      "value": "health.check_provider",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "HitlPolicyMatched",
+      "value": "hitl.policy.matched",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "JournalIntegrityFailed",
+      "value": "journal.integrity.failed",
+      "class": "keep",
+      "reason": "",
+      "step": 7,
+      "target_phase": ""
+    },
+    {
+      "key": "JournalIntegrityVerified",
+      "value": "journal.integrity.verified",
+      "class": "keep",
+      "reason": "",
+      "step": 7,
+      "target_phase": ""
+    },
+    {
+      "key": "LlmCallCompleted",
+      "value": "llm.call.completed",
+      "class": "keep",
+      "reason": "",
+      "step": 3,
+      "target_phase": ""
+    },
+    {
+      "key": "LlmCallFailed",
+      "value": "llm.call.failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "LlmCallStarted",
+      "value": "llm.call.started",
+      "class": "keep",
+      "reason": "",
+      "step": 3,
+      "target_phase": ""
+    },
+    {
+      "key": "LlmProviderInitialized",
+      "value": "llm.provider.initialized",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "LlmStreamCancelled",
+      "value": "llm.stream.cancelled",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "LlmStreamCompleted",
+      "value": "llm.stream.completed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "LlmStreamFailed",
+      "value": "llm.stream.failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "LlmUsageRecorded",
+      "value": "llm.usage",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "LoopHistoryEntryAdded",
+      "value": "loop_history.entry_added",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "McpHttpServerStarted",
+      "value": "mcp.http_server.started",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "McpInitialize",
+      "value": "mcp.initialize",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "McpPermissionDenied",
+      "value": "mcp.permission.denied",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "McpPromptsCommitMessage",
+      "value": "mcp.prompts.commit_message",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "McpPromptsCreateReview",
+      "value": "mcp.prompts.create_review",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "McpPromptsExecutePlan",
+      "value": "mcp.prompts.execute_plan",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "McpResourcesDiscovered",
+      "value": "mcp.resources.discovered",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "McpResourcesRead",
+      "value": "mcp.resources.read",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "McpServerStarted",
+      "value": "mcp.server.started",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "McpServerStopped",
+      "value": "mcp.server.stopped",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "McpToolExecuted",
+      "value": "mcp.tool.executed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "McpToolFailed",
+      "value": "mcp.tool.failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "McpToolNotFound",
+      "value": "mcp.tool.not_found",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "McpToolsList",
+      "value": "mcp.tools.list",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryAutoApprovalCycle",
+      "value": "memory.auto_approval_cycle",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryAutoApproved",
+      "value": "memory.auto_approved",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryCostRecorded",
+      "value": "memory.cost.recorded",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryDecisionAdded",
+      "value": "memory.decision.added",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryEmbeddingServiceSet",
+      "value": "memory.embedding_service.set",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryEmbeddingsRebuilt",
+      "value": "memory.embeddings.rebuilt",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "RequestMemoryEnhanceFailed",
+      "value": "memory.enhance_failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryExecutionRecorded",
+      "value": "memory.execution.recorded",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryGlobalInitialized",
+      "value": "memory.global.initialized",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryGlobalLearningAdded",
+      "value": "memory.global.learning.added",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryIndexRebuildFailed",
+      "value": "memory.index_rebuild_failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryIndicesRebuilt",
+      "value": "memory.indices.rebuilt",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryInitFailed",
+      "value": "memory.init_failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryLearningDeleted",
+      "value": "memory.learning.deleted",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryLearningDemoted",
+      "value": "memory.learning.demoted",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryLearningExtracted",
+      "value": "memory.learning.extracted",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryLearningPromoted",
+      "value": "memory.learning.promoted",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryLearningSuperseded",
+      "value": "memory.learning.superseded",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryLearningUpdated",
+      "value": "memory.learning.updated",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryMaintenanceCycleFailed",
+      "value": "memory.maintenance_cycle_failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryPatternAdded",
+      "value": "memory.pattern.added",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryPendingDigest",
+      "value": "memory.pending_digest",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryProjectCreated",
+      "value": "memory.project.created",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryProjectUpdated",
+      "value": "memory.project.updated",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryProposalApproved",
+      "value": "memory.proposal.approved",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryProposalCreated",
+      "value": "memory.proposal.created",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryProposalRejected",
+      "value": "memory.proposal.rejected",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryReflectionCycleCompleted",
+      "value": "memory.reflection.cycle_completed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryReflectionCycleFailed",
+      "value": "memory.reflection.cycle_failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryScratchpadEntryAdded",
+      "value": "memory.scratchpad.entry_added",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryTierPromotion",
+      "value": "memory.tier_promotion",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryTierPromotionFailed",
+      "value": "memory.tier_promotion_failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryUpdateApproved",
+      "value": "memory.update.approved",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryUpdatePending",
+      "value": "memory.update.pending",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryUpdatePendingDigest",
+      "value": "memory.update.pending.digest",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "MemoryUpdateRejected",
+      "value": "memory.update.rejected",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ModelAdmitted",
+      "value": "model.admitted",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ModelBenchmarkMissing",
+      "value": "model.benchmark.missing",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ModelBenchmarkRefreshed",
+      "value": "model.benchmark.refreshed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ModelCatalogRefreshed",
+      "value": "model.catalog.refreshed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ModelCostDivergence",
+      "value": "model.cost.divergence",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ModelPricingRefreshed",
+      "value": "model.pricing.refreshed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ModelPricingStale",
+      "value": "model.pricing.stale",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ModelRegistryRefreshFailed",
+      "value": "model.registry.refresh.failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ModelResolved",
+      "value": "model.resolved",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ModelRetired",
+      "value": "model.retired",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ModelRetirementDue",
+      "value": "model.retirement.due",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ModelRouteSelected",
+      "value": "model.route.selected",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "NetAllowlist",
+      "value": "net.allowlist",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "OpenRouterCapabilityLookupFailed",
+      "value": "openrouter.capability_lookup.failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "OtelExportCompleted",
+      "value": "otel.export.completed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "OtelExportFailed",
+      "value": "otel.export.failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "OtelExportStarted",
+      "value": "otel.export.started",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "PathAccessDenied",
+      "value": "path.access_denied",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "PathInvalidAlias",
+      "value": "path.invalid_alias",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "PathResolutionError",
+      "value": "path.resolution_error",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "PathResolutionFailed",
+      "value": "path.resolution_failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "PathResolved",
+      "value": "path.resolved",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "PlanAmendmentApplied",
+      "value": "plan.amendment.applied",
+      "class": "keep",
+      "reason": "",
+      "step": 3,
+      "target_phase": ""
+    },
+    {
+      "key": "PlanAmendmentApproved",
+      "value": "plan.amendment.approved",
+      "class": "keep",
+      "reason": "",
+      "step": 3,
+      "target_phase": ""
+    },
+    {
+      "key": "PlanAmendmentAwaitingApproval",
+      "value": "plan.amendment.awaiting_approval",
+      "class": "keep",
+      "reason": "",
+      "step": 3,
+      "target_phase": ""
+    },
+    {
+      "key": "PlanAmendmentExpired",
+      "value": "plan.amendment.expired",
+      "class": "keep",
+      "reason": "",
+      "step": 3,
+      "target_phase": ""
+    },
+    {
+      "key": "PlanAmendmentProposed",
+      "value": "plan.amendment.proposed",
+      "class": "keep",
+      "reason": "",
+      "step": 3,
+      "target_phase": ""
+    },
+    {
+      "key": "PlanAmendmentRejected",
+      "value": "plan.amendment.rejected",
+      "class": "keep",
+      "reason": "",
+      "step": 3,
+      "target_phase": ""
+    },
+    {
+      "key": "PlanAmendmentTriggered",
+      "value": "plan.amendment_triggered",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "PlanCreated",
+      "value": "plan.created",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "PlanDetected",
+      "value": "plan.detected",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "PlanExecutionCompleted",
+      "value": "plan.execution_completed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "PlanExecutionFailed",
+      "value": "plan.execution_failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "PlanExecutionManaged",
+      "value": "plan.execution_managed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "PlanExecutionManagedFailure",
+      "value": "plan.execution_managed_failure",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "PlanExecutionStarted",
+      "value": "plan.execution_started",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "PlanGenerated",
+      "value": "plan.generated",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "PlanParsed",
+      "value": "plan.parsed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "RequestPlanSaveRejectedFailed",
+      "value": "plan.save_rejected_failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "RequestSavedRejected",
+      "value": "plan.saved_rejected",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "PlanValidationEnriched",
+      "value": "plan.validation.enriched",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "RequestValidationErrorDetected",
+      "value": "plan.validation.error.detected",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "PlanValidationFailed",
+      "value": "plan.validation.failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "RequestValidationRetry",
+      "value": "plan.validation.retry",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "PlanValidationSuccess",
+      "value": "plan.validation.success",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "PlanningToolLoopAborted",
+      "value": "planning.tools.aborted",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "PlanningToolLoopCompleted",
+      "value": "planning.tools.completed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "PlanningToolsSkipped",
+      "value": "planning.tools.skipped",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "PortalAnalyzed",
+      "value": "portal.analyzed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "PortalKnowledgeSelectionApplied",
+      "value": "portal.knowledge.selection_applied",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ProviderRetryScheduled",
+      "value": "provider.retry.scheduled",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "RequestProviderSelected",
+      "value": "provider.selected",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "RequestProviderSelectionFailed",
+      "value": "provider.selection_failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ReportError",
+      "value": "report.error",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ReportExecutionRecorded",
+      "value": "report.execution_recorded",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ReportGenerated",
+      "value": "report.generated",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "RequestAnalyzed",
+      "value": "request.analyzed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "RequestCancelled",
+      "value": "request.cancelled",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "RequestFailed",
+      "value": "request.failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "RequestFlowValidated",
+      "value": "request.flow.validated",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "RequestFlowValidationReportFailed",
+      "value": "request.flow.validation.failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "RequestInvalid",
+      "value": "request.invalid",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "RequestPlanned",
+      "value": "request.planned",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "RequestProcessStarted",
+      "value": "request.process.started",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "RequestProcessing",
+      "value": "request.processing",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "RequestProcessingDuration",
+      "value": "request.processing.duration",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "RequestProcessingError",
+      "value": "request.processing.error",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "RequestQualityGateFailed",
+      "value": "request.quality_gate.failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "RequestRoutingAgentRole",
+      "value": "request.routing.agent_role",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "RequestRoutingDefault",
+      "value": "request.routing.default",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "RequestRoutingError",
+      "value": "request.routing.error",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "RequestRoutingFlow",
+      "value": "request.routing.flow",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "RequestRoutingPolicyFailed",
+      "value": "request.routing.policy.failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "RequestSkipped",
+      "value": "request.skipped",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "RequestStatusUpdateFailed",
+      "value": "request.status_update_failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "DaemonRequestProcessorInitialized",
+      "value": "request_processor.initialized",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ResourceLockAcquired",
+      "value": "resource_lock.acquired",
+      "class": "keep",
+      "reason": "",
+      "step": 3,
+      "target_phase": ""
+    },
+    {
+      "key": "ResourceLockBlocked",
+      "value": "resource_lock.blocked",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ResourceLockReleased",
+      "value": "resource_lock.released",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ReviewApproved",
+      "value": "review.approved",
+      "class": "move",
+      "reason": "The Stage 4 storage-sqlite port owns this catalog event.",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite"
+    },
+    {
+      "key": "ReviewCountRead",
+      "value": "review.count.read",
+      "class": "move",
+      "reason": "The Stage 4 storage-sqlite port owns this catalog event.",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite"
+    },
+    {
+      "key": "ReviewCreated",
+      "value": "review.created",
+      "class": "move",
+      "reason": "The Stage 4 storage-sqlite port owns this catalog event.",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite"
+    },
+    {
+      "key": "ReviewDeleted",
+      "value": "review.deleted",
+      "class": "move",
+      "reason": "The Stage 4 storage-sqlite port owns this catalog event.",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite"
+    },
+    {
+      "key": "ReviewDiffRead",
+      "value": "review.diff.read",
+      "class": "move",
+      "reason": "The Stage 4 storage-sqlite port owns this catalog event.",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite"
+    },
+    {
+      "key": "ReviewListRead",
+      "value": "review.list.read",
+      "class": "move",
+      "reason": "The Stage 4 storage-sqlite port owns this catalog event.",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite"
+    },
+    {
+      "key": "ReviewRead",
+      "value": "review.read",
+      "class": "move",
+      "reason": "The Stage 4 storage-sqlite port owns this catalog event.",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite"
+    },
+    {
+      "key": "ReviewRejected",
+      "value": "review.rejected",
+      "class": "move",
+      "reason": "The Stage 4 storage-sqlite port owns this catalog event.",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite"
+    },
+    {
+      "key": "RoutingDecision",
+      "value": "routing.decision",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "RoutingExperimentApplied",
+      "value": "routing.experiment_applied",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "RoutingFallbackUsed",
+      "value": "routing.fallback_used",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "SafeErrorInternalDetails",
+      "value": "safe_error.internal_details",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "SecurityFileValidationFilteredAll",
+      "value": "security.file_validation_filtered_all",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "SecurityPathAccessDenied",
+      "value": "security.path_access_denied",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "SecurityPathTraversalAttempted",
+      "value": "security.path_traversal_attempted",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "SecurityViolation",
+      "value": "security.violation",
+      "class": "keep",
+      "reason": "",
+      "step": 3,
+      "target_phase": ""
+    },
+    {
+      "key": "SessionDelegateAgentMismatch",
+      "value": "session.delegate.agent_mismatch",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "SessionDelegateBriefFailed",
+      "value": "session.delegate.brief_failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "SessionDelegateBriefed",
+      "value": "session.delegate.briefed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "SessionDelegateBudgetExceeded",
+      "value": "session.delegate.budget_exceeded",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "SessionDelegateCancelled",
+      "value": "session.delegate.cancelled",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "SessionDelegateContentlessBrief",
+      "value": "session.delegate.contentless_brief",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "SessionDelegateCrashRecovered",
+      "value": "session.delegate.crash_recovered",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "SessionDelegateCycleCompleted",
+      "value": "session.delegate.cycle_completed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "SessionDelegateCycleResumed",
+      "value": "session.delegate.cycle_resumed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "SessionDelegateCycleStarted",
+      "value": "session.delegate.cycle_started",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "SessionDelegateCycleStepCompleted",
+      "value": "session.delegate.cycle_step_completed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "SessionDelegateCycleStepRejected",
+      "value": "session.delegate.cycle_step_rejected",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "SessionDelegateExpired",
+      "value": "session.delegate.expired",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "SessionDelegateLaunched",
+      "value": "session.delegate.launched",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "SessionDelegatePathRejected",
+      "value": "session.delegate.path_rejected",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "SessionDelegateReconciled",
+      "value": "session.delegate.reconciled",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "SessionDelegateReturned",
+      "value": "session.delegate.returned",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "SessionDelegateScopeViolation",
+      "value": "session.delegate.scope_violation",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "SessionDelegateTokenRejected",
+      "value": "session.delegate.token_rejected",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "SessionDelegateVersionWarning",
+      "value": "session.delegate.version_warning",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ShutdownAutoApprovalStopped",
+      "value": "shutdown.auto_approval_stopped",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "DaemonShutdownCleanupCompleted",
+      "value": "shutdown.cleanup.completed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "DaemonShutdownCleanupFailed",
+      "value": "shutdown.cleanup.failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "DaemonShutdownCleanupRunning",
+      "value": "shutdown.cleanup.running",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "DaemonShutdownCleanupTimedOut",
+      "value": "shutdown.cleanup.timed_out",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "DaemonShutdownComplete",
+      "value": "shutdown.complete",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "DaemonShutdownErrors",
+      "value": "shutdown.completed_with_errors",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ShutdownDatabaseClosed",
+      "value": "shutdown.database_closed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "DaemonShutdownDuplicate",
+      "value": "shutdown.duplicate",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "DaemonShutdownSignal",
+      "value": "shutdown.signal_received",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "DaemonShutdownStarting",
+      "value": "shutdown.starting",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ShutdownWatchersStopped",
+      "value": "shutdown.watchers_stopped",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "SkillsCreated",
+      "value": "skill.created",
+      "class": "move",
+      "reason": "The Stage 4 storage-sqlite port owns this catalog event.",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite"
+    },
+    {
+      "key": "SkillsDeleted",
+      "value": "skill.deleted",
+      "class": "move",
+      "reason": "The Stage 4 storage-sqlite port owns this catalog event.",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite"
+    },
+    {
+      "key": "SkillsDeprecated",
+      "value": "skill.deprecated",
+      "class": "move",
+      "reason": "The Stage 4 storage-sqlite port owns this catalog event.",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite"
+    },
+    {
+      "key": "SkillsDerived",
+      "value": "skill.derived",
+      "class": "move",
+      "reason": "The Stage 4 storage-sqlite port owns this catalog event.",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite"
+    },
+    {
+      "key": "SkillsUpdated",
+      "value": "skill.updated",
+      "class": "move",
+      "reason": "The Stage 4 storage-sqlite port owns this catalog event.",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite"
+    },
+    {
+      "key": "SkillsApproved",
+      "value": "skills.approved",
+      "class": "move",
+      "reason": "The Stage 4 storage-sqlite port owns this catalog event.",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite"
+    },
+    {
+      "key": "SkillsAuditFailed",
+      "value": "skills.audit_failed",
+      "class": "move",
+      "reason": "The Stage 4 storage-sqlite port owns this catalog event.",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite"
+    },
+    {
+      "key": "SkillsInitialized",
+      "value": "skills.initialized",
+      "class": "move",
+      "reason": "The Stage 4 storage-sqlite port owns this catalog event.",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite"
+    },
+    {
+      "key": "SkillsLoadFailed",
+      "value": "skills.load_failed",
+      "class": "move",
+      "reason": "The Stage 4 storage-sqlite port owns this catalog event.",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite"
+    },
+    {
+      "key": "SkillsMatchCompleted",
+      "value": "skills.match_completed",
+      "class": "move",
+      "reason": "The Stage 4 storage-sqlite port owns this catalog event.",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite"
+    },
+    {
+      "key": "SkillsMutationFailed",
+      "value": "skills.mutation_failed",
+      "class": "move",
+      "reason": "The Stage 4 storage-sqlite port owns this catalog event.",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite"
+    },
+    {
+      "key": "SkillsPinDrifted",
+      "value": "skills.pin_drifted",
+      "class": "move",
+      "reason": "The Stage 4 storage-sqlite port owns this catalog event.",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite"
+    },
+    {
+      "key": "SkillsRevisionRecorded",
+      "value": "skills.revision_recorded",
+      "class": "move",
+      "reason": "The Stage 4 storage-sqlite port owns this catalog event.",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite"
+    },
+    {
+      "key": "SkillsShadowed",
+      "value": "skills.shadowed",
+      "class": "move",
+      "reason": "The Stage 4 storage-sqlite port owns this catalog event.",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite"
+    },
+    {
+      "key": "SkillsUsageRecorded",
+      "value": "skills.usage_recorded",
+      "class": "move",
+      "reason": "The Stage 4 storage-sqlite port owns this catalog event.",
+      "step": 0,
+      "target_phase": "stage-4-storage-sqlite"
+    },
+    {
+      "key": "SecuritySymlinkDetected",
+      "value": "symlink_detected",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ToolAliasRewritten",
+      "value": "tool.alias.rewritten",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ToolParamUnknown",
+      "value": "tool.param.unknown",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "ToolConfirmationDecided",
+      "value": "tool_confirmation.decided",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "TriggerAccepted",
+      "value": "trigger.accepted",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "TriggerIngested",
+      "value": "trigger.ingested",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "TriggerRejected",
+      "value": "trigger.rejected",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "VotingNoConsensus",
+      "value": "voting.no_consensus",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "VotingResolved",
+      "value": "voting.resolved",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "VotingRunnerFailed",
+      "value": "voting.runner_failed",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "VotingStarted",
+      "value": "voting.started",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "VotingStepConsensusResolved",
+      "value": "voting.step.consensus_resolved",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "WaitStateCommandResolved",
+      "value": "wait_state.command_resolved",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "WaitStateCreated",
+      "value": "wait_state.created",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "WaitStateResolved",
+      "value": "wait_state.resolved",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "WatcherError",
+      "value": "watcher.error",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "WatcherFileAlreadyProcessing",
+      "value": "watcher.file_already_processing",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "WatcherFileError",
+      "value": "watcher.file_error",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "WatcherFileReady",
+      "value": "watcher.file_ready",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "WatcherFileStable",
+      "value": "watcher.file_stable",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    },
+    {
+      "key": "WatcherFileUnstable",
+      "value": "watcher.file_unstable",
+      "class": "move",
+      "reason": "The Stage 4 runtime port owns this event.",
+      "step": 0,
+      "target_phase": "stage-4-runtime"
+    }
+  ]
+}

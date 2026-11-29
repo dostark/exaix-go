@@ -670,3 +670,30 @@ func TestLoadContextRejectsAMissingHarness(t *testing.T) {
 		t.Fatal("a missing harness manifest must fail")
 	}
 }
+
+func TestEventInventoryClose(t *testing.T) {
+	exportsPath := "../../port/inventory/domain_events_exports.json"
+	phasesPath := "../../port/inventory/phases.json"
+	valid, err := loadDomainEvents("../../port/inventory/domain_events.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if problems := validateDomainEvents(valid, exportsPath, phasesPath); len(problems) != 0 {
+		t.Fatalf("committed inventory: %v", problems)
+	}
+	for name, want := range map[string]string{
+		"domain_events_missing_value.json":   "missing value journal.integrity.failed",
+		"domain_events_duplicate_value.json": "duplicate value journal.integrity.verified",
+		"domain_events_unknown_class.json":   "unknown class archive for journal.integrity.verified",
+		"domain_events_non_keep_reason.json": "non-keep value journal.integrity.verified needs a reason",
+	} {
+		inv, err := loadDomainEvents("testdata/" + name)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		problems := validateDomainEvents(inv, exportsPath, phasesPath)
+		if !strings.Contains(strings.Join(problems, "\n"), want) {
+			t.Errorf("%s: %v, want %q", name, problems, want)
+		}
+	}
+}

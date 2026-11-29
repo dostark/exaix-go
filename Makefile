@@ -58,6 +58,7 @@ inventory:
 	@GOWORK=off $(GO) run ./tools/inventory -mode=classify -inventory=port/inventory/core-l1.json -exports=port/inventory/core-l1_exports.json
 	@GOWORK=off $(GO) run ./tools/inventory -mode=classify -inventory=port/inventory/storage_tables.json
 	@GOWORK=off $(GO) run ./tools/inventory -mode=classify -inventory=port/inventory/storage-journal.json -exports=port/inventory/storage-journal_exports.json
+	@GOWORK=off $(GO) run ./tools/inventory -mode=classify -inventory=port/inventory/domain_events.json -exports=port/inventory/domain_events_exports.json
 
 inventory-close:
 	@GOWORK=off $(GO) run ./tools/inventory -mode=close
@@ -65,6 +66,7 @@ inventory-close:
 	@GOWORK=off $(GO) run ./tools/inventory -mode=close -inventory=port/inventory/core-l0.json -exports=port/inventory/core-l0_exports.json -evidence=port/inventory/core_l0_evidence.json -tests=internal/leaf,internal/core/l0
 	@GOWORK=off $(GO) run ./tools/inventory -mode=close -inventory=port/inventory/storage_tables.json
 	@GOWORK=off $(GO) run ./tools/inventory -mode=close -inventory=port/inventory/storage-journal.json -exports=port/inventory/storage-journal_exports.json -evidence=port/inventory/storage_journal_evidence.json -tests=internal/core/l1
+	@GOWORK=off $(GO) run ./tools/inventory -mode=close -inventory=port/inventory/domain_events.json -exports=port/inventory/domain_events_exports.json
 	@set -eu; \
 	tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT INT TERM; \
 	GOWORK=off $(GO) run ./tools/conformance --receipt testdata/conformance/core-l1 > "$$tmp/replay.json"; \

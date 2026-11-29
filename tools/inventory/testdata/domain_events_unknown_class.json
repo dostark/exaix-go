@@ -1,0 +1,14 @@
+{
+  "schema_version": 5,
+  "area": "domain-events",
+  "entries": [
+    {
+      "key": "JournalIntegrityVerified",
+      "value": "journal.integrity.verified",
+      "class": "archive",
+      "reason": "The class is unknown.",
+      "step": 0,
+      "target_phase": ""
+    }
+  ]
+}
