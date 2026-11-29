@@ -72,7 +72,8 @@ type Options struct {
 
 // Store owns the SQLite handle of one journal file.
 type Store struct {
-	db *sql.DB
+	db     *sql.DB
+	create bool
 }
 
 // Open checks the file and opens the journal with the connection contract.
@@ -94,7 +95,7 @@ func Open(path string, opts Options) (*Store, error) {
 		_ = db.Close()
 		return nil, storeError(StoreOpenFailed)
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, create: opts.Create}, nil
 }
 
 // Close releases the store handle.
