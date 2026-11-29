@@ -9,15 +9,17 @@
 | Go JSON | `encoding/json/v2` and `encoding/json/jsontext` | pinned Go 1.27.4 distribution |
 | Go Unicode | `golang.org/x/text v0.42.0` (`unicode/norm` only) | Go module proxy, BSD-3-Clause |
 | Go logging | `log/slog` | pinned Go 1.27.4 distribution |
+| Go SQLite | `modernc.org/sqlite v1.63.0` | Go module proxy, BSD-3-Clause |
 
 `golang.org/x/vuln`, `golang.org/x/tools`, `golang.org/x/mod`, `golang.org/x/sync`,
 `golang.org/x/sys` and `golang.org/x/telemetry` are pinned tool or indirect modules under
 their BSD-3-Clause licences. `github.com/google/go-cmp` is an indirect BSD-3-Clause test
 dependency.
 
-Only these modules may be imported directly: the standard library, this module and the two
-parser libraries above. The `default` rule in `.golangci.yml` enforces the list through
-`depguard`. Adding a module means a decision here and a rule change in the same commit.
+Only these modules may be imported directly: the standard library, this module, the two
+parser libraries above, and `modernc.org/sqlite` in `internal/platform/journalstore` only.
+The `default` rule in `.golangci.yml` enforces the list through `depguard`. Adding a module
+means a decision here and a rule change in the same commit.
 The `l0` rule replaces the `default` rule for `internal/core/l0`. It also allows
 `golang.org/x/text/unicode/norm`.
 

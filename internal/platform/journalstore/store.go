@@ -1,0 +1,250 @@
+package journalstore
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"io/fs"
+	"math"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+
+	// Register the CGO-free SQLite driver for this package only.
+	_ "modernc.org/sqlite"
+
+	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/leaf"
+)
+
+const (
+	driverName       = "sqlite"
+	defaultBusyMs    = 5000
+	maxBusyMs        = 30000
+	activityTable    = "activity"
+	journalTableType = "table"
+	chainQuery       = "SELECT id, trace_id, actor, action_type, CAST(timestamp AS TEXT), payload, " +
+		"prev_hash, row_hash FROM activity ORDER BY rowid"
+)
+
+// StoreErrorKind is the closed set of store failures. It never holds a host path or row content.
+type StoreErrorKind string
+
+// The closed store error kinds.
+const (
+	StoreNotFound      StoreErrorKind = "not_found"
+	StoreNotRegular    StoreErrorKind = "not_regular"
+	StoreSymlink       StoreErrorKind = "symlink"
+	StoreUnsafeMode    StoreErrorKind = "unsafe_mode"
+	StoreOpenFailed    StoreErrorKind = "open_failed"
+	StoreNotJournal    StoreErrorKind = "not_journal"
+	StoreSchemaRefused StoreErrorKind = "schema_refused"
+	StoreBusy          StoreErrorKind = "busy"
+	StoreWriteFailed   StoreErrorKind = "write_failed"
+)
+
+// StoreError reports one store failure by kind only.
+type StoreError struct {
+	Kind StoreErrorKind
+}
+
+// Error returns the kind, never a driver message or a host path.
+func (e *StoreError) Error() string { return string(e.Kind) }
+
+// KindOf returns the kind of a store error, or open_failed for any other error.
+func KindOf(err error) StoreErrorKind {
+	if storeErr, ok := errors.AsType[*StoreError](err); ok {
+		return storeErr.Kind
+	}
+	return StoreOpenFailed
+}
+
+func storeError(kind StoreErrorKind) error { return &StoreError{Kind: kind} }
+
+// Options configures one store connection set.
+type Options struct {
+	JournalMode   leaf.SqliteJournalMode
+	ForeignKeys   bool
+	BusyTimeoutMs float64
+	Create        bool
+}
+
+// Store owns the SQLite handle of one journal file.
+type Store struct {
+	db *sql.DB
+}
+
+// Open checks the file and opens the journal with the connection contract.
+// It refuses a missing path unless Create is set, a symlink, a non-regular file,
+// and the off and memory journal modes.
+func Open(path string, opts Options) (*Store, error) {
+	mode, err := resolveJournalMode(opts.JournalMode)
+	if err != nil {
+		return nil, err
+	}
+	if pathErr := checkPath(path, opts.Create); pathErr != nil {
+		return nil, pathErr
+	}
+	db, err := sql.Open(driverName, connectionDSN(path, mode, opts))
+	if err != nil {
+		return nil, storeError(StoreOpenFailed)
+	}
+	if err = db.PingContext(context.Background()); err != nil {
+		_ = db.Close()
+		return nil, storeError(StoreOpenFailed)
+	}
+	return &Store{db: db}, nil
+}
+
+// Close releases the store handle.
+func (s *Store) Close() error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	return s.db.Close()
+}
+
+// ChainRows returns every activity row in rowid order with the timestamp as stored text.
+func (s *Store) ChainRows(ctx context.Context) ([]l1.JournalChainRow, error) {
+	var tableType string
+	err := s.db.QueryRowContext(ctx, "SELECT type FROM sqlite_schema WHERE name = ?", activityTable).Scan(&tableType)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, storeError(StoreNotJournal)
+	}
+	if err != nil {
+		return nil, storeError(StoreNotJournal)
+	}
+	if tableType != journalTableType {
+		return nil, storeError(StoreNotJournal)
+	}
+	rows, err := s.db.QueryContext(ctx, chainQuery)
+	if err != nil {
+		return nil, storeError(chainErrorKind(err))
+	}
+	defer func() { _ = rows.Close() }()
+	chain := make([]l1.JournalChainRow, 0)
+	for rows.Next() {
+		var id, trace, actor, action, timestamp, payload string
+		var prev, rowHash sql.NullString
+		if err = rows.Scan(&id, &trace, &actor, &action, &timestamp, &payload, &prev, &rowHash); err != nil {
+			return nil, storeError(StoreNotJournal)
+		}
+		chain = append(chain, l1.JournalChainRow{
+			ID: id, TraceID: trace, Actor: actor, ActionType: action,
+			Timestamp: timestamp, Payload: payload,
+			PrevHash: nullableText(prev), RowHash: nullableText(rowHash),
+		})
+	}
+	if err = rows.Err(); err != nil {
+		return nil, storeError(chainErrorKind(err))
+	}
+	return chain, nil
+}
+
+// scalar reads one pragma value as text on the store connection.
+func (s *Store) scalar(query string) (string, error) {
+	var value any
+	if err := s.db.QueryRowContext(context.Background(), query).Scan(&value); err != nil {
+		return "", err
+	}
+	switch typed := value.(type) {
+	case string:
+		return typed, nil
+	case []byte:
+		return string(typed), nil
+	case int64:
+		return strconv.FormatInt(typed, 10), nil
+	case float64:
+		return strconv.FormatFloat(typed, 'f', -1, 64), nil
+	case nil:
+		return "", nil
+	default:
+		return "", storeError(StoreOpenFailed)
+	}
+}
+
+func chainErrorKind(err error) StoreErrorKind {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return StoreBusy
+	}
+	return StoreNotJournal
+}
+
+func nullableText(value sql.NullString) *string {
+	if !value.Valid {
+		return nil
+	}
+	text := value.String
+	return &text
+}
+
+func resolveJournalMode(mode leaf.SqliteJournalMode) (leaf.SqliteJournalMode, error) {
+	switch mode {
+	case "":
+		return leaf.SqliteJournalWAL, nil
+	case leaf.SqliteJournalDelete, leaf.SqliteJournalTruncate, leaf.SqliteJournalPersist, leaf.SqliteJournalWAL:
+		return mode, nil
+	case leaf.SqliteJournalOff, leaf.SqliteJournalMemory:
+		return "", storeError(StoreUnsafeMode)
+	default:
+		return "", storeError(StoreUnsafeMode)
+	}
+}
+
+func checkPath(path string, create bool) error {
+	info, err := os.Lstat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		if !create {
+			return storeError(StoreNotFound)
+		}
+		return nil
+	case err != nil:
+		return storeError(StoreOpenFailed)
+	case info.Mode()&os.ModeSymlink != 0:
+		return storeError(StoreSymlink)
+	case !info.Mode().IsRegular():
+		return storeError(StoreNotRegular)
+	default:
+		return nil
+	}
+}
+
+// connectionDSN puts every setting in the DSN, so each pooled connection applies it.
+func connectionDSN(path string, mode leaf.SqliteJournalMode, opts Options) string {
+	busy := strconv.FormatInt(busyTimeoutMs(opts.BusyTimeoutMs), 10)
+	fileMode := "rw"
+	if opts.Create {
+		fileMode = "rwc"
+	}
+	query := url.Values{}
+	query.Set("mode", fileMode)
+	query.Set("_txlock", "immediate")
+	query.Add("_pragma", "busy_timeout("+busy+")")
+	query.Add("_pragma", "journal_mode("+string(mode)+")")
+	query.Add("_pragma", "foreign_keys("+boolText(opts.ForeignKeys)+")")
+	query.Add("_pragma", "synchronous(FULL)")
+	query.Add("_pragma", "trusted_schema(0)")
+	location := url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
+	location.RawQuery = query.Encode()
+	return location.String()
+}
+
+func busyTimeoutMs(value float64) int64 {
+	if value <= 0 {
+		return defaultBusyMs
+	}
+	rounded := int64(math.Round(value))
+	if rounded > maxBusyMs {
+		return maxBusyMs
+	}
+	return rounded
+}
+
+func boolText(value bool) string {
+	if value {
+		return "1"
+	}
+	return "0"
+}

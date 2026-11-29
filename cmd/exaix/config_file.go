@@ -22,7 +22,7 @@ const (
 )
 
 // configFileCheckWords are the arguments that select the configuration check.
-func configFileCheckWords() []string { return []string{"exactl", "config", "check-file"} }
+func configFileCheckWords() []string { return []string{exactlWord, "config", "check-file"} }
 
 func isConfigFileCheck(args []string) bool {
 	words := configFileCheckWords()

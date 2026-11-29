@@ -22,7 +22,7 @@ const (
 )
 
 // factoryFoldWords are the arguments that select the Factory snapshot fold.
-func factoryFoldWords() []string { return []string{"exactl", "factory", "fold"} }
+func factoryFoldWords() []string { return []string{exactlWord, "factory", "fold"} }
 
 func isFactoryFold(args []string) bool {
 	words := factoryFoldWords()

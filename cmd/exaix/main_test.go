@@ -2,16 +2,24 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	// The test builds hostile and tampered journal files.
+	_ "modernc.org/sqlite"
+
+	"github.com/dostark/exaix-go/internal/platform/journalstore"
 )
 
 const (
@@ -317,5 +325,199 @@ func TestRoleDispatchIsUnchanged(t *testing.T) {
 	}
 	if got := runExaix(t, binary); got.code != wantUsage || !strings.Contains(got.stderr, "usage:") {
 		t.Errorf("no arguments: exit %d, stderr %q, want exit 2 and usage", got.code, got.stderr)
+	}
+}
+
+const (
+	journalFixtureDir = "../../internal/platform/journalstore/testdata/reference"
+	journalFixtureDB  = "ts_journal.db"
+	journalManifest   = "ts_journal.json"
+	journalRowQuery   = "SELECT id FROM activity WHERE row_hash IS NOT NULL ORDER BY rowid LIMIT 1 OFFSET ?"
+)
+
+type journalManifestFile struct {
+	Expected struct {
+		OK             bool  `json:"ok"`
+		RowsChecked    int64 `json:"rows_checked"`
+		UnhashedPrefix int64 `json:"unhashed_prefix"`
+	} `json:"expected"`
+}
+
+// copyJournal copies the recorded TS journal into a temporary directory.
+func copyJournal(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(journalFixtureDir, journalFixtureDB))
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), journalFixtureDB)
+	if err = os.WriteFile(target, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return target
+}
+
+// journalID returns the id of the nth hashed row, counted from zero.
+func journalID(t *testing.T, path string, index int) string {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	var id string
+	if err = db.QueryRowContext(context.Background(), journalRowQuery, index).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// mutateJournal changes one row, checkpoints the WAL and closes the file.
+func mutateJournal(t *testing.T, path, statement string, args ...any) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ExecContext(context.Background(), statement, args...); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	if _, err = db.ExecContext(context.Background(), "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func runVerify(t *testing.T, args ...string) result {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	code := run(append([]string{"exactl", "log", "verify"}, args...), &stdout, &stderr)
+	return result{code: code, stdout: stdout.String(), stderr: stderr.String()}
+}
+
+func TestLogVerifyReadsTypeScriptJournal(t *testing.T) {
+	binary := buildBinary(t)
+	manifestBytes, err := os.ReadFile(filepath.Join(journalFixtureDir, journalManifest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest journalManifestFile
+	if err = json.Unmarshal(manifestBytes, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	intact := copyJournal(t)
+	got := runExaix(t, binary, "exactl", "log", "verify", "--db", intact)
+	wantStdout := fmt.Sprintf(
+		"OK: %t\nRows checked: %d\nUnverifiable prefix: %d\nFirst broken row: -\n",
+		manifest.Expected.OK, manifest.Expected.RowsChecked, manifest.Expected.UnhashedPrefix,
+	)
+	if got.code != wantOK || got.stdout != wantStdout || got.stderr != "" {
+		t.Fatalf("intact journal: code %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
+	}
+
+	changed := copyJournal(t)
+	changedID := journalID(t, changed, 2)
+	mutateJournal(t, changed, "UPDATE activity SET payload = ? WHERE id = ?", `{"a":2}`, changedID)
+	got = runExaix(t, binary, "exactl", "log", "verify", "--db", changed)
+	if got.code != exitInvalid || !strings.Contains(got.stdout, "OK: false") ||
+		!strings.Contains(got.stdout, "First broken row: "+changedID) ||
+		!strings.Contains(got.stderr, integrityFailedPrefix+changedID) {
+		t.Fatalf("changed payload: code %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
+	}
+
+	broken := copyJournal(t)
+	brokenID := journalID(t, broken, 7)
+	mutateJournal(t, broken, "UPDATE activity SET row_hash = NULL WHERE id = ?", brokenID)
+	got = runExaix(t, binary, "exactl", "log", "verify", "--db", broken)
+	if got.code != exitInvalid || !strings.Contains(got.stdout, "First broken row: "+brokenID) ||
+		!strings.Contains(got.stderr, integrityFailedPrefix+brokenID) {
+		t.Fatalf("NULL hash: code %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
+	}
+}
+
+func TestLogVerifyRejectsMalformedArguments(t *testing.T) {
+	cases := map[string][]string{
+		"missing":  {},
+		"empty":    {"--db", ""},
+		"repeated": {"--db", "one.db", "--db", "two.db"},
+		"extra":    {"--db", "one.db", "extra"},
+	}
+	for name, args := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := runVerify(t, args...)
+			if got.code != wantUsage || !strings.Contains(got.stderr, logVerifyUsageText) {
+				t.Fatalf("code %d, stderr %q", got.code, got.stderr)
+			}
+		})
+	}
+}
+
+func TestLogVerifyRejectsUnusableFiles(t *testing.T) {
+	dir := t.TempDir()
+	valid := copyJournal(t)
+	link := filepath.Join(dir, "link.db")
+	if err := os.Symlink(valid, link); err != nil {
+		t.Fatal(err)
+	}
+	empty := filepath.Join(dir, "empty.db")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(dir, "missing.db")
+	cases := map[string]struct {
+		path string
+		kind string
+	}{
+		"missing":     {path: missing, kind: string(journalstore.StoreNotFound)},
+		"directory":   {path: dir, kind: string(journalstore.StoreNotRegular)},
+		"symlink":     {path: link, kind: string(journalstore.StoreSymlink)},
+		"not_journal": {path: empty, kind: string(journalstore.StoreNotJournal)},
+	}
+	for name, test := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := runVerify(t, "--db", test.path)
+			if got.code != wantInvalid || got.stdout != "" {
+				t.Fatalf("code %d, stdout %q", got.code, got.stdout)
+			}
+			if !strings.Contains(got.stderr, storeErrorPrefix+test.kind) {
+				t.Fatalf("stderr %q, want kind %q", got.stderr, test.kind)
+			}
+			if strings.Contains(got.stderr, dir) {
+				t.Fatalf("stderr leaks the host path: %q", got.stderr)
+			}
+		})
+	}
+	if _, err := os.Stat(missing); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal("the missing file was created")
+	}
+}
+
+func TestLogVerifyRefusesActivityView(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "view.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	statements := []string{
+		"CREATE TABLE base (id TEXT, trace_id TEXT, actor TEXT, action_type TEXT, timestamp DATETIME, " +
+			"payload TEXT, prev_hash TEXT, row_hash TEXT)",
+		"CREATE VIEW activity AS SELECT * FROM base",
+	}
+	for _, statement := range statements {
+		if _, err = db.ExecContext(context.Background(), statement); err != nil {
+			_ = db.Close()
+			t.Fatal(err)
+		}
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got := runVerify(t, "--db", path)
+	if got.code != wantInvalid || !strings.Contains(got.stderr, storeErrorPrefix+string(journalstore.StoreNotJournal)) {
+		t.Fatalf("code %d, stderr %q", got.code, got.stderr)
 	}
 }

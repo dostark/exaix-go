@@ -199,3 +199,33 @@ func TestLayercheckRejectsMultipleTimeAliases(t *testing.T) {
 		}
 	}
 }
+
+func TestSQLiteDriverBoundary(t *testing.T) {
+	const boundary = "allowed only in internal/platform/journalstore"
+	for _, item := range []violation{
+		{
+			name: "root platform", fixture: "sqlite_driver_platform",
+			want: diagnostic{"internal/platform/driver.go", "sqlite-driver", boundary},
+		},
+		{
+			name: "layer one", fixture: "sqlite_driver_l1",
+			want: diagnostic{"internal/core/l1/driver.go", "sqlite-driver", boundary},
+		},
+		{
+			name: "command production", fixture: "sqlite_driver_cmd",
+			want: diagnostic{"cmd/exaix/driver.go", "sqlite-driver", "allowed only in internal/platform/journalstore"},
+		},
+	} {
+		t.Run(item.name, func(t *testing.T) { checkViolation(t, item) })
+	}
+	for _, fixture := range []string{"allowed_sqlite_store", "allowed_sqlitequal", "allowed_cmd_test"} {
+		t.Run("allowed "+fixture, func(t *testing.T) {
+			mod := copyFixture(t, fixture)
+			for _, target := range targets() {
+				if items := moduleDiagnostics(mod, target); len(items) != 0 {
+					t.Errorf("%s/%s: allowed fixture produced %v", target.goos, target.goarch, items)
+				}
+			}
+		})
+	}
+}

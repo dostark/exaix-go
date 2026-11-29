@@ -254,7 +254,26 @@ func importDiagnostics(module module, relativeDir, relativeFile, importPath stri
 	if importPath == "C" && !isUnderPath(relativeDir, "cmd/exaix_native") {
 		items = append(items, diagnostic{relativeFile, "cgo", `import "C" is allowed only under cmd/exaix_native`})
 	}
+	if isSQLiteDriver(importPath) && !sqliteDriverAllowed(relativeDir, relativeFile) {
+		items = append(items, diagnostic{
+			relativeFile, "sqlite-driver",
+			"the SQLite driver is allowed only in internal/platform/journalstore: " + importPath,
+		})
+	}
 	return items
+}
+
+func isSQLiteDriver(importPath string) bool {
+	return importPath == "modernc.org/sqlite" || strings.HasPrefix(importPath, "modernc.org/sqlite/")
+}
+
+// sqliteDriverAllowed permits the driver in the journal store, the qualification tool,
+// and cmd/exaix test setup.
+func sqliteDriverAllowed(directory, filename string) bool {
+	if isUnderPath(directory, "internal/platform/journalstore") || isUnderPath(directory, "tools/sqlitequal") {
+		return true
+	}
+	return directory == "cmd/exaix" && strings.HasSuffix(filename, "_test.go")
 }
 
 func isUnderPath(path, prefix string) bool {
