@@ -85,6 +85,9 @@ Factory state uses **two stores** and **zero mutable database tables**:
 - **Numeric defaults:** absent token counts are `0`; absent cost is `0` while explicit null cost is `NULL`; absent cache columns are `NULL`.
 - **Hash chain:** `row_hash` is lowercase SHA-256 of `prev_hash`, `id`, `trace_id`, `actor`, `action_type`, `timestamp` and `sha256(payload)` joined by `\n` (no trailing newline). The first row has an empty `prev_hash`.
 - **Typed events:** `l1.EncodeFactoryJournalEvent` sets `action_type` to the event type; `l1.EncodeSecurityJournalEvent` sets `action_type` to `factory.security.evaluated`. Both place correlation in `trace_id` and scope in `target`.
+- **Synchronous store:** `journalstore.Store.AppendInputs` and `Store.Append` read the head and insert inside one `BEGIN IMMEDIATE` transaction. The ack (`l1.JournalAck` or `l1.AuditReceipt`) arrives only after COMMIT.
+- **Head-linked sink:** `l1.AuditSink.Append` links the record to the head, recomputes the row hash and returns the committed `PrevHash` and `Digest`. `TrustedDispatch.ReleaseAfterAudit` releases the effect only when the receipt binds the record.
+- **Single-use transaction:** `Store.WithWriteTx` runs `RunEvents`, the pure decision rule and `AppendFactoryEvents` in one transaction. `AppendFactoryEvents` sets the trace to the run, and `RunEvents` reads only the closed Factory transition set.
 
 ## Factory data types
 

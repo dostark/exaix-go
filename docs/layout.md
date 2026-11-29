@@ -9,6 +9,7 @@ The reserved trees are:
 | `internal/core/l0`     | May import lower internal packages except `internal/core/l1` and `internal/platform`, and `golang.org/x/text/unicode/norm`. Imports no `os`, `net`, `os/exec` or `syscall`. |
 | `internal/core/l1`     | May use the lower layers. It reads platform state only through interfaces that it declares. It imports no host package and reads no wall clock. |
 | `internal/platform`    | The only tree besides `cmd` that imports host packages and reads the wall clock. It implements the Layer 1 interfaces. |
+| `internal/platform/journalstore` | The only package that imports the SQLite driver. It imports `internal/core/l1`; `l1` never imports it. |
 | `cmd/exaix_native`     | The only package tree that may contain `import "C"`.                                        |
 
 ## Why this layout
@@ -154,6 +155,17 @@ in `Failed` with a reason and not loaded.
 
 Two limits hold also for a local agent: a load reads at most `MaxContextFiles` files, and the platform reads at most
 `MaxContextFileBytes` from one file. A cut never splits a character that needs two UTF-16 units.
+
+## The journal store
+
+`internal/platform/journalstore` owns the SQLite journal. It is a subpackage of `internal/platform` because Layer 1
+already imports the root `internal/platform`; a root-package import of `l1` would be a cycle. The subpackage imports
+`l1` for the row types and the chain hash, and `l1` never imports the subpackage.
+
+The package is the only importer of `modernc.org/sqlite`. `depguard` and `tools/layercheck` allow the driver there,
+in the qualification tool and in `cmd/exaix` test setup. They refuse it in the root `internal/platform`,
+`internal/core/l1` and command production code. It owns `Open`, `ChainRows`, `CheckSchema`, `EnsureSchema`,
+`AppendInputs`, `Append` and `WithWriteTx`.
 
 ## Managed roots
 

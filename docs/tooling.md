@@ -360,6 +360,34 @@ $ exaix exactl factory fold snapshot.json
 
 An invalid snapshot reports `invalid_snapshot` with field paths and stable codes, or `invalid_transition` for an illegal state move. A read failure reports a `read_` code. Diagnostics hold no authored value, no host path and no error message.
 
+## Journal verify
+
+`exaix exactl log verify --db <path>` verifies one journal file and appends the outcome. It opens the file with
+`journalstore.Open`, which refuses a missing file, a symlink, a non-regular file, the `off` and `memory` journal
+modes, and an `activity` that is not an ordinary table. It checks the logical schema, reads the chain with
+`CAST(timestamp AS TEXT)`, verifies it with `l1.VerifyJournalChain`, and appends `journal.integrity.verified` or
+`journal.integrity.failed` in one `BEGIN IMMEDIATE` transaction linked to the head.
+
+```text
+$ exaix exactl log verify --db .exa/journal.db
+OK: true
+Rows checked: 8
+Unverifiable prefix: 2
+First broken row: -
+```
+
+| Exit status | Meaning | Output |
+| --- | --- | --- |
+| 0 | The chain verifies. | The four report lines on standard output. |
+| 1 | The store refuses the file or the append fails. | `journal store error: <kind>` on standard error; no report. |
+| 2 | The command line is malformed. | A usage message on standard error. |
+| 6 | The chain is broken. | The report on standard output and `Journal integrity FAILED at row <id>` on standard error. |
+
+The store error kinds are `not_found`, `not_regular`, `symlink`, `unsafe_mode`, `open_failed`, `not_journal`,
+`schema_refused`, `busy` and `write_failed`. `Error()` returns the kind only: never a driver message or a host path.
+An acknowledgment means a committed transaction under `synchronous = FULL`. `journal.append` is logged on every
+commit, and `journal.append.refused` is logged with its cause on a refused record.
+
 ## Core Layer 1 replay cases
 
 [internal/core/l1/testdata/reference/core_l1_cases.json](../internal/core/l1/testdata/reference/core_l1_cases.json) holds the unpublished

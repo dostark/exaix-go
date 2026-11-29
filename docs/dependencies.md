@@ -75,6 +75,9 @@ of the selection. The full report is [sqlite_driver.json](../port/decisions/sqli
   standard library has no NFKC. The package is the only use of the module.
 - **Logging:** use standard-library `log/slog` from the pinned distribution. No external
   logging module is added.
+- **SQLite:** use `modernc.org/sqlite` for the journal store. It is the only CGO-free
+  driver that passed the qualification checks, including native FTS5. `internal/platform/journalstore`
+  is the only importer, and the driver stays out of every other package.
 
 ## Rejected alternatives
 
