@@ -88,3 +88,29 @@ func TestReleaseAfterAuditReleasesOnRealJournal(t *testing.T) {
 		t.Fatalf("the extended chain did not verify: %+v", verified)
 	}
 }
+
+func TestReleaseAfterAuditDoesNotReleaseWithoutAck(t *testing.T) {
+	adapter, _ := newReleaseFixture(t)
+	path, _ := copyJournalFixture(t)
+	store, err := journalstore.Open(path, journalstore.Options{
+		JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true, Create: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	order := []string{}
+	effect := &recordingEffect{order: &order}
+	_, err = adapter.ReleaseAfterAudit(t.Context(), releaseTime(), l1.ProtectedEffect{
+		Operation: releaseOperation, Identity: "effect-1", Lease: &recordingLease{order: &order}, Apply: effect.Apply,
+	}, store)
+	category, ok := l1.IsReleaseError(err)
+	if !ok || category != l1.ReleaseRejectedSink {
+		t.Fatalf("got %v, want a sink refusal", err)
+	}
+	if effect.applied {
+		t.Fatal("a failed append released the effect")
+	}
+}
