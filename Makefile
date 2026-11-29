@@ -6,7 +6,7 @@ TARGETS := linux/amd64 linux/arm64 darwin/arm64 windows/amd64
 HOOKS := $(shell git rev-parse --path-format=absolute --git-path hooks 2>/dev/null)
 VULN_DB ?= https://vuln.go.dev
 
-.PHONY: docs-update check ci check-index fmt agentsdoc docs-check pkgdoc layercheck conformance inventory inventory-close parsers vet tidy lint lint-version vuln test build stub hooks
+.PHONY: docs-update check ci check-index fmt agentsdoc docs-check pkgdoc layercheck conformance sqlitequal inventory inventory-close parsers vet tidy lint lint-version vuln test build stub hooks
 
 check: check-index fmt agentsdoc layercheck docs-check pkgdoc conformance inventory inventory-close parsers vet tidy lint vuln test build stub
 
@@ -50,6 +50,9 @@ layercheck:
 
 conformance:
 	@GOWORK=off $(GO) run ./tools/conformance
+
+sqlitequal:
+	@cd tools/sqlitequal && GOWORK=off $(GO) run . -report=../../port/decisions/sqlite_driver.json
 
 inventory:
 	@GOWORK=off $(GO) run ./tools/inventory -mode=classify

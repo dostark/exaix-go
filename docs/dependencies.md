@@ -21,6 +21,35 @@ parser libraries above. The `default` rule in `.golangci.yml` enforces the list 
 The `l0` rule replaces the `default` rule for `internal/core/l0`. It also allows
 `golang.org/x/text/unicode/norm`.
 
+## SQLite driver
+
+The journal store uses `modernc.org/sqlite v1.63.0` (BSD-3-Clause). It is the only
+CGO-free driver that passed every qualification check, including native FTS5 support
+that the later memory port needs. The module enters `go.mod` and the `depguard`
+allow-list with the store.
+
+`tools/sqlitequal` measured both candidates on linux/amd64 with `CGO_ENABLED=0`,
+`synchronous = FULL` and `_txlock = immediate`:
+
+| Check | `modernc.org/sqlite v1.63.0` | `github.com/ncruces/go-sqlite3 v0.38.1` |
+| --- | --- | --- |
+| Checks passed | 12 of 12 | 11 of 12 |
+| FTS5 | native | needs `ext/fts5` registration per connection |
+| 1,000 appends | 613 rows/s | 629 rows/s |
+| 100,000-row read | 37 ms | 39 ms |
+| Binary size, four D17 targets | 9.59–9.93 MB | 12.52–13.18 MB |
+| Two writers, `BEGIN IMMEDIATE` | pass | pass |
+| Kill between INSERT and COMMIT | pass, no partial row | pass, no partial row |
+| `govulncheck` | no reachable vulnerability | no reachable vulnerability |
+
+Both drivers decode a `DATETIME` column to `time.Time` on a plain read. The journal
+reader must select `CAST(timestamp AS TEXT)` to keep the exact stored text that the
+row hash covers.
+
+Rejected alternative: `github.com/ncruces/go-sqlite3`. Its default build has no FTS5
+module, and its binaries are about 30% larger. Its append rate was within run variance
+of the selection. The full report is [sqlite_driver.json](../port/decisions/sqlite_driver.json).
+
 ## Decision
 
 - **YAML:** use `goccy/go-yaml`. The schema entry point accepts a single UTF-8 document.

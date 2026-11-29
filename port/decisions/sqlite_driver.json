@@ -1,0 +1,373 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-11-29T18:26:04Z",
+  "platform": "linux/amd64",
+  "go_version": "go1.27.4",
+  "decision": "modernc.org/sqlite",
+  "drivers": [
+    {
+      "module": "modernc.org/sqlite",
+      "version": "v1.63.0",
+      "checks": [
+        {
+          "name": "fixture_read",
+          "status": "pass",
+          "detail": "10 rows read byte for byte; CAST and plain timestamps agree"
+        },
+        {
+          "name": "wal_two_writers",
+          "status": "pass",
+          "detail": "two immediate writers committed in turn",
+          "metrics": {
+            "rows": 2
+          }
+        },
+        {
+          "name": "busy_timeout_zero",
+          "status": "pass",
+          "detail": "the second writer failed with the lock held"
+        },
+        {
+          "name": "busy_timeout_5000",
+          "status": "pass",
+          "detail": "the second writer waited and committed",
+          "metrics": {
+            "wait_ms": 336
+          }
+        },
+        {
+          "name": "dsn_pragmas",
+          "status": "pass",
+          "detail": "five settings read back on two connections",
+          "metrics": {
+            "settings": {
+              "first.busy_timeout": "5000",
+              "first.foreign_keys": "1",
+              "first.journal_mode": "wal",
+              "first.synchronous": "2",
+              "first.trusted_schema": "0",
+              "second.busy_timeout": "5000",
+              "second.foreign_keys": "1",
+              "second.journal_mode": "wal",
+              "second.synchronous": "2",
+              "second.trusted_schema": "0"
+            }
+          }
+        },
+        {
+          "name": "immediate_txlock",
+          "status": "pass",
+          "detail": "the transaction held the write lock from BEGIN"
+        },
+        {
+          "name": "kill_between_insert_commit",
+          "status": "pass",
+          "detail": "integrity_check is ok and no partial row remained",
+          "metrics": {
+            "rows": 0
+          }
+        },
+        {
+          "name": "fts5",
+          "status": "pass",
+          "detail": "a virtual FTS5 table matched one row"
+        },
+        {
+          "name": "append_rate_1000",
+          "status": "pass",
+          "detail": "1000 single-row transactions committed",
+          "metrics": {
+            "rows_per_s": 613.4593553071591,
+            "total_ms": 1630,
+            "us_per_row": 1630.099
+          }
+        },
+        {
+          "name": "chain_read_100000",
+          "status": "pass",
+          "detail": "100000 rows read in rowid order",
+          "metrics": {
+            "digest": "23a1aab761660e57b5db1b31038197825f757cd424c57b0f61b0265c9ec41c02",
+            "read_ms": 37,
+            "rows_per_s": 2649460.645322241
+          }
+        },
+        {
+          "name": "vulnerabilities",
+          "status": "pass",
+          "detail": "govulncheck found no vulnerabilities reachable from the command"
+        },
+        {
+          "name": "build_size",
+          "status": "pass",
+          "detail": "every D17 target built with CGO disabled",
+          "metrics": {
+            "bytes": {
+              "darwin/arm64": 9591842,
+              "linux/amd64": 9926349,
+              "linux/arm64": 9650281,
+              "windows/amd64": 9699840
+            }
+          }
+        }
+      ],
+      "builds": [
+        {
+          "target": "linux/amd64",
+          "status": "pass",
+          "bytes": 9926349,
+          "detail": "CGO_ENABLED=0 build"
+        },
+        {
+          "target": "linux/arm64",
+          "status": "pass",
+          "bytes": 9650281,
+          "detail": "CGO_ENABLED=0 build"
+        },
+        {
+          "target": "darwin/arm64",
+          "status": "pass",
+          "bytes": 9591842,
+          "detail": "CGO_ENABLED=0 build"
+        },
+        {
+          "target": "windows/amd64",
+          "status": "pass",
+          "bytes": 9699840,
+          "detail": "CGO_ENABLED=0 build"
+        }
+      ],
+      "modules": [
+        "github.com/dchest/siphash v1.2.3",
+        "github.com/dustin/go-humanize v1.1.0",
+        "github.com/google/go-cmdtest v0.4.1-0.20220921163831-55ab3332a786",
+        "github.com/google/go-cmp v0.6.0",
+        "github.com/google/pprof v0.0.0-20261016150608-1facf8f91b50",
+        "github.com/google/renameio v0.1.0",
+        "github.com/google/uuid v1.6.0",
+        "github.com/hashicorp/golang-lru/v2 v2.0.7",
+        "github.com/mattn/go-isatty v0.0.24",
+        "github.com/ncruces/go-sqlite3 v0.38.1",
+        "github.com/ncruces/go-sqlite3-wasm/v6 v6.7.35401",
+        "github.com/ncruces/go-strftime v1.1.0",
+        "github.com/ncruces/julianday v1.0.0",
+        "github.com/ncruces/sort v1.0.3",
+        "github.com/ncruces/wasm2go v0.4.22",
+        "github.com/ncruces/wbt v1.0.0",
+        "github.com/psanford/httpreadat v0.1.0",
+        "github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec",
+        "github.com/segmentio/go-hll v1.0.1",
+        "github.com/twmb/murmur3 v1.2.2",
+        "github.com/yuin/goldmark v1.4.13",
+        "golang.org/x/crypto v0.59.0",
+        "golang.org/x/mod v0.43.0",
+        "golang.org/x/net v0.63.0",
+        "golang.org/x/sync v0.25.0",
+        "golang.org/x/sys v0.50.0",
+        "golang.org/x/telemetry v0.0.0-20261116191925-e77a43154acb",
+        "golang.org/x/text v0.44.0",
+        "golang.org/x/tools v0.53.0",
+        "golang.org/x/tools/go/expect v0.1.1-deprecated",
+        "golang.org/x/tools/go/packages/packagestest v0.1.1-deprecated",
+        "golang.org/x/vuln v1.10.0",
+        "lukechampine.com/adiantum v1.1.1",
+        "modernc.org/cc/v4 v4.30.6-0.20261101114202-1b9d1a076f6b",
+        "modernc.org/ccgo/v4 v4.38.1",
+        "modernc.org/fileutil v1.4.0",
+        "modernc.org/gc/v2 v2.6.5",
+        "modernc.org/gc/v3 v3.2.0",
+        "modernc.org/goabi0 v0.2.0",
+        "modernc.org/libc v1.80.1",
+        "modernc.org/mathutil v1.7.1",
+        "modernc.org/memory v1.12.1",
+        "modernc.org/opt v0.2.0",
+        "modernc.org/sortutil v1.2.1",
+        "modernc.org/sqlite v1.63.0",
+        "modernc.org/strutil v1.2.1",
+        "modernc.org/token v1.1.0"
+      ]
+    },
+    {
+      "module": "github.com/ncruces/go-sqlite3",
+      "version": "v0.38.1",
+      "checks": [
+        {
+          "name": "fixture_read",
+          "status": "pass",
+          "detail": "10 rows read byte for byte; CAST and plain timestamps agree"
+        },
+        {
+          "name": "wal_two_writers",
+          "status": "pass",
+          "detail": "two immediate writers committed in turn",
+          "metrics": {
+            "rows": 2
+          }
+        },
+        {
+          "name": "busy_timeout_zero",
+          "status": "pass",
+          "detail": "the second writer failed with the lock held"
+        },
+        {
+          "name": "busy_timeout_5000",
+          "status": "pass",
+          "detail": "the second writer waited and committed",
+          "metrics": {
+            "wait_ms": 307
+          }
+        },
+        {
+          "name": "dsn_pragmas",
+          "status": "pass",
+          "detail": "five settings read back on two connections",
+          "metrics": {
+            "settings": {
+              "first.busy_timeout": "5000",
+              "first.foreign_keys": "1",
+              "first.journal_mode": "wal",
+              "first.synchronous": "2",
+              "first.trusted_schema": "0",
+              "second.busy_timeout": "5000",
+              "second.foreign_keys": "1",
+              "second.journal_mode": "wal",
+              "second.synchronous": "2",
+              "second.trusted_schema": "0"
+            }
+          }
+        },
+        {
+          "name": "immediate_txlock",
+          "status": "pass",
+          "detail": "the transaction held the write lock from BEGIN"
+        },
+        {
+          "name": "kill_between_insert_commit",
+          "status": "pass",
+          "detail": "integrity_check is ok and no partial row remained",
+          "metrics": {
+            "rows": 0
+          }
+        },
+        {
+          "name": "fts5",
+          "status": "fail",
+          "detail": "CREATE VIRTUAL TABLE docs USING fts5(body): sqlite3: SQL logic error: no such module: fts5"
+        },
+        {
+          "name": "append_rate_1000",
+          "status": "pass",
+          "detail": "1000 single-row transactions committed",
+          "metrics": {
+            "rows_per_s": 629.4862858103418,
+            "total_ms": 1588,
+            "us_per_row": 1588.596
+          }
+        },
+        {
+          "name": "chain_read_100000",
+          "status": "pass",
+          "detail": "100000 rows read in rowid order",
+          "metrics": {
+            "digest": "23a1aab761660e57b5db1b31038197825f757cd424c57b0f61b0265c9ec41c02",
+            "read_ms": 39,
+            "rows_per_s": 2509421.4975414444
+          }
+        },
+        {
+          "name": "vulnerabilities",
+          "status": "pass",
+          "detail": "govulncheck found no vulnerabilities reachable from the command"
+        },
+        {
+          "name": "build_size",
+          "status": "pass",
+          "detail": "every D17 target built with CGO disabled",
+          "metrics": {
+            "bytes": {
+              "darwin/arm64": 12519682,
+              "linux/amd64": 12832340,
+              "linux/arm64": 12748366,
+              "windows/amd64": 13177344
+            }
+          }
+        }
+      ],
+      "builds": [
+        {
+          "target": "linux/amd64",
+          "status": "pass",
+          "bytes": 12832340,
+          "detail": "CGO_ENABLED=0 build"
+        },
+        {
+          "target": "linux/arm64",
+          "status": "pass",
+          "bytes": 12748366,
+          "detail": "CGO_ENABLED=0 build"
+        },
+        {
+          "target": "darwin/arm64",
+          "status": "pass",
+          "bytes": 12519682,
+          "detail": "CGO_ENABLED=0 build"
+        },
+        {
+          "target": "windows/amd64",
+          "status": "pass",
+          "bytes": 13177344,
+          "detail": "CGO_ENABLED=0 build"
+        }
+      ],
+      "modules": [
+        "github.com/dchest/siphash v1.2.3",
+        "github.com/dustin/go-humanize v1.1.0",
+        "github.com/google/go-cmdtest v0.4.1-0.20220921163831-55ab3332a786",
+        "github.com/google/go-cmp v0.6.0",
+        "github.com/google/pprof v0.0.0-20261016150608-1facf8f91b50",
+        "github.com/google/renameio v0.1.0",
+        "github.com/google/uuid v1.6.0",
+        "github.com/hashicorp/golang-lru/v2 v2.0.7",
+        "github.com/mattn/go-isatty v0.0.24",
+        "github.com/ncruces/go-sqlite3 v0.38.1",
+        "github.com/ncruces/go-sqlite3-wasm/v6 v6.7.35401",
+        "github.com/ncruces/go-strftime v1.1.0",
+        "github.com/ncruces/julianday v1.0.0",
+        "github.com/ncruces/sort v1.0.3",
+        "github.com/ncruces/wasm2go v0.4.22",
+        "github.com/ncruces/wbt v1.0.0",
+        "github.com/psanford/httpreadat v0.1.0",
+        "github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec",
+        "github.com/segmentio/go-hll v1.0.1",
+        "github.com/twmb/murmur3 v1.2.2",
+        "github.com/yuin/goldmark v1.4.13",
+        "golang.org/x/crypto v0.59.0",
+        "golang.org/x/mod v0.43.0",
+        "golang.org/x/net v0.63.0",
+        "golang.org/x/sync v0.25.0",
+        "golang.org/x/sys v0.50.0",
+        "golang.org/x/telemetry v0.0.0-20261116191925-e77a43154acb",
+        "golang.org/x/text v0.44.0",
+        "golang.org/x/tools v0.53.0",
+        "golang.org/x/tools/go/expect v0.1.1-deprecated",
+        "golang.org/x/tools/go/packages/packagestest v0.1.1-deprecated",
+        "golang.org/x/vuln v1.10.0",
+        "lukechampine.com/adiantum v1.1.1",
+        "modernc.org/cc/v4 v4.30.6-0.20261101114202-1b9d1a076f6b",
+        "modernc.org/ccgo/v4 v4.38.1",
+        "modernc.org/fileutil v1.4.0",
+        "modernc.org/gc/v2 v2.6.5",
+        "modernc.org/gc/v3 v3.2.0",
+        "modernc.org/goabi0 v0.2.0",
+        "modernc.org/libc v1.80.1",
+        "modernc.org/mathutil v1.7.1",
+        "modernc.org/memory v1.12.1",
+        "modernc.org/opt v0.2.0",
+        "modernc.org/sortutil v1.2.1",
+        "modernc.org/sqlite v1.63.0",
+        "modernc.org/strutil v1.2.1",
+        "modernc.org/token v1.1.0"
+      ]
+    }
+  ]
+}
