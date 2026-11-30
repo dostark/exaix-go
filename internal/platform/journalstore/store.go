@@ -32,6 +32,9 @@ const (
 	sqliteBusyCode   = 5
 	sqliteLockedCode = 6
 	sqliteReadOnly   = 8
+	sqlitePermission = 3
+	sqliteIOError    = 10
+	sqliteCantOpen   = 14
 	sqlitePrimary    = 0xff
 	chainQuery       = "SELECT id, trace_id, actor, action_type, CAST(timestamp AS TEXT), payload, " +
 		"prev_hash, row_hash FROM activity ORDER BY rowid"
@@ -272,8 +275,13 @@ func probeJournal(ctx context.Context, absolute string, busyMs float64) error {
 		query.Set("immutable", "1")
 	}
 	err := checkThrough(ctx, absolute, query, busyMs)
+	if !errors.Is(err, errNeedsRecovery) {
+		return err
+	}
+	err = checkThrough(ctx, absolute, url.Values{uriMode: {"rw"}}, busyMs)
 	if errors.Is(err, errNeedsRecovery) {
-		return checkThrough(ctx, absolute, url.Values{uriMode: {"rw"}}, busyMs)
+		// The recovery connection cannot write either.
+		return storeError(StoreOpenFailed)
 	}
 	return err
 }
@@ -289,10 +297,26 @@ func checkThrough(ctx context.Context, absolute string, query url.Values, busyMs
 	defer func() { _ = db.Close() }()
 	var objects int64
 	err = db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema").Scan(&objects)
-	if driverErr, ok := errors.AsType[*sqlite.Error](err); ok && driverErr.Code()&sqlitePrimary == sqliteReadOnly {
-		return errNeedsRecovery
+	if unreadable := accessFailure(err); unreadable != nil {
+		return unreadable
 	}
 	return checkSchema(ctx, db)
+}
+
+// accessFailure names a failure to reach the file. Any other result is left to the journal check.
+func accessFailure(err error) error {
+	driverErr, ok := errors.AsType[*sqlite.Error](err)
+	if !ok {
+		return nil
+	}
+	switch driverErr.Code() & sqlitePrimary {
+	case sqliteReadOnly:
+		return errNeedsRecovery
+	case sqlitePermission, sqliteIOError, sqliteCantOpen:
+		return storeError(StoreOpenFailed)
+	default:
+		return nil
+	}
 }
 
 func sideFileExists(path string) bool {
