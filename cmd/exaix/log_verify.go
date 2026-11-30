@@ -27,6 +27,7 @@ const (
 	storeErrorPrefix         = "journal store error: "
 	integrityFailedPrefix    = "Journal integrity FAILED at row "
 	emptyCell                = "-"
+	nullRowID                = "null" // how the pinned failure line names a row with a NULL id
 	dbOption                 = "--db"
 	dbOptionPrefix           = dbOption + "="
 	verifyReportFormat       = "OK: %t\nRows checked: %d\nUnverifiable prefix: %d\nFirst broken row: %s\n"
@@ -77,12 +78,12 @@ func runLogVerify(args []string, stdout, stderr io.Writer) int {
 		return writeStoreFailure(stderr, err)
 	}
 	result := l1.VerifyJournalChain(rows)
-	input, err := verifyOutcomeInput(result, time.Now())
-	if err != nil {
-		return writeLine(stderr, storeErrorPrefix+string(journalstore.StoreWriteFailed), exitFailure)
-	}
-	if _, err = store.AppendInputs(ctx, []l1.JournalInput{input}); err != nil {
-		return writeStoreFailure(stderr, err)
+	if err = appendOutcome(ctx, store, result); err != nil {
+		status := writeStoreFailure(stderr, err)
+		// A broken chain is reported even when its outcome cannot be appended, so damage is never hidden.
+		if result.OK {
+			return status
+		}
 	}
 	if !writeVerifyReport(stdout, result) {
 		return exitFailure
@@ -90,7 +91,25 @@ func runLogVerify(args []string, stdout, stderr io.Writer) int {
 	if result.OK {
 		return exitOK
 	}
-	return writeLine(stderr, integrityFailedPrefix+firstBroken(result), exitInvalid)
+	return writeLine(stderr, integrityFailedPrefix+failedRow(result), exitInvalid)
+}
+
+// appendOutcome journals one verification result.
+func appendOutcome(ctx context.Context, store l1.JournalAppender, result l0.JournalIntegrityResult) error {
+	input, err := verifyOutcomeInput(result, time.Now())
+	if err != nil {
+		return err
+	}
+	_, err = store.AppendInputs(ctx, []l1.JournalInput{input})
+	return err
+}
+
+// failedRow names the broken row as the pinned failure line does, which prints null for a NULL id.
+func failedRow(result l0.JournalIntegrityResult) string {
+	if result.FirstBrokenID == nil {
+		return nullRowID
+	}
+	return firstBroken(result)
 }
 
 // logVerifyPath accepts one --db option with a non-empty value.
@@ -109,10 +128,11 @@ func writeStoreFailure(stderr io.Writer, err error) int {
 }
 
 func storeFailureKind(err error) journalstore.StoreErrorKind {
-	if errors.Is(err, l1.ErrInvalidJournalInput) {
-		return journalstore.StoreWriteFailed
+	if storeErr, ok := errors.AsType[*journalstore.StoreError](err); ok {
+		return storeErr.Kind
 	}
-	return journalstore.KindOf(err)
+	// An outcome that cannot be built or linked is a failed write.
+	return journalstore.StoreWriteFailed
 }
 
 func writeVerifyReport(stdout io.Writer, result l0.JournalIntegrityResult) bool {
@@ -174,12 +194,32 @@ func verifyOutcomeInput(result l0.JournalIntegrityResult, now time.Time) (l1.Jou
 	}, nil
 }
 
-// validText replaces invalid UTF-8, as reading the stored text into a JavaScript string does.
+// validText replaces each maximal invalid sequence with one U+FFFD, as the UTF-8 decoder that reads the
+// stored text into a JavaScript string does.
 func validText(value *string) *string {
-	if value == nil {
-		return nil
+	if value == nil || utf8.ValidString(*value) {
+		return value
 	}
-	return new(strings.ToValidUTF8(*value, "\ufffd"))
+	var out strings.Builder
+	for rest := *value; rest != ""; {
+		char, size := utf8.DecodeRuneInString(rest)
+		if char == utf8.RuneError && size == 1 {
+			size = invalidLength(rest)
+		}
+		out.WriteRune(char)
+		rest = rest[size:]
+	}
+	return new(out.String())
+}
+
+// invalidLength is the length of the maximal subpart at the start of an invalid sequence: the lead byte and
+// each following byte that could still complete a character.
+func invalidLength(text string) int {
+	length := 1
+	for next := 2; next < utf8.UTFMax && next <= len(text) && !utf8.FullRuneInString(text[:next]); next++ {
+		length = next
+	}
+	return length
 }
 
 // newUUID returns a version 4 UUID from the platform random source.

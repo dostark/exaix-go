@@ -383,24 +383,29 @@ The command works in this order:
 2. It then opens the journal and sets write-ahead logging. This setting stays in the file.
 3. It reads the chain with `CAST(timestamp AS TEXT)` and verifies it with `l1.VerifyJournalChain`.
 4. It appends `journal.integrity.verified` or `journal.integrity.failed` in one `BEGIN IMMEDIATE` transaction
-   linked to the head. The command prints the report only after that commit.
+   linked to the head. For an intact chain the command prints the report only after that commit.
 
 An `activity` table is accepted only when its definition equals the pinned one, apart from letter case, spacing
 and comments. A unique index other than the primary key, or a trigger on the table in any letter case, is
 refused. A row is acknowledged only after the store reads its hash links back.
 
 A report or error line shows the broken row ID as it is, unless the ID holds a character that cannot be printed
-or invalid UTF-8. Such an ID is printed as a quoted ASCII string.
+or invalid UTF-8. Such an ID is printed as a quoted ASCII string. For a row with a NULL ID the report shows `-`
+and the failure line shows `null`.
+
+In the outcome payload each maximal invalid UTF-8 sequence of a stored value becomes one U+FFFD. The chain hash
+covers the stored bytes as they are.
 
 | Exit status | Meaning | Output |
 | --- | --- | --- |
 | 0 | The chain verifies. | The four report lines on standard output. |
-| 1 | The store refuses the file or the append fails. | One `journal store error: <kind>` line on standard error; no report. |
+| 1 | The store refuses the file, or the append fails for an intact chain. | One `journal store error: <kind>` line on standard error; no report. |
 | 2 | The command line is malformed. | A usage message on standard error. |
 | 6 | The chain is broken. | The report on standard output and `Journal integrity FAILED at row <id>` on standard error. |
 
-The command cannot append to a journal whose last row hash is not a lowercase SHA-256. It then exits 1 with
-`write_failed` and prints no report, although the chain is broken.
+A broken chain is always reported. When its outcome cannot be appended, for example because the last row hash
+is not a lowercase SHA-256, the command prints the report, writes the `journal store error: <kind>` line before
+the failure line, appends no row and exits 6.
 
 | Store error kind | Meaning |
 | --- | --- |

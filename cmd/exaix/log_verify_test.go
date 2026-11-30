@@ -10,8 +10,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
+	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/platform/journalstore"
 )
 
@@ -115,12 +117,25 @@ func TestLogVerifyLeavesRefusedFileUnchanged(t *testing.T) {
 	}
 }
 
+// An intact chain whose outcome cannot be appended prints no report and one error line.
 func TestLogVerifyStderrHoldsOneLine(t *testing.T) {
 	binary := buildBinary(t)
 	path := copyJournal(t)
-	mutateJournal(t, path, "UPDATE activity SET row_hash = 'NOTHEX' WHERE rowid = (SELECT max(rowid) FROM activity)")
+	holder, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = holder.Close() })
+	conn, err := holder.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if _, err = conn.ExecContext(t.Context(), "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
 	got := runExaix(t, binary, "exactl", "log", "verify", "--db", path)
-	want := storeErrorPrefix + string(journalstore.StoreWriteFailed) + "\n"
+	want := storeErrorPrefix + string(journalstore.StoreBusy) + "\n"
 	if got.code != wantInvalid || got.stderr != want || got.stdout != "" {
 		t.Fatalf("code %d, stdout %q, stderr %q, want only %q", got.code, got.stdout, got.stderr, want)
 	}
@@ -195,5 +210,90 @@ func TestLogVerifyRefusedWalFileKeepsItsBytes(t *testing.T) {
 		if readErr != nil || !bytes.Equal(data, want) {
 			t.Fatalf("%q changed: %v", suffix, readErr)
 		}
+	}
+}
+
+const lastRow = " WHERE rowid = (SELECT max(rowid) FROM activity)"
+
+// assertPinnedResult compares the verification of a damaged journal with the payload that the pinned
+// command recorded for the same damage.
+func assertPinnedResult(t *testing.T, path, caseName string) {
+	t.Helper()
+	store, err := journalstore.Open(path, journalstore.Options{ForeignKeys: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	rows, err := store.ChainRows(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, err := verifyOutcomeInput(l1.VerifyJournalChain(rows), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := loadOutcomeFixture(t)[caseName].Payload; string(input.Payload) != want {
+		t.Fatalf("payload %s, want %s", input.Payload, want)
+	}
+}
+
+func TestLogVerifyReportsDamagedHead(t *testing.T) {
+	binary := buildBinary(t)
+	cases := map[string]string{
+		"not hex":    "UPDATE activity SET row_hash = 'NOTHEX'" + lastRow,
+		"upper case": "UPDATE activity SET row_hash = upper(row_hash)" + lastRow,
+	}
+	for name, statement := range cases {
+		t.Run(name, func(t *testing.T) {
+			path := copyJournal(t)
+			brokenID := journalID(t, path, 7)
+			mutateJournal(t, path, statement)
+			before := lastActivity(t, path)
+			got := runExaix(t, binary, "exactl", "log", "verify", "--db", path)
+			wantOut := "OK: false\nRows checked: 7\nUnverifiable prefix: 2\nFirst broken row: " + brokenID + "\n"
+			wantErr := storeErrorPrefix + string(journalstore.StoreWriteFailed) + "\n" +
+				integrityFailedPrefix + brokenID + "\n"
+			if got.code != exitInvalid || got.stdout != wantOut || got.stderr != wantErr {
+				t.Fatalf("code %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
+			}
+			if after := lastActivity(t, path); after.ID != before.ID {
+				t.Fatalf("a row was appended to a damaged chain: %+v", after)
+			}
+			if name == "not hex" {
+				assertPinnedResult(t, path, "damaged_head")
+			}
+		})
+	}
+}
+
+func TestLogVerifyReportsNullRowID(t *testing.T) {
+	binary := buildBinary(t)
+	path := copyJournal(t)
+	mutateJournal(t, path, "UPDATE activity SET id = NULL, payload = '{}' WHERE id = ?", journalID(t, path, 2))
+	got := runExaix(t, binary, "exactl", "log", "verify", "--db", path)
+	wantOut := "OK: false\nRows checked: 2\nUnverifiable prefix: 2\nFirst broken row: -\n"
+	if got.code != exitInvalid || got.stdout != wantOut || got.stderr != integrityFailedPrefix+"null\n" {
+		t.Fatalf("code %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
+	}
+	if payload := lastActivity(t, path).Payload; !strings.Contains(payload, `"first_broken_id":null`) {
+		t.Fatalf("payload %s", payload)
+	}
+}
+
+func TestValidTextReplacesAsThePinnedDecoderDoes(t *testing.T) {
+	tests := map[string]struct{ in, want string }{
+		"valid":              {in: "a\u00e9b", want: "a\u00e9b"},
+		"two bad bytes":      {in: "A\xff\xffB", want: "A\ufffd\ufffdB"},
+		"truncated sequence": {in: "A\xe2\x80B", want: "A\ufffdB"},
+		"truncated at end":   {in: "A\xf0\x9f\x98", want: "A\ufffd"},
+		"surrogate":          {in: "\xed\xa0\x80", want: "\ufffd\ufffd\ufffd"},
+		"stray continuation": {in: "\x80\x80", want: "\ufffd\ufffd"},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			if got := validText(&test.in); got == nil || *got != test.want {
+				t.Fatalf("got %q, want %q", *got, test.want)
+			}
+		})
 	}
 }

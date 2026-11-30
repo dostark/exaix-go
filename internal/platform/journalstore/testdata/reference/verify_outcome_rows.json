@@ -68,6 +68,28 @@
         "prev_hash": "819c398b7591ed61884f15e327ddab789c791f65b49a75c4e4ce19705e3f70dc",
         "row_hash": "01f6f84598a95eb564e5e54b1365019e86b17a55c3176f2c409f1fe1e19869bf"
       }
+    },
+    {
+      "name": "damaged_head",
+      "row": {
+        "id": "00000000-0000-4000-8000-0000000000e4",
+        "trace_id": "00000000-0000-4000-8000-0000000000f4",
+        "actor": "system",
+        "actor_type": null,
+        "agent_role": null,
+        "runner_kind": null,
+        "action_type": "journal.integrity.failed",
+        "target": "exactl-journal-verify",
+        "payload": "{\"rows_checked\":7,\"unhashed_prefix\":2,\"first_broken_id\":\"00000000-0000-4000-8000-000000000008\",\"expected_hash\":\"819c398b7591ed61884f15e327ddab789c791f65b49a75c4e4ce19705e3f70dc\",\"actual_hash\":\"NOTHEX\"}",
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "cost_usd": 0,
+        "cache_read_tokens": null,
+        "cache_creation_tokens": null,
+        "timestamp": "2026-02-03T04:05:06.000Z",
+        "prev_hash": "NOTHEX",
+        "row_hash": "777bf9a9763cb2775dfd3c9652faf430d0407cb73b3e7b29e4c82f1f27d7f06b"
+      }
     }
   ]
 }

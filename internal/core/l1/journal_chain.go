@@ -16,6 +16,8 @@ type JournalChainRow struct {
 	Payload    string  `json:"payload"`
 	PrevHash   *string `json:"prev_hash"`
 	RowHash    *string `json:"row_hash"`
+	// IDMissing marks a stored NULL id. ID is then empty, which is how the pinned hash joins it.
+	IDMissing bool `json:"-"`
 }
 
 // VerifyJournalChain recomputes the hash chain over rows in rowid order and reports the first broken link.
@@ -32,17 +34,17 @@ func VerifyJournalChain(rows []JournalChainRow) l0.JournalIntegrityResult {
 	for index := start; index < len(rows); index++ {
 		row := rows[index]
 		if row.RowHash == nil {
-			return brokenJournalChain(rowsChecked, unhashedPrefix, row.ID, new(expectedPrev), nil)
+			return brokenJournalChain(rowsChecked, unhashedPrefix, row, new(expectedPrev), nil)
 		}
 		if row.PrevHash == nil || *row.PrevHash != expectedPrev {
-			return brokenJournalChain(rowsChecked, unhashedPrefix, row.ID, new(expectedPrev), row.PrevHash)
+			return brokenJournalChain(rowsChecked, unhashedPrefix, row, new(expectedPrev), row.PrevHash)
 		}
 		recomputed := HashJournalRecord(*row.PrevHash, JournalActivity{
 			ID: row.ID, TraceID: row.TraceID, Actor: row.Actor,
 			ActionType: row.ActionType, Timestamp: row.Timestamp, Payload: row.Payload,
 		})
 		if recomputed != *row.RowHash {
-			return brokenJournalChain(rowsChecked, unhashedPrefix, row.ID, new(recomputed), row.RowHash)
+			return brokenJournalChain(rowsChecked, unhashedPrefix, row, new(recomputed), row.RowHash)
 		}
 		expectedPrev = *row.RowHash
 		rowsChecked++
@@ -55,13 +57,17 @@ func VerifyJournalChain(rows []JournalChainRow) l0.JournalIntegrityResult {
 }
 
 func brokenJournalChain(
-	rowsChecked, unhashedPrefix int64, firstBrokenID string, expected, actual *string,
+	rowsChecked, unhashedPrefix int64, row JournalChainRow, expected, actual *string,
 ) l0.JournalIntegrityResult {
+	var firstBrokenID *string
+	if !row.IDMissing {
+		firstBrokenID = new(row.ID)
+	}
 	return l0.JournalIntegrityResult{
 		OK:             false,
 		RowsChecked:    rowsChecked,
 		UnhashedPrefix: unhashedPrefix,
-		FirstBrokenID:  new(firstBrokenID),
+		FirstBrokenID:  firstBrokenID,
 		ExpectedHash:   expected,
 		ActualHash:     actual,
 	}

@@ -201,9 +201,10 @@ func verifyOutcomeValues(path string) error {
 		return fmt.Errorf("outcome header %+v", outcomes)
 	}
 	actions := map[string]string{
-		"verified": "journal.integrity.verified",
-		"failed":   "journal.integrity.failed",
-		"escaped":  "journal.integrity.failed",
+		"verified":     "journal.integrity.verified",
+		"failed":       "journal.integrity.failed",
+		"escaped":      "journal.integrity.failed",
+		"damaged_head": "journal.integrity.failed",
 	}
 	names := make([]string, 0, len(outcomes.Cases))
 	for _, item := range outcomes.Cases {
@@ -212,7 +213,7 @@ func verifyOutcomeValues(path string) error {
 			return fmt.Errorf("%s: %w", item.Name, err)
 		}
 	}
-	if !slices.Equal(names, []string{"verified", "failed", "escaped"}) {
+	if !slices.Equal(names, []string{"verified", "failed", "escaped", "damaged_head"}) {
 		return fmt.Errorf("outcome cases %v", names)
 	}
 	return nil

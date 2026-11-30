@@ -5,7 +5,7 @@
   "files": {
     "storage_schema.json": "17bed0d3770e428c5e033d43ba5402e6247f8cd5febd1244bd01f3d50ea979a6",
     "ts_journal.db": "7963353087182dba982fecbd7a07c395c248689a478547fc18c5c5706531ff89",
-    "verify_outcome_rows.json": "1188508bbbcebc98585821386d1ad68b836a6df5bac55f39e8ad1f50ebb94727"
+    "verify_outcome_rows.json": "28368c6942ccde9e8f584b9e3c3c9cdc612809ac710302df464fc427151cc8f1"
   },
   "expected": {
     "ok": true,

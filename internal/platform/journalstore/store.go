@@ -182,7 +182,7 @@ func (s *Store) ChainRows(ctx context.Context) ([]l1.JournalChainRow, error) {
 		chain = append(chain, l1.JournalChainRow{
 			ID: id.String, TraceID: trace, Actor: actor, ActionType: action,
 			Timestamp: timestamp.String, Payload: payload,
-			PrevHash: nullableText(prev), RowHash: nullableText(rowHash),
+			PrevHash: nullableText(prev), RowHash: nullableText(rowHash), IDMissing: !id.Valid,
 		})
 	}
 	if err = rows.Err(); err != nil {
