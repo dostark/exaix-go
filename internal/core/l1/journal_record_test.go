@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"embed"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -492,5 +493,42 @@ func TestMarshalJournalPayloadMatchesJSONStringify(t *testing.T) {
 				t.Fatalf("got %q, %v, want %q", got, err, test.want)
 			}
 		})
+	}
+}
+
+func TestEncodeRefusesAnIdentityThatEncodingChanges(t *testing.T) {
+	digest := leaf.Digest(strings.Repeat("a", 64))
+	consumed := func(record string) schemas.FactoryEvent {
+		return schemas.FactoryEvent{
+			Version: 1, Type: schemas.FactoryEventDecisionConsumed, RecordID: record, ContentDigest: digest,
+		}
+	}
+	reached := func(run leaf.RunID) schemas.FactoryEvent {
+		return schemas.FactoryEvent{
+			Version: 1, Type: schemas.FactoryEventReachabilityRecorded, RecordID: "a.go:F",
+			ContentDigest: digest, RunID: schemas.Set(run),
+		}
+	}
+	cases := map[string]schemas.FactoryEvent{
+		"invalid utf-8 record": consumed("dec-\xff"),
+		"surrogate record":     consumed("dec-\xed\xa0\x80"),
+		"invalid utf-8 run":    reached("run-\xff"),
+	}
+	envelope := l1.JournalEnvelope{ID: "row-1", Actor: "system", TraceID: "", Timestamp: releaseTime()}
+	for name, event := range cases {
+		t.Run(name, func(t *testing.T) {
+			if event.Type == schemas.FactoryEventDecisionConsumed {
+				envelope.TraceID = "run-1"
+			} else {
+				envelope.TraceID = ""
+			}
+			if _, err := l1.EncodeFactoryJournalEvent(event, envelope, ""); !errors.Is(err, l1.ErrInvalidJournalInput) {
+				t.Fatalf("returned %v", err)
+			}
+		})
+	}
+	envelope.TraceID = "run-1"
+	if _, err := l1.EncodeFactoryJournalEvent(consumed("dec- <&>\\"), envelope, ""); err != nil {
+		t.Fatalf("an identity that survives encoding was refused: %v", err)
 	}
 }

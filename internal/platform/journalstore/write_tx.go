@@ -13,7 +13,10 @@ import (
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
-const consumedQuery = "SELECT count(*) FROM activity WHERE action_type = ? AND json_extract(payload, '$.record_id') = ?"
+// consumedQuery counts the consumed rows that are not JSON and those that hold the record id.
+const consumedQuery = "SELECT count(*) FILTER (WHERE NOT json_valid(payload)), " +
+	"count(*) FILTER (WHERE CASE WHEN json_valid(payload) THEN json_extract(payload, '$.record_id') = ? END) " +
+	"FROM activity WHERE action_type = ?"
 
 // writeTx is the JournalTx of one immediate transaction. It holds the context because the JournalTx
 // methods take none and the view lives for one transaction only.
@@ -177,9 +180,15 @@ func (v *writeTx) refuseConsumedDecision(event schemas.FactoryEvent) error {
 	if event.Type != schemas.FactoryEventDecisionConsumed {
 		return nil
 	}
-	var count int64
-	if err := v.tx.QueryRowContext(v.ctx, consumedQuery, string(event.Type), event.RecordID).Scan(&count); err != nil {
+	var damaged, count int64
+	row := v.tx.QueryRowContext(v.ctx, consumedQuery, event.RecordID, string(event.Type))
+	if err := row.Scan(&damaged, &count); err != nil {
 		return failure(v.ctx, err, StoreWriteFailed)
+	}
+	if damaged > 0 {
+		// A row that cannot be read might be this consumption, so the store refuses and says why.
+		v.records.refused(causeRowMismatch, v.trace())
+		return l1.ErrJournalRowMismatch
 	}
 	if count > 0 {
 		return l0.ErrDecisionAlreadyConsumed

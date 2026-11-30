@@ -253,7 +253,7 @@ func TestRunEventsRefusesMismatchedRow(t *testing.T) {
 func consumedPlan(t *testing.T, store *Store) string {
 	t.Helper()
 	rows, err := store.db.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+consumedQuery,
-		string(schemas.FactoryEventDecisionConsumed), "dec-1")
+		"dec-1", string(schemas.FactoryEventDecisionConsumed))
 	if err != nil {
 		t.Fatal(err)
 	}

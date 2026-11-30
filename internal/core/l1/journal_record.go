@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
 	"strings"
 	"time"
 
@@ -240,8 +241,8 @@ func EncodeFactoryJournalEvent(
 	if err != nil {
 		return JournalActivity{}, err
 	}
-	if _, err := schemas.DecodeFactoryEvent(payload, schemas.DefaultLimits()); err != nil {
-		return JournalActivity{}, invalidJournal("factory event fails its schema")
+	if err := checkStoredEvent(payload, wire); err != nil {
+		return JournalActivity{}, err
 	}
 	if isReachabilityEvent(event.Type) {
 		if envelope.TraceID != "" && envelope.TraceID != string(event.RunID.Value) {
@@ -250,6 +251,20 @@ func EncodeFactoryJournalEvent(
 		envelope.TraceID = string(event.RunID.Value)
 	}
 	return EncodeJournalRecord(envelopeInput(envelope, string(event.Type), payload), prevHash)
+}
+
+// checkStoredEvent decodes the payload and requires the stored fields to equal the encoded ones. Encoding
+// replaces invalid UTF-8, so a changed identity would never match the one that single use compares.
+func checkStoredEvent(payload []byte, wire factoryWire) error {
+	stored, err := schemas.DecodeFactoryEvent(payload, schemas.DefaultLimits())
+	if err != nil {
+		return invalidJournal("factory event fails its schema")
+	}
+	storedWire, err := factoryWireOf(stored)
+	if err != nil || !reflect.DeepEqual(storedWire, wire) {
+		return invalidJournal("factory event changes when it is stored")
+	}
+	return nil
 }
 
 // EncodeSecurityJournalEvent builds the activity row for a security event under JournalActionSecurityEvaluated.
