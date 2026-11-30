@@ -7,8 +7,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/platform/journalstore"
 )
@@ -121,5 +123,39 @@ func TestLogVerifyStderrHoldsOneLine(t *testing.T) {
 	want := storeErrorPrefix + string(journalstore.StoreWriteFailed) + "\n"
 	if got.code != wantInvalid || got.stderr != want || got.stdout != "" {
 		t.Fatalf("code %d, stdout %q, stderr %q, want only %q", got.code, got.stdout, got.stderr, want)
+	}
+}
+
+func TestLogVerifyEscapesRowID(t *testing.T) {
+	binary := buildBinary(t)
+	cases := map[string]string{
+		"escape and newline": "'a' || char(27) || '[2J' || char(10) || 'OK: true'",
+		"invalid utf-8":      "CAST(x'41ff42' AS TEXT)",
+		"line separator":     "'a' || char(8232) || 'b'",
+	}
+	for name, expression := range cases {
+		t.Run(name, func(t *testing.T) {
+			path := copyJournal(t)
+			mutateJournal(t, path, "UPDATE activity SET id = "+expression+" WHERE id = ?", journalID(t, path, 2))
+			got := runExaix(t, binary, "exactl", "log", "verify", "--db", path)
+			if got.code != exitInvalid {
+				t.Fatalf("code %d, stderr %q", got.code, got.stderr)
+			}
+			assertPlainLines(t, got.stdout, 4)
+			assertPlainLines(t, got.stderr, 1)
+		})
+	}
+}
+
+// assertPlainLines requires the line count and no byte that can drive a terminal or break a line.
+func assertPlainLines(t *testing.T, text string, lines int) {
+	t.Helper()
+	if strings.Count(text, "\n") != lines || !utf8.ValidString(text) {
+		t.Fatalf("output %q, want %d valid lines", text, lines)
+	}
+	for _, char := range text {
+		if char != '\n' && !strconv.IsPrint(char) {
+			t.Fatalf("output %q holds %U", text, char)
+		}
 	}
 }

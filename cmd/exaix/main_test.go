@@ -527,6 +527,9 @@ func TestLogVerifyRefusesActivityView(t *testing.T) {
 
 const outcomeFixture = "verify_outcome_rows.json"
 
+// escapedRowID is the row id of the recorded escaped case.
+const escapedRowID = "a&b<c>\u2028d"
+
 type outcomeRow struct {
 	ID                  string   `json:"id"`
 	TraceID             string   `json:"trace_id"`
@@ -632,6 +635,13 @@ func sameOptionalString(got, want *string) bool {
 	return *got == *want
 }
 
+func sameOptionalNumber(got, want *int64) bool {
+	if got == nil || want == nil {
+		return got == nil && want == nil
+	}
+	return *got == *want
+}
+
 func assertOutcomeValues(t *testing.T, got, want outcomeRow) {
 	t.Helper()
 	if got.Actor != want.Actor || !sameOptionalString(got.ActorType, want.ActorType) ||
@@ -640,8 +650,8 @@ func assertOutcomeValues(t *testing.T, got, want outcomeRow) {
 		got.Payload != want.Payload || got.PromptTokens != want.PromptTokens ||
 		got.CompletionTokens != want.CompletionTokens || (got.CostUSD == nil) != (want.CostUSD == nil) ||
 		(got.CostUSD != nil && *got.CostUSD != *want.CostUSD) ||
-		(got.CacheReadTokens == nil) != (want.CacheReadTokens == nil) ||
-		(got.CacheCreationTokens == nil) != (want.CacheCreationTokens == nil) {
+		!sameOptionalNumber(got.CacheReadTokens, want.CacheReadTokens) ||
+		!sameOptionalNumber(got.CacheCreationTokens, want.CacheCreationTokens) {
 		t.Fatalf("outcome row %+v, want %+v", got, want)
 	}
 }
@@ -662,7 +672,7 @@ func assertOutcomeShape(t *testing.T, got, want outcomeRow) {
 		ID: got.ID, TraceID: got.TraceID, Actor: got.Actor, ActionType: got.ActionType,
 		Timestamp: got.Timestamp, Payload: got.Payload,
 	}
-	if *got.PrevHash != "" && l1.HashJournalRecord(*got.PrevHash, activity) != *got.RowHash {
+	if l1.HashJournalRecord(*got.PrevHash, activity) != *got.RowHash {
 		t.Fatalf("row hash %q does not bind the row", *got.RowHash)
 	}
 }
@@ -689,6 +699,16 @@ func TestLogVerifyAppendsPinnedOutcome(t *testing.T) {
 	failed := lastActivity(t, broken)
 	assertOutcomeValues(t, failed, expected["failed"])
 	assertOutcomeShape(t, failed, expected["failed"])
+
+	escaped := copyJournal(t)
+	mutateJournal(t, escaped, "UPDATE activity SET id = ? WHERE id = ?", escapedRowID, journalID(t, escaped, 2))
+	got = runExaix(t, binary, "exactl", "log", "verify", "--db", escaped)
+	if got.code != exitInvalid {
+		t.Fatalf("escaped run: code %d, stderr %q", got.code, got.stderr)
+	}
+	recorded := lastActivity(t, escaped)
+	assertOutcomeValues(t, recorded, expected["escaped"])
+	assertOutcomeShape(t, recorded, expected["escaped"])
 
 	second := runExaix(t, binary, "exactl", "log", "verify", "--db", intact)
 	if second.code != wantOK || !strings.Contains(second.stdout, "OK: true") {

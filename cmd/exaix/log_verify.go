@@ -3,13 +3,15 @@ package main
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
@@ -115,21 +117,24 @@ func storeFailureKind(err error) journalstore.StoreErrorKind {
 }
 
 func writeVerifyReport(stdout io.Writer, result l0.JournalIntegrityResult) bool {
-	brokenRow := emptyCell
-	if result.FirstBrokenID != nil {
-		brokenRow = *result.FirstBrokenID
-	}
 	_, err := fmt.Fprintf(
-		stdout, verifyReportFormat, result.OK, result.RowsChecked, result.UnhashedPrefix, brokenRow,
+		stdout, verifyReportFormat, result.OK, result.RowsChecked, result.UnhashedPrefix, firstBroken(result),
 	)
 	return err == nil
 }
 
+// firstBroken returns the cell for the broken row id. A row id comes from the file, so an id that could
+// drive a terminal or forge a line is quoted.
 func firstBroken(result l0.JournalIntegrityResult) string {
 	if result.FirstBrokenID == nil {
 		return emptyCell
 	}
-	return *result.FirstBrokenID
+	id := *result.FirstBrokenID
+	unprintable := func(char rune) bool { return !strconv.IsPrint(char) }
+	if utf8.ValidString(id) && !strings.ContainsFunc(id, unprintable) {
+		return id
+	}
+	return strconv.QuoteToASCII(id)
 }
 
 // journalIntegrityPayload is the pinned outcome payload in its fixed key order.
@@ -151,9 +156,10 @@ func verifyOutcomeInput(result l0.JournalIntegrityResult, now time.Time) (l1.Jou
 	if err != nil {
 		return l1.JournalInput{}, err
 	}
-	payload, err := json.Marshal(journalIntegrityPayload{
+	payload, err := l1.MarshalJournalPayload(journalIntegrityPayload{
 		RowsChecked: result.RowsChecked, UnhashedPrefix: result.UnhashedPrefix,
-		FirstBrokenID: result.FirstBrokenID, ExpectedHash: result.ExpectedHash, ActualHash: result.ActualHash,
+		FirstBrokenID: validText(result.FirstBrokenID), ExpectedHash: validText(result.ExpectedHash),
+		ActualHash: validText(result.ActualHash),
 	})
 	if err != nil {
 		return l1.JournalInput{}, err
@@ -167,6 +173,14 @@ func verifyOutcomeInput(result l0.JournalIntegrityResult, now time.Time) (l1.Jou
 		ID: id, TraceID: trace, Actor: journalVerifyActor, ActionType: action, Target: &target,
 		Payload: payload, CostUSD: schemas.Absent[float64](), Timestamp: now,
 	}, nil
+}
+
+// validText replaces invalid UTF-8, as reading the stored text into a JavaScript string does.
+func validText(value *string) *string {
+	if value == nil {
+		return nil
+	}
+	return new(strings.ToValidUTF8(*value, "\ufffd"))
 }
 
 // newUUID returns a version 4 UUID from the platform random source.

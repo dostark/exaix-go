@@ -144,10 +144,11 @@ func assertVerifyOutcomes(t *testing.T) {
 	if err = json.Unmarshal(raw, &manifest); err != nil {
 		t.Fatal(err)
 	}
-	if manifest.ReferenceRevision != referenceRevision || len(manifest.Cases) != 2 {
+	wantNames := []string{"verified", "failed", "escaped"}
+	if manifest.ReferenceRevision != referenceRevision || len(manifest.Cases) != len(wantNames) {
 		t.Fatalf("outcome manifest = %+v", manifest)
 	}
-	for index, want := range []string{"verified", "failed"} {
+	for index, want := range wantNames {
 		if manifest.Cases[index].Name != want || len(manifest.Cases[index].Row) != 17 {
 			t.Fatalf("case %d = %+v, want %s with 17 columns", index, manifest.Cases[index], want)
 		}

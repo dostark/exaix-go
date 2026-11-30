@@ -474,3 +474,23 @@ func checkReachabilityCorrelation(t *testing.T, eventType schemas.FactoryEventTy
 		t.Error("accepted a mismatched reachability trace")
 	}
 }
+
+func TestMarshalJournalPayloadMatchesJSONStringify(t *testing.T) {
+	tests := map[string]struct{ in, want string }{
+		"html characters":   {in: "a&b<c>", want: `{"v":"a&b<c>"}`},
+		"line separators":   {in: "a\u2028b\u2029c", want: "{\"v\":\"a\u2028b\u2029c\"}"},
+		"literal backslash": {in: `a\u2028`, want: `{"v":"a\\u2028"}`},
+		"control":           {in: "a\n\x1b", want: `{"v":"a\n\u001b"}`},
+		"invalid utf-8":     {in: "a\xffb", want: "{\"v\":\"a�b\"}"},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			got, err := l1.MarshalJournalPayload(struct {
+				V string `json:"v"`
+			}{V: strings.ToValidUTF8(test.in, "�")})
+			if err != nil || string(got) != test.want {
+				t.Fatalf("got %q, %v, want %q", got, err, test.want)
+			}
+		})
+	}
+}

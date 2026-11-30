@@ -293,6 +293,18 @@ func marshalWire(wire any) ([]byte, error) {
 	return bytes.TrimSuffix(buffer.Bytes(), []byte("\n")), nil
 }
 
+// MarshalJournalPayload encodes a payload as JSON.stringify does: HTML characters and the Unicode line
+// separators stay raw. The caller replaces invalid UTF-8 first.
+func MarshalJournalPayload(value any) ([]byte, error) {
+	encoded, err := marshalWire(value)
+	if err != nil {
+		return nil, err
+	}
+	// encoding/json always escapes U+2028 and U+2029. A literal backslash is a pair, so it is consumed first.
+	unescape := strings.NewReplacer(`\\`, `\\`, `\u2028`, "\u2028", `\u2029`, "\u2029")
+	return []byte(unescape.Replace(string(encoded))), nil
+}
+
 // factoryWireOf maps an event to its wire form. A payload field that the type requires must be set.
 func factoryWireOf(event schemas.FactoryEvent) (factoryWire, error) {
 	wire := factoryWire{
