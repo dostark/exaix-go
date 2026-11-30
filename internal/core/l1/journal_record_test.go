@@ -532,3 +532,49 @@ func TestEncodeRefusesAnIdentityThatEncodingChanges(t *testing.T) {
 		t.Fatalf("an identity that survives encoding was refused: %v", err)
 	}
 }
+
+func TestEncodeKeepsAnObservedResultThatEncodingChanges(t *testing.T) {
+	event := schemas.FactoryEvent{
+		Version: 1, Type: schemas.FactoryEventEffectFinished, RecordID: "op-1",
+		ContentDigest:  leaf.Digest(strings.Repeat("a", 64)),
+		EffectStatus:   schemas.Set(leaf.EffectStatusSucceeded),
+		ObservedResult: schemas.Set("tool output \xff\xfe"),
+	}
+	envelope := l1.JournalEnvelope{ID: "row-1", TraceID: "run-1", Actor: "system", Timestamp: releaseTime()}
+	record, err := l1.EncodeFactoryJournalEvent(event, envelope, "")
+	if err != nil || !strings.Contains(record.Payload, "tool output ") {
+		t.Fatalf("returned %v with %q", err, record.Payload)
+	}
+}
+
+func TestEncodeSecurityRefusesARewrittenIdentity(t *testing.T) {
+	valid := schemas.SecurityEvent{
+		Version: 1, DecisionRef: "dec-1", EffectRef: schemas.Set(leaf.EffectID("effect-1")), PolicyRevision: "rev-1",
+		Outcome: schemas.SecurityOutcomeApproved, Cause: "allowed",
+	}
+	envelope := l1.JournalEnvelope{ID: "row-1", TraceID: "run-1", Actor: "system", Timestamp: releaseTime()}
+	if _, err := l1.EncodeSecurityJournalEvent(valid, envelope, ""); err != nil {
+		t.Fatal(err)
+	}
+	cause := valid
+	cause.Cause = "cause \xff"
+	if _, err := l1.EncodeSecurityJournalEvent(cause, envelope, ""); err != nil {
+		t.Fatalf("a free-text cause was refused: %v", err)
+	}
+	rewritten := schemas.Set(leaf.EffectID("e-\xff"))
+	cases := map[string]func(*schemas.SecurityEvent){
+		"decision reference": func(event *schemas.SecurityEvent) { event.DecisionRef = "dec-\xff" },
+		"effect reference":   func(event *schemas.SecurityEvent) { event.EffectRef = rewritten },
+		"policy revision":    func(event *schemas.SecurityEvent) { event.PolicyRevision = "rev-\xff" },
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			event := valid
+			change(&event)
+			_, err := l1.EncodeSecurityJournalEvent(event, envelope, "")
+			if !errors.Is(err, l1.ErrInvalidJournalInput) {
+				t.Fatalf("returned %v", err)
+			}
+		})
+	}
+}

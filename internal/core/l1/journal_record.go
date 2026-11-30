@@ -253,7 +253,7 @@ func EncodeFactoryJournalEvent(
 	return EncodeJournalRecord(envelopeInput(envelope, string(event.Type), payload), prevHash)
 }
 
-// checkStoredEvent decodes the payload and requires the stored fields to equal the encoded ones. Encoding
+// checkStoredEvent decodes the payload and requires the stored identities to equal the encoded ones. Encoding
 // replaces invalid UTF-8, so a changed identity would never match the one that single use compares.
 func checkStoredEvent(payload []byte, wire factoryWire) error {
 	stored, err := schemas.DecodeFactoryEvent(payload, schemas.DefaultLimits())
@@ -261,6 +261,8 @@ func checkStoredEvent(payload []byte, wire factoryWire) error {
 		return invalidJournal("factory event fails its schema")
 	}
 	storedWire, err := factoryWireOf(stored)
+	// The observed result is free text that no rule compares, so replacement characters are kept there.
+	storedWire.ObservedResult, wire.ObservedResult = nil, nil
 	if err != nil || !reflect.DeepEqual(storedWire, wire) {
 		return invalidJournal("factory event changes when it is stored")
 	}
@@ -285,8 +287,14 @@ func EncodeSecurityJournalEvent(
 	if err != nil {
 		return JournalActivity{}, err
 	}
-	if _, err := schemas.DecodeSecurityEvent(payload, schemas.DefaultLimits()); err != nil {
+	stored, err := schemas.DecodeSecurityEvent(payload, schemas.DefaultLimits())
+	if err != nil {
 		return JournalActivity{}, invalidJournal("security event fails its schema")
+	}
+	// The cause is free text. The references must be the ones that the release used.
+	if stored.DecisionRef != event.DecisionRef || stored.PolicyRevision != event.PolicyRevision ||
+		(event.EffectRef.IsSet() && stored.EffectRef.Value != event.EffectRef.Value) {
+		return JournalActivity{}, invalidJournal("security identity changes when it is stored")
 	}
 	return EncodeJournalRecord(envelopeInput(envelope, JournalActionSecurityEvaluated, payload), prevHash)
 }
