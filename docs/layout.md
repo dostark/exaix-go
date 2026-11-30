@@ -169,7 +169,7 @@ in the qualification tool and in `cmd/exaix` test setup. They refuse it in the r
 `JournalWriter` and `AuditSink`, and the store implements them. A host passes a `*slog.Logger` in the options.
 
 Factory events enter the journal only through `JournalTx.AppendFactoryEvents`, which binds the transaction to
-one run and refuses a second consumption of a decision.
+one run and refuses a second consumption of a decision. The store does not guard approval grants.
 
 ## Managed roots
 

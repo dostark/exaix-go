@@ -378,8 +378,10 @@ First broken row: -
 The command works in this order:
 
 1. `journalstore.Open` refuses a missing file, a symlink and a non-regular file. It checks the journal on a
-   connection that cannot write, so a refused file keeps its bytes. A file without a write-ahead log gets no
-   side file.
+   connection that cannot write, so a refused file keeps its bytes. A file with no write-ahead log and no
+   rollback journal gets no side file. A refused write-ahead file without a `-shm` file can gain one.
+   A rollback journal that a crashed writer left is rolled back first, on a connection that sets no journal
+   mode. This writes the file, also when the check then refuses it.
 2. It then opens the journal and sets write-ahead logging. This setting stays in the file.
 3. It reads the chain with `CAST(timestamp AS TEXT)` and verifies it with `l1.VerifyJournalChain`.
 4. It appends `journal.integrity.verified` or `journal.integrity.failed` in one `BEGIN IMMEDIATE` transaction
