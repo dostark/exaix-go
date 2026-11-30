@@ -27,8 +27,10 @@ const (
 	consumedQuery = "SELECT count(*) FROM activity WHERE action_type = ? AND json_extract(payload, '$.record_id') = ?"
 )
 
-// writeTx is the JournalTx of one immediate transaction.
+// writeTx is the JournalTx of one immediate transaction. It holds the context because the JournalTx
+// methods take none and the view lives for one transaction only.
 type writeTx struct {
+	failed  error
 	ctx     context.Context
 	tx      *sql.Tx
 	head    string
@@ -40,24 +42,36 @@ type writeTx struct {
 }
 
 // WithWriteTx runs fn inside one immediate transaction and returns the ack after COMMIT.
+// An error from fn or from any JournalTx call, a panic or runtime.Goexit leaves no row and no lock.
 func (s *Store) WithWriteTx(ctx context.Context, fn func(l1.JournalTx) error) (l1.JournalAck, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return l1.JournalAck{}, failure(ctx, err, StoreWriteFailed)
 	}
 	view := &writeTx{ctx: ctx, tx: tx}
+	returned := false
+	defer func() {
+		_ = tx.Rollback() // no effect after COMMIT
+		if !returned {
+			rolledBack(causeCallbackError, view.rows)
+		}
+	}()
 	if err = checkSchema(ctx, tx); err != nil {
-		_ = tx.Rollback()
+		returned = true
 		return l1.JournalAck{}, err
 	}
 	head, err := chainHead(ctx, tx)
 	if err != nil {
-		_ = tx.Rollback()
+		returned = true
 		return l1.JournalAck{}, headFailure(ctx, err, "")
 	}
 	view.head = head
-	if err = fn(view); err != nil {
-		_ = tx.Rollback()
+	err = fn(view)
+	returned = true
+	if err == nil {
+		err = view.failed
+	}
+	if err != nil {
 		rolledBack(causeFor(err), view.rows)
 		return l1.JournalAck{}, err
 	}
@@ -85,8 +99,20 @@ func rolledBack(cause string, rows int) {
 	slog.Warn(recordTxRolledBack, "cause", cause, "rows_discarded", rows)
 }
 
+// keep records the first failure of a JournalTx call, so a callback that ignores it cannot commit.
+func (v *writeTx) keep(err error) error {
+	if err != nil && v.failed == nil {
+		v.failed = err
+	}
+	return err
+}
+
 // AppendInputs encodes and appends the inputs inside the transaction.
 func (v *writeTx) AppendInputs(inputs []l1.JournalInput) error {
+	return v.keep(v.appendInputs(inputs))
+}
+
+func (v *writeTx) appendInputs(inputs []l1.JournalInput) error {
 	if err := refuseFactoryInputs(inputs); err != nil {
 		return err
 	}
@@ -105,6 +131,10 @@ func (v *writeTx) AppendInputs(inputs []l1.JournalInput) error {
 
 // AppendFactoryEvents encodes the entries with the envelope trace bound to the run.
 func (v *writeTx) AppendFactoryEvents(runID leaf.RunID, entries []l1.FactoryJournalEntry) error {
+	return v.keep(v.appendFactoryEvents(runID, entries))
+}
+
+func (v *writeTx) appendFactoryEvents(runID leaf.RunID, entries []l1.FactoryJournalEntry) error {
 	if err := v.bindRun(runID); err != nil {
 		return err
 	}
@@ -165,6 +195,11 @@ func (v *writeTx) refuseConsumedDecision(event schemas.FactoryEvent) error {
 
 // RunEvents returns the run transition events in rowid order.
 func (v *writeTx) RunEvents(runID leaf.RunID) ([]schemas.FactoryEvent, error) {
+	events, err := v.runEvents(runID)
+	return events, v.keep(err)
+}
+
+func (v *writeTx) runEvents(runID leaf.RunID) ([]schemas.FactoryEvent, error) {
 	if err := v.bindRun(runID); err != nil {
 		return nil, err
 	}
