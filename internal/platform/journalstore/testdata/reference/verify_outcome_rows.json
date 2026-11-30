@@ -6,8 +6,8 @@
     {
       "name": "verified",
       "row": {
-        "id": "c0ea0864-960b-4122-acde-92b1ae346a39",
-        "trace_id": "5559d276-0044-4e2e-ac95-12bfd3ecf9bb",
+        "id": "00000000-0000-4000-8000-0000000000e1",
+        "trace_id": "00000000-0000-4000-8000-0000000000f1",
         "actor": "system",
         "actor_type": null,
         "agent_role": null,
@@ -20,16 +20,16 @@
         "cost_usd": 0,
         "cache_read_tokens": null,
         "cache_creation_tokens": null,
-        "timestamp": "2026-11-30T11:29:50.671Z",
+        "timestamp": "2026-02-03T04:05:06.000Z",
         "prev_hash": "819c398b7591ed61884f15e327ddab789c791f65b49a75c4e4ce19705e3f70dc",
-        "row_hash": "259783e4d2d844cdfcc2d9f1160df1030012a7a6f8aa4ea4463c4b5efab9b4a4"
+        "row_hash": "5448e2725cd12847119a06231929708fbc69e89986126e12578a84ba03508a4c"
       }
     },
     {
       "name": "failed",
       "row": {
-        "id": "1ff868b5-27ee-4c2b-98de-bfc51808a356",
-        "trace_id": "6e30ff51-a087-4afe-8329-1ffaaf77ed81",
+        "id": "00000000-0000-4000-8000-0000000000e2",
+        "trace_id": "00000000-0000-4000-8000-0000000000f2",
         "actor": "system",
         "actor_type": null,
         "agent_role": null,
@@ -42,16 +42,16 @@
         "cost_usd": 0,
         "cache_read_tokens": null,
         "cache_creation_tokens": null,
-        "timestamp": "2026-11-30T11:29:52.498Z",
+        "timestamp": "2026-02-03T04:05:06.000Z",
         "prev_hash": "819c398b7591ed61884f15e327ddab789c791f65b49a75c4e4ce19705e3f70dc",
-        "row_hash": "de42e671de1a223329a048fe4fd46f098d41c570c02c2d5ea17d35f4cf0c3519"
+        "row_hash": "578bdb93d4d3a188ac5e5efd38c0df079f5372ed9c7f8a1c0c2823e56c3eaa11"
       }
     },
     {
       "name": "escaped",
       "row": {
-        "id": "7046cb16-5958-45ed-be7d-af3e67589336",
-        "trace_id": "32caf2d3-a103-4478-b78c-ed93874a203f",
+        "id": "00000000-0000-4000-8000-0000000000e3",
+        "trace_id": "00000000-0000-4000-8000-0000000000f3",
         "actor": "system",
         "actor_type": null,
         "agent_role": null,
@@ -64,9 +64,9 @@
         "cost_usd": 0,
         "cache_read_tokens": null,
         "cache_creation_tokens": null,
-        "timestamp": "2026-11-30T11:29:54.424Z",
+        "timestamp": "2026-02-03T04:05:06.000Z",
         "prev_hash": "819c398b7591ed61884f15e327ddab789c791f65b49a75c4e4ce19705e3f70dc",
-        "row_hash": "a834915406946bbefd71a33b9b10bde42b269b9c7fd07c9d62c5fb1c3db86be1"
+        "row_hash": "01f6f84598a95eb564e5e54b1365019e86b17a55c3176f2c409f1fe1e19869bf"
       }
     }
   ]

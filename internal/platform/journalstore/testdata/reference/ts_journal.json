@@ -1,8 +1,12 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "reference_revision": "a956e0c8a413919cd0be3099eaec83e2b100b9fc",
   "lockfile_sha256": "7dfc040c77813c791a86d7c79162438668e33a7a1688ef3cb6961bf6d5dae6ef",
-  "db_sha256": "7963353087182dba982fecbd7a07c395c248689a478547fc18c5c5706531ff89",
+  "files": {
+    "storage_schema.json": "17bed0d3770e428c5e033d43ba5402e6247f8cd5febd1244bd01f3d50ea979a6",
+    "ts_journal.db": "7963353087182dba982fecbd7a07c395c248689a478547fc18c5c5706531ff89",
+    "verify_outcome_rows.json": "1188508bbbcebc98585821386d1ad68b836a6df5bac55f39e8ad1f50ebb94727"
+  },
   "expected": {
     "ok": true,
     "rows_checked": 8,
