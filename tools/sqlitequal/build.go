@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -15,21 +16,27 @@ const (
 	goToolVerb       = "tool"
 	buildDetailOK    = "CGO_ENABLED=0 build"
 	vulnExitFindings = 3
+	detailLines      = 3
 )
 
 // buildSizes cross-builds the minimal command for each D17 target.
 func buildSizes(spec driverSpec, moduleRoot, tempDir string) []Build {
-	builds := make([]Build, 0, len(buildTargets))
-	for _, target := range buildTargets {
-		parts := strings.SplitN(target, "/", 2)
-		output := tempDir + "/minbin-" + spec.Slug + "-" + parts[0] + "-" + parts[1]
-		command := exec.Command(goCommand, "build", "-trimpath", "-o", output, "./cmd/"+spec.Slug)
+	targets := buildTargets()
+	builds := make([]Build, 0, len(targets))
+	for _, target := range targets {
+		goos, goarch, _ := strings.Cut(target, "/")
+		output := tempDir + "/minbin-" + spec.Slug + "-" + goos + "-" + goarch
+		// #nosec G204 -- The command is the Go tool and the arguments come from the fixed driver set.
+		command := exec.CommandContext(
+			context.Background(), goCommand, "build", "-trimpath", "-o", output, "./cmd/"+spec.Slug,
+		)
 		command.Dir = moduleRoot
-		command.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS="+parts[0], "GOARCH="+parts[1], "GOWORK=off")
+		command.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS="+goos, "GOARCH="+goarch, "GOWORK=off")
 		var stderr bytes.Buffer
 		command.Stderr = &stderr
 		if err := command.Run(); err != nil {
-			builds = append(builds, Build{Target: target, Status: statusFail, Detail: strings.TrimSpace(stderr.String())})
+			detail := strings.TrimSpace(stderr.String())
+			builds = append(builds, Build{Target: target, Status: statusFail, Detail: detail})
 			continue
 		}
 		info, err := os.Stat(output)
@@ -62,7 +69,10 @@ func buildCheck(builds []Build) Check {
 
 // vulnerabilityCheck runs govulncheck over the minimal command of one driver.
 func vulnerabilityCheck(spec driverSpec, moduleRoot string) Check {
-	command := exec.Command(goCommand, goToolVerb, "govulncheck", "-format=text", "./cmd/"+spec.Slug)
+	// #nosec G204 -- The command is the Go tool and the argument is a fixed driver slug.
+	command := exec.CommandContext(
+		context.Background(), goCommand, goToolVerb, "govulncheck", "-format=text", "./cmd/"+spec.Slug,
+	)
 	command.Dir = moduleRoot
 	command.Env = append(os.Environ(), "GOWORK=off")
 	output, err := command.CombinedOutput()
@@ -79,7 +89,7 @@ func vulnerabilityCheck(spec driverSpec, moduleRoot string) Check {
 
 // moduleList records the transitive module set of the qualification module.
 func moduleList(moduleRoot string) ([]string, error) {
-	command := exec.Command(goCommand, "list", "-m", "all")
+	command := exec.CommandContext(context.Background(), goCommand, "list", "-m", "all")
 	command.Dir = moduleRoot
 	command.Env = append(os.Environ(), "GOWORK=off")
 	output, err := command.Output()
@@ -102,8 +112,8 @@ func moduleList(moduleRoot string) ([]string, error) {
 
 func firstLines(text string, err error) string {
 	lines := strings.Split(strings.TrimSpace(text), "\n")
-	if len(lines) > 3 {
-		lines = lines[:3]
+	if len(lines) > detailLines {
+		lines = lines[:detailLines]
 	}
 	detail := strings.Join(lines, " | ")
 	if detail == "" {

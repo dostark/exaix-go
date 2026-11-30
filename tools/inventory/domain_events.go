@@ -212,7 +212,7 @@ type domainEventInventoryResult struct {
 // runDomainEventInventory validates the event inventory and prints its outcome.
 // The second result is the exit code.
 func runDomainEventInventory(path, exportsPath, phasesPath, mode string) (done bool, code int) {
-	result, err := validateDomainEventInventory(path, exportsPath, phasesPath)
+	result, err := validateDomainEventInventory(path, exportsPath, phasesPath, mode)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return true, exitFailure
@@ -230,7 +230,7 @@ func runDomainEventInventory(path, exportsPath, phasesPath, mode string) (done b
 	return true, exitDomainEventOK
 }
 
-func validateDomainEventInventory(path, exportsPath, phasesPath string) (domainEventInventoryResult, error) {
+func validateDomainEventInventory(path, exportsPath, phasesPath, mode string) (domainEventInventoryResult, error) {
 	probe, err := loadInventory(path)
 	if err != nil {
 		return domainEventInventoryResult{}, err
@@ -242,8 +242,9 @@ func validateDomainEventInventory(path, exportsPath, phasesPath string) (domainE
 	if err != nil {
 		return domainEventInventoryResult{Handled: true}, err
 	}
-	return domainEventInventoryResult{
-		Handled: true, Count: len(events.Entries),
-		Problems: validateDomainEvents(events, exportsPath, phasesPath),
-	}, nil
+	problems := validateDomainEvents(events, exportsPath, phasesPath)
+	if mode == closeMode {
+		problems = append(problems, missingDeclarations(".", "domain-events", keptEvents(events))...)
+	}
+	return domainEventInventoryResult{Handled: true, Count: len(events.Entries), Problems: problems}, nil
 }

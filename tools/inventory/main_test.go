@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -695,5 +696,17 @@ func TestEventInventoryClose(t *testing.T) {
 		if !strings.Contains(strings.Join(problems, "\n"), want) {
 			t.Errorf("%s: %v, want %q", name, problems, want)
 		}
+	}
+	assertKeepNeedsDeclaration(t, "domain-events", keptEvents(valid))
+	falseKeep := valid
+	falseKeep.Entries = append([]domainEventEntry{}, valid.Entries...)
+	index := slices.IndexFunc(falseKeep.Entries, func(entry domainEventEntry) bool {
+		return entry.Class == storageClassMove && !slices.Contains(keptEvents(valid), entry.Value)
+	})
+	falseKeep.Entries[index].Class = classKeep
+	falseKeep.Entries[index].Value = "zz.not.implemented"
+	got := missingDeclarations("../..", "domain-events", keptEvents(falseKeep))
+	if !slices.Equal(got, []string{"domain-events: keep zz.not.implemented has no Go declaration"}) {
+		t.Fatalf("false keep: %v", got)
 	}
 }

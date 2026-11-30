@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"strconv"
@@ -29,7 +30,7 @@ func countRows(path string, spec driverSpec) (int64, error) {
 // scalarText reads one value as text, so integer pragmas compare as strings.
 func scalarText(db *sql.DB, query string) (string, error) {
 	var value any
-	if err := db.QueryRow(query).Scan(&value); err != nil {
+	if err := db.QueryRowContext(context.Background(), query).Scan(&value); err != nil {
 		return "", err
 	}
 	switch typed := value.(type) {
@@ -50,14 +51,14 @@ func scalarText(db *sql.DB, query string) (string, error) {
 
 func scalarInt(db *sql.DB, query string) (int64, error) {
 	var value int64
-	if err := db.QueryRow(query).Scan(&value); err != nil {
+	if err := db.QueryRowContext(context.Background(), query).Scan(&value); err != nil {
 		return 0, err
 	}
 	return value, nil
 }
 
 func findDriver(slug string) (driverSpec, bool) {
-	for _, spec := range drivers {
+	for _, spec := range drivers() {
 		if spec.Slug == slug {
 			return spec, true
 		}

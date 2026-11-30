@@ -235,7 +235,7 @@ type storageInventoryResult struct {
 
 // runStorageInventory validates a storage table inventory and prints its outcome. The second result is the exit code.
 func runStorageInventory(path, schemaPath, phasesPath, mode string) (done bool, code int) {
-	result, err := validateStorageInventory(path, schemaPath, phasesPath)
+	result, err := validateStorageInventory(path, schemaPath, phasesPath, mode)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return true, exitFailure
@@ -253,7 +253,7 @@ func runStorageInventory(path, schemaPath, phasesPath, mode string) (done bool, 
 	return true, exitOK
 }
 
-func validateStorageInventory(path, schemaPath, phasesPath string) (storageInventoryResult, error) {
+func validateStorageInventory(path, schemaPath, phasesPath, mode string) (storageInventoryResult, error) {
 	probe, err := loadInventory(path)
 	if err != nil {
 		return storageInventoryResult{}, err
@@ -265,8 +265,9 @@ func validateStorageInventory(path, schemaPath, phasesPath string) (storageInven
 	if err != nil {
 		return storageInventoryResult{Handled: true}, err
 	}
-	return storageInventoryResult{
-		Handled: true, Count: len(tables.Entries),
-		Problems: validateStorageTables(tables, schemaPath, phasesPath),
-	}, nil
+	problems := validateStorageTables(tables, schemaPath, phasesPath)
+	if mode == closeMode {
+		problems = append(problems, missingDeclarations(".", "storage-tables", keptTables(tables))...)
+	}
+	return storageInventoryResult{Handled: true, Count: len(tables.Entries), Problems: problems}, nil
 }

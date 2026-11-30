@@ -466,10 +466,8 @@ func TestLogVerifyRejectsUnusableFiles(t *testing.T) {
 	if err := os.Symlink(valid, link); err != nil {
 		t.Fatal(err)
 	}
-	empty := filepath.Join(dir, "empty.db")
-	if err := os.WriteFile(empty, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	foreign := filepath.Join(dir, "foreign.db")
+	writeDatabase(t, foreign, "CREATE TABLE other (x)")
 	missing := filepath.Join(dir, "missing.db")
 	cases := map[string]struct {
 		path string
@@ -478,7 +476,7 @@ func TestLogVerifyRejectsUnusableFiles(t *testing.T) {
 		"missing":     {path: missing, kind: string(journalstore.StoreNotFound)},
 		"directory":   {path: dir, kind: string(journalstore.StoreNotRegular)},
 		"symlink":     {path: link, kind: string(journalstore.StoreSymlink)},
-		"not_journal": {path: empty, kind: string(journalstore.StoreNotJournal)},
+		"not_journal": {path: foreign, kind: string(journalstore.StoreNotJournal)},
 	}
 	for name, test := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -500,25 +498,13 @@ func TestLogVerifyRejectsUnusableFiles(t *testing.T) {
 }
 
 func TestLogVerifyRefusesActivityView(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "view.db")
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	statements := []string{
-		"CREATE TABLE base (id TEXT, trace_id TEXT, actor TEXT, action_type TEXT, timestamp DATETIME, " +
-			"payload TEXT, prev_hash TEXT, row_hash TEXT)",
+	// The view serves a chain that verifies, so only the table type can refuse it.
+	path := copyJournal(t)
+	writeDatabase(t, path,
+		"ALTER TABLE activity RENAME TO base",
 		"CREATE VIEW activity AS SELECT * FROM base",
-	}
-	for _, statement := range statements {
-		if _, err = db.ExecContext(context.Background(), statement); err != nil {
-			_ = db.Close()
-			t.Fatal(err)
-		}
-	}
-	if err = db.Close(); err != nil {
-		t.Fatal(err)
-	}
+		"PRAGMA wal_checkpoint(TRUNCATE)",
+	)
 	got := runVerify(t, "--db", path)
 	if got.code != wantInvalid || !strings.Contains(got.stderr, storeErrorPrefix+string(journalstore.StoreNotJournal)) {
 		t.Fatalf("code %d, stderr %q", got.code, got.stderr)

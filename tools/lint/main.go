@@ -281,8 +281,16 @@ func printVersion() error {
 	return nil
 }
 
+// splitDir takes a leading -C <dir>, the directory the linter runs in, as the go command does.
+func splitDir(args []string) (dir string, rest []string) {
+	if len(args) >= 2 && args[0] == "-C" {
+		return args[1], args[2:]
+	}
+	return "", args
+}
+
 func main() {
-	args := os.Args[1:]
+	dir, args := splitDir(os.Args[1:])
 	if len(args) > 0 && args[0] == "version" {
 		if err := printVersion(); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -300,6 +308,7 @@ func main() {
 	}
 	// #nosec G204,G702 -- The binary path comes from the verified tool lock.
 	command := exec.CommandContext(context.Background(), binary, args...)
+	command.Dir = dir
 	command.Stdin = os.Stdin
 	command.Stdout = os.Stdout
 	command.Stderr = os.Stderr

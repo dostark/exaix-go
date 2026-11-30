@@ -27,7 +27,9 @@ func main() {
 	childDB := flag.String("db", "", "database path of a child")
 	childID := flag.String("id", "", "row id of a child writer")
 	reportPath := flag.String("report", "../../port/decisions/sqlite_driver.json", "report path")
-	fixturesDir := flag.String("fixtures", "../../internal/platform/journalstore/testdata/reference", "fixture directory")
+	fixturesDir := flag.String(
+		"fixtures", "../../internal/platform/journalstore/testdata/reference", "fixture directory",
+	)
 	decision := flag.String("decision", "", "owner decision module")
 	flag.Parse()
 	if *childMode != "" {
@@ -63,8 +65,8 @@ func run(reportPath, fixturesDir, decision string) int {
 	if decision == "" {
 		report.Decision = existingDecision(reportPath)
 	}
-	runs := make([]driverRun, 0, len(drivers))
-	for _, spec := range drivers {
+	runs := make([]driverRun, 0, len(drivers()))
+	for _, spec := range drivers() {
 		raw, runErr := runtimeChecks(spec, fixtures)
 		if runErr != nil {
 			fmt.Fprintln(os.Stderr, spec.Module+": "+runErr.Error())
@@ -87,7 +89,7 @@ func run(reportPath, fixturesDir, decision string) int {
 		}
 		return 1
 	}
-	if err := os.MkdirAll(filepath.Dir(reportPath), 0o750); err != nil {
+	if err := os.MkdirAll(filepath.Dir(reportPath), dirPerm); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
@@ -105,7 +107,7 @@ func compareFixtureReads(runs []driverRun) {
 	digests := map[string]bool{}
 	for _, item := range runs {
 		for _, result := range item.raw {
-			if result.Check.Name == checkFixtureRead && result.Check.Status == statusPass {
+			if result.Name == checkFixtureRead && result.Status == statusPass {
 				digests[result.digest] = true
 			}
 		}
@@ -116,7 +118,7 @@ func compareFixtureReads(runs []driverRun) {
 	for index := range runs {
 		for checkIndex := range runs[index].raw {
 			result := &runs[index].raw[checkIndex]
-			if result.Check.Name == checkFixtureRead {
+			if result.Name == checkFixtureRead {
 				result.Check = fail(checkFixtureRead, "the drivers read different fixture bytes")
 				result.digest = ""
 			}
@@ -145,7 +147,7 @@ func driverReportOf(item driverRun) DriverReport {
 func printRun(item driverRun) {
 	passed, failed, unsupported := 0, 0, 0
 	for _, result := range item.raw {
-		switch result.Check.Status {
+		switch result.Status {
 		case statusPass:
 			passed++
 		case statusFail:
@@ -153,7 +155,7 @@ func printRun(item driverRun) {
 		default:
 			unsupported++
 		}
-		fmt.Printf("  %-26s %-11s %s\n", result.Check.Name, result.Check.Status, result.Check.Detail)
+		fmt.Printf("  %-26s %-11s %s\n", result.Name, result.Status, result.Detail)
 	}
 	built := 0
 	for _, build := range item.builds {
@@ -168,6 +170,7 @@ func printRun(item driverRun) {
 
 // existingDecision keeps the recorded decision when a run does not name one.
 func existingDecision(path string) string {
+	// #nosec G304 -- The report path is a tool flag.
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return ""

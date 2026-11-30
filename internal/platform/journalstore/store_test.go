@@ -2,6 +2,7 @@ package journalstore
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -14,7 +15,7 @@ import (
 
 const (
 	contractJournalMode = "wal"
-	contractBusyMs      = int64(1235)
+	heldConnections     = 2
 	storedTimestamp     = "2026-11-27T10:00:00.000Z"
 )
 
@@ -34,28 +35,42 @@ func TestOpenAppliesConnectionContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = second.Close() }()
+	assertPragmasOnTwoHeldConnections(t, first)
+	if value, err := second.scalar("PRAGMA busy_timeout"); err != nil || value != "1235" {
+		t.Fatalf("second busy_timeout is %q, %v", value, err)
+	}
+}
+
+// assertPragmasOnTwoHeldConnections holds two pooled connections of one store at once, so a setting that
+// reached only one of them fails.
+func assertPragmasOnTwoHeldConnections(t *testing.T, store *Store) {
+	t.Helper()
 	want := map[string]string{
 		"journal_mode":   contractJournalMode,
 		"foreign_keys":   "1",
 		"synchronous":    "2",
 		"trusted_schema": "0",
+		"busy_timeout":   "5000",
 	}
-	for name, store := range map[string]*Store{"first": first, "second": second} {
+	connections := make([]*sql.Conn, 0, heldConnections)
+	for range heldConnections {
+		conn, err := store.db.Conn(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		connections = append(connections, conn)
+	}
+	for index, conn := range connections {
 		for pragma, expected := range want {
-			value, err := store.scalar("PRAGMA " + pragma)
-			if err != nil {
-				t.Fatalf("%s %s: %v", name, pragma, err)
+			var value string
+			if err := conn.QueryRowContext(t.Context(), "PRAGMA "+pragma).Scan(&value); err != nil {
+				t.Fatalf("connection %d %s: %v", index, pragma, err)
 			}
 			if value != expected {
-				t.Fatalf("%s %s is %q, want %q", name, pragma, value, expected)
+				t.Fatalf("connection %d %s is %q, want %q", index, pragma, value, expected)
 			}
 		}
-	}
-	if value, err := first.scalar("PRAGMA busy_timeout"); err != nil || value != "5000" {
-		t.Fatalf("first busy_timeout is %q, %v", value, err)
-	}
-	if value, err := second.scalar("PRAGMA busy_timeout"); err != nil || value != "1235" {
-		t.Fatalf("second busy_timeout is %q, %v", value, err)
 	}
 }
 

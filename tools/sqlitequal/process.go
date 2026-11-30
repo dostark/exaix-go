@@ -22,14 +22,16 @@ func startWriter(spec driverSpec, path, id string) (*exec.Cmd, io.WriteCloser, e
 	if err != nil {
 		return nil, nil, err
 	}
-	command := exec.Command(executable, "-child="+childWriter, "-driver="+spec.Slug, "-db="+path, "-id="+id)
+	// #nosec G204 -- The executable is this program and the arguments are fixed names and paths.
+	command := exec.CommandContext(context.Background(), executable,
+		"-child="+childWriter, "-driver="+spec.Slug, "-db="+path, "-id="+id)
 	command.Stderr = os.Stderr
 	stdin, err := command.StdinPipe()
 	if err != nil {
 		return nil, nil, err
 	}
-	if err = command.Start(); err != nil {
-		return nil, nil, err
+	if startErr := command.Start(); startErr != nil {
+		return nil, nil, startErr
 	}
 	return command, stdin, nil
 }
@@ -40,14 +42,16 @@ func startKillWriter(spec driverSpec, path string) (*exec.Cmd, io.ReadCloser, er
 	if err != nil {
 		return nil, nil, err
 	}
-	command := exec.Command(executable, "-child="+childKillWriter, "-driver="+spec.Slug, "-db="+path)
+	// #nosec G204 -- The executable is this program and the arguments are fixed names and paths.
+	command := exec.CommandContext(context.Background(), executable,
+		"-child="+childKillWriter, "-driver="+spec.Slug, "-db="+path)
 	command.Stderr = os.Stderr
 	stdout, err := command.StdoutPipe()
 	if err != nil {
 		return nil, nil, err
 	}
-	if err = command.Start(); err != nil {
-		return nil, nil, err
+	if startErr := command.Start(); startErr != nil {
+		return nil, nil, startErr
 	}
 	return command, stdout, nil
 }
@@ -87,7 +91,7 @@ func runBarrierWriter(db *sql.DB, id string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	if _, err = tx.Exec("INSERT INTO qual(id) VALUES (?)", id); err != nil {
+	if _, err = tx.ExecContext(context.Background(), "INSERT INTO qual(id) VALUES (?)", id); err != nil {
 		_ = tx.Rollback()
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -105,7 +109,7 @@ func runKillWriter(db *sql.DB) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	if _, err = tx.Exec("INSERT INTO qual(id) VALUES (?)", "killed"); err != nil {
+	if _, err = tx.ExecContext(context.Background(), "INSERT INTO qual(id) VALUES (?)", "killed"); err != nil {
 		_ = tx.Rollback()
 		fmt.Fprintln(os.Stderr, err)
 		return 1

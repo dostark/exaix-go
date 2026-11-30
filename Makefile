@@ -28,13 +28,15 @@ fmt:
 vet:
 	@set -eu; \
 	GOWORK=off $(GO) vet ./...; \
-	(cd editionstub && GOWORK=off $(GO) vet ./...)
+	(cd editionstub && GOWORK=off $(GO) vet ./...); \
+	(cd tools/sqlitequal && GOWORK=off $(GO) vet ./...)
 
 tidy:
 	@set -eu; \
 	GOWORK=off $(GO) mod tidy -diff; \
 	GOWORK=off $(GO) mod verify; \
-	(cd editionstub && GOWORK=off $(GO) mod tidy -diff && GOWORK=off $(GO) mod verify)
+	(cd editionstub && GOWORK=off $(GO) mod tidy -diff && GOWORK=off $(GO) mod verify); \
+	(cd tools/sqlitequal && GOWORK=off $(GO) mod tidy -diff && GOWORK=off $(GO) mod verify)
 
 agentsdoc:
 	@GOWORK=off $(GO) run ./tools/agentsdoc
@@ -85,7 +87,9 @@ lint: lint-version
 	GOWORK=off $(GO) run ./tools/lint run; \
 	GOWORK=off $(GO) run ./tools/lint fmt --diff; \
 	(cd editionstub && GOWORK=off $(GO) run github.com/dostark/exaix-go/tools/lint run); \
-	(cd editionstub && GOWORK=off $(GO) run github.com/dostark/exaix-go/tools/lint fmt --diff)
+	(cd editionstub && GOWORK=off $(GO) run github.com/dostark/exaix-go/tools/lint fmt --diff); \
+	GOWORK=off $(GO) run ./tools/lint -C tools/sqlitequal run; \
+	GOWORK=off $(GO) run ./tools/lint -C tools/sqlitequal fmt --diff
 
 lint-version:
 	@GOWORK=off $(GO) run ./tools/lint version
@@ -94,11 +98,13 @@ vuln:
 	@set -eu; \
 	$(GO) tool govulncheck -db "$(VULN_DB)" -version; \
 	$(GO) tool govulncheck -db "$(VULN_DB)" ./...; \
-	$(GO) tool govulncheck -db "$(VULN_DB)" -C editionstub ./...
+	$(GO) tool govulncheck -db "$(VULN_DB)" -C editionstub ./...; \
+	$(GO) tool govulncheck -db "$(VULN_DB)" -C tools/sqlitequal ./...
 
 test:
 	@set -eu; \
-	GOWORK=off CGO_ENABLED=1 $(GO) test -race ./...
+	GOWORK=off CGO_ENABLED=1 $(GO) test -race ./...; \
+	(cd tools/sqlitequal && GOWORK=off CGO_ENABLED=1 $(GO) test -race ./...)
 
 build:
 	@set -eu; \

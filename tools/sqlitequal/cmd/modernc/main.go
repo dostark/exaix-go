@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 
 	_ "modernc.org/sqlite"
@@ -15,5 +16,5 @@ func main() {
 		panic(err)
 	}
 	defer func() { _ = db.Close() }()
-	_ = db.Ping()
+	_ = db.PingContext(context.Background())
 }

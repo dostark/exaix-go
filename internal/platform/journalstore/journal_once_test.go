@@ -128,6 +128,21 @@ func TestWithWriteTxRollsBackOnError(t *testing.T) {
 	}
 }
 
+func TestWithWriteTxRefusesTriggeredTable(t *testing.T) {
+	store := createdJournal(t)
+	if _, err := store.db.ExecContext(t.Context(), blockingTrigger); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	err := inTx(t, store, func(l1.JournalTx) error {
+		called = true
+		return nil
+	})
+	if KindOf(err) != StoreSchemaRefused || called || activityCount(t, store) != 0 {
+		t.Fatalf("returned %v, called %t", err, called)
+	}
+}
+
 func TestRunEventsUsesIndex(t *testing.T) {
 	store := openCreated(t)
 	if err := store.EnsureSchema(context.Background()); err != nil {

@@ -164,3 +164,32 @@ func TestReleaseWithholdsWhenRowIsNotStored(t *testing.T) {
 		t.Fatal("an unstored audit row released the effect")
 	}
 }
+
+func TestReleaseAfterAuditDoesNotReleaseOnTriggeredJournal(t *testing.T) {
+	adapter, _ := newReleaseFixture(t)
+	path, _ := copyJournalFixture(t)
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	store, err := journalstore.Open(path, journalstore.Options{
+		JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true, Create: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	trigger := "CREATE TRIGGER t1 AFTER INSERT ON ACTIVITY BEGIN SELECT 1; END"
+	if _, err = db.ExecContext(t.Context(), trigger); err != nil {
+		t.Fatal(err)
+	}
+	order := []string{}
+	effect := &recordingEffect{order: &order}
+	_, err = adapter.ReleaseAfterAudit(t.Context(), releaseTime(), l1.ProtectedEffect{
+		Operation: releaseOperation, Identity: "effect-1", Lease: &recordingLease{order: &order}, Apply: effect.Apply,
+	}, store)
+	if category, ok := l1.IsReleaseError(err); !ok || category != l1.ReleaseRejectedSink || effect.applied {
+		t.Fatalf("got %v, applied %t", err, effect.applied)
+	}
+}

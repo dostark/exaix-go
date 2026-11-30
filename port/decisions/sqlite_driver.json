@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-11-29T18:26:04Z",
+  "generated_at": "2026-11-30T11:47:49Z",
   "platform": "linux/amd64",
   "go_version": "go1.27.4",
   "decision": "modernc.org/sqlite",
@@ -12,7 +12,7 @@
         {
           "name": "fixture_read",
           "status": "pass",
-          "detail": "10 rows read byte for byte; CAST and plain timestamps agree"
+          "detail": "10 rows read byte for byte; CAST returns string and a plain read returns time.Time"
         },
         {
           "name": "wal_two_writers",
@@ -32,7 +32,7 @@
           "status": "pass",
           "detail": "the second writer waited and committed",
           "metrics": {
-            "wait_ms": 336
+            "wait_ms": 335
           }
         },
         {
@@ -77,9 +77,9 @@
           "status": "pass",
           "detail": "1000 single-row transactions committed",
           "metrics": {
-            "rows_per_s": 613.4593553071591,
-            "total_ms": 1630,
-            "us_per_row": 1630.099
+            "rows_per_s": 616.2787368479354,
+            "total_ms": 1622,
+            "us_per_row": 1622.642
           }
         },
         {
@@ -89,7 +89,7 @@
           "metrics": {
             "digest": "23a1aab761660e57b5db1b31038197825f757cd424c57b0f61b0265c9ec41c02",
             "read_ms": 37,
-            "rows_per_s": 2649460.645322241
+            "rows_per_s": 2663324.7977324664
           }
         },
         {
@@ -104,9 +104,9 @@
           "metrics": {
             "bytes": {
               "darwin/arm64": 9591842,
-              "linux/amd64": 9926349,
-              "linux/arm64": 9650281,
-              "windows/amd64": 9699840
+              "linux/amd64": 9931741,
+              "linux/arm64": 9647897,
+              "windows/amd64": 9700864
             }
           }
         }
@@ -115,13 +115,13 @@
         {
           "target": "linux/amd64",
           "status": "pass",
-          "bytes": 9926349,
+          "bytes": 9931741,
           "detail": "CGO_ENABLED=0 build"
         },
         {
           "target": "linux/arm64",
           "status": "pass",
-          "bytes": 9650281,
+          "bytes": 9647897,
           "detail": "CGO_ENABLED=0 build"
         },
         {
@@ -133,7 +133,7 @@
         {
           "target": "windows/amd64",
           "status": "pass",
-          "bytes": 9699840,
+          "bytes": 9700864,
           "detail": "CGO_ENABLED=0 build"
         }
       ],
@@ -193,8 +193,8 @@
       "checks": [
         {
           "name": "fixture_read",
-          "status": "pass",
-          "detail": "10 rows read byte for byte; CAST and plain timestamps agree"
+          "status": "fail",
+          "detail": "the CAST read returns time.Time"
         },
         {
           "name": "wal_two_writers",
@@ -214,7 +214,7 @@
           "status": "pass",
           "detail": "the second writer waited and committed",
           "metrics": {
-            "wait_ms": 307
+            "wait_ms": 316
           }
         },
         {
@@ -259,9 +259,9 @@
           "status": "pass",
           "detail": "1000 single-row transactions committed",
           "metrics": {
-            "rows_per_s": 629.4862858103418,
-            "total_ms": 1588,
-            "us_per_row": 1588.596
+            "rows_per_s": 627.4414704463309,
+            "total_ms": 1593,
+            "us_per_row": 1593.774
           }
         },
         {
@@ -270,8 +270,8 @@
           "detail": "100000 rows read in rowid order",
           "metrics": {
             "digest": "23a1aab761660e57b5db1b31038197825f757cd424c57b0f61b0265c9ec41c02",
-            "read_ms": 39,
-            "rows_per_s": 2509421.4975414444
+            "read_ms": 40,
+            "rows_per_s": 2478660.284116435
           }
         },
         {
@@ -286,9 +286,9 @@
           "metrics": {
             "bytes": {
               "darwin/arm64": 12519682,
-              "linux/amd64": 12832340,
-              "linux/arm64": 12748366,
-              "windows/amd64": 13177344
+              "linux/amd64": 12905828,
+              "linux/arm64": 12735262,
+              "windows/amd64": 13142528
             }
           }
         }
@@ -297,13 +297,13 @@
         {
           "target": "linux/amd64",
           "status": "pass",
-          "bytes": 12832340,
+          "bytes": 12905828,
           "detail": "CGO_ENABLED=0 build"
         },
         {
           "target": "linux/arm64",
           "status": "pass",
-          "bytes": 12748366,
+          "bytes": 12735262,
           "detail": "CGO_ENABLED=0 build"
         },
         {
@@ -315,7 +315,7 @@
         {
           "target": "windows/amd64",
           "status": "pass",
-          "bytes": 13177344,
+          "bytes": 13142528,
           "detail": "CGO_ENABLED=0 build"
         }
       ],

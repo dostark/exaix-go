@@ -644,6 +644,7 @@ func TestReleaseReceiptBindsCommittedLink(t *testing.T) {
 		result.Record.RowHash != result.Receipt.Digest {
 		t.Fatalf("released result %+v, record %+v", result, result.Record)
 	}
+	assertMalformedLinkIsRefused(t, adapter)
 	good := sink.receipt
 	tests := map[string]func(*l1.AuditReceipt){
 		"changed prev hash": func(receipt *l1.AuditReceipt) { receipt.PrevHash = strings.Repeat("b", 64) },
@@ -666,5 +667,21 @@ func TestReleaseReceiptBindsCommittedLink(t *testing.T) {
 				t.Error("a mismatched receipt reached the effect")
 			}
 		})
+	}
+}
+
+// assertMalformedLinkIsRefused checks a receipt whose link is no digest, although its row hash is consistent.
+func assertMalformedLinkIsRefused(t *testing.T, adapter *l1.TrustedDispatch) {
+	t.Helper()
+	order := []string{}
+	effect := &recordingEffect{order: &order}
+	_, err := adapter.ReleaseAfterAudit(t.Context(), releaseTime(), l1.ProtectedEffect{
+		Operation: releaseOperation, Identity: "effect-1", Lease: &recordingLease{order: &order}, Apply: effect.Apply,
+	}, &linkingSink{head: "NOTHEX"})
+	if category, ok := l1.IsReleaseError(err); !ok || category != l1.ReleaseRejectedReceipt {
+		t.Fatalf("got %v, want a receipt mismatch", err)
+	}
+	if effect.applied {
+		t.Error("a malformed link reached the effect")
 	}
 }

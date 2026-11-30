@@ -22,6 +22,10 @@ const (
 	fixtureRows   = 10
 	fixtureDB     = "ts_journal.db"
 	timeLayout    = "2006-01-02T15:04:05.000Z"
+	buildChecks   = 2 // the vulnerability and build size checks, which are not runtime checks
+	writerCount   = 2
+	fieldMark     = 0x1f
+	insertQual    = "INSERT INTO qual(id) VALUES (?)"
 )
 
 // check is one named result with an optional cross-driver artifact.
@@ -52,9 +56,10 @@ func runtimeSupported() bool {
 
 // runtimeChecks runs every storage check on linux/amd64.
 func runtimeChecks(spec driverSpec, fixturesDir string) ([]check, error) {
+	names := checkNames()
 	if !runtimeSupported() {
-		checks := make([]check, 0, len(checkNames)-2)
-		for _, name := range checkNames[:len(checkNames)-2] {
+		checks := make([]check, 0, len(names)-buildChecks)
+		for _, name := range names[:len(names)-buildChecks] {
 			checks = append(checks, check{Check: unsupported(name, "runtime checks run on linux/amd64 only")})
 		}
 		return checks, nil
@@ -64,22 +69,29 @@ func runtimeChecks(spec driverSpec, fixturesDir string) ([]check, error) {
 		return nil, err
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	var checks []check
-	fixture, fixtureErr := fixtureReadCheck(spec, fixturesDir, dir)
-	if fixtureErr != nil {
-		fixture = check{Check: fail(checkFixtureRead, fixtureErr.Error())}
+	checks := cheapChecks(spec, fixturesDir, dir)
+	return append(checks,
+		check{Check: appendRateCheck(spec, dir)},
+		check{Check: chainReadCheck(spec, dir)},
+	), nil
+}
+
+// cheapChecks are the runtime checks that finish quickly enough for the test run.
+func cheapChecks(spec driverSpec, fixturesDir, dir string) []check {
+	fixture, err := fixtureReadCheck(spec, fixturesDir, dir)
+	if err != nil {
+		fixture = check{Check: fail(checkFixtureRead, err.Error())}
 	}
-	checks = append(checks, fixture)
-	checks = append(checks, check{Check: twoWritersCheck(spec, dir)})
-	checks = append(checks, check{Check: busyTimeoutCheck(spec, dir, 0)})
-	checks = append(checks, check{Check: busyTimeoutCheck(spec, dir, busyDefaultMs)})
-	checks = append(checks, check{Check: pragmaCheck(spec, dir)})
-	checks = append(checks, check{Check: immediateTxlockCheck(spec, dir)})
-	checks = append(checks, check{Check: killCheck(spec, dir)})
-	checks = append(checks, check{Check: fts5Check(spec, dir)})
-	checks = append(checks, check{Check: appendRateCheck(spec, dir)})
-	checks = append(checks, check{Check: chainReadCheck(spec, dir)})
-	return checks, nil
+	return []check{
+		fixture,
+		{Check: twoWritersCheck(spec, dir)},
+		{Check: busyTimeoutCheck(spec, dir, 0)},
+		{Check: busyTimeoutCheck(spec, dir, busyDefaultMs)},
+		{Check: pragmaCheck(spec, dir)},
+		{Check: immediateTxlockCheck(spec, dir)},
+		{Check: killCheck(spec, dir)},
+		{Check: fts5Check(spec, dir)},
+	}
 }
 
 func openDB(spec driverSpec, path string, busyMs int) (*sql.DB, error) {
@@ -88,7 +100,7 @@ func openDB(spec driverSpec, path string, busyMs int) (*sql.DB, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if err := db.Ping(); err != nil {
+	if err := db.PingContext(context.Background()); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -97,104 +109,125 @@ func openDB(spec driverSpec, path string, busyMs int) (*sql.DB, error) {
 
 func execAll(db *sql.DB, statements ...string) error {
 	for _, statement := range statements {
-		if _, err := db.Exec(statement); err != nil {
+		if _, err := db.ExecContext(context.Background(), statement); err != nil {
 			return fmt.Errorf("%s: %w", statement, err)
 		}
 	}
 	return nil
 }
 
-// fixtureReadCheck compares the CAST timestamp read with the plain read on every stored row.
+// fixtureReadCheck compares the CAST timestamp read with the plain read on every stored row, and the
+// Go types that the two reads return.
 func fixtureReadCheck(spec driverSpec, fixturesDir, dir string) (check, error) {
-	source := filepath.Join(fixturesDir, fixtureDB)
-	data, err := os.ReadFile(source)
+	// #nosec G304 -- The fixture directory is a tool flag under the repository.
+	data, err := os.ReadFile(filepath.Join(fixturesDir, fixtureDB))
 	if err != nil {
 		return check{}, err
 	}
 	target := filepath.Join(dir, "fixture.db")
-	if err = os.WriteFile(target, data, 0o600); err != nil {
-		return check{}, err
+	// #nosec G703 -- The target is a file in a temporary directory of this run.
+	if writeErr := os.WriteFile(target, data, filePerm); writeErr != nil {
+		return check{}, writeErr
 	}
 	db, err := openDB(spec, target, busyDefaultMs)
 	if err != nil {
 		return check{}, err
 	}
 	defer func() { _ = db.Close() }()
-	castDigest, castTimes, err := readFixture(db, true)
+	cast, err := readFixture(db, true)
 	if err != nil {
 		return check{}, err
 	}
-	plainDigest, plainTimes, err := readFixture(db, false)
+	plain, err := readFixture(db, false)
 	if err != nil {
 		return check{}, err
 	}
-	if castDigest != plainDigest {
-		return check{Check: fail(checkFixtureRead, "the CAST and plain reads differ")}, nil
+	return compareReads(cast, plain), nil
+}
+
+func compareReads(cast, plain fixtureRead) check {
+	switch {
+	case cast.stampType != "string":
+		return check{Check: fail(checkFixtureRead, "the CAST read returns "+cast.stampType)}
+	case cast.digest != plain.digest:
+		return check{Check: fail(checkFixtureRead, "the CAST and plain reads differ")}
+	case len(cast.times) != fixtureRows:
+		return check{Check: fail(checkFixtureRead, "the fixture holds "+strconv.Itoa(len(cast.times))+" rows")}
 	}
-	if len(castTimes) != fixtureRows {
-		return check{Check: fail(checkFixtureRead, "the fixture holds "+strconv.Itoa(len(castTimes))+" rows")}, nil
-	}
-	for index := range plainTimes {
-		if plainTimes[index] != castTimes[index] {
-			return check{
-				Check: fail(checkFixtureRead, "row "+strconv.Itoa(index)+" plain timestamp differs from CAST"),
-			}, nil
+	for index := range plain.times {
+		if plain.times[index] != cast.times[index] {
+			detail := "row " + strconv.Itoa(index) + " plain timestamp differs from CAST"
+			return check{Check: fail(checkFixtureRead, detail)}
 		}
 	}
-	return check{
-		Check:  pass(checkFixtureRead, "10 rows read byte for byte; CAST and plain timestamps agree"),
-		digest: castDigest,
-	}, nil
+	detail := "10 rows read byte for byte; CAST returns string and a plain read returns " + plain.stampType
+	return check{Check: pass(checkFixtureRead, detail), digest: cast.digest}
+}
+
+// fixtureRead is one full read of the hashed columns.
+type fixtureRead struct {
+	digest    string
+	times     []string
+	stampType string
 }
 
 // readFixture reads every hashed column and returns the canonical digest and the timestamps.
-func readFixture(db *sql.DB, castTimestamp bool) (string, []string, error) {
+func readFixture(db *sql.DB, castTimestamp bool) (fixtureRead, error) {
 	column := "timestamp"
 	if castTimestamp {
 		column = "CAST(timestamp AS TEXT)"
 	}
+	// #nosec G202 -- The column is one of two fixed expressions.
 	query := "SELECT id, trace_id, actor, action_type, " + column +
 		", payload, prev_hash, row_hash FROM activity ORDER BY rowid"
-	rows, err := db.Query(query)
+	rows, err := db.QueryContext(context.Background(), query)
 	if err != nil {
-		return "", nil, err
+		return fixtureRead{}, err
 	}
 	defer func() { _ = rows.Close() }()
-	hash := sha256.New()
-	times := make([]string, 0, fixtureRows)
+	hasher := sha256.New()
+	read := fixtureRead{times: make([]string, 0, fixtureRows)}
 	for rows.Next() {
-		var id, trace, actor, action, payload sql.NullString
-		var prev, rowHash sql.NullString
-		var stamp any
-		if err = rows.Scan(&id, &trace, &actor, &action, &stamp, &payload, &prev, &rowHash); err != nil {
-			return "", nil, err
-		}
-		text, ok := timestampText(stamp)
-		if !ok {
-			return "", nil, fmt.Errorf("row %s holds timestamp type %T", id.String, stamp)
-		}
-		times = append(times, text)
-		for _, value := range []sql.NullString{id, trace, actor, action} {
-			writeField(hash, value.String)
-		}
-		writeField(hash, text)
-		for _, value := range []sql.NullString{payload, prev, rowHash} {
-			if value.Valid {
-				writeField(hash, value.String)
-			} else {
-				writeField(hash, "\x00")
-			}
+		if rowErr := readFixtureRow(rows, hasher, &read); rowErr != nil {
+			return fixtureRead{}, rowErr
 		}
 	}
-	if err = rows.Err(); err != nil {
-		return "", nil, err
+	if rowsErr := rows.Err(); rowsErr != nil {
+		return fixtureRead{}, rowsErr
 	}
-	return hex.EncodeToString(hash.Sum(nil)), times, nil
+	read.digest = hex.EncodeToString(hasher.Sum(nil))
+	return read, nil
+}
+
+func readFixtureRow(rows *sql.Rows, hasher hash.Hash, read *fixtureRead) error {
+	var id, trace, actor, action, payload, prev, rowHash sql.NullString
+	var stamp any
+	if err := rows.Scan(&id, &trace, &actor, &action, &stamp, &payload, &prev, &rowHash); err != nil {
+		return err
+	}
+	text, ok := timestampText(stamp)
+	if !ok {
+		return fmt.Errorf("row %s holds timestamp type %T", id.String, stamp)
+	}
+	read.stampType = fmt.Sprintf("%T", stamp)
+	read.times = append(read.times, text)
+	for _, value := range []sql.NullString{id, trace, actor, action} {
+		writeField(hasher, value.String)
+	}
+	writeField(hasher, text)
+	for _, value := range []sql.NullString{payload, prev, rowHash} {
+		if value.Valid {
+			writeField(hasher, value.String)
+		} else {
+			writeField(hasher, "\x00")
+		}
+	}
+	return nil
 }
 
 func writeField(hasher hash.Hash, value string) {
 	_, _ = hasher.Write([]byte(value))
-	_, _ = hasher.Write([]byte{0x1f})
+	_, _ = hasher.Write([]byte{fieldMark})
 }
 
 func timestampText(value any) (string, bool) {
@@ -236,8 +269,8 @@ func twoWritersCheck(spec driverSpec, dir string) Check {
 	if err != nil {
 		return fail(checkTwoWriters, err.Error())
 	}
-	if count != 2 {
-		return fail(checkTwoWriters, fmt.Sprintf("%d rows committed, expected 2", count))
+	if count != writerCount {
+		return fail(checkTwoWriters, fmt.Sprintf("%d rows committed, expected %d", count, writerCount))
 	}
 	return pass(checkTwoWriters, "two immediate writers committed in turn", map[string]any{"rows": count})
 }
@@ -273,10 +306,13 @@ func busyTimeoutCheck(spec driverSpec, dir string, busyMs int) Check {
 	defer func() { _ = waiter.Close() }()
 	started := time.Now()
 	if busyMs == 0 {
-		_, insertErr := waiter.Exec("INSERT INTO qual(id) VALUES (?)", "zero")
+		_, insertErr := waiter.ExecContext(context.Background(), "INSERT INTO qual(id) VALUES (?)", "zero")
 		_ = tx.Rollback()
 		if insertErr == nil {
 			return fail(name, "a second writer acquired the lock with no timeout")
+		}
+		if !isBusy(insertErr) {
+			return fail(name, "the second writer failed without the busy code: "+insertErr.Error())
 		}
 		return pass(name, "the second writer failed with the lock held", nil)
 	}
@@ -284,7 +320,7 @@ func busyTimeoutCheck(spec driverSpec, dir string, busyMs int) Check {
 		time.Sleep(holdMs * time.Millisecond)
 		_ = tx.Commit()
 	}()
-	_, insertErr := waiter.Exec("INSERT INTO qual(id) VALUES (?)", "waiting")
+	_, insertErr := waiter.ExecContext(context.Background(), "INSERT INTO qual(id) VALUES (?)", "waiting")
 	elapsed := time.Since(started)
 	if insertErr != nil {
 		return fail(name, insertErr.Error())
@@ -357,7 +393,7 @@ func immediateTxlockCheck(spec driverSpec, dir string) Check {
 		return fail(checkImmediateTxlock, err.Error())
 	}
 	defer func() { _ = other.Close() }()
-	if _, err = other.Exec("INSERT INTO qual(id) VALUES (?)", "other"); err == nil {
+	if _, err = other.ExecContext(context.Background(), "INSERT INTO qual(id) VALUES (?)", "other"); err == nil {
 		return fail(checkImmediateTxlock, "a second writer got the lock before the transaction wrote")
 	}
 	return pass(checkImmediateTxlock, "the transaction held the write lock from BEGIN", nil)
@@ -446,7 +482,8 @@ func appendRateCheck(spec driverSpec, dir string) Check {
 		if txErr != nil {
 			return fail(checkAppendRate, txErr.Error())
 		}
-		if _, txErr = tx.Exec("INSERT INTO qual(id) VALUES (?)", "row-"+strconv.Itoa(index)); txErr != nil {
+		rowID := "row-" + strconv.Itoa(index)
+		if _, txErr = tx.ExecContext(context.Background(), insertQual, rowID); txErr != nil {
 			_ = tx.Rollback()
 			return fail(checkAppendRate, txErr.Error())
 		}
@@ -484,13 +521,14 @@ func chainReadCheck(spec driverSpec, dir string) Check {
 	if err != nil {
 		return fail(checkChainRead, err.Error())
 	}
-	statement, err := tx.Prepare("INSERT INTO chain(id, payload) VALUES (?, ?)")
+	statement, err := tx.PrepareContext(context.Background(), "INSERT INTO chain(id, payload) VALUES (?, ?)")
 	if err != nil {
 		_ = tx.Rollback()
 		return fail(checkChainRead, err.Error())
 	}
 	for index := range chainRows {
-		if _, err = statement.Exec("long-"+strconv.Itoa(index), `{"i":`+strconv.Itoa(index)+"}"); err != nil {
+		id, payload := "long-"+strconv.Itoa(index), `{"i":`+strconv.Itoa(index)+"}"
+		if _, err = statement.ExecContext(context.Background(), id, payload); err != nil {
 			_ = statement.Close()
 			_ = tx.Rollback()
 			return fail(checkChainRead, err.Error())
@@ -504,11 +542,11 @@ func chainReadCheck(spec driverSpec, dir string) Check {
 		return fail(checkChainRead, err.Error())
 	}
 	started := time.Now()
-	rows, err := db.Query("SELECT id, payload FROM chain ORDER BY rowid")
+	rows, err := db.QueryContext(context.Background(), "SELECT id, payload FROM chain ORDER BY rowid")
 	if err != nil {
 		return fail(checkChainRead, err.Error())
 	}
-	hash := sha256.New()
+	hasher := sha256.New()
 	read := 0
 	for rows.Next() {
 		var id, payload string
@@ -516,8 +554,8 @@ func chainReadCheck(spec driverSpec, dir string) Check {
 			_ = rows.Close()
 			return fail(checkChainRead, err.Error())
 		}
-		writeField(hash, id)
-		writeField(hash, payload)
+		writeField(hasher, id)
+		writeField(hasher, payload)
 		read++
 	}
 	_ = rows.Close()
@@ -531,6 +569,6 @@ func chainReadCheck(spec driverSpec, dir string) Check {
 	return pass(checkChainRead, "100000 rows read in rowid order", map[string]any{
 		"read_ms":    elapsed.Milliseconds(),
 		"rows_per_s": float64(read) / elapsed.Seconds(),
-		"digest":     hex.EncodeToString(hash.Sum(nil)),
+		"digest":     hex.EncodeToString(hasher.Sum(nil)),
 	})
 }

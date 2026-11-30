@@ -136,11 +136,20 @@ linters:
             - "!**/internal/core/l0/**"
             - "!**/internal/platform/journalstore/**"
             - "!**/cmd/exaix/*_test.go"
+            - "!**/tools/sqlitequal/**"
           allow:
             - $gostd
             - github.com/dostark/exaix-go
             - github.com/goccy/go-yaml
             - github.com/pelletier/go-toml/v2
+        sqlite-qualification:
+          list-mode: strict
+          files:
+            - "**/tools/sqlitequal/**"
+          allow:
+            - $gostd
+            - modernc.org/sqlite
+            - github.com/ncruces/go-sqlite3
         sqlite-store:
           list-mode: strict
           files:

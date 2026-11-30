@@ -1,11 +1,21 @@
 package main
 
 import (
+	"errors"
 	"runtime/debug"
 	"strconv"
 
-	_ "github.com/ncruces/go-sqlite3/driver"
-	_ "modernc.org/sqlite"
+	"github.com/ncruces/go-sqlite3"
+	_ "github.com/ncruces/go-sqlite3/driver" // Registers sqlite3.
+	"modernc.org/sqlite"                     // Registers sqlite.
+)
+
+const (
+	filePerm = 0o600
+	dirPerm  = 0o750
+	// The primary SQLITE_BUSY result code, and the mask that strips an extended code.
+	busyCode    = 5
+	primaryMask = 0xff
 )
 
 // driverSpec names one CGO-free driver and its qualification command package.
@@ -17,19 +27,19 @@ type driverSpec struct {
 }
 
 // drivers is the measured set. Runtime checks run on linux/amd64 only.
-var drivers = []driverSpec{
-	{
-		Module:  "modernc.org/sqlite",
-		Version: "v1.63.0",
-		Name:    "sqlite",
-		Slug:    "modernc",
-	},
-	{
-		Module:  "github.com/ncruces/go-sqlite3",
-		Version: "v0.38.1",
-		Name:    "sqlite3",
-		Slug:    "ncruces",
-	},
+func drivers() []driverSpec {
+	return []driverSpec{
+		{Module: "modernc.org/sqlite", Version: "v1.63.0", Name: "sqlite", Slug: "modernc"},
+		{Module: "github.com/ncruces/go-sqlite3", Version: "v0.38.1", Name: "sqlite3", Slug: "ncruces"},
+	}
+}
+
+// isBusy reports the busy result code of either driver.
+func isBusy(err error) bool {
+	if modernc, ok := errors.AsType[*sqlite.Error](err); ok {
+		return modernc.Code()&primaryMask == busyCode
+	}
+	return errors.Is(err, sqlite3.BUSY)
 }
 
 // dsn builds the connection contract for one database file.

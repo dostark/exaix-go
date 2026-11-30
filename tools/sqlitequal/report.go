@@ -28,23 +28,27 @@ const (
 )
 
 // checkNames is the canonical set every driver must report.
-var checkNames = []string{
-	checkFixtureRead,
-	checkTwoWriters,
-	checkBusyZero,
-	checkBusy5000,
-	checkPragmas,
-	checkImmediateTxlock,
-	checkKill,
-	checkFTS5,
-	checkAppendRate,
-	checkChainRead,
-	checkVulnerabilities,
-	checkBuildSize,
+func checkNames() []string {
+	return []string{
+		checkFixtureRead,
+		checkTwoWriters,
+		checkBusyZero,
+		checkBusy5000,
+		checkPragmas,
+		checkImmediateTxlock,
+		checkKill,
+		checkFTS5,
+		checkAppendRate,
+		checkChainRead,
+		checkVulnerabilities,
+		checkBuildSize,
+	}
 }
 
 // buildTargets is the D17 target set for the build-size check.
-var buildTargets = []string{"linux/amd64", "linux/arm64", "darwin/arm64", "windows/amd64"}
+func buildTargets() []string {
+	return []string{"linux/amd64", "linux/arm64", "darwin/arm64", "windows/amd64"}
+}
 
 // Report is the measured comparison of the two CGO-free drivers.
 type Report struct {
@@ -81,15 +85,6 @@ type Build struct {
 	Detail string `json:"detail"`
 }
 
-func (report Report) find(driverIndex int, name string) *Check {
-	for index := range report.Drivers[driverIndex].Checks {
-		if report.Drivers[driverIndex].Checks[index].Name == name {
-			return &report.Drivers[driverIndex].Checks[index]
-		}
-	}
-	return nil
-}
-
 // validateReport rejects a report that misses a check or a target for a driver.
 func validateReport(report Report) []string {
 	var problems []string
@@ -104,8 +99,8 @@ func validateReport(report Report) []string {
 		modules[driver.Module] = true
 		problems = append(problems, validateDriverReport(driver)...)
 	}
-	if len(report.Drivers) != len(drivers) {
-		problems = append(problems, fmt.Sprintf("report names %d drivers, expected %d", len(report.Drivers), len(drivers)))
+	if want := len(drivers()); len(report.Drivers) != want {
+		problems = append(problems, fmt.Sprintf("report names %d drivers, expected %d", len(report.Drivers), want))
 	}
 	if report.Decision != "" && !modules[report.Decision] {
 		problems = append(problems, "decision names an unknown driver "+report.Decision)
@@ -114,6 +109,10 @@ func validateReport(report Report) []string {
 }
 
 func validateDriverReport(driver DriverReport) []string {
+	return append(validateDriverChecks(driver), validateDriverBuilds(driver)...)
+}
+
+func validateDriverChecks(driver DriverReport) []string {
 	var problems []string
 	seen := map[string]bool{}
 	for _, check := range driver.Checks {
@@ -125,26 +124,29 @@ func validateDriverReport(driver DriverReport) []string {
 			problems = append(problems, driver.Module+": check "+check.Name+" has status "+check.Status)
 		}
 	}
-	for _, name := range checkNames {
+	for _, name := range checkNames() {
 		if !seen[name] {
 			problems = append(problems, driver.Module+": missing check "+name)
 		}
 	}
-	if len(driver.Builds) != len(buildTargets) {
+	return problems
+}
+
+func validateDriverBuilds(driver DriverReport) []string {
+	var problems []string
+	targets := buildTargets()
+	if len(driver.Builds) != len(targets) {
 		problems = append(problems, fmt.Sprintf("%s: reports %d build targets", driver.Module, len(driver.Builds)))
 	}
-	for _, target := range buildTargets {
-		found := false
-		for _, build := range driver.Builds {
-			if build.Target == target {
-				found = true
-				if !slices.Contains([]string{statusPass, statusFail}, build.Status) {
-					problems = append(problems, driver.Module+": build "+target+" has status "+build.Status)
-				}
-			}
-		}
-		if !found {
+	for _, target := range targets {
+		index := slices.IndexFunc(driver.Builds, func(build Build) bool { return build.Target == target })
+		if index < 0 {
 			problems = append(problems, driver.Module+": missing build target "+target)
+			continue
+		}
+		status := driver.Builds[index].Status
+		if !slices.Contains([]string{statusPass, statusFail}, status) {
+			problems = append(problems, driver.Module+": build "+target+" has status "+status)
 		}
 	}
 	return problems
@@ -156,8 +158,8 @@ func writeReport(path string, report Report) error {
 		return err
 	}
 	temporary := path + ".tmp"
-	if err = os.WriteFile(temporary, append(data, '\n'), 0o600); err != nil {
-		return err
+	if writeErr := os.WriteFile(temporary, append(data, '\n'), filePerm); writeErr != nil {
+		return writeErr
 	}
 	return os.Rename(temporary, path)
 }

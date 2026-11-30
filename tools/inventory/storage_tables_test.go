@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -30,5 +31,29 @@ func TestTableInventoryClose(t *testing.T) {
 		if !strings.Contains(strings.Join(problems, "\n"), want) {
 			t.Errorf("%s: %v, want %q", name, problems, want)
 		}
+	}
+
+	assertKeepNeedsDeclaration(t, "storage-tables", keptTables(valid))
+	falseKeep := valid
+	falseKeep.Entries = append([]storageTableEntry{}, valid.Entries...)
+	for index, entry := range falseKeep.Entries {
+		if entry.Table == "leases" {
+			falseKeep.Entries[index].Class = storageClassKeep
+		}
+	}
+	got := missingDeclarations("../..", "storage-tables", keptTables(falseKeep))
+	if !slices.Equal(got, []string{"storage-tables: keep leases has no Go declaration"}) {
+		t.Fatalf("false keep: %v", got)
+	}
+}
+
+// assertKeepNeedsDeclaration checks the committed keep names against the production Go sources.
+func assertKeepNeedsDeclaration(t *testing.T, label string, kept []string) {
+	t.Helper()
+	if len(kept) == 0 {
+		t.Fatalf("%s: no keep entry", label)
+	}
+	if problems := missingDeclarations("../..", label, kept); len(problems) != 0 {
+		t.Fatalf("committed inventory: %v", problems)
 	}
 }
