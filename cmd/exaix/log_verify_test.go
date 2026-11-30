@@ -159,3 +159,41 @@ func assertPlainLines(t *testing.T, text string, lines int) {
 		}
 	}
 }
+
+func TestLogVerifyRefusedWalFileKeepsItsBytes(t *testing.T) {
+	binary := buildBinary(t)
+	source := filepath.Join(t.TempDir(), "source.db")
+	writer, err := sql.Open("sqlite", source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = writer.Close() })
+	for _, statement := range []string{"PRAGMA journal_mode=WAL", "CREATE TABLE other (x)"} {
+		if _, err = writer.ExecContext(t.Context(), statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Copy the file and its write-ahead log while the writer holds them, without the shared-memory file.
+	path := filepath.Join(t.TempDir(), "refused.db")
+	copies := map[string][]byte{}
+	for _, suffix := range []string{"", "-wal"} {
+		data, readErr := os.ReadFile(source + suffix)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if err = os.WriteFile(path+suffix, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		copies[suffix] = data
+	}
+	got := runExaix(t, binary, "exactl", "log", "verify", "--db", path)
+	if got.code != wantInvalid || !strings.Contains(got.stderr, storeErrorPrefix+string(journalstore.StoreNotJournal)) {
+		t.Fatalf("code %d, stderr %q", got.code, got.stderr)
+	}
+	for suffix, want := range copies {
+		data, readErr := os.ReadFile(path + suffix)
+		if readErr != nil || !bytes.Equal(data, want) {
+			t.Fatalf("%q changed: %v", suffix, readErr)
+		}
+	}
+}

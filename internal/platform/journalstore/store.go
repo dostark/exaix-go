@@ -26,9 +26,12 @@ const (
 	activityTable    = "activity"
 	journalTableType = "table"
 	walSuffix        = "-wal"
+	rollbackSuffix   = "-journal"
+	uriMode          = "mode" // the SQLite URI parameter that selects the access mode
 	// Primary result codes of SQLite, and the mask that strips an extended code.
 	sqliteBusyCode   = 5
 	sqliteLockedCode = 6
+	sqliteReadOnly   = 8
 	sqlitePrimary    = 0xff
 	chainQuery       = "SELECT id, trace_id, actor, action_type, CAST(timestamp AS TEXT), payload, " +
 		"prev_hash, row_hash FROM activity ORDER BY rowid"
@@ -236,7 +239,7 @@ func connectionDSN(absolute string, mode leaf.SqliteJournalMode, opts Options) s
 		fileMode = "rwc"
 	}
 	query := url.Values{}
-	query.Set("mode", fileMode)
+	query.Set(uriMode, fileMode)
 	query.Set("_txlock", "immediate")
 	query.Add("_pragma", "busy_timeout("+busy+")")
 	query.Add("_pragma", "journal_mode("+string(mode)+")")
@@ -256,14 +259,27 @@ func fileURI(absolute string, query url.Values) string {
 	return location.String()
 }
 
-// probeJournal refuses a file that is not a journal through a connection that cannot write it.
-// Without a write-ahead log the connection is immutable, so SQLite creates no side file.
+// errNeedsRecovery reports a hot rollback journal that a read-only connection cannot roll back.
+var errNeedsRecovery = errors.New("the journal needs recovery")
+
+// probeJournal refuses a file that is not a journal before any connection that could convert it.
+// Without a write-ahead log or a rollback journal the connection is immutable, so SQLite creates no side
+// file. SQLite rolls a hot rollback journal back through a writable connection that sets no journal mode.
 func probeJournal(ctx context.Context, absolute string, busyMs float64) error {
 	query := url.Values{}
-	query.Set("mode", "ro")
-	if _, err := os.Lstat(absolute + walSuffix); errors.Is(err, fs.ErrNotExist) {
+	query.Set(uriMode, "ro")
+	if !sideFileExists(absolute+walSuffix) && !sideFileExists(absolute+rollbackSuffix) {
 		query.Set("immutable", "1")
 	}
+	err := checkThrough(ctx, absolute, query, busyMs)
+	if errors.Is(err, errNeedsRecovery) {
+		return checkThrough(ctx, absolute, url.Values{uriMode: {"rw"}}, busyMs)
+	}
+	return err
+}
+
+// checkThrough checks the journal schema on one short-lived connection.
+func checkThrough(ctx context.Context, absolute string, query url.Values, busyMs float64) error {
 	query.Add("_pragma", "busy_timeout("+strconv.FormatInt(busyTimeoutMs(busyMs), 10)+")")
 	query.Add("_pragma", "trusted_schema(0)")
 	db, err := sql.Open(driverName, fileURI(absolute, query))
@@ -271,11 +287,19 @@ func probeJournal(ctx context.Context, absolute string, busyMs float64) error {
 		return storeError(StoreOpenFailed)
 	}
 	defer func() { _ = db.Close() }()
+	var objects int64
+	err = db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema").Scan(&objects)
+	if driverErr, ok := errors.AsType[*sqlite.Error](err); ok && driverErr.Code()&sqlitePrimary == sqliteReadOnly {
+		return errNeedsRecovery
+	}
 	return checkSchema(ctx, db)
 }
 
-// busyTimeoutMs rounds a positive value to whole milliseconds, at least one, up to the maximum.
-// Zero, a negative value and NaN select the default, so an unset option never removes the wait.
+func sideFileExists(path string) bool {
+	_, err := os.Lstat(path)
+	return !errors.Is(err, fs.ErrNotExist)
+}
+
 func busyTimeoutMs(value float64) int64 {
 	switch {
 	case !(value > 0):
