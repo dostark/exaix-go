@@ -165,7 +165,11 @@ already imports the root `internal/platform`; a root-package import of `l1` woul
 The package is the only importer of `modernc.org/sqlite`. `depguard` and `tools/layercheck` allow the driver there,
 in the qualification tool and in `cmd/exaix` test setup. They refuse it in the root `internal/platform`,
 `internal/core/l1` and command production code. It owns `Open`, `ChainRows`, `CheckSchema`, `EnsureSchema`,
-`AppendInputs`, `Append` and `WithWriteTx`.
+`AppendInputs`, `Append` and `WithWriteTx`. `l1` declares `JournalReader`, `JournalAppender`, `JournalTx`,
+`JournalWriter` and `AuditSink`, and the store implements them. A host passes a `*slog.Logger` in the options.
+
+Factory events enter the journal only through `JournalTx.AppendFactoryEvents`, which binds the transaction to
+one run and refuses a second consumption of a decision.
 
 ## Managed roots
 

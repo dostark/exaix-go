@@ -45,7 +45,7 @@ not restate it.
 | Step | One low-level, journaled action inside an attempt, such as a model call, tool call, git write or check. Plan steps are child Requests, not Steps. | [factory-model.md](factory-model.md#where-factory-state-lives) |
 | Acceptance criterion | A testable EARS statement of required behavior, frozen at the plan gate with explicit visibility. | [factory-model.md](factory-model.md#run-criterion-and-policy-data) |
 | Holdout scenario | An end-to-end check stored outside the worktree and hidden from the implementer. A separate validator runs it. | [factory-model.md](factory-model.md#security-and-the-factory-lifecycle) |
-| Decision | An authoritative, single-use gate record (plan, action or integration) bound to a run and content digest. | [factory-model.md](factory-model.md#decision-effect-evidence-and-escalation-data) |
+| Decision | An authoritative, single-use gate record (plan, action or integration) bound to a run and content digest. In Go, the journal store refuses a second consumption. | [factory-model.md](factory-model.md#decision-effect-evidence-and-escalation-data) |
 | Escalation | A durable request for a human decision that parks a run at zero cost until resolved. | [factory-model.md](factory-model.md#decision-effect-evidence-and-escalation-data) |
 | Policy | Ordered deny, ask and allow rules per repository or portal that govern admission, actions and integration. | [factory-model.md](factory-model.md#run-criterion-and-policy-data) |
 | Checkpoint | A signed statement of the activity journal row count and head hash, anchored outside SQLite. | [factory-model.md](factory-model.md#where-factory-state-lives) |

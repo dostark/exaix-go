@@ -87,7 +87,8 @@ Factory state uses **two stores** and **zero mutable database tables**:
 - **Typed events:** `l1.EncodeFactoryJournalEvent` sets `action_type` to the event type; `l1.EncodeSecurityJournalEvent` sets `action_type` to `factory.security.evaluated`. Both place correlation in `trace_id` and scope in `target`.
 - **Synchronous store:** `journalstore.Store.AppendInputs` and `Store.Append` read the head and insert inside one `BEGIN IMMEDIATE` transaction. The ack (`l1.JournalAck` or `l1.AuditReceipt`) arrives only after COMMIT.
 - **Head-linked sink:** `l1.AuditSink.Append` links the record to the head, recomputes the row hash and returns the committed `PrevHash` and `Digest`. `TrustedDispatch.ReleaseAfterAudit` releases the effect only when the receipt binds the record.
-- **Single-use transaction:** `Store.WithWriteTx` runs `RunEvents`, the pure decision rule and `AppendFactoryEvents` in one transaction. `AppendFactoryEvents` sets the trace to the run, and `RunEvents` reads only the closed Factory transition set.
+- **Single-use transaction:** `Store.WithWriteTx` runs `RunEvents`, the pure decision rule and `AppendFactoryEvents` in one transaction. The store enforces the rule itself. Factory actions are refused outside `AppendFactoryEvents`. One transaction binds one run. A second `factory.decision.consumed` of one decision anywhere in the journal is refused. A failed call, a panic or an early exit commits nothing.
+- **Run events:** `AppendFactoryEvents` sets the trace to the run, and `RunEvents` reads only the closed Factory transition set.
 
 ## Factory data types
 
@@ -155,7 +156,7 @@ The plan gate compares the decision with the exact holdout set from frozen valid
 
 `l0.FoldReachabilityLedger` projects the recorded and wired events of one run in journal order. An equal repeat is idempotent. A conflicting evidence digest and wiring before recording are rejected. `l0.CheckVerificationClosure` compares the observed rows with the verified expected keys and their wiring evidence, step and consumer assertion. The caller verifies the approved plan digest separately; the closure uses that verified expectation for the run. A row closes only on its exact wiring digest. An observed row outside the approved plan is an error. A verified empty expectation may close. An absent expectation never closes.
 
-Stage 4 owns the producer and the verifier. The Phase 252 reader indexes the closed transition actions by `trace_id = run_id` in row order and excludes `factory.security.evaluated`.
+The journal store reads the closed transition actions by `trace_id = run_id` in row order and excludes `factory.security.evaluated`. The producer and the verifier of these rows are not part of the store.
 
 ## Retrieved memory and content trust
 

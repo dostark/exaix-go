@@ -17,7 +17,9 @@ their BSD-3-Clause licences. `github.com/google/go-cmp` is an indirect BSD-3-Cla
 dependency.
 
 Only these modules may be imported directly: the standard library, this module, the two
-parser libraries above, and `modernc.org/sqlite` in `internal/platform/journalstore` only.
+parser libraries above, and `modernc.org/sqlite`. In production code only
+`internal/platform/journalstore` imports the driver. The tests of `cmd/exaix` and the module
+`tools/sqlitequal` import it too.
 The `default` rule in `.golangci.yml` enforces the list through `depguard`. Adding a module
 means a decision here and a rule change in the same commit.
 The `l0` rule replaces the `default` rule for `internal/core/l0`. It also allows
@@ -39,7 +41,7 @@ allow-list with the store.
 | FTS5 | native | needs `ext/fts5` registration per connection |
 | 1,000 appends | 613 rows/s | 629 rows/s |
 | 100,000-row read | 37 ms | 39 ms |
-| Binary size, four D17 targets | 9.59–9.93 MB | 12.52–13.18 MB |
+| Binary size, four release targets | 9.59–9.93 MB | 12.52–13.18 MB |
 | Two writers, `BEGIN IMMEDIATE` | pass | pass |
 | Kill between INSERT and COMMIT | pass, no partial row | pass, no partial row |
 | `govulncheck` | no reachable vulnerability | no reachable vulnerability |
@@ -47,6 +49,19 @@ allow-list with the store.
 Both drivers decode a `DATETIME` column to `time.Time` on a plain read. The journal
 reader must select `CAST(timestamp AS TEXT)` to keep the exact stored text that the
 row hash covers.
+
+The driver links these modules into `exaix`:
+
+| Module | Licence | Targets |
+| --- | --- | --- |
+| `modernc.org/libc` (with `LICENSE-3RD-PARTY.md`), `modernc.org/mathutil`, `modernc.org/memory` | BSD-3-Clause | all |
+| `github.com/remyoudompheng/bigfft`, `golang.org/x/sys` | BSD-3-Clause | all |
+| `github.com/google/uuid` | BSD-3-Clause | linux and darwin |
+| `github.com/dustin/go-humanize` | MIT | all |
+| `github.com/mattn/go-isatty`, `github.com/ncruces/go-strftime` | MIT | darwin and windows |
+
+A binary distribution carries the licence and third-party notice files of these modules.
+`modernc.org/memory` and `modernc.org/libc` ship more than one.
 
 Rejected alternative: `github.com/ncruces/go-sqlite3`. Its default build has no FTS5
 module, and its binaries are about 30% larger. Its append rate was within run variance

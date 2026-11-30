@@ -169,13 +169,14 @@ These rules need a custom analyzer, so review enforces them:
 - `any` and `map[string]any` in a signature. Nothing blocks them.
 - An exported symbol that no package imports.
 
-Both the root module and the nested `editionstub` module run the same linter and
-formatters.
+The root module and the nested `editionstub` and `tools/sqlitequal` modules run the same linter and
+formatters. The lint wrapper accepts a leading `-C <dir>` to run the pinned linter in another directory.
+`make vet`, `make tidy`, `make vuln` and `make test` also cover `tools/sqlitequal`.
 
 ## Vulnerability scanning
 
 The `govulncheck` tool is pinned by the `tool` directive in `go.mod` and by `go.sum`.
-The accepted pin is `v1.10.0`. `make vuln` runs the scanner against both modules and prints the scanner
+The accepted pin is `v1.10.0`. `make vuln` runs the scanner against the three modules and prints the scanner
 version, Go version, database URL and database update time. `VULN_DB` can point the
 scanner at another database. A scanner error or an unreachable database fails the gate.
 
@@ -197,7 +198,8 @@ licences and rejected alternatives are in [dependencies.md](dependencies.md).
 ## Inventory
 
 `make inventory` validates the committed inventory data. `make inventory-close` also
-requires verified evidence for every entry. A version 2 keep entry binds its decoder to the
+requires verified evidence for every entry. A kept domain event value or table needs a Go string literal in
+non-test code under `internal/` or `cmd/`. A version 2 keep entry binds its decoder to the
 frozen identity: the module stem and the exported symbol. A decoder that another identity
 owns fails closure. The schemas evidence index names the test or property check for every
 entry; closure rejects a missing row, an unknown identity, a test name that no Go test
@@ -362,11 +364,8 @@ An invalid snapshot reports `invalid_snapshot` with field paths and stable codes
 
 ## Journal verify
 
-`exaix exactl log verify --db <path>` verifies one journal file and appends the outcome. It opens the file with
-`journalstore.Open`, which refuses a missing file, a symlink, a non-regular file, the `off` and `memory` journal
-modes, and an `activity` that is not an ordinary table. It checks the logical schema, reads the chain with
-`CAST(timestamp AS TEXT)`, verifies it with `l1.VerifyJournalChain`, and appends `journal.integrity.verified` or
-`journal.integrity.failed` in one `BEGIN IMMEDIATE` transaction linked to the head.
+`exaix exactl log verify --db <path>` verifies one journal file and appends the outcome. The path can be
+relative or absolute, and `--db=<path>` is accepted.
 
 ```text
 $ exaix exactl log verify --db .exa/journal.db
@@ -376,17 +375,60 @@ Unverifiable prefix: 2
 First broken row: -
 ```
 
+The command works in this order:
+
+1. `journalstore.Open` refuses a missing file, a symlink and a non-regular file. It checks the journal on a
+   connection that cannot write, so a refused file keeps its bytes. A file without a write-ahead log gets no
+   side file.
+2. It then opens the journal and sets write-ahead logging. This setting stays in the file.
+3. It reads the chain with `CAST(timestamp AS TEXT)` and verifies it with `l1.VerifyJournalChain`.
+4. It appends `journal.integrity.verified` or `journal.integrity.failed` in one `BEGIN IMMEDIATE` transaction
+   linked to the head. The command prints the report only after that commit.
+
+An `activity` table is accepted only when its definition equals the pinned one, apart from letter case, spacing
+and comments. A unique index other than the primary key, or a trigger on the table in any letter case, is
+refused. A row is acknowledged only after the store reads its hash links back.
+
+A report or error line shows the broken row ID as it is, unless the ID holds a character that cannot be printed
+or invalid UTF-8. Such an ID is printed as a quoted ASCII string.
+
 | Exit status | Meaning | Output |
 | --- | --- | --- |
 | 0 | The chain verifies. | The four report lines on standard output. |
-| 1 | The store refuses the file or the append fails. | `journal store error: <kind>` on standard error; no report. |
+| 1 | The store refuses the file or the append fails. | One `journal store error: <kind>` line on standard error; no report. |
 | 2 | The command line is malformed. | A usage message on standard error. |
 | 6 | The chain is broken. | The report on standard output and `Journal integrity FAILED at row <id>` on standard error. |
 
-The store error kinds are `not_found`, `not_regular`, `symlink`, `unsafe_mode`, `open_failed`, `not_journal`,
-`schema_refused`, `busy` and `write_failed`. `Error()` returns the kind only: never a driver message or a host path.
-An acknowledgment means a committed transaction under `synchronous = FULL`. `journal.append` is logged on every
-commit, and `journal.append.refused` is logged with its cause on a refused record.
+The command cannot append to a journal whose last row hash is not a lowercase SHA-256. It then exits 1 with
+`write_failed` and prints no report, although the chain is broken.
+
+| Store error kind | Meaning |
+| --- | --- |
+| `not_found`, `not_regular`, `symlink` | The path is missing, is no regular file, or is a symbolic link. |
+| `unsafe_mode` | The journal mode is `off`, `memory` or unknown. |
+| `open_failed` | The connection could not open. |
+| `not_journal` | The file is no database, or `activity` is missing or is not a table. |
+| `schema_refused` | The definition, an index or a trigger differs from the accepted table. |
+| `busy` | Another connection holds the lock, or the operation timed out. |
+| `write_failed` | An append or its read-back failed. |
+
+`Error()` returns the kind only: never a driver message or a host path. A canceled context returns the context
+error. An acknowledgment means a committed transaction under `synchronous = FULL`.
+
+### Store records
+
+The store writes `log/slog` records to `journalstore.Options.Logger`. A nil logger discards them. The
+`log verify` command discards them, so its standard error holds the one line above. No record holds payload
+content.
+
+| Record | Level | Written when | Fields |
+| --- | --- | --- | --- |
+| `journal.append` | Debug | Rows are committed. | `sequence`, `head_hash`, `rows`, `trace_id` |
+| `journal.append.refused` | Warn | An append or a transaction read is refused. | `cause`, `trace_id` |
+| `journal.tx.rolled_back` | Info | A write transaction commits nothing after its callback. | `cause`, `rows_discarded`, `trace_id` |
+
+The refusal causes are `invalid_record`, `schema_refused`, `run_trace_mismatch` and `row_mismatch`. The
+rollback causes are `already_consumed`, `callback_error` and `commit_failed`.
 
 ## Core Layer 1 replay cases
 
