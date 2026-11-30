@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 
@@ -22,6 +23,8 @@ const (
 	causeRunTraceMismatch = "run_trace_mismatch"
 	columnActionType      = "action_type"
 	columnPayload         = "payload"
+
+	consumedQuery = "SELECT count(*) FROM activity WHERE action_type = ? AND json_extract(payload, '$.record_id') = ?"
 )
 
 // writeTx is the JournalTx of one immediate transaction.
@@ -33,6 +36,7 @@ type writeTx struct {
 	first   int64
 	last    int64
 	traceID string
+	run     leaf.RunID
 }
 
 // WithWriteTx runs fn inside one immediate transaction and returns the ack after COMMIT.
@@ -83,6 +87,9 @@ func rolledBack(cause string, rows int) {
 
 // AppendInputs encodes and appends the inputs inside the transaction.
 func (v *writeTx) AppendInputs(inputs []l1.JournalInput) error {
+	if err := refuseFactoryInputs(inputs); err != nil {
+		return err
+	}
 	for _, input := range inputs {
 		record, err := l1.EncodeJournalRecord(input, v.head)
 		if err != nil {
@@ -98,10 +105,16 @@ func (v *writeTx) AppendInputs(inputs []l1.JournalInput) error {
 
 // AppendFactoryEvents encodes the entries with the envelope trace bound to the run.
 func (v *writeTx) AppendFactoryEvents(runID leaf.RunID, entries []l1.FactoryJournalEntry) error {
+	if err := v.bindRun(runID); err != nil {
+		return err
+	}
 	for _, entry := range entries {
 		if entry.Envelope.TraceID != "" && entry.Envelope.TraceID != string(runID) {
 			refuseAppend(causeRunTraceMismatch, string(runID))
 			return l1.ErrRunTraceMismatch
+		}
+		if err := v.refuseConsumedDecision(entry.Event); err != nil {
+			return err
 		}
 		envelope := entry.Envelope
 		envelope.TraceID = string(runID)
@@ -117,8 +130,44 @@ func (v *writeTx) AppendFactoryEvents(runID leaf.RunID, entries []l1.FactoryJour
 	return nil
 }
 
+// bindRun ties the transaction to the first run it reads or appends.
+func (v *writeTx) bindRun(runID leaf.RunID) error {
+	if _, err := leaf.ParseRunID(string(runID)); err != nil {
+		refuseAppend(causeInvalidRecord, "")
+		return fmt.Errorf("%w: %w", l1.ErrInvalidJournalInput, err)
+	}
+	if v.run == "" {
+		v.run = runID
+		return nil
+	}
+	if v.run != runID {
+		refuseAppend(causeRunTraceMismatch, string(v.run))
+		return l1.ErrRunTraceMismatch
+	}
+	return nil
+}
+
+// refuseConsumedDecision refuses a second consumption of one decision anywhere in the journal. Rows that
+// this transaction already inserted count, so a repeated entry of one batch is refused too.
+func (v *writeTx) refuseConsumedDecision(event schemas.FactoryEvent) error {
+	if event.Type != schemas.FactoryEventDecisionConsumed {
+		return nil
+	}
+	var count int64
+	if err := v.tx.QueryRowContext(v.ctx, consumedQuery, string(event.Type), event.RecordID).Scan(&count); err != nil {
+		return failure(v.ctx, err, StoreWriteFailed)
+	}
+	if count > 0 {
+		return l0.ErrDecisionAlreadyConsumed
+	}
+	return nil
+}
+
 // RunEvents returns the run transition events in rowid order.
 func (v *writeTx) RunEvents(runID leaf.RunID) ([]schemas.FactoryEvent, error) {
+	if err := v.bindRun(runID); err != nil {
+		return nil, err
+	}
 	query, args := runEventsQuery(runID)
 	rows, err := v.tx.QueryContext(v.ctx, query, args...)
 	if err != nil {

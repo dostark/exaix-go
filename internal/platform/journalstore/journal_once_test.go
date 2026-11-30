@@ -1,10 +1,12 @@
 package journalstore
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -219,10 +221,12 @@ func TestRunEventsRefusesMismatchedRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	input := appendInput("row-1", string(run))
-	input.ActionType = string(schemas.FactoryEventRunStateChanged)
-	input.Payload = []byte(record.Payload)
-	if _, err = store.AppendInputs(context.Background(), []l1.JournalInput{input}); err != nil {
+	// A hostile or damaged journal, written outside the store, may carry the mismatch.
+	if _, err = store.db.ExecContext(context.Background(),
+		"INSERT INTO activity (id, trace_id, actor, action_type, payload, timestamp) VALUES (?, ?, ?, ?, ?, ?)",
+		record.ID, record.TraceID, record.Actor, string(schemas.FactoryEventRunStateChanged), record.Payload,
+		record.Timestamp,
+	); err != nil {
 		t.Fatal(err)
 	}
 	_, err = store.WithWriteTx(context.Background(), func(tx l1.JournalTx) error {
@@ -232,6 +236,27 @@ func TestRunEventsRefusesMismatchedRow(t *testing.T) {
 	if !errors.Is(err, l1.ErrJournalRowMismatch) {
 		t.Fatalf("a mismatched row returned %v", err)
 	}
+}
+
+// consumedPlan returns the query plan of the consumed-decision lookup.
+func consumedPlan(t *testing.T, store *Store) string {
+	t.Helper()
+	rows, err := store.db.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+consumedQuery,
+		string(schemas.FactoryEventDecisionConsumed), "dec-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var details []string
+	for rows.Next() {
+		var id, parent, notUsed int
+		var detail string
+		if err = rows.Scan(&id, &parent, &notUsed, &detail); err != nil {
+			t.Fatal(err)
+		}
+		details = append(details, detail)
+	}
+	return strings.Join(details, " | ")
 }
 
 func buildConsumeChild(t *testing.T) string {
@@ -248,7 +273,8 @@ func buildConsumeChild(t *testing.T) string {
 type consumeChild struct {
 	command *exec.Cmd
 	stdin   *os.File
-	stdout  bytes.Buffer
+	output  *bufio.Reader
+	stdout  string
 	stderr  bytes.Buffer
 }
 
@@ -263,7 +289,11 @@ func startConsumeChild(t *testing.T, binary, path, run string) *consumeChild {
 	}
 	child := &consumeChild{command: command, stdin: write}
 	command.Stdin = read
-	command.Stdout = &child.stdout
+	pipe, err := command.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	child.output = bufio.NewReader(pipe)
 	command.Stderr = &child.stderr
 	if err = command.Start(); err != nil {
 		t.Fatal(err)
@@ -280,8 +310,22 @@ func (c *consumeChild) signal(t *testing.T) {
 	}
 }
 
+// ready blocks until the child has opened the journal, or until it exits.
+func (c *consumeChild) ready(t *testing.T) {
+	t.Helper()
+	line, err := c.output.ReadString('\n')
+	if err != nil || strings.TrimSpace(line) != "ready" {
+		t.Fatalf("the child is not ready: %q, %v, %s", line, err, c.stderr.String())
+	}
+}
+
 func (c *consumeChild) wait(t *testing.T) int {
 	t.Helper()
+	rest, readErr := io.ReadAll(c.output)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	c.stdout = string(rest)
 	err := c.command.Wait()
 	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 		return exitErr.ExitCode()
@@ -321,14 +365,16 @@ func raceOnce(t *testing.T, binary, path, run string) {
 	t.Helper()
 	first := startConsumeChild(t, binary, path, run)
 	second := startConsumeChild(t, binary, path, run)
+	first.ready(t)
+	second.ready(t)
 	first.signal(t)
 	second.signal(t)
 	codes := []int{first.wait(t), second.wait(t)}
 	if !isOneWinner(codes) {
-		t.Fatalf("%s: exit codes %v, outputs %q/%q", run, codes, first.stdout.String(), second.stdout.String())
+		t.Fatalf("%s: exit codes %v, outputs %q/%q", run, codes, first.stdout, second.stdout)
 	}
 	loser := first
-	if !strings.Contains(first.stdout.String(), causeAlreadyConsumed) {
+	if !strings.Contains(first.stdout, causeAlreadyConsumed) {
 		loser = second
 	}
 	if !strings.Contains(loser.stderr.String(), "journal.tx.rolled_back") ||

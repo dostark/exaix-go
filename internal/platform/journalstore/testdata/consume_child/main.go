@@ -43,6 +43,7 @@ func main() {
 		os.Exit(exitFailed)
 	}
 	defer func() { _ = store.Close() }()
+	fmt.Println("ready")
 	buffer := make([]byte, 1)
 	if _, err = io.ReadFull(os.Stdin, buffer); err != nil {
 		fmt.Fprintln(os.Stderr, err)

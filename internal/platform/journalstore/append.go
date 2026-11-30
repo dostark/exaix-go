@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 const (
@@ -33,6 +35,9 @@ func (s *Store) AppendInputs(ctx context.Context, inputs []l1.JournalInput) (l1.
 		return l1.JournalAck{}, nil
 	}
 	traceID := inputs[len(inputs)-1].TraceID
+	if err := refuseFactoryInputs(inputs); err != nil {
+		return l1.JournalAck{}, err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return l1.JournalAck{}, failure(ctx, err, StoreWriteFailed)
@@ -79,6 +84,9 @@ func (s *Store) Append(
 		refuseAppend(causeInvalidRecord, record.TraceID)
 		return l1.AuditReceipt{}, err
 	}
+	if err := refuseFactoryAction(record.ActionType, record.TraceID); err != nil {
+		return l1.AuditReceipt{}, err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return l1.AuditReceipt{}, failure(ctx, err, StoreWriteFailed)
@@ -108,6 +116,25 @@ func (s *Store) Append(
 		RecordID: record.ID, PrevHash: head, Digest: linked.RowHash,
 		OperationRef: operationRef, Sequence: sequence,
 	}, nil
+}
+
+func refuseFactoryInputs(inputs []l1.JournalInput) error {
+	for _, input := range inputs {
+		if err := refuseFactoryAction(input.ActionType, input.TraceID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// refuseFactoryAction keeps Factory events on JournalTx.AppendFactoryEvents, which binds the run and
+// guards single use.
+func refuseFactoryAction(action, traceID string) error {
+	if !slices.Contains(schemas.FactoryEventTypes(), schemas.FactoryEventType(action)) {
+		return nil
+	}
+	refuseAppend(causeInvalidRecord, traceID)
+	return fmt.Errorf("%w: a Factory event needs AppendFactoryEvents", l1.ErrInvalidJournalInput)
 }
 
 // chainHead returns the last stored row hash, or genesis. A stored value that is no digest is refused,
