@@ -19,11 +19,15 @@ const (
 	defaultDatabaseBatchMaxSize     = 100
 	minDatabaseBatchMaxSize         = 1
 	maxDatabaseBatchMaxSize         = 1000
-	defaultDatabaseBusyTimeoutMs    = 5000
-	maxDatabaseBusyTimeoutMs        = 30000
 	defaultFailureThreshold         = 5
 	defaultResetTimeoutMs           = 60000
 	defaultHalfOpenSuccessThreshold = 2
+)
+
+// The bounds of [database.sqlite] busy_timeout_ms, which the journal store shares.
+const (
+	DefaultSQLiteBusyTimeoutMs = 5000
+	MaxSQLiteBusyTimeoutMs     = 30000
 )
 
 // DatabaseConfig holds the [database] configuration block.
@@ -50,7 +54,7 @@ func defaultDatabaseConfig() DatabaseConfig {
 		BatchMaxSize: defaultDatabaseBatchMaxSize,
 		Path:         Absent[string](),
 		SQLite: SQLiteConfig{
-			JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true, BusyTimeoutMs: defaultDatabaseBusyTimeoutMs,
+			JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true, BusyTimeoutMs: DefaultSQLiteBusyTimeoutMs,
 		},
 		FailureThreshold: defaultFailureThreshold, ResetTimeoutMs: defaultResetTimeoutMs,
 		HalfOpenSuccessThreshold: defaultHalfOpenSuccessThreshold,
@@ -95,7 +99,7 @@ func decodeSQLiteConfig(val Value, out SQLiteConfig, base Path, issues []Issue) 
 	)
 	out.ForeignKeys, issues = optionalBool(kept, keyForeignKeys, out.ForeignKeys, base, issues)
 	out.BusyTimeoutMs, issues = optionalFloatDefault(
-		kept, keyBusyTimeoutMs, out.BusyTimeoutMs, rangeFloat(0, maxDatabaseBusyTimeoutMs), base, issues,
+		kept, keyBusyTimeoutMs, out.BusyTimeoutMs, rangeFloat(0, MaxSQLiteBusyTimeoutMs), base, issues,
 	)
 	return out, issues
 }

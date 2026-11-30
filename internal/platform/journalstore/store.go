@@ -18,12 +18,11 @@ import (
 
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 const (
 	driverName       = "sqlite"
-	defaultBusyMs    = 5000
-	maxBusyMs        = 30000
 	activityTable    = "activity"
 	journalTableType = "table"
 	walSuffix        = "-wal"
@@ -95,6 +94,15 @@ type Options struct {
 	Logger        *slog.Logger // receives the store records; nil discards them
 }
 
+// The Layer 1 journal contracts that the store and its transaction view satisfy.
+var (
+	_ l1.JournalReader   = (*Store)(nil)
+	_ l1.JournalAppender = (*Store)(nil)
+	_ l1.JournalWriter   = (*Store)(nil)
+	_ l1.AuditSink       = (*Store)(nil)
+	_ l1.JournalTx       = (*writeTx)(nil)
+)
+
 // Store owns the SQLite handle of one journal file.
 type Store struct {
 	db      *sql.DB
@@ -145,8 +153,7 @@ func (s *Store) Close() error {
 
 // ChainRows returns every activity row in rowid order with the timestamp as stored text.
 func (s *Store) ChainRows(ctx context.Context) ([]l1.JournalChainRow, error) {
-	var tableType string
-	err := s.db.QueryRowContext(ctx, "SELECT type FROM sqlite_schema WHERE name = ?", activityTable).Scan(&tableType)
+	tableType, err := lookupTableType(ctx, s.db)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, storeError(StoreNotJournal)
 	}
@@ -163,14 +170,15 @@ func (s *Store) ChainRows(ctx context.Context) ([]l1.JournalChainRow, error) {
 	defer func() { _ = rows.Close() }()
 	chain := make([]l1.JournalChainRow, 0)
 	for rows.Next() {
-		var id, trace, actor, action, timestamp, payload string
-		var prev, rowHash sql.NullString
+		var trace, actor, action, payload string
+		// A legacy row may hold a NULL id or timestamp. Both read as empty text, as the pinned join does.
+		var id, timestamp, prev, rowHash sql.NullString
 		if err = rows.Scan(&id, &trace, &actor, &action, &timestamp, &payload, &prev, &rowHash); err != nil {
 			return nil, failure(ctx, err, StoreNotJournal)
 		}
 		chain = append(chain, l1.JournalChainRow{
-			ID: id, TraceID: trace, Actor: actor, ActionType: action,
-			Timestamp: timestamp, Payload: payload,
+			ID: id.String, TraceID: trace, Actor: actor, ActionType: action,
+			Timestamp: timestamp.String, Payload: payload,
 			PrevHash: nullableText(prev), RowHash: nullableText(rowHash),
 		})
 	}
@@ -178,28 +186,6 @@ func (s *Store) ChainRows(ctx context.Context) ([]l1.JournalChainRow, error) {
 		return nil, failure(ctx, err, StoreNotJournal)
 	}
 	return chain, nil
-}
-
-// scalar reads one pragma value as text on the store connection.
-func (s *Store) scalar(query string) (string, error) {
-	var value any
-	if err := s.db.QueryRowContext(context.Background(), query).Scan(&value); err != nil {
-		return "", err
-	}
-	switch typed := value.(type) {
-	case string:
-		return typed, nil
-	case []byte:
-		return string(typed), nil
-	case int64:
-		return strconv.FormatInt(typed, 10), nil
-	case float64:
-		return strconv.FormatFloat(typed, 'f', -1, 64), nil
-	case nil:
-		return "", nil
-	default:
-		return "", storeError(StoreOpenFailed)
-	}
 }
 
 func nullableText(value sql.NullString) *string {
@@ -288,15 +274,17 @@ func probeJournal(ctx context.Context, absolute string, busyMs float64) error {
 	return checkSchema(ctx, db)
 }
 
+// busyTimeoutMs rounds a positive value to whole milliseconds, at least one, up to the maximum.
+// Zero, a negative value and NaN select the default, so an unset option never removes the wait.
 func busyTimeoutMs(value float64) int64 {
-	if value <= 0 {
-		return defaultBusyMs
+	switch {
+	case !(value > 0):
+		return schemas.DefaultSQLiteBusyTimeoutMs
+	case value >= schemas.MaxSQLiteBusyTimeoutMs:
+		return schemas.MaxSQLiteBusyTimeoutMs
+	default:
+		return max(int64(math.Round(value)), 1)
 	}
-	rounded := int64(math.Round(value))
-	if rounded > maxBusyMs {
-		return maxBusyMs
-	}
-	return rounded
 }
 
 func boolText(value bool) string {

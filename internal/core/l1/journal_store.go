@@ -17,6 +17,11 @@ type JournalAck struct {
 	HeadHash      string
 }
 
+// JournalReader returns stored rows in rowid order.
+type JournalReader interface {
+	ChainRows(ctx context.Context) ([]JournalChainRow, error)
+}
+
 // JournalAppender encodes and appends inside one write transaction, linked to the head read in it.
 type JournalAppender interface {
 	AppendInputs(ctx context.Context, inputs []JournalInput) (JournalAck, error)

@@ -30,7 +30,6 @@ const (
 	dbOption                 = "--db"
 	dbOptionPrefix           = dbOption + "="
 	verifyReportFormat       = "OK: %t\nRows checked: %d\nUnverifiable prefix: %d\nFirst broken row: %s\n"
-	defaultBusyTimeoutMilli  = 5000
 	journalVerifyActor       = "system"
 	journalVerifyTarget      = "exactl-journal-verify"
 	journalIntegrityVerified = "journal.integrity.verified"
@@ -62,7 +61,7 @@ func runLogVerify(args []string, stdout, stderr io.Writer) int {
 	store, err := journalstore.Open(path, journalstore.Options{
 		JournalMode:   leaf.SqliteJournalWAL,
 		ForeignKeys:   true,
-		BusyTimeoutMs: defaultBusyTimeoutMilli,
+		BusyTimeoutMs: schemas.DefaultSQLiteBusyTimeoutMs,
 		// The command reports through its output and exit status, so stderr holds one line.
 		Logger: slog.New(slog.DiscardHandler),
 	})

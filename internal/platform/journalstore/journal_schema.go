@@ -51,17 +51,23 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 	return checkSchema(ctx, s.db)
 }
 
-// EnsureSchema creates activity and its indexes when the table is absent and Create is set.
-// An existing table is checked, never migrated.
+// EnsureSchema creates activity and its indexes when the table is absent, and creates a missing index of
+// an existing table. Both need Create. An existing table is checked, never migrated.
 func (s *Store) EnsureSchema(ctx context.Context) error {
 	exists, err := activityExists(ctx, s.db)
 	if err != nil {
 		return failure(ctx, err, StoreNotJournal)
 	}
-	if !exists {
-		if !s.create {
-			return storeError(StoreNotJournal)
+	if !exists && !s.create {
+		return storeError(StoreNotJournal)
+	}
+	if exists {
+		if checkErr := checkSchema(ctx, s.db); checkErr != nil {
+			return checkErr
 		}
+	}
+	if s.create {
+		// Every statement skips an object that exists.
 		if createErr := s.createSchema(ctx); createErr != nil {
 			return createErr
 		}
