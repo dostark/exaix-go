@@ -1,11 +1,9 @@
 package journalstore
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -157,21 +155,8 @@ func assertInvalidRecordNotStored(t *testing.T, store *Store, record l1.JournalA
 	}
 }
 
-func captureLogs(t *testing.T) *bytes.Buffer {
-	t.Helper()
-	buffer := &bytes.Buffer{}
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(buffer, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	t.Cleanup(func() { slog.SetDefault(previous) })
-	return buffer
-}
-
 func TestAppendRefusesTriggeredTable(t *testing.T) {
-	buffer := captureLogs(t)
-	store := openCreated(t)
-	if err := store.EnsureSchema(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	store, buffer := loggedStore(t, true)
 	trigger := "CREATE TRIGGER activity_after AFTER INSERT ON activity BEGIN SELECT 1; END"
 	if _, err := store.db.ExecContext(context.Background(), trigger); err != nil {
 		t.Fatal(err)
@@ -205,11 +190,7 @@ func TestAppendRefusesTriggeredTable(t *testing.T) {
 }
 
 func TestAppendRecordIsJournaled(t *testing.T) {
-	buffer := captureLogs(t)
-	store := openCreated(t)
-	if err := store.EnsureSchema(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	store, buffer := loggedStore(t, true)
 	ack, err := store.AppendInputs(context.Background(), []l1.JournalInput{appendInput("row-1", "trace-1")})
 	if err != nil {
 		t.Fatal(err)

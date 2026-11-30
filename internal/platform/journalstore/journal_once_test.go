@@ -98,11 +98,7 @@ func activityCount(t *testing.T, store *Store) int {
 }
 
 func TestWithWriteTxRollsBackOnError(t *testing.T) {
-	buffer := captureLogs(t)
-	store := openCreated(t)
-	if err := store.EnsureSchema(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	store, buffer := loggedStore(t, true)
 	before := activityCount(t, store)
 	ack, err := store.WithWriteTx(context.Background(), func(tx l1.JournalTx) error {
 		if appendErr := tx.AppendInputs([]l1.JournalInput{appendInput("row-1", "trace-1")}); appendErr != nil {

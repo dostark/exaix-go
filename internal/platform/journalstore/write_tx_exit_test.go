@@ -1,8 +1,10 @@
 package journalstore
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -14,10 +16,12 @@ import (
 )
 
 // twoHandles opens two handles on one journal, the second with a short busy timeout.
-func twoHandles(t *testing.T) (first, second *Store) {
+func twoHandles(t *testing.T, logger *slog.Logger) (first, second *Store) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "journal.db")
-	opts := Options{JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true, Create: true, BusyTimeoutMs: lockWaitMs}
+	opts := Options{
+		JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true, Create: true, BusyTimeoutMs: lockWaitMs, Logger: logger,
+	}
 	var err error
 	if first, err = Open(path, opts); err != nil {
 		t.Fatal(err)
@@ -52,8 +56,8 @@ func assertLockReleased(t *testing.T, second *Store) {
 
 func TestWithWriteTxReleasesLockOnPanic(t *testing.T) {
 	t.Run("panic", func(t *testing.T) {
-		buffer := captureLogs(t)
-		first, second := twoHandles(t)
+		buffer := &bytes.Buffer{}
+		first, second := twoHandles(t, slog.New(slog.NewJSONHandler(buffer, nil)))
 		recovered := func() (value any) {
 			defer func() { value = recover() }()
 			_, _ = first.WithWriteTx(t.Context(), func(tx l1.JournalTx) error {
@@ -71,7 +75,7 @@ func TestWithWriteTxReleasesLockOnPanic(t *testing.T) {
 		assertLockReleased(t, second)
 	})
 	t.Run("goexit", func(t *testing.T) {
-		first, second := twoHandles(t)
+		first, second := twoHandles(t, nil)
 		done := make(chan struct{})
 		go func() {
 			defer close(done)

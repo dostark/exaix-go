@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
@@ -14,13 +13,6 @@ import (
 )
 
 const (
-	recordAppend        = "journal.append"
-	recordAppendRefused = "journal.append.refused"
-	causeInvalidRecord  = "invalid_record"
-	causeSchemaRefused  = "schema_refused"
-	fieldRows           = "rows"
-	fieldTraceID        = "trace_id"
-
 	headQuery      = "SELECT row_hash FROM activity WHERE row_hash IS NOT NULL ORDER BY rowid DESC LIMIT 1"
 	storedQuery    = "SELECT prev_hash, row_hash FROM activity WHERE rowid = ?"
 	insertActivity = "INSERT INTO activity (id, trace_id, actor, actor_type, agent_role, " +
@@ -35,7 +27,7 @@ func (s *Store) AppendInputs(ctx context.Context, inputs []l1.JournalInput) (l1.
 		return l1.JournalAck{}, nil
 	}
 	traceID := inputs[len(inputs)-1].TraceID
-	if err := refuseFactoryInputs(inputs); err != nil {
+	if err := s.records.refuseFactoryInputs(inputs); err != nil {
 		return l1.JournalAck{}, err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -44,18 +36,18 @@ func (s *Store) AppendInputs(ctx context.Context, inputs []l1.JournalInput) (l1.
 	}
 	defer func() { _ = tx.Rollback() }()
 	if err = checkSchema(ctx, tx); err != nil {
-		refuseAppend(causeSchemaRefused, traceID)
+		s.records.refusedSchema(err, traceID)
 		return l1.JournalAck{}, err
 	}
 	head, err := chainHead(ctx, tx)
 	if err != nil {
-		return l1.JournalAck{}, headFailure(ctx, err, traceID)
+		return l1.JournalAck{}, s.records.headFailure(ctx, err, traceID)
 	}
 	ack := l1.JournalAck{Rows: len(inputs)}
 	for index, input := range inputs {
 		record, encodeErr := l1.EncodeJournalRecord(input, head)
 		if encodeErr != nil {
-			refuseAppend(causeInvalidRecord, input.TraceID)
+			s.records.refused(causeInvalidRecord, input.TraceID)
 			return l1.JournalAck{}, encodeErr
 		}
 		sequence, insertErr := insertRecord(ctx, tx, record)
@@ -72,7 +64,7 @@ func (s *Store) AppendInputs(ctx context.Context, inputs []l1.JournalInput) (l1.
 		return l1.JournalAck{}, failure(ctx, err, StoreWriteFailed)
 	}
 	ack.HeadHash = head
-	logAppend(ack, traceID)
+	s.records.appended(ack, traceID)
 	return ack, nil
 }
 
@@ -81,10 +73,10 @@ func (s *Store) Append(
 	ctx context.Context, record l1.JournalActivity, operationRef string,
 ) (l1.AuditReceipt, error) {
 	if err := l1.ValidateJournalActivity(record); err != nil {
-		refuseAppend(causeInvalidRecord, record.TraceID)
+		s.records.refused(causeInvalidRecord, record.TraceID)
 		return l1.AuditReceipt{}, err
 	}
-	if err := refuseFactoryAction(record.ActionType, record.TraceID); err != nil {
+	if err := s.records.refuseFactoryAction(record.ActionType, record.TraceID); err != nil {
 		return l1.AuditReceipt{}, err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -93,12 +85,12 @@ func (s *Store) Append(
 	}
 	defer func() { _ = tx.Rollback() }()
 	if err = checkSchema(ctx, tx); err != nil {
-		refuseAppend(causeSchemaRefused, record.TraceID)
+		s.records.refusedSchema(err, record.TraceID)
 		return l1.AuditReceipt{}, err
 	}
 	head, err := chainHead(ctx, tx)
 	if err != nil {
-		return l1.AuditReceipt{}, headFailure(ctx, err, record.TraceID)
+		return l1.AuditReceipt{}, s.records.headFailure(ctx, err, record.TraceID)
 	}
 	linked := record
 	linked.PrevHash = head
@@ -111,16 +103,16 @@ func (s *Store) Append(
 		return l1.AuditReceipt{}, failure(ctx, err, StoreWriteFailed)
 	}
 	ack := l1.JournalAck{Rows: 1, FirstSequence: sequence, LastSequence: sequence, HeadHash: linked.RowHash}
-	logAppend(ack, record.TraceID)
+	s.records.appended(ack, record.TraceID)
 	return l1.AuditReceipt{
 		RecordID: record.ID, PrevHash: head, Digest: linked.RowHash,
 		OperationRef: operationRef, Sequence: sequence,
 	}, nil
 }
 
-func refuseFactoryInputs(inputs []l1.JournalInput) error {
+func (r recorder) refuseFactoryInputs(inputs []l1.JournalInput) error {
 	for _, input := range inputs {
-		if err := refuseFactoryAction(input.ActionType, input.TraceID); err != nil {
+		if err := r.refuseFactoryAction(input.ActionType, input.TraceID); err != nil {
 			return err
 		}
 	}
@@ -129,11 +121,11 @@ func refuseFactoryInputs(inputs []l1.JournalInput) error {
 
 // refuseFactoryAction keeps Factory events on JournalTx.AppendFactoryEvents, which binds the run and
 // guards single use.
-func refuseFactoryAction(action, traceID string) error {
+func (r recorder) refuseFactoryAction(action, traceID string) error {
 	if !slices.Contains(schemas.FactoryEventTypes(), schemas.FactoryEventType(action)) {
 		return nil
 	}
-	refuseAppend(causeInvalidRecord, traceID)
+	r.refused(causeInvalidRecord, traceID)
 	return fmt.Errorf("%w: a Factory event needs AppendFactoryEvents", l1.ErrInvalidJournalInput)
 }
 
@@ -154,9 +146,9 @@ func chainHead(ctx context.Context, queryer schemaQueryer) (string, error) {
 	return head, nil
 }
 
-func headFailure(ctx context.Context, err error, traceID string) error {
+func (r recorder) headFailure(ctx context.Context, err error, traceID string) error {
 	if errors.Is(err, l1.ErrInvalidJournalInput) {
-		refuseAppend(causeInvalidRecord, traceID)
+		r.refused(causeInvalidRecord, traceID)
 		return err
 	}
 	return failure(ctx, err, StoreWriteFailed)
@@ -192,15 +184,4 @@ func insertRecord(ctx context.Context, tx *sql.Tx, record l1.JournalActivity) (i
 		return 0, storeError(StoreWriteFailed)
 	}
 	return sequence, nil
-}
-
-func logAppend(ack l1.JournalAck, traceID string) {
-	slog.Debug(recordAppend,
-		"sequence", ack.LastSequence, "head_hash", ack.HeadHash,
-		fieldRows, ack.Rows, fieldTraceID, traceID,
-	)
-}
-
-func refuseAppend(cause, traceID string) {
-	slog.Warn(recordAppendRefused, "cause", cause, fieldTraceID, traceID)
 }

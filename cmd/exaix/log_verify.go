@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -60,6 +61,8 @@ func runLogVerify(args []string, stdout, stderr io.Writer) int {
 		JournalMode:   leaf.SqliteJournalWAL,
 		ForeignKeys:   true,
 		BusyTimeoutMs: defaultBusyTimeoutMilli,
+		// The command reports through its output and exit status, so stderr holds one line.
+		Logger: slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		return writeStoreFailure(stderr, err)

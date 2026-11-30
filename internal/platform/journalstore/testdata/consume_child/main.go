@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"time"
 
@@ -37,6 +38,7 @@ func main() {
 	}
 	store, err := journalstore.Open(*database, journalstore.Options{
 		JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true, Create: true,
+		Logger: slog.New(slog.NewTextHandler(os.Stderr, nil)),
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

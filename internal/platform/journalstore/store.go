@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"math"
 	"net/url"
 	"os"
@@ -91,12 +92,14 @@ type Options struct {
 	ForeignKeys   bool
 	BusyTimeoutMs float64
 	Create        bool
+	Logger        *slog.Logger // receives the store records; nil discards them
 }
 
 // Store owns the SQLite handle of one journal file.
 type Store struct {
-	db     *sql.DB
-	create bool
+	db      *sql.DB
+	create  bool
+	records recorder
 }
 
 // Open checks the file and opens the journal with the connection contract.
@@ -129,7 +132,7 @@ func Open(path string, opts Options) (*Store, error) {
 		_ = db.Close()
 		return nil, failure(ctx, err, StoreOpenFailed)
 	}
-	return &Store{db: db, create: opts.Create}, nil
+	return &Store{db: db, create: opts.Create, records: newRecorder(opts.Logger)}, nil
 }
 
 // Close releases the store handle.

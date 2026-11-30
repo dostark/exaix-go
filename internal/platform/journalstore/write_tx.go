@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
@@ -14,22 +13,12 @@ import (
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
-const (
-	recordTxRolledBack    = "journal.tx.rolled_back"
-	causeAlreadyConsumed  = "already_consumed"
-	causeCallbackError    = "callback_error"
-	causeCommitFailed     = "commit_failed"
-	causeRowMismatch      = "row_mismatch"
-	causeRunTraceMismatch = "run_trace_mismatch"
-	columnActionType      = "action_type"
-	columnPayload         = "payload"
-
-	consumedQuery = "SELECT count(*) FROM activity WHERE action_type = ? AND json_extract(payload, '$.record_id') = ?"
-)
+const consumedQuery = "SELECT count(*) FROM activity WHERE action_type = ? AND json_extract(payload, '$.record_id') = ?"
 
 // writeTx is the JournalTx of one immediate transaction. It holds the context because the JournalTx
 // methods take none and the view lives for one transaction only.
 type writeTx struct {
+	records recorder
 	failed  error
 	ctx     context.Context
 	tx      *sql.Tx
@@ -48,22 +37,23 @@ func (s *Store) WithWriteTx(ctx context.Context, fn func(l1.JournalTx) error) (l
 	if err != nil {
 		return l1.JournalAck{}, failure(ctx, err, StoreWriteFailed)
 	}
-	view := &writeTx{ctx: ctx, tx: tx}
+	view := &writeTx{ctx: ctx, tx: tx, records: s.records}
 	returned := false
 	defer func() {
 		_ = tx.Rollback() // no effect after COMMIT
 		if !returned {
-			rolledBack(causeCallbackError, view.rows)
+			s.records.rolledBack(causeCallbackError, view.trace(), view.rows)
 		}
 	}()
 	if err = checkSchema(ctx, tx); err != nil {
 		returned = true
+		s.records.refusedSchema(err, "")
 		return l1.JournalAck{}, err
 	}
 	head, err := chainHead(ctx, tx)
 	if err != nil {
 		returned = true
-		return l1.JournalAck{}, headFailure(ctx, err, "")
+		return l1.JournalAck{}, s.records.headFailure(ctx, err, "")
 	}
 	view.head = head
 	err = fn(view)
@@ -72,18 +62,18 @@ func (s *Store) WithWriteTx(ctx context.Context, fn func(l1.JournalTx) error) (l
 		err = view.failed
 	}
 	if err != nil {
-		rolledBack(causeFor(err), view.rows)
+		s.records.rolledBack(causeFor(err), view.trace(), view.rows)
 		return l1.JournalAck{}, err
 	}
 	if err = tx.Commit(); err != nil {
-		rolledBack(causeCommitFailed, view.rows)
+		s.records.rolledBack(causeCommitFailed, view.trace(), view.rows)
 		return l1.JournalAck{}, failure(ctx, err, StoreWriteFailed)
 	}
 	ack := l1.JournalAck{
 		Rows: view.rows, FirstSequence: view.first, LastSequence: view.last, HeadHash: view.head,
 	}
 	if view.rows > 0 {
-		logAppend(ack, view.traceID)
+		s.records.appended(ack, view.traceID)
 	}
 	return ack, nil
 }
@@ -95,8 +85,12 @@ func causeFor(err error) string {
 	return causeCallbackError
 }
 
-func rolledBack(cause string, rows int) {
-	slog.Warn(recordTxRolledBack, "cause", cause, "rows_discarded", rows)
+// trace is the run the transaction is bound to, or the trace of its last row.
+func (v *writeTx) trace() string {
+	if v.run != "" {
+		return string(v.run)
+	}
+	return v.traceID
 }
 
 // keep records the first failure of a JournalTx call, so a callback that ignores it cannot commit.
@@ -113,13 +107,13 @@ func (v *writeTx) AppendInputs(inputs []l1.JournalInput) error {
 }
 
 func (v *writeTx) appendInputs(inputs []l1.JournalInput) error {
-	if err := refuseFactoryInputs(inputs); err != nil {
+	if err := v.records.refuseFactoryInputs(inputs); err != nil {
 		return err
 	}
 	for _, input := range inputs {
 		record, err := l1.EncodeJournalRecord(input, v.head)
 		if err != nil {
-			refuseAppend(causeInvalidRecord, input.TraceID)
+			v.records.refused(causeInvalidRecord, input.TraceID)
 			return err
 		}
 		if insertErr := v.insert(record, input.TraceID); insertErr != nil {
@@ -140,7 +134,7 @@ func (v *writeTx) appendFactoryEvents(runID leaf.RunID, entries []l1.FactoryJour
 	}
 	for _, entry := range entries {
 		if entry.Envelope.TraceID != "" && entry.Envelope.TraceID != string(runID) {
-			refuseAppend(causeRunTraceMismatch, string(runID))
+			v.records.refused(causeRunTraceMismatch, string(runID))
 			return l1.ErrRunTraceMismatch
 		}
 		if err := v.refuseConsumedDecision(entry.Event); err != nil {
@@ -150,7 +144,7 @@ func (v *writeTx) appendFactoryEvents(runID leaf.RunID, entries []l1.FactoryJour
 		envelope.TraceID = string(runID)
 		record, err := l1.EncodeFactoryJournalEvent(entry.Event, envelope, v.head)
 		if err != nil {
-			refuseAppend(causeInvalidRecord, string(runID))
+			v.records.refused(causeInvalidRecord, string(runID))
 			return err
 		}
 		if insertErr := v.insert(record, string(runID)); insertErr != nil {
@@ -163,7 +157,7 @@ func (v *writeTx) appendFactoryEvents(runID leaf.RunID, entries []l1.FactoryJour
 // bindRun ties the transaction to the first run it reads or appends.
 func (v *writeTx) bindRun(runID leaf.RunID) error {
 	if _, err := leaf.ParseRunID(string(runID)); err != nil {
-		refuseAppend(causeInvalidRecord, "")
+		v.records.refused(causeInvalidRecord, "")
 		return fmt.Errorf("%w: %w", l1.ErrInvalidJournalInput, err)
 	}
 	if v.run == "" {
@@ -171,7 +165,7 @@ func (v *writeTx) bindRun(runID leaf.RunID) error {
 		return nil
 	}
 	if v.run != runID {
-		refuseAppend(causeRunTraceMismatch, string(v.run))
+		v.records.refused(causeRunTraceMismatch, string(v.run))
 		return l1.ErrRunTraceMismatch
 	}
 	return nil
@@ -217,10 +211,11 @@ func (v *writeTx) runEvents(runID leaf.RunID) ([]schemas.FactoryEvent, error) {
 		}
 		event, decodeErr := schemas.DecodeFactoryEvent([]byte(payload), schemas.DefaultLimits())
 		if decodeErr != nil {
+			v.records.refused(causeRowMismatch, string(runID))
 			return nil, decodeErr
 		}
 		if string(event.Type) != action {
-			refuseAppend(causeRowMismatch, string(runID))
+			v.records.refused(causeRowMismatch, string(runID))
 			return nil, l1.ErrJournalRowMismatch
 		}
 		events = append(events, event)

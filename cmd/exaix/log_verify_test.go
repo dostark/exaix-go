@@ -112,3 +112,14 @@ func TestLogVerifyLeavesRefusedFileUnchanged(t *testing.T) {
 		t.Run(name, func(t *testing.T) { assertRefusedUnchanged(t, binary, test) })
 	}
 }
+
+func TestLogVerifyStderrHoldsOneLine(t *testing.T) {
+	binary := buildBinary(t)
+	path := copyJournal(t)
+	mutateJournal(t, path, "UPDATE activity SET row_hash = 'NOTHEX' WHERE rowid = (SELECT max(rowid) FROM activity)")
+	got := runExaix(t, binary, "exactl", "log", "verify", "--db", path)
+	want := storeErrorPrefix + string(journalstore.StoreWriteFailed) + "\n"
+	if got.code != wantInvalid || got.stderr != want || got.stdout != "" {
+		t.Fatalf("code %d, stdout %q, stderr %q, want only %q", got.code, got.stdout, got.stderr, want)
+	}
+}
