@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	_ "embed"
+	"slices"
 	"strings"
 )
 
@@ -12,50 +13,18 @@ var journalSchemaSQL string
 
 const (
 	schemaStatementCount = 7
-	columnText           = "TEXT"
-	columnInteger        = "INTEGER"
-	columnReal           = "REAL"
-	columnDateTime       = "DATETIME"
-	columnActor          = "actor"
 	columnTraceID        = "trace_id"
+	columnActor          = "actor"
+	definitionQuery      = "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ?"
+	uniqueIndexQuery     = `SELECT count(*) FROM pragma_index_list(?) WHERE "unique" = 1 AND origin <> 'pk'`
+	triggerQuery         = "SELECT count(*) FROM sqlite_schema " +
+		"WHERE type = 'trigger' AND tbl_name = ? COLLATE NOCASE"
 )
-
-// journalColumn is one expected logical column of activity.
-type journalColumn struct {
-	name         string
-	columnType   string
-	notNull      bool
-	defaultValue *string
-	primaryKey   int
-}
 
 // journalIndex is one expected explicit index of activity.
 type journalIndex struct {
 	name    string
 	columns []string
-}
-
-// expectedColumns is the pinned logical activity schema of migration 001.
-func expectedColumns() []journalColumn {
-	return []journalColumn{
-		{name: "id", columnType: columnText, primaryKey: 1},
-		{name: columnTraceID, columnType: columnText, notNull: true},
-		{name: columnActor, columnType: columnText, notNull: true},
-		{name: "actor_type", columnType: columnText},
-		{name: "agent_role", columnType: columnText},
-		{name: "runner_kind", columnType: columnText},
-		{name: "action_type", columnType: columnText, notNull: true},
-		{name: "target", columnType: columnText},
-		{name: "payload", columnType: columnText, notNull: true},
-		{name: "prompt_tokens", columnType: columnInteger, defaultValue: new("0")},
-		{name: "completion_tokens", columnType: columnInteger, defaultValue: new("0")},
-		{name: "cost_usd", columnType: columnReal, defaultValue: new("0.0")},
-		{name: "cache_read_tokens", columnType: columnInteger},
-		{name: "cache_creation_tokens", columnType: columnInteger},
-		{name: "timestamp", columnType: columnDateTime, defaultValue: new("datetime('now')")},
-		{name: "prev_hash", columnType: columnText},
-		{name: "row_hash", columnType: columnText},
-	}
 }
 
 // expectedIndexes is the pinned set of explicit activity indexes.
@@ -76,7 +45,8 @@ type schemaQueryer interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-// CheckSchema refuses activity that diverges from the pinned logical schema or carries a trigger.
+// CheckSchema refuses activity whose definition differs from the pinned one, apart from case, spacing
+// and comments, or that has a unique index of its own or a trigger.
 func (s *Store) CheckSchema(ctx context.Context) error {
 	return checkSchema(ctx, s.db)
 }
@@ -114,10 +84,13 @@ func checkSchema(ctx context.Context, queryer schemaQueryer) error {
 	if tableType != journalTableType {
 		return storeError(StoreNotJournal)
 	}
-	if columnErr := compareColumns(ctx, queryer); columnErr != nil {
-		return columnErr
+	if definitionErr := compareDefinition(ctx, queryer); definitionErr != nil {
+		return definitionErr
 	}
-	return refuseTriggers(ctx, queryer)
+	if indexErr := refuseCount(ctx, queryer, uniqueIndexQuery); indexErr != nil {
+		return indexErr
+	}
+	return refuseCount(ctx, queryer, triggerQuery)
 }
 
 func activityExists(ctx context.Context, queryer schemaQueryer) (bool, error) {
@@ -136,65 +109,21 @@ func lookupTableType(ctx context.Context, queryer schemaQueryer) (string, error)
 	return tableType, err
 }
 
-func compareColumns(ctx context.Context, queryer schemaQueryer) error {
-	rows, err := queryer.QueryContext(ctx, "PRAGMA table_info(activity)")
-	if err != nil {
+func compareDefinition(ctx context.Context, queryer schemaQueryer) error {
+	var definition string
+	if err := queryer.QueryRowContext(ctx, definitionQuery, activityTable).Scan(&definition); err != nil {
 		return failure(ctx, err, StoreSchemaRefused)
 	}
-	defer func() { _ = rows.Close() }()
-	expected := expectedColumns()
-	index := 0
-	for rows.Next() {
-		var cid, notNull, primaryKey int
-		var name, columnType string
-		var defaultValue sql.NullString
-		if err = rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &primaryKey); err != nil {
-			return failure(ctx, err, StoreSchemaRefused)
-		}
-		if index >= len(expected) ||
-			!columnMatches(expected[index], name, columnType, notNull, primaryKey, defaultValue) {
-			return storeError(StoreSchemaRefused)
-		}
-		index++
-	}
-	if err = rows.Err(); err != nil {
-		return failure(ctx, err, StoreSchemaRefused)
-	}
-	if index != len(expected) {
+	if !slices.Equal(ddlTokens(definition), pinnedDDLTokens()) {
 		return storeError(StoreSchemaRefused)
 	}
 	return nil
 }
 
-func columnMatches(
-	column journalColumn, name, columnType string, notNull, primaryKey int, defaultValue sql.NullString,
-) bool {
-	if column.name != name || !strings.EqualFold(column.columnType, columnType) {
-		return false
-	}
-	if column.notNull != (notNull == 1) || column.primaryKey != primaryKey {
-		return false
-	}
-	return sameDefault(column.defaultValue, defaultValue)
-}
-
-func sameDefault(want *string, got sql.NullString) bool {
-	if want == nil || !got.Valid {
-		return want == nil && !got.Valid
-	}
-	return normalizeDefault(*want) == normalizeDefault(got.String)
-}
-
-func normalizeDefault(value string) string {
-	return strings.ToLower(strings.Join(strings.Fields(value), ""))
-}
-
-func refuseTriggers(ctx context.Context, queryer schemaQueryer) error {
+// refuseCount refuses the schema when the query counts at least one object of activity.
+func refuseCount(ctx context.Context, queryer schemaQueryer, query string) error {
 	var count int64
-	err := queryer.QueryRowContext(
-		ctx, "SELECT count(*) FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = ?", activityTable,
-	).Scan(&count)
-	if err != nil {
+	if err := queryer.QueryRowContext(ctx, query, activityTable).Scan(&count); err != nil {
 		return failure(ctx, err, StoreSchemaRefused)
 	}
 	if count > 0 {

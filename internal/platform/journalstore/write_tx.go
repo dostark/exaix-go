@@ -49,7 +49,7 @@ func (s *Store) WithWriteTx(ctx context.Context, fn func(l1.JournalTx) error) (l
 	head, err := chainHead(ctx, tx)
 	if err != nil {
 		_ = tx.Rollback()
-		return l1.JournalAck{}, failure(ctx, err, StoreWriteFailed)
+		return l1.JournalAck{}, headFailure(ctx, err, "")
 	}
 	view.head = head
 	if err = fn(view); err != nil {

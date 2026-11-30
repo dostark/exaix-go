@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/leaf"
 )
 
 const (
@@ -18,6 +20,7 @@ const (
 	fieldTraceID        = "trace_id"
 
 	headQuery      = "SELECT row_hash FROM activity WHERE row_hash IS NOT NULL ORDER BY rowid DESC LIMIT 1"
+	storedQuery    = "SELECT prev_hash, row_hash FROM activity WHERE rowid = ?"
 	insertActivity = "INSERT INTO activity (id, trace_id, actor, actor_type, agent_role, " +
 		"runner_kind, action_type, target, payload, prompt_tokens, completion_tokens, cost_usd, " +
 		"cache_read_tokens, cache_creation_tokens, timestamp, prev_hash, row_hash) " +
@@ -41,7 +44,7 @@ func (s *Store) AppendInputs(ctx context.Context, inputs []l1.JournalInput) (l1.
 	}
 	head, err := chainHead(ctx, tx)
 	if err != nil {
-		return l1.JournalAck{}, failure(ctx, err, StoreWriteFailed)
+		return l1.JournalAck{}, headFailure(ctx, err, traceID)
 	}
 	ack := l1.JournalAck{Rows: len(inputs)}
 	for index, input := range inputs {
@@ -87,7 +90,7 @@ func (s *Store) Append(
 	}
 	head, err := chainHead(ctx, tx)
 	if err != nil {
-		return l1.AuditReceipt{}, failure(ctx, err, StoreWriteFailed)
+		return l1.AuditReceipt{}, headFailure(ctx, err, record.TraceID)
 	}
 	linked := record
 	linked.PrevHash = head
@@ -107,15 +110,32 @@ func (s *Store) Append(
 	}, nil
 }
 
+// chainHead returns the last stored row hash, or genesis. A stored value that is no digest is refused,
+// because no new row may link to it.
 func chainHead(ctx context.Context, queryer schemaQueryer) (string, error) {
 	var head string
 	err := queryer.QueryRowContext(ctx, headQuery).Scan(&head)
 	if errors.Is(err, sql.ErrNoRows) {
 		return l1.JournalChainGenesis, nil
 	}
-	return head, err
+	if err != nil {
+		return "", err
+	}
+	if _, err = leaf.ParseDigest(head); err != nil {
+		return "", fmt.Errorf("%w: the chain head is not a lowercase SHA-256", l1.ErrInvalidJournalInput)
+	}
+	return head, nil
 }
 
+func headFailure(ctx context.Context, err error, traceID string) error {
+	if errors.Is(err, l1.ErrInvalidJournalInput) {
+		refuseAppend(causeInvalidRecord, traceID)
+		return err
+	}
+	return failure(ctx, err, StoreWriteFailed)
+}
+
+// insertRecord writes one row and returns its rowid only after it reads the same links back.
 func insertRecord(ctx context.Context, tx *sql.Tx, record l1.JournalActivity) (int64, error) {
 	result, err := tx.ExecContext(ctx, insertActivity,
 		record.ID, record.TraceID, record.Actor, record.ActorType, record.AgentRole, record.RunnerKind,
@@ -126,7 +146,25 @@ func insertRecord(ctx context.Context, tx *sql.Tx, record l1.JournalActivity) (i
 	if err != nil {
 		return 0, err
 	}
-	return result.LastInsertId()
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if affected != 1 {
+		return 0, storeError(StoreWriteFailed)
+	}
+	sequence, err := result.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	var prevHash, rowHash string
+	if err := tx.QueryRowContext(ctx, storedQuery, sequence).Scan(&prevHash, &rowHash); err != nil {
+		return 0, err
+	}
+	if prevHash != record.PrevHash || rowHash != record.RowHash {
+		return 0, storeError(StoreWriteFailed)
+	}
+	return sequence, nil
 }
 
 func logAppend(ack l1.JournalAck, traceID string) {

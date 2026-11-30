@@ -3,6 +3,7 @@
 package l1_test
 
 import (
+	"database/sql"
 	"os"
 	"path/filepath"
 	"testing"
@@ -112,5 +113,54 @@ func TestReleaseAfterAuditDoesNotReleaseWithoutAck(t *testing.T) {
 	}
 	if effect.applied {
 		t.Fatal("a failed append released the effect")
+	}
+}
+
+func TestReleaseWithholdsWhenRowIsNotStored(t *testing.T) {
+	adapter, _ := newReleaseFixture(t)
+	path, _ := copyJournalFixture(t)
+	store, err := journalstore.Open(path, journalstore.Options{
+		JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true, Create: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	earlier := []l1.JournalInput{{
+		ID: "earlier", TraceID: "t", Actor: "a", ActionType: "x", Timestamp: releaseTime(),
+	}}
+	if _, err = store.AppendInputs(t.Context(), earlier); err != nil {
+		t.Fatal(err)
+	}
+	// The store imports the driver, so this test can rebuild the table as a hostile file would.
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	for _, statement := range []string{
+		"ALTER TABLE activity RENAME TO moved",
+		"CREATE TABLE activity (id TEXT PRIMARY KEY, trace_id TEXT NOT NULL, actor TEXT NOT NULL, " +
+			"actor_type TEXT, agent_role TEXT, runner_kind TEXT, action_type TEXT NOT NULL, target TEXT, " +
+			"payload TEXT NOT NULL, prompt_tokens INTEGER DEFAULT 0, completion_tokens INTEGER DEFAULT 0, " +
+			"cost_usd REAL DEFAULT 0.0, cache_read_tokens INTEGER, cache_creation_tokens INTEGER, " +
+			"timestamp DATETIME DEFAULT (datetime('now')), prev_hash TEXT, row_hash TEXT, " +
+			"UNIQUE (prompt_tokens) ON CONFLICT IGNORE)",
+		"INSERT INTO activity SELECT * FROM moved ORDER BY rowid LIMIT 1",
+	} {
+		if _, err = db.ExecContext(t.Context(), statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	order := []string{}
+	effect := &recordingEffect{order: &order}
+	_, err = adapter.ReleaseAfterAudit(t.Context(), releaseTime(), l1.ProtectedEffect{
+		Operation: releaseOperation, Identity: "effect-1", Lease: &recordingLease{order: &order}, Apply: effect.Apply,
+	}, store)
+	if category, ok := l1.IsReleaseError(err); !ok || category != l1.ReleaseRejectedSink {
+		t.Fatalf("got %v, want a sink refusal", err)
+	}
+	if effect.applied {
+		t.Fatal("an unstored audit row released the effect")
 	}
 }

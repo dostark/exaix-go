@@ -2,7 +2,6 @@ package journalstore
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -113,7 +112,7 @@ func assertFixtureColumns(t *testing.T, columns, want []fixtureColumn) {
 		got := columns[index]
 		expected := want[index]
 		if got.Name != expected.Name || got.Type != expected.Type || got.NotNull != expected.NotNull ||
-			got.Pk != expected.Pk || !sameDefault(expected.DfltValue, defaultString(got.DfltValue)) {
+			got.Pk != expected.Pk || !sameDefault(expected.DfltValue, got.DfltValue) {
 			t.Fatalf("column %d is %+v, want %+v", index, got, expected)
 		}
 	}
@@ -148,11 +147,12 @@ func assertFixtureIndexes(t *testing.T, got, fixture []fixtureIndex) {
 	}
 }
 
-func defaultString(value *string) sql.NullString {
-	if value == nil {
-		return sql.NullString{}
+func sameDefault(want, got *string) bool {
+	if want == nil || got == nil {
+		return want == nil && got == nil
 	}
-	return sql.NullString{String: *value, Valid: true}
+	fold := func(value string) string { return strings.ToLower(strings.Join(strings.Fields(value), "")) }
+	return fold(*want) == fold(*got)
 }
 
 func readIndexes(t *testing.T, store *Store) []fixtureIndex {
@@ -251,7 +251,9 @@ func TestCheckSchemaRejectsTrigger(t *testing.T) {
 	}
 }
 
-func TestEnsureSchemaIsIdempotent(t *testing.T) {
+// copyReferenceJournal copies the recorded migration journal into a temporary directory.
+func copyReferenceJournal(t *testing.T) string {
+	t.Helper()
 	data, err := os.ReadFile(journalSource)
 	if err != nil {
 		t.Fatal(err)
@@ -260,6 +262,11 @@ func TestEnsureSchemaIsIdempotent(t *testing.T) {
 	if err = os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	return path
+}
+
+func TestEnsureSchemaIsIdempotent(t *testing.T) {
+	path := copyReferenceJournal(t)
 	store, err := Open(path, Options{JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true, Create: true})
 	if err != nil {
 		t.Fatal(err)
@@ -294,14 +301,7 @@ func TestOpenWithoutCreateRefusesAnEmptyFile(t *testing.T) {
 }
 
 func TestEnsureSchemaRequiresCreate(t *testing.T) {
-	data, err := os.ReadFile(journalSource)
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "journal.db")
-	if err = os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	path := copyReferenceJournal(t)
 	store, err := Open(path, Options{JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true})
 	if err != nil {
 		t.Fatal(err)
