@@ -584,7 +584,7 @@ func lastActivity(t *testing.T, path string) outcomeRow {
 	var cacheRead, cacheCreate sql.NullInt64
 	query := `SELECT id, trace_id, actor, actor_type, agent_role, runner_kind, action_type, target,
 		payload, prompt_tokens, completion_tokens, cost_usd, cache_read_tokens, cache_creation_tokens,
-		timestamp, prev_hash, row_hash FROM activity ORDER BY rowid DESC LIMIT 1`
+		CAST(timestamp AS TEXT), prev_hash, row_hash FROM activity ORDER BY rowid DESC LIMIT 1`
 	if err = db.QueryRowContext(context.Background(), query).Scan(
 		&row.ID, &row.TraceID, &row.Actor, &actorType, &agentRole, &runnerKind, &row.ActionType, &target,
 		&row.Payload, &row.PromptTokens, &row.CompletionTokens, &cost, &cacheRead, &cacheCreate,
