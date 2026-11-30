@@ -9,7 +9,7 @@ scope: dev
 title: "Remediate Go Code Gaps"
 description: Close code-level gaps found by the Go phase review.
 short_summary: "Close code-level gaps found by the Go phase review."
-version: "1.1.0"
+version: "1.2.0"
 topics: ["go", "workflow"]
 qwen_skill: remediate-code-gaps
 ---
@@ -40,6 +40,9 @@ Key points
 - Logging is standard-library `log/slog` from the pinned Go distribution. This repository has no
   DomainEventType or event registry, so an event-coverage gap is 🔵 Conceptual unless the step
   adds a real event or journal surface. If it does, test the real writer.
+- Loop end: a remediation that fixes a 🔴 or 🔒 gap needs a new #review-phase-code pass. The
+  loop closes when a review finds no 🔴 and no 🔒 gap. Remediate the other gaps of that review;
+  they need no further review.
 - Before the phase is done: run #self-improvement and disposition every process finding PATCHED,
   DEFERRED or REJECTED.
 - This repository is pure Go. The parent owns the exaport prototype, the conformance-case
@@ -190,6 +193,8 @@ Per remediation step, in order:
    `println` remains. No secret or whole environment map is logged. If the step adds a real event
    or journal surface, test the real writer. With no DomainEventType in this repository, an
    event-coverage gap stays 🔵 Conceptual otherwise.
+1. Did this remediation fix a 🔴 or 🔒 gap? Then run #review-phase-code again before the next
+   step. The loop closes only when a review finds no 🔴 and no 🔒 gap.
 1. Run #self-improvement before the final completion claim. It owns the terminal status and the
    disposition of process findings. Do not mark the phase complete with an open finding.
 
