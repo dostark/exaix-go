@@ -52,6 +52,7 @@ func (s *Store) AppendInputs(ctx context.Context, inputs []l1.JournalInput) (l1.
 		}
 		sequence, insertErr := insertRecord(ctx, tx, record)
 		if insertErr != nil {
+			s.records.rolledBack(causeWriteFailed, input.TraceID, index)
 			return l1.JournalAck{}, failure(ctx, insertErr, StoreWriteFailed)
 		}
 		if index == 0 {
@@ -98,6 +99,7 @@ func (s *Store) Append(
 	linked.RowHash = l1.HashJournalRecord(head, linked)
 	sequence, err := insertRecord(ctx, tx, linked)
 	if err != nil {
+		s.records.rolledBack(causeWriteFailed, record.TraceID, 0)
 		return l1.AuditReceipt{}, failure(ctx, err, StoreWriteFailed)
 	}
 	if err = tx.Commit(); err != nil {

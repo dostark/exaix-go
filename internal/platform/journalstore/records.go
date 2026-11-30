@@ -17,6 +17,7 @@ const (
 	causeAlreadyConsumed  = "already_consumed"
 	causeCallbackError    = "callback_error"
 	causeCommitFailed     = "commit_failed"
+	causeWriteFailed      = "write_failed"
 	fieldCause            = "cause"
 	fieldRows             = "rows"
 	fieldTraceID          = "trace_id"

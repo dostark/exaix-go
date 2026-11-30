@@ -249,3 +249,31 @@ func captureGlobalLog(t *testing.T) *bytes.Buffer {
 	t.Cleanup(func() { slog.SetDefault(previous) })
 	return buffer
 }
+
+func TestFailedInsertIsRecorded(t *testing.T) {
+	record, err := l1.EncodeJournalRecord(appendInput("row-1", "trace-1"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := map[string]storeCall{
+		"append inputs": inputsCall(appendInput("row-1", "trace-1")),
+		"audit append":  auditCall(appendInput("row-1", "trace-1")),
+	}
+	for name, call := range calls {
+		t.Run(name, func(t *testing.T) {
+			store, buffer := loggedStore(t, true)
+			if _, appendErr := store.Append(t.Context(), record, "operation-1"); appendErr != nil {
+				t.Fatal(appendErr)
+			}
+			buffer.Reset()
+			// The row ID exists, so the insert fails and nothing is committed.
+			call(t, store)
+			assertOneRecord(t, recordCase{
+				message: recordTxRolledBack, level: "INFO", cause: causeWriteFailed, trace: "trace-1",
+			}, buffer.String())
+			if count := activityCount(t, store); count != 1 {
+				t.Fatalf("%d rows", count)
+			}
+		})
+	}
+}
