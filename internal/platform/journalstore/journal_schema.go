@@ -86,7 +86,7 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 func (s *Store) EnsureSchema(ctx context.Context) error {
 	exists, err := activityExists(ctx, s.db)
 	if err != nil {
-		return storeError(StoreNotJournal)
+		return failure(ctx, err, StoreNotJournal)
 	}
 	if !exists {
 		if !s.create {
@@ -101,12 +101,15 @@ func (s *Store) EnsureSchema(ctx context.Context) error {
 
 func checkSchema(ctx context.Context, queryer schemaQueryer) error {
 	exists, err := activityExists(ctx, queryer)
-	if err != nil || !exists {
+	if err != nil {
+		return failure(ctx, err, StoreNotJournal)
+	}
+	if !exists {
 		return storeError(StoreNotJournal)
 	}
 	tableType, err := lookupTableType(ctx, queryer)
 	if err != nil {
-		return storeError(StoreNotJournal)
+		return failure(ctx, err, StoreNotJournal)
 	}
 	if tableType != journalTableType {
 		return storeError(StoreNotJournal)
@@ -136,7 +139,7 @@ func lookupTableType(ctx context.Context, queryer schemaQueryer) (string, error)
 func compareColumns(ctx context.Context, queryer schemaQueryer) error {
 	rows, err := queryer.QueryContext(ctx, "PRAGMA table_info(activity)")
 	if err != nil {
-		return storeError(StoreSchemaRefused)
+		return failure(ctx, err, StoreSchemaRefused)
 	}
 	defer func() { _ = rows.Close() }()
 	expected := expectedColumns()
@@ -146,7 +149,7 @@ func compareColumns(ctx context.Context, queryer schemaQueryer) error {
 		var name, columnType string
 		var defaultValue sql.NullString
 		if err = rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &primaryKey); err != nil {
-			return storeError(StoreSchemaRefused)
+			return failure(ctx, err, StoreSchemaRefused)
 		}
 		if index >= len(expected) ||
 			!columnMatches(expected[index], name, columnType, notNull, primaryKey, defaultValue) {
@@ -154,7 +157,10 @@ func compareColumns(ctx context.Context, queryer schemaQueryer) error {
 		}
 		index++
 	}
-	if err = rows.Err(); err != nil || index != len(expected) {
+	if err = rows.Err(); err != nil {
+		return failure(ctx, err, StoreSchemaRefused)
+	}
+	if index != len(expected) {
 		return storeError(StoreSchemaRefused)
 	}
 	return nil
@@ -189,7 +195,7 @@ func refuseTriggers(ctx context.Context, queryer schemaQueryer) error {
 		ctx, "SELECT count(*) FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = ?", activityTable,
 	).Scan(&count)
 	if err != nil {
-		return storeError(StoreSchemaRefused)
+		return failure(ctx, err, StoreSchemaRefused)
 	}
 	if count > 0 {
 		return storeError(StoreSchemaRefused)
@@ -204,16 +210,16 @@ func (s *Store) createSchema(ctx context.Context) error {
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return storeError(StoreWriteFailed)
+		return failure(ctx, err, StoreWriteFailed)
 	}
 	for _, statement := range statements {
 		if _, execErr := tx.ExecContext(ctx, statement); execErr != nil {
 			_ = tx.Rollback()
-			return storeError(StoreWriteFailed)
+			return failure(ctx, execErr, StoreWriteFailed)
 		}
 	}
 	if err = tx.Commit(); err != nil {
-		return storeError(StoreWriteFailed)
+		return failure(ctx, err, StoreWriteFailed)
 	}
 	return nil
 }

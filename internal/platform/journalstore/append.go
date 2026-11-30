@@ -32,7 +32,7 @@ func (s *Store) AppendInputs(ctx context.Context, inputs []l1.JournalInput) (l1.
 	traceID := inputs[len(inputs)-1].TraceID
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return l1.JournalAck{}, storeError(StoreWriteFailed)
+		return l1.JournalAck{}, failure(ctx, err, StoreWriteFailed)
 	}
 	defer func() { _ = tx.Rollback() }()
 	if err = checkSchema(ctx, tx); err != nil {
@@ -41,7 +41,7 @@ func (s *Store) AppendInputs(ctx context.Context, inputs []l1.JournalInput) (l1.
 	}
 	head, err := chainHead(ctx, tx)
 	if err != nil {
-		return l1.JournalAck{}, storeError(StoreWriteFailed)
+		return l1.JournalAck{}, failure(ctx, err, StoreWriteFailed)
 	}
 	ack := l1.JournalAck{Rows: len(inputs)}
 	for index, input := range inputs {
@@ -52,7 +52,7 @@ func (s *Store) AppendInputs(ctx context.Context, inputs []l1.JournalInput) (l1.
 		}
 		sequence, insertErr := insertRecord(ctx, tx, record)
 		if insertErr != nil {
-			return l1.JournalAck{}, storeError(StoreWriteFailed)
+			return l1.JournalAck{}, failure(ctx, insertErr, StoreWriteFailed)
 		}
 		if index == 0 {
 			ack.FirstSequence = sequence
@@ -61,7 +61,7 @@ func (s *Store) AppendInputs(ctx context.Context, inputs []l1.JournalInput) (l1.
 		head = record.RowHash
 	}
 	if err = tx.Commit(); err != nil {
-		return l1.JournalAck{}, storeError(StoreWriteFailed)
+		return l1.JournalAck{}, failure(ctx, err, StoreWriteFailed)
 	}
 	ack.HeadHash = head
 	logAppend(ack, traceID)
@@ -78,7 +78,7 @@ func (s *Store) Append(
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return l1.AuditReceipt{}, storeError(StoreWriteFailed)
+		return l1.AuditReceipt{}, failure(ctx, err, StoreWriteFailed)
 	}
 	defer func() { _ = tx.Rollback() }()
 	if err = checkSchema(ctx, tx); err != nil {
@@ -87,17 +87,17 @@ func (s *Store) Append(
 	}
 	head, err := chainHead(ctx, tx)
 	if err != nil {
-		return l1.AuditReceipt{}, storeError(StoreWriteFailed)
+		return l1.AuditReceipt{}, failure(ctx, err, StoreWriteFailed)
 	}
 	linked := record
 	linked.PrevHash = head
 	linked.RowHash = l1.HashJournalRecord(head, linked)
 	sequence, err := insertRecord(ctx, tx, linked)
 	if err != nil {
-		return l1.AuditReceipt{}, storeError(StoreWriteFailed)
+		return l1.AuditReceipt{}, failure(ctx, err, StoreWriteFailed)
 	}
 	if err = tx.Commit(); err != nil {
-		return l1.AuditReceipt{}, storeError(StoreWriteFailed)
+		return l1.AuditReceipt{}, failure(ctx, err, StoreWriteFailed)
 	}
 	ack := l1.JournalAck{Rows: 1, FirstSequence: sequence, LastSequence: sequence, HeadHash: linked.RowHash}
 	logAppend(ack, record.TraceID)

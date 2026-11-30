@@ -39,7 +39,7 @@ type writeTx struct {
 func (s *Store) WithWriteTx(ctx context.Context, fn func(l1.JournalTx) error) (l1.JournalAck, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return l1.JournalAck{}, storeError(StoreWriteFailed)
+		return l1.JournalAck{}, failure(ctx, err, StoreWriteFailed)
 	}
 	view := &writeTx{ctx: ctx, tx: tx}
 	if err = checkSchema(ctx, tx); err != nil {
@@ -49,7 +49,7 @@ func (s *Store) WithWriteTx(ctx context.Context, fn func(l1.JournalTx) error) (l
 	head, err := chainHead(ctx, tx)
 	if err != nil {
 		_ = tx.Rollback()
-		return l1.JournalAck{}, storeError(StoreWriteFailed)
+		return l1.JournalAck{}, failure(ctx, err, StoreWriteFailed)
 	}
 	view.head = head
 	if err = fn(view); err != nil {
@@ -59,7 +59,7 @@ func (s *Store) WithWriteTx(ctx context.Context, fn func(l1.JournalTx) error) (l
 	}
 	if err = tx.Commit(); err != nil {
 		rolledBack(causeCommitFailed, view.rows)
-		return l1.JournalAck{}, storeError(StoreWriteFailed)
+		return l1.JournalAck{}, failure(ctx, err, StoreWriteFailed)
 	}
 	ack := l1.JournalAck{
 		Rows: view.rows, FirstSequence: view.first, LastSequence: view.last, HeadHash: view.head,
@@ -122,14 +122,14 @@ func (v *writeTx) RunEvents(runID leaf.RunID) ([]schemas.FactoryEvent, error) {
 	query, args := runEventsQuery(runID)
 	rows, err := v.tx.QueryContext(v.ctx, query, args...)
 	if err != nil {
-		return nil, storeError(StoreWriteFailed)
+		return nil, failure(v.ctx, err, StoreWriteFailed)
 	}
 	defer func() { _ = rows.Close() }()
 	events := make([]schemas.FactoryEvent, 0)
 	for rows.Next() {
 		var action, payload string
 		if err = rows.Scan(&action, &payload); err != nil {
-			return nil, storeError(StoreWriteFailed)
+			return nil, failure(v.ctx, err, StoreWriteFailed)
 		}
 		event, decodeErr := schemas.DecodeFactoryEvent([]byte(payload), schemas.DefaultLimits())
 		if decodeErr != nil {
@@ -142,7 +142,7 @@ func (v *writeTx) RunEvents(runID leaf.RunID) ([]schemas.FactoryEvent, error) {
 		events = append(events, event)
 	}
 	if err = rows.Err(); err != nil {
-		return nil, storeError(StoreWriteFailed)
+		return nil, failure(v.ctx, err, StoreWriteFailed)
 	}
 	return events, nil
 }
@@ -164,7 +164,7 @@ func runEventsQuery(runID leaf.RunID) (query string, args []any) {
 func (v *writeTx) insert(record l1.JournalActivity, traceID string) error {
 	sequence, err := insertRecord(v.ctx, v.tx, record)
 	if err != nil {
-		return storeError(StoreWriteFailed)
+		return failure(v.ctx, err, StoreWriteFailed)
 	}
 	if v.rows == 0 {
 		v.first = sequence

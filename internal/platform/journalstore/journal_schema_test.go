@@ -279,17 +279,38 @@ func TestEnsureSchemaIsIdempotent(t *testing.T) {
 	}
 }
 
-func TestEnsureSchemaRequiresCreate(t *testing.T) {
+func TestOpenWithoutCreateRefusesAnEmptyFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "empty.db")
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Open(path, Options{JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true})
+	if kind := KindOf(err); kind != StoreNotJournal {
+		t.Fatalf("returned %q, want %q", kind, StoreNotJournal)
+	}
+	if info, statErr := os.Stat(path); statErr != nil || info.Size() != 0 {
+		t.Fatalf("the refused file changed: %v, %v", info, statErr)
+	}
+}
+
+func TestEnsureSchemaRequiresCreate(t *testing.T) {
+	data, err := os.ReadFile(journalSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "journal.db")
+	if err = os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	store, err := Open(path, Options{JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = store.Close() }()
-	if kind := KindOf(store.EnsureSchema(context.Background())); kind != StoreNotJournal {
+	t.Cleanup(func() { _ = store.Close() })
+	if _, err = store.db.ExecContext(t.Context(), "DROP TABLE activity"); err != nil {
+		t.Fatal(err)
+	}
+	if kind := KindOf(store.EnsureSchema(t.Context())); kind != StoreNotJournal {
 		t.Fatalf("returned %q, want %q", kind, StoreNotJournal)
 	}
 }

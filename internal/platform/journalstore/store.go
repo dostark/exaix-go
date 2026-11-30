@@ -10,9 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
-	// Register the CGO-free SQLite driver for this package only.
-	_ "modernc.org/sqlite"
+	// The CGO-free SQLite driver registers itself for this package only.
+	"modernc.org/sqlite"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -24,6 +25,11 @@ const (
 	maxBusyMs        = 30000
 	activityTable    = "activity"
 	journalTableType = "table"
+	walSuffix        = "-wal"
+	// Primary result codes of SQLite, and the mask that strips an extended code.
+	sqliteBusyCode   = 5
+	sqliteLockedCode = 6
+	sqlitePrimary    = 0xff
 	chainQuery       = "SELECT id, trace_id, actor, action_type, CAST(timestamp AS TEXT), payload, " +
 		"prev_hash, row_hash FROM activity ORDER BY rowid"
 )
@@ -62,6 +68,23 @@ func KindOf(err error) StoreErrorKind {
 
 func storeError(kind StoreErrorKind) error { return &StoreError{Kind: kind} }
 
+// failure maps a driver or context error to the closed store kinds. A canceled context stays itself.
+func failure(ctx context.Context, err error, fallback StoreErrorKind) error {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return context.Canceled
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+		return storeError(StoreBusy)
+	}
+	if driverErr, ok := errors.AsType[*sqlite.Error](err); ok {
+		switch driverErr.Code() & sqlitePrimary {
+		case sqliteBusyCode, sqliteLockedCode:
+			return storeError(StoreBusy)
+		}
+	}
+	return storeError(fallback)
+}
+
 // Options configures one store connection set.
 type Options struct {
 	JournalMode   leaf.SqliteJournalMode
@@ -78,7 +101,8 @@ type Store struct {
 
 // Open checks the file and opens the journal with the connection contract.
 // It refuses a missing path unless Create is set, a symlink, a non-regular file,
-// and the off and memory journal modes.
+// and the off and memory journal modes. Without Create it also refuses a file that is
+// not a journal, before any connection that could write it.
 func Open(path string, opts Options) (*Store, error) {
 	mode, err := resolveJournalMode(opts.JournalMode)
 	if err != nil {
@@ -87,13 +111,23 @@ func Open(path string, opts Options) (*Store, error) {
 	if pathErr := checkPath(path, opts.Create); pathErr != nil {
 		return nil, pathErr
 	}
-	db, err := sql.Open(driverName, connectionDSN(path, mode, opts))
+	absolute, err := filepath.Abs(path)
 	if err != nil {
 		return nil, storeError(StoreOpenFailed)
 	}
-	if err = db.PingContext(context.Background()); err != nil {
-		_ = db.Close()
+	ctx := context.Background()
+	if !opts.Create {
+		if probeErr := probeJournal(ctx, absolute, opts.BusyTimeoutMs); probeErr != nil {
+			return nil, probeErr
+		}
+	}
+	db, err := sql.Open(driverName, connectionDSN(absolute, mode, opts))
+	if err != nil {
 		return nil, storeError(StoreOpenFailed)
+	}
+	if err = db.PingContext(ctx); err != nil {
+		_ = db.Close()
+		return nil, failure(ctx, err, StoreOpenFailed)
 	}
 	return &Store{db: db, create: opts.Create}, nil
 }
@@ -114,14 +148,14 @@ func (s *Store) ChainRows(ctx context.Context) ([]l1.JournalChainRow, error) {
 		return nil, storeError(StoreNotJournal)
 	}
 	if err != nil {
-		return nil, storeError(StoreNotJournal)
+		return nil, failure(ctx, err, StoreNotJournal)
 	}
 	if tableType != journalTableType {
 		return nil, storeError(StoreNotJournal)
 	}
 	rows, err := s.db.QueryContext(ctx, chainQuery)
 	if err != nil {
-		return nil, storeError(chainErrorKind(err))
+		return nil, failure(ctx, err, StoreNotJournal)
 	}
 	defer func() { _ = rows.Close() }()
 	chain := make([]l1.JournalChainRow, 0)
@@ -129,7 +163,7 @@ func (s *Store) ChainRows(ctx context.Context) ([]l1.JournalChainRow, error) {
 		var id, trace, actor, action, timestamp, payload string
 		var prev, rowHash sql.NullString
 		if err = rows.Scan(&id, &trace, &actor, &action, &timestamp, &payload, &prev, &rowHash); err != nil {
-			return nil, storeError(StoreNotJournal)
+			return nil, failure(ctx, err, StoreNotJournal)
 		}
 		chain = append(chain, l1.JournalChainRow{
 			ID: id, TraceID: trace, Actor: actor, ActionType: action,
@@ -138,7 +172,7 @@ func (s *Store) ChainRows(ctx context.Context) ([]l1.JournalChainRow, error) {
 		})
 	}
 	if err = rows.Err(); err != nil {
-		return nil, storeError(chainErrorKind(err))
+		return nil, failure(ctx, err, StoreNotJournal)
 	}
 	return chain, nil
 }
@@ -163,13 +197,6 @@ func (s *Store) scalar(query string) (string, error) {
 	default:
 		return "", storeError(StoreOpenFailed)
 	}
-}
-
-func chainErrorKind(err error) StoreErrorKind {
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return StoreBusy
-	}
-	return StoreNotJournal
 }
 
 func nullableText(value sql.NullString) *string {
@@ -213,7 +240,7 @@ func checkPath(path string, create bool) error {
 }
 
 // connectionDSN puts every setting in the DSN, so each pooled connection applies it.
-func connectionDSN(path string, mode leaf.SqliteJournalMode, opts Options) string {
+func connectionDSN(absolute string, mode leaf.SqliteJournalMode, opts Options) string {
 	busy := strconv.FormatInt(busyTimeoutMs(opts.BusyTimeoutMs), 10)
 	fileMode := "rw"
 	if opts.Create {
@@ -227,9 +254,35 @@ func connectionDSN(path string, mode leaf.SqliteJournalMode, opts Options) strin
 	query.Add("_pragma", "foreign_keys("+boolText(opts.ForeignKeys)+")")
 	query.Add("_pragma", "synchronous(FULL)")
 	query.Add("_pragma", "trusted_schema(0)")
-	location := url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
-	location.RawQuery = query.Encode()
+	return fileURI(absolute, query)
+}
+
+// fileURI builds a SQLite file URI with an empty authority, so no path segment reads as a host.
+func fileURI(absolute string, query url.Values) string {
+	slashed := filepath.ToSlash(absolute)
+	if !strings.HasPrefix(slashed, "/") {
+		slashed = "/" + slashed
+	}
+	location := url.URL{Scheme: "file", Path: slashed, RawQuery: query.Encode()}
 	return location.String()
+}
+
+// probeJournal refuses a file that is not a journal through a connection that cannot write it.
+// Without a write-ahead log the connection is immutable, so SQLite creates no side file.
+func probeJournal(ctx context.Context, absolute string, busyMs float64) error {
+	query := url.Values{}
+	query.Set("mode", "ro")
+	if _, err := os.Lstat(absolute + walSuffix); errors.Is(err, fs.ErrNotExist) {
+		query.Set("immutable", "1")
+	}
+	query.Add("_pragma", "busy_timeout("+strconv.FormatInt(busyTimeoutMs(busyMs), 10)+")")
+	query.Add("_pragma", "trusted_schema(0)")
+	db, err := sql.Open(driverName, fileURI(absolute, query))
+	if err != nil {
+		return storeError(StoreOpenFailed)
+	}
+	defer func() { _ = db.Close() }()
+	return checkSchema(ctx, db)
 }
 
 func busyTimeoutMs(value float64) int64 {
