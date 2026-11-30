@@ -350,7 +350,7 @@ func (c *consumeChild) wait(t *testing.T) int {
 func TestTwoProcessesConsumeOneDecisionOnce(t *testing.T) {
 	binary := buildConsumeChild(t)
 	path := filepath.Join(t.TempDir(), "once.db")
-	store, err := Open(path, Options{JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true, Create: true})
+	store, err := Open(path, Options{JournalMode: leaf.SqliteJournalWAL, Create: true})
 	if err != nil {
 		t.Fatal(err)
 	}

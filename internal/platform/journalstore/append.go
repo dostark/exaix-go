@@ -61,6 +61,7 @@ func (s *Store) AppendInputs(ctx context.Context, inputs []l1.JournalInput) (l1.
 		head = record.RowHash
 	}
 	if err = tx.Commit(); err != nil {
+		s.records.rolledBack(causeCommitFailed, traceID, ack.Rows)
 		return l1.JournalAck{}, failure(ctx, err, StoreWriteFailed)
 	}
 	ack.HeadHash = head
@@ -100,6 +101,7 @@ func (s *Store) Append(
 		return l1.AuditReceipt{}, failure(ctx, err, StoreWriteFailed)
 	}
 	if err = tx.Commit(); err != nil {
+		s.records.rolledBack(causeCommitFailed, record.TraceID, 1)
 		return l1.AuditReceipt{}, failure(ctx, err, StoreWriteFailed)
 	}
 	ack := l1.JournalAck{Rows: 1, FirstSequence: sequence, LastSequence: sequence, HeadHash: linked.RowHash}

@@ -16,14 +16,19 @@ import (
 
 const secretMarker = "SECRET-MARKER"
 
+// loggedOptions returns options whose records go to the returned buffer.
+func loggedOptions() (*bytes.Buffer, Options) {
+	buffer := &bytes.Buffer{}
+	logger := slog.New(slog.NewJSONHandler(buffer, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	return buffer, Options{Logger: logger}
+}
+
 // loggedStore opens a new journal whose records go to the returned buffer.
 func loggedStore(t *testing.T, create bool) (*Store, *bytes.Buffer) {
 	t.Helper()
-	buffer := &bytes.Buffer{}
-	logger := slog.New(slog.NewJSONHandler(buffer, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	store, err := Open(filepath.Join(t.TempDir(), "journal.db"), Options{
-		JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true, Create: true, Logger: logger,
-	})
+	buffer, opts := loggedOptions()
+	opts.JournalMode, opts.Create = leaf.SqliteJournalWAL, true
+	store, err := Open(filepath.Join(t.TempDir(), "journal.db"), opts)
 	if err != nil {
 		t.Fatal(err)
 	}

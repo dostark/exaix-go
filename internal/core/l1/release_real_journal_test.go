@@ -24,7 +24,7 @@ func copyJournalFixture(t *testing.T) (string, []l1.JournalChainRow) {
 		t.Fatal(err)
 	}
 	store, err := journalstore.Open(path, journalstore.Options{
-		JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true, Create: true,
+		JournalMode: leaf.SqliteJournalWAL, Create: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +62,7 @@ func TestReleaseAfterAuditReleasesOnRealJournal(t *testing.T) {
 	path, before := copyJournalFixture(t)
 	oldHead := *before[len(before)-1].RowHash
 	store, err := journalstore.Open(path, journalstore.Options{
-		JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true, Create: true,
+		JournalMode: leaf.SqliteJournalWAL, Create: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -94,7 +94,7 @@ func TestReleaseAfterAuditDoesNotReleaseWithoutAck(t *testing.T) {
 	adapter, _ := newReleaseFixture(t)
 	path, _ := copyJournalFixture(t)
 	store, err := journalstore.Open(path, journalstore.Options{
-		JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true, Create: true,
+		JournalMode: leaf.SqliteJournalWAL, Create: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -116,11 +116,12 @@ func TestReleaseAfterAuditDoesNotReleaseWithoutAck(t *testing.T) {
 	}
 }
 
-func TestReleaseWithholdsWhenRowIsNotStored(t *testing.T) {
+// The definition check refuses this table before the insert, so no row and no effect result.
+func TestReleaseWithholdsOnAHostileDefinition(t *testing.T) {
 	adapter, _ := newReleaseFixture(t)
 	path, _ := copyJournalFixture(t)
 	store, err := journalstore.Open(path, journalstore.Options{
-		JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true, Create: true,
+		JournalMode: leaf.SqliteJournalWAL, Create: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -174,7 +175,7 @@ func TestReleaseAfterAuditDoesNotReleaseOnTriggeredJournal(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	store, err := journalstore.Open(path, journalstore.Options{
-		JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true, Create: true,
+		JournalMode: leaf.SqliteJournalWAL, Create: true,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -20,7 +20,7 @@ func twoHandles(t *testing.T, logger *slog.Logger) (first, second *Store) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "journal.db")
 	opts := Options{
-		JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true, Create: true, BusyTimeoutMs: lockWaitMs, Logger: logger,
+		JournalMode: leaf.SqliteJournalWAL, Create: true, BusyTimeoutMs: lockWaitMs, Logger: logger,
 	}
 	var err error
 	if first, err = Open(path, opts); err != nil {

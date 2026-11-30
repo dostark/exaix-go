@@ -38,7 +38,7 @@ func TestConnectionDSNHasEmptyAuthority(t *testing.T) {
 func TestOpenAcceptsRelativePaths(t *testing.T) {
 	t.Chdir(t.TempDir())
 	for _, path := range []string{"j.db", "./k.db"} {
-		created, err := Open(path, Options{ForeignKeys: true, Create: true})
+		created, err := Open(path, Options{Create: true})
 		if err != nil {
 			t.Fatalf("%s create: %v", path, err)
 		}
@@ -46,7 +46,7 @@ func TestOpenAcceptsRelativePaths(t *testing.T) {
 			t.Fatalf("%s schema: %v", path, err)
 		}
 		_ = created.Close()
-		reopened, err := Open(path, Options{ForeignKeys: true})
+		reopened, err := Open(path, Options{})
 		if err != nil {
 			t.Fatalf("%s reopen: %v", path, err)
 		}
@@ -77,7 +77,7 @@ func holdLock(t *testing.T, path string) {
 func lockedJournal(t *testing.T) (string, Options) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "locked.db")
-	opts := Options{JournalMode: leaf.SqliteJournalDelete, ForeignKeys: true, BusyTimeoutMs: lockWaitMs, Create: true}
+	opts := Options{JournalMode: leaf.SqliteJournalDelete, BusyTimeoutMs: lockWaitMs, Create: true}
 	store, err := Open(path, opts)
 	if err != nil {
 		t.Fatal(err)

@@ -26,7 +26,7 @@ func main() {
 		os.Exit(1)
 	}
 	store, err := journalstore.Open(*database, journalstore.Options{
-		JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true, Create: true,
+		JournalMode: leaf.SqliteJournalWAL, Create: true,
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

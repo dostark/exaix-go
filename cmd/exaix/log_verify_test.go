@@ -219,7 +219,7 @@ const lastRow = " WHERE rowid = (SELECT max(rowid) FROM activity)"
 // command recorded for the same damage.
 func assertPinnedResult(t *testing.T, path, caseName string) {
 	t.Helper()
-	store, err := journalstore.Open(path, journalstore.Options{ForeignKeys: true})
+	store, err := journalstore.Open(path, journalstore.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,5 +295,18 @@ func TestValidTextReplacesAsThePinnedDecoderDoes(t *testing.T) {
 				t.Fatalf("got %q, want %q", *got, test.want)
 			}
 		})
+	}
+}
+
+func TestLogVerifyRecordsReplacedInvalidBytes(t *testing.T) {
+	binary := buildBinary(t)
+	path := copyJournal(t)
+	mutateJournal(t, path, "UPDATE activity SET id = CAST(x'41ffff42' AS TEXT) WHERE id = ?", journalID(t, path, 2))
+	if got := runExaix(t, binary, "exactl", "log", "verify", "--db", path); got.code != exitInvalid {
+		t.Fatalf("code %d, stderr %q", got.code, got.stderr)
+	}
+	want := "\"first_broken_id\":\"A\ufffd\ufffdB\""
+	if payload := lastActivity(t, path).Payload; !strings.Contains(payload, want) {
+		t.Fatalf("payload %q lacks %q", payload, want)
 	}
 }

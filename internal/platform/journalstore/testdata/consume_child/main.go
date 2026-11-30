@@ -37,7 +37,7 @@ func main() {
 		os.Exit(exitFailed)
 	}
 	store, err := journalstore.Open(*database, journalstore.Options{
-		JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true, Create: true,
+		JournalMode: leaf.SqliteJournalWAL, Create: true,
 		Logger: slog.New(slog.NewTextHandler(os.Stderr, nil)),
 	})
 	if err != nil {

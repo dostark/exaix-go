@@ -175,7 +175,7 @@ func verifyJournalValues(t *testing.T, path string, manifest storageManifest) er
 	if writeErr := os.WriteFile(copied, data, 0o600); writeErr != nil {
 		return writeErr
 	}
-	store, err := Open(copied, Options{JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true})
+	store, err := Open(copied, Options{JournalMode: leaf.SqliteJournalWAL})
 	if err != nil {
 		return err
 	}
@@ -311,44 +311,84 @@ func changeJournalPayload(t *testing.T, path string) {
 	}
 }
 
-func tamperCases() map[string]func(t *testing.T, dir string) {
-	changed := func(name, old, replacement string, refresh bool) func(*testing.T, string) {
-		return func(t *testing.T, dir string) {
-			t.Helper()
-			replaceInFile(t, filepath.Join(dir, name), old, replacement)
-			if refresh {
-				refreshDigest(t, dir, name)
-			}
+// tamperCase changes a copy of the fixtures and names the check that must refuse it.
+type tamperCase struct {
+	change func(t *testing.T, dir string)
+	want   string
+}
+
+// changed replaces text in one fixture file and, when asked, records the new digest.
+func changed(name, old, replacement string, refresh bool) func(*testing.T, string) {
+	return func(t *testing.T, dir string) {
+		t.Helper()
+		replaceInFile(t, filepath.Join(dir, name), old, replacement)
+		if refresh {
+			refreshDigest(t, dir, name)
 		}
 	}
-	return map[string]func(t *testing.T, dir string){
-		"schema byte":  changed(schemaFile, `"leases"`, `"leasez"`, false),
-		"journal byte": changed(journalFile, "SQLite format 3", "SQLite format 4", false),
-		"outcome byte": changed(outcomeFile, `"system"`, `"systen"`, false),
-		"missing file": func(t *testing.T, dir string) {
-			t.Helper()
-			if err := os.Remove(filepath.Join(dir, schemaFile)); err != nil {
-				t.Fatal(err)
-			}
+}
+
+func removeSchema(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.Remove(filepath.Join(dir, schemaFile)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func addExtraFile(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, "extra.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func linkSchema(t *testing.T, dir string) {
+	t.Helper()
+	path := filepath.Join(dir, schemaFile)
+	moved := filepath.Join(t.TempDir(), schemaFile)
+	if err := os.Rename(path, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(moved, path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func fileSetCases() map[string]tamperCase {
+	return map[string]tamperCase{
+		"schema byte":  {change: changed(schemaFile, `"leases"`, `"leasez"`, false), want: schemaFile + " digest"},
+		"journal byte": {change: changed(journalFile, "SQLite format 3", "SQLite format 4", false), want: ".db digest"},
+		"outcome byte": {change: changed(outcomeFile, `"system"`, `"systen"`, false), want: outcomeFile + " digest"},
+		"missing file": {change: removeSchema, want: "file set"},
+		"extra file":   {change: addExtraFile, want: "file set"},
+		"symlink":      {change: linkSchema, want: "is not a regular file"},
+		"wrong manifest revision": {
+			change: changed(manifestFile, referenceRevision, strings.Repeat("0", 40), false),
+			want:   "manifest header",
 		},
-		"extra file": func(t *testing.T, dir string) {
-			t.Helper()
-			if err := os.WriteFile(filepath.Join(dir, "extra.json"), []byte("{}"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-		},
-		"schema column":  changed(schemaFile, `"prev_hash"`, `"prior_hash"`, true),
-		"schema pragma":  changed(schemaFile, `"busy_timeout_ms": 5000`, `"busy_timeout_ms": 1`, true),
-		"outcome actor":  changed(outcomeFile, `"actor": "system"`, `"actor": "daemon"`, true),
-		"outcome target": changed(outcomeFile, `exactl-journal-verify`, `exactl-journal-verifz`, true),
-		"outcome payload": changed(
-			outcomeFile, `\"rows_checked\":8`, `\"rows_checked\":9`, true,
-		),
-		"journal payload": func(t *testing.T, dir string) {
-			t.Helper()
-			changeJournalPayload(t, filepath.Join(dir, journalFile))
-			refreshDigest(t, dir, journalFile)
-		},
+	}
+}
+
+func changeRecordedJournal(t *testing.T, dir string) {
+	t.Helper()
+	changeJournalPayload(t, filepath.Join(dir, journalFile))
+	refreshDigest(t, dir, journalFile)
+}
+
+func valueCases() map[string]tamperCase {
+	refreshed := func(name, old, replacement, want string) tamperCase {
+		return tamperCase{change: changed(name, old, replacement, true), want: want}
+	}
+	wrongRevision := strings.Repeat("0", 40)
+	const target = "exactl-journal-verify"
+	return map[string]tamperCase{
+		"wrong outcome revision": refreshed(outcomeFile, referenceRevision, wrongRevision, "outcome header"),
+		"schema column":          refreshed(schemaFile, `"prev_hash"`, `"prior_hash"`, "column"),
+		"schema pragma":          refreshed(schemaFile, `"busy_timeout_ms": 5000`, `"busy_timeout_ms": 1`, "pragmas"),
+		"outcome actor":          refreshed(outcomeFile, `"actor": "system"`, `"actor": "daemon"`, "actor, target"),
+		"outcome target":         refreshed(outcomeFile, target, "exactl-journal-verifz", "actor, target"),
+		"outcome payload":        refreshed(outcomeFile, `\"rows_checked\":8`, `\"rows_checked\":9`, "does not bind"),
+		"journal payload":        {change: changeRecordedJournal, want: "chain result"},
 	}
 }
 
@@ -356,12 +396,14 @@ func TestStorageSchemaFixtureDigests(t *testing.T) {
 	if err := verifyFixtureDir(t, fixtureDir()); err != nil {
 		t.Fatal(err)
 	}
-	for name, tamper := range tamperCases() {
+	cases := fileSetCases()
+	maps.Copy(cases, valueCases())
+	for name, test := range cases {
 		t.Run(name, func(t *testing.T) {
 			dir := copyFixtureDir(t)
-			tamper(t, dir)
-			if err := verifyFixtureDir(t, dir); err == nil {
-				t.Fatal("a tampered fixture was accepted")
+			test.change(t, dir)
+			if err := verifyFixtureDir(t, dir); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("returned %v, want an error about %q", err, test.want)
 			}
 		})
 	}

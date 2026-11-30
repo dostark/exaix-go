@@ -1,6 +1,9 @@
 package main
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -55,5 +58,92 @@ func assertKeepNeedsDeclaration(t *testing.T, label string, kept []string) {
 	}
 	if problems := missingDeclarations("../..", label, kept); len(problems) != 0 {
 		t.Fatalf("committed inventory: %v", problems)
+	}
+}
+
+// writeJSON writes a changed inventory for a close-mode run.
+func writeJSON(t *testing.T, value any) string {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "inventory.json")
+	if err = os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// falseKeepTables marks a table that no Go code declares as kept.
+func falseKeepTables(t *testing.T) string {
+	t.Helper()
+	tables, err := loadStorageTables("port/inventory/storage_tables.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index, entry := range tables.Entries {
+		if entry.Table == "leases" {
+			entry.Class, entry.Step, entry.Reason, entry.TargetPhase = storageClassKeep, 1, "", ""
+			tables.Entries[index] = entry
+		}
+	}
+	return writeJSON(t, tables)
+}
+
+// falseKeepEvents marks an exported event that no Go code declares as kept.
+func falseKeepEvents(t *testing.T) string {
+	t.Helper()
+	events, err := loadDomainEvents("port/inventory/domain_events.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	declared, err := goStringLiterals(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index, entry := range events.Entries {
+		if entry.Class == storageClassMove && !declared[entry.Value] {
+			entry.Class, entry.Step, entry.Reason, entry.TargetPhase = classKeep, 1, "", ""
+			events.Entries[index] = entry
+			return writeJSON(t, events)
+		}
+	}
+	t.Fatal("every moved event is declared")
+	return ""
+}
+
+func TestCloseModeRefusesAFalseKeep(t *testing.T) {
+	t.Chdir("../..")
+	const (
+		schema  = "internal/platform/journalstore/testdata/reference/storage_schema.json"
+		phases  = "port/inventory/phases.json"
+		exports = "port/inventory/domain_events_exports.json"
+	)
+	runs := map[string]struct {
+		falseKeep string
+		run       func(path, mode string) (bool, int)
+	}{
+		"tables": {
+			falseKeep: falseKeepTables(t),
+			run:       func(path, mode string) (bool, int) { return runStorageInventory(path, schema, phases, mode) },
+		},
+		"events": {
+			falseKeep: falseKeepEvents(t),
+			run: func(path, mode string) (bool, int) {
+				return runDomainEventInventory(path, exports, phases, mode)
+			},
+		},
+	}
+	for name, test := range runs {
+		t.Run(name, func(t *testing.T) {
+			// Classify mode accepts the same file, so only the close-mode evidence check refuses it.
+			if done, code := test.run(test.falseKeep, classify); !done || code != exitOK {
+				t.Fatalf("classify returned %t, %d", done, code)
+			}
+			if done, code := test.run(test.falseKeep, closeMode); !done || code != exitFailure {
+				t.Fatalf("close returned %t, %d, want a failure", done, code)
+			}
+		})
 	}
 }

@@ -26,7 +26,7 @@ func buildAppendChild(t *testing.T) string {
 // seedCrashJournal writes one row and returns its hash.
 func seedCrashJournal(t *testing.T, path string) string {
 	t.Helper()
-	store, err := Open(path, Options{JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true, Create: true})
+	store, err := Open(path, Options{JournalMode: leaf.SqliteJournalWAL, Create: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func killWriter(t *testing.T, binary, path string) {
 // assertCrashRecovered checks the reopened journal and the next append.
 func assertCrashRecovered(t *testing.T, path, oldHead string) {
 	t.Helper()
-	reopened, err := Open(path, Options{JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true, Create: true})
+	reopened, err := Open(path, Options{JournalMode: leaf.SqliteJournalWAL, Create: true})
 	if err != nil {
 		t.Fatal(err)
 	}

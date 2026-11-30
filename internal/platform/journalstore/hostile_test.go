@@ -70,7 +70,10 @@ func hostileSchemas() map[string][]string {
 		"generated rowid": {
 			activityDDL(divergentColumns, ", rowid INTEGER GENERATED ALWAYS AS (-length(id)) VIRTUAL"),
 		},
-		"check clause":  {activityDDL(divergentColumns, ", CHECK (actor <> '')")},
+		"check clause": {activityDDL(divergentColumns, ", CHECK (actor <> '')")},
+		"letter that only Unicode folds": {
+			activityDDL(replaceOn("prompt_tokens INTEGER", "prompt_to\u212aens INTEGER"), ""),
+		},
 		"without rowid": {activityDDL(divergentColumns, "") + " WITHOUT ROWID"},
 		"virtual table": {
 			"CREATE VIRTUAL TABLE activity USING fts5(id, trace_id, actor, action_type, timestamp, payload, " +
@@ -97,7 +100,7 @@ func TestCheckSchemaRejectsConstraintClauses(t *testing.T) {
 
 func TestCheckSchemaAcceptsMigrationJournal(t *testing.T) {
 	path := copyReferenceJournal(t)
-	migration, err := Open(path, Options{JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true})
+	migration, err := Open(path, Options{JournalMode: leaf.SqliteJournalWAL})
 	if err != nil {
 		t.Fatalf("the migration journal was refused: %v", err)
 	}

@@ -22,14 +22,14 @@ const (
 func TestOpenAppliesConnectionContract(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "contract.db")
 	first, err := Open(path, Options{
-		JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true, BusyTimeoutMs: 5000, Create: true,
+		JournalMode: leaf.SqliteJournalWAL, BusyTimeoutMs: 5000, Create: true,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = first.Close() }()
 	second, err := Open(path, Options{
-		JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true, BusyTimeoutMs: 1234.6, Create: true,
+		JournalMode: leaf.SqliteJournalWAL, BusyTimeoutMs: 1234.6, Create: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -77,7 +77,7 @@ func assertPragmasOnTwoHeldConnections(t *testing.T, store *Store) {
 func TestOpenRefusesUnsafeModes(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "unsafe.db")
 	for _, mode := range []leaf.SqliteJournalMode{leaf.SqliteJournalOff, leaf.SqliteJournalMemory} {
-		_, err := Open(path, Options{JournalMode: mode, ForeignKeys: true, BusyTimeoutMs: 5000})
+		_, err := Open(path, Options{JournalMode: mode, BusyTimeoutMs: 5000})
 		if err == nil {
 			t.Fatalf("%s was accepted", mode)
 		}
@@ -90,10 +90,10 @@ func TestOpenRefusesUnsafeModes(t *testing.T) {
 func TestOpenRefusesUnusablePaths(t *testing.T) {
 	dir := t.TempDir()
 	missing := filepath.Join(dir, "missing.db")
-	if _, err := Open(missing, Options{ForeignKeys: true}); KindOf(err) != StoreNotFound {
+	if _, err := Open(missing, Options{}); KindOf(err) != StoreNotFound {
 		t.Fatalf("missing path returned %v", err)
 	}
-	if _, err := Open(dir, Options{ForeignKeys: true}); KindOf(err) != StoreNotRegular {
+	if _, err := Open(dir, Options{}); KindOf(err) != StoreNotRegular {
 		t.Fatalf("directory returned %v", err)
 	}
 	target := filepath.Join(dir, "target.db")
@@ -104,14 +104,14 @@ func TestOpenRefusesUnusablePaths(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Open(link, Options{ForeignKeys: true}); KindOf(err) != StoreSymlink {
+	if _, err := Open(link, Options{}); KindOf(err) != StoreSymlink {
 		t.Fatalf("symlink returned %v", err)
 	}
 }
 
 func TestChainRowsKeepsStoredTimestampText(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "journal.db")
-	store, err := Open(path, Options{JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true, Create: true})
+	store, err := Open(path, Options{JournalMode: leaf.SqliteJournalWAL, Create: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestChainRowsKeepsStoredTimestampText(t *testing.T) {
 
 func TestChainRowsRefusesANonJournalTable(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "view.db")
-	store, err := Open(path, Options{JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true, Create: true})
+	store, err := Open(path, Options{JournalMode: leaf.SqliteJournalWAL, Create: true})
 	if err != nil {
 		t.Fatal(err)
 	}

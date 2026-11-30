@@ -430,7 +430,7 @@ content.
 | --- | --- | --- | --- |
 | `journal.append` | Debug | Rows are committed. | `sequence`, `head_hash`, `rows`, `trace_id` |
 | `journal.append.refused` | Warn | An append or a transaction read is refused. | `cause`, `trace_id` |
-| `journal.tx.rolled_back` | Info | A write transaction commits nothing after its callback. | `cause`, `rows_discarded`, `trace_id` |
+| `journal.tx.rolled_back` | Info | A write transaction commits nothing after its callback, or an append fails to commit. | `cause`, `rows_discarded`, `trace_id` |
 
 The refusal causes are `invalid_record`, `schema_refused`, `run_trace_mismatch` and `row_mismatch`. The
 rollback causes are `already_consumed`, `callback_error` and `commit_failed`.

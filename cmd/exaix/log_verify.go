@@ -61,7 +61,6 @@ func runLogVerify(args []string, stdout, stderr io.Writer) int {
 	defer cancel()
 	store, err := journalstore.Open(path, journalstore.Options{
 		JournalMode:   leaf.SqliteJournalWAL,
-		ForeignKeys:   true,
 		BusyTimeoutMs: schemas.DefaultSQLiteBusyTimeoutMs,
 		// The command reports through its output and exit status, so stderr holds one line.
 		Logger: slog.New(slog.DiscardHandler),

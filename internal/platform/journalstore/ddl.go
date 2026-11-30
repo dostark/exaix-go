@@ -55,7 +55,7 @@ func quoted(source string, closing byte) (token, rest string) {
 	return source, ""
 }
 
-// word returns one run of name characters in lower case, or one punctuation byte.
+// word returns one run of name characters with ASCII letters in lower case, or one punctuation byte.
 func word(source string) (token, rest string) {
 	end := 0
 	for end < len(source) && isNameByte(source[end]) {
@@ -64,7 +64,18 @@ func word(source string) (token, rest string) {
 	if end == 0 {
 		return source[:1], source[1:]
 	}
-	return strings.ToLower(source[:end]), source[end:]
+	return lowerASCII(source[:end]), source[end:]
+}
+
+// lowerASCII folds ASCII letters only, as SQLite compares names. Unicode folding would accept a name that
+// SQLite treats as another one.
+func lowerASCII(text string) string {
+	return strings.Map(func(char rune) rune {
+		if char >= 'A' && char <= 'Z' {
+			return char + ('a' - 'A')
+		}
+		return char
+	}, text)
 }
 
 func isNameByte(char byte) bool {

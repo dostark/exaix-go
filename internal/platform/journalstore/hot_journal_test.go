@@ -44,7 +44,7 @@ func leaveHotJournal(t *testing.T, path string) {
 
 func journalRowsOf(t *testing.T, path string) []l1.JournalChainRow {
 	t.Helper()
-	store, err := Open(path, Options{JournalMode: leaf.SqliteJournalDelete, ForeignKeys: true})
+	store, err := Open(path, Options{JournalMode: leaf.SqliteJournalDelete})
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -77,7 +77,7 @@ func TestOpenKeepsTheJournalModeOfARefusedHotFile(t *testing.T) {
 		t.Skip("the crash evidence covers linux/amd64")
 	}
 	path := copyReferenceJournal(t)
-	store, err := Open(path, Options{JournalMode: leaf.SqliteJournalDelete, ForeignKeys: true})
+	store, err := Open(path, Options{JournalMode: leaf.SqliteJournalDelete})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestOpenKeepsTheJournalModeOfARefusedHotFile(t *testing.T) {
 	}
 	_ = store.Close()
 	leaveHotJournal(t, path)
-	if _, err = Open(path, Options{ForeignKeys: true}); KindOf(err) != StoreSchemaRefused {
+	if _, err = Open(path, Options{}); KindOf(err) != StoreSchemaRefused {
 		t.Fatalf("returned %v, want a schema refusal", err)
 	}
 	header, err := os.ReadFile(path)

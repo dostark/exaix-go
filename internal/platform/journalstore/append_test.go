@@ -59,7 +59,7 @@ func rowID(t *testing.T, store *Store, direction string) int64 {
 
 func TestAppendLinksAcrossWriters(t *testing.T) {
 	path := t.TempDir() + "/journal.db"
-	first, err := Open(path, Options{JournalMode: "WAL", ForeignKeys: true, Create: true})
+	first, err := Open(path, Options{JournalMode: "WAL", Create: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestAppendLinksAcrossWriters(t *testing.T) {
 	if err = first.EnsureSchema(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	second, err := Open(path, Options{JournalMode: "WAL", ForeignKeys: true, Create: true})
+	second, err := Open(path, Options{JournalMode: "WAL", Create: true})
 	if err != nil {
 		t.Fatal(err)
 	}

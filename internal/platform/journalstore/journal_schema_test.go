@@ -64,7 +64,7 @@ func loadActivityFixture(t *testing.T) fixtureTable {
 func openCreated(t *testing.T) *Store {
 	t.Helper()
 	store, err := Open(filepath.Join(t.TempDir(), "journal.db"), Options{
-		JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true, Create: true,
+		JournalMode: leaf.SqliteJournalWAL, Create: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -267,7 +267,7 @@ func copyReferenceJournal(t *testing.T) string {
 
 func TestEnsureSchemaIsIdempotent(t *testing.T) {
 	path := copyReferenceJournal(t)
-	store, err := Open(path, Options{JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true, Create: true})
+	store, err := Open(path, Options{JournalMode: leaf.SqliteJournalWAL, Create: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +291,7 @@ func TestOpenWithoutCreateRefusesAnEmptyFile(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err := Open(path, Options{JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true})
+	_, err := Open(path, Options{JournalMode: leaf.SqliteJournalWAL})
 	if kind := KindOf(err); kind != StoreNotJournal {
 		t.Fatalf("returned %q, want %q", kind, StoreNotJournal)
 	}
@@ -302,7 +302,7 @@ func TestOpenWithoutCreateRefusesAnEmptyFile(t *testing.T) {
 
 func TestEnsureSchemaRequiresCreate(t *testing.T) {
 	path := copyReferenceJournal(t)
-	store, err := Open(path, Options{JournalMode: leaf.SqliteJournalWAL, ForeignKeys: true})
+	store, err := Open(path, Options{JournalMode: leaf.SqliteJournalWAL})
 	if err != nil {
 		t.Fatal(err)
 	}

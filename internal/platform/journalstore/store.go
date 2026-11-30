@@ -91,7 +91,7 @@ func failure(ctx context.Context, err error, fallback StoreErrorKind) error {
 // Options configures one store connection set.
 type Options struct {
 	JournalMode   leaf.SqliteJournalMode
-	ForeignKeys   bool
+	ForeignKeys   *bool // nil keeps foreign keys on
 	BusyTimeoutMs float64
 	Create        bool
 	Logger        *slog.Logger // receives the store records; nil discards them
@@ -243,7 +243,7 @@ func connectionDSN(absolute string, mode leaf.SqliteJournalMode, opts Options) s
 	query.Set("_txlock", "immediate")
 	query.Add("_pragma", "busy_timeout("+busy+")")
 	query.Add("_pragma", "journal_mode("+string(mode)+")")
-	query.Add("_pragma", "foreign_keys("+boolText(opts.ForeignKeys)+")")
+	query.Add("_pragma", "foreign_keys("+boolText(opts.ForeignKeys == nil || *opts.ForeignKeys)+")")
 	query.Add("_pragma", "synchronous(FULL)")
 	query.Add("_pragma", "trusted_schema(0)")
 	return fileURI(absolute, query)
