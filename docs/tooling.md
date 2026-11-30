@@ -413,7 +413,7 @@ the failure line, appends no row and exits 6.
 | --- | --- |
 | `not_found`, `not_regular`, `symlink` | The path is missing, is no regular file, or is a symbolic link. |
 | `unsafe_mode` | The journal mode is `off`, `memory` or unknown. |
-| `open_failed` | The connection could not open. |
+| `open_failed` | The file cannot be opened, or a crashed journal cannot be rolled back, for example because the file or its directory is read-only. |
 | `not_journal` | The file is no database, or `activity` is missing or is not a table. |
 | `schema_refused` | The definition, an index or a trigger differs from the accepted table. |
 | `busy` | Another connection holds the lock, or the operation timed out. |
@@ -432,10 +432,10 @@ content.
 | --- | --- | --- | --- |
 | `journal.append` | Debug | Rows are committed. | `sequence`, `head_hash`, `rows`, `trace_id` |
 | `journal.append.refused` | Warn | An append or a transaction read is refused. | `cause`, `trace_id` |
-| `journal.tx.rolled_back` | Info | A write transaction commits nothing after its callback, or an append fails to commit. | `cause`, `rows_discarded`, `trace_id` |
+| `journal.tx.rolled_back` | Info | A write transaction commits nothing after its callback, or an append fails to insert or commit. | `cause`, `rows_discarded`, `trace_id` |
 
 The refusal causes are `invalid_record`, `schema_refused`, `run_trace_mismatch` and `row_mismatch`. The
-rollback causes are `already_consumed`, `callback_error` and `commit_failed`.
+rollback causes are `already_consumed`, `callback_error`, `commit_failed` and `write_failed`.
 
 ## Core Layer 1 replay cases
 
