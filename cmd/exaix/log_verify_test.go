@@ -310,3 +310,114 @@ func TestLogVerifyRecordsReplacedInvalidBytes(t *testing.T) {
 		t.Fatalf("payload %q lacks %q", payload, want)
 	}
 }
+
+func writeJournalCopy(t *testing.T, path string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(journalFixtureDir, journalFixtureDB))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func journalRowCount(t *testing.T, path string) int {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	var count int
+	if err = db.QueryRowContext(t.Context(), "SELECT count(*) FROM activity").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	return count
+}
+
+type logVerifyPaths struct {
+	deep     string
+	lexical  string
+	resolved string
+	crossed  string
+}
+
+func logVerifyPathFixture(t *testing.T, root string) logVerifyPaths {
+	t.Helper()
+	base := filepath.Join(root, "base")
+	deep := filepath.Join(base, "deep")
+	if err := os.MkdirAll(filepath.Join(deep, "nested"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	paths := logVerifyPaths{
+		deep:     deep,
+		lexical:  filepath.Join(base, "journal.db"),
+		resolved: filepath.Join(deep, "journal.db"),
+	}
+	writeJournalCopy(t, paths.lexical)
+	writeJournalCopy(t, paths.resolved)
+	if err := os.Symlink("deep/nested", filepath.Join(base, "link")); err != nil {
+		t.Fatal(err)
+	}
+	separator := string(os.PathSeparator)
+	paths.crossed = base + separator + "link" + separator + ".." + separator + "journal.db"
+	return paths
+}
+
+func assertLogVerifyStableLink(t *testing.T, binary, root, deep string) {
+	t.Helper()
+	alias := filepath.Join(root, "alias")
+	if err := os.Symlink(deep, alias); err != nil {
+		t.Fatal(err)
+	}
+	got := runExaix(t, binary, "exactl", "log", "verify", "--db", filepath.Join(alias, "journal.db"))
+	if got.code != 0 || !strings.Contains(got.stdout, "OK: true") {
+		t.Fatalf("stable ancestor link: %+v", got)
+	}
+}
+
+func assertLogVerifyFinalLink(t *testing.T, binary, root, resolved string) {
+	t.Helper()
+	finalLink := filepath.Join(root, "final.db")
+	if err := os.Symlink(resolved, finalLink); err != nil {
+		t.Fatal(err)
+	}
+	got := runExaix(t, binary, "exactl", "log", "verify", "--db", finalLink)
+	if got.code != 1 || got.stdout != "" || got.stderr != "journal store error: symlink\n" {
+		t.Fatalf("final component link: %+v", got)
+	}
+}
+
+func assertLogVerifyCrossedLink(t *testing.T, binary string, paths logVerifyPaths) {
+	t.Helper()
+	if err := os.Remove(paths.lexical); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(paths.resolved, paths.lexical); err != nil {
+		t.Fatal(err)
+	}
+	before := journalRowCount(t, paths.resolved)
+	got := runExaix(t, binary, "exactl", "log", "verify", "--db", paths.crossed)
+	if got.code != 1 || got.stdout != "" || got.stderr != "journal store error: symlink\n" {
+		t.Fatalf("crossed link: %+v", got)
+	}
+	if after := journalRowCount(t, paths.resolved); after != before {
+		t.Fatalf("crossed verify appended %d rows", after-before)
+	}
+}
+
+func TestLogVerifyUsesTheAdmittedJournal(t *testing.T) {
+	binary := buildBinary(t)
+	root := t.TempDir()
+	paths := logVerifyPathFixture(t, root)
+	t.Run("permits a stable ancestor link", func(t *testing.T) {
+		assertLogVerifyStableLink(t, binary, root, paths.deep)
+	})
+	t.Run("refuses a final component link", func(t *testing.T) {
+		assertLogVerifyFinalLink(t, binary, root, paths.resolved)
+	})
+	t.Run("refuses a crossed ancestor link", func(t *testing.T) {
+		assertLogVerifyCrossedLink(t, binary, paths)
+	})
+}

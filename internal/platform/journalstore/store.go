@@ -126,12 +126,14 @@ func Open(path string, opts Options) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if pathErr := checkPath(path, opts.Create); pathErr != nil {
-		return nil, pathErr
-	}
 	absolute, err := filepath.Abs(path)
 	if err != nil {
 		return nil, storeError(StoreOpenFailed)
+	}
+	// Validate the exact path that SQLite opens. filepath.Abs cleans lexical ".."
+	// elements, so checking the given path could validate a different file.
+	if pathErr := checkPath(absolute, opts.Create); pathErr != nil {
+		return nil, pathErr
 	}
 	ctx := context.Background()
 	if !opts.Create {
