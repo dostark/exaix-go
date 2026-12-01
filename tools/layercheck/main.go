@@ -193,8 +193,9 @@ func fileDiagnostics(module module, context build.Context, path string, entry fs
 	}
 	relativeFile = filepath.ToSlash(relativeFile)
 	layerOne := isUnderPath(relativeDir, "internal/core/l1")
+	attemptLayer := isUnderPath(relativeDir, "internal/attempt")
 	mode := parser.ImportsOnly
-	if layerOne {
+	if layerOne || attemptLayer {
 		mode = parser.ParseComments | parser.SkipObjectResolution
 	}
 	file, err := parser.ParseFile(token.NewFileSet(), path, nil, mode)
@@ -213,10 +214,18 @@ func fileDiagnostics(module module, context build.Context, path string, entry fs
 		}
 		items = append(items, importDiagnostics(module, relativeDir, relativeFile, importPath)...)
 	}
-	if layerOne {
-		items = append(items, layerOneDiagnostics(relativeFile, file)...)
-	}
+	items = append(items, astDiagnostics(module, relativeDir, relativeFile, file)...)
 	return items, nil
+}
+
+func astDiagnostics(module module, relativeDir, relativeFile string, file *ast.File) []diagnostic {
+	if isUnderPath(relativeDir, "internal/core/l1") {
+		return layerOneDiagnostics(relativeFile, file)
+	}
+	if isUnderPath(relativeDir, "internal/attempt") {
+		return attemptDiagnostics(module, relativeFile, file)
+	}
+	return nil
 }
 
 func externalSchemaSelfImport(module module, directory, filename, packageName, importPath string) bool {
@@ -356,10 +365,32 @@ func layerOneDiagnostics(relativeFile string, file *ast.File) []diagnostic {
 			items = append(items, diagnostic{relativeFile, "l1-host", "Layer 1 imports host package: " + importPath})
 		}
 	}
-	return append(items, clockDiagnostics(relativeFile, file)...)
+	return append(items, clockDiagnostics(relativeFile, "l1-clock", "Layer 1", file)...)
 }
 
-func clockDiagnostics(relativeFile string, file *ast.File) []diagnostic {
+// attemptDiagnostics checks one internal/attempt file for host, platform, and wall-clock use.
+func attemptDiagnostics(module module, relativeFile string, file *ast.File) []diagnostic {
+	var items []diagnostic
+	for _, spec := range file.Imports {
+		importPath, err := strconv.Unquote(spec.Path.Value)
+		if err != nil {
+			continue
+		}
+		if isHostImport(importPath) {
+			items = append(items, diagnostic{
+				relativeFile, "attempt-host", "attempt imports host package: " + importPath,
+			})
+		}
+		if isUnderImport(importPath, module.path+"/internal/platform") {
+			items = append(items, diagnostic{
+				relativeFile, "attempt-platform", "attempt imports the platform: " + importPath,
+			})
+		}
+	}
+	return append(items, clockDiagnostics(relativeFile, "attempt-clock", "attempt", file)...)
+}
+
+func clockDiagnostics(relativeFile, rule, label string, file *ast.File) []diagnostic {
 	aliases := map[string]bool{}
 	var items []diagnostic
 	for _, spec := range file.Imports {
@@ -371,7 +402,7 @@ func clockDiagnostics(relativeFile string, file *ast.File) []diagnostic {
 		case spec.Name == nil:
 			aliases[timePackage] = true
 		case spec.Name.Name == ".":
-			items = append(items, diagnostic{relativeFile, "l1-clock", "Layer 1 uses a dot import of time"})
+			items = append(items, diagnostic{relativeFile, rule, label + " uses a dot import of time"})
 		case spec.Name.Name != "_":
 			aliases[spec.Name.Name] = true
 		}
@@ -387,7 +418,7 @@ func clockDiagnostics(relativeFile string, file *ast.File) []diagnostic {
 		}
 		if ident, ok := selector.X.(*ast.Ident); ok && aliases[ident.Name] && clock[selector.Sel.Name] {
 			items = append(items, diagnostic{
-				relativeFile, "l1-clock", "Layer 1 reads the wall clock: time." + selector.Sel.Name,
+				relativeFile, rule, label + " reads the wall clock: time." + selector.Sel.Name,
 			})
 		}
 		return true
