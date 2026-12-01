@@ -433,3 +433,86 @@ func TestLogListCleansTerminalControls(t *testing.T) {
 		t.Fatalf("table retained an escape sequence: %q", got.stdout)
 	}
 }
+
+func writeJournalAction(t *testing.T, path, action string) {
+	t.Helper()
+	data := queryFixtureBytes(t, filepath.Join(queryFixturePath, listFixtureDB))
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mutateJournal(t, path, "UPDATE activity SET action_type=? WHERE id='q6'", action)
+}
+
+func runLogListAt(t *testing.T, binary, path string, args ...string) result {
+	t.Helper()
+	return runExaix(t, binary, append([]string{"exactl", "log", "list", "--db", path}, args...)...)
+}
+
+// TestLogQueryUsesTheAdmittedJournal covers the path the kernel resolves and the
+// path filepath.Abs cleans. A final link reached through a symlinked ancestor
+// must not bypass the final-component refusal.
+func TestLogQueryUsesTheAdmittedJournal(t *testing.T) {
+	binary := buildBinary(t)
+	root := t.TempDir()
+	base := filepath.Join(root, "base")
+	deep := filepath.Join(base, "deep")
+	if err := os.MkdirAll(filepath.Join(deep, "nested"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lexical := filepath.Join(base, "journal.db")
+	resolved := filepath.Join(deep, "journal.db")
+	writeJournalAction(t, lexical, "lexical.event")
+	writeJournalAction(t, resolved, "deep.event")
+	if err := os.Symlink("deep/nested", filepath.Join(base, "link")); err != nil {
+		t.Fatal(err)
+	}
+	separator := string(os.PathSeparator)
+	crossed := base + separator + "link" + separator + ".." + separator + "journal.db"
+
+	t.Run("list reads the lexical journal", func(t *testing.T) {
+		got := runLogListAt(t, binary, crossed, "--filter=lexical.event", "-o", listJSON)
+		assertListSuccess(t, got)
+		if !strings.Contains(got.stdout, `"action_type": "lexical.event"`) {
+			t.Fatalf("list did not read the lexical journal: %q", got.stdout)
+		}
+		got = runLogListAt(t, binary, crossed, "--filter=deep.event", "-o", listJSON)
+		assertListJSON(t, got, "[]\n", true)
+	})
+	t.Run("permits a stable ancestor link", func(t *testing.T) {
+		alias := filepath.Join(root, "alias")
+		if err := os.Symlink(deep, alias); err != nil {
+			t.Fatal(err)
+		}
+		got := runLogListAt(t, binary, filepath.Join(alias, "journal.db"), "--filter=deep.event", "-o", listJSON)
+		assertListSuccess(t, got)
+		if !strings.Contains(got.stdout, `"action_type": "deep.event"`) {
+			t.Fatalf("list did not read the linked journal: %q", got.stdout)
+		}
+	})
+	t.Run("refuses a final component link", func(t *testing.T) {
+		finalLink := filepath.Join(root, "final-link.db")
+		if err := os.Symlink(resolved, finalLink); err != nil {
+			t.Fatal(err)
+		}
+		assertListRefusal(t, runLogListAt(t, binary, finalLink, "-o", listJSON), journalstore.StoreSymlink)
+	})
+
+	if err := os.Remove(lexical); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(resolved, lexical); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("refuses a final link reached through a symlinked ancestor", func(t *testing.T) {
+		assertListRefusal(
+			t,
+			runLogListAt(t, binary, crossed, "--filter=deep.event", "-o", listJSON),
+			journalstore.StoreSymlink,
+		)
+	})
+	t.Run("wait refuses the same link", func(t *testing.T) {
+		got := runExaix(t, binary, "exactl", "log", "wait", "--db", crossed,
+			"--event=deep.event", "--since-rowid=0", "--timeout=1")
+		assertWaitResult(t, got, result{code: wantInvalid, stderr: "journal store error: symlink\n"})
+	})
+}

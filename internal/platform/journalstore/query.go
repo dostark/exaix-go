@@ -75,12 +75,14 @@ func OpenQuery(ctx context.Context, path string, opts QueryOptions) (*QueryStore
 	if err := ctx.Err(); err != nil {
 		return nil, queryFailure(ctx, err, StoreOpenFailed)
 	}
-	if err := checkPath(path, false); err != nil {
-		return nil, err
-	}
 	absolute, err := filepath.Abs(path)
 	if err != nil {
 		return nil, storeError(StoreOpenFailed)
+	}
+	// Validate the exact path that SQLite opens. filepath.Abs cleans lexical ".."
+	// elements, so checking the given path could validate a different file.
+	if pathErr := checkPath(absolute, false); pathErr != nil {
+		return nil, pathErr
 	}
 	db, err := sql.Open(driverName, queryDSN(absolute, opts))
 	if err != nil {

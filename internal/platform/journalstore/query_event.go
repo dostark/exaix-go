@@ -14,7 +14,8 @@ const (
 	canonicalStoredTimestamp = "CASE WHEN length(timestamp) = 19 AND substr(timestamp, 11, 1) = ' ' " +
 		"THEN substr(timestamp, 1, 10) || 'T' || substr(timestamp, 12) || '.000Z' ELSE timestamp END"
 	normalizedStoredTimestamp = "strftime('%Y-%m-%dT%H:%M:%fZ', timestamp, '+0 seconds')"
-	timestampCursor           = " AND typeof(timestamp) = 'text' AND " + normalizedStoredTimestamp +
+	timestampCursor           = " AND typeof(timestamp) = 'text' AND " +
+		"length(CAST(timestamp AS BLOB)) = length(timestamp) AND " + normalizedStoredTimestamp +
 		" = (" + canonicalStoredTimestamp + ") AND " + normalizedStoredTimestamp + " COLLATE BINARY > ?"
 )
 

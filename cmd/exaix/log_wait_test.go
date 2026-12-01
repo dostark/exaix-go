@@ -428,3 +428,18 @@ func assertWaitSignalChild(t *testing.T, configure func(*exec.Cmd), send func(*o
 		t.Fatal(err)
 	}
 }
+
+func TestLogWaitRejectsMalformedStoredTimestamp(t *testing.T) {
+	binary := buildBinary(t)
+	path := copyListFixture(t)
+	mutateJournal(t, path, "UPDATE activity SET timestamp=? WHERE id='q6'", "2026-01-01 01:00:00\x00junk")
+	got := runWaitBinary(t, binary, path, "--event=legacy.clock", "--since=2026-01-01T00:30:00Z", "--timeout=1")
+	assertWaitResult(t, got, result{
+		code: 124, stderr: "Timeout after 1s waiting for journal event: legacy.clock\n",
+	})
+	got = runWaitBinary(t, binary, path, "--event=legacy.clock", "--since-rowid=5", "--timeout=1")
+	assertWaitResult(t, got, result{stdout: "Journal event present: legacy.clock\n"})
+	mutateJournal(t, path, "UPDATE activity SET timestamp='2026-01-01 01:00:00' WHERE id='q6'")
+	got = runWaitBinary(t, binary, path, "--event=legacy.clock", "--since=2026-01-01T00:30:00Z", "--timeout=1")
+	assertWaitResult(t, got, result{stdout: "Journal event present: legacy.clock\n"})
+}
