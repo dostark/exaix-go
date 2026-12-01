@@ -17,13 +17,28 @@ const (
 	DefaultListLimit = 50
 	// MaxListLimit bounds the number of rows that a list query may return.
 	MaxListLimit = 1000
+	// MaxListBytes bounds the selected text that one list request may materialize.
+	MaxListBytes = 16 << 20
 
 	maxActivityTokens   = 1<<53 - 1
 	activityListColumns = "SELECT id, trace_id, actor, actor_type, agent_role, runner_kind, " +
 		"action_type, target, payload, prompt_tokens, completion_tokens, cost_usd, " +
-		"CASE WHEN typeof(timestamp) = 'text' THEN CAST(timestamp AS TEXT) END " +
+		"CASE WHEN typeof(timestamp) = 'text' THEN CAST(timestamp AS TEXT) END AS timestamp " +
 		"FROM activity"
-	activityListOrder = " ORDER BY timestamp DESC, rowid DESC LIMIT ?"
+	activityDisplayColumns = "SELECT trace_id, actor, agent_role, action_type, target, cost_usd, " +
+		"CASE WHEN typeof(timestamp) = 'text' THEN CAST(timestamp AS TEXT) END AS timestamp " +
+		"FROM activity"
+	activityListOrder      = " ORDER BY timestamp DESC, rowid DESC LIMIT ?"
+	activitySizeExpression = "COALESCE(length(id),0)+COALESCE(length(trace_id),0)+" +
+		"COALESCE(length(actor),0)+COALESCE(length(actor_type),0)+" +
+		"COALESCE(length(agent_role),0)+COALESCE(length(runner_kind),0)+" +
+		"COALESCE(length(action_type),0)+COALESCE(length(target),0)+" +
+		"COALESCE(length(payload),0)+COALESCE(length(prompt_tokens),0)+" +
+		"COALESCE(length(completion_tokens),0)+COALESCE(length(cost_usd),0)+" +
+		"COALESCE(length(timestamp),0)"
+	activityDisplaySizeExpression = "COALESCE(length(trace_id),0)+COALESCE(length(actor),0)+" +
+		"COALESCE(length(agent_role),0)+COALESCE(length(action_type),0)+" +
+		"COALESCE(length(target),0)+COALESCE(length(timestamp),0)"
 )
 
 // ErrEmpty reports a database whose schema has no objects. OpenQuery returns it only with AllowEmpty.
@@ -155,16 +170,18 @@ func (s *QueryStore) HeadSequence(ctx context.Context) (int64, error) {
 	return head, nil
 }
 
+// ListOptions selects the projection for one list query.
+type ListOptions struct {
+	// DisplayOnly selects the table fields and omits the payload and metadata fields.
+	DisplayOnly bool
+}
+
 // List returns the newest activity rows, using descending rowid to order timestamp ties.
-func (s *QueryStore) List(ctx context.Context, filter ActivityFilter) ([]ActivityRow, error) {
+func (s *QueryStore) List(ctx context.Context, filter ActivityFilter, opts ListOptions) ([]ActivityRow, error) {
 	if filter.Limit < 1 || filter.Limit > MaxListLimit {
 		return nil, errors.New("journal list limit is out of range")
 	}
-	rows, err := s.readActivity(ctx, filter)
-	if err != nil {
-		return nil, s.readFailure(ctx, err)
-	}
-	return rows, nil
+	return s.readActivity(ctx, filter, opts.DisplayOnly)
 }
 
 func (s *QueryStore) readFailure(ctx context.Context, err error) error {
@@ -174,7 +191,7 @@ func (s *QueryStore) readFailure(ctx context.Context, err error) error {
 	return queryFailure(ctx, err, StoreNotJournal)
 }
 
-func listActivitySQL(filter ActivityFilter) (query string, args []any) {
+func listWhere(filter ActivityFilter) (where string, args []any) {
 	var conditions []string
 	for _, field := range []struct{ column, value string }{
 		{columnTraceID, filter.TraceID},
@@ -187,29 +204,92 @@ func listActivitySQL(filter ActivityFilter) (query string, args []any) {
 			args = append(args, field.value)
 		}
 	}
-	query = activityListColumns
-	if len(conditions) != 0 {
-		query += " WHERE " + strings.Join(conditions, " AND ")
+	if len(conditions) == 0 {
+		return "", args
 	}
-	return query + activityListOrder, append(args, filter.Limit)
+	return " WHERE " + strings.Join(conditions, " AND "), args
 }
 
-func (s *QueryStore) readActivity(ctx context.Context, filter ActivityFilter) ([]ActivityRow, error) {
-	query, args := listActivitySQL(filter)
-	rows, err := s.conn.QueryContext(ctx, query, args...)
+func listActivitySQL(filter ActivityFilter, displayOnly bool) (query string, args []any) {
+	columns := activityListColumns
+	if displayOnly {
+		columns = activityDisplayColumns
+	}
+	where, args := listWhere(filter)
+	return columns + where + activityListOrder, append(args, filter.Limit)
+}
+
+func listSizeSQL(filter ActivityFilter, displayOnly bool) (query string, args []any) {
+	columns := activityListColumns
+	expression := activitySizeExpression
+	if displayOnly {
+		columns = activityDisplayColumns
+		expression = activityDisplaySizeExpression
+	}
+	where, args := listWhere(filter)
+	inner := columns + where + activityListOrder
+	return "SELECT COALESCE(SUM(" + expression + "), 0) FROM (" + inner + ")", append(args, filter.Limit)
+}
+
+// readActivity checks the selected text size and reads it in one read transaction.
+func (s *QueryStore) readActivity(ctx context.Context, filter ActivityFilter, displayOnly bool) ([]ActivityRow, error) {
+	tx, err := s.conn.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, s.readFailure(ctx, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if sizeErr := s.checkListBytes(ctx, tx, filter, displayOnly); sizeErr != nil {
+		return nil, sizeErr
+	}
+	rows, err := s.readActivityRows(ctx, tx, filter, displayOnly)
 	if err != nil {
 		return nil, err
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, s.readFailure(ctx, err)
+	}
+	return rows, nil
+}
+
+func (s *QueryStore) checkListBytes(ctx context.Context, tx *sql.Tx, filter ActivityFilter, displayOnly bool) error {
+	query, args := listSizeSQL(filter, displayOnly)
+	var size int64
+	if err := tx.QueryRowContext(ctx, query, args...).Scan(&size); err != nil {
+		return s.readFailure(ctx, err)
+	}
+	if size > MaxListBytes {
+		return storeError(StoreResultTooLarge)
+	}
+	return nil
+}
+
+func (s *QueryStore) readActivityRows(
+	ctx context.Context, tx *sql.Tx, filter ActivityFilter, displayOnly bool,
+) ([]ActivityRow, error) {
+	query, args := listActivitySQL(filter, displayOnly)
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, s.readFailure(ctx, err)
 	}
 	defer func() { _ = rows.Close() }()
 	result := make([]ActivityRow, 0)
 	for rows.Next() {
 		var row ActivityRow
-		if scanErr := row.scan(rows); scanErr != nil {
-			return nil, scanErr
+		var scanErr error
+		if displayOnly {
+			scanErr = row.scanDisplay(rows)
+		} else {
+			scanErr = row.scan(rows)
+		}
+		if scanErr != nil {
+			return nil, s.readFailure(ctx, scanErr)
 		}
 		result = append(result, row)
 	}
-	return result, rows.Err()
+	if err = rows.Err(); err != nil {
+		return nil, s.readFailure(ctx, err)
+	}
+	return result, nil
 }
 
 func (r *ActivityRow) scan(rows *sql.Rows) error {
@@ -219,6 +299,14 @@ func (r *ActivityRow) scan(rows *sql.Rows) error {
 		nullableActivityText(&r.AgentRole), nullableActivityText(&r.RunnerKind),
 		activityText(&r.ActionType), nullableActivityText(&r.Target), activityText(&r.Payload),
 		activityTokens(&r.PromptTokens), activityTokens(&r.CompletionTokens), activityCost(&r.CostUSD),
+		activityText(&r.Timestamp),
+	)
+}
+
+func (r *ActivityRow) scanDisplay(rows *sql.Rows) error {
+	return rows.Scan(
+		activityText(&r.TraceID), nullableActivityText(&r.Actor), nullableActivityText(&r.AgentRole),
+		activityText(&r.ActionType), nullableActivityText(&r.Target), activityCost(&r.CostUSD),
 		activityText(&r.Timestamp),
 	)
 }

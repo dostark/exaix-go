@@ -516,3 +516,46 @@ func TestLogQueryUsesTheAdmittedJournal(t *testing.T) {
 		assertWaitResult(t, got, result{code: wantInvalid, stderr: "journal store error: symlink\n"})
 	})
 }
+
+func TestLogListBoundsResultBytes(t *testing.T) {
+	binary := buildBinary(t)
+	path := copyListFixture(t)
+	largePayload := `{"note":"` + strings.Repeat("x", journalstore.MaxListBytes) + `"}`
+	mutateJournal(t, path, "UPDATE activity SET payload=? WHERE id='q1'", largePayload)
+	refusal := func(t *testing.T, options ...string) {
+		t.Helper()
+		got := listFile(t, binary, path, append([]string{"--filter=action_type=request.created"}, options...)...)
+		assertListRefusal(t, got, journalstore.StoreResultTooLarge)
+	}
+	t.Run("json refuses an oversized payload", func(t *testing.T) {
+		refusal(t, "-o", listJSON)
+	})
+	t.Run("table keeps the payload out of the result", func(t *testing.T) {
+		got := listFile(t, binary, path, "--filter=action_type=request.created")
+		assertListSuccess(t, got)
+		if !strings.Contains(got.stdout, "request.created") {
+			t.Fatalf("table did not list the row: %q", got.stdout)
+		}
+	})
+	largeTarget := strings.Repeat("t", journalstore.MaxListBytes+1)
+	mutateJournal(t, path, "UPDATE activity SET payload='{}', target=? WHERE id='q1'", largeTarget)
+	t.Run("table refuses oversized displayed text", func(t *testing.T) {
+		refusal(t)
+	})
+	t.Run("json refuses oversized displayed text", func(t *testing.T) {
+		refusal(t, "-o", listJSON)
+	})
+	smallPayload := `{"note":"` + strings.Repeat("x", journalstore.MaxListBytes/2) + `"}`
+	mutateJournal(t, path, "UPDATE activity SET payload=?, target='a' WHERE id='q1'", smallPayload)
+	t.Run("json accepts a payload within the budget", func(t *testing.T) {
+		got := listFile(t, binary, path, "--filter=action_type=request.created", "-o", listJSON)
+		assertListSuccess(t, got)
+		var rows []journalstore.ActivityRow
+		if err := json.Unmarshal([]byte(got.stdout), &rows); err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1 || rows[0].Payload != smallPayload {
+			t.Fatalf("JSON did not emit the full payload: %d rows", len(rows))
+		}
+	})
+}

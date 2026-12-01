@@ -78,7 +78,7 @@ func runLogList(args []string, stdout, stderr io.Writer) int {
 		return writeLine(stderr, storeErrorPrefix+string(journalstore.KindOf(err)), exitFailure)
 	}
 	defer func() { _ = store.Close() }()
-	rows, err := store.List(ctx, opts.filter)
+	rows, err := store.List(ctx, opts.filter, journalstore.ListOptions{DisplayOnly: opts.output != listJSON})
 	if err != nil {
 		return writeLine(stderr, storeErrorPrefix+string(journalstore.KindOf(err)), exitFailure)
 	}

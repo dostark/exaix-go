@@ -45,15 +45,16 @@ type StoreErrorKind string
 
 // The closed store error kinds.
 const (
-	StoreNotFound      StoreErrorKind = "not_found"
-	StoreNotRegular    StoreErrorKind = "not_regular"
-	StoreSymlink       StoreErrorKind = "symlink"
-	StoreUnsafeMode    StoreErrorKind = "unsafe_mode"
-	StoreOpenFailed    StoreErrorKind = "open_failed"
-	StoreNotJournal    StoreErrorKind = "not_journal"
-	StoreSchemaRefused StoreErrorKind = "schema_refused"
-	StoreBusy          StoreErrorKind = "busy"
-	StoreWriteFailed   StoreErrorKind = "write_failed"
+	StoreNotFound       StoreErrorKind = "not_found"
+	StoreNotRegular     StoreErrorKind = "not_regular"
+	StoreSymlink        StoreErrorKind = "symlink"
+	StoreUnsafeMode     StoreErrorKind = "unsafe_mode"
+	StoreOpenFailed     StoreErrorKind = "open_failed"
+	StoreNotJournal     StoreErrorKind = "not_journal"
+	StoreSchemaRefused  StoreErrorKind = "schema_refused"
+	StoreBusy           StoreErrorKind = "busy"
+	StoreResultTooLarge StoreErrorKind = "result_too_large"
+	StoreWriteFailed    StoreErrorKind = "write_failed"
 )
 
 // StoreError reports one store failure by kind only.

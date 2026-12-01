@@ -42,14 +42,14 @@ func TestQueryStoreCannotWrite(t *testing.T) {
 	assertQueryPragma(t, store, "PRAGMA query_only", 1)
 	assertQueryPragma(t, store, "PRAGMA trusted_schema", 0)
 	for _, limit := range []int{0, MaxListLimit + 1} {
-		if _, limitErr := store.List(t.Context(), ActivityFilter{Limit: limit}); limitErr == nil {
+		if _, limitErr := store.List(t.Context(), ActivityFilter{Limit: limit}, ListOptions{}); limitErr == nil {
 			t.Fatalf("read accepted limit %d", limit)
 		}
 	}
 	store.db.SetMaxOpenConns(1)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	rows, err := store.List(ctx, ActivityFilter{Limit: 1})
+	rows, err := store.List(ctx, ActivityFilter{Limit: 1}, ListOptions{})
 	if err != nil || len(rows) != 1 || store.db.Stats().InUse != 1 {
 		t.Fatalf("list did not use the single reserved connection: %v, rows %d", err, len(rows))
 	}

@@ -401,6 +401,10 @@ The command expects a trusted, stable directory. It accepts a stable ancestor li
 and refuses a link at the database file itself. SQLite may create or use `-wal` and
 `-shm` side files. The query leaves the main database and its rows unchanged.
 
+The list reads at most 16 MiB of selected text. JSON keeps the full payload within that
+budget. The table reads only its displayed fields. A result above the budget gives
+`result_too_large` before any output.
+
 | Exit | Result |
 | --- | --- |
 | 0 | Prints the complete result. |
@@ -411,7 +415,8 @@ File refusals include `not_found`, `not_regular` and `symlink`. An unrecognized 
 a missing activity table or an invalid selected row gives `not_journal`. A divergent
 table definition, a separate unique index or an activity trigger gives `schema_refused`.
 Contention gives `busy`. A hot rollback journal or a directory that cannot supply the
-required side files gives `open_failed`. To recover a hot rollback journal, run
+required side files gives `open_failed`. A result above the list byte budget gives
+`result_too_large`. To recover a hot rollback journal, run
 [`log verify`](#journal-verify), which also appends its verification outcome.
 
 ## Journal wait
