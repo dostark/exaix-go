@@ -205,6 +205,7 @@ func BuildRunArgs(spec attempt.AttemptSpec, swapLimit bool) ([]string, error) {
 	}
 	args := []string{
 		"run",
+		"--entrypoint=",
 		"--pull=never",
 		"--rm=false",
 		"--init",

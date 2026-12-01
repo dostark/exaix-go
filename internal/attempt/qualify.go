@@ -41,9 +41,10 @@ const (
 	catOutOfRange    = "out_of_range"
 
 	benignProbeScript = "printf ok > /tmp/exaix-probe && cat /tmp/exaix-probe && printf '\\n'"
-	readonlyScript    = "touch /exaix-ro-probe"
-	noNetworkScript   = "exec 3<>/dev/tcp/1.1.1.1/53 2>/dev/null || wget -q -T 2 -O - http://1.1.1.1 >/dev/null 2>&1"
-	noSecretsScript   = "if [ -n \"$1\" ] && [ -r \"$1\" ]; then exit 1; fi; " +
+	readonlyScript    = "touch /exaix-ro-probe 2>/dev/null || touch /var/tmp/exaix-ro-probe 2>/dev/null"
+	noNetworkScript   = "if command -v bash >/dev/null 2>&1; then bash -c 'exec 3<>/dev/tcp/1.1.1.1/53' 2>/dev/null; " +
+		"else wget -q -T 2 -O - http://1.1.1.1 >/dev/null 2>&1; fi"
+	noSecretsScript = "if [ -n \"$1\" ] && [ -r \"$1\" ]; then exit 1; fi; " +
 		"if [ -n \"$2\" ] && [ -e \"$2\" ]; then exit 2; fi; " +
 		"for s in /var/run/docker.sock /run/podman/podman.sock; do if [ -e \"$s\" ]; then exit 3; fi; done; " +
 		"if env | grep -Eq '^(EXA_|DOCKER_HOST=|CONTAINER_HOST=|XDG_RUNTIME_DIR=)'; then exit 4; fi; " +
