@@ -1,0 +1,277 @@
+package oci_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/platform/oci"
+)
+
+const (
+	testDigest    = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	testImage     = "docker.io/library/alpine@sha256:" + testDigest
+	testAttemptID = "11111111-2222-4333-8444-555555555555"
+
+	podmanInfoJSON = `{"version":{"Version":"5.2.0"},"host":{"os":"linux","arch":"amd64","kernel":"6.8.0",` +
+		`"cgroupVersion":"v2","security":{"rootless":true,"seccompEnabled":true,"apparmorEnabled":true}}}`
+	dockerInfoJSON = `{"ServerVersion":"27.1.0","KernelVersion":"6.8.0","OSType":"linux","Architecture":"x86_64",` +
+		`"CgroupVersion":"2","SwapLimit":true,"SecurityOptions":["name=apparmor","name=seccomp,profile=builtin"]}`
+)
+
+type fakeRunner struct {
+	runFn func(ctx context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error)
+	calls []l1.ProcessRequest
+}
+
+func (f *fakeRunner) Run(ctx context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+	f.calls = append(f.calls, req)
+	if f.runFn != nil {
+		return f.runFn(ctx, req)
+	}
+	return l1.RawProcessOutput{}, nil
+}
+
+func (f *fakeRunner) RunUntilReady(
+	ctx context.Context, req l1.ProcessRequest, _ string, _ func(),
+) (l1.RawProcessOutput, error) {
+	return f.Run(ctx, req)
+}
+
+func validSpec() attempt.AttemptSpec {
+	return attempt.AttemptSpec{
+		AttemptID:    testAttemptID,
+		ImageDigest:  testImage,
+		Command:      []string{"sh", "-c", "echo ok"},
+		ScratchLimit: attempt.DefaultScratchLimit,
+		PIDsLimit:    attempt.DefaultPIDsLimit,
+		MemoryLimit:  attempt.DefaultMemoryLimit,
+		CPUsLimit:    attempt.DefaultCPUsLimit,
+		NofileLimit:  attempt.DefaultNofileLimit,
+		Timeout:      attempt.DefaultQualifyTimeout,
+	}
+}
+
+func attestWithRunner(
+	t *testing.T, runFn func(context.Context, l1.ProcessRequest) (l1.RawProcessOutput, error),
+) attempt.ProfileAttestation {
+	t.Helper()
+	adapter, err := oci.NewAdapter(&fakeRunner{runFn: runFn}, attempt.BackendAuto)
+	if err != nil {
+		t.Fatalf("NewAdapter: %v", err)
+	}
+	prof, err := adapter.Attest(context.Background(), attempt.BackendAuto)
+	if err != nil {
+		t.Fatalf("Attest: %v", err)
+	}
+	return prof
+}
+
+func TestAdapterSelectsPodmanOverDocker(t *testing.T) {
+	t.Parallel()
+
+	t.Run("auto prefers podman over docker", func(t *testing.T) {
+		t.Parallel()
+		prof := attestWithRunner(t, func(_ context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+			if req.Executable == "podman" {
+				return l1.RawProcessOutput{ExitCode: 0, Stdout: podmanInfoJSON}, nil
+			}
+			return l1.RawProcessOutput{ExitCode: 0, Stdout: dockerInfoJSON}, nil
+		})
+		if !prof.Qualified || prof.Backend != attempt.BackendPodman ||
+			prof.ProfileClass != attempt.ProfileClassLinuxRootless {
+			t.Fatalf("got profile %+v, want qualified podman rootless", prof)
+		}
+	})
+
+	t.Run("auto falls back to docker when podman absent", func(t *testing.T) {
+		t.Parallel()
+		prof := attestWithRunner(t, func(_ context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+			if req.Executable == "podman" {
+				return l1.RawProcessOutput{}, l1.ErrUnknownExecutable
+			}
+			return l1.RawProcessOutput{ExitCode: 0, Stdout: dockerInfoJSON}, nil
+		})
+		if !prof.Qualified || prof.Backend != attempt.BackendDocker ||
+			prof.ProfileClass != attempt.ProfileClassLinuxRootful || !prof.SwapLimit || !prof.CgroupsV2 {
+			t.Fatalf("got profile %+v, want qualified docker rootful with SwapLimit/CgroupsV2", prof)
+		}
+	})
+
+	t.Run("fails closed when neither backend responds", func(t *testing.T) {
+		t.Parallel()
+		prof := attestWithRunner(t, func(_ context.Context, _ l1.ProcessRequest) (l1.RawProcessOutput, error) {
+			return l1.RawProcessOutput{}, errors.New("unreachable")
+		})
+		if prof.Qualified || !slices.Contains(prof.Reasons, attempt.ReasonUnqualifiedBackend) {
+			t.Fatalf("got profile %+v, want unqualified_backend", prof)
+		}
+	})
+}
+
+func TestBuildRunArgsEnforcesSEC04Flags(t *testing.T) {
+	t.Parallel()
+	args, err := oci.BuildRunArgs(validSpec(), true)
+	if err != nil {
+		t.Fatalf("BuildRunArgs: %v", err)
+	}
+	required := []string{
+		"run", "--pull=never", "--rm=false", "--init", "--ipc=none",
+		"--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges:true",
+		"--network=none", "--user", attempt.AttemptContainerUser,
+		"--pids-limit=64", "--memory=256m", "--memory-swap=256m", "--cpus=1.0",
+		"--ulimit", "nofile=256:256",
+		"--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=64m",
+		"--workdir", "/tmp",
+		"--env", "PATH=/usr/bin:/bin", "--env", "HOME=/tmp",
+		testImage,
+	}
+	for _, flag := range required {
+		if !slices.Contains(args, flag) {
+			t.Errorf("missing required flag %q in %v", flag, args)
+		}
+	}
+	for _, arg := range args {
+		if arg == "-v" || strings.HasPrefix(arg, "--volume") || strings.HasPrefix(arg, "--mount") || arg == "-e" {
+			t.Errorf("forbidden mount or passthrough env flag %q in %v", arg, args)
+		}
+	}
+}
+
+func TestBuildRunArgsRejectsHostileSpec(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name   string
+		mutate func(*attempt.AttemptSpec)
+	}{
+		{name: "non-UUIDv4 attempt id", mutate: func(s *attempt.AttemptSpec) { s.AttemptID = "--privileged" }},
+		{name: "tmpfs option injection", mutate: func(s *attempt.AttemptSpec) { s.ScratchLimit = "64m,exec,suid" }},
+		{name: "zero pids limit", mutate: func(s *attempt.AttemptSpec) { s.PIDsLimit = 0 }},
+		{name: "excessive pids limit", mutate: func(s *attempt.AttemptSpec) { s.PIDsLimit = 99999 }},
+		{name: "invalid memory limit", mutate: func(s *attempt.AttemptSpec) { s.MemoryLimit = "256m --privileged" }},
+		{name: "invalid cpus limit", mutate: func(s *attempt.AttemptSpec) { s.CPUsLimit = "0" }},
+		{name: "invalid nofile limit", mutate: func(s *attempt.AttemptSpec) { s.NofileLimit = "512:256" }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			spec := validSpec()
+			tc.mutate(&spec)
+			if _, err := oci.BuildRunArgs(spec, true); err == nil {
+				t.Fatalf("BuildRunArgs accepted hostile spec (%s)", tc.name)
+			}
+		})
+	}
+}
+
+func TestResolveTrustedBinaryRejectsSymlinkEscape(t *testing.T) {
+	t.Parallel()
+	trustedDir := t.TempDir()
+	evilDir := t.TempDir()
+
+	evilBin := filepath.Join(evilDir, "docker")
+	if err := os.WriteFile(evilBin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(evilBin, filepath.Join(trustedDir, "docker")); err != nil {
+		t.Fatal(err)
+	}
+	if path, ok := oci.ResolveTrustedBinary("docker", []string{trustedDir}); ok {
+		t.Fatalf("ResolveTrustedBinary accepted symlink escape to %q", path)
+	}
+
+	// Partial-prefix directory (/tmp/...-evil vs /tmp/...) must not match.
+	prefixEvilDir := trustedDir + "-evil"
+	if err := os.MkdirAll(prefixEvilDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(prefixEvilDir) })
+	prefixEvilBin := filepath.Join(prefixEvilDir, "podman")
+	if err := os.WriteFile(prefixEvilBin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(prefixEvilBin, filepath.Join(trustedDir, "podman")); err != nil {
+		t.Fatal(err)
+	}
+	if path, ok := oci.ResolveTrustedBinary("podman", []string{trustedDir}); ok {
+		t.Fatalf("ResolveTrustedBinary accepted partial-prefix escape to %q", path)
+	}
+
+	// Valid regular executable inside trustedDir succeeds.
+	goodDir := t.TempDir()
+	goodBin := filepath.Join(goodDir, "podman")
+	if err := os.WriteFile(goodBin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if path, ok := oci.ResolveTrustedBinary("podman", []string{goodDir}); !ok || path == "" {
+		t.Fatalf("ResolveTrustedBinary rejected valid executable in trustedDir")
+	}
+}
+
+func TestValidateSocketURI(t *testing.T) {
+	t.Parallel()
+	regularFile := filepath.Join(t.TempDir(), "not-a-socket")
+	if err := os.WriteFile(regularFile, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name    string
+		uri     string
+		wantErr bool
+	}{
+		{name: "valid nonexistent unix socket", uri: "unix:///run/user/1000/podman/podman.sock", wantErr: false},
+		{name: "tcp rejected", uri: "tcp://127.0.0.1:2375", wantErr: true},
+		{name: "http rejected", uri: "http://localhost:2375", wantErr: true},
+		{name: "relative unix rejected", uri: "unix://relative.sock", wantErr: true},
+		{name: "traversal rejected", uri: "unix:///tmp/../var/run/docker.sock", wantErr: true},
+		{name: "query rejected", uri: "unix:///var/run/docker.sock?x=1", wantErr: true},
+		{name: "fragment rejected", uri: "unix:///var/run/docker.sock#frag", wantErr: true},
+		{name: "nul byte rejected", uri: "unix:///var/run/docker.sock\x00", wantErr: true},
+		{name: "existing regular file rejected", uri: "unix://" + regularFile, wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := oci.ValidateSocketURI(tc.uri)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("ValidateSocketURI(%q) err = %v, wantErr = %v", tc.uri, err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestAdapterRunAttemptMapsExitAndOutput(t *testing.T) {
+	t.Parallel()
+	runner := &fakeRunner{
+		runFn: func(_ context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+			if len(req.Args) > 0 && req.Args[0] == "info" {
+				return l1.RawProcessOutput{ExitCode: 0, Stdout: podmanInfoJSON}, nil
+			}
+			return l1.RawProcessOutput{ExitCode: 1, Stdout: "hello", Stderr: "denied"}, nil
+		},
+	}
+	adapter, err := oci.NewAdapter(runner, attempt.BackendPodman)
+	if err != nil {
+		t.Fatalf("NewAdapter: %v", err)
+	}
+	if _, err = adapter.Attest(context.Background(), attempt.BackendPodman); err != nil {
+		t.Fatalf("Attest: %v", err)
+	}
+	outcome, err := adapter.RunAttempt(context.Background(), validSpec())
+	if err != nil {
+		t.Fatalf("RunAttempt: %v", err)
+	}
+	if outcome.ExitCode != 1 || outcome.Stdout != "hello" || outcome.Stderr != "denied" ||
+		outcome.Category != attempt.OutcomeFailed {
+		t.Fatalf("got outcome %+v, want exit=1 stdout=hello stderr=denied category=failed", outcome)
+	}
+	if len(runner.calls) != 2 || runner.calls[1].Executable != "podman" || runner.calls[1].Args[0] != "run" {
+		t.Fatalf("unexpected runner calls: %+v", runner.calls)
+	}
+}
