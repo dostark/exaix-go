@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 const (
@@ -17,11 +18,12 @@ const (
 	// MaxListLimit bounds the number of rows that a list query may return.
 	MaxListLimit = 1000
 
-	maxActivityTokens = 1<<53 - 1
-	activityListSQL   = "SELECT id, trace_id, actor, actor_type, agent_role, runner_kind, " +
+	maxActivityTokens   = 1<<53 - 1
+	activityListColumns = "SELECT id, trace_id, actor, actor_type, agent_role, runner_kind, " +
 		"action_type, target, payload, prompt_tokens, completion_tokens, cost_usd, " +
 		"CASE WHEN typeof(timestamp) = 'text' THEN CAST(timestamp AS TEXT) END " +
-		"FROM activity ORDER BY timestamp DESC, rowid DESC LIMIT ?"
+		"FROM activity"
+	activityListOrder = " ORDER BY timestamp DESC, rowid DESC LIMIT ?"
 )
 
 // QueryOptions configures a read-only journal connection.
@@ -35,9 +37,14 @@ type QueryStore struct {
 	conn *sql.Conn
 }
 
-// ActivityFilter bounds the selected activity rows. Limit is 1 through MaxListLimit.
+// ActivityFilter selects activity rows by exact values. An empty field selects every value.
+// Limit is 1 through MaxListLimit.
 type ActivityFilter struct {
-	Limit int
+	TraceID    string
+	ActionType string
+	Actor      string
+	Target     string
+	Limit      int
 }
 
 // ActivityRow is one list row in the journal's CLI field order.
@@ -135,7 +142,7 @@ func (s *QueryStore) List(ctx context.Context, filter ActivityFilter) ([]Activit
 	if filter.Limit < 1 || filter.Limit > MaxListLimit {
 		return nil, errors.New("journal list limit is out of range")
 	}
-	rows, err := s.readActivity(ctx, filter.Limit)
+	rows, err := s.readActivity(ctx, filter)
 	if err != nil {
 		if unusableQueryConnection(err) {
 			_ = s.Close()
@@ -145,8 +152,29 @@ func (s *QueryStore) List(ctx context.Context, filter ActivityFilter) ([]Activit
 	return rows, nil
 }
 
-func (s *QueryStore) readActivity(ctx context.Context, limit int) ([]ActivityRow, error) {
-	rows, err := s.conn.QueryContext(ctx, activityListSQL, limit)
+func listActivitySQL(filter ActivityFilter) (query string, args []any) {
+	var conditions []string
+	for _, field := range []struct{ column, value string }{
+		{columnTraceID, filter.TraceID},
+		{"action_type", filter.ActionType},
+		{columnActor, filter.Actor},
+		{"target", filter.Target},
+	} {
+		if field.value != "" {
+			conditions = append(conditions, field.column+" = ?")
+			args = append(args, field.value)
+		}
+	}
+	query = activityListColumns
+	if len(conditions) != 0 {
+		query += " WHERE " + strings.Join(conditions, " AND ")
+	}
+	return query + activityListOrder, append(args, filter.Limit)
+}
+
+func (s *QueryStore) readActivity(ctx context.Context, filter ActivityFilter) ([]ActivityRow, error) {
+	query, args := listActivitySQL(filter)
+	rows, err := s.conn.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

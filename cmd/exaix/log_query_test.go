@@ -21,7 +21,8 @@ const (
 )
 
 type listFixtureCase struct {
-	ID     string `json:"id"`
+	ID     string   `json:"id"`
+	Argv   []string `json:"argv"`
 	Pinned struct {
 		Stdout string `json:"stdout"`
 	} `json:"pinned"`
@@ -352,5 +353,83 @@ func TestLogListCostRounding(t *testing.T) {
 	assertListSuccess(t, got)
 	if !strings.Contains(got.stdout, "$0.007813") || strings.Contains(got.stdout, "$0.007812") {
 		t.Fatalf("the binary did not round the tie away from zero: %q", got.stdout)
+	}
+}
+
+func TestLogListFiltersMatchPinnedCases(t *testing.T) {
+	binary := buildBinary(t)
+	path := copyListFixture(t)
+	for id, item := range loadListFixture(t) {
+		if !strings.HasPrefix(id, "list.") || len(item.Argv) <= 2 {
+			continue
+		}
+		t.Run(id, func(t *testing.T) {
+			got := listFile(t, binary, path, item.Argv[2:]...)
+			if item.Go.Cells != nil {
+				assertListTable(t, got, item.Go.Cells)
+			} else {
+				assertListJSON(t, got, item.Pinned.Stdout, id != "list.unicode-json")
+			}
+		})
+	}
+	t.Run("maximum limit", func(t *testing.T) {
+		mutateJournal(t, path, `WITH RECURSIVE seq(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM seq WHERE x<1001)
+			INSERT INTO activity(id, trace_id, actor, action_type, payload, timestamp)
+			SELECT 'extra-' || x, 'trace', 'actor', 'extra.event', '{}', '2027-01-01T00:00:00.000Z' FROM seq`)
+		got := listFile(t, binary, path, "-n=1000", "-o=json", "--filter=extra.event")
+		assertListSuccess(t, got)
+		var rows []struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal([]byte(got.stdout), &rows); err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1000 || rows[0].ID != "extra-1001" || rows[999].ID != "extra-2" {
+			t.Fatalf("maximum limit or ordering differs in %d rows", len(rows))
+		}
+	})
+}
+
+func TestLogListRefusesOptionsBeforeOpen(t *testing.T) {
+	binary := buildBinary(t)
+	missing := filepath.Join(t.TempDir(), "missing.db")
+	for _, args := range [][]string{
+		{"--filter=bad=x"},
+		{"--filter==x"},
+		{"--filter=actor="},
+		{"--filter="},
+		{"--filter=action_type=req%"},
+		{"--filter=req%"},
+		{"--actor="},
+		{"--target="},
+		{"--limit=0"},
+		{"--limit=-2"},
+		{"--limit=1001"},
+		{"--limit=1.5"},
+		{"--limit=no"},
+		{"-n=1", "--limit=2"},
+		{"--actor=a", "--actor=b"},
+		{"--target=a", "--target=b"},
+		{"--output=xml"},
+	} {
+		got := runExaix(t, binary, append([]string{"exactl", "log", "list", "--db", missing}, args...)...)
+		if got.code != wantUsage || got.stdout != "" || strings.Contains(got.stderr, storeErrorPrefix) {
+			t.Fatalf("%v: got %+v, want usage before opening", args, got)
+		}
+	}
+}
+
+func TestLogListBindsHostileValues(t *testing.T) {
+	got := listFile(t, buildBinary(t), copyListFixture(t), "--actor", "alpha' OR '1'='1", "-o", listJSON)
+	assertListJSON(t, got, "[]\n", true)
+}
+
+func TestLogListCleansTerminalControls(t *testing.T) {
+	got := listFile(t, buildBinary(t), copyListFixture(t), "--filter", "request.completed")
+	assertListTable(t, got, loadListFixture(t)["list.and"].Go.Cells)
+	got = listFile(t, buildBinary(t), copyListFixture(t), "--limit", "2")
+	assertListTable(t, got, loadListFixture(t)["list.limit-2"].Go.Cells)
+	if strings.ContainsRune(got.stdout, '\x1b') {
+		t.Fatalf("table retained an escape sequence: %q", got.stdout)
 	}
 }

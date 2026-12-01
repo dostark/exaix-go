@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"unicode"
@@ -16,12 +17,22 @@ import (
 )
 
 const (
-	logListUsage    = "exaix exactl log list --db <path> [-o table|json]"
+	logListUsage = "exaix exactl log list --db <path> [--filter <filter>] [--actor <actor>] [--target <target>] " +
+		"[-n <limit>] [-o table|json]"
 	logListWord     = "list"
 	listTable       = "table"
 	listJSON        = "json"
 	listOutputShort = "-o"
 	listOutputLong  = "--output"
+	listFilterFlag  = "--filter"
+	listActorFlag   = "--actor"
+	listTargetFlag  = "--target"
+	listLimitShort  = "-n"
+	listLimitLong   = "--limit"
+	actionFilterKey = "action_type"
+	traceFilterKey  = "trace_id"
+	actorFilterKey  = "actor"
+	targetFilterKey = "target"
 	listIndent      = "  "
 	listTableHeader = "Timestamp\tAction\tAgent\tTrace\tTarget\tCost"
 	listTabWidth    = 8
@@ -43,6 +54,7 @@ var listTerminalEscape = regexp.MustCompile(
 type logListOptions struct {
 	path   string
 	output string
+	filter journalstore.ActivityFilter
 }
 
 func logListWords() []string { return []string{exactlWord, "log", logListWord} }
@@ -64,7 +76,7 @@ func runLogList(args []string, stdout, stderr io.Writer) int {
 		return writeLine(stderr, storeErrorPrefix+string(journalstore.KindOf(err)), exitFailure)
 	}
 	defer func() { _ = store.Close() }()
-	rows, err := store.List(ctx, journalstore.ActivityFilter{Limit: journalstore.DefaultListLimit})
+	rows, err := store.List(ctx, opts.filter)
 	if err != nil {
 		return writeLine(stderr, storeErrorPrefix+string(journalstore.KindOf(err)), exitFailure)
 	}
@@ -86,37 +98,107 @@ func runLogList(args []string, stdout, stderr io.Writer) int {
 
 func parseLogList(args []string) (logListOptions, bool) {
 	var opts logListOptions
+	var overrides journalstore.ActivityFilter
 	for len(args) > 0 {
-		key, value, attached := strings.Cut(args[0], "=")
-		args = args[1:]
-		if !attached {
-			if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		key, value, rest := nextLogOption(args)
+		if rest == nil {
+			return logListOptions{}, false
+		}
+		args = rest
+		if key == listFilterFlag {
+			if !setActivityFilter(&overrides, value) {
 				return logListOptions{}, false
 			}
-			value, args = args[0], args[1:]
-		}
-		if !opts.set(key, value) {
+		} else if !opts.set(key, value) {
 			return logListOptions{}, false
 		}
 	}
+	opts.filter.TraceID = overrides.TraceID
+	opts.filter.ActionType = overrides.ActionType
+	if overrides.Actor != "" {
+		opts.filter.Actor = overrides.Actor
+	}
+	if overrides.Target != "" {
+		opts.filter.Target = overrides.Target
+	}
+	if opts.filter.Limit == 0 {
+		opts.filter.Limit = journalstore.DefaultListLimit
+	}
 	return opts, opts.path != ""
+}
+
+// nextLogOption returns a nil remainder when the option has no value.
+func nextLogOption(args []string) (key, value string, rest []string) {
+	key, value, attached := strings.Cut(args[0], "=")
+	args = args[1:]
+	if attached {
+		return key, value, args
+	}
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		return "", "", nil
+	}
+	return key, args[0], args[1:]
+}
+
+func setActivityFilter(filter *journalstore.ActivityFilter, entry string) bool {
+	key, value, paired := strings.Cut(entry, "=")
+	if paired {
+		value, _, _ = strings.Cut(value, "=")
+	} else {
+		key, value = actionFilterKey, key
+	}
+	if value == "" {
+		return false
+	}
+	switch key {
+	case traceFilterKey:
+		filter.TraceID = value
+	case actionFilterKey:
+		if strings.ContainsRune(value, '%') {
+			return false
+		}
+		filter.ActionType = value
+	case actorFilterKey:
+		filter.Actor = value
+	case targetFilterKey:
+		filter.Target = value
+	default:
+		return false
+	}
+	return true
 }
 
 func (o *logListOptions) set(key, value string) bool {
 	switch key {
 	case dbOption:
-		if o.path != "" || value == "" {
-			return false
-		}
-		o.path = value
+		return setLogValue(&o.path, value)
 	case listOutputShort, listOutputLong:
-		if o.output != "" || (value != listTable && value != listJSON) {
-			return false
-		}
-		o.output = value
+		return (value == listTable || value == listJSON) && setLogValue(&o.output, value)
+	case listActorFlag:
+		return setLogValue(&o.filter.Actor, value)
+	case listTargetFlag:
+		return setLogValue(&o.filter.Target, value)
+	case listLimitShort, listLimitLong:
+		return o.setLimit(value)
 	default:
 		return false
 	}
+}
+
+func setLogValue(dest *string, value string) bool {
+	if *dest != "" || value == "" {
+		return false
+	}
+	*dest = value
+	return true
+}
+
+func (o *logListOptions) setLimit(value string) bool {
+	limit, err := strconv.Atoi(value)
+	if o.filter.Limit != 0 || err != nil || limit < 1 || limit > journalstore.MaxListLimit {
+		return false
+	}
+	o.filter.Limit = limit
 	return true
 }
 

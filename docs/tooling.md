@@ -377,6 +377,13 @@ Use an explicit relative or absolute `--db` path. Select `table` or `json` with
 may appear once, including across output aliases. Use `--db=<path>` for a path that
 starts with a hyphen.
 
+Use `-n` or `--limit` to select 1 through 1,000 rows. Use `--actor` or `--target`
+for an exact value. Repeat `--filter` for `trace_id`, `action_type`, `actor` or
+`target` in the form `key=value`. A bare value selects that action type.
+Filter conditions for different keys must all match. For each key, its last filter
+wins, and filters override standalone actor and target options in any argument order.
+In `key=value=rest`, the filter uses `value`. Action filters reject `%`.
+
 The default table shows timestamp, action, agent, trace, target and cost. It uses
 the actor when the agent role is empty, cleans terminal controls before truncation, and
 shows up to 8 trace characters and 30 target characters. Costs greater than zero use
