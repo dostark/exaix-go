@@ -25,9 +25,12 @@ const (
 		`"CgroupVersion":"2","SwapLimit":true,"SecurityOptions":["name=apparmor","name=seccomp,profile=builtin"]}`
 )
 
+type runReadyFunc func(context.Context, l1.ProcessRequest, string, func()) (l1.RawProcessOutput, error)
+
 type fakeRunner struct {
-	runFn func(ctx context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error)
-	calls []l1.ProcessRequest
+	runFn      func(ctx context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error)
+	runReadyFn runReadyFunc
+	calls      []l1.ProcessRequest
 }
 
 func (f *fakeRunner) Run(ctx context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
@@ -39,9 +42,16 @@ func (f *fakeRunner) Run(ctx context.Context, req l1.ProcessRequest) (l1.RawProc
 }
 
 func (f *fakeRunner) RunUntilReady(
-	ctx context.Context, req l1.ProcessRequest, _ string, _ func(),
+	ctx context.Context, req l1.ProcessRequest, readyLine string, onReady func(),
 ) (l1.RawProcessOutput, error) {
-	return f.Run(ctx, req)
+	f.calls = append(f.calls, req)
+	if f.runReadyFn != nil {
+		return f.runReadyFn(ctx, req, readyLine, onReady)
+	}
+	if f.runFn != nil {
+		return f.runFn(ctx, req)
+	}
+	return l1.RawProcessOutput{}, nil
 }
 
 func validSpec() attempt.AttemptSpec {
@@ -246,16 +256,29 @@ func TestValidateSocketURI(t *testing.T) {
 	}
 }
 
-func TestAdapterRunAttemptMapsExitAndOutput(t *testing.T) {
-	t.Parallel()
-	runner := &fakeRunner{
+func podmanCleanupRunner() *fakeRunner {
+	return &fakeRunner{
 		runFn: func(_ context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
-			if len(req.Args) > 0 && req.Args[0] == "info" {
-				return l1.RawProcessOutput{ExitCode: 0, Stdout: podmanInfoJSON}, nil
+			if len(req.Args) == 0 {
+				return l1.RawProcessOutput{}, nil
 			}
-			return l1.RawProcessOutput{ExitCode: 1, Stdout: "hello", Stderr: "denied"}, nil
+			switch req.Args[0] {
+			case "info":
+				return l1.RawProcessOutput{ExitCode: 0, Stdout: podmanInfoJSON}, nil
+			case "rm":
+				return l1.RawProcessOutput{ExitCode: 0}, nil
+			case "inspect":
+				return l1.RawProcessOutput{ExitCode: 1, Stderr: "Error: no such object"}, nil
+			default:
+				return l1.RawProcessOutput{ExitCode: 1, Stdout: "hello", Stderr: "denied"}, nil
+			}
 		},
 	}
+}
+
+func TestAdapterRunAttemptMapsExitAndOutput(t *testing.T) {
+	t.Parallel()
+	runner := podmanCleanupRunner()
 	adapter, err := oci.NewAdapter(runner, attempt.BackendPodman)
 	if err != nil {
 		t.Fatalf("NewAdapter: %v", err)
@@ -267,11 +290,135 @@ func TestAdapterRunAttemptMapsExitAndOutput(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunAttempt: %v", err)
 	}
-	if outcome.ExitCode != 1 || outcome.Stdout != "hello" || outcome.Stderr != "denied" ||
-		outcome.Category != attempt.OutcomeFailed {
-		t.Fatalf("got outcome %+v, want exit=1 stdout=hello stderr=denied category=failed", outcome)
+	if outcome.ExitCode != 1 || outcome.Stdout != "hello" || outcome.Stderr != "denied" {
+		t.Fatalf("unexpected output fields: %+v", outcome)
 	}
-	if len(runner.calls) != 2 || runner.calls[1].Executable != "podman" || runner.calls[1].Args[0] != "run" {
-		t.Fatalf("unexpected runner calls: %+v", runner.calls)
+	if outcome.Category != attempt.OutcomeFailed || !outcome.CleanedUp || outcome.Quarantined {
+		t.Fatalf("unexpected status fields: %+v", outcome)
+	}
+	if len(runner.calls) != 4 || runner.calls[1].Args[0] != "run" ||
+		runner.calls[2].Args[0] != "rm" || runner.calls[3].Args[0] != "inspect" {
+		t.Fatalf("unexpected runner call sequence: %+v", runner.calls)
+	}
+}
+
+func TestRunCancelProbeWaitsForReadyLineAndCleansUp(t *testing.T) {
+	t.Parallel()
+	var sawRM, sawInspect, rmCtxActive bool
+	runner := &fakeRunner{
+		runFn: func(ctx context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+			switch req.Args[0] {
+			case "info":
+				return l1.RawProcessOutput{ExitCode: 0, Stdout: podmanInfoJSON}, nil
+			case "rm":
+				sawRM = true
+				rmCtxActive = ctx.Err() == nil
+				return l1.RawProcessOutput{ExitCode: 0}, nil
+			case "inspect":
+				sawInspect = true
+				return l1.RawProcessOutput{ExitCode: 1, Stderr: "Error: no such container"}, nil
+			default:
+				return l1.RawProcessOutput{}, nil
+			}
+		},
+		runReadyFn: func(
+			ctx context.Context, _ l1.ProcessRequest, readyLine string, onReady func(),
+		) (l1.RawProcessOutput, error) {
+			if readyLine != attempt.CancelProbeReadyLine {
+				t.Errorf("readyLine = %q, want %q", readyLine, attempt.CancelProbeReadyLine)
+			}
+			onReady()
+			if ctx.Err() == nil {
+				t.Error("expected probe context to be canceled by onReady")
+			}
+			return l1.RawProcessOutput{ExitCode: -1, Stdout: readyLine + "\n"}, context.Canceled
+		},
+	}
+	adapter, err := oci.NewAdapter(runner, attempt.BackendPodman)
+	if err != nil {
+		t.Fatalf("NewAdapter: %v", err)
+	}
+	if _, err = adapter.Attest(context.Background(), attempt.BackendPodman); err != nil {
+		t.Fatalf("Attest: %v", err)
+	}
+	outcome, err := adapter.RunCancelProbe(context.Background(), validSpec(), attempt.CancelProbeReadyLine)
+	if err != nil {
+		t.Fatalf("RunCancelProbe unexpected err: %v", err)
+	}
+	if outcome.Category != attempt.OutcomeCanceled || !outcome.CleanedUp || outcome.Quarantined {
+		t.Fatalf("got outcome %+v, want canceled+cleaned", outcome)
+	}
+	if !sawRM || !rmCtxActive || !sawInspect {
+		t.Fatalf("sawRM=%v rmCtxActive=%v sawInspect=%v, want all true", sawRM, rmCtxActive, sawInspect)
+	}
+}
+
+func TestRunAttemptQuarantinesWhenRemovalUnverified(t *testing.T) {
+	t.Parallel()
+	runner := &fakeRunner{
+		runFn: func(_ context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+			switch req.Args[0] {
+			case "info":
+				return l1.RawProcessOutput{ExitCode: 0, Stdout: dockerInfoJSON}, nil
+			case "rm":
+				return l1.RawProcessOutput{ExitCode: 1, Stderr: "device busy"}, nil
+			case "inspect":
+				return l1.RawProcessOutput{ExitCode: 0, Stdout: `[{"Id":"still-there"}]`}, nil
+			default:
+				return l1.RawProcessOutput{ExitCode: 0, Stdout: "ok"}, nil
+			}
+		},
+	}
+	adapter, err := oci.NewAdapter(runner, attempt.BackendDocker)
+	if err != nil {
+		t.Fatalf("NewAdapter: %v", err)
+	}
+	if _, err = adapter.Attest(context.Background(), attempt.BackendDocker); err != nil {
+		t.Fatalf("Attest: %v", err)
+	}
+	outcome, err := adapter.RunAttempt(context.Background(), validSpec())
+	if err != nil {
+		t.Fatalf("RunAttempt unexpected err: %v", err)
+	}
+	if !outcome.Quarantined || outcome.CleanedUp || outcome.Category != attempt.OutcomeQuarantined {
+		t.Fatalf("got outcome %+v, want quarantined and CleanedUp=false", outcome)
+	}
+}
+
+func TestRunAttemptFailsClosedOnBackendLoss(t *testing.T) {
+	t.Parallel()
+	runner := &fakeRunner{
+		runFn: func(_ context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+			switch req.Args[0] {
+			case "info":
+				return l1.RawProcessOutput{ExitCode: 0, Stdout: dockerInfoJSON}, nil
+			case "run":
+				return l1.RawProcessOutput{
+					ExitCode: 125,
+					Stderr:   "Cannot connect to the Docker daemon at unix:///var/run/docker.sock.",
+				}, nil
+			case "rm":
+				return l1.RawProcessOutput{
+					ExitCode: 1,
+					Stderr:   "Cannot connect to the Docker daemon at unix:///var/run/docker.sock.",
+				}, nil
+			default:
+				return l1.RawProcessOutput{
+					ExitCode: 1,
+					Stderr:   "Cannot connect to the Docker daemon at unix:///var/run/docker.sock.",
+				}, nil
+			}
+		},
+	}
+	adapter, err := oci.NewAdapter(runner, attempt.BackendDocker)
+	if err != nil {
+		t.Fatalf("NewAdapter: %v", err)
+	}
+	if _, err = adapter.Attest(context.Background(), attempt.BackendDocker); err != nil {
+		t.Fatalf("Attest: %v", err)
+	}
+	_, err = adapter.RunAttempt(context.Background(), validSpec())
+	if !errors.Is(err, attempt.ErrBackendUnqualified) {
+		t.Fatalf("RunAttempt err = %v, want %v", err, attempt.ErrBackendUnqualified)
 	}
 }

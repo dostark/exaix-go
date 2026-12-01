@@ -240,14 +240,11 @@ func (a *Adapter) Attest(ctx context.Context, preferred attempt.BackendKind) (at
 	return a.attestHostProfile(ctx, preferred)
 }
 
-// RunAttempt executes one isolated container attempt through ReadyProcessRunner.
+// RunAttempt executes one isolated container attempt, removes it, and verifies removal.
 func (a *Adapter) RunAttempt(ctx context.Context, spec attempt.AttemptSpec) (attempt.AttemptOutcome, error) {
-	a.mu.RLock()
-	backend := a.activeBackend
-	swapLimit := a.swapLimit
-	a.mu.RUnlock()
-	if backend == "" {
-		return attempt.AttemptOutcome{}, errors.New(attempt.ReasonUnqualifiedBackend)
+	backend, swapLimit, err := a.activeConfig()
+	if err != nil {
+		return attempt.AttemptOutcome{}, err
 	}
 	args, err := BuildRunArgs(spec, swapLimit)
 	if err != nil {
@@ -261,20 +258,152 @@ func (a *Adapter) RunAttempt(ctx context.Context, spec attempt.AttemptSpec) (att
 		Timeout:        spec.Timeout,
 	}
 	raw, runErr := a.runner.Run(ctx, req)
+	return a.finalizeAttempt(ctx, backend, spec.AttemptID, raw, runErr)
+}
+
+// RunCancelProbe starts a container, cancels upon readyLine, runs rm -f under WithoutCancel, and verifies removal.
+func (a *Adapter) RunCancelProbe(
+	ctx context.Context, spec attempt.AttemptSpec, readyLine string,
+) (attempt.AttemptOutcome, error) {
+	backend, swapLimit, err := a.activeConfig()
+	if err != nil {
+		return attempt.AttemptOutcome{}, err
+	}
+	args, err := BuildRunArgs(spec, swapLimit)
+	if err != nil {
+		return attempt.AttemptOutcome{}, err
+	}
+	req := l1.ProcessRequest{
+		Executable:     string(backend),
+		Args:           args,
+		Environment:    a.hostEnvCopy(),
+		MaxOutputBytes: l1.MaxProcessOutputBytes,
+		Timeout:        spec.Timeout,
+	}
+	probeCtx, cancelProbe := context.WithCancel(ctx)
+	defer cancelProbe()
+
+	raw, runErr := a.runner.RunUntilReady(probeCtx, req, readyLine, cancelProbe)
+	outcome, finErr := a.finalizeAttempt(ctx, backend, spec.AttemptID, raw, runErr)
+	if errors.Is(finErr, context.Canceled) && ctx.Err() == nil {
+		return outcome, nil
+	}
+	return outcome, finErr
+}
+
+// VerifyRemoved confirms via inspect that the container for attemptID no longer exists.
+func (a *Adapter) VerifyRemoved(ctx context.Context, attemptID string) (bool, error) {
+	if err := attempt.ValidateUUIDv4(attemptID); err != nil {
+		return false, err
+	}
+	backend, _, err := a.activeConfig()
+	if err != nil {
+		return false, err
+	}
+	cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), attempt.DefaultCleanupTimeout)
+	defer cancel()
+	req := l1.ProcessRequest{
+		Executable:     string(backend),
+		Args:           []string{"inspect", containerNamePref + attemptID},
+		Environment:    a.hostEnvCopy(),
+		MaxOutputBytes: l1.MaxProcessOutputBytes,
+		Timeout:        attempt.DefaultCleanupTimeout,
+	}
+	raw, runErr := a.runner.Run(cleanCtx, req)
+	if runErr != nil || isBackendLossStderr(raw.Stderr) {
+		return false, attempt.ErrBackendUnqualified
+	}
+	if raw.ExitCode == 0 {
+		return false, nil
+	}
+	if isContainerNotFound(raw.Stderr) {
+		return true, nil
+	}
+	return false, errors.New("oci: inspect failed without not-found")
+}
+
+func (a *Adapter) activeConfig() (attempt.BackendKind, bool, error) {
+	a.mu.RLock()
+	backend := a.activeBackend
+	swapLimit := a.swapLimit
+	a.mu.RUnlock()
+	if backend == "" {
+		return "", false, attempt.ErrBackendUnqualified
+	}
+	return backend, swapLimit, nil
+}
+
+func (a *Adapter) finalizeAttempt(
+	ctx context.Context, backend attempt.BackendKind, attemptID string, raw l1.RawProcessOutput, runErr error,
+) (attempt.AttemptOutcome, error) {
+	if isBackendLossStderr(raw.Stderr) || (runErr != nil && !isContextErr(runErr)) {
+		_ = a.forceRemove(ctx, backend, attemptID)
+		return attempt.AttemptOutcome{}, attempt.ErrBackendUnqualified
+	}
 	outcome := mapProcessOutcome(raw, runErr)
+	_ = a.forceRemove(ctx, backend, attemptID)
+	removed, verifyErr := a.VerifyRemoved(ctx, attemptID)
+	if errors.Is(verifyErr, attempt.ErrBackendUnqualified) {
+		return attempt.AttemptOutcome{}, attempt.ErrBackendUnqualified
+	}
+	if verifyErr != nil || !removed {
+		outcome.CleanedUp = false
+		outcome.Quarantined = true
+		outcome.Category = attempt.OutcomeQuarantined
+		//nolint:nilerr // Unverified removal is reported via AttemptOutcome.Quarantined rather than transport error.
+		return outcome, nil
+	}
+	outcome.CleanedUp = true
+	outcome.Quarantined = false
 	return outcome, runErr
 }
 
-// RunCancelProbe is implemented in Step 5 with ready-line cancellation and verified cleanup.
-func (a *Adapter) RunCancelProbe(
-	_ context.Context, _ attempt.AttemptSpec, _ string,
-) (attempt.AttemptOutcome, error) {
-	return attempt.AttemptOutcome{}, errors.New("oci: RunCancelProbe not implemented")
+func (a *Adapter) forceRemove(ctx context.Context, backend attempt.BackendKind, attemptID string) error {
+	cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), attempt.DefaultCleanupTimeout)
+	defer cancel()
+	req := l1.ProcessRequest{
+		Executable:     string(backend),
+		Args:           []string{"rm", "-f", containerNamePref + attemptID},
+		Environment:    a.hostEnvCopy(),
+		MaxOutputBytes: l1.MaxProcessOutputBytes,
+		Timeout:        attempt.DefaultCleanupTimeout,
+	}
+	_, err := a.runner.Run(cleanCtx, req)
+	return err
 }
 
-// VerifyRemoved is implemented in Step 5 to verify container removal via inspect.
-func (a *Adapter) VerifyRemoved(_ context.Context, _ string) (bool, error) {
-	return false, errors.New("oci: VerifyRemoved not implemented")
+func isContextErr(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+func isContainerNotFound(stderr string) bool {
+	lower := strings.ToLower(stderr)
+	for _, marker := range []string{
+		"no such object",
+		"no such container",
+		"no such image or container",
+		"unable to find",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func isBackendLossStderr(stderr string) bool {
+	lower := strings.ToLower(stderr)
+	for _, marker := range []string{
+		"cannot connect to the docker daemon",
+		"is the docker daemon running",
+		"unable to connect to podman",
+		"connection refused",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func mapProcessOutcome(raw l1.RawProcessOutput, runErr error) attempt.AttemptOutcome {

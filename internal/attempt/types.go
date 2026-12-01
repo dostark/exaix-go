@@ -2,9 +2,13 @@ package attempt
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 )
+
+// ErrBackendUnqualified reports that the OCI runtime backend is missing, unreachable, or lost mid-run.
+var ErrBackendUnqualified = errors.New(ReasonUnqualifiedBackend)
 
 // BackendKind selects which OCI runtime backend to qualify.
 type BackendKind string

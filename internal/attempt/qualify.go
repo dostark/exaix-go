@@ -422,8 +422,26 @@ func executeProbe(
 	} else {
 		outcome, err = rt.RunAttempt(ctx, spec)
 	}
+	if errors.Is(err, ErrBackendUnqualified) {
+		return CheckResult{
+			Name:      probe.name,
+			Passed:    false,
+			Status:    CheckStatusFail,
+			Reason:    ReasonUnqualifiedBackend,
+			AttemptID: attemptID,
+		}
+	}
 
 	removed, verifyErr := rt.VerifyRemoved(ctx, attemptID)
+	if errors.Is(verifyErr, ErrBackendUnqualified) {
+		return CheckResult{
+			Name:      probe.name,
+			Passed:    false,
+			Status:    CheckStatusFail,
+			Reason:    ReasonUnqualifiedBackend,
+			AttemptID: attemptID,
+		}
+	}
 	if verifyErr != nil || !removed || outcome.Quarantined || !outcome.CleanedUp {
 		logger.Warn(LogCleanupQuarantined,
 			slog.String(fieldQualifyID, qualifyID),
