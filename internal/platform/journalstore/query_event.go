@@ -53,10 +53,14 @@ func firstEventStatement(query EventQuery) (statement string, args []any) {
 	for _, action := range query.Actions {
 		args = append(args, action)
 	}
-	if query.SinceRowID != nil {
+	switch {
+	case query.SinceRowID != nil:
 		statement += " AND rowid > ?"
 		args = append(args, *query.SinceRowID)
-	} else {
+	case strings.HasPrefix(query.Since, "10000-"):
+		// A timezone offset can put the cursor past every four-digit stored year.
+		statement += " AND 0"
+	default:
 		statement += timestampCursor
 		args = append(args, query.Since)
 	}
