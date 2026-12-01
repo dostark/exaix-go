@@ -1,0 +1,871 @@
+[
+  {
+    "id": "list.default",
+    "argv": [
+      "log",
+      "list"
+    ],
+    "go": {
+      "kind": "table",
+      "cells": [
+        [
+          "2026-01-01T00:00:00.003Z",
+          "request.failed",
+          "beta",
+          "differen",
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxX",
+          "-"
+        ],
+        [
+          "2026-01-01T00:00:00.003Z",
+          "daemon.ready",
+          "alpha",
+          "other",
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxx🌱",
+          "$0.012500"
+        ],
+        [
+          "2026-01-01T00:00:00.002Z",
+          "plan.approved",
+          "planner",
+          "other",
+          "-",
+          "-"
+        ],
+        [
+          "2026-01-01T00:00:00.001Z",
+          "request.completed",
+          "beta",
+          "shared",
+          "a=b",
+          "$0.007813"
+        ],
+        [
+          "2026-01-01T00:00:00.001Z",
+          "request.created",
+          "alpha",
+          "shared",
+          "a",
+          "-"
+        ],
+        [
+          "2026-01-01 01:00:00",
+          "legacy.clock",
+          "alpha",
+          "legacy",
+          "legacy",
+          "-"
+        ]
+      ]
+    },
+    "differences": [
+      "rowid-descending-ties",
+      "go-table-cells"
+    ],
+    "pinned": {
+      "stdout": "Timestamp                Action            Agent   Trace    Target                         Cost     \n2026-01-01T00:00:00.003Z request.failed    beta    differen xxxxxxxxxxxxxxxxxxxxxxxxxxxxx  -        \n2026-01-01T00:00:00.003Z daemon.ready      alpha   other    xxxxxxxxxxxxxxxxxxxxxxxxxxxxx� $0.012500\n2026-01-01T00:00:00.002Z plan.approved     planner other    -                              -        \n2026-01-01T00:00:00.001Z request.completed -       shared   a=b                            $0.007813\n2026-01-01T00:00:00.001Z request.created   alpha   shared   a                              -        \n2026-01-01 01:00:00      legacy.clock      alpha   legacy   legacy                         -        \n",
+      "stderr": "",
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "list.limit-2",
+    "argv": [
+      "log",
+      "list",
+      "--limit",
+      "2"
+    ],
+    "go": {
+      "kind": "table",
+      "cells": [
+        [
+          "2026-01-01T00:00:00.003Z",
+          "request.failed",
+          "beta",
+          "differen",
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxX",
+          "-"
+        ],
+        [
+          "2026-01-01T00:00:00.003Z",
+          "daemon.ready",
+          "alpha",
+          "other",
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxx🌱",
+          "$0.012500"
+        ]
+      ]
+    },
+    "differences": [
+      "rowid-descending-ties",
+      "go-table-cells"
+    ],
+    "pinned": {
+      "stdout": "Timestamp                Action         Agent Trace    Target                         Cost     \n2026-01-01T00:00:00.003Z request.failed beta  differen xxxxxxxxxxxxxxxxxxxxxxxxxxxxx  -        \n2026-01-01T00:00:00.003Z daemon.ready   alpha other    xxxxxxxxxxxxxxxxxxxxxxxxxxxxx� $0.012500\n",
+      "stderr": "",
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "list.trace-tie",
+    "argv": [
+      "log",
+      "list",
+      "--filter",
+      "trace_id=shared"
+    ],
+    "go": {
+      "kind": "table",
+      "cells": [
+        [
+          "2026-01-01T00:00:00.001Z",
+          "request.completed",
+          "beta",
+          "shared",
+          "a=b",
+          "$0.007813"
+        ],
+        [
+          "2026-01-01T00:00:00.001Z",
+          "request.created",
+          "alpha",
+          "shared",
+          "a",
+          "-"
+        ]
+      ]
+    },
+    "differences": [
+      "rowid-descending-ties",
+      "go-table-cells"
+    ],
+    "pinned": {
+      "stdout": "Timestamp                Action            Agent Trace  Target Cost     \n2026-01-01T00:00:00.001Z request.created   alpha shared a      -        \n2026-01-01T00:00:00.001Z request.completed -     shared a=b    $0.007813\n",
+      "stderr": "",
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "list.trace-tie-limit",
+    "argv": [
+      "log",
+      "list",
+      "--filter",
+      "trace_id=shared",
+      "--limit",
+      "1"
+    ],
+    "go": {
+      "kind": "table",
+      "cells": [
+        [
+          "2026-01-01T00:00:00.001Z",
+          "request.completed",
+          "beta",
+          "shared",
+          "a=b",
+          "$0.007813"
+        ]
+      ]
+    },
+    "differences": [
+      "rowid-descending-ties",
+      "go-table-cells"
+    ],
+    "pinned": {
+      "stdout": "Timestamp                Action          Agent Trace  Target Cost\n2026-01-01T00:00:00.001Z request.created alpha shared a      -   \n",
+      "stderr": "",
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "list.action",
+    "argv": [
+      "log",
+      "list",
+      "--filter",
+      "action_type=request.created"
+    ],
+    "go": {
+      "kind": "table",
+      "cells": [
+        [
+          "2026-01-01T00:00:00.001Z",
+          "request.created",
+          "alpha",
+          "shared",
+          "a",
+          "-"
+        ]
+      ]
+    },
+    "differences": [],
+    "pinned": {
+      "stdout": "Timestamp                Action          Agent Trace  Target Cost\n2026-01-01T00:00:00.001Z request.created alpha shared a      -   \n",
+      "stderr": "",
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "list.bare",
+    "argv": [
+      "log",
+      "list",
+      "--filter",
+      "request.created"
+    ],
+    "go": {
+      "kind": "table",
+      "cells": [
+        [
+          "2026-01-01T00:00:00.001Z",
+          "request.created",
+          "alpha",
+          "shared",
+          "a",
+          "-"
+        ]
+      ]
+    },
+    "differences": [],
+    "pinned": {
+      "stdout": "Timestamp                Action          Agent Trace  Target Cost\n2026-01-01T00:00:00.001Z request.created alpha shared a      -   \n",
+      "stderr": "",
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "list.actor",
+    "argv": [
+      "log",
+      "list",
+      "--actor",
+      "alpha"
+    ],
+    "go": {
+      "kind": "table",
+      "cells": [
+        [
+          "2026-01-01T00:00:00.003Z",
+          "daemon.ready",
+          "alpha",
+          "other",
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxx🌱",
+          "$0.012500"
+        ],
+        [
+          "2026-01-01T00:00:00.001Z",
+          "request.created",
+          "alpha",
+          "shared",
+          "a",
+          "-"
+        ],
+        [
+          "2026-01-01 01:00:00",
+          "legacy.clock",
+          "alpha",
+          "legacy",
+          "legacy",
+          "-"
+        ]
+      ]
+    },
+    "differences": [
+      "go-table-cells"
+    ],
+    "pinned": {
+      "stdout": "Timestamp                Action          Agent Trace  Target                         Cost     \n2026-01-01T00:00:00.003Z daemon.ready    alpha other  xxxxxxxxxxxxxxxxxxxxxxxxxxxxx� $0.012500\n2026-01-01T00:00:00.001Z request.created alpha shared a                              -        \n2026-01-01 01:00:00      legacy.clock    alpha legacy legacy                         -        \n",
+      "stderr": "",
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "list.target",
+    "argv": [
+      "log",
+      "list",
+      "--target",
+      "a"
+    ],
+    "go": {
+      "kind": "table",
+      "cells": [
+        [
+          "2026-01-01T00:00:00.001Z",
+          "request.created",
+          "alpha",
+          "shared",
+          "a",
+          "-"
+        ]
+      ]
+    },
+    "differences": [],
+    "pinned": {
+      "stdout": "Timestamp                Action          Agent Trace  Target Cost\n2026-01-01T00:00:00.001Z request.created alpha shared a      -   \n",
+      "stderr": "",
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "list.and",
+    "argv": [
+      "log",
+      "list",
+      "--filter",
+      "trace_id=shared",
+      "--filter",
+      "actor=beta"
+    ],
+    "go": {
+      "kind": "table",
+      "cells": [
+        [
+          "2026-01-01T00:00:00.001Z",
+          "request.completed",
+          "beta",
+          "shared",
+          "a=b",
+          "$0.007813"
+        ]
+      ]
+    },
+    "differences": [
+      "go-table-cells"
+    ],
+    "pinned": {
+      "stdout": "Timestamp                Action            Agent Trace  Target Cost     \n2026-01-01T00:00:00.001Z request.completed -     shared a=b    $0.007813\n",
+      "stderr": "",
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "list.repeat",
+    "argv": [
+      "log",
+      "list",
+      "--filter",
+      "trace_id=other",
+      "--filter",
+      "trace_id=shared"
+    ],
+    "go": {
+      "kind": "table",
+      "cells": [
+        [
+          "2026-01-01T00:00:00.001Z",
+          "request.completed",
+          "beta",
+          "shared",
+          "a=b",
+          "$0.007813"
+        ],
+        [
+          "2026-01-01T00:00:00.001Z",
+          "request.created",
+          "alpha",
+          "shared",
+          "a",
+          "-"
+        ]
+      ]
+    },
+    "differences": [
+      "rowid-descending-ties",
+      "go-table-cells"
+    ],
+    "pinned": {
+      "stdout": "Timestamp                Action            Agent Trace  Target Cost     \n2026-01-01T00:00:00.001Z request.created   alpha shared a      -        \n2026-01-01T00:00:00.001Z request.completed -     shared a=b    $0.007813\n",
+      "stderr": "",
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "list.extra-equals",
+    "argv": [
+      "log",
+      "list",
+      "--filter",
+      "target=a=b"
+    ],
+    "go": {
+      "kind": "table",
+      "cells": [
+        [
+          "2026-01-01T00:00:00.001Z",
+          "request.created",
+          "alpha",
+          "shared",
+          "a",
+          "-"
+        ]
+      ]
+    },
+    "differences": [],
+    "pinned": {
+      "stdout": "Timestamp                Action          Agent Trace  Target Cost\n2026-01-01T00:00:00.001Z request.created alpha shared a      -   \n",
+      "stderr": "",
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "list.filter-first",
+    "argv": [
+      "log",
+      "list",
+      "--filter",
+      "actor=beta",
+      "--actor",
+      "alpha"
+    ],
+    "go": {
+      "kind": "table",
+      "cells": [
+        [
+          "2026-01-01T00:00:00.003Z",
+          "request.failed",
+          "beta",
+          "differen",
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxX",
+          "-"
+        ],
+        [
+          "2026-01-01T00:00:00.002Z",
+          "plan.approved",
+          "planner",
+          "other",
+          "-",
+          "-"
+        ],
+        [
+          "2026-01-01T00:00:00.001Z",
+          "request.completed",
+          "beta",
+          "shared",
+          "a=b",
+          "$0.007813"
+        ]
+      ]
+    },
+    "differences": [
+      "go-table-cells"
+    ],
+    "pinned": {
+      "stdout": "Timestamp                Action            Agent   Trace    Target                        Cost     \n2026-01-01T00:00:00.003Z request.failed    beta    differen xxxxxxxxxxxxxxxxxxxxxxxxxxxxx -        \n2026-01-01T00:00:00.002Z plan.approved     planner other    -                             -        \n2026-01-01T00:00:00.001Z request.completed -       shared   a=b                           $0.007813\n",
+      "stderr": "",
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "list.standalone-first",
+    "argv": [
+      "log",
+      "list",
+      "--actor",
+      "alpha",
+      "--filter",
+      "actor=beta"
+    ],
+    "go": {
+      "kind": "table",
+      "cells": [
+        [
+          "2026-01-01T00:00:00.003Z",
+          "request.failed",
+          "beta",
+          "differen",
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxX",
+          "-"
+        ],
+        [
+          "2026-01-01T00:00:00.002Z",
+          "plan.approved",
+          "planner",
+          "other",
+          "-",
+          "-"
+        ],
+        [
+          "2026-01-01T00:00:00.001Z",
+          "request.completed",
+          "beta",
+          "shared",
+          "a=b",
+          "$0.007813"
+        ]
+      ]
+    },
+    "differences": [
+      "go-table-cells"
+    ],
+    "pinned": {
+      "stdout": "Timestamp                Action            Agent   Trace    Target                        Cost     \n2026-01-01T00:00:00.003Z request.failed    beta    differen xxxxxxxxxxxxxxxxxxxxxxxxxxxxx -        \n2026-01-01T00:00:00.002Z plan.approved     planner other    -                             -        \n2026-01-01T00:00:00.001Z request.completed -       shared   a=b                           $0.007813\n",
+      "stderr": "",
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "list.none-json",
+    "argv": [
+      "log",
+      "list",
+      "--filter",
+      "trace_id=absent",
+      "-o",
+      "json"
+    ],
+    "go": {
+      "kind": "json-bytes",
+      "row_ids": []
+    },
+    "differences": [],
+    "pinned": {
+      "stdout": "[]\n",
+      "stderr": "",
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "list.ascii-json",
+    "argv": [
+      "log",
+      "list",
+      "--filter",
+      "action_type=request.created",
+      "-o",
+      "json"
+    ],
+    "go": {
+      "kind": "json-bytes",
+      "row_ids": [
+        "q1"
+      ]
+    },
+    "differences": [],
+    "pinned": {
+      "stdout": "[\n  {\n    \"id\": \"q1\",\n    \"trace_id\": \"shared\",\n    \"actor\": \"alpha\",\n    \"actor_type\": null,\n    \"agent_role\": null,\n    \"runner_kind\": null,\n    \"action_type\": \"request.created\",\n    \"target\": \"a\",\n    \"payload\": \"{}\",\n    \"prompt_tokens\": 0,\n    \"completion_tokens\": 0,\n    \"cost_usd\": 0,\n    \"timestamp\": \"2026-01-01T00:00:00.001Z\"\n  }\n]\n",
+      "stderr": "",
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "list.unicode-json",
+    "argv": [
+      "log",
+      "list",
+      "--filter",
+      "action_type=daemon.ready",
+      "-o",
+      "json"
+    ],
+    "go": {
+      "kind": "json-values",
+      "row_ids": [
+        "q4"
+      ]
+    },
+    "differences": [],
+    "pinned": {
+      "stdout": "[\n  {\n    \"id\": \"q4\",\n    \"trace_id\": \"other\",\n    \"actor\": \"alpha\",\n    \"actor_type\": null,\n    \"agent_role\": null,\n    \"runner_kind\": null,\n    \"action_type\": \"daemon.ready\",\n    \"target\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxx🌱z\",\n    \"payload\": \"{\\\"note\\\":\\\"café  \\\"}\",\n    \"prompt_tokens\": 0,\n    \"completion_tokens\": 0,\n    \"cost_usd\": 0.0125,\n    \"timestamp\": \"2026-01-01T00:00:00.003Z\"\n  }\n]\n",
+      "stderr": "",
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "list.render-divergences",
+    "argv": [
+      "log",
+      "list"
+    ],
+    "go": {
+      "kind": "table",
+      "cells": [
+        [
+          "2026-01-01T00:00:00.003Z",
+          "request.failed",
+          "beta",
+          "differen",
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxX",
+          "-"
+        ],
+        [
+          "2026-01-01T00:00:00.003Z",
+          "daemon.ready",
+          "alpha",
+          "other",
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxx🌱",
+          "$0.012500"
+        ],
+        [
+          "2026-01-01T00:00:00.002Z",
+          "plan.approved",
+          "planner",
+          "other",
+          "-",
+          "-"
+        ],
+        [
+          "2026-01-01T00:00:00.001Z",
+          "request.completed",
+          "beta",
+          "shared",
+          "a=b",
+          "$0.007813"
+        ],
+        [
+          "2026-01-01T00:00:00.001Z",
+          "request.created",
+          "alpha",
+          "shared",
+          "a",
+          "-"
+        ],
+        [
+          "2026-01-01 01:00:00",
+          "legacy.clock",
+          "alpha",
+          "legacy",
+          "legacy",
+          "-"
+        ]
+      ]
+    },
+    "differences": [
+      "rowid-descending-ties",
+      "go-table-cells"
+    ],
+    "pinned": {
+      "stdout": "Timestamp                Action            Agent   Trace    Target                         Cost     \n2026-01-01T00:00:00.003Z request.failed    beta    differen xxxxxxxxxxxxxxxxxxxxxxxxxxxxx  -        \n2026-01-01T00:00:00.003Z daemon.ready      alpha   other    xxxxxxxxxxxxxxxxxxxxxxxxxxxxx� $0.012500\n2026-01-01T00:00:00.002Z plan.approved     planner other    -                              -        \n2026-01-01T00:00:00.001Z request.completed -       shared   a=b                            $0.007813\n2026-01-01T00:00:00.001Z request.created   alpha   shared   a                              -        \n2026-01-01 01:00:00      legacy.clock      alpha   legacy   legacy                         -        \n",
+      "stderr": "",
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "wait.rowid",
+    "argv": [
+      "log",
+      "wait",
+      "--event",
+      "request.completed",
+      "--since-rowid",
+      "1",
+      "--timeout",
+      "1"
+    ],
+    "go": {
+      "kind": "wait",
+      "output": {
+        "stdout": "Journal event present: request.completed\n",
+        "stderr": "",
+        "exit_code": 0
+      }
+    },
+    "differences": [],
+    "pinned": {
+      "stdout": "Journal event present: request.completed\n",
+      "stderr": "",
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "wait.equal-rowid",
+    "argv": [
+      "log",
+      "wait",
+      "--event",
+      "request.completed",
+      "--since-rowid",
+      "2",
+      "--timeout",
+      "1"
+    ],
+    "go": {
+      "kind": "wait",
+      "output": {
+        "stdout": "",
+        "stderr": "Timeout after 1s waiting for journal event: request.completed\n",
+        "exit_code": 124
+      }
+    },
+    "differences": [],
+    "pinned": {
+      "stdout": "",
+      "stderr": "Timeout after 1s waiting for journal event: request.completed\n",
+      "exit_code": 124
+    }
+  },
+  {
+    "id": "wait.timestamp",
+    "argv": [
+      "log",
+      "wait",
+      "--event",
+      "plan.approved",
+      "--since",
+      "2026-01-01T00:00:00.001Z",
+      "--timeout",
+      "1"
+    ],
+    "go": {
+      "kind": "wait",
+      "output": {
+        "stdout": "Journal event present: plan.approved\n",
+        "stderr": "",
+        "exit_code": 0
+      }
+    },
+    "differences": [],
+    "pinned": {
+      "stdout": "Journal event present: plan.approved\n",
+      "stderr": "",
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "wait.both",
+    "argv": [
+      "log",
+      "wait",
+      "--event",
+      "request.completed",
+      "--since",
+      "2026-01-01T00:00:00.003Z",
+      "--since-rowid",
+      "1",
+      "--timeout",
+      "1"
+    ],
+    "go": {
+      "kind": "wait",
+      "output": {
+        "stdout": "Journal event present: request.completed\n",
+        "stderr": "",
+        "exit_code": 0
+      }
+    },
+    "differences": [],
+    "pinned": {
+      "stdout": "Journal event present: request.completed\n",
+      "stderr": "",
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "wait.two-events",
+    "argv": [
+      "log",
+      "wait",
+      "--event",
+      "request.completed",
+      "--event",
+      "daemon.ready",
+      "--since-rowid",
+      "2",
+      "--timeout",
+      "1",
+      "-o",
+      "jsonl"
+    ],
+    "go": {
+      "kind": "wait",
+      "output": {
+        "stdout": "{\"type\":\"journal.event\",\"action_type\":\"daemon.ready\"}\n",
+        "stderr": "",
+        "exit_code": 0
+      }
+    },
+    "differences": [],
+    "pinned": {
+      "stdout": "{\"type\":\"journal.event\",\"action_type\":\"daemon.ready\"}\n",
+      "stderr": "",
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "wait.earliest",
+    "argv": [
+      "log",
+      "wait",
+      "--event",
+      "request.completed",
+      "--event",
+      "request.created",
+      "--since-rowid",
+      "0",
+      "--timeout",
+      "1"
+    ],
+    "go": {
+      "kind": "wait",
+      "output": {
+        "stdout": "Journal event present: request.created\n",
+        "stderr": "",
+        "exit_code": 0
+      }
+    },
+    "differences": [],
+    "pinned": {
+      "stdout": "Journal event present: request.created\n",
+      "stderr": "",
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "wait.timeout",
+    "argv": [
+      "log",
+      "wait",
+      "--event",
+      "absent.event",
+      "--since-rowid",
+      "0",
+      "--timeout",
+      "1"
+    ],
+    "go": {
+      "kind": "wait",
+      "output": {
+        "stdout": "",
+        "stderr": "Timeout after 1s waiting for journal event: absent.event\n",
+        "exit_code": 124
+      }
+    },
+    "differences": [],
+    "pinned": {
+      "stdout": "",
+      "stderr": "Timeout after 1s waiting for journal event: absent.event\n",
+      "exit_code": 124
+    }
+  },
+  {
+    "id": "wait.legacy-timestamp",
+    "argv": [
+      "log",
+      "wait",
+      "--event",
+      "legacy.clock",
+      "--since",
+      "2026-01-01T00:30:00.000Z",
+      "--timeout",
+      "1"
+    ],
+    "go": {
+      "kind": "wait",
+      "output": {
+        "stdout": "Journal event present: legacy.clock\n",
+        "stderr": "",
+        "exit_code": 0
+      }
+    },
+    "differences": [
+      "sqlite-default-utc-timestamp"
+    ],
+    "pinned": {
+      "stdout": "",
+      "stderr": "Timeout after 1s waiting for journal event: legacy.clock\n",
+      "exit_code": 124
+    }
+  }
+]

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "suite": "solo-journal-queries",
+  "reference_revision": "a956e0c8a413919cd0be3099eaec83e2b100b9fc",
+  "lockfile_sha256": "7dfc040c77813c791a86d7c79162438668e33a7a1688ef3cb6961bf6d5dae6ef",
+  "files": {
+    "query_cases.json": "05835aed603a4952f74b90ff7ea01e47dda88ecf1b8aa3c93331a662ac5b2a5f",
+    "query_journal.db": "ffe7b4750c29096d7796727e16e524c92892c46a3b8b840ea6366132d13cb7f2"
+  },
+  "generation": "bff02c7b75c31a5b5bf42e343bc0988995ae4a7526b6de10ed7652bc4a5c86d3"
+}
