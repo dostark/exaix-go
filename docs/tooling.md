@@ -455,8 +455,9 @@ Use `--since-rowid` with a nonnegative integer or `--since` with an RFC3339
 timestamp and timezone. Both cursors exclude equality. When both are supplied,
 the rowid cursor takes precedence. The timestamp cursor converts to UTC
 milliseconds and compares stored UTC millisecond timestamps and the SQLite
-default UTC format `YYYY-MM-DD HH:MM:SS`. Rows with other stored timestamp
-formats or invalid dates cannot match the timestamp cursor. An offset that
+default UTC format `YYYY-MM-DD HH:MM:SS`. Rows with other stored timestamp formats or
+invalid dates cannot match the timestamp cursor. A value with extra bytes or an embedded
+NUL is not one of the two forms and cannot match. An offset that
 moves the cursor past year 9999 in UTC leaves no matching stored timestamp.
 
 With no cursor, the command starts above the latest committed row at the first

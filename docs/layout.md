@@ -170,10 +170,12 @@ in the qualification tool and in `cmd/exaix` test setup. They refuse it in the r
 
 `OpenQuery` admits the schema and reserves the same SQLite connection until close. It uses
 `mode=ro`, `query_only(1)` and `trusted_schema(0)`. `QueryStore.List` returns the bounded
-activity projection. `HeadSequence` reads the last committed rowid, and `FirstEvent` reads
-the earliest committed action above a rowid or UTC timestamp cursor. The command owns
-output, deadlines and retry timing. It opens again after observing an absent file or an
-empty schema. The writer owns journal creation and recovery.
+activity projection under a 16 MiB result-text budget and validates the hidden fields; the
+table projection returns only its displayed fields. `HeadSequence` reads the last committed
+rowid, and `FirstEvent` reads the earliest committed action above a rowid or UTC timestamp
+cursor. The command owns output, deadlines and retry timing. It opens again after observing
+an absent file or an empty schema. `OpenQuery` and `Open` validate the absolute path they
+open. The writer owns journal creation and recovery.
 
 Factory events enter the journal only through `JournalTx.AppendFactoryEvents`, which binds the transaction to
 one run and refuses a second consumption of a decision. The store does not guard approval grants.
