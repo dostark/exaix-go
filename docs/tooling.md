@@ -373,9 +373,10 @@ exaix exactl log list --db=.exa/journal.db --output=json
 ```
 
 Use an explicit relative or absolute `--db` path. Select `table` or `json` with
-`-o` or `--output`. Both options accept a separate value or an equals sign. Each option
-may appear once, including across output aliases. Use `--db=<path>` for a path that
-starts with a hyphen.
+`-o` or `--output`. Both options accept a separate value or an equals sign. A separate
+value may start with a hyphen unless it is a recognized option. Use the attached spelling
+for a value that is also an option, such as `-o`. Each option may appear once, including
+across output aliases.
 
 Use `-n` or `--limit` to select 1 through 1,000 rows. Use `--actor` or `--target`
 for an exact value. Repeat `--filter` for `trace_id`, `action_type`, `actor` or
@@ -446,7 +447,9 @@ If `.exa/foreign.db` contains an unrelated schema, the second exits 1 with
 
 Supply one or more exact `--event` values. Any of up to 32 entries can match.
 Each name can contain up to 256 UTF-8 bytes and must contain non-whitespace text
-and no control characters. Equal names count once in the timeout message.
+and no control characters. Equal names count once in the timeout message. A separate
+name may start with a hyphen unless it is a recognized option; use `--event=<name>` for
+a name that is also an option.
 
 Use `--since-rowid` with a nonnegative integer or `--since` with an RFC3339
 timestamp and timezone. Both cursors exclude equality. When both are supplied,

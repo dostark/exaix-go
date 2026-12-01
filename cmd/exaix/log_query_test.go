@@ -342,6 +342,69 @@ func TestLogListOrdersStoredTimestamps(t *testing.T) {
 	assertListRefusal(t, listFile(t, binary, path, "-n", "1"), journalstore.StoreNotJournal)
 }
 
+func TestLogQueryOptionSpellings(t *testing.T) {
+	binary := buildBinary(t)
+	path := copyListFixture(t)
+	mutateJournal(t, path, "UPDATE activity SET target='-archive' WHERE id='q1'")
+	mutateJournal(t, path, "UPDATE activity SET action_type='-local' WHERE id='q6'")
+	list := func(t *testing.T, args ...string) result {
+		t.Helper()
+		return runExaix(t, binary, append([]string{"exactl", "log", "list", "--db", path}, args...)...)
+	}
+	assertUsage := func(t *testing.T, got result) {
+		t.Helper()
+		if got.code != wantUsage || got.stdout != "" || !strings.Contains(got.stderr, "usage:") {
+			t.Fatalf("got %+v, want a usage error", got)
+		}
+	}
+
+	t.Run("separate target value", func(t *testing.T) {
+		got := list(t, "--target", "-archive", "-o", listJSON)
+		assertListSuccess(t, got)
+		if !strings.Contains(got.stdout, `"id": "q1"`) {
+			t.Fatalf("separate target did not select q1: %q", got.stdout)
+		}
+	})
+	t.Run("attached target value", func(t *testing.T) {
+		got := list(t, "--target=-archive", "-o", listJSON)
+		assertListSuccess(t, got)
+		if !strings.Contains(got.stdout, `"id": "q1"`) {
+			t.Fatalf("attached target did not select q1: %q", got.stdout)
+		}
+	})
+	t.Run("recognized option as a target value", func(t *testing.T) {
+		assertUsage(t, list(t, "--target", "-o", listJSON))
+	})
+	t.Run("unrecognized hyphen target", func(t *testing.T) {
+		assertListJSON(t, list(t, "--target", "--weird", "-o", listJSON), "[]\n", true)
+	})
+	t.Run("separate event value", func(t *testing.T) {
+		got := runWaitBinary(t, binary, path, "--event", "-local", "--since-rowid=5", "--timeout=1")
+		assertWaitResult(t, got, result{stdout: "Journal event present: -local\n"})
+	})
+	t.Run("attached event value", func(t *testing.T) {
+		got := runWaitBinary(t, binary, path, "--event=-local", "--since-rowid=5", "--timeout=1")
+		assertWaitResult(t, got, result{stdout: "Journal event present: -local\n"})
+	})
+	t.Run("recognized option as an event value", func(t *testing.T) {
+		assertUsage(t, runWaitBinary(t, binary, path, "--event", "-o", "jsonl", "--since-rowid=5", "--timeout=1"))
+	})
+	t.Run("repeated event with a recognized option", func(t *testing.T) {
+		assertUsage(t, runWaitBinary(t, binary, path, "--event", "--event=-local", "--since-rowid=5", "--timeout=1"))
+	})
+	t.Run("hyphen path separate", func(t *testing.T) {
+		assertListRefusal(t, runExaix(t, binary, "exactl", "log", "list", "--db", "-archive"),
+			journalstore.StoreNotFound)
+	})
+	t.Run("hyphen path attached", func(t *testing.T) {
+		assertListRefusal(t, runExaix(t, binary, "exactl", "log", "list", "--db=-archive"),
+			journalstore.StoreNotFound)
+	})
+	t.Run("negative limit", func(t *testing.T) {
+		assertUsage(t, list(t, "--limit", "-2"))
+	})
+}
+
 func checkNullableListRows(t *testing.T, text string) {
 	t.Helper()
 	var rows []journalstore.ActivityRow

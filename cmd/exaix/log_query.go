@@ -149,10 +149,23 @@ func nextLogOption(args []string) (key, value string, rest []string) {
 	if attached {
 		return key, value, args
 	}
-	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+	if len(args) == 0 || isLogOption(args[0]) {
 		return "", "", nil
 	}
 	return key, args[0], args[1:]
+}
+
+// isLogOption reports whether the word starts a recognized option. A separate value
+// that is not a recognized option may start with a hyphen.
+func isLogOption(word string) bool {
+	key, _, _ := strings.Cut(word, "=")
+	switch key {
+	case dbOption, listOutputShort, listOutputLong, listFilterFlag, listActorFlag, listTargetFlag,
+		listLimitShort, listLimitLong, eventFlag, sinceRowIDFlag, sinceFlag, waitTimeoutFlag:
+		return true
+	default:
+		return false
+	}
 }
 
 func setActivityFilter(filter *journalstore.ActivityFilter, entry string) bool {
