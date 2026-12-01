@@ -6,6 +6,7 @@ import (
 	"os"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -101,5 +102,44 @@ func TestOpenQueryDoesNotRecover(t *testing.T) {
 	leaveHotJournal(t, recoveryPath)
 	if recovered := journalRowsOf(t, recoveryPath); !reflect.DeepEqual(recovered, original) {
 		t.Fatal("the writer did not recover its copy to the original rows")
+	}
+}
+
+func TestQueryStoreListRefusalReleasesTheReadTransaction(t *testing.T) {
+	path := copyReferenceJournal(t)
+	writable, err := Open(path, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	large := strings.Repeat("x", MaxListBytes+1)
+	if _, err = writable.db.ExecContext(t.Context(), "UPDATE activity SET payload=?", large); err != nil {
+		_ = writable.Close()
+		t.Fatal(err)
+	}
+	if err = writable.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenQuery(t.Context(), path, QueryOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		options := ActivityFilter{Limit: 1}
+		if _, err = store.List(t.Context(), options, ListOptions{}); KindOf(err) != StoreResultTooLarge {
+			t.Fatalf("list returned %v, want result_too_large", err)
+		}
+	}
+	if _, err = store.HeadSequence(t.Context()); err != nil {
+		t.Fatalf("store unusable after a refusal: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- store.Close() }()
+	select {
+	case err = <-done:
+		if err != nil {
+			t.Fatalf("close: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("store close hung after a list refusal")
 	}
 }

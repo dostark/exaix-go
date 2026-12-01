@@ -412,7 +412,7 @@ budget. The table reads only its displayed fields. A result above the budget giv
 | 2 | Prints a usage error before opening the database. |
 
 File refusals include `not_found`, `not_regular` and `symlink`. An unrecognized database,
-a missing activity table or an invalid selected row gives `not_journal`. A divergent
+a missing activity table or an invalid selected or hidden field gives `not_journal`. A divergent
 table definition, a separate unique index or an activity trigger gives `schema_refused`.
 Contention gives `busy`. A hot rollback journal or a directory that cannot supply the
 required side files gives `open_failed`. A result above the list byte budget gives

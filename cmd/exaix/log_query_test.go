@@ -321,6 +321,25 @@ func TestLogListStoredRowDomains(t *testing.T) {
 			assertListRefusal(t, listFile(t, binary, path, "-o", listJSON), journalstore.StoreNotJournal)
 		})
 	}
+	for name, assignment := range map[string]string{
+		"blob payload": "payload=x'7B7D'", "blob id": "id=x'61'", "blob actor type": "actor_type=x'61'",
+		"blob runner kind": "runner_kind=x'61'", "text prompt tokens": "prompt_tokens='abc'",
+		"negative completion": "completion_tokens=-1",
+	} {
+		t.Run("table "+name, func(t *testing.T) {
+			path := copyListFixture(t)
+			mutateJournal(t, path, "UPDATE activity SET "+assignment+" WHERE id='q6'")
+			assertListRefusal(t, listFile(t, binary, path), journalstore.StoreNotJournal)
+		})
+	}
+}
+
+func TestLogListOrdersStoredTimestamps(t *testing.T) {
+	binary := buildBinary(t)
+	path := copyListFixture(t)
+	mutateJournal(t, path,
+		"UPDATE activity SET timestamp=x'323032362D30312D30312030313A30303A3030' WHERE id='q5'")
+	assertListRefusal(t, listFile(t, binary, path, "-n", "1"), journalstore.StoreNotJournal)
 }
 
 func checkNullableListRows(t *testing.T, text string) {
@@ -528,6 +547,16 @@ func TestLogListBoundsResultBytes(t *testing.T) {
 		assertListRefusal(t, got, journalstore.StoreResultTooLarge)
 	}
 	t.Run("json refuses an oversized payload", func(t *testing.T) {
+		refusal(t, "-o", listJSON)
+	})
+	t.Run("json refuses a multibyte payload above the byte budget", func(t *testing.T) {
+		multibyte := `{"note":"` + strings.Repeat("é", journalstore.MaxListBytes/2) + `"}`
+		mutateJournal(t, path, "UPDATE activity SET payload=?, target='a' WHERE id='q1'", multibyte)
+		refusal(t, "-o", listJSON)
+	})
+	t.Run("json refuses a NUL-prefixed payload above the byte budget", func(t *testing.T) {
+		nul := `{"note":"` + "\x00" + strings.Repeat("x", journalstore.MaxListBytes) + `"}`
+		mutateJournal(t, path, "UPDATE activity SET payload=?, target='a' WHERE id='q1'", nul)
 		refusal(t, "-o", listJSON)
 	})
 	t.Run("table keeps the payload out of the result", func(t *testing.T) {
