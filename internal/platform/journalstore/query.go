@@ -1,0 +1,241 @@
+package journalstore
+
+import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"math"
+	"net/url"
+	"path/filepath"
+	"strconv"
+)
+
+const (
+	// DefaultListLimit is the number of rows listed when the caller uses the CLI default.
+	DefaultListLimit = 50
+	// MaxListLimit bounds the number of rows that a list query may return.
+	MaxListLimit = 1000
+
+	maxActivityTokens = 1<<53 - 1
+	activityListSQL   = "SELECT id, trace_id, actor, actor_type, agent_role, runner_kind, " +
+		"action_type, target, payload, prompt_tokens, completion_tokens, cost_usd, " +
+		"CASE WHEN typeof(timestamp) = 'text' THEN CAST(timestamp AS TEXT) END " +
+		"FROM activity ORDER BY timestamp DESC, rowid DESC LIMIT ?"
+)
+
+// QueryOptions configures a read-only journal connection.
+type QueryOptions struct {
+	BusyTimeoutMs float64
+}
+
+// QueryStore owns the physical connection that passed journal schema admission.
+type QueryStore struct {
+	db   *sql.DB
+	conn *sql.Conn
+}
+
+// ActivityFilter bounds the selected activity rows. Limit is 1 through MaxListLimit.
+type ActivityFilter struct {
+	Limit int
+}
+
+// ActivityRow is one list row in the journal's CLI field order.
+// Nullable columns retain SQL NULL. The payload and timestamp retain their stored text.
+type ActivityRow struct {
+	ID               string   `json:"id"`
+	TraceID          string   `json:"trace_id"`
+	Actor            *string  `json:"actor"`
+	ActorType        *string  `json:"actor_type"`
+	AgentRole        *string  `json:"agent_role"`
+	RunnerKind       *string  `json:"runner_kind"`
+	ActionType       string   `json:"action_type"`
+	Target           *string  `json:"target"`
+	Payload          string   `json:"payload"`
+	PromptTokens     int64    `json:"prompt_tokens"`
+	CompletionTokens int64    `json:"completion_tokens"`
+	CostUSD          *float64 `json:"cost_usd"`
+	Timestamp        string   `json:"timestamp"`
+}
+
+// OpenQuery admits one existing journal on a connection that cannot write.
+// It does not create, recover or convert the database.
+func OpenQuery(ctx context.Context, path string, opts QueryOptions) (*QueryStore, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, queryFailure(ctx, err, StoreOpenFailed)
+	}
+	if err := checkPath(path, false); err != nil {
+		return nil, err
+	}
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return nil, storeError(StoreOpenFailed)
+	}
+	db, err := sql.Open(driverName, queryDSN(absolute, opts))
+	if err != nil {
+		return nil, queryFailure(ctx, err, StoreOpenFailed)
+	}
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		_ = db.Close()
+		return nil, queryFailure(ctx, err, StoreOpenFailed)
+	}
+	store := &QueryStore{db: db, conn: conn}
+	if admissionErr := admitQuery(ctx, conn); admissionErr != nil {
+		_ = store.Close()
+		return nil, admissionErr
+	}
+	return store, nil
+}
+
+func queryDSN(absolute string, opts QueryOptions) string {
+	busy := strconv.FormatInt(busyTimeoutMs(opts.BusyTimeoutMs), 10)
+	return fileURI(absolute, url.Values{
+		uriMode:   {"ro"},
+		"_pragma": {"busy_timeout(" + busy + ")", "query_only(1)", "trusted_schema(0)"},
+	})
+}
+
+func admitQuery(ctx context.Context, conn *sql.Conn) error {
+	var objects int64
+	if err := conn.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema").Scan(&objects); err != nil {
+		return queryFailure(ctx, err, StoreNotJournal)
+	}
+	if objects == 0 {
+		return storeError(StoreNotJournal)
+	}
+	return checkSchema(ctx, conn)
+}
+
+func queryFailure(ctx context.Context, err error, fallback StoreErrorKind) error {
+	if unusableQueryConnection(err) {
+		fallback = StoreOpenFailed
+	}
+	return failure(ctx, err, fallback)
+}
+
+func unusableQueryConnection(err error) bool {
+	return errors.Is(err, driver.ErrBadConn) || errors.Is(err, sql.ErrConnDone) || accessFailure(err) != nil
+}
+
+// Close releases both the admitted connection and its handle.
+func (s *QueryStore) Close() error {
+	if err := s.conn.Close(); err != nil && !errors.Is(err, sql.ErrConnDone) {
+		_ = s.db.Close()
+		return storeError(StoreOpenFailed)
+	}
+	if err := s.db.Close(); err != nil {
+		return storeError(StoreOpenFailed)
+	}
+	return nil
+}
+
+// List returns the newest activity rows, using descending rowid to order timestamp ties.
+func (s *QueryStore) List(ctx context.Context, filter ActivityFilter) ([]ActivityRow, error) {
+	if filter.Limit < 1 || filter.Limit > MaxListLimit {
+		return nil, errors.New("journal list limit is out of range")
+	}
+	rows, err := s.readActivity(ctx, filter.Limit)
+	if err != nil {
+		if unusableQueryConnection(err) {
+			_ = s.Close()
+		}
+		return nil, queryFailure(ctx, err, StoreNotJournal)
+	}
+	return rows, nil
+}
+
+func (s *QueryStore) readActivity(ctx context.Context, limit int) ([]ActivityRow, error) {
+	rows, err := s.conn.QueryContext(ctx, activityListSQL, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	result := make([]ActivityRow, 0)
+	for rows.Next() {
+		var row ActivityRow
+		if scanErr := row.scan(rows); scanErr != nil {
+			return nil, scanErr
+		}
+		result = append(result, row)
+	}
+	return result, rows.Err()
+}
+
+func (r *ActivityRow) scan(rows *sql.Rows) error {
+	return rows.Scan(
+		activityText(&r.ID), activityText(&r.TraceID),
+		nullableActivityText(&r.Actor), nullableActivityText(&r.ActorType),
+		nullableActivityText(&r.AgentRole), nullableActivityText(&r.RunnerKind),
+		activityText(&r.ActionType), nullableActivityText(&r.Target), activityText(&r.Payload),
+		activityTokens(&r.PromptTokens), activityTokens(&r.CompletionTokens), activityCost(&r.CostUSD),
+		activityText(&r.Timestamp),
+	)
+}
+
+type activityColumn func(any) error
+
+func (c activityColumn) Scan(src any) error { return c(src) }
+
+func activityText(dest *string) activityColumn {
+	return func(src any) error {
+		text, ok := src.(string)
+		if !ok {
+			return storeError(StoreNotJournal)
+		}
+		*dest = text
+		return nil
+	}
+}
+
+func nullableActivityText(dest **string) activityColumn {
+	return func(src any) error {
+		if src == nil {
+			*dest = nil
+			return nil
+		}
+		var text string
+		if err := activityText(&text).Scan(src); err != nil {
+			return err
+		}
+		*dest = new(text)
+		return nil
+	}
+}
+
+func activityTokens(dest *int64) activityColumn {
+	return func(src any) error {
+		if src == nil {
+			*dest = 0
+			return nil
+		}
+		tokens, ok := src.(int64)
+		if !ok || tokens < 0 || tokens > maxActivityTokens {
+			return storeError(StoreNotJournal)
+		}
+		*dest = tokens
+		return nil
+	}
+}
+
+func activityCost(dest **float64) activityColumn {
+	return func(src any) error {
+		switch value := src.(type) {
+		case nil:
+			*dest = nil
+		case float64:
+			if value < 0 || math.IsNaN(value) || math.IsInf(value, 0) {
+				return storeError(StoreNotJournal)
+			}
+			*dest = new(value)
+		case int64:
+			if value < 0 {
+				return storeError(StoreNotJournal)
+			}
+			*dest = new(float64(value))
+		default:
+			return storeError(StoreNotJournal)
+		}
+		return nil
+	}
+}

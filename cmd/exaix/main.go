@@ -1,6 +1,6 @@
-// Command exaix is the role-dispatch binary and hosts the read-only configuration check.
+// Command exaix dispatches runtime roles and standalone operator commands.
 //
-// Boundary: command. It reads the role or the configuration check from the arguments and dispatches it.
+// Boundary: command. It dispatches the role or command selected by the arguments.
 package main
 
 import (
@@ -21,7 +21,8 @@ const (
 	usageText   = "usage: exaix <daemon|exactl>\n" +
 		"       exaix exactl config check-file <path>\n" +
 		"       exaix exactl factory fold <snapshot.json>\n" +
-		"       exaix exactl log verify --db <path>"
+		"       exaix exactl log verify --db <path>\n" +
+		"       " + logListUsage
 )
 
 func main() {
@@ -35,6 +36,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	if isFactoryFold(args) {
 		return runFactoryFold(args[len(factoryFoldWords()):], stdout, stderr)
+	}
+	if isLogList(args) {
+		return runLogList(args[len(logListWords()):], stdout, stderr)
 	}
 	if isLogVerify(args) {
 		return runLogVerify(args[len(logVerifyWords()):], stdout, stderr)

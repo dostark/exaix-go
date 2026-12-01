@@ -1,0 +1,356 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/dostark/exaix-go/internal/platform/journalstore"
+)
+
+const (
+	queryFixturePath = "../../internal/platform/journalstore/testdata/query"
+	listFixtureDB    = "query_journal.db"
+)
+
+type listFixtureCase struct {
+	ID     string `json:"id"`
+	Pinned struct {
+		Stdout string `json:"stdout"`
+	} `json:"pinned"`
+	Go struct {
+		Cells [][]string `json:"cells"`
+	} `json:"go"`
+}
+
+func queryFixtureBytes(t *testing.T, path string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func loadListFixture(t *testing.T) map[string]listFixtureCase {
+	t.Helper()
+	var cases []listFixtureCase
+	path := filepath.Join(queryFixturePath, "query_cases.json")
+	if err := json.Unmarshal(queryFixtureBytes(t, path), &cases); err != nil {
+		t.Fatal(err)
+	}
+	byID := make(map[string]listFixtureCase, len(cases))
+	for _, item := range cases {
+		byID[item.ID] = item
+	}
+	return byID
+}
+
+func copyListFixture(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), listFixtureDB)
+	source := filepath.Join(queryFixturePath, listFixtureDB)
+	if err := os.WriteFile(path, queryFixtureBytes(t, source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func listFile(t *testing.T, binary, path string, options ...string) result {
+	t.Helper()
+	before := queryFixtureBytes(t, path)
+	args := append([]string{"exactl", "log", "list", "--db", path}, options...)
+	got := runExaix(t, binary, args...)
+	if !bytes.Equal(before, queryFixtureBytes(t, path)) {
+		t.Fatal("listing changed the main database")
+	}
+	return got
+}
+
+func assertListSuccess(t *testing.T, got result) {
+	t.Helper()
+	if got.code != 0 || got.stderr != "" || !strings.HasSuffix(got.stdout, "\n") {
+		t.Fatalf("exit %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
+	}
+}
+
+func assertListTable(t *testing.T, got result, cells [][]string) {
+	t.Helper()
+	assertListSuccess(t, got)
+	lines := strings.Split(strings.TrimSuffix(got.stdout, "\n"), "\n")
+	header := strings.Fields(lines[0])
+	if len(lines) != len(cells)+1 || strings.Join(header, " ") != "Timestamp Action Agent Trace Target Cost" {
+		t.Fatalf("unexpected table header or row count: %q", got.stdout)
+	}
+	for i, row := range cells {
+		want := strings.Fields(strings.Join(row, " "))
+		if actual := strings.Fields(lines[i+1]); !reflect.DeepEqual(actual, want) {
+			t.Fatalf("row %d: got %q, want %q", i, actual, want)
+		}
+	}
+}
+
+func assertListJSON(t *testing.T, got result, pinned string, byteExact bool) {
+	t.Helper()
+	assertListSuccess(t, got)
+	if byteExact {
+		if got.stdout != pinned {
+			t.Fatalf("stdout %q, want %q", got.stdout, pinned)
+		}
+		return
+	}
+	actual := normalizedListJSON(t, got.stdout)
+	if !reflect.DeepEqual(actual, normalizedListJSON(t, pinned)) {
+		t.Fatalf("stdout %q, want the values in %q", got.stdout, pinned)
+	}
+	assertListJSONFieldOrder(t, got.stdout)
+}
+
+func normalizedListJSON(t *testing.T, text string) []map[string]json.RawMessage {
+	t.Helper()
+	var rows []map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(text), &rows); err != nil {
+		t.Fatal(err)
+	}
+	// The encoder may escape line separators differently. Compare the decoded payload.
+	for _, row := range rows {
+		var payload string
+		if err := json.Unmarshal(row["payload"], &payload); err != nil {
+			t.Fatal(err)
+		}
+		encoded, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		row["payload"] = encoded
+	}
+	return rows
+}
+
+func assertListJSONFieldOrder(t *testing.T, text string) {
+	t.Helper()
+	var fields []string
+	for line := range strings.SplitSeq(text, "\n") {
+		if key, _, ok := strings.Cut(strings.TrimSpace(line), ":"); ok {
+			fields = append(fields, strings.Trim(key, `"`))
+		}
+	}
+	want := []string{
+		"id", "trace_id", "actor", "actor_type", "agent_role", "runner_kind", "action_type",
+		"target", "payload", "prompt_tokens", "completion_tokens", "cost_usd", "timestamp",
+	}
+	if !slices.Equal(fields, want) {
+		t.Fatalf("field order %q, want %q", fields, want)
+	}
+}
+
+func TestLogListReadsPinnedJournal(t *testing.T) {
+	binary := buildBinary(t)
+	fixtures := loadListFixture(t)
+	t.Run("default table", func(t *testing.T) {
+		assertListTable(t, listFile(t, binary, copyListFixture(t)), fixtures["list.default"].Go.Cells)
+	})
+	for _, item := range []struct {
+		name      string
+		id        string
+		byteExact bool
+	}{
+		{"list.ascii-json", "q1", true},
+		{"list.none-json", "none", true},
+		{"list.unicode-json", "q4", false},
+	} {
+		t.Run(item.name, func(t *testing.T) {
+			path := copyListFixture(t)
+			mutateJournal(t, path, "DELETE FROM activity WHERE id <> ?", item.id)
+			got := listFile(t, binary, path, "--output=json")
+			assertListJSON(t, got, fixtures[item.name].Pinned.Stdout, item.byteExact)
+			if item.id == "none" {
+				assertListTable(t, listFile(t, binary, path), nil)
+			}
+		})
+	}
+	t.Run("older fixture", func(t *testing.T) {
+		got := listFile(t, binary, copyJournal(t), "-o", listJSON)
+		assertListSuccess(t, got)
+		if !strings.Contains(got.stdout, `"action_type": "request.created"`) {
+			t.Fatalf("legacy journal did not list its request event: %q", got.stdout)
+		}
+	})
+	t.Run("default limit", func(t *testing.T) {
+		path := copyListFixture(t)
+		mutateJournal(t, path, `WITH RECURSIVE seq(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM seq WHERE x<51)
+			INSERT INTO activity(id, trace_id, actor, action_type, payload, timestamp)
+			SELECT 'extra-' || x, 'trace', 'actor', 'extra.event', '{}', '2027-01-01T00:00:00.000Z' FROM seq`)
+		got := listFile(t, binary, path, "-o", listJSON)
+		assertListSuccess(t, got)
+		var rows []struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal([]byte(got.stdout), &rows); err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 50 || rows[0].ID != "extra-51" || rows[49].ID != "extra-2" {
+			t.Fatalf("default list boundary or order differs: %+v", rows)
+		}
+	})
+}
+
+func assertListRefusal(t *testing.T, got result, kind journalstore.StoreErrorKind) {
+	t.Helper()
+	want := "journal store error: " + string(kind) + "\n"
+	if got.code != wantInvalid || got.stdout != "" || got.stderr != want {
+		t.Fatalf("got %+v, want exit 1, empty stdout and %q", got, want)
+	}
+}
+
+func TestLogListRefusesUnsafeFiles(t *testing.T) {
+	binary := buildBinary(t)
+	runList := func(t *testing.T, path string) result {
+		t.Helper()
+		return runExaix(t, binary, "exactl", "log", "list", "--db="+path)
+	}
+	t.Run("paths", func(t *testing.T) {
+		dir := t.TempDir()
+		path := copyListFixture(t)
+		assertListRefusal(t, runList(t, filepath.Join(dir, "absent.db")), journalstore.StoreNotFound)
+		assertListRefusal(t, runList(t, dir), journalstore.StoreNotRegular)
+		link := filepath.Join(dir, "link.db")
+		if err := os.Symlink(path, link); err != nil {
+			t.Fatal(err)
+		}
+		assertListRefusal(t, runList(t, link), journalstore.StoreSymlink)
+		if err := os.Symlink(filepath.Dir(path), filepath.Join(dir, "ancestor")); err != nil {
+			t.Fatal(err)
+		}
+		assertListSuccess(t, runList(t, filepath.Join(dir, "ancestor", listFixtureDB)))
+	})
+	for name, item := range map[string]refusedFile{
+		"empty":      {kind: journalstore.StoreNotJournal},
+		"non-sqlite": {content: strings.Repeat("plain data\n", 100), kind: journalstore.StoreNotJournal},
+		"view":       {statements: []string{"CREATE VIEW activity AS SELECT 1"}, kind: journalstore.StoreNotJournal},
+		"divergent":  {statements: []string{"CREATE TABLE activity (id TEXT)"}, kind: journalstore.StoreSchemaRefused},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), listFixtureDB)
+			if err := os.WriteFile(path, []byte(item.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			writeDatabase(t, path, item.statements...)
+			assertListRefusal(t, listFile(t, binary, path), item.kind)
+		})
+	}
+	for name, statement := range map[string]string{
+		"unique index": "CREATE UNIQUE INDEX extra_index ON activity(id, timestamp)",
+		"trigger":      "CREATE TRIGGER extra_trigger BEFORE INSERT ON activity BEGIN SELECT 1; END",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := copyListFixture(t)
+			mutateJournal(t, path, statement)
+			assertListRefusal(t, listFile(t, binary, path), journalstore.StoreSchemaRefused)
+		})
+	}
+	t.Run("read-only WAL directory", func(t *testing.T) { testListReadOnlyDirectory(t, binary) })
+	t.Run("usage before open", func(t *testing.T) { testListUsage(t, binary) })
+}
+
+func testListReadOnlyDirectory(t *testing.T, binary string) {
+	t.Helper()
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires an unprivileged user on a host that enforces directory permissions")
+	}
+	path := copyListFixture(t)
+	dir := filepath.Dir(path)
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	testFile, err := os.CreateTemp(dir, "permission-probe")
+	if !errors.Is(err, os.ErrPermission) {
+		if testFile != nil {
+			_ = testFile.Close()
+		}
+		t.Fatalf("fixture directory did not deny writes: %v", err)
+	}
+	assertListRefusal(t, listFile(t, binary, path), journalstore.StoreOpenFailed)
+}
+
+func testListUsage(t *testing.T, binary string) {
+	t.Helper()
+	for _, args := range [][]string{
+		{},
+		{"--db"},
+		{"--db="},
+		{"--db", "--output=json"},
+		{"--db", "missing", "-o", "xml"},
+		{"--db", "missing", "-o", "json", "--output=table"},
+		{"--db", "missing", "--db=again"},
+	} {
+		got := runExaix(t, binary, append([]string{"exactl", "log", "list"}, args...)...)
+		if got.code != wantUsage || got.stdout != "" || !strings.Contains(got.stderr, "usage: exaix exactl log list") {
+			t.Fatalf("%v: got %+v, want a list usage error", args, got)
+		}
+	}
+}
+
+func TestLogListStoredRowDomains(t *testing.T) {
+	binary := buildBinary(t)
+	t.Run("nullable values", func(t *testing.T) {
+		path := copyListFixture(t)
+		mutateJournal(t, path, "UPDATE activity SET prompt_tokens=NULL, completion_tokens=NULL WHERE id='q6'")
+		got := listFile(t, binary, path, "-o", listJSON)
+		assertListSuccess(t, got)
+		checkNullableListRows(t, got.stdout)
+	})
+	for name, assignment := range map[string]string{
+		"null id": "id=NULL", "null timestamp": "timestamp=NULL", "integer timestamp": "timestamp=42",
+		"negative token": "prompt_tokens=-1", "fractional token": "completion_tokens=1.5",
+		"unsafe token": "completion_tokens=9007199254740992", "negative cost": "cost_usd=-1",
+		"infinite cost": "cost_usd=1e999", "blob payload": "payload=x'7B7D'", "blob role": "agent_role=x'61'",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := copyListFixture(t)
+			mutateJournal(t, path, "UPDATE activity SET "+assignment+" WHERE id='q6'")
+			assertListRefusal(t, listFile(t, binary, path, "-o", listJSON), journalstore.StoreNotJournal)
+		})
+	}
+}
+
+func checkNullableListRows(t *testing.T, text string) {
+	t.Helper()
+	var rows []journalstore.ActivityRow
+	if err := json.Unmarshal([]byte(text), &rows); err != nil {
+		t.Fatal(err)
+	}
+	byID := make(map[string]journalstore.ActivityRow, len(rows))
+	for _, row := range rows {
+		byID[row.ID] = row
+	}
+	legacy, ok := byID["q6"]
+	if !ok || legacy.Timestamp != "2026-01-01 01:00:00" || legacy.PromptTokens != 0 || legacy.CompletionTokens != 0 {
+		t.Fatalf("legacy timestamp or tokens changed: %+v", legacy)
+	}
+	emptyRole := byID["q2"].AgentRole
+	if emptyRole == nil || *emptyRole != "" {
+		t.Fatal("the empty agent role changed")
+	}
+	nulls, ok := byID["q3"]
+	if !ok || nulls.Target != nil || nulls.CostUSD != nil {
+		t.Fatalf("nullable fields changed: %+v", nulls)
+	}
+}
+
+func TestLogListCostRounding(t *testing.T) {
+	binary := buildBinary(t)
+	got := listFile(t, binary, copyListFixture(t))
+	assertListSuccess(t, got)
+	if !strings.Contains(got.stdout, "$0.007813") || strings.Contains(got.stdout, "$0.007812") {
+		t.Fatalf("the binary did not round the tie away from zero: %q", got.stdout)
+	}
+}

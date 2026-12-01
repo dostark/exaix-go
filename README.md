@@ -16,6 +16,7 @@ validator.
 
 - `exaix exactl config check-file <path>` checks one configuration file.
 - `exaix exactl factory fold <snapshot.json>` prints the run state and the open reachability keys of one exported snapshot. It reads one file, opens no journal database and writes nothing. [Tooling](docs/tooling.md#factory-snapshot-fold) lists the input shape, limits and status codes.
+- `exaix exactl log list --db <path>` lists the newest 50 rows from an existing journal. [Tooling](docs/tooling.md#journal-list) describes table and JSON output.
 - `exaix exactl log verify --db <path>` verifies one journal hash chain and journals the outcome. [Tooling](docs/tooling.md#journal-verify) lists the report, store error kinds and exit codes.
 
 ## Go API

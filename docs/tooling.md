@@ -362,6 +362,46 @@ $ exaix exactl factory fold snapshot.json
 
 An invalid snapshot reports `invalid_snapshot` with field paths and stable codes, or `invalid_transition` for an illegal state move. A read failure reports a `read_` code. Diagnostics hold no authored value, no host path and no error message.
 
+## Journal list
+
+`exaix exactl log list --db <path>` lists up to 50 rows in descending stored timestamp
+order. Rows with equal timestamps appear newest rowid first.
+
+```bash
+exaix exactl log list --db .exa/journal.db
+exaix exactl log list --db=.exa/journal.db --output=json
+```
+
+Use an explicit relative or absolute `--db` path. Select `table` or `json` with
+`-o` or `--output`. Both options accept a separate value or an equals sign. Each option
+may appear once, including across output aliases. Use `--db=<path>` for a path that
+starts with a hyphen.
+
+The default table shows timestamp, action, agent, trace, target and cost. It uses
+the actor when the agent role is empty, cleans terminal controls before truncation, and
+shows up to 8 trace characters and 30 target characters. Costs greater than zero use
+six decimal places. An empty result still prints the header.
+
+JSON shows the full values, including the payload as text and nullable fields as
+`null`. Legacy NULL token counts appear as zero. An empty result is `[]`.
+
+The command expects a trusted, stable directory. It accepts a stable ancestor link
+and refuses a link at the database file itself. SQLite may create or use `-wal` and
+`-shm` side files. The query leaves the main database and its rows unchanged.
+
+| Exit | Result |
+| --- | --- |
+| 0 | Prints the complete result. |
+| 1 | Prints one `journal store error: <kind>` line to standard error on a database failure. |
+| 2 | Prints a usage error before opening the database. |
+
+File refusals include `not_found`, `not_regular` and `symlink`. An unrecognized database,
+a missing activity table or an invalid selected row gives `not_journal`. A divergent
+table definition, a separate unique index or an activity trigger gives `schema_refused`.
+Contention gives `busy`. A hot rollback journal or a directory that cannot supply the
+required side files gives `open_failed`. To recover a hot rollback journal, run
+[`log verify`](#journal-verify), which also appends its verification outcome.
+
 ## Journal verify
 
 `exaix exactl log verify --db <path>` verifies one journal file and appends the outcome. The path can be
