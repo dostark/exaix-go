@@ -430,6 +430,13 @@ milliseconds and compares stored UTC millisecond timestamps and the SQLite
 default UTC format `YYYY-MM-DD HH:MM:SS`. Rows with other stored timestamp
 formats or invalid dates cannot match the timestamp cursor.
 
+With no cursor, the command starts above the latest committed row at the first
+successful read of an existing journal. If the file is absent or has an empty
+schema when first observed, the command starts from rowid zero and waits for
+journal creation. An explicit cursor stays in effect during creation. Check
+the path if a missing file is unexpected: the command will wait until the
+timeout. An existing foreign database gives a store error.
+
 Use `--timeout` with an integer from 1 to 3,600 seconds. The default is 30 seconds.
 That budget includes opening, reading and retrying contention. A synchronous
 filesystem call can delay the exit until the call returns.

@@ -26,9 +26,13 @@ const (
 	activityListOrder = " ORDER BY timestamp DESC, rowid DESC LIMIT ?"
 )
 
+// ErrEmpty reports a database whose schema has no objects. OpenQuery returns it only with AllowEmpty.
+var ErrEmpty = errors.New("empty journal database")
+
 // QueryOptions configures a read-only journal connection.
 type QueryOptions struct {
 	BusyTimeoutMs float64
+	AllowEmpty    bool
 }
 
 // QueryStore owns the physical connection that passed journal schema admission.
@@ -88,7 +92,7 @@ func OpenQuery(ctx context.Context, path string, opts QueryOptions) (*QueryStore
 		return nil, queryFailure(ctx, err, StoreOpenFailed)
 	}
 	store := &QueryStore{db: db, conn: conn}
-	if admissionErr := admitQuery(ctx, conn); admissionErr != nil {
+	if admissionErr := admitQuery(ctx, conn, opts.AllowEmpty); admissionErr != nil {
 		_ = store.Close()
 		return nil, admissionErr
 	}
@@ -103,12 +107,15 @@ func queryDSN(absolute string, opts QueryOptions) string {
 	})
 }
 
-func admitQuery(ctx context.Context, conn *sql.Conn) error {
+func admitQuery(ctx context.Context, conn *sql.Conn, allowEmpty bool) error {
 	var objects int64
 	if err := conn.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema").Scan(&objects); err != nil {
 		return queryFailure(ctx, err, StoreNotJournal)
 	}
 	if objects == 0 {
+		if allowEmpty {
+			return ErrEmpty
+		}
 		return storeError(StoreNotJournal)
 	}
 	return checkSchema(ctx, conn)
@@ -135,6 +142,15 @@ func (s *QueryStore) Close() error {
 		return storeError(StoreOpenFailed)
 	}
 	return nil
+}
+
+// HeadSequence returns the committed journal head, or zero when it has no rows.
+func (s *QueryStore) HeadSequence(ctx context.Context) (int64, error) {
+	var head int64
+	if err := s.conn.QueryRowContext(ctx, "SELECT COALESCE(MAX(rowid), 0) FROM activity").Scan(&head); err != nil {
+		return 0, s.readFailure(ctx, err)
+	}
+	return head, nil
 }
 
 // List returns the newest activity rows, using descending rowid to order timestamp ties.

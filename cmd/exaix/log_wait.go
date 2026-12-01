@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"regexp"
@@ -67,8 +68,7 @@ func parseLogWait(args []string) (logWaitOptions, bool) {
 		opts.timeout = defaultWait
 	}
 	opts.query.Actions = uniqueWaitEvents(opts.query.Actions)
-	explicitCursor := opts.query.SinceRowID != nil || opts.query.Since != ""
-	return opts, opts.path != "" && len(opts.query.Actions) > 0 && explicitCursor
+	return opts, opts.path != "" && len(opts.query.Actions) > 0
 }
 
 func (o *logWaitOptions) set(key, value string) bool {
@@ -140,6 +140,7 @@ func uniqueWaitEvents(actions []string) []string {
 }
 
 type waitReader interface {
+	HeadSequence(context.Context) (int64, error)
 	FirstEvent(context.Context, journalstore.EventQuery) (string, bool, error)
 	Close() error
 }
@@ -156,7 +157,7 @@ func openWaitJournal(ctx context.Context, path string, opts journalstore.QueryOp
 func defaultWaitHooks() waitHooks {
 	return waitHooks{
 		open: func(ctx context.Context, path string) (waitReader, error) {
-			return openWaitJournal(ctx, path, journalstore.QueryOptions{})
+			return openWaitJournal(ctx, path, journalstore.QueryOptions{AllowEmpty: true})
 		},
 		pause: pauseLogWait,
 	}
@@ -176,16 +177,43 @@ type waitPoll struct {
 	reader waitReader
 }
 
+func (p *waitPoll) needsBaseline() bool {
+	return p.opts.query.SinceRowID == nil && p.opts.query.Since == ""
+}
+
+func (p *waitPoll) open(ctx context.Context, hooks waitHooks) error {
+	reader, err := hooks.open(ctx, p.opts.path)
+	switch {
+	case err == nil:
+		p.reader = reader
+	case errors.Is(err, journalstore.ErrEmpty), journalstore.KindOf(err) == journalstore.StoreNotFound:
+		if p.needsBaseline() {
+			p.opts.query.SinceRowID = new(int64(0))
+		}
+	default:
+		return err
+	}
+	return nil
+}
+
 func (p *waitPoll) probe(ctx context.Context, hooks waitHooks) (string, error) {
 	if p.reader == nil {
-		reader, err := hooks.open(ctx, p.opts.path)
-		if err != nil {
+		if err := p.open(ctx, hooks); err != nil || p.reader == nil {
 			return "", err
 		}
-		p.reader = reader
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err
+	}
+	if p.needsBaseline() {
+		head, err := p.reader.HeadSequence(ctx)
+		if err != nil {
+			return "", err
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", ctxErr
+		}
+		p.opts.query.SinceRowID = new(head)
 	}
 	action, found, err := p.reader.FirstEvent(ctx, p.opts.query)
 	if !found {

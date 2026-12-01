@@ -131,6 +131,10 @@ func (s testWaitReader) FirstEvent(
 	return s.probe(ctx, query)
 }
 
+func (testWaitReader) HeadSequence(context.Context) (int64, error) {
+	return 0, errors.New("unexpected implicit cursor")
+}
+
 func (testWaitReader) Close() error { return nil }
 
 func testWaitOptions(path string) logWaitOptions {
