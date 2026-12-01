@@ -223,8 +223,12 @@ func invalidLength(text string) int {
 
 // newUUID returns a version 4 UUID from the platform random source.
 func newUUID() (string, error) {
+	return newUUIDFromReader(rand.Reader)
+}
+
+func newUUIDFromReader(source io.Reader) (string, error) {
 	var raw [uuidLength]byte
-	if _, err := rand.Read(raw[:]); err != nil {
+	if _, err := io.ReadFull(source, raw[:]); err != nil {
 		return "", err
 	}
 	raw[6] = (raw[6] & uuidVersionClear) | uuidVersionBits

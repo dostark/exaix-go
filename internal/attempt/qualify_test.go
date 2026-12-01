@@ -1,8 +1,12 @@
 package attempt_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -205,4 +209,81 @@ func TestQualifyOrchestratesAllSevenChecks(t *testing.T) {
 		t.Parallel()
 		assertQualifyQuarantined(t, func(string) (bool, error) { return false, errors.New("daemon lost") })
 	})
+}
+
+func TestQualifyEmitsRedactedSlogRecords(t *testing.T) {
+	t.Parallel()
+	var buf bytes.Buffer
+	cfg := baseConfig()
+	cfg.Logger = slog.New(slog.NewJSONHandler(&buf, nil))
+	cfg.SentinelFilePath = "/tmp/host-secret-file-value"
+	cfg.ActiveSocketPath = "/run/user/1000/secret-sock"
+
+	rt := passingRuntime()
+	rt.verifyRemoved = func(string) (bool, error) { return false, nil }
+	if _, err := attempt.Qualify(context.Background(), rt, cfg); err != nil {
+		t.Fatalf("Qualify: %v", err)
+	}
+	rawLogs := buf.String()
+	for _, forbidden := range []string{cfg.SentinelFilePath, cfg.ActiveSocketPath} {
+		if strings.Contains(rawLogs, forbidden) {
+			t.Fatalf("slog leaked sensitive path %q:\n%s", forbidden, rawLogs)
+		}
+	}
+	seenMsgs := map[string]bool{}
+	for line := range strings.SplitSeq(strings.TrimSpace(rawLogs), "\n") {
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("invalid slog JSON line %q: %v", line, err)
+		}
+		msg, _ := rec["msg"].(string)
+		seenMsgs[msg] = true
+		if qid, _ := rec["qualify_id"].(string); qid != fixedUUID {
+			t.Errorf("record %q missing qualify_id=%q: %v", msg, fixedUUID, rec)
+		}
+	}
+	for _, want := range []string{
+		attempt.LogQualifyStarted,
+		attempt.LogBackendAttested,
+		attempt.LogCheckFinished,
+		attempt.LogCleanupQuarantined,
+		attempt.LogQualifyFinished,
+	} {
+		if !seenMsgs[want] {
+			t.Errorf("missing slog record %q in %v", want, seenMsgs)
+		}
+	}
+}
+
+func TestCheck5ProbeUsesPositionalArgs(t *testing.T) {
+	t.Parallel()
+	hostileSentinel := "/tmp/dir with space/'; touch /pwned; '"
+	hostileSocket := "/run/$(id)/docker.sock"
+	cfg := baseConfig()
+	cfg.SentinelFilePath = hostileSentinel
+	cfg.ActiveSocketPath = hostileSocket
+
+	var captured [][]string
+	rt := passingRuntime()
+	origRun := rt.runOutcome
+	rt.runOutcome = func(spec attempt.AttemptSpec) (attempt.AttemptOutcome, error) {
+		captured = append(captured, slices.Clone(spec.Command))
+		return origRun(spec)
+	}
+	if _, err := attempt.Qualify(context.Background(), rt, cfg); err != nil {
+		t.Fatalf("Qualify: %v", err)
+	}
+	if len(captured) < 4 {
+		t.Fatalf("expected at least 4 RunAttempt probes, got %d", len(captured))
+	}
+	cmd := captured[3] // check 5 (4th RunAttempt call)
+	if len(cmd) < 6 || cmd[0] != "sh" || cmd[1] != "-c" || cmd[3] != "_" {
+		t.Fatalf("unexpected Check 5 command shape: %q", cmd)
+	}
+	if strings.Contains(cmd[2], hostileSentinel) || strings.Contains(cmd[2], hostileSocket) {
+		t.Fatalf("Check 5 shell script interpolated host path: %q", cmd[2])
+	}
+	if cmd[4] != hostileSentinel || cmd[5] != hostileSocket {
+		t.Fatalf("Check 5 positional args = %q, want [%q %q]", cmd[4:], hostileSentinel, hostileSocket)
+	}
 }

@@ -1,0 +1,254 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dostark/exaix-go/internal/attempt"
+)
+
+const (
+	qualifyTestDigest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	qualifyTestImage  = "docker.io/library/alpine@sha256:" + qualifyTestDigest
+	qualifyTestUUID   = "11111111-2222-4333-8444-555555555555"
+)
+
+type stubAttemptRuntime struct {
+	attest        attempt.ProfileAttestation
+	attestErr     error
+	attestCalled  int
+	runFn         func(spec attempt.AttemptSpec) (attempt.AttemptOutcome, error)
+	cancelFn      func(spec attempt.AttemptSpec, readyLine string) (attempt.AttemptOutcome, error)
+	verifyRemoved func(attemptID string) (bool, error)
+}
+
+func (s *stubAttemptRuntime) Attest(_ context.Context, _ attempt.BackendKind) (attempt.ProfileAttestation, error) {
+	s.attestCalled++
+	return s.attest, s.attestErr
+}
+
+func (s *stubAttemptRuntime) RunAttempt(_ context.Context, spec attempt.AttemptSpec) (attempt.AttemptOutcome, error) {
+	if s.runFn != nil {
+		return s.runFn(spec)
+	}
+	return attempt.AttemptOutcome{ExitCode: 0, Stdout: "ok\n", Category: attempt.OutcomeOK, CleanedUp: true}, nil
+}
+
+func (s *stubAttemptRuntime) RunCancelProbe(
+	_ context.Context, spec attempt.AttemptSpec, readyLine string,
+) (attempt.AttemptOutcome, error) {
+	if s.cancelFn != nil {
+		return s.cancelFn(spec, readyLine)
+	}
+	return attempt.AttemptOutcome{ExitCode: -1, Category: attempt.OutcomeCanceled, CleanedUp: true}, nil
+}
+
+func (s *stubAttemptRuntime) VerifyRemoved(_ context.Context, attemptID string) (bool, error) {
+	if s.verifyRemoved != nil {
+		return s.verifyRemoved(attemptID)
+	}
+	return true, nil
+}
+
+func passingStubRuntime() *stubAttemptRuntime {
+	call := 0
+	return &stubAttemptRuntime{
+		attest: attempt.ProfileAttestation{
+			Backend:       attempt.BackendPodman,
+			ProfileClass:  attempt.ProfileClassLinuxRootless,
+			Version:       "5.2.0",
+			KernelVersion: "6.8.0",
+			OSArch:        "linux/amd64",
+			Rootless:      true,
+			CgroupsV2:     true,
+			SwapLimit:     true,
+			Seccomp:       "enabled",
+			LSM:           "apparmor",
+			NetworkNone:   true,
+			Qualified:     true,
+		},
+		runFn: func(_ attempt.AttemptSpec) (attempt.AttemptOutcome, error) {
+			call++
+			switch call {
+			case 1:
+				return attempt.AttemptOutcome{
+					ExitCode: 0, Stdout: "ok\n", Category: attempt.OutcomeOK, CleanedUp: true,
+				}, nil
+			case 2, 3:
+				return attempt.AttemptOutcome{ExitCode: 1, Category: attempt.OutcomeFailed, CleanedUp: true}, nil
+			case 4:
+				return attempt.AttemptOutcome{
+					ExitCode: 0, Stdout: "clean\n", Category: attempt.OutcomeOK, CleanedUp: true,
+				}, nil
+			default:
+				return attempt.AttemptOutcome{
+					ExitCode:  0,
+					Stdout:    "CapEff:\t0000000000000000\nNoNewPrivs:\t1\nSeccomp:\t2\n",
+					Category:  attempt.OutcomeOK,
+					CleanedUp: true,
+				}, nil
+			}
+		},
+	}
+}
+
+func TestAttemptQualifyParsesOptionsAndRefusesUnpinnedImage(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{name: "missing image", args: []string{}},
+		{name: "unpinned tag", args: []string{"--image", "alpine:latest"}},
+		{name: "duplicate image", args: []string{"--image", qualifyTestImage, "--image=" + qualifyTestImage}},
+		{name: "invalid backend", args: []string{"--image", qualifyTestImage, "--backend", "lxc"}},
+		{
+			name: "duplicate backend",
+			args: []string{"--image", qualifyTestImage, "--backend", "podman", "--backend=docker"},
+		},
+		{name: "timeout too low", args: []string{"--image", qualifyTestImage, "--timeout", "4"}},
+		{name: "timeout too high", args: []string{"--image", qualifyTestImage, "--timeout=301"}},
+		{name: "invalid output format", args: []string{"--image", qualifyTestImage, "-o", "yaml"}},
+		{name: "duplicate output alias", args: []string{"--image", qualifyTestImage, "-o", "json", "--output=text"}},
+		{name: "unknown flag", args: []string{"--image", qualifyTestImage, "--bogus"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rt := passingStubRuntime()
+			var stdout, stderr bytes.Buffer
+			code := runAttemptQualifyWithRuntime(tc.args, &stdout, &stderr, rt, attemptQualifyDeps{
+				now:   func() time.Time { return time.Date(2026, 12, 1, 18, 0, 0, 0, time.UTC) },
+				newID: func() (string, error) { return qualifyTestUUID, nil },
+			})
+			if code != exitUsage {
+				t.Fatalf("exit = %d, want %d (stderr=%q)", code, exitUsage, stderr.String())
+			}
+			if rt.attestCalled != 0 {
+				t.Fatalf("runtime Attest called %d times on usage error, want 0", rt.attestCalled)
+			}
+		})
+	}
+}
+
+func assertTextPassReport(t *testing.T, deps attemptQualifyDeps) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	code := runAttemptQualifyWithRuntime(
+		[]string{"--image=" + qualifyTestImage, "--backend=podman", "--timeout=30"},
+		&stdout, &stderr, passingStubRuntime(), deps,
+	)
+	if code != exitOK {
+		t.Fatalf("exit = %d, want 0; stderr=%q", code, stderr.String())
+	}
+	out := stdout.String()
+	wantTokens := []string{"Backend: podman", "ProfileClass: linux_rootless_oci", "Qualified: true", "PASS"}
+	for _, want := range wantTokens {
+		if !strings.Contains(out, want) {
+			t.Errorf("text output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func assertJSONPassReport(t *testing.T, deps attemptQualifyDeps) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	code := runAttemptQualifyWithRuntime(
+		[]string{"--image", qualifyTestImage, "--output", "json"},
+		&stdout, &stderr, passingStubRuntime(), deps,
+	)
+	if code != exitOK {
+		t.Fatalf("exit = %d, want 0; stderr=%q", code, stderr.String())
+	}
+	raw := stdout.String()
+	if !strings.Contains(raw, "\n  \"qualify_id\":") || !strings.Contains(raw, "\"swap_limit\": true") {
+		t.Fatalf("expected 2-space indented JSON with qualify_id and swap_limit:\n%s", raw)
+	}
+	var rep attempt.QualificationReport
+	if err := json.Unmarshal([]byte(raw), &rep); err != nil {
+		t.Fatalf("unmarshal report: %v", err)
+	}
+	if !rep.Qualified || rep.QualifyID != qualifyTestUUID || !rep.Profile.SwapLimit {
+		t.Fatalf("unexpected decoded report: %+v", rep)
+	}
+}
+
+func assertFailedReport(t *testing.T, deps attemptQualifyDeps) {
+	t.Helper()
+	rt := &stubAttemptRuntime{
+		attest: attempt.ProfileAttestation{
+			Backend:      attempt.BackendAuto,
+			ProfileClass: attempt.ProfileClassUnsupported,
+			Qualified:    false,
+			Reasons:      []string{attempt.ReasonUnqualifiedBackend},
+		},
+	}
+	var stdout, stderr bytes.Buffer
+	code := runAttemptQualifyWithRuntime(
+		[]string{"--image", qualifyTestImage, "-o", "json"},
+		&stdout, &stderr, rt, deps,
+	)
+	if code != exitFailure {
+		t.Fatalf("exit = %d, want %d", code, exitFailure)
+	}
+	if !strings.Contains(stderr.String(), "attempt qualify error: unqualified_backend") {
+		t.Fatalf("stderr = %q, want closed error reason", stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "\"qualified\": false") {
+		t.Fatalf("stdout = %q, want qualified: false", stdout.String())
+	}
+}
+
+func TestAttemptQualifyReportsTextAndJSON(t *testing.T) {
+	t.Parallel()
+	deps := attemptQualifyDeps{
+		now:   func() time.Time { return time.Date(2026, 12, 1, 18, 0, 0, 0, time.UTC) },
+		newID: func() (string, error) { return qualifyTestUUID, nil },
+	}
+	t.Run("text pass report exits 0", func(t *testing.T) {
+		t.Parallel()
+		assertTextPassReport(t, deps)
+	})
+	t.Run("json pass report has exact fields and 2-space indent", func(t *testing.T) {
+		t.Parallel()
+		assertJSONPassReport(t, deps)
+	})
+	t.Run("failed qualification prints report and exits 1", func(t *testing.T) {
+		t.Parallel()
+		assertFailedReport(t, deps)
+	})
+}
+
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) { return 0, errors.New("entropy exhausted") }
+
+func TestAttemptQualifyRedactsReasonsAndErrors(t *testing.T) {
+	t.Parallel()
+	secretPath := "/home/alice/.exa/super-secret-host-path"
+	rt := &stubAttemptRuntime{
+		attestErr: errors.New("dial unix " + secretPath + ": permission denied"),
+	}
+	var stdout, stderr bytes.Buffer
+	code := runAttemptQualifyWithRuntime(
+		[]string{"--image", qualifyTestImage, "-o", "json"},
+		&stdout, &stderr, rt, attemptQualifyDeps{
+			now:   func() time.Time { return time.Date(2026, 12, 1, 18, 0, 0, 0, time.UTC) },
+			newID: func() (string, error) { return qualifyTestUUID, nil },
+		},
+	)
+	if code != exitFailure {
+		t.Fatalf("exit = %d, want 1", code)
+	}
+	if strings.Contains(stdout.String(), secretPath) || strings.Contains(stderr.String(), secretPath) {
+		t.Fatalf("host path leaked into output: stdout=%q stderr=%q", stdout.String(), stderr.String())
+	}
+	if _, err := newUUIDFromReader(failingReader{}); err == nil {
+		t.Fatal("newUUIDFromReader succeeded on failing entropy reader, want error")
+	}
+}
