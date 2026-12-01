@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/url"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 const (
@@ -272,6 +274,143 @@ func queryTableOrder() map[string][]string {
 	}
 }
 
+func queryExpectedArgv() map[string][]string {
+	return map[string][]string{
+		"list.default":            {"log", "list"},
+		"list.limit-2":            {"log", "list", "--limit", "2"},
+		"list.trace-tie":          {"log", "list", "--filter", "trace_id=shared"},
+		"list.trace-tie-limit":    {"log", "list", "--filter", "trace_id=shared", "--limit", "1"},
+		"list.action":             {"log", "list", "--filter", "action_type=request.created"},
+		"list.bare":               {"log", "list", "--filter", "request.created"},
+		"list.actor":              {"log", "list", "--actor", "alpha"},
+		"list.target":             {"log", "list", "--target", "a"},
+		"list.and":                {"log", "list", "--filter", "trace_id=shared", "--filter", "actor=beta"},
+		"list.repeat":             {"log", "list", "--filter", "trace_id=other", "--filter", "trace_id=shared"},
+		"list.extra-equals":       {"log", "list", "--filter", "target=a=b"},
+		"list.filter-first":       {"log", "list", "--filter", "actor=beta", "--actor", "alpha"},
+		"list.standalone-first":   {"log", "list", "--actor", "alpha", "--filter", "actor=beta"},
+		"list.none-json":          {"log", "list", "--filter", "trace_id=absent", "-o", "json"},
+		"list.ascii-json":         {"log", "list", "--filter", "action_type=request.created", "-o", "json"},
+		"list.unicode-json":       {"log", "list", "--filter", "action_type=daemon.ready", "-o", "json"},
+		"list.render-divergences": {"log", "list"},
+		"wait.rowid": {
+			"log", "wait", "--event", "request.completed", "--since-rowid", "1", "--timeout", "1",
+		},
+		"wait.equal-rowid": {
+			"log", "wait", "--event", "request.completed", "--since-rowid", "2", "--timeout", "1",
+		},
+		"wait.timestamp": {
+			"log", "wait", "--event", "plan.approved", "--since", queryTime + ".001Z", "--timeout", "1",
+		},
+		"wait.both": {
+			"log", "wait", "--event", "request.completed", "--since", queryTime + ".003Z",
+			"--since-rowid", "1", "--timeout", "1",
+		},
+		"wait.two-events": {
+			"log", "wait", "--event", "request.completed", "--event", "daemon.ready",
+			"--since-rowid", "2", "--timeout", "1", "-o", "jsonl",
+		},
+		"wait.earliest": {
+			"log", "wait", "--event", "request.completed", "--event", "request.created",
+			"--since-rowid", "0", "--timeout", "1",
+		},
+		"wait.timeout": {"log", "wait", "--event", "absent.event", "--since-rowid", "0", "--timeout", "1"},
+		"wait.legacy-timestamp": {
+			"log", "wait", "--event", "legacy.clock", "--since", "2026-01-01T00:30:00.000Z", "--timeout", "1",
+		},
+	}
+}
+
+func queryExpectedDifferences() map[string][]string {
+	const tie = "rowid-descending-ties"
+	const render = "go-table-cells"
+	return map[string][]string{
+		"list.default":            {tie, render},
+		"list.limit-2":            {tie, render},
+		"list.trace-tie":          {tie, render},
+		"list.trace-tie-limit":    {tie, render},
+		"list.action":             {},
+		"list.bare":               {},
+		"list.actor":              {render},
+		"list.target":             {},
+		"list.and":                {render},
+		"list.repeat":             {tie, render},
+		"list.extra-equals":       {},
+		"list.filter-first":       {render},
+		"list.standalone-first":   {render},
+		"list.none-json":          {},
+		"list.ascii-json":         {},
+		"list.unicode-json":       {},
+		"list.render-divergences": {tie, render},
+		"wait.rowid":              {},
+		"wait.equal-rowid":        {},
+		"wait.timestamp":          {},
+		"wait.both":               {},
+		"wait.two-events":         {},
+		"wait.earliest":           {},
+		"wait.timeout":            {},
+		"wait.legacy-timestamp":   {"sqlite-default-utc-timestamp"},
+	}
+}
+
+func queryPinnedCells() map[string][]string {
+	long := strings.Repeat("x", queryLongTarget)
+	return map[string][]string{
+		"q1": {queryTime + ".001Z", "request.created", "alpha", "shared", "a", "-"},
+		"q2": {queryTime + ".001Z", "request.completed", "-", "shared", "a=b", "$0.007813"},
+		"q3": {queryTime + ".002Z", "plan.approved", "planner", "other", "-", "-"},
+		"q4": {queryTime + ".003Z", "daemon.ready", "alpha", "other", long + "\ufffd", "$0.012500"},
+		"q5": {queryTime + ".003Z", "request.failed", "beta", "differen", long, "-"},
+		"q6": {queryLegacyTime, "legacy.clock", "alpha", "legacy", "legacy", "-"},
+	}
+}
+
+func queryTableStarts(header string) (starts []int) {
+	names := []string{"Timestamp", "Action", "Agent", "Trace", "Target", "Cost"}
+	starts = make([]int, len(names))
+	for index, name := range names {
+		starts[index] = strings.Index(header, name)
+	}
+	return starts
+}
+
+func queryTableCells(header, line string) []string {
+	starts := queryTableStarts(header)
+	cells := make([]string, len(starts))
+	rest := line
+	for index := range starts {
+		width := 0
+		if index+1 < len(starts) {
+			width = starts[index+1] - starts[index]
+		}
+		if width <= 0 {
+			cells[index] = strings.TrimSpace(rest)
+			continue
+		}
+		cell, remaining := queryTakeUnits(rest, width)
+		cells[index] = strings.TrimSpace(cell)
+		rest = remaining
+	}
+	return cells
+}
+
+func queryTakeUnits(text string, units int) (cell, rest string) {
+	count := 0
+	for index := 0; index < len(text); {
+		if count == units {
+			return text[:index], text[index:]
+		}
+		char, size := utf8.DecodeRuneInString(text[index:])
+		width := 1
+		if char > 0xffff {
+			width = 2
+		}
+		count += width
+		index += size
+	}
+	return text, ""
+}
+
 func queryVerifyTable(item queryRecordedCase, order []string) error {
 	cells := queryWantCells()
 	want := make([][]string, 0, len(order))
@@ -285,10 +424,10 @@ func queryVerifyTable(item queryRecordedCase, order []string) error {
 	if item.Pinned.ExitCode != 0 || item.Pinned.Stderr != "" || !strings.HasSuffix(item.Pinned.Stdout, "\n") {
 		return errors.New("pinned table capture failed")
 	}
-	return queryVerifyPinnedTable(item, order, cells)
+	return queryVerifyPinnedTable(item, order)
 }
 
-func queryVerifyPinnedTable(item queryRecordedCase, order []string, cells map[string][]string) error {
+func queryVerifyPinnedTable(item queryRecordedCase, order []string) error {
 	switch item.ID {
 	case "list.trace-tie", "list.repeat":
 		order = []string{"q1", "q2"}
@@ -299,10 +438,11 @@ func queryVerifyPinnedTable(item queryRecordedCase, order []string, cells map[st
 	if len(lines) != len(order)+1 || !strings.HasPrefix(lines[0], "Timestamp") {
 		return errors.New("pinned table row count or header differs")
 	}
-	for i, id := range order {
-		action := cells[id][1]
-		if !strings.Contains(lines[i+1], " "+action+" ") {
-			return fmt.Errorf("pinned table row %d lacks action %q", i+1, action)
+	pinned := queryPinnedCells()
+	for index, id := range order {
+		got := queryTableCells(lines[0], lines[index+1])
+		if want := pinned[id]; !slices.Equal(got, want) {
+			return fmt.Errorf("pinned table row %d differs: got %q, want %q", index+1, got, want)
 		}
 	}
 	return nil
@@ -392,12 +532,13 @@ func queryVerifyWait(item queryRecordedCase, want queryOutput) error {
 }
 
 func queryVerifyCase(item queryRecordedCase, rows []queryFixtureRow) error {
-	verb := "list"
-	if strings.HasPrefix(item.ID, "wait.") {
-		verb = queryWaitKind
-	}
-	if len(item.Argv) < 2 || item.Argv[0] != "log" || item.Argv[1] != verb || slices.Contains(item.Argv, "--db") {
+	wantArgv, ok := queryExpectedArgv()[item.ID]
+	if !ok || !slices.Equal(item.Argv, wantArgv) {
 		return errors.New("query case argv differs")
+	}
+	wantDiff, ok := queryExpectedDifferences()[item.ID]
+	if !ok || !slices.Equal(item.Differences, wantDiff) {
+		return errors.New("query case differences differ")
 	}
 	if order, ok := queryTableOrder()[item.ID]; ok {
 		return queryVerifyTable(item, order)
@@ -418,6 +559,9 @@ func queryVerifyCase(item queryRecordedCase, rows []queryFixtureRow) error {
 }
 
 func queryVerifyCases(raw []byte, rows []queryFixtureRow) error {
+	if err := queryRejectDuplicateKeys(raw); err != nil {
+		return err
+	}
 	var cases []queryRecordedCase
 	if err := json.Unmarshal(raw, &cases); err != nil {
 		return err
@@ -441,6 +585,76 @@ func queryVerifyCases(raw []byte, rows []queryFixtureRow) error {
 		}
 	}
 	return nil
+}
+
+type queryKeyFrame struct {
+	object    bool
+	seen      map[string]bool
+	expectKey bool
+}
+
+func queryRejectDuplicateKeys(raw []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	var stack []*queryKeyFrame
+	for {
+		token, err := decoder.Token()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		stack, err = queryRejectToken(stack, token)
+		if err != nil {
+			return err
+		}
+	}
+}
+
+func queryRejectToken(stack []*queryKeyFrame, token json.Token) ([]*queryKeyFrame, error) {
+	if delim, ok := token.(json.Delim); ok {
+		return queryKeyDelimiter(stack, delim), nil
+	}
+	key, isString := token.(string)
+	if !isString || len(stack) == 0 {
+		queryRejectParentObject(stack)
+		return stack, nil
+	}
+	frame := stack[len(stack)-1]
+	if !frame.object || !frame.expectKey {
+		if frame.object {
+			frame.expectKey = true
+		}
+		return stack, nil
+	}
+	if frame.seen[key] {
+		return stack, fmt.Errorf("duplicate key %q", key)
+	}
+	frame.seen[key] = true
+	frame.expectKey = false
+	return stack, nil
+}
+
+func queryKeyDelimiter(stack []*queryKeyFrame, delim json.Delim) []*queryKeyFrame {
+	switch delim {
+	case '{':
+		return append(stack, &queryKeyFrame{object: true, seen: map[string]bool{}, expectKey: true})
+	case '[':
+		return append(stack, &queryKeyFrame{})
+	default:
+		stack = stack[:len(stack)-1]
+		queryRejectParentObject(stack)
+		return stack
+	}
+}
+
+func queryRejectParentObject(stack []*queryKeyFrame) {
+	if len(stack) == 0 {
+		return
+	}
+	if frame := stack[len(stack)-1]; frame.object {
+		frame.expectKey = true
+	}
 }
 
 func verifyJournalQueryFixture(ctx context.Context, dir string) error {
@@ -484,6 +698,35 @@ func refreshQueryDigests(t *testing.T, dir, name string) {
 	}
 }
 
+func changeQueryCase(t *testing.T, dir, id string, change func(*queryRecordedCase)) {
+	t.Helper()
+	path := filepath.Join(dir, queryCasesFile)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []queryRecordedCase
+	if err = json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for index := range cases {
+		if cases[index].ID != id {
+			continue
+		}
+		change(&cases[index])
+		updated, err := json.MarshalIndent(cases, "", queryIndent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(path, append(updated, '\n'), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		refreshQueryDigests(t, dir, queryCasesFile)
+		return
+	}
+	t.Fatalf("query case %s is missing", id)
+}
+
 func queryFixtureFileCases() map[string]tamperCase {
 	modify := func(name, old, updated string, refresh bool) func(*testing.T, string) {
 		return func(t *testing.T, dir string) {
@@ -511,6 +754,43 @@ func queryFixtureFileCases() map[string]tamperCase {
 		},
 		"escaping path": {modify(queryManifestFile, queryCasesFile, "../"+queryCasesFile, false), "digest differs"},
 		"absolute path": {modify(queryManifestFile, queryCasesFile, "/"+queryCasesFile, false), "digest differs"},
+		"changed argv": {
+			func(t *testing.T, dir string) {
+				t.Helper()
+				changeQueryCase(t, dir, "list.actor", func(item *queryRecordedCase) {
+					item.Argv = []string{"log", "list", "--actor", "beta"}
+				})
+			},
+			"query case argv differs",
+		},
+		"changed differences": {
+			func(t *testing.T, dir string) {
+				t.Helper()
+				changeQueryCase(t, dir, "list.default", func(item *queryRecordedCase) {
+					item.Differences = []string{"rowid-descending-ties"}
+				})
+			},
+			"query case differences differ",
+		},
+		"changed pinned cell": {
+			func(t *testing.T, dir string) {
+				t.Helper()
+				changeQueryCase(t, dir, "list.actor", func(item *queryRecordedCase) {
+					item.Pinned.Stdout = strings.Replace(item.Pinned.Stdout, "$0.012500", "$0.012499", 1)
+				})
+			},
+			"pinned table row",
+		},
+		"duplicate key": {
+			func(t *testing.T, dir string) {
+				t.Helper()
+				changeQueryCase(t, dir, "list.actor", func(*queryRecordedCase) {})
+				replaceInFile(t, filepath.Join(dir, queryCasesFile),
+					`"id": "list.actor"`, `"id": "list.actor",`+"\n"+`    "id": "list.actor"`)
+				refreshQueryDigests(t, dir, queryCasesFile)
+			},
+			"duplicate key",
+		},
 	}
 }
 
