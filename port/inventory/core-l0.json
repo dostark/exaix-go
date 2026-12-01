@@ -14896,7 +14896,7 @@
       "kind": "data_type",
       "class": "move",
       "factory_concept": "data contract",
-      "reason": "Parameter of the database service; it moves with that service.",
+      "reason": "List ports exact traceId, actionType, actor and target with a bounded limit (TestLogListFiltersMatchPinnedCases). agentRole, list since, payload LIKE, distinct, count and general orConditions move with the database service.",
       "callers": [
         "packages/storage-sqlite/src/database_service.ts",
         "packages/routing/src/agent_role_performance_repository.ts",

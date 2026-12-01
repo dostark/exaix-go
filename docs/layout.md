@@ -168,8 +168,12 @@ in the qualification tool and in `cmd/exaix` test setup. They refuse it in the r
 `AppendInputs`, `Append` and `WithWriteTx`. `l1` declares `JournalReader`, `JournalAppender`, `JournalTx`,
 `JournalWriter` and `AuditSink`, and the store implements them. A host passes a `*slog.Logger` in the options.
 
-`OpenQuery` admits and lists through one reserved read-only connection. The command renders the row
-projection. The writer owns journal creation and recovery.
+`OpenQuery` admits the schema and reserves the same SQLite connection until close. It uses
+`mode=ro`, `query_only(1)` and `trusted_schema(0)`. `QueryStore.List` returns the bounded
+activity projection. `HeadSequence` reads the last committed rowid, and `FirstEvent` reads
+the earliest committed action above a rowid or UTC timestamp cursor. The command owns
+output, deadlines and retry timing. It opens again after observing an absent file or an
+empty schema. The writer owns journal creation and recovery.
 
 Factory events enter the journal only through `JournalTx.AppendFactoryEvents`, which binds the transaction to
 one run and refuses a second consumption of a decision. The store does not guard approval grants.

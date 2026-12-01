@@ -386,11 +386,16 @@ In `key=value=rest`, the filter uses `value`. Action filters reject `%`.
 
 The default table shows timestamp, action, agent, trace, target and cost. It uses
 the actor when the agent role is empty, cleans terminal controls before truncation, and
-shows up to 8 trace characters and 30 target characters. Costs greater than zero use
-six decimal places. An empty result still prints the header.
+shows up to 8 trace characters and 30 target characters with a hard cut. It shows
+missing cells as `-` and uses six decimal places for costs greater than zero. An
+empty result still prints the header.
 
-JSON shows the full values, including the payload as text and nullable fields as
-`null`. Legacy NULL token counts appear as zero. An empty result is `[]`.
+JSON prints an array with two-space indentation and a final newline. The fields
+are `id`, `trace_id`, `actor`, `actor_type`, `agent_role`, `runner_kind`,
+`action_type`, `target`, `payload`, `prompt_tokens`, `completion_tokens`,
+`cost_usd` and `timestamp`. It keeps the full text, including the payload as a
+string, and uses `null` for nullable fields. Legacy NULL token counts appear
+as zero. An empty result is `[]`.
 
 The command expects a trusted, stable directory. It accepts a stable ancestor link
 and refuses a link at the database file itself. SQLite may create or use `-wal` and
@@ -417,7 +422,22 @@ directory as for [Journal list](#journal-list).
 
 ```bash
 exaix exactl log wait --db .exa/journal.db --event plan.approved --since-rowid 0
+exaix exactl log wait --db .exa/journal.db --event plan.approved --since-rowid 0 -o jsonl
 ```
+
+The first command prints `Journal event present: plan.approved`. The second
+prints `{"type":"journal.event","action_type":"plan.approved"}` followed by a
+newline.
+
+```bash
+exaix exactl log wait --db .exa/journal.db --event example.absent --timeout 1
+exaix exactl log wait --db .exa/foreign.db --event plan.approved --timeout 1
+```
+
+If no event named `example.absent` arrives, the first command exits 124 with
+`Timeout after 1s waiting for journal event: example.absent` on standard error.
+If `.exa/foreign.db` contains an unrelated schema, the second exits 1 with
+`journal store error: not_journal` on standard error.
 
 Supply one or more exact `--event` values. Any of up to 32 entries can match.
 Each name can contain up to 256 UTF-8 bytes and must contain non-whitespace text
@@ -428,7 +448,8 @@ timestamp and timezone. Both cursors exclude equality. When both are supplied,
 the rowid cursor takes precedence. The timestamp cursor converts to UTC
 milliseconds and compares stored UTC millisecond timestamps and the SQLite
 default UTC format `YYYY-MM-DD HH:MM:SS`. Rows with other stored timestamp
-formats or invalid dates cannot match the timestamp cursor.
+formats or invalid dates cannot match the timestamp cursor. An offset that
+moves the cursor past year 9999 in UTC leaves no matching stored timestamp.
 
 With no cursor, the command starts above the latest committed row at the first
 successful read of an existing journal. If the file is absent or has an empty
@@ -450,7 +471,8 @@ filesystem call can delay the exit until the call returns.
 | 130 | Prints nothing on SIGINT or SIGTERM on Unix, or Control-C or Control-Break on Windows. |
 
 Use `-o text` or `--output=text` for the default output. For more than one
-action, the timeout lists the distinct names in argument order.
+action, the timeout lists the distinct names in argument order. Windows shutdown
+and forced termination carry no exit-status guarantee.
 
 ## Journal verify
 
