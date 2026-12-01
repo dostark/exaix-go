@@ -43,7 +43,7 @@ const (
 )
 
 // logVerifyWords are the arguments that select the journal verification.
-func logVerifyWords() []string { return []string{exactlWord, "log", "verify"} }
+func logVerifyWords() []string { return []string{exactlWord, logCommandWord, "verify"} }
 
 func isLogVerify(args []string) bool {
 	words := logVerifyWords()

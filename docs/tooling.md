@@ -409,6 +409,42 @@ Contention gives `busy`. A hot rollback journal or a directory that cannot suppl
 required side files gives `open_failed`. To recover a hot rollback journal, run
 [`log verify`](#journal-verify), which also appends its verification outcome.
 
+## Journal wait
+
+`exaix exactl log wait` waits for the earliest committed matching action above
+a cursor, in rowid order. Use the same explicit `--db` path and trusted
+directory as for [Journal list](#journal-list).
+
+```bash
+exaix exactl log wait --db .exa/journal.db --event plan.approved --since-rowid 0
+```
+
+Supply one or more exact `--event` values. Any of up to 32 entries can match.
+Each name can contain up to 256 UTF-8 bytes and must contain non-whitespace text
+and no control characters. Equal names count once in the timeout message.
+
+Use `--since-rowid` with a nonnegative integer or `--since` with an RFC3339
+timestamp and timezone. Both cursors exclude equality. When both are supplied,
+the rowid cursor takes precedence. The timestamp cursor converts to UTC
+milliseconds and compares stored UTC millisecond timestamps and the SQLite
+default UTC format `YYYY-MM-DD HH:MM:SS`. Rows with other stored timestamp
+formats or invalid dates cannot match the timestamp cursor.
+
+Use `--timeout` with an integer from 1 to 3,600 seconds. The default is 30 seconds.
+That budget includes opening, reading and retrying contention. A synchronous
+filesystem call can delay the exit until the call returns.
+
+| Exit | Result |
+| --- | --- |
+| 0 | Prints `Journal event present: <action>` or, with `-o jsonl`, one object with `type: journal.event` and `action_type`. |
+| 1 | Prints one `journal store error: <kind>` line to standard error. |
+| 2 | Prints a usage error before opening the database. |
+| 124 | Prints `Timeout after <seconds>s waiting for journal event: <actions>` to standard error. |
+| 130 | Prints nothing on SIGINT or SIGTERM on Unix, or Control-C or Control-Break on Windows. |
+
+Use `-o text` or `--output=text` for the default output. For more than one
+action, the timeout lists the distinct names in argument order.
+
 ## Journal verify
 
 `exaix exactl log verify --db <path>` verifies one journal file and appends the outcome. The path can be

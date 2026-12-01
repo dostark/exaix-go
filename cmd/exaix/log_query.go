@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"os/signal"
 	"regexp"
 	"slices"
 	"strconv"
@@ -19,6 +20,7 @@ import (
 const (
 	logListUsage = "exaix exactl log list --db <path> [--filter <filter>] [--actor <actor>] [--target <target>] " +
 		"[-n <limit>] [-o table|json]"
+	logCommandWord  = "log"
 	logListWord     = "list"
 	listTable       = "table"
 	listJSON        = "json"
@@ -57,7 +59,7 @@ type logListOptions struct {
 	filter journalstore.ActivityFilter
 }
 
-func logListWords() []string { return []string{exactlWord, "log", logListWord} }
+func logListWords() []string { return []string{exactlWord, logCommandWord, logListWord} }
 
 func isLogList(args []string) bool {
 	words := logListWords()
@@ -94,6 +96,19 @@ func runLogList(args []string, stdout, stderr io.Writer) int {
 		return exitFailure
 	}
 	return exitOK
+}
+
+// runLogWait waits for a committed event within one signal-aware time budget.
+func runLogWait(args []string, stdout, stderr io.Writer) int {
+	opts, ok := parseLogWait(args)
+	if !ok {
+		return writeLine(stderr, "usage: "+logWaitUsage, exitUsage)
+	}
+	signals, stop := signal.NotifyContext(context.Background(), logWaitSignals()...)
+	defer stop()
+	ctx, cancel := context.WithTimeout(signals, opts.timeout)
+	defer cancel()
+	return executeLogWait(signals, ctx, opts, defaultWaitHooks(), stdout, stderr)
 }
 
 func parseLogList(args []string) (logListOptions, bool) {

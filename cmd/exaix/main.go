@@ -22,7 +22,8 @@ const (
 		"       exaix exactl config check-file <path>\n" +
 		"       exaix exactl factory fold <snapshot.json>\n" +
 		"       exaix exactl log verify --db <path>\n" +
-		"       " + logListUsage
+		"       " + logListUsage + "\n" +
+		"       " + logWaitUsage
 )
 
 func main() {
@@ -39,6 +40,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	if isLogList(args) {
 		return runLogList(args[len(logListWords()):], stdout, stderr)
+	}
+	if isLogWait(args) {
+		return runLogWait(args[len(logWaitWords()):], stdout, stderr)
 	}
 	if isLogVerify(args) {
 		return runLogVerify(args[len(logVerifyWords()):], stdout, stderr)

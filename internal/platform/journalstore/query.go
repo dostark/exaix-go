@@ -144,12 +144,16 @@ func (s *QueryStore) List(ctx context.Context, filter ActivityFilter) ([]Activit
 	}
 	rows, err := s.readActivity(ctx, filter)
 	if err != nil {
-		if unusableQueryConnection(err) {
-			_ = s.Close()
-		}
-		return nil, queryFailure(ctx, err, StoreNotJournal)
+		return nil, s.readFailure(ctx, err)
 	}
 	return rows, nil
+}
+
+func (s *QueryStore) readFailure(ctx context.Context, err error) error {
+	if unusableQueryConnection(err) {
+		_ = s.Close()
+	}
+	return queryFailure(ctx, err, StoreNotJournal)
 }
 
 func listActivitySQL(filter ActivityFilter) (query string, args []any) {
