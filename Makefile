@@ -75,7 +75,7 @@ inventory-close:
 	@set -eu; \
 	tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT INT TERM; \
 	GOWORK=off $(GO) run ./tools/conformance --receipt testdata/conformance/core-l1 > "$$tmp/replay.json"; \
-	GOWORK=off $(GO) test -json -count=1 ./internal/core/l1 ./internal/core/l0 ./internal/schemas > "$$tmp/tests.json" || { cat "$$tmp/tests.json"; exit 1; }; \
+	GOWORK=off $(GO) test -json -count=1 ./internal/core/l1 ./internal/core/l0 ./internal/schemas ./internal/platform/configstore > "$$tmp/tests.json" || { cat "$$tmp/tests.json"; exit 1; }; \
 	GOWORK=off $(GO) run ./tools/inventory -mode=close -inventory=port/inventory/core-l1.json -exports=port/inventory/core-l1_exports.json -core-l1-evidence=port/inventory/core_l1_evidence.json -replay-receipt="$$tmp/replay.json" -core-l1-manifest=testdata/conformance/core-l1/suite.json -core-l1-assertions="$$tmp/tests.json" -results=port/inventory/core_l1_specs.json
 
 parsers:

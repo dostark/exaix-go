@@ -177,7 +177,7 @@
       "table": "config_overrides",
       "class": "move",
       "owner": "packages/core",
-      "reason": "config.db stays with the config store in the storage-sqlite port",
+      "reason": "Go reads latest and history. Stage 4 storage owns schema lifecycle and mutation.",
       "step": 0,
       "target_phase": "stage-4-storage-sqlite",
       "source": "packages/core/src/config/db.ts"

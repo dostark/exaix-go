@@ -208,6 +208,7 @@ func coreL1CloseFixture(t *testing.T) (inventory, context) {
 		filepath.Join(root, "internal", "core", "l1"),
 		filepath.Join(root, "internal", "core", "l0"),
 		filepath.Join(root, "internal", "schemas"),
+		filepath.Join(root, "internal", "platform", "configstore"),
 	}, ",")
 	ctx, err := loadContext(paths)
 	if err != nil {
@@ -349,5 +350,56 @@ func TestMentionsTargetRejectsCommentsAndStringLiterals(t *testing.T) {
 	}
 	if !testMentionsTarget(`{ _, _ = l1.LoadConfigFile(nil, nil) }`, "l1.LoadConfigFile") {
 		t.Fatal("testMentionsTarget rejected a real identifier reference")
+	}
+}
+
+func TestConfigInventoryClosesOnlyReadSlice(t *testing.T) {
+	inv, ctx := coreL1CloseFixture(t)
+	const configModule = "packages/core/src/config/db.ts"
+	want := map[string]string{
+		"getEffectiveValue":    "configstore.Store.Latest",
+		"getOverrideHistory":   "configstore.Store.History",
+		"IConfigOverrideEntry": "configstore.OverrideRow",
+	}
+	checkConfigInventorySlice(t, inv, configModule, want)
+	if problems := validate(inv, ctx, closeMode); len(problems) != 0 {
+		t.Fatalf("configuration read slice did not close: %v", problems)
+	}
+	t.Run("missing assertion", func(t *testing.T) {
+		candidate := ctx
+		candidate.coreL1Assertions = maps.Clone(ctx.coreL1Assertions)
+		delete(candidate.coreL1Assertions, "TestConfigLatestInventory")
+		identity := configModule + "#getEffectiveValue"
+		problems := validate(inv, candidate, closeMode)
+		if !has(problems, identity+": named assertion test must pass") {
+			t.Fatalf("missing executed receipt was accepted: %v", problems)
+		}
+	})
+	t.Run("missing evidence", func(t *testing.T) {
+		ctx.evidence.Entries = slices.DeleteFunc(ctx.evidence.Entries, func(row evidenceRow) bool {
+			return row.Module == configModule && row.Symbol == "getOverrideHistory"
+		})
+		identity := configModule + "#getOverrideHistory"
+		if problems := validate(inv, ctx, closeMode); !has(problems, identity+": has no evidence row") {
+			t.Fatalf("missing evidence row was accepted: %v", problems)
+		}
+	})
+}
+
+func checkConfigInventorySlice(t *testing.T, inv inventory, module string, want map[string]string) {
+	t.Helper()
+	got := map[string]string{}
+	for _, item := range inv.Entries {
+		if item.Module != module {
+			continue
+		}
+		if item.Class == classKeep {
+			got[item.Symbol] = item.Evidence.Target
+		} else if item.Class != "move" || item.Evidence.Phase != "stage-4-storage-sqlite" {
+			t.Errorf("%s changed owner: %s %s", item.Symbol, item.Class, item.Evidence.Phase)
+		}
+	}
+	if !maps.Equal(got, want) {
+		t.Fatalf("kept configuration symbols = %v, want %v", got, want)
 	}
 }
