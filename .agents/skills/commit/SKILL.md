@@ -62,14 +62,19 @@ Plan-step commits (phase-plan implementation)
   document, a clean worktree in each child, and an unchanged parent index. It commits the
   children, updates their gitlinks and commits the parent.
 - When the Go hooks are installed, the child `git commit` runs the Go commit-msg hook. The
-  parent commit runs the parent validator. The same message must pass both.
+  parent commit runs the parent validator. The same message must pass both. Preflight the
+  message file first with `go run ./tools/commitmsg <message-file>` inside `exaix-go` so a
+  format or `impact:`/`what:` mismatch fails immediately instead of after a child commit and
+  `make check`.
 - For a direct commit inside `exaix-go` with no plan step, omit `plan:` and let the Go
   commit-msg hook validate the message.
-- The orchestrator stores a receipt at `.git/plan-step-receipt.json` in the parent and
-  compares the message byte-for-byte. If the parent hook rejects after a child commit and
-  you change the message, reset the child or docs commit with `reset --soft HEAD~1` or
-  update the receipt message. A different message fails with "A different plan-step
-  commit is pending".
+- The orchestrator stores a receipt at `$(git rev-parse --git-path plan-step-receipt.json)`
+  in the parent (works in linked worktrees as well as `.git/`) and compares the message
+  byte-for-byte. If a hook rejects after `exaix-dev-docs` already committed and you edit the
+  message, roll back all three places before retrying: `git -C exaix-dev-docs reset --soft HEAD~1`,
+  `git reset HEAD -- exaix-dev-docs` in the parent (clears the staged gitlink that otherwise
+  fails with "Unexpected base or staged pointer"), and remove the receipt file. A different
+  message without clearing the receipt fails with "A different plan-step commit is pending".
 - Keep the message file after a failed commit. Fix the cause and rerun with the same
   bytes: the receipt then matches and needs no edit. Run the gates before the commit so
   the first run succeeds.
