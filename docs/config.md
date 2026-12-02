@@ -1,8 +1,8 @@
 # Configuration
 
 This page describes startup configuration selection, the registered settings, the redacted
-lifecycle records and the two scoped TOML writes. The command that checks one file is in
-[Tooling](tooling.md#configuration-check). The layer boundary is in
+lifecycle records and the two scoped TOML writes. Tooling shows how to [check one file](tooling.md#configuration-check) and
+[read effective values and history](tooling.md#configuration-get). The layer boundary is in
 [Layout](layout.md#configuration-files).
 
 ## Startup file selection
@@ -20,10 +20,15 @@ A relative path resolves against the startup directory. An absolute path stays a
 The startup directory and the environment are inputs. Layer 1 reads no current directory and
 no environment variable.
 
-A relative `system.root` resolves against the directory of the selected file. An absolute
-root sets `RootAbsolute` and keeps no host path. `l1.LoadConfigFile` returns the effective log
-level, the relative root and the lowercase SHA-256 of the accepted bytes. That digest is the
-startup generation.
+A relative `system.root` resolves against the directory of the selected file. The command
+canonicalizes the root and requires a readable directory. For example, with
+`system.root = "work"` in `settings/exa.config.toml`, the root is `settings/work`.
+An absent root gives `root_not_found`. An empty, inaccessible or non-directory root gives
+`root_invalid`.
+
+`l1.ActivateStartupConfig` returns the typed configuration, selected source and lowercase
+SHA-256 generation. `l1.LoadConfigFile` keeps the redacted projection used by
+`config check-file`. Read the command invocation in [Tooling](tooling.md#configuration-get).
 
 ## Registered settings
 
@@ -62,6 +67,35 @@ setting, and the registered tier when it sets one.
 `l1.ResolveGuardrailSettings` converts the resolved value to a `time.Duration`. The
 persisted override store is outside Layer 1. The caller supplies explicit overrides from its
 trusted startup binding.
+
+Numeric override text accepts surrounding spaces, a leading sign, decimal digits with an
+optional fraction, and an optional `e` or `E` exponent with a sign. For example, `+2500`
+and `25.00e+2` both resolve to 2500 milliseconds. A decimal point requires digits on each
+side. Malformed or non-finite numbers give `not_a_number`. A number below 100 or above
+60000 gives `out_of_range`. A fractional result inside the range gives `not_a_number`.
+The range and whole-number checks use the runtime's binary64 value. For example,
+`100.00000000000000001` rounds to 100 before those checks.
+
+## Durable overrides
+
+Both query commands read `<root>/.exa/config.db`. The workspace root comes from the
+selected startup file. The store location is fixed even when `[paths].runtime` names
+another directory.
+
+`config get` reads the last row for the registered key. An absent store, no matching row
+or an unset row gives the registered default. `config history` shows the raw rows newest
+first, including unset rows and values that fail the get command's numeric rules. It
+defaults to 50 rows and accepts a limit from 1 to 1000.
+
+The commands open an existing database read-only and require the UTF-8 configuration
+schema. They check the filesystem entry types, row field types, and the 16 MiB per-query
+text limit before rendering a result. The byte limit includes text after an embedded NUL.
+A hot rollback journal is refused. When the database uses WAL, SQLite may create or
+update its bookkeeping files. Reads leave the committed rows, main database and
+existing WAL frames unchanged.
+
+The error line contains a category. The prefix identifies startup (`config error`),
+store access (`config store error`) or numeric resolution (`config value error`).
 
 ## Startup records
 

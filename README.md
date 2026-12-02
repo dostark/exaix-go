@@ -15,6 +15,9 @@ validator.
 ## Commands
 
 - `exaix exactl config check-file <path>` checks one configuration file.
+- `exaix exactl config get guardrail.screen_timeout_ms` prints the effective timeout.
+- `exaix exactl config history guardrail.screen_timeout_ms` shows recent stored overrides.
+  See [configuration tooling](docs/tooling.md#configuration-get) for flags and refusal categories.
 - `exaix exactl factory fold <snapshot.json>` prints the run state and the open reachability keys of one exported snapshot. It reads one file, opens no journal database and writes nothing. [Tooling](docs/tooling.md#factory-snapshot-fold) lists the input shape, limits and status codes.
 - `exaix exactl log list --db <path>` lists the newest 50 rows from an existing journal. [Tooling](docs/tooling.md#journal-list) describes table and JSON output.
 - `exaix exactl log wait --db <path> --event <name>` waits for a committed event. [Tooling](docs/tooling.md#journal-wait) describes the cursors and exit statuses.

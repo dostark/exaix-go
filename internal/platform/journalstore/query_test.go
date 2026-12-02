@@ -19,14 +19,14 @@ const queryTestInsert = "INSERT INTO activity(id, trace_id, actor, action_type, 
 func assertQueryPragma(t *testing.T, store *QueryStore, name string, want int) {
 	t.Helper()
 	var got int
-	if err := store.conn.QueryRowContext(t.Context(), name).Scan(&got); err != nil || got != want {
+	if err := store.handle.Conn().QueryRowContext(t.Context(), name).Scan(&got); err != nil || got != want {
 		t.Fatalf("%s = %d, want %d: %v", name, got, want, err)
 	}
 }
 
 func assertReadOnlyInsert(t *testing.T, store *QueryStore) {
 	t.Helper()
-	_, err := store.conn.ExecContext(t.Context(), queryTestInsert)
+	_, err := store.handle.Conn().ExecContext(t.Context(), queryTestInsert)
 	driverErr, ok := errors.AsType[*sqlite.Error](err)
 	if !ok || driverErr.Code() != sqliteReadOnly {
 		t.Fatalf("insert returned %v, want SQLite read-only code %d", err, sqliteReadOnly)
@@ -47,15 +47,14 @@ func TestQueryStoreCannotWrite(t *testing.T) {
 			t.Fatalf("read accepted limit %d", limit)
 		}
 	}
-	store.db.SetMaxOpenConns(1)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	rows, err := store.List(ctx, ActivityFilter{Limit: 1}, ListOptions{})
-	if err != nil || len(rows) != 1 || store.db.Stats().InUse != 1 {
+	if err != nil || len(rows) != 1 {
 		t.Fatalf("list did not use the single reserved connection: %v, rows %d", err, len(rows))
 	}
 	assertReadOnlyInsert(t, store)
-	if _, err = store.conn.ExecContext(t.Context(), "PRAGMA query_only(0)"); err != nil {
+	if _, err = store.handle.Conn().ExecContext(t.Context(), "PRAGMA query_only(0)"); err != nil {
 		t.Fatal(err)
 	}
 	assertQueryPragma(t, store, "PRAGMA query_only", 0)
@@ -70,6 +69,17 @@ func TestQueryStoreCannotWrite(t *testing.T) {
 	defer func() { _ = writable.Close() }()
 	if _, err = writable.db.ExecContext(t.Context(), queryTestInsert); err != nil {
 		t.Fatalf("control insert is invalid: %v", err)
+	}
+}
+
+func TestQueryStoreCloseZeroAndNil(t *testing.T) {
+	var nilStore *QueryStore
+	if err := nilStore.Close(); err != nil {
+		t.Fatalf("nil QueryStore.Close returned %v", err)
+	}
+	var zeroStore QueryStore
+	if err := zeroStore.Close(); err != nil {
+		t.Fatalf("zero QueryStore.Close returned %v", err)
 	}
 }
 

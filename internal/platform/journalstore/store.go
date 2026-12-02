@@ -6,19 +6,17 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
-	"math"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 
-	// The CGO-free SQLite driver registers itself for this package only.
+	// The SQLite driver provides typed results for the journal error policy.
 	"modernc.org/sqlite"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
-	"github.com/dostark/exaix-go/internal/schemas"
+	"github.com/dostark/exaix-go/internal/platform/sqlitefile"
 )
 
 const (
@@ -74,6 +72,13 @@ func KindOf(err error) StoreErrorKind {
 }
 
 func storeError(kind StoreErrorKind) error { return &StoreError{Kind: kind} }
+
+func journalPathFailure(err error) error {
+	if pathErr, ok := errors.AsType[*sqlitefile.Error](err); ok {
+		return storeError(StoreErrorKind(pathErr.Kind))
+	}
+	return storeError(StoreOpenFailed)
+}
 
 // failure maps a driver or context error to the closed store kinds. A canceled context stays itself.
 func failure(ctx context.Context, err error, fallback StoreErrorKind) error {
@@ -132,8 +137,8 @@ func Open(path string, opts Options) (*Store, error) {
 	}
 	// Validate the exact path that SQLite opens. filepath.Abs cleans lexical ".."
 	// elements, so checking the given path could validate a different file.
-	if pathErr := checkPath(absolute, opts.Create); pathErr != nil {
-		return nil, pathErr
+	if pathErr := sqlitefile.CheckPath(absolute, opts.Create); pathErr != nil {
+		return nil, journalPathFailure(pathErr)
 	}
 	ctx := context.Background()
 	if !opts.Create {
@@ -218,28 +223,9 @@ func resolveJournalMode(mode leaf.SqliteJournalMode) (leaf.SqliteJournalMode, er
 	}
 }
 
-func checkPath(path string, create bool) error {
-	info, err := os.Lstat(path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		if !create {
-			return storeError(StoreNotFound)
-		}
-		return nil
-	case err != nil:
-		return storeError(StoreOpenFailed)
-	case info.Mode()&os.ModeSymlink != 0:
-		return storeError(StoreSymlink)
-	case !info.Mode().IsRegular():
-		return storeError(StoreNotRegular)
-	default:
-		return nil
-	}
-}
-
 // connectionDSN puts every setting in the DSN, so each pooled connection applies it.
 func connectionDSN(absolute string, mode leaf.SqliteJournalMode, opts Options) string {
-	busy := strconv.FormatInt(busyTimeoutMs(opts.BusyTimeoutMs), 10)
+	busy := strconv.FormatInt(sqlitefile.BusyTimeoutMs(opts.BusyTimeoutMs), 10)
 	fileMode := "rw"
 	if opts.Create {
 		fileMode = "rwc"
@@ -252,17 +238,7 @@ func connectionDSN(absolute string, mode leaf.SqliteJournalMode, opts Options) s
 	query.Add("_pragma", "foreign_keys("+boolText(opts.ForeignKeys == nil || *opts.ForeignKeys)+")")
 	query.Add("_pragma", "synchronous(FULL)")
 	query.Add("_pragma", "trusted_schema(0)")
-	return fileURI(absolute, query)
-}
-
-// fileURI builds a SQLite file URI with an empty authority, so no path segment reads as a host.
-func fileURI(absolute string, query url.Values) string {
-	slashed := filepath.ToSlash(absolute)
-	if !strings.HasPrefix(slashed, "/") {
-		slashed = "/" + slashed
-	}
-	location := url.URL{Scheme: "file", Path: slashed, RawQuery: query.Encode()}
-	return location.String()
+	return sqlitefile.FileURI(absolute, query)
 }
 
 // errNeedsRecovery reports a hot rollback journal that a read-only connection cannot roll back.
@@ -291,9 +267,9 @@ func probeJournal(ctx context.Context, absolute string, busyMs float64) error {
 
 // checkThrough checks the journal schema on one short-lived connection.
 func checkThrough(ctx context.Context, absolute string, query url.Values, busyMs float64) error {
-	query.Add("_pragma", "busy_timeout("+strconv.FormatInt(busyTimeoutMs(busyMs), 10)+")")
+	query.Add("_pragma", "busy_timeout("+strconv.FormatInt(sqlitefile.BusyTimeoutMs(busyMs), 10)+")")
 	query.Add("_pragma", "trusted_schema(0)")
-	db, err := sql.Open(driverName, fileURI(absolute, query))
+	db, err := sql.Open(driverName, sqlitefile.FileURI(absolute, query))
 	if err != nil {
 		return storeError(StoreOpenFailed)
 	}
@@ -325,17 +301,6 @@ func accessFailure(err error) error {
 func sideFileExists(path string) bool {
 	_, err := os.Lstat(path)
 	return !errors.Is(err, fs.ErrNotExist)
-}
-
-func busyTimeoutMs(value float64) int64 {
-	switch {
-	case !(value > 0):
-		return schemas.DefaultSQLiteBusyTimeoutMs
-	case value >= schemas.MaxSQLiteBusyTimeoutMs:
-		return schemas.MaxSQLiteBusyTimeoutMs
-	default:
-		return max(int64(math.Round(value)), 1)
-	}
 }
 
 func boolText(value bool) string {

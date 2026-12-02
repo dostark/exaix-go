@@ -2,6 +2,7 @@ package l1
 
 import (
 	"math"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -318,11 +319,7 @@ func parseTextValue(def ConfigDefinition, raw string) (ConfigValue, error) {
 		}
 		return BoolValue(value), nil
 	case ConfigValueNumber:
-		value, err := strconv.ParseFloat(text, 64)
-		if err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
-			return ConfigValue{}, &ConfigValueError{Key: def.Key, Category: ConfigValueNotANumber}
-		}
-		return validateNumber(def, value)
+		return parseDecimalValue(def, text)
 	case ConfigValueText:
 		if len(def.Allowed) > 0 && !slices.Contains(def.Allowed, raw) {
 			return ConfigValue{}, &ConfigValueError{Key: def.Key, Category: ConfigValueNotAllowed}
@@ -331,6 +328,22 @@ func parseTextValue(def ConfigDefinition, raw string) (ConfigValue, error) {
 	default:
 		return ConfigValue{}, &ConfigValueError{Key: def.Key, Category: ConfigValueKindMismatch}
 	}
+}
+
+// Go regular expressions treat \d as ASCII decimal digits.
+const decimalNumberPattern = `^[+-]?\d+(\.\d+)?([eE][+-]?\d+)?$`
+
+var decimalNumber = regexp.MustCompile(decimalNumberPattern)
+
+func parseDecimalValue(def ConfigDefinition, text string) (ConfigValue, error) {
+	if !decimalNumber.MatchString(text) {
+		return ConfigValue{}, &ConfigValueError{Key: def.Key, Category: ConfigValueNotANumber}
+	}
+	value, err := strconv.ParseFloat(text, 64)
+	if err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
+		return ConfigValue{}, &ConfigValueError{Key: def.Key, Category: ConfigValueNotANumber}
+	}
+	return validateNumber(def, value)
 }
 
 func validateTypedValue(def ConfigDefinition, value ConfigValue) (ConfigValue, error) {

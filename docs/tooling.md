@@ -338,6 +338,70 @@ $ echo $?
 1
 ```
 
+## Configuration get
+
+Read the registered guardrail timeout in milliseconds. Use `--config` to choose a startup
+file before `EXA_CONFIG_PATH` or the default `exa.config.toml`.
+
+```sh
+exaix exactl config get guardrail.screen_timeout_ms --config settings/exa.config.toml
+exaix exactl config get guardrail.screen_timeout_ms --config ./exa.config.toml -o json
+```
+
+The command reads the latest override from `<root>/.exa/config.db`. An absent database,
+an absent key row or an unset row returns the registered default, 10000. An existing database
+must have the UTF-8 configuration schema and is opened read-only. A missing startup file
+gives `config error: read_missing`. A refused store gives `config store error: <category>`.
+A malformed stored value gives `config value error: <category>`. Each refusal exits 1 with
+empty stdout. An unknown setting exits 3. Invalid arguments exit 2.
+
+### Configuration history
+
+```bash
+exaix exactl config history guardrail.screen_timeout_ms --limit 2
+exaix exactl config history guardrail.screen_timeout_ms -n 2 -o json
+```
+
+History reads the newest rows first. It defaults to 50 rows and accepts a limit from 1 to
+1000. Use `-n` or `--limit`. Both commands accept `--config` and `-o` or `--output` with
+a separate value or an equals sign. Each option can appear once.
+
+The table displays ID, Value, Source and Created. An unset or empty value displays as
+`-`. Control characters are sanitized so each result occupies one line. JSON preserves
+raw text and distinguishes `null`, an empty string and a literal hyphen. With no store or
+matching rows, the table has only its header and JSON is `[]`. Both commands require valid
+UTF-8 and admit up to 16 MiB of selected text per query.
+
+Example table for two rows. The first stored value contains a tab, a newline and terminal
+color controls. The second contains a literal hyphen.
+
+```text
+ID  Value               Source  Created
+4   first second third  cli     2026-01-01 00:00:04
+3   -                   cli     2026-01-01 00:00:03
+```
+
+
+### Configuration refusals
+
+The commands write one diagnostic line to stderr and leave stdout empty.
+
+| Condition | Diagnostic |
+| --- | --- |
+| Missing startup file | `config error: read_missing` |
+| Missing workspace root | `config error: root_not_found` |
+| Empty or inaccessible workspace root | `config error: root_invalid` |
+| Canceled during startup | `config error: canceled` |
+| Timeout during startup | `config error: deadline_exceeded` |
+| Timeout during a store operation | `config store error: deadline_exceeded` |
+| SQLite lock with time remaining | `config store error: busy` |
+| UTF-16 database or incompatible configuration schema | `config store error: schema_refused` |
+| Required WAL side file is inaccessible, or a hot rollback journal needs recovery | `config store error: open_failed` |
+| Selected text exceeds 16 MiB | `config store error: result_too_large` |
+
+See [configuration](config.md#durable-overrides) for store behavior and the
+[numeric rules](config.md#guardrail-timeout).
+
 ## Factory snapshot fold
 
 `exaix exactl factory fold <snapshot.json>` reads one exported snapshot and prints one JSON line. It reads the file once through the scoped reader, decodes it with `schemas.DefaultLimits` and writes nothing. It opens no journal database and makes no authority, verification or integration decision.

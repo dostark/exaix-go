@@ -16,7 +16,7 @@ import (
 
 const (
 	coreL1DigestLength = 64
-	coreL1TestDirs     = "internal/core/l1,internal/core/l0,internal/schemas"
+	coreL1TestDirs     = "internal/core/l1,internal/core/l0,internal/schemas,internal/platform/configstore"
 )
 
 type coreL1ReceiptCase struct {

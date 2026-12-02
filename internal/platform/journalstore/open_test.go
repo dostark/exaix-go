@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dostark/exaix-go/internal/platform/sqlitefile"
+
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
 )
@@ -23,7 +25,7 @@ func TestConnectionDSNHasEmptyAuthority(t *testing.T) {
 	}
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
-			dsn := fileURI(test.path, url.Values{"mode": {"rw"}})
+			dsn := sqlitefile.FileURI(test.path, url.Values{"mode": {"rw"}})
 			if !strings.HasPrefix(dsn, "file:///") {
 				t.Fatalf("dsn %q has an authority", dsn)
 			}

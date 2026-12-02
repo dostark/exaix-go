@@ -37,26 +37,32 @@ type ConfigFileResult struct {
 // LoadConfigFile reads the named file through the reader and decodes it with the bounded schema decoder.
 // A read failure and a validation failure keep their types for errors.As.
 func LoadConfigFile(ctx context.Context, reader ConfigFileReader, name string) (ConfigFileResult, error) {
-	if reader == nil {
-		return ConfigFileResult{}, errors.New("load config file: missing reader")
-	}
-	raw, err := reader.ReadConfigFile(ctx, name)
+	loaded, err := decodeStartupConfig(ctx, reader, name)
 	if err != nil {
-		return ConfigFileResult{}, fmt.Errorf("load config file: %w", err)
+		return ConfigFileResult{}, err
 	}
-	config, err := schemas.DecodeConfig(raw, schemas.DefaultLimits())
-	if err != nil {
-		return ConfigFileResult{}, fmt.Errorf("load config file: %w", err)
-	}
-	digest := sha256.Sum256(raw)
-	result := ConfigFileResult{
-		LogLevel: config.System.LogLevel,
-		Checksum: hex.EncodeToString(digest[:]),
-	}
+	config := loaded.Config
+	result := ConfigFileResult{LogLevel: config.System.LogLevel, Checksum: loaded.Generation}
 	if filepath.IsAbs(config.System.Root) || path.IsAbs(config.System.Root) {
 		result.RootAbsolute = true
 		return result, nil
 	}
 	result.Root = path.Clean(filepath.ToSlash(config.System.Root))
 	return result, nil
+}
+
+func decodeStartupConfig(ctx context.Context, reader ConfigFileReader, name string) (StartupConfig, error) {
+	if reader == nil {
+		return StartupConfig{}, errors.New("load config file: missing reader")
+	}
+	raw, err := reader.ReadConfigFile(ctx, name)
+	if err != nil {
+		return StartupConfig{}, fmt.Errorf("load config file: %w", err)
+	}
+	config, err := schemas.DecodeConfig(raw, schemas.DefaultLimits())
+	if err != nil {
+		return StartupConfig{}, fmt.Errorf("load config file: %w", err)
+	}
+	digest := sha256.Sum256(raw)
+	return StartupConfig{Config: config, Generation: hex.EncodeToString(digest[:])}, nil
 }

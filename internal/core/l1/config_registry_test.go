@@ -126,32 +126,74 @@ func TestGuardrailConfigOverrideReachesConsumer(t *testing.T) {
 	}
 }
 
-func TestConfigRegistryRejectsInvalidGuardrailTimeout(t *testing.T) {
+func TestConfigRegistryAcceptsDecimalTextOnly(t *testing.T) {
 	registry := mustRegisterGuardrail(t)
-	tests := map[string]l1.ConfigOverride{
-		"not a number": guardrailOverride("verbose"),
-		"below range":  guardrailOverride("99"),
-		"above range":  guardrailOverride("60001"),
-		"empty":        guardrailOverride(""),
-		"explicit null": {
-			Key: l1.GuardrailScreenTimeoutKey,
-		},
-	}
-	for name, entry := range tests {
-		t.Run(name, func(t *testing.T) {
-			_, err := registry.Resolve(l1.GuardrailScreenTimeoutKey,
-				l1.ConfigSources{Overrides: []l1.ConfigOverride{entry}})
-			var invalid *l1.ConfigValueError
-			if !errors.As(err, &invalid) {
-				t.Fatalf("got %v, want a config value error", err)
-			}
-			if invalid.Key != l1.GuardrailScreenTimeoutKey || invalid.Category == "" {
-				t.Errorf("got %+v, want the key and a category", invalid)
-			}
-			if name == "not a number" && bytes.Contains([]byte(err.Error()), []byte("verbose")) {
-				t.Errorf("the error %q carries the authored value", err)
+	for _, test := range []struct {
+		raw  string
+		want time.Duration
+	}{
+		{"  +2500 ", 2500 * time.Millisecond},
+		{"25.00e+2", 2500 * time.Millisecond},
+		{"250000E-2", 2500 * time.Millisecond},
+		{"0100", 100 * time.Millisecond},
+		{"60000.0", 60 * time.Second},
+	} {
+		t.Run(test.raw, func(t *testing.T) {
+			settings, err := l1.ResolveGuardrailSettings(registry, guardrailSources(test.raw))
+			if err != nil || settings.ScreenTimeout != test.want {
+				t.Fatalf("got %s, %v, want %s", settings.ScreenTimeout, err, test.want)
 			}
 		})
+	}
+}
+
+func TestConfigRegistryRejectsInvalidGuardrailTimeout(t *testing.T) {
+	registry := mustRegisterGuardrail(t)
+	for _, test := range []struct {
+		raw  string
+		want string
+	}{
+		{"99", l1.ConfigValueOutOfRange},
+		{"60001", l1.ConfigValueOutOfRange},
+		{"-2500", l1.ConfigValueOutOfRange},
+		{"", l1.ConfigValueNotANumber},
+		{"0x9C4", l1.ConfigValueNotANumber},
+		{"2_500", l1.ConfigValueNotANumber},
+		{"0x9C4p0", l1.ConfigValueNotANumber},
+		{"1000.5", l1.ConfigValueNotANumber},
+		{"bad", l1.ConfigValueNotANumber},
+		{".5", l1.ConfigValueNotANumber},
+		{"2500.", l1.ConfigValueNotANumber},
+		{"1e9999", l1.ConfigValueNotANumber},
+		{"Inf", l1.ConfigValueNotANumber},
+		{"NaN", l1.ConfigValueNotANumber},
+	} {
+		t.Run(test.raw, func(t *testing.T) {
+			_, err := l1.ResolveGuardrailSettings(registry, guardrailSources(test.raw))
+			expectTimeoutError(t, err, test.want)
+		})
+	}
+	_, boundsErr := registry.Resolve(l1.GuardrailScreenTimeoutKey, guardrailSources("99"))
+	expectTimeoutError(t, boundsErr, l1.ConfigValueOutOfRange)
+	_, err := l1.ResolveGuardrailSettings(registry, l1.ConfigSources{
+		Overrides: []l1.ConfigOverride{{Key: l1.GuardrailScreenTimeoutKey}},
+	})
+	expectTimeoutError(t, err, l1.ConfigValueNull)
+}
+
+func guardrailSources(raw string) l1.ConfigSources {
+	return l1.ConfigSources{Overrides: []l1.ConfigOverride{guardrailOverride(raw)}}
+}
+
+func expectTimeoutError(t *testing.T, err error, want string) {
+	t.Helper()
+	var invalid *l1.ConfigValueError
+	if !errors.As(err, &invalid) || invalid.Key != l1.GuardrailScreenTimeoutKey || invalid.Category != want {
+		t.Fatalf("got %v, want config value error %q", err, want)
+	}
+	expected := (&l1.ConfigValueError{Key: l1.GuardrailScreenTimeoutKey, Category: want}).Error()
+	if err.Error() != expected {
+		t.Fatalf("got %q, want redacted %q", err, expected)
 	}
 }
 
@@ -262,22 +304,13 @@ func TestConfigStartupRecordsAreCorrelatedAndRedacted(t *testing.T) {
 	input := referenceInput(t, "config-explicit-root")
 	lifecycle := &recordingLifecycle{}
 	reader := fakeReader{name: inputName, data: input}
-	if _, err := l1.ActivateStartupConfig(
+	startup, err := l1.ActivateStartupConfig(
 		t.Context(), reader, inputName, l1.ConfigSourceExplicitFile, traceID, lifecycle,
-	); err != nil {
+	)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if len(lifecycle.loaded) != 1 || len(lifecycle.failed) != 0 {
-		t.Fatalf("got %+v, want one success record", lifecycle)
-	}
-	loaded := lifecycle.loaded[0]
-	digest := sha256.Sum256(input)
-	if loaded.TraceID != traceID || loaded.Source != l1.ConfigSourceExplicitFile {
-		t.Errorf("got %+v, want the trace and source", loaded)
-	}
-	if loaded.Generation != hex.EncodeToString(digest[:]) || len(loaded.Generation) != 64 {
-		t.Errorf("generation %q, want the file checksum", loaded.Generation)
-	}
+	checkTypedStartupRecord(t, startup, lifecycle, input, traceID)
 
 	failed := &recordingLifecycle{}
 	invalid := referenceInput(t, "config-invalid-field")
@@ -296,6 +329,31 @@ func TestConfigStartupRecordsAreCorrelatedAndRedacted(t *testing.T) {
 	}
 	if bytes.Contains([]byte(record.Category), []byte("verbose")) {
 		t.Errorf("the category %q carries the authored value", record.Category)
+	}
+}
+
+func checkTypedStartupRecord(
+	t *testing.T, startup l1.StartupConfig, lifecycle *recordingLifecycle, input []byte, traceID string,
+) {
+	t.Helper()
+	if startup.Config.System.Root == "" || startup.Source != l1.ConfigSourceExplicitFile {
+		t.Fatalf("typed startup result does not retain root and source: %+v", startup)
+	}
+
+	if len(lifecycle.loaded) != 1 || len(lifecycle.failed) != 0 {
+		t.Fatalf("got %+v, want one success record", lifecycle)
+	}
+	loaded := lifecycle.loaded[0]
+	digest := sha256.Sum256(input)
+	if loaded.TraceID != traceID || loaded.Source != l1.ConfigSourceExplicitFile {
+		t.Errorf("got %+v, want the trace and source", loaded)
+	}
+	if loaded.Generation != hex.EncodeToString(digest[:]) || len(loaded.Generation) != 64 {
+		t.Errorf("generation %q, want the file checksum", loaded.Generation)
+	}
+
+	if startup.Generation != loaded.Generation {
+		t.Fatal("typed startup result differs from the recorded generation")
 	}
 }
 

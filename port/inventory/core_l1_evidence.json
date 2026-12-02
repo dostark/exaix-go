@@ -129,6 +129,36 @@
       "assertion_test": "TestRuntimeBlueprintFrontmatterRejectionsNameTheFieldPaths"
     },
     {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "IConfigOverrideEntry",
+      "class": "keep",
+      "target": "configstore.OverrideRow",
+      "assertion": "configstore.OverrideRow exercised by TestConfigRowInventory",
+      "owner": "senior-coder",
+      "handoff": "Stage 4 keeps configuration writes, migrations, compaction, locks and blocklist ownership.",
+      "assertion_test": "TestConfigRowInventory"
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "getEffectiveValue",
+      "class": "keep",
+      "target": "configstore.Store.Latest",
+      "assertion": "configstore.Store.Latest exercised by TestConfigLatestInventory",
+      "owner": "senior-coder",
+      "handoff": "Stage 4 keeps configuration writes, migrations, compaction, locks and blocklist ownership.",
+      "assertion_test": "TestConfigLatestInventory"
+    },
+    {
+      "module": "packages/core/src/config/db.ts",
+      "symbol": "getOverrideHistory",
+      "class": "keep",
+      "target": "configstore.Store.History",
+      "assertion": "configstore.Store.History exercised by TestConfigHistoryInventory",
+      "owner": "senior-coder",
+      "handoff": "Stage 4 keeps configuration writes, migrations, compaction, locks and blocklist ownership.",
+      "assertion_test": "TestConfigHistoryInventory"
+    },
+    {
       "module": "packages/core/src/config/effective_budget_policy.ts",
       "symbol": "resolveEffectiveBudgetPolicy",
       "class": "keep",

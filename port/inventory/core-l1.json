@@ -523,15 +523,17 @@
       "module": "packages/core/src/config/db.ts",
       "symbol": "IConfigOverrideEntry",
       "kind": "data_type",
-      "class": "move",
+      "class": "keep",
       "factory_concept": "database config overrides",
-      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "reason": "Keeps the raw override row fields and nullable stored value.",
       "callers": [
         "apps/exactl/src/commands/config_commands.ts"
       ],
       "evidence": {
-        "phase": "stage-4-storage-sqlite"
-      }
+        "target": "configstore.OverrideRow",
+        "assertion_test": "TestConfigRowInventory"
+      },
+      "step": 5
     },
     {
       "module": "packages/core/src/config/db.ts",
@@ -641,12 +643,13 @@
       "module": "packages/core/src/config/db.ts",
       "symbol": "getEffectiveValue",
       "kind": "function",
-      "class": "move",
+      "class": "keep",
       "factory_concept": "database config overrides",
-      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "reason": "Keeps latest-by-ID selection and nullable override semantics.",
       "callers": [],
       "evidence": {
-        "phase": "stage-4-storage-sqlite"
+        "target": "configstore.Store.Latest",
+        "assertion_test": "TestConfigLatestInventory"
       },
       "audit": {
         "roots": [
@@ -655,7 +658,8 @@
           "scripts"
         ],
         "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
-      }
+      },
+      "step": 5
     },
     {
       "module": "packages/core/src/config/db.ts",
@@ -695,12 +699,13 @@
       "module": "packages/core/src/config/db.ts",
       "symbol": "getOverrideHistory",
       "kind": "function",
-      "class": "move",
+      "class": "keep",
       "factory_concept": "database config overrides",
-      "reason": "SQLite-backed config overrides, DirectConfigAdapter.set, profile locks, and CLI config mutation move to Stage 4 storage and CLI owners.",
+      "reason": "Keeps raw row history in descending ID order. The CLI bounds selection.",
       "callers": [],
       "evidence": {
-        "phase": "stage-4-storage-sqlite"
+        "target": "configstore.Store.History",
+        "assertion_test": "TestConfigHistoryInventory"
       },
       "audit": {
         "roots": [
@@ -709,7 +714,8 @@
           "scripts"
         ],
         "lookup": "word-boundary search for the symbol outside packages/core/src, tests and scripts/go_port"
-      }
+      },
+      "step": 6
     },
     {
       "module": "packages/core/src/config/db.ts",
