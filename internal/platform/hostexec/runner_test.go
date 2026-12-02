@@ -5,6 +5,7 @@ package hostexec_test
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -165,15 +166,27 @@ func TestRunnerBoundsOutputAndKillsProcessGroup(t *testing.T) {
 			t.Fatalf("could not parse grandchild PID from %q: %v", out.Stdout, parseErr)
 		}
 		childPID.Store(int64(pid))
-		// Confirm grandchild process no longer exists (ESRCH).
+		// Confirm grandchild process no longer runs (ESRCH or zombie state in un-reaped PID namespaces).
 		deadline := time.Now().Add(2 * time.Second)
 		for time.Now().Before(deadline) {
-			if killErr := syscall.Kill(int(childPID.Load()), 0); errors.Is(killErr, syscall.ESRCH) {
+			if isProcessTerminated(int(childPID.Load())) {
 				return
 			}
+			time.Sleep(10 * time.Millisecond)
 		}
 		t.Fatalf("grandchild PID %d still alive after process-group kill", childPID.Load())
 	})
+}
+
+func isProcessTerminated(pid int) bool {
+	if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+		return true
+	}
+	statusBytes, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/status")
+	if err != nil {
+		return errors.Is(err, os.ErrNotExist)
+	}
+	return strings.Contains(string(statusBytes), "State:\tZ")
 }
 
 func TestRunnerRunUntilReady(t *testing.T) {

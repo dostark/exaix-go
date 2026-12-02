@@ -25,13 +25,17 @@ type stubAttemptRuntime struct {
 	attest        attempt.ProfileAttestation
 	attestErr     error
 	attestCalled  int
+	attestFn      func(ctx context.Context)
 	runFn         func(spec attempt.AttemptSpec) (attempt.AttemptOutcome, error)
 	cancelFn      func(spec attempt.AttemptSpec, readyLine string) (attempt.AttemptOutcome, error)
 	verifyRemoved func(attemptID string) (bool, error)
 }
 
-func (s *stubAttemptRuntime) Attest(_ context.Context, _ attempt.BackendKind) (attempt.ProfileAttestation, error) {
+func (s *stubAttemptRuntime) Attest(ctx context.Context, _ attempt.BackendKind) (attempt.ProfileAttestation, error) {
 	s.attestCalled++
+	if s.attestFn != nil {
+		s.attestFn(ctx)
+	}
 	return s.attest, s.attestErr
 }
 
@@ -390,4 +394,54 @@ func TestAttemptQualifyDocumentedCommands(t *testing.T) {
 			runDocumentedCommandCase(t, binary, tc)
 		})
 	}
+}
+
+func TestAttemptQualifySetsAndRestoresSentinelEnvAndHandlesCancel(t *testing.T) {
+	t.Run("sets and restores EXA_QUALIFY_HOST_SENTINEL in parent env", func(t *testing.T) {
+		t.Setenv(sentinelEnvName, "")
+		if err := os.Unsetenv(sentinelEnvName); err != nil {
+			t.Fatalf("Unsetenv: %v", err)
+		}
+		restore, err := setHostSentinelEnv()
+		if err != nil {
+			t.Fatalf("setHostSentinelEnv: %v", err)
+		}
+		got, ok := os.LookupEnv(sentinelEnvName)
+		if !ok || !strings.HasPrefix(got, "exaix-sentinel-") {
+			t.Fatalf("env %s = (%q, %v), want exaix-sentinel-*", sentinelEnvName, got, ok)
+		}
+		restore()
+		if after, stillSet := os.LookupEnv(sentinelEnvName); stillSet {
+			t.Fatalf("env %s still set after restore: %q", sentinelEnvName, after)
+		}
+	})
+
+	t.Run("canceled context propagates into runtime Attest", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		var sawCanceled bool
+		rt := &stubAttemptRuntime{
+			attest: attempt.ProfileAttestation{
+				Backend:      attempt.BackendPodman,
+				ProfileClass: attempt.ProfileClassUnsupported,
+				Qualified:    false,
+				Reasons:      []string{attempt.ReasonUnqualifiedBackend},
+			},
+		}
+		rt.attestFn = func(callCtx context.Context) {
+			sawCanceled = callCtx.Err() != nil
+		}
+		var stdout, stderr bytes.Buffer
+		_ = runAttemptQualifyWithRuntime(
+			[]string{"--image", qualifyTestImage, "-o", "json"},
+			&stdout, &stderr, rt, attemptQualifyDeps{
+				ctx:   ctx,
+				now:   func() time.Time { return time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC) },
+				newID: func() (string, error) { return qualifyTestUUID, nil },
+			},
+		)
+		if !sawCanceled {
+			t.Fatal("expected canceled context to propagate into Runtime.Attest")
+		}
+	})
 }

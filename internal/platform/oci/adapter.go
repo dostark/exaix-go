@@ -28,6 +28,8 @@ const (
 	containerEnvPATH   = "PATH=/usr/bin:/bin"
 	containerEnvHOME   = "HOME=/tmp"
 	unixScheme         = "unix"
+	ociCLIExitImageErr = 125
+	ociCLIExitMax      = 127
 )
 
 // ReadyProcessRunner extends l1.ProcessRecorder with live ready-line scanning for check 7.
@@ -238,6 +240,9 @@ func BuildRunArgs(spec attempt.AttemptSpec, swapLimit bool) ([]string, error) {
 
 // Attest probes the active OCI runtime and returns its security profile attestation.
 func (a *Adapter) Attest(ctx context.Context, preferred attempt.BackendKind) (attempt.ProfileAttestation, error) {
+	if preferred == "" {
+		preferred = a.preferred
+	}
 	return a.attestHostProfile(ctx, preferred)
 }
 
@@ -337,7 +342,11 @@ func (a *Adapter) activeConfig() (attempt.BackendKind, bool, error) {
 func (a *Adapter) finalizeAttempt(
 	ctx context.Context, backend attempt.BackendKind, attemptID string, raw l1.RawProcessOutput, runErr error,
 ) (attempt.AttemptOutcome, error) {
-	if isBackendLossStderr(raw.Stderr) || (runErr != nil && !isContextErr(runErr)) {
+	if isImageNotPresent(raw.ExitCode, raw.Stderr) {
+		_ = a.forceRemove(ctx, backend, attemptID)
+		return attempt.AttemptOutcome{ExitCode: raw.ExitCode, CleanedUp: true}, attempt.ErrImageNotPresent
+	}
+	if isRunBackendLoss(raw.ExitCode, raw.Stderr) || (runErr != nil && !isContextErr(runErr)) {
 		_ = a.forceRemove(ctx, backend, attemptID)
 		return attempt.AttemptOutcome{}, attempt.ErrBackendUnqualified
 	}
@@ -390,6 +399,31 @@ func isContainerNotFound(stderr string) bool {
 		}
 	}
 	return false
+}
+
+func isImageNotPresent(exitCode int, stderr string) bool {
+	if exitCode != ociCLIExitImageErr {
+		return false
+	}
+	lower := strings.ToLower(stderr)
+	for _, marker := range []string{
+		"unable to find image",
+		"image not known",
+		"no such image",
+		"manifest unknown",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func isRunBackendLoss(exitCode int, stderr string) bool {
+	if exitCode < ociCLIExitImageErr || exitCode > ociCLIExitMax {
+		return false
+	}
+	return isBackendLossStderr(stderr)
 }
 
 func isBackendLossStderr(stderr string) bool {

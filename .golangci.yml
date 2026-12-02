@@ -145,6 +145,14 @@ linters:
               desc: "internal/attempt must not execute host processes."
             - pkg: net
               desc: "internal/attempt must not open network connections."
+            - pkg: net/http
+              desc: "internal/attempt must not open network connections."
+            - pkg: net/rpc
+              desc: "internal/attempt must not open network connections."
+            - pkg: net/smtp
+              desc: "internal/attempt must not open network connections."
+            - pkg: net/textproto
+              desc: "internal/attempt must not open network connections."
             - pkg: syscall
               desc: "internal/attempt must not import syscall."
             - pkg: io/ioutil

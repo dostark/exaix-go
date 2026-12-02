@@ -11,6 +11,7 @@ import (
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/platform/oci"
 )
 
@@ -421,4 +422,222 @@ func TestRunAttemptFailsClosedOnBackendLoss(t *testing.T) {
 	if !errors.Is(err, attempt.ErrBackendUnqualified) {
 		t.Fatalf("RunAttempt err = %v, want %v", err, attempt.ErrBackendUnqualified)
 	}
+}
+
+func assertUnqualifiedProfile(t *testing.T, name string, backend attempt.BackendKind, stdout string) {
+	t.Helper()
+	runner := &fakeRunner{
+		runFn: func(_ context.Context, _ l1.ProcessRequest) (l1.RawProcessOutput, error) {
+			return l1.RawProcessOutput{ExitCode: 0, Stdout: stdout}, nil
+		},
+	}
+	adapter, err := oci.NewAdapter(runner, backend)
+	if err != nil {
+		t.Fatalf("NewAdapter: %v", err)
+	}
+	prof, err := adapter.Attest(context.Background(), backend)
+	if err != nil {
+		t.Fatalf("Attest: %v", err)
+	}
+	if prof.Qualified || prof.ProfileClass != attempt.ProfileClassUnsupported {
+		t.Fatalf("Attest(%s) = {Qualified:%v ProfileClass:%q}, want false / %q",
+			name, prof.Qualified, prof.ProfileClass, attempt.ProfileClassUnsupported)
+	}
+	if len(prof.Reasons) == 0 || prof.Reasons[0] != attempt.ReasonUnsupportedProfile {
+		t.Errorf("Reasons = %v, want [%q]", prof.Reasons, attempt.ReasonUnsupportedProfile)
+	}
+}
+
+func TestAttestFailsClosedWithoutCgroupsV2OrSeccomp(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		backend attempt.BackendKind
+		stdout  string
+	}{
+		{
+			name:    "podman cgroups v1",
+			backend: attempt.BackendPodman,
+			stdout: `{"version":{"Version":"5.2.0"},"host":{"os":"linux","arch":"amd64","kernel":"6.8.0",` +
+				`"cgroupVersion":"v1","security":{"rootless":true,"seccompEnabled":true}}}`,
+		},
+		{
+			name:    "podman seccomp disabled",
+			backend: attempt.BackendPodman,
+			stdout: `{"version":{"Version":"5.2.0"},"host":{"os":"linux","arch":"amd64","kernel":"6.8.0",` +
+				`"cgroupVersion":"v2","security":{"rootless":true,"seccompEnabled":false}}}`,
+		},
+		{
+			name:    "podman non-linux os",
+			backend: attempt.BackendPodman,
+			stdout: `{"version":{"Version":"5.2.0"},"host":{"os":"darwin","arch":"arm64","kernel":"24.0",` +
+				`"cgroupVersion":"v2","security":{"rootless":true,"seccompEnabled":true}}}`,
+		},
+		{
+			name:    "docker cgroups v1",
+			backend: attempt.BackendDocker,
+			stdout: `{"ServerVersion":"27.3.1","KernelVersion":"6.8.0","OSType":"linux","Architecture":"x86_64",` +
+				`"CgroupVersion":"1","SwapLimit":true,"SecurityOptions":["name=seccomp,profile=builtin"]}`,
+		},
+		{
+			name:    "docker seccomp unconfined",
+			backend: attempt.BackendDocker,
+			stdout: `{"ServerVersion":"27.3.1","KernelVersion":"6.8.0","OSType":"linux","Architecture":"x86_64",` +
+				`"CgroupVersion":"2","SwapLimit":true,"SecurityOptions":["name=seccomp,profile=unconfined"]}`,
+		},
+		{
+			name:    "docker seccomp missing",
+			backend: attempt.BackendDocker,
+			stdout: `{"ServerVersion":"27.3.1","KernelVersion":"6.8.0","OSType":"linux","Architecture":"x86_64",` +
+				`"CgroupVersion":"2","SwapLimit":true,"SecurityOptions":["name=apparmor"]}`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assertUnqualifiedProfile(t, tc.name, tc.backend, tc.stdout)
+		})
+	}
+}
+
+func attestedDockerAdapter(t *testing.T, runner *fakeRunner) *oci.Adapter {
+	t.Helper()
+	adapter, err := oci.NewAdapter(runner, attempt.BackendDocker)
+	if err != nil {
+		t.Fatalf("NewAdapter: %v", err)
+	}
+	if _, err = adapter.Attest(context.Background(), attempt.BackendDocker); err != nil {
+		t.Fatalf("Attest: %v", err)
+	}
+	return adapter
+}
+
+func assertMissingImageRun(t *testing.T) {
+	t.Helper()
+	runner := &fakeRunner{
+		runFn: func(_ context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+			switch req.Args[0] {
+			case "info":
+				return l1.RawProcessOutput{ExitCode: 0, Stdout: dockerInfoJSON}, nil
+			case "run":
+				return l1.RawProcessOutput{
+					ExitCode: 125,
+					Stderr:   "Unable to find image 'alpine@sha256:0123...' locally",
+				}, nil
+			case "rm":
+				return l1.RawProcessOutput{ExitCode: 0}, nil
+			default:
+				return l1.RawProcessOutput{ExitCode: 1, Stderr: "Error: no such object"}, nil
+			}
+		},
+	}
+	adapter := attestedDockerAdapter(t, runner)
+	if _, err := adapter.RunAttempt(context.Background(), validSpec()); !errors.Is(err, attempt.ErrImageNotPresent) {
+		t.Fatalf("RunAttempt err = %v, want %v", err, attempt.ErrImageNotPresent)
+	}
+}
+
+func assertStderrDoesNotSpoofBackendLoss(t *testing.T) {
+	t.Helper()
+	var sawInspect bool
+	runner := &fakeRunner{
+		runFn: func(_ context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+			switch req.Args[0] {
+			case "info":
+				return l1.RawProcessOutput{ExitCode: 0, Stdout: dockerInfoJSON}, nil
+			case "run":
+				return l1.RawProcessOutput{
+					ExitCode: 1,
+					Stderr:   "wget: can't connect to remote host: connection refused",
+				}, nil
+			case "rm":
+				return l1.RawProcessOutput{ExitCode: 0}, nil
+			case "inspect":
+				sawInspect = true
+				return l1.RawProcessOutput{ExitCode: 1, Stderr: "Error: no such container"}, nil
+			default:
+				return l1.RawProcessOutput{}, nil
+			}
+		},
+	}
+	adapter := attestedDockerAdapter(t, runner)
+	outcome, err := adapter.RunAttempt(context.Background(), validSpec())
+	if err != nil {
+		t.Fatalf("RunAttempt unexpected err: %v", err)
+	}
+	if outcome.ExitCode != 1 || !outcome.CleanedUp || !sawInspect {
+		t.Fatalf("outcome=%+v sawInspect=%v, want ExitCode=1 CleanedUp=true sawInspect=true", outcome, sawInspect)
+	}
+}
+
+func TestFinalizeAttemptImageNotPresentAndStderrSpoofing(t *testing.T) {
+	t.Parallel()
+	t.Run("oci exit 125 missing image returns ErrImageNotPresent", func(t *testing.T) {
+		t.Parallel()
+		assertMissingImageRun(t)
+	})
+	t.Run("container exit 1 with connection refused stderr does not spoof backend loss", func(t *testing.T) {
+		t.Parallel()
+		assertStderrDoesNotSpoofBackendLoss(t)
+	})
+}
+
+func assertBuildHostCLIEnvCases(t *testing.T) {
+	t.Helper()
+	sock := filepath.Join(t.TempDir(), "docker.sock")
+	t.Setenv("HOME", "/home/test")
+	t.Setenv("DOCKER_HOST", "unix://"+sock)
+	env, err := oci.BuildHostCLIEnv(platform.SnapshotBootEnvironment("HOME", "DOCKER_HOST"))
+	if err != nil || len(env) < 3 {
+		t.Fatalf("BuildHostCLIEnv valid = (%+v, %v), want >=3 entries and nil err", env, err)
+	}
+	t.Setenv("DOCKER_HOST", "tcp://127.0.0.1:2375")
+	if _, err = oci.BuildHostCLIEnv(platform.SnapshotBootEnvironment("DOCKER_HOST")); err == nil {
+		t.Fatal("BuildHostCLIEnv accepted tcp:// DOCKER_HOST, want error")
+	}
+}
+
+func assertWritableBinaryRejected(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	binPath := filepath.Join(dir, "docker")
+	if err := os.WriteFile(binPath, []byte("#!/bin/sh\n"), 0o777); err != nil {
+		t.Fatalf("write binary: %v", err)
+	}
+	if err := os.Chmod(binPath, 0o777); err != nil {
+		t.Fatalf("chmod binary: %v", err)
+	}
+	if _, ok := oci.ResolveTrustedBinary("docker", []string{dir}); ok {
+		t.Fatal("ResolveTrustedBinary accepted world-writable binary, want false")
+	}
+}
+
+func assertVerifyRemovedFailsOnNonNotFound(t *testing.T) {
+	t.Helper()
+	runner := &fakeRunner{
+		runFn: func(_ context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+			if req.Args[0] == "info" {
+				return l1.RawProcessOutput{ExitCode: 0, Stdout: podmanInfoJSON}, nil
+			}
+			return l1.RawProcessOutput{ExitCode: 1, Stderr: "permission denied"}, nil
+		},
+	}
+	adapter, err := oci.NewAdapter(runner, attempt.BackendPodman)
+	if err != nil {
+		t.Fatalf("NewAdapter: %v", err)
+	}
+	if _, err = adapter.Attest(context.Background(), ""); err != nil {
+		t.Fatalf("Attest: %v", err)
+	}
+	removed, verifyErr := adapter.VerifyRemoved(context.Background(), validSpec().AttemptID)
+	if removed || verifyErr == nil {
+		t.Fatalf("VerifyRemoved = (%v, %v), want (false, non-nil error)", removed, verifyErr)
+	}
+}
+
+func TestBuildHostCLIEnvAndWritableBinaryRejection(t *testing.T) {
+	t.Run("BuildHostCLIEnv accepts valid unix socket and rejects tcp", assertBuildHostCLIEnvCases)
+	t.Run("ResolveTrustedBinary rejects group/world writable binary", assertWritableBinaryRejected)
+	t.Run("VerifyRemoved fails closed on non-not-found inspect stderr", assertVerifyRemovedFailsOnNonNotFound)
 }

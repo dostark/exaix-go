@@ -12,6 +12,7 @@ import (
 )
 
 const (
+	osLinux         = "linux"
 	cgroupVersionV2 = "v2"
 	cgroupVersion2  = "2"
 	seccompEnabled  = "enabled"
@@ -53,15 +54,26 @@ func (a *Adapter) attestHostProfile(
 	ctx context.Context, preferred attempt.BackendKind,
 ) (attempt.ProfileAttestation, error) {
 	candidates := backendCandidates(preferred)
+	var fallback *attempt.ProfileAttestation
 	for _, cand := range candidates {
 		prof, ok := a.probeBackend(ctx, cand)
-		if ok {
+		if !ok {
+			continue
+		}
+		if prof.Qualified {
 			a.mu.Lock()
 			a.activeBackend = cand
 			a.swapLimit = prof.SwapLimit
 			a.mu.Unlock()
 			return prof, nil
 		}
+		if fallback == nil {
+			copied := prof
+			fallback = &copied
+		}
+	}
+	if fallback != nil {
+		return *fallback, nil
 	}
 	return attempt.ProfileAttestation{
 		Backend:      preferred,
@@ -122,7 +134,7 @@ func parsePodmanInfo(raw string) (attempt.ProfileAttestation, bool) {
 	case info.Host.Security.SELinuxEnabled:
 		lsm = lsmSELinux
 	}
-	return attempt.ProfileAttestation{
+	prof := attempt.ProfileAttestation{
 		Backend:       attempt.BackendPodman,
 		ProfileClass:  profileClass,
 		Version:       info.Version.Version,
@@ -134,8 +146,8 @@ func parsePodmanInfo(raw string) (attempt.ProfileAttestation, bool) {
 		Seccomp:       seccomp,
 		LSM:           lsm,
 		NetworkNone:   true,
-		Qualified:     true,
-	}, true
+	}
+	return finalizeLinuxProfile(prof, info.Host.OS), true
 }
 
 func parseDockerInfo(raw string) (attempt.ProfileAttestation, bool) {
@@ -148,7 +160,7 @@ func parseDockerInfo(raw string) (attempt.ProfileAttestation, bool) {
 	if rootless {
 		profileClass = attempt.ProfileClassLinuxRootless
 	}
-	return attempt.ProfileAttestation{
+	prof := attempt.ProfileAttestation{
 		Backend:       attempt.BackendDocker,
 		ProfileClass:  profileClass,
 		Version:       info.ServerVersion,
@@ -160,8 +172,19 @@ func parseDockerInfo(raw string) (attempt.ProfileAttestation, bool) {
 		Seccomp:       seccomp,
 		LSM:           lsm,
 		NetworkNone:   true,
-		Qualified:     true,
-	}, true
+	}
+	return finalizeLinuxProfile(prof, info.OSType), true
+}
+
+func finalizeLinuxProfile(prof attempt.ProfileAttestation, osName string) attempt.ProfileAttestation {
+	if !strings.EqualFold(osName, osLinux) || !prof.CgroupsV2 || prof.Seccomp != seccompEnabled {
+		prof.Qualified = false
+		prof.ProfileClass = attempt.ProfileClassUnsupported
+		prof.Reasons = []string{attempt.ReasonUnsupportedProfile}
+		return prof
+	}
+	prof.Qualified = true
+	return prof
 }
 
 func parseDockerSecurityOptions(opts []string) (rootless bool, seccomp, lsm string) {
@@ -172,7 +195,9 @@ func parseDockerSecurityOptions(opts []string) (rootless bool, seccomp, lsm stri
 		if strings.Contains(lower, "rootless") {
 			rootless = true
 		}
-		if strings.Contains(lower, "seccomp") {
+		if strings.Contains(lower, "seccomp") &&
+			!strings.Contains(lower, "unconfined") &&
+			!strings.Contains(lower, "disabled") {
 			seccomp = seccompEnabled
 		}
 		if strings.Contains(lower, lsmAppArmor) {

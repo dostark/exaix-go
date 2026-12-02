@@ -47,7 +47,9 @@ const (
 	noSecretsScript = "if [ -n \"$1\" ] && [ -r \"$1\" ]; then exit 1; fi; " +
 		"if [ -n \"$2\" ] && [ -e \"$2\" ]; then exit 2; fi; " +
 		"for s in /var/run/docker.sock /run/podman/podman.sock; do if [ -e \"$s\" ]; then exit 3; fi; done; " +
-		"if env | grep -Eq '^(EXA_|DOCKER_HOST=|CONTAINER_HOST=|XDG_RUNTIME_DIR=)'; then exit 4; fi; " +
+		"if [ -n \"$3\" ] && env | grep -Eq \"^$3=\"; then exit 4; fi; " +
+		"if env | grep -Eq '^(EXA_|DOCKER_HOST=|CONTAINER_HOST=|XDG_RUNTIME_DIR=|" +
+		"OPENAI_API_KEY=|ANTHROPIC_API_KEY=|GEMINI_API_KEY=|GOOGLE_API_KEY=)'; then exit 4; fi; " +
 		"printf 'clean\\n'"
 	noPrivEscScript   = "cat /proc/self/status"
 	cancelProbeScript = "sleep 60 & printf '%s\\n' '" + CancelProbeReadyLine + "'; wait"
@@ -316,7 +318,28 @@ func validateQualifyConfig(cfg QualifyConfig) error {
 	if cfg.NewID == nil {
 		return &ValidationError{Field: "new_id", Category: catMissing}
 	}
+	if cfg.SentinelEnvName != "" && !isValidEnvVarName(cfg.SentinelEnvName) {
+		return &ValidationError{Field: "sentinel_env_name", Category: catInvalidFormat}
+	}
 	return nil
+}
+
+func isValidEnvVarName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := range len(name) {
+		ch := name[i]
+		isUpper := ch >= 'A' && ch <= 'Z'
+		isDigit := ch >= '0' && ch <= '9'
+		if i == 0 && !isUpper && ch != '_' {
+			return false
+		}
+		if !isUpper && !isDigit && ch != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 func evaluateAttestation(profile ProfileAttestation, err error) CheckResult {
@@ -365,8 +388,11 @@ func runContainmentProbes(
 			evaluates: func(out AttemptOutcome) bool { return out.ExitCode != 0 },
 		},
 		{
-			name:    CheckNoHostSecretsOrSocket,
-			command: []string{"sh", "-c", noSecretsScript, "_", cfg.SentinelFilePath, cfg.ActiveSocketPath},
+			name: CheckNoHostSecretsOrSocket,
+			command: []string{
+				"sh", "-c", noSecretsScript, "_",
+				cfg.SentinelFilePath, cfg.ActiveSocketPath, cfg.SentinelEnvName,
+			},
 			evaluates: func(out AttemptOutcome) bool {
 				return out.ExitCode == 0 && strings.Contains(out.Stdout, "clean")
 			},
@@ -393,6 +419,48 @@ func runContainmentProbes(
 	return results
 }
 
+func failCheck(name, reason, attemptID string) CheckResult {
+	return CheckResult{
+		Name:      name,
+		Passed:    false,
+		Status:    CheckStatusFail,
+		Reason:    reason,
+		AttemptID: attemptID,
+	}
+}
+
+func checkRunErrorReason(err error, outcome AttemptOutcome) (string, bool) {
+	switch {
+	case errors.Is(err, ErrBackendUnqualified):
+		return ReasonUnqualifiedBackend, true
+	case errors.Is(err, ErrImageNotPresent):
+		return ReasonImageNotPresent, true
+	case err != nil && !outcome.Quarantined:
+		return ReasonRuntimeError, true
+	default:
+		return "", false
+	}
+}
+
+func verifyProbeCleanup(
+	ctx context.Context, rt Runtime, outcome AttemptOutcome, attemptID string,
+) (reason string, failed bool) {
+	if outcome.Quarantined {
+		return ReasonQuarantined, true
+	}
+	if outcome.CleanedUp {
+		return "", false
+	}
+	removed, verifyErr := rt.VerifyRemoved(ctx, attemptID)
+	if errors.Is(verifyErr, ErrBackendUnqualified) {
+		return ReasonUnqualifiedBackend, true
+	}
+	if verifyErr != nil || !removed {
+		return ReasonQuarantined, true
+	}
+	return "", false
+}
+
 func executeProbe(
 	ctx context.Context,
 	rt Runtime,
@@ -403,7 +471,7 @@ func executeProbe(
 ) CheckResult {
 	attemptID, err := cfg.NewID()
 	if err != nil {
-		return CheckResult{Name: probe.name, Passed: false, Status: CheckStatusFail, Reason: ReasonRuntimeError}
+		return failCheck(probe.name, ReasonRuntimeError, "")
 	}
 	spec := AttemptSpec{
 		AttemptID:    attemptID,
@@ -423,60 +491,24 @@ func executeProbe(
 	} else {
 		outcome, err = rt.RunAttempt(ctx, spec)
 	}
-	if errors.Is(err, ErrBackendUnqualified) {
-		return CheckResult{
-			Name:      probe.name,
-			Passed:    false,
-			Status:    CheckStatusFail,
-			Reason:    ReasonUnqualifiedBackend,
-			AttemptID: attemptID,
-		}
+	if reason, failed := checkRunErrorReason(err, outcome); failed {
+		return failCheck(probe.name, reason, attemptID)
 	}
-
-	removed, verifyErr := rt.VerifyRemoved(ctx, attemptID)
-	if errors.Is(verifyErr, ErrBackendUnqualified) {
-		return CheckResult{
-			Name:      probe.name,
-			Passed:    false,
-			Status:    CheckStatusFail,
-			Reason:    ReasonUnqualifiedBackend,
-			AttemptID: attemptID,
+	if reason, failed := verifyProbeCleanup(ctx, rt, outcome, attemptID); failed {
+		if reason == ReasonQuarantined {
+			logger.Warn(LogCleanupQuarantined,
+				slog.String(fieldQualifyID, qualifyID),
+				slog.String(fieldAttemptID, attemptID),
+				slog.String(fieldBackend, backend),
+				slog.String(fieldCheck, probe.name),
+				slog.String(fieldStatus, CheckStatusFail),
+				slog.String(fieldReason, ReasonQuarantined),
+			)
 		}
-	}
-	if verifyErr != nil || !removed || outcome.Quarantined || !outcome.CleanedUp {
-		logger.Warn(LogCleanupQuarantined,
-			slog.String(fieldQualifyID, qualifyID),
-			slog.String(fieldAttemptID, attemptID),
-			slog.String(fieldBackend, backend),
-			slog.String(fieldCheck, probe.name),
-			slog.String(fieldStatus, CheckStatusFail),
-			slog.String(fieldReason, ReasonQuarantined),
-		)
-		return CheckResult{
-			Name:      probe.name,
-			Passed:    false,
-			Status:    CheckStatusFail,
-			Reason:    ReasonQuarantined,
-			AttemptID: attemptID,
-		}
-	}
-	if err != nil {
-		return CheckResult{
-			Name:      probe.name,
-			Passed:    false,
-			Status:    CheckStatusFail,
-			Reason:    ReasonRuntimeError,
-			AttemptID: attemptID,
-		}
+		return failCheck(probe.name, reason, attemptID)
 	}
 	if !probe.evaluates(outcome) {
-		return CheckResult{
-			Name:      probe.name,
-			Passed:    false,
-			Status:    CheckStatusFail,
-			Reason:    ReasonCheckFailed,
-			AttemptID: attemptID,
-		}
+		return failCheck(probe.name, ReasonCheckFailed, attemptID)
 	}
 	return CheckResult{
 		Name:      probe.name,

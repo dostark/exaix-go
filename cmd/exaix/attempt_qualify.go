@@ -8,10 +8,12 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
@@ -48,6 +50,7 @@ type attemptQualifyOptions struct {
 }
 
 type attemptQualifyDeps struct {
+	ctx              context.Context
 	now              func() time.Time
 	newID            func() (string, error)
 	logger           *slog.Logger
@@ -96,6 +99,12 @@ func runAttemptQualifyWithDirs(args []string, stdout, stderr io.Writer, trustedD
 	}
 	defer cleanup()
 
+	restoreEnv, envSetErr := setHostSentinelEnv()
+	if envSetErr != nil {
+		return writeFailedQualification(stdout, stderr, opts, attempt.ReasonRuntimeError)
+	}
+	defer restoreEnv()
+
 	deps := attemptQualifyDeps{
 		now:              time.Now,
 		newID:            newUUID,
@@ -126,7 +135,12 @@ func runAttemptQualifyWithRuntime(
 		logger = slog.New(slog.DiscardHandler)
 	}
 
-	ctx := context.Background()
+	ctx := deps.ctx
+	if ctx == nil {
+		var stop context.CancelFunc
+		ctx, stop = signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+	}
 	report, err := attempt.Qualify(ctx, rt, attempt.QualifyConfig{
 		Backend:          opts.backend,
 		ImageDigest:      opts.image,
@@ -329,6 +343,24 @@ func createHostSentinelFile() (sentinelPath string, cleanup func(), err error) {
 		return "", nil, closeErr
 	}
 	return sentinelPath, cleanup, nil
+}
+
+func setHostSentinelEnv() (restore func(), err error) {
+	token, err := newUUID()
+	if err != nil {
+		return nil, err
+	}
+	prevVal, hadPrev := os.LookupEnv(sentinelEnvName)
+	if setErr := os.Setenv(sentinelEnvName, "exaix-sentinel-"+token); setErr != nil {
+		return nil, setErr
+	}
+	return func() {
+		if hadPrev {
+			_ = os.Setenv(sentinelEnvName, prevVal)
+			return
+		}
+		_ = os.Unsetenv(sentinelEnvName)
+	}, nil
 }
 
 func discoverActiveSocketPath(boot platform.BootEnvironment) string {

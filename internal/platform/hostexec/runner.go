@@ -62,8 +62,14 @@ func (r *Runner) execute(
 	limit := effectiveOutputLimit(req.MaxOutputBytes)
 	runCtx := ctx
 	var cancel context.CancelFunc
-	if req.Timeout > 0 {
-		runCtx, cancel = context.WithTimeout(ctx, req.Timeout)
+	timeout := req.Timeout
+	if timeout <= 0 {
+		if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+			timeout = l1.MaxProcessTimeout
+		}
+	}
+	if timeout > 0 {
+		runCtx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
 
@@ -186,9 +192,9 @@ func (w *readyLineWriter) Write(p []byte) (int, error) {
 	n, err := w.dst.Write(p)
 	for _, b := range p {
 		if b == '\n' {
-			if !w.overflow && bytes.TrimSuffix(w.line.Bytes(), []byte{'\r'}) != nil {
-				lineStr := string(bytes.TrimSuffix(w.line.Bytes(), []byte{'\r'}))
-				if lineStr == w.readyLine {
+			if !w.overflow {
+				trimmed := bytes.TrimSuffix(w.line.Bytes(), []byte{'\r'})
+				if string(trimmed) == w.readyLine {
 					w.once.Do(w.onReady)
 				}
 			}

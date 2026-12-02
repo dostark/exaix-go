@@ -168,7 +168,15 @@ func assertQualifyPasses(t *testing.T) {
 
 func assertQualifyQuarantined(t *testing.T, verifyFn func(string) (bool, error)) {
 	t.Helper()
-	rt := &fakeRuntime{attest: qualifiedProfile(), verifyRemoved: verifyFn}
+	rt := &fakeRuntime{
+		attest: qualifiedProfile(),
+		runOutcome: func(_ attempt.AttemptSpec) (attempt.AttemptOutcome, error) {
+			return attempt.AttemptOutcome{
+				ExitCode: 0, Stdout: "ok\n", Category: attempt.OutcomeOK, CleanedUp: false,
+			}, nil
+		},
+		verifyRemoved: verifyFn,
+	}
 	report, err := attempt.Qualify(context.Background(), rt, baseConfig())
 	if err != nil {
 		t.Fatalf("Qualify() unexpected err: %v", err)
@@ -220,6 +228,12 @@ func TestQualifyEmitsRedactedSlogRecords(t *testing.T) {
 	cfg.ActiveSocketPath = "/run/user/1000/secret-sock"
 
 	rt := passingRuntime()
+	origRun := rt.runOutcome
+	rt.runOutcome = func(spec attempt.AttemptSpec) (attempt.AttemptOutcome, error) {
+		out, err := origRun(spec)
+		out.CleanedUp = false
+		return out, err
+	}
 	rt.verifyRemoved = func(string) (bool, error) { return false, nil }
 	if _, err := attempt.Qualify(context.Background(), rt, cfg); err != nil {
 		t.Fatalf("Qualify: %v", err)
@@ -277,13 +291,197 @@ func TestCheck5ProbeUsesPositionalArgs(t *testing.T) {
 		t.Fatalf("expected at least 4 RunAttempt probes, got %d", len(captured))
 	}
 	cmd := captured[3] // check 5 (4th RunAttempt call)
-	if len(cmd) < 6 || cmd[0] != "sh" || cmd[1] != "-c" || cmd[3] != "_" {
+	if len(cmd) < 7 || cmd[0] != "sh" || cmd[1] != "-c" || cmd[3] != "_" {
 		t.Fatalf("unexpected Check 5 command shape: %q", cmd)
 	}
 	if strings.Contains(cmd[2], hostileSentinel) || strings.Contains(cmd[2], hostileSocket) {
 		t.Fatalf("Check 5 shell script interpolated host path: %q", cmd[2])
 	}
-	if cmd[4] != hostileSentinel || cmd[5] != hostileSocket {
-		t.Fatalf("Check 5 positional args = %q, want [%q %q]", cmd[4:], hostileSentinel, hostileSocket)
+	if cmd[4] != hostileSentinel || cmd[5] != hostileSocket || cmd[6] != cfg.SentinelEnvName {
+		t.Fatalf("Check 5 positional args = %q, want [%q %q %q]",
+			cmd[4:], hostileSentinel, hostileSocket, cfg.SentinelEnvName)
+	}
+	providerKeys := []string{
+		"OPENAI_API_KEY=", "ANTHROPIC_API_KEY=", "GEMINI_API_KEY=", "GOOGLE_API_KEY=",
+	}
+	for _, providerKey := range providerKeys {
+		if !strings.Contains(cmd[2], providerKey) {
+			t.Errorf("Check 5 script missing provider key check %q", providerKey)
+		}
+	}
+}
+
+func assertAllProbesFailWithReason(t *testing.T, rt *fakeRuntime, wantReason string) {
+	t.Helper()
+	report, err := attempt.Qualify(context.Background(), rt, baseConfig())
+	if err != nil {
+		t.Fatalf("Qualify: %v", err)
+	}
+	if report.Qualified {
+		t.Fatalf("Qualified = true, want false")
+	}
+	for _, chk := range report.Checks[1:] {
+		if chk.Passed || chk.Reason != wantReason {
+			t.Errorf("check %q = {Passed:%v Reason:%q}, want Passed=false Reason=%q",
+				chk.Name, chk.Passed, chk.Reason, wantReason)
+		}
+	}
+}
+
+func TestQualifyMapsImageNotPresentAndPreRunError(t *testing.T) {
+	t.Parallel()
+	t.Run("ErrImageNotPresent fails all probes with image_not_present and never vacuously passes", func(t *testing.T) {
+		t.Parallel()
+		rt := &fakeRuntime{
+			attest: qualifiedProfile(),
+			runOutcome: func(_ attempt.AttemptSpec) (attempt.AttemptOutcome, error) {
+				return attempt.AttemptOutcome{ExitCode: 125, CleanedUp: true}, attempt.ErrImageNotPresent
+			},
+			cancelOutcome: func(_ attempt.AttemptSpec, _ string) (attempt.AttemptOutcome, error) {
+				return attempt.AttemptOutcome{ExitCode: 125, CleanedUp: true}, attempt.ErrImageNotPresent
+			},
+		}
+		assertAllProbesFailWithReason(t, rt, attempt.ReasonImageNotPresent)
+	})
+
+	t.Run("pre-run error reports runtime_error not quarantined", func(t *testing.T) {
+		t.Parallel()
+		rt := &fakeRuntime{
+			attest: qualifiedProfile(),
+			runOutcome: func(_ attempt.AttemptSpec) (attempt.AttemptOutcome, error) {
+				return attempt.AttemptOutcome{}, errors.New("pre-run validation error")
+			},
+			cancelOutcome: func(_ attempt.AttemptSpec, _ string) (attempt.AttemptOutcome, error) {
+				return attempt.AttemptOutcome{}, errors.New("pre-run validation error")
+			},
+		}
+		assertAllProbesFailWithReason(t, rt, attempt.ReasonRuntimeError)
+	})
+}
+
+func TestValidateUUIDv4AndAttemptSpec(t *testing.T) {
+	t.Parallel()
+	uuidCases := []struct {
+		name    string
+		id      string
+		wantErr bool
+	}{
+		{name: "valid v4", id: fixedUUID, wantErr: false},
+		{name: "too short", id: "11111111-2222-4333-8444", wantErr: true},
+		{name: "missing hyphen", id: "1111111102222-4333-8444-555555555555", wantErr: true},
+		{name: "uppercase hex", id: "11111111-2222-4333-8444-55555555555A", wantErr: true},
+		{name: "wrong version", id: "11111111-2222-1333-8444-555555555555", wantErr: true},
+		{name: "wrong variant", id: "11111111-2222-4333-c444-555555555555", wantErr: true},
+	}
+	for _, tc := range uuidCases {
+		t.Run("uuid/"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			if err := attempt.ValidateUUIDv4(tc.id); (err != nil) != tc.wantErr {
+				t.Fatalf("ValidateUUIDv4(%q) err = %v, wantErr = %v", tc.id, err, tc.wantErr)
+			}
+		})
+	}
+
+	valid := attempt.AttemptSpec{
+		AttemptID:    fixedUUID,
+		ImageDigest:  validImage,
+		Command:      []string{"true"},
+		ScratchLimit: attempt.DefaultScratchLimit,
+		PIDsLimit:    attempt.DefaultPIDsLimit,
+		MemoryLimit:  attempt.DefaultMemoryLimit,
+		CPUsLimit:    attempt.DefaultCPUsLimit,
+		NofileLimit:  attempt.DefaultNofileLimit,
+		Timeout:      attempt.DefaultQualifyTimeout,
+	}
+	if err := attempt.ValidateAttemptSpec(valid); err != nil {
+		t.Fatalf("valid AttemptSpec rejected: %v", err)
+	}
+	specCases := []struct {
+		name   string
+		mutate func(*attempt.AttemptSpec)
+	}{
+		{name: "empty command", mutate: func(s *attempt.AttemptSpec) { s.Command = nil }},
+		{name: "zero pids", mutate: func(s *attempt.AttemptSpec) { s.PIDsLimit = 0 }},
+		{name: "too many pids", mutate: func(s *attempt.AttemptSpec) { s.PIDsLimit = attempt.MaxPIDsLimit + 1 }},
+		{name: "bad scratch unit", mutate: func(s *attempt.AttemptSpec) { s.ScratchLimit = "64x" }},
+		{name: "leading zero memory", mutate: func(s *attempt.AttemptSpec) { s.MemoryLimit = "0256m" }},
+		{name: "zero cpus", mutate: func(s *attempt.AttemptSpec) { s.CPUsLimit = "0" }},
+		{name: "hard less than soft nofile", mutate: func(s *attempt.AttemptSpec) { s.NofileLimit = "512:256" }},
+		{name: "timeout too low", mutate: func(s *attempt.AttemptSpec) { s.Timeout = time.Second }},
+	}
+	for _, tc := range specCases {
+		t.Run("spec/"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			spec := valid
+			tc.mutate(&spec)
+			if err := attempt.ValidateAttemptSpec(spec); err == nil {
+				t.Fatalf("ValidateAttemptSpec(%s) succeeded, want error", tc.name)
+			}
+		})
+	}
+}
+
+func assertProcStatusRejected(t *testing.T, name, stdout string) {
+	t.Helper()
+	rt := passingRuntime()
+	call := 0
+	origRun := rt.runOutcome
+	rt.runOutcome = func(spec attempt.AttemptSpec) (attempt.AttemptOutcome, error) {
+		call++
+		if call == 5 {
+			return attempt.AttemptOutcome{
+				ExitCode: 0, Stdout: stdout, Category: attempt.OutcomeOK, CleanedUp: true,
+			}, nil
+		}
+		return origRun(spec)
+	}
+	rep, err := attempt.Qualify(context.Background(), rt, baseConfig())
+	if err != nil {
+		t.Fatalf("Qualify: %v", err)
+	}
+	if rep.Qualified {
+		t.Fatalf("Qualified = true for %s, want false", name)
+	}
+}
+
+func TestQualifyRejectsInvalidConfigAndStrictProcStatusNegatives(t *testing.T) {
+	t.Parallel()
+	if _, err := attempt.Qualify(context.Background(), nil, baseConfig()); err == nil {
+		t.Fatal("Qualify(nil runtime) succeeded, want error")
+	}
+	cfgCases := []struct {
+		name   string
+		mutate func(*attempt.QualifyConfig)
+	}{
+		{name: "bad image", mutate: func(c *attempt.QualifyConfig) { c.ImageDigest = "alpine:latest" }},
+		{name: "bad timeout", mutate: func(c *attempt.QualifyConfig) { c.Timeout = time.Second }},
+		{name: "nil now", mutate: func(c *attempt.QualifyConfig) { c.Now = nil }},
+		{name: "nil new_id", mutate: func(c *attempt.QualifyConfig) { c.NewID = nil }},
+		{name: "bad sentinel env name", mutate: func(c *attempt.QualifyConfig) { c.SentinelEnvName = "bad-name;rm" }},
+	}
+	for _, tc := range cfgCases {
+		t.Run("cfg/"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := baseConfig()
+			tc.mutate(&cfg)
+			if _, err := attempt.Qualify(context.Background(), passingRuntime(), cfg); err == nil {
+				t.Fatalf("Qualify(%s) succeeded, want error", tc.name)
+			}
+		})
+	}
+
+	procCases := []struct {
+		name   string
+		stdout string
+	}{
+		{name: "non-zero CapEff", stdout: "CapEff:\t0000000000000001\nNoNewPrivs:\t1\nSeccomp:\t2\n"},
+		{name: "NoNewPrivs zero", stdout: "CapEff:\t0000000000000000\nNoNewPrivs:\t0\nSeccomp:\t2\n"},
+		{name: "Seccomp zero", stdout: "CapEff:\t0000000000000000\nNoNewPrivs:\t1\nSeccomp:\t0\n"},
+	}
+	for _, tc := range procCases {
+		t.Run("proc/"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			assertProcStatusRejected(t, tc.name, tc.stdout)
+		})
 	}
 }

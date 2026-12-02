@@ -10,6 +10,9 @@ import (
 // ErrBackendUnqualified reports that the OCI runtime backend is missing, unreachable, or lost mid-run.
 var ErrBackendUnqualified = errors.New(ReasonUnqualifiedBackend)
 
+// ErrImageNotPresent reports that the digest-pinned image is absent from the local OCI store under --pull=never.
+var ErrImageNotPresent = errors.New(ReasonImageNotPresent)
+
 // BackendKind selects which OCI runtime backend to qualify.
 type BackendKind string
 
