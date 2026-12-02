@@ -5,6 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -250,5 +253,49 @@ func TestAttemptQualifyRedactsReasonsAndErrors(t *testing.T) {
 	}
 	if _, err := newUUIDFromReader(failingReader{}); err == nil {
 		t.Fatal("newUUIDFromReader succeeded on failing entropy reader, want error")
+	}
+}
+
+func TestAttemptQualifyFailsClosedWithoutTrustedBackend(t *testing.T) {
+	t.Parallel()
+	var stdout, stderr bytes.Buffer
+	code := runAttemptQualifyWithDirs(
+		[]string{"--image", qualifyTestImage, "-o", "json"},
+		&stdout, &stderr, []string{},
+	)
+	if code != exitFailure {
+		t.Fatalf("exit = %d, want %d; stdout=%q stderr=%q", code, exitFailure, stdout.String(), stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "attempt qualify error: unqualified_backend") {
+		t.Fatalf("stderr = %q, want unqualified_backend", stderr.String())
+	}
+	if !strings.Contains(stdout.String(), `"qualified": false`) {
+		t.Fatalf("stdout = %q, want qualified: false", stdout.String())
+	}
+}
+
+func TestStandaloneAttemptQualifyFailsClosedWithoutBackend(t *testing.T) {
+	binary := buildBinary(t)
+	assertStandaloneBuild(t, binary)
+	missingSock := filepath.Join(t.TempDir(), "missing.sock")
+
+	var stdout, stderr bytes.Buffer
+	cmd := exec.CommandContext(
+		t.Context(), binary, "exactl", "attempt", "qualify",
+		"--backend", "docker", "--image", qualifyTestImage, "-o", "json",
+	)
+	cmd.Env = append(os.Environ(), "DOCKER_HOST=unix://"+missingSock)
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	exitErr, ok := errors.AsType[*exec.ExitError](err)
+	if !ok || exitErr.ExitCode() != exitFailure {
+		t.Fatalf("err = %v, want exit %d; stdout=%q stderr=%q", err, exitFailure, stdout.String(), stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "attempt qualify error: unqualified_backend") {
+		t.Fatalf("stderr = %q, want unqualified_backend", stderr.String())
+	}
+	if !strings.Contains(stdout.String(), `"qualified": false`) {
+		t.Fatalf("stdout = %q, want qualified: false", stdout.String())
 	}
 }
