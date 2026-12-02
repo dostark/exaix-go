@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "suite": "solo-config-storage-reads-v1",
+  "reference_revision": "a956e0c8a413919cd0be3099eaec83e2b100b9fc",
+  "lockfile_sha256": "7dfc040c77813c791a86d7c79162438668e33a7a1688ef3cb6961bf6d5dae6ef",
+  "files": {
+    "above-max.db": "6d8643e995087912d82798b382226434c9fe524c5fe47e5fa86e93d37e2ebd6b",
+    "below-min.db": "d3737cb3e8e129b7894525bd2a8cc805df2dd31eba2aebdda80f684b96245390",
+    "cases.json": "10707a6ebe78a2b7e51ee5d41dd8b088e79cf04a5781e3ecdb8423648800d07f",
+    "empty-root.db": "b0683e647818f8784a7c55f323a0a0d54d631552e2b383c99c753c9d445d3f45",
+    "empty.db": "b199c9709b07da190a71aa170c624885b40e356137f1a19f422c243318ee3fe9",
+    "encoding-utf16be.db": "0799cf7e973fb3c3f3df1bf3d520cfdc8b90aab9f2d878c5e57e23d3d704b3e8",
+    "encoding-utf16le.db": "d4705d49ee79fba529a40887e97bc8d0410385aa139df09aef2947a911ee5635",
+    "fraction.db": "94b5d8a82b6ae8c9ec9b205aef6eb22c8cf796c8c57a47e49b04e49ae96217a5",
+    "get-unregistered-existing.db": "d1f2306ba17bd999744b40dd1755c0c51cd7c43355d93e8b45466dd0204c7d58",
+    "hex-float.db": "cc05fe837b24193a7e39b0120c55459d1abe73d6d65b6e073f29b483b9adaa4c",
+    "hex.db": "2f378ef72e5cf1d9e810c6c5626587d5e860306039934d08ca491034e85feccd",
+    "history-cells.db": "9feff64e7ca36e725ef38c1be0e61ac6b5f359f849f8c6268426f7ce60bccee2",
+    "history-limit.db": "ab56d3e7cec9133011dda7a6dca9b6ab2a1bbff753d0695b7ebfc1df0aa5ff65",
+    "history-unregistered-absent.db": "f4af73742b8f2782ae3d8ab1426e4beeb6a2e9126627a9f2dda7370ce571c2db",
+    "init.db": "39f5f9d4fe3686fe854ee785c8485543f8c04ea994472a2e4c01e5bafc7d295f",
+    "malformed-history.db": "2c2c7f5a9ef4be17ea94db06ef939dcf2368f1685ee1e91ad0ce1aa0ac26c605",
+    "no-row.db": "f4af73742b8f2782ae3d8ab1426e4beeb6a2e9126627a9f2dda7370ce571c2db",
+    "rollback.db": "9d89ff848d60d96aed0014540822fd3d9f44fd61bd814532ff8dd930026fa42b",
+    "set-first.db": "f85f91e4101a0c1df3a74dc1325a2ee95953b214acab305b2287c91ee4896499",
+    "set-second.db": "84b65138f90a7a019737345b5dba705f69427e3ee9dcce420c264712afa83fbf",
+    "text.db": "b0cfcef6b0329d25fca65e6f4566d1e4aedaab9f26900491ecec250ea4cc1601",
+    "underscore.db": "79e39d48a0d3703a1b9d65358727f782900fb7937659a4e71ee4d4b022336388",
+    "unset.db": "71617d94c1791980789ea8a462d3c6bdf299e05c0d160ca5b780f6b0ab07d93e"
+  },
+  "generation": "a2ffeede821c0f7aa9bc13405db600a0c382d92034ef27e2e64ac4ff65a93e4d"
+}
