@@ -1,0 +1,460 @@
+package oci
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/platform"
+)
+
+const (
+	executablePermMask = 0o111
+	writablePermMask   = 0o022
+	defaultHostPATH    = "/usr/bin:/bin"
+	containerNamePref  = "exaix-attempt-"
+	containerLabelPref = "exaix.attempt_id="
+	tmpfsMountPrefix   = "/tmp:rw,noexec,nosuid,nodev,size="
+	containerWorkdir   = "/tmp"
+	containerEnvPATH   = "PATH=/usr/bin:/bin"
+	containerEnvHOME   = "HOME=/tmp"
+	unixScheme         = "unix"
+	ociCLIExitImageErr = 125
+	ociCLIExitMax      = 127
+)
+
+// ReadyProcessRunner extends l1.ProcessRecorder with live ready-line scanning for check 7.
+type ReadyProcessRunner interface {
+	l1.ProcessRecorder
+	RunUntilReady(
+		ctx context.Context, req l1.ProcessRequest, readyLine string, onReady func(),
+	) (l1.RawProcessOutput, error)
+}
+
+// Adapter translates attempt specs into strict Podman or Docker invocations through ReadyProcessRunner.
+type Adapter struct {
+	runner        ReadyProcessRunner
+	preferred     attempt.BackendKind
+	mu            sync.RWMutex
+	activeBackend attempt.BackendKind
+	swapLimit     bool
+	hostEnv       []l1.ProcessEnvironment
+}
+
+var _ attempt.Runtime = (*Adapter)(nil)
+
+// NewAdapter constructs an OCI CLI adapter backed by runner.
+func NewAdapter(runner ReadyProcessRunner, preferred attempt.BackendKind) (*Adapter, error) {
+	if runner == nil {
+		return nil, errors.New("oci: nil process runner")
+	}
+	return &Adapter{
+		runner:    runner,
+		preferred: preferred,
+		hostEnv:   []l1.ProcessEnvironment{{Key: "PATH", Value: defaultHostPATH}},
+	}, nil
+}
+
+// SetHostEnv replaces the allowlisted host OCI CLI environment used for subprocess invocations.
+func (a *Adapter) SetHostEnv(env []l1.ProcessEnvironment) {
+	a.mu.Lock()
+	a.hostEnv = slices.Clone(env)
+	a.mu.Unlock()
+}
+
+func (a *Adapter) hostEnvCopy() []l1.ProcessEnvironment {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return slices.Clone(a.hostEnv)
+}
+
+// DefaultTrustedDirs returns the fixed system directories searched for OCI binaries.
+func DefaultTrustedDirs() []string {
+	return []string{"/usr/bin", "/usr/local/bin", "/bin", "/run/current-system/sw/bin"}
+}
+
+// DiscoverTrustedBinaries resolves podman and docker binaries from trustedDirs.
+func DiscoverTrustedBinaries(trustedDirs []string) map[string]string {
+	found := make(map[string]string)
+	for _, name := range []string{string(attempt.BackendPodman), string(attempt.BackendDocker)} {
+		if resolved, ok := ResolveTrustedBinary(name, trustedDirs); ok {
+			found[name] = resolved
+		}
+	}
+	return found
+}
+
+// ResolveTrustedBinary resolves an approved OCI binary inside trustedDirs and rejects symlink escapes.
+func ResolveTrustedBinary(name string, trustedDirs []string) (string, bool) {
+	if name != string(attempt.BackendPodman) && name != string(attempt.BackendDocker) {
+		return "", false
+	}
+	resolvedRoots := resolveTrustedRoots(trustedDirs)
+	for _, dir := range trustedDirs {
+		if dir == "" || !filepath.IsAbs(dir) {
+			continue
+		}
+		candidate := filepath.Join(dir, name)
+		resolved, err := filepath.EvalSymlinks(candidate)
+		if err != nil {
+			continue
+		}
+		if !isSafeExecutable(resolved) {
+			continue
+		}
+		if isUnderAnyRoot(resolved, resolvedRoots) {
+			return resolved, true
+		}
+	}
+	return "", false
+}
+
+func resolveTrustedRoots(dirs []string) []string {
+	roots := make([]string, 0, len(dirs))
+	for _, dir := range dirs {
+		if dir == "" || !filepath.IsAbs(dir) {
+			continue
+		}
+		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+			roots = append(roots, filepath.Clean(resolved))
+		}
+		roots = append(roots, filepath.Clean(dir))
+	}
+	return roots
+}
+
+func isSafeExecutable(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	mode := info.Mode()
+	return mode.IsRegular() && mode&executablePermMask != 0 && mode&writablePermMask == 0
+}
+
+func isUnderAnyRoot(target string, roots []string) bool {
+	cleanTarget := filepath.Clean(target)
+	for _, root := range roots {
+		rel, err := filepath.Rel(root, cleanTarget)
+		if err == nil && rel != "." && rel != ".." &&
+			!strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidateSocketURI validates a local unix:// socket URI for DOCKER_HOST or CONTAINER_HOST.
+func ValidateSocketURI(raw string) error {
+	if raw == "" || strings.ContainsRune(raw, 0) {
+		return errors.New("invalid socket uri: empty or nul")
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("invalid socket uri: %w", err)
+	}
+	if parsed.Scheme != unixScheme || parsed.Host != "" || parsed.User != nil ||
+		parsed.RawQuery != "" || parsed.Fragment != "" {
+		return errors.New("invalid socket uri: non-local unix socket")
+	}
+	sockPath := parsed.Path
+	if sockPath == "" || !filepath.IsAbs(sockPath) ||
+		strings.Contains(sockPath, "..") || filepath.Clean(sockPath) != sockPath {
+		return errors.New("invalid socket uri: unsafe path")
+	}
+	if info, statErr := os.Lstat(sockPath); statErr == nil {
+		if info.Mode()&os.ModeSocket == 0 {
+			return errors.New("invalid socket uri: existing path is not a socket")
+		}
+	}
+	return nil
+}
+
+// BuildHostCLIEnv constructs the allowlisted host environment for OCI CLI subprocesses.
+func BuildHostCLIEnv(boot platform.BootEnvironment) ([]l1.ProcessEnvironment, error) {
+	env := []l1.ProcessEnvironment{{Key: "PATH", Value: defaultHostPATH}}
+	for _, key := range []string{"HOME", "XDG_RUNTIME_DIR"} {
+		if val, ok := boot.Lookup(key); ok && val != "" && !strings.ContainsRune(val, 0) {
+			env = append(env, l1.ProcessEnvironment{Key: key, Value: val})
+		}
+	}
+	for _, key := range []string{"DOCKER_HOST", "CONTAINER_HOST"} {
+		val, ok := boot.Lookup(key)
+		if !ok || val == "" {
+			continue
+		}
+		if err := ValidateSocketURI(val); err != nil {
+			return nil, fmt.Errorf("%s: %w", key, err)
+		}
+		env = append(env, l1.ProcessEnvironment{Key: key, Value: val})
+	}
+	return env, nil
+}
+
+// BuildRunArgs validates spec and returns the strict SEC-04 argument vector for oci run.
+func BuildRunArgs(spec attempt.AttemptSpec, swapLimit bool) ([]string, error) {
+	if err := attempt.ValidateAttemptSpec(spec); err != nil {
+		return nil, err
+	}
+	args := []string{
+		"run",
+		"--entrypoint=",
+		"--pull=never",
+		"--rm=false",
+		"--init",
+		"--ipc=none",
+		"--name", containerNamePref + spec.AttemptID,
+		"--label", containerLabelPref + spec.AttemptID,
+		"--user", attempt.AttemptContainerUser,
+		"--read-only",
+		"--cap-drop=ALL",
+		"--security-opt=no-new-privileges:true",
+		"--network=none",
+		"--pids-limit=" + strconv.Itoa(spec.PIDsLimit),
+		"--memory=" + spec.MemoryLimit,
+	}
+	if swapLimit {
+		args = append(args, "--memory-swap="+spec.MemoryLimit)
+	}
+	args = append(args,
+		"--cpus="+spec.CPUsLimit,
+		"--ulimit", "nofile="+spec.NofileLimit,
+		"--tmpfs", tmpfsMountPrefix+spec.ScratchLimit,
+		"--workdir", containerWorkdir,
+		"--env", containerEnvPATH,
+		"--env", containerEnvHOME,
+		spec.ImageDigest,
+	)
+	args = append(args, spec.Command...)
+	return args, nil
+}
+
+// Attest probes the active OCI runtime and returns its security profile attestation.
+func (a *Adapter) Attest(ctx context.Context, preferred attempt.BackendKind) (attempt.ProfileAttestation, error) {
+	if preferred == "" {
+		preferred = a.preferred
+	}
+	return a.attestHostProfile(ctx, preferred)
+}
+
+// RunAttempt executes one isolated container attempt, removes it, and verifies removal.
+func (a *Adapter) RunAttempt(ctx context.Context, spec attempt.AttemptSpec) (attempt.AttemptOutcome, error) {
+	backend, swapLimit, err := a.activeConfig()
+	if err != nil {
+		return attempt.AttemptOutcome{}, err
+	}
+	args, err := BuildRunArgs(spec, swapLimit)
+	if err != nil {
+		return attempt.AttemptOutcome{}, err
+	}
+	req := l1.ProcessRequest{
+		Executable:     string(backend),
+		Args:           args,
+		Environment:    a.hostEnvCopy(),
+		MaxOutputBytes: l1.MaxProcessOutputBytes,
+		Timeout:        spec.Timeout,
+	}
+	raw, runErr := a.runner.Run(ctx, req)
+	return a.finalizeAttempt(ctx, backend, spec.AttemptID, raw, runErr)
+}
+
+// RunCancelProbe starts a container, cancels upon readyLine, runs rm -f under WithoutCancel, and verifies removal.
+func (a *Adapter) RunCancelProbe(
+	ctx context.Context, spec attempt.AttemptSpec, readyLine string,
+) (attempt.AttemptOutcome, error) {
+	backend, swapLimit, err := a.activeConfig()
+	if err != nil {
+		return attempt.AttemptOutcome{}, err
+	}
+	args, err := BuildRunArgs(spec, swapLimit)
+	if err != nil {
+		return attempt.AttemptOutcome{}, err
+	}
+	req := l1.ProcessRequest{
+		Executable:     string(backend),
+		Args:           args,
+		Environment:    a.hostEnvCopy(),
+		MaxOutputBytes: l1.MaxProcessOutputBytes,
+		Timeout:        spec.Timeout,
+	}
+	probeCtx, cancelProbe := context.WithCancel(ctx)
+	defer cancelProbe()
+
+	raw, runErr := a.runner.RunUntilReady(probeCtx, req, readyLine, cancelProbe)
+	outcome, finErr := a.finalizeAttempt(ctx, backend, spec.AttemptID, raw, runErr)
+	if errors.Is(finErr, context.Canceled) && ctx.Err() == nil {
+		return outcome, nil
+	}
+	return outcome, finErr
+}
+
+// VerifyRemoved confirms via inspect that the container for attemptID no longer exists.
+func (a *Adapter) VerifyRemoved(ctx context.Context, attemptID string) (bool, error) {
+	if err := attempt.ValidateUUIDv4(attemptID); err != nil {
+		return false, err
+	}
+	backend, _, err := a.activeConfig()
+	if err != nil {
+		return false, err
+	}
+	cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), attempt.DefaultCleanupTimeout)
+	defer cancel()
+	req := l1.ProcessRequest{
+		Executable:     string(backend),
+		Args:           []string{"inspect", containerNamePref + attemptID},
+		Environment:    a.hostEnvCopy(),
+		MaxOutputBytes: l1.MaxProcessOutputBytes,
+		Timeout:        attempt.DefaultCleanupTimeout,
+	}
+	raw, runErr := a.runner.Run(cleanCtx, req)
+	if runErr != nil || isBackendLossStderr(raw.Stderr) {
+		return false, attempt.ErrBackendUnqualified
+	}
+	if raw.ExitCode == 0 {
+		return false, nil
+	}
+	if isContainerNotFound(raw.Stderr) {
+		return true, nil
+	}
+	return false, errors.New("oci: inspect failed without not-found")
+}
+
+func (a *Adapter) activeConfig() (attempt.BackendKind, bool, error) {
+	a.mu.RLock()
+	backend := a.activeBackend
+	swapLimit := a.swapLimit
+	a.mu.RUnlock()
+	if backend == "" {
+		return "", false, attempt.ErrBackendUnqualified
+	}
+	return backend, swapLimit, nil
+}
+
+func (a *Adapter) finalizeAttempt(
+	ctx context.Context, backend attempt.BackendKind, attemptID string, raw l1.RawProcessOutput, runErr error,
+) (attempt.AttemptOutcome, error) {
+	if isImageNotPresent(raw.ExitCode, raw.Stderr) {
+		_ = a.forceRemove(ctx, backend, attemptID)
+		return attempt.AttemptOutcome{ExitCode: raw.ExitCode, CleanedUp: true}, attempt.ErrImageNotPresent
+	}
+	if isRunBackendLoss(raw.ExitCode, raw.Stderr) || (runErr != nil && !isContextErr(runErr)) {
+		_ = a.forceRemove(ctx, backend, attemptID)
+		return attempt.AttemptOutcome{}, attempt.ErrBackendUnqualified
+	}
+	outcome := mapProcessOutcome(raw, runErr)
+	_ = a.forceRemove(ctx, backend, attemptID)
+	removed, verifyErr := a.VerifyRemoved(ctx, attemptID)
+	if errors.Is(verifyErr, attempt.ErrBackendUnqualified) {
+		return attempt.AttemptOutcome{}, attempt.ErrBackendUnqualified
+	}
+	if verifyErr != nil || !removed {
+		outcome.CleanedUp = false
+		outcome.Quarantined = true
+		outcome.Category = attempt.OutcomeQuarantined
+		//nolint:nilerr // Unverified removal is reported via AttemptOutcome.Quarantined rather than transport error.
+		return outcome, nil
+	}
+	outcome.CleanedUp = true
+	outcome.Quarantined = false
+	return outcome, runErr
+}
+
+func (a *Adapter) forceRemove(ctx context.Context, backend attempt.BackendKind, attemptID string) error {
+	cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), attempt.DefaultCleanupTimeout)
+	defer cancel()
+	req := l1.ProcessRequest{
+		Executable:     string(backend),
+		Args:           []string{"rm", "-f", containerNamePref + attemptID},
+		Environment:    a.hostEnvCopy(),
+		MaxOutputBytes: l1.MaxProcessOutputBytes,
+		Timeout:        attempt.DefaultCleanupTimeout,
+	}
+	_, err := a.runner.Run(cleanCtx, req)
+	return err
+}
+
+func isContextErr(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+func isContainerNotFound(stderr string) bool {
+	lower := strings.ToLower(stderr)
+	for _, marker := range []string{
+		"no such object",
+		"no such container",
+		"no such image or container",
+		"unable to find",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func isImageNotPresent(exitCode int, stderr string) bool {
+	if exitCode != ociCLIExitImageErr {
+		return false
+	}
+	lower := strings.ToLower(stderr)
+	for _, marker := range []string{
+		"unable to find image",
+		"image not known",
+		"no such image",
+		"manifest unknown",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func isRunBackendLoss(exitCode int, stderr string) bool {
+	if exitCode < ociCLIExitImageErr || exitCode > ociCLIExitMax {
+		return false
+	}
+	return isBackendLossStderr(stderr)
+}
+
+func isBackendLossStderr(stderr string) bool {
+	lower := strings.ToLower(stderr)
+	for _, marker := range []string{
+		"cannot connect to the docker daemon",
+		"is the docker daemon running",
+		"unable to connect to podman",
+		"connection refused",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func mapProcessOutcome(raw l1.RawProcessOutput, runErr error) attempt.AttemptOutcome {
+	category := attempt.OutcomeOK
+	switch {
+	case errors.Is(runErr, context.DeadlineExceeded):
+		category = attempt.OutcomeTimedOut
+	case errors.Is(runErr, context.Canceled):
+		category = attempt.OutcomeCanceled
+	case raw.ExitCode != 0 || runErr != nil:
+		category = attempt.OutcomeFailed
+	}
+	return attempt.AttemptOutcome{
+		ExitCode: raw.ExitCode,
+		Stdout:   raw.Stdout,
+		Stderr:   raw.Stderr,
+		Category: category,
+	}
+}

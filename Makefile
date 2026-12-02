@@ -127,7 +127,7 @@ stub:
 hooks:
 	@set -eu; \
 	mkdir -p "$(HOOKS)"; \
-	printf '#!/bin/sh\nexec make -C "%s" check\n' "$(CURDIR)" > "$(HOOKS)/pre-commit"; \
+	printf '#!/bin/sh\nset -eu\nroot="$$(git rev-parse --show-toplevel)"\nexec make -C "$$root" check\n' > "$(HOOKS)/pre-commit"; \
 	chmod +x "$(HOOKS)/pre-commit"; \
-	printf '#!/bin/sh\nset -eu\ncd "%s"\ncount="$$(git diff --cached --name-only | wc -l | tr -d " ")"\nexec %s run ./tools/commitmsg -files "$$count" "$$1"\n' "$(CURDIR)" "$(GO)" > "$(HOOKS)/commit-msg"; \
+	printf '#!/bin/sh\nset -eu\nroot="$$(git rev-parse --show-toplevel)"\ncd "$$root"\ncount="$$(git diff --cached --name-only | wc -l | tr -d " ")"\nexec %s run ./tools/commitmsg -files "$$count" "$$1"\n' "$(GO)" > "$(HOOKS)/commit-msg"; \
 	chmod +x "$(HOOKS)/commit-msg"

@@ -19,6 +19,7 @@ validator.
 - `exaix exactl log list --db <path>` lists the newest 50 rows from an existing journal. [Tooling](docs/tooling.md#journal-list) describes table and JSON output.
 - `exaix exactl log wait --db <path> --event <name>` waits for a committed event. [Tooling](docs/tooling.md#journal-wait) describes the cursors and exit statuses.
 - `exaix exactl log verify --db <path>` verifies one journal hash chain and journals the outcome. [Tooling](docs/tooling.md#journal-verify) lists the report, store error kinds and exit codes.
+- `exaix exactl attempt qualify --image <ref@sha256:...>` qualifies the local Linux OCI attempt backend (Podman preferred, Docker accepted) across all 7 containment and cleanup checks. [Attempt isolation](docs/attempt-isolation.md) lists supported profiles, checks, failure reasons and quarantine recovery.
 
 ## Go API
 
@@ -72,7 +73,7 @@ unstaged edits. Stage or revert them first.
   inventory checker, the package comment checker, the parser case replay and the commit-message
   validator.
 - `docs/` — [layout](docs/layout.md), [tooling](docs/tooling.md), [configuration](docs/config.md),
-  [style](docs/style.md), [dependencies](docs/dependencies.md), the
+  [attempt isolation](docs/attempt-isolation.md), [style](docs/style.md), [dependencies](docs/dependencies.md), the
   [Factory model](docs/factory-model.md) and the [glossary](docs/glossary.md).
 
 ## Gates

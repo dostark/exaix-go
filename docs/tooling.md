@@ -249,6 +249,7 @@ the directory:
 | `internal/schemas` | `schemas` |
 | `internal/core/l0` | `layer 0` |
 | `internal/core/l1` | `layer 1` |
+| `internal/attempt` | `attempt` |
 | `internal/platform` | `platform` |
 | `sdk`, `runtime` | `public` |
 | `cmd/...` | `command` |
@@ -558,6 +559,10 @@ content.
 
 The refusal causes are `invalid_record`, `schema_refused`, `run_trace_mismatch` and `row_mismatch`. The
 rollback causes are `already_consumed`, `callback_error`, `commit_failed` and `write_failed`.
+
+## Attempt qualification
+
+`exaix exactl attempt qualify --image <ref@sha256:...>` attests the host Linux OCI runtime (Podman preferred, Docker accepted) and runs 7 live containment, isolation and cancellation checks against a pre-loaded digest-pinned image. [Attempt isolation](attempt-isolation.md) documents supported profiles, CLI flags, exit codes, failure reasons and quarantine recovery.
 
 ## Core Layer 1 replay cases
 

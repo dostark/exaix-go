@@ -23,7 +23,9 @@ const (
 		"       exaix exactl factory fold <snapshot.json>\n" +
 		"       exaix exactl log verify --db <path>\n" +
 		"       " + logListUsage + "\n" +
-		"       " + logWaitUsage
+		"       " + logWaitUsage + "\n" +
+		"       exaix exactl attempt qualify [--backend <auto|podman|docker>] " +
+		"--image <ref@sha256:...> [--timeout <sec>] [-o <text|json>]"
 )
 
 func main() {
@@ -46,6 +48,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	if isLogVerify(args) {
 		return runLogVerify(args[len(logVerifyWords()):], stdout, stderr)
+	}
+	if isAttemptQualify(args) {
+		return runAttemptQualify(args[len(attemptQualifyWords()):], stdout, stderr)
 	}
 	if len(args) != roleArgs {
 		return writeLine(stderr, usageText, exitUsage)

@@ -229,3 +229,71 @@ func TestSQLiteDriverBoundary(t *testing.T) {
 		})
 	}
 }
+
+func writeAttemptModule(t *testing.T, src string) module {
+	t.Helper()
+	root := t.TempDir()
+	goMod := "module " + testModulePath + "\n\ngo 1.27\n"
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte(goMod), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	full := filepath.Join(root, "internal", "attempt", "seed.go")
+	if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return module{root: root, path: testModulePath}
+}
+
+func TestAttemptBoundaryRules(t *testing.T) {
+	const attemptFile = "internal/attempt/seed.go"
+	cases := []struct {
+		name     string
+		src      string
+		wantRule string
+		wantText string
+	}{
+		{
+			name:     "os/exec import",
+			src:      "package attempt\n\nimport _ \"os/exec\"\n",
+			wantRule: "attempt-host",
+			wantText: "os/exec",
+		},
+		{
+			name:     "internal/platform import",
+			src:      "package attempt\n\nimport _ \"" + testModulePath + "/internal/platform\"\n",
+			wantRule: "attempt-platform",
+			wantText: "internal/platform",
+		},
+		{
+			name:     "wall clock call",
+			src:      "package attempt\n\nimport \"time\"\n\nfunc now() time.Time { return time.Now() }\n",
+			wantRule: "attempt-clock",
+			wantText: "time.Now",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mod := writeAttemptModule(t, tc.src)
+			want := diagnostic{attemptFile, tc.wantRule, tc.wantText}
+			for _, target := range targets() {
+				if items := moduleDiagnostics(mod, target); !hasDiagnostic(items, want) {
+					t.Errorf("%s/%s: missing %v in %v", target.goos, target.goarch, want, items)
+				}
+			}
+		})
+	}
+	t.Run("allows pure stdlib leaf and l1", func(t *testing.T) {
+		src := "package attempt\n\nimport (\n\t\"time\"\n\n" +
+			"\t_ \"" + testModulePath + "/internal/leaf\"\n" +
+			"\t_ \"" + testModulePath + "/internal/core/l1\"\n)\n\nvar _ = time.Second\n"
+		mod := writeAttemptModule(t, src)
+		for _, target := range targets() {
+			if items := moduleDiagnostics(mod, target); len(items) != 0 {
+				t.Errorf("%s/%s: unexpected diagnostics %v", target.goos, target.goarch, items)
+			}
+		}
+	})
+}
