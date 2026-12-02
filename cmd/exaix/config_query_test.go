@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -15,8 +16,13 @@ const queryTestKey = "guardrail.screen_timeout_ms"
 
 func runConfigAt(t *testing.T, binary, dir, env string, args ...string) result {
 	t.Helper()
+	return runConfigAtContext(t.Context(), t, binary, dir, env, args...)
+}
+
+func runConfigAtContext(ctx context.Context, t *testing.T, binary, dir, env string, args ...string) result {
+	t.Helper()
 	var stdout, stderr bytes.Buffer
-	command := exec.CommandContext(t.Context(), binary, append([]string{"exactl", "config"}, args...)...)
+	command := exec.CommandContext(ctx, binary, append([]string{"exactl", "config"}, args...)...)
 	command.Dir = dir
 	command.Env = append(os.Environ(), "EXA_CONFIG_PATH="+env)
 	command.Stdout = &stdout
