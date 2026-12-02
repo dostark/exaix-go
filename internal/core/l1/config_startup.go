@@ -111,24 +111,34 @@ func (l SlogConfigLifecycle) ConfigLoadFailed(record ConfigLoadFailedRecord) {
 		logFieldGeneration, record.Generation, logFieldCategory, record.Category)
 }
 
+// StartupConfig is the typed result of startup activation.
+type StartupConfig struct {
+	Config     schemas.Config
+	Generation string
+	Source     ConfigSourceCategory
+}
+
 // ActivateStartupConfig loads one startup file and records the redacted outcome.
 // The generation is the checksum of the accepted bytes. A rejected file records no value or path.
 func ActivateStartupConfig(
 	ctx context.Context, reader ConfigFileReader, name string, source ConfigSourceCategory,
 	traceID string, lifecycle ConfigLifecycle,
-) (ConfigFileResult, error) {
-	result, err := LoadConfigFile(ctx, reader, name)
+) (StartupConfig, error) {
+	result, err := decodeStartupConfig(ctx, reader, name)
+	if err == nil {
+		result.Source = source
+	}
 	if lifecycle == nil {
 		return result, err
 	}
 	if err != nil {
 		lifecycle.ConfigLoadFailed(ConfigLoadFailedRecord{
 			TraceID: traceID, Source: source, Generation: configGenerationNone,
-			Category: configFailureCategory(err),
+			Category: ConfigFailureCategory(err),
 		})
-		return ConfigFileResult{}, err
+		return StartupConfig{}, err
 	}
-	lifecycle.ConfigLoaded(ConfigLoadedRecord{TraceID: traceID, Source: source, Generation: result.Checksum})
+	lifecycle.ConfigLoaded(ConfigLoadedRecord{TraceID: traceID, Source: source, Generation: result.Generation})
 	return result, nil
 }
 
@@ -139,8 +149,8 @@ func resolveStartupPath(startupDir, selected string) string {
 	return filepath.Join(startupDir, selected)
 }
 
-// configFailureCategory returns a bounded category and never an authored value or a host path.
-func configFailureCategory(err error) string {
+// ConfigFailureCategory returns a bounded category and never an authored value or a host path.
+func ConfigFailureCategory(err error) string {
 	if validation, ok := errors.AsType[*schemas.ValidationError](err); ok {
 		if len(validation.Issues) == 1 {
 			return string(validation.Issues[0].Code)

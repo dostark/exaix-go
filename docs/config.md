@@ -20,10 +20,15 @@ A relative path resolves against the startup directory. An absolute path stays a
 The startup directory and the environment are inputs. Layer 1 reads no current directory and
 no environment variable.
 
-A relative `system.root` resolves against the directory of the selected file. An absolute
-root sets `RootAbsolute` and keeps no host path. `l1.LoadConfigFile` returns the effective log
-level, the relative root and the lowercase SHA-256 of the accepted bytes. That digest is the
-startup generation.
+A relative `system.root` resolves against the directory of the selected file. The command
+canonicalizes the root and requires a readable directory. For example, with
+`system.root = "work"` in `settings/exa.config.toml`, the root is `settings/work`.
+An absent root gives `root_not_found`. An empty, inaccessible or non-directory root gives
+`root_invalid`.
+
+`l1.ActivateStartupConfig` returns the typed configuration, selected source and lowercase
+SHA-256 generation. `l1.LoadConfigFile` keeps the redacted projection used by
+`config check-file`. Read the command invocation in [Tooling](tooling.md#configuration-get).
 
 ## Registered settings
 

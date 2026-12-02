@@ -337,6 +337,21 @@ $ echo $?
 1
 ```
 
+## Configuration get
+
+Read the registered guardrail timeout in milliseconds. Use `--config` to choose a startup
+file before `EXA_CONFIG_PATH` or the default `exa.config.toml`.
+
+```sh
+exaix exactl config get guardrail.screen_timeout_ms --config settings/exa.config.toml
+exaix exactl config get guardrail.screen_timeout_ms -o json
+```
+
+A workspace with no configuration database returns the registered default, 10000.
+A present database gives `config store error: not_supported`. A missing startup file
+gives `read_missing`. Startup refusals write a single bounded category to stderr.
+An unknown setting exits 3, and invalid arguments exit 2.
+
 ## Factory snapshot fold
 
 `exaix exactl factory fold <snapshot.json>` reads one exported snapshot and prints one JSON line. It reads the file once through the scoped reader, decodes it with `schemas.DefaultLimits` and writes nothing. It opens no journal database and makes no authority, verification or integration decision.

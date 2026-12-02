@@ -262,22 +262,13 @@ func TestConfigStartupRecordsAreCorrelatedAndRedacted(t *testing.T) {
 	input := referenceInput(t, "config-explicit-root")
 	lifecycle := &recordingLifecycle{}
 	reader := fakeReader{name: inputName, data: input}
-	if _, err := l1.ActivateStartupConfig(
+	startup, err := l1.ActivateStartupConfig(
 		t.Context(), reader, inputName, l1.ConfigSourceExplicitFile, traceID, lifecycle,
-	); err != nil {
+	)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if len(lifecycle.loaded) != 1 || len(lifecycle.failed) != 0 {
-		t.Fatalf("got %+v, want one success record", lifecycle)
-	}
-	loaded := lifecycle.loaded[0]
-	digest := sha256.Sum256(input)
-	if loaded.TraceID != traceID || loaded.Source != l1.ConfigSourceExplicitFile {
-		t.Errorf("got %+v, want the trace and source", loaded)
-	}
-	if loaded.Generation != hex.EncodeToString(digest[:]) || len(loaded.Generation) != 64 {
-		t.Errorf("generation %q, want the file checksum", loaded.Generation)
-	}
+	checkTypedStartupRecord(t, startup, lifecycle, input, traceID)
 
 	failed := &recordingLifecycle{}
 	invalid := referenceInput(t, "config-invalid-field")
@@ -296,6 +287,31 @@ func TestConfigStartupRecordsAreCorrelatedAndRedacted(t *testing.T) {
 	}
 	if bytes.Contains([]byte(record.Category), []byte("verbose")) {
 		t.Errorf("the category %q carries the authored value", record.Category)
+	}
+}
+
+func checkTypedStartupRecord(
+	t *testing.T, startup l1.StartupConfig, lifecycle *recordingLifecycle, input []byte, traceID string,
+) {
+	t.Helper()
+	if startup.Config.System.Root == "" || startup.Source != l1.ConfigSourceExplicitFile {
+		t.Fatalf("typed startup result does not retain root and source: %+v", startup)
+	}
+
+	if len(lifecycle.loaded) != 1 || len(lifecycle.failed) != 0 {
+		t.Fatalf("got %+v, want one success record", lifecycle)
+	}
+	loaded := lifecycle.loaded[0]
+	digest := sha256.Sum256(input)
+	if loaded.TraceID != traceID || loaded.Source != l1.ConfigSourceExplicitFile {
+		t.Errorf("got %+v, want the trace and source", loaded)
+	}
+	if loaded.Generation != hex.EncodeToString(digest[:]) || len(loaded.Generation) != 64 {
+		t.Errorf("generation %q, want the file checksum", loaded.Generation)
+	}
+
+	if startup.Generation != loaded.Generation {
+		t.Fatal("typed startup result differs from the recorded generation")
 	}
 }
 
