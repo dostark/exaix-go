@@ -85,7 +85,7 @@ func TestConfigStoreAdmitsPinnedSchema(t *testing.T) {
 		})
 	}
 	root, path := copyStoreFixture(t, "set-second")
-	mutateStore(t, path, "CREATE TABLE unrelated (value TEXT)")
+	mutateStore(t, path, "CREATE TABLE unrelated (value TEXT); CREATE TABLE pragma_index_list (id INTEGER)")
 	store := requireStore(t, root)
 	shadowConfigTable(t, store.handle.Conn())
 	row, found, err := store.Latest(t.Context(), configKey)
