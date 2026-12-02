@@ -17,6 +17,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/dostark/exaix-go/internal/platform/sqlitefile"
 )
 
 const (
@@ -181,7 +183,7 @@ func queryReadRows(ctx context.Context, path string) ([]queryFixtureRow, error) 
 	if err != nil {
 		return nil, err
 	}
-	db, err := sql.Open(driverName, fileURI(absolute, url.Values{uriMode: {"ro"}, "immutable": {"1"}}))
+	db, err := sql.Open(driverName, sqlitefile.FileURI(absolute, url.Values{uriMode: {"ro"}, "immutable": {"1"}}))
 	if err != nil {
 		return nil, err
 	}

@@ -128,13 +128,15 @@ linters:
             - pkg: io/ioutil
               desc: "Layer 1 reads host state through a platform interface."
             - pkg: modernc.org/sqlite
-              desc: "Only internal/platform/journalstore imports the SQLite driver."
+              desc: "Layer 1 does not import the SQLite driver."
         default:
           list-mode: strict
           files:
             - $all
             - "!**/internal/core/l0/**"
             - "!**/internal/platform/journalstore/**"
+            - "!**/internal/platform/configstore/**"
+            - "!**/internal/platform/sqlitefile/**"
             - "!**/cmd/exaix/*_test.go"
             - "!**/tools/sqlitequal/**"
           allow:
@@ -154,6 +156,8 @@ linters:
           list-mode: strict
           files:
             - "**/internal/platform/journalstore/**"
+            - "**/internal/platform/configstore/**"
+            - "**/internal/platform/sqlitefile/**"
           allow:
             - $gostd
             - github.com/dostark/exaix-go

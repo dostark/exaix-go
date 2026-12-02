@@ -201,7 +201,7 @@ func TestLayercheckRejectsMultipleTimeAliases(t *testing.T) {
 }
 
 func TestSQLiteDriverBoundary(t *testing.T) {
-	const boundary = "allowed only in internal/platform/journalstore"
+	const boundary = "allowed only in journalstore, configstore, sqlitefile, sqlitequal and cmd/exaix tests"
 	for _, item := range []violation{
 		{
 			name: "root platform", fixture: "sqlite_driver_platform",
@@ -213,12 +213,15 @@ func TestSQLiteDriverBoundary(t *testing.T) {
 		},
 		{
 			name: "command production", fixture: "sqlite_driver_cmd",
-			want: diagnostic{"cmd/exaix/driver.go", "sqlite-driver", "allowed only in internal/platform/journalstore"},
+			want: diagnostic{"cmd/exaix/driver.go", "sqlite-driver", boundary},
 		},
 	} {
 		t.Run(item.name, func(t *testing.T) { checkViolation(t, item) })
 	}
-	for _, fixture := range []string{"allowed_sqlite_store", "allowed_sqlitequal", "allowed_cmd_test"} {
+	allowed := []string{
+		"allowed_sqlite_store", "allowed_configstore", "allowed_sqlitefile", "allowed_sqlitequal", "allowed_cmd_test",
+	}
+	for _, fixture := range allowed {
 		t.Run("allowed "+fixture, func(t *testing.T) {
 			mod := copyFixture(t, fixture)
 			for _, target := range targets() {

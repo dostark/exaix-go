@@ -36,7 +36,7 @@ func (s *QueryStore) FirstEvent(ctx context.Context, query EventQuery) (action s
 		return "", false, errors.New("journal event query needs a cursor")
 	}
 	statement, args := firstEventStatement(query)
-	err = s.conn.QueryRowContext(ctx, statement, args...).Scan(&action)
+	err = s.handle.Conn().QueryRowContext(ctx, statement, args...).Scan(&action)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return "", false, nil

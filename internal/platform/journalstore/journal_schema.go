@@ -6,6 +6,8 @@ import (
 	_ "embed"
 	"slices"
 	"strings"
+
+	"github.com/dostark/exaix-go/internal/platform/sqlitefile"
 )
 
 //go:embed journal_schema.sql
@@ -120,7 +122,7 @@ func compareDefinition(ctx context.Context, queryer schemaQueryer) error {
 	if err := queryer.QueryRowContext(ctx, definitionQuery, activityTable).Scan(&definition); err != nil {
 		return failure(ctx, err, StoreSchemaRefused)
 	}
-	if !slices.Equal(ddlTokens(definition), pinnedDDLTokens()) {
+	if !slices.Equal(sqlitefile.Tokens(definition), pinnedDDLTokens()) {
 		return storeError(StoreSchemaRefused)
 	}
 	return nil

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dostark/exaix-go/internal/platform/sqlitefile"
+
 	"github.com/dostark/exaix-go/internal/core/l1"
 )
 
@@ -60,8 +62,8 @@ func TestBusyTimeoutRule(t *testing.T) {
 	}
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
-			if got := busyTimeoutMs(test.in); got != test.want {
-				t.Fatalf("busyTimeoutMs(%v) = %d, want %d", test.in, got, test.want)
+			if got := sqlitefile.BusyTimeoutMs(test.in); got != test.want {
+				t.Fatalf("sqlitefile.BusyTimeoutMs(%v) = %d, want %d", test.in, got, test.want)
 			}
 		})
 	}

@@ -17,9 +17,9 @@ their BSD-3-Clause licences. `github.com/google/go-cmp` is an indirect BSD-3-Cla
 dependency.
 
 Only these modules may be imported directly: the standard library, this module, the two
-parser libraries above, and `modernc.org/sqlite`. In production code only
-`internal/platform/journalstore` imports the driver. The tests of `cmd/exaix` and the module
-`tools/sqlitequal` import it too.
+parser libraries above, and `modernc.org/sqlite`. The driver is allowed in the journal and
+configuration stores, `internal/platform/sqlitefile`, the tests of `cmd/exaix` and the
+`tools/sqlitequal` module.
 The `default` rule in `.golangci.yml` enforces the list through `depguard`. Adding a module
 means a decision here and a rule change in the same commit.
 The `l0` rule replaces the `default` rule for `internal/core/l0`. It also allows
@@ -90,9 +90,8 @@ of the selection. The full report is [sqlite_driver.json](../port/decisions/sqli
   standard library has no NFKC. The package is the only use of the module.
 - **Logging:** use standard-library `log/slog` from the pinned distribution. No external
   logging module is added.
-- **SQLite:** use `modernc.org/sqlite` for the journal store. It is the only CGO-free
-  driver that passed the qualification checks, including native FTS5. `internal/platform/journalstore`
-  is the only importer, and the driver stays out of every other package.
+- **SQLite:** use `modernc.org/sqlite` for journal and configuration storage. It is the only
+  CGO-free driver that passed the qualification checks, including native FTS5.
 
 ## Rejected alternatives
 

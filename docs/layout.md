@@ -9,7 +9,9 @@ The reserved trees are:
 | `internal/core/l0`     | May import lower internal packages except `internal/core/l1` and `internal/platform`, and `golang.org/x/text/unicode/norm`. Imports no `os`, `net`, `os/exec` or `syscall`. |
 | `internal/core/l1`     | May use the lower layers. It reads platform state only through interfaces that it declares. It imports no host package and reads no wall clock. |
 | `internal/platform`    | The only tree besides `cmd` that imports host packages and reads the wall clock. It implements the Layer 1 interfaces. |
-| `internal/platform/journalstore` | The only package that imports the SQLite driver. It imports `internal/core/l1`; `l1` never imports it. |
+| `internal/platform/journalstore` | Owns the journal. It imports `internal/core/l1` and may import the SQLite driver. |
+| `internal/platform/configstore` | Owns durable configuration reads and may import the SQLite driver. |
+| `internal/platform/sqlitefile` | Shares SQLite paths, read-only connections and DDL tokenization. It may import the SQLite driver. |
 | `cmd/exaix_native`     | The only package tree that may contain `import "C"`.                                        |
 
 ## Why this layout
@@ -162,13 +164,13 @@ Two limits hold also for a local agent: a load reads at most `MaxContextFiles` f
 already imports the root `internal/platform`; a root-package import of `l1` would be a cycle. The subpackage imports
 `l1` for the row types and the chain hash, and `l1` never imports the subpackage.
 
-The package is the only importer of `modernc.org/sqlite`. `depguard` and `tools/layercheck` allow the driver there,
-in the qualification tool and in `cmd/exaix` test setup. They refuse it in the root `internal/platform`,
+`depguard` and `tools/layercheck` allow `modernc.org/sqlite` in the journal and configuration stores,
+in `internal/platform/sqlitefile`, in the qualification tool and in `cmd/exaix` test setup. They refuse it in the root `internal/platform`,
 `internal/core/l1` and command production code. It owns `Open`, `ChainRows`, `CheckSchema`, `EnsureSchema`,
 `AppendInputs`, `Append` and `WithWriteTx`. `l1` declares `JournalReader`, `JournalAppender`, `JournalTx`,
 `JournalWriter` and `AuditSink`, and the store implements them. A host passes a `*slog.Logger` in the options.
 
-`OpenQuery` admits the schema and reserves the same SQLite connection until close. It uses
+`OpenQuery` uses `sqlitefile.OpenReadOnly` to admit the schema and reserve the same SQLite connection until close. It uses
 `mode=ro`, `query_only(1)` and `trusted_schema(0)`. `QueryStore.List` returns the bounded
 activity projection under a 16 MiB result-text budget and validates the hidden fields; the
 table projection returns only its displayed fields. `HeadSequence` reads the last committed

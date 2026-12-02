@@ -6,10 +6,9 @@ import (
 	"database/sql/driver"
 	"errors"
 	"math"
-	"net/url"
-	"path/filepath"
-	"strconv"
 	"strings"
+
+	"github.com/dostark/exaix-go/internal/platform/sqlitefile"
 )
 
 const (
@@ -59,8 +58,7 @@ type QueryOptions struct {
 
 // QueryStore owns the physical connection that passed journal schema admission.
 type QueryStore struct {
-	db   *sql.DB
-	conn *sql.Conn
+	handle *sqlitefile.ReadHandle
 }
 
 // ActivityFilter selects activity rows by exact values. An empty field selects every value.
@@ -96,41 +94,26 @@ type ActivityRow struct {
 // OpenQuery admits one existing journal on a connection that cannot write.
 // It does not create, recover or convert the database.
 func OpenQuery(ctx context.Context, path string, opts QueryOptions) (*QueryStore, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, queryFailure(ctx, err, StoreOpenFailed)
-	}
-	absolute, err := filepath.Abs(path)
+	handle, err := sqlitefile.OpenReadOnly(ctx, path, sqlitefile.ReadOptions{
+		BusyTimeoutMs: opts.BusyTimeoutMs,
+		CheckSchema: func(ctx context.Context, conn *sql.Conn) error {
+			return admitQuery(ctx, conn, opts.AllowEmpty)
+		},
+	})
 	if err != nil {
-		return nil, storeError(StoreOpenFailed)
+		return nil, queryOpenFailure(ctx, err)
 	}
-	// Validate the exact path that SQLite opens. filepath.Abs cleans lexical ".."
-	// elements, so checking the given path could validate a different file.
-	if pathErr := checkPath(absolute, false); pathErr != nil {
-		return nil, pathErr
-	}
-	db, err := sql.Open(driverName, queryDSN(absolute, opts))
-	if err != nil {
-		return nil, queryFailure(ctx, err, StoreOpenFailed)
-	}
-	conn, err := db.Conn(ctx)
-	if err != nil {
-		_ = db.Close()
-		return nil, queryFailure(ctx, err, StoreOpenFailed)
-	}
-	store := &QueryStore{db: db, conn: conn}
-	if admissionErr := admitQuery(ctx, conn, opts.AllowEmpty); admissionErr != nil {
-		_ = store.Close()
-		return nil, admissionErr
-	}
-	return store, nil
+	return &QueryStore{handle: handle}, nil
 }
 
-func queryDSN(absolute string, opts QueryOptions) string {
-	busy := strconv.FormatInt(busyTimeoutMs(opts.BusyTimeoutMs), 10)
-	return fileURI(absolute, url.Values{
-		uriMode:   {"ro"},
-		"_pragma": {"busy_timeout(" + busy + ")", "query_only(1)", "trusted_schema(0)"},
-	})
+func queryOpenFailure(ctx context.Context, err error) error {
+	if _, ok := errors.AsType[*sqlitefile.Error](err); ok {
+		return journalPathFailure(err)
+	}
+	if _, ok := errors.AsType[*StoreError](err); ok || errors.Is(err, ErrEmpty) {
+		return err
+	}
+	return queryFailure(ctx, err, StoreOpenFailed)
 }
 
 func admitQuery(ctx context.Context, conn *sql.Conn, allowEmpty bool) error {
@@ -160,11 +143,7 @@ func unusableQueryConnection(err error) bool {
 
 // Close releases both the admitted connection and its handle.
 func (s *QueryStore) Close() error {
-	if err := s.conn.Close(); err != nil && !errors.Is(err, sql.ErrConnDone) {
-		_ = s.db.Close()
-		return storeError(StoreOpenFailed)
-	}
-	if err := s.db.Close(); err != nil {
+	if err := s.handle.Close(); err != nil {
 		return storeError(StoreOpenFailed)
 	}
 	return nil
@@ -173,7 +152,8 @@ func (s *QueryStore) Close() error {
 // HeadSequence returns the committed journal head, or zero when it has no rows.
 func (s *QueryStore) HeadSequence(ctx context.Context) (int64, error) {
 	var head int64
-	if err := s.conn.QueryRowContext(ctx, "SELECT COALESCE(MAX(rowid), 0) FROM activity").Scan(&head); err != nil {
+	const headSequence = "SELECT COALESCE(MAX(rowid), 0) FROM activity"
+	if err := s.handle.Conn().QueryRowContext(ctx, headSequence).Scan(&head); err != nil {
 		return 0, s.readFailure(ctx, err)
 	}
 	return head, nil
@@ -243,7 +223,7 @@ func listSizeSQL(filter ActivityFilter, displayOnly bool) (query string, args []
 
 // readActivity checks the selected text size and reads it in one read transaction.
 func (s *QueryStore) readActivity(ctx context.Context, filter ActivityFilter, displayOnly bool) ([]ActivityRow, error) {
-	tx, err := s.conn.BeginTx(ctx, nil)
+	tx, err := s.handle.Conn().BeginTx(ctx, nil)
 	if err != nil {
 		return nil, s.readFailure(ctx, err)
 	}
