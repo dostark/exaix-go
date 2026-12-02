@@ -74,6 +74,15 @@ and `25.00e+2` both resolve to 2500 milliseconds. A decimal point requires digit
 side. Malformed or non-finite numbers give `not_a_number`. A number below 100 or above
 60000 gives `out_of_range`. A fractional result inside the range gives `not_a_number`.
 
+## Durable overrides
+
+`config get` reads the last row for the registered key in `<root>/.exa/config.db`.
+An absent store, no matching row or an unset row gives the registered default. The command
+opens an existing database read-only and requires the UTF-8 configuration schema.
+A refused path, schema, row, byte limit or store operation gives one `config store error`
+line. Invalid stored timeout text gives one `config value error` line. The line contains the
+category and no paths or values.
+
 ## Startup records
 
 `l1.ActivateStartupConfig` loads one file and reports the outcome through a `ConfigLifecycle`.

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/platform"
+	"github.com/dostark/exaix-go/internal/platform/configstore"
 )
 
 const (
@@ -32,8 +32,6 @@ const (
 	configJSON             = "json"
 	configKeyNotFound      = "config key not found"
 	exitConfigKeyNotFound  = 3
-	configRuntimeDirectory = ".exa"
-	configDatabaseFile     = "config.db"
 )
 
 type configGetOptions struct {
@@ -69,21 +67,57 @@ func runConfigGet(args []string, out, stderr io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), configCheckTimeout)
 	defer cancel()
+	return executeConfigGet(ctx, opts, registry, latestConfigSources, out, stderr)
+}
+
+type configLatest func(context.Context, string, string) (l1.ConfigSources, error)
+
+func executeConfigGet(
+	ctx context.Context, opts configGetOptions, registry *l1.ConfigRegistry, latest configLatest, out, stderr io.Writer,
+) int {
 	root, err := loadConfigQueryRoot(ctx, opts.startup)
 	if err != nil {
 		return writeLine(stderr, configErrorPrefix+configQueryCategory(ctx, err), exitFailure)
 	}
-	if category := pendingConfigStore(root); category != "" {
-		return writeLine(stderr, configStoreErrorPrefix+category, exitFailure)
-	}
-	setting, err := l1.ResolveGuardrailSettings(registry, l1.ConfigSources{})
+	sources, err := latest(ctx, root, opts.key)
 	if err != nil {
-		return writeLine(stderr, configValueErrorPrefix+"unknown", exitFailure)
+		return writeLine(stderr, configStoreErrorPrefix+string(configstore.KindOf(err)), exitFailure)
+	}
+	setting, err := l1.ResolveGuardrailSettings(registry, sources)
+	if err != nil {
+		category := "unknown"
+		if invalid, ok := errors.AsType[*l1.ConfigValueError](err); ok {
+			category = invalid.Category
+		}
+		return writeLine(stderr, configValueErrorPrefix+category, exitFailure)
 	}
 	return writeConfigGet(out, opts, int(setting.ScreenTimeout/time.Millisecond))
 }
 
+func latestConfigSources(ctx context.Context, root, key string) (l1.ConfigSources, error) {
+	var sources l1.ConfigSources
+	store, err := configstore.OpenRead(ctx, root)
+	if err != nil && configstore.KindOf(err) == configstore.NotFound {
+		return sources, nil
+	}
+	if err != nil {
+		return sources, err
+	}
+	defer func() { _ = store.Close() }()
+	row, found, err := store.Latest(ctx, key)
+	if err != nil {
+		return sources, err
+	}
+	if found && row.Value != nil {
+		sources.Overrides = []l1.ConfigOverride{{Key: key, Value: row.Value}}
+	}
+	return sources, nil
+}
+
 func loadConfigQueryRoot(ctx context.Context, explicit string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	dir, err := os.Getwd()
 	if err != nil {
 		return "", err
@@ -115,34 +149,6 @@ func configQueryCategory(ctx context.Context, err error) string {
 		return err.Error()
 	default:
 		return l1.ConfigFailureCategory(err)
-	}
-}
-
-func pendingConfigStore(root string) string {
-	dir := filepath.Join(root, configRuntimeDirectory)
-	if category, present := pendingConfigPath(dir, fs.ModeDir); category != "" || !present {
-		return category
-	}
-	category, present := pendingConfigPath(filepath.Join(dir, configDatabaseFile), 0)
-	if category != "" || !present {
-		return category
-	}
-	return "not_supported"
-}
-
-func pendingConfigPath(path string, kind fs.FileMode) (string, bool) {
-	info, err := os.Lstat(path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return "", false
-	case err != nil:
-		return "open_failed", false
-	case info.Mode()&fs.ModeSymlink != 0:
-		return "symlink", false
-	case info.Mode().Type() != kind:
-		return "not_regular", false
-	default:
-		return "", true
 	}
 }
 

@@ -94,6 +94,11 @@ func checkConfigRootCases(t *testing.T, binary, dir, config, root string) {
 	writeStartup(t, config, "")
 	expectConfigResult(t, runConfigAt(t, binary, dir, "", "get", queryTestKey),
 		result{code: wantInvalid, stderr: "config error: root_invalid\n"})
+	ordinaryFile := filepath.Join(dir, "ordinary-file")
+	writeConfigText(t, ordinaryFile, "")
+	writeStartup(t, config, ordinaryFile)
+	expectConfigResult(t, runConfigAt(t, binary, dir, "", "get", queryTestKey),
+		result{code: wantInvalid, stderr: "config error: root_invalid\n"})
 	t.Run("inaccessible root", func(t *testing.T) {
 		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 			t.Skip("requires an unprivileged user on a host that enforces directory permissions")
@@ -115,7 +120,17 @@ func checkConfigRootCases(t *testing.T, binary, dir, config, root string) {
 func TestConfigGetRefusesUnregisteredKey(t *testing.T) {
 	binary := buildBinary(t)
 	got := runConfigAt(t, binary, t.TempDir(), "no-file.toml", "get", "unregistered")
-	expectConfigResult(t, got, result{code: 3, stderr: "config key not found\n"})
+	refusal := result{code: 3, stderr: "config key not found\n"}
+	expectConfigResult(t, got, refusal)
+	root := configWorkspace(t)
+	copyPinnedConfig(t, root, "get-unregistered-existing.db")
+	for _, fixture := range pinnedConfigCases(t) {
+		if fixture.ID == "get-unregistered-existing" {
+			expectConfigResult(t, runConfigAt(t, binary, root, "", "get", fixture.Key), refusal)
+			return
+		}
+	}
+	t.Fatal("pinned unregistered-key case missing")
 }
 
 func TestConfigGetRedactsInvalidConfig(t *testing.T) {
@@ -124,17 +139,4 @@ func TestConfigGetRedactsInvalidConfig(t *testing.T) {
 	writeConfigText(t, filepath.Join(dir, inputName), "[system]\nlog_level = \"authored-private-value\"\n")
 	expectConfigResult(t, runConfigAt(t, binary, dir, "", "get", queryTestKey),
 		result{code: wantInvalid, stderr: "config error: invalid_value\n"})
-}
-
-func TestConfigGetRefusesPresentStore(t *testing.T) {
-	binary := buildBinary(t)
-	dir := t.TempDir()
-	writeStartup(t, filepath.Join(dir, inputName), ".")
-	runtimeDir := filepath.Join(dir, ".exa")
-	if err := os.Mkdir(runtimeDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	writeConfigText(t, filepath.Join(runtimeDir, "config.db"), "unread store")
-	expectConfigResult(t, runConfigAt(t, binary, dir, "", "get", queryTestKey),
-		result{code: wantInvalid, stderr: "config store error: not_supported\n"})
 }

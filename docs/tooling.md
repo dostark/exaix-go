@@ -347,10 +347,12 @@ exaix exactl config get guardrail.screen_timeout_ms --config settings/exa.config
 exaix exactl config get guardrail.screen_timeout_ms -o json
 ```
 
-A workspace with no configuration database returns the registered default, 10000.
-A present database gives `config store error: not_supported`. A missing startup file
-gives `read_missing`. Startup refusals write a single bounded category to stderr.
-An unknown setting exits 3, and invalid arguments exit 2.
+The command reads the latest override from `<root>/.exa/config.db`. An absent database,
+an absent key row or an unset row returns the registered default, 10000. An existing database
+must have the UTF-8 configuration schema and is opened read-only. A missing startup file
+gives `config error: read_missing`. A refused store gives `config store error: <category>`.
+A malformed stored value gives `config value error: <category>`. Each refusal exits 1 with
+empty stdout. An unknown setting exits 3. Invalid arguments exit 2.
 
 ## Factory snapshot fold
 
