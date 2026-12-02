@@ -12,3 +12,11 @@ func TestTokensPreserveQuotedText(t *testing.T) {
 		t.Fatalf("tokens = %q, want %q", got, want)
 	}
 }
+
+func TestTokens(t *testing.T) {
+	got := Tokens("CREATE TABLE [name]]extra")
+	want := []string{"create", "table", "[name]", "]", "extra"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("tokens = %q, want %q", got, want)
+	}
+}

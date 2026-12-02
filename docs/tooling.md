@@ -388,6 +388,7 @@ The commands write one diagnostic line to stderr and leave stdout empty.
 | Condition | Diagnostic |
 | --- | --- |
 | Missing startup file | `config error: read_missing` |
+| Missing workspace root | `config error: root_not_found` |
 | Empty or inaccessible workspace root | `config error: root_invalid` |
 | Canceled during startup | `config error: canceled` |
 | Timeout during startup | `config error: deadline_exceeded` |

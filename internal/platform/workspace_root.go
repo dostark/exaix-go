@@ -30,18 +30,16 @@ func ResolveWorkspaceRoot(configDir, authoredRoot string) (string, error) {
 	if err != nil {
 		return "", workspaceRootError(err)
 	}
-	info, err := os.Stat(resolved)
-	if err != nil {
-		return "", workspaceRootError(err)
-	}
-	if !info.IsDir() {
-		return "", ErrWorkspaceRootInvalid
-	}
 	dir, err := os.Open(resolved)
 	if err != nil {
 		return "", workspaceRootError(err)
 	}
-	if err = dir.Close(); err != nil {
+	info, statErr := dir.Stat()
+	closeErr := dir.Close()
+	if statErr != nil {
+		return "", workspaceRootError(statErr)
+	}
+	if !info.IsDir() || closeErr != nil {
 		return "", ErrWorkspaceRootInvalid
 	}
 	return resolved, nil

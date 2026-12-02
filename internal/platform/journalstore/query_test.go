@@ -72,6 +72,17 @@ func TestQueryStoreCannotWrite(t *testing.T) {
 	}
 }
 
+func TestQueryStoreCloseZeroAndNil(t *testing.T) {
+	var nilStore *QueryStore
+	if err := nilStore.Close(); err != nil {
+		t.Fatalf("nil QueryStore.Close returned %v", err)
+	}
+	var zeroStore QueryStore
+	if err := zeroStore.Close(); err != nil {
+		t.Fatalf("zero QueryStore.Close returned %v", err)
+	}
+}
+
 func TestOpenQueryDoesNotRecover(t *testing.T) {
 	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
 		t.Skip("the crash evidence covers linux/amd64")

@@ -28,10 +28,19 @@ func nextToken(source string) (token, rest string) {
 	case strings.IndexByte("'\"`", source[0]) >= 0:
 		return quoted(source, source[0])
 	case source[0] == '[':
-		return quoted(source, ']')
+		return bracketed(source)
 	default:
 		return word(source)
 	}
+}
+
+// bracketed returns one bracket-quoted SQLite identifier ending at the first closing bracket.
+func bracketed(source string) (token, rest string) {
+	if end := strings.IndexByte(source[1:], ']'); end >= 0 {
+		stop := end + len("[]")
+		return source[:stop], source[stop:]
+	}
+	return source, ""
 }
 
 // after returns the text that follows the first marker, or nothing when the marker is missing.

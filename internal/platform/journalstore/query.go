@@ -143,6 +143,9 @@ func unusableQueryConnection(err error) bool {
 
 // Close releases both the admitted connection and its handle.
 func (s *QueryStore) Close() error {
+	if s == nil || s.handle == nil {
+		return nil
+	}
 	if err := s.handle.Close(); err != nil {
 		return storeError(StoreOpenFailed)
 	}

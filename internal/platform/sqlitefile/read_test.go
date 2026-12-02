@@ -177,3 +177,14 @@ func checkPathKind(t *testing.T, err error, want Kind) {
 		t.Fatalf("path check returned %v, want %q", err, want)
 	}
 }
+
+func TestReadHandleCloseZeroAndNil(t *testing.T) {
+	var nilHandle *ReadHandle
+	if err := nilHandle.Close(); err != nil {
+		t.Fatalf("nil ReadHandle.Close returned %v", err)
+	}
+	var zeroHandle ReadHandle
+	if err := zeroHandle.Close(); err != nil {
+		t.Fatalf("zero ReadHandle.Close returned %v", err)
+	}
+}

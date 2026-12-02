@@ -73,11 +73,21 @@ func (h *ReadHandle) Conn() *sql.Conn { return h.conn }
 
 // Close releases the reserved connection and closes its pool.
 func (h *ReadHandle) Close() error {
-	err := h.conn.Close()
-	if errors.Is(err, sql.ErrConnDone) {
-		err = nil
+	if h == nil {
+		return nil
 	}
-	return errors.Join(err, h.db.Close())
+	var connErr error
+	if h.conn != nil {
+		connErr = h.conn.Close()
+		if errors.Is(connErr, sql.ErrConnDone) {
+			connErr = nil
+		}
+	}
+	var dbErr error
+	if h.db != nil {
+		dbErr = h.db.Close()
+	}
+	return errors.Join(connErr, dbErr)
 }
 
 // BusyTimeoutMs normalizes a caller-supplied SQLite busy timeout.

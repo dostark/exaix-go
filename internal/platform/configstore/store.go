@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"path/filepath"
+	"strings"
 
 	"modernc.org/sqlite"
 
@@ -88,6 +89,9 @@ func OpenRead(ctx context.Context, root string) (*Store, error) {
 }
 
 func admittedPath(root string) (string, error) {
+	if strings.TrimSpace(root) == "" {
+		return "", &Error{Kind: OpenFailed}
+	}
 	dir, err := filepath.Abs(filepath.Join(root, runtimeDirectory))
 	if err != nil {
 		return "", err
@@ -157,6 +161,9 @@ func unusableConnection(err error) bool {
 
 // Close releases the admitted connection and its pool.
 func (s *Store) Close() error {
+	if s == nil || s.handle == nil {
+		return nil
+	}
 	if err := s.handle.Close(); err != nil {
 		return &Error{Kind: OpenFailed, cause: err}
 	}

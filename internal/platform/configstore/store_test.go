@@ -195,3 +195,32 @@ func checkLatestByteLimit(t *testing.T) {
 		t.Fatalf("one extra byte returned %v", err)
 	}
 }
+
+func TestConfigStoreBoundaryGuards(t *testing.T) {
+	t.Run("empty root fails closed", func(t *testing.T) {
+		root, _ := copyStoreFixture(t, "set-second")
+		t.Chdir(root)
+		for _, bad := range []string{"", "   "} {
+			expectOpenKind(t, bad, OpenFailed)
+		}
+	})
+	t.Run("nil and zero close", func(t *testing.T) {
+		var nilStore *Store
+		if err := nilStore.Close(); err != nil {
+			t.Fatalf("nil Store.Close returned %v", err)
+		}
+		var zeroStore Store
+		if err := zeroStore.Close(); err != nil {
+			t.Fatalf("zero Store.Close returned %v", err)
+		}
+	})
+	t.Run("history limit bounds", func(t *testing.T) {
+		root, _ := copyStoreFixture(t, "set-second")
+		store := requireStore(t, root)
+		for _, limit := range []int{-1, 0, MaxHistoryLimit + 1} {
+			if _, err := store.History(t.Context(), configKey, limit); err == nil {
+				t.Fatalf("History accepted out-of-range limit %d", limit)
+			}
+		}
+	})
+}
