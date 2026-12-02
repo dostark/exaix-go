@@ -17,6 +17,7 @@ validator.
 - `exaix exactl config check-file <path>` checks one configuration file.
 - `exaix exactl factory fold <snapshot.json>` prints the run state and the open reachability keys of one exported snapshot. It reads one file, opens no journal database and writes nothing. [Tooling](docs/tooling.md#factory-snapshot-fold) lists the input shape, limits and status codes.
 - `exaix exactl log verify --db <path>` verifies one journal hash chain and journals the outcome. [Tooling](docs/tooling.md#journal-verify) lists the report, store error kinds and exit codes.
+- `exaix exactl attempt qualify --image <ref@sha256:...>` qualifies the local Linux OCI attempt backend (Podman preferred, Docker accepted) across all 7 containment and cleanup checks. [Attempt isolation](docs/attempt-isolation.md) lists supported profiles, checks, failure reasons and quarantine recovery.
 
 ## Go API
 
@@ -70,7 +71,7 @@ unstaged edits. Stage or revert them first.
   inventory checker, the package comment checker, the parser case replay and the commit-message
   validator.
 - `docs/` — [layout](docs/layout.md), [tooling](docs/tooling.md), [configuration](docs/config.md),
-  [style](docs/style.md), [dependencies](docs/dependencies.md), the
+  [attempt isolation](docs/attempt-isolation.md), [style](docs/style.md), [dependencies](docs/dependencies.md), the
   [Factory model](docs/factory-model.md) and the [glossary](docs/glossary.md).
 
 ## Gates

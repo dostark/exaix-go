@@ -299,3 +299,95 @@ func TestStandaloneAttemptQualifyFailsClosedWithoutBackend(t *testing.T) {
 		t.Fatalf("stdout = %q, want qualified: false", stdout.String())
 	}
 }
+
+type documentedCommandCase struct {
+	name           string
+	args           []string
+	extraEnv       []string
+	wantExit       int
+	wantStdoutSubs []string
+	wantStderrSubs []string
+}
+
+func assertContainsAll(t *testing.T, label, got string, want []string) {
+	t.Helper()
+	for _, sub := range want {
+		if !strings.Contains(got, sub) {
+			t.Errorf("%s missing %q:\n%s", label, sub, got)
+		}
+	}
+}
+
+func runDocumentedCommandCase(t *testing.T, binary string, tc documentedCommandCase) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	cmd := exec.CommandContext(t.Context(), binary, tc.args...)
+	cmd.Env = append(os.Environ(), tc.extraEnv...)
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	runErr := cmd.Run()
+	exitErr, ok := errors.AsType[*exec.ExitError](runErr)
+	if !ok || exitErr.ExitCode() != tc.wantExit {
+		t.Fatalf("err = %v, want exit %d; stdout=%q stderr=%q",
+			runErr, tc.wantExit, stdout.String(), stderr.String())
+	}
+	assertContainsAll(t, "stdout", stdout.String(), tc.wantStdoutSubs)
+	assertContainsAll(t, "stderr", stderr.String(), tc.wantStderrSubs)
+}
+
+func TestAttemptQualifyDocumentedCommands(t *testing.T) {
+	docBytes, err := os.ReadFile(filepath.Join("..", "..", "docs", "attempt-isolation.md"))
+	if err != nil {
+		t.Fatalf("read docs/attempt-isolation.md: %v", err)
+	}
+	assertContainsAll(t, "docs/attempt-isolation.md", string(docBytes), []string{
+		attemptQualifyUsageText,
+		"exaix exactl attempt qualify --image alpine:3.21",
+		"attempt qualify error: unqualified_backend",
+	})
+
+	binary := buildBinary(t)
+	missingSock := filepath.Join(t.TempDir(), "missing.sock")
+	cases := []documentedCommandCase{
+		{
+			name:           "documented usage on missing image",
+			args:           []string{"exactl", "attempt", "qualify"},
+			wantExit:       exitUsage,
+			wantStderrSubs: []string{attemptQualifyUsageText},
+		},
+		{
+			name:           "documented refusal on unpinned alpine:3.21 tag",
+			args:           []string{"exactl", "attempt", "qualify", "--image", "alpine:3.21"},
+			wantExit:       exitUsage,
+			wantStderrSubs: []string{attemptQualifyUsageText},
+		},
+		{
+			name: "documented json refusal on unreachable docker socket",
+			args: []string{
+				"exactl", "attempt", "qualify",
+				"--backend", "docker", "--image", qualifyTestImage, "-o", "json",
+			},
+			extraEnv:       []string{"DOCKER_HOST=unix://" + missingSock},
+			wantExit:       exitFailure,
+			wantStdoutSubs: []string{`"qualified": false`, `"unqualified_backend"`},
+			wantStderrSubs: []string{"attempt qualify error: unqualified_backend"},
+		},
+		{
+			name: "documented text refusal on unreachable docker socket",
+			args: []string{
+				"exactl", "attempt", "qualify",
+				"--backend", "docker", "--image", qualifyTestImage,
+			},
+			extraEnv:       []string{"DOCKER_HOST=unix://" + missingSock},
+			wantExit:       exitFailure,
+			wantStdoutSubs: []string{"Backend: docker", "Qualified: false", "Summary: FAIL"},
+			wantStderrSubs: []string{"attempt qualify error: unqualified_backend"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			runDocumentedCommandCase(t, binary, tc)
+		})
+	}
+}

@@ -438,6 +438,10 @@ content.
 The refusal causes are `invalid_record`, `schema_refused`, `run_trace_mismatch` and `row_mismatch`. The
 rollback causes are `already_consumed`, `callback_error`, `commit_failed` and `write_failed`.
 
+## Attempt qualification
+
+`exaix exactl attempt qualify --image <ref@sha256:...>` attests the host Linux OCI runtime (Podman preferred, Docker accepted) and runs 7 live containment, isolation and cancellation checks against a pre-loaded digest-pinned image. [Attempt isolation](attempt-isolation.md) documents supported profiles, CLI flags, exit codes, failure reasons and quarantine recovery.
+
 ## Core Layer 1 replay cases
 
 [internal/core/l1/testdata/reference/core_l1_cases.json](../internal/core/l1/testdata/reference/core_l1_cases.json) holds the unpublished
