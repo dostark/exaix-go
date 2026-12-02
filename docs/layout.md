@@ -82,6 +82,14 @@ checks. Layer 1 owns the decode and the root resolution. [Tooling](tooling.md#co
 and exit status. [Configuration](config.md) owns the startup selection, the registered settings, the lifecycle
 records and the scoped TOML writes.
 
+
+The standalone configuration commands use `internal/core/l1` for typed startup
+activation, settings and value resolution. They resolve the workspace root with
+`internal/platform` and delegate durable reads to `internal/platform/configstore`.
+The store uses a reserved `sqlitefile` connection, qualifies reads against the main
+database and owns schema, row and byte admission. The command owns the output format,
+deadline and redacted stderr.
+
 ### Blueprint files
 
 `l1.LoadBlueprint` reads the file `<role>.md` of one trusted role from a `BlueprintSource`. The role must be a

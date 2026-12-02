@@ -1,8 +1,8 @@
 # Configuration
 
 This page describes startup configuration selection, the registered settings, the redacted
-lifecycle records and the two scoped TOML writes. The command that checks one file is in
-[Tooling](tooling.md#configuration-check). The layer boundary is in
+lifecycle records and the two scoped TOML writes. Tooling shows how to [check one file](tooling.md#configuration-check) and
+[read effective values and history](tooling.md#configuration-get). The layer boundary is in
 [Layout](layout.md#configuration-files).
 
 ## Startup file selection
@@ -73,15 +73,29 @@ optional fraction, and an optional `e` or `E` exponent with a sign. For example,
 and `25.00e+2` both resolve to 2500 milliseconds. A decimal point requires digits on each
 side. Malformed or non-finite numbers give `not_a_number`. A number below 100 or above
 60000 gives `out_of_range`. A fractional result inside the range gives `not_a_number`.
+The range and whole-number checks use the runtime's binary64 value. For example,
+`100.00000000000000001` rounds to 100 before those checks.
 
 ## Durable overrides
 
-`config get` reads the last row for the registered key in `<root>/.exa/config.db`.
-An absent store, no matching row or an unset row gives the registered default. The command
-opens an existing database read-only and requires the UTF-8 configuration schema.
-A refused path, schema, row, byte limit or store operation gives one `config store error`
-line. Invalid stored timeout text gives one `config value error` line. The line contains the
-category and no paths or values.
+Both query commands read `<root>/.exa/config.db`. The workspace root comes from the
+selected startup file. The store location is fixed even when `[paths].runtime` names
+another directory.
+
+`config get` reads the last row for the registered key. An absent store, no matching row
+or an unset row gives the registered default. `config history` shows the raw rows newest
+first, including unset rows and values that fail the get command's numeric rules. It
+defaults to 50 rows and accepts a limit from 1 to 1000.
+
+The commands open an existing database read-only and require the UTF-8 configuration
+schema. They check the filesystem entry types, row field types, and the 16 MiB per-query
+text limit before rendering a result. The byte limit includes text after an embedded NUL.
+A hot rollback journal is refused. When the database uses WAL, SQLite may create or
+update its bookkeeping files. Reads leave the committed rows, main database and
+existing WAL frames unchanged.
+
+The error line contains a category. The prefix identifies startup (`config error`),
+store access (`config store error`) or numeric resolution (`config value error`).
 
 ## Startup records
 

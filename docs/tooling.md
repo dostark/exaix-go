@@ -344,7 +344,7 @@ file before `EXA_CONFIG_PATH` or the default `exa.config.toml`.
 
 ```sh
 exaix exactl config get guardrail.screen_timeout_ms --config settings/exa.config.toml
-exaix exactl config get guardrail.screen_timeout_ms -o json
+exaix exactl config get guardrail.screen_timeout_ms --config ./exa.config.toml -o json
 ```
 
 The command reads the latest override from `<root>/.exa/config.db`. An absent database,
@@ -370,6 +370,35 @@ The table displays ID, Value, Source and Created. An unset or empty value displa
 raw text and distinguishes `null`, an empty string and a literal hyphen. With no store or
 matching rows, the table has only its header and JSON is `[]`. Both commands require valid
 UTF-8 and admit up to 16 MiB of selected text per query.
+
+Example table for two rows. The first stored value contains a tab, a newline and terminal
+color controls. The second contains a literal hyphen.
+
+```text
+ID  Value               Source  Created
+4   first second third  cli     2026-01-01 00:00:04
+3   -                   cli     2026-01-01 00:00:03
+```
+
+
+### Configuration refusals
+
+The commands write one diagnostic line to stderr and leave stdout empty.
+
+| Condition | Diagnostic |
+| --- | --- |
+| Missing startup file | `config error: read_missing` |
+| Empty or inaccessible workspace root | `config error: root_invalid` |
+| Canceled during startup | `config error: canceled` |
+| Timeout during startup | `config error: deadline_exceeded` |
+| Timeout during a store operation | `config store error: deadline_exceeded` |
+| SQLite lock with time remaining | `config store error: busy` |
+| UTF-16 database or incompatible configuration schema | `config store error: schema_refused` |
+| Required WAL side file is inaccessible, or a hot rollback journal needs recovery | `config store error: open_failed` |
+| Selected text exceeds 16 MiB | `config store error: result_too_large` |
+
+See [configuration](config.md#durable-overrides) for store behavior and the
+[numeric rules](config.md#guardrail-timeout).
 
 ## Factory snapshot fold
 
