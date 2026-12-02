@@ -354,6 +354,23 @@ gives `config error: read_missing`. A refused store gives `config store error: <
 A malformed stored value gives `config value error: <category>`. Each refusal exits 1 with
 empty stdout. An unknown setting exits 3. Invalid arguments exit 2.
 
+### Configuration history
+
+```bash
+exaix exactl config history guardrail.screen_timeout_ms --limit 2
+exaix exactl config history guardrail.screen_timeout_ms -n 2 -o json
+```
+
+History reads the newest rows first. It defaults to 50 rows and accepts a limit from 1 to
+1000. Use `-n` or `--limit`. Both commands accept `--config` and `-o` or `--output` with
+a separate value or an equals sign. Each option can appear once.
+
+The table displays ID, Value, Source and Created. An unset or empty value displays as
+`-`. Control characters are sanitized so each result occupies one line. JSON preserves
+raw text and distinguishes `null`, an empty string and a literal hyphen. With no store or
+matching rows, the table has only its header and JSON is `[]`. Both commands require valid
+UTF-8 and admit up to 16 MiB of selected text per query.
+
 ## Factory snapshot fold
 
 `exaix exactl factory fold <snapshot.json>` reads one exported snapshot and prints one JSON line. It reads the file once through the scoped reader, decodes it with `schemas.DefaultLimits` and writes nothing. It opens no journal database and makes no authority, verification or integration decision.

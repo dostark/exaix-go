@@ -30,6 +30,7 @@ type pinnedConfigExpectation struct {
 	Value    *int
 	ExitCode int `json:"exit_code"`
 	Stderr   string
+	Table    string
 }
 
 type pinnedConfigCase struct {
@@ -38,7 +39,8 @@ type pinnedConfigCase struct {
 	File     *string
 	Commands []pinnedConfigCommand
 	Go       struct {
-		Get *pinnedConfigExpectation
+		Get     *pinnedConfigExpectation
+		History *pinnedConfigExpectation
 	}
 }
 
@@ -170,13 +172,16 @@ func configSQL(t *testing.T, path, statement string) {
 
 func TestConfigQueriesRefuseUntrustedStore(t *testing.T) {
 	binary := buildBinary(t)
-	verb := "get"
-	t.Run("path", func(t *testing.T) { checkStorePaths(t, binary, verb) })
-	t.Run("sqlite", func(t *testing.T) { checkStoreSQLite(t, binary, verb) })
-	t.Run("rollback and permissions", func(t *testing.T) {
-		checkStoreRollback(t, binary, verb)
-		checkStorePermissions(t, binary, verb)
-	})
+	for _, verb := range []string{"get", "history"} {
+		t.Run(verb, func(t *testing.T) {
+			t.Run("path", func(t *testing.T) { checkStorePaths(t, binary, verb) })
+			t.Run("sqlite", func(t *testing.T) { checkStoreSQLite(t, binary, verb) })
+			t.Run("rollback and permissions", func(t *testing.T) {
+				checkStoreRollback(t, binary, verb)
+				checkStorePermissions(t, binary, verb)
+			})
+		})
+	}
 }
 
 func expectConfigStoreRefusal(t *testing.T, binary, root, verb, kind string) {
@@ -369,7 +374,9 @@ func TestConfigQueryContextFailures(t *testing.T) {
 		path := copyPinnedConfig(t, root, "set-second.db")
 		beginWaitLock(t.Context(), t, waitLocker(t, path))
 		expectConfigStoreRefusal(t, binary, root, "get", "busy")
+		expectConfigStoreRefusal(t, binary, root, "history", "busy")
 	})
+	t.Run("history context", checkHistoryContext)
 }
 
 func assertStartupConfigContext(t *testing.T, cause error) {
@@ -382,12 +389,12 @@ func assertStartupConfigContext(t *testing.T, cause error) {
 		defer stop()
 		want = "deadline_exceeded"
 	}
-	opts := configGetOptions{key: queryTestKey, startup: filepath.Join(configWorkspace(t), inputName)}
+	opts := configQueryOptions{key: queryTestKey, startup: filepath.Join(configWorkspace(t), inputName)}
 	got := contextGetResult(ctx, t, opts, latestConfigSources)
 	expectConfigResult(t, got, result{code: wantInvalid, stderr: "config error: " + want + "\n"})
 }
 
-func contextGetResult(ctx context.Context, t *testing.T, opts configGetOptions, latest configLatest) result {
+func contextGetResult(ctx context.Context, t *testing.T, opts configQueryOptions, latest configLatest) result {
 	t.Helper()
 	registry := l1.NewConfigRegistry()
 	if err := l1.RegisterGuardrailScreenTimeout(registry); err != nil {
@@ -418,7 +425,7 @@ func checkInStoreExpiry(t *testing.T, path, root string) {
 		}
 		return l1.ConfigSources{}, err
 	}
-	opts := configGetOptions{key: queryTestKey, startup: filepath.Join(root, inputName)}
+	opts := configQueryOptions{key: queryTestKey, startup: filepath.Join(root, inputName)}
 	got := contextGetResult(ctx, t, opts, latest)
 	expectConfigResult(t, got, result{code: wantInvalid, stderr: "config store error: deadline_exceeded\n"})
 }

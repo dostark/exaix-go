@@ -34,10 +34,11 @@ const (
 	exitConfigKeyNotFound  = 3
 )
 
-type configGetOptions struct {
+type configQueryOptions struct {
 	key     string
 	startup string
 	output  string
+	limit   int
 }
 
 type configGetOutput struct {
@@ -46,34 +47,43 @@ type configGetOutput struct {
 	Profile *string `json:"profile"`
 }
 
-func configGetWords() []string { return []string{exactlWord, configWord, configGetWord} }
+func configQueryWords(verb string) []string { return []string{exactlWord, configWord, verb} }
 
-func isConfigGet(args []string) bool {
-	words := configGetWords()
+func isConfigQuery(args []string, verb string) bool {
+	words := configQueryWords(verb)
 	return len(args) >= len(words) && slices.Equal(args[:len(words)], words)
 }
 
 func runConfigGet(args []string, out, stderr io.Writer) int {
-	opts, valid := parseConfigGet(args)
+	opts, valid := parseConfigQuery(args, configGetWord)
 	if !valid {
 		return writeLine(stderr, "usage: "+configGetSyntax, exitUsage)
 	}
-	registry := l1.NewConfigRegistry()
-	if err := l1.RegisterGuardrailScreenTimeout(registry); err != nil {
-		return writeLine(stderr, configErrorPrefix+"unknown", exitFailure)
-	}
-	if _, found := registry.Definition(opts.key); !found {
-		return writeLine(stderr, configKeyNotFound, exitConfigKeyNotFound)
+	registry, status := checkConfigKey(opts.key, stderr)
+	if status != exitOK {
+		return status
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), configCheckTimeout)
 	defer cancel()
 	return executeConfigGet(ctx, opts, registry, latestConfigSources, out, stderr)
 }
 
+func checkConfigKey(key string, stderr io.Writer) (registry *l1.ConfigRegistry, status int) {
+	registry = l1.NewConfigRegistry()
+	if err := l1.RegisterGuardrailScreenTimeout(registry); err != nil {
+		return nil, writeLine(stderr, configErrorPrefix+"unknown", exitFailure)
+	}
+	if _, found := registry.Definition(key); !found {
+		return nil, writeLine(stderr, configKeyNotFound, exitConfigKeyNotFound)
+	}
+	return registry, exitOK
+}
+
 type configLatest func(context.Context, string, string) (l1.ConfigSources, error)
 
 func executeConfigGet(
-	ctx context.Context, opts configGetOptions, registry *l1.ConfigRegistry, latest configLatest, out, stderr io.Writer,
+	ctx context.Context, opts configQueryOptions, registry *l1.ConfigRegistry, latest configLatest,
+	out, stderr io.Writer,
 ) int {
 	root, err := loadConfigQueryRoot(ctx, opts.startup)
 	if err != nil {
@@ -97,10 +107,10 @@ func executeConfigGet(
 func latestConfigSources(ctx context.Context, root, key string) (l1.ConfigSources, error) {
 	var sources l1.ConfigSources
 	store, err := configstore.OpenRead(ctx, root)
-	if err != nil && configstore.KindOf(err) == configstore.NotFound {
-		return sources, nil
-	}
 	if err != nil {
+		if configstore.KindOf(err) == configstore.NotFound {
+			return sources, nil
+		}
 		return sources, err
 	}
 	defer func() { _ = store.Close() }()
@@ -152,8 +162,8 @@ func configQueryCategory(ctx context.Context, err error) string {
 	}
 }
 
-func parseConfigGet(args []string) (configGetOptions, bool) {
-	var opts configGetOptions
+func parseConfigQuery(args []string, verb string) (configQueryOptions, bool) {
+	var opts configQueryOptions
 	for len(args) > 0 {
 		arg := args[0]
 		args = args[1:]
@@ -166,7 +176,7 @@ func parseConfigGet(args []string) (configGetOptions, bool) {
 		}
 		var option, value string
 		option, value, args = takeConfigOption(arg, args)
-		if !opts.set(option, value) {
+		if !opts.set(verb, option, value) {
 			return opts, false
 		}
 	}
@@ -183,30 +193,45 @@ func takeConfigOption(arg string, args []string) (option, value string, remainin
 	return arg, args[0], args[1:]
 }
 
-func (opts *configGetOptions) set(option, value string) bool {
+func (opts *configQueryOptions) set(verb, option, value string) bool {
 	switch option {
 	case configPathFlag:
-		if opts.startup == "" && value != "" {
-			opts.startup = value
-			return true
-		}
+		return setLogValue(&opts.startup, value)
 	case configOutputShort, configOutputLong:
-		if opts.output == "" && (value == configText || value == configJSON) {
-			opts.output = value
-			return true
+		nativeOutput := configText
+		if verb == configHistoryWord {
+			nativeOutput = configTable
 		}
+		if value == nativeOutput || value == configJSON {
+			return setLogValue(&opts.output, value)
+		}
+	case listLimitShort, listLimitLong:
+		return verb == configHistoryWord && opts.setHistoryLimit(value)
 	}
 	return false
 }
 
-func writeConfigGet(out io.Writer, opts configGetOptions, millis int) int {
+func (opts *configQueryOptions) setHistoryLimit(value string) bool {
+	limit, err := strconv.Atoi(value)
+	if opts.limit != 0 || err != nil || limit < 1 || limit > configstore.MaxHistoryLimit {
+		return false
+	}
+	opts.limit = limit
+	return true
+}
+
+func writeConfigGet(out io.Writer, opts configQueryOptions, millis int) int {
 	if opts.output != configJSON {
 		return writeLine(out, strconv.Itoa(millis), exitOK)
 	}
+	return writeConfigJSON(out, configGetOutput{Path: opts.key, Value: millis})
+}
+
+func writeConfigJSON(out io.Writer, value any) int {
 	encoder := json.NewEncoder(out)
 	encoder.SetEscapeHTML(false)
-	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(configGetOutput{Path: opts.key, Value: millis}); err != nil {
+	encoder.SetIndent("", listIndent)
+	if err := encoder.Encode(value); err != nil {
 		return exitFailure
 	}
 	return exitOK

@@ -3,11 +3,19 @@ package configstore
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"unicode/utf8"
 )
 
 // MaxConfigResultBytes is the largest accepted sum of selected field lengths in UTF-8 bytes.
 const MaxConfigResultBytes = 16 << 20
+
+const (
+	// DefaultHistoryLimit is the number of rows selected by default.
+	DefaultHistoryLimit = 50
+	// MaxHistoryLimit is the maximum number of rows one history query accepts.
+	MaxHistoryLimit = 1000
+)
 
 const (
 	selected         = ` FROM main.config_overrides WHERE key = ? ORDER BY id DESC LIMIT ?`
@@ -25,11 +33,11 @@ const (
 
 // OverrideRow holds the raw persisted value and its provenance.
 type OverrideRow struct {
-	ID        int64
-	Value     *string
-	Source    string
-	SwapClass string
-	CreatedAt string
+	ID        int64   `json:"id"`
+	Value     *string `json:"value"`
+	Source    string  `json:"source"`
+	SwapClass string  `json:"swap_class"`
+	CreatedAt string  `json:"created_at"`
 }
 
 // Latest returns the last override for key, including an explicit unset row.
@@ -39,6 +47,14 @@ func (s *Store) Latest(ctx context.Context, key string) (row OverrideRow, found 
 		return OverrideRow{}, false, err
 	}
 	return rows[0], true, nil
+}
+
+// History returns up to limit override rows in descending ID order. Limit must be 1 through MaxHistoryLimit.
+func (s *Store) History(ctx context.Context, key string, limit int) ([]OverrideRow, error) {
+	if limit < 1 || limit > MaxHistoryLimit {
+		return nil, errors.New("configuration history limit is out of range")
+	}
+	return s.selectedRows(ctx, key, limit)
 }
 
 func (s *Store) selectedRows(ctx context.Context, key string, limit int) ([]OverrideRow, error) {
