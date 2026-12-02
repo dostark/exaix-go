@@ -68,6 +68,12 @@ setting, and the registered tier when it sets one.
 persisted override store is outside Layer 1. The caller supplies explicit overrides from its
 trusted startup binding.
 
+Numeric override text accepts surrounding spaces, a leading sign, decimal digits with an
+optional fraction, and an optional `e` or `E` exponent with a sign. For example, `+2500`
+and `25.00e+2` both resolve to 2500 milliseconds. A decimal point requires digits on each
+side. Malformed or non-finite numbers give `not_a_number`. A number below 100 or above
+60000 gives `out_of_range`. A fractional result inside the range gives `not_a_number`.
+
 ## Startup records
 
 `l1.ActivateStartupConfig` loads one file and reports the outcome through a `ConfigLifecycle`.
