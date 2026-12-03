@@ -21,6 +21,7 @@ const (
 	usageText   = "usage: exaix <daemon|exactl>\n" +
 		"       " + daemonSyntax + "\n" +
 		"       " + daemonStatusSyntax + "\n" +
+		"       " + daemonStopSyntax + "\n" +
 		"       exaix exactl config check-file <path>\n" +
 		"       " + configGetSyntax + "\n" +
 		"       " + configHistorySyntax + "\n" +
@@ -43,6 +44,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	if isDaemonStatus(args) {
 		return runDaemonStatus(args[len(daemonStatusWords()):], stdout, stderr)
+	}
+	if isDaemonStop(args) {
+		return runDaemonStop(args[len(daemonStopWords()):], stdout, stderr)
 	}
 	if isConfigQuery(args, configGetWord) {
 		return runConfigGet(args[len(configQueryWords(configGetWord)):], stdout, stderr)

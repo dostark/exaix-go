@@ -26,6 +26,8 @@ type Endpoint struct {
 	owner     uint32
 	sem       chan struct{}
 	closeOnce sync.Once
+	holdMu    sync.Mutex
+	holdConn  net.Conn
 }
 
 // Client is a connected local control client over the Unix domain socket.
@@ -132,7 +134,12 @@ func (e *Endpoint) Serve(ctx context.Context, handler daemon.Handler) error {
 }
 
 func (e *Endpoint) handleConn(ctx context.Context, conn *net.UnixConn, handler daemon.Handler) {
-	defer func() { _ = conn.Close() }()
+	keepOpen := false
+	defer func() {
+		if !keepOpen {
+			_ = conn.Close()
+		}
+	}()
 	peerUID, ok := readPeerUID(conn)
 	if !ok || peerUID != e.owner {
 		resp := handler.HandleControl(ctx, daemon.ControlRequest{
@@ -162,6 +169,34 @@ func (e *Endpoint) handleConn(ctx context.Context, conn *net.UnixConn, handler d
 	}
 	resp := handler.HandleControl(ctx, req)
 	writeControlResponse(conn, resp)
+	if req.Op == daemon.ControlOpStop && resp.OK {
+		e.holdStopConn(conn)
+		keepOpen = true
+	}
+}
+
+func (e *Endpoint) holdStopConn(conn net.Conn) {
+	e.holdMu.Lock()
+	prev := e.holdConn
+	e.holdConn = conn
+	e.holdMu.Unlock()
+	if prev != nil {
+		_ = prev.Close()
+	}
+}
+
+// ReleaseStopHold closes any accepted stop connection after the workspace lock has been released.
+func (e *Endpoint) ReleaseStopHold() {
+	if e == nil {
+		return
+	}
+	e.holdMu.Lock()
+	conn := e.holdConn
+	e.holdConn = nil
+	e.holdMu.Unlock()
+	if conn != nil {
+		_ = conn.Close()
+	}
 }
 
 func writeBusyAndClose(conn *net.UnixConn) {
@@ -295,6 +330,63 @@ func (c *Client) Status(_ context.Context) (daemon.ControlResponse, error) {
 		return daemon.ControlResponse{}, ErrControlUnavailable
 	}
 	return resp, nil
+}
+
+// Stop sends one stop request for instanceID, reads the initial reply under 5s, and waits for EOF under stopLimit.
+func (c *Client) Stop(
+	_ context.Context, instanceID string, stopLimit time.Duration,
+) (daemon.ControlResponse, error) {
+	if c == nil || c.conn == nil {
+		return daemon.ControlResponse{}, ErrControlUnavailable
+	}
+	reqBytes, err := json.Marshal(daemon.ControlRequest{
+		Version:    daemon.ControlProtocolVersion,
+		Op:         daemon.ControlOpStop,
+		InstanceID: instanceID,
+	})
+	if err != nil {
+		return daemon.ControlResponse{}, err
+	}
+	reqBytes = append(reqBytes, '\n')
+	deadline := time.Now().Add(time.Duration(controlMessageDeadline) * time.Second)
+	if err := c.conn.SetWriteDeadline(deadline); err != nil {
+		return daemon.ControlResponse{}, ErrControlUnavailable
+	}
+	if _, err := c.conn.Write(reqBytes); err != nil {
+		return daemon.ControlResponse{}, ErrControlUnavailable
+	}
+	line, ok := readControlLine(c.conn, maxControlRespBytes)
+	if !ok {
+		return daemon.ControlResponse{}, ErrControlUnavailable
+	}
+	var resp daemon.ControlResponse
+	if err := json.Unmarshal(line, &resp); err != nil || resp.Version != daemon.ControlProtocolVersion {
+		return daemon.ControlResponse{}, ErrControlUnavailable
+	}
+	if !resp.OK {
+		return resp, nil
+	}
+	return resp, waitConnEOF(c.conn, stopLimit)
+}
+
+func waitConnEOF(conn net.Conn, limit time.Duration) error {
+	if err := conn.SetReadDeadline(time.Now().Add(limit)); err != nil {
+		return ErrStopTimeout
+	}
+	buf := make([]byte, maxControlLineBytes)
+	for {
+		_, readErr := conn.Read(buf)
+		if errors.Is(readErr, io.EOF) {
+			return nil
+		}
+		if readErr != nil {
+			var netErr net.Error
+			if errors.As(readErr, &netErr) && netErr.Timeout() {
+				return ErrStopTimeout
+			}
+			return nil
+		}
+	}
 }
 
 // Close closes the underlying client socket connection.

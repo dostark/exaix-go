@@ -107,6 +107,9 @@ func runDaemonOwned(
 	}
 	defer func() { _ = rtDir.Close() }()
 
+	var endpoint *daemonhost.Endpoint
+	defer func() { endpoint.ReleaseStopHold() }()
+
 	lock, err := rtDir.Lock()
 	if err != nil {
 		reason := daemonHostReason(err)
@@ -125,7 +128,7 @@ func runDaemonOwned(
 		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, reason)
 		return writeLine(stderr, daemonErrorPrefix+reason, exitFailure)
 	}
-	endpoint, err := rtDir.Listen(ownerUID)
+	endpoint, err = rtDir.Listen(ownerUID)
 	if err != nil {
 		reason := daemonHostReason(err)
 		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, reason)

@@ -43,7 +43,11 @@ const (
 )
 
 // ErrWatchRetry signals that a file detection row hit transient contention and must be retried on the next scan.
-var ErrWatchRetry = errors.New("watch_retry")
+var (
+	ErrWatchRetry = errors.New("watch_retry")
+	// ErrDrainTimeout reports that a background producer did not stop within DrainLimit.
+	ErrDrainTimeout = errors.New("drain_timeout")
+)
 
 // WatchChange describes one stable request file change reported by a Watcher.
 type WatchChange struct {
@@ -161,6 +165,8 @@ type stopPayload struct {
 	InstanceID       string `json:"instance_id"`
 	ConfigGeneration string `json:"config_generation"`
 	Reason           string `json:"reason"`
+	Op               string `json:"op,omitempty"`
+	AuthnMethod      string `json:"authn_method,omitempty"`
 }
 
 type controlRefusedPayload struct {
@@ -171,12 +177,14 @@ type controlRefusedPayload struct {
 }
 
 type service struct {
-	mu        sync.Mutex
-	state     State
-	startedAt time.Time
-	startup   Startup
-	logger    *slog.Logger
-	caps      ProfileCapabilities
+	mu           sync.Mutex
+	state        State
+	startedAt    time.Time
+	startup      Startup
+	logger       *slog.Logger
+	caps         ProfileCapabilities
+	operatorStop chan struct{}
+	stopOnce     sync.Once
 }
 
 // Run executes the foreground daemon lifecycle until ctx is canceled or a fatal error occurs.
@@ -186,11 +194,12 @@ func Run(ctx context.Context, startup Startup) (StopReason, error) {
 		logger = slog.New(slog.DiscardHandler)
 	}
 	svc := &service{
-		state:     StateStarting,
-		startedAt: startup.Clock().UTC(),
-		startup:   startup,
-		logger:    logger,
-		caps:      SoloLinuxCapabilities(),
+		state:        StateStarting,
+		startedAt:    startup.Clock().UTC(),
+		startup:      startup,
+		logger:       logger,
+		caps:         SoloLinuxCapabilities(),
+		operatorStop: make(chan struct{}),
 	}
 	if err := startJournal(ctx, startup, svc.caps); err != nil {
 		return StopReasonJournalFailed, err
@@ -214,14 +223,65 @@ func Run(ctx context.Context, startup Startup) (StopReason, error) {
 	}
 	logger.Info(recordDaemonState, fieldInstanceID, startup.InstanceID, fieldState, string(StateReady))
 
-	reason, runErr := waitLifecycle(ctx, controlErrCh, watchErrCh)
-	svc.setState(StateStopping)
-	logger.Info(recordDaemonState, fieldInstanceID, startup.InstanceID, fieldState, string(StateStopping))
-	if bgErr := stopBackground(cancelWatch, watchErrCh, cancelControl, controlErrCh); bgErr != nil && runErr == nil {
-		runErr = bgErr
+	reason, runErr := waitLifecycle(ctx, svc.operatorStop, controlErrCh, watchErrCh)
+	return svc.finishLifecycle(ctx, reason, runErr, cancelWatch, watchErrCh, cancelControl, controlErrCh)
+}
+
+func (s *service) finishLifecycle(
+	ctx context.Context,
+	reason StopReason,
+	runErr error,
+	cancelWatch context.CancelFunc, watchErrCh <-chan error,
+	cancelControl context.CancelFunc, controlErrCh <-chan error,
+) (StopReason, error) {
+	s.setState(StateStopping)
+	s.logger.Info(recordDaemonState, fieldInstanceID, s.startup.InstanceID, fieldState, string(StateStopping))
+
+	limit := s.drainLimit()
+	teardownCtx, cancelTeardown := context.WithTimeout(context.WithoutCancel(ctx), limit)
+	defer cancelTeardown()
+
+	s.appendStopRow(teardownCtx, EventDaemonStopping, reason, reason == StopReasonOperator)
+
+	timedOut, watchErr := drainWatcher(teardownCtx, cancelWatch, watchErrCh)
+	if cancelControl != nil {
+		cancelControl()
 	}
-	teardownJournal(ctx, startup, logger, reason)
+	if controlErrCh != nil {
+		if ctrlErr := drainErrorCh(controlErrCh); ctrlErr != nil && runErr == nil {
+			runErr = ctrlErr
+		}
+	}
+	if timedOut {
+		return reason, ErrDrainTimeout
+	}
+	if watchErr != nil && runErr == nil {
+		runErr = watchErr
+	}
+	s.appendStopRow(teardownCtx, EventDaemonStopped, reason, false)
 	return reason, runErr
+}
+
+func (s *service) drainLimit() time.Duration {
+	if s.startup.DrainLimit > 0 {
+		return s.startup.DrainLimit
+	}
+	return defaultDrainLimit
+}
+
+func drainWatcher(ctx context.Context, cancel context.CancelFunc, errCh <-chan error) (bool, error) {
+	if cancel != nil {
+		cancel()
+	}
+	if errCh == nil {
+		return false, nil
+	}
+	select {
+	case err := <-errCh:
+		return false, err
+	case <-ctx.Done():
+		return true, nil
+	}
 }
 
 func (s *service) stopOnSignal(
@@ -366,10 +426,14 @@ func (s *service) startControl(ctx context.Context) (<-chan error, context.Cance
 	}
 }
 
-func waitLifecycle(ctx context.Context, controlErrCh, watchErrCh <-chan error) (StopReason, error) {
+func waitLifecycle(
+	ctx context.Context, operatorStop <-chan struct{}, controlErrCh, watchErrCh <-chan error,
+) (StopReason, error) {
 	select {
 	case <-ctx.Done():
 		return StopReasonSignal, nil
+	case <-operatorStop:
+		return StopReasonOperator, nil
 	case err := <-controlErrCh:
 		if err != nil {
 			return StopReasonControlFailed, err
@@ -391,15 +455,35 @@ func (s *service) setState(next State) {
 
 // HandleControl processes one authenticated or refused local control request.
 func (s *service) HandleControl(ctx context.Context, req ControlRequest) ControlResponse {
-	if req.Op == ControlOpUnauthorized {
+	switch req.Op {
+	case ControlOpUnauthorized:
 		s.recordRefusal(ctx, ControlOpUnauthorized, ControlReasonUnauthorized)
 		return ControlResponse{Version: ControlProtocolVersion, OK: false, Reason: ControlReasonUnauthorized}
-	}
-	if req.Op == ControlOpStatus {
+	case ControlOpStatus:
 		snap := s.snapshot()
 		return ControlResponse{Version: ControlProtocolVersion, OK: true, Status: &snap}
+	case ControlOpStop:
+		return s.handleStop(ctx, req.InstanceID)
+	default:
+		return ControlResponse{Version: ControlProtocolVersion, OK: false, Reason: ControlReasonBadRequest}
 	}
-	return ControlResponse{Version: ControlProtocolVersion, OK: false, Reason: ControlReasonBadRequest}
+}
+
+func (s *service) handleStop(ctx context.Context, instanceID string) ControlResponse {
+	if instanceID != s.startup.InstanceID {
+		s.recordRefusal(ctx, ControlOpStop, ControlReasonStaleInstance)
+		return ControlResponse{Version: ControlProtocolVersion, OK: false, Reason: ControlReasonStaleInstance}
+	}
+	s.mu.Lock()
+	if s.state == StateStopping {
+		s.mu.Unlock()
+		return ControlResponse{Version: ControlProtocolVersion, OK: false, Reason: ControlReasonStopping}
+	}
+	s.state = StateStopping
+	s.stopOnce.Do(func() { close(s.operatorStop) })
+	snap := s.snapshotLocked()
+	s.mu.Unlock()
+	return ControlResponse{Version: ControlProtocolVersion, OK: true, Status: &snap}
 }
 
 func (s *service) recordRefusal(ctx context.Context, op, reason string) {
@@ -425,10 +509,12 @@ func (s *service) recordRefusal(ctx context.Context, op, reason string) {
 
 func (s *service) snapshot() StatusSnapshot {
 	s.mu.Lock()
-	state := s.state
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	return s.snapshotLocked()
+}
 
-	wireStatus := wireStatusOf(state)
+func (s *service) snapshotLocked() StatusSnapshot {
+	wireStatus := wireStatusOf(s.state)
 	uptime := max(int64(s.startup.Clock().UTC().Sub(s.startedAt)/time.Second), 0)
 	pid := s.startup.PID
 	instanceID := s.startup.InstanceID
@@ -443,6 +529,29 @@ func (s *service) snapshot() StatusSnapshot {
 		ConfigGeneration: &configGen,
 		Profile:          &profile,
 		Capabilities:     &caps,
+	}
+}
+
+func (s *service) appendStopRow(ctx context.Context, action string, reason StopReason, includeAuthn bool) {
+	if s.startup.Journal == nil {
+		return
+	}
+	payload := stopPayload{
+		InstanceID:       s.startup.InstanceID,
+		ConfigGeneration: s.startup.ConfigGeneration,
+		Reason:           string(reason),
+	}
+	if includeAuthn {
+		payload.Op = ControlOpStop
+		payload.AuthnMethod = ControlAuthPeerUID
+	}
+	if err := appendLifecycleRow(ctx, s.startup, action, payload); err != nil {
+		s.logger.Error(
+			recordAuditDegraded,
+			fieldInstanceID, s.startup.InstanceID,
+			fieldAction, action,
+			fieldReason, err.Error(),
+		)
 	}
 }
 

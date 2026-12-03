@@ -4,6 +4,7 @@ package daemonhost
 
 import (
 	"context"
+	"time"
 
 	"github.com/dostark/exaix-go/internal/daemon"
 )
@@ -26,11 +27,19 @@ func (e *Endpoint) Serve(_ context.Context, _ daemon.Handler) error { return Err
 // Close releases the control endpoint.
 func (e *Endpoint) Close() error { return nil }
 
+// ReleaseStopHold closes any held stop connection on Linux.
+func (e *Endpoint) ReleaseStopHold() {}
+
 // Dial refuses non-Linux targets with ErrUnsupportedProfile.
 func (d *RuntimeDir) Dial(_ context.Context) (*Client, error) { return nil, ErrUnsupportedProfile }
 
 // Status refuses non-Linux targets with ErrUnsupportedProfile.
 func (c *Client) Status(_ context.Context) (daemon.ControlResponse, error) {
+	return daemon.ControlResponse{}, ErrUnsupportedProfile
+}
+
+// Stop refuses non-Linux targets with ErrUnsupportedProfile.
+func (c *Client) Stop(_ context.Context, _ string, _ time.Duration) (daemon.ControlResponse, error) {
 	return daemon.ControlResponse{}, ErrUnsupportedProfile
 }
 

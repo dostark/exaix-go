@@ -37,6 +37,8 @@ var (
 	ErrEndpointPathTooLong = errors.New("endpoint_path_too_long")
 	// ErrControlUnavailable reports a control endpoint that accepted a connection but failed to answer.
 	ErrControlUnavailable = errors.New("unavailable")
+	// ErrStopTimeout reports that an accepted stop request did not finish within the stop deadline.
+	ErrStopTimeout = errors.New("stop_timeout")
 )
 
 // validateRuntimeRelPath checks that an authored runtime path is local, non-empty, and not ".".

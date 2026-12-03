@@ -8,6 +8,7 @@ import (
 	"io"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/platform"
@@ -16,11 +17,23 @@ import (
 
 const (
 	daemonStatusWord        = "status"
+	daemonStopWord          = "stop"
 	daemonStatusSyntax      = "exaix exactl daemon status [--config <path>] [-o <text|json>]"
+	daemonStopSyntax        = "exaix exactl daemon stop [--config <path>] [-o <text|json>]"
 	daemonControlErrPrefix  = "daemon control error: "
 	exitDaemonUnavailable   = 5
+	exitDaemonStopTimeout   = 124
+	daemonStopLimit         = 10 * time.Second
 	absentStatusPlaceholder = "-"
+	stopStatusStopped       = "stopped"
+	stopStatusNotRunning    = "not_running"
 )
+
+type daemonStopOutput struct {
+	ID     string `json:"id"`
+	Action string `json:"action"`
+	Status string `json:"status"`
+}
 
 type daemonControlOptions struct {
 	configPath string
@@ -31,6 +44,13 @@ func daemonStatusWords() []string { return []string{exactlWord, daemonWord, daem
 
 func isDaemonStatus(args []string) bool {
 	words := daemonStatusWords()
+	return len(args) >= len(words) && slices.Equal(args[:len(words)], words)
+}
+
+func daemonStopWords() []string { return []string{exactlWord, daemonWord, daemonStopWord} }
+
+func isDaemonStop(args []string) bool {
+	words := daemonStopWords()
 	return len(args) >= len(words) && slices.Equal(args[:len(words)], words)
 }
 
@@ -111,6 +131,119 @@ func executeDaemonStatus(
 		return writeLine(stderr, daemonControlErrPrefix+reason, exitFailure)
 	}
 	return writeDaemonStatus(stdout, format, *resp.Status)
+}
+
+func runDaemonStop(args []string, stdout, stderr io.Writer) int {
+	opts, valid := parseDaemonControlOptions(args)
+	if !valid {
+		return writeLine(stderr, "usage: "+daemonStopSyntax, exitUsage)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), configCheckTimeout)
+	defer cancel()
+
+	startup, configDir, err := loadDaemonStartupConfig(ctx, opts.configPath, rand.Text(), nil)
+	if err != nil {
+		return writeLine(stderr, configErrorPrefix+configQueryCategory(ctx, err), exitFailure)
+	}
+	root, err := platform.ResolveWorkspaceRoot(configDir, startup.Config.System.Root)
+	if err != nil {
+		return writeLine(stderr, configErrorPrefix+configQueryCategory(ctx, err), exitFailure)
+	}
+	return executeDaemonStop(ctx, root, startup.Config.Paths.Runtime, opts.output, stdout, stderr)
+}
+
+func executeDaemonStop(
+	ctx context.Context, root, runtimeDir, format string, stdout, stderr io.Writer,
+) int {
+	rtDir, err := daemonhost.OpenExistingRuntimeDir(root, runtimeDir)
+	if err != nil {
+		if errors.Is(err, daemonhost.ErrNotRunning) {
+			return writeDaemonStop(stdout, format, stopStatusNotRunning)
+		}
+		return writeLine(stderr, daemonControlErrPrefix+daemonHostReason(err), exitFailure)
+	}
+	defer func() { _ = rtDir.Close() }()
+
+	instanceID, earlyCode, done := fetchInstanceForStop(ctx, rtDir, format, stdout, stderr)
+	if done {
+		return earlyCode
+	}
+	client, err := rtDir.Dial(ctx)
+	if err != nil {
+		if errors.Is(err, daemonhost.ErrNotRunning) {
+			return writeDaemonStop(stdout, format, stopStatusNotRunning)
+		}
+		return writeLine(stderr, daemonControlErrPrefix+daemonHostReason(err), exitFailure)
+	}
+	defer func() { _ = client.Close() }()
+
+	resp, err := client.Stop(ctx, instanceID, daemonStopLimit)
+	if err != nil {
+		return writeLine(stderr, daemonControlErrPrefix+stopErrorReason(err), mapStopErrorExit(err))
+	}
+	if !resp.OK {
+		reason := resp.Reason
+		if reason == "" {
+			reason = daemonhost.ErrControlUnavailable.Error()
+		}
+		return writeLine(stderr, daemonControlErrPrefix+reason, exitFailure)
+	}
+	return writeDaemonStop(stdout, format, stopStatusStopped)
+}
+
+func fetchInstanceForStop(
+	ctx context.Context, rtDir *daemonhost.RuntimeDir, format string, stdout, stderr io.Writer,
+) (instanceID string, exitCode int, finished bool) {
+	client, err := rtDir.Dial(ctx)
+	if err != nil {
+		if errors.Is(err, daemonhost.ErrNotRunning) {
+			return "", writeDaemonStop(stdout, format, stopStatusNotRunning), true
+		}
+		return "", writeLine(stderr, daemonControlErrPrefix+daemonHostReason(err), exitFailure), true
+	}
+	defer func() { _ = client.Close() }()
+
+	resp, err := client.Status(ctx)
+	if err != nil {
+		return "", writeLine(stderr, daemonControlErrPrefix+stopErrorReason(err), mapStopErrorExit(err)), true
+	}
+	if !resp.OK || resp.Status == nil || resp.Status.InstanceID == nil || *resp.Status.InstanceID == "" {
+		reason := resp.Reason
+		if reason == "" {
+			reason = daemonhost.ErrControlUnavailable.Error()
+		}
+		return "", writeLine(stderr, daemonControlErrPrefix+reason, exitFailure), true
+	}
+	return *resp.Status.InstanceID, exitOK, false
+}
+
+func mapStopErrorExit(err error) int {
+	switch {
+	case errors.Is(err, daemonhost.ErrStopTimeout):
+		return exitDaemonStopTimeout
+	case errors.Is(err, daemonhost.ErrControlUnavailable):
+		return exitDaemonUnavailable
+	default:
+		return exitFailure
+	}
+}
+
+func stopErrorReason(err error) string {
+	switch {
+	case errors.Is(err, daemonhost.ErrStopTimeout):
+		return daemonhost.ErrStopTimeout.Error()
+	case errors.Is(err, daemonhost.ErrControlUnavailable):
+		return daemonhost.ErrControlUnavailable.Error()
+	default:
+		return daemonHostReason(err)
+	}
+}
+
+func writeDaemonStop(out io.Writer, format, status string) int {
+	if format != configJSON {
+		return exitOK
+	}
+	return writeConfigJSON(out, daemonStopOutput{ID: daemonWord, Action: daemonStopWord, Status: status})
 }
 
 func writeDaemonStatus(out io.Writer, format string, snap daemon.StatusSnapshot) int {
