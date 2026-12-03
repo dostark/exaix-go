@@ -1,0 +1,77 @@
+package main
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/dostark/exaix-go/internal/daemon"
+)
+
+func isRuntimeEventValue(value string) bool {
+	return strings.HasPrefix(value, "daemon.") ||
+		strings.HasPrefix(value, "shutdown.") ||
+		strings.HasPrefix(value, "watcher.")
+}
+
+func assertDaemonDomainEvents(t *testing.T, entries []domainEventEntry) {
+	t.Helper()
+	wantKept := map[string]struct {
+		value string
+		step  int
+	}{
+		"DaemonStarting":     {value: daemon.EventDaemonStarting, step: 2},
+		"DaemonStopping":     {value: daemon.EventDaemonStopping, step: 2},
+		"DaemonStopped":      {value: daemon.EventDaemonStopped, step: 2},
+		"DaemonFileDetected": {value: daemon.EventFileDetected, step: 4},
+		"DaemonReady":        {value: daemon.EventDaemonReady, step: 5},
+		"DaemonStartFailed":  {value: daemon.EventDaemonStartFailed, step: 5},
+	}
+
+	seen := map[string]bool{}
+	for _, entry := range entries {
+		if want, ok := wantKept[entry.Key]; ok {
+			seen[entry.Key] = true
+			if entry.Class != classKeep || entry.Value != want.value || entry.Step != want.step {
+				t.Errorf("%s: got class=%q value=%q step=%d, want keep/%q/%d",
+					entry.Key, entry.Class, entry.Value, entry.Step, want.value, want.step)
+			}
+			continue
+		}
+		if isRuntimeEventValue(entry.Value) &&
+			(entry.Class != storageClassMove || entry.TargetPhase != "stage-4-runtime") {
+			t.Errorf("unemitted runtime event %s (%s): got class=%q target=%q, want move/stage-4-runtime",
+				entry.Key, entry.Value, entry.Class, entry.TargetPhase)
+		}
+	}
+	if len(seen) != len(wantKept) {
+		t.Fatalf("matched %d kept daemon keys, want %d", len(seen), len(wantKept))
+	}
+}
+
+func assertCoreL1RuntimeMoves(t *testing.T, entries []entry) {
+	t.Helper()
+	bySymbol := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		bySymbol[entry.Symbol] = entry.Class
+	}
+	for _, wantSym := range []string{"ProcessManager", "consumeFsEvents"} {
+		class, found := bySymbol[wantSym]
+		if !found || class != storageClassMove {
+			t.Errorf("core-l1 %s: found=%t class=%q, want move", wantSym, found, class)
+		}
+	}
+}
+
+func TestDaemonEventInventory(t *testing.T) {
+	inv, err := loadDomainEvents("../../port/inventory/domain_events.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertDaemonDomainEvents(t, inv.Entries)
+
+	coreL1, err := loadInventory("../../port/inventory/core-l1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertCoreL1RuntimeMoves(t, coreL1.Entries)
+}
