@@ -1,0 +1,143 @@
+# Solo Daemon Lifecycle
+
+`exaix daemon` runs a foreground local service that owns one workspace, journals its lifecycle
+to `<root>/<paths.runtime>/journal.db`, polls `<root>/<paths.workspace>/<paths.requests>` for
+stable Markdown request files, and serves authenticated local `status` and `stop` commands.
+
+## Profile and capability posture
+
+The supported host profile is `solo-local-linux` (Linux, standard library only: Unix domain
+socket, `SO_PEERCRED` peer UID verification, and `flock`). Non-Linux targets compile cleanly
+and refuse startup with `daemon error: unsupported_profile` (exit 1).
+
+At startup, the daemon emits a `daemon.starting` journal row and a `daemon.profile` `slog`
+record reporting its capability posture:
+
+- `profile`: `solo-local-linux`
+- `edition`: `solo`
+- `control_auth`: `so_peercred_uid`
+- `journal`: `sqlite_acknowledged`
+- `worker_isolation`: `unavailable`
+- `portal_broker`: `unavailable`
+- `network_ingress`: `disabled`
+
+Startup performs zero outbound network calls.
+
+## Runtime directory and files
+
+All daemon state lives under `<root>/<paths.runtime>` (default `.exa`):
+
+- `journal.db`: hash-chained SQLite activity journal. Existing files are verified before any
+  write; foreign SQLite databases are refused without modification.
+- `daemon.lock`: non-blocking exclusive `flock` file (`0600`) enforcing one owner per
+  workspace.
+- `daemon.sock`: local Unix domain socket (`0600`) for `status` and `stop`.
+
+The runtime directory must be a local relative path (not `.`), contain no symlink on any
+segment, be owned by the effective user, and carry no group or other permissions (`0700` max).
+Linux limits Unix socket paths to 107 bytes; longer paths fail with `endpoint_path_too_long`.
+
+## Starting and waiting for readiness
+
+Start the daemon in the foreground:
+
+```bash
+exaix daemon --config ./exa.config.toml
+```
+
+A running process is **starting** until its control socket is listening, its watcher baseline
+is recorded, and `daemon.ready` is acknowledged in `journal.db`. Wait for readiness from a
+clean workspace before sending requests:
+
+```bash
+exaix exactl log wait --db ./.exa/journal.db --event daemon.ready --since-rowid 0
+```
+
+Once `daemon.ready` commits, `status` reports `Status: Running ✓` and any stable `.md` file
+written into `<root>/<paths.workspace>/<paths.requests>` produces one `file.detected` row.
+
+## Checking status
+
+```bash
+exaix exactl daemon status --config ./exa.config.toml
+exaix exactl daemon status --config ./exa.config.toml -o json
+```
+
+Text output prints `Status: Running ✓`, `Status: Starting`, `Status: Stopping`, or
+`Status: Stopped ✗`, followed by `PID`, `Uptime`, `Instance`, `Config`, `Profile`, and
+`Capabilities` (`-` when absent). JSON output uses two-space indent with no HTML escaping and
+returns `status` (`running`, `starting`, `stopping`, or `stopped`), `pid`, `uptime`,
+`instance_id`, `config_generation`, `profile`, and `capabilities`.
+
+When no daemon is running or the runtime directory is absent, `status` prints `Stopped ✗` and
+exits `0` without creating the runtime directory.
+
+## Stopping an instance
+
+```bash
+exaix exactl daemon stop --config ./exa.config.toml
+exaix exactl daemon stop --config ./exa.config.toml -o json
+```
+
+`stop` reads the active `instance_id` from `status`, sends an authenticated stop request bound
+to that instance, and waits up to 10 s for the daemon to drain, journal `daemon.stopping` and
+`daemon.stopped`, unlink `daemon.sock`, and release `daemon.lock`. Text mode prints nothing;
+JSON mode prints `{"id":"daemon","action":"stop","status":"stopped"}` or `"not_running"`.
+
+## Exit statuses
+
+| Exit | `exaix daemon` | `exactl daemon status` | `exactl daemon stop` |
+| --- | --- | --- | --- |
+| `0` | Ordered stop by signal or operator | State printed (including `stopped`) | Process ended or `not_running` |
+| `1` | Start or run failure (`daemon error: <reason>`) | Refused (`daemon control error: <reason>`) or config error (`config error: <category>`) | Refused or config error |
+| `2` | Usage error | Usage error | Usage error |
+| `4` | Workspace already owned (`already_running`) | — | — |
+| `5` | — | Endpoint accepted and did not answer (`unavailable`) | Same |
+| `124` | — | — | Accepted, did not finish in 10 s (`stop_timeout`) |
+
+## Refusal and failure reasons
+
+| Reason | Meaning |
+| --- | --- |
+| `runtime_dir_unsafe` | Runtime directory is non-local, `.`, symlinked, not owned by effective UID, wider than `0700`, or has a symlinked `journal.db`. |
+| `already_running` | Another daemon holds `daemon.lock` for this workspace (exit `4`). |
+| `endpoint_unsafe` | Existing `daemon.sock` is not a socket owned by the effective UID, or bind/chmod failed. |
+| `endpoint_path_too_long` | Socket path exceeds the 107-byte Linux Unix socket limit. |
+| `journal_<kind>` | Journal open, schema check, or append failed (for example `journal_unsafe_mode`, `journal_not_journal`, `journal_write_failed`). |
+| `watch_failed` | Request directory is unsafe, exceeds the 1024-entry bound, or disappeared during run. |
+| `unsupported_profile` | Host OS is not Linux. |
+| `unauthorized` | Peer UID from `SO_PEERCRED` does not match the daemon owner. |
+| `bad_request` | Malformed, unknown-field, wrong-version, or oversized (>1024 bytes) control line. |
+| `stale_instance` | `stop` targeted a different `instance_id` than the running instance. |
+| `stopping` | A second `stop` arrived while teardown is already in progress. |
+| `busy` | All 8 concurrent control connection slots are occupied. |
+| `unavailable` | Control socket accepted a connection but did not answer within 5 s (exit `5`). |
+| `stop_timeout` | Accepted `stop` did not release the workspace within 10 s (exit `124`). |
+| `drain_timeout` | Background watcher did not stop within the 10 s drain limit; `daemon.stopped` is omitted. |
+
+If `journal.db` rejects appends during teardown, the daemon emits a bounded
+`daemon.audit.degraded` error record to `stderr`, unlinks `daemon.sock`, and releases
+`daemon.lock` so emergency stop still completes.
+
+## Recovery after interruption
+
+If the daemon is killed abruptly (for example `SIGKILL`), the kernel releases `daemon.lock`
+automatically while `daemon.sock` may remain as a stale socket owned by your UID.
+
+1. Start the daemon again (`exaix daemon --config ./exa.config.toml`). It verifies ownership of
+   the stale socket, replaces it, and appends a new `daemon.starting` / `daemon.ready` pair to
+   the existing chain.
+1. Verify journal integrity:
+
+   ```bash
+   exaix exactl log verify --db ./.exa/journal.db
+   ```
+
+An interrupted run is visible in the journal as a `daemon.ready` row with no matching
+`daemon.stopped` row for that `instance_id`.
+
+## Security residual
+
+`SO_PEERCRED` authenticates the local peer by effective UID. Any other process running under
+the same user ID can read `status` and request `stop`. Isolated attempt workers must run under
+a separate identity or without access to the runtime directory.

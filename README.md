@@ -14,6 +14,9 @@ validator.
 
 ## Commands
 
+- `exaix daemon [--config <path>]` runs the foreground Linux workspace daemon. [Daemon guide](docs/daemon.md) lists profile controls, files, readiness, refusals and recovery.
+- `exaix exactl daemon status [--config <path>] [-o <text|json>]` queries authenticated local daemon state.
+- `exaix exactl daemon stop [--config <path>] [-o <text|json>]` stops the running instance and waits for lock release.
 - `exaix exactl config check-file <path>` checks one configuration file.
 - `exaix exactl config get guardrail.screen_timeout_ms` prints the effective timeout.
 - `exaix exactl config history guardrail.screen_timeout_ms` shows recent stored overrides.
@@ -75,7 +78,7 @@ unstaged edits. Stage or revert them first.
 - `tools/` — the linter bootstrap, the layer checker, the compatibility replay, the
   inventory checker, the package comment checker, the parser case replay and the commit-message
   validator.
-- `docs/` — [layout](docs/layout.md), [tooling](docs/tooling.md), [configuration](docs/config.md),
+- `docs/` — [layout](docs/layout.md), [tooling](docs/tooling.md), [daemon](docs/daemon.md), [configuration](docs/config.md),
   [attempt isolation](docs/attempt-isolation.md), [style](docs/style.md), [dependencies](docs/dependencies.md), the
   [Factory model](docs/factory-model.md) and the [glossary](docs/glossary.md).
 

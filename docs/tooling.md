@@ -251,6 +251,8 @@ the directory:
 | `internal/core/l1` | `layer 1` |
 | `internal/attempt` | `attempt` |
 | `internal/daemon` | `daemon` |
+
+See the [daemon guide](daemon.md) for foreground daemon startup, authenticated `status`/`stop`, refusal reasons and recovery.
 | `internal/platform` | `platform` |
 | `sdk`, `runtime` | `public` |
 | `cmd/...` | `command` |

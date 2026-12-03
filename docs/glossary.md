@@ -81,4 +81,5 @@ not restate it.
 | Portal | A configured target repository boundary with its own policy, protected paths and access scope. |
 | Memory | The persistent knowledge store across runs. Retrieved entries are untrusted data unless operator-authored. |
 | Activity Journal | The append-only, hash-chained audit record of every significant action and Factory state transition. |
+| Instance | One foreground daemon process execution identified by a version 4 UUID (`instance_id`), used as the trace ID of its lifecycle rows and the target of authenticated `stop` requests. See [daemon.md](daemon.md). |
 | Trace ID | The identifier that links every event of one unit of work. |
