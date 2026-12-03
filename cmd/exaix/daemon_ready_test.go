@@ -83,11 +83,13 @@ func TestDaemonReadyMeansReady(t *testing.T) {
 }
 
 type blockingReadyJournal struct {
-	mu           sync.Mutex
-	events       []string
-	readyEntered chan struct{}
-	releaseReady chan struct{}
-	failReady    error
+	mu              sync.Mutex
+	events          []string
+	readyEntered    chan struct{}
+	releaseReady    chan struct{}
+	failReady       error
+	stoppingEntered chan struct{}
+	releaseStopping chan struct{}
 }
 
 func (j *blockingReadyJournal) EnsureSchema(_ context.Context) error { return nil }
@@ -104,6 +106,10 @@ func (j *blockingReadyJournal) AppendInputs(_ context.Context, inputs []l1.Journ
 			if j.failReady != nil {
 				return l1.JournalAck{}, j.failReady
 			}
+		}
+		if in.ActionType == daemon.EventDaemonStopping && j.stoppingEntered != nil {
+			close(j.stoppingEntered)
+			<-j.releaseStopping
 		}
 		j.mu.Lock()
 		j.events = append(j.events, in.ActionType)

@@ -47,6 +47,8 @@ var (
 	ErrWatchRetry = errors.New("watch_retry")
 	// ErrDrainTimeout reports that a background producer did not stop within DrainLimit.
 	ErrDrainTimeout = errors.New("drain_timeout")
+	// An operator stop that is accepted before readiness makes publishReady return errStopRequested.
+	errStopRequested = errors.New("stop_requested")
 )
 
 // WatchChange describes one stable request file change reported by a Watcher.
@@ -213,6 +215,11 @@ func Run(ctx context.Context, startup Startup) (StopReason, error) {
 		return StopReasonWatchFailed, err
 	}
 	if err := svc.publishReady(ctx); err != nil {
+		if errors.Is(err, errStopRequested) {
+			return svc.finishLifecycle(
+				ctx, StopReasonOperator, nil, cancelWatch, watchErrCh, cancelControl, controlErrCh,
+			)
+		}
 		if ctx.Err() != nil {
 			svc.stopOnSignal(ctx, cancelWatch, watchErrCh, cancelControl, controlErrCh)
 			//nolint:nilerr // Signal cancellation during startup is an ordered stop, not a failure.
@@ -334,6 +341,9 @@ func stopBackground(
 func (s *service) publishReady(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.state == StateStopping {
+		return errStopRequested
+	}
 	if s.startup.Journal != nil {
 		err := appendLifecycleRow(ctx, s.startup, EventDaemonReady, readyPayload{
 			InstanceID:       s.startup.InstanceID,
