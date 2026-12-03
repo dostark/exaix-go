@@ -270,7 +270,8 @@ func (s *service) finishLifecycle(
 	if timedOut {
 		return reason, ErrDrainTimeout
 	}
-	if watchErr != nil && runErr == nil {
+	// The teardown cancels the watcher context, so that cancellation is not a run failure.
+	if watchErr != nil && !errors.Is(watchErr, context.Canceled) && runErr == nil {
 		runErr = watchErr
 	}
 	s.appendStopRow(teardownCtx, EventDaemonStopped, reason, false)
@@ -479,11 +480,16 @@ func waitLifecycle(
 		}
 		return StopReasonSignal, nil
 	case err := <-watchErrCh:
-		if err != nil {
+		if err != nil && !causedBySignal(ctx, err) {
 			return watcherStopReason(err), err
 		}
+		// The signal cancels the watcher context, so this select can read that error first.
 		return StopReasonSignal, nil
 	}
+}
+
+func causedBySignal(ctx context.Context, err error) bool {
+	return ctx.Err() != nil && errors.Is(err, context.Canceled)
 }
 
 func watcherStopReason(err error) StopReason {

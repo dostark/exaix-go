@@ -254,3 +254,29 @@ func TestDaemonSignalDuringStart(t *testing.T) {
 		})
 	}
 }
+
+func TestDaemonStopInterruptsDetection(t *testing.T) {
+	journal := &signalStartJournal{blockAction: daemon.EventFileDetected, blocked: make(chan struct{})}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		<-journal.blocked
+		cancel()
+	}()
+	reason, err := daemon.Run(ctx, daemon.Startup{
+		InstanceID:       startWindowInstance,
+		ConfigGeneration: "gen-11",
+		ConfigSource:     l1.ConfigSourceExplicitFile,
+		Journal:          journal,
+		Watcher:          oneShotWatcher{},
+		Clock:            time.Now,
+		NewID:            newUUIDv4,
+		PID:              os.Getpid(),
+	})
+	if err != nil || reason != daemon.StopReasonSignal {
+		t.Fatalf("daemon.Run: reason=%q err=%v, want signal", reason, err)
+	}
+	if last := journal.rows[len(journal.rows)-1].ActionType; last != daemon.EventDaemonStopped {
+		t.Fatalf("last row=%s, want daemon.stopped", last)
+	}
+}
