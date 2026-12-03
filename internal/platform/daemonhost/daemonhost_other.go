@@ -18,9 +18,6 @@ func OpenExistingRuntimeDir(_, _ string) (*RuntimeDir, error) {
 	return nil, ErrUnsupportedProfile
 }
 
-// Path returns an empty string on unsupported profiles.
-func (d *RuntimeDir) Path() string { return "" }
-
 // JournalPath returns an empty string on unsupported profiles.
 func (d *RuntimeDir) JournalPath() string { return "" }
 

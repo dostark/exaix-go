@@ -126,14 +126,6 @@ func effectiveUID() (uint32, bool) {
 	return uint32(euid), true
 }
 
-// Path returns the host path of the verified runtime directory.
-func (d *RuntimeDir) Path() string {
-	if d == nil {
-		return ""
-	}
-	return d.path
-}
-
 // JournalPath returns the host path of journal.db inside the verified runtime directory.
 func (d *RuntimeDir) JournalPath() string {
 	if d == nil {
