@@ -40,7 +40,7 @@ func TestDaemonDetectsRequestFile(t *testing.T) {
 	defaultJournal := filepath.Join(root, ".exa", "journal.db")
 
 	proc, scanner := startDaemonProcess(t, binary, "--config", cfgPath)
-	waitForDaemonStarting(t, scanner)
+	waitForDaemonReadyLog(t, scanner)
 
 	// Capture cursor before writing the request file.
 	cursor := journalHeadRowID(t, journalPath)

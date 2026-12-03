@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -252,6 +253,18 @@ func TestDaemonControlRequiresLocalIdentity(t *testing.T) {
 	assertRefusedJournalRow(t, rtDir.JournalPath())
 }
 
+// assertSilentClientsEvicted reads each silent connection until the server ends it through the read deadline.
+func assertSilentClientsEvicted(t *testing.T, conns []net.Conn) {
+	t.Helper()
+	for index, conn := range conns {
+		reply, err := io.ReadAll(conn)
+		_ = conn.Close()
+		if err != nil || !strings.Contains(string(reply), `"reason":"bad_request"`) {
+			t.Fatalf("silent connection %d: reply=%q err=%v, want bad_request and end of file", index, reply, err)
+		}
+	}
+}
+
 func TestDaemonControlBoundsInput(t *testing.T) {
 	binary := buildBinary(t)
 	root := shortTempDir(t)
@@ -294,9 +307,7 @@ func TestDaemonControlBoundsInput(t *testing.T) {
 	if !strings.Contains(string(buf[:n]), `"reason":"busy"`) {
 		t.Fatalf("9th connection: got %q, want busy", string(buf[:n]))
 	}
-	for _, c := range conns {
-		_ = c.Close()
-	}
+	assertSilentClientsEvicted(t, conns)
 
 	after := runExaix(t, binary, "exactl", "daemon", "status", "--config", cfgPath, "-o", "json")
 	if after.code != wantOK {
@@ -314,10 +325,12 @@ func TestDaemonStatusUnavailable(t *testing.T) {
 	}
 	ln := listenUnixContext(t, filepath.Join(root, ".exa", "daemon.sock"))
 	defer func() { _ = ln.Close() }()
+	clientDone := make(chan struct{})
+	defer close(clientDone)
 	go func() {
 		conn, acceptErr := ln.Accept()
 		if acceptErr == nil {
-			time.Sleep(6 * time.Second)
+			<-clientDone
 			_ = conn.Close()
 		}
 	}()

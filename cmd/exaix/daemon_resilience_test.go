@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -19,6 +18,8 @@ import (
 
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
+	"github.com/dostark/exaix-go/internal/platform"
+	"github.com/dostark/exaix-go/internal/platform/journalstore"
 )
 
 func createForeignSQLiteDB(t *testing.T, path string) {
@@ -250,21 +251,133 @@ func TestDaemonRunFailureStops(t *testing.T) {
 	})
 }
 
+// observedJournal reports the readiness append and the result of each file.detected append.
+type observedJournal struct {
+	daemon.Journal
+	ready   chan struct{}
+	results chan error
+}
+
+func observeJournal(inner daemon.Journal) *observedJournal {
+	return &observedJournal{Journal: inner, ready: make(chan struct{}), results: make(chan error, 8)}
+}
+
+func (j *observedJournal) AppendInputs(ctx context.Context, inputs []l1.JournalInput) (l1.JournalAck, error) {
+	ack, err := j.Journal.AppendInputs(ctx, inputs)
+	switch inputs[0].ActionType {
+	case daemon.EventDaemonReady:
+		close(j.ready)
+	case daemon.EventFileDetected:
+		j.results <- err
+	}
+	return ack, err
+}
+
+// busyOnceJournal answers the first file.detected append with the busy store error.
+type busyOnceJournal struct {
+	refused bool
+}
+
+func (j *busyOnceJournal) EnsureSchema(context.Context) error { return nil }
+
+func (j *busyOnceJournal) AppendInputs(_ context.Context, inputs []l1.JournalInput) (l1.JournalAck, error) {
+	if inputs[0].ActionType == daemon.EventFileDetected && !j.refused {
+		j.refused = true
+		return l1.JournalAck{}, &journalstore.StoreError{Kind: journalstore.StoreBusy}
+	}
+	return l1.JournalAck{Rows: len(inputs)}, nil
+}
+
+type tickedDaemon struct {
+	requestDir string
+	ticks      chan time.Time
+	done       chan error
+}
+
+// startTickedDaemon runs the daemon with the real directory watcher and a scan for each tick that the test sends.
+func startTickedDaemon(ctx context.Context, t *testing.T, journal daemon.Journal) tickedDaemon {
+	t.Helper()
+	run := tickedDaemon{requestDir: t.TempDir(), ticks: make(chan time.Time), done: make(chan error, 1)}
+	watcher, err := platform.OpenDirWatcher(run.requestDir, platform.DirWatchOptions{Ticks: run.ticks})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = watcher.Close() })
+	go func() {
+		_, runErr := daemon.Run(ctx, daemon.Startup{
+			InstanceID:       startWindowInstance,
+			ConfigGeneration: "gen-10",
+			ConfigSource:     l1.ConfigSourceExplicitFile,
+			Journal:          journal,
+			Watcher:          &daemonWatcherAdapter{inner: watcher},
+			IsBusy:           func(err error) bool { return journalstore.KindOf(err) == journalstore.StoreBusy },
+			Clock:            time.Now,
+			NewID:            newUUIDv4,
+			PID:              os.Getpid(),
+		})
+		run.done <- runErr
+	}()
+	return run
+}
+
+// tick starts one scan. It returns only after the scan before it ended.
+func (r tickedDaemon) tick(t *testing.T) {
+	t.Helper()
+	select {
+	case r.ticks <- time.Now():
+	case err := <-r.done:
+		t.Fatalf("daemon ended before the scan: %v", err)
+	}
+}
+
+// assertBusyDetectionRetried drives one busy scan and then proves that the next scan writes exactly one row.
+func assertBusyDetectionRetried(t *testing.T, inner daemon.Journal, hold func() (release func())) {
+	t.Helper()
+	journal := observeJournal(inner)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	run := startTickedDaemon(ctx, t, journal)
+	<-journal.ready
+	release := hold()
+	if err := os.WriteFile(filepath.Join(run.requestDir, "busy-retry.md"), []byte("retry-me"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run.tick(t)
+	if err := <-journal.results; journalstore.KindOf(err) != journalstore.StoreBusy {
+		t.Fatalf("first append: err=%v, want the busy store error", err)
+	}
+	release()
+	run.tick(t)
+	run.tick(t)
+	select {
+	case err := <-journal.results:
+		if err != nil {
+			t.Fatalf("retried append: %v", err)
+		}
+	default:
+		t.Fatal("the busy detection was not retried on the next scan")
+	}
+	run.tick(t)
+	if extra := len(journal.results); extra != 0 {
+		t.Fatalf("extra file.detected appends after the acknowledged row: %d", extra)
+	}
+	cancel()
+	if err := <-run.done; err != nil {
+		t.Fatalf("daemon.Run: %v", err)
+	}
+}
+
+func TestDaemonRetriesBusyDetectionDeterministic(t *testing.T) {
+	assertBusyDetectionRetried(t, &busyOnceJournal{}, func() func() { return func() {} })
+}
+
 func TestDaemonRetriesBusyDetection(t *testing.T) {
-	binary := buildBinary(t)
-	root := shortTempDir(t)
-	cfgPath := writeDaemonConfig(
-		t, root,
-		"[system]\nroot = \".\"\n"+
-			"[database.sqlite]\nbusy_timeout_ms = 100\n"+
-			"[watcher]\ndebounce_ms = 50\nstability_check = false\n",
-	)
-	journalPath := filepath.Join(root, ".exa", "journal.db")
-
-	proc, scanner := startDaemonProcess(t, binary, "--config", cfgPath)
-	waitForDaemonReadyLog(t, scanner)
-	cursor := journalHeadRowID(t, journalPath)
-
+	journalPath := filepath.Join(t.TempDir(), "journal.db")
+	store, err := journalstore.Open(journalPath, journalstore.Options{Create: true, BusyTimeoutMs: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
 	db, err := sql.Open("sqlite", journalPath)
 	if err != nil {
 		t.Fatal(err)
@@ -275,30 +388,15 @@ func TestDaemonRetriesBusyDetection(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close() }()
-	if _, err := conn.ExecContext(t.Context(), "BEGIN EXCLUSIVE"); err != nil {
-		t.Fatal(err)
+	execute := func(statement string) {
+		if _, execErr := conn.ExecContext(t.Context(), statement); execErr != nil {
+			t.Fatal(execErr)
+		}
 	}
-
-	reqPath := filepath.Join(root, "Workspace", "Requests", "busy-retry.md")
-	if err := os.WriteFile(reqPath, []byte("retry-me"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(700 * time.Millisecond)
-	if _, err := conn.ExecContext(t.Context(), "ROLLBACK"); err != nil {
-		t.Fatal(err)
-	}
-
-	waitRes := runExaix(
-		t, binary, "exactl", "log", "wait",
-		"--db", journalPath,
-		"--event", "file.detected",
-		"--since-rowid", strconv.FormatInt(cursor, 10),
-		"--timeout", "10",
-	)
-	if waitRes.code != wantOK || !strings.Contains(waitRes.stdout, "file.detected") {
-		t.Fatalf("busy retry log wait: code=%d stdout=%q stderr=%q", waitRes.code, waitRes.stdout, waitRes.stderr)
-	}
-	stopDaemonProcess(t, proc, scanner)
+	assertBusyDetectionRetried(t, store, func() func() {
+		execute("BEGIN EXCLUSIVE")
+		return func() { execute("ROLLBACK") }
+	})
 }
 
 // refusingFileJournal refuses each file.detected append with a non-busy error and records the other rows.

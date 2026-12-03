@@ -9,7 +9,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -103,18 +102,6 @@ func waitForDaemonReadyLog(t *testing.T, scanner *bufio.Scanner) {
 	t.Fatal("daemon exited before ready")
 }
 
-func waitUntilEventRecorded(t *testing.T, journal *blockingReadyJournal, want string) {
-	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if slices.Contains(journal.recorded(), want) {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("event %q not recorded in time (got %+v)", want, journal.recorded())
-}
-
 func sendStopAsync(ctx context.Context, rtDir *daemonhost.RuntimeDir, instanceID string) <-chan error {
 	done := make(chan error, 1)
 	go func() {
@@ -200,7 +187,7 @@ func TestDaemonStopRefusals(t *testing.T) {
 
 	releaseWatch := make(chan struct{})
 	watcher := &blockingWatcher{release: releaseWatch, started: make(chan struct{})}
-	journal := &blockingReadyJournal{readyEntered: make(chan struct{})}
+	journal := &blockingReadyJournal{readyEntered: make(chan struct{}), stoppingEntered: make(chan struct{})}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
@@ -234,7 +221,7 @@ func TestDaemonStopRefusals(t *testing.T) {
 
 	stopDone := sendStopAsync(t.Context(), rtDir, "44444444-4444-4444-8444-444444444444")
 
-	waitUntilEventRecorded(t, journal, daemon.EventDaemonStopping)
+	<-journal.stoppingEntered
 	c2, err := rtDir.Dial(t.Context())
 	if err != nil {
 		t.Fatal(err)

@@ -96,26 +96,35 @@ func (j *blockingReadyJournal) EnsureSchema(_ context.Context) error { return ni
 
 func (j *blockingReadyJournal) AppendInputs(_ context.Context, inputs []l1.JournalInput) (l1.JournalAck, error) {
 	for _, in := range inputs {
-		if in.ActionType == daemon.EventDaemonReady {
-			if j.readyEntered != nil {
-				close(j.readyEntered)
-			}
-			if j.releaseReady != nil {
-				<-j.releaseReady
-			}
-			if j.failReady != nil {
-				return l1.JournalAck{}, j.failReady
-			}
-		}
-		if in.ActionType == daemon.EventDaemonStopping && j.stoppingEntered != nil {
-			close(j.stoppingEntered)
-			<-j.releaseStopping
+		if err := j.gate(in.ActionType); err != nil {
+			return l1.JournalAck{}, err
 		}
 		j.mu.Lock()
 		j.events = append(j.events, in.ActionType)
 		j.mu.Unlock()
 	}
 	return l1.JournalAck{Rows: len(inputs)}, nil
+}
+
+// gate holds the ready and stopping appends until the test releases them.
+func (j *blockingReadyJournal) gate(action string) error {
+	switch action {
+	case daemon.EventDaemonReady:
+		passGate(j.readyEntered, j.releaseReady)
+		return j.failReady
+	case daemon.EventDaemonStopping:
+		passGate(j.stoppingEntered, j.releaseStopping)
+	}
+	return nil
+}
+
+func passGate(entered, release chan struct{}) {
+	if entered != nil {
+		close(entered)
+	}
+	if release != nil {
+		<-release
+	}
 }
 
 func (j *blockingReadyJournal) recorded() []string {
