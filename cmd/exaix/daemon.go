@@ -141,6 +141,14 @@ func runDaemonOwned(
 	}
 	defer func() { _ = store.Close() }()
 
+	watcher, reqDirRel, err := openDaemonWatcher(root, startup)
+	if err != nil {
+		reason := string(daemon.StopReasonWatchFailed)
+		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, reason)
+		return writeLine(stderr, daemonErrorPrefix+reason, exitFailure)
+	}
+	defer func() { _ = watcher.Close() }()
+
 	sigCtx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stopSignals()
 	go func() {
@@ -154,6 +162,9 @@ func runDaemonOwned(
 		ConfigSource:     startup.Source,
 		Journal:          store,
 		Control:          endpoint,
+		Watcher:          &daemonWatcherAdapter{inner: watcher},
+		RequestDirRel:    reqDirRel,
+		IsBusy:           func(err error) bool { return journalstore.KindOf(err) == journalstore.StoreBusy },
 		Logger:           logger,
 		Clock:            time.Now,
 		NewID:            newUUIDv4,
@@ -198,6 +209,42 @@ func daemonRunReason(err error) string {
 		return daemonJournalPrefix + string(storeErr.Kind)
 	}
 	return err.Error()
+}
+
+type daemonWatcherAdapter struct {
+	inner *platform.DirWatcher
+}
+
+func (a *daemonWatcherAdapter) Baseline(ctx context.Context) error {
+	return a.inner.Baseline(ctx)
+}
+
+func (a *daemonWatcherAdapter) Run(ctx context.Context, report func(daemon.WatchChange) error) error {
+	return a.inner.Run(ctx, func(ch platform.DirChange) error {
+		err := report(daemon.WatchChange{Name: ch.Name, Size: ch.Size})
+		if errors.Is(err, daemon.ErrWatchRetry) {
+			return platform.ErrWatchRetry
+		}
+		return err
+	})
+}
+
+func openDaemonWatcher(root string, startup l1.StartupConfig) (*platform.DirWatcher, string, error) {
+	reqAbs, reqRel, err := platform.EnsureLocalDir(root, startup.Config.Paths.Workspace, startup.Config.Paths.Requests)
+	if err != nil {
+		return nil, "", err
+	}
+	watchCfg := startup.Config.Watcher
+	watcher, err := platform.OpenDirWatcher(reqAbs, platform.DirWatchOptions{
+		Interval:       platform.DefaultDirScanInterval,
+		Debounce:       time.Duration(watchCfg.DebounceMs) * time.Millisecond,
+		StabilityCheck: watchCfg.StabilityCheck,
+		Clock:          time.Now,
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	return watcher, reqRel, nil
 }
 
 func loadDaemonStartupConfig(

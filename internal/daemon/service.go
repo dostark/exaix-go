@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
@@ -36,7 +37,23 @@ const (
 	EventDaemonStarting = "daemon.starting"
 	EventDaemonStopping = "daemon.stopping"
 	EventDaemonStopped  = "daemon.stopped"
+	EventFileDetected   = "file.detected"
 )
+
+// ErrWatchRetry signals that a file detection row hit transient contention and must be retried on the next scan.
+var ErrWatchRetry = errors.New("watch_retry")
+
+// WatchChange describes one stable request file change reported by a Watcher.
+type WatchChange struct {
+	Name string
+	Size int64
+}
+
+// Watcher monitors the request directory without host imports inside internal/daemon.
+type Watcher interface {
+	Baseline(ctx context.Context) error
+	Run(ctx context.Context, report func(WatchChange) error) error
+}
 
 // Profile capability posture values for the Solo Linux daemon profile.
 const (
@@ -104,11 +121,19 @@ type Startup struct {
 	ConfigSource     l1.ConfigSourceCategory
 	Journal          Journal
 	Control          Control
+	Watcher          Watcher
+	RequestDirRel    string
+	IsBusy           func(error) bool
 	Logger           *slog.Logger
 	Clock            func() time.Time
 	NewID            func() (string, error)
 	DrainLimit       time.Duration
 	PID              int
+}
+
+type fileDetectedPayload struct {
+	InstanceID string `json:"instance_id"`
+	Size       int64  `json:"size"`
 }
 
 type startingPayload struct {
@@ -159,19 +184,73 @@ func Run(ctx context.Context, startup Startup) (StopReason, error) {
 	}
 	logProfile(logger, startup.InstanceID, svc.caps)
 	controlErrCh, cancelControl := svc.startControl(ctx)
+	watchErrCh, cancelWatch, err := svc.startWatcher(ctx)
+	if err != nil {
+		cancelControl()
+		if controlErrCh != nil {
+			_ = drainErrorCh(controlErrCh)
+		}
+		teardownJournal(ctx, startup, logger, StopReasonWatchFailed)
+		return StopReasonWatchFailed, err
+	}
 	logger.Info(recordDaemonState, fieldInstanceID, startup.InstanceID, fieldState, string(StateStarting))
 
-	reason, runErr := waitLifecycle(ctx, controlErrCh)
+	reason, runErr := waitLifecycle(ctx, controlErrCh, watchErrCh)
 	svc.setState(StateStopping)
 	logger.Info(recordDaemonState, fieldInstanceID, startup.InstanceID, fieldState, string(StateStopping))
+	cancelWatch()
+	if watchErrCh != nil {
+		if watchErr := drainErrorCh(watchErrCh); watchErr != nil && runErr == nil {
+			runErr = watchErr
+		}
+	}
 	cancelControl()
 	if controlErrCh != nil {
-		if ctrlErr := <-controlErrCh; ctrlErr != nil && runErr == nil {
+		if ctrlErr := drainErrorCh(controlErrCh); ctrlErr != nil && runErr == nil {
 			runErr = ctrlErr
 		}
 	}
 	teardownJournal(ctx, startup, logger, reason)
 	return reason, runErr
+}
+
+func drainErrorCh(ch <-chan error) error {
+	return <-ch
+}
+
+func (s *service) startWatcher(ctx context.Context) (<-chan error, context.CancelFunc, error) {
+	if s.startup.Watcher == nil {
+		return nil, func() {}, nil
+	}
+	if err := s.startup.Watcher.Baseline(ctx); err != nil {
+		return nil, func() {}, err
+	}
+	watchCtx, cancel := context.WithCancel(ctx)
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- s.startup.Watcher.Run(watchCtx, func(ch WatchChange) error {
+			return s.reportFileDetected(watchCtx, ch)
+		})
+	}()
+	return errCh, cancel, nil
+}
+
+func (s *service) reportFileDetected(ctx context.Context, ch WatchChange) error {
+	if s.startup.Journal == nil {
+		return nil
+	}
+	target := ch.Name
+	if s.startup.RequestDirRel != "" {
+		target = s.startup.RequestDirRel + "/" + ch.Name
+	}
+	err := appendTargetedRow(ctx, s.startup, EventFileDetected, target, fileDetectedPayload{
+		InstanceID: s.startup.InstanceID,
+		Size:       ch.Size,
+	})
+	if err != nil && s.startup.IsBusy != nil && s.startup.IsBusy(err) {
+		return ErrWatchRetry
+	}
+	return err
 }
 
 func (s *service) startControl(ctx context.Context) (<-chan error, context.CancelFunc) {
@@ -189,17 +268,18 @@ func (s *service) startControl(ctx context.Context) (<-chan error, context.Cance
 	}
 }
 
-func waitLifecycle(ctx context.Context, controlErrCh <-chan error) (StopReason, error) {
-	if controlErrCh == nil {
-		<-ctx.Done()
-		return StopReasonSignal, nil
-	}
+func waitLifecycle(ctx context.Context, controlErrCh, watchErrCh <-chan error) (StopReason, error) {
 	select {
 	case <-ctx.Done():
 		return StopReasonSignal, nil
 	case err := <-controlErrCh:
 		if err != nil {
 			return StopReasonControlFailed, err
+		}
+		return StopReasonSignal, nil
+	case err := <-watchErrCh:
+		if err != nil {
+			return StopReasonWatchFailed, err
 		}
 		return StopReasonSignal, nil
 	}
@@ -325,6 +405,10 @@ func teardownJournal(ctx context.Context, startup Startup, logger *slog.Logger, 
 }
 
 func appendLifecycleRow(ctx context.Context, startup Startup, action string, body any) error {
+	return appendTargetedRow(ctx, startup, action, daemonTarget, body)
+}
+
+func appendTargetedRow(ctx context.Context, startup Startup, action, target string, body any) error {
 	rowID, err := startup.NewID()
 	if err != nil {
 		return err
@@ -333,7 +417,6 @@ func appendLifecycleRow(ctx context.Context, startup Startup, action string, bod
 	if err != nil {
 		return err
 	}
-	target := daemonTarget
 	_, err = startup.Journal.AppendInputs(ctx, []l1.JournalInput{{
 		ID:         rowID,
 		TraceID:    startup.InstanceID,
