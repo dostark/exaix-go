@@ -80,12 +80,14 @@ func readStderrUntilStarted(t *testing.T, pipe interface{ Read([]byte) (int, err
 		n, readErr := pipe.Read(buf)
 		if n > 0 {
 			allRaw.Write(buf[:n])
-			if hasDaemonRecord(parseDaemonLogLines(allRaw.String()), "daemon.state", false) {
-				return
+			for _, rec := range parseDaemonLogLines(allRaw.String()) {
+				if rec.Msg == "daemon.state" && rec.State == "ready" {
+					return
+				}
 			}
 		}
 		if readErr != nil {
-			t.Fatalf("daemon exited before starting; stderr=%q", allRaw.String())
+			t.Fatalf("daemon exited before ready; stderr=%q", allRaw.String())
 		}
 	}
 }
@@ -169,22 +171,7 @@ func TestDaemonCreatesStartupJournal(t *testing.T) {
 		t.Fatalf("first verify: code=%d stdout=%q stderr=%q", verify.code, verify.stdout, verify.stderr)
 	}
 	rows := readDaemonActivityRows(t, journalPath)
-	if len(rows) < 3 {
-		t.Fatalf("got %d rows, want at least 3 lifecycle rows", len(rows))
-	}
-	trace1 := rows[0].TraceID
-	pStart := assertLifecycleRow(t, rows[0], "daemon.starting", trace1)
-	if pStart["instance_id"] != trace1 || pStart["config_generation"] == "" || pStart["config_source"] != "explicit" {
-		t.Fatalf("daemon.starting payload=%v", pStart)
-	}
-	pStopping := assertLifecycleRow(t, rows[1], "daemon.stopping", trace1)
-	if pStopping["instance_id"] != trace1 || pStopping["reason"] != "signal" {
-		t.Fatalf("daemon.stopping payload=%v", pStopping)
-	}
-	pStopped := assertLifecycleRow(t, rows[2], "daemon.stopped", trace1)
-	if pStopped["instance_id"] != trace1 || pStopped["reason"] != "signal" {
-		t.Fatalf("daemon.stopped payload=%v", pStopped)
-	}
+	assertInitialLifecycleRows(t, rows)
 
 	runDaemonLifecycleOnce(t, binary, cfgPath)
 	verify2 := runExaix(t, binary, "exactl", "log", "verify", "--db", journalPath)
@@ -194,6 +181,30 @@ func TestDaemonCreatesStartupJournal(t *testing.T) {
 	rows2 := readDaemonActivityRows(t, journalPath)
 	if len(rows2) <= len(rows) {
 		t.Fatalf("restart did not append to chain: before=%d after=%d", len(rows), len(rows2))
+	}
+}
+
+func assertInitialLifecycleRows(t *testing.T, rows []daemonActivityRow) {
+	t.Helper()
+	if len(rows) < 4 {
+		t.Fatalf("got %d rows, want at least 4 lifecycle rows", len(rows))
+	}
+	trace1 := rows[0].TraceID
+	pStart := assertLifecycleRow(t, rows[0], "daemon.starting", trace1)
+	if pStart["instance_id"] != trace1 || pStart["config_generation"] == "" || pStart["config_source"] != "explicit" {
+		t.Fatalf("daemon.starting payload=%v", pStart)
+	}
+	pReady := assertLifecycleRow(t, rows[1], "daemon.ready", trace1)
+	if pReady["instance_id"] != trace1 || pReady["config_generation"] == "" {
+		t.Fatalf("daemon.ready payload=%v", pReady)
+	}
+	pStopping := assertLifecycleRow(t, rows[2], "daemon.stopping", trace1)
+	if pStopping["instance_id"] != trace1 || pStopping["reason"] != "signal" {
+		t.Fatalf("daemon.stopping payload=%v", pStopping)
+	}
+	pStopped := assertLifecycleRow(t, rows[3], "daemon.stopped", trace1)
+	if pStopped["instance_id"] != trace1 || pStopped["reason"] != "signal" {
+		t.Fatalf("daemon.stopped payload=%v", pStopped)
 	}
 }
 

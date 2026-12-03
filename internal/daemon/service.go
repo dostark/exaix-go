@@ -34,10 +34,12 @@ const (
 
 // Domain event action names emitted by the daemon lifecycle.
 const (
-	EventDaemonStarting = "daemon.starting"
-	EventDaemonStopping = "daemon.stopping"
-	EventDaemonStopped  = "daemon.stopped"
-	EventFileDetected   = "file.detected"
+	EventDaemonStarting    = "daemon.starting"
+	EventDaemonReady       = "daemon.ready"
+	EventDaemonStartFailed = "daemon.start_failed"
+	EventDaemonStopping    = "daemon.stopping"
+	EventDaemonStopped     = "daemon.stopped"
+	EventFileDetected      = "file.detected"
 )
 
 // ErrWatchRetry signals that a file detection row hit transient contention and must be retried on the next scan.
@@ -144,6 +146,17 @@ type startingPayload struct {
 	Capabilities     ProfileCapabilities `json:"capabilities"`
 }
 
+type readyPayload struct {
+	InstanceID       string `json:"instance_id"`
+	ConfigGeneration string `json:"config_generation"`
+}
+
+type startFailedPayload struct {
+	InstanceID       string `json:"instance_id"`
+	ConfigGeneration string `json:"config_generation"`
+	Reason           string `json:"reason"`
+}
+
 type stopPayload struct {
 	InstanceID       string `json:"instance_id"`
 	ConfigGeneration string `json:"config_generation"`
@@ -184,34 +197,119 @@ func Run(ctx context.Context, startup Startup) (StopReason, error) {
 	}
 	logProfile(logger, startup.InstanceID, svc.caps)
 	controlErrCh, cancelControl := svc.startControl(ctx)
+	logger.Info(recordDaemonState, fieldInstanceID, startup.InstanceID, fieldState, string(StateStarting))
 	watchErrCh, cancelWatch, err := svc.startWatcher(ctx)
 	if err != nil {
-		cancelControl()
-		if controlErrCh != nil {
-			_ = drainErrorCh(controlErrCh)
-		}
-		teardownJournal(ctx, startup, logger, StopReasonWatchFailed)
+		svc.abortStart(ctx, StopReasonWatchFailed, nil, nil, cancelControl, controlErrCh)
 		return StopReasonWatchFailed, err
 	}
-	logger.Info(recordDaemonState, fieldInstanceID, startup.InstanceID, fieldState, string(StateStarting))
+	if err := svc.publishReady(ctx); err != nil {
+		if ctx.Err() != nil {
+			svc.stopOnSignal(ctx, cancelWatch, watchErrCh, cancelControl, controlErrCh)
+			//nolint:nilerr // Signal cancellation during startup is an ordered stop, not a failure.
+			return StopReasonSignal, nil
+		}
+		svc.abortStart(ctx, StopReasonJournalFailed, cancelWatch, watchErrCh, cancelControl, controlErrCh)
+		return StopReasonJournalFailed, err
+	}
+	logger.Info(recordDaemonState, fieldInstanceID, startup.InstanceID, fieldState, string(StateReady))
 
 	reason, runErr := waitLifecycle(ctx, controlErrCh, watchErrCh)
 	svc.setState(StateStopping)
 	logger.Info(recordDaemonState, fieldInstanceID, startup.InstanceID, fieldState, string(StateStopping))
-	cancelWatch()
-	if watchErrCh != nil {
-		if watchErr := drainErrorCh(watchErrCh); watchErr != nil && runErr == nil {
-			runErr = watchErr
-		}
-	}
-	cancelControl()
-	if controlErrCh != nil {
-		if ctrlErr := drainErrorCh(controlErrCh); ctrlErr != nil && runErr == nil {
-			runErr = ctrlErr
-		}
+	if bgErr := stopBackground(cancelWatch, watchErrCh, cancelControl, controlErrCh); bgErr != nil && runErr == nil {
+		runErr = bgErr
 	}
 	teardownJournal(ctx, startup, logger, reason)
 	return reason, runErr
+}
+
+func (s *service) stopOnSignal(
+	ctx context.Context,
+	cancelWatch context.CancelFunc, watchErrCh <-chan error,
+	cancelControl context.CancelFunc, controlErrCh <-chan error,
+) {
+	s.setState(StateStopping)
+	s.logger.Info(recordDaemonState, fieldInstanceID, s.startup.InstanceID, fieldState, string(StateStopping))
+	_ = stopBackground(cancelWatch, watchErrCh, cancelControl, controlErrCh)
+	teardownJournal(ctx, s.startup, s.logger, StopReasonSignal)
+}
+
+func (s *service) abortStart(
+	ctx context.Context,
+	reason StopReason,
+	cancelWatch context.CancelFunc, watchErrCh <-chan error,
+	cancelControl context.CancelFunc, controlErrCh <-chan error,
+) {
+	s.recordStartFailed(ctx, string(reason))
+	s.setState(StateStopping)
+	_ = stopBackground(cancelWatch, watchErrCh, cancelControl, controlErrCh)
+	teardownJournal(ctx, s.startup, s.logger, reason)
+}
+
+func stopBackground(
+	cancelWatch context.CancelFunc, watchErrCh <-chan error,
+	cancelControl context.CancelFunc, controlErrCh <-chan error,
+) error {
+	var firstErr error
+	if cancelWatch != nil {
+		cancelWatch()
+	}
+	if watchErrCh != nil {
+		if err := drainErrorCh(watchErrCh); err != nil {
+			firstErr = err
+		}
+	}
+	if cancelControl != nil {
+		cancelControl()
+	}
+	if controlErrCh != nil {
+		if err := drainErrorCh(controlErrCh); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+func (s *service) publishReady(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.startup.Journal != nil {
+		err := appendLifecycleRow(ctx, s.startup, EventDaemonReady, readyPayload{
+			InstanceID:       s.startup.InstanceID,
+			ConfigGeneration: s.startup.ConfigGeneration,
+		})
+		if err != nil {
+			return err
+		}
+	}
+	s.state = StateReady
+	return nil
+}
+
+func (s *service) recordStartFailed(ctx context.Context, reason string) {
+	if s.startup.Journal == nil {
+		return
+	}
+	limit := s.startup.DrainLimit
+	if limit <= 0 {
+		limit = defaultDrainLimit
+	}
+	failCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
+	defer cancel()
+	err := appendLifecycleRow(failCtx, s.startup, EventDaemonStartFailed, startFailedPayload{
+		InstanceID:       s.startup.InstanceID,
+		ConfigGeneration: s.startup.ConfigGeneration,
+		Reason:           reason,
+	})
+	if err != nil {
+		s.logger.Error(
+			recordAuditDegraded,
+			fieldInstanceID, s.startup.InstanceID,
+			fieldAction, EventDaemonStartFailed,
+			fieldReason, err.Error(),
+		)
+	}
 }
 
 func drainErrorCh(ch <-chan error) error {
