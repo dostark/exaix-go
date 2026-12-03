@@ -7,11 +7,19 @@ import (
 )
 
 const (
-	runtimeDirMode  = 0o700
-	lockFileMode    = 0o600
-	groupOtherMask  = 0o077
-	lockFileName    = "daemon.lock"
-	journalFileName = "journal.db"
+	runtimeDirMode         = 0o700
+	lockFileMode           = 0o600
+	socketFileMode         = 0o600
+	groupOtherMask         = 0o077
+	lockFileName           = "daemon.lock"
+	journalFileName        = "journal.db"
+	socketFileName         = "daemon.sock"
+	unixNetwork            = "unix"
+	maxSocketPathBytes     = 107
+	maxControlConns        = 8
+	maxControlLineBytes    = 1024
+	maxControlRespBytes    = 4096
+	controlMessageDeadline = 5
 )
 
 var (
@@ -23,6 +31,12 @@ var (
 	ErrAlreadyRunning = errors.New("already_running")
 	// ErrNotRunning reports an absent runtime directory or daemon endpoint.
 	ErrNotRunning = errors.New("not_running")
+	// ErrEndpointUnsafe reports a daemon.sock path that is not a socket owned by the effective user.
+	ErrEndpointUnsafe = errors.New("endpoint_unsafe")
+	// ErrEndpointPathTooLong reports a Unix socket path exceeding the Linux 107-byte limit.
+	ErrEndpointPathTooLong = errors.New("endpoint_path_too_long")
+	// ErrControlUnavailable reports a control endpoint that accepted a connection but failed to answer.
+	ErrControlUnavailable = errors.New("unavailable")
 )
 
 // validateRuntimeRelPath checks that an authored runtime path is local, non-empty, and not ".".

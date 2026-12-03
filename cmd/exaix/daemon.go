@@ -119,6 +119,20 @@ func runDaemonOwned(
 	}
 	defer func() { _ = lock.Close() }()
 
+	ownerUID, ok := daemonhost.EffectiveUID()
+	if !ok {
+		reason := daemonhost.ErrUnsupportedProfile.Error()
+		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, reason)
+		return writeLine(stderr, daemonErrorPrefix+reason, exitFailure)
+	}
+	endpoint, err := rtDir.Listen(ownerUID)
+	if err != nil {
+		reason := daemonHostReason(err)
+		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, reason)
+		return writeLine(stderr, daemonErrorPrefix+reason, exitFailure)
+	}
+	defer func() { _ = endpoint.Close() }()
+
 	store, err := openDaemonJournal(rtDir, startup, logger)
 	if err != nil {
 		reason := daemonJournalReason(err)
@@ -139,10 +153,12 @@ func runDaemonOwned(
 		ConfigGeneration: startup.Generation,
 		ConfigSource:     startup.Source,
 		Journal:          store,
+		Control:          endpoint,
 		Logger:           logger,
 		Clock:            time.Now,
 		NewID:            newUUIDv4,
 		DrainLimit:       daemonDrainLimit,
+		PID:              os.Getpid(),
 	})
 	if runErr != nil {
 		reason := daemonRunReason(runErr)
@@ -218,6 +234,10 @@ func daemonHostReason(err error) string {
 		return daemonhost.ErrUnsupportedProfile.Error()
 	case errors.Is(err, daemonhost.ErrAlreadyRunning):
 		return daemonhost.ErrAlreadyRunning.Error()
+	case errors.Is(err, daemonhost.ErrEndpointPathTooLong):
+		return daemonhost.ErrEndpointPathTooLong.Error()
+	case errors.Is(err, daemonhost.ErrEndpointUnsafe):
+		return daemonhost.ErrEndpointUnsafe.Error()
 	default:
 		return daemonhost.ErrRuntimeDirUnsafe.Error()
 	}

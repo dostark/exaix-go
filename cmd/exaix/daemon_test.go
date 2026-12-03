@@ -59,7 +59,7 @@ func startDaemonProcess(t *testing.T, binary string, args ...string) (*exec.Cmd,
 	return cmd, bufio.NewScanner(stderrPipe)
 }
 
-func waitForDaemonState(t *testing.T, scanner *bufio.Scanner, wantState string) []daemonLogLine {
+func waitForDaemonStarting(t *testing.T, scanner *bufio.Scanner) []daemonLogLine {
 	t.Helper()
 	var lines []daemonLogLine
 	for scanner.Scan() {
@@ -68,14 +68,14 @@ func waitForDaemonState(t *testing.T, scanner *bufio.Scanner, wantState string) 
 			continue
 		}
 		lines = append(lines, entry)
-		if entry.Msg == "daemon.state" && entry.State == wantState {
+		if entry.Msg == "daemon.state" && entry.State == "starting" {
 			return lines
 		}
 	}
 	if err := scanner.Err(); err != nil {
 		t.Fatalf("read daemon stderr: %v", err)
 	}
-	t.Fatalf("daemon exited before state %q (records=%+v)", wantState, lines)
+	t.Fatalf("daemon exited before state starting (records=%+v)", lines)
 	return nil
 }
 
@@ -118,7 +118,7 @@ func TestDaemonOwnsOneWorkspace(t *testing.T) {
 	configPath := writeDaemonConfig(t, workspace, "[system]\nroot = \".\"\n")
 
 	first, firstScanner := startDaemonProcess(t, binary, "--config", configPath)
-	waitForDaemonState(t, firstScanner, "starting")
+	waitForDaemonStarting(t, firstScanner)
 
 	second := runExaix(t, binary, "daemon", "--config", configPath)
 	if second.code != wantAlreadyRunning || !strings.Contains(second.stderr, "daemon error: already_running") {
@@ -140,7 +140,7 @@ func TestDaemonOwnsOneWorkspace(t *testing.T) {
 	stopDaemonProcess(t, first, firstScanner)
 
 	third, thirdScanner := startDaemonProcess(t, binary, "--config", configPath)
-	waitForDaemonState(t, thirdScanner, "starting")
+	waitForDaemonStarting(t, thirdScanner)
 	stopDaemonProcess(t, third, thirdScanner)
 }
 
@@ -216,7 +216,7 @@ func TestDaemonEmitsConfigLifecycle(t *testing.T) {
 	validRoot := t.TempDir()
 	validCfg := writeDaemonConfig(t, validRoot, "[system]\nroot = \".\"\nlog_level = \"info\"\n")
 	proc, scanner := startDaemonProcess(t, binary, "--config", validCfg)
-	records := waitForDaemonState(t, scanner, "starting")
+	records := waitForDaemonStarting(t, scanner)
 	stopDaemonProcess(t, proc, scanner)
 	if !hasDaemonRecord(records, "config.loaded", true) {
 		t.Fatalf("missing config.loaded with generation in %+v", records)

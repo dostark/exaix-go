@@ -1,0 +1,38 @@
+//go:build !linux
+
+package daemonhost
+
+import (
+	"context"
+
+	"github.com/dostark/exaix-go/internal/daemon"
+)
+
+// Endpoint owns the authenticated local Unix socket listener on Linux.
+type Endpoint struct{}
+
+// Client is a connected local control client on Linux.
+type Client struct{}
+
+// EffectiveUID reports no Linux UID on unsupported targets.
+func EffectiveUID() (uint32, bool) { return 0, false }
+
+// Listen refuses non-Linux targets with ErrUnsupportedProfile.
+func (d *RuntimeDir) Listen(_ uint32) (*Endpoint, error) { return nil, ErrUnsupportedProfile }
+
+// Serve refuses non-Linux targets with ErrUnsupportedProfile.
+func (e *Endpoint) Serve(_ context.Context, _ daemon.Handler) error { return ErrUnsupportedProfile }
+
+// Close releases the control endpoint.
+func (e *Endpoint) Close() error { return nil }
+
+// Dial refuses non-Linux targets with ErrUnsupportedProfile.
+func (d *RuntimeDir) Dial(_ context.Context) (*Client, error) { return nil, ErrUnsupportedProfile }
+
+// Status refuses non-Linux targets with ErrUnsupportedProfile.
+func (c *Client) Status(_ context.Context) (daemon.ControlResponse, error) {
+	return daemon.ControlResponse{}, ErrUnsupportedProfile
+}
+
+// Close closes the client connection.
+func (c *Client) Close() error { return nil }

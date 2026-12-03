@@ -1,0 +1,306 @@
+//go:build linux
+
+package daemonhost
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"net"
+	"os"
+	"path/filepath"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/dostark/exaix-go/internal/daemon"
+)
+
+// Endpoint owns the authenticated local Unix socket listener for one daemon instance.
+type Endpoint struct {
+	listener  *net.UnixListener
+	rtDir     *RuntimeDir
+	owner     uint32
+	sem       chan struct{}
+	closeOnce sync.Once
+}
+
+// Client is a connected local control client over the Unix domain socket.
+type Client struct {
+	conn net.Conn
+}
+
+// EffectiveUID returns the process effective UID as uint32 on Linux.
+func EffectiveUID() (uint32, bool) {
+	return effectiveUID()
+}
+
+// Listen removes any verified stale socket owned by the effective user and binds daemon.sock with mode 0600.
+func (d *RuntimeDir) Listen(owner uint32) (*Endpoint, error) {
+	if d == nil || d.root == nil {
+		return nil, ErrRuntimeDirUnsafe
+	}
+	sockPath := filepath.Join(d.path, socketFileName)
+	if len(sockPath) > maxSocketPathBytes {
+		return nil, ErrEndpointPathTooLong
+	}
+	uid, ok := effectiveUID()
+	if !ok {
+		return nil, ErrEndpointUnsafe
+	}
+	if err := removeStaleSocket(d.root, uid); err != nil {
+		return nil, err
+	}
+	addr := &net.UnixAddr{Name: sockPath, Net: unixNetwork}
+	listener, err := net.ListenUnix(unixNetwork, addr)
+	if err != nil {
+		return nil, ErrEndpointUnsafe
+	}
+	listener.SetUnlinkOnClose(false)
+	if err := os.Chmod(sockPath, socketFileMode); err != nil {
+		_ = listener.Close()
+		_ = d.root.Remove(socketFileName)
+		return nil, ErrEndpointUnsafe
+	}
+	return &Endpoint{
+		listener: listener,
+		rtDir:    d,
+		owner:    owner,
+		sem:      make(chan struct{}, maxControlConns),
+	}, nil
+}
+
+func removeStaleSocket(rtRoot *os.Root, uid uint32) error {
+	info, err := rtRoot.Lstat(socketFileName)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return ErrEndpointUnsafe
+	}
+	if info.Mode()&fs.ModeType != fs.ModeSocket {
+		return ErrEndpointUnsafe
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Uid != uid {
+		return ErrEndpointUnsafe
+	}
+	if err := rtRoot.Remove(socketFileName); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return ErrEndpointUnsafe
+	}
+	return nil
+}
+
+// Serve accepts local control connections until ctx is canceled or Close is called, waiting for active handlers.
+func (e *Endpoint) Serve(ctx context.Context, handler daemon.Handler) error {
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = e.listener.Close()
+		case <-done:
+		}
+	}()
+	var wg sync.WaitGroup
+	defer func() {
+		close(done)
+		wg.Wait()
+	}()
+	for {
+		conn, err := e.listener.AcceptUnix()
+		if err != nil {
+			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
+				return nil
+			}
+			return err
+		}
+		select {
+		case e.sem <- struct{}{}:
+			wg.Add(1)
+			go func(c *net.UnixConn) {
+				defer wg.Done()
+				defer func() { <-e.sem }()
+				e.handleConn(ctx, c, handler)
+			}(conn)
+		default:
+			writeBusyAndClose(conn)
+		}
+	}
+}
+
+func (e *Endpoint) handleConn(ctx context.Context, conn *net.UnixConn, handler daemon.Handler) {
+	defer func() { _ = conn.Close() }()
+	peerUID, ok := readPeerUID(conn)
+	if !ok || peerUID != e.owner {
+		resp := handler.HandleControl(ctx, daemon.ControlRequest{
+			Version: daemon.ControlProtocolVersion,
+			Op:      daemon.ControlOpUnauthorized,
+		})
+		writeControlResponse(conn, resp)
+		return
+	}
+	line, ok := readControlLine(conn, maxControlLineBytes)
+	if !ok {
+		writeControlResponse(conn, daemon.ControlResponse{
+			Version: daemon.ControlProtocolVersion,
+			OK:      false,
+			Reason:  daemon.ControlReasonBadRequest,
+		})
+		return
+	}
+	req, valid := daemon.DecodeControlRequest(line)
+	if !valid {
+		writeControlResponse(conn, daemon.ControlResponse{
+			Version: daemon.ControlProtocolVersion,
+			OK:      false,
+			Reason:  daemon.ControlReasonBadRequest,
+		})
+		return
+	}
+	resp := handler.HandleControl(ctx, req)
+	writeControlResponse(conn, resp)
+}
+
+func writeBusyAndClose(conn *net.UnixConn) {
+	defer func() { _ = conn.Close() }()
+	writeControlResponse(conn, daemon.ControlResponse{
+		Version: daemon.ControlProtocolVersion,
+		OK:      false,
+		Reason:  daemon.ControlReasonBusy,
+	})
+}
+
+func readPeerUID(conn *net.UnixConn) (uint32, bool) {
+	raw, err := conn.SyscallConn()
+	if err != nil {
+		return 0, false
+	}
+	var (
+		uid   uint32
+		valid bool
+	)
+	ctrlErr := raw.Control(func(fd uintptr) {
+		// #nosec G115 -- File descriptors returned by net.UnixConn fit in int on Linux.
+		cred, optErr := syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
+		if optErr == nil {
+			uid = cred.Uid
+			valid = true
+		}
+	})
+	if ctrlErr != nil || !valid {
+		return 0, false
+	}
+	return uid, true
+}
+
+func readControlLine(conn net.Conn, maxBytes int) ([]byte, bool) {
+	deadline := time.Now().Add(time.Duration(controlMessageDeadline) * time.Second)
+	if err := conn.SetReadDeadline(deadline); err != nil {
+		return nil, false
+	}
+	limited := io.LimitReader(conn, int64(maxBytes)+1)
+	reader := bufio.NewReader(limited)
+	line, err := reader.ReadBytes('\n')
+	if err != nil || len(line) == 0 || len(line) > maxBytes || line[len(line)-1] != '\n' {
+		return nil, false
+	}
+	return line, true
+}
+
+func writeControlResponse(conn net.Conn, resp daemon.ControlResponse) {
+	encoded, err := daemon.EncodeControlResponse(resp)
+	if err != nil {
+		return
+	}
+	deadline := time.Now().Add(time.Duration(controlMessageDeadline) * time.Second)
+	if err := conn.SetWriteDeadline(deadline); err != nil {
+		return
+	}
+	_, _ = conn.Write(encoded)
+}
+
+// Close closes the listener and removes daemon.sock through the verified runtime directory handle.
+func (e *Endpoint) Close() error {
+	if e == nil {
+		return nil
+	}
+	var closeErr error
+	e.closeOnce.Do(func() {
+		if e.listener != nil {
+			closeErr = e.listener.Close()
+		}
+		if e.rtDir != nil && e.rtDir.root != nil {
+			_ = e.rtDir.root.Remove(socketFileName)
+		}
+	})
+	return closeErr
+}
+
+// Dial connects to daemon.sock inside the verified runtime directory.
+func (d *RuntimeDir) Dial(ctx context.Context) (*Client, error) {
+	if d == nil || d.root == nil {
+		return nil, ErrRuntimeDirUnsafe
+	}
+	sockPath := filepath.Join(d.path, socketFileName)
+	if len(sockPath) > maxSocketPathBytes {
+		return nil, ErrEndpointPathTooLong
+	}
+	info, err := d.root.Lstat(socketFileName)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, ErrNotRunning
+	}
+	if err != nil || info.Mode()&fs.ModeType != fs.ModeSocket {
+		return nil, ErrEndpointUnsafe
+	}
+	dialer := net.Dialer{Timeout: time.Duration(controlMessageDeadline) * time.Second}
+	conn, err := dialer.DialContext(ctx, unixNetwork, sockPath)
+	if err != nil {
+		if errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, fs.ErrNotExist) {
+			return nil, ErrNotRunning
+		}
+		return nil, ErrEndpointUnsafe
+	}
+	return &Client{conn: conn}, nil
+}
+
+// Status sends one status request and decodes the bounded control response.
+func (c *Client) Status(_ context.Context) (daemon.ControlResponse, error) {
+	if c == nil || c.conn == nil {
+		return daemon.ControlResponse{}, ErrControlUnavailable
+	}
+	reqBytes, err := json.Marshal(daemon.ControlRequest{
+		Version: daemon.ControlProtocolVersion,
+		Op:      daemon.ControlOpStatus,
+	})
+	if err != nil {
+		return daemon.ControlResponse{}, err
+	}
+	reqBytes = append(reqBytes, '\n')
+	deadline := time.Now().Add(time.Duration(controlMessageDeadline) * time.Second)
+	if err := c.conn.SetWriteDeadline(deadline); err != nil {
+		return daemon.ControlResponse{}, ErrControlUnavailable
+	}
+	if _, err := c.conn.Write(reqBytes); err != nil {
+		return daemon.ControlResponse{}, ErrControlUnavailable
+	}
+	line, ok := readControlLine(c.conn, maxControlRespBytes)
+	if !ok {
+		return daemon.ControlResponse{}, ErrControlUnavailable
+	}
+	var resp daemon.ControlResponse
+	if err := json.Unmarshal(line, &resp); err != nil || resp.Version != daemon.ControlProtocolVersion {
+		return daemon.ControlResponse{}, ErrControlUnavailable
+	}
+	return resp, nil
+}
+
+// Close closes the underlying client socket connection.
+func (c *Client) Close() error {
+	if c == nil || c.conn == nil {
+		return nil
+	}
+	return c.conn.Close()
+}

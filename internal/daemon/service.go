@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
@@ -48,23 +49,24 @@ const (
 )
 
 const (
-	daemonActor         = "system"
-	daemonTarget        = "exaix"
-	recordDaemonState   = "daemon.state"
-	recordDaemonProfile = "daemon.profile"
-	recordAuditDegraded = "daemon.audit.degraded"
-	fieldInstanceID     = "instance_id"
-	fieldState          = "state"
-	fieldProfile        = "profile"
-	fieldEdition        = "edition"
-	fieldControlAuth    = "control_auth"
-	fieldJournal        = "journal"
-	fieldWorkerIso      = "worker_isolation"
-	fieldPortalBroker   = "portal_broker"
-	fieldNetworkIngress = "network_ingress"
-	fieldAction         = "action"
-	fieldReason         = "reason"
-	defaultDrainLimit   = 10 * time.Second
+	daemonActor          = "system"
+	daemonTarget         = "exaix"
+	recordDaemonState    = "daemon.state"
+	recordDaemonProfile  = "daemon.profile"
+	recordControlRefused = "daemon.control.refused"
+	recordAuditDegraded  = "daemon.audit.degraded"
+	fieldInstanceID      = "instance_id"
+	fieldState           = "state"
+	fieldProfile         = "profile"
+	fieldEdition         = "edition"
+	fieldControlAuth     = "control_auth"
+	fieldJournal         = "journal"
+	fieldWorkerIso       = "worker_isolation"
+	fieldPortalBroker    = "portal_broker"
+	fieldNetworkIngress  = "network_ingress"
+	fieldAction          = "action"
+	fieldReason          = "reason"
+	defaultDrainLimit    = 10 * time.Second
 )
 
 // Journal is the acknowledged journal persistence contract required by the daemon.
@@ -101,10 +103,12 @@ type Startup struct {
 	ConfigGeneration string
 	ConfigSource     l1.ConfigSourceCategory
 	Journal          Journal
+	Control          Control
 	Logger           *slog.Logger
 	Clock            func() time.Time
 	NewID            func() (string, error)
 	DrainLimit       time.Duration
+	PID              int
 }
 
 type startingPayload struct {
@@ -121,22 +125,160 @@ type stopPayload struct {
 	Reason           string `json:"reason"`
 }
 
-// Run executes the foreground daemon lifecycle until ctx is canceled.
+type controlRefusedPayload struct {
+	InstanceID string `json:"instance_id"`
+	Op         string `json:"op"`
+	Reason     string `json:"reason"`
+	Outcome    string `json:"outcome"`
+}
+
+type service struct {
+	mu        sync.Mutex
+	state     State
+	startedAt time.Time
+	startup   Startup
+	logger    *slog.Logger
+	caps      ProfileCapabilities
+}
+
+// Run executes the foreground daemon lifecycle until ctx is canceled or a fatal error occurs.
 func Run(ctx context.Context, startup Startup) (StopReason, error) {
 	logger := startup.Logger
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	caps := SoloLinuxCapabilities()
-	if err := startJournal(ctx, startup, caps); err != nil {
+	svc := &service{
+		state:     StateStarting,
+		startedAt: startup.Clock().UTC(),
+		startup:   startup,
+		logger:    logger,
+		caps:      SoloLinuxCapabilities(),
+	}
+	if err := startJournal(ctx, startup, svc.caps); err != nil {
 		return StopReasonJournalFailed, err
 	}
-	logProfile(logger, startup.InstanceID, caps)
+	logProfile(logger, startup.InstanceID, svc.caps)
+	controlErrCh, cancelControl := svc.startControl(ctx)
 	logger.Info(recordDaemonState, fieldInstanceID, startup.InstanceID, fieldState, string(StateStarting))
-	<-ctx.Done()
+
+	reason, runErr := waitLifecycle(ctx, controlErrCh)
+	svc.setState(StateStopping)
 	logger.Info(recordDaemonState, fieldInstanceID, startup.InstanceID, fieldState, string(StateStopping))
-	teardownJournal(ctx, startup, logger, StopReasonSignal)
-	return StopReasonSignal, nil
+	cancelControl()
+	if controlErrCh != nil {
+		if ctrlErr := <-controlErrCh; ctrlErr != nil && runErr == nil {
+			runErr = ctrlErr
+		}
+	}
+	teardownJournal(ctx, startup, logger, reason)
+	return reason, runErr
+}
+
+func (s *service) startControl(ctx context.Context) (<-chan error, context.CancelFunc) {
+	if s.startup.Control == nil {
+		return nil, func() {}
+	}
+	ctrlCtx, cancel := context.WithCancel(ctx)
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- s.startup.Control.Serve(ctrlCtx, s)
+	}()
+	return errCh, func() {
+		cancel()
+		_ = s.startup.Control.Close()
+	}
+}
+
+func waitLifecycle(ctx context.Context, controlErrCh <-chan error) (StopReason, error) {
+	if controlErrCh == nil {
+		<-ctx.Done()
+		return StopReasonSignal, nil
+	}
+	select {
+	case <-ctx.Done():
+		return StopReasonSignal, nil
+	case err := <-controlErrCh:
+		if err != nil {
+			return StopReasonControlFailed, err
+		}
+		return StopReasonSignal, nil
+	}
+}
+
+func (s *service) setState(next State) {
+	s.mu.Lock()
+	s.state = next
+	s.mu.Unlock()
+}
+
+// HandleControl processes one authenticated or refused local control request.
+func (s *service) HandleControl(ctx context.Context, req ControlRequest) ControlResponse {
+	if req.Op == ControlOpUnauthorized {
+		s.recordRefusal(ctx, ControlOpUnauthorized, ControlReasonUnauthorized)
+		return ControlResponse{Version: ControlProtocolVersion, OK: false, Reason: ControlReasonUnauthorized}
+	}
+	if req.Op == ControlOpStatus {
+		snap := s.snapshot()
+		return ControlResponse{Version: ControlProtocolVersion, OK: true, Status: &snap}
+	}
+	return ControlResponse{Version: ControlProtocolVersion, OK: false, Reason: ControlReasonBadRequest}
+}
+
+func (s *service) recordRefusal(ctx context.Context, op, reason string) {
+	s.logger.Warn(recordControlRefused, fieldInstanceID, s.startup.InstanceID, fieldReason, reason)
+	if s.startup.Journal == nil {
+		return
+	}
+	payload := controlRefusedPayload{
+		InstanceID: s.startup.InstanceID,
+		Op:         op,
+		Reason:     reason,
+		Outcome:    controlOutcomeDeny,
+	}
+	if err := appendLifecycleRow(ctx, s.startup, EventControlRefused, payload); err != nil {
+		s.logger.Error(
+			recordAuditDegraded,
+			fieldInstanceID, s.startup.InstanceID,
+			fieldAction, EventControlRefused,
+			fieldReason, err.Error(),
+		)
+	}
+}
+
+func (s *service) snapshot() StatusSnapshot {
+	s.mu.Lock()
+	state := s.state
+	s.mu.Unlock()
+
+	wireStatus := wireStatusOf(state)
+	uptime := max(int64(s.startup.Clock().UTC().Sub(s.startedAt)/time.Second), 0)
+	pid := s.startup.PID
+	instanceID := s.startup.InstanceID
+	configGen := s.startup.ConfigGeneration
+	profile := ProfileSoloLocalLinux
+	caps := s.caps
+	return StatusSnapshot{
+		Status:           wireStatus,
+		PID:              &pid,
+		Uptime:           &uptime,
+		InstanceID:       &instanceID,
+		ConfigGeneration: &configGen,
+		Profile:          &profile,
+		Capabilities:     &caps,
+	}
+}
+
+func wireStatusOf(state State) string {
+	switch state {
+	case StateReady:
+		return WireStatusRunning
+	case StateStarting:
+		return WireStatusStarting
+	case StateStopping:
+		return WireStatusStopping
+	default:
+		return WireStatusStopped
+	}
 }
 
 func startJournal(ctx context.Context, startup Startup, caps ProfileCapabilities) error {
