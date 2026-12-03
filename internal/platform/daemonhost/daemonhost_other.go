@@ -21,6 +21,12 @@ func OpenExistingRuntimeDir(_, _ string) (*RuntimeDir, error) {
 // Path returns an empty string on unsupported profiles.
 func (d *RuntimeDir) Path() string { return "" }
 
+// JournalPath returns an empty string on unsupported profiles.
+func (d *RuntimeDir) JournalPath() string { return "" }
+
+// JournalExists refuses non-Linux targets with ErrUnsupportedProfile.
+func (d *RuntimeDir) JournalExists() (bool, error) { return false, ErrUnsupportedProfile }
+
 // Close releases the runtime directory handle.
 func (d *RuntimeDir) Close() error { return nil }
 

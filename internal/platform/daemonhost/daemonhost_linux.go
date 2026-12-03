@@ -134,6 +134,29 @@ func (d *RuntimeDir) Path() string {
 	return d.path
 }
 
+// JournalPath returns the host path of journal.db inside the verified runtime directory.
+func (d *RuntimeDir) JournalPath() string {
+	if d == nil {
+		return ""
+	}
+	return filepath.Join(d.path, journalFileName)
+}
+
+// JournalExists reports whether journal.db already exists as a regular file inside the runtime directory.
+func (d *RuntimeDir) JournalExists() (bool, error) {
+	if d == nil || d.root == nil {
+		return false, ErrRuntimeDirUnsafe
+	}
+	info, err := d.root.Lstat(journalFileName)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil || info.Mode()&fs.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return false, ErrRuntimeDirUnsafe
+	}
+	return true, nil
+}
+
 // Close releases the opened runtime directory handle.
 func (d *RuntimeDir) Close() error {
 	if d == nil || d.root == nil {

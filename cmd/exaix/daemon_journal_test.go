@@ -1,0 +1,321 @@
+//go:build linux
+
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+type daemonActivityRow struct {
+	ID         string
+	TraceID    string
+	Actor      string
+	ActorType  *string
+	ActionType string
+	Target     *string
+	Payload    string
+}
+
+func readDaemonActivityRows(t *testing.T, journalPath string) []daemonActivityRow {
+	t.Helper()
+	db, err := sql.Open("sqlite", journalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+
+	rows, err := db.QueryContext(
+		context.Background(),
+		`SELECT id, trace_id, actor, actor_type, action_type, target, payload FROM activity ORDER BY rowid`,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var out []daemonActivityRow
+	for rows.Next() {
+		var row daemonActivityRow
+		var actorType, target sql.NullString
+		if err := rows.Scan(
+			&row.ID, &row.TraceID, &row.Actor, &actorType, &row.ActionType, &target, &row.Payload,
+		); err != nil {
+			t.Fatal(err)
+		}
+		row.ActorType = optionalString(actorType)
+		row.Target = optionalString(target)
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func readJournalMode(t *testing.T, journalPath string) string {
+	t.Helper()
+	db, err := sql.Open("sqlite", journalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	var mode string
+	if err := db.QueryRowContext(context.Background(), "PRAGMA journal_mode").Scan(&mode); err != nil {
+		t.Fatal(err)
+	}
+	return strings.ToLower(mode)
+}
+
+func readStderrUntilStarted(t *testing.T, pipe interface{ Read([]byte) (int, error) }, allRaw *strings.Builder) {
+	t.Helper()
+	buf := make([]byte, 4096)
+	for {
+		n, readErr := pipe.Read(buf)
+		if n > 0 {
+			allRaw.Write(buf[:n])
+			if hasDaemonRecord(parseDaemonLogLines(allRaw.String()), "daemon.state", false) {
+				return
+			}
+		}
+		if readErr != nil {
+			t.Fatalf("daemon exited before starting; stderr=%q", allRaw.String())
+		}
+	}
+}
+
+func drainStderr(pipe interface{ Read([]byte) (int, error) }, allRaw *strings.Builder) {
+	buf := make([]byte, 4096)
+	for {
+		n, readErr := pipe.Read(buf)
+		if n > 0 {
+			allRaw.Write(buf[:n])
+		}
+		if readErr != nil {
+			return
+		}
+	}
+}
+
+func runDaemonLifecycleOnce(t *testing.T, binary, configPath string, extraEnv ...string) (string, []daemonLogLine) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), binary, "daemon", "--config", configPath)
+	if len(extraEnv) > 0 {
+		cmd.Env = append(os.Environ(), extraEnv...)
+	}
+	stderrPipe, err := cmd.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if cmd.Process != nil && cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	})
+	var allRaw strings.Builder
+	readStderrUntilStarted(t, stderrPipe, &allRaw)
+	if err := cmd.Process.Signal(os.Interrupt); err != nil {
+		t.Fatalf("signal daemon: %v", err)
+	}
+	drainStderr(stderrPipe, &allRaw)
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("daemon exit: %v; stderr=%q", err, allRaw.String())
+	}
+	raw := allRaw.String()
+	return raw, parseDaemonLogLines(raw)
+}
+
+func assertLifecycleRow(t *testing.T, row daemonActivityRow, wantAction, wantTrace string) map[string]any {
+	t.Helper()
+	if row.Actor != "system" || row.ActorType != nil {
+		t.Fatalf("%s: actor=%q actor_type=%v, want system/nil", wantAction, row.Actor, row.ActorType)
+	}
+	if row.ActionType != wantAction {
+		t.Fatalf("action_type=%q, want %q", row.ActionType, wantAction)
+	}
+	if row.Target == nil || *row.Target != "exaix" {
+		t.Fatalf("%s: target=%v, want exaix", wantAction, row.Target)
+	}
+	if wantTrace != "" && row.TraceID != wantTrace {
+		t.Fatalf("%s: trace_id=%q, want %q", wantAction, row.TraceID, wantTrace)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
+		t.Fatalf("%s: unmarshal payload %q: %v", wantAction, row.Payload, err)
+	}
+	return payload
+}
+
+func TestDaemonCreatesStartupJournal(t *testing.T) {
+	binary := buildBinary(t)
+	root := t.TempDir()
+	cfgPath := writeDaemonConfig(t, root, "[system]\nroot = \".\"\n")
+	journalPath := filepath.Join(root, ".exa", "journal.db")
+
+	runDaemonLifecycleOnce(t, binary, cfgPath)
+
+	verify := runExaix(t, binary, "exactl", "log", "verify", "--db", journalPath)
+	if verify.code != wantOK || !strings.Contains(verify.stdout, "OK: true") {
+		t.Fatalf("first verify: code=%d stdout=%q stderr=%q", verify.code, verify.stdout, verify.stderr)
+	}
+	rows := readDaemonActivityRows(t, journalPath)
+	if len(rows) < 3 {
+		t.Fatalf("got %d rows, want at least 3 lifecycle rows", len(rows))
+	}
+	trace1 := rows[0].TraceID
+	pStart := assertLifecycleRow(t, rows[0], "daemon.starting", trace1)
+	if pStart["instance_id"] != trace1 || pStart["config_generation"] == "" || pStart["config_source"] != "explicit" {
+		t.Fatalf("daemon.starting payload=%v", pStart)
+	}
+	pStopping := assertLifecycleRow(t, rows[1], "daemon.stopping", trace1)
+	if pStopping["instance_id"] != trace1 || pStopping["reason"] != "signal" {
+		t.Fatalf("daemon.stopping payload=%v", pStopping)
+	}
+	pStopped := assertLifecycleRow(t, rows[2], "daemon.stopped", trace1)
+	if pStopped["instance_id"] != trace1 || pStopped["reason"] != "signal" {
+		t.Fatalf("daemon.stopped payload=%v", pStopped)
+	}
+
+	runDaemonLifecycleOnce(t, binary, cfgPath)
+	verify2 := runExaix(t, binary, "exactl", "log", "verify", "--db", journalPath)
+	if verify2.code != wantOK || !strings.Contains(verify2.stdout, "OK: true") {
+		t.Fatalf("second verify: code=%d stdout=%q stderr=%q", verify2.code, verify2.stdout, verify2.stderr)
+	}
+	rows2 := readDaemonActivityRows(t, journalPath)
+	if len(rows2) <= len(rows) {
+		t.Fatalf("restart did not append to chain: before=%d after=%d", len(rows), len(rows2))
+	}
+}
+
+func TestDaemonPassesLoggerToStore(t *testing.T) {
+	binary := buildBinary(t)
+
+	debugRoot := t.TempDir()
+	debugCfg := writeDaemonConfig(t, debugRoot, "[system]\nroot = \".\"\nlog_level = \"debug\"\n")
+	_, debugRecords := runDaemonLifecycleOnce(t, binary, debugCfg)
+	if !hasDaemonRecord(debugRecords, "journal.append", false) {
+		t.Fatalf("debug run missing journal.append record: %+v", debugRecords)
+	}
+
+	infoRoot := t.TempDir()
+	infoCfg := writeDaemonConfig(t, infoRoot, "[system]\nroot = \".\"\nlog_level = \"info\"\n")
+	_, infoRecords := runDaemonLifecycleOnce(t, binary, infoCfg)
+	if hasDaemonRecord(infoRecords, "journal.append", false) {
+		t.Fatalf("info run unexpectedly emitted journal.append: %+v", infoRecords)
+	}
+}
+
+func TestDaemonUsesConfiguredJournalMode(t *testing.T) {
+	binary := buildBinary(t)
+
+	defaultRoot := t.TempDir()
+	defaultCfg := writeDaemonConfig(t, defaultRoot, "[system]\nroot = \".\"\n")
+	runDaemonLifecycleOnce(t, binary, defaultCfg)
+	if mode := readJournalMode(t, filepath.Join(defaultRoot, ".exa", "journal.db")); mode != "wal" {
+		t.Fatalf("default journal_mode=%q, want wal", mode)
+	}
+
+	truncRoot := t.TempDir()
+	truncCfg := writeDaemonConfig(
+		t, truncRoot, "[system]\nroot = \".\"\n[database.sqlite]\njournal_mode = \"truncate\"\n",
+	)
+	runDaemonLifecycleOnce(t, binary, truncCfg)
+	journalPath := filepath.Join(truncRoot, ".exa", "journal.db")
+	if mode := readJournalMode(t, journalPath); mode == "wal" {
+		t.Fatalf("truncate journal_mode=%q, want non-wal rollback mode", mode)
+	}
+	info, err := os.Stat(journalPath + "-journal")
+	if err != nil || info.Size() != 0 {
+		t.Fatalf("truncate rollback file %s-journal: info=%v err=%v, want 0-byte file", journalPath, info, err)
+	}
+
+	memRoot := t.TempDir()
+	memCfg := writeDaemonConfig(
+		t, memRoot, "[system]\nroot = \".\"\n[database.sqlite]\njournal_mode = \"memory\"\n",
+	)
+	got := runExaix(t, binary, "daemon", "--config", memCfg)
+	if got.code != wantInvalid || !strings.Contains(got.stderr, "daemon error: journal_unsafe_mode") {
+		t.Fatalf("memory mode: code=%d stderr=%q, want exit 1 and journal_unsafe_mode", got.code, got.stderr)
+	}
+}
+
+func TestDaemonRowsHoldNoPath(t *testing.T) {
+	binary := buildBinary(t)
+	root := t.TempDir()
+	cfgPath := writeDaemonConfig(t, root, "[system]\nroot = \".\"\nlog_level = \"debug\"\n")
+	secret := "sk-ant-test-secret-do-not-leak-987654"
+	rawStderr, _ := runDaemonLifecycleOnce(t, binary, cfgPath, "ANTHROPIC_API_KEY="+secret)
+
+	if strings.Contains(rawStderr, root) || strings.Contains(rawStderr, secret) {
+		t.Fatalf("stderr leaked path or secret: %q", rawStderr)
+	}
+	rows := readDaemonActivityRows(t, filepath.Join(root, ".exa", "journal.db"))
+	for _, row := range rows {
+		if strings.Contains(row.Payload, root) || strings.Contains(row.Payload, secret) {
+			t.Fatalf("row %s payload leaked path or secret: %q", row.ActionType, row.Payload)
+		}
+		if row.Target != nil && (strings.Contains(*row.Target, root) || strings.Contains(*row.Target, secret)) {
+			t.Fatalf("row %s target leaked path or secret: %q", row.ActionType, *row.Target)
+		}
+	}
+}
+
+func TestDaemonReportsProfileCapabilities(t *testing.T) {
+	binary := buildBinary(t)
+	root := t.TempDir()
+	cfgPath := writeDaemonConfig(t, root, "[system]\nroot = \".\"\n")
+	rawStderr, records := runDaemonLifecycleOnce(t, binary, cfgPath)
+
+	if !hasDaemonRecord(records, "daemon.profile", false) {
+		t.Fatalf("missing daemon.profile slog record in %q", rawStderr)
+	}
+	for _, want := range []string{
+		`"profile":"solo-local-linux"`,
+		`"edition":"solo"`,
+		`"control_auth":"so_peercred_uid"`,
+		`"journal":"sqlite_acknowledged"`,
+		`"worker_isolation":"unavailable"`,
+		`"portal_broker":"unavailable"`,
+		`"network_ingress":"disabled"`,
+	} {
+		if !strings.Contains(rawStderr, want) {
+			t.Fatalf("stderr missing %s in %q", want, rawStderr)
+		}
+	}
+
+	rows := readDaemonActivityRows(t, filepath.Join(root, ".exa", "journal.db"))
+	if len(rows) == 0 {
+		t.Fatal("expected daemon.starting row")
+	}
+	pStart := assertLifecycleRow(t, rows[0], "daemon.starting", "")
+	if pStart["profile"] != "solo-local-linux" {
+		t.Fatalf("daemon.starting profile=%v, want solo-local-linux", pStart["profile"])
+	}
+	caps, ok := pStart["capabilities"].(map[string]any)
+	if !ok {
+		t.Fatalf("daemon.starting capabilities=%T, want object", pStart["capabilities"])
+	}
+	wantCaps := map[string]string{
+		"edition":          "solo",
+		"control_auth":     "so_peercred_uid",
+		"journal":          "sqlite_acknowledged",
+		"worker_isolation": "unavailable",
+		"portal_broker":    "unavailable",
+		"network_ingress":  "disabled",
+	}
+	for k, want := range wantCaps {
+		if caps[k] != want {
+			t.Fatalf("capabilities[%q]=%v, want %q", k, caps[k], want)
+		}
+	}
+}

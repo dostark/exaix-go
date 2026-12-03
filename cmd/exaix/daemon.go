@@ -18,28 +18,30 @@ import (
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/platform/daemonhost"
+	"github.com/dostark/exaix-go/internal/platform/journalstore"
 )
 
 const (
-	daemonWord         = "daemon"
-	daemonSyntax       = "exaix daemon [--config <path>]"
-	daemonErrorPrefix  = "daemon error: "
-	exitAlreadyRunning = 4
-	daemonDrainLimit   = 10 * time.Second
-	uuidByteCount      = 16
-	uuidVersionIndex   = 6
-	uuidVariantIndex   = 8
-	uuidVersionMask    = 0x0f
-	uuidVersionFour    = 0x40
-	uuidVariantMask    = 0x3f
-	uuidVariantRFC4122 = 0x80
-	uuidSeg1End        = 4
-	uuidSeg2End        = 6
-	uuidSeg3End        = 8
-	uuidSeg4End        = 10
-	recordDaemonFailed = "daemon.failed"
-	daemonFieldInstID  = "instance_id"
-	daemonFieldReason  = "reason"
+	daemonWord          = "daemon"
+	daemonSyntax        = "exaix daemon [--config <path>]"
+	daemonErrorPrefix   = "daemon error: "
+	daemonJournalPrefix = "journal_"
+	exitAlreadyRunning  = 4
+	daemonDrainLimit    = 10 * time.Second
+	uuidByteCount       = 16
+	uuidVersionIndex    = 6
+	uuidVariantIndex    = 8
+	uuidVersionMask     = 0x0f
+	uuidVersionFour     = 0x40
+	uuidVariantMask     = 0x3f
+	uuidVariantRFC4122  = 0x80
+	uuidSeg1End         = 4
+	uuidSeg2End         = 6
+	uuidSeg3End         = 8
+	uuidSeg4End         = 10
+	recordDaemonFailed  = "daemon.failed"
+	daemonFieldInstID   = "instance_id"
+	daemonFieldReason   = "reason"
 )
 
 type daemonOptions struct {
@@ -117,6 +119,14 @@ func runDaemonOwned(
 	}
 	defer func() { _ = lock.Close() }()
 
+	store, err := openDaemonJournal(rtDir, startup, logger)
+	if err != nil {
+		reason := daemonJournalReason(err)
+		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, reason)
+		return writeLine(stderr, daemonErrorPrefix+reason, exitFailure)
+	}
+	defer func() { _ = store.Close() }()
+
 	sigCtx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stopSignals()
 	go func() {
@@ -128,17 +138,50 @@ func runDaemonOwned(
 		InstanceID:       instanceID,
 		ConfigGeneration: startup.Generation,
 		ConfigSource:     startup.Source,
+		Journal:          store,
 		Logger:           logger,
 		Clock:            time.Now,
 		NewID:            newUUIDv4,
 		DrainLimit:       daemonDrainLimit,
 	})
 	if runErr != nil {
-		reason := runErr.Error()
+		reason := daemonRunReason(runErr)
 		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, reason)
 		return writeLine(stderr, daemonErrorPrefix+reason, exitFailure)
 	}
 	return exitOK
+}
+
+func openDaemonJournal(
+	rtDir *daemonhost.RuntimeDir, startup l1.StartupConfig, logger *slog.Logger,
+) (*journalstore.Store, error) {
+	exists, err := rtDir.JournalExists()
+	if err != nil {
+		return nil, err
+	}
+	sqliteCfg := startup.Config.Database.SQLite
+	foreignKeys := sqliteCfg.ForeignKeys
+	return journalstore.Open(rtDir.JournalPath(), journalstore.Options{
+		JournalMode:   sqliteCfg.JournalMode,
+		ForeignKeys:   &foreignKeys,
+		BusyTimeoutMs: sqliteCfg.BusyTimeoutMs,
+		Create:        !exists,
+		Logger:        logger,
+	})
+}
+
+func daemonJournalReason(err error) string {
+	if errors.Is(err, daemonhost.ErrRuntimeDirUnsafe) || errors.Is(err, daemonhost.ErrUnsupportedProfile) {
+		return daemonHostReason(err)
+	}
+	return daemonJournalPrefix + string(journalstore.KindOf(err))
+}
+
+func daemonRunReason(err error) string {
+	if storeErr, ok := errors.AsType[*journalstore.StoreError](err); ok {
+		return daemonJournalPrefix + string(storeErr.Kind)
+	}
+	return err.Error()
 }
 
 func loadDaemonStartupConfig(
