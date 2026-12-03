@@ -47,6 +47,8 @@ var (
 	ErrWatchRetry = errors.New("watch_retry")
 	// ErrDrainTimeout reports that a background producer did not stop within DrainLimit.
 	ErrDrainTimeout = errors.New("drain_timeout")
+	// ErrInvalidStartup reports a Startup value missing a required dependency (Clock, or NewID with Journal).
+	ErrInvalidStartup = errors.New("invalid_startup")
 	// An operator stop that is accepted before readiness makes publishReady return errStopRequested.
 	errStopRequested = errors.New("stop_requested")
 )
@@ -123,6 +125,7 @@ func SoloLinuxCapabilities() ProfileCapabilities {
 }
 
 // Startup configures one foreground daemon lifecycle run.
+// Clock is required; NewID is required when Journal is non-nil.
 type Startup struct {
 	InstanceID       string
 	ConfigGeneration string
@@ -200,6 +203,9 @@ type service struct {
 
 // Run executes the foreground daemon lifecycle until ctx is canceled or a fatal error occurs.
 func Run(ctx context.Context, startup Startup) (StopReason, error) {
+	if startup.Clock == nil || (startup.Journal != nil && startup.NewID == nil) {
+		return "", ErrInvalidStartup
+	}
 	logger := startup.Logger
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
@@ -259,15 +265,11 @@ func (s *service) finishLifecycle(
 	s.appendStopRow(teardownCtx, EventDaemonStopping, reason, reason == StopReasonOperator)
 
 	timedOut, watchErr := drainWatcher(teardownCtx, cancelWatch, watchErrCh)
-	if cancelControl != nil {
-		cancelControl()
+	ctrlTimedOut, ctrlErr := drainWatcher(teardownCtx, cancelControl, controlErrCh)
+	if ctrlErr != nil && runErr == nil {
+		runErr = ctrlErr
 	}
-	if controlErrCh != nil {
-		if ctrlErr := drainErrorCh(controlErrCh); ctrlErr != nil && runErr == nil {
-			runErr = ctrlErr
-		}
-	}
-	if timedOut {
+	if timedOut || ctrlTimedOut {
 		return reason, ErrDrainTimeout
 	}
 	// The teardown cancels the watcher context, so that cancellation is not a run failure.
@@ -307,7 +309,9 @@ func (s *service) stopOnSignal(
 ) {
 	s.setState(StateStopping)
 	s.logger.Info(recordDaemonState, fieldInstanceID, s.startup.InstanceID, fieldState, string(StateStopping))
-	_ = stopBackground(cancelWatch, watchErrCh, cancelControl, controlErrCh)
+	teardownCtx, cancelTeardown := context.WithTimeout(context.WithoutCancel(ctx), s.drainLimit())
+	defer cancelTeardown()
+	stopBackground(teardownCtx, cancelWatch, watchErrCh, cancelControl, controlErrCh)
 	teardownJournal(ctx, s.startup, s.logger, StopReasonSignal)
 }
 
@@ -335,32 +339,19 @@ func (s *service) abortStart(
 ) {
 	s.recordStartFailed(ctx, string(reason))
 	s.setState(StateStopping)
-	_ = stopBackground(cancelWatch, watchErrCh, cancelControl, controlErrCh)
+	teardownCtx, cancelTeardown := context.WithTimeout(context.WithoutCancel(ctx), s.drainLimit())
+	defer cancelTeardown()
+	stopBackground(teardownCtx, cancelWatch, watchErrCh, cancelControl, controlErrCh)
 	teardownJournal(ctx, s.startup, s.logger, reason)
 }
 
 func stopBackground(
+	ctx context.Context,
 	cancelWatch context.CancelFunc, watchErrCh <-chan error,
 	cancelControl context.CancelFunc, controlErrCh <-chan error,
-) error {
-	var firstErr error
-	if cancelWatch != nil {
-		cancelWatch()
-	}
-	if watchErrCh != nil {
-		if err := drainErrorCh(watchErrCh); err != nil {
-			firstErr = err
-		}
-	}
-	if cancelControl != nil {
-		cancelControl()
-	}
-	if controlErrCh != nil {
-		if err := drainErrorCh(controlErrCh); err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-	return firstErr
+) {
+	_, _ = drainWatcher(ctx, cancelWatch, watchErrCh)
+	_, _ = drainWatcher(ctx, cancelControl, controlErrCh)
 }
 
 func (s *service) publishReady(ctx context.Context) error {
@@ -405,10 +396,6 @@ func (s *service) recordStartFailed(ctx context.Context, reason string) {
 			fieldReason, err.Error(),
 		)
 	}
-}
-
-func drainErrorCh(ch <-chan error) error {
-	return <-ch
 }
 
 func (s *service) startWatcher(ctx context.Context) (<-chan error, context.CancelFunc, error) {

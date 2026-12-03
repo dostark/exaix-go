@@ -20,6 +20,7 @@ const (
 	maxControlLineBytes    = 1024
 	maxControlRespBytes    = 4096
 	controlMessageDeadline = 5
+	busyWriteDeadlineMs    = 100
 )
 
 var (

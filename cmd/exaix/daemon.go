@@ -154,10 +154,15 @@ func runDaemonOwned(
 	defer func() { _ = watcher.Close() }()
 
 	sigCtx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
-	defer stopSignals()
+	sigDone := make(chan struct{})
 	go func() {
+		defer close(sigDone)
 		<-sigCtx.Done()
 		stopSignals()
+	}()
+	defer func() {
+		stopSignals()
+		<-sigDone
 	}()
 
 	stopReason, runErr := daemon.Run(sigCtx, daemon.Startup{

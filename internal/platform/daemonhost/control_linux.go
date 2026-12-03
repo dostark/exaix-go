@@ -201,11 +201,11 @@ func (e *Endpoint) ReleaseStopHold() {
 
 func writeBusyAndClose(conn *net.UnixConn) {
 	defer func() { _ = conn.Close() }()
-	writeControlResponse(conn, daemon.ControlResponse{
+	writeControlResponseWithLimit(conn, daemon.ControlResponse{
 		Version: daemon.ControlProtocolVersion,
 		OK:      false,
 		Reason:  daemon.ControlReasonBusy,
-	})
+	}, time.Duration(busyWriteDeadlineMs)*time.Millisecond)
 }
 
 func readPeerUID(conn *net.UnixConn) (uint32, bool) {
@@ -233,25 +233,19 @@ func readPeerUID(conn *net.UnixConn) (uint32, bool) {
 
 func readControlLine(conn net.Conn, maxBytes int) ([]byte, bool) {
 	deadline := time.Now().Add(time.Duration(controlMessageDeadline) * time.Second)
-	if err := conn.SetReadDeadline(deadline); err != nil {
-		return nil, false
-	}
-	limited := io.LimitReader(conn, int64(maxBytes)+1)
-	reader := bufio.NewReader(limited)
-	line, err := reader.ReadBytes('\n')
-	if err != nil || len(line) == 0 || len(line) > maxBytes || line[len(line)-1] != '\n' {
-		return nil, false
-	}
-	return line, true
+	return readControlLineWithDeadline(conn, maxBytes, deadline)
 }
 
 func writeControlResponse(conn net.Conn, resp daemon.ControlResponse) {
+	writeControlResponseWithLimit(conn, resp, time.Duration(controlMessageDeadline)*time.Second)
+}
+
+func writeControlResponseWithLimit(conn net.Conn, resp daemon.ControlResponse, limit time.Duration) {
 	encoded, err := daemon.EncodeControlResponse(resp)
 	if err != nil {
 		return
 	}
-	deadline := time.Now().Add(time.Duration(controlMessageDeadline) * time.Second)
-	if err := conn.SetWriteDeadline(deadline); err != nil {
+	if err := conn.SetWriteDeadline(time.Now().Add(limit)); err != nil {
 		return
 	}
 	_, _ = conn.Write(encoded)
@@ -290,6 +284,11 @@ func (d *RuntimeDir) Dial(ctx context.Context) (*Client, error) {
 	if err != nil || info.Mode()&fs.ModeType != fs.ModeSocket {
 		return nil, ErrEndpointUnsafe
 	}
+	uid, uidOK := effectiveUID()
+	stat, statOK := info.Sys().(*syscall.Stat_t)
+	if !uidOK || !statOK || stat.Uid != uid {
+		return nil, ErrEndpointUnsafe
+	}
 	dialer := net.Dialer{Timeout: time.Duration(controlMessageDeadline) * time.Second}
 	conn, err := dialer.DialContext(ctx, unixNetwork, sockPath)
 	if err != nil {
@@ -302,27 +301,67 @@ func (d *RuntimeDir) Dial(ctx context.Context) (*Client, error) {
 }
 
 // Status sends one status request and decodes the bounded control response.
-func (c *Client) Status(_ context.Context) (daemon.ControlResponse, error) {
+func (c *Client) Status(ctx context.Context) (daemon.ControlResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return daemon.ControlResponse{}, err
+	}
 	if c == nil || c.conn == nil {
 		return daemon.ControlResponse{}, ErrControlUnavailable
 	}
-	reqBytes, err := json.Marshal(daemon.ControlRequest{
+	stopCancel := context.AfterFunc(ctx, func() { _ = c.conn.SetDeadline(time.Now()) })
+	defer stopCancel()
+
+	return c.exchangeRequest(ctx, daemon.ControlRequest{
 		Version: daemon.ControlProtocolVersion,
 		Op:      daemon.ControlOpStatus,
 	})
+}
+
+// Stop sends one stop request for instanceID, reads the initial reply under 5s, and waits for EOF under stopLimit.
+func (c *Client) Stop(
+	ctx context.Context, instanceID string, stopLimit time.Duration,
+) (daemon.ControlResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return daemon.ControlResponse{}, err
+	}
+	if c == nil || c.conn == nil {
+		return daemon.ControlResponse{}, ErrControlUnavailable
+	}
+	stopCancel := context.AfterFunc(ctx, func() { _ = c.conn.SetDeadline(time.Now()) })
+	defer stopCancel()
+
+	resp, err := c.exchangeRequest(ctx, daemon.ControlRequest{
+		Version:    daemon.ControlProtocolVersion,
+		Op:         daemon.ControlOpStop,
+		InstanceID: instanceID,
+	})
+	if err != nil || !resp.OK {
+		return resp, err
+	}
+	return resp, waitConnEOF(ctx, c.conn, stopLimit)
+}
+
+func (c *Client) exchangeRequest(ctx context.Context, req daemon.ControlRequest) (daemon.ControlResponse, error) {
+	reqBytes, err := json.Marshal(req)
 	if err != nil {
 		return daemon.ControlResponse{}, err
 	}
 	reqBytes = append(reqBytes, '\n')
-	deadline := time.Now().Add(time.Duration(controlMessageDeadline) * time.Second)
+	deadline := effectiveDeadline(ctx, time.Duration(controlMessageDeadline)*time.Second)
 	if err := c.conn.SetWriteDeadline(deadline); err != nil {
 		return daemon.ControlResponse{}, ErrControlUnavailable
 	}
 	if _, err := c.conn.Write(reqBytes); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return daemon.ControlResponse{}, ctxErr
+		}
 		return daemon.ControlResponse{}, ErrControlUnavailable
 	}
-	line, ok := readControlLine(c.conn, maxControlRespBytes)
+	line, ok := readControlLineWithDeadline(c.conn, maxControlRespBytes, deadline)
 	if !ok {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return daemon.ControlResponse{}, ctxErr
+		}
 		return daemon.ControlResponse{}, ErrControlUnavailable
 	}
 	var resp daemon.ControlResponse
@@ -332,45 +371,29 @@ func (c *Client) Status(_ context.Context) (daemon.ControlResponse, error) {
 	return resp, nil
 }
 
-// Stop sends one stop request for instanceID, reads the initial reply under 5s, and waits for EOF under stopLimit.
-func (c *Client) Stop(
-	_ context.Context, instanceID string, stopLimit time.Duration,
-) (daemon.ControlResponse, error) {
-	if c == nil || c.conn == nil {
-		return daemon.ControlResponse{}, ErrControlUnavailable
+func effectiveDeadline(ctx context.Context, limit time.Duration) time.Time {
+	deadline := time.Now().Add(limit)
+	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
+		return ctxDeadline
 	}
-	reqBytes, err := json.Marshal(daemon.ControlRequest{
-		Version:    daemon.ControlProtocolVersion,
-		Op:         daemon.ControlOpStop,
-		InstanceID: instanceID,
-	})
-	if err != nil {
-		return daemon.ControlResponse{}, err
-	}
-	reqBytes = append(reqBytes, '\n')
-	deadline := time.Now().Add(time.Duration(controlMessageDeadline) * time.Second)
-	if err := c.conn.SetWriteDeadline(deadline); err != nil {
-		return daemon.ControlResponse{}, ErrControlUnavailable
-	}
-	if _, err := c.conn.Write(reqBytes); err != nil {
-		return daemon.ControlResponse{}, ErrControlUnavailable
-	}
-	line, ok := readControlLine(c.conn, maxControlRespBytes)
-	if !ok {
-		return daemon.ControlResponse{}, ErrControlUnavailable
-	}
-	var resp daemon.ControlResponse
-	if err := json.Unmarshal(line, &resp); err != nil || resp.Version != daemon.ControlProtocolVersion {
-		return daemon.ControlResponse{}, ErrControlUnavailable
-	}
-	if !resp.OK {
-		return resp, nil
-	}
-	return resp, waitConnEOF(c.conn, stopLimit)
+	return deadline
 }
 
-func waitConnEOF(conn net.Conn, limit time.Duration) error {
-	if err := conn.SetReadDeadline(time.Now().Add(limit)); err != nil {
+func readControlLineWithDeadline(conn net.Conn, maxBytes int, deadline time.Time) ([]byte, bool) {
+	if err := conn.SetReadDeadline(deadline); err != nil {
+		return nil, false
+	}
+	limited := io.LimitReader(conn, int64(maxBytes)+1)
+	reader := bufio.NewReader(limited)
+	line, err := reader.ReadBytes('\n')
+	if err != nil || len(line) == 0 || len(line) > maxBytes || line[len(line)-1] != '\n' {
+		return nil, false
+	}
+	return line, true
+}
+
+func waitConnEOF(ctx context.Context, conn net.Conn, limit time.Duration) error {
+	if err := conn.SetReadDeadline(effectiveDeadline(ctx, limit)); err != nil {
 		return ErrStopTimeout
 	}
 	buf := make([]byte, maxControlLineBytes)
@@ -380,6 +403,9 @@ func waitConnEOF(conn net.Conn, limit time.Duration) error {
 			return nil
 		}
 		if readErr != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
 			var netErr net.Error
 			if errors.As(readErr, &netErr) && netErr.Timeout() {
 				return ErrStopTimeout
