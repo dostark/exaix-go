@@ -194,8 +194,9 @@ func fileDiagnostics(module module, context build.Context, path string, entry fs
 	relativeFile = filepath.ToSlash(relativeFile)
 	layerOne := isUnderPath(relativeDir, "internal/core/l1")
 	attemptLayer := isUnderPath(relativeDir, "internal/attempt")
+	daemonLayer := isUnderPath(relativeDir, "internal/daemon")
 	mode := parser.ImportsOnly
-	if layerOne || attemptLayer {
+	if layerOne || attemptLayer || daemonLayer {
 		mode = parser.ParseComments | parser.SkipObjectResolution
 	}
 	file, err := parser.ParseFile(token.NewFileSet(), path, nil, mode)
@@ -224,6 +225,9 @@ func astDiagnostics(module module, relativeDir, relativeFile string, file *ast.F
 	}
 	if isUnderPath(relativeDir, "internal/attempt") {
 		return attemptDiagnostics(module, relativeFile, file)
+	}
+	if isUnderPath(relativeDir, "internal/daemon") {
+		return pureServiceDiagnostics(module, relativeFile, "daemon", file)
 	}
 	return nil
 }
@@ -378,6 +382,10 @@ func layerOneDiagnostics(relativeFile string, file *ast.File) []diagnostic {
 
 // attemptDiagnostics checks one internal/attempt file for host, platform, and wall-clock use.
 func attemptDiagnostics(module module, relativeFile string, file *ast.File) []diagnostic {
+	return pureServiceDiagnostics(module, relativeFile, "attempt", file)
+}
+
+func pureServiceDiagnostics(module module, relativeFile, label string, file *ast.File) []diagnostic {
 	var items []diagnostic
 	for _, spec := range file.Imports {
 		importPath, err := strconv.Unquote(spec.Path.Value)
@@ -386,16 +394,16 @@ func attemptDiagnostics(module module, relativeFile string, file *ast.File) []di
 		}
 		if isHostImport(importPath) {
 			items = append(items, diagnostic{
-				relativeFile, "attempt-host", "attempt imports host package: " + importPath,
+				relativeFile, label + "-host", label + " imports host package: " + importPath,
 			})
 		}
 		if isUnderImport(importPath, module.path+"/internal/platform") {
 			items = append(items, diagnostic{
-				relativeFile, "attempt-platform", "attempt imports the platform: " + importPath,
+				relativeFile, label + "-platform", label + " imports the platform: " + importPath,
 			})
 		}
 	}
-	return append(items, clockDiagnostics(relativeFile, "attempt-clock", "attempt", file)...)
+	return append(items, clockDiagnostics(relativeFile, label+"-clock", label, file)...)
 }
 
 func clockDiagnostics(relativeFile, rule, label string, file *ast.File) []diagnostic {

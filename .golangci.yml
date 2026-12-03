@@ -161,6 +161,38 @@ linters:
               desc: "internal/attempt must not import internal/platform."
             - pkg: modernc.org/sqlite
               desc: "internal/attempt does not import the SQLite driver."
+        daemon:
+          list-mode: strict
+          files:
+            - "**/internal/daemon/**"
+          allow:
+            - $gostd
+            - github.com/dostark/exaix-go/internal/leaf
+            - github.com/dostark/exaix-go/internal/core/l1
+            - github.com/dostark/exaix-go/internal/daemon
+          deny:
+            - pkg: os
+              desc: "internal/daemon must not import host packages."
+            - pkg: os/exec
+              desc: "internal/daemon must not execute host processes."
+            - pkg: net
+              desc: "internal/daemon must not open network connections."
+            - pkg: net/http
+              desc: "internal/daemon must not open network connections."
+            - pkg: net/rpc
+              desc: "internal/daemon must not open network connections."
+            - pkg: net/smtp
+              desc: "internal/daemon must not open network connections."
+            - pkg: net/textproto
+              desc: "internal/daemon must not open network connections."
+            - pkg: syscall
+              desc: "internal/daemon must not import syscall."
+            - pkg: io/ioutil
+              desc: "internal/daemon must not import host packages."
+            - pkg: github.com/dostark/exaix-go/internal/platform
+              desc: "internal/daemon must not import internal/platform."
+            - pkg: modernc.org/sqlite
+              desc: "internal/daemon does not import the SQLite driver."
         default:
           list-mode: strict
           files:
@@ -322,11 +354,11 @@ linters:
       - path: ^(tools|cmd|editionstub)/
         linters:
           - forbidigo
-      - path-except: ^(internal/core/l1|internal/attempt)/[^/]+\.go$
+      - path-except: ^(internal/core/l1|internal/attempt|internal/daemon)/[^/]+\.go$
         linters:
           - forbidigo
         text: time\.
-      - path: ^(internal/core/l1|internal/attempt)/[^/]+_test\.go$
+      - path: ^(internal/core/l1|internal/attempt|internal/daemon)/[^/]+_test\.go$
         linters:
           - forbidigo
         text: time\.

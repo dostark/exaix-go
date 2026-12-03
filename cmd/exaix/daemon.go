@@ -1,0 +1,210 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/daemon"
+	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/platform"
+	"github.com/dostark/exaix-go/internal/platform/daemonhost"
+)
+
+const (
+	daemonWord         = "daemon"
+	daemonSyntax       = "exaix daemon [--config <path>]"
+	daemonErrorPrefix  = "daemon error: "
+	exitAlreadyRunning = 4
+	daemonDrainLimit   = 10 * time.Second
+	uuidByteCount      = 16
+	uuidVersionIndex   = 6
+	uuidVariantIndex   = 8
+	uuidVersionMask    = 0x0f
+	uuidVersionFour    = 0x40
+	uuidVariantMask    = 0x3f
+	uuidVariantRFC4122 = 0x80
+	uuidSeg1End        = 4
+	uuidSeg2End        = 6
+	uuidSeg3End        = 8
+	uuidSeg4End        = 10
+	recordDaemonFailed = "daemon.failed"
+	daemonFieldInstID  = "instance_id"
+	daemonFieldReason  = "reason"
+)
+
+type daemonOptions struct {
+	configPath string
+}
+
+func isDaemonCommand(args []string) bool {
+	return len(args) >= 1 && args[0] == daemonWord
+}
+
+func parseDaemonOptions(args []string) (daemonOptions, bool) {
+	var opts daemonOptions
+	for len(args) > 0 {
+		option, value, rest := takeConfigOption(args[0], args[1:])
+		if option != configPathFlag || !setLogValue(&opts.configPath, value) {
+			return daemonOptions{}, false
+		}
+		args = rest
+	}
+	return opts, true
+}
+
+func runDaemon(args []string, _, stderr io.Writer) int {
+	opts, valid := parseDaemonOptions(args)
+	if !valid {
+		return writeLine(stderr, "usage: "+daemonSyntax, exitUsage)
+	}
+	instanceID, err := newUUIDv4()
+	if err != nil {
+		return writeLine(stderr, daemonErrorPrefix+"internal_error", exitFailure)
+	}
+	levelVar := new(slog.LevelVar)
+	levelVar.Set(slog.LevelInfo)
+	logger := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: levelVar}))
+
+	ctx, cancel := context.WithTimeout(context.Background(), configCheckTimeout)
+	startup, configDir, err := loadDaemonStartupConfig(ctx, opts.configPath, instanceID, logger)
+	cancel()
+	if err != nil {
+		reason := configQueryCategory(context.Background(), err)
+		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, reason)
+		return writeLine(stderr, daemonErrorPrefix+reason, exitFailure)
+	}
+	levelVar.Set(slogLevelOf(startup.Config.System.LogLevel))
+
+	root, err := platform.ResolveWorkspaceRoot(configDir, startup.Config.System.Root)
+	if err != nil {
+		reason := configQueryCategory(context.Background(), err)
+		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, reason)
+		return writeLine(stderr, daemonErrorPrefix+reason, exitFailure)
+	}
+	return runDaemonOwned(root, instanceID, startup, logger, stderr)
+}
+
+func runDaemonOwned(
+	root, instanceID string, startup l1.StartupConfig, logger *slog.Logger, stderr io.Writer,
+) int {
+	rtDir, err := daemonhost.OpenRuntimeDir(root, startup.Config.Paths.Runtime)
+	if err != nil {
+		reason := daemonHostReason(err)
+		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, reason)
+		return writeLine(stderr, daemonErrorPrefix+reason, exitFailure)
+	}
+	defer func() { _ = rtDir.Close() }()
+
+	lock, err := rtDir.Lock()
+	if err != nil {
+		reason := daemonHostReason(err)
+		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, reason)
+		code := exitFailure
+		if errors.Is(err, daemonhost.ErrAlreadyRunning) {
+			code = exitAlreadyRunning
+		}
+		return writeLine(stderr, daemonErrorPrefix+reason, code)
+	}
+	defer func() { _ = lock.Close() }()
+
+	sigCtx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stopSignals()
+	go func() {
+		<-sigCtx.Done()
+		stopSignals()
+	}()
+
+	_, runErr := daemon.Run(sigCtx, daemon.Startup{
+		InstanceID:       instanceID,
+		ConfigGeneration: startup.Generation,
+		ConfigSource:     startup.Source,
+		Logger:           logger,
+		Clock:            time.Now,
+		NewID:            newUUIDv4,
+		DrainLimit:       daemonDrainLimit,
+	})
+	if runErr != nil {
+		reason := runErr.Error()
+		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, reason)
+		return writeLine(stderr, daemonErrorPrefix+reason, exitFailure)
+	}
+	return exitOK
+}
+
+func loadDaemonStartupConfig(
+	ctx context.Context, explicit, traceID string, logger *slog.Logger,
+) (l1.StartupConfig, string, error) {
+	dir, err := os.Getwd()
+	if err != nil {
+		return l1.StartupConfig{}, "", err
+	}
+	selection := l1.StartupConfigSelection{
+		ExplicitPath: explicit,
+		StartupDir:   dir,
+		Environment:  platform.SnapshotBootEnvironment(l1.EnvConfigPath),
+	}
+	path, source := selection.Select()
+	configDir := filepath.Dir(path)
+	reader, err := platform.OpenConfigFileSource(configDir)
+	if err != nil {
+		return l1.StartupConfig{}, "", err
+	}
+	defer func() { _ = reader.Close() }()
+	startup, err := l1.ActivateStartupConfig(
+		ctx, reader, filepath.Base(path), source, traceID, l1.SlogConfigLifecycle{Logger: logger},
+	)
+	if err != nil {
+		return l1.StartupConfig{}, "", err
+	}
+	return startup, configDir, nil
+}
+
+func daemonHostReason(err error) string {
+	switch {
+	case errors.Is(err, daemonhost.ErrUnsupportedProfile):
+		return daemonhost.ErrUnsupportedProfile.Error()
+	case errors.Is(err, daemonhost.ErrAlreadyRunning):
+		return daemonhost.ErrAlreadyRunning.Error()
+	default:
+		return daemonhost.ErrRuntimeDirUnsafe.Error()
+	}
+}
+
+func slogLevelOf(level leaf.LogLevel) slog.Level {
+	switch level {
+	case leaf.LogLevelDebug:
+		return slog.LevelDebug
+	case leaf.LogLevelInfo:
+		return slog.LevelInfo
+	case leaf.LogLevelWarn:
+		return slog.LevelWarn
+	case leaf.LogLevelError:
+		return slog.LevelError
+	default:
+		return slog.LevelInfo
+	}
+}
+
+func newUUIDv4() (string, error) {
+	var raw [uuidByteCount]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", err
+	}
+	raw[uuidVersionIndex] = (raw[uuidVersionIndex] & uuidVersionMask) | uuidVersionFour
+	raw[uuidVariantIndex] = (raw[uuidVariantIndex] & uuidVariantMask) | uuidVariantRFC4122
+	return fmt.Sprintf(
+		"%08x-%04x-%04x-%04x-%012x",
+		raw[0:uuidSeg1End], raw[uuidSeg1End:uuidSeg2End],
+		raw[uuidSeg2End:uuidSeg3End], raw[uuidSeg3End:uuidSeg4End], raw[uuidSeg4End:uuidByteCount],
+	), nil
+}

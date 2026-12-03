@@ -19,6 +19,7 @@ const (
 	exitUsage   = 2
 	exitFailure = 1
 	usageText   = "usage: exaix <daemon|exactl>\n" +
+		"       " + daemonSyntax + "\n" +
 		"       exaix exactl config check-file <path>\n" +
 		"       " + configGetSyntax + "\n" +
 		"       " + configHistorySyntax + "\n" +
@@ -36,6 +37,9 @@ func main() {
 
 // run dispatches the arguments after the program name and returns the exit status.
 func run(args []string, stdout, stderr io.Writer) int {
+	if isDaemonCommand(args) {
+		return runDaemon(args[1:], stdout, stderr)
+	}
 	if isConfigQuery(args, configGetWord) {
 		return runConfigGet(args[len(configQueryWords(configGetWord)):], stdout, stderr)
 	}

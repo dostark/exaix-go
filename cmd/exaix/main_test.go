@@ -282,13 +282,11 @@ func checkValidCheckpointCase(t *testing.T, binary, id, level string) string {
 	return out.LogLevel
 }
 
-// checkSilentRoles confirms the role-only commands still succeed without output.
+// checkSilentRoles confirms the remaining role-only command still succeeds without output.
 func checkSilentRoles(t *testing.T, binary string) {
 	t.Helper()
-	for _, role := range []string{"daemon", "exactl"} {
-		if got := runExaix(t, binary, role); got.code != wantOK || got.stdout != "" || got.stderr != "" {
-			t.Errorf("role %q: got %+v, want a silent success", role, got)
-		}
+	if got := runExaix(t, binary, "exactl"); got.code != wantOK || got.stdout != "" || got.stderr != "" {
+		t.Errorf("role %q: got %+v, want a silent success", "exactl", got)
 	}
 }
 
@@ -317,11 +315,12 @@ func TestLayerOneReadOnlyCheckpoint(t *testing.T) {
 
 func TestRoleDispatchIsUnchanged(t *testing.T) {
 	binary := buildBinary(t)
-	for _, role := range []string{"daemon", "exactl"} {
-		got := runExaix(t, binary, role)
-		if got.code != wantOK || got.stdout != "" || got.stderr != "" {
-			t.Errorf("role %q: got %+v, want a silent success", role, got)
-		}
+	if got := runExaix(t, binary, "exactl"); got.code != wantOK || got.stdout != "" || got.stderr != "" {
+		t.Errorf("role %q: got %+v, want a silent success", "exactl", got)
+	}
+	if got := runExaix(t, binary, "daemon", "--unknown"); got.code != wantUsage ||
+		!strings.Contains(got.stderr, "usage:") {
+		t.Errorf("daemon invalid flag: exit %d, stderr %q, want exit 2 and usage", got.code, got.stderr)
 	}
 	if got := runExaix(t, binary, "unknown"); got.code != wantInvalid || !strings.Contains(got.stderr, "unknown role") {
 		t.Errorf("unknown role: exit %d, stderr %q, want exit 1 and the role error", got.code, got.stderr)

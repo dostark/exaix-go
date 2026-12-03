@@ -250,6 +250,7 @@ the directory:
 | `internal/core/l0` | `layer 0` |
 | `internal/core/l1` | `layer 1` |
 | `internal/attempt` | `attempt` |
+| `internal/daemon` | `daemon` |
 | `internal/platform` | `platform` |
 | `sdk`, `runtime` | `public` |
 | `cmd/...` | `command` |
