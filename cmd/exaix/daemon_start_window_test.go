@@ -176,3 +176,81 @@ func TestDaemonStopDuringStarting(t *testing.T) {
 		t.Fatalf("first stop connection: %v", err)
 	}
 }
+
+// signalStartJournal blocks one append until the run context ends and records each acknowledged row.
+type signalStartJournal struct {
+	blockAction string
+	blocked     chan struct{}
+	rows        []l1.JournalInput
+}
+
+func (j *signalStartJournal) EnsureSchema(context.Context) error { return nil }
+
+func (j *signalStartJournal) AppendInputs(ctx context.Context, inputs []l1.JournalInput) (l1.JournalAck, error) {
+	if inputs[0].ActionType == j.blockAction {
+		close(j.blocked)
+		<-ctx.Done()
+		return l1.JournalAck{}, ctx.Err()
+	}
+	j.rows = append(j.rows, inputs...)
+	return l1.JournalAck{Rows: len(inputs)}, nil
+}
+
+func assertSignalRows(t *testing.T, rows []l1.JournalInput, want []string) {
+	t.Helper()
+	got := make([]string, 0, len(rows))
+	for _, row := range rows {
+		got = append(got, row.ActionType)
+		stopRow := row.ActionType == daemon.EventDaemonStopping || row.ActionType == daemon.EventDaemonStopped
+		if stopRow && !strings.Contains(string(row.Payload), `"reason":"signal"`) {
+			t.Errorf("%s payload=%s, want reason signal", row.ActionType, row.Payload)
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("rows=%v, want %v", got, want)
+	}
+}
+
+func TestDaemonSignalDuringStart(t *testing.T) {
+	cases := []struct {
+		name        string
+		blockAction string
+		wantRows    []string
+	}{
+		{
+			name:     "during baseline",
+			wantRows: []string{daemon.EventDaemonStarting, daemon.EventDaemonStopping, daemon.EventDaemonStopped},
+		},
+		{name: "during the starting append", blockAction: daemon.EventDaemonStarting},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			watcher := &gatedStartWatcher{baselineEntered: make(chan struct{})}
+			journal := &signalStartJournal{blockAction: tc.blockAction, blocked: make(chan struct{})}
+			entered := watcher.baselineEntered
+			if tc.blockAction != "" {
+				entered = journal.blocked
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			go func() {
+				<-entered
+				cancel()
+			}()
+			reason, err := daemon.Run(ctx, daemon.Startup{
+				InstanceID:       startWindowInstance,
+				ConfigGeneration: "gen-8",
+				ConfigSource:     l1.ConfigSourceExplicitFile,
+				Journal:          journal,
+				Watcher:          watcher,
+				Clock:            time.Now,
+				NewID:            newUUIDv4,
+				PID:              os.Getpid(),
+			})
+			if err != nil || reason != daemon.StopReasonSignal {
+				t.Fatalf("daemon.Run: reason=%q err=%v, want signal", reason, err)
+			}
+			assertSignalRows(t, journal.rows, tc.wantRows)
+		})
+	}
+}

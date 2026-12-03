@@ -204,6 +204,10 @@ func Run(ctx context.Context, startup Startup) (StopReason, error) {
 		operatorStop: make(chan struct{}),
 	}
 	if err := startJournal(ctx, startup, svc.caps); err != nil {
+		if ctx.Err() != nil {
+			//nolint:nilerr // A signal before the starting row is acknowledged is an ordered stop.
+			return StopReasonSignal, nil
+		}
 		return StopReasonJournalFailed, err
 	}
 	logProfile(logger, startup.InstanceID, svc.caps)
@@ -211,8 +215,7 @@ func Run(ctx context.Context, startup Startup) (StopReason, error) {
 	logger.Info(recordDaemonState, fieldInstanceID, startup.InstanceID, fieldState, string(StateStarting))
 	watchErrCh, cancelWatch, err := svc.startWatcher(ctx)
 	if err != nil {
-		svc.abortStart(ctx, StopReasonWatchFailed, nil, nil, cancelControl, controlErrCh)
-		return StopReasonWatchFailed, err
+		return svc.endStart(ctx, StopReasonWatchFailed, err, nil, nil, cancelControl, controlErrCh)
 	}
 	if err := svc.publishReady(ctx); err != nil {
 		if errors.Is(err, errStopRequested) {
@@ -220,13 +223,9 @@ func Run(ctx context.Context, startup Startup) (StopReason, error) {
 				ctx, StopReasonOperator, nil, cancelWatch, watchErrCh, cancelControl, controlErrCh,
 			)
 		}
-		if ctx.Err() != nil {
-			svc.stopOnSignal(ctx, cancelWatch, watchErrCh, cancelControl, controlErrCh)
-			//nolint:nilerr // Signal cancellation during startup is an ordered stop, not a failure.
-			return StopReasonSignal, nil
-		}
-		svc.abortStart(ctx, StopReasonJournalFailed, cancelWatch, watchErrCh, cancelControl, controlErrCh)
-		return StopReasonJournalFailed, err
+		return svc.endStart(
+			ctx, StopReasonJournalFailed, err, cancelWatch, watchErrCh, cancelControl, controlErrCh,
+		)
 	}
 	logger.Info(recordDaemonState, fieldInstanceID, startup.InstanceID, fieldState, string(StateReady))
 
@@ -300,6 +299,22 @@ func (s *service) stopOnSignal(
 	s.logger.Info(recordDaemonState, fieldInstanceID, s.startup.InstanceID, fieldState, string(StateStopping))
 	_ = stopBackground(cancelWatch, watchErrCh, cancelControl, controlErrCh)
 	teardownJournal(ctx, s.startup, s.logger, StopReasonSignal)
+}
+
+// endStart ends a start that did not reach ready. A signal gives an ordered stop and no failure row.
+func (s *service) endStart(
+	ctx context.Context,
+	reason StopReason, startErr error,
+	cancelWatch context.CancelFunc, watchErrCh <-chan error,
+	cancelControl context.CancelFunc, controlErrCh <-chan error,
+) (StopReason, error) {
+	if ctx.Err() != nil {
+		s.stopOnSignal(ctx, cancelWatch, watchErrCh, cancelControl, controlErrCh)
+		//nolint:nilerr // Signal cancellation during startup is an ordered stop, not a failure.
+		return StopReasonSignal, nil
+	}
+	s.abortStart(ctx, reason, cancelWatch, watchErrCh, cancelControl, controlErrCh)
+	return reason, startErr
 }
 
 func (s *service) abortStart(
