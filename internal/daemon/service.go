@@ -386,6 +386,7 @@ func (s *service) startWatcher(ctx context.Context) (<-chan error, context.Cance
 	watchCtx, cancel := context.WithCancel(ctx)
 	errCh := make(chan error, 1)
 	go func() {
+		defer close(errCh)
 		errCh <- s.startup.Watcher.Run(watchCtx, func(ch WatchChange) error {
 			return s.reportFileDetected(watchCtx, ch)
 		})
@@ -418,6 +419,7 @@ func (s *service) startControl(ctx context.Context) (<-chan error, context.Cance
 	ctrlCtx, cancel := context.WithCancel(ctx)
 	errCh := make(chan error, 1)
 	go func() {
+		defer close(errCh)
 		errCh <- s.startup.Control.Serve(ctrlCtx, s)
 	}()
 	return errCh, func() {

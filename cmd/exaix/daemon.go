@@ -159,7 +159,7 @@ func runDaemonOwned(
 		stopSignals()
 	}()
 
-	_, runErr := daemon.Run(sigCtx, daemon.Startup{
+	stopReason, runErr := daemon.Run(sigCtx, daemon.Startup{
 		InstanceID:       instanceID,
 		ConfigGeneration: startup.Generation,
 		ConfigSource:     startup.Source,
@@ -175,7 +175,7 @@ func runDaemonOwned(
 		PID:              os.Getpid(),
 	})
 	if runErr != nil {
-		reason := daemonRunReason(runErr)
+		reason := daemonRunReason(stopReason, runErr)
 		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, reason)
 		return writeLine(stderr, daemonErrorPrefix+reason, exitFailure)
 	}
@@ -207,9 +207,15 @@ func daemonJournalReason(err error) string {
 	return daemonJournalPrefix + string(journalstore.KindOf(err))
 }
 
-func daemonRunReason(err error) string {
+func daemonRunReason(stopReason daemon.StopReason, err error) string {
 	if storeErr, ok := errors.AsType[*journalstore.StoreError](err); ok {
 		return daemonJournalPrefix + string(storeErr.Kind)
+	}
+	if errors.Is(err, daemon.ErrDrainTimeout) {
+		return err.Error()
+	}
+	if stopReason != "" {
+		return string(stopReason)
 	}
 	return err.Error()
 }
