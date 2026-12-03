@@ -139,6 +139,15 @@ type Startup struct {
 	PID              int
 }
 
+// detectionAppendError marks a watcher failure that the journal caused, not the directory scan.
+type detectionAppendError struct {
+	cause error
+}
+
+func (e *detectionAppendError) Error() string { return e.cause.Error() }
+
+func (e *detectionAppendError) Unwrap() error { return e.cause }
+
 type fileDetectedPayload struct {
 	InstanceID string `json:"instance_id"`
 	Size       int64  `json:"size"`
@@ -431,10 +440,13 @@ func (s *service) reportFileDetected(ctx context.Context, ch WatchChange) error 
 		InstanceID: s.startup.InstanceID,
 		Size:       ch.Size,
 	})
-	if err != nil && s.startup.IsBusy != nil && s.startup.IsBusy(err) {
+	if err == nil {
+		return nil
+	}
+	if s.startup.IsBusy != nil && s.startup.IsBusy(err) {
 		return ErrWatchRetry
 	}
-	return err
+	return &detectionAppendError{cause: err}
 }
 
 func (s *service) startControl(ctx context.Context) (<-chan error, context.CancelFunc) {
@@ -468,10 +480,17 @@ func waitLifecycle(
 		return StopReasonSignal, nil
 	case err := <-watchErrCh:
 		if err != nil {
-			return StopReasonWatchFailed, err
+			return watcherStopReason(err), err
 		}
 		return StopReasonSignal, nil
 	}
+}
+
+func watcherStopReason(err error) StopReason {
+	if _, journalCaused := errors.AsType[*detectionAppendError](err); journalCaused {
+		return StopReasonJournalFailed
+	}
+	return StopReasonWatchFailed
 }
 
 func (s *service) setState(next State) {

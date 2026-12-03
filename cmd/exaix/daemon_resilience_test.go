@@ -6,14 +6,19 @@ import (
 	"bufio"
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/daemon"
 )
 
 func createForeignSQLiteDB(t *testing.T, path string) {
@@ -235,6 +240,9 @@ func TestDaemonRunFailureStops(t *testing.T) {
 			t.Fatal(err)
 		}
 		raw := drainProcessFailure(t, proc, scanner)
+		if !strings.Contains(raw, `"stop_reason":"journal_failed"`) {
+			t.Fatalf("expected stop_reason journal_failed in stderr=%q", raw)
+		}
 		if !strings.Contains(raw, "daemon.audit.degraded") || !strings.Contains(raw, "daemon error: journal_") {
 			t.Fatalf("expected daemon.audit.degraded and journal_ error in stderr=%q", raw)
 		}
@@ -291,4 +299,87 @@ func TestDaemonRetriesBusyDetection(t *testing.T) {
 		t.Fatalf("busy retry log wait: code=%d stdout=%q stderr=%q", waitRes.code, waitRes.stdout, waitRes.stderr)
 	}
 	stopDaemonProcess(t, proc, scanner)
+}
+
+// refusingFileJournal refuses each file.detected append with a non-busy error and records the other rows.
+type refusingFileJournal struct {
+	mu   sync.Mutex
+	rows []l1.JournalInput
+}
+
+func (j *refusingFileJournal) EnsureSchema(context.Context) error { return nil }
+
+func (j *refusingFileJournal) AppendInputs(_ context.Context, inputs []l1.JournalInput) (l1.JournalAck, error) {
+	if inputs[0].ActionType == daemon.EventFileDetected {
+		return l1.JournalAck{}, errors.New("write refused")
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.rows = append(j.rows, inputs...)
+	return l1.JournalAck{Rows: len(inputs)}, nil
+}
+
+// oneShotWatcher reports one file, or returns scanErr, as soon as it runs.
+type oneShotWatcher struct {
+	scanErr error
+}
+
+func (w oneShotWatcher) Baseline(context.Context) error { return nil }
+
+func (w oneShotWatcher) Run(ctx context.Context, report func(daemon.WatchChange) error) error {
+	if w.scanErr != nil {
+		return w.scanErr
+	}
+	if err := report(daemon.WatchChange{Name: "a.md", Size: 1}); err != nil {
+		return err
+	}
+	<-ctx.Done()
+	return nil
+}
+
+func assertStopRowReasons(t *testing.T, rows []l1.JournalInput, want daemon.StopReason) {
+	t.Helper()
+	found := 0
+	for _, row := range rows {
+		if row.ActionType != daemon.EventDaemonStopping && row.ActionType != daemon.EventDaemonStopped {
+			continue
+		}
+		found++
+		if !strings.Contains(string(row.Payload), `"reason":"`+string(want)+`"`) {
+			t.Errorf("%s payload=%s, want reason %s", row.ActionType, row.Payload, want)
+		}
+	}
+	if found != 2 {
+		t.Fatalf("stop rows=%d, want daemon.stopping and daemon.stopped", found)
+	}
+}
+
+func TestDaemonRunFailureReasons(t *testing.T) {
+	cases := []struct {
+		name    string
+		watcher oneShotWatcher
+		want    daemon.StopReason
+	}{
+		{name: "refused detection append", want: daemon.StopReasonJournalFailed},
+		{name: "scan error", watcher: oneShotWatcher{scanErr: errors.New("scan")}, want: daemon.StopReasonWatchFailed},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			journal := &refusingFileJournal{}
+			reason, err := daemon.Run(t.Context(), daemon.Startup{
+				InstanceID:       startWindowInstance,
+				ConfigGeneration: "gen-9",
+				ConfigSource:     l1.ConfigSourceExplicitFile,
+				Journal:          journal,
+				Watcher:          tc.watcher,
+				Clock:            time.Now,
+				NewID:            newUUIDv4,
+				PID:              os.Getpid(),
+			})
+			if err == nil || reason != tc.want {
+				t.Fatalf("daemon.Run: reason=%q err=%v, want %s", reason, err, tc.want)
+			}
+			assertStopRowReasons(t, journal.rows, tc.want)
+		})
+	}
 }

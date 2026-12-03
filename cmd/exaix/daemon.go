@@ -42,6 +42,7 @@ const (
 	recordDaemonFailed  = "daemon.failed"
 	daemonFieldInstID   = "instance_id"
 	daemonFieldReason   = "reason"
+	daemonFieldStop     = "stop_reason"
 )
 
 type daemonOptions struct {
@@ -176,7 +177,10 @@ func runDaemonOwned(
 	})
 	if runErr != nil {
 		reason := daemonRunReason(stopReason, runErr)
-		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, reason)
+		logger.Error(
+			recordDaemonFailed,
+			daemonFieldInstID, instanceID, daemonFieldReason, reason, daemonFieldStop, string(stopReason),
+		)
 		return writeLine(stderr, daemonErrorPrefix+reason, exitFailure)
 	}
 	return exitOK
