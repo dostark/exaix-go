@@ -41,6 +41,16 @@ func assertDaemonGuideContent(t *testing.T) {
 		"stop_timeout",
 		"drain_timeout",
 		"daemon.audit.degraded",
+		"daemon.starting",
+		"daemon.ready",
+		"file.detected",
+		"daemon.control.refused",
+		"daemon.start_failed",
+		"daemon.stopping",
+		"daemon.stopped",
+		"stop_reason",
+		"journal_failed",
+		"A successful `stop` shows that the workspace is free",
 	}
 	for _, reason := range reasons {
 		if !strings.Contains(doc, reason) {

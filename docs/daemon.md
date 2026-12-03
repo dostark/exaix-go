@@ -56,6 +56,29 @@ exaix exactl log wait --db ./.exa/journal.db --event daemon.ready --since-rowid 
 Once `daemon.ready` commits, `status` reports `Status: Running ✓` and any stable `.md` file
 written into `<root>/<paths.workspace>/<paths.requests>` produces one `file.detected` row.
 
+A signal that arrives during start is an ordered stop: the daemon exits `0` and writes no
+`daemon.start_failed` row.
+
+## Journal rows
+
+Each row has actor `system` and the `instance_id` of the daemon as its trace ID. No row holds a
+host path.
+
+| Action | Written | Payload keys |
+| --- | --- | --- |
+| `daemon.starting` | After the journal schema is ready | `instance_id`, `config_generation`, `config_source`, `profile`, `capabilities` |
+| `daemon.ready` | The control socket and the watcher are active | `instance_id`, `config_generation` |
+| `file.detected` | A stable request file; the target is its relative path | `instance_id`, `size` |
+| `daemon.control.refused` | A control request is refused for `unauthorized` or `stale_instance` | `instance_id`, `op` (`connect` or `stop`), `reason`, `outcome` (`denied`) |
+| `daemon.start_failed` | A start fails after `daemon.starting` | `instance_id`, `config_generation`, `reason` |
+| `daemon.stopping` | The daemon begins to stop | `instance_id`, `config_generation`, `reason`; an operator stop adds `op` and `authn_method` |
+| `daemon.stopped` | The watcher and the control channel ended | `instance_id`, `config_generation`, `reason` |
+
+The stop reasons are `signal`, `operator`, `watch_failed`, `journal_failed` and
+`control_failed`. `journal_failed` means that an append failed; `watch_failed` means that the
+request directory scan failed. The `daemon.failed` record on `stderr` carries the same value as
+`stop_reason`, next to the detailed `reason`.
+
 ## Checking status
 
 ```bash
@@ -83,6 +106,13 @@ exaix exactl daemon stop --config ./exa.config.toml -o json
 to that instance, and waits up to 10 s for the daemon to drain, journal `daemon.stopping` and
 `daemon.stopped`, unlink `daemon.sock`, and release `daemon.lock`. Text mode prints nothing;
 JSON mode prints `{"id":"daemon","action":"stop","status":"stopped"}` or `"not_running"`.
+
+A stop that is accepted while the daemon is starting ends it without a `daemon.ready` row.
+
+During teardown the daemon removes `daemon.sock` before it writes `daemon.stopped`. `status` can
+therefore print `Stopped ✗` while the daemon still holds `daemon.lock`.
+A successful `stop` shows that the workspace is free. Use it, or the exit of the daemon process,
+before a restart.
 
 ## Exit statuses
 
