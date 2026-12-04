@@ -161,6 +161,33 @@ linters:
               desc: "internal/attempt must not import internal/platform."
             - pkg: modernc.org/sqlite
               desc: "internal/attempt does not import the SQLite driver."
+        broker:
+          list-mode: strict
+          files:
+            - "**/internal/broker/**"
+          allow:
+            - $gostd
+            - net/mail$
+            - net/netip$
+            - net/url$
+            - github.com/dostark/exaix-go/internal/leaf$
+            - github.com/dostark/exaix-go/internal/schemas$
+            - github.com/dostark/exaix-go/internal/core/l0$
+            - github.com/dostark/exaix-go/internal/core/l1$
+            - github.com/dostark/exaix-go/internal/broker$
+          deny:
+            - pkg: os$
+              desc: "internal/broker must not import host packages."
+            - pkg: os/
+              desc: "internal/broker must not import host packages."
+            - pkg: net$
+              desc: "internal/broker must not open network connections."
+            - pkg: net/
+              desc: "internal/broker must not open network connections."
+            - pkg: syscall
+              desc: "internal/broker must not import syscall."
+            - pkg: io/ioutil
+              desc: "internal/broker must not import host packages."
         daemon:
           list-mode: strict
           files:
@@ -360,11 +387,11 @@ linters:
         linters:
           - forbidigo
         text: (Write to an injected writer|Use log/slog|Layer 1 takes the clock)
-      - path-except: ^(internal/core/l1|internal/attempt|internal/daemon)/[^/]+\.go$
+      - path-except: ^(internal/core/l1|internal/attempt|internal/broker|internal/daemon)/[^/]+\.go$
         linters:
           - forbidigo
         text: Layer 1 takes the clock
-      - path: ^(internal/core/l1|internal/attempt|internal/daemon)/[^/]+_test\.go$
+      - path: ^(internal/core/l1|internal/attempt|internal/broker|internal/daemon)/[^/]+_test\.go$
         linters:
           - forbidigo
         text: Layer 1 takes the clock

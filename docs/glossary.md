@@ -79,6 +79,11 @@ not restate it.
 | MCP tool | A tool that an agent calls through the Model Context Protocol. |
 | Config | The installation and project settings that configure models, repositories, budgets and policies. |
 | Portal | A configured target repository boundary with its own policy, protected paths and access scope. |
+| Portal activation | A daemon-owned binding from an eligible portal alias to its configured root for one generation. |
+| Portal generation | The increasing number that identifies a portal activation. A grant for an older generation cannot authorize reads of the current root. |
+| Portal grant | An expiring broker authorization for a principal, tenant, policy revision, portal generation and action. An approval grant records a person's approval for a Factory operation. A `RootGrant` gives the platform authority over a managed root. |
+| Lease | A guard that keeps the portal activation and grant state stable while the broker checks authority and completes a protected read. |
+| Permit | The audit record for an authorized read. Its committed receipt is required before file access. |
 | Memory | The persistent knowledge store across runs. Retrieved entries are untrusted data unless operator-authored. |
 | Activity Journal | The append-only, hash-chained audit record of every significant action and Factory state transition. |
 | Instance | One foreground daemon process execution identified by a version 4 UUID (`instance_id`), used as the trace ID of its lifecycle rows and the target of authenticated `stop` requests. See [daemon.md](daemon.md). |

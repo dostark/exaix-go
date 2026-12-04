@@ -9,6 +9,7 @@ The reserved trees are:
 | `internal/core/l0`     | May import lower internal packages except `internal/core/l1` and `internal/platform`, and `golang.org/x/text/unicode/norm`. Imports no `os`, `net`, `os/exec` or `syscall`. |
 | `internal/core/l1`     | May use the lower layers. It reads platform state only through interfaces that it declares. It imports no host package and reads no wall clock. |
 | `internal/attempt`     | Pure attempt qualification policy and validation. Imports only non-host standard library packages, `internal/leaf`, and `internal/core/l1`; no `internal/platform`, host packages, or wall clock. |
+| `internal/broker`      | Pure portal authorization. Imports only non-host standard library packages, `internal/leaf`, `internal/schemas`, `internal/core/l0`, `internal/core/l1` and itself. Reads no wall clock. |
 | `internal/daemon`      | Foreground daemon lifecycle state machine. Imports only non-host standard library packages, `internal/leaf`, and `internal/core/l1`; no `internal/platform`, host packages, or wall clock. |
 | `internal/platform`    | The only tree besides `cmd` that imports host packages and reads the wall clock. It implements the Layer 1 interfaces. |
 | `internal/platform/journalstore` | Owns the journal. It imports `internal/core/l1` and may import the SQLite driver. |
@@ -341,6 +342,10 @@ Layer 1 rules:
 - A Layer 1 test file may use host packages and the clock when a comment line states
   `//layercheck:host-test <reason>`. A directive without a reason, and a directive in another file, fails with
   `l1-exemption`.
+
+The pure-service registry applies the host, platform and clock checks to `internal/attempt`,
+`internal/broker` and `internal/daemon`, including their test files. Each diagnostic uses the
+package label with the suffix `-host`, `-platform` or `-clock`.
 
 `depguard` repeats the import rules and `forbidigo` repeats the clock rule in `.golangci.yml`, so `make lint` reports them
 at the line.

@@ -250,6 +250,7 @@ the directory:
 | `internal/core/l0` | `layer 0` |
 | `internal/core/l1` | `layer 1` |
 | `internal/attempt` | `attempt` |
+| `internal/broker` | `broker` |
 | `internal/daemon` | `daemon` |
 | `internal/platform` | `platform` |
 | `sdk`, `runtime` | `public` |
@@ -257,7 +258,10 @@ the directory:
 
 See the [daemon guide](daemon.md) for foreground daemon startup, authenticated `status`/`stop`, refusal reasons and recovery.
 
-Pure-service packages (`internal/attempt`, `internal/daemon`) share one registry verified by `tools/layercheck/registry_test.go`: `layercheck` enforces wall-clock rules on both production and `*_test.go` files (use `context.WithTimeout` or injected clocks in tests), and `.golangci.yml` forbids `time.Sleep` across `cmd/` and `internal/` (including tests) unless explicitly justified with `//nolint:forbidigo`.
+The [pure-service layer rules](layout.md#layer-checker) apply to production and test files.
+`tools/layercheck/registry_test.go` checks the package-comment, import and clock registrations.
+Use an injected time or `context.WithTimeout` in tests. The linter forbids `time.Sleep` across
+`cmd/` and `internal/` unless a `//nolint:forbidigo` directive states a reason.
 | `tools/...` | `tool` |
 | `editionstub` | `edition stub` |
 

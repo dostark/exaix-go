@@ -178,6 +178,7 @@ type pureServiceRule struct {
 func pureServiceLayers() []pureServiceRule {
 	return []pureServiceRule{
 		{prefix: "internal/attempt", label: "attempt"},
+		{prefix: "internal/broker", label: "broker"},
 		{prefix: "internal/daemon", label: "daemon"},
 	}
 }
