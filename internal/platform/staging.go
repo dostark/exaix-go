@@ -1,0 +1,391 @@
+package platform
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/dostark/exaix-go/internal/attempt"
+)
+
+const (
+	// RecordStagingQuarantined names the log record of a staging tree that failed inspection.
+	RecordStagingQuarantined = "attempt.staging.quarantined"
+	// MaxStagingEntries bounds the entries that one inspection walks, directories included.
+	MaxStagingEntries = 4 * attempt.DefaultStagingMaxFiles
+
+	attemptDirPattern = "exaix-attempt-"
+	attemptDirMode    = 0o700
+	assetDirMode      = 0o500
+	assetFileMode     = 0o400
+	tokenFileMode     = 0o600
+	attemptTokenBytes = 32
+	tokenEnvName      = "token.env"
+	assetsDirName     = "assets"
+	stagingDirName    = "staging"
+	ipcDirName        = "ipc"
+	workerSocketName  = "worker.sock"
+	fieldAttemptID    = "attempt_id"
+	fieldViolations   = "violations"
+)
+
+// ErrAttemptWorkspace reports an attempt ID, token, asset path or directory that fails the workspace checks.
+var ErrAttemptWorkspace = errors.New("attempt_workspace_invalid")
+
+// ErrStagingUnreadable reports a staging tree that inspection cannot walk. The caller quarantines it.
+var ErrStagingUnreadable = errors.New("staging_unreadable")
+
+// AttemptWorkspace owns one per-attempt directory with read-only assets, the env file, the IPC directory and staging.
+type AttemptWorkspace struct {
+	mu         sync.Mutex
+	dir        string
+	executable string
+	attemptID  string
+	root       *os.Root
+	logger     *slog.Logger
+}
+
+// PrepareAttemptWorkspace creates an owner-only temporary directory outside .exa and stages the assets read-only.
+// It refuses an asset set over policy before it creates anything, and it leaves no directory on failure.
+func PrepareAttemptWorkspace(
+	attemptID, token string, files map[string][]byte, policy attempt.AssetPolicy,
+) (*AttemptWorkspace, error) {
+	if !stagingSupported {
+		return nil, attempt.ErrUnsupportedProfile
+	}
+	if attempt.ValidateUUIDv4(attemptID) != nil || !validAttemptToken(token) {
+		return nil, ErrAttemptWorkspace
+	}
+	if err := attempt.CheckAssets(files, policy); err != nil {
+		return nil, err
+	}
+	rels, ok := assetPaths(files)
+	if !ok {
+		return nil, ErrAttemptWorkspace
+	}
+	executable, err := resolvedExecutable()
+	if err != nil {
+		return nil, err
+	}
+	created, err := os.MkdirTemp("", attemptDirPattern)
+	if err != nil {
+		return nil, ErrAttemptWorkspace
+	}
+	ws, err := openAttemptDir(created, attemptID, executable)
+	if err != nil {
+		_ = os.RemoveAll(created)
+		return nil, err
+	}
+	if err := ws.stage(rels, files, token); err != nil {
+		_, _ = ws.Release(false)
+		return nil, err
+	}
+	return ws, nil
+}
+
+func validAttemptToken(token string) bool {
+	raw, err := hex.DecodeString(token)
+	return err == nil && len(raw) == attemptTokenBytes
+}
+
+func assetPaths(files map[string][]byte) ([]string, bool) {
+	rels := make([]string, 0, len(files))
+	for rel := range files {
+		if !filepath.IsLocal(rel) || path.Clean(rel) != rel || strings.ContainsAny(rel, "\\\x00") {
+			return nil, false
+		}
+		rels = append(rels, rel)
+	}
+	slices.Sort(rels)
+	return rels, true
+}
+
+func resolvedExecutable() (string, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		return "", ErrAttemptWorkspace
+	}
+	resolved, err := filepath.EvalSymlinks(executable)
+	if err != nil {
+		return "", ErrAttemptWorkspace
+	}
+	return resolved, nil
+}
+
+func openAttemptDir(created, attemptID, executable string) (*AttemptWorkspace, error) {
+	dir, err := filepath.EvalSymlinks(created)
+	if err != nil || slices.Contains(strings.Split(dir, string(filepath.Separator)), ".exa") {
+		return nil, ErrAttemptWorkspace
+	}
+	if err = os.Chmod(dir, attemptDirMode); err != nil {
+		return nil, ErrAttemptWorkspace
+	}
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || info.Mode().Perm() != attemptDirMode || !ownedByEffectiveUser(info) {
+		return nil, ErrAttemptWorkspace
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, ErrAttemptWorkspace
+	}
+	return &AttemptWorkspace{
+		dir: dir, executable: executable, attemptID: attemptID, root: root, logger: slog.New(slog.DiscardHandler),
+	}, nil
+}
+
+func (ws *AttemptWorkspace) stage(rels []string, files map[string][]byte, token string) error {
+	for _, name := range []string{assetsDirName, stagingDirName, ipcDirName} {
+		if err := ws.mkdirOwner(name); err != nil {
+			return err
+		}
+	}
+	for _, rel := range rels {
+		name := path.Join(assetsDirName, rel)
+		if err := ws.root.MkdirAll(path.Dir(name), attemptDirMode); err != nil {
+			return ErrAttemptWorkspace
+		}
+		if err := ws.writeFile(name, files[rel], assetFileMode); err != nil {
+			return err
+		}
+	}
+	for _, dir := range assetDirs(rels) {
+		if err := ws.root.Chmod(dir, assetDirMode); err != nil {
+			return ErrAttemptWorkspace
+		}
+	}
+	return ws.writeFile(tokenEnvName, []byte(attempt.EnvAttemptToken+"="+token+"\n"), tokenFileMode)
+}
+
+// assetDirs returns assets and every directory above an asset file.
+func assetDirs(rels []string) []string {
+	dirs := []string{assetsDirName}
+	for _, rel := range rels {
+		for parent := path.Dir(path.Join(assetsDirName, rel)); parent != assetsDirName; parent = path.Dir(parent) {
+			if !slices.Contains(dirs, parent) {
+				dirs = append(dirs, parent)
+			}
+		}
+	}
+	return dirs
+}
+
+func (ws *AttemptWorkspace) mkdirOwner(name string) error {
+	if err := ws.root.Mkdir(name, attemptDirMode); err != nil {
+		return ErrAttemptWorkspace
+	}
+	if err := ws.root.Chmod(name, attemptDirMode); err != nil {
+		return ErrAttemptWorkspace
+	}
+	return nil
+}
+
+func (ws *AttemptWorkspace) writeFile(name string, data []byte, mode fs.FileMode) error {
+	file, err := ws.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return ErrAttemptWorkspace
+	}
+	_, writeErr := file.Write(data)
+	closeErr := file.Close()
+	if writeErr != nil || closeErr != nil {
+		return ErrAttemptWorkspace
+	}
+	if err := ws.root.Chmod(name, mode); err != nil {
+		return ErrAttemptWorkspace
+	}
+	return nil
+}
+
+// SetLogger sets the logger for the quarantine record. A nil logger discards it.
+func (ws *AttemptWorkspace) SetLogger(logger *slog.Logger) {
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	ws.mu.Lock()
+	ws.logger = logger
+	ws.mu.Unlock()
+}
+
+// Mounts returns the four Sandboxed bind mounts: assets, staging, worker.sock and the resolved executable.
+func (ws *AttemptWorkspace) Mounts() []attempt.MountSpec {
+	return []attempt.MountSpec{
+		{Source: filepath.Join(ws.dir, assetsDirName), Target: attempt.ContainerAssetsDir, ReadOnly: true},
+		{Source: filepath.Join(ws.dir, stagingDirName), Target: attempt.ContainerStagingDir},
+		{Source: filepath.Join(ws.dir, ipcDirName, workerSocketName), Target: attempt.ContainerWorkerSocket},
+		{Source: ws.executable, Target: attempt.ContainerExecutable, ReadOnly: true},
+	}
+}
+
+// EnvFile returns the host path of token.env.
+func (ws *AttemptWorkspace) EnvFile() string {
+	return filepath.Join(ws.dir, tokenEnvName)
+}
+
+// IPCDir returns the host path of the owner-only IPC directory.
+func (ws *AttemptWorkspace) IPCDir() string {
+	return filepath.Join(ws.dir, ipcDirName)
+}
+
+// Inspect walks staging with Lstat after a verified removal and passes every entry to attempt.EvaluateStaging.
+// It never trusts a file list from the worker.
+func (ws *AttemptWorkspace) Inspect(
+	ctx context.Context, proof attempt.RemovalProof, policy attempt.StagingPolicy,
+) (attempt.StagingReport, error) {
+	if !proof.Valid() || proof.AttemptID() != ws.attemptID {
+		return attempt.StagingReport{}, attempt.ErrRemovalUnverified
+	}
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	if ws.root == nil {
+		return attempt.StagingReport{}, ErrAttemptWorkspace
+	}
+	entries, overflow, err := ws.walkStaging(ctx, policy)
+	if err != nil {
+		return attempt.StagingReport{}, err
+	}
+	report := attempt.EvaluateStaging(entries, policy)
+	if overflow && !slices.Contains(report.Violations, attempt.StagingViolationTooManyFiles) {
+		report.Violations = append(report.Violations, attempt.StagingViolationTooManyFiles)
+		report.OK, report.Quarantined = false, true
+	}
+	if report.Quarantined {
+		ws.logger.Warn(RecordStagingQuarantined, fieldAttemptID, ws.attemptID, fieldViolations, report.Violations)
+	}
+	return report, nil
+}
+
+func (ws *AttemptWorkspace) walkStaging(
+	ctx context.Context, policy attempt.StagingPolicy,
+) ([]attempt.StagingEntry, bool, error) {
+	var (
+		entries  []attempt.StagingEntry
+		overflow bool
+	)
+	walkErr := fs.WalkDir(ws.root.FS(), stagingDirName, func(name string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		if name == stagingDirName {
+			return nil
+		}
+		if len(entries) >= MaxStagingEntries {
+			overflow = true
+			return fs.SkipAll
+		}
+		entry, err := ws.stagingEntry(name, policy)
+		if err != nil {
+			return err
+		}
+		entries = append(entries, entry)
+		return skipTooDeep(d, entry, policy)
+	})
+	if walkErr != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, false, ctxErr
+		}
+		return nil, false, ErrStagingUnreadable
+	}
+	return entries, overflow, nil
+}
+
+// skipTooDeep stops at a directory that is already too deep. The directory itself carries the violation.
+func skipTooDeep(d fs.DirEntry, entry attempt.StagingEntry, policy attempt.StagingPolicy) error {
+	if d.IsDir() && strings.Count(entry.RelPath, "/") >= policy.MaxDepth {
+		return fs.SkipDir
+	}
+	return nil
+}
+
+func (ws *AttemptWorkspace) stagingEntry(name string, policy attempt.StagingPolicy) (attempt.StagingEntry, error) {
+	info, err := ws.root.Lstat(name)
+	if err != nil {
+		return attempt.StagingEntry{}, err
+	}
+	entry := attempt.StagingEntry{RelPath: strings.TrimPrefix(name, stagingDirName+"/"), Size: info.Size()}
+	links, ok := stagingLinks(info)
+	if !ok {
+		return attempt.StagingEntry{}, ErrStagingUnreadable
+	}
+	entry.Links = links
+	switch mode := info.Mode(); {
+	case mode.IsDir():
+		entry.Kind = attempt.EntryKindDir
+	case mode&fs.ModeSymlink != 0:
+		entry.Kind = attempt.EntryKindSymlink
+	case mode.IsRegular():
+		entry.Kind = attempt.EntryKindRegular
+		if links == 1 && info.Size() <= policy.MaxFileBytes {
+			if entry.SHA256, err = ws.digest(name, info, policy.MaxFileBytes); err != nil {
+				return attempt.StagingEntry{}, err
+			}
+		}
+	default:
+		entry.Kind = attempt.EntryKindSpecial
+	}
+	return entry, nil
+}
+
+func (ws *AttemptWorkspace) digest(name string, listed fs.FileInfo, limit int64) (string, error) {
+	file, err := ws.root.OpenFile(name, os.O_RDONLY|regularReadOpenFlags, 0)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = file.Close() }()
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(listed, opened) || !opened.Mode().IsRegular() {
+		return "", ErrStagingUnreadable
+	}
+	hash := sha256.New()
+	read, err := io.Copy(hash, io.LimitReader(file, limit+1))
+	if err != nil || read != listed.Size() {
+		return "", ErrStagingUnreadable
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+// Release removes token.env first. With keep it returns the directory for the operator, otherwise it removes the tree.
+func (ws *AttemptWorkspace) Release(keep bool) (string, error) {
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	if ws.root == nil {
+		return "", nil
+	}
+	var releaseErr error
+	if err := ws.root.Remove(tokenEnvName); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		releaseErr = err
+	}
+	if keep {
+		_ = ws.root.Close()
+		ws.root = nil
+		return ws.dir, releaseErr
+	}
+	ws.unlockTree()
+	_ = ws.root.Close()
+	ws.root = nil
+	if err := os.RemoveAll(ws.dir); err != nil && releaseErr == nil {
+		releaseErr = err
+	}
+	return "", releaseErr
+}
+
+// unlockTree gives the owner write access to every directory, so read-only or locked directories can be removed.
+func (ws *AttemptWorkspace) unlockTree() {
+	_ = fs.WalkDir(ws.root.FS(), ".", func(name string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			_ = ws.root.Chmod(name, attemptDirMode)
+		}
+		return nil
+	})
+}
