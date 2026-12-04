@@ -145,8 +145,9 @@ func TestDaemonEventInventory(t *testing.T) {
 	// These actions have no reference event to keep.
 	assertEveryDaemonEventAccounted(t, inv.Entries, []string{
 		daemon.EventControlRefused, broker.EventReadDenied, broker.EventRequestDenied,
-		broker.EventPortalActivated, broker.EventGrantIssued, broker.EventReadAllowed,
-		broker.EventReadCompleted, broker.EventReadFailed,
+		broker.EventPortalActivated, broker.EventPortalDeactivated,
+		broker.EventGrantIssued, broker.EventGrantRevoked,
+		broker.EventReadAllowed, broker.EventReadCompleted, broker.EventReadFailed,
 	})
 
 	coreL1, err := loadInventory("../../port/inventory/core-l1.json")

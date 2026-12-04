@@ -123,7 +123,9 @@ Protocol version `1` accepts these portal operations:
 | Operation | Request fields |
 | --- | --- |
 | `portal.activate` | `portal` |
+| `portal.deactivate` | `portal` |
 | `portal.grant.issue` | `portal` and optional `ttl_seconds` |
+| `portal.grant.revoke` | `grant_id` |
 | `portal.file.read` | `portal`, `grant_id`, and `path` |
 
 The daemon takes the UID from `SO_PEERCRED` before it reads the line. Portal requests

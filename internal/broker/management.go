@@ -19,7 +19,9 @@ const (
 	ReasonActivationFailed Reason = "activation_failed"
 
 	activateOp              = "portal.activate"
+	deactivateOp            = "portal.deactivate"
 	grantIssueOp            = "portal.grant.issue"
+	grantRevokeOp           = "portal.grant.revoke"
 	grantIDPrefix           = "grant-"
 	reasonBadRequest Reason = "bad_request"
 )
@@ -126,4 +128,73 @@ func (b *Broker) IssueGrant(ctx context.Context, uid uint32, alias string, secon
 		TraceID: audit.traceID, Portal: alias, Generation: grant.Generation,
 		GrantID: grant.ID, ExpiresAt: grant.ExpiresAt,
 	}
+}
+
+// Deactivate retires an active portal root first and then records the deactivation row.
+func (b *Broker) Deactivate(ctx context.Context, uid uint32, alias string) Reply {
+	audit, err := b.begin(uid, deactivateOp)
+	if err != nil {
+		return b.auditUnavailable("", EventPortalDeactivated)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	_, state := b.portalState(alias)
+	payload := b.scopedPayload(alias, state)
+	payload.Op = deactivateOp
+	if reason := portalConfigRefusal(state); reason != "" {
+		return b.denyManagement(ctx, audit, payload, reason)
+	}
+	if state.Active {
+		b.discardActivation(alias)
+		payload.Outcome = outcomeOK
+	} else {
+		payload.Outcome = outcomeUnchanged
+	}
+	if err := b.appendOutcome(ctx, audit, EventPortalDeactivated, payload); err != nil {
+		return b.auditUnavailable(audit.traceID, EventPortalDeactivated)
+	}
+	return Reply{TraceID: audit.traceID, Portal: alias, Generation: state.Generation}
+}
+
+// RevokeGrant marks a live peer-owned grant revoked first and then records the revocation row.
+func (b *Broker) RevokeGrant(ctx context.Context, uid uint32, grantID leaf.GrantID) Reply {
+	audit, err := b.begin(uid, grantRevokeOp)
+	if err != nil {
+		return b.auditUnavailable("", EventGrantRevoked)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	sc := contextForPeer(uid)
+	payload := portalPayload{PolicyRevision: b.cfg.Policy.Revision(), Op: grantRevokeOp}
+	grant := b.grants[grantID]
+	if !grant.Found || grant.Grant.ID == "" || grant.Grant.ID != grantID {
+		return b.denyManagement(ctx, audit, payload, ReasonGrantNotFound)
+	}
+	if grant.Grant.PrincipalID != sc.PrincipalID || grant.Grant.TenantID != sc.TenantID {
+		return b.denyManagement(ctx, audit, payload, ReasonPrincipalMismatch)
+	}
+	payload.Portal, payload.Generation, payload.GrantID = grant.Grant.Alias, grant.Grant.Generation, grant.Grant.ID
+	if grant.Revoked {
+		payload.Outcome = outcomeUnchanged
+	} else {
+		if !b.cfg.Clock().UTC().Before(grant.Grant.ExpiresAt) {
+			return b.denyManagement(ctx, audit, payload, ReasonGrantExpired)
+		}
+		grant.Revoked = true
+		b.grants[grantID] = grant
+		payload.Outcome = outcomeOK
+	}
+	if err := b.appendOutcome(ctx, audit, EventGrantRevoked, payload); err != nil {
+		return b.auditUnavailable(audit.traceID, EventGrantRevoked)
+	}
+	return Reply{TraceID: audit.traceID, GrantID: grant.Grant.ID}
+}
+
+func (b *Broker) denyManagement(ctx context.Context, audit portalAudit, payload portalPayload, reason Reason) Reply {
+	if ctx.Err() != nil {
+		return b.appendDenial(context.WithoutCancel(ctx), audit, EventRequestDenied, payload, ReasonCanceled)
+	}
+	return b.appendDenial(ctx, audit, EventRequestDenied, payload, reason)
 }

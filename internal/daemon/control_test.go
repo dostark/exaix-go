@@ -148,33 +148,53 @@ func TestValidatePortalReadPathByteBound(t *testing.T) {
 
 func TestDecodePortalManagementFields(t *testing.T) {
 	const activate = `{"v":1,"op":"portal.activate","portal":"docs"}`
+	const deactivate = `{"v":1,"op":"portal.deactivate","portal":"docs"}`
 	const issue = `{"v":1,"op":"portal.grant.issue","portal":"docs"}`
-	for _, line := range []string{activate, issue} {
+	const revoke = `{"v":1,"op":"portal.grant.revoke","grant_id":"grant-1"}`
+	for _, line := range []string{activate, deactivate, issue} {
 		if got, ok := DecodeControlRequest([]byte(line)); !ok || got.Portal != "docs" || got.TTLSeconds != nil {
 			t.Errorf("decode %s: got %+v, %t", line, got, ok)
 		}
+	}
+	if got, ok := DecodeControlRequest([]byte(revoke)); !ok || got.GrantID != "grant-1" || got.Portal != "" {
+		t.Errorf("decode %s: got %+v, %t", revoke, got, ok)
 	}
 	maximumTTL := strings.TrimSuffix(issue, "}") + `,"ttl_seconds":3600}`
 	got, maxOK := DecodeControlRequest([]byte(maximumTTL))
 	if !maxOK || got.TTLSeconds == nil || *got.TTLSeconds != 3600 {
 		t.Errorf("maximum TTL decode: %+v, %t", got, maxOK)
 	}
+	assertRejectedPortalManagementLines(t, activate, deactivate, issue, revoke)
+	for _, op := range []string{"portal.grant.issue", "portal.grant.revoke", "portal.deactivate"} {
+		rejected := `{"op":"` + op + `","tenant":"claimed"}`
+		if gotOp, projected := RejectedPortalOp([]byte(rejected)); !projected || gotOp != op {
+			t.Errorf("rejection projection for %s: %q, %t", op, gotOp, projected)
+		}
+	}
+}
+
+func assertRejectedPortalManagementLines(t *testing.T, activate, deactivate, issue, revoke string) {
+	t.Helper()
 	for _, line := range []string{
 		strings.TrimSuffix(activate, "}") + `,"ttl_seconds":null}`,
 		strings.TrimSuffix(activate, "}") + `,"path":"x"}`,
+		strings.TrimSuffix(deactivate, "}") + `,"ttl_seconds":10}`,
+		strings.TrimSuffix(deactivate, "}") + `,"grant_id":"grant-1"}`,
 		strings.TrimSuffix(issue, "}") + `,"ttl_seconds":3601}`,
 		strings.TrimSuffix(issue, "}") + `,"ttl_seconds":0}`,
 		strings.TrimSuffix(issue, "}") + `,"ttl_seconds":null}`,
 		strings.TrimSuffix(issue, "}") + `,"ttl_seconds":18446744073709551616}`,
 		strings.TrimSuffix(issue, "}") + `,"grant_id":null}`,
+		strings.TrimSuffix(revoke, "}") + `,"portal":"docs"}`,
+		strings.TrimSuffix(revoke, "}") + `,"ttl_seconds":10}`,
 		`{"v":1,"op":"portal.activate"}`,
+		`{"v":1,"op":"portal.deactivate"}`,
+		`{"v":1,"op":"portal.grant.revoke"}`,
+		`{"v":1,"op":"portal.grant.revoke","grant_id":""}`,
+		`{"v":1,"op":"portal.grant.revoke","grant_id":null}`,
 	} {
 		if got, ok := DecodeControlRequest([]byte(line)); ok {
 			t.Errorf("accepted %s as %+v", line, got)
 		}
-	}
-	const rejected = `{"op":"portal.grant.issue","tenant":"claimed"}`
-	if op, projected := RejectedPortalOp([]byte(rejected)); !projected || op != "portal.grant.issue" {
-		t.Errorf("rejection projection: %q, %t", op, projected)
 	}
 }

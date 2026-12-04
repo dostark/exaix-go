@@ -24,7 +24,9 @@ const (
 		"       " + daemonStopSyntax + "\n" +
 		"       " + portalReadSyntax + "\n" +
 		"       " + portalActivateSyntax + "\n" +
+		"       " + portalDeactivateSyntax + "\n" +
 		"       " + portalGrantIssueSyntax + "\n" +
+		"       " + portalGrantRevokeSyntax + "\n" +
 		"       exaix exactl config check-file <path>\n" +
 		"       " + configGetSyntax + "\n" +
 		"       " + configHistorySyntax + "\n" +

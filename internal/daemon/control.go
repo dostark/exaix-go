@@ -20,13 +20,15 @@ import (
 const (
 	ControlProtocolVersion = 1
 
-	ControlOpStatus           = "status"
-	ControlOpStop             = "stop"
-	ControlOpUnauthorized     = "connect"
-	ControlOpPortalRead       = "portal.file.read"
-	ControlOpPortalActivate   = "portal.activate"
-	ControlOpPortalGrantIssue = "portal.grant.issue"
-	ControlOpUnknownPortal    = "unknown"
+	ControlOpStatus            = "status"
+	ControlOpStop              = "stop"
+	ControlOpUnauthorized      = "connect"
+	ControlOpPortalRead        = "portal.file.read"
+	ControlOpPortalActivate    = "portal.activate"
+	ControlOpPortalDeactivate  = "portal.deactivate"
+	ControlOpPortalGrantIssue  = "portal.grant.issue"
+	ControlOpPortalGrantRevoke = "portal.grant.revoke"
+	ControlOpUnknownPortal     = "unknown"
 
 	PortalControlDeadline = 10 * time.Second
 
@@ -103,8 +105,8 @@ type ControlResponse struct {
 
 // PortalResult holds the acknowledged values for a successful portal operation.
 type PortalResult struct {
-	Portal     string  `json:"portal"`
-	Generation uint64  `json:"generation"`
+	Portal     string  `json:"portal,omitempty"`
+	Generation *uint64 `json:"generation,omitempty"`
 	GrantID    string  `json:"grant_id,omitempty"`
 	ExpiresAt  string  `json:"expires_at,omitempty"`
 	Size       *int    `json:"size,omitempty"`
@@ -134,8 +136,10 @@ func DecodeControlRequest(line []byte) (ControlRequest, bool) {
 		return decodeDaemonControl(fields)
 	case ControlOpPortalRead:
 		return decodePortalRead(fields)
-	case ControlOpPortalActivate, ControlOpPortalGrantIssue:
+	case ControlOpPortalActivate, ControlOpPortalDeactivate, ControlOpPortalGrantIssue:
 		return decodePortalManagement(fields)
+	case ControlOpPortalGrantRevoke:
+		return decodePortalGrantRevoke(fields)
 	default:
 		return ControlRequest{}, false
 	}
@@ -187,10 +191,20 @@ func decodePortalManagement(fields controlFields) (ControlRequest, bool) {
 	return req, true
 }
 
+func decodePortalGrantRevoke(fields controlFields) (ControlRequest, bool) {
+	req := ControlRequest{Version: fields.Version, Op: fields.Op}
+	if len(fields.InstanceID)+len(fields.Portal)+len(fields.Path)+len(fields.TTLSeconds) != 0 ||
+		jsonv2.Unmarshal(fields.GrantID, &req.GrantID) != nil || req.GrantID == "" {
+		return ControlRequest{}, false
+	}
+	return req, true
+}
+
 // IsPortalControlOp reports whether the daemon recognizes an operation as a portal command.
 func IsPortalControlOp(op string) bool {
 	switch op {
-	case ControlOpPortalRead, ControlOpPortalActivate, ControlOpPortalGrantIssue:
+	case ControlOpPortalRead, ControlOpPortalActivate, ControlOpPortalDeactivate,
+		ControlOpPortalGrantIssue, ControlOpPortalGrantRevoke:
 		return true
 	default:
 		return false

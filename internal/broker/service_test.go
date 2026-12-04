@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
@@ -120,6 +122,7 @@ type portalRootProbe struct {
 	active map[string]uint64
 	held   bool
 	reads  int
+	onHold func()
 }
 
 func (p *portalRootProbe) Activate(alias string, generation uint64, _ string) error {
@@ -145,6 +148,9 @@ func (p *portalRootProbe) Reader(alias string, generation uint64) (PortalReader,
 func (p *portalRootProbe) Hold(ctx context.Context, fn func(ReadFunc) error) error {
 	p.held = true
 	defer func() { p.held = false }()
+	if p.onHold != nil {
+		p.onHold()
+	}
 	return fn(func(context.Context, string) ([]byte, error) {
 		p.reads++
 		return []byte("content"), ctx.Err()
@@ -152,6 +158,7 @@ func (p *portalRootProbe) Hold(ctx context.Context, fn func(ReadFunc) error) err
 }
 
 type portalJournalProbe struct {
+	mu          sync.Mutex
 	inputs      []l1.JournalInput
 	root        *portalRootProbe
 	badReceipt  bool
@@ -163,6 +170,8 @@ type portalJournalProbe struct {
 }
 
 func (j *portalJournalProbe) AppendInputs(_ context.Context, rows []l1.JournalInput) (l1.JournalAck, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
 	if rows[0].ActionType == j.txFail {
 		return l1.JournalAck{}, errors.New("append failed")
 	}
@@ -176,6 +185,8 @@ func (j *portalJournalProbe) AppendInputs(_ context.Context, rows []l1.JournalIn
 func (j *portalJournalProbe) Append(
 	_ context.Context, record l1.JournalActivity, op string,
 ) (l1.AuditReceipt, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
 	j.permitCalls++
 	if !j.root.held {
 		return l1.AuditReceipt{}, errors.New("permit outside root lease")
@@ -198,12 +209,14 @@ type managementFixture struct {
 	roots   *portalRootProbe
 	journal *portalJournalProbe
 	now     time.Time
+	log     bytes.Buffer
 }
 
 func newManagementFixture(t *testing.T, portals []schemas.PortalPermissions) *managementFixture {
 	t.Helper()
 	f := &managementFixture{roots: &portalRootProbe{}, now: time.Unix(100, 0).UTC()}
 	f.journal = &portalJournalProbe{root: f.roots}
+	var seqMu sync.Mutex
 	sequence := 0
 	if portals == nil {
 		portals = []schemas.PortalPermissions{{Alias: "docs", TargetPath: "/private/target"}}
@@ -213,9 +226,12 @@ func newManagementFixture(t *testing.T, portals []schemas.PortalPermissions) *ma
 		InstanceID: "inst-1", Portals: portals, Roots: f.roots, Journal: f.journal, Policy: newReadFixture(t).policy,
 		Clock: func() time.Time { return f.now },
 		NewID: func() (string, error) {
+			seqMu.Lock()
+			defer seqMu.Unlock()
 			sequence++
 			return fmt.Sprintf("id-%d", sequence), nil
 		},
+		Logger: slog.New(slog.NewJSONHandler(&f.log, nil)),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -361,5 +377,221 @@ func TestBrokerChecksExpiryAgainAtPermitLease(t *testing.T) {
 	}
 	if len(f.journal.inputs) != 3 || f.journal.inputs[2].ActionType != "broker.portal.read.denied" {
 		t.Fatalf("expected the final authorization to journal a refusal: %+v", f.journal.inputs)
+	}
+}
+
+func TestBrokerLeaseSerializesAuthorityChanges(t *testing.T) {
+	cases := []struct {
+		name   string
+		change func(context.Context, *Broker, Reply) Reply
+		reason Reason
+	}{
+		{"revoke", func(ctx context.Context, b *Broker, g Reply) Reply {
+			return b.RevokeGrant(ctx, 42, g.GrantID)
+		}, ReasonGrantRevoked},
+		{"deactivate", func(ctx context.Context, b *Broker, _ Reply) Reply {
+			return b.Deactivate(ctx, 42, "docs")
+		}, ReasonPortalInactive},
+		{"reactivate", func(ctx context.Context, b *Broker, _ Reply) Reply {
+			return b.Activate(ctx, 42, "docs")
+		}, ReasonStaleGeneration},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name+"_before_lease", func(t *testing.T) {
+			assertChangeBeforeLeaseRefusesRead(t, tc.change, tc.reason)
+		})
+		t.Run(tc.name+"_waits_for_inflight_read", func(t *testing.T) {
+			assertConcurrentChangeWaitsForRead(t, tc.change, tc.reason)
+		})
+	}
+}
+
+func assertChangeBeforeLeaseRefusesRead(
+	t *testing.T, change func(context.Context, *Broker, Reply) Reply, want Reason,
+) {
+	t.Helper()
+	f := newManagementFixture(t, nil)
+	mustPortalReply(t, f.broker.Activate(t.Context(), 42, "docs"))
+	grant := mustPortalReply(t, f.broker.IssueGrant(t.Context(), 42, "docs", nil))
+
+	baseNewID := f.broker.cfg.NewID
+	readsSeen := 0
+	f.broker.cfg.NewID = func() (string, error) {
+		readsSeen++
+		if readsSeen == 2 {
+			f.broker.cfg.NewID = baseNewID
+			mustPortalReply(t, change(t.Context(), f.broker, grant))
+		}
+		return baseNewID()
+	}
+	req := refusalReadRequest()
+	req.GrantID = grant.GrantID
+	reply := f.broker.Read(t.Context(), 42, req)
+	if reply.Reason != want || reply.Content != nil || f.journal.permitCalls != 0 || f.roots.reads != 0 {
+		t.Fatalf("got %+v, want %q with 0 permits (%d) and 0 reads (%d)",
+			reply, want, f.journal.permitCalls, f.roots.reads)
+	}
+}
+
+func assertConcurrentChangeWaitsForRead(
+	t *testing.T, change func(context.Context, *Broker, Reply) Reply, want Reason,
+) {
+	t.Helper()
+	f := newManagementFixture(t, nil)
+	mustPortalReply(t, f.broker.Activate(t.Context(), 42, "docs"))
+	grant := mustPortalReply(t, f.broker.IssueGrant(t.Context(), 42, "docs", nil))
+
+	inHold := make(chan struct{})
+	releaseHold := make(chan struct{})
+	changeBegan := make(chan struct{})
+	changeDone := make(chan Reply, 1)
+
+	f.roots.onHold = func() {
+		close(inHold)
+		<-releaseHold
+	}
+	baseNewID := f.broker.cfg.NewID
+	var idMu sync.Mutex
+	watchChange := false
+	f.broker.cfg.NewID = func() (string, error) {
+		idMu.Lock()
+		notify := watchChange
+		watchChange = false
+		id, err := baseNewID()
+		idMu.Unlock()
+		if notify {
+			close(changeBegan)
+		}
+		return id, err
+	}
+
+	readDone := make(chan Reply, 1)
+	req := refusalReadRequest()
+	req.GrantID = grant.GrantID
+	go func() { readDone <- f.broker.Read(t.Context(), 42, req) }()
+	<-inHold
+
+	idMu.Lock()
+	watchChange = true
+	idMu.Unlock()
+	go func() { changeDone <- change(t.Context(), f.broker, grant) }()
+	<-changeBegan
+
+	select {
+	case got := <-changeDone:
+		t.Fatalf("authority change completed while read held lease: %+v", got)
+	default:
+	}
+	close(releaseHold)
+
+	readReply := <-readDone
+	if string(readReply.Content) != "content" || readReply.Reason != "" {
+		t.Fatalf("in-flight read failed: %+v", readReply)
+	}
+	mustPortalReply(t, <-changeDone)
+	f.roots.onHold = nil
+	after := f.broker.Read(t.Context(), 42, req)
+	if after.Reason != want || after.Content != nil || f.roots.reads != 1 {
+		t.Fatalf("after change got %+v with %d reads, want %q and 1 total read", after, f.roots.reads, want)
+	}
+}
+
+func TestBrokerRevokeAndDeactivateTakeEffectWhenJournalFails(t *testing.T) {
+	assertRevokePersistsAcrossJournalFailure(t)
+	assertDeactivatePersistsAcrossJournalFailure(t)
+	assertRevokeAndDeactivateRefusals(t)
+}
+
+func assertRevokePersistsAcrossJournalFailure(t *testing.T) {
+	t.Helper()
+	f := newManagementFixture(t, nil)
+	mustPortalReply(t, f.broker.Activate(t.Context(), 42, "docs"))
+	grant := mustPortalReply(t, f.broker.IssueGrant(t.Context(), 42, "docs", nil))
+
+	f.journal.txFail = EventGrantRevoked
+	failed := f.broker.RevokeGrant(t.Context(), 42, grant.GrantID)
+	if failed.Reason != ReasonAuditUnavailable {
+		t.Fatalf("failed revoke journal: got %+v, want audit_unavailable", failed)
+	}
+	assertLogFields(t, f.log.String(),
+		`"msg":"broker.audit.degraded"`, `"action":"broker.grant.revoked"`, `"reason":"audit_unavailable"`,
+	)
+	f.journal.txFail = ""
+	req := refusalReadRequest()
+	req.GrantID = grant.GrantID
+	denied := f.broker.Read(t.Context(), 42, req)
+	if denied.Reason != ReasonGrantRevoked || f.journal.permitCalls != 0 || f.roots.reads != 0 {
+		t.Fatalf("read after failed revoke journal: %+v permits=%d reads=%d",
+			denied, f.journal.permitCalls, f.roots.reads)
+	}
+	repeat := mustPortalReply(t, f.broker.RevokeGrant(t.Context(), 42, grant.GrantID))
+	if repeat.GrantID != grant.GrantID {
+		t.Fatalf("repeat revoke grant ID = %q, want %q", repeat.GrantID, grant.GrantID)
+	}
+	last := f.journal.inputs[len(f.journal.inputs)-1]
+	if last.ActionType != EventGrantRevoked || !bytes.Contains(last.Payload, []byte(`"outcome":"unchanged"`)) {
+		t.Fatalf("repeat revoke row: %+v payload=%s", last, last.Payload)
+	}
+}
+
+func assertDeactivatePersistsAcrossJournalFailure(t *testing.T) {
+	t.Helper()
+	f := newManagementFixture(t, nil)
+	mustPortalReply(t, f.broker.Activate(t.Context(), 42, "docs"))
+	grant := mustPortalReply(t, f.broker.IssueGrant(t.Context(), 42, "docs", nil))
+
+	f.journal.txNoAck = EventPortalDeactivated
+	failed := f.broker.Deactivate(t.Context(), 42, "docs")
+	if failed.Reason != ReasonAuditUnavailable || len(f.roots.active) != 0 {
+		t.Fatalf("unacknowledged deactivate: %+v roots=%+v", failed, f.roots.active)
+	}
+	assertLogFields(t, f.log.String(),
+		`"msg":"broker.audit.degraded"`, `"action":"broker.portal.deactivated"`, `"reason":"audit_unavailable"`,
+	)
+	f.journal.txNoAck = ""
+	req := refusalReadRequest()
+	req.GrantID = grant.GrantID
+	denied := f.broker.Read(t.Context(), 42, req)
+	if denied.Reason != ReasonPortalInactive || f.journal.permitCalls != 0 || f.roots.reads != 0 {
+		t.Fatalf("read after deactivate: %+v permits=%d reads=%d", denied, f.journal.permitCalls, f.roots.reads)
+	}
+	repeat := mustPortalReply(t, f.broker.Deactivate(t.Context(), 42, "docs"))
+	if repeat.Portal != "docs" || repeat.Generation != 0 {
+		t.Fatalf("repeat deactivate = %+v, want docs generation 0", repeat)
+	}
+	last := f.journal.inputs[len(f.journal.inputs)-1]
+	if last.ActionType != EventPortalDeactivated || !bytes.Contains(last.Payload, []byte(`"outcome":"unchanged"`)) {
+		t.Fatalf("repeat deactivate row: %+v payload=%s", last, last.Payload)
+	}
+}
+
+func assertRevokeAndDeactivateRefusals(t *testing.T) {
+	t.Helper()
+	f := newManagementFixture(t, []schemas.PortalPermissions{
+		{Alias: "docs", TargetPath: "/private/target"},
+		{
+			Alias: "write-only", TargetPath: "/private/target",
+			Operations: []leaf.PortalOperation{leaf.PortalOperationWrite},
+		},
+	})
+	mustPortalReply(t, f.broker.Activate(t.Context(), 42, "docs"))
+	ttl := int64(1)
+	grant := mustPortalReply(t, f.broker.IssueGrant(t.Context(), 42, "docs", &ttl))
+
+	if got := f.broker.RevokeGrant(t.Context(), 42, "grant-absent"); got.Reason != ReasonGrantNotFound {
+		t.Errorf("unknown grant: %+v", got)
+	}
+	if got := f.broker.RevokeGrant(t.Context(), 99, grant.GrantID); got.Reason != ReasonPrincipalMismatch {
+		t.Errorf("wrong peer: %+v", got)
+	}
+	f.now = f.now.Add(time.Second)
+	if got := f.broker.RevokeGrant(t.Context(), 42, grant.GrantID); got.Reason != ReasonGrantExpired {
+		t.Errorf("expired grant: %+v", got)
+	}
+	if got := f.broker.Deactivate(t.Context(), 42, "unknown"); got.Reason != ReasonUnknownPortal {
+		t.Errorf("unknown portal: %+v", got)
+	}
+	if got := f.broker.Deactivate(t.Context(), 42, "write-only"); got.Reason != ReasonPortalIneligible {
+		t.Errorf("ineligible portal: %+v", got)
 	}
 }

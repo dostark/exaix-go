@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -398,6 +399,150 @@ func TestPortalGrantIssueRejectsOutOfRangeTTL(t *testing.T) {
 		if code := run(args, &stdout, &stderr); code != wantUsage || stdout.Len() != 0 ||
 			!strings.HasPrefix(stderr.String(), "usage: exaix exactl portal grant issue ") {
 			t.Errorf("TTL %q: code=%d stdout=%q stderr=%q", raw, code, stdout.String(), stderr.String())
+		}
+	}
+}
+
+func TestPortalReadEndToEndAndRevocation(t *testing.T) {
+	d := startPortalDaemon(t)
+	defer d.stop()
+	grant := d.grant(t)
+	ok := d.run(t, "read", portalReadAlias, portalReadFile, "--grant", grant.GrantID)
+	if ok.code != wantOK || ok.stdout != portalTestContent || ok.stderr != "" {
+		t.Fatalf("initial read: %+v", ok)
+	}
+	revoked := d.run(t, "grant", "revoke", grant.GrantID)
+	wantText := "Grant: " + grant.GrantID + "\nStatus: revoked\n"
+	if revoked.code != wantOK || revoked.stdout != wantText || revoked.stderr != "" {
+		t.Fatalf("revoke text: %+v, want %q", revoked, wantText)
+	}
+	assertBrokerRefusal(t, d.run(t, "read", portalReadAlias, portalReadFile, "--grant", grant.GrantID), "grant_revoked")
+	assertRevokeJSONResult(t, d.run(t, "grant", "revoke", grant.GrantID, "-o", "json"), grant.GrantID)
+
+	rows := portalActivityRows(t, d)
+	if len(rows) != 7 || rows[4].ActionType != "broker.grant.revoked" ||
+		rows[5].ActionType != "broker.portal.read.denied" || rows[6].ActionType != "broker.grant.revoked" {
+		t.Fatalf("unexpected revoke row sequence: %+v", rows)
+	}
+	assertPortalRowOutcome(t, rows[4], "ok", "")
+	assertPortalRowOutcome(t, rows[5], "denied", "grant_revoked")
+	assertPortalRowOutcome(t, rows[6], "unchanged", "")
+}
+
+func assertRevokeJSONResult(t *testing.T, got result, wantGrantID string) {
+	t.Helper()
+	if got.code != wantOK || got.stderr != "" {
+		t.Fatalf("revoke JSON command: %+v", got)
+	}
+	var out struct {
+		GrantID string `json:"grant_id"`
+		Status  string `json:"status"`
+	}
+	if err := json.Unmarshal([]byte(got.stdout), &out); err != nil ||
+		out.GrantID != wantGrantID || out.Status != "revoked" {
+		t.Fatalf("revoke JSON %q: %v (%+v)", got.stdout, err, out)
+	}
+}
+
+func assertPortalRowOutcome(t *testing.T, row daemonActivityRow, wantOutcome, wantReason string) {
+	t.Helper()
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload["outcome"] != wantOutcome || payload["reason"] != wantReason {
+		t.Fatalf("row %s got outcome=%v reason=%v, want %q / %q",
+			row.ActionType, payload["outcome"], payload["reason"], wantOutcome, wantReason)
+	}
+}
+
+func TestPortalReadDeniedAfterGenerationAdvance(t *testing.T) {
+	d := startPortalDaemon(t)
+	defer d.stop()
+	firstGrant := d.grant(t)
+
+	next := mustPortalResult(t, d.run(t, "activate", portalReadAlias, "-o", "json"))
+	if next.Generation != 2 {
+		t.Fatalf("re-activate generation = %d, want 2", next.Generation)
+	}
+	assertBrokerRefusal(
+		t, d.run(t, "read", portalReadAlias, portalReadFile, "--grant", firstGrant.GrantID), "stale_generation",
+	)
+
+	secondGrant := mustPortalResult(t, d.run(t, "grant", "issue", portalReadAlias, "-o", "json"))
+	if ok := d.run(t, "read", portalReadAlias, portalReadFile, "--grant", secondGrant.GrantID); ok.code != wantOK ||
+		ok.stdout != portalTestContent {
+		t.Fatalf("generation 2 read: %+v", ok)
+	}
+
+	deactivated := d.run(t, "deactivate", portalReadAlias)
+	if deactivated.code != wantOK || deactivated.stdout != "Portal: docs\nGeneration: 2\n" || deactivated.stderr != "" {
+		t.Fatalf("deactivate text: %+v", deactivated)
+	}
+	assertBrokerRefusal(
+		t, d.run(t, "read", portalReadAlias, portalReadFile, "--grant", secondGrant.GrantID), "portal_inactive",
+	)
+
+	repeat := mustPortalResult(t, d.run(t, "deactivate", portalReadAlias, "-o", "json"))
+	if repeat.Portal != portalReadAlias || repeat.Generation != 0 {
+		t.Fatalf("repeat deactivate: %+v", repeat)
+	}
+	rows := portalActivityRows(t, d)
+	assertPortalRowOutcome(t, rows[3], "denied", "stale_generation")
+	assertPortalRowOutcome(t, rows[7], "ok", "")
+	assertPortalRowOutcome(t, rows[8], "denied", "portal_inactive")
+	assertPortalRowOutcome(t, rows[9], "unchanged", "")
+}
+
+func TestPortalGrantsDoNotSurviveRestart(t *testing.T) {
+	d := startPortalDaemon(t)
+	stopped := false
+	defer func() {
+		if !stopped {
+			d.stop()
+		}
+	}()
+	grant := d.grant(t)
+	if ok := d.run(t, "read", portalReadAlias, portalReadFile, "--grant", grant.GrantID); ok.code != wantOK {
+		t.Fatalf("read before restart: %+v", ok)
+	}
+	stopOut := runExaix(t, d.binary, "exactl", "daemon", "stop", "--config", d.config)
+	if stopOut.code != wantOK {
+		t.Fatalf("daemon stop: %+v", stopOut)
+	}
+	d.stop()
+	stopped = true
+
+	beforeRows := len(readDaemonActivityRows(t, d.journal))
+	proc, scanner := startDaemonProcess(t, d.binary, "--config", d.config)
+	defer stopDaemonProcess(t, proc, scanner)
+	if len(waitForDaemonStarting(t, scanner)) == 0 {
+		t.Fatal("restarted daemon did not log startup")
+	}
+	ready := runExaix(t, d.binary, "exactl", "log", "wait", "--db", d.journal, "--event", "daemon.ready",
+		"--since-rowid", strconv.Itoa(beforeRows), "--timeout", "10")
+	if ready.code != wantOK {
+		t.Fatalf("restarted daemon readiness: %+v", ready)
+	}
+	assertBrokerRefusal(
+		t, d.run(t, "read", portalReadAlias, portalReadFile, "--grant", grant.GrantID), "grant_not_found",
+	)
+	assertBrokerRefusal(t, d.run(t, "grant", "revoke", grant.GrantID), "grant_not_found")
+}
+
+func TestPortalRevokeAndDeactivateRejectMalformedArgs(t *testing.T) {
+	for _, args := range [][]string{
+		{"exactl", "portal", "deactivate"},
+		{"exactl", "portal", "deactivate", "docs", "extra"},
+		{"exactl", "portal", "deactivate", "docs", "--ttl", "10"},
+		{"exactl", "portal", "grant", "revoke"},
+		{"exactl", "portal", "grant", "revoke", "--grant", "grant-1"},
+		{"exactl", "portal", "grant", "revoke", "grant-1", "--ttl", "10"},
+	} {
+		var stdout, stderr strings.Builder
+		if code := run(args, &stdout, &stderr); code != wantUsage || stdout.Len() != 0 ||
+			!strings.HasPrefix(stderr.String(), "usage: exaix exactl portal ") {
+			t.Errorf("args %v: code=%d stdout=%q stderr=%q", args, code, stdout.String(), stderr.String())
 		}
 	}
 }

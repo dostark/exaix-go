@@ -18,8 +18,12 @@ const (
 	EventRequestDenied = "broker.portal.request.denied"
 	// EventPortalActivated records an acknowledged portal activation.
 	EventPortalActivated = "broker.portal.activated"
+	// EventPortalDeactivated records a portal deactivation.
+	EventPortalDeactivated = "broker.portal.deactivated"
 	// EventGrantIssued records an acknowledged portal grant.
 	EventGrantIssued = "broker.grant.issued"
+	// EventGrantRevoked records a grant revocation.
+	EventGrantRevoked = "broker.grant.revoked"
 	// EventReadAllowed is the committed permit for one read.
 	EventReadAllowed = "broker.portal.read.allowed"
 	// EventReadCompleted records the bytes made available after the permit.
@@ -37,6 +41,7 @@ const (
 	recordBrokerRefused       = "broker.request.refused"
 	outcomeDenied             = "denied"
 	outcomeOK                 = "ok"
+	outcomeUnchanged          = "unchanged"
 	outcomeAllowed            = "allowed"
 	outcomeCompleted          = "completed"
 	outcomeFailed             = "failed"

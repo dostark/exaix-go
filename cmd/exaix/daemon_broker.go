@@ -45,8 +45,12 @@ func (a *daemonPortalAdapter) HandlePortal(ctx context.Context, req daemon.Contr
 	switch req.Op {
 	case daemon.ControlOpPortalActivate:
 		reply = a.broker.Activate(ctx, req.Peer.UID, req.Portal)
+	case daemon.ControlOpPortalDeactivate:
+		reply = a.broker.Deactivate(ctx, req.Peer.UID, req.Portal)
 	case daemon.ControlOpPortalGrantIssue:
 		reply = a.broker.IssueGrant(ctx, req.Peer.UID, req.Portal, req.TTLSeconds)
+	case daemon.ControlOpPortalGrantRevoke:
+		reply = a.broker.RevokeGrant(ctx, req.Peer.UID, leaf.GrantID(req.GrantID))
 	case daemon.ControlOpPortalRead:
 		reply = a.broker.Read(ctx, req.Peer.UID, broker.ReadRequest{
 			Alias: req.Portal, GrantID: leaf.GrantID(req.GrantID), Path: req.Path, Action: leaf.ActionKindRead,
@@ -71,8 +75,13 @@ func portalControlReply(op string, reply broker.Reply) daemon.ControlResponse {
 		return resp
 	}
 	resp.OK = true
+	if op == daemon.ControlOpPortalGrantRevoke {
+		resp.Result = &daemon.PortalResult{GrantID: string(reply.GrantID)}
+		return resp
+	}
+	gen := reply.Generation
 	resp.Result = &daemon.PortalResult{
-		Portal: reply.Portal, Generation: reply.Generation, GrantID: string(reply.GrantID),
+		Portal: reply.Portal, Generation: &gen, GrantID: string(reply.GrantID),
 	}
 	switch op {
 	case daemon.ControlOpPortalGrantIssue:

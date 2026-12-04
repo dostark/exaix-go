@@ -509,7 +509,8 @@ func (s *service) HandleControl(ctx context.Context, req ControlRequest) Control
 		return ControlResponse{Version: ControlProtocolVersion, OK: true, Status: &snap}
 	case ControlOpStop:
 		return s.handleStop(ctx, req.InstanceID)
-	case ControlOpPortalRead, ControlOpPortalActivate, ControlOpPortalGrantIssue:
+	case ControlOpPortalRead, ControlOpPortalActivate, ControlOpPortalDeactivate,
+		ControlOpPortalGrantIssue, ControlOpPortalGrantRevoke:
 		if refusal, refused := s.portalStateRefusal(ctx, req.Op); refused {
 			return refusal
 		}

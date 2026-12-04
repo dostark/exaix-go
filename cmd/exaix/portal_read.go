@@ -17,14 +17,17 @@ import (
 )
 
 const (
-	portalCommonOptions    = " [--config <path>] [-o <text|json>]"
-	portalReadSyntax       = "exaix exactl portal read <alias> <rel-path> --grant <grant-id>" + portalCommonOptions
-	portalActivateSyntax   = "exaix exactl portal activate <alias>" + portalCommonOptions
-	portalGrantIssueSyntax = "exaix exactl portal grant issue <alias> [--ttl <sec>]" + portalCommonOptions
-	portalErrorPrefix      = "broker error: "
-	portalWord             = "portal"
-	portalGrantFlag        = "--grant"
-	portalTTLFlag          = "--ttl"
+	portalCommonOptions     = " [--config <path>] [-o <text|json>]"
+	portalReadSyntax        = "exaix exactl portal read <alias> <rel-path> --grant <grant-id>" + portalCommonOptions
+	portalActivateSyntax    = "exaix exactl portal activate <alias>" + portalCommonOptions
+	portalDeactivateSyntax  = "exaix exactl portal deactivate <alias>" + portalCommonOptions
+	portalGrantIssueSyntax  = "exaix exactl portal grant issue <alias> [--ttl <sec>]" + portalCommonOptions
+	portalGrantRevokeSyntax = "exaix exactl portal grant revoke <grant-id>" + portalCommonOptions
+	portalErrorPrefix       = "broker error: "
+	portalWord              = "portal"
+	portalGrantFlag         = "--grant"
+	portalTTLFlag           = "--ttl"
+	portalRevokedStatus     = "revoked"
 )
 
 type portalOptions struct {
@@ -36,7 +39,11 @@ func portalReadWords() []string { return []string{exactlWord, portalWord, "read"
 
 func portalActivateWords() []string { return []string{exactlWord, portalWord, "activate"} }
 
+func portalDeactivateWords() []string { return []string{exactlWord, portalWord, "deactivate"} }
+
 func portalGrantIssueWords() []string { return []string{exactlWord, portalWord, "grant", "issue"} }
+
+func portalGrantRevokeWords() []string { return []string{exactlWord, portalWord, "grant", "revoke"} }
 
 func runPortal(args []string, stdout, stderr io.Writer) (code int, handled bool) {
 	switch {
@@ -44,8 +51,12 @@ func runPortal(args []string, stdout, stderr io.Writer) (code int, handled bool)
 		return runPortalRead(args[len(portalReadWords()):], stdout, stderr), true
 	case hasPortalWords(args, portalActivateWords()):
 		return runPortalActivate(args[len(portalActivateWords()):], stdout, stderr), true
+	case hasPortalWords(args, portalDeactivateWords()):
+		return runPortalDeactivate(args[len(portalDeactivateWords()):], stdout, stderr), true
 	case hasPortalWords(args, portalGrantIssueWords()):
 		return runPortalGrantIssue(args[len(portalGrantIssueWords()):], stdout, stderr), true
+	case hasPortalWords(args, portalGrantRevokeWords()):
+		return runPortalGrantRevoke(args[len(portalGrantRevokeWords()):], stdout, stderr), true
 	default:
 		return 0, false
 	}
@@ -59,7 +70,12 @@ func parsePortalOptions(args []string, op string) (portalOptions, bool) {
 	if len(args) == 0 || args[0] == "" || strings.HasPrefix(args[0], "-") {
 		return portalOptions{}, false
 	}
-	opts := portalOptions{request: daemon.ControlRequest{Op: op, Portal: args[0]}}
+	opts := portalOptions{request: daemon.ControlRequest{Op: op}}
+	if op == daemon.ControlOpPortalGrantRevoke {
+		opts.request.GrantID = args[0]
+	} else {
+		opts.request.Portal = args[0]
+	}
 	args = args[1:]
 	if op == daemon.ControlOpPortalRead {
 		if len(args) == 0 || !daemon.ValidPortalReadPath(args[0]) {
@@ -111,8 +127,16 @@ func runPortalActivate(args []string, stdout, stderr io.Writer) int {
 	return runPortalCommand(args, daemon.ControlOpPortalActivate, portalActivateSyntax, stdout, stderr)
 }
 
+func runPortalDeactivate(args []string, stdout, stderr io.Writer) int {
+	return runPortalCommand(args, daemon.ControlOpPortalDeactivate, portalDeactivateSyntax, stdout, stderr)
+}
+
 func runPortalGrantIssue(args []string, stdout, stderr io.Writer) int {
 	return runPortalCommand(args, daemon.ControlOpPortalGrantIssue, portalGrantIssueSyntax, stdout, stderr)
+}
+
+func runPortalGrantRevoke(args []string, stdout, stderr io.Writer) int {
+	return runPortalCommand(args, daemon.ControlOpPortalGrantRevoke, portalGrantRevokeSyntax, stdout, stderr)
 }
 
 func runPortalCommand(args []string, op, syntax string, stdout, stderr io.Writer) int {
@@ -179,10 +203,17 @@ func writePortalTransportError(stderr io.Writer, err error) int {
 }
 
 func writePortalResult(stdout, stderr io.Writer, opts portalOptions, result *daemon.PortalResult) int {
-	if result == nil || result.Portal != opts.request.Portal || result.Generation == 0 {
+	if result == nil {
 		return writePortalTransportError(stderr, daemonhost.ErrControlUnavailable)
 	}
 	format := opts.control.output
+	if opts.request.Op == daemon.ControlOpPortalGrantRevoke {
+		return writePortalGrantRevokeResult(stdout, stderr, format, opts.request.GrantID, result)
+	}
+	if result.Portal != opts.request.Portal || result.Generation == nil ||
+		(opts.request.Op != daemon.ControlOpPortalDeactivate && *result.Generation == 0) {
+		return writePortalTransportError(stderr, daemonhost.ErrControlUnavailable)
+	}
 	switch opts.request.Op {
 	case daemon.ControlOpPortalRead:
 		return writePortalReadResult(stdout, stderr, format, opts.request.GrantID, result)
@@ -198,8 +229,24 @@ func writePortalResult(stdout, stderr io.Writer, opts portalOptions, result *dae
 		if format == configJSON {
 			return writeConfigJSON(stdout, result)
 		}
-		return writeLine(stdout, fmt.Sprintf("Portal: %s\nGeneration: %d", result.Portal, result.Generation), exitOK)
+		return writeLine(stdout, fmt.Sprintf("Portal: %s\nGeneration: %d", result.Portal, *result.Generation), exitOK)
 	}
+}
+
+func writePortalGrantRevokeResult(
+	stdout, stderr io.Writer, format, grantID string, result *daemon.PortalResult,
+) int {
+	if result.GrantID == "" || result.GrantID != grantID {
+		return writePortalTransportError(stderr, daemonhost.ErrControlUnavailable)
+	}
+	if format == configJSON {
+		out := struct {
+			GrantID string `json:"grant_id"`
+			Status  string `json:"status"`
+		}{result.GrantID, portalRevokedStatus}
+		return writeConfigJSON(stdout, out)
+	}
+	return writeLine(stdout, "Grant: "+result.GrantID+"\nStatus: "+portalRevokedStatus, exitOK)
 }
 
 func writePortalReadResult(stdout, stderr io.Writer, format, grantID string, result *daemon.PortalResult) int {
@@ -214,7 +261,7 @@ func writePortalReadResult(stdout, stderr io.Writer, format, grantID string, res
 			GrantID    string `json:"grant_id"`
 			Size       int    `json:"size"`
 			Content    []byte `json:"content_base64"`
-		}{result.Portal, result.Generation, result.GrantID, *result.Size, *result.Content}
+		}{result.Portal, *result.Generation, result.GrantID, *result.Size, *result.Content}
 		return writeConfigJSON(stdout, out)
 	}
 	if size, err := stdout.Write(*result.Content); err != nil || size != *result.Size {
