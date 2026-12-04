@@ -745,9 +745,25 @@ func assertPortalGuideVocabulary(t *testing.T, guide string) {
 			t.Errorf("portal guide missing %q", required)
 		}
 	}
+	assertPortalGuideResiduals(t, guide)
 	for _, forbidden := range []string{"Phase 258", "D-258-", "TypeScript"} {
 		if strings.Contains(guide, forbidden) {
 			t.Errorf("portal guide must not mention %q", forbidden)
+		}
+	}
+}
+
+func assertPortalGuideResiduals(t *testing.T, guide string) {
+	t.Helper()
+	const heading = "## Security residual"
+	_, section, found := strings.Cut(guide, heading)
+	if !found {
+		return
+	}
+	section, _, _ = strings.Cut(section, "\n## ")
+	for _, residual := range []string{"hard link", "mount point", "in flight"} {
+		if !strings.Contains(section, residual) {
+			t.Errorf("portal guide %q section missing residual %q", heading, residual)
 		}
 	}
 }

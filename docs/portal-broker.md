@@ -119,6 +119,11 @@ activated root after the permit, so the read records `broker.portal.read.allowed
   again or deactivated, or the daemon stops.
 - Activations and grants live in daemon memory only. A restart clears them, and the journal
   keeps the record.
+- The broker refuses symbolic links, but a hard link inside a portal reads its target file,
+  and a mount point inside a portal is followed. Keep hard links and mounts that lead to
+  other data out of the target directory.
+- Revocation and deactivation wait for reads in flight. The 2-second journal wait and the
+  1 MiB read limit bound each read, but a stalled filesystem can extend the wait.
 - The broker reads regular files only. It does not write, publish, run Git or serve
   attempt workers.
 - The journal is local. Replicated audit storage is not available.
