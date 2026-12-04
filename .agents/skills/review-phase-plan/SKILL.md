@@ -110,6 +110,10 @@ Do / Don't
 
 - ✅ Follow every input/output data-flow chain end-to-end.
 
+- ✅ Require a **State × Trigger transition matrix** for any stateful service or multi-goroutine
+  lifecycle (every state × `{normal, signal, operator cancel, subsystem error, timeout}`); prose
+  logic flow alone is a 🟡 Feasibility gap.
+
 - ✅ Check constructor, struct-field and interface signatures of every new dependency.
 
 - ✅ Verify that an absent value and a null value stay distinct through the parser and the

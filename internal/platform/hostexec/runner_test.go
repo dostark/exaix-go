@@ -172,6 +172,7 @@ func TestRunnerBoundsOutputAndKillsProcessGroup(t *testing.T) {
 			if isProcessTerminated(int(childPID.Load())) {
 				return
 			}
+			//nolint:forbidigo // Polls /proc for asynchronous grandchild process-group exit.
 			time.Sleep(10 * time.Millisecond)
 		}
 		t.Fatalf("grandchild PID %d still alive after process-group kill", childPID.Load())

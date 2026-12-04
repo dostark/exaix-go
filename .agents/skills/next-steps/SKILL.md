@@ -304,9 +304,10 @@ PHASE-COMPLETION GATE (ONCE, after the last step, before declaring the phase com
       `**Status**:` header in the SAME closing commit. Two separate fields; one without the
       other leaves the phase invisible or stuck open. Reconcile the parent phase registry:
       remove or close every mention per its "completed phases are not listed" rule.
-  G8. Delegated review report: if the post-implementation review delegated a section to
-      [go-review-code](../go-review-code/SKILL.md), that report must exist before the status
-      moves to COMPLETED. If it was not run, leave the status open as "review pending".
+  G8. Delegated review report: run [go-review-code](../go-review-code/SKILL.md) in the same
+      post-implementation review pass as [review-phase-code](../review-phase-code/SKILL.md)
+      (before starting gap remediation) so plan gaps and Go quality findings close in one cycle.
+      The status cannot move to COMPLETED until both reports are recorded and remediated.
 
 Do / Don't
 - ✅ Write the test BEFORE the source (RED first).

@@ -256,6 +256,8 @@ the directory:
 | `cmd/...` | `command` |
 
 See the [daemon guide](daemon.md) for foreground daemon startup, authenticated `status`/`stop`, refusal reasons and recovery.
+
+Pure-service packages (`internal/attempt`, `internal/daemon`) share one registry verified by `tools/layercheck/registry_test.go`: `layercheck` enforces wall-clock rules on both production and `*_test.go` files (use `context.WithTimeout` or injected clocks in tests), and `.golangci.yml` forbids `time.Sleep` across `cmd/` and `internal/` (including tests) unless explicitly justified with `//nolint:forbidigo`.
 | `tools/...` | `tool` |
 | `editionstub` | `edition stub` |
 

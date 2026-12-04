@@ -170,6 +170,27 @@ func skipDir(name string) error {
 	}
 }
 
+type pureServiceRule struct {
+	prefix string
+	label  string
+}
+
+func pureServiceLayers() []pureServiceRule {
+	return []pureServiceRule{
+		{prefix: "internal/attempt", label: "attempt"},
+		{prefix: "internal/daemon", label: "daemon"},
+	}
+}
+
+func matchPureService(relativeDir string) (pureServiceRule, bool) {
+	for _, rule := range pureServiceLayers() {
+		if isUnderPath(relativeDir, rule.prefix) {
+			return rule, true
+		}
+	}
+	return pureServiceRule{}, false
+}
+
 func fileDiagnostics(module module, context build.Context, path string, entry fs.DirEntry) ([]diagnostic, error) {
 	if !strings.HasSuffix(entry.Name(), ".go") {
 		return nil, nil
@@ -193,10 +214,9 @@ func fileDiagnostics(module module, context build.Context, path string, entry fs
 	}
 	relativeFile = filepath.ToSlash(relativeFile)
 	layerOne := isUnderPath(relativeDir, "internal/core/l1")
-	attemptLayer := isUnderPath(relativeDir, "internal/attempt")
-	daemonLayer := isUnderPath(relativeDir, "internal/daemon")
+	_, pureService := matchPureService(relativeDir)
 	mode := parser.ImportsOnly
-	if layerOne || attemptLayer || daemonLayer {
+	if layerOne || pureService {
 		mode = parser.ParseComments | parser.SkipObjectResolution
 	}
 	file, err := parser.ParseFile(token.NewFileSet(), path, nil, mode)
@@ -223,11 +243,8 @@ func astDiagnostics(module module, relativeDir, relativeFile string, file *ast.F
 	if isUnderPath(relativeDir, "internal/core/l1") {
 		return layerOneDiagnostics(relativeFile, file)
 	}
-	if isUnderPath(relativeDir, "internal/attempt") {
-		return attemptDiagnostics(module, relativeFile, file)
-	}
-	if isUnderPath(relativeDir, "internal/daemon") {
-		return pureServiceDiagnostics(module, relativeFile, "daemon", file)
+	if rule, ok := matchPureService(relativeDir); ok {
+		return pureServiceDiagnostics(module, relativeFile, rule.label, file)
 	}
 	return nil
 }
@@ -378,11 +395,6 @@ func layerOneDiagnostics(relativeFile string, file *ast.File) []diagnostic {
 		}
 	}
 	return append(items, clockDiagnostics(relativeFile, "l1-clock", "Layer 1", file)...)
-}
-
-// attemptDiagnostics checks one internal/attempt file for host, platform, and wall-clock use.
-func attemptDiagnostics(module module, relativeFile string, file *ast.File) []diagnostic {
-	return pureServiceDiagnostics(module, relativeFile, "attempt", file)
 }
 
 func pureServiceDiagnostics(module module, relativeFile, label string, file *ast.File) []diagnostic {

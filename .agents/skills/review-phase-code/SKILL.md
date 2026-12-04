@@ -375,8 +375,10 @@ the row against the real call-site.
 
 ### Phase 7 — Code Quality Review
 
-Delegate to #go-review-code. Run it on every touched Go file. A finding INTRODUCED by this
-phase's implementation is a gap classified per Phase 8. Use #go-review-code's report; do not
+Delegate to #go-review-code. Run it on every touched Go file **in the same review pass** (before
+opening remediation steps) so plan-vs-code gaps and Go quality/security findings enter one
+combined remediation cycle instead of triggering a second closure pass. A finding INTRODUCED by
+this phase's implementation is a gap classified per Phase 8. Use #go-review-code's report; do not
 re-evaluate it. A phase whose status says "review-code pending" is not closeable. Record the
 delegated report in the Post-Gap Analysis, or leave both status fields open.
 

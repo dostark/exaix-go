@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -54,18 +55,20 @@ func assertDaemonDomainEvents(t *testing.T, entries []domainEventEntry) {
 	}
 }
 
-// declaredDaemonConstants returns each Event constant that internal/daemon declares, as value by name.
-func declaredDaemonConstants(t *testing.T) map[string]string {
+// declaredInternalEventConstants walks internal/ and returns every exported Event* string constant (value by name).
+func declaredInternalEventConstants(t *testing.T) map[string]string {
 	t.Helper()
-	paths, err := filepath.Glob("../../internal/daemon/*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
 	found := map[string]string{}
-	for _, path := range paths {
+	err := filepath.WalkDir("../../internal", func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
+			return nil
+		}
 		file, parseErr := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
 		if parseErr != nil {
-			t.Fatal(parseErr)
+			return parseErr
 		}
 		ast.Inspect(file, func(node ast.Node) bool {
 			if spec, ok := node.(*ast.ValueSpec); ok {
@@ -73,9 +76,13 @@ func declaredDaemonConstants(t *testing.T) map[string]string {
 			}
 			return true
 		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 	if len(found) == 0 {
-		t.Fatal("no daemon event constant found")
+		t.Fatal("no internal Event* constant found")
 	}
 	return found
 }
@@ -88,7 +95,7 @@ func collectEventConstants(t *testing.T, spec *ast.ValueSpec, found map[string]s
 		}
 		literal, ok := spec.Values[index].(*ast.BasicLit)
 		if !ok || literal.Kind != token.STRING {
-			t.Fatalf("%s: a daemon event constant must be a string literal", name.Name)
+			continue
 		}
 		value, err := strconv.Unquote(literal.Value)
 		if err != nil {
@@ -107,7 +114,7 @@ func assertEveryDaemonEventAccounted(t *testing.T, entries []domainEventEntry, g
 			kept[entry.Value] = true
 		}
 	}
-	for name, value := range declaredDaemonConstants(t) {
+	for name, value := range declaredInternalEventConstants(t) {
 		if !kept[value] && !slices.Contains(goOnly, value) {
 			t.Errorf("%s (%s) has no keep row and is not a declared Go-only action", name, value)
 		}

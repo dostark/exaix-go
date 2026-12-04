@@ -114,6 +114,10 @@ Do / Don't
 
 - ✅ Include a flow diagram or ordered Input → Process → Output block for complex logic.
 
+- ✅ Include a **State × Trigger transition matrix** for any phase that introduces a long-running
+  service, lifecycle state machine or multi-goroutine loop: enumerate every state against
+  `{normal, signal, operator cancel, subsystem error, timeout}` before `READY_FOR_IMPLEMENTATION`.
+
 - ✅ Classify risks and gaps with 🔴 🔒 🟡 🟠 🔵.
 
 - ✅ Specify the exact value each component emits — not just the set.

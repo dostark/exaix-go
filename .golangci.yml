@@ -245,7 +245,9 @@ linters:
           msg: Write to an injected writer or use log/slog.
         - pattern: ^log\.(Print|Fatal|Panic)(f|ln)?$
           msg: Use log/slog.
-        - pattern: ^time\.(Now|Since|Until|Sleep|After|AfterFunc|Tick|NewTimer|NewTicker)$
+        - pattern: ^time\.Sleep$
+          msg: Use event/channel barriers or injected clocks instead of time.Sleep.
+        - pattern: ^time\.(Now|Since|Until|After|AfterFunc|Tick|NewTimer|NewTicker)$
           msg: Layer 1 takes the clock from the platform.
     funlen:
       lines: 100
@@ -351,17 +353,21 @@ linters:
           - godoclint
           - gosec
           - mnd
-      - path: ^(tools|cmd|editionstub)/
+      - path: ^(tools|editionstub)/
         linters:
           - forbidigo
+      - path: ^cmd/
+        linters:
+          - forbidigo
+        text: (Write to an injected writer|Use log/slog|Layer 1 takes the clock)
       - path-except: ^(internal/core/l1|internal/attempt|internal/daemon)/[^/]+\.go$
         linters:
           - forbidigo
-        text: time\.
+        text: Layer 1 takes the clock
       - path: ^(internal/core/l1|internal/attempt|internal/daemon)/[^/]+_test\.go$
         linters:
           - forbidigo
-        text: time\.
+        text: Layer 1 takes the clock
 
 formatters:
   enable:

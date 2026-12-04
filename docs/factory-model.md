@@ -232,3 +232,12 @@ The host supplies the admitted deliverable and classifies the exact registered o
 ## Child decision binding
 
 The binding is the broker-minted scope of one plan-step child run. It names the parent run, the approved parent plan digest, the child request and specification digests, the working branch, the allowed paths and the policy revision. `Validate` requires the branch `factory/<parent-run-id>` and a sorted, unique list of portable slash-relative paths. It rejects absolute paths, dot components, backslashes, volume markers, controls and empty components. `AllowsPath` accepts a listed root or its descendant by whole components. An empty allowlist grants no write.
+
+## Runtime parity and cutover
+
+Stateful runtime capabilities (foreground daemon, local broker, isolated worker channels) have no frozen reference replay suite. Each runtime phase proves parity and safety through four required artifacts:
+
+1. **AST-enforced event and symbol inventory:** every emitted `Event*` constant under `internal/` is verified by `tools/inventory` to have either a `keep` row or an explicit Go-only declaration, while unemitted runtime symbols remain `move`.
+1. **Standalone cutover test:** a built `CGO_ENABLED=0` binary test runs the end-to-end lifecycle under an empty `PATH` with no external runtime dependencies and verifies the resulting journal chain.
+1. **Negative security controls:** each host boundary (`SO_PEERCRED`, `flock`, `os.Root` containment, state locks, OCI flags) has a named test that fails when the control is removed.
+1. **Declared differences:** every intentional behavioral divergence from the kept contract is recorded as an explicit decision (`D-<phase>-N`) with executed test evidence.
