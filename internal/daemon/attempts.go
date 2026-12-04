@@ -1,0 +1,556 @@
+package daemon
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"log/slog"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/dostark/exaix-go/internal/attempt"
+)
+
+const (
+	// EventAttemptQualified records the first qualification of one image digest.
+	EventAttemptQualified = "attempt.qualified"
+	// EventAttemptRefused records an attempt refused before launch.
+	EventAttemptRefused = "attempt.refused"
+	// EventAttemptStarted records an attempt about to launch. A failed append withholds the launch.
+	EventAttemptStarted = "attempt.started"
+	// EventAttemptIPCDenied records one refused worker IPC request.
+	EventAttemptIPCDenied = "attempt.ipc.denied"
+	// EventAttemptFinished records an attempt that ended without a violation.
+	EventAttemptFinished = "attempt.finished"
+	// EventAttemptQuarantined records an attempt whose directory is kept for the operator.
+	EventAttemptQuarantined = "attempt.quarantined"
+	// RecordAttemptJournalFailed names the log record of a failed attempt journal append.
+	RecordAttemptJournalFailed = "attempt.journal.failed"
+
+	// MaxConcurrentAttempts bounds the attempts that run at the same time.
+	MaxConcurrentAttempts = 1
+	// MaxQualifiedImages bounds the qualified image digests kept in memory. A full cache is cleared.
+	MaxQualifiedImages = 8
+	// AttemptQualifyBudget bounds the qualification of one image digest.
+	AttemptQualifyBudget = 120 * time.Second
+	// AttemptControlMargin is the extra time the control socket allows past the attempt work.
+	AttemptControlMargin = 10 * time.Second
+	// AttemptTaskProbe names the only worker task: the agent probe.
+	AttemptTaskProbe = "probe"
+
+	// AttemptCategoryCompleted marks an attempt that exited cleanly with matching assets.
+	AttemptCategoryCompleted = "completed"
+	// AttemptCategoryRefused marks an attempt refused before launch.
+	AttemptCategoryRefused = "refused"
+	// AttemptCategoryFailed marks an attempt that failed without a containment violation.
+	AttemptCategoryFailed = "failed"
+	// AttemptCategoryCancelled marks an attempt stopped by cancellation.
+	AttemptCategoryCancelled = "cancelled"
+	// AttemptCategoryQuarantined marks an attempt whose directory is kept after a violation.
+	AttemptCategoryQuarantined = "quarantined"
+
+	// AttemptReasonBusy refuses an attempt while another one runs.
+	AttemptReasonBusy = "attempt_busy"
+	// AttemptReasonBackendUnqualified refuses an image that failed qualification.
+	AttemptReasonBackendUnqualified = "backend_unqualified"
+	// AttemptReasonIsolationUnavailable refuses an attempt when the worker seams or their setup fail.
+	AttemptReasonIsolationUnavailable = "worker_isolation_unavailable"
+	// AttemptReasonBadRequest refuses a request with an invalid image, task, language or timeout.
+	AttemptReasonBadRequest = "bad_request"
+	// AttemptReasonJournalUnavailable fails an attempt whose attempt.started row was not written.
+	AttemptReasonJournalUnavailable = "journal_unavailable"
+	// AttemptReasonCleanupFailed quarantines an attempt whose container removal was not verified.
+	AttemptReasonCleanupFailed = "cleanup_failed"
+	// AttemptReasonStagingViolation quarantines an attempt whose staging tree failed inspection.
+	AttemptReasonStagingViolation = "staging_violation"
+	// AttemptReasonStagingUnreadable quarantines an attempt whose staging tree could not be inspected.
+	AttemptReasonStagingUnreadable = "staging_unreadable"
+	// AttemptReasonAssetMismatch quarantines an attempt whose worker report differs from the staged assets.
+	AttemptReasonAssetMismatch = "asset_mismatch"
+
+	attemptTarget        = "attempt"
+	fieldAttemptID       = "attempt_id"
+	fieldTraceID         = "trace_id"
+	fieldAttemptAction   = "action"
+	attemptProbeCommand  = "agent"
+	attemptProbeArgument = "probe"
+)
+
+// ErrAttemptSeams reports a startup without the journal, clock, ID source or attempt seams.
+var ErrAttemptSeams = errors.New("attempt_seams_invalid")
+
+// errSecondReport refuses a second report_result from one worker.
+var errSecondReport = errors.New("report_already_received")
+
+// WorkerRuntime attests, qualifies and runs worker containers.
+type WorkerRuntime interface {
+	Attest(ctx context.Context) (attempt.ProfileAttestation, error)
+	Qualify(ctx context.Context, imageDigest string) (attempt.QualificationReport, error)
+	RunWorker(ctx context.Context, spec attempt.WorkerRunSpec) (attempt.AttemptOutcome, error)
+	VerifyRemoved(ctx context.Context, attemptID string) (bool, error)
+}
+
+// AttemptAssets holds the resolved Blueprint, the selected skills and the files staged at /assets.
+type AttemptAssets struct {
+	Role      string
+	Blueprint []byte
+	Skills    []string
+	Files     map[string][]byte
+}
+
+// AttemptAssetResolver loads one Blueprint by role and the selected skills.
+type AttemptAssetResolver interface {
+	Resolve(ctx context.Context, role string, lang attempt.AttemptLanguage) (AttemptAssets, error)
+}
+
+// AttemptWorkspace is one prepared per-attempt directory.
+type AttemptWorkspace interface {
+	Mounts() []attempt.MountSpec
+	EnvFile() string
+	IPCDir() string
+	Inspect(
+		ctx context.Context, proof attempt.RemovalProof, policy attempt.StagingPolicy,
+	) (attempt.StagingReport, error)
+	Release(keep bool) (keptDir string, err error)
+}
+
+// AttemptWorkspaces prepares per-attempt directories.
+type AttemptWorkspaces interface {
+	Prepare(ctx context.Context, attemptID, token string, assets AttemptAssets) (AttemptWorkspace, error)
+}
+
+// AttemptChannels opens the worker socket of one attempt.
+type AttemptChannels interface {
+	Open(ctx context.Context, ws AttemptWorkspace, attemptID, token string) (AttemptChannel, error)
+}
+
+// AttemptChannel serves one attempt's worker socket.
+type AttemptChannel interface {
+	Serve(ctx context.Context, handler WorkerHandler) error
+	Close() error
+}
+
+// WorkerHandler receives authenticated worker requests and refusals. It has the workeripc.Handler method set.
+type WorkerHandler interface {
+	Ping(ctx context.Context) error
+	ReportResult(ctx context.Context, r attempt.WorkerReport) error
+	Refused(ctx context.Context, r attempt.IPCRefusal)
+}
+
+// AttemptSeams are the platform adapters that the coordinator drives.
+type AttemptSeams struct {
+	Runtime    WorkerRuntime
+	Assets     AttemptAssetResolver
+	Workspaces AttemptWorkspaces
+	Channels   AttemptChannels
+	NewToken   func() (string, error)
+}
+
+// AttemptRunRequest is one attempt.run request. A zero Timeout means attempt.DefaultAttemptTimeout.
+type AttemptRunRequest struct {
+	Image   string                  `json:"image"`
+	Task    string                  `json:"task"`
+	Role    string                  `json:"role,omitempty"`
+	Lang    attempt.AttemptLanguage `json:"lang,omitempty"`
+	Timeout time.Duration           `json:"-"`
+}
+
+// AttemptRunResponse is the outcome of one attempt.run request. TraceID goes on the control response.
+type AttemptRunResponse struct {
+	AttemptID   string `json:"attempt_id,omitempty"`
+	Category    string `json:"category"`
+	Reason      string `json:"reason,omitempty"`
+	StagedFiles int    `json:"staged_files"`
+	StagedBytes int64  `json:"staged_bytes"`
+	KeptDir     string `json:"kept_dir,omitempty"`
+	TraceID     string `json:"-"`
+}
+
+type attemptQualifiedPayload struct {
+	ImageDigest  string `json:"image_digest"`
+	Backend      string `json:"backend"`
+	ProfileClass string `json:"profile_class"`
+	Qualified    bool   `json:"qualified"`
+	QualifyID    string `json:"qualify_id"`
+}
+
+type attemptRefusedPayload struct {
+	ImageDigest string `json:"image_digest"`
+	Reason      string `json:"reason"`
+}
+
+type attemptStartedPayload struct {
+	AttemptID   string   `json:"attempt_id"`
+	Mode        string   `json:"mode"`
+	ImageDigest string   `json:"image_digest"`
+	Task        string   `json:"task"`
+	Role        string   `json:"role"`
+	Lang        string   `json:"lang"`
+	Skills      []string `json:"skills"`
+}
+
+type attemptIPCDeniedPayload struct {
+	AttemptID string `json:"attempt_id"`
+	Op        string `json:"op"`
+	Reason    string `json:"reason"`
+}
+
+type attemptFinishedPayload struct {
+	AttemptID   string `json:"attempt_id"`
+	Category    string `json:"category"`
+	ExitCode    int    `json:"exit_code"`
+	StagedFiles int    `json:"staged_files"`
+	StagedBytes int64  `json:"staged_bytes"`
+}
+
+type attemptQuarantinedPayload struct {
+	AttemptID  string   `json:"attempt_id"`
+	Reason     string   `json:"reason"`
+	Violations []string `json:"violations"`
+}
+
+// AttemptControlDeadline bounds one attempt.run exchange: qualification, the attempt, cleanup and a margin.
+func AttemptControlDeadline(timeout time.Duration) time.Duration {
+	return AttemptQualifyBudget + timeout + attempt.DefaultCleanupTimeout + AttemptControlMargin
+}
+
+// AttemptCoordinator runs isolated worker attempts against the injected seams and journals every outcome.
+type AttemptCoordinator struct {
+	startup   Startup
+	seams     AttemptSeams
+	logger    *slog.Logger
+	slots     chan struct{}
+	mu        sync.Mutex
+	qualified map[string]bool
+}
+
+// NewAttemptCoordinator needs the journal, clock, ID source and every attempt seam.
+func NewAttemptCoordinator(startup Startup) (*AttemptCoordinator, error) {
+	seams := startup.Attempts
+	if startup.Journal == nil || startup.Clock == nil || startup.NewID == nil || seams == nil ||
+		seams.Runtime == nil || seams.Assets == nil || seams.Workspaces == nil || seams.Channels == nil ||
+		seams.NewToken == nil {
+		return nil, ErrAttemptSeams
+	}
+	logger := startup.Logger
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	return &AttemptCoordinator{
+		startup:   startup,
+		seams:     *seams,
+		logger:    logger,
+		slots:     make(chan struct{}, MaxConcurrentAttempts),
+		qualified: map[string]bool{},
+	}, nil
+}
+
+// attemptRun carries the identity and the trace of one Run call.
+type attemptRun struct {
+	req       AttemptRunRequest
+	traceID   string
+	attemptID string
+	assets    AttemptAssets
+}
+
+// Run executes one attempt and always answers. Every row of the attempt carries one trace ID.
+func (c *AttemptCoordinator) Run(ctx context.Context, req AttemptRunRequest) AttemptRunResponse {
+	traceID, err := c.startup.NewID()
+	if err != nil {
+		return AttemptRunResponse{Category: AttemptCategoryFailed, Reason: AttemptReasonJournalUnavailable}
+	}
+	run := &attemptRun{req: req, traceID: traceID}
+	if !validAttemptRequest(&run.req) {
+		return run.response(AttemptCategoryRefused, AttemptReasonBadRequest)
+	}
+	select {
+	case c.slots <- struct{}{}:
+		defer func() { <-c.slots }()
+	default:
+		return c.refuse(ctx, run, AttemptReasonBusy)
+	}
+	if reason, ok := c.admit(ctx, run); !ok {
+		return c.refuse(ctx, run, reason)
+	}
+	assets, err := c.seams.Assets.Resolve(ctx, req.Role, req.Lang)
+	if err != nil {
+		return c.refuse(ctx, run, assetRefusalReason(err))
+	}
+	run.assets = assets
+	return c.launch(ctx, run)
+}
+
+func validAttemptRequest(req *AttemptRunRequest) bool {
+	if req.Timeout == 0 {
+		req.Timeout = attempt.DefaultAttemptTimeout
+	}
+	if req.Lang != "" {
+		if _, ok := attempt.AttemptLanguagePatterns(req.Lang); !ok {
+			return false
+		}
+	}
+	return attempt.ValidateImageDigest(req.Image) == nil && req.Task == AttemptTaskProbe &&
+		req.Timeout >= attempt.MinAttemptTimeout && req.Timeout <= attempt.MaxAttemptTimeout
+}
+
+func assetRefusalReason(err error) string {
+	switch {
+	case errors.Is(err, attempt.ErrSkillMissing):
+		return attempt.ReasonSkillMissing
+	case errors.Is(err, attempt.ErrAssetBudgetExceeded):
+		return attempt.ReasonAssetBudgetExceeded
+	default:
+		return attempt.ReasonSkillInvalid
+	}
+}
+
+// admit attests the host profile and qualifies the image once per digest.
+func (c *AttemptCoordinator) admit(ctx context.Context, run *attemptRun) (string, bool) {
+	profile, err := c.seams.Runtime.Attest(ctx)
+	if err != nil || attempt.AdmitWorker(profile) != nil {
+		return attempt.ReasonUnsupportedProfile, false
+	}
+	c.mu.Lock()
+	cached := c.qualified[run.req.Image]
+	c.mu.Unlock()
+	if cached {
+		return "", true
+	}
+	qualifyCtx, cancel := context.WithTimeout(ctx, AttemptQualifyBudget)
+	defer cancel()
+	report, err := c.seams.Runtime.Qualify(qualifyCtx, run.req.Image)
+	if err != nil {
+		return AttemptReasonBackendUnqualified, false
+	}
+	c.journal(ctx, run, EventAttemptQualified, attemptQualifiedPayload{
+		ImageDigest: run.req.Image, Backend: string(report.Profile.Backend),
+		ProfileClass: report.Profile.ProfileClass, Qualified: report.Qualified, QualifyID: report.QualifyID,
+	})
+	if !report.Qualified {
+		return AttemptReasonBackendUnqualified, false
+	}
+	c.mu.Lock()
+	if len(c.qualified) >= MaxQualifiedImages {
+		clear(c.qualified)
+	}
+	c.qualified[run.req.Image] = true
+	c.mu.Unlock()
+	return "", true
+}
+
+func (c *AttemptCoordinator) refuse(ctx context.Context, run *attemptRun, reason string) AttemptRunResponse {
+	c.journal(ctx, run, EventAttemptRefused, attemptRefusedPayload{ImageDigest: run.req.Image, Reason: reason})
+	return run.response(AttemptCategoryRefused, reason)
+}
+
+// launch prepares the workspace and the channel, journals attempt.started, then runs and judges the worker.
+func (c *AttemptCoordinator) launch(ctx context.Context, run *attemptRun) AttemptRunResponse {
+	attemptID, idErr := c.startup.NewID()
+	token, tokenErr := c.seams.NewToken()
+	if idErr != nil || tokenErr != nil {
+		return c.refuse(ctx, run, AttemptReasonIsolationUnavailable)
+	}
+	run.attemptID = attemptID
+	ws, err := c.seams.Workspaces.Prepare(ctx, attemptID, token, run.assets)
+	if err != nil {
+		if errors.Is(err, attempt.ErrAssetBudgetExceeded) {
+			return c.refuse(ctx, run, attempt.ReasonAssetBudgetExceeded)
+		}
+		return c.refuse(ctx, run, AttemptReasonIsolationUnavailable)
+	}
+	ch, err := c.seams.Channels.Open(ctx, ws, attemptID, token)
+	if err != nil {
+		_, _ = ws.Release(false)
+		return c.refuse(ctx, run, AttemptReasonIsolationUnavailable)
+	}
+	if err := c.appendRow(ctx, run, EventAttemptStarted, c.startedPayload(run)); err != nil {
+		_ = ch.Close()
+		_, _ = ws.Release(false)
+		return run.response(AttemptCategoryFailed, AttemptReasonJournalUnavailable)
+	}
+	handler := &attemptHandler{coordinator: c, run: run}
+	outcome, runErr := c.runWorker(ctx, run, ws, ch, handler)
+	return c.judge(ctx, run, ws, outcome, runErr, handler.result())
+}
+
+func (c *AttemptCoordinator) startedPayload(run *attemptRun) attemptStartedPayload {
+	return attemptStartedPayload{
+		AttemptID: run.attemptID, Mode: string(attempt.WorkerModeSandboxed), ImageDigest: run.req.Image,
+		Task: run.req.Task, Role: run.req.Role, Lang: string(run.req.Lang), Skills: run.assets.Skills,
+	}
+}
+
+// runWorker serves the channel while the worker runs, then closes it before the removal check.
+func (c *AttemptCoordinator) runWorker(
+	ctx context.Context, run *attemptRun, ws AttemptWorkspace, ch AttemptChannel, handler *attemptHandler,
+) (attempt.AttemptOutcome, error) {
+	serveCtx, stopServe := context.WithCancel(ctx)
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		_ = ch.Serve(serveCtx, handler)
+	}()
+	runCtx, cancelRun := context.WithTimeout(ctx, run.req.Timeout)
+	outcome, runErr := c.seams.Runtime.RunWorker(runCtx, attempt.WorkerRunSpec{
+		AttemptID:    run.attemptID,
+		ImageDigest:  run.req.Image,
+		Command:      []string{attempt.ContainerExecutable, attemptProbeCommand, attemptProbeArgument},
+		ScratchLimit: attempt.DefaultScratchLimit,
+		PIDsLimit:    attempt.DefaultPIDsLimit,
+		MemoryLimit:  attempt.DefaultMemoryLimit,
+		CPUsLimit:    attempt.DefaultCPUsLimit,
+		NofileLimit:  attempt.DefaultNofileLimit,
+		Timeout:      run.req.Timeout,
+		Mode:         attempt.WorkerModeSandboxed,
+		Mounts:       ws.Mounts(),
+		EnvFile:      ws.EnvFile(),
+	})
+	cancelRun()
+	stopServe()
+	<-served
+	_ = ch.Close()
+	return outcome, runErr
+}
+
+// judge verifies removal, inspects staging, checks the reported assets and journals the final row.
+func (c *AttemptCoordinator) judge(
+	ctx context.Context, run *attemptRun, ws AttemptWorkspace,
+	outcome attempt.AttemptOutcome, runErr error, report *attempt.WorkerReport,
+) AttemptRunResponse {
+	cleanupCtx := context.WithoutCancel(ctx)
+	removed, verifyErr := c.seams.Runtime.VerifyRemoved(cleanupCtx, run.attemptID)
+	proof, proofErr := attempt.NewRemovalProof(attempt.AttemptOutcome{
+		CleanedUp: verifyErr == nil && removed, Quarantined: outcome.Quarantined,
+	}, run.attemptID)
+	if proofErr != nil {
+		return c.quarantine(cleanupCtx, run, ws, AttemptReasonCleanupFailed, nil)
+	}
+	staging, inspectErr := ws.Inspect(cleanupCtx, proof, attempt.DefaultStagingPolicy())
+	switch {
+	case inspectErr != nil:
+		return c.quarantine(cleanupCtx, run, ws, AttemptReasonStagingUnreadable, nil)
+	case !staging.OK || staging.Quarantined:
+		return c.quarantine(cleanupCtx, run, ws, AttemptReasonStagingViolation, staging.Violations)
+	}
+	category, reason := finishedCategory(ctx, outcome, runErr)
+	if category == AttemptCategoryCompleted && !assetsMatch(run.assets.Files, report) {
+		return c.quarantine(cleanupCtx, run, ws, AttemptReasonAssetMismatch, nil)
+	}
+	resp := run.response(category, reason)
+	for _, entry := range staging.Entries {
+		resp.StagedFiles++
+		resp.StagedBytes += entry.Size
+	}
+	c.journal(cleanupCtx, run, EventAttemptFinished, attemptFinishedPayload{
+		AttemptID: run.attemptID, Category: category, ExitCode: outcome.ExitCode,
+		StagedFiles: resp.StagedFiles, StagedBytes: resp.StagedBytes,
+	})
+	_, _ = ws.Release(false)
+	return resp
+}
+
+// finishedCategory maps the worker outcome to a response category and reason.
+func finishedCategory(ctx context.Context, outcome attempt.AttemptOutcome, runErr error) (category, reason string) {
+	switch {
+	case ctx.Err() != nil || outcome.Category == attempt.OutcomeCanceled:
+		return AttemptCategoryCancelled, ""
+	case outcome.Category == attempt.OutcomeTimedOut:
+		return AttemptCategoryFailed, attempt.OutcomeTimedOut
+	case runErr != nil:
+		return AttemptCategoryFailed, attempt.ReasonRuntimeError
+	case outcome.Category != attempt.OutcomeOK || outcome.ExitCode != 0:
+		return AttemptCategoryFailed, attempt.OutcomeFailed
+	default:
+		return AttemptCategoryCompleted, ""
+	}
+}
+
+// assetsMatch requires a report whose digests equal the staged files one for one, with read-only assets.
+func assetsMatch(files map[string][]byte, report *attempt.WorkerReport) bool {
+	if report == nil || !report.AssetsReadOnly || len(report.Assets) != len(files) {
+		return false
+	}
+	seen := make([]string, 0, len(report.Assets))
+	for _, digest := range report.Assets {
+		data, ok := files[digest.Path]
+		if !ok || slices.Contains(seen, digest.Path) {
+			return false
+		}
+		sum := sha256.Sum256(data)
+		if digest.SHA256 != hex.EncodeToString(sum[:]) {
+			return false
+		}
+		seen = append(seen, digest.Path)
+	}
+	return true
+}
+
+func (c *AttemptCoordinator) quarantine(
+	ctx context.Context, run *attemptRun, ws AttemptWorkspace, reason string, violations []string,
+) AttemptRunResponse {
+	if violations == nil {
+		violations = []string{}
+	}
+	c.journal(ctx, run, EventAttemptQuarantined, attemptQuarantinedPayload{
+		AttemptID: run.attemptID, Reason: reason, Violations: violations,
+	})
+	resp := run.response(AttemptCategoryQuarantined, reason)
+	resp.KeptDir, _ = ws.Release(true)
+	return resp
+}
+
+func (r *attemptRun) response(category, reason string) AttemptRunResponse {
+	return AttemptRunResponse{AttemptID: r.attemptID, Category: category, Reason: reason, TraceID: r.traceID}
+}
+
+// journal appends one attempt row and logs a failed append. Only attempt.started withholds the launch.
+func (c *AttemptCoordinator) journal(ctx context.Context, run *attemptRun, action string, body any) {
+	_ = c.appendRow(ctx, run, action, body)
+}
+
+func (c *AttemptCoordinator) appendRow(ctx context.Context, run *attemptRun, action string, body any) error {
+	target := attemptTarget
+	if run.attemptID != "" {
+		target = run.attemptID
+	}
+	err := appendDaemonRow(context.WithoutCancel(ctx), c.startup, action, target, run.traceID, body)
+	if err != nil {
+		c.logger.Error(RecordAttemptJournalFailed,
+			fieldAttemptID, run.attemptID, fieldTraceID, run.traceID, fieldAttemptAction, action)
+	}
+	return err
+}
+
+// attemptHandler answers one attempt's worker. It keeps the first report and journals every refusal.
+type attemptHandler struct {
+	coordinator *AttemptCoordinator
+	run         *attemptRun
+	mu          sync.Mutex
+	report      *attempt.WorkerReport
+}
+
+func (h *attemptHandler) Ping(context.Context) error { return nil }
+
+func (h *attemptHandler) ReportResult(_ context.Context, r attempt.WorkerReport) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.report != nil {
+		return errSecondReport
+	}
+	h.report = &r
+	return nil
+}
+
+func (h *attemptHandler) Refused(ctx context.Context, r attempt.IPCRefusal) {
+	h.coordinator.journal(ctx, h.run, EventAttemptIPCDenied, attemptIPCDeniedPayload{
+		AttemptID: h.run.attemptID, Op: r.Op, Reason: r.Reason,
+	})
+}
+
+func (h *attemptHandler) result() *attempt.WorkerReport {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.report
+}

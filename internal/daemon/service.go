@@ -134,6 +134,7 @@ type Startup struct {
 	Journal          Journal
 	Control          Control
 	Portal           PortalService
+	Attempts         *AttemptSeams
 	Watcher          Watcher
 	RequestDirRel    string
 	IsBusy           func(error) bool

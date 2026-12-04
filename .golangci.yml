@@ -196,6 +196,7 @@ linters:
             - $gostd
             - github.com/dostark/exaix-go/internal/leaf
             - github.com/dostark/exaix-go/internal/core/l1
+            - github.com/dostark/exaix-go/internal/attempt
             - github.com/dostark/exaix-go/internal/daemon
           deny:
             - pkg: os
