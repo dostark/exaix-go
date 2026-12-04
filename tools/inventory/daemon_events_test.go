@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/daemon"
 )
 
@@ -142,7 +143,9 @@ func TestDaemonEventInventory(t *testing.T) {
 	}
 	assertDaemonDomainEvents(t, inv.Entries)
 	// The refusal row has no reference event, so no inventory entry can keep it.
-	assertEveryDaemonEventAccounted(t, inv.Entries, []string{daemon.EventControlRefused})
+	assertEveryDaemonEventAccounted(t, inv.Entries, []string{
+		daemon.EventControlRefused, broker.EventReadDenied, broker.EventRequestDenied,
+	})
 
 	coreL1, err := loadInventory("../../port/inventory/core-l1.json")
 	if err != nil {

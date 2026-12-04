@@ -18,6 +18,7 @@ const (
 	maxSocketPathBytes     = 107
 	maxControlConns        = 8
 	maxControlLineBytes    = 1024
+	maxPortalRequestBytes  = 8192
 	maxControlRespBytes    = 4096
 	controlMessageDeadline = 5
 	busyWriteDeadlineMs    = 100

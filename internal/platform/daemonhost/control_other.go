@@ -43,5 +43,10 @@ func (c *Client) Stop(_ context.Context, _ string, _ time.Duration) (daemon.Cont
 	return daemon.ControlResponse{}, ErrUnsupportedProfile
 }
 
+// Portal refuses non-Linux targets with ErrUnsupportedProfile.
+func (c *Client) Portal(_ context.Context, _ daemon.ControlRequest) (daemon.ControlResponse, error) {
+	return daemon.ControlResponse{}, ErrUnsupportedProfile
+}
+
 // Close closes the client connection.
 func (c *Client) Close() error { return nil }

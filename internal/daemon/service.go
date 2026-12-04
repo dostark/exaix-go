@@ -47,7 +47,7 @@ var (
 	ErrWatchRetry = errors.New("watch_retry")
 	// ErrDrainTimeout reports that a background producer did not stop within DrainLimit.
 	ErrDrainTimeout = errors.New("drain_timeout")
-	// ErrInvalidStartup reports a Startup value missing a required dependency (Clock, or NewID with Journal).
+	// ErrInvalidStartup reports a Startup value that omits a required dependency.
 	ErrInvalidStartup = errors.New("invalid_startup")
 	// An operator stop that is accepted before readiness makes publishReady return errStopRequested.
 	errStopRequested = errors.New("stop_requested")
@@ -125,13 +125,14 @@ func SoloLinuxCapabilities() ProfileCapabilities {
 }
 
 // Startup configures one foreground daemon lifecycle run.
-// Clock is required; NewID is required when Journal is non-nil.
+// Clock is required. Journal and Portal each require NewID.
 type Startup struct {
 	InstanceID       string
 	ConfigGeneration string
 	ConfigSource     l1.ConfigSourceCategory
 	Journal          Journal
 	Control          Control
+	Portal           PortalService
 	Watcher          Watcher
 	RequestDirRel    string
 	IsBusy           func(error) bool
@@ -203,7 +204,7 @@ type service struct {
 
 // Run executes the foreground daemon lifecycle until ctx is canceled or a fatal error occurs.
 func Run(ctx context.Context, startup Startup) (StopReason, error) {
-	if startup.Clock == nil || (startup.Journal != nil && startup.NewID == nil) {
+	if startup.Clock == nil || ((startup.Journal != nil || startup.Portal != nil) && startup.NewID == nil) {
 		return "", ErrInvalidStartup
 	}
 	logger := startup.Logger
@@ -496,13 +497,18 @@ func (s *service) setState(next State) {
 func (s *service) HandleControl(ctx context.Context, req ControlRequest) ControlResponse {
 	switch req.Op {
 	case ControlOpUnauthorized:
-		s.recordRefusal(ctx, ControlOpUnauthorized, ControlReasonUnauthorized)
+		s.recordRefusal(ctx, ControlOpUnauthorized, ControlReasonUnauthorized, s.startup.InstanceID)
 		return ControlResponse{Version: ControlProtocolVersion, OK: false, Reason: ControlReasonUnauthorized}
 	case ControlOpStatus:
 		snap := s.snapshot()
 		return ControlResponse{Version: ControlProtocolVersion, OK: true, Status: &snap}
 	case ControlOpStop:
 		return s.handleStop(ctx, req.InstanceID)
+	case ControlOpPortalRead:
+		if refusal, refused := s.portalStateRefusal(ctx, req.Op); refused {
+			return refusal
+		}
+		return s.startup.Portal.HandlePortal(ctx, req)
 	default:
 		return ControlResponse{Version: ControlProtocolVersion, OK: false, Reason: ControlReasonBadRequest}
 	}
@@ -510,7 +516,7 @@ func (s *service) HandleControl(ctx context.Context, req ControlRequest) Control
 
 func (s *service) handleStop(ctx context.Context, instanceID string) ControlResponse {
 	if instanceID != s.startup.InstanceID {
-		s.recordRefusal(ctx, ControlOpStop, ControlReasonStaleInstance)
+		s.recordRefusal(ctx, ControlOpStop, ControlReasonStaleInstance, s.startup.InstanceID)
 		return ControlResponse{Version: ControlProtocolVersion, OK: false, Reason: ControlReasonStaleInstance}
 	}
 	s.mu.Lock()
@@ -525,7 +531,7 @@ func (s *service) handleStop(ctx context.Context, instanceID string) ControlResp
 	return ControlResponse{Version: ControlProtocolVersion, OK: true, Status: &snap}
 }
 
-func (s *service) recordRefusal(ctx context.Context, op, reason string) {
+func (s *service) recordRefusal(ctx context.Context, op, reason, traceID string) {
 	s.logger.Warn(recordControlRefused, fieldInstanceID, s.startup.InstanceID, fieldReason, reason)
 	if s.startup.Journal == nil {
 		return
@@ -536,7 +542,7 @@ func (s *service) recordRefusal(ctx context.Context, op, reason string) {
 		Reason:     reason,
 		Outcome:    controlOutcomeDeny,
 	}
-	if err := appendLifecycleRow(ctx, s.startup, EventControlRefused, payload); err != nil {
+	if err := appendDaemonRow(ctx, s.startup, EventControlRefused, daemonTarget, traceID, payload); err != nil {
 		s.logger.Error(
 			recordAuditDegraded,
 			fieldInstanceID, s.startup.InstanceID,
@@ -655,6 +661,10 @@ func appendLifecycleRow(ctx context.Context, startup Startup, action string, bod
 }
 
 func appendTargetedRow(ctx context.Context, startup Startup, action, target string, body any) error {
+	return appendDaemonRow(ctx, startup, action, target, startup.InstanceID, body)
+}
+
+func appendDaemonRow(ctx context.Context, startup Startup, action, target, traceID string, body any) error {
 	rowID, err := startup.NewID()
 	if err != nil {
 		return err
@@ -665,7 +675,7 @@ func appendTargetedRow(ctx context.Context, startup Startup, action, target stri
 	}
 	_, err = startup.Journal.AppendInputs(ctx, []l1.JournalInput{{
 		ID:         rowID,
-		TraceID:    startup.InstanceID,
+		TraceID:    traceID,
 		Actor:      daemonActor,
 		ActionType: action,
 		Target:     &target,

@@ -58,21 +58,23 @@ func parseDaemonControlOptions(args []string) (daemonControlOptions, bool) {
 	var opts daemonControlOptions
 	for len(args) > 0 {
 		option, value, rest := takeConfigOption(args[0], args[1:])
-		switch option {
-		case configPathFlag:
-			if !setLogValue(&opts.configPath, value) {
-				return daemonControlOptions{}, false
-			}
-		case configOutputShort, configOutputLong:
-			if (value != configText && value != configJSON) || !setLogValue(&opts.output, value) {
-				return daemonControlOptions{}, false
-			}
-		default:
+		if !opts.set(option, value) {
 			return daemonControlOptions{}, false
 		}
 		args = rest
 	}
 	return opts, true
+}
+
+func (o *daemonControlOptions) set(option, value string) bool {
+	switch option {
+	case configPathFlag:
+		return setLogValue(&o.configPath, value)
+	case configOutputShort, configOutputLong:
+		return (value == configText || value == configJSON) && setLogValue(&o.output, value)
+	default:
+		return false
+	}
 }
 
 func runDaemonStatus(args []string, stdout, stderr io.Writer) int {

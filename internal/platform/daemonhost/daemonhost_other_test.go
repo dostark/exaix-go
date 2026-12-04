@@ -5,6 +5,8 @@ package daemonhost
 import (
 	"errors"
 	"testing"
+
+	"github.com/dostark/exaix-go/internal/daemon"
 )
 
 func TestDaemonUnsupportedProfile(t *testing.T) {
@@ -13,5 +15,12 @@ func TestDaemonUnsupportedProfile(t *testing.T) {
 	}
 	if _, err := OpenExistingRuntimeDir(t.TempDir(), ".exa"); !errors.Is(err, ErrUnsupportedProfile) {
 		t.Fatalf("OpenExistingRuntimeDir err = %v, want ErrUnsupportedProfile", err)
+	}
+}
+
+func TestPortalClientUnsupportedOffLinux(t *testing.T) {
+	_, err := (&Client{}).Portal(t.Context(), daemon.ControlRequest{Op: "portal.file.read"})
+	if !errors.Is(err, ErrUnsupportedProfile) {
+		t.Fatalf("Portal err = %v, want ErrUnsupportedProfile", err)
 	}
 }

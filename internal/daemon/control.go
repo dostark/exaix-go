@@ -4,22 +4,37 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
+	"errors"
 	"io"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/dostark/exaix-go/internal/leaf"
 )
 
 // Control protocol version, operation names, refusal reasons, and wire status values.
 const (
 	ControlProtocolVersion = 1
 
-	ControlOpStatus       = "status"
-	ControlOpStop         = "stop"
-	ControlOpUnauthorized = "connect"
+	ControlOpStatus        = "status"
+	ControlOpStop          = "stop"
+	ControlOpUnauthorized  = "connect"
+	ControlOpPortalRead    = "portal.file.read"
+	ControlOpUnknownPortal = "unknown"
 
-	ControlReasonUnauthorized  = "unauthorized"
-	ControlReasonBadRequest    = "bad_request"
-	ControlReasonStaleInstance = "stale_instance"
-	ControlReasonStopping      = "stopping"
-	ControlReasonBusy          = "busy"
+	PortalControlDeadline = 10 * time.Second
+
+	ControlReasonUnauthorized       = "unauthorized"
+	ControlReasonBadRequest         = "bad_request"
+	ControlReasonStaleInstance      = "stale_instance"
+	ControlReasonStopping           = "stopping"
+	ControlReasonBusy               = "busy"
+	ControlReasonNotReady           = "not_ready"
+	ControlReasonUnregisteredAction = "unregistered_action"
 
 	WireStatusRunning  = "running"
 	WireStatusStarting = "starting"
@@ -39,13 +54,27 @@ type Control interface {
 // Handler dispatches one validated control request.
 type Handler interface {
 	HandleControl(ctx context.Context, req ControlRequest) ControlResponse
+	RejectControl(ctx context.Context, peer PeerIdentity, op, reason string) ControlResponse
+}
+
+// PeerIdentity is the effective UID verified by the endpoint.
+type PeerIdentity struct{ UID uint32 }
+
+// PortalService handles authorized transport requests and journals rejected portal lines.
+type PortalService interface {
+	HandlePortal(ctx context.Context, req ControlRequest) ControlResponse
+	RejectPortal(ctx context.Context, peer PeerIdentity, op, reason string) ControlResponse
 }
 
 // ControlRequest is one bounded JSON line sent on the local control socket.
 type ControlRequest struct {
-	Version    int    `json:"v"`
-	Op         string `json:"op"`
-	InstanceID string `json:"instance_id,omitempty"`
+	Version    int          `json:"v"`
+	Op         string       `json:"op"`
+	InstanceID string       `json:"instance_id,omitempty"`
+	Portal     string       `json:"portal,omitempty"`
+	GrantID    string       `json:"grant_id,omitempty"`
+	Path       string       `json:"path,omitempty"`
+	Peer       PeerIdentity `json:"-"`
 }
 
 // StatusSnapshot is the status payload returned on the control channel and CLI.
@@ -65,37 +94,112 @@ type ControlResponse struct {
 	OK      bool            `json:"ok"`
 	Status  *StatusSnapshot `json:"status,omitempty"`
 	Reason  string          `json:"reason,omitempty"`
+	TraceID string          `json:"trace_id,omitempty"`
+	Result  json.RawMessage `json:"result,omitempty"`
 }
 
-// DecodeControlRequest decodes one strict control request line, rejecting unknown fields or trailing data.
+// controlFields retains field presence, including explicit null values.
+type controlFields struct {
+	Version    int            `json:"v"`
+	Op         string         `json:"op"`
+	InstanceID jsontext.Value `json:"instance_id"`
+	Portal     jsontext.Value `json:"portal"`
+	GrantID    jsontext.Value `json:"grant_id"`
+	Path       jsontext.Value `json:"path"`
+}
+
+// DecodeControlRequest decodes one control object using the fields allowed for its operation.
 func DecodeControlRequest(line []byte) (ControlRequest, bool) {
-	var req ControlRequest
-	dec := json.NewDecoder(bytes.NewReader(line))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
+	var fields controlFields
+	if err := jsonv2.Unmarshal(line, &fields, jsonv2.RejectUnknownMembers(true)); err != nil ||
+		fields.Version != ControlProtocolVersion {
 		return ControlRequest{}, false
 	}
-	var trailing any
-	if err := dec.Decode(&trailing); err != io.EOF {
-		return ControlRequest{}, false
-	}
-	if req.Version != ControlProtocolVersion {
-		return ControlRequest{}, false
-	}
-	switch req.Op {
-	case ControlOpStatus:
-		if req.InstanceID != "" {
-			return ControlRequest{}, false
-		}
-		return req, true
-	case ControlOpStop:
-		if req.InstanceID == "" {
-			return ControlRequest{}, false
-		}
-		return req, true
+	switch fields.Op {
+	case ControlOpStatus, ControlOpStop:
+		return decodeDaemonControl(fields)
+	case ControlOpPortalRead:
+		return decodePortalRead(fields)
 	default:
 		return ControlRequest{}, false
 	}
+}
+
+func decodeDaemonControl(fields controlFields) (ControlRequest, bool) {
+	if len(fields.Portal)+len(fields.GrantID)+len(fields.Path) != 0 {
+		return ControlRequest{}, false
+	}
+	var instance string
+	if len(fields.InstanceID) != 0 && jsonv2.Unmarshal(fields.InstanceID, &instance) != nil {
+		return ControlRequest{}, false
+	}
+	if (fields.Op == ControlOpStop) != (instance != "") {
+		return ControlRequest{}, false
+	}
+	return ControlRequest{Version: fields.Version, Op: fields.Op, InstanceID: instance}, true
+}
+
+func decodePortalRead(fields controlFields) (ControlRequest, bool) {
+	req := ControlRequest{Version: fields.Version, Op: fields.Op}
+	if len(fields.InstanceID) != 0 ||
+		jsonv2.Unmarshal(fields.Portal, &req.Portal) != nil ||
+		jsonv2.Unmarshal(fields.GrantID, &req.GrantID) != nil ||
+		jsonv2.Unmarshal(fields.Path, &req.Path) != nil ||
+		req.Portal == "" || req.GrantID == "" || !ValidPortalReadPath(req.Path) {
+		return ControlRequest{}, false
+	}
+	return req, true
+}
+
+// ValidPortalReadPath checks the wire bounds before a path reaches the broker.
+func ValidPortalReadPath(name string) bool {
+	return name != "" && len(name) <= leaf.MaxPortalPathBytes && utf8.ValidString(name) &&
+		strings.IndexFunc(name, unicode.IsControl) < 0
+}
+
+// RejectedPortalOp identifies the unique portal operation in one refused JSON object.
+func RejectedPortalOp(line []byte) (op string, ok bool) {
+	dec := jsontext.NewDecoder(bytes.NewReader(line), jsontext.AllowDuplicateNames(true))
+	if token, err := dec.ReadToken(); err != nil || token.Kind() != '{' {
+		return "", false
+	}
+	name, ok := readRejectedOperation(dec)
+	if !ok || !strings.HasPrefix(name, "portal.") {
+		return "", false
+	}
+	if name == ControlOpPortalRead {
+		return name, true
+	}
+	return ControlOpUnknownPortal, true
+}
+
+func readRejectedOperation(dec *jsontext.Decoder) (string, bool) {
+	var op string
+	var found bool
+	for dec.PeekKind() == '"' {
+		name, err := dec.ReadToken()
+		if err != nil {
+			return "", false
+		}
+		isOperation := name.String() == "op"
+		value, err := dec.ReadValue()
+		if err != nil {
+			return "", false
+		}
+		if isOperation {
+			if found || jsonv2.Unmarshal(value, &op) != nil {
+				return "", false
+			}
+			found = true
+		}
+	}
+	if token, err := dec.ReadToken(); err != nil || token.Kind() != '}' {
+		return "", false
+	}
+	if _, err := dec.ReadToken(); !errors.Is(err, io.EOF) {
+		return "", false
+	}
+	return op, found
 }
 
 // EncodeControlResponse encodes one control response as a single newline-terminated JSON line.

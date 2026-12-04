@@ -22,6 +22,7 @@ const (
 		"       " + daemonSyntax + "\n" +
 		"       " + daemonStatusSyntax + "\n" +
 		"       " + daemonStopSyntax + "\n" +
+		"       " + portalReadSyntax + "\n" +
 		"       exaix exactl config check-file <path>\n" +
 		"       " + configGetSyntax + "\n" +
 		"       " + configHistorySyntax + "\n" +
@@ -47,6 +48,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	if isDaemonStop(args) {
 		return runDaemonStop(args[len(daemonStopWords()):], stdout, stderr)
+	}
+	if isPortalRead(args) {
+		return runPortalRead(args[len(portalReadWords()):], stderr)
 	}
 	if isConfigQuery(args, configGetWord) {
 		return runConfigGet(args[len(configQueryWords(configGetWord)):], stdout, stderr)

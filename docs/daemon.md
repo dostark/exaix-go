@@ -2,7 +2,8 @@
 
 `exaix daemon` runs a foreground local service that owns one workspace, journals its lifecycle
 to `<root>/<paths.runtime>/journal.db`, polls `<root>/<paths.workspace>/<paths.requests>` for
-stable Markdown request files, and serves authenticated local `status` and `stop` commands.
+stable Markdown request files, and serves authenticated local control commands. See the [portal broker guide](portal-broker.md)
+for portal read refusals.
 
 ## Profile and capability posture
 
@@ -31,7 +32,7 @@ All daemon state lives under `<root>/<paths.runtime>` (default `.exa`):
   write; foreign SQLite databases are refused without modification.
 - `daemon.lock`: non-blocking exclusive `flock` file (`0600`) enforcing one owner per
   workspace.
-- `daemon.sock`: local Unix domain socket (`0600`) for `status` and `stop`.
+- `daemon.sock`: local Unix domain socket (`0600`) for daemon and portal control.
 
 The runtime directory must be a local relative path (not `.`), contain no symlink on any
 segment, be owned by the effective user, and carry no group or other permissions (`0700` max).
@@ -61,15 +62,16 @@ A signal that arrives during start is an ordered stop: the daemon exits `0` and 
 
 ## Journal rows
 
-Each row has actor `system` and the `instance_id` of the daemon as its trace ID. No row holds a
-host path.
+Daemon lifecycle rows have actor `system` and use the daemon instance ID as their trace ID.
+A portal state refusal uses the trace ID returned in that refusal. Daemon rows omit host paths.
+The [portal broker guide](portal-broker.md) describes the broker rows.
 
 | Action | Written | Payload keys |
 | --- | --- | --- |
 | `daemon.starting` | After the journal schema is ready | `instance_id`, `config_generation`, `config_source`, `profile`, `capabilities` |
 | `daemon.ready` | The control socket and the watcher are active | `instance_id`, `config_generation` |
 | `file.detected` | A stable request file; the target is its relative path | `instance_id`, `size` |
-| `daemon.control.refused` | A control request is refused for `unauthorized` or `stale_instance` | `instance_id`, `op` (`connect` or `stop`), `reason`, `outcome` (`denied`) |
+| `daemon.control.refused` | A control request is refused for `unauthorized`, `stale_instance` or a portal readiness check | `instance_id`, `op`, `reason`, `outcome` (`denied`) |
 | `daemon.start_failed` | A start fails after `daemon.starting` | `instance_id`, `config_generation`, `reason` |
 | `daemon.stopping` | The daemon begins to stop | `instance_id`, `config_generation`, `reason`; an operator stop adds `op` and `authn_method` |
 | `daemon.stopped` | The watcher and the control channel ended | `instance_id`, `config_generation`, `reason` |
@@ -114,6 +116,23 @@ therefore print `Stopped ✗` while the daemon still holds `daemon.lock`.
 A successful `stop` shows that the workspace is free. Use it, or the exit of the daemon process,
 before a restart.
 
+## Portal control protocol
+
+Protocol version `1` accepts `portal.file.read` with `portal`, `grant_id` and `path`.
+The daemon takes the UID from `SO_PEERCRED` before it reads the line. Portal requests
+run only in state `ready`. An early request receives `not_ready`, and a request during
+teardown receives `stopping`. Both produce a `daemon.control.refused` row.
+
+A control line includes its terminating newline. The portal limit is 8192 bytes and the
+`status` and `stop` limit is 1024 bytes. A portal path allows up to 1024 bytes and excludes
+control characters. The request read deadline is 5 s. The portal dispatch, response write
+and client exchange use a 10 s limit. The current response limit is 4096 bytes.
+
+The decoder refuses unknown, duplicate and operation-specific forbidden fields, including
+wire identity claims. The broker journals a refused owner line when it is a complete JSON
+object with one identifiable portal operation. Portal replies from the broker carry
+`trace_id`. Transport refusals before request identification keep the existing reply shape.
+
 ## Exit statuses
 
 | Exit | `exaix daemon` | `exactl daemon status` | `exactl daemon stop` |
@@ -137,11 +156,13 @@ before a restart.
 | `watch_failed` | Request directory is unsafe, exceeds the 1024-entry bound, or disappeared during run. |
 | `unsupported_profile` | Host OS is not Linux. |
 | `unauthorized` | Peer UID from `SO_PEERCRED` does not match the daemon owner. |
-| `bad_request` | Malformed, unknown-field, wrong-version, or oversized (>1024 bytes) control line. |
+| `bad_request` | Malformed, unknown-field, wrong-version, or oversized control line. |
 | `stale_instance` | `stop` targeted a different `instance_id` than the running instance. |
-| `stopping` | A second `stop` arrived while teardown is already in progress. |
+| `not_ready` | A portal request arrived before readiness. |
+| `unregistered_action` | The control line names an unknown portal operation. |
+| `stopping` | A portal request or second `stop` arrived during teardown. |
 | `busy` | All 8 concurrent control connection slots are occupied. |
-| `unavailable` | Control socket accepted a connection but did not answer within 5 s (exit `5`). |
+| `unavailable` | Control socket accepted a connection but did not answer within the operation deadline (exit `5`). |
 | `stop_timeout` | Accepted `stop` did not release the workspace within 10 s (exit `124`). |
 | `drain_timeout` | Background watcher did not stop within the 10 s drain limit; `daemon.stopped` is omitted. |
 

@@ -149,22 +149,27 @@ func (e *Endpoint) handleConn(ctx context.Context, conn *net.UnixConn, handler d
 		writeControlResponse(conn, resp)
 		return
 	}
-	line, ok := readControlLine(conn, maxControlLineBytes)
+	line, ok := readControlLine(conn, maxPortalRequestBytes)
 	if !ok {
-		writeControlResponse(conn, daemon.ControlResponse{
-			Version: daemon.ControlProtocolVersion,
-			OK:      false,
-			Reason:  daemon.ControlReasonBadRequest,
-		})
+		writeControlBadRequest(conn)
 		return
 	}
 	req, valid := daemon.DecodeControlRequest(line)
+	peer := daemon.PeerIdentity{UID: peerUID}
 	if !valid {
-		writeControlResponse(conn, daemon.ControlResponse{
-			Version: daemon.ControlProtocolVersion,
-			OK:      false,
-			Reason:  daemon.ControlReasonBadRequest,
-		})
+		rejectOwnerControlLine(ctx, conn, handler, peer, line)
+		return
+	}
+	req.Peer = peer
+	if req.Op == daemon.ControlOpPortalRead {
+		portalCtx, cancel := context.WithTimeout(ctx, daemon.PortalControlDeadline)
+		defer cancel()
+		resp := handler.HandleControl(portalCtx, req)
+		writePortalControlResponse(portalCtx, conn, resp)
+		return
+	}
+	if len(line) > maxControlLineBytes {
+		writeControlBadRequest(conn)
 		return
 	}
 	resp := handler.HandleControl(ctx, req)
@@ -173,6 +178,30 @@ func (e *Endpoint) handleConn(ctx context.Context, conn *net.UnixConn, handler d
 		e.holdStopConn(conn)
 		keepOpen = true
 	}
+}
+
+func rejectOwnerControlLine(
+	ctx context.Context, conn net.Conn, handler daemon.Handler, peer daemon.PeerIdentity, line []byte,
+) {
+	op, ok := daemon.RejectedPortalOp(line)
+	if !ok {
+		writeControlBadRequest(conn)
+		return
+	}
+	reason := daemon.ControlReasonBadRequest
+	if op == daemon.ControlOpUnknownPortal {
+		reason = daemon.ControlReasonUnregisteredAction
+	}
+	portalCtx, cancel := context.WithTimeout(ctx, daemon.PortalControlDeadline)
+	defer cancel()
+	resp := handler.RejectControl(portalCtx, peer, op, reason)
+	writePortalControlResponse(portalCtx, conn, resp)
+}
+
+func writeControlBadRequest(conn net.Conn) {
+	writeControlResponse(conn, daemon.ControlResponse{
+		Version: daemon.ControlProtocolVersion, Reason: daemon.ControlReasonBadRequest,
+	})
 }
 
 func (e *Endpoint) holdStopConn(conn net.Conn) {
@@ -241,11 +270,19 @@ func writeControlResponse(conn net.Conn, resp daemon.ControlResponse) {
 }
 
 func writeControlResponseWithLimit(conn net.Conn, resp daemon.ControlResponse, limit time.Duration) {
+	writeControlResponseAt(conn, resp, time.Now().Add(limit))
+}
+
+func writePortalControlResponse(ctx context.Context, conn net.Conn, resp daemon.ControlResponse) {
+	writeControlResponseAt(conn, resp, effectiveDeadline(ctx, daemon.PortalControlDeadline))
+}
+
+func writeControlResponseAt(conn net.Conn, resp daemon.ControlResponse, deadline time.Time) {
 	encoded, err := daemon.EncodeControlResponse(resp)
 	if err != nil {
 		return
 	}
-	if err := conn.SetWriteDeadline(time.Now().Add(limit)); err != nil {
+	if err := conn.SetWriteDeadline(deadline); err != nil {
 		return
 	}
 	_, _ = conn.Write(encoded)
@@ -314,7 +351,7 @@ func (c *Client) Status(ctx context.Context) (daemon.ControlResponse, error) {
 	return c.exchangeRequest(ctx, daemon.ControlRequest{
 		Version: daemon.ControlProtocolVersion,
 		Op:      daemon.ControlOpStatus,
-	})
+	}, time.Duration(controlMessageDeadline)*time.Second)
 }
 
 // Stop sends one stop request for instanceID, reads the initial reply under 5s, and waits for EOF under stopLimit.
@@ -334,20 +371,37 @@ func (c *Client) Stop(
 		Version:    daemon.ControlProtocolVersion,
 		Op:         daemon.ControlOpStop,
 		InstanceID: instanceID,
-	})
+	}, time.Duration(controlMessageDeadline)*time.Second)
 	if err != nil || !resp.OK {
 		return resp, err
 	}
 	return resp, waitConnEOF(ctx, c.conn, stopLimit)
 }
 
-func (c *Client) exchangeRequest(ctx context.Context, req daemon.ControlRequest) (daemon.ControlResponse, error) {
+// Portal sends one portal request with the portal deadline.
+func (c *Client) Portal(ctx context.Context, req daemon.ControlRequest) (daemon.ControlResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return daemon.ControlResponse{}, err
+	}
+	if c == nil || c.conn == nil {
+		return daemon.ControlResponse{}, ErrControlUnavailable
+	}
+	stopCancel := context.AfterFunc(ctx, func() { _ = c.conn.SetDeadline(time.Now()) })
+	defer stopCancel()
+
+	req.Version = daemon.ControlProtocolVersion
+	return c.exchangeRequest(ctx, req, daemon.PortalControlDeadline)
+}
+
+func (c *Client) exchangeRequest(
+	ctx context.Context, req daemon.ControlRequest, limit time.Duration,
+) (daemon.ControlResponse, error) {
 	reqBytes, err := json.Marshal(req)
 	if err != nil {
 		return daemon.ControlResponse{}, err
 	}
 	reqBytes = append(reqBytes, '\n')
-	deadline := effectiveDeadline(ctx, time.Duration(controlMessageDeadline)*time.Second)
+	deadline := effectiveDeadline(ctx, limit)
 	if err := c.conn.SetWriteDeadline(deadline); err != nil {
 		return daemon.ControlResponse{}, ErrControlUnavailable
 	}
