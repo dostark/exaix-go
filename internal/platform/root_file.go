@@ -61,6 +61,8 @@ type rootFiles struct {
 	root *os.Root
 	// nested allows a relative path with separators. Otherwise a name is one base file name.
 	nested bool
+	// beforeReadOpen is a test hook between the path check and open.
+	beforeReadOpen func()
 }
 
 func openRootFiles(dir string, nested bool) (*rootFiles, error) {
@@ -137,7 +139,10 @@ func (r *rootFiles) checkPath(relative string, components []string, limit int) (
 }
 
 func (r *rootFiles) readRegular(relative string, listed fs.FileInfo, limit int) ([]byte, error) {
-	file, err := r.root.Open(relative)
+	if hook := r.beforeReadOpen; hook != nil {
+		hook()
+	}
+	file, err := r.root.OpenFile(relative, os.O_RDONLY|regularReadOpenFlags, 0)
 	if err != nil {
 		return nil, classifyRead(relative, err)
 	}
@@ -145,6 +150,9 @@ func (r *rootFiles) readRegular(relative string, listed fs.FileInfo, limit int) 
 	opened, err := file.Stat()
 	if err != nil {
 		return nil, classifyRead(relative, err)
+	}
+	if !opened.Mode().IsRegular() {
+		return nil, &FileReadError{Name: relative, Kind: FileReadNotRegular}
 	}
 	if !os.SameFile(listed, opened) {
 		return nil, &FileReadError{Name: relative, Kind: FileReadUnreadable}

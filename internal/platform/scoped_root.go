@@ -60,7 +60,9 @@ var (
 	// ErrInvalidPublication reports a publication whose destination is not a safe relative file name.
 	ErrInvalidPublication = errors.New("invalid publication destination")
 	// ErrWriteTooLarge reports content over MaxScopedFileBytes.
-	ErrWriteTooLarge = errors.New("write content exceeds the byte limit")
+	ErrWriteTooLarge       = errors.New("write content exceeds the byte limit")
+	errMissingReadCallback = errors.New("scoped read callback is required")
+	errInvalidReadLimit    = errors.New("scoped read limit is negative")
 )
 
 // FilesystemProfile states whether the host qualified the filesystem behind a root for publication.
@@ -471,6 +473,64 @@ func (r *RootReader) Read(ctx context.Context, name string) ([]byte, error) {
 		return readErr
 	})
 	return data, err
+}
+
+// LeasedRead reads one regular file during a held activation lease.
+// The byte limit is capped at MaxScopedFileBytes. The call expires when Hold returns.
+type LeasedRead func(ctx context.Context, name string, limit int) ([]byte, error)
+
+// Hold keeps the activation current while fn runs. Use the supplied read inside fn.
+// Calling Read or Hold on the same activation from fn can deadlock with retirement.
+func (r *RootReader) Hold(ctx context.Context, fn func(read LeasedRead) error) error {
+	if r == nil || r.entry == nil {
+		return &FileReadError{Kind: FileReadClosed}
+	}
+	if fn == nil {
+		return errMissingReadCallback
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return r.entry.withLease(r.request, OperationRead, func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return r.withLeasedRead(ctx, fn)
+	})
+}
+
+func (r *RootReader) withLeasedRead(ctx context.Context, fn func(LeasedRead) error) error {
+	var gate sync.RWMutex
+	active := true
+	defer func() {
+		gate.Lock()
+		active = false
+		gate.Unlock()
+	}()
+	return fn(func(readCtx context.Context, name string, limit int) ([]byte, error) {
+		gate.RLock()
+		defer gate.RUnlock()
+		if !active {
+			return nil, &FileReadError{Kind: FileReadClosed}
+		}
+		if limit < 0 {
+			return nil, errInvalidReadLimit
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		data, _, err := r.entry.files.readFile(readCtx, name, min(limit, MaxScopedFileBytes))
+		if err != nil {
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err := readCtx.Err(); err != nil {
+			return nil, err
+		}
+		return data, nil
+	})
 }
 
 // ListedEntry is one entry of a directory listing.

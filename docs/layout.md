@@ -181,6 +181,11 @@ in `internal/platform/sqlitefile`, in the qualification tool and in `cmd/exaix` 
 `AppendInputs`, `Append` and `WithWriteTx`. `l1` declares `JournalReader`, `JournalAppender`, `JournalTx`,
 `JournalWriter` and `AuditSink`, and the store implements them. A host passes a `*slog.Logger` in the options.
 
+`l1.ReleaseScopedAfterAudit` appends the permit inside the effect lease. It checks the
+receipt against the permit and operation reference before it calls the effect. If the
+effect fails after the receipt checks, the caller receives the committed receipt with the
+error.
+
 `OpenQuery` uses `sqlitefile.OpenReadOnly` to admit the schema and reserve the same SQLite connection until close. It uses
 `mode=ro`, `query_only(1)` and `trusted_schema(0)`. `QueryStore.List` returns the bounded
 activity projection under a 16 MiB result-text budget and validates the hidden fields; the
@@ -197,12 +202,12 @@ one run and refuses a second consumption of a decision. The store does not guard
 
 `internal/platform.ScopedRoots` binds a directory to a grant. The host passes a validated grant and the directory.
 A grant names the tenant, the resource, the root identity, the allowed operations, the generation and the
-filesystem profile. A consumer never receives the root, the host path or a launcher. It receives one capability for
-each operation, and each capability has one verb.
+filesystem profile. A consumer receives a capability for the operation the grant allows.
+The capability keeps the host root and path private.
 
 | Capability | Verb | Issued when |
 | --- | --- | --- |
-| `RootReader` | `Read` | The grant allows `read`. |
+| `RootReader` | `Read`, `Hold` | The grant allows `read`. |
 | `RootLister` | `List` | The grant allows `list`. |
 | `RootPublisher` | `Publish`, `WithWriterLock`, `RemoveTemp` | The grant allows `publish` and the host qualified the filesystem profile. |
 
@@ -218,10 +223,16 @@ Every call holds the shared lease of its activation from the authority check to 
 mark the activation, and close the old root. A call that starts later returns a denial and performs no I/O. A
 generation that is not higher than the active one cannot replace it.
 
-A read follows no symlink at any path component and returns only a regular file of at most `MaxScopedFileBytes`. A
-list returns the regular files and directories of one directory in sorted order, skips symlinks, and refuses a
-directory of more than `MaxListEntries` entries. `Publish` reads the source through a reader and checks both
-endpoints: the source scope through the reader and the destination scope through the publisher. The destination must
+`RootReader.Hold` keeps the activation lease through a caller's callback. Use its supplied
+`LeasedRead` for reads inside the callback. A retained function returns `FileReadClosed`
+after `Hold` returns. The read limit is capped at `MaxScopedFileBytes`. Taking the
+activation lease again from the callback can deadlock with retirement.
+
+The platform checks every path component for symlinks. An opened file must be regular and
+match the identity checked before open. On Unix, opening uses nonblocking mode so a FIFO
+cannot stall the open. A list returns the regular files and directories of one directory in
+sorted order, skips symlinks, and refuses a directory of more than `MaxListEntries` entries.
+`Publish` reads the source through a reader and checks the scope of both endpoints. The destination must
 be a plain relative name below existing directories. A symlink at any component, a leaf that is not a regular file and
 a name that starts with `.publish-` are refused before any change. The bytes go to a temporary file in the
 destination directory and replace the destination in one rename. A refused publication leaves both trees unchanged.

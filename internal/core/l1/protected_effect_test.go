@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -683,5 +684,111 @@ func assertMalformedLinkIsRefused(t *testing.T, adapter *l1.TrustedDispatch) {
 	}
 	if effect.applied {
 		t.Error("a malformed link reached the effect")
+	}
+}
+
+type scopedReleaseLeaseFunc func(context.Context, func() error) error
+
+func (fn scopedReleaseLeaseFunc) Hold(ctx context.Context, apply func() error) error {
+	return fn(ctx, apply)
+}
+
+func scopedReleaseRecord(t *testing.T) l1.JournalActivity {
+	t.Helper()
+	record, err := l1.EncodeJournalRecord(l1.JournalInput{
+		ID: "permit", TraceID: "trace", Actor: "uid:1", ActionType: "broker.portal.read.allowed",
+		Timestamp: releaseTime(),
+	}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return record
+}
+
+func TestReleaseScopedAfterAuditWithholdsOnReceiptMismatch(t *testing.T) {
+	record := scopedReleaseRecord(t)
+	cases := []struct {
+		name, category string
+		sink           recordingAuditSink
+		cancelOnAppend bool
+	}{
+		{"sink failure", l1.ReleaseRejectedSink, recordingAuditSink{err: errors.New("db unavailable")}, false},
+		{"digest mismatch", l1.ReleaseRejectedReceipt, recordingAuditSink{badReceipt: true}, false},
+		{"canceled after append", l1.ReleaseRejectedCanceled, recordingAuditSink{}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.cancelOnAppend {
+				tc.sink.cancel = cancel
+			}
+			receipt, err := l1.ReleaseScopedAfterAudit(ctx, l1.ScopedRelease{
+				Record: record, OperationRef: releaseOperation, Lease: &recordingLease{},
+				Apply: func(context.Context) error {
+					t.Error("a withheld release reached Apply")
+					return nil
+				},
+			}, &tc.sink)
+			if category, ok := l1.IsReleaseError(err); !ok || category != tc.category {
+				t.Fatalf("got %v, want %q", err, tc.category)
+			}
+			want := l1.AuditReceipt{}
+			if tc.cancelOnAppend {
+				want = tc.sink.receipt
+			}
+			if receipt != want || tc.sink.calls != 1 {
+				t.Errorf("got receipt %+v after %d appends, want %+v after one append", receipt, tc.sink.calls, want)
+			}
+		})
+	}
+}
+
+func TestScopedReleaseHoldsLeaseAcrossAppendAndApply(t *testing.T) {
+	applyErr := errors.New("read failed")
+	for _, tc := range []struct {
+		name     string
+		applyErr error
+	}{
+		{"success", nil},
+		{"apply returns an error", applyErr},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var order []string
+			sink := &recordingAuditSink{order: &order}
+			receipt, err := l1.ReleaseScopedAfterAudit(t.Context(), l1.ScopedRelease{
+				Record: scopedReleaseRecord(t), OperationRef: releaseOperation,
+				Lease: scopedReleaseLeaseFunc(func(_ context.Context, apply func() error) error {
+					order = append(order, "hold")
+					defer func() { order = append(order, "release") }()
+					return apply()
+				}),
+				Apply: func(context.Context) error {
+					order = append(order, "apply")
+					return tc.applyErr
+				},
+			}, sink)
+			if !errors.Is(err, tc.applyErr) || receipt != sink.receipt || receipt.Sequence == 0 {
+				t.Fatalf("got receipt %+v and %v, want committed receipt and %v", receipt, err, tc.applyErr)
+			}
+			if !slices.Equal(order, []string{"hold", "sink", "apply", "release"}) {
+				t.Errorf("wrong release order: %v", order)
+			}
+		})
+	}
+}
+
+func TestScopedReleasePreservesLeaseRefusal(t *testing.T) {
+	refusal := errors.New("stale generation")
+	sink := &recordingAuditSink{}
+	got, err := l1.ReleaseScopedAfterAudit(t.Context(), l1.ScopedRelease{
+		Record: scopedReleaseRecord(t), OperationRef: releaseOperation, Lease: &recordingLease{err: refusal},
+		Apply: func(context.Context) error {
+			t.Error("a revoked lease reached Apply")
+			return nil
+		},
+	}, sink)
+	if !errors.Is(err, refusal) || got != (l1.AuditReceipt{}) || sink.calls != 0 {
+		t.Errorf("got %+v and %v with %d appends, want lease refusal without a receipt", got, err, sink.calls)
 	}
 }

@@ -345,7 +345,7 @@ func TestScopedRootCapabilitiesAreSeparateAndIssuedOnlyForGrantedOperations(t *t
 		}
 	}
 	wantMethods := map[reflect.Type][]string{
-		reflect.TypeFor[*RootReader](): {"Read"},
+		reflect.TypeFor[*RootReader](): {"Hold", "Read"},
 		reflect.TypeFor[*RootLister](): {"List"},
 		reflect.TypeFor[*RootPublisher](): {
 			"EnsureDir", "Publish", "RemoveTemp", "WithWriterLock", "Write",
@@ -764,5 +764,117 @@ func TestScopeMatchersReturnFalseForNilHandles(t *testing.T) {
 	}
 	if err := nilWriter.ReplaceConfigFile(t.Context(), []byte("x")); err == nil {
 		t.Error("NewConfigFileWriter(nil).ReplaceConfigFile() succeeded; want error")
+	}
+}
+
+func TestPortalRootEnforcesGenerationAndRegularFiles(t *testing.T) {
+	dir := fixtureTree(t, map[string]string{"nested/file": "content"})
+	mustSymlink(t, "nested/file", filepath.Join(dir, "link"))
+	mustSymlink(t, "nested", filepath.Join(dir, "dir-link"))
+	must(t, os.WriteFile(filepath.Join(dir, "large"), nil, 0o600))
+	must(t, os.Truncate(filepath.Join(dir, "large"), MaxScopedFileBytes+1))
+
+	roots := newRoots(t)
+	activate(t, roots, testGrant(1, OperationRead), dir)
+	stale, err := roots.Reader(testRequest(1))
+	must(t, err)
+	activate(t, roots, testGrant(2, OperationRead), dir)
+	current, err := roots.Reader(testRequest(2))
+	must(t, err)
+
+	t.Run("stale capability", func(t *testing.T) {
+		stale.entry.files.beforeReadOpen = func() { t.Error("a stale read reached open") }
+		err := stale.Hold(t.Context(), func(LeasedRead) error {
+			t.Error("a stale read entered the callback")
+			return nil
+		})
+		if denialReason(err) != DenialStaleGeneration {
+			t.Errorf("got %v, want stale generation", err)
+		}
+	})
+
+	t.Run("current capability", func(t *testing.T) {
+		var retained LeasedRead
+		must(t, current.Hold(t.Context(), func(read LeasedRead) error {
+			retained = read
+			data, err := read(t.Context(), "nested/file", len("content"))
+			if err != nil || string(data) != "content" {
+				t.Errorf("read %q, %v, want content", data, err)
+			}
+			return err
+		}))
+		data, err := retained(t.Context(), "nested/file", MaxScopedFileBytes)
+		assertLeasedReadRefused(t, data, err, FileReadClosed)
+	})
+
+	current.entry.files.beforeReadOpen = func() { t.Error("a refused path reached open") }
+	for _, tc := range []struct {
+		name  string
+		path  string
+		limit int
+		kind  FileReadKind
+	}{
+		{"leaf symlink", "link", MaxScopedFileBytes, FileReadSymlink},
+		{"directory symlink", "dir-link/file", MaxScopedFileBytes, FileReadSymlink},
+		{"traversal", "../outside", MaxScopedFileBytes, FileReadInvalidName},
+		{"absolute path", filepath.Join(dir, "nested", "file"), MaxScopedFileBytes, FileReadInvalidName},
+		{"directory", "nested", MaxScopedFileBytes, FileReadNotRegular},
+		{"caller byte limit", "nested/file", len("content") - 1, FileReadTooLarge},
+		{"platform byte limit", "large", MaxScopedFileBytes + 1, FileReadTooLarge},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			must(t, current.Hold(t.Context(), func(read LeasedRead) error {
+				data, err := read(t.Context(), tc.path, tc.limit)
+				assertLeasedReadRefused(t, data, err, tc.kind)
+				return nil
+			}))
+		})
+	}
+}
+
+func assertLeasedReadRefused(t *testing.T, data []byte, err error, kind FileReadKind) {
+	t.Helper()
+	failed, ok := errors.AsType[*FileReadError](err)
+	if data != nil || !ok || failed.Kind != kind {
+		t.Errorf("got %q, %v, want %s and no bytes", data, err, kind)
+	}
+}
+
+func TestRootReaderHoldBlocksRetirement(t *testing.T) {
+	roots := newRoots(t)
+	activate(t, roots, testGrant(1, OperationRead), fixtureTree(t, map[string]string{"file": "current"}))
+	reader, err := roots.Reader(testRequest(1))
+	must(t, err)
+
+	entered, resume, revokeReached := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	roots.hooks.beforeExclusive = func() { close(revokeReached) }
+	held, retired := make(chan error, 1), make(chan error, 1)
+	go func() {
+		held <- reader.Hold(t.Context(), func(read LeasedRead) error {
+			close(entered)
+			<-resume
+			data, readErr := read(t.Context(), "file", MaxScopedFileBytes)
+			if readErr == nil && string(data) != "current" {
+				t.Errorf("inside lease got %q, want current", data)
+			}
+			return readErr
+		})
+	}()
+	<-entered
+	if reader.entry.mu.TryLock() {
+		reader.entry.mu.Unlock()
+		t.Error("the activation had no shared lease inside the callback")
+	}
+	go func() { retired <- roots.Revoke(testTenant, testResource) }()
+	<-revokeReached
+	close(resume)
+	must(t, <-held)
+	must(t, <-retired)
+	err = reader.Hold(t.Context(), func(LeasedRead) error {
+		t.Error("the revoked capability entered its callback")
+		return nil
+	})
+	if denialReason(err) != DenialRevoked {
+		t.Errorf("after retirement got %v, want revoked", err)
 	}
 }

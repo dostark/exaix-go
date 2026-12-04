@@ -63,6 +63,55 @@ type EffectLease interface {
 	Hold(ctx context.Context, fn func() error) error
 }
 
+// ScopedRelease binds an already-authorized effect to its permit and lease.
+// Record is encoded with an empty previous hash. Lease checks the current authority.
+type ScopedRelease struct {
+	Record       JournalActivity
+	OperationRef string
+	Lease        EffectLease
+	Apply        func(ctx context.Context) error
+}
+
+// ReleaseScopedAfterAudit checks the committed receipt before it applies the effect.
+// The lease covers the append and the effect. An error after receipt validation returns that receipt.
+func ReleaseScopedAfterAudit(ctx context.Context, release ScopedRelease, sink AuditSink) (AuditReceipt, error) {
+	if release.Lease == nil || release.Apply == nil || release.OperationRef == "" ||
+		release.Record.PrevHash != JournalChainGenesis || ValidateJournalActivity(release.Record) != nil {
+		return AuditReceipt{}, &ReleaseError{Category: ReleaseRejectedEffect}
+	}
+	if sink == nil {
+		return AuditReceipt{}, &ReleaseError{Category: ReleaseRejectedSink}
+	}
+	if ctx.Err() != nil {
+		return AuditReceipt{}, &ReleaseError{Category: ReleaseRejectedCanceled}
+	}
+	var committed AuditReceipt
+	err := release.Lease.Hold(ctx, func() error {
+		if ctx.Err() != nil {
+			return &ReleaseError{Category: ReleaseRejectedCanceled}
+		}
+		receipt, err := sink.Append(ctx, release.Record, release.OperationRef)
+		if err != nil {
+			return &ReleaseError{Category: ReleaseRejectedSink}
+		}
+		if !receiptMatches(receipt, release.Record, release.OperationRef) {
+			return &ReleaseError{Category: ReleaseRejectedReceipt}
+		}
+		committed = receipt
+		if ctx.Err() != nil {
+			return &ReleaseError{Category: ReleaseRejectedCanceled}
+		}
+		return release.Apply(ctx)
+	})
+	if err != nil {
+		return committed, fmt.Errorf("release scoped effect: %w", err)
+	}
+	if committed.Sequence == 0 {
+		return AuditReceipt{}, &ReleaseError{Category: ReleaseRejectedEffect}
+	}
+	return committed, nil
+}
+
 // ProtectedEffect is one scoped effect with its exact operation identity.
 type ProtectedEffect struct {
 	Operation string
