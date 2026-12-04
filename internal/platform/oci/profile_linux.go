@@ -63,6 +63,7 @@ func (a *Adapter) attestHostProfile(
 		if prof.Qualified {
 			a.mu.Lock()
 			a.activeBackend = cand
+			a.activeProfile = prof
 			a.swapLimit = prof.SwapLimit
 			a.mu.Unlock()
 			return prof, nil

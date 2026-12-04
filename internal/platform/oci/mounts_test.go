@@ -1,0 +1,357 @@
+//go:build linux
+
+package oci_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/platform/oci"
+)
+
+const (
+	workerToken    = "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"
+	tokenEnvName   = "token.env"
+	ownerFileMode  = 0o600
+	ownerDirMode   = 0o700
+	execFileMode   = 0o755
+	keepIDUserNS   = "--userns=keep-id:uid=65532,gid=65532"
+	tmpfsScratch   = "/tmp:rw,noexec,nosuid,nodev,size=64m"
+	mountFlag      = "--mount"
+	envFileFlag    = "--env-file"
+	unixSocketType = "unix"
+)
+
+type workerFixture struct {
+	root       string
+	executable string
+	envFile    string
+	mounts     []attempt.MountSpec
+}
+
+func resolvedTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func mkdirOwner(t *testing.T, path string) string {
+	t.Helper()
+	if err := os.MkdirAll(path, ownerDirMode); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func listenSocket(t *testing.T, path string) string {
+	t.Helper()
+	var lc net.ListenConfig
+	listener, err := lc.Listen(t.Context(), unixSocketType, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	return path
+}
+
+func writeFile(t *testing.T, path, content string, mode os.FileMode) string {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), mode); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func newWorkerFixture(t *testing.T, executable string) workerFixture {
+	t.Helper()
+	root := resolvedTempDir(t)
+	if executable == "" {
+		executable = writeFile(t, filepath.Join(resolvedTempDir(t), "exaix"), "#!/bin/sh\n", execFileMode)
+	}
+	assets := mkdirOwner(t, filepath.Join(root, "assets"))
+	staging := mkdirOwner(t, filepath.Join(root, "staging"))
+	sock := listenSocket(t, filepath.Join(mkdirOwner(t, filepath.Join(root, "ipc")), "worker.sock"))
+	envLine := attempt.EnvAttemptToken + "=" + workerToken + "\n"
+	envFile := writeFile(t, filepath.Join(root, tokenEnvName), envLine, ownerFileMode)
+	return workerFixture{
+		root:       root,
+		executable: executable,
+		envFile:    envFile,
+		mounts: []attempt.MountSpec{
+			{Source: assets, Target: attempt.ContainerAssetsDir, ReadOnly: true},
+			{Source: staging, Target: attempt.ContainerStagingDir},
+			{Source: sock, Target: attempt.ContainerWorkerSocket},
+			{Source: executable, Target: attempt.ContainerExecutable, ReadOnly: true},
+		},
+	}
+}
+
+func (f workerFixture) spec(mounts []attempt.MountSpec) attempt.WorkerRunSpec {
+	base := validSpec()
+	base.Command = []string{attempt.ContainerExecutable, "agent", "probe"}
+	return attempt.WorkerRunSpec{
+		AttemptSpec: base, Mode: attempt.WorkerModeSandboxed, Mounts: mounts, EnvFile: f.envFile,
+	}
+}
+
+func replaceMount(mounts []attempt.MountSpec, target string, m attempt.MountSpec) []attempt.MountSpec {
+	out := slices.Clone(mounts)
+	for i := range out {
+		if out[i].Target == target {
+			out[i] = m
+		}
+	}
+	return out
+}
+
+func bindMount(source, target string, readOnly bool) string {
+	flag := "type=bind,source=" + source + ",target=" + target
+	if readOnly {
+		flag += ",readonly"
+	}
+	return flag
+}
+
+func flagValues(args []string, flag string) []string {
+	var values []string
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == flag {
+			values = append(values, args[i+1])
+		}
+	}
+	return values
+}
+
+func wantMountRefused(t *testing.T, err error) {
+	t.Helper()
+	if !errors.Is(err, oci.ErrMountRefused) {
+		t.Fatalf("error = %v, want ErrMountRefused", err)
+	}
+}
+
+func TestMountAssemblyEnforcesSandboxedBoundary(t *testing.T) {
+	fx := newWorkerFixture(t, "")
+	if err := oci.ValidateMounts(fx.root, fx.mounts, fx.executable); err != nil {
+		t.Fatalf("ValidateMounts: %v", err)
+	}
+	args, err := oci.BuildWorkerRunArgs(fx.spec(fx.mounts), true)
+	if err != nil {
+		t.Fatalf("BuildWorkerRunArgs: %v", err)
+	}
+	want := []string{
+		bindMount(fx.mounts[0].Source, attempt.ContainerAssetsDir, true),
+		bindMount(fx.mounts[1].Source, attempt.ContainerStagingDir, false),
+		bindMount(fx.mounts[2].Source, attempt.ContainerWorkerSocket, false),
+		bindMount(fx.executable, attempt.ContainerExecutable, true),
+	}
+	if got := flagValues(args, mountFlag); !slices.Equal(got, want) {
+		t.Fatalf("mount flags = %q, want %q", got, want)
+	}
+	if got := flagValues(args, "--tmpfs"); !slices.Equal(got, []string{tmpfsScratch}) {
+		t.Fatalf("tmpfs flags = %q, want %q", got, tmpfsScratch)
+	}
+	if args[len(args)-4] != testImage || args[len(args)-3] != attempt.ContainerExecutable {
+		t.Fatalf("argv tail = %q, want the image then the worker command", args[len(args)-4:])
+	}
+
+	portal := attempt.MountSpec{Source: filepath.Join(fx.root, "assets"), Target: "/portal", ReadOnly: true}
+	refused := map[string][]attempt.MountSpec{
+		"portal target":    append(slices.Clone(fx.mounts), portal),
+		"duplicate target": replaceMount(fx.mounts, attempt.ContainerStagingDir, fx.mounts[0]),
+		"unknown target": replaceMount(fx.mounts, attempt.ContainerStagingDir,
+			attempt.MountSpec{Source: fx.mounts[1].Source, Target: "/data"}),
+		"scratch target": replaceMount(fx.mounts, attempt.ContainerStagingDir,
+			attempt.MountSpec{Source: fx.mounts[1].Source, Target: attempt.ContainerScratchDir}),
+		"writable assets": replaceMount(fx.mounts, attempt.ContainerAssetsDir,
+			attempt.MountSpec{Source: fx.mounts[0].Source, Target: attempt.ContainerAssetsDir}),
+		"read-only staging": replaceMount(fx.mounts, attempt.ContainerStagingDir,
+			attempt.MountSpec{Source: fx.mounts[1].Source, Target: attempt.ContainerStagingDir, ReadOnly: true}),
+		"missing target": fx.mounts[:3],
+	}
+	for name, mounts := range refused {
+		t.Run(name, func(t *testing.T) {
+			wantMountRefused(t, oci.ValidateMounts(fx.root, mounts, fx.executable))
+			_, err := oci.BuildWorkerRunArgs(fx.spec(mounts), true)
+			wantMountRefused(t, err)
+		})
+	}
+
+	hybrid := fx.spec(fx.mounts)
+	hybrid.Mode = "hybrid"
+	if _, err := oci.BuildWorkerRunArgs(hybrid, true); !errors.Is(err, attempt.ErrUnsupportedWorkerMode) {
+		t.Fatalf("hybrid mode error = %v, want ErrUnsupportedWorkerMode", err)
+	}
+}
+
+func TestMountSourceRefusesLinkAncestorExaAndDaemonSock(t *testing.T) {
+	fx := newWorkerFixture(t, "")
+	realDir := mkdirOwner(t, filepath.Join(fx.root, "real", "assets"))
+	if err := os.Symlink(filepath.Join(fx.root, "real"), filepath.Join(fx.root, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realDir, filepath.Join(fx.root, "assets-link")); err != nil {
+		t.Fatal(err)
+	}
+	outside := mkdirOwner(t, filepath.Join(resolvedTempDir(t), "assets"))
+	exaDir := mkdirOwner(t, filepath.Join(fx.root, ".exa", "assets"))
+	daemonSock := listenSocket(t, filepath.Join(fx.root, "ipc", "daemon.sock"))
+	comma := mkdirOwner(t, filepath.Join(fx.root, "a,b"))
+	otherExe := writeFile(t, filepath.Join(resolvedTempDir(t), "exaix"), "#!/bin/sh\n", execFileMode)
+
+	assets := func(source string) []attempt.MountSpec {
+		return replaceMount(fx.mounts, attempt.ContainerAssetsDir,
+			attempt.MountSpec{Source: source, Target: attempt.ContainerAssetsDir, ReadOnly: true})
+	}
+	refused := map[string][]attempt.MountSpec{
+		"link ancestor":       assets(filepath.Join(fx.root, "alias", "assets")),
+		"link source":         assets(filepath.Join(fx.root, "assets-link")),
+		"outside attempt":     assets(outside),
+		"inside .exa":         assets(exaDir),
+		"comma in source":     assets(comma),
+		"relative source":     assets("assets"),
+		"unclean source":      assets(fx.root + "/staging/../assets"),
+		"socket as directory": assets(fx.mounts[2].Source),
+		"daemon.sock": replaceMount(fx.mounts, attempt.ContainerWorkerSocket,
+			attempt.MountSpec{Source: daemonSock, Target: attempt.ContainerWorkerSocket}),
+		"other executable": replaceMount(fx.mounts, attempt.ContainerExecutable,
+			attempt.MountSpec{Source: otherExe, Target: attempt.ContainerExecutable, ReadOnly: true}),
+	}
+	for name, mounts := range refused {
+		t.Run(name, func(t *testing.T) {
+			wantMountRefused(t, oci.ValidateMounts(fx.root, mounts, fx.executable))
+		})
+	}
+
+	linkedRoot := filepath.Join(resolvedTempDir(t), "root-link")
+	if err := os.Symlink(fx.root, linkedRoot); err != nil {
+		t.Fatal(err)
+	}
+	wantMountRefused(t, oci.ValidateMounts(linkedRoot, fx.mounts, fx.executable))
+	wantMountRefused(t, oci.ValidateMounts(fx.root, fx.mounts, filepath.Dir(fx.executable)))
+}
+
+func TestBuildWorkerRunArgsKeepsTokenOutOfArgv(t *testing.T) {
+	fx := newWorkerFixture(t, "")
+	args, err := oci.BuildWorkerRunArgs(fx.spec(fx.mounts), false)
+	if err != nil {
+		t.Fatalf("BuildWorkerRunArgs: %v", err)
+	}
+	if got := flagValues(args, envFileFlag); !slices.Equal(got, []string{fx.envFile}) {
+		t.Fatalf("env-file flags = %q, want %q", got, fx.envFile)
+	}
+	for _, arg := range args {
+		if strings.Contains(arg, workerToken) || strings.Contains(arg, attempt.EnvAttemptToken) {
+			t.Fatalf("argv carries token material: %q", arg)
+		}
+	}
+	for _, env := range []string{"", "token.env", fx.root + "/../token.env"} {
+		spec := fx.spec(fx.mounts)
+		spec.EnvFile = env
+		if _, err := oci.BuildWorkerRunArgs(spec, false); !errors.Is(err, oci.ErrMountRefused) {
+			t.Fatalf("env file %q error = %v, want ErrMountRefused", env, err)
+		}
+	}
+}
+
+func TestBuildWorkerRunArgsUsesKeepIDUserNamespace(t *testing.T) {
+	fx := newWorkerFixture(t, "")
+	args, err := oci.BuildWorkerRunArgs(fx.spec(fx.mounts), true)
+	if err != nil {
+		t.Fatalf("BuildWorkerRunArgs: %v", err)
+	}
+	if got := flagValues(args, "--user"); !slices.Equal(got, []string{attempt.AttemptContainerUser}) {
+		t.Fatalf("user flags = %q, want %q", got, attempt.AttemptContainerUser)
+	}
+	for _, flag := range []string{
+		keepIDUserNS, "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges:true",
+		"--network=none", "--pull=never", "--ipc=none", "--memory-swap=256m",
+	} {
+		if !slices.Contains(args, flag) {
+			t.Fatalf("missing %q in %q", flag, args)
+		}
+	}
+}
+
+func resolvedTestExecutable(t *testing.T) string {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resolved
+}
+
+func assertRunWorkerRefusesUnadmitted(t *testing.T, fx workerFixture) {
+	t.Helper()
+	docker := attestedDockerAdapter(t, podmanCleanupRunner())
+	if _, err := docker.RunWorker(t.Context(), fx.spec(fx.mounts)); !errors.Is(err, attempt.ErrUnsupportedProfile) {
+		t.Fatalf("docker RunWorker error = %v, want ErrUnsupportedProfile", err)
+	}
+	unattested, err := oci.NewAdapter(podmanCleanupRunner(), attempt.BackendPodman)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = unattested.RunWorker(t.Context(), fx.spec(fx.mounts))
+	if !errors.Is(err, attempt.ErrUnsupportedProfile) {
+		t.Fatalf("unattested RunWorker error = %v, want ErrUnsupportedProfile", err)
+	}
+}
+
+func TestRunWorkerAdmitsRootlessPodmanAndValidatedMounts(t *testing.T) {
+	fx := newWorkerFixture(t, resolvedTestExecutable(t))
+	assertRunWorkerRefusesUnadmitted(t, fx)
+
+	runner := podmanCleanupRunner()
+	adapter, err := oci.NewAdapter(runner, attempt.BackendPodman)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = adapter.Attest(context.Background(), attempt.BackendPodman); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	adapter.SetLogger(slog.New(slog.NewJSONHandler(&logs, nil)))
+
+	bad := replaceMount(fx.mounts, attempt.ContainerAssetsDir,
+		attempt.MountSpec{Source: resolvedTempDir(t), Target: attempt.ContainerAssetsDir, ReadOnly: true})
+	calls := len(runner.calls)
+	if _, err = adapter.RunWorker(t.Context(), fx.spec(bad)); !errors.Is(err, oci.ErrMountRefused) {
+		t.Fatalf("unsafe mount error = %v, want ErrMountRefused", err)
+	}
+	if len(runner.calls) != calls {
+		t.Fatalf("an unsafe mount reached the runner: %+v", runner.calls[calls:])
+	}
+	logged := logs.String()
+	if !strings.Contains(logged, oci.RecordMountRefused) || !strings.Contains(logged, testAttemptID) ||
+		strings.Contains(logged, fx.root) {
+		t.Fatalf("logs = %q, want %s with the attempt ID and no host path", logged, oci.RecordMountRefused)
+	}
+
+	outcome, err := adapter.RunWorker(t.Context(), fx.spec(fx.mounts))
+	if err != nil || !outcome.CleanedUp || outcome.Quarantined {
+		t.Fatalf("RunWorker = %+v, %v, want a cleaned-up outcome", outcome, err)
+	}
+	run := runner.calls[calls]
+	if run.Args[0] != "run" || !slices.Contains(run.Args, keepIDUserNS) || len(flagValues(run.Args, mountFlag)) != 4 {
+		t.Fatalf("worker run argv = %q", run.Args)
+	}
+	if last := runner.calls[len(runner.calls)-1]; last.Args[0] != "inspect" {
+		t.Fatalf("last call = %q, want the removal check", last.Args)
+	}
+}

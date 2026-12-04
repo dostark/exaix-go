@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -46,8 +47,10 @@ type Adapter struct {
 	preferred     attempt.BackendKind
 	mu            sync.RWMutex
 	activeBackend attempt.BackendKind
+	activeProfile attempt.ProfileAttestation
 	swapLimit     bool
 	hostEnv       []l1.ProcessEnvironment
+	logger        *slog.Logger
 }
 
 var _ attempt.Runtime = (*Adapter)(nil)
@@ -61,6 +64,7 @@ func NewAdapter(runner ReadyProcessRunner, preferred attempt.BackendKind) (*Adap
 		runner:    runner,
 		preferred: preferred,
 		hostEnv:   []l1.ProcessEnvironment{{Key: "PATH", Value: defaultHostPATH}},
+		logger:    slog.New(slog.DiscardHandler),
 	}, nil
 }
 
@@ -205,6 +209,13 @@ func BuildRunArgs(spec attempt.AttemptSpec, swapLimit bool) ([]string, error) {
 	if err := attempt.ValidateAttemptSpec(spec); err != nil {
 		return nil, err
 	}
+	args := runFlags(spec, swapLimit)
+	args = append(args, spec.ImageDigest)
+	return append(args, spec.Command...), nil
+}
+
+// runFlags returns the SEC-04 flags that precede the image in every run argv.
+func runFlags(spec attempt.AttemptSpec, swapLimit bool) []string {
 	args := []string{
 		"run",
 		"--entrypoint=",
@@ -232,10 +243,8 @@ func BuildRunArgs(spec attempt.AttemptSpec, swapLimit bool) ([]string, error) {
 		"--workdir", containerWorkdir,
 		"--env", containerEnvPATH,
 		"--env", containerEnvHOME,
-		spec.ImageDigest,
 	)
-	args = append(args, spec.Command...)
-	return args, nil
+	return args
 }
 
 // Attest probes the active OCI runtime and returns its security profile attestation.

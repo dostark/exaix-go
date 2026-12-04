@@ -155,6 +155,20 @@ func TestBuildRunArgsEnforcesSEC04Flags(t *testing.T) {
 	}
 }
 
+func TestBuildRunArgsStaysMountFreeForQualify(t *testing.T) {
+	t.Parallel()
+	args, err := oci.BuildRunArgs(validSpec(), true)
+	if err != nil {
+		t.Fatalf("BuildRunArgs: %v", err)
+	}
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "--mount") || strings.HasPrefix(arg, "--env-file") ||
+			strings.HasPrefix(arg, "--userns") || strings.HasPrefix(arg, "EXA_") {
+			t.Fatalf("qualification argv carries worker flag %q in %v", arg, args)
+		}
+	}
+}
+
 func TestBuildRunArgsRejectsHostileSpec(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
