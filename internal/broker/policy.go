@@ -90,11 +90,10 @@ const (
 	ReasonPolicyDenied Reason = "policy_denied"
 )
 
-// ReadDecision carries the result and the policy cause when evaluation ran.
+// ReadDecision carries the authorization result and the first refusal reason.
 type ReadDecision struct {
-	Allowed     bool
-	Reason      Reason
-	PolicyCause string
+	Allowed bool
+	Reason  Reason
 }
 
 // SoloPortalPolicy returns the compiled installation policy and its pinned revision.
@@ -130,9 +129,9 @@ func AuthorizePortalRead(
 	}
 	result := l0.EvaluatePolicy(input)
 	if result.Outcome != l0.EvalOutcomeApproved {
-		return ReadDecision{Reason: ReasonPolicyDenied, PolicyCause: result.Event.Cause}
+		return ReadDecision{Reason: ReasonPolicyDenied}
 	}
-	return ReadDecision{Allowed: true, PolicyCause: result.Event.Cause}
+	return ReadDecision{Allowed: true}
 }
 
 func bindingRefusal(sc SecurityContext, req ReadRequest, grant GrantState, portal PortalState, now time.Time) Reason {
