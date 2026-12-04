@@ -3,7 +3,7 @@
 `exaix daemon` runs a foreground local service that owns one workspace, journals its lifecycle
 to `<root>/<paths.runtime>/journal.db`, polls `<root>/<paths.workspace>/<paths.requests>` for
 stable Markdown request files, and serves authenticated local control commands. See the [portal broker guide](portal-broker.md)
-for portal read refusals.
+for portal commands and refusals.
 
 ## Profile and capability posture
 
@@ -200,5 +200,6 @@ An interrupted run is visible in the journal as a `daemon.ready` row with no mat
 ## Security residual
 
 `SO_PEERCRED` authenticates the local peer by effective UID. Any other process running under
-the same user ID can read `status` and request `stop`. Isolated attempt workers must run under
+the same user ID can read `status`, request `stop`, activate portals, issue portal grants and
+read granted portal files. Isolated attempt workers must run under
 a separate identity or without access to the runtime directory.

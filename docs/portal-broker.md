@@ -74,3 +74,52 @@ records `broker.portal.request.denied`. Journal rows use the verified UID as the
 Path and target digests stand in for the actual paths. If a required append fails, the
 broker reports `audit_unavailable` and writes a `broker.audit.degraded` error record.
 Verify the journal with [the daemon recovery command](daemon.md#recovery-after-interruption).
+
+## Refusal reasons
+
+A broker refusal prints `broker error: <reason>` on standard error and exits `1`. Control
+refusals before the broker sees the request, such as `not_ready`, `stopping` and
+`bad_request`, are listed in the [daemon guide](daemon.md#refusal-and-failure-reasons).
+
+| Reason | Meaning |
+| --- | --- |
+| `unknown_portal` | The alias has no configuration entry. |
+| `portal_ineligible` | The alias occurs more than once, or its `operations` do not allow `read`. |
+| `portal_inactive` | The portal is not activated. |
+| `activation_failed` | The configured target could not be opened as a portal root. |
+| `limit_reached` | 32 portals are active, or 64 unexpired grants exist. |
+| `grant_not_found` | The grant ID is unknown. |
+| `principal_mismatch` | The grant belongs to another peer UID. |
+| `grant_revoked` | The grant was revoked. |
+| `grant_expired` | The grant reached its expiry time. |
+| `grant_portal_mismatch` | The grant was issued for another alias. |
+| `stale_generation` | The portal was activated again or deactivated after the grant was issued. |
+| `unregistered_action` | The request names an action other than the read the grant allows. |
+| `policy_denied` | The built-in policy did not approve the request. |
+| `path_traversal` | The path is not a plain relative name under the portal root, for example an absolute path or one with `..`. |
+| `symlink_refused` | The path contains a symbolic link. |
+| `not_regular` | The final entry is not a regular file, or a parent component is not a directory. |
+| `file_missing` | The path does not exist under the portal root. |
+| `file_too_large` | The file exceeds the 1 MiB read limit. |
+| `file_unreadable` | The file could not be opened or read. |
+| `canceled` | The request was interrupted before the read finished. |
+| `audit_unavailable` | The journal did not acknowledge a required row. |
+
+A refused activation, deactivation, grant issue or grant revocation records
+`broker.portal.request.denied`. A read refused by authorization records
+`broker.portal.read.denied` and opens no file. The path and file reasons arise inside the
+activated root after the permit, so the read records `broker.portal.read.allowed` and then
+`broker.portal.read.failed` with the reason.
+
+## Security residual
+
+- The daemon authenticates its peer by effective UID. Any process that runs under the same
+  user can activate portals, issue grants and read granted files.
+- A grant allows any number of reads until it is revoked, expires, its portal is activated
+  again or deactivated, or the daemon stops.
+- Activations and grants live in daemon memory only. A restart clears them, and the journal
+  keeps the record.
+- The broker reads regular files only. It does not write, publish, run Git or serve
+  attempt workers.
+- The journal is local. Replicated audit storage is not available.
+- The broker runs on Linux only. Other hosts report `unsupported_profile`.

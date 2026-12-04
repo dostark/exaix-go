@@ -17,6 +17,7 @@ validator.
 - `exaix daemon [--config <path>]` runs the foreground Linux workspace daemon. [Daemon guide](docs/daemon.md) lists profile controls, files, readiness, refusals and recovery.
 - `exaix exactl daemon status [--config <path>] [-o <text|json>]` queries authenticated local daemon state.
 - `exaix exactl daemon stop [--config <path>] [-o <text|json>]` stops the running instance and waits for lock release.
+- `exaix exactl portal activate|deactivate|grant issue|grant revoke|read` manages configured portals and reads one granted regular file through the running daemon. The [portal broker guide](docs/portal-broker.md) lists the commands, limits and refusal reasons.
 - `exaix exactl config check-file <path>` checks one configuration file.
 - `exaix exactl config get guardrail.screen_timeout_ms` prints the effective timeout.
 - `exaix exactl config history guardrail.screen_timeout_ms` shows recent stored overrides.

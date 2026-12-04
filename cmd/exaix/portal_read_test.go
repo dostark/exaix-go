@@ -10,11 +10,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -36,18 +38,25 @@ type livePortalDaemon struct {
 
 func startPortalDaemon(t *testing.T) livePortalDaemon {
 	t.Helper()
+	return startPortalDaemonWithConfig(t, func(target string) string {
+		return fmt.Sprintf(
+			"[system]\nroot = \".\"\n[[portals]]\nalias = %q\ntarget_path = %q\n"+
+				"[[portals]]\nalias = \"other\"\ntarget_path = %q\n"+
+				"[[portals]]\nalias = \"write-only\"\ntarget_path = %q\noperations = [\"write\"]\n",
+			portalReadAlias, target, target, target,
+		)
+	})
+}
+
+func startPortalDaemonWithConfig(t *testing.T, configBody func(target string) string) livePortalDaemon {
+	t.Helper()
 	binary, root := buildBinary(t), shortTempDir(t)
 	target := filepath.Join(root, "docs")
 	mkdirChmod(t, target, 0o700)
 	if err := os.WriteFile(filepath.Join(target, portalReadFile), []byte(portalTestContent), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := writeDaemonConfig(t, root, fmt.Sprintf(
-		"[system]\nroot = \".\"\n[[portals]]\nalias = %q\ntarget_path = %q\n"+
-			"[[portals]]\nalias = \"other\"\ntarget_path = %q\n"+
-			"[[portals]]\nalias = \"write-only\"\ntarget_path = %q\noperations = [\"write\"]\n",
-		portalReadAlias, target, target, target,
-	))
+	cfg := writeDaemonConfig(t, root, configBody(target))
 	proc, scanner := startDaemonProcess(t, binary, "--config", cfg)
 	ready := waitForDaemonStarting(t, scanner)
 	if len(ready) == 0 {
@@ -338,24 +347,24 @@ func TestPortalReadDeniedAfterExpiry(t *testing.T) {
 	startup := l1.StartupConfig{Config: schemas.Config{
 		Portals: []schemas.PortalPermissions{{Alias: portalReadAlias, TargetPath: root}},
 	}}
-	broker, err := openDaemonPortal(startup, "instance", store, nil, func() time.Time { return now })
+	portal, err := openDaemonPortal(startup, "instance", store, nil, func() time.Time { return now })
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = broker.Close() }()
+	defer func() { _ = portal.Close() }()
 	ttl := int64(1)
 	req := daemon.ControlRequest{Portal: portalReadAlias, Op: "portal.activate"}
-	if reply := broker.HandlePortal(t.Context(), req); !reply.OK {
+	if reply := portal.HandlePortal(t.Context(), req); !reply.OK {
 		t.Fatalf("activate: %+v", reply)
 	}
 	req.Op, req.TTLSeconds = "portal.grant.issue", &ttl
-	issued := broker.HandlePortal(t.Context(), req)
+	issued := portal.HandlePortal(t.Context(), req)
 	if !issued.OK || issued.Result == nil {
 		t.Fatalf("issue: %+v", issued)
 	}
 	req.Op, req.GrantID, req.Path, req.TTLSeconds = "portal.file.read", issued.Result.GrantID, portalReadFile, nil
 	now = now.Add(time.Second)
-	reply := broker.HandlePortal(t.Context(), req)
+	reply := portal.HandlePortal(t.Context(), req)
 	if reply.OK || reply.Reason != "grant_expired" || reply.Result != nil {
 		t.Fatalf("at expiry: %+v", reply)
 	}
@@ -642,5 +651,163 @@ func assertMilestone4JournalIntact(t *testing.T, binary, journal, root string) {
 	want := fmt.Sprintf("OK: true\nRows checked: %d\nUnverifiable prefix: 0\nFirst broken row: -\n", len(beforeVerify))
 	if verified.code != wantOK || verified.stdout != want || verified.stderr != "" {
 		t.Fatalf("log verify got %+v, want %q", verified, want)
+	}
+}
+
+const portalGuidePath = "../../docs/portal-broker.md"
+
+func TestPortalBrokerDocumentedCommands(t *testing.T) {
+	guide := readDoc(t, portalGuidePath)
+	assertPortalGuideVocabulary(t, guide)
+	assertPortalGuideLinked(t)
+	replayPortalGuideCommands(t, guide)
+}
+
+func readDoc(t *testing.T, path string) string {
+	t.Helper()
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}
+
+func assertPortalGuideVocabulary(t *testing.T, guide string) {
+	t.Helper()
+	reasons := []broker.Reason{
+		broker.ReasonUnknownPortal, broker.ReasonPortalIneligible, broker.ReasonGrantNotFound,
+		broker.ReasonPrincipalMismatch, broker.ReasonGrantRevoked, broker.ReasonGrantExpired,
+		broker.ReasonGrantPortalMismatch, broker.ReasonUnregisteredAction, broker.ReasonPortalInactive,
+		broker.ReasonStaleGeneration, broker.ReasonPolicyDenied, broker.ReasonLimitReached,
+		broker.ReasonActivationFailed, broker.ReasonAuditUnavailable, broker.ReasonCanceled,
+		broker.ReasonPathTraversal, broker.ReasonSymlinkRefused, broker.ReasonNotRegular,
+		broker.ReasonFileMissing, broker.ReasonFileTooLarge, broker.ReasonFileUnreadable,
+	}
+	for _, reason := range reasons {
+		if !strings.Contains(guide, "`"+string(reason)+"`") {
+			t.Errorf("portal guide missing refusal reason %q", reason)
+		}
+	}
+	events := []string{
+		broker.EventReadDenied, broker.EventRequestDenied, broker.EventPortalActivated,
+		broker.EventPortalDeactivated, broker.EventGrantIssued, broker.EventGrantRevoked,
+		broker.EventReadAllowed, broker.EventReadCompleted, broker.EventReadFailed,
+	}
+	for _, event := range events {
+		if !strings.Contains(guide, "`"+event+"`") {
+			t.Errorf("portal guide missing journal action %q", event)
+		}
+	}
+	for _, required := range []string{"## Refusal reasons", "## Security residual", "broker error: <reason>"} {
+		if !strings.Contains(guide, required) {
+			t.Errorf("portal guide missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{"Phase 258", "D-258-", "TypeScript"} {
+		if strings.Contains(guide, forbidden) {
+			t.Errorf("portal guide must not mention %q", forbidden)
+		}
+	}
+}
+
+func assertPortalGuideLinked(t *testing.T) {
+	t.Helper()
+	links := map[string][]string{
+		"../../README.md":       {"exaix exactl portal", "docs/portal-broker.md"},
+		"../../docs/tooling.md": {"## Portal broker", "(portal-broker.md)"},
+		"../../docs/daemon.md":  {"(portal-broker.md)", "issue portal grants"},
+	}
+	for path, wants := range links {
+		doc := readDoc(t, path)
+		for _, want := range wants {
+			if !strings.Contains(doc, want) {
+				t.Errorf("%s missing %q", path, want)
+			}
+		}
+	}
+}
+
+func replayPortalGuideCommands(t *testing.T, guide string) {
+	t.Helper()
+	tomlBlocks, commands := fencedBlocks(guide, "toml"), guidePortalCommands(fencedBlocks(guide, "bash"))
+	if len(tomlBlocks) != 1 || len(commands) == 0 {
+		t.Fatalf("portal guide: %d toml blocks, %d portal commands", len(tomlBlocks), len(commands))
+	}
+	targetLine := regexp.MustCompile(`(?m)^target_path = ".*"$`)
+	d := startPortalDaemonWithConfig(t, func(target string) string {
+		return "[system]\nroot = \".\"\n" +
+			targetLine.ReplaceAllString(tomlBlocks[0], fmt.Sprintf("target_path = %q", target))
+	})
+	defer d.stop()
+
+	var grantID string
+	replayed := make([]string, 0, len(commands))
+	for _, words := range commands {
+		got := runExaix(t, d.binary, guideArgs(words[1:], d.config, grantID)...)
+		if got.code != wantOK || got.stderr != "" {
+			t.Fatalf("documented %q: %+v", strings.Join(words, " "), got)
+		}
+		replayed = append(replayed, words[3])
+		grantID = checkGuideCommand(t, words, got, grantID)
+	}
+	want := []string{"activate", "grant", "read", "grant", "deactivate"}
+	if strings.Join(replayed, " ") != strings.Join(want, " ") {
+		t.Fatalf("replayed %v, want %v", replayed, want)
+	}
+}
+
+func guidePortalCommands(blocks []string) [][]string {
+	var commands [][]string
+	for _, block := range blocks {
+		for line := range strings.SplitSeq(block, "\n") {
+			words := strings.Fields(line)
+			if len(words) > 4 && words[0] == "exaix" && words[1] == "exactl" && words[2] == "portal" {
+				commands = append(commands, words)
+			}
+		}
+	}
+	return commands
+}
+
+func checkGuideCommand(t *testing.T, words []string, got result, grantID string) string {
+	t.Helper()
+	switch {
+	case words[3] == "grant" && words[4] == "issue":
+		return mustPortalResult(t, got).GrantID
+	case words[3] == "read" && got.stdout != portalTestContent:
+		t.Fatalf("documented read printed %q", got.stdout)
+	}
+	return grantID
+}
+
+func guideArgs(words []string, config, grantID string) []string {
+	args := make([]string, 0, len(words))
+	for _, word := range words {
+		switch word {
+		case "./exa.config.toml":
+			word = config
+		case `"$grant_id"`:
+			word = grantID
+		}
+		args = append(args, word)
+	}
+	return args
+}
+
+func fencedBlocks(doc, language string) []string {
+	var blocks []string
+	open := "```" + language + "\n"
+	for rest := doc; ; {
+		start := strings.Index(rest, open)
+		if start < 0 {
+			return blocks
+		}
+		rest = rest[start+len(open):]
+		end := strings.Index(rest, "```")
+		if end < 0 {
+			return blocks
+		}
+		blocks = append(blocks, rest[:end])
+		rest = rest[end:]
 	}
 }
