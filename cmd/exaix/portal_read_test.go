@@ -226,6 +226,48 @@ func TestPortalReadEndToEnd(t *testing.T) {
 	}
 }
 
+func TestPortalJournalRowsCarryBoundValues(t *testing.T) {
+	d := startPortalDaemon(t)
+	defer d.stop()
+	grant := d.grant(t)
+	if got := d.run(t, "read", portalReadAlias, portalReadFile, "--grant", grant.GrantID); got.code != wantOK {
+		t.Fatalf("read: %+v", got)
+	}
+	rows := portalActivityRows(t, d)
+	wantActions := []string{
+		"broker.portal.activated", "broker.grant.issued",
+		"broker.portal.read.allowed", "broker.portal.read.completed",
+	}
+	if len(rows) != len(wantActions) {
+		t.Fatalf("got %d broker rows, want %v: %+v", len(rows), wantActions, rows)
+	}
+	targetSum := sha256.Sum256([]byte(d.target))
+	wantRevision := string(broker.SoloPortalPolicy().ExpectedRevision)
+	for i, row := range rows {
+		var payload struct {
+			Generation     uint64 `json:"portal_generation"`
+			PolicyRevision string `json:"policy_revision"`
+			TargetDigest   string `json:"target_digest"`
+		}
+		if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if row.ActionType != wantActions[i] || payload.Generation != grant.Generation ||
+			payload.PolicyRevision != wantRevision {
+			t.Errorf("row %d %s: generation %d revision %q, want %s with generation %d revision %q",
+				i, row.ActionType, payload.Generation, payload.PolicyRevision,
+				wantActions[i], grant.Generation, wantRevision)
+		}
+		wantTarget := ""
+		if i == 0 {
+			wantTarget = hex.EncodeToString(targetSum[:])
+		}
+		if payload.TargetDigest != wantTarget {
+			t.Errorf("row %d %s: target_digest %q, want %q", i, row.ActionType, payload.TargetDigest, wantTarget)
+		}
+	}
+}
+
 func portalActivityRows(t *testing.T, d livePortalDaemon) []daemonActivityRow {
 	t.Helper()
 	var rows []daemonActivityRow
