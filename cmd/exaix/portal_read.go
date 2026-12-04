@@ -4,58 +4,86 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/dostark/exaix-go/internal/daemon"
+	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/platform/daemonhost"
 )
 
 const (
-	portalReadSyntax = "exaix exactl portal read <alias> <rel-path> --grant <grant-id>" +
-		" [--config <path>] [-o <text|json>]"
-	portalErrorPrefix = "broker error: "
-	portalGrantFlag   = "--grant"
+	portalCommonOptions    = " [--config <path>] [-o <text|json>]"
+	portalReadSyntax       = "exaix exactl portal read <alias> <rel-path> --grant <grant-id>" + portalCommonOptions
+	portalActivateSyntax   = "exaix exactl portal activate <alias>" + portalCommonOptions
+	portalGrantIssueSyntax = "exaix exactl portal grant issue <alias> [--ttl <sec>]" + portalCommonOptions
+	portalErrorPrefix      = "broker error: "
+	portalWord             = "portal"
+	portalGrantFlag        = "--grant"
+	portalTTLFlag          = "--ttl"
 )
 
-type portalReadOptions struct {
+type portalOptions struct {
 	control daemonControlOptions
 	request daemon.ControlRequest
 }
 
-func portalReadWords() []string { return []string{exactlWord, "portal", "read"} }
+func portalReadWords() []string { return []string{exactlWord, portalWord, "read"} }
 
-func isPortalRead(args []string) bool {
-	words := portalReadWords()
+func portalActivateWords() []string { return []string{exactlWord, portalWord, "activate"} }
+
+func portalGrantIssueWords() []string { return []string{exactlWord, portalWord, "grant", "issue"} }
+
+func runPortal(args []string, stdout, stderr io.Writer) (code int, handled bool) {
+	switch {
+	case hasPortalWords(args, portalReadWords()):
+		return runPortalRead(args[len(portalReadWords()):], stdout, stderr), true
+	case hasPortalWords(args, portalActivateWords()):
+		return runPortalActivate(args[len(portalActivateWords()):], stdout, stderr), true
+	case hasPortalWords(args, portalGrantIssueWords()):
+		return runPortalGrantIssue(args[len(portalGrantIssueWords()):], stdout, stderr), true
+	default:
+		return 0, false
+	}
+}
+
+func hasPortalWords(args, words []string) bool {
 	return len(args) >= len(words) && slices.Equal(args[:len(words)], words)
 }
 
-func parsePortalReadOptions(args []string) (portalReadOptions, bool) {
-	const positionalCount = 2
-	if len(args) < positionalCount || args[0] == "" || strings.HasPrefix(args[0], "-") ||
-		!daemon.ValidPortalReadPath(args[1]) {
-		return portalReadOptions{}, false
+func parsePortalOptions(args []string, op string) (portalOptions, bool) {
+	if len(args) == 0 || args[0] == "" || strings.HasPrefix(args[0], "-") {
+		return portalOptions{}, false
 	}
-	opts := portalReadOptions{
-		request: daemon.ControlRequest{Op: daemon.ControlOpPortalRead, Portal: args[0], Path: args[1]},
+	opts := portalOptions{request: daemon.ControlRequest{Op: op, Portal: args[0]}}
+	args = args[1:]
+	if op == daemon.ControlOpPortalRead {
+		if len(args) == 0 || !daemon.ValidPortalReadPath(args[0]) {
+			return portalOptions{}, false
+		}
+		opts.request.Path = args[0]
+		args = args[1:]
 	}
-	args = args[positionalCount:]
 	for len(args) > 0 {
 		option, value, rest := takeConfigOption(args[0], args[1:])
 		if !opts.set(option, value) {
-			return portalReadOptions{}, false
+			return portalOptions{}, false
 		}
 		args = rest
 	}
-	return opts, opts.request.GrantID != ""
+	return opts, op != daemon.ControlOpPortalRead || opts.request.GrantID != ""
 }
 
-func (o *portalReadOptions) set(option, value string) bool {
+func (o *portalOptions) set(option, value string) bool {
 	switch option {
 	case portalGrantFlag:
-		return setLogValue(&o.request.GrantID, value)
+		return o.request.Op == daemon.ControlOpPortalRead && setLogValue(&o.request.GrantID, value)
+	case portalTTLFlag:
+		return o.setTTL(value)
 	case configPathFlag, configOutputShort, configOutputLong:
 		return o.control.set(option, value)
 	default:
@@ -63,10 +91,34 @@ func (o *portalReadOptions) set(option, value string) bool {
 	}
 }
 
-func runPortalRead(args []string, stderr io.Writer) int {
-	opts, valid := parsePortalReadOptions(args)
+func (o *portalOptions) setTTL(raw string) bool {
+	if o.request.Op != daemon.ControlOpPortalGrantIssue || o.request.TTLSeconds != nil {
+		return false
+	}
+	seconds, err := strconv.ParseInt(raw, 10, 64)
+	if _, ok := leaf.PortalGrantTTL(&seconds); err != nil || !ok {
+		return false
+	}
+	o.request.TTLSeconds = &seconds
+	return true
+}
+
+func runPortalRead(args []string, stdout, stderr io.Writer) int {
+	return runPortalCommand(args, daemon.ControlOpPortalRead, portalReadSyntax, stdout, stderr)
+}
+
+func runPortalActivate(args []string, stdout, stderr io.Writer) int {
+	return runPortalCommand(args, daemon.ControlOpPortalActivate, portalActivateSyntax, stdout, stderr)
+}
+
+func runPortalGrantIssue(args []string, stdout, stderr io.Writer) int {
+	return runPortalCommand(args, daemon.ControlOpPortalGrantIssue, portalGrantIssueSyntax, stdout, stderr)
+}
+
+func runPortalCommand(args []string, op, syntax string, stdout, stderr io.Writer) int {
+	opts, valid := parsePortalOptions(args, op)
 	if !valid {
-		return writeLine(stderr, "usage: "+portalReadSyntax, exitUsage)
+		return writeLine(stderr, "usage: "+syntax, exitUsage)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), configCheckTimeout)
 	defer cancel()
@@ -79,10 +131,12 @@ func runPortalRead(args []string, stderr io.Writer) int {
 	if err != nil {
 		return writeLine(stderr, configErrorPrefix+configQueryCategory(ctx, err), exitFailure)
 	}
-	return executePortalRead(ctx, root, startup.Config.Paths.Runtime, opts.request, stderr)
+	return executePortalCommand(ctx, root, startup.Config.Paths.Runtime, opts, stdout, stderr)
 }
 
-func executePortalRead(ctx context.Context, root, runtimeDir string, req daemon.ControlRequest, stderr io.Writer) int {
+func executePortalCommand(
+	ctx context.Context, root, runtimeDir string, opts portalOptions, stdout, stderr io.Writer,
+) int {
 	rtDir, err := daemonhost.OpenExistingRuntimeDir(root, runtimeDir)
 	if err != nil {
 		return writePortalTransportError(stderr, err)
@@ -94,11 +148,14 @@ func executePortalRead(ctx context.Context, root, runtimeDir string, req daemon.
 	}
 	defer func() { _ = client.Close() }()
 
-	resp, err := client.Portal(ctx, req)
+	resp, err := client.Portal(ctx, opts.request)
 	if err != nil {
 		return writePortalTransportError(stderr, err)
 	}
-	if resp.OK || resp.Reason == "" {
+	if resp.OK {
+		return writePortalResult(stdout, stderr, opts, resp.Result)
+	}
+	if resp.Reason == "" {
 		return writePortalTransportError(stderr, daemonhost.ErrControlUnavailable)
 	}
 	switch resp.Reason {
@@ -119,4 +176,49 @@ func writePortalTransportError(stderr io.Writer, err error) int {
 	default:
 		return writeLine(stderr, daemonControlErrPrefix+daemonHostReason(err), exitFailure)
 	}
+}
+
+func writePortalResult(stdout, stderr io.Writer, opts portalOptions, result *daemon.PortalResult) int {
+	if result == nil || result.Portal != opts.request.Portal || result.Generation == 0 {
+		return writePortalTransportError(stderr, daemonhost.ErrControlUnavailable)
+	}
+	format := opts.control.output
+	switch opts.request.Op {
+	case daemon.ControlOpPortalRead:
+		return writePortalReadResult(stdout, stderr, format, opts.request.GrantID, result)
+	case daemon.ControlOpPortalGrantIssue:
+		if result.GrantID == "" || result.ExpiresAt == "" {
+			return writePortalTransportError(stderr, daemonhost.ErrControlUnavailable)
+		}
+		if format == configJSON {
+			return writeConfigJSON(stdout, result)
+		}
+		return writeLine(stdout, "Grant: "+result.GrantID+"\nExpires: "+result.ExpiresAt, exitOK)
+	default:
+		if format == configJSON {
+			return writeConfigJSON(stdout, result)
+		}
+		return writeLine(stdout, fmt.Sprintf("Portal: %s\nGeneration: %d", result.Portal, result.Generation), exitOK)
+	}
+}
+
+func writePortalReadResult(stdout, stderr io.Writer, format, grantID string, result *daemon.PortalResult) int {
+	if result.GrantID != grantID || result.Content == nil || result.Size == nil ||
+		*result.Size != len(*result.Content) || *result.Size > leaf.MaxPortalReadBytes {
+		return writePortalTransportError(stderr, daemonhost.ErrControlUnavailable)
+	}
+	if format == configJSON {
+		out := struct {
+			Portal     string `json:"portal"`
+			Generation uint64 `json:"generation"`
+			GrantID    string `json:"grant_id"`
+			Size       int    `json:"size"`
+			Content    []byte `json:"content_base64"`
+		}{result.Portal, result.Generation, result.GrantID, *result.Size, *result.Content}
+		return writeConfigJSON(stdout, out)
+	}
+	if size, err := stdout.Write(*result.Content); err != nil || size != *result.Size {
+		return exitFailure
+	}
+	return exitOK
 }

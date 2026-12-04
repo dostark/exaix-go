@@ -20,11 +20,13 @@ import (
 const (
 	ControlProtocolVersion = 1
 
-	ControlOpStatus        = "status"
-	ControlOpStop          = "stop"
-	ControlOpUnauthorized  = "connect"
-	ControlOpPortalRead    = "portal.file.read"
-	ControlOpUnknownPortal = "unknown"
+	ControlOpStatus           = "status"
+	ControlOpStop             = "stop"
+	ControlOpUnauthorized     = "connect"
+	ControlOpPortalRead       = "portal.file.read"
+	ControlOpPortalActivate   = "portal.activate"
+	ControlOpPortalGrantIssue = "portal.grant.issue"
+	ControlOpUnknownPortal    = "unknown"
 
 	PortalControlDeadline = 10 * time.Second
 
@@ -74,6 +76,7 @@ type ControlRequest struct {
 	Portal     string       `json:"portal,omitempty"`
 	GrantID    string       `json:"grant_id,omitempty"`
 	Path       string       `json:"path,omitempty"`
+	TTLSeconds *int64       `json:"ttl_seconds,omitempty"`
 	Peer       PeerIdentity `json:"-"`
 }
 
@@ -95,7 +98,17 @@ type ControlResponse struct {
 	Status  *StatusSnapshot `json:"status,omitempty"`
 	Reason  string          `json:"reason,omitempty"`
 	TraceID string          `json:"trace_id,omitempty"`
-	Result  json.RawMessage `json:"result,omitempty"`
+	Result  *PortalResult   `json:"result,omitempty"`
+}
+
+// PortalResult holds the acknowledged values for a successful portal operation.
+type PortalResult struct {
+	Portal     string  `json:"portal"`
+	Generation uint64  `json:"generation"`
+	GrantID    string  `json:"grant_id,omitempty"`
+	ExpiresAt  string  `json:"expires_at,omitempty"`
+	Size       *int    `json:"size,omitempty"`
+	Content    *[]byte `json:"content,omitempty"`
 }
 
 // controlFields retains field presence, including explicit null values.
@@ -106,6 +119,7 @@ type controlFields struct {
 	Portal     jsontext.Value `json:"portal"`
 	GrantID    jsontext.Value `json:"grant_id"`
 	Path       jsontext.Value `json:"path"`
+	TTLSeconds jsontext.Value `json:"ttl_seconds"`
 }
 
 // DecodeControlRequest decodes one control object using the fields allowed for its operation.
@@ -120,13 +134,15 @@ func DecodeControlRequest(line []byte) (ControlRequest, bool) {
 		return decodeDaemonControl(fields)
 	case ControlOpPortalRead:
 		return decodePortalRead(fields)
+	case ControlOpPortalActivate, ControlOpPortalGrantIssue:
+		return decodePortalManagement(fields)
 	default:
 		return ControlRequest{}, false
 	}
 }
 
 func decodeDaemonControl(fields controlFields) (ControlRequest, bool) {
-	if len(fields.Portal)+len(fields.GrantID)+len(fields.Path) != 0 {
+	if len(fields.Portal)+len(fields.GrantID)+len(fields.Path)+len(fields.TTLSeconds) != 0 {
 		return ControlRequest{}, false
 	}
 	var instance string
@@ -141,7 +157,7 @@ func decodeDaemonControl(fields controlFields) (ControlRequest, bool) {
 
 func decodePortalRead(fields controlFields) (ControlRequest, bool) {
 	req := ControlRequest{Version: fields.Version, Op: fields.Op}
-	if len(fields.InstanceID) != 0 ||
+	if len(fields.InstanceID)+len(fields.TTLSeconds) != 0 ||
 		jsonv2.Unmarshal(fields.Portal, &req.Portal) != nil ||
 		jsonv2.Unmarshal(fields.GrantID, &req.GrantID) != nil ||
 		jsonv2.Unmarshal(fields.Path, &req.Path) != nil ||
@@ -149,6 +165,36 @@ func decodePortalRead(fields controlFields) (ControlRequest, bool) {
 		return ControlRequest{}, false
 	}
 	return req, true
+}
+
+func decodePortalManagement(fields controlFields) (ControlRequest, bool) {
+	req := ControlRequest{Version: fields.Version, Op: fields.Op}
+	if len(fields.InstanceID)+len(fields.GrantID)+len(fields.Path) != 0 ||
+		jsonv2.Unmarshal(fields.Portal, &req.Portal) != nil || req.Portal == "" {
+		return ControlRequest{}, false
+	}
+	if len(fields.TTLSeconds) == 0 {
+		return req, true
+	}
+	var seconds int64
+	if fields.Op != ControlOpPortalGrantIssue || jsonv2.Unmarshal(fields.TTLSeconds, &seconds) != nil {
+		return ControlRequest{}, false
+	}
+	if _, ok := leaf.PortalGrantTTL(&seconds); !ok {
+		return ControlRequest{}, false
+	}
+	req.TTLSeconds = &seconds
+	return req, true
+}
+
+// IsPortalControlOp reports whether the daemon recognizes an operation as a portal command.
+func IsPortalControlOp(op string) bool {
+	switch op {
+	case ControlOpPortalRead, ControlOpPortalActivate, ControlOpPortalGrantIssue:
+		return true
+	default:
+		return false
+	}
 }
 
 // ValidPortalReadPath checks the wire bounds before a path reaches the broker.
@@ -167,7 +213,7 @@ func RejectedPortalOp(line []byte) (op string, ok bool) {
 	if !ok || !strings.HasPrefix(name, "portal.") {
 		return "", false
 	}
-	if name == ControlOpPortalRead {
+	if IsPortalControlOp(name) {
 		return name, true
 	}
 	return ControlOpUnknownPortal, true

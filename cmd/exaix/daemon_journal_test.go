@@ -296,7 +296,7 @@ func TestDaemonReportsProfileCapabilities(t *testing.T) {
 		`"control_auth":"so_peercred_uid"`,
 		`"journal":"sqlite_acknowledged"`,
 		`"worker_isolation":"unavailable"`,
-		`"portal_broker":"unavailable"`,
+		`"portal_broker":"enabled"`,
 		`"network_ingress":"disabled"`,
 	} {
 		if !strings.Contains(rawStderr, want) {
@@ -321,7 +321,7 @@ func TestDaemonReportsProfileCapabilities(t *testing.T) {
 		"control_auth":     "so_peercred_uid",
 		"journal":          "sqlite_acknowledged",
 		"worker_isolation": "unavailable",
-		"portal_broker":    "unavailable",
+		"portal_broker":    "enabled",
 		"network_ingress":  "disabled",
 	}
 	for k, want := range wantCaps {

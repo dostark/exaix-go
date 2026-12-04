@@ -66,6 +66,7 @@ func assertLiveCapabilities(t *testing.T, parsed statusJSONOutput) {
 		t.Fatalf("missing profile/capabilities in %+v", parsed)
 	}
 	want := daemon.SoloLinuxCapabilities()
+	want.PortalBroker = daemon.ControlEnabled
 	if *parsed.Capabilities != want {
 		t.Fatalf("capabilities=%+v, want %+v", *parsed.Capabilities, want)
 	}

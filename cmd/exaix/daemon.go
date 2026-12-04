@@ -145,11 +145,13 @@ func runDaemonOwned(
 	}
 	defer func() { _ = store.Close() }()
 
-	portal, err := openDaemonPortal(startup, instanceID, store, logger)
+	portal, err := openDaemonPortal(startup, instanceID, store, logger, time.Now)
 	if err != nil {
 		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, err.Error())
 		return writeLine(stderr, daemonErrorPrefix+err.Error(), exitFailure)
 	}
+
+	defer func() { _ = portal.Close() }()
 
 	watcher, reqDirRel, err := openDaemonWatcher(root, startup)
 	if err != nil {

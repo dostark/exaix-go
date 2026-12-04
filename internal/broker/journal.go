@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
@@ -15,29 +16,53 @@ const (
 	EventReadDenied = "broker.portal.read.denied"
 	// EventRequestDenied records a rejected portal control line.
 	EventRequestDenied = "broker.portal.request.denied"
-	// ReasonAuditUnavailable reports a refusal that could not be recorded.
+	// EventPortalActivated records an acknowledged portal activation.
+	EventPortalActivated = "broker.portal.activated"
+	// EventGrantIssued records an acknowledged portal grant.
+	EventGrantIssued = "broker.grant.issued"
+	// EventReadAllowed is the committed permit for one read.
+	EventReadAllowed = "broker.portal.read.allowed"
+	// EventReadCompleted records the bytes made available after the permit.
+	EventReadCompleted = "broker.portal.read.completed"
+	// EventReadFailed records a failed effect after a permit.
+	EventReadFailed = "broker.portal.read.failed"
+
+	// ReasonAuditUnavailable reports an operation that could not be recorded.
 	ReasonAuditUnavailable Reason = "audit_unavailable"
+
+	// MaxPortalJournalWait bounds each portal append.
+	MaxPortalJournalWait = 2 * time.Second
 
 	recordBrokerAuditDegraded = "broker.audit.degraded"
 	recordBrokerRefused       = "broker.request.refused"
 	outcomeDenied             = "denied"
+	outcomeOK                 = "ok"
+	outcomeAllowed            = "allowed"
+	outcomeCompleted          = "completed"
+	outcomeFailed             = "failed"
 	fieldTraceID              = "trace_id"
 	fieldReason               = "reason"
 	fieldAction               = "action"
 	fieldOp                   = "op"
-	maxDenialJournalWait      = 2 * time.Second
 	readOp                    = "portal.file.read"
 )
 
-type denialPayload struct {
+var errMissingJournalAck = errors.New("portal append did not acknowledge one row")
+
+type portalPayload struct {
 	InstanceID     string         `json:"instance_id"`
 	PrincipalID    leaf.SubjectID `json:"principal_id"`
 	Reason         Reason         `json:"reason"`
 	Outcome        string         `json:"outcome"`
 	Portal         string         `json:"portal,omitempty"`
+	Generation     uint64         `json:"portal_generation,omitempty"`
+	GrantID        leaf.GrantID   `json:"grant_id,omitempty"`
 	PolicyRevision string         `json:"policy_revision,omitempty"`
 	PathDigest     string         `json:"path_digest,omitempty"`
+	TargetDigest   string         `json:"target_digest,omitempty"`
+	Size           *int           `json:"size,omitempty"`
 	Op             string         `json:"op,omitempty"`
+	ExpiresAt      *time.Time     `json:"expires_at,omitempty"`
 }
 
 func digestPath(path string) string {
@@ -45,42 +70,75 @@ func digestPath(path string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (b *Broker) newDenial(principal leaf.SubjectID, reason Reason) denialPayload {
-	return denialPayload{InstanceID: b.cfg.InstanceID, PrincipalID: principal, Reason: reason, Outcome: outcomeDenied}
+func (b *Broker) scopedPayload(alias string, state PortalState) portalPayload {
+	payload := portalPayload{PolicyRevision: b.cfg.Policy.Revision()}
+	if state.Configured && validPortalAlias(alias) {
+		payload.Portal = alias
+		payload.Generation = state.Generation
+	}
+	return payload
 }
 
-func (b *Broker) appendDenial(ctx context.Context, action string, target *string, denial denialPayload) Reply {
-	traceID, err := b.cfg.NewID()
-	if err != nil {
-		return b.auditUnavailable("", action)
-	}
+func (b *Broker) journalInput(audit portalAudit, action string, payload portalPayload) (l1.JournalInput, error) {
 	rowID, err := b.cfg.NewID()
 	if err != nil {
-		return b.auditUnavailable(traceID, action)
+		return l1.JournalInput{}, err
 	}
-	payload, err := l1.MarshalJournalPayload(denial)
+	payload.InstanceID, payload.PrincipalID = b.cfg.InstanceID, audit.principal
+	encoded, err := l1.MarshalJournalPayload(payload)
 	if err != nil {
-		return b.auditUnavailable(traceID, action)
+		return l1.JournalInput{}, err
 	}
-	appendCtx, cancel := context.WithTimeout(ctx, maxDenialJournalWait)
+	var target *string
+	if payload.Portal != "" {
+		resource := portalResourcePrefix + payload.Portal
+		target = &resource
+	}
+	return l1.JournalInput{
+		ID: rowID, TraceID: audit.traceID, Actor: string(audit.principal), ActionType: action, Target: target,
+		Payload: encoded, Timestamp: b.cfg.Clock().UTC(),
+	}, nil
+}
+
+func (b *Broker) appendOutcome(ctx context.Context, audit portalAudit, action string, payload portalPayload) error {
+	input, err := b.journalInput(audit, action, payload)
+	if err != nil {
+		return err
+	}
+	appendCtx, cancel := context.WithTimeout(ctx, MaxPortalJournalWait)
 	defer cancel()
-	ack, err := b.cfg.Journal.AppendInputs(appendCtx, []l1.JournalInput{{
-		ID: rowID, TraceID: traceID, Actor: string(denial.PrincipalID), ActionType: action, Target: target,
-		Payload: payload, Timestamp: b.cfg.Clock().UTC(),
-	}})
-	if err != nil || ack.Rows != 1 {
-		return b.auditUnavailable(traceID, action)
+	ack, err := b.cfg.Journal.AppendInputs(appendCtx, []l1.JournalInput{input})
+	if err != nil {
+		return err
 	}
-	op := denial.Op
-	if op == "" {
-		op = readOp
+	if ack.Rows != 1 {
+		return errMissingJournalAck
 	}
-	b.cfg.Logger.WarnContext(ctx, recordBrokerRefused, fieldTraceID, traceID, fieldOp, op, fieldReason, denial.Reason)
-	return Reply{TraceID: traceID, Reason: denial.Reason}
+	return nil
+}
+
+func (b *Broker) appendDenial(
+	ctx context.Context, audit portalAudit, action string, payload portalPayload, reason Reason,
+) Reply {
+	payload.Reason, payload.Outcome = reason, outcomeDenied
+	if err := b.appendOutcome(ctx, audit, action, payload); err != nil {
+		return b.auditUnavailable(audit.traceID, action)
+	}
+	b.cfg.Logger.WarnContext(ctx, recordBrokerRefused,
+		fieldTraceID, audit.traceID, fieldOp, audit.op, fieldReason, reason)
+	return Reply{TraceID: audit.traceID, Reason: reason}
 }
 
 func (b *Broker) auditUnavailable(traceID, action string) Reply {
 	b.cfg.Logger.Error(recordBrokerAuditDegraded,
 		fieldTraceID, traceID, fieldAction, action, fieldReason, ReasonAuditUnavailable)
 	return Reply{TraceID: traceID, Reason: ReasonAuditUnavailable}
+}
+
+type portalPermitSink struct{ sink l1.AuditSink }
+
+func (s portalPermitSink) Append(ctx context.Context, row l1.JournalActivity, op string) (l1.AuditReceipt, error) {
+	appendCtx, cancel := context.WithTimeout(ctx, MaxPortalJournalWait)
+	defer cancel()
+	return s.sink.Append(appendCtx, row, op)
 }

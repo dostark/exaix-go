@@ -72,6 +72,7 @@ const (
 	ControlAuthPeerUID    = "so_peercred_uid"
 	JournalAcknowledged   = "sqlite_acknowledged"
 	ControlUnavailable    = "unavailable"
+	ControlEnabled        = "enabled"
 	ControlDisabled       = "disabled"
 )
 
@@ -211,12 +212,16 @@ func Run(ctx context.Context, startup Startup) (StopReason, error) {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
+	caps := SoloLinuxCapabilities()
+	if startup.Portal != nil {
+		caps.PortalBroker = ControlEnabled
+	}
 	svc := &service{
 		state:        StateStarting,
 		startedAt:    startup.Clock().UTC(),
 		startup:      startup,
 		logger:       logger,
-		caps:         SoloLinuxCapabilities(),
+		caps:         caps,
 		operatorStop: make(chan struct{}),
 	}
 	if err := startJournal(ctx, startup, svc.caps); err != nil {
@@ -504,7 +509,7 @@ func (s *service) HandleControl(ctx context.Context, req ControlRequest) Control
 		return ControlResponse{Version: ControlProtocolVersion, OK: true, Status: &snap}
 	case ControlOpStop:
 		return s.handleStop(ctx, req.InstanceID)
-	case ControlOpPortalRead:
+	case ControlOpPortalRead, ControlOpPortalActivate, ControlOpPortalGrantIssue:
 		if refusal, refused := s.portalStateRefusal(ctx, req.Op); refused {
 			return refusal
 		}

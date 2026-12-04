@@ -4,6 +4,7 @@ package main
 
 import (
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -13,18 +14,23 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
+	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/platform/journalstore"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 const (
 	portalReadAlias   = "docs"
 	portalReadFile    = "guide.md"
+	portalTestContent = "private file bytes"
 	absentPortalGrant = "grant-12345678-1234-4234-8234-123456789abc"
 )
 
 type livePortalDaemon struct {
-	binary, config, socket, journal string
-	stop                            func()
+	binary, config, socket, journal, target string
+	stop                                    func()
 }
 
 func startPortalDaemon(t *testing.T) livePortalDaemon {
@@ -32,11 +38,14 @@ func startPortalDaemon(t *testing.T) livePortalDaemon {
 	binary, root := buildBinary(t), shortTempDir(t)
 	target := filepath.Join(root, "docs")
 	mkdirChmod(t, target, 0o700)
-	if err := os.WriteFile(filepath.Join(target, portalReadFile), []byte("private file bytes"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(target, portalReadFile), []byte(portalTestContent), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg := writeDaemonConfig(t, root, fmt.Sprintf(
-		"[system]\nroot = \".\"\n[[portals]]\nalias = %q\ntarget_path = %q\n", portalReadAlias, target,
+		"[system]\nroot = \".\"\n[[portals]]\nalias = %q\ntarget_path = %q\n"+
+			"[[portals]]\nalias = \"other\"\ntarget_path = %q\n"+
+			"[[portals]]\nalias = \"write-only\"\ntarget_path = %q\noperations = [\"write\"]\n",
+		portalReadAlias, target, target, target,
 	))
 	proc, scanner := startDaemonProcess(t, binary, "--config", cfg)
 	ready := waitForDaemonStarting(t, scanner)
@@ -44,14 +53,15 @@ func startPortalDaemon(t *testing.T) livePortalDaemon {
 		t.Fatal("daemon did not log its startup")
 	}
 	journal := filepath.Join(root, ".exa", "journal.db")
-	result := runExaix(t, binary, "exactl", "log", "wait", "--db", journal, "--event", "daemon.ready",
+	readyResult := runExaix(t, binary, "exactl", "log", "wait", "--db", journal, "--event", "daemon.ready",
 		"--since-rowid", "0", "--timeout", "10")
-	if result.code != wantOK {
-		t.Fatalf("daemon readiness wait: %+v", result)
+	if readyResult.code != wantOK {
+		t.Fatalf("daemon readiness wait: %+v", readyResult)
 	}
 	return livePortalDaemon{
 		binary: binary, config: cfg, socket: filepath.Join(root, ".exa", "daemon.sock"), journal: journal,
-		stop: func() { stopDaemonProcess(t, proc, scanner) },
+		target: target,
+		stop:   func() { stopDaemonProcess(t, proc, scanner) },
 	}
 }
 
@@ -123,12 +133,7 @@ func assertOnlyPortalDenial(
 	t *testing.T, d livePortalDaemon, action, reason string,
 ) (row daemonActivityRow, payload map[string]string) {
 	t.Helper()
-	var portalRows []daemonActivityRow
-	for _, row := range readDaemonActivityRows(t, d.journal) {
-		if strings.HasPrefix(row.ActionType, "broker.") {
-			portalRows = append(portalRows, row)
-		}
-	}
+	portalRows := portalActivityRows(t, d)
 	if len(portalRows) != 1 || portalRows[0].ActionType != action {
 		t.Fatalf("got %+v, want exactly one %s row", portalRows, action)
 	}
@@ -143,4 +148,256 @@ func assertOnlyPortalDenial(
 		t.Fatalf("unexpected denial row %+v payload=%+v", row, payload)
 	}
 	return row, payload
+}
+
+func (d livePortalDaemon) run(t *testing.T, args ...string) result {
+	t.Helper()
+	words := append([]string{"exactl", "portal"}, args...)
+	return runExaix(t, d.binary, append(words, "--config", d.config)...)
+}
+
+type testPortalResult struct {
+	Portal     string `json:"portal"`
+	Generation uint64 `json:"generation"`
+	GrantID    string `json:"grant_id"`
+	ExpiresAt  string `json:"expires_at"`
+	Size       int    `json:"size"`
+	Content    []byte `json:"content_base64"`
+}
+
+func mustPortalResult(t *testing.T, got result) testPortalResult {
+	t.Helper()
+	if got.code != wantOK || got.stderr != "" {
+		t.Fatalf("portal command: code=%d stderr=%q", got.code, got.stderr)
+	}
+	var out testPortalResult
+	if err := json.Unmarshal([]byte(got.stdout), &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func (d livePortalDaemon) grant(t *testing.T) testPortalResult {
+	t.Helper()
+	active := mustPortalResult(t, d.run(t, "activate", portalReadAlias, "-o", "json"))
+	grant := mustPortalResult(t, d.run(t, "grant", "issue", portalReadAlias, "-o", "json"))
+	if active.Portal != portalReadAlias || grant.Portal != active.Portal ||
+		active.Generation != 1 || grant.Generation != active.Generation ||
+		!strings.HasPrefix(grant.GrantID, "grant-") {
+		t.Fatalf("activation and grant: %+v %+v", active, grant)
+	}
+	if _, err := time.Parse(time.RFC3339, grant.ExpiresAt); err != nil {
+		t.Fatalf("parse expiry %q: %v", grant.ExpiresAt, err)
+	}
+	return grant
+}
+
+func TestPortalReadEndToEnd(t *testing.T) {
+	d := startPortalDaemon(t)
+	defer d.stop()
+	grant := d.grant(t)
+	out := d.run(t, "read", portalReadAlias, portalReadFile, "--grant", grant.GrantID)
+	if out.code != wantOK || out.stderr != "" || out.stdout != portalTestContent {
+		t.Fatalf("text read: %+v", out)
+	}
+	rows := portalActivityRows(t, d)
+	if len(rows) != 4 || rows[0].ActionType != "broker.portal.activated" ||
+		rows[1].ActionType != "broker.grant.issued" {
+		t.Fatalf("want activation, grant, permit and completion: %+v", rows)
+	}
+	assertPortalReadRows(t, rows[2:], "broker.portal.read.completed", "", grant.GrantID)
+	jsonRead := mustPortalResult(t, d.run(
+		t, "read", portalReadAlias, portalReadFile, "--grant", grant.GrantID, "-o", "json",
+	))
+	if jsonRead.Portal != portalReadAlias || jsonRead.Generation != grant.Generation ||
+		jsonRead.GrantID != grant.GrantID || jsonRead.Size != len(portalTestContent) ||
+		string(jsonRead.Content) != portalTestContent {
+		t.Fatalf("JSON read: %+v", jsonRead)
+	}
+}
+
+func portalActivityRows(t *testing.T, d livePortalDaemon) []daemonActivityRow {
+	t.Helper()
+	var rows []daemonActivityRow
+	for _, row := range readDaemonActivityRows(t, d.journal) {
+		if strings.HasPrefix(row.ActionType, "broker.") {
+			rows = append(rows, row)
+		}
+	}
+	return rows
+}
+
+func assertPortalReadRows(t *testing.T, rows []daemonActivityRow, outcome, reason, grantID string) {
+	t.Helper()
+	if len(rows) != 2 || rows[0].ActionType != "broker.portal.read.allowed" || rows[1].ActionType != outcome ||
+		rows[0].TraceID == "" || rows[0].TraceID != rows[1].TraceID || rows[0].ID == rows[1].ID {
+		t.Fatalf("wrong permit and outcome pair: %+v", rows)
+	}
+	assertPortalReadPayload(t, rows[0], "", grantID)
+	assertPortalReadPayload(t, rows[1], reason, grantID)
+}
+
+func assertPortalReadPayload(t *testing.T, row daemonActivityRow, reason, grantID string) {
+	t.Helper()
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if row.Target == nil || *row.Target != "portal/docs" || payload["grant_id"] != grantID ||
+		strings.Contains(row.Payload, portalTestContent) || strings.Contains(row.Payload, portalReadFile) {
+		t.Errorf("incorrect scope or raw data in row: %+v", row)
+	}
+	if payload["reason"] != reason {
+		t.Errorf("row reason = %v, want %q", payload["reason"], reason)
+	}
+}
+
+func assertBrokerRefusal(t *testing.T, got result, reason string) {
+	t.Helper()
+	if got.code != wantInvalid || got.stdout != "" || got.stderr != "broker error: "+reason+"\n" {
+		t.Fatalf("got %+v, want empty stdout and %s", got, reason)
+	}
+}
+
+func TestPortalActivateRefusesUnconfiguredOrWriteOnlyPortal(t *testing.T) {
+	d := startPortalDaemon(t)
+	defer d.stop()
+	assertBrokerRefusal(t, d.run(t, "activate", "unknown"), "unknown_portal")
+	assertBrokerRefusal(t, d.run(t, "activate", "write-only"), "portal_ineligible")
+	rows := portalActivityRows(t, d)
+	if len(rows) != 2 || rows[0].ActionType != "broker.portal.request.denied" ||
+		rows[1].ActionType != "broker.portal.request.denied" {
+		t.Fatalf("expected two denied activation rows: %+v", rows)
+	}
+}
+
+func TestPortalReadRefusesGrantForAnotherPortal(t *testing.T) {
+	d := startPortalDaemon(t)
+	defer d.stop()
+	grant := d.grant(t)
+	mustPortalResult(t, d.run(t, "activate", "other", "-o", "json"))
+	assertBrokerRefusal(t, d.run(t, "read", "other", portalReadFile, "--grant", grant.GrantID), "grant_portal_mismatch")
+	rows := portalActivityRows(t, d)
+	if len(rows) != 4 || rows[3].ActionType != "broker.portal.read.denied" {
+		t.Fatalf("expected denial without permit: %+v", rows)
+	}
+}
+
+func TestPortalReadRefusesSymlinkAndTraversal(t *testing.T) {
+	d := startPortalDaemon(t)
+	defer d.stop()
+	grant := d.grant(t)
+	if err := os.Symlink(portalReadFile, filepath.Join(d.target, "link")); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ path, reason string }{
+		{"link", "symlink_refused"},
+		{"../guide.md", "path_traversal"},
+	} {
+		start := len(portalActivityRows(t, d))
+		assertBrokerRefusal(t, d.run(t, "read", portalReadAlias, tc.path, "--grant", grant.GrantID), tc.reason)
+		assertPortalReadRows(t, portalActivityRows(t, d)[start:], "broker.portal.read.failed", tc.reason, grant.GrantID)
+	}
+}
+
+func TestPortalReadSizeBoundary(t *testing.T) {
+	d := startPortalDaemon(t)
+	defer d.stop()
+	grant := d.grant(t)
+	path := filepath.Join(d.target, "limit")
+	want := strings.Repeat("x", leaf.MaxPortalReadBytes)
+	if err := os.WriteFile(path, []byte(want), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ok := d.run(t, "read", portalReadAlias, "limit", "--grant", grant.GrantID)
+	if ok.code != wantOK || ok.stdout != want || ok.stderr != "" {
+		t.Fatalf("limit read: code=%d body=%d stderr=%q", ok.code, len(ok.stdout), ok.stderr)
+	}
+	if err := os.Truncate(path, leaf.MaxPortalReadBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	assertBrokerRefusal(t, d.run(t, "read", portalReadAlias, "limit", "--grant", grant.GrantID), "file_too_large")
+}
+
+func TestPortalReadDeniedAfterExpiry(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, portalReadFile), []byte(portalTestContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "journal.db")
+	store, err := journalstore.Open(path, journalstore.Options{Create: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	if schemaErr := store.EnsureSchema(t.Context()); schemaErr != nil {
+		t.Fatal(schemaErr)
+	}
+	now := time.Unix(100, 0).UTC()
+	startup := l1.StartupConfig{Config: schemas.Config{
+		Portals: []schemas.PortalPermissions{{Alias: portalReadAlias, TargetPath: root}},
+	}}
+	broker, err := openDaemonPortal(startup, "instance", store, nil, func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = broker.Close() }()
+	ttl := int64(1)
+	req := daemon.ControlRequest{Portal: portalReadAlias, Op: "portal.activate"}
+	if reply := broker.HandlePortal(t.Context(), req); !reply.OK {
+		t.Fatalf("activate: %+v", reply)
+	}
+	req.Op, req.TTLSeconds = "portal.grant.issue", &ttl
+	issued := broker.HandlePortal(t.Context(), req)
+	if !issued.OK || issued.Result == nil {
+		t.Fatalf("issue: %+v", issued)
+	}
+	req.Op, req.GrantID, req.Path, req.TTLSeconds = "portal.file.read", issued.Result.GrantID, portalReadFile, nil
+	now = now.Add(time.Second)
+	reply := broker.HandlePortal(t.Context(), req)
+	if reply.OK || reply.Reason != "grant_expired" || reply.Result != nil {
+		t.Fatalf("at expiry: %+v", reply)
+	}
+	rows := readDaemonActivityRows(t, path)
+	if len(rows) != 3 || rows[2].ActionType != "broker.portal.read.denied" {
+		t.Fatalf("expected denial without permit: %+v", rows)
+	}
+}
+
+func TestPortalReadWithheldWhenJournalFails(t *testing.T) {
+	d := startPortalDaemon(t)
+	defer d.stop()
+	grant := d.grant(t)
+	holder, err := sql.Open("sqlite", d.journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.Close() }()
+	conn, err := holder.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := conn.ExecContext(t.Context(), "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	got := d.run(t, "read", portalReadAlias, portalReadFile, "--grant", grant.GrantID)
+	if _, err := conn.ExecContext(t.Context(), "ROLLBACK"); err != nil {
+		t.Fatal(err)
+	}
+	assertBrokerRefusal(t, got, "audit_unavailable")
+	if rows := portalActivityRows(t, d); len(rows) != 2 {
+		t.Fatalf("permit failure wrote unexpected rows: %+v", rows)
+	}
+}
+
+func TestPortalGrantIssueRejectsOutOfRangeTTL(t *testing.T) {
+	for _, raw := range []string{"0", "3601", "1.5", "9223372036854775808"} {
+		var stdout, stderr strings.Builder
+		args := []string{"exactl", "portal", "grant", "issue", portalReadAlias, "--ttl", raw}
+		if code := run(args, &stdout, &stderr); code != wantUsage || stdout.Len() != 0 ||
+			!strings.HasPrefix(stderr.String(), "usage: exaix exactl portal grant issue ") {
+			t.Errorf("TTL %q: code=%d stdout=%q stderr=%q", raw, code, stdout.String(), stderr.String())
+		}
+	}
 }

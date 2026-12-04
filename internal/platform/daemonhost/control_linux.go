@@ -5,6 +5,7 @@ package daemonhost
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/daemon"
+	"github.com/dostark/exaix-go/internal/leaf"
 )
 
 // Endpoint owns the authenticated local Unix socket listener for one daemon instance.
@@ -161,7 +163,7 @@ func (e *Endpoint) handleConn(ctx context.Context, conn *net.UnixConn, handler d
 		return
 	}
 	req.Peer = peer
-	if req.Op == daemon.ControlOpPortalRead {
+	if daemon.IsPortalControlOp(req.Op) {
 		portalCtx, cancel := context.WithTimeout(ctx, daemon.PortalControlDeadline)
 		defer cancel()
 		resp := handler.HandleControl(portalCtx, req)
@@ -411,7 +413,11 @@ func (c *Client) exchangeRequest(
 		}
 		return daemon.ControlResponse{}, ErrControlUnavailable
 	}
-	line, ok := readControlLineWithDeadline(c.conn, maxControlRespBytes, deadline)
+	responseLimit := maxControlRespBytes
+	if req.Op == daemon.ControlOpPortalRead {
+		responseLimit += base64.StdEncoding.EncodedLen(leaf.MaxPortalReadBytes)
+	}
+	line, ok := readControlLineWithDeadline(c.conn, responseLimit, deadline)
 	if !ok {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return daemon.ControlResponse{}, ctxErr

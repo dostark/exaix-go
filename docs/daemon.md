@@ -19,7 +19,7 @@ record reporting its capability posture:
 - `control_auth`: `so_peercred_uid`
 - `journal`: `sqlite_acknowledged`
 - `worker_isolation`: `unavailable`
-- `portal_broker`: `unavailable`
+- `portal_broker`: `enabled` when the daemon has a portal broker
 - `network_ingress`: `disabled`
 
 Startup performs zero outbound network calls.
@@ -118,7 +118,14 @@ before a restart.
 
 ## Portal control protocol
 
-Protocol version `1` accepts `portal.file.read` with `portal`, `grant_id` and `path`.
+Protocol version `1` accepts these portal operations:
+
+| Operation | Request fields |
+| --- | --- |
+| `portal.activate` | `portal` |
+| `portal.grant.issue` | `portal` and optional `ttl_seconds` |
+| `portal.file.read` | `portal`, `grant_id`, and `path` |
+
 The daemon takes the UID from `SO_PEERCRED` before it reads the line. Portal requests
 run only in state `ready`. An early request receives `not_ready`, and a request during
 teardown receives `stopping`. Both produce a `daemon.control.refused` row.
@@ -126,7 +133,8 @@ teardown receives `stopping`. Both produce a `daemon.control.refused` row.
 A control line includes its terminating newline. The portal limit is 8192 bytes and the
 `status` and `stop` limit is 1024 bytes. A portal path allows up to 1024 bytes and excludes
 control characters. The request read deadline is 5 s. The portal dispatch, response write
-and client exchange use a 10 s limit. The current response limit is 4096 bytes.
+and client exchange use a 10 s limit. Responses have a 4096-byte limit plus space for
+the base64 encoding of a 1 MiB file on `portal.file.read`. Other responses use 4096 bytes.
 
 The decoder refuses unknown, duplicate and operation-specific forbidden fields, including
 wire identity claims. The broker journals a refused owner line when it is a complete JSON

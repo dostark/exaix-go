@@ -14,3 +14,14 @@ const (
 	// MaxPortalGrantTTL limits the lifetime of an issued grant.
 	MaxPortalGrantTTL = time.Hour
 )
+
+// PortalGrantTTL validates an optional TTL in seconds and returns the effective duration.
+func PortalGrantTTL(seconds *int64) (time.Duration, bool) {
+	if seconds == nil {
+		return DefaultPortalGrantTTL, true
+	}
+	if *seconds < 1 || *seconds > int64(MaxPortalGrantTTL/time.Second) {
+		return 0, false
+	}
+	return time.Duration(*seconds) * time.Second, true
+}

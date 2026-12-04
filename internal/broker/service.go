@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
@@ -37,7 +38,7 @@ type PortalRoots interface {
 }
 
 // Config supplies the trusted state and adapters for one broker instance.
-// Roots may be nil while the broker serves refusals.
+// Roots supplies the managed root adapter.
 type Config struct {
 	InstanceID string
 	Portals    []schemas.PortalPermissions
@@ -49,15 +50,24 @@ type Config struct {
 	Logger     *slog.Logger
 }
 
-// Broker applies local portal policy and writes refusal rows.
+// Broker authorizes portal operations against its daemon-owned state.
 type Broker struct {
-	cfg Config
+	cfg        Config
+	mu         sync.RWMutex
+	active     map[string]uint64
+	grants     map[leaf.GrantID]GrantState
+	generation uint64
 }
 
-// Reply carries a trace identifier and the reason a request was refused.
+// Reply carries a trace and either a refusal reason or the result of an acknowledged operation.
 type Reply struct {
-	TraceID string
-	Reason  Reason
+	TraceID    string
+	Reason     Reason
+	Portal     string
+	Generation uint64
+	GrantID    leaf.GrantID
+	ExpiresAt  time.Time
+	Content    []byte
 }
 
 // ErrInvalidConfig reports missing dependencies or a policy outside the fixed Solo binding.
@@ -65,7 +75,7 @@ var ErrInvalidConfig = errors.New("invalid_broker_config")
 
 // New binds a broker to one daemon instance and the compiled Solo policy.
 func New(cfg Config) (*Broker, error) {
-	if cfg.InstanceID == "" || cfg.Journal == nil || cfg.Clock == nil || cfg.NewID == nil ||
+	if cfg.InstanceID == "" || cfg.Roots == nil || cfg.Journal == nil || cfg.Clock == nil || cfg.NewID == nil ||
 		cfg.Policy.Tenant() != soloTenant || cfg.Policy.Revision() != string(soloPolicyRev) ||
 		cfg.Policy.Source() != l1.PolicySourceInstallation {
 		return nil, ErrInvalidConfig
@@ -77,7 +87,7 @@ func New(cfg Config) (*Broker, error) {
 	for i := range cfg.Portals {
 		cfg.Portals[i].Operations = slices.Clone(cfg.Portals[i].Operations)
 	}
-	return &Broker{cfg: cfg}, nil
+	return &Broker{cfg: cfg, active: make(map[string]uint64), grants: make(map[leaf.GrantID]GrantState)}, nil
 }
 
 func contextForPeer(uid uint32) SecurityContext {
@@ -88,28 +98,30 @@ func contextForPeer(uid uint32) SecurityContext {
 	}
 }
 
-// Read authorizes a request from a verified peer and records the refusal.
-// This broker has no issued grants, so each read ends at the refusal path.
-func (b *Broker) Read(ctx context.Context, uid uint32, req ReadRequest) Reply {
-	sc := contextForPeer(uid)
-	_, portal := PortalEligibility(b.cfg.Portals, req.Alias)
-	decision := AuthorizePortalRead(sc, req, GrantState{}, portal, b.cfg.Policy, b.cfg.Clock())
-	payload := b.newDenial(sc.PrincipalID, decision.Reason)
-	payload.PolicyRevision = b.cfg.Policy.Revision()
-	payload.PathDigest = digestPath(req.Path)
+type portalAudit struct {
+	traceID   string
+	principal leaf.SubjectID
+	op        string
+}
 
-	var target *string
-	if portal.Configured && validPortalAlias(req.Alias) {
-		payload.Portal = req.Alias
-		resource := portalResourcePrefix + req.Alias
-		target = &resource
-	}
-	return b.appendDenial(ctx, EventReadDenied, target, payload)
+func (b *Broker) begin(uid uint32, op string) (portalAudit, error) {
+	trace, err := b.cfg.NewID()
+	return portalAudit{traceID: trace, principal: contextForPeer(uid).PrincipalID, op: op}, err
 }
 
 // RejectRequest journals an op and reason classified by the authenticated endpoint.
 func (b *Broker) RejectRequest(ctx context.Context, uid uint32, op string, reason Reason) Reply {
-	payload := b.newDenial(contextForPeer(uid).PrincipalID, reason)
-	payload.Op = op
-	return b.appendDenial(ctx, EventRequestDenied, nil, payload)
+	audit, err := b.begin(uid, op)
+	if err != nil {
+		return b.auditUnavailable("", EventRequestDenied)
+	}
+	payload := portalPayload{Op: op}
+	return b.appendDenial(ctx, audit, EventRequestDenied, payload, reason)
+}
+
+// portalState returns the configuration scope and current generation while the broker lock is held.
+func (b *Broker) portalState(alias string) (schemas.PortalPermissions, PortalState) {
+	entry, state := PortalEligibility(b.cfg.Portals, alias)
+	state.Generation, state.Active = b.active[alias]
+	return entry, state
 }

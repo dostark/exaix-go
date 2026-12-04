@@ -78,7 +78,8 @@ keeps no host path. The result holds no other authored text.
 name and returns only a regular file. It rejects a name with a separator, a symlink, another file kind and a file
 over `schemas.MaxDocumentBytes`. A read error names only the relative file and a category: `missing`, `symlink`,
 `not_regular`, `too_large`, `invalid_name`, `unreadable`, `not_directory` or `closed`. The caller closes the source
-when the command ends. No portal or Factory authority comes from the file.
+when the command ends. The portal broker admits a configured alias only after its eligibility
+check. Factory authority is bound separately through trusted startup and run state.
 
 `exaix exactl config check-file <path>` is the command that uses this path. The platform owns the root and the file
 checks. Layer 1 owns the decode and the root resolution. [Tooling](tooling.md#configuration-check) lists its output
