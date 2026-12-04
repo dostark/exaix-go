@@ -122,6 +122,16 @@ func (b *Broker) appendOutcome(ctx context.Context, audit portalAudit, action st
 	return nil
 }
 
+// deny records a refusal. An ended context records ReasonCanceled without its cancellation.
+func (b *Broker) deny(
+	ctx context.Context, audit portalAudit, action string, payload portalPayload, reason Reason,
+) Reply {
+	if ctx.Err() != nil {
+		return b.appendDenial(context.WithoutCancel(ctx), audit, action, payload, ReasonCanceled)
+	}
+	return b.appendDenial(ctx, audit, action, payload, reason)
+}
+
 func (b *Broker) appendDenial(
 	ctx context.Context, audit portalAudit, action string, payload portalPayload, reason Reason,
 ) Reply {

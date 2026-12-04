@@ -17,12 +17,16 @@ import (
 )
 
 type refusalJournal struct {
-	inputs []l1.JournalInput
-	err    error
-	ack    l1.JournalAck
+	inputs      []l1.JournalInput
+	err         error
+	ack         l1.JournalAck
+	refuseEnded bool
 }
 
-func (j *refusalJournal) AppendInputs(_ context.Context, inputs []l1.JournalInput) (l1.JournalAck, error) {
+func (j *refusalJournal) AppendInputs(ctx context.Context, inputs []l1.JournalInput) (l1.JournalAck, error) {
+	if err := ctx.Err(); j.refuseEnded && err != nil {
+		return l1.JournalAck{}, err
+	}
 	j.inputs = append(j.inputs, inputs...)
 	return j.ack, j.err
 }
@@ -71,6 +75,40 @@ func TestRecordedPortalRefusalLogsItsTraceAndReason(t *testing.T) {
 		`"level":"WARN"`, `"msg":"broker.request.refused"`, `"trace_id":"trace-id"`,
 		`"op":"portal.file.read"`, `"reason":"grant_not_found"`,
 	)
+}
+
+func TestBrokerRecordsCanceledDenialUnderEndedContext(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		action string
+		call   func(ctx context.Context, b *Broker) Reply
+	}{
+		{"read refusal", "broker.portal.read.denied", func(ctx context.Context, b *Broker) Reply {
+			return b.Read(ctx, 42, refusalReadRequest())
+		}},
+		{"endpoint rejection", "broker.portal.request.denied", func(ctx context.Context, b *Broker) Reply {
+			return b.RejectRequest(ctx, 42, "portal.file.read", reasonBadRequest)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var log bytes.Buffer
+			journal := &refusalJournal{ack: l1.JournalAck{Rows: 1}, refuseEnded: true}
+			b := refusalBroker(t, journal, &log)
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			got := tc.call(ctx, b)
+			if got.Reason != ReasonCanceled || got.TraceID != "trace-id" {
+				t.Fatalf("got %+v, want traced canceled", got)
+			}
+			if len(journal.inputs) != 1 || journal.inputs[0].ActionType != tc.action {
+				t.Fatalf("unexpected rows: %+v", journal.inputs)
+			}
+			payload := string(journal.inputs[0].Payload)
+			if !strings.Contains(payload, `"reason":"canceled"`) || !strings.Contains(payload, `"outcome":"denied"`) {
+				t.Fatalf("denial payload %s, want reason canceled and outcome denied", payload)
+			}
+		})
+	}
 }
 
 func refusalBroker(t *testing.T, journal *refusalJournal, log *bytes.Buffer) *Broker {

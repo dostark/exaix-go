@@ -42,7 +42,7 @@ func (b *Broker) Read(ctx context.Context, uid uint32, req ReadRequest) Reply {
 	sc := contextForPeer(uid)
 	payload, decision, grant := b.prepareRead(sc, req)
 	if !decision.Allowed {
-		return b.appendDenial(ctx, audit, EventReadDenied, payload, decision.Reason)
+		return b.deny(ctx, audit, EventReadDenied, payload, decision.Reason)
 	}
 	return b.releaseRead(ctx, audit, sc, req, payload, grant)
 }
@@ -138,7 +138,7 @@ func (b *Broker) readBeforePermitFailure(
 	ctx context.Context, audit portalAudit, payload portalPayload, err error,
 ) Reply {
 	if denied, ok := errors.AsType[*ReadError](err); ok {
-		return b.appendDenial(ctx, audit, EventReadDenied, payload, denied.Reason)
+		return b.deny(ctx, audit, EventReadDenied, payload, denied.Reason)
 	}
 	if readCanceled(err) {
 		return b.appendDenial(context.WithoutCancel(ctx), audit, EventReadDenied, payload, ReasonCanceled)

@@ -116,7 +116,7 @@ func (b *Broker) RejectRequest(ctx context.Context, uid uint32, op string, reaso
 		return b.auditUnavailable("", EventRequestDenied)
 	}
 	payload := portalPayload{Op: op}
-	return b.appendDenial(ctx, audit, EventRequestDenied, payload, reason)
+	return b.deny(ctx, audit, EventRequestDenied, payload, reason)
 }
 
 // portalState returns the configuration scope and current generation while the broker lock is held.

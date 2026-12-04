@@ -143,7 +143,7 @@ func (b *Broker) Deactivate(ctx context.Context, uid uint32, alias string) Reply
 	payload := b.scopedPayload(alias, state)
 	payload.Op = deactivateOp
 	if reason := portalConfigRefusal(state); reason != "" {
-		return b.denyManagement(ctx, audit, payload, reason)
+		return b.deny(ctx, audit, EventRequestDenied, payload, reason)
 	}
 	if state.Active {
 		b.discardActivation(alias)
@@ -170,17 +170,17 @@ func (b *Broker) RevokeGrant(ctx context.Context, uid uint32, grantID leaf.Grant
 	payload := portalPayload{PolicyRevision: b.cfg.Policy.Revision(), Op: grantRevokeOp}
 	grant := b.grants[grantID]
 	if !grant.Found || grant.Grant.ID == "" || grant.Grant.ID != grantID {
-		return b.denyManagement(ctx, audit, payload, ReasonGrantNotFound)
+		return b.deny(ctx, audit, EventRequestDenied, payload, ReasonGrantNotFound)
 	}
 	if grant.Grant.PrincipalID != sc.PrincipalID || grant.Grant.TenantID != sc.TenantID {
-		return b.denyManagement(ctx, audit, payload, ReasonPrincipalMismatch)
+		return b.deny(ctx, audit, EventRequestDenied, payload, ReasonPrincipalMismatch)
 	}
 	payload.Portal, payload.Generation, payload.GrantID = grant.Grant.Alias, grant.Grant.Generation, grant.Grant.ID
 	if grant.Revoked {
 		payload.Outcome = outcomeUnchanged
 	} else {
 		if !b.cfg.Clock().UTC().Before(grant.Grant.ExpiresAt) {
-			return b.denyManagement(ctx, audit, payload, ReasonGrantExpired)
+			return b.deny(ctx, audit, EventRequestDenied, payload, ReasonGrantExpired)
 		}
 		grant.Revoked = true
 		b.grants[grantID] = grant
@@ -190,11 +190,4 @@ func (b *Broker) RevokeGrant(ctx context.Context, uid uint32, grantID leaf.Grant
 		return b.auditUnavailable(audit.traceID, EventGrantRevoked)
 	}
 	return Reply{TraceID: audit.traceID, GrantID: grant.Grant.ID}
-}
-
-func (b *Broker) denyManagement(ctx context.Context, audit portalAudit, payload portalPayload, reason Reason) Reply {
-	if ctx.Err() != nil {
-		return b.appendDenial(context.WithoutCancel(ctx), audit, EventRequestDenied, payload, ReasonCanceled)
-	}
-	return b.appendDenial(ctx, audit, EventRequestDenied, payload, reason)
 }
