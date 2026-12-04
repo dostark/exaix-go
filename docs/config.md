@@ -22,7 +22,7 @@ no environment variable.
 
 A relative `system.root` resolves against the directory of the selected file. The command
 canonicalizes the root and requires a readable directory. For example, with
-`system.root = "work"` in `settings/exa.config.toml`, the root is `settings/work`.
+`system.root = "work"` in `<settings>/exa.config.toml`, the root is `<settings>/work`.
 An absent root gives `root_not_found`. An empty, inaccessible or non-directory root gives
 `root_invalid`.
 
