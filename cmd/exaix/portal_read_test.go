@@ -546,3 +546,101 @@ func TestPortalRevokeAndDeactivateRejectMalformedArgs(t *testing.T) {
 		}
 	}
 }
+
+func TestMilestone4StandaloneSecurityAcceptance(t *testing.T) {
+	binary := buildBinary(t)
+	assertStandaloneBuild(t, binary)
+
+	root := shortTempDir(t)
+	target := filepath.Join(root, "docs")
+	mkdirChmod(t, target, 0o700)
+	if err := os.WriteFile(filepath.Join(target, portalReadFile), []byte(portalTestContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(portalReadFile, filepath.Join(target, "link")); err != nil {
+		t.Fatal(err)
+	}
+	cfg := writeDaemonConfig(t, root, fmt.Sprintf(
+		"[system]\nroot = \".\"\n[[portals]]\nalias = %q\ntarget_path = %q\n"+
+			"[[portals]]\nalias = \"other\"\ntarget_path = %q\n",
+		portalReadAlias, target, target,
+	))
+	journal := filepath.Join(root, ".exa", "journal.db")
+	readyWait, readyOut := startLogWaitEmptyPath(t, binary, journal, "daemon.ready", "0")
+	proc, procErr := startDaemonEmptyPath(t, binary, "--config", cfg)
+	if err := readyWait.Wait(); err != nil || !strings.Contains(readyOut.String(), "daemon.ready") {
+		t.Fatalf("daemon.ready wait: err=%v out=%q stderr=%q", err, readyOut.String(), procErr.String())
+	}
+
+	exerciseMilestone4Controls(t, binary, cfg)
+
+	actWait, actOut := startLogWaitEmptyPath(t, binary, journal, "broker.portal.activated", "0")
+	if err := actWait.Wait(); err != nil || !strings.Contains(actOut.String(), "broker.portal.activated") {
+		t.Fatalf("broker.portal.activated wait: err=%v out=%q", err, actOut.String())
+	}
+
+	stopOut := runExaixEmptyPath(t, binary, "exactl", "daemon", "stop", "--config", cfg)
+	if stopOut.code != wantOK {
+		t.Fatalf("daemon stop: %+v", stopOut)
+	}
+	if err := proc.Wait(); err != nil {
+		t.Fatalf("daemon exit: %v stderr=%q", err, procErr.String())
+	}
+
+	assertMilestone4JournalIntact(t, binary, journal, root)
+}
+
+func exerciseMilestone4Controls(t *testing.T, binary, cfg string) {
+	t.Helper()
+	portalCmd := func(args ...string) result {
+		words := append([]string{"exactl", "portal"}, args...)
+		return runExaixEmptyPath(t, binary, append(words, "--config", cfg)...)
+	}
+	active := mustPortalResult(t, portalCmd("activate", portalReadAlias, "-o", "json"))
+	grant1 := mustPortalResult(t, portalCmd("grant", "issue", portalReadAlias, "-o", "json"))
+	if active.Generation != 1 || grant1.Generation != 1 {
+		t.Fatalf("initial generation = %d / %d, want 1", active.Generation, grant1.Generation)
+	}
+	if ok := portalCmd("read", portalReadAlias, portalReadFile, "--grant", grant1.GrantID); ok.code != wantOK ||
+		ok.stdout != portalTestContent || ok.stderr != "" {
+		t.Fatalf("regular read: %+v", ok)
+	}
+	assertBrokerRefusal(t, portalCmd("read", portalReadAlias, "link", "--grant", grant1.GrantID), "symlink_refused")
+
+	mustPortalResult(t, portalCmd("activate", "other", "-o", "json"))
+	assertBrokerRefusal(
+		t, portalCmd("read", "other", portalReadFile, "--grant", grant1.GrantID), "grant_portal_mismatch",
+	)
+
+	grant2 := mustPortalResult(t, portalCmd("grant", "issue", portalReadAlias, "-o", "json"))
+	if rev := portalCmd("grant", "revoke", grant2.GrantID); rev.code != wantOK {
+		t.Fatalf("revoke grant2: %+v", rev)
+	}
+	assertBrokerRefusal(
+		t, portalCmd("read", portalReadAlias, portalReadFile, "--grant", grant2.GrantID), "grant_revoked",
+	)
+
+	reactivated := mustPortalResult(t, portalCmd("activate", portalReadAlias, "-o", "json"))
+	if reactivated.Generation <= grant1.Generation {
+		t.Fatalf("reactivated generation %d <= %d", reactivated.Generation, grant1.Generation)
+	}
+	assertBrokerRefusal(
+		t, portalCmd("read", portalReadAlias, portalReadFile, "--grant", grant1.GrantID), "stale_generation",
+	)
+}
+
+func assertMilestone4JournalIntact(t *testing.T, binary, journal, root string) {
+	t.Helper()
+	beforeVerify := readDaemonActivityRows(t, journal)
+	for _, row := range beforeVerify {
+		if strings.Contains(row.Payload, root) || strings.Contains(row.Payload, portalReadFile) ||
+			strings.Contains(row.Payload, portalTestContent) {
+			t.Fatalf("journal row leaked host path, filename or content: %+v", row)
+		}
+	}
+	verified := runExaixEmptyPath(t, binary, "exactl", "log", "verify", "--db", journal)
+	want := fmt.Sprintf("OK: true\nRows checked: %d\nUnverifiable prefix: 0\nFirst broken row: -\n", len(beforeVerify))
+	if verified.code != wantOK || verified.stdout != want || verified.stderr != "" {
+		t.Fatalf("log verify got %+v, want %q", verified, want)
+	}
+}
