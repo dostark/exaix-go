@@ -15,7 +15,7 @@ Under `--backend auto`, `exaix` prefers `podman` when a trusted binary and healt
 ## Usage
 
 ```text
-exaix exactl attempt qualify [--backend <auto|podman|docker>] --image <ref@sha256:...> [--timeout <sec>] [-o <text|json>]
+exactl attempt qualify [--backend <auto|podman|docker>] --image <ref@sha256:...> [--timeout <sec>] [-o <text|json>]
 ```
 
 | Flag | Default | Rules |
@@ -40,7 +40,7 @@ exaix exactl attempt qualify [--backend <auto|podman|docker>] --image <ref@sha25
 Qualify a Linux host with a pre-loaded digest-pinned image in JSON format:
 
 ```text
-$ exaix exactl attempt qualify --image alpine@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab -o json
+$ exactl attempt qualify --image alpine@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab -o json
 {
   "timestamp": "2026-12-02T09:49:46Z",
   "qualify_id": "e533b48a-2a59-45e2-ace1-c7dd8eb5a2e6",
@@ -75,12 +75,12 @@ $ exaix exactl attempt qualify --image alpine@sha256:bc21487101ae47172509130ee10
 Refusal examples verified by the CLI:
 
 ```text
-$ exaix exactl attempt qualify --image alpine:3.21
-usage: exaix exactl attempt qualify [--backend <auto|podman|docker>] --image <ref@sha256:...> [--timeout <sec>] [-o <text|json>]
+$ exactl attempt qualify --image alpine:3.21
+usage: exactl attempt qualify [--backend <auto|podman|docker>] --image <ref@sha256:...> [--timeout <sec>] [-o <text|json>]
 $ echo $?
 2
 
-$ DOCKER_HOST=unix:///tmp/missing.sock exaix exactl attempt qualify --backend docker --image docker.io/library/alpine@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef -o json
+$ DOCKER_HOST=unix:///tmp/missing.sock exactl attempt qualify --backend docker --image docker.io/library/alpine@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef -o json
 attempt qualify error: unqualified_backend
 $ echo $?
 1
@@ -133,4 +133,4 @@ When container removal fails or `inspect` returns a daemon error instead of not-
    docker rm -f <container-name>
    ```
 
-1. Check daemon health (`podman info` or `docker info`) and re-run `exaix exactl attempt qualify --image <ref@sha256:...>`. Only admit attempts after all 7 checks report `PASS`.
+1. Check daemon health (`podman info` or `docker info`) and re-run `exactl attempt qualify --image <ref@sha256:...>`. Only admit attempts after all 7 checks report `PASS`.

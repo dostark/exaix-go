@@ -48,7 +48,7 @@ func TestDaemonStopsAndReleasesWorkspace(t *testing.T) {
 		proc, scanner := startDaemonProcess(t, binary, "--config", cfgPath)
 		waitForDaemonReadyLog(t, scanner)
 
-		stopRes := runExaix(t, binary, "exactl", "daemon", "stop", "--config", cfgPath, "-o", "json")
+		stopRes := runExactl(t, binary, "daemon", "stop", "--config", cfgPath, "-o", "json")
 		if stopRes.code != wantOK {
 			t.Fatalf("iter %d stop: code=%d stdout=%q stderr=%q", iter, stopRes.code, stopRes.stdout, stopRes.stderr)
 		}
@@ -249,12 +249,12 @@ func TestDaemonStopNotRunning(t *testing.T) {
 	root := shortTempDir(t)
 	cfgPath := writeDaemonConfig(t, root, "[system]\nroot = \".\"\n")
 
-	textRes := runExaix(t, binary, "exactl", "daemon", "stop", "--config", cfgPath)
+	textRes := runExactl(t, binary, "daemon", "stop", "--config", cfgPath)
 	if textRes.code != wantOK || textRes.stdout != "" {
 		t.Fatalf("text not_running: code=%d stdout=%q stderr=%q", textRes.code, textRes.stdout, textRes.stderr)
 	}
 
-	jsonRes := runExaix(t, binary, "exactl", "daemon", "stop", "--config", cfgPath, "-o", "json")
+	jsonRes := runExactl(t, binary, "daemon", "stop", "--config", cfgPath, "-o", "json")
 	if jsonRes.code != wantOK {
 		t.Fatalf("json not_running: code=%d stderr=%q", jsonRes.code, jsonRes.stderr)
 	}

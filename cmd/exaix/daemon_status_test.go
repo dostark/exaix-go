@@ -94,12 +94,12 @@ func dialUnixContext(t *testing.T, sockPath string) net.Conn {
 
 func assertStoppedStatus(t *testing.T, binary, cfgPath string) {
 	t.Helper()
-	stoppedText := runExaix(t, binary, "exactl", "daemon", "status", "--config", cfgPath)
+	stoppedText := runExactl(t, binary, "daemon", "status", "--config", cfgPath)
 	if stoppedText.code != wantOK || !strings.Contains(stoppedText.stdout, "Status: Stopped ✗") {
 		t.Fatalf("stopped text status: code=%d stdout=%q stderr=%q",
 			stoppedText.code, stoppedText.stdout, stoppedText.stderr)
 	}
-	stoppedJSON := runExaix(t, binary, "exactl", "daemon", "status", "--config", cfgPath, "-o", "json")
+	stoppedJSON := runExactl(t, binary, "daemon", "status", "--config", cfgPath, "-o", "json")
 	if stoppedJSON.code != wantOK {
 		t.Fatalf("stopped json status: code=%d stderr=%q", stoppedJSON.code, stoppedJSON.stderr)
 	}
@@ -122,11 +122,11 @@ func TestDaemonStatusReportsState(t *testing.T) {
 	proc, scanner := startDaemonProcess(t, binary, "--config", cfgPath)
 	waitForDaemonStarting(t, scanner)
 
-	liveText := runExaix(t, binary, "exactl", "daemon", "status", "--config", cfgPath)
+	liveText := runExactl(t, binary, "daemon", "status", "--config", cfgPath)
 	if liveText.code != wantOK || !strings.Contains(liveText.stdout, "Profile: solo-local-linux") {
 		t.Fatalf("live text status: code=%d stdout=%q stderr=%q", liveText.code, liveText.stdout, liveText.stderr)
 	}
-	liveJSON := runExaix(t, binary, "exactl", "daemon", "status", "--config", cfgPath, "-o", "json")
+	liveJSON := runExactl(t, binary, "daemon", "status", "--config", cfgPath, "-o", "json")
 	if liveJSON.code != wantOK {
 		t.Fatalf("live json status: code=%d stderr=%q", liveJSON.code, liveJSON.stderr)
 	}
@@ -310,7 +310,7 @@ func TestDaemonControlBoundsInput(t *testing.T) {
 	}
 	assertSilentClientsEvicted(t, conns)
 
-	after := runExaix(t, binary, "exactl", "daemon", "status", "--config", cfgPath, "-o", "json")
+	after := runExactl(t, binary, "daemon", "status", "--config", cfgPath, "-o", "json")
 	if after.code != wantOK {
 		t.Fatalf("status after hostile inputs: code=%d stderr=%q", after.code, after.stderr)
 	}
@@ -336,7 +336,7 @@ func TestDaemonStatusUnavailable(t *testing.T) {
 		}
 	}()
 
-	got := runExaix(t, binary, "exactl", "daemon", "status", "--config", cfgPath)
+	got := runExactl(t, binary, "daemon", "status", "--config", cfgPath)
 	if got.code != wantControlUnavailable {
 		t.Fatalf("silent endpoint: code=%d stdout=%q stderr=%q, want exit %d",
 			got.code, got.stdout, got.stderr, wantControlUnavailable)

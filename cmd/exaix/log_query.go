@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	logListUsage = "exaix exactl log list --db <path> [--filter <filter>] [--actor <actor>] [--target <target>] " +
+	logListUsage = "exactl log list --db <path> [--filter <filter>] [--actor <actor>] [--target <target>] " +
 		"[-n <limit>] [-o table|json]"
 	logCommandWord  = "log"
 	logListWord     = "list"
@@ -59,7 +59,7 @@ type logListOptions struct {
 	filter journalstore.ActivityFilter
 }
 
-func logListWords() []string { return []string{exactlWord, logCommandWord, logListWord} }
+func logListWords() []string { return []string{logCommandWord, logListWord} }
 
 func isLogList(args []string) bool {
 	words := logListWords()

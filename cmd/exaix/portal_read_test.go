@@ -63,7 +63,7 @@ func startPortalDaemonWithConfig(t *testing.T, configBody func(target string) st
 		t.Fatal("daemon did not log its startup")
 	}
 	journal := filepath.Join(root, ".exa", "journal.db")
-	readyResult := runExaix(t, binary, "exactl", "log", "wait", "--db", journal, "--event", "daemon.ready",
+	readyResult := runExactl(t, binary, "log", "wait", "--db", journal, "--event", "daemon.ready",
 		"--since-rowid", "0", "--timeout", "10")
 	if readyResult.code != wantOK {
 		t.Fatalf("daemon readiness wait: %+v", readyResult)
@@ -78,7 +78,7 @@ func startPortalDaemonWithConfig(t *testing.T, configBody func(target string) st
 func TestPortalReadDeniedWithoutGrant(t *testing.T) {
 	d := startPortalDaemon(t)
 	defer d.stop()
-	r := runExaix(t, d.binary, "exactl", "portal", "read", portalReadAlias, portalReadFile,
+	r := runExactl(t, d.binary, "portal", "read", portalReadAlias, portalReadFile,
 		"--grant", absentPortalGrant, "--config", d.config, "-o", "json")
 	if r.code != wantInvalid || r.stdout != "" || r.stderr != "broker error: grant_not_found\n" {
 		t.Fatalf("read got %+v, want exit 1, empty stdout and grant_not_found", r)
@@ -162,8 +162,8 @@ func assertOnlyPortalDenial(
 
 func (d livePortalDaemon) run(t *testing.T, args ...string) result {
 	t.Helper()
-	words := append([]string{"exactl", "portal"}, args...)
-	return runExaix(t, d.binary, append(words, "--config", d.config)...)
+	words := append([]string{"portal"}, args...)
+	return runExactl(t, d.binary, append(words, "--config", d.config)...)
 }
 
 type testPortalResult struct {
@@ -446,9 +446,9 @@ func TestPortalReadWithheldWhenJournalFails(t *testing.T) {
 func TestPortalGrantIssueRejectsOutOfRangeTTL(t *testing.T) {
 	for _, raw := range []string{"0", "3601", "1.5", "9223372036854775808"} {
 		var stdout, stderr strings.Builder
-		args := []string{"exactl", "portal", "grant", "issue", portalReadAlias, "--ttl", raw}
-		if code := run(args, &stdout, &stderr); code != wantUsage || stdout.Len() != 0 ||
-			!strings.HasPrefix(stderr.String(), "usage: exaix exactl portal grant issue ") {
+		args := []string{"portal", "grant", "issue", portalReadAlias, "--ttl", raw}
+		if code := runController(args, &stdout, &stderr); code != wantUsage || stdout.Len() != 0 ||
+			!strings.HasPrefix(stderr.String(), "usage: exactl portal grant issue ") {
 			t.Errorf("TTL %q: code=%d stdout=%q stderr=%q", raw, code, stdout.String(), stderr.String())
 		}
 	}
@@ -557,7 +557,7 @@ func TestPortalGrantsDoNotSurviveRestart(t *testing.T) {
 	if ok := d.run(t, "read", portalReadAlias, portalReadFile, "--grant", grant.GrantID); ok.code != wantOK {
 		t.Fatalf("read before restart: %+v", ok)
 	}
-	stopOut := runExaix(t, d.binary, "exactl", "daemon", "stop", "--config", d.config)
+	stopOut := runExactl(t, d.binary, "daemon", "stop", "--config", d.config)
 	if stopOut.code != wantOK {
 		t.Fatalf("daemon stop: %+v", stopOut)
 	}
@@ -570,7 +570,7 @@ func TestPortalGrantsDoNotSurviveRestart(t *testing.T) {
 	if len(waitForDaemonStarting(t, scanner)) == 0 {
 		t.Fatal("restarted daemon did not log startup")
 	}
-	ready := runExaix(t, d.binary, "exactl", "log", "wait", "--db", d.journal, "--event", "daemon.ready",
+	ready := runExactl(t, d.binary, "log", "wait", "--db", d.journal, "--event", "daemon.ready",
 		"--since-rowid", strconv.Itoa(beforeRows), "--timeout", "10")
 	if ready.code != wantOK {
 		t.Fatalf("restarted daemon readiness: %+v", ready)
@@ -583,16 +583,16 @@ func TestPortalGrantsDoNotSurviveRestart(t *testing.T) {
 
 func TestPortalRevokeAndDeactivateRejectMalformedArgs(t *testing.T) {
 	for _, args := range [][]string{
-		{"exactl", "portal", "deactivate"},
-		{"exactl", "portal", "deactivate", "docs", "extra"},
-		{"exactl", "portal", "deactivate", "docs", "--ttl", "10"},
-		{"exactl", "portal", "grant", "revoke"},
-		{"exactl", "portal", "grant", "revoke", "--grant", "grant-1"},
-		{"exactl", "portal", "grant", "revoke", "grant-1", "--ttl", "10"},
+		{"portal", "deactivate"},
+		{"portal", "deactivate", "docs", "extra"},
+		{"portal", "deactivate", "docs", "--ttl", "10"},
+		{"portal", "grant", "revoke"},
+		{"portal", "grant", "revoke", "--grant", "grant-1"},
+		{"portal", "grant", "revoke", "grant-1", "--ttl", "10"},
 	} {
 		var stdout, stderr strings.Builder
-		if code := run(args, &stdout, &stderr); code != wantUsage || stdout.Len() != 0 ||
-			!strings.HasPrefix(stderr.String(), "usage: exaix exactl portal ") {
+		if code := runController(args, &stdout, &stderr); code != wantUsage || stdout.Len() != 0 ||
+			!strings.HasPrefix(stderr.String(), "usage: exactl portal ") {
 			t.Errorf("args %v: code=%d stdout=%q stderr=%q", args, code, stdout.String(), stderr.String())
 		}
 	}
@@ -630,7 +630,7 @@ func TestMilestone4StandaloneSecurityAcceptance(t *testing.T) {
 		t.Fatalf("broker.portal.activated wait: err=%v out=%q", err, actOut.String())
 	}
 
-	stopOut := runExaixEmptyPath(t, binary, "exactl", "daemon", "stop", "--config", cfg)
+	stopOut := runExactlEmptyPath(t, binary, "daemon", "stop", "--config", cfg)
 	if stopOut.code != wantOK {
 		t.Fatalf("daemon stop: %+v", stopOut)
 	}
@@ -644,8 +644,8 @@ func TestMilestone4StandaloneSecurityAcceptance(t *testing.T) {
 func exerciseMilestone4Controls(t *testing.T, binary, cfg string) {
 	t.Helper()
 	portalCmd := func(args ...string) result {
-		words := append([]string{"exactl", "portal"}, args...)
-		return runExaixEmptyPath(t, binary, append(words, "--config", cfg)...)
+		words := append([]string{"portal"}, args...)
+		return runExactlEmptyPath(t, binary, append(words, "--config", cfg)...)
 	}
 	active := mustPortalResult(t, portalCmd("activate", portalReadAlias, "-o", "json"))
 	grant1 := mustPortalResult(t, portalCmd("grant", "issue", portalReadAlias, "-o", "json"))
@@ -689,7 +689,7 @@ func assertMilestone4JournalIntact(t *testing.T, binary, journal, root string) {
 			t.Fatalf("journal row leaked host path, filename or content: %+v", row)
 		}
 	}
-	verified := runExaixEmptyPath(t, binary, "exactl", "log", "verify", "--db", journal)
+	verified := runExactlEmptyPath(t, binary, "log", "verify", "--db", journal)
 	want := fmt.Sprintf("OK: true\nRows checked: %d\nUnverifiable prefix: 0\nFirst broken row: -\n", len(beforeVerify))
 	if verified.code != wantOK || verified.stdout != want || verified.stderr != "" {
 		t.Fatalf("log verify got %+v, want %q", verified, want)
@@ -771,7 +771,7 @@ func assertPortalGuideResiduals(t *testing.T, guide string) {
 func assertPortalGuideLinked(t *testing.T) {
 	t.Helper()
 	links := map[string][]string{
-		"../../README.md":       {"exaix exactl portal", "docs/portal-broker.md"},
+		"../../README.md":       {"exactl portal", "docs/portal-broker.md"},
 		"../../docs/tooling.md": {"## Portal broker", "(portal-broker.md)"},
 		"../../docs/daemon.md":  {"(portal-broker.md)", "issue portal grants"},
 	}
@@ -801,11 +801,11 @@ func replayPortalGuideCommands(t *testing.T, guide string) {
 	var grantID string
 	replayed := make([]string, 0, len(commands))
 	for _, words := range commands {
-		got := runExaix(t, d.binary, guideArgs(words[1:], d.config, grantID)...)
+		got := runExactl(t, d.binary, guideArgs(words[1:], d.config, grantID)...)
 		if got.code != wantOK || got.stderr != "" {
 			t.Fatalf("documented %q: %+v", strings.Join(words, " "), got)
 		}
-		replayed = append(replayed, words[3])
+		replayed = append(replayed, words[2])
 		grantID = checkGuideCommand(t, words, got, grantID)
 	}
 	want := []string{"activate", "grant", "read", "grant", "deactivate"}
@@ -819,7 +819,7 @@ func guidePortalCommands(blocks []string) [][]string {
 	for _, block := range blocks {
 		for line := range strings.SplitSeq(block, "\n") {
 			words := strings.Fields(line)
-			if len(words) > 4 && words[0] == "exaix" && words[1] == "exactl" && words[2] == "portal" {
+			if len(words) > 3 && words[0] == controllerProgram && words[1] == "portal" {
 				commands = append(commands, words)
 			}
 		}
@@ -830,9 +830,9 @@ func guidePortalCommands(blocks []string) [][]string {
 func checkGuideCommand(t *testing.T, words []string, got result, grantID string) string {
 	t.Helper()
 	switch {
-	case words[3] == "grant" && words[4] == "issue":
+	case words[2] == "grant" && words[3] == "issue":
 		return mustPortalResult(t, got).GrantID
-	case words[3] == "read" && got.stdout != portalTestContent:
+	case words[2] == "read" && got.stdout != portalTestContent:
 		t.Fatalf("documented read printed %q", got.stdout)
 	}
 	return grantID

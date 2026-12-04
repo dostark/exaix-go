@@ -13,7 +13,7 @@ import (
 
 const (
 	configHistoryWord   = "history"
-	configHistorySyntax = "exaix exactl config history <key> [--config <path>] [-o <table|json>] [--limit <n>]"
+	configHistorySyntax = "exactl config history <key> [--config <path>] [-o <table|json>] [--limit <n>]"
 	configTable         = "table"
 	configHistoryHeader = "ID\tValue\tSource\tCreated"
 )

@@ -72,7 +72,7 @@ func replayDaemonRecoveryFlow(t *testing.T) {
 	cfgPath := writeDaemonConfig(t, root, "[system]\nroot = \".\"\n")
 	journalPath := filepath.Join(root, ".exa", "journal.db")
 
-	before := runExaix(t, binary, "exactl", "daemon", "status", "--config", cfgPath)
+	before := runExactl(t, binary, "daemon", "status", "--config", cfgPath)
 	if before.code != wantOK || !strings.Contains(before.stdout, "Status: Stopped ✗") {
 		t.Fatalf("clean status: code=%d stdout=%q stderr=%q", before.code, before.stdout, before.stderr)
 	}
@@ -83,7 +83,7 @@ func replayDaemonRecoveryFlow(t *testing.T) {
 		t.Fatalf("documented log wait: err=%v out=%q", err, readyOut.String())
 	}
 
-	live := runExaix(t, binary, "exactl", "daemon", "status", "--config", cfgPath)
+	live := runExactl(t, binary, "daemon", "status", "--config", cfgPath)
 	if live.code != wantOK || !strings.Contains(live.stdout, "Status: Running ✓") {
 		t.Fatalf("documented status: code=%d stdout=%q", live.code, live.stdout)
 	}
@@ -108,7 +108,7 @@ func replayDaemonRestartAndVerify(t *testing.T, binary, cfgPath, journalPath str
 
 	second, secondScanner := startDaemonProcess(t, binary, "--config", cfgPath)
 	waitForDaemonReadyLog(t, secondScanner)
-	stopRes := runExaix(t, binary, "exactl", "daemon", "stop", "--config", cfgPath, "-o", "json")
+	stopRes := runExactl(t, binary, "daemon", "stop", "--config", cfgPath, "-o", "json")
 	if stopRes.code != wantOK || !strings.Contains(stopRes.stdout, `"status": "stopped"`) {
 		t.Fatalf("documented stop: code=%d stdout=%q stderr=%q", stopRes.code, stopRes.stdout, stopRes.stderr)
 	}
@@ -118,7 +118,7 @@ func replayDaemonRestartAndVerify(t *testing.T, binary, cfgPath, journalPath str
 		t.Fatalf("second daemon exit: %v", err)
 	}
 
-	verify := runExaix(t, binary, "exactl", "log", "verify", "--db", journalPath)
+	verify := runExactl(t, binary, "log", "verify", "--db", journalPath)
 	if verify.code != wantOK || !strings.Contains(verify.stdout, "OK: true") {
 		t.Fatalf("documented log verify: code=%d stdout=%q stderr=%q", verify.code, verify.stdout, verify.stderr)
 	}

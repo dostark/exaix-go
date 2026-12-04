@@ -19,7 +19,7 @@ import (
 
 const (
 	logWaitWord  = "wait"
-	logWaitUsage = "exaix exactl log wait --db <path> --event <name> [--event <name>] " +
+	logWaitUsage = "exactl log wait --db <path> --event <name> [--event <name>] " +
 		"[--since-rowid <rowid>] [--since <RFC3339>] [--timeout <seconds>] [-o text|jsonl]"
 	eventFlag        = "--event"
 	sinceRowIDFlag   = "--since-rowid"
@@ -48,7 +48,7 @@ type logWaitOptions struct {
 	query   journalstore.EventQuery
 }
 
-func logWaitWords() []string { return []string{exactlWord, logCommandWord, logWaitWord} }
+func logWaitWords() []string { return []string{logCommandWord, logWaitWord} }
 
 func isLogWait(args []string) bool {
 	words := logWaitWords()

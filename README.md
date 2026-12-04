@@ -7,26 +7,34 @@ defines how these parts fit together. The [glossary](docs/glossary.md) fixes the
 
 ## Status
 
-The module provides the public `sdk/` and `runtime/` packages, the role-dispatch command,
+The module provides the public `sdk/` and `runtime/` packages, the `exaix` and `exactl` programs,
 the `internal/platform` seam, the separate `editionstub/` module and the engineering gates:
 the pinned linter, the layer checker, the vulnerability scanner and the commit-message
 validator.
 
 ## Commands
 
+`cmd/exaix` builds two programs, and the program name selects the commands. `exaix` runs the
+daemon. `exactl` is the controller. Build both from the module root:
+
+```bash
+go build -o exaix ./cmd/exaix
+go build -o exactl ./cmd/exaix
+```
+
 - `exaix daemon [--config <path>]` runs the foreground Linux workspace daemon. [Daemon guide](docs/daemon.md) lists profile controls, files, readiness, refusals and recovery.
-- `exaix exactl daemon status [--config <path>] [-o <text|json>]` queries authenticated local daemon state.
-- `exaix exactl daemon stop [--config <path>] [-o <text|json>]` stops the running instance and waits for lock release.
-- `exaix exactl portal activate|deactivate|grant issue|grant revoke|read` manages configured portals and reads one granted regular file through the running daemon. The [portal broker guide](docs/portal-broker.md) lists the commands, limits and refusal reasons.
-- `exaix exactl config check-file <path>` checks one configuration file.
-- `exaix exactl config get guardrail.screen_timeout_ms` prints the effective timeout.
-- `exaix exactl config history guardrail.screen_timeout_ms` shows recent stored overrides.
+- `exactl daemon status [--config <path>] [-o <text|json>]` queries authenticated local daemon state.
+- `exactl daemon stop [--config <path>] [-o <text|json>]` stops the running instance and waits for lock release.
+- `exactl portal activate|deactivate|grant issue|grant revoke|read` manages configured portals and reads one granted regular file through the running daemon. The [portal broker guide](docs/portal-broker.md) lists the commands, limits and refusal reasons.
+- `exactl config check-file <path>` checks one configuration file.
+- `exactl config get guardrail.screen_timeout_ms` prints the effective timeout.
+- `exactl config history guardrail.screen_timeout_ms` shows recent stored overrides.
   See [configuration tooling](docs/tooling.md#configuration-get) for flags and refusal categories.
-- `exaix exactl factory fold <snapshot.json>` prints the run state and the open reachability keys of one exported snapshot. It reads one file, opens no journal database and writes nothing. [Tooling](docs/tooling.md#factory-snapshot-fold) lists the input shape, limits and status codes.
-- `exaix exactl log list --db <path>` lists the newest 50 rows from an existing journal. [Tooling](docs/tooling.md#journal-list) describes table and JSON output.
-- `exaix exactl log wait --db <path> --event <name>` waits for a committed event. [Tooling](docs/tooling.md#journal-wait) describes the cursors and exit statuses.
-- `exaix exactl log verify --db <path>` verifies one journal hash chain and journals the outcome. [Tooling](docs/tooling.md#journal-verify) lists the report, store error kinds and exit codes.
-- `exaix exactl attempt qualify --image <ref@sha256:...>` qualifies the local Linux OCI attempt backend (Podman preferred, Docker accepted) across all 7 containment and cleanup checks. [Attempt isolation](docs/attempt-isolation.md) lists supported profiles, checks, failure reasons and quarantine recovery.
+- `exactl factory fold <snapshot.json>` prints the run state and the open reachability keys of one exported snapshot. It reads one file, opens no journal database and writes nothing. [Tooling](docs/tooling.md#factory-snapshot-fold) lists the input shape, limits and status codes.
+- `exactl log list --db <path>` lists the newest 50 rows from an existing journal. [Tooling](docs/tooling.md#journal-list) describes table and JSON output.
+- `exactl log wait --db <path> --event <name>` waits for a committed event. [Tooling](docs/tooling.md#journal-wait) describes the cursors and exit statuses.
+- `exactl log verify --db <path>` verifies one journal hash chain and journals the outcome. [Tooling](docs/tooling.md#journal-verify) lists the report, store error kinds and exit codes.
+- `exactl attempt qualify --image <ref@sha256:...>` qualifies the local Linux OCI attempt backend (Podman preferred, Docker accepted) across all 7 containment and cleanup checks. [Attempt isolation](docs/attempt-isolation.md) lists supported profiles, checks, failure reasons and quarantine recovery.
 
 ## Go API
 

@@ -1,51 +1,74 @@
-// Command exaix dispatches runtime roles and standalone operator commands.
+// Command exaix builds the exaix runtime program and the exactl controller program.
 //
-// Boundary: command. It dispatches the role or command selected by the arguments.
+// Boundary: command. The program name selects the command set, and the arguments select the command.
 package main
 
 import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/dostark/exaix-go/runtime"
 	"github.com/dostark/exaix-go/sdk"
 )
 
 const (
-	roleArgs    = 1
-	exactlWord  = "exactl"
-	exitOK      = 0
-	exitUsage   = 2
-	exitFailure = 1
-	usageText   = "usage: exaix <daemon|exactl>\n" +
-		"       " + daemonSyntax + "\n" +
-		"       " + daemonStatusSyntax + "\n" +
+	runtimeProgram    = "exaix"
+	controllerProgram = "exactl"
+	windowsExeSuffix  = ".exe"
+	exitOK            = 0
+	exitUsage         = 2
+	exitFailure       = 1
+	runtimeUsageText  = "usage: " + daemonSyntax
+	controllerUsage   = "usage: " + daemonStatusSyntax + "\n" +
 		"       " + daemonStopSyntax + "\n" +
 		"       " + portalReadSyntax + "\n" +
 		"       " + portalActivateSyntax + "\n" +
 		"       " + portalDeactivateSyntax + "\n" +
 		"       " + portalGrantIssueSyntax + "\n" +
 		"       " + portalGrantRevokeSyntax + "\n" +
-		"       exaix exactl config check-file <path>\n" +
+		"       exactl config check-file <path>\n" +
 		"       " + configGetSyntax + "\n" +
 		"       " + configHistorySyntax + "\n" +
-		"       exaix exactl factory fold <snapshot.json>\n" +
-		"       exaix exactl log verify --db <path>\n" +
+		"       exactl factory fold <snapshot.json>\n" +
+		"       exactl log verify --db <path>\n" +
 		"       " + logListUsage + "\n" +
 		"       " + logWaitUsage + "\n" +
-		"       exaix exactl attempt qualify [--backend <auto|podman|docker>] " +
+		"       exactl attempt qualify [--backend <auto|podman|docker>] " +
 		"--image <ref@sha256:...> [--timeout <sec>] [-o <text|json>]"
 )
 
 func main() {
+	if isControllerProgram(os.Args[0]) {
+		os.Exit(runController(os.Args[1:], os.Stdout, os.Stderr))
+	}
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-// run dispatches the arguments after the program name and returns the exit status.
+// isControllerProgram reports whether the program runs under the exactl name.
+func isControllerProgram(program string) bool {
+	name := strings.TrimSuffix(strings.ToLower(filepath.Base(program)), windowsExeSuffix)
+	return name == controllerProgram
+}
+
+// run dispatches the exaix arguments and returns the exit status.
+// The exaix program runs the daemon. It refuses the exactl word, because exactl owns the controller commands.
 func run(args []string, stdout, stderr io.Writer) int {
 	if isDaemonCommand(args) {
 		return runDaemon(args[1:], stdout, stderr)
+	}
+	if len(args) != 1 || args[0] == controllerProgram {
+		return writeLine(stderr, runtimeUsageText, exitUsage)
+	}
+	return runRole(sdk.Role(args[0]), stderr)
+}
+
+// runController dispatches the exactl arguments and returns the exit status.
+func runController(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		return runRole(sdk.RoleExactl, stderr)
 	}
 	if isDaemonStatus(args) {
 		return runDaemonStatus(args[len(daemonStatusWords()):], stdout, stderr)
@@ -80,10 +103,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if isAttemptQualify(args) {
 		return runAttemptQualify(args[len(attemptQualifyWords()):], stdout, stderr)
 	}
-	if len(args) != roleArgs {
-		return writeLine(stderr, usageText, exitUsage)
-	}
-	if err := (runtime.Bootstrap{}).Run(sdk.Role(args[0])); err != nil {
+	return writeLine(stderr, controllerUsage, exitUsage)
+}
+
+// runRole dispatches one runtime role and returns the exit status.
+func runRole(role sdk.Role, stderr io.Writer) int {
+	if err := (runtime.Bootstrap{}).Run(role); err != nil {
 		return writeLine(stderr, err.Error(), exitFailure)
 	}
 	return exitOK

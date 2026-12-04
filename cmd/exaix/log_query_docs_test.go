@@ -84,11 +84,11 @@ func checkDocumentedWait(t *testing.T, guide, binary, dir, foreign string) {
 
 func runDocumentedJournalCommand(t *testing.T, guide, binary, dir, invocation string) result {
 	t.Helper()
-	line := "exaix exactl " + invocation
+	line := "exactl " + invocation
 	if !strings.Contains(guide, "\n"+line+"\n") {
 		t.Fatalf("tooling guide is missing command %q", line)
 	}
-	cmd := exec.CommandContext(t.Context(), binary, strings.Fields(line)[1:]...)
+	cmd := exec.CommandContext(t.Context(), controllerBinary(binary), strings.Fields(line)[1:]...)
 	cmd.Dir = dir
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

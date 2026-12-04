@@ -13,6 +13,12 @@ import (
 	"testing"
 )
 
+// runExactlEmptyPath runs the exactl program beside binary with an empty PATH.
+func runExactlEmptyPath(t *testing.T, binary string, args ...string) result {
+	t.Helper()
+	return runExaixEmptyPath(t, controllerBinary(binary), args...)
+}
+
 func runExaixEmptyPath(t *testing.T, binary string, args ...string) result {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
@@ -51,7 +57,7 @@ func startDaemonEmptyPath(t *testing.T, binary string, args ...string) (*exec.Cm
 func startLogWaitEmptyPath(t *testing.T, binary, journalPath, event, sinceRowID string) (*exec.Cmd, *bytes.Buffer) {
 	t.Helper()
 	cmd := exec.CommandContext(
-		t.Context(), binary, "exactl", "log", "wait",
+		t.Context(), controllerBinary(binary), "log", "wait",
 		"--db", journalPath,
 		"--event", event,
 		"--since-rowid", sinceRowID,
@@ -76,7 +82,7 @@ func runStandaloneRestartLeg(t *testing.T, binary, cfgPath, journalPath string) 
 	if err := readyWait.Wait(); err != nil || !strings.Contains(readyOut.String(), "daemon.ready") {
 		t.Fatalf("second ready wait: err=%v out=%q daemonStderr=%q", err, readyOut.String(), procErr.String())
 	}
-	stopRes := runExaixEmptyPath(t, binary, "exactl", "daemon", "stop", "--config", cfgPath)
+	stopRes := runExactlEmptyPath(t, binary, "daemon", "stop", "--config", cfgPath)
 	if stopRes.code != wantOK {
 		t.Fatalf("stop2: code=%d stderr=%q", stopRes.code, stopRes.stderr)
 	}
@@ -105,7 +111,7 @@ func TestStandaloneDaemonLifecycle(t *testing.T) {
 		t.Fatalf("first ready wait: err=%v out=%q daemonStderr=%q", err, readyOut.String(), firstErr.String())
 	}
 
-	status := runExaixEmptyPath(t, binary, "exactl", "daemon", "status", "--config", cfgPath)
+	status := runExactlEmptyPath(t, binary, "daemon", "status", "--config", cfgPath)
 	if status.code != wantOK || !strings.Contains(status.stdout, "Status: Running ✓") {
 		t.Fatalf("status: code=%d stdout=%q stderr=%q", status.code, status.stdout, status.stderr)
 	}
@@ -115,8 +121,8 @@ func TestStandaloneDaemonLifecycle(t *testing.T) {
 	if err := os.WriteFile(reqFile, []byte("standalone-request"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	detectRes := runExaixEmptyPath(
-		t, binary, "exactl", "log", "wait",
+	detectRes := runExactlEmptyPath(
+		t, binary, "log", "wait",
 		"--db", journalPath,
 		"--event", "file.detected",
 		"--since-rowid", strconv.FormatInt(cursor, 10),
@@ -126,7 +132,7 @@ func TestStandaloneDaemonLifecycle(t *testing.T) {
 		t.Fatalf("file.detected wait: code=%d stdout=%q stderr=%q", detectRes.code, detectRes.stdout, detectRes.stderr)
 	}
 
-	stop1 := runExaixEmptyPath(t, binary, "exactl", "daemon", "stop", "--config", cfgPath, "-o", "json")
+	stop1 := runExactlEmptyPath(t, binary, "daemon", "stop", "--config", cfgPath, "-o", "json")
 	if stop1.code != wantOK || !strings.Contains(stop1.stdout, `"status": "stopped"`) {
 		t.Fatalf("stop1: code=%d stdout=%q stderr=%q", stop1.code, stop1.stdout, stop1.stderr)
 	}
@@ -136,7 +142,7 @@ func TestStandaloneDaemonLifecycle(t *testing.T) {
 
 	runStandaloneRestartLeg(t, binary, cfgPath, journalPath)
 
-	verify := runExaixEmptyPath(t, binary, "exactl", "log", "verify", "--db", journalPath)
+	verify := runExactlEmptyPath(t, binary, "log", "verify", "--db", journalPath)
 	if verify.code != wantOK || !strings.Contains(verify.stdout, "OK: true") {
 		t.Fatalf("log verify: code=%d stdout=%q stderr=%q", verify.code, verify.stdout, verify.stderr)
 	}

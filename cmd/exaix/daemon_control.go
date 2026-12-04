@@ -18,8 +18,8 @@ import (
 const (
 	daemonStatusWord        = "status"
 	daemonStopWord          = "stop"
-	daemonStatusSyntax      = "exaix exactl daemon status [--config <path>] [-o <text|json>]"
-	daemonStopSyntax        = "exaix exactl daemon stop [--config <path>] [-o <text|json>]"
+	daemonStatusSyntax      = "exactl daemon status [--config <path>] [-o <text|json>]"
+	daemonStopSyntax        = "exactl daemon stop [--config <path>] [-o <text|json>]"
 	daemonControlErrPrefix  = "daemon control error: "
 	exitDaemonUnavailable   = 5
 	exitDaemonStopTimeout   = 124
@@ -40,14 +40,14 @@ type daemonControlOptions struct {
 	output     string
 }
 
-func daemonStatusWords() []string { return []string{exactlWord, daemonWord, daemonStatusWord} }
+func daemonStatusWords() []string { return []string{daemonWord, daemonStatusWord} }
 
 func isDaemonStatus(args []string) bool {
 	words := daemonStatusWords()
 	return len(args) >= len(words) && slices.Equal(args[:len(words)], words)
 }
 
-func daemonStopWords() []string { return []string{exactlWord, daemonWord, daemonStopWord} }
+func daemonStopWords() []string { return []string{daemonWord, daemonStopWord} }
 
 func isDaemonStop(args []string) bool {
 	words := daemonStopWords()

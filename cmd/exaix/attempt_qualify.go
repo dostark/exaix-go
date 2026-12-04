@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	attemptQualifyUsageText = "usage: exaix exactl attempt qualify [--backend <auto|podman|docker>] " +
+	attemptQualifyUsageText = "usage: exactl attempt qualify [--backend <auto|podman|docker>] " +
 		"--image <ref@sha256:...> [--timeout <sec>] [-o <text|json>]"
 	attemptQualifyErrPrefix = "attempt qualify error: "
 	outputFormatText        = "text"
@@ -58,7 +58,7 @@ type attemptQualifyDeps struct {
 	activeSocketPath string
 }
 
-func attemptQualifyWords() []string { return []string{exactlWord, "attempt", "qualify"} }
+func attemptQualifyWords() []string { return []string{"attempt", "qualify"} }
 
 func isAttemptQualify(args []string) bool {
 	words := attemptQualifyWords()

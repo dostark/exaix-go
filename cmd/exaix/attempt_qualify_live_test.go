@@ -21,7 +21,7 @@ func TestLiveAttemptQualifyRealOCI(t *testing.T) {
 	binary := buildBinary(t)
 	assertStandaloneBuild(t, binary)
 
-	got := runExaix(t, binary, "exactl", "attempt", "qualify", "--image", image, "-o", "json")
+	got := runExactl(t, binary, "attempt", "qualify", "--image", image, "-o", "json")
 	if got.code != wantOK {
 		t.Fatalf("attempt qualify exit = %d, want 0\nstdout:\n%s\nstderr:\n%s", got.code, got.stdout, got.stderr)
 	}

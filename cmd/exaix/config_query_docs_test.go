@@ -8,8 +8,8 @@ import (
 )
 
 const (
-	documentedGet          = "exaix exactl config get guardrail.screen_timeout_ms --config ./exa.config.toml -o json"
-	documentedHistory      = "exaix exactl config history guardrail.screen_timeout_ms --limit 2"
+	documentedGet          = "exactl config get guardrail.screen_timeout_ms --config ./exa.config.toml -o json"
+	documentedHistory      = "exactl config history guardrail.screen_timeout_ms --limit 2"
 	documentedHistoryTable = "ID  Value               Source  Created\n" +
 		"4   first second third  cli     2026-01-01 00:00:04\n" +
 		"3   -                   cli     2026-01-01 00:00:03\n"
@@ -22,7 +22,7 @@ func TestConfigQueryDocumentedCommands(t *testing.T) {
 	path := filepath.Join(root, inputName)
 	writeConfigText(t, path, "[system]\nroot = \".\"\n[paths]\nruntime = \"alternate-runtime\"\n")
 	copyPinnedConfig(t, root, "set-second.db")
-	get := runConfigAt(t, binary, root, "missing.toml", strings.Fields(documentedGet)[3:]...)
+	get := runConfigAt(t, binary, root, "missing.toml", strings.Fields(documentedGet)[2:]...)
 	const getJSON = "{\n  \"path\": \"guardrail.screen_timeout_ms\",\n" +
 		"  \"value\": 2500,\n  \"profile\": null\n}\n"
 	expectConfigResult(t, get, result{stdout: getJSON})
@@ -36,7 +36,7 @@ func TestConfigQueryDocumentedCommands(t *testing.T) {
 	t.Run("history table", func(t *testing.T) {
 		root := configWorkspace(t)
 		copyPinnedConfig(t, root, "history-cells.db")
-		history := runConfigAt(t, binary, root, "", strings.Fields(documentedHistory)[3:]...)
+		history := runConfigAt(t, binary, root, "", strings.Fields(documentedHistory)[2:]...)
 		expectConfigResult(t, history, result{stdout: documentedHistoryTable})
 	})
 	t.Run("refusals", func(t *testing.T) {

@@ -51,7 +51,7 @@ is recorded, and `daemon.ready` is acknowledged in `journal.db`. Wait for readin
 clean workspace before sending requests:
 
 ```bash
-exaix exactl log wait --db ./.exa/journal.db --event daemon.ready --since-rowid 0
+exactl log wait --db ./.exa/journal.db --event daemon.ready --since-rowid 0
 ```
 
 Once `daemon.ready` commits, `status` reports `Status: Running ✓` and any stable `.md` file
@@ -84,8 +84,8 @@ request directory scan failed. The `daemon.failed` record on `stderr` carries th
 ## Checking status
 
 ```bash
-exaix exactl daemon status --config ./exa.config.toml
-exaix exactl daemon status --config ./exa.config.toml -o json
+exactl daemon status --config ./exa.config.toml
+exactl daemon status --config ./exa.config.toml -o json
 ```
 
 Text output prints `Status: Running ✓`, `Status: Starting`, `Status: Stopping`, or
@@ -100,8 +100,8 @@ exits `0` without creating the runtime directory.
 ## Stopping an instance
 
 ```bash
-exaix exactl daemon stop --config ./exa.config.toml
-exaix exactl daemon stop --config ./exa.config.toml -o json
+exactl daemon stop --config ./exa.config.toml
+exactl daemon stop --config ./exa.config.toml -o json
 ```
 
 `stop` reads the active `instance_id` from `status`, sends an authenticated stop request bound
@@ -191,7 +191,7 @@ automatically while `daemon.sock` may remain as a stale socket owned by your UID
 1. Verify journal integrity:
 
    ```bash
-   exaix exactl log verify --db ./.exa/journal.db
+   exactl log verify --db ./.exa/journal.db
    ```
 
 An interrupted run is visible in the journal as a `daemon.ready` row with no matching

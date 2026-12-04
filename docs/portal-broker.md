@@ -20,16 +20,16 @@ On Linux, start the daemon and wait for `daemon.ready` as described in the
 grant, read a relative file, then revoke the grant or deactivate the portal:
 
 ```bash
-exaix exactl portal activate docs --config ./exa.config.toml
-exaix exactl portal grant issue docs --ttl 300 --config ./exa.config.toml -o json
+exactl portal activate docs --config ./exa.config.toml
+exactl portal grant issue docs --ttl 300 --config ./exa.config.toml -o json
 ```
 
 Set `grant_id` to the `grant_id` from the issue reply, then run:
 
 ```bash
-exaix exactl portal read docs guide.md --grant "$grant_id" --config ./exa.config.toml
-exaix exactl portal grant revoke "$grant_id" --config ./exa.config.toml
-exaix exactl portal deactivate docs --config ./exa.config.toml
+exactl portal read docs guide.md --grant "$grant_id" --config ./exa.config.toml
+exactl portal grant revoke "$grant_id" --config ./exa.config.toml
+exactl portal deactivate docs --config ./exa.config.toml
 ```
 
 A grant is bound to the peer UID,

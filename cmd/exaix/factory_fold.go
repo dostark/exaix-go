@@ -22,7 +22,7 @@ const (
 )
 
 // factoryFoldWords are the arguments that select the Factory snapshot fold.
-func factoryFoldWords() []string { return []string{exactlWord, "factory", "fold"} }
+func factoryFoldWords() []string { return []string{"factory", "fold"} }
 
 func isFactoryFold(args []string) bool {
 	words := factoryFoldWords()
@@ -45,7 +45,7 @@ type foldFailureReport struct {
 // It exits 0 for a valid snapshot, 1 for invalid or unreadable input and 2 for a malformed command line.
 func runFactoryFold(args []string, stdout, stderr io.Writer) int {
 	if len(args) != 1 || args[0] == "" {
-		return writeLine(stderr, usageText, exitUsage)
+		return writeLine(stderr, controllerUsage, exitUsage)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), factoryFoldTimeout)
 	defer cancel()

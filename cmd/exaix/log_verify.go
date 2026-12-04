@@ -23,7 +23,7 @@ import (
 const (
 	logVerifyTimeout         = 30 * time.Second
 	exitInvalid              = 6
-	logVerifyUsageText       = "usage: exaix exactl log verify --db <path>"
+	logVerifyUsageText       = "usage: exactl log verify --db <path>"
 	storeErrorPrefix         = "journal store error: "
 	integrityFailedPrefix    = "Journal integrity FAILED at row "
 	emptyCell                = "-"
@@ -43,7 +43,7 @@ const (
 )
 
 // logVerifyWords are the arguments that select the journal verification.
-func logVerifyWords() []string { return []string{exactlWord, logCommandWord, "verify"} }
+func logVerifyWords() []string { return []string{logCommandWord, "verify"} }
 
 func isLogVerify(args []string) bool {
 	words := logVerifyWords()

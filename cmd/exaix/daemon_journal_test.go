@@ -166,7 +166,7 @@ func TestDaemonCreatesStartupJournal(t *testing.T) {
 
 	runDaemonLifecycleOnce(t, binary, cfgPath)
 
-	verify := runExaix(t, binary, "exactl", "log", "verify", "--db", journalPath)
+	verify := runExactl(t, binary, "log", "verify", "--db", journalPath)
 	if verify.code != wantOK || !strings.Contains(verify.stdout, "OK: true") {
 		t.Fatalf("first verify: code=%d stdout=%q stderr=%q", verify.code, verify.stdout, verify.stderr)
 	}
@@ -174,7 +174,7 @@ func TestDaemonCreatesStartupJournal(t *testing.T) {
 	assertInitialLifecycleRows(t, rows)
 
 	runDaemonLifecycleOnce(t, binary, cfgPath)
-	verify2 := runExaix(t, binary, "exactl", "log", "verify", "--db", journalPath)
+	verify2 := runExactl(t, binary, "log", "verify", "--db", journalPath)
 	if verify2.code != wantOK || !strings.Contains(verify2.stdout, "OK: true") {
 		t.Fatalf("second verify: code=%d stdout=%q stderr=%q", verify2.code, verify2.stdout, verify2.stderr)
 	}

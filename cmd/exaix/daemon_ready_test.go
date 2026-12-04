@@ -35,7 +35,7 @@ func TestDaemonReadyMeansReady(t *testing.T) {
 
 	// Start log wait BEFORE the daemon and BEFORE the runtime directory exists.
 	waitCmd := exec.CommandContext(
-		t.Context(), binary, "exactl", "log", "wait",
+		t.Context(), controllerBinary(binary), "log", "wait",
 		"--db", journalPath,
 		"--event", "daemon.ready",
 		"--since-rowid", "0",
@@ -57,7 +57,7 @@ func TestDaemonReadyMeansReady(t *testing.T) {
 	}
 
 	// Immediately after daemon.ready, status must print Running ✓.
-	status := runExaix(t, binary, "exactl", "daemon", "status", "--config", cfgPath)
+	status := runExactl(t, binary, "daemon", "status", "--config", cfgPath)
 	if status.code != wantOK || !strings.Contains(status.stdout, "Status: Running ✓") {
 		t.Fatalf("status after daemon.ready: code=%d stdout=%q stderr=%q", status.code, status.stdout, status.stderr)
 	}
@@ -68,8 +68,8 @@ func TestDaemonReadyMeansReady(t *testing.T) {
 	if err := os.WriteFile(reqPath, []byte("ready-req"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	fileWait := runExaix(
-		t, binary, "exactl", "log", "wait",
+	fileWait := runExactl(
+		t, binary, "log", "wait",
 		"--db", journalPath,
 		"--event", "file.detected",
 		"--since-rowid", strconv.FormatInt(cursor, 10),

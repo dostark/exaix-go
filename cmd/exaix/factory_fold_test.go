@@ -104,7 +104,7 @@ func checkFoldSnapshot(
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := runExaix(t, binary, "exactl", "factory", "fold", path)
+	got := runExactl(t, binary, "factory", "fold", path)
 	if got.code != wantOK || got.stderr != "" {
 		t.Fatalf("exit %d, stderr %q, want exit 0 and no stderr", got.code, got.stderr)
 	}
@@ -179,7 +179,7 @@ func TestFactoryFoldBinaryRejectsInvalidInput(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			before := treeDigest(t, dir)
-			got := runExaix(t, binary, "exactl", "factory", "fold", path)
+			got := runExactl(t, binary, "factory", "fold", path)
 			if got.code != wantInvalid || got.stdout != "" {
 				t.Fatalf("exit %d, stdout %q, want exit 1 and no stdout", got.code, got.stdout)
 			}
@@ -198,13 +198,13 @@ func TestFactoryFoldBinaryRejectsMalformedArguments(t *testing.T) {
 	binary := buildBinary(t)
 	path := filepath.Join(t.TempDir(), "snapshot.json")
 	for name, args := range map[string][]string{
-		"no path":         {"exactl", "factory", "fold"},
-		"extra argument":  {"exactl", "factory", "fold", path, path},
-		"empty path":      {"exactl", "factory", "fold", ""},
-		"missing factory": {"exactl", "fold", path},
+		"no path":         {"factory", "fold"},
+		"extra argument":  {"factory", "fold", path, path},
+		"empty path":      {"factory", "fold", ""},
+		"missing factory": {"fold", path},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got := runExaix(t, binary, args...)
+			got := runExactl(t, binary, args...)
 			if got.code != wantUsage || got.stdout != "" || !strings.Contains(got.stderr, "usage:") {
 				t.Errorf("got %+v, want exit 2, no stdout and a usage message", got)
 			}

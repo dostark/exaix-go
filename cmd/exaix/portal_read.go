@@ -18,11 +18,11 @@ import (
 
 const (
 	portalCommonOptions     = " [--config <path>] [-o <text|json>]"
-	portalReadSyntax        = "exaix exactl portal read <alias> <rel-path> --grant <grant-id>" + portalCommonOptions
-	portalActivateSyntax    = "exaix exactl portal activate <alias>" + portalCommonOptions
-	portalDeactivateSyntax  = "exaix exactl portal deactivate <alias>" + portalCommonOptions
-	portalGrantIssueSyntax  = "exaix exactl portal grant issue <alias> [--ttl <sec>]" + portalCommonOptions
-	portalGrantRevokeSyntax = "exaix exactl portal grant revoke <grant-id>" + portalCommonOptions
+	portalReadSyntax        = "exactl portal read <alias> <rel-path> --grant <grant-id>" + portalCommonOptions
+	portalActivateSyntax    = "exactl portal activate <alias>" + portalCommonOptions
+	portalDeactivateSyntax  = "exactl portal deactivate <alias>" + portalCommonOptions
+	portalGrantIssueSyntax  = "exactl portal grant issue <alias> [--ttl <sec>]" + portalCommonOptions
+	portalGrantRevokeSyntax = "exactl portal grant revoke <grant-id>" + portalCommonOptions
 	portalErrorPrefix       = "broker error: "
 	portalWord              = "portal"
 	portalGrantFlag         = "--grant"
@@ -35,15 +35,15 @@ type portalOptions struct {
 	request daemon.ControlRequest
 }
 
-func portalReadWords() []string { return []string{exactlWord, portalWord, "read"} }
+func portalReadWords() []string { return []string{portalWord, "read"} }
 
-func portalActivateWords() []string { return []string{exactlWord, portalWord, "activate"} }
+func portalActivateWords() []string { return []string{portalWord, "activate"} }
 
-func portalDeactivateWords() []string { return []string{exactlWord, portalWord, "deactivate"} }
+func portalDeactivateWords() []string { return []string{portalWord, "deactivate"} }
 
-func portalGrantIssueWords() []string { return []string{exactlWord, portalWord, "grant", "issue"} }
+func portalGrantIssueWords() []string { return []string{portalWord, "grant", "issue"} }
 
-func portalGrantRevokeWords() []string { return []string{exactlWord, portalWord, "grant", "revoke"} }
+func portalGrantRevokeWords() []string { return []string{portalWord, "grant", "revoke"} }
 
 func runPortal(args []string, stdout, stderr io.Writer) (code int, handled bool) {
 	switch {

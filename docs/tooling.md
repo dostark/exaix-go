@@ -311,7 +311,7 @@ prints a `pending` line. An approval changes that report and never a generation 
 
 ## Configuration check
 
-`exaix exactl config check-file <path>` checks one configuration file. It reads the file once through a
+`exactl config check-file <path>` checks one configuration file. It reads the file once through a
 scoped reader, decodes it with the bounded schema decoder and writes nothing. The reader accepts one regular file
 under the byte limit of the decoder. It rejects a symlink, a directory and any other file kind. The command opens
 no database, activates no policy and starts no process.
@@ -330,9 +330,9 @@ each input tree before and after. [Layout](layout.md#configuration-files) record
 A valid file prints the effective log level. The two files below set `log_level` to `debug` and `warn`:
 
 ```text
-$ exaix exactl config check-file internal/core/l1/testdata/reference/config-explicit-root/exa.config.toml
+$ exactl config check-file internal/core/l1/testdata/reference/config-explicit-root/exa.config.toml
 {"valid":true,"logLevel":"debug"}
-$ exaix exactl config check-file internal/core/l1/testdata/reference/config-explicit-root-alternate/exa.config.toml
+$ exactl config check-file internal/core/l1/testdata/reference/config-explicit-root-alternate/exa.config.toml
 {"valid":true,"logLevel":"warn"}
 ```
 
@@ -341,7 +341,7 @@ and a `read_` code: `read_missing`, `read_symlink`, `read_not_regular`, `read_to
 `read_unreadable`. Diagnostics hold no authored value, no host path and no error message.
 
 ```text
-$ exaix exactl config check-file internal/core/l1/testdata/reference/config-invalid-field/exa.config.toml
+$ exactl config check-file internal/core/l1/testdata/reference/config-invalid-field/exa.config.toml
 {"valid":false,"issues":[{"path":"system.log_level","code":"invalid_value"}]}
 $ echo $?
 1
@@ -353,8 +353,8 @@ Read the registered guardrail timeout in milliseconds. Use `--config` to choose 
 file before `EXA_CONFIG_PATH` or the default `exa.config.toml`.
 
 ```sh
-exaix exactl config get guardrail.screen_timeout_ms --config settings/exa.config.toml
-exaix exactl config get guardrail.screen_timeout_ms --config ./exa.config.toml -o json
+exactl config get guardrail.screen_timeout_ms --config settings/exa.config.toml
+exactl config get guardrail.screen_timeout_ms --config ./exa.config.toml -o json
 ```
 
 The command reads the latest override from `<root>/.exa/config.db`. An absent database,
@@ -367,8 +367,8 @@ empty stdout. An unknown setting exits 3. Invalid arguments exit 2.
 ### Configuration history
 
 ```bash
-exaix exactl config history guardrail.screen_timeout_ms --limit 2
-exaix exactl config history guardrail.screen_timeout_ms -n 2 -o json
+exactl config history guardrail.screen_timeout_ms --limit 2
+exactl config history guardrail.screen_timeout_ms -n 2 -o json
 ```
 
 History reads the newest rows first. It defaults to 50 rows and accepts a limit from 1 to
@@ -413,7 +413,7 @@ See [configuration](config.md#durable-overrides) for store behavior and the
 
 ## Factory snapshot fold
 
-`exaix exactl factory fold <snapshot.json>` reads one exported snapshot and prints one JSON line. It reads the file once through the scoped reader, decodes it with `schemas.DefaultLimits` and writes nothing. It opens no journal database and makes no authority, verification or integration decision.
+`exactl factory fold <snapshot.json>` reads one exported snapshot and prints one JSON line. It reads the file once through the scoped reader, decodes it with `schemas.DefaultLimits` and writes nothing. It opens no journal database and makes no authority, verification or integration decision.
 
 The snapshot holds exactly two keys. `events` is an ordered array of typed Factory event payloads. Each run state row must name the snapshot run. A reachability row carries its own `run_id`, and it must match. The command rejects an unknown key, a null value, trailing data, another run reference and an event that no longer decodes.
 
@@ -424,7 +424,7 @@ The snapshot holds exactly two keys. `events` is an ordered array of typed Facto
 The output lists the folded run state and the recorded symbol keys without wiring evidence, in byte order. An empty array means no open row. This is an observed fold, not verified coverage. A row closes only through `l0.CheckVerificationClosure` with the verified expected plan.
 
 ```text
-$ exaix exactl factory fold snapshot.json
+$ exactl factory fold snapshot.json
 {"run_id":"run-1","state":"executing","open_reachability":["internal/core/l0/decision.go:ConsumeDecision"]}
 ```
 
@@ -438,12 +438,12 @@ An invalid snapshot reports `invalid_snapshot` with field paths and stable codes
 
 ## Journal list
 
-`exaix exactl log list --db <path>` lists up to 50 rows in descending stored timestamp
+`exactl log list --db <path>` lists up to 50 rows in descending stored timestamp
 order. Rows with equal timestamps appear newest rowid first.
 
 ```bash
-exaix exactl log list --db .exa/journal.db
-exaix exactl log list --db=.exa/journal.db --output=json
+exactl log list --db .exa/journal.db
+exactl log list --db=.exa/journal.db --output=json
 ```
 
 Use an explicit relative or absolute `--db` path. Select `table` or `json` with
@@ -496,13 +496,13 @@ required side files gives `open_failed`. A result above the list byte budget giv
 
 ## Journal wait
 
-`exaix exactl log wait` waits for the earliest committed matching action above
+`exactl log wait` waits for the earliest committed matching action above
 a cursor, in rowid order. Use the same explicit `--db` path and trusted
 directory as for [Journal list](#journal-list).
 
 ```bash
-exaix exactl log wait --db .exa/journal.db --event plan.approved --since-rowid 0
-exaix exactl log wait --db .exa/journal.db --event plan.approved --since-rowid 0 -o jsonl
+exactl log wait --db .exa/journal.db --event plan.approved --since-rowid 0
+exactl log wait --db .exa/journal.db --event plan.approved --since-rowid 0 -o jsonl
 ```
 
 The first command prints `Journal event present: plan.approved`. The second
@@ -510,8 +510,8 @@ prints `{"type":"journal.event","action_type":"plan.approved"}` followed by a
 newline.
 
 ```bash
-exaix exactl log wait --db .exa/journal.db --event example.absent --timeout 1
-exaix exactl log wait --db .exa/foreign.db --event plan.approved --timeout 1
+exactl log wait --db .exa/journal.db --event example.absent --timeout 1
+exactl log wait --db .exa/foreign.db --event plan.approved --timeout 1
 ```
 
 If no event named `example.absent` arrives, the first command exits 124 with
@@ -559,11 +559,11 @@ and forced termination carry no exit-status guarantee.
 
 ## Journal verify
 
-`exaix exactl log verify --db <path>` verifies one journal file and appends the outcome. The path can be
+`exactl log verify --db <path>` verifies one journal file and appends the outcome. The path can be
 relative or absolute, and `--db=<path>` is accepted.
 
 ```text
-$ exaix exactl log verify --db .exa/journal.db
+$ exactl log verify --db .exa/journal.db
 OK: true
 Rows checked: 8
 Unverifiable prefix: 2
@@ -635,13 +635,13 @@ rollback causes are `already_consumed`, `callback_error`, `commit_failed` and `w
 
 ## Portal broker
 
-`exaix exactl portal activate`, `deactivate`, `grant issue`, `grant revoke` and `read` send
+`exactl portal activate`, `deactivate`, `grant issue`, `grant revoke` and `read` send
 authenticated control requests to the running daemon. The [portal broker guide](portal-broker.md)
 documents the commands, grant limits, refusal reasons, journal rows and security residual.
 
 ## Attempt qualification
 
-`exaix exactl attempt qualify --image <ref@sha256:...>` attests the host Linux OCI runtime (Podman preferred, Docker accepted) and runs 7 live containment, isolation and cancellation checks against a pre-loaded digest-pinned image. [Attempt isolation](attempt-isolation.md) documents supported profiles, CLI flags, exit codes, failure reasons and quarantine recovery.
+`exactl attempt qualify --image <ref@sha256:...>` attests the host Linux OCI runtime (Podman preferred, Docker accepted) and runs 7 live containment, isolation and cancellation checks against a pre-loaded digest-pinned image. [Attempt isolation](attempt-isolation.md) documents supported profiles, CLI flags, exit codes, failure reasons and quarantine recovery.
 
 ## Core Layer 1 replay cases
 

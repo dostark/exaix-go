@@ -62,7 +62,7 @@ func testQueryCutoverPinned(t *testing.T, binary string) {
 	assertQueryInterval(t, path, db, snapshot)
 
 	verify := copyJournal(t)
-	got := runExaix(t, binary, "exactl", "log", "verify", "--db", verify)
+	got := runExactl(t, binary, "log", "verify", "--db", verify)
 	assertWaitResult(t, got, result{stdout: "OK: true\nRows checked: 8\nUnverifiable prefix: 2\nFirst broken row: -\n"})
 	recordQuerySideFiles(t, verify)
 
@@ -106,10 +106,10 @@ func testQueryCutoverGo(t *testing.T, binary string) {
 	}
 	old := lastActivity(t, path)
 	args := []string{
-		"exactl", "log", "wait", "--db", path, "--event", cutoverVerifyEvent,
+		"log", "wait", "--db", path, "--event", cutoverVerifyEvent,
 		"--since-rowid", strconv.FormatInt(baseline, 10),
 	}
-	assertWaitResult(t, runExaix(t, binary, slices.Concat(args, []string{"--timeout=1"})...), result{
+	assertWaitResult(t, runExactl(t, binary, slices.Concat(args, []string{"--timeout=1"})...), result{
 		code: 124, stderr: "Timeout after 1s waiting for journal event: " + cutoverVerifyEvent + "\n",
 	})
 	runCutoverWaitAndVerify(t, binary, path, args)
@@ -120,7 +120,8 @@ func testQueryCutoverGo(t *testing.T, binary string) {
 func runCutoverWaitAndVerify(t *testing.T, binary, path string, args []string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), testWaitRun)
-	cmd := exec.CommandContext(ctx, binary, slices.Concat(args, []string{"--timeout=5", "-o=jsonl"})...)
+	wait := slices.Concat(args, []string{"--timeout=5", "-o=jsonl"})
+	cmd := exec.CommandContext(ctx, controllerBinary(binary), wait...)
 	defer func() {
 		cancel()
 		if cmd.Process != nil && cmd.ProcessState == nil {
@@ -132,7 +133,7 @@ func runCutoverWaitAndVerify(t *testing.T, binary, path string, args []string) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	got := runExaix(t, binary, "exactl", "log", "verify", "--db", path)
+	got := runExactl(t, binary, "log", "verify", "--db", path)
 	assertWaitResult(t, got, result{stdout: "OK: true\nRows checked: 1\nUnverifiable prefix: 0\nFirst broken row: -\n"})
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("wait child: %v, stdout %q, stderr %q", err, stdout.String(), stderr.String())
@@ -170,7 +171,7 @@ func assertCutoverQueryInterval(t *testing.T, binary, path string, db *sql.DB, a
 		len(listed) != 2 || listed[0].ID != receipt.ID || listed[0].Payload != receipt.Payload {
 		t.Fatalf("list did not report the independent receipt: %v: %s", err, got.stdout)
 	}
-	assertWaitResult(t, runExaix(t, binary, slices.Concat(args, []string{"--timeout=1"})...),
+	assertWaitResult(t, runExactl(t, binary, slices.Concat(args, []string{"--timeout=1"})...),
 		result{stdout: "Journal event present: " + cutoverVerifyEvent + "\n"})
 	assertQueryInterval(t, path, db, snapshot)
 }

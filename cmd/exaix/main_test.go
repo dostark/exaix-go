@@ -33,16 +33,30 @@ const (
 	wantUsage    = 2
 )
 
-// buildBinary compiles the command into a temporary directory of the test.
+// buildBinary compiles the command as exaix and as exactl into one temporary directory.
+// It returns the exaix path, and controllerBinary names the exactl copy beside it.
 func buildBinary(t *testing.T) string {
 	t.Helper()
-	binary := filepath.Join(t.TempDir(), "exaix")
-	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, ".")
-	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOWORK=off")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
+	dir := t.TempDir()
+	for _, name := range []string{runtimeProgram, controllerProgram} {
+		build := exec.CommandContext(t.Context(), "go", "build", "-o", filepath.Join(dir, name), ".")
+		build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOWORK=off")
+		if out, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("build %s: %v\n%s", name, err, out)
+		}
 	}
-	return binary
+	return filepath.Join(dir, runtimeProgram)
+}
+
+// controllerBinary returns the exactl program that buildBinary writes beside binary.
+func controllerBinary(binary string) string {
+	return filepath.Join(filepath.Dir(binary), controllerProgram)
+}
+
+// runExactl runs the exactl program that buildBinary writes beside binary.
+func runExactl(t *testing.T, binary string, args ...string) result {
+	t.Helper()
+	return runExaix(t, controllerBinary(binary), args...)
 }
 
 type result struct {
@@ -138,7 +152,7 @@ func TestConfigReadCommandUsesScopedLoader(t *testing.T) {
 	for _, tt := range valid {
 		t.Run(tt.id, func(t *testing.T) {
 			before := treeDigest(t, referenceDir)
-			got := runExaix(t, binary, "exactl", "config", "check-file", filepath.Join(referenceDir, tt.id, inputName))
+			got := runExactl(t, binary, "config", "check-file", filepath.Join(referenceDir, tt.id, inputName))
 			if got.code != wantOK || got.stderr != "" {
 				t.Fatalf("exit %d, stderr %q, want exit 0 and no stderr", got.code, got.stderr)
 			}
@@ -164,7 +178,7 @@ type failureCase struct {
 func checkFailure(t *testing.T, binary, dir string, tt failureCase) {
 	t.Helper()
 	before := treeDigest(t, dir)
-	got := runExaix(t, binary, "exactl", "config", "check-file", tt.path)
+	got := runExactl(t, binary, "config", "check-file", tt.path)
 	if got.code != wantInvalid || got.stdout != "" {
 		t.Fatalf("exit %d, stdout %q, want exit 1 and no stdout", got.code, got.stdout)
 	}
@@ -229,22 +243,19 @@ func TestConfigReadCommandReportsInvalidAndUnreadableFiles(t *testing.T) {
 func TestConfigReadCommandRejectsMalformedArguments(t *testing.T) {
 	binary := buildBinary(t)
 	path := filepath.Join(referenceDir, "config-explicit-root", inputName)
-	tests := map[string][]string{
-		"no path":             {"exactl", "config", "check-file"},
-		"extra argument":      {"exactl", "config", "check-file", path, path},
-		"unknown subcommand":  {"exactl", "config", "show", path},
-		"missing subcommand":  {"exactl", "config"},
-		"unknown command":     {"exactl", "status"},
-		"daemon with command": {"daemon", "config", "check-file", path},
-		"empty path":          {"exactl", "config", "check-file", ""},
+	tests := map[string]result{
+		"no path":             runExactl(t, binary, "config", "check-file"),
+		"extra argument":      runExactl(t, binary, "config", "check-file", path, path),
+		"unknown subcommand":  runExactl(t, binary, "config", "show", path),
+		"missing subcommand":  runExactl(t, binary, "config"),
+		"unknown command":     runExactl(t, binary, "status"),
+		"daemon with command": runExaix(t, binary, "daemon", "config", "check-file", path),
+		"empty path":          runExactl(t, binary, "config", "check-file", ""),
 	}
-	for name, args := range tests {
-		t.Run(name, func(t *testing.T) {
-			got := runExaix(t, binary, args...)
-			if got.code != wantUsage || got.stdout != "" || !strings.Contains(got.stderr, "usage:") {
-				t.Errorf("got %+v, want exit 2, no stdout and a usage message", got)
-			}
-		})
+	for name, got := range tests {
+		if got.code != wantUsage || got.stdout != "" || !strings.Contains(got.stderr, "usage:") {
+			t.Errorf("%s: got %+v, want exit 2, no stdout and a usage message", name, got)
+		}
 	}
 }
 
@@ -264,7 +275,7 @@ func assertStandaloneBuild(t *testing.T, binary string) {
 func checkValidCheckpointCase(t *testing.T, binary, id, level string) string {
 	t.Helper()
 	before := treeDigest(t, referenceDir)
-	got := runExaix(t, binary, "exactl", "config", "check-file", filepath.Join(referenceDir, id, inputName))
+	got := runExactl(t, binary, "config", "check-file", filepath.Join(referenceDir, id, inputName))
 	if got.code != wantOK || got.stderr != "" {
 		t.Fatalf("case %s: exit %d, stderr %q, want exit 0 and no stderr", id, got.code, got.stderr)
 	}
@@ -285,8 +296,8 @@ func checkValidCheckpointCase(t *testing.T, binary, id, level string) string {
 // checkSilentRoles confirms the remaining role-only command still succeeds without output.
 func checkSilentRoles(t *testing.T, binary string) {
 	t.Helper()
-	if got := runExaix(t, binary, "exactl"); got.code != wantOK || got.stdout != "" || got.stderr != "" {
-		t.Errorf("role %q: got %+v, want a silent success", "exactl", got)
+	if got := runExactl(t, binary); got.code != wantOK || got.stdout != "" || got.stderr != "" {
+		t.Errorf("program %q: got %+v, want a silent success", controllerProgram, got)
 	}
 }
 
@@ -315,9 +326,7 @@ func TestLayerOneReadOnlyCheckpoint(t *testing.T) {
 
 func TestRoleDispatchIsUnchanged(t *testing.T) {
 	binary := buildBinary(t)
-	if got := runExaix(t, binary, "exactl"); got.code != wantOK || got.stdout != "" || got.stderr != "" {
-		t.Errorf("role %q: got %+v, want a silent success", "exactl", got)
-	}
+	checkSilentRoles(t, binary)
 	if got := runExaix(t, binary, "daemon", "--unknown"); got.code != wantUsage ||
 		!strings.Contains(got.stderr, "usage:") {
 		t.Errorf("daemon invalid flag: exit %d, stderr %q, want exit 2 and usage", got.code, got.stderr)
@@ -327,6 +336,46 @@ func TestRoleDispatchIsUnchanged(t *testing.T) {
 	}
 	if got := runExaix(t, binary); got.code != wantUsage || !strings.Contains(got.stderr, "usage:") {
 		t.Errorf("no arguments: exit %d, stderr %q, want exit 2 and usage", got.code, got.stderr)
+	}
+}
+
+// TestProgramNameSelectsCommands proves that each program accepts only its own commands.
+// The exaix program runs the daemon and refuses the exactl word. The exactl program runs the controller commands.
+func TestProgramNameSelectsCommands(t *testing.T) {
+	binary := buildBinary(t)
+	missing := filepath.Join(t.TempDir(), "absent.db")
+	for name, args := range map[string][]string{
+		"role word":       {controllerProgram},
+		"control command": {controllerProgram, "log", "verify", "--db", missing},
+	} {
+		got := runExaix(t, binary, args...)
+		if got.code != wantUsage || got.stdout != "" || !strings.HasPrefix(got.stderr, "usage: "+daemonSyntax) {
+			t.Errorf("exaix %s: got %+v, want exit 2 and the exaix usage", name, got)
+		}
+	}
+	got := runExactl(t, binary, "daemon")
+	if got.code != wantUsage || got.stdout != "" || !strings.HasPrefix(got.stderr, "usage: "+daemonStatusSyntax) {
+		t.Errorf("exactl daemon: got %+v, want exit 2 and the exactl usage", got)
+	}
+	got = runExactl(t, binary, "log", "verify", "--db", missing)
+	if got.code == wantUsage || strings.Contains(got.stderr, "usage:") {
+		t.Errorf("exactl log verify: got %+v, want the command to run", got)
+	}
+}
+
+func TestControllerProgramMatchesTheProgramName(t *testing.T) {
+	for program, want := range map[string]bool{
+		"exactl":            true,
+		"/usr/bin/exactl":   true,
+		"exactl.exe":        true,
+		"exaix":             false,
+		"/usr/bin/exaix":    false,
+		"exactl-old":        false,
+		"/opt/exactl/exaix": false,
+	} {
+		if got := isControllerProgram(program); got != want {
+			t.Errorf("isControllerProgram(%q) = %v, want %v", program, got, want)
+		}
 	}
 }
 
@@ -397,7 +446,7 @@ func mutateJournal(t *testing.T, path, statement string, args ...any) {
 func runVerify(t *testing.T, args ...string) result {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	code := run(append([]string{"exactl", "log", "verify"}, args...), &stdout, &stderr)
+	code := runController(append([]string{"log", "verify"}, args...), &stdout, &stderr)
 	return result{code: code, stdout: stdout.String(), stderr: stderr.String()}
 }
 
@@ -412,7 +461,7 @@ func TestLogVerifyReadsTypeScriptJournal(t *testing.T) {
 		t.Fatal(err)
 	}
 	intact := copyJournal(t)
-	got := runExaix(t, binary, "exactl", "log", "verify", "--db", intact)
+	got := runExactl(t, binary, "log", "verify", "--db", intact)
 	wantStdout := fmt.Sprintf(
 		"OK: %t\nRows checked: %d\nUnverifiable prefix: %d\nFirst broken row: -\n",
 		manifest.Expected.OK, manifest.Expected.RowsChecked, manifest.Expected.UnhashedPrefix,
@@ -424,7 +473,7 @@ func TestLogVerifyReadsTypeScriptJournal(t *testing.T) {
 	changed := copyJournal(t)
 	changedID := journalID(t, changed, 2)
 	mutateJournal(t, changed, "UPDATE activity SET payload = ? WHERE id = ?", `{"a":2}`, changedID)
-	got = runExaix(t, binary, "exactl", "log", "verify", "--db", changed)
+	got = runExactl(t, binary, "log", "verify", "--db", changed)
 	if got.code != exitInvalid || !strings.Contains(got.stdout, "OK: false") ||
 		!strings.Contains(got.stdout, "First broken row: "+changedID) ||
 		!strings.Contains(got.stderr, integrityFailedPrefix+changedID) {
@@ -434,7 +483,7 @@ func TestLogVerifyReadsTypeScriptJournal(t *testing.T) {
 	broken := copyJournal(t)
 	brokenID := journalID(t, broken, 7)
 	mutateJournal(t, broken, "UPDATE activity SET row_hash = NULL WHERE id = ?", brokenID)
-	got = runExaix(t, binary, "exactl", "log", "verify", "--db", broken)
+	got = runExactl(t, binary, "log", "verify", "--db", broken)
 	if got.code != exitInvalid || !strings.Contains(got.stdout, "First broken row: "+brokenID) ||
 		!strings.Contains(got.stderr, integrityFailedPrefix+brokenID) {
 		t.Fatalf("NULL hash: code %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
@@ -666,7 +715,7 @@ func TestLogVerifyAppendsPinnedOutcome(t *testing.T) {
 	binary := buildBinary(t)
 	expected := loadOutcomeFixture(t)
 	intact := copyJournal(t)
-	got := runExaix(t, binary, "exactl", "log", "verify", "--db", intact)
+	got := runExactl(t, binary, "log", "verify", "--db", intact)
 	if got.code != wantOK {
 		t.Fatalf("intact run: code %d, stderr %q", got.code, got.stderr)
 	}
@@ -677,7 +726,7 @@ func TestLogVerifyAppendsPinnedOutcome(t *testing.T) {
 	broken := copyJournal(t)
 	brokenID := journalID(t, broken, 2)
 	mutateJournal(t, broken, "UPDATE activity SET payload = ? WHERE id = ?", `{"a":2}`, brokenID)
-	got = runExaix(t, binary, "exactl", "log", "verify", "--db", broken)
+	got = runExactl(t, binary, "log", "verify", "--db", broken)
 	if got.code != exitInvalid {
 		t.Fatalf("broken run: code %d, stderr %q", got.code, got.stderr)
 	}
@@ -687,7 +736,7 @@ func TestLogVerifyAppendsPinnedOutcome(t *testing.T) {
 
 	escaped := copyJournal(t)
 	mutateJournal(t, escaped, "UPDATE activity SET id = ? WHERE id = ?", escapedRowID, journalID(t, escaped, 2))
-	got = runExaix(t, binary, "exactl", "log", "verify", "--db", escaped)
+	got = runExactl(t, binary, "log", "verify", "--db", escaped)
 	if got.code != exitInvalid {
 		t.Fatalf("escaped run: code %d, stderr %q", got.code, got.stderr)
 	}
@@ -695,7 +744,7 @@ func TestLogVerifyAppendsPinnedOutcome(t *testing.T) {
 	assertOutcomeValues(t, recorded, expected["escaped"])
 	assertOutcomeShape(t, recorded, expected["escaped"])
 
-	second := runExaix(t, binary, "exactl", "log", "verify", "--db", intact)
+	second := runExactl(t, binary, "log", "verify", "--db", intact)
 	if second.code != wantOK || !strings.Contains(second.stdout, "OK: true") {
 		t.Fatalf("second run: code %d, stdout %q, stderr %q", second.code, second.stdout, second.stderr)
 	}

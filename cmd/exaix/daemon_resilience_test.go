@@ -170,7 +170,7 @@ func TestDaemonRestartsAfterKill(t *testing.T) {
 
 	second, secondScanner := startDaemonProcess(t, binary, "--config", cfgPath)
 	waitForDaemonReadyLog(t, secondScanner)
-	stopRes := runExaix(t, binary, "exactl", "daemon", "stop", "--config", cfgPath)
+	stopRes := runExactl(t, binary, "daemon", "stop", "--config", cfgPath)
 	if stopRes.code != wantOK {
 		t.Fatalf("stop after restart: code=%d stderr=%q", stopRes.code, stopRes.stderr)
 	}
@@ -180,7 +180,7 @@ func TestDaemonRestartsAfterKill(t *testing.T) {
 		t.Fatalf("second daemon exit: %v", err)
 	}
 
-	verify := runExaix(t, binary, "exactl", "log", "verify", "--db", journalPath)
+	verify := runExactl(t, binary, "log", "verify", "--db", journalPath)
 	if verify.code != wantOK || !strings.Contains(verify.stdout, "OK: true") {
 		t.Fatalf("log verify after kill+restart: code=%d stdout=%q stderr=%q",
 			verify.code, verify.stdout, verify.stderr)

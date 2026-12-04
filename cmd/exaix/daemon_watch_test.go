@@ -51,8 +51,8 @@ func TestDaemonDetectsRequestFile(t *testing.T) {
 	}
 
 	// Wait with explicit --db and prior cursor (works whether row commits before or after wait launches).
-	waitRes := runExaix(
-		t, binary, "exactl", "log", "wait",
+	waitRes := runExactl(
+		t, binary, "log", "wait",
 		"--db", journalPath,
 		"--event", "file.detected",
 		"--since-rowid", strconv.FormatInt(cursor, 10),
@@ -63,8 +63,8 @@ func TestDaemonDetectsRequestFile(t *testing.T) {
 	}
 
 	// Verify a second wait with the same cursor succeeds immediately even after prior commit.
-	waitAfter := runExaix(
-		t, binary, "exactl", "log", "wait",
+	waitAfter := runExactl(
+		t, binary, "log", "wait",
 		"--db", journalPath,
 		"--event", "file.detected",
 		"--since-rowid", strconv.FormatInt(cursor, 10),

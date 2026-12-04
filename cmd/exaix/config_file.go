@@ -18,11 +18,11 @@ const (
 	configCheckTimeout = 30 * time.Second
 	readCodePrefix     = "read_"
 	failedCode         = "check_failed"
-	configUsageText    = "usage: exaix exactl config check-file <path>"
+	configUsageText    = "usage: exactl config check-file <path>"
 )
 
 // configFileCheckWords are the arguments that select the configuration check.
-func configFileCheckWords() []string { return []string{exactlWord, "config", "check-file"} }
+func configFileCheckWords() []string { return []string{"config", "check-file"} }
 
 func isConfigFileCheck(args []string) bool {
 	words := configFileCheckWords()

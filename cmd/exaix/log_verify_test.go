@@ -34,7 +34,7 @@ func TestLogVerifyAcceptsRelativePath(t *testing.T) {
 				t.Fatal(err)
 			}
 			var stdout, stderr bytes.Buffer
-			command := exec.CommandContext(t.Context(), binary, "exactl", "log", "verify", "--db", relative)
+			command := exec.CommandContext(t.Context(), controllerBinary(binary), "log", "verify", "--db", relative)
 			command.Dir = dir
 			command.Stdout = &stdout
 			command.Stderr = &stderr
@@ -81,7 +81,7 @@ func assertRefusedUnchanged(t *testing.T, binary string, test refusedFile) {
 		writeDatabase(t, path, test.statements...)
 	}
 	before := treeDigest(t, dir)
-	got := runExaix(t, binary, "exactl", "log", "verify", "--db", path)
+	got := runExactl(t, binary, "log", "verify", "--db", path)
 	if got.code != wantInvalid || !strings.Contains(got.stderr, storeErrorPrefix+string(test.kind)) {
 		t.Fatalf("code %d, stderr %q, want %s", got.code, got.stderr, test.kind)
 	}
@@ -134,7 +134,7 @@ func TestLogVerifyStderrHoldsOneLine(t *testing.T) {
 	if _, err = conn.ExecContext(t.Context(), "BEGIN IMMEDIATE"); err != nil {
 		t.Fatal(err)
 	}
-	got := runExaix(t, binary, "exactl", "log", "verify", "--db", path)
+	got := runExactl(t, binary, "log", "verify", "--db", path)
 	want := storeErrorPrefix + string(journalstore.StoreBusy) + "\n"
 	if got.code != wantInvalid || got.stderr != want || got.stdout != "" {
 		t.Fatalf("code %d, stdout %q, stderr %q, want only %q", got.code, got.stdout, got.stderr, want)
@@ -152,7 +152,7 @@ func TestLogVerifyEscapesRowID(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			path := copyJournal(t)
 			mutateJournal(t, path, "UPDATE activity SET id = "+expression+" WHERE id = ?", journalID(t, path, 2))
-			got := runExaix(t, binary, "exactl", "log", "verify", "--db", path)
+			got := runExactl(t, binary, "log", "verify", "--db", path)
 			if got.code != exitInvalid {
 				t.Fatalf("code %d, stderr %q", got.code, got.stderr)
 			}
@@ -201,7 +201,7 @@ func TestLogVerifyRefusedWalFileKeepsItsBytes(t *testing.T) {
 		}
 		copies[suffix] = data
 	}
-	got := runExaix(t, binary, "exactl", "log", "verify", "--db", path)
+	got := runExactl(t, binary, "log", "verify", "--db", path)
 	if got.code != wantInvalid || !strings.Contains(got.stderr, storeErrorPrefix+string(journalstore.StoreNotJournal)) {
 		t.Fatalf("code %d, stderr %q", got.code, got.stderr)
 	}
@@ -249,7 +249,7 @@ func TestLogVerifyReportsDamagedHead(t *testing.T) {
 			brokenID := journalID(t, path, 7)
 			mutateJournal(t, path, statement)
 			before := lastActivity(t, path)
-			got := runExaix(t, binary, "exactl", "log", "verify", "--db", path)
+			got := runExactl(t, binary, "log", "verify", "--db", path)
 			wantOut := "OK: false\nRows checked: 7\nUnverifiable prefix: 2\nFirst broken row: " + brokenID + "\n"
 			wantErr := storeErrorPrefix + string(journalstore.StoreWriteFailed) + "\n" +
 				integrityFailedPrefix + brokenID + "\n"
@@ -270,7 +270,7 @@ func TestLogVerifyReportsNullRowID(t *testing.T) {
 	binary := buildBinary(t)
 	path := copyJournal(t)
 	mutateJournal(t, path, "UPDATE activity SET id = NULL, payload = '{}' WHERE id = ?", journalID(t, path, 2))
-	got := runExaix(t, binary, "exactl", "log", "verify", "--db", path)
+	got := runExactl(t, binary, "log", "verify", "--db", path)
 	wantOut := "OK: false\nRows checked: 2\nUnverifiable prefix: 2\nFirst broken row: -\n"
 	if got.code != exitInvalid || got.stdout != wantOut || got.stderr != integrityFailedPrefix+"null\n" {
 		t.Fatalf("code %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
@@ -302,7 +302,7 @@ func TestLogVerifyRecordsReplacedInvalidBytes(t *testing.T) {
 	binary := buildBinary(t)
 	path := copyJournal(t)
 	mutateJournal(t, path, "UPDATE activity SET id = CAST(x'41ffff42' AS TEXT) WHERE id = ?", journalID(t, path, 2))
-	if got := runExaix(t, binary, "exactl", "log", "verify", "--db", path); got.code != exitInvalid {
+	if got := runExactl(t, binary, "log", "verify", "--db", path); got.code != exitInvalid {
 		t.Fatalf("code %d, stderr %q", got.code, got.stderr)
 	}
 	want := "\"first_broken_id\":\"A\ufffd\ufffdB\""
@@ -371,7 +371,7 @@ func assertLogVerifyStableLink(t *testing.T, binary, root, deep string) {
 	if err := os.Symlink(deep, alias); err != nil {
 		t.Fatal(err)
 	}
-	got := runExaix(t, binary, "exactl", "log", "verify", "--db", filepath.Join(alias, "journal.db"))
+	got := runExactl(t, binary, "log", "verify", "--db", filepath.Join(alias, "journal.db"))
 	if got.code != 0 || !strings.Contains(got.stdout, "OK: true") {
 		t.Fatalf("stable ancestor link: %+v", got)
 	}
@@ -383,7 +383,7 @@ func assertLogVerifyFinalLink(t *testing.T, binary, root, resolved string) {
 	if err := os.Symlink(resolved, finalLink); err != nil {
 		t.Fatal(err)
 	}
-	got := runExaix(t, binary, "exactl", "log", "verify", "--db", finalLink)
+	got := runExactl(t, binary, "log", "verify", "--db", finalLink)
 	if got.code != 1 || got.stdout != "" || got.stderr != "journal store error: symlink\n" {
 		t.Fatalf("final component link: %+v", got)
 	}
@@ -398,7 +398,7 @@ func assertLogVerifyCrossedLink(t *testing.T, binary string, paths logVerifyPath
 		t.Fatal(err)
 	}
 	before := journalRowCount(t, paths.resolved)
-	got := runExaix(t, binary, "exactl", "log", "verify", "--db", paths.crossed)
+	got := runExactl(t, binary, "log", "verify", "--db", paths.crossed)
 	if got.code != 1 || got.stdout != "" || got.stderr != "journal store error: symlink\n" {
 		t.Fatalf("crossed link: %+v", got)
 	}

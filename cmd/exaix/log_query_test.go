@@ -67,8 +67,8 @@ func copyListFixture(t *testing.T) string {
 func listFile(t *testing.T, binary, path string, options ...string) result {
 	t.Helper()
 	before := queryFixtureBytes(t, path)
-	args := append([]string{"exactl", "log", "list", "--db", path}, options...)
-	got := runExaix(t, binary, args...)
+	args := append([]string{"log", "list", "--db", path}, options...)
+	got := runExactl(t, binary, args...)
 	if !bytes.Equal(before, queryFixtureBytes(t, path)) {
 		t.Fatal("listing changed the main database")
 	}
@@ -215,7 +215,7 @@ func TestLogListRefusesUnsafeFiles(t *testing.T) {
 	binary := buildBinary(t)
 	runList := func(t *testing.T, path string) result {
 		t.Helper()
-		return runExaix(t, binary, "exactl", "log", "list", "--db="+path)
+		return runExactl(t, binary, "log", "list", "--db="+path)
 	}
 	t.Run("paths", func(t *testing.T) {
 		dir := t.TempDir()
@@ -293,8 +293,8 @@ func testListUsage(t *testing.T, binary string) {
 		{"--db", "missing", "-o", "json", "--output=table"},
 		{"--db", "missing", "--db=again"},
 	} {
-		got := runExaix(t, binary, append([]string{"exactl", "log", "list"}, args...)...)
-		if got.code != wantUsage || got.stdout != "" || !strings.Contains(got.stderr, "usage: exaix exactl log list") {
+		got := runExactl(t, binary, append([]string{"log", "list"}, args...)...)
+		if got.code != wantUsage || got.stdout != "" || !strings.Contains(got.stderr, "usage: exactl log list") {
 			t.Fatalf("%v: got %+v, want a list usage error", args, got)
 		}
 	}
@@ -349,7 +349,7 @@ func TestLogQueryOptionSpellings(t *testing.T) {
 	mutateJournal(t, path, "UPDATE activity SET action_type='-local' WHERE id='q6'")
 	list := func(t *testing.T, args ...string) result {
 		t.Helper()
-		return runExaix(t, binary, append([]string{"exactl", "log", "list", "--db", path}, args...)...)
+		return runExactl(t, binary, append([]string{"log", "list", "--db", path}, args...)...)
 	}
 	assertUsage := func(t *testing.T, got result) {
 		t.Helper()
@@ -393,11 +393,11 @@ func TestLogQueryOptionSpellings(t *testing.T) {
 		assertUsage(t, runWaitBinary(t, binary, path, "--event", "--event=-local", "--since-rowid=5", "--timeout=1"))
 	})
 	t.Run("hyphen path separate", func(t *testing.T) {
-		assertListRefusal(t, runExaix(t, binary, "exactl", "log", "list", "--db", "-archive"),
+		assertListRefusal(t, runExactl(t, binary, "log", "list", "--db", "-archive"),
 			journalstore.StoreNotFound)
 	})
 	t.Run("hyphen path attached", func(t *testing.T) {
-		assertListRefusal(t, runExaix(t, binary, "exactl", "log", "list", "--db=-archive"),
+		assertListRefusal(t, runExactl(t, binary, "log", "list", "--db=-archive"),
 			journalstore.StoreNotFound)
 	})
 	t.Run("negative limit", func(t *testing.T) {
@@ -494,7 +494,7 @@ func TestLogListRefusesOptionsBeforeOpen(t *testing.T) {
 		{"--target=a", "--target=b"},
 		{"--output=xml"},
 	} {
-		got := runExaix(t, binary, append([]string{"exactl", "log", "list", "--db", missing}, args...)...)
+		got := runExactl(t, binary, append([]string{"log", "list", "--db", missing}, args...)...)
 		if got.code != wantUsage || got.stdout != "" || strings.Contains(got.stderr, storeErrorPrefix) {
 			t.Fatalf("%v: got %+v, want usage before opening", args, got)
 		}
@@ -527,7 +527,7 @@ func writeJournalAction(t *testing.T, path, action string) {
 
 func runLogListAt(t *testing.T, binary, path string, args ...string) result {
 	t.Helper()
-	return runExaix(t, binary, append([]string{"exactl", "log", "list", "--db", path}, args...)...)
+	return runExactl(t, binary, append([]string{"log", "list", "--db", path}, args...)...)
 }
 
 // TestLogQueryUsesTheAdmittedJournal covers the path the kernel resolves and the
@@ -593,7 +593,7 @@ func TestLogQueryUsesTheAdmittedJournal(t *testing.T) {
 		)
 	})
 	t.Run("wait refuses the same link", func(t *testing.T) {
-		got := runExaix(t, binary, "exactl", "log", "wait", "--db", crossed,
+		got := runExactl(t, binary, "log", "wait", "--db", crossed,
 			"--event=deep.event", "--since-rowid=0", "--timeout=1")
 		assertWaitResult(t, got, result{code: wantInvalid, stderr: "journal store error: symlink\n"})
 	})

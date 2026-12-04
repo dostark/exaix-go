@@ -355,7 +355,7 @@ an unused package still builds, vets and tests cleanly. A test-only consumer kee
   drives it. `go test ./pkg` with only a package-internal caller is not an anchor.
 - **No forward-deferral.** "Wired in Step M" requires the concrete wiring in Step M.
 - **Terminal cutover (non-deferrable).** The Success Criterion builds and runs the real
-  entry point. Example: `go build ./cmd/exaix` then `./exaix exactl <fixture>` prints the
+  entry point. Example: `go build -o exactl ./cmd/exaix` then `./exactl <fixture>` prints the
   expected line. A `go build ./...` pass, a package-level test or a manifest count is
   INVALID as cutover evidence. An unused package compiles; it does not run.
 - **Opt-in proof.** For an `enabled` field: "with field=true, behavior B occurs", tested

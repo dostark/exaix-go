@@ -285,7 +285,7 @@ func TestStandaloneAttemptQualifyFailsClosedWithoutBackend(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(
-		t.Context(), binary, "exactl", "attempt", "qualify",
+		t.Context(), controllerBinary(binary), "attempt", "qualify",
 		"--backend", "docker", "--image", qualifyTestImage, "-o", "json",
 	)
 	cmd.Env = append(os.Environ(), "DOCKER_HOST=unix://"+missingSock)
@@ -325,7 +325,7 @@ func assertContainsAll(t *testing.T, label, got string, want []string) {
 func runDocumentedCommandCase(t *testing.T, binary string, tc documentedCommandCase) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(t.Context(), binary, tc.args...)
+	cmd := exec.CommandContext(t.Context(), controllerBinary(binary), tc.args...)
 	cmd.Env = append(os.Environ(), tc.extraEnv...)
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -346,7 +346,7 @@ func TestAttemptQualifyDocumentedCommands(t *testing.T) {
 	}
 	assertContainsAll(t, "docs/attempt-isolation.md", string(docBytes), []string{
 		attemptQualifyUsageText,
-		"exaix exactl attempt qualify --image alpine:3.21",
+		"exactl attempt qualify --image alpine:3.21",
 		"attempt qualify error: unqualified_backend",
 	})
 
@@ -355,20 +355,20 @@ func TestAttemptQualifyDocumentedCommands(t *testing.T) {
 	cases := []documentedCommandCase{
 		{
 			name:           "documented usage on missing image",
-			args:           []string{"exactl", "attempt", "qualify"},
+			args:           []string{"attempt", "qualify"},
 			wantExit:       exitUsage,
 			wantStderrSubs: []string{attemptQualifyUsageText},
 		},
 		{
 			name:           "documented refusal on unpinned alpine:3.21 tag",
-			args:           []string{"exactl", "attempt", "qualify", "--image", "alpine:3.21"},
+			args:           []string{"attempt", "qualify", "--image", "alpine:3.21"},
 			wantExit:       exitUsage,
 			wantStderrSubs: []string{attemptQualifyUsageText},
 		},
 		{
 			name: "documented json refusal on unreachable docker socket",
 			args: []string{
-				"exactl", "attempt", "qualify",
+				"attempt", "qualify",
 				"--backend", "docker", "--image", qualifyTestImage, "-o", "json",
 			},
 			extraEnv:       []string{"DOCKER_HOST=unix://" + missingSock},
@@ -379,7 +379,7 @@ func TestAttemptQualifyDocumentedCommands(t *testing.T) {
 		{
 			name: "documented text refusal on unreachable docker socket",
 			args: []string{
-				"exactl", "attempt", "qualify",
+				"attempt", "qualify",
 				"--backend", "docker", "--image", qualifyTestImage,
 			},
 			extraEnv:       []string{"DOCKER_HOST=unix://" + missingSock},

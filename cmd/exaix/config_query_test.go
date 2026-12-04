@@ -22,7 +22,7 @@ func runConfigAt(t *testing.T, binary, dir, env string, args ...string) result {
 func runConfigAtContext(ctx context.Context, t *testing.T, binary, dir, env string, args ...string) result {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	command := exec.CommandContext(ctx, binary, append([]string{"exactl", "config"}, args...)...)
+	command := exec.CommandContext(ctx, controllerBinary(binary), append([]string{"config"}, args...)...)
 	command.Dir = dir
 	command.Env = append(os.Environ(), "EXA_CONFIG_PATH="+env)
 	command.Stdout = &stdout

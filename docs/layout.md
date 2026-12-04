@@ -81,7 +81,7 @@ over `schemas.MaxDocumentBytes`. A read error names only the relative file and a
 when the command ends. The portal broker admits a configured alias only after its eligibility
 check. Factory authority is bound separately through trusted startup and run state.
 
-`exaix exactl config check-file <path>` is the command that uses this path. The platform owns the root and the file
+`exactl config check-file <path>` is the command that uses this path. The platform owns the root and the file
 checks. Layer 1 owns the decode and the root resolution. [Tooling](tooling.md#configuration-check) lists its output
 and exit status. [Configuration](config.md) owns the startup selection, the registered settings, the lifecycle
 records and the scoped TOML writes.

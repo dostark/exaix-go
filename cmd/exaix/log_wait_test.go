@@ -60,7 +60,7 @@ func TestLogWaitMatchesPinnedCases(t *testing.T) {
 
 func runWaitBinary(t *testing.T, binary, path string, args ...string) result {
 	t.Helper()
-	return runExaix(t, binary, append([]string{"exactl", "log", "wait", "--db", path}, args...)...)
+	return runExactl(t, binary, append([]string{"log", "wait", "--db", path}, args...)...)
 }
 
 func assertWaitResult(t *testing.T, got, want result) {
@@ -113,7 +113,7 @@ func checkWaitUsage(t *testing.T, binary, path string) {
 	}
 	for _, args := range tests {
 		got := runWaitBinary(t, binary, path, args...)
-		if got.code != wantUsage || got.stdout != "" || !strings.HasPrefix(got.stderr, "usage: exaix exactl log wait") {
+		if got.code != wantUsage || got.stdout != "" || !strings.HasPrefix(got.stderr, "usage: exactl log wait") {
 			t.Fatalf("%v: got %+v, want usage before opening", args, got)
 		}
 	}

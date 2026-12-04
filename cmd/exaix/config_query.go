@@ -21,7 +21,7 @@ import (
 const (
 	configWord             = "config"
 	configGetWord          = "get"
-	configGetSyntax        = "exaix exactl config get <key> [--config <path>] [-o <text|json>]"
+	configGetSyntax        = "exactl config get <key> [--config <path>] [-o <text|json>]"
 	configErrorPrefix      = "config error: "
 	configStoreErrorPrefix = "config store error: "
 	configValueErrorPrefix = "config value error: "
@@ -47,7 +47,7 @@ type configGetOutput struct {
 	Profile *string `json:"profile"`
 }
 
-func configQueryWords(verb string) []string { return []string{exactlWord, configWord, verb} }
+func configQueryWords(verb string) []string { return []string{configWord, verb} }
 
 func isConfigQuery(args []string, verb string) bool {
 	words := configQueryWords(verb)
