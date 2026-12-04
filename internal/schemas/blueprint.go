@@ -41,6 +41,11 @@ type BlueprintFrontmatter struct {
 	SessionDelegate Field[SessionDelegateConfig]
 }
 
+// IsSkillName reports whether name is a valid skill folder name.
+func IsSkillName(name string) bool {
+	return matchesPattern(skillNamePattern, name)
+}
+
 // IsReservedAgentRole reports whether a blueprint may not use agentRole.
 func IsReservedAgentRole(agentRole string) bool {
 	return agentRole == string(leaf.ActivityActorSystem) || agentRole == string(leaf.TaskTypeTest)

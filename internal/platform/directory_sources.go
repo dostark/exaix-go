@@ -18,6 +18,13 @@ const (
 	// MaxFragmentFileBytes is the largest fragment file that the platform reads.
 	MaxFragmentFileBytes = schemas.MaxDocumentBytes
 
+	// MaxSkillFileBytes is the largest SKILL.md or exaix.yaml file that the platform reads.
+	MaxSkillFileBytes = schemas.MaxDocumentBytes
+	// SkillFileName is the instruction file of one skill folder.
+	SkillFileName = "SKILL.md"
+	// SkillSidecarFileName is the optional sidecar file of one skill folder.
+	SkillSidecarFileName = "exaix.yaml"
+
 	blueprintExtension = ".md"
 	fragmentExtension  = ".md"
 )
@@ -133,3 +140,55 @@ func (s *ContextFileSource) ReadContextFile(ctx context.Context, path string) ([
 
 // Close releases the directory root.
 func (s *ContextFileSource) Close() error { return s.files.close() }
+
+// SkillSource reads the SKILL.md and exaix.yaml files of one skills directory for one tenant and generation.
+// It holds the directory root open until Close.
+type SkillSource struct {
+	files *rootFiles
+	key   string
+}
+
+// OpenSkillSource opens the skills directory with the same scope key rules as OpenAgentsSource.
+func OpenSkillSource(dir, tenant string, generation uint64) (*SkillSource, error) {
+	canonical, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, &FileReadError{Kind: FileReadUnreadable, cause: err}
+	}
+	files, err := openRootFiles(canonical, true)
+	if err != nil {
+		return nil, err
+	}
+	key := fmt.Sprintf("tenant=%q root=%q generation=%d", tenant, canonical, generation)
+	return &SkillSource{files: files, key: key}, nil
+}
+
+// ScopeKey returns the identity of the tenant, directory and generation.
+func (s *SkillSource) ScopeKey() string { return s.key }
+
+// ListSkills returns the skill folder names in sorted order. It skips links, files and invalid names.
+func (s *SkillSource) ListSkills(ctx context.Context) ([]string, error) {
+	entries, err := s.files.listDirectory(ctx, currentDirectory)
+	if err != nil {
+		return nil, err
+	}
+	names := []string{}
+	for _, entry := range entries {
+		if entry.IsDir && schemas.IsSkillName(entry.Name) {
+			names = append(names, entry.Name)
+		}
+	}
+	return names, nil
+}
+
+// ReadSkillFile returns SKILL.md or exaix.yaml of one skill.
+// Another file name, an invalid skill name, a link, another file kind and an oversized file fail with a typed error.
+func (s *SkillSource) ReadSkillFile(ctx context.Context, name, file string) ([]byte, error) {
+	if !schemas.IsSkillName(name) || (file != SkillFileName && file != SkillSidecarFileName) {
+		return nil, &FileReadError{Kind: FileReadInvalidName}
+	}
+	data, _, err := s.files.readFile(ctx, name+"/"+file, MaxSkillFileBytes)
+	return data, err
+}
+
+// Close releases the directory root.
+func (s *SkillSource) Close() error { return s.files.close() }
