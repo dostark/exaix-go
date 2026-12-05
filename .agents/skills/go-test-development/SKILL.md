@@ -88,7 +88,8 @@ Assertion sensitivity — a test that cannot fail is worse than no test
   anyone looking. THE CANARY RULE — mandatory for every new or edited test: before calling
   it done, break what it names (delete the line, invert the condition, drop the flag),
   re-run, confirm red, restore. Stayed green? It tests nothing the name claims — fix the
-  test. Record a subtle canary in the commit body.
+  test. First confirm that the break applied (`git diff --stat` shows it) and that the red
+  is an assertion failure, not `[build failed]`. Record a subtle canary in the commit body.
 
   A COMPILE ERROR IS NOT ASSERTION EVIDENCE. A RED of `undefined: Symbol` proves the test
   is wired to a missing symbol; the assertions never ran. Once the symbol exists, break the

@@ -114,6 +114,10 @@ RED phase
       name. `revive` fails a missing exported comment.
    5. Write all planned tests importing the not-yet-existing symbol so `go test` fails to
       build or fails the assertion.
+   5a. Right after writing the tests, lint the package:
+       `GOWORK=off go run ./tools/lint run ./path/to/package/` (add `--build-tags <tag>` for
+       a tagged file). Fix the new test file's `lll`, `gocognit`/`gocyclo` above 15,
+       `govet` shadow and `gosec` findings now, not after GREEN.
    6. Confirm RED: `go test ./path/to/package` fails for the intended reason. A compile
       error that proves only a missing symbol is acceptable RED for a new symbol; add one
       behavioral assertion before moving on.
