@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -120,13 +121,32 @@ func newProbeFixture(t *testing.T) probeFixture {
 	return probeFixture{
 		paths: agentProbePaths{
 			socket: ch.SocketPath(), assets: assets, staging: staging, token: probeTestToken,
-			mountinfo: writeMountInfo(t, probeMountLine(assets, "ro")),
+			mountinfo: writeMountInfo(t, probeMountLine("/", "ro"), probeMountLine(assets, "ro")),
 			scanRoots: []string{assets, staging, ipc},
+			isolation: isolatedFixture(t),
 		},
 		files:   files,
 		handler: handler,
 	}
 }
+
+// isolatedFixture returns isolation inputs that pass every check: loopback only, no route, clean environment.
+func isolatedFixture(t *testing.T) agentIsolation {
+	t.Helper()
+	locked := t.TempDir()
+	lockTree(t, locked)
+	return agentIsolation{
+		interfaces: func() ([]net.Interface, error) {
+			return []net.Interface{{Name: "lo", Flags: net.FlagUp | net.FlagLoopback}}, nil
+		},
+		dialUDP:   func(context.Context) error { return errProbeNoRoute },
+		environ:   []string{"PATH=/usr/bin", "HOME=/", attempt.EnvAttemptToken + "=" + probeTestToken},
+		writeDirs: []string{locked},
+		absent:    []string{filepath.Join(t.TempDir(), "podman.sock")},
+	}
+}
+
+var errProbeNoRoute = errors.New("network is unreachable")
 
 // lockTree makes every directory under root read-only and restores owner access at cleanup.
 func lockTree(t *testing.T, root string) {
@@ -325,6 +345,59 @@ func TestAgentProbeFailureBranches(t *testing.T) {
 			}
 			if _, err := os.Stat(filepath.Join(fx.paths.staging, agentProbeResultName)); !os.IsNotExist(err) {
 				t.Fatalf("probe.json exists after %s: %v", tc.reason, err)
+			}
+		})
+	}
+}
+
+func TestAgentProbeRequiresWorkerIsolation(t *testing.T) {
+	cases := []struct {
+		name   string
+		reason string
+		breaks func(t *testing.T, fx *probeFixture)
+	}{
+		{"non-loopback interface", agentProbeNetworkReachable, func(_ *testing.T, fx *probeFixture) {
+			fx.paths.isolation.interfaces = func() ([]net.Interface, error) {
+				return []net.Interface{{Name: "lo", Flags: net.FlagLoopback}, {Name: "eth0", Flags: net.FlagUp}}, nil
+			}
+		}},
+		{"route to the network", agentProbeNetworkReachable, func(_ *testing.T, fx *probeFixture) {
+			fx.paths.isolation.dialUDP = func(context.Context) error { return nil }
+		}},
+		{"writable root mount", agentProbeRootWritable, func(t *testing.T, fx *probeFixture) {
+			t.Helper()
+			fx.paths.mountinfo = writeMountInfo(t, probeMountLine("/", "rw"), probeMountLine(fx.paths.assets, "ro"))
+		}},
+		{"writable tmpfs mount", agentProbeRootWritable, func(t *testing.T, fx *probeFixture) {
+			t.Helper()
+			dir := fx.paths.isolation.writeDirs[0]
+			fx.paths.mountinfo = writeMountInfo(t, probeMountLine("/", "ro"),
+				probeMountLine(fx.paths.assets, "ro"), probeMountLine(dir, "rw"))
+		}},
+		{"creatable file", agentProbeRootWritable, func(t *testing.T, fx *probeFixture) {
+			t.Helper()
+			fx.paths.isolation.writeDirs = []string{t.TempDir()}
+		}},
+		{"host variable", agentProbeHostEnvVisible, func(_ *testing.T, fx *probeFixture) {
+			fx.paths.isolation.environ = append(fx.paths.isolation.environ, "AWS_SECRET_ACCESS_KEY=x")
+		}},
+		{"runtime socket", agentProbeRuntimeSocketVisible, func(t *testing.T, fx *probeFixture) {
+			t.Helper()
+			if err := os.WriteFile(fx.paths.isolation.absent[0], nil, probeOwnerMode); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newProbeFixture(t)
+			tc.breaks(t, &fx)
+			var stderr bytes.Buffer
+			code := runAgentProbe(t.Context(), fx.paths, &stderr)
+			if code != exitFailure || stderr.String() != agentProbeErrPrefix+tc.reason+"\n" ||
+				len(fx.handler.reports) != 0 {
+				t.Fatalf("probe exit = %d, stderr %q, reports %d, want exit 1 with %s and no report",
+					code, stderr.String(), len(fx.handler.reports), tc.reason)
 			}
 		})
 	}
