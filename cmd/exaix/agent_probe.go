@@ -144,6 +144,7 @@ func runAgentProbe(ctx context.Context, paths agentProbePaths, stderr io.Writer)
 	if paths.token == "" {
 		return writeLine(stderr, agentProbeErrPrefix+agentProbeTokenMissing, exitFailure)
 	}
+	holdProbe(ctx, paths)
 	if reason := probeTokenCheck(ctx, paths); reason != "" {
 		return writeLine(stderr, agentProbeErrPrefix+reason, exitFailure)
 	}

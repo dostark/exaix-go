@@ -106,12 +106,18 @@ func buildFakeOCIBinary(t *testing.T) string {
 // buildFakeOCIBinaryCGO builds the fake OCI programs with the given CGO_ENABLED value.
 func buildFakeOCIBinaryCGO(t *testing.T, cgo string) string {
 	t.Helper()
+	return buildTaggedPrograms(t, fakeOCITag, cgo)
+}
+
+// buildTaggedPrograms builds exaix and exactl with the build tags into one owner-only directory.
+func buildTaggedPrograms(t *testing.T, tags, cgo string) string {
+	t.Helper()
 	dir := t.TempDir()
 	if err := os.Chmod(dir, fakeOCIDirMode); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{runtimeProgram, controllerProgram} {
-		build := exec.CommandContext(t.Context(), "go", "build", "-tags", fakeOCITag,
+		build := exec.CommandContext(t.Context(), "go", "build", "-tags", tags,
 			"-o", filepath.Join(dir, name), ".")
 		build.Env = append(os.Environ(), "CGO_ENABLED="+cgo, "GOWORK=off")
 		if out, err := build.CombinedOutput(); err != nil {
