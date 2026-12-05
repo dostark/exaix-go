@@ -159,6 +159,7 @@ func ValidateMounts(attemptRoot string, mounts []attempt.MountSpec, executable s
 }
 
 // BuildWorkerRunArgs returns the SEC-04 argv of one Sandboxed worker with keep-id, an env file and the bind mounts.
+// Workers run only on rootless Podman, so the argv always carries the Podman flags.
 // The token stays in the env file and never reaches argv.
 func BuildWorkerRunArgs(spec attempt.WorkerRunSpec, swapLimit bool) ([]string, error) {
 	if _, err := attempt.ParseWorkerMode(string(spec.Mode)); err != nil {
@@ -174,7 +175,7 @@ func BuildWorkerRunArgs(spec attempt.WorkerRunSpec, swapLimit bool) ([]string, e
 	if !cleanAbsPath(spec.EnvFile) {
 		return nil, mountRefused(mountReasonEnvFile)
 	}
-	args := runFlags(spec.AttemptSpec, swapLimit)
+	args := runFlags(spec.AttemptSpec, attempt.BackendPodman, swapLimit)
 	args = append(args, workerUserNS, "--env-file", spec.EnvFile)
 	for _, m := range ordered {
 		flag := bindMountPrefix + m.Source + bindTargetField + m.Target

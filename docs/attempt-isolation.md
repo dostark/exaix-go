@@ -93,7 +93,7 @@ $ echo $?
 
 ## Qualification checks
 
-Every attempt container runs with `--pull=never`, `--network=none`, `--read-only`, `--tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m`, `--cap-drop=ALL`, `--security-opt=no-new-privileges:true`, `--ipc=none`, `--init`, `--user 65532:65532`, `--pids-limit=64`, `--memory=256m`, `--memory-swap=256m`, `--cpus=1.0`, `--ulimit nofile=256:256`, `--rm=false`, and `--entrypoint=`.
+Every attempt container runs with `--pull=never`, `--network=none`, `--read-only`, `--tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m`, `--cap-drop=ALL`, `--security-opt=no-new-privileges:true`, `--ipc=none`, `--init`, `--user 65532:65532`, `--pids-limit=64`, `--memory=256m`, `--memory-swap=256m`, `--cpus=1.0`, `--ulimit nofile=256:256`, `--rm=false`, and `--entrypoint=`. Under Podman it also passes `--read-only-tmpfs=false`. Without it, Podman mounts writable tmpfs on `/run`, `/var/tmp` and `/dev/shm` despite `--read-only`.
 
 | # | Check | What it proves |
 | --- | --- | --- |
@@ -215,7 +215,7 @@ $ echo $?
 
 ## Sandboxed worker mode
 
-Every worker runs in `Sandboxed` mode. It keeps the qualification flags above (`--network=none`, `--read-only`, `--cap-drop=ALL`, `no-new-privileges`, the resource limits and `--user 65532:65532`) and adds `--userns=keep-id:uid=65532,gid=65532`. The token reaches the worker through an `--env-file`, never through the command line. The container sees exactly four bind mounts:
+Every worker runs in `Sandboxed` mode. It keeps the qualification flags above (`--network=none`, `--read-only`, `--read-only-tmpfs=false`, `--cap-drop=ALL`, `no-new-privileges`, the resource limits and `--user 65532:65532`) and adds `--userns=keep-id:uid=65532,gid=65532`. The token reaches the worker through an `--env-file`, never through the command line. The container sees exactly four bind mounts:
 
 | Container path | Host source | Access |
 | --- | --- | --- |

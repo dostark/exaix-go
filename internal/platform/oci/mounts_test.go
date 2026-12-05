@@ -275,7 +275,7 @@ func TestBuildWorkerRunArgsUsesKeepIDUserNamespace(t *testing.T) {
 		t.Fatalf("user flags = %q, want %q", got, attempt.AttemptContainerUser)
 	}
 	for _, flag := range []string{
-		keepIDUserNS, "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges:true",
+		keepIDUserNS, "--read-only", podmanNoReadOnlyTmpfs, "--cap-drop=ALL", "--security-opt=no-new-privileges:true",
 		"--network=none", "--pull=never", "--ipc=none", "--memory-swap=256m",
 	} {
 		if !slices.Contains(args, flag) {

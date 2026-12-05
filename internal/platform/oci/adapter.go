@@ -23,14 +23,16 @@ const (
 	writablePermMask   = 0o022
 	defaultHostPATH    = "/usr/bin:/bin"
 	containerNamePref  = "exaix-attempt-"
-	containerLabelPref = "exaix.attempt_id="
-	tmpfsMountPrefix   = "/tmp:rw,noexec,nosuid,nodev,size="
-	containerWorkdir   = "/tmp"
-	containerEnvPATH   = "PATH=/usr/bin:/bin"
-	containerEnvHOME   = "HOME=/tmp"
-	unixScheme         = "unix"
-	ociCLIExitImageErr = 125
-	ociCLIExitMax      = 127
+	// Under Podman --read-only, this flag keeps /run, /var/tmp and /dev/shm read-only.
+	podmanNoReadOnlyTmpfs = "--read-only-tmpfs=false"
+	containerLabelPref    = "exaix.attempt_id="
+	tmpfsMountPrefix      = "/tmp:rw,noexec,nosuid,nodev,size="
+	containerWorkdir      = "/tmp"
+	containerEnvPATH      = "PATH=/usr/bin:/bin"
+	containerEnvHOME      = "HOME=/tmp"
+	unixScheme            = "unix"
+	ociCLIExitImageErr    = 125
+	ociCLIExitMax         = 127
 )
 
 // ReadyProcessRunner extends l1.ProcessRecorder with live ready-line scanning for check 7.
@@ -204,18 +206,19 @@ func BuildHostCLIEnv(boot platform.BootEnvironment) ([]l1.ProcessEnvironment, er
 	return env, nil
 }
 
-// BuildRunArgs validates spec and returns the strict SEC-04 argument vector for oci run.
-func BuildRunArgs(spec attempt.AttemptSpec, swapLimit bool) ([]string, error) {
+// BuildRunArgs validates spec and returns the strict SEC-04 argument vector for oci run on backend.
+func BuildRunArgs(spec attempt.AttemptSpec, backend attempt.BackendKind, swapLimit bool) ([]string, error) {
 	if err := attempt.ValidateAttemptSpec(spec); err != nil {
 		return nil, err
 	}
-	args := runFlags(spec, swapLimit)
+	args := runFlags(spec, backend, swapLimit)
 	args = append(args, spec.ImageDigest)
 	return append(args, spec.Command...), nil
 }
 
 // runFlags returns the SEC-04 flags that precede the image in every run argv.
-func runFlags(spec attempt.AttemptSpec, swapLimit bool) []string {
+// Podman mounts writable tmpfs on /run, /var/tmp and /dev/shm under --read-only unless told not to.
+func runFlags(spec attempt.AttemptSpec, backend attempt.BackendKind, swapLimit bool) []string {
 	args := []string{
 		"run",
 		"--entrypoint=",
@@ -227,12 +230,17 @@ func runFlags(spec attempt.AttemptSpec, swapLimit bool) []string {
 		"--label", containerLabelPref + spec.AttemptID,
 		"--user", attempt.AttemptContainerUser,
 		"--read-only",
+	}
+	if backend == attempt.BackendPodman {
+		args = append(args, podmanNoReadOnlyTmpfs)
+	}
+	args = append(args,
 		"--cap-drop=ALL",
 		"--security-opt=no-new-privileges:true",
 		"--network=none",
-		"--pids-limit=" + strconv.Itoa(spec.PIDsLimit),
-		"--memory=" + spec.MemoryLimit,
-	}
+		"--pids-limit="+strconv.Itoa(spec.PIDsLimit),
+		"--memory="+spec.MemoryLimit,
+	)
 	if swapLimit {
 		args = append(args, "--memory-swap="+spec.MemoryLimit)
 	}
@@ -261,7 +269,7 @@ func (a *Adapter) RunAttempt(ctx context.Context, spec attempt.AttemptSpec) (att
 	if err != nil {
 		return attempt.AttemptOutcome{}, err
 	}
-	args, err := BuildRunArgs(spec, swapLimit)
+	args, err := BuildRunArgs(spec, backend, swapLimit)
 	if err != nil {
 		return attempt.AttemptOutcome{}, err
 	}
@@ -284,7 +292,7 @@ func (a *Adapter) RunCancelProbe(
 	if err != nil {
 		return attempt.AttemptOutcome{}, err
 	}
-	args, err := BuildRunArgs(spec, swapLimit)
+	args, err := BuildRunArgs(spec, backend, swapLimit)
 	if err != nil {
 		return attempt.AttemptOutcome{}, err
 	}

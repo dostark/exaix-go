@@ -128,13 +128,13 @@ func TestAdapterSelectsPodmanOverDocker(t *testing.T) {
 
 func TestBuildRunArgsEnforcesSEC04Flags(t *testing.T) {
 	t.Parallel()
-	args, err := oci.BuildRunArgs(validSpec(), true)
+	args, err := oci.BuildRunArgs(validSpec(), attempt.BackendPodman, true)
 	if err != nil {
 		t.Fatalf("BuildRunArgs: %v", err)
 	}
 	required := []string{
 		"run", "--pull=never", "--rm=false", "--init", "--ipc=none",
-		"--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges:true",
+		"--read-only", podmanNoReadOnlyTmpfs, "--cap-drop=ALL", "--security-opt=no-new-privileges:true",
 		"--network=none", "--user", attempt.AttemptContainerUser,
 		"--pids-limit=64", "--memory=256m", "--memory-swap=256m", "--cpus=1.0",
 		"--ulimit", "nofile=256:256",
@@ -155,9 +155,25 @@ func TestBuildRunArgsEnforcesSEC04Flags(t *testing.T) {
 	}
 }
 
+// podmanNoReadOnlyTmpfs stops Podman from mounting writable tmpfs on /run, /var/tmp and /dev/shm under --read-only.
+const podmanNoReadOnlyTmpfs = "--read-only-tmpfs=false"
+
+func TestBuildRunArgsDisablesPodmanReadOnlyTmpfs(t *testing.T) {
+	t.Parallel()
+	podman, err := oci.BuildRunArgs(validSpec(), attempt.BackendPodman, true)
+	if err != nil || !slices.Contains(podman, podmanNoReadOnlyTmpfs) {
+		t.Fatalf("podman argv = %v, %v, want %s", podman, err, podmanNoReadOnlyTmpfs)
+	}
+	docker, err := oci.BuildRunArgs(validSpec(), attempt.BackendDocker, true)
+	hasTmpfsFlag := func(arg string) bool { return strings.HasPrefix(arg, "--read-only-tmpfs") }
+	if err != nil || slices.ContainsFunc(docker, hasTmpfsFlag) {
+		t.Fatalf("docker argv = %v, %v, want no --read-only-tmpfs flag", docker, err)
+	}
+}
+
 func TestBuildRunArgsStaysMountFreeForQualify(t *testing.T) {
 	t.Parallel()
-	args, err := oci.BuildRunArgs(validSpec(), true)
+	args, err := oci.BuildRunArgs(validSpec(), attempt.BackendPodman, true)
 	if err != nil {
 		t.Fatalf("BuildRunArgs: %v", err)
 	}
@@ -188,7 +204,7 @@ func TestBuildRunArgsRejectsHostileSpec(t *testing.T) {
 			t.Parallel()
 			spec := validSpec()
 			tc.mutate(&spec)
-			if _, err := oci.BuildRunArgs(spec, true); err == nil {
+			if _, err := oci.BuildRunArgs(spec, attempt.BackendPodman, true); err == nil {
 				t.Fatalf("BuildRunArgs accepted hostile spec (%s)", tc.name)
 			}
 		})
