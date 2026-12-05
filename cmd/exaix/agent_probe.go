@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/platform/daemonhost"
@@ -35,6 +37,11 @@ const (
 	agentProbeTempPattern     = ".probe-*.json"
 	agentWriteCheckPattern    = ".exaix-write-check-*"
 	agentProbeMaxScan         = 1024
+	agentMountInfoPath        = "/proc/self/mountinfo"
+	agentMountReadOnly        = "ro"
+	agentMountOptionSep       = ","
+	mountInfoPointField       = 4
+	mountInfoOptionsField     = 5
 	hexDigitZero              = '0'
 	hexDigitOne               = "1"
 	hexDigitZeroText          = "0"
@@ -51,6 +58,7 @@ type agentProbePaths struct {
 	assets    string
 	staging   string
 	token     string
+	mountinfo string
 	scanRoots []string
 }
 
@@ -74,10 +82,11 @@ func runAgent(args []string, stderr io.Writer) int {
 		return writeLine(stderr, err.Error(), exitFailure)
 	}
 	return runAgentProbe(context.Background(), agentProbePaths{
-		socket:  attempt.ContainerWorkerSocket,
-		assets:  attempt.ContainerAssetsDir,
-		staging: attempt.ContainerStagingDir,
-		token:   os.Getenv(attempt.EnvAttemptToken),
+		socket:    attempt.ContainerWorkerSocket,
+		assets:    attempt.ContainerAssetsDir,
+		staging:   attempt.ContainerStagingDir,
+		token:     os.Getenv(attempt.EnvAttemptToken),
+		mountinfo: agentMountInfoPath,
 		scanRoots: []string{
 			attempt.ContainerAssetsDir, attempt.ContainerStagingDir, filepath.Dir(attempt.ContainerWorkerSocket),
 			filepath.Dir(attempt.ContainerExecutable), attempt.ContainerScratchDir,
@@ -100,7 +109,7 @@ func runAgentProbe(ctx context.Context, paths agentProbePaths, stderr io.Writer)
 	if err != nil {
 		return writeLine(stderr, agentProbeErrPrefix+agentProbeAssetsInvalid, exitFailure)
 	}
-	report := attempt.WorkerReport{Assets: digests, AssetsReadOnly: assetsReadOnly(paths.assets)}
+	report := attempt.WorkerReport{Assets: digests, AssetsReadOnly: assetsReadOnly(paths.assets, paths.mountinfo)}
 	resp, err := workeripc.Send(ctx, paths.socket, workeripc.Request{
 		Op: attempt.IPCOpReportResult, Token: paths.token, Report: &report,
 	})
@@ -204,8 +213,11 @@ func digestFile(path string) (string, error) {
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
-// assetsReadOnly tries to create a file in the assets root and reports whether that failed.
-func assetsReadOnly(root string) bool {
+// assetsReadOnly requires a read-only mount of the assets root and a failed file creation in it.
+func assetsReadOnly(root, mountinfo string) bool {
+	if !mountReadOnly(mountinfo, root) {
+		return false
+	}
 	file, err := os.CreateTemp(root, agentWriteCheckPattern)
 	if err != nil {
 		return true
@@ -213,6 +225,32 @@ func assetsReadOnly(root string) bool {
 	_ = file.Close()
 	_ = os.Remove(file.Name())
 	return false
+}
+
+// mountReadOnly reports whether the last mountinfo entry for mountPoint has the ro option.
+// A missing entry or an unreadable file counts as writable.
+func mountReadOnly(mountinfo, mountPoint string) bool {
+	file, err := os.Open(mountinfo) // #nosec G304 -- The path is the fixed procfs file or a test fixture.
+	if err != nil {
+		return false
+	}
+	defer func() { _ = file.Close() }()
+	return mountEntryReadOnly(file, mountPoint)
+}
+
+// mountEntryReadOnly parses mountinfo lines from r.
+func mountEntryReadOnly(r io.Reader, mountPoint string) bool {
+	readOnly := false
+	scanner := bufio.NewScanner(r)
+	for scanner.Scan() {
+		fields := strings.Fields(scanner.Text())
+		if len(fields) <= mountInfoOptionsField || fields[mountInfoPointField] != mountPoint {
+			continue
+		}
+		options := strings.Split(fields[mountInfoOptionsField], agentMountOptionSep)
+		readOnly = slices.Contains(options, agentMountReadOnly)
+	}
+	return readOnly && scanner.Err() == nil
 }
 
 // writeProbeResult writes probe.json through a temporary file and a rename.

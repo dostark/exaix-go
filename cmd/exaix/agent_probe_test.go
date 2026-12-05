@@ -3,14 +3,18 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -23,7 +27,24 @@ const (
 	probeTestAttempt  = "6f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f"
 	probeReadOnlyMode = 0o500
 	probeOwnerMode    = 0o700
+	probeMountInfo    = "mountinfo"
+	probeReportError  = "report_rejected"
 )
+
+// probeMountLine is one /proc/self/mountinfo line for mountPoint with the given options.
+func probeMountLine(mountPoint, options string) string {
+	return fmt.Sprintf("36 35 0:41 / %s %s,relatime - tmpfs none %s\n", mountPoint, options, options)
+}
+
+// writeMountInfo writes a mountinfo fixture with the given lines and returns its path.
+func writeMountInfo(t *testing.T, lines ...string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), probeMountInfo)
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "")), probeOwnerMode); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
 
 // probeHandler records what the worker channel accepted and refused.
 type probeHandler struct {
@@ -99,6 +120,7 @@ func newProbeFixture(t *testing.T) probeFixture {
 	return probeFixture{
 		paths: agentProbePaths{
 			socket: ch.SocketPath(), assets: assets, staging: staging, token: probeTestToken,
+			mountinfo: writeMountInfo(t, probeMountLine(assets, "ro")),
 			scanRoots: []string{assets, staging, ipc},
 		},
 		files:   files,
@@ -183,6 +205,126 @@ func TestAgentProbeFailsOnVisibleHostControlFiles(t *testing.T) {
 				len(fx.handler.reports) != 0 {
 				t.Fatalf("probe exit = %d, reports %d, stderr %q, want a refusal before the report",
 					code, len(fx.handler.reports), stderr.String())
+			}
+		})
+	}
+}
+
+func TestAssetsReadOnlyRequiresReadOnlyMount(t *testing.T) {
+	assets := t.TempDir()
+	lockTree(t, assets)
+	cases := []struct {
+		name      string
+		mountinfo string
+		want      bool
+	}{
+		{"rw mount", writeMountInfo(t, probeMountLine("/", "ro"), probeMountLine(assets, "rw")), false},
+		{"ro mount", writeMountInfo(t, probeMountLine("/", "rw"), probeMountLine(assets, "ro")), true},
+		{"no entry", writeMountInfo(t, probeMountLine("/", "ro")), false},
+		{"remounted rw", writeMountInfo(t, probeMountLine(assets, "ro"), probeMountLine(assets, "rw")), false},
+		{"unreadable", filepath.Join(assets, probeMountInfo), false},
+	}
+	for _, tc := range cases {
+		if got := assetsReadOnly(assets, tc.mountinfo); got != tc.want {
+			t.Errorf("%s: assetsReadOnly = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	if assetsReadOnly(t.TempDir(), writeMountInfo(t, probeMountLine(assets, "ro"))) {
+		t.Error("a writable directory reported read-only")
+	}
+}
+
+// fakeWorkerSocket answers each request line through answer, one request per connection.
+func fakeWorkerSocket(t *testing.T, answer func(workeripc.Request) workeripc.Response) string {
+	t.Helper()
+	path := filepath.Join(shortTempDir(t), workeripc.SocketName)
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			conn, acceptErr := listener.Accept()
+			if acceptErr != nil {
+				return
+			}
+			var req workeripc.Request
+			line, _ := bufio.NewReader(conn).ReadBytes('\n')
+			resp := workeripc.Response{Error: attempt.IPCReasonUnauthorized}
+			if json.Unmarshal(line, &req) == nil {
+				resp = answer(req)
+			}
+			resp.Version = workeripc.ProtocolVersion
+			out, _ := json.Marshal(resp)
+			_, _ = conn.Write(append(out, '\n'))
+			_ = conn.Close()
+		}
+	}()
+	t.Cleanup(func() {
+		_ = listener.Close()
+		<-done
+	})
+	return path
+}
+
+// acceptAll answers every request with OK, so the mangled token is accepted.
+func acceptAll(workeripc.Request) workeripc.Response { return workeripc.Response{OK: true} }
+
+// refuseAll refuses every request as unauthorized, so the real ping is refused.
+func refuseAll(workeripc.Request) workeripc.Response {
+	return workeripc.Response{Error: attempt.IPCReasonUnauthorized}
+}
+
+// tokenGate refuses a foreign token and otherwise answers with OK for the ops in accepted.
+func tokenGate(accepted ...string) func(workeripc.Request) workeripc.Response {
+	return func(req workeripc.Request) workeripc.Response {
+		if req.Token != probeTestToken {
+			return refuseAll(req)
+		}
+		if !slices.Contains(accepted, req.Op) {
+			return workeripc.Response{Error: probeReportError}
+		}
+		return workeripc.Response{OK: true}
+	}
+}
+
+// writeManyAssets fills a new assets directory with count files.
+func writeManyAssets(t *testing.T, count int) string {
+	t.Helper()
+	dir := t.TempDir()
+	for i := range count {
+		writeResolverFile(t, filepath.Join(dir, fmt.Sprintf("f%03d.md", i)), "x")
+	}
+	return dir
+}
+
+func TestAgentProbeFailureBranches(t *testing.T) {
+	cases := []struct {
+		reason string
+		answer func(workeripc.Request) workeripc.Response
+		assets int
+	}{
+		{agentProbeMangledAccepted, acceptAll, 0},
+		{agentProbePingRefused, refuseAll, 0},
+		{agentProbeReportRefused, tokenGate(attempt.IPCOpPing), 0},
+		{agentProbeAssetsInvalid, tokenGate(attempt.IPCOpPing, attempt.IPCOpReportResult), attempt.MaxAssetFiles + 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.reason, func(t *testing.T) {
+			fx := newProbeFixture(t)
+			fx.paths.socket = fakeWorkerSocket(t, tc.answer)
+			if tc.assets > 0 {
+				fx.paths.assets = writeManyAssets(t, tc.assets)
+			}
+			var stderr bytes.Buffer
+			code := runAgentProbe(t.Context(), fx.paths, &stderr)
+			if code != exitFailure || stderr.String() != agentProbeErrPrefix+tc.reason+"\n" {
+				t.Fatalf("probe exit = %d, stderr %q, want exit 1 with %s", code, stderr.String(), tc.reason)
+			}
+			if _, err := os.Stat(filepath.Join(fx.paths.staging, agentProbeResultName)); !os.IsNotExist(err) {
+				t.Fatalf("probe.json exists after %s: %v", tc.reason, err)
 			}
 		})
 	}
