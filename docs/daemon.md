@@ -187,7 +187,7 @@ If `journal.db` rejects appends during teardown, the daemon emits a bounded
 If the daemon is killed abruptly (for example `SIGKILL`), the kernel releases `daemon.lock`
 automatically while `daemon.sock` may remain as a stale socket owned by your UID.
 
-1. Start the daemon again (`exaix daemon --config ./exa.config.toml`). It verifies ownership of
+1. Start the daemon again (`exaix daemon --config <path>`). It verifies ownership of
    the stale socket, replaces it, and appends a new `daemon.starting` / `daemon.ready` pair to
    the existing chain.
 1. Verify journal integrity:

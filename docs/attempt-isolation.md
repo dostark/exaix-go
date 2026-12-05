@@ -242,7 +242,7 @@ After the worker exits, the daemon confirms the container removal and then inspe
 
 ### Worker probe
 
-`exaix agent probe` is the worker program of the `probe` task. It runs only inside the container. It sends a `ping` with a changed token and expects `unauthorized`, sends a `ping` with the real token, and fails when a `daemon.sock` or `journal.db` file is visible in its mounts. It then digests every file in `/assets` and checks that `/assets` is a read-only mount in `/proc/self/mountinfo` and refuses writes. It sends the digests in `report_result` and writes `/staging/probe.json`. The daemon completes the attempt only when the digests equal the staged assets.
+`exaix agent probe` is the worker program of the `probe` task. It runs only inside the container. It sends a `ping` with a changed token and expects `unauthorized`, sends a `ping` with the real token, and fails when a `daemon.sock` or `journal.db` file is visible in its mounts. It then digests every file in `/assets` and checks that `/assets` is a read-only mount in `/proc/self/mountinfo` and refuses writes. It sends the digests in `report_result` and writes `probe.json` in `/staging`. The daemon completes the attempt only when the digests equal the staged assets.
 
 ## Quarantine recovery
 
