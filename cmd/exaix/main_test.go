@@ -21,6 +21,7 @@ import (
 	// The test builds hostile and tampered journal files.
 	_ "modernc.org/sqlite"
 
+	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/platform/journalstore"
 )
@@ -747,5 +748,21 @@ func TestLogVerifyAppendsPinnedOutcome(t *testing.T) {
 	second := runExactl(t, binary, "log", "verify", "--db", intact)
 	if second.code != wantOK || !strings.Contains(second.stdout, "OK: true") {
 		t.Fatalf("second run: code %d, stdout %q, stderr %q", second.code, second.stdout, second.stderr)
+	}
+}
+
+func TestAgentCommandDispatchesProbe(t *testing.T) {
+	t.Setenv(attempt.EnvAttemptToken, "")
+	for _, args := range [][]string{{"agent"}, {"agent", "unknown"}, {"agent", "probe", "extra"}} {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr); code != exitUsage || !strings.Contains(stderr.String(), agentSyntax) {
+			t.Fatalf("run(%q) = %d, stderr %q, want usage", args, code, stderr.String())
+		}
+	}
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"agent", "probe"}, &stdout, &stderr)
+	if code != exitFailure || !strings.Contains(stderr.String(), agentProbeErrPrefix+agentProbeTokenMissing) {
+		t.Fatalf("exaix agent probe without a token = %d, stderr %q, want the token refusal",
+			code, stderr.String())
 	}
 }

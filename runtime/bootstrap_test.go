@@ -7,7 +7,7 @@ import (
 )
 
 func TestKnownRoles(t *testing.T) {
-	for _, role := range []sdk.Role{sdk.RoleDaemon, sdk.RoleExactl} {
+	for _, role := range []sdk.Role{sdk.RoleDaemon, sdk.RoleExactl, sdk.RoleAgent} {
 		if err := (Bootstrap{}).Run(role); err != nil {
 			t.Fatalf("role %q: %v", role, err)
 		}

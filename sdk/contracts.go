@@ -11,6 +11,8 @@ const (
 	RoleDaemon Role = "daemon"
 	// RoleExactl runs the CLI role.
 	RoleExactl Role = "exactl"
+	// RoleAgent runs the worker commands inside an attempt container.
+	RoleAgent Role = "agent"
 )
 
 // Runner is the public runtime entry point.

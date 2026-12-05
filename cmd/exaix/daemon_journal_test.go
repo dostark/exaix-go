@@ -290,12 +290,13 @@ func TestDaemonReportsProfileCapabilities(t *testing.T) {
 	if !hasDaemonRecord(records, "daemon.profile", false) {
 		t.Fatalf("missing daemon.profile slog record in %q", rawStderr)
 	}
+	workerIsolation := hostWorkerIsolation(t)
 	for _, want := range []string{
 		`"profile":"solo-local-linux"`,
 		`"edition":"solo"`,
 		`"control_auth":"so_peercred_uid"`,
 		`"journal":"sqlite_acknowledged"`,
-		`"worker_isolation":"unavailable"`,
+		`"worker_isolation":"` + workerIsolation + `"`,
 		`"portal_broker":"enabled"`,
 		`"network_ingress":"disabled"`,
 	} {
@@ -320,7 +321,7 @@ func TestDaemonReportsProfileCapabilities(t *testing.T) {
 		"edition":          "solo",
 		"control_auth":     "so_peercred_uid",
 		"journal":          "sqlite_acknowledged",
-		"worker_isolation": "unavailable",
+		"worker_isolation": workerIsolation,
 		"portal_broker":    "enabled",
 		"network_ingress":  "disabled",
 	}

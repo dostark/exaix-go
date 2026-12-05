@@ -41,11 +41,17 @@ func writeResolverSkill(t *testing.T, dir, name, frontmatterName, sidecar string
 func newResolverFixture(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
+	writeResolverFixture(t, dir)
+	return dir
+}
+
+// writeResolverFixture writes a coder Blueprint with one default skill and two language skills.
+func writeResolverFixture(t *testing.T, dir string) {
+	t.Helper()
 	writeResolverFile(t, filepath.Join(dir, "Agents", resolverRole+".md"), resolverBlueprint)
 	writeResolverSkill(t, dir, "style", "style", "")
 	writeResolverSkill(t, dir, "go-rules", "go-rules", "triggers:\n  file_patterns: [\"*.go\"]\n")
 	writeResolverSkill(t, dir, "ts-rules", "ts-rules", "triggers:\n  file_patterns: [\"*.ts\"]\n")
-	return dir
 }
 
 func TestDaemonAttemptAssetsResolveBlueprintAndSkills(t *testing.T) {

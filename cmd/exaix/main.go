@@ -60,6 +60,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if isDaemonCommand(args) {
 		return runDaemon(args[1:], stdout, stderr)
 	}
+	if isAgentCommand(args) {
+		return runAgent(args[1:], stderr)
+	}
 	if len(args) != 1 || args[0] == controllerProgram {
 		return writeLine(stderr, runtimeUsageText, exitUsage)
 	}

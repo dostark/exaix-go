@@ -67,9 +67,21 @@ func assertLiveCapabilities(t *testing.T, parsed statusJSONOutput) {
 	}
 	want := daemon.SoloLinuxCapabilities()
 	want.PortalBroker = daemon.ControlEnabled
+	want.WorkerIsolation = hostWorkerIsolation(t)
 	if *parsed.Capabilities != want {
 		t.Fatalf("capabilities=%+v, want %+v", *parsed.Capabilities, want)
 	}
+}
+
+// hostWorkerIsolation is the worker_isolation value that a release daemon reports on this host.
+// The daemon inherits the test environment, so the same seam builder gives the same answer.
+func hostWorkerIsolation(t *testing.T) string {
+	t.Helper()
+	logger := slog.New(slog.DiscardHandler)
+	if openDaemonAttempts(t.TempDir(), l1.StartupConfig{}, logger) == nil {
+		return daemon.ControlUnavailable
+	}
+	return daemon.ControlEnabled
 }
 
 func listenUnixContext(t *testing.T, sockPath string) net.Listener {

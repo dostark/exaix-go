@@ -22,7 +22,7 @@ import (
 
 const (
 	recordAttemptsUnavailable = "daemon.attempts.unavailable"
-	attemptReasonNoPodman     = "no_trusted_podman"
+	attemptReasonNoBackend    = "no_trusted_backend"
 	attemptReasonHostEnv      = "host_env_invalid"
 	attemptFieldTraceID       = "trace_id"
 	attemptTokenBytes         = 32
@@ -38,8 +38,9 @@ const (
 // errAttemptSkillInvalid refuses a Blueprint or skill file that cannot be staged.
 var errAttemptSkillInvalid = errors.New(attempt.ReasonSkillInvalid)
 
-// openDaemonAttempts builds the attempt seams over rootless Podman.
-// It returns nil when no trusted Podman binary exists, so attempt.run refuses with worker_isolation_unavailable.
+// openDaemonAttempts builds the attempt seams over the trusted OCI backends.
+// Admission accepts only rootless Podman, so a Docker or rootful host refuses each attempt with unsupported_profile.
+// It returns nil when no trusted backend exists, so attempt.run refuses with worker_isolation_unavailable.
 func openDaemonAttempts(root string, startup l1.StartupConfig, logger *slog.Logger) *daemon.AttemptSeams {
 	boot := ociBootEnvironment()
 	hostEnv, err := oci.BuildHostCLIEnv(boot)
@@ -47,20 +48,20 @@ func openDaemonAttempts(root string, startup l1.StartupConfig, logger *slog.Logg
 		logger.Warn(recordAttemptsUnavailable, daemonFieldReason, attemptReasonHostEnv)
 		return nil
 	}
-	podman, found := oci.DiscoverTrustedBinaries(attemptTrustedDirs())[string(attempt.BackendPodman)]
-	if !found {
-		logger.Warn(recordAttemptsUnavailable, daemonFieldReason, attemptReasonNoPodman)
+	resolved := oci.DiscoverTrustedBinaries(attemptTrustedDirs())
+	if len(resolved) == 0 {
+		logger.Warn(recordAttemptsUnavailable, daemonFieldReason, attemptReasonNoBackend)
 		return nil
 	}
 	runner, err := hostexec.NewRunner(
-		l1.ProcessPolicy{Approved: []string{string(attempt.BackendPodman)}},
-		map[string]string{string(attempt.BackendPodman): podman},
+		l1.ProcessPolicy{Approved: []string{string(attempt.BackendPodman), string(attempt.BackendDocker)}},
+		resolved,
 	)
 	if err != nil {
 		logger.Warn(recordAttemptsUnavailable, daemonFieldReason, err.Error())
 		return nil
 	}
-	adapter, err := oci.NewAdapter(runner, attempt.BackendPodman)
+	adapter, err := oci.NewAdapter(runner, attempt.BackendAuto)
 	if err != nil {
 		logger.Warn(recordAttemptsUnavailable, daemonFieldReason, err.Error())
 		return nil
@@ -103,7 +104,7 @@ type daemonWorkerRuntime struct {
 }
 
 func (r *daemonWorkerRuntime) Attest(ctx context.Context) (attempt.ProfileAttestation, error) {
-	return r.adapter.Attest(ctx, attempt.BackendPodman)
+	return r.adapter.Attest(ctx, attempt.BackendAuto)
 }
 
 // Qualify runs the qualification probes with a fresh host sentinel file.
@@ -115,7 +116,7 @@ func (r *daemonWorkerRuntime) Qualify(ctx context.Context, imageDigest string) (
 	}
 	defer cleanup()
 	return attempt.Qualify(ctx, r.adapter, attempt.QualifyConfig{
-		Backend:          attempt.BackendPodman,
+		Backend:          attempt.BackendAuto,
 		ImageDigest:      imageDigest,
 		Timeout:          attempt.DefaultQualifyTimeout,
 		Now:              time.Now,

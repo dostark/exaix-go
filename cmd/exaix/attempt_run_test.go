@@ -110,13 +110,19 @@ func buildFakeOCIBinary(t *testing.T) string {
 
 func startAttemptDaemon(t *testing.T, withPodman bool) attemptDaemon {
 	t.Helper()
-	binary, root := buildFakeOCIBinary(t), shortTempDir(t)
+	binary := buildFakeOCIBinary(t)
 	if withPodman {
 		script := filepath.Join(filepath.Dir(binary), fakePodmanName)
 		if err := os.WriteFile(script, []byte(fakePodmanScript), fakeOCIDirMode); err != nil {
 			t.Fatal(err)
 		}
 	}
+	return startAttemptDaemonAt(t, binary, shortTempDir(t))
+}
+
+// startAttemptDaemonAt starts the daemon of binary on a workspace root and waits for daemon.ready.
+func startAttemptDaemonAt(t *testing.T, binary, root string) attemptDaemon {
+	t.Helper()
 	cfg := writeDaemonConfig(t, root, "[system]\nroot = \".\"\n")
 	proc, scanner := startDaemonProcess(t, binary, "--config", cfg)
 	if len(waitForDaemonStarting(t, scanner)) == 0 {
