@@ -4,10 +4,13 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -117,7 +120,7 @@ func TestLiveWorkerCancellationRemovesContainer(t *testing.T) {
 			d := startAttemptDaemonAt(t, binary, root)
 			var stdout, stderr bytes.Buffer
 			client := startHeldAttempt(t, d, image, &stdout, &stderr)
-			waitForEvent(t, d, daemon.EventAttemptIPCDenied)
+			awaitAttemptRow(t, d, 0, daemon.EventAttemptIPCDenied)
 			if got := heldWorkerProcesses(t); got != heldWorkerCount {
 				t.Fatalf("held worker processes = %d, want the probe and its child", got)
 			}
@@ -140,13 +143,26 @@ func startHeldAttempt(t *testing.T, d attemptDaemon, image string, stdout, stder
 	return client
 }
 
-// waitForEvent waits for the first journal row with the action.
-func waitForEvent(t *testing.T, d attemptDaemon, action string) {
+// awaitAttemptRow waits after rowID for want or for a row that ends the attempt, and then requires want.
+// Waiting for the end rows too makes a wrong outcome fail at once instead of waiting for the tool limit.
+func awaitAttemptRow(t *testing.T, d attemptDaemon, rowID int, want string) {
 	t.Helper()
-	got := runExactl(t, d.binary, "log", "wait", "--db", d.journal, "--event", action,
-		"--since-rowid", "0", "--timeout", liveEventWait)
-	if got.code != wantOK {
-		t.Fatalf("%s wait: %+v", action, got)
+	args := []string{
+		"log", "wait", "--db", d.journal, "--since-rowid", strconv.Itoa(rowID), "--timeout", liveEventWait,
+		"--event", want,
+	}
+	ends := []string{daemon.EventAttemptRefused, daemon.EventAttemptFinished, daemon.EventAttemptQuarantined}
+	for _, end := range ends {
+		if end != want {
+			args = append(args, "--event", end)
+		}
+	}
+	if got := runExactl(t, d.binary, args...); got.code != wantOK {
+		t.Fatalf("%s wait: %+v", want, got)
+	}
+	rows := d.attemptRows(t)
+	if last := rows[len(rows)-1]; last.ActionType != want {
+		t.Fatalf("attempt row = %+v, want %s", last, want)
 	}
 }
 
@@ -169,7 +185,7 @@ func cancelHeldAttempt(t *testing.T, d attemptDaemon, client *exec.Cmd, trigger 
 	if err := client.Wait(); err == nil {
 		t.Fatalf("interrupted client exited 0, stdout %q", stdout.String())
 	}
-	waitForEvent(t, d, daemon.EventAttemptFinished)
+	awaitAttemptRow(t, d, 0, daemon.EventAttemptFinished)
 	d.stop()
 }
 
@@ -196,7 +212,7 @@ func assertCancelledAttemptGone(t *testing.T, d attemptDaemon, tmp string) {
 		t.Fatalf("log verify = %+v", verify)
 	}
 	assertNoLeftoverAttemptContainers(t, string(attempt.BackendPodman),
-		[]attempt.CheckResult{{AttemptID: attemptIDOf(t, rows[0])}})
+		[]attempt.CheckResult{{AttemptID: attemptIDOf(t, rows)}})
 	if got := heldWorkerProcesses(t); got != 0 {
 		t.Fatalf("held worker processes after cancellation = %d, want 0", got)
 	}
@@ -206,13 +222,17 @@ func assertCancelledAttemptGone(t *testing.T, d attemptDaemon, tmp string) {
 	}
 }
 
-// attemptIDOf reads the attempt ID that a journal row targets.
-func attemptIDOf(t *testing.T, row daemonActivityRow) string {
+// attemptIDOf reads the attempt ID from the first attempt.started row.
+// The attempt.qualified and attempt.refused rows target the word attempt, not an attempt ID.
+func attemptIDOf(t *testing.T, rows []daemonActivityRow) string {
 	t.Helper()
-	if row.Target == nil || *row.Target == "" {
-		t.Fatalf("row %s has no attempt target", row.ActionType)
+	for _, row := range rows {
+		if row.ActionType == daemon.EventAttemptStarted && row.Target != nil && *row.Target != "" {
+			return *row.Target
+		}
 	}
-	return *row.Target
+	t.Fatalf("no attempt.started row with an attempt ID in %v", actionsOf(rows))
+	return ""
 }
 
 // heldWorkerProcesses counts host processes that run the worker executable as a probe.
@@ -231,4 +251,220 @@ func heldWorkerProcesses(t *testing.T) int {
 		}
 	}
 	return count
+}
+
+const (
+	backendLostMarker = "backend-lost"
+	backendLostStderr = "Error: unable to connect to Podman socket"
+	backendLostExit   = 125
+	containerNameStem = "exaix-attempt-"
+)
+
+// TestLiveBackendLossStopsAdmission puts a Podman shim in the trusted program directory.
+// The shim runs the real Podman until a marker file exists, and then answers like a lost backend.
+func TestLiveBackendLossStopsAdmission(t *testing.T) {
+	image := strings.TrimSpace(os.Getenv(liveOCIImageEnv))
+	if image == "" {
+		return
+	}
+	if !hostHasRootlessPodman(t) {
+		t.Skip("backend loss needs rootless Podman")
+	}
+	held := buildTaggedPrograms(t, fakeOCITag+","+liveProbeTag, cgoDisabled)
+	marker := filepath.Join(shortTempDir(t), backendLostMarker)
+	writePodmanShim(t, held, marker)
+	t.Run("lost_before_admission", func(t *testing.T) {
+		tmp := shortTempDir(t)
+		t.Setenv("TMPDIR", tmp)
+		d := startLiveAttemptDaemon(t, held, shortTempDir(t))
+		defer d.stop()
+		setBackendLost(t, marker, true)
+		defer setBackendLost(t, marker, false)
+		refused := runLiveAttempt(t, d, image)
+		if !slices.Equal(actionsOf(d.attemptRows(t)), []string{daemon.EventAttemptRefused}) {
+			t.Fatalf("attempt rows = %v, want one attempt.refused", actionsOf(d.attemptRows(t)))
+		}
+		assertRefusedLost(t, refused)
+		assertNoAttemptLeft(t, d, tmp)
+	})
+	t.Run("lost_during_run", func(t *testing.T) {
+		lostDuringRun(t, held, marker, image)
+	})
+}
+
+// lostDuringRun loses the backend while a held worker runs, then restores it and runs again.
+func lostDuringRun(t *testing.T, held, marker, image string) {
+	t.Helper()
+	tmp := shortTempDir(t)
+	t.Setenv("TMPDIR", tmp)
+	root := shortTempDir(t)
+	d := startLiveAttemptDaemon(t, held, root)
+	t.Cleanup(func() { removeAttemptContainers(t, d) })
+	var stdout, stderr bytes.Buffer
+	client := startHeldAttempt(t, d, image, &stdout, &stderr)
+	awaitAttemptRow(t, d, 0, daemon.EventAttemptIPCDenied)
+	setBackendLost(t, marker, true)
+	interruptClient(t, client, &stdout)
+	awaitAttemptRow(t, d, 0, daemon.EventAttemptQuarantined)
+	first := d.attemptRows(t)
+	last := first[len(first)-1]
+	if !strings.Contains(last.Payload, daemon.AttemptReasonCleanupFailed) {
+		t.Fatalf("attempt.quarantined payload = %s, want cleanup_failed", last.Payload)
+	}
+	kept, err := filepath.Glob(filepath.Join(tmp, attemptDirGlob))
+	if err != nil || len(kept) != 1 {
+		t.Fatalf("kept attempt directories = %v (%v), want one", kept, err)
+	}
+	assertRefusedLost(t, runLiveAttempt(t, d, image))
+	setBackendLost(t, marker, false)
+	readmitHeldAttempt(t, d, image)
+	d.stop()
+	recoverQuarantinedAttempt(t, attemptIDOf(t, first), kept[0])
+	completeAfterRestart(t, root, image)
+	assertNoAttemptLeft(t, d, tmp)
+}
+
+// writePodmanShim writes a podman shim beside binary that runs the trusted Podman until marker exists.
+func writePodmanShim(t *testing.T, binary, marker string) {
+	t.Helper()
+	podman, found := oci.ResolveTrustedBinary(string(attempt.BackendPodman), oci.DefaultTrustedDirs())
+	if !found {
+		t.Fatal("no trusted podman")
+	}
+	script := fmt.Sprintf("#!/bin/sh\nif [ -e %q ]; then\n  echo %q >&2\n  exit %d\nfi\nexec %q \"$@\"\n",
+		marker, backendLostStderr, backendLostExit, podman)
+	shim := filepath.Join(filepath.Dir(binary), fakePodmanName)
+	if err := os.WriteFile(shim, []byte(script), fakeOCIDirMode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// setBackendLost creates or removes the shim marker.
+func setBackendLost(t *testing.T, marker string, lost bool) {
+	t.Helper()
+	if !lost {
+		if err := os.Remove(marker); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		return
+	}
+	if err := os.WriteFile(marker, nil, fakeOCIDirMode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// startLiveAttemptDaemon writes the resolver fixture under root and starts the daemon there.
+func startLiveAttemptDaemon(t *testing.T, binary, root string) attemptDaemon {
+	t.Helper()
+	writeResolverFixture(t, filepath.Join(root, "Blueprints"))
+	return startAttemptDaemonAt(t, binary, root)
+}
+
+// runLiveAttempt runs one probe attempt to its answer.
+func runLiveAttempt(t *testing.T, d attemptDaemon, image string) attemptRunJSON {
+	t.Helper()
+	return decodeAttemptRunJSON(t, d.run(t, "--image", image, "--task", "probe", "--role", resolverRole,
+		"--lang", "go", "-o", "json"))
+}
+
+// assertRefusedLost checks the refusal of an attempt on a lost backend.
+func assertRefusedLost(t *testing.T, out attemptRunJSON) {
+	t.Helper()
+	if out.Category != daemon.AttemptCategoryRefused || out.Reason != attempt.ReasonUnsupportedProfile {
+		t.Fatalf("attempt run = %+v, want refused unsupported_profile", out)
+	}
+}
+
+// interruptClient sends an interrupt to exactl and waits for its exit.
+func interruptClient(t *testing.T, client *exec.Cmd, stdout *bytes.Buffer) {
+	t.Helper()
+	if err := client.Process.Signal(os.Interrupt); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Wait(); err == nil {
+		t.Fatalf("interrupted client exited 0, stdout %q", stdout.String())
+	}
+}
+
+// readmitHeldAttempt shows that a restored backend admits a new attempt, and then cancels it.
+func readmitHeldAttempt(t *testing.T, d attemptDaemon, image string) {
+	t.Helper()
+	since := len(readDaemonActivityRows(t, d.journal))
+	var stdout, stderr bytes.Buffer
+	client := startHeldAttempt(t, d, image, &stdout, &stderr)
+	awaitAttemptRow(t, d, since, daemon.EventAttemptIPCDenied)
+	interruptClient(t, client, &stdout)
+	awaitAttemptRow(t, d, since, daemon.EventAttemptFinished)
+	rows := d.attemptRows(t)
+	if last := rows[len(rows)-1]; !strings.Contains(last.Payload, `"category":"cancelled"`) {
+		t.Fatalf("readmitted attempt ended %+v, want cancelled", last)
+	}
+}
+
+// recoverQuarantinedAttempt follows the guide: force-remove the container, then the kept directory.
+func recoverQuarantinedAttempt(t *testing.T, attemptID, kept string) {
+	t.Helper()
+	podman, _ := oci.ResolveTrustedBinary(string(attempt.BackendPodman), oci.DefaultTrustedDirs())
+	// #nosec G204 -- The binary resolves from the trusted system directories.
+	remove := exec.CommandContext(t.Context(), podman, "rm", "-f", containerNameStem+attemptID)
+	if out, err := remove.CombinedOutput(); err != nil {
+		t.Fatalf("podman rm -f: %v\n%s", err, out)
+	}
+	for _, command := range documentedRecoveryCommands() {
+		argv := strings.Fields(strings.ReplaceAll(command, keptDirPlaceholder, kept))
+		// #nosec G204 -- The commands are the documented recovery commands.
+		if out, err := exec.CommandContext(t.Context(), argv[0], argv[1:]...).CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v\n%s", command, err, out)
+		}
+	}
+}
+
+// completeAfterRestart starts a normal build on the same root and runs one attempt to completion.
+func completeAfterRestart(t *testing.T, root, image string) {
+	t.Helper()
+	d := startAttemptDaemonAt(t, buildBinary(t), root)
+	defer d.stop()
+	out := runLiveAttempt(t, d, image)
+	if out.Category != daemon.AttemptCategoryCompleted || out.StagedFiles != 1 {
+		t.Fatalf("attempt after restore = %+v, want completed", out)
+	}
+	if verify := runExactl(t, d.binary, "log", "verify", "--db", d.journal); verify.code != wantOK {
+		t.Fatalf("log verify = %+v", verify)
+	}
+}
+
+// assertNoAttemptLeft checks that no attempt container or directory remains.
+func assertNoAttemptLeft(t *testing.T, d attemptDaemon, tmp string) {
+	t.Helper()
+	for _, row := range d.attemptRows(t) {
+		if row.ActionType == daemon.EventAttemptStarted {
+			assertNoLeftoverAttemptContainers(t, string(attempt.BackendPodman),
+				[]attempt.CheckResult{{AttemptID: *row.Target}})
+		}
+	}
+	left, err := filepath.Glob(filepath.Join(tmp, attemptDirGlob))
+	if err != nil || len(left) != 0 {
+		t.Fatalf("attempt directories left = %v (%v), want none", left, err)
+	}
+}
+
+// removeAttemptContainers force-removes the containers of every journaled attempt, so a failed run leaves none.
+func removeAttemptContainers(t *testing.T, d attemptDaemon) {
+	t.Helper()
+	for _, row := range readDaemonActivityRows(t, d.journal) {
+		if row.ActionType == daemon.EventAttemptStarted && row.Target != nil {
+			removeContainer(t, containerNameStem+*row.Target)
+		}
+	}
+}
+
+// removeContainer force-removes one container with the trusted Podman.
+func removeContainer(t *testing.T, name string) {
+	t.Helper()
+	podman, found := oci.ResolveTrustedBinary(string(attempt.BackendPodman), oci.DefaultTrustedDirs())
+	if !found {
+		t.Fatal("no trusted podman")
+	}
+	// #nosec G204 -- The binary resolves from the trusted system directories.
+	_ = exec.CommandContext(context.WithoutCancel(t.Context()), podman, "rm", "-f", "--ignore", name).Run()
 }
