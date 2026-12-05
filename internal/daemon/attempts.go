@@ -273,6 +273,11 @@ func NewAttemptCoordinator(startup Startup) (*AttemptCoordinator, error) {
 	}, nil
 }
 
+// inFlight reports whether an attempt holds a slot.
+func (c *AttemptCoordinator) inFlight() bool {
+	return len(c.slots) > 0
+}
+
 // attemptRun carries the identity and the trace of one Run call.
 type attemptRun struct {
 	req       AttemptRunRequest

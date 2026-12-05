@@ -25,6 +25,7 @@ const (
 	fakePodmanName    = "podman"
 	fakeWorkerRuns    = "worker-runs"
 	fakeTamperSwitch  = "tamper"
+	fakeHangSwitch    = "hang"
 	fakeOCIDirMode    = 0o700
 	cgoDisabled       = "0"
 	cgoEnabled        = "1"
@@ -33,6 +34,7 @@ const (
 
 // fakePodmanScript passes every qualification probe by matching the probe script text.
 // As the worker it records the run, plants a link in /staging when the tamper switch exists, and exits 1.
+// The hang switch makes the worker wait until the daemon cancels it.
 const fakePodmanScript = `#!/bin/sh
 PATH=/usr/bin:/bin
 export PATH
@@ -63,6 +65,7 @@ case "$*" in
 		esac
 	done
 	if [ -f "$dir/tamper" ]; then ln -s /etc/passwd "$staging/escape"; fi
+	if [ -f "$dir/hang" ]; then exec sleep 60; fi
 	exit 1 ;;
 *exaix-ro-probe*) exit 1 ;;
 */dev/tcp/*) exit 1 ;;
@@ -518,5 +521,46 @@ func TestAttemptRunRefusedWithDynamicExecutable(t *testing.T) {
 	out := decodeAttemptRunJSON(t, got)
 	if got.code != exitFailure || out.Reason != daemon.AttemptReasonIsolationUnavailable || d.workerRuns(t) != 0 {
 		t.Fatalf("attempt run = %+v (%+v), want refused worker_isolation_unavailable and no worker", got, out)
+	}
+}
+
+func TestDaemonStopCancelsRunningAttempt(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	binary := buildFakeOCIBinary(t)
+	dir := filepath.Dir(binary)
+	for name, data := range map[string]string{fakePodmanName: fakePodmanScript, fakeHangSwitch: ""} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), fakeOCIDirMode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := startAttemptDaemonAt(t, binary, shortTempDir(t))
+	var stdout, stderr bytes.Buffer
+	client := exec.CommandContext(t.Context(), controllerBinary(binary),
+		"attempt", "run", "--config", d.config, "--image", attemptRunImage, "--timeout", "60s", "-o", "json")
+	client.Stdout, client.Stderr = &stdout, &stderr
+	if err := client.Start(); err != nil {
+		t.Fatal(err)
+	}
+	started := runExactl(t, binary, "log", "wait", "--db", d.journal, "--event", daemon.EventAttemptStarted,
+		"--since-rowid", "0", "--timeout", "10")
+	if started.code != wantOK {
+		t.Fatalf("attempt.started wait: %+v", started)
+	}
+	d.stop()
+	_ = client.Wait()
+	out := decodeAttemptRunJSON(t, result{stdout: stdout.String(), stderr: stderr.String()})
+	if out.Category != daemon.AttemptCategoryCancelled || out.KeptDir != "" {
+		t.Fatalf("attempt run = %+v (stderr %q), want cancelled", out, stderr.String())
+	}
+	want := []string{daemon.EventAttemptQualified, daemon.EventAttemptStarted, daemon.EventAttemptFinished}
+	rows := d.attemptRows(t)
+	assertAttemptRows(t, rows, want, out)
+	if !strings.Contains(rows[len(rows)-1].Payload, `"category":"cancelled"`) {
+		t.Fatalf("attempt.finished payload = %s, want category cancelled", rows[len(rows)-1].Payload)
+	}
+	left, err := filepath.Glob(filepath.Join(tmp, "exaix-attempt-*"))
+	if err != nil || len(left) != 0 {
+		t.Fatalf("attempt directories left = %v (%v), want none", left, err)
 	}
 }

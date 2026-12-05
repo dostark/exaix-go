@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l1"
 )
 
@@ -298,11 +299,16 @@ func (s *service) finishLifecycle(
 	return reason, runErr
 }
 
+// drainLimit adds the attempt cleanup budget while an attempt runs, so the attempt can journal its final row.
 func (s *service) drainLimit() time.Duration {
+	limit := defaultDrainLimit
 	if s.startup.DrainLimit > 0 {
-		return s.startup.DrainLimit
+		limit = s.startup.DrainLimit
 	}
-	return defaultDrainLimit
+	if s.attempts != nil && s.attempts.inFlight() {
+		limit += attempt.DefaultCleanupTimeout
+	}
+	return limit
 }
 
 func drainWatcher(ctx context.Context, cancel context.CancelFunc, errCh <-chan error) (bool, error) {

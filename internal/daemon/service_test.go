@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l1"
 )
 
@@ -97,5 +98,22 @@ func TestAbortStartEnforcesDrainLimit(t *testing.T) {
 		}
 	case <-timeoutCtx.Done():
 		t.Fatal("abortStart hung past DrainLimit")
+	}
+}
+
+func TestStopDrainCoversAttemptCleanup(t *testing.T) {
+	const limit = 50 * time.Millisecond
+	coordinator := &AttemptCoordinator{slots: make(chan struct{}, MaxConcurrentAttempts)}
+	svc := &service{startup: Startup{DrainLimit: limit}, attempts: coordinator}
+	if got := svc.drainLimit(); got != limit {
+		t.Fatalf("idle drain = %v, want %v", got, limit)
+	}
+	coordinator.slots <- struct{}{}
+	if got := svc.drainLimit(); got != limit+attempt.DefaultCleanupTimeout {
+		t.Fatalf("drain with an attempt in flight = %v, want %v", got, limit+attempt.DefaultCleanupTimeout)
+	}
+	<-coordinator.slots
+	if got := svc.drainLimit(); got != limit {
+		t.Fatalf("drain after the attempt = %v, want %v", got, limit)
 	}
 }
