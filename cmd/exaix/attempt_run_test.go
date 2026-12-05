@@ -414,11 +414,37 @@ func documentedRecoveryCommands() []string {
 	}
 }
 
+// documentedStaticBuild is the build line that the README and the attempt guide give for program.
+func documentedStaticBuild(program string) string {
+	return "CGO_ENABLED=0 go build -o " + program + " ./cmd/exaix"
+}
+
+// orphanAttemptDirs selects the attempt directories in the system temporary directory.
+const orphanAttemptDirs = `find "${TMPDIR:-/tmp}" -maxdepth 1 -type d -name 'exaix-attempt-*'`
+
+// documentedOrphanCommands list, unlock and remove the attempt directories that a stopped daemon left.
+func documentedOrphanCommands() []string {
+	return []string{
+		orphanAttemptDirs,
+		orphanAttemptDirs + " -exec chmod -R u+rwX {} +",
+		orphanAttemptDirs + " -exec rm -rf {} +",
+	}
+}
+
 func TestAttemptRunDocumentedCommands(t *testing.T) {
+	readme, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
+	if err != nil {
+		t.Fatalf("read README.md: %v", err)
+	}
+	builds := []string{documentedStaticBuild(runtimeProgram), documentedStaticBuild(controllerProgram)}
+	assertContainsAll(t, "README.md", string(readme), builds)
 	docBytes, err := os.ReadFile(filepath.Join("..", "..", "docs", "attempt-isolation.md"))
 	if err != nil {
 		t.Fatalf("read docs/attempt-isolation.md: %v", err)
 	}
+	assertContainsAll(t, "docs/attempt-isolation.md", string(docBytes), slices.Concat(builds, []string{
+		attemptReasonNotStatic, recordAttemptsUnavailable, "`ipc_denied`", daemon.RecordAttemptReleaseFailed,
+	}, documentedOrphanCommands()))
 	refusedLine := attemptRunErrPrefix + daemon.AttemptCategoryRefused + ": " + daemon.AttemptReasonIsolationUnavailable
 	quarantinedLine := attemptRunErrPrefix + daemon.AttemptCategoryQuarantined + ": " +
 		daemon.AttemptReasonStagingViolation
@@ -458,6 +484,60 @@ func TestAttemptRunDocumentedCommands(t *testing.T) {
 	t.Run("documented quarantine recovery", func(t *testing.T) {
 		replayQuarantineRecovery(t, quarantinedLine)
 	})
+	t.Run("documented static build", replayStaticBuild)
+	t.Run("documented orphan cleanup", replayOrphanCleanup)
+}
+
+// replayStaticBuild runs the documented build line into a temporary directory and checks the result is static.
+func replayStaticBuild(t *testing.T) {
+	out := filepath.Join(t.TempDir(), runtimeProgram)
+	line := strings.Replace(documentedStaticBuild(runtimeProgram), "-o "+runtimeProgram, "-o "+out, 1)
+	build := exec.CommandContext(t.Context(), "sh", "-c", line)
+	build.Dir = filepath.Join("..", "..")
+	build.Env = append(os.Environ(), "GOWORK=off")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v\n%s", line, err, output)
+	}
+	if !staticExecutable(out) {
+		t.Fatalf("%s built a dynamically linked program", line)
+	}
+}
+
+// replayOrphanCleanup runs the documented cleanup on a temporary directory with one locked orphan.
+func replayOrphanCleanup(t *testing.T) {
+	tmp := t.TempDir()
+	orphan := filepath.Join(tmp, "exaix-attempt-1234567890")
+	other := filepath.Join(tmp, "other")
+	for _, dir := range []string{filepath.Join(orphan, "assets"), other} {
+		if err := os.MkdirAll(dir, fakeOCIDirMode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(filepath.Join(orphan, "assets"), probeReadOnlyMode); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { removeKeptAttempt(t, orphan) })
+	var listed string
+	for _, command := range documentedOrphanCommands() {
+		run := exec.CommandContext(t.Context(), "sh", "-c", command)
+		run.Env = append(os.Environ(), "TMPDIR="+tmp)
+		out, err := run.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", command, err, out)
+		}
+		if listed == "" {
+			listed = string(out)
+		}
+	}
+	if listed != orphan+"\n" {
+		t.Fatalf("listed %q, want only the orphan %q", listed, orphan)
+	}
+	if _, err := os.Lstat(orphan); !os.IsNotExist(err) {
+		t.Fatalf("orphan after cleanup: %v", err)
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Fatalf("other directory after cleanup: %v", err)
+	}
 }
 
 // replayQuarantineRecovery quarantines one attempt, then runs the documented recovery commands on its Kept: path.

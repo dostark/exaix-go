@@ -126,6 +126,15 @@ exactl attempt run --image <ref@sha256:...> [--task probe] [--role <name>] [--la
 
 `attempt run` needs a running daemon (`exaix daemon`). It sends one `attempt.run` request over `daemon.sock` and waits for the result. The daemon runs one attempt at a time.
 
+The daemon mounts its own executable into the container as the worker program, and the container has no C library. Build both programs statically:
+
+```bash
+CGO_ENABLED=0 go build -o exaix ./cmd/exaix
+CGO_ENABLED=0 go build -o exactl ./cmd/exaix
+```
+
+A dynamically linked daemon logs `daemon.attempts.unavailable` with reason `executable_not_static` at startup. `daemon status` then shows `worker_isolation=unavailable`, and every attempt is refused with `worker_isolation_unavailable`.
+
 | Flag | Default | Rules |
 | --- | --- | --- |
 | `--image` | required | Digest-pinned OCI image reference (`<repo>@sha256:<64 hex>`). Pre-load it, because the worker runs with `--pull=never`. |
@@ -137,6 +146,8 @@ exactl attempt run --image <ref@sha256:...> [--task probe] [--role <name>] [--la
 | `-o`, `--output` | `text` | `text` or `json`. |
 
 The daemon attests the host profile first. It then qualifies the image once per digest and keeps up to 8 qualified digests until it restarts. The control exchange allows the qualification budget (120 s), the attempt timeout, the cleanup timeout (10 s) and a 10 s margin. Closing the command, for example with Ctrl-C, cancels the attempt.
+
+`exactl daemon stop` or a signal also cancels a running attempt. While an attempt runs, the daemon extends its 10 s stop drain by the 10 s cleanup timeout. The attempt then removes its container and directory and journals `attempt.finished` with `cancelled` before the daemon exits.
 
 ### Result
 
@@ -150,7 +161,9 @@ Staged: 1 files, 64 bytes
 Trace: 1d7e5b3a-8f2c-4a9e-b6d1-0c4f7e2a9b85
 ```
 
-JSON output has the keys `attempt_id`, `category`, `reason`, `staged_files`, `staged_bytes`, `kept_dir` (only for `quarantined`) and `trace_id`. Every journal row of the attempt carries the same trace ID.
+JSON output has the keys `attempt_id`, `category`, `reason`, `staged_files`, `staged_bytes`, `kept_dir` (only for `quarantined`) and `trace_id`. Every journal row of the attempt carries the same trace ID. Every refusal journals one `attempt.refused` row, also on a daemon without attempt support.
+
+The daemon answers `completed` only after the journal acknowledges the `attempt.finished` row. When that append fails, the attempt answers `failed` with `journal_unavailable`.
 
 | Category | Reasons | Meaning |
 | --- | --- | --- |
@@ -215,7 +228,7 @@ The worker never sees the workspace, the runtime directory, `daemon.sock`, `jour
 
 ### Worker channel
 
-Each attempt has its own Unix socket, `worker.sock`, in its own `ipc` directory with mode `0600`. Every request carries the attempt token from `EXA_ATTEMPT_TOKEN`. A request with a missing or wrong token gets `unauthorized`, and the daemon journals an `attempt.ipc.denied` row. A token from another attempt is wrong for this socket, so one worker cannot reach another attempt. The channel accepts only `ping` and `report_result`, one line of at most 16 KiB per request, at most 4 connections at once, and a 5 s I/O deadline. The daemon closes the socket before it checks the container removal.
+Each attempt has its own Unix socket, `worker.sock`, in its own `ipc` directory with mode `0600`. Every request carries the attempt token from `EXA_ATTEMPT_TOKEN`. A request with a missing or wrong token gets `unauthorized`. The daemon journals the first 16 denials of an attempt as `attempt.ipc.denied` rows. The `attempt.finished` or `attempt.quarantined` row reports the full count in `ipc_denied`, so a worker cannot grow the journal without a limit. A token from another attempt is wrong for this socket, so one worker cannot reach another attempt. The channel accepts only `ping` and `report_result`, one line of at most 16 KiB per request, at most 4 connections at once, and a 5 s I/O deadline. The daemon closes the socket before it checks the container removal.
 
 ### Blueprints and skills
 
@@ -229,7 +242,7 @@ After the worker exits, the daemon confirms the container removal and then inspe
 
 ### Worker probe
 
-`exaix agent probe` is the worker program of the `probe` task. It runs only inside the container. It sends a `ping` with a changed token and expects `unauthorized`, sends a `ping` with the real token, and fails when a `daemon.sock` or `journal.db` file is visible in its mounts. It then digests every file in `/assets`, checks that `/assets` refuses writes, sends the digests in `report_result` and writes `/staging/probe.json`. The daemon completes the attempt only when the digests equal the staged assets.
+`exaix agent probe` is the worker program of the `probe` task. It runs only inside the container. It sends a `ping` with a changed token and expects `unauthorized`, sends a `ping` with the real token, and fails when a `daemon.sock` or `journal.db` file is visible in its mounts. It then digests every file in `/assets` and checks that `/assets` is a read-only mount in `/proc/self/mountinfo` and refuses writes. It sends the digests in `report_result` and writes `/staging/probe.json`. The daemon completes the attempt only when the digests equal the staged assets.
 
 ## Quarantine recovery
 
@@ -291,4 +304,18 @@ attempt run error: quarantined: staging_violation
 
    ```bash
    exactl log verify --db ./.exa/journal.db
+   ```
+
+### Cleaning up after a daemon crash
+
+A daemon that stops normally removes every attempt directory. When a removal fails, the daemon logs `attempt.release.failed` with the attempt and trace IDs. A daemon that crashed or was killed during an attempt can leave an `exaix-attempt-*` directory in the system temporary directory, and a container.
+
+1. Confirm that no daemon runs: `exactl daemon status` prints `Status: Stopped`. A running daemon owns the attempt directories that exist.
+1. Remove the left containers with the [Quarantine recovery](#quarantine-recovery) commands.
+1. List the left attempt directories, give the owner write access, then remove them:
+
+   ```bash
+   find "${TMPDIR:-/tmp}" -maxdepth 1 -type d -name 'exaix-attempt-*'
+   find "${TMPDIR:-/tmp}" -maxdepth 1 -type d -name 'exaix-attempt-*' -exec chmod -R u+rwX {} +
+   find "${TMPDIR:-/tmp}" -maxdepth 1 -type d -name 'exaix-attempt-*' -exec rm -rf {} +
    ```

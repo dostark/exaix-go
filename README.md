@@ -15,11 +15,12 @@ validator.
 ## Commands
 
 `cmd/exaix` builds two programs, and the program name selects the commands. `exaix` runs the
-daemon. `exactl` is the controller. Build both from the module root:
+daemon. `exactl` is the controller. Build both from the module root. The daemon mounts its own
+executable into each attempt container, so build it statically with `CGO_ENABLED=0`:
 
 ```bash
-go build -o exaix ./cmd/exaix
-go build -o exactl ./cmd/exaix
+CGO_ENABLED=0 go build -o exaix ./cmd/exaix
+CGO_ENABLED=0 go build -o exactl ./cmd/exaix
 ```
 
 - `exaix daemon [--config <path>]` runs the foreground Linux workspace daemon. [Daemon guide](docs/daemon.md) lists profile controls, files, readiness, refusals and recovery.
