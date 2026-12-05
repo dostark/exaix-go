@@ -531,3 +531,46 @@ func TestAttemptCoordinatorCancelsOnContextDone(t *testing.T) {
 		t.Fatalf("finished payload = %v", body)
 	}
 }
+
+func TestAttemptHandlerBoundsDeniedRows(t *testing.T) {
+	const refusals = 100
+	h := newHarness(t)
+	report := goodReport()
+	h.channels.script = func(ctx context.Context, wh daemon.WorkerHandler) {
+		reportScript(&report)(ctx, wh)
+		for range refusals {
+			wh.Refused(ctx, attempt.IPCRefusal{Op: attempt.IPCOpPing, Reason: attempt.IPCReasonUnauthorized})
+		}
+	}
+	resp := h.coord.Run(t.Context(), probeRequest(attemptImage))
+	if resp.Category != daemon.AttemptCategoryCompleted {
+		t.Fatalf("response = %+v, want completed", resp)
+	}
+	denied := 0
+	for _, action := range h.journal.actions() {
+		if action == daemon.EventAttemptIPCDenied {
+			denied++
+		}
+	}
+	if denied != daemon.MaxIPCDeniedRows {
+		t.Fatalf("journaled %d attempt.ipc.denied rows, want %d", denied, daemon.MaxIPCDeniedRows)
+	}
+	finished := h.journal.payload(t, daemon.EventAttemptFinished)
+	if finished["ipc_denied"] != float64(refusals) {
+		t.Fatalf("finished payload = %v, want ipc_denied %d", finished, refusals)
+	}
+
+	tampered := newHarness(t)
+	tampered.workspaces.report = attempt.StagingReport{
+		Quarantined: true, Violations: []string{attempt.StagingViolationSymlink},
+	}
+	tampered.channels.script = h.channels.script
+	if resp := tampered.coord.Run(t.Context(), probeRequest(attemptImage)); resp.Category !=
+		daemon.AttemptCategoryQuarantined {
+		t.Fatalf("response = %+v, want quarantined", resp)
+	}
+	if quarantined := tampered.journal.payload(t, daemon.EventAttemptQuarantined); quarantined["ipc_denied"] !=
+		float64(refusals) {
+		t.Fatalf("quarantined payload = %v, want ipc_denied %d", quarantined, refusals)
+	}
+}

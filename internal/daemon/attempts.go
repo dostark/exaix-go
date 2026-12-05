@@ -26,6 +26,8 @@ const (
 	EventAttemptFinished = "attempt.finished"
 	// EventAttemptQuarantined records an attempt whose directory is kept for the operator.
 	EventAttemptQuarantined = "attempt.quarantined"
+	// MaxIPCDeniedRows bounds the attempt.ipc.denied rows of one attempt. The terminal row counts every denial.
+	MaxIPCDeniedRows = 16
 	// RecordAttemptJournalFailed names the log record of a failed attempt journal append.
 	RecordAttemptJournalFailed = "attempt.journal.failed"
 
@@ -223,12 +225,14 @@ type attemptFinishedPayload struct {
 	ExitCode    int    `json:"exit_code"`
 	StagedFiles int    `json:"staged_files"`
 	StagedBytes int64  `json:"staged_bytes"`
+	IPCDenied   int    `json:"ipc_denied"`
 }
 
 type attemptQuarantinedPayload struct {
 	AttemptID  string   `json:"attempt_id"`
 	Reason     string   `json:"reason"`
 	Violations []string `json:"violations"`
+	IPCDenied  int      `json:"ipc_denied"`
 }
 
 // AttemptControlDeadline bounds one attempt.run exchange: qualification, the attempt, cleanup and a margin.
@@ -273,6 +277,7 @@ type attemptRun struct {
 	traceID   string
 	attemptID string
 	assets    AttemptAssets
+	ipcDenied int
 }
 
 // Run executes one attempt and always answers. Every row of the attempt carries one trace ID.
@@ -390,6 +395,7 @@ func (c *AttemptCoordinator) launch(ctx context.Context, run *attemptRun) Attemp
 	}
 	handler := &attemptHandler{coordinator: c, run: run}
 	outcome, runErr := c.runWorker(ctx, run, ws, ch, handler)
+	run.ipcDenied = handler.deniedCount()
 	return c.judge(ctx, run, ws, outcome, runErr, handler.result())
 }
 
@@ -464,7 +470,7 @@ func (c *AttemptCoordinator) judge(
 	}
 	c.journal(cleanupCtx, run, EventAttemptFinished, attemptFinishedPayload{
 		AttemptID: run.attemptID, Category: category, ExitCode: outcome.ExitCode,
-		StagedFiles: resp.StagedFiles, StagedBytes: resp.StagedBytes,
+		StagedFiles: resp.StagedFiles, StagedBytes: resp.StagedBytes, IPCDenied: run.ipcDenied,
 	})
 	_, _ = ws.Release(false)
 	return resp
@@ -513,7 +519,7 @@ func (c *AttemptCoordinator) quarantine(
 		violations = []string{}
 	}
 	c.journal(ctx, run, EventAttemptQuarantined, attemptQuarantinedPayload{
-		AttemptID: run.attemptID, Reason: reason, Violations: violations,
+		AttemptID: run.attemptID, Reason: reason, Violations: violations, IPCDenied: run.ipcDenied,
 	})
 	resp := run.response(AttemptCategoryQuarantined, reason)
 	resp.KeptDir, _ = ws.Release(true)
@@ -542,12 +548,13 @@ func (c *AttemptCoordinator) appendRow(ctx context.Context, run *attemptRun, act
 	return err
 }
 
-// attemptHandler answers one attempt's worker. It keeps the first report and journals every refusal.
+// attemptHandler answers one attempt's worker. It keeps the first report and counts every refusal.
 type attemptHandler struct {
 	coordinator *AttemptCoordinator
 	run         *attemptRun
 	mu          sync.Mutex
 	report      *attempt.WorkerReport
+	denied      int
 }
 
 func (h *attemptHandler) Ping(context.Context) error { return nil }
@@ -562,10 +569,24 @@ func (h *attemptHandler) ReportResult(_ context.Context, r attempt.WorkerReport)
 	return nil
 }
 
+// Refused journals the first MaxIPCDeniedRows denials of the attempt.
 func (h *attemptHandler) Refused(ctx context.Context, r attempt.IPCRefusal) {
+	h.mu.Lock()
+	h.denied++
+	journaled := h.denied <= MaxIPCDeniedRows
+	h.mu.Unlock()
+	if !journaled {
+		return
+	}
 	h.coordinator.journal(ctx, h.run, EventAttemptIPCDenied, attemptIPCDeniedPayload{
 		AttemptID: h.run.attemptID, Op: r.Op, Reason: r.Reason,
 	})
+}
+
+func (h *attemptHandler) deniedCount() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.denied
 }
 
 func (h *attemptHandler) result() *attempt.WorkerReport {
