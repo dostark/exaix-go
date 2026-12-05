@@ -202,6 +202,7 @@ type service struct {
 	caps         ProfileCapabilities
 	operatorStop chan struct{}
 	stopOnce     sync.Once
+	attempts     *AttemptCoordinator
 }
 
 // Run executes the foreground daemon lifecycle until ctx is canceled or a fatal error occurs.
@@ -217,6 +218,15 @@ func Run(ctx context.Context, startup Startup) (StopReason, error) {
 	if startup.Portal != nil {
 		caps.PortalBroker = ControlEnabled
 	}
+	var attempts *AttemptCoordinator
+	if startup.Attempts != nil {
+		coordinator, err := NewAttemptCoordinator(startup)
+		if err != nil {
+			return "", ErrInvalidStartup
+		}
+		attempts = coordinator
+		caps.WorkerIsolation = ControlEnabled
+	}
 	svc := &service{
 		state:        StateStarting,
 		startedAt:    startup.Clock().UTC(),
@@ -224,6 +234,7 @@ func Run(ctx context.Context, startup Startup) (StopReason, error) {
 		logger:       logger,
 		caps:         caps,
 		operatorStop: make(chan struct{}),
+		attempts:     attempts,
 	}
 	if err := startJournal(ctx, startup, svc.caps); err != nil {
 		if ctx.Err() != nil {
@@ -516,6 +527,8 @@ func (s *service) HandleControl(ctx context.Context, req ControlRequest) Control
 			return refusal
 		}
 		return s.startup.Portal.HandlePortal(ctx, req)
+	case ControlOpAttemptRun:
+		return s.handleAttemptRun(ctx, req)
 	default:
 		return ControlResponse{Version: ControlProtocolVersion, OK: false, Reason: ControlReasonBadRequest}
 	}

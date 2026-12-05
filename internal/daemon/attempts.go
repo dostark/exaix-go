@@ -116,14 +116,21 @@ type AttemptWorkspace interface {
 	Release(keep bool) (keptDir string, err error)
 }
 
+// AttemptIdentity names one attempt, its trace and its worker token.
+type AttemptIdentity struct {
+	AttemptID string
+	TraceID   string
+	Token     string
+}
+
 // AttemptWorkspaces prepares per-attempt directories.
 type AttemptWorkspaces interface {
-	Prepare(ctx context.Context, attemptID, token string, assets AttemptAssets) (AttemptWorkspace, error)
+	Prepare(ctx context.Context, identity AttemptIdentity, assets AttemptAssets) (AttemptWorkspace, error)
 }
 
 // AttemptChannels opens the worker socket of one attempt.
 type AttemptChannels interface {
-	Open(ctx context.Context, ws AttemptWorkspace, attemptID, token string) (AttemptChannel, error)
+	Open(ctx context.Context, ws AttemptWorkspace, identity AttemptIdentity) (AttemptChannel, error)
 }
 
 // AttemptChannel serves one attempt's worker socket.
@@ -148,13 +155,26 @@ type AttemptSeams struct {
 	NewToken   func() (string, error)
 }
 
-// AttemptRunRequest is one attempt.run request. A zero Timeout means attempt.DefaultAttemptTimeout.
+// AttemptRunRequest is the attempt object of one attempt.run request. A zero TimeoutMS means the default timeout.
 type AttemptRunRequest struct {
-	Image   string                  `json:"image"`
-	Task    string                  `json:"task"`
-	Role    string                  `json:"role,omitempty"`
-	Lang    attempt.AttemptLanguage `json:"lang,omitempty"`
-	Timeout time.Duration           `json:"-"`
+	Image     string                  `json:"image"`
+	Task      string                  `json:"task"`
+	Role      string                  `json:"role,omitempty"`
+	Lang      attempt.AttemptLanguage `json:"lang,omitempty"`
+	TimeoutMS int64                   `json:"timeout_ms,omitempty"`
+}
+
+// EffectiveTimeout returns the attempt timeout, or attempt.DefaultAttemptTimeout when TimeoutMS is zero.
+func (r AttemptRunRequest) EffectiveTimeout() time.Duration {
+	if r.TimeoutMS == 0 {
+		return attempt.DefaultAttemptTimeout
+	}
+	return time.Duration(r.TimeoutMS) * time.Millisecond
+}
+
+// ValidAttemptTimeoutMS reports whether a wire timeout is zero or within the attempt timeout bounds.
+func ValidAttemptTimeoutMS(ms int64) bool {
+	return ms == 0 || (ms >= attempt.MinAttemptTimeout.Milliseconds() && ms <= attempt.MaxAttemptTimeout.Milliseconds())
 }
 
 // AttemptRunResponse is the outcome of one attempt.run request. TraceID goes on the control response.
@@ -283,16 +303,13 @@ func (c *AttemptCoordinator) Run(ctx context.Context, req AttemptRunRequest) Att
 }
 
 func validAttemptRequest(req *AttemptRunRequest) bool {
-	if req.Timeout == 0 {
-		req.Timeout = attempt.DefaultAttemptTimeout
-	}
 	if req.Lang != "" {
 		if _, ok := attempt.AttemptLanguagePatterns(req.Lang); !ok {
 			return false
 		}
 	}
 	return attempt.ValidateImageDigest(req.Image) == nil && req.Task == AttemptTaskProbe &&
-		req.Timeout >= attempt.MinAttemptTimeout && req.Timeout <= attempt.MaxAttemptTimeout
+		ValidAttemptTimeoutMS(req.TimeoutMS)
 }
 
 func assetRefusalReason(err error) string {
@@ -353,14 +370,15 @@ func (c *AttemptCoordinator) launch(ctx context.Context, run *attemptRun) Attemp
 		return c.refuse(ctx, run, AttemptReasonIsolationUnavailable)
 	}
 	run.attemptID = attemptID
-	ws, err := c.seams.Workspaces.Prepare(ctx, attemptID, token, run.assets)
+	identity := AttemptIdentity{AttemptID: attemptID, TraceID: run.traceID, Token: token}
+	ws, err := c.seams.Workspaces.Prepare(ctx, identity, run.assets)
 	if err != nil {
 		if errors.Is(err, attempt.ErrAssetBudgetExceeded) {
 			return c.refuse(ctx, run, attempt.ReasonAssetBudgetExceeded)
 		}
 		return c.refuse(ctx, run, AttemptReasonIsolationUnavailable)
 	}
-	ch, err := c.seams.Channels.Open(ctx, ws, attemptID, token)
+	ch, err := c.seams.Channels.Open(ctx, ws, identity)
 	if err != nil {
 		_, _ = ws.Release(false)
 		return c.refuse(ctx, run, AttemptReasonIsolationUnavailable)
@@ -392,7 +410,8 @@ func (c *AttemptCoordinator) runWorker(
 		defer close(served)
 		_ = ch.Serve(serveCtx, handler)
 	}()
-	runCtx, cancelRun := context.WithTimeout(ctx, run.req.Timeout)
+	timeout := run.req.EffectiveTimeout()
+	runCtx, cancelRun := context.WithTimeout(ctx, timeout)
 	outcome, runErr := c.seams.Runtime.RunWorker(runCtx, attempt.WorkerRunSpec{
 		AttemptID:    run.attemptID,
 		ImageDigest:  run.req.Image,
@@ -402,7 +421,7 @@ func (c *AttemptCoordinator) runWorker(
 		MemoryLimit:  attempt.DefaultMemoryLimit,
 		CPUsLimit:    attempt.DefaultCPUsLimit,
 		NofileLimit:  attempt.DefaultNofileLimit,
-		Timeout:      run.req.Timeout,
+		Timeout:      timeout,
 		Mode:         attempt.WorkerModeSandboxed,
 		Mounts:       ws.Mounts(),
 		EnvFile:      ws.EnvFile(),

@@ -150,7 +150,6 @@ func runDaemonOwned(
 		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, err.Error())
 		return writeLine(stderr, daemonErrorPrefix+err.Error(), exitFailure)
 	}
-
 	defer func() { _ = portal.Close() }()
 
 	watcher, reqDirRel, err := openDaemonWatcher(root, startup)
@@ -180,6 +179,7 @@ func runDaemonOwned(
 		Journal:          store,
 		Control:          endpoint,
 		Portal:           portal,
+		Attempts:         openDaemonAttempts(root, startup, logger),
 		Watcher:          &daemonWatcherAdapter{inner: watcher},
 		RequestDirRel:    reqDirRel,
 		IsBusy:           func(err error) bool { return journalstore.KindOf(err) == journalstore.StoreBusy },

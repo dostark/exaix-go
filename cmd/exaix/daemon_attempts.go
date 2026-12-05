@@ -1,0 +1,342 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"path"
+	"path/filepath"
+	"time"
+
+	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/daemon"
+	"github.com/dostark/exaix-go/internal/platform"
+	"github.com/dostark/exaix-go/internal/platform/hostexec"
+	"github.com/dostark/exaix-go/internal/platform/oci"
+	"github.com/dostark/exaix-go/internal/platform/workeripc"
+)
+
+const (
+	recordAttemptsUnavailable = "daemon.attempts.unavailable"
+	attemptReasonNoPodman     = "no_trusted_podman"
+	attemptReasonHostEnv      = "host_env_invalid"
+	attemptFieldTraceID       = "trace_id"
+	attemptTokenBytes         = 32
+	attemptAgentsDir          = "Agents"
+	attemptSkillsDir          = "Skills"
+	attemptBlueprintsAsset    = "blueprints"
+	attemptSkillsAsset        = "skills"
+	attemptBlueprintExt       = ".md"
+	attemptSourceTenant       = "local"
+	attemptSourceGeneration   = 0
+)
+
+// errAttemptSkillInvalid refuses a Blueprint or skill file that cannot be staged.
+var errAttemptSkillInvalid = errors.New(attempt.ReasonSkillInvalid)
+
+// openDaemonAttempts builds the attempt seams over rootless Podman.
+// It returns nil when no trusted Podman binary exists, so attempt.run refuses with worker_isolation_unavailable.
+func openDaemonAttempts(root string, startup l1.StartupConfig, logger *slog.Logger) *daemon.AttemptSeams {
+	boot := ociBootEnvironment()
+	hostEnv, err := oci.BuildHostCLIEnv(boot)
+	if err != nil {
+		logger.Warn(recordAttemptsUnavailable, daemonFieldReason, attemptReasonHostEnv)
+		return nil
+	}
+	podman, found := oci.DiscoverTrustedBinaries(attemptTrustedDirs())[string(attempt.BackendPodman)]
+	if !found {
+		logger.Warn(recordAttemptsUnavailable, daemonFieldReason, attemptReasonNoPodman)
+		return nil
+	}
+	runner, err := hostexec.NewRunner(
+		l1.ProcessPolicy{Approved: []string{string(attempt.BackendPodman)}},
+		map[string]string{string(attempt.BackendPodman): podman},
+	)
+	if err != nil {
+		logger.Warn(recordAttemptsUnavailable, daemonFieldReason, err.Error())
+		return nil
+	}
+	adapter, err := oci.NewAdapter(runner, attempt.BackendPodman)
+	if err != nil {
+		logger.Warn(recordAttemptsUnavailable, daemonFieldReason, err.Error())
+		return nil
+	}
+	adapter.SetHostEnv(hostEnv)
+	adapter.SetLogger(logger)
+	return &daemon.AttemptSeams{
+		Runtime: &daemonWorkerRuntime{
+			adapter: adapter, logger: logger, activeSocket: discoverActiveSocketPath(boot),
+		},
+		Assets:     daemonAttemptAssets{blueprintsDir: workspacePath(root, startup.Config.Paths.Blueprints)},
+		Workspaces: daemonAttemptWorkspaces{logger: logger},
+		Channels:   daemonAttemptChannels{logger: logger},
+		NewToken:   newAttemptToken,
+	}
+}
+
+// workspacePath resolves a configured path against the workspace root unless it is absolute.
+func workspacePath(root, configured string) string {
+	if filepath.IsAbs(configured) {
+		return filepath.Clean(configured)
+	}
+	return filepath.Join(root, configured)
+}
+
+// newAttemptToken returns a 256-bit random token as 64 hex characters.
+func newAttemptToken() (string, error) {
+	var raw [attemptTokenBytes]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(raw[:]), nil
+}
+
+// daemonWorkerRuntime adapts the OCI adapter and qualification to the coordinator runtime seam.
+type daemonWorkerRuntime struct {
+	adapter      *oci.Adapter
+	logger       *slog.Logger
+	activeSocket string
+}
+
+func (r *daemonWorkerRuntime) Attest(ctx context.Context) (attempt.ProfileAttestation, error) {
+	return r.adapter.Attest(ctx, attempt.BackendPodman)
+}
+
+// Qualify runs the qualification probes with a fresh host sentinel file.
+// It sets no sentinel environment variable, because the daemon must not change its process environment.
+func (r *daemonWorkerRuntime) Qualify(ctx context.Context, imageDigest string) (attempt.QualificationReport, error) {
+	sentinel, cleanup, err := createHostSentinelFile()
+	if err != nil {
+		return attempt.QualificationReport{}, err
+	}
+	defer cleanup()
+	return attempt.Qualify(ctx, r.adapter, attempt.QualifyConfig{
+		Backend:          attempt.BackendPodman,
+		ImageDigest:      imageDigest,
+		Timeout:          attempt.DefaultQualifyTimeout,
+		Now:              time.Now,
+		NewID:            newUUIDv4,
+		Logger:           r.logger,
+		SentinelFilePath: sentinel,
+		ActiveSocketPath: r.activeSocket,
+	})
+}
+
+func (r *daemonWorkerRuntime) RunWorker(
+	ctx context.Context, spec attempt.WorkerRunSpec,
+) (attempt.AttemptOutcome, error) {
+	return r.adapter.RunWorker(ctx, spec)
+}
+
+func (r *daemonWorkerRuntime) VerifyRemoved(ctx context.Context, attemptID string) (bool, error) {
+	return r.adapter.VerifyRemoved(ctx, attemptID)
+}
+
+// daemonAttemptAssets loads one Blueprint by role and the selected skills from the Blueprints directory.
+type daemonAttemptAssets struct {
+	blueprintsDir string
+}
+
+// Resolve stages the role Blueprint at blueprints/<role>.md and each skill under skills/<name>/.
+// It opens the Blueprint and skill directories only when the request needs them.
+func (r daemonAttemptAssets) Resolve(
+	ctx context.Context, role string, lang attempt.AttemptLanguage,
+) (daemon.AttemptAssets, error) {
+	assets := daemon.AttemptAssets{Role: role, Files: map[string][]byte{}}
+	var defaults []string
+	if role != "" {
+		raw, defaultSkills, err := r.loadBlueprint(ctx, role)
+		if err != nil {
+			return daemon.AttemptAssets{}, err
+		}
+		assets.Blueprint = raw
+		assets.Files[path.Join(attemptBlueprintsAsset, role+attemptBlueprintExt)] = raw
+		defaults = defaultSkills
+	}
+	if len(defaults) > 0 || lang != "" {
+		skills, err := r.loadSkills(ctx, defaults, lang, assets.Files)
+		if err != nil {
+			return daemon.AttemptAssets{}, err
+		}
+		assets.Skills = skills
+	}
+	if err := attempt.CheckAssets(assets.Files, attempt.DefaultAssetPolicy()); err != nil {
+		return daemon.AttemptAssets{}, err
+	}
+	return assets, nil
+}
+
+func (r daemonAttemptAssets) loadBlueprint(
+	ctx context.Context, role string,
+) (raw []byte, defaultSkills []string, err error) {
+	source, err := platform.OpenAgentsSource(
+		filepath.Join(r.blueprintsDir, attemptAgentsDir), attemptSourceTenant, attemptSourceGeneration,
+	)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %w", errAttemptSkillInvalid, err)
+	}
+	defer func() { _ = source.Close() }()
+	loaded, err := l1.LoadBlueprint(ctx, source, role, "")
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %w", errAttemptSkillInvalid, err)
+	}
+	raw, err = source.ReadBlueprint(ctx, role)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %w", errAttemptSkillInvalid, err)
+	}
+	return raw, loaded.Frontmatter.DefaultSkills.Value, nil
+}
+
+// loadSkills selects the skills and adds each SKILL.md and its optional sidecar to files.
+func (r daemonAttemptAssets) loadSkills(
+	ctx context.Context, defaults []string, lang attempt.AttemptLanguage, files map[string][]byte,
+) ([]string, error) {
+	source, err := platform.OpenSkillSource(
+		filepath.Join(r.blueprintsDir, attemptSkillsDir), attemptSourceTenant, attemptSourceGeneration,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", attempt.ErrSkillMissing, err)
+	}
+	defer func() { _ = source.Close() }()
+	catalog, sidecars, err := readSkillCatalog(ctx, source, lang != "")
+	if err != nil {
+		return nil, err
+	}
+	selected, err := attempt.SelectAttemptSkills(defaults, catalog, lang)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range selected {
+		if err := stageSkill(ctx, source, name, sidecars, files); err != nil {
+			return nil, err
+		}
+	}
+	return selected, nil
+}
+
+// readSkillCatalog lists the skills. With withSidecars it also decodes every sidecar for its file patterns.
+func readSkillCatalog(
+	ctx context.Context, source *platform.SkillSource, withSidecars bool,
+) ([]attempt.SkillCatalogEntry, map[string][]byte, error) {
+	names, err := source.ListSkills(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %w", errAttemptSkillInvalid, err)
+	}
+	catalog := make([]attempt.SkillCatalogEntry, 0, len(names))
+	sidecars := map[string][]byte{}
+	for _, name := range names {
+		entry := attempt.SkillCatalogEntry{Name: name}
+		if withSidecars {
+			sidecar, present, err := readSkillSidecar(ctx, source, name)
+			if err != nil {
+				return nil, nil, err
+			}
+			if present {
+				sidecars[name] = sidecar.raw
+				entry.FilePatterns = sidecar.filePatterns
+			}
+		}
+		catalog = append(catalog, entry)
+	}
+	return catalog, sidecars, nil
+}
+
+// skillSidecarFile is one decoded exaix.yaml sidecar and its bytes.
+type skillSidecarFile struct {
+	raw          []byte
+	filePatterns []string
+}
+
+// readSkillSidecar reports present false without an error when the skill has no sidecar.
+func readSkillSidecar(
+	ctx context.Context, source *platform.SkillSource, name string,
+) (file skillSidecarFile, present bool, err error) {
+	raw, err := source.ReadSkillFile(ctx, name, platform.SkillSidecarFileName)
+	if readErr, ok := errors.AsType[*platform.FileReadError](err); ok && readErr.Kind == platform.FileReadMissing {
+		return skillSidecarFile{}, false, nil
+	}
+	if err != nil {
+		return skillSidecarFile{}, false, fmt.Errorf("%w: %w", errAttemptSkillInvalid, err)
+	}
+	sidecar, err := l1.DecodeSkillSidecar(raw)
+	if err != nil {
+		return skillSidecarFile{}, false, fmt.Errorf("%w: %w", errAttemptSkillInvalid, err)
+	}
+	return skillSidecarFile{raw: raw, filePatterns: sidecar.Triggers.Value.FilePatterns.Value}, true, nil
+}
+
+// stageSkill checks that the SKILL.md frontmatter names its folder, then adds the skill files.
+func stageSkill(
+	ctx context.Context, source *platform.SkillSource, name string, sidecars, files map[string][]byte,
+) error {
+	raw, err := source.ReadSkillFile(ctx, name, platform.SkillFileName)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errAttemptSkillInvalid, err)
+	}
+	frontmatter, err := l1.DecodeSkillFile(raw)
+	if err != nil || frontmatter.Name != name {
+		return fmt.Errorf("%w: %s", errAttemptSkillInvalid, name)
+	}
+	files[path.Join(attemptSkillsAsset, name, platform.SkillFileName)] = raw
+	sidecar, ok := sidecars[name]
+	if !ok {
+		file, present, err := readSkillSidecar(ctx, source, name)
+		if err != nil || !present {
+			return err
+		}
+		sidecar = file.raw
+	}
+	files[path.Join(attemptSkillsAsset, name, platform.SkillSidecarFileName)] = sidecar
+	return nil
+}
+
+// daemonAttemptWorkspaces prepares per-attempt directories with the attempt trace bound on their logger.
+type daemonAttemptWorkspaces struct {
+	logger *slog.Logger
+}
+
+func (w daemonAttemptWorkspaces) Prepare(
+	_ context.Context, identity daemon.AttemptIdentity, assets daemon.AttemptAssets,
+) (daemon.AttemptWorkspace, error) {
+	ws, err := platform.PrepareAttemptWorkspace(
+		identity.AttemptID, identity.Token, assets.Files, attempt.DefaultAssetPolicy(),
+	)
+	if err != nil {
+		return nil, err
+	}
+	ws.SetLogger(w.logger.With(attemptFieldTraceID, identity.TraceID))
+	return ws, nil
+}
+
+// daemonAttemptChannels opens the worker socket of one attempt with the attempt trace bound on its logger.
+type daemonAttemptChannels struct {
+	logger *slog.Logger
+}
+
+func (c daemonAttemptChannels) Open(
+	_ context.Context, ws daemon.AttemptWorkspace, identity daemon.AttemptIdentity,
+) (daemon.AttemptChannel, error) {
+	ch, err := workeripc.NewChannel(workeripc.ChannelConfig{
+		Dir: ws.IPCDir(), AttemptID: identity.AttemptID, Token: identity.Token,
+		Logger: c.logger.With(attemptFieldTraceID, identity.TraceID),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return daemonAttemptChannel{inner: ch}, nil
+}
+
+// daemonAttemptChannel passes the coordinator handler to the worker channel.
+type daemonAttemptChannel struct {
+	inner workeripc.AttemptChannel
+}
+
+func (c daemonAttemptChannel) Serve(ctx context.Context, handler daemon.WorkerHandler) error {
+	return c.inner.Serve(ctx, handler)
+}
+
+func (c daemonAttemptChannel) Close() error { return c.inner.Close() }

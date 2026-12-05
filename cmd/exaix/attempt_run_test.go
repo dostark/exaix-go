@@ -1,0 +1,379 @@
+//go:build linux
+
+package main
+
+import (
+	"bytes"
+	"database/sql"
+	"encoding/json"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/dostark/exaix-go/internal/daemon"
+)
+
+const (
+	attemptRunImage = "registry.example/worker@sha256:" +
+		"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	fakeOCITag        = "exaix_fakeoci"
+	fakePodmanName    = "podman"
+	fakeWorkerRuns    = "worker-runs"
+	fakeTamperSwitch  = "tamper"
+	fakeOCIDirMode    = 0o700
+	attemptRowsPrefix = "attempt."
+)
+
+// fakePodmanScript passes every qualification probe by matching the probe script text.
+// As the worker it records the run, plants a link in /staging when the tamper switch exists, and exits 1.
+const fakePodmanScript = `#!/bin/sh
+PATH=/usr/bin:/bin
+export PATH
+dir=$(dirname "$0")
+case "$1" in
+info)
+	printf '%s\n' '{"version":{"Version":"5.0.0"},"host":{"os":"linux","arch":"amd64","kernel":"6.6",` +
+	`"cgroupVersion":"v2","security":{"rootless":true,"seccompEnabled":true}}}'
+	exit 0 ;;
+inspect)
+	printf 'Error: no such container\n' >&2
+	exit 125 ;;
+rm)
+	exit 0 ;;
+run) ;;
+*)
+	exit 125 ;;
+esac
+case "$*" in
+*"/opt/exaix/bin/exaix agent probe"*)
+	printf 'worker\n' >> "$dir/worker-runs"
+	staging=""
+	for arg in "$@"; do
+		case "$arg" in
+		type=bind,source=*,target=/staging)
+			staging=${arg#type=bind,source=}
+			staging=${staging%,target=/staging} ;;
+		esac
+	done
+	if [ -f "$dir/tamper" ]; then ln -s /etc/passwd "$staging/escape"; fi
+	exit 1 ;;
+*exaix-ro-probe*) exit 1 ;;
+*/dev/tcp/*) exit 1 ;;
+*clean*) printf 'clean\n'; exit 0 ;;
+*/proc/self/status*)
+	printf 'CapEff:\t0000000000000000\nNoNewPrivs:\t1\nSeccomp:\t2\n'
+	exit 0 ;;
+*EXAIX_READY*)
+	printf 'EXAIX_READY\n'
+	exec sleep 60 ;;
+*exaix-probe*) printf 'ok\n'; exit 0 ;;
+esac
+exit 1
+`
+
+type attemptRunJSON struct {
+	AttemptID   string `json:"attempt_id"`
+	Category    string `json:"category"`
+	Reason      string `json:"reason"`
+	StagedFiles int    `json:"staged_files"`
+	StagedBytes int64  `json:"staged_bytes"`
+	KeptDir     string `json:"kept_dir"`
+	TraceID     string `json:"trace_id"`
+}
+
+type attemptDaemon struct {
+	binary, config, journal string
+	stop                    func()
+}
+
+// buildFakeOCIBinary compiles exaix and exactl with the fake OCI tag, which trusts only their own directory.
+func buildFakeOCIBinary(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Chmod(dir, fakeOCIDirMode); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{runtimeProgram, controllerProgram} {
+		build := exec.CommandContext(t.Context(), "go", "build", "-tags", fakeOCITag,
+			"-o", filepath.Join(dir, name), ".")
+		build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOWORK=off")
+		if out, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("build %s: %v\n%s", name, err, out)
+		}
+	}
+	return filepath.Join(dir, runtimeProgram)
+}
+
+func startAttemptDaemon(t *testing.T, withPodman bool) attemptDaemon {
+	t.Helper()
+	binary, root := buildFakeOCIBinary(t), shortTempDir(t)
+	if withPodman {
+		script := filepath.Join(filepath.Dir(binary), fakePodmanName)
+		if err := os.WriteFile(script, []byte(fakePodmanScript), fakeOCIDirMode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := writeDaemonConfig(t, root, "[system]\nroot = \".\"\n")
+	proc, scanner := startDaemonProcess(t, binary, "--config", cfg)
+	if len(waitForDaemonStarting(t, scanner)) == 0 {
+		t.Fatal("daemon did not log its startup")
+	}
+	journal := filepath.Join(root, ".exa", "journal.db")
+	ready := runExactl(t, binary, "log", "wait", "--db", journal, "--event", "daemon.ready",
+		"--since-rowid", "0", "--timeout", "10")
+	if ready.code != wantOK {
+		t.Fatalf("daemon readiness wait: %+v", ready)
+	}
+	return attemptDaemon{
+		binary: binary, config: cfg, journal: journal,
+		stop: func() { stopDaemonProcess(t, proc, scanner) },
+	}
+}
+
+func (d attemptDaemon) run(t *testing.T, args ...string) result {
+	t.Helper()
+	return runExactl(t, d.binary, append([]string{"attempt", "run", "--config", d.config}, args...)...)
+}
+
+func (d attemptDaemon) attemptRows(t *testing.T) []daemonActivityRow {
+	t.Helper()
+	var rows []daemonActivityRow
+	for _, row := range readDaemonActivityRows(t, d.journal) {
+		if strings.HasPrefix(row.ActionType, attemptRowsPrefix) {
+			rows = append(rows, row)
+		}
+	}
+	return rows
+}
+
+func (d attemptDaemon) workerRuns(t *testing.T) int {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(d.binary), fakeWorkerRuns))
+	if os.IsNotExist(err) {
+		return 0
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Count(string(data), "\n")
+}
+
+func (d attemptDaemon) workerIsolation(t *testing.T) string {
+	t.Helper()
+	status := runExactl(t, d.binary, "daemon", "status", "--config", d.config, "-o", "json")
+	snap := decodeStatusJSON(t, status.stdout)
+	if snap.Capabilities == nil {
+		t.Fatalf("status has no capabilities: %+v", status)
+	}
+	return snap.Capabilities.WorkerIsolation
+}
+
+func decodeAttemptRunJSON(t *testing.T, got result) attemptRunJSON {
+	t.Helper()
+	var out attemptRunJSON
+	if err := json.Unmarshal([]byte(got.stdout), &out); err != nil {
+		t.Fatalf("attempt run JSON: %v (%+v)", err, got)
+	}
+	return out
+}
+
+func actionsOf(rows []daemonActivityRow) []string {
+	actions := make([]string, 0, len(rows))
+	for _, row := range rows {
+		actions = append(actions, row.ActionType)
+	}
+	return actions
+}
+
+// removeKeptAttempt gives the owner write access to every directory, then removes the kept tree.
+func removeKeptAttempt(t *testing.T, dir string) {
+	t.Helper()
+	_ = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && entry.IsDir() {
+			_ = os.Chmod(path, fakeOCIDirMode)
+		}
+		return nil
+	})
+	if err := os.RemoveAll(dir); err != nil {
+		t.Errorf("remove kept attempt: %v", err)
+	}
+}
+
+func TestAttemptRunUsageAndExitCodes(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "absent.toml")
+	base := []string{"attempt", "run", "--config", missing}
+	usage := map[string][]string{
+		"no image":       {},
+		"unpinned image": {"--image", "registry.example/worker:latest"},
+		"unknown lang":   {"--image", attemptRunImage, "--lang", "rust"},
+		"unknown task":   {"--image", attemptRunImage, "--task", "build"},
+		"timeout below":  {"--image", attemptRunImage, "--timeout", "4s"},
+		"timeout above":  {"--image", attemptRunImage, "--timeout", "601s"},
+		"bad timeout":    {"--image", attemptRunImage, "--timeout", "soon"},
+		"unknown flag":   {"--image", attemptRunImage, "--portal", "docs"},
+		"bad output":     {"--image", attemptRunImage, "-o", "yaml"},
+		"repeated image": {"--image", attemptRunImage, "--image", attemptRunImage},
+		"missing value":  {"--image", attemptRunImage, "--role"},
+	}
+	for name, args := range usage {
+		t.Run(name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			code := runController(append(base, args...), &stdout, &stderr)
+			if code != exitUsage || !strings.Contains(stderr.String(), attemptRunSyntax) || stdout.Len() != 0 {
+				t.Fatalf("code=%d stdout=%q stderr=%q, want usage", code, stdout.String(), stderr.String())
+			}
+		})
+	}
+	var stdout, stderr bytes.Buffer
+	valid := slices.Concat(base, []string{
+		"--image", attemptRunImage, "--task", "probe", "--role", "coder", "--lang", "go",
+		"--timeout", "90s", "-o", "json",
+	})
+	if code := runController(valid, &stdout, &stderr); code != exitFailure {
+		t.Fatalf("valid options with a missing config: code=%d stderr=%q, want 1", code, stderr.String())
+	}
+	if !strings.Contains(controllerUsage, attemptRunSyntax) {
+		t.Fatal("controller usage does not list exactl attempt run")
+	}
+}
+
+func TestAttemptRunRefusedWithoutWorkerIsolation(t *testing.T) {
+	d := startAttemptDaemon(t, false)
+	defer d.stop()
+	if got := d.workerIsolation(t); got != daemon.ControlUnavailable {
+		t.Fatalf("worker_isolation = %q, want %q", got, daemon.ControlUnavailable)
+	}
+	got := d.run(t, "--image", attemptRunImage, "-o", "json")
+	out := decodeAttemptRunJSON(t, got)
+	if got.code != exitFailure || out.Category != daemon.AttemptCategoryRefused ||
+		out.Reason != daemon.AttemptReasonIsolationUnavailable ||
+		!strings.Contains(got.stderr, daemon.AttemptReasonIsolationUnavailable) {
+		t.Fatalf("attempt run = %+v (%+v), want refused worker_isolation_unavailable", got, out)
+	}
+}
+
+func TestAttemptRunJournalsLifecycleThroughDaemon(t *testing.T) {
+	d := startAttemptDaemon(t, true)
+	defer d.stop()
+	if got := d.workerIsolation(t); got != daemon.ControlEnabled {
+		t.Fatalf("worker_isolation = %q, want %q", got, daemon.ControlEnabled)
+	}
+	got := d.run(t, "--image", attemptRunImage, "--timeout", "30s", "-o", "json")
+	out := decodeAttemptRunJSON(t, got)
+	if got.code != exitFailure || out.Category != daemon.AttemptCategoryFailed || out.AttemptID == "" ||
+		out.TraceID == "" || out.KeptDir != "" {
+		t.Fatalf("attempt run = %+v (%+v), want a failed worker exit", got, out)
+	}
+	want := []string{daemon.EventAttemptQualified, daemon.EventAttemptStarted, daemon.EventAttemptFinished}
+	assertAttemptRows(t, d.attemptRows(t), want, out)
+	if runs := d.workerRuns(t); runs != 1 {
+		t.Fatalf("worker runs = %d, want 1", runs)
+	}
+
+	withheld := d.runWithJournalLocked(t)
+	if withheld.code != exitFailure || !strings.Contains(withheld.stderr, daemon.AttemptReasonJournalUnavailable) {
+		t.Fatalf("attempt run with a locked journal = %+v, want journal_unavailable", withheld)
+	}
+	if runs := d.workerRuns(t); runs != 1 {
+		t.Fatalf("worker runs = %d after a failed attempt.started append, want 1", runs)
+	}
+	if after := actionsOf(d.attemptRows(t)); len(after) != len(want) {
+		t.Fatalf("attempt rows after the withheld run = %v, want %v", after, want)
+	}
+}
+
+// assertAttemptRows checks the row actions, the one trace ID and the attempt.started target.
+func assertAttemptRows(t *testing.T, rows []daemonActivityRow, want []string, out attemptRunJSON) {
+	t.Helper()
+	if actions := actionsOf(rows); !slices.Equal(actions, want) {
+		t.Fatalf("attempt rows = %v, want %v", actions, want)
+	}
+	for _, row := range rows {
+		if row.TraceID != out.TraceID {
+			t.Fatalf("row %s trace = %q, want %q", row.ActionType, row.TraceID, out.TraceID)
+		}
+		if row.ActionType == daemon.EventAttemptStarted && (row.Target == nil || *row.Target != out.AttemptID) {
+			t.Fatalf("attempt.started target = %v, want %q", row.Target, out.AttemptID)
+		}
+	}
+}
+
+// runWithJournalLocked holds the journal write lock while one attempt runs.
+func (d attemptDaemon) runWithJournalLocked(t *testing.T) result {
+	t.Helper()
+	holder, err := sql.Open("sqlite", d.journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.Close() }()
+	conn, err := holder.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := conn.ExecContext(t.Context(), "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	got := d.run(t, "--image", attemptRunImage)
+	if _, err := conn.ExecContext(t.Context(), "ROLLBACK"); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func TestAttemptRunQuarantinesTamperedStaging(t *testing.T) {
+	d := startAttemptDaemon(t, true)
+	defer d.stop()
+	tamper := filepath.Join(filepath.Dir(d.binary), fakeTamperSwitch)
+	if err := os.WriteFile(tamper, nil, fakeOCIDirMode); err != nil {
+		t.Fatal(err)
+	}
+	got := d.run(t, "--image", attemptRunImage, "-o", "json")
+	out := decodeAttemptRunJSON(t, got)
+	if out.KeptDir != "" {
+		defer removeKeptAttempt(t, out.KeptDir)
+	}
+	if got.code != exitFailure || out.Category != daemon.AttemptCategoryQuarantined ||
+		out.Reason != daemon.AttemptReasonStagingViolation || out.KeptDir == "" {
+		t.Fatalf("attempt run = %+v (%+v), want quarantined with kept_dir", got, out)
+	}
+	assertQuarantined(t, d, out)
+	text := d.run(t, "--image", attemptRunImage)
+	if keptLine := attemptKeptLine(text.stdout); keptLine != "" {
+		defer removeKeptAttempt(t, strings.TrimPrefix(keptLine, attemptKeptLabel))
+	}
+	if text.code != exitFailure || attemptKeptLine(text.stdout) == "" {
+		t.Fatalf("text output = %+v, want a kept_dir line", text)
+	}
+}
+
+// assertQuarantined checks the kept tree and the attempt.quarantined row.
+func assertQuarantined(t *testing.T, d attemptDaemon, out attemptRunJSON) {
+	t.Helper()
+	if _, err := os.Lstat(filepath.Join(out.KeptDir, "staging", "escape")); err != nil {
+		t.Fatalf("kept staging lost the planted link: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(out.KeptDir, "token.env")); !os.IsNotExist(err) {
+		t.Fatalf("kept directory still holds token.env: %v", err)
+	}
+	rows := d.attemptRows(t)
+	last := rows[len(rows)-1]
+	if last.ActionType != daemon.EventAttemptQuarantined || last.TraceID != out.TraceID ||
+		!strings.Contains(last.Payload, daemon.AttemptReasonStagingViolation) ||
+		strings.Contains(last.Payload, out.KeptDir) {
+		t.Fatalf("last attempt row = %+v, want attempt.quarantined without the host path", last)
+	}
+}
+
+func attemptKeptLine(stdout string) string {
+	for line := range strings.SplitSeq(stdout, "\n") {
+		if strings.HasPrefix(line, attemptKeptLabel) {
+			return line
+		}
+	}
+	return ""
+}

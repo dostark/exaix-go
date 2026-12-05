@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/daemon"
 )
 
@@ -92,6 +93,15 @@ func (portalControlStub) RejectControl(
 
 func servePortalControlTest(t *testing.T, foreign bool) *RuntimeDir {
 	t.Helper()
+	uid, ok := EffectiveUID()
+	if !ok {
+		t.Fatal("cannot read peer UID")
+	}
+	return serveControlTest(t, portalControlStub{uid: uid}, foreign)
+}
+
+func serveControlTest(t *testing.T, handler daemon.Handler, foreign bool) *RuntimeDir {
+	t.Helper()
 	root := t.TempDir()
 	rt, err := OpenRuntimeDir(root, ".exa")
 	if err != nil {
@@ -112,7 +122,7 @@ func servePortalControlTest(t *testing.T, foreign bool) *RuntimeDir {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
-	go func() { done <- endpoint.Serve(ctx, portalControlStub{uid: uid}) }()
+	go func() { done <- endpoint.Serve(ctx, handler) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {
@@ -182,5 +192,98 @@ func TestPortalOpFromForeignPeerRefused(t *testing.T) {
 	})
 	if err != nil || resp.OK || resp.Reason != "unauthorized" || resp.TraceID != "" {
 		t.Fatalf("got %+v, %v, want unauthorized with no portal trace", resp, err)
+	}
+}
+
+const attemptTestImage = "registry.example/worker@sha256:" +
+	"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+// attemptControlStub answers attempt.run like a coordinator and reports the context it was given.
+type attemptControlStub struct {
+	deadlines chan time.Time
+	ended     chan error
+	block     bool
+}
+
+func newAttemptControlStub(block bool) *attemptControlStub {
+	return &attemptControlStub{deadlines: make(chan time.Time, 1), ended: make(chan error, 1), block: block}
+}
+
+func (h *attemptControlStub) HandleControl(ctx context.Context, req daemon.ControlRequest) daemon.ControlResponse {
+	if req.Op != daemon.ControlOpAttemptRun || req.Attempt == nil {
+		return daemon.ControlResponse{Version: daemon.ControlProtocolVersion, Reason: daemon.ControlReasonBadRequest}
+	}
+	deadline, _ := ctx.Deadline()
+	h.deadlines <- deadline
+	if h.block {
+		<-ctx.Done()
+	}
+	h.ended <- ctx.Err()
+	resp := daemon.AttemptRunResponse{AttemptID: "attempt-1", Category: daemon.AttemptCategoryCompleted}
+	return daemon.ControlResponse{Version: daemon.ControlProtocolVersion, OK: true, TraceID: "trace-1", Attempt: &resp}
+}
+
+func (*attemptControlStub) RejectControl(
+	_ context.Context, _ daemon.PeerIdentity, op, reason string,
+) daemon.ControlResponse {
+	return daemon.ControlResponse{Version: daemon.ControlProtocolVersion, TraceID: op, Reason: reason}
+}
+
+func TestAttemptRunControlRoundTripAndDeadline(t *testing.T) {
+	stub := newAttemptControlStub(false)
+	rt := serveControlTest(t, stub, false)
+	client, err := rt.Dial(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close() }()
+	timeout := attempt.MinAttemptTimeout
+	req := daemon.AttemptRunRequest{
+		Image: attemptTestImage, Task: daemon.AttemptTaskProbe, TimeoutMS: timeout.Milliseconds(),
+	}
+	start := time.Now()
+	resp, err := client.RunAttempt(t.Context(), req)
+	if err != nil || !resp.OK || resp.TraceID != "trace-1" || resp.Attempt == nil ||
+		resp.Attempt.Category != daemon.AttemptCategoryCompleted || resp.Attempt.AttemptID != "attempt-1" {
+		t.Fatalf("RunAttempt = %+v, %v", resp, err)
+	}
+	deadline := <-stub.deadlines
+	if !deadline.After(start.Add(daemon.PortalControlDeadline)) ||
+		deadline.After(time.Now().Add(daemon.AttemptControlDeadline(timeout))) {
+		t.Fatalf("server deadline %v after start, want past the portal deadline and within %v",
+			deadline.Sub(start), daemon.AttemptControlDeadline(timeout))
+	}
+	if got := attemptExchangeLimit(req); got != daemon.AttemptControlDeadline(timeout) {
+		t.Fatalf("client limit = %v, want %v", got, daemon.AttemptControlDeadline(timeout))
+	}
+	if got := attemptExchangeLimit(daemon.AttemptRunRequest{}); got != daemon.AttemptControlDeadline(
+		attempt.DefaultAttemptTimeout) {
+		t.Fatalf("default client limit = %v", got)
+	}
+}
+
+func TestAttemptRunClientDisconnectCancelsAttempt(t *testing.T) {
+	stub := newAttemptControlStub(true)
+	rt := serveControlTest(t, stub, false)
+	client, err := rt.Dial(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, runErr := client.RunAttempt(t.Context(), daemon.AttemptRunRequest{
+			Image: attemptTestImage, Task: daemon.AttemptTaskProbe,
+		})
+		done <- runErr
+	}()
+	<-stub.deadlines
+	if err := client.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if ended := <-stub.ended; !errors.Is(ended, context.Canceled) {
+		t.Fatalf("coordinator context ended with %v, want context.Canceled", ended)
+	}
+	if runErr := <-done; runErr == nil {
+		t.Fatal("RunAttempt returned no error after the client closed")
 	}
 }

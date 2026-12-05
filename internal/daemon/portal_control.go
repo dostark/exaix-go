@@ -11,6 +11,17 @@ func (s *service) RejectControl(ctx context.Context, peer PeerIdentity, op, reas
 }
 
 func (s *service) portalStateRefusal(ctx context.Context, op string) (ControlResponse, bool) {
+	if refusal, refused := s.lifecycleRefusal(ctx, op); refused {
+		return refusal, true
+	}
+	if s.startup.Portal == nil {
+		return ControlResponse{Version: ControlProtocolVersion, Reason: ControlReasonBadRequest}, true
+	}
+	return ControlResponse{}, false
+}
+
+// lifecycleRefusal refuses an operation before the daemon is ready and while it stops.
+func (s *service) lifecycleRefusal(ctx context.Context, op string) (ControlResponse, bool) {
 	s.mu.Lock()
 	state := s.state
 	s.mu.Unlock()
@@ -20,8 +31,6 @@ func (s *service) portalStateRefusal(ctx context.Context, op string) (ControlRes
 		return s.refusePortalState(ctx, op, ControlReasonStopping), true
 	case state != StateReady:
 		return s.refusePortalState(ctx, op, ControlReasonNotReady), true
-	case s.startup.Portal == nil:
-		return ControlResponse{Version: ControlProtocolVersion, Reason: ControlReasonBadRequest}, true
 	default:
 		return ControlResponse{}, false
 	}

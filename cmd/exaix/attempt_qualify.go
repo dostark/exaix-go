@@ -40,6 +40,7 @@ const (
 	flagTimeout             = "--timeout"
 	flagOutputShort         = "-o"
 	flagOutputLong          = "--output"
+	attemptWord             = "attempt"
 )
 
 type attemptQualifyOptions struct {
@@ -58,7 +59,7 @@ type attemptQualifyDeps struct {
 	activeSocketPath string
 }
 
-func attemptQualifyWords() []string { return []string{"attempt", "qualify"} }
+func attemptQualifyWords() []string { return []string{attemptWord, "qualify"} }
 
 func isAttemptQualify(args []string) bool {
 	words := attemptQualifyWords()
@@ -74,7 +75,7 @@ func runAttemptQualifyWithDirs(args []string, stdout, stderr io.Writer, trustedD
 	if !ok {
 		return writeLine(stderr, attemptQualifyUsageText, exitUsage)
 	}
-	boot := platform.SnapshotBootEnvironment("HOME", "XDG_RUNTIME_DIR", "DOCKER_HOST", "CONTAINER_HOST")
+	boot := ociBootEnvironment()
 	hostEnv, envErr := oci.BuildHostCLIEnv(boot)
 	if envErr != nil {
 		return writeFailedQualification(stdout, stderr, opts, attempt.ReasonUnqualifiedBackend)
@@ -361,6 +362,11 @@ func setHostSentinelEnv() (restore func(), err error) {
 		}
 		_ = os.Unsetenv(sentinelEnvName)
 	}, nil
+}
+
+// ociBootEnvironment snapshots the host variables that the OCI CLI and the socket discovery read.
+func ociBootEnvironment() platform.BootEnvironment {
+	return platform.SnapshotBootEnvironment("HOME", "XDG_RUNTIME_DIR", "DOCKER_HOST", "CONTAINER_HOST")
 }
 
 func discoverActiveSocketPath(boot platform.BootEnvironment) string {

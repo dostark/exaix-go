@@ -154,6 +154,7 @@ func (fakeAssets) Resolve(_ context.Context, role string, _ attempt.AttemptLangu
 
 type fakeWorkspace struct {
 	mu       sync.Mutex
+	identity daemon.AttemptIdentity
 	report   attempt.StagingReport
 	inspects int
 	released []bool
@@ -192,11 +193,11 @@ type fakeWorkspaces struct {
 }
 
 func (f *fakeWorkspaces) Prepare(
-	_ context.Context, _, _ string, _ daemon.AttemptAssets,
+	_ context.Context, identity daemon.AttemptIdentity, _ daemon.AttemptAssets,
 ) (daemon.AttemptWorkspace, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	ws := &fakeWorkspace{report: f.report}
+	ws := &fakeWorkspace{identity: identity, report: f.report}
 	f.prepared = append(f.prepared, ws)
 	return ws, nil
 }
@@ -222,7 +223,7 @@ type fakeChannel struct {
 }
 
 func (f *fakeChannels) Open(
-	_ context.Context, _ daemon.AttemptWorkspace, _, _ string,
+	_ context.Context, _ daemon.AttemptWorkspace, _ daemon.AttemptIdentity,
 ) (daemon.AttemptChannel, error) {
 	return &fakeChannel{script: f.script}, nil
 }
@@ -350,8 +351,13 @@ func TestAttemptCoordinatorJournalsLifecycleAndWithholdsOnJournalFailure(t *test
 		t.Fatalf("response = %+v, want completed", resp)
 	}
 	assertLifecycleRows(t, h, resp)
-	if ws := h.workspaces.last(t); !slices.Equal(ws.released, []bool{false}) {
+	ws := h.workspaces.last(t)
+	if !slices.Equal(ws.released, []bool{false}) {
 		t.Fatalf("workspace releases = %v, want one removal", ws.released)
+	}
+	want := daemon.AttemptIdentity{AttemptID: resp.AttemptID, TraceID: resp.TraceID, Token: attemptToken}
+	if ws.identity != want {
+		t.Fatalf("workspace identity = %+v, want %+v", ws.identity, want)
 	}
 
 	failing := newHarness(t)

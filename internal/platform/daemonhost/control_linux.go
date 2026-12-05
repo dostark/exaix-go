@@ -174,12 +174,42 @@ func (e *Endpoint) handleConn(ctx context.Context, conn *net.UnixConn, handler d
 		writeControlBadRequest(conn)
 		return
 	}
+	if req.Op == daemon.ControlOpAttemptRun {
+		serveAttemptRun(ctx, conn, handler, req)
+		return
+	}
 	resp := handler.HandleControl(ctx, req)
 	writeControlResponse(conn, resp)
 	if req.Op == daemon.ControlOpStop && resp.OK {
 		e.holdStopConn(conn)
 		keepOpen = true
 	}
+}
+
+// serveAttemptRun applies the attempt deadline and cancels the attempt when the peer closes the connection.
+func serveAttemptRun(ctx context.Context, conn net.Conn, handler daemon.Handler, req daemon.ControlRequest) {
+	limit := attemptExchangeLimit(*req.Attempt)
+	attemptCtx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	if err := conn.SetReadDeadline(time.Time{}); err != nil {
+		return
+	}
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		var probe [1]byte
+		_, _ = conn.Read(probe[:])
+		cancel()
+	}()
+	resp := handler.HandleControl(attemptCtx, req)
+	_ = conn.SetReadDeadline(time.Now())
+	<-watched
+	writeControlResponseAt(conn, resp, effectiveDeadline(attemptCtx, limit))
+}
+
+// attemptExchangeLimit is the attempt.run exchange deadline for the request's timeout.
+func attemptExchangeLimit(req daemon.AttemptRunRequest) time.Duration {
+	return daemon.AttemptControlDeadline(req.EffectiveTimeout())
 }
 
 func rejectOwnerControlLine(
@@ -393,6 +423,24 @@ func (c *Client) Portal(ctx context.Context, req daemon.ControlRequest) (daemon.
 
 	req.Version = daemon.ControlProtocolVersion
 	return c.exchangeRequest(ctx, req, daemon.PortalControlDeadline)
+}
+
+// RunAttempt sends one attempt.run request and waits for the attempt deadline.
+func (c *Client) RunAttempt(ctx context.Context, req daemon.AttemptRunRequest) (daemon.ControlResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return daemon.ControlResponse{}, err
+	}
+	if c == nil || c.conn == nil {
+		return daemon.ControlResponse{}, ErrControlUnavailable
+	}
+	stopCancel := context.AfterFunc(ctx, func() { _ = c.conn.SetDeadline(time.Now()) })
+	defer stopCancel()
+
+	return c.exchangeRequest(ctx, daemon.ControlRequest{
+		Version: daemon.ControlProtocolVersion,
+		Op:      daemon.ControlOpAttemptRun,
+		Attempt: &req,
+	}, attemptExchangeLimit(req))
 }
 
 func (c *Client) exchangeRequest(

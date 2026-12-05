@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l1"
 )
 
@@ -196,5 +197,45 @@ func assertRejectedPortalManagementLines(t *testing.T, activate, deactivate, iss
 		if got, ok := DecodeControlRequest([]byte(line)); ok {
 			t.Errorf("accepted %s as %+v", line, got)
 		}
+	}
+}
+
+func TestDecodeAttemptRunIsStrict(t *testing.T) {
+	const image = "registry.example/worker@sha256:" +
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const run = `{"v":1,"op":"attempt.run","attempt":{"image":"` + image +
+		`","task":"probe","role":"coder","lang":"go","timeout_ms":5000}}`
+	got, ok := DecodeControlRequest([]byte(run))
+	want := AttemptRunRequest{Image: image, Task: "probe", Role: "coder", Lang: "go", TimeoutMS: 5000}
+	if !ok || got.Op != ControlOpAttemptRun || got.Attempt == nil || *got.Attempt != want {
+		t.Fatalf("decode attempt.run: got %+v (%+v), %t", got, got.Attempt, ok)
+	}
+	if got.Attempt.EffectiveTimeout() != 5*time.Second {
+		t.Fatalf("effective timeout = %v", got.Attempt.EffectiveTimeout())
+	}
+	if def := (AttemptRunRequest{}).EffectiveTimeout(); def != attempt.DefaultAttemptTimeout {
+		t.Fatalf("default timeout = %v", def)
+	}
+	invalid := map[string]string{
+		"unknown attempt member": strings.Replace(run, `"task"`, `"tool":"x","task"`, 1),
+		"missing attempt":        `{"v":1,"op":"attempt.run"}`,
+		"null attempt":           `{"v":1,"op":"attempt.run","attempt":null}`,
+		"empty image":            strings.Replace(run, image, "", 1),
+		"missing task":           strings.Replace(run, `"task":"probe",`, "", 1),
+		"timeout below minimum":  strings.Replace(run, "5000", "4999", 1),
+		"timeout above maximum":  strings.Replace(run, "5000", "600001", 1),
+		"negative timeout":       strings.Replace(run, "5000", "-1", 1),
+		"portal field":           strings.TrimSuffix(run, "}") + `,"portal":"docs"}`,
+		"instance field":         strings.TrimSuffix(run, "}") + `,"instance_id":"one"}`,
+		"attempt on status":      `{"v":1,"op":"status","attempt":{}}`,
+		"attempt on portal read": `{"v":1,"op":"portal.file.read","portal":"docs","grant_id":"g",` +
+			`"path":"a","attempt":{}}`,
+	}
+	for name, line := range invalid {
+		t.Run(name, func(t *testing.T) {
+			if req, ok := DecodeControlRequest([]byte(line)); ok {
+				t.Errorf("accepted invalid request %+v", req)
+			}
+		})
 	}
 }

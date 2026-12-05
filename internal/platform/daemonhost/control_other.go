@@ -48,5 +48,10 @@ func (c *Client) Portal(_ context.Context, _ daemon.ControlRequest) (daemon.Cont
 	return daemon.ControlResponse{}, ErrUnsupportedProfile
 }
 
+// RunAttempt refuses non-Linux targets with ErrUnsupportedProfile.
+func (c *Client) RunAttempt(_ context.Context, _ daemon.AttemptRunRequest) (daemon.ControlResponse, error) {
+	return daemon.ControlResponse{}, ErrUnsupportedProfile
+}
+
 // Close closes the client connection.
 func (c *Client) Close() error { return nil }

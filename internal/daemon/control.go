@@ -29,6 +29,7 @@ const (
 	ControlOpPortalGrantIssue  = "portal.grant.issue"
 	ControlOpPortalGrantRevoke = "portal.grant.revoke"
 	ControlOpUnknownPortal     = "unknown"
+	ControlOpAttemptRun        = "attempt.run"
 
 	PortalControlDeadline = 10 * time.Second
 
@@ -72,14 +73,15 @@ type PortalService interface {
 
 // ControlRequest is one bounded JSON line sent on the local control socket.
 type ControlRequest struct {
-	Version    int          `json:"v"`
-	Op         string       `json:"op"`
-	InstanceID string       `json:"instance_id,omitempty"`
-	Portal     string       `json:"portal,omitempty"`
-	GrantID    string       `json:"grant_id,omitempty"`
-	Path       string       `json:"path,omitempty"`
-	TTLSeconds *int64       `json:"ttl_seconds,omitempty"`
-	Peer       PeerIdentity `json:"-"`
+	Version    int                `json:"v"`
+	Op         string             `json:"op"`
+	InstanceID string             `json:"instance_id,omitempty"`
+	Portal     string             `json:"portal,omitempty"`
+	GrantID    string             `json:"grant_id,omitempty"`
+	Path       string             `json:"path,omitempty"`
+	TTLSeconds *int64             `json:"ttl_seconds,omitempty"`
+	Attempt    *AttemptRunRequest `json:"attempt,omitempty"`
+	Peer       PeerIdentity       `json:"-"`
 }
 
 // StatusSnapshot is the status payload returned on the control channel and CLI.
@@ -95,12 +97,13 @@ type StatusSnapshot struct {
 
 // ControlResponse is one JSON line returned by the local control server.
 type ControlResponse struct {
-	Version int             `json:"v"`
-	OK      bool            `json:"ok"`
-	Status  *StatusSnapshot `json:"status,omitempty"`
-	Reason  string          `json:"reason,omitempty"`
-	TraceID string          `json:"trace_id,omitempty"`
-	Result  *PortalResult   `json:"result,omitempty"`
+	Version int                 `json:"v"`
+	OK      bool                `json:"ok"`
+	Status  *StatusSnapshot     `json:"status,omitempty"`
+	Reason  string              `json:"reason,omitempty"`
+	TraceID string              `json:"trace_id,omitempty"`
+	Result  *PortalResult       `json:"result,omitempty"`
+	Attempt *AttemptRunResponse `json:"attempt,omitempty"`
 }
 
 // PortalResult holds the acknowledged values for a successful portal operation.
@@ -122,6 +125,7 @@ type controlFields struct {
 	GrantID    jsontext.Value `json:"grant_id"`
 	Path       jsontext.Value `json:"path"`
 	TTLSeconds jsontext.Value `json:"ttl_seconds"`
+	Attempt    jsontext.Value `json:"attempt"`
 }
 
 // DecodeControlRequest decodes one control object using the fields allowed for its operation.
@@ -129,6 +133,12 @@ func DecodeControlRequest(line []byte) (ControlRequest, bool) {
 	var fields controlFields
 	if err := jsonv2.Unmarshal(line, &fields, jsonv2.RejectUnknownMembers(true)); err != nil ||
 		fields.Version != ControlProtocolVersion {
+		return ControlRequest{}, false
+	}
+	if fields.Op == ControlOpAttemptRun {
+		return decodeAttemptRun(fields)
+	}
+	if len(fields.Attempt) != 0 {
 		return ControlRequest{}, false
 	}
 	switch fields.Op {
@@ -198,6 +208,20 @@ func decodePortalGrantRevoke(fields controlFields) (ControlRequest, bool) {
 		return ControlRequest{}, false
 	}
 	return req, true
+}
+
+// decodeAttemptRun accepts only the attempt object, with known members and a bounded timeout.
+func decodeAttemptRun(fields controlFields) (ControlRequest, bool) {
+	if len(fields.InstanceID)+len(fields.Portal)+len(fields.GrantID)+len(fields.Path)+len(fields.TTLSeconds) != 0 {
+		return ControlRequest{}, false
+	}
+	var attemptReq *AttemptRunRequest
+	if jsonv2.Unmarshal(fields.Attempt, &attemptReq, jsonv2.RejectUnknownMembers(true)) != nil ||
+		attemptReq == nil || attemptReq.Image == "" || attemptReq.Task == "" ||
+		!ValidAttemptTimeoutMS(attemptReq.TimeoutMS) {
+		return ControlRequest{}, false
+	}
+	return ControlRequest{Version: fields.Version, Op: fields.Op, Attempt: attemptReq}, true
 }
 
 // IsPortalControlOp reports whether the daemon recognizes an operation as a portal command.

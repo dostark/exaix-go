@@ -37,7 +37,8 @@ const (
 		"       " + logListUsage + "\n" +
 		"       " + logWaitUsage + "\n" +
 		"       exactl attempt qualify [--backend <auto|podman|docker>] " +
-		"--image <ref@sha256:...> [--timeout <sec>] [-o <text|json>]"
+		"--image <ref@sha256:...> [--timeout <sec>] [-o <text|json>]" + "\n" +
+		"       " + attemptRunSyntax
 )
 
 func main() {
@@ -102,6 +103,9 @@ func runController(args []string, stdout, stderr io.Writer) int {
 	}
 	if isAttemptQualify(args) {
 		return runAttemptQualify(args[len(attemptQualifyWords()):], stdout, stderr)
+	}
+	if isAttemptRun(args) {
+		return runAttemptRun(args[len(attemptRunWords()):], stdout, stderr)
 	}
 	return writeLine(stderr, controllerUsage, exitUsage)
 }
