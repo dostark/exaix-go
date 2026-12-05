@@ -1,13 +1,16 @@
 package daemon_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -23,9 +26,31 @@ const (
 	attemptImage = "docker.io/library/alpine@sha256:" + digestHexA
 	keptDir      = "/kept/attempt"
 	assetPath    = "blueprints/coder.md"
+	plainRole    = "plain"
 )
 
-var errJournalDown = errors.New("journal down")
+var (
+	errJournalDown = errors.New("journal down")
+	errReleaseDown = errors.New("release down")
+)
+
+// logBuffer collects daemon log records from concurrent writers.
+type logBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *logBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *logBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
 
 func imageFor(i int) string {
 	return fmt.Sprintf("docker.io/library/alpine@sha256:%064x", i+1)
@@ -146,18 +171,23 @@ func (fakeAssets) Resolve(_ context.Context, role string, _ attempt.AttemptLangu
 	if role == "missing" {
 		return daemon.AttemptAssets{}, attempt.ErrSkillMissing
 	}
-	return daemon.AttemptAssets{
+	assets := daemon.AttemptAssets{
 		Role: role, Blueprint: []byte("# coder"), Skills: []string{"code-review"},
 		Files: map[string][]byte{assetPath: []byte("# coder")},
-	}, nil
+	}
+	if role == plainRole {
+		assets.Skills = nil
+	}
+	return assets, nil
 }
 
 type fakeWorkspace struct {
-	mu       sync.Mutex
-	identity daemon.AttemptIdentity
-	report   attempt.StagingReport
-	inspects int
-	released []bool
+	mu         sync.Mutex
+	identity   daemon.AttemptIdentity
+	report     attempt.StagingReport
+	releaseErr error
+	inspects   int
+	released   []bool
 }
 
 func (w *fakeWorkspace) Mounts() []attempt.MountSpec { return nil }
@@ -183,13 +213,14 @@ func (w *fakeWorkspace) Release(keep bool) (string, error) {
 	if keep {
 		return keptDir, nil
 	}
-	return "", nil
+	return "", w.releaseErr
 }
 
 type fakeWorkspaces struct {
-	mu       sync.Mutex
-	report   attempt.StagingReport
-	prepared []*fakeWorkspace
+	mu         sync.Mutex
+	report     attempt.StagingReport
+	releaseErr error
+	prepared   []*fakeWorkspace
 }
 
 func (f *fakeWorkspaces) Prepare(
@@ -197,7 +228,7 @@ func (f *fakeWorkspaces) Prepare(
 ) (daemon.AttemptWorkspace, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	ws := &fakeWorkspace{identity: identity, report: f.report}
+	ws := &fakeWorkspace{identity: identity, report: f.report, releaseErr: f.releaseErr}
 	f.prepared = append(f.prepared, ws)
 	return ws, nil
 }
@@ -263,6 +294,7 @@ type harness struct {
 	runtime    *fakeRuntime
 	workspaces *fakeWorkspaces
 	channels   *fakeChannels
+	logs       *logBuffer
 	coord      *daemon.AttemptCoordinator
 }
 
@@ -274,6 +306,7 @@ func newHarness(t *testing.T) *harness {
 		runtime:    newFakeRuntime(),
 		workspaces: &fakeWorkspaces{report: attempt.StagingReport{OK: true}},
 		channels:   &fakeChannels{script: reportScript(&report)},
+		logs:       &logBuffer{},
 	}
 	var (
 		idMu sync.Mutex
@@ -281,6 +314,7 @@ func newHarness(t *testing.T) *harness {
 	)
 	coord, err := daemon.NewAttemptCoordinator(daemon.Startup{
 		Journal: h.journal,
+		Logger:  slog.New(slog.NewJSONHandler(h.logs, nil)),
 		Clock:   func() time.Time { return time.Unix(1, 0) },
 		NewID: func() (string, error) {
 			idMu.Lock()
@@ -572,5 +606,60 @@ func TestAttemptHandlerBoundsDeniedRows(t *testing.T) {
 	if quarantined := tampered.journal.payload(t, daemon.EventAttemptQuarantined); quarantined["ipc_denied"] !=
 		float64(refusals) {
 		t.Fatalf("quarantined payload = %v, want ipc_denied %d", quarantined, refusals)
+	}
+}
+
+func TestAttemptCoordinatorWithholdsCompletionOnJournalFailure(t *testing.T) {
+	h := newHarness(t)
+	h.journal.failOn = daemon.EventAttemptFinished
+	resp := h.coord.Run(t.Context(), probeRequest(attemptImage))
+	if resp.Category != daemon.AttemptCategoryFailed || resp.Reason != daemon.AttemptReasonJournalUnavailable {
+		t.Fatalf("response = %+v, want failed %s", resp, daemon.AttemptReasonJournalUnavailable)
+	}
+	if slices.Contains(h.journal.actions(), daemon.EventAttemptFinished) {
+		t.Fatalf("actions = %v, want no acknowledged attempt.finished row", h.journal.actions())
+	}
+}
+
+func TestAttemptCoordinatorJournalsEveryRefusal(t *testing.T) {
+	h := newHarness(t)
+	bad := probeRequest("alpine:latest")
+	resp := h.coord.Run(t.Context(), bad)
+	if resp.Category != daemon.AttemptCategoryRefused || resp.Reason != daemon.AttemptReasonBadRequest {
+		t.Fatalf("response = %+v, want refused bad_request", resp)
+	}
+	if got := h.journal.actions(); !slices.Equal(got, []string{daemon.EventAttemptRefused}) {
+		t.Fatalf("actions = %v, want one attempt.refused row", got)
+	}
+	refused := h.journal.payload(t, daemon.EventAttemptRefused)
+	if refused["reason"] != daemon.AttemptReasonBadRequest || refused["image_digest"] != "" {
+		t.Fatalf("refused payload = %v, want bad_request without the unpinned image", refused)
+	}
+	if h.journal.rows[0].TraceID != resp.TraceID || resp.TraceID == "" {
+		t.Fatalf("refused trace = %q, want the response trace %q", h.journal.rows[0].TraceID, resp.TraceID)
+	}
+
+	plain := newHarness(t)
+	req := probeRequest(attemptImage)
+	req.Role = plainRole
+	plain.coord.Run(t.Context(), req)
+	skills, ok := plain.journal.payload(t, daemon.EventAttemptStarted)["skills"].([]any)
+	if !ok || len(skills) != 0 {
+		t.Fatalf("attempt.started skills = %v, want an empty list", skills)
+	}
+}
+
+func TestAttemptCoordinatorLogsReleaseFailure(t *testing.T) {
+	h := newHarness(t)
+	h.workspaces.releaseErr = errReleaseDown
+	resp := h.coord.Run(t.Context(), probeRequest(attemptImage))
+	if resp.Category != daemon.AttemptCategoryCompleted {
+		t.Fatalf("response = %+v, want completed", resp)
+	}
+	logs := h.logs.String()
+	for _, want := range []string{daemon.RecordAttemptReleaseFailed, resp.AttemptID, resp.TraceID} {
+		if !strings.Contains(logs, want) {
+			t.Fatalf("logs = %q, want %q", logs, want)
+		}
 	}
 }

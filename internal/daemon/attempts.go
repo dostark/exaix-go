@@ -28,6 +28,8 @@ const (
 	EventAttemptQuarantined = "attempt.quarantined"
 	// MaxIPCDeniedRows bounds the attempt.ipc.denied rows of one attempt. The terminal row counts every denial.
 	MaxIPCDeniedRows = 16
+	// RecordAttemptReleaseFailed names the log record of a failed attempt directory removal.
+	RecordAttemptReleaseFailed = "attempt.release.failed"
 	// RecordAttemptJournalFailed names the log record of a failed attempt journal append.
 	RecordAttemptJournalFailed = "attempt.journal.failed"
 
@@ -61,7 +63,7 @@ const (
 	AttemptReasonIsolationUnavailable = "worker_isolation_unavailable"
 	// AttemptReasonBadRequest refuses a request with an invalid image, task, language or timeout.
 	AttemptReasonBadRequest = "bad_request"
-	// AttemptReasonJournalUnavailable fails an attempt whose attempt.started row was not written.
+	// AttemptReasonJournalUnavailable fails an attempt whose attempt.started or attempt.finished row was not written.
 	AttemptReasonJournalUnavailable = "journal_unavailable"
 	// AttemptReasonCleanupFailed quarantines an attempt whose container removal was not verified.
 	AttemptReasonCleanupFailed = "cleanup_failed"
@@ -288,7 +290,7 @@ func (c *AttemptCoordinator) Run(ctx context.Context, req AttemptRunRequest) Att
 	}
 	run := &attemptRun{req: req, traceID: traceID}
 	if !validAttemptRequest(&run.req) {
-		return run.response(AttemptCategoryRefused, AttemptReasonBadRequest)
+		return c.refuse(ctx, run, AttemptReasonBadRequest)
 	}
 	select {
 	case c.slots <- struct{}{}:
@@ -363,8 +365,16 @@ func (c *AttemptCoordinator) admit(ctx context.Context, run *attemptRun) (string
 }
 
 func (c *AttemptCoordinator) refuse(ctx context.Context, run *attemptRun, reason string) AttemptRunResponse {
-	c.journal(ctx, run, EventAttemptRefused, attemptRefusedPayload{ImageDigest: run.req.Image, Reason: reason})
+	c.journal(ctx, run, EventAttemptRefused, refusedPayload(run.req.Image, reason))
 	return run.response(AttemptCategoryRefused, reason)
+}
+
+// refusedPayload names the image only when it is a pinned digest.
+func refusedPayload(image, reason string) attemptRefusedPayload {
+	if attempt.ValidateImageDigest(image) != nil {
+		image = ""
+	}
+	return attemptRefusedPayload{ImageDigest: image, Reason: reason}
 }
 
 // launch prepares the workspace and the channel, journals attempt.started, then runs and judges the worker.
@@ -385,12 +395,12 @@ func (c *AttemptCoordinator) launch(ctx context.Context, run *attemptRun) Attemp
 	}
 	ch, err := c.seams.Channels.Open(ctx, ws, identity)
 	if err != nil {
-		_, _ = ws.Release(false)
+		c.release(run, ws)
 		return c.refuse(ctx, run, AttemptReasonIsolationUnavailable)
 	}
 	if err := c.appendRow(ctx, run, EventAttemptStarted, c.startedPayload(run)); err != nil {
 		_ = ch.Close()
-		_, _ = ws.Release(false)
+		c.release(run, ws)
 		return run.response(AttemptCategoryFailed, AttemptReasonJournalUnavailable)
 	}
 	handler := &attemptHandler{coordinator: c, run: run}
@@ -400,9 +410,13 @@ func (c *AttemptCoordinator) launch(ctx context.Context, run *attemptRun) Attemp
 }
 
 func (c *AttemptCoordinator) startedPayload(run *attemptRun) attemptStartedPayload {
+	skills := run.assets.Skills
+	if skills == nil {
+		skills = []string{}
+	}
 	return attemptStartedPayload{
 		AttemptID: run.attemptID, Mode: string(attempt.WorkerModeSandboxed), ImageDigest: run.req.Image,
-		Task: run.req.Task, Role: run.req.Role, Lang: string(run.req.Lang), Skills: run.assets.Skills,
+		Task: run.req.Task, Role: run.req.Role, Lang: string(run.req.Lang), Skills: skills,
 	}
 }
 
@@ -468,12 +482,22 @@ func (c *AttemptCoordinator) judge(
 		resp.StagedFiles++
 		resp.StagedBytes += entry.Size
 	}
-	c.journal(cleanupCtx, run, EventAttemptFinished, attemptFinishedPayload{
+	journalErr := c.appendRow(cleanupCtx, run, EventAttemptFinished, attemptFinishedPayload{
 		AttemptID: run.attemptID, Category: category, ExitCode: outcome.ExitCode,
 		StagedFiles: resp.StagedFiles, StagedBytes: resp.StagedBytes, IPCDenied: run.ipcDenied,
 	})
-	_, _ = ws.Release(false)
+	c.release(run, ws)
+	if journalErr != nil {
+		return run.response(AttemptCategoryFailed, AttemptReasonJournalUnavailable)
+	}
 	return resp
+}
+
+// release removes the attempt directory and logs a failed removal.
+func (c *AttemptCoordinator) release(run *attemptRun, ws AttemptWorkspace) {
+	if _, err := ws.Release(false); err != nil {
+		c.logger.Error(RecordAttemptReleaseFailed, fieldAttemptID, run.attemptID, fieldTraceID, run.traceID)
+	}
 }
 
 // finishedCategory maps the worker outcome to a response category and reason.

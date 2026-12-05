@@ -271,6 +271,10 @@ func TestAttemptRunRefusedWithoutWorkerIsolation(t *testing.T) {
 		!strings.Contains(got.stderr, daemon.AttemptReasonIsolationUnavailable) {
 		t.Fatalf("attempt run = %+v (%+v), want refused worker_isolation_unavailable", got, out)
 	}
+	if out.TraceID == "" {
+		t.Fatalf("attempt run = %+v, want a trace ID", out)
+	}
+	assertAttemptRows(t, d.attemptRows(t), []string{daemon.EventAttemptRefused}, out)
 }
 
 func TestAttemptRunJournalsLifecycleThroughDaemon(t *testing.T) {
