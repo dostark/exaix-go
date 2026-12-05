@@ -26,6 +26,8 @@ const (
 	fakeWorkerRuns    = "worker-runs"
 	fakeTamperSwitch  = "tamper"
 	fakeOCIDirMode    = 0o700
+	cgoDisabled       = "0"
+	cgoEnabled        = "1"
 	attemptRowsPrefix = "attempt."
 )
 
@@ -88,11 +90,18 @@ type attemptRunJSON struct {
 
 type attemptDaemon struct {
 	binary, config, journal string
+	startup                 []daemonLogLine
 	stop                    func()
 }
 
 // buildFakeOCIBinary compiles exaix and exactl with the fake OCI tag, which trusts only their own directory.
 func buildFakeOCIBinary(t *testing.T) string {
+	t.Helper()
+	return buildFakeOCIBinaryCGO(t, cgoDisabled)
+}
+
+// buildFakeOCIBinaryCGO builds the fake OCI programs with the given CGO_ENABLED value.
+func buildFakeOCIBinaryCGO(t *testing.T, cgo string) string {
 	t.Helper()
 	dir := t.TempDir()
 	if err := os.Chmod(dir, fakeOCIDirMode); err != nil {
@@ -101,7 +110,7 @@ func buildFakeOCIBinary(t *testing.T) string {
 	for _, name := range []string{runtimeProgram, controllerProgram} {
 		build := exec.CommandContext(t.Context(), "go", "build", "-tags", fakeOCITag,
 			"-o", filepath.Join(dir, name), ".")
-		build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOWORK=off")
+		build.Env = append(os.Environ(), "CGO_ENABLED="+cgo, "GOWORK=off")
 		if out, err := build.CombinedOutput(); err != nil {
 			t.Fatalf("build %s: %v\n%s", name, err, out)
 		}
@@ -126,7 +135,8 @@ func startAttemptDaemonAt(t *testing.T, binary, root string) attemptDaemon {
 	t.Helper()
 	cfg := writeDaemonConfig(t, root, "[system]\nroot = \".\"\n")
 	proc, scanner := startDaemonProcess(t, binary, "--config", cfg)
-	if len(waitForDaemonStarting(t, scanner)) == 0 {
+	startup := waitForDaemonStarting(t, scanner)
+	if len(startup) == 0 {
 		t.Fatal("daemon did not log its startup")
 	}
 	journal := filepath.Join(root, ".exa", "journal.db")
@@ -136,7 +146,7 @@ func startAttemptDaemonAt(t *testing.T, binary, root string) attemptDaemon {
 		t.Fatalf("daemon readiness wait: %+v", ready)
 	}
 	return attemptDaemon{
-		binary: binary, config: cfg, journal: journal,
+		binary: binary, config: cfg, journal: journal, startup: startup,
 		stop: func() { stopDaemonProcess(t, proc, scanner) },
 	}
 }
@@ -480,5 +490,29 @@ func replayQuarantineRecovery(t *testing.T, quarantinedLine string) {
 	}
 	if verify := runExactl(t, d.binary, "log", "verify", "--db", d.journal); verify.code != exitOK {
 		t.Fatalf("log verify after recovery = %+v", verify)
+	}
+}
+
+func TestAttemptRunRefusedWithDynamicExecutable(t *testing.T) {
+	binary := buildFakeOCIBinaryCGO(t, cgoEnabled)
+	script := filepath.Join(filepath.Dir(binary), fakePodmanName)
+	if err := os.WriteFile(script, []byte(fakePodmanScript), fakeOCIDirMode); err != nil {
+		t.Fatal(err)
+	}
+	d := startAttemptDaemonAt(t, binary, shortTempDir(t))
+	defer d.stop()
+	if !slices.ContainsFunc(d.startup, func(line daemonLogLine) bool {
+		return line.Msg == recordAttemptsUnavailable && line.Reason == attemptReasonNotStatic
+	}) {
+		t.Fatalf("startup log %+v lacks %s with reason %s",
+			d.startup, recordAttemptsUnavailable, attemptReasonNotStatic)
+	}
+	if got := d.workerIsolation(t); got != daemon.ControlUnavailable {
+		t.Fatalf("worker_isolation = %q, want %q", got, daemon.ControlUnavailable)
+	}
+	got := d.run(t, "--image", attemptRunImage, "-o", "json")
+	out := decodeAttemptRunJSON(t, got)
+	if got.code != exitFailure || out.Reason != daemon.AttemptReasonIsolationUnavailable || d.workerRuns(t) != 0 {
+		t.Fatalf("attempt run = %+v (%+v), want refused worker_isolation_unavailable and no worker", got, out)
 	}
 }

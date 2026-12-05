@@ -73,12 +73,12 @@ func assertLiveCapabilities(t *testing.T, parsed statusJSONOutput) {
 	}
 }
 
-// hostWorkerIsolation is the worker_isolation value that a release daemon reports on this host.
+// hostWorkerIsolation is the worker_isolation value that a static release daemon reports on this host.
 // The daemon inherits the test environment, so the same seam builder gives the same answer.
 func hostWorkerIsolation(t *testing.T) string {
 	t.Helper()
 	logger := slog.New(slog.DiscardHandler)
-	if openDaemonAttempts(t.TempDir(), l1.StartupConfig{}, logger) == nil {
+	if openDaemonAttemptSeams(t.TempDir(), l1.StartupConfig{}, logger) == nil {
 		return daemon.ControlUnavailable
 	}
 	return daemon.ControlEnabled

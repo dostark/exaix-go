@@ -3,12 +3,15 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"debug/elf"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
@@ -23,6 +26,7 @@ import (
 const (
 	recordAttemptsUnavailable = "daemon.attempts.unavailable"
 	attemptReasonNoBackend    = "no_trusted_backend"
+	attemptReasonNotStatic    = "executable_not_static"
 	attemptReasonHostEnv      = "host_env_invalid"
 	attemptFieldTraceID       = "trace_id"
 	attemptTokenBytes         = 32
@@ -41,7 +45,31 @@ var errAttemptSkillInvalid = errors.New(attempt.ReasonSkillInvalid)
 // openDaemonAttempts builds the attempt seams over the trusted OCI backends.
 // Admission accepts only rootless Podman, so a Docker or rootful host refuses each attempt with unsupported_profile.
 // It returns nil when no trusted backend exists, so attempt.run refuses with worker_isolation_unavailable.
+// It also returns nil for a dynamically linked daemon executable, because the worker image may lack its loader.
 func openDaemonAttempts(root string, startup l1.StartupConfig, logger *slog.Logger) *daemon.AttemptSeams {
+	executable, err := os.Executable()
+	if err == nil {
+		executable, err = filepath.EvalSymlinks(executable)
+	}
+	if err != nil || !staticExecutable(executable) {
+		logger.Warn(recordAttemptsUnavailable, daemonFieldReason, attemptReasonNotStatic)
+		return nil
+	}
+	return openDaemonAttemptSeams(root, startup, logger)
+}
+
+// staticExecutable reports whether the file is an ELF file without a program interpreter.
+func staticExecutable(name string) bool {
+	file, err := elf.Open(name)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = file.Close() }()
+	return !slices.ContainsFunc(file.Progs, func(p *elf.Prog) bool { return p.Type == elf.PT_INTERP })
+}
+
+// openDaemonAttemptSeams builds the attempt seams over the trusted OCI backends of this host.
+func openDaemonAttemptSeams(root string, startup l1.StartupConfig, logger *slog.Logger) *daemon.AttemptSeams {
 	boot := ociBootEnvironment()
 	hostEnv, err := oci.BuildHostCLIEnv(boot)
 	if err != nil {

@@ -4,7 +4,9 @@ import (
 	"errors"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -103,5 +105,34 @@ func TestDaemonAttemptAssetsRefuseMissingOrInvalidSkills(t *testing.T) {
 	if _, err := (daemonAttemptAssets{blueprintsDir: missing}).Resolve(t.Context(), "absent-role", ""); !errors.Is(
 		err, errAttemptSkillInvalid) {
 		t.Fatalf("absent role error = %v, want skill_invalid", err)
+	}
+}
+
+func TestStaticExecutableCheck(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the daemon runs attempts on Linux only")
+	}
+	dir := t.TempDir()
+	build := func(name, cgo string) string {
+		out := filepath.Join(dir, name)
+		cmd := exec.CommandContext(t.Context(), "go", "build", "-o", out, ".")
+		cmd.Env = append(os.Environ(), "CGO_ENABLED="+cgo, "GOWORK=off")
+		if raw, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("build %s: %v\n%s", name, err, raw)
+		}
+		return out
+	}
+	if !staticExecutable(build("static", "0")) {
+		t.Fatal("a CGO_ENABLED=0 build is not reported static")
+	}
+	if staticExecutable(build("dynamic", "1")) {
+		t.Fatal("a CGO_ENABLED=1 build is reported static")
+	}
+	script := filepath.Join(dir, "script")
+	writeResolverFile(t, script, "#!/bin/sh\n")
+	for _, path := range []string{script, filepath.Join(dir, "absent")} {
+		if staticExecutable(path) {
+			t.Fatalf("%s is reported static", filepath.Base(path))
+		}
 	}
 }
