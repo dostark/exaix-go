@@ -405,10 +405,11 @@ func readmitHeldAttempt(t *testing.T, d attemptDaemon, image string) {
 func recoverQuarantinedAttempt(t *testing.T, attemptID, kept string) {
 	t.Helper()
 	podman, _ := oci.ResolveTrustedBinary(string(attempt.BackendPodman), oci.DefaultTrustedDirs())
+	argv := strings.Fields(strings.ReplaceAll(documentedContainerRemoval, attemptIDPlaceholder, attemptID))
 	// #nosec G204 -- The binary resolves from the trusted system directories.
-	remove := exec.CommandContext(t.Context(), podman, "rm", "-f", containerNameStem+attemptID)
+	remove := exec.CommandContext(t.Context(), podman, argv[1:]...)
 	if out, err := remove.CombinedOutput(); err != nil {
-		t.Fatalf("podman rm -f: %v\n%s", err, out)
+		t.Fatalf("%s: %v\n%s", documentedContainerRemoval, err, out)
 	}
 	for _, command := range documentedRecoveryCommands() {
 		argv := strings.Fields(strings.ReplaceAll(command, keptDirPlaceholder, kept))

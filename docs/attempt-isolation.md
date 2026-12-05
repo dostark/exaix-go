@@ -149,6 +149,8 @@ The daemon attests the host profile first. It then qualifies the image once per 
 
 `exactl daemon stop` or a signal also cancels a running attempt. While an attempt runs, the daemon extends its 10 s stop drain by the 10 s cleanup timeout. The attempt then removes its container and directory and journals `attempt.finished` with `cancelled` before the daemon exits.
 
+A cancel removes the container with every process in it, also processes that ignore `SIGTERM`. No worker process stays on the host.
+
 ### Result
 
 Text output prints one field per line:
@@ -244,6 +246,17 @@ After the worker exits, the daemon confirms the container removal and then inspe
 
 `exaix agent probe` is the worker program of the `probe` task. It runs only inside the container. It sends a `ping` with a changed token and expects `unauthorized`, sends a `ping` with the real token, and fails when a `daemon.sock` or `journal.db` file is visible in its mounts. It then digests every file in `/assets` and checks that `/assets` is a read-only mount in `/proc/self/mountinfo` and refuses writes. It sends the digests in `report_result` and writes `probe.json` in `/staging`. The daemon completes the attempt only when the digests equal the staged assets.
 
+Before it reports, the probe checks the isolation of its own container. A failed check stops the probe with `agent probe error: <reason>` on its standard error and exit status 1. The daemon does not keep worker output, so the attempt ends `failed`, and the `attempt.finished` row shows `exit_code` 1.
+
+| Reason | The probe found |
+| --- | --- |
+| `network_reachable` | A network interface other than loopback, an interface list it could not read, or a UDP connect to an outside address that succeeded. |
+| `root_writable` | A root file system that `/proc/self/mountinfo` does not show as read-only, a writable mount on `/run`, `/var/tmp` or `/dev/shm`, or a file it could create in one of these directories or in `/`. |
+| `host_env_visible` | An environment variable other than `PATH`, `HOSTNAME`, `HOME`, `TERM`, `container` and `EXA_ATTEMPT_TOKEN`. |
+| `runtime_socket_visible` | `/run/podman/podman.sock`, `/var/run/docker.sock`, `/run/docker.sock` or `/run/user`. |
+
+The environment check also covers the image. An image that sets other environment variables, for example `LANG`, fails every attempt with `host_env_visible`. Use an image that sets only `PATH`.
+
 ## Quarantine recovery
 
 When container removal fails or `inspect` returns a daemon error instead of not-found, the attempt enters `quarantined` and qualification fails closed.
@@ -305,6 +318,25 @@ attempt run error: quarantined: staging_violation
    ```bash
    exactl log verify --db ./.exa/journal.db
    ```
+
+### Recovering from a lost backend
+
+The daemon attests the backend before each attempt. When `podman` does not answer, the attempt is refused with `unsupported_profile` and no container starts. The daemon admits attempts again when the backend answers, without a restart.
+
+When the backend is lost during an attempt, the daemon cannot confirm that the container is gone. The attempt ends `quarantined` with `cleanup_failed` and keeps its directory:
+
+```text
+attempt run error: quarantined: cleanup_failed
+```
+
+1. Restore the backend. `podman info` must succeed.
+1. Remove the container of the attempt. Its name is `exaix-attempt-` and the ID from the `Attempt:` line:
+
+   ```bash
+   podman rm -f exaix-attempt-<attempt_id>
+   ```
+
+1. Remove the kept directory as in [Recovering a kept attempt directory](#recovering-a-kept-attempt-directory), and verify the journal chain.
 
 ### Cleaning up after a daemon crash
 

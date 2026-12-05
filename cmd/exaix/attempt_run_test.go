@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/platform/daemonhost"
 )
@@ -420,6 +421,12 @@ func documentedRecoveryCommands() []string {
 	}
 }
 
+// attemptIDPlaceholder stands for the Attempt: ID in the documented container removal.
+const attemptIDPlaceholder = "<attempt_id>"
+
+// documentedContainerRemoval removes the container of an attempt that a lost backend quarantined.
+const documentedContainerRemoval = "podman rm -f exaix-attempt-" + attemptIDPlaceholder
+
 // documentedStaticBuild is the build line that the README and the attempt guide give for program.
 func documentedStaticBuild(program string) string {
 	return "CGO_ENABLED=0 go build -o " + program + " ./cmd/exaix"
@@ -459,6 +466,13 @@ func TestAttemptRunDocumentedCommands(t *testing.T) {
 		attemptRunSyntax, "exactl attempt run --image alpine:3.21",
 		notRunningLine, refusedLine, quarantinedLine, attemptKeptLabel,
 	}, documentedRecoveryCommands()))
+	cleanupFailedLine := attemptRunErrPrefix + daemon.AttemptCategoryQuarantined + ": " +
+		daemon.AttemptReasonCleanupFailed
+	assertContainsAll(t, "docs/attempt-isolation.md", string(docBytes), []string{
+		agentProbeNetworkReachable, agentProbeRootWritable, agentProbeHostEnvVisible,
+		agentProbeRuntimeSocketVisible, attempt.ReasonUnsupportedProfile, cleanupFailedLine,
+		documentedContainerRemoval,
+	})
 
 	release := buildBinary(t)
 	cfg := writeDaemonConfig(t, shortTempDir(t), "[system]\nroot = \".\"\n")
