@@ -2,13 +2,18 @@
 
 Exaix executes untrusted attempts inside disposable Linux OCI containers and refuses to admit attempts unless the host backend passes live containment qualification.
 
+Two commands use the backend. `exactl attempt qualify` checks the host and an image. `exactl attempt run` asks the running daemon to run one isolated worker attempt. The daemon owns the attempt journal, the qualification cache and the cleanup.
+
 ## Supported profiles
 
-| Host profile | `profile_class` | Backend | Status |
-| --- | --- | --- | --- |
-| Linux rootless Podman or Docker | `linux_rootless_oci` | `podman` (preferred under `auto`) or `docker` | Supported |
-| Linux rootful Docker | `linux_rootful_oci` | `docker` | Supported |
-| macOS, Windows, or Linux without a qualified OCI runtime | `unsupported_profile` | none | Unsupported (fail-closed) |
+| Host profile | `profile_class` | Backend | `attempt qualify` | `attempt run` |
+| --- | --- | --- | --- | --- |
+| Linux rootless Podman | `linux_rootless_oci` | `podman` | Supported | Supported |
+| Linux rootless Docker | `linux_rootless_oci` | `docker` | Supported | Refused with `unsupported_profile` |
+| Linux rootful Podman or Docker | `linux_rootful_oci` | `podman` or `docker` | Supported | Refused with `unsupported_profile` |
+| macOS, Windows, or Linux without a qualified OCI runtime | `unsupported_profile` | none | Unsupported (fail-closed) | Unsupported (fail-closed) |
+
+Worker runs need rootless Podman. The worker runs as `65532:65532` under `--userns=keep-id:uid=65532,gid=65532`, which maps that user to the daemon's host user. The owner-only attempt directories and the `0600` worker socket then work without wider modes. No other backend gives this mapping, so the daemon refuses worker runs on every other profile.
 
 Under `--backend auto`, `exaix` prefers `podman` when a trusted binary and healthy runtime are available, and falls back to `docker`. Binary discovery checks only trusted system directories (`/usr/bin`, `/usr/local/bin`, `/bin`, `/run/current-system/sw/bin`) and rejects symlinks escaping trusted roots or group/world-writable binaries. Ambient `PATH` is ignored.
 
@@ -113,6 +118,119 @@ Reports and standard error emit closed category codes only — never raw host pa
 | `check_failed` | One of the containment probes did not match its expected allow/deny outcome. | Inspect host OCI runtime configuration (seccomp profile, image baked-in `EXA_*` environment variables, read-only rootfs, or network namespace) and re-qualify. |
 | `runtime_error` | Unexpected host launcher or entropy failure. | Check host process limits and `/dev/urandom` availability, then re-run `attempt qualify`. |
 
+## Running an attempt
+
+```text
+exactl attempt run --image <ref@sha256:...> [--task probe] [--role <name>] [--lang <go|ts>] [--timeout <duration>] [--config <path>] [-o <text|json>]
+```
+
+`attempt run` needs a running daemon (`exaix daemon`). It sends one `attempt.run` request over `daemon.sock` and waits for the result. The daemon runs one attempt at a time.
+
+| Flag | Default | Rules |
+| --- | --- | --- |
+| `--image` | required | Digest-pinned OCI image reference (`<repo>@sha256:<64 hex>`). Pre-load it, because the worker runs with `--pull=never`. |
+| `--task` | `probe` | `probe` is the only task. The worker runs `exaix agent probe`. |
+| `--role` | none | Blueprint role. The daemon stages `<paths.blueprints>/Agents/<role>.md` and its default skills. |
+| `--lang` | none | `go` or `ts`. Adds the skills whose triggers match the language files. |
+| `--timeout` | `60s` | Go duration from `5s` to `600s`. |
+| `--config` | `EXA_CONFIG_PATH`, then `exa.config.toml` in the current directory | Configuration file of the workspace whose daemon runs the attempt. |
+| `-o`, `--output` | `text` | `text` or `json`. |
+
+The daemon attests the host profile first. It then qualifies the image once per digest and keeps up to 8 qualified digests until it restarts. The control exchange allows the qualification budget (120 s), the attempt timeout, the cleanup timeout (10 s) and a 10 s margin. Closing the command, for example with Ctrl-C, cancels the attempt.
+
+### Result
+
+Text output prints one field per line:
+
+```text
+Attempt: 6f1c2e0a-4c3b-4d6e-9a51-2b7f3c8d9e10
+Category: completed
+Reason:
+Staged: 1 files, 64 bytes
+Trace: 1d7e5b3a-8f2c-4a9e-b6d1-0c4f7e2a9b85
+```
+
+JSON output has the keys `attempt_id`, `category`, `reason`, `staged_files`, `staged_bytes`, `kept_dir` (only for `quarantined`) and `trace_id`. Every journal row of the attempt carries the same trace ID.
+
+| Category | Reasons | Meaning |
+| --- | --- | --- |
+| `completed` | none | The worker exited 0, the container was removed, staging passed inspection and the reported asset digests match. |
+| `refused` | `bad_request`, `attempt_busy`, `unsupported_profile`, `backend_unqualified`, `skill_missing`, `skill_invalid`, `asset_budget_exceeded`, `worker_isolation_unavailable` | No worker ran. |
+| `failed` | `failed`, `timed_out`, `runtime_error`, `journal_unavailable` | The worker exited non-zero, ran out of time, or the host could not run it or journal it. |
+| `cancelled` | none | The command or the daemon cancelled the attempt. |
+| `quarantined` | `cleanup_failed`, `staging_unreadable`, `staging_violation`, `asset_mismatch` | The daemon kept the attempt directory for the operator. The result names it in `kept_dir`. |
+
+`worker_isolation_unavailable` means that the daemon found no trusted `podman` or `docker` binary, or could not prepare the attempt directory or the worker channel. `daemon status` then shows `worker_isolation=unavailable`.
+
+### Exit codes
+
+| Exit status | Meaning | Output |
+| --- | --- | --- |
+| `0` | The attempt completed. | Result on standard output. |
+| `1` | Any other category, or the daemon could not answer. | Result on standard output when the daemon answered, and `attempt run error: <category>: <reason>` or `daemon control error: <reason>` on standard error. |
+| `2` | The command line is malformed. | Usage line on standard error. No request is sent. |
+
+### Examples
+
+Refusal examples verified by the CLI:
+
+```text
+$ exactl attempt run --image alpine:3.21
+usage: exactl attempt run --image <ref@sha256:...> [--task probe] [--role <name>] [--lang <go|ts>] [--timeout <duration>] [--config <path>] [-o <text|json>]
+$ echo $?
+2
+
+$ exactl attempt run --config ./exa.config.toml --image alpine@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
+daemon control error: not_running
+$ echo $?
+1
+```
+
+On a daemon without a trusted backend:
+
+```text
+$ exactl attempt run --image alpine@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
+Attempt: 
+Category: refused
+Reason: worker_isolation_unavailable
+Staged: 0 files, 0 bytes
+Trace: 0b9f6a2e-3d4c-4e8f-a1b2-c3d4e5f6a7b8
+attempt run error: refused: worker_isolation_unavailable
+$ echo $?
+1
+```
+
+## Sandboxed worker mode
+
+Every worker runs in `Sandboxed` mode. It keeps the qualification flags above (`--network=none`, `--read-only`, `--cap-drop=ALL`, `no-new-privileges`, the resource limits and `--user 65532:65532`) and adds `--userns=keep-id:uid=65532,gid=65532`. The token reaches the worker through an `--env-file`, never through the command line. The container sees exactly four bind mounts:
+
+| Container path | Host source | Access |
+| --- | --- | --- |
+| `/assets` | The attempt's `assets` directory | Read-only |
+| `/staging` | The attempt's `staging` directory | Read-write |
+| `/run/exaix/worker.sock` | The attempt's worker socket | Socket |
+| `/opt/exaix/bin/exaix` | The running daemon executable | Read-only |
+
+The worker never sees the workspace, the runtime directory, `daemon.sock`, `journal.db`, the OCI runtime socket or the host environment. Each attempt directory is a fresh `exaix-attempt-*` directory in the system temporary directory, owned by the daemon user with mode `0700`.
+
+### Worker channel
+
+Each attempt has its own Unix socket, `worker.sock`, in its own `ipc` directory with mode `0600`. Every request carries the attempt token from `EXA_ATTEMPT_TOKEN`. A request with a missing or wrong token gets `unauthorized`, and the daemon journals an `attempt.ipc.denied` row. A token from another attempt is wrong for this socket, so one worker cannot reach another attempt. The channel accepts only `ping` and `report_result`, one line of at most 16 KiB per request, at most 4 connections at once, and a 5 s I/O deadline. The daemon closes the socket before it checks the container removal.
+
+### Blueprints and skills
+
+`--role <name>` stages the Blueprint `<paths.blueprints>/Agents/<name>.md` as `/assets/blueprints/<name>.md`. Its `default_skills` come first, in Blueprint order. `--lang go` adds every skill whose `exaix.yaml` trigger file patterns include `*.go`, and `--lang ts` adds those that include `*.ts` or `*.tsx`, in skill-name order. Duplicates keep their first position.
+
+Each skill is read from `<paths.blueprints>/Skills/<name>/`. The daemon stages `SKILL.md` and an optional `exaix.yaml` as `/assets/skills/<name>/`. The `SKILL.md` frontmatter must name its folder. Limits: 16 skills, 64 asset files and 4 MiB of assets. A missing default skill refuses the attempt with `skill_missing`. A file that fails its schema refuses it with `skill_invalid`. A limit that is passed refuses it with `asset_budget_exceeded`.
+
+### Staged outputs
+
+After the worker exits, the daemon confirms the container removal and then inspects `staging` without following links. It accepts regular files and directories only: at most 256 files, 4 MiB per file, 16 MiB in total and 8 path segments. A link, a special file, a hard link or a limit that is passed quarantines the attempt with `staging_violation`. A clean attempt reports the file count and byte total in `staged_files` and `staged_bytes`, and the daemon then removes the attempt directory.
+
+### Worker probe
+
+`exaix agent probe` is the worker program of the `probe` task. It runs only inside the container. It sends a `ping` with a changed token and expects `unauthorized`, sends a `ping` with the real token, and fails when a `daemon.sock` or `journal.db` file is visible in its mounts. It then digests every file in `/assets`, checks that `/assets` refuses writes, sends the digests in `report_result` and writes `/staging/probe.json`. The daemon completes the attempt only when the digests equal the staged assets.
+
 ## Quarantine recovery
 
 When container removal fails or `inspect` returns a daemon error instead of not-found, the attempt enters `quarantined` and qualification fails closed.
@@ -134,3 +252,43 @@ When container removal fails or `inspect` returns a daemon error instead of not-
    ```
 
 1. Check daemon health (`podman info` or `docker info`) and re-run `exactl attempt qualify --image <ref@sha256:...>`. Only admit attempts after all 7 checks report `PASS`.
+
+### Recovering a kept attempt directory
+
+A `quarantined` attempt run keeps its attempt directory and prints it on the `Kept: ` line (`kept_dir` in JSON). The daemon has already removed the token file. Treat the content as untrusted.
+
+```text
+$ exactl attempt run --image alpine@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
+Attempt: 6f1c2e0a-4c3b-4d6e-9a51-2b7f3c8d9e10
+Category: quarantined
+Reason: staging_violation
+Staged: 0 files, 0 bytes
+Trace: 1d7e5b3a-8f2c-4a9e-b6d1-0c4f7e2a9b85
+Kept: /tmp/exaix-attempt-1234567890
+attempt run error: quarantined: staging_violation
+```
+
+1. List the journal rows of the attempt by its trace ID. The `violations` list of the `attempt.quarantined` row names the staging problems.
+
+   ```bash
+   exactl log list --db ./.exa/journal.db --filter trace_id=<trace> -o json
+   ```
+
+1. List the links in the kept directory without following them. Inspect other files only with tools that do not follow links.
+
+   ```bash
+   find <kept_dir> -type l
+   ```
+
+1. Give the owner write access to the directories, then remove the kept directory:
+
+   ```bash
+   chmod -R u+rwX <kept_dir>
+   rm -rf <kept_dir>
+   ```
+
+1. Verify the journal chain:
+
+   ```bash
+   exactl log verify --db ./.exa/journal.db
+   ```

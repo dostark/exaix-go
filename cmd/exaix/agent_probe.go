@@ -13,6 +13,7 @@ import (
 	"slices"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/platform/daemonhost"
 	"github.com/dostark/exaix-go/internal/platform/workeripc"
 	"github.com/dostark/exaix-go/runtime"
 	"github.com/dostark/exaix-go/sdk"
@@ -40,7 +41,9 @@ const (
 )
 
 // agentHostControlFiles are daemon file names that must never be visible inside a worker.
-func agentHostControlFiles() []string { return []string{"daemon.sock", "journal.db"} }
+func agentHostControlFiles() []string {
+	return []string{daemonhost.SocketFileName, daemonhost.JournalFileName}
+}
 
 // agentProbePaths names the container paths and the token of one probe run.
 type agentProbePaths struct {

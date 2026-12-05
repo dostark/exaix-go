@@ -136,7 +136,7 @@ func serveControlTest(t *testing.T, handler daemon.Handler, foreign bool) *Runti
 func exchangePortalControlLine(t *testing.T, rt *RuntimeDir, line string) daemon.ControlResponse {
 	t.Helper()
 	var dialer net.Dialer
-	conn, err := dialer.DialContext(t.Context(), unixNetwork, filepath.Join(rt.path, socketFileName))
+	conn, err := dialer.DialContext(t.Context(), unixNetwork, filepath.Join(rt.path, SocketFileName))
 	if err != nil {
 		t.Fatal(err)
 	}

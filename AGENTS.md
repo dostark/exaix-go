@@ -46,6 +46,7 @@ Read this file and the task skill before editing code. The skill chain mirrors t
 
 ## Layout and layers
 
+The runtime processes, channels and trust boundaries are in [docs/architecture.md](docs/architecture.md).
 The layer contract is in [docs/layout.md](docs/layout.md). The Factory classification is in
 [docs/factory-model.md](docs/factory-model.md). The reserved trees are
 `internal/leaf`, `internal/schemas`, `internal/core/l0`, `internal/core/l1` and

@@ -47,7 +47,7 @@ func (d *RuntimeDir) Listen(owner uint32) (*Endpoint, error) {
 	if d == nil || d.root == nil {
 		return nil, ErrRuntimeDirUnsafe
 	}
-	sockPath := filepath.Join(d.path, socketFileName)
+	sockPath := filepath.Join(d.path, SocketFileName)
 	if len(sockPath) > maxSocketPathBytes {
 		return nil, ErrEndpointPathTooLong
 	}
@@ -66,7 +66,7 @@ func (d *RuntimeDir) Listen(owner uint32) (*Endpoint, error) {
 	listener.SetUnlinkOnClose(false)
 	if err := os.Chmod(sockPath, socketFileMode); err != nil {
 		_ = listener.Close()
-		_ = d.root.Remove(socketFileName)
+		_ = d.root.Remove(SocketFileName)
 		return nil, ErrEndpointUnsafe
 	}
 	return &Endpoint{
@@ -78,7 +78,7 @@ func (d *RuntimeDir) Listen(owner uint32) (*Endpoint, error) {
 }
 
 func removeStaleSocket(rtRoot *os.Root, uid uint32) error {
-	info, err := rtRoot.Lstat(socketFileName)
+	info, err := rtRoot.Lstat(SocketFileName)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -92,7 +92,7 @@ func removeStaleSocket(rtRoot *os.Root, uid uint32) error {
 	if !ok || stat.Uid != uid {
 		return ErrEndpointUnsafe
 	}
-	if err := rtRoot.Remove(socketFileName); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := rtRoot.Remove(SocketFileName); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return ErrEndpointUnsafe
 	}
 	return nil
@@ -331,7 +331,7 @@ func (e *Endpoint) Close() error {
 			closeErr = e.listener.Close()
 		}
 		if e.rtDir != nil && e.rtDir.root != nil {
-			_ = e.rtDir.root.Remove(socketFileName)
+			_ = e.rtDir.root.Remove(SocketFileName)
 		}
 	})
 	return closeErr
@@ -342,11 +342,11 @@ func (d *RuntimeDir) Dial(ctx context.Context) (*Client, error) {
 	if d == nil || d.root == nil {
 		return nil, ErrRuntimeDirUnsafe
 	}
-	sockPath := filepath.Join(d.path, socketFileName)
+	sockPath := filepath.Join(d.path, SocketFileName)
 	if len(sockPath) > maxSocketPathBytes {
 		return nil, ErrEndpointPathTooLong
 	}
-	info, err := d.root.Lstat(socketFileName)
+	info, err := d.root.Lstat(SocketFileName)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, ErrNotRunning
 	}

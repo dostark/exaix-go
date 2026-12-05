@@ -12,8 +12,6 @@ const (
 	socketFileMode         = 0o600
 	groupOtherMask         = 0o077
 	lockFileName           = "daemon.lock"
-	journalFileName        = "journal.db"
-	socketFileName         = "daemon.sock"
 	unixNetwork            = "unix"
 	maxSocketPathBytes     = 107
 	maxControlConns        = 8
@@ -22,6 +20,13 @@ const (
 	maxControlRespBytes    = 4096
 	controlMessageDeadline = 5
 	busyWriteDeadlineMs    = 100
+)
+
+const (
+	// SocketFileName is the daemon control socket in the runtime directory.
+	SocketFileName = "daemon.sock"
+	// JournalFileName is the activity journal database in the runtime directory.
+	JournalFileName = "journal.db"
 )
 
 var (

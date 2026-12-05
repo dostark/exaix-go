@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/daemon"
+	"github.com/dostark/exaix-go/internal/platform/daemonhost"
 )
 
 const (
@@ -382,4 +383,102 @@ func attemptKeptLine(stdout string) string {
 		}
 	}
 	return ""
+}
+
+// keptDirPlaceholder stands for the Kept: path in the documented recovery commands.
+const keptDirPlaceholder = "<kept_dir>"
+
+// documentedRecoveryCommands are the quarantine recovery commands of docs/attempt-isolation.md.
+func documentedRecoveryCommands() []string {
+	return []string{
+		"find " + keptDirPlaceholder + " -type l",
+		"chmod -R u+rwX " + keptDirPlaceholder,
+		"rm -rf " + keptDirPlaceholder,
+	}
+}
+
+func TestAttemptRunDocumentedCommands(t *testing.T) {
+	docBytes, err := os.ReadFile(filepath.Join("..", "..", "docs", "attempt-isolation.md"))
+	if err != nil {
+		t.Fatalf("read docs/attempt-isolation.md: %v", err)
+	}
+	refusedLine := attemptRunErrPrefix + daemon.AttemptCategoryRefused + ": " + daemon.AttemptReasonIsolationUnavailable
+	quarantinedLine := attemptRunErrPrefix + daemon.AttemptCategoryQuarantined + ": " +
+		daemon.AttemptReasonStagingViolation
+	notRunningLine := daemonControlErrPrefix + daemonhost.ErrNotRunning.Error()
+	assertContainsAll(t, "docs/attempt-isolation.md", string(docBytes), slices.Concat([]string{
+		attemptRunSyntax, "exactl attempt run --image alpine:3.21",
+		notRunningLine, refusedLine, quarantinedLine, attemptKeptLabel,
+	}, documentedRecoveryCommands()))
+
+	release := buildBinary(t)
+	cfg := writeDaemonConfig(t, shortTempDir(t), "[system]\nroot = \".\"\n")
+	for _, tc := range []documentedCommandCase{
+		{
+			name:           "documented usage on an unpinned image",
+			args:           []string{"attempt", "run", "--image", "alpine:3.21"},
+			wantExit:       exitUsage,
+			wantStderrSubs: []string{attemptRunSyntax},
+		},
+		{
+			name:           "documented refusal without a running daemon",
+			args:           []string{"attempt", "run", "--config", cfg, "--image", attemptRunImage},
+			wantExit:       exitFailure,
+			wantStderrSubs: []string{notRunningLine},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) { runDocumentedCommandCase(t, release, tc) })
+	}
+	t.Run("documented refusal without worker isolation", func(t *testing.T) {
+		d := startAttemptDaemon(t, false)
+		defer d.stop()
+		got := d.run(t, "--image", attemptRunImage)
+		if got.code != exitFailure || !strings.Contains(got.stdout, "Category: refused") ||
+			!strings.Contains(got.stderr, refusedLine) {
+			t.Fatalf("attempt run = %+v, want the documented refusal", got)
+		}
+	})
+	t.Run("documented quarantine recovery", func(t *testing.T) {
+		replayQuarantineRecovery(t, quarantinedLine)
+	})
+}
+
+// replayQuarantineRecovery quarantines one attempt, then runs the documented recovery commands on its Kept: path.
+func replayQuarantineRecovery(t *testing.T, quarantinedLine string) {
+	t.Helper()
+	d := startAttemptDaemon(t, true)
+	defer d.stop()
+	if err := os.WriteFile(filepath.Join(filepath.Dir(d.binary), fakeTamperSwitch), nil, fakeOCIDirMode); err != nil {
+		t.Fatal(err)
+	}
+	got := d.run(t, "--image", attemptRunImage)
+	kept := strings.TrimPrefix(attemptKeptLine(got.stdout), attemptKeptLabel)
+	if kept == "" || got.code != exitFailure || !strings.Contains(got.stderr, quarantinedLine) {
+		t.Fatalf("attempt run = %+v, want the documented quarantine", got)
+	}
+	commands := documentedRecoveryCommands()
+	outputs := make([]string, 0, len(commands))
+	for _, command := range commands {
+		argv := strings.Fields(command)
+		for i, arg := range argv {
+			if arg == keptDirPlaceholder {
+				argv[i] = kept
+			}
+		}
+		out, err := exec.CommandContext(t.Context(), argv[0], argv[1:]...).CombinedOutput()
+		if err != nil {
+			removeKeptAttempt(t, kept)
+			t.Fatalf("%s: %v\n%s", command, err, out)
+		}
+		outputs = append(outputs, string(out))
+	}
+	if !strings.Contains(outputs[0], filepath.Join(kept, "staging", "escape")) {
+		t.Fatalf("find listed %q, want the planted link", outputs[0])
+	}
+	if _, err := os.Lstat(kept); !os.IsNotExist(err) {
+		t.Fatalf("kept directory after recovery: %v", err)
+	}
+	if verify := runExactl(t, d.binary, "log", "verify", "--db", d.journal); verify.code != exitOK {
+		t.Fatalf("log verify after recovery = %+v", verify)
+	}
 }

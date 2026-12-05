@@ -18,7 +18,7 @@ record reporting its capability posture:
 - `edition`: `solo`
 - `control_auth`: `so_peercred_uid`
 - `journal`: `sqlite_acknowledged`
-- `worker_isolation`: `unavailable`
+- `worker_isolation`: `enabled` when the daemon finds a trusted `podman` or `docker` binary, otherwise `unavailable`. Worker runs still need rootless Podman. See [attempt isolation](attempt-isolation.md#running-an-attempt).
 - `portal_broker`: `enabled` when the daemon has a portal broker
 - `network_ingress`: `disabled`
 
@@ -127,6 +127,8 @@ Protocol version `1` accepts these portal operations:
 | `portal.grant.issue` | `portal` and optional `ttl_seconds` |
 | `portal.grant.revoke` | `grant_id` |
 | `portal.file.read` | `portal`, `grant_id`, and `path` |
+
+The same protocol carries `attempt.run` with one `attempt` object. [Attempt isolation](attempt-isolation.md#running-an-attempt) describes its fields, limits and results.
 
 The daemon takes the UID from `SO_PEERCRED` before it reads the line. Portal requests
 run only in state `ready`. An early request receives `not_ready`, and a request during

@@ -105,7 +105,7 @@ func ensureOneSegment(wsRoot *os.Root, rel string, uid uint32, create, isFinal b
 }
 
 func checkJournalEntry(rtRoot *os.Root) error {
-	info, err := rtRoot.Lstat(journalFileName)
+	info, err := rtRoot.Lstat(JournalFileName)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -131,7 +131,7 @@ func (d *RuntimeDir) JournalPath() string {
 	if d == nil {
 		return ""
 	}
-	return filepath.Join(d.path, journalFileName)
+	return filepath.Join(d.path, JournalFileName)
 }
 
 // JournalExists reports whether journal.db already exists as a regular file inside the runtime directory.
@@ -139,7 +139,7 @@ func (d *RuntimeDir) JournalExists() (bool, error) {
 	if d == nil || d.root == nil {
 		return false, ErrRuntimeDirUnsafe
 	}
-	info, err := d.root.Lstat(journalFileName)
+	info, err := d.root.Lstat(JournalFileName)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}

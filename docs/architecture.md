@@ -1,0 +1,39 @@
+# Runtime architecture
+
+This page shows the processes of one workspace, the channels between them and the trust boundary that each channel enforces. The [layout](layout.md) gives the package layers, and the [Factory model](factory-model.md) gives the workflow and its security contract. The [daemon guide](daemon.md) and [attempt isolation](attempt-isolation.md) give the details of each channel.
+
+## Processes
+
+| Process | Program | Runs as | Role |
+| --- | --- | --- | --- |
+| Daemon | `exaix daemon` | The workspace owner | Owns one workspace and its runtime directory. Journals every state change, serves control requests and runs attempts. |
+| Controller | `exactl` | The workspace owner | Sends one control request per command and prints the answer. Journal commands open the journal file directly. |
+| Attempt worker | `exaix agent probe` in an OCI container | UID `65532` in a rootless Podman user namespace, mapped to the workspace owner | Runs one attempt with no network, a read-only root file system and four bind mounts. |
+
+```text
+ exactl ──daemon.sock──▶ exaix daemon ──journal.db
+                             │
+                             │ rootless Podman
+                             ▼
+              attempt worker ──worker.sock──▶ exaix daemon
+```
+
+## Channels
+
+| Channel | Location | Between | Trust boundary |
+| --- | --- | --- | --- |
+| `daemon.sock` | `<root>/<paths.runtime>/`, mode `0600` | Controller and daemon | The daemon reads the peer UID with `SO_PEERCRED` before it reads the request, and refuses any UID other than its own (`so_peercred_uid`). Each line is strict JSON with a closed operation set and size and time limits. |
+| `journal.db` | `<root>/<paths.runtime>/` | Daemon, and controller journal commands | Hash-chained SQLite journal. The daemon reports a state change only after its append is acknowledged (`sqlite_acknowledged`). `exactl log verify` checks the chain. |
+| `worker.sock` | The attempt's own `ipc` directory, mode `0600`, mounted at `/run/exaix/worker.sock` | Attempt worker and daemon | Every request carries the attempt token from `EXA_ATTEMPT_TOKEN`. A missing, wrong or foreign token gets `unauthorized` and a journal row. One socket serves one attempt. |
+
+The worker never sees `daemon.sock` or `journal.db`. Its only path back to the daemon is its own `worker.sock`.
+
+## Operations that cross a boundary
+
+- `attempt.run` on `daemon.sock` starts one attempt. The daemon attests the backend, qualifies the image, stages the Blueprint and skills read-only, opens the worker socket and journals each step under one trace ID.
+- `portal.grant.issue` on `daemon.sock` issues a portal grant. A portal file read needs a live grant for that portal. The portal broker in the daemon resolves the path. The controller never opens portal files itself.
+- `stop` and `status` on `daemon.sock` need the same peer UID as every other operation.
+
+## Residual risk
+
+The peer UID check cannot tell apart processes of the same user. Any process of the workspace owner can use `daemon.sock`. The attempt worker is the only process that runs untrusted code, and it gets no path to `daemon.sock`.

@@ -643,6 +643,16 @@ documents the commands, grant limits, refusal reasons, journal rows and security
 
 `exactl attempt qualify --image <ref@sha256:...>` attests the host Linux OCI runtime (Podman preferred, Docker accepted) and runs 7 live containment, isolation and cancellation checks against a pre-loaded digest-pinned image. [Attempt isolation](attempt-isolation.md) documents supported profiles, CLI flags, exit codes, failure reasons and quarantine recovery.
 
+## Attempt runs
+
+`exactl attempt run --image <ref@sha256:...>` sends one `attempt.run` request to the running daemon. The daemon runs `exaix agent probe` in a `Sandboxed` rootless Podman container with the selected Blueprint and skills mounted read-only, and journals each step under one trace ID. [Attempt isolation](attempt-isolation.md#running-an-attempt) documents the flags, result categories, exit codes, the worker channel and kept-directory recovery.
+
+`TestLiveStandaloneWorkerSandboxed` runs a real attempt when `EXA_LIVE_OCI_IMAGE` names a pre-loaded digest-pinned image. On a host without rootless Podman it checks the `unsupported_profile` refusal instead:
+
+```bash
+EXA_LIVE_OCI_IMAGE=alpine@sha256:<64 hex> go test -count=1 -run TestLiveStandaloneWorkerSandboxed ./cmd/exaix/
+```
+
 ## Core Layer 1 replay cases
 
 [internal/core/l1/testdata/reference/core_l1_cases.json](../internal/core/l1/testdata/reference/core_l1_cases.json) holds the unpublished

@@ -35,6 +35,10 @@ go build -o exactl ./cmd/exaix
 - `exactl log wait --db <path> --event <name>` waits for a committed event. [Tooling](docs/tooling.md#journal-wait) describes the cursors and exit statuses.
 - `exactl log verify --db <path>` verifies one journal hash chain and journals the outcome. [Tooling](docs/tooling.md#journal-verify) lists the report, store error kinds and exit codes.
 - `exactl attempt qualify --image <ref@sha256:...>` qualifies the local Linux OCI attempt backend (Podman preferred, Docker accepted) across all 7 containment and cleanup checks. [Attempt isolation](docs/attempt-isolation.md) lists supported profiles, checks, failure reasons and quarantine recovery.
+- `exactl attempt run --image <ref@sha256:...> [--role <name>] [--lang <go|ts>]` runs one isolated worker attempt through the running daemon. Worker runs need rootless Podman. [Attempt isolation](docs/attempt-isolation.md#running-an-attempt) lists the flags, the result categories, the worker channel, Blueprint and skill delivery, and recovery of a kept attempt directory.
+- `exaix agent probe` is the worker program that runs inside the attempt container. Do not run it on the host.
+
+The [runtime architecture](docs/architecture.md) shows the processes, the channels between them and the trust boundary of each channel.
 
 ## Go API
 
@@ -87,7 +91,7 @@ unstaged edits. Stage or revert them first.
 - `tools/` — the linter bootstrap, the layer checker, the compatibility replay, the
   inventory checker, the package comment checker, the parser case replay and the commit-message
   validator.
-- `docs/` — [layout](docs/layout.md), [tooling](docs/tooling.md), [daemon](docs/daemon.md), [configuration](docs/config.md),
+- `docs/` — [runtime architecture](docs/architecture.md), [layout](docs/layout.md), [tooling](docs/tooling.md), [daemon](docs/daemon.md), [configuration](docs/config.md),
   [attempt isolation](docs/attempt-isolation.md), [style](docs/style.md), [dependencies](docs/dependencies.md), the
   [Factory model](docs/factory-model.md) and the [glossary](docs/glossary.md).
 
