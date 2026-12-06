@@ -64,9 +64,9 @@ type compatibleRequestWire struct {
 	Temperature jsontext.Value           `json:"temperature,omitzero"`
 }
 
-// BuildCompatibleChatRequest projects one local text prompt for a resolved route in provider wire order.
+// BuildCompatibleChatRequest projects one text prompt for a pinned route in provider wire order.
 func BuildCompatibleChatRequest(route CompatibleRoute, prompt string) (CompatibleChatRequest, error) {
-	if route.Profile != schemas.CompatibleProfileLocalTest {
+	if CompatibleCredentialEnv(route.Profile) == "" {
 		return CompatibleChatRequest{}, ErrCompatibleProfileUnsupported
 	}
 	if !leaf.ValidCompletionPrompt(prompt) {
@@ -80,7 +80,9 @@ func BuildCompatibleChatRequest(route CompatibleRoute, prompt string) (Compatibl
 		if !finiteCompatibleTemperature(route.Temperature.Value) {
 			return CompatibleChatRequest{}, ErrCompatibleProfileMismatch
 		}
-		wire.Temperature = jsontext.Value(jsNumberString(route.Temperature.Value))
+		if route.Profile != schemas.CompatibleProfileOpenAI {
+			wire.Temperature = jsontext.Value(jsNumberString(route.Temperature.Value))
+		}
 	}
 	body, err := jsonv2.Marshal(wire)
 	if err != nil {

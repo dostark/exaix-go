@@ -529,3 +529,27 @@ func assertProviderDenialJournaled(t *testing.T, tc providerDenialCase) {
 		t.Errorf("destination_id = %v, want %q", payload["destination_id"], tc.wantDestInJSON)
 	}
 }
+
+func TestProviderCompleteKeepsPublicProfilesUnavailable(t *testing.T) {
+	for _, tc := range []struct {
+		profile schemas.CompatibleChatProfile
+		host    string
+	}{
+		{profile: schemas.CompatibleProfileOpenAI, host: "api.openai.com"},
+		{profile: schemas.CompatibleProfileDeepSeek, host: "api.deepseek.com"},
+	} {
+		t.Run(string(tc.profile), func(t *testing.T) {
+			assertProviderDenialJournaled(t, providerDenialCase{
+				wantReason: leaf.ProviderProfileUnsupported,
+				mutateCfg: func(cfg *daemon.ProviderConfig) {
+					cfg.Config.AI.Compatible = &schemas.CompatibleChatOverride{Profile: schemas.Set(tc.profile)}
+					cfg.Config.System.AllowNet = []string{tc.host}
+					cfg.Config.Security.Egress.Destinations[0].Origin = "https://" + tc.host
+					if daemon.ProviderEgressConfigured(cfg.Config) {
+						t.Error("public route advertised before its sender is active")
+					}
+				},
+			})
+		})
+	}
+}

@@ -14,9 +14,6 @@ import (
 )
 
 const (
-	credEnvLocalTest      = "EXA_COMPAT_TEST_API_KEY" //nolint:gosec // Fixed credential variable name.
-	credEnvDeepSeek       = "DEEPSEEK_API_KEY"        //nolint:gosec // Fixed credential variable name.
-	credEnvOpenAI         = "OPENAI_API_KEY"          //nolint:gosec // Fixed credential variable name.
 	maxDestinationIDBytes = 63
 	sha256ZeroDigest      = "0000000000000000000000000000000000000000000000000000000000000000"
 )
@@ -210,8 +207,8 @@ func validateEgressRoute(route l0.CompatibleRoute) (leaf.EgressOrigin, leaf.Prov
 	if route.Profile == schemas.CompatibleProfileSelfHosted {
 		return leaf.EgressOrigin{}, leaf.ProviderProfileUnsupported
 	}
-	wantKeyEnv, ok := expectedKeyEnvForProfile(route.Profile)
-	if !ok || route.ProviderID == "" || route.Model == "" || route.Endpoint == "" ||
+	wantKeyEnv := l0.CompatibleCredentialEnv(route.Profile)
+	if wantKeyEnv == "" || route.ProviderID == "" || route.Model == "" || route.Endpoint == "" ||
 		route.Origin == "" || route.KeyEnv != wantKeyEnv || route.MaxResponseBytes < 1 {
 		return leaf.EgressOrigin{}, leaf.ProviderProfileMismatch
 	}
@@ -224,19 +221,6 @@ func validateEgressRoute(route l0.CompatibleRoute) (leaf.EgressOrigin, leaf.Prov
 		return leaf.EgressOrigin{}, leaf.ProviderProfileMismatch
 	}
 	return parsedOrigin, ""
-}
-
-func expectedKeyEnvForProfile(profile schemas.CompatibleChatProfile) (string, bool) {
-	switch profile {
-	case schemas.CompatibleProfileLocalTest:
-		return credEnvLocalTest, true
-	case schemas.CompatibleProfileDeepSeek:
-		return credEnvDeepSeek, true
-	case schemas.CompatibleProfileOpenAI:
-		return credEnvOpenAI, true
-	default:
-		return "", false
-	}
 }
 
 func matchRegisteredDestination(

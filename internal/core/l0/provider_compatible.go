@@ -12,8 +12,11 @@ import (
 
 const (
 	compatibleLoopbackOrigin = "http://127.0.0.1"
+	compatibleChatBase       = "/v1"
 	compatibleChatPath       = "/v1/chat/completions"
 	compatibleFixtureKeyEnv  = "EXA_COMPAT_TEST_API_KEY"
+	compatibleOpenAIKeyEnv   = "OPENAI_API_KEY"
+	compatibleDeepSeekKeyEnv = "DEEPSEEK_API_KEY"
 	defaultHTTPPort          = 80
 	tcpPortBits              = 16
 )
@@ -38,7 +41,7 @@ type CompatibleRoute struct {
 	Temperature         schemas.Field[float64]
 }
 
-// ResolveCompatibleRoute validates the local compatible tuple without consulting the host.
+// ResolveCompatibleRoute validates a pinned compatible tuple without consulting the host.
 func ResolveCompatibleRoute(ai *schemas.AiConfig) (CompatibleRoute, error) {
 	if ai == nil || ai.Provider != string(leaf.ProviderOpenAIChat) || ai.Compatible == nil {
 		return CompatibleRoute{}, ErrCompatibleProfileMismatch
@@ -47,27 +50,43 @@ func ResolveCompatibleRoute(ai *schemas.AiConfig) (CompatibleRoute, error) {
 	if !cfg.Profile.IsSet() {
 		return CompatibleRoute{}, ErrCompatibleProfileMismatch
 	}
-	if cfg.Profile.Value != schemas.CompatibleProfileLocalTest {
+	profile := cfg.Profile.Value
+	keyEnv := CompatibleCredentialEnv(profile)
+	if keyEnv == "" {
 		return CompatibleRoute{}, ErrCompatibleProfileUnsupported
 	}
 
-	model := *leaf.OpenaiCompatibleProfileDefaults()[string(cfg.Profile.Value)].Model
+	defaults := leaf.OpenaiCompatibleProfileDefaults()[string(profile)]
+	if defaults.Model == nil {
+		return CompatibleRoute{}, ErrCompatibleProfileMismatch
+	}
+	model := *defaults.Model
 	if !compatibleModelMatches(ai.Model, model) || !compatibleModelMatches(cfg.Model, model) ||
 		!cfg.KeyEnv.IsAbsent() || len(cfg.Headers) != 0 {
 		return CompatibleRoute{}, ErrCompatibleProfileMismatch
 	}
-	origin, err := compatibleLocalOrigin(cfg)
+	origin, err := compatibleOrigin(cfg, ai.BaseURL, defaults.Endpoint)
 	if err != nil {
 		return CompatibleRoute{}, err
 	}
-	endpoint := origin + compatibleChatPath
-	if !compatibleBaseURLMatches(ai.BaseURL, endpoint) {
-		return CompatibleRoute{}, ErrCompatibleProfileMismatch
-	}
 	return compatibleRouteOptions(ai, CompatibleRoute{
-		Profile: cfg.Profile.Value, ProviderID: string(leaf.ProviderOpenAIChat) + "-" + model,
-		Model: model, Endpoint: endpoint, Origin: origin, KeyEnv: compatibleFixtureKeyEnv,
+		Profile: profile, ProviderID: string(leaf.ProviderOpenAIChat) + "-" + model,
+		Model: model, Endpoint: origin + compatibleChatPath, Origin: origin, KeyEnv: keyEnv,
 	})
+}
+
+// CompatibleCredentialEnv returns the fixed credential variable name for a pinned profile.
+func CompatibleCredentialEnv(profile schemas.CompatibleChatProfile) string {
+	switch profile {
+	case schemas.CompatibleProfileLocalTest:
+		return compatibleFixtureKeyEnv
+	case schemas.CompatibleProfileOpenAI:
+		return compatibleOpenAIKeyEnv
+	case schemas.CompatibleProfileDeepSeek:
+		return compatibleDeepSeekKeyEnv
+	default:
+		return ""
+	}
 }
 
 func compatibleRouteOptions(ai *schemas.AiConfig, route CompatibleRoute) (CompatibleRoute, error) {
@@ -103,11 +122,32 @@ func compatibleModelMatches(value schemas.Field[string], model string) bool {
 	return value.IsAbsent() || (value.IsSet() && value.Value == model)
 }
 
-func compatibleLocalOrigin(cfg *schemas.CompatibleChatOverride) (string, error) {
+func compatibleOrigin(
+	cfg *schemas.CompatibleChatOverride, baseURL schemas.Field[string], defaultEndpoint *string,
+) (string, error) {
+	if cfg.Profile.Value == schemas.CompatibleProfileLocalTest {
+		return compatibleLocalOrigin(cfg, baseURL)
+	}
+	if defaultEndpoint == nil {
+		return "", ErrCompatibleProfileMismatch
+	}
+	pinned, ok := strings.CutSuffix(*defaultEndpoint, compatibleChatPath)
+	if !ok || !compatiblePublicEndpointMatches(cfg.Endpoint, pinned) ||
+		!compatiblePublicEndpointMatches(baseURL, pinned) {
+		return "", ErrCompatibleProfileMismatch
+	}
+	return pinned, nil
+}
+
+func compatibleLocalOrigin(cfg *schemas.CompatibleChatOverride, baseURL schemas.Field[string]) (string, error) {
 	if !cfg.AllowInsecureLoopback.IsSet() || !cfg.AllowInsecureLoopback.Value || !cfg.Endpoint.IsSet() {
 		return "", ErrCompatibleProfileMismatch
 	}
-	return projectCompatibleLoopback(cfg.Endpoint.Value)
+	origin, err := projectCompatibleLoopback(cfg.Endpoint.Value)
+	if err != nil || !compatibleLocalBaseMatches(baseURL, origin) {
+		return "", ErrCompatibleProfileMismatch
+	}
+	return origin, nil
 }
 
 func projectCompatibleLoopback(endpoint string) (string, error) {
@@ -123,7 +163,7 @@ func projectCompatibleLoopback(endpoint string) (string, error) {
 	return compatibleLoopbackOrigin + ":" + strconv.FormatUint(port, 10), nil
 }
 
-func compatibleBaseURLMatches(value schemas.Field[string], endpoint string) bool {
+func compatibleLocalBaseMatches(value schemas.Field[string], pinned string) bool {
 	if value.IsAbsent() {
 		return true
 	}
@@ -131,5 +171,30 @@ func compatibleBaseURLMatches(value schemas.Field[string], endpoint string) bool
 		return false
 	}
 	origin, err := projectCompatibleLoopback(value.Value)
-	return err == nil && origin+compatibleChatPath == endpoint
+	return err == nil && origin == pinned
+}
+
+func compatiblePublicEndpointMatches(value schemas.Field[string], pinned string) bool {
+	if value.IsAbsent() {
+		return true
+	}
+	if !value.IsSet() {
+		return false
+	}
+	scheme, rest, ok := strings.Cut(value.Value, "://")
+	if !ok {
+		return false
+	}
+	authority, path, _ := strings.Cut(rest, "/")
+	origin, err := leaf.ParseEgressOrigin(scheme + "://" + authority)
+	if err != nil || origin.Origin != pinned {
+		return false
+	}
+	// Match the authored path bytes before URL normalization can hide an alias.
+	switch strings.TrimSuffix("/"+path, "/") {
+	case "", compatibleChatBase, compatibleChatPath:
+		return true
+	default:
+		return false
+	}
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"math"
 	"strings"
@@ -55,7 +56,6 @@ type codecEvent struct {
 
 const (
 	fixtureModel    = "compat-fixture-v1"
-	fixtureProvider = "openai-chat-compat-fixture-v1"
 	fixtureEndpoint = "http://127.0.0.1:43210/v1/chat/completions"
 	fixtureTraceID  = "compatible-chat-reference"
 )
@@ -93,34 +93,54 @@ func localCodecConfig() schemas.AiConfig {
 
 func TestBuildCompatibleChatRequestMatchesReference(t *testing.T) {
 	ref := loadCodecReference(t)
-	var localCases int
+	profiles := make(map[schemas.CompatibleChatProfile]int)
 	for _, tc := range ref.Requests {
-		if tc.Profile != schemas.CompatibleProfileLocalTest {
-			continue
-		}
-		localCases++
-		ai := localCodecConfig()
+		profiles[tc.Profile]++
+		name := string(tc.Profile) + "/defaults"
 		if tc.Options != nil {
-			ai.MaxTokens = schemas.Set(tc.Options.MaxTokens)
-			ai.Temperature = schemas.Set(tc.Options.Temperature)
+			name = string(tc.Profile) + "/explicit-options"
 		}
-		route, err := ResolveCompatibleRoute(&ai)
-		if err != nil {
-			t.Fatal(err)
-		}
-		request, err := BuildCompatibleChatRequest(route, tc.Prompt)
-		if err != nil || string(request.Body) != tc.Body {
-			t.Fatalf("BuildCompatibleChatRequest: got %q, %v; want %q", request.Body, err, tc.Body)
-		}
-		want := sha256.Sum256([]byte(tc.Body))
-		if request.SHA256.String() != hex.EncodeToString(want[:]) {
-			t.Fatalf("wrong digest: %s", request.SHA256)
-		}
+		t.Run(name, func(t *testing.T) {
+			ai := codecConfig(tc.Profile)
+			if tc.Options != nil {
+				ai.MaxTokens = schemas.Set(tc.Options.MaxTokens)
+				ai.Temperature = schemas.Set(tc.Options.Temperature)
+			}
+			route, err := ResolveCompatibleRoute(&ai)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertCompatibleRequestBytes(t, route, tc.Prompt, tc.Body)
+		})
 	}
-	if localCases != 2 {
-		t.Fatalf("local request cases = %d, want unset and explicit options", localCases)
+	for _, profile := range []schemas.CompatibleChatProfile{
+		schemas.CompatibleProfileLocalTest, schemas.CompatibleProfileOpenAI, schemas.CompatibleProfileDeepSeek,
+	} {
+		if profiles[profile] != 2 {
+			t.Fatalf("%s request cases = %d, want unset and explicit options", profile, profiles[profile])
+		}
 	}
 	testCompatiblePromptBound(t)
+}
+
+func codecConfig(profile schemas.CompatibleChatProfile) schemas.AiConfig {
+	ai := localCodecConfig()
+	if profile != schemas.CompatibleProfileLocalTest {
+		ai.Compatible = &schemas.CompatibleChatOverride{Profile: schemas.Set(profile)}
+	}
+	return ai
+}
+
+func assertCompatibleRequestBytes(t *testing.T, route CompatibleRoute, prompt, body string) {
+	t.Helper()
+	request, err := BuildCompatibleChatRequest(route, prompt)
+	if err != nil || string(request.Body) != body {
+		t.Fatalf("BuildCompatibleChatRequest: got %q, %v; want %q", request.Body, err, body)
+	}
+	want := sha256.Sum256([]byte(body))
+	if request.SHA256.String() != hex.EncodeToString(want[:]) {
+		t.Fatalf("wrong digest: %s", request.SHA256)
+	}
 }
 
 func testCompatiblePromptBound(t *testing.T) {
@@ -156,21 +176,34 @@ func testCompatiblePromptBound(t *testing.T) {
 
 func TestParseCompatibleChatResponseMatchesReference(t *testing.T) {
 	ref := loadCodecReference(t)
-	for _, tc := range ref.Responses {
-		t.Run(tc.ID, func(t *testing.T) {
-			assertCompatibleResponseCase(t, tc)
+	for _, profile := range []schemas.CompatibleChatProfile{
+		schemas.CompatibleProfileLocalTest, schemas.CompatibleProfileOpenAI, schemas.CompatibleProfileDeepSeek,
+	} {
+		t.Run(string(profile), func(t *testing.T) {
+			for _, tc := range ref.Responses {
+				t.Run(tc.ID, func(t *testing.T) {
+					assertCompatibleResponseCase(t, profile, tc)
+				})
+			}
 		})
 	}
-	testCompatibleStrictResponse(t, ref.Responses[0].Raw)
 }
 
-func assertCompatibleResponseCase(t *testing.T, tc codecResponseReference) {
+func assertCompatibleResponseCase(
+	t *testing.T, profile schemas.CompatibleChatProfile, tc codecResponseReference,
+) {
 	t.Helper()
 	capBytes := len(tc.Raw)
 	if tc.Cap != 0 {
 		capBytes = tc.Cap
 	}
-	result, err := ParseCompatibleChatResponse([]byte(tc.Raw), CompatibleRoute{MaxResponseBytes: capBytes})
+	ai := codecConfig(profile)
+	ai.Compatible.MaxResponseBytes = schemas.Set(capBytes)
+	route, err := ResolveCompatibleRoute(&ai)
+	if err != nil || route.MaxResponseBytes != capBytes {
+		t.Fatalf("response cap = %d, want %d, error %v", route.MaxResponseBytes, capBytes, err)
+	}
+	result, err := ParseCompatibleChatResponse([]byte(tc.Raw), route)
 	switch tc.Go {
 	case "accepted":
 		if err != nil {
@@ -226,6 +259,14 @@ func assertCompatibleParsedValue(t *testing.T, got CompatibleChatResult, raw jso
 	assertJSONValues(t, got, wantResult)
 }
 
+func TestCompatibleJSONParityEdges(t *testing.T) {
+	ref := loadCodecReference(t)
+	valid := ref.Responses[0].Raw
+	t.Run("strict response", func(t *testing.T) { testCompatibleStrictResponse(t, valid) })
+	t.Run("optional usage counts", func(t *testing.T) { testCompatibleOptionalCounts(t, valid) })
+	t.Run("configured cap", func(t *testing.T) { testCompatibleConfiguredCap(t, valid) })
+}
+
 func testCompatibleStrictResponse(t *testing.T, valid string) {
 	t.Helper()
 	const assistant = `"role":"assistant"`
@@ -235,6 +276,7 @@ func testCompatibleStrictResponse(t *testing.T, valid string) {
 		"rounded fraction":   strings.Replace(valid, `"prompt_tokens":11`, `"prompt_tokens":11.0000000000000001`, 1),
 		"exponent count":     strings.Replace(valid, `"prompt_tokens":11`, `"prompt_tokens":11e0`, 1),
 		"null tools":         strings.Replace(valid, assistant, assistant+`,"tool_calls":null`, 1),
+		"null reasoning":     strings.Replace(valid, assistant, assistant+`,"reasoning_content":null`, 1),
 		"non-object detail":  strings.Replace(valid, assistant, assistant+`,"reasoning_details":[null]`, 1),
 		"blank BOM content":  strings.Replace(valid, "fixture answer", "\ufeff", 1),
 		"invalid UTF-8":      strings.Replace(valid, "fixture answer", "\xff", 1),
@@ -256,29 +298,67 @@ func testCompatibleStrictResponse(t *testing.T, valid string) {
 }
 
 func TestCompatibleEventPayloadsMatchReference(t *testing.T) {
+	fixture := loadCompatibleReference(t, referenceTree)
 	ref := loadCodecReference(t)
-	route := CompatibleRoute{
-		ProviderID: fixtureProvider, Model: fixtureModel, MaxResponseBytes: len(ref.Responses[0].Raw),
+	events := ref.Traces.Success.Events
+	failed := ref.Traces.Failure.Events
+	if events[0].Action != CompatibleCallStarted || events[1].Action != CompatibleCallCompleted ||
+		events[2].Action != CompatibleUsageRecorded || failed[0].Action != CompatibleCallStarted ||
+		failed[1].Action != CompatibleCallFailed {
+		t.Fatal("event actions differ from the frozen trace")
 	}
-	result, err := ParseCompatibleChatResponse([]byte(ref.Responses[0].Raw), route)
+	chosen := map[string]bool{"local-defaults": true, "openai-endpoint-0": true, "deepseek-endpoint-0": true}
+	for _, tc := range fixture.Routes {
+		if chosen[tc.ID] {
+			t.Run(tc.ID, func(t *testing.T) { assertCompatibleEvents(t, tc, ref) })
+			delete(chosen, tc.ID)
+		}
+	}
+	if len(chosen) != 0 {
+		t.Fatalf("missing trace routes: %v", chosen)
+	}
+}
+
+func assertCompatibleEvents(t *testing.T, tc compatibleRouteCase, ref codecReference) {
+	t.Helper()
+	cfg, err := schemas.DecodeConfig([]byte(tc.Config), schemas.DefaultLimits())
 	if err != nil {
 		t.Fatal(err)
 	}
-	success := ref.Traces.Success.Events
-	if success[0].Action != CompatibleCallStarted || success[1].Action != CompatibleCallCompleted ||
-		success[2].Action != CompatibleUsageRecorded || ref.Traces.Failure.Events[1].Action != CompatibleCallFailed {
-		t.Fatal("event actions differ from the frozen trace")
+	route, err := ResolveCompatibleRoute(cfg.AI)
+	if err != nil {
+		t.Fatal(err)
 	}
+	expected, err := tc.expectedRoute()
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := ParseCompatibleChatResponse([]byte(ref.Responses[0].Raw), route)
+	if err != nil || result.Model != fixtureModel {
+		t.Fatalf("returned model = %q, want %q (error %v)", result.Model, fixtureModel, err)
+	}
+	assertCompatibleTracePayloads(t, route, result, expected, ref)
+}
+
+func assertCompatibleTracePayloads(
+	t *testing.T, route CompatibleRoute, result CompatibleChatResult,
+	expected compatibleRouteProjection, ref codecReference,
+) {
+	t.Helper()
+	events := ref.Traces.Success.Events
+	failed := ref.Traces.Failure.Events
+	started := BuildCompatibleCallStarted(route, ref.Requests[0].Prompt, fixtureTraceID)
 	if got := BuildCompatibleCallStarted(route, "a🙂", fixtureTraceID).PromptLength; got != 3 {
 		t.Fatalf("UTF-16 prompt length = %d, want 3", got)
 	}
-	assertJSONValues(t, BuildCompatibleCallStarted(route, ref.Requests[0].Prompt, fixtureTraceID), success[0].Payload)
-	assertJSONValues(t, BuildCompatibleCallCompleted(route, result, fixtureTraceID, 0), success[1].Payload)
-	assertJSONValues(t, BuildCompatibleUsage(route, result), success[2].Payload)
-	var failure map[string]json.RawMessage
-	if err := json.Unmarshal(ref.Traces.Failure.Events[1].Payload, &failure); err != nil {
-		t.Fatal(err)
-	}
+	assertJSONValues(t, started, replaceTraceModel(t, events[0].Payload, expected.ProviderID))
+	assertJSONValues(t, started, replaceTraceModel(t, failed[0].Payload, expected.ProviderID))
+	completed := BuildCompatibleCallCompleted(route, result, fixtureTraceID, 0)
+	assertJSONValues(t, completed, replaceTraceModel(t, events[1].Payload, expected.Model))
+	usage := replaceTraceModel(t, events[2].Payload, expected.Model)
+	usage["provider"] = traceString(t, expected.ProviderID)
+	assertJSONValues(t, BuildCompatibleUsage(route, result), usage)
+	failure := replaceTraceModel(t, failed[1].Payload, expected.ProviderID)
 	failure["error"] = json.RawMessage(`"response_invalid"`)
 	failure["error_type"] = json.RawMessage(`"ProviderError"`)
 	failure["providerReasonCode"] = json.RawMessage(`"response_invalid"`)
@@ -287,6 +367,28 @@ func TestCompatibleEventPayloadsMatchReference(t *testing.T) {
 	if got.Error != leaf.ProviderErrorReason {
 		t.Fatalf("non-vocabulary error escaped redaction: %v", got)
 	}
+}
+
+func replaceTraceModel(t *testing.T, raw json.RawMessage, model string) map[string]json.RawMessage {
+	t.Helper()
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := payload["model"]; !ok {
+		t.Fatal("frozen trace lacks model")
+	}
+	payload["model"] = traceString(t, model)
+	return payload
+}
+
+func traceString(t *testing.T, value string) json.RawMessage {
+	t.Helper()
+	raw, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }
 
 func assertJSONValues(t *testing.T, got, want any) {
@@ -308,5 +410,50 @@ func assertJSONValues(t *testing.T, got, want any) {
 	}
 	if actual, expected := normalize(got), normalize(want); !bytes.Equal(actual, expected) {
 		t.Fatalf("got %s; want %s", actual, expected)
+	}
+}
+
+func testCompatibleOptionalCounts(t *testing.T, valid string) {
+	t.Helper()
+	details := []string{
+		`,"prompt_tokens_details":{"cached_tokens":2}`,
+		`,"completion_tokens_details":{"reasoning_tokens":3}`,
+	}
+	withoutDetails := strings.ReplaceAll(valid, details[0], "")
+	withoutDetails = strings.ReplaceAll(withoutDetails, details[1], "")
+	absent, err := ParseCompatibleChatResponse([]byte(withoutDetails), CompatibleRoute{MaxResponseBytes: len(valid)})
+	if err != nil || absent.Usage.CacheReadTokens != nil || absent.Usage.ReasoningTokens != nil {
+		t.Fatalf("omitted counts = %+v, %v", absent.Usage, err)
+	}
+	zeroDetails := strings.Replace(valid, `"cached_tokens":2`, `"cached_tokens":0`, 1)
+	zeroDetails = strings.Replace(zeroDetails, `"reasoning_tokens":3`, `"reasoning_tokens":0`, 1)
+	zero, err := ParseCompatibleChatResponse([]byte(zeroDetails), CompatibleRoute{MaxResponseBytes: len(valid)})
+	if err != nil || zero.Usage.CacheReadTokens == nil || *zero.Usage.CacheReadTokens != 0 ||
+		zero.Usage.ReasoningTokens == nil || *zero.Usage.ReasoningTokens != 0 {
+		t.Fatalf("explicit zero counts = %+v, %v", zero.Usage, err)
+	}
+}
+
+func testCompatibleConfiguredCap(t *testing.T, valid string) {
+	t.Helper()
+	const config = "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n" +
+		"profile = \"deepseek\"\nmax_response_bytes = %d\n"
+	raw := []byte(valid)
+	for _, capBytes := range []int{len(raw), len(raw) - 1} {
+		cfg, err := schemas.DecodeConfig(fmt.Appendf(nil, config, capBytes), schemas.DefaultLimits())
+		if err != nil {
+			t.Fatal(err)
+		}
+		route, err := ResolveCompatibleRoute(cfg.AI)
+		if err != nil || route.MaxResponseBytes != capBytes {
+			t.Fatalf("decoded cap = %d, want %d, error %v", route.MaxResponseBytes, capBytes, err)
+		}
+		_, err = ParseCompatibleChatResponse(raw, route)
+		if capBytes == len(raw) && err != nil {
+			t.Fatalf("exact cap: %v", err)
+		}
+		if capBytes != len(raw) && !errors.Is(err, ErrCompatibleResponseTooLarge) {
+			t.Fatalf("one byte over cap: %v", err)
+		}
 	}
 }
