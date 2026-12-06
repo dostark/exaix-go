@@ -343,3 +343,19 @@ func TestAttemptRunClientDisconnectCancelsAttempt(t *testing.T) {
 		t.Fatal("RunAttempt returned no error after the client closed")
 	}
 }
+
+func TestControlCompletionFrameLimits(t *testing.T) {
+	complete := daemon.ControlRequest{
+		Op: daemon.ControlOpAttemptRun, Attempt: &daemon.AttemptRunRequest{Task: daemon.AttemptTaskComplete},
+	}
+	probe := daemon.ControlRequest{
+		Op: daemon.ControlOpAttemptRun, Attempt: &daemon.AttemptRunRequest{Task: daemon.AttemptTaskProbe},
+	}
+	if controlRequestLimit(complete) != maxPortalRequestBytes ||
+		controlResponseLimit(complete) != attempt.MaxCompletionFrameBytes {
+		t.Fatal("completion frame limits do not fit bounded escaped fields")
+	}
+	if controlRequestLimit(probe) != maxControlLineBytes || controlResponseLimit(probe) != maxControlRespBytes {
+		t.Fatal("probe received expanded completion limits")
+	}
+}

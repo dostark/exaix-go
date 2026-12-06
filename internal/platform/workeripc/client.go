@@ -4,16 +4,19 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"io"
 	"net"
 	"time"
+
+	"github.com/dostark/exaix-go/internal/attempt"
 )
 
 // ErrExchange reports a worker request that could not be sent or answered.
 var ErrExchange = errors.New("workeripc_exchange_failed")
 
-// Send writes one request line to a worker socket and reads one response line within IODeadline.
+// Send exchanges one bounded line. A completion reply uses the remaining attempt budget.
 func Send(ctx context.Context, socketPath string, req Request) (Response, error) {
 	req.Version = ProtocolVersion
 	line, err := json.Marshal(req)
@@ -32,18 +35,43 @@ func Send(ctx context.Context, socketPath string, req Request) (Response, error)
 		return Response{}, errors.Join(ErrExchange, err)
 	}
 	defer func() { _ = conn.Close() }()
-	if err = conn.SetDeadline(time.Now().Add(IODeadline)); err != nil {
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	ioLimit := time.Now().Add(IODeadline)
+	if err = conn.SetWriteDeadline(ioLimit); err != nil {
 		return Response{}, errors.Join(ErrExchange, err)
 	}
 	if _, err = conn.Write(line); err != nil {
+		return Response{}, errors.Join(ErrExchange, err)
+	}
+	return readResponse(ctx, conn, req.Op, ioLimit)
+}
+
+func readResponse(ctx context.Context, conn net.Conn, op string, ioLimit time.Time) (Response, error) {
+	limit := ioLimit
+	complete := op == attempt.IPCOpProviderComplete
+	if complete {
+		limit = time.Now().Add(attempt.MaxAttemptTimeout)
+	}
+	if deadline, ok := ctx.Deadline(); ok && deadline.Before(limit) {
+		limit = deadline
+	}
+	if err := conn.SetReadDeadline(limit); err != nil {
 		return Response{}, errors.Join(ErrExchange, err)
 	}
 	raw, err := bufio.NewReader(io.LimitReader(conn, MaxLineBytes+1)).ReadBytes('\n')
 	if err != nil {
 		return Response{}, errors.Join(ErrExchange, err)
 	}
+	if complete {
+		if resp, valid := decodeCompletionResponse(raw); valid {
+			return resp, nil
+		}
+		return Response{}, ErrExchange
+	}
 	var resp Response
-	if err = json.Unmarshal(raw, &resp); err != nil || resp.Version != ProtocolVersion {
+	if len(raw) > MaxLineBytes || jsonv2.Unmarshal(raw, &resp, jsonv2.RejectUnknownMembers(true)) != nil ||
+		resp.Version != ProtocolVersion || resp.Completion != nil {
 		return Response{}, ErrExchange
 	}
 	return resp, nil

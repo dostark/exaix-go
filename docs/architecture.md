@@ -8,7 +8,7 @@ This page shows the processes of one workspace, the channels between them and th
 | --- | --- | --- | --- |
 | Daemon | `exaix daemon` | The workspace owner | Owns one workspace and its runtime directory. Journals every state change, serves control requests and runs attempts. |
 | Controller | `exactl` | The workspace owner | Sends one control request per command and prints the answer. Journal commands open the journal file directly. |
-| Attempt worker | `exaix agent probe` in an OCI container | UID `65532` in a rootless Podman user namespace, mapped to the workspace owner | Runs one attempt with no network, a read-only root file system and four bind mounts. |
+| Attempt worker | `exaix agent probe` or `exaix agent complete` in an OCI container | UID `65532` in a rootless Podman user namespace, mapped to the workspace owner | Runs one attempt with no network, a read-only root file system and four bind mounts. |
 
 ```text
  exactl ──daemon.sock──▶ exaix daemon ──journal.db

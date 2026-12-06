@@ -8,9 +8,12 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/daemon"
@@ -19,29 +22,34 @@ import (
 )
 
 const (
-	attemptRunSyntax = "exactl attempt run --image <ref@sha256:...> [--task probe] [--role <name>] " +
-		"[--lang <go|ts>] [--timeout <duration>] [--config <path>] [-o <text|json>]"
-	attemptRunErrPrefix = "attempt run error: "
-	attemptKeptLabel    = "Kept: "
-	attemptTaskFlag     = "--task"
-	attemptRoleFlag     = "--role"
-	attemptLangFlag     = "--lang"
+	attemptRunSyntax = "exactl attempt run --image <ref@sha256:...> " +
+		"[[--task probe] [--role <name>] [--lang <go|ts>] | --task complete --prompt-file <path>] " +
+		"[--timeout <duration>] [--config <path>] [-o <text|json>]"
+	attemptRunErrPrefix  = "attempt run error: "
+	attemptKeptLabel     = "Kept: "
+	attemptTaskFlag      = "--task"
+	attemptRoleFlag      = "--role"
+	attemptLangFlag      = "--lang"
+	attemptPromptFlag    = "--prompt-file"
+	attemptPromptInvalid = "prompt_file_invalid"
 )
 
 type attemptRunOptions struct {
-	control daemonControlOptions
-	request daemon.AttemptRunRequest
+	control    daemonControlOptions
+	request    daemon.AttemptRunRequest
+	promptFile string
 }
 
 // attemptRunOutput is the JSON form of one attempt result.
 type attemptRunOutput struct {
-	AttemptID   string `json:"attempt_id"`
-	Category    string `json:"category"`
-	Reason      string `json:"reason"`
-	StagedFiles int    `json:"staged_files"`
-	StagedBytes int64  `json:"staged_bytes"`
-	KeptDir     string `json:"kept_dir,omitempty"`
-	TraceID     string `json:"trace_id"`
+	AttemptID   string                      `json:"attempt_id"`
+	Category    string                      `json:"category"`
+	Reason      string                      `json:"reason"`
+	StagedFiles int                         `json:"staged_files"`
+	StagedBytes int64                       `json:"staged_bytes"`
+	KeptDir     string                      `json:"kept_dir,omitempty"`
+	TraceID     string                      `json:"trace_id"`
+	Completion  *attempt.ProviderCompletion `json:"completion,omitempty"`
 }
 
 func attemptRunWords() []string { return []string{attemptWord, "run"} }
@@ -63,7 +71,9 @@ func parseAttemptRunOptions(args []string) (attemptRunOptions, bool) {
 	if opts.request.Task == "" {
 		opts.request.Task = daemon.AttemptTaskProbe
 	}
-	return opts, opts.request.Image != ""
+	complete := opts.request.Task == daemon.AttemptTaskComplete
+	return opts, opts.request.Image != "" && complete == (opts.promptFile != "") &&
+		(!complete || (opts.request.Role == "" && opts.request.Lang == ""))
 }
 
 func (o *attemptRunOptions) set(option, value string) bool {
@@ -71,7 +81,10 @@ func (o *attemptRunOptions) set(option, value string) bool {
 	case flagImage:
 		return attempt.ValidateImageDigest(value) == nil && setLogValue(&o.request.Image, value)
 	case attemptTaskFlag:
-		return value == daemon.AttemptTaskProbe && setLogValue(&o.request.Task, value)
+		return (value == daemon.AttemptTaskProbe || value == daemon.AttemptTaskComplete) &&
+			setLogValue(&o.request.Task, value)
+	case attemptPromptFlag:
+		return setLogValue(&o.promptFile, value)
 	case attemptRoleFlag:
 		return setLogValue(&o.request.Role, value)
 	case attemptLangFlag:
@@ -87,6 +100,17 @@ func (o *attemptRunOptions) set(option, value string) bool {
 	default:
 		return o.control.set(option, value)
 	}
+}
+
+func (o *attemptRunOptions) readPrompt() bool {
+	prompt, err := platform.ReadCompletionPrompt(
+		context.Background(), filepath.Dir(o.promptFile), filepath.Base(o.promptFile),
+	)
+	if err != nil {
+		return false
+	}
+	o.request.Prompt = &prompt
+	return true
 }
 
 func (o *attemptRunOptions) setTimeout(value string) bool {
@@ -105,6 +129,15 @@ func runAttemptRun(args []string, stdout, stderr io.Writer) int {
 	if !valid {
 		return writeLine(stderr, "usage: "+attemptRunSyntax, exitUsage)
 	}
+	if opts.promptFile != "" {
+		if !opts.readPrompt() {
+			return writeLine(stderr, attemptRunErrPrefix+attemptPromptInvalid, exitUsage)
+		}
+	}
+	return runConfiguredAttempt(opts, stdout, stderr)
+}
+
+func runConfiguredAttempt(opts attemptRunOptions, stdout, stderr io.Writer) int {
 	configCtx, cancelConfig := context.WithTimeout(context.Background(), configCheckTimeout)
 	startup, configDir, err := loadDaemonStartupConfig(configCtx, opts.control.configPath, rand.Text(), nil)
 	if err != nil {
@@ -149,7 +182,7 @@ func executeAttemptRun(
 	out := attemptRunOutput{
 		AttemptID: resp.Attempt.AttemptID, Category: resp.Attempt.Category, Reason: resp.Attempt.Reason,
 		StagedFiles: resp.Attempt.StagedFiles, StagedBytes: resp.Attempt.StagedBytes,
-		KeptDir: resp.Attempt.KeptDir, TraceID: resp.TraceID,
+		KeptDir: resp.Attempt.KeptDir, TraceID: resp.TraceID, Completion: resp.Attempt.Completion,
 	}
 	if code := writeAttemptResult(stdout, opts.control.output, out); code != exitOK {
 		return code
@@ -173,7 +206,29 @@ func writeAttemptResult(stdout io.Writer, format string, out attemptRunOutput) i
 	if out.KeptDir != "" {
 		text += "\n" + attemptKeptLabel + out.KeptDir
 	}
+	if out.Completion != nil {
+		text += "\nCompletion: " + escapeCompletionText(out.Completion.Content)
+	}
 	return writeLine(stdout, text, exitOK)
+}
+
+func escapeCompletionText(value string) string {
+	var out strings.Builder
+	for _, r := range value {
+		switch {
+		case r == '\n':
+			out.WriteString(`\n`)
+		case r == '\r':
+			out.WriteString(`\r`)
+		case r == '\t':
+			out.WriteString(`\t`)
+		case unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp):
+			_, _ = fmt.Fprintf(&out, "\\u%04x", r)
+		default:
+			out.WriteRune(r)
+		}
+	}
+	return out.String()
 }
 
 // writeAttemptTransportError reports a daemon that cannot answer. Every such failure exits 1.

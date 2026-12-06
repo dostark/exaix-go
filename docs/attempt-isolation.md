@@ -121,7 +121,7 @@ Reports and standard error emit closed category codes only — never raw host pa
 ## Running an attempt
 
 ```text
-exactl attempt run --image <ref@sha256:...> [--task probe] [--role <name>] [--lang <go|ts>] [--timeout <duration>] [--config <path>] [-o <text|json>]
+exactl attempt run --image <ref@sha256:...> [[--task probe] [--role <name>] [--lang <go|ts>] | --task complete --prompt-file <path>] [--timeout <duration>] [--config <path>] [-o <text|json>]
 ```
 
 `attempt run` needs a running daemon (`exaix daemon`). It sends one `attempt.run` request over `daemon.sock` and waits for the result. The daemon runs one attempt at a time.
@@ -138,9 +138,10 @@ A dynamically linked daemon logs `daemon.attempts.unavailable` with reason `exec
 | Flag | Default | Rules |
 | --- | --- | --- |
 | `--image` | required | Digest-pinned OCI image reference (`<repo>@sha256:<64 hex>`). Pre-load it, because the worker runs with `--pull=never`. |
-| `--task` | `probe` | `probe` is the only task. The worker runs `exaix agent probe`. |
-| `--role` | none | Blueprint role. The daemon stages `<paths.blueprints>/Agents/<role>.md` and its default skills. |
-| `--lang` | none | `go` or `ts`. Adds the skills whose triggers match the language files. |
+| `--task` | `probe` | `probe` runs the isolation check. `complete` runs one brokered provider completion. |
+| `--prompt-file` | none | Required for `complete`. Use a regular file with 1 to 1,024 bytes of valid UTF-8. |
+| `--role` | none | Probe only. Selects a Blueprint and its default skills. |
+| `--lang` | none | Probe only. `go` or `ts` adds matching skills. |
 | `--timeout` | `60s` | Go duration from `5s` to `600s`. |
 | `--config` | `EXA_CONFIG_PATH`, then `exa.config.toml` in the current directory | Configuration file of the workspace whose daemon runs the attempt. |
 | `-o`, `--output` | `text` | `text` or `json`. |
@@ -150,6 +151,26 @@ The daemon attests the host profile first. It then qualifies the image once per 
 `exactl daemon stop` or a signal also cancels a running attempt. While an attempt runs, the daemon extends its 10 s stop drain by the 10 s cleanup timeout. The attempt then removes its container and directory and journals `attempt.finished` with `cancelled` before the daemon exits.
 
 A cancel removes the container with every process in it, also processes that ignore `SIGTERM`. No worker process stays on the host.
+
+### Completion
+
+`exactl attempt run --image <ref@sha256:...> --task complete --prompt-file <path>` sends the
+prompt to the daemon. The daemon stages it read-only at `/assets/task/prompt.txt`. The worker
+reports the prompt digest and requests one completion over its authenticated socket. The daemon
+checks the exact prompt against the admitted bytes and claims the request once. The broker owns
+the provider connection and credential. See [Provider egress settings](config.md#provider-egress-settings).
+
+The worker receives the attempt token and a bounded timeout in
+`EXA_ATTEMPT_COMPLETE_TIMEOUT_MS`. The daemon cancels an active provider operation when the
+worker disconnects or the attempt ends. The completion drain includes two seconds for the
+provider's final audit record.
+
+The worker stages `completion.json`. After the daemon verifies container removal, it checks
+the asset report, the staged file and its digest against the acknowledged provider result.
+Exit 0 requires an acknowledged attempt finish. The JSON result has a `completion` object
+with `model`, `content` and `finish_reason`. Text output escapes control and format characters.
+An invalid prompt exits 2 before contacting the daemon. A provider refusal exits 1 with its
+reason in the result. A missing, changed or unexpected artifact can quarantine the attempt.
 
 ### Result
 
@@ -191,7 +212,7 @@ Refusal examples verified by the CLI:
 
 ```text
 $ exactl attempt run --image alpine:3.21
-usage: exactl attempt run --image <ref@sha256:...> [--task probe] [--role <name>] [--lang <go|ts>] [--timeout <duration>] [--config <path>] [-o <text|json>]
+usage: exactl attempt run --image <ref@sha256:...> [[--task probe] [--role <name>] [--lang <go|ts>] | --task complete --prompt-file <path>] [--timeout <duration>] [--config <path>] [-o <text|json>]
 $ echo $?
 2
 
@@ -230,7 +251,16 @@ The worker never sees the workspace, the runtime directory, `daemon.sock`, `jour
 
 ### Worker channel
 
-Each attempt has its own Unix socket, `worker.sock`, in its own `ipc` directory with mode `0600`. Every request carries the attempt token from `EXA_ATTEMPT_TOKEN`. A request with a missing or wrong token gets `unauthorized`. The daemon journals the first 16 denials of an attempt as `attempt.ipc.denied` rows. The `attempt.finished` or `attempt.quarantined` row reports the full count in `ipc_denied`, so a worker cannot grow the journal without a limit. A token from another attempt is wrong for this socket, so one worker cannot reach another attempt. The channel accepts only `ping` and `report_result`, one line of at most 16 KiB per request, at most 4 connections at once, and a 5 s I/O deadline. The daemon closes the socket before it checks the container removal.
+Each attempt has its own Unix socket, `worker.sock`, in its own `ipc` directory with mode
+`0600`. Every request carries the attempt's `EXA_ATTEMPT_TOKEN`. A missing, wrong or foreign
+token gets `unauthorized`. The daemon journals the first 16 denials as `attempt.ipc.denied`
+rows. The terminal attempt row reports the full count in `ipc_denied`.
+
+The channel accepts `ping`, `report_result` and the task-scoped `provider_complete` operation.
+It serves at most four connections at once. Each connection carries one request and one reply
+with a limit of 16 KiB per line, including the newline. Request reads and reply writes use a
+5 s deadline. A completion operation uses the remaining attempt budget. The daemon closes the
+socket before it checks container removal.
 
 ### Blueprints and skills
 

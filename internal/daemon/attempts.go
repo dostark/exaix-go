@@ -8,9 +8,11 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/leaf"
 )
 
 const (
@@ -41,8 +43,10 @@ const (
 	AttemptQualifyBudget = 120 * time.Second
 	// AttemptControlMargin is the extra time the control socket allows past the attempt work.
 	AttemptControlMargin = 10 * time.Second
-	// AttemptTaskProbe names the only worker task: the agent probe.
+	// AttemptTaskProbe names the agent isolation probe.
 	AttemptTaskProbe = "probe"
+	// AttemptTaskComplete names the single admitted provider completion.
+	AttemptTaskComplete = "complete"
 
 	// AttemptCategoryCompleted marks an attempt that exited cleanly with matching assets.
 	AttemptCategoryCompleted = "completed"
@@ -73,13 +77,14 @@ const (
 	AttemptReasonStagingUnreadable = "staging_unreadable"
 	// AttemptReasonAssetMismatch quarantines an attempt whose worker report differs from the staged assets.
 	AttemptReasonAssetMismatch = "asset_mismatch"
+	// AttemptReasonCompletionMismatch quarantines a missing or changed completion artifact.
+	AttemptReasonCompletionMismatch = "completion_mismatch"
 
-	attemptTarget        = "attempt"
-	fieldAttemptID       = "attempt_id"
-	fieldTraceID         = "trace_id"
-	fieldAttemptAction   = "action"
-	attemptProbeCommand  = "agent"
-	attemptProbeArgument = "probe"
+	attemptTarget       = "attempt"
+	fieldAttemptID      = "attempt_id"
+	fieldTraceID        = "trace_id"
+	fieldAttemptAction  = "action"
+	attemptProbeCommand = "agent"
 )
 
 // ErrAttemptSeams reports a startup without the journal, clock, ID source or attempt seams.
@@ -114,17 +119,22 @@ type AttemptWorkspace interface {
 	Mounts() []attempt.MountSpec
 	EnvFile() string
 	IPCDir() string
+	AgentSHA256() leaf.Digest
 	Inspect(
 		ctx context.Context, proof attempt.RemovalProof, policy attempt.StagingPolicy,
 	) (attempt.StagingReport, error)
+	ReadCompletion(
+		ctx context.Context, proof attempt.RemovalProof, expectedDigest string,
+	) (attempt.ProviderCompletion, error)
 	Release(keep bool) (keptDir string, err error)
 }
 
 // AttemptIdentity names one attempt, its trace and its worker token.
 type AttemptIdentity struct {
-	AttemptID string
-	TraceID   string
-	Token     string
+	AttemptID         string
+	TraceID           string
+	Token             string
+	CompletionTimeout time.Duration
 }
 
 // AttemptWorkspaces prepares per-attempt directories.
@@ -147,6 +157,7 @@ type AttemptChannel interface {
 type WorkerHandler interface {
 	Ping(ctx context.Context) error
 	ReportResult(ctx context.Context, r attempt.WorkerReport) error
+	Complete(ctx context.Context, prompt string) (attempt.ProviderCompletion, error)
 	Refused(ctx context.Context, r attempt.IPCRefusal)
 }
 
@@ -166,6 +177,7 @@ type AttemptRunRequest struct {
 	Role      string                  `json:"role,omitempty"`
 	Lang      attempt.AttemptLanguage `json:"lang,omitempty"`
 	TimeoutMS int64                   `json:"timeout_ms,omitempty"`
+	Prompt    *string                 `json:"prompt,omitempty"`
 }
 
 // EffectiveTimeout returns the attempt timeout, or attempt.DefaultAttemptTimeout when TimeoutMS is zero.
@@ -183,13 +195,14 @@ func ValidAttemptTimeoutMS(ms int64) bool {
 
 // AttemptRunResponse is the outcome of one attempt.run request. TraceID goes on the control response.
 type AttemptRunResponse struct {
-	AttemptID   string `json:"attempt_id,omitempty"`
-	Category    string `json:"category"`
-	Reason      string `json:"reason,omitempty"`
-	StagedFiles int    `json:"staged_files"`
-	StagedBytes int64  `json:"staged_bytes"`
-	KeptDir     string `json:"kept_dir,omitempty"`
-	TraceID     string `json:"-"`
+	AttemptID   string                      `json:"attempt_id,omitempty"`
+	Category    string                      `json:"category"`
+	Reason      string                      `json:"reason,omitempty"`
+	StagedFiles int                         `json:"staged_files"`
+	StagedBytes int64                       `json:"staged_bytes"`
+	KeptDir     string                      `json:"kept_dir,omitempty"`
+	TraceID     string                      `json:"-"`
+	Completion  *attempt.ProviderCompletion `json:"completion,omitempty"`
 }
 
 type attemptQualifiedPayload struct {
@@ -206,13 +219,14 @@ type attemptRefusedPayload struct {
 }
 
 type attemptStartedPayload struct {
-	AttemptID   string   `json:"attempt_id"`
-	Mode        string   `json:"mode"`
-	ImageDigest string   `json:"image_digest"`
-	Task        string   `json:"task"`
-	Role        string   `json:"role"`
-	Lang        string   `json:"lang"`
-	Skills      []string `json:"skills"`
+	AttemptID   string      `json:"attempt_id"`
+	Mode        string      `json:"mode"`
+	ImageDigest string      `json:"image_digest"`
+	Task        string      `json:"task"`
+	Role        string      `json:"role"`
+	Lang        string      `json:"lang"`
+	Skills      []string    `json:"skills"`
+	AgentSHA256 leaf.Digest `json:"agent_sha256,omitempty"`
 }
 
 type attemptIPCDeniedPayload struct {
@@ -244,12 +258,13 @@ func AttemptControlDeadline(timeout time.Duration) time.Duration {
 
 // AttemptCoordinator runs isolated worker attempts against the injected seams and journals every outcome.
 type AttemptCoordinator struct {
-	startup   Startup
-	seams     AttemptSeams
-	logger    *slog.Logger
-	slots     chan struct{}
-	mu        sync.Mutex
-	qualified map[string]bool
+	startup          Startup
+	seams            AttemptSeams
+	logger           *slog.Logger
+	slots            chan struct{}
+	mu               sync.Mutex
+	qualified        map[string]bool
+	completionActive atomic.Bool
 }
 
 // NewAttemptCoordinator needs the journal, clock, ID source and every attempt seam.
@@ -303,10 +318,14 @@ func (c *AttemptCoordinator) Run(ctx context.Context, req AttemptRunRequest) Att
 	default:
 		return c.refuse(ctx, run, AttemptReasonBusy)
 	}
+	if req.Task == AttemptTaskComplete {
+		c.completionActive.Store(true)
+		defer c.completionActive.Store(false)
+	}
 	if reason, ok := c.admit(ctx, run); !ok {
 		return c.refuse(ctx, run, reason)
 	}
-	assets, err := c.seams.Assets.Resolve(ctx, req.Role, req.Lang)
+	assets, err := c.resolveAttemptAssets(ctx, run.req)
 	if err != nil {
 		return c.refuse(ctx, run, assetRefusalReason(err))
 	}
@@ -314,14 +333,26 @@ func (c *AttemptCoordinator) Run(ctx context.Context, req AttemptRunRequest) Att
 	return c.launch(ctx, run)
 }
 
+func (c *AttemptCoordinator) resolveAttemptAssets(ctx context.Context, req AttemptRunRequest) (AttemptAssets, error) {
+	if req.Task == AttemptTaskComplete {
+		return AttemptAssets{Files: map[string][]byte{attempt.CompletionPromptPath: []byte(*req.Prompt)}}, nil
+	}
+	return c.seams.Assets.Resolve(ctx, req.Role, req.Lang)
+}
+
 func validAttemptRequest(req *AttemptRunRequest) bool {
+	if attempt.ValidateImageDigest(req.Image) != nil || !ValidAttemptTimeoutMS(req.TimeoutMS) {
+		return false
+	}
+	if req.Task == AttemptTaskComplete {
+		return req.Role == "" && req.Lang == "" && req.Prompt != nil && leaf.ValidCompletionPrompt(*req.Prompt)
+	}
 	if req.Lang != "" {
 		if _, ok := attempt.AttemptLanguagePatterns(req.Lang); !ok {
 			return false
 		}
 	}
-	return attempt.ValidateImageDigest(req.Image) == nil && req.Task == AttemptTaskProbe &&
-		ValidAttemptTimeoutMS(req.TimeoutMS)
+	return req.Task == AttemptTaskProbe && req.Prompt == nil
 }
 
 func assetRefusalReason(err error) string {
@@ -391,6 +422,9 @@ func (c *AttemptCoordinator) launch(ctx context.Context, run *attemptRun) Attemp
 	}
 	run.attemptID = attemptID
 	identity := AttemptIdentity{AttemptID: attemptID, TraceID: run.traceID, Token: token}
+	if run.req.Task == AttemptTaskComplete {
+		identity.CompletionTimeout = run.req.EffectiveTimeout()
+	}
 	ws, err := c.seams.Workspaces.Prepare(ctx, identity, run.assets)
 	if err != nil {
 		if errors.Is(err, attempt.ErrAssetBudgetExceeded) {
@@ -398,12 +432,19 @@ func (c *AttemptCoordinator) launch(ctx context.Context, run *attemptRun) Attemp
 		}
 		return c.refuse(ctx, run, AttemptReasonIsolationUnavailable)
 	}
+	agentSHA := ws.AgentSHA256()
+	if run.req.Task == AttemptTaskComplete {
+		if _, digestErr := leaf.ParseDigest(string(agentSHA)); digestErr != nil {
+			c.release(run, ws)
+			return c.refuse(ctx, run, AttemptReasonIsolationUnavailable)
+		}
+	}
 	ch, err := c.seams.Channels.Open(ctx, ws, identity)
 	if err != nil {
 		c.release(run, ws)
 		return c.refuse(ctx, run, AttemptReasonIsolationUnavailable)
 	}
-	if err := c.appendRow(ctx, run, EventAttemptStarted, c.startedPayload(run)); err != nil {
+	if err := c.appendRow(ctx, run, EventAttemptStarted, c.startedPayload(run, agentSHA)); err != nil {
 		_ = ch.Close()
 		c.release(run, ws)
 		return run.response(AttemptCategoryFailed, AttemptReasonJournalUnavailable)
@@ -414,14 +455,14 @@ func (c *AttemptCoordinator) launch(ctx context.Context, run *attemptRun) Attemp
 	return c.judge(ctx, run, ws, outcome, runErr, handler.result())
 }
 
-func (c *AttemptCoordinator) startedPayload(run *attemptRun) attemptStartedPayload {
+func (c *AttemptCoordinator) startedPayload(run *attemptRun, agentSHA leaf.Digest) attemptStartedPayload {
 	skills := run.assets.Skills
 	if skills == nil {
 		skills = []string{}
 	}
 	return attemptStartedPayload{
 		AttemptID: run.attemptID, Mode: string(attempt.WorkerModeSandboxed), ImageDigest: run.req.Image,
-		Task: run.req.Task, Role: run.req.Role, Lang: string(run.req.Lang), Skills: skills,
+		Task: run.req.Task, Role: run.req.Role, Lang: string(run.req.Lang), Skills: skills, AgentSHA256: agentSHA,
 	}
 }
 
@@ -429,18 +470,17 @@ func (c *AttemptCoordinator) startedPayload(run *attemptRun) attemptStartedPaylo
 func (c *AttemptCoordinator) runWorker(
 	ctx context.Context, run *attemptRun, ws AttemptWorkspace, ch AttemptChannel, handler *attemptHandler,
 ) (attempt.AttemptOutcome, error) {
-	serveCtx, stopServe := context.WithCancel(ctx)
+	timeout := run.req.EffectiveTimeout()
+	runCtx, cancelRun := context.WithTimeout(ctx, timeout)
 	served := make(chan struct{})
 	go func() {
 		defer close(served)
-		_ = ch.Serve(serveCtx, handler)
+		_ = ch.Serve(runCtx, handler)
 	}()
-	timeout := run.req.EffectiveTimeout()
-	runCtx, cancelRun := context.WithTimeout(ctx, timeout)
 	outcome, runErr := c.seams.Runtime.RunWorker(runCtx, attempt.WorkerRunSpec{
 		AttemptID:    run.attemptID,
 		ImageDigest:  run.req.Image,
-		Command:      []string{attempt.ContainerExecutable, attemptProbeCommand, attemptProbeArgument},
+		Command:      []string{attempt.ContainerExecutable, attemptProbeCommand, run.req.Task},
 		ScratchLimit: attempt.DefaultScratchLimit,
 		PIDsLimit:    attempt.DefaultPIDsLimit,
 		MemoryLimit:  attempt.DefaultMemoryLimit,
@@ -452,7 +492,6 @@ func (c *AttemptCoordinator) runWorker(
 		EnvFile:      ws.EnvFile(),
 	})
 	cancelRun()
-	stopServe()
 	<-served
 	_ = ch.Close()
 	return outcome, runErr
@@ -461,7 +500,7 @@ func (c *AttemptCoordinator) runWorker(
 // judge verifies removal, inspects staging, checks the reported assets and journals the final row.
 func (c *AttemptCoordinator) judge(
 	ctx context.Context, run *attemptRun, ws AttemptWorkspace,
-	outcome attempt.AttemptOutcome, runErr error, report *attempt.WorkerReport,
+	outcome attempt.AttemptOutcome, runErr error, result workerResult,
 ) AttemptRunResponse {
 	cleanupCtx := context.WithoutCancel(ctx)
 	removed, verifyErr := c.seams.Runtime.VerifyRemoved(cleanupCtx, run.attemptID)
@@ -471,7 +510,7 @@ func (c *AttemptCoordinator) judge(
 	if proofErr != nil {
 		return c.quarantine(cleanupCtx, run, ws, AttemptReasonCleanupFailed, nil)
 	}
-	staging, inspectErr := ws.Inspect(cleanupCtx, proof, attempt.DefaultStagingPolicy())
+	staging, inspectErr := ws.Inspect(cleanupCtx, proof, stagingPolicy(run.req.Task))
 	switch {
 	case inspectErr != nil:
 		return c.quarantine(cleanupCtx, run, ws, AttemptReasonStagingUnreadable, nil)
@@ -479,10 +518,13 @@ func (c *AttemptCoordinator) judge(
 		return c.quarantine(cleanupCtx, run, ws, AttemptReasonStagingViolation, staging.Violations)
 	}
 	category, reason := finishedCategory(ctx, outcome, runErr)
-	if category == AttemptCategoryCompleted && !assetsMatch(run.assets.Files, report) {
+	if category == AttemptCategoryCompleted && !assetsMatch(run.assets.Files, result.report) {
 		return c.quarantine(cleanupCtx, run, ws, AttemptReasonAssetMismatch, nil)
 	}
 	resp := run.response(category, reason)
+	if run.req.Task == AttemptTaskComplete && !checkCompletionResult(cleanupCtx, ws, proof, staging, result, &resp) {
+		return c.quarantine(cleanupCtx, run, ws, AttemptReasonCompletionMismatch, nil)
+	}
 	for _, entry := range staging.Entries {
 		resp.StagedFiles++
 		resp.StagedBytes += entry.Size
@@ -569,7 +611,10 @@ func (c *AttemptCoordinator) appendRow(ctx context.Context, run *attemptRun, act
 	if run.attemptID != "" {
 		target = run.attemptID
 	}
-	err := appendDaemonRow(context.WithoutCancel(ctx), c.startup, action, target, run.traceID, body)
+	ack, err := appendDaemonRowAck(context.WithoutCancel(ctx), c.startup, action, target, run.traceID, body)
+	if err == nil && run.req.Task == AttemptTaskComplete && !validJournalAck(ack, singleRowAckCount) {
+		err = errAttemptAck
+	}
 	if err != nil {
 		c.logger.Error(RecordAttemptJournalFailed,
 			fieldAttemptID, run.attemptID, fieldTraceID, run.traceID, fieldAttemptAction, action)
@@ -579,11 +624,14 @@ func (c *AttemptCoordinator) appendRow(ctx context.Context, run *attemptRun, act
 
 // attemptHandler answers one attempt's worker. It keeps the first report and counts every refusal.
 type attemptHandler struct {
-	coordinator *AttemptCoordinator
-	run         *attemptRun
-	mu          sync.Mutex
-	report      *attempt.WorkerReport
-	denied      int
+	coordinator      *AttemptCoordinator
+	run              *attemptRun
+	mu               sync.Mutex
+	report           *attempt.WorkerReport
+	claimed          bool
+	completionDigest string
+	providerRefusal  leaf.ProviderReason
+	denied           int
 }
 
 func (h *attemptHandler) Ping(context.Context) error { return nil }
@@ -618,8 +666,8 @@ func (h *attemptHandler) deniedCount() int {
 	return h.denied
 }
 
-func (h *attemptHandler) result() *attempt.WorkerReport {
+func (h *attemptHandler) result() workerResult {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.report
+	return workerResult{report: h.report, digest: h.completionDigest, refusal: h.providerRefusal}
 }

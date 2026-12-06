@@ -55,6 +55,8 @@ run) ;;
 	exit 125 ;;
 esac
 case "$*" in
+*"/opt/exaix/bin/exaix agent complete"*)
+	exec "$dir/run-completion-agent" "$@" ;;
 *"/opt/exaix/bin/exaix agent probe"*)
 	printf 'worker\n' >> "$dir/worker-runs"
 	staging=""
@@ -83,13 +85,14 @@ exit 1
 `
 
 type attemptRunJSON struct {
-	AttemptID   string `json:"attempt_id"`
-	Category    string `json:"category"`
-	Reason      string `json:"reason"`
-	StagedFiles int    `json:"staged_files"`
-	StagedBytes int64  `json:"staged_bytes"`
-	KeptDir     string `json:"kept_dir"`
-	TraceID     string `json:"trace_id"`
+	AttemptID   string                      `json:"attempt_id"`
+	Category    string                      `json:"category"`
+	Reason      string                      `json:"reason"`
+	StagedFiles int                         `json:"staged_files"`
+	StagedBytes int64                       `json:"staged_bytes"`
+	KeptDir     string                      `json:"kept_dir"`
+	TraceID     string                      `json:"trace_id"`
+	Completion  *attempt.ProviderCompletion `json:"completion"`
 }
 
 type attemptDaemon struct {
@@ -143,7 +146,12 @@ func startAttemptDaemon(t *testing.T, withPodman bool) attemptDaemon {
 // startAttemptDaemonAt starts the daemon of binary on a workspace root and waits for daemon.ready.
 func startAttemptDaemonAt(t *testing.T, binary, root string) attemptDaemon {
 	t.Helper()
-	cfg := writeDaemonConfig(t, root, "[system]\nroot = \".\"\n")
+	return startAttemptDaemonConfig(t, binary, root, "[system]\nroot = \".\"\n")
+}
+
+func startAttemptDaemonConfig(t *testing.T, binary, root, config string) attemptDaemon {
+	t.Helper()
+	cfg := writeDaemonConfig(t, root, config)
 	proc, scanner := startDaemonProcess(t, binary, "--config", cfg)
 	startup := waitForDaemonStarting(t, scanner)
 	if len(startup) == 0 {

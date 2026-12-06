@@ -53,6 +53,10 @@ func (h *recordingHandler) Ping(context.Context) error {
 	return nil
 }
 
+func (h *recordingHandler) Complete(context.Context, string) (attempt.ProviderCompletion, error) {
+	return attempt.ProviderCompletion{}, attempt.ErrInvalidCompletion
+}
+
 func (h *recordingHandler) ReportResult(_ context.Context, r attempt.WorkerReport) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -344,7 +348,7 @@ func TestWorkerIPCBoundsInputAndConnections(t *testing.T) {
 
 func TestWorkerIPCRefusesUnknownOps(t *testing.T) {
 	ch := serveChannel(t, ipcAttemptID, ipcToken)
-	for _, op := range []string{"read_portal_grant", "provider_complete", "stop", ""} {
+	for _, op := range []string{"read_portal_grant", "provider_retry", "stop", ""} {
 		t.Run(op, func(t *testing.T) {
 			line := requestLine(t, workeripc.Request{Version: workeripc.ProtocolVersion, Op: op, Token: ipcToken})
 			wantRefusal(t, exchange(t, ch.path, line), attempt.IPCReasonBadRequest)
@@ -444,5 +448,70 @@ func assertConfigRefusalsHideToken(t *testing.T) {
 				t.Fatalf("NewChannel error %q contains token material", err)
 			}
 		})
+	}
+}
+
+type completionPeerHandler struct {
+	recordingHandler
+	entered  chan struct{}
+	canceled chan error
+}
+
+func (h *completionPeerHandler) Complete(ctx context.Context, _ string) (attempt.ProviderCompletion, error) {
+	close(h.entered)
+	<-ctx.Done()
+	h.canceled <- ctx.Err()
+	return attempt.ProviderCompletion{}, ctx.Err()
+}
+
+func TestWorkerIPCProviderPeerCloseCancels(t *testing.T) {
+	ch, err := workeripc.NewChannel(workeripc.ChannelConfig{Dir: ipcDir(t), AttemptID: ipcAttemptID, Token: ipcToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	handler := &completionPeerHandler{entered: make(chan struct{}), canceled: make(chan error, 1)}
+	done := make(chan error, 1)
+	go func() { done <- ch.Serve(ctx, handler) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+		_ = ch.Close()
+	})
+
+	prompt := "authorized prompt"
+	req := workeripc.Request{
+		Version: workeripc.ProtocolVersion, Op: attempt.IPCOpProviderComplete, Token: otherToken, Prompt: &prompt,
+	}
+	wantRefusal(t, exchange(t, ch.SocketPath(), requestLine(t, req)), attempt.IPCReasonUnauthorized)
+	req.Token = ipcToken
+	pipelined := append(requestLine(t, req), 'x')
+	wantRefusal(t, exchange(t, ch.SocketPath(), pipelined), attempt.IPCReasonBadRequest)
+	conn := dial(t, ch.SocketPath())
+	if _, err := conn.Write(requestLine(t, req)); err != nil {
+		t.Fatal(err)
+	}
+	awaitCompletionPeer(ctx, t, handler.entered)
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-handler.canceled:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("provider context ended with %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("closing the peer did not cancel the provider context")
+	}
+}
+
+func awaitCompletionPeer(ctx context.Context, t *testing.T, ready <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-ready:
+	case <-ctx.Done():
+		t.Fatal("provider handler did not start")
 	}
 }

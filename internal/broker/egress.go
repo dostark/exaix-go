@@ -41,6 +41,17 @@ type EgressDecision struct {
 	Reason        leaf.ProviderReason
 }
 
+// EgressConfigured reports whether a route has a policy match for the purpose and class.
+// The broker still authorizes the exact encoded byte count separately for every send.
+func EgressConfigured(cfg schemas.SecurityEgressConfig, allowNet []string, req EgressRequest) bool {
+	origin, reason := validateEgressRoute(req.Route)
+	if reason != "" {
+		return false
+	}
+	_, reason = evaluateDestinationPolicy(cfg, allowNet, origin, req, 0)
+	return reason == ""
+}
+
 // EgressPermit binds an immutable request to a single physical HTTP send.
 type EgressPermit struct {
 	claimed          *atomic.Bool

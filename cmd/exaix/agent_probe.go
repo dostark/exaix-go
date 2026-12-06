@@ -25,7 +25,7 @@ import (
 const (
 	agentWord                      = "agent"
 	agentProbeWord                 = "probe"
-	agentSyntax                    = "exaix agent probe"
+	agentSyntax                    = "exaix agent <probe|complete>"
 	agentProbeErrPrefix            = "agent probe error: "
 	agentProbeTokenMissing         = "token_missing"
 	agentProbeMangledAccepted      = "wrong_token_accepted"
@@ -111,13 +111,16 @@ func isAgentCommand(args []string) bool {
 	return len(args) >= 1 && args[0] == agentWord
 }
 
-// runAgent dispatches one worker subcommand. The only subcommand is probe.
+// runAgent dispatches the probe or completion entry point.
 func runAgent(args []string, stderr io.Writer) int {
-	if len(args) != 1 || args[0] != agentProbeWord {
+	if len(args) != 1 || (args[0] != agentProbeWord && args[0] != agentCompleteWord) {
 		return writeLine(stderr, "usage: "+agentSyntax, exitUsage)
 	}
 	if err := (runtime.Bootstrap{}).Run(sdk.RoleAgent); err != nil {
 		return writeLine(stderr, err.Error(), exitFailure)
+	}
+	if args[0] == agentCompleteWord {
+		return runAgentComplete(context.Background(), completionAgentPaths(), stderr)
 	}
 	return runAgentProbe(context.Background(), agentProbePaths{
 		socket:    attempt.ContainerWorkerSocket,
@@ -403,18 +406,21 @@ func writeProbeResult(staging string, result agentProbeResult) error {
 	if err != nil {
 		return err
 	}
-	file, err := os.CreateTemp(staging, agentProbeTempPattern)
+	return writeStagedResult(staging, agentProbeTempPattern, agentProbeResultName, data)
+}
+
+func writeStagedResult(staging, pattern, resultName string, data []byte) error {
+	file, err := os.CreateTemp(staging, pattern)
 	if err != nil {
 		return err
 	}
+	defer func() { _ = os.Remove(file.Name()) }()
 	if _, err = file.Write(data); err != nil {
 		_ = file.Close()
-		_ = os.Remove(file.Name())
 		return err
 	}
-	if err = file.Close(); err != nil {
-		_ = os.Remove(file.Name())
+	if err := file.Close(); err != nil {
 		return err
 	}
-	return os.Rename(file.Name(), filepath.Join(staging, agentProbeResultName))
+	return os.Rename(file.Name(), filepath.Join(staging, resultName))
 }

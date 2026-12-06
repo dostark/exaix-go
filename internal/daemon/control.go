@@ -13,6 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/leaf"
 )
 
@@ -215,13 +216,53 @@ func decodeAttemptRun(fields controlFields) (ControlRequest, bool) {
 	if len(fields.InstanceID)+len(fields.Portal)+len(fields.GrantID)+len(fields.Path)+len(fields.TTLSeconds) != 0 {
 		return ControlRequest{}, false
 	}
-	var attemptReq *AttemptRunRequest
-	if jsonv2.Unmarshal(fields.Attempt, &attemptReq, jsonv2.RejectUnknownMembers(true)) != nil ||
-		attemptReq == nil || attemptReq.Image == "" || attemptReq.Task == "" ||
-		!ValidAttemptTimeoutMS(attemptReq.TimeoutMS) {
+	var wire struct {
+		Image     string         `json:"image"`
+		Task      string         `json:"task"`
+		TimeoutMS int64          `json:"timeout_ms"`
+		Role      jsontext.Value `json:"role"`
+		Lang      jsontext.Value `json:"lang"`
+		Prompt    jsontext.Value `json:"prompt"`
+	}
+	if jsonv2.Unmarshal(fields.Attempt, &wire, jsonv2.RejectUnknownMembers(true)) != nil ||
+		wire.Image == "" || wire.Task == "" || !ValidAttemptTimeoutMS(wire.TimeoutMS) {
 		return ControlRequest{}, false
 	}
-	return ControlRequest{Version: fields.Version, Op: fields.Op, Attempt: attemptReq}, true
+	req := AttemptRunRequest{Image: wire.Image, Task: wire.Task, TimeoutMS: wire.TimeoutMS}
+	if wire.Task == AttemptTaskComplete {
+		if len(wire.Role)+len(wire.Lang) != 0 || jsonv2.Unmarshal(wire.Prompt, &req.Prompt) != nil ||
+			req.Prompt == nil || !leaf.ValidCompletionPrompt(*req.Prompt) {
+			return ControlRequest{}, false
+		}
+	} else if len(wire.Prompt) != 0 || !decodeOptionalField(wire.Role, &req.Role) ||
+		!decodeOptionalField(wire.Lang, &req.Lang) {
+		return ControlRequest{}, false
+	}
+	return ControlRequest{Version: fields.Version, Op: fields.Op, Attempt: &req}, true
+}
+
+func decodeOptionalField[T any](value jsontext.Value, dest *T) bool {
+	return len(value) == 0 || jsonv2.Unmarshal(value, dest) == nil
+}
+
+// DecodeCompletionControlResponse verifies a typed completion reply or a refusal from the daemon.
+func DecodeCompletionControlResponse(line []byte) (ControlResponse, bool) {
+	var resp ControlResponse
+	if len(line) > attempt.MaxCompletionFrameBytes ||
+		jsonv2.Unmarshal(line, &resp, jsonv2.RejectUnknownMembers(true)) != nil ||
+		resp.Version != ControlProtocolVersion || resp.Result != nil || resp.Status != nil {
+		return ControlResponse{}, false
+	}
+	if !resp.OK {
+		valid := resp.Attempt == nil ||
+			(resp.Attempt.Category != AttemptCategoryCompleted && resp.Attempt.Completion == nil)
+		return resp, valid
+	}
+	if resp.Attempt == nil || resp.Attempt.Category != AttemptCategoryCompleted || resp.Attempt.Completion == nil {
+		return ControlResponse{}, false
+	}
+	_, err := attempt.EncodeCompletion(*resp.Attempt.Completion)
+	return resp, err == nil
 }
 
 // IsPortalControlOp reports whether the daemon recognizes an operation as a portal command.

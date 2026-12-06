@@ -359,6 +359,13 @@ func testCompletionArtifactRefusals(t *testing.T, name string, data []byte, dige
 				t.Fatal(err)
 			}
 		},
+		"extra directory": func(t *testing.T, dir, name string) {
+			t.Helper()
+			writeTree(t, dir, map[string]string{name: string(data)})
+			if err := os.Mkdir(filepath.Join(dir, "extra"), modeOwnerDir); err != nil {
+				t.Fatal(err)
+			}
+		},
 		"symlink": func(t *testing.T, dir, name string) {
 			t.Helper()
 			writeTree(t, dir, map[string]string{"copy.json": string(data)})

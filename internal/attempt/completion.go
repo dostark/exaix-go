@@ -20,6 +20,8 @@ const (
 	MaxCompletionFrameBytes = 16 << 10
 	// CompletionFilename is the fixed file name of a staged completion.
 	CompletionFilename = "completion.json"
+	// CompletionPromptPath names the admitted prompt relative to the assets mount.
+	CompletionPromptPath = "task/prompt.txt"
 )
 
 // ErrInvalidCompletion indicates that a staged or encoded completion fails its format or bounds.

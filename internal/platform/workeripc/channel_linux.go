@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/leaf"
 )
 
 type channel struct {
@@ -147,7 +148,8 @@ func (c *channel) handleConn(ctx context.Context, conn *net.UnixConn, handler Ha
 	stopConn := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stopConn()
 
-	line, received, ok := readLine(conn)
+	reader := bufio.NewReader(io.LimitReader(conn, MaxLineBytes+1))
+	line, received, ok := readLine(conn, reader)
 	if !ok {
 		if received {
 			c.refuse(ctx, conn, handler, refusal(attempt.IPCOpUnknown, attempt.IPCReasonBadRequest))
@@ -159,11 +161,56 @@ func (c *channel) handleConn(ctx context.Context, conn *net.UnixConn, handler Ha
 		c.refuse(ctx, conn, handler, refused)
 		return
 	}
+	if req.Op == attempt.IPCOpProviderComplete {
+		if reader.Buffered() > 0 {
+			c.refuse(ctx, conn, handler, refusal(req.Op, attempt.IPCReasonBadRequest))
+			return
+		}
+		c.serveCompletion(ctx, conn, handler, *req.Prompt)
+		return
+	}
 	if err := dispatch(ctx, handler, req); err != nil {
 		c.refuse(ctx, conn, handler, refusal(req.Op, attempt.IPCReasonScopeDenied))
 		return
 	}
 	writeResponse(conn, Response{Version: ProtocolVersion, OK: true}, IODeadline)
+}
+
+func (c *channel) serveCompletion(ctx context.Context, conn net.Conn, handler Handler, prompt string) {
+	if err := conn.SetReadDeadline(time.Time{}); err != nil {
+		return
+	}
+	callCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		var extra [1]byte
+		if _, err := conn.Read(extra[:]); !errors.Is(err, os.ErrDeadlineExceeded) {
+			cancel()
+		}
+	}()
+	result, err := handler.Complete(callCtx, prompt)
+	if deadlineErr := conn.SetReadDeadline(time.Now()); deadlineErr != nil {
+		_ = conn.Close()
+	}
+	<-watched
+	if callCtx.Err() != nil {
+		return
+	}
+	if err != nil {
+		reason := leaf.ProviderErrorReason
+		if refused, ok := errors.AsType[*attempt.ProviderError](err); ok {
+			reason = refused.Reason()
+		}
+		if reason == leaf.ProviderScopeDenied {
+			c.refuse(ctx, conn, handler, refusal(attempt.IPCOpProviderComplete, string(reason)))
+			return
+		}
+		writeResponse(conn, Response{Version: ProtocolVersion, Error: string(reason)}, IODeadline)
+		return
+	}
+	writeResponse(conn, Response{Version: ProtocolVersion, OK: true, Completion: &result}, IODeadline)
 }
 
 func (c *channel) refuse(ctx context.Context, conn net.Conn, handler Handler, r attempt.IPCRefusal) {
@@ -173,11 +220,10 @@ func (c *channel) refuse(ctx context.Context, conn net.Conn, handler Handler, r 
 }
 
 // readLine reports whether any byte arrived, so an idle connection closes without a refusal.
-func readLine(conn net.Conn) (line []byte, received, ok bool) {
+func readLine(conn net.Conn, reader *bufio.Reader) (line []byte, received, ok bool) {
 	if err := conn.SetReadDeadline(time.Now().Add(IODeadline)); err != nil {
 		return nil, false, false
 	}
-	reader := bufio.NewReader(io.LimitReader(conn, MaxLineBytes+1))
 	line, err := reader.ReadBytes('\n')
 	if err != nil || len(line) > MaxLineBytes {
 		return nil, len(line) > 0, false
@@ -187,7 +233,7 @@ func readLine(conn net.Conn) (line []byte, received, ok bool) {
 
 func writeResponse(conn net.Conn, resp Response, limit time.Duration) {
 	encoded, err := json.Marshal(resp)
-	if err != nil {
+	if err != nil || len(encoded) >= MaxLineBytes {
 		return
 	}
 	if err := conn.SetWriteDeadline(time.Now().Add(limit)); err != nil {

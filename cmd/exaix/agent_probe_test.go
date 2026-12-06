@@ -55,6 +55,10 @@ type probeHandler struct {
 	refused []attempt.IPCRefusal
 }
 
+func (h *probeHandler) Complete(context.Context, string) (attempt.ProviderCompletion, error) {
+	return attempt.ProviderCompletion{}, attempt.ErrInvalidCompletion
+}
+
 func (h *probeHandler) Ping(context.Context) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()

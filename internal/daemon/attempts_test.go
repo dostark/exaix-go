@@ -18,6 +18,7 @@ import (
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
+	"github.com/dostark/exaix-go/internal/leaf"
 )
 
 const (
@@ -193,6 +194,12 @@ type fakeWorkspace struct {
 func (w *fakeWorkspace) Mounts() []attempt.MountSpec { return nil }
 func (w *fakeWorkspace) EnvFile() string             { return "/attempt/token.env" }
 func (w *fakeWorkspace) IPCDir() string              { return "/attempt/ipc" }
+func (w *fakeWorkspace) AgentSHA256() leaf.Digest    { return "" }
+func (w *fakeWorkspace) ReadCompletion(
+	context.Context, attempt.RemovalProof, string,
+) (attempt.ProviderCompletion, error) {
+	return attempt.ProviderCompletion{}, attempt.ErrInvalidCompletion
+}
 
 func (w *fakeWorkspace) Inspect(
 	_ context.Context, proof attempt.RemovalProof, _ attempt.StagingPolicy,

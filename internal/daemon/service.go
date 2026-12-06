@@ -93,6 +93,7 @@ const (
 	fieldWorkerIso       = "worker_isolation"
 	fieldPortalBroker    = "portal_broker"
 	fieldNetworkIngress  = "network_ingress"
+	fieldProviderEgress  = "provider_egress"
 	fieldAction          = "action"
 	fieldReason          = "reason"
 	defaultDrainLimit    = 10 * time.Second
@@ -112,6 +113,7 @@ type ProfileCapabilities struct {
 	WorkerIsolation string `json:"worker_isolation"`
 	PortalBroker    string `json:"portal_broker"`
 	NetworkIngress  string `json:"network_ingress"`
+	ProviderEgress  string `json:"provider_egress"`
 }
 
 // SoloLinuxCapabilities returns the capability posture of the solo-local-linux profile.
@@ -123,28 +125,30 @@ func SoloLinuxCapabilities() ProfileCapabilities {
 		WorkerIsolation: ControlUnavailable,
 		PortalBroker:    ControlUnavailable,
 		NetworkIngress:  ControlDisabled,
+		ProviderEgress:  ControlUnavailable,
 	}
 }
 
 // Startup configures one foreground daemon lifecycle run.
 // Clock is required. Journal and Portal each require NewID.
 type Startup struct {
-	InstanceID       string
-	ConfigGeneration string
-	ConfigSource     l1.ConfigSourceCategory
-	Journal          Journal
-	Control          Control
-	Portal           PortalService
-	Provider         ProviderBroker
-	Attempts         *AttemptSeams
-	Watcher          Watcher
-	RequestDirRel    string
-	IsBusy           func(error) bool
-	Logger           *slog.Logger
-	Clock            func() time.Time
-	NewID            func() (string, error)
-	DrainLimit       time.Duration
-	PID              int
+	InstanceID         string
+	ConfigGeneration   string
+	ConfigSource       l1.ConfigSourceCategory
+	Journal            Journal
+	Control            Control
+	Portal             PortalService
+	Provider           ProviderBroker
+	ProviderConfigured bool
+	Attempts           *AttemptSeams
+	Watcher            Watcher
+	RequestDirRel      string
+	IsBusy             func(error) bool
+	Logger             *slog.Logger
+	Clock              func() time.Time
+	NewID              func() (string, error)
+	DrainLimit         time.Duration
+	PID                int
 }
 
 // detectionAppendError marks a watcher failure that the journal caused, not the directory scan.
@@ -220,15 +224,6 @@ func Run(ctx context.Context, startup Startup) (StopReason, error) {
 	if startup.Portal != nil {
 		caps.PortalBroker = ControlEnabled
 	}
-	var attempts *AttemptCoordinator
-	if startup.Attempts != nil {
-		coordinator, err := NewAttemptCoordinator(startup)
-		if err != nil {
-			return "", ErrInvalidStartup
-		}
-		attempts = coordinator
-		caps.WorkerIsolation = ControlEnabled
-	}
 	svc := &service{
 		state:        StateStarting,
 		startedAt:    startup.Clock().UTC(),
@@ -236,7 +231,9 @@ func Run(ctx context.Context, startup Startup) (StopReason, error) {
 		logger:       logger,
 		caps:         caps,
 		operatorStop: make(chan struct{}),
-		attempts:     attempts,
+	}
+	if err := svc.attachAttempts(); err != nil {
+		return "", ErrInvalidStartup
 	}
 	if err := startJournal(ctx, startup, svc.caps); err != nil {
 		if ctx.Err() != nil {
@@ -266,6 +263,22 @@ func Run(ctx context.Context, startup Startup) (StopReason, error) {
 
 	reason, runErr := waitLifecycle(ctx, svc.operatorStop, controlErrCh, watchErrCh)
 	return svc.finishLifecycle(ctx, reason, runErr, cancelWatch, watchErrCh, cancelControl, controlErrCh)
+}
+
+func (s *service) attachAttempts() error {
+	if s.startup.Attempts == nil {
+		return nil
+	}
+	coordinator, err := NewAttemptCoordinator(s.startup)
+	if err != nil {
+		return err
+	}
+	s.attempts = coordinator
+	s.caps.WorkerIsolation = ControlEnabled
+	if s.startup.Provider != nil && s.startup.ProviderConfigured {
+		s.caps.ProviderEgress = ProviderEgressBrokered
+	}
+	return nil
 }
 
 func (s *service) finishLifecycle(
@@ -308,6 +321,9 @@ func (s *service) drainLimit() time.Duration {
 	}
 	if s.attempts != nil && s.attempts.inFlight() {
 		limit += attempt.DefaultCleanupTimeout
+		if s.attempts.completionActive.Load() {
+			limit += ProviderTerminalAuditBudget
+		}
 	}
 	return limit
 }
@@ -692,15 +708,22 @@ func appendTargetedRow(ctx context.Context, startup Startup, action, target stri
 }
 
 func appendDaemonRow(ctx context.Context, startup Startup, action, target, traceID string, body any) error {
+	_, err := appendDaemonRowAck(ctx, startup, action, target, traceID, body)
+	return err
+}
+
+func appendDaemonRowAck(
+	ctx context.Context, startup Startup, action, target, traceID string, body any,
+) (l1.JournalAck, error) {
 	rowID, err := startup.NewID()
 	if err != nil {
-		return err
+		return l1.JournalAck{}, err
 	}
 	payload, err := l1.MarshalJournalPayload(body)
 	if err != nil {
-		return err
+		return l1.JournalAck{}, err
 	}
-	_, err = startup.Journal.AppendInputs(ctx, []l1.JournalInput{{
+	return startup.Journal.AppendInputs(ctx, []l1.JournalInput{{
 		ID:         rowID,
 		TraceID:    traceID,
 		Actor:      daemonActor,
@@ -709,7 +732,6 @@ func appendDaemonRow(ctx context.Context, startup Startup, action, target, trace
 		Payload:    payload,
 		Timestamp:  startup.Clock().UTC(),
 	}})
-	return err
 }
 
 func logProfile(logger *slog.Logger, instanceID string, caps ProfileCapabilities) {
@@ -723,5 +745,6 @@ func logProfile(logger *slog.Logger, instanceID string, caps ProfileCapabilities
 		fieldWorkerIso, caps.WorkerIsolation,
 		fieldPortalBroker, caps.PortalBroker,
 		fieldNetworkIngress, caps.NetworkIngress,
+		fieldProviderEgress, caps.ProviderEgress,
 	)
 }

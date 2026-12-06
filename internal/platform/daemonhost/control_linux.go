@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
 )
@@ -171,7 +172,7 @@ func (e *Endpoint) handleConn(ctx context.Context, conn *net.UnixConn, handler d
 		writePortalControlResponse(portalCtx, conn, resp)
 		return
 	}
-	if len(line) > maxControlLineBytes {
+	if len(line) > controlRequestLimit(req) {
 		writeControlBadRequest(conn)
 		return
 	}
@@ -205,7 +206,7 @@ func serveAttemptRun(ctx context.Context, conn net.Conn, handler daemon.Handler,
 	resp := handler.HandleControl(attemptCtx, req)
 	_ = conn.SetReadDeadline(time.Now())
 	<-watched
-	writeControlResponseAt(conn, resp, effectiveDeadline(attemptCtx, limit))
+	writeControlFrameAt(conn, resp, effectiveDeadline(attemptCtx, limit), controlResponseLimit(req))
 }
 
 // attemptExchangeLimit is the attempt.run exchange deadline for the request's timeout.
@@ -317,8 +318,12 @@ func writePortalControlResponse(ctx context.Context, conn net.Conn, resp daemon.
 }
 
 func writeControlResponseAt(conn net.Conn, resp daemon.ControlResponse, deadline time.Time) {
+	writeControlFrameAt(conn, resp, deadline, 0)
+}
+
+func writeControlFrameAt(conn net.Conn, resp daemon.ControlResponse, deadline time.Time, maxBytes int) {
 	encoded, err := daemon.EncodeControlResponse(resp)
-	if err != nil {
+	if err != nil || (maxBytes > 0 && len(encoded) > maxBytes) {
 		return
 	}
 	if err := conn.SetWriteDeadline(deadline); err != nil {
@@ -458,6 +463,9 @@ func (c *Client) exchangeRequest(
 		return daemon.ControlResponse{}, err
 	}
 	reqBytes = append(reqBytes, '\n')
+	if len(reqBytes) > controlRequestLimit(req) {
+		return daemon.ControlResponse{}, ErrControlUnavailable
+	}
 	deadline := effectiveDeadline(ctx, limit)
 	if err := c.conn.SetWriteDeadline(deadline); err != nil {
 		return daemon.ControlResponse{}, ErrControlUnavailable
@@ -468,14 +476,20 @@ func (c *Client) exchangeRequest(
 		}
 		return daemon.ControlResponse{}, ErrControlUnavailable
 	}
-	responseLimit := maxControlRespBytes
-	if req.Op == daemon.ControlOpPortalRead {
-		responseLimit += base64.StdEncoding.EncodedLen(leaf.MaxPortalReadBytes)
-	}
-	line, ok := readControlLineWithDeadline(c.conn, responseLimit, deadline)
+	line, ok := readControlLineWithDeadline(c.conn, controlResponseLimit(req), deadline)
 	if !ok {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return daemon.ControlResponse{}, ctxErr
+		}
+		return daemon.ControlResponse{}, ErrControlUnavailable
+	}
+	return decodeControlReply(req, line)
+}
+
+func decodeControlReply(req daemon.ControlRequest, line []byte) (daemon.ControlResponse, error) {
+	if isCompletionControlRequest(req) {
+		if resp, valid := daemon.DecodeCompletionControlResponse(line); valid {
+			return resp, nil
 		}
 		return daemon.ControlResponse{}, ErrControlUnavailable
 	}
@@ -484,6 +498,31 @@ func (c *Client) exchangeRequest(
 		return daemon.ControlResponse{}, ErrControlUnavailable
 	}
 	return resp, nil
+}
+
+func controlResponseLimit(req daemon.ControlRequest) int {
+	if req.Op == daemon.ControlOpPortalRead {
+		return maxControlRespBytes + base64.StdEncoding.EncodedLen(leaf.MaxPortalReadBytes)
+	}
+	return attemptResponseLimit(isCompletionControlRequest(req))
+}
+
+func isCompletionControlRequest(req daemon.ControlRequest) bool {
+	return req.Op == daemon.ControlOpAttemptRun && req.Attempt != nil && req.Attempt.Task == daemon.AttemptTaskComplete
+}
+
+func controlRequestLimit(req daemon.ControlRequest) int {
+	if isCompletionControlRequest(req) || daemon.IsPortalControlOp(req.Op) {
+		return maxPortalRequestBytes
+	}
+	return maxControlLineBytes
+}
+
+func attemptResponseLimit(complete bool) int {
+	if complete {
+		return attempt.MaxCompletionFrameBytes
+	}
+	return maxControlRespBytes
 }
 
 func effectiveDeadline(ctx context.Context, limit time.Duration) time.Time {

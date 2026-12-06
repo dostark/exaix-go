@@ -645,7 +645,10 @@ documents the commands, grant limits, refusal reasons, journal rows and security
 
 ## Attempt runs
 
-`exactl attempt run --image <ref@sha256:...>` sends one `attempt.run` request to the running daemon. The daemon runs `exaix agent probe` in a `Sandboxed` rootless Podman container with the selected Blueprint and skills mounted read-only, and journals each step under one trace ID. [Attempt isolation](attempt-isolation.md#running-an-attempt) documents the flags, result categories, exit codes, the worker channel and kept-directory recovery.
+`exactl attempt run --image <ref@sha256:...>` sends one `attempt.run` request to the running daemon.
+The daemon runs the selected worker task in a `Sandboxed` rootless Podman container and journals
+each step under one trace ID. [Attempt isolation](attempt-isolation.md#running-an-attempt) gives
+the probe and completion flags, result categories, exit codes and kept-directory recovery.
 
 `TestLiveStandaloneWorkerSandboxed` runs a real attempt when `EXA_LIVE_OCI_IMAGE` names a pre-loaded digest-pinned image. On a host without rootless Podman it checks the `unsupported_profile` refusal instead:
 

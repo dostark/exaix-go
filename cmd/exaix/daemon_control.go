@@ -308,7 +308,8 @@ func formatCapabilities(c *daemon.ProfileCapabilities) string {
 		return absentStatusPlaceholder
 	}
 	return fmt.Sprintf(
-		"edition=%s, control_auth=%s, journal=%s, worker_isolation=%s, portal_broker=%s, network_ingress=%s",
-		c.Edition, c.ControlAuth, c.Journal, c.WorkerIsolation, c.PortalBroker, c.NetworkIngress,
+		"edition=%s, control_auth=%s, journal=%s, worker_isolation=%s, "+
+			"portal_broker=%s, network_ingress=%s, provider_egress=%s",
+		c.Edition, c.ControlAuth, c.Journal, c.WorkerIsolation, c.PortalBroker, c.NetworkIngress, c.ProviderEgress,
 	)
 }

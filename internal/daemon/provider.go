@@ -22,6 +22,8 @@ const (
 	EventEgressDenied = "broker.egress.denied"
 	// ProviderTerminalAuditBudget bounds one terminal provider journal append after cancellation.
 	ProviderTerminalAuditBudget = 2 * time.Second
+	// ProviderEgressBrokered reports an active local provider mediation policy.
+	ProviderEgressBrokered = "brokered"
 
 	recordProviderCall          = "provider.call"
 	recordProviderAuditDegraded = "broker.audit.degraded"
@@ -44,6 +46,16 @@ const (
 
 // ErrInvalidProviderConfig reports missing dependencies on ProviderConfig.
 var ErrInvalidProviderConfig = errors.New("invalid_provider_config")
+
+// ProviderEgressConfigured checks the startup policy without credential lookup or network access.
+func ProviderEgressConfigured(cfg schemas.Config) bool {
+	route, err := l0.ResolveCompatibleRoute(cfg.AI)
+	return err == nil && cfg.System.HasAllowNet && broker.EgressConfigured(
+		cfg.Security.Egress, cfg.System.AllowNet, broker.EgressRequest{
+			Route: route, Purpose: leaf.EgressPurposeGeneration, Classification: leaf.DataClassificationInternal,
+		},
+	)
+}
 
 // ProviderHTTPResult carries the numeric status, parsed completion, and bounded retry metadata.
 type ProviderHTTPResult struct {

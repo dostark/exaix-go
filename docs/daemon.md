@@ -21,6 +21,8 @@ record reporting its capability posture:
 - `worker_isolation`: `enabled` when the daemon finds a trusted `podman` or `docker` binary, otherwise `unavailable`. Worker runs still need rootless Podman. See [attempt isolation](attempt-isolation.md#running-an-attempt).
 - `portal_broker`: `enabled` when the daemon has a portal broker
 - `network_ingress`: `disabled`
+- `provider_egress`: `brokered` when the worker runtime and local provider policy are active, or
+  `unavailable` otherwise. Status uses startup policy and performs no credential lookup or network request.
 
 Startup performs zero outbound network calls.
 
@@ -134,11 +136,12 @@ The daemon takes the UID from `SO_PEERCRED` before it reads the line. Portal req
 run only in state `ready`. An early request receives `not_ready`, and a request during
 teardown receives `stopping`. Both produce a `daemon.control.refused` row.
 
-A control line includes its terminating newline. The portal limit is 8192 bytes and the
-`status` and `stop` limit is 1024 bytes. A portal path allows up to 1024 bytes and excludes
-control characters. The request read deadline is 5 s. The portal dispatch, response write
-and client exchange use a 10 s limit. Responses have a 4096-byte limit plus space for
-the base64 encoding of a 1 MiB file on `portal.file.read`. Other responses use 4096 bytes.
+A control line includes its terminating newline. Portal and completion requests allow
+8192 bytes. Ordinary requests, including `status`, `stop` and probe attempts, allow
+1024 bytes. A portal path allows up to 1024 bytes and excludes control characters.
+The request read deadline is 5 s. The portal dispatch, response write and client exchange
+use a 10 s limit. Completion replies allow 16 KiB. Other replies use 4096 bytes, with room
+for the base64 encoding of a 1 MiB file on `portal.file.read`.
 
 The decoder refuses unknown, duplicate and operation-specific forbidden fields, including
 wire identity claims. The broker journals a refused owner line when it is a complete JSON

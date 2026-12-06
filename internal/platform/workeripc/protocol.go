@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"log/slog"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/leaf"
 )
 
 const (
@@ -62,13 +64,15 @@ type Request struct {
 	Op      string                `json:"op"`
 	Token   string                `json:"token"`
 	Report  *attempt.WorkerReport `json:"report,omitempty"`
+	Prompt  *string               `json:"prompt,omitempty"`
 }
 
 // Response is one answer line. Error holds a refusal reason and never a token.
 type Response struct {
-	Version int    `json:"v"`
-	OK      bool   `json:"ok"`
-	Error   string `json:"error,omitempty"`
+	Version    int                         `json:"v"`
+	OK         bool                        `json:"ok"`
+	Error      string                      `json:"error,omitempty"`
+	Completion *attempt.ProviderCompletion `json:"completion,omitempty"`
 }
 
 // Handler receives authenticated worker requests and every refusal.
@@ -76,6 +80,7 @@ type Response struct {
 type Handler interface {
 	Ping(ctx context.Context) error
 	ReportResult(ctx context.Context, r attempt.WorkerReport) error
+	Complete(ctx context.Context, prompt string) (attempt.ProviderCompletion, error)
 	Refused(ctx context.Context, r attempt.IPCRefusal)
 }
 
@@ -100,15 +105,22 @@ func validateConfig(cfg ChannelConfig) error {
 // decodeRequest checks one line against the token and the closed op set.
 // A refusal never names an op outside that set.
 func decodeRequest(line []byte, token string) (Request, attempt.IPCRefusal, bool) {
-	var req Request
-	if err := jsonv2.Unmarshal(line, &req, jsonv2.RejectUnknownMembers(true)); err != nil {
+	var wire struct {
+		Version int            `json:"v"`
+		Op      string         `json:"op"`
+		Token   string         `json:"token"`
+		Report  jsontext.Value `json:"report"`
+		Prompt  jsontext.Value `json:"prompt"`
+	}
+	if err := jsonv2.Unmarshal(line, &wire, jsonv2.RejectUnknownMembers(true)); err != nil {
 		return Request{}, refusal(attempt.IPCOpUnknown, attempt.IPCReasonBadRequest), false
 	}
+	req := Request{Version: wire.Version, Op: wire.Op, Token: wire.Token}
 	op := knownOp(req.Op)
 	if subtle.ConstantTimeCompare([]byte(req.Token), []byte(token)) != 1 {
 		return Request{}, refusal(op, attempt.IPCReasonUnauthorized), false
 	}
-	if req.Version != ProtocolVersion || !validBody(op, req.Report) {
+	if req.Version != ProtocolVersion || !decodeRequestBody(&req, wire.Report, wire.Prompt) {
 		return Request{}, refusal(op, attempt.IPCReasonBadRequest), false
 	}
 	return req, attempt.IPCRefusal{}, true
@@ -116,21 +128,62 @@ func decodeRequest(line []byte, token string) (Request, attempt.IPCRefusal, bool
 
 func knownOp(op string) string {
 	switch op {
-	case attempt.IPCOpPing, attempt.IPCOpReportResult:
+	case attempt.IPCOpPing, attempt.IPCOpReportResult, attempt.IPCOpProviderComplete:
 		return op
 	default:
 		return attempt.IPCOpUnknown
 	}
 }
 
-func validBody(op string, report *attempt.WorkerReport) bool {
-	switch op {
+func decodeRequestBody(req *Request, report, prompt jsontext.Value) bool {
+	if req.Op == attempt.IPCOpProviderComplete {
+		return len(report) == 0 && jsonv2.Unmarshal(prompt, &req.Prompt) == nil &&
+			req.Prompt != nil && leaf.ValidCompletionPrompt(*req.Prompt)
+	}
+	if len(prompt) != 0 {
+		return false
+	}
+	if len(report) != 0 && jsonv2.Unmarshal(report, &req.Report, jsonv2.RejectUnknownMembers(true)) != nil {
+		return false
+	}
+	switch req.Op {
 	case attempt.IPCOpPing:
-		return report == nil
+		return req.Report == nil
 	case attempt.IPCOpReportResult:
-		return report != nil && len(report.Assets) <= MaxReportAssets
+		return req.Report != nil && len(req.Report.Assets) <= MaxReportAssets
 	default:
 		return false
+	}
+}
+
+func decodeCompletionResponse(line []byte) (Response, bool) {
+	var wire struct {
+		Version    int            `json:"v"`
+		OK         *bool          `json:"ok"`
+		Error      jsontext.Value `json:"error"`
+		Completion jsontext.Value `json:"completion"`
+	}
+	if len(line) > MaxLineBytes || jsonv2.Unmarshal(line, &wire, jsonv2.RejectUnknownMembers(true)) != nil ||
+		wire.Version != ProtocolVersion || wire.OK == nil {
+		return Response{}, false
+	}
+	resp := Response{Version: wire.Version, OK: *wire.OK}
+	if resp.OK {
+		result, err := attempt.DecodeCompletion(wire.Completion)
+		if len(wire.Error) != 0 || err != nil {
+			return Response{}, false
+		}
+		resp.Completion = &result
+		return resp, true
+	}
+	if len(wire.Completion) != 0 || jsonv2.Unmarshal(wire.Error, &resp.Error) != nil {
+		return Response{}, false
+	}
+	switch resp.Error {
+	case attempt.IPCReasonBadRequest, attempt.IPCReasonUnauthorized:
+		return resp, true
+	default:
+		return resp, leaf.ProviderReason(resp.Error).Valid()
 	}
 }
 

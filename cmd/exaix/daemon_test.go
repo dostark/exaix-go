@@ -20,13 +20,14 @@ const (
 )
 
 type daemonLogLine struct {
-	Level      string `json:"level"`
-	Msg        string `json:"msg"`
-	State      string `json:"state"`
-	Generation string `json:"generation"`
-	InstanceID string `json:"instance_id"`
-	Category   string `json:"category"`
-	Reason     string `json:"reason"`
+	Level          string `json:"level"`
+	Msg            string `json:"msg"`
+	State          string `json:"state"`
+	Generation     string `json:"generation"`
+	InstanceID     string `json:"instance_id"`
+	Category       string `json:"category"`
+	Reason         string `json:"reason"`
+	ProviderEgress string `json:"provider_egress"`
 }
 
 func writeDaemonConfig(t *testing.T, dir, body string) string {

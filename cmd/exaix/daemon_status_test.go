@@ -78,7 +78,7 @@ func assertLiveCapabilities(t *testing.T, parsed statusJSONOutput) {
 func hostWorkerIsolation(t *testing.T) string {
 	t.Helper()
 	logger := slog.New(slog.DiscardHandler)
-	if openDaemonAttemptSeams(t.TempDir(), l1.StartupConfig{}, logger) == nil {
+	if openDaemonAttemptSeams(t.TempDir(), "", l1.StartupConfig{}, logger) == nil {
 		return daemon.ControlUnavailable
 	}
 	return daemon.ControlEnabled
