@@ -30,6 +30,33 @@ An absent root gives `root_not_found`. An empty, inaccessible or non-directory r
 SHA-256 generation. `l1.LoadConfigFile` keeps the redacted projection used by
 `config check-file`. Read the command invocation in [Tooling](tooling.md#configuration-get).
 
+## Provider egress settings
+
+`config check-file` validates the provider destination registry. An omitted `[security.egress]`
+block gives an empty registry and a 4 MiB payload cap. Set `max_payload_bytes` to an integer
+from 1,024 to 16,777,216 to change the cap. The broker measures the encoded HTTP request body.
+
+```toml
+[security.egress]
+max_payload_bytes = 4096
+
+[[security.egress.destinations]]
+id = "local-fixture"
+origin = "http://127.0.0.1:43210"
+purposes = ["generation"]
+max_classification = "internal"
+```
+
+Each entry requires all four fields. Use an origin without path, query, user information or
+fragment. HTTP origins require the literal address `127.0.0.1` and an explicit port. The
+classification order is `public`, `internal`, `confidential`, then `restricted`. Configuration
+validation rejects duplicate IDs, origins and purposes, and unknown security keys.
+
+The local broker also requires a matching entry in `system.allow_net`. An empty list
+grants no network access. The daemon snapshots `EXA_COMPAT_TEST_API_KEY` for the
+local-test transport at startup. The transport requires a nonempty value of at most
+4,096 visible ASCII bytes and sends it only to the approved loopback destination.
+
 ## Registered settings
 
 `l1.ConfigRegistry` holds the settings that are registered once at startup. `Register` takes

@@ -9,8 +9,8 @@ The reserved trees are:
 | `internal/core/l0`     | May import lower internal packages except `internal/core/l1` and `internal/platform`, and `golang.org/x/text/unicode/norm`. Imports no `os`, `net`, `os/exec` or `syscall`. |
 | `internal/core/l1`     | May use the lower layers. It reads platform state only through interfaces that it declares. It imports no host package and reads no wall clock. |
 | `internal/attempt`     | Pure attempt qualification policy and validation. Imports only non-host standard library packages, `internal/leaf`, and `internal/core/l1`; no `internal/platform`, host packages, or wall clock. |
-| `internal/broker`      | Pure portal authorization. Imports only non-host standard library packages, `internal/leaf`, `internal/schemas`, `internal/core/l0`, `internal/core/l1` and itself. Reads no wall clock. |
-| `internal/daemon`      | Foreground daemon lifecycle state machine and attempt coordinator. Imports only non-host standard library packages, `internal/leaf`, `internal/core/l1`, and the pure `internal/attempt`; no `internal/platform`, host packages, or wall clock. |
+| `internal/broker`      | Pure portal and egress authorization. Imports only non-host standard library packages, `internal/leaf`, `internal/schemas`, `internal/core/l0`, `internal/core/l1` and itself. Reads no wall clock. |
+| `internal/daemon`      | Foreground daemon lifecycle state machine, provider broker and attempt coordinator. Imports only non-host standard library packages, `internal/leaf`, `internal/schemas`, `internal/core/l0`, `internal/core/l1`, `internal/attempt` and `internal/broker`; no `internal/platform`, host packages, or wall clock. |
 | `internal/platform`    | The only tree besides `cmd` that imports host packages and reads the wall clock. It implements the Layer 1 interfaces. |
 | `internal/platform/journalstore` | Owns the journal. It imports `internal/core/l1` and may import the SQLite driver. |
 | `internal/platform/configstore` | Owns durable configuration reads and may import the SQLite driver. |
@@ -311,7 +311,7 @@ an open map keeps every key. A decoder reports the issues for the entries of a m
 ascending key order, so identical input always yields the same issue list.
 
 `DecodeConfig` decodes every kept configuration section. These include the operational
-settings for the system, paths, database, watcher, Git, UI, cost tracking, health, OTLP
+settings for the system, security egress, paths, database, watcher, Git, UI, cost tracking, health, OTLP
 export and lint verification. They also include the provider and workflow settings: memory,
 portals, AI endpoints, retry and timeouts, provider overrides, the mock provider, rate
 limiting, routing, the quality gate, plan amendment, request analysis, portal knowledge,
@@ -341,7 +341,11 @@ the four supported target contexts: `linux/amd64`, `linux/arm64`, `darwin/arm64`
 `windows/amd64`. It skips `vendor`, VCS directories and `testdata`.
 
 Each diagnostic names the file, the rule and the offending import. The rules are `leaf`,
-`schemas`, `l0-layer`, `l0-io`, `l0-platform`, `l1-host`, `l1-clock`, `l1-exemption`, `cgo`, `parse` and `walk`.
+`schemas`, `l0-layer`, `l0-io`, `l0-platform`, `l1-host`, `l1-clock`, `l1-exemption`, `cgo`, `sqlite-driver`, `http-egress`, `parse` and `walk`.
+
+Runtime HTTP boundary:
+
+- `http-egress` rejects a non-test import of `net/http` or `net/http/*` outside `internal/platform/egress` and `tools/`.
 
 Layer 1 rules:
 

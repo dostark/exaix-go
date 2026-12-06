@@ -1,0 +1,292 @@
+package broker
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"slices"
+	"strings"
+	"sync/atomic"
+
+	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
+)
+
+const (
+	credEnvLocalTest      = "EXA_COMPAT_TEST_API_KEY" //nolint:gosec // Fixed credential variable name.
+	credEnvDeepSeek       = "DEEPSEEK_API_KEY"        //nolint:gosec // Fixed credential variable name.
+	credEnvOpenAI         = "OPENAI_API_KEY"          //nolint:gosec // Fixed credential variable name.
+	maxDestinationIDBytes = 63
+	sha256ZeroDigest      = "0000000000000000000000000000000000000000000000000000000000000000"
+)
+
+// EgressRequest describes one outbound provider send candidate for policy evaluation.
+type EgressRequest struct {
+	AttemptID        string
+	TraceID          string
+	ConfigGeneration string
+	Route            l0.CompatibleRoute
+	Purpose          leaf.EgressPurpose
+	Classification   leaf.DataClassification
+	Ordinal          int
+	Body             []byte
+	BodySHA256       leaf.Digest
+}
+
+// EgressDecision reports the policy outcome, matched destination ID, and refusal reason.
+type EgressDecision struct {
+	Allowed       bool
+	DestinationID string
+	Reason        leaf.ProviderReason
+}
+
+// EgressPermit binds an immutable request to a single physical HTTP send.
+type EgressPermit struct {
+	claimed          *atomic.Bool
+	attemptID        string
+	traceID          string
+	configGeneration string
+	destinationID    string
+	origin           string
+	purpose          leaf.EgressPurpose
+	classification   leaf.DataClassification
+	route            l0.CompatibleRoute
+	credentialRef    string
+	ordinal          int
+	body             []byte
+	bodySHA256       leaf.Digest
+}
+
+// Valid reports whether p was constructed by AuthorizeEgress and retains an intact body and route binding.
+func (p EgressPermit) Valid() bool {
+	if p.claimed == nil || p.attemptID == "" || p.traceID == "" || p.configGeneration == "" ||
+		!validEgressDestinationID(p.destinationID) || p.ordinal < 1 || len(p.body) == 0 ||
+		!p.purpose.Valid() || !p.classification.Valid() {
+		return false
+	}
+	origin, reason := validateEgressRoute(p.route)
+	if reason != "" || p.origin != origin.Origin || p.credentialRef != p.route.KeyEnv {
+		return false
+	}
+	digest := computeBodyDigest(p.body)
+	return digest != "" && digest != sha256ZeroDigest && p.bodySHA256 == digest
+}
+
+// ClaimSend consumes the permit once, including across copies of the permit.
+// The transport calls it after validation and before resolving credentials.
+func (p EgressPermit) ClaimSend() bool {
+	return p.claimed != nil && p.claimed.CompareAndSwap(false, true)
+}
+
+// AttemptID returns the bound attempt identifier.
+func (p EgressPermit) AttemptID() string { return p.attemptID }
+
+// TraceID returns the bound correlation trace identifier.
+func (p EgressPermit) TraceID() string { return p.traceID }
+
+// ConfigGeneration returns the daemon configuration digest active at authorization.
+func (p EgressPermit) ConfigGeneration() string { return p.configGeneration }
+
+// DestinationID returns the matched egress registry entry identifier.
+func (p EgressPermit) DestinationID() string { return p.destinationID }
+
+// Origin returns the canonical origin authorized for this send.
+func (p EgressPermit) Origin() string { return p.origin }
+
+// Purpose returns the authorized egress purpose.
+func (p EgressPermit) Purpose() leaf.EgressPurpose { return p.purpose }
+
+// Classification returns the bound payload data classification.
+func (p EgressPermit) Classification() leaf.DataClassification { return p.classification }
+
+// Route returns a copy of the resolved provider route.
+func (p EgressPermit) Route() l0.CompatibleRoute { return p.route }
+
+// CredentialRef returns the fixed credential variable name bound to the route.
+func (p EgressPermit) CredentialRef() string { return p.credentialRef }
+
+// Ordinal returns the 1-based physical send ordinal within the logical call.
+func (p EgressPermit) Ordinal() int { return p.ordinal }
+
+// Body returns a defensive copy of the exact authorized HTTP request bytes.
+func (p EgressPermit) Body() []byte { return bytes.Clone(p.body) }
+
+// BodyLen returns the exact byte length of the authorized HTTP request body.
+func (p EgressPermit) BodyLen() int { return len(p.body) }
+
+// BodySHA256 returns the lowercase SHA-256 digest of the authorized HTTP request body.
+func (p EgressPermit) BodySHA256() leaf.Digest { return p.bodySHA256 }
+
+// AuthorizeEgress evaluates destination, network, purpose, classification, and size rules in order.
+func AuthorizeEgress(
+	cfg schemas.SecurityEgressConfig, allowNet []string, req EgressRequest,
+) (EgressPermit, EgressDecision) {
+	bodyCopy, digest, ok := validateEgressRequestScope(req)
+	if !ok {
+		return EgressPermit{}, EgressDecision{Reason: leaf.ProviderScopeDenied}
+	}
+
+	routeOrigin, routeReason := validateEgressRoute(req.Route)
+	if routeReason != "" {
+		return EgressPermit{}, EgressDecision{Reason: routeReason}
+	}
+
+	dest, denyReason := evaluateDestinationPolicy(cfg, allowNet, routeOrigin, req, len(bodyCopy))
+	if denyReason != "" {
+		return EgressPermit{}, EgressDecision{DestinationID: dest.ID, Reason: denyReason}
+	}
+
+	permit := EgressPermit{
+		claimed:          new(atomic.Bool),
+		attemptID:        req.AttemptID,
+		traceID:          req.TraceID,
+		configGeneration: req.ConfigGeneration,
+		destinationID:    dest.ID,
+		origin:           routeOrigin.Origin,
+		purpose:          req.Purpose,
+		classification:   req.Classification,
+		route:            req.Route,
+		credentialRef:    req.Route.KeyEnv,
+		ordinal:          req.Ordinal,
+		body:             bodyCopy,
+		bodySHA256:       digest,
+	}
+	return permit, EgressDecision{Allowed: true, DestinationID: dest.ID}
+}
+
+func validateEgressRequestScope(req EgressRequest) ([]byte, leaf.Digest, bool) {
+	if req.AttemptID == "" || req.TraceID == "" || req.ConfigGeneration == "" ||
+		req.Ordinal < 1 || len(req.Body) == 0 {
+		return nil, "", false
+	}
+	bodyCopy := bytes.Clone(req.Body)
+	digest := computeBodyDigest(bodyCopy)
+	if req.BodySHA256 != "" && req.BodySHA256 != digest {
+		return nil, "", false
+	}
+	return bodyCopy, digest, true
+}
+
+func evaluateDestinationPolicy(
+	cfg schemas.SecurityEgressConfig,
+	allowNet []string,
+	routeOrigin leaf.EgressOrigin,
+	req EgressRequest,
+	bodyBytes int,
+) (schemas.EgressDestination, leaf.ProviderReason) {
+	dest, found := matchRegisteredDestination(cfg.Destinations, routeOrigin.Origin)
+	if !found {
+		return schemas.EgressDestination{}, leaf.ProviderDestinationUnregistered
+	}
+	if !routeOrigin.AllowedByNet(allowNet) {
+		return dest, leaf.ProviderNetPermissionDenied
+	}
+	if !req.Purpose.Valid() || !slices.Contains(dest.Purposes, req.Purpose) {
+		return dest, leaf.ProviderPurposeNotAllowed
+	}
+	if !req.Classification.Valid() || req.Classification.Exceeds(dest.MaxClassification) {
+		return dest, leaf.ProviderClassificationDenied
+	}
+	maxPayload, ok := effectivePayloadCap(cfg.MaxPayloadBytes)
+	if !ok || bodyBytes > maxPayload {
+		return dest, leaf.ProviderPayloadTooLarge
+	}
+	return dest, ""
+}
+
+func validateEgressRoute(route l0.CompatibleRoute) (leaf.EgressOrigin, leaf.ProviderReason) {
+	if route.Profile == schemas.CompatibleProfileSelfHosted {
+		return leaf.EgressOrigin{}, leaf.ProviderProfileUnsupported
+	}
+	wantKeyEnv, ok := expectedKeyEnvForProfile(route.Profile)
+	if !ok || route.ProviderID == "" || route.Model == "" || route.Endpoint == "" ||
+		route.Origin == "" || route.KeyEnv != wantKeyEnv || route.MaxResponseBytes < 1 {
+		return leaf.EgressOrigin{}, leaf.ProviderProfileMismatch
+	}
+	parsedOrigin, err := leaf.ParseCanonicalEgressOrigin(route.Origin)
+	if err != nil {
+		return leaf.EgressOrigin{}, leaf.ProviderProfileMismatch
+	}
+	if !strings.HasPrefix(route.Endpoint, parsedOrigin.Origin+"/") ||
+		strings.ContainsAny(route.Endpoint, "?#") {
+		return leaf.EgressOrigin{}, leaf.ProviderProfileMismatch
+	}
+	return parsedOrigin, ""
+}
+
+func expectedKeyEnvForProfile(profile schemas.CompatibleChatProfile) (string, bool) {
+	switch profile {
+	case schemas.CompatibleProfileLocalTest:
+		return credEnvLocalTest, true
+	case schemas.CompatibleProfileDeepSeek:
+		return credEnvDeepSeek, true
+	case schemas.CompatibleProfileOpenAI:
+		return credEnvOpenAI, true
+	default:
+		return "", false
+	}
+}
+
+func matchRegisteredDestination(
+	destinations []schemas.EgressDestination, canonicalOrigin string,
+) (schemas.EgressDestination, bool) {
+	seenIDs := make(map[string]bool, len(destinations))
+	seenOrigins := make(map[string]bool, len(destinations))
+	var matched schemas.EgressDestination
+	hasMatch := false
+	for _, entry := range destinations {
+		parsed, err := parseDestinationOrigin(entry.Origin)
+		if err != nil || !validEgressDestinationID(entry.ID) ||
+			len(entry.Purposes) == 0 || !entry.MaxClassification.Valid() ||
+			seenIDs[entry.ID] || seenOrigins[parsed.Origin] {
+			return schemas.EgressDestination{}, false
+		}
+		seenIDs[entry.ID] = true
+		seenOrigins[parsed.Origin] = true
+		if parsed.Origin == canonicalOrigin {
+			entry.Origin = parsed.Origin
+			matched = entry
+			hasMatch = true
+		}
+	}
+	return matched, hasMatch
+}
+
+func parseDestinationOrigin(raw string) (leaf.EgressOrigin, error) {
+	if canonical, err := leaf.ParseCanonicalEgressOrigin(raw); err == nil {
+		return canonical, nil
+	}
+	return leaf.ParseEgressOrigin(raw)
+}
+
+func effectivePayloadCap(configured int) (int, bool) {
+	if configured == 0 {
+		return schemas.DefaultEgressMaxPayloadBytes, true
+	}
+	if configured < schemas.MinEgressMaxPayloadBytes || configured > schemas.MaxEgressMaxPayloadBytes {
+		return 0, false
+	}
+	return configured, true
+}
+
+func validEgressDestinationID(id string) bool {
+	if id == "" || len(id) > maxDestinationIDBytes || !lowerAlphaNum(id[0]) {
+		return false
+	}
+	for i := 1; i < len(id); i++ {
+		if id[i] != '-' && !lowerAlphaNum(id[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func lowerAlphaNum(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9')
+}
+
+func computeBodyDigest(body []byte) leaf.Digest {
+	sum := sha256.Sum256(body)
+	return leaf.Digest(hex.EncodeToString(sum[:]))
+}

@@ -195,8 +195,11 @@ linters:
           allow:
             - $gostd
             - github.com/dostark/exaix-go/internal/leaf
+            - github.com/dostark/exaix-go/internal/schemas
+            - github.com/dostark/exaix-go/internal/core/l0
             - github.com/dostark/exaix-go/internal/core/l1
             - github.com/dostark/exaix-go/internal/attempt
+            - github.com/dostark/exaix-go/internal/broker
             - github.com/dostark/exaix-go/internal/daemon
           deny:
             - pkg: os
@@ -221,6 +224,17 @@ linters:
               desc: "internal/daemon must not import internal/platform."
             - pkg: modernc.org/sqlite
               desc: "internal/daemon does not import the SQLite driver."
+        http-egress:
+          files:
+            - $all
+            - "!**/*_test.go"
+            - "!**/internal/platform/egress/**"
+            - "!**/tools/**"
+          deny:
+            - pkg: net/http$
+              desc: "Runtime net/http imports are allowed only in internal/platform/egress."
+            - pkg: net/http/
+              desc: "Runtime net/http imports are allowed only in internal/platform/egress."
         default:
           list-mode: strict
           files:

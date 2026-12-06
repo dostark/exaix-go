@@ -282,6 +282,11 @@ func importDiagnostics(module module, relativeDir, relativeFile, importPath stri
 			})
 		}
 	}
+	return append(items, runtimeBoundaryDiagnostics(relativeDir, relativeFile, importPath)...)
+}
+
+func runtimeBoundaryDiagnostics(relativeDir, relativeFile, importPath string) []diagnostic {
+	var items []diagnostic
 	if importPath == "C" && !isUnderPath(relativeDir, "cmd/exaix_native") {
 		items = append(items, diagnostic{relativeFile, "cgo", `import "C" is allowed only under cmd/exaix_native`})
 	}
@@ -292,7 +297,23 @@ func importDiagnostics(module module, relativeDir, relativeFile, importPath stri
 				"and cmd/exaix tests: " + importPath,
 		})
 	}
+	if isHTTPImport(importPath) && !httpEgressAllowed(relativeDir, relativeFile) {
+		items = append(items, diagnostic{
+			relativeFile, "http-egress",
+			"runtime net/http imports are allowed only in internal/platform/egress: " + importPath,
+		})
+	}
 	return items
+}
+
+func isHTTPImport(importPath string) bool {
+	return importPath == "net/http" || strings.HasPrefix(importPath, "net/http/")
+}
+
+func httpEgressAllowed(directory, filename string) bool {
+	return isUnderPath(directory, "internal/platform/egress") ||
+		isUnderPath(directory, "tools") ||
+		strings.HasSuffix(filename, "_test.go")
 }
 
 func isSQLiteDriver(importPath string) bool {

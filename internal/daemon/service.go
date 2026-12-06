@@ -135,6 +135,7 @@ type Startup struct {
 	Journal          Journal
 	Control          Control
 	Portal           PortalService
+	Provider         ProviderBroker
 	Attempts         *AttemptSeams
 	Watcher          Watcher
 	RequestDirRel    string

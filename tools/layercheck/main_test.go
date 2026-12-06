@@ -300,3 +300,31 @@ func TestAttemptBoundaryRules(t *testing.T) {
 		}
 	})
 }
+
+func TestEgressBoundaryRules(t *testing.T) {
+	const boundary = "allowed only in internal/platform/egress"
+	for _, item := range []violation{
+		{
+			name:    "root platform runtime http",
+			fixture: "http_egress_platform",
+			want:    diagnostic{"internal/platform/http_bad.go", "http-egress", boundary},
+		},
+		{
+			name:    "command production runtime http",
+			fixture: "http_egress_cmd",
+			want:    diagnostic{"cmd/exaix/http_bad.go", "http-egress", boundary},
+		},
+	} {
+		t.Run(item.name, func(t *testing.T) { checkViolation(t, item) })
+	}
+	for _, fixture := range []string{"allowed_http_egress", "allowed_http_tool", "allowed_http_test"} {
+		t.Run("allowed "+fixture, func(t *testing.T) {
+			mod := copyFixture(t, fixture)
+			for _, target := range targets() {
+				if items := moduleDiagnostics(mod, target); len(items) != 0 {
+					t.Errorf("%s/%s: allowed fixture produced %v", target.goos, target.goarch, items)
+				}
+			}
+		})
+	}
+}

@@ -15,11 +15,12 @@ import (
 const (
 	emptyListMarker = "[]"
 	emptyMapMarker  = "{}"
-	// Policy has no counterpart in the pinned configuration schema.
-	goOnlyTopLevel = "policy"
 	// ProviderOptions holds the provider option sections ai_anthropic, ai_vertex and ai_openrouter.
 	providerOptionsField = "ProviderOptions"
 )
+
+// goOnlyTopLevelSections lists top-level blocks owned by Go security and policy redesigns.
+func goOnlyTopLevelSections() []string { return []string{"policy", "security"} }
 
 // approvedDivergences lists the reference paths where Go deliberately differs from the pinned decoder. Each
 // entry names its reason. Commit daf49c0 raised the default model size profiles to current model tiers.
@@ -118,7 +119,7 @@ func flattenConfig(cfg Config) map[string]any {
 	for i := range root.NumField() {
 		field := root.Type().Field(i)
 		switch {
-		case normalizeName(field.Name) == goOnlyTopLevel:
+		case slices.Contains(goOnlyTopLevelSections(), normalizeName(field.Name)):
 		case field.Name == providerOptionsField:
 			for _, key := range slices.Sorted(maps.Keys(cfg.ProviderOptions)) {
 				flattenValue(reflect.ValueOf(cfg.ProviderOptions[key]), providerOptionSectionKeys()[key], out)

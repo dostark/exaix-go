@@ -43,6 +43,7 @@ const (
 
 const (
 	// Config keys.
+	keySecuritySection   = "security"
 	keyPolicySection     = "policy"
 	keyFlow              = "flow"
 	keyHitl              = "hitl"
@@ -76,6 +77,7 @@ type Config struct {
 	Tools             ToolsConfig
 	OtelExport        OtelExportConfig
 	Verification      VerificationConfig
+	Security          SecurityConfig
 	System            SystemConfig
 	Paths             PathsConfig
 	Database          DatabaseConfig
@@ -136,7 +138,7 @@ func DecodeConfig(raw []byte, limits Limits) (Config, error) {
 
 func configKnownKeys() []string {
 	return []string{
-		keyTools, keyOtelExport, keyVerification, keySystem, keyPaths,
+		keyTools, keyOtelExport, keyVerification, keySecuritySection, keySystem, keyPaths,
 		keyDatabase, keyWatcher, keyAgents, keyMemory, keySkills, keyPortals,
 		keyAI, keyBindings, keyCatalog, keyModels, keyModelSizes, keyModelPresets,
 		"ai_endpoints", "ai_retry", "ai_timeout", keyAIAnthropic, keyAIVertex, keyAIOpenRouter,
@@ -188,6 +190,7 @@ func defaultConfig() Config {
 		Tools:            defaultToolsConfig(),
 		OtelExport:       defaultOtelExportConfig(),
 		Verification:     VerificationConfig{Lint: defaultLintSettings()},
+		Security:         defaultSecurityConfig(),
 		Paths:            defaultPathsConfig(),
 		Database:         defaultDatabaseConfig(),
 		Watcher:          defaultWatcherConfig(),
@@ -293,6 +296,9 @@ func decodeConfigCoreSections(kept map[string]Value, out *Config, base Path, iss
 	if vv, ok := kept[keyVerification]; ok {
 		out.Verification, issues = decodeVerificationConfig(vv, base.Append(KeySeg(keyVerification)), issues)
 	}
+	out.Security, issues = decodeConfigBlock(
+		kept, keySecuritySection, out.Security, base, issues, decodeSecurityConfig,
+	)
 	if sv, ok := kept[keySystem]; !ok {
 		issues = append(issues, Issue{
 			Path: base.Append(KeySeg(keySystem)), Code: IssueInvalidType, Message: msgExpectedObject,

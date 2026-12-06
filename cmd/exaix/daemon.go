@@ -152,6 +152,12 @@ func runDaemonOwned(
 	}
 	defer func() { _ = portal.Close() }()
 
+	provider, err := openDaemonProvider(startup, store, logger, time.Now)
+	if err != nil {
+		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, err.Error())
+		return writeLine(stderr, daemonErrorPrefix+err.Error(), exitFailure)
+	}
+
 	watcher, reqDirRel, err := openDaemonWatcher(root, startup)
 	if err != nil {
 		reason := string(daemon.StopReasonWatchFailed)
@@ -160,17 +166,8 @@ func runDaemonOwned(
 	}
 	defer func() { _ = watcher.Close() }()
 
-	sigCtx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
-	sigDone := make(chan struct{})
-	go func() {
-		defer close(sigDone)
-		<-sigCtx.Done()
-		stopSignals()
-	}()
-	defer func() {
-		stopSignals()
-		<-sigDone
-	}()
+	sigCtx, cleanupSignals := notifyDaemonSignals()
+	defer cleanupSignals()
 
 	stopReason, runErr := daemon.Run(sigCtx, daemon.Startup{
 		InstanceID:       instanceID,
@@ -179,6 +176,7 @@ func runDaemonOwned(
 		Journal:          store,
 		Control:          endpoint,
 		Portal:           portal,
+		Provider:         provider,
 		Attempts:         openDaemonAttempts(root, startup, logger),
 		Watcher:          &daemonWatcherAdapter{inner: watcher},
 		RequestDirRel:    reqDirRel,
@@ -198,6 +196,21 @@ func runDaemonOwned(
 		return writeLine(stderr, daemonErrorPrefix+reason, exitFailure)
 	}
 	return exitOK
+}
+
+func notifyDaemonSignals() (sigCtx context.Context, cleanup func()) {
+	var stopSignals context.CancelFunc
+	sigCtx, stopSignals = signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	sigDone := make(chan struct{})
+	go func() {
+		defer close(sigDone)
+		<-sigCtx.Done()
+		stopSignals()
+	}()
+	return sigCtx, func() {
+		stopSignals()
+		<-sigDone
+	}
 }
 
 func openDaemonJournal(
