@@ -16,6 +16,7 @@ import (
 	"sync"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/leaf"
 )
 
 const (
@@ -263,6 +264,85 @@ func (ws *AttemptWorkspace) Inspect(
 	return report, nil
 }
 
+// ReadCompletion reads the fixed staged artifact after removal and accepted inspection.
+// The caller supplies the accepted SHA-256 digest. The read checks the file and digest again.
+func (ws *AttemptWorkspace) ReadCompletion(
+	ctx context.Context, proof attempt.RemovalProof, expectedDigest string,
+) (attempt.ProviderCompletion, error) {
+	if !proof.Valid() || proof.AttemptID() != ws.attemptID {
+		return attempt.ProviderCompletion{}, attempt.ErrRemovalUnverified
+	}
+	if _, err := leaf.ParseDigest(expectedDigest); err != nil {
+		return attempt.ProviderCompletion{}, ErrStagingUnreadable
+	}
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return attempt.ProviderCompletion{}, err
+	}
+	if ws.root == nil {
+		return attempt.ProviderCompletion{}, ErrStagingUnreadable
+	}
+	data, err := ws.readCompletionArtifact()
+	if err != nil {
+		return attempt.ProviderCompletion{}, ErrStagingUnreadable
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return attempt.ProviderCompletion{}, ctxErr
+	}
+	digest := sha256.Sum256(data)
+	if hex.EncodeToString(digest[:]) != expectedDigest {
+		return attempt.ProviderCompletion{}, ErrStagingUnreadable
+	}
+	result, err := attempt.DecodeCompletion(data)
+	if err != nil {
+		return attempt.ProviderCompletion{}, ErrStagingUnreadable
+	}
+	return result, nil
+}
+
+func (ws *AttemptWorkspace) readCompletionArtifact() ([]byte, error) {
+	listedDir, err := ws.root.Lstat(stagingDirName)
+	if err != nil || !listedDir.IsDir() {
+		return nil, ErrStagingUnreadable
+	}
+	root, err := ws.root.OpenRoot(stagingDirName)
+	if err != nil {
+		return nil, ErrStagingUnreadable
+	}
+	defer func() { _ = root.Close() }()
+	openedDir, err := root.Stat(".")
+	if err != nil || !os.SameFile(listedDir, openedDir) {
+		return nil, ErrStagingUnreadable
+	}
+	return readListedCompletion(root)
+}
+
+func readListedCompletion(root *os.Root) ([]byte, error) {
+	listed, err := root.Lstat(attempt.CompletionFilename)
+	if err != nil || !validCompletionFile(listed) {
+		return nil, ErrStagingUnreadable
+	}
+	file, opened, err := openListedRegular(root, attempt.CompletionFilename, listed, completionOpenFlags)
+	if err != nil {
+		return nil, ErrStagingUnreadable
+	}
+	defer func() { _ = file.Close() }()
+	if !validCompletionFile(opened) {
+		return nil, ErrStagingUnreadable
+	}
+	data, err := readWithinLimit(file, attempt.MaxCompletionFrameBytes)
+	if err != nil || int64(len(data)) != listed.Size() {
+		return nil, ErrStagingUnreadable
+	}
+	return data, nil
+}
+
+func validCompletionFile(info fs.FileInfo) bool {
+	links, ok := stagingLinks(info)
+	return ok && links == 1 && info.Mode().IsRegular() && info.Size() <= attempt.MaxCompletionFrameBytes
+}
+
 func (ws *AttemptWorkspace) walkStaging(
 	ctx context.Context, policy attempt.StagingPolicy,
 ) ([]attempt.StagingEntry, bool, error) {
@@ -338,21 +418,30 @@ func (ws *AttemptWorkspace) stagingEntry(name string, policy attempt.StagingPoli
 }
 
 func (ws *AttemptWorkspace) digest(name string, listed fs.FileInfo, limit int64) (string, error) {
-	file, err := ws.root.OpenFile(name, os.O_RDONLY|regularReadOpenFlags, 0)
+	file, _, err := openListedRegular(ws.root, name, listed, regularReadOpenFlags)
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = file.Close() }()
-	opened, err := file.Stat()
-	if err != nil || !os.SameFile(listed, opened) || !opened.Mode().IsRegular() {
-		return "", ErrStagingUnreadable
-	}
 	hash := sha256.New()
 	read, err := io.Copy(hash, io.LimitReader(file, limit+1))
 	if err != nil || read != listed.Size() {
 		return "", ErrStagingUnreadable
 	}
 	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+func openListedRegular(root *os.Root, name string, listed fs.FileInfo, flags int) (*os.File, fs.FileInfo, error) {
+	file, err := root.OpenFile(name, os.O_RDONLY|flags, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(listed, opened) || !opened.Mode().IsRegular() {
+		_ = file.Close()
+		return nil, nil, ErrStagingUnreadable
+	}
+	return file, opened, nil
 }
 
 // Release removes token.env first. With keep it returns the directory for the operator, otherwise it removes the tree.

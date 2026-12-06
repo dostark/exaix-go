@@ -2,6 +2,7 @@ package l0
 
 import (
 	"errors"
+	"math"
 	"strconv"
 	"strings"
 
@@ -18,10 +19,10 @@ const (
 )
 
 // ErrCompatibleProfileMismatch reports an invalid compatible provider tuple.
-var ErrCompatibleProfileMismatch = errors.New("profile_mismatch")
+var ErrCompatibleProfileMismatch = errors.New(string(leaf.ProviderProfileMismatch))
 
 // ErrCompatibleProfileUnsupported reports a compatible profile outside the active adapter.
-var ErrCompatibleProfileUnsupported = errors.New("profile_unsupported")
+var ErrCompatibleProfileUnsupported = errors.New(string(leaf.ProviderProfileUnsupported))
 
 // CompatibleRoute identifies the resolved endpoint, model, credential reference and response limit.
 type CompatibleRoute struct {
@@ -32,6 +33,9 @@ type CompatibleRoute struct {
 	Origin           string
 	KeyEnv           string
 	MaxResponseBytes int
+	// MaxCompletionTokens is zero when the caller omits the provider option.
+	MaxCompletionTokens int64
+	Temperature         schemas.Field[float64]
 }
 
 // ResolveCompatibleRoute validates the local compatible tuple without consulting the host.
@@ -60,6 +64,14 @@ func ResolveCompatibleRoute(ai *schemas.AiConfig) (CompatibleRoute, error) {
 	if !compatibleBaseURLMatches(ai.BaseURL, endpoint) {
 		return CompatibleRoute{}, ErrCompatibleProfileMismatch
 	}
+	return compatibleRouteOptions(ai, CompatibleRoute{
+		Profile: cfg.Profile.Value, ProviderID: string(leaf.ProviderOpenAIChat) + "-" + model,
+		Model: model, Endpoint: endpoint, Origin: origin, KeyEnv: compatibleFixtureKeyEnv,
+	})
+}
+
+func compatibleRouteOptions(ai *schemas.AiConfig, route CompatibleRoute) (CompatibleRoute, error) {
+	cfg := ai.Compatible
 	responseBytes := leaf.OpenaiCompatibleMaxResponseBytes
 	if cfg.MaxResponseBytes.IsSet() {
 		responseBytes = cfg.MaxResponseBytes.Value
@@ -67,11 +79,24 @@ func ResolveCompatibleRoute(ai *schemas.AiConfig) (CompatibleRoute, error) {
 	if cfg.MaxResponseBytes.IsNull() || responseBytes < 1 {
 		return CompatibleRoute{}, ErrCompatibleProfileMismatch
 	}
-	return CompatibleRoute{
-		Profile: cfg.Profile.Value, ProviderID: string(leaf.ProviderOpenAIChat) + "-" + model,
-		Model: model, Endpoint: endpoint, Origin: origin, KeyEnv: compatibleFixtureKeyEnv,
-		MaxResponseBytes: responseBytes,
-	}, nil
+	maxTokens := ai.MaxTokens.Value
+	if !ai.MaxTokens.IsAbsent() {
+		if !ai.MaxTokens.IsSet() || maxTokens < 1 || maxTokens > maxCompatibleSafeInteger ||
+			math.Trunc(maxTokens) != maxTokens {
+			return CompatibleRoute{}, ErrCompatibleProfileMismatch
+		}
+		route.MaxCompletionTokens = int64(maxTokens)
+	}
+	if ai.Temperature.IsNull() || (ai.Temperature.IsSet() && !finiteCompatibleTemperature(ai.Temperature.Value)) {
+		return CompatibleRoute{}, ErrCompatibleProfileMismatch
+	}
+	route.Temperature = ai.Temperature
+	route.MaxResponseBytes = responseBytes
+	return route, nil
+}
+
+func finiteCompatibleTemperature(value float64) bool {
+	return !math.IsNaN(value) && !math.IsInf(value, 0)
 }
 
 func compatibleModelMatches(value schemas.Field[string], model string) bool {

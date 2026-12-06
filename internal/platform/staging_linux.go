@@ -10,6 +10,8 @@ import (
 
 const stagingSupported = true
 
+const completionOpenFlags = regularReadOpenFlags | syscall.O_NOFOLLOW
+
 func stagingLinks(info fs.FileInfo) (uint64, bool) {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {

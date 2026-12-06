@@ -300,3 +300,127 @@ func TestReleaseRemovesTokenFirst(t *testing.T) {
 		t.Fatalf("released root: %v, want removed", err)
 	}
 }
+
+func TestReadAttemptCompletion(t *testing.T) {
+	const stagedName = "completion.json"
+	data := []byte("{\"model\":\"fixture\",\"content\":\"answer\",\"finish_reason\":\"stop\"}\n")
+	sum := sha256.Sum256(data)
+	expected := hex.EncodeToString(sum[:])
+	proof := cleanProof(t)
+
+	t.Run("accepted inspection", func(t *testing.T) {
+		ws := prepareWorkspace(t, nil)
+		writeTree(t, mountSource(t, ws, attempt.ContainerStagingDir), map[string]string{stagedName: string(data)})
+		report, err := ws.Inspect(t.Context(), proof, attempt.DefaultStagingPolicy())
+		if err != nil || !report.OK || len(report.Entries) != 1 || report.Entries[0].SHA256 != expected {
+			t.Fatalf("inspection = %+v, %v", report, err)
+		}
+		got, err := ws.ReadCompletion(t.Context(), proof, report.Entries[0].SHA256)
+		want := attempt.ProviderCompletion{Model: "fixture", Content: "answer", FinishReason: "stop"}
+		if err != nil || got != want {
+			t.Fatalf("completion = %+v, %v", got, err)
+		}
+		_, err = ws.ReadCompletion(t.Context(), attempt.RemovalProof{}, expected)
+		if !errors.Is(err, attempt.ErrRemovalUnverified) {
+			t.Fatalf("accepted missing removal proof: %v", err)
+		}
+		other, err := attempt.NewRemovalProof(
+			attempt.AttemptOutcome{CleanedUp: true}, "22222222-2222-4333-8444-555555555555",
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = ws.ReadCompletion(t.Context(), other, expected); !errors.Is(err, attempt.ErrRemovalUnverified) {
+			t.Fatalf("accepted foreign removal proof: %v", err)
+		}
+	})
+	testCompletionArtifactRefusals(t, stagedName, data, expected, proof)
+}
+
+func testCompletionArtifactRefusals(t *testing.T, name string, data []byte, digest string, proof attempt.RemovalProof) {
+	t.Helper()
+	artifacts := map[string]func(*testing.T, string, string){
+		"missing": func(_ *testing.T, _, _ string) {},
+		"wrong path": func(t *testing.T, dir, _ string) {
+			t.Helper()
+			writeTree(t, dir, map[string]string{"other.json": string(data)})
+		},
+		"changed digest": func(t *testing.T, dir, name string) {
+			t.Helper()
+			writeTree(t, dir, map[string]string{name: string(data) + "\n"})
+		},
+		"oversized": func(t *testing.T, dir, name string) {
+			t.Helper()
+			writeTree(t, dir, map[string]string{name: strings.Repeat("x", attempt.MaxCompletionFrameBytes+1)})
+		},
+		"directory": func(t *testing.T, dir, name string) {
+			t.Helper()
+			if err := os.Mkdir(filepath.Join(dir, name), modeOwnerDir); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"symlink": func(t *testing.T, dir, name string) {
+			t.Helper()
+			writeTree(t, dir, map[string]string{"copy.json": string(data)})
+			if err := os.Symlink("copy.json", filepath.Join(dir, name)); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"hard link": func(t *testing.T, dir, name string) {
+			t.Helper()
+			writeTree(t, dir, map[string]string{"copy.json": string(data)})
+			if err := os.Link(filepath.Join(dir, "copy.json"), filepath.Join(dir, name)); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"fifo": func(t *testing.T, dir, name string) {
+			t.Helper()
+			if err := syscall.Mkfifo(filepath.Join(dir, name), modeOwnerFile); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for label, setup := range artifacts {
+		t.Run(label, func(t *testing.T) {
+			ws := prepareWorkspace(t, nil)
+			setup(t, mountSource(t, ws, attempt.ContainerStagingDir), name)
+			got, err := ws.ReadCompletion(t.Context(), proof, digest)
+			if !errors.Is(err, platform.ErrStagingUnreadable) || got != (attempt.ProviderCompletion{}) {
+				t.Fatalf("accepted invalid artifact: %+v, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestReadAttemptCompletionRejectsUntrustedArtifactShape(t *testing.T) {
+	proof := cleanProof(t)
+	t.Run("matching digest for malformed content", func(t *testing.T) {
+		ws := prepareWorkspace(t, nil)
+		const data = `{"model":"fixture","content":"answer","finish_reason":"stop","extra":true}`
+		staging := mountSource(t, ws, attempt.ContainerStagingDir)
+		writeTree(t, staging, map[string]string{attempt.CompletionFilename: data})
+		sum := sha256.Sum256([]byte(data))
+		_, err := ws.ReadCompletion(t.Context(), proof, hex.EncodeToString(sum[:]))
+		if !errors.Is(err, platform.ErrStagingUnreadable) {
+			t.Fatalf("accepted malformed result: %v", err)
+		}
+	})
+	t.Run("staging directory replaced by symlink", func(t *testing.T) {
+		ws := prepareWorkspace(t, nil)
+		const data = `{"model":"fixture","content":"answer","finish_reason":"stop"}`
+		staging := mountSource(t, ws, attempt.ContainerStagingDir)
+		other := filepath.Join(workspaceRoot(ws), "replacement")
+		if err := os.Rename(staging, other); err != nil {
+			t.Fatal(err)
+		}
+		writeTree(t, other, map[string]string{attempt.CompletionFilename: data})
+		if err := os.Symlink(filepath.Base(other), staging); err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256([]byte(data))
+		_, err := ws.ReadCompletion(t.Context(), proof, hex.EncodeToString(sum[:]))
+		if !errors.Is(err, platform.ErrStagingUnreadable) {
+			t.Fatalf("accepted symlinked staging directory: %v", err)
+		}
+	})
+}
