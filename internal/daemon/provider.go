@@ -49,20 +49,12 @@ var ErrInvalidProviderConfig = errors.New("invalid_provider_config")
 
 // ProviderEgressConfigured checks the startup policy without credential lookup or network access.
 func ProviderEgressConfigured(cfg schemas.Config) bool {
-	route, err := resolveActiveCompatibleRoute(cfg.AI)
+	route, err := l0.ResolveCompatibleRoute(cfg.AI)
 	return err == nil && cfg.System.HasAllowNet && broker.EgressConfigured(
 		cfg.Security.Egress, cfg.System.AllowNet, broker.EgressRequest{
 			Route: route, Purpose: leaf.EgressPurposeGeneration, Classification: leaf.DataClassificationInternal,
 		},
 	)
-}
-
-func resolveActiveCompatibleRoute(ai *schemas.AiConfig) (l0.CompatibleRoute, error) {
-	route, err := l0.ResolveCompatibleRoute(ai)
-	if err == nil && route.Profile != schemas.CompatibleProfileLocalTest {
-		return l0.CompatibleRoute{}, l0.ErrCompatibleProfileUnsupported
-	}
-	return route, err
 }
 
 // ProviderHTTPResult carries the numeric status, parsed completion, and bounded retry metadata.
@@ -219,7 +211,7 @@ func (b *providerBroker) authorizeOrdinalOne(call AdmittedCompletion) (ordinalOn
 	}
 	denied.Classification = leaf.DataClassificationInternal
 
-	resolved, err := resolveActiveCompatibleRoute(b.cfg.Config.AI)
+	resolved, err := l0.ResolveCompatibleRoute(b.cfg.Config.AI)
 	if err != nil {
 		return ordinalOnePlan{denied: denied, reason: mapRouteError(err)}, false
 	}

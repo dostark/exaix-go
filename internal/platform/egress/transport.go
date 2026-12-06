@@ -4,14 +4,18 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/broker"
@@ -27,6 +31,7 @@ const (
 	MaxResponseHeaderBytes = 64 << 10
 
 	loopbackScheme         = "http"
+	publicScheme           = "https"
 	loopbackHost           = "127.0.0.1"
 	compatibleEndpointPath = "/v1/chat/completions"
 	contentEncodingHeader  = "Content-Encoding"
@@ -34,7 +39,6 @@ const (
 	jsonMediaType          = "application/json"
 	bearerPrefix           = "Bearer "
 	retryAfterHeader       = "Retry-After"
-	discardBodyLimit       = 4096
 
 	recordCredentialLookup = "credential.lookup" //nolint:gosec // Structured slog record name.
 	recordEgressRequest    = "egress.request"
@@ -63,16 +67,27 @@ var ErrInvalidSenderOptions = errors.New("invalid_egress_sender_options")
 // errUnexpectedDialTarget rejects any dial attempt outside the single approved authority.
 var errUnexpectedDialTarget = errors.New("unexpected_dial_target")
 
+// AddressResolver resolves the IP answers for one approved provider hostname.
+type AddressResolver interface {
+	LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error)
+}
+
 // SenderOptions configures a platform HTTP sender.
 type SenderOptions struct {
 	Credentials credential.Source
 	Logger      *slog.Logger
+	Resolver    AddressResolver
+	DialContext func(ctx context.Context, network, address string) (net.Conn, error)
+	RootCAs     *x509.CertPool
 }
 
 // Sender executes broker-authorized HTTP requests with single-use connections.
 type Sender struct {
 	credentials credential.Source
 	logger      *slog.Logger
+	resolver    AddressResolver
+	dialContext func(ctx context.Context, network, address string) (net.Conn, error)
+	rootCAs     *x509.CertPool
 }
 
 // NewSender constructs a Sender bound to a credential source.
@@ -84,12 +99,24 @@ func NewSender(opts SenderOptions) (*Sender, error) {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	return &Sender{credentials: opts.Credentials, logger: logger}, nil
+	if opts.Resolver == nil {
+		opts.Resolver = new(net.Resolver)
+	}
+	if opts.DialContext == nil {
+		opts.DialContext = new(net.Dialer).DialContext
+	}
+	if opts.RootCAs != nil {
+		opts.RootCAs = opts.RootCAs.Clone()
+	}
+	return &Sender{
+		credentials: opts.Credentials, logger: logger, resolver: opts.Resolver,
+		dialContext: opts.DialContext, rootCAs: opts.RootCAs,
+	}, nil
 }
 
 // Send validates permit, resolves the credential, and performs one single-use HTTP request.
 func (s *Sender) Send(ctx context.Context, permit broker.EgressPermit) (daemon.ProviderHTTPResult, error) {
-	origin, body, preErr := s.validateLocalPermit(permit)
+	origin, body, preErr := validateHTTPPermit(permit)
 	if preErr != nil {
 		s.logRefused(permit, preErr.Reason)
 		return daemon.ProviderHTTPResult{}, preErr
@@ -124,27 +151,20 @@ func (s *Sender) Send(ctx context.Context, permit broker.EgressPermit) (daemon.P
 	return out, sendErr
 }
 
-func (s *Sender) validateLocalPermit(
+func validateHTTPPermit(
 	permit broker.EgressPermit,
 ) (leaf.EgressOrigin, []byte, *daemon.ProviderSendError) {
 	if !permit.Valid() {
 		return leaf.EgressOrigin{}, nil, &daemon.ProviderSendError{Reason: leaf.ProviderScopeDenied}
 	}
 	route := permit.Route()
-	if route.Profile == schemas.CompatibleProfileSelfHosted {
-		return leaf.EgressOrigin{}, nil, &daemon.ProviderSendError{Reason: leaf.ProviderProfileUnsupported}
-	}
-	if route.Profile != schemas.CompatibleProfileLocalTest {
-		return leaf.EgressOrigin{}, nil, &daemon.ProviderSendError{Reason: leaf.ProviderAddressNotAllowed}
-	}
 	parsedOrigin, err := leaf.ParseCanonicalEgressOrigin(route.Origin)
-	if err != nil || parsedOrigin.Scheme != loopbackScheme || parsedOrigin.IPv6 ||
-		parsedOrigin.Host != loopbackHost {
+	if err != nil || !transportOriginAllowed(route.Profile, parsedOrigin) {
 		return leaf.EgressOrigin{}, nil, &daemon.ProviderSendError{Reason: leaf.ProviderAddressNotAllowed}
 	}
 	if route.Endpoint != parsedOrigin.Origin+compatibleEndpointPath ||
 		permit.Origin() != parsedOrigin.Origin ||
-		permit.CredentialRef() != credential.EnvCompatTestAPIKey {
+		permit.CredentialRef() != l0.CompatibleCredentialEnv(route.Profile) || !matchesPinnedTransportRoute(route) {
 		return leaf.EgressOrigin{}, nil, &daemon.ProviderSendError{Reason: leaf.ProviderProfileMismatch}
 	}
 	body := permit.Body()
@@ -153,6 +173,25 @@ func (s *Sender) validateLocalPermit(
 		return leaf.EgressOrigin{}, nil, &daemon.ProviderSendError{Reason: leaf.ProviderScopeDenied}
 	}
 	return parsedOrigin, body, nil
+}
+
+func transportOriginAllowed(profile schemas.CompatibleChatProfile, origin leaf.EgressOrigin) bool {
+	if profile == schemas.CompatibleProfileLocalTest {
+		return origin.Scheme == loopbackScheme && origin.Host == loopbackHost
+	}
+	return origin.Scheme == publicScheme && origin.Port == origin.DefaultPort()
+}
+
+func matchesPinnedTransportRoute(route l0.CompatibleRoute) bool {
+	if route.Profile == schemas.CompatibleProfileLocalTest {
+		return true
+	}
+	pinned, err := l0.ResolveCompatibleRoute(&schemas.AiConfig{
+		Provider:   string(leaf.ProviderOpenAIChat),
+		Compatible: &schemas.CompatibleChatOverride{Profile: schemas.Set(route.Profile)},
+	})
+	return err == nil && pinned.Endpoint == route.Endpoint && pinned.Model == route.Model &&
+		pinned.ProviderID == route.ProviderID
 }
 
 func (s *Sender) lookupCredential(
@@ -181,16 +220,18 @@ func (s *Sender) sendOnceWithSecret(
 	origin leaf.EgressOrigin,
 	body, secretBytes []byte,
 ) (daemon.ProviderHTTPResult, error) {
-	dialAddr := net.JoinHostPort(loopbackHost, strconv.FormatUint(uint64(origin.Port), 10))
-	transport := newPinnedHTTP1Transport(dialAddr)
-	cc, err := transport.NewClientConn(ctx, loopbackScheme, dialAddr)
+	dialAddr, ok := s.checkedDialAddress(ctx, origin)
+	if !ok {
+		return s.refuseConnection(ctx, permit, leaf.ProviderAddressNotAllowed)
+	}
+	transport := s.newPinnedHTTP1Transport(origin, dialAddr)
+	cc, err := transport.NewClientConn(ctx, origin.Scheme, origin.HostPort())
 	if err != nil {
 		reason := leaf.ProviderErrorReason
-		if ctx.Err() != nil {
-			reason = leaf.ProviderCancelled
+		if _, certFailure := errors.AsType[*tls.CertificateVerificationError](err); certFailure {
+			reason = leaf.ProviderAddressNotAllowed
 		}
-		s.logRefused(permit, reason)
-		return daemon.ProviderHTTPResult{}, &daemon.ProviderSendError{Reason: reason}
+		return s.refuseConnection(ctx, permit, reason)
 	}
 	defer func() { _ = cc.Close() }()
 
@@ -226,10 +267,36 @@ func (s *Sender) sendOnceWithSecret(
 	return s.handleHTTPResponse(permit, route, resp, secretBytes)
 }
 
-func newPinnedHTTP1Transport(approvedAddr string) *http.Transport {
+func (s *Sender) checkedDialAddress(ctx context.Context, origin leaf.EgressOrigin) (string, bool) {
+	if origin.Scheme == loopbackScheme {
+		return origin.HostPort(), true
+	}
+	answers, err := s.resolver.LookupNetIP(ctx, "ip", origin.Host)
+	if err != nil {
+		return "", false
+	}
+	ip, ok := selectPublicAddress(answers)
+	if !ok {
+		return "", false
+	}
+	return net.JoinHostPort(ip.String(), strconv.FormatUint(uint64(origin.Port), 10)), true
+}
+
+func (s *Sender) refuseConnection(
+	ctx context.Context, permit broker.EgressPermit, reason leaf.ProviderReason,
+) (daemon.ProviderHTTPResult, error) {
+	if ctx.Err() != nil {
+		reason = leaf.ProviderCancelled
+	}
+	s.logRefused(permit, reason)
+	return daemon.ProviderHTTPResult{}, &daemon.ProviderSendError{Reason: reason}
+}
+
+func (s *Sender) newPinnedHTTP1Transport(origin leaf.EgressOrigin, dialAddr string) *http.Transport {
 	var protocols http.Protocols
 	protocols.SetHTTP1(true)
-	dialed := false
+	authority := origin.HostPort()
+	var dialed atomic.Bool
 	return &http.Transport{
 		Proxy:                  nil,
 		DisableKeepAlives:      true,
@@ -237,13 +304,16 @@ func newPinnedHTTP1Transport(approvedAddr string) *http.Transport {
 		ForceAttemptHTTP2:      false,
 		Protocols:              &protocols,
 		MaxResponseHeaderBytes: MaxResponseHeaderBytes,
+		TLSClientConfig: &tls.Config{
+			MinVersion: tls.VersionTLS12,
+			ServerName: origin.Host,
+			RootCAs:    s.rootCAs,
+		},
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			if dialed || network != "tcp" || addr != approvedAddr {
+			if network != "tcp" || addr != authority || !dialed.CompareAndSwap(false, true) {
 				return nil, errUnexpectedDialTarget
 			}
-			dialed = true
-			var dialer net.Dialer
-			return dialer.DialContext(ctx, "tcp", approvedAddr)
+			return s.dialContext(ctx, network, dialAddr)
 		},
 	}
 }
@@ -277,7 +347,6 @@ func (s *Sender) handleHTTPResponse(
 ) (daemon.ProviderHTTPResult, error) {
 	code := resp.StatusCode
 	if code >= http.StatusMultipleChoices && code < http.StatusBadRequest {
-		discardBounded(resp.Body)
 		s.logRefused(permit, leaf.ProviderRedirectRefused)
 		return daemon.ProviderHTTPResult{StatusCode: code}, &daemon.ProviderSendError{
 			Reason:            leaf.ProviderRedirectRefused,
@@ -286,13 +355,10 @@ func (s *Sender) handleHTTPResponse(
 		}
 	}
 	if code < http.StatusOK || code >= http.StatusMultipleChoices {
-		discardBounded(resp.Body)
 		retryAfter := parseRetryAfterDelta(resp.Header.Values(retryAfterHeader))
 		return daemon.ProviderHTTPResult{StatusCode: code, RetryAfter: retryAfter}, nil
 	}
-	if enc := strings.TrimSpace(resp.Header.Get(contentEncodingHeader)); enc != "" &&
-		!strings.EqualFold(enc, identityEncoding) {
-		discardBounded(resp.Body)
+	if !hasIdentityEncoding(resp.Header.Values(contentEncodingHeader)) {
 		s.logRefused(permit, leaf.ProviderResponseInvalid)
 		return daemon.ProviderHTTPResult{}, &daemon.ProviderSendError{
 			Reason:            leaf.ProviderResponseInvalid,
@@ -370,8 +436,8 @@ func containsReflectedSecret(secretBytes []byte, values ...string) bool {
 	return false
 }
 
-func discardBounded(body io.Reader) {
-	_, _ = io.Copy(io.Discard, io.LimitReader(body, discardBodyLimit))
+func hasIdentityEncoding(values []string) bool {
+	return len(values) == 0 || (len(values) == 1 && strings.EqualFold(strings.TrimSpace(values[0]), identityEncoding))
 }
 
 func parseRetryAfterDelta(values []string) time.Duration {

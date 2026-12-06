@@ -168,9 +168,9 @@ func TestLocalTransportWithholdsUnauthorizedSend(t *testing.T) {
 		t.Fatalf("AuthorizeEgress remote setup: %+v", decision)
 	}
 	_, err = sender.Send(t.Context(), remotePermit)
-	sendErr = assertSendReason(t, err, leaf.ProviderAddressNotAllowed)
+	sendErr = assertSendReason(t, err, leaf.ProviderProfileMismatch)
 	if sendErr.WriteMayHaveBegun || hits.Load() != 0 {
-		t.Fatalf("remote route in local-only step write=%v hits=%d", sendErr.WriteMayHaveBegun, hits.Load())
+		t.Fatalf("unpinned public model write=%v hits=%d", sendErr.WriteMayHaveBegun, hits.Load())
 	}
 }
 

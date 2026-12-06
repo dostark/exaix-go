@@ -530,7 +530,7 @@ func assertProviderDenialJournaled(t *testing.T, tc providerDenialCase) {
 	}
 }
 
-func TestProviderCompleteKeepsPublicProfilesUnavailable(t *testing.T) {
+func TestProviderCompleteAuthorizesPinnedPublicProfiles(t *testing.T) {
 	for _, tc := range []struct {
 		profile schemas.CompatibleChatProfile
 		host    string
@@ -539,17 +539,38 @@ func TestProviderCompleteKeepsPublicProfilesUnavailable(t *testing.T) {
 		{profile: schemas.CompatibleProfileDeepSeek, host: "api.deepseek.com"},
 	} {
 		t.Run(string(tc.profile), func(t *testing.T) {
-			assertProviderDenialJournaled(t, providerDenialCase{
-				wantReason: leaf.ProviderProfileUnsupported,
-				mutateCfg: func(cfg *daemon.ProviderConfig) {
-					cfg.Config.AI.Compatible = &schemas.CompatibleChatOverride{Profile: schemas.Set(tc.profile)}
-					cfg.Config.System.AllowNet = []string{tc.host}
-					cfg.Config.Security.Egress.Destinations[0].Origin = "https://" + tc.host
-					if daemon.ProviderEgressConfigured(cfg.Config) {
-						t.Error("public route advertised before its sender is active")
-					}
-				},
-			})
+			testAuthorizedPublicProfile(t, tc.profile, tc.host)
 		})
+	}
+}
+
+func testAuthorizedPublicProfile(t *testing.T, profile schemas.CompatibleChatProfile, host string) {
+	t.Helper()
+	journal := &providerTestJournal{}
+	sender := &fakeProviderSender{
+		onSend: func(_ context.Context, permit broker.EgressPermit) (daemon.ProviderHTTPResult, error) {
+			if !permit.Valid() || permit.Origin() != "https://"+host || permit.Route().Profile != profile ||
+				permit.CredentialRef() != l0.CompatibleCredentialEnv(profile) {
+				t.Error("public permit failed the pinned route check")
+			}
+			return daemon.ProviderHTTPResult{}, &daemon.ProviderSendError{Reason: leaf.ProviderCredentialMissing}
+		},
+	}
+	cfg := validProviderConfig(journal, sender, &logBuffer{})
+	cfg.Config.AI.Compatible = &schemas.CompatibleChatOverride{Profile: schemas.Set(profile)}
+	cfg.Config.System.AllowNet = []string{host}
+	cfg.Config.Security.Egress.Destinations[0].Origin = "https://" + host
+	if !daemon.ProviderEgressConfigured(cfg.Config) {
+		t.Fatal("configured public provider is unavailable")
+	}
+	provider, err := daemon.NewProviderBroker(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = provider.Complete(t.Context(), sampleAdmittedCall())
+	assertProviderReason(t, err, leaf.ProviderCredentialMissing)
+	want := []string{daemon.EventEgressAllowed, l0.CompatibleCallStarted, l0.CompatibleCallFailed}
+	if sender.count() != 1 || !slices.Equal(journal.actions(), want) {
+		t.Fatalf("public dispatch count %d, actions %v", sender.count(), journal.actions())
 	}
 }

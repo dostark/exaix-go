@@ -52,10 +52,44 @@ fragment. HTTP origins require the literal address `127.0.0.1` and an explicit p
 classification order is `public`, `internal`, `confidential`, then `restricted`. Configuration
 validation rejects duplicate IDs, origins and purposes, and unknown security keys.
 
-The local broker also requires a matching entry in `system.allow_net`. An empty list
-grants no network access. The daemon snapshots `EXA_COMPAT_TEST_API_KEY` for the
-local-test transport at startup. The transport requires a nonempty value of at most
-4,096 visible ASCII bytes and sends it only to the approved loopback destination.
+The broker also requires a matching entry in `system.allow_net`. An empty list grants no
+network access. A host without a port grants the scheme's default port. Other ports require
+an explicit host and port.
+
+The daemon snapshots a fixed environment variable for each profile at startup. A credential
+must contain 1 to 4,096 visible ASCII bytes without whitespace.
+
+| Profile | Destination | Environment variable |
+| --- | --- | --- |
+| `local-test` | Explicitly opted-in HTTP at `127.0.0.1` | `EXA_COMPAT_TEST_API_KEY` |
+| `deepseek` | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` |
+| `openai` | `https://api.openai.com` | `OPENAI_API_KEY` |
+
+A DeepSeek example opts in through the origin registry and the network permission.
+
+```toml
+[system]
+root = "."
+allow_net = ["api.deepseek.com"]
+
+[ai]
+provider = "openai-chat"
+
+[ai.compatible]
+profile = "deepseek"
+
+[[security.egress.destinations]]
+id = "deepseek"
+origin = "https://api.deepseek.com"
+purposes = ["generation"]
+max_classification = "internal"
+```
+
+Both public profiles use the built-in model and endpoint when those fields are absent. An
+explicit endpoint must use the profile's HTTPS host on port 443 with the root, `/v1` or
+`/v1/chat/completions` path. The broker resolves the hostname for each approved send,
+checks every address and dials one checked address. TLS verifies the original hostname.
+Each connection carries one request. The transport refuses redirects and uses no proxy.
 
 ## Registered settings
 

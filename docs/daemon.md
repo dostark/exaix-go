@@ -21,8 +21,9 @@ record reporting its capability posture:
 - `worker_isolation`: `enabled` when the daemon finds a trusted `podman` or `docker` binary, otherwise `unavailable`. Worker runs still need rootless Podman. See [attempt isolation](attempt-isolation.md#running-an-attempt).
 - `portal_broker`: `enabled` when the daemon has a portal broker
 - `network_ingress`: `disabled`
-- `provider_egress`: `brokered` when the worker runtime and local provider policy are active, or
-  `unavailable` otherwise. Status uses startup policy and performs no credential lookup or network request.
+- `provider_egress`: `brokered` when the worker runtime and a qualified provider policy are active,
+  or `unavailable` otherwise. Status uses startup policy and performs no credential lookup,
+  DNS lookup or connection. See [Provider egress settings](config.md#provider-egress-settings).
 
 Startup performs zero outbound network calls.
 

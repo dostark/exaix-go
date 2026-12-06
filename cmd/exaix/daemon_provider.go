@@ -14,7 +14,9 @@ import (
 func openDaemonProvider(
 	startup l1.StartupConfig, journal daemon.Journal, logger *slog.Logger, clock func() time.Time,
 ) (daemon.ProviderBroker, error) {
-	boot := platform.SnapshotBootEnvironment(credential.EnvCompatTestAPIKey)
+	boot := platform.SnapshotBootEnvironment(
+		credential.EnvCompatTestAPIKey, credential.EnvOpenAIAPIKey, credential.EnvDeepSeekAPIKey,
+	)
 	credentials := credential.NewResolver(credential.NewEnvSource(boot))
 	sender, err := egress.NewSender(egress.SenderOptions{
 		Credentials: credentials,

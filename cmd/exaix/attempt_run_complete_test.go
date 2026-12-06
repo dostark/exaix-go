@@ -142,6 +142,11 @@ func startCompletionDaemon(t *testing.T, fixture *providerFixture, registered bo
 func startCompletionDaemonWithKey(t *testing.T, fixture *providerFixture, registered bool, key string) attemptDaemon {
 	t.Helper()
 	t.Setenv(credential.EnvCompatTestAPIKey, key)
+	return startCompletionDaemonWithConfig(t, completeConfig(fixture.server.URL, registered))
+}
+
+func startCompletionDaemonWithConfig(t *testing.T, config string) attemptDaemon {
+	t.Helper()
 	binary := buildFakeOCIBinary(t)
 	dir := filepath.Dir(binary)
 	for name, data := range map[string]string{
@@ -151,7 +156,7 @@ func startCompletionDaemonWithKey(t *testing.T, fixture *providerFixture, regist
 			t.Fatal(err)
 		}
 	}
-	return startAttemptDaemonConfig(t, binary, shortTempDir(t), completeConfig(fixture.server.URL, registered))
+	return startAttemptDaemonConfig(t, binary, shortTempDir(t), config)
 }
 
 func completionArgs(t *testing.T, prompt string) []string {
