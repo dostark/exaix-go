@@ -91,6 +91,16 @@ explicit endpoint must use the profile's HTTPS host on port 443 with the root, `
 checks every address and dials one checked address. TLS verifies the original hostname.
 Each connection carries one request. The transport refuses redirects and uses no proxy.
 
+Retries use `[ai_retry]` (`max_attempts`, `backoff_base_ms`, `timeout_per_request_ms` and
+`retry_after_max_ms`) with optional `[ai_retry.providers.openai-chat]` overrides. Total
+attempts default to 3 with a 1,000 ms backoff base; `max_attempts = 1` disables retries.
+Only HTTP `429` and confirmed pre-send connection setup failures retry, and each retry
+journals a new `broker.egress.allowed` ordinal before sending. HTTP `5xx` responses and
+failures after a request write may have begun stop immediately with `outcome_unknown`. Each
+send uses the smallest positive timeout among `ai_retry.timeout_per_request_ms`,
+`[ai_timeout]` (`providers.openai-chat` or `default_ms`), `[ai].timeout_ms` (capped at
+300,000 ms) and the remaining attempt budget.
+
 ## Registered settings
 
 `l1.ConfigRegistry` holds the settings that are registered once at startup. `Register` takes

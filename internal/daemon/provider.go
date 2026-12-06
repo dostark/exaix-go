@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"slices"
 	"time"
 
@@ -57,11 +58,24 @@ func ProviderEgressConfigured(cfg schemas.Config) bool {
 	)
 }
 
+// ProviderSendStage identifies the transport boundary reached before a send completes or fails.
+type ProviderSendStage string
+
+const (
+	// ProviderSendStagePolicy reports a pre-send permit, credential, DNS, or TLS refusal.
+	ProviderSendStagePolicy ProviderSendStage = "pre_send_policy"
+	// ProviderSendStageDial reports a transient connection setup failure before any request write.
+	ProviderSendStageDial ProviderSendStage = "pre_send_dial"
+	// ProviderSendStagePostWrite reports that RoundTrip began or an HTTP response arrived.
+	ProviderSendStagePostWrite ProviderSendStage = "post_write"
+)
+
 // ProviderHTTPResult carries the numeric status, parsed completion, and bounded retry metadata.
 type ProviderHTTPResult struct {
 	StatusCode int
 	Result     l0.CompatibleChatResult
 	RetryAfter time.Duration
+	Stage      ProviderSendStage
 }
 
 // ProviderSendError classifies an adapter refusal or failure without exposing raw wire details.
@@ -69,6 +83,7 @@ type ProviderSendError struct {
 	Reason            leaf.ProviderReason
 	StatusCode        int
 	RetryAfter        time.Duration
+	Stage             ProviderSendStage
 	WriteMayHaveBegun bool
 }
 
@@ -100,6 +115,8 @@ type ProviderConfig struct {
 	Sender           ProviderSender
 	Journal          Journal
 	Clock            func() time.Time
+	Wait             func(ctx context.Context, delay time.Duration) error
+	Jitter           func() float64
 	NewID            func() (string, error)
 	Logger           *slog.Logger
 }
@@ -139,12 +156,20 @@ func NewProviderBroker(cfg ProviderConfig) (ProviderBroker, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.DiscardHandler)
 	}
+	if cfg.Wait == nil {
+		cfg.Wait = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
+	}
+	if cfg.Jitter == nil {
+		cfg.Jitter = func() float64 { return 0 }
+	}
 	cfg.Config = cloneProviderConfigSnapshot(cfg.Config)
 	return &providerBroker{cfg: cfg}, nil
 }
 
 func cloneProviderConfigSnapshot(cfg schemas.Config) schemas.Config {
 	cfg.System.AllowNet = slices.Clone(cfg.System.AllowNet)
+	cfg.AIRetry.Providers = maps.Clone(cfg.AIRetry.Providers)
+	cfg.AITimeout.Providers = maps.Clone(cfg.AITimeout.Providers)
 	dests := make([]schemas.EgressDestination, len(cfg.Security.Egress.Destinations))
 	for i, dest := range cfg.Security.Egress.Destinations {
 		dest.Purposes = slices.Clone(dest.Purposes)
@@ -191,16 +216,52 @@ func (b *providerBroker) Complete(
 	if err := b.commitInitialPermit(ctx, call, plan.permit, plan.route); err != nil {
 		return attempt.ProviderCompletion{}, err
 	}
-	if ctx.Err() != nil {
-		return attempt.ProviderCompletion{}, b.recordTerminalFailure(
-			ctx, call, plan.permit, plan.route, startedAt, leaf.ProviderCancelled,
-		)
+	return b.executeWithRetries(ctx, call, plan.permit, plan.route, startedAt)
+}
+
+func (b *providerBroker) executeWithRetries(
+	ctx context.Context,
+	call AdmittedCompletion,
+	permit broker.EgressPermit,
+	route l0.CompatibleRoute,
+	startedAt time.Time,
+) (attempt.ProviderCompletion, error) {
+	settings := resolveProviderRetrySettings(b.cfg.Config)
+	current := permit
+	for ordinal := initialPermitOrdinal; ; ordinal++ {
+		if ordinal > initialPermitOrdinal {
+			nextPermit, err := b.prepareRetryOrdinal(ctx, call, current, route, startedAt, ordinal)
+			if err != nil {
+				return attempt.ProviderCompletion{}, err
+			}
+			current = nextPermit
+		}
+		if ctx.Err() != nil {
+			return attempt.ProviderCompletion{}, b.recordTerminalFailure(
+				ctx, call, current, route, startedAt, leaf.ProviderCancelled,
+			)
+		}
+		sendCtx, sendCancel := context.WithTimeout(ctx, settings.requestTimeout)
+		httpRes, sendErr := b.cfg.Sender.Send(sendCtx, current)
+		sendCancel()
+
+		retryAfter, retryable := retryableSendFailure(httpRes, sendErr)
+		if retryable && ordinal < settings.maxAttempts && ctx.Err() == nil {
+			delay := settings.nextDelay(ordinal, b.cfg.Jitter(), retryAfter)
+			if err := b.waitBeforeRetry(ctx, call, current, route, startedAt, delay); err != nil {
+				return attempt.ProviderCompletion{}, err
+			}
+			continue
+		}
+		return b.finishSend(ctx, call, current, route, startedAt, httpRes, sendErr)
 	}
-	httpRes, sendErr := b.cfg.Sender.Send(ctx, plan.permit)
-	return b.finishSend(ctx, call, plan.permit, plan.route, startedAt, httpRes, sendErr)
 }
 
 func (b *providerBroker) authorizeOrdinalOne(call AdmittedCompletion) (ordinalOnePlan, bool) {
+	return b.authorizeOrdinal(call, initialPermitOrdinal)
+}
+
+func (b *providerBroker) authorizeOrdinal(call AdmittedCompletion, ordinal int) (ordinalOnePlan, bool) {
 	denied := egressAuditPayload{
 		AttemptID:        call.AttemptID,
 		ConfigGeneration: b.cfg.ConfigGeneration,
@@ -227,7 +288,7 @@ func (b *providerBroker) authorizeOrdinalOne(call AdmittedCompletion) (ordinalOn
 	size := len(chatReq.Body)
 	denied.PayloadBytes = &size
 	denied.PayloadDigest = string(chatReq.SHA256)
-	denied.Ordinal = initialPermitOrdinal
+	denied.Ordinal = ordinal
 
 	var allowNet []string
 	if b.cfg.Config.System.HasAllowNet {
@@ -243,7 +304,7 @@ func (b *providerBroker) authorizeOrdinalOne(call AdmittedCompletion) (ordinalOn
 			Route:            resolved,
 			Purpose:          leaf.EgressPurposeGeneration,
 			Classification:   leaf.DataClassificationInternal,
-			Ordinal:          initialPermitOrdinal,
+			Ordinal:          ordinal,
 			Body:             chatReq.Body,
 			BodySHA256:       chatReq.SHA256,
 		},
@@ -287,8 +348,27 @@ func (b *providerBroker) recordDenial(
 func (b *providerBroker) commitInitialPermit(
 	ctx context.Context, call AdmittedCompletion, permit broker.EgressPermit, route l0.CompatibleRoute,
 ) error {
+	permitInput, err := b.buildPermitInput(call, permit, route)
+	if err != nil {
+		return b.auditUnavailable(call, EventEgressAllowed)
+	}
+	startedPayload := l0.BuildCompatibleCallStarted(route, call.Prompt, call.TraceID)
+	startedInput, err := b.newJournalInput(call.TraceID, route.ProviderID, l0.CompatibleCallStarted, startedPayload)
+	if err != nil {
+		return b.auditUnavailable(call, l0.CompatibleCallStarted)
+	}
+	ack, err := b.cfg.Journal.AppendInputs(ctx, []l1.JournalInput{permitInput, startedInput})
+	if err != nil || !validJournalAck(ack, doubleRowAckCount) {
+		return b.auditUnavailable(call, EventEgressAllowed)
+	}
+	return nil
+}
+
+func (b *providerBroker) buildPermitInput(
+	call AdmittedCompletion, permit broker.EgressPermit, route l0.CompatibleRoute,
+) (l1.JournalInput, error) {
 	size := permit.BodyLen()
-	permitInput, err := b.newJournalInput(call.TraceID, call.AttemptID, EventEgressAllowed, egressAuditPayload{
+	return b.newJournalInput(call.TraceID, call.AttemptID, EventEgressAllowed, egressAuditPayload{
 		AttemptID:        call.AttemptID,
 		ConfigGeneration: permit.ConfigGeneration(),
 		DestinationID:    permit.DestinationID(),
@@ -303,19 +383,6 @@ func (b *providerBroker) commitInitialPermit(
 		Ordinal:          permit.Ordinal(),
 		Outcome:          egressOutcomeAllowed,
 	})
-	if err != nil {
-		return b.auditUnavailable(call, EventEgressAllowed)
-	}
-	startedPayload := l0.BuildCompatibleCallStarted(route, call.Prompt, call.TraceID)
-	startedInput, err := b.newJournalInput(call.TraceID, route.ProviderID, l0.CompatibleCallStarted, startedPayload)
-	if err != nil {
-		return b.auditUnavailable(call, l0.CompatibleCallStarted)
-	}
-	ack, err := b.cfg.Journal.AppendInputs(ctx, []l1.JournalInput{permitInput, startedInput})
-	if err != nil || !validJournalAck(ack, doubleRowAckCount) {
-		return b.auditUnavailable(call, EventEgressAllowed)
-	}
-	return nil
 }
 
 func (b *providerBroker) finishSend(
@@ -483,7 +550,7 @@ func validJournalAck(ack l1.JournalAck, wantRows int) bool {
 
 func classifySendError(ctx context.Context, err error) leaf.ProviderReason {
 	if sendErr, ok := errors.AsType[*ProviderSendError](err); ok {
-		if sendErr.WriteMayHaveBegun {
+		if sendErr.WriteMayHaveBegun || sendErr.Stage == ProviderSendStagePostWrite {
 			switch sendErr.Reason {
 			case leaf.ProviderRedirectRefused, leaf.ProviderResponseTooLarge, leaf.ProviderResponseInvalid:
 				return sendErr.Reason
@@ -491,8 +558,11 @@ func classifySendError(ctx context.Context, err error) leaf.ProviderReason {
 				return leaf.ProviderOutcomeUnknown
 			}
 		}
-		if ctx.Err() != nil || sendErr.Reason == leaf.ProviderCancelled {
+		if ctx.Err() != nil {
 			return leaf.ProviderCancelled
+		}
+		if sendErr.Reason == leaf.ProviderCancelled {
+			return leaf.ProviderErrorReason
 		}
 		if sendErr.Reason.Valid() {
 			return sendErr.Reason

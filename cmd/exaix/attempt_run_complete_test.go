@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l0"
@@ -301,5 +302,179 @@ func TestAttemptRunCompleteFrameBounds(t *testing.T) {
 	}
 	if hits := fixture.hits.Load(); hits != 1 {
 		t.Fatalf("provider saw %d requests, want one", hits)
+	}
+}
+
+func TestAttemptRunCompleteRetriesAndStops(t *testing.T) {
+	t.Run("retries 429 via real config", testAttemptRunRetries429)
+	t.Run("http 503 stops after one send", testAttemptRun503StopsUnknown)
+	t.Run("lost post-send reply stops after one send", testAttemptRunLostReplyStopsUnknown)
+	t.Run("one-attempt opt-out disables retries", testAttemptRunOneAttemptOptOut)
+	t.Run("effective timeout stops blocked fixture IO", testAttemptRunBlockedFixtureTimeout)
+}
+
+func completeRetryConfig(origin, extraAI, retryBlock string) string {
+	return fmt.Sprintf(`[system]
+root = "."
+allow_net = [%q]
+[ai]
+provider = "openai-chat"
+%s[ai.compatible]
+profile = "local-test"
+endpoint = %q
+allow_insecure_loopback = true
+%s[[security.egress.destinations]]
+id = "test-provider"
+origin = %q
+purposes = ["generation"]
+max_classification = "internal"
+`, strings.TrimPrefix(origin, "http://"), extraAI, origin+"/v1/chat/completions", retryBlock, origin)
+}
+
+func testAttemptRunRetries429(t *testing.T) {
+	t.Helper()
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		call := hits.Add(1)
+		if call < 3 {
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		_, _ = io.WriteString(w, `{"model":"compat-fixture-v1","choices":[{"message":{"role":"assistant",`+
+			`"content":"retried ok"},"finish_reason":"stop"}],`+
+			`"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}`)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv(credential.EnvCompatTestAPIKey, fixtureCompletionKey)
+	retryBlock := "[ai_retry]\nmax_attempts = 3\nbackoff_base_ms = 100\nretry_after_max_ms = 1000\n"
+	d := startCompletionDaemonWithConfig(t, completeRetryConfig(srv.URL, "", retryBlock))
+	defer d.stop()
+	got := d.run(t, append(completionArgs(t, "question"), "-o", "json")...)
+	out := decodeAttemptRunJSON(t, got)
+	if got.code != exitOK || out.Completion == nil || out.Completion.Content != "retried ok" || hits.Load() != 3 {
+		t.Fatalf("retried completion = %+v, hits = %d", got, hits.Load())
+	}
+	assertRetriedJournalOrdinals(t, d, out.TraceID, []int{1, 2, 3})
+}
+
+func assertRetriedJournalOrdinals(t *testing.T, d attemptDaemon, trace string, wantOrdinals []int) {
+	t.Helper()
+	var ordinals []int
+	var actions []string
+	for _, row := range readDaemonActivityRows(t, d.journal) {
+		if row.TraceID != trace {
+			continue
+		}
+		actions = append(actions, row.ActionType)
+		if row.ActionType == daemon.EventEgressAllowed {
+			var payload struct {
+				Ordinal int `json:"ordinal"`
+			}
+			if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
+				t.Fatal(err)
+			}
+			ordinals = append(ordinals, payload.Ordinal)
+		}
+	}
+	if !slices.Equal(ordinals, wantOrdinals) {
+		t.Fatalf("trace ordinals = %v, want %v (actions=%v)", ordinals, wantOrdinals, actions)
+	}
+}
+
+func testAttemptRun503StopsUnknown(t *testing.T) {
+	t.Helper()
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv(credential.EnvCompatTestAPIKey, fixtureCompletionKey)
+	retryBlock := "[ai_retry]\nmax_attempts = 3\nbackoff_base_ms = 100\n"
+	d := startCompletionDaemonWithConfig(t, completeRetryConfig(srv.URL, "", retryBlock))
+	defer d.stop()
+	got := d.run(t, append(completionArgs(t, "question"), "-o", "json")...)
+	out := decodeAttemptRunJSON(t, got)
+	if got.code != exitFailure || out.Reason != string(leaf.ProviderOutcomeUnknown) || hits.Load() != 1 {
+		t.Fatalf("503 outcome = %+v, hits = %d", got, hits.Load())
+	}
+}
+
+func testAttemptRunLostReplyStopsUnknown(t *testing.T) {
+	t.Helper()
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = io.Copy(io.Discard, r.Body)
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			t.Error("hijacking unsupported")
+			return
+		}
+		conn, _, err := hj.Hijack()
+		if err == nil {
+			_ = conn.Close()
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv(credential.EnvCompatTestAPIKey, fixtureCompletionKey)
+	retryBlock := "[ai_retry]\nmax_attempts = 3\nbackoff_base_ms = 100\n"
+	d := startCompletionDaemonWithConfig(t, completeRetryConfig(srv.URL, "", retryBlock))
+	defer d.stop()
+	got := d.run(t, append(completionArgs(t, "question"), "-o", "json")...)
+	out := decodeAttemptRunJSON(t, got)
+	if got.code != exitFailure || out.Reason != string(leaf.ProviderOutcomeUnknown) || hits.Load() != 1 {
+		t.Fatalf("lost reply outcome = %+v, hits = %d", got, hits.Load())
+	}
+}
+
+func testAttemptRunOneAttemptOptOut(t *testing.T) {
+	t.Helper()
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv(credential.EnvCompatTestAPIKey, fixtureCompletionKey)
+	retryBlock := "[ai_retry]\nmax_attempts = 1\nbackoff_base_ms = 100\n"
+	d := startCompletionDaemonWithConfig(t, completeRetryConfig(srv.URL, "", retryBlock))
+	defer d.stop()
+	got := d.run(t, append(completionArgs(t, "question"), "-o", "json")...)
+	out := decodeAttemptRunJSON(t, got)
+	if got.code != exitFailure || out.Reason != string(leaf.ProviderErrorReason) || hits.Load() != 1 {
+		t.Fatalf("one-attempt outcome = %+v, hits = %d", got, hits.Load())
+	}
+}
+
+func testAttemptRunBlockedFixtureTimeout(t *testing.T) {
+	t.Helper()
+	var hits atomic.Int32
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = io.Copy(io.Discard, r.Body)
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	t.Cleanup(func() {
+		close(release)
+		srv.Close()
+	})
+	t.Setenv(credential.EnvCompatTestAPIKey, fixtureCompletionKey)
+	retryBlock := "[ai_retry]\nmax_attempts = 3\nbackoff_base_ms = 100\ntimeout_per_request_ms = 5000\n" +
+		"[ai_timeout]\ndefault_ms = 5000\n"
+	d := startCompletionDaemonWithConfig(t, completeRetryConfig(srv.URL, "timeout_ms = 150\n", retryBlock))
+	defer d.stop()
+	started := time.Now()
+	got := d.run(t, append(completionArgs(t, "question"), "-o", "json")...)
+	elapsed := time.Since(started)
+	out := decodeAttemptRunJSON(t, got)
+	if got.code != exitFailure || out.Reason != string(leaf.ProviderOutcomeUnknown) ||
+		hits.Load() != 1 || elapsed > 5*time.Second {
+		t.Fatalf("blocked timeout = %+v, hits=%d, elapsed=%v", got, hits.Load(), elapsed)
 	}
 }

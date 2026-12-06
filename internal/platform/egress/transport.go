@@ -122,11 +122,11 @@ func (s *Sender) Send(ctx context.Context, permit broker.EgressPermit) (daemon.P
 		return daemon.ProviderHTTPResult{}, preErr
 	}
 	if ctx.Err() != nil {
-		return daemon.ProviderHTTPResult{}, &daemon.ProviderSendError{Reason: leaf.ProviderCancelled}
+		return daemon.ProviderHTTPResult{}, preSendPolicyError(leaf.ProviderCancelled)
 	}
 	if !permit.ClaimSend() {
 		s.logRefused(permit, leaf.ProviderScopeDenied)
-		return daemon.ProviderHTTPResult{}, &daemon.ProviderSendError{Reason: leaf.ProviderScopeDenied}
+		return daemon.ProviderHTTPResult{}, preSendPolicyError(leaf.ProviderScopeDenied)
 	}
 	lookupRes, credErr := s.lookupCredential(ctx, permit)
 	if credErr != nil {
@@ -134,7 +134,7 @@ func (s *Sender) Send(ctx context.Context, permit broker.EgressPermit) (daemon.P
 		return daemon.ProviderHTTPResult{}, credErr
 	}
 	if ctx.Err() != nil {
-		return daemon.ProviderHTTPResult{}, &daemon.ProviderSendError{Reason: leaf.ProviderCancelled}
+		return daemon.ProviderHTTPResult{}, preSendPolicyError(leaf.ProviderCancelled)
 	}
 
 	var out daemon.ProviderHTTPResult
@@ -144,7 +144,7 @@ func (s *Sender) Send(ctx context.Context, permit broker.EgressPermit) (daemon.P
 		return nil
 	})
 	if withErr != nil {
-		err := &daemon.ProviderSendError{Reason: leaf.ProviderCredentialUnavailable}
+		err := preSendPolicyError(leaf.ProviderCredentialUnavailable)
 		s.logRefused(permit, err.Reason)
 		return daemon.ProviderHTTPResult{}, err
 	}
@@ -155,22 +155,22 @@ func validateHTTPPermit(
 	permit broker.EgressPermit,
 ) (leaf.EgressOrigin, []byte, *daemon.ProviderSendError) {
 	if !permit.Valid() {
-		return leaf.EgressOrigin{}, nil, &daemon.ProviderSendError{Reason: leaf.ProviderScopeDenied}
+		return leaf.EgressOrigin{}, nil, preSendPolicyError(leaf.ProviderScopeDenied)
 	}
 	route := permit.Route()
 	parsedOrigin, err := leaf.ParseCanonicalEgressOrigin(route.Origin)
 	if err != nil || !transportOriginAllowed(route.Profile, parsedOrigin) {
-		return leaf.EgressOrigin{}, nil, &daemon.ProviderSendError{Reason: leaf.ProviderAddressNotAllowed}
+		return leaf.EgressOrigin{}, nil, preSendPolicyError(leaf.ProviderAddressNotAllowed)
 	}
 	if route.Endpoint != parsedOrigin.Origin+compatibleEndpointPath ||
 		permit.Origin() != parsedOrigin.Origin ||
 		permit.CredentialRef() != l0.CompatibleCredentialEnv(route.Profile) || !matchesPinnedTransportRoute(route) {
-		return leaf.EgressOrigin{}, nil, &daemon.ProviderSendError{Reason: leaf.ProviderProfileMismatch}
+		return leaf.EgressOrigin{}, nil, preSendPolicyError(leaf.ProviderProfileMismatch)
 	}
 	body := permit.Body()
 	sum := sha256.Sum256(body)
 	if leaf.Digest(hex.EncodeToString(sum[:])) != permit.BodySHA256() {
-		return leaf.EgressOrigin{}, nil, &daemon.ProviderSendError{Reason: leaf.ProviderScopeDenied}
+		return leaf.EgressOrigin{}, nil, preSendPolicyError(leaf.ProviderScopeDenied)
 	}
 	return parsedOrigin, body, nil
 }
@@ -204,14 +204,27 @@ func (s *Sender) lookupCredential(
 	}
 	if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		s.logCredentialLookup(ctx, permit, res.Source, lookupOutcomeCancelled, slog.LevelWarn)
-		return credential.LookupResult{}, &daemon.ProviderSendError{Reason: leaf.ProviderCancelled}
+		return credential.LookupResult{}, preSendPolicyError(leaf.ProviderCancelled)
 	}
 	if errors.Is(err, credential.ErrNotFound) {
 		s.logCredentialLookup(ctx, permit, res.Source, lookupOutcomeMissing, slog.LevelWarn)
-		return credential.LookupResult{}, &daemon.ProviderSendError{Reason: leaf.ProviderCredentialMissing}
+		return credential.LookupResult{}, preSendPolicyError(leaf.ProviderCredentialMissing)
 	}
 	s.logCredentialLookup(ctx, permit, res.Source, lookupOutcomeUnavailable, slog.LevelWarn)
-	return credential.LookupResult{}, &daemon.ProviderSendError{Reason: leaf.ProviderCredentialUnavailable}
+	return credential.LookupResult{}, preSendPolicyError(leaf.ProviderCredentialUnavailable)
+}
+
+func preSendPolicyError(reason leaf.ProviderReason) *daemon.ProviderSendError {
+	return &daemon.ProviderSendError{Reason: reason, Stage: daemon.ProviderSendStagePolicy}
+}
+
+func postWriteError(reason leaf.ProviderReason, code int) *daemon.ProviderSendError {
+	return &daemon.ProviderSendError{
+		Reason:            reason,
+		StatusCode:        code,
+		Stage:             daemon.ProviderSendStagePostWrite,
+		WriteMayHaveBegun: true,
+	}
 }
 
 func (s *Sender) sendOnceWithSecret(
@@ -222,27 +235,32 @@ func (s *Sender) sendOnceWithSecret(
 ) (daemon.ProviderHTTPResult, error) {
 	dialAddr, ok := s.checkedDialAddress(ctx, origin)
 	if !ok {
-		return s.refuseConnection(ctx, permit, leaf.ProviderAddressNotAllowed)
+		return s.refuseConnection(ctx, permit, leaf.ProviderAddressNotAllowed, daemon.ProviderSendStagePolicy)
 	}
-	transport := s.newPinnedHTTP1Transport(origin, dialAddr)
+	var dialFailed atomic.Bool
+	transport := s.newPinnedHTTP1Transport(origin, dialAddr, &dialFailed)
 	cc, err := transport.NewClientConn(ctx, origin.Scheme, origin.HostPort())
 	if err != nil {
+		if dialFailed.Load() {
+			return s.refuseDial(ctx, permit)
+		}
 		reason := leaf.ProviderErrorReason
-		if _, certFailure := errors.AsType[*tls.CertificateVerificationError](err); certFailure {
+		if _, certFailure := errors.AsType[*tls.CertificateVerificationError](err); certFailure ||
+			errors.Is(err, errUnexpectedDialTarget) {
 			reason = leaf.ProviderAddressNotAllowed
 		}
-		return s.refuseConnection(ctx, permit, reason)
+		return s.refuseConnection(ctx, permit, reason, daemon.ProviderSendStagePolicy)
 	}
 	defer func() { _ = cc.Close() }()
 
 	if ctx.Err() != nil {
-		return daemon.ProviderHTTPResult{}, &daemon.ProviderSendError{Reason: leaf.ProviderCancelled}
+		return daemon.ProviderHTTPResult{}, preSendPolicyError(leaf.ProviderCancelled)
 	}
 	route := permit.Route()
 	req, err := buildAuthorizedPOST(ctx, route.Endpoint, origin, body, secretBytes)
 	if err != nil {
 		s.logRefused(permit, leaf.ProviderProfileMismatch)
-		return daemon.ProviderHTTPResult{}, &daemon.ProviderSendError{Reason: leaf.ProviderProfileMismatch}
+		return daemon.ProviderHTTPResult{}, preSendPolicyError(leaf.ProviderProfileMismatch)
 	}
 	s.logger.Info(
 		recordEgressRequest,
@@ -257,10 +275,7 @@ func (s *Sender) sendOnceWithSecret(
 	resp, err := cc.RoundTrip(req)
 	if err != nil {
 		s.logRefused(permit, leaf.ProviderOutcomeUnknown)
-		return daemon.ProviderHTTPResult{}, &daemon.ProviderSendError{
-			Reason:            leaf.ProviderOutcomeUnknown,
-			WriteMayHaveBegun: true,
-		}
+		return daemon.ProviderHTTPResult{}, postWriteError(leaf.ProviderOutcomeUnknown, 0)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -283,16 +298,32 @@ func (s *Sender) checkedDialAddress(ctx context.Context, origin leaf.EgressOrigi
 }
 
 func (s *Sender) refuseConnection(
-	ctx context.Context, permit broker.EgressPermit, reason leaf.ProviderReason,
+	ctx context.Context, permit broker.EgressPermit, reason leaf.ProviderReason, stage daemon.ProviderSendStage,
 ) (daemon.ProviderHTTPResult, error) {
 	if ctx.Err() != nil {
 		reason = leaf.ProviderCancelled
 	}
 	s.logRefused(permit, reason)
-	return daemon.ProviderHTTPResult{}, &daemon.ProviderSendError{Reason: reason}
+	return daemon.ProviderHTTPResult{}, &daemon.ProviderSendError{Reason: reason, Stage: stage}
 }
 
-func (s *Sender) newPinnedHTTP1Transport(origin leaf.EgressOrigin, dialAddr string) *http.Transport {
+func (s *Sender) refuseDial(
+	ctx context.Context, permit broker.EgressPermit,
+) (daemon.ProviderHTTPResult, error) {
+	reason := leaf.ProviderErrorReason
+	if errors.Is(ctx.Err(), context.Canceled) {
+		reason = leaf.ProviderCancelled
+	}
+	s.logRefused(permit, reason)
+	return daemon.ProviderHTTPResult{}, &daemon.ProviderSendError{
+		Reason: reason,
+		Stage:  daemon.ProviderSendStageDial,
+	}
+}
+
+func (s *Sender) newPinnedHTTP1Transport(
+	origin leaf.EgressOrigin, dialAddr string, dialFailed *atomic.Bool,
+) *http.Transport {
 	var protocols http.Protocols
 	protocols.SetHTTP1(true)
 	authority := origin.HostPort()
@@ -313,7 +344,12 @@ func (s *Sender) newPinnedHTTP1Transport(origin leaf.EgressOrigin, dialAddr stri
 			if network != "tcp" || addr != authority || !dialed.CompareAndSwap(false, true) {
 				return nil, errUnexpectedDialTarget
 			}
-			return s.dialContext(ctx, network, dialAddr)
+			conn, err := s.dialContext(ctx, network, dialAddr)
+			if err != nil {
+				dialFailed.Store(true)
+				return nil, err
+			}
+			return conn, nil
 		},
 	}
 }
@@ -348,32 +384,27 @@ func (s *Sender) handleHTTPResponse(
 	code := resp.StatusCode
 	if code >= http.StatusMultipleChoices && code < http.StatusBadRequest {
 		s.logRefused(permit, leaf.ProviderRedirectRefused)
-		return daemon.ProviderHTTPResult{StatusCode: code}, &daemon.ProviderSendError{
-			Reason:            leaf.ProviderRedirectRefused,
-			StatusCode:        code,
-			WriteMayHaveBegun: true,
-		}
+		return daemon.ProviderHTTPResult{
+			StatusCode: code,
+			Stage:      daemon.ProviderSendStagePostWrite,
+		}, postWriteError(leaf.ProviderRedirectRefused, code)
 	}
 	if code < http.StatusOK || code >= http.StatusMultipleChoices {
 		retryAfter := parseRetryAfterDelta(resp.Header.Values(retryAfterHeader))
-		return daemon.ProviderHTTPResult{StatusCode: code, RetryAfter: retryAfter}, nil
+		return daemon.ProviderHTTPResult{
+			StatusCode: code,
+			RetryAfter: retryAfter,
+			Stage:      daemon.ProviderSendStagePostWrite,
+		}, nil
 	}
 	if !hasIdentityEncoding(resp.Header.Values(contentEncodingHeader)) {
 		s.logRefused(permit, leaf.ProviderResponseInvalid)
-		return daemon.ProviderHTTPResult{}, &daemon.ProviderSendError{
-			Reason:            leaf.ProviderResponseInvalid,
-			StatusCode:        code,
-			WriteMayHaveBegun: true,
-		}
+		return daemon.ProviderHTTPResult{}, postWriteError(leaf.ProviderResponseInvalid, code)
 	}
 	rawBody, err := io.ReadAll(io.LimitReader(resp.Body, int64(route.MaxResponseBytes)+1))
 	if err != nil {
 		s.logRefused(permit, leaf.ProviderOutcomeUnknown)
-		return daemon.ProviderHTTPResult{}, &daemon.ProviderSendError{
-			Reason:            leaf.ProviderOutcomeUnknown,
-			StatusCode:        code,
-			WriteMayHaveBegun: true,
-		}
+		return daemon.ProviderHTTPResult{}, postWriteError(leaf.ProviderOutcomeUnknown, code)
 	}
 	return s.parseAndScreenSuccess(permit, route, code, rawBody, secretBytes)
 }
@@ -386,19 +417,11 @@ func (s *Sender) parseAndScreenSuccess(
 ) (daemon.ProviderHTTPResult, error) {
 	if bytes.Contains(rawBody, secretBytes) {
 		s.logRefused(permit, leaf.ProviderResponseInvalid)
-		return daemon.ProviderHTTPResult{}, &daemon.ProviderSendError{
-			Reason:            leaf.ProviderResponseInvalid,
-			StatusCode:        code,
-			WriteMayHaveBegun: true,
-		}
+		return daemon.ProviderHTTPResult{}, postWriteError(leaf.ProviderResponseInvalid, code)
 	}
 	if len(rawBody) > route.MaxResponseBytes {
 		s.logRefused(permit, leaf.ProviderResponseTooLarge)
-		return daemon.ProviderHTTPResult{}, &daemon.ProviderSendError{
-			Reason:            leaf.ProviderResponseTooLarge,
-			StatusCode:        code,
-			WriteMayHaveBegun: true,
-		}
+		return daemon.ProviderHTTPResult{}, postWriteError(leaf.ProviderResponseTooLarge, code)
 	}
 	parsed, err := l0.ParseCompatibleChatResponse(rawBody, route)
 	if err != nil {
@@ -407,21 +430,17 @@ func (s *Sender) parseAndScreenSuccess(
 			reason = leaf.ProviderResponseTooLarge
 		}
 		s.logRefused(permit, reason)
-		return daemon.ProviderHTTPResult{}, &daemon.ProviderSendError{
-			Reason:            reason,
-			StatusCode:        code,
-			WriteMayHaveBegun: true,
-		}
+		return daemon.ProviderHTTPResult{}, postWriteError(reason, code)
 	}
 	if containsReflectedSecret(secretBytes, parsed.Model, parsed.Content, parsed.FinishReason) {
 		s.logRefused(permit, leaf.ProviderResponseInvalid)
-		return daemon.ProviderHTTPResult{}, &daemon.ProviderSendError{
-			Reason:            leaf.ProviderResponseInvalid,
-			StatusCode:        code,
-			WriteMayHaveBegun: true,
-		}
+		return daemon.ProviderHTTPResult{}, postWriteError(leaf.ProviderResponseInvalid, code)
 	}
-	return daemon.ProviderHTTPResult{StatusCode: code, Result: parsed}, nil
+	return daemon.ProviderHTTPResult{
+		StatusCode: code,
+		Result:     parsed,
+		Stage:      daemon.ProviderSendStagePostWrite,
+	}, nil
 }
 
 func containsReflectedSecret(secretBytes []byte, values ...string) bool {
@@ -453,11 +472,14 @@ func parseRetryAfterDelta(values []string) time.Duration {
 			return 0
 		}
 	}
+	const maxSafeSeconds = int64(time.Hour / time.Second)
 	seconds, err := strconv.ParseInt(trimmed, 10, 64)
+	if errors.Is(err, strconv.ErrRange) {
+		return time.Duration(maxSafeSeconds) * time.Second
+	}
 	if err != nil || seconds < 0 {
 		return 0
 	}
-	const maxSafeSeconds = int64(time.Hour / time.Second)
 	if seconds > maxSafeSeconds {
 		seconds = maxSafeSeconds
 	}

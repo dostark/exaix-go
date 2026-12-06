@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l0"
@@ -322,5 +324,88 @@ func TestTransportRejectsReflectedSecret(t *testing.T) {
 				t.Fatalf("secret leaked in logs: %s", logs.String())
 			}
 		})
+	}
+}
+
+func TestTransportSendStagesAndRetryAfter(t *testing.T) {
+	t.Run("transient dial failure reports pre-send dial stage", testTransportPreSendDialStage)
+	t.Run("broken round trip reports post-write unknown outcome", testTransportBrokenRoundTripStage)
+	t.Run("retry-after header parses nonnegative delta seconds", testTransportParsesRetryAfter)
+}
+
+func testTransportPreSendDialStage(t *testing.T) {
+	t.Helper()
+	t.Setenv(credential.EnvCompatTestAPIKey, testFixtureSecret)
+	boot := platform.SnapshotBootEnvironment(credential.EnvCompatTestAPIKey)
+	sender, err := egress.NewSender(egress.SenderOptions{
+		Credentials: credential.NewResolver(credential.NewEnvSource(boot)),
+		DialContext: func(context.Context, string, string) (net.Conn, error) {
+			return nil, errors.New("connection refused")
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	permit := newPermitForServer(t, "http://127.0.0.1:43211", 0)
+	_, err = sender.Send(t.Context(), permit)
+	sendErr := assertSendReason(t, err, leaf.ProviderErrorReason)
+	if sendErr.WriteMayHaveBegun || sendErr.Stage != daemon.ProviderSendStageDial {
+		t.Fatalf(
+			"dial failure stage=%q write=%v, want pre_send_dial and false",
+			sendErr.Stage, sendErr.WriteMayHaveBegun,
+		)
+	}
+}
+
+func testTransportBrokenRoundTripStage(t *testing.T) {
+	t.Helper()
+	var lc net.ListenConfig
+	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		conn, acceptErr := ln.Accept()
+		if acceptErr == nil {
+			_ = conn.Close()
+		}
+	}()
+	var logs bytes.Buffer
+	sender := newTestSender(t, &logs)
+	permit := newPermitForServer(t, "http://"+ln.Addr().String(), 0)
+	_, err = sender.Send(t.Context(), permit)
+	sendErr := assertSendReason(t, err, leaf.ProviderOutcomeUnknown)
+	if !sendErr.WriteMayHaveBegun || sendErr.Stage != daemon.ProviderSendStagePostWrite {
+		t.Fatalf("round trip failure stage=%q write=%v", sendErr.Stage, sendErr.WriteMayHaveBegun)
+	}
+}
+
+func testTransportParsesRetryAfter(t *testing.T) {
+	t.Helper()
+	for _, tc := range []struct {
+		header string
+		want   time.Duration
+	}{
+		{header: "5", want: 5 * time.Second},
+		{header: "0", want: 0},
+		{header: "-4", want: 0},
+		{header: "Wed, 21 Oct 2026 07:28:00 GMT", want: 0},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Retry-After", tc.header)
+			w.WriteHeader(http.StatusTooManyRequests)
+		}))
+		var logs bytes.Buffer
+		sender := newTestSender(t, &logs)
+		res, err := sender.Send(t.Context(), newPermitForServer(t, srv.URL, 0))
+		srv.Close()
+		if err != nil {
+			t.Fatalf("Retry-After %q returned error: %v", tc.header, err)
+		}
+		if res.StatusCode != http.StatusTooManyRequests || res.RetryAfter != tc.want ||
+			res.Stage != daemon.ProviderSendStagePostWrite {
+			t.Fatalf("Retry-After %q = %+v, want %v", tc.header, res, tc.want)
+		}
 	}
 }

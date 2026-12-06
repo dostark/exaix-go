@@ -574,3 +574,21 @@ func testAuthorizedPublicProfile(t *testing.T, profile schemas.CompatibleChatPro
 		t.Fatalf("public dispatch count %d, actions %v", sender.count(), journal.actions())
 	}
 }
+
+func TestProviderCompleteRetriesBounded(t *testing.T) {
+	t.Parallel()
+	t.Run("429_429_200_and_retry_after", testProviderRetries429ThenSucceeds)
+	t.Run("pre_send_dial_retries_then_succeeds", testProviderRetriesPreSendDial)
+	t.Run("sustained_rejection_and_attempt_cap", testProviderSustainedRejectionCapsAttempts)
+	t.Run("one_attempt_opt_out_and_tight_deadline", testProviderOneAttemptAndTightDeadline)
+}
+
+func TestProviderCompleteWithholdsLaterPermit(t *testing.T) {
+	t.Parallel()
+	runLaterPermitWithholdCases(t)
+}
+
+func TestProviderCompleteStateTriggerMatrix(t *testing.T) {
+	t.Parallel()
+	runProviderStateTriggerMatrix(t)
+}
