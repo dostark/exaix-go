@@ -99,7 +99,7 @@ func TestReferenceManifestMatchesTheFixtureFiles(t *testing.T) {
 func TestReferenceManifestVerificationRejectsTampering(t *testing.T) {
 	tests := map[string]func(tree fstest.MapFS){
 		"changed fixture byte": func(tree fstest.MapFS) {
-			file := tree[referenceFolder+"/prompt_budget.json"]
+			file := tree[compatibleFixturePath]
 			file.Data = append(file.Data, ' ')
 		},
 		"extra fixture file": func(tree fstest.MapFS) {
@@ -118,5 +118,40 @@ func TestReferenceManifestVerificationRejectsTampering(t *testing.T) {
 				t.Fatal("a tampered reference tree passed verification")
 			}
 		})
+	}
+	t.Run("changed route with refreshed digest", func(t *testing.T) {
+		checkCompatibleReferenceTamper(t)
+	})
+}
+
+func checkCompatibleReferenceTamper(t *testing.T) {
+	t.Helper()
+	tree := cloneReferenceTree(t)
+	fixture := loadCompatibleReference(t, tree)
+	test := fixture.Routes[0]
+	if test.Go == nil || test.Go.Reason != "" {
+		t.Fatal("first compatible case must be a successful Go route")
+	}
+	test.Go.Model = "tampered-model"
+	data, err := json.Marshal(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree[compatibleFixturePath].Data = data
+	var manifest referenceManifest
+	if err = json.Unmarshal(tree[manifestPath].Data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(data)
+	manifest.Files["compatible_chat.json"] = hex.EncodeToString(digest[:])
+	tree[manifestPath].Data, err = json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = verifyReferenceManifest(tree); err != nil {
+		t.Fatal(err)
+	}
+	if err = replayCompatibleRoute(loadCompatibleReference(t, tree).Routes[0]); err == nil {
+		t.Fatal("route replay accepted a changed expected model with a valid digest")
 	}
 }

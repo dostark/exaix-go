@@ -1,0 +1,1726 @@
+{
+  "suite": "compatible-chat-v1",
+  "reference_parent": "a956e0c8a413919cd0be3099eaec83e2b100b9fc",
+  "lock_sha256": "7dfc040c77813c791a86d7c79162438668e33a7a1688ef3cb6961bf6d5dae6ef",
+  "routes": [
+    {
+      "id": "local-defaults",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"local-test\"\n\"endpoint\" = \"http://127.0.0.1:43210/v1/chat/completions\"\n\"allow_insecure_loopback\" = true\n",
+      "reference": {
+        "id": "local-defaults",
+        "qualified": {
+          "endpoint": "http://127.0.0.1:43210/v1/chat/completions",
+          "origin": "http://127.0.0.1:43210",
+          "provider_id": "openai-chat-compat-fixture-v1",
+          "model": "compat-fixture-v1",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "127.0.0.1:43210"
+            },
+            {
+              "kind": "env",
+              "value": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ]
+        },
+        "observed": {
+          "endpoint": "http://127.0.0.1:43210/v1/chat/completions",
+          "origin": "http://127.0.0.1:43210",
+          "provider_id": "openai-chat-compat-fixture-v1",
+          "model": "compat-fixture-v1",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "127.0.0.1:43210"
+            },
+            {
+              "kind": "env",
+              "value": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ]
+        }
+      },
+      "go_route": {
+        "endpoint": "http://127.0.0.1:43210/v1/chat/completions",
+        "origin": "http://127.0.0.1:43210",
+        "model": "compat-fixture-v1",
+        "provider_id": "openai-chat-compat-fixture-v1",
+        "key_env": "EXA_COMPAT_TEST_API_KEY",
+        "max_response_bytes": 8388608
+      }
+    },
+    {
+      "id": "local-explicit",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n\"model\" = \"compat-fixture-v1\"\n\"base_url\" = \"http://127.0.0.1:43210/v1/chat/completions\"\n[ai.compatible]\n\"profile\" = \"local-test\"\n\"endpoint\" = \"http://127.0.0.1:43210/v1/chat/completions\"\n\"model\" = \"compat-fixture-v1\"\n\"allow_insecure_loopback\" = true\n\"max_response_bytes\" = 1024\n",
+      "reference": {
+        "id": "local-explicit",
+        "qualified": {
+          "endpoint": "http://127.0.0.1:43210/v1/chat/completions",
+          "origin": "http://127.0.0.1:43210",
+          "provider_id": "openai-chat-compat-fixture-v1",
+          "model": "compat-fixture-v1",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "127.0.0.1:43210"
+            },
+            {
+              "kind": "env",
+              "value": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ]
+        },
+        "observed": {
+          "endpoint": "http://127.0.0.1:43210/v1/chat/completions",
+          "origin": "http://127.0.0.1:43210",
+          "provider_id": "openai-chat-compat-fixture-v1",
+          "model": "compat-fixture-v1",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "127.0.0.1:43210"
+            },
+            {
+              "kind": "env",
+              "value": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ]
+        }
+      },
+      "go_route": {
+        "endpoint": "http://127.0.0.1:43210/v1/chat/completions",
+        "origin": "http://127.0.0.1:43210",
+        "model": "compat-fixture-v1",
+        "provider_id": "openai-chat-compat-fixture-v1",
+        "key_env": "EXA_COMPAT_TEST_API_KEY",
+        "max_response_bytes": 1024
+      }
+    },
+    {
+      "id": "local-default-port",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"local-test\"\n\"endpoint\" = \"http://127.0.0.1:00080/v1/chat/completions\"\n\"allow_insecure_loopback\" = true\n",
+      "reference": {
+        "id": "local-default-port",
+        "qualified": {
+          "endpoint": "http://127.0.0.1/v1/chat/completions",
+          "origin": "http://127.0.0.1",
+          "provider_id": "openai-chat-compat-fixture-v1",
+          "model": "compat-fixture-v1",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "127.0.0.1:80"
+            },
+            {
+              "kind": "env",
+              "value": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ]
+        },
+        "observed": {
+          "endpoint": "http://127.0.0.1/v1/chat/completions",
+          "origin": "http://127.0.0.1",
+          "provider_id": "openai-chat-compat-fixture-v1",
+          "model": "compat-fixture-v1",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "127.0.0.1:80"
+            },
+            {
+              "kind": "env",
+              "value": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ]
+        }
+      },
+      "go_route": {
+        "endpoint": "http://127.0.0.1/v1/chat/completions",
+        "origin": "http://127.0.0.1",
+        "model": "compat-fixture-v1",
+        "provider_id": "openai-chat-compat-fixture-v1",
+        "key_env": "EXA_COMPAT_TEST_API_KEY",
+        "max_response_bytes": 8388608
+      }
+    },
+    {
+      "id": "local-port-ceiling",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"local-test\"\n\"endpoint\" = \"http://127.0.0.1:65535/v1/chat/completions\"\n\"allow_insecure_loopback\" = true\n",
+      "reference": {
+        "id": "local-port-ceiling",
+        "qualified": {
+          "endpoint": "http://127.0.0.1:65535/v1/chat/completions",
+          "origin": "http://127.0.0.1:65535",
+          "provider_id": "openai-chat-compat-fixture-v1",
+          "model": "compat-fixture-v1",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "127.0.0.1:65535"
+            },
+            {
+              "kind": "env",
+              "value": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ]
+        },
+        "observed": {
+          "endpoint": "http://127.0.0.1:65535/v1/chat/completions",
+          "origin": "http://127.0.0.1:65535",
+          "provider_id": "openai-chat-compat-fixture-v1",
+          "model": "compat-fixture-v1",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "127.0.0.1:65535"
+            },
+            {
+              "kind": "env",
+              "value": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ]
+        }
+      },
+      "go_route": {
+        "endpoint": "http://127.0.0.1:65535/v1/chat/completions",
+        "origin": "http://127.0.0.1:65535",
+        "model": "compat-fixture-v1",
+        "provider_id": "openai-chat-compat-fixture-v1",
+        "key_env": "EXA_COMPAT_TEST_API_KEY",
+        "max_response_bytes": 8388608
+      }
+    },
+    {
+      "id": "local-opt-in-required",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"local-test\"\n\"endpoint\" = \"http://127.0.0.1:43210/v1/chat/completions\"\n\"allow_insecure_loopback\" = false\n",
+      "reference": {
+        "id": "local-opt-in-required",
+        "qualified": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        },
+        "observed": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        }
+      },
+      "go_route": {
+        "reason": "profile_mismatch"
+      }
+    },
+    {
+      "id": "local-opt-in-omitted",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"local-test\"\n\"endpoint\" = \"http://127.0.0.1:43210/v1/chat/completions\"\n",
+      "reference": {
+        "id": "local-opt-in-omitted",
+        "qualified": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        },
+        "observed": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        }
+      },
+      "go_route": {
+        "reason": "profile_mismatch"
+      }
+    },
+    {
+      "id": "local-endpoint-omitted",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"local-test\"\n\"allow_insecure_loopback\" = true\n",
+      "reference": {
+        "id": "local-endpoint-omitted",
+        "qualified": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        },
+        "observed": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        }
+      },
+      "go_route": {
+        "reason": "profile_mismatch"
+      }
+    },
+    {
+      "id": "local-wrong-host",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"local-test\"\n\"endpoint\" = \"http://localhost:43210/v1/chat/completions\"\n\"allow_insecure_loopback\" = true\n",
+      "reference": {
+        "id": "local-wrong-host",
+        "qualified": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        },
+        "observed": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        }
+      },
+      "go_route": {
+        "reason": "profile_mismatch"
+      }
+    },
+    {
+      "id": "local-other-loopback",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"local-test\"\n\"endpoint\" = \"http://127.0.0.2:43210/v1/chat/completions\"\n\"allow_insecure_loopback\" = true\n",
+      "reference": {
+        "id": "local-other-loopback",
+        "qualified": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        },
+        "observed": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        }
+      },
+      "go_route": {
+        "reason": "profile_mismatch"
+      }
+    },
+    {
+      "id": "local-zero-port",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"local-test\"\n\"endpoint\" = \"http://127.0.0.1:0/v1/chat/completions\"\n\"allow_insecure_loopback\" = true\n",
+      "reference": {
+        "id": "local-zero-port",
+        "qualified": {
+          "endpoint": "http://127.0.0.1:0/v1/chat/completions",
+          "origin": "http://127.0.0.1:0",
+          "provider_id": "openai-chat-compat-fixture-v1",
+          "model": "compat-fixture-v1",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "127.0.0.1:0"
+            },
+            {
+              "kind": "env",
+              "value": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ]
+        },
+        "observed": {
+          "endpoint": "http://127.0.0.1:0/v1/chat/completions",
+          "origin": "http://127.0.0.1:0",
+          "provider_id": "openai-chat-compat-fixture-v1",
+          "model": "compat-fixture-v1",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "127.0.0.1:0"
+            },
+            {
+              "kind": "env",
+              "value": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ]
+        }
+      },
+      "go_route": {
+        "reason": "profile_mismatch"
+      },
+      "divergence": "The broker requires a connectable nonzero port."
+    },
+    {
+      "id": "local-plus-port",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"local-test\"\n\"endpoint\" = \"http://127.0.0.1:+43210/v1/chat/completions\"\n\"allow_insecure_loopback\" = true\n",
+      "reference": {
+        "id": "local-plus-port",
+        "qualified": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        },
+        "observed": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        }
+      },
+      "go_route": {
+        "reason": "profile_mismatch"
+      }
+    },
+    {
+      "id": "local-implicit-port",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"local-test\"\n\"endpoint\" = \"http://127.0.0.1/v1/chat/completions\"\n\"allow_insecure_loopback\" = true\n",
+      "reference": {
+        "id": "local-implicit-port",
+        "qualified": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        },
+        "observed": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        }
+      },
+      "go_route": {
+        "reason": "profile_mismatch"
+      }
+    },
+    {
+      "id": "local-outside-port-range",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"local-test\"\n\"endpoint\" = \"http://127.0.0.1:65536/v1/chat/completions\"\n\"allow_insecure_loopback\" = true\n",
+      "reference": {
+        "id": "local-outside-port-range",
+        "qualified": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        },
+        "observed": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        }
+      },
+      "go_route": {
+        "reason": "profile_mismatch"
+      }
+    },
+    {
+      "id": "local-https",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"local-test\"\n\"endpoint\" = \"https://127.0.0.1:43210/v1/chat/completions\"\n\"allow_insecure_loopback\" = true\n",
+      "reference": {
+        "id": "local-https",
+        "qualified": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        },
+        "observed": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        }
+      },
+      "go_route": {
+        "reason": "profile_mismatch"
+      }
+    },
+    {
+      "id": "local-user-info",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"local-test\"\n\"endpoint\" = \"http://fixture@127.0.0.1:43210/v1/chat/completions\"\n\"allow_insecure_loopback\" = true\n",
+      "reference": {
+        "id": "local-user-info",
+        "qualified": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        },
+        "observed": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        }
+      },
+      "go_route": {
+        "reason": "profile_mismatch"
+      }
+    },
+    {
+      "id": "local-query",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"local-test\"\n\"endpoint\" = \"http://127.0.0.1:43210/v1/chat/completions?\"\n\"allow_insecure_loopback\" = true\n",
+      "reference": {
+        "id": "local-query",
+        "qualified": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        },
+        "observed": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        }
+      },
+      "go_route": {
+        "reason": "profile_mismatch"
+      }
+    },
+    {
+      "id": "local-fragment",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"local-test\"\n\"endpoint\" = \"http://127.0.0.1:43210/v1/chat/completions#\"\n\"allow_insecure_loopback\" = true\n",
+      "reference": {
+        "id": "local-fragment",
+        "qualified": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        },
+        "observed": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        }
+      },
+      "go_route": {
+        "reason": "profile_mismatch"
+      }
+    },
+    {
+      "id": "local-encoded-path",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"local-test\"\n\"endpoint\" = \"http://127.0.0.1:43210/v1/chat%2fcompletions\"\n\"allow_insecure_loopback\" = true\n",
+      "reference": {
+        "id": "local-encoded-path",
+        "qualified": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        },
+        "observed": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        }
+      },
+      "go_route": {
+        "reason": "profile_mismatch"
+      }
+    },
+    {
+      "id": "local-model-mismatch",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n\"model\" = \"different-model\"\n[ai.compatible]\n\"profile\" = \"local-test\"\n\"endpoint\" = \"http://127.0.0.1:43210/v1/chat/completions\"\n\"allow_insecure_loopback\" = true\n",
+      "reference": {
+        "id": "local-model-mismatch",
+        "qualified": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        },
+        "observed": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        }
+      },
+      "go_route": {
+        "reason": "profile_mismatch"
+      }
+    },
+    {
+      "id": "local-compatible-model-mismatch",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"local-test\"\n\"endpoint\" = \"http://127.0.0.1:43210/v1/chat/completions\"\n\"model\" = \"different-model\"\n\"allow_insecure_loopback\" = true\n",
+      "reference": {
+        "id": "local-compatible-model-mismatch",
+        "qualified": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        },
+        "observed": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        }
+      },
+      "go_route": {
+        "reason": "profile_mismatch"
+      }
+    },
+    {
+      "id": "local-net-refused",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"local-test\"\n\"endpoint\" = \"http://127.0.0.1:43210/v1/chat/completions\"\n\"allow_insecure_loopback\" = true\n",
+      "reference": {
+        "id": "local-net-refused",
+        "qualified": {
+          "endpoint": "http://127.0.0.1:43210/v1/chat/completions",
+          "origin": "http://127.0.0.1:43210",
+          "provider_id": "openai-chat-compat-fixture-v1",
+          "model": "compat-fixture-v1",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "127.0.0.1:43210"
+            },
+            {
+              "kind": "env",
+              "value": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ]
+        },
+        "observed": {
+          "reason": "net_permission_denied",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "127.0.0.1:43210"
+            }
+          ],
+          "credentials": []
+        }
+      },
+      "go_route": {
+        "endpoint": "http://127.0.0.1:43210/v1/chat/completions",
+        "origin": "http://127.0.0.1:43210",
+        "model": "compat-fixture-v1",
+        "provider_id": "openai-chat-compat-fixture-v1",
+        "key_env": "EXA_COMPAT_TEST_API_KEY",
+        "max_response_bytes": 8388608
+      }
+    },
+    {
+      "id": "local-env-refused",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"local-test\"\n\"endpoint\" = \"http://127.0.0.1:43210/v1/chat/completions\"\n\"allow_insecure_loopback\" = true\n",
+      "reference": {
+        "id": "local-env-refused",
+        "qualified": {
+          "endpoint": "http://127.0.0.1:43210/v1/chat/completions",
+          "origin": "http://127.0.0.1:43210",
+          "provider_id": "openai-chat-compat-fixture-v1",
+          "model": "compat-fixture-v1",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "127.0.0.1:43210"
+            },
+            {
+              "kind": "env",
+              "value": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ]
+        },
+        "observed": {
+          "reason": "env_permission_denied",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "127.0.0.1:43210"
+            },
+            {
+              "kind": "env",
+              "value": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ],
+          "credentials": []
+        }
+      },
+      "go_route": {
+        "endpoint": "http://127.0.0.1:43210/v1/chat/completions",
+        "origin": "http://127.0.0.1:43210",
+        "model": "compat-fixture-v1",
+        "provider_id": "openai-chat-compat-fixture-v1",
+        "key_env": "EXA_COMPAT_TEST_API_KEY",
+        "max_response_bytes": 8388608
+      }
+    },
+    {
+      "id": "local-credential-missing",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"local-test\"\n\"endpoint\" = \"http://127.0.0.1:43210/v1/chat/completions\"\n\"allow_insecure_loopback\" = true\n",
+      "reference": {
+        "id": "local-credential-missing",
+        "qualified": {
+          "endpoint": "http://127.0.0.1:43210/v1/chat/completions",
+          "origin": "http://127.0.0.1:43210",
+          "provider_id": "openai-chat-compat-fixture-v1",
+          "model": "compat-fixture-v1",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "127.0.0.1:43210"
+            },
+            {
+              "kind": "env",
+              "value": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ]
+        },
+        "observed": {
+          "reason": "credential_missing",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "127.0.0.1:43210"
+            },
+            {
+              "kind": "env",
+              "value": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ]
+        }
+      },
+      "go_route": {
+        "endpoint": "http://127.0.0.1:43210/v1/chat/completions",
+        "origin": "http://127.0.0.1:43210",
+        "model": "compat-fixture-v1",
+        "provider_id": "openai-chat-compat-fixture-v1",
+        "key_env": "EXA_COMPAT_TEST_API_KEY",
+        "max_response_bytes": 8388608
+      }
+    },
+    {
+      "id": "local-base-url-mismatch",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n\"base_url\" = \"http://127.0.0.1:43211/v1/chat/completions\"\n[ai.compatible]\n\"profile\" = \"local-test\"\n\"endpoint\" = \"http://127.0.0.1:43210/v1/chat/completions\"\n\"allow_insecure_loopback\" = true\n",
+      "reference": {
+        "id": "local-base-url-mismatch",
+        "qualified": {
+          "endpoint": "http://127.0.0.1:43210/v1/chat/completions",
+          "origin": "http://127.0.0.1:43210",
+          "provider_id": "openai-chat-compat-fixture-v1",
+          "model": "compat-fixture-v1",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "127.0.0.1:43210"
+            },
+            {
+              "kind": "env",
+              "value": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ]
+        },
+        "observed": {
+          "endpoint": "http://127.0.0.1:43210/v1/chat/completions",
+          "origin": "http://127.0.0.1:43210",
+          "provider_id": "openai-chat-compat-fixture-v1",
+          "model": "compat-fixture-v1",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "127.0.0.1:43210"
+            },
+            {
+              "kind": "env",
+              "value": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ]
+        }
+      },
+      "go_route": {
+        "reason": "profile_mismatch"
+      },
+      "divergence": "The startup base URL must match the compatible endpoint."
+    },
+    {
+      "id": "local-key-override",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"local-test\"\n\"endpoint\" = \"http://127.0.0.1:43210/v1/chat/completions\"\n\"allow_insecure_loopback\" = true\n\"key_env\" = \"FIXTURE_OTHER_KEY\"\n",
+      "reference": {
+        "id": "local-key-override",
+        "qualified": {
+          "endpoint": "http://127.0.0.1:43210/v1/chat/completions",
+          "origin": "http://127.0.0.1:43210",
+          "provider_id": "openai-chat-compat-fixture-v1",
+          "model": "compat-fixture-v1",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "127.0.0.1:43210"
+            },
+            {
+              "kind": "env",
+              "value": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ]
+        },
+        "observed": {
+          "endpoint": "http://127.0.0.1:43210/v1/chat/completions",
+          "origin": "http://127.0.0.1:43210",
+          "provider_id": "openai-chat-compat-fixture-v1",
+          "model": "compat-fixture-v1",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "127.0.0.1:43210"
+            },
+            {
+              "kind": "env",
+              "value": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ]
+        }
+      },
+      "go_route": {
+        "reason": "profile_mismatch"
+      },
+      "divergence": "The broker accepts only the fixed credential reference."
+    },
+    {
+      "id": "local-custom-headers",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"local-test\"\n\"endpoint\" = \"http://127.0.0.1:43210/v1/chat/completions\"\n\"allow_insecure_loopback\" = true\n[ai.compatible.headers]\n\"x-fixture\" = \"fixture\"\n",
+      "reference": {
+        "id": "local-custom-headers",
+        "qualified": {
+          "endpoint": "http://127.0.0.1:43210/v1/chat/completions",
+          "origin": "http://127.0.0.1:43210",
+          "provider_id": "openai-chat-compat-fixture-v1",
+          "model": "compat-fixture-v1",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "127.0.0.1:43210"
+            },
+            {
+              "kind": "env",
+              "value": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ]
+        },
+        "observed": {
+          "endpoint": "http://127.0.0.1:43210/v1/chat/completions",
+          "origin": "http://127.0.0.1:43210",
+          "provider_id": "openai-chat-compat-fixture-v1",
+          "model": "compat-fixture-v1",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "127.0.0.1:43210"
+            },
+            {
+              "kind": "env",
+              "value": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ]
+        }
+      },
+      "go_route": {
+        "reason": "profile_mismatch"
+      },
+      "divergence": "The broker supplies the outbound headers."
+    },
+    {
+      "id": "openai-endpoint-0",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"openai\"\n\"endpoint\" = \"https://api.openai.com\"\n",
+      "reference": {
+        "id": "openai-endpoint-0",
+        "qualified": {
+          "endpoint": "https://api.openai.com/v1/chat/completions",
+          "origin": "https://api.openai.com",
+          "provider_id": "openai-chat-gpt-6-luna",
+          "model": "gpt-6-luna",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "api.openai.com:443"
+            },
+            {
+              "kind": "env",
+              "value": "OPENAI_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "OPENAI_API_KEY"
+            }
+          ]
+        },
+        "observed": {
+          "endpoint": "https://api.openai.com/v1/chat/completions",
+          "origin": "https://api.openai.com",
+          "provider_id": "openai-chat-gpt-6-luna",
+          "model": "gpt-6-luna",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "api.openai.com:443"
+            },
+            {
+              "kind": "env",
+              "value": "OPENAI_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "OPENAI_API_KEY"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "openai-endpoint-1",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"openai\"\n\"endpoint\" = \"https://api.openai.com/v1\"\n",
+      "reference": {
+        "id": "openai-endpoint-1",
+        "qualified": {
+          "endpoint": "https://api.openai.com/v1/chat/completions",
+          "origin": "https://api.openai.com",
+          "provider_id": "openai-chat-gpt-6-luna",
+          "model": "gpt-6-luna",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "api.openai.com:443"
+            },
+            {
+              "kind": "env",
+              "value": "OPENAI_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "OPENAI_API_KEY"
+            }
+          ]
+        },
+        "observed": {
+          "endpoint": "https://api.openai.com/v1/chat/completions",
+          "origin": "https://api.openai.com",
+          "provider_id": "openai-chat-gpt-6-luna",
+          "model": "gpt-6-luna",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "api.openai.com:443"
+            },
+            {
+              "kind": "env",
+              "value": "OPENAI_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "OPENAI_API_KEY"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "openai-endpoint-2",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"openai\"\n\"endpoint\" = \"https://api.openai.com/v1/chat/completions\"\n",
+      "reference": {
+        "id": "openai-endpoint-2",
+        "qualified": {
+          "endpoint": "https://api.openai.com/v1/chat/completions",
+          "origin": "https://api.openai.com",
+          "provider_id": "openai-chat-gpt-6-luna",
+          "model": "gpt-6-luna",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "api.openai.com:443"
+            },
+            {
+              "kind": "env",
+              "value": "OPENAI_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "OPENAI_API_KEY"
+            }
+          ]
+        },
+        "observed": {
+          "endpoint": "https://api.openai.com/v1/chat/completions",
+          "origin": "https://api.openai.com",
+          "provider_id": "openai-chat-gpt-6-luna",
+          "model": "gpt-6-luna",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "api.openai.com:443"
+            },
+            {
+              "kind": "env",
+              "value": "OPENAI_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "OPENAI_API_KEY"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "deepseek-endpoint-0",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"deepseek\"\n\"endpoint\" = \"https://api.deepseek.com\"\n",
+      "reference": {
+        "id": "deepseek-endpoint-0",
+        "qualified": {
+          "endpoint": "https://api.deepseek.com/v1/chat/completions",
+          "origin": "https://api.deepseek.com",
+          "provider_id": "openai-chat-deepseek-v4-pro",
+          "model": "deepseek-v4-pro",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "api.deepseek.com:443"
+            },
+            {
+              "kind": "env",
+              "value": "DEEPSEEK_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "DEEPSEEK_API_KEY"
+            }
+          ]
+        },
+        "observed": {
+          "endpoint": "https://api.deepseek.com/v1/chat/completions",
+          "origin": "https://api.deepseek.com",
+          "provider_id": "openai-chat-deepseek-v4-pro",
+          "model": "deepseek-v4-pro",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "api.deepseek.com:443"
+            },
+            {
+              "kind": "env",
+              "value": "DEEPSEEK_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "DEEPSEEK_API_KEY"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "deepseek-endpoint-1",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"deepseek\"\n\"endpoint\" = \"https://api.deepseek.com/v1\"\n",
+      "reference": {
+        "id": "deepseek-endpoint-1",
+        "qualified": {
+          "endpoint": "https://api.deepseek.com/v1/chat/completions",
+          "origin": "https://api.deepseek.com",
+          "provider_id": "openai-chat-deepseek-v4-pro",
+          "model": "deepseek-v4-pro",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "api.deepseek.com:443"
+            },
+            {
+              "kind": "env",
+              "value": "DEEPSEEK_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "DEEPSEEK_API_KEY"
+            }
+          ]
+        },
+        "observed": {
+          "endpoint": "https://api.deepseek.com/v1/chat/completions",
+          "origin": "https://api.deepseek.com",
+          "provider_id": "openai-chat-deepseek-v4-pro",
+          "model": "deepseek-v4-pro",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "api.deepseek.com:443"
+            },
+            {
+              "kind": "env",
+              "value": "DEEPSEEK_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "DEEPSEEK_API_KEY"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "deepseek-endpoint-2",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"deepseek\"\n\"endpoint\" = \"https://api.deepseek.com/v1/chat/completions\"\n",
+      "reference": {
+        "id": "deepseek-endpoint-2",
+        "qualified": {
+          "endpoint": "https://api.deepseek.com/v1/chat/completions",
+          "origin": "https://api.deepseek.com",
+          "provider_id": "openai-chat-deepseek-v4-pro",
+          "model": "deepseek-v4-pro",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "api.deepseek.com:443"
+            },
+            {
+              "kind": "env",
+              "value": "DEEPSEEK_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "DEEPSEEK_API_KEY"
+            }
+          ]
+        },
+        "observed": {
+          "endpoint": "https://api.deepseek.com/v1/chat/completions",
+          "origin": "https://api.deepseek.com",
+          "provider_id": "openai-chat-deepseek-v4-pro",
+          "model": "deepseek-v4-pro",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "api.deepseek.com:443"
+            },
+            {
+              "kind": "env",
+              "value": "DEEPSEEK_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "DEEPSEEK_API_KEY"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "openai-wrong-host",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"openai\"\n\"endpoint\" = \"https://fixture.invalid\"\n",
+      "reference": {
+        "id": "openai-wrong-host",
+        "qualified": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        },
+        "observed": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        }
+      }
+    },
+    {
+      "id": "deepseek-wrong-port",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"deepseek\"\n\"endpoint\" = \"https://api.deepseek.com:444\"\n",
+      "reference": {
+        "id": "deepseek-wrong-port",
+        "qualified": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        },
+        "observed": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        }
+      }
+    },
+    {
+      "id": "remote-credential-missing",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"deepseek\"\n\"endpoint\" = \"https://api.deepseek.com\"\n",
+      "reference": {
+        "id": "remote-credential-missing",
+        "qualified": {
+          "endpoint": "https://api.deepseek.com/v1/chat/completions",
+          "origin": "https://api.deepseek.com",
+          "provider_id": "openai-chat-deepseek-v4-pro",
+          "model": "deepseek-v4-pro",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "api.deepseek.com:443"
+            },
+            {
+              "kind": "env",
+              "value": "DEEPSEEK_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "DEEPSEEK_API_KEY"
+            }
+          ]
+        },
+        "observed": {
+          "reason": "credential_missing",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "api.deepseek.com:443"
+            },
+            {
+              "kind": "env",
+              "value": "DEEPSEEK_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "DEEPSEEK_API_KEY"
+            },
+            {
+              "source": "store",
+              "name": "DEEPSEEK_API_KEY"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "self-hosted-out-of-scope",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n\"model\" = \"fixture-model\"\n[ai.compatible]\n\"profile\" = \"self-hosted\"\n\"endpoint\" = \"https://fixture.invalid/v1/chat/completions\"\n\"model\" = \"fixture-model\"\n",
+      "reference": {
+        "id": "self-hosted-out-of-scope",
+        "qualified": {
+          "endpoint": "https://fixture.invalid/v1/chat/completions",
+          "origin": "https://fixture.invalid",
+          "provider_id": "openai-chat-fixture-model",
+          "model": "fixture-model",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "fixture.invalid:443"
+            },
+            {
+              "kind": "env",
+              "value": "EXA_COMPAT_SELF_HOSTED_API_KEY"
+            }
+          ],
+          "credentials": []
+        },
+        "observed": {
+          "endpoint": "https://fixture.invalid/v1/chat/completions",
+          "origin": "https://fixture.invalid",
+          "provider_id": "openai-chat-fixture-model",
+          "model": "fixture-model",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "fixture.invalid:443"
+            },
+            {
+              "kind": "env",
+              "value": "EXA_COMPAT_SELF_HOSTED_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "EXA_COMPAT_TEST_API_KEY"
+            },
+            {
+              "source": "environment",
+              "name": "EXA_COMPAT_TEST_API_KEY"
+            },
+            {
+              "source": "environment",
+              "name": "EXA_COMPAT_TEST_API_KEY"
+            }
+          ]
+        }
+      },
+      "go_route": {
+        "reason": "profile_unsupported"
+      },
+      "divergence": "The Go phase reserves the self-hosted profile for later work."
+    }
+  ],
+  "requests": [
+    {
+      "profile": "local-test",
+      "prompt": "Say \"<hello> & café ☃\"\nwith a tab\tand line separators  .",
+      "body": "{\"model\":\"compat-fixture-v1\",\"messages\":[{\"role\":\"user\",\"content\":\"Say \\\"<hello> & café ☃\\\"\\nwith a tab\\tand line separators  .\"}]}"
+    },
+    {
+      "profile": "local-test",
+      "prompt": "Say \"<hello> & café ☃\"\nwith a tab\tand line separators  .",
+      "options": {
+        "max_tokens": 19,
+        "temperature": 0.25
+      },
+      "body": "{\"model\":\"compat-fixture-v1\",\"messages\":[{\"role\":\"user\",\"content\":\"Say \\\"<hello> & café ☃\\\"\\nwith a tab\\tand line separators  .\"}],\"max_completion_tokens\":19,\"temperature\":0.25}"
+    },
+    {
+      "profile": "openai",
+      "prompt": "Say \"<hello> & café ☃\"\nwith a tab\tand line separators  .",
+      "body": "{\"model\":\"gpt-6-luna\",\"messages\":[{\"role\":\"user\",\"content\":\"Say \\\"<hello> & café ☃\\\"\\nwith a tab\\tand line separators  .\"}]}"
+    },
+    {
+      "profile": "openai",
+      "prompt": "Say \"<hello> & café ☃\"\nwith a tab\tand line separators  .",
+      "options": {
+        "max_tokens": 19,
+        "temperature": 0.25
+      },
+      "body": "{\"model\":\"gpt-6-luna\",\"messages\":[{\"role\":\"user\",\"content\":\"Say \\\"<hello> & café ☃\\\"\\nwith a tab\\tand line separators  .\"}],\"max_completion_tokens\":19}"
+    },
+    {
+      "profile": "deepseek",
+      "prompt": "Say \"<hello> & café ☃\"\nwith a tab\tand line separators  .",
+      "body": "{\"model\":\"deepseek-v4-pro\",\"messages\":[{\"role\":\"user\",\"content\":\"Say \\\"<hello> & café ☃\\\"\\nwith a tab\\tand line separators  .\"}]}"
+    },
+    {
+      "profile": "deepseek",
+      "prompt": "Say \"<hello> & café ☃\"\nwith a tab\tand line separators  .",
+      "options": {
+        "max_tokens": 19,
+        "temperature": 0.25
+      },
+      "body": "{\"model\":\"deepseek-v4-pro\",\"messages\":[{\"role\":\"user\",\"content\":\"Say \\\"<hello> & café ☃\\\"\\nwith a tab\\tand line separators  .\"}],\"max_completion_tokens\":19,\"temperature\":0.25}"
+    }
+  ],
+  "responses": [
+    {
+      "id": "valid",
+      "raw": "{\"model\":\"compat-fixture-v1\",\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"fixture answer\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":7,\"total_tokens\":18,\"prompt_tokens_details\":{\"cached_tokens\":2},\"completion_tokens_details\":{\"reasoning_tokens\":3}}}",
+      "go": "accepted",
+      "reference": {
+        "value": {
+          "model": "compat-fixture-v1",
+          "choices": [
+            {
+              "message": {
+                "role": "assistant",
+                "content": "fixture answer"
+              },
+              "finish_reason": "stop"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 11,
+            "completion_tokens": 7,
+            "total_tokens": 18,
+            "prompt_tokens_details": {
+              "cached_tokens": 2
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 3
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "extra-metadata",
+      "raw": "{\"fixture\":true,\"model\":\"compat-fixture-v1\",\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"fixture answer\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":7,\"total_tokens\":18,\"prompt_tokens_details\":{\"cached_tokens\":2},\"completion_tokens_details\":{\"reasoning_tokens\":3}}}",
+      "go": "accepted",
+      "reference": {
+        "value": {
+          "model": "compat-fixture-v1",
+          "choices": [
+            {
+              "message": {
+                "role": "assistant",
+                "content": "fixture answer"
+              },
+              "finish_reason": "stop"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 11,
+            "completion_tokens": 7,
+            "total_tokens": 18,
+            "prompt_tokens_details": {
+              "cached_tokens": 2
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 3
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "null-content",
+      "raw": "{\"model\":\"compat-fixture-v1\",\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":null},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":7,\"total_tokens\":18}}",
+      "go": "response_invalid",
+      "reference": {
+        "reason": "protocol_invalid"
+      }
+    },
+    {
+      "id": "omitted-content",
+      "raw": "{\"model\":\"compat-fixture-v1\",\"choices\":[{\"message\":{\"role\":\"assistant\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":7,\"total_tokens\":18}}",
+      "go": "response_invalid",
+      "reference": {
+        "reason": "protocol_invalid"
+      }
+    },
+    {
+      "id": "blank-content",
+      "raw": "{\"model\":\"compat-fixture-v1\",\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\" \\n\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":7,\"total_tokens\":18}}",
+      "go": "response_invalid",
+      "reference": {
+        "reason": "protocol_invalid"
+      }
+    },
+    {
+      "id": "wrong-role",
+      "raw": "{\"model\":\"compat-fixture-v1\",\"choices\":[{\"message\":{\"role\":\"user\",\"content\":\"fixture answer\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":7,\"total_tokens\":18}}",
+      "go": "response_invalid",
+      "reference": {
+        "reason": "protocol_invalid"
+      }
+    },
+    {
+      "id": "refusal",
+      "raw": "{\"model\":\"compat-fixture-v1\",\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"fixture answer\",\"refusal\":\"fixture refusal\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":7,\"total_tokens\":18}}",
+      "go": "response_invalid",
+      "reference": {
+        "reason": "protocol_invalid"
+      }
+    },
+    {
+      "id": "length-finish",
+      "raw": "{\"model\":\"compat-fixture-v1\",\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"fixture answer\"},\"finish_reason\":\"length\"}],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":7,\"total_tokens\":18}}",
+      "go": "response_invalid",
+      "reference": {
+        "reason": "protocol_invalid"
+      }
+    },
+    {
+      "id": "tool-finish",
+      "raw": "{\"model\":\"compat-fixture-v1\",\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"fixture answer\"},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":7,\"total_tokens\":18}}",
+      "go": "response_invalid",
+      "reference": {
+        "reason": "protocol_invalid"
+      }
+    },
+    {
+      "id": "missing-usage",
+      "raw": "{\"model\":\"compat-fixture-v1\",\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"fixture answer\"},\"finish_reason\":\"stop\"}]}",
+      "go": "response_invalid",
+      "reference": {
+        "reason": "protocol_invalid"
+      }
+    },
+    {
+      "id": "null-usage",
+      "raw": "{\"model\":\"compat-fixture-v1\",\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"fixture answer\"},\"finish_reason\":\"stop\"}],\"usage\":null}",
+      "go": "response_invalid",
+      "reference": {
+        "reason": "protocol_invalid"
+      }
+    },
+    {
+      "id": "wrong-total",
+      "raw": "{\"model\":\"compat-fixture-v1\",\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"fixture answer\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":7,\"total_tokens\":19}}",
+      "go": "response_invalid",
+      "reference": {
+        "reason": "protocol_invalid"
+      }
+    },
+    {
+      "id": "negative-usage",
+      "raw": "{\"model\":\"compat-fixture-v1\",\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"fixture answer\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":-1,\"total_tokens\":18}}",
+      "go": "response_invalid",
+      "reference": {
+        "reason": "protocol_invalid"
+      }
+    },
+    {
+      "id": "fractional-usage",
+      "raw": "{\"model\":\"compat-fixture-v1\",\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"fixture answer\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":0.1,\"total_tokens\":18}}",
+      "go": "response_invalid",
+      "reference": {
+        "reason": "protocol_invalid"
+      }
+    },
+    {
+      "id": "cache-exceeds-parent",
+      "raw": "{\"model\":\"compat-fixture-v1\",\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"fixture answer\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":7,\"total_tokens\":18,\"prompt_tokens_details\":{\"cached_tokens\":12}}}",
+      "go": "response_invalid",
+      "reference": {
+        "reason": "protocol_invalid"
+      }
+    },
+    {
+      "id": "reasoning-exceeds-parent",
+      "raw": "{\"model\":\"compat-fixture-v1\",\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"fixture answer\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":7,\"total_tokens\":18,\"completion_tokens_details\":{\"reasoning_tokens\":8}}}",
+      "go": "response_invalid",
+      "reference": {
+        "reason": "protocol_invalid"
+      }
+    },
+    {
+      "id": "unsafe-integer",
+      "raw": "{\"model\":\"compat-fixture-v1\",\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"fixture answer\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":9007199254740992,\"completion_tokens\":0,\"total_tokens\":9007199254740992}}",
+      "go": "response_invalid",
+      "reference": {
+        "reason": "protocol_invalid"
+      }
+    },
+    {
+      "id": "duplicate-member",
+      "raw": "{\"model\":\"duplicate\",\"model\":\"compat-fixture-v1\",\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"fixture answer\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":7,\"total_tokens\":18,\"prompt_tokens_details\":{\"cached_tokens\":2},\"completion_tokens_details\":{\"reasoning_tokens\":3}}}",
+      "go": "response_invalid",
+      "divergence": "Go rejects repeated JSON object members.",
+      "reference": {
+        "value": {
+          "model": "compat-fixture-v1",
+          "choices": [
+            {
+              "message": {
+                "role": "assistant",
+                "content": "fixture answer"
+              },
+              "finish_reason": "stop"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 11,
+            "completion_tokens": 7,
+            "total_tokens": 18,
+            "prompt_tokens_details": {
+              "cached_tokens": 2
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 3
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "invalid-json",
+      "raw": "{",
+      "go": "response_invalid",
+      "reference": {
+        "reason": "syntax"
+      }
+    },
+    {
+      "id": "trailing-json",
+      "raw": "{\"model\":\"compat-fixture-v1\",\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"fixture answer\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":7,\"total_tokens\":18,\"prompt_tokens_details\":{\"cached_tokens\":2},\"completion_tokens_details\":{\"reasoning_tokens\":3}}} {}",
+      "go": "response_invalid",
+      "reference": {
+        "reason": "syntax"
+      }
+    },
+    {
+      "id": "over-configured-limit",
+      "raw": "{\"model\":\"compat-fixture-v1\",\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"fixture answer\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":7,\"total_tokens\":18,\"prompt_tokens_details\":{\"cached_tokens\":2},\"completion_tokens_details\":{\"reasoning_tokens\":3}}}",
+      "maxResponseBytes": 64,
+      "go": "response_too_large",
+      "reference": {
+        "reason": "ProviderProtocolError"
+      }
+    }
+  ],
+  "traces": {
+    "success": {
+      "events": [
+        {
+          "action": "llm.call.started",
+          "target": "openai-chat-compat-fixture-v1",
+          "payload": {
+            "prompt_length": 56,
+            "model": "openai-chat-compat-fixture-v1",
+            "trace_id": "compatible-chat-reference"
+          },
+          "traceId": "compatible-chat-reference"
+        },
+        {
+          "action": "llm.call.completed",
+          "target": "openai-chat-compat-fixture-v1",
+          "payload": {
+            "duration_ms": 0,
+            "prompt_tokens": 11,
+            "completion_tokens": 7,
+            "total_tokens": 18,
+            "cache_read_tokens": 2,
+            "cache_creation_tokens": 0,
+            "cost_status": "unknown",
+            "model": "compat-fixture-v1",
+            "trace_id": "compatible-chat-reference"
+          },
+          "traceId": "compatible-chat-reference",
+          "promptTokens": 11,
+          "completionTokens": 7,
+          "costUsd": null,
+          "cacheReadTokens": 2
+        },
+        {
+          "action": "llm.usage",
+          "target": "openai-chat-compat-fixture-v1",
+          "payload": {
+            "provider": "openai-chat-compat-fixture-v1",
+            "model": "compat-fixture-v1",
+            "input_tokens": 11,
+            "output_tokens": 7,
+            "total_tokens": 18,
+            "cost_status": "unknown"
+          },
+          "traceId": "compatible-chat-reference"
+        }
+      ]
+    },
+    "failure": {
+      "error_name": "ProviderProtocolError",
+      "events": [
+        {
+          "action": "llm.call.started",
+          "target": "openai-chat-compat-fixture-v1",
+          "payload": {
+            "prompt_length": 56,
+            "model": "openai-chat-compat-fixture-v1",
+            "trace_id": "compatible-chat-reference"
+          },
+          "traceId": "compatible-chat-reference"
+        },
+        {
+          "action": "llm.call.failed",
+          "target": "openai-chat-compat-fixture-v1",
+          "payload": {
+            "duration_ms": 0,
+            "error": "Invalid compatible token usage",
+            "error_type": "ProviderProtocolError",
+            "providerReasonCode": "protocol_invalid",
+            "model": "openai-chat-compat-fixture-v1",
+            "trace_id": "compatible-chat-reference"
+          },
+          "traceId": "compatible-chat-reference"
+        }
+      ]
+    }
+  }
+}
