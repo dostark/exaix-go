@@ -20,6 +20,7 @@ const (
 	maxControlRespBytes    = 4096
 	controlMessageDeadline = 5
 	busyWriteDeadlineMs    = 100
+	foreignDrainMs         = 250
 )
 
 const (

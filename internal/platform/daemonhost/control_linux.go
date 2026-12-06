@@ -149,6 +149,7 @@ func (e *Endpoint) handleConn(ctx context.Context, conn *net.UnixConn, handler d
 			Op:      daemon.ControlOpUnauthorized,
 		})
 		writeControlResponse(conn, resp)
+		drainRejectedRequest(conn)
 		return
 	}
 	line, ok := readControlLine(conn, maxPortalRequestBytes)
@@ -295,6 +296,12 @@ func readPeerUID(conn *net.UnixConn) (uint32, bool) {
 func readControlLine(conn net.Conn, maxBytes int) ([]byte, bool) {
 	deadline := time.Now().Add(time.Duration(controlMessageDeadline) * time.Second)
 	return readControlLineWithDeadline(conn, maxBytes, deadline)
+}
+
+// drainRejectedRequest consumes the peer request so the close does not reset the sent refusal.
+func drainRejectedRequest(conn net.Conn) {
+	deadline := time.Now().Add(time.Duration(foreignDrainMs) * time.Millisecond)
+	_, _ = readControlLineWithDeadline(conn, maxPortalRequestBytes, deadline)
 }
 
 func writeControlResponse(conn net.Conn, resp daemon.ControlResponse) {

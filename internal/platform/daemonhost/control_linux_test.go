@@ -67,7 +67,8 @@ func TestClientStatusAndStopHonorContextCancellation(t *testing.T) {
 }
 
 type portalControlStub struct {
-	uid uint32
+	uid      uint32
+	rejected chan<- struct{}
 }
 
 func (h portalControlStub) HandleControl(ctx context.Context, req daemon.ControlRequest) daemon.ControlResponse {
@@ -75,6 +76,12 @@ func (h portalControlStub) HandleControl(ctx context.Context, req daemon.Control
 	switch req.Op {
 	case daemon.ControlOpUnauthorized:
 		resp.Reason = daemon.ControlReasonUnauthorized
+		if h.rejected != nil {
+			select {
+			case h.rejected <- struct{}{}:
+			default:
+			}
+		}
 	case daemon.ControlOpStatus:
 		resp.OK = true
 	case daemon.ControlOpPortalRead:
@@ -98,6 +105,18 @@ func servePortalControlTest(t *testing.T, foreign bool) *RuntimeDir {
 		t.Fatal("cannot read peer UID")
 	}
 	return serveControlTest(t, portalControlStub{uid: uid}, foreign)
+}
+
+// servePortalControlTestWithRejection reports when the endpoint refuses a foreign peer.
+func servePortalControlTestWithRejection(t *testing.T, foreign bool) (dir *RuntimeDir, rejected <-chan struct{}) {
+	t.Helper()
+	uid, ok := EffectiveUID()
+	if !ok {
+		t.Fatal("cannot read peer UID")
+	}
+	channel := make(chan struct{}, 1)
+	dir = serveControlTest(t, portalControlStub{uid: uid, rejected: channel}, foreign)
+	return dir, channel
 }
 
 func serveControlTest(t *testing.T, handler daemon.Handler, foreign bool) *RuntimeDir {
@@ -193,6 +212,43 @@ func TestPortalOpFromForeignPeerRefused(t *testing.T) {
 	if err != nil || resp.OK || resp.Reason != "unauthorized" || resp.TraceID != "" {
 		t.Fatalf("got %+v, %v, want unauthorized with no portal trace", resp, err)
 	}
+}
+
+// The endpoint rejects a foreign peer before the request arrives; the rejection must survive that delay.
+func TestForeignPeerRefusalSurvivesDelayedRequest(t *testing.T) {
+	rt, rejected := servePortalControlTestWithRejection(t, true)
+	var dialer net.Dialer
+	raw, err := dialer.DialContext(t.Context(), unixNetwork, filepath.Join(rt.path, SocketFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := make(chan struct{})
+	client := &Client{conn: gatedWriteConn{Conn: raw, gate: gate}}
+	defer func() { _ = client.Close() }()
+	go func() {
+		select {
+		case <-rejected:
+		case <-time.After(time.Second):
+		}
+		time.AfterFunc(100*time.Millisecond, func() { close(gate) })
+	}()
+	resp, err := client.Portal(t.Context(), daemon.ControlRequest{
+		Op: "portal.file.read", Portal: "docs", GrantID: "grant-1", Path: "guide.md",
+	})
+	if err != nil || resp.OK || resp.Reason != "unauthorized" || resp.TraceID != "" {
+		t.Fatalf("got %+v, %v, want unauthorized with no portal trace", resp, err)
+	}
+}
+
+// gatedWriteConn holds the request write until the test releases the gate.
+type gatedWriteConn struct {
+	net.Conn
+	gate <-chan struct{}
+}
+
+func (c gatedWriteConn) Write(p []byte) (int, error) {
+	<-c.gate
+	return c.Conn.Write(p)
 }
 
 const attemptTestImage = "registry.example/worker@sha256:" +
