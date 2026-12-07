@@ -98,6 +98,7 @@ type attemptRunJSON struct {
 type attemptDaemon struct {
 	binary, config, journal string
 	startup                 []daemonLogLine
+	logs                    *strings.Builder
 	stop                    func()
 }
 
@@ -163,9 +164,10 @@ func startAttemptDaemonConfig(t *testing.T, binary, root, config string) attempt
 	if ready.code != wantOK {
 		t.Fatalf("daemon readiness wait: %+v", ready)
 	}
+	logs := new(strings.Builder)
 	return attemptDaemon{
-		binary: binary, config: cfg, journal: journal, startup: startup,
-		stop: func() { stopDaemonProcess(t, proc, scanner) },
+		binary: binary, config: cfg, journal: journal, startup: startup, logs: logs,
+		stop: func() { stopDaemonProcessInto(t, proc, scanner, logs) },
 	}
 }
 

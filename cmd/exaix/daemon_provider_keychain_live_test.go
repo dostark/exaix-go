@@ -77,7 +77,7 @@ func TestLiveDaemonUsesSecretServiceWithoutEnvKey(t *testing.T) {
 		t.Fatal("DBUS_SESSION_BUS_ADDRESS must be set by dbus-run-session")
 	}
 
-	stopKeyring := startLiveKeyringProcess(t, keyringBin, secretToolBin)
+	stopKeyring := startLiveKeyringProcess(t, keyringBin, gdbusBin)
 	defer stopKeyring()
 
 	const keychainSecret = "sk-live-daemon-keychain-8899"
@@ -117,7 +117,7 @@ func requireLiveBinary(t *testing.T, name string) string {
 	return path
 }
 
-func startLiveKeyringProcess(t *testing.T, keyringBin, secretToolBin string) func() {
+func startLiveKeyringProcess(t *testing.T, keyringBin, gdbusBin string) func() {
 	t.Helper()
 	base := t.TempDir()
 	for _, sub := range []string{"data", "run", "ctrl"} {
@@ -138,31 +138,49 @@ func startLiveKeyringProcess(t *testing.T, keyringBin, secretToolBin string) fun
 		cancel()
 		t.Fatalf("start gnome-keyring-daemon: %v", err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		probe := exec.CommandContext(t.Context(), secretToolBin, "lookup", "service", "exaix-readiness-probe")
-		_ = probe.Run()
-		if probe.ProcessState != nil && (probe.ProcessState.ExitCode() == 0 || probe.ProcessState.ExitCode() == 1) {
-			return func() {
-				cancel()
-				_ = cmd.Wait()
-			}
-		}
-		timer := time.NewTimer(50 * time.Millisecond)
-		<-timer.C
+	keyring := &keyringExit{done: make(chan struct{})}
+	go func() {
+		keyring.err = cmd.Wait()
+		close(keyring.done)
+	}()
+	stop := func() {
+		cancel()
+		<-keyring.done
 	}
-	cancel()
-	_ = cmd.Wait()
-	t.Fatal("gnome-keyring-daemon did not become ready")
-	return func() {}
+	if err := awaitLiveSecretService(ctx, gdbusBin, keyring); err != nil {
+		stop()
+		t.Fatalf("gnome-keyring-daemon did not own the Secret Service name: %v", err)
+	}
+	return stop
+}
+
+// keyringExit records the exit of the disposable keyring. Done closes after err is set.
+type keyringExit struct {
+	done chan struct{}
+	err  error
+}
+
+// awaitLiveSecretService waits until the disposable keyring owns the Secret Service name or exits.
+// The gdbus wait command does not activate the service, so no second keyring starts on the bus.
+func awaitLiveSecretService(ctx context.Context, gdbusBin string, keyring *keyringExit) error {
+	waitCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	appeared := make(chan error, 1)
+	go func() {
+		appeared <- exec.CommandContext(waitCtx, gdbusBin, "wait", "--session", "org.freedesktop.secrets").Run()
+	}()
+	select {
+	case err := <-appeared:
+		return err
+	case <-keyring.done:
+		return fmt.Errorf("keyring exited: %w", keyring.err)
+	}
 }
 
 func storeLiveKeyringSecret(t *testing.T, secretToolBin, username, secret string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
 	cmd := exec.CommandContext(
-		ctx, secretToolBin, "store", "--label=exaix-daemon-live",
+		t.Context(), secretToolBin, "store", "--label=exaix-daemon-live",
 		"service", credential.KeychainServiceName, "username", username,
 	)
 	cmd.Stdin = strings.NewReader(secret)
@@ -173,8 +191,7 @@ func storeLiveKeyringSecret(t *testing.T, secretToolBin, username, secret string
 
 func lockLiveKeyringCollection(t *testing.T, gdbusBin string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
+	ctx := t.Context()
 	aliasOut, err := exec.CommandContext(
 		ctx, gdbusBin, "call", "--session", "--dest", "org.freedesktop.secrets",
 		"--object-path", "/org/freedesktop/secrets",
@@ -277,6 +294,9 @@ func startLiveKeychainWorkerChannel(
 	}
 	store, err := journalstore.Open(filepath.Join(shortTempDir(t), "journal.db"), journalstore.Options{Create: true})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.EnsureSchema(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := schemas.DecodeConfig([]byte(`[system]

@@ -6,6 +6,8 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -82,10 +84,17 @@ func waitForDaemonStarting(t *testing.T, scanner *bufio.Scanner) []daemonLogLine
 
 func stopDaemonProcess(t *testing.T, proc *exec.Cmd, scanner *bufio.Scanner) {
 	t.Helper()
+	stopDaemonProcessInto(t, proc, scanner, io.Discard)
+}
+
+// stopDaemonProcessInto stops the daemon and copies its remaining log lines to logs.
+func stopDaemonProcessInto(t *testing.T, proc *exec.Cmd, scanner *bufio.Scanner, logs io.Writer) {
+	t.Helper()
 	if err := proc.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatalf("signal daemon: %v", err)
 	}
 	for scanner.Scan() {
+		_, _ = fmt.Fprintln(logs, scanner.Text())
 	}
 	if err := proc.Wait(); err != nil {
 		t.Fatalf("daemon exit: %v", err)

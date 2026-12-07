@@ -5,12 +5,12 @@ package credential_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/godbus/dbus/v5"
 
@@ -18,7 +18,10 @@ import (
 	"github.com/dostark/exaix-go/internal/platform/credential"
 )
 
-const liveSecretServiceEnv = "EXA_LIVE_SECRET_SERVICE"
+const (
+	liveSecretServiceEnv = "EXA_LIVE_SECRET_SERVICE"
+	secretServiceName    = "org.freedesktop.secrets"
+)
 
 func TestLiveSecretServiceReadsSecretToolItem(t *testing.T) {
 	if os.Getenv(liveSecretServiceEnv) != "1" {
@@ -82,6 +85,13 @@ func startDisposableGnomeKeyring(t *testing.T, keyringBin string) func() {
 	t.Setenv("XDG_DATA_HOME", dataDir)
 	t.Setenv("XDG_RUNTIME_DIR", runDir)
 
+	conn, err := dbus.ConnectSessionBus()
+	if err != nil {
+		t.Fatalf("ConnectSessionBus: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	owners := watchSecretServiceOwner(t, conn)
+
 	ctx, cancel := context.WithCancel(t.Context())
 	cmd := exec.CommandContext(
 		ctx, keyringBin, "--foreground", "--components=secrets", "--unlock", "--control-directory="+ctrlDir,
@@ -91,42 +101,71 @@ func startDisposableGnomeKeyring(t *testing.T, keyringBin string) func() {
 		cancel()
 		t.Fatalf("start gnome-keyring-daemon: %v", err)
 	}
-	waitForSecretServiceBusName(t)
-	return func() {
+	keyring := &keyringExit{done: make(chan struct{})}
+	go func() {
+		keyring.err = cmd.Wait()
+		close(keyring.done)
+	}()
+	stop := func() {
 		cancel()
-		_ = cmd.Wait()
+		<-keyring.done
 	}
+	if err := awaitSecretServiceOwner(t.Context(), conn, owners, keyring); err != nil {
+		stop()
+		t.Fatalf("gnome-keyring-daemon did not own the Secret Service name: %v", err)
+	}
+	return stop
 }
 
-func waitForSecretServiceBusName(t *testing.T) {
+// watchSecretServiceOwner subscribes to owner changes of the Secret Service name before the keyring starts.
+func watchSecretServiceOwner(t *testing.T, conn *dbus.Conn) <-chan *dbus.Signal {
 	t.Helper()
-	conn, err := dbus.ConnectSessionBus()
-	if err != nil {
-		t.Fatalf("ConnectSessionBus: %v", err)
+	if err := conn.AddMatchSignal(
+		dbus.WithMatchInterface("org.freedesktop.DBus"), dbus.WithMatchMember("NameOwnerChanged"),
+		dbus.WithMatchArg(0, secretServiceName),
+	); err != nil {
+		t.Fatalf("AddMatchSignal: %v", err)
 	}
-	defer func() { _ = conn.Close() }()
+	owners := make(chan *dbus.Signal, 1)
+	conn.Signal(owners)
+	return owners
+}
 
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		var hasOwner bool
-		call := conn.BusObject().CallWithContext(
-			t.Context(), "org.freedesktop.DBus.NameHasOwner", 0, "org.freedesktop.secrets",
-		)
-		if call.Store(&hasOwner) == nil && hasOwner {
-			return
-		}
-		timer := time.NewTimer(50 * time.Millisecond)
-		<-timer.C
+// keyringExit records the exit of the disposable keyring. Done closes after err is set.
+type keyringExit struct {
+	done chan struct{}
+	err  error
+}
+
+// awaitSecretServiceOwner waits until the Secret Service name has an owner or the keyring exits.
+// NameHasOwner does not activate the service, so no second keyring starts on the bus.
+func awaitSecretServiceOwner(
+	ctx context.Context, conn *dbus.Conn, owners <-chan *dbus.Signal, keyring *keyringExit,
+) error {
+	var hasOwner bool
+	err := conn.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.NameHasOwner", 0, secretServiceName).
+		Store(&hasOwner)
+	if err != nil || hasOwner {
+		return err
 	}
-	t.Fatal("org.freedesktop.secrets did not appear on session bus")
+	for {
+		select {
+		case signal := <-owners:
+			if len(signal.Body) == 3 && signal.Body[0] == secretServiceName && signal.Body[2] != "" {
+				return nil
+			}
+		case <-keyring.done:
+			return fmt.Errorf("keyring exited: %w", keyring.err)
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 }
 
 func storeSecretToolItem(t *testing.T, secretToolBin, username, secret string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
 	cmd := exec.CommandContext(
-		ctx, secretToolBin, "store", "--label=exaix-live-fixture",
+		t.Context(), secretToolBin, "store", "--label=exaix-live-fixture",
 		"service", credential.KeychainServiceName, "username", username,
 	)
 	cmd.Stdin = strings.NewReader(secret)
@@ -144,7 +183,7 @@ func lockDefaultCollection(t *testing.T) {
 	}
 	defer func() { _ = conn.Close() }()
 
-	svc := conn.Object("org.freedesktop.secrets", "/org/freedesktop/secrets")
+	svc := conn.Object(secretServiceName, "/org/freedesktop/secrets")
 	var collection dbus.ObjectPath
 	if err := svc.CallWithContext(
 		t.Context(), "org.freedesktop.Secret.Service.ReadAlias", 0, "default",

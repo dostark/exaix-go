@@ -75,5 +75,6 @@ func completeAndStage(ctx context.Context, paths agentCompletePaths, token strin
 	if err := writeStagedResult(paths.staging, agentCompleteTemp, attempt.CompletionFilename, data); err != nil {
 		return agentProbeWriteFailed
 	}
+	inspectWorker(ctx, paths, prompt)
 	return ""
 }

@@ -656,6 +656,24 @@ the probe and completion flags, result categories, exit codes and kept-directory
 EXA_LIVE_OCI_IMAGE=alpine@sha256:<64 hex> go test -count=1 -run TestLiveStandaloneWorkerSandboxed ./cmd/exaix/
 ```
 
+The completion task has its own live tests. Each one skips unless `EXA_LIVE_OCI_IMAGE` is set and rootless Podman is available:
+
+- `TestLiveAttemptCompleteLocalTest` runs the built binary against a local fixture provider.
+- `TestLiveAttemptCompleteKeepsKeyOutOfWorker` gives the daemon a random sentinel key. It uses an `exaix_liveinspect` build. That build's worker stages what it can see, so the daemon quarantines the attempt, and the host checks the kept files for the key.
+- `TestLiveDeniedRouteReceivesNothing` checks that an unregistered destination and a redirect target receive no connection.
+- `TestLiveAttemptCompleteDeepSeek` sends one paid request. It also needs `EXA_LIVE_DEEPSEEK=1` and `DEEPSEEK_API_KEY` in the environment of the test. Only the daemon keeps the key.
+
+```bash
+EXA_LIVE_OCI_IMAGE=alpine@sha256:<64 hex> go test -count=1 -run 'TestLive(AttemptComplete|DeniedRoute)' ./cmd/exaix/
+```
+
+The two Secret Service tests need `gnome-keyring-daemon`, `secret-tool` and `gdbus`. Each one starts a disposable keyring under a private session bus:
+
+```bash
+EXA_LIVE_SECRET_SERVICE=1 dbus-run-session -- go test -count=1 -run TestLiveSecretServiceReadsSecretToolItem ./internal/platform/credential/
+EXA_LIVE_SECRET_SERVICE=1 dbus-run-session -- go test -count=1 -run TestLiveDaemonUsesSecretServiceWithoutEnvKey ./cmd/exaix/
+```
+
 ## Core Layer 1 replay cases
 
 [internal/core/l1/testdata/reference/core_l1_cases.json](../internal/core/l1/testdata/reference/core_l1_cases.json) holds the unpublished

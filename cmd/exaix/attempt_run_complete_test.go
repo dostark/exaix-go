@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -76,11 +77,18 @@ type providerFixture struct {
 	server   *httptest.Server
 	requests chan string
 	hits     atomic.Int32
+	conns    atomic.Int32
 }
 
 func newProviderFixture(t *testing.T, model, content string) *providerFixture {
 	t.Helper()
-	fixture := &providerFixture{requests: make(chan string, 8)}
+	return startProviderFixture(t, httptest.NewUnstartedServer(nil), fixtureCompletionKey, model, content)
+}
+
+// startProviderFixture serves one fixed completion to requests that carry key and counts every connection.
+func startProviderFixture(t *testing.T, server *httptest.Server, key, model, content string) *providerFixture {
+	t.Helper()
+	fixture := &providerFixture{server: server, requests: make(chan string, 8)}
 	modelWire, err := json.Marshal(model)
 	if err != nil {
 		t.Fatal(err)
@@ -92,10 +100,15 @@ func newProviderFixture(t *testing.T, model, content string) *providerFixture {
 	body := fmt.Sprintf(`{"model":%s,"choices":[{"message":{"role":"assistant","content":%s},`+
 		`"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}`,
 		modelWire, contentWire)
-	fixture.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			fixture.conns.Add(1)
+		}
+	}
+	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fixture.hits.Add(1)
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/chat/completions" ||
-			r.Header.Get("Authorization") != "Bearer "+fixtureCompletionKey {
+			r.Header.Get("Authorization") != "Bearer "+key {
 			t.Error("unexpected provider request")
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -108,8 +121,9 @@ func newProviderFixture(t *testing.T, model, content string) *providerFixture {
 		}
 		fixture.requests <- string(wire)
 		_, _ = io.WriteString(w, body)
-	}))
-	t.Cleanup(fixture.server.Close)
+	})
+	server.Start()
+	t.Cleanup(server.Close)
 	return fixture
 }
 
@@ -162,11 +176,17 @@ func startCompletionDaemonWithConfig(t *testing.T, config string) attemptDaemon 
 
 func completionArgs(t *testing.T, prompt string) []string {
 	t.Helper()
+	return completionArgsFor(t, attemptRunImage, prompt)
+}
+
+// completionArgsFor writes the prompt file and returns the complete-task arguments for image.
+func completionArgsFor(t *testing.T, image, prompt string) []string {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "prompt.txt")
 	if err := os.WriteFile(path, []byte(prompt), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return []string{"--image", attemptRunImage, "--task", "complete", "--prompt-file", path}
+	return []string{"--image", image, "--task", "complete", "--prompt-file", path}
 }
 
 func TestAttemptRunCompleteLocalTest(t *testing.T) {
@@ -188,6 +208,12 @@ func TestAttemptRunCompleteLocalTest(t *testing.T) {
 
 func assertCompletionJournal(t *testing.T, d attemptDaemon, trace string) {
 	t.Helper()
+	assertCompletionJournalWithout(t, d, trace, fixtureCompletionKey)
+}
+
+// assertCompletionJournalWithout checks the completion trace rows and that no payload holds key.
+func assertCompletionJournalWithout(t *testing.T, d attemptDaemon, trace, key string) {
+	t.Helper()
 	agent, err := os.ReadFile(d.binary)
 	if err != nil {
 		t.Fatal(err)
@@ -197,7 +223,7 @@ func assertCompletionJournal(t *testing.T, d attemptDaemon, trace string) {
 		if row.TraceID != trace {
 			continue
 		}
-		if strings.Contains(row.Payload, fixtureCompletionKey) {
+		if strings.Contains(row.Payload, key) {
 			t.Fatal("provider credential in journal")
 		}
 		if row.ActionType == daemon.EventAttemptStarted {
