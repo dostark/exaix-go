@@ -95,7 +95,7 @@ of the selection. The full report is [sqlite_driver.json](../port/decisions/sqli
 - **SQLite:** use `modernc.org/sqlite` for journal and configuration storage. It is the only
   CGO-free driver that passed the qualification checks, including native FTS5.
 - **Linux Secret Service:** use `github.com/godbus/dbus/v5 v5.2.4` (BSD-2-Clause) in the
-  Linux credential adapter. It requires only `golang.org/x/sys` (already pinned under
+  Linux credential adapter ([keychain setup](provider-egress.md#keychain-setup)). It requires only `golang.org/x/sys` (already pinned under
   BSD-3-Clause), builds cleanly with `CGO_ENABLED=0` across `linux/amd64`, `linux/arm64`,
   `darwin/arm64` and `windows/amd64`, and passes `govulncheck` with zero findings. The
   adapter dials one boot-snapshotted `unix:path=` session-bus socket on a private connection

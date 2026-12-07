@@ -12,6 +12,7 @@ This page shows the processes of one workspace, the channels between them and th
 
 ```text
  exactl ──daemon.sock──▶ exaix daemon ──journal.db
+                             │ ──HTTPS──▶ provider
                              │
                              │ rootless Podman
                              ▼
@@ -26,12 +27,15 @@ This page shows the processes of one workspace, the channels between them and th
 | `journal.db` | `<root>/<paths.runtime>/` | Daemon, and controller journal commands | Hash-chained SQLite journal. The daemon reports a state change only after its append is acknowledged (`sqlite_acknowledged`). `exactl log verify` checks the chain. |
 | `worker.sock` | The attempt's own `ipc` directory, mode `0600`, mounted at `/run/exaix/worker.sock` | Attempt worker and daemon | Every request carries the attempt token from `EXA_ATTEMPT_TOKEN`. A missing, wrong or foreign token gets `unauthorized` and a journal row. One socket serves one attempt. |
 
-The worker never sees `daemon.sock` or `journal.db`. Its only path back to the daemon is its own `worker.sock`.
+| Provider connection | Outbound from the daemon | Daemon and a registered provider | One connection per approved request, to a checked public address with TLS hostname verification, or to an opted-in `127.0.0.1` fixture. No proxy and no redirect. |
+
+The worker never sees `daemon.sock` or `journal.db`. Its only path back to the daemon is its own `worker.sock`. It has no network, so it reaches a provider only through `provider_complete`.
 
 ## Operations that cross a boundary
 
 - `attempt.run` on `daemon.sock` starts one attempt. The daemon attests the backend, qualifies the image, stages the Blueprint and skills read-only, opens the worker socket and journals each step under one trace ID.
 - `portal.grant.issue` on `daemon.sock` issues a portal grant. A portal file read needs a live grant for that portal. The portal broker in the daemon resolves the path. The controller never opens portal files itself.
+- `provider_complete` on `worker.sock` asks for one model completion. The daemon checks the task and prompt, authorizes the destination, journals the permit, reads the key and sends the request. The [provider egress guide](provider-egress.md) gives the details.
 - `stop` and `status` on `daemon.sock` need the same peer UID as every other operation.
 
 ## Residual risk

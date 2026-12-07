@@ -1,0 +1,216 @@
+# Provider egress
+
+The `complete` attempt task gets one model completion for a prompt from the operator. The worker
+runs in a container with no network. It asks the daemon for the completion over its own worker
+socket. The daemon authorizes the destination, journals the decision, reads the provider key and
+sends the request. The worker never holds the key and never opens a network connection.
+
+This guide shows how to set up the local fixture and a remote provider, which limits apply, and
+how to follow and repair a completion. [Configuration](config.md#provider-egress-settings) gives
+every setting. [Attempt isolation](attempt-isolation.md#completion) gives the command flags and
+result fields.
+
+## Before you start
+
+- Use Linux with rootless Podman. The daemon refuses worker runs on other hosts.
+- Build `exaix` and `exactl` with `CGO_ENABLED=0`, as [Attempt isolation](attempt-isolation.md#running-an-attempt) shows.
+- Pre-load a digest-pinned image. The worker runs with `--pull=never`.
+- Start the daemon from the environment that holds the provider key, or store the key in the
+  Secret Service. The daemon reads its environment once, at startup.
+
+`exactl daemon status` shows `provider_egress=brokered` when the worker runtime and a qualified
+provider policy are active. Any other value means that no completion can start. See
+[Profile and capability posture](daemon.md#profile-and-capability-posture).
+
+## Default posture
+
+Provider egress is closed until you open it.
+
+- The destination registry is empty. A completion without a matching entry fails with
+  `destination_unregistered` and sends nothing.
+- `system.allow_net` is empty. A destination must also match one entry of this list.
+- The only purpose is `generation`. Each destination accepts data up to its
+  `max_classification`. A `Sandboxed` attempt sends `internal` data.
+- The `self-hosted` profile is refused with `profile_unsupported`.
+- The transport uses no proxy and refuses every redirect.
+- Public profiles connect only to a public address of the profile's own host, with TLS hostname
+  verification.
+
+## Local fixture setup
+
+The `local-test` profile sends to a fixture server at `127.0.0.1`. Use it to check the complete
+path without a paid provider. The daemon reads the key only from `EXA_COMPAT_TEST_API_KEY` in its
+startup environment.
+
+```toml
+[system]
+root = "."
+allow_net = ["127.0.0.1:43210"]
+
+[ai]
+provider = "openai-chat"
+
+[ai.compatible]
+profile = "local-test"
+endpoint = "http://127.0.0.1:43210/v1/chat/completions"
+allow_insecure_loopback = true
+
+[[security.egress.destinations]]
+id = "local-fixture"
+origin = "http://127.0.0.1:43210"
+purposes = ["generation"]
+max_classification = "internal"
+```
+
+```bash
+EXA_COMPAT_TEST_API_KEY=<fixture key> exaix daemon --config exa.config.toml
+exactl attempt run --image <ref@sha256:...> --task complete --prompt-file prompt.txt -o json
+```
+
+## Remote setup
+
+The `deepseek` and `openai` profiles use a built-in model and endpoint. The example opens
+DeepSeek. It sets `max_attempts = 1`, so a failed request is not retried.
+
+```toml
+[system]
+root = "."
+allow_net = ["api.deepseek.com"]
+
+[ai]
+provider = "openai-chat"
+
+[ai.compatible]
+profile = "deepseek"
+
+[ai_retry]
+max_attempts = 1
+
+[[security.egress.destinations]]
+id = "deepseek"
+origin = "https://api.deepseek.com"
+purposes = ["generation"]
+max_classification = "internal"
+```
+
+The daemon reads the key from `DEEPSEEK_API_KEY` or `OPENAI_API_KEY` in its startup environment.
+When that variable is absent or empty, it reads the Secret Service default collection on Linux.
+
+### Keychain setup
+
+Store the key with `secret-tool`. Use the service `exaix` and the variable name as the user name:
+
+```bash
+secret-tool store --label="exaix DeepSeek key" service exaix username DEEPSEEK_API_KEY
+```
+
+`secret-tool` reads the key from standard input. Then start the daemon without the variable. The
+daemon uses the `DBUS_SESSION_BUS_ADDRESS` of its startup environment, and it accepts only a
+`unix:path=` address.
+
+The lookup never unlocks a collection and never shows a prompt. A locked collection, a locked
+item or two matching items fail with `credential_unavailable`. Unlock the collection in your
+desktop session, or keep the key in the environment.
+
+## Limits
+
+| Item | Limit |
+| --- | --- |
+| Prompt file | 1 to 1,024 bytes of valid UTF-8 |
+| Completion model | 128 bytes |
+| Completion content | 2,048 bytes |
+| Staged `completion.json` and worker completion frames | 16 KiB (16,384 bytes) |
+| Request body | `security.egress.max_payload_bytes`, default 4,194,304, from 1,024 to 16,777,216 |
+| Provider response | `ai.compatible.max_response_bytes`, default 8,388,608 |
+| Provider key | 1 to 4,096 visible ASCII bytes with no whitespace |
+| Secret Service lookup | 5 s for the connection, the search and the read |
+| Logical calls per attempt | One. Retries of that call count against `ai_retry.max_attempts`. |
+
+A response with more content than the completion limits fails with `response_invalid`. A larger
+body fails with `response_too_large`.
+
+## What the worker gets
+
+- The prompt, read-only, at `/assets/task/prompt.txt`.
+- The attempt token in `EXA_ATTEMPT_TOKEN` and the call budget in
+  `EXA_ATTEMPT_COMPLETE_TIMEOUT_MS`. No other variable comes from the daemon.
+- Its own worker socket, which accepts `ping`, `report_result` and one `provider_complete`.
+
+The worker does not get the provider key, the destination, the journal or a network.
+
+## What the daemon does
+
+For one `provider_complete` request, the daemon:
+
+1. Checks that the attempt runs the `complete` task, that the prompt equals the admitted bytes,
+   and that the attempt has not already used its call. Otherwise it answers `scope_denied`.
+2. Checks the profile, the destination registry, `system.allow_net`, the purpose, the
+   classification and the request size. A refusal journals `broker.egress.denied` and sends
+   nothing.
+3. Journals `broker.egress.allowed` with the request digest and `llm.call.started` in one
+   transaction. When the journal does not acknowledge both rows, the call fails with
+   `audit_unavailable` and nothing is sent.
+4. Reads the key, resolves and checks the address, and sends one request.
+5. Journals `llm.call.completed` and `llm.usage`, or `llm.call.failed` with its reason.
+6. Answers the worker with the bounded completion.
+
+## Output verification
+
+The worker writes `completion.json` to `/staging`. After the container is removed, the daemon
+checks the staged file against the completion that it gave the worker. The command prints the
+completion only when the file matches and the attempt finish is journaled. A missing, changed,
+linked or extra staged file quarantines the attempt. See
+[Quarantine recovery](attempt-isolation.md#quarantine-recovery).
+
+## Retries and unknown outcomes
+
+Only HTTP `429` and a connection that failed before the request was written are retried. Each
+retry journals a new `broker.egress.allowed` row with the next `ordinal`. The default is 3
+attempts. `max_attempts = 1` disables retries.
+
+After the request is written, a lost reply, a timeout or an HTTP `5xx` answer ends the call with
+`outcome_unknown`. The provider may have done the work and charged for it. The daemon does not
+send the request again. Check the provider account before you run the attempt again.
+
+## Refusal reasons
+
+A refusal exits 1 and prints the reason in the result.
+
+| Reason | Cause | Action |
+| --- | --- | --- |
+| `destination_unregistered` | No registry entry matches the endpoint origin. | Add a `[[security.egress.destinations]]` entry. |
+| `net_permission_denied` | `system.allow_net` has no matching host. | Add the host, or the host and port. |
+| `purpose_not_allowed` | The entry does not list `generation`. | Add `generation` to `purposes`. |
+| `classification_exceeds_destination` | The attempt data class is above `max_classification`. | Raise `max_classification` only if the destination may receive that data. |
+| `payload_too_large` | The request body is larger than `max_payload_bytes`. | Use a shorter prompt or raise the cap. |
+| `profile_unsupported` | The profile is not `local-test`, `deepseek` or `openai`. | Use a supported profile. |
+| `profile_mismatch` | The model, endpoint, headers or key variable do not match the profile. | Remove the overrides, or use the profile's own values. |
+| `credential_missing` | The key variable is empty and the Secret Service has no item. | Set the variable before you start the daemon, or store the key. |
+| `credential_unavailable` | The key is not valid, or the Secret Service is locked, absent or slow. | Check the key format, unlock the collection or set the variable. |
+| `address_not_allowed` | The host resolved to a private, special or mixed address. | Check DNS for the provider host. |
+| `redirect_refused` | The provider answered with a redirect. | Use the final endpoint in the configuration. |
+| `response_too_large` | The response is larger than the response limit. | Lower `ai.max_tokens` or raise `max_response_bytes`. |
+| `response_invalid` | The response does not parse, holds the key, or exceeds a completion limit. | Check the endpoint and the model output size. |
+| `provider_error` | The provider answered with an HTTP `4xx` status, or every attempt got `429`. | Check the key, the provider account and its rate limit. |
+| `audit_unavailable` | The journal did not acknowledge a provider row. | Run `exactl log verify` and check the disk. |
+| `scope_denied` | The worker asked outside its task, with a different prompt, or a second time. | Use `--task complete` and one prompt file. |
+| `busy` | The worker socket was handling another request. | Send one request at a time. |
+| `cancelled` | The attempt ended or the worker disconnected during the call. | Run the attempt again. |
+| `outcome_unknown` | The request was written, but no valid reply arrived. | Check the provider account before you run it again. |
+
+## Journal correlation
+
+Every row of one attempt carries its `trace_id`. The result prints it as `Trace`.
+
+```bash
+exactl log list --db ./.exa/journal.db --filter trace_id=<trace> -o json
+exactl log verify --db ./.exa/journal.db
+```
+
+A successful completion journals `attempt.qualified`, `attempt.started`, `broker.egress.allowed`,
+`llm.call.started`, `llm.call.completed`, `llm.usage` and `attempt.finished`. The rows hold the
+request digest, size, destination, model and a reference to the key variable. They never hold
+the key or the prompt text. `cost_status` is `unknown`, because the provider price is not known.
+
+The daemon log uses the same attempt and trace IDs in its `egress.request`, `egress.refused`,
+`credential.lookup`, `provider.call`, `provider.retry` and `broker.audit.degraded` records.

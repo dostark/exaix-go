@@ -1,0 +1,162 @@
+package main
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/platform/credential"
+	"github.com/dostark/exaix-go/internal/schemas"
+)
+
+const (
+	providerGuidePath   = "../../docs/provider-egress.md"
+	providerReasonsPath = "../../internal/leaf/provider_completion.go"
+	providerReasonType  = "ProviderReason"
+	digitGroupSize      = 3
+)
+
+var guideTOMLBlock = regexp.MustCompile("(?s)```toml\n(.*?)```")
+
+// TestProviderEgressGuideExamples runs the guide examples through the real decoder and checks its stated contract.
+func TestProviderEgressGuideExamples(t *testing.T) {
+	data, err := os.ReadFile(providerGuidePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guide := string(data)
+	assertGuideExamplesDecode(t, guide)
+	assertGuideDefaults(t)
+	for _, reason := range declaredProviderReasons(t) {
+		if !leaf.ProviderReason(reason).Valid() || !strings.Contains(guide, "`"+reason+"`") {
+			t.Errorf("guide does not document the provider reason %q", reason)
+		}
+	}
+	bounds := []string{
+		groupDigits(attempt.MaxCompletionPromptBytes), groupDigits(attempt.MaxCompletionModelBytes),
+		groupDigits(attempt.MaxCompletionContentBytes), groupDigits(attempt.MaxCompletionFrameBytes),
+		groupDigits(schemas.DefaultEgressMaxPayloadBytes), groupDigits(schemas.MinEgressMaxPayloadBytes),
+		groupDigits(schemas.MaxEgressMaxPayloadBytes), groupDigits(leaf.OpenaiCompatibleMaxResponseBytes),
+		groupDigits(credential.MaxSecretBytes),
+		strconv.Itoa(int(credential.DefaultCredentialLookupTimeout.Seconds())) + " s",
+		"service " + credential.KeychainServiceName + " username " + credential.EnvDeepSeekAPIKey,
+		credential.EnvCompatTestAPIKey, credential.EnvDBusSessionBusAddress,
+	}
+	for _, bound := range bounds {
+		if !strings.Contains(guide, bound) {
+			t.Errorf("guide does not state %q", bound)
+		}
+	}
+	for _, forbidden := range []string{"Phase ", "D-259", "TypeScript", "/home/"} {
+		if strings.Contains(guide, forbidden) {
+			t.Errorf("guide must not mention %q", forbidden)
+		}
+	}
+}
+
+// assertGuideExamplesDecode decodes every TOML example and resolves its route to a registered origin.
+func assertGuideExamplesDecode(t *testing.T, guide string) {
+	t.Helper()
+	profiles := map[schemas.CompatibleChatProfile]bool{}
+	for _, match := range guideTOMLBlock.FindAllStringSubmatch(guide, -1) {
+		cfg, err := schemas.DecodeConfig([]byte(match[1]), schemas.DefaultLimits())
+		if err != nil {
+			t.Fatalf("guide example does not decode: %v\n%s", err, match[1])
+		}
+		route, err := l0.ResolveCompatibleRoute(cfg.AI)
+		if err != nil {
+			t.Fatalf("guide example has no route: %v\n%s", err, match[1])
+		}
+		registered := false
+		for _, destination := range cfg.Security.Egress.Destinations {
+			registered = registered || destination.Origin == route.Origin
+		}
+		if !registered || len(cfg.System.AllowNet) == 0 {
+			t.Errorf("guide example for %s does not register and allow its origin %s", route.Profile, route.Origin)
+		}
+		profiles[route.Profile] = true
+	}
+	for _, want := range []schemas.CompatibleChatProfile{
+		schemas.CompatibleProfileLocalTest, schemas.CompatibleProfileDeepSeek,
+	} {
+		if !profiles[want] {
+			t.Errorf("guide has no decoding example for profile %s", want)
+		}
+	}
+}
+
+// assertGuideDefaults checks the closed defaults that the guide states for a configuration without egress.
+func assertGuideDefaults(t *testing.T) {
+	t.Helper()
+	cfg, err := schemas.DecodeConfig([]byte("[system]\nroot = \".\"\n"), schemas.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Security.Egress.Destinations) != 0 || len(cfg.System.AllowNet) != 0 ||
+		cfg.Security.Egress.MaxPayloadBytes != schemas.DefaultEgressMaxPayloadBytes {
+		t.Fatalf("default egress = %+v, allow_net = %v", cfg.Security.Egress, cfg.System.AllowNet)
+	}
+}
+
+// declaredProviderReasons parses the leaf source and returns the value of every ProviderReason constant.
+func declaredProviderReasons(t *testing.T) []string {
+	t.Helper()
+	file, err := parser.ParseFile(token.NewFileSet(), providerReasonsPath, nil, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reasons []string
+	ast.Inspect(file, func(node ast.Node) bool {
+		spec, ok := node.(*ast.ValueSpec)
+		if !ok {
+			return true
+		}
+		typ, ok := spec.Type.(*ast.Ident)
+		if !ok || typ.Name != providerReasonType {
+			return true
+		}
+		reasons = append(reasons, stringLiterals(t, spec.Values)...)
+		return true
+	})
+	if len(reasons) == 0 {
+		t.Fatal("no ProviderReason constant found")
+	}
+	return reasons
+}
+
+// stringLiterals returns the unquoted value of every string literal in values.
+func stringLiterals(t *testing.T, values []ast.Expr) []string {
+	t.Helper()
+	var out []string
+	for _, value := range values {
+		if literal, isLiteral := value.(*ast.BasicLit); isLiteral && literal.Kind == token.STRING {
+			text, err := strconv.Unquote(literal.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, text)
+		}
+	}
+	return out
+}
+
+// groupDigits formats n with a comma between each group of three digits.
+func groupDigits(n int) string {
+	digits := strconv.Itoa(n)
+	var out strings.Builder
+	for index, digit := range digits {
+		if index > 0 && (len(digits)-index)%digitGroupSize == 0 {
+			out.WriteByte(',')
+		}
+		out.WriteRune(digit)
+	}
+	return out.String()
+}

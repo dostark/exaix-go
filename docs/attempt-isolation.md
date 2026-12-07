@@ -171,6 +171,7 @@ Exit 0 requires an acknowledged attempt finish. The JSON result has a `completio
 with `model`, `content` and `finish_reason`. Text output escapes control and format characters.
 An invalid prompt exits 2 before contacting the daemon. A provider refusal exits 1 with its
 reason in the result. A missing, changed or unexpected artifact can quarantine the attempt.
+The [provider egress guide](provider-egress.md#refusal-reasons) explains each reason.
 
 ### Result
 

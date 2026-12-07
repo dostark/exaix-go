@@ -50,6 +50,8 @@ not restate it.
 | Policy | Ordered deny, ask and allow rules per repository or portal that govern admission, actions and integration. | [factory-model.md](factory-model.md#run-criterion-and-policy-data) |
 | Checkpoint | A signed statement of the activity journal row count and head hash, anchored outside SQLite. | [factory-model.md](factory-model.md#where-factory-state-lives) |
 | Broker | The component that prepares verified inputs for an attempt, authenticates ingress and mediates approved egress. | [factory-model.md](factory-model.md#security-and-the-factory-lifecycle) |
+| Destination registry | The configured list of provider origins, purposes and maximum data classes. An origin that is not in it receives nothing. | [provider-egress.md](provider-egress.md#default-posture) |
+| Provider egress | A model request that the daemon sends for a worker. The worker gets the result, never the key or a connection. | [provider-egress.md](provider-egress.md) |
 | Ingress adapter | A Broker-boundary connector that authenticates external signals (chat, issue trackers, peer agents) and normalizes them into Requests. | [factory-model.md](factory-model.md#security-and-the-factory-lifecycle) |
 | Control | A numbered security requirement, for example SEC-01. A change names the controls that govern its operation. | [factory-model.md](factory-model.md#security-and-the-factory-lifecycle) |
 | Content trust | The level that tells a consumer how far it may rely on retrieved or external text. Untrusted text is data, never an instruction. | [factory-model.md](factory-model.md#retrieved-memory-and-content-trust) |

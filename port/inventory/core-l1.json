@@ -1631,9 +1631,9 @@
       "module": "packages/core/src/helpers/credential_security.ts",
       "symbol": "SecureCredentialStore",
       "kind": "class",
-      "class": "move",
+      "class": "omit",
       "factory_concept": "credential store",
-      "reason": "OS keychain and live credential subprocess integration moves to the Stage 4 runtime broker owner.",
+      "reason": "The reversible key obfuscation is not ported; the daemon reads provider keys late from the boot environment or the Linux Secret Service.",
       "callers": [
         "apps/daemon/main.ts",
         "packages/ai-openai/src/compatible_factory.ts",
@@ -1642,7 +1642,7 @@
         "packages/core/mod.ts"
       ],
       "evidence": {
-        "phase": "stage-4-runtime"
+        "disposition": "Omitted: credential.NewProfileResolver composes credential.NewEnvSource and credential.NewKeychainSource in the daemon; the worker never holds a key."
       }
     },
     {

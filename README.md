@@ -37,6 +37,7 @@ CGO_ENABLED=0 go build -o exactl ./cmd/exaix
 - `exactl log verify --db <path>` verifies one journal hash chain and journals the outcome. [Tooling](docs/tooling.md#journal-verify) lists the report, store error kinds and exit codes.
 - `exactl attempt qualify --image <ref@sha256:...>` qualifies the local Linux OCI attempt backend (Podman preferred, Docker accepted) across all 7 containment and cleanup checks. [Attempt isolation](docs/attempt-isolation.md) lists supported profiles, checks, failure reasons and quarantine recovery.
 - `exactl attempt run --image <ref@sha256:...> [--role <name>] [--lang <go|ts>]` runs one isolated worker attempt through the running daemon. Worker runs need rootless Podman. [Attempt isolation](docs/attempt-isolation.md#running-an-attempt) lists the flags, the result categories, the worker channel, Blueprint and skill delivery, and recovery of a kept attempt directory.
+- `exactl attempt run --image <ref@sha256:...> --task complete --prompt-file <path>` gets one model completion through the daemon. The worker never holds the provider key. The [provider egress guide](docs/provider-egress.md) shows the setup, limits and refusal reasons.
 - `exaix agent probe` and `exaix agent complete` run inside the attempt container.
 
 The [runtime architecture](docs/architecture.md) shows the processes, the channels between them and the trust boundary of each channel.
@@ -93,7 +94,7 @@ unstaged edits. Stage or revert them first.
   inventory checker, the package comment checker, the parser case replay and the commit-message
   validator.
 - `docs/` — [runtime architecture](docs/architecture.md), [layout](docs/layout.md), [tooling](docs/tooling.md), [daemon](docs/daemon.md), [configuration](docs/config.md),
-  [attempt isolation](docs/attempt-isolation.md), [style](docs/style.md), [dependencies](docs/dependencies.md), the
+  [attempt isolation](docs/attempt-isolation.md), [provider egress](docs/provider-egress.md), [style](docs/style.md), [dependencies](docs/dependencies.md), the
   [Factory model](docs/factory-model.md) and the [glossary](docs/glossary.md).
 
 ## Gates

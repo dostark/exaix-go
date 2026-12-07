@@ -15,6 +15,8 @@ The reserved trees are:
 | `internal/platform/journalstore` | Owns the journal. It imports `internal/core/l1` and may import the SQLite driver. |
 | `internal/platform/configstore` | Owns durable configuration reads and may import the SQLite driver. |
 | `internal/platform/sqlitefile` | Shares SQLite paths, read-only connections and DDL tokenization. It may import the SQLite driver. |
+| `internal/platform/egress` | Sends approved provider requests. It is the only runtime package that may import `net/http`. |
+| `internal/platform/credential` | Reads provider keys from the startup environment and the Linux Secret Service. It is the only package that may import `github.com/godbus/dbus/v5`. |
 | `cmd/exaix_native`     | The only package tree that may contain `import "C"`.                                        |
 
 ## Why this layout

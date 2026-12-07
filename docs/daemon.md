@@ -23,7 +23,8 @@ record reporting its capability posture:
 - `network_ingress`: `disabled`
 - `provider_egress`: `brokered` when the worker runtime and a qualified provider policy are active,
   or `unavailable` otherwise. Status uses startup policy and performs no credential lookup,
-  DNS lookup or connection. See [Provider egress settings](config.md#provider-egress-settings).
+  DNS lookup or connection. See [Provider egress settings](config.md#provider-egress-settings) and
+  the [provider egress guide](provider-egress.md).
 
 Startup performs zero outbound network calls.
 

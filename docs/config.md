@@ -32,6 +32,9 @@ SHA-256 generation. `l1.LoadConfigFile` keeps the redacted projection used by
 
 ## Provider egress settings
 
+The [provider egress guide](provider-egress.md) shows setup examples, limits, refusal reasons and
+troubleshooting for the `complete` task.
+
 `config check-file` validates the provider destination registry. An omitted `[security.egress]`
 block gives an empty registry and a 4 MiB payload cap. Set `max_payload_bytes` to an integer
 from 1,024 to 16,777,216 to change the cap. The broker measures the encoded HTTP request body.
