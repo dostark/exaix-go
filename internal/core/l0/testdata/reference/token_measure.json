@@ -1,0 +1,496 @@
+{
+  "suite": "mock-provider-v1",
+  "reference_parent": "a956e0c8a413919cd0be3099eaec83e2b100b9fc",
+  "lock_sha256": "7dfc040c77813c791a86d7c79162438668e33a7a1688ef3cb6961bf6d5dae6ef",
+  "constants": {
+    "chars_per_token": 4,
+    "max_tokens": 2000
+  },
+  "encodings": [
+    {
+      "model": "deepseek-v4-pro",
+      "encoding": "o200k_base"
+    },
+    {
+      "model": "gpt-6-luna",
+      "encoding": "o200k_base"
+    },
+    {
+      "model": "mock-model",
+      "encoding": "o200k_base"
+    },
+    {
+      "model": "compat-fixture-v1",
+      "encoding": "o200k_base"
+    },
+    {
+      "model": "gpt-5-mini",
+      "encoding": "o200k_base"
+    },
+    {
+      "model": "gpt-4o",
+      "encoding": "o200k_base"
+    },
+    {
+      "model": "gpt-4o-2024-08-06",
+      "encoding": "o200k_base"
+    },
+    {
+      "model": "o1-mini",
+      "encoding": "o200k_base"
+    },
+    {
+      "model": "o3",
+      "encoding": "o200k_base"
+    },
+    {
+      "model": "gpt-4",
+      "encoding": "cl100k_base"
+    },
+    {
+      "model": "gpt-4-0613",
+      "encoding": "cl100k_base"
+    },
+    {
+      "model": "gpt-3.5-turbo",
+      "encoding": "cl100k_base"
+    },
+    {
+      "model": "text-davinci-003",
+      "encoding": "p50k_base"
+    },
+    {
+      "model": "davinci",
+      "encoding": "r50k_base"
+    },
+    {
+      "model": "code-davinci-edit-001",
+      "encoding": "p50k_edit"
+    },
+    {
+      "model": "gpt-oss-20b",
+      "encoding": "o200k_harmony"
+    },
+    {
+      "model": "ft:gpt-4o-mini:org",
+      "encoding": "o200k_base"
+    },
+    {
+      "model": "claude-sonnet-5",
+      "encoding": "o200k_base"
+    },
+    {
+      "model": "gemini-3.8-flash",
+      "encoding": "o200k_base"
+    }
+  ],
+  "counts": [
+    {
+      "model": "deepseek-v4-pro",
+      "text": "",
+      "tokens": 0
+    },
+    {
+      "model": "deepseek-v4-pro",
+      "text": "Hello, world!",
+      "tokens": 4
+    },
+    {
+      "model": "deepseek-v4-pro",
+      "text": "Implement the login page with tests.",
+      "tokens": 7
+    },
+    {
+      "model": "deepseek-v4-pro",
+      "text": "Привет, мир 👋",
+      "tokens": 6
+    },
+    {
+      "model": "deepseek-v4-pro",
+      "text": "<|endoftext|> literal",
+      "tokens": 8
+    },
+    {
+      "model": "deepseek-v4-pro",
+      "text": "if (a < b && c > d) { return \"x&y\"; }\n\ttabbed line",
+      "tokens": 21
+    },
+    {
+      "model": "gpt-6-luna",
+      "text": "",
+      "tokens": 0
+    },
+    {
+      "model": "gpt-6-luna",
+      "text": "Hello, world!",
+      "tokens": 4
+    },
+    {
+      "model": "gpt-6-luna",
+      "text": "Implement the login page with tests.",
+      "tokens": 7
+    },
+    {
+      "model": "gpt-6-luna",
+      "text": "Привет, мир 👋",
+      "tokens": 6
+    },
+    {
+      "model": "gpt-6-luna",
+      "text": "<|endoftext|> literal",
+      "tokens": 8
+    },
+    {
+      "model": "gpt-6-luna",
+      "text": "if (a < b && c > d) { return \"x&y\"; }\n\ttabbed line",
+      "tokens": 21
+    },
+    {
+      "model": "compat-fixture-v1",
+      "text": "",
+      "tokens": 0
+    },
+    {
+      "model": "compat-fixture-v1",
+      "text": "Hello, world!",
+      "tokens": 4
+    },
+    {
+      "model": "compat-fixture-v1",
+      "text": "Implement the login page with tests.",
+      "tokens": 7
+    },
+    {
+      "model": "compat-fixture-v1",
+      "text": "Привет, мир 👋",
+      "tokens": 6
+    },
+    {
+      "model": "compat-fixture-v1",
+      "text": "<|endoftext|> literal",
+      "tokens": 8
+    },
+    {
+      "model": "compat-fixture-v1",
+      "text": "if (a < b && c > d) { return \"x&y\"; }\n\ttabbed line",
+      "tokens": 21
+    },
+    {
+      "model": "gpt-4",
+      "text": "",
+      "tokens": 0
+    },
+    {
+      "model": "gpt-4",
+      "text": "Hello, world!",
+      "tokens": 4
+    },
+    {
+      "model": "gpt-4",
+      "text": "Implement the login page with tests.",
+      "tokens": 7
+    },
+    {
+      "model": "gpt-4",
+      "text": "Привет, мир 👋",
+      "tokens": 8
+    },
+    {
+      "model": "gpt-4",
+      "text": "<|endoftext|> literal",
+      "tokens": 8
+    },
+    {
+      "model": "gpt-4",
+      "text": "if (a < b && c > d) { return \"x&y\"; }\n\ttabbed line",
+      "tokens": 21
+    },
+    {
+      "model": "claude-sonnet-5",
+      "text": "",
+      "tokens": 0
+    },
+    {
+      "model": "claude-sonnet-5",
+      "text": "Hello, world!",
+      "tokens": 4
+    },
+    {
+      "model": "claude-sonnet-5",
+      "text": "Implement the login page with tests.",
+      "tokens": 9
+    },
+    {
+      "model": "claude-sonnet-5",
+      "text": "Привет, мир 👋",
+      "tokens": 4
+    },
+    {
+      "model": "claude-sonnet-5",
+      "text": "<|endoftext|> literal",
+      "tokens": 6
+    },
+    {
+      "model": "claude-sonnet-5",
+      "text": "if (a < b && c > d) { return \"x&y\"; }\n\ttabbed line",
+      "tokens": 13
+    },
+    {
+      "model": "gemini-3.8-flash",
+      "text": "",
+      "tokens": 0
+    },
+    {
+      "model": "gemini-3.8-flash",
+      "text": "Hello, world!",
+      "tokens": 4
+    },
+    {
+      "model": "gemini-3.8-flash",
+      "text": "Implement the login page with tests.",
+      "tokens": 9
+    },
+    {
+      "model": "gemini-3.8-flash",
+      "text": "Привет, мир 👋",
+      "tokens": 4
+    },
+    {
+      "model": "gemini-3.8-flash",
+      "text": "<|endoftext|> literal",
+      "tokens": 6
+    },
+    {
+      "model": "gemini-3.8-flash",
+      "text": "if (a < b && c > d) { return \"x&y\"; }\n\ttabbed line",
+      "tokens": 13
+    }
+  ],
+  "projections": [
+    {
+      "profile": "deepseek",
+      "model": "deepseek-v4-pro",
+      "prompt": "Hello, world!",
+      "options": null,
+      "body": "{\"model\":\"deepseek-v4-pro\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello, world!\"}]}",
+      "projection": "{\"messages\":[{\"role\":\"user\",\"content\":\"Hello, world!\"}],\"tools\":[]}",
+      "prompt_tokens": 4,
+      "projection_tokens": 19,
+      "total_tokens": 19
+    },
+    {
+      "profile": "deepseek",
+      "model": "deepseek-v4-pro",
+      "prompt": "Hello, world!",
+      "options": {
+        "max_tokens": 19,
+        "temperature": 0.25
+      },
+      "body": "{\"model\":\"deepseek-v4-pro\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello, world!\"}],\"max_completion_tokens\":19,\"temperature\":0.25}",
+      "projection": "{\"messages\":[{\"role\":\"user\",\"content\":\"Hello, world!\"}],\"tools\":[]}",
+      "prompt_tokens": 4,
+      "projection_tokens": 19,
+      "total_tokens": 19
+    },
+    {
+      "profile": "deepseek",
+      "model": "deepseek-v4-pro",
+      "prompt": "Plan: <step> & \"quoted\" 'single'\nline two sep",
+      "options": null,
+      "body": "{\"model\":\"deepseek-v4-pro\",\"messages\":[{\"role\":\"user\",\"content\":\"Plan: <step> & \\\"quoted\\\" 'single'\\nline two sep\"}]}",
+      "projection": "{\"messages\":[{\"role\":\"user\",\"content\":\"Plan: <step> & \\\"quoted\\\" 'single'\\nline two sep\"}],\"tools\":[]}",
+      "prompt_tokens": 16,
+      "projection_tokens": 32,
+      "total_tokens": 32
+    },
+    {
+      "profile": "deepseek",
+      "model": "deepseek-v4-pro",
+      "prompt": "Plan: <step> & \"quoted\" 'single'\nline two sep",
+      "options": {
+        "max_tokens": 19,
+        "temperature": 0.25
+      },
+      "body": "{\"model\":\"deepseek-v4-pro\",\"messages\":[{\"role\":\"user\",\"content\":\"Plan: <step> & \\\"quoted\\\" 'single'\\nline two sep\"}],\"max_completion_tokens\":19,\"temperature\":0.25}",
+      "projection": "{\"messages\":[{\"role\":\"user\",\"content\":\"Plan: <step> & \\\"quoted\\\" 'single'\\nline two sep\"}],\"tools\":[]}",
+      "prompt_tokens": 16,
+      "projection_tokens": 32,
+      "total_tokens": 32
+    },
+    {
+      "profile": "deepseek",
+      "model": "deepseek-v4-pro",
+      "prompt": "Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 ",
+      "options": null,
+      "body": "{\"model\":\"deepseek-v4-pro\",\"messages\":[{\"role\":\"user\",\"content\":\"Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 \"}]}",
+      "projection": "{\"messages\":[{\"role\":\"user\",\"content\":\"Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 \"}],\"tools\":[]}",
+      "prompt_tokens": 121,
+      "projection_tokens": 135,
+      "total_tokens": 135
+    },
+    {
+      "profile": "deepseek",
+      "model": "deepseek-v4-pro",
+      "prompt": "Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 ",
+      "options": {
+        "max_tokens": 19,
+        "temperature": 0.25
+      },
+      "body": "{\"model\":\"deepseek-v4-pro\",\"messages\":[{\"role\":\"user\",\"content\":\"Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 \"}],\"max_completion_tokens\":19,\"temperature\":0.25}",
+      "projection": "{\"messages\":[{\"role\":\"user\",\"content\":\"Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 \"}],\"tools\":[]}",
+      "prompt_tokens": 121,
+      "projection_tokens": 135,
+      "total_tokens": 135
+    },
+    {
+      "profile": "openai",
+      "model": "gpt-6-luna",
+      "prompt": "Hello, world!",
+      "options": null,
+      "body": "{\"model\":\"gpt-6-luna\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello, world!\"}]}",
+      "projection": "{\"messages\":[{\"role\":\"user\",\"content\":\"Hello, world!\"}],\"tools\":[]}",
+      "prompt_tokens": 4,
+      "projection_tokens": 19,
+      "total_tokens": 19
+    },
+    {
+      "profile": "openai",
+      "model": "gpt-6-luna",
+      "prompt": "Hello, world!",
+      "options": {
+        "max_tokens": 19,
+        "temperature": 0.25
+      },
+      "body": "{\"model\":\"gpt-6-luna\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello, world!\"}],\"max_completion_tokens\":19}",
+      "projection": "{\"messages\":[{\"role\":\"user\",\"content\":\"Hello, world!\"}],\"tools\":[]}",
+      "prompt_tokens": 4,
+      "projection_tokens": 19,
+      "total_tokens": 19
+    },
+    {
+      "profile": "openai",
+      "model": "gpt-6-luna",
+      "prompt": "Plan: <step> & \"quoted\" 'single'\nline two sep",
+      "options": null,
+      "body": "{\"model\":\"gpt-6-luna\",\"messages\":[{\"role\":\"user\",\"content\":\"Plan: <step> & \\\"quoted\\\" 'single'\\nline two sep\"}]}",
+      "projection": "{\"messages\":[{\"role\":\"user\",\"content\":\"Plan: <step> & \\\"quoted\\\" 'single'\\nline two sep\"}],\"tools\":[]}",
+      "prompt_tokens": 16,
+      "projection_tokens": 32,
+      "total_tokens": 32
+    },
+    {
+      "profile": "openai",
+      "model": "gpt-6-luna",
+      "prompt": "Plan: <step> & \"quoted\" 'single'\nline two sep",
+      "options": {
+        "max_tokens": 19,
+        "temperature": 0.25
+      },
+      "body": "{\"model\":\"gpt-6-luna\",\"messages\":[{\"role\":\"user\",\"content\":\"Plan: <step> & \\\"quoted\\\" 'single'\\nline two sep\"}],\"max_completion_tokens\":19}",
+      "projection": "{\"messages\":[{\"role\":\"user\",\"content\":\"Plan: <step> & \\\"quoted\\\" 'single'\\nline two sep\"}],\"tools\":[]}",
+      "prompt_tokens": 16,
+      "projection_tokens": 32,
+      "total_tokens": 32
+    },
+    {
+      "profile": "openai",
+      "model": "gpt-6-luna",
+      "prompt": "Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 ",
+      "options": null,
+      "body": "{\"model\":\"gpt-6-luna\",\"messages\":[{\"role\":\"user\",\"content\":\"Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 \"}]}",
+      "projection": "{\"messages\":[{\"role\":\"user\",\"content\":\"Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 \"}],\"tools\":[]}",
+      "prompt_tokens": 121,
+      "projection_tokens": 135,
+      "total_tokens": 135
+    },
+    {
+      "profile": "openai",
+      "model": "gpt-6-luna",
+      "prompt": "Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 ",
+      "options": {
+        "max_tokens": 19,
+        "temperature": 0.25
+      },
+      "body": "{\"model\":\"gpt-6-luna\",\"messages\":[{\"role\":\"user\",\"content\":\"Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 \"}],\"max_completion_tokens\":19}",
+      "projection": "{\"messages\":[{\"role\":\"user\",\"content\":\"Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 \"}],\"tools\":[]}",
+      "prompt_tokens": 121,
+      "projection_tokens": 135,
+      "total_tokens": 135
+    },
+    {
+      "profile": "local-test",
+      "model": "compat-fixture-v1",
+      "prompt": "Hello, world!",
+      "options": null,
+      "body": "{\"model\":\"compat-fixture-v1\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello, world!\"}]}",
+      "projection": "{\"messages\":[{\"role\":\"user\",\"content\":\"Hello, world!\"}],\"tools\":[]}",
+      "prompt_tokens": 4,
+      "projection_tokens": 19,
+      "total_tokens": 19
+    },
+    {
+      "profile": "local-test",
+      "model": "compat-fixture-v1",
+      "prompt": "Hello, world!",
+      "options": {
+        "max_tokens": 19,
+        "temperature": 0.25
+      },
+      "body": "{\"model\":\"compat-fixture-v1\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello, world!\"}],\"max_completion_tokens\":19,\"temperature\":0.25}",
+      "projection": "{\"messages\":[{\"role\":\"user\",\"content\":\"Hello, world!\"}],\"tools\":[]}",
+      "prompt_tokens": 4,
+      "projection_tokens": 19,
+      "total_tokens": 19
+    },
+    {
+      "profile": "local-test",
+      "model": "compat-fixture-v1",
+      "prompt": "Plan: <step> & \"quoted\" 'single'\nline two sep",
+      "options": null,
+      "body": "{\"model\":\"compat-fixture-v1\",\"messages\":[{\"role\":\"user\",\"content\":\"Plan: <step> & \\\"quoted\\\" 'single'\\nline two sep\"}]}",
+      "projection": "{\"messages\":[{\"role\":\"user\",\"content\":\"Plan: <step> & \\\"quoted\\\" 'single'\\nline two sep\"}],\"tools\":[]}",
+      "prompt_tokens": 16,
+      "projection_tokens": 32,
+      "total_tokens": 32
+    },
+    {
+      "profile": "local-test",
+      "model": "compat-fixture-v1",
+      "prompt": "Plan: <step> & \"quoted\" 'single'\nline two sep",
+      "options": {
+        "max_tokens": 19,
+        "temperature": 0.25
+      },
+      "body": "{\"model\":\"compat-fixture-v1\",\"messages\":[{\"role\":\"user\",\"content\":\"Plan: <step> & \\\"quoted\\\" 'single'\\nline two sep\"}],\"max_completion_tokens\":19,\"temperature\":0.25}",
+      "projection": "{\"messages\":[{\"role\":\"user\",\"content\":\"Plan: <step> & \\\"quoted\\\" 'single'\\nline two sep\"}],\"tools\":[]}",
+      "prompt_tokens": 16,
+      "projection_tokens": 32,
+      "total_tokens": 32
+    },
+    {
+      "profile": "local-test",
+      "model": "compat-fixture-v1",
+      "prompt": "Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 ",
+      "options": null,
+      "body": "{\"model\":\"compat-fixture-v1\",\"messages\":[{\"role\":\"user\",\"content\":\"Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 \"}]}",
+      "projection": "{\"messages\":[{\"role\":\"user\",\"content\":\"Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 \"}],\"tools\":[]}",
+      "prompt_tokens": 121,
+      "projection_tokens": 135,
+      "total_tokens": 135
+    },
+    {
+      "profile": "local-test",
+      "model": "compat-fixture-v1",
+      "prompt": "Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 ",
+      "options": {
+        "max_tokens": 19,
+        "temperature": 0.25
+      },
+      "body": "{\"model\":\"compat-fixture-v1\",\"messages\":[{\"role\":\"user\",\"content\":\"Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 \"}],\"max_completion_tokens\":19,\"temperature\":0.25}",
+      "projection": "{\"messages\":[{\"role\":\"user\",\"content\":\"Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 Привет, мир 👋 \"}],\"tools\":[]}",
+      "prompt_tokens": 121,
+      "projection_tokens": 135,
+      "total_tokens": 135
+    }
+  ]
+}

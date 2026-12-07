@@ -1,0 +1,757 @@
+{
+  "suite": "mock-provider-v1",
+  "reference_parent": "a956e0c8a413919cd0be3099eaec83e2b100b9fc",
+  "lock_sha256": "7dfc040c77813c791a86d7c79162438668e33a7a1688ef3cb6961bf6d5dae6ef",
+  "registered_providers": [
+    "mock",
+    "ollama",
+    "anthropic",
+    "openai",
+    "openai-chat",
+    "google",
+    "openrouter",
+    "claude-cli",
+    "opencode-cli",
+    "codex-cli"
+  ],
+  "ported_providers": [
+    "mock",
+    "openai-chat"
+  ],
+  "cases": [
+    {
+      "id": "no-ai-section",
+      "config": "[system]\n",
+      "env": {},
+      "reference": {
+        "provider": "mock",
+        "model": "mock-model",
+        "source": "config",
+        "provider_id": "mock-pattern-mock-model",
+        "fell_back": false,
+        "mock": {
+          "strategy": "recorded",
+          "fixtures_dir": null,
+          "strict": false
+        },
+        "warnings": []
+      },
+      "go": null,
+      "divergence": null
+    },
+    {
+      "id": "config-mock-pattern",
+      "config": "[system]\n[ai]\nprovider = \"mock\"\n[ai.mock]\nstrategy = \"pattern\"\n",
+      "env": {},
+      "reference": {
+        "provider": "mock",
+        "model": "mock-model",
+        "source": "config",
+        "provider_id": "mock-pattern-mock-model",
+        "fell_back": false,
+        "mock": {
+          "strategy": "pattern",
+          "fixtures_dir": null,
+          "strict": false
+        },
+        "warnings": []
+      },
+      "go": null,
+      "divergence": null
+    },
+    {
+      "id": "config-mock-recorded-fixtures",
+      "config": "[system]\n[ai]\nprovider = \"mock\"\n[ai.mock]\nstrategy = \"recorded\"\nfixtures_dir = \"fixtures\"\n",
+      "env": {},
+      "reference": {
+        "provider": "mock",
+        "model": "mock-model",
+        "source": "config",
+        "provider_id": "mock-recorded-mock-model",
+        "fell_back": false,
+        "mock": {
+          "strategy": "recorded",
+          "fixtures_dir": "fixtures",
+          "strict": false
+        },
+        "warnings": []
+      },
+      "go": null,
+      "divergence": null
+    },
+    {
+      "id": "config-mock-failing",
+      "config": "[system]\n[ai]\nprovider = \"mock\"\n[ai.mock]\nstrategy = \"failing\"\n",
+      "env": {},
+      "reference": {
+        "provider": "mock",
+        "model": "mock-model",
+        "source": "config",
+        "provider_id": "mock-failing-mock-model",
+        "fell_back": false,
+        "mock": {
+          "strategy": "failing",
+          "fixtures_dir": null,
+          "strict": false
+        },
+        "warnings": []
+      },
+      "go": null,
+      "divergence": null
+    },
+    {
+      "id": "config-mock-slow",
+      "config": "[system]\n[ai]\nprovider = \"mock\"\n[ai.mock]\nstrategy = \"slow\"\n",
+      "env": {},
+      "reference": {
+        "provider": "mock",
+        "model": "mock-model",
+        "source": "config",
+        "provider_id": "mock-slow-mock-model",
+        "fell_back": false,
+        "mock": {
+          "strategy": "slow",
+          "fixtures_dir": null,
+          "strict": false
+        },
+        "warnings": []
+      },
+      "go": null,
+      "divergence": null
+    },
+    {
+      "id": "config-mock-scripted",
+      "config": "[system]\n[ai]\nprovider = \"mock\"\n[ai.mock]\nstrategy = \"scripted\"\n",
+      "env": {},
+      "reference": {
+        "provider": "mock",
+        "model": "mock-model",
+        "source": "config",
+        "provider_id": "mock-scripted-mock-model",
+        "fell_back": false,
+        "mock": {
+          "strategy": "scripted",
+          "fixtures_dir": null,
+          "strict": false
+        },
+        "warnings": []
+      },
+      "go": null,
+      "divergence": null
+    },
+    {
+      "id": "config-mock-model",
+      "config": "[system]\n[ai]\nprovider = \"mock\"\nmodel = \"mock-large\"\n",
+      "env": {},
+      "reference": {
+        "provider": "mock",
+        "model": "mock-large",
+        "source": "config",
+        "provider_id": "mock-pattern-mock-large",
+        "fell_back": false,
+        "mock": {
+          "strategy": "recorded",
+          "fixtures_dir": null,
+          "strict": false
+        },
+        "warnings": []
+      },
+      "go": null,
+      "divergence": null
+    },
+    {
+      "id": "config-strict",
+      "config": "[system]\n[ai]\nprovider = \"mock\"\n[ai.mock]\nstrict = true\n",
+      "env": {},
+      "reference": {
+        "provider": "mock",
+        "model": "mock-model",
+        "source": "config",
+        "provider_id": "mock-pattern-mock-model",
+        "fell_back": false,
+        "mock": {
+          "strategy": "recorded",
+          "fixtures_dir": null,
+          "strict": true
+        },
+        "warnings": []
+      },
+      "go": null,
+      "divergence": null
+    },
+    {
+      "id": "env-strict-zero-overrides-config",
+      "config": "[system]\n[ai]\nprovider = \"mock\"\n[ai.mock]\nstrict = true\n",
+      "env": {
+        "MOCK_STRICT": "0"
+      },
+      "reference": {
+        "provider": "mock",
+        "model": "mock-model",
+        "source": "config",
+        "provider_id": "mock-pattern-mock-model",
+        "fell_back": false,
+        "mock": {
+          "strategy": "recorded",
+          "fixtures_dir": null,
+          "strict": false
+        },
+        "warnings": []
+      },
+      "go": null,
+      "divergence": null
+    },
+    {
+      "id": "env-strict-one",
+      "config": "[system]\n",
+      "env": {
+        "MOCK_STRICT": "1"
+      },
+      "reference": {
+        "provider": "mock",
+        "model": "mock-model",
+        "source": "config",
+        "provider_id": "mock-pattern-mock-model",
+        "fell_back": false,
+        "mock": {
+          "strategy": "recorded",
+          "fixtures_dir": null,
+          "strict": true
+        },
+        "warnings": []
+      },
+      "go": null,
+      "divergence": null
+    },
+    {
+      "id": "env-strict-true-word",
+      "config": "[system]\n",
+      "env": {
+        "MOCK_STRICT": "true"
+      },
+      "reference": {
+        "provider": "mock",
+        "model": "mock-model",
+        "source": "config",
+        "provider_id": "mock-pattern-mock-model",
+        "fell_back": false,
+        "mock": {
+          "strategy": "recorded",
+          "fixtures_dir": null,
+          "strict": false
+        },
+        "warnings": []
+      },
+      "go": null,
+      "divergence": null
+    },
+    {
+      "id": "env-mock-over-config",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\nprofile = \"deepseek\"\n",
+      "env": {
+        "EXA_LLM_PROVIDER": "mock"
+      },
+      "reference": {
+        "reason": "profile_mismatch",
+        "error_name": "ProviderFactoryError",
+        "error": "Compatible settings require the openai-chat provider"
+      },
+      "go": null,
+      "divergence": null
+    },
+    {
+      "id": "env-mixed-case-padded",
+      "config": "[system]\n",
+      "env": {
+        "EXA_LLM_PROVIDER": "  MOCK "
+      },
+      "reference": {
+        "provider": "mock",
+        "model": "mock-model",
+        "source": "env",
+        "provider_id": "mock-pattern-mock-model",
+        "fell_back": false,
+        "mock": {
+          "strategy": "recorded",
+          "fixtures_dir": null,
+          "strict": false
+        },
+        "warnings": []
+      },
+      "go": null,
+      "divergence": null
+    },
+    {
+      "id": "env-empty-uses-config",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\nprofile = \"deepseek\"\n",
+      "env": {
+        "EXA_LLM_PROVIDER": ""
+      },
+      "reference": {
+        "provider": "openai-chat",
+        "model": "deepseek-v4-pro",
+        "source": "config",
+        "provider_id": "openai-chat-deepseek-v4-pro",
+        "fell_back": false,
+        "mock": {
+          "strategy": "recorded",
+          "fixtures_dir": null,
+          "strict": false
+        },
+        "warnings": []
+      },
+      "go": null,
+      "divergence": null
+    },
+    {
+      "id": "env-unknown-falls-back",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\nprofile = \"deepseek\"\n",
+      "env": {
+        "EXA_LLM_PROVIDER": "nonesuch"
+      },
+      "reference": {
+        "reason": "profile_mismatch",
+        "error_name": "ProviderFactoryError",
+        "error": "Compatible settings require the openai-chat provider"
+      },
+      "go": null,
+      "divergence": null
+    },
+    {
+      "id": "env-unregistered-kept-type",
+      "config": "[system]\n",
+      "env": {
+        "EXA_LLM_PROVIDER": "vertex-ai"
+      },
+      "reference": {
+        "provider": "mock",
+        "model": "mock-model",
+        "source": "env",
+        "provider_id": "mock-pattern-mock-model",
+        "fell_back": true,
+        "mock": {
+          "strategy": "recorded",
+          "fixtures_dir": null,
+          "strict": false
+        },
+        "warnings": [
+          "Unknown provider 'vertex-ai' from EXA_LLM_PROVIDER, falling back to mock"
+        ]
+      },
+      "go": null,
+      "divergence": null
+    },
+    {
+      "id": "config-unregistered-kept-type",
+      "config": "[system]\n[ai]\nprovider = \"llamacpp\"\n",
+      "env": {},
+      "reference": {
+        "provider": "mock",
+        "model": "mock-model",
+        "source": "config",
+        "provider_id": "mock-pattern-mock-model",
+        "fell_back": true,
+        "mock": {
+          "strategy": "recorded",
+          "fixtures_dir": null,
+          "strict": false
+        },
+        "warnings": [
+          "Unknown provider 'llamacpp' from config, falling back to mock"
+        ]
+      },
+      "go": null,
+      "divergence": null
+    },
+    {
+      "id": "env-model-overrides-mock",
+      "config": "[system]\n",
+      "env": {
+        "EXA_LLM_MODEL": "mock-env-model"
+      },
+      "reference": {
+        "provider": "mock",
+        "model": "mock-env-model",
+        "source": "config",
+        "provider_id": "mock-pattern-mock-env-model",
+        "fell_back": false,
+        "mock": {
+          "strategy": "recorded",
+          "fixtures_dir": null,
+          "strict": false
+        },
+        "warnings": []
+      },
+      "go": null,
+      "divergence": null
+    },
+    {
+      "id": "config-deepseek",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\nprofile = \"deepseek\"\n",
+      "env": {},
+      "reference": {
+        "provider": "openai-chat",
+        "model": "deepseek-v4-pro",
+        "source": "config",
+        "provider_id": "openai-chat-deepseek-v4-pro",
+        "fell_back": false,
+        "mock": {
+          "strategy": "recorded",
+          "fixtures_dir": null,
+          "strict": false
+        },
+        "warnings": []
+      },
+      "go": null,
+      "divergence": null
+    },
+    {
+      "id": "config-openai-with-model",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\nmodel = \"gpt-6-luna\"\n[ai.compatible]\nprofile = \"openai\"\n",
+      "env": {},
+      "reference": {
+        "provider": "openai-chat",
+        "model": "gpt-6-luna",
+        "source": "config",
+        "provider_id": "openai-chat-gpt-6-luna",
+        "fell_back": false,
+        "mock": {
+          "strategy": "recorded",
+          "fixtures_dir": null,
+          "strict": false
+        },
+        "warnings": []
+      },
+      "go": null,
+      "divergence": null
+    },
+    {
+      "id": "config-compatible-model",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\nprofile = \"deepseek\"\nmodel = \"deepseek-v4-pro\"\n",
+      "env": {},
+      "reference": {
+        "provider": "openai-chat",
+        "model": "deepseek-v4-pro",
+        "source": "config",
+        "provider_id": "openai-chat-deepseek-v4-pro",
+        "fell_back": false,
+        "mock": {
+          "strategy": "recorded",
+          "fixtures_dir": null,
+          "strict": false
+        },
+        "warnings": []
+      },
+      "go": null,
+      "divergence": null
+    },
+    {
+      "id": "env-model-overrides-deepseek",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\nprofile = \"deepseek\"\n",
+      "env": {
+        "EXA_LLM_MODEL": "deepseek-v4-flash"
+      },
+      "reference": {
+        "provider": "openai-chat",
+        "model": "deepseek-v4-flash",
+        "source": "config",
+        "provider_id": "openai-chat-deepseek-v4-flash",
+        "fell_back": false,
+        "mock": {
+          "strategy": "recorded",
+          "fixtures_dir": null,
+          "strict": false
+        },
+        "warnings": []
+      },
+      "go": null,
+      "divergence": null
+    },
+    {
+      "id": "env-openai-chat-without-profile",
+      "config": "[system]\n",
+      "env": {
+        "EXA_LLM_PROVIDER": "openai-chat"
+      },
+      "reference": {
+        "reason": "profile_mismatch",
+        "error_name": "ProviderFactoryError",
+        "error": "The openai-chat provider requires an explicit compatible profile"
+      },
+      "go": null,
+      "divergence": null
+    },
+    {
+      "id": "env-unported-anthropic",
+      "config": "[system]\n",
+      "env": {
+        "EXA_LLM_PROVIDER": "anthropic"
+      },
+      "reference": {
+        "provider": "anthropic",
+        "model": "anthropic-model",
+        "source": "env",
+        "provider_id": "anthropic-anthropic-model",
+        "fell_back": false,
+        "mock": {
+          "strategy": "recorded",
+          "fixtures_dir": null,
+          "strict": false
+        },
+        "warnings": []
+      },
+      "go": {
+        "reason": "provider_unsupported"
+      },
+      "divergence": null
+    },
+    {
+      "id": "env-unported-openai",
+      "config": "[system]\n",
+      "env": {
+        "EXA_LLM_PROVIDER": "openai"
+      },
+      "reference": {
+        "provider": "openai",
+        "model": "openai-model",
+        "source": "env",
+        "provider_id": "openai-openai-model",
+        "fell_back": false,
+        "mock": {
+          "strategy": "recorded",
+          "fixtures_dir": null,
+          "strict": false
+        },
+        "warnings": []
+      },
+      "go": {
+        "reason": "provider_unsupported"
+      },
+      "divergence": null
+    },
+    {
+      "id": "env-unported-google",
+      "config": "[system]\n",
+      "env": {
+        "EXA_LLM_PROVIDER": "google"
+      },
+      "reference": {
+        "provider": "google",
+        "model": "google-model",
+        "source": "env",
+        "provider_id": "google-google-model",
+        "fell_back": false,
+        "mock": {
+          "strategy": "recorded",
+          "fixtures_dir": null,
+          "strict": false
+        },
+        "warnings": []
+      },
+      "go": {
+        "reason": "provider_unsupported"
+      },
+      "divergence": null
+    },
+    {
+      "id": "env-unported-ollama",
+      "config": "[system]\n",
+      "env": {
+        "EXA_LLM_PROVIDER": "ollama"
+      },
+      "reference": {
+        "provider": "ollama",
+        "model": "ollama-model",
+        "source": "env",
+        "provider_id": "ollama-ollama-model",
+        "fell_back": false,
+        "mock": {
+          "strategy": "recorded",
+          "fixtures_dir": null,
+          "strict": false
+        },
+        "warnings": []
+      },
+      "go": {
+        "reason": "provider_unsupported"
+      },
+      "divergence": null
+    },
+    {
+      "id": "env-unported-openrouter",
+      "config": "[system]\n",
+      "env": {
+        "EXA_LLM_PROVIDER": "openrouter"
+      },
+      "reference": {
+        "provider": "openrouter",
+        "model": "openrouter-model",
+        "source": "env",
+        "provider_id": "openrouter-openrouter-model",
+        "fell_back": false,
+        "mock": {
+          "strategy": "recorded",
+          "fixtures_dir": null,
+          "strict": false
+        },
+        "warnings": []
+      },
+      "go": {
+        "reason": "provider_unsupported"
+      },
+      "divergence": null
+    },
+    {
+      "id": "env-unported-claude-cli",
+      "config": "[system]\n",
+      "env": {
+        "EXA_LLM_PROVIDER": "claude-cli"
+      },
+      "reference": {
+        "provider": "claude-cli",
+        "model": "claude-cli-model",
+        "source": "env",
+        "provider_id": "claude-cli-claude-cli-model",
+        "fell_back": false,
+        "mock": {
+          "strategy": "recorded",
+          "fixtures_dir": null,
+          "strict": false
+        },
+        "warnings": []
+      },
+      "go": {
+        "reason": "provider_unsupported"
+      },
+      "divergence": null
+    },
+    {
+      "id": "env-unported-opencode-cli",
+      "config": "[system]\n",
+      "env": {
+        "EXA_LLM_PROVIDER": "opencode-cli"
+      },
+      "reference": {
+        "provider": "opencode-cli",
+        "model": "opencode-cli-model",
+        "source": "env",
+        "provider_id": "opencode-cli-opencode-cli-model",
+        "fell_back": false,
+        "mock": {
+          "strategy": "recorded",
+          "fixtures_dir": null,
+          "strict": false
+        },
+        "warnings": []
+      },
+      "go": {
+        "reason": "provider_unsupported"
+      },
+      "divergence": null
+    },
+    {
+      "id": "env-unported-codex-cli",
+      "config": "[system]\n",
+      "env": {
+        "EXA_LLM_PROVIDER": "codex-cli"
+      },
+      "reference": {
+        "provider": "codex-cli",
+        "model": "codex-cli-model",
+        "source": "env",
+        "provider_id": "codex-cli-codex-cli-model",
+        "fell_back": false,
+        "mock": {
+          "strategy": "recorded",
+          "fixtures_dir": null,
+          "strict": false
+        },
+        "warnings": []
+      },
+      "go": {
+        "reason": "provider_unsupported"
+      },
+      "divergence": null
+    },
+    {
+      "id": "config-unported-anthropic",
+      "config": "[system]\n[ai]\nprovider = \"anthropic\"\n",
+      "env": {},
+      "reference": {
+        "provider": "anthropic",
+        "model": "anthropic-model",
+        "source": "config",
+        "provider_id": "anthropic-anthropic-model",
+        "fell_back": false,
+        "mock": {
+          "strategy": "recorded",
+          "fixtures_dir": null,
+          "strict": false
+        },
+        "warnings": []
+      },
+      "go": {
+        "reason": "provider_unsupported"
+      },
+      "divergence": null
+    },
+    {
+      "id": "capture-with-mock",
+      "config": "[system]\n",
+      "env": {
+        "EXA_CAPTURE_FIXTURES_DIR": "captured"
+      },
+      "reference": {
+        "provider": "mock",
+        "model": "mock-model",
+        "source": "config",
+        "provider_id": "mock-pattern-mock-model",
+        "fell_back": false,
+        "mock": {
+          "strategy": "recorded",
+          "fixtures_dir": null,
+          "strict": false
+        },
+        "warnings": [],
+        "capture": {
+          "reason": null,
+          "error_name": "ProviderFactoryError",
+          "error": "Cannot capture fixtures from a mock provider (EXA_CAPTURE_FIXTURES_DIR is set, but the resolved provider is mock). Capture requires a live provider — set EXA_LLM_PROVIDER to a real provider for this run."
+        }
+      },
+      "go": {
+        "reason": "capture_unsupported"
+      },
+      "divergence": "Go refuses every capture request because capture is not ported."
+    },
+    {
+      "id": "capture-with-deepseek",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\nprofile = \"deepseek\"\n",
+      "env": {
+        "EXA_CAPTURE_FIXTURES_DIR": "captured"
+      },
+      "reference": {
+        "provider": "openai-chat",
+        "model": "deepseek-v4-pro",
+        "source": "config",
+        "provider_id": "openai-chat-deepseek-v4-pro",
+        "fell_back": false,
+        "mock": {
+          "strategy": "recorded",
+          "fixtures_dir": null,
+          "strict": false
+        },
+        "warnings": [],
+        "capture": {
+          "reason": "capture_unsupported",
+          "error_name": "ProviderFactoryError",
+          "error": "Fixture capture is unsupported for compatible Chat Completions"
+        }
+      },
+      "go": {
+        "reason": "capture_unsupported"
+      },
+      "divergence": null
+    }
+  ]
+}

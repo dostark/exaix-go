@@ -1,0 +1,1773 @@
+{
+  "suite": "mock-provider-v1",
+  "reference_parent": "a956e0c8a413919cd0be3099eaec83e2b100b9fc",
+  "lock_sha256": "7dfc040c77813c791a86d7c79162438668e33a7a1688ef3cb6961bf6d5dae6ef",
+  "constants": {
+    "mock_delay_ms": 100,
+    "mock_input_tokens": 100,
+    "mock_output_tokens": 200,
+    "mock_model": "mock-model",
+    "drift_recapture_threshold": 0.2,
+    "provider_id_mock_prefix": "mock-"
+  },
+  "hashes": [
+    {
+      "prompt": "",
+      "hash": "0000000000001505"
+    },
+    {
+      "prompt": "a",
+      "hash": "000000610002b5c4"
+    },
+    {
+      "prompt": "Hello, world!",
+      "hash": "8ff0cbf5564369e8"
+    },
+    {
+      "prompt": "Implement the login page with tests.",
+      "hash": "20bf1c5963a22bca"
+    },
+    {
+      "prompt": "Привет, мир 👋",
+      "hash": "d973fa14fea8592b"
+    },
+    {
+      "prompt": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "hash": "9f780000aee01505"
+    }
+  ],
+  "patterns": [
+    {
+      "prompt": "You are the Plan Amendment specialist. Amend the plan.",
+      "result": {
+        "content": "{\n  \"summary\": \"Adjust remaining steps due to detected environmental drift.\",\n  \"affectedRemainingStepIds\": [\"1\", \"2\"],\n  \"adds\": [\n    { \"number\": 3, \"title\": \"Verification\", \"content\": \"Verify the fix.\" }\n  ],\n  \"updates\": [\n    { \"number\": 1, \"title\": \"Analyze Requirements\", \"content\": \"Review the request and identify key requirements (amended).\" },\n    { \"number\": 2, \"title\": \"Corrected Refactor\", \"content\": \"Perform the refactor with corrected paths.\" }\n  ],\n  \"removes\": []\n}",
+        "usage": {
+          "promptTokens": 100,
+          "completionTokens": 200,
+          "totalTokens": 300
+        },
+        "model": "mock-model",
+        "provider": "mock-pattern-mock-model"
+      },
+      "warnings": []
+    },
+    {
+      "prompt": "You are a request intent analyzer. SIMULATE_DRIFT_TRIGGER",
+      "result": {
+        "content": "<thought>\nI see the drift instructions in the analysis phase.\n</thought>\n\n<content>\n{\n  \"goals\": [\n    {\n      \"description\": \"Implementation with SIMULATE_DRIFT_TRIGGER\",\n      \"explicit\": true,\n      \"priority\": 1\n    }\n  ],\n  \"requirements\": [],\n  \"constraints\": [],\n  \"acceptanceCriteria\": [],\n  \"ambiguities\": [],\n  \"actionabilityScore\": 100,\n  \"complexity\": \"medium\",\n  \"taskType\": \"refactor\",\n  \"tags\": [\"drift\"],\n  \"referencedFiles\": [\"src/main.ts\"]\n}\n</content>",
+        "usage": {
+          "promptTokens": 100,
+          "completionTokens": 200,
+          "totalTokens": 300
+        },
+        "model": "mock-model",
+        "provider": "mock-pattern-mock-model"
+      },
+      "warnings": []
+    },
+    {
+      "prompt": "## Execution Context (SYSTEM CONTROLLED)\nSIMULATE_DRIFT_TRIGGER",
+      "result": {
+        "content": "<thought>\nI see some drift in the environment. I am not sure perhaps uncertain maybe. SIMULATE_DRIFT_TRIGGER\n</thought>\n\n<content>\n{\n  \"branch\": \"feat/drift-fix\",\n  \"commit_sha\": \"0000000000000000000000000000000000000000\",\n  \"description\": \"I encountered some drift. I am not sure perhaps uncertain maybe. SIMULATE_DRIFT_TRIGGER\",\n  \"status\": \"completed\",\n  \"files_changed\": [],\n  \"tool_calls\": 0,\n  \"execution_time_ms\": 100\n}\n</content>",
+        "usage": {
+          "promptTokens": 100,
+          "completionTokens": 200,
+          "totalTokens": 300
+        },
+        "model": "mock-model",
+        "provider": "mock-pattern-mock-model"
+      },
+      "warnings": []
+    },
+    {
+      "prompt": "## Execution Context (SYSTEM CONTROLLED)\nCorrected Refactor",
+      "result": {
+        "content": "<thought>\nExecuting the amended step successfully.\n</thought>\n\n<content>\n{\n  \"branch\": \"feat/drift-fix\",\n  \"commit_sha\": \"0000000000000000000000000000000000000000\",\n  \"description\": \"Executed the amended step with absolute certainty and high confidence. Everything is perfectly fine.\",\n  \"status\": \"completed\",\n  \"files_changed\": [\"src/main.ts\"],\n  \"tool_calls\": 1,\n  \"execution_time_ms\": 100\n}\n</content>",
+        "usage": {
+          "promptTokens": 100,
+          "completionTokens": 200,
+          "totalTokens": 300
+        },
+        "model": "mock-model",
+        "provider": "mock-pattern-mock-model"
+      },
+      "warnings": []
+    },
+    {
+      "prompt": "AGENT ROLE: coder\nAVAILABLE TOOLS: read_file\nSIMULATE_DRIFT_TRIGGER",
+      "result": {
+        "content": "THOUGHT: I see some drift in the environment. I am not sure perhaps uncertain maybe. SIMULATE_DRIFT_TRIGGER\nSTATUS: COMPLETE\nSUMMARY: I encountered some drift. I am not sure perhaps uncertain maybe. SIMULATE_DRIFT_TRIGGER",
+        "usage": {
+          "promptTokens": 100,
+          "completionTokens": 200,
+          "totalTokens": 300
+        },
+        "model": "mock-model",
+        "provider": "mock-pattern-mock-model"
+      },
+      "warnings": []
+    },
+    {
+      "prompt": "AGENT ROLE: coder\nAVAILABLE TOOLS: read_file\n(amended)",
+      "result": {
+        "content": "THOUGHT: Executed the amended step with absolute certainty and high confidence. Everything is perfectly fine.\nSTATUS: COMPLETE\nSUMMARY: Executed the amended step with absolute certainty and high confidence. Everything is perfectly fine.",
+        "usage": {
+          "promptTokens": 100,
+          "completionTokens": 200,
+          "totalTokens": 300
+        },
+        "model": "mock-model",
+        "provider": "mock-pattern-mock-model"
+      },
+      "warnings": []
+    },
+    {
+      "prompt": "You are a request intent analyzer. Analyze the request.",
+      "result": {
+        "content": "<thought>\nI will analyze the request and provide a detailed architectural assessment.\n</thought>\n\n<content>\n{\n  \"goals\": [\n    {\n      \"description\": \"Analyze the core architecture of the Exaix Scenario Framework\",\n      \"explicit\": true,\n      \"priority\": 1\n    }\n  ],\n  \"requirements\": [],\n  \"constraints\": [],\n  \"acceptanceCriteria\": [],\n  \"ambiguities\": [],\n  \"actionabilityScore\": 100,\n  \"complexity\": \"medium\",\n  \"taskType\": \"analysis\",\n  \"tags\": [\"smoke\", \"framework\"],\n  \"referencedFiles\": [],\n  \"metadata\": {\n    \"analyzedAt\": \"2026-03-20T18:00:00Z\",\n    \"durationMs\": 100,\n    \"mode\": \"llm\",\n    \"analyzerVersion\": \"1.0.0\"\n  }\n}\n</content>",
+        "usage": {
+          "promptTokens": 100,
+          "completionTokens": 200,
+          "totalTokens": 300
+        },
+        "model": "mock-model",
+        "provider": "mock-pattern-mock-model"
+      },
+      "warnings": []
+    },
+    {
+      "prompt": "AVAILABLE TOOLS:\n- read_file",
+      "result": {
+        "content": "THOUGHT: Completed the step successfully with high confidence. The implementation is correct and verified.\nSTATUS: COMPLETE\nSUMMARY: Completed the step successfully with high confidence. The implementation is correct and verified.",
+        "usage": {
+          "promptTokens": 100,
+          "completionTokens": 200,
+          "totalTokens": 300
+        },
+        "model": "mock-model",
+        "provider": "mock-pattern-mock-model"
+      },
+      "warnings": []
+    },
+    {
+      "prompt": "You are executing a plan. Performing step 2.",
+      "result": {
+        "content": "<thought>\nI will execute this step according to the plan.\n</thought>\n\n<actions>\n[\n  {\n    \"tool\": \"write_file\",\n    \"params\": {\n      \"path\": \"src/output.txt\",\n      \"content\": \"Step completed successfully\"\n    }\n  }\n]\n</actions>",
+        "usage": {
+          "promptTokens": 100,
+          "completionTokens": 200,
+          "totalTokens": 300
+        },
+        "model": "mock-model",
+        "provider": "mock-pattern-mock-model"
+      },
+      "warnings": []
+    },
+    {
+      "prompt": "## Step 1\nSummarise the input.",
+      "result": {
+        "content": "<thought>\nI will address this step and produce output the next step can consume.\n</thought>\n\n<content>\n{\n  \"subject\": \"Flow Step Output\",\n  \"description\": \"Structured output for this flow step, suitable as input to the next step.\",\n  \"steps\": [\n    {\n      \"step\": 1,\n      \"title\": \"Address the step's objective\",\n      \"description\": \"Work through what this step was asked to produce, using the prior step's output as context.\"\n    },\n    {\n      \"step\": 2,\n      \"title\": \"Hand off\",\n      \"description\": \"Summarise the result so the next step in the flow can build on it.\"\n    }\n  ]\n}\n</content>",
+        "usage": {
+          "promptTokens": 100,
+          "completionTokens": 200,
+          "totalTokens": 300
+        },
+        "model": "mock-model",
+        "provider": "mock-pattern-mock-model"
+      },
+      "warnings": []
+    },
+    {
+      "prompt": "AGENT ROLE: reviewer\nAVAILABLE TOOLS: read_file\nReview the change.",
+      "result": {
+        "content": "THOUGHT: Completed the step successfully with high confidence. The implementation is correct and verified.\nSTATUS: COMPLETE\nSUMMARY: Completed the step successfully with high confidence. The implementation is correct and verified.",
+        "usage": {
+          "promptTokens": 100,
+          "completionTokens": 200,
+          "totalTokens": 300
+        },
+        "model": "mock-model",
+        "provider": "mock-pattern-mock-model"
+      },
+      "warnings": []
+    },
+    {
+      "prompt": "Implement the login page with tests.",
+      "result": {
+        "content": "<thought>\nI need to analyze the request and create a plan for implementation.\n</thought>\n\n<content>\n{\n  \"subject\": \"Implementation Plan\",\n  \"description\": \"Based on the request, I will implement the required functionality with a structured approach.\",\n  \"steps\": [\n    {\n      \"step\": 1,\n      \"title\": \"Analyze Requirements\",\n      \"description\": \"Review the request and identify key requirements for the implementation.\"\n    },\n    {\n      \"step\": 2,\n      \"title\": \"Design Solution\",\n      \"description\": \"Create a technical design for the implementation, considering architecture and patterns.\"\n    },\n    {\n      \"step\": 3,\n      \"title\": \"Implement Code\",\n      \"description\": \"Write the necessary code changes to implement the feature.\",\n      \"tools\": [\"write_file\"]\n    },\n    {\n      \"step\": 4,\n      \"title\": \"Write Tests\",\n      \"description\": \"Add unit tests to verify the implementation works correctly.\",\n      \"tools\": [\"write_file\"],\n      \"dependencies\": [3]\n    },\n    {\n      \"step\": 5,\n      \"title\": \"Review\",\n      \"description\": \"Self-review the changes for quality and ensure all requirements are met.\"\n    }\n  ],\n  \"estimatedDuration\": \"2-4 hours\"\n}\n</content>",
+        "usage": {
+          "promptTokens": 100,
+          "completionTokens": 200,
+          "totalTokens": 300
+        },
+        "model": "mock-model",
+        "provider": "mock-pattern-mock-model"
+      },
+      "warnings": []
+    },
+    {
+      "prompt": "Please fix the bug in the parser.",
+      "result": {
+        "content": "<thought>\nI need to investigate and fix the reported issue.\n</thought>\n\n<content>\n{\n  \"subject\": \"Bug Fix Plan\",\n  \"description\": \"I will investigate and fix the reported issue systematically.\",\n  \"steps\": [\n    {\n      \"step\": 1,\n      \"title\": \"Reproduce Issue\",\n      \"description\": \"Verify the bug exists and understand the exact conditions that trigger it.\"\n    },\n    {\n      \"step\": 2,\n      \"title\": \"Root Cause Analysis\",\n      \"description\": \"Identify why the bug occurs by analyzing the relevant code paths.\",\n      \"tools\": [\"read_file\"]\n    },\n    {\n      \"step\": 3,\n      \"title\": \"Implement Fix\",\n      \"description\": \"Apply the necessary correction to resolve the issue.\",\n      \"tools\": [\"write_file\"],\n      \"dependencies\": [2]\n    },\n    {\n      \"step\": 4,\n      \"title\": \"Test Fix\",\n      \"description\": \"Verify the bug is resolved and the fix works as expected.\",\n      \"tools\": [\"write_file\"],\n      \"dependencies\": [3]\n    },\n    {\n      \"step\": 5,\n      \"title\": \"Regression Test\",\n      \"description\": \"Ensure no new issues are introduced by the fix.\",\n      \"dependencies\": [4]\n    }\n  ],\n  \"estimatedDuration\": \"1-2 hours\",\n  \"risks\": [\"Fix may have unintended side effects on related functionality\"]\n}\n</content>",
+        "usage": {
+          "promptTokens": 100,
+          "completionTokens": 200,
+          "totalTokens": 300
+        },
+        "model": "mock-model",
+        "provider": "mock-pattern-mock-model"
+      },
+      "warnings": []
+    },
+    {
+      "prompt": "There is an issue with the build.",
+      "result": {
+        "content": "<thought>\nI need to investigate and fix the reported issue.\n</thought>\n\n<content>\n{\n  \"subject\": \"Bug Fix Plan\",\n  \"description\": \"I will investigate and fix the reported issue systematically.\",\n  \"steps\": [\n    {\n      \"step\": 1,\n      \"title\": \"Reproduce Issue\",\n      \"description\": \"Verify the bug exists and understand the exact conditions that trigger it.\"\n    },\n    {\n      \"step\": 2,\n      \"title\": \"Root Cause Analysis\",\n      \"description\": \"Identify why the bug occurs by analyzing the relevant code paths.\",\n      \"tools\": [\"read_file\"]\n    },\n    {\n      \"step\": 3,\n      \"title\": \"Implement Fix\",\n      \"description\": \"Apply the necessary correction to resolve the issue.\",\n      \"tools\": [\"write_file\"],\n      \"dependencies\": [2]\n    },\n    {\n      \"step\": 4,\n      \"title\": \"Test Fix\",\n      \"description\": \"Verify the bug is resolved and the fix works as expected.\",\n      \"tools\": [\"write_file\"],\n      \"dependencies\": [3]\n    },\n    {\n      \"step\": 5,\n      \"title\": \"Regression Test\",\n      \"description\": \"Ensure no new issues are introduced by the fix.\",\n      \"dependencies\": [4]\n    }\n  ],\n  \"estimatedDuration\": \"1-2 hours\",\n  \"risks\": [\"Fix may have unintended side effects on related functionality\"]\n}\n</content>",
+        "usage": {
+          "promptTokens": 100,
+          "completionTokens": 200,
+          "totalTokens": 300
+        },
+        "model": "mock-model",
+        "provider": "mock-pattern-mock-model"
+      },
+      "warnings": []
+    },
+    {
+      "prompt": "Hello there.",
+      "result": {
+        "content": "<thought>\nI will create a plan to address this request.\n</thought>\n\n<content>\n{\n  \"subject\": \"Execution Plan\",\n  \"description\": \"I will address the user's request with a structured approach.\",\n  \"steps\": [\n    {\n      \"step\": 1,\n      \"title\": \"Analyze\",\n      \"description\": \"Review the request details and understand what needs to be done.\"\n    },\n    {\n      \"step\": 2,\n      \"title\": \"Plan\",\n      \"description\": \"Design the approach and identify files that need to be modified.\"\n    },\n    {\n      \"step\": 3,\n      \"title\": \"Implement\",\n      \"description\": \"Execute the changes according to the plan.\",\n      \"tools\": [\"write_file\"]\n    },\n    {\n      \"step\": 4,\n      \"title\": \"Test\",\n      \"description\": \"Verify the solution works correctly.\",\n      \"dependencies\": [3]\n    }\n  ]\n}\n</content>",
+        "usage": {
+          "promptTokens": 100,
+          "completionTokens": 200,
+          "totalTokens": 300
+        },
+        "model": "mock-model",
+        "provider": "mock-pattern-mock-model"
+      },
+      "warnings": []
+    },
+    {
+      "prompt": "",
+      "result": {
+        "content": "<thought>\nI will create a plan to address this request.\n</thought>\n\n<content>\n{\n  \"subject\": \"Execution Plan\",\n  \"description\": \"I will address the user's request with a structured approach.\",\n  \"steps\": [\n    {\n      \"step\": 1,\n      \"title\": \"Analyze\",\n      \"description\": \"Review the request details and understand what needs to be done.\"\n    },\n    {\n      \"step\": 2,\n      \"title\": \"Plan\",\n      \"description\": \"Design the approach and identify files that need to be modified.\"\n    },\n    {\n      \"step\": 3,\n      \"title\": \"Implement\",\n      \"description\": \"Execute the changes according to the plan.\",\n      \"tools\": [\"write_file\"]\n    },\n    {\n      \"step\": 4,\n      \"title\": \"Test\",\n      \"description\": \"Verify the solution works correctly.\",\n      \"dependencies\": [3]\n    }\n  ]\n}\n</content>",
+        "usage": {
+          "promptTokens": 100,
+          "completionTokens": 200,
+          "totalTokens": 300
+        },
+        "model": "mock-model",
+        "provider": "mock-pattern-mock-model"
+      },
+      "warnings": []
+    }
+  ],
+  "strategies": [
+    {
+      "strategy": "recorded",
+      "provider_id": "mock-pattern-mock-model",
+      "calls": [
+        {
+          "result": {
+            "content": "<thought>\nI need to analyze the request and create a plan for implementation.\n</thought>\n\n<content>\n{\n  \"subject\": \"Implementation Plan\",\n  \"description\": \"Based on the request, I will implement the required functionality with a structured approach.\",\n  \"steps\": [\n    {\n      \"step\": 1,\n      \"title\": \"Analyze Requirements\",\n      \"description\": \"Review the request and identify key requirements for the implementation.\"\n    },\n    {\n      \"step\": 2,\n      \"title\": \"Design Solution\",\n      \"description\": \"Create a technical design for the implementation, considering architecture and patterns.\"\n    },\n    {\n      \"step\": 3,\n      \"title\": \"Implement Code\",\n      \"description\": \"Write the necessary code changes to implement the feature.\",\n      \"tools\": [\"write_file\"]\n    },\n    {\n      \"step\": 4,\n      \"title\": \"Write Tests\",\n      \"description\": \"Add unit tests to verify the implementation works correctly.\",\n      \"tools\": [\"write_file\"],\n      \"dependencies\": [3]\n    },\n    {\n      \"step\": 5,\n      \"title\": \"Review\",\n      \"description\": \"Self-review the changes for quality and ensure all requirements are met.\"\n    }\n  ],\n  \"estimatedDuration\": \"2-4 hours\"\n}\n</content>",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-pattern-mock-model"
+          },
+          "warnings": [
+            "No exact recording found for prompt, falling back to pattern matching:\nHash: 20bf1c5963a22bca\nPreview: \"Implement the login page with tests....\""
+          ]
+        },
+        {
+          "result": {
+            "content": "<thought>\nI need to investigate and fix the reported issue.\n</thought>\n\n<content>\n{\n  \"subject\": \"Bug Fix Plan\",\n  \"description\": \"I will investigate and fix the reported issue systematically.\",\n  \"steps\": [\n    {\n      \"step\": 1,\n      \"title\": \"Reproduce Issue\",\n      \"description\": \"Verify the bug exists and understand the exact conditions that trigger it.\"\n    },\n    {\n      \"step\": 2,\n      \"title\": \"Root Cause Analysis\",\n      \"description\": \"Identify why the bug occurs by analyzing the relevant code paths.\",\n      \"tools\": [\"read_file\"]\n    },\n    {\n      \"step\": 3,\n      \"title\": \"Implement Fix\",\n      \"description\": \"Apply the necessary correction to resolve the issue.\",\n      \"tools\": [\"write_file\"],\n      \"dependencies\": [2]\n    },\n    {\n      \"step\": 4,\n      \"title\": \"Test Fix\",\n      \"description\": \"Verify the bug is resolved and the fix works as expected.\",\n      \"tools\": [\"write_file\"],\n      \"dependencies\": [3]\n    },\n    {\n      \"step\": 5,\n      \"title\": \"Regression Test\",\n      \"description\": \"Ensure no new issues are introduced by the fix.\",\n      \"dependencies\": [4]\n    }\n  ],\n  \"estimatedDuration\": \"1-2 hours\",\n  \"risks\": [\"Fix may have unintended side effects on related functionality\"]\n}\n</content>",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-pattern-mock-model"
+          },
+          "warnings": [
+            "No exact recording found for prompt, falling back to pattern matching:\nHash: 33f0ea8af03021bb\nPreview: \"Please fix the bug....\""
+          ]
+        },
+        {
+          "result": {
+            "content": "<thought>\nI will create a plan to address this request.\n</thought>\n\n<content>\n{\n  \"subject\": \"Execution Plan\",\n  \"description\": \"I will address the user's request with a structured approach.\",\n  \"steps\": [\n    {\n      \"step\": 1,\n      \"title\": \"Analyze\",\n      \"description\": \"Review the request details and understand what needs to be done.\"\n    },\n    {\n      \"step\": 2,\n      \"title\": \"Plan\",\n      \"description\": \"Design the approach and identify files that need to be modified.\"\n    },\n    {\n      \"step\": 3,\n      \"title\": \"Implement\",\n      \"description\": \"Execute the changes according to the plan.\",\n      \"tools\": [\"write_file\"]\n    },\n    {\n      \"step\": 4,\n      \"title\": \"Test\",\n      \"description\": \"Verify the solution works correctly.\",\n      \"dependencies\": [3]\n    }\n  ]\n}\n</content>",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-pattern-mock-model"
+          },
+          "warnings": [
+            "No exact recording found for prompt, falling back to pattern matching:\nHash: f750c978b6d6e807\nPreview: \"Hello there....\""
+          ]
+        }
+      ]
+    },
+    {
+      "strategy": "scripted",
+      "provider_id": "mock-scripted-mock-model",
+      "calls": [
+        {
+          "result": {
+            "content": "Default mock response",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-scripted-mock-model"
+          },
+          "warnings": []
+        },
+        {
+          "result": {
+            "content": "Default mock response",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-scripted-mock-model"
+          },
+          "warnings": []
+        },
+        {
+          "result": {
+            "content": "Default mock response",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-scripted-mock-model"
+          },
+          "warnings": []
+        }
+      ]
+    },
+    {
+      "strategy": "pattern",
+      "provider_id": "mock-pattern-mock-model",
+      "calls": [
+        {
+          "result": {
+            "content": "<thought>\nI need to analyze the request and create a plan for implementation.\n</thought>\n\n<content>\n{\n  \"subject\": \"Implementation Plan\",\n  \"description\": \"Based on the request, I will implement the required functionality with a structured approach.\",\n  \"steps\": [\n    {\n      \"step\": 1,\n      \"title\": \"Analyze Requirements\",\n      \"description\": \"Review the request and identify key requirements for the implementation.\"\n    },\n    {\n      \"step\": 2,\n      \"title\": \"Design Solution\",\n      \"description\": \"Create a technical design for the implementation, considering architecture and patterns.\"\n    },\n    {\n      \"step\": 3,\n      \"title\": \"Implement Code\",\n      \"description\": \"Write the necessary code changes to implement the feature.\",\n      \"tools\": [\"write_file\"]\n    },\n    {\n      \"step\": 4,\n      \"title\": \"Write Tests\",\n      \"description\": \"Add unit tests to verify the implementation works correctly.\",\n      \"tools\": [\"write_file\"],\n      \"dependencies\": [3]\n    },\n    {\n      \"step\": 5,\n      \"title\": \"Review\",\n      \"description\": \"Self-review the changes for quality and ensure all requirements are met.\"\n    }\n  ],\n  \"estimatedDuration\": \"2-4 hours\"\n}\n</content>",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-pattern-mock-model"
+          },
+          "warnings": []
+        },
+        {
+          "result": {
+            "content": "<thought>\nI need to investigate and fix the reported issue.\n</thought>\n\n<content>\n{\n  \"subject\": \"Bug Fix Plan\",\n  \"description\": \"I will investigate and fix the reported issue systematically.\",\n  \"steps\": [\n    {\n      \"step\": 1,\n      \"title\": \"Reproduce Issue\",\n      \"description\": \"Verify the bug exists and understand the exact conditions that trigger it.\"\n    },\n    {\n      \"step\": 2,\n      \"title\": \"Root Cause Analysis\",\n      \"description\": \"Identify why the bug occurs by analyzing the relevant code paths.\",\n      \"tools\": [\"read_file\"]\n    },\n    {\n      \"step\": 3,\n      \"title\": \"Implement Fix\",\n      \"description\": \"Apply the necessary correction to resolve the issue.\",\n      \"tools\": [\"write_file\"],\n      \"dependencies\": [2]\n    },\n    {\n      \"step\": 4,\n      \"title\": \"Test Fix\",\n      \"description\": \"Verify the bug is resolved and the fix works as expected.\",\n      \"tools\": [\"write_file\"],\n      \"dependencies\": [3]\n    },\n    {\n      \"step\": 5,\n      \"title\": \"Regression Test\",\n      \"description\": \"Ensure no new issues are introduced by the fix.\",\n      \"dependencies\": [4]\n    }\n  ],\n  \"estimatedDuration\": \"1-2 hours\",\n  \"risks\": [\"Fix may have unintended side effects on related functionality\"]\n}\n</content>",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-pattern-mock-model"
+          },
+          "warnings": []
+        },
+        {
+          "result": {
+            "content": "<thought>\nI will create a plan to address this request.\n</thought>\n\n<content>\n{\n  \"subject\": \"Execution Plan\",\n  \"description\": \"I will address the user's request with a structured approach.\",\n  \"steps\": [\n    {\n      \"step\": 1,\n      \"title\": \"Analyze\",\n      \"description\": \"Review the request details and understand what needs to be done.\"\n    },\n    {\n      \"step\": 2,\n      \"title\": \"Plan\",\n      \"description\": \"Design the approach and identify files that need to be modified.\"\n    },\n    {\n      \"step\": 3,\n      \"title\": \"Implement\",\n      \"description\": \"Execute the changes according to the plan.\",\n      \"tools\": [\"write_file\"]\n    },\n    {\n      \"step\": 4,\n      \"title\": \"Test\",\n      \"description\": \"Verify the solution works correctly.\",\n      \"dependencies\": [3]\n    }\n  ]\n}\n</content>",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-pattern-mock-model"
+          },
+          "warnings": []
+        }
+      ]
+    },
+    {
+      "strategy": "failing",
+      "provider_id": "mock-failing-mock-model",
+      "calls": [
+        {
+          "reason": null,
+          "error_name": "MockLLMError",
+          "error": "MockLLMProvider error (failing strategy)",
+          "warnings": []
+        },
+        {
+          "reason": null,
+          "error_name": "MockLLMError",
+          "error": "MockLLMProvider error (failing strategy)",
+          "warnings": []
+        },
+        {
+          "reason": null,
+          "error_name": "MockLLMError",
+          "error": "MockLLMProvider error (failing strategy)",
+          "warnings": []
+        }
+      ]
+    },
+    {
+      "strategy": "slow",
+      "provider_id": "mock-slow-mock-model",
+      "calls": [
+        {
+          "result": {
+            "content": "Default mock response",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-slow-mock-model"
+          },
+          "warnings": []
+        },
+        {
+          "result": {
+            "content": "Default mock response",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-slow-mock-model"
+          },
+          "warnings": []
+        },
+        {
+          "result": {
+            "content": "Default mock response",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-slow-mock-model"
+          },
+          "warnings": []
+        }
+      ]
+    }
+  ],
+  "replays": [
+    {
+      "id": "hash-and-preview",
+      "fixtures": [
+        {
+          "name": "hash.json",
+          "record": {
+            "promptPreview": "Exact recorded prompt",
+            "model": "recorded-model",
+            "tokens": {
+              "input": 11,
+              "output": 22
+            },
+            "recordedAt": "2026-12-01T00:00:00.000Z",
+            "response": "by hash",
+            "cost_usd": 0.0123,
+            "promptHash": "8d0a6b934be6b166"
+          }
+        },
+        {
+          "name": "preview.json",
+          "record": {
+            "promptPreview": "Starts with",
+            "model": "recorded-model",
+            "tokens": {
+              "input": 11,
+              "output": 22
+            },
+            "recordedAt": "2026-12-01T00:00:00.000Z",
+            "promptHash": "0000000000000000",
+            "response": "by preview"
+          }
+        }
+      ],
+      "calls": [
+        {
+          "prompt": "Exact recorded prompt",
+          "result": {
+            "content": "by hash",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-llm-provider",
+            "cost_usd": 0.0123
+          },
+          "warnings": []
+        },
+        {
+          "prompt": "Starts with this text",
+          "result": {
+            "content": "by preview",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-llm-provider"
+          },
+          "warnings": []
+        },
+        {
+          "prompt": "Start",
+          "result": {
+            "content": "by preview",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-llm-provider"
+          },
+          "warnings": []
+        },
+        {
+          "prompt": "Implement the login page with tests.",
+          "result": {
+            "content": "<thought>\nI need to analyze the request and create a plan for implementation.\n</thought>\n\n<content>\n{\n  \"subject\": \"Implementation Plan\",\n  \"description\": \"Based on the request, I will implement the required functionality with a structured approach.\",\n  \"steps\": [\n    {\n      \"step\": 1,\n      \"title\": \"Analyze Requirements\",\n      \"description\": \"Review the request and identify key requirements for the implementation.\"\n    },\n    {\n      \"step\": 2,\n      \"title\": \"Design Solution\",\n      \"description\": \"Create a technical design for the implementation, considering architecture and patterns.\"\n    },\n    {\n      \"step\": 3,\n      \"title\": \"Implement Code\",\n      \"description\": \"Write the necessary code changes to implement the feature.\",\n      \"tools\": [\"write_file\"]\n    },\n    {\n      \"step\": 4,\n      \"title\": \"Write Tests\",\n      \"description\": \"Add unit tests to verify the implementation works correctly.\",\n      \"tools\": [\"write_file\"],\n      \"dependencies\": [3]\n    },\n    {\n      \"step\": 5,\n      \"title\": \"Review\",\n      \"description\": \"Self-review the changes for quality and ensure all requirements are met.\"\n    }\n  ],\n  \"estimatedDuration\": \"2-4 hours\"\n}\n</content>",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-llm-provider"
+          },
+          "warnings": [
+            "No exact recording found for prompt, falling back to pattern matching:\nHash: 20bf1c5963a22bca\nPreview: \"Implement the login page with tests....\""
+          ]
+        }
+      ],
+      "drift": [],
+      "summary": {
+        "totalCallSiteLookups": 0,
+        "driftedCalls": 0,
+        "driftRate": 0,
+        "overThreshold": false,
+        "fixtures": []
+      }
+    },
+    {
+      "id": "strict-miss",
+      "fixtures": [
+        {
+          "name": "one.json",
+          "record": {
+            "promptPreview": "Known prompt",
+            "model": "recorded-model",
+            "tokens": {
+              "input": 11,
+              "output": 22
+            },
+            "recordedAt": "2026-12-01T00:00:00.000Z",
+            "response": "only",
+            "promptHash": "1819f1018bde8392"
+          }
+        }
+      ],
+      "calls": [
+        {
+          "prompt": "Known prompt",
+          "result": {
+            "content": "only",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-llm-provider"
+          },
+          "warnings": []
+        },
+        {
+          "prompt": "Unknown prompt",
+          "reason": null,
+          "error_name": "MockLLMError",
+          "error": "No recording for prompt hash 893f5a1a00b101e9 and strict recordings are enabled.\nPreview: \"Unknown prompt...\"\nCapture this response or run without strict mode to fall back to patterns.",
+          "warnings": []
+        },
+        {
+          "prompt": "Unknown",
+          "callSite": {
+            "scenarioId": "smoke",
+            "stepId": "plan",
+            "callIndex": 0
+          },
+          "reason": null,
+          "error_name": "MockLLMError",
+          "error": "No recording for call site smoke/plan#0 and strict recordings are enabled.\nPreview: \"Unknown...\"\nCapture this response or run without strict mode to fall back to patterns.",
+          "warnings": []
+        }
+      ],
+      "drift": [],
+      "summary": {
+        "totalCallSiteLookups": 0,
+        "driftedCalls": 0,
+        "driftRate": 0,
+        "overThreshold": false,
+        "fixtures": []
+      }
+    },
+    {
+      "id": "no-patterns-miss",
+      "fixtures": [
+        {
+          "name": "one.json",
+          "record": {
+            "promptPreview": "Known prompt",
+            "model": "recorded-model",
+            "tokens": {
+              "input": 11,
+              "output": 22
+            },
+            "recordedAt": "2026-12-01T00:00:00.000Z",
+            "response": "only",
+            "promptHash": "1819f1018bde8392"
+          }
+        }
+      ],
+      "calls": [
+        {
+          "prompt": "Unknown prompt",
+          "reason": null,
+          "error_name": "MockLLMError",
+          "error": "No recorded response found for prompt hash: 893f5a1a00b101e9\nPrompt preview: \"Unknown prompt...\"\nAvailable recordings: 1\nHint: Add recordings or use 'pattern' strategy instead",
+          "warnings": []
+        },
+        {
+          "prompt": "Unknown",
+          "callSite": {
+            "scenarioId": "smoke",
+            "stepId": "plan",
+            "callIndex": 0
+          },
+          "reason": null,
+          "error_name": "MockLLMError",
+          "error": "No recorded response found for call site: smoke/plan#0\nPrompt preview: \"Unknown...\"\nAvailable recordings: 1\nHint: Add recordings or use 'pattern' strategy instead",
+          "warnings": []
+        }
+      ],
+      "drift": [],
+      "summary": {
+        "totalCallSiteLookups": 0,
+        "driftedCalls": 0,
+        "driftRate": 0,
+        "overThreshold": false,
+        "fixtures": []
+      }
+    },
+    {
+      "id": "call-site",
+      "fixtures": [
+        {
+          "name": "failure.json",
+          "record": {
+            "promptPreview": "Failure prompt",
+            "model": "recorded-model",
+            "tokens": {
+              "input": 11,
+              "output": 22
+            },
+            "recordedAt": "2026-12-01T00:00:00.000Z",
+            "response": "",
+            "callSite": {
+              "scenarioId": "smoke",
+              "stepId": "plan",
+              "callIndex": 1
+            },
+            "error": "rate limited upstream",
+            "promptHash": "24e46cda24ee9e21"
+          }
+        },
+        {
+          "name": "flow.json",
+          "record": {
+            "promptPreview": "Flow prompt",
+            "model": "recorded-model",
+            "tokens": {
+              "input": 11,
+              "output": 22
+            },
+            "recordedAt": "2026-12-01T00:00:00.000Z",
+            "response": "flow reply",
+            "callSite": {
+              "scenarioId": "smoke",
+              "stepId": "plan",
+              "flowStepId": "draft",
+              "callIndex": 0
+            },
+            "promptHash": "bb3d5876ecbd4c33"
+          }
+        },
+        {
+          "name": "site.json",
+          "record": {
+            "promptPreview": "Site prompt",
+            "model": "recorded-model",
+            "tokens": {
+              "input": 11,
+              "output": 22
+            },
+            "recordedAt": "2026-12-01T00:00:00.000Z",
+            "response": "site reply",
+            "callSite": {
+              "scenarioId": "smoke",
+              "stepId": "plan",
+              "callIndex": 0
+            },
+            "cost_usd": 0,
+            "promptHash": "057f1c3d6775454a"
+          }
+        },
+        {
+          "name": "tools.json",
+          "record": {
+            "promptPreview": "Tools prompt",
+            "model": "recorded-model",
+            "tokens": {
+              "input": 11,
+              "output": 22
+            },
+            "recordedAt": "2026-12-01T00:00:00.000Z",
+            "response": "with tools",
+            "callSite": {
+              "scenarioId": "smoke",
+              "stepId": "plan",
+              "callIndex": 2
+            },
+            "toolCalls": [
+              {
+                "id": "call-1",
+                "name": "read_file",
+                "input": {
+                  "path": "a.ts"
+                }
+              }
+            ],
+            "promptHash": "9ab28f694eddfcca"
+          }
+        }
+      ],
+      "calls": [
+        {
+          "prompt": "Site prompt",
+          "callSite": {
+            "scenarioId": "smoke",
+            "stepId": "plan",
+            "callIndex": 0
+          },
+          "result": {
+            "content": "site reply",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-llm-provider",
+            "cost_usd": 0
+          },
+          "warnings": []
+        },
+        {
+          "prompt": "Site prompt changed",
+          "callSite": {
+            "scenarioId": "smoke",
+            "stepId": "plan",
+            "callIndex": 0
+          },
+          "result": {
+            "content": "site reply",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-llm-provider",
+            "cost_usd": 0
+          },
+          "warnings": [
+            "Fixture drift at call site smoke/plan#0: the prompt hash changed from 057f1c3d6775454a to 0f228dd1d1a9c568. Replaying the recorded response — review whether it still represents the current prompt."
+          ]
+        },
+        {
+          "prompt": "Flow prompt",
+          "callSite": {
+            "scenarioId": "smoke",
+            "stepId": "plan",
+            "flowStepId": "draft",
+            "callIndex": 0
+          },
+          "result": {
+            "content": "flow reply",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-llm-provider"
+          },
+          "warnings": []
+        },
+        {
+          "prompt": "Failure prompt",
+          "callSite": {
+            "scenarioId": "smoke",
+            "stepId": "plan",
+            "callIndex": 1
+          },
+          "reason": null,
+          "error_name": "MockLLMError",
+          "error": "Recorded provider failure at call site smoke/plan#1: rate limited upstream",
+          "warnings": []
+        },
+        {
+          "prompt": "Tools prompt",
+          "callSite": {
+            "scenarioId": "smoke",
+            "stepId": "plan",
+            "callIndex": 2
+          },
+          "result": {
+            "content": "with tools",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-llm-provider"
+          },
+          "warnings": []
+        },
+        {
+          "prompt": "Implement it",
+          "callSite": {
+            "scenarioId": "smoke",
+            "stepId": "plan",
+            "callIndex": 9
+          },
+          "result": {
+            "content": "<thought>\nI need to analyze the request and create a plan for implementation.\n</thought>\n\n<content>\n{\n  \"subject\": \"Implementation Plan\",\n  \"description\": \"Based on the request, I will implement the required functionality with a structured approach.\",\n  \"steps\": [\n    {\n      \"step\": 1,\n      \"title\": \"Analyze Requirements\",\n      \"description\": \"Review the request and identify key requirements for the implementation.\"\n    },\n    {\n      \"step\": 2,\n      \"title\": \"Design Solution\",\n      \"description\": \"Create a technical design for the implementation, considering architecture and patterns.\"\n    },\n    {\n      \"step\": 3,\n      \"title\": \"Implement Code\",\n      \"description\": \"Write the necessary code changes to implement the feature.\",\n      \"tools\": [\"write_file\"]\n    },\n    {\n      \"step\": 4,\n      \"title\": \"Write Tests\",\n      \"description\": \"Add unit tests to verify the implementation works correctly.\",\n      \"tools\": [\"write_file\"],\n      \"dependencies\": [3]\n    },\n    {\n      \"step\": 5,\n      \"title\": \"Review\",\n      \"description\": \"Self-review the changes for quality and ensure all requirements are met.\"\n    }\n  ],\n  \"estimatedDuration\": \"2-4 hours\"\n}\n</content>",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-llm-provider"
+          },
+          "warnings": [
+            "No recording for call site smoke/plan#9, falling back to pattern matching."
+          ]
+        }
+      ],
+      "drift": [
+        {
+          "callSite": {
+            "scenarioId": "smoke",
+            "stepId": "plan",
+            "callIndex": 0
+          },
+          "expectedHash": "057f1c3d6775454a",
+          "actualHash": "0f228dd1d1a9c568"
+        }
+      ],
+      "summary": {
+        "totalCallSiteLookups": 5,
+        "driftedCalls": 1,
+        "driftRate": 0.2,
+        "overThreshold": false,
+        "fixtures": [
+          "smoke/plan#0"
+        ]
+      }
+    },
+    {
+      "id": "judge-contract",
+      "fixtures": [
+        {
+          "name": "judge-agent.json",
+          "record": {
+            "promptPreview": "Judge prompt",
+            "model": "recorded-model",
+            "tokens": {
+              "input": 11,
+              "output": 22
+            },
+            "recordedAt": "2026-12-01T00:00:00.000Z",
+            "response": "<content>not json</content>",
+            "callSite": {
+              "scenarioId": "smoke",
+              "stepId": "judge",
+              "callIndex": 1
+            },
+            "promptHash": "b84fcead96dbe838"
+          }
+        },
+        {
+          "name": "judge-ok.json",
+          "record": {
+            "promptPreview": "Judge prompt",
+            "model": "recorded-model",
+            "tokens": {
+              "input": 11,
+              "output": 22
+            },
+            "recordedAt": "2026-12-01T00:00:00.000Z",
+            "response": "{\"criteriaScores\":{\"accuracy\":{\"score\":0.9}},\"feedback\":\"ok\",\"suggestions\":[]}",
+            "callSite": {
+              "scenarioId": "smoke",
+              "stepId": "judge",
+              "callIndex": 0
+            },
+            "promptHash": "b84fcead96dbe838"
+          }
+        }
+      ],
+      "calls": [
+        {
+          "prompt": "Judge prompt",
+          "callSite": {
+            "scenarioId": "smoke",
+            "stepId": "judge",
+            "callIndex": 0
+          },
+          "contract": [
+            "accuracy"
+          ],
+          "result": {
+            "content": "{\"criteriaScores\":{\"accuracy\":{\"score\":0.9}},\"feedback\":\"ok\",\"suggestions\":[]}",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-llm-provider"
+          },
+          "warnings": []
+        },
+        {
+          "prompt": "Judge prompt",
+          "callSite": {
+            "scenarioId": "smoke",
+            "stepId": "judge",
+            "callIndex": 0
+          },
+          "contract": [
+            "accuracy",
+            "style"
+          ],
+          "reason": null,
+          "error_name": "MockLLMError",
+          "error": "Recording at call site smoke/judge#0 violates the judge contract: judge JSON is missing a requested criterion",
+          "warnings": []
+        },
+        {
+          "prompt": "Judge prompt",
+          "callSite": {
+            "scenarioId": "smoke",
+            "stepId": "judge",
+            "callIndex": 1
+          },
+          "contract": [
+            "accuracy"
+          ],
+          "reason": null,
+          "error_name": "MockLLMError",
+          "error": "Recording at call site smoke/judge#1 violates the judge contract: judge response must contain raw JSON",
+          "warnings": []
+        },
+        {
+          "prompt": "Judge prompt",
+          "callSite": {
+            "scenarioId": "smoke",
+            "stepId": "judge",
+            "callIndex": 1
+          },
+          "result": {
+            "content": "<content>not json</content>",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-llm-provider"
+          },
+          "warnings": []
+        }
+      ],
+      "drift": [],
+      "summary": {
+        "totalCallSiteLookups": 4,
+        "driftedCalls": 0,
+        "driftRate": 0,
+        "overThreshold": false,
+        "fixtures": []
+      }
+    },
+    {
+      "id": "input-expectations",
+      "fixtures": [
+        {
+          "name": "includes.json",
+          "record": {
+            "promptPreview": "Build the login page",
+            "model": "recorded-model",
+            "tokens": {
+              "input": 11,
+              "output": 22
+            },
+            "recordedAt": "2026-12-01T00:00:00.000Z",
+            "response": "includes ok",
+            "callSite": {
+              "scenarioId": "smoke",
+              "stepId": "expect",
+              "callIndex": 0
+            },
+            "expectedInput": {
+              "promptIncludes": [
+                "login"
+              ],
+              "promptExcludes": [
+                "password"
+              ]
+            },
+            "promptHash": "2e418007a78187ba"
+          }
+        },
+        {
+          "name": "parallel-off.json",
+          "record": {
+            "promptPreview": "Parallel turn",
+            "model": "recorded-model",
+            "tokens": {
+              "input": 11,
+              "output": 22
+            },
+            "recordedAt": "2026-12-01T00:00:00.000Z",
+            "response": "parallel forbidden",
+            "callSite": {
+              "scenarioId": "smoke",
+              "stepId": "expect",
+              "callIndex": 4
+            },
+            "expectedInput": {
+              "expectedParallelDisabled": false
+            },
+            "promptHash": "49e51ed6a6e5a073"
+          }
+        },
+        {
+          "name": "parallel-on.json",
+          "record": {
+            "promptPreview": "Parallel turn",
+            "model": "recorded-model",
+            "tokens": {
+              "input": 11,
+              "output": 22
+            },
+            "recordedAt": "2026-12-01T00:00:00.000Z",
+            "response": "parallel required",
+            "callSite": {
+              "scenarioId": "smoke",
+              "stepId": "expect",
+              "callIndex": 3
+            },
+            "expectedInput": {
+              "expectedParallelDisabled": true
+            },
+            "promptHash": "49e51ed6a6e5a073"
+          }
+        },
+        {
+          "name": "prior.json",
+          "record": {
+            "promptPreview": "Next turn",
+            "model": "recorded-model",
+            "tokens": {
+              "input": 11,
+              "output": 22
+            },
+            "recordedAt": "2026-12-01T00:00:00.000Z",
+            "response": "prior",
+            "callSite": {
+              "scenarioId": "smoke",
+              "stepId": "expect",
+              "callIndex": 1
+            },
+            "expectedInput": {
+              "priorTurnResultIncludes": [
+                "done"
+              ]
+            },
+            "promptHash": "bc87e56a1759f91f"
+          }
+        },
+        {
+          "name": "round.json",
+          "record": {
+            "promptPreview": "Round turn",
+            "model": "recorded-model",
+            "tokens": {
+              "input": 11,
+              "output": 22
+            },
+            "recordedAt": "2026-12-01T00:00:00.000Z",
+            "response": "round",
+            "callSite": {
+              "scenarioId": "smoke",
+              "stepId": "expect",
+              "callIndex": 2
+            },
+            "expectedInput": {
+              "priorRoundCalls": [
+                {
+                  "toolUseId": "t1",
+                  "index": 0,
+                  "toolName": "read_file",
+                  "input": {},
+                  "resultIncludes": "x"
+                }
+              ]
+            },
+            "promptHash": "6aa763ef0f02d09a"
+          }
+        }
+      ],
+      "calls": [
+        {
+          "prompt": "Build the login page",
+          "callSite": {
+            "scenarioId": "smoke",
+            "stepId": "expect",
+            "callIndex": 0
+          },
+          "result": {
+            "content": "includes ok",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-llm-provider"
+          },
+          "warnings": []
+        },
+        {
+          "prompt": "Build the signup page",
+          "callSite": {
+            "scenarioId": "smoke",
+            "stepId": "expect",
+            "callIndex": 0
+          },
+          "reason": null,
+          "error_name": "MockLLMError",
+          "error": "Fixture input expectation failed at call site smoke/expect#0: prompt does not include \"login\".",
+          "warnings": [
+            "Fixture drift at call site smoke/expect#0: the prompt hash changed from 2e418007a78187ba to f04b519680890c0f. Replaying the recorded response — review whether it still represents the current prompt."
+          ]
+        },
+        {
+          "prompt": "Build the login page with password",
+          "callSite": {
+            "scenarioId": "smoke",
+            "stepId": "expect",
+            "callIndex": 0
+          },
+          "reason": null,
+          "error_name": "MockLLMError",
+          "error": "Fixture input expectation failed at call site smoke/expect#0: prompt includes the excluded \"password\".",
+          "warnings": [
+            "Fixture drift at call site smoke/expect#0: the prompt hash changed from 2e418007a78187ba to 9bae045caefa58c7. Replaying the recorded response — review whether it still represents the current prompt."
+          ]
+        },
+        {
+          "prompt": "Next turn",
+          "callSite": {
+            "scenarioId": "smoke",
+            "stepId": "expect",
+            "callIndex": 1
+          },
+          "reason": null,
+          "error_name": "MockLLMError",
+          "error": "Fixture input expectation failed at call site smoke/expect#1: the call has no priorTurn tool result.",
+          "warnings": []
+        },
+        {
+          "prompt": "Round turn",
+          "callSite": {
+            "scenarioId": "smoke",
+            "stepId": "expect",
+            "callIndex": 2
+          },
+          "reason": null,
+          "error_name": "MockLLMError",
+          "error": "Fixture input expectation failed at call site smoke/expect#2: the call replays no round.",
+          "warnings": []
+        },
+        {
+          "prompt": "Parallel turn",
+          "callSite": {
+            "scenarioId": "smoke",
+            "stepId": "expect",
+            "callIndex": 3
+          },
+          "reason": null,
+          "error_name": "MockLLMError",
+          "error": "Fixture input expectation failed at call site smoke/expect#3: the request must disable parallel tool calls.",
+          "warnings": []
+        },
+        {
+          "prompt": "Parallel turn",
+          "callSite": {
+            "scenarioId": "smoke",
+            "stepId": "expect",
+            "callIndex": 4
+          },
+          "result": {
+            "content": "parallel forbidden",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-llm-provider"
+          },
+          "warnings": []
+        }
+      ],
+      "drift": [
+        {
+          "callSite": {
+            "scenarioId": "smoke",
+            "stepId": "expect",
+            "callIndex": 0
+          },
+          "expectedHash": "2e418007a78187ba",
+          "actualHash": "f04b519680890c0f"
+        },
+        {
+          "callSite": {
+            "scenarioId": "smoke",
+            "stepId": "expect",
+            "callIndex": 0
+          },
+          "expectedHash": "2e418007a78187ba",
+          "actualHash": "9bae045caefa58c7"
+        }
+      ],
+      "summary": {
+        "totalCallSiteLookups": 7,
+        "driftedCalls": 2,
+        "driftRate": 0.2857142857142857,
+        "overThreshold": true,
+        "fixtures": [
+          "smoke/expect#0",
+          "smoke/expect#0"
+        ]
+      }
+    },
+    {
+      "id": "duplicate-site-lenient",
+      "fixtures": [
+        {
+          "name": "a.json",
+          "record": {
+            "promptPreview": "Dup prompt",
+            "model": "recorded-model",
+            "tokens": {
+              "input": 11,
+              "output": 22
+            },
+            "recordedAt": "2026-12-01T00:00:00.000Z",
+            "response": "first",
+            "callSite": {
+              "scenarioId": "smoke",
+              "stepId": "plan",
+              "callIndex": 0
+            },
+            "promptHash": "7bad2ac52b0dc4c0"
+          }
+        },
+        {
+          "name": "b.json",
+          "record": {
+            "promptPreview": "Dup prompt",
+            "model": "recorded-model",
+            "tokens": {
+              "input": 11,
+              "output": 22
+            },
+            "recordedAt": "2026-12-01T00:00:00.000Z",
+            "response": "second",
+            "callSite": {
+              "scenarioId": "smoke",
+              "stepId": "plan",
+              "callIndex": 0
+            },
+            "promptHash": "7bad2ac52b0dc4c0"
+          }
+        }
+      ],
+      "calls": [
+        {
+          "prompt": "Dup prompt",
+          "callSite": {
+            "scenarioId": "smoke",
+            "stepId": "plan",
+            "callIndex": 0
+          },
+          "result": {
+            "content": "first",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-llm-provider"
+          },
+          "warnings": []
+        }
+      ],
+      "drift": [],
+      "summary": {
+        "totalCallSiteLookups": 1,
+        "driftedCalls": 0,
+        "driftRate": 0,
+        "overThreshold": false,
+        "fixtures": []
+      }
+    },
+    {
+      "id": "duplicate-site-strict",
+      "fixtures": [
+        {
+          "name": "a.json",
+          "record": {
+            "promptPreview": "Dup prompt",
+            "model": "recorded-model",
+            "tokens": {
+              "input": 11,
+              "output": 22
+            },
+            "recordedAt": "2026-12-01T00:00:00.000Z",
+            "response": "first",
+            "callSite": {
+              "scenarioId": "smoke",
+              "stepId": "plan",
+              "callIndex": 0
+            },
+            "promptHash": "7bad2ac52b0dc4c0"
+          }
+        },
+        {
+          "name": "b.json",
+          "record": {
+            "promptPreview": "Dup prompt",
+            "model": "recorded-model",
+            "tokens": {
+              "input": 11,
+              "output": 22
+            },
+            "recordedAt": "2026-12-01T00:00:00.000Z",
+            "response": "second",
+            "callSite": {
+              "scenarioId": "smoke",
+              "stepId": "plan",
+              "callIndex": 0
+            },
+            "promptHash": "7bad2ac52b0dc4c0"
+          }
+        }
+      ],
+      "construct": {
+        "reason": null,
+        "error_name": "MockLLMError",
+        "error": "Duplicate keyed recording for call site smoke/plan#0."
+      }
+    }
+  ],
+  "contract": [
+    {
+      "id": "valid",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\"}",
+      "valid": true
+    },
+    {
+      "id": "valid-full",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"callSite\":{\"scenarioId\":\"smoke\",\"stepId\":\"plan\",\"flowStepId\":\"draft\",\"callIndex\":0},\"cost_usd\":0.5,\"error\":\"boom\",\"toolCalls\":[{\"id\":\"c\",\"name\":\"n\",\"input\":{}}],\"capture\":{\"attempts\":2,\"failures\":[\"x\"]},\"expectedInput\":{\"promptIncludes\":[\"a\"],\"promptExcludes\":[\"b\"],\"priorTurnResultIncludes\":[\"c\"],\"priorTurnResultExcludes\":[\"d\"],\"priorRoundCalls\":[{\"toolUseId\":\"t\",\"index\":0,\"toolName\":\"n\",\"input\":{},\"resultIncludes\":\"r\"}],\"priorRoundArtifactIds\":[\"t\"],\"expectedParallelDisabled\":true}}",
+      "valid": true
+    },
+    {
+      "id": "null",
+      "raw": "null",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/null.json\": not a JSON object."
+    },
+    {
+      "id": "array",
+      "raw": "[]",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/array.json\": missing string field promptHash."
+    },
+    {
+      "id": "string",
+      "raw": "\"text\"",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/string.json\": not a JSON object."
+    },
+    {
+      "id": "missing-hash",
+      "raw": "{\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\"}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/missing-hash.json\": missing string field promptHash."
+    },
+    {
+      "id": "missing-preview",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\"}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/missing-preview.json\": missing string field promptPreview."
+    },
+    {
+      "id": "missing-response",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\"}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/missing-response.json\": missing string field response."
+    },
+    {
+      "id": "missing-recorded-at",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2}}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/missing-recorded-at.json\": missing string field recordedAt."
+    },
+    {
+      "id": "missing-model",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\"}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/missing-model.json\": missing string field model."
+    },
+    {
+      "id": "tokens-missing-output",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1},\"recordedAt\":\"2026-12-01T00:00:00.000Z\"}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/tokens-missing-output.json\": missing or malformed tokens: { input: number, output: number }."
+    },
+    {
+      "id": "tokens-string",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":\"1\",\"recordedAt\":\"2026-12-01T00:00:00.000Z\"}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/tokens-string.json\": missing or malformed tokens: { input: number, output: number }."
+    },
+    {
+      "id": "call-site-index-string",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"callSite\":{\"scenarioId\":\"s\",\"stepId\":\"t\",\"callIndex\":\"0\"}}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/call-site-index-string.json\": callSite is present but malformed — expected { scenarioId, stepId, callIndex, flowStepId? }."
+    },
+    {
+      "id": "call-site-flow-number",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"callSite\":{\"scenarioId\":\"smoke\",\"stepId\":\"plan\",\"callIndex\":0,\"flowStepId\":3}}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/call-site-flow-number.json\": callSite is present but malformed — expected { scenarioId, stepId, callIndex, flowStepId? }."
+    },
+    {
+      "id": "call-site-null",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"callSite\":null}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/call-site-null.json\": callSite is present but malformed — expected { scenarioId, stepId, callIndex, flowStepId? }."
+    },
+    {
+      "id": "error-empty",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"error\":\"\"}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/error-empty.json\": error must be a non-empty string when present."
+    },
+    {
+      "id": "error-number",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"error\":1}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/error-number.json\": error must be a non-empty string when present."
+    },
+    {
+      "id": "cost-negative",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"cost_usd\":-1}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/cost-negative.json\": cost_usd must be a finite non-negative number."
+    },
+    {
+      "id": "cost-string",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"cost_usd\":\"1\"}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/cost-string.json\": cost_usd must be a finite non-negative number."
+    },
+    {
+      "id": "tool-calls-object",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"toolCalls\":{}}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/tool-calls-object.json\": toolCalls is present but not an array."
+    },
+    {
+      "id": "tool-calls-malformed",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"toolCalls\":[{\"id\":\"c\",\"name\":\"n\"}]}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/tool-calls-malformed.json\": toolCalls[0] is malformed — expected { id: string, name: string, input: object }."
+    },
+    {
+      "id": "expected-input-array",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"expectedInput\":[]}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/expected-input-array.json\": expectedInput is present but not an object."
+    },
+    {
+      "id": "expected-input-unknown",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"expectedInput\":{\"other\":[]}}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/expected-input-unknown.json\": expectedInput has unknown field \"other\"."
+    },
+    {
+      "id": "expected-input-not-strings",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"expectedInput\":{\"promptIncludes\":[1]}}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/expected-input-not-strings.json\": expectedInput.promptIncludes must be an array of strings."
+    },
+    {
+      "id": "expected-parallel-string",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"expectedInput\":{\"expectedParallelDisabled\":\"yes\"}}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/expected-parallel-string.json\": expectedInput.expectedParallelDisabled must be a boolean."
+    },
+    {
+      "id": "round-calls-object",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"expectedInput\":{\"priorRoundCalls\":{}}}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/round-calls-object.json\": expectedInput.priorRoundCalls must be an array of round calls."
+    },
+    {
+      "id": "round-calls-negative-index",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"expectedInput\":{\"priorRoundCalls\":[{\"toolUseId\":\"t\",\"index\":-1,\"toolName\":\"n\",\"input\":{},\"resultIncludes\":\"\"}]}}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/round-calls-negative-index.json\": expectedInput.priorRoundCalls[0] needs toolUseId, index, toolName, input and resultIncludes."
+    },
+    {
+      "id": "extra-field",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"note\":\"kept\"}",
+      "valid": true
+    }
+  ],
+  "traced": {
+    "pattern": [
+      {
+        "action": "llm.call.started",
+        "target": "mock-pattern-mock-model",
+        "payload": {
+          "prompt_length": 36,
+          "model": "mock-pattern-mock-model",
+          "trace_id": "trace-1"
+        },
+        "traceId": "trace-1"
+      },
+      {
+        "action": "llm.call.completed",
+        "target": "mock-pattern-mock-model",
+        "payload": {
+          "duration_ms": 0,
+          "prompt_tokens": 100,
+          "completion_tokens": 200,
+          "total_tokens": 300,
+          "cache_read_tokens": 0,
+          "cache_creation_tokens": 0,
+          "cost_usd": 0,
+          "model": "mock-pattern-mock-model",
+          "trace_id": "trace-1"
+        },
+        "traceId": "trace-1",
+        "promptTokens": 100,
+        "completionTokens": 200
+      },
+      {
+        "action": "llm.usage",
+        "target": "mock-pattern-mock-model",
+        "payload": {
+          "provider": "mock-pattern-mock-model",
+          "model": "mock-model",
+          "input_tokens": 100,
+          "output_tokens": 200,
+          "total_tokens": 300,
+          "cost_status": "unknown"
+        },
+        "traceId": "trace-1"
+      }
+    ],
+    "recorded_cost": [
+      {
+        "action": "llm.call.started",
+        "target": "mock-recorded-mock-model",
+        "payload": {
+          "prompt_length": 13,
+          "model": "mock-recorded-mock-model",
+          "trace_id": "trace-1"
+        },
+        "traceId": "trace-1"
+      },
+      {
+        "action": "llm.call.completed",
+        "target": "mock-recorded-mock-model",
+        "payload": {
+          "duration_ms": 0,
+          "prompt_tokens": 100,
+          "completion_tokens": 200,
+          "total_tokens": 300,
+          "cache_read_tokens": 0,
+          "cache_creation_tokens": 0,
+          "cost_usd": 0.0123,
+          "model": "mock-recorded-mock-model",
+          "trace_id": "trace-1"
+        },
+        "traceId": "trace-1",
+        "promptTokens": 100,
+        "completionTokens": 200,
+        "costUsd": 0.0123
+      },
+      {
+        "action": "llm.usage",
+        "target": "mock-recorded-mock-model",
+        "payload": {
+          "provider": "mock-recorded-mock-model",
+          "model": "mock-model",
+          "input_tokens": 100,
+          "output_tokens": 200,
+          "total_tokens": 300,
+          "cost_usd": 0.0123
+        },
+        "traceId": "trace-1"
+      }
+    ],
+    "recorded_zero_cost": [
+      {
+        "action": "llm.call.started",
+        "target": "mock-recorded-mock-model",
+        "payload": {
+          "prompt_length": 13,
+          "model": "mock-recorded-mock-model",
+          "trace_id": "trace-1"
+        },
+        "traceId": "trace-1"
+      },
+      {
+        "action": "llm.call.completed",
+        "target": "mock-recorded-mock-model",
+        "payload": {
+          "duration_ms": 0,
+          "prompt_tokens": 100,
+          "completion_tokens": 200,
+          "total_tokens": 300,
+          "cache_read_tokens": 0,
+          "cache_creation_tokens": 0,
+          "cost_usd": 0,
+          "model": "mock-recorded-mock-model",
+          "trace_id": "trace-1"
+        },
+        "traceId": "trace-1",
+        "promptTokens": 100,
+        "completionTokens": 200,
+        "costUsd": 0
+      },
+      {
+        "action": "llm.usage",
+        "target": "mock-recorded-mock-model",
+        "payload": {
+          "provider": "mock-recorded-mock-model",
+          "model": "mock-model",
+          "input_tokens": 100,
+          "output_tokens": 200,
+          "total_tokens": 300,
+          "cost_usd": 0
+        },
+        "traceId": "trace-1"
+      }
+    ],
+    "recorded_no_cost": [
+      {
+        "action": "llm.call.started",
+        "target": "mock-recorded-mock-model",
+        "payload": {
+          "prompt_length": 13,
+          "model": "mock-recorded-mock-model",
+          "trace_id": "trace-1"
+        },
+        "traceId": "trace-1"
+      },
+      {
+        "action": "llm.call.completed",
+        "target": "mock-recorded-mock-model",
+        "payload": {
+          "duration_ms": 0,
+          "prompt_tokens": 100,
+          "completion_tokens": 200,
+          "total_tokens": 300,
+          "cache_read_tokens": 0,
+          "cache_creation_tokens": 0,
+          "cost_usd": 0,
+          "model": "mock-recorded-mock-model",
+          "trace_id": "trace-1"
+        },
+        "traceId": "trace-1",
+        "promptTokens": 100,
+        "completionTokens": 200
+      },
+      {
+        "action": "llm.usage",
+        "target": "mock-recorded-mock-model",
+        "payload": {
+          "provider": "mock-recorded-mock-model",
+          "model": "mock-model",
+          "input_tokens": 100,
+          "output_tokens": 200,
+          "total_tokens": 300,
+          "cost_status": "unknown"
+        },
+        "traceId": "trace-1"
+      }
+    ]
+  }
+}
