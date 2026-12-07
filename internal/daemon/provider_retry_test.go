@@ -478,3 +478,61 @@ func testMatrixWaitErrorStops(t *testing.T) {
 		t.Fatalf("wait failure sends = %d, want 1", sender.count())
 	}
 }
+
+// TestProviderRetryRecordNamesCause observes the provider.retry record for a rate limit and a pre-send dial failure.
+func TestProviderRetryRecordNamesCause(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		first     func() (daemon.ProviderHTTPResult, error)
+		wantCause string
+		notCause  string
+	}{
+		{
+			name: "status_429",
+			first: func() (daemon.ProviderHTTPResult, error) {
+				return daemon.ProviderHTTPResult{
+					StatusCode: providerTestStatusTooManyRequests, Stage: daemon.ProviderSendStagePostWrite,
+				}, nil
+			},
+			wantCause: `"cause":"status_429"`, notCause: string(daemon.ProviderSendStageDial),
+		},
+		{
+			name: "pre_send_dial",
+			first: func() (daemon.ProviderHTTPResult, error) {
+				return daemon.ProviderHTTPResult{}, &daemon.ProviderSendError{
+					Reason: leaf.ProviderErrorReason, Stage: daemon.ProviderSendStageDial,
+				}
+			},
+			wantCause: `"cause":"` + string(daemon.ProviderSendStageDial) + `"`, notCause: "status_429",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			logs := &logBuffer{}
+			sender := &fakeProviderSender{
+				onSend: func(_ context.Context, permit broker.EgressPermit) (daemon.ProviderHTTPResult, error) {
+					if permit.Ordinal() == 1 {
+						return tc.first()
+					}
+					return successHTTPResult(), nil
+				},
+			}
+			cfg := validProviderConfig(&providerTestJournal{}, sender, logs)
+			cfg.Wait = (&recordedWait{}).wait
+			cfg.Jitter = func() float64 { return 0 }
+			pb, err := daemon.NewProviderBroker(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = pb.Complete(context.Background(), sampleAdmittedCall()); err != nil {
+				t.Fatalf("Complete: %v", err)
+			}
+			text := logs.String()
+			if !strings.Contains(text, `"msg":"provider.retry"`) || !strings.Contains(text, tc.wantCause) ||
+				strings.Contains(text, tc.notCause) {
+				t.Fatalf("provider.retry record does not name cause %s: %s", tc.wantCause, text)
+			}
+		})
+	}
+}

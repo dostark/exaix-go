@@ -211,7 +211,7 @@ func defaultConfig() Config {
 		Portals:          []PortalPermissions{},
 		AIEndpoints:      map[string]string{},
 		AIRetry:          defaultAIRetryConfig(),
-		AITimeout:        AITimeoutConfig{DefaultMs: defaultAITimeoutMs},
+		AITimeout:        AITimeoutConfig{DefaultMs: DefaultAITimeoutMs},
 		MCPDefaults:      MCPDefaultsConfig{AgentRole: defaultMCPAgentRole},
 		QualityGate:      defaultQualityGateConfig(),
 		Amendment:        defaultAmendmentConfig(),

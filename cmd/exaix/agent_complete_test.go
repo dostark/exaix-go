@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -119,5 +120,21 @@ func assertAgentCompletionStage(t *testing.T, stage, prompt string, handler *com
 	asset := handler.reports[0].Assets[0]
 	if asset.Path != attempt.CompletionPromptPath || asset.SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(prompt))) {
 		t.Fatalf("reported asset = %+v", asset)
+	}
+}
+
+// TestAgentCompleteRejectsInvalidBudget refuses a budget outside the attempt timeout range before any exchange.
+func TestAgentCompleteRejectsInvalidBudget(t *testing.T) {
+	t.Setenv(attempt.EnvAttemptToken, strings.Repeat("a", 64))
+	tooLarge := strconv.FormatInt(attempt.MaxAttemptTimeout.Milliseconds()+1, 10)
+	for _, budget := range []string{"0", "-1", tooLarge, "", "soon"} {
+		t.Run("budget_"+budget, func(t *testing.T) {
+			t.Setenv(attempt.EnvCompletionTimeoutMS, budget)
+			var stderr strings.Builder
+			code := runAgentComplete(t.Context(), agentCompletePaths{readOnly: func() bool { return true }}, &stderr)
+			if code != exitFailure || !strings.Contains(stderr.String(), agentCompleteBudgetInvalid) {
+				t.Fatalf("budget %q = %d, %q", budget, code, stderr.String())
+			}
+		})
 	}
 }

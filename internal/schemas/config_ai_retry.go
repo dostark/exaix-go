@@ -6,25 +6,31 @@ import (
 )
 
 const (
-	keyRetryMaxAttempts           = "max_attempts"
-	keyBackoffBaseMs              = "backoff_base_ms"
-	keyTimeoutPerRequestMs        = "timeout_per_request_ms"
-	keyRetryAfterMaxMs            = "retry_after_max_ms"
-	keyDefaultMs                  = "default_ms"
-	defaultAIRetryMaxAttempts     = 3
-	minAIRetryMaxAttempts         = 1
-	maxAIRetryMaxAttempts         = 10
-	defaultAIRetryBackoffBaseMs   = 1000
-	minAIRetryBackoffBaseMs       = 100
-	maxAIRetryBackoffBaseMs       = 10000
-	defaultAIRetryTimeoutPerReqMs = 30000
-	minAIRetryTimeoutPerReqMs     = 1000
-	maxAIRetryTimeoutPerReqMs     = 300000
-	defaultAIRetryAfterMaxMs      = 60000
-	minAIRetryAfterMaxMs          = 1000
-	maxAIRetryAfterMaxMs          = 3600000
-	minAITimeoutMs                = 1000
-	maxAITimeoutMs                = 300000
+	keyRetryMaxAttempts    = "max_attempts"
+	keyBackoffBaseMs       = "backoff_base_ms"
+	keyTimeoutPerRequestMs = "timeout_per_request_ms"
+	keyRetryAfterMaxMs     = "retry_after_max_ms"
+	keyDefaultMs           = "default_ms"
+)
+
+// Defaults and accepted ranges of the [ai_retry] and [ai_timeout] settings and of ai.timeout_ms.
+// The decoder enforces the ranges. Consumers read the same values.
+const (
+	DefaultAIRetryMaxAttempts     = 3
+	MinAIRetryMaxAttempts         = 1
+	MaxAIRetryMaxAttempts         = 10
+	DefaultAIRetryBackoffBaseMs   = 1000
+	MinAIRetryBackoffBaseMs       = 100
+	MaxAIRetryBackoffBaseMs       = 10000
+	DefaultAIRetryTimeoutPerReqMs = 30000
+	MinAIRetryTimeoutPerReqMs     = 1000
+	MaxAIRetryTimeoutPerReqMs     = 300000
+	DefaultAIRetryAfterMaxMs      = 60000
+	MinAIRetryAfterMaxMs          = 1000
+	MaxAIRetryAfterMaxMs          = 3600000
+	DefaultAITimeoutMs            = 30000.0
+	MinAITimeoutMs                = 1000
+	MaxAITimeoutMs                = 300000
 )
 
 // AIRetryProviderOverride holds one [ai_retry.providers.<name>] entry. Both limits are required.
@@ -50,8 +56,8 @@ type AITimeoutConfig struct {
 
 func defaultAIRetryConfig() AIRetryConfig {
 	return AIRetryConfig{
-		MaxAttempts: defaultAIRetryMaxAttempts, BackoffBaseMs: defaultAIRetryBackoffBaseMs,
-		TimeoutPerRequestMs: defaultAIRetryTimeoutPerReqMs, RetryAfterMaxMs: defaultAIRetryAfterMaxMs,
+		MaxAttempts: DefaultAIRetryMaxAttempts, BackoffBaseMs: DefaultAIRetryBackoffBaseMs,
+		TimeoutPerRequestMs: DefaultAIRetryTimeoutPerReqMs, RetryAfterMaxMs: DefaultAIRetryAfterMaxMs,
 	}
 }
 
@@ -66,18 +72,18 @@ func decodeAIRetryConfig(val Value, out AIRetryConfig, base Path, issues []Issue
 	}
 	out.MaxAttempts, issues = optionalFloatDefault(
 		kept, keyRetryMaxAttempts, out.MaxAttempts,
-		rangeFloat(minAIRetryMaxAttempts, maxAIRetryMaxAttempts), base, issues,
+		rangeFloat(MinAIRetryMaxAttempts, MaxAIRetryMaxAttempts), base, issues,
 	)
 	out.BackoffBaseMs, issues = optionalFloatDefault(
-		kept, keyBackoffBaseMs, out.BackoffBaseMs, rangeFloat(minAIRetryBackoffBaseMs, maxAIRetryBackoffBaseMs),
+		kept, keyBackoffBaseMs, out.BackoffBaseMs, rangeFloat(MinAIRetryBackoffBaseMs, MaxAIRetryBackoffBaseMs),
 		base, issues,
 	)
 	out.TimeoutPerRequestMs, issues = optionalFloatDefault(
 		kept, keyTimeoutPerRequestMs, out.TimeoutPerRequestMs,
-		rangeFloat(minAIRetryTimeoutPerReqMs, maxAIRetryTimeoutPerReqMs), base, issues,
+		rangeFloat(MinAIRetryTimeoutPerReqMs, MaxAIRetryTimeoutPerReqMs), base, issues,
 	)
 	out.RetryAfterMaxMs, issues = optionalFloatDefault(
-		kept, keyRetryAfterMaxMs, out.RetryAfterMaxMs, rangeFloat(minAIRetryAfterMaxMs, maxAIRetryAfterMaxMs),
+		kept, keyRetryAfterMaxMs, out.RetryAfterMaxMs, rangeFloat(MinAIRetryAfterMaxMs, MaxAIRetryAfterMaxMs),
 		base, issues,
 	)
 	if pv, ok := kept[keyProviders]; ok {
@@ -103,10 +109,10 @@ func decodeAIRetryProviders(
 		}
 		var entry AIRetryProviderOverride
 		entry.MaxAttempts, issues = requireFloatBounded(
-			kept, keyRetryMaxAttempts, rangeFloat(minAIRetryMaxAttempts, maxAIRetryMaxAttempts), entryBase, issues,
+			kept, keyRetryMaxAttempts, rangeFloat(MinAIRetryMaxAttempts, MaxAIRetryMaxAttempts), entryBase, issues,
 		)
 		entry.BackoffBaseMs, issues = requireFloatBounded(
-			kept, keyBackoffBaseMs, rangeFloat(minAIRetryBackoffBaseMs, maxAIRetryBackoffBaseMs), entryBase, issues,
+			kept, keyBackoffBaseMs, rangeFloat(MinAIRetryBackoffBaseMs, MaxAIRetryBackoffBaseMs), entryBase, issues,
 		)
 		out[name] = entry
 	}
@@ -119,7 +125,7 @@ func decodeAITimeoutConfig(val Value, out AITimeoutConfig, base Path, issues []I
 	if val.Kind != KindMap {
 		return out, issues
 	}
-	bounds := rangeFloat(minAITimeoutMs, maxAITimeoutMs)
+	bounds := rangeFloat(MinAITimeoutMs, MaxAITimeoutMs)
 	out.DefaultMs, issues = optionalFloatDefault(kept, keyDefaultMs, out.DefaultMs, bounds, base, issues)
 	pv, ok := kept[keyProviders]
 	if !ok {

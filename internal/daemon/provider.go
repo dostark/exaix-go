@@ -245,10 +245,10 @@ func (b *providerBroker) executeWithRetries(
 		httpRes, sendErr := b.cfg.Sender.Send(sendCtx, current)
 		sendCancel()
 
-		retryAfter, retryable := retryableSendFailure(httpRes, sendErr)
+		retryAfter, cause, retryable := retryableSendFailure(httpRes, sendErr)
 		if retryable && ordinal < settings.maxAttempts && ctx.Err() == nil {
-			delay := settings.nextDelay(ordinal, b.cfg.Jitter(), retryAfter)
-			if err := b.waitBeforeRetry(ctx, call, current, route, startedAt, delay); err != nil {
+			retry := retryStep{delay: settings.nextDelay(ordinal, b.cfg.Jitter(), retryAfter), cause: cause}
+			if err := b.waitBeforeRetry(ctx, call, current, route, startedAt, retry); err != nil {
 				return attempt.ProviderCompletion{}, err
 			}
 			continue

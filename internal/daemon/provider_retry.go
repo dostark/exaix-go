@@ -14,22 +14,19 @@ import (
 )
 
 const (
-	recordProviderRetry          = "provider.retry"
-	fieldProviderDelayMs         = "delay_ms"
-	httpStatusTooManyRequests    = 429
-	defaultProviderMaxAttempts   = 3
-	minProviderMaxAttempts       = 1
-	maxProviderMaxAttempts       = 10
-	defaultProviderBackoffBaseMs = 1000.0
-	minProviderBackoffBaseMs     = 100.0
-	maxProviderBackoffBaseMs     = 10000.0
-	defaultProviderTimeoutMs     = 30000.0
-	maxProviderTimeoutMs         = 300000.0
-	defaultProviderRetryAfterMs  = 60000.0
-	minProviderRetryAfterMs      = 1000.0
-	maxProviderRetryAfterMs      = 3600000.0
-	minWholeMilliseconds         = 1.0
+	recordProviderRetry       = "provider.retry"
+	fieldProviderDelayMs      = "delay_ms"
+	fieldProviderRetryCause   = "cause"
+	retryCauseStatus429       = "status_429"
+	httpStatusTooManyRequests = 429
+	minWholeMilliseconds      = 1.0
 )
+
+// retryStep is the delay before the next send and the fixed cause of the retry.
+type retryStep struct {
+	delay time.Duration
+	cause string
+}
 
 type providerRetrySettings struct {
 	maxAttempts    int
@@ -40,20 +37,27 @@ type providerRetrySettings struct {
 
 func resolveProviderRetrySettings(cfg schemas.Config) providerRetrySettings {
 	maxAttempts := floorBoundedInt(
-		cfg.AIRetry.MaxAttempts, minProviderMaxAttempts, maxProviderMaxAttempts, defaultProviderMaxAttempts,
+		cfg.AIRetry.MaxAttempts,
+		schemas.MinAIRetryMaxAttempts, schemas.MaxAIRetryMaxAttempts, schemas.DefaultAIRetryMaxAttempts,
 	)
 	backoffBase := floorBoundedMs(
-		cfg.AIRetry.BackoffBaseMs, minProviderBackoffBaseMs, maxProviderBackoffBaseMs, defaultProviderBackoffBaseMs,
+		cfg.AIRetry.BackoffBaseMs,
+		schemas.MinAIRetryBackoffBaseMs, schemas.MaxAIRetryBackoffBaseMs, schemas.DefaultAIRetryBackoffBaseMs,
 	)
 	if ovr, ok := cfg.AIRetry.Providers[string(leaf.ProviderOpenAIChat)]; ok {
-		maxAttempts = floorBoundedInt(ovr.MaxAttempts, minProviderMaxAttempts, maxProviderMaxAttempts, maxAttempts)
-		backoffBase = floorBoundedMs(ovr.BackoffBaseMs, minProviderBackoffBaseMs, maxProviderBackoffBaseMs, backoffBase)
+		maxAttempts = floorBoundedInt(
+			ovr.MaxAttempts, schemas.MinAIRetryMaxAttempts, schemas.MaxAIRetryMaxAttempts, maxAttempts,
+		)
+		backoffBase = floorBoundedMs(
+			ovr.BackoffBaseMs, schemas.MinAIRetryBackoffBaseMs, schemas.MaxAIRetryBackoffBaseMs, backoffBase,
+		)
 	}
 	policy := l0.CreateLLMRetryPolicy()
 	policy.InitialDelayMs = backoffBase
 
 	retryAfterMs := floorBoundedMs(
-		cfg.AIRetry.RetryAfterMaxMs, minProviderRetryAfterMs, maxProviderRetryAfterMs, defaultProviderRetryAfterMs,
+		cfg.AIRetry.RetryAfterMaxMs,
+		schemas.MinAIRetryAfterMaxMs, schemas.MaxAIRetryAfterMaxMs, schemas.DefaultAIRetryAfterMaxMs,
 	)
 	return providerRetrySettings{
 		maxAttempts:    maxAttempts,
@@ -64,15 +68,19 @@ func resolveProviderRetrySettings(cfg schemas.Config) providerRetrySettings {
 }
 
 func resolveProviderRequestTimeout(cfg schemas.Config) time.Duration {
-	perReqMs := clampOptionalTimeoutMs(cfg.AIRetry.TimeoutPerRequestMs, defaultProviderTimeoutMs)
-	providerTimeoutMs := clampOptionalTimeoutMs(cfg.AITimeout.DefaultMs, defaultProviderTimeoutMs)
+	perReqMs := clampOptionalTimeoutMs(
+		cfg.AIRetry.TimeoutPerRequestMs, schemas.MaxAIRetryTimeoutPerReqMs, schemas.DefaultAIRetryTimeoutPerReqMs,
+	)
+	providerTimeoutMs := clampOptionalTimeoutMs(
+		cfg.AITimeout.DefaultMs, schemas.MaxAITimeoutMs, schemas.DefaultAITimeoutMs,
+	)
 	if specific, ok := cfg.AITimeout.Providers[string(leaf.ProviderOpenAIChat)]; ok && specific > 0 {
-		providerTimeoutMs = clampOptionalTimeoutMs(specific, providerTimeoutMs)
+		providerTimeoutMs = clampOptionalTimeoutMs(specific, schemas.MaxAITimeoutMs, providerTimeoutMs)
 	}
 	bestMs := math.Min(perReqMs, providerTimeoutMs)
 	if cfg.AI != nil && cfg.AI.TimeoutMs.IsSet() && cfg.AI.TimeoutMs.Value > 0 &&
 		!math.IsNaN(cfg.AI.TimeoutMs.Value) && !math.IsInf(cfg.AI.TimeoutMs.Value, 0) {
-		clamped := math.Min(cfg.AI.TimeoutMs.Value, maxProviderTimeoutMs)
+		clamped := math.Min(cfg.AI.TimeoutMs.Value, schemas.MaxAITimeoutMs)
 		floored := math.Floor(clamped)
 		if floored >= minWholeMilliseconds && floored < bestMs {
 			bestMs = floored
@@ -81,11 +89,11 @@ func resolveProviderRequestTimeout(cfg schemas.Config) time.Duration {
 	return time.Duration(int64(bestMs)) * time.Millisecond
 }
 
-func clampOptionalTimeoutMs(raw, fallback float64) float64 {
+func clampOptionalTimeoutMs(raw, maxMs, fallback float64) float64 {
 	if raw <= 0 || math.IsNaN(raw) || math.IsInf(raw, 0) {
 		return fallback
 	}
-	floored := math.Floor(math.Min(raw, maxProviderTimeoutMs))
+	floored := math.Floor(math.Min(raw, maxMs))
 	if floored < minWholeMilliseconds {
 		return fallback
 	}
@@ -126,17 +134,19 @@ func (s providerRetrySettings) nextDelay(ordinal int, jitterSample float64, retr
 	return delay
 }
 
-func retryableSendFailure(httpRes ProviderHTTPResult, sendErr error) (time.Duration, bool) {
+// retryableSendFailure returns the Retry-After delay, the retry cause and whether the send may be retried.
+func retryableSendFailure(httpRes ProviderHTTPResult, sendErr error) (time.Duration, string, bool) {
 	if sendErr == nil {
 		if httpRes.StatusCode == httpStatusTooManyRequests {
-			return httpRes.RetryAfter, true
+			return httpRes.RetryAfter, retryCauseStatus429, true
 		}
-		return 0, false
+		return 0, "", false
 	}
-	if sErr, ok := errors.AsType[*ProviderSendError](sendErr); ok {
-		return 0, !sErr.WriteMayHaveBegun && sErr.Stage == ProviderSendStageDial
+	if sErr, ok := errors.AsType[*ProviderSendError](sendErr); ok &&
+		!sErr.WriteMayHaveBegun && sErr.Stage == ProviderSendStageDial {
+		return 0, string(ProviderSendStageDial), true
 	}
-	return 0, false
+	return 0, "", false
 }
 
 func (b *providerBroker) prepareRetryOrdinal(
@@ -203,7 +213,7 @@ func (b *providerBroker) waitBeforeRetry(
 	permit broker.EgressPermit,
 	route l0.CompatibleRoute,
 	startedAt time.Time,
-	delay time.Duration,
+	retry retryStep,
 ) error {
 	b.cfg.Logger.Warn(
 		recordProviderRetry,
@@ -211,9 +221,10 @@ func (b *providerBroker) waitBeforeRetry(
 		fieldTraceID, call.TraceID,
 		fieldProviderOrdinal, permit.Ordinal(),
 		fieldReason, string(leaf.ProviderErrorReason),
-		fieldProviderDelayMs, delay.Milliseconds(),
+		fieldProviderRetryCause, retry.cause,
+		fieldProviderDelayMs, retry.delay.Milliseconds(),
 	)
-	waitErr := b.cfg.Wait(ctx, delay)
+	waitErr := b.cfg.Wait(ctx, retry.delay)
 	if ctx.Err() != nil || errors.Is(waitErr, context.Canceled) || errors.Is(waitErr, context.DeadlineExceeded) {
 		return b.recordTerminalFailure(ctx, call, permit, route, startedAt, leaf.ProviderCancelled)
 	}

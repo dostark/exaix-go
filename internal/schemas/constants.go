@@ -259,8 +259,6 @@ const (
 	// Other.
 	// Blueprints.
 	maxBlueprintNameLength = 100
-
-	defaultAITimeoutMs = 30000.0
 )
 
 // Constants shared by two or more files in this package. See docs/style.md.

@@ -64,8 +64,8 @@ func assertProviderValues(t *testing.T, cfg Config) {
 		t.Errorf("provider budgets = %v, want %v", cfg.ProviderStrategy.Budgets, wantBudgets)
 	}
 	wantRetry := AIRetryConfig{
-		MaxAttempts: 4, BackoffBaseMs: defaultAIRetryBackoffBaseMs,
-		TimeoutPerRequestMs: defaultAIRetryTimeoutPerReqMs, RetryAfterMaxMs: defaultAIRetryAfterMaxMs,
+		MaxAttempts: 4, BackoffBaseMs: DefaultAIRetryBackoffBaseMs,
+		TimeoutPerRequestMs: DefaultAIRetryTimeoutPerReqMs, RetryAfterMaxMs: DefaultAIRetryAfterMaxMs,
 		Providers: map[string]AIRetryProviderOverride{"openai": {MaxAttempts: 2, BackoffBaseMs: 500}},
 	}
 	if !reflect.DeepEqual(cfg.AIRetry, wantRetry) {

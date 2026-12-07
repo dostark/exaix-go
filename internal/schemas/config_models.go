@@ -53,12 +53,12 @@ func defaultModelEntries() map[string]NamedModelConfig {
 		keyDefaultSlot: {
 			Provider:  string(leaf.ProviderGoogle),
 			Model:     defaultFastModelName,
-			TimeoutMs: Set(defaultAITimeoutMs),
+			TimeoutMs: Set(DefaultAITimeoutMs),
 		},
 		keyFastSlot: {
 			Provider:  string(leaf.ProviderGoogle),
 			Model:     defaultFastModelName,
-			TimeoutMs: Set(defaultAITimeoutMs),
+			TimeoutMs: Set(DefaultAITimeoutMs),
 		},
 		keyLocalSlot: {
 			Provider:  string(leaf.ProviderOllama),
