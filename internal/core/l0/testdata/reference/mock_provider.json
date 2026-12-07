@@ -260,6 +260,202 @@
         "provider": "mock-pattern-mock-model"
       },
       "warnings": []
+    },
+    {
+      "prompt": "SIMULATE_DRIFT_TRIGGER only.",
+      "result": {
+        "content": "<thought>\nI see the drift instructions in the planning phase. I will pass them to the execution phase.\n</thought>\n\n<content>\n{\n  \"subject\": \"Implementation Plan\",\n  \"description\": \"Based on the request, I will implement the required functionality with a structured approach. SIMULATE_DRIFT_TRIGGER\",\n  \"steps\": [\n    {\n      \"step\": 1,\n      \"title\": \"Analyze Requirements\",\n      \"description\": \"Review the request and identify key requirements. SIMULATE_DRIFT_TRIGGER\"\n    },\n    {\n      \"step\": 2,\n      \"title\": \"Implement Code\",\n      \"description\": \"Write the necessary code changes. SIMULATE_DRIFT_TRIGGER\",\n      \"tools\": [\"write_file\"]\n    }\n  ],\n  \"estimatedDuration\": \"2-4 hours\",\n  \"risks\": []\n}\n</content>",
+        "usage": {
+          "promptTokens": 100,
+          "completionTokens": 200,
+          "totalTokens": 300
+        },
+        "model": "mock-model",
+        "provider": "mock-pattern-mock-model"
+      },
+      "warnings": []
+    },
+    {
+      "prompt": "Please Verify The Fix.",
+      "result": {
+        "content": "<thought>\nI see the drift instructions in the planning phase. I will pass them to the execution phase.\n</thought>\n\n<content>\n{\n  \"subject\": \"Implementation Plan\",\n  \"description\": \"Based on the request, I will implement the required functionality with a structured approach. SIMULATE_DRIFT_TRIGGER\",\n  \"steps\": [\n    {\n      \"step\": 1,\n      \"title\": \"Analyze Requirements\",\n      \"description\": \"Review the request and identify key requirements. SIMULATE_DRIFT_TRIGGER\"\n    },\n    {\n      \"step\": 2,\n      \"title\": \"Implement Code\",\n      \"description\": \"Write the necessary code changes. SIMULATE_DRIFT_TRIGGER\",\n      \"tools\": [\"write_file\"]\n    }\n  ],\n  \"estimatedDuration\": \"2-4 hours\",\n  \"risks\": []\n}\n</content>",
+        "usage": {
+          "promptTokens": 100,
+          "completionTokens": 200,
+          "totalTokens": 300
+        },
+        "model": "mock-model",
+        "provider": "mock-pattern-mock-model"
+      },
+      "warnings": []
+    },
+    {
+      "prompt": "Performing step 3: write the file.",
+      "result": {
+        "content": "<thought>\nI will implement this step by creating or modifying the necessary files.\n</thought>\n\n<actions>\n[\n  {\n    \"tool\": \"write_file\",\n    \"params\": {\n      \"path\": \"src/utils.ts\",\n      \"content\": \"// Mock implementation\\nexport function helloWorld(): string {\\n  return 'Hello, World!';\\n}\\n\"\n    }\n  }\n]\n</actions>",
+        "usage": {
+          "promptTokens": 100,
+          "completionTokens": 200,
+          "totalTokens": 300
+        },
+        "model": "mock-model",
+        "provider": "mock-pattern-mock-model"
+      },
+      "warnings": []
+    },
+    {
+      "prompt": "Performing step 3: review the module.",
+      "result": {
+        "content": "<thought>\nI will read the relevant files to understand the current implementation.\n</thought>\n\n<actions>\n[\n  {\n    \"tool\": \"read_file\",\n    \"params\": {\n      \"path\": \"src/index.ts\"\n    }\n  }\n]\n</actions>",
+        "usage": {
+          "promptTokens": 100,
+          "completionTokens": 200,
+          "totalTokens": 300
+        },
+        "model": "mock-model",
+        "provider": "mock-pattern-mock-model"
+      },
+      "warnings": []
+    },
+    {
+      "prompt": "AGENT ROLE: coder, AVAILABLE TOOLS: none. Performing step 1.",
+      "result": {
+        "content": "THOUGHT: Completed the step successfully with high confidence. The implementation is correct and verified.\nSTATUS: COMPLETE\nSUMMARY: Completed the step successfully with high confidence. The implementation is correct and verified.",
+        "usage": {
+          "promptTokens": 100,
+          "completionTokens": 200,
+          "totalTokens": 300
+        },
+        "model": "mock-model",
+        "provider": "mock-pattern-mock-model"
+      },
+      "warnings": []
+    },
+    {
+      "prompt": "notes\rAVAILABLE TOOLS: read_file",
+      "result": {
+        "content": "THOUGHT: Completed the step successfully with high confidence. The implementation is correct and verified.\nSTATUS: COMPLETE\nSUMMARY: Completed the step successfully with high confidence. The implementation is correct and verified.",
+        "usage": {
+          "promptTokens": 100,
+          "completionTokens": 200,
+          "totalTokens": 300
+        },
+        "model": "mock-model",
+        "provider": "mock-pattern-mock-model"
+      },
+      "warnings": []
+    },
+    {
+      "prompt": "notes AVAILABLE TOOLS: read_file",
+      "result": {
+        "content": "THOUGHT: Completed the step successfully with high confidence. The implementation is correct and verified.\nSTATUS: COMPLETE\nSUMMARY: Completed the step successfully with high confidence. The implementation is correct and verified.",
+        "usage": {
+          "promptTokens": 100,
+          "completionTokens": 200,
+          "totalTokens": 300
+        },
+        "model": "mock-model",
+        "provider": "mock-pattern-mock-model"
+      },
+      "warnings": []
+    },
+    {
+      "prompt": "## Step 2\nwork",
+      "result": {
+        "content": "<thought>\nI will address this step and produce output the next step can consume.\n</thought>\n\n<content>\n{\n  \"subject\": \"Flow Step Output\",\n  \"description\": \"Structured output for this flow step, suitable as input to the next step.\",\n  \"steps\": [\n    {\n      \"step\": 1,\n      \"title\": \"Address the step's objective\",\n      \"description\": \"Work through what this step was asked to produce, using the prior step's output as context.\"\n    },\n    {\n      \"step\": 2,\n      \"title\": \"Hand off\",\n      \"description\": \"Summarise the result so the next step in the flow can build on it.\"\n    }\n  ]\n}\n</content>",
+        "usage": {
+          "promptTokens": 100,
+          "completionTokens": 200,
+          "totalTokens": 300
+        },
+        "model": "mock-model",
+        "provider": "mock-pattern-mock-model"
+      },
+      "warnings": []
+    },
+    {
+      "prompt": "intro ## Step 3\nwork",
+      "result": {
+        "content": "<thought>\nI will address this step and produce output the next step can consume.\n</thought>\n\n<content>\n{\n  \"subject\": \"Flow Step Output\",\n  \"description\": \"Structured output for this flow step, suitable as input to the next step.\",\n  \"steps\": [\n    {\n      \"step\": 1,\n      \"title\": \"Address the step's objective\",\n      \"description\": \"Work through what this step was asked to produce, using the prior step's output as context.\"\n    },\n    {\n      \"step\": 2,\n      \"title\": \"Hand off\",\n      \"description\": \"Summarise the result so the next step in the flow can build on it.\"\n    }\n  ]\n}\n</content>",
+        "usage": {
+          "promptTokens": 100,
+          "completionTokens": 200,
+          "totalTokens": 300
+        },
+        "model": "mock-model",
+        "provider": "mock-pattern-mock-model"
+      },
+      "warnings": []
+    },
+    {
+      "prompt": "Current Step: 1\n## Step 1\nwork",
+      "result": {
+        "content": "<thought>\nI will execute this step according to the plan.\n</thought>\n\n<actions>\n[\n  {\n    \"tool\": \"write_file\",\n    \"params\": {\n      \"path\": \"src/output.txt\",\n      \"content\": \"Step completed successfully\"\n    }\n  }\n]\n</actions>",
+        "usage": {
+          "promptTokens": 100,
+          "completionTokens": 200,
+          "totalTokens": 300
+        },
+        "model": "mock-model",
+        "provider": "mock-pattern-mock-model"
+      },
+      "warnings": []
+    },
+    {
+      "prompt": "PLEASE FIX THE BUG.",
+      "result": {
+        "content": "<thought>\nI need to investigate and fix the reported issue.\n</thought>\n\n<content>\n{\n  \"subject\": \"Bug Fix Plan\",\n  \"description\": \"I will investigate and fix the reported issue systematically.\",\n  \"steps\": [\n    {\n      \"step\": 1,\n      \"title\": \"Reproduce Issue\",\n      \"description\": \"Verify the bug exists and understand the exact conditions that trigger it.\"\n    },\n    {\n      \"step\": 2,\n      \"title\": \"Root Cause Analysis\",\n      \"description\": \"Identify why the bug occurs by analyzing the relevant code paths.\",\n      \"tools\": [\"read_file\"]\n    },\n    {\n      \"step\": 3,\n      \"title\": \"Implement Fix\",\n      \"description\": \"Apply the necessary correction to resolve the issue.\",\n      \"tools\": [\"write_file\"],\n      \"dependencies\": [2]\n    },\n    {\n      \"step\": 4,\n      \"title\": \"Test Fix\",\n      \"description\": \"Verify the bug is resolved and the fix works as expected.\",\n      \"tools\": [\"write_file\"],\n      \"dependencies\": [3]\n    },\n    {\n      \"step\": 5,\n      \"title\": \"Regression Test\",\n      \"description\": \"Ensure no new issues are introduced by the fix.\",\n      \"dependencies\": [4]\n    }\n  ],\n  \"estimatedDuration\": \"1-2 hours\",\n  \"risks\": [\"Fix may have unintended side effects on related functionality\"]\n}\n</content>",
+        "usage": {
+          "promptTokens": 100,
+          "completionTokens": 200,
+          "totalTokens": 300
+        },
+        "model": "mock-model",
+        "provider": "mock-pattern-mock-model"
+      },
+      "warnings": []
+    },
+    {
+      "prompt": "ſtep 1 now",
+      "result": {
+        "content": "<thought>\nI will create a plan to address this request.\n</thought>\n\n<content>\n{\n  \"subject\": \"Execution Plan\",\n  \"description\": \"I will address the user's request with a structured approach.\",\n  \"steps\": [\n    {\n      \"step\": 1,\n      \"title\": \"Analyze\",\n      \"description\": \"Review the request details and understand what needs to be done.\"\n    },\n    {\n      \"step\": 2,\n      \"title\": \"Plan\",\n      \"description\": \"Design the approach and identify files that need to be modified.\"\n    },\n    {\n      \"step\": 3,\n      \"title\": \"Implement\",\n      \"description\": \"Execute the changes according to the plan.\",\n      \"tools\": [\"write_file\"]\n    },\n    {\n      \"step\": 4,\n      \"title\": \"Test\",\n      \"description\": \"Verify the solution works correctly.\",\n      \"dependencies\": [3]\n    }\n  ]\n}\n</content>",
+        "usage": {
+          "promptTokens": 100,
+          "completionTokens": 200,
+          "totalTokens": 300
+        },
+        "model": "mock-model",
+        "provider": "mock-pattern-mock-model"
+      },
+      "warnings": []
+    },
+    {
+      "prompt": "Keep the IMPLEMENTATION",
+      "result": {
+        "content": "<thought>\nI need to analyze the request and create a plan for implementation.\n</thought>\n\n<content>\n{\n  \"subject\": \"Implementation Plan\",\n  \"description\": \"Based on the request, I will implement the required functionality with a structured approach.\",\n  \"steps\": [\n    {\n      \"step\": 1,\n      \"title\": \"Analyze Requirements\",\n      \"description\": \"Review the request and identify key requirements for the implementation.\"\n    },\n    {\n      \"step\": 2,\n      \"title\": \"Design Solution\",\n      \"description\": \"Create a technical design for the implementation, considering architecture and patterns.\"\n    },\n    {\n      \"step\": 3,\n      \"title\": \"Implement Code\",\n      \"description\": \"Write the necessary code changes to implement the feature.\",\n      \"tools\": [\"write_file\"]\n    },\n    {\n      \"step\": 4,\n      \"title\": \"Write Tests\",\n      \"description\": \"Add unit tests to verify the implementation works correctly.\",\n      \"tools\": [\"write_file\"],\n      \"dependencies\": [3]\n    },\n    {\n      \"step\": 5,\n      \"title\": \"Review\",\n      \"description\": \"Self-review the changes for quality and ensure all requirements are met.\"\n    }\n  ],\n  \"estimatedDuration\": \"2-4 hours\"\n}\n</content>",
+        "usage": {
+          "promptTokens": 100,
+          "completionTokens": 200,
+          "totalTokens": 300
+        },
+        "model": "mock-model",
+        "provider": "mock-pattern-mock-model"
+      },
+      "warnings": []
+    },
+    {
+      "prompt": "STEP 12 next",
+      "result": {
+        "content": "<thought>\nI will execute this step according to the plan.\n</thought>\n\n<actions>\n[\n  {\n    \"tool\": \"write_file\",\n    \"params\": {\n      \"path\": \"src/output.txt\",\n      \"content\": \"Step completed successfully\"\n    }\n  }\n]\n</actions>",
+        "usage": {
+          "promptTokens": 100,
+          "completionTokens": 200,
+          "totalTokens": 300
+        },
+        "model": "mock-model",
+        "provider": "mock-pattern-mock-model"
+      },
+      "warnings": []
     }
   ],
   "strategies": [
@@ -472,6 +668,260 @@
           "warnings": []
         }
       ]
+    }
+  ],
+  "constructed": [
+    {
+      "id": "scripted-rotation",
+      "strategy": "scripted",
+      "responses": [
+        "first",
+        "second",
+        "third"
+      ],
+      "error_message": null,
+      "calls": [
+        {
+          "result": {
+            "content": "first",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-llm-provider"
+          },
+          "warnings": []
+        },
+        {
+          "result": {
+            "content": "second",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-llm-provider"
+          },
+          "warnings": []
+        },
+        {
+          "result": {
+            "content": "third",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-llm-provider"
+          },
+          "warnings": []
+        },
+        {
+          "result": {
+            "content": "first",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-llm-provider"
+          },
+          "warnings": []
+        }
+      ],
+      "go": null,
+      "divergence": null
+    },
+    {
+      "id": "scripted-default",
+      "strategy": "scripted",
+      "responses": null,
+      "error_message": null,
+      "calls": [
+        {
+          "result": {
+            "content": "Default mock response",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-llm-provider"
+          },
+          "warnings": []
+        },
+        {
+          "result": {
+            "content": "Default mock response",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-llm-provider"
+          },
+          "warnings": []
+        }
+      ],
+      "go": null,
+      "divergence": null
+    },
+    {
+      "id": "scripted-empty",
+      "strategy": "scripted",
+      "responses": [],
+      "error_message": null,
+      "calls": [
+        {
+          "result": {
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-llm-provider"
+          },
+          "warnings": []
+        },
+        {
+          "result": {
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-llm-provider"
+          },
+          "warnings": []
+        }
+      ],
+      "go": {
+        "reason": "mock_scripted_empty"
+      },
+      "divergence": "Go refuses an empty reply list instead of returning no content."
+    },
+    {
+      "id": "slow-rotation",
+      "strategy": "slow",
+      "responses": [
+        "first",
+        "second"
+      ],
+      "error_message": null,
+      "calls": [
+        {
+          "result": {
+            "content": "first",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-llm-provider"
+          },
+          "warnings": []
+        },
+        {
+          "result": {
+            "content": "second",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-llm-provider"
+          },
+          "warnings": []
+        },
+        {
+          "result": {
+            "content": "first",
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-llm-provider"
+          },
+          "warnings": []
+        }
+      ],
+      "go": null,
+      "divergence": null
+    },
+    {
+      "id": "slow-empty",
+      "strategy": "slow",
+      "responses": [],
+      "error_message": null,
+      "calls": [
+        {
+          "result": {
+            "usage": {
+              "promptTokens": 100,
+              "completionTokens": 200,
+              "totalTokens": 300
+            },
+            "model": "mock-model",
+            "provider": "mock-llm-provider"
+          },
+          "warnings": []
+        }
+      ],
+      "go": {
+        "reason": "mock_scripted_empty"
+      },
+      "divergence": "Go refuses an empty reply list instead of returning no content."
+    },
+    {
+      "id": "failing-message",
+      "strategy": "failing",
+      "responses": null,
+      "error_message": "custom failure",
+      "calls": [
+        {
+          "reason": null,
+          "error_name": "MockLLMError",
+          "error": "custom failure",
+          "warnings": []
+        },
+        {
+          "reason": null,
+          "error_name": "MockLLMError",
+          "error": "custom failure",
+          "warnings": []
+        }
+      ],
+      "go": null,
+      "divergence": null
+    },
+    {
+      "id": "failing-default",
+      "strategy": "failing",
+      "responses": null,
+      "error_message": null,
+      "calls": [
+        {
+          "reason": null,
+          "error_name": "MockLLMError",
+          "error": "MockLLMProvider error (failing strategy)",
+          "warnings": []
+        }
+      ],
+      "go": null,
+      "divergence": null
     }
   ],
   "replays": [

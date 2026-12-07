@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
@@ -150,24 +152,17 @@ func compareSelection(got ProviderSelection, want selectionReference) error {
 	return nil
 }
 
+// selectionEnvOf reads recorded variables through the production reader and refuses a name it does not read.
 func selectionEnvOf(values map[string]string) (SelectionEnv, error) {
-	var env SelectionEnv
-	for name, value := range values {
-		field := schemas.Set(value)
-		switch name {
-		case "EXA_LLM_PROVIDER":
-			env.Provider = field
-		case "EXA_LLM_MODEL":
-			env.Model = field
-		case "MOCK_STRICT":
-			env.MockStrict = field
-		case "EXA_CAPTURE_FIXTURES_DIR":
-			env.Capture = field
-		default:
+	for name := range values {
+		if !slices.Contains(SelectionEnvKeys(), name) {
 			return SelectionEnv{}, fmt.Errorf("unmapped selection variable %s", name)
 		}
 	}
-	return env, nil
+	return NewSelectionEnv(func(key string) (string, bool) {
+		value, found := values[key]
+		return value, found
+	}), nil
 }
 
 func selectionReason(err error) string {
@@ -270,5 +265,49 @@ func TestResolveProviderSelectionDeepSeekModels(t *testing.T) {
 				t.Fatalf("got %+v, %v; want model %s", got, err, test.model)
 			}
 		})
+	}
+}
+
+func TestResolveProviderSelectionMockSettings(t *testing.T) {
+	tests := map[string]struct {
+		config  string
+		message string
+		delay   time.Duration
+	}{
+		"defaults": {
+			config: "[system]\n", message: DefaultMockErrorMessage, delay: leaf.MockDelayMs * time.Millisecond,
+		},
+		"configured": {
+			config:  "[system]\n[ai]\n[ai.mock]\nstrategy = \"slow\"\nerror_message = \"boom\"\ndelay_ms = 7\n",
+			message: "boom", delay: 7 * time.Millisecond,
+		},
+		"capped": {
+			config:  "[system]\n[ai]\n[ai.mock]\ndelay_ms = 1e300\n",
+			message: DefaultMockErrorMessage, delay: time.Duration(math.MaxInt64),
+		},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			cfg, err := schemas.DecodeConfig([]byte(test.config), schemas.DefaultLimits())
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := ResolveProviderSelection(cfg.AI, SelectionEnv{})
+			if err != nil || got.Mock.ErrorMessage != test.message || got.Mock.Delay != test.delay {
+				t.Fatalf("got %+v, %v", got.Mock, err)
+			}
+		})
+	}
+}
+
+func TestNewSelectionEnvKeepsAbsentAndEmptyApart(t *testing.T) {
+	values := map[string]string{EnvLLMProvider: "", EnvMockStrict: "1"}
+	env := NewSelectionEnv(func(key string) (string, bool) {
+		value, found := values[key]
+		return value, found
+	})
+	if !env.Provider.IsSet() || env.Provider.Value != "" || !env.MockStrict.IsSet() || env.MockStrict.Value != "1" ||
+		env.Model.IsSet() || env.Capture.IsSet() {
+		t.Fatalf("selection env = %+v", env)
 	}
 }

@@ -2,8 +2,10 @@ package l0
 
 import (
 	"errors"
+	"math"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
@@ -19,6 +21,15 @@ const (
 	SelectionSourceEnv = "env"
 	// SelectionSourceConfig marks a provider chosen by the startup config or the default.
 	SelectionSourceConfig = "config"
+
+	// EnvLLMProvider selects the provider at boot.
+	EnvLLMProvider = "EXA_LLM_PROVIDER"
+	// EnvLLMModel selects the model at boot.
+	EnvLLMModel = "EXA_LLM_MODEL"
+	// EnvMockStrict sets the strict mock mode at boot.
+	EnvMockStrict = "MOCK_STRICT"
+	// EnvCaptureFixturesDir requests fixture capture, which Go refuses.
+	EnvCaptureFixturesDir = "EXA_CAPTURE_FIXTURES_DIR"
 
 	mockSelectionStrictValue = "1"
 )
@@ -52,11 +63,32 @@ type SelectionEnv struct {
 	Capture    schemas.Field[string] // EXA_CAPTURE_FIXTURES_DIR
 }
 
-// MockSettings holds the resolved mock strategy, fixture directory and strict mode.
+// SelectionEnvKeys returns the boot environment names that the selection reads.
+func SelectionEnvKeys() []string {
+	return []string{EnvLLMProvider, EnvLLMModel, EnvMockStrict, EnvCaptureFixturesDir}
+}
+
+// NewSelectionEnv reads the selection values through lookup. A found empty value stays set.
+func NewSelectionEnv(lookup func(key string) (string, bool)) SelectionEnv {
+	field := func(key string) schemas.Field[string] {
+		if value, found := lookup(key); found {
+			return schemas.Set(value)
+		}
+		return schemas.Absent[string]()
+	}
+	return SelectionEnv{
+		Provider: field(EnvLLMProvider), Model: field(EnvLLMModel),
+		MockStrict: field(EnvMockStrict), Capture: field(EnvCaptureFixturesDir),
+	}
+}
+
+// MockSettings holds the resolved mock strategy, fixture directory, strict mode, failing message and slow delay.
 type MockSettings struct {
-	Strategy    leaf.MockStrategy
-	FixturesDir string
-	Strict      bool
+	Strategy     leaf.MockStrategy
+	FixturesDir  string
+	Strict       bool
+	ErrorMessage string
+	Delay        time.Duration
 }
 
 // ProviderSelection is the provider route that the daemon opens at boot.
@@ -103,12 +135,21 @@ func requestedProvider(ai *schemas.AiConfig, env SelectionEnv) (name, source str
 }
 
 func mockSettings(ai *schemas.AiConfig, env SelectionEnv) MockSettings {
-	settings := MockSettings{Strategy: leaf.MockStrategy(leaf.DefaultMockStrategy)}
+	settings := MockSettings{
+		Strategy: leaf.MockStrategy(leaf.DefaultMockStrategy), ErrorMessage: DefaultMockErrorMessage,
+		Delay: leaf.MockDelayMs * time.Millisecond,
+	}
 	var strict schemas.Field[bool]
 	if ai != nil && ai.Mock != nil {
 		settings.Strategy, strict = ai.Mock.Strategy, ai.Mock.Strict
 		if ai.Mock.FixturesDir.IsSet() {
 			settings.FixturesDir = ai.Mock.FixturesDir.Value
+		}
+		if ai.Mock.ErrorMessage.IsSet() {
+			settings.ErrorMessage = ai.Mock.ErrorMessage.Value
+		}
+		if ai.Mock.DelayMs.IsSet() {
+			settings.Delay = mockDelay(ai.Mock.DelayMs.Value)
 		}
 	}
 	if env.MockStrict.IsSet() {
@@ -167,13 +208,25 @@ func firstModel(env, configured schemas.Field[string], fallback string) string {
 	return fallback
 }
 
+// mockDelay converts the positive configured milliseconds and caps a value that a duration cannot hold.
+func mockDelay(milliseconds float64) time.Duration {
+	if milliseconds >= float64(math.MaxInt64/int64(time.Millisecond)) {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(milliseconds * float64(time.Millisecond))
+}
+
+// EffectiveMockStrategy returns the strategy that answers. The recorded strategy without fixtures answers by pattern.
+func (s ProviderSelection) EffectiveMockStrategy() leaf.MockStrategy {
+	if s.Mock.Strategy == leaf.MockStrategyRecorded && s.Mock.FixturesDir == "" {
+		return leaf.MockStrategyPattern
+	}
+	return s.Mock.Strategy
+}
+
 func providerID(selection ProviderSelection) string {
 	if selection.Provider != leaf.ProviderMock {
 		return string(selection.Provider) + "-" + selection.Model
 	}
-	strategy := selection.Mock.Strategy
-	if strategy == leaf.MockStrategyRecorded && selection.Mock.FixturesDir == "" {
-		strategy = leaf.MockStrategyPattern
-	}
-	return string(leaf.ProviderMock) + "-" + string(strategy) + "-" + selection.Model
+	return string(leaf.ProviderMock) + "-" + string(selection.EffectiveMockStrategy()) + "-" + selection.Model
 }

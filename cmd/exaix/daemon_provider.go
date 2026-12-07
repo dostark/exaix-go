@@ -7,8 +7,10 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
+	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/platform/credential"
 	"github.com/dostark/exaix-go/internal/platform/egress"
@@ -23,12 +25,19 @@ const (
 func openDaemonProvider(
 	startup l1.StartupConfig, ownerUID uint32, journal daemon.Journal, logger *slog.Logger, clock func() time.Time,
 ) (daemon.ProviderBroker, error) {
-	boot := platform.SnapshotBootEnvironment(
+	boot := platform.SnapshotBootEnvironment(append([]string{
 		credential.EnvCompatTestAPIKey,
 		credential.EnvOpenAIAPIKey,
 		credential.EnvDeepSeekAPIKey,
 		credential.EnvDBusSessionBusAddress,
-	)
+	}, l0.SelectionEnvKeys()...)...)
+	selection, err := l0.ResolveProviderSelection(startup.Config.AI, l0.NewSelectionEnv(boot.Lookup))
+	if err != nil {
+		return nil, err
+	}
+	if selection.Provider == leaf.ProviderMock && selection.Source == l0.SelectionSourceEnv {
+		return openMockProvider(selection, journal, logger, clock)
+	}
 	credentials := credential.NewProfileResolver(
 		credential.NewEnvSource(boot),
 		credential.NewKeychainSource(boot, ownerUID),
@@ -50,6 +59,24 @@ func openDaemonProvider(
 		Jitter:           sampleProviderJitter,
 		NewID:            newUUIDv4,
 		Logger:           logger,
+	})
+}
+
+// openMockProvider opens the mock route. It opens no credential source and no sender.
+func openMockProvider(
+	selection l0.ProviderSelection, journal daemon.Journal, logger *slog.Logger, clock func() time.Time,
+) (daemon.ProviderBroker, error) {
+	mock, err := l0.NewMockProvider(selection.Mock, l0.DefaultMockResponses())
+	if err != nil {
+		return nil, err
+	}
+	return daemon.NewMockProviderBroker(daemon.MockProviderConfig{
+		Selection: selection,
+		Mock:      mock,
+		Journal:   journal,
+		Clock:     clock,
+		NewID:     newUUIDv4,
+		Logger:    logger,
 	})
 }
 

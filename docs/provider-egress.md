@@ -67,6 +67,31 @@ EXA_COMPAT_TEST_API_KEY=<fixture key> exaix daemon --config exa.config.toml
 exactl attempt run --image <ref@sha256:...> --task complete --prompt-file prompt.txt -o json
 ```
 
+## Provider selection and the mock
+
+The daemon selects the provider once, at startup.
+
+- `EXA_LLM_PROVIDER` overrides `[ai] provider`, and `EXA_LLM_MODEL` overrides the configured model.
+  `MOCK_STRICT=1` sets the strict mock mode.
+- An unknown provider name selects the mock.
+- A known provider that this build does not implement stops the start with `provider_unsupported`.
+- `EXA_CAPTURE_FIXTURES_DIR` stops the start with `capture_unsupported`. Fixture capture is not
+  available.
+
+With `EXA_LLM_PROVIDER=mock`, a completion gets the reply of the built-in pattern table. The
+daemon opens no credential and no network connection, and needs no destination entry. The
+`recorded` strategy without `fixtures_dir` answers the same way. Another `[ai.mock] strategy`
+stops the start with `mock_strategy_unrouted`. A mock that only the configuration selects uses
+the egress path above.
+
+```bash
+EXA_LLM_PROVIDER=mock exaix daemon --config exa.config.toml
+exactl attempt run --image <ref@sha256:...> --task complete --prompt-file prompt.txt -o json
+```
+
+The journal gets `llm.call.started`, `llm.call.completed` and `llm.usage` rows with the provider
+id `mock-pattern-mock-model` and no egress row. The reply model is `mock-model`.
+
 ## Remote setup
 
 The `deepseek` and `openai` profiles use a built-in model and endpoint. DeepSeek uses
