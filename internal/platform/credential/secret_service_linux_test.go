@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -31,6 +32,8 @@ const (
 	testItemPath       dbus.ObjectPath = "/org/freedesktop/secrets/collection/login/1"
 	testSessionPath    dbus.ObjectPath = "/org/freedesktop/secrets/session/s1"
 	testServerGUID                     = "0123456789abcdef0123456789abcdef"
+	// A lookup with cancellationOnlyLookupTimeout has no deadline, so only cancellation can close the socket.
+	cancellationOnlyLookupTimeout = time.Duration(math.MaxInt64)
 )
 
 type fakeSecretBus struct {
@@ -39,6 +42,8 @@ type fakeSecretBus struct {
 	promptOrUnlock   int
 	closed           chan struct{}
 	closeOnce        sync.Once
+	stalled          chan struct{}
+	stallOnce        sync.Once
 	stallBeforeAuth  bool
 	stallBeforeHello bool
 	omitSearchReply  bool
@@ -54,6 +59,7 @@ type fakeSecretBus struct {
 func newFakeSecretBus() *fakeSecretBus {
 	return &fakeSecretBus{
 		closed:           make(chan struct{}),
+		stalled:          make(chan struct{}),
 		aliasPath:        testCollectionPath,
 		collectionLocked: false,
 		itemLocked:       false,
@@ -96,6 +102,11 @@ func (b *fakeSecretBus) record(entry string) {
 	b.calls = append(b.calls, entry)
 }
 
+// markStalled closes stalled when the bus stops answering at its configured stall point.
+func (b *fakeSecretBus) markStalled() {
+	b.stallOnce.Do(func() { close(b.stalled) })
+}
+
 func (b *fakeSecretBus) recordedCalls() []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -109,6 +120,7 @@ func (b *fakeSecretBus) serveConn(conn net.Conn) {
 	}()
 	reader := bufio.NewReader(conn)
 	if b.stallBeforeAuth {
+		b.markStalled()
 		_, _ = io.Copy(io.Discard, reader)
 		return
 	}
@@ -116,6 +128,7 @@ func (b *fakeSecretBus) serveConn(conn net.Conn) {
 		return
 	}
 	if b.stallBeforeHello {
+		b.markStalled()
 		_, _ = io.Copy(io.Discard, reader)
 		return
 	}
@@ -199,6 +212,7 @@ func (b *fakeSecretBus) dispatchSecretCall(
 		attrs, _ := msg.Body[0].(map[string]string)
 		b.record(fmt.Sprintf("SearchItems:%s/%s", attrs["service"], attrs["username"]))
 		if b.omitSearchReply {
+			b.markStalled()
 			return true
 		}
 		return writeDBusReply(conn, msg, b.searchResults)
@@ -438,17 +452,32 @@ func TestSecretServiceSourceStopsWhenContextEnds(t *testing.T) {
 	boot := bootWithBusAddress(t, "unix:path="+sock)
 
 	ctx, cancel := context.WithCancel(t.Context())
-	time.AfterFunc(80*time.Millisecond, cancel)
-	started := time.Now()
-	res, err := NewKeychainSource(boot, testBootUID).Lookup(ctx, EnvOpenAIAPIKey)
-	elapsed := time.Since(started)
-	if !errors.Is(err, context.Canceled) || res.Source != SourceKeychain || elapsed > 2*time.Second {
-		t.Fatalf("canceled lookup = %+v, %v, elapsed=%v", res, err, elapsed)
+	defer cancel()
+	go func() {
+		select {
+		case <-bus.stalled:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	src := newKeychainSourceWithTimeout(boot, testBootUID, cancellationOnlyLookupTimeout)
+	res, err := src.Lookup(ctx, EnvOpenAIAPIKey)
+	if !errors.Is(err, context.Canceled) || res.Source != SourceKeychain {
+		t.Fatalf("canceled lookup = %+v, %v", res, err)
 	}
+	if !slices.Contains(bus.recordedCalls(), "SearchItems:exaix/"+EnvOpenAIAPIKey) {
+		t.Fatalf("lookup was canceled before SearchItems: calls=%v", bus.recordedCalls())
+	}
+	awaitBusClosed(t, bus)
+}
+
+// awaitBusClosed waits until the fake bus sees the private socket close. A source that keeps it open hangs the test.
+func awaitBusClosed(t *testing.T, bus *fakeSecretBus) {
+	t.Helper()
 	select {
 	case <-bus.closed:
-	case <-time.After(time.Second):
-		t.Fatal("private D-Bus socket remained open after cancellation")
+	case <-t.Context().Done():
+		t.Fatal("private D-Bus socket remained open")
 	}
 }
 
@@ -469,17 +498,12 @@ func TestSecretServiceSetupDeadline(t *testing.T) {
 			sock := bus.start(t)
 			boot := bootWithBusAddress(t, "unix:path="+sock)
 			src := newKeychainSourceWithTimeout(boot, testBootUID, 100*time.Millisecond)
-			started := time.Now()
 			res, err := src.Lookup(t.Context(), EnvOpenAIAPIKey)
-			elapsed := time.Since(started)
-			if !errors.Is(err, ErrUnavailable) || res.Source != SourceKeychain || elapsed > 2*time.Second {
-				t.Fatalf("stalled setup = %+v, %v, elapsed=%v", res, err, elapsed)
+			if !errors.Is(err, ErrUnavailable) || res.Source != SourceKeychain {
+				t.Fatalf("stalled setup = %+v, %v", res, err)
 			}
-			select {
-			case <-bus.closed:
-			case <-time.After(time.Second):
-				t.Fatal("stalled private socket was not closed on timeout")
-			}
+			<-bus.stalled
+			awaitBusClosed(t, bus)
 		})
 	}
 }

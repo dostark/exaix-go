@@ -3,10 +3,14 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/daemon"
@@ -140,5 +144,64 @@ func TestDaemonProviderRemotePolicy(t *testing.T) {
 	}
 	if !slices.Equal(actions, want) {
 		t.Fatalf("public trace actions = %v, want %v", actions, want)
+	}
+}
+
+const (
+	jitterSampleCount = 1024
+	// A wait of unreachedBackoffDelay never elapses, so only the context can end it.
+	unreachedBackoffDelay = time.Duration(math.MaxInt64)
+)
+
+// TestProviderBackoffSeams checks the production retry wait and jitter that the daemon composes.
+func TestProviderBackoffSeams(t *testing.T) {
+	t.Run("jitter_range", checkJitterRange)
+	t.Run("canceled_wait", checkCanceledWait)
+	t.Run("cancel_during_wait", checkCancelDuringWait)
+	t.Run("nonpositive_delay", checkNonpositiveDelay)
+}
+
+func checkJitterRange(t *testing.T) {
+	seen := map[float64]bool{}
+	for range jitterSampleCount {
+		sample := sampleProviderJitter()
+		if sample < 0 || sample >= 1 || math.IsNaN(sample) {
+			t.Fatalf("jitter sample %v is outside [0, 1)", sample)
+		}
+		seen[sample] = true
+	}
+	if len(seen) < 2 {
+		t.Fatalf("jitter returned one value over %d samples", jitterSampleCount)
+	}
+}
+
+func checkCanceledWait(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := waitProviderBackoff(ctx, unreachedBackoffDelay); !errors.Is(err, context.Canceled) {
+		t.Fatalf("wait on a canceled context = %v, want %v", err, context.Canceled)
+	}
+}
+
+func checkCancelDuringWait(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- waitProviderBackoff(ctx, unreachedBackoffDelay) }()
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("wait canceled during the delay = %v, want %v", err, context.Canceled)
+	}
+}
+
+func checkNonpositiveDelay(t *testing.T) {
+	for _, delay := range []time.Duration{0, -time.Millisecond} {
+		if err := waitProviderBackoff(t.Context(), delay); err != nil {
+			t.Fatalf("wait(%v) = %v, want nil", delay, err)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := waitProviderBackoff(ctx, 0); !errors.Is(err, context.Canceled) {
+		t.Fatalf("zero wait on a canceled context = %v, want %v", err, context.Canceled)
 	}
 }
