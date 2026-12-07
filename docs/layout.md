@@ -343,11 +343,13 @@ the four supported target contexts: `linux/amd64`, `linux/arm64`, `darwin/arm64`
 `windows/amd64`. It skips `vendor`, VCS directories and `testdata`.
 
 Each diagnostic names the file, the rule and the offending import. The rules are `leaf`,
-`schemas`, `l0-layer`, `l0-io`, `l0-platform`, `l1-host`, `l1-clock`, `l1-exemption`, `cgo`, `sqlite-driver`, `http-egress`, `parse` and `walk`.
+`schemas`, `l0-layer`, `l0-io`, `l0-platform`, `l1-host`, `l1-clock`, `l1-exemption`, `cgo`, `sqlite-driver`, `http-egress`, `dbus-keychain`, `parse` and `walk`.
 
-Runtime HTTP boundary:
+Runtime HTTP and keychain boundaries:
 
 - `http-egress` rejects a non-test import of `net/http` or `net/http/*` outside `internal/platform/egress` and `tools/`.
+- `dbus-keychain` rejects an import of `github.com/godbus/dbus/v5` outside the Linux `internal/platform/credential`
+  adapter.
 
 Layer 1 rules:
 

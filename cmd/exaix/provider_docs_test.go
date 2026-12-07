@@ -12,6 +12,7 @@ import (
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform/credential"
 	"github.com/dostark/exaix-go/internal/schemas"
@@ -22,6 +23,8 @@ const (
 	providerReasonsPath = "../../internal/leaf/provider_completion.go"
 	providerReasonType  = "ProviderReason"
 	digitGroupSize      = 3
+	// The provider.retry record names its cause in this field.
+	providerRetryCauseField = "cause"
 )
 
 var guideTOMLBlock = regexp.MustCompile("(?s)```toml\n(.*?)```")
@@ -49,6 +52,7 @@ func TestProviderEgressGuideExamples(t *testing.T) {
 		strconv.Itoa(int(credential.DefaultCredentialLookupTimeout.Seconds())) + " s",
 		"service " + credential.KeychainServiceName + " username " + credential.EnvDeepSeekAPIKey,
 		credential.EnvCompatTestAPIKey, credential.EnvDBusSessionBusAddress,
+		"`" + providerRetryCauseField + "`", "`" + string(daemon.ProviderSendStageDial) + "`",
 	}
 	for _, bound := range bounds {
 		if !strings.Contains(guide, bound) {

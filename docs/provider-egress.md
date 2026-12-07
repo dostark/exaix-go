@@ -138,6 +138,11 @@ body fails with `response_too_large`.
 
 The worker does not get the provider key, the destination, the journal or a network.
 
+The daemon does not erase key bytes from its memory. The key stays in the `Authorization` header of
+the one request until the Go runtime reclaims it. A key read from the environment stays in the
+daemon's startup snapshot until the daemon exits. Protect the daemon process and its memory as you
+protect the key.
+
 ## What the daemon does
 
 For one `provider_complete` request, the daemon:
@@ -167,6 +172,10 @@ linked or extra staged file quarantines the attempt. See
 Only HTTP `429` and a connection that failed before the request was written are retried. Each
 retry journals a new `broker.egress.allowed` row with the next `ordinal`. The default is 3
 attempts. `max_attempts = 1` disables retries.
+
+The daemon log records each retry as `provider.retry` with `ordinal`, `delay_ms` and `cause`. The
+`cause` is `status_429` for an HTTP `429` answer and `pre_send_dial` for a connection that failed
+before the request was written.
 
 After the request is written, a lost reply, a timeout or an HTTP `5xx` answer ends the call with
 `outcome_unknown`. The provider may have done the work and charged for it. The daemon does not
