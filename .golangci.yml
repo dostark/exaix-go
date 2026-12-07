@@ -240,6 +240,9 @@ linters:
           files:
             - $all
             - "!**/internal/core/l0/**"
+            - "!**/internal/platform/credential/*_linux.go"
+            - "!**/internal/platform/credential/*_linux_test.go"
+            - "!**/internal/platform/credential/*_live_test.go"
             - "!**/internal/platform/journalstore/**"
             - "!**/internal/platform/configstore/**"
             - "!**/internal/platform/sqlitefile/**"
@@ -250,6 +253,16 @@ linters:
             - github.com/dostark/exaix-go
             - github.com/goccy/go-yaml
             - github.com/pelletier/go-toml/v2
+        credential-linux:
+          list-mode: strict
+          files:
+            - "**/internal/platform/credential/*_linux.go"
+            - "**/internal/platform/credential/*_linux_test.go"
+            - "**/internal/platform/credential/*_live_test.go"
+          allow:
+            - $gostd
+            - github.com/dostark/exaix-go
+            - github.com/godbus/dbus/v5
         sqlite-qualification:
           list-mode: strict
           files:

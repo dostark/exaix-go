@@ -152,7 +152,7 @@ func runDaemonOwned(
 	}
 	defer func() { _ = portal.Close() }()
 
-	provider, err := openDaemonProvider(startup, store, logger, time.Now)
+	provider, err := openDaemonProvider(startup, ownerUID, store, logger, time.Now)
 	if err != nil {
 		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, err.Error())
 		return writeLine(stderr, daemonErrorPrefix+err.Error(), exitFailure)

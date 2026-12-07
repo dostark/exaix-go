@@ -10,6 +10,7 @@
 | Go Unicode | `golang.org/x/text v0.42.0` (`unicode/norm` only) | Go module proxy, BSD-3-Clause |
 | Go logging | `log/slog` | pinned Go 1.27.4 distribution |
 | Go SQLite | `modernc.org/sqlite v1.63.0` | Go module proxy, BSD-3-Clause |
+| Go D-Bus | `github.com/godbus/dbus/v5 v5.2.4` | Go module proxy, BSD-2-Clause |
 
 `golang.org/x/vuln`, `golang.org/x/tools`, `golang.org/x/mod`, `golang.org/x/sync`,
 `golang.org/x/sys` and `golang.org/x/telemetry` are pinned tool or indirect modules under
@@ -17,9 +18,10 @@ their BSD-3-Clause licences. `github.com/google/go-cmp` is an indirect BSD-3-Cla
 dependency.
 
 Only these modules may be imported directly: the standard library, this module, the two
-parser libraries above, and `modernc.org/sqlite`. The driver is allowed in the journal and
-configuration stores, `internal/platform/sqlitefile`, the tests of `cmd/exaix` and the
-`tools/sqlitequal` module.
+parser libraries above, `modernc.org/sqlite` and `github.com/godbus/dbus/v5`. The SQLite
+driver is allowed in the journal and configuration stores, `internal/platform/sqlitefile`,
+the tests of `cmd/exaix` and the `tools/sqlitequal` module. The D-Bus client is allowed only
+in the Linux credential adapter under `internal/platform/credential`.
 The `default` rule in `.golangci.yml` enforces the list through `depguard`. Adding a module
 means a decision here and a rule change in the same commit.
 The `l0` rule replaces the `default` rule for `internal/core/l0`. It also allows
@@ -92,6 +94,12 @@ of the selection. The full report is [sqlite_driver.json](../port/decisions/sqli
   logging module is added.
 - **SQLite:** use `modernc.org/sqlite` for journal and configuration storage. It is the only
   CGO-free driver that passed the qualification checks, including native FTS5.
+- **Linux Secret Service:** use `github.com/godbus/dbus/v5 v5.2.4` (BSD-2-Clause) in the
+  Linux credential adapter. It requires only `golang.org/x/sys` (already pinned under
+  BSD-3-Clause), builds cleanly with `CGO_ENABLED=0` across `linux/amd64`, `linux/arm64`,
+  `darwin/arm64` and `windows/amd64`, and passes `govulncheck` with zero findings. The
+  adapter dials one boot-snapshotted `unix:path=` session-bus socket on a private connection
+  under a 5 s total deadline and never calls `Unlock` or `Prompt`.
 
 ## Rejected alternatives
 
@@ -101,6 +109,14 @@ of the selection. The full report is [sqlite_driver.json](../port/decisions/sqli
   the decoded map.
 - A handwritten YAML tokenizer: deferred. The measured difference set is small, and the
   wrapper records each correction as a regression case.
+- `github.com/zalando/go-keyring v0.2.8` (MIT): its Secret Service reader calls `Prompt` on
+  locked items and waits on an unbounded channel without a timeout, blocking daemon lookups
+  and triggering interactive unlock prompts.
+- `github.com/lexfrei/keychain v1.2.0` (BSD-3-Clause): single-maintainer repository created
+  in 2026 on a secret-handling path, and its macOS target links `ebitengine/purego`'s fake
+  cgo runtime.
+- `github.com/99designs/keyring v1.2.2`: unmaintained upstream since 2022 and requires cgo
+  on macOS.
 
 ## Evidence
 

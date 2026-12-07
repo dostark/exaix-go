@@ -57,7 +57,13 @@ network access. A host without a port grants the scheme's default port. Other po
 an explicit host and port.
 
 The daemon snapshots a fixed environment variable for each profile at startup. A credential
-must contain 1 to 4,096 visible ASCII bytes without whitespace.
+must contain 1 to 4,096 visible ASCII bytes without whitespace. When `DEEPSEEK_API_KEY` or
+`OPENAI_API_KEY` is absent or empty in the startup environment on Linux, the broker queries
+the Secret Service default collection over the boot-snapshotted `DBUS_SESSION_BUS_ADDRESS`
+(`unix:path=` absolute socket only, 5 s total timeout) for `service=exaix` and
+`username=<variable>`. Locked collections, locked items, duplicate items and missing bus
+endpoints fail closed as `credential_unavailable` without prompting or unlocking.
+`local-test` reads `EXA_COMPAT_TEST_API_KEY` from the startup environment only.
 
 | Profile | Destination | Environment variable |
 | --- | --- | --- |

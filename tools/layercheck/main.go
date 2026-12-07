@@ -18,7 +18,10 @@ import (
 	"strings"
 )
 
-const exitFailure = 1
+const (
+	exitFailure = 1
+	goosLinux   = "linux"
+)
 
 type module struct {
 	root string
@@ -38,8 +41,8 @@ type diagnostic struct {
 
 func targets() []target {
 	return []target{
-		{"linux", "amd64"},
-		{"linux", "arm64"},
+		{goosLinux, "amd64"},
+		{goosLinux, "arm64"},
 		{"darwin", "arm64"},
 		{"windows", "amd64"},
 	}
@@ -151,7 +154,7 @@ func moduleDiagnostics(module module, target target) []diagnostic {
 		if entry.IsDir() {
 			return skipDir(entry.Name())
 		}
-		found, err := fileDiagnostics(module, context, path, entry)
+		found, err := fileDiagnostics(module, context, target.goos, path, entry)
 		items = append(items, found...)
 		return err
 	})
@@ -192,7 +195,9 @@ func matchPureService(relativeDir string) (pureServiceRule, bool) {
 	return pureServiceRule{}, false
 }
 
-func fileDiagnostics(module module, context build.Context, path string, entry fs.DirEntry) ([]diagnostic, error) {
+func fileDiagnostics(
+	module module, context build.Context, goos, path string, entry fs.DirEntry,
+) ([]diagnostic, error) {
 	if !strings.HasSuffix(entry.Name(), ".go") {
 		return nil, nil
 	}
@@ -234,7 +239,7 @@ func fileDiagnostics(module module, context build.Context, path string, entry fs
 		if externalSchemaSelfImport(module, relativeDir, relativeFile, file.Name.Name, importPath) {
 			continue
 		}
-		items = append(items, importDiagnostics(module, relativeDir, relativeFile, importPath)...)
+		items = append(items, importDiagnostics(module, goos, relativeDir, relativeFile, importPath)...)
 	}
 	items = append(items, astDiagnostics(module, relativeDir, relativeFile, file)...)
 	return items, nil
@@ -255,7 +260,7 @@ func externalSchemaSelfImport(module module, directory, filename, packageName, i
 		packageName == "schemas_test" && importPath == module.path+"/internal/schemas"
 }
 
-func importDiagnostics(module module, relativeDir, relativeFile, importPath string) []diagnostic {
+func importDiagnostics(module module, goos, relativeDir, relativeFile, importPath string) []diagnostic {
 	var items []diagnostic
 	internal := isUnderImport(importPath, module.path+"/internal")
 	switch {
@@ -282,10 +287,10 @@ func importDiagnostics(module module, relativeDir, relativeFile, importPath stri
 			})
 		}
 	}
-	return append(items, runtimeBoundaryDiagnostics(relativeDir, relativeFile, importPath)...)
+	return append(items, runtimeBoundaryDiagnostics(goos, relativeDir, relativeFile, importPath)...)
 }
 
-func runtimeBoundaryDiagnostics(relativeDir, relativeFile, importPath string) []diagnostic {
+func runtimeBoundaryDiagnostics(goos, relativeDir, relativeFile, importPath string) []diagnostic {
 	var items []diagnostic
 	if importPath == "C" && !isUnderPath(relativeDir, "cmd/exaix_native") {
 		items = append(items, diagnostic{relativeFile, "cgo", `import "C" is allowed only under cmd/exaix_native`})
@@ -303,7 +308,22 @@ func runtimeBoundaryDiagnostics(relativeDir, relativeFile, importPath string) []
 			"runtime net/http imports are allowed only in internal/platform/egress: " + importPath,
 		})
 	}
+	if isDBusImport(importPath) && !dbusImportAllowed(goos, relativeDir) {
+		items = append(items, diagnostic{
+			relativeFile, "dbus-keychain",
+			"github.com/godbus/dbus/v5 is allowed only in the Linux internal/platform/credential adapter: " +
+				importPath,
+		})
+	}
 	return items
+}
+
+func isDBusImport(importPath string) bool {
+	return importPath == "github.com/godbus/dbus/v5" || strings.HasPrefix(importPath, "github.com/godbus/dbus/v5/")
+}
+
+func dbusImportAllowed(goos, directory string) bool {
+	return goos == goosLinux && isUnderPath(directory, "internal/platform/credential")
 }
 
 func isHTTPImport(importPath string) bool {

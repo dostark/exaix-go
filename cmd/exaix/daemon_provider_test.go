@@ -118,14 +118,15 @@ max_classification = "internal"
 func TestDaemonProviderRemotePolicy(t *testing.T) {
 	t.Setenv(credential.EnvOpenAIAPIKey, "")
 	t.Setenv(credential.EnvDeepSeekAPIKey, "")
+	t.Setenv(credential.EnvDBusSessionBusAddress, "")
 	const host = "api.deepseek.com"
 	d := startCompletionDaemonWithConfig(t, publicProviderConfig("deepseek", host, host, host))
 	defer d.stop()
 	got := d.run(t, append(completionArgs(t, "question"), "-o", "json")...)
 	out := decodeAttemptRunJSON(t, got)
-	if got.code != exitFailure || out.Reason != string(leaf.ProviderCredentialMissing) ||
+	if got.code != exitFailure || out.Reason != string(leaf.ProviderCredentialUnavailable) ||
 		out.Completion != nil || out.TraceID == "" {
-		t.Fatalf("public route did not reach credential lookup: %+v", got)
+		t.Fatalf("public route did not reach keychain fallback: %+v", got)
 	}
 	var actions []string
 	for _, row := range readDaemonActivityRows(t, d.journal) {

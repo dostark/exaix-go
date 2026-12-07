@@ -327,4 +327,66 @@ func TestEgressBoundaryRules(t *testing.T) {
 			}
 		})
 	}
+	testDBusKeychainBoundaryRules(t)
+}
+
+func writeDBusFixtureMod(t *testing.T, rel, src string) module {
+	t.Helper()
+	root := t.TempDir()
+	goMod := "module " + testModulePath + "\n\ngo 1.27\n"
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte(goMod), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	full := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return module{root: root, path: testModulePath}
+}
+
+func testDBusKeychainBoundaryRules(t *testing.T) {
+	t.Helper()
+	const boundary = "allowed only in the Linux internal/platform/credential adapter"
+	t.Run("rejects dbus outside credential adapter", func(t *testing.T) {
+		rel := "internal/platform/egress/dbus_bad.go"
+		mod := writeDBusFixtureMod(t, rel, "package egress\n\nimport _ \"github.com/godbus/dbus/v5\"\n")
+		want := diagnostic{rel, "dbus-keychain", boundary}
+		for _, target := range targets() {
+			if items := moduleDiagnostics(mod, target); !hasDiagnostic(items, want) {
+				t.Errorf("%s/%s: missing %v in %v", target.goos, target.goarch, want, items)
+			}
+		}
+	})
+	t.Run("rejects untagged dbus in credential adapter on non-linux targets", func(t *testing.T) {
+		testDBusUntaggedDiagnostic(t, boundary)
+	})
+	t.Run("allows linux-tagged dbus in credential adapter", func(t *testing.T) {
+		rel := "internal/platform/credential/secret_service_linux.go"
+		src := "//go:build linux\n\npackage credential\n\nimport _ \"github.com/godbus/dbus/v5\"\n"
+		mod := writeDBusFixtureMod(t, rel, src)
+		for _, target := range targets() {
+			if items := moduleDiagnostics(mod, target); len(items) != 0 {
+				t.Errorf("%s/%s: unexpected diagnostic %v", target.goos, target.goarch, items)
+			}
+		}
+	})
+}
+
+func testDBusUntaggedDiagnostic(t *testing.T, boundary string) {
+	t.Helper()
+	rel := "internal/platform/credential/dbus_untagged.go"
+	mod := writeDBusFixtureMod(t, rel, "package credential\n\nimport _ \"github.com/godbus/dbus/v5\"\n")
+	want := diagnostic{rel, "dbus-keychain", boundary}
+	for _, target := range targets() {
+		items := moduleDiagnostics(mod, target)
+		if target.goos == goosLinux && len(items) != 0 {
+			t.Errorf("%s/%s: unexpected linux diagnostic %v", target.goos, target.goarch, items)
+		}
+		if target.goos != goosLinux && !hasDiagnostic(items, want) {
+			t.Errorf("%s/%s: missing %v in %v", target.goos, target.goarch, want, items)
+		}
+	}
 }
