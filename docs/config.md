@@ -94,7 +94,10 @@ purposes = ["generation"]
 max_classification = "internal"
 ```
 
-Both public profiles use the built-in model and endpoint when those fields are absent. An
+Both public profiles use the built-in model and endpoint when those fields are absent. The
+`deepseek` profile uses `deepseek-flash` and also accepts `deepseek-v4-pro` in `[ai] model` or
+`[ai.compatible] model`. The `openai` profile accepts only `gpt-6-luna`. Any other model is
+refused with `profile_mismatch`. An
 explicit endpoint must use the profile's HTTPS host on port 443 with the root, `/v1` or
 `/v1/chat/completions` path. The broker resolves the hostname for each approved send,
 checks every address and dials one checked address. TLS verifies the original hostname.

@@ -3,7 +3,7 @@
   "reference_parent": "a956e0c8a413919cd0be3099eaec83e2b100b9fc",
   "files": {
     "capabilities.json": "95b6e7471c13e9d7883147f6e0e9e85f6a09134030051e5ff3b37117ed23469c",
-    "compatible_chat.json": "5edf68f79852b915fd8bba157d040dc58b598e23030957105598a5586d330347",
+    "compatible_chat.json": "0876ec2d5955fc647c10e0d748dd74d9835cee6b4eff94caf077a8957e9bd32f",
     "cost.json": "f58c396ad16043b65c6f6247a88709d915bd0f13f69823747d182af04e37a7ee",
     "data_types.json": "56aa99b4a68c2a5561ce8716559a0915bd5efcdd592f1007992dc5d7274885dc",
     "errors.json": "7c87b29dda92739456a54bca83682236f8cc2aa62cc2948f3afaa7486a66aa62",
@@ -14,7 +14,7 @@
     "prompt_budget.json": "8df1d11efe74cbe1dba1ab965a5799123ba182c9dac5c58db0dd91ef8dd95356",
     "prompts.json": "1762e9ab78be7351efee815923fbccc5fad7c12f5ebd95d3de994f67f759a381",
     "provider_pricing.json": "1654dcb844bdcfa41cd5ad992d79ecac66dde73a83224e3ee6a2b7ce6534bd6a",
-    "provider_selection.json": "f4fa13686644d2aecc160b64a56a944f4566ffe08f39032d6b21e5c852d58326",
+    "provider_selection.json": "030d2d72001887bfe713ed5a320385854dff8d8ac721be855358ad282f79db6a",
     "rate_limit.json": "14167ceacdb746d91dab15db9cbd5230ad6c6ee745c1c6a105169b0230afa1cc",
     "request.json": "6a503f2cca23e18617b667de989403d72de05ce35cee9b4d7e5aec5f8378be3a",
     "token_measure.json": "f73f6170589827e8fb57003b8e212f50665bfc73205a709adf9b045c0f4dcad4",

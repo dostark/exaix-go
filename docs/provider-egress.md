@@ -69,7 +69,8 @@ exactl attempt run --image <ref@sha256:...> --task complete --prompt-file prompt
 
 ## Remote setup
 
-The `deepseek` and `openai` profiles use a built-in model and endpoint. The example opens
+The `deepseek` and `openai` profiles use a built-in model and endpoint. DeepSeek uses
+`deepseek-flash` unless the config selects `deepseek-v4-pro`. The example opens
 DeepSeek. It sets `max_attempts = 1`, so a failed request is not retried.
 
 ```toml

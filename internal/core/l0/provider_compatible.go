@@ -3,6 +3,7 @@ package l0
 import (
 	"errors"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -18,6 +19,8 @@ const (
 	compatibleOpenAIKeyEnv   = "OPENAI_API_KEY"
 	compatibleDeepSeekKeyEnv = "DEEPSEEK_API_KEY"
 	defaultHTTPPort          = 80
+	deepSeekFlashModel       = "deepseek-flash"
+	deepSeekProModel         = "deepseek-v4-pro"
 	tcpPortBits              = 16
 )
 
@@ -57,12 +60,9 @@ func ResolveCompatibleRoute(ai *schemas.AiConfig) (CompatibleRoute, error) {
 	}
 
 	defaults := leaf.OpenaiCompatibleProfileDefaults()[string(profile)]
-	if defaults.Model == nil {
-		return CompatibleRoute{}, ErrCompatibleProfileMismatch
-	}
-	model := *defaults.Model
-	if !compatibleModelMatches(ai.Model, model) || !compatibleModelMatches(cfg.Model, model) ||
-		!cfg.KeyEnv.IsAbsent() || len(cfg.Headers) != 0 {
+	fallback, accepted := compatibleProfileModels(profile)
+	model, ok := compatibleModel(ai.Model, cfg.Model, fallback, accepted)
+	if !ok || !cfg.KeyEnv.IsAbsent() || len(cfg.Headers) != 0 {
 		return CompatibleRoute{}, ErrCompatibleProfileMismatch
 	}
 	origin, err := compatibleOrigin(cfg, ai.BaseURL, defaults.Endpoint)
@@ -118,8 +118,30 @@ func finiteCompatibleTemperature(value float64) bool {
 	return !math.IsNaN(value) && !math.IsInf(value, 0)
 }
 
-func compatibleModelMatches(value schemas.Field[string], model string) bool {
-	return value.IsAbsent() || (value.IsSet() && value.Value == model)
+// compatibleProfileModels returns the default model and the accepted models of a pinned profile.
+// The deepseek profile defaults to the flash model and also accepts the pro model.
+func compatibleProfileModels(profile schemas.CompatibleChatProfile) (fallback string, accepted []string) {
+	if profile == schemas.CompatibleProfileDeepSeek {
+		return deepSeekFlashModel, []string{deepSeekFlashModel, deepSeekProModel}
+	}
+	if defaults := leaf.OpenaiCompatibleProfileDefaults()[string(profile)]; defaults.Model != nil {
+		return *defaults.Model, []string{*defaults.Model}
+	}
+	return "", nil
+}
+
+// compatibleModel picks the compatible model, then the startup model, then the default.
+// Every value that is present must be an accepted model.
+func compatibleModel(startup, compatible schemas.Field[string], fallback string, accepted []string) (string, bool) {
+	for _, value := range []schemas.Field[string]{startup, compatible} {
+		if value.IsNull() || (value.IsSet() && !slices.Contains(accepted, value.Value)) {
+			return "", false
+		}
+	}
+	if chosen := firstField(compatible, startup); chosen.IsSet() {
+		return chosen.Value, true
+	}
+	return fallback, fallback != ""
 }
 
 func compatibleOrigin(

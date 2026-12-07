@@ -300,8 +300,11 @@
         },
         "warnings": []
       },
-      "go": null,
-      "divergence": null
+      "go": {
+        "model": "deepseek-flash",
+        "provider_id": "openai-chat-deepseek-flash"
+      },
+      "divergence": "Go defaults the deepseek profile to deepseek-flash."
     },
     {
       "id": "env-unknown-falls-back",
@@ -402,8 +405,11 @@
         },
         "warnings": []
       },
-      "go": null,
-      "divergence": null
+      "go": {
+        "model": "deepseek-flash",
+        "provider_id": "openai-chat-deepseek-flash"
+      },
+      "divergence": "Go defaults the deepseek profile to deepseek-flash."
     },
     {
       "id": "config-openai-with-model",
@@ -456,6 +462,30 @@
         "model": "deepseek-v4-flash",
         "source": "config",
         "provider_id": "openai-chat-deepseek-v4-flash",
+        "fell_back": false,
+        "mock": {
+          "strategy": "recorded",
+          "fixtures_dir": null,
+          "strict": false
+        },
+        "warnings": []
+      },
+      "go": {
+        "reason": "profile_mismatch"
+      },
+      "divergence": "Go accepts only deepseek-flash and deepseek-v4-pro on the deepseek profile."
+    },
+    {
+      "id": "env-model-selects-deepseek-pro",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\nprofile = \"deepseek\"\n",
+      "env": {
+        "EXA_LLM_MODEL": "deepseek-v4-pro"
+      },
+      "reference": {
+        "provider": "openai-chat",
+        "model": "deepseek-v4-pro",
+        "source": "config",
+        "provider_id": "openai-chat-deepseek-v4-pro",
         "fell_back": false,
         "mock": {
           "strategy": "recorded",

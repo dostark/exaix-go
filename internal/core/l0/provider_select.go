@@ -138,11 +138,12 @@ func selectedModel(ai *schemas.AiConfig, env SelectionEnv, provider leaf.Provide
 	if ai.Provider == string(leaf.ProviderOpenAIChat) {
 		inherited = ai.Model
 	}
-	var fallback string
-	if defaults := leaf.OpenaiCompatibleProfileDefaults()[string(compatible.Profile.Value)]; defaults.Model != nil {
-		fallback = *defaults.Model
+	fallback, accepted := compatibleProfileModels(compatible.Profile.Value)
+	model := firstModel(env.Model, firstField(compatible.Model, inherited), fallback)
+	if accepted != nil && !slices.Contains(accepted, model) {
+		return "", ErrCompatibleProfileMismatch
 	}
-	return firstModel(env.Model, firstField(compatible.Model, inherited), fallback), nil
+	return model, nil
 }
 
 func configModel(ai *schemas.AiConfig) schemas.Field[string] {

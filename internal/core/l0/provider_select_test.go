@@ -39,7 +39,9 @@ type selectionCase struct {
 	Env       map[string]string  `json:"env"`
 	Reference selectionReference `json:"reference"`
 	Go        *struct {
-		Reason string `json:"reason"`
+		Reason     string `json:"reason"`
+		Model      string `json:"model"`
+		ProviderID string `json:"provider_id"`
 	} `json:"go"`
 }
 
@@ -117,9 +119,10 @@ func replaySelection(test selectionCase) error {
 		return err
 	}
 	got, err := ResolveProviderSelection(cfg.AI, env)
-	reason := test.Reference.Reason
+	reason, want := test.Reference.Reason, test.Reference
 	if test.Go != nil {
 		reason = test.Go.Reason
+		want.Model, want.ProviderID = test.Go.Model, test.Go.ProviderID
 	}
 	if reason != "" {
 		if selectionReason(err) != reason || got != (ProviderSelection{}) {
@@ -130,7 +133,7 @@ func replaySelection(test selectionCase) error {
 	if err != nil {
 		return fmt.Errorf("unexpected refusal: %w", err)
 	}
-	return compareSelection(got, test.Reference)
+	return compareSelection(got, want)
 }
 
 func compareSelection(got ProviderSelection, want selectionReference) error {
@@ -234,5 +237,38 @@ func TestProviderWindowAndDriftConstantsMatchReference(t *testing.T) {
 		RateLimitWindowMinuteMs != rate.Constants.MinuteMs {
 		t.Fatalf("drift %v, minute %v; reference %+v, %+v", MockDriftRecaptureThreshold, RateLimitWindowMinuteMs,
 			mock.Constants, rate.Constants)
+	}
+}
+
+func TestResolveProviderSelectionDeepSeekModels(t *testing.T) {
+	config := deepSeekConfig + "[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\nprofile = \"deepseek\"\n"
+	cfg, err := schemas.DecodeConfig([]byte(config), schemas.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := map[string]struct {
+		env   SelectionEnv
+		model string
+	}{
+		"default is flash":     {model: deepSeekFlashModel},
+		"env selects pro":      {env: SelectionEnv{Model: schemas.Set(deepSeekProModel)}, model: deepSeekProModel},
+		"env legacy alias":     {env: SelectionEnv{Model: schemas.Set("deepseek-v4-flash")}},
+		"env empty model":      {env: SelectionEnv{Model: schemas.Set("")}},
+		"env unlisted model":   {env: SelectionEnv{Model: schemas.Set("deepseek-reasoner")}},
+		"env selects flash id": {env: SelectionEnv{Model: schemas.Set(deepSeekFlashModel)}, model: deepSeekFlashModel},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			got, err := ResolveProviderSelection(cfg.AI, test.env)
+			if test.model == "" {
+				if !errors.Is(err, ErrCompatibleProfileMismatch) || got != (ProviderSelection{}) {
+					t.Fatalf("got %+v, %v; want profile_mismatch", got, err)
+				}
+				return
+			}
+			if err != nil || got.Model != test.model || got.ID != "openai-chat-"+test.model {
+				t.Fatalf("got %+v, %v; want model %s", got, err, test.model)
+			}
+		})
 	}
 }

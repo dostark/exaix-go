@@ -1115,7 +1115,16 @@
             }
           ]
         }
-      }
+      },
+      "go_route": {
+        "endpoint": "https://api.deepseek.com/v1/chat/completions",
+        "origin": "https://api.deepseek.com",
+        "model": "deepseek-flash",
+        "provider_id": "openai-chat-deepseek-flash",
+        "key_env": "DEEPSEEK_API_KEY",
+        "max_response_bytes": 8388608
+      },
+      "divergence": "Go defaults the deepseek profile to deepseek-flash."
     },
     {
       "id": "deepseek-endpoint-1",
@@ -1166,7 +1175,16 @@
             }
           ]
         }
-      }
+      },
+      "go_route": {
+        "endpoint": "https://api.deepseek.com/v1/chat/completions",
+        "origin": "https://api.deepseek.com",
+        "model": "deepseek-flash",
+        "provider_id": "openai-chat-deepseek-flash",
+        "key_env": "DEEPSEEK_API_KEY",
+        "max_response_bytes": 8388608
+      },
+      "divergence": "Go defaults the deepseek profile to deepseek-flash."
     },
     {
       "id": "deepseek-endpoint-2",
@@ -1217,7 +1235,16 @@
             }
           ]
         }
-      }
+      },
+      "go_route": {
+        "endpoint": "https://api.deepseek.com/v1/chat/completions",
+        "origin": "https://api.deepseek.com",
+        "model": "deepseek-flash",
+        "provider_id": "openai-chat-deepseek-flash",
+        "key_env": "DEEPSEEK_API_KEY",
+        "max_response_bytes": 8388608
+      },
+      "divergence": "Go defaults the deepseek profile to deepseek-flash."
     },
     {
       "id": "openai-wrong-host",
@@ -1303,7 +1330,88 @@
             }
           ]
         }
+      },
+      "go_route": {
+        "endpoint": "https://api.deepseek.com/v1/chat/completions",
+        "origin": "https://api.deepseek.com",
+        "model": "deepseek-flash",
+        "provider_id": "openai-chat-deepseek-flash",
+        "key_env": "DEEPSEEK_API_KEY",
+        "max_response_bytes": 8388608
+      },
+      "divergence": "Go defaults the deepseek profile to deepseek-flash."
+    },
+    {
+      "id": "deepseek-pro-model",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"deepseek\"\n\"endpoint\" = \"https://api.deepseek.com\"\n\"model\" = \"deepseek-v4-pro\"\n",
+      "reference": {
+        "id": "deepseek-pro-model",
+        "qualified": {
+          "endpoint": "https://api.deepseek.com/v1/chat/completions",
+          "origin": "https://api.deepseek.com",
+          "provider_id": "openai-chat-deepseek-v4-pro",
+          "model": "deepseek-v4-pro",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "api.deepseek.com:443"
+            },
+            {
+              "kind": "env",
+              "value": "DEEPSEEK_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "DEEPSEEK_API_KEY"
+            }
+          ]
+        },
+        "observed": {
+          "endpoint": "https://api.deepseek.com/v1/chat/completions",
+          "origin": "https://api.deepseek.com",
+          "provider_id": "openai-chat-deepseek-v4-pro",
+          "model": "deepseek-v4-pro",
+          "permissions": [
+            {
+              "kind": "net",
+              "value": "api.deepseek.com:443"
+            },
+            {
+              "kind": "env",
+              "value": "DEEPSEEK_API_KEY"
+            }
+          ],
+          "credentials": [
+            {
+              "source": "environment",
+              "name": "DEEPSEEK_API_KEY"
+            }
+          ]
+        }
       }
+    },
+    {
+      "id": "deepseek-legacy-flash",
+      "config": "[system]\n[ai]\nprovider = \"openai-chat\"\n[ai.compatible]\n\"profile\" = \"deepseek\"\n\"endpoint\" = \"https://api.deepseek.com\"\n\"model\" = \"deepseek-v4-flash\"\n",
+      "reference": {
+        "id": "deepseek-legacy-flash",
+        "qualified": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        },
+        "observed": {
+          "reason": "profile_mismatch",
+          "permissions": [],
+          "credentials": []
+        }
+      },
+      "go_route": {
+        "reason": "profile_mismatch"
+      },
+      "divergence": "Go accepts only deepseek-flash and deepseek-v4-pro on the deepseek profile."
     },
     {
       "id": "self-hosted-out-of-scope",

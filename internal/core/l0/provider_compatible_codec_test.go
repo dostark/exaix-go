@@ -102,6 +102,7 @@ func TestBuildCompatibleChatRequestMatchesReference(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			ai := codecConfig(tc.Profile)
+			ai.Model = schemas.Set(recordedRequestModel(t, tc.Body))
 			if tc.Options != nil {
 				ai.MaxTokens = schemas.Set(tc.Options.MaxTokens)
 				ai.Temperature = schemas.Set(tc.Options.Temperature)
@@ -121,6 +122,18 @@ func TestBuildCompatibleChatRequestMatchesReference(t *testing.T) {
 		}
 	}
 	testCompatiblePromptBound(t)
+}
+
+// recordedRequestModel returns the model of a recorded body, because the deepseek default model differs on purpose.
+func recordedRequestModel(t *testing.T, body string) string {
+	t.Helper()
+	var request struct {
+		Model string `json:"model"`
+	}
+	if err := json.Unmarshal([]byte(body), &request); err != nil || request.Model == "" {
+		t.Fatalf("recorded request body has no model: %v", err)
+	}
+	return request.Model
 }
 
 func codecConfig(profile schemas.CompatibleChatProfile) schemas.AiConfig {

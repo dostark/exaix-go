@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"strings"
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -90,9 +91,6 @@ func loadCompatibleReference(t *testing.T, tree fs.FS) compatibleReferenceFixtur
 	if fixture.Suite != suite || fixture.ReferenceParent != pinnedParent || fixture.LockSHA256 != lock {
 		t.Fatal("wrong compatible chat provenance")
 	}
-	if len(fixture.Routes) != 36 {
-		t.Fatalf("compatible route count = %d, want 36", len(fixture.Routes))
-	}
 	seen := make(map[string]bool)
 	for _, test := range fixture.Routes {
 		if _, present := seen[test.ID]; test.ID == "" || present {
@@ -100,8 +98,11 @@ func loadCompatibleReference(t *testing.T, tree fs.FS) compatibleReferenceFixtur
 		}
 		seen[test.ID] = true
 	}
-	if !seen["local-defaults"] || !seen["local-opt-in-required"] {
-		t.Fatal("missing local route success or refusal case")
+	required := []string{"local-defaults", "local-opt-in-required", "deepseek-pro-model", "deepseek-legacy-flash"}
+	for _, id := range required {
+		if !seen[id] {
+			t.Fatalf("missing route case %s", id)
+		}
 	}
 	return fixture
 }
@@ -229,6 +230,49 @@ func TestResolveCompatibleRouteChecksPublicTupleOptions(t *testing.T) {
 			route, err := ResolveCompatibleRoute(&ai)
 			if route != (CompatibleRoute{}) || !errors.Is(err, ErrCompatibleProfileMismatch) {
 				t.Fatalf("unexpected route = %+v, %v", route, err)
+			}
+		})
+	}
+}
+
+const deepSeekConfig = "[system]\n"
+
+func TestResolveCompatibleRouteDeepSeekModels(t *testing.T) {
+	tests := map[string]struct {
+		lines []string
+		model string
+	}{
+		"default is flash":         {model: deepSeekFlashModel},
+		"compatible model pro":     {lines: []string{`model = "deepseek-v4-pro"`}, model: deepSeekProModel},
+		"compatible model flash":   {lines: []string{`model = "deepseek-flash"`}, model: deepSeekFlashModel},
+		"legacy flash alias":       {lines: []string{`model = "deepseek-v4-flash"`}},
+		"retired chat alias":       {lines: []string{`model = "deepseek-chat"`}},
+		"compatible model wins":    {lines: []string{`model = "deepseek-v4-pro"`}, model: deepSeekProModel},
+		"startup model pro":        {lines: nil, model: deepSeekProModel},
+		"startup model not listed": {lines: nil},
+	}
+	startup := map[string]string{
+		"compatible model wins":    `model = "deepseek-flash"`,
+		"startup model pro":        `model = "deepseek-v4-pro"`,
+		"startup model not listed": `model = "deepseek-reasoner"`,
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			config := deepSeekConfig + "[ai]\nprovider = \"openai-chat\"\n" + startup[name] +
+				"\n[ai.compatible]\nprofile = \"deepseek\"\n" + strings.Join(test.lines, "\n") + "\n"
+			cfg, err := schemas.DecodeConfig([]byte(config), schemas.DefaultLimits())
+			if err != nil {
+				t.Fatal(err)
+			}
+			route, err := ResolveCompatibleRoute(cfg.AI)
+			if test.model == "" {
+				if !errors.Is(err, ErrCompatibleProfileMismatch) {
+					t.Fatalf("route %+v, %v; want profile_mismatch", route, err)
+				}
+				return
+			}
+			if err != nil || route.Model != test.model || route.ProviderID != "openai-chat-"+test.model {
+				t.Fatalf("route %+v, %v; want model %s", route, err, test.model)
 			}
 		})
 	}
