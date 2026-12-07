@@ -379,7 +379,10 @@ Delegate to #go-review-code. Run it on every touched Go file **in the same revie
 opening remediation steps) so plan-vs-code gaps and Go quality/security findings enter one
 combined remediation cycle instead of triggering a second closure pass. A finding INTRODUCED by
 this phase's implementation is a gap classified per Phase 8. Use #go-review-code's report; do not
-re-evaluate it. A phase whose status says "review-code pending" is not closeable. Record the
+re-run its checklist. Verify each delegated finding against the code before you write it as a
+gap. A finding that calls a guard redundant or inert follows the characterization rule in Do /
+Don't: trace every layer that accepts the value and prove that removing the guard changes
+nothing. A phase whose status says "review-code pending" is not closeable. Record the
 delegated report in the Post-Gap Analysis, or leave both status fields open.
 
 ### Phase 8 — Gap Classification

@@ -142,6 +142,9 @@ plan: exaix-dev-docs/planning/<phase>.md#<step>
   wrapped line with a known field name such as `tests:` or `plan:`.
 - Blank lines do not end a field. Prose after a blank line still appends to the previous
   field. Put no trailing block after `impact:`.
+- A required trailer such as `Co-Authored-By:` also appends to the last field. After
+  `plan:` it breaks the `plan:` shape. End the fields with a free-text field such as
+  `model:`, then put the blank line and the trailer.
 - Bullet rule: the hook passes the staged file count. Over three files, `what:` needs at
   least two lines whose trimmed form starts with `- `. One paragraph fails.
 - Component traceability: the text before `:` in each `impact:` entry must appear,
@@ -162,7 +165,8 @@ plan: exaix-dev-docs/planning/<phase>.md#<step>
   `go run ./tools/commitmsg -range go-port..HEAD`.
 - Fast check: validate the message before the commit with
   `go run ./tools/commitmsg -files <count> <message-file>`. Do not let the hook be the first
-  check.
+  check. Take the count from the index, not by hand:
+  `go run ./tools/commitmsg -files "$(git diff --cached --name-only | wc -l)" <message-file>`.
 - For a plan step, the parent validator owns provenance and the arrow-path rules. Run
   `commit_plan_step.ts` once without `--commit` to get the preflight verdict before the
   real commit. A plan-step bullet that names a path after `→` must point at a staged file

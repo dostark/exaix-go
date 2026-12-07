@@ -278,6 +278,12 @@ Execution-time budget — avoid time bottlenecks
   1. **Replace a blind wait with a readiness signal.** Wait on a channel close, a
      `sync.WaitGroup`, a condition or a bounded poll with `t.Deadline()` as the ceiling.
      Never loop forever and never `time.Sleep` for a goroutine to start.
+     Never use a fixed time as a pass or fail condition or as a trigger: no `time.After`
+     failure branch, no elapsed-time assertion and no `time.AfterFunc` that cancels. End
+     the wait on the event or on `t.Context().Done()`, so a regression fails through
+     `go test -timeout`. When an event wait replaces a timed bound, disable every other
+     path that can fire the event, such as a backstop deadline or a context-bound close.
+     Then canary by removing only the behavior under test.
   2. **Do not redo what a helper already did.** A fixture copy, a compiled test binary or a
      parsed schema is built once per package (for example in `TestMain`) and reused. Check
      the helper before adding another setup step.

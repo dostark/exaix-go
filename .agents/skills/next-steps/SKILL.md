@@ -87,6 +87,8 @@ Validation policy
        every importer: `grep -rn "\bOldName\b" --include='*.go' .`. Include `_test.go`
        files and `tools/`. Then run `go build ./...` and the owning package's tests once.
        A file-scoped run misses importers outside the step's test set.
+       When a step deletes or renames a test that an earlier step's `✅` line cites, add a
+       dated "Later change" note under that earlier step in the same commit.
    0e. A change under `editionstub/` or a build-tagged file also needs `make build` and
        `make stub`. `make test` covers the root module only, so the nested module needs its
        own `cd editionstub && go test ./...`.
