@@ -101,7 +101,8 @@ CI
   14. go vet ./...        → or `make vet`, both modules
   15. make layercheck     → leaf, schemas, l0, cgo and walk rules pass
   16. make lint           → pinned golangci-lint and formatter diff
-  17. make test           → CGO_ENABLED=1 go test -race ./...
+  17. make test           → CGO_ENABLED=1 go test -race ./...; skip it when step 22 follows,
+                            because make check runs the same suite
   18. make conformance    → when a frozen suite or its reader changed
   19. make parsers        → when parser behavior or a decision case changed
   20. make inventory      → when a ported area or its classification changed

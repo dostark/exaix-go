@@ -64,8 +64,8 @@ Do / Don't
   narrow the requirement. Present both options with their cost. Never add the code silently and
   never drop the requirement silently.
 - ✅ Write the failing `_test.go` case first when adding behavior. Confirm RED, then GREEN.
-- ✅ Stage the Go change, then run `make check`. `make check` refuses unstaged tracked changes,
-  and the pre-commit hook runs the same list on the staged snapshot.
+- ✅ Stage the Go change, then run `make check`. `make check` refuses unstaged tracked changes.
+  The pre-commit hook skips the rerun when `make check` passed on the same staged tree.
 - ✅ Run the gates that the step names: `make layercheck`, `make conformance`, `make inventory`,
   `make inventory-close`, `make parsers`, `make vuln`.
 - ✅ Keep `import "C"` under `cmd/exaix_native`. Keep Layer 0 free of `os`, `net`, `os/exec` and

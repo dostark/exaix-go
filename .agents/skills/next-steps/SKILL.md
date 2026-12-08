@@ -33,7 +33,8 @@ Key points
   re-implements committed work or drafts against a changed design.
 
 - Use focused, file-scoped `go test ./path/...` during RED, GREEN and fixes. Run the full
-  `make check` at the step's commit boundary; the pre-commit hook runs it anyway.
+  `make check` once at the step's commit boundary. The pre-commit hook then skips the rerun
+  on the same tree.
 
 - **Tests must RUN and pass before a step is complete.** A `_test.go` file that was only
   written and compiled does not count. Go caches passing results: use `-count=1` when you
@@ -71,10 +72,12 @@ Validation policy
    0b. No full-suite run for every edit. `make test` is the host race suite
        (`CGO_ENABLED=1 go test -race ./...`). `make check` adds formatting, layercheck,
        conformance, inventory, parsers, vet, tidy, lint, vuln, tests, cross-target builds
-       and the edition stub.
-   0c. The pre-commit hook runs `make check`, so it is the commit gate, not the inner loop.
-       During RED, GREEN and fixes use focused tests. Before the step's commit, stage all
-       changes and run `make check` once. `make ci` runs the same list in CI. `make hooks`
+       and the edition stub. `make check` already runs the race suite over `./...`, so do
+       not run `go test ./...` or `make test` before it. That duplicate costs one full suite.
+   0c. The pre-commit hook runs `make check-cached`, so `make check` is the commit gate, not
+       the inner loop. During RED, GREEN and fixes use focused tests. Before the step's commit,
+       stage all changes and run `make check` once. The hook then skips the rerun on the same
+       tree. Follow the gate order in the commit skill. `make ci` runs the same list in CI. `make hooks`
        installs the pre-commit and commit-msg hooks once per clone.
        `make check` starts with `check-index`, which
        refuses to run while unstaged tracked changes exist: a staged snapshot must not hide

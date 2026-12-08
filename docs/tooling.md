@@ -776,8 +776,9 @@ make pkgdoc       # check the purpose and boundary of every package comment
 ```
 
 `make check` refuses to run with unstaged tracked changes, because a staged snapshot
-must not hide a worktree fix. The pre-commit hook and the workflow both invoke this
-list. The workflow uses Go 1.27.4, `GOTOOLCHAIN=local`, `contents: read` and full
+must not hide a worktree fix. The workflow invokes this list. The pre-commit hook runs
+`make check-cached`, which skips the list when `make check` already passed on the same
+index tree, Go version and untracked files. Any other change runs the full list. The workflow uses Go 1.27.4, `GOTOOLCHAIN=local`, `contents: read` and full
 history. It does not use a separate lint Action.
 
 The layer checker runs before every target that compiles an internal package. A forbidden

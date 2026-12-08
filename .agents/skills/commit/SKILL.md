@@ -92,19 +92,35 @@ Required validation before commit
   the commit-msg hook through the Git hook path, so a clone and a submodule checkout behave
   the same.
 - Use focused tests for the touched package, for example `go test -race ./internal/...`.
-  Use `make test` for the host race suite when the change is cross-cutting.
-- Redirect a long gate run to a temp file and search it. Do not rerun the command to read
-  the result:
+  `make check` runs the host race suite over `./...`. Do not run `go test ./...` or
+  `make test` before it: that repeats the slowest gate.
+- Run the gates in this order, once each:
+  1. Focused tests for the touched packages.
+  2. `go run ./tools/lint run <touched packages>`.
+  3. Stage every change in all three trees.
+  4. `make check`, once.
+  5. `commit_plan_step.ts`, or `git commit` for a direct commit.
+- The pre-commit hook runs `make check-cached`. It skips the rerun when `make check` passed
+  on the same index tree, Go version and untracked files. An edit after step 4 makes the hook
+  run the full list inside the commit. If it fails there, `exaix-dev-docs` is already
+  committed and needs the rollback above.
+- Redirect a long gate run to a temp file and keep its exit status. A background run must
+  exit with that status, so its completion notice reports a failure. Do not rerun the
+  command to read the result:
 
   ```bash
-  make check > /tmp/exaix-go-check.txt 2>&1
-  grep -E "FAIL|failed|needs to|broken link" /tmp/exaix-go-check.txt
+  make check > /tmp/exaix-go-check.txt 2>&1; rc=$?
+  echo "exit=$rc" >> /tmp/exaix-go-check.txt
+  grep -E "FAIL|failed|needs to|broken link|Error [0-9]|Unstaged" /tmp/exaix-go-check.txt
+  exit $rc
   ```
+
+- Trust `exit=0` only. A pass line from one target does not mean the whole list passed.
 
 - The Go gates have no coverage or LCOV target. Run coverage only when the user asks.
 - If `#next-steps` already ran `make check` successfully on the same tree, reuse that
-  result and cite it in `tests:`. Rerun only when a later edit invalidates it or the result
-  is unverified.
+  result and cite it in `tests:`. The pre-commit hook reuses it through the stamp. Rerun
+  only when a later edit invalidates it or the result is unverified.
 - A required check that did not run is blocking. Name it in `tests:` and do not present the
   commit as ready.
 

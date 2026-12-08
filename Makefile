@@ -5,15 +5,33 @@ GO_FILES := $(shell find . -name '*.go' -not -path './.build/*' -not -path './ve
 TARGETS := linux/amd64 linux/arm64 darwin/arm64 windows/amd64
 HOOKS := $(shell git rev-parse --path-format=absolute --git-path hooks 2>/dev/null)
 VULN_DB ?= https://vuln.go.dev
+# CHECK_STAMP holds the key of the last tree that passed check. The key covers the index tree,
+# the Go version and the untracked files, so any change to them runs check again.
+CHECK_STAMP := $(shell git rev-parse --path-format=absolute --git-path exaix-check-pass 2>/dev/null)
+CHECK_KEY = { git write-tree && $(GO) version && git ls-files -o --exclude-standard && \
+  git ls-files -o --exclude-standard | git hash-object --stdin-paths; } | git hash-object --stdin
 
-.PHONY: docs-update check ci check-index fmt agentsdoc docs-check pkgdoc layercheck conformance sqlitequal inventory inventory-close parsers vet tidy lint lint-version vuln test build stub hooks
+.PHONY: docs-update check check-cached ci check-index fmt agentsdoc docs-check pkgdoc layercheck conformance sqlitequal inventory inventory-close parsers vet tidy lint lint-version vuln test build stub hooks
 
 check: check-index fmt agentsdoc layercheck docs-check pkgdoc conformance inventory inventory-close parsers vet tidy lint vuln test build stub
+	@set -eu; \
+	if [ -n "$(CHECK_STAMP)" ]; then key="$$($(CHECK_KEY))"; printf '%s\n' "$$key" > "$(CHECK_STAMP)"; fi
+
+# check-cached skips check when the stamp matches the current key. The pre-commit hook calls it.
+check-cached:
+	@set -eu; \
+	if [ -n "$(CHECK_STAMP)" ] && [ -s "$(CHECK_STAMP)" ] && git diff --quiet && \
+	  key="$$($(CHECK_KEY))" && [ "$$key" = "$$(cat "$(CHECK_STAMP)")" ]; then \
+	  echo "make check passed on this tree. Skipping the rerun."; \
+	else \
+	  $(MAKE) check; \
+	fi
 
 ci: check
 
 check-index:
 	@set -eu; \
+	if [ -n "$(CHECK_STAMP)" ]; then : > "$(CHECK_STAMP)"; fi; \
 	if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then \
 	  git diff --quiet || { echo "Unstaged tracked changes are present. Stage or revert them before check."; exit 1; }; \
 	fi
@@ -127,7 +145,7 @@ stub:
 hooks:
 	@set -eu; \
 	mkdir -p "$(HOOKS)"; \
-	printf '#!/bin/sh\nset -eu\nroot="$$(git rev-parse --show-toplevel)"\nexec make -C "$$root" check\n' > "$(HOOKS)/pre-commit"; \
+	printf '#!/bin/sh\nset -eu\nroot="$$(git rev-parse --show-toplevel)"\nexec make -C "$$root" check-cached\n' > "$(HOOKS)/pre-commit"; \
 	chmod +x "$(HOOKS)/pre-commit"; \
 	printf '#!/bin/sh\nset -eu\nroot="$$(git rev-parse --show-toplevel)"\ncd "$$root"\ncount="$$(git diff --cached --name-only | wc -l | tr -d " ")"\nexec %s run ./tools/commitmsg -files "$$count" "$$1"\n' "$(GO)" > "$(HOOKS)/commit-msg"; \
 	chmod +x "$(HOOKS)/commit-msg"
