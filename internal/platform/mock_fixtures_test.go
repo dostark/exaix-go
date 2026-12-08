@@ -20,7 +20,7 @@ func fixtureJSON(response string) string {
 }
 
 func testFixtureLimits() platform.MockFixtureLimits {
-	return platform.MockFixtureLimits{MaxFiles: 8, MaxBytes: 1024}
+	return platform.MockFixtureLimits{MaxFiles: 8, MaxBytes: 1024, MaxTotalBytes: 1 << 20}
 }
 
 // fixtureWorkspace writes a workspace with a fixture directory and a fixture file outside the root.
@@ -90,11 +90,15 @@ func TestLoadMockFixturesStaysInRoot(t *testing.T) {
 func TestLoadMockFixturesBoundsTheDirectory(t *testing.T) {
 	ctx := context.Background()
 	root, _ := fixtureWorkspace(t)
-	_, err := platform.LoadMockFixtures(ctx, root, fixturesDir, platform.MockFixtureLimits{MaxFiles: 2, MaxBytes: 1024})
+	_, err := platform.LoadMockFixtures(ctx, root, fixturesDir, platform.MockFixtureLimits{
+		MaxFiles: 2, MaxBytes: 1024, MaxTotalBytes: 1 << 20,
+	})
 	if !errors.Is(err, platform.ErrListTooLarge) {
 		t.Errorf("too many files: got %v", err)
 	}
-	_, err = platform.LoadMockFixtures(ctx, root, fixturesDir, platform.MockFixtureLimits{MaxFiles: 8, MaxBytes: 16})
+	_, err = platform.LoadMockFixtures(ctx, root, fixturesDir, platform.MockFixtureLimits{
+		MaxFiles: 8, MaxBytes: 16, MaxTotalBytes: 1 << 20,
+	})
 	var readErr *platform.FileReadError
 	if !errors.As(err, &readErr) || readErr.Kind != platform.FileReadTooLarge || readErr.Name != "fixtures/a.json" {
 		t.Errorf("oversized file: got %v", err)
@@ -105,5 +109,41 @@ func TestLoadMockFixturesBoundsTheDirectory(t *testing.T) {
 	if !ok || refusal.Reason != l0.MockReasonFixtureInvalid ||
 		!strings.Contains(refusal.Message, `"fixtures/c.json"`) || strings.Contains(refusal.Message, root) {
 		t.Errorf("invalid fixture: got %v", err)
+	}
+}
+
+func TestLoadMockFixturesBoundsTheTotal(t *testing.T) {
+	ctx := context.Background()
+	root := filepath.Join(t.TempDir(), "workspace")
+	files := map[string]string{
+		"fixtures/a.json": fixtureJSON("first"), "fixtures/b.json": fixtureJSON("second"),
+		"fixtures/c.json": fixtureJSON("third"), "fixtures/notes.txt": strings.Repeat("x", 4096),
+	}
+	writeTree(t, root, files)
+	total := 0
+	for name, body := range files {
+		if strings.HasSuffix(name, ".json") {
+			total += len(body)
+		}
+	}
+	limits := platform.MockFixtureLimits{MaxFiles: 8, MaxBytes: 1024, MaxTotalBytes: total}
+	fixtures, err := platform.LoadMockFixtures(ctx, root, fixturesDir, limits)
+	if err != nil || responsesOf(fixtures) != "first,second,third" {
+		t.Fatalf("fixtures at the total limit: got %q, %v", responsesOf(fixtures), err)
+	}
+	writeTree(t, root, map[string]string{"fixtures/d.json": fixtureJSON("fourth")})
+	fixtures, err = platform.LoadMockFixtures(ctx, root, fixturesDir, limits)
+	if !errors.Is(err, platform.ErrMockFixturesTooLarge) || fixtures != nil || strings.Contains(err.Error(), root) {
+		t.Fatalf("fixtures over the total limit: got %q, %v", responsesOf(fixtures), err)
+	}
+	for _, limit := range []int{0, -1} {
+		limits.MaxTotalBytes = limit
+		_, err = platform.LoadMockFixtures(ctx, root, fixturesDir, limits)
+		if !errors.Is(err, platform.ErrInvalidMockFixtureLimits) {
+			t.Errorf("total limit %d: got %v, want a refusal", limit, err)
+		}
+	}
+	if got := platform.DefaultMockFixtureLimits().MaxTotalBytes; got != platform.DefaultMockFixtureMaxTotalBytes {
+		t.Errorf("default total limit = %d, want %d", got, platform.DefaultMockFixtureMaxTotalBytes)
 	}
 }
