@@ -23,6 +23,7 @@ import (
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform/credential"
+	"github.com/dostark/exaix-go/internal/platform/tokenizer"
 )
 
 const fixtureCompletionKey = "fixture-only-phase259-key"
@@ -210,6 +211,42 @@ func TestAttemptRunCompleteLocalTest(t *testing.T) {
 		t.Fatalf("provider request = %q, want %q", received, wantBody)
 	}
 	assertCompletionJournal(t, d, out.TraceID)
+}
+
+// TestDaemonMeasuresRemoteCallWithTokenizer checks that the started daemon counts a remote call with the
+// o200k_base tokenizer, and not with the length estimate.
+func TestDaemonMeasuresRemoteCallWithTokenizer(t *testing.T) {
+	const model, prompt = "compat-fixture-v1", "Hello, world!"
+	const projection = `{"messages":[{"role":"user","content":"Hello, world!"}],"tools":[]}`
+	want, err := tokenizer.NewO200k().CountTokens(projection, model)
+	if err != nil || want == l0.EstimateTokens(projection) {
+		t.Fatalf("o200k count %d, %v does not differ from the estimate", want, err)
+	}
+	fixture := newProviderFixture(t, model, "fixture completion")
+	t.Setenv(credential.EnvCompatTestAPIKey, fixtureCompletionKey)
+	config := strings.Replace(completeConfig(fixture.server.URL, true), "root = \".\"\n",
+		"root = \".\"\nlog_level = \""+string(leaf.LogLevelDebug)+"\"\n", 1)
+	d := startCompletionDaemonWithConfig(t, config)
+	got := d.run(t, completionArgs(t, prompt)...)
+	d.stop()
+	if got.code != exitOK {
+		t.Fatalf("completion = %+v", got)
+	}
+	var measures []string
+	for line := range strings.SplitSeq(d.logs.String(), "\n") {
+		var record struct {
+			Msg         string `json:"msg"`
+			Encoding    string `json:"encoding"`
+			InputTokens int    `json:"input_tokens"`
+		}
+		if json.Unmarshal([]byte(line), &record) == nil && record.Msg == "provider.measure" {
+			measures = append(measures, fmt.Sprintf("%s %d", record.Encoding, record.InputTokens))
+		}
+	}
+	if wantMeasure := fmt.Sprintf("%s %d", l0.TokenEncodingO200kBase, want); len(measures) != 1 ||
+		measures[0] != wantMeasure {
+		t.Fatalf("measure records = %q, want [%s]", measures, wantMeasure)
+	}
 }
 
 func assertCompletionJournal(t *testing.T, d attemptDaemon, trace string) {

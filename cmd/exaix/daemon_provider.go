@@ -16,6 +16,7 @@ import (
 	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/platform/credential"
 	"github.com/dostark/exaix-go/internal/platform/egress"
+	"github.com/dostark/exaix-go/internal/platform/tokenizer"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
@@ -67,6 +68,7 @@ func openDaemonProvider(
 		Jitter:           sampleProviderJitter,
 		NewID:            newUUIDv4,
 		Logger:           logger,
+		Tokenizer:        tokenizer.NewO200k(),
 	}
 	var mock *l0.MockProvider
 	if selection.Provider == leaf.ProviderMock {

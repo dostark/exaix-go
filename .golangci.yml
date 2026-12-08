@@ -243,6 +243,7 @@ linters:
             - "!**/internal/platform/credential/*_linux.go"
             - "!**/internal/platform/credential/*_linux_test.go"
             - "!**/internal/platform/credential/*_live_test.go"
+            - "!**/internal/platform/tokenizer/**"
             - "!**/internal/platform/journalstore/**"
             - "!**/internal/platform/configstore/**"
             - "!**/internal/platform/sqlitefile/**"
@@ -263,6 +264,14 @@ linters:
             - $gostd
             - github.com/dostark/exaix-go
             - github.com/godbus/dbus/v5
+        tokenizer:
+          list-mode: strict
+          files:
+            - "**/internal/platform/tokenizer/**"
+          allow:
+            - $gostd
+            - github.com/dostark/exaix-go
+            - github.com/tiktoken-go/tokenizer
         sqlite-qualification:
           list-mode: strict
           files:

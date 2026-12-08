@@ -11,17 +11,20 @@
 | Go logging | `log/slog` | pinned Go 1.27.4 distribution |
 | Go SQLite | `modernc.org/sqlite v1.63.0` | Go module proxy, BSD-3-Clause |
 | Go D-Bus | `github.com/godbus/dbus/v5 v5.2.4` | Go module proxy, BSD-2-Clause |
+| Go tokenizer | `github.com/tiktoken-go/tokenizer v0.10.0` | Go module proxy, MIT |
 
 `golang.org/x/vuln`, `golang.org/x/tools`, `golang.org/x/mod`, `golang.org/x/sync`,
 `golang.org/x/sys` and `golang.org/x/telemetry` are pinned tool or indirect modules under
 their BSD-3-Clause licences. `github.com/google/go-cmp` is an indirect BSD-3-Clause test
-dependency.
+dependency. `github.com/dlclark/regexp2/v2 v2.5.1` is an indirect MIT dependency of the tokenizer.
 
 Only these modules may be imported directly: the standard library, this module, the two
-parser libraries above, `modernc.org/sqlite` and `github.com/godbus/dbus/v5`. The SQLite
+parser libraries above, `modernc.org/sqlite`, `github.com/godbus/dbus/v5` and
+`github.com/tiktoken-go/tokenizer`. The SQLite
 driver is allowed in the journal and configuration stores, `internal/platform/sqlitefile`,
 the tests of `cmd/exaix` and the `tools/sqlitequal` module. The D-Bus client is allowed only
-in the Linux credential adapter under `internal/platform/credential`.
+in the Linux credential adapter under `internal/platform/credential`. The tokenizer is
+allowed only in `internal/platform/tokenizer`, through the `tokenizer` rule.
 The `default` rule in `.golangci.yml` enforces the list through `depguard`. Adding a module
 means a decision here and a rule change in the same commit.
 The `l0` rule replaces the `default` rule for `internal/core/l0`. It also allows
@@ -100,6 +103,13 @@ of the selection. The full report is [sqlite_driver.json](../port/decisions/sqli
   `darwin/arm64` and `windows/amd64`, and passes `govulncheck` with zero findings. The
   adapter dials one boot-snapshotted `unix:path=` session-bus socket on a private connection
   under a 5 s total deadline and never calls `Unlock` or `Prompt`.
+- **Input tokens:** use the `codec` package of `github.com/tiktoken-go/tokenizer v0.10.0` in
+  `internal/platform/tokenizer`. It counts `o200k_base` tokens with an embedded vocabulary and
+  opens no file or network. Special-token text counts as plain text. Layer 0 receives the
+  counter as `l0.Tokenizer` and never imports the module. A `claude-` or `gemini-` model, or a
+  model with another encoding, uses the `l0.EstimateTokens` length estimate. Only the
+  `o200k_base` codec is linked: the stripped `linux/amd64` daemon grows from 16,703,648 to
+  23,482,528 bytes.
 
 ## Rejected alternatives
 
@@ -117,6 +127,10 @@ of the selection. The full report is [sqlite_driver.json](../port/decisions/sqli
   cgo runtime.
 - `github.com/99designs/keyring v1.2.2`: unmaintained upstream since 2022 and requires cgo
   on macOS.
+- The `l0.EstimateTokens` length estimate for every model: it does not match the recorded
+  `o200k_base` counts that admission and spend limits read.
+- Every tokenizer encoding: the `cl100k_base`, `p50k` and `r50k` vocabularies add about 5 MB to
+  a binary, and no configured provider route uses them.
 
 ## Evidence
 

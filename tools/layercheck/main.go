@@ -308,6 +308,12 @@ func runtimeBoundaryDiagnostics(goos, relativeDir, relativeFile, importPath stri
 			"runtime net/http imports are allowed only in internal/platform/egress: " + importPath,
 		})
 	}
+	if isTokenizerImport(importPath) && !isUnderPath(relativeDir, "internal/platform/tokenizer") {
+		items = append(items, diagnostic{
+			relativeFile, "tokenizer-module",
+			"github.com/tiktoken-go/tokenizer is allowed only in internal/platform/tokenizer: " + importPath,
+		})
+	}
 	if isDBusImport(importPath) && !dbusImportAllowed(goos, relativeDir) {
 		items = append(items, diagnostic{
 			relativeFile, "dbus-keychain",
@@ -316,6 +322,11 @@ func runtimeBoundaryDiagnostics(goos, relativeDir, relativeFile, importPath stri
 		})
 	}
 	return items
+}
+
+func isTokenizerImport(importPath string) bool {
+	const bpeModulePath = "github.com/tiktoken-go/tokenizer"
+	return importPath == bpeModulePath || strings.HasPrefix(importPath, bpeModulePath+"/")
 }
 
 func isDBusImport(importPath string) bool {

@@ -390,3 +390,42 @@ func testDBusUntaggedDiagnostic(t *testing.T, boundary string) {
 		}
 	}
 }
+
+const (
+	tokenizerBoundary = "allowed only in internal/platform/tokenizer"
+	tokenizerModule   = "github.com/tiktoken-go/tokenizer"
+)
+
+func TestTokenizerBoundaryRules(t *testing.T) {
+	for _, rel := range []string{
+		"internal/core/l0/count.go", "internal/platform/count.go", "internal/daemon/count.go", "cmd/exaix/count.go",
+	} {
+		t.Run("rejects "+rel, func(t *testing.T) {
+			for _, path := range []string{tokenizerModule, tokenizerModule + "/codec"} {
+				assertTokenizerImportRejected(t, rel, path)
+			}
+		})
+	}
+	t.Run("allows the tokenizer adapter", func(t *testing.T) {
+		mod := writeDBusFixtureMod(t, "internal/platform/tokenizer/o200k.go",
+			"package tokenizer\n\nimport _ \""+tokenizerModule+"/codec\"\n")
+		for _, target := range targets() {
+			if items := moduleDiagnostics(mod, target); len(items) != 0 {
+				t.Errorf("%s/%s: unexpected diagnostic %v", target.goos, target.goarch, items)
+			}
+		}
+	})
+}
+
+// assertTokenizerImportRejected checks that every target reports an import of path from rel.
+func assertTokenizerImportRejected(t *testing.T, rel, path string) {
+	t.Helper()
+	pkg := filepath.Base(filepath.Dir(rel))
+	mod := writeDBusFixtureMod(t, rel, "package "+pkg+"\n\nimport _ \""+path+"\"\n")
+	want := diagnostic{rel, "tokenizer-module", tokenizerBoundary}
+	for _, target := range targets() {
+		if items := moduleDiagnostics(mod, target); !hasDiagnostic(items, want) {
+			t.Errorf("%s/%s: missing %v in %v", target.goos, target.goarch, want, items)
+		}
+	}
+}

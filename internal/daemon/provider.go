@@ -121,6 +121,8 @@ type ProviderConfig struct {
 	Jitter           func() float64
 	NewID            func() (string, error)
 	Logger           *slog.Logger
+	// Tokenizer counts o200k_base input tokens. Nil measures every call with l0.EstimateTokens.
+	Tokenizer l0.Tokenizer
 }
 
 // ProviderBroker authorizes, journals, and executes bounded provider completions.
@@ -214,6 +216,8 @@ func (b *providerBroker) Complete(
 	if ctx.Err() != nil {
 		return attempt.ProviderCompletion{}, providerReasonErr(leaf.ProviderCancelled)
 	}
+	measure := b.measureRemoteInput(plan.route.Model, call.Prompt, plan.permit.Body())
+	b.logInputMeasure(ctx, call, plan.route.ProviderID, plan.route.Model, measure)
 	startedAt := b.cfg.Clock().UTC()
 	if err := b.commitInitialPermit(ctx, call, plan.permit, plan.route); err != nil {
 		return attempt.ProviderCompletion{}, err

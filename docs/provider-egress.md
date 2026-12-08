@@ -322,3 +322,10 @@ the key or the prompt text. `cost_status` is `unknown`, because the provider pri
 
 The daemon log uses the same attempt and trace IDs in its `egress.request`, `egress.refused`,
 `credential.lookup`, `provider.call`, `provider.retry` and `broker.audit.degraded` records.
+
+Before each send, the daemon measures the input tokens of the call and records `provider.measure`
+at debug level with `attempt_id`, `provider`, `model`, `encoding` and `input_tokens`. The measure is
+the larger of the prompt count and the count of the request messages and tools. An `o200k_base`
+model is counted with the `o200k_base` tokenizer. A `claude-` or `gemini-` model, a model with
+another encoding and a mock call use a length estimate, and `encoding` is `heuristic`. A tokenizer
+error also falls back to the estimate and records `provider.measure` as a warning.

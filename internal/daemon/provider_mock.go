@@ -59,6 +59,9 @@ func (b *mockProviderBroker) Complete(
 		return attempt.ProviderCompletion{}, providerReasonErr(leaf.ProviderCancelled)
 	}
 	providerID := b.selection.ID
+	b.audit.logInputMeasure(ctx, call, providerID, b.selection.Model, l0.InputMeasure{
+		Tokens: int64(l0.EstimateTokens(call.Prompt)), Encoding: l0.TokenEncodingHeuristic,
+	})
 	startedAt := b.audit.cfg.Clock().UTC()
 	started := l0.BuildMockCallStarted(providerID, call.Prompt, call.TraceID)
 	startedInput, err := b.audit.newJournalInput(call.TraceID, providerID, l0.CompatibleCallStarted, started)
