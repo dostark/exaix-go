@@ -54,6 +54,8 @@ func TestProviderEgressGuideExamples(t *testing.T) {
 		credential.EnvCompatTestAPIKey, credential.EnvDBusSessionBusAddress,
 		"`" + providerRetryCauseField + "`", "`" + string(daemon.ProviderSendStageDial) + "`",
 		"`cost_usd`", "`deepseek-flash`", "`deepseek-v4-pro`", "`gpt-6-luna`",
+		"`" + daemon.EventProviderAdmissionRefused + "`", "`provider.admission`",
+		"`" + string(leaf.ProviderPricingUnavailable) + "`", "`" + string(leaf.ProviderBudgetExceeded) + "`",
 	}
 	for _, bound := range bounds {
 		if !strings.Contains(guide, bound) {

@@ -113,6 +113,24 @@ send uses the smallest positive timeout among `ai_retry.timeout_per_request_ms`,
 `[ai_timeout]` (`providers.openai-chat` or `default_ms`), `[ai].timeout_ms` (capped at
 300,000 ms) and the remaining attempt budget.
 
+### Completion rate limits
+
+`[rate_limiting]` applies to remote and mock completions. Set `enabled = false` to
+disable admission limits. The default is `true`.
+
+| Setting | Default | Scope |
+| --- | --- | --- |
+| `max_calls_per_minute` | 60 | Logical calls, including a call that retries |
+| `max_tokens_per_hour` | 100,000 | Estimated input tokens |
+| `max_cost_per_day` | 10 USD | Paid `deepseek` and `openai` calls for the daemon's local calendar day |
+
+The daemon reserves estimated input tokens when it admits a call and keeps that estimate
+after a reply. It estimates the cost of a paid call using the uncached input rate and
+the configured `[ai] max_tokens` output bound. The default estimate uses 2,000 output tokens. The
+day's paid admission state is held in memory during the daemon run. Mock and `local-test`
+calls have no paid exposure. The `cost_per_1k_tokens` setting is accepted for config
+compatibility and has no effect on provider admission.
+
 ## Registered settings
 
 `l1.ConfigRegistry` holds the settings that are registered once at startup. `Register` takes

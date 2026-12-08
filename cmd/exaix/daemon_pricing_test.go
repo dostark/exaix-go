@@ -241,7 +241,11 @@ func TestPricedCallJournalsCost(t *testing.T) {
 				reply = pricingCompletionJSON(tc.returned, 0, 0, 0)
 			}
 			ps := startDeepSeekPricingTLS(t, reply)
-			rows := runPricedProviderCompletion(t, deepSeekRealConfig(tc.providerLine, tc.modelLine), ps.senderOpts)
+			config := deepSeekRealConfig(tc.providerLine, tc.modelLine)
+			if tc.wantCost == nil {
+				config += "\n[rate_limiting]\nenabled = false\n"
+			}
+			rows := runPricedProviderCompletion(t, config, ps.senderOpts)
 			if got := ps.lastReqModel.Load(); got != tc.requested {
 				t.Fatalf("sent model = %v, want %s", got, tc.requested)
 			}

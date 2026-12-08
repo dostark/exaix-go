@@ -300,6 +300,10 @@ A refusal exits 1 and prints the reason in the result.
 | `response_too_large` | The response is larger than the response limit. | Lower `ai.max_tokens` or raise `max_response_bytes`. |
 | `response_invalid` | The response does not parse, holds the key, or exceeds a completion limit. | Check the endpoint and the model output size. |
 | `provider_error` | The provider answered with an HTTP `4xx` status, or every attempt got `429`. | Check the key, the provider account and its rate limit. |
+| `calls_per_minute_exceeded` | The call window reached its limit. | Wait for the minute window to expire. |
+| `tokens_per_hour_exceeded` | The estimated input exceeds the remaining tokens in the hour window. | Shorten the prompt or wait for the hour window to expire. |
+| `budget_exceeded` | The estimate is larger than the day's remaining paid budget. | Reduce the output limit or wait for the next local day. |
+| `pricing_unavailable` | The daemon cannot price the estimate or determine the cost of a paid call today. | Check the model and the day's provider activity. |
 | `audit_unavailable` | The journal did not acknowledge a provider row. | Run `exactl log verify` and check the disk. |
 | `scope_denied` | The worker asked outside its task, with a different prompt or call site, or a second time. | Use `--task complete` and one prompt file. |
 | `busy` | The worker socket was handling another request. | Send one request at a time. |
@@ -326,6 +330,11 @@ uses the built-in rates for the profile and exact model in the reply. Examples i
 `deepseek-flash`, `deepseek-v4-pro` and `gpt-6-luna`. For `local-test`, an unlisted model,
 or usage with no applicable rate, both payloads carry `cost_status` set to `unknown`.
 The completed row then has a null cost column.
+
+When a limit prevents dispatch, the daemon writes `provider.admission.refused` with the
+attempt, provider, model and reason. At debug level, `provider.admission` records the
+provider, estimated input tokens, estimated cost in USD and outcome. See
+[Completion rate limits](config.md#completion-rate-limits) for the settings.
 
 The daemon log uses the same attempt and trace IDs in its `egress.request`, `egress.refused`,
 `credential.lookup`, `provider.call`, `provider.retry` and `broker.audit.degraded` records.

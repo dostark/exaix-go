@@ -43,7 +43,7 @@ func SelectedProviderConfig(cfg schemas.Config, selection l0.ProviderSelection) 
 }
 
 // NewSelectedProviderBroker builds the route of the selected provider.
-// A mock selection uses only the journal, clock, wait, ID and logger of cfg.
+// A mock selection uses the rate limits, journal, clock, wait, ID and logger of cfg.
 // It ignores the sender and the egress policy.
 // A compatible selection projects its resolved provider and model onto cfg before opening NewProviderBroker.
 func NewSelectedProviderBroker(
@@ -58,6 +58,7 @@ func NewSelectedProviderBroker(
 	}
 	audit := ProviderConfig{
 		Journal: cfg.Journal, Clock: cfg.Clock, NewID: cfg.NewID, Logger: cfg.Logger, Wait: cfg.Wait,
+		Config: schemas.Config{RateLimiting: cfg.Config.RateLimiting},
 	}
 	if audit.Logger == nil {
 		audit.Logger = slog.New(slog.DiscardHandler)
@@ -65,7 +66,9 @@ func NewSelectedProviderBroker(
 	if audit.Wait == nil {
 		audit.Wait = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
 	}
-	return &mockProviderBroker{audit: &providerBroker{cfg: audit}, selection: selection, mock: mock}, nil
+	return &mockProviderBroker{
+		audit: &providerBroker{cfg: audit, admission: newProviderAdmission(audit)}, selection: selection, mock: mock,
+	}, nil
 }
 
 // Complete journals the kept started row, answers from the mock, then journals the terminal rows.
@@ -76,10 +79,25 @@ func (b *mockProviderBroker) Complete(
 	if ctx.Err() != nil {
 		return attempt.ProviderCompletion{}, providerReasonErr(leaf.ProviderCancelled)
 	}
+	target := admissionTarget{provider: b.selection.ID, model: b.selection.Model}
+	if err := b.audit.checkCallLimit(ctx, call, target); err != nil {
+		return attempt.ProviderCompletion{}, err
+	}
+	tokens := int64(l0.EstimateTokens(call.Prompt))
+	measure := l0.InputMeasure{Tokens: tokens, Encoding: l0.TokenEncodingHeuristic}
+	b.audit.logInputMeasure(ctx, call, target.provider, target.model, measure)
+	reservation, err := b.audit.admit(ctx, call, target, min(tokens, leaf.TokenEstimationMaxTokens), 0)
+	if err != nil {
+		return attempt.ProviderCompletion{}, err
+	}
+	defer reservation.release()
+	return b.replyAdmitted(ctx, call, reservation)
+}
+
+func (b *mockProviderBroker) replyAdmitted(
+	ctx context.Context, call AdmittedCompletion, reservation *providerReservation,
+) (attempt.ProviderCompletion, error) {
 	providerID := b.selection.ID
-	b.audit.logInputMeasure(ctx, call, providerID, b.selection.Model, l0.InputMeasure{
-		Tokens: int64(l0.EstimateTokens(call.Prompt)), Encoding: l0.TokenEncodingHeuristic,
-	})
 	startedAt := b.audit.cfg.Clock().UTC()
 	started := l0.BuildMockCallStarted(providerID, call.Prompt, call.TraceID)
 	startedInput, err := b.audit.newJournalInput(call.TraceID, providerID, l0.CompatibleCallStarted, started)
@@ -107,6 +125,7 @@ func (b *mockProviderBroker) Complete(
 			)
 		}
 	}
+	reservation.settle(nil)
 	return b.recordReply(ctx, call, reply, b.audit.cfg.Clock().UTC().Sub(startedAt))
 }
 

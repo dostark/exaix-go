@@ -38,6 +38,10 @@ const (
 	ProviderBusy                    ProviderReason = "busy"
 	ProviderCancelled               ProviderReason = "cancelled"
 	ProviderOutcomeUnknown          ProviderReason = "outcome_unknown"
+	ProviderCallsPerMinuteExceeded  ProviderReason = "calls_per_minute_exceeded"
+	ProviderTokensPerHourExceeded   ProviderReason = "tokens_per_hour_exceeded" //nolint:gosec // Fixed refusal code.
+	ProviderPricingUnavailable      ProviderReason = CostBudgetReasonPricingUnavailable
+	ProviderBudgetExceeded          ProviderReason = CostBudgetReasonExceeded
 )
 
 // Valid reports whether reason is a declared provider refusal or failure.
@@ -47,7 +51,9 @@ func (reason ProviderReason) Valid() bool {
 		ProviderClassificationDenied, ProviderPayloadTooLarge, ProviderProfileUnsupported, ProviderProfileMismatch,
 		ProviderCredentialMissing, ProviderCredentialUnavailable, ProviderAddressNotAllowed, ProviderRedirectRefused,
 		ProviderResponseTooLarge, ProviderResponseInvalid, ProviderErrorReason, ProviderAuditUnavailable,
-		ProviderScopeDenied, ProviderBusy, ProviderCancelled, ProviderOutcomeUnknown:
+		ProviderScopeDenied, ProviderBusy, ProviderCancelled, ProviderOutcomeUnknown,
+		ProviderCallsPerMinuteExceeded, ProviderTokensPerHourExceeded,
+		ProviderPricingUnavailable, ProviderBudgetExceeded:
 		return true
 	default:
 		return false

@@ -148,8 +148,9 @@ type egressAuditPayload struct {
 }
 
 type providerBroker struct {
-	cfg    ProviderConfig
-	prices map[string]l0.ModelPricing
+	cfg       ProviderConfig
+	prices    map[string]l0.ModelPricing
+	admission *providerAdmission
 }
 
 // NewProviderBroker binds an immutable configuration snapshot to a journaled provider sender.
@@ -168,7 +169,7 @@ func NewProviderBroker(cfg ProviderConfig) (ProviderBroker, error) {
 		cfg.Jitter = func() float64 { return 0 }
 	}
 	cfg.Config = cloneProviderConfigSnapshot(cfg.Config)
-	return &providerBroker{cfg: cfg, prices: l0.PricingOverlay()}, nil
+	return &providerBroker{cfg: cfg, prices: l0.PricingOverlay(), admission: newProviderAdmission(cfg)}, nil
 }
 
 func cloneProviderConfigSnapshot(cfg schemas.Config) schemas.Config {
@@ -199,6 +200,12 @@ type ordinalOnePlan struct {
 	reason leaf.ProviderReason
 }
 
+type providerDispatch struct {
+	route       l0.CompatibleRoute
+	startedAt   time.Time
+	reservation *providerReservation
+}
+
 func (b *providerBroker) Complete(
 	ctx context.Context, call AdmittedCompletion,
 ) (attempt.ProviderCompletion, error) {
@@ -217,22 +224,38 @@ func (b *providerBroker) Complete(
 	if ctx.Err() != nil {
 		return attempt.ProviderCompletion{}, providerReasonErr(leaf.ProviderCancelled)
 	}
+	return b.dispatchAdmittedCall(ctx, call, plan)
+}
+
+func (b *providerBroker) dispatchAdmittedCall(
+	ctx context.Context, call AdmittedCompletion, plan ordinalOnePlan,
+) (attempt.ProviderCompletion, error) {
+	target := admissionTarget{provider: plan.route.ProviderID, model: plan.route.Model, profile: plan.route.Profile}
+	if err := b.checkCallLimit(ctx, call, target); err != nil {
+		return attempt.ProviderCompletion{}, err
+	}
 	measure := b.measureRemoteInput(plan.route.Model, call.Prompt, plan.permit.Body())
 	b.logInputMeasure(ctx, call, plan.route.ProviderID, plan.route.Model, measure)
+	reservation, err := b.admit(ctx, call, target, measure.Tokens, plan.route.MaxCompletionTokens)
+	if err != nil {
+		return attempt.ProviderCompletion{}, err
+	}
+	defer reservation.release()
 	startedAt := b.cfg.Clock().UTC()
 	if err := b.commitInitialPermit(ctx, call, plan.permit, plan.route); err != nil {
 		return attempt.ProviderCompletion{}, err
 	}
-	return b.executeWithRetries(ctx, call, plan.permit, plan.route, startedAt)
+	run := providerDispatch{route: plan.route, startedAt: startedAt, reservation: reservation}
+	return b.executeWithRetries(ctx, call, plan.permit, run)
 }
 
 func (b *providerBroker) executeWithRetries(
 	ctx context.Context,
 	call AdmittedCompletion,
 	permit broker.EgressPermit,
-	route l0.CompatibleRoute,
-	startedAt time.Time,
+	run providerDispatch,
 ) (attempt.ProviderCompletion, error) {
+	route, startedAt := run.route, run.startedAt
 	settings := resolveProviderRetrySettings(b.cfg.Config)
 	current := permit
 	for ordinal := initialPermitOrdinal; ; ordinal++ {
@@ -260,7 +283,7 @@ func (b *providerBroker) executeWithRetries(
 			}
 			continue
 		}
-		return b.finishSend(ctx, call, current, route, startedAt, httpRes, sendErr)
+		return b.finishSend(ctx, call, current, run, httpRes, sendErr)
 	}
 }
 
@@ -396,17 +419,16 @@ func (b *providerBroker) finishSend(
 	ctx context.Context,
 	call AdmittedCompletion,
 	permit broker.EgressPermit,
-	route l0.CompatibleRoute,
-	startedAt time.Time,
+	run providerDispatch,
 	httpRes ProviderHTTPResult,
 	sendErr error,
 ) (attempt.ProviderCompletion, error) {
 	if sendErr != nil {
 		reason := classifySendError(ctx, sendErr)
-		return attempt.ProviderCompletion{}, b.recordTerminalFailure(ctx, call, permit, route, startedAt, reason)
+		return b.recordDispatchFailure(ctx, call, permit, run, reason)
 	}
 	if statusReason, failed := classifyHTTPStatus(httpRes.StatusCode); failed {
-		return attempt.ProviderCompletion{}, b.recordTerminalFailure(ctx, call, permit, route, startedAt, statusReason)
+		return b.recordDispatchFailure(ctx, call, permit, run, statusReason)
 	}
 	completion := attempt.ProviderCompletion{
 		Model:        httpRes.Result.Model,
@@ -414,24 +436,36 @@ func (b *providerBroker) finishSend(
 		FinishReason: httpRes.Result.FinishReason,
 	}
 	if _, err := attempt.EncodeCompletion(completion); err != nil {
-		return attempt.ProviderCompletion{}, b.recordTerminalFailure(
-			ctx, call, permit, route, startedAt, leaf.ProviderResponseInvalid,
-		)
+		return b.recordDispatchFailure(ctx, call, permit, run, leaf.ProviderResponseInvalid)
 	}
-	return b.recordTerminalSuccess(ctx, call, permit, route, startedAt, httpRes.Result, completion)
+	return b.recordTerminalSuccess(ctx, call, permit, run, httpRes.Result, completion)
+}
+
+func (b *providerBroker) recordDispatchFailure(
+	ctx context.Context, call AdmittedCompletion, permit broker.EgressPermit, run providerDispatch,
+	reason leaf.ProviderReason,
+) (attempt.ProviderCompletion, error) {
+	err := b.recordTerminalFailure(ctx, call, permit, run.route, run.startedAt, reason)
+	if slices.Contains([]leaf.ProviderReason{
+		leaf.ProviderOutcomeUnknown, leaf.ProviderResponseInvalid, leaf.ProviderResponseTooLarge,
+	}, reason) {
+		run.reservation.settle(nil)
+	}
+	return attempt.ProviderCompletion{}, err
 }
 
 func (b *providerBroker) recordTerminalSuccess(
 	ctx context.Context,
 	call AdmittedCompletion,
 	permit broker.EgressPermit,
-	route l0.CompatibleRoute,
-	startedAt time.Time,
+	run providerDispatch,
 	result l0.CompatibleChatResult,
 	completion attempt.ProviderCompletion,
 ) (attempt.ProviderCompletion, error) {
-	elapsed := b.cfg.Clock().UTC().Sub(startedAt)
+	route := run.route
+	elapsed := b.cfg.Clock().UTC().Sub(run.startedAt)
 	costPtr, costField := b.priceCompatibleResult(route.Profile, result)
+	defer run.reservation.settle(costPtr)
 	completedPayload := l0.BuildCompatibleCallCompleted(route, result, call.TraceID, elapsed, costPtr)
 	completedInput, err := b.newJournalInput(
 		call.TraceID, route.ProviderID, l0.CompatibleCallCompleted, completedPayload,
@@ -468,6 +502,9 @@ func (b *providerBroker) recordTerminalSuccess(
 		fieldProviderDest, permit.DestinationID(),
 		fieldProviderOutcome, providerOutcomeCompleted,
 	)
+	if costPtr == nil && run.reservation.capped {
+		return attempt.ProviderCompletion{}, providerReasonErr(leaf.ProviderPricingUnavailable)
+	}
 	return completion, nil
 }
 
