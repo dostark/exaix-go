@@ -3,17 +3,22 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"math"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform/credential"
@@ -234,5 +239,122 @@ func TestStrictRecordedMockWithoutFixturesAnswersByPattern(t *testing.T) {
 				t.Fatalf("reply = %v, want the pattern reply", err)
 			}
 		})
+	}
+}
+
+// selectionRecord is the decoded provider.selection or mock.fixtures.loaded log record.
+type selectionRecord struct {
+	Level     string `json:"level"`
+	Msg       string `json:"msg"`
+	Provider  string `json:"provider"`
+	Source    string `json:"source"`
+	FellBack  *bool  `json:"fell_back"`
+	Count     *int   `json:"count"`
+	DirDigest string `json:"dir_digest"`
+}
+
+const recordedMockLines = "[ai.mock]\nstrategy = \"recorded\"\nfixtures_dir = \"" + mockFixturesDir + "\"\n"
+
+func TestProviderSelectionRecords(t *testing.T) {
+	mock := string(leaf.ProviderMock)
+	for name, tc := range map[string]struct {
+		env, config, wantLevel string
+		fellBack, fixtures     bool
+	}{
+		"unknown name falls back": {env: "nosuch", wantLevel: "WARN", fellBack: true},
+		"mock from the env":       {env: mock, wantLevel: "INFO"},
+		"recorded fixtures":       {env: mock, config: recordedMockLines, wantLevel: "INFO", fixtures: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(l0.EnvLLMProvider, tc.env)
+			journal := newBudgetJournal(t)
+			if tc.fixtures {
+				writeSelectionFixtures(t, journal.dir)
+			}
+			logs := openProviderLogs(t, journal, tc.config)
+			selection, loaded := decodeSelectionRecords(t, logs)
+			want := selectionRecord{
+				Level: tc.wantLevel, Msg: recordProviderSelection, Provider: mock, Source: l0.SelectionSourceEnv,
+				FellBack: &tc.fellBack,
+			}
+			if len(selection) != 1 || selection[0].FellBack == nil || *selection[0].FellBack != tc.fellBack {
+				t.Fatalf("provider.selection = %+v, want one record with fell_back %t", selection, tc.fellBack)
+			}
+			selection[0].FellBack = want.FellBack
+			if selection[0] != want {
+				t.Fatalf("provider.selection = %+v, want %+v", selection[0], want)
+			}
+			assertFixturesLoaded(t, loaded, tc.fixtures)
+		})
+	}
+}
+
+// writeSelectionFixtures writes two recorded fixtures into the fixture directory of root.
+func writeSelectionFixtures(t *testing.T, root string) {
+	t.Helper()
+	for _, prompt := range []string{"First recorded prompt", "Second recorded prompt"} {
+		hash := l0.HashMockPrompt(prompt)
+		writeMockFixture(t, root, hash+".json", `{"promptHash":"`+hash+`","promptPreview":"Recorded",`+
+			`"response":"recorded reply","model":"recorded-model","tokens":{"input":1,"output":2},`+
+			`"recordedAt":"2026-12-01T00:00:00.000Z"}`)
+	}
+}
+
+// openProviderLogs opens the daemon provider over the journal and returns its JSON log.
+// No record may name the workspace root.
+func openProviderLogs(t *testing.T, journal *budgetJournal, aiLines string) string {
+	t.Helper()
+	raw := "[system]\nroot = \".\"\n[ai]\n" + aiLines
+	decoded, err := schemas.DecodeConfig([]byte(raw), schemas.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	startup := l1.StartupConfig{Config: decoded, Generation: "records-gen-1"}
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	if _, err = openDaemonProvider(startup, journal.dir, 0, journal.store, logger, journal.clock); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(logs.String(), journal.dir) {
+		t.Fatalf("a provider record names the workspace root: %s", logs.String())
+	}
+	return logs.String()
+}
+
+// decodeSelectionRecords returns the provider.selection and mock.fixtures.loaded records of a JSON log.
+func decodeSelectionRecords(t *testing.T, logs string) (selection, loaded []selectionRecord) {
+	t.Helper()
+	for line := range strings.SplitSeq(strings.TrimSpace(logs), "\n") {
+		var record selectionRecord
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatal(err)
+		}
+		switch record.Msg {
+		case recordProviderSelection:
+			selection = append(selection, record)
+		case recordMockFixturesLoaded:
+			loaded = append(loaded, record)
+		}
+	}
+	return selection, loaded
+}
+
+// assertFixturesLoaded checks the one fixture record with its count and directory digest, or no record.
+func assertFixturesLoaded(t *testing.T, loaded []selectionRecord, fixtures bool) {
+	t.Helper()
+	if !fixtures {
+		if len(loaded) != 0 {
+			t.Fatalf("mock.fixtures.loaded = %+v, want none", loaded)
+		}
+		return
+	}
+	digest := sha256.Sum256([]byte(mockFixturesDir))
+	if len(loaded) != 1 || loaded[0].Count == nil || *loaded[0].Count != 2 {
+		t.Fatalf("mock.fixtures.loaded = %+v, want one record with count 2", loaded)
+	}
+	loaded[0].Count = nil
+	want := selectionRecord{Level: "INFO", Msg: recordMockFixturesLoaded, DirDigest: hex.EncodeToString(digest[:])}
+	if loaded[0] != want {
+		t.Fatalf("mock.fixtures.loaded = %+v, want %+v", loaded[0], want)
 	}
 }

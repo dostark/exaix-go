@@ -323,12 +323,12 @@ func TestMockDriftWarnsOnceOverThreshold(t *testing.T) {
 		complete(cleanPrompt)
 	}
 	complete(mockRoutePrompt)
-	if records := driftWarnings(t, logs); len(records) != 0 {
+	if records := loggedRecords(t, logs, mockDriftRecord); len(records) != 0 {
 		t.Fatalf("a drift rate of 0.2 logged %v, want no warning", records)
 	}
 	complete(mockRoutePrompt)
 	complete(mockRoutePrompt)
-	records := driftWarnings(t, logs)
+	records := loggedRecords(t, logs, mockDriftRecord)
 	if len(records) != 1 {
 		t.Fatalf("drift warnings = %v, want one", records)
 	}
@@ -345,8 +345,8 @@ func TestMockDriftWarnsOnceOverThreshold(t *testing.T) {
 	}
 }
 
-// driftWarnings decodes the logged drift threshold records.
-func driftWarnings(t *testing.T, logs *logBuffer) []map[string]any {
+// loggedRecords decodes the JSON log records with the message msg.
+func loggedRecords(t *testing.T, logs *logBuffer, msg string) []map[string]any {
 	t.Helper()
 	var records []map[string]any
 	for line := range strings.SplitSeq(strings.TrimSpace(logs.String()), "\n") {
@@ -357,9 +357,49 @@ func driftWarnings(t *testing.T, logs *logBuffer) []map[string]any {
 		if err := json.Unmarshal([]byte(line), &record); err != nil {
 			t.Fatal(err)
 		}
-		if record["msg"] == mockDriftRecord {
+		if record["msg"] == msg {
 			records = append(records, record)
 		}
 	}
 	return records
+}
+
+const mockReplyRecord = "mock.reply"
+
+func TestMockReplyRecord(t *testing.T) {
+	for name, tc := range map[string]struct {
+		strategy leaf.MockStrategy
+		wantErr  bool
+		want     map[string]any
+	}{
+		"completed": {strategy: leaf.MockStrategyPattern, want: map[string]any{
+			"level": "DEBUG", "msg": mockReplyRecord, "attempt_id": "attempt-1", "trace_id": mockRouteTraceID,
+			"strategy": string(leaf.MockStrategyPattern), "outcome": "completed",
+		}},
+		"failed": {strategy: leaf.MockStrategyFailing, wantErr: true, want: map[string]any{
+			"level": "WARN", "msg": mockReplyRecord, "attempt_id": "attempt-1", "trace_id": mockRouteTraceID,
+			"strategy": string(leaf.MockStrategyFailing), "outcome": "failed", "reason": string(l0.MockReasonFailing),
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := &logBuffer{}
+			logger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			route := newMockRoute(t, &providerTestJournal{}, schemas.MockConfig{Strategy: tc.strategy},
+				mockRouteOptions{logger: logger})
+			_, err := route.Complete(context.Background(), mockRouteCall(mockRoutePrompt, nil))
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("complete error = %v, want error %t", err, tc.wantErr)
+			}
+			records := loggedRecords(t, logs, mockReplyRecord)
+			if len(records) != 1 {
+				t.Fatalf("mock.reply records = %v, want one", records)
+			}
+			delete(records[0], "time")
+			encodedGot, _ := json.Marshal(records[0])
+			encodedWant, _ := json.Marshal(tc.want)
+			if string(encodedGot) != string(encodedWant) {
+				t.Fatalf("mock.reply = %s, want %s", encodedGot, encodedWant)
+			}
+		})
+	}
 }

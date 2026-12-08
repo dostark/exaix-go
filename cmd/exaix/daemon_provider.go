@@ -99,7 +99,11 @@ func openDaemonProviderWithEgress(
 	if err != nil {
 		return daemonProvider{}, err
 	}
-	logger.Info(
+	level := slog.LevelInfo
+	if selection.FellBack {
+		level = slog.LevelWarn
+	}
+	logger.Log(context.Background(), level,
 		recordProviderSelection,
 		fieldSelectionProvider, string(selection.Provider),
 		fieldSelectionModel, selection.Model,
