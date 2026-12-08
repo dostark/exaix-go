@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
@@ -16,13 +17,21 @@ import (
 const (
 	recordMockReply   = "mock.reply"
 	fieldMockStrategy = "strategy"
+	// The drift warning record and its fields.
+	recordMockDriftThreshold = "mock.drift.threshold"
+	fieldDriftLookups        = "call_site_lookups"
+	fieldDriftedCalls        = "drifted_calls"
+	fieldDriftRate           = "drift_rate"
+	fieldDriftThreshold      = "threshold"
+	fieldDriftCallSites      = "call_sites"
 )
 
 // mockProviderBroker answers admitted completions from the mock. It opens no credential, sender or permit.
 type mockProviderBroker struct {
-	audit     *providerBroker
-	selection l0.ProviderSelection
-	mock      *l0.MockProvider
+	audit       *providerBroker
+	selection   l0.ProviderSelection
+	mock        *l0.MockProvider
+	driftWarned atomic.Bool
 }
 
 // SelectedProviderConfig applies the boot selection to a copy of the compatible route settings.
@@ -109,6 +118,9 @@ func (b *mockProviderBroker) replyAdmitted(
 		return attempt.ProviderCompletion{}, b.audit.auditUnavailable(call, l0.CompatibleCallStarted)
 	}
 	reply, err := b.mock.Reply(l0.MockRequest{Prompt: call.Prompt, CallSite: mockCallSite(call.CallSite)})
+	if call.CallSite != nil {
+		b.warnDriftOverThreshold(call)
+	}
 	if err != nil {
 		var refusal *l0.MockRefusalError
 		if !errors.As(err, &refusal) {
@@ -127,6 +139,24 @@ func (b *mockProviderBroker) replyAdmitted(
 	}
 	reservation.settle()
 	return b.recordReply(ctx, call, reply, b.audit.cfg.Clock().UTC().Sub(startedAt))
+}
+
+// warnDriftOverThreshold logs one warning in the daemon run when the call-site drift rate passes the threshold.
+func (b *mockProviderBroker) warnDriftOverThreshold(call AdmittedCompletion) {
+	summary := b.mock.DriftSummary()
+	if !summary.OverThreshold || !b.driftWarned.CompareAndSwap(false, true) {
+		return
+	}
+	b.audit.cfg.Logger.Warn(
+		recordMockDriftThreshold,
+		fieldAttemptID, call.AttemptID,
+		fieldTraceID, call.TraceID,
+		fieldDriftLookups, summary.TotalCallSiteLookups,
+		fieldDriftedCalls, summary.DriftedCalls,
+		fieldDriftRate, summary.DriftRate,
+		fieldDriftThreshold, l0.MockDriftRecaptureThreshold,
+		fieldDriftCallSites, summary.Fixtures,
+	)
 }
 
 // mockCallSite converts the admitted call site to the fixture lookup key.

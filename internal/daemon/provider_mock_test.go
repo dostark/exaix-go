@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,11 +26,12 @@ const (
 	mockRouteTraceID = "trace-1"
 )
 
-// mockRouteOptions holds the fixtures and the wait of one test mock route.
+// mockRouteOptions holds the fixtures, the wait and the logger of one test mock route.
 type mockRouteOptions struct {
 	fixtures []l0.MockFixture
 	wait     func(ctx context.Context, delay time.Duration) error
 	sender   daemon.ProviderSender
+	logger   *slog.Logger
 }
 
 func TestSelectedProviderConfigRequiresCompatibleSettings(t *testing.T) {
@@ -67,6 +70,7 @@ func newMockRoute(
 		Journal: journal,
 		Clock:   func() time.Time { return time.Date(2026, time.December, 7, 0, 0, 0, 0, time.UTC) },
 		Wait:    opts.wait,
+		Logger:  opts.logger,
 		NewID:   func() (string, error) { return fmt.Sprintf("row-%d", ids.Add(1)), nil },
 	})
 	if err != nil {
@@ -292,4 +296,70 @@ func TestMockRouteRefusesWhenJournalFails(t *testing.T) {
 	route := newMockRoute(t, journal, schemas.MockConfig{Strategy: leaf.MockStrategyPattern}, mockRouteOptions{})
 	_, err := route.Complete(context.Background(), mockRouteCall("hello", nil))
 	assertProviderReason(t, err, leaf.ProviderAuditUnavailable)
+}
+
+const mockDriftRecord = "mock.drift.threshold"
+
+// TestMockDriftWarnsOnceOverThreshold checks that the drift warning starts above the threshold and is logged once.
+func TestMockDriftWarnsOnceOverThreshold(t *testing.T) {
+	const cleanPrompt = "Recorded drift threshold prompt"
+	fixtureSite := l0.CallSite{ScenarioID: "smoke", StepID: "plan"}
+	fixtures := []l0.MockFixture{
+		{PromptHash: l0.HashMockPrompt(cleanPrompt), Response: "recorded", CallSite: &fixtureSite},
+	}
+	logs := &logBuffer{}
+	config := schemas.MockConfig{Strategy: leaf.MockStrategyRecorded, FixturesDir: schemas.Set("fixtures")}
+	route := newMockRoute(t, &providerTestJournal{}, config, mockRouteOptions{
+		fixtures: fixtures, logger: slog.New(slog.NewJSONHandler(logs, nil)),
+	})
+	site := attempt.CallSite{ScenarioID: "smoke", StepID: "plan"}
+	complete := func(prompt string) {
+		t.Helper()
+		if _, err := route.Complete(context.Background(), mockRouteCall(prompt, &site)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 4 {
+		complete(cleanPrompt)
+	}
+	complete(mockRoutePrompt)
+	if records := driftWarnings(t, logs); len(records) != 0 {
+		t.Fatalf("a drift rate of 0.2 logged %v, want no warning", records)
+	}
+	complete(mockRoutePrompt)
+	complete(mockRoutePrompt)
+	records := driftWarnings(t, logs)
+	if len(records) != 1 {
+		t.Fatalf("drift warnings = %v, want one", records)
+	}
+	want := map[string]any{
+		"level": "WARN", "msg": mockDriftRecord, "attempt_id": "attempt-1", "trace_id": mockRouteTraceID,
+		"call_site_lookups": 6.0, "drifted_calls": 2.0, "drift_rate": 2.0 / 6.0,
+		"threshold": l0.MockDriftRecaptureThreshold, "call_sites": []any{"smoke/plan#0", "smoke/plan#0"},
+	}
+	delete(records[0], "time")
+	encodedGot, _ := json.Marshal(records[0])
+	encodedWant, _ := json.Marshal(want)
+	if string(encodedGot) != string(encodedWant) {
+		t.Fatalf("drift warning = %s, want %s", encodedGot, encodedWant)
+	}
+}
+
+// driftWarnings decodes the logged drift threshold records.
+func driftWarnings(t *testing.T, logs *logBuffer) []map[string]any {
+	t.Helper()
+	var records []map[string]any
+	for line := range strings.SplitSeq(strings.TrimSpace(logs.String()), "\n") {
+		var record map[string]any
+		if line == "" {
+			continue
+		}
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatal(err)
+		}
+		if record["msg"] == mockDriftRecord {
+			records = append(records, record)
+		}
+	}
+	return records
 }

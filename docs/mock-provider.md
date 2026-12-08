@@ -178,6 +178,14 @@ When the prompt of a call-site hit has another hash than the fixture, the daemon
 fixture. It journals `mock.fixture.drift` with `attempt_id`, `call_site`, `expected_hash` and
 `actual_hash` in the terminal batch of the call. Record the fixture again when drift appears.
 
+The daemon also rates the drift of the run: the drifted calls divided by the calls whose call site
+found a fixture since the daemon started, including calls that the fixture then refused. A call
+site without a fixture does not count. The first time that rate is above 0.2, the
+daemon log records one `mock.drift.threshold` warning with `attempt_id`, `trace_id`,
+`call_site_lookups`, `drifted_calls`, `drift_rate`, `threshold` and `call_sites`, the call site of
+each drifted call. A rate of exactly 0.2 does not warn, and later calls in the run log no second
+warning. Record the fixtures of `call_sites` again.
+
 ```bash
 exactl log list --db ./.exa/journal.db --filter mock.fixture.drift -o json
 ```

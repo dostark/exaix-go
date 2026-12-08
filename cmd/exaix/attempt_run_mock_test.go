@@ -175,10 +175,15 @@ func TestAttemptRunCompleteWithMockEnv(t *testing.T) {
 	assertMockStatus(t, d, l0.SelectionSourceEnv)
 }
 
-func TestAttemptRunCompleteReplaysCallSite(t *testing.T) {
-	const recordedPrompt, changedPrompt = "Recorded call site prompt", "Changed call site prompt"
-	root := shortTempDir(t)
-	writeMockFixture(t, root, "site.json", `{"promptHash":"`+l0.HashMockPrompt(recordedPrompt)+`",`+
+const (
+	recordedSitePrompt = "Recorded call site prompt"
+	changedSitePrompt  = "Changed call site prompt"
+)
+
+// writeRecordedCallSite writes a fixture for the call site smoke/plan#3 and returns the call-site file.
+func writeRecordedCallSite(t *testing.T, root string) string {
+	t.Helper()
+	writeMockFixture(t, root, "site.json", `{"promptHash":"`+l0.HashMockPrompt(recordedSitePrompt)+`",`+
 		`"promptPreview":"Recorded","response":"call site reply","model":"recorded-model",`+
 		`"tokens":{"input":1,"output":2},"recordedAt":"2026-12-01T00:00:00.000Z",`+
 		`"callSite":{"scenarioId":"smoke","stepId":"plan","callIndex":3}}`)
@@ -187,6 +192,13 @@ func TestAttemptRunCompleteReplaysCallSite(t *testing.T) {
 	if err := os.WriteFile(sitePath, site, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	return sitePath
+}
+
+func TestAttemptRunCompleteReplaysCallSite(t *testing.T) {
+	const recordedPrompt, changedPrompt = recordedSitePrompt, changedSitePrompt
+	root := shortTempDir(t)
+	sitePath := writeRecordedCallSite(t, root)
 	d := startCompletionDaemonIn(t, root, recordedMockConfig)
 	defer d.stop()
 	assertMockStatus(t, d, l0.SelectionSourceConfig)
@@ -206,5 +218,30 @@ func TestAttemptRunCompleteReplaysCallSite(t *testing.T) {
 		if (len(drift) == 1) != wantDrift || (wantDrift && !strings.Contains(drift[0], `"call_site":"smoke/plan#3"`)) {
 			t.Fatalf("%s: drift rows = %v, want drift %v", prompt, drift, wantDrift)
 		}
+	}
+}
+
+// TestMockDriftWarningInDaemonLog checks that the daemon logs one drift warning when every call-site hit drifts.
+func TestMockDriftWarningInDaemonLog(t *testing.T) {
+	root := shortTempDir(t)
+	sitePath := writeRecordedCallSite(t, root)
+	d := startCompletionDaemonIn(t, root, recordedMockConfig)
+	for range 2 {
+		got := d.run(t, append(completionArgs(t, changedSitePrompt), "--call-site", sitePath, "-o", "json")...)
+		if out := decodeAttemptRunJSON(t, got); got.code != exitOK || out.Completion == nil {
+			t.Fatalf("drifted completion = %+v", got)
+		}
+	}
+	d.stop()
+	var warnings []map[string]any
+	for line := range strings.SplitSeq(d.logs.String(), "\n") {
+		var record map[string]any
+		if json.Unmarshal([]byte(line), &record) == nil && record["msg"] == "mock.drift.threshold" {
+			warnings = append(warnings, record)
+		}
+	}
+	if len(warnings) != 1 || warnings[0]["level"] != "WARN" || warnings[0]["drifted_calls"] != 1.0 ||
+		!reflect.DeepEqual(warnings[0]["call_sites"], []any{"smoke/plan#3"}) {
+		t.Fatalf("drift warnings = %v, want one warning for smoke/plan#3", warnings)
 	}
 }
