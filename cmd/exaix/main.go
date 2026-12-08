@@ -29,6 +29,7 @@ const (
 		"       " + portalDeactivateSyntax + "\n" +
 		"       " + portalGrantIssueSyntax + "\n" +
 		"       " + portalGrantRevokeSyntax + "\n" +
+		"       " + requestCreateSyntax + "\n" +
 		"       exactl config check-file <path>\n" +
 		"       " + configGetSyntax + "\n" +
 		"       " + configHistorySyntax + "\n" +
@@ -79,6 +80,9 @@ func runController(args []string, stdout, stderr io.Writer) int {
 	}
 	if isDaemonStop(args) {
 		return runDaemonStop(args[len(daemonStopWords()):], stdout, stderr)
+	}
+	if isRequestCreate(args) {
+		return runRequestCreate(args[len(requestCreateWords()):], stdout, stderr)
 	}
 	if code, handled := runPortal(args, stdout, stderr); handled {
 		return code

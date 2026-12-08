@@ -23,6 +23,7 @@ const (
 	RequestPriorityNormal = "normal"
 
 	requestFileTimeLayout          = "2006-01-02T15:04:05.000Z"
+	requestFieldDivider            = ","
 	keyRequestTraceID              = "trace_id"
 	keyRequestScope                = "scope"
 	keyRequestThinking             = "thinking"
@@ -506,4 +507,45 @@ func validThinkingLiteral(text string) bool {
 	default:
 		return false
 	}
+}
+
+// NormalizeFrontmatterList normalizes a YAML string, a JSON array string or an array into a list.
+func NormalizeFrontmatterList(raw json.RawMessage) []string {
+	if len(raw) == 0 || string(raw) == jsonNullLiteral {
+		return nil
+	}
+	var list []string
+	if err := json.Unmarshal(raw, &list); err == nil {
+		if items := trimRequestList(list); len(items) > 0 {
+			return items
+		}
+		return nil
+	}
+	var text string
+	if err := json.Unmarshal(raw, &text); err != nil {
+		return nil
+	}
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return nil
+	}
+	if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+		var parsedList []string
+		if err := json.Unmarshal([]byte(trimmed), &parsedList); err == nil {
+			if items := trimRequestList(parsedList); len(items) > 0 {
+				return items
+			}
+		}
+	}
+	return trimRequestList(strings.Split(trimmed, requestFieldDivider))
+}
+
+func trimRequestList(items []string) []string {
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		if trimmed := strings.TrimSpace(item); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
