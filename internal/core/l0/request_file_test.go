@@ -1,0 +1,250 @@
+package l0
+
+import (
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"reflect"
+	"testing"
+	"time"
+)
+
+type requestSubjectCase struct {
+	Explicit    string `json:"explicit"`
+	Description string `json:"description"`
+	Expected    string `json:"expected"`
+}
+
+type requestSplitCase struct {
+	Input       string          `json:"input"`
+	Frontmatter json.RawMessage `json:"frontmatter"`
+	Body        string          `json:"body"`
+}
+
+type requestFormatInput struct {
+	Description  string   `json:"description"`
+	AgentRole    string   `json:"agent_role"`
+	Portal       string   `json:"portal"`
+	TargetBranch string   `json:"target_branch"`
+	Priority     string   `json:"priority"`
+	Subject      string   `json:"subject"`
+	Skills       []string `json:"skills"`
+	Tags         []string `json:"tags"`
+	Source       string   `json:"source"`
+	CreatedBy    string   `json:"created_by"`
+	TraceID      string   `json:"trace_id"`
+	Created      string   `json:"created"`
+}
+
+type requestFormatCase struct {
+	Input    requestFormatInput `json:"input"`
+	Filename string             `json:"filename"`
+	Content  string             `json:"content"`
+}
+
+type requestParseEvent struct {
+	Level  string `json:"level"`
+	Action string `json:"action"`
+}
+
+type requestParseCase struct {
+	Input       string              `json:"input"`
+	OK          bool                `json:"ok"`
+	Frontmatter json.RawMessage     `json:"frontmatter"`
+	Body        string              `json:"body"`
+	Rejected    *string             `json:"rejected"`
+	Events      []requestParseEvent `json:"events"`
+}
+
+type requestFileReference struct {
+	SchemaVersion int                  `json:"schema_version"`
+	Reference     string               `json:"reference"`
+	Lockfile      string               `json:"lockfile"`
+	Subjects      []requestSubjectCase `json:"subjects"`
+	Split         []requestSplitCase   `json:"split"`
+	Format        []requestFormatCase  `json:"format"`
+	Parse         []requestParseCase   `json:"parse"`
+}
+
+func loadRequestFileReference(t *testing.T) requestFileReference {
+	t.Helper()
+	raw, err := fs.ReadFile(referenceTree, "testdata/reference/request_file.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reference requestFileReference
+	if decodeErr := json.Unmarshal(raw, &reference); decodeErr != nil {
+		t.Fatal(decodeErr)
+	}
+	if reference.Reference != pinnedParent {
+		t.Fatalf("reference = %q, want %q", reference.Reference, pinnedParent)
+	}
+	return reference
+}
+
+func TestRequestFileFormatMatchesReference(t *testing.T) {
+	reference := loadRequestFileReference(t)
+	assertSubjectCases(t, reference.Subjects)
+	t.Run("split", func(t *testing.T) { assertSplitCases(t, reference.Split) })
+	t.Run("format", func(t *testing.T) { assertFormatCases(t, reference.Format) })
+}
+
+func assertSubjectCases(t *testing.T, cases []requestSubjectCase) {
+	t.Helper()
+	for _, test := range cases {
+		got := ResolveSubject(test.Explicit, test.Description)
+		if got != test.Expected {
+			t.Errorf("ResolveSubject(%q, %q) = %q, want %q",
+				test.Explicit, test.Description, got, test.Expected)
+		}
+	}
+}
+
+func assertSplitCases(t *testing.T, cases []requestSplitCase) {
+	t.Helper()
+	for _, test := range cases {
+		frontmatter, body := SplitInputFrontmatter(test.Input)
+		if body != test.Body {
+			t.Errorf("body = %q, want %q", body, test.Body)
+		}
+		if string(test.Frontmatter) == "null" || len(test.Frontmatter) == 0 {
+			if frontmatter != nil {
+				t.Errorf("frontmatter = %+v, want nil", frontmatter)
+			}
+			continue
+		}
+		if frontmatter == nil {
+			t.Fatalf("frontmatter = nil, want %s", test.Frontmatter)
+		}
+		assertRequestJSON(t, frontmatter, test.Frontmatter)
+	}
+}
+
+func assertFormatCases(t *testing.T, cases []requestFormatCase) {
+	t.Helper()
+	for _, test := range cases {
+		created, err := time.Parse(time.RFC3339Nano, test.Input.Created)
+		if err != nil {
+			t.Fatal(err)
+		}
+		filename, content, formatErr := FormatRequestFile(RequestCreateInput{
+			Description:  test.Input.Description,
+			AgentRole:    test.Input.AgentRole,
+			Portal:       test.Input.Portal,
+			TargetBranch: test.Input.TargetBranch,
+			Priority:     test.Input.Priority,
+			Subject:      test.Input.Subject,
+			Skills:       test.Input.Skills,
+			Tags:         test.Input.Tags,
+			Source:       test.Input.Source,
+			CreatedBy:    test.Input.CreatedBy,
+			TraceID:      test.Input.TraceID,
+			CreatedAt:    created,
+		})
+		if formatErr != nil {
+			t.Fatalf("FormatRequestFile: %v", formatErr)
+		}
+		if filename != test.Filename {
+			t.Errorf("filename = %q, want %q", filename, test.Filename)
+		}
+		if content != test.Content {
+			t.Errorf("content =\n%s\nwant\n%s", content, test.Content)
+		}
+	}
+}
+
+func TestParseRequestFileMatchesReference(t *testing.T) {
+	reference := loadRequestFileReference(t)
+	for index, test := range reference.Parse {
+		if err := assertParseCase(t, test); err != nil {
+			t.Errorf("case %d: %v", index, err)
+		}
+	}
+}
+
+func assertParseCase(t *testing.T, test requestParseCase) error {
+	t.Helper()
+	parsed, err := ParseRequestFile(test.Input)
+	if !test.OK {
+		return assertParseRefusal(test, err)
+	}
+	if err != nil {
+		return err
+	}
+	if parsed.Body != test.Body {
+		t.Errorf("body = %q, want %q", parsed.Body, test.Body)
+	}
+	assertRequestJSON(t, parsed.Frontmatter, test.Frontmatter)
+	wants := warningEvents(test.Events)
+	if !reflect.DeepEqual(append([]string{}, parsed.Warnings...), wants) {
+		t.Errorf("warnings = %v, want %v", parsed.Warnings, wants)
+	}
+	return nil
+}
+
+func assertParseRefusal(test requestParseCase, err error) error {
+	if err == nil {
+		return errors.New("parse succeeded, want refusal")
+	}
+	var fileErr *RequestFileError
+	if !errors.As(err, &fileErr) {
+		return errors.New("refusal is not a RequestFileError")
+	}
+	if want := refusalCategory(test); fileErr.Category != want {
+		return errors.New("category = " + fileErr.Category + ", want " + want)
+	}
+	if test.Rejected != nil && fileErr.Field != *test.Rejected {
+		return errors.New("field = " + fileErr.Field + ", want " + *test.Rejected)
+	}
+	return nil
+}
+
+func warningEvents(events []requestParseEvent) []string {
+	wants := make([]string, 0, len(events))
+	for _, event := range events {
+		if event.Level == "warn" {
+			wants = append(wants, event.Action)
+		}
+	}
+	return wants
+}
+
+func refusalCategory(test requestParseCase) string {
+	if test.Rejected != nil {
+		switch *test.Rejected {
+		case "effort":
+			return RequestFileErrorEffortInvalid
+		case "thinking":
+			return RequestFileErrorThinkingInvalid
+		}
+	}
+	if len(test.Events) > 0 {
+		switch test.Events[0].Action {
+		case "frontmatter.missing_trace_id":
+			return RequestFileErrorMissingTraceID
+		case "frontmatter.invalid":
+			return RequestFileErrorFrontmatterInvalid
+		case "file.parse_failed":
+			return RequestFileErrorParseFailed
+		}
+	}
+	return RequestFileErrorFrontmatterInvalid
+}
+
+func assertRequestJSON(t *testing.T, value any, want json.RawMessage) {
+	t.Helper()
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotAny, wantAny any
+	if decodeErr := json.Unmarshal(encoded, &gotAny); decodeErr != nil {
+		t.Fatal(decodeErr)
+	}
+	if decodeErr := json.Unmarshal(want, &wantAny); decodeErr != nil {
+		t.Fatal(decodeErr)
+	}
+	if !reflect.DeepEqual(gotAny, wantAny) {
+		t.Errorf("value = %s, want %s", encoded, want)
+	}
+}

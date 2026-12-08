@@ -1,0 +1,149 @@
+{
+  "schema_version": 1,
+  "suite": "request-to-plan-v1",
+  "reference": "a956e0c8a413919cd0be3099eaec83e2b100b9fc",
+  "xml_tags": [
+    {
+      "input": "<thought>think</thought>\n<content>{\"a\":1}</content>",
+      "result": {
+        "thought": "think",
+        "content": "{\"a\":1}",
+        "raw": "<thought>think</thought>\n<content>{\"a\":1}</content>"
+      }
+    },
+    {
+      "input": "<THOUGHT>upper</THOUGHT><CONTENT>body</CONTENT>",
+      "result": {
+        "thought": "upper",
+        "content": "body",
+        "raw": "<THOUGHT>upper</THOUGHT><CONTENT>body</CONTENT>"
+      }
+    },
+    {
+      "input": "raw content only",
+      "result": {
+        "thought": "",
+        "content": "raw content only",
+        "raw": "raw content only"
+      }
+    },
+    {
+      "input": "<thought>only thought</thought>",
+      "result": {
+        "thought": "only thought",
+        "content": "",
+        "raw": "<thought>only thought</thought>"
+      }
+    },
+    {
+      "input": "",
+      "result": {
+        "thought": "",
+        "content": "",
+        "raw": ""
+      }
+    }
+  ],
+  "parse": [
+    {
+      "input": "{\"title\":\"Plan\",\"description\":\"Do it.\",\"steps\":[{\"step\":1,\"title\":\"One\",\"description\":\"First.\",\"successCriteria\":[\"done\"]}]}",
+      "ok": true,
+      "plan": {
+        "title": "Plan",
+        "description": "Do it.",
+        "steps": [
+          {
+            "step": 1,
+            "title": "One",
+            "description": "First.",
+            "successCriteria": [
+              "done"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "input": "```json\n{\"title\":\"Fenced\",\"description\":\"Do it.\",\"steps\":[{\"step\":1,\"title\":\"One\",\"description\":\"First.\"}]}\n```",
+      "ok": true,
+      "plan": {
+        "title": "Fenced",
+        "description": "Do it.",
+        "steps": [
+          {
+            "step": 1,
+            "title": "One",
+            "description": "First."
+          }
+        ]
+      }
+    },
+    {
+      "input": "<plan><title>XML Plan</title><description>Do it.</description><step number=\"1\"><title>One</title><description>First.</description><tool>run_command</tool><params><command>echo hi</command></params></step></plan>",
+      "ok": true,
+      "plan": {
+        "title": "XML Plan",
+        "description": "Do it.",
+        "steps": [
+          {
+            "step": 1,
+            "title": "One",
+            "description": "First.",
+            "actions": [
+              {
+                "tool": "run_command",
+                "params": {
+                  "command": "echo hi"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "input": "{\"description\":\"TOML blocks.\",\"steps\":[{\"step\":1,\"title\":\"One\",\"description\":\"First.\",\"actions\":\"TOML_BLOCK:1\"}]}\n\n```toml\n# TOML_BLOCK:1\ntool = \"write_file\"\ndescription = \"Add the handler\"\n[params]\npath = \"src/api.ts\"\ncontent = '''\nexport const x = 1;\n'''\n```",
+      "ok": true,
+      "plan": {
+        "description": "TOML blocks.",
+        "steps": [
+          {
+            "step": 1,
+            "title": "One",
+            "description": "First.",
+            "actions": [
+              {
+                "tool": "write_file",
+                "params": {
+                  "path": "src/api.ts",
+                  "content": "export const x = 1;\n"
+                },
+                "description": "Add the handler"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "input": "{\"description\":\"Missing steps\"}",
+      "ok": false,
+      "error": "Plan must contain either 'steps' for execution plans or at least one specialized field (analysis, security, qa, performance) for analysis reports"
+    },
+    {
+      "input": "{\"title\":\"No description\"}",
+      "ok": false,
+      "error": "Invalid input: expected string, received undefined"
+    },
+    {
+      "input": "not json at all",
+      "ok": false,
+      "error": "Invalid JSON: Unexpected token 'o', \"not json at all\" is not valid JSON"
+    },
+    {
+      "input": "<plan><description>No steps.</description></plan>",
+      "ok": false,
+      "error": "Invalid JSON: Unexpected token '<', \"<plan><des\"... is not valid JSON"
+    }
+  ]
+}

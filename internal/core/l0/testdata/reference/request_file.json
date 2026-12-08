@@ -1,0 +1,238 @@
+{
+  "schema_version": 1,
+  "suite": "request-to-plan-v1",
+  "reference": "a956e0c8a413919cd0be3099eaec83e2b100b9fc",
+  "lockfile": "7dfc040c77813c791a86d7c79162438668e33a7a1688ef3cb6961bf6d5dae6ef",
+  "subjects": [
+    {
+      "explicit": "  Explicit subject  ",
+      "description": "ignored",
+      "expected": "Explicit subject"
+    },
+    {
+      "explicit": "",
+      "description": "## Fix the login bug\nmore detail",
+      "expected": "Fix the login bug"
+    },
+    {
+      "explicit": "",
+      "description": "\n\n  1. First line only\nsecond",
+      "expected": "First line only"
+    },
+    {
+      "explicit": "",
+      "description": "Deploy the request to plan factory slice on the Solo Linux profile with a bounded prompt",
+      "expected": "Deploy the request to plan factory slice on the Solo Linux…"
+    },
+    {
+      "explicit": "",
+      "description": "",
+      "expected": ""
+    }
+  ],
+  "split": [
+    {
+      "input": "plain prose only\n",
+      "frontmatter": null,
+      "body": "plain prose only\n"
+    },
+    {
+      "input": "---\ntrace_id: trace-1\nagent_role: coder\n---\n\nbody\n",
+      "frontmatter": {
+        "trace_id": "trace-1",
+        "agent_role": "coder"
+      },
+      "body": "body\n"
+    },
+    {
+      "input": "---\ntrace_id: [unclosed\n---\nbody",
+      "frontmatter": null,
+      "body": "---\ntrace_id: [unclosed\n---\nbody"
+    },
+    {
+      "input": "---\n- one\n- two\n---\nbody",
+      "frontmatter": null,
+      "body": "---\n- one\n- two\n---\nbody"
+    },
+    {
+      "input": "---\ntrace_id: trace-1\n---",
+      "frontmatter": {
+        "trace_id": "trace-1"
+      },
+      "body": ""
+    }
+  ],
+  "format": [
+    {
+      "input": {
+        "description": "Add the request command",
+        "agent_role": "coder",
+        "portal": "",
+        "target_branch": "",
+        "priority": "normal",
+        "subject": "Add the request command",
+        "skills": [],
+        "tags": [],
+        "source": "cli",
+        "created_by": "operator",
+        "trace_id": "12345678-1234-4123-8123-1234567890ab",
+        "created": "2026-12-08T10:30:00.000Z"
+      },
+      "filename": "request-12345678.md",
+      "content": "---\ntrace_id: \"12345678-1234-4123-8123-1234567890ab\"\ncreated: \"2026-12-08T10:30:00.000Z\"\nstatus: pending\npriority: normal\nagent_role: coder\nsource: cli\ncreated_by: operator\nsubject: Add the request command\n---\n\n# Request\n\nAdd the request command\n"
+    },
+    {
+      "input": {
+        "description": "  Keep the body  ",
+        "agent_role": "reviewer",
+        "portal": "docs",
+        "target_branch": "feat/phase-261",
+        "priority": "high",
+        "subject": "Review: the plan",
+        "skills": [
+          "go-development",
+          "go-test-development"
+        ],
+        "tags": [
+          "go-port",
+          "phase-261"
+        ],
+        "source": "file",
+        "created_by": "operator",
+        "trace_id": "12345678-1234-4123-8123-1234567890ab",
+        "created": "2026-12-08T10:30:00.000Z"
+      },
+      "filename": "request-12345678.md",
+      "content": "---\ntrace_id: \"12345678-1234-4123-8123-1234567890ab\"\ncreated: \"2026-12-08T10:30:00.000Z\"\nstatus: pending\npriority: high\nagent_role: reviewer\nsource: file\ncreated_by: operator\nsubject: \"Review: the plan\"\nportal: docs\ntarget_branch: feat/phase-261\nskills: [\"go-development\",\"go-test-development\"]\ntags: [\"go-port\",\"phase-261\"]\n---\n\n# Request\n\nKeep the body\n"
+    }
+  ],
+  "merge": [
+    {
+      "frontmatter": {
+        "agent_role": "reviewer",
+        "priority": "high",
+        "skills": "go-development, go-test-development",
+        "tags": [
+          "file-tag"
+        ]
+      },
+      "options": {},
+      "expected": {
+        "agent_role": "reviewer",
+        "priority": "high",
+        "skills": [
+          "go-development",
+          "go-test-development"
+        ],
+        "tags": [
+          "file-tag"
+        ]
+      }
+    },
+    {
+      "frontmatter": {
+        "agent_role": "reviewer",
+        "priority": "low",
+        "flow": "ship"
+      },
+      "options": {
+        "agent_role": "coder",
+        "priority": "critical"
+      },
+      "expected": {
+        "priority": "critical",
+        "flow": "ship"
+      }
+    }
+  ],
+  "parse": [
+    {
+      "input": "---\ntrace_id: 12345678-1234-4123-8123-1234567890ab\ncreated: 2026-12-08T10:30:00Z\nstatus: unknown\npriority: high\nagent_role: coder\nsource: cli\ncreated_by: operator\nsubject: Test\nskills: \"go-development, go-test-development\"\ntags: [\"a\", \"b\"]\n---\n\n# Request\n\nBody\n",
+      "ok": true,
+      "frontmatter": {
+        "trace_id": "12345678-1234-4123-8123-1234567890ab",
+        "created": "2026-12-08T10:30:00.000Z",
+        "status": "pending",
+        "priority": "high",
+        "agent_role": "coder",
+        "source": "cli",
+        "created_by": "operator",
+        "subject": "Test",
+        "skills": "go-development, go-test-development",
+        "tags": [
+          "a",
+          "b"
+        ]
+      },
+      "body": "# Request\n\nBody\n",
+      "events": []
+    },
+    {
+      "input": "---\ntrace_id: trace-2\nstatus: planned\nacceptance_criteria: not-a-list\nexpected_outcomes: 42\nscope: [bad]\n---\nbody",
+      "ok": true,
+      "frontmatter": {
+        "trace_id": "trace-2",
+        "status": "planned"
+      },
+      "body": "body",
+      "events": [
+        {
+          "level": "warn",
+          "action": "frontmatter.acceptance_criteria.malformed"
+        },
+        {
+          "level": "warn",
+          "action": "frontmatter.expected_outcomes.malformed"
+        },
+        {
+          "level": "warn",
+          "action": "frontmatter.scope.malformed"
+        }
+      ]
+    },
+    {
+      "input": "---\ntrace_id: trace-3\neffort: extreme\n---\nbody",
+      "ok": false,
+      "rejected": "effort",
+      "events": []
+    },
+    {
+      "input": "---\ntrace_id: trace-4\nthinking: maybe\n---\nbody",
+      "ok": false,
+      "rejected": "thinking",
+      "events": []
+    },
+    {
+      "input": "---\nstatus: pending\n---\nbody",
+      "ok": false,
+      "rejected": null,
+      "events": [
+        {
+          "level": "error",
+          "action": "frontmatter.missing_trace_id"
+        }
+      ]
+    },
+    {
+      "input": "no frontmatter\n",
+      "ok": false,
+      "rejected": null,
+      "events": [
+        {
+          "level": "error",
+          "action": "frontmatter.invalid"
+        }
+      ]
+    },
+    {
+      "input": "---\ntrace_id: trace-5\n---\n",
+      "ok": true,
+      "frontmatter": {
+        "trace_id": "trace-5",
+        "status": "pending"
+      },
+      "body": "",
+      "events": []
+    }
+  ]
+}
