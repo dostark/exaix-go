@@ -45,7 +45,7 @@ func TestMockProviderGuideExamples(t *testing.T) {
 		"| `delay_ms` | " + strconv.Itoa(leaf.MockDelayMs) + " |",
 		strconv.Itoa(leaf.MockInputTokens) + " input and " + strconv.Itoa(leaf.MockOutputTokens) + " output tokens",
 		"`" + l0.ErrProviderUnsupported.Error() + "`", "`" + l0.ErrCaptureUnsupported.Error() + "`",
-		"`" + l0.ErrCompatibleProfileMismatch.Error() + "`", "`" + l0.MockFixtureDrift + "`",
+		"`" + l0.ErrCompatibleProfileMismatch.Error() + "`", "`" + l0.EventMockFixtureDrift + "`",
 		"`" + string(leaf.ProviderErrorReason) + "`", "`" + string(leaf.ProviderCancelled) + "`",
 		groupDigits(attempt.MaxCallSiteBytes),
 	}

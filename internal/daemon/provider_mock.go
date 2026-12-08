@@ -193,7 +193,7 @@ func (b *mockProviderBroker) recordReply(
 	}
 	inputs, err := b.withDrift(call, []l1.JournalInput{completedInput, usageInput}, reply.Drift)
 	if err != nil {
-		return attempt.ProviderCompletion{}, b.audit.auditUnavailable(call, l0.MockFixtureDrift)
+		return attempt.ProviderCompletion{}, b.audit.auditUnavailable(call, l0.EventMockFixtureDrift)
 	}
 	if !b.appendTerminal(ctx, inputs) {
 		return attempt.ProviderCompletion{}, b.audit.auditUnavailable(call, l0.CompatibleCallCompleted)
@@ -224,7 +224,7 @@ func (b *mockProviderBroker) recordFailure(
 	}
 	inputs, err := b.withDrift(call, []l1.JournalInput{failedInput}, drift)
 	if err != nil {
-		return b.audit.auditUnavailable(call, l0.MockFixtureDrift)
+		return b.audit.auditUnavailable(call, l0.EventMockFixtureDrift)
 	}
 	if !b.appendTerminal(ctx, inputs) {
 		return b.audit.auditUnavailable(call, l0.CompatibleCallFailed)
@@ -247,7 +247,7 @@ func (b *mockProviderBroker) withDrift(
 		return inputs, nil
 	}
 	payload := l0.BuildMockFixtureDrift(call.AttemptID, *drift)
-	input, err := b.audit.newJournalInput(call.TraceID, b.selection.ID, l0.MockFixtureDrift, payload)
+	input, err := b.audit.newJournalInput(call.TraceID, b.selection.ID, l0.EventMockFixtureDrift, payload)
 	if err != nil {
 		return nil, err
 	}

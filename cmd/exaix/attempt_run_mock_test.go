@@ -212,7 +212,7 @@ func TestAttemptRunCompleteReplaysCallSite(t *testing.T) {
 		}
 		var drift []string
 		for _, row := range readDaemonActivityRows(t, d.journal) {
-			if row.TraceID == out.TraceID && row.ActionType == l0.MockFixtureDrift {
+			if row.TraceID == out.TraceID && row.ActionType == l0.EventMockFixtureDrift {
 				drift = append(drift, row.Payload)
 			}
 		}

@@ -7,8 +7,8 @@ import (
 )
 
 const (
-	// MockFixtureDrift is the Go-only action of a call-site replay whose prompt hash changed.
-	MockFixtureDrift = "mock.fixture.drift"
+	// EventMockFixtureDrift is the Go-only action of a call-site replay whose prompt hash changed.
+	EventMockFixtureDrift = "mock.fixture.drift"
 
 	mockErrorType = "MockLLMError"
 )

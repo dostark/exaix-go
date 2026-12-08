@@ -240,8 +240,8 @@ func TestMockRouteJournalsKeptRows(t *testing.T) {
 	_, err = route.Complete(context.Background(), mockRouteCall(mockRoutePrompt, &failing))
 	assertProviderReason(t, err, leaf.ProviderErrorReason)
 	want := []string{
-		l0.CompatibleCallStarted, l0.CompatibleCallCompleted, l0.CompatibleUsageRecorded, l0.MockFixtureDrift,
-		l0.CompatibleCallStarted, l0.CompatibleCallFailed, l0.MockFixtureDrift,
+		l0.CompatibleCallStarted, l0.CompatibleCallCompleted, l0.CompatibleUsageRecorded, l0.EventMockFixtureDrift,
+		l0.CompatibleCallStarted, l0.CompatibleCallFailed, l0.EventMockFixtureDrift,
 	}
 	if !slices.Equal(journal.actions(), want) {
 		t.Fatalf("actions = %v, want %v", journal.actions(), want)
