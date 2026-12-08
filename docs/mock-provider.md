@@ -21,7 +21,7 @@ The selected name then decides the route:
 | `mock` | The mock route. |
 | `openai-chat` | The remote route of the [provider egress guide](provider-egress.md). |
 | `ollama`, `anthropic`, `openai`, `google`, `openrouter`, `claude-cli`, `opencode-cli`, `codex-cli` | The start stops with `provider_unsupported`. This build does not implement these providers. |
-| Any other name | The mock route. The `provider.selection` record shows `fell_back` set to `true`. |
+| Any other name | The mock route. The daemon logs `provider.selection` as a warning, with `fell_back` set to `true`. |
 
 `EXA_LLM_MODEL` overrides `[ai] model`. For the mock, the model only names the route in the
 provider ID, for example `mock-pattern-mock-model`. The reply model is always `mock-model`. A mock
@@ -36,6 +36,7 @@ exactl attempt run --image <ref@sha256:...> --task complete --prompt-file prompt
 
 `exactl daemon status` shows the selection as `Provider: mock (env)` or `Provider: mock (config)`.
 The daemon log records `provider.selection` with `provider`, `model`, `source` and `fell_back`.
+The record is a warning when an unknown name fell back to the mock, and an info record otherwise.
 
 ## Strategies
 
@@ -91,6 +92,8 @@ fixtures_dir = "fixtures"
   other files and symlinked files, and refuses a symlinked directory or a path outside the root.
 - A missing or empty directory gives no fixtures. The mock then answers as `pattern`.
 - An invalid fixture stops the start with `mock_fixture_invalid`. The message names the file.
+- The directory holds at most 4,096 entries. Each fixture file holds at most 1 MiB, and the
+  `*.json` files together at most 64 MiB. A directory over a limit stops the start.
 
 The daemon log records `mock.fixtures.loaded` with `count` and `dir_digest`, the SHA-256 of the
 configured directory text.

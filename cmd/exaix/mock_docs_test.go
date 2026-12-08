@@ -11,6 +11,7 @@ import (
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
@@ -48,6 +49,10 @@ func TestMockProviderGuideExamples(t *testing.T) {
 		"`" + l0.ErrCompatibleProfileMismatch.Error() + "`", "`" + l0.EventMockFixtureDrift + "`",
 		"`" + string(leaf.ProviderErrorReason) + "`", "`" + string(leaf.ProviderCancelled) + "`",
 		groupDigits(attempt.MaxCallSiteBytes),
+		"at most " + groupDigits(platform.DefaultMockFixtureMaxFiles) + " entries",
+		"Each fixture file holds at most " + mebibytes(platform.DefaultMockFixtureMaxBytes),
+		"together at most " + mebibytes(platform.DefaultMockFixtureMaxTotalBytes),
+		"`provider.selection` as a warning",
 	}
 	for _, text := range stated {
 		if !strings.Contains(guide, text) {
@@ -140,4 +145,9 @@ func assertMockGuideReasons(t *testing.T, guide string) {
 			t.Errorf("documented reason %q is not a MockReason constant", reason)
 		}
 	}
+}
+
+// mebibytes writes a whole number of mebibytes as the guide states it.
+func mebibytes(n int) string {
+	return strconv.Itoa(n>>20) + " MiB"
 }
