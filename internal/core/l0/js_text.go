@@ -1,7 +1,6 @@
 package l0
 
 import (
-	"math"
 	"strconv"
 	"strings"
 )
@@ -35,15 +34,16 @@ func jsTrimStart(value string) string {
 func jsNumberString(value float64) string {
 	const (
 		jsExponentUpper = 21
-		jsExponentLower = -7
+		jsExponentLower = -6
 	)
 	if value == 0 {
 		return "0"
 	}
-	exponent := math.Floor(math.Log10(math.Abs(value)))
-	if exponent >= jsExponentUpper || exponent < jsExponentLower {
-		text := strconv.FormatFloat(value, 'e', -1, 64)
-		mantissa, power, _ := strings.Cut(text, "e")
+	// The shortest exponent form gives the exact decimal exponent of the shortest digits.
+	text := strconv.FormatFloat(value, 'e', -1, 64)
+	mantissa, power, _ := strings.Cut(text, "e")
+	exponent, err := strconv.Atoi(power)
+	if err == nil && (exponent >= jsExponentUpper || exponent < jsExponentLower) {
 		sign := power[:1]
 		digits := strings.TrimLeft(power[1:], "0")
 		return mantissa + "e" + sign + digits

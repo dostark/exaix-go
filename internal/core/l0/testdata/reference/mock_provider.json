@@ -34,6 +34,18 @@
     {
       "prompt": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
       "hash": "9f780000aee01505"
+    },
+    {
+      "prompt": "\u0000",
+      "hash": "000000000002b5a5"
+    },
+    {
+      "prompt": "￿\r\n",
+      "hash": "0d8192ec015fe68d"
+    },
+    {
+      "prompt": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+      "hash": "c898e19ef320838f"
     }
   ],
   "patterns": [
@@ -2042,8 +2054,827 @@
       "id": "extra-field",
       "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"note\":\"kept\"}",
       "valid": true
+    },
+    {
+      "id": "invalid-json",
+      "raw": "{",
+      "divergence": "Go names its own parser detail inside the parentheses of the invalid JSON message.",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/invalid-json.json\": invalid JSON (Expected property name or '}' in JSON at position 1 (line 1 column 2)).",
+      "json_error": true
+    },
+    {
+      "id": "trailing-text",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\"} x",
+      "divergence": "Go names its own parser detail inside the parentheses of the invalid JSON message.",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/trailing-text.json\": invalid JSON (Unexpected non-whitespace character after JSON at position 153 (line 1 column 154)).",
+      "json_error": true
+    },
+    {
+      "id": "number",
+      "raw": "5",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/number.json\": not a JSON object."
+    },
+    {
+      "id": "boolean",
+      "raw": "true",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/boolean.json\": not a JSON object."
+    },
+    {
+      "id": "tokens-array",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":[1,2],\"recordedAt\":\"2026-12-01T00:00:00.000Z\"}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/tokens-array.json\": missing or malformed tokens: { input: number, output: number }."
+    },
+    {
+      "id": "tokens-overflow",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"tokens\":{\"input\":1e400,\"output\":-2.5}}",
+      "valid": true
+    },
+    {
+      "id": "cost-overflow",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"cost_usd\":1e400}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/cost-overflow.json\": cost_usd must be a finite non-negative number."
+    },
+    {
+      "id": "cost-zero",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"cost_usd\":0}",
+      "valid": true
+    },
+    {
+      "id": "cost-null",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"cost_usd\":null}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/cost-null.json\": cost_usd must be a finite non-negative number."
+    },
+    {
+      "id": "error-null",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"error\":null}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/error-null.json\": error must be a non-empty string when present."
+    },
+    {
+      "id": "duplicate-key-last-wins",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"error\":1,\"error\":\"later\"}",
+      "valid": true
+    },
+    {
+      "id": "call-site-flow-null",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"callSite\":{\"scenarioId\":\"smoke\",\"stepId\":\"plan\",\"callIndex\":0,\"flowStepId\":null}}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/call-site-flow-null.json\": callSite is present but malformed — expected { scenarioId, stepId, callIndex, flowStepId? }."
+    },
+    {
+      "id": "call-site-array",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"callSite\":[]}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/call-site-array.json\": callSite is present but malformed — expected { scenarioId, stepId, callIndex, flowStepId? }."
+    },
+    {
+      "id": "call-site-fraction",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"callSite\":{\"scenarioId\":\"smoke\",\"stepId\":\"plan\",\"callIndex\":0.5}}",
+      "valid": true
+    },
+    {
+      "id": "call-site-index-overflow",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"callSite\":{\"scenarioId\":\"s\",\"stepId\":\"t\",\"callIndex\":1e400}}",
+      "valid": true
+    },
+    {
+      "id": "tool-calls-null",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"toolCalls\":null}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/tool-calls-null.json\": toolCalls is present but not an array."
+    },
+    {
+      "id": "tool-calls-array-input",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"toolCalls\":[{\"id\":\"c\",\"name\":\"n\",\"input\":[]}]}",
+      "valid": true
+    },
+    {
+      "id": "tool-calls-null-input",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"toolCalls\":[{\"id\":\"c\",\"name\":\"n\",\"input\":null}]}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/tool-calls-null-input.json\": toolCalls[0] is malformed — expected { id: string, name: string, input: object }."
+    },
+    {
+      "id": "tool-calls-second-bad",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"toolCalls\":[{\"id\":\"c\",\"name\":\"n\",\"input\":{}},3]}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/tool-calls-second-bad.json\": toolCalls[1] is malformed — expected { id: string, name: string, input: object }."
+    },
+    {
+      "id": "capture-any",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"capture\":5}",
+      "valid": true
+    },
+    {
+      "id": "expected-input-null",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"expectedInput\":null}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/expected-input-null.json\": expectedInput is present but not an object."
+    },
+    {
+      "id": "expected-input-empty",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"expectedInput\":{}}",
+      "valid": true
+    },
+    {
+      "id": "expected-input-index-key-first",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"expectedInput\":{\"promptIncludes\":[1],\"7\":true,\"2\":true}}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/expected-input-index-key-first.json\": expectedInput has unknown field \"2\"."
+    },
+    {
+      "id": "expected-input-duplicate-key",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"expectedInput\":{\"promptIncludes\":[1],\"other\":1,\"promptIncludes\":[\"a\"]}}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/expected-input-duplicate-key.json\": expectedInput has unknown field \"other\"."
+    },
+    {
+      "id": "expected-input-proto-key",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"expectedInput\":{\"__proto__\":[]}}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/expected-input-proto-key.json\": expectedInput has unknown field \"__proto__\"."
+    },
+    {
+      "id": "round-calls-integral-float",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"expectedInput\":{\"priorRoundCalls\":[{\"toolUseId\":\"t\",\"index\":1.0,\"toolName\":\"n\",\"input\":{},\"resultIncludes\":\"\"}]}}",
+      "valid": true
+    },
+    {
+      "id": "round-calls-fraction",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"expectedInput\":{\"priorRoundCalls\":[{\"toolUseId\":\"t\",\"index\":1.5,\"toolName\":\"n\",\"input\":{},\"resultIncludes\":\"\"}]}}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/round-calls-fraction.json\": expectedInput.priorRoundCalls[0] needs toolUseId, index, toolName, input and resultIncludes."
+    },
+    {
+      "id": "round-calls-array-input",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"expectedInput\":{\"priorRoundCalls\":[{\"toolUseId\":\"t\",\"index\":0,\"toolName\":\"n\",\"input\":[],\"resultIncludes\":\"\"}]}}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/round-calls-array-input.json\": expectedInput.priorRoundCalls[0] needs toolUseId, index, toolName, input and resultIncludes."
+    },
+    {
+      "id": "round-calls-second-bad",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"expectedInput\":{\"priorRoundCalls\":[{\"toolUseId\":\"t\",\"index\":0,\"toolName\":\"n\",\"input\":{},\"resultIncludes\":\"\"},{\"toolUseId\":\"t\"}]}}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/round-calls-second-bad.json\": expectedInput.priorRoundCalls[1] needs toolUseId, index, toolName, input and resultIncludes."
+    },
+    {
+      "id": "artifact-ids-not-strings",
+      "raw": "{\"promptHash\":\"0011223344556677\",\"promptPreview\":\"p\",\"response\":\"r\",\"model\":\"m\",\"tokens\":{\"input\":1,\"output\":2},\"recordedAt\":\"2026-12-01T00:00:00.000Z\",\"expectedInput\":{\"priorRoundArtifactIds\":[\"a\",1]}}",
+      "valid": false,
+      "error": "Corrupt fixture file \"fixtures/artifact-ids-not-strings.json\": expectedInput.priorRoundArtifactIds must be an array of strings."
     }
   ],
+  "assertions": {
+    "where": "call site smoke/expect#0",
+    "judge_site": {
+      "scenarioId": "smoke",
+      "stepId": "judge",
+      "callIndex": 0
+    },
+    "call_sites": [
+      {
+        "raw": "{\"scenarioId\":\"smoke\",\"stepId\":\"plan\",\"callIndex\":0}",
+        "key": "smoke::plan::::0",
+        "description": "smoke/plan#0"
+      },
+      {
+        "raw": "{\"scenarioId\":\"smoke\",\"stepId\":\"plan\",\"flowStepId\":\"draft\",\"callIndex\":0}",
+        "key": "smoke::plan::draft::0",
+        "description": "smoke/plan/draft#0"
+      },
+      {
+        "raw": "{\"scenarioId\":\"smoke\",\"stepId\":\"plan\",\"flowStepId\":\"\",\"callIndex\":3}",
+        "key": "smoke::plan::::3",
+        "description": "smoke/plan#3"
+      },
+      {
+        "raw": "{\"scenarioId\":\"a::b\",\"stepId\":\"\",\"callIndex\":-0}",
+        "key": "a::b::::::0",
+        "description": "a::b/#0"
+      },
+      {
+        "raw": "{\"scenarioId\":\"s\",\"stepId\":\"t\",\"callIndex\":0.5}",
+        "key": "s::t::::0.5",
+        "description": "s/t#0.5"
+      },
+      {
+        "raw": "{\"scenarioId\":\"s\",\"stepId\":\"t\",\"callIndex\":1e21}",
+        "key": "s::t::::1e+21",
+        "description": "s/t#1e+21"
+      },
+      {
+        "raw": "{\"scenarioId\":\"s\",\"stepId\":\"t\",\"callIndex\":-1e-7}",
+        "key": "s::t::::-1e-7",
+        "description": "s/t#-1e-7"
+      },
+      {
+        "raw": "{\"scenarioId\":\"s\",\"stepId\":\"t\",\"callIndex\":123456789012345680000}",
+        "key": "s::t::::123456789012345680000",
+        "description": "s/t#123456789012345680000"
+      },
+      {
+        "raw": "{\"scenarioId\":\"s\",\"stepId\":\"t\",\"callIndex\":1e400}",
+        "key": "s::t::::Infinity",
+        "description": "s/t#Infinity"
+      }
+    ],
+    "unique": [
+      {
+        "id": "distinct",
+        "sites": [
+          {
+            "scenarioId": "smoke",
+            "stepId": "plan",
+            "callIndex": 0
+          },
+          {
+            "scenarioId": "smoke",
+            "stepId": "plan",
+            "callIndex": 1
+          },
+          {
+            "scenarioId": "smoke",
+            "stepId": "plan",
+            "flowStepId": "draft",
+            "callIndex": 0
+          },
+          null,
+          null
+        ],
+        "outcome": null
+      },
+      {
+        "id": "duplicate",
+        "sites": [
+          {
+            "scenarioId": "smoke",
+            "stepId": "plan",
+            "callIndex": 0
+          },
+          null,
+          {
+            "scenarioId": "smoke",
+            "stepId": "plan",
+            "callIndex": 0
+          }
+        ],
+        "outcome": {
+          "error_name": "MockLLMError",
+          "error": "Duplicate keyed recording for call site smoke/plan#0."
+        }
+      },
+      {
+        "id": "duplicate-flow",
+        "sites": [
+          {
+            "scenarioId": "smoke",
+            "stepId": "plan",
+            "flowStepId": "draft",
+            "callIndex": 0
+          },
+          {
+            "scenarioId": "smoke",
+            "stepId": "plan",
+            "callIndex": 0
+          },
+          {
+            "scenarioId": "smoke",
+            "stepId": "plan",
+            "flowStepId": "draft",
+            "callIndex": 0
+          }
+        ],
+        "outcome": {
+          "error_name": "MockLLMError",
+          "error": "Duplicate keyed recording for call site smoke/plan/draft#0."
+        }
+      },
+      {
+        "id": "empty-flow-equals-absent",
+        "sites": [
+          {
+            "scenarioId": "smoke",
+            "stepId": "plan",
+            "callIndex": 0
+          },
+          {
+            "scenarioId": "smoke",
+            "stepId": "plan",
+            "callIndex": 0,
+            "flowStepId": ""
+          }
+        ],
+        "outcome": {
+          "error_name": "MockLLMError",
+          "error": "Duplicate keyed recording for call site smoke/plan#0."
+        }
+      },
+      {
+        "id": "first-duplicate-wins",
+        "sites": [
+          {
+            "scenarioId": "smoke",
+            "stepId": "plan",
+            "callIndex": 0
+          },
+          {
+            "scenarioId": "smoke",
+            "stepId": "plan",
+            "flowStepId": "draft",
+            "callIndex": 0
+          },
+          {
+            "scenarioId": "smoke",
+            "stepId": "plan",
+            "flowStepId": "draft",
+            "callIndex": 0
+          },
+          {
+            "scenarioId": "smoke",
+            "stepId": "plan",
+            "callIndex": 0
+          }
+        ],
+        "outcome": {
+          "error_name": "MockLLMError",
+          "error": "Duplicate keyed recording for call site smoke/plan/draft#0."
+        }
+      }
+    ],
+    "expectations": [
+      {
+        "id": "none",
+        "expectedInput": {},
+        "prompt": "anything",
+        "outcome": null
+      },
+      {
+        "id": "includes",
+        "expectedInput": {
+          "promptIncludes": [
+            "login",
+            "page"
+          ]
+        },
+        "prompt": "Build the login page",
+        "outcome": null
+      },
+      {
+        "id": "includes-missing",
+        "expectedInput": {
+          "promptIncludes": [
+            "login",
+            "signup"
+          ]
+        },
+        "prompt": "Build the login page",
+        "outcome": {
+          "error_name": "MockLLMError",
+          "error": "Fixture input expectation failed at call site smoke/expect#0: prompt does not include \"signup\"."
+        }
+      },
+      {
+        "id": "includes-empty-needle",
+        "expectedInput": {
+          "promptIncludes": [
+            ""
+          ]
+        },
+        "prompt": "",
+        "outcome": null
+      },
+      {
+        "id": "excludes",
+        "expectedInput": {
+          "promptExcludes": [
+            "password"
+          ]
+        },
+        "prompt": "Build the login page",
+        "outcome": null
+      },
+      {
+        "id": "excludes-present",
+        "expectedInput": {
+          "promptExcludes": [
+            "x",
+            "pass"
+          ]
+        },
+        "prompt": "password",
+        "outcome": {
+          "error_name": "MockLLMError",
+          "error": "Fixture input expectation failed at call site smoke/expect#0: prompt includes the excluded \"pass\"."
+        }
+      },
+      {
+        "id": "include-before-exclude",
+        "expectedInput": {
+          "promptIncludes": [
+            "q"
+          ],
+          "promptExcludes": [
+            "p"
+          ]
+        },
+        "prompt": "p",
+        "outcome": {
+          "error_name": "MockLLMError",
+          "error": "Fixture input expectation failed at call site smoke/expect#0: prompt does not include \"q\"."
+        }
+      },
+      {
+        "id": "unicode",
+        "expectedInput": {
+          "promptIncludes": [
+            "мир 👋"
+          ]
+        },
+        "prompt": "Привет, мир 👋",
+        "outcome": null
+      },
+      {
+        "id": "quote-in-needle",
+        "expectedInput": {
+          "promptIncludes": [
+            "say \"hi\""
+          ]
+        },
+        "prompt": "hello",
+        "outcome": {
+          "error_name": "MockLLMError",
+          "error": "Fixture input expectation failed at call site smoke/expect#0: prompt does not include \"say \"hi\"\"."
+        }
+      },
+      {
+        "id": "prior-includes",
+        "expectedInput": {
+          "priorTurnResultIncludes": [
+            "done"
+          ]
+        },
+        "prompt": "p",
+        "outcome": {
+          "error_name": "MockLLMError",
+          "error": "Fixture input expectation failed at call site smoke/expect#0: the call has no priorTurn tool result."
+        }
+      },
+      {
+        "id": "prior-includes-empty",
+        "expectedInput": {
+          "priorTurnResultIncludes": []
+        },
+        "prompt": "p",
+        "outcome": null
+      },
+      {
+        "id": "prior-excludes-only",
+        "expectedInput": {
+          "priorTurnResultExcludes": [
+            "x"
+          ]
+        },
+        "prompt": "p",
+        "outcome": null
+      },
+      {
+        "id": "round-calls-empty",
+        "expectedInput": {
+          "priorRoundCalls": []
+        },
+        "prompt": "p",
+        "outcome": {
+          "error_name": "MockLLMError",
+          "error": "Fixture input expectation failed at call site smoke/expect#0: the call replays no round."
+        }
+      },
+      {
+        "id": "artifact-ids-empty",
+        "expectedInput": {
+          "priorRoundArtifactIds": []
+        },
+        "prompt": "p",
+        "outcome": {
+          "error_name": "MockLLMError",
+          "error": "Fixture input expectation failed at call site smoke/expect#0: the call replays no round, so there is no assistant artifact."
+        }
+      },
+      {
+        "id": "parallel-required",
+        "expectedInput": {
+          "expectedParallelDisabled": true
+        },
+        "prompt": "p",
+        "outcome": {
+          "error_name": "MockLLMError",
+          "error": "Fixture input expectation failed at call site smoke/expect#0: the request must disable parallel tool calls."
+        }
+      },
+      {
+        "id": "parallel-forbidden",
+        "expectedInput": {
+          "expectedParallelDisabled": false
+        },
+        "prompt": "p",
+        "outcome": null
+      },
+      {
+        "id": "prompt-before-prior",
+        "expectedInput": {
+          "promptIncludes": [
+            "zzz"
+          ],
+          "priorTurnResultIncludes": [
+            "done"
+          ]
+        },
+        "prompt": "p",
+        "outcome": {
+          "error_name": "MockLLMError",
+          "error": "Fixture input expectation failed at call site smoke/expect#0: prompt does not include \"zzz\"."
+        }
+      },
+      {
+        "id": "prior-before-round",
+        "expectedInput": {
+          "priorTurnResultIncludes": [
+            "done"
+          ],
+          "priorRoundCalls": []
+        },
+        "prompt": "p",
+        "outcome": {
+          "error_name": "MockLLMError",
+          "error": "Fixture input expectation failed at call site smoke/expect#0: the call has no priorTurn tool result."
+        }
+      },
+      {
+        "id": "round-before-artifact",
+        "expectedInput": {
+          "priorRoundArtifactIds": [],
+          "priorRoundCalls": [],
+          "expectedParallelDisabled": true
+        },
+        "prompt": "p",
+        "outcome": {
+          "error_name": "MockLLMError",
+          "error": "Fixture input expectation failed at call site smoke/expect#0: the call replays no round."
+        }
+      },
+      {
+        "id": "artifact-before-parallel",
+        "expectedInput": {
+          "priorRoundArtifactIds": [
+            "t"
+          ],
+          "expectedParallelDisabled": true
+        },
+        "prompt": "p",
+        "outcome": {
+          "error_name": "MockLLMError",
+          "error": "Fixture input expectation failed at call site smoke/expect#0: the call replays no round, so there is no assistant artifact."
+        }
+      }
+    ],
+    "judge": [
+      {
+        "id": "ok",
+        "response": "{\"criteriaScores\":{\"accuracy\":{\"score\":0.9}},\"feedback\":\"ok\",\"suggestions\":[]}",
+        "criteria": [
+          "accuracy"
+        ],
+        "outcome": null
+      },
+      {
+        "id": "ok-no-criteria",
+        "response": "{\"criteriaScores\":{\"accuracy\":{\"score\":0.9}},\"feedback\":\"ok\",\"suggestions\":[]}",
+        "criteria": [],
+        "outcome": null
+      },
+      {
+        "id": "missing-criterion",
+        "response": "{\"criteriaScores\":{\"accuracy\":{\"score\":0.9}},\"feedback\":\"ok\",\"suggestions\":[]}",
+        "criteria": [
+          "accuracy",
+          "style"
+        ],
+        "outcome": {
+          "error_name": "MockLLMError",
+          "error": "Recording at call site smoke/judge#0 violates the judge contract: judge JSON is missing a requested criterion"
+        }
+      },
+      {
+        "id": "inherited-names",
+        "response": "{\"criteriaScores\":{\"accuracy\":{\"score\":0.9}},\"feedback\":\"ok\",\"suggestions\":[]}",
+        "criteria": [
+          "toString",
+          "__proto__",
+          "constructor",
+          "hasOwnProperty"
+        ],
+        "outcome": null
+      },
+      {
+        "id": "not-json",
+        "response": "<content>not json</content>",
+        "criteria": [
+          "accuracy"
+        ],
+        "outcome": {
+          "error_name": "MockLLMError",
+          "error": "Recording at call site smoke/judge#0 violates the judge contract: judge response must contain raw JSON"
+        }
+      },
+      {
+        "id": "empty",
+        "response": "",
+        "criteria": [],
+        "outcome": {
+          "error_name": "MockLLMError",
+          "error": "Recording at call site smoke/judge#0 violates the judge contract: judge response must contain raw JSON"
+        }
+      },
+      {
+        "id": "padded",
+        "response": " \n{\"criteriaScores\":{\"accuracy\":{\"score\":0.9}},\"feedback\":\"ok\",\"suggestions\":[]}\t",
+        "criteria": [
+          "accuracy"
+        ],
+        "outcome": null
+      },
+      {
+        "id": "array",
+        "response": "[]",
+        "criteria": [],
+        "outcome": {
+          "error_name": "MockLLMError",
+          "error": "Recording at call site smoke/judge#0 violates the judge contract: judge JSON requires bounded criterion scores, feedback and suggestions"
+        }
+      },
+      {
+        "id": "null",
+        "response": "null",
+        "criteria": [],
+        "outcome": {
+          "error_name": "MockLLMError",
+          "error": "Recording at call site smoke/judge#0 violates the judge contract: judge JSON requires bounded criterion scores, feedback and suggestions"
+        }
+      },
+      {
+        "id": "extra-fields",
+        "response": "{\"criteriaScores\":{\"a\":{\"score\":1,\"why\":\"x\"}},\"feedback\":\"\",\"suggestions\":[\"s\"],\"x\":1}",
+        "criteria": [
+          "a"
+        ],
+        "outcome": null
+      },
+      {
+        "id": "score-high",
+        "response": "{\"criteriaScores\":{\"a\":{\"score\":1.5}},\"feedback\":\"\",\"suggestions\":[]}",
+        "criteria": [
+          "a"
+        ],
+        "outcome": {
+          "error_name": "MockLLMError",
+          "error": "Recording at call site smoke/judge#0 violates the judge contract: judge JSON requires bounded criterion scores, feedback and suggestions"
+        }
+      },
+      {
+        "id": "score-negative-zero",
+        "response": "{\"criteriaScores\":{\"a\":{\"score\":-0}},\"feedback\":\"\",\"suggestions\":[]}",
+        "criteria": [
+          "a"
+        ],
+        "outcome": null
+      },
+      {
+        "id": "score-string",
+        "response": "{\"criteriaScores\":{\"a\":{\"score\":\"0.5\"}},\"feedback\":\"\",\"suggestions\":[]}",
+        "criteria": [
+          "a"
+        ],
+        "outcome": {
+          "error_name": "MockLLMError",
+          "error": "Recording at call site smoke/judge#0 violates the judge contract: judge JSON requires bounded criterion scores, feedback and suggestions"
+        }
+      },
+      {
+        "id": "score-overflow",
+        "response": "{\"criteriaScores\":{\"a\":{\"score\":1e400}},\"feedback\":\"\",\"suggestions\":[]}",
+        "criteria": [
+          "a"
+        ],
+        "outcome": {
+          "error_name": "MockLLMError",
+          "error": "Recording at call site smoke/judge#0 violates the judge contract: judge JSON requires bounded criterion scores, feedback and suggestions"
+        }
+      },
+      {
+        "id": "score-missing",
+        "response": "{\"criteriaScores\":{\"a\":{}},\"feedback\":\"\",\"suggestions\":[]}",
+        "criteria": [
+          "a"
+        ],
+        "outcome": {
+          "error_name": "MockLLMError",
+          "error": "Recording at call site smoke/judge#0 violates the judge contract: judge JSON requires bounded criterion scores, feedback and suggestions"
+        }
+      },
+      {
+        "id": "scores-array",
+        "response": "{\"criteriaScores\":[],\"feedback\":\"\",\"suggestions\":[]}",
+        "criteria": [],
+        "outcome": {
+          "error_name": "MockLLMError",
+          "error": "Recording at call site smoke/judge#0 violates the judge contract: judge JSON requires bounded criterion scores, feedback and suggestions"
+        }
+      },
+      {
+        "id": "feedback-missing",
+        "response": "{\"criteriaScores\":{},\"suggestions\":[]}",
+        "criteria": [],
+        "outcome": {
+          "error_name": "MockLLMError",
+          "error": "Recording at call site smoke/judge#0 violates the judge contract: judge JSON requires bounded criterion scores, feedback and suggestions"
+        }
+      },
+      {
+        "id": "suggestions-number",
+        "response": "{\"criteriaScores\":{},\"feedback\":\"\",\"suggestions\":[1]}",
+        "criteria": [],
+        "outcome": {
+          "error_name": "MockLLMError",
+          "error": "Recording at call site smoke/judge#0 violates the judge contract: judge JSON requires bounded criterion scores, feedback and suggestions"
+        }
+      },
+      {
+        "id": "duplicate-key",
+        "response": "{\"criteriaScores\":{\"a\":{\"score\":2},\"a\":{\"score\":0.1}},\"feedback\":\"\",\"suggestions\":[]}",
+        "criteria": [
+          "a"
+        ],
+        "outcome": null
+      },
+      {
+        "id": "proto-key",
+        "response": "{\"criteriaScores\":{\"__proto__\":{\"score\":0.5}},\"feedback\":\"\",\"suggestions\":[]}",
+        "criteria": [
+          "b"
+        ],
+        "outcome": {
+          "error_name": "MockLLMError",
+          "error": "Recording at call site smoke/judge#0 violates the judge contract: judge JSON is missing a requested criterion"
+        }
+      },
+      {
+        "id": "proto-key-score",
+        "response": "{\"criteriaScores\":{\"__proto__\":{\"score\":0.5,\"extra\":1}},\"feedback\":\"\",\"suggestions\":[]}",
+        "criteria": [
+          "score"
+        ],
+        "outcome": {
+          "error_name": "MockLLMError",
+          "error": "Recording at call site smoke/judge#0 violates the judge contract: judge JSON is missing a requested criterion"
+        }
+      },
+      {
+        "id": "proto-key-inherited",
+        "response": "{\"criteriaScores\":{\"__proto__\":{\"score\":0.5}},\"feedback\":\"\",\"suggestions\":[]}",
+        "criteria": [
+          "toString",
+          "__proto__"
+        ],
+        "outcome": null
+      },
+      {
+        "id": "proto-key-extra",
+        "response": "{\"criteriaScores\":{\"__proto__\":{\"score\":0.5,\"extra\":1}},\"feedback\":\"\",\"suggestions\":[]}",
+        "criteria": [
+          "extra"
+        ],
+        "outcome": {
+          "error_name": "MockLLMError",
+          "error": "Recording at call site smoke/judge#0 violates the judge contract: judge JSON is missing a requested criterion"
+        }
+      },
+      {
+        "id": "trailing-text",
+        "response": "{\"criteriaScores\":{\"accuracy\":{\"score\":0.9}},\"feedback\":\"ok\",\"suggestions\":[]} x",
+        "criteria": [],
+        "outcome": {
+          "error_name": "MockLLMError",
+          "error": "Recording at call site smoke/judge#0 violates the judge contract: judge response must contain raw JSON"
+        }
+      }
+    ]
+  },
   "traced": {
     "pattern": [
       {
