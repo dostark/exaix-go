@@ -66,7 +66,7 @@ func openDaemonProvider(
 func openMockProvider(
 	selection l0.ProviderSelection, journal daemon.Journal, logger *slog.Logger, clock func() time.Time,
 ) (daemon.ProviderBroker, error) {
-	mock, err := l0.NewMockProvider(selection.Mock, l0.DefaultMockResponses())
+	mock, err := l0.NewMockProvider(selection.Mock, nil, l0.DefaultMockResponses())
 	if err != nil {
 		return nil, err
 	}

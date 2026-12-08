@@ -13,8 +13,9 @@ import (
 
 type mockCallReference struct {
 	Result *struct {
-		Content *string `json:"content"`
-		Model   string  `json:"model"`
+		Content *string  `json:"content"`
+		Model   string   `json:"model"`
+		CostUSD *float64 `json:"cost_usd"`
 		Usage   struct {
 			PromptTokens     int64 `json:"promptTokens"`
 			CompletionTokens int64 `json:"completionTokens"`
@@ -89,7 +90,7 @@ func checkMockCall(reply MockReply, err error, want mockCallReference, goReason 
 
 func TestDefaultMockPatternsMatchReference(t *testing.T) {
 	fixture := loadMockReference(t)
-	provider, err := NewMockProvider(MockSettings{Strategy: leaf.MockStrategyPattern}, DefaultMockResponses())
+	provider, err := NewMockProvider(MockSettings{Strategy: leaf.MockStrategyPattern}, nil, DefaultMockResponses())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +102,7 @@ func TestDefaultMockPatternsMatchReference(t *testing.T) {
 			}
 		})
 	}
-	recorded, err := NewMockProvider(MockSettings{Strategy: leaf.MockStrategyRecorded}, DefaultMockResponses())
+	recorded, err := NewMockProvider(MockSettings{Strategy: leaf.MockStrategyRecorded}, nil, DefaultMockResponses())
 	if err != nil {
 		t.Fatal(err)
 	}

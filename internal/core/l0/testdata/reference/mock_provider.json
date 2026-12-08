@@ -939,6 +939,8 @@
   "replays": [
     {
       "id": "hash-and-preview",
+      "strict": false,
+      "patterns": true,
       "fixtures": [
         {
           "name": "hash.json",
@@ -1042,6 +1044,8 @@
     },
     {
       "id": "strict-miss",
+      "strict": true,
+      "patterns": true,
       "fixtures": [
         {
           "name": "one.json",
@@ -1091,6 +1095,13 @@
           "error_name": "MockLLMError",
           "error": "No recording for call site smoke/plan#0 and strict recordings are enabled.\nPreview: \"Unknown...\"\nCapture this response or run without strict mode to fall back to patterns.",
           "warnings": []
+        },
+        {
+          "prompt": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀 tail",
+          "reason": null,
+          "error_name": "MockLLMError",
+          "error": "No recording for prompt hash 9d288a1802c56e63 and strict recordings are enabled.\nPreview: \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\ud83d...\"\nCapture this response or run without strict mode to fall back to patterns.",
+          "warnings": []
         }
       ],
       "drift": [],
@@ -1104,6 +1115,8 @@
     },
     {
       "id": "no-patterns-miss",
+      "strict": false,
+      "patterns": false,
       "fixtures": [
         {
           "name": "one.json",
@@ -1152,6 +1165,8 @@
     },
     {
       "id": "call-site",
+      "strict": false,
+      "patterns": true,
       "fixtures": [
         {
           "name": "failure.json",
@@ -1381,6 +1396,8 @@
     },
     {
       "id": "judge-contract",
+      "strict": true,
+      "patterns": false,
       "fixtures": [
         {
           "name": "judge-agent.json",
@@ -1506,6 +1523,8 @@
     },
     {
       "id": "input-expectations",
+      "strict": true,
+      "patterns": false,
       "fixtures": [
         {
           "name": "includes.json",
@@ -1770,6 +1789,8 @@
     },
     {
       "id": "duplicate-site-lenient",
+      "strict": false,
+      "patterns": true,
       "fixtures": [
         {
           "name": "a.json",
@@ -1842,6 +1863,8 @@
     },
     {
       "id": "duplicate-site-strict",
+      "strict": true,
+      "patterns": true,
       "fixtures": [
         {
           "name": "a.json",

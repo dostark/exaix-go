@@ -54,7 +54,7 @@ func TestPatternCompletionWithoutRemoteConfig(t *testing.T) {
 	defer d.stop()
 	got := d.run(t, append(completionArgs(t, mockPatternPrompt), "-o", "json")...)
 	out := decodeAttemptRunJSON(t, got)
-	mock, err := l0.NewMockProvider(l0.MockSettings{Strategy: leaf.MockStrategyPattern}, nil)
+	mock, err := l0.NewMockProvider(l0.MockSettings{Strategy: leaf.MockStrategyPattern}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

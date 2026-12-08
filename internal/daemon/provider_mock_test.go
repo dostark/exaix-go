@@ -30,7 +30,7 @@ func newMockRoute(
 	if err != nil {
 		t.Fatal(err)
 	}
-	mock, err := l0.NewMockProvider(selection.Mock, l0.DefaultMockResponses())
+	mock, err := l0.NewMockProvider(selection.Mock, nil, l0.DefaultMockResponses())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestMockPatternRouteJournalsCallRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reference, err := l0.NewMockProvider(l0.MockSettings{Strategy: leaf.MockStrategyPattern}, nil)
+	reference, err := l0.NewMockProvider(l0.MockSettings{Strategy: leaf.MockStrategyPattern}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

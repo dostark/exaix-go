@@ -199,6 +199,68 @@ func (r *rootFiles) regularNames(ctx context.Context) ([]string, error) {
 	return names, nil
 }
 
+// regularNamesIn lists the regular files directly in one relative directory, in sorted order.
+// Every component of dir must be a directory and not a symlink. A directory with more than limit entries is refused.
+func (r *rootFiles) regularNamesIn(ctx context.Context, dir string, limit int) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("list files: %w", err)
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.root == nil {
+		return nil, &FileReadError{Name: dir, Kind: FileReadClosed}
+	}
+	components, ok := r.components(dir)
+	if !ok {
+		return nil, &FileReadError{Kind: FileReadInvalidName}
+	}
+	listed, err := r.checkDirectory(dir, components)
+	if err != nil {
+		return nil, err
+	}
+	handle, err := r.root.Open(dir)
+	if err != nil {
+		return nil, classifyRead(dir, err)
+	}
+	defer func() { _ = handle.Close() }()
+	if opened, statErr := handle.Stat(); statErr != nil || !os.SameFile(listed, opened) {
+		return nil, &FileReadError{Name: dir, Kind: FileReadUnreadable, cause: statErr}
+	}
+	entries, err := handle.ReadDir(limit + 1)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, classifyRead(dir, err)
+	}
+	if len(entries) > limit {
+		return nil, ErrListTooLarge
+	}
+	var names []string
+	for _, entry := range entries {
+		if entry.Type().IsRegular() {
+			names = append(names, entry.Name())
+		}
+	}
+	slices.Sort(names)
+	return names, nil
+}
+
+// checkDirectory rejects a symlink at any component and a component that is not a directory.
+func (r *rootFiles) checkDirectory(dir string, components []string) (fs.FileInfo, error) {
+	var info fs.FileInfo
+	for index := range components {
+		var err error
+		if info, err = r.root.Lstat(strings.Join(components[:index+1], "/")); err != nil {
+			return nil, classifyRead(dir, err)
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return nil, &FileReadError{Name: dir, Kind: FileReadSymlink}
+		}
+		if !info.IsDir() {
+			return nil, &FileReadError{Name: dir, Kind: FileReadNotDirectory}
+		}
+	}
+	return info, nil
+}
+
 // close releases the root. A later read returns the closed category. A second close returns nil.
 func (r *rootFiles) close() error {
 	r.mu.Lock()

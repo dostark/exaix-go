@@ -19,7 +19,7 @@ func TestMockEventPayloadsMatchReference(t *testing.T) {
 		t.Fatal(err)
 	}
 	const prompt = "Implement the login page with tests."
-	provider, err := NewMockProvider(MockSettings{Strategy: leaf.MockStrategyPattern}, DefaultMockResponses())
+	provider, err := NewMockProvider(MockSettings{Strategy: leaf.MockStrategyPattern}, nil, DefaultMockResponses())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -55,7 +55,7 @@ var (
 	ErrAccessDenied = errors.New("scoped root access denied")
 	// ErrInvalidGrant reports a grant that the platform cannot activate.
 	ErrInvalidGrant = errors.New("invalid root grant")
-	// ErrListTooLarge reports a directory with more than MaxListEntries entries.
+	// ErrListTooLarge reports a directory with more entries than its lister reads.
 	ErrListTooLarge = errors.New("directory exceeds the entry limit")
 	// ErrInvalidPublication reports a publication whose destination is not a safe relative file name.
 	ErrInvalidPublication = errors.New("invalid publication destination")

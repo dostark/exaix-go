@@ -3,6 +3,7 @@ package l0
 import (
 	"strconv"
 	"strings"
+	"unicode/utf16"
 )
 
 // jsSpaceClass lists the code points that the JavaScript \s class matches. It goes inside a regular expression bracket.
@@ -20,6 +21,16 @@ func utf16Length(text string) int {
 		}
 	}
 	return units
+}
+
+// utf16Prefix returns the first units UTF-16 code units, like the JavaScript substring(0, units).
+// A surrogate pair split by the cut leaves a lone half, which becomes U+FFFD.
+func utf16Prefix(text string, units int) string {
+	encoded := utf16.Encode([]rune(text))
+	if len(encoded) <= units {
+		return text
+	}
+	return string(utf16.Decode(encoded[:units]))
 }
 
 // jsDotClass is the JavaScript dot class: any code point that is not a line terminator.
