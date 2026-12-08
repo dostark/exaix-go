@@ -69,88 +69,11 @@ exactl attempt run --image <ref@sha256:...> --task complete --prompt-file prompt
 
 ## Provider selection and the mock
 
-The daemon selects the provider once, at startup.
-
-- `EXA_LLM_PROVIDER` overrides `[ai] provider`, and `EXA_LLM_MODEL` overrides the configured model.
-  `MOCK_STRICT=1` sets the strict mock mode.
-- An unknown provider name selects the mock.
-- A known provider that this build does not implement stops the start with `provider_unsupported`.
-- `EXA_CAPTURE_FIXTURES_DIR` stops the start with `capture_unsupported`. Fixture capture is not
-  available.
-
-When the mock is selected, by `EXA_LLM_PROVIDER=mock` or by `[ai] provider = "mock"`, the
-daemon answers each completion from the mock. It opens no credential and no network
-connection, and needs no destination entry. `exactl daemon status` shows the selection as
-`Provider: mock (env)` or `Provider: mock (config)`, and `provider_egress` stays `unavailable`.
-
-```bash
-EXA_LLM_PROVIDER=mock exaix daemon --config exa.config.toml
-exactl attempt run --image <ref@sha256:...> --task complete --prompt-file prompt.txt -o json
-```
-
-`[ai.mock] strategy` selects the reply:
-
-| Strategy | Reply |
-| --- | --- |
-| `pattern` | The built-in pattern table. This is the default. |
-| `recorded` | The recorded fixture of the call site or the prompt. Without fixtures it answers as `pattern`. |
-| `scripted` | The scripted reply list. |
-| `slow` | The scripted reply after `delay_ms`. |
-| `failing` | A failure with the reason `provider_error`. |
-
-The journal gets `llm.call.started`, then `llm.call.completed` and `llm.usage`, or
-`llm.call.failed`. The provider id names the strategy, for example `mock-pattern-mock-model`.
-No egress row is written. The reply model is `mock-model`. A mock failure reaches the worker as
-`provider_error`. The `error` field of the failed row keeps the mock reason, for example
-`mock_recorded_failure`.
-
-### Recorded fixtures
-
-With `strategy = "recorded"`, the daemon loads the fixtures of `fixtures_dir` once, at startup.
-
-```toml
-[system]
-root = "."
-
-[ai]
-provider = "mock"
-
-[ai.mock]
-strategy = "recorded"
-fixtures_dir = "fixtures"
-```
-
-- `fixtures_dir` is relative to the workspace root, or an absolute path inside it.
-- The daemon reads the top-level `*.json` regular files in name order. It skips other files and
-  symlinked files, and refuses a symlinked directory.
-- A missing directory gives no fixtures. The mock then answers as `pattern`.
-- An invalid fixture stops the start with `mock_fixture_invalid`.
-
-The daemon log records `mock.fixtures.loaded` with `count` and `dir_digest`, the SHA-256 of the
-configured directory text. It records `provider.selection` with `provider`, `model`, `source` and
-`fell_back`.
-
-A call site selects the fixture of one recorded call. Write it to a file and pass it with
-`--call-site`:
-
-```json
-{"scenarioId":"smoke","stepId":"plan","callIndex":3}
-```
-
-```bash
-exactl attempt run --image <ref@sha256:...> --task complete --prompt-file prompt.txt \
-  --call-site call_site.json -o json
-```
-
-`flowStepId` is optional. The file has at most 4,096 bytes. `callIndex` is a whole number from 0
-to 2^53 − 1. The daemon stages the call site read-only as `call_site.json`, next to the prompt. The
-worker sends it back with its completion request. The daemon answers `scope_denied` when the
-worker's call site differs from the admitted one. The call site selects only a fixture, never a
-provider, destination, model or classification.
-
-When the prompt of a call-site hit differs from the recorded prompt, the daemon still replays the
-fixture and journals `mock.fixture.drift` with `attempt_id`, `call_site`, `expected_hash` and
-`actual_hash`. Record the fixture again when drift appears.
+The daemon selects the provider once, at startup. `EXA_LLM_PROVIDER` overrides `[ai] provider`.
+With the mock selected, the daemon answers each completion itself: it opens no credential and no
+network connection, needs no destination entry, and writes no egress row. `provider_egress` in
+`exactl daemon status` stays `unavailable`. The [mock provider guide](mock-provider.md) gives the
+selection order, the strategies, the fixture format, call sites and the mock refusal reasons.
 
 ## Remote setup
 

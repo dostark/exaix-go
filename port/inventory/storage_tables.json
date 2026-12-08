@@ -55,11 +55,11 @@
     {
       "database": "journal.db",
       "table": "provider_costs",
-      "class": "move",
+      "class": "omit",
       "owner": "packages/core",
-      "reason": "Catalog table belongs to the storage-sqlite port",
+      "reason": "Paid spend is the provider.call.settled journal rows. No Go code writes this table, so cost reports that read it do not show Go spend.",
       "step": 0,
-      "target_phase": "stage-4-storage-sqlite",
+      "target_phase": "",
       "source": ""
     },
     {

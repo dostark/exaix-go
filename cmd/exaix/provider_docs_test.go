@@ -38,7 +38,7 @@ func TestProviderEgressGuideExamples(t *testing.T) {
 	guide := string(data)
 	assertGuideExamplesDecode(t, guide)
 	assertGuideDefaults(t)
-	for _, reason := range declaredProviderReasons(t) {
+	for _, reason := range declaredStringConstants(t, providerReasonsPath, providerReasonType) {
 		if !leaf.ProviderReason(reason).Valid() || !strings.Contains(guide, "`"+reason+"`") {
 			t.Errorf("guide does not document the provider reason %q", reason)
 		}
@@ -140,10 +140,10 @@ func assertGuideDefaults(t *testing.T) {
 	}
 }
 
-// declaredProviderReasons parses the leaf source and returns the value of every ProviderReason constant.
-func declaredProviderReasons(t *testing.T) []string {
+// declaredStringConstants parses one Go source and returns the value of every constant of the named type.
+func declaredStringConstants(t *testing.T, path, typeName string) []string {
 	t.Helper()
-	file, err := parser.ParseFile(token.NewFileSet(), providerReasonsPath, nil, parser.SkipObjectResolution)
+	file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,14 +154,14 @@ func declaredProviderReasons(t *testing.T) []string {
 			return true
 		}
 		typ, ok := spec.Type.(*ast.Ident)
-		if !ok || typ.Name != providerReasonType {
+		if !ok || typ.Name != typeName {
 			return true
 		}
 		reasons = append(reasons, stringLiterals(t, spec.Values)...)
 		return true
 	})
 	if len(reasons) == 0 {
-		t.Fatal("no ProviderReason constant found")
+		t.Fatalf("no %s constant found in %s", typeName, path)
 	}
 	return reasons
 }

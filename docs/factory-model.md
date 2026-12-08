@@ -241,3 +241,13 @@ Stateful runtime capabilities (foreground daemon, local broker, isolated worker 
 1. **Standalone cutover test:** a built `CGO_ENABLED=0` binary test runs the end-to-end lifecycle under an empty `PATH` with no external runtime dependencies and verifies the resulting journal chain.
 1. **Negative security controls:** each host boundary (`SO_PEERCRED`, `flock`, `os.Root` containment, state locks, OCI flags) has a named test that fails when the control is removed.
 1. **Declared differences:** every intentional behavioral divergence from the kept contract is recorded as an explicit decision (`D-<phase>-N`) with executed test evidence.
+
+### Declared provider differences
+
+| Area | Kept contract | Go behavior | Test evidence |
+| --- | --- | --- | --- |
+| Provider selection | A known provider type is built. | A known provider type that this build does not implement stops the daemon start with `provider_unsupported`. An unknown name still selects the mock. | `l0.TestResolveProviderSelectionRefusesUnported` |
+| Input measurement | Each model uses its own token encoding. | Only `o200k_base` is linked. A model with another encoding, a `claude-` or `gemini-` model and a mock call use the length estimate, recorded as `heuristic`. | `l0.TestMeasureCompatibleInputMatchesReference`, `l0.TestCountModelTokensUsesTheKeptMethod` |
+| Spend records | Provider spend goes to the `provider_costs` table. | `provider_costs` is not written. Paid spend is the `provider.call.settled` rows of the journal, and cost reports that read `provider_costs` do not show it. | `TestProviderInventory` in `tools/inventory` |
+| Fixture load order | Fixtures load in directory order. | Fixtures load in byte order of the file name. | `platform.TestLoadMockFixturesStaysInRoot` |
+| Fixture capture | `EXA_CAPTURE_FIXTURES_DIR` records fixtures. | A value that is not empty stops the daemon start with `capture_unsupported`. | `l0.TestResolveProviderSelectionRefusesUnported` |

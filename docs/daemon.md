@@ -177,6 +177,7 @@ object with one identifiable portal operation. Portal replies from the broker ca
 | `journal_<kind>` | Journal open, schema check, or append failed (for example `journal_unsafe_mode`, `journal_not_journal`, `journal_write_failed`). |
 | `watch_failed` | Request directory is unsafe, exceeds the 1024-entry bound, or disappeared during run. |
 | `unsupported_profile` | Host OS is not Linux. |
+| `provider_unsupported`, `capture_unsupported`, `mock_fixture_invalid`, `profile_mismatch` | The provider selection or the mock fixtures stop the start. The [mock provider guide](mock-provider.md#refusal-reasons) explains each reason. |
 | `unauthorized` | Peer UID from `SO_PEERCRED` does not match the daemon owner. |
 | `bad_request` | Malformed, unknown-field, wrong-version, or oversized control line. |
 | `stale_instance` | `stop` targeted a different `instance_id` than the running instance. |

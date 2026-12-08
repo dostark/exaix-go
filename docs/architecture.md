@@ -35,7 +35,7 @@ The worker never sees `daemon.sock` or `journal.db`. Its only path back to the d
 
 - `attempt.run` on `daemon.sock` starts one attempt. The daemon attests the backend, qualifies the image, stages the Blueprint and skills read-only, opens the worker socket and journals each step under one trace ID.
 - `portal.grant.issue` on `daemon.sock` issues a portal grant. A portal file read needs a live grant for that portal. The portal broker in the daemon resolves the path. The controller never opens portal files itself.
-- `provider_complete` on `worker.sock` asks for one model completion. The daemon checks the task and prompt, authorizes the destination, journals the permit, reads the key and sends the request. The [provider egress guide](provider-egress.md) gives the details.
+- `provider_complete` on `worker.sock` asks for one model completion. The daemon checks the task and prompt, authorizes the destination, journals the permit, reads the key and sends the request. The [provider egress guide](provider-egress.md) gives the details. When the mock provider is selected, the daemon answers the request itself: it reads no key, opens no provider connection and writes no permit. The [mock provider guide](mock-provider.md) gives the details.
 - `stop` and `status` on `daemon.sock` need the same peer UID as every other operation.
 
 ## Residual risk

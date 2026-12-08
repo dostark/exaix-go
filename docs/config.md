@@ -134,6 +134,21 @@ limits are disabled, so a cap enabled later in the day counts the earlier spend.
 calls have no paid exposure. The `cost_per_1k_tokens` setting is accepted for config
 compatibility and has no effect on provider admission.
 
+## Provider selection settings
+
+The daemon reads these variables from its startup environment:
+
+| Variable | Effect |
+| --- | --- |
+| `EXA_LLM_PROVIDER` | A value that is not empty overrides `[ai] provider`. |
+| `EXA_LLM_MODEL` | When set, also when empty, it overrides the configured model. |
+| `MOCK_STRICT` | When set, it overrides `[ai.mock] strict`: `1` turns on mock strict mode, and any other value turns it off. |
+| `EXA_CAPTURE_FIXTURES_DIR` | A value that is not empty stops the start with `capture_unsupported`. |
+
+`[ai.mock]` configures the mock with `strategy`, `fixtures_dir`, `strict`, `delay_ms` and
+`error_message`. The [mock provider guide](mock-provider.md#strategies) gives their defaults and
+effects.
+
 ## Registered settings
 
 `l1.ConfigRegistry` holds the settings that are registered once at startup. `Register` takes

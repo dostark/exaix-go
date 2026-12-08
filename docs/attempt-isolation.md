@@ -140,7 +140,7 @@ A dynamically linked daemon logs `daemon.attempts.unavailable` with reason `exec
 | `--image` | required | Digest-pinned OCI image reference (`<repo>@sha256:<64 hex>`). Pre-load it, because the worker runs with `--pull=never`. |
 | `--task` | `probe` | `probe` runs the isolation check. `complete` runs one brokered provider completion. |
 | `--prompt-file` | none | Required for `complete`. Use a regular file with 1 to 1,024 bytes of valid UTF-8. |
-| `--call-site` | none | `complete` only. A JSON call site of at most 4,096 bytes that selects a recorded mock fixture. See [Recorded fixtures](provider-egress.md#recorded-fixtures). |
+| `--call-site` | none | `complete` only. A JSON call site of at most 4,096 bytes that selects a recorded mock fixture. See [Call sites](mock-provider.md#call-sites). |
 | `--role` | none | Probe only. Selects a Blueprint and its default skills. |
 | `--lang` | none | Probe only. `go` or `ts` adds matching skills. |
 | `--timeout` | `60s` | Go duration from `5s` to `600s`. |
