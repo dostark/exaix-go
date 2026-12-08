@@ -187,8 +187,11 @@ func matchesPinnedTransportRoute(route l0.CompatibleRoute) bool {
 		return true
 	}
 	pinned, err := l0.ResolveCompatibleRoute(&schemas.AiConfig{
-		Provider:   string(leaf.ProviderOpenAIChat),
-		Compatible: &schemas.CompatibleChatOverride{Profile: schemas.Set(route.Profile)},
+		Provider: string(leaf.ProviderOpenAIChat),
+		Compatible: &schemas.CompatibleChatOverride{
+			Profile: schemas.Set(route.Profile),
+			Model:   schemas.Set(route.Model),
+		},
 	})
 	return err == nil && pinned.Endpoint == route.Endpoint && pinned.Model == route.Model &&
 		pinned.ProviderID == route.ProviderID

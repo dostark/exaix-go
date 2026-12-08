@@ -366,11 +366,11 @@ func assertCompatibleTracePayloads(
 	}
 	assertJSONValues(t, started, replaceTraceModel(t, events[0].Payload, expected.ProviderID))
 	assertJSONValues(t, started, replaceTraceModel(t, failed[0].Payload, expected.ProviderID))
-	completed := BuildCompatibleCallCompleted(route, result, fixtureTraceID, 0)
+	completed := BuildCompatibleCallCompleted(route, result, fixtureTraceID, 0, nil)
 	assertJSONValues(t, completed, replaceTraceModel(t, events[1].Payload, expected.Model))
 	usage := replaceTraceModel(t, events[2].Payload, expected.Model)
 	usage["provider"] = traceString(t, expected.ProviderID)
-	assertJSONValues(t, BuildCompatibleUsage(route, result), usage)
+	assertJSONValues(t, BuildCompatibleUsage(route, result, nil), usage)
 	failure := replaceTraceModel(t, failed[1].Payload, expected.ProviderID)
 	failure["error"] = json.RawMessage(`"response_invalid"`)
 	failure["error_type"] = json.RawMessage(`"ProviderError"`)
@@ -468,5 +468,85 @@ func testCompatibleConfiguredCap(t *testing.T, valid string) {
 		if capBytes != len(raw) && !errors.Is(err, ErrCompatibleResponseTooLarge) {
 			t.Fatalf("one byte over cap: %v", err)
 		}
+	}
+}
+
+func TestPricedEventPayloadsMatchReference(t *testing.T) {
+	t.Parallel()
+	fixture := loadPricingReference(t)
+	route := CompatibleRoute{
+		Profile:    schemas.CompatibleProfileDeepSeek,
+		ProviderID: "openai-chat-deepseek-v4-pro",
+		Model:      deepSeekProModel,
+	}
+	cacheRead := int64(400)
+	result := CompatibleChatResult{
+		Model: deepSeekProModel, Content: "ok", FinishReason: leaf.ProviderFinishStop,
+		Usage: CompatibleChatUsage{
+			PromptTokens: 1000, CompletionTokens: 500, TotalTokens: 1500, CacheReadTokens: &cacheRead,
+		},
+	}
+	pricedCost := 0.0012345
+	assertTracedPricingCase(t, "priced", route, result, "Priced prompt", &pricedCost, fixture.Traced.Priced)
+	assertTracedPricingCase(t, "unknown", route, result, "Unknown prompt", nil, fixture.Traced.Unknown)
+	assertZeroCostAndCacheCreationPayloads(t, route, result)
+}
+
+func assertTracedPricingCase(
+	t *testing.T, name string, route CompatibleRoute, result CompatibleChatResult, prompt string,
+	cost *float64, rows []tracedPricingRowRef,
+) {
+	t.Helper()
+	if len(rows) != 3 {
+		t.Fatalf("%s rows = %d, want 3", name, len(rows))
+	}
+	traceID := rows[0].TraceID
+	built := []any{
+		BuildCompatibleCallStarted(route, prompt, traceID),
+		BuildCompatibleCallCompleted(route, result, traceID, 0, cost),
+		BuildCompatibleUsage(route, result, cost),
+	}
+	wantActions := []string{CompatibleCallStarted, CompatibleCallCompleted, CompatibleUsageRecorded}
+	for index, row := range rows {
+		if row.Action != wantActions[index] || row.Target != route.ProviderID {
+			t.Fatalf("%s row %d = (%s, %s), want (%s, %s)",
+				name, index, row.Action, row.Target, wantActions[index], route.ProviderID)
+		}
+		assertSameJSON(t, built[index], row.Payload)
+	}
+	if (rows[1].CostUSD == nil) != (cost == nil) || (cost != nil && *rows[1].CostUSD != *cost) {
+		t.Fatalf("%s completed costUsd column = %v, want %v", name, rows[1].CostUSD, cost)
+	}
+}
+
+func assertZeroCostAndCacheCreationPayloads(
+	t *testing.T, route CompatibleRoute, result CompatibleChatResult,
+) {
+	t.Helper()
+	zeroCost := 0.0
+	cacheWrite := int64(300)
+	result.Usage.CacheCreationTokens = &cacheWrite
+	completedRaw, err := json.Marshal(BuildCompatibleCallCompleted(route, result, "trace-zero", 0, &zeroCost))
+	if err != nil {
+		t.Fatal(err)
+	}
+	usageRaw, err := json.Marshal(BuildCompatibleUsage(route, result, &zeroCost))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for label, raw := range map[string][]byte{"completed": completedRaw, "usage": usageRaw} {
+		var fields map[string]any
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if _, hasStatus := fields["cost_status"]; hasStatus {
+			t.Fatalf("%s zero-cost payload unexpectedly contains cost_status: %s", label, raw)
+		}
+		if gotCost, hasCost := fields["cost_usd"]; !hasCost || gotCost != float64(0) {
+			t.Fatalf("%s zero-cost payload = %s, want cost_usd 0", label, raw)
+		}
+	}
+	if !bytes.Contains(completedRaw, []byte(`"cache_creation_tokens":300`)) {
+		t.Fatalf("completed payload lacks cache_creation_tokens: %s", completedRaw)
 	}
 }

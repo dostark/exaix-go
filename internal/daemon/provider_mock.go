@@ -25,14 +25,32 @@ type mockProviderBroker struct {
 	mock      *l0.MockProvider
 }
 
+// SelectedProviderConfig applies the boot selection to a copy of the compatible route settings.
+func SelectedProviderConfig(cfg schemas.Config, selection l0.ProviderSelection) schemas.Config {
+	if selection.Provider != leaf.ProviderOpenAIChat || cfg.AI == nil || cfg.AI.Compatible == nil {
+		return cfg
+	}
+	aiCopy := *cfg.AI
+	aiCopy.Provider = string(selection.Provider)
+	if selection.Model != "" {
+		aiCopy.Model = schemas.Set(selection.Model)
+		compatCopy := *aiCopy.Compatible
+		compatCopy.Model = aiCopy.Model
+		aiCopy.Compatible = &compatCopy
+	}
+	cfg.AI = &aiCopy
+	return cfg
+}
+
 // NewSelectedProviderBroker builds the route of the selected provider.
 // A mock selection uses only the journal, clock, wait, ID and logger of cfg.
 // It ignores the sender and the egress policy.
-// Every other selection gets the remote route of NewProviderBroker.
+// A compatible selection projects its resolved provider and model onto cfg before opening NewProviderBroker.
 func NewSelectedProviderBroker(
 	selection l0.ProviderSelection, mock *l0.MockProvider, cfg ProviderConfig,
 ) (ProviderBroker, error) {
 	if selection.Provider != leaf.ProviderMock {
+		cfg.Config = SelectedProviderConfig(cfg.Config, selection)
 		return NewProviderBroker(cfg)
 	}
 	if mock == nil || cfg.Journal == nil || cfg.Clock == nil || cfg.NewID == nil || selection.ID == "" {

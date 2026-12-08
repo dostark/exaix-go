@@ -318,7 +318,14 @@ exactl log verify --db ./.exa/journal.db
 A successful completion journals `attempt.qualified`, `attempt.started`, `broker.egress.allowed`,
 `llm.call.started`, `llm.call.completed`, `llm.usage` and `attempt.finished`. The rows hold the
 request digest, size, destination, model and a reference to the key variable. They never hold
-the key or the prompt text. `cost_status` is `unknown`, because the provider price is not known.
+the key or the prompt text.
+
+For a priced completion, both `llm.call.completed` and `llm.usage` record `cost_usd` in USD,
+including zero. The completed row also stores the cost in its `cost_usd` column. The daemon
+uses the built-in rates for the profile and exact model in the reply. Examples include
+`deepseek-flash`, `deepseek-v4-pro` and `gpt-6-luna`. For `local-test`, an unlisted model,
+or usage with no applicable rate, both payloads carry `cost_status` set to `unknown`.
+The completed row then has a null cost column.
 
 The daemon log uses the same attempt and trace IDs in its `egress.request`, `egress.refused`,
 `credential.lookup`, `provider.call`, `provider.retry` and `broker.audit.degraded` records.

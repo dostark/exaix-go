@@ -32,51 +32,70 @@ func BuildCompatibleCallStarted(route CompatibleRoute, prompt, traceID string) C
 	return CompatibleCallStartedPayload{PromptLength: utf16Length(prompt), Model: route.ProviderID, TraceID: traceID}
 }
 
-// CompatibleCallCompletedPayload reports successful usage without a cost estimate.
+// CompatibleCallCompletedPayload reports successful usage with a verified cost or an unknown cost status.
 type CompatibleCallCompletedPayload struct {
-	DurationMS          int64  `json:"duration_ms"`
-	PromptTokens        int64  `json:"prompt_tokens"`
-	CompletionTokens    int64  `json:"completion_tokens"`
-	TotalTokens         int64  `json:"total_tokens"`
-	CacheReadTokens     int64  `json:"cache_read_tokens"`
-	CacheCreationTokens int64  `json:"cache_creation_tokens"`
-	CostStatus          string `json:"cost_status"`
-	Model               string `json:"model"`
-	TraceID             string `json:"trace_id"`
+	DurationMS          int64    `json:"duration_ms"`
+	PromptTokens        int64    `json:"prompt_tokens"`
+	CompletionTokens    int64    `json:"completion_tokens"`
+	TotalTokens         int64    `json:"total_tokens"`
+	CacheReadTokens     int64    `json:"cache_read_tokens"`
+	CacheCreationTokens int64    `json:"cache_creation_tokens"`
+	CostUSD             *float64 `json:"cost_usd,omitempty"`
+	CostStatus          string   `json:"cost_status,omitempty"`
+	Model               string   `json:"model"`
+	TraceID             string   `json:"trace_id"`
 }
 
-// BuildCompatibleCallCompleted reports usage under the pinned route model.
+// BuildCompatibleCallCompleted reports usage under the pinned route model, with a verified cost or unknown status.
 func BuildCompatibleCallCompleted(
-	route CompatibleRoute, result CompatibleChatResult, traceID string, elapsed time.Duration,
+	route CompatibleRoute, result CompatibleChatResult, traceID string, elapsed time.Duration, cost *float64,
 ) CompatibleCallCompletedPayload {
 	payload := CompatibleCallCompletedPayload{
 		DurationMS:   compatibleDurationMS(elapsed),
 		PromptTokens: result.Usage.PromptTokens, CompletionTokens: result.Usage.CompletionTokens,
-		TotalTokens: result.Usage.TotalTokens, CostStatus: compatibleUnknownCost, Model: route.Model, TraceID: traceID,
+		TotalTokens: result.Usage.TotalTokens, Model: route.Model, TraceID: traceID,
 	}
 	if result.Usage.CacheReadTokens != nil {
 		payload.CacheReadTokens = *result.Usage.CacheReadTokens
 	}
+	if result.Usage.CacheCreationTokens != nil {
+		payload.CacheCreationTokens = *result.Usage.CacheCreationTokens
+	}
+	if cost != nil {
+		costCopy := *cost
+		payload.CostUSD = &costCopy
+	} else {
+		payload.CostStatus = compatibleUnknownCost
+	}
 	return payload
 }
 
-// CompatibleUsagePayload carries usage by provider and pinned model.
+// CompatibleUsagePayload carries usage by provider and pinned model, with a verified cost or unknown status.
 type CompatibleUsagePayload struct {
-	Provider     string `json:"provider"`
-	Model        string `json:"model"`
-	InputTokens  int64  `json:"input_tokens"`
-	OutputTokens int64  `json:"output_tokens"`
-	TotalTokens  int64  `json:"total_tokens"`
-	CostStatus   string `json:"cost_status"`
+	Provider     string   `json:"provider"`
+	Model        string   `json:"model"`
+	InputTokens  int64    `json:"input_tokens"`
+	OutputTokens int64    `json:"output_tokens"`
+	TotalTokens  int64    `json:"total_tokens"`
+	CostUSD      *float64 `json:"cost_usd,omitempty"`
+	CostStatus   string   `json:"cost_status,omitempty"`
 }
 
-// BuildCompatibleUsage projects validated usage without a price.
-func BuildCompatibleUsage(route CompatibleRoute, result CompatibleChatResult) CompatibleUsagePayload {
-	return CompatibleUsagePayload{
+// BuildCompatibleUsage projects validated usage with a verified cost or an unknown cost status.
+func BuildCompatibleUsage(
+	route CompatibleRoute, result CompatibleChatResult, cost *float64,
+) CompatibleUsagePayload {
+	payload := CompatibleUsagePayload{
 		Provider: route.ProviderID, Model: route.Model, InputTokens: result.Usage.PromptTokens,
 		OutputTokens: result.Usage.CompletionTokens, TotalTokens: result.Usage.TotalTokens,
-		CostStatus: compatibleUnknownCost,
 	}
+	if cost != nil {
+		costCopy := *cost
+		payload.CostUSD = &costCopy
+	} else {
+		payload.CostStatus = compatibleUnknownCost
+	}
+	return payload
 }
 
 // CompatibleCallFailedPayload reports a bounded reason in place of remote error text.

@@ -37,11 +37,12 @@ type CompatibleChatRequest struct {
 
 // CompatibleChatUsage holds the validated counts reported by the provider.
 type CompatibleChatUsage struct {
-	PromptTokens     int64
-	CompletionTokens int64
-	TotalTokens      int64
-	CacheReadTokens  *int64
-	ReasoningTokens  *int64
+	PromptTokens        int64
+	CompletionTokens    int64
+	TotalTokens         int64
+	CacheReadTokens     *int64
+	CacheCreationTokens *int64
+	ReasoningTokens     *int64
 }
 
 // CompatibleChatResult contains a single final assistant message and its usage.

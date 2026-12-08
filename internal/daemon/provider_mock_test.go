@@ -31,6 +31,24 @@ type mockRouteOptions struct {
 	sender   daemon.ProviderSender
 }
 
+func TestSelectedProviderConfigRequiresCompatibleSettings(t *testing.T) {
+	selection := l0.ProviderSelection{Provider: leaf.ProviderOpenAIChat, Model: "deepseek-v4-pro"}
+	cfg := schemas.Config{AI: &schemas.AiConfig{Provider: string(leaf.ProviderAnthropic)}}
+	if got := daemon.SelectedProviderConfig(cfg, selection); got.AI != cfg.AI {
+		t.Fatal("selection replaced an AI configuration without compatible settings")
+	}
+	cfg.AI.Compatible = &schemas.CompatibleChatOverride{Model: schemas.Set("deepseek-flash")}
+	got := daemon.SelectedProviderConfig(cfg, selection)
+	if got.AI.Provider != string(selection.Provider) || got.AI.Model != schemas.Set(selection.Model) ||
+		got.AI.Compatible.Model != schemas.Set(selection.Model) {
+		t.Fatal("the remote route did not receive the selected provider and model")
+	}
+	if cfg.AI.Provider != string(leaf.ProviderAnthropic) || !cfg.AI.Model.IsAbsent() ||
+		cfg.AI.Compatible.Model != schemas.Set("deepseek-flash") {
+		t.Fatal("applying the selection changed the caller's configuration")
+	}
+}
+
 func newMockRoute(
 	t *testing.T, journal daemon.Journal, mockConfig schemas.MockConfig, opts mockRouteOptions,
 ) daemon.ProviderBroker {

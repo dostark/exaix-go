@@ -148,7 +148,8 @@ type egressAuditPayload struct {
 }
 
 type providerBroker struct {
-	cfg ProviderConfig
+	cfg    ProviderConfig
+	prices map[string]l0.ModelPricing
 }
 
 // NewProviderBroker binds an immutable configuration snapshot to a journaled provider sender.
@@ -167,7 +168,7 @@ func NewProviderBroker(cfg ProviderConfig) (ProviderBroker, error) {
 		cfg.Jitter = func() float64 { return 0 }
 	}
 	cfg.Config = cloneProviderConfigSnapshot(cfg.Config)
-	return &providerBroker{cfg: cfg}, nil
+	return &providerBroker{cfg: cfg, prices: l0.PricingOverlay()}, nil
 }
 
 func cloneProviderConfigSnapshot(cfg schemas.Config) schemas.Config {
@@ -430,7 +431,8 @@ func (b *providerBroker) recordTerminalSuccess(
 	completion attempt.ProviderCompletion,
 ) (attempt.ProviderCompletion, error) {
 	elapsed := b.cfg.Clock().UTC().Sub(startedAt)
-	completedPayload := l0.BuildCompatibleCallCompleted(route, result, call.TraceID, elapsed)
+	costPtr, costField := b.priceCompatibleResult(route.Profile, result)
+	completedPayload := l0.BuildCompatibleCallCompleted(route, result, call.TraceID, elapsed, costPtr)
 	completedInput, err := b.newJournalInput(
 		call.TraceID, route.ProviderID, l0.CompatibleCallCompleted, completedPayload,
 	)
@@ -439,10 +441,11 @@ func (b *providerBroker) recordTerminalSuccess(
 	}
 	completedInput.PromptTokens = result.Usage.PromptTokens
 	completedInput.CompletionTokens = result.Usage.CompletionTokens
-	completedInput.CostUSD = schemas.Null[float64]()
+	completedInput.CostUSD = costField
 	completedInput.CacheReadTokens = result.Usage.CacheReadTokens
+	completedInput.CacheCreationTokens = result.Usage.CacheCreationTokens
 
-	usagePayload := l0.BuildCompatibleUsage(route, result)
+	usagePayload := l0.BuildCompatibleUsage(route, result, costPtr)
 	usageInput, err := b.newJournalInput(call.TraceID, route.ProviderID, l0.CompatibleUsageRecorded, usagePayload)
 	if err != nil {
 		return attempt.ProviderCompletion{}, b.auditUnavailable(call, l0.CompatibleUsageRecorded)
@@ -466,6 +469,20 @@ func (b *providerBroker) recordTerminalSuccess(
 		fieldProviderOutcome, providerOutcomeCompleted,
 	)
 	return completion, nil
+}
+
+func (b *providerBroker) priceCompatibleResult(
+	profile schemas.CompatibleChatProfile, result l0.CompatibleChatResult,
+) (*float64, schemas.Field[float64]) {
+	price, ok := b.prices[string(profile)+":"+result.Model]
+	if !ok {
+		return nil, schemas.Null[float64]()
+	}
+	cost, priced := l0.PriceCompatibleUsage(profile, result.Model, result.Usage, &price)
+	if !priced {
+		return nil, schemas.Null[float64]()
+	}
+	return &cost, schemas.Set(cost)
 }
 
 func (b *providerBroker) recordTerminalFailure(

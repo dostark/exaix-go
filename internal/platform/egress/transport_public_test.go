@@ -47,17 +47,19 @@ type testPublicNetwork struct {
 	answers []netip.Addr
 }
 
-func (n *testPublicNetwork) options(t *testing.T, srv *httptest.Server, roots *x509.CertPool) egress.SenderOptions {
+func (n *testPublicNetwork) options(
+	t *testing.T, srv *httptest.Server, roots *x509.CertPool, expectedHost, keyEnv string,
+) egress.SenderOptions {
 	t.Helper()
-	t.Setenv(credential.EnvOpenAIAPIKey, testFixtureSecret)
-	boot := platform.SnapshotBootEnvironment(credential.EnvOpenAIAPIKey)
-	t.Setenv(credential.EnvOpenAIAPIKey, "changed-after-daemon-boot")
+	t.Setenv(keyEnv, testFixtureSecret)
+	boot := platform.SnapshotBootEnvironment(keyEnv)
+	t.Setenv(keyEnv, "changed-after-daemon-boot")
 	return egress.SenderOptions{
 		Credentials: credential.NewResolver(credential.NewEnvSource(boot)),
 		RootCAs:     roots,
 		Resolver: testResolver(func(_ context.Context, network, host string) ([]netip.Addr, error) {
 			n.lookups++
-			if host != publicFixtureHost || network != "ip" {
+			if host != expectedHost || network != "ip" {
 				return nil, fmt.Errorf("unexpected lookup %s %s", network, host)
 			}
 			return n.answers, nil
@@ -77,7 +79,7 @@ func testPublicSender(
 	t *testing.T, srv *httptest.Server, roots *x509.CertPool, network *testPublicNetwork, logs io.Writer,
 ) *egress.Sender {
 	t.Helper()
-	opts := network.options(t, srv, roots)
+	opts := network.options(t, srv, roots, publicFixtureHost, credential.EnvOpenAIAPIKey)
 	opts.Logger = slog.New(slog.NewJSONHandler(logs, nil))
 	sender, err := egress.NewSender(opts)
 	if err != nil {
@@ -308,7 +310,7 @@ func TestTransportChecksCredentialBeforeDNS(t *testing.T) {
 		t.Error("missing credential reached the server")
 	}))
 	network := &testPublicNetwork{answers: publicAnswers()}
-	opts := network.options(t, srv, roots)
+	opts := network.options(t, srv, roots, publicFixtureHost, credential.EnvOpenAIAPIKey)
 	opts.Credentials = credential.NewResolver()
 	sender, err := egress.NewSender(opts)
 	if err != nil {
@@ -385,4 +387,62 @@ func TestTransportRefusesUnpinnedPublicHost(t *testing.T) {
 	if refusal.WriteMayHaveBegun || network.dials != 0 || network.lookups != 0 {
 		t.Fatal("unpinned host reached DNS or a connection")
 	}
+}
+
+func TestTransportPinsDeepSeekModels(t *testing.T) {
+	const deepSeekHost = "api.deepseek.com"
+	body := validJSONReply("deepseek reply")
+	network := &testPublicNetwork{answers: publicAnswers()}
+	sender := newDeepSeekPinnedSender(t, deepSeekHost, body, network)
+	for _, model := range []schemas.Field[string]{
+		schemas.Absent[string](),
+		schemas.Set("deepseek-flash"),
+		schemas.Set("deepseek-v4-pro"),
+	} {
+		route, routeErr := l0.ResolveCompatibleRoute(&schemas.AiConfig{
+			Provider: string(leaf.ProviderOpenAIChat),
+			Compatible: &schemas.CompatibleChatOverride{
+				Profile: schemas.Set(schemas.CompatibleProfileDeepSeek), Model: model,
+			},
+		})
+		if routeErr != nil {
+			t.Fatalf("ResolveCompatibleRoute(%v): %v", model, routeErr)
+		}
+		res, sendErr := sender.Send(t.Context(), authorizePublicRoute(t, route))
+		if sendErr != nil || res.Result.Content != "deepseek reply" {
+			t.Fatalf("Send(%s) = %+v, %v", route.Model, res, sendErr)
+		}
+	}
+	beforeLookups, beforeDials := network.lookups, network.dials
+	unaccepted := l0.CompatibleRoute{
+		Profile:          schemas.CompatibleProfileDeepSeek,
+		ProviderID:       "openai-chat-deepseek-v4-flash",
+		Model:            "deepseek-v4-flash",
+		Endpoint:         "https://" + deepSeekHost + "/v1/chat/completions",
+		Origin:           "https://" + deepSeekHost,
+		KeyEnv:           credential.EnvDeepSeekAPIKey,
+		MaxResponseBytes: len(body),
+	}
+	_, err := sender.Send(t.Context(), authorizePublicRoute(t, unaccepted))
+	refusal := assertSendReason(t, err, leaf.ProviderProfileMismatch)
+	if refusal.WriteMayHaveBegun || network.lookups != beforeLookups || network.dials != beforeDials {
+		t.Fatalf("unaccepted deepseek model reached DNS or dial: lookups=%d dials=%d", network.lookups, network.dials)
+	}
+}
+
+func newDeepSeekPinnedSender(
+	t *testing.T, deepSeekHost, body string, network *testPublicNetwork,
+) *egress.Sender {
+	t.Helper()
+	srv, roots := startPublicTLS(t, deepSeekHost, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS == nil || r.TLS.ServerName != deepSeekHost || r.Host != deepSeekHost {
+			t.Error("unexpected TLS server name or Host header")
+		}
+		_, _ = io.WriteString(w, body)
+	}))
+	sender, err := egress.NewSender(network.options(t, srv, roots, deepSeekHost, credential.EnvDeepSeekAPIKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sender
 }

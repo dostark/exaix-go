@@ -53,13 +53,20 @@ func TestProviderEgressGuideExamples(t *testing.T) {
 		"service " + credential.KeychainServiceName + " username " + credential.EnvDeepSeekAPIKey,
 		credential.EnvCompatTestAPIKey, credential.EnvDBusSessionBusAddress,
 		"`" + providerRetryCauseField + "`", "`" + string(daemon.ProviderSendStageDial) + "`",
+		"`cost_usd`", "`deepseek-flash`", "`deepseek-v4-pro`", "`gpt-6-luna`",
 	}
 	for _, bound := range bounds {
 		if !strings.Contains(guide, bound) {
 			t.Errorf("guide does not state %q", bound)
 		}
 	}
-	for _, forbidden := range []string{"Phase ", "D-259", "TypeScript", "/home/"} {
+	overlay := l0.PricingOverlay()
+	for _, key := range []string{"deepseek:deepseek-flash", "deepseek:deepseek-v4-pro", "openai:gpt-6-luna"} {
+		if _, ok := overlay[key]; !ok {
+			t.Errorf("documented priced model %q is missing from PricingOverlay", key)
+		}
+	}
+	for _, forbidden := range []string{"Phase ", "D-259", "D-260", "TypeScript", "/home/"} {
 		if strings.Contains(guide, forbidden) {
 			t.Errorf("guide must not mention %q", forbidden)
 		}
