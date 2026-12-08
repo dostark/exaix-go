@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -243,5 +244,71 @@ func TestMockDriftWarningInDaemonLog(t *testing.T) {
 	if len(warnings) != 1 || warnings[0]["level"] != "WARN" || warnings[0]["drifted_calls"] != 1.0 ||
 		!reflect.DeepEqual(warnings[0]["call_sites"], []any{"smoke/plan#3"}) {
 		t.Fatalf("drift warnings = %v, want one warning for smoke/plan#3", warnings)
+	}
+}
+
+// tokensWindowLimit is the smallest max_tokens_per_hour that the configuration accepts.
+const tokensWindowLimit = 1000
+
+// TestMockAttemptRefusedByRateWindows starts the built daemon with one rate window and runs mock attempts past it.
+// The calls of each case run back to back, inside one window.
+// A prompt holds at most MaxCompletionPromptBytes, so the tokens case fills the window with full prompts.
+func TestMockAttemptRefusedByRateWindows(t *testing.T) {
+	t.Setenv(l0.EnvLLMProvider, string(leaf.ProviderMock))
+	fullPrompt := strings.Repeat("a", leaf.MaxCompletionPromptBytes)
+	for name, tc := range map[string]struct {
+		limit     string
+		prompt    string
+		admitted  int
+		refusedBy leaf.ProviderReason
+	}{
+		"calls": {
+			limit: "max_calls_per_minute = 1\n", prompt: mockPatternPrompt, admitted: 1,
+			refusedBy: leaf.ProviderCallsPerMinuteExceeded,
+		},
+		"tokens": {
+			limit: "max_tokens_per_hour = " + strconv.Itoa(tokensWindowLimit) + "\n", prompt: fullPrompt,
+			admitted: tokensWindowLimit / l0.EstimateTokens(fullPrompt), refusedBy: leaf.ProviderTokensPerHourExceeded,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := startCompletionDaemonWithConfig(t, "[system]\nroot = \".\"\n[rate_limiting]\n"+tc.limit)
+			defer d.stop()
+			for range tc.admitted {
+				got := d.run(t, append(completionArgs(t, tc.prompt), "-o", "json")...)
+				if out := decodeAttemptRunJSON(t, got); got.code != exitOK || out.Completion == nil {
+					t.Fatalf("admitted attempt = %+v", got)
+				}
+			}
+			got := d.run(t, append(completionArgs(t, tc.prompt), "-o", "json")...)
+			out := decodeAttemptRunJSON(t, got)
+			if got.code != exitFailure || out.Reason != string(tc.refusedBy) || out.Completion != nil {
+				t.Fatalf("attempt over the window = %+v (%+v), want refusal %s", got, out, tc.refusedBy)
+			}
+			assertWindowRefusal(t, d, out.TraceID, tc.refusedBy)
+		})
+	}
+}
+
+// assertWindowRefusal checks the one journaled refusal of the trace and that the mock never started a call for it.
+func assertWindowRefusal(t *testing.T, d attemptDaemon, traceID string, reason leaf.ProviderReason) {
+	t.Helper()
+	var refusals []daemonActivityRow
+	for _, row := range readDaemonActivityRows(t, d.journal) {
+		if row.TraceID == traceID && row.ActionType == l0.CompatibleCallStarted {
+			t.Fatalf("refused trace %s started a mock call", traceID)
+		}
+		if row.ActionType == daemon.EventProviderAdmissionRefused {
+			refusals = append(refusals, row)
+		}
+	}
+	if len(refusals) != 1 || refusals[0].TraceID != traceID ||
+		!strings.Contains(refusals[0].Payload, `"reason":"`+string(reason)+`"`) {
+		t.Fatalf("refusal rows = %+v, want one %s row for trace %s", refusals, reason, traceID)
+	}
+	list := runExactl(t, d.binary, "log", "list", "--db", d.journal,
+		"--filter", daemon.EventProviderAdmissionRefused, "-o", "json")
+	if list.code != wantOK || !strings.Contains(list.stdout, traceID) {
+		t.Fatalf("log list of refusals = %+v, want trace %s", list, traceID)
 	}
 }
