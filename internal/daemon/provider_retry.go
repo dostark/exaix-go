@@ -153,22 +153,21 @@ func (b *providerBroker) prepareRetryOrdinal(
 	ctx context.Context,
 	call AdmittedCompletion,
 	current broker.EgressPermit,
-	route l0.CompatibleRoute,
-	startedAt time.Time,
+	run providerDispatch,
 	ordinal int,
 ) (broker.EgressPermit, error) {
 	if ctx.Err() != nil {
 		return broker.EgressPermit{}, b.recordTerminalFailure(
-			ctx, call, current, route, startedAt, leaf.ProviderCancelled,
+			ctx, call, current, run, leaf.ProviderCancelled,
 		)
 	}
 	nextPlan, ok := b.authorizeOrdinal(call, ordinal)
 	if !ok {
 		return broker.EgressPermit{}, b.recordTerminalFailure(
-			ctx, call, current, route, startedAt, nextPlan.reason,
+			ctx, call, current, run, nextPlan.reason,
 		)
 	}
-	if err := b.commitLaterPermit(ctx, call, nextPlan.permit, route, startedAt); err != nil {
+	if err := b.commitLaterPermit(ctx, call, nextPlan.permit, run); err != nil {
 		return broker.EgressPermit{}, err
 	}
 	return nextPlan.permit, nil
@@ -178,32 +177,30 @@ func (b *providerBroker) commitLaterPermit(
 	ctx context.Context,
 	call AdmittedCompletion,
 	permit broker.EgressPermit,
-	route l0.CompatibleRoute,
-	startedAt time.Time,
+	run providerDispatch,
 ) error {
-	permitInput, err := b.buildPermitInput(call, permit, route)
+	permitInput, err := b.buildPermitInput(call, permit, run)
 	if err != nil {
-		return b.failLaterPermitAudit(ctx, call, permit, route, startedAt)
+		return b.failLaterPermitAudit(ctx, call, permit, run)
 	}
 	ack, err := b.cfg.Journal.AppendInputs(ctx, []l1.JournalInput{permitInput})
 	if err == nil && validJournalAck(ack, singleRowAckCount) {
 		return nil
 	}
 	if ctx.Err() != nil {
-		return b.recordTerminalFailure(ctx, call, permit, route, startedAt, leaf.ProviderCancelled)
+		return b.recordTerminalFailure(ctx, call, permit, run, leaf.ProviderCancelled)
 	}
-	return b.failLaterPermitAudit(ctx, call, permit, route, startedAt)
+	return b.failLaterPermitAudit(ctx, call, permit, run)
 }
 
 func (b *providerBroker) failLaterPermitAudit(
 	ctx context.Context,
 	call AdmittedCompletion,
 	permit broker.EgressPermit,
-	route l0.CompatibleRoute,
-	startedAt time.Time,
+	run providerDispatch,
 ) error {
 	_ = b.auditUnavailable(call, EventEgressAllowed)
-	_ = b.recordTerminalFailure(ctx, call, permit, route, startedAt, leaf.ProviderAuditUnavailable)
+	_ = b.recordTerminalFailure(ctx, call, permit, run, leaf.ProviderAuditUnavailable)
 	return providerReasonErr(leaf.ProviderAuditUnavailable)
 }
 
@@ -211,8 +208,7 @@ func (b *providerBroker) waitBeforeRetry(
 	ctx context.Context,
 	call AdmittedCompletion,
 	permit broker.EgressPermit,
-	route l0.CompatibleRoute,
-	startedAt time.Time,
+	run providerDispatch,
 	retry retryStep,
 ) error {
 	b.cfg.Logger.Warn(
@@ -226,10 +222,10 @@ func (b *providerBroker) waitBeforeRetry(
 	)
 	waitErr := b.cfg.Wait(ctx, retry.delay)
 	if ctx.Err() != nil || errors.Is(waitErr, context.Canceled) || errors.Is(waitErr, context.DeadlineExceeded) {
-		return b.recordTerminalFailure(ctx, call, permit, route, startedAt, leaf.ProviderCancelled)
+		return b.recordTerminalFailure(ctx, call, permit, run, leaf.ProviderCancelled)
 	}
 	if waitErr != nil {
-		return b.recordTerminalFailure(ctx, call, permit, route, startedAt, leaf.ProviderErrorReason)
+		return b.recordTerminalFailure(ctx, call, permit, run, leaf.ProviderErrorReason)
 	}
 	return nil
 }

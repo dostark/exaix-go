@@ -1,0 +1,99 @@
+package daemon
+
+import (
+	"context"
+	"math"
+	"time"
+
+	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/leaf"
+)
+
+const (
+	// EventProviderCallSettled records the paid ledger outcome of one logical call.
+	EventProviderCallSettled = "provider.call.settled"
+
+	costStatusUnknown = "unknown"
+)
+
+// UsageReader reads the journaled paid ledger of one budget day.
+// The from and to instants bound the local day in UTC.
+type UsageReader interface {
+	DailyUsage(ctx context.Context, day string, from, to time.Time) (l0.DailyUsage, error)
+}
+
+type callSettledPayload struct {
+	CallID     string `json:"call_id"`
+	BudgetDay  string `json:"budget_day"`
+	Outcome    string `json:"outcome"`
+	CostNUSD   *int64 `json:"cost_nusd,omitempty"`
+	CostStatus string `json:"cost_status,omitempty"`
+}
+
+// localDay returns the local date of now and the bounds of that day as UTC instants.
+// A daylight saving change gives a day of 23 or 25 hours.
+func localDay(now time.Time) (day string, from, to time.Time) {
+	year, month, date := now.Date()
+	start := time.Date(year, month, date, 0, 0, 0, 0, now.Location())
+	end := time.Date(year, month, date+1, 0, 0, 0, 0, now.Location())
+	return now.Format(time.DateOnly), start.UTC(), end.UTC()
+}
+
+// failureSettlement returns the ledger outcome of a terminal failure.
+// Only an uncertain answer can have generated output. Every other failure generated nothing.
+func failureSettlement(reason leaf.ProviderReason) (outcome string, costNUSD *int64) {
+	switch reason {
+	case leaf.ProviderOutcomeUnknown, leaf.ProviderResponseInvalid, leaf.ProviderResponseTooLarge:
+		return l0.SettlementUnknown, nil
+	default:
+		return l0.SettlementReleased, new(int64(0))
+	}
+}
+
+// successSettlement charges a priced reply in nano-USD. An unpriced reply is unknown.
+func successSettlement(cost *float64) (outcome string, costNUSD *int64) {
+	if cost != nil {
+		if amount, ok := toNanoUSD(*cost, math.Round); ok {
+			return l0.SettlementCharged, &amount
+		}
+	}
+	return l0.SettlementUnknown, nil
+}
+
+// withSettlement appends the settlement row of a paid reservation to a terminal batch.
+// A call without a reservation returns the batch unchanged.
+func (b *providerBroker) withSettlement(
+	call AdmittedCompletion, run providerDispatch, inputs []l1.JournalInput, outcome string, cost *int64,
+) ([]l1.JournalInput, error) {
+	reservation := run.reservation
+	if reservation == nil || reservation.id == "" {
+		return inputs, nil
+	}
+	payload := callSettledPayload{
+		CallID: reservation.id, BudgetDay: reservation.day.date, Outcome: outcome, CostNUSD: cost,
+	}
+	if cost == nil {
+		payload.CostStatus = costStatusUnknown
+	}
+	input, err := b.newJournalInput(call.TraceID, run.route.ProviderID, EventProviderCallSettled, payload)
+	if err != nil {
+		return nil, err
+	}
+	return append(inputs, input), nil
+}
+
+// reservationFields adds the paid reservation to a permit payload. Ordinal 1 carries the reservation.
+// A later ordinal carries only the call ID.
+func reservationFields(payload *egressAuditPayload, reservation *providerReservation, profile string) {
+	if reservation == nil || reservation.id == "" {
+		return
+	}
+	payload.CallID = reservation.id
+	if payload.Ordinal != initialPermitOrdinal {
+		return
+	}
+	estimate := reservation.estimate.EstimatedNUSD
+	payload.Billing, payload.Profile = l0.PaidBilling, profile
+	payload.EstimateNUSD, payload.BudgetDay = &estimate, reservation.day.date
+}

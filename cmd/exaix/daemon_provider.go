@@ -46,15 +46,21 @@ func (p daemonProvider) remoteEgress(cfg schemas.Config) bool {
 		daemon.ProviderEgressConfigured(daemon.SelectedProviderConfig(cfg, p.selection))
 }
 
+// providerJournal is the journal that records provider calls and reads their paid ledger.
+type providerJournal interface {
+	daemon.Journal
+	daemon.UsageReader
+}
+
 func openDaemonProvider(
-	startup l1.StartupConfig, root string, ownerUID uint32, journal daemon.Journal, logger *slog.Logger,
+	startup l1.StartupConfig, root string, ownerUID uint32, journal providerJournal, logger *slog.Logger,
 	clock func() time.Time,
 ) (daemonProvider, error) {
 	return openDaemonProviderWithEgress(startup, root, ownerUID, journal, logger, clock, egress.SenderOptions{})
 }
 
 func openDaemonProviderWithEgress(
-	startup l1.StartupConfig, root string, ownerUID uint32, journal daemon.Journal, logger *slog.Logger,
+	startup l1.StartupConfig, root string, ownerUID uint32, journal providerJournal, logger *slog.Logger,
 	clock func() time.Time, senderOpts egress.SenderOptions,
 ) (daemonProvider, error) {
 	boot := platform.SnapshotBootEnvironment(append([]string{
@@ -77,6 +83,7 @@ func openDaemonProviderWithEgress(
 		NewID:            newUUIDv4,
 		Logger:           logger,
 		Tokenizer:        tokenizer.NewO200k(),
+		Usage:            journal,
 	}
 	var mock *l0.MockProvider
 	if selection.Provider == leaf.ProviderMock {

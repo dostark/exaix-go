@@ -53,14 +53,22 @@ type pricingServer struct {
 	origin       string
 	senderOpts   egress.SenderOptions
 	lastReqModel atomic.Value
+	hits         atomic.Int64
 }
 
 func startDeepSeekPricingTLS(t *testing.T, reply string) *pricingServer {
 	t.Helper()
-	cert, roots := pricingCertificate(t, pricingDeepSeekHost)
+	return startPinnedPricingTLS(t, pricingDeepSeekHost, reply)
+}
+
+// startPinnedPricingTLS serves reply over TLS as the pinned public host, through a fake resolver and dialer.
+func startPinnedPricingTLS(t *testing.T, host, reply string) *pricingServer {
+	t.Helper()
+	cert, roots := pricingCertificate(t, host)
 	ps := &pricingServer{}
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.TLS == nil || r.TLS.ServerName != pricingDeepSeekHost ||
+		ps.hits.Add(1)
+		if r.TLS == nil || r.TLS.ServerName != host ||
 			r.Header.Get("Authorization") != "Bearer "+pricingTestSecret {
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -81,9 +89,9 @@ func startDeepSeekPricingTLS(t *testing.T, reply string) *pricingServer {
 
 	ps.senderOpts = egress.SenderOptions{
 		RootCAs: roots,
-		Resolver: pricingResolverFunc(func(_ context.Context, network, host string) ([]netip.Addr, error) {
-			if network != "ip" || host != pricingDeepSeekHost {
-				return nil, fmt.Errorf("unexpected DNS lookup %s %s", network, host)
+		Resolver: pricingResolverFunc(func(_ context.Context, network, lookup string) ([]netip.Addr, error) {
+			if network != "ip" || lookup != host {
+				return nil, fmt.Errorf("unexpected DNS lookup %s %s", network, lookup)
 			}
 			return []netip.Addr{netip.MustParseAddr("8.8.8.8")}, nil
 		}),

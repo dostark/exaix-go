@@ -569,7 +569,10 @@ func testAuthorizedPublicProfile(t *testing.T, profile schemas.CompatibleChatPro
 	}
 	_, err = provider.Complete(t.Context(), sampleAdmittedCall())
 	assertProviderReason(t, err, leaf.ProviderCredentialMissing)
-	want := []string{daemon.EventEgressAllowed, l0.CompatibleCallStarted, l0.CompatibleCallFailed}
+	// A public profile is paid, so the terminal batch also settles its reservation.
+	want := []string{
+		daemon.EventEgressAllowed, l0.CompatibleCallStarted, l0.CompatibleCallFailed, daemon.EventProviderCallSettled,
+	}
 	if sender.count() != 1 || !slices.Equal(journal.actions(), want) {
 		t.Fatalf("public dispatch count %d, actions %v", sender.count(), journal.actions())
 	}

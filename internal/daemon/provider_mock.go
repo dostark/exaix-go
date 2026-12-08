@@ -125,7 +125,7 @@ func (b *mockProviderBroker) replyAdmitted(
 			)
 		}
 	}
-	reservation.settle(nil)
+	reservation.settle()
 	return b.recordReply(ctx, call, reply, b.audit.cfg.Clock().UTC().Sub(startedAt))
 }
 

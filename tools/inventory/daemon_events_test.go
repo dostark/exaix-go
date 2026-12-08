@@ -151,6 +151,7 @@ func TestDaemonEventInventory(t *testing.T) {
 		daemon.EventAttemptQualified, daemon.EventAttemptRefused, daemon.EventAttemptStarted,
 		daemon.EventAttemptIPCDenied, daemon.EventAttemptFinished, daemon.EventAttemptQuarantined,
 		daemon.EventEgressAllowed, daemon.EventEgressDenied, daemon.EventProviderAdmissionRefused,
+		daemon.EventProviderCallSettled,
 	})
 
 	coreL1, err := loadInventory("../../port/inventory/core-l1.json")

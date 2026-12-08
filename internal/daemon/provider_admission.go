@@ -31,10 +31,10 @@ type providerAdmission struct {
 	day     *providerDay
 }
 
+// providerDay holds this run's open paid reservations of one local day. The journal holds the settled ones.
 type providerDay struct {
-	date  string
-	usage l0.DailyUsage
-	open  map[string]int64
+	date string
+	open map[string]int64
 }
 
 type admissionTarget struct {
@@ -99,7 +99,7 @@ func (b *providerBroker) admit(
 	if target.paid() {
 		estimate.EstimatedNUSD, priced = b.estimatePaidCost(target, tokens, maxOutput)
 	}
-	reservation, reason := b.reserveAdmission(target, estimate, priced)
+	reservation, reason := b.reserveAdmission(ctx, target, estimate, priced)
 	if reason != "" {
 		return nil, b.refuseAdmission(ctx, call, target, estimate, reason)
 	}
@@ -108,7 +108,7 @@ func (b *providerBroker) admit(
 }
 
 func (b *providerBroker) reserveAdmission(
-	target admissionTarget, estimate l0.Admission, priced bool,
+	ctx context.Context, target admissionTarget, estimate l0.Admission, priced bool,
 ) (*providerReservation, leaf.ProviderReason) {
 	a := b.admission
 	a.mu.Lock()
@@ -119,7 +119,7 @@ func (b *providerBroker) reserveAdmission(
 	}
 	reservation := &providerReservation{owner: a, estimate: estimate}
 	if target.paid() {
-		if reason := a.checkPaid(now, reservation, priced); reason != "" {
+		if reason := a.checkPaid(ctx, now, reservation, priced, b.cfg.Usage); reason != "" {
 			return nil, reason
 		}
 	}
@@ -133,10 +133,12 @@ func (b *providerBroker) reserveAdmission(
 	return reservation, ""
 }
 
+// checkPaid applies the shared paid cap to the journaled ledger of the day and this run's open reservations.
+// A failed or missing ledger read refuses the call before any permit.
 func (a *providerAdmission) checkPaid(
-	now time.Time, reservation *providerReservation, priced bool,
+	ctx context.Context, now time.Time, reservation *providerReservation, priced bool, ledger UsageReader,
 ) leaf.ProviderReason {
-	date := now.Format(time.DateOnly)
+	date, from, to := localDay(now)
 	if a.day == nil || date > a.day.date {
 		a.day = &providerDay{date: date, open: make(map[string]int64)}
 	}
@@ -149,7 +151,14 @@ func (a *providerAdmission) checkPaid(
 	if !validCap || !priced || date < a.day.date {
 		return leaf.ProviderPricingUnavailable
 	}
-	reason, _ := l0.DecidePaidBudget(capNUSD, a.day.usage, a.day.open, reservation.estimate.EstimatedNUSD)
+	if ledger == nil {
+		return leaf.ProviderAuditUnavailable
+	}
+	usage, err := ledger.DailyUsage(ctx, date, from, to)
+	if err != nil {
+		return leaf.ProviderAuditUnavailable
+	}
+	reason, _ := l0.DecidePaidBudget(capNUSD, usage, a.day.open, reservation.estimate.EstimatedNUSD)
 	return reason
 }
 
@@ -191,14 +200,16 @@ func toNanoUSD(cost float64, round func(float64) float64) (int64, bool) {
 }
 
 func (r *providerReservation) release() {
-	r.finish(false, nil)
+	r.finish(false)
 }
 
-func (r *providerReservation) settle(cost *float64) {
-	r.finish(true, cost)
+// settle keeps the token estimate of a call that may have generated output.
+func (r *providerReservation) settle() {
+	r.finish(true)
 }
 
-func (r *providerReservation) finish(generated bool, cost *float64) {
+// finish resolves the window reservation and drops the open paid estimate. The settlement row is the charge.
+func (r *providerReservation) finish(generated bool) {
 	a := r.owner
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -210,20 +221,7 @@ func (r *providerReservation) finish(generated bool, cost *float64) {
 	if r.day != nil && r.id != "" {
 		delete(r.day.open, r.id)
 		r.id = ""
-		if generated {
-			r.day.charge(cost)
-		}
 	}
-}
-
-func (day *providerDay) charge(cost *float64) {
-	if cost != nil {
-		if amount, ok := toNanoUSD(*cost, math.Round); ok && amount <= math.MaxInt64-day.usage.ChargedNUSD {
-			day.usage.ChargedNUSD += amount
-			return
-		}
-	}
-	day.usage.UnknownCalls++
 }
 
 func (b *providerBroker) refuseAdmission(

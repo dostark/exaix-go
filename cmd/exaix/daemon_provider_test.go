@@ -142,7 +142,8 @@ func TestDaemonProviderRemotePolicy(t *testing.T) {
 	}
 	want := []string{
 		daemon.EventAttemptQualified, daemon.EventAttemptStarted, daemon.EventEgressAllowed,
-		l0.CompatibleCallStarted, l0.CompatibleCallFailed, daemon.EventAttemptFinished,
+		l0.CompatibleCallStarted, l0.CompatibleCallFailed, daemon.EventProviderCallSettled,
+		daemon.EventAttemptFinished,
 	}
 	if !slices.Equal(actions, want) {
 		t.Fatalf("public trace actions = %v, want %v", actions, want)

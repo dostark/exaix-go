@@ -90,6 +90,15 @@ func (w *RateWindows) Release(est *Admission) {
 	est.active = false
 }
 
+// The paid ledger values. A paid reservation permit carries PaidBilling.
+// A settlement row carries one of the three outcomes.
+const (
+	PaidBilling        = "paid"
+	SettlementCharged  = "charged"
+	SettlementReleased = "released"
+	SettlementUnknown  = "unknown"
+)
+
 // DailyUsage holds the known spend and unsettled paid calls of one local day.
 type DailyUsage struct {
 	ChargedNUSD  int64

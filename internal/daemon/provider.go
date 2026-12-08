@@ -123,6 +123,8 @@ type ProviderConfig struct {
 	Logger           *slog.Logger
 	// Tokenizer counts o200k_base input tokens. Nil measures every call with l0.EstimateTokens.
 	Tokenizer l0.Tokenizer
+	// Usage reads the journaled paid ledger. A capped paid call without it is refused audit_unavailable.
+	Usage UsageReader
 }
 
 // ProviderBroker authorizes, journals, and executes bounded provider completions.
@@ -143,6 +145,11 @@ type egressAuditPayload struct {
 	Model            string                  `json:"model,omitempty"`
 	CredentialRef    string                  `json:"credential_ref,omitempty"`
 	Ordinal          int                     `json:"ordinal,omitempty"`
+	CallID           string                  `json:"call_id,omitempty"`
+	Billing          string                  `json:"billing,omitempty"`
+	Profile          string                  `json:"profile,omitempty"`
+	EstimateNUSD     *int64                  `json:"estimate_nusd,omitempty"`
+	BudgetDay        string                  `json:"budget_day,omitempty"`
 	Reason           leaf.ProviderReason     `json:"reason,omitempty"`
 	Outcome          string                  `json:"outcome"`
 }
@@ -241,11 +248,10 @@ func (b *providerBroker) dispatchAdmittedCall(
 		return attempt.ProviderCompletion{}, err
 	}
 	defer reservation.release()
-	startedAt := b.cfg.Clock().UTC()
-	if err := b.commitInitialPermit(ctx, call, plan.permit, plan.route); err != nil {
+	run := providerDispatch{route: plan.route, startedAt: b.cfg.Clock().UTC(), reservation: reservation}
+	if err := b.commitInitialPermit(ctx, call, plan.permit, run); err != nil {
 		return attempt.ProviderCompletion{}, err
 	}
-	run := providerDispatch{route: plan.route, startedAt: startedAt, reservation: reservation}
 	return b.executeWithRetries(ctx, call, plan.permit, run)
 }
 
@@ -255,12 +261,11 @@ func (b *providerBroker) executeWithRetries(
 	permit broker.EgressPermit,
 	run providerDispatch,
 ) (attempt.ProviderCompletion, error) {
-	route, startedAt := run.route, run.startedAt
 	settings := resolveProviderRetrySettings(b.cfg.Config)
 	current := permit
 	for ordinal := initialPermitOrdinal; ; ordinal++ {
 		if ordinal > initialPermitOrdinal {
-			nextPermit, err := b.prepareRetryOrdinal(ctx, call, current, route, startedAt, ordinal)
+			nextPermit, err := b.prepareRetryOrdinal(ctx, call, current, run, ordinal)
 			if err != nil {
 				return attempt.ProviderCompletion{}, err
 			}
@@ -268,7 +273,7 @@ func (b *providerBroker) executeWithRetries(
 		}
 		if ctx.Err() != nil {
 			return attempt.ProviderCompletion{}, b.recordTerminalFailure(
-				ctx, call, current, route, startedAt, leaf.ProviderCancelled,
+				ctx, call, current, run, leaf.ProviderCancelled,
 			)
 		}
 		sendCtx, sendCancel := context.WithTimeout(ctx, settings.requestTimeout)
@@ -278,7 +283,7 @@ func (b *providerBroker) executeWithRetries(
 		retryAfter, cause, retryable := retryableSendFailure(httpRes, sendErr)
 		if retryable && ordinal < settings.maxAttempts && ctx.Err() == nil {
 			retry := retryStep{delay: settings.nextDelay(ordinal, b.cfg.Jitter(), retryAfter), cause: cause}
-			if err := b.waitBeforeRetry(ctx, call, current, route, startedAt, retry); err != nil {
+			if err := b.waitBeforeRetry(ctx, call, current, run, retry); err != nil {
 				return attempt.ProviderCompletion{}, err
 			}
 			continue
@@ -376,9 +381,10 @@ func (b *providerBroker) recordDenial(
 }
 
 func (b *providerBroker) commitInitialPermit(
-	ctx context.Context, call AdmittedCompletion, permit broker.EgressPermit, route l0.CompatibleRoute,
+	ctx context.Context, call AdmittedCompletion, permit broker.EgressPermit, run providerDispatch,
 ) error {
-	permitInput, err := b.buildPermitInput(call, permit, route)
+	route := run.route
+	permitInput, err := b.buildPermitInput(call, permit, run)
 	if err != nil {
 		return b.auditUnavailable(call, EventEgressAllowed)
 	}
@@ -395,10 +401,11 @@ func (b *providerBroker) commitInitialPermit(
 }
 
 func (b *providerBroker) buildPermitInput(
-	call AdmittedCompletion, permit broker.EgressPermit, route l0.CompatibleRoute,
+	call AdmittedCompletion, permit broker.EgressPermit, run providerDispatch,
 ) (l1.JournalInput, error) {
 	size := permit.BodyLen()
-	return b.newJournalInput(call.TraceID, call.AttemptID, EventEgressAllowed, egressAuditPayload{
+	route := run.route
+	payload := egressAuditPayload{
 		AttemptID:        call.AttemptID,
 		ConfigGeneration: permit.ConfigGeneration(),
 		DestinationID:    permit.DestinationID(),
@@ -412,7 +419,9 @@ func (b *providerBroker) buildPermitInput(
 		CredentialRef:    permit.CredentialRef(),
 		Ordinal:          permit.Ordinal(),
 		Outcome:          egressOutcomeAllowed,
-	})
+	}
+	reservationFields(&payload, run.reservation, string(route.Profile))
+	return b.newJournalInput(call.TraceID, call.AttemptID, EventEgressAllowed, payload)
 }
 
 func (b *providerBroker) finishSend(
@@ -445,11 +454,11 @@ func (b *providerBroker) recordDispatchFailure(
 	ctx context.Context, call AdmittedCompletion, permit broker.EgressPermit, run providerDispatch,
 	reason leaf.ProviderReason,
 ) (attempt.ProviderCompletion, error) {
-	err := b.recordTerminalFailure(ctx, call, permit, run.route, run.startedAt, reason)
+	err := b.recordTerminalFailure(ctx, call, permit, run, reason)
 	if slices.Contains([]leaf.ProviderReason{
 		leaf.ProviderOutcomeUnknown, leaf.ProviderResponseInvalid, leaf.ProviderResponseTooLarge,
 	}, reason) {
-		run.reservation.settle(nil)
+		run.reservation.settle()
 	}
 	return attempt.ProviderCompletion{}, err
 }
@@ -465,7 +474,7 @@ func (b *providerBroker) recordTerminalSuccess(
 	route := run.route
 	elapsed := b.cfg.Clock().UTC().Sub(run.startedAt)
 	costPtr, costField := b.priceCompatibleResult(route.Profile, result)
-	defer run.reservation.settle(costPtr)
+	defer run.reservation.settle()
 	completedPayload := l0.BuildCompatibleCallCompleted(route, result, call.TraceID, elapsed, costPtr)
 	completedInput, err := b.newJournalInput(
 		call.TraceID, route.ProviderID, l0.CompatibleCallCompleted, completedPayload,
@@ -485,10 +494,15 @@ func (b *providerBroker) recordTerminalSuccess(
 		return attempt.ProviderCompletion{}, b.auditUnavailable(call, l0.CompatibleUsageRecorded)
 	}
 
+	outcome, costNUSD := successSettlement(costPtr)
+	inputs, err := b.withSettlement(call, run, []l1.JournalInput{completedInput, usageInput}, outcome, costNUSD)
+	if err != nil {
+		return attempt.ProviderCompletion{}, b.auditUnavailable(call, EventProviderCallSettled)
+	}
 	auditCtx, cancel := b.terminalAuditContext(ctx)
 	defer cancel()
-	ack, err := b.cfg.Journal.AppendInputs(auditCtx, []l1.JournalInput{completedInput, usageInput})
-	if err != nil || !validJournalAck(ack, doubleRowAckCount) {
+	ack, err := b.cfg.Journal.AppendInputs(auditCtx, inputs)
+	if err != nil || !validJournalAck(ack, len(inputs)) {
 		return attempt.ProviderCompletion{}, b.auditUnavailable(call, l0.CompatibleCallCompleted)
 	}
 	if ctx.Err() != nil {
@@ -526,23 +540,28 @@ func (b *providerBroker) recordTerminalFailure(
 	ctx context.Context,
 	call AdmittedCompletion,
 	permit broker.EgressPermit,
-	route l0.CompatibleRoute,
-	startedAt time.Time,
+	run providerDispatch,
 	reason leaf.ProviderReason,
 ) error {
 	if !reason.Valid() {
 		reason = leaf.ProviderErrorReason
 	}
-	elapsed := b.cfg.Clock().UTC().Sub(startedAt)
+	route := run.route
+	elapsed := b.cfg.Clock().UTC().Sub(run.startedAt)
 	failedPayload := l0.BuildCompatibleCallFailed(route, reason, call.TraceID, elapsed)
 	failedInput, err := b.newJournalInput(call.TraceID, route.ProviderID, l0.CompatibleCallFailed, failedPayload)
 	if err != nil {
 		return b.auditUnavailable(call, l0.CompatibleCallFailed)
 	}
+	outcome, costNUSD := failureSettlement(reason)
+	inputs, err := b.withSettlement(call, run, []l1.JournalInput{failedInput}, outcome, costNUSD)
+	if err != nil {
+		return b.auditUnavailable(call, EventProviderCallSettled)
+	}
 	auditCtx, cancel := b.terminalAuditContext(ctx)
 	defer cancel()
-	ack, err := b.cfg.Journal.AppendInputs(auditCtx, []l1.JournalInput{failedInput})
-	if err != nil || !validJournalAck(ack, singleRowAckCount) {
+	ack, err := b.cfg.Journal.AppendInputs(auditCtx, inputs)
+	if err != nil || !validJournalAck(ack, len(inputs)) {
 		return b.auditUnavailable(call, l0.CompatibleCallFailed)
 	}
 	b.cfg.Logger.Warn(

@@ -304,7 +304,7 @@ A refusal exits 1 and prints the reason in the result.
 | `tokens_per_hour_exceeded` | The estimated input exceeds the remaining tokens in the hour window. | Shorten the prompt or wait for the hour window to expire. |
 | `budget_exceeded` | The estimate is larger than the day's remaining paid budget. | Reduce the output limit or wait for the next local day. |
 | `pricing_unavailable` | The daemon cannot price the estimate or determine the cost of a paid call today. | Check the model and the day's provider activity. |
-| `audit_unavailable` | The journal did not acknowledge a provider row. | Run `exactl log verify` and check the disk. |
+| `audit_unavailable` | The journal did not acknowledge a provider row, or the daemon could not read the day's paid calls. | Run `exactl log verify` and check the disk. |
 | `scope_denied` | The worker asked outside its task, with a different prompt or call site, or a second time. | Use `--task complete` and one prompt file. |
 | `busy` | The worker socket was handling another request. | Send one request at a time. |
 | `cancelled` | The attempt ended or the worker disconnected during the call. | Run the attempt again. |
@@ -330,6 +330,24 @@ uses the built-in rates for the profile and exact model in the reply. Examples i
 `deepseek-flash`, `deepseek-v4-pro` and `gpt-6-luna`. For `local-test`, an unlisted model,
 or usage with no applicable rate, both payloads carry `cost_status` set to `unknown`.
 The completed row then has a null cost column.
+
+A paid `deepseek` or `openai` call writes a paid ledger in the journal. The first
+`broker.egress.allowed` row of the call adds `call_id`, `billing` set to `paid`, `profile`,
+`estimate_nusd` (the admitted estimate in nano-USD) and `budget_day`, the local date of admission.
+A retry permit adds only the same `call_id`. The terminal batch adds one `provider.call.settled` row
+with `call_id`, `budget_day` and `outcome`:
+
+| Outcome | When | Cost |
+| --- | --- | --- |
+| `charged` | A priced reply. | `cost_nusd`, the reply cost in nano-USD |
+| `released` | A failure before the request was written, or a definitive answer without a completion. | `cost_nusd` 0 |
+| `unknown` | An unpriced reply, or a request that was written without a valid answer. | `cost_status` set to `unknown` |
+
+Under a daily cap, the daemon reads these rows for the local day before each paid call. It admits
+the call when the charged cost, the open estimates of running calls and the new estimate fit the
+cap. An `unknown` outcome, or a paid permit without a settlement row, refuses capped paid calls with
+`pricing_unavailable` until the next local day. A daemon that stops during a paid call leaves such
+a permit. Mock and `local-test` calls write no paid ledger.
 
 When a limit prevents dispatch, the daemon writes `provider.admission.refused` with the
 attempt, provider, model and reason. At debug level, `provider.admission` records the

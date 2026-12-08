@@ -47,6 +47,7 @@ func admissionProviderConfig(
 	var ids atomic.Int64
 	cfg.NewID = func() (string, error) { return fmt.Sprintf("admission-%d", ids.Add(1)), nil }
 	cfg.Clock = func() time.Time { return time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC) }
+	cfg.Usage = journal
 	return cfg
 }
 

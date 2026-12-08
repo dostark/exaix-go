@@ -126,8 +126,11 @@ disable admission limits. The default is `true`.
 
 The daemon reserves estimated input tokens when it admits a call and keeps that estimate
 after a reply. It estimates the cost of a paid call using the uncached input rate and
-the configured `[ai] max_tokens` output bound. The default estimate uses 2,000 output tokens. The
-day's paid admission state is held in memory during the daemon run. Mock and `local-test`
+the configured `[ai] max_tokens` output bound. The default estimate uses 2,000 output tokens.
+The daily cap counts the paid calls in the journal for the local day, so it holds across daemon
+restarts and across a change between `deepseek` and `openai`. A paid call counts on the day of its
+admission, also when it finishes after midnight. The daemon writes the paid ledger rows even when
+limits are disabled, so a cap enabled later in the day counts the earlier spend. Mock and `local-test`
 calls have no paid exposure. The `cost_per_1k_tokens` setting is accepted for config
 compatibility and has no effect on provider admission.
 
