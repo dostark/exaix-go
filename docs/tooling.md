@@ -667,6 +667,15 @@ The completion task has its own live tests. Each one skips unless `EXA_LIVE_OCI_
 EXA_LIVE_OCI_IMAGE=alpine@sha256:<64 hex> go test -count=1 -run 'TestLive(AttemptComplete|DeniedRoute)' ./cmd/exaix/
 ```
 
+The mock provider and the daily cap have two live tests with the same gate. Neither one reaches a real provider:
+
+- `TestLiveMockStrategiesInAttempt` selects the mock with `EXA_LLM_PROVIDER=mock` and runs one attempt for each strategy: `pattern`, `recorded` with a call site, `scripted`, `failing` and `slow`. It checks that the daemon logs no credential lookup and no egress request. An `exaix_liveinspect` attempt checks that the worker cannot open a connection to the host.
+- `TestLiveDailyCapAcrossRestart` journals a priced DeepSeek call from a pinned TLS fake. A new daemon with the OpenAI profile then refuses the next attempt with `budget_exceeded` before any send. `exactl log list --filter provider.admission.refused` shows the refusal. With an empty journal, the same attempt is admitted and fails with `credential_unavailable`, because no key is set.
+
+```bash
+EXA_LIVE_OCI_IMAGE=alpine@sha256:<64 hex> go test -count=1 -run 'TestLive(MockStrategiesInAttempt|DailyCapAcrossRestart)' ./cmd/exaix/
+```
+
 The two Secret Service tests need `gnome-keyring-daemon`, `secret-tool` and `gdbus`. Each one starts a disposable keyring under a private session bus:
 
 ```bash

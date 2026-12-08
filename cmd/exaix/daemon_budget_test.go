@@ -41,7 +41,14 @@ type budgetJournal struct {
 func newBudgetJournal(t *testing.T) *budgetJournal {
 	t.Helper()
 	dir := t.TempDir()
-	store, err := journalstore.Open(filepath.Join(dir, "journal.db"), journalstore.Options{Create: true})
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.Local)
+	return openBudgetJournal(t, dir, filepath.Join(dir, "journal.db"), func() time.Time { return now })
+}
+
+// openBudgetJournal creates the journal at path for runs whose workspace root is dir.
+func openBudgetJournal(t *testing.T, dir, path string, clock func() time.Time) *budgetJournal {
+	t.Helper()
+	store, err := journalstore.Open(path, journalstore.Options{Create: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,8 +56,7 @@ func newBudgetJournal(t *testing.T) *budgetJournal {
 	if err = store.EnsureSchema(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.Local)
-	return &budgetJournal{t: t, dir: dir, store: store, clock: func() time.Time { return now }}
+	return &budgetJournal{t: t, dir: dir, store: store, clock: clock}
 }
 
 // run starts a provider from the decoded configuration over the shared journal and completes one call.
