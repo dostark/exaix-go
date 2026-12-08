@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"log/slog"
 	"time"
 
@@ -14,17 +16,38 @@ import (
 	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/platform/credential"
 	"github.com/dostark/exaix-go/internal/platform/egress"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 const (
-	jitterEntropyBytes = 8
-	jitterMantissaBits = 53
-	jitterUnusedBits   = 11
+	recordProviderSelection  = "provider.selection"
+	recordMockFixturesLoaded = "mock.fixtures.loaded"
+	fieldSelectionProvider   = "provider"
+	fieldSelectionModel      = "model"
+	fieldSelectionSource     = "source"
+	fieldSelectionFellBack   = "fell_back"
+	fieldFixtureCount        = "count"
+	fieldFixtureDirDigest    = "dir_digest"
+	jitterEntropyBytes       = 8
+	jitterMantissaBits       = 53
+	jitterUnusedBits         = 11
 )
 
+// daemonProvider is the opened provider route and the selection that chose it.
+type daemonProvider struct {
+	broker    daemon.ProviderBroker
+	selection l0.ProviderSelection
+}
+
+// remoteEgress reports a remote selection with a qualified egress configuration. The mock opens no egress.
+func (p daemonProvider) remoteEgress(cfg schemas.Config) bool {
+	return p.selection.Provider != leaf.ProviderMock && daemon.ProviderEgressConfigured(cfg)
+}
+
 func openDaemonProvider(
-	startup l1.StartupConfig, ownerUID uint32, journal daemon.Journal, logger *slog.Logger, clock func() time.Time,
-) (daemon.ProviderBroker, error) {
+	startup l1.StartupConfig, root string, ownerUID uint32, journal daemon.Journal, logger *slog.Logger,
+	clock func() time.Time,
+) (daemonProvider, error) {
 	boot := platform.SnapshotBootEnvironment(append([]string{
 		credential.EnvCompatTestAPIKey,
 		credential.EnvOpenAIAPIKey,
@@ -33,51 +56,78 @@ func openDaemonProvider(
 	}, l0.SelectionEnvKeys()...)...)
 	selection, err := l0.ResolveProviderSelection(startup.Config.AI, l0.NewSelectionEnv(boot.Lookup))
 	if err != nil {
-		return nil, err
+		return daemonProvider{}, err
 	}
-	if selection.Provider == leaf.ProviderMock && selection.Source == l0.SelectionSourceEnv {
-		return openMockProvider(selection, journal, logger, clock)
-	}
-	credentials := credential.NewProfileResolver(
-		credential.NewEnvSource(boot),
-		credential.NewKeychainSource(boot, ownerUID),
-	)
-	sender, err := egress.NewSender(egress.SenderOptions{
-		Credentials: credentials,
-		Logger:      logger,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return daemon.NewProviderBroker(daemon.ProviderConfig{
+	cfg := daemon.ProviderConfig{
 		Config:           startup.Config,
 		ConfigGeneration: startup.Generation,
-		Sender:           sender,
 		Journal:          journal,
 		Clock:            clock,
 		Wait:             waitProviderBackoff,
 		Jitter:           sampleProviderJitter,
 		NewID:            newUUIDv4,
 		Logger:           logger,
-	})
+	}
+	var mock *l0.MockProvider
+	if selection.Provider == leaf.ProviderMock {
+		selection, mock, err = openMockProvider(selection, root, logger)
+	} else {
+		cfg.Sender, err = egress.NewSender(egress.SenderOptions{
+			Credentials: credential.NewProfileResolver(
+				credential.NewEnvSource(boot),
+				credential.NewKeychainSource(boot, ownerUID),
+			),
+			Logger: logger,
+		})
+	}
+	if err != nil {
+		return daemonProvider{}, err
+	}
+	logger.Info(
+		recordProviderSelection,
+		fieldSelectionProvider, string(selection.Provider),
+		fieldSelectionModel, selection.Model,
+		fieldSelectionSource, selection.Source,
+		fieldSelectionFellBack, selection.FellBack,
+	)
+	broker, err := daemon.NewSelectedProviderBroker(selection, mock, cfg)
+	if err != nil {
+		return daemonProvider{}, err
+	}
+	return daemonProvider{broker: broker, selection: selection}, nil
 }
 
-// openMockProvider opens the mock route. It opens no credential source and no sender.
+// openMockProvider loads the recorded fixtures and builds the mock. It opens no credential source and no sender.
+// A recorded selection with no fixtures falls back to the selection without a fixture directory.
 func openMockProvider(
-	selection l0.ProviderSelection, journal daemon.Journal, logger *slog.Logger, clock func() time.Time,
-) (daemon.ProviderBroker, error) {
-	mock, err := l0.NewMockProvider(selection.Mock, nil, l0.DefaultMockResponses())
-	if err != nil {
-		return nil, err
+	selection l0.ProviderSelection, root string, logger *slog.Logger,
+) (l0.ProviderSelection, *l0.MockProvider, error) {
+	var fixtures []l0.MockFixture
+	if selection.EffectiveMockStrategy() == leaf.MockStrategyRecorded {
+		loaded, err := platform.LoadMockFixtures(
+			context.Background(), root, selection.Mock.FixturesDir, platform.DefaultMockFixtureLimits(),
+		)
+		if err != nil {
+			return selection, nil, err
+		}
+		digest := sha256.Sum256([]byte(selection.Mock.FixturesDir))
+		logger.Info(
+			recordMockFixturesLoaded,
+			fieldFixtureCount, len(loaded),
+			fieldFixtureDirDigest, hex.EncodeToString(digest[:]),
+		)
+		if len(loaded) == 0 {
+			selection = selection.WithoutFixtures()
+		}
+		fixtures = loaded
 	}
-	return daemon.NewMockProviderBroker(daemon.MockProviderConfig{
-		Selection: selection,
-		Mock:      mock,
-		Journal:   journal,
-		Clock:     clock,
-		NewID:     newUUIDv4,
-		Logger:    logger,
-	})
+	settings := selection.Mock
+	settings.Strategy = selection.EffectiveMockStrategy()
+	mock, err := l0.NewMockProvider(settings, fixtures, l0.DefaultMockResponses())
+	if err != nil {
+		return selection, nil, err
+	}
+	return selection, mock, nil
 }
 
 func waitProviderBackoff(ctx context.Context, delay time.Duration) error {

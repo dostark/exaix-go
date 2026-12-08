@@ -23,7 +23,8 @@ import (
 
 const (
 	attemptRunSyntax = "exactl attempt run --image <ref@sha256:...> " +
-		"[[--task probe] [--role <name>] [--lang <go|ts>] | --task complete --prompt-file <path>] " +
+		"[[--task probe] [--role <name>] [--lang <go|ts>] | " +
+		"--task complete --prompt-file <path> [--call-site <path>]] " +
 		"[--timeout <duration>] [--config <path>] [-o <text|json>]"
 	attemptRunErrPrefix  = "attempt run error: "
 	attemptKeptLabel     = "Kept: "
@@ -32,12 +33,15 @@ const (
 	attemptLangFlag      = "--lang"
 	attemptPromptFlag    = "--prompt-file"
 	attemptPromptInvalid = "prompt_file_invalid"
+	attemptCallSiteFlag  = "--call-site"
+	attemptSiteInvalid   = "call_site_file_invalid"
 )
 
 type attemptRunOptions struct {
 	control    daemonControlOptions
 	request    daemon.AttemptRunRequest
 	promptFile string
+	siteFile   string
 }
 
 // attemptRunOutput is the JSON form of one attempt result.
@@ -73,7 +77,7 @@ func parseAttemptRunOptions(args []string) (attemptRunOptions, bool) {
 	}
 	complete := opts.request.Task == daemon.AttemptTaskComplete
 	return opts, opts.request.Image != "" && complete == (opts.promptFile != "") &&
-		(!complete || (opts.request.Role == "" && opts.request.Lang == ""))
+		(!complete || (opts.request.Role == "" && opts.request.Lang == "")) && (complete || opts.siteFile == "")
 }
 
 func (o *attemptRunOptions) set(option, value string) bool {
@@ -85,6 +89,8 @@ func (o *attemptRunOptions) set(option, value string) bool {
 			setLogValue(&o.request.Task, value)
 	case attemptPromptFlag:
 		return setLogValue(&o.promptFile, value)
+	case attemptCallSiteFlag:
+		return setLogValue(&o.siteFile, value)
 	case attemptRoleFlag:
 		return setLogValue(&o.request.Role, value)
 	case attemptLangFlag:
@@ -113,6 +119,18 @@ func (o *attemptRunOptions) readPrompt() bool {
 	return true
 }
 
+// readCallSite reads the optional call site file. The daemon stages it for the worker.
+func (o *attemptRunOptions) readCallSite() bool {
+	site, found, err := platform.ReadCompletionCallSite(
+		context.Background(), filepath.Dir(o.siteFile), filepath.Base(o.siteFile),
+	)
+	if err != nil || !found {
+		return false
+	}
+	o.request.CallSite = &site
+	return true
+}
+
 func (o *attemptRunOptions) setTimeout(value string) bool {
 	timeout, err := time.ParseDuration(value)
 	if o.request.TimeoutMS != 0 || err != nil ||
@@ -133,6 +151,9 @@ func runAttemptRun(args []string, stdout, stderr io.Writer) int {
 		if !opts.readPrompt() {
 			return writeLine(stderr, attemptRunErrPrefix+attemptPromptInvalid, exitUsage)
 		}
+	}
+	if opts.siteFile != "" && !opts.readCallSite() {
+		return writeLine(stderr, attemptRunErrPrefix+attemptSiteInvalid, exitUsage)
 	}
 	return runConfiguredAttempt(opts, stdout, stderr)
 }

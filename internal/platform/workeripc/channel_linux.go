@@ -166,7 +166,7 @@ func (c *channel) handleConn(ctx context.Context, conn *net.UnixConn, handler Ha
 			c.refuse(ctx, conn, handler, refusal(req.Op, attempt.IPCReasonBadRequest))
 			return
 		}
-		c.serveCompletion(ctx, conn, handler, *req.Prompt)
+		c.serveCompletion(ctx, conn, handler, *req.Prompt, req.CallSite)
 		return
 	}
 	if err := dispatch(ctx, handler, req); err != nil {
@@ -176,7 +176,9 @@ func (c *channel) handleConn(ctx context.Context, conn *net.UnixConn, handler Ha
 	writeResponse(conn, Response{Version: ProtocolVersion, OK: true}, IODeadline)
 }
 
-func (c *channel) serveCompletion(ctx context.Context, conn net.Conn, handler Handler, prompt string) {
+func (c *channel) serveCompletion(
+	ctx context.Context, conn net.Conn, handler Handler, prompt string, site *attempt.CallSite,
+) {
 	if err := conn.SetReadDeadline(time.Time{}); err != nil {
 		return
 	}
@@ -190,7 +192,7 @@ func (c *channel) serveCompletion(ctx context.Context, conn net.Conn, handler Ha
 			cancel()
 		}
 	}()
-	result, err := handler.Complete(callCtx, prompt)
+	result, err := handler.Complete(callCtx, prompt, site)
 	if deadlineErr := conn.SetReadDeadline(time.Now()); deadlineErr != nil {
 		_ = conn.Close()
 	}

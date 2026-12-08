@@ -239,3 +239,35 @@ func TestDecodeAttemptRunIsStrict(t *testing.T) {
 		})
 	}
 }
+
+func TestDecodeAttemptRunCallSite(t *testing.T) {
+	const image = "registry.example/worker@sha256:" +
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const site = `{"scenarioId":"smoke","stepId":"plan","callIndex":3}`
+	complete := func(extra string) string {
+		return `{"v":1,"op":"attempt.run","attempt":{"image":"` + image + `","task":"complete","prompt":"hi"` +
+			extra + `}}`
+	}
+	got, ok := DecodeControlRequest([]byte(complete(`,"call_site":` + site)))
+	want := attempt.CallSite{ScenarioID: "smoke", StepID: "plan", CallIndex: 3}
+	if !ok || got.Attempt == nil || !attempt.SameCallSite(got.Attempt.CallSite, &want) {
+		t.Fatalf("decode call site: got %+v, %t", got.Attempt, ok)
+	}
+	if got, ok := DecodeControlRequest([]byte(complete(""))); !ok || got.Attempt.CallSite != nil {
+		t.Fatalf("decode without call site: got %+v, %t", got.Attempt, ok)
+	}
+	invalid := map[string]string{
+		"null call site": complete(`,"call_site":null`),
+		"negative index": complete(`,"call_site":{"scenarioId":"s","stepId":"p","callIndex":-1}`),
+		"unknown member": complete(`,"call_site":{"scenarioId":"s","stepId":"p","callIndex":0,"x":1}`),
+		"call site on probe": `{"v":1,"op":"attempt.run","attempt":{"image":"` + image +
+			`","task":"probe","call_site":` + site + `}}`,
+	}
+	for name, line := range invalid {
+		t.Run(name, func(t *testing.T) {
+			if req, ok := DecodeControlRequest([]byte(line)); ok {
+				t.Errorf("accepted invalid request %+v", req.Attempt)
+			}
+		})
+	}
+}

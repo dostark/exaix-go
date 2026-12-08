@@ -53,7 +53,7 @@ func (h *recordingHandler) Ping(context.Context) error {
 	return nil
 }
 
-func (h *recordingHandler) Complete(context.Context, string) (attempt.ProviderCompletion, error) {
+func (h *recordingHandler) Complete(context.Context, string, *attempt.CallSite) (attempt.ProviderCompletion, error) {
 	return attempt.ProviderCompletion{}, attempt.ErrInvalidCompletion
 }
 
@@ -457,7 +457,9 @@ type completionPeerHandler struct {
 	canceled chan error
 }
 
-func (h *completionPeerHandler) Complete(ctx context.Context, _ string) (attempt.ProviderCompletion, error) {
+func (h *completionPeerHandler) Complete(
+	ctx context.Context, _ string, _ *attempt.CallSite,
+) (attempt.ProviderCompletion, error) {
 	close(h.entered)
 	<-ctx.Done()
 	h.canceled <- ctx.Err()

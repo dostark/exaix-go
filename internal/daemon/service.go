@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 )
 
@@ -140,15 +141,17 @@ type Startup struct {
 	Portal             PortalService
 	Provider           ProviderBroker
 	ProviderConfigured bool
-	Attempts           *AttemptSeams
-	Watcher            Watcher
-	RequestDirRel      string
-	IsBusy             func(error) bool
-	Logger             *slog.Logger
-	Clock              func() time.Time
-	NewID              func() (string, error)
-	DrainLimit         time.Duration
-	PID                int
+	// ProviderSelection names the selected provider and where the selection came from. Status reports both.
+	ProviderSelection l0.ProviderSelection
+	Attempts          *AttemptSeams
+	Watcher           Watcher
+	RequestDirRel     string
+	IsBusy            func(error) bool
+	Logger            *slog.Logger
+	Clock             func() time.Time
+	NewID             func() (string, error)
+	DrainLimit        time.Duration
+	PID               int
 }
 
 // detectionAppendError marks a watcher failure that the journal caused, not the directory scan.
@@ -617,7 +620,16 @@ func (s *service) snapshotLocked() StatusSnapshot {
 		ConfigGeneration: &configGen,
 		Profile:          &profile,
 		Capabilities:     &caps,
+		Provider:         optionalStatusText(string(s.startup.ProviderSelection.Provider)),
+		ProviderSource:   optionalStatusText(s.startup.ProviderSelection.Source),
 	}
+}
+
+func optionalStatusText(value string) *string {
+	if value == "" {
+		return nil
+	}
+	return &value
 }
 
 func (s *service) appendStopRow(ctx context.Context, action string, reason StopReason, includeAuthn bool) {

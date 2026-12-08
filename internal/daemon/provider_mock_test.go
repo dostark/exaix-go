@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
@@ -22,37 +24,50 @@ const (
 	mockRouteTraceID = "trace-1"
 )
 
+// mockRouteOptions holds the fixtures and the wait of one test mock route.
+type mockRouteOptions struct {
+	fixtures []l0.MockFixture
+	wait     func(ctx context.Context, delay time.Duration) error
+	sender   daemon.ProviderSender
+}
+
 func newMockRoute(
-	t *testing.T, journal daemon.Journal, mockConfig schemas.MockConfig,
-) (daemon.ProviderBroker, error) {
+	t *testing.T, journal daemon.Journal, mockConfig schemas.MockConfig, opts mockRouteOptions,
+) daemon.ProviderBroker {
 	t.Helper()
 	selection, err := l0.ResolveProviderSelection(&schemas.AiConfig{Mock: &mockConfig}, l0.SelectionEnv{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	mock, err := l0.NewMockProvider(selection.Mock, nil, l0.DefaultMockResponses())
+	mock, err := l0.NewMockProvider(selection.Mock, opts.fixtures, l0.DefaultMockResponses())
 	if err != nil {
 		t.Fatal(err)
 	}
 	var ids atomic.Int64
-	return daemon.NewMockProviderBroker(daemon.MockProviderConfig{
-		Selection: selection,
-		Mock:      mock,
-		Journal:   journal,
-		Clock:     func() time.Time { return time.Date(2026, time.December, 7, 0, 0, 0, 0, time.UTC) },
-		NewID:     func() (string, error) { return fmt.Sprintf("row-%d", ids.Add(1)), nil },
+	route, err := daemon.NewSelectedProviderBroker(selection, mock, daemon.ProviderConfig{
+		Sender:  opts.sender,
+		Journal: journal,
+		Clock:   func() time.Time { return time.Date(2026, time.December, 7, 0, 0, 0, 0, time.UTC) },
+		Wait:    opts.wait,
+		NewID:   func() (string, error) { return fmt.Sprintf("row-%d", ids.Add(1)), nil },
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return route
+}
+
+func mockRouteCall(prompt string, site *attempt.CallSite) daemon.AdmittedCompletion {
+	return daemon.AdmittedCompletion{
+		AttemptID: "attempt-1", TraceID: mockRouteTraceID, Mode: attempt.WorkerModeSandboxed, Prompt: prompt,
+		CallSite: site,
+	}
 }
 
 func TestMockPatternRouteJournalsCallRows(t *testing.T) {
 	journal := &providerTestJournal{}
-	route, err := newMockRoute(t, journal, schemas.MockConfig{Strategy: leaf.MockStrategyPattern})
-	if err != nil {
-		t.Fatal(err)
-	}
-	completion, err := route.Complete(context.Background(), daemon.AdmittedCompletion{
-		AttemptID: "attempt-1", TraceID: mockRouteTraceID, Mode: attempt.WorkerModeSandboxed, Prompt: mockRoutePrompt,
-	})
+	route := newMockRoute(t, journal, schemas.MockConfig{Strategy: leaf.MockStrategyPattern}, mockRouteOptions{})
+	completion, err := route.Complete(context.Background(), mockRouteCall(mockRoutePrompt, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,24 +122,146 @@ func assertMockRouteRows(t *testing.T, journal *providerTestJournal, reply l0.Mo
 	}
 }
 
-func TestMockRouteRefusesUnroutedStrategy(t *testing.T) {
-	for name, mockConfig := range map[string]schemas.MockConfig{
-		"scripted": {Strategy: leaf.MockStrategyScripted},
-		"failing":  {Strategy: leaf.MockStrategyFailing},
-		"slow":     {Strategy: leaf.MockStrategySlow},
-		"recorded": {Strategy: leaf.MockStrategyRecorded, FixturesDir: schemas.Set("fixtures")},
+func TestMockRouteAnswersEveryStrategy(t *testing.T) {
+	var waited []time.Duration
+	wait := func(ctx context.Context, delay time.Duration) error {
+		waited = append(waited, delay)
+		return ctx.Err()
+	}
+	for name, tc := range map[string]struct {
+		config  schemas.MockConfig
+		content string
+		reason  leaf.ProviderReason
+	}{
+		"scripted": {config: schemas.MockConfig{Strategy: leaf.MockStrategyScripted}, content: "Default mock response"},
+		"slow": {
+			config:  schemas.MockConfig{Strategy: leaf.MockStrategySlow, DelayMs: schemas.Set[float64](7)},
+			content: "Default mock response",
+		},
+		"failing":  {config: schemas.MockConfig{Strategy: leaf.MockStrategyFailing}, reason: leaf.ProviderErrorReason},
+		"recorded": {config: schemas.MockConfig{Strategy: leaf.MockStrategyRecorded}, content: "Hello"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := newMockRoute(t, &providerTestJournal{}, mockConfig); !errors.Is(
-				err, daemon.ErrMockStrategyUnrouted,
-			) {
-				t.Fatalf("err = %v, want %v", err, daemon.ErrMockStrategyUnrouted)
+			journal := &providerTestJournal{}
+			route := newMockRoute(t, journal, tc.config, mockRouteOptions{wait: wait})
+			completion, err := route.Complete(context.Background(), mockRouteCall("Hello there.", nil))
+			if tc.reason != "" {
+				assertProviderReason(t, err, tc.reason)
+				journal.recordFor(t, l0.CompatibleCallFailed)
+				return
+			}
+			if err != nil || (tc.content != "Hello" && completion.Content != tc.content) {
+				t.Fatalf("completion = %+v, %v", completion, err)
 			}
 		})
 	}
-	recorded := schemas.MockConfig{Strategy: leaf.MockStrategyRecorded}
-	if _, err := newMockRoute(t, &providerTestJournal{}, recorded); err != nil {
-		t.Fatalf("recorded without fixtures: %v", err)
+	if !slices.Equal(waited, []time.Duration{7 * time.Millisecond}) {
+		t.Fatalf("waits = %v, want only the slow delay", waited)
+	}
+}
+
+// TestMockRouteNeverCallsTransportOrCredential gives a mock selection a full remote config and a sender.
+// The sender holds the credential resolver, so a call to it fails the test.
+func TestMockRouteNeverCallsTransportOrCredential(t *testing.T) {
+	journal := &providerTestJournal{}
+	onSend := func(context.Context, broker.EgressPermit) (daemon.ProviderHTTPResult, error) {
+		t.Error("the mock route called the sender")
+		return daemon.ProviderHTTPResult{}, errJournalDown
+	}
+	sender := &fakeProviderSender{onSend: onSend}
+	cfg := validProviderConfig(journal, sender, &logBuffer{})
+	selection, err := l0.ResolveProviderSelection(&schemas.AiConfig{}, l0.SelectionEnv{
+		Provider: schemas.Set(string(leaf.ProviderMock)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mock, err := l0.NewMockProvider(selection.Mock, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	route, err := daemon.NewSelectedProviderBroker(selection, mock, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = route.Complete(context.Background(), sampleAdmittedCall()); err != nil {
+		t.Fatal(err)
+	}
+	if sender.count() != 0 || slices.Contains(journal.actions(), daemon.EventEgressAllowed) {
+		t.Fatalf("sends = %d, actions = %v", sender.count(), journal.actions())
+	}
+	_, err = daemon.NewSelectedProviderBroker(selection, nil, cfg)
+	if !errors.Is(err, daemon.ErrInvalidProviderConfig) {
+		t.Fatalf("mock selection without a mock: %v", err)
+	}
+}
+
+// TestMockRouteJournalsKeptRows replays a drifted call site twice: once with a cost and once with a recorded failure.
+func TestMockRouteJournalsKeptRows(t *testing.T) {
+	cost := 0.25
+	site := attempt.CallSite{ScenarioID: "smoke", StepID: "plan", CallIndex: 0}
+	failing := attempt.CallSite{ScenarioID: "smoke", StepID: "plan", CallIndex: 1}
+	const stale = "0000000000000000"
+	first := l0.CallSite{ScenarioID: "smoke", StepID: "plan"}
+	second := l0.CallSite{ScenarioID: "smoke", StepID: "plan", CallIndex: 1}
+	fixtures := []l0.MockFixture{
+		{PromptHash: stale, Response: "recorded", CostUSD: &cost, CallSite: &first},
+		{PromptHash: stale, Error: "rate limited", CallSite: &second},
+	}
+	config := schemas.MockConfig{Strategy: leaf.MockStrategyRecorded, FixturesDir: schemas.Set("fixtures")}
+	journal := &providerTestJournal{}
+	route := newMockRoute(t, journal, config, mockRouteOptions{fixtures: fixtures})
+	completion, err := route.Complete(context.Background(), mockRouteCall(mockRoutePrompt, &site))
+	if err != nil || completion.Content != "recorded" {
+		t.Fatalf("completion = %+v, %v", completion, err)
+	}
+	_, err = route.Complete(context.Background(), mockRouteCall(mockRoutePrompt, &failing))
+	assertProviderReason(t, err, leaf.ProviderErrorReason)
+	want := []string{
+		l0.CompatibleCallStarted, l0.CompatibleCallCompleted, l0.CompatibleUsageRecorded, l0.MockFixtureDrift,
+		l0.CompatibleCallStarted, l0.CompatibleCallFailed, l0.MockFixtureDrift,
+	}
+	if !slices.Equal(journal.actions(), want) {
+		t.Fatalf("actions = %v, want %v", journal.actions(), want)
+	}
+	assertKeptMockRows(t, journal, fixtures[0], cost)
+}
+
+func assertKeptMockRows(t *testing.T, journal *providerTestJournal, fixture l0.MockFixture, cost float64) {
+	t.Helper()
+	const providerID = "mock-recorded-mock-model"
+	drift := l0.MockDrift{
+		CallSite: *fixture.CallSite, ExpectedHash: fixture.PromptHash, ActualHash: l0.HashMockPrompt(mockRoutePrompt),
+	}
+	reply := l0.MockReply{
+		Model: leaf.DefaultMockModel, Content: "recorded", CostUSD: schemas.Set(cost),
+		Usage: l0.CompatibleChatUsage{PromptTokens: 100, CompletionTokens: 200, TotalTokens: 300},
+	}
+	wantPayloads := map[int]any{
+		1: l0.BuildMockCallCompleted(providerID, reply, mockRouteTraceID, 0),
+		2: l0.BuildMockUsage(providerID, reply),
+		3: l0.BuildMockFixtureDrift("attempt-1", drift),
+		5: l0.BuildMockCallFailed(providerID, string(l0.MockReasonRecordedFailure), leaf.ProviderErrorReason,
+			mockRouteTraceID, 0),
+	}
+	for index, row := range journal.records {
+		if row.TraceID != mockRouteTraceID {
+			t.Fatalf("row %d trace = %s", index, row.TraceID)
+		}
+		want, ok := wantPayloads[index]
+		if !ok {
+			continue
+		}
+		encoded, err := json.Marshal(want)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row.Payload != string(encoded) {
+			t.Fatalf("row %d payload = %s, want %s", index, row.Payload, encoded)
+		}
+	}
+	if completed := journal.records[1]; completed.CostUSD == nil || *completed.CostUSD != cost {
+		t.Fatalf("completion cost column = %v, want %v", completed.CostUSD, cost)
 	}
 }
 
@@ -134,12 +271,7 @@ func TestMockRouteRefusesWhenJournalFails(t *testing.T) {
 			return l1.JournalAck{}, errJournalDown
 		},
 	}
-	route, err := newMockRoute(t, journal, schemas.MockConfig{Strategy: leaf.MockStrategyPattern})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = route.Complete(context.Background(), daemon.AdmittedCompletion{
-		AttemptID: "attempt-1", TraceID: "trace-1", Mode: attempt.WorkerModeSandboxed, Prompt: "hello",
-	})
+	route := newMockRoute(t, journal, schemas.MockConfig{Strategy: leaf.MockStrategyPattern}, mockRouteOptions{})
+	_, err := route.Complete(context.Background(), mockRouteCall("hello", nil))
 	assertProviderReason(t, err, leaf.ProviderAuditUnavailable)
 }

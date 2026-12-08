@@ -5,6 +5,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -19,6 +20,9 @@ const (
 	mockReferenceFile  = "../../internal/core/l0/testdata/reference/mock_provider.json"
 	mockPatternPrompt  = "Implement the login page with tests."
 	remoteOnlyAIConfig = "[system]\nroot = \".\"\n[ai]\nprovider = \"anthropic\"\n"
+	mockFixturesDir    = "fixtures"
+	recordedMockConfig = "[system]\nroot = \".\"\n[ai]\nprovider = \"mock\"\n[ai.mock]\n" +
+		"strategy = \"recorded\"\nfixtures_dir = \"" + mockFixturesDir + "\"\n"
 )
 
 type mockTracedRow struct {
@@ -103,22 +107,104 @@ func assertMockUsageRow(t *testing.T, row daemonActivityRow, want mockTracedRow)
 func TestDaemonStartRefusesUnroutedProviderSelection(t *testing.T) {
 	binary := buildFakeOCIBinary(t)
 	for name, tc := range map[string]struct {
-		provider, config, reason string
+		provider, config, fixture, reason string
 	}{
 		"unported config provider": {config: remoteOnlyAIConfig, reason: l0.ErrProviderUnsupported.Error()},
-		"unrouted mock strategy": {
-			provider: string(leaf.ProviderMock),
-			config:   "[system]\nroot = \".\"\n[ai.mock]\nstrategy = \"scripted\"\n",
-			reason:   daemon.ErrMockStrategyUnrouted.Error(),
+		"invalid fixture": {
+			provider: string(leaf.ProviderMock), config: recordedMockConfig, fixture: `{"response":1}`,
+			reason: string(l0.MockReasonFixtureInvalid),
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(l0.EnvLLMProvider, tc.provider)
-			cfg := writeDaemonConfig(t, shortTempDir(t), tc.config)
+			root := shortTempDir(t)
+			if tc.fixture != "" {
+				writeMockFixture(t, root, "bad.json", tc.fixture)
+			}
+			cfg := writeDaemonConfig(t, root, tc.config)
 			got := runExaix(t, binary, "daemon", "--config", cfg)
 			if got.code != exitFailure || !strings.Contains(got.stderr, daemonErrorPrefix+tc.reason) {
 				t.Fatalf("daemon start = %+v, want refusal %s", got, tc.reason)
 			}
 		})
+	}
+}
+
+func writeMockFixture(t *testing.T, root, name, body string) {
+	t.Helper()
+	dir := filepath.Join(root, mockFixturesDir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// assertMockStatus checks the provider selection that the daemon status reports, in JSON and in text.
+func assertMockStatus(t *testing.T, d attemptDaemon, source string) {
+	t.Helper()
+	status := runExactl(t, d.binary, "daemon", "status", "--config", d.config, "-o", "json")
+	snap := decodeStatusJSON(t, status.stdout)
+	if status.code != exitOK || snap.Provider == nil || *snap.Provider != string(leaf.ProviderMock) ||
+		snap.ProviderSource == nil || *snap.ProviderSource != source {
+		t.Fatalf("status = %+v, want provider mock from %s", status, source)
+	}
+	text := runExactl(t, d.binary, "daemon", "status", "--config", d.config)
+	if !strings.Contains(text.stdout, "Provider: mock ("+source+")") {
+		t.Fatalf("status text = %q", text.stdout)
+	}
+}
+
+func TestAttemptRunCompleteWithMockEnv(t *testing.T) {
+	t.Setenv(l0.EnvLLMProvider, string(leaf.ProviderMock))
+	d := startCompletionDaemonWithConfig(t, remoteOnlyAIConfig)
+	defer d.stop()
+	got := d.run(t, completionArgs(t, mockPatternPrompt)...)
+	mock, err := l0.NewMockProvider(l0.MockSettings{Strategy: leaf.MockStrategyPattern}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, err := mock.Reply(l0.MockRequest{Prompt: mockPatternPrompt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.code != exitOK || !strings.Contains(got.stdout, "Completion: "+escapeCompletionText(reply.Content)) {
+		t.Fatalf("mock completion = %+v", got)
+	}
+	assertMockStatus(t, d, l0.SelectionSourceEnv)
+}
+
+func TestAttemptRunCompleteReplaysCallSite(t *testing.T) {
+	const recordedPrompt, changedPrompt = "Recorded call site prompt", "Changed call site prompt"
+	root := shortTempDir(t)
+	writeMockFixture(t, root, "site.json", `{"promptHash":"`+l0.HashMockPrompt(recordedPrompt)+`",`+
+		`"promptPreview":"Recorded","response":"call site reply","model":"recorded-model",`+
+		`"tokens":{"input":1,"output":2},"recordedAt":"2026-12-01T00:00:00.000Z",`+
+		`"callSite":{"scenarioId":"smoke","stepId":"plan","callIndex":3}}`)
+	sitePath := filepath.Join(t.TempDir(), "call_site.json")
+	site := []byte(`{"scenarioId":"smoke","stepId":"plan","callIndex":3}`)
+	if err := os.WriteFile(sitePath, site, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := startCompletionDaemonIn(t, root, recordedMockConfig)
+	defer d.stop()
+	assertMockStatus(t, d, l0.SelectionSourceConfig)
+	for prompt, wantDrift := range map[string]bool{recordedPrompt: false, changedPrompt: true} {
+		got := d.run(t, append(completionArgs(t, prompt), "--call-site", sitePath, "-o", "json")...)
+		out := decodeAttemptRunJSON(t, got)
+		if got.code != exitOK || out.Completion == nil || out.Completion.Content != "call site reply" ||
+			out.StagedFiles != 1 {
+			t.Fatalf("%s: completion = %+v", prompt, got)
+		}
+		var drift []string
+		for _, row := range readDaemonActivityRows(t, d.journal) {
+			if row.TraceID == out.TraceID && row.ActionType == l0.MockFixtureDrift {
+				drift = append(drift, row.Payload)
+			}
+		}
+		if (len(drift) == 1) != wantDrift || (wantDrift && !strings.Contains(drift[0], `"call_site":"smoke/plan#3"`)) {
+			t.Fatalf("%s: drift rows = %v, want drift %v", prompt, drift, wantDrift)
+		}
 	}
 }

@@ -101,11 +101,13 @@ type ProviderSender interface {
 }
 
 // AdmittedCompletion binds one provider completion request to an admitted attempt.
+// CallSite is the admitted call site. Only the mock route reads it.
 type AdmittedCompletion struct {
 	AttemptID string
 	TraceID   string
 	Mode      attempt.WorkerMode
 	Prompt    string
+	CallSite  *attempt.CallSite
 }
 
 // ProviderConfig supplies the trusted configuration and dependencies of a provider broker.

@@ -157,7 +157,7 @@ type AttemptChannel interface {
 type WorkerHandler interface {
 	Ping(ctx context.Context) error
 	ReportResult(ctx context.Context, r attempt.WorkerReport) error
-	Complete(ctx context.Context, prompt string) (attempt.ProviderCompletion, error)
+	Complete(ctx context.Context, prompt string, site *attempt.CallSite) (attempt.ProviderCompletion, error)
 	Refused(ctx context.Context, r attempt.IPCRefusal)
 }
 
@@ -171,6 +171,7 @@ type AttemptSeams struct {
 }
 
 // AttemptRunRequest is the attempt object of one attempt.run request. A zero TimeoutMS means the default timeout.
+// CallSite is optional and only for the complete task.
 type AttemptRunRequest struct {
 	Image     string                  `json:"image"`
 	Task      string                  `json:"task"`
@@ -178,6 +179,7 @@ type AttemptRunRequest struct {
 	Lang      attempt.AttemptLanguage `json:"lang,omitempty"`
 	TimeoutMS int64                   `json:"timeout_ms,omitempty"`
 	Prompt    *string                 `json:"prompt,omitempty"`
+	CallSite  *attempt.CallSite       `json:"call_site,omitempty"`
 }
 
 // EffectiveTimeout returns the attempt timeout, or attempt.DefaultAttemptTimeout when TimeoutMS is zero.
@@ -335,7 +337,15 @@ func (c *AttemptCoordinator) Run(ctx context.Context, req AttemptRunRequest) Att
 
 func (c *AttemptCoordinator) resolveAttemptAssets(ctx context.Context, req AttemptRunRequest) (AttemptAssets, error) {
 	if req.Task == AttemptTaskComplete {
-		return AttemptAssets{Files: map[string][]byte{attempt.CompletionPromptPath: []byte(*req.Prompt)}}, nil
+		files := map[string][]byte{attempt.CompletionPromptPath: []byte(*req.Prompt)}
+		if req.CallSite != nil {
+			site, err := attempt.EncodeCallSite(*req.CallSite)
+			if err != nil {
+				return AttemptAssets{}, err
+			}
+			files[attempt.CompletionCallSitePath] = site
+		}
+		return AttemptAssets{Files: files}, nil
 	}
 	return c.seams.Assets.Resolve(ctx, req.Role, req.Lang)
 }
@@ -345,14 +355,15 @@ func validAttemptRequest(req *AttemptRunRequest) bool {
 		return false
 	}
 	if req.Task == AttemptTaskComplete {
-		return req.Role == "" && req.Lang == "" && req.Prompt != nil && leaf.ValidCompletionPrompt(*req.Prompt)
+		return req.Role == "" && req.Lang == "" && req.Prompt != nil && leaf.ValidCompletionPrompt(*req.Prompt) &&
+			(req.CallSite == nil || req.CallSite.Valid())
 	}
 	if req.Lang != "" {
 		if _, ok := attempt.AttemptLanguagePatterns(req.Lang); !ok {
 			return false
 		}
 	}
-	return req.Task == AttemptTaskProbe && req.Prompt == nil
+	return req.Task == AttemptTaskProbe && req.Prompt == nil && req.CallSite == nil
 }
 
 func assetRefusalReason(err error) string {

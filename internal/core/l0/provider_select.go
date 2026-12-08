@@ -230,3 +230,11 @@ func providerID(selection ProviderSelection) string {
 	}
 	return string(leaf.ProviderMock) + "-" + string(selection.EffectiveMockStrategy()) + "-" + selection.Model
 }
+
+// WithoutFixtures returns the selection of a recorded mock whose fixture directory gave no fixtures.
+// The kept provider id then names the pattern strategy.
+func (s ProviderSelection) WithoutFixtures() ProviderSelection {
+	s.Mock.FixturesDir = ""
+	s.ID = providerID(s)
+	return s
+}

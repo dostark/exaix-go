@@ -54,7 +54,7 @@ func (h liveAttemptCompletionHandler) ReportResult(context.Context, attempt.Work
 }
 
 func (h liveAttemptCompletionHandler) Complete(
-	ctx context.Context, prompt string,
+	ctx context.Context, prompt string, _ *attempt.CallSite,
 ) (attempt.ProviderCompletion, error) {
 	return h.broker.Complete(ctx, daemon.AdmittedCompletion{
 		AttemptID: "attempt-live-keychain",

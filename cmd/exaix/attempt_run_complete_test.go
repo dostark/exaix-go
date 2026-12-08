@@ -162,6 +162,12 @@ func startCompletionDaemonWithKey(t *testing.T, fixture *providerFixture, regist
 
 func startCompletionDaemonWithConfig(t *testing.T, config string) attemptDaemon {
 	t.Helper()
+	return startCompletionDaemonIn(t, shortTempDir(t), config)
+}
+
+// startCompletionDaemonIn starts the fake OCI completion daemon with its workspace root at root.
+func startCompletionDaemonIn(t *testing.T, root, config string) attemptDaemon {
+	t.Helper()
 	binary := buildFakeOCIBinary(t)
 	dir := filepath.Dir(binary)
 	for name, data := range map[string]string{
@@ -171,7 +177,7 @@ func startCompletionDaemonWithConfig(t *testing.T, config string) attemptDaemon 
 			t.Fatal(err)
 		}
 	}
-	return startAttemptDaemonConfig(t, binary, shortTempDir(t), config)
+	return startAttemptDaemonConfig(t, binary, root, config)
 }
 
 func completionArgs(t *testing.T, prompt string) []string {

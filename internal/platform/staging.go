@@ -79,11 +79,24 @@ func PrepareCompletionWorkspace(
 	attemptID, token string, files map[string][]byte, executable string, timeout time.Duration,
 ) (*AttemptWorkspace, error) {
 	if !filepath.IsAbs(executable) || timeout < attempt.MinAttemptTimeout || timeout > attempt.MaxAttemptTimeout ||
-		len(files) != 1 || !leaf.ValidCompletionPrompt(string(files[attempt.CompletionPromptPath])) {
+		!validCompletionFiles(files) {
 		return nil, ErrAttemptWorkspace
 	}
 	return prepareAttemptWorkspace(attemptID, token, files, attempt.DefaultAssetPolicy(),
 		completionWorkspace{executable: executable, timeout: timeout})
+}
+
+// validCompletionFiles accepts the prompt and an optional valid call site, and no other file.
+func validCompletionFiles(files map[string][]byte) bool {
+	if !leaf.ValidCompletionPrompt(string(files[attempt.CompletionPromptPath])) {
+		return false
+	}
+	site, ok := files[attempt.CompletionCallSitePath]
+	if !ok {
+		return len(files) == 1
+	}
+	_, err := attempt.DecodeCallSite(site)
+	return err == nil && len(files) == 2
 }
 
 func prepareAttemptWorkspace(
@@ -320,6 +333,28 @@ func ReadCompletionPrompt(ctx context.Context, dir, name string) (string, error)
 		return "", attempt.ErrInvalidCompletion
 	}
 	return prompt, nil
+}
+
+// ReadCompletionCallSite reads the optional call site of a completion task below dir.
+// A missing file returns false and no error. A symlinked, oversized or invalid file is refused.
+func ReadCompletionCallSite(ctx context.Context, dir, name string) (attempt.CallSite, bool, error) {
+	source, err := openRootFiles(dir, true)
+	if err != nil {
+		return attempt.CallSite{}, false, err
+	}
+	defer func() { _ = source.close() }()
+	data, _, err := source.readFile(ctx, name, attempt.MaxCallSiteBytes)
+	if readErr, isRead := errors.AsType[*FileReadError](err); isRead && readErr.Kind == FileReadMissing {
+		return attempt.CallSite{}, false, nil
+	}
+	if err != nil {
+		return attempt.CallSite{}, false, err
+	}
+	site, err := attempt.DecodeCallSite(data)
+	if err != nil {
+		return attempt.CallSite{}, false, err
+	}
+	return site, true, nil
 }
 
 // Inspect walks staging with Lstat after a verified removal and passes every entry to attempt.EvaluateStaging.

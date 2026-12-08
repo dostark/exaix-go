@@ -55,7 +55,7 @@ type probeHandler struct {
 	refused []attempt.IPCRefusal
 }
 
-func (h *probeHandler) Complete(context.Context, string) (attempt.ProviderCompletion, error) {
+func (h *probeHandler) Complete(context.Context, string, *attempt.CallSite) (attempt.ProviderCompletion, error) {
 	return attempt.ProviderCompletion{}, attempt.ErrInvalidCompletion
 }
 

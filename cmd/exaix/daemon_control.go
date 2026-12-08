@@ -260,6 +260,7 @@ func writeDaemonStatus(out io.Writer, format string, snap daemon.StatusSnapshot)
 		"Config: " + formatOptionalString(snap.ConfigGeneration),
 		"Profile: " + formatOptionalString(snap.Profile),
 		"Capabilities: " + formatCapabilities(snap.Capabilities),
+		"Provider: " + formatProvider(snap.Provider, snap.ProviderSource),
 	}
 	for _, line := range lines {
 		if _, err := fmt.Fprintln(out, line); err != nil {
@@ -301,6 +302,13 @@ func formatOptionalString(v *string) string {
 		return absentStatusPlaceholder
 	}
 	return *v
+}
+
+func formatProvider(name, source *string) string {
+	if name == nil || *name == "" {
+		return absentStatusPlaceholder
+	}
+	return *name + " (" + formatOptionalString(source) + ")"
 }
 
 func formatCapabilities(c *daemon.ProfileCapabilities) string {

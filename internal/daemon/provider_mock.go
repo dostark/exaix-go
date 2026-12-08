@@ -13,20 +13,10 @@ import (
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
-const recordMockReply = "mock.reply"
-
-// ErrMockStrategyUnrouted reports a mock strategy that the daemon route does not answer yet.
-var ErrMockStrategyUnrouted = errors.New("mock_strategy_unrouted")
-
-// MockProviderConfig supplies the selection, the mock and the journal of the mock provider route.
-type MockProviderConfig struct {
-	Selection l0.ProviderSelection
-	Mock      *l0.MockProvider
-	Journal   Journal
-	Clock     func() time.Time
-	NewID     func() (string, error)
-	Logger    *slog.Logger
-}
+const (
+	recordMockReply   = "mock.reply"
+	fieldMockStrategy = "strategy"
+)
 
 // mockProviderBroker answers admitted completions from the mock. It opens no credential, sender or permit.
 type mockProviderBroker struct {
@@ -35,25 +25,33 @@ type mockProviderBroker struct {
 	mock      *l0.MockProvider
 }
 
-// NewMockProviderBroker builds the mock route. It answers only the pattern strategy.
-func NewMockProviderBroker(cfg MockProviderConfig) (ProviderBroker, error) {
-	if cfg.Mock == nil || cfg.Journal == nil || cfg.Clock == nil || cfg.NewID == nil ||
-		cfg.Selection.Provider != leaf.ProviderMock || cfg.Selection.ID == "" {
+// NewSelectedProviderBroker builds the route of the selected provider.
+// A mock selection uses only the journal, clock, wait, ID and logger of cfg.
+// It ignores the sender and the egress policy.
+// Every other selection gets the remote route of NewProviderBroker.
+func NewSelectedProviderBroker(
+	selection l0.ProviderSelection, mock *l0.MockProvider, cfg ProviderConfig,
+) (ProviderBroker, error) {
+	if selection.Provider != leaf.ProviderMock {
+		return NewProviderBroker(cfg)
+	}
+	if mock == nil || cfg.Journal == nil || cfg.Clock == nil || cfg.NewID == nil || selection.ID == "" {
 		return nil, ErrInvalidProviderConfig
 	}
-	if cfg.Selection.EffectiveMockStrategy() != leaf.MockStrategyPattern {
-		return nil, ErrMockStrategyUnrouted
+	audit := ProviderConfig{
+		Journal: cfg.Journal, Clock: cfg.Clock, NewID: cfg.NewID, Logger: cfg.Logger, Wait: cfg.Wait,
 	}
-	if cfg.Logger == nil {
-		cfg.Logger = slog.New(slog.DiscardHandler)
+	if audit.Logger == nil {
+		audit.Logger = slog.New(slog.DiscardHandler)
 	}
-	audit := &providerBroker{cfg: ProviderConfig{
-		Journal: cfg.Journal, Clock: cfg.Clock, NewID: cfg.NewID, Logger: cfg.Logger,
-	}}
-	return &mockProviderBroker{audit: audit, selection: cfg.Selection, mock: cfg.Mock}, nil
+	if audit.Wait == nil {
+		audit.Wait = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
+	}
+	return &mockProviderBroker{audit: &providerBroker{cfg: audit}, selection: selection, mock: mock}, nil
 }
 
-// Complete journals the kept started row, answers from the mock, then journals the completed and usage rows.
+// Complete journals the kept started row, answers from the mock, then journals the terminal rows.
+// A mock refusal reaches the worker as provider_error. The failed row keeps the mock reason.
 func (b *mockProviderBroker) Complete(
 	ctx context.Context, call AdmittedCompletion,
 ) (attempt.ProviderCompletion, error) {
@@ -71,12 +69,36 @@ func (b *mockProviderBroker) Complete(
 	if err != nil || !validJournalAck(ack, singleRowAckCount) {
 		return attempt.ProviderCompletion{}, b.audit.auditUnavailable(call, l0.CompatibleCallStarted)
 	}
-	reply, err := b.mock.Reply(l0.MockRequest{Prompt: call.Prompt})
+	reply, err := b.mock.Reply(l0.MockRequest{Prompt: call.Prompt, CallSite: mockCallSite(call.CallSite)})
 	if err != nil {
-		// The pattern table ends with a pattern that matches every prompt, so the pattern strategy never refuses.
-		return attempt.ProviderCompletion{}, providerReasonErr(leaf.ProviderErrorReason)
+		var refusal *l0.MockRefusalError
+		if !errors.As(err, &refusal) {
+			refusal = &l0.MockRefusalError{Reason: l0.MockReason(leaf.ProviderErrorReason)}
+		}
+		return attempt.ProviderCompletion{}, b.recordFailure(
+			ctx, call, string(refusal.Reason), leaf.ProviderErrorReason, refusal.Drift, startedAt,
+		)
+	}
+	if reply.Wait > 0 {
+		if err := b.audit.cfg.Wait(ctx, reply.Wait); err != nil {
+			return attempt.ProviderCompletion{}, b.recordFailure(
+				ctx, call, string(leaf.ProviderCancelled), leaf.ProviderCancelled, reply.Drift, startedAt,
+			)
+		}
 	}
 	return b.recordReply(ctx, call, reply, b.audit.cfg.Clock().UTC().Sub(startedAt))
+}
+
+// mockCallSite converts the admitted call site to the fixture lookup key.
+func mockCallSite(site *attempt.CallSite) *l0.CallSite {
+	if site == nil {
+		return nil
+	}
+	converted := l0.CallSite{ScenarioID: site.ScenarioID, StepID: site.StepID, CallIndex: float64(site.CallIndex)}
+	if site.FlowStepID != nil {
+		converted.FlowStepID = schemas.Set(*site.FlowStepID)
+	}
+	return &converted
 }
 
 func (b *mockProviderBroker) recordReply(
@@ -91,24 +113,80 @@ func (b *mockProviderBroker) recordReply(
 	completedInput.PromptTokens = reply.Usage.PromptTokens
 	completedInput.CompletionTokens = reply.Usage.CompletionTokens
 	completedInput.CostUSD = schemas.Null[float64]()
+	if reply.CostUSD.IsSet() {
+		completedInput.CostUSD = schemas.Set(reply.CostUSD.Value)
+	}
 	usage := l0.BuildMockUsage(providerID, reply)
 	usageInput, err := b.audit.newJournalInput(call.TraceID, providerID, l0.CompatibleUsageRecorded, usage)
 	if err != nil {
 		return attempt.ProviderCompletion{}, b.audit.auditUnavailable(call, l0.CompatibleUsageRecorded)
 	}
-	auditCtx, cancel := b.audit.terminalAuditContext(ctx)
-	defer cancel()
-	ack, err := b.audit.cfg.Journal.AppendInputs(auditCtx, []l1.JournalInput{completedInput, usageInput})
-	if err != nil || !validJournalAck(ack, doubleRowAckCount) {
+	inputs, err := b.withDrift(call, []l1.JournalInput{completedInput, usageInput}, reply.Drift)
+	if err != nil {
+		return attempt.ProviderCompletion{}, b.audit.auditUnavailable(call, l0.MockFixtureDrift)
+	}
+	if !b.appendTerminal(ctx, inputs) {
 		return attempt.ProviderCompletion{}, b.audit.auditUnavailable(call, l0.CompatibleCallCompleted)
 	}
 	b.audit.cfg.Logger.Debug(
 		recordMockReply,
 		fieldAttemptID, call.AttemptID,
 		fieldTraceID, call.TraceID,
+		fieldMockStrategy, string(b.selection.EffectiveMockStrategy()),
 		fieldProviderOutcome, providerOutcomeCompleted,
 	)
 	return attempt.ProviderCompletion{
 		Model: reply.Model, Content: reply.Content, FinishReason: leaf.ProviderFinishStop,
 	}, nil
+}
+
+// recordFailure journals the failed row with the mock code, then the drift row when there is drift.
+func (b *mockProviderBroker) recordFailure(
+	ctx context.Context, call AdmittedCompletion, code string, reason leaf.ProviderReason, drift *l0.MockDrift,
+	startedAt time.Time,
+) error {
+	providerID := b.selection.ID
+	elapsed := b.audit.cfg.Clock().UTC().Sub(startedAt)
+	failed := l0.BuildMockCallFailed(providerID, code, reason, call.TraceID, elapsed)
+	failedInput, err := b.audit.newJournalInput(call.TraceID, providerID, l0.CompatibleCallFailed, failed)
+	if err != nil {
+		return b.audit.auditUnavailable(call, l0.CompatibleCallFailed)
+	}
+	inputs, err := b.withDrift(call, []l1.JournalInput{failedInput}, drift)
+	if err != nil {
+		return b.audit.auditUnavailable(call, l0.MockFixtureDrift)
+	}
+	if !b.appendTerminal(ctx, inputs) {
+		return b.audit.auditUnavailable(call, l0.CompatibleCallFailed)
+	}
+	b.audit.cfg.Logger.Warn(
+		recordMockReply,
+		fieldAttemptID, call.AttemptID,
+		fieldTraceID, call.TraceID,
+		fieldMockStrategy, string(b.selection.EffectiveMockStrategy()),
+		fieldProviderOutcome, providerOutcomeFailed,
+		fieldReason, code,
+	)
+	return providerReasonErr(reason)
+}
+
+func (b *mockProviderBroker) withDrift(
+	call AdmittedCompletion, inputs []l1.JournalInput, drift *l0.MockDrift,
+) ([]l1.JournalInput, error) {
+	if drift == nil {
+		return inputs, nil
+	}
+	payload := l0.BuildMockFixtureDrift(call.AttemptID, *drift)
+	input, err := b.audit.newJournalInput(call.TraceID, b.selection.ID, l0.MockFixtureDrift, payload)
+	if err != nil {
+		return nil, err
+	}
+	return append(inputs, input), nil
+}
+
+func (b *mockProviderBroker) appendTerminal(ctx context.Context, inputs []l1.JournalInput) bool {
+	auditCtx, cancel := b.audit.terminalAuditContext(ctx)
+	defer cancel()
+	ack, err := b.audit.cfg.Journal.AppendInputs(auditCtx, inputs)
+	return err == nil && validJournalAck(ack, len(inputs))
 }

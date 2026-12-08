@@ -44,6 +44,8 @@ type statusJSONOutput struct {
 	ConfigGeneration *string                     `json:"config_generation"`
 	Profile          *string                     `json:"profile"`
 	Capabilities     *daemon.ProfileCapabilities `json:"capabilities"`
+	Provider         *string                     `json:"provider"`
+	ProviderSource   *string                     `json:"provider_source"`
 }
 
 func decodeStatusJSON(t *testing.T, raw string) statusJSONOutput {

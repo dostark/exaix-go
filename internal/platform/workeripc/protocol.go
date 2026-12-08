@@ -60,11 +60,12 @@ type ChannelConfig struct {
 
 // Request is one worker request line.
 type Request struct {
-	Version int                   `json:"v"`
-	Op      string                `json:"op"`
-	Token   string                `json:"token"`
-	Report  *attempt.WorkerReport `json:"report,omitempty"`
-	Prompt  *string               `json:"prompt,omitempty"`
+	Version  int                   `json:"v"`
+	Op       string                `json:"op"`
+	Token    string                `json:"token"`
+	Report   *attempt.WorkerReport `json:"report,omitempty"`
+	Prompt   *string               `json:"prompt,omitempty"`
+	CallSite *attempt.CallSite     `json:"call_site,omitempty"`
 }
 
 // Response is one answer line. Error holds a refusal reason and never a token.
@@ -80,7 +81,7 @@ type Response struct {
 type Handler interface {
 	Ping(ctx context.Context) error
 	ReportResult(ctx context.Context, r attempt.WorkerReport) error
-	Complete(ctx context.Context, prompt string) (attempt.ProviderCompletion, error)
+	Complete(ctx context.Context, prompt string, site *attempt.CallSite) (attempt.ProviderCompletion, error)
 	Refused(ctx context.Context, r attempt.IPCRefusal)
 }
 
@@ -106,11 +107,12 @@ func validateConfig(cfg ChannelConfig) error {
 // A refusal never names an op outside that set.
 func decodeRequest(line []byte, token string) (Request, attempt.IPCRefusal, bool) {
 	var wire struct {
-		Version int            `json:"v"`
-		Op      string         `json:"op"`
-		Token   string         `json:"token"`
-		Report  jsontext.Value `json:"report"`
-		Prompt  jsontext.Value `json:"prompt"`
+		Version  int            `json:"v"`
+		Op       string         `json:"op"`
+		Token    string         `json:"token"`
+		Report   jsontext.Value `json:"report"`
+		Prompt   jsontext.Value `json:"prompt"`
+		CallSite jsontext.Value `json:"call_site"`
 	}
 	if err := jsonv2.Unmarshal(line, &wire, jsonv2.RejectUnknownMembers(true)); err != nil {
 		return Request{}, refusal(attempt.IPCOpUnknown, attempt.IPCReasonBadRequest), false
@@ -120,7 +122,8 @@ func decodeRequest(line []byte, token string) (Request, attempt.IPCRefusal, bool
 	if subtle.ConstantTimeCompare([]byte(req.Token), []byte(token)) != 1 {
 		return Request{}, refusal(op, attempt.IPCReasonUnauthorized), false
 	}
-	if req.Version != ProtocolVersion || !decodeRequestBody(&req, wire.Report, wire.Prompt) {
+	if req.Version != ProtocolVersion || !decodeRequestBody(&req, wire.Report, wire.Prompt) ||
+		!decodeCallSite(&req, wire.CallSite) {
 		return Request{}, refusal(op, attempt.IPCReasonBadRequest), false
 	}
 	return req, attempt.IPCRefusal{}, true
@@ -154,6 +157,22 @@ func decodeRequestBody(req *Request, report, prompt jsontext.Value) bool {
 	default:
 		return false
 	}
+}
+
+// decodeCallSite accepts an optional call site on a completion request only.
+func decodeCallSite(req *Request, raw jsontext.Value) bool {
+	if len(raw) == 0 {
+		return true
+	}
+	if req.Op != attempt.IPCOpProviderComplete {
+		return false
+	}
+	site, err := attempt.DecodeCallSite(raw)
+	if err != nil {
+		return false
+	}
+	req.CallSite = &site
+	return true
 }
 
 func decodeCompletionResponse(line []byte) (Response, bool) {

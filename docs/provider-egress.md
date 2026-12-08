@@ -78,19 +78,79 @@ The daemon selects the provider once, at startup.
 - `EXA_CAPTURE_FIXTURES_DIR` stops the start with `capture_unsupported`. Fixture capture is not
   available.
 
-With `EXA_LLM_PROVIDER=mock`, a completion gets the reply of the built-in pattern table. The
-daemon opens no credential and no network connection, and needs no destination entry. The
-`recorded` strategy without `fixtures_dir` answers the same way. Another `[ai.mock] strategy`
-stops the start with `mock_strategy_unrouted`. A mock that only the configuration selects uses
-the egress path above.
+When the mock is selected, by `EXA_LLM_PROVIDER=mock` or by `[ai] provider = "mock"`, the
+daemon answers each completion from the mock. It opens no credential and no network
+connection, and needs no destination entry. `exactl daemon status` shows the selection as
+`Provider: mock (env)` or `Provider: mock (config)`, and `provider_egress` stays `unavailable`.
 
 ```bash
 EXA_LLM_PROVIDER=mock exaix daemon --config exa.config.toml
 exactl attempt run --image <ref@sha256:...> --task complete --prompt-file prompt.txt -o json
 ```
 
-The journal gets `llm.call.started`, `llm.call.completed` and `llm.usage` rows with the provider
-id `mock-pattern-mock-model` and no egress row. The reply model is `mock-model`.
+`[ai.mock] strategy` selects the reply:
+
+| Strategy | Reply |
+| --- | --- |
+| `pattern` | The built-in pattern table. This is the default. |
+| `recorded` | The recorded fixture of the call site or the prompt. Without fixtures it answers as `pattern`. |
+| `scripted` | The scripted reply list. |
+| `slow` | The scripted reply after `delay_ms`. |
+| `failing` | A failure with the reason `provider_error`. |
+
+The journal gets `llm.call.started`, then `llm.call.completed` and `llm.usage`, or
+`llm.call.failed`. The provider id names the strategy, for example `mock-pattern-mock-model`.
+No egress row is written. The reply model is `mock-model`. A mock failure reaches the worker as
+`provider_error`. The `error` field of the failed row keeps the mock reason, for example
+`mock_recorded_failure`.
+
+### Recorded fixtures
+
+With `strategy = "recorded"`, the daemon loads the fixtures of `fixtures_dir` once, at startup.
+
+```toml
+[system]
+root = "."
+
+[ai]
+provider = "mock"
+
+[ai.mock]
+strategy = "recorded"
+fixtures_dir = "fixtures"
+```
+
+- `fixtures_dir` is relative to the workspace root, or an absolute path inside it.
+- The daemon reads the top-level `*.json` regular files in name order. It skips other files and
+  symlinked files, and refuses a symlinked directory.
+- A missing directory gives no fixtures. The mock then answers as `pattern`.
+- An invalid fixture stops the start with `mock_fixture_invalid`.
+
+The daemon log records `mock.fixtures.loaded` with `count` and `dir_digest`, the SHA-256 of the
+configured directory text. It records `provider.selection` with `provider`, `model`, `source` and
+`fell_back`.
+
+A call site selects the fixture of one recorded call. Write it to a file and pass it with
+`--call-site`:
+
+```json
+{"scenarioId":"smoke","stepId":"plan","callIndex":3}
+```
+
+```bash
+exactl attempt run --image <ref@sha256:...> --task complete --prompt-file prompt.txt \
+  --call-site call_site.json -o json
+```
+
+`flowStepId` is optional. The file has at most 4,096 bytes. `callIndex` is a whole number from 0
+to 2^53 − 1. The daemon stages the call site read-only as `call_site.json`, next to the prompt. The
+worker sends it back with its completion request. The daemon answers `scope_denied` when the
+worker's call site differs from the admitted one. The call site selects only a fixture, never a
+provider, destination, model or classification.
+
+When the prompt of a call-site hit differs from the recorded prompt, the daemon still replays the
+fixture and journals `mock.fixture.drift` with `attempt_id`, `call_site`, `expected_hash` and
+`actual_hash`. Record the fixture again when drift appears.
 
 ## Remote setup
 
@@ -123,6 +183,19 @@ The daemon reads the key from `DEEPSEEK_API_KEY` or `OPENAI_API_KEY` in its star
 When that variable is absent or empty, it reads the Secret Service default collection on Linux.
 
 ### Keychain setup
+
+The keychain lookup needs a D-Bus session bus and a Secret Service provider. On Ubuntu 24.04,
+including WSL2, install these packages:
+
+| Package             | Provides                                                    |
+| ------------------- | ----------------------------------------------------------- |
+| `dbus-user-session` | The per-user session bus at `/run/user/<uid>/bus`           |
+| `gnome-keyring`     | `gnome-keyring-daemon`, the Secret Service provider         |
+| `libsecret-tools`   | `secret-tool`, which stores and reads items in the keychain |
+
+```bash
+sudo apt install dbus-user-session gnome-keyring libsecret-tools
+```
 
 Store the key with `secret-tool`. Use the service `exaix` and the variable name as the user name:
 
@@ -228,7 +301,7 @@ A refusal exits 1 and prints the reason in the result.
 | `response_invalid` | The response does not parse, holds the key, or exceeds a completion limit. | Check the endpoint and the model output size. |
 | `provider_error` | The provider answered with an HTTP `4xx` status, or every attempt got `429`. | Check the key, the provider account and its rate limit. |
 | `audit_unavailable` | The journal did not acknowledge a provider row. | Run `exactl log verify` and check the disk. |
-| `scope_denied` | The worker asked outside its task, with a different prompt, or a second time. | Use `--task complete` and one prompt file. |
+| `scope_denied` | The worker asked outside its task, with a different prompt or call site, or a second time. | Use `--task complete` and one prompt file. |
 | `busy` | The worker socket was handling another request. | Send one request at a time. |
 | `cancelled` | The attempt ended or the worker disconnected during the call. | Run the attempt again. |
 | `outcome_unknown` | The request was written, but no valid reply arrived. | Check the provider account before you run it again. |

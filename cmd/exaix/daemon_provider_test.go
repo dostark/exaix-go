@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"slices"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform/credential"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 func TestDaemonReportsProviderEgressCapability(t *testing.T) {
@@ -203,5 +205,33 @@ func checkNonpositiveDelay(t *testing.T) {
 	cancel()
 	if err := waitProviderBackoff(ctx, 0); !errors.Is(err, context.Canceled) {
 		t.Fatalf("zero wait on a canceled context = %v, want %v", err, context.Canceled)
+	}
+}
+
+// TestStrictRecordedMockWithoutFixturesAnswersByPattern checks that the mock answers with its effective strategy.
+func TestStrictRecordedMockWithoutFixturesAnswersByPattern(t *testing.T) {
+	for name, dir := range map[string]schemas.Field[string]{
+		"no fixtures_dir":     {},
+		"missing fixture dir": schemas.Set("fixtures"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			ai := &schemas.AiConfig{Mock: &schemas.MockConfig{
+				Strategy: leaf.MockStrategyRecorded, FixturesDir: dir, Strict: schemas.Set(true),
+			}}
+			selection, err := l0.ResolveProviderSelection(ai, l0.SelectionEnv{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			selection, mock, err := openMockProvider(selection, t.TempDir(), slog.New(slog.DiscardHandler))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if selection.ID != "mock-pattern-mock-model" {
+				t.Fatalf("selection id = %s", selection.ID)
+			}
+			if _, err := mock.Reply(l0.MockRequest{Prompt: mockPatternPrompt}); err != nil {
+				t.Fatalf("reply = %v, want the pattern reply", err)
+			}
+		})
 	}
 }

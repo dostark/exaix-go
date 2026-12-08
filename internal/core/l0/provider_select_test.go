@@ -311,3 +311,18 @@ func TestNewSelectionEnvKeepsAbsentAndEmptyApart(t *testing.T) {
 		t.Fatalf("selection env = %+v", env)
 	}
 }
+
+func TestProviderSelectionWithoutFixtures(t *testing.T) {
+	ai := &schemas.AiConfig{Mock: &schemas.MockConfig{
+		Strategy: leaf.MockStrategyRecorded, FixturesDir: schemas.Set("fixtures"),
+	}}
+	selection, err := ResolveProviderSelection(ai, SelectionEnv{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty := selection.WithoutFixtures()
+	if selection.ID != "mock-recorded-mock-model" || empty.ID != "mock-pattern-mock-model" ||
+		empty.EffectiveMockStrategy() != leaf.MockStrategyPattern || selection.Mock.FixturesDir != "fixtures" {
+		t.Fatalf("selection %q, without fixtures %q", selection.ID, empty.ID)
+	}
+}

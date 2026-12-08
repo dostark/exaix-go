@@ -18,12 +18,17 @@ type workerResult struct {
 	refusal leaf.ProviderReason
 }
 
-func (h *attemptHandler) Complete(ctx context.Context, prompt string) (attempt.ProviderCompletion, error) {
-	if reason := h.claimCompletion(ctx, prompt); reason != "" {
+// Complete answers the single completion of an admitted attempt.
+// The worker echo of the call site must equal the admitted one, and the provider gets the admitted record.
+func (h *attemptHandler) Complete(
+	ctx context.Context, prompt string, site *attempt.CallSite,
+) (attempt.ProviderCompletion, error) {
+	if reason := h.claimCompletion(ctx, prompt, site); reason != "" {
 		return attempt.ProviderCompletion{}, providerReasonErr(reason)
 	}
 	completion, err := h.coordinator.startup.Provider.Complete(ctx, AdmittedCompletion{
 		AttemptID: h.run.attemptID, TraceID: h.run.traceID, Mode: attempt.WorkerModeSandboxed, Prompt: prompt,
+		CallSite: h.run.req.CallSite,
 	})
 
 	h.mu.Lock()
@@ -49,11 +54,14 @@ func (h *attemptHandler) Complete(ctx context.Context, prompt string) (attempt.P
 	return completion, nil
 }
 
-func (h *attemptHandler) claimCompletion(ctx context.Context, prompt string) leaf.ProviderReason {
+func (h *attemptHandler) claimCompletion(
+	ctx context.Context, prompt string, site *attempt.CallSite,
+) leaf.ProviderReason {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	req := h.run.req
 	if req.Task != AttemptTaskComplete || req.Prompt == nil || *req.Prompt != prompt ||
+		!attempt.SameCallSite(req.CallSite, site) ||
 		h.claimed || h.coordinator.startup.Provider == nil {
 		return leaf.ProviderScopeDenied
 	}

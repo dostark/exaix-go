@@ -152,7 +152,7 @@ func runDaemonOwned(
 	}
 	defer func() { _ = portal.Close() }()
 
-	provider, err := openDaemonProvider(startup, ownerUID, store, logger, time.Now)
+	provider, err := openDaemonProvider(startup, root, ownerUID, store, logger, time.Now)
 	if err != nil {
 		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, err.Error())
 		return writeLine(stderr, daemonErrorPrefix+err.Error(), exitFailure)
@@ -176,8 +176,9 @@ func runDaemonOwned(
 		Journal:            store,
 		Control:            endpoint,
 		Portal:             portal,
-		Provider:           provider,
-		ProviderConfigured: daemon.ProviderEgressConfigured(startup.Config),
+		Provider:           provider.broker,
+		ProviderConfigured: provider.remoteEgress(startup.Config),
+		ProviderSelection:  provider.selection,
 		Attempts:           openDaemonAttempts(root, startup, logger),
 		Watcher:            &daemonWatcherAdapter{inner: watcher},
 		RequestDirRel:      reqDirRel,

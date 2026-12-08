@@ -44,7 +44,9 @@ type completionAgentHandler struct {
 	prompt chan string
 }
 
-func (h *completionAgentHandler) Complete(_ context.Context, prompt string) (attempt.ProviderCompletion, error) {
+func (h *completionAgentHandler) Complete(
+	_ context.Context, prompt string, _ *attempt.CallSite,
+) (attempt.ProviderCompletion, error) {
 	h.prompt <- prompt
 	return attempt.ProviderCompletion{
 		Model: "fixture", Content: "agent reply", FinishReason: leaf.ProviderFinishStop,

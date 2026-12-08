@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"time"
 
@@ -48,8 +49,16 @@ func completeAndStage(ctx context.Context, paths agentCompletePaths, token strin
 	if err != nil || !paths.readOnly() {
 		return agentProbeAssetsInvalid
 	}
+	read, found, err := platform.ReadCompletionCallSite(ctx, paths.assets, attempt.CompletionCallSitePath)
+	if err != nil {
+		return agentProbeAssetsInvalid
+	}
+	var site *attempt.CallSite
+	if found {
+		site = &read
+	}
 	digests, err := digestAssets(paths.assets)
-	if err != nil || len(digests) != 1 || digests[0].Path != attempt.CompletionPromptPath {
+	if err != nil || !completionAssets(digests, found) {
 		return agentProbeAssetsInvalid
 	}
 	report := attempt.WorkerReport{Assets: digests, AssetsReadOnly: true}
@@ -60,7 +69,7 @@ func completeAndStage(ctx context.Context, paths agentCompletePaths, token strin
 		return agentProbeReportRefused
 	}
 	resp, err = workeripc.Send(ctx, paths.socket, workeripc.Request{
-		Op: attempt.IPCOpProviderComplete, Token: token, Prompt: &prompt,
+		Op: attempt.IPCOpProviderComplete, Token: token, Prompt: &prompt, CallSite: site,
 	})
 	if err != nil {
 		return agentCompleteExchangeFailed
@@ -77,4 +86,21 @@ func completeAndStage(ctx context.Context, paths agentCompletePaths, token strin
 	}
 	inspectWorker(ctx, paths, prompt)
 	return ""
+}
+
+// completionAssets accepts the prompt and, when a call site was read, the call site. It accepts no other asset.
+func completionAssets(digests []attempt.AssetDigest, withSite bool) bool {
+	want := []string{attempt.CompletionPromptPath}
+	if withSite {
+		want = append(want, attempt.CompletionCallSitePath)
+	}
+	if len(digests) != len(want) {
+		return false
+	}
+	for _, path := range want {
+		if !slices.ContainsFunc(digests, func(d attempt.AssetDigest) bool { return d.Path == path }) {
+			return false
+		}
+	}
+	return true
 }

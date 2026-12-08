@@ -121,7 +121,7 @@ Reports and standard error emit closed category codes only — never raw host pa
 ## Running an attempt
 
 ```text
-exactl attempt run --image <ref@sha256:...> [[--task probe] [--role <name>] [--lang <go|ts>] | --task complete --prompt-file <path>] [--timeout <duration>] [--config <path>] [-o <text|json>]
+exactl attempt run --image <ref@sha256:...> [[--task probe] [--role <name>] [--lang <go|ts>] | --task complete --prompt-file <path> [--call-site <path>]] [--timeout <duration>] [--config <path>] [-o <text|json>]
 ```
 
 `attempt run` needs a running daemon (`exaix daemon`). It sends one `attempt.run` request over `daemon.sock` and waits for the result. The daemon runs one attempt at a time.
@@ -140,6 +140,7 @@ A dynamically linked daemon logs `daemon.attempts.unavailable` with reason `exec
 | `--image` | required | Digest-pinned OCI image reference (`<repo>@sha256:<64 hex>`). Pre-load it, because the worker runs with `--pull=never`. |
 | `--task` | `probe` | `probe` runs the isolation check. `complete` runs one brokered provider completion. |
 | `--prompt-file` | none | Required for `complete`. Use a regular file with 1 to 1,024 bytes of valid UTF-8. |
+| `--call-site` | none | `complete` only. A JSON call site of at most 4,096 bytes that selects a recorded mock fixture. See [Recorded fixtures](provider-egress.md#recorded-fixtures). |
 | `--role` | none | Probe only. Selects a Blueprint and its default skills. |
 | `--lang` | none | Probe only. `go` or `ts` adds matching skills. |
 | `--timeout` | `60s` | Go duration from `5s` to `600s`. |
@@ -169,7 +170,8 @@ The worker stages `completion.json`. After the daemon verifies container removal
 the asset report, the staged file and its digest against the acknowledged provider result.
 Exit 0 requires an acknowledged attempt finish. The JSON result has a `completion` object
 with `model`, `content` and `finish_reason`. Text output escapes control and format characters.
-An invalid prompt exits 2 before contacting the daemon. A provider refusal exits 1 with its
+An invalid prompt or call site file exits 2 before contacting the daemon, with `prompt_file_invalid`
+or `call_site_file_invalid`. A provider refusal exits 1 with its
 reason in the result. A missing, changed or unexpected artifact can quarantine the attempt.
 The [provider egress guide](provider-egress.md#refusal-reasons) explains each reason.
 
@@ -213,7 +215,7 @@ Refusal examples verified by the CLI:
 
 ```text
 $ exactl attempt run --image alpine:3.21
-usage: exactl attempt run --image <ref@sha256:...> [[--task probe] [--role <name>] [--lang <go|ts>] | --task complete --prompt-file <path>] [--timeout <duration>] [--config <path>] [-o <text|json>]
+usage: exactl attempt run --image <ref@sha256:...> [[--task probe] [--role <name>] [--lang <go|ts>] | --task complete --prompt-file <path> [--call-site <path>]] [--timeout <duration>] [--config <path>] [-o <text|json>]
 $ echo $?
 2
 

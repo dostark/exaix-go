@@ -66,3 +66,45 @@ func TestProviderCompleteOperationLimitsReply(t *testing.T) {
 		})
 	}
 }
+
+func TestProviderCompleteCallSiteField(t *testing.T) {
+	token := strings.Repeat("a", 64)
+	base := `{"v":1,"op":"provider_complete","token":"` + token + `","prompt":"hello"`
+	bad := attempt.IPCReasonBadRequest
+	longID := strings.Repeat("s", attempt.MaxCallSiteBytes)
+	const cs = `,"call_site":`
+	for _, tc := range []struct {
+		name, tail, wantReason string
+		want                   *attempt.CallSite
+	}{
+		{name: "absent", tail: `}`},
+		{
+			name: "valid", tail: cs + `{"scenarioId":"smoke","stepId":"plan","flowStepId":"draft","callIndex":2}}`,
+			want: &attempt.CallSite{ScenarioID: "smoke", StepID: "plan", FlowStepID: new("draft"), CallIndex: 2},
+		},
+		{name: "oversized", tail: cs + `{"scenarioId":"` + longID + `","stepId":"p","callIndex":0}}`, wantReason: bad},
+		{name: "negative index", tail: cs + `{"scenarioId":"s","stepId":"p","callIndex":-1}}`, wantReason: bad},
+		{name: "fractional index", tail: cs + `{"scenarioId":"s","stepId":"p","callIndex":0.5}}`, wantReason: bad},
+		{name: "missing step", tail: cs + `{"scenarioId":"s","callIndex":0}}`, wantReason: bad},
+		{name: "extra member", tail: cs + `{"scenarioId":"s","stepId":"p","callIndex":0,"x":1}}`, wantReason: bad},
+		{name: "null", tail: cs + `null}`, wantReason: bad},
+		{name: "extra field", tail: cs + `{"scenarioId":"s","stepId":"p","callIndex":0},"x":1}`, wantReason: bad},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, refused, ok := decodeRequest([]byte(base+tc.tail), token)
+			if tc.wantReason != "" {
+				if ok || refused.Reason != tc.wantReason {
+					t.Fatalf("request accepted or wrong refusal: %+v", refused)
+				}
+				return
+			}
+			if !ok || !attempt.SameCallSite(req.CallSite, tc.want) {
+				t.Fatalf("got %+v, %+v; want call site %+v", req.CallSite, refused, tc.want)
+			}
+		})
+	}
+	ping := `{"v":1,"op":"ping","token":"` + token + `","call_site":{"scenarioId":"s","stepId":"p","callIndex":0}}`
+	if _, refused, ok := decodeRequest([]byte(ping), token); ok || refused.Reason != bad {
+		t.Fatalf("ping with a call site: %+v", refused)
+	}
+}

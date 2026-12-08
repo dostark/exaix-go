@@ -94,6 +94,8 @@ type StatusSnapshot struct {
 	ConfigGeneration *string              `json:"config_generation"`
 	Profile          *string              `json:"profile"`
 	Capabilities     *ProfileCapabilities `json:"capabilities"`
+	Provider         *string              `json:"provider"`
+	ProviderSource   *string              `json:"provider_source"`
 }
 
 // ControlResponse is one JSON line returned by the local control server.
@@ -223,6 +225,7 @@ func decodeAttemptRun(fields controlFields) (ControlRequest, bool) {
 		Role      jsontext.Value `json:"role"`
 		Lang      jsontext.Value `json:"lang"`
 		Prompt    jsontext.Value `json:"prompt"`
+		CallSite  jsontext.Value `json:"call_site"`
 	}
 	if jsonv2.Unmarshal(fields.Attempt, &wire, jsonv2.RejectUnknownMembers(true)) != nil ||
 		wire.Image == "" || wire.Task == "" || !ValidAttemptTimeoutMS(wire.TimeoutMS) {
@@ -231,14 +234,28 @@ func decodeAttemptRun(fields controlFields) (ControlRequest, bool) {
 	req := AttemptRunRequest{Image: wire.Image, Task: wire.Task, TimeoutMS: wire.TimeoutMS}
 	if wire.Task == AttemptTaskComplete {
 		if len(wire.Role)+len(wire.Lang) != 0 || jsonv2.Unmarshal(wire.Prompt, &req.Prompt) != nil ||
-			req.Prompt == nil || !leaf.ValidCompletionPrompt(*req.Prompt) {
+			req.Prompt == nil || !leaf.ValidCompletionPrompt(*req.Prompt) ||
+			!decodeAttemptCallSite(wire.CallSite, &req) {
 			return ControlRequest{}, false
 		}
-	} else if len(wire.Prompt) != 0 || !decodeOptionalField(wire.Role, &req.Role) ||
+	} else if len(wire.Prompt)+len(wire.CallSite) != 0 || !decodeOptionalField(wire.Role, &req.Role) ||
 		!decodeOptionalField(wire.Lang, &req.Lang) {
 		return ControlRequest{}, false
 	}
 	return ControlRequest{Version: fields.Version, Op: fields.Op, Attempt: &req}, true
+}
+
+// decodeAttemptCallSite accepts an absent call site or one valid call site object.
+func decodeAttemptCallSite(value jsontext.Value, req *AttemptRunRequest) bool {
+	if len(value) == 0 {
+		return true
+	}
+	site, err := attempt.DecodeCallSite(value)
+	if err != nil {
+		return false
+	}
+	req.CallSite = &site
+	return true
 }
 
 func decodeOptionalField[T any](value jsontext.Value, dest *T) bool {

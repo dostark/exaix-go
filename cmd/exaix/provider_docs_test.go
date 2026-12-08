@@ -75,18 +75,11 @@ func assertGuideExamplesDecode(t *testing.T, guide string) {
 		if err != nil {
 			t.Fatalf("guide example does not decode: %v\n%s", err, match[1])
 		}
-		route, err := l0.ResolveCompatibleRoute(cfg.AI)
-		if err != nil {
-			t.Fatalf("guide example has no route: %v\n%s", err, match[1])
+		if cfg.AI != nil && cfg.AI.Provider == string(leaf.ProviderMock) {
+			assertGuideMockExample(t, cfg, match[1])
+			continue
 		}
-		registered := false
-		for _, destination := range cfg.Security.Egress.Destinations {
-			registered = registered || destination.Origin == route.Origin
-		}
-		if !registered || len(cfg.System.AllowNet) == 0 {
-			t.Errorf("guide example for %s does not register and allow its origin %s", route.Profile, route.Origin)
-		}
-		profiles[route.Profile] = true
+		profiles[assertGuideRemoteExample(t, cfg, match[1])] = true
 	}
 	for _, want := range []schemas.CompatibleChatProfile{
 		schemas.CompatibleProfileLocalTest, schemas.CompatibleProfileDeepSeek,
@@ -94,6 +87,34 @@ func assertGuideExamplesDecode(t *testing.T, guide string) {
 		if !profiles[want] {
 			t.Errorf("guide has no decoding example for profile %s", want)
 		}
+	}
+}
+
+// assertGuideRemoteExample checks that a remote example registers and allows its origin, and returns its profile.
+func assertGuideRemoteExample(t *testing.T, cfg schemas.Config, example string) schemas.CompatibleChatProfile {
+	t.Helper()
+	route, err := l0.ResolveCompatibleRoute(cfg.AI)
+	if err != nil {
+		t.Fatalf("guide example has no route: %v\n%s", err, example)
+	}
+	registered := false
+	for _, destination := range cfg.Security.Egress.Destinations {
+		registered = registered || destination.Origin == route.Origin
+	}
+	if !registered || len(cfg.System.AllowNet) == 0 {
+		t.Errorf("guide example for %s does not register and allow its origin %s", route.Profile, route.Origin)
+	}
+	return route.Profile
+}
+
+// assertGuideMockExample checks that a mock example selects the recorded mock and opens no egress.
+func assertGuideMockExample(t *testing.T, cfg schemas.Config, example string) {
+	t.Helper()
+	selection, err := l0.ResolveProviderSelection(cfg.AI, l0.SelectionEnv{})
+	if err != nil || selection.Provider != leaf.ProviderMock ||
+		selection.EffectiveMockStrategy() != leaf.MockStrategyRecorded ||
+		len(cfg.Security.Egress.Destinations)+len(cfg.System.AllowNet) != 0 {
+		t.Errorf("guide mock example = %+v, %v\n%s", selection, err, example)
 	}
 }
 

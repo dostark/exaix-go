@@ -93,10 +93,15 @@ exactl daemon status --config ./exa.config.toml -o json
 ```
 
 Text output prints `Status: Running ✓`, `Status: Starting`, `Status: Stopping`, or
-`Status: Stopped ✗`, followed by `PID`, `Uptime`, `Instance`, `Config`, `Profile`, and
-`Capabilities` (`-` when absent). JSON output uses two-space indent with no HTML escaping and
+`Status: Stopped ✗`, followed by `PID`, `Uptime`, `Instance`, `Config`, `Profile`,
+`Capabilities` and `Provider` (`-` when absent). JSON output uses two-space indent with no HTML escaping and
 returns `status` (`running`, `starting`, `stopping`, or `stopped`), `pid`, `uptime`,
-`instance_id`, `config_generation`, `profile`, and `capabilities`.
+`instance_id`, `config_generation`, `profile`, `capabilities`, `provider` and `provider_source`.
+
+`provider` names the provider that the daemon selected at startup, for example `mock`.
+`provider_source` is `env` when `EXA_LLM_PROVIDER` selected it and `config` otherwise. The
+text line shows both, for example `Provider: mock (env)`. Both are `null` when no daemon runs.
+`provider_egress` reports only the remote egress path, so a mock selection keeps it `unavailable`.
 
 When no daemon is running or the runtime directory is absent, `status` prints `Stopped ✗` and
 exits `0` without creating the runtime directory.
