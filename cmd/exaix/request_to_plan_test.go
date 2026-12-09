@@ -64,6 +64,11 @@ type planDaemon struct {
 
 func startPlanDaemon(t *testing.T) planDaemon {
 	t.Helper()
+	return startPlanDaemonAt(t, shortTempDir(t))
+}
+
+func startPlanDaemonAt(t *testing.T, root string) planDaemon {
+	t.Helper()
 	binary := buildFakeOCIBinary(t)
 	dir := filepath.Dir(binary)
 	for name, data := range map[string]string{
@@ -73,7 +78,6 @@ func startPlanDaemon(t *testing.T) planDaemon {
 			t.Fatal(err)
 		}
 	}
-	root := shortTempDir(t)
 	writePlanBlueprint(t, root, leaf.DefaultAgentRole)
 	config := fmt.Sprintf(`[system]
 root = "."

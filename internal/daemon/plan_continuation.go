@@ -24,8 +24,20 @@ const (
 	RecordRunGateSkipped = "run.gate_skipped"
 	// RecordPlanViewWritten is the log record of one rendered plan view.
 	RecordPlanViewWritten = "plan.view.written"
-	fieldPlanDigest       = "plan_digest"
-	fieldGate             = "gate"
+	// RecordRunValidationRetry is the log record of one rejected plan reply.
+	RecordRunValidationRetry = "run.validation_retry"
+	// RecordRunParked is the log record of one parked run.
+	RecordRunParked = "run.parked"
+	// RecordRunFailed is the log record of one failed run.
+	RecordRunFailed = "run.failed"
+	// DefaultMaxPlanValidationRetries bounds the plan-validation retries after the first reply.
+	DefaultMaxPlanValidationRetries = 2
+	fieldPlanDigest                 = "plan_digest"
+	fieldGate                       = "gate"
+	fieldAttemptIndex               = "attempt"
+	fieldEscalationID               = "escalation_id"
+	fieldEscalationKind             = "kind"
+	reasonPortalBindingMissing      = "portal_binding_missing"
 )
 
 // PlanAttemptSpec is one controller-internal planning attempt.
@@ -86,6 +98,7 @@ type PlanContinuationConfig struct {
 	QualityGateEnabled     bool
 	PlanningToolsEnabled   bool
 	IncludeReasoning       bool
+	PolicyRevision         string
 	Clock                  func() time.Time
 	NewID                  func() (string, error)
 	Logger                 *slog.Logger
@@ -128,33 +141,25 @@ func (c *PlanContinuation) ContinueAdmitted(ctx context.Context, admitted Admitt
 	}
 	c.journalSkips(ctx, admitted)
 	if parsed.Frontmatter.Portal != nil && *parsed.Frontmatter.Portal != "" {
-		c.append(ctx, EventRequestSkipped, admitted, map[string]any{fieldReasonCode: "portal_binding_missing"})
-		return nil
+		return c.parkRun(ctx, admitted, reasonPortalBindingMissing, leaf.EscalationKindAccessDenied)
 	}
 	loaded, err := l1.LoadBlueprint(ctx, c.cfg.Blueprints, run.Agent.Blueprint, c.cfg.Model)
 	if err != nil {
 		c.append(ctx, EventBlueprintNotFound, admitted, map[string]any{"role": run.Agent.Blueprint})
-		return err
+		return c.failRun(ctx, admitted, "blueprint_not_found")
 	}
 	prompt, err := c.buildPrompt(ctx, request, run, loaded, parsed)
 	if err != nil {
-		return err
+		return c.failRun(ctx, admitted, "prompt_budget_exceeded")
 	}
-	result, err := c.cfg.Attempts.RunPlanAttempt(ctx, PlanAttemptSpec{
-		RunID: admitted.RunID, TraceID: admitted.TraceID, Role: run.Agent.Blueprint,
-		Image: c.cfg.Image, Prompt: prompt, Classification: leaf.DataClassificationInternal,
-	})
+	outcome, err := c.planWithRetries(ctx, admitted, run, prompt)
 	if err != nil {
 		return err
 	}
-	if result.Category != AttemptCategoryCompleted {
-		return errors.New("plan attempt did not complete: " + result.Reason)
+	if !outcome.planned {
+		return nil
 	}
-	envelope := l0.ExtractXMLTags(string(result.Reply))
-	plan, err := l0.ParsePlanReply(envelope.Content)
-	if err != nil {
-		return err
-	}
+	envelope, plan := outcome.envelope, outcome.plan
 	c.append(ctx, EventPlanValidationSuccess, admitted, map[string]any{})
 	digest, err := c.publishPlan(ctx, admitted, plan)
 	if err != nil {
@@ -174,6 +179,249 @@ func (c *PlanContinuation) ContinueAdmitted(ctx context.Context, admitted Admitt
 	c.append(ctx, EventPlanCreated, admitted, map[string]any{fieldPlanDigest: digest})
 	c.append(ctx, EventRequestPlanned, admitted, map[string]any{fieldPlanDigest: digest})
 	return nil
+}
+
+// planOutcome carries one parsed plan and its reply envelope.
+type planOutcome struct {
+	envelope l0.ParsedReplyEnvelope
+	plan     schemas.Plan
+	planned  bool
+}
+
+// planWithRetries parses replies up to DefaultMaxPlanValidationRetries times after the first reply.
+// A terminal failure or park already committed the run state and returns a zero outcome with no error.
+func (c *PlanContinuation) planWithRetries(
+	ctx context.Context, admitted AdmittedIngress, run schemas.Run, basePrompt string,
+) (planOutcome, error) {
+	prompt := basePrompt
+	retries := 0
+	for attempt := 1; ; attempt++ {
+		result, err := c.cfg.Attempts.RunPlanAttempt(ctx, PlanAttemptSpec{
+			RunID: admitted.RunID, TraceID: admitted.TraceID, Role: run.Agent.Blueprint,
+			Image: c.cfg.Image, Prompt: prompt, Classification: leaf.DataClassificationInternal,
+		})
+		if err != nil {
+			return c.handleAttemptError(ctx, admitted, err)
+		}
+		if stopped, stopErr := c.stopForAttemptResult(ctx, admitted, result); stopped {
+			return planOutcome{}, stopErr
+		}
+		outcome, parseErr := parsePlanOutcome(result)
+		if parseErr == nil {
+			return outcome, nil
+		}
+		validationErr, ok := errors.AsType[*l0.PlanValidationError](parseErr)
+		if !ok {
+			return planOutcome{}, c.failRun(ctx, admitted, "plan_validation_failed")
+		}
+		c.recordRetry(ctx, admitted, attempt, validationErr.Message)
+		if retries >= DefaultMaxPlanValidationRetries {
+			return planOutcome{}, c.failRunWith(ctx, admitted, "plan_validation_failed", EventPlanValidationFailed)
+		}
+		prompt = l0.BuildPlanValidationFeedbackPrompt(basePrompt, validationErr.Message, outcome.envelope.Content)
+		retries++
+	}
+}
+
+func parsePlanOutcome(result PlanAttemptResult) (planOutcome, error) {
+	envelope := l0.ExtractXMLTags(string(result.Reply))
+	plan, err := l0.ParsePlanReply(envelope.Content)
+	if err != nil {
+		return planOutcome{envelope: envelope}, err
+	}
+	return planOutcome{envelope: envelope, plan: plan, planned: true}, nil
+}
+
+func (c *PlanContinuation) handleAttemptError(
+	ctx context.Context, admitted AdmittedIngress, _ error,
+) (planOutcome, error) {
+	if ctx.Err() != nil {
+		return planOutcome{}, ctx.Err()
+	}
+	return planOutcome{}, c.failRun(ctx, admitted, "attempt_failed")
+}
+
+func (c *PlanContinuation) stopForAttemptResult(
+	ctx context.Context, admitted AdmittedIngress, result PlanAttemptResult,
+) (bool, error) {
+	if result.Category == AttemptCategoryCompleted {
+		return false, nil
+	}
+	if ctx.Err() != nil || result.Category == AttemptCategoryCancelled {
+		return true, ctx.Err()
+	}
+	if kind, park := planningParkKind(result.Reason); park {
+		return true, c.parkRun(ctx, admitted, result.Reason, kind)
+	}
+	return true, c.failRun(ctx, admitted, failureReason(result))
+}
+
+func (c *PlanContinuation) recordRetry(ctx context.Context, admitted AdmittedIngress, attempt int, reason string) {
+	c.append(ctx, EventPlanValidationRetry, admitted, map[string]any{
+		fieldAttemptIndex: attempt, fieldReasonCode: reason,
+	})
+	c.cfg.Logger.Warn(RecordRunValidationRetry, fieldRunID, string(admitted.RunID),
+		fieldAttemptIndex, attempt, fieldReasonCode, reason)
+}
+
+func planningParkKind(reason string) (leaf.EscalationKind, bool) {
+	switch reason {
+	case leaf.CostBudgetReasonExceeded, leaf.CostBudgetReasonPricingUnavailable:
+		return leaf.EscalationKindBudgetExceeded, true
+	case string(leaf.ProviderDestinationUnregistered), string(leaf.ProviderClassificationDenied),
+		reasonPortalBindingMissing, "portal_binding_stale":
+		return leaf.EscalationKindAccessDenied, true
+	default:
+		return "", false
+	}
+}
+
+func failureReason(result PlanAttemptResult) string {
+	if result.Reason == "" {
+		return "attempt_failed"
+	}
+	return result.Reason
+}
+
+func (c *PlanContinuation) failRun(ctx context.Context, admitted AdmittedIngress, reason string) error {
+	return c.failRunWith(ctx, admitted, reason)
+}
+
+func (c *PlanContinuation) failRunWith(
+	ctx context.Context, admitted AdmittedIngress, reason string, extraEvents ...string,
+) error {
+	digest := PlanReplyDigest(admitted.RunJSON)
+	_, err := c.cfg.Journal.WithWriteTx(ctx, func(tx l1.JournalTx) error {
+		events, err := tx.RunEvents(admitted.RunID)
+		if err != nil {
+			return err
+		}
+		event, err := l0.TransitionRunState(admitted.RunID, digest, events, leaf.RunStateFailed)
+		if err != nil {
+			return err
+		}
+		entry := l1.FactoryJournalEntry{
+			Envelope: l1.JournalEnvelope{
+				ID: c.newID(), TraceID: admitted.TraceID, Actor: daemonActor, Timestamp: c.cfg.Clock(),
+			},
+			Event: event,
+		}
+		if err := tx.AppendFactoryEvents(admitted.RunID, []l1.FactoryJournalEntry{entry}); err != nil {
+			return err
+		}
+		inputs := []l1.JournalInput{c.journalRow(admitted, EventRequestFailed, map[string]any{
+			fieldReasonCode: reason,
+		})}
+		for _, extra := range extraEvents {
+			inputs = append(inputs, c.journalRow(admitted, extra, map[string]any{fieldReasonCode: reason}))
+		}
+		return tx.AppendInputs(inputs)
+	})
+	if err != nil {
+		c.cfg.Logger.Error(RecordRunFailed, fieldRunID, string(admitted.RunID), fieldReasonCode, reason)
+		return err
+	}
+	c.cfg.Logger.Error(RecordRunFailed, fieldRunID, string(admitted.RunID), fieldReasonCode, reason)
+	return nil
+}
+
+func (c *PlanContinuation) parkRun(
+	ctx context.Context, admitted AdmittedIngress, reason string, kind leaf.EscalationKind,
+) error {
+	events, err := c.runEvents(ctx, admitted.RunID)
+	if err != nil {
+		return err
+	}
+	escalationID := c.newID()
+	decisionID := c.newID()
+	raw := encodeEscalation(admitted.RunID, escalationID, kind, reason)
+	runDir, err := c.cfg.Runs(admitted.RunID)
+	if err != nil {
+		return c.failRun(ctx, admitted, "park_failed")
+	}
+	result, err := runDir.ParkForEscalation(ctx, PlanReplyDigest(admitted.RunJSON), events, raw,
+		leaf.DecisionID(decisionID), c.policyRevision())
+	if err != nil {
+		return c.failRun(ctx, admitted, "park_failed")
+	}
+	_, err = c.cfg.Journal.WithWriteTx(ctx, func(tx l1.JournalTx) error {
+		entry := l1.FactoryJournalEntry{
+			Envelope: l1.JournalEnvelope{
+				ID: c.newID(), TraceID: admitted.TraceID, Actor: daemonActor, Timestamp: c.cfg.Clock(),
+			},
+			Event: result.RunEvent,
+		}
+		if appendErr := tx.AppendFactoryEvents(admitted.RunID, []l1.FactoryJournalEntry{entry}); appendErr != nil {
+			return appendErr
+		}
+		if result.Security == nil {
+			return nil
+		}
+		input, inputErr := l1.SecurityJournalInput(*result.Security)
+		if inputErr != nil {
+			return inputErr
+		}
+		input.ID, input.TraceID = c.newID(), admitted.TraceID
+		input.Actor, input.Timestamp = daemonActor, c.cfg.Clock()
+		return tx.AppendInputs([]l1.JournalInput{input})
+	})
+	if err != nil {
+		c.cfg.Logger.Error(RecordRunFailed, fieldRunID, string(admitted.RunID), fieldReasonCode, reason)
+		return err
+	}
+	c.cfg.Logger.Warn(RecordRunParked, fieldRunID, string(admitted.RunID),
+		fieldEscalationID, escalationID, fieldEscalationKind, string(kind), fieldReasonCode, reason)
+	return nil
+}
+
+func (c *PlanContinuation) runEvents(
+	ctx context.Context, runID leaf.RunID,
+) ([]schemas.FactoryEvent, error) {
+	var events []schemas.FactoryEvent
+	_, err := c.cfg.Journal.WithWriteTx(ctx, func(tx l1.JournalTx) error {
+		found, err := tx.RunEvents(runID)
+		if err != nil {
+			return err
+		}
+		events = found
+		return nil
+	})
+	return events, err
+}
+
+func (c *PlanContinuation) policyRevision() string {
+	if c.cfg.PolicyRevision == "" {
+		return "config-generation-unavailable"
+	}
+	return c.cfg.PolicyRevision
+}
+
+func encodeEscalation(
+	runID leaf.RunID, escalationID string, kind leaf.EscalationKind, reason string,
+) []byte {
+	raw, _ := json.Marshal(map[string]any{
+		"schema_version":    1,
+		"escalation_id":     escalationID,
+		"run_id":            string(runID),
+		fieldEscalationKind: string(kind),
+		"required_decision": map[string]any{
+			"gate": string(leaf.DecisionGatePlan),
+		},
+		"context":  reason,
+		"options":  []string{},
+		"not_done": []string{},
+	})
+	return raw
+}
+
+func (c *PlanContinuation) journalRow(
+	admitted AdmittedIngress, action string, payload map[string]any,
+) l1.JournalInput {
+	encoded, _ := json.Marshal(payload)
+	return l1.JournalInput{
+		ID: c.newID(), TraceID: admitted.TraceID, Actor: daemonActor, ActionType: action,
+		Payload: encoded, Timestamp: c.cfg.Clock(),
+	}
 }
 
 func (c *PlanContinuation) readParsedRequest(ctx context.Context, name string) (l0.ParsedRequestFile, error) {

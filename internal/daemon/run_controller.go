@@ -49,6 +49,12 @@ const (
 	EventPlanValidationSuccess = "plan.validation.success"
 	// EventPlanParsed records a parsed plan.
 	EventPlanParsed = "plan.parsed"
+	// EventPlanValidationRetry records one rejected plan reply and its retry.
+	EventPlanValidationRetry = "plan.validation.retry"
+	// EventPlanValidationFailed records an exhausted plan-validation retry loop.
+	EventPlanValidationFailed = "plan.validation.failed"
+	// EventRequestFailed records a run that failed before a plan.
+	EventRequestFailed = "request.failed"
 	// EventPlanCreated records a stored plan and its rendered view.
 	EventPlanCreated = "plan.created"
 	// EventRequestPlanned records a completed planning half.
@@ -79,6 +85,7 @@ var errDuplicateIngress = errors.New("duplicate_ingress")
 // RequestController receives one detected request file.
 type RequestController interface {
 	Start(ctx context.Context)
+	Reconcile(ctx context.Context) error
 	HandleDetected(ctx context.Context, name string) error
 }
 
@@ -103,6 +110,7 @@ type AdmittedIngress struct {
 // RequestFileStore reads one watched request file through a scoped root.
 type RequestFileStore interface {
 	ReadRequestFile(ctx context.Context, name string) ([]byte, error)
+	ListRequestFiles(ctx context.Context) ([]string, error)
 }
 
 // RunJournal is the journal contract of the run controller.
@@ -157,6 +165,21 @@ func (c *RunController) Start(ctx context.Context) {
 	c.once.Do(func() { go c.run(ctx) })
 }
 
+// Reconcile enqueues the regular request files already present at startup.
+// Admission deduplicates an overlapping live detection by its committed ingress key.
+func (c *RunController) Reconcile(ctx context.Context) error {
+	names, err := c.cfg.Files.ListRequestFiles(ctx)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if err := c.HandleDetected(ctx, name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (c *RunController) run(ctx context.Context) {
 	for {
 		select {
@@ -192,10 +215,6 @@ func (c *RunController) process(ctx context.Context, name string) {
 	}
 	for _, warning := range parsed.Warnings {
 		c.append(ctx, warning, name, runPayload("", warning))
-	}
-	if parsed.Frontmatter.Portal != nil && *parsed.Frontmatter.Portal != "" {
-		c.refuse(ctx, name, parsed.Frontmatter.TraceID, EventRequestSkipped, "portal_binding_missing")
-		return
 	}
 	facts := l0.LocalIngressFacts{
 		TenantID: c.cfg.TenantID, PrincipalID: c.cfg.PrincipalID, AdapterID: c.cfg.AdapterID,
@@ -330,7 +349,7 @@ func (c *RunController) refuse(ctx context.Context, name, traceID, event, reason
 }
 
 func (c *RunController) append(ctx context.Context, event, name string, payload map[string]any) {
-	row, err := c.row("", event, name, payload)
+	row, err := c.row(appendTrace(payload, name), event, name, payload)
 	if err != nil {
 		return
 	}
@@ -338,6 +357,17 @@ func (c *RunController) append(ctx context.Context, event, name string, payload 
 	if err != nil {
 		c.cfg.Logger.Error(recordRunRefused, fieldReasonCode, "audit_unavailable", "event", event)
 	}
+}
+
+// appendTrace keeps the request or run trace on a refusal row; a pre-admission warning uses the file name.
+func appendTrace(payload map[string]any, fallback string) string {
+	if trace, ok := payload[fieldTraceIDValue].(string); ok && trace != "" {
+		return trace
+	}
+	if runID, ok := payload[fieldRunID].(string); ok && runID != "" {
+		return runID
+	}
+	return fallback
 }
 
 func (c *RunController) row(traceID, event, target string, payload map[string]any) (l1.JournalInput, error) {

@@ -10,6 +10,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
@@ -30,6 +32,7 @@ const (
 	planningViewTempByte   = 8
 	planningRequestLimit   = 4 << 20
 	planningRunsGeneration = 1
+	requestMarkdownSuffix  = ".md"
 )
 
 // daemonPlanning is the assembled admission and planning wiring.
@@ -102,6 +105,7 @@ func openDaemonPlanning(
 		RequestAnalysisEnabled: startup.Config.RequestAnalysis.Enabled,
 		QualityGateEnabled:     startup.Config.QualityGate.Enabled,
 		PlanningToolsEnabled:   startup.Config.Planning.ToolsEnabled,
+		PolicyRevision:         startup.Generation,
 		Clock:                  time.Now, NewID: newUUIDv4, Logger: logger,
 	})
 	if err != nil {
@@ -184,24 +188,38 @@ type daemonPlanAttempts struct {
 }
 
 // RunPlanAttempt runs one plan task under the configured image.
+// It waits for the coordinator slot so a busy dispatch never consumes a validation retry.
 func (r daemonPlanAttempts) RunPlanAttempt(
 	ctx context.Context, spec daemon.PlanAttemptSpec,
 ) (daemon.PlanAttemptResult, error) {
 	prompt := spec.Prompt
-	response := r.coordinator.Run(ctx, daemon.AttemptRunRequest{
-		Image: spec.Image, Task: daemon.AttemptTaskPlan, Role: spec.Role,
-		Lang: attempt.AttemptLanguage(spec.Lang), Prompt: &prompt,
-		Classification: spec.Classification, TraceID: spec.TraceID,
-	})
+	for {
+		response := r.coordinator.Run(ctx, daemon.AttemptRunRequest{
+			Image: spec.Image, Task: daemon.AttemptTaskPlan, Role: spec.Role,
+			Lang: attempt.AttemptLanguage(spec.Lang), Prompt: &prompt,
+			Classification: spec.Classification, TraceID: spec.TraceID,
+		})
+		if response.Category != daemon.AttemptCategoryRefused || response.Reason != daemon.AttemptReasonBusy {
+			return planAttemptResult(response), nil
+		}
+		if !r.coordinator.WaitForSlot(ctx) {
+			return daemon.PlanAttemptResult{
+				Category: daemon.AttemptCategoryCancelled, Reason: string(leaf.ProviderCancelled),
+			}, ctx.Err()
+		}
+	}
+}
+
+func planAttemptResult(response daemon.AttemptRunResponse) daemon.PlanAttemptResult {
 	result := daemon.PlanAttemptResult{
 		AttemptID: response.AttemptID, Category: response.Category, Reason: response.Reason,
 	}
 	if response.Completion == nil {
-		return result, nil
+		return result
 	}
 	result.Reply = []byte(response.Completion.Content)
 	result.ReplySHA = daemon.PlanReplyDigest(result.Reply)
-	return result, nil
+	return result
 }
 
 // daemonPlanSkills loads the selected skill files into a planning context.
@@ -277,6 +295,32 @@ func (f daemonRequestFiles) ReadRequestFile(_ context.Context, name string) ([]b
 		return nil, errors.New("request file too large")
 	}
 	return data, nil
+}
+
+// ListRequestFiles returns the regular Markdown files below the request root.
+func (f daemonRequestFiles) ListRequestFiles(_ context.Context) ([]string, error) {
+	root, err := os.OpenRoot(f.requestsRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	dir, err := root.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = dir.Close() }()
+	entries, err := dir.ReadDir(-1)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.Type().IsRegular() && strings.HasSuffix(entry.Name(), requestMarkdownSuffix) {
+			names = append(names, entry.Name())
+		}
+	}
+	slices.Sort(names)
+	return names, nil
 }
 
 // WritePlanView writes the rendered view atomically below the plans root.

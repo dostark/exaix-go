@@ -181,6 +181,8 @@ func (f requestFiles) ReadRequestFile(context.Context, string) ([]byte, error) {
 	return []byte(f.raw), nil
 }
 
+func (requestFiles) ListRequestFiles(context.Context) ([]string, error) { return nil, nil }
+
 type continuationSpy struct {
 	admitted chan daemon.AdmittedIngress
 }

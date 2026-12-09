@@ -305,6 +305,18 @@ func (c *AttemptCoordinator) inFlight() bool {
 	return len(c.slots) > 0
 }
 
+// WaitForSlot blocks until one attempt slot is free or the context is cancelled.
+// It reserves and immediately releases the slot so a queued internal attempt can retry.
+func (c *AttemptCoordinator) WaitForSlot(ctx context.Context) bool {
+	select {
+	case c.slots <- struct{}{}:
+		<-c.slots
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
 // attemptRun carries the identity and the trace of one Run call.
 type attemptRun struct {
 	req       AttemptRunRequest

@@ -472,6 +472,10 @@ func (s *service) startWatcher(ctx context.Context) (<-chan error, context.Cance
 	watchCtx, cancel := context.WithCancel(ctx)
 	if s.startup.RequestController != nil {
 		s.startup.RequestController.Start(watchCtx)
+		if err := s.startup.RequestController.Reconcile(watchCtx); err != nil {
+			cancel()
+			return nil, func() {}, err
+		}
 	}
 	errCh := make(chan error, 1)
 	go func() {
