@@ -43,6 +43,8 @@ func TestDecodeControlRequestPortalFields(t *testing.T) {
 		"duplicate path":   strings.TrimSuffix(read, "}") + `,"path":"another"}`,
 		"incorrect case":   strings.Replace(read, `"portal"`, `"Portal"`, 1),
 		"status with path": `{"v":1,"op":"status","path":null}`,
+		"status instance":  `{"v":1,"op":"status","instance_id":null}`,
+		"status with body": `{"v":1,"op":"status","request":null}`,
 		"stop with portal": `{"v":1,"op":"stop","instance_id":"one","portal":"docs"}`,
 		"trailing JSON":    read + " {}",
 	}

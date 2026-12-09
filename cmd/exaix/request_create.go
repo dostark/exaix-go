@@ -145,8 +145,8 @@ func runRequestCreate(args []string, stdout, stderr io.Writer) int {
 		return writeLine(stderr, requestErrorPrefix+requestFileReason(err), exitFailure)
 	}
 	var outcome string
-	if opts.portal != "" {
-		outcome, err = submitPreparedRequest(opts.portal, prepared, traceID, dirs)
+	if merged.portal != "" {
+		outcome, err = submitPreparedRequest(merged.portal, prepared, traceID, dirs)
 	} else {
 		outcome, err = publishPreparedRequest(dirs.requests, prepared.filename, prepared.content, traceID)
 	}

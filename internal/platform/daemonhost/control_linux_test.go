@@ -3,7 +3,6 @@
 package daemonhost
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -89,6 +88,9 @@ func (h portalControlStub) HandleControl(ctx context.Context, req daemon.Control
 		deadline, ok := ctx.Deadline()
 		resp.OK = req.Peer.UID == h.uid && ok && time.Until(deadline) <= daemon.PortalControlDeadline
 		resp.TraceID = "read"
+	case daemon.ControlOpRequestSubmit:
+		deadline, ok := ctx.Deadline()
+		resp.OK = req.Peer.UID == h.uid && ok && time.Until(deadline) <= daemon.PortalControlDeadline
 	}
 	return resp
 }
@@ -360,22 +362,26 @@ func TestRequestSubmitFrameLimit(t *testing.T) {
 		t.Fatal("request.submit changed another operation limit")
 	}
 
-	server, client := net.Pipe()
-	defer func() { _ = server.Close() }()
-	defer func() { _ = client.Close() }()
-	line := append(bytes.Repeat([]byte("a"), maxRequestSubmitBytes-1), '\n')
-	go func() { _, _ = server.Write(line) }()
-	if got, ok := readControlLine(client, maxRequestSubmitBytes); !ok || len(got) != maxRequestSubmitBytes {
-		t.Fatalf("owner frame at the limit = %d bytes, ok=%t", len(got), ok)
+	submit.Version, submit.Portal = daemon.ControlProtocolVersion, "docs"
+	submit.RequestName, submit.TraceID = "request-aaaaaaaa.md", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	submit.Request = []byte("Review the docs.")
+	submit.FileSHA256 = string(daemon.PlanReplyDigest(submit.Request))
+	raw, err := json.Marshal(submit)
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	server, client = net.Pipe()
-	defer func() { _ = server.Close() }()
-	defer func() { _ = client.Close() }()
-	huge := append(bytes.Repeat([]byte("a"), maxRequestSubmitBytes), '\n')
-	go func() { _, _ = server.Write(huge) }()
-	if _, ok := readControlLine(client, maxRequestSubmitBytes); ok {
-		t.Fatal("limit + 1 was accepted")
+	line := string(raw) + strings.Repeat(" ", maxRequestSubmitBytes-1-len(raw))
+	owner := servePortalControlTest(t, false)
+	if resp := exchangePortalControlLine(t, owner, line); !resp.OK {
+		t.Fatalf("owner frame at the limit = %+v", resp)
+	}
+	if resp := exchangePortalControlLine(t, owner, line+" "); resp.OK || resp.Reason != daemon.ControlReasonBadRequest {
+		t.Fatalf("frame above the limit = %+v", resp)
+	}
+	foreign := servePortalControlTest(t, true)
+	if resp := exchangePortalControlLine(t, foreign, string(raw)); resp.OK ||
+		resp.Reason != daemon.ControlReasonUnauthorized {
+		t.Fatalf("foreign peer response = %+v", resp)
 	}
 }
 

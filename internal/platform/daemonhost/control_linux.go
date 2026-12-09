@@ -169,7 +169,7 @@ func (e *Endpoint) handleConn(ctx context.Context, conn *net.UnixConn, handler d
 		writeControlBadRequest(conn)
 		return
 	}
-	if daemon.IsPortalControlOp(req.Op) {
+	if daemon.IsPortalControlOp(req.Op) || req.Op == daemon.ControlOpRequestSubmit {
 		portalCtx, cancel := context.WithTimeout(ctx, daemon.PortalControlDeadline)
 		defer cancel()
 		resp := handler.HandleControl(portalCtx, req)

@@ -10,6 +10,8 @@ exactl request create --file request.md --agent default --portal docs
 
 A new invocation mints a UUIDv4 trace. Reusing `--trace-id` makes the call idempotent: identical bytes return `unchanged`, different bytes return `request_conflict`, and an occupied name from another trace returns `request_filename_collision`. A new file is published without replacing an existing name.
 
+A portal set by `--portal` or by input frontmatter requires a running daemon. The daemon records the binding before it publishes the file. If publication fails after that record, retry the same input with the same trace ID to publish the original request.
+
 ```markdown
 ---
 trace_id: "11111111-1111-4111-8111-111111111111"
