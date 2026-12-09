@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -58,5 +59,51 @@ func TestMergeSubject(t *testing.T) {
 	message := strings.Replace(validMessage, "feat(tooling): add the commit validator", "Merge branch 'main'", 1)
 	if err := validate([]byte(message), 1); err != nil {
 		t.Fatalf("merge message rejected: %v", err)
+	}
+}
+
+// gitFixture runs git in dir with a fixed identity and no user configuration.
+func gitFixture(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	full := append([]string{"-C", dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+		"-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"}, args...)
+	// #nosec G204 -- The test passes fixed git arguments.
+	command := exec.CommandContext(t.Context(), "git", full...)
+	command.Env = append(command.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, output)
+	}
+	return strings.TrimSpace(string(output))
+}
+
+// mergedRepository returns a repository whose main branch ends in a pull-request merge commit, and the base commit.
+func mergedRepository(t *testing.T, branchMessage string) (dir, base string) {
+	t.Helper()
+	dir = t.TempDir()
+	gitFixture(t, dir, "init", "-q")
+	gitFixture(t, dir, "commit", "-q", "--allow-empty", "-m", validMessage)
+	base = gitFixture(t, dir, "rev-parse", "HEAD")
+	gitFixture(t, dir, "switch", "-q", "-c", "topic")
+	gitFixture(t, dir, "commit", "-q", "--allow-empty", "-m", branchMessage)
+	gitFixture(t, dir, "switch", "-q", "main")
+	gitFixture(t, dir, "merge", "-q", "--no-ff", "-m", "Merge pull request #1 from owner/topic\n\nfeat: topic", "topic")
+	return dir, base
+}
+
+func TestRangeSkipsMergeCommits(t *testing.T) {
+	dir, base := mergedRepository(t, validMessage)
+	t.Chdir(dir)
+	if err := validateRange(base + "..HEAD"); err != nil {
+		t.Fatalf("range with a pull-request merge rejected: %v", err)
+	}
+}
+
+func TestRangeStillChecksMergedCommits(t *testing.T) {
+	dir, base := mergedRepository(t, "feat(tooling): no structured fields")
+	t.Chdir(dir)
+	err := validateRange(base + "..HEAD")
+	if err == nil || !strings.Contains(err.Error(), "missing what:") {
+		t.Fatalf("expected the merged commit to fail, got %v", err)
 	}
 }
