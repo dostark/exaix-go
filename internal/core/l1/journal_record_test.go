@@ -578,3 +578,27 @@ func TestEncodeSecurityRefusesARewrittenIdentity(t *testing.T) {
 		})
 	}
 }
+
+func TestSecurityJournalInputMatchesEncodedEvent(t *testing.T) {
+	wire := wireFixture(t, "factory.security.evaluated")
+	event, err := schemas.DecodeSecurityEvent([]byte(wire), schemas.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	activity, err := l1.EncodeSecurityJournalEvent(event, factoryEnvelope(), genesisHash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, err := l1.SecurityJournalInput(event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if input.ActionType != activity.ActionType || string(input.Payload) != activity.Payload {
+		t.Errorf("input = %q/%q, want %q/%q", input.ActionType, input.Payload, activity.ActionType, activity.Payload)
+	}
+	empty := event
+	empty.PolicyRevision = ""
+	if _, err := l1.SecurityJournalInput(empty); err == nil {
+		t.Fatal("an empty policy revision was accepted")
+	}
+}

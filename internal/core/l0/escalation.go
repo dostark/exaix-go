@@ -38,6 +38,38 @@ func escalationSecurity(kind leaf.EscalationKind) (outcome schemas.SecurityOutco
 	return "", "", false
 }
 
+// parksFromPlanning reports whether a kind may park a run that is still planning.
+func parksFromPlanning(kind leaf.EscalationKind) bool {
+	switch kind {
+	case leaf.EscalationKindAccessDenied, leaf.EscalationKindBudgetExceeded, leaf.EscalationKindBlocked:
+		return true
+	default:
+		return false
+	}
+}
+
+// raiseParkAllowed reports whether the current state may raise this park.
+func raiseParkAllowed(current leaf.RunState, kind leaf.EscalationKind) bool {
+	if kind.RequiresPlanning() {
+		return current == leaf.RunStatePlanning
+	}
+	if parksFromPlanning(kind) {
+		return true
+	}
+	return current != leaf.RunStatePlanning
+}
+
+// activeParkAllowed reports whether the recorded park origin fits the kind.
+func activeParkAllowed(from leaf.RunState, kind leaf.EscalationKind) bool {
+	if kind.RequiresPlanning() {
+		return from == leaf.RunStatePlanning
+	}
+	if parksFromPlanning(kind) {
+		return true
+	}
+	return from != leaf.RunStatePlanning
+}
+
 // RaiseEscalation builds a park event bound to the digest of the immutable escalation bytes.
 // The caller must publish those bytes before it releases the event.
 func RaiseEscalation(
@@ -64,7 +96,7 @@ func RaiseEscalation(
 	if err != nil {
 		return EscalationRaiseResult{}, err
 	}
-	if (current == leaf.RunStatePlanning) != request.Kind.RequiresPlanning() {
+	if !raiseParkAllowed(current, request.Kind) {
 		return EscalationRaiseResult{}, &RunTransitionError{From: current, To: leaf.RunStateParked}
 	}
 	event, err := transitionFrom(runID, runContentDigest, current, leaf.RunStateParked)
@@ -208,17 +240,18 @@ func ResolveEscalationAndResume(in ResumeInput) (ResumeResult, error) {
 	if err := validateResume(in); err != nil {
 		return ResumeResult{}, err
 	}
-	if err := validateResumePark(in); err != nil {
+	tip, err := validateResumePark(in)
+	if err != nil {
 		return ResumeResult{}, err
 	}
-	if in.Escalation.Kind.RequiresPlanning() &&
+	if tip.from == leaf.RunStatePlanning &&
 		!matchesVerifiedHuman(in.Decision.Approver, in.VerifiedPlanningApprover) {
 		policy := in.Policy
 		policy.DecisionRef = in.Decision.DecisionID
 		security := evalResult(policy, EvalOutcomeDenied, "planning reply requires an authorized human").Event
 		return ResumeResult{Blocked: true, Security: &security}, nil
 	}
-	target, err := resumeTarget(in)
+	target, err := resumeTarget(in, tip.from)
 	if err != nil {
 		return ResumeResult{}, err
 	}
@@ -255,32 +288,32 @@ func activePark(runID leaf.RunID, request schemas.Escalation, events []schemas.F
 	if tip.state != leaf.RunStateParked {
 		return runTip{}, ErrIllegalRunTransition
 	}
-	if (tip.from == leaf.RunStatePlanning) != request.Kind.RequiresPlanning() {
+	if !activeParkAllowed(tip.from, request.Kind) {
 		return runTip{}, ErrEscalationMismatch
 	}
 	return tip, nil
 }
 
-func validateResumePark(in ResumeInput) error {
+func validateResumePark(in ResumeInput) (runTip, error) {
 	tip, err := activePark(in.RunID, in.Escalation, in.Events)
 	if err != nil {
-		return err
+		return runTip{}, err
 	}
 	event := tip.event
 	if !in.Escalation.Kind.RequiresPlanning() && event.EscalationID.IsAbsent() && event.EscalationDigest.IsAbsent() {
-		return nil
+		return tip, nil
 	}
 	if event.EscalationID != schemas.Set(in.Escalation.EscalationID) ||
 		event.EscalationDigest != schemas.Set(in.EscalationContentDigest) {
-		return ErrEscalationMismatch
+		return runTip{}, ErrEscalationMismatch
 	}
-	return nil
+	return tip, nil
 }
 
-func resumeTarget(in ResumeInput) (leaf.RunState, error) {
+func resumeTarget(in ResumeInput, from leaf.RunState) (leaf.RunState, error) {
 	switch in.Decision.Outcome {
 	case leaf.DecisionOutcomeApproved:
-		if in.Escalation.Kind.RequiresPlanning() {
+		if from == leaf.RunStatePlanning {
 			return leaf.RunStatePlanning, nil
 		}
 		return leaf.RunStateExecuting, nil

@@ -276,6 +276,23 @@ func EncodeSecurityJournalEvent(
 	envelope JournalEnvelope,
 	prevHash string,
 ) (JournalActivity, error) {
+	payload, err := securityPayload(event)
+	if err != nil {
+		return JournalActivity{}, err
+	}
+	return EncodeJournalRecord(envelopeInput(envelope, JournalActionSecurityEvaluated, payload), prevHash)
+}
+
+// SecurityJournalInput builds the journal input for one security event. The caller supplies identity and time.
+func SecurityJournalInput(event schemas.SecurityEvent) (JournalInput, error) {
+	payload, err := securityPayload(event)
+	if err != nil {
+		return JournalInput{}, err
+	}
+	return JournalInput{ActionType: JournalActionSecurityEvaluated, Payload: payload}, nil
+}
+
+func securityPayload(event schemas.SecurityEvent) ([]byte, error) {
 	wire := securityWire{
 		Version: event.Version, DecisionRef: string(event.DecisionRef), PolicyRevision: event.PolicyRevision,
 		Outcome: string(event.Outcome), Cause: event.Cause,
@@ -285,18 +302,18 @@ func EncodeSecurityJournalEvent(
 	}
 	payload, err := marshalWire(wire)
 	if err != nil {
-		return JournalActivity{}, err
+		return nil, err
 	}
 	stored, err := schemas.DecodeSecurityEvent(payload, schemas.DefaultLimits())
 	if err != nil {
-		return JournalActivity{}, invalidJournal("security event fails its schema")
+		return nil, invalidJournal("security event fails its schema")
 	}
 	// The cause is free text. The references must be the ones that the release used.
 	if stored.DecisionRef != event.DecisionRef || stored.PolicyRevision != event.PolicyRevision ||
 		(event.EffectRef.IsSet() && stored.EffectRef.Value != event.EffectRef.Value) {
-		return JournalActivity{}, invalidJournal("security identity changes when it is stored")
+		return nil, invalidJournal("security identity changes when it is stored")
 	}
-	return EncodeJournalRecord(envelopeInput(envelope, JournalActionSecurityEvaluated, payload), prevHash)
+	return payload, nil
 }
 
 func envelopeInput(envelope JournalEnvelope, action string, payload []byte) JournalInput {

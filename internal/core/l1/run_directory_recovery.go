@@ -112,6 +112,7 @@ func (d *RunDirectory) recoverSlots(
 	slots := map[RunSlot]string{}
 	for _, kind := range []string{
 		RunSlotPlan, RunSlotSummary, RunSlotEvidence, RunSlotEscalation, RunSlotSpecification,
+		RunSlotRequest, RunSlotRun,
 	} {
 		names, err := d.listRunDir(ctx, store, runSlotPrefix+kind)
 		if err != nil {

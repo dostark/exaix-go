@@ -317,3 +317,35 @@ func TestSpecificationSlotPublishesImmutableRevisions(t *testing.T) {
 		}
 	}
 }
+
+func TestRunDirectoryPublishesRequestAndRunSlots(t *testing.T) {
+	dir := t.TempDir()
+	run := newRunDirectory(t, dir)
+	cases := []struct {
+		kind string
+		item string
+	}{
+		{l1.RunSlotRequest, "ingress"},
+		{l1.RunSlotRun, "definition"},
+	}
+	for _, test := range cases {
+		slot, err := l1.NewRunSlot(test.kind, test.item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		content := []byte(test.kind + " content")
+		first, err := run.PublishRunContent(t.Context(), slot, content)
+		if err != nil || first.Outcome != l1.RunPublishCreated {
+			t.Fatalf("%s first = %+v, %v", test.kind, first, err)
+		}
+		repeat, err := run.PublishRunContent(t.Context(), slot, content)
+		if err != nil || repeat.Outcome != l1.RunPublishUnchanged {
+			t.Fatalf("%s repeat = %+v, %v", test.kind, repeat, err)
+		}
+		if _, err = run.PublishRunContent(t.Context(), slot, []byte("different")); err == nil {
+			t.Fatalf("%s accepted different bytes", test.kind)
+		} else if category, detail := l1.DescribeRunError(err); detail != nil || category != l1.RunErrorConflict {
+			t.Fatalf("%s conflict = %q, %v", test.kind, category, detail)
+		}
+	}
+}

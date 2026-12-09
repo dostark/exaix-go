@@ -122,7 +122,7 @@ func TestNewTerminalStatesRequireLegalPredecessors(t *testing.T) {
 	}{
 		{leaf.RunStateCompleted, []leaf.RunState{leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval}},
 		{leaf.RunStateEscalated, []leaf.RunState{leaf.RunStateParked}},
-		{leaf.RunStateFailed, []leaf.RunState{leaf.RunStateExecuting}},
+		{leaf.RunStateFailed, []leaf.RunState{leaf.RunStatePlanning, leaf.RunStateExecuting}},
 	} {
 		t.Run(string(tc.terminal), func(t *testing.T) {
 			checkTerminalPredecessors(t, tc.terminal, tc.from)

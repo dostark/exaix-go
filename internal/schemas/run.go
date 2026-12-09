@@ -7,7 +7,6 @@ import (
 const (
 	// Config keys.
 	keyChildRunIDs     = "child_run_ids"
-	keyTenant          = "tenant"
 	keyBlueprintRun    = "blueprint"
 	keyVersionRun      = "version"
 	keyRepository      = "repository"
@@ -163,4 +162,35 @@ func decodeIDList[T ~string](
 	return decodeList(v, p, func(item Value, ip Path) (T, error) {
 		return parseEnumField(item, ip, parse)
 	}, issues)
+}
+
+// EncodeRun emits the canonical wire bytes of one Factory run.
+func EncodeRun(in Run) ([]byte, error) {
+	fields := []encodeField{
+		fieldValue(keySchemaVersion, supportedSchemaVersion),
+		fieldValue(keyRunID, string(in.RunID)),
+		fieldValue(keyRequestIDMem, string(in.RequestID)),
+		fieldOf(keyParentRunID, in.ParentRunID),
+	}
+	if len(in.ChildRunIDs) > 0 {
+		fields = append(fields, fieldValue(keyChildRunIDs, stringIDs(in.ChildRunIDs)))
+	}
+	fields = append(fields,
+		fieldValue(keyRequester, encodeRequester(in.Requester)),
+		fieldValue(keyAgent, map[string]any{
+			keyBlueprintRun: in.Agent.Blueprint, keyModel: in.Agent.Model, keyVersionRun: in.Agent.Version,
+		}),
+		fieldValue(keyRepository, map[string]any{
+			keyID2: string(in.Repository.ID), keyBaseRef: in.Repository.BaseRef, keyBaseSHA: in.Repository.BaseSHA,
+		}),
+		fieldValue(keyWorkingBranch, in.WorkingBranch),
+		fieldValue(keyWorkflowVersion, in.WorkflowVersion),
+		fieldValue(keyDeliverable, string(in.Deliverable)),
+		fieldOf(keySpecificationID, in.SpecificationID),
+		fieldOf(keyPhaseID, in.PhaseID),
+	)
+	return encodeValidated(fields, func(raw []byte) error {
+		_, err := DecodeRun(raw, DefaultLimits())
+		return err
+	})
 }

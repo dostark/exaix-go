@@ -28,8 +28,6 @@ const (
 	msgMustBeNonNegative = "must be non-negative"
 
 	// Other.
-	// Schema.
-	supportedSchemaVersion = 1
 )
 
 type intBounds struct {

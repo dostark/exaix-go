@@ -1,0 +1,161 @@
+package l0
+
+import (
+	"bytes"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
+)
+
+func admittedParsed() ParsedRequestFile {
+	return ParsedRequestFile{
+		Frontmatter: RequestFrontmatter{TraceID: "run-1", AgentRole: new("coder")},
+		Body:        "Do the task.\n",
+	}
+}
+
+func admittedFacts() LocalIngressFacts {
+	return LocalIngressFacts{
+		TenantID: leaf.TenantID("solo-local"), PrincipalID: leaf.SubjectID("user-1"),
+		AdapterID: "workspace-request-watcher", Filename: "request-12345678.md",
+		FileSHA256: leaf.Digest(strings.Repeat("a", 64)),
+		Model:      "mock/model", Blueprint: "coder", WorkflowVer: "1.0.0",
+	}
+}
+
+func TestBuildAdmittedRunValidatesAndRejectsHostileInputs(t *testing.T) {
+	assertAdmittedRun(t)
+	assertPortalAdmission(t)
+	assertAdmissionRefusals(t)
+}
+
+func assertAdmittedRun(t *testing.T) {
+	t.Helper()
+	got, err := BuildAdmittedRun(admittedParsed(), admittedFacts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.RunID != "run-1" || got.FactoryRequest.RequestID != "request-12345678" ||
+		got.FactoryRequest.Trust != leaf.ContentTrustUntrusted || len(got.IngressKey) != 64 {
+		t.Fatalf("admitted = %+v", got)
+	}
+	if _, decodeErr := schemas.DecodeFactoryRequest(got.RequestJSON, schemas.DefaultLimits()); decodeErr != nil {
+		t.Fatalf("request bytes: %v", decodeErr)
+	}
+	if _, decodeErr := schemas.DecodeRun(got.RunJSON, schemas.DefaultLimits()); decodeErr != nil {
+		t.Fatalf("run bytes: %v", decodeErr)
+	}
+	if bytes.Contains(got.RequestJSON, []byte(`"trust"`)) {
+		t.Fatalf("request bytes carry derived trust: %s", got.RequestJSON)
+	}
+	again, err := BuildAdmittedRun(admittedParsed(), admittedFacts())
+	if err != nil || again.IngressKey != got.IngressKey || !bytes.Equal(again.RequestJSON, got.RequestJSON) ||
+		!bytes.Equal(again.RunJSON, got.RunJSON) {
+		t.Fatalf("second admission differs: %+v %v", again, err)
+	}
+}
+
+func assertPortalAdmission(t *testing.T) {
+	t.Helper()
+	portal := admittedFacts()
+	portal.Portal = &PortalTarget{Alias: "docs", DefaultBranch: "main"}
+	bound, err := BuildAdmittedRun(admittedParsed(), portal)
+	if err != nil || bound.Run.Repository.ID != "portal/docs" || bound.Run.Repository.BaseRef != "main" {
+		t.Fatalf("portal admission = %+v %v", bound, err)
+	}
+}
+
+func assertAdmissionRefusals(t *testing.T) {
+	t.Helper()
+	cases := map[string]struct {
+		parsed ParsedRequestFile
+		facts  LocalIngressFacts
+		reason string
+	}{
+		"flow": {
+			parsed: func() ParsedRequestFile {
+				p := admittedParsed()
+				flow := "ship"
+				p.Frontmatter.Flow = &flow
+				p.Frontmatter.AgentRole = nil
+				return p
+			}(),
+			facts: admittedFacts(), reason: AdmitReasonFlowUnsupported,
+		},
+		"flow and agent": {
+			parsed: func() ParsedRequestFile {
+				p := admittedParsed()
+				flow := "ship"
+				p.Frontmatter.Flow = &flow
+				return p
+			}(),
+			facts: admittedFacts(), reason: AdmitReasonFlowConflict,
+		},
+		"bad role": {
+			parsed: func() ParsedRequestFile {
+				p := admittedParsed()
+				p.Frontmatter.AgentRole = new("../secret")
+				return p
+			}(),
+			facts: admittedFacts(), reason: AdmitReasonInvalidRequest,
+		},
+		"padded trace id": {
+			parsed: func() ParsedRequestFile {
+				p := admittedParsed()
+				p.Frontmatter.TraceID = " run-1"
+				return p
+			}(),
+			facts: admittedFacts(), reason: AdmitReasonInvalidRequest,
+		},
+		"missing trace id": {
+			parsed: func() ParsedRequestFile {
+				p := admittedParsed()
+				p.Frontmatter.TraceID = ""
+				return p
+			}(),
+			facts: admittedFacts(), reason: AdmitReasonMissingTraceID,
+		},
+		"empty body": {
+			parsed: func() ParsedRequestFile {
+				p := admittedParsed()
+				p.Body = "  "
+				return p
+			}(),
+			facts: admittedFacts(), reason: AdmitReasonRequestEmpty,
+		},
+		"bad digest": {
+			parsed: admittedParsed(),
+			facts: func() LocalIngressFacts {
+				f := admittedFacts()
+				f.FileSHA256 = "abc"
+				return f
+			}(), reason: AdmitReasonInvalidRequest,
+		},
+		"empty model": {
+			parsed: admittedParsed(),
+			facts: func() LocalIngressFacts {
+				f := admittedFacts()
+				f.Model = ""
+				return f
+			}(), reason: AdmitReasonInvalidRequest,
+		},
+		"bad portal alias": {
+			parsed: admittedParsed(),
+			facts: func() LocalIngressFacts {
+				f := admittedFacts()
+				f.Portal = &PortalTarget{Alias: "../docs"}
+				return f
+			}(), reason: AdmitReasonInvalidRequest,
+		},
+	}
+	for name, test := range cases {
+		_, err := BuildAdmittedRun(test.parsed, test.facts)
+		var admitErr *AdmitError
+		if !errors.As(err, &admitErr) || admitErr.Reason != test.reason {
+			t.Errorf("%s: got %v, want %s", name, err, test.reason)
+		}
+	}
+}

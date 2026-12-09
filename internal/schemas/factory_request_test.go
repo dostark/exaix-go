@@ -150,3 +150,104 @@ type factoryRequestRejection struct {
 	doc  string
 	path string
 }
+
+func TestEncodeFactoryRequestAndRunRoundTrip(t *testing.T) {
+	assertFactoryRequestBytes(t)
+	assertFactoryRequestNulls(t)
+	assertRunBytes(t)
+}
+
+func TestEncodeRunRoundTrip(t *testing.T) {
+	assertRunBytes(t)
+}
+
+func sampleFactoryRequest() FactoryRequest {
+	return FactoryRequest{
+		RequestID: "req-1", SpecificationID: Set(leaf.SpecificationID("spec-1")),
+		PhaseID: Set(leaf.PhaseID("phase-1")), DependsOn: []leaf.RequestID{"req-0"},
+		Deliverable: leaf.DeliverablePlan, Objective: "Do it.",
+		Scope: RequestScope{Includes: []string{"src/"}},
+		Ingress: IngressProvenance{
+			Source: leaf.IngressLocal, SourceRef: "request-1.md", ExternalEventID: "request-1.md",
+			SenderClaim: "user-1",
+		},
+		Requester: RunRequesterClaim{Subject: "user-1", Tenant: Set(leaf.TenantID("tenant-1"))},
+	}
+}
+
+func assertFactoryRequestBytes(t *testing.T) {
+	t.Helper()
+	request := sampleFactoryRequest()
+	got, err := EncodeFactoryRequest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"schema_version":1,"request_id":"req-1","specification_id":"spec-1","phase_id":"phase-1",` +
+		`"depends_on":["req-0"],"deliverable":"plan","objective":"Do it.",` +
+		`"scope":{"excludes":[],"includes":["src/"]},` +
+		`"ingress":{"external_event_id":"request-1.md","sender_claim":"user-1","source":"local",` +
+		`"source_ref":"request-1.md"},"requester":{"subject":"user-1","tenant":"tenant-1"}}`
+	if string(got) != want {
+		t.Fatalf("bytes\n got  %s\n want %s", got, want)
+	}
+	decoded, err := DecodeFactoryRequest(got, DefaultLimits())
+	if err != nil || decoded.RequestID != request.RequestID || decoded.Trust != leaf.ContentTrustUntrusted {
+		t.Fatalf("decode = %+v, %v", decoded, err)
+	}
+	again, err := EncodeFactoryRequest(decoded)
+	if err != nil || string(again) != string(got) {
+		t.Fatalf("second encode = %s, %v", again, err)
+	}
+}
+
+func assertFactoryRequestNulls(t *testing.T) {
+	t.Helper()
+	request := sampleFactoryRequest()
+	request.SpecificationID = Null[leaf.SpecificationID]()
+	request.PhaseID = Absent[leaf.PhaseID]()
+	request.ParentRequestID = Absent[leaf.RequestID]()
+	request.DependsOn = nil
+	request.Requester = RunRequesterClaim{Subject: "user-1"}
+	null, err := EncodeFactoryRequest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(null), `"specification_id"`) || strings.Contains(string(null), `"parent_request_id"`) ||
+		strings.Contains(string(null), `"depends_on"`) || strings.Contains(string(null), `"trust"`) ||
+		strings.Contains(string(null), `"tenant"`) {
+		t.Fatalf("null/absent bytes = %s", null)
+	}
+}
+
+func assertRunBytes(t *testing.T) {
+	t.Helper()
+	run := Run{
+		RunID: "run-1", RequestID: "req-1", Deliverable: leaf.DeliverablePlan,
+		Requester:     RunRequesterClaim{Subject: "user-1", Tenant: Set(leaf.TenantID("tenant-1"))},
+		Agent:         RunAgent{Blueprint: "coder", Model: "mock/model", Version: "1.0.0"},
+		Repository:    RunRepository{ID: "repo-1", BaseRef: "main", BaseSHA: nullOID()},
+		WorkingBranch: "factory/run-1", WorkflowVersion: "1.0.0",
+	}
+	runBytes, err := EncodeRun(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"schema_version":1,"run_id":"run-1","request_id":"req-1",` +
+		`"requester":{"subject":"user-1","tenant":"tenant-1"},` +
+		`"agent":{"blueprint":"coder","model":"mock/model","version":"1.0.0"},` +
+		`"repository":{"base_ref":"main","base_sha":"` + nullOID() + `","id":"repo-1"},` +
+		`"working_branch":"factory/run-1","workflow_version":"1.0.0","deliverable":"plan"}`
+	if string(runBytes) != want {
+		t.Fatalf("run bytes\n got  %s\n want %s", runBytes, want)
+	}
+	decoded, err := DecodeRun(runBytes, DefaultLimits())
+	if err != nil || decoded.RunID != run.RunID {
+		t.Fatalf("run decode = %+v, %v", decoded, err)
+	}
+	again, err := EncodeRun(decoded)
+	if err != nil || string(again) != string(runBytes) {
+		t.Fatalf("second run encode = %s, %v", again, err)
+	}
+}
+
+func nullOID() string { return strings.Repeat("0", 40) }
