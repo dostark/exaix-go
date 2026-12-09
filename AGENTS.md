@@ -15,10 +15,12 @@ publishes branches and supplies the required-check receipt.
 ## Required context
 
 Use the [Factory and security contract](docs/factory-model.md#security-and-the-factory-lifecycle) from the first phase.
-In the initialized parent checkout, the [port strategy](../exaix-dev-docs/dev/Exaix_Go_Port_Strategy.md)
-owns compatibility, the [Factory design](../exaix-dev-docs/dev/Exaix_Software_Factory_Design.md)
-owns workflow decisions, and the [security register](../exaix-dev-docs/dev/security/Security_Concept_Doc_13_Security_Roadmap_and_Gap_Register.md)
-owns controls and acceptance by deployment profile.
+In the initialized parent checkout, the [port strategy](../exaix-dev-docs/dev/go/Exaix_Go_Port_Strategy.md)
+owns compatibility, the [Factory design](../exaix-dev-docs/dev/go/Exaix_Software_Factory_Design.md)
+owns workflow decisions, the [Go security baseline](../exaix-dev-docs/dev/go/Go_Security_Baseline.md)
+owns the Go security rules, and the [security register](../exaix-dev-docs/dev/security/Security_Concept_Doc_13_Security_Roadmap_and_Gap_Register.md)
+owns controls and acceptance by deployment profile. The [Go concept index](../exaix-dev-docs/dev/go/README.md)
+lists every Go concept document and says which one decides.
 
 Use the terms of the [glossary](docs/glossary.md) in plans, names, comments and commit
 messages. The Go meaning wins over the legacy meaning. Record each divergence there.
