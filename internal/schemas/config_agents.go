@@ -11,6 +11,7 @@ const (
 	keyMaxToolRounds        = "max_tool_rounds"
 	keyMaxToolResultTokens  = "max_tool_result_tokens"
 	keyMaxToolCallsPerRound = "max_tool_calls_per_round"
+	keyPlanningImage        = "image"
 
 	// Defaults.
 	defaultPlanningToolsEnabled = false
@@ -146,6 +147,7 @@ func decodeAgentsConfig(val Value, fallback AgentsConfig, base Path, issues []Is
 
 func defaultPlanningConfig() PlanningConfig {
 	return PlanningConfig{
+		Image:                "",
 		ToolsEnabled:         defaultPlanningToolsEnabled,
 		MaxToolRounds:        defaultPlanningMaxRounds,
 		MaxToolResultTokens:  defaultPlanningMaxResTokens,
@@ -154,13 +156,16 @@ func defaultPlanningConfig() PlanningConfig {
 }
 
 func decodePlanningConfig(val Value, fallback PlanningConfig, base Path, issues []Issue) (PlanningConfig, []Issue) {
-	known := []string{keyToolsEnabled, keyMaxToolRounds, keyMaxToolResultTokens, keyMaxToolCallsPerRound}
+	known := []string{
+		keyPlanningImage, keyToolsEnabled, keyMaxToolRounds, keyMaxToolResultTokens, keyMaxToolCallsPerRound,
+	}
 	kept, kIssues := decodeObjectKeys(val, known, UnknownKeysStrip, base)
 	issues = append(issues, kIssues...)
 	if val.Kind != KindMap {
 		return fallback, issues
 	}
 	out := fallback
+	out.Image, issues = optionalStringDefault(kept, keyPlanningImage, out.Image, base, issues)
 	out.ToolsEnabled, issues = optionalBool(kept, keyToolsEnabled, out.ToolsEnabled, base, issues)
 	out.MaxToolRounds, issues = optionalFloatDefault(
 		kept, keyMaxToolRounds, out.MaxToolRounds, rangeFloat(minPlanningMaxRounds, maxPlanningMaxRounds), base, issues,
@@ -198,6 +203,7 @@ type AgentConvergenceConfig struct {
 
 // PlanningConfig holds the [planning] configuration block.
 type PlanningConfig struct {
+	Image                string
 	ToolsEnabled         bool
 	MaxToolRounds        float64
 	MaxToolResultTokens  float64

@@ -276,6 +276,7 @@
    "workspace": "Workspacex"
   },
   "planning": {
+   "image": "registry.example/planner@sha256:1111111111111111111111111111111111111111111111111111111111111111",
    "max_tool_calls_per_round": 4,
    "max_tool_result_tokens": 2001,
    "max_tool_rounds": 3,
@@ -739,6 +740,7 @@
    "workspace": "Workspace"
   },
   "planning": {
+   "image": "",
    "max_tool_calls_per_round": 3,
    "max_tool_result_tokens": 2000,
    "max_tool_rounds": 2,

@@ -76,6 +76,8 @@ const (
 	ControlUnavailable    = "unavailable"
 	ControlEnabled        = "enabled"
 	ControlDisabled       = "disabled"
+	// RequestPlanningFactorySlice reports the phase-261 planning half.
+	RequestPlanningFactorySlice = "factory_slice"
 )
 
 const (
@@ -115,6 +117,7 @@ type ProfileCapabilities struct {
 	PortalBroker    string `json:"portal_broker"`
 	NetworkIngress  string `json:"network_ingress"`
 	ProviderEgress  string `json:"provider_egress"`
+	RequestPlanning string `json:"request_planning"`
 }
 
 // SoloLinuxCapabilities returns the capability posture of the solo-local-linux profile.
@@ -127,6 +130,7 @@ func SoloLinuxCapabilities() ProfileCapabilities {
 		PortalBroker:    ControlUnavailable,
 		NetworkIngress:  ControlDisabled,
 		ProviderEgress:  ControlUnavailable,
+		RequestPlanning: ControlUnavailable,
 	}
 }
 
@@ -142,17 +146,20 @@ type Startup struct {
 	Provider           ProviderBroker
 	ProviderConfigured bool
 	// ProviderSelection names the selected provider and where the selection came from. Status reports both.
-	ProviderSelection l0.ProviderSelection
-	Attempts          *AttemptSeams
-	RequestController RequestController
-	Watcher           Watcher
-	RequestDirRel     string
-	IsBusy            func(error) bool
-	Logger            *slog.Logger
-	Clock             func() time.Time
-	NewID             func() (string, error)
-	DrainLimit        time.Duration
-	PID               int
+	ProviderSelection  l0.ProviderSelection
+	Attempts           *AttemptSeams
+	AttemptCoordinator *AttemptCoordinator
+	RequestController  RequestController
+	PlanImage          string
+	PlanAttempts       PlanAttemptRunner
+	Watcher            Watcher
+	RequestDirRel      string
+	IsBusy             func(error) bool
+	Logger             *slog.Logger
+	Clock              func() time.Time
+	NewID              func() (string, error)
+	DrainLimit         time.Duration
+	PID                int
 }
 
 // detectionAppendError marks a watcher failure that the journal caused, not the directory scan.
@@ -167,6 +174,11 @@ func (e *detectionAppendError) Unwrap() error { return e.cause }
 type fileDetectedPayload struct {
 	InstanceID string `json:"instance_id"`
 	Size       int64  `json:"size"`
+}
+
+// requestSkippedPayload names why a detected request file was not admitted.
+type requestSkippedPayload struct {
+	Reason string `json:"reason"`
 }
 
 type startingPayload struct {
@@ -228,6 +240,9 @@ func Run(ctx context.Context, startup Startup) (StopReason, error) {
 	if startup.Portal != nil {
 		caps.PortalBroker = ControlEnabled
 	}
+	if startup.RequestController != nil && startup.PlanImage != "" {
+		caps.RequestPlanning = RequestPlanningFactorySlice
+	}
 	svc := &service{
 		state:        StateStarting,
 		startedAt:    startup.Clock().UTC(),
@@ -273,9 +288,13 @@ func (s *service) attachAttempts() error {
 	if s.startup.Attempts == nil {
 		return nil
 	}
-	coordinator, err := NewAttemptCoordinator(s.startup)
-	if err != nil {
-		return err
+	coordinator := s.startup.AttemptCoordinator
+	if coordinator == nil {
+		created, err := NewAttemptCoordinator(s.startup)
+		if err != nil {
+			return err
+		}
+		coordinator = created
 	}
 	s.attempts = coordinator
 	s.caps.WorkerIsolation = ControlEnabled
@@ -480,6 +499,20 @@ func (s *service) reportFileDetected(ctx context.Context, ch WatchChange) error 
 		if s.startup.RequestController != nil {
 			return s.startup.RequestController.HandleDetected(ctx, ch.Name)
 		}
+		return s.reportPlanningUnavailable(ctx, target)
+	}
+	if s.startup.IsBusy != nil && s.startup.IsBusy(err) {
+		return ErrWatchRetry
+	}
+	return &detectionAppendError{cause: err}
+}
+
+// reportPlanningUnavailable journals the skip of a detected file when no planning image is configured.
+func (s *service) reportPlanningUnavailable(ctx context.Context, target string) error {
+	err := appendTargetedRow(ctx, s.startup, EventRequestSkipped, target, requestSkippedPayload{
+		Reason: "planning_unavailable",
+	})
+	if err == nil {
 		return nil
 	}
 	if s.startup.IsBusy != nil && s.startup.IsBusy(err) {

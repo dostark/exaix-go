@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -94,6 +95,10 @@ func runDaemon(args []string, _, stderr io.Writer) int {
 		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, reason)
 		return writeLine(stderr, daemonErrorPrefix+reason, exitFailure)
 	}
+	if err := validatePlanImage(startup.Config.Planning.Image); err != nil {
+		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, "plan_image_invalid")
+		return writeLine(stderr, daemonErrorPrefix+"plan_image_invalid", exitFailure)
+	}
 	return runDaemonOwned(root, instanceID, startup, logger, stderr)
 }
 
@@ -111,15 +116,10 @@ func runDaemonOwned(
 	var endpoint *daemonhost.Endpoint
 	defer func() { endpoint.ReleaseStopHold() }()
 
-	lock, err := rtDir.Lock()
+	lock, code, err := acquireDaemonLock(rtDir)
 	if err != nil {
-		reason := daemonHostReason(err)
-		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, reason)
-		code := exitFailure
-		if errors.Is(err, daemonhost.ErrAlreadyRunning) {
-			code = exitAlreadyRunning
-		}
-		return writeLine(stderr, daemonErrorPrefix+reason, code)
+		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, daemonHostReason(err))
+		return writeLine(stderr, daemonErrorPrefix+daemonHostReason(err), code)
 	}
 	defer func() { _ = lock.Close() }()
 
@@ -166,10 +166,17 @@ func runDaemonOwned(
 	}
 	defer func() { _ = watcher.Close() }()
 
+	planning, err := openDaemonPlanning(root, startup, store, provider.broker, logger)
+	if err != nil {
+		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, err.Error())
+		return writeLine(stderr, daemonErrorPrefix+err.Error(), exitFailure)
+	}
+	defer planning.close()
+
 	sigCtx, cleanupSignals := notifyDaemonSignals()
 	defer cleanupSignals()
 
-	stopReason, runErr := daemon.Run(sigCtx, daemon.Startup{
+	return runDaemonLoop(sigCtx, daemon.Startup{
 		InstanceID:         instanceID,
 		ConfigGeneration:   startup.Generation,
 		ConfigSource:       startup.Source,
@@ -179,7 +186,11 @@ func runDaemonOwned(
 		Provider:           provider.broker,
 		ProviderConfigured: provider.remoteEgress(startup.Config),
 		ProviderSelection:  provider.selection,
-		Attempts:           openDaemonAttempts(root, startup, logger),
+		Attempts:           planning.attempts,
+		AttemptCoordinator: planning.coordinator,
+		RequestController:  planning.controller,
+		PlanImage:          startup.Config.Planning.Image,
+		PlanAttempts:       planning.planAttempts,
 		Watcher:            &daemonWatcherAdapter{inner: watcher},
 		RequestDirRel:      reqDirRel,
 		IsBusy:             func(err error) bool { return journalstore.KindOf(err) == journalstore.StoreBusy },
@@ -188,7 +199,28 @@ func runDaemonOwned(
 		NewID:              newUUIDv4,
 		DrainLimit:         daemonDrainLimit,
 		PID:                os.Getpid(),
-	})
+	}, instanceID, logger, stderr)
+}
+
+// acquireDaemonLock takes the workspace lock and maps an occupied lock to its exit code.
+func acquireDaemonLock(rtDir *daemonhost.RuntimeDir) (*daemonhost.Lock, int, error) {
+	lock, err := rtDir.Lock()
+	if err == nil {
+		return lock, exitOK, nil
+	}
+	code := exitFailure
+	if errors.Is(err, daemonhost.ErrAlreadyRunning) {
+		code = exitAlreadyRunning
+	}
+	return nil, code, err
+}
+
+// runDaemonLoop serves the daemon lifecycle and reports a failed run.
+func runDaemonLoop(
+	sigCtx context.Context, runStartup daemon.Startup, instanceID string,
+	logger *slog.Logger, stderr io.Writer,
+) int {
+	stopReason, runErr := daemon.Run(sigCtx, runStartup)
 	if runErr != nil {
 		reason := daemonRunReason(stopReason, runErr)
 		logger.Error(
@@ -198,6 +230,14 @@ func runDaemonOwned(
 		return writeLine(stderr, daemonErrorPrefix+reason, exitFailure)
 	}
 	return exitOK
+}
+
+// validatePlanImage refuses a configured image that is not digest-pinned.
+func validatePlanImage(image string) error {
+	if image == "" {
+		return nil
+	}
+	return attempt.ValidateImageDigest(image)
 }
 
 func notifyDaemonSignals() (sigCtx context.Context, cleanup func()) {

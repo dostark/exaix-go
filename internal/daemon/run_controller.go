@@ -37,6 +37,22 @@ const (
 	EventFrontmatterAcceptanceCriteriaMalformed = "frontmatter.acceptance_criteria.malformed"
 	// EventFrontmatterExpectedOutcomesMalformed records a stripped malformed expected_outcomes field.
 	EventFrontmatterExpectedOutcomesMalformed = "frontmatter.expected_outcomes.malformed"
+	// EventRequestAnalysisSkipped records a skipped request-analysis gate.
+	EventRequestAnalysisSkipped = "request.analysis.skipped"
+	// EventRequestQualityGateSkipped records a skipped quality gate.
+	EventRequestQualityGateSkipped = "request.quality_gate.skipped"
+	// EventPlanningToolsSkipped records a skipped planning tool loop.
+	EventPlanningToolsSkipped = "planning.tools.skipped"
+	// EventBlueprintNotFound records a request whose role has no Blueprint.
+	EventBlueprintNotFound = "blueprint.not_found"
+	// EventPlanValidationSuccess records a reply that passed plan validation.
+	EventPlanValidationSuccess = "plan.validation.success"
+	// EventPlanParsed records a parsed plan.
+	EventPlanParsed = "plan.parsed"
+	// EventPlanCreated records a stored plan and its rendered view.
+	EventPlanCreated = "plan.created"
+	// EventRequestPlanned records a completed planning half.
+	EventRequestPlanned = "request.planned"
 )
 
 const (
@@ -177,6 +193,10 @@ func (c *RunController) process(ctx context.Context, name string) {
 	for _, warning := range parsed.Warnings {
 		c.append(ctx, warning, name, runPayload("", warning))
 	}
+	if parsed.Frontmatter.Portal != nil && *parsed.Frontmatter.Portal != "" {
+		c.refuse(ctx, name, parsed.Frontmatter.TraceID, EventRequestSkipped, "portal_binding_missing")
+		return
+	}
 	facts := l0.LocalIngressFacts{
 		TenantID: c.cfg.TenantID, PrincipalID: c.cfg.PrincipalID, AdapterID: c.cfg.AdapterID,
 		Filename: name, FileSHA256: leaf.Digest(hex.EncodeToString(digest[:])),
@@ -297,6 +317,7 @@ func admissionFrom(admitted l0.AdmittedRun, name string, facts l0.LocalIngressFa
 		RunID: admitted.RunID, RequestID: admitted.FactoryRequest.RequestID,
 		TraceID: string(admitted.RunID), RequestName: name, RequestSHA256: facts.FileSHA256,
 		IngressKey: admitted.IngressKey, RequestJSON: admitted.RequestJSON, RunJSON: admitted.RunJSON,
+		Portal: facts.Portal,
 	}
 }
 

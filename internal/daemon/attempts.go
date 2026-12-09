@@ -139,6 +139,7 @@ type AttemptIdentity struct {
 	AttemptID         string
 	TraceID           string
 	Token             string
+	Task              string
 	CompletionTimeout time.Duration
 }
 
@@ -187,6 +188,8 @@ type AttemptRunRequest struct {
 	Prompt         *string                 `json:"prompt,omitempty"`
 	CallSite       *attempt.CallSite       `json:"call_site,omitempty"`
 	Classification leaf.DataClassification `json:"-"`
+	// TraceID binds an internal attempt to the run trace. The control wire never sets it.
+	TraceID string `json:"-"`
 }
 
 // EffectiveTimeout returns the attempt timeout, or attempt.DefaultAttemptTimeout when TimeoutMS is zero.
@@ -313,9 +316,13 @@ type attemptRun struct {
 
 // Run executes one attempt and always answers. Every row of the attempt carries one trace ID.
 func (c *AttemptCoordinator) Run(ctx context.Context, req AttemptRunRequest) AttemptRunResponse {
-	traceID, err := c.startup.NewID()
-	if err != nil {
-		return AttemptRunResponse{Category: AttemptCategoryFailed, Reason: AttemptReasonJournalUnavailable}
+	traceID := req.TraceID
+	if traceID == "" {
+		id, err := c.startup.NewID()
+		if err != nil {
+			return AttemptRunResponse{Category: AttemptCategoryFailed, Reason: AttemptReasonJournalUnavailable}
+		}
+		traceID = id
 	}
 	run := &attemptRun{req: req, traceID: traceID}
 	if !validAttemptRequest(&run.req) {
@@ -344,15 +351,9 @@ func (c *AttemptCoordinator) Run(ctx context.Context, req AttemptRunRequest) Att
 
 func (c *AttemptCoordinator) resolveAttemptAssets(ctx context.Context, req AttemptRunRequest) (AttemptAssets, error) {
 	if req.Task == AttemptTaskPlan {
-		assets, err := c.seams.Assets.Resolve(ctx, req.Role, req.Lang)
-		if err != nil {
-			return AttemptAssets{}, err
-		}
-		if assets.Files == nil {
-			assets.Files = map[string][]byte{}
-		}
-		assets.Files[attempt.CompletionPromptPath] = []byte(*req.Prompt)
-		return assets, nil
+		return AttemptAssets{Files: map[string][]byte{
+			attempt.CompletionPromptPath: []byte(*req.Prompt),
+		}}, nil
 	}
 	if req.Task == AttemptTaskComplete {
 		files := map[string][]byte{attempt.CompletionPromptPath: []byte(*req.Prompt)}
@@ -472,7 +473,7 @@ func (c *AttemptCoordinator) launch(ctx context.Context, run *attemptRun) Attemp
 		return c.refuse(ctx, run, AttemptReasonIsolationUnavailable)
 	}
 	run.attemptID = attemptID
-	identity := AttemptIdentity{AttemptID: attemptID, TraceID: run.traceID, Token: token}
+	identity := AttemptIdentity{AttemptID: attemptID, TraceID: run.traceID, Token: token, Task: run.req.Task}
 	if run.req.Task == AttemptTaskComplete || run.req.Task == AttemptTaskPlan {
 		identity.CompletionTimeout = run.req.EffectiveTimeout()
 	}

@@ -152,6 +152,7 @@ func TestDaemonEventInventory(t *testing.T) {
 		broker.EventReadAllowed, broker.EventReadCompleted, broker.EventReadFailed,
 		daemon.EventAttemptQualified, daemon.EventAttemptRefused, daemon.EventAttemptStarted,
 		daemon.EventAttemptIPCDenied, daemon.EventAttemptFinished, daemon.EventAttemptQuarantined,
+		daemon.EventRequestAnalysisSkipped, daemon.EventRequestQualityGateSkipped,
 		daemon.EventEgressAllowed, daemon.EventEgressDenied, daemon.EventProviderAdmissionRefused,
 		daemon.EventProviderCallSettled, l0.EventMockFixtureDrift,
 	})

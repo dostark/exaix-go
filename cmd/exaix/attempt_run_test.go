@@ -57,6 +57,8 @@ esac
 case "$*" in
 *"/opt/exaix/bin/exaix agent complete"*)
 	exec "$dir/run-completion-agent" "$@" ;;
+*"/opt/exaix/bin/exaix agent plan"*)
+	exec "$dir/run-plan-agent" "$@" ;;
 *"/opt/exaix/bin/exaix agent probe"*)
 	printf 'worker\n' >> "$dir/worker-runs"
 	staging=""

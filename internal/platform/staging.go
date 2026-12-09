@@ -86,6 +86,22 @@ func PrepareCompletionWorkspace(
 		completionWorkspace{executable: executable, timeout: timeout})
 }
 
+// PreparePlanningWorkspace prepares one planning attempt workspace with a plan-sized prompt.
+func PreparePlanningWorkspace(
+	attemptID, token string, files map[string][]byte, executable string, timeout time.Duration,
+) (*AttemptWorkspace, error) {
+	if !filepath.IsAbs(executable) || timeout < attempt.MinAttemptTimeout || timeout > attempt.MaxAttemptTimeout ||
+		!validPlanningFiles(files) {
+		return nil, ErrAttemptWorkspace
+	}
+	return prepareAttemptWorkspace(attemptID, token, files, attempt.DefaultAssetPolicy(),
+		completionWorkspace{executable: executable, timeout: timeout})
+}
+
+func validPlanningFiles(files map[string][]byte) bool {
+	return len(files) == 1 && leaf.ValidPlanningPrompt(string(files[attempt.CompletionPromptPath]))
+}
+
 // validCompletionFiles accepts the prompt and an optional valid call site, and no other file.
 func validCompletionFiles(files map[string][]byte) bool {
 	if !leaf.ValidCompletionPrompt(string(files[attempt.CompletionPromptPath])) {

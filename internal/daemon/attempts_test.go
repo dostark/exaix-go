@@ -402,7 +402,9 @@ func TestAttemptCoordinatorJournalsLifecycleAndWithholdsOnJournalFailure(t *test
 	if !slices.Equal(ws.released, []bool{false}) {
 		t.Fatalf("workspace releases = %v, want one removal", ws.released)
 	}
-	want := daemon.AttemptIdentity{AttemptID: resp.AttemptID, TraceID: resp.TraceID, Token: attemptToken}
+	want := daemon.AttemptIdentity{
+		AttemptID: resp.AttemptID, TraceID: resp.TraceID, Token: attemptToken, Task: daemon.AttemptTaskProbe,
+	}
 	if ws.identity != want {
 		t.Fatalf("workspace identity = %+v, want %+v", ws.identity, want)
 	}

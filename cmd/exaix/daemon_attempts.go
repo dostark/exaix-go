@@ -336,11 +336,16 @@ func (w daemonAttemptWorkspaces) Prepare(
 ) (daemon.AttemptWorkspace, error) {
 	var ws *platform.AttemptWorkspace
 	var err error
-	if identity.CompletionTimeout != 0 {
+	switch {
+	case identity.Task == daemon.AttemptTaskPlan:
+		ws, err = platform.PreparePlanningWorkspace(
+			identity.AttemptID, identity.Token, assets.Files, w.executable, identity.CompletionTimeout,
+		)
+	case identity.CompletionTimeout != 0:
 		ws, err = platform.PrepareCompletionWorkspace(
 			identity.AttemptID, identity.Token, assets.Files, w.executable, identity.CompletionTimeout,
 		)
-	} else {
+	default:
 		ws, err = platform.PrepareAttemptWorkspace(
 			identity.AttemptID, identity.Token, assets.Files, attempt.DefaultAssetPolicy(),
 		)
