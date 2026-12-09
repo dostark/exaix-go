@@ -2,6 +2,7 @@ package main
 
 import (
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -67,7 +68,7 @@ func gitFixture(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	identity := []string{"-C", dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"}
 	settings := []string{"-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"}
-	full := append(append(identity, settings...), args...)
+	full := slices.Concat(identity, settings, args)
 	// #nosec G204 -- The test passes fixed git arguments.
 	command := exec.CommandContext(t.Context(), "git", full...)
 	command.Env = append(command.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
