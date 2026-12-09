@@ -34,6 +34,12 @@ const (
 	jitterUnusedBits         = 11
 )
 
+const (
+	// recordProviderCredentialEnvironment warns that a remote provider key came in through the environment.
+	recordProviderCredentialEnvironment = "provider.credential.environment"
+	fieldCredentialVariables            = "variables"
+)
+
 // daemonProvider is the opened provider route and the selection that chose it.
 type daemonProvider struct {
 	broker    daemon.ProviderBroker
@@ -89,6 +95,7 @@ func openDaemonProviderWithEgress(
 	if selection.Provider == leaf.ProviderMock {
 		selection, mock, err = openMockProvider(selection, root, logger)
 	} else {
+		warnEnvironmentCredentials(boot, logger)
 		senderOpts.Credentials = credential.NewProfileResolver(
 			credential.NewEnvSource(boot),
 			credential.NewKeychainSource(boot, ownerUID),
@@ -115,6 +122,20 @@ func openDaemonProviderWithEgress(
 		return daemonProvider{}, err
 	}
 	return daemonProvider{broker: broker, selection: selection}, nil
+}
+
+// warnEnvironmentCredentials logs the names of remote provider keys that are set in the boot environment.
+// Such a value stays readable in /proc/<pid>/environ for the daemon lifetime. The record never holds the value.
+func warnEnvironmentCredentials(boot platform.BootEnvironment, logger *slog.Logger) {
+	var names []string
+	for _, name := range []string{credential.EnvDeepSeekAPIKey, credential.EnvOpenAIAPIKey} {
+		if value, found := boot.Lookup(name); found && value != "" {
+			names = append(names, name)
+		}
+	}
+	if len(names) > 0 {
+		logger.Warn(recordProviderCredentialEnvironment, fieldCredentialVariables, names)
+	}
 }
 
 // openMockProvider loads the recorded fixtures and builds the mock. It opens no credential source and no sender.

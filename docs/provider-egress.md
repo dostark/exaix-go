@@ -105,6 +105,8 @@ max_classification = "internal"
 The daemon reads the key from `DEEPSEEK_API_KEY` or `OPENAI_API_KEY` in its startup environment.
 When that variable is absent or empty, it reads the Secret Service default collection on Linux.
 
+A key in the startup environment stays readable in `/proc/<pid>/environ` for the daemon lifetime, for any process of the same user. When `DEEPSEEK_API_KEY` or `OPENAI_API_KEY` is set, a remote-provider daemon logs a `provider.credential.environment` warning that names the variables, never their values. Prefer the Secret Service, and start the daemon without the variable.
+
 ### Keychain setup
 
 The keychain lookup needs a D-Bus session bus and a Secret Service provider. On Ubuntu 24.04,
