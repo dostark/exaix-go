@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -32,21 +33,89 @@ const (
 	wantOK       = 0
 	wantInvalid  = 1
 	wantUsage    = 2
+	// sharedBinaryMode is the mode of a copied test binary.
+	sharedBinaryMode = 0o755
 )
 
-// buildBinary compiles the command as exaix and as exactl into one temporary directory.
-// It returns the exaix path, and controllerBinary names the exactl copy beside it.
+// sharedBuild holds the one exaix build of this test process. Every buildBinary call links to it.
+var sharedBuild struct {
+	once sync.Once
+	dir  string
+	out  []byte
+	err  error
+}
+
+// TestMain removes the shared build after the tests of this package.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if sharedBuild.dir != "" {
+		_ = os.RemoveAll(sharedBuild.dir)
+	}
+	os.Exit(code)
+}
+
+// buildBinary gives the test its own directory with the command as exaix and as exactl.
+// It returns the exaix path, and controllerBinary names the exactl link beside it.
+// The command is built once per test process. Both names link to that one file, because the program
+// selects its role from its name. Tests may add files to the directory, but must not change the binary.
 func buildBinary(t *testing.T) string {
 	t.Helper()
+	shared := sharedBinary(t)
 	dir := t.TempDir()
 	for _, name := range []string{runtimeProgram, controllerProgram} {
-		build := exec.CommandContext(t.Context(), "go", "build", "-o", filepath.Join(dir, name), ".")
-		build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOWORK=off")
-		if out, err := build.CombinedOutput(); err != nil {
-			t.Fatalf("build %s: %v\n%s", name, err, out)
+		if err := linkOrCopy(shared, filepath.Join(dir, name)); err != nil {
+			t.Fatalf("place %s: %v", name, err)
 		}
 	}
 	return filepath.Join(dir, runtimeProgram)
+}
+
+// sharedBinary builds the command once, with CGO_ENABLED=0 and GOWORK=off, into a process-wide directory.
+func sharedBinary(t *testing.T) string {
+	t.Helper()
+	sharedBuild.once.Do(func() {
+		sharedBuild.dir, sharedBuild.err = os.MkdirTemp("", "exaix-test-build-")
+		if sharedBuild.err != nil {
+			return
+		}
+		build := exec.CommandContext(context.Background(), "go", "build", "-o",
+			filepath.Join(sharedBuild.dir, runtimeProgram), ".")
+		build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOWORK=off")
+		sharedBuild.out, sharedBuild.err = build.CombinedOutput()
+	})
+	if sharedBuild.err != nil {
+		t.Fatalf("build %s: %v\n%s", runtimeProgram, sharedBuild.err, sharedBuild.out)
+	}
+	return filepath.Join(sharedBuild.dir, runtimeProgram)
+}
+
+// linkOrCopy hard-links src to dst, and copies it with mode 0755 when the two paths are on different file systems.
+func linkOrCopy(src, dst string) error {
+	if err := os.Link(src, dst); err == nil {
+		return nil
+	}
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(dst, data, sharedBinaryMode)
+}
+
+func TestBuildBinaryGivesEachTestItsOwnDirectory(t *testing.T) {
+	first, second := buildBinary(t), buildBinary(t)
+	if filepath.Dir(first) == filepath.Dir(second) {
+		t.Fatalf("two calls share the directory %s", filepath.Dir(first))
+	}
+	shared, err := os.Stat(sharedBinary(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{first, controllerBinary(first), second, controllerBinary(second)} {
+		info, err := os.Stat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o100 == 0 || info.Size() != shared.Size() {
+			t.Fatalf("%s: info=%v err=%v, want an executable copy of the shared build", path, info, err)
+		}
+	}
 }
 
 // controllerBinary returns the exactl program that buildBinary writes beside binary.
