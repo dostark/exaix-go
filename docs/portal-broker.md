@@ -114,7 +114,8 @@ activated root after the permit, so the read records `broker.portal.read.allowed
 ## Security residual
 
 - The daemon authenticates its peer by effective UID. Any process that runs under the same
-  user can activate portals, issue grants and read granted files.
+  user, including another AI coding agent, can activate portals, issue grants and read
+  granted files.
 - A grant allows any number of reads until it is revoked, expires, its portal is activated
   again or deactivated, or the daemon stops.
 - Activations and grants live in daemon memory only. A restart clears them, and the journal

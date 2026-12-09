@@ -13,7 +13,7 @@ Two commands use the backend. `exactl attempt qualify` checks the host and an im
 | Linux rootful Podman or Docker | `linux_rootful_oci` | `podman` or `docker` | Supported | Refused with `unsupported_profile` |
 | macOS, Windows, or Linux without a qualified OCI runtime | `unsupported_profile` | none | Unsupported (fail-closed) | Unsupported (fail-closed) |
 
-Worker runs need rootless Podman. The worker runs as `65532:65532` under `--userns=keep-id:uid=65532,gid=65532`, which maps that user to the daemon's host user. The owner-only attempt directories and the `0600` worker socket then work without wider modes. No other backend gives this mapping, so the daemon refuses worker runs on every other profile.
+Worker runs need rootless Podman. The worker runs as `65532:65532` under `--userns=keep-id:uid=65532,gid=65532`, which maps that user to the daemon's host user. The owner-only attempt directories and the `0600` worker socket then work without wider modes. No other backend gives this mapping, so the daemon refuses worker runs on every other profile. Under this mapping, a process that escapes the container runs as the daemon user, with that user's files in reach.
 
 Under `--backend auto`, `exaix` prefers `podman` when a trusted binary and healthy runtime are available, and falls back to `docker`. Binary discovery checks only trusted system directories (`/usr/bin`, `/usr/local/bin`, `/bin`, `/run/current-system/sw/bin`) and rejects symlinks escaping trusted roots or group/world-writable binaries. Ambient `PATH` is ignored.
 

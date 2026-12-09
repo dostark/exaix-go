@@ -40,4 +40,6 @@ The worker never sees `daemon.sock` or `journal.db`. Its only path back to the d
 
 ## Residual risk
 
-The peer UID check cannot tell apart processes of the same user. Any process of the workspace owner can use `daemon.sock`. The attempt worker is the only process that runs untrusted code, and it gets no path to `daemon.sock`.
+The peer UID check cannot tell apart processes of the same user. Any process of the workspace owner can use `daemon.sock`, including another AI coding agent or editor extension that runs as that user. Such a process can issue portal grants, read granted files, start attempts and spend provider budget within the configured rate limits.
+
+The attempt worker is the only process that runs untrusted code, and it gets no path to `daemon.sock`. Its container user maps to the workspace owner, so a process that escapes the container runs as the owner.
