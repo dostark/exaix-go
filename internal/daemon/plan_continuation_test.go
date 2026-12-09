@@ -178,6 +178,11 @@ func TestRunControllerHappyPathJournalsTransitionsBeforeView(t *testing.T) {
 	if attempts.spec.TraceID != "run-1" || attempts.spec.Classification != leaf.DataClassificationInternal {
 		t.Fatalf("plan spec = %+v", attempts.spec)
 	}
+	select {
+	case <-journal.planned:
+	case <-ctx.Done():
+		t.Fatal("the continuation never recorded request.planned")
+	}
 	actions := journal.actions()
 	for _, want := range []string{
 		daemon.EventRequestAnalysisSkipped, daemon.EventRequestQualityGateSkipped,
@@ -200,6 +205,7 @@ func containsAction(actions []string, want string) bool {
 // newRecordingAdmissionJournal keeps the same fake transaction behavior as the controller tests.
 func newRecordingAdmissionJournal() *admissionJournal {
 	return &admissionJournal{
-		admitted: map[string]bool{}, skipped: make(chan struct{}, 1), failed: make(chan struct{}, 1),
+		admitted: map[string]bool{}, skipped: make(chan struct{}, 1),
+		planned: make(chan struct{}, 1), failed: make(chan struct{}, 1),
 	}
 }

@@ -62,13 +62,15 @@ type admissionJournal struct {
 	events   []l1.FactoryJournalEntry
 	admitted map[string]bool
 	skipped  chan struct{}
+	planned  chan struct{}
 	failed   chan struct{}
 	fail     error
 }
 
 func newRecordingJournal() *admissionJournal {
 	return &admissionJournal{
-		admitted: map[string]bool{}, skipped: make(chan struct{}, 1), failed: make(chan struct{}, 1),
+		admitted: map[string]bool{}, skipped: make(chan struct{}, 1),
+		planned: make(chan struct{}, 1), failed: make(chan struct{}, 1),
 	}
 }
 
@@ -76,14 +78,7 @@ func (j *admissionJournal) AppendInputs(_ context.Context, inputs []l1.JournalIn
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	j.inputs = append(j.inputs, inputs...)
-	for _, input := range inputs {
-		if input.ActionType == daemon.EventRequestSkipped {
-			select {
-			case j.skipped <- struct{}{}:
-			default:
-			}
-		}
-	}
+	j.signal(inputs)
 	return l1.JournalAck{Rows: len(inputs)}, nil
 }
 
@@ -112,15 +107,27 @@ func (j *admissionJournal) WithWriteTx(
 		_ = runID
 		_ = events
 	}
-	for _, input := range tx.inputs {
-		if input.ActionType == daemon.EventRequestSkipped {
-			select {
-			case j.skipped <- struct{}{}:
-			default:
-			}
+	j.signal(tx.inputs)
+	return l1.JournalAck{Rows: len(tx.inputs)}, nil
+}
+
+func (j *admissionJournal) signal(inputs []l1.JournalInput) {
+	for _, input := range inputs {
+		var channel chan struct{}
+		switch input.ActionType {
+		case daemon.EventRequestSkipped:
+			channel = j.skipped
+		case daemon.EventRequestPlanned:
+			channel = j.planned
+		}
+		if channel == nil {
+			continue
+		}
+		select {
+		case channel <- struct{}{}:
+		default:
 		}
 	}
-	return l1.JournalAck{Rows: len(tx.inputs)}, nil
 }
 
 func (j *admissionJournal) runEvents(runID leaf.RunID) []schemas.FactoryEvent {

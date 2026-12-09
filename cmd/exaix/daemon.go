@@ -166,7 +166,7 @@ func runDaemonOwned(
 	}
 	defer func() { _ = watcher.Close() }()
 
-	planning, err := openDaemonPlanning(root, startup, store, provider.broker, logger)
+	planning, err := openDaemonPlanning(root, startup, store, provider.broker, portal, ownerUID, logger)
 	if err != nil {
 		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, err.Error())
 		return writeLine(stderr, daemonErrorPrefix+err.Error(), exitFailure)
@@ -183,6 +183,7 @@ func runDaemonOwned(
 		Journal:            store,
 		Control:            endpoint,
 		Portal:             portal,
+		RequestSubmit:      planning.submitter,
 		Provider:           provider.broker,
 		ProviderConfigured: provider.remoteEgress(startup.Config),
 		ProviderSelection:  provider.selection,

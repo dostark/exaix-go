@@ -130,6 +130,14 @@ func (b *Broker) IssueGrant(ctx context.Context, uid uint32, alias string, secon
 	}
 }
 
+// GrantInfo returns one grant that is present and not revoked.
+func (b *Broker) GrantInfo(grantID leaf.GrantID) (Grant, bool) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	state := b.grants[grantID]
+	return state.Grant, state.Found && !state.Revoked && state.Grant.ID != ""
+}
+
 // Deactivate retires an active portal root first and then records the deactivation row.
 func (b *Broker) Deactivate(ctx context.Context, uid uint32, alias string) Reply {
 	audit, err := b.begin(uid, deactivateOp)

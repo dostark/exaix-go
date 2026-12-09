@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,38 +16,41 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform"
+	"github.com/dostark/exaix-go/internal/platform/daemonhost"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 const (
-	requestWord          = "request"
-	requestCreateWord    = "create"
-	requestErrorPrefix   = "request error: "
-	requestCreatedEvent  = "request.created"
-	requestUnchanged     = "unchanged"
-	requestCreated       = "created"
-	requestSkillsFlag    = "--skills"
-	requestTagsFlag      = "--tags"
-	requestFlowFlag      = "--flow"
-	requestAnalyzeFlag   = "--analyze"
-	requestPriorityFlag  = "--priority"
-	requestSubjectFlag   = "--subject"
-	requestTargetFlag    = "--target-branch"
-	requestAgentFlag     = "--agent"
-	requestAgentRoleFlag = "--agent-role"
-	requestPortalFlag    = "--portal"
-	requestTraceIDFlag   = "--trace-id"
-	requestFileFlag      = "--file"
-	requestTextOutput    = "text"
-	requestJSONOutput    = "json"
-	requestPriorityLow   = "low"
-	requestPriorityHigh  = "high"
-	requestPriorityCrit  = "critical"
-	requestTimeLayout    = time.RFC3339Nano
-	requestFieldDivider  = ","
-	requestDirMode       = 0o750
+	requestWord              = "request"
+	requestCreateWord        = "create"
+	requestErrorPrefix       = "request error: "
+	requestCreatedEvent      = "request.created"
+	requestUnchanged         = "unchanged"
+	requestCreated           = "created"
+	requestSkillsFlag        = "--skills"
+	requestTagsFlag          = "--tags"
+	requestFlowFlag          = "--flow"
+	requestAnalyzeFlag       = "--analyze"
+	requestPriorityFlag      = "--priority"
+	requestSubjectFlag       = "--subject"
+	requestTargetFlag        = "--target-branch"
+	requestAgentFlag         = "--agent"
+	requestAgentRoleFlag     = "--agent-role"
+	requestPortalFlag        = "--portal"
+	requestTraceIDFlag       = "--trace-id"
+	requestFileFlag          = "--file"
+	requestTextOutput        = "text"
+	requestJSONOutput        = "json"
+	requestPriorityLow       = "low"
+	requestPriorityHigh      = "high"
+	requestPriorityCrit      = "critical"
+	requestTimeLayout        = time.RFC3339Nano
+	requestFieldDivider      = ","
+	requestDirMode           = 0o750
+	requestDaemonUnavailable = "daemon_unavailable"
 )
 
 const requestCreateSyntax = "exactl request create --file <path> [--agent <role> | --agent-role <role>] " +
@@ -85,6 +90,8 @@ type requestDirs struct {
 	requestsAbs string
 	requestsRel string
 	workspace   string
+	runtime     string
+	root        string
 }
 
 func requestCreateWords() []string { return []string{requestWord, requestCreateWord} }
@@ -135,7 +142,12 @@ func runRequestCreate(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return writeLine(stderr, requestErrorPrefix+requestFileReason(err), exitFailure)
 	}
-	outcome, err := publishPreparedRequest(dirs.requestsAbs, prepared.filename, prepared.content, traceID)
+	var outcome string
+	if opts.portal != "" {
+		outcome, err = submitPreparedRequest(opts.portal, prepared, traceID, dirs)
+	} else {
+		outcome, err = publishPreparedRequest(dirs.requestsAbs, prepared.filename, prepared.content, traceID)
+	}
 	if err != nil {
 		return writeLine(stderr, requestErrorPrefix+requestFileReason(err), exitFailure)
 	}
@@ -153,8 +165,6 @@ func requestCreateRefusal(opts requestCreateOptions) string {
 		return "flow_unsupported"
 	case opts.analyze:
 		return "analysis_unsupported"
-	case opts.portal != "":
-		return "daemon_unavailable"
 	}
 	return ""
 }
@@ -180,6 +190,7 @@ func requestCreateDirectories(opts requestCreateOptions) (requestDirs, error) {
 	}
 	return requestDirs{
 		requestsAbs: requestsAbs, requestsRel: requestsRel, workspace: startup.Config.Paths.Workspace,
+		runtime: startup.Config.Paths.Runtime, root: root,
 	}, nil
 }
 
@@ -224,6 +235,39 @@ func prepareRequestFile(description string, merged mergedRequest, traceID, reque
 		return preparedRequest{}, err
 	}
 	return preparedRequest{filename: filename, content: content, createdAt: createdAt}, nil
+}
+
+func submitPreparedRequest(portal string, prepared preparedRequest, traceID string, dirs requestDirs) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), configCheckTimeout)
+	defer cancel()
+	rtDir, err := daemonhost.OpenExistingRuntimeDir(dirs.root, dirs.runtime)
+	if err != nil {
+		return "", errors.New(requestDaemonUnavailable)
+	}
+	defer func() { _ = rtDir.Close() }()
+	client, err := rtDir.Dial(ctx)
+	if err != nil {
+		return "", errors.New(requestDaemonUnavailable)
+	}
+	defer func() { _ = client.Close() }()
+	sum := sha256.Sum256([]byte(prepared.content))
+	resp, err := client.RequestSubmit(ctx, daemon.ControlRequest{
+		Op: daemon.ControlOpRequestSubmit, Portal: portal, RequestName: prepared.filename,
+		Request: []byte(prepared.content), FileSHA256: hex.EncodeToString(sum[:]), TraceID: traceID,
+	})
+	if err != nil {
+		return "", errors.New(requestDaemonUnavailable)
+	}
+	if !resp.OK {
+		if resp.Reason == "" {
+			return "", errors.New(requestDaemonUnavailable)
+		}
+		return "", errors.New(resp.Reason)
+	}
+	if resp.Result == nil || resp.Result.Outcome == "" {
+		return requestCreated, nil
+	}
+	return resp.Result.Outcome, nil
 }
 
 func publishPreparedRequest(requestsAbs, filename, content, traceID string) (string, error) {

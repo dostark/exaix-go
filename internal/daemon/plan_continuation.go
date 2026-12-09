@@ -65,6 +65,25 @@ type PlanAttemptRunner interface {
 	RunPlanAttempt(ctx context.Context, spec PlanAttemptSpec) (PlanAttemptResult, error)
 }
 
+// PortalBinding is one durable portal request binding.
+type PortalBinding struct {
+	Alias      string
+	Generation uint64
+	GrantID    leaf.GrantID
+	ExpiresAt  time.Time
+	FileSHA256 leaf.Digest
+}
+
+// PortalBindingReader reads the binding of one request digest and alias.
+type PortalBindingReader interface {
+	PortalBinding(ctx context.Context, digest leaf.Digest, alias string) (PortalBinding, bool, error)
+}
+
+// PortalBindingChecker reports whether one binding is still live.
+type PortalBindingChecker interface {
+	BindingLive(ctx context.Context, binding PortalBinding) bool
+}
+
 // TokenSummaryReader reports the usage of one run trace.
 type TokenSummaryReader interface {
 	RunTokenSummary(ctx context.Context, traceID string) (*l0.PlanTokenSummary, error)
@@ -90,6 +109,8 @@ type PlanContinuationConfig struct {
 	Attempts               PlanAttemptRunner
 	Tokens                 TokenSummaryReader
 	Views                  PlanViewWriter
+	Bindings               PortalBindingReader
+	BindingChecker         PortalBindingChecker
 	Image                  string
 	Model                  string
 	ContextWindow          int64
@@ -141,7 +162,9 @@ func (c *PlanContinuation) ContinueAdmitted(ctx context.Context, admitted Admitt
 	}
 	c.journalSkips(ctx, admitted)
 	if parsed.Frontmatter.Portal != nil && *parsed.Frontmatter.Portal != "" {
-		return c.parkRun(ctx, admitted, reasonPortalBindingMissing, leaf.EscalationKindAccessDenied)
+		if portalErr := c.continuePortal(ctx, admitted, *parsed.Frontmatter.Portal); portalErr != nil {
+			return portalErr
+		}
 	}
 	loaded, err := l1.LoadBlueprint(ctx, c.cfg.Blueprints, run.Agent.Blueprint, c.cfg.Model)
 	if err != nil {
@@ -178,6 +201,27 @@ func (c *PlanContinuation) ContinueAdmitted(ctx context.Context, admitted Admitt
 	}
 	c.append(ctx, EventPlanCreated, admitted, map[string]any{fieldPlanDigest: digest})
 	c.append(ctx, EventRequestPlanned, admitted, map[string]any{fieldPlanDigest: digest})
+	return nil
+}
+
+// continuePortal parks a portal request without a live binding, then admits the bound request.
+func (c *PlanContinuation) continuePortal(
+	ctx context.Context, admitted AdmittedIngress, alias string,
+) error {
+	if c.cfg.Bindings == nil || c.cfg.BindingChecker == nil {
+		return c.parkRun(ctx, admitted, reasonPortalBindingMissing, leaf.EscalationKindAccessDenied)
+	}
+	binding, found, err := c.cfg.Bindings.PortalBinding(ctx, admitted.RequestSHA256, alias)
+	if err != nil {
+		return c.failRun(ctx, admitted, "portal_binding_unreadable")
+	}
+	if !found {
+		return c.parkRun(ctx, admitted, reasonPortalBindingMissing, leaf.EscalationKindAccessDenied)
+	}
+	live := c.cfg.BindingChecker.BindingLive(ctx, binding)
+	if !live {
+		return c.parkRun(ctx, admitted, "portal_binding_stale", leaf.EscalationKindAccessDenied)
+	}
 	return nil
 }
 

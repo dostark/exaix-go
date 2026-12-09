@@ -69,6 +69,23 @@ func startPlanDaemon(t *testing.T) planDaemon {
 
 func startPlanDaemonAt(t *testing.T, root string) planDaemon {
 	t.Helper()
+	return startPlanDaemonConfig(t, root, planDaemonConfig(planTestImage))
+}
+
+func planDaemonConfig(image string) string {
+	return fmt.Sprintf(`[system]
+root = "."
+[ai]
+provider = "mock"
+[ai.mock]
+strategy = "pattern"
+[planning]
+image = %q
+`, image)
+}
+
+func startPlanDaemonConfig(t *testing.T, root, config string) planDaemon {
+	t.Helper()
 	binary := buildFakeOCIBinary(t)
 	dir := filepath.Dir(binary)
 	for name, data := range map[string]string{
@@ -79,15 +96,6 @@ func startPlanDaemonAt(t *testing.T, root string) planDaemon {
 		}
 	}
 	writePlanBlueprint(t, root, leaf.DefaultAgentRole)
-	config := fmt.Sprintf(`[system]
-root = "."
-[ai]
-provider = "mock"
-[ai.mock]
-strategy = "pattern"
-[planning]
-image = %q
-`, planTestImage)
 	return planDaemon{attemptDaemon: startAttemptDaemonConfig(t, binary, root, config), root: root}
 }
 

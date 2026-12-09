@@ -13,6 +13,7 @@ import (
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 // Step 7 journal actions and kept request events.
@@ -59,6 +60,8 @@ const (
 	EventPlanCreated = "plan.created"
 	// EventRequestPlanned records a completed planning half.
 	EventRequestPlanned = "request.planned"
+	// EventRequestPortalBound records one acknowledged portal request binding.
+	EventRequestPortalBound = "request.portal.bound"
 )
 
 const (
@@ -80,7 +83,11 @@ const (
 	fieldTraceIDValue         = "trace_id"
 )
 
-var errDuplicateIngress = errors.New("duplicate_ingress")
+var (
+	errDuplicateIngress = errors.New("duplicate_ingress")
+	// ErrRequestSymlink reports a request file replaced by a symlink after detection.
+	ErrRequestSymlink = errors.New("symlink_refused")
+)
 
 // RequestController receives one detected request file.
 type RequestController interface {
@@ -204,9 +211,21 @@ func (c *RunController) HandleDetected(_ context.Context, name string) error {
 func (c *RunController) process(ctx context.Context, name string) {
 	raw, err := c.cfg.Files.ReadRequestFile(ctx, name)
 	if err != nil {
-		c.refuse(ctx, name, "", EventRequestInvalid, "request_unreadable")
+		reason := "request_unreadable"
+		if errors.Is(err, ErrRequestSymlink) {
+			reason = "symlink_refused"
+		}
+		c.refuse(ctx, name, "", EventRequestInvalid, reason)
 		return
 	}
+	if len(raw) > schemas.MaxDocumentBytes {
+		c.refuse(ctx, name, "", EventRequestInvalid, "request_too_large")
+		return
+	}
+	c.admitFile(ctx, name, raw)
+}
+
+func (c *RunController) admitFile(ctx context.Context, name string, raw []byte) {
 	digest := sha256.Sum256(raw)
 	parsed, err := l0.ParseRequestFile(string(raw))
 	if err != nil {
@@ -220,6 +239,9 @@ func (c *RunController) process(ctx context.Context, name string) {
 		TenantID: c.cfg.TenantID, PrincipalID: c.cfg.PrincipalID, AdapterID: c.cfg.AdapterID,
 		Filename: name, FileSHA256: leaf.Digest(hex.EncodeToString(digest[:])),
 		Model: c.cfg.Model, Blueprint: c.cfg.Blueprint, WorkflowVer: c.cfg.WorkflowVer,
+	}
+	if parsed.Frontmatter.Portal != nil && *parsed.Frontmatter.Portal != "" {
+		facts.Portal = &l0.PortalTarget{Alias: *parsed.Frontmatter.Portal}
 	}
 	admitted, err := l0.BuildAdmittedRun(parsed, facts)
 	if err != nil {

@@ -3,6 +3,7 @@
 package daemonhost
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -341,6 +342,40 @@ func TestAttemptRunClientDisconnectCancelsAttempt(t *testing.T) {
 	}
 	if runErr := <-done; runErr == nil {
 		t.Fatal("RunAttempt returned no error after the client closed")
+	}
+}
+
+func TestRequestSubmitFrameLimit(t *testing.T) {
+	submit := daemon.ControlRequest{Op: daemon.ControlOpRequestSubmit}
+	complete := daemon.ControlRequest{
+		Op: daemon.ControlOpAttemptRun, Attempt: &daemon.AttemptRunRequest{Task: daemon.AttemptTaskComplete},
+	}
+	probe := daemon.ControlRequest{
+		Op: daemon.ControlOpAttemptRun, Attempt: &daemon.AttemptRunRequest{Task: daemon.AttemptTaskProbe},
+	}
+	if controlRequestLimit(submit) != maxRequestSubmitBytes {
+		t.Fatalf("request.submit limit = %d, want %d", controlRequestLimit(submit), maxRequestSubmitBytes)
+	}
+	if controlRequestLimit(complete) != maxPortalRequestBytes || controlRequestLimit(probe) != maxControlLineBytes {
+		t.Fatal("request.submit changed another operation limit")
+	}
+
+	server, client := net.Pipe()
+	defer func() { _ = server.Close() }()
+	defer func() { _ = client.Close() }()
+	line := append(bytes.Repeat([]byte("a"), maxRequestSubmitBytes-1), '\n')
+	go func() { _, _ = server.Write(line) }()
+	if got, ok := readControlLine(client, maxRequestSubmitBytes); !ok || len(got) != maxRequestSubmitBytes {
+		t.Fatalf("owner frame at the limit = %d bytes, ok=%t", len(got), ok)
+	}
+
+	server, client = net.Pipe()
+	defer func() { _ = server.Close() }()
+	defer func() { _ = client.Close() }()
+	huge := append(bytes.Repeat([]byte("a"), maxRequestSubmitBytes), '\n')
+	go func() { _, _ = server.Write(huge) }()
+	if _, ok := readControlLine(client, maxRequestSubmitBytes); ok {
+		t.Fatal("limit + 1 was accepted")
 	}
 }
 

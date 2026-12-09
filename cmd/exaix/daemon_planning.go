@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path"
@@ -41,6 +42,7 @@ type daemonPlanning struct {
 	coordinator  *daemon.AttemptCoordinator
 	attempts     *daemon.AttemptSeams
 	planAttempts daemon.PlanAttemptRunner
+	submitter    *daemonRequestSubmitter
 	close        func()
 }
 
@@ -48,9 +50,14 @@ type daemonPlanning struct {
 // It returns no controller when the planning image is absent or no trusted worker backend exists.
 func openDaemonPlanning(
 	root string, startup l1.StartupConfig, store *journalstore.Store, provider daemon.ProviderBroker,
-	logger *slog.Logger,
+	portal *daemonPortalAdapter, ownerUID uint32, logger *slog.Logger,
 ) (daemonPlanning, error) {
 	e := daemonPlanning{close: func() {}}
+	submitter, err := openDaemonRequestSubmitter(root, startup, portal, store, ownerUID, logger)
+	if err != nil {
+		return daemonPlanning{close: func() {}}, err
+	}
+	e.submitter = submitter
 	attempts := openDaemonAttempts(root, startup, logger)
 	e.attempts = attempts
 	image := startup.Config.Planning.Image
@@ -100,6 +107,7 @@ func openDaemonPlanning(
 	continuation, err := daemon.NewPlanContinuation(daemon.PlanContinuationConfig{
 		Journal: store, Runs: runs, Files: requests, Blueprints: agents,
 		Skills: daemonPlanSkills{source: skills}, Attempts: planAttempts, Tokens: store, Views: requests,
+		Bindings: store, BindingChecker: submitter,
 		Image: image, Model: startup.Config.Agents.DefaultModel,
 		ContextWindow:          daemon.DefaultPlanningContextWindowTokens,
 		RequestAnalysisEnabled: startup.Config.RequestAnalysis.Enabled,
@@ -282,6 +290,13 @@ func (f daemonRequestFiles) ReadRequestFile(_ context.Context, name string) ([]b
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
+	info, err := root.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&fs.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return nil, daemon.ErrRequestSymlink
+	}
 	file, err := root.Open(name)
 	if err != nil {
 		return nil, err
@@ -325,6 +340,10 @@ func (f daemonRequestFiles) ListRequestFiles(_ context.Context) ([]string, error
 
 // WritePlanView writes the rendered view atomically below the plans root.
 func (f daemonRequestFiles) WritePlanView(_ context.Context, filename string, data []byte) error {
+	info, err := os.Lstat(f.plansRoot)
+	if err != nil || info.Mode()&fs.ModeSymlink != 0 || !info.IsDir() {
+		return errors.New("plan_view_unsafe")
+	}
 	root, err := os.OpenRoot(f.plansRoot)
 	if err != nil {
 		return err

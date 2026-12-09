@@ -1,0 +1,167 @@
+//go:build linux
+
+package main
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dostark/exaix-go/internal/daemon"
+	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
+)
+
+func TestDaemonStatusReportsRequestPlanningCapability(t *testing.T) {
+	t.Setenv("EXA_LLM_PROVIDER", string(leaf.ProviderMock))
+	d := startPlanDaemon(t)
+	defer d.stop()
+	status := runExactl(t, d.binary, "daemon", "status", "--config", d.config, "-o", "json")
+	if status.code != wantOK || !strings.Contains(status.stdout, `"request_planning": "factory_slice"`) {
+		t.Fatalf("status = %+v", status)
+	}
+}
+
+func TestPortalFileWithoutBindingParks(t *testing.T) {
+	t.Setenv("EXA_LLM_PROVIDER", string(leaf.ProviderMock))
+	d := startPlanDaemon(t)
+	defer d.stop()
+	writeHostileRequest(t, d.root, "request-aaaaaaaa.md",
+		"---\ntrace_id: 11111111-1111-4111-8111-111111111111\nagent_role: default\nportal: docs\n---\n\nDo it.\n")
+	waitForJournal(t, d.journal, 15*time.Second, func(rows []daemonActivityRow) bool {
+		for _, row := range rows {
+			if row.ActionType == "factory.security.evaluated" {
+				return true
+			}
+		}
+		return false
+	})
+	for _, row := range readDaemonActivityRows(t, d.journal) {
+		if row.ActionType == daemon.EventAttemptStarted {
+			t.Fatalf("an unbound portal request started an attempt: %s", row.Payload)
+		}
+	}
+}
+
+func TestHostileRequestFilesFailClosedWithoutAttempt(t *testing.T) {
+	t.Setenv("EXA_LLM_PROVIDER", string(leaf.ProviderMock))
+	d := startPlanDaemon(t)
+	defer d.stop()
+	cases := map[string]string{
+		"request-bbbbbbbb.md": "---\ntrace_id: [\n---\n\nBroken.\n",
+		"request-cccccccc.md": "---\nagent_role: default\n---\n\nMissing trace.\n",
+	}
+	flowTraversal := "---\ntrace_id: 22222222-2222-4222-8222-222222222222\nflow: nope\n---\n\nFlow.\n"
+	roleTraversal := "---\ntrace_id: 33333333-3333-4333-8333-333333333333\nagent_role: ../secret\n---\n\nTraversal.\n"
+	portalTraversal := "---\ntrace_id: 44444444-4444-4444-8444-444444444444\n" +
+		"agent_role: default\nportal: ../secret\n---\n\nTraversal.\n"
+	cases["request-dddddddd.md"], cases["request-eeeeeeee.md"], cases["request-ffffffff.md"] =
+		flowTraversal, roleTraversal, portalTraversal
+	for name, body := range cases {
+		writeHostileRequest(t, d.root, name, body)
+	}
+	oversized := strings.Repeat("x", schemas.MaxDocumentBytes+1)
+	writeHostileRequest(t, d.root, "request-99999999.md", oversized)
+	waitForJournal(t, d.journal, 20*time.Second, func(rows []daemonActivityRow) bool {
+		refused := 0
+		for _, row := range rows {
+			if isRequestRefusal(row.ActionType) {
+				refused++
+			}
+		}
+		return refused > len(cases)
+	})
+	for _, row := range readDaemonActivityRows(t, d.journal) {
+		if row.ActionType == daemon.EventAttemptStarted {
+			t.Fatalf("a hostile request started an attempt: %s", row.Payload)
+		}
+	}
+
+	requests := daemonRequestFiles{requestsRoot: filepath.Join(d.root, "Workspace", "Requests")}
+	symlinkPath := filepath.Join(requests.requestsRoot, "request-77777777.md")
+	if err := os.Symlink(filepath.Join(d.root, "request-input.md"), symlinkPath); err != nil {
+		t.Fatal(err)
+	}
+	_, err := requests.ReadRequestFile(t.Context(), "request-77777777.md")
+	if !errors.Is(err, daemon.ErrRequestSymlink) {
+		t.Fatalf("symlink read = %v, want ErrRequestSymlink", err)
+	}
+}
+
+func TestPlanViewNeverReadBackAsTruth(t *testing.T) {
+	t.Setenv("EXA_LLM_PROVIDER", string(leaf.ProviderMock))
+	d := startPlanDaemon(t)
+	defer d.stop()
+	created := d.createRequest(t, "Implement the login page with tests.", leaf.DefaultAgentRole)
+	d.waitPlanned(t)
+	digest := stateDigest(t, d, created.TraceID)
+	before := readPlanObject(t, d, created.TraceID, digest)
+	viewPath := filepath.Join(d.root, "Workspace", "Plans", created.RequestID+"_plan.md")
+	if err := os.WriteFile(viewPath, []byte("tampered"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	after := readPlanObject(t, d, created.TraceID, digest)
+	if string(before) != string(after) {
+		t.Fatal("the plan object changed when the view changed")
+	}
+	if err := os.Remove(viewPath); err != nil {
+		t.Fatal(err)
+	}
+	if got := stateDigest(t, d, created.TraceID); got != digest {
+		t.Fatalf("state digest = %q, want %q", got, digest)
+	}
+
+	plans := filepath.Join(d.root, "Workspace", "Plans")
+	target := filepath.Join(d.root, "other-plans")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(plans); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, plans); err != nil {
+		t.Fatal(err)
+	}
+	requests := daemonRequestFiles{plansRoot: plans}
+	if err := requests.WritePlanView(t.Context(), "x_plan.md", []byte("x")); err == nil {
+		t.Fatal("a symlinked Plans directory accepted a view write")
+	}
+}
+
+func isRequestRefusal(action string) bool {
+	switch action {
+	case daemon.EventRequestInvalid, daemon.EventFrontmatterInvalid, daemon.EventFrontmatterMissingTraceID,
+		daemon.EventFileParseFailed:
+		return true
+	default:
+		return false
+	}
+}
+
+func writeHostileRequest(t *testing.T, root, name, body string) {
+	t.Helper()
+	dir := filepath.Join(root, "Workspace", "Requests")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func waitForJournal(
+	t *testing.T, journal string, timeout time.Duration, done func([]daemonActivityRow) bool,
+) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if done(readDaemonActivityRows(t, journal)) {
+			return
+		}
+		<-time.After(20 * time.Millisecond)
+	}
+	t.Fatalf("journal did not reach the expected state; rows=%d", len(readDaemonActivityRows(t, journal)))
+}
