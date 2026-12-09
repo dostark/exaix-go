@@ -21,6 +21,7 @@ import (
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/platform/credential"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
@@ -356,5 +357,63 @@ func assertFixturesLoaded(t *testing.T, loaded []selectionRecord, fixtures bool)
 	want := selectionRecord{Level: "INFO", Msg: recordMockFixturesLoaded, DirDigest: hex.EncodeToString(digest[:])}
 	if loaded[0] != want {
 		t.Fatalf("mock.fixtures.loaded = %+v, want %+v", loaded[0], want)
+	}
+}
+
+// credentialRecord is one decoded provider.credential.environment record.
+type credentialRecord struct {
+	Level     string   `json:"level"`
+	Msg       string   `json:"msg"`
+	Variables []string `json:"variables"`
+}
+
+func TestFixProviderWarnsOnEnvironmentCredential(t *testing.T) {
+	const secretValue = "sk-env-value-4711"
+	for name, tc := range map[string]struct {
+		deepseek, openai, local string
+		want                    []string
+	}{
+		"deepseek key": {deepseek: secretValue, want: []string{credential.EnvDeepSeekAPIKey}},
+		"both remote": {
+			deepseek: secretValue, openai: secretValue,
+			want: []string{credential.EnvDeepSeekAPIKey, credential.EnvOpenAIAPIKey},
+		},
+		"local-test only": {local: secretValue},
+		"none":            {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(credential.EnvDeepSeekAPIKey, tc.deepseek)
+			t.Setenv(credential.EnvOpenAIAPIKey, tc.openai)
+			t.Setenv(credential.EnvCompatTestAPIKey, tc.local)
+			boot := platform.SnapshotBootEnvironment(
+				credential.EnvDeepSeekAPIKey, credential.EnvOpenAIAPIKey, credential.EnvCompatTestAPIKey,
+			)
+			var logs bytes.Buffer
+			warnEnvironmentCredentials(boot, slog.New(slog.NewJSONHandler(&logs, nil)))
+			if strings.Contains(logs.String(), secretValue) {
+				t.Fatalf("a record names the credential value: %s", logs.String())
+			}
+			var records []credentialRecord
+			for line := range strings.SplitSeq(strings.TrimSpace(logs.String()), "\n") {
+				if line == "" {
+					continue
+				}
+				var record credentialRecord
+				if err := json.Unmarshal([]byte(line), &record); err != nil {
+					t.Fatal(err)
+				}
+				records = append(records, record)
+			}
+			if len(tc.want) == 0 {
+				if len(records) != 0 {
+					t.Fatalf("records = %+v, want none", records)
+				}
+				return
+			}
+			if len(records) != 1 || records[0].Level != "WARN" || records[0].Msg != recordProviderCredentialEnvironment ||
+				!slices.Equal(records[0].Variables, tc.want) {
+				t.Fatalf("records = %+v, want one WARN %s with %v", records, recordProviderCredentialEnvironment, tc.want)
+			}
+		})
 	}
 }
