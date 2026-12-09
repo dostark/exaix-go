@@ -354,7 +354,7 @@ attempt run error: quarantined: staging_violation
 
 ### Recovering from a lost backend
 
-The daemon attests the backend before each attempt. When `podman` does not answer, the attempt is refused with `unsupported_profile` and no container starts. The daemon admits attempts again when the backend answers, without a restart.
+The daemon attests the backend before each attempt. When `podman` does not answer, the attempt is refused with `unsupported_profile` and no container starts, and `daemon status` shows `worker_isolation=unavailable`. The daemon admits attempts again when the backend answers, without a restart. Status shows `enabled` again after the next attempt attests the backend.
 
 When the backend is lost during an attempt, the daemon cannot confirm that the container is gone. The attempt ends `quarantined` with `cleanup_failed` and keeps its directory:
 

@@ -472,6 +472,58 @@ func TestAttemptCoordinatorRefusesUnsupportedProfile(t *testing.T) {
 	}
 }
 
+func TestFixAttemptCoordinatorReportsIsolationFromAttestation(t *testing.T) {
+	cases := map[string]struct {
+		profile attempt.ProfileAttestation
+		want    string
+	}{
+		"rootless podman": {
+			profile: attempt.ProfileAttestation{
+				Backend: attempt.BackendPodman, ProfileClass: attempt.ProfileClassLinuxRootless, Rootless: true,
+			},
+			want: daemon.ControlEnabled,
+		},
+		"rootful podman": {
+			profile: attempt.ProfileAttestation{Backend: attempt.BackendPodman, ProfileClass: attempt.ProfileClassLinuxRootful},
+			want:    daemon.ControlUnavailable,
+		},
+		"rootless docker": {
+			profile: attempt.ProfileAttestation{
+				Backend: attempt.BackendDocker, ProfileClass: attempt.ProfileClassLinuxRootless, Rootless: true,
+			},
+			want: daemon.ControlUnavailable,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.runtime.profile = tc.profile
+			h.coord.RefreshAdmission(t.Context())
+			if got := h.coord.WorkerIsolation(); got != tc.want {
+				t.Fatalf("worker_isolation = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestFixAttemptCoordinatorIsolationFollowsLatestAttestation(t *testing.T) {
+	h := newHarness(t)
+	h.coord.RefreshAdmission(t.Context())
+	if got := h.coord.WorkerIsolation(); got != daemon.ControlEnabled {
+		t.Fatalf("worker_isolation = %q after a rootless Podman attestation", got)
+	}
+	h.runtime.profile = attempt.ProfileAttestation{
+		Backend: attempt.BackendDocker, ProfileClass: attempt.ProfileClassLinuxRootful,
+	}
+	resp := h.coord.Run(t.Context(), probeRequest(attemptImage))
+	if resp.Reason != attempt.ReasonUnsupportedProfile {
+		t.Fatalf("response = %+v, want unsupported_profile", resp)
+	}
+	if got := h.coord.WorkerIsolation(); got != daemon.ControlUnavailable {
+		t.Fatalf("worker_isolation = %q after a refused profile, want unavailable", got)
+	}
+}
+
 func TestAttemptCoordinatorQuarantinesTamperedStaging(t *testing.T) {
 	h := newHarness(t)
 	h.workspaces.report = attempt.StagingReport{
