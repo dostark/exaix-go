@@ -65,8 +65,9 @@ func TestMergeSubject(t *testing.T) {
 // gitFixture runs git in dir with a fixed identity and no user configuration.
 func gitFixture(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	full := append([]string{"-C", dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-		"-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"}, args...)
+	identity := []string{"-C", dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"}
+	settings := []string{"-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"}
+	full := append(append(identity, settings...), args...)
 	// #nosec G204 -- The test passes fixed git arguments.
 	command := exec.CommandContext(t.Context(), "git", full...)
 	command.Env = append(command.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")

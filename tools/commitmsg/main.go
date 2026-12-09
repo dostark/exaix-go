@@ -189,8 +189,7 @@ func validateRange(spec string) error {
 	if err != nil {
 		return fmt.Errorf("cannot resolve range %s: %w", spec, err)
 	}
-	shas := strings.Fields(output)
-	for _, sha := range shas {
+	for sha := range strings.FieldsSeq(output) {
 		message, err := git("show", "-s", "--format=%B", sha)
 		if err != nil {
 			return fmt.Errorf("%s: %w", sha, err)
