@@ -144,6 +144,7 @@ type Startup struct {
 	// ProviderSelection names the selected provider and where the selection came from. Status reports both.
 	ProviderSelection l0.ProviderSelection
 	Attempts          *AttemptSeams
+	RequestController RequestController
 	Watcher           Watcher
 	RequestDirRel     string
 	IsBusy            func(error) bool
@@ -450,6 +451,9 @@ func (s *service) startWatcher(ctx context.Context) (<-chan error, context.Cance
 		return nil, func() {}, err
 	}
 	watchCtx, cancel := context.WithCancel(ctx)
+	if s.startup.RequestController != nil {
+		s.startup.RequestController.Start(watchCtx)
+	}
 	errCh := make(chan error, 1)
 	go func() {
 		defer close(errCh)
@@ -473,6 +477,9 @@ func (s *service) reportFileDetected(ctx context.Context, ch WatchChange) error 
 		Size:       ch.Size,
 	})
 	if err == nil {
+		if s.startup.RequestController != nil {
+			return s.startup.RequestController.HandleDetected(ctx, ch.Name)
+		}
 		return nil
 	}
 	if s.startup.IsBusy != nil && s.startup.IsBusy(err) {

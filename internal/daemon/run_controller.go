@@ -1,0 +1,382 @@
+package daemon
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/leaf"
+)
+
+// Step 7 journal actions and kept request events.
+const (
+	// EventFactoryIngressAdmitted records one committed ingress admission.
+	EventFactoryIngressAdmitted = "factory.ingress.admitted"
+	// EventRequestProcessing records a request that started processing.
+	EventRequestProcessing = "request.processing"
+	// EventRequestInvalid records a refused request file.
+	EventRequestInvalid = "request.invalid"
+	// EventRequestSkipped records a request that was not admitted.
+	EventRequestSkipped = "request.skipped"
+	// EventFrontmatterInvalid records a missing or malformed frontmatter block.
+	EventFrontmatterInvalid = "frontmatter.invalid"
+	// EventFrontmatterMissingTraceID records a request without a trace id.
+	EventFrontmatterMissingTraceID = "frontmatter.missing_trace_id"
+	// EventFileParseFailed records a frontmatter block that is not valid YAML.
+	EventFileParseFailed = "file.parse_failed"
+	// EventFrontmatterScopeMalformed records a stripped malformed scope field.
+	EventFrontmatterScopeMalformed = "frontmatter.scope.malformed"
+	// EventFrontmatterAcceptanceCriteriaMalformed records a stripped malformed acceptance_criteria field.
+	EventFrontmatterAcceptanceCriteriaMalformed = "frontmatter.acceptance_criteria.malformed"
+	// EventFrontmatterExpectedOutcomesMalformed records a stripped malformed expected_outcomes field.
+	EventFrontmatterExpectedOutcomesMalformed = "frontmatter.expected_outcomes.malformed"
+)
+
+const (
+	// DefaultRunControllerQueue bounds the detected files waiting for admission.
+	DefaultRunControllerQueue = 32
+	// RecordRunAdmitted is the log record of one admitted run.
+	recordRunAdmitted = "run.admitted"
+	// RecordRunState is the log record of one run state change.
+	recordRunState = "run.state"
+	// RecordRunRefused is the log record of one refused request file.
+	recordRunRefused = "run.refused"
+	// RecordPlanViewWriteFailed is the log record of a refused plan view write.
+	RecordPlanViewWriteFailed = "plan.view.write_failed"
+	fieldRunID                = "run_id"
+	fieldRequestID            = "request_id"
+	fieldIngressKey           = "ingress_key"
+	fieldFileSHA256           = "file_sha256"
+	fieldReasonCode           = "reason"
+	fieldTraceIDValue         = "trace_id"
+)
+
+var errDuplicateIngress = errors.New("duplicate_ingress")
+
+// RequestController receives one detected request file.
+type RequestController interface {
+	Start(ctx context.Context)
+	HandleDetected(ctx context.Context, name string) error
+}
+
+// AdmissionContinuation runs the planning half after the admission transaction commits.
+type AdmissionContinuation interface {
+	ContinueAdmitted(ctx context.Context, admitted AdmittedIngress) error
+}
+
+// AdmittedIngress is the normalized request and run after the admission transaction commits.
+type AdmittedIngress struct {
+	RunID         leaf.RunID
+	RequestID     leaf.RequestID
+	TraceID       string
+	RequestName   string
+	RequestSHA256 leaf.Digest
+	IngressKey    string
+	RequestJSON   []byte
+	RunJSON       []byte
+	Portal        *l0.PortalTarget
+}
+
+// RequestFileStore reads one watched request file through a scoped root.
+type RequestFileStore interface {
+	ReadRequestFile(ctx context.Context, name string) ([]byte, error)
+}
+
+// RunJournal is the journal contract of the run controller.
+type RunJournal interface {
+	l1.JournalWriter
+	l1.JournalAppender
+}
+
+// RunDirectoryFactory opens the immutable store of one run.
+type RunDirectoryFactory func(runID leaf.RunID) (*l1.RunDirectory, error)
+
+// RunControllerConfig carries the trusted controller dependencies.
+type RunControllerConfig struct {
+	Files       RequestFileStore
+	Journal     RunJournal
+	Runs        RunDirectoryFactory
+	Continue    AdmissionContinuation
+	TenantID    leaf.TenantID
+	PrincipalID leaf.SubjectID
+	AdapterID   string
+	Model       string
+	Blueprint   string
+	WorkflowVer string
+	QueueSize   int
+	NewID       func() (string, error)
+	Clock       func() time.Time
+	Logger      *slog.Logger
+}
+
+// RunController admits watched request files into Factory runs.
+type RunController struct {
+	cfg   RunControllerConfig
+	queue chan string
+	once  sync.Once
+}
+
+// NewRunController validates one controller configuration.
+func NewRunController(cfg RunControllerConfig) (*RunController, error) {
+	if cfg.Files == nil || cfg.Journal == nil || cfg.Runs == nil || cfg.NewID == nil || cfg.Clock == nil ||
+		cfg.Logger == nil || cfg.TenantID == "" || cfg.PrincipalID == "" || cfg.AdapterID == "" {
+		return nil, ErrInvalidStartup
+	}
+	queueSize := cfg.QueueSize
+	if queueSize <= 0 {
+		queueSize = DefaultRunControllerQueue
+	}
+	return &RunController{cfg: cfg, queue: make(chan string, queueSize)}, nil
+}
+
+// Start drains the bounded queue until the context is cancelled.
+func (c *RunController) Start(ctx context.Context) {
+	c.once.Do(func() { go c.run(ctx) })
+}
+
+func (c *RunController) run(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case name := <-c.queue:
+			c.process(ctx, name)
+		}
+	}
+}
+
+// HandleDetected enqueues one stable file and reports a full queue for the watcher retry.
+func (c *RunController) HandleDetected(_ context.Context, name string) error {
+	select {
+	case c.queue <- name:
+		return nil
+	default:
+		return ErrWatchRetry
+	}
+}
+
+func (c *RunController) process(ctx context.Context, name string) {
+	raw, err := c.cfg.Files.ReadRequestFile(ctx, name)
+	if err != nil {
+		c.refuse(ctx, name, "", EventRequestInvalid, "request_unreadable")
+		return
+	}
+	digest := sha256.Sum256(raw)
+	parsed, err := l0.ParseRequestFile(string(raw))
+	if err != nil {
+		c.refuse(ctx, name, "", parseRefusalEvent(err), requestFileRefusal(err))
+		return
+	}
+	for _, warning := range parsed.Warnings {
+		c.append(ctx, warning, name, runPayload("", warning))
+	}
+	facts := l0.LocalIngressFacts{
+		TenantID: c.cfg.TenantID, PrincipalID: c.cfg.PrincipalID, AdapterID: c.cfg.AdapterID,
+		Filename: name, FileSHA256: leaf.Digest(hex.EncodeToString(digest[:])),
+		Model: c.cfg.Model, Blueprint: c.cfg.Blueprint, WorkflowVer: c.cfg.WorkflowVer,
+	}
+	admitted, err := l0.BuildAdmittedRun(parsed, facts)
+	if err != nil {
+		c.refuse(ctx, name, parsed.Frontmatter.TraceID, EventRequestInvalid, admitReason(err))
+		return
+	}
+	run, err := c.cfg.Runs(admitted.RunID)
+	if err != nil {
+		c.logRefused(admitted.RunID, "run_store_unavailable")
+		return
+	}
+	if err = c.publish(ctx, run, admitted); err != nil {
+		c.logRefused(admitted.RunID, "run_publish_failed")
+		return
+	}
+	if err = c.admit(ctx, admitted, name, facts.FileSHA256); err != nil {
+		if errors.Is(err, errDuplicateIngress) {
+			c.append(ctx, EventRequestSkipped, name, runPayload(string(admitted.RunID), "duplicate_ingress"))
+			return
+		}
+		c.logRefused(admitted.RunID, "admission_failed")
+		return
+	}
+	c.cfg.Logger.Info(recordRunAdmitted, fieldRunID, string(admitted.RunID),
+		fieldRequestID, string(admitted.FactoryRequest.RequestID), fieldIngressKey, admitted.IngressKey)
+	if c.cfg.Continue != nil {
+		if err := c.cfg.Continue.ContinueAdmitted(ctx, admissionFrom(admitted, name, facts)); err != nil {
+			c.logRefused(admitted.RunID, "continuation_failed")
+		}
+	}
+}
+
+func (c *RunController) publish(ctx context.Context, run *l1.RunDirectory, admitted l0.AdmittedRun) error {
+	requestSlot, err := l1.NewRunSlot(l1.RunSlotRequest, "ingress")
+	if err != nil {
+		return err
+	}
+	if _, err = run.PublishRunContent(ctx, requestSlot, admitted.RequestJSON); err != nil {
+		return err
+	}
+	runSlot, err := l1.NewRunSlot(l1.RunSlotRun, "definition")
+	if err != nil {
+		return err
+	}
+	_, err = run.PublishRunContent(ctx, runSlot, admitted.RunJSON)
+	return err
+}
+
+func (c *RunController) admit(ctx context.Context, admitted l0.AdmittedRun, name string, fileSHA leaf.Digest) error {
+	runDigest := sha256.Sum256(admitted.RunJSON)
+	_, err := c.cfg.Journal.WithWriteTx(ctx, func(tx l1.JournalTx) error {
+		if err := c.checkDuplicateAdmission(tx, admitted); err != nil {
+			return err
+		}
+		return c.appendAdmission(tx, admitted, name, fileSHA, runDigest)
+	})
+	return err
+}
+
+func (c *RunController) checkDuplicateAdmission(tx l1.JournalTx, admitted l0.AdmittedRun) error {
+	seen, err := tx.IngressAdmitted(admitted.IngressKey)
+	if err != nil {
+		return err
+	}
+	events, err := tx.RunEvents(admitted.RunID)
+	if err != nil {
+		return err
+	}
+	if seen || len(events) > 0 {
+		return errDuplicateIngress
+	}
+	return nil
+}
+
+func (c *RunController) appendAdmission(
+	tx l1.JournalTx, admitted l0.AdmittedRun, name string, fileSHA leaf.Digest, runDigest [32]byte,
+) error {
+	event, err := l0.TransitionRunState(admitted.RunID, leaf.Digest(hex.EncodeToString(runDigest[:])),
+		nil, leaf.RunStatePlanning)
+	if err != nil {
+		return err
+	}
+	entry := l1.FactoryJournalEntry{
+		Envelope: l1.JournalEnvelope{
+			ID: c.newID(), TraceID: string(admitted.RunID), Actor: daemonActor, Timestamp: c.cfg.Clock(),
+		},
+		Event: event,
+	}
+	if appendErr := tx.AppendFactoryEvents(admitted.RunID, []l1.FactoryJournalEntry{entry}); appendErr != nil {
+		return appendErr
+	}
+	ingress, err := c.row(string(admitted.RunID), EventFactoryIngressAdmitted, name, map[string]any{
+		fieldIngressKey: admitted.IngressKey, fieldRunID: string(admitted.RunID),
+		fieldRequestID: string(admitted.FactoryRequest.RequestID), fieldFileSHA256: string(fileSHA),
+	})
+	if err != nil {
+		return err
+	}
+	processing, err := c.row(string(admitted.RunID), EventRequestProcessing, name, map[string]any{
+		fieldRunID: string(admitted.RunID), fieldRequestID: string(admitted.FactoryRequest.RequestID),
+	})
+	if err != nil {
+		return err
+	}
+	if appendErr := tx.AppendInputs([]l1.JournalInput{ingress, processing}); appendErr != nil {
+		return appendErr
+	}
+	c.cfg.Logger.Info(recordRunState, fieldRunID, string(admitted.RunID), "from", "queued", "to", "planning")
+	return nil
+}
+
+func admissionFrom(admitted l0.AdmittedRun, name string, facts l0.LocalIngressFacts) AdmittedIngress {
+	return AdmittedIngress{
+		RunID: admitted.RunID, RequestID: admitted.FactoryRequest.RequestID,
+		TraceID: string(admitted.RunID), RequestName: name, RequestSHA256: facts.FileSHA256,
+		IngressKey: admitted.IngressKey, RequestJSON: admitted.RequestJSON, RunJSON: admitted.RunJSON,
+	}
+}
+
+func (c *RunController) refuse(ctx context.Context, name, traceID, event, reason string) {
+	payload := map[string]any{fieldReasonCode: reason}
+	if traceID != "" {
+		payload[fieldTraceIDValue] = traceID
+	}
+	c.append(ctx, event, name, payload)
+}
+
+func (c *RunController) append(ctx context.Context, event, name string, payload map[string]any) {
+	row, err := c.row("", event, name, payload)
+	if err != nil {
+		return
+	}
+	_, err = c.cfg.Journal.AppendInputs(ctx, []l1.JournalInput{row})
+	if err != nil {
+		c.cfg.Logger.Error(recordRunRefused, fieldReasonCode, "audit_unavailable", "event", event)
+	}
+}
+
+func (c *RunController) row(traceID, event, target string, payload map[string]any) (l1.JournalInput, error) {
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return l1.JournalInput{}, err
+	}
+	return l1.JournalInput{
+		ID: c.newID(), TraceID: traceID, Actor: daemonActor, ActionType: event, Target: &target,
+		Payload: encoded, Timestamp: c.cfg.Clock(),
+	}, nil
+}
+
+func (c *RunController) logRefused(runID leaf.RunID, reason string) {
+	c.cfg.Logger.Error(recordRunRefused, fieldRunID, string(runID), fieldReasonCode, reason)
+}
+
+func (c *RunController) newID() string {
+	id, err := c.cfg.NewID()
+	if err != nil {
+		return ""
+	}
+	return id
+}
+
+func parseRefusalEvent(err error) string {
+	fileErr, ok := errors.AsType[*l0.RequestFileError](err)
+	if !ok {
+		return EventFileParseFailed
+	}
+	switch fileErr.Category {
+	case l0.RequestFileErrorMissingTraceID:
+		return EventFrontmatterMissingTraceID
+	case l0.RequestFileErrorParseFailed:
+		return EventFileParseFailed
+	default:
+		return EventFrontmatterInvalid
+	}
+}
+
+func requestFileRefusal(err error) string {
+	fileErr, ok := errors.AsType[*l0.RequestFileError](err)
+	if !ok {
+		return "frontmatter_invalid"
+	}
+	return fileErr.Category
+}
+
+func admitReason(err error) string {
+	admitErr, ok := errors.AsType[*l0.AdmitError](err)
+	if !ok {
+		return "frontmatter_invalid"
+	}
+	return admitErr.Reason
+}
+
+func runPayload(runID, reason string) map[string]any {
+	payload := map[string]any{fieldReasonCode: reason}
+	if runID != "" {
+		payload[fieldRunID] = runID
+	}
+	return payload
+}

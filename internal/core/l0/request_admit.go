@@ -67,6 +67,7 @@ type AdmittedRun struct {
 	Run            schemas.Run
 	RequestJSON    []byte
 	RunJSON        []byte
+	FileSHA256     leaf.Digest
 }
 
 // BuildAdmittedRun normalizes one parsed request file into a FactoryRequest and a Run.
@@ -138,7 +139,7 @@ func BuildAdmittedRun(parsed ParsedRequestFile, facts LocalIngressFacts) (Admitt
 	}
 	return AdmittedRun{
 		IngressKey: ingressKey, RunID: runID, FactoryRequest: factoryRequest, Run: run,
-		RequestJSON: requestJSON, RunJSON: runJSON,
+		RequestJSON: requestJSON, RunJSON: runJSON, FileSHA256: facts.FileSHA256,
 	}, nil
 }
 

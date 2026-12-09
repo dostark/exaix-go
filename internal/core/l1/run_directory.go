@@ -58,9 +58,39 @@ const (
 	RunErrorCorrupt = "corrupt"
 	// RunErrorStore reports a failed store operation.
 	RunErrorStore = "store_failed"
+	// RunErrorInvalidName reports a store name outside the documented runs prefix.
+	RunErrorInvalidName = "invalid_name"
 )
 
+// RunStorePrefix is the documented logical prefix of every run store name.
+const RunStorePrefix = "runs/"
+
 var runIdentityPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+
+// MapRunStoreName strips one runs prefix so a grant confined to the runs subtree sees the logical name.
+func MapRunStoreName(name string) (string, error) {
+	if !strings.HasPrefix(name, RunStorePrefix) {
+		return "", &RunDirectoryError{Category: RunErrorInvalidName}
+	}
+	rest := strings.TrimPrefix(name, RunStorePrefix)
+	if !validRunStoreName(rest) {
+		return "", &RunDirectoryError{Category: RunErrorInvalidName}
+	}
+	return rest, nil
+}
+
+func validRunStoreName(rest string) bool {
+	if rest == "" || strings.HasPrefix(rest, "/") || strings.HasSuffix(rest, "/") ||
+		strings.Contains(rest, "//") {
+		return false
+	}
+	for part := range strings.SplitSeq(rest, "/") {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
+}
 
 // RunSlot names one immutable content item of a run.
 type RunSlot struct {

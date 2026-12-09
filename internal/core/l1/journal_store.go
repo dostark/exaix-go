@@ -37,6 +37,7 @@ type FactoryJournalEntry struct {
 // Appends return no ack: WithWriteTx returns the ack after COMMIT.
 type JournalTx interface {
 	RunEvents(runID leaf.RunID) ([]schemas.FactoryEvent, error)
+	IngressAdmitted(ingressKey string) (bool, error)
 	AppendInputs(inputs []JournalInput) error
 	AppendFactoryEvents(runID leaf.RunID, entries []FactoryJournalEntry) error
 }
