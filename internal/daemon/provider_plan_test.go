@@ -58,7 +58,16 @@ func TestPlanTaskUsesCompatibleProviderLimits(t *testing.T) {
 	}
 }
 
+func TestRestrictedPromptIsDeniedAtInternalDestination(t *testing.T) {
+	assertRestrictedPromptDenied(t)
+}
+
 func TestPlannerClassificationCannotBeLowered(t *testing.T) {
+	assertRestrictedPromptDenied(t)
+}
+
+func assertRestrictedPromptDenied(t *testing.T) {
+	t.Helper()
 	journal := &providerTestJournal{}
 	sender := &fakeProviderSender{onSend: planCompletion("reply")}
 	provider, err := daemon.NewProviderBroker(validProviderConfig(journal, sender, &logBuffer{}))
@@ -91,5 +100,43 @@ func TestPlannerClassificationCannotBeLowered(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("the denial row is missing")
+	}
+}
+
+func TestClassificationSurvivesTransportRetry(t *testing.T) {
+	journal := &providerTestJournal{}
+	sender := &fakeProviderSender{onSend: planCompletion("reply")}
+	provider, err := daemon.NewProviderBroker(validProviderConfig(journal, sender, &logBuffer{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		_, err = provider.Complete(t.Context(), daemon.AdmittedCompletion{
+			AttemptID: "attempt-plan", TraceID: "trace-plan", Mode: "sandboxed", Prompt: "plan",
+			Task: daemon.AttemptTaskPlan, Classification: leaf.DataClassificationRestricted,
+		})
+		assertProviderReason(t, err, leaf.ProviderClassificationDenied)
+	}
+	if sender.count() != 0 {
+		t.Fatal("a restricted prompt reached the transport")
+	}
+	denials := 0
+	for _, input := range journal.inputs {
+		if input.ActionType != daemon.EventEgressDenied {
+			continue
+		}
+		var payload struct {
+			Classification leaf.DataClassification `json:"classification"`
+		}
+		if err := json.Unmarshal(input.Payload, &payload); err != nil {
+			t.Fatal(err)
+		}
+		if payload.Classification != leaf.DataClassificationRestricted {
+			t.Fatalf("denial classification = %q", payload.Classification)
+		}
+		denials++
+	}
+	if denials != 2 {
+		t.Fatalf("denial rows = %d, want 2", denials)
 	}
 }

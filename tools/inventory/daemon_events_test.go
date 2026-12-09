@@ -147,6 +147,7 @@ func TestDaemonEventInventory(t *testing.T) {
 	assertEveryDaemonEventAccounted(t, inv.Entries, []string{
 		daemon.EventControlRefused, daemon.EventFactoryIngressAdmitted, daemon.EventRequestPortalBound,
 		broker.EventReadDenied, broker.EventRequestDenied,
+		broker.EventListAllowed, broker.EventListCompleted, broker.EventListFailed, broker.EventListDenied,
 		broker.EventPortalActivated, broker.EventPortalDeactivated,
 		broker.EventGrantIssued, broker.EventGrantRevoked,
 		broker.EventReadAllowed, broker.EventReadCompleted, broker.EventReadFailed,

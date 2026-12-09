@@ -46,6 +46,41 @@ func TestPortalFileWithoutBindingParks(t *testing.T) {
 	}
 }
 
+func TestPlanningPortalRequiresBoundGrantAndDestination(t *testing.T) {
+	t.Setenv("EXA_LLM_PROVIDER", string(leaf.ProviderMock))
+	d := startPortalPlanDaemon(t)
+	defer d.stop()
+	got := createPortalRequest(t, d, "docs", "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+		"Implement the portal page.")
+	if got.code != wantOK {
+		t.Fatalf("portal request = %+v", got)
+	}
+	wait := runExactl(t, d.binary, "log", "wait", "--db", d.journal,
+		"--event", daemon.EventRequestPlanned, "--since-rowid", "0", "--timeout", "10")
+	if wait.code != wantOK {
+		d.stop()
+		t.Logf("daemon logs: %s", d.logs.String())
+		for _, row := range readDaemonActivityRows(t, d.journal) {
+			t.Logf("%s %s %s", row.TraceID, row.ActionType, row.Payload)
+		}
+		t.Fatalf("request.planned wait = %+v", wait)
+	}
+	sawList, sawDenied, sawPlan := false, false, false
+	for _, row := range readDaemonActivityRows(t, d.journal) {
+		switch row.ActionType {
+		case "broker.portal.list.completed":
+			sawList = true
+		case "broker.portal.list.denied":
+			sawDenied = true
+		case daemon.EventAttemptStarted:
+			sawPlan = true
+		}
+	}
+	if !sawList || sawDenied || !sawPlan {
+		t.Fatalf("list=%t denied=%t plan=%t", sawList, sawDenied, sawPlan)
+	}
+}
+
 func TestHostileRequestFilesFailClosedWithoutAttempt(t *testing.T) {
 	t.Setenv("EXA_LLM_PROVIDER", string(leaf.ProviderMock))
 	d := startPlanDaemon(t)

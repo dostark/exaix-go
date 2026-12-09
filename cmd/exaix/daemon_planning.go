@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
@@ -108,7 +109,8 @@ func openDaemonPlanning(
 		Journal: store, Runs: runs, Files: requests, Blueprints: agents,
 		Skills: daemonPlanSkills{source: skills}, Attempts: planAttempts, Tokens: store, Views: requests,
 		Bindings: store, BindingChecker: submitter,
-		Image: image, Model: startup.Config.Agents.DefaultModel,
+		PortalContext: daemonPortalContext{broker: portal.broker, uid: ownerUID},
+		Image:         image, Model: startup.Config.Agents.DefaultModel,
 		ContextWindow:          daemon.DefaultPlanningContextWindowTokens,
 		RequestAnalysisEnabled: startup.Config.RequestAnalysis.Enabled,
 		QualityGateEnabled:     startup.Config.QualityGate.Enabled,
@@ -228,6 +230,23 @@ func planAttemptResult(response daemon.AttemptRunResponse) daemon.PlanAttemptRes
 	result.Reply = []byte(response.Completion.Content)
 	result.ReplySHA = daemon.PlanReplyDigest(result.Reply)
 	return result
+}
+
+// daemonPortalContext lists one bound portal through the broker.
+type daemonPortalContext struct {
+	broker *broker.Broker
+	uid    uint32
+}
+
+// BuildListing returns the relative names below the bound portal root.
+func (c daemonPortalContext) BuildListing(ctx context.Context, binding daemon.PortalBinding) ([]string, error) {
+	reply := c.broker.List(ctx, c.uid, broker.ListRequest{
+		Alias: binding.Alias, GrantID: binding.GrantID,
+	})
+	if reply.Reason != "" {
+		return nil, errors.New(string(reply.Reason))
+	}
+	return reply.Names, nil
 }
 
 // daemonPlanSkills loads the selected skill files into a planning context.

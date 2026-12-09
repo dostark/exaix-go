@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
@@ -84,6 +85,11 @@ type PortalBindingChecker interface {
 	BindingLive(ctx context.Context, binding PortalBinding) bool
 }
 
+// PortalContextReader returns the relative names listed under one bound portal.
+type PortalContextReader interface {
+	BuildListing(ctx context.Context, binding PortalBinding) ([]string, error)
+}
+
 // TokenSummaryReader reports the usage of one run trace.
 type TokenSummaryReader interface {
 	RunTokenSummary(ctx context.Context, traceID string) (*l0.PlanTokenSummary, error)
@@ -114,7 +120,7 @@ type PlanContinuationConfig struct {
 	Image                  string
 	Model                  string
 	ContextWindow          int64
-	PortalContext          string
+	PortalContext          PortalContextReader
 	RequestAnalysisEnabled bool
 	QualityGateEnabled     bool
 	PlanningToolsEnabled   bool
@@ -161,21 +167,20 @@ func (c *PlanContinuation) ContinueAdmitted(ctx context.Context, admitted Admitt
 		return err
 	}
 	c.journalSkips(ctx, admitted)
-	if parsed.Frontmatter.Portal != nil && *parsed.Frontmatter.Portal != "" {
-		if portalErr := c.continuePortal(ctx, admitted, *parsed.Frontmatter.Portal); portalErr != nil {
-			return portalErr
-		}
+	portalContext, classification, portalErr := c.planContext(ctx, admitted, parsed)
+	if portalErr != nil {
+		return portalErr
 	}
 	loaded, err := l1.LoadBlueprint(ctx, c.cfg.Blueprints, run.Agent.Blueprint, c.cfg.Model)
 	if err != nil {
 		c.append(ctx, EventBlueprintNotFound, admitted, map[string]any{"role": run.Agent.Blueprint})
 		return c.failRun(ctx, admitted, "blueprint_not_found")
 	}
-	prompt, err := c.buildPrompt(ctx, request, run, loaded, parsed)
+	prompt, err := c.buildPrompt(ctx, request, run, loaded, parsed, portalContext)
 	if err != nil {
 		return c.failRun(ctx, admitted, "prompt_budget_exceeded")
 	}
-	outcome, err := c.planWithRetries(ctx, admitted, run, prompt)
+	outcome, err := c.planWithRetries(ctx, admitted, run, prompt, classification)
 	if err != nil {
 		return err
 	}
@@ -204,25 +209,50 @@ func (c *PlanContinuation) ContinueAdmitted(ctx context.Context, admitted Admitt
 	return nil
 }
 
+func (c *PlanContinuation) planContext(
+	ctx context.Context, admitted AdmittedIngress, parsed l0.ParsedRequestFile,
+) (string, leaf.DataClassification, error) {
+	if parsed.Frontmatter.Portal == nil || *parsed.Frontmatter.Portal == "" {
+		return "", leaf.DataClassificationInternal, nil
+	}
+	contextNames, restricted, err := c.continuePortal(ctx, admitted, *parsed.Frontmatter.Portal)
+	if err != nil {
+		return "", "", err
+	}
+	if restricted {
+		return contextNames, leaf.DataClassificationRestricted, nil
+	}
+	return contextNames, leaf.DataClassificationInternal, nil
+}
+
 // continuePortal parks a portal request without a live binding, then admits the bound request.
 func (c *PlanContinuation) continuePortal(
 	ctx context.Context, admitted AdmittedIngress, alias string,
-) error {
+) (portalContext string, restricted bool, err error) {
 	if c.cfg.Bindings == nil || c.cfg.BindingChecker == nil {
-		return c.parkRun(ctx, admitted, reasonPortalBindingMissing, leaf.EscalationKindAccessDenied)
+		return "", false, c.parkRun(ctx, admitted, reasonPortalBindingMissing, leaf.EscalationKindAccessDenied)
 	}
 	binding, found, err := c.cfg.Bindings.PortalBinding(ctx, admitted.RequestSHA256, alias)
 	if err != nil {
-		return c.failRun(ctx, admitted, "portal_binding_unreadable")
+		return "", false, c.failRun(ctx, admitted, "portal_binding_unreadable")
 	}
 	if !found {
-		return c.parkRun(ctx, admitted, reasonPortalBindingMissing, leaf.EscalationKindAccessDenied)
+		return "", false, c.parkRun(ctx, admitted, reasonPortalBindingMissing, leaf.EscalationKindAccessDenied)
 	}
-	live := c.cfg.BindingChecker.BindingLive(ctx, binding)
-	if !live {
-		return c.parkRun(ctx, admitted, "portal_binding_stale", leaf.EscalationKindAccessDenied)
+	if !c.cfg.BindingChecker.BindingLive(ctx, binding) {
+		return "", false, c.parkRun(ctx, admitted, "portal_binding_stale", leaf.EscalationKindAccessDenied)
 	}
-	return nil
+	if c.cfg.PortalContext == nil {
+		return "", false, nil
+	}
+	names, err := c.cfg.PortalContext.BuildListing(ctx, binding)
+	if err != nil {
+		return "", false, c.failRun(ctx, admitted, "portal_listing_failed")
+	}
+	if len(names) == 0 {
+		return "", false, nil
+	}
+	return strings.Join(names, "\n"), true, nil
 }
 
 // planOutcome carries one parsed plan and its reply envelope.
@@ -236,13 +266,14 @@ type planOutcome struct {
 // A terminal failure or park already committed the run state and returns a zero outcome with no error.
 func (c *PlanContinuation) planWithRetries(
 	ctx context.Context, admitted AdmittedIngress, run schemas.Run, basePrompt string,
+	classification leaf.DataClassification,
 ) (planOutcome, error) {
 	prompt := basePrompt
 	retries := 0
 	for attempt := 1; ; attempt++ {
 		result, err := c.cfg.Attempts.RunPlanAttempt(ctx, PlanAttemptSpec{
 			RunID: admitted.RunID, TraceID: admitted.TraceID, Role: run.Agent.Blueprint,
-			Image: c.cfg.Image, Prompt: prompt, Classification: leaf.DataClassificationInternal,
+			Image: c.cfg.Image, Prompt: prompt, Classification: classification,
 		})
 		if err != nil {
 			return c.handleAttemptError(ctx, admitted, err)
@@ -505,7 +536,7 @@ func (c *PlanContinuation) journalSkips(ctx context.Context, admitted AdmittedIn
 
 func (c *PlanContinuation) buildPrompt(
 	ctx context.Context, request schemas.FactoryRequest, run schemas.Run,
-	loaded l1.LoadedBlueprint, parsed l0.ParsedRequestFile,
+	loaded l1.LoadedBlueprint, parsed l0.ParsedRequestFile, portalContext string,
 ) (string, error) {
 	requested := requestedSkills(parsed.Frontmatter.Skills)
 	defaults := loaded.Frontmatter.DefaultSkills.Value
@@ -519,7 +550,7 @@ func (c *PlanContinuation) buildPrompt(
 	}
 	result, err := l0.AssemblePlanningPrompt(l0.PlanningPromptInput{
 		Blueprint: loaded.SystemPrompt, TaskBody: request.Objective, Skills: skills,
-		PortalContext: c.cfg.PortalContext, ModelID: model, ContextWindow: c.cfg.ContextWindow,
+		PortalContext: portalContext, ModelID: model, ContextWindow: c.cfg.ContextWindow,
 	})
 	if err != nil {
 		return "", err

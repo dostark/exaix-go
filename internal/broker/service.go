@@ -35,6 +35,7 @@ type PortalRoots interface {
 	Activate(alias string, generation uint64, target string) error
 	Deactivate(alias string) error
 	Reader(alias string, generation uint64) (PortalReader, error)
+	Lister(alias string, generation uint64) (PortalLister, error)
 }
 
 // Config supplies the trusted state and adapters for one broker instance.
@@ -68,6 +69,7 @@ type Reply struct {
 	GrantID    leaf.GrantID
 	ExpiresAt  time.Time
 	Content    []byte
+	Names      []string
 }
 
 // ErrInvalidConfig reports missing dependencies or a policy outside the fixed Solo binding.
