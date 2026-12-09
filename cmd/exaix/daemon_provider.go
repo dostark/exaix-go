@@ -35,7 +35,7 @@ const (
 )
 
 const (
-	// recordProviderCredentialEnvironment warns that a remote provider key came in through the environment.
+	// The provider.credential.environment record warns that a remote provider key came from the environment.
 	recordProviderCredentialEnvironment = "provider.credential.environment"
 	fieldCredentialVariables            = "variables"
 )

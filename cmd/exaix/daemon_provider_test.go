@@ -393,27 +393,40 @@ func TestFixProviderWarnsOnEnvironmentCredential(t *testing.T) {
 			if strings.Contains(logs.String(), envValue) {
 				t.Fatalf("a record names the credential value: %s", logs.String())
 			}
-			var records []credentialRecord
-			for line := range strings.SplitSeq(strings.TrimSpace(logs.String()), "\n") {
-				if line == "" {
-					continue
-				}
-				var record credentialRecord
-				if err := json.Unmarshal([]byte(line), &record); err != nil {
-					t.Fatal(err)
-				}
-				records = append(records, record)
-			}
-			if len(tc.want) == 0 {
-				if len(records) != 0 {
-					t.Fatalf("records = %+v, want none", records)
-				}
-				return
-			}
-			if len(records) != 1 || records[0].Level != "WARN" || records[0].Msg != recordProviderCredentialEnvironment ||
-				!slices.Equal(records[0].Variables, tc.want) {
-				t.Fatalf("records = %+v, want one WARN %s with %v", records, recordProviderCredentialEnvironment, tc.want)
-			}
+			assertCredentialRecords(t, decodeCredentialRecords(t, logs.String()), tc.want)
 		})
+	}
+}
+
+// decodeCredentialRecords decodes every JSON log line.
+func decodeCredentialRecords(t *testing.T, logs string) []credentialRecord {
+	t.Helper()
+	var records []credentialRecord
+	for line := range strings.SplitSeq(strings.TrimSpace(logs), "\n") {
+		if line == "" {
+			continue
+		}
+		var record credentialRecord
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatal(err)
+		}
+		records = append(records, record)
+	}
+	return records
+}
+
+// assertCredentialRecords wants no record for no variable, otherwise one warning that names the variables.
+func assertCredentialRecords(t *testing.T, records []credentialRecord, want []string) {
+	t.Helper()
+	if len(want) == 0 {
+		if len(records) != 0 {
+			t.Fatalf("records = %+v, want none", records)
+		}
+		return
+	}
+	wantRecord := credentialRecord{Level: "WARN", Msg: recordProviderCredentialEnvironment, Variables: want}
+	if len(records) != 1 || records[0].Level != wantRecord.Level || records[0].Msg != wantRecord.Msg ||
+		!slices.Equal(records[0].Variables, wantRecord.Variables) {
+		t.Fatalf("records = %+v, want [%+v]", records, wantRecord)
 	}
 }
