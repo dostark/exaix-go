@@ -67,7 +67,11 @@ func readResponse(ctx context.Context, conn net.Conn, op string, ioLimit time.Ti
 	if err != nil {
 		return Response{}, errors.Join(ErrExchange, err)
 	}
-	if resp, handled := decodeLongResponse(op, raw); handled {
+	if longRead {
+		resp, handled := decodeLongResponse(op, raw)
+		if !handled {
+			return Response{}, ErrExchange
+		}
 		return resp, nil
 	}
 	var resp Response
