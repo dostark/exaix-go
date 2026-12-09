@@ -1,11 +1,15 @@
 package main
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 )
+
+const gitEnvironmentPrefix = "GIT_"
 
 const validMessage = `feat(tooling): add the commit validator
 
@@ -79,9 +83,26 @@ func gitFixture(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(output))
 }
 
+// clearInheritedGitEnvironment unsets the GIT_* variables a git hook exports, such as GIT_DIR and GIT_INDEX_FILE,
+// so that git in the test acts on the fixture repository and not on the repository that runs the hook.
+func clearInheritedGitEnvironment(t *testing.T) {
+	t.Helper()
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		if !strings.HasPrefix(key, gitEnvironmentPrefix) {
+			continue
+		}
+		t.Setenv(key, "")
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // mergedRepository returns a repository whose main branch ends in a pull-request merge commit, and the base commit.
 func mergedRepository(t *testing.T, branchMessage string) (dir, base string) {
 	t.Helper()
+	clearInheritedGitEnvironment(t)
 	dir = t.TempDir()
 	gitFixture(t, dir, "init", "-q")
 	gitFixture(t, dir, "commit", "-q", "--allow-empty", "-m", validMessage)
@@ -107,5 +128,23 @@ func TestRangeStillChecksMergedCommits(t *testing.T) {
 	err := validateRange(base + "..HEAD")
 	if err == nil || !strings.Contains(err.Error(), "missing what:") {
 		t.Fatalf("expected the merged commit to fail, got %v", err)
+	}
+}
+
+func TestRangeIgnoresInheritedRepository(t *testing.T) {
+	decoy := t.TempDir()
+	t.Setenv("GIT_DIR", decoy)
+	t.Setenv("GIT_INDEX_FILE", filepath.Join(decoy, "index"))
+	dir, base := mergedRepository(t, validMessage)
+	t.Chdir(dir)
+	if err := validateRange(base + "..HEAD"); err != nil {
+		t.Fatalf("range in the fixture repository rejected: %v", err)
+	}
+	entries, err := os.ReadDir(decoy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("fixture wrote %d entries into the inherited GIT_DIR", len(entries))
 	}
 }
