@@ -274,3 +274,15 @@ notes. A failed read, render or replace leaves the old card in place.
 After a successful replace the host observer records `context_card.created` or
 `context_card.updated` at info level with the trace ID, the portal ID and the outcome. The
 record holds no path, notes, alias or technology-stack value.
+
+## Planning image
+
+`[planning] image` is a digest-pinned OCI reference for the planning worker. It is required for
+request planning. Without it the daemon reports `request_planning = "unavailable"` and skips
+detected requests with `planning_unavailable`; an unpinned value stops startup with
+`plan_image_invalid`. Request content never selects the image.
+
+```toml
+[planning]
+image = "registry.example/planner@sha256:<digest>"
+```

@@ -256,3 +256,11 @@ Stateful runtime capabilities (foreground daemon, local broker, isolated worker 
 | DeepSeek model | The `deepseek` profile uses `deepseek-v4-pro`. | The `deepseek` profile uses `deepseek-flash` and also accepts `deepseek-v4-pro`. Another model stops the daemon start with `profile_mismatch`. | `l0.TestResolveProviderSelectionDeepSeekModels` |
 | Mock settings | `ai.mock.error_message` and `ai.mock.delay_ms` are not read. | `delay_ms` sets the wait of `slow`. `error_message` is read, but the daemon does not return or journal it. | `l0.TestResolveProviderSelectionMockSettings` |
 | Empty scripted list | An empty reply list answers with no content. | An empty reply list refuses with `mock_scripted_empty`. The daemon always supplies the default list, so a daemon call cannot reach it. | `l0.TestMockScriptedFailingSlowMatchReference` |
+
+## Planning transitions and slots
+
+The planning half uses `Queued → Planning → AwaitingPlanApproval`, with `Planning → Failed` for
+unrecoverable errors and `Planning → Parked` for budget, classification, portal-binding or policy
+refusals. A park publishes an immutable escalation and resolves back to `Planning` when approved.
+The run directory stores `request/ingress`, `run/definition` and `plan/plan-v1` below one
+`runs/<run-id>/` prefix; the rendered `Workspace/Plans` view is not a run artifact.

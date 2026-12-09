@@ -1,0 +1,75 @@
+# Request planning
+
+`exactl request create` writes one request into `Workspace/Requests/` and the daemon plans it into `Workspace/Plans/`.
+
+```bash
+exactl request create --file request.md --agent default
+exactl request create --file request.md --agent default --trace-id 11111111-1111-4111-8111-111111111111
+exactl request create --file request.md --agent default --portal docs
+```
+
+A new invocation mints a UUIDv4 trace. Reusing `--trace-id` makes the call idempotent: identical bytes return `unchanged`, different bytes return `request_conflict`, and an occupied name from another trace returns `request_filename_collision`. A new file is published without replacing an existing name.
+
+```markdown
+---
+trace_id: "11111111-1111-4111-8111-111111111111"
+created: "2026-12-09T10:00:00.000Z"
+status: pending
+priority: normal
+agent_role: default
+source: file
+created_by: operator
+subject: Implement the login page
+portal: docs
+---
+
+Implement the login page with tests.
+```
+
+The plan view is a projection, never authoritative state:
+
+```markdown
+---
+trace_id: "11111111-1111-4111-8111-111111111111"
+request_id: request-11111111
+status: review
+created_at: "2026-12-09T10:00:00.000Z"
+agent_role: default
+subject: Implementation Plan
+---
+
+# Implementation Plan
+
+## Execution Steps
+
+## Step 1: Analyze Requirements
+
+Review the request.
+```
+
+```json
+{"description":"Do it.","steps":[{"step":1,"title":"One","description":"First."}]}
+```
+
+## Runtime state
+
+A request admits one run through `Queued → Planning → AwaitingPlanApproval`. Validation retries may transition to `Failed`; budget, classification or policy refusals transition to `Parked` with an immutable escalation. A restart reconciles existing request files and journals `request.skipped` for a committed ingress.
+
+The daemon reads the request once, hashes it, and publishes write-once `request` and `run` objects under `<root>/<paths.runtime>/runs/<run-id>/`. Nothing creates `runs/runs`. The plan object is `plan/plan-v1`; the rendered `Workspace/Plans/<request-id>_plan.md` is derived from it.
+
+## Planning image and classification
+
+Set a digest-pinned `[planning] image`. Without it `request_planning` is `unavailable` and detected files are skipped with `planning_unavailable`; an unpinned image stops the daemon with `plan_image_invalid`.
+
+```toml
+[planning]
+image = "registry.example/planner@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+```
+
+A local request is planned with `internal` classification. A bound portal request lists names through the broker and is planned as `restricted`; an `internal`-only destination refuses it with `classification_exceeds_destination`.
+
+## Skipped gates and refusals
+
+Request analysis, the quality gate and planning tools are skipped in this phase and journal `request.analysis.skipped`, `request.quality_gate.skipped` and `planning.tools.skipped`.
+
+Common refusal reasons: `flow_unsupported`, `request_empty`, `request_too_large`, `frontmatter_invalid`, `missing_trace_id`, `portal_binding_missing`, `symlink_refused`, `duplicate_ingress`, `planning_unavailable`, `plan_image_invalid`, `plan_validation_failed`, `backend_unqualified`, `budget_exceeded`, `classification_exceeds_destination`.

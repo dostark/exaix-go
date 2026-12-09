@@ -90,3 +90,7 @@ not restate it.
 | Activity Journal | The append-only, hash-chained audit record of every significant action and Factory state transition. |
 | Instance | One foreground daemon process execution identified by a version 4 UUID (`instance_id`), used as the trace ID of its lifecycle rows and the target of authenticated `stop` requests. See [daemon.md](daemon.md). |
 | Trace ID | The identifier that links every event of one unit of work. |
+| Request | One watched Markdown file with frontmatter and a body. Its trace ID and bytes form the ingress identity. |
+| Planning image | The trusted, digest-pinned OCI image that runs `exaix agent plan`. |
+| Plan object | The canonical write-once `plan/plan-v1` bytes under the run directory. |
+| Plan view | The rendered `Workspace/Plans/<request-id>_plan.md` projection of the plan object, never authoritative. |

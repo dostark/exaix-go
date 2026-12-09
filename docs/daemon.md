@@ -216,3 +216,14 @@ An interrupted run is visible in the journal as a `daemon.ready` row with no mat
 the same user ID can read `status`, request `stop`, activate portals, issue portal grants and
 read granted portal files. Isolated attempt workers must run under
 a separate identity or without access to the runtime directory.
+
+## Request planning
+
+The watcher admits each stable `Workspace/Requests/*.md` file once by ingress key and committed
+run events. Admission writes the canonical `request` and `run` objects under
+`<runtime>/runs/<run-id>/` and commits `Queued → Planning`. The continuation loads the Blueprint
+and skills, assembles the planning prompt, runs one `exaix agent plan` container under the
+configured `[planning] image`, stores the canonical plan as `plan/plan-v1`, commits
+`Planning → AwaitingPlanApproval` and renders the plan view. Validation retries, failure and
+parking paths are documented in [request-planning.md](request-planning.md). A restart reconciles
+existing files and journals `request.skipped` for a duplicate ingress.

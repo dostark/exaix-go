@@ -114,3 +114,11 @@ make test         # host race suite
 
 The gate details are in [docs/tooling.md](docs/tooling.md). Agent procedures are in
 [AGENTS.md](AGENTS.md) and [.agents/skills](.agents/skills).
+
+## Request planning
+
+`exactl request create --file request.md --agent default` writes a request into
+`Workspace/Requests/`. The daemon admits it, runs one digest-pinned planning attempt, stores the
+canonical plan under the run directory and renders `Workspace/Plans/<request-id>_plan.md`. Use
+`--portal` to bind a portal request before publication. The full guide is
+[docs/request-planning.md](docs/request-planning.md).
