@@ -158,12 +158,13 @@ func runDaemonOwned(
 		return writeLine(stderr, daemonErrorPrefix+err.Error(), exitFailure)
 	}
 
-	watcher, reqDirRel, err := openDaemonWatcher(root, startup)
+	watcher, requests, reqDirRel, err := openDaemonWatcher(root, startup)
 	if err != nil {
 		reason := string(daemon.StopReasonWatchFailed)
 		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, reason)
 		return writeLine(stderr, daemonErrorPrefix+reason, exitFailure)
 	}
+	defer func() { _ = requests.Close() }()
 	defer func() { _ = watcher.Close() }()
 
 	planning, err := openDaemonPlanning(root, startup, store, provider.broker, portal, ownerUID, logger)
@@ -312,22 +313,28 @@ func (a *daemonWatcherAdapter) Run(ctx context.Context, report func(daemon.Watch
 	})
 }
 
-func openDaemonWatcher(root string, startup l1.StartupConfig) (*platform.DirWatcher, string, error) {
-	reqAbs, reqRel, err := platform.EnsureLocalDir(root, startup.Config.Paths.Workspace, startup.Config.Paths.Requests)
+//nolint:revive // the watcher, its retained request root and the relative path travel together.
+func openDaemonWatcher(
+	root string, startup l1.StartupConfig,
+) (*platform.DirWatcher, *os.Root, string, error) {
+	requests, relative, err := platform.OpenLocalDir(
+		root, startup.Config.Paths.Workspace, startup.Config.Paths.Requests,
+	)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, "", err
 	}
 	watchCfg := startup.Config.Watcher
-	watcher, err := platform.OpenDirWatcher(reqAbs, platform.DirWatchOptions{
+	watcher, err := platform.OpenDirWatcherAt(requests, platform.DirWatchOptions{
 		Interval:       platform.DefaultDirScanInterval,
 		Debounce:       time.Duration(watchCfg.DebounceMs) * time.Millisecond,
 		StabilityCheck: watchCfg.StabilityCheck,
 		Clock:          time.Now,
 	})
 	if err != nil {
-		return nil, "", err
+		_ = requests.Close()
+		return nil, nil, "", err
 	}
-	return watcher, reqRel, nil
+	return watcher, requests, relative, nil
 }
 
 func loadDaemonStartupConfig(

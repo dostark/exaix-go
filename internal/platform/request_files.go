@@ -1,10 +1,10 @@
 package platform
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -27,39 +27,35 @@ const (
 
 // ReadBoundedInputFile reads one regular input file within limit bytes.
 func ReadBoundedInputFile(path string, limit int) ([]byte, error) {
-	info, err := os.Lstat(path)
-	if err != nil || info.Mode()&fs.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return nil, ErrRequestInputInvalid
-	}
-	if info.Size() > int64(limit) {
-		return nil, ErrRequestFileTooLarge
-	}
-	file, err := os.Open(path) // #nosec G304 -- the caller selects the operator input file.
+	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
 		return nil, ErrRequestInputInvalid
 	}
-	defer func() { _ = file.Close() }()
-	data, err := io.ReadAll(io.LimitReader(file, int64(limit)+1))
+	defer func() { _ = root.Close() }()
+	data, err := ReadBoundedRequestFile(context.Background(), root, filepath.Base(path), limit)
+	var readErr *FileReadError
+	if errors.As(err, &readErr) && readErr.Kind == FileReadTooLarge {
+		return nil, ErrRequestFileTooLarge
+	}
 	if err != nil {
 		return nil, ErrRequestInputInvalid
-	}
-	if len(data) > limit {
-		return nil, ErrRequestFileTooLarge
 	}
 	return data, nil
 }
 
-// WriteRequestFileNoReplace publishes one regular file below dir without replacing an existing name.
-func WriteRequestFileNoReplace(dir, name string, data []byte) error {
-	info, err := os.Lstat(dir)
-	if err != nil || info.Mode()&fs.ModeSymlink != 0 || !info.IsDir() {
+// ReadBoundedRequestFile reads one regular file from a verified request directory.
+func ReadBoundedRequestFile(ctx context.Context, root *os.Root, name string, limit int) ([]byte, error) {
+	files := rootFiles{root: root}
+	data, _, err := files.readFile(ctx, name, limit)
+	return data, err
+}
+
+// WriteRequestFileNoReplace publishes one regular file in the verified directory.
+func WriteRequestFileNoReplace(root *os.Root, name string, data []byte) error {
+	files := rootFiles{}
+	if _, ok := files.components(name); !ok {
 		return ErrRequestInputInvalid
 	}
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return ErrRequestInputInvalid
-	}
-	defer func() { _ = root.Close() }()
 	temp, err := requestTempName()
 	if err != nil {
 		return ErrRequestInputInvalid
@@ -97,9 +93,4 @@ func requestTempName() (string, error) {
 		return "", err
 	}
 	return requestTempPrefix + hex.EncodeToString(raw), nil
-}
-
-// RequestPath returns the absolute path of one name below a request directory.
-func RequestPath(dir, name string) string {
-	return filepath.Join(dir, name)
 }

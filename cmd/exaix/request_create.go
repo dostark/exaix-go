@@ -51,6 +51,7 @@ const (
 	requestFieldDivider      = ","
 	requestDirMode           = 0o750
 	requestDaemonUnavailable = "daemon_unavailable"
+	requestTracePrefixLen    = 8
 )
 
 const requestCreateSyntax = "exactl request create --file <path> [--agent <role> | --agent-role <role>] " +
@@ -87,7 +88,7 @@ type requestCreateOutput struct {
 }
 
 type requestDirs struct {
-	requestsAbs string
+	requests    *os.Root
 	requestsRel string
 	workspace   string
 	runtime     string
@@ -124,6 +125,7 @@ func runRequestCreate(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return writeLine(stderr, requestErrorPrefix+err.Error(), exitFailure)
 	}
+	defer func() { _ = dirs.requests.Close() }()
 	raw, err := platform.ReadBoundedInputFile(opts.file, schemas.MaxDocumentBytes)
 	if err != nil {
 		return writeLine(stderr, requestErrorPrefix+boundedInputReason(err), exitFailure)
@@ -138,7 +140,7 @@ func runRequestCreate(args []string, stdout, stderr io.Writer) int {
 			return writeLine(stderr, requestErrorPrefix+"internal_error", exitFailure)
 		}
 	}
-	prepared, err := prepareRequestFile(description, merged, traceID, dirs.requestsAbs)
+	prepared, err := prepareRequestFile(description, merged, traceID, dirs.requests)
 	if err != nil {
 		return writeLine(stderr, requestErrorPrefix+requestFileReason(err), exitFailure)
 	}
@@ -146,7 +148,7 @@ func runRequestCreate(args []string, stdout, stderr io.Writer) int {
 	if opts.portal != "" {
 		outcome, err = submitPreparedRequest(opts.portal, prepared, traceID, dirs)
 	} else {
-		outcome, err = publishPreparedRequest(dirs.requestsAbs, prepared.filename, prepared.content, traceID)
+		outcome, err = publishPreparedRequest(dirs.requests, prepared.filename, prepared.content, traceID)
 	}
 	if err != nil {
 		return writeLine(stderr, requestErrorPrefix+requestFileReason(err), exitFailure)
@@ -184,12 +186,12 @@ func requestCreateDirectories(opts requestCreateOptions) (requestDirs, error) {
 	if err != nil {
 		return requestDirs{}, errors.New("watch_path_unsafe")
 	}
-	requestsAbs, requestsRel, err := platform.EnsureLocalDir(workspaceRoot, startup.Config.Paths.Requests)
+	requests, requestsRel, err := platform.OpenLocalDir(workspaceRoot, startup.Config.Paths.Requests)
 	if err != nil {
 		return requestDirs{}, errors.New("watch_path_unsafe")
 	}
 	return requestDirs{
-		requestsAbs: requestsAbs, requestsRel: requestsRel, workspace: startup.Config.Paths.Workspace,
+		requests: requests, requestsRel: requestsRel, workspace: startup.Config.Paths.Workspace,
 		runtime: startup.Config.Paths.Runtime, root: root,
 	}, nil
 }
@@ -211,13 +213,14 @@ type preparedRequest struct {
 	createdAt time.Time
 }
 
-func prepareRequestFile(description string, merged mergedRequest, traceID, requestsAbs string) (
+func prepareRequestFile(description string, merged mergedRequest, traceID string, requests *os.Root) (
 	preparedRequest, error,
 ) {
-	filename := "request-" + traceID[:8] + ".md"
+	filename := "request-" + traceID[:requestTracePrefixLen] + ".md"
 	createdAt := time.Now().UTC()
-	target := platform.RequestPath(requestsAbs, filename)
-	existing, readErr := readExistingRequest(target)
+	existing, readErr := platform.ReadBoundedRequestFile(
+		context.Background(), requests, filename, schemas.MaxDocumentBytes,
+	)
 	if readErr == nil {
 		parsed, parseErr := l0.ParseRequestFile(string(existing))
 		if parseErr != nil || parsed.Frontmatter.TraceID != traceID {
@@ -270,9 +273,8 @@ func submitPreparedRequest(portal string, prepared preparedRequest, traceID stri
 	return resp.Result.Outcome, nil
 }
 
-func publishPreparedRequest(requestsAbs, filename, content, traceID string) (string, error) {
-	target := platform.RequestPath(requestsAbs, filename)
-	existing, err := readExistingRequest(target)
+func publishPreparedRequest(requests *os.Root, filename, content, traceID string) (string, error) {
+	existing, err := platform.ReadBoundedRequestFile(context.Background(), requests, filename, schemas.MaxDocumentBytes)
 	if err == nil {
 		parsed, parseErr := l0.ParseRequestFile(string(existing))
 		if parseErr != nil || parsed.Frontmatter.TraceID != traceID {
@@ -286,21 +288,10 @@ func publishPreparedRequest(requestsAbs, filename, content, traceID string) (str
 	if !errors.Is(err, os.ErrNotExist) {
 		return "", platform.ErrRequestNameOccupied
 	}
-	if writeErr := platform.WriteRequestFileNoReplace(requestsAbs, filename, []byte(content)); writeErr != nil {
+	if writeErr := platform.WriteRequestFileNoReplace(requests, filename, []byte(content)); writeErr != nil {
 		return "", writeErr
 	}
 	return requestCreated, nil
-}
-
-func readExistingRequest(path string) ([]byte, error) {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return nil, err
-	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return nil, platform.ErrRequestInputInvalid
-	}
-	return platform.ReadBoundedInputFile(path, schemas.MaxDocumentBytes)
 }
 
 type mergedRequest struct {

@@ -75,7 +75,7 @@ func retryAdmittedFrom(t *testing.T, raw string) daemon.AdmittedIngress {
 	}
 	return daemon.AdmittedIngress{
 		RunID: admitted.RunID, RequestID: admitted.FactoryRequest.RequestID,
-		TraceID: string(admitted.RunID), RequestName: "request-12345678.md",
+		TraceID: string(admitted.RunID), Parsed: parsed,
 		RequestSHA256: admitted.FileSHA256, IngressKey: admitted.IngressKey,
 		RequestJSON: admitted.RequestJSON, RunJSON: admitted.RunJSON,
 	}
@@ -116,7 +116,6 @@ func newRetryHarnessWith(
 		Journal: journal, Runs: func(runID leaf.RunID) (*l1.RunDirectory, error) {
 			return l1.NewRunDirectory(string(runID), store)
 		},
-		Files:      requestFiles{raw: retryRequest},
 		Blueprints: fakeBlueprintSource{role: "coder", content: "You are a planner."},
 		Skills:     &fakeSkills{}, Attempts: attempts, Tokens: fakeTokens{}, Views: views,
 		Image: "registry.example/planner@sha256:" +

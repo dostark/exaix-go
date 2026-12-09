@@ -53,7 +53,6 @@ func TestPortalRefusalCannotContinueAfterCommit(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
-				cfg.Files = requestFiles{raw: portalPlanningRequest}
 				if tc.source != nil {
 					cfg.Bindings = tc.source
 					cfg.BindingChecker = tc.source

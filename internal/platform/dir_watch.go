@@ -65,28 +65,34 @@ type DirWatcher struct {
 // EnsureLocalDir validates each authored path segment, creates missing directories (0750) via os.OpenRoot,
 // and refuses symlinks or non-directory components along the path.
 func EnsureLocalDir(root string, segments ...string) (absPath, relPath string, err error) {
-	parts, err := splitLocalSegments(segments)
+	dir, relative, err := OpenLocalDir(root, segments...)
 	if err != nil {
 		return "", "", err
 	}
-	wsRoot, err := os.OpenRoot(root)
-	if err != nil {
-		return "", "", ErrWatchPathUnsafe
-	}
-	defer func() { _ = wsRoot.Close() }()
+	_ = dir.Close()
+	return filepath.Join(root, filepath.FromSlash(relative)), relative, nil
+}
 
-	var current string
-	for idx, part := range parts {
-		if idx == 0 {
-			current = part
-		} else {
-			current = current + "/" + part
-		}
-		if err := ensureLocalComponent(wsRoot, current); err != nil {
-			return "", "", err
-		}
+// OpenLocalDir creates missing local directories and returns the verified directory handle.
+// The caller closes the handle. Each path component must be a directory without a symlink.
+func OpenLocalDir(root string, segments ...string) (*os.Root, string, error) {
+	parts, err := splitLocalSegments(segments)
+	if err != nil {
+		return nil, "", err
 	}
-	return filepath.Join(root, filepath.FromSlash(current)), current, nil
+	current, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, "", ErrWatchPathUnsafe
+	}
+	for _, part := range parts {
+		next, openErr := openLocalComponent(current, part)
+		_ = current.Close()
+		if openErr != nil {
+			return nil, "", openErr
+		}
+		current = next
+	}
+	return current, strings.Join(parts, "/"), nil
 }
 
 func splitLocalSegments(segments []string) ([]string, error) {
@@ -113,18 +119,27 @@ func splitLocalSegments(segments []string) ([]string, error) {
 	return all, nil
 }
 
-func ensureLocalComponent(wsRoot *os.Root, rel string) error {
-	info, err := wsRoot.Lstat(rel)
+func openLocalComponent(parent *os.Root, part string) (*os.Root, error) {
+	info, err := parent.Lstat(part)
 	if errors.Is(err, fs.ErrNotExist) {
-		if mkErr := wsRoot.Mkdir(rel, requestDirMode); mkErr != nil {
-			return ErrWatchPathUnsafe
+		if mkErr := parent.Mkdir(part, requestDirMode); mkErr != nil && !errors.Is(mkErr, fs.ErrExist) {
+			return nil, ErrWatchPathUnsafe
 		}
-		info, err = wsRoot.Lstat(rel)
+		info, err = parent.Lstat(part)
 	}
-	if err != nil || !info.IsDir() || info.Mode()&fs.ModeSymlink != 0 {
-		return ErrWatchPathUnsafe
+	if err != nil || !info.IsDir() {
+		return nil, ErrWatchPathUnsafe
 	}
-	return nil
+	dir, err := parent.OpenRoot(part)
+	if err != nil {
+		return nil, ErrWatchPathUnsafe
+	}
+	opened, err := dir.Stat(".")
+	if err != nil || !os.SameFile(info, opened) {
+		_ = dir.Close()
+		return nil, ErrWatchPathUnsafe
+	}
+	return dir, nil
 }
 
 // OpenDirWatcher opens dir through os.OpenRoot and returns a polling watcher.
@@ -133,6 +148,19 @@ func OpenDirWatcher(dir string, opts DirWatchOptions) (*DirWatcher, error) {
 	if err != nil {
 		return nil, err
 	}
+	return newDirWatcher(root, opts), nil
+}
+
+// OpenDirWatcherAt watches the verified directory and owns a separate handle to it.
+func OpenDirWatcherAt(dir *os.Root, opts DirWatchOptions) (*DirWatcher, error) {
+	root, err := dir.OpenRoot(".")
+	if err != nil {
+		return nil, err
+	}
+	return newDirWatcher(root, opts), nil
+}
+
+func newDirWatcher(root *os.Root, opts DirWatchOptions) *DirWatcher {
 	interval := opts.Interval
 	if interval <= 0 {
 		interval = DefaultDirScanInterval
@@ -149,7 +177,7 @@ func OpenDirWatcher(dir string, opts DirWatchOptions) (*DirWatcher, error) {
 		clock:          clock,
 		ticks:          opts.Ticks,
 		tracked:        make(map[string]watchedEntry),
-	}, nil
+	}
 }
 
 // Close releases the underlying os.Root directory handle.

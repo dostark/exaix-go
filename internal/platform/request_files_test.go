@@ -44,12 +44,18 @@ func assertBoundedReads(t *testing.T, dir, input string) {
 
 func assertNoReplace(t *testing.T, requests string) {
 	t.Helper()
-	name := "request-12345678.md"
-	if err := WriteRequestFileNoReplace(requests, name, []byte("first")); err != nil {
-		t.Fatalf("first write: %v", err)
+	root, err := os.OpenRoot(requests)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := WriteRequestFileNoReplace(requests, name, []byte("second")); !errors.Is(err, ErrRequestNameOccupied) {
-		t.Fatalf("occupied write error = %v", err)
+	defer func() { _ = root.Close() }()
+	name := "request-12345678.md"
+	if writeErr := WriteRequestFileNoReplace(root, name, []byte("first")); writeErr != nil {
+		t.Fatalf("first write: %v", writeErr)
+	}
+	writeErr := WriteRequestFileNoReplace(root, name, []byte("second"))
+	if !errors.Is(writeErr, ErrRequestNameOccupied) {
+		t.Fatalf("occupied write error = %v", writeErr)
 	}
 	content, readErr := os.ReadFile(filepath.Join(requests, name))
 	if readErr != nil || string(content) != "first" {
@@ -74,7 +80,7 @@ func TestWriteRequestFileNoReplaceRefusesSymlinkedDirectory(t *testing.T) {
 	if err := os.Symlink(realDir, linkDir); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteRequestFileNoReplace(linkDir, "request-12345678.md", []byte("x")); err == nil {
+	if _, _, err := OpenLocalDir(dir, "Requests"); err == nil {
 		t.Fatal("a symlinked request directory was accepted")
 	}
 }

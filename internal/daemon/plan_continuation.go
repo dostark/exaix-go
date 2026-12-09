@@ -90,6 +90,14 @@ type PortalContextReader interface {
 	BuildListing(ctx context.Context, binding PortalBinding) ([]string, error)
 }
 
+// PortalListingError reports a broker listing refusal that parks the run.
+type PortalListingError struct {
+	Reason string
+}
+
+// Error returns the broker refusal reason.
+func (e *PortalListingError) Error() string { return e.Reason }
+
 // TokenSummaryReader reports the usage of one run trace.
 type TokenSummaryReader interface {
 	RunTokenSummary(ctx context.Context, traceID string) (*l0.PlanTokenSummary, error)
@@ -109,7 +117,6 @@ type PlanViewWriter interface {
 type PlanContinuationConfig struct {
 	Journal                RunJournal
 	Runs                   RunDirectoryFactory
-	Files                  RequestFileReader
 	Blueprints             l1.BlueprintSource
 	Skills                 SkillCatalogReader
 	Attempts               PlanAttemptRunner
@@ -138,7 +145,7 @@ type PlanContinuation struct {
 
 // NewPlanContinuation validates one continuation configuration.
 func NewPlanContinuation(cfg PlanContinuationConfig) (*PlanContinuation, error) {
-	if cfg.Journal == nil || cfg.Runs == nil || cfg.Files == nil || cfg.Blueprints == nil || cfg.Skills == nil ||
+	if cfg.Journal == nil || cfg.Runs == nil || cfg.Blueprints == nil || cfg.Skills == nil ||
 		cfg.Attempts == nil || cfg.Tokens == nil || cfg.Views == nil || cfg.Image == "" ||
 		cfg.Clock == nil || cfg.NewID == nil {
 		return nil, ErrInvalidStartup
@@ -162,10 +169,7 @@ func (c *PlanContinuation) ContinueAdmitted(ctx context.Context, admitted Admitt
 	if err != nil {
 		return err
 	}
-	parsed, err := c.readParsedRequest(ctx, admitted.RequestName)
-	if err != nil {
-		return err
-	}
+	parsed := admitted.Parsed
 	c.journalSkips(ctx, admitted)
 	planning, err := c.planContext(ctx, admitted, parsed)
 	if err != nil || !planning.allowed {
@@ -504,17 +508,6 @@ func (c *PlanContinuation) journalRow(
 	}
 }
 
-func (c *PlanContinuation) readParsedRequest(ctx context.Context, name string) (l0.ParsedRequestFile, error) {
-	if name == "" {
-		return l0.ParsedRequestFile{}, nil
-	}
-	raw, err := c.cfg.Files.ReadRequestFile(ctx, name)
-	if err != nil {
-		return l0.ParsedRequestFile{}, err
-	}
-	return l0.ParseRequestFile(string(raw))
-}
-
 func (c *PlanContinuation) journalSkips(ctx context.Context, admitted AdmittedIngress) {
 	if c.cfg.RequestAnalysisEnabled {
 		c.append(ctx, EventRequestAnalysisSkipped, admitted, map[string]any{
@@ -654,8 +647,8 @@ func (c *PlanContinuation) writeView(
 		targetBranch = *state.parsed.Frontmatter.TargetBranch
 	}
 	portal := ""
-	if admitted.Portal != nil {
-		portal = admitted.Portal.Alias
+	if state.parsed.Frontmatter.Portal != nil {
+		portal = *state.parsed.Frontmatter.Portal
 	}
 	filename, markdown, err := l0.RenderPlanMarkdown(l0.PlanRenderInput{
 		Plan: state.plan, Thought: state.thought, RequestID: string(admitted.RequestID),

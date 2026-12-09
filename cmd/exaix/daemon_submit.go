@@ -8,7 +8,6 @@ import (
 	"errors"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"strconv"
 	"sync"
 	"time"
@@ -42,7 +41,7 @@ type requestGrantIssuer interface {
 type daemonRequestSubmitter struct {
 	broker      requestGrantIssuer
 	journal     *journalstore.Store
-	requestsDir string
+	requestsDir *os.Root
 	principal   leaf.SubjectID
 	uid         uint32
 	clock       func() time.Time
@@ -52,22 +51,16 @@ type daemonRequestSubmitter struct {
 	bindings    map[string]requestSubmitBinding
 }
 
-func openDaemonRequestSubmitter(
-	root string, startup l1.StartupConfig, portal *daemonPortalAdapter,
+func newDaemonRequestSubmitter(
+	requestsDir *os.Root, portal *daemonPortalAdapter,
 	journal *journalstore.Store, ownerUID uint32, logger *slog.Logger,
-) (*daemonRequestSubmitter, error) {
-	requestsDir, _, err := platform.EnsureLocalDir(
-		root, startup.Config.Paths.Workspace, startup.Config.Paths.Requests,
-	)
-	if err != nil {
-		return nil, err
-	}
+) *daemonRequestSubmitter {
 	return &daemonRequestSubmitter{
 		broker: portal.broker, journal: journal, requestsDir: requestsDir,
 		principal: leaf.SubjectID("uid:" + strconv.FormatUint(uint64(ownerUID), 10)), uid: ownerUID,
 		clock: time.Now, newID: newUUIDv4, logger: logger,
 		bindings: map[string]requestSubmitBinding{},
-	}, nil
+	}
 }
 
 func (s *daemonRequestSubmitter) Submit(ctx context.Context, req daemon.ControlRequest) daemon.ControlResponse {
@@ -80,10 +73,10 @@ func (s *daemonRequestSubmitter) Submit(ctx context.Context, req daemon.ControlR
 	}
 	parsed, err := l0.ParseRequestFile(string(req.Request))
 	if err != nil || parsed.Frontmatter.Portal == nil || *parsed.Frontmatter.Portal != req.Portal ||
-		parsed.Frontmatter.TraceID != req.TraceID {
+		parsed.Frontmatter.TraceID != req.TraceID || req.RequestName != requestNameForTrace(req.TraceID) {
 		return submitRefusal(requestSubmitReasonInvalid)
 	}
-	if outcome, refusal, existing := s.existingOutcome(req); existing {
+	if outcome, refusal, existing := s.existingOutcome(ctx, req); existing {
 		if refusal != "" {
 			return submitRefusal(refusal)
 		}
@@ -107,11 +100,9 @@ func (s *daemonRequestSubmitter) Submit(ctx context.Context, req daemon.ControlR
 
 // existingOutcome reports the file state before any new binding is issued.
 func (s *daemonRequestSubmitter) existingOutcome(
-	req daemon.ControlRequest,
+	ctx context.Context, req daemon.ControlRequest,
 ) (outcome, refusal string, existing bool) {
-	target := filepath.Join(s.requestsDir, req.RequestName)
-	// #nosec G304 -- target is a validated request name below the requests root.
-	raw, err := os.ReadFile(target)
+	raw, err := platform.ReadBoundedRequestFile(ctx, s.requestsDir, req.RequestName, schemas.MaxDocumentBytes)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", "", false
 	}
@@ -205,6 +196,13 @@ func trimRequestSuffix(name string) string {
 		return name[:len(name)-3]
 	}
 	return name
+}
+
+func requestNameForTrace(traceID string) string {
+	if len(traceID) < requestTracePrefixLen {
+		return ""
+	}
+	return "request-" + traceID[:requestTracePrefixLen] + ".md"
 }
 
 func submitSuccess(portal string, binding daemon.PortalBinding, outcome string) daemon.ControlResponse {

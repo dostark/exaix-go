@@ -106,12 +106,11 @@ type AdmittedIngress struct {
 	RunID         leaf.RunID
 	RequestID     leaf.RequestID
 	TraceID       string
-	RequestName   string
 	RequestSHA256 leaf.Digest
 	IngressKey    string
 	RequestJSON   []byte
 	RunJSON       []byte
-	Portal        *l0.PortalTarget
+	Parsed        l0.ParsedRequestFile
 }
 
 // RequestFileStore reads one watched request file through a scoped root.
@@ -268,7 +267,7 @@ func (c *RunController) admitFile(ctx context.Context, name string, raw []byte) 
 	c.cfg.Logger.Info(recordRunAdmitted, fieldRunID, string(admitted.RunID),
 		fieldRequestID, string(admitted.FactoryRequest.RequestID), fieldIngressKey, admitted.IngressKey)
 	if c.cfg.Continue != nil {
-		if err := c.cfg.Continue.ContinueAdmitted(ctx, admissionFrom(admitted, name, facts)); err != nil {
+		if err := c.cfg.Continue.ContinueAdmitted(ctx, admissionFrom(admitted, parsed)); err != nil {
 			c.logRefused(admitted.RunID, "continuation_failed")
 		}
 	}
@@ -353,12 +352,12 @@ func (c *RunController) appendAdmission(
 	return nil
 }
 
-func admissionFrom(admitted l0.AdmittedRun, name string, facts l0.LocalIngressFacts) AdmittedIngress {
+func admissionFrom(admitted l0.AdmittedRun, parsed l0.ParsedRequestFile) AdmittedIngress {
 	return AdmittedIngress{
 		RunID: admitted.RunID, RequestID: admitted.FactoryRequest.RequestID,
-		TraceID: string(admitted.RunID), RequestName: name, RequestSHA256: facts.FileSHA256,
+		TraceID: string(admitted.RunID), RequestSHA256: admitted.FileSHA256,
 		IngressKey: admitted.IngressKey, RequestJSON: admitted.RequestJSON, RunJSON: admitted.RunJSON,
-		Portal: facts.Portal,
+		Parsed: parsed,
 	}
 }
 

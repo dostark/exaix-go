@@ -15,6 +15,7 @@ import (
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
@@ -143,12 +144,17 @@ func TestHostileRequestFilesFailClosedWithoutAttempt(t *testing.T) {
 		}
 	}
 
-	requests := daemonRequestFiles{requestsRoot: filepath.Join(d.root, "Workspace", "Requests")}
-	symlinkPath := filepath.Join(requests.requestsRoot, "request-77777777.md")
-	if err := os.Symlink(filepath.Join(d.root, "request-input.md"), symlinkPath); err != nil {
+	requestsDir, _, err := platform.OpenLocalDir(d.root, "Workspace", "Requests")
+	if err != nil {
 		t.Fatal(err)
 	}
-	_, err := requests.ReadRequestFile(t.Context(), "request-77777777.md")
+	defer func() { _ = requestsDir.Close() }()
+	requests := daemonRequestFiles{requestsRoot: requestsDir}
+	symlinkPath := filepath.Join(d.root, "Workspace", "Requests", "request-77777777.md")
+	if symlinkErr := os.Symlink(filepath.Join(d.root, "request-input.md"), symlinkPath); symlinkErr != nil {
+		t.Fatal(symlinkErr)
+	}
+	_, err = requests.ReadRequestFile(t.Context(), "request-77777777.md")
 	if !errors.Is(err, daemon.ErrRequestSymlink) {
 		t.Fatalf("symlink read = %v, want ErrRequestSymlink", err)
 	}
@@ -177,6 +183,16 @@ func TestPlanViewNeverReadBackAsTruth(t *testing.T) {
 		t.Fatalf("state digest = %q, want %q", got, digest)
 	}
 
+	requestsRoot, _, err := platform.OpenLocalDir(d.root, "Workspace", "Requests")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = requestsRoot.Close() }()
+	plansRoot, _, err := platform.OpenLocalDir(d.root, "Workspace", "Plans")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = plansRoot.Close() }()
 	plans := filepath.Join(d.root, "Workspace", "Plans")
 	target := filepath.Join(d.root, "other-plans")
 	if err := os.Mkdir(target, 0o700); err != nil {
@@ -188,9 +204,10 @@ func TestPlanViewNeverReadBackAsTruth(t *testing.T) {
 	if err := os.Symlink(target, plans); err != nil {
 		t.Fatal(err)
 	}
-	requests := daemonRequestFiles{plansRoot: plans}
-	if err := requests.WritePlanView(t.Context(), "x_plan.md", []byte("x")); err == nil {
-		t.Fatal("a symlinked Plans directory accepted a view write")
+	files := daemonRequestFiles{requestsRoot: requestsRoot, plansRoot: plansRoot}
+	_ = files.WritePlanView(t.Context(), "x_plan.md", []byte("x"))
+	if _, statErr := os.Stat(filepath.Join(target, "x_plan.md")); !os.IsNotExist(statErr) {
+		t.Fatal("the retained Plans root followed the replacement symlink")
 	}
 }
 

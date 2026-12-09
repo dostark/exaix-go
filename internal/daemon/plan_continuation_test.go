@@ -118,7 +118,7 @@ func newPlanningController(
 		return l1.NewRunDirectory(string(runID), store)
 	}
 	continuation, err := daemon.NewPlanContinuation(daemon.PlanContinuationConfig{
-		Journal: journal, Runs: runs, Files: requestFiles{raw: controllerRequest},
+		Journal: journal, Runs: runs,
 		Blueprints: fakeBlueprintSource{role: "coder", content: "You are a planner."},
 		Skills:     &fakeSkills{}, Attempts: attempts, Tokens: fakeTokens{}, Views: views,
 		Image: "registry.example/planner@sha256:" +
@@ -192,6 +192,21 @@ func TestRunControllerHappyPathJournalsTransitionsBeforeView(t *testing.T) {
 		if !containsAction(actions, want) {
 			t.Fatalf("missing %s in %v", want, actions)
 		}
+	}
+}
+
+func TestPlanContinuationUsesAdmittedSnapshot(t *testing.T) {
+	const skill = "admitted-docs"
+	raw := "---\ntrace_id: run-1\nagent_role: coder\nskills: [" + skill + "]\n---\n\nReview the docs.\n"
+	skills := &fakeSkills{}
+	h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+		cfg.Skills = skills
+	}, completedReply(validPlanReply))
+	if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, raw)); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(skills.request, []string{skill}) {
+		t.Fatalf("planning skills = %v, want [%s]", skills.request, skill)
 	}
 }
 

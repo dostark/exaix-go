@@ -5,8 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"io"
-	"io/fs"
 	"log/slog"
 	"os"
 	"path"
@@ -44,6 +42,7 @@ type daemonPlanning struct {
 	attempts     *daemon.AttemptSeams
 	planAttempts daemon.PlanAttemptRunner
 	submitter    *daemonRequestSubmitter
+	requests     daemonRequestFiles
 	close        func()
 }
 
@@ -54,10 +53,12 @@ func openDaemonPlanning(
 	portal *daemonPortalAdapter, ownerUID uint32, logger *slog.Logger,
 ) (daemonPlanning, error) {
 	e := daemonPlanning{close: func() {}}
-	submitter, err := openDaemonRequestSubmitter(root, startup, portal, store, ownerUID, logger)
+	requests, err := openPlanningFiles(root, startup)
 	if err != nil {
 		return daemonPlanning{close: func() {}}, err
 	}
+	e.requests = requests
+	submitter := newDaemonRequestSubmitter(requests.requestsRoot, portal, store, ownerUID, logger)
 	e.submitter = submitter
 	attempts := openDaemonAttempts(root, startup, logger)
 	e.attempts = attempts
@@ -94,19 +95,12 @@ func openDaemonPlanning(
 		cleanup()
 		return daemonPlanning{close: func() {}}, err
 	}
-	requests, err := openPlanningFiles(root, startup)
-	if err != nil {
-		_ = skills.Close()
-		_ = agents.Close()
-		cleanup()
-		return daemonPlanning{close: func() {}}, err
-	}
 	planAttempts := daemonPlanAttempts{coordinator: coordinator}
 	runs := func(runID leaf.RunID) (*l1.RunDirectory, error) {
 		return l1.NewRunDirectory(string(runID), runRoot)
 	}
 	continuation, err := daemon.NewPlanContinuation(daemon.PlanContinuationConfig{
-		Journal: store, Runs: runs, Files: requests, Blueprints: agents,
+		Journal: store, Runs: runs, Blueprints: agents,
 		Skills: daemonPlanSkills{source: skills}, Attempts: planAttempts, Tokens: store, Views: requests,
 		Bindings: store, BindingChecker: submitter,
 		PortalContext: daemonPortalContext{broker: portal.broker, uid: ownerUID},
@@ -119,6 +113,7 @@ func openDaemonPlanning(
 		Clock:                  time.Now, NewID: newUUIDv4, Logger: logger,
 	})
 	if err != nil {
+		_ = requests.plansRoot.Close()
 		_ = skills.Close()
 		_ = agents.Close()
 		cleanup()
@@ -132,6 +127,7 @@ func openDaemonPlanning(
 		NewID: newUUIDv4, Clock: time.Now, Logger: logger,
 	})
 	if err != nil {
+		_ = requests.plansRoot.Close()
 		_ = skills.Close()
 		_ = agents.Close()
 		cleanup()
@@ -140,6 +136,8 @@ func openDaemonPlanning(
 	e.controller = controller
 	e.planAttempts = planAttempts
 	e.close = func() {
+		_ = requests.requestsRoot.Close()
+		_ = requests.plansRoot.Close()
 		_ = skills.Close()
 		_ = agents.Close()
 		cleanup()
@@ -244,7 +242,7 @@ func (c daemonPortalContext) BuildListing(ctx context.Context, binding daemon.Po
 		Alias: binding.Alias, GrantID: binding.GrantID,
 	})
 	if reply.Reason != "" {
-		return nil, errors.New(string(reply.Reason))
+		return nil, &daemon.PortalListingError{Reason: string(reply.Reason)}
 	}
 	return reply.Names, nil
 }
@@ -284,61 +282,37 @@ func (r daemonPlanSkills) LoadSkills(
 
 // daemonRequestFiles reads watched requests and writes plan views below two scoped roots.
 type daemonRequestFiles struct {
-	requestsRoot string
-	plansRoot    string
+	requestsRoot *os.Root
+	plansRoot    *os.Root
 }
 
 func openPlanningFiles(root string, startup l1.StartupConfig) (daemonRequestFiles, error) {
-	requestsDir, _, err := platform.EnsureLocalDir(
-		root, startup.Config.Paths.Workspace, startup.Config.Paths.Requests,
-	)
+	requests, _, err := platform.OpenLocalDir(root, startup.Config.Paths.Workspace, startup.Config.Paths.Requests)
 	if err != nil {
 		return daemonRequestFiles{}, err
 	}
-	plansDir, _, err := platform.EnsureLocalDir(root, startup.Config.Paths.Workspace, startup.Config.Paths.Plans)
+	plans, _, err := platform.OpenLocalDir(root, startup.Config.Paths.Workspace, startup.Config.Paths.Plans)
 	if err != nil {
+		_ = requests.Close()
 		return daemonRequestFiles{}, err
 	}
-	return daemonRequestFiles{requestsRoot: requestsDir, plansRoot: plansDir}, nil
+	return daemonRequestFiles{requestsRoot: requests, plansRoot: plans}, nil
 }
 
 // ReadRequestFile reads one watched request file below the request root.
-func (f daemonRequestFiles) ReadRequestFile(_ context.Context, name string) ([]byte, error) {
-	root, err := os.OpenRoot(f.requestsRoot)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = root.Close() }()
-	info, err := root.Lstat(name)
-	if err != nil {
-		return nil, err
-	}
-	if info.Mode()&fs.ModeSymlink != 0 || !info.Mode().IsRegular() {
+func (f daemonRequestFiles) ReadRequestFile(ctx context.Context, name string) ([]byte, error) {
+	data, err := platform.ReadBoundedRequestFile(ctx, f.requestsRoot, name, planningRequestLimit)
+	var readErr *platform.FileReadError
+	if errors.As(err, &readErr) &&
+		(readErr.Kind == platform.FileReadSymlink || readErr.Kind == platform.FileReadNotRegular) {
 		return nil, daemon.ErrRequestSymlink
 	}
-	file, err := root.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = file.Close() }()
-	data, err := io.ReadAll(io.LimitReader(file, planningRequestLimit+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > planningRequestLimit {
-		return nil, errors.New("request file too large")
-	}
-	return data, nil
+	return data, err
 }
 
 // ListRequestFiles returns the regular Markdown files below the request root.
 func (f daemonRequestFiles) ListRequestFiles(_ context.Context) ([]string, error) {
-	root, err := os.OpenRoot(f.requestsRoot)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = root.Close() }()
-	dir, err := root.Open(".")
+	dir, err := f.requestsRoot.Open(".")
 	if err != nil {
 		return nil, err
 	}
@@ -359,15 +333,7 @@ func (f daemonRequestFiles) ListRequestFiles(_ context.Context) ([]string, error
 
 // WritePlanView writes the rendered view atomically below the plans root.
 func (f daemonRequestFiles) WritePlanView(_ context.Context, filename string, data []byte) error {
-	info, err := os.Lstat(f.plansRoot)
-	if err != nil || info.Mode()&fs.ModeSymlink != 0 || !info.IsDir() {
-		return errors.New("plan_view_unsafe")
-	}
-	root, err := os.OpenRoot(f.plansRoot)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = root.Close() }()
+	root := f.plansRoot
 	temp, err := planningTempName()
 	if err != nil {
 		return err
