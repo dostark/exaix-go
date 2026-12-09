@@ -484,8 +484,10 @@ func TestFixAttemptCoordinatorReportsIsolationFromAttestation(t *testing.T) {
 			want: daemon.ControlEnabled,
 		},
 		"rootful podman": {
-			profile: attempt.ProfileAttestation{Backend: attempt.BackendPodman, ProfileClass: attempt.ProfileClassLinuxRootful},
-			want:    daemon.ControlUnavailable,
+			profile: attempt.ProfileAttestation{
+				Backend: attempt.BackendPodman, ProfileClass: attempt.ProfileClassLinuxRootful,
+			},
+			want: daemon.ControlUnavailable,
 		},
 		"rootless docker": {
 			profile: attempt.ProfileAttestation{
