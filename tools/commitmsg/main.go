@@ -175,16 +175,21 @@ func validateImpact(what, impact string) error {
 	return nil
 }
 
+// validateRange checks every non-merge commit in spec. A merge commit records no authored change of its own, and
+// the commits it brings in are checked here and in their pull request, so its generated message is not checked.
 func validateRange(spec string) error {
 	output, err := git("log", "--format=%H", spec)
 	if err != nil {
 		return fmt.Errorf("cannot resolve range %s: %w", spec, err)
 	}
-	shas := strings.Fields(output)
-	if len(shas) == 0 {
+	if len(strings.Fields(output)) == 0 {
 		return fmt.Errorf("range %s has no commits", spec)
 	}
-	for _, sha := range shas {
+	output, err = git("log", "--no-merges", "--format=%H", spec)
+	if err != nil {
+		return fmt.Errorf("cannot resolve range %s: %w", spec, err)
+	}
+	for sha := range strings.FieldsSeq(output) {
 		message, err := git("show", "-s", "--format=%B", sha)
 		if err != nil {
 			return fmt.Errorf("%s: %w", sha, err)
