@@ -3,6 +3,7 @@ package schemas
 import (
 	"bytes"
 	"encoding/json"
+	"sort"
 )
 
 type encodeField struct {
@@ -74,4 +75,35 @@ func encodeValidated(fields []encodeField, validate func([]byte) error) ([]byte,
 		return nil, err
 	}
 	return raw, nil
+}
+
+func valueToJSON(value Value) any {
+	switch value.Kind {
+	case KindNull:
+		return nil
+	case KindBool:
+		return value.Bool
+	case KindInt, KindFloat:
+		return json.RawMessage(value.Number)
+	case KindString, KindDatetime, KindLocalDatetime, KindDate, KindTime:
+		return value.Text
+	case KindList:
+		items := make([]any, len(value.Items))
+		for index, item := range value.Items {
+			items[index] = valueToJSON(item)
+		}
+		return items
+	case KindMap:
+		fields := make(map[string]any, len(value.Fields))
+		for key, field := range value.Fields {
+			fields[key] = valueToJSON(field)
+		}
+		return fields
+	default:
+		return nil
+	}
+}
+
+func sortStrings(values []string) {
+	sort.Strings(values)
 }

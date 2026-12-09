@@ -25,6 +25,7 @@ const (
 	requestFileTimeLayout          = "2006-01-02T15:04:05.000Z"
 	requestFieldDivider            = ","
 	keyRequestTraceID              = "trace_id"
+	keyRequestDescription          = "description"
 	keyRequestScope                = "scope"
 	keyRequestThinking             = "thinking"
 	keyRequestPriority             = "priority"
@@ -155,7 +156,7 @@ func SplitInputFrontmatter(raw string) (frontmatter *RequestFrontmatter, body st
 func FormatRequestFile(in RequestCreateInput) (filename, content string, err error) {
 	description := strings.TrimSpace(in.Description)
 	if description == "" {
-		return "", "", &RequestFileError{Category: RequestFileErrorFrontmatterInvalid, Field: "description"}
+		return "", "", &RequestFileError{Category: RequestFileErrorFrontmatterInvalid, Field: keyRequestDescription}
 	}
 	priority := in.Priority
 	if priority == "" {

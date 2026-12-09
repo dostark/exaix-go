@@ -378,3 +378,95 @@ func decodePlanFrontmatterNumbers(
 	}
 	return issues
 }
+
+// DecodePlan decodes one plan document under limits.
+func DecodePlan(raw []byte, limits Limits) (Plan, error) {
+	value, err := decodeStructuredBytes(raw, limits)
+	if err != nil {
+		return Plan{}, err
+	}
+	return decodePlanValue(value, nil)
+}
+
+// EncodePlan emits the canonical wire bytes of one plan.
+func EncodePlan(in Plan) ([]byte, error) {
+	fields := []encodeField{
+		fieldOf(keyTitle, in.Title),
+		fieldOf(keySubject, in.Subject),
+		fieldValue(keyDescription, in.Description),
+	}
+	if in.Steps.IsSet() {
+		fields = append(fields, fieldValue(keySteps, stepsPayload(in.Steps.Value)))
+	}
+	fields = append(fields, fieldOf(keyEstimatedDuration, in.EstimatedDuration))
+	if in.Risks.IsSet() {
+		fields = append(fields, fieldValue(keyRisks, nonNilStrings(in.Risks.Value)))
+	}
+	for _, report := range []struct {
+		key   string
+		value Field[Value]
+	}{
+		{keyAnalysis, in.Analysis}, {keySecurity, in.Security}, {keyQA, in.QA}, {keyPerformance, in.Performance},
+	} {
+		if report.value.IsSet() {
+			fields = append(fields, fieldValue(report.key, valueToJSON(report.value.Value)))
+		}
+	}
+	extraKeys := make([]string, 0, len(in.Extra))
+	for key := range in.Extra {
+		extraKeys = append(extraKeys, key)
+	}
+	sortStrings(extraKeys)
+	for _, key := range extraKeys {
+		fields = append(fields, fieldValue(key, valueToJSON(in.Extra[key])))
+	}
+	return encodeValidated(fields, func(raw []byte) error {
+		_, err := DecodePlan(raw, DefaultLimits())
+		return err
+	})
+}
+
+func stepsPayload(steps []PlanStep) []map[string]any {
+	payload := make([]map[string]any, len(steps))
+	for index, step := range steps {
+		fields := map[string]any{keyStep: step.Step, keyTitle: step.Title, keyDescription: step.Description}
+		if step.Actions.IsSet() {
+			fields[keyActions] = planActionsPayload(step.Actions.Value)
+		}
+		if step.SuccessCriteria.IsSet() {
+			fields[keySuccessCriteriaPlan] = nonNilStrings(step.SuccessCriteria.Value)
+		}
+		if step.Dependencies.IsSet() {
+			dependencies := make([]any, len(step.Dependencies.Value))
+			for depIndex, dependency := range step.Dependencies.Value {
+				dependencies[depIndex] = valueToJSON(dependency)
+			}
+			fields[keyDependencies] = dependencies
+		}
+		if step.Rollback.IsSet() {
+			fields[keyRollback] = step.Rollback.Value
+		}
+		payload[index] = fields
+	}
+	return payload
+}
+
+func planActionsPayload(actions []PlanAction) []map[string]any {
+	payload := make([]map[string]any, len(actions))
+	for index, action := range actions {
+		fields := map[string]any{keyTool: action.Tool, keyParams: paramsToJSON(action.Params)}
+		if action.Description.IsSet() {
+			fields[keyDescription] = action.Description.Value
+		}
+		payload[index] = fields
+	}
+	return payload
+}
+
+func paramsToJSON(params map[string]Value) map[string]any {
+	payload := make(map[string]any, len(params))
+	for key, value := range params {
+		payload[key] = valueToJSON(value)
+	}
+	return payload
+}
