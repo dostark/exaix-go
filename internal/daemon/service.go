@@ -252,7 +252,7 @@ func Run(ctx context.Context, startup Startup) (StopReason, error) {
 		caps:         caps,
 		operatorStop: make(chan struct{}),
 	}
-	if err := svc.attachAttempts(); err != nil {
+	if err := svc.attachAttempts(ctx); err != nil {
 		return "", ErrInvalidStartup
 	}
 	if err := startJournal(ctx, startup, svc.caps); err != nil {
@@ -285,7 +285,7 @@ func Run(ctx context.Context, startup Startup) (StopReason, error) {
 	return svc.finishLifecycle(ctx, reason, runErr, cancelWatch, watchErrCh, cancelControl, controlErrCh)
 }
 
-func (s *service) attachAttempts() error {
+func (s *service) attachAttempts(ctx context.Context) error {
 	if s.startup.Attempts == nil {
 		return nil
 	}
@@ -298,7 +298,8 @@ func (s *service) attachAttempts() error {
 		coordinator = created
 	}
 	s.attempts = coordinator
-	s.caps.WorkerIsolation = ControlEnabled
+	coordinator.RefreshAdmission(ctx)
+	s.caps.WorkerIsolation = coordinator.WorkerIsolation()
 	if s.startup.Provider != nil && s.startup.ProviderConfigured {
 		s.caps.ProviderEgress = ProviderEgressBrokered
 	}
@@ -665,6 +666,9 @@ func (s *service) snapshotLocked() StatusSnapshot {
 	configGen := s.startup.ConfigGeneration
 	profile := ProfileSoloLocalLinux
 	caps := s.caps
+	if s.attempts != nil {
+		caps.WorkerIsolation = s.attempts.WorkerIsolation()
+	}
 	return StatusSnapshot{
 		Status:           wireStatus,
 		PID:              &pid,

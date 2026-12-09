@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/platform/daemonhost"
@@ -76,11 +77,19 @@ func assertLiveCapabilities(t *testing.T, parsed statusJSONOutput) {
 }
 
 // hostWorkerIsolation is the worker_isolation value that a static release daemon reports on this host.
-// The daemon inherits the test environment, so the same seam builder gives the same answer.
+// The daemon inherits the test environment, so the same seam builder and attestation give the same answer.
+// Only a profile that admits worker runs reports enabled.
 func hostWorkerIsolation(t *testing.T) string {
 	t.Helper()
 	logger := slog.New(slog.DiscardHandler)
-	if openDaemonAttemptSeams(t.TempDir(), "", l1.StartupConfig{}, logger) == nil {
+	seams := openDaemonAttemptSeams(t.TempDir(), "", l1.StartupConfig{}, logger)
+	if seams == nil {
+		return daemon.ControlUnavailable
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), daemon.AttemptAttestBudget)
+	defer cancel()
+	profile, err := seams.Runtime.Attest(ctx)
+	if err != nil || attempt.AdmitWorker(profile) != nil {
 		return daemon.ControlUnavailable
 	}
 	return daemon.ControlEnabled

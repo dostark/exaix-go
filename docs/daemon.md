@@ -18,7 +18,7 @@ record reporting its capability posture:
 - `edition`: `solo`
 - `control_auth`: `so_peercred_uid`
 - `journal`: `sqlite_acknowledged`
-- `worker_isolation`: `enabled` when the daemon finds a trusted `podman` or `docker` binary, otherwise `unavailable`. Worker runs still need rootless Podman. See [attempt isolation](attempt-isolation.md#running-an-attempt).
+- `worker_isolation`: `enabled` only when the latest host attestation admits worker runs, which needs rootless Podman. The daemon attests once at startup, within 10 seconds, and again before each attempt, so `daemon status` follows the latest result. A host with only Docker, rootful Podman or no trusted binary reports `unavailable`. See [attempt isolation](attempt-isolation.md#running-an-attempt).
 - `portal_broker`: `enabled` when the daemon has a portal broker
 - `network_ingress`: `disabled`
 - `provider_egress`: `brokered` when the worker runtime and a qualified provider policy are active,

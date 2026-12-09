@@ -21,6 +21,7 @@ import (
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/platform/credential"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
@@ -356,5 +357,76 @@ func assertFixturesLoaded(t *testing.T, loaded []selectionRecord, fixtures bool)
 	want := selectionRecord{Level: "INFO", Msg: recordMockFixturesLoaded, DirDigest: hex.EncodeToString(digest[:])}
 	if loaded[0] != want {
 		t.Fatalf("mock.fixtures.loaded = %+v, want %+v", loaded[0], want)
+	}
+}
+
+// credentialRecord is one decoded provider.credential.environment record.
+type credentialRecord struct {
+	Level     string   `json:"level"`
+	Msg       string   `json:"msg"`
+	Variables []string `json:"variables"`
+}
+
+func TestFixProviderWarnsOnEnvironmentCredential(t *testing.T) {
+	const envValue = "exaix-g5-test-value"
+	for name, tc := range map[string]struct {
+		deepseek, openai, local string
+		want                    []string
+	}{
+		"deepseek key": {deepseek: envValue, want: []string{credential.EnvDeepSeekAPIKey}},
+		"both remote": {
+			deepseek: envValue, openai: envValue,
+			want: []string{credential.EnvDeepSeekAPIKey, credential.EnvOpenAIAPIKey},
+		},
+		"local-test only": {local: envValue},
+		"none":            {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(credential.EnvDeepSeekAPIKey, tc.deepseek)
+			t.Setenv(credential.EnvOpenAIAPIKey, tc.openai)
+			t.Setenv(credential.EnvCompatTestAPIKey, tc.local)
+			boot := platform.SnapshotBootEnvironment(
+				credential.EnvDeepSeekAPIKey, credential.EnvOpenAIAPIKey, credential.EnvCompatTestAPIKey,
+			)
+			var logs bytes.Buffer
+			warnEnvironmentCredentials(boot, slog.New(slog.NewJSONHandler(&logs, nil)))
+			if strings.Contains(logs.String(), envValue) {
+				t.Fatalf("a record names the credential value: %s", logs.String())
+			}
+			assertCredentialRecords(t, decodeCredentialRecords(t, logs.String()), tc.want)
+		})
+	}
+}
+
+// decodeCredentialRecords decodes every JSON log line.
+func decodeCredentialRecords(t *testing.T, logs string) []credentialRecord {
+	t.Helper()
+	var records []credentialRecord
+	for line := range strings.SplitSeq(strings.TrimSpace(logs), "\n") {
+		if line == "" {
+			continue
+		}
+		var record credentialRecord
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatal(err)
+		}
+		records = append(records, record)
+	}
+	return records
+}
+
+// assertCredentialRecords wants no record for no variable, otherwise one warning that names the variables.
+func assertCredentialRecords(t *testing.T, records []credentialRecord, want []string) {
+	t.Helper()
+	if len(want) == 0 {
+		if len(records) != 0 {
+			t.Fatalf("records = %+v, want none", records)
+		}
+		return
+	}
+	wantRecord := credentialRecord{Level: "WARN", Msg: recordProviderCredentialEnvironment, Variables: want}
+	if len(records) != 1 || records[0].Level != wantRecord.Level || records[0].Msg != wantRecord.Msg ||
+		!slices.Equal(records[0].Variables, wantRecord.Variables) {
+		t.Fatalf("records = %+v, want [%+v]", records, wantRecord)
 	}
 }
