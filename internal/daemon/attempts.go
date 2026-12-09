@@ -41,6 +41,8 @@ const (
 	MaxQualifiedImages = 8
 	// AttemptQualifyBudget bounds the qualification of one image digest.
 	AttemptQualifyBudget = 120 * time.Second
+	// AttemptAttestBudget bounds the host profile attestation at daemon startup.
+	AttemptAttestBudget = 10 * time.Second
 	// AttemptControlMargin is the extra time the control socket allows past the attempt work.
 	AttemptControlMargin = 10 * time.Second
 	// AttemptTaskProbe names the agent isolation probe.
@@ -266,6 +268,7 @@ type AttemptCoordinator struct {
 	slots            chan struct{}
 	mu               sync.Mutex
 	qualified        map[string]bool
+	admitted         bool
 	completionActive atomic.Bool
 }
 
@@ -377,10 +380,35 @@ func assetRefusalReason(err error) string {
 	}
 }
 
+// RefreshAdmission attests the host profile and records whether it admits worker runs.
+func (c *AttemptCoordinator) RefreshAdmission(ctx context.Context) bool {
+	attestCtx, cancel := context.WithTimeout(ctx, AttemptAttestBudget)
+	defer cancel()
+	profile, err := c.seams.Runtime.Attest(attestCtx)
+	return c.recordAdmission(err == nil && attempt.AdmitWorker(profile) == nil)
+}
+
+// WorkerIsolation reports enabled only while the latest attestation admits worker runs.
+func (c *AttemptCoordinator) WorkerIsolation() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.admitted {
+		return ControlEnabled
+	}
+	return ControlUnavailable
+}
+
+func (c *AttemptCoordinator) recordAdmission(admitted bool) bool {
+	c.mu.Lock()
+	c.admitted = admitted
+	c.mu.Unlock()
+	return admitted
+}
+
 // admit attests the host profile and qualifies the image once per digest.
 func (c *AttemptCoordinator) admit(ctx context.Context, run *attemptRun) (string, bool) {
 	profile, err := c.seams.Runtime.Attest(ctx)
-	if err != nil || attempt.AdmitWorker(profile) != nil {
+	if !c.recordAdmission(err == nil && attempt.AdmitWorker(profile) == nil) {
 		return attempt.ReasonUnsupportedProfile, false
 	}
 	c.mu.Lock()
