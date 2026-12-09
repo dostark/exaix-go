@@ -68,6 +68,8 @@ image = "registry.example/planner@sha256:111111111111111111111111111111111111111
 
 A local request is planned with `internal` classification. A bound portal request lists names through the broker and is planned as `restricted`; an `internal`-only destination refuses it with `classification_exceeds_destination`.
 
+The daemon parks a request with a missing or stale portal binding before it starts a planning attempt.
+
 ## Skipped gates and refusals
 
 Request analysis, the quality gate and planning tools are skipped in this phase and journal `request.analysis.skipped`, `request.quality_gate.skipped` and `planning.tools.skipped`.

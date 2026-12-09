@@ -6,10 +6,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
@@ -29,20 +32,45 @@ func TestPortalFileWithoutBindingParks(t *testing.T) {
 	t.Setenv("EXA_LLM_PROVIDER", string(leaf.ProviderMock))
 	d := startPlanDaemon(t)
 	defer d.stop()
+	const traceID = "11111111-1111-4111-8111-111111111111"
 	writeHostileRequest(t, d.root, "request-aaaaaaaa.md",
-		"---\ntrace_id: 11111111-1111-4111-8111-111111111111\nagent_role: default\nportal: docs\n---\n\nDo it.\n")
+		"---\ntrace_id: "+traceID+"\nagent_role: default\nportal: docs\n---\n\nDo it.\n")
 	waitForJournal(t, d.journal, 15*time.Second, func(rows []daemonActivityRow) bool {
-		for _, row := range rows {
-			if row.ActionType == "factory.security.evaluated" {
-				return true
-			}
-		}
-		return false
+		return slices.ContainsFunc(rows, func(row daemonActivityRow) bool {
+			return row.TraceID == traceID && row.ActionType == l1.JournalActionSecurityEvaluated
+		})
 	})
-	for _, row := range readDaemonActivityRows(t, d.journal) {
-		if row.ActionType == daemon.EventAttemptStarted {
-			t.Fatalf("an unbound portal request started an attempt: %s", row.Payload)
+	// Planning the next request proves that the single controller finished the refusal.
+	next := d.createRequest(t, "Implement the login page with tests.", leaf.DefaultAgentRole)
+	waitForJournal(t, d.journal, 30*time.Second, func(rows []daemonActivityRow) bool {
+		return slices.ContainsFunc(rows, func(row daemonActivityRow) bool {
+			return row.TraceID == next.TraceID && row.ActionType == daemon.EventRequestPlanned
+		})
+	})
+	assertPortalRequestParked(t, traceID, readDaemonActivityRows(t, d.journal))
+}
+
+func assertPortalRequestParked(t *testing.T, traceID string, rows []daemonActivityRow) {
+	t.Helper()
+	var states []leaf.RunState
+	for _, row := range rows {
+		if row.TraceID != traceID {
+			continue
 		}
+		switch row.ActionType {
+		case daemon.EventAttemptStarted, l0.CompatibleCallStarted:
+			t.Fatalf("refused request started %s", row.ActionType)
+		case string(schemas.FactoryEventRunStateChanged):
+			event, err := schemas.DecodeFactoryEvent([]byte(row.Payload), schemas.DefaultLimits())
+			if err != nil {
+				t.Fatal(err)
+			}
+			states = append(states, event.RunState.Value)
+		}
+	}
+	want := []leaf.RunState{leaf.RunStatePlanning, leaf.RunStateParked}
+	if !slices.Equal(states, want) {
+		t.Fatalf("run states = %v, want %v", states, want)
 	}
 }
 

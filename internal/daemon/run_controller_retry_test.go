@@ -55,11 +55,16 @@ func completedReply(reply string) daemon.PlanAttemptResult {
 
 func retryAdmitted(t *testing.T) daemon.AdmittedIngress {
 	t.Helper()
-	parsed, err := l0.ParseRequestFile(retryRequest)
+	return retryAdmittedFrom(t, retryRequest)
+}
+
+func retryAdmittedFrom(t *testing.T, raw string) daemon.AdmittedIngress {
+	t.Helper()
+	parsed, err := l0.ParseRequestFile(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sum := sha256.Sum256([]byte(retryRequest))
+	sum := sha256.Sum256([]byte(raw))
 	admitted, err := l0.BuildAdmittedRun(parsed, l0.LocalIngressFacts{
 		TenantID: "solo-local", PrincipalID: "user-1", AdapterID: "workspace-request-watcher",
 		Filename: "request-12345678.md", FileSHA256: leaf.Digest(hex.EncodeToString(sum[:])),
@@ -88,11 +93,11 @@ func newRetryHarness(
 	t *testing.T, replies ...daemon.PlanAttemptResult,
 ) retryHarness {
 	t.Helper()
-	return newRetryHarnessWith(t, fakeBlueprintSource{role: "coder", content: "You are a planner."}, replies...)
+	return newRetryHarnessWith(t, nil, replies...)
 }
 
 func newRetryHarnessWith(
-	t *testing.T, blueprint l1.BlueprintSource, replies ...daemon.PlanAttemptResult,
+	t *testing.T, configure func(*daemon.PlanContinuationConfig), replies ...daemon.PlanAttemptResult,
 ) retryHarness {
 	t.Helper()
 	journal := newRecordingAdmissionJournal()
@@ -107,19 +112,23 @@ func newRetryHarnessWith(
 	store := &memoryRunStore{files: map[string][]byte{}}
 	nextID := 0
 	newID := func() (string, error) { nextID++; return "row-" + string(rune('0'+nextID)), nil }
-	cont, err := daemon.NewPlanContinuation(daemon.PlanContinuationConfig{
+	cfg := daemon.PlanContinuationConfig{
 		Journal: journal, Runs: func(runID leaf.RunID) (*l1.RunDirectory, error) {
 			return l1.NewRunDirectory(string(runID), store)
 		},
 		Files:      requestFiles{raw: retryRequest},
-		Blueprints: blueprint,
+		Blueprints: fakeBlueprintSource{role: "coder", content: "You are a planner."},
 		Skills:     &fakeSkills{}, Attempts: attempts, Tokens: fakeTokens{}, Views: views,
 		Image: "registry.example/planner@sha256:" +
 			"1111111111111111111111111111111111111111111111111111111111111111",
 		Model: "mock/model", PolicyRevision: "gen-1", NewID: newID,
 		Clock:  func() time.Time { return time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC) },
 		Logger: slog.New(slog.DiscardHandler),
-	})
+	}
+	if configure != nil {
+		configure(&cfg)
+	}
+	cont, err := daemon.NewPlanContinuation(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,8 +225,9 @@ func expectsSecurity(reason string) bool {
 
 func TestRunControllerStateTriggerMatrix(t *testing.T) {
 	t.Run("missing blueprint", func(t *testing.T) {
-		h := newRetryHarnessWith(t, fakeBlueprintSource{role: "other", content: "x"},
-			completedReply(validPlanReply))
+		h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+			cfg.Blueprints = fakeBlueprintSource{role: "other", content: "x"}
+		}, completedReply(validPlanReply))
 		if err := h.cont.ContinueAdmitted(t.Context(), retryAdmitted(t)); err != nil {
 			t.Fatal(err)
 		}
