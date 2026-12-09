@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -33,30 +32,44 @@ const (
 	wantOK       = 0
 	wantInvalid  = 1
 	wantUsage    = 2
-	// sharedBinaryMode is the mode of a copied test binary.
+	// Mode of a copied test binary.
 	sharedBinaryMode = 0o755
+	// Environment variable that carries the path of the shared test build.
+	sharedBuildEnv = "EXAIX_TEST_SHARED_BUILD"
 )
 
-// sharedBuild holds the one exaix build of this test process. Every buildBinary call links to it.
-var sharedBuild struct {
-	once sync.Once
-	dir  string
-	out  []byte
-	err  error
+// TestMain builds the command once for this package and removes the build after the tests.
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "exaix-test-build-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	code := runWithSharedBuild(m, dir)
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
 }
 
-// TestMain removes the shared build after the tests of this package.
-func TestMain(m *testing.M) {
-	code := m.Run()
-	if sharedBuild.dir != "" {
-		_ = os.RemoveAll(sharedBuild.dir)
+// runWithSharedBuild builds exaix into dir with CGO_ENABLED=0 and GOWORK=off, publishes its path in
+// sharedBuildEnv and runs the tests.
+func runWithSharedBuild(m *testing.M, dir string) int {
+	binary := filepath.Join(dir, runtimeProgram)
+	build := exec.CommandContext(context.Background(), "go", "build", "-o", binary, ".")
+	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOWORK=off")
+	if out, err := build.CombinedOutput(); err != nil {
+		fmt.Fprintf(os.Stderr, "build %s: %v\n%s", runtimeProgram, err, out)
+		return 1
 	}
-	os.Exit(code)
+	if err := os.Setenv(sharedBuildEnv, binary); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return m.Run()
 }
 
 // buildBinary gives the test its own directory with the command as exaix and as exactl.
 // It returns the exaix path, and controllerBinary names the exactl link beside it.
-// The command is built once per test process. Both names link to that one file, because the program
+// TestMain builds the command once. Both names link to that one file, because the program
 // selects its role from its name. Tests may add files to the directory, but must not change the binary.
 func buildBinary(t *testing.T) string {
 	t.Helper()
@@ -70,23 +83,14 @@ func buildBinary(t *testing.T) string {
 	return filepath.Join(dir, runtimeProgram)
 }
 
-// sharedBinary builds the command once, with CGO_ENABLED=0 and GOWORK=off, into a process-wide directory.
+// sharedBinary returns the path of the build that TestMain published.
 func sharedBinary(t *testing.T) string {
 	t.Helper()
-	sharedBuild.once.Do(func() {
-		sharedBuild.dir, sharedBuild.err = os.MkdirTemp("", "exaix-test-build-")
-		if sharedBuild.err != nil {
-			return
-		}
-		build := exec.CommandContext(context.Background(), "go", "build", "-o",
-			filepath.Join(sharedBuild.dir, runtimeProgram), ".")
-		build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOWORK=off")
-		sharedBuild.out, sharedBuild.err = build.CombinedOutput()
-	})
-	if sharedBuild.err != nil {
-		t.Fatalf("build %s: %v\n%s", runtimeProgram, sharedBuild.err, sharedBuild.out)
+	binary := os.Getenv(sharedBuildEnv)
+	if binary == "" {
+		t.Fatalf("%s is empty: TestMain did not build the command", sharedBuildEnv)
 	}
-	return filepath.Join(sharedBuild.dir, runtimeProgram)
+	return binary
 }
 
 // linkOrCopy hard-links src to dst, and copies it with mode 0755 when the two paths are on different file systems.
