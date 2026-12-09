@@ -335,6 +335,24 @@ func ReadCompletionPrompt(ctx context.Context, dir, name string) (string, error)
 	return prompt, nil
 }
 
+// ReadPlanningPrompt reads the daemon-held planning prompt within the planner bound.
+func ReadPlanningPrompt(ctx context.Context, dir, name string) (string, error) {
+	source, err := openRootFiles(dir, true)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = source.close() }()
+	data, _, err := source.readFile(ctx, name, leaf.MaxPlanningPromptBytes)
+	if err != nil {
+		return "", err
+	}
+	prompt := string(data)
+	if !leaf.ValidPlanningPrompt(prompt) {
+		return "", attempt.ErrInvalidCompletion
+	}
+	return prompt, nil
+}
+
 // ReadCompletionCallSite reads the optional call site of a completion task below dir.
 // A missing file returns false and no error. A symlinked, oversized or invalid file is refused.
 func ReadCompletionCallSite(ctx context.Context, dir, name string) (attempt.CallSite, bool, error) {
@@ -390,6 +408,22 @@ func (ws *AttemptWorkspace) Inspect(
 func (ws *AttemptWorkspace) ReadCompletion(
 	ctx context.Context, proof attempt.RemovalProof, expectedDigest string,
 ) (attempt.ProviderCompletion, error) {
+	return ws.readStagedReply(ctx, proof, expectedDigest, attempt.CompletionFilename,
+		attempt.MaxCompletionFrameBytes, attempt.DecodeCompletion)
+}
+
+// ReadPlanReply reads the staged planning reply after removal verification.
+func (ws *AttemptWorkspace) ReadPlanReply(
+	ctx context.Context, proof attempt.RemovalProof, expectedDigest string,
+) (attempt.ProviderCompletion, error) {
+	return ws.readStagedReply(ctx, proof, expectedDigest, attempt.PlanReplyFilename,
+		attempt.MaxPlanningFrameBytes, attempt.DecodePlanReply)
+}
+
+func (ws *AttemptWorkspace) readStagedReply(
+	ctx context.Context, proof attempt.RemovalProof, expectedDigest, name string, limit int64,
+	decode func([]byte) (attempt.ProviderCompletion, error),
+) (attempt.ProviderCompletion, error) {
 	if !proof.Valid() || proof.AttemptID() != ws.attemptID {
 		return attempt.ProviderCompletion{}, attempt.ErrRemovalUnverified
 	}
@@ -404,7 +438,7 @@ func (ws *AttemptWorkspace) ReadCompletion(
 	if ws.root == nil {
 		return attempt.ProviderCompletion{}, ErrStagingUnreadable
 	}
-	data, err := ws.readCompletionArtifact()
+	data, err := ws.readArtifact(name, limit)
 	if err != nil {
 		return attempt.ProviderCompletion{}, ErrStagingUnreadable
 	}
@@ -415,14 +449,14 @@ func (ws *AttemptWorkspace) ReadCompletion(
 	if hex.EncodeToString(digest[:]) != expectedDigest {
 		return attempt.ProviderCompletion{}, ErrStagingUnreadable
 	}
-	result, err := attempt.DecodeCompletion(data)
+	result, err := decode(data)
 	if err != nil {
 		return attempt.ProviderCompletion{}, ErrStagingUnreadable
 	}
 	return result, nil
 }
 
-func (ws *AttemptWorkspace) readCompletionArtifact() ([]byte, error) {
+func (ws *AttemptWorkspace) readArtifact(name string, limit int64) ([]byte, error) {
 	listedDir, err := ws.root.Lstat(stagingDirName)
 	if err != nil || !listedDir.IsDir() {
 		return nil, ErrStagingUnreadable
@@ -433,45 +467,45 @@ func (ws *AttemptWorkspace) readCompletionArtifact() ([]byte, error) {
 	}
 	defer func() { _ = root.Close() }()
 	openedDir, err := root.Stat(".")
-	if err != nil || !os.SameFile(listedDir, openedDir) || !onlyCompletionArtifact(root) {
+	if err != nil || !os.SameFile(listedDir, openedDir) || !onlyArtifact(root, name) {
 		return nil, ErrStagingUnreadable
 	}
-	return readListedCompletion(root)
+	return readListedArtifact(root, name, limit)
 }
 
-func onlyCompletionArtifact(root *os.Root) bool {
+func onlyArtifact(root *os.Root, name string) bool {
 	dir, err := root.Open(".")
 	if err != nil {
 		return false
 	}
 	defer func() { _ = dir.Close() }()
 	names, err := dir.Readdirnames(completionEntryScanLimit)
-	return (err == nil || errors.Is(err, io.EOF)) && len(names) == 1 && names[0] == attempt.CompletionFilename
+	return (err == nil || errors.Is(err, io.EOF)) && len(names) == 1 && names[0] == name
 }
 
-func readListedCompletion(root *os.Root) ([]byte, error) {
-	listed, err := root.Lstat(attempt.CompletionFilename)
-	if err != nil || !validCompletionFile(listed) {
+func readListedArtifact(root *os.Root, name string, limit int64) ([]byte, error) {
+	listed, err := root.Lstat(name)
+	if err != nil || !validStagedFile(listed, limit) {
 		return nil, ErrStagingUnreadable
 	}
-	file, opened, err := openListedRegular(root, attempt.CompletionFilename, listed, completionOpenFlags)
+	file, opened, err := openListedRegular(root, name, listed, completionOpenFlags)
 	if err != nil {
 		return nil, ErrStagingUnreadable
 	}
 	defer func() { _ = file.Close() }()
-	if !validCompletionFile(opened) {
+	if !validStagedFile(opened, limit) {
 		return nil, ErrStagingUnreadable
 	}
-	data, err := readWithinLimit(file, attempt.MaxCompletionFrameBytes)
+	data, err := readWithinLimit(file, int(limit))
 	if err != nil || int64(len(data)) != listed.Size() {
 		return nil, ErrStagingUnreadable
 	}
 	return data, nil
 }
 
-func validCompletionFile(info fs.FileInfo) bool {
+func validStagedFile(info fs.FileInfo, limit int64) bool {
 	links, ok := stagingLinks(info)
-	return ok && links == 1 && info.Mode().IsRegular() && info.Size() <= attempt.MaxCompletionFrameBytes
+	return ok && links == 1 && info.Mode().IsRegular() && info.Size() <= limit
 }
 
 func (ws *AttemptWorkspace) walkStaging(

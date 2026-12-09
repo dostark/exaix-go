@@ -20,6 +20,12 @@ const (
 	MaxCompletionFrameBytes = 16 << 10
 	// CompletionFilename is the fixed file name of a staged completion.
 	CompletionFilename = "completion.json"
+	// PlanReplyFilename is the fixed file name of a staged planning reply.
+	PlanReplyFilename = "plan_reply.json"
+	// MaxPlanningContentBytes bounds the planning reply content.
+	MaxPlanningContentBytes = leaf.MaxPlanningReplyBytes
+	// MaxPlanningFrameBytes bounds the staged plan reply and the plan-only IPC frame.
+	MaxPlanningFrameBytes = MaxPlanningContentBytes + 16<<10
 	// CompletionPromptPath names the admitted prompt relative to the assets mount.
 	CompletionPromptPath = "task/prompt.txt"
 )
@@ -91,4 +97,40 @@ func validCompletion(result ProviderCompletion) bool {
 
 func validCompletionText(value string, limit int) bool {
 	return len(value) <= limit && utf8.ValidString(value) && strings.TrimSpace(value) != ""
+}
+
+// EncodePlanReply encodes valid planning reply fields, followed by one newline.
+func EncodePlanReply(result ProviderCompletion) ([]byte, error) {
+	if !validPlanReply(result) {
+		return nil, ErrInvalidCompletion
+	}
+	data, err := jsonv2.Marshal(result)
+	if err != nil || len(data) >= MaxPlanningFrameBytes {
+		return nil, ErrInvalidCompletion
+	}
+	return append(data, '\n'), nil
+}
+
+// DecodePlanReply verifies one bounded planning reply.
+func DecodePlanReply(data []byte) (ProviderCompletion, error) {
+	var result ProviderCompletion
+	if len(data) > MaxPlanningFrameBytes ||
+		jsonv2.Unmarshal(data, &result, jsonv2.RejectUnknownMembers(true)) != nil || !validPlanReply(result) {
+		return ProviderCompletion{}, ErrInvalidCompletion
+	}
+	return result, nil
+}
+
+func validPlanReply(result ProviderCompletion) bool {
+	return validCompletionText(result.Model, MaxCompletionModelBytes) &&
+		validCompletionText(result.Content, MaxPlanningContentBytes) &&
+		result.FinishReason == leaf.ProviderFinishStop
+}
+
+// PlanStagingPolicy accepts one plan reply file within the plan frame bound.
+func PlanStagingPolicy() StagingPolicy {
+	return StagingPolicy{
+		MaxFiles: 1, MaxTotalBytes: MaxPlanningFrameBytes, MaxFileBytes: MaxPlanningFrameBytes,
+		MaxDepth: 1, AllowedExts: []string{".json"},
+	}
 }

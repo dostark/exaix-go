@@ -201,6 +201,12 @@ func (w *fakeWorkspace) ReadCompletion(
 	return attempt.ProviderCompletion{}, attempt.ErrInvalidCompletion
 }
 
+func (w *fakeWorkspace) ReadPlanReply(
+	context.Context, attempt.RemovalProof, string,
+) (attempt.ProviderCompletion, error) {
+	return attempt.ProviderCompletion{}, attempt.ErrInvalidCompletion
+}
+
 func (w *fakeWorkspace) Inspect(
 	_ context.Context, proof attempt.RemovalProof, _ attempt.StagingPolicy,
 ) (attempt.StagingReport, error) {

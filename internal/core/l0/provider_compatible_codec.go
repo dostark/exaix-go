@@ -73,6 +73,21 @@ func BuildCompatibleChatRequest(route CompatibleRoute, prompt string) (Compatibl
 	if !leaf.ValidCompletionPrompt(prompt) {
 		return CompatibleChatRequest{}, ErrCompatiblePromptInvalid
 	}
+	return buildCompatibleBody(route, prompt)
+}
+
+// BuildCompatiblePlanningRequest projects one planning prompt for a pinned route.
+func BuildCompatiblePlanningRequest(route CompatibleRoute, prompt string) (CompatibleChatRequest, error) {
+	if CompatibleCredentialEnv(route.Profile) == "" {
+		return CompatibleChatRequest{}, ErrCompatibleProfileUnsupported
+	}
+	if !leaf.ValidPlanningPrompt(prompt) {
+		return CompatibleChatRequest{}, ErrCompatiblePromptInvalid
+	}
+	return buildCompatibleBody(route, prompt)
+}
+
+func buildCompatibleBody(route CompatibleRoute, prompt string) (CompatibleChatRequest, error) {
 	wire := compatibleRequestWire{
 		Model: route.Model, Messages: [1]compatibleUserMessage{{Role: compatibleUserRole, Content: prompt}},
 		MaxTokens: route.MaxCompletionTokens,

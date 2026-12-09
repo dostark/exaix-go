@@ -75,7 +75,11 @@ func TestAttemptCompletionScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertScope(ctx, prompt, leaf.ProviderScopeDenied)
-	if call != (AdmittedCompletion{AttemptID: "a", TraceID: "t", Mode: attempt.WorkerModeSandboxed, Prompt: prompt}) {
+	want := AdmittedCompletion{
+		AttemptID: "a", TraceID: "t", Mode: attempt.WorkerModeSandboxed, Prompt: prompt,
+		Task: AttemptTaskComplete, Classification: leaf.DataClassificationInternal,
+	}
+	if call != want {
 		t.Fatalf("unexpected trusted call: %+v", call)
 	}
 }

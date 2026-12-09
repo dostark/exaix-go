@@ -53,6 +53,10 @@ func (h liveAttemptCompletionHandler) ReportResult(context.Context, attempt.Work
 	return nil
 }
 
+func (h liveAttemptCompletionHandler) Plan(context.Context, string) (attempt.ProviderCompletion, error) {
+	return attempt.ProviderCompletion{}, attempt.ErrInvalidCompletion
+}
+
 func (h liveAttemptCompletionHandler) Complete(
 	ctx context.Context, prompt string, _ *attempt.CallSite,
 ) (attempt.ProviderCompletion, error) {

@@ -47,6 +47,8 @@ const (
 	AttemptTaskProbe = "probe"
 	// AttemptTaskComplete names the single admitted provider completion.
 	AttemptTaskComplete = "complete"
+	// AttemptTaskPlan names the controller-internal planning attempt.
+	AttemptTaskPlan = "plan"
 
 	// AttemptCategoryCompleted marks an attempt that exited cleanly with matching assets.
 	AttemptCategoryCompleted = "completed"
@@ -126,6 +128,9 @@ type AttemptWorkspace interface {
 	ReadCompletion(
 		ctx context.Context, proof attempt.RemovalProof, expectedDigest string,
 	) (attempt.ProviderCompletion, error)
+	ReadPlanReply(
+		ctx context.Context, proof attempt.RemovalProof, expectedDigest string,
+	) (attempt.ProviderCompletion, error)
 	Release(keep bool) (keptDir string, err error)
 }
 
@@ -158,6 +163,7 @@ type WorkerHandler interface {
 	Ping(ctx context.Context) error
 	ReportResult(ctx context.Context, r attempt.WorkerReport) error
 	Complete(ctx context.Context, prompt string, site *attempt.CallSite) (attempt.ProviderCompletion, error)
+	Plan(ctx context.Context, promptSHA256 string) (attempt.ProviderCompletion, error)
 	Refused(ctx context.Context, r attempt.IPCRefusal)
 }
 
@@ -173,13 +179,14 @@ type AttemptSeams struct {
 // AttemptRunRequest is the attempt object of one attempt.run request. A zero TimeoutMS means the default timeout.
 // CallSite is optional and only for the complete task.
 type AttemptRunRequest struct {
-	Image     string                  `json:"image"`
-	Task      string                  `json:"task"`
-	Role      string                  `json:"role,omitempty"`
-	Lang      attempt.AttemptLanguage `json:"lang,omitempty"`
-	TimeoutMS int64                   `json:"timeout_ms,omitempty"`
-	Prompt    *string                 `json:"prompt,omitempty"`
-	CallSite  *attempt.CallSite       `json:"call_site,omitempty"`
+	Image          string                  `json:"image"`
+	Task           string                  `json:"task"`
+	Role           string                  `json:"role,omitempty"`
+	Lang           attempt.AttemptLanguage `json:"lang,omitempty"`
+	TimeoutMS      int64                   `json:"timeout_ms,omitempty"`
+	Prompt         *string                 `json:"prompt,omitempty"`
+	CallSite       *attempt.CallSite       `json:"call_site,omitempty"`
+	Classification leaf.DataClassification `json:"-"`
 }
 
 // EffectiveTimeout returns the attempt timeout, or attempt.DefaultAttemptTimeout when TimeoutMS is zero.
@@ -336,6 +343,17 @@ func (c *AttemptCoordinator) Run(ctx context.Context, req AttemptRunRequest) Att
 }
 
 func (c *AttemptCoordinator) resolveAttemptAssets(ctx context.Context, req AttemptRunRequest) (AttemptAssets, error) {
+	if req.Task == AttemptTaskPlan {
+		assets, err := c.seams.Assets.Resolve(ctx, req.Role, req.Lang)
+		if err != nil {
+			return AttemptAssets{}, err
+		}
+		if assets.Files == nil {
+			assets.Files = map[string][]byte{}
+		}
+		assets.Files[attempt.CompletionPromptPath] = []byte(*req.Prompt)
+		return assets, nil
+	}
 	if req.Task == AttemptTaskComplete {
 		files := map[string][]byte{attempt.CompletionPromptPath: []byte(*req.Prompt)}
 		if req.CallSite != nil {
@@ -354,16 +372,38 @@ func validAttemptRequest(req *AttemptRunRequest) bool {
 	if attempt.ValidateImageDigest(req.Image) != nil || !ValidAttemptTimeoutMS(req.TimeoutMS) {
 		return false
 	}
-	if req.Task == AttemptTaskComplete {
-		return req.Role == "" && req.Lang == "" && req.Prompt != nil && leaf.ValidCompletionPrompt(*req.Prompt) &&
-			(req.CallSite == nil || req.CallSite.Valid())
+	switch req.Task {
+	case AttemptTaskComplete:
+		return validCompleteRequest(req)
+	case AttemptTaskPlan:
+		return validPlanRequest(req)
+	case AttemptTaskProbe:
+		return validProbeRequest(req)
+	default:
+		return false
 	}
+}
+
+func validCompleteRequest(req *AttemptRunRequest) bool {
+	return req.Role == "" && req.Lang == "" && req.Prompt != nil && leaf.ValidCompletionPrompt(*req.Prompt) &&
+		(req.CallSite == nil || req.CallSite.Valid())
+}
+
+func validPlanRequest(req *AttemptRunRequest) bool {
+	if req.Role == "" || req.Prompt == nil || !leaf.ValidPlanningPrompt(*req.Prompt) || req.CallSite != nil {
+		return false
+	}
+	return req.Classification == leaf.DataClassificationInternal ||
+		req.Classification == leaf.DataClassificationRestricted
+}
+
+func validProbeRequest(req *AttemptRunRequest) bool {
 	if req.Lang != "" {
 		if _, ok := attempt.AttemptLanguagePatterns(req.Lang); !ok {
 			return false
 		}
 	}
-	return req.Task == AttemptTaskProbe && req.Prompt == nil && req.CallSite == nil
+	return req.Prompt == nil && req.CallSite == nil
 }
 
 func assetRefusalReason(err error) string {
@@ -433,7 +473,7 @@ func (c *AttemptCoordinator) launch(ctx context.Context, run *attemptRun) Attemp
 	}
 	run.attemptID = attemptID
 	identity := AttemptIdentity{AttemptID: attemptID, TraceID: run.traceID, Token: token}
-	if run.req.Task == AttemptTaskComplete {
+	if run.req.Task == AttemptTaskComplete || run.req.Task == AttemptTaskPlan {
 		identity.CompletionTimeout = run.req.EffectiveTimeout()
 	}
 	ws, err := c.seams.Workspaces.Prepare(ctx, identity, run.assets)
@@ -536,6 +576,9 @@ func (c *AttemptCoordinator) judge(
 	if run.req.Task == AttemptTaskComplete && !checkCompletionResult(cleanupCtx, ws, proof, staging, result, &resp) {
 		return c.quarantine(cleanupCtx, run, ws, AttemptReasonCompletionMismatch, nil)
 	}
+	if run.req.Task == AttemptTaskPlan && !checkPlanReplyResult(cleanupCtx, ws, proof, staging, result, &resp) {
+		return c.quarantine(cleanupCtx, run, ws, AttemptReasonCompletionMismatch, nil)
+	}
 	for _, entry := range staging.Entries {
 		resp.StagedFiles++
 		resp.StagedBytes += entry.Size
@@ -623,7 +666,8 @@ func (c *AttemptCoordinator) appendRow(ctx context.Context, run *attemptRun, act
 		target = run.attemptID
 	}
 	ack, err := appendDaemonRowAck(context.WithoutCancel(ctx), c.startup, action, target, run.traceID, body)
-	if err == nil && run.req.Task == AttemptTaskComplete && !validJournalAck(ack, singleRowAckCount) {
+	if err == nil && (run.req.Task == AttemptTaskComplete || run.req.Task == AttemptTaskPlan) &&
+		!validJournalAck(ack, singleRowAckCount) {
 		err = errAttemptAck
 	}
 	if err != nil {
