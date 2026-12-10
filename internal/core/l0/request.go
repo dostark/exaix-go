@@ -64,4 +64,7 @@ type ParsedRequestFile struct {
 	Body        string             `json:"body"`
 	RawContent  string             `json:"rawContent"`
 	Warnings    []string           `json:"warnings,omitzero"`
+	// FlowDeclared reports a non-null flow key of any type. Frontmatter.Flow keeps only a string value,
+	// so admission refuses a declared flow that the string field drops.
+	FlowDeclared bool `json:"-"`
 }

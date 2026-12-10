@@ -48,7 +48,8 @@ func TestExtractXMLTagsAndParsePlanReplyMatchReference(t *testing.T) {
 	reference := loadPlanParseReference(t)
 	assertXMLTags(t, reference.XMLTags)
 	for index, test := range reference.Parse {
-		assertParsedPlan(t, index, test.Input, test.OK, test.Plan)
+		want := correctedRaw(t, "plan_parse.json", "parse", index, "plan", test.Plan)
+		assertParsedPlan(t, index, test.Input, test.OK, want)
 	}
 }
 

@@ -175,7 +175,7 @@ func TestRunControllerHappyPathJournalsTransitionsBeforeView(t *testing.T) {
 	if attempts.spec.Image != journalPlanImage {
 		t.Fatalf("plan image = %q", attempts.spec.Image)
 	}
-	if attempts.spec.TraceID != "run-1" || attempts.spec.Classification != leaf.DataClassificationInternal {
+	if attempts.spec.TraceID != planningTraceID || attempts.spec.Classification != leaf.DataClassificationInternal {
 		t.Fatalf("plan spec = %+v", attempts.spec)
 	}
 	select {
@@ -197,7 +197,8 @@ func TestRunControllerHappyPathJournalsTransitionsBeforeView(t *testing.T) {
 
 func TestPlanContinuationUsesAdmittedSnapshot(t *testing.T) {
 	const skill = "admitted-docs"
-	raw := "---\ntrace_id: run-1\nagent_role: coder\nskills: [" + skill + "]\n---\n\nReview the docs.\n"
+	raw := "---\ntrace_id: " + planningTraceID + "\nagent_role: coder\nskills: [" + skill +
+		"]\n---\n\nReview the docs.\n"
 	skills := &fakeSkills{}
 	h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
 		cfg.Skills = skills

@@ -153,11 +153,10 @@ func runRequestCreate(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return writeLine(stderr, requestErrorPrefix+requestFileReason(err), exitFailure)
 	}
-	input := requestCreateInput(description, merged, traceID, prepared.createdAt)
 	relPath := filepath.ToSlash(filepath.Join(dirs.workspace, dirs.requestsRel, prepared.filename))
 	return writeRequestCreated(stdout, opts.output, requestCreateOutput{
 		Event: requestCreatedEvent, TraceID: traceID, RequestID: strings.TrimSuffix(prepared.filename, ".md"),
-		Path: relPath, AgentRole: input.AgentRole, Subject: input.Subject, Outcome: outcome,
+		Path: relPath, AgentRole: prepared.agentRole, Subject: prepared.subject, Outcome: outcome,
 	})
 }
 
@@ -207,10 +206,14 @@ func requestWorkspaceRoot(root, configured string) (string, error) {
 	return workspace, err
 }
 
+// preparedRequest is one formatted request file. Its subject and agentRole fields come from parsing content
+// back, so the receipt reports what the stored file says.
 type preparedRequest struct {
 	filename  string
 	content   string
 	createdAt time.Time
+	subject   string
+	agentRole string
 }
 
 func prepareRequestFile(description string, merged mergedRequest, traceID string, requests *os.Root) (
@@ -237,7 +240,18 @@ func prepareRequestFile(description string, merged mergedRequest, traceID string
 	if err != nil {
 		return preparedRequest{}, err
 	}
-	return preparedRequest{filename: filename, content: content, createdAt: createdAt}, nil
+	stored, err := l0.ParseRequestFile(content)
+	if err != nil {
+		return preparedRequest{}, err
+	}
+	prepared := preparedRequest{filename: filename, content: content, createdAt: createdAt}
+	if stored.Frontmatter.Subject != nil {
+		prepared.subject = *stored.Frontmatter.Subject
+	}
+	if stored.Frontmatter.AgentRole != nil {
+		prepared.agentRole = *stored.Frontmatter.AgentRole
+	}
+	return prepared, nil
 }
 
 func submitPreparedRequest(portal string, prepared preparedRequest, traceID string, dirs requestDirs) (string, error) {

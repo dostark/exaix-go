@@ -5,8 +5,10 @@ import (
 	"errors"
 	"io/fs"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 type requestSubjectCase struct {
@@ -122,7 +124,8 @@ func assertSplitCases(t *testing.T, cases []requestSplitCase) {
 
 func assertFormatCases(t *testing.T, cases []requestFormatCase) {
 	t.Helper()
-	for _, test := range cases {
+	for index, test := range cases {
+		test.Content = correctedString(t, "request_file.json", "format", index, "content", test.Content)
 		created, err := time.Parse(time.RFC3339Nano, test.Input.Created)
 		if err != nil {
 			t.Fatal(err)
@@ -156,6 +159,7 @@ func assertFormatCases(t *testing.T, cases []requestFormatCase) {
 func TestParseRequestFileMatchesReference(t *testing.T) {
 	reference := loadRequestFileReference(t)
 	for index, test := range reference.Parse {
+		test.Frontmatter = correctedRaw(t, "request_file.json", "parse", index, "frontmatter", test.Frontmatter)
 		if err := assertParseCase(t, test); err != nil {
 			t.Errorf("case %d: %v", index, err)
 		}
@@ -246,5 +250,69 @@ func assertRequestJSON(t *testing.T, value any, want json.RawMessage) {
 	}
 	if !reflect.DeepEqual(gotAny, wantAny) {
 		t.Errorf("value = %s, want %s", encoded, want)
+	}
+}
+
+// TestResolveSubjectFollowsJavaScriptLength checks fallback subjects against values produced by the frozen
+// TypeScript extractFallbackSubject. The length limit counts UTF-16 code units. The last case is the
+// D-261-12 correction: JavaScript keeps a lone high surrogate before the ellipsis, and Go drops it so the
+// subject stays valid UTF-8.
+func TestResolveSubjectFollowsJavaScriptLength(t *testing.T) {
+	cases := []struct{ description, want string }{
+		{
+			"Überprüfe die Anmeldung für München und Köln, danach prüfe alle Fälle sorgfältig",
+			"Überprüfe die Anmeldung für München und Köln, danach prüfe…",
+		},
+		{
+			"東京の請求書システムを更新して、すべてのテストを確認し、結果を報告してください。それから次の段階へ進みます",
+			"東京の請求書システムを更新して、すべてのテストを確認し、結果を報告してください。それから次の段階へ進みます",
+		},
+		{
+			"Add the login flow  with   extra words that run past the sixty character limit here",
+			"Add the login flow  with   extra words that run past the…",
+		},
+		{"\r\n\u00a0#  1. Fix the parser\tbefore release", "Fix the parser\tbefore release"},
+		{
+			"Deploy 🚀 rockets and check the telemetry from every launch site before tonight 🚀🚀",
+			"Deploy 🚀 rockets and check the telemetry from every launch…",
+		},
+		{
+			"Deploy the new release candidate to staging and verify ab🚀 more",
+			"Deploy the new release candidate to staging and verify ab🚀…",
+		},
+		{strings.Repeat("a", 59) + "🚀tail", strings.Repeat("a", 59) + "…"},
+	}
+	for _, test := range cases {
+		got := ResolveSubject("", test.description)
+		if got != test.want || !utf8.ValidString(got) {
+			t.Errorf("ResolveSubject(%q) = %q, want %q", test.description, got, test.want)
+		}
+	}
+}
+
+// TestFormatRequestFileRoundTripsScalars formats values that need YAML quoting and parses them back unchanged.
+func TestFormatRequestFileRoundTripsScalars(t *testing.T) {
+	values := []string{
+		`Fix "login": #1`, "true", "123", "- item", "it's fine", "a # b", "{x}", "[x]", "@owner",
+		"日本語の件名", "null", "~", "*alias", "!tag", "%directive", "> folded", "| literal", "ends with:",
+	}
+	for _, value := range values {
+		_, content, err := FormatRequestFile(RequestCreateInput{
+			Description: "Do the work.", Subject: value, TargetBranch: value, Source: RequestSourceFile,
+			CreatedBy: "user", TraceID: "12345678-1234-4123-8123-1234567890ab",
+			CreatedAt: time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC),
+		})
+		if err != nil {
+			t.Fatalf("format %q: %v", value, err)
+		}
+		parsed, err := ParseRequestFile(content)
+		if err != nil {
+			t.Fatalf("parse %q: %v\n%s", value, err, content)
+		}
+		fm := parsed.Frontmatter
+		if fm.Subject == nil || *fm.Subject != value || fm.TargetBranch == nil || *fm.TargetBranch != value {
+			t.Errorf("value %q round trip: subject %v, target_branch %v\n%s",
+				value, fm.Subject, fm.TargetBranch, content)
+		}
 	}
 }

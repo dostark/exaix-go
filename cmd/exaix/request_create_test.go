@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -193,5 +194,57 @@ func TestExactlRequestCreateRetryAndCollision(t *testing.T) {
 	afterCollision, err := os.ReadFile(filepath.Join(root, "Workspace", "Requests", "request-12345678.md"))
 	if err != nil || string(afterCollision) != string(before) {
 		t.Fatalf("collision changed the first file")
+	}
+}
+
+// TestRequestCreateRoundTripsSubjectAndReceipt checks that the stored file decodes to the subject the receipt
+// reports, and that an identical retry is unchanged. The inferred subjects come from the frozen helper.
+func TestRequestCreateRoundTripsSubjectAndReceipt(t *testing.T) {
+	binary := buildBinary(t)
+	cases := []struct {
+		name  string
+		input string
+		flags []string
+		want  string
+	}{
+		{
+			name: "quoted explicit subject", input: "Do the work.\n",
+			flags: []string{"--subject", `Fix "login": #1 and it's done`}, want: `Fix "login": #1 and it's done`,
+		},
+		{
+			name:  "non-ASCII inferred subject",
+			input: "Überprüfe die Anmeldung für München und Köln, danach prüfe alle Fälle sorgfältig\n",
+			want:  "Überprüfe die Anmeldung für München und Köln, danach prüfe…",
+		},
+		{name: "inferred subject", input: "Add the request command\nMore detail.\n", want: "Add the request command"},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) { assertRequestRoundTrip(t, binary, test.input, test.want, test.flags) })
+	}
+}
+
+func assertRequestRoundTrip(t *testing.T, binary, inputText, want string, flags []string) {
+	t.Helper()
+	root, cfg := requestTestConfig(t)
+	input := writeRequestInput(t, root, inputText)
+	args := slices.Concat([]string{
+		"request", "create", "--file", input, "--agent", "coder",
+		"--trace-id", requestTestTrace, "--config", cfg, "-o", "json",
+	}, flags)
+	got := runExactl(t, binary, args...)
+	if got.code != wantOK {
+		t.Fatalf("create = %+v", got)
+	}
+	out := decodeRequestCreate(t, got.stdout)
+	if out.Subject != want || out.Outcome != requestCreated || out.AgentRole != "coder" {
+		t.Fatalf("receipt = %+v, want subject %q", out, want)
+	}
+	_, parsed := readOnlyRequest(t, root)
+	if parsed.Frontmatter.Subject == nil || *parsed.Frontmatter.Subject != want {
+		t.Fatalf("stored subject = %v, want %q", parsed.Frontmatter.Subject, want)
+	}
+	retry := runExactl(t, binary, args...)
+	if retry.code != wantOK || decodeRequestCreate(t, retry.stdout).Outcome != requestUnchanged {
+		t.Fatalf("identical retry = %+v", retry)
 	}
 }

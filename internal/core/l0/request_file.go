@@ -5,8 +5,12 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
@@ -39,6 +43,12 @@ const (
 	keyRequestSubject              = "subject"
 	keyRequestPortal               = "portal"
 	keyRequestTargetBranch         = "target_branch"
+	keyRequestSkills               = "skills"
+	keyRequestTags                 = "tags"
+	keyRequestFlow                 = "flow"
+	subjectLeaderMarks             = "#-*>."
+	utf16HighSurrogateFirst        = 0xD800
+	utf16HighSurrogateLast         = 0xDBFF
 	jsonTrueLiteral                = "true"
 	jsonFalseLiteral               = "false"
 	jsonNullLiteral                = "null"
@@ -115,6 +125,9 @@ func ResolveSubject(explicit, description string) string {
 	return extractFallbackSubject(description, defaultSubjectMaxLength)
 }
 
+// extractFallbackSubject ports the frozen TypeScript helper. The maxLength argument counts UTF-16 code units,
+// as the JavaScript string length does. A cut inside a surrogate pair drops the high surrogate, because JavaScript
+// would keep a lone surrogate and Go keeps the subject valid UTF-8 (D-261-12).
 func extractFallbackSubject(text string, maxLength int) string {
 	if text == "" {
 		return ""
@@ -126,15 +139,35 @@ func extractFallbackSubject(text string, maxLength int) string {
 			break
 		}
 	}
-	cleaned := strings.TrimSpace(strings.TrimLeft(firstLine, " \t#-*>0123456789."))
-	if len(cleaned) <= maxLength {
+	cleaned := strings.TrimSpace(strings.TrimLeftFunc(firstLine, isSubjectLeader))
+	units := utf16.Encode([]rune(cleaned))
+	if len(units) <= maxLength {
 		return cleaned
 	}
-	truncated := cleaned[:maxLength]
-	if index := strings.LastIndexAny(truncated, " \t\n"); index >= 0 {
-		truncated = truncated[:index]
+	head := units[:maxLength]
+	if last := rune(head[len(head)-1]); last >= utf16HighSurrogateFirst && last <= utf16HighSurrogateLast {
+		head = head[:len(head)-1]
 	}
-	return truncated + "…"
+	return trimTrailingWord(string(utf16.Decode(head))) + "…"
+}
+
+// isSubjectLeader matches the characters that the frozen helper strips from the start of a subject.
+func isSubjectLeader(r rune) bool {
+	return unicode.IsSpace(r) || strings.ContainsRune(subjectLeaderMarks, r) || ('0' <= r && r <= '9')
+}
+
+// trimTrailingWord removes the last whitespace run and the partial word after it, as /\s+\S*$/ does.
+func trimTrailingWord(text string) string {
+	last := strings.LastIndexFunc(text, unicode.IsSpace)
+	if last < 0 {
+		return text
+	}
+	kept := strings.LastIndexFunc(text[:last], func(r rune) bool { return !unicode.IsSpace(r) })
+	if kept < 0 {
+		return ""
+	}
+	_, size := utf8.DecodeRuneInString(text[kept:])
+	return text[:kept+size]
 }
 
 // SplitInputFrontmatter splits an input file into its frontmatter and body. It returns nil frontmatter
@@ -191,10 +224,10 @@ func FormatRequestFile(in RequestCreateInput) (filename, content string, err err
 		fields = append(fields, [2]string{keyRequestTargetBranch, in.TargetBranch})
 	}
 	if encoded, err := json.Marshal(in.Skills); err == nil && len(in.Skills) > 0 {
-		fields = append(fields, [2]string{"skills", string(encoded)})
+		fields = append(fields, [2]string{keyRequestSkills, string(encoded)})
 	}
 	if encoded, err := json.Marshal(in.Tags); err == nil && len(in.Tags) > 0 {
-		fields = append(fields, [2]string{"tags", string(encoded)})
+		fields = append(fields, [2]string{keyRequestTags, string(encoded)})
 	}
 	lines := make([]string, 0, len(fields)+requestFrontmatterLineOverhead)
 	lines = append(lines, "---")
@@ -206,11 +239,42 @@ func FormatRequestFile(in RequestCreateInput) (filename, content string, err err
 	return "request-" + traceID[:8] + ".md", content, nil
 }
 
+// formatRequestField keeps the frozen output when it decodes back to value. Otherwise it writes a YAML
+// double-quoted scalar, so a value with quotes, a comment marker or a YAML keyword stays a string (D-261-12).
+// The skills and tags lists keep the frozen flow form.
 func formatRequestField(key, value string) string {
+	kept := keptRequestField(key, value)
+	if key == keyRequestSkills || key == keyRequestTags || requestFieldDecodes(kept, key, value) {
+		return kept
+	}
+	return key + ": " + quoteYAMLScalar(value)
+}
+
+func keptRequestField(key, value string) string {
 	if strings.Contains(value, ":") || requestUUIDPattern.MatchString(value) {
 		return key + `: "` + value + `"`
 	}
 	return key + ": " + value
+}
+
+func requestFieldDecodes(line, key, value string) bool {
+	decoded, err := schemas.DecodeYAML([]byte(line), schemas.DefaultLimits())
+	if err != nil || decoded.Kind != schemas.KindMap {
+		return false
+	}
+	field, ok := decoded.Fields[key]
+	return ok && field.Kind == schemas.KindString && field.Text == value
+}
+
+// quoteYAMLScalar writes value as a JSON string, which is also a valid YAML double-quoted scalar.
+func quoteYAMLScalar(value string) string {
+	var out strings.Builder
+	encoder := json.NewEncoder(&out)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
+		return strconv.Quote(value)
+	}
+	return strings.TrimSuffix(out.String(), "\n")
 }
 
 // ParseRequestFile parses a kept request file and returns its normalized frontmatter and body.
@@ -233,11 +297,13 @@ func ParseRequestFile(raw string) (ParsedRequestFile, error) {
 	if frontmatter.TraceID == "" {
 		return ParsedRequestFile{}, &RequestFileError{Category: RequestFileErrorMissingTraceID}
 	}
+	flow, declared := value.Fields[keyRequestFlow]
 	return ParsedRequestFile{
-		Frontmatter: frontmatter,
-		Body:        match[2],
-		Warnings:    warnings,
-		RawContent:  raw,
+		Frontmatter:  frontmatter,
+		Body:         match[2],
+		Warnings:     warnings,
+		RawContent:   raw,
+		FlowDeclared: declared && flow.Kind != schemas.KindNull,
 	}, nil
 }
 
@@ -325,7 +391,7 @@ func requestFrontmatterFromValue(value schemas.Value) RequestFrontmatter {
 		Status:    leaf.RequestStatus(stringField(value, keyRequestStatus)),
 	}
 	out.AgentRole = optionalStringField(value, keyRequestAgentRole)
-	out.Flow = optionalStringField(value, "flow")
+	out.Flow = optionalStringField(value, keyRequestFlow)
 	out.Portal = optionalStringField(value, keyRequestPortal)
 	out.TargetBranch = optionalStringField(value, keyRequestTargetBranch)
 	out.Model = optionalStringField(value, keyRequestModel)

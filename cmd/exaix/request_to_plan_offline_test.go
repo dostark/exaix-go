@@ -5,9 +5,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"slices"
-	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -18,7 +18,7 @@ import (
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
-const offlineRequest = "---\ntrace_id: run-1\nagent_role: coder\n---\n\nDo it.\n"
+const offlineRequest = "---\ntrace_id: 11111111-1111-4111-8111-111111111111\nagent_role: coder\n---\n\nDo it.\n"
 
 type offlineJournal struct {
 	mu       sync.Mutex
@@ -176,7 +176,7 @@ func (b *blockingContinuation) count() int {
 	return b.calls
 }
 
-// offlineFiles lists names at startup. The first name holds offlineRequest, and name i has trace run-<i+1>.
+// offlineFiles lists names at startup. The first name holds offlineRequest, and name i has a UUID trace ending in i+1.
 type offlineFiles struct{ names []string }
 
 func (f offlineFiles) ReadRequestFile(_ context.Context, name string) ([]byte, error) {
@@ -184,7 +184,7 @@ func (f offlineFiles) ReadRequestFile(_ context.Context, name string) ([]byte, e
 	if index <= 0 {
 		return []byte(offlineRequest), nil
 	}
-	trace := "run-" + strconv.Itoa(index+1)
+	trace := fmt.Sprintf("00000000-0000-4000-8000-%012d", index+1)
 	return []byte("---\ntrace_id: " + trace + "\nagent_role: coder\n---\n\nDo it.\n"), nil
 }
 

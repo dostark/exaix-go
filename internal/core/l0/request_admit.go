@@ -72,18 +72,15 @@ type AdmittedRun struct {
 
 // BuildAdmittedRun normalizes one parsed request file into a FactoryRequest and a Run.
 func BuildAdmittedRun(parsed ParsedRequestFile, facts LocalIngressFacts) (AdmittedRun, error) {
-	if parsed.Frontmatter.Flow != nil {
+	if parsed.Frontmatter.Flow != nil || parsed.FlowDeclared {
 		if parsed.Frontmatter.AgentRole != nil && *parsed.Frontmatter.AgentRole != "" {
 			return AdmittedRun{}, &AdmitError{Reason: AdmitReasonFlowConflict}
 		}
 		return AdmittedRun{}, &AdmitError{Reason: AdmitReasonFlowUnsupported}
 	}
-	traceID := strings.TrimSpace(parsed.Frontmatter.TraceID)
-	if traceID == "" {
-		return AdmittedRun{}, &AdmitError{Reason: AdmitReasonMissingTraceID}
-	}
-	if traceID != parsed.Frontmatter.TraceID {
-		return AdmittedRun{}, &AdmitError{Reason: AdmitReasonInvalidRequest}
+	runID, traceErr := admittedRunID(parsed.Frontmatter.TraceID)
+	if traceErr != nil {
+		return AdmittedRun{}, traceErr
 	}
 	role, roleErr := admittedRole(parsed.Frontmatter, facts)
 	if roleErr != nil {
@@ -98,10 +95,6 @@ func BuildAdmittedRun(parsed ParsedRequestFile, facts LocalIngressFacts) (Admitt
 	}
 	requestID := leaf.RequestID(strings.TrimSuffix(facts.Filename, ".md"))
 	if _, err := leaf.ParseRequestID(string(requestID)); err != nil {
-		return AdmittedRun{}, &AdmitError{Reason: AdmitReasonInvalidRequest}
-	}
-	runID := leaf.RunID(strings.ToLower(traceID))
-	if _, err := leaf.ParseRunID(string(runID)); err != nil {
 		return AdmittedRun{}, &AdmitError{Reason: AdmitReasonInvalidRequest}
 	}
 	tenant := facts.TenantID
@@ -197,6 +190,23 @@ func admittedRepository(portal *PortalTarget) schemas.RunRepository {
 	}
 	repositoryID := leaf.ResourceID(portalRepositoryPrefix + portal.Alias)
 	return schemas.RunRepository{ID: repositoryID, BaseRef: baseRef, BaseSHA: nullOID}
+}
+
+// admittedRunID returns the lowercase UUID run ID of a watched request trace.
+// A trace with surrounding space or that is not a UUID is refused before any run object is built.
+func admittedRunID(traceID string) (leaf.RunID, error) {
+	trimmed := strings.TrimSpace(traceID)
+	if trimmed == "" {
+		return "", &AdmitError{Reason: AdmitReasonMissingTraceID}
+	}
+	runID := leaf.RunID(strings.ToLower(trimmed))
+	if trimmed != traceID || !requestUUIDPattern.MatchString(string(runID)) {
+		return "", &AdmitError{Reason: AdmitReasonInvalidRequest}
+	}
+	if _, err := leaf.ParseRunID(string(runID)); err != nil {
+		return "", &AdmitError{Reason: AdmitReasonInvalidRequest}
+	}
+	return runID, nil
 }
 
 func workflowVersion(configured string) string {

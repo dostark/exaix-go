@@ -34,8 +34,9 @@ func TestRenderPlanMarkdownMatchesReference(t *testing.T) {
 		if decodeErr != nil {
 			t.Fatalf("case %d plan: %v", index, decodeErr)
 		}
-		if body := renderPlanBody(plan); body != test.Markdown {
-			t.Errorf("case %d body\n got  %q\n want %q", index, body, test.Markdown)
+		wantBody := correctedString(t, "plan_render.json", "render", index, "markdown", test.Markdown)
+		if body := renderPlanBody(plan); body != wantBody {
+			t.Errorf("case %d body\n got  %q\n want %q", index, body, wantBody)
 		}
 		filename, view, renderErr := RenderPlanMarkdown(PlanRenderInput{
 			Plan: plan, Thought: "Reasoning.", RequestID: "request-" + string(rune('0'+index)),
@@ -49,8 +50,8 @@ func TestRenderPlanMarkdownMatchesReference(t *testing.T) {
 		if filename != "request-"+string(rune('0'+index))+"_plan.md" {
 			t.Errorf("case %d filename = %q", index, filename)
 		}
-		if view != test.View {
-			t.Errorf("case %d view\n got  %q\n want %q", index, view, test.View)
+		if wantView := correctedString(t, "plan_render.json", "render", index, "view", test.View); view != wantView {
+			t.Errorf("case %d view\n got  %q\n want %q", index, view, wantView)
 		}
 	}
 }

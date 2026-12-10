@@ -199,7 +199,7 @@ func (s *continuationSpy) ContinueAdmitted(_ context.Context, admitted daemon.Ad
 	return nil
 }
 
-const controllerRequest = "---\ntrace_id: run-1\nagent_role: coder\n---\n\nDo it.\n"
+const controllerRequest = "---\ntrace_id: " + planningTraceID + "\nagent_role: coder\n---\n\nDo it.\n"
 
 func newRunController(
 	t *testing.T, journal daemon.RunJournal, spy *continuationSpy, queueSize int,
@@ -241,7 +241,7 @@ func TestRunControllerAdmitsOnceBeforeContinuation(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("no continuation after admission")
 	}
-	if admitted.RunID != "run-1" || admitted.RequestID != "request-12345678" {
+	if admitted.RunID != planningTraceID || admitted.RequestID != "request-12345678" {
 		t.Fatalf("continuation = %+v", admitted)
 	}
 	if len(journal.inputs) < 2 || len(journal.events) != 1 {

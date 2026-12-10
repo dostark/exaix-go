@@ -10,6 +10,8 @@ exactl request create --file request.md --agent default --portal docs
 
 A new invocation mints a UUIDv4 trace. Reusing `--trace-id` makes the call idempotent: identical bytes return `unchanged`, different bytes return `request_conflict`, and an occupied name from another trace returns `request_filename_collision`. A new file is published without replacing an existing name.
 
+Without `--subject` or a frontmatter `subject`, the subject is the first non-empty line of the input, cut to 60 UTF-16 code units at a word boundary. A value that YAML would read as another type, such as one with a quote, `#` or `true`, is written as a double-quoted string. The JSON receipt reports the subject and agent role of the stored file.
+
 A portal set by `--portal` or by input frontmatter requires a running daemon. The daemon records the binding before it publishes the file. If publication fails after that record, retry the same input with the same trace ID to publish the original request.
 
 ```markdown
@@ -56,6 +58,8 @@ Review the request.
 ## Runtime state
 
 A request admits one run through `Queued → Planning → AwaitingPlanApproval`. Validation retries may transition to `Failed`; budget, classification or policy refusals transition to `Parked` with an immutable escalation. A restart reconciles existing request files and journals `request.skipped` for a committed ingress.
+
+A watched file must carry a UUID `trace_id`. The daemon uses its lowercase form as the run ID and refuses any other value with `frontmatter_invalid`. A `flow` key of any type is refused with `flow_unsupported`.
 
 The daemon reads the request once, hashes it, and publishes write-once `request` and `run` objects under `<root>/<paths.runtime>/runs/<run-id>/`. Nothing creates `runs/runs`. The plan object is `plan/plan-v1`; the rendered `Workspace/Plans/<request-id>_plan.md` is derived from it.
 

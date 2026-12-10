@@ -13,7 +13,8 @@ import (
 	"github.com/dostark/exaix-go/internal/leaf"
 )
 
-const portalPlanningRequest = "---\ntrace_id: run-1\nagent_role: coder\nportal: docs\n---\n\nReview the docs.\n"
+const portalPlanningRequest = "---\ntrace_id: " + planningTraceID +
+	"\nagent_role: coder\nportal: docs\n---\n\nReview the docs.\n"
 
 type refusalPortal struct {
 	found   bool

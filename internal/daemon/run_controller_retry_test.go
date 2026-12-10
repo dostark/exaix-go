@@ -17,7 +17,10 @@ import (
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
-const retryRequest = "---\ntrace_id: run-1\nagent_role: coder\n---\n\nDo it.\n"
+// planningTraceID is the UUID trace of the requests in the daemon planning tests.
+const planningTraceID = "11111111-1111-4111-8111-111111111111"
+
+const retryRequest = "---\ntrace_id: " + planningTraceID + "\nagent_role: coder\n---\n\nDo it.\n"
 
 const validPlanReply = `{"description":"Do it.","steps":[{"step":1,"title":"One","description":"First."}]}`
 
@@ -103,7 +106,7 @@ func newRetryHarnessWith(
 	journal := newRecordingAdmissionJournal()
 	journal.events = []l1.FactoryJournalEntry{{
 		Event: schemas.FactoryEvent{
-			Type: schemas.FactoryEventRunStateChanged, RecordID: "run-1",
+			Type: schemas.FactoryEventRunStateChanged, RecordID: planningTraceID,
 			RunState: schemas.Set(leaf.RunStatePlanning),
 		},
 	}}
@@ -328,7 +331,7 @@ func lastRunState(t *testing.T, journal *admissionJournal) leaf.RunState {
 
 func assertEscalationMatches(t *testing.T, h retryHarness, event schemas.FactoryEvent) {
 	t.Helper()
-	run, err := l1.NewRunDirectory("run-1", h.store)
+	run, err := l1.NewRunDirectory(planningTraceID, h.store)
 	if err != nil {
 		t.Fatal(err)
 	}

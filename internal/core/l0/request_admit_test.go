@@ -10,9 +10,12 @@ import (
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
+// admittedTraceID is the lowercase UUID trace of the admitted test request.
+const admittedTraceID = "11111111-1111-4111-8111-111111111111"
+
 func admittedParsed() ParsedRequestFile {
 	return ParsedRequestFile{
-		Frontmatter: RequestFrontmatter{TraceID: "run-1", AgentRole: new("coder")},
+		Frontmatter: RequestFrontmatter{TraceID: admittedTraceID, AgentRole: new("coder")},
 		Body:        "Do the task.\n",
 	}
 }
@@ -30,6 +33,35 @@ func TestBuildAdmittedRunValidatesAndRejectsHostileInputs(t *testing.T) {
 	assertAdmittedRun(t)
 	assertPortalAdmission(t)
 	assertAdmissionRefusals(t)
+	assertTraceNormalized(t)
+	assertNonStringFlowRefused(t)
+}
+
+// assertTraceNormalized admits an uppercase UUID trace under its lowercase run ID.
+func assertTraceNormalized(t *testing.T) {
+	t.Helper()
+	parsed := admittedParsed()
+	parsed.Frontmatter.TraceID = strings.ToUpper(admittedTraceID)
+	got, err := BuildAdmittedRun(parsed, admittedFacts())
+	if err != nil || got.RunID != admittedTraceID {
+		t.Fatalf("uppercase trace admitted as %q, %v", got.RunID, err)
+	}
+}
+
+// assertNonStringFlowRefused refuses a parsed file that declares flow with a value that is not a string.
+func assertNonStringFlowRefused(t *testing.T) {
+	t.Helper()
+	for _, value := range []string{"42", "true", "[ship]", "{name: ship}"} {
+		parsed, err := ParseRequestFile("---\ntrace_id: " + admittedTraceID + "\nflow: " + value + "\n---\n\nDo it.\n")
+		if err != nil {
+			t.Fatalf("flow %s: %v", value, err)
+		}
+		_, err = BuildAdmittedRun(parsed, admittedFacts())
+		var admitErr *AdmitError
+		if !errors.As(err, &admitErr) || admitErr.Reason != AdmitReasonFlowUnsupported {
+			t.Errorf("flow %s: got %v, want %s", value, err, AdmitReasonFlowUnsupported)
+		}
+	}
 }
 
 func assertAdmittedRun(t *testing.T) {
@@ -38,7 +70,7 @@ func assertAdmittedRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.RunID != "run-1" || got.FactoryRequest.RequestID != "request-12345678" ||
+	if got.RunID != admittedTraceID || got.FactoryRequest.RequestID != "request-12345678" ||
 		got.FactoryRequest.Trust != leaf.ContentTrustUntrusted || len(got.IngressKey) != 64 {
 		t.Fatalf("admitted = %+v", got)
 	}
@@ -105,7 +137,15 @@ func assertAdmissionRefusals(t *testing.T) {
 		"padded trace id": {
 			parsed: func() ParsedRequestFile {
 				p := admittedParsed()
-				p.Frontmatter.TraceID = " run-1"
+				p.Frontmatter.TraceID = " " + admittedTraceID
+				return p
+			}(),
+			facts: admittedFacts(), reason: AdmitReasonInvalidRequest,
+		},
+		"generic trace id": {
+			parsed: func() ParsedRequestFile {
+				p := admittedParsed()
+				p.Frontmatter.TraceID = "run-1"
 				return p
 			}(),
 			facts: admittedFacts(), reason: AdmitReasonInvalidRequest,
