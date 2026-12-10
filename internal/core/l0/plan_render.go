@@ -135,7 +135,7 @@ func RenderPlanMarkdown(in PlanRenderInput) (filename, markdown string, err erro
 	if len(in.ContextFiles) > 0 {
 		sections = append(sections, planContextReferences(in))
 	}
-	sections = append(sections, planNextSteps(in.RequestID))
+	sections = append(sections, planNextSteps())
 	return filename, strings.Join(sections, planViewNewLine), nil
 }
 
@@ -648,12 +648,10 @@ func planContextReferences(in PlanRenderInput) string {
 	return strings.Join(lines, "\n")
 }
 
-func planNextSteps(requestID string) string {
+func planNextSteps() string {
 	return "## Next Steps\n\n" +
-		"1. Review this plan for correctness and completeness\n" +
-		"2. If approved, move to `Workspace/Active/" + requestID + ".md`\n" +
-		"3. Agent will execute changes on a separate git branch\n" +
-		"4. Review the pull request before merging to main\n"
+		"Review this plan for correctness and completeness.\n\n" +
+		"The run waits at `AwaitingPlanApproval`. This workflow ends after it saves the plan.\n"
 }
 
 func planValue(value schemas.Value, key string) schemas.Value {

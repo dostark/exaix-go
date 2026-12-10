@@ -8,8 +8,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
+	"runtime/debug"
 	"strings"
 
+	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/runtime"
 	"github.com/dostark/exaix-go/sdk"
 )
@@ -21,8 +24,10 @@ const (
 	exitOK            = 0
 	exitUsage         = 2
 	exitFailure       = 1
-	runtimeUsageText  = "usage: " + daemonSyntax
-	controllerUsage   = "usage: " + daemonStatusSyntax + "\n" +
+	unknownRevision   = "unknown"
+	runtimeUsageText  = "usage: " + daemonSyntax + "\n" +
+		"       " + agentSyntax
+	controllerUsage = "usage: " + daemonStatusSyntax + "\n" +
 		"       " + daemonStopSyntax + "\n" +
 		"       " + portalReadSyntax + "\n" +
 		"       " + portalActivateSyntax + "\n" +
@@ -43,10 +48,39 @@ const (
 )
 
 func main() {
+	program, usage, dispatch := runtimeProgram, runtimeUsageText, run
 	if isControllerProgram(os.Args[0]) {
-		os.Exit(runController(os.Args[1:], os.Stdout, os.Stderr))
+		program, usage, dispatch = controllerProgram, controllerUsage, runController
 	}
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	args := os.Args[1:]
+	if len(args) == 1 {
+		switch args[0] {
+		case "--help":
+			os.Exit(writeLine(os.Stdout, usage, exitOK))
+		case "--version":
+			os.Exit(writeLine(os.Stdout, versionLine(program), exitOK))
+		}
+	}
+	os.Exit(dispatch(args, os.Stdout, os.Stderr))
+}
+
+func versionLine(program string) string {
+	version, revision, modified := "(devel)", unknownRevision, ""
+	if info, ok := debug.ReadBuildInfo(); ok {
+		if info.Main.Version != "" {
+			version = info.Main.Version
+		}
+		for _, setting := range info.Settings {
+			switch setting.Key {
+			case "vcs.revision":
+				revision = setting.Value
+			case "vcs.modified":
+				modified = " modified=" + setting.Value
+			}
+		}
+	}
+	return fmt.Sprintf("%s %s edition=%s target=%s/%s revision=%s%s",
+		program, version, leaf.EditionSolo, goruntime.GOOS, goruntime.GOARCH, revision, modified)
 }
 
 // isControllerProgram reports whether the program runs under the exactl name.

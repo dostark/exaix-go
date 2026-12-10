@@ -60,6 +60,9 @@ Review the request.
 
 A request admits one run through `Queued → Planning → AwaitingPlanApproval`. Validation retries may transition to `Failed`; budget, classification or policy refusals transition to `Parked` with an immutable escalation. A restart reconciles existing request files and journals `request.skipped` for a committed ingress.
 
+After a successful run, review the plan in `Workspace/Plans/`. The request-to-plan workflow
+ends at `AwaitingPlanApproval`. Moving the Markdown file cannot approve the run or start execution.
+
 A watched file must carry a UUID `trace_id`. The daemon uses its lowercase form as the run ID and refuses any other value with `frontmatter_invalid`. A `flow` key of any type is refused with `flow_unsupported`.
 
 The daemon reads the request once, hashes it, and publishes write-once `request` and `run` objects under `<root>/<paths.runtime>/runs/<run-id>/`. Nothing creates `runs/runs`. The plan object is `plan/plan-v1`; the rendered `Workspace/Plans/<request-id>_plan.md` is derived from it.
@@ -75,7 +78,10 @@ image = "registry.example/planner@sha256:111111111111111111111111111111111111111
 
 A local request is planned with `internal` classification. A bound portal request lists names through the broker and is planned as `restricted`; an `internal`-only destination refuses it with `classification_exceeds_destination`.
 
-The daemon parks a request with a missing or stale portal binding before it starts a planning attempt.
+The daemon parks a request with a missing portal binding before it starts a planning attempt.
+If the grant expires or the daemon restarts before an unplanned portal request can use its
+binding, the daemon parks the run with `portal_binding_stale`. The workspace owner can
+submit the request again with a new `--trace-id` to get a new binding.
 
 A request pins skills with `skills:` as a YAML list, one name, a comma-separated string or a JSON-array string. Pins come before the Blueprint `default_skills`, and each name appears once. A skill is critical when its optional `exaix.yaml` sidecar sets `critical: true`. Critical skills are rendered first, in full, and the budget never drops them. A sidecar that does not decode fails the load. Skills are not matched by trigger in this release.
 
@@ -83,6 +89,7 @@ The planning prompt is sized with the resolved `[budget_enforcement]` policy, or
 
 ## Skipped gates and refusals
 
-Request analysis, the quality gate and planning tools are skipped in this phase and journal `request.analysis.skipped`, `request.quality_gate.skipped` and `planning.tools.skipped`.
+The request-to-plan workflow skips request analysis, the quality gate and planning tools.
+It journals `request.analysis.skipped`, `request.quality_gate.skipped` and `planning.tools.skipped`.
 
-Common refusal reasons: `flow_unsupported`, `request_empty`, `request_too_large`, `frontmatter_invalid`, `missing_trace_id`, `portal_binding_missing`, `symlink_refused`, `duplicate_ingress`, `planning_unavailable`, `plan_image_invalid`, `plan_validation_failed`, `prompt_budget_exceeded`, `backend_unqualified`, `budget_exceeded`, `classification_exceeds_destination`.
+Common refusal reasons: `flow_unsupported`, `request_empty`, `request_too_large`, `frontmatter_invalid`, `missing_trace_id`, `portal_binding_missing`, `portal_binding_stale`, `symlink_refused`, `duplicate_ingress`, `planning_unavailable`, `plan_image_invalid`, `plan_validation_failed`, `prompt_budget_exceeded`, `backend_unqualified`, `budget_exceeded`, `classification_exceeds_destination`.
