@@ -790,6 +790,15 @@ make scenarios    # run the standalone scenario pack end to end
 therefore `make check`, runs the same test. The [scenario runner guide](scenario-runner.md) describes the
 command.
 
+`TestLiveCutoverBuiltBinariesWithoutDeno` runs the passing pack scenario with real Podman. It builds `exaix`,
+`exactl` and `scenariorun` with `CGO_ENABLED=0` and no build tags, puts a `deno` program first on `PATH` and runs
+the compiled runner in a copy of the pack. The scenario ends with `exactl log verify` on its own journal. The test
+skips unless `EXA_LIVE_OCI_IMAGE` names a digest-pinned image and rootless Podman is available:
+
+```bash
+EXA_LIVE_OCI_IMAGE=alpine@sha256:<64 hex> go test -count=1 -run TestLiveCutoverBuiltBinariesWithoutDeno ./tools/scenariorun/
+```
+
 `make check` refuses to run with unstaged tracked changes, because a staged snapshot
 must not hide a worktree fix. The workflow invokes this list. The pre-commit hook runs
 `make check-cached`, which skips the list when `make check` already passed on the same

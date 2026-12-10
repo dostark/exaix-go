@@ -66,3 +66,11 @@ steps:
       - id: "daemon-stopped"
         kind: "command-exit-code"
         equals: 0
+  - id: "verify-journal"
+    type: "exactl"
+    command: "log"
+    args: ["verify", "--db", "$WORKSPACE_ROOT/.exa/journal.db"]
+    output_criteria:
+      - id: "journal-chain-intact"
+        kind: "command-exit-code"
+        equals: 0
