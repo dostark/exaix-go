@@ -122,6 +122,8 @@ type Sandbox struct {
 	runtimeDir    string
 	exactl        string
 	daemonStarted bool
+	scenarioID    string
+	logger        *slog.Logger
 }
 
 // Root returns the sandbox root directory.
@@ -167,6 +169,7 @@ func PrepareSandbox(_ context.Context, opts SandboxOptions) (*Sandbox, error) {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
+	sb.scenarioID, sb.logger = opts.Scenario.ID, logger
 	logger.Debug(sandboxReadyEvent, logScenarioID, opts.Scenario.ID, fieldPortals, portalSummary(sb.portals),
 		"overrides", slices.Sorted(maps.Keys(opts.Scenario.WorkspaceConfig)))
 	return sb, nil

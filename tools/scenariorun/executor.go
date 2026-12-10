@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/platform/journalstore"
 )
 
@@ -84,6 +85,17 @@ const (
 	stepFieldCommand      = "command"
 	supportedRegexpFlags  = "ims"
 	stepFieldFilePattern  = "file_pattern"
+	teardownRecord        = "scenario.teardown"
+	teardownStopFailed    = "stop_failed"
+	teardownStopTimeout   = "stop_timeout"
+	teardownKilled        = "killed"
+	teardownAlreadyGone   = "already_stopped"
+	teardownKillFailed    = "kill_failed"
+	teardownLimit         = 2 * time.Minute
+	forcedStopLimit       = 10 * time.Second
+	daemonStatusAction    = "status"
+	daemonLockFile        = "daemon.lock"
+	outputFlag            = "-o"
 )
 
 // ErrExactlMissing reports a --bin whose directory holds no exactl program. The runner treats it as a usage error.
@@ -794,18 +806,11 @@ func (e *StepExecutor) journalAssert(ctx context.Context, step ScenarioStep) Ste
 }
 
 // Cleanup stops a daemon that a step started, then removes the sandbox. It runs after cancellation too.
-// A failed stop keeps the sandbox for diagnosis and returns the error.
+// A failed stop kills the daemon, keeps the sandbox for diagnosis and returns the error.
 func (sb *Sandbox) Cleanup(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), DefaultStepTimeout)
-	defer cancel()
 	if sb.daemonStarted {
-		output := &cappedBuffer{limit: MaxStepOutputBytes}
-		// #nosec G204 -- The program is the exactl beside --bin, and the arguments are constants.
-		stop := exec.CommandContext(ctx, sb.exactl, daemonCommand, daemonStopAction)
-		stop.Dir, stop.Env, stop.Stdout, stop.Stderr = sb.workspaceRoot, sb.env, output, output
-		stop.WaitDelay = commandWaitDelay
-		if err := stop.Run(); err != nil {
-			return fmt.Errorf("daemon stop: %w: %s", err, output.buffer.String())
+		if err := sb.stopDaemon(context.WithoutCancel(ctx)); err != nil {
+			return err
 		}
 		sb.daemonStarted = false
 	}
@@ -813,4 +818,70 @@ func (sb *Sandbox) Cleanup(ctx context.Context) error {
 		return fmt.Errorf("remove sandbox: %w", err)
 	}
 	return nil
+}
+
+// stopDaemon runs exactl daemon stop. When the stop fails or its limit expires, it kills the daemon whose PID
+// exactl daemon status reported and writes one scenario.teardown Warn record.
+func (sb *Sandbox) stopDaemon(base context.Context) error {
+	ctx, cancel := context.WithTimeout(base, teardownLimit)
+	defer cancel()
+	pid := sb.daemonPID(ctx)
+	output := &cappedBuffer{limit: MaxStepOutputBytes}
+	stopErr := sb.control(ctx, output, daemonCommand, daemonStopAction).Run()
+	if stopErr == nil {
+		return nil
+	}
+	reason := teardownStopFailed
+	if ctx.Err() != nil {
+		reason = teardownStopTimeout
+	}
+	killCtx, cancelKill := context.WithTimeout(base, forcedStopLimit)
+	defer cancelKill()
+	outcome, killErr := sb.forceStop(killCtx, pid)
+	logger := sb.logger
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	logger.Warn(teardownRecord, logScenarioID, sb.scenarioID, "pid", pid, logReason, reason, "outcome", outcome)
+	return errors.Join(fmt.Errorf("daemon stop: %w: %s", stopErr, output.buffer.String()), killErr)
+}
+
+// daemonPID asks exactl daemon status for the PID of the running daemon. It returns 0 when none answers.
+func (sb *Sandbox) daemonPID(ctx context.Context) int {
+	output := &cappedBuffer{limit: MaxStepOutputBytes}
+	status := sb.control(ctx, output, daemonCommand, daemonStatusAction, outputFlag, formatJSON)
+	status.Stderr = io.Discard
+	var snap daemon.StatusSnapshot
+	if status.Run() != nil || output.overflow || json.Unmarshal(output.buffer.Bytes(), &snap) != nil ||
+		snap.Status != daemon.WireStatusRunning || snap.PID == nil {
+		return 0
+	}
+	return *snap.PID
+}
+
+// control returns an exactl command in the sandbox workspace with both outputs sent to output.
+func (sb *Sandbox) control(ctx context.Context, output io.Writer, args ...string) *exec.Cmd {
+	// #nosec G204 -- The program is the exactl beside --bin, and the arguments are constants.
+	command := exec.CommandContext(ctx, sb.exactl, args...)
+	command.Dir, command.Env, command.Stdout, command.Stderr = sb.workspaceRoot, sb.env, output, output
+	command.WaitDelay = commandWaitDelay
+	return command
+}
+
+// lockFree reports whether no process holds daemon.lock in the sandbox runtime directory.
+func (sb *Sandbox) lockFree() (bool, error) {
+	root, err := os.OpenRoot(sb.workspaceRoot)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = root.Close() }()
+	lock, err := root.Open(path.Join(filepath.ToSlash(sb.runtimeDir), daemonLockFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = lock.Close() }()
+	return lockUnheld(lock)
 }

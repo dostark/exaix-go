@@ -175,7 +175,7 @@ func checkExport(opts options, logger *slog.Logger) (mismatch []RunManifest, rej
 		return nil, false, err
 	}
 	if verifyErr := VerifyExport(opts.scenariosDir, manifest); verifyErr != nil {
-		logger.Error(exportRecord, "reason", ReasonExportMismatch, "cause", verifyErr.Error())
+		logger.Error(exportRecord, logReason, ReasonExportMismatch, "cause", verifyErr.Error())
 		mismatch, rejected = mismatchManifests(manifest, opts.scenario), true
 	}
 	return mismatch, rejected, nil

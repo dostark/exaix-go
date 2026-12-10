@@ -247,7 +247,10 @@ listed files with their SHA-256 digests and match the manifest's `export_sha256`
 
 After the last step, after a failure and after an interruption, the runner runs `exactl daemon stop` when the
 scenario started a daemon, then removes the directory. A failed stop keeps the directory, and the verdict is
-`infrastructure_failure` with `teardown_failed`.
+`infrastructure_failure` with `teardown_failed`. The runner then sends `SIGKILL` to the PID that
+`exactl daemon status` reported, but only when that process runs in the sandbox workspace, and waits until
+`daemon.lock` is free. It writes one `scenario.teardown` record at Warn level with `scenario_id`, `pid`, `reason`
+(`stop_failed` or `stop_timeout`) and `outcome` (`killed`, `already_stopped` or `kill_failed`).
 
 ## Criteria
 

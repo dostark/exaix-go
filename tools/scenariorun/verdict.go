@@ -30,6 +30,7 @@ const (
 const (
 	verdictRecord      = "scenario.verdict"
 	logScenarioID      = "scenario_id"
+	logReason          = "reason"
 	outputDirMode      = 0o750
 	defaultWeight      = 1.0
 	defaultPassScore   = 1.0
@@ -233,7 +234,7 @@ func RunScenario(ctx context.Context, cfg RunConfig, scenario ScenarioFile, cell
 	}
 	manifest := run.manifest()
 	logger.Info(verdictRecord, logScenarioID, manifest.ScenarioID, "cell_id", manifest.CellID,
-		"verdict", string(manifest.Verdict), "reason", manifest.Reason, "failed_step", manifest.FailedStep)
+		"verdict", string(manifest.Verdict), logReason, manifest.Reason, "failed_step", manifest.FailedStep)
 	return manifest, nil
 }
 
