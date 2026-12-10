@@ -163,6 +163,25 @@ func TestMainExitCodes(t *testing.T) {
 	}
 }
 
+func TestRunRefusesRootOverride(t *testing.T) {
+	host := t.TempDir()
+	files := basePack()
+	files[catalogDir+"/escape.yaml"] = scenarioYAML(testFixture, "[]", rootOverride("system.root", host),
+		defaultSubmitArgs())
+	code, stdout, stderr := runMain(t, os.Environ(), "--bin", fakeBin(t), "--scenarios-dir", writePack(t, files),
+		"--oci-image", testImage, "--work-dir", t.TempDir(), "-o", formatJSON)
+	summary := decodeSummary(t, stdout)
+	if code != exitFailure || len(summary.Scenarios) != 1 {
+		t.Fatalf("exit %d, summary %+v, want exit %d with one scenario\n%s", code, summary, exitFailure, stderr)
+	}
+	got := summary.Scenarios[0]
+	if got.Verdict != VerdictInfrastructureFailure || got.Reason != ReasonSandboxPathRejected {
+		t.Errorf("verdict %s (%s), want %s (%s)", got.Verdict, got.Reason, VerdictInfrastructureFailure,
+			ReasonSandboxPathRejected)
+	}
+	assertEmptyDir(t, host)
+}
+
 func TestMainTextSummaryAndRecord(t *testing.T) {
 	_, pack := copyPack(t)
 	output := t.TempDir()

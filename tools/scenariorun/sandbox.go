@@ -40,6 +40,8 @@ const (
 	blueprintsDir      = "Blueprints"
 	planningTable      = "planning"
 	pathsTable         = "paths"
+	systemTable        = "system"
+	systemRootKey      = "root"
 	runtimeKey         = "runtime"
 	planningImageKey   = "image"
 	providerMock       = "mock"
@@ -333,8 +335,12 @@ func seedConfig(export, root *os.Root, sb *Sandbox, opts SandboxOptions) error {
 		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(opts.Scenario.WorkspaceConfig)) {
+		segments := splitConfigKey(key)
+		if movesWorkspace(segments) {
+			return infraf(ReasonSandboxPathRejected, "workspace_config %s may move the workspace", key)
+		}
 		value := tomlValue(opts.Scenario.WorkspaceConfig[key], sb.vars)
-		if err := setDotted(config, splitConfigKey(key), value); err != nil {
+		if err := setDotted(config, segments, value); err != nil {
 			return infraf(ReasonSandboxSetupFailed, "workspace_config %s: %w", key, err)
 		}
 	}
@@ -350,6 +356,18 @@ func seedConfig(export, root *os.Root, sb *Sandbox, opts SandboxOptions) error {
 		return infraf(ReasonSandboxSetupFailed, "write config: %w", err)
 	}
 	return nil
+}
+
+// movesWorkspace reports an override of system.root, of the whole system table or of anything under paths.
+// The daemon resolves its workspace and runtime files from these keys, so only the cell config sets them.
+func movesWorkspace(segments []string) bool {
+	switch segments[0] {
+	case pathsTable:
+		return true
+	case systemTable:
+		return len(segments) == 1 || segments[1] == systemRootKey
+	}
+	return false
 }
 
 // runtimeDirOf returns paths.runtime of the seeded config, or the default runtime directory.

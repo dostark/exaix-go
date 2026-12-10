@@ -231,7 +231,9 @@ Each runnable scenario cell gets a new directory under `--work-dir`:
 
 The runner writes the cell's `config` file first, then the `workspace_config` keys, and then `[planning] image`
 from `--oci-image`, so the flag wins. A runnable scenario without `--oci-image` is `infrastructure_failure` with
-`planning_image_missing`, and no daemon starts.
+`planning_image_missing`, and no daemon starts. A `workspace_config` key that sets `system.root`, replaces the
+`system` table or sets anything under `paths` is `infrastructure_failure` with `sandbox_path_rejected`: the daemon
+places its workspace and runtime files from these keys, so only the cell's `config` file sets them.
 
 Every program gets a clean copy of the runner's environment. Each `PATH` directory that holds a `deno` executable is
 removed, also from a step's `env`. Every `EXA_` variable is dropped, and for a mock cell every `*_API_KEY` variable

@@ -442,6 +442,55 @@ func TestPrepareSandboxSeedsPlanningImage(t *testing.T) {
 	})
 }
 
+// rootOverride returns workspace_config lines that set one key to a quoted value.
+func rootOverride(key, value string) string {
+	return "workspace_config:\n  \"" + key + "\": \"" + value + "\"\n"
+}
+
+func TestSeedConfigRefusesWorkspaceEscape(t *testing.T) {
+	host := t.TempDir()
+	cases := []struct{ name, key, value string }{
+		{name: "absolute system root", key: "system.root", value: host},
+		{name: "relative system root", key: "system.root", value: "../.."},
+		{name: "runtime traversal", key: "paths.runtime", value: "../x"},
+		{name: "other paths key", key: "paths.memory", value: host},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			extra := rootOverride(tc.key, tc.value)
+			scenario := decodeTestScenario(t, scenarioYAML(testFixture, "[]", extra, defaultSubmitArgs()))
+			var logs bytes.Buffer
+			opts := sandboxOptions(t, writePack(t, basePack()), scenario, &logs)
+			sb, err := PrepareSandbox(t.Context(), opts)
+			if err == nil {
+				t.Fatalf("PrepareSandbox accepted %s = %q at %s", tc.key, tc.value, sb.Root())
+			}
+			infra, ok := errors.AsType[*InfrastructureError](err)
+			if !ok || infra.Reason != ReasonSandboxPathRejected || !strings.Contains(err.Error(), tc.key) {
+				t.Errorf("error = %v, want %s naming %s", err, ReasonSandboxPathRejected, tc.key)
+			}
+			assertEmptyDir(t, opts.WorkDir)
+			assertEmptyDir(t, host)
+		})
+	}
+	t.Run("other override kept", func(t *testing.T) {
+		extra := "workspace_config:\n  \"quality_gate.enabled\": false\n"
+		scenario := decodeTestScenario(t, scenarioYAML(testFixture, "[]", extra, defaultSubmitArgs()))
+		var logs bytes.Buffer
+		sb, err := PrepareSandbox(t.Context(), sandboxOptions(t, writePack(t, basePack()), scenario, &logs))
+		if err != nil {
+			t.Fatalf("PrepareSandbox: %v", err)
+		}
+		config := readSeededConfig(t, sb)
+		if got, isBool := tableValue(t, config, "quality_gate", "enabled").(bool); !isBool || got {
+			t.Errorf("quality_gate.enabled = %#v, want false", got)
+		}
+		if got := tableValue(t, config, "system", "root"); got != "." {
+			t.Errorf("system.root = %#v, want the cell value %q", got, ".")
+		}
+	})
+}
+
 func recordedScenario(t *testing.T, id string) (ScenarioFile, smokeCase) {
 	t.Helper()
 	fixture := readReference[smokeFixture](t, "ci_smoke_cases.json")
