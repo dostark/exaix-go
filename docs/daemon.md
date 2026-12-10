@@ -69,7 +69,7 @@ A ready row or a status answer from another daemon instance never ends the wait.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `--config <path>` | `EXA_CONFIG_PATH`, then `./exa.config.toml` | Configuration of the workspace to start. |
+| `--config <path>` | `EXA_CONFIG_PATH`, then `exa.config.toml` in the current directory | Configuration of the workspace to start. |
 | `--ready-timeout <sec>` | `30` | Readiness limit, `1` to `3600` seconds. |
 | `-o <text\|json>` | `text` | Output format. |
 

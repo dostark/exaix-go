@@ -454,8 +454,9 @@ status, with exact criteria. A `manual-review` step is `capability_unported`, an
 ## Acceptance runs
 
 `make scenarios` runs `testdata/scenarios` against programs built with a fake container runtime. Two tests run
-the `ci-smoke` profile of a data-only export. The export directory must match
-`tools/scenariorun/testdata/ci_smoke_export.json` file by file; set `EXA_SCENARIOS_DIR` to it, or both tests skip:
+the `ci-smoke` profile of a data-only export. The export directory must match the
+[committed export manifest](../tools/scenariorun/testdata/ci_smoke_export.json) file by file; set
+`EXA_SCENARIOS_DIR` to it, or both tests skip:
 
 ```bash
 EXA_SCENARIOS_DIR=<export> go test -count=1 -run 'TestAgentRoleBlueprintsLoadInGo|TestCISmokeCatalogRunsWithoutDeno' ./tools/scenariorun/
