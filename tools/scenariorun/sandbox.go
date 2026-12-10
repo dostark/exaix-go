@@ -165,7 +165,7 @@ func PrepareSandbox(_ context.Context, opts SandboxOptions) (*Sandbox, error) {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	logger.Debug(sandboxReadyEvent, "scenario_id", opts.Scenario.ID, fieldPortals, portalSummary(sb.portals),
+	logger.Debug(sandboxReadyEvent, logScenarioID, opts.Scenario.ID, fieldPortals, portalSummary(sb.portals),
 		"overrides", slices.Sorted(maps.Keys(opts.Scenario.WorkspaceConfig)))
 	return sb, nil
 }

@@ -92,7 +92,7 @@ func embeddedRequestKeys() []string {
 
 func modeValues() []string { return []string{autoMode, "step", "manual-checkpoint"} }
 
-func scoringValues() []string { return []string{"additive", "gated"} }
+func scoringValues() []string { return []string{scoringAdditive, scoringGated} }
 
 func editionValues() []string { return []string{EditionSolo, "team", "enterprise"} }
 

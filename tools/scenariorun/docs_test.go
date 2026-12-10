@@ -10,7 +10,10 @@ import (
 
 const scenarioGuidePath = "../../docs/scenario-runner.md"
 
-var guideExample = regexp.MustCompile("(?s)<!-- (accepted|rejected: ([a-z_]+)) -->\n```yaml\n(.*?)```")
+var (
+	guideExample        = regexp.MustCompile("(?s)<!-- (accepted|rejected: ([a-z_]+)) -->\n```yaml\n(.*?)```")
+	guideVerdictExample = regexp.MustCompile("(?s)<!-- verdict: ([a-z_]+)(?: ([a-z_]+))? -->\n```yaml\n(.*?)```")
+)
 
 // TestGuideSchemaExamplesDecode decodes the guide's examples with the real decoder and checks its stated limits.
 func TestGuideSchemaExamplesDecode(t *testing.T) {
@@ -60,7 +63,9 @@ func guideStatements() []string {
 		CategoryExactlWithoutCommand, CategoryPathlessFileCriterion, CategoryWorkspaceConfigKey,
 		CategoryWorkspaceConfigLimit, CategoryMatrixShape, CategoryEmbeddedRequestContent, CategoryJudgeWithoutRubric,
 		CategoryStepRule, ReasonRequiresDriver, ReasonCapabilityUnported, ReasonJudgeUnsupported, ProfileSmoke,
-		ProfileAll,
+		ProfileAll, string(VerdictPass), string(VerdictFail), string(VerdictUnavailable),
+		string(VerdictInfrastructureFailure), ReasonSecurityGate, ReasonStepFailed, ReasonNoStepsExecuted,
+		ReasonTeardownFailed, InfraCriterionUnsupported, CriterionClassSecurity, manifestFileName, summaryFileName,
 	}
 	limits := []string{
 		strconv.Itoa(MaxScenarioYAMLBytes>>20) + " MiB",
@@ -72,4 +77,21 @@ func guideStatements() []string {
 		stated = append(stated, "`"+name+"`")
 	}
 	return stated
+}
+
+// TestGuideVerdictExamplesRun runs the guide's verdict examples and compares each verdict to the guide.
+func TestGuideVerdictExamplesRun(t *testing.T) {
+	data, err := os.ReadFile(scenarioGuidePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verdicts := map[Verdict]bool{}
+	for _, example := range guideVerdictExample.FindAllStringSubmatch(string(data), -1) {
+		manifest, _, _ := runCase(t, basePack(), decodeTestScenario(t, example[3]), MatrixCell{})
+		assertVerdict(t, manifest, Verdict(example[1]), example[2])
+		verdicts[manifest.Verdict] = true
+	}
+	if !verdicts[VerdictPass] || !verdicts[VerdictFail] {
+		t.Fatalf("the guide needs a passing and a failing verdict example, found %v", verdicts)
+	}
 }

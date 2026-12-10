@@ -165,7 +165,7 @@ func (e *StepExecutor) Execute(ctx context.Context, step ScenarioStep) StepObser
 	started := time.Now()
 	observation := e.run(ctx, step)
 	observation.StepID, observation.Type, observation.Duration = step.ID, step.Type, time.Since(started)
-	e.logger.Info(stepRecord, "scenario_id", e.scenarioID, "step_id", step.ID, "type", step.Type,
+	e.logger.Info(stepRecord, logScenarioID, e.scenarioID, "step_id", step.ID, "type", step.Type,
 		"status", string(observation.Status()), "duration_ms", observation.Duration.Milliseconds())
 	return observation
 }
@@ -422,9 +422,10 @@ func observationForError(err error) StepObservation {
 	return infraObservation(InfraStepInvalid, "%v", err)
 }
 
-// findFiles returns the sorted workspace-relative regular files whose path or base name matches a pattern.
-// It does not descend into dot directories or follow symlinks. An unreadable workspace path is an error.
-func (e *StepExecutor) findFiles(patterns []*regexp.Regexp) ([]string, error) {
+// findFiles returns the sorted workspace-relative regular files whose path, or with byBaseName also whose base
+// name, matches a pattern. It does not descend into dot directories or follow symlinks. An unreadable
+// workspace path is an error.
+func (e *StepExecutor) findFiles(patterns []*regexp.Regexp, byBaseName bool) ([]string, error) {
 	root, err := os.OpenRoot(e.sandbox.workspaceRoot)
 	if err != nil {
 		return nil, err
@@ -441,7 +442,7 @@ func (e *StepExecutor) findFiles(patterns []*regexp.Regexp) ([]string, error) {
 			return nil
 		}
 		if slices.ContainsFunc(patterns, func(re *regexp.Regexp) bool {
-			return re.MatchString(name) || re.MatchString(entry.Name())
+			return re.MatchString(name) || (byBaseName && re.MatchString(entry.Name()))
 		}) {
 			matches = append(matches, name)
 		}
@@ -494,7 +495,7 @@ func (e *StepExecutor) waitForFile(ctx context.Context, step ScenarioStep) StepO
 	var matches []string
 	found, err := poll(ctx, func() (bool, error) {
 		var findErr error
-		matches, findErr = e.findFiles(patterns)
+		matches, findErr = e.findFiles(patterns, true)
 		return len(matches) > 0, findErr
 	})
 	switch {
@@ -617,7 +618,7 @@ func (e *StepExecutor) fileContains(ctx context.Context, step ScenarioStep) Step
 	var matches []string
 	found, err := poll(ctx, func() (bool, error) {
 		var findErr error
-		matches, findErr = e.findFiles(patterns)
+		matches, findErr = e.findFiles(patterns, true)
 		return e.satisfies(matches, expectation), findErr
 	})
 	if err != nil {
@@ -714,7 +715,7 @@ func (e *StepExecutor) removeFiles(step ScenarioStep) StepObservation {
 		return infraObservation(InfraStepInvalid, "%v", err)
 	}
 	defer func() { _ = root.Close() }()
-	matches, err := e.findFiles(patterns)
+	matches, err := e.findFiles(patterns, true)
 	if err != nil {
 		return infraObservation(InfraStepInvalid, "%v", err)
 	}
