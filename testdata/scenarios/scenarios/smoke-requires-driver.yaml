@@ -1,0 +1,13 @@
+schema_version: "1.0.0"
+id: "smoke-requires-driver"
+title: "A scenario that needs a driver the Go runner lacks"
+pack: "smoke"
+tags: ["smoke"]
+request_fixture: "fixtures/request.md"
+mode_support: ["auto"]
+portals: []
+requires_driver: "ts-whitebox"
+steps:
+  - id: "inspect-plan"
+    type: "json-assert"
+    file_pattern: "**/*_plan.md"

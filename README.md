@@ -30,6 +30,7 @@ version-control metadata. When present, `modified` reports whether the source tr
 modified at build time. Both options write to standard output and exit with status 0.
 
 - `exaix daemon [--config <path>]` runs the foreground Linux workspace daemon. [Daemon guide](docs/daemon.md) lists profile controls, files, readiness, refusals and recovery.
+- `exactl daemon start [--config <path>] [--ready-timeout <sec>] [-o <text|json>]` starts the daemon in the background and returns when it is ready.
 - `exactl daemon status [--config <path>] [-o <text|json>]` queries authenticated local daemon state.
 - `exactl daemon stop [--config <path>] [-o <text|json>]` stops the running instance and waits for lock release.
 - `exactl portal activate|deactivate|grant issue|grant revoke|read` manages configured portals and reads one granted regular file through the running daemon. The [portal broker guide](docs/portal-broker.md) lists the commands, limits and refusal reasons.
@@ -61,23 +62,23 @@ Every gate needs the pinned Go toolchain. The steps below are verified on Linux 
 
 1. Install the host tools: `git`, `make`, `curl`, `tar`, `sha256sum` and a C compiler
    (`gcc` or `clang`). `make test` needs the C compiler for the race detector.
-1. Install Go 1.27.4, the version in [go.mod](go.mod). The user-level install needs no `sudo`:
+1. Install Go 1.27.5, the version in [go.mod](go.mod). The user-level install needs no `sudo`:
 
    ```bash
    cd "$(mktemp -d)"
-   curl -fsSLO https://go.dev/dl/go1.27.4.linux-amd64.tar.gz
-   echo "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840  go1.27.4.linux-amd64.tar.gz" | sha256sum -c -
-   mkdir -p ~/sdk && tar -C ~/sdk -xzf go1.27.4.linux-amd64.tar.gz && mv ~/sdk/go ~/sdk/go1.27.4
+   curl -fsSLO https://go.dev/dl/go1.27.5.linux-amd64.tar.gz
+   echo "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91  go1.27.5.linux-amd64.tar.gz" | sha256sum -c -
+   mkdir -p ~/sdk && tar -C ~/sdk -xzf go1.27.5.linux-amd64.tar.gz && mv ~/sdk/go ~/sdk/go1.27.5
    ```
 
 1. Put Go on `PATH`. In `~/.bashrc`, add the line above the "not running interactively"
    guard, so that git hooks and editor tasks also find Go:
 
    ```bash
-   export PATH="$HOME/sdk/go1.27.4/bin:$PATH"
+   export PATH="$HOME/sdk/go1.27.5/bin:$PATH"
    ```
 
-1. Check the install in a new shell: `go version` must print `go1.27.4 linux/amd64`.
+1. Check the install in a new shell: `go version` must print `go1.27.5 linux/amd64`.
 1. Run `make check`. The first run downloads the modules, the pinned `golangci-lint` and the
    `govulncheck` database, so it needs network access. A clean run ends with
    `edition stub ok`.
@@ -97,10 +98,10 @@ unstaged edits. Stage or revert them first.
 - `internal/core/l1` — Layer 1 boundary.
 - `internal/platform` — the platform seam.
 - `tools/` — the linter bootstrap, the layer checker, the compatibility replay, the
-  inventory checker, the package comment checker, the parser case replay and the commit-message
-  validator.
+  inventory checker, the package comment checker, the parser case replay, the commit-message
+  validator and the [scenario runner](docs/scenario-runner.md).
 - `docs/` — [runtime architecture](docs/architecture.md), [layout](docs/layout.md), [tooling](docs/tooling.md), [daemon](docs/daemon.md), [configuration](docs/config.md),
-  [attempt isolation](docs/attempt-isolation.md), [provider egress](docs/provider-egress.md), [mock provider](docs/mock-provider.md), [style](docs/style.md), [dependencies](docs/dependencies.md), the
+  [attempt isolation](docs/attempt-isolation.md), [provider egress](docs/provider-egress.md), [mock provider](docs/mock-provider.md), [scenario runner](docs/scenario-runner.md), [style](docs/style.md), [dependencies](docs/dependencies.md), the
   [Factory model](docs/factory-model.md) and the [glossary](docs/glossary.md).
 
 ## Gates

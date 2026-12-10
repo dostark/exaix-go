@@ -29,6 +29,7 @@ const (
 		"       " + agentSyntax
 	controllerUsage = "usage: " + daemonStatusSyntax + "\n" +
 		"       " + daemonStopSyntax + "\n" +
+		"       " + daemonStartSyntax + "\n" +
 		"       " + portalReadSyntax + "\n" +
 		"       " + portalActivateSyntax + "\n" +
 		"       " + portalDeactivateSyntax + "\n" +
@@ -109,11 +110,8 @@ func runController(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		return runRole(sdk.RoleExactl, stderr)
 	}
-	if isDaemonStatus(args) {
-		return runDaemonStatus(args[len(daemonStatusWords()):], stdout, stderr)
-	}
-	if isDaemonStop(args) {
-		return runDaemonStop(args[len(daemonStopWords()):], stdout, stderr)
+	if code, handled := runDaemonControl(args, stdout, stderr); handled {
+		return code
 	}
 	if isRequestCreate(args) {
 		return runRequestCreate(args[len(requestCreateWords()):], stdout, stderr)

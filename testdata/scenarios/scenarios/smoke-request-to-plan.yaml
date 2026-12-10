@@ -1,0 +1,76 @@
+schema_version: "1.0.0"
+id: "smoke-request-to-plan"
+title: "A request travels through a running daemon and becomes a plan"
+pack: "smoke"
+tags: ["smoke"]
+request_fixture: "fixtures/request.md"
+mode_support: ["auto"]
+portals: []
+matrix:
+  cells:
+    - tool: "exactl"
+      provider: "mock"
+      config: "configs/mock.toml"
+      requires_bin: "true"
+steps:
+  - id: "start-daemon"
+    type: "exactl"
+    command: "daemon"
+    args: ["start"]
+    output_criteria:
+      - id: "daemon-started"
+        kind: "command-output-contains"
+        contains: ["daemon.started"]
+  - id: "submit-request"
+    type: "exactl"
+    command: "request"
+    args: ["create", "--file", "$REQUEST_FIXTURE"]
+    input_criteria:
+      - id: "fixture-exists"
+        kind: "file-exists"
+        path: "$REQUEST_FIXTURE"
+    output_criteria:
+      - id: "request-created"
+        kind: "command-output-contains"
+        contains: ["request.created"]
+  - id: "wait-for-plan"
+    type: "wait-for-file"
+    args: ["**/*_plan.md"]
+    output_criteria:
+      - id: "plan-produced"
+        kind: "file-found"
+        path_pattern: "**/*_plan.md"
+  - id: "validate-plan-frontmatter"
+    type: "json-assert"
+    file_pattern: "**/*_plan.md"
+    output_criteria:
+      - id: "has-trace"
+        kind: "frontmatter-field-exists"
+        field: "trace_id"
+      - id: "default-agent"
+        kind: "frontmatter-field-equals"
+        field: "agent_role"
+        equals: "default"
+  - id: "check-plan-steps"
+    type: "file-contains"
+    file_pattern: "**/*_plan.md"
+    output_criteria:
+      - id: "has-execution-steps"
+        kind: "text-matches"
+        matches: ["## Execution Steps"]
+  - id: "stop-daemon"
+    type: "exactl"
+    command: "daemon"
+    args: ["stop"]
+    output_criteria:
+      - id: "daemon-stopped"
+        kind: "command-exit-code"
+        equals: 0
+  - id: "verify-journal"
+    type: "exactl"
+    command: "log"
+    args: ["verify", "--db", "$WORKSPACE_ROOT/.exa/journal.db"]
+    output_criteria:
+      - id: "journal-chain-intact"
+        kind: "command-exit-code"
+        equals: 0

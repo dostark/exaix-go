@@ -64,7 +64,7 @@ target builds, the edition stub and the message validator. The details are in
 Install the hooks once with `make hooks`. The hook uses the Git hook path, so it works
 in an ordinary clone and in a submodule checkout.
 
-Run `go version` before any gate. It must print `go1.27.4`. When `go` is missing, follow the
+Run `go version` before any gate. It must print `go1.27.5`. When `go` is missing, follow the
 [environment setup](README.md#environment-setup) and stop: do not skip a gate for a missing tool.
 
 ## Prose
@@ -77,7 +77,8 @@ the Exaix STE Extension v1. The limits are in
 
 Place Go tests next to the package under test as `_test.go`. Use table-driven tests.
 Put fixtures under `testdata`. Run `make test` for the host race suite. A behavior change
-starts with a failing test.
+starts with a failing test. Acceptance scenarios run through `tools/scenariorun`; the
+[scenario runner guide](docs/scenario-runner.md) describes the format, the verdicts and how to add a pack.
 
 Keep verification in this repository. A Go test verifies each committed fixture: the manifest,
 the exact file set, every digest and the values its author chose. Include tamper cases that

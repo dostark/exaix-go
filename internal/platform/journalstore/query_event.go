@@ -10,6 +10,8 @@ import (
 const (
 	// MaxWaitEvents bounds the number of action types in one wait query.
 	MaxWaitEvents = 32
+	// The eventFilterArgs constant counts the trace and cursor arguments beside the action types.
+	eventFilterArgs = 2
 
 	canonicalStoredTimestamp = "CASE WHEN length(timestamp) = 19 AND substr(timestamp, 11, 1) = ' ' " +
 		"THEN substr(timestamp, 1, 10) || 'T' || substr(timestamp, 12) || '.000Z' ELSE timestamp END"
@@ -21,10 +23,12 @@ const (
 
 // EventQuery selects the first matching committed event above an exclusive cursor.
 // SinceRowID takes precedence over Since, which uses the canonical UTC millisecond form.
+// A non-empty TraceID keeps only the events of that trace.
 type EventQuery struct {
 	Actions    []string
 	SinceRowID *int64
 	Since      string
+	TraceID    string
 }
 
 // FirstEvent returns the earliest committed matching action in rowid order.
@@ -50,9 +54,13 @@ func (s *QueryStore) FirstEvent(ctx context.Context, query EventQuery) (action s
 func firstEventStatement(query EventQuery) (statement string, args []any) {
 	marks := strings.Repeat("?,", len(query.Actions)-1) + "?"
 	statement = "SELECT action_type FROM activity WHERE action_type IN (" + marks + ")"
-	args = make([]any, 0, len(query.Actions)+1)
+	args = make([]any, 0, len(query.Actions)+eventFilterArgs)
 	for _, action := range query.Actions {
 		args = append(args, action)
+	}
+	if query.TraceID != "" {
+		statement += " AND " + columnTraceID + " = ?"
+		args = append(args, query.TraceID)
 	}
 	switch {
 	case query.SinceRowID != nil:

@@ -11,7 +11,7 @@ CHECK_STAMP := $(shell git rev-parse --path-format=absolute --git-path exaix-che
 CHECK_KEY = { git write-tree && $(GO) version && git ls-files -o --exclude-standard && \
   git ls-files -o --exclude-standard | git hash-object --stdin-paths; } | git hash-object --stdin
 
-.PHONY: docs-update check check-cached ci check-index fmt agentsdoc docs-check pkgdoc layercheck conformance sqlitequal inventory inventory-close parsers vet tidy lint lint-version vuln test build stub hooks
+.PHONY: docs-update check check-cached ci check-index fmt agentsdoc docs-check pkgdoc layercheck conformance sqlitequal inventory inventory-close parsers vet tidy lint lint-version vuln test build stub hooks scenarios
 
 check: check-index fmt agentsdoc layercheck docs-check pkgdoc conformance inventory inventory-close parsers vet tidy lint vuln test build stub
 	@set -eu; \
@@ -118,6 +118,10 @@ vuln:
 	$(GO) tool govulncheck -db "$(VULN_DB)" ./...; \
 	$(GO) tool govulncheck -db "$(VULN_DB)" -C editionstub ./...; \
 	$(GO) tool govulncheck -db "$(VULN_DB)" -C tools/sqlitequal ./...
+
+# scenarios runs the standalone scenario pack end to end. make test runs the same test inside check.
+scenarios:
+	@GOWORK=off $(GO) test ./tools/scenariorun -run '^TestStandaloneFixturePackEndToEnd$$' -count=1
 
 test:
 	@set -eu; \

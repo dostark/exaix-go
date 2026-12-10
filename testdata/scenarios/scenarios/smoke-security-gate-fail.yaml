@@ -1,0 +1,24 @@
+schema_version: "1.0.0"
+id: "smoke-security-gate-fail"
+title: "A failed security criterion fails a gated scenario"
+pack: "smoke"
+tags: ["smoke"]
+request_fixture: "fixtures/request.md"
+mode_support: ["auto"]
+portals: []
+scoring: "gated"
+steps:
+  - id: "write-notes"
+    type: "write-file"
+    path: "notes.md"
+    content: "reviewed"
+    step_pass_threshold: 0.5
+    output_criteria:
+      - id: "notes-written"
+        kind: "text-contains"
+        path: "notes.md"
+        contains: "reviewed"
+      - id: "audit-trail"
+        kind: "file-exists"
+        path: "audit.md"
+        class: "security"

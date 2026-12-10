@@ -1,0 +1,11 @@
+[system]
+root = "."
+
+[watcher]
+debounce_ms = 200
+
+[ai]
+provider = "mock"
+
+[ai.mock]
+strategy = "pattern"

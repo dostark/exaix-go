@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "suite": "scenario-runner-v1",
+  "reference": "a956e0c8a413919cd0be3099eaec83e2b100b9fc",
+  "lockfile": "7dfc040c77813c791a86d7c79162438668e33a7a1688ef3cb6961bf6d5dae6ef",
+  "config_patch": [
+    "[request_analysis] enabled = false",
+    "[quality_gate] enabled = false"
+  ],
+  "verdicts": [
+    {
+      "id": "code-analyst-smoke",
+      "verdict": "pass"
+    },
+    {
+      "id": "default-smoke",
+      "verdict": "pass"
+    },
+    {
+      "id": "dogfood-developer-smoke",
+      "verdict": "pass"
+    },
+    {
+      "id": "performance-engineer-smoke",
+      "verdict": "pass"
+    },
+    {
+      "id": "product-manager-smoke",
+      "verdict": "pass"
+    },
+    {
+      "id": "qa-engineer-smoke",
+      "verdict": "pass"
+    },
+    {
+      "id": "quality-judge-smoke",
+      "verdict": "pass"
+    },
+    {
+      "id": "research-synthesizer-smoke",
+      "verdict": "pass"
+    },
+    {
+      "id": "security-expert-smoke",
+      "verdict": "pass"
+    },
+    {
+      "id": "senior-coder-smoke",
+      "verdict": "pass"
+    },
+    {
+      "id": "software-architect-smoke",
+      "verdict": "pass"
+    },
+    {
+      "id": "technical-writer-smoke",
+      "verdict": "pass"
+    },
+    {
+      "id": "test-engineer-smoke",
+      "verdict": "pass"
+    },
+    {
+      "id": "workspace-health-smoke",
+      "verdict": "pass"
+    }
+  ]
+}
