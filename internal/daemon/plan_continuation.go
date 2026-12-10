@@ -639,15 +639,10 @@ func (c *PlanContinuation) buildPrompt(
 	return result.Prompt, nil
 }
 
+// requestedSkills reads the request skill pins with the kept normalizer: a YAML list, one string, a comma list or a
+// JSON-array string. Duplicates stay; l0.MergePlanningSkills keeps the first.
 func requestedSkills(raw json.RawMessage) []string {
-	if len(raw) == 0 {
-		return nil
-	}
-	var skills []string
-	if err := json.Unmarshal(raw, &skills); err != nil {
-		return nil
-	}
-	return skills
+	return l0.NormalizeFrontmatterList(raw)
 }
 
 func (c *PlanContinuation) publishPlan(

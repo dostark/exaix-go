@@ -260,7 +260,8 @@ type daemonPlanSkills struct {
 func (r daemonPlanSkills) LoadSkills(
 	ctx context.Context, requested, defaults []string,
 ) (*l0.SkillsContext, error) {
-	selected := l0.MergePlanningSkills(nil, requested, defaults, nil)
+	// Request pins come first, then Blueprint defaults. Phase 261 matches no skill by trigger (D-261-14).
+	selected := l0.MergePlanningSkills(requested, nil, defaults, nil)
 	if len(selected) == 0 {
 		//nolint:nilnil // no selected skills is a valid empty result.
 		return nil, nil
@@ -275,13 +276,35 @@ func (r daemonPlanSkills) LoadSkills(
 		if err != nil {
 			return nil, err
 		}
+		critical, err := r.skillCritical(ctx, name)
+		if err != nil {
+			return nil, err
+		}
 		matched.Matched = append(matched.Matched, l0.SkillMatch{
-			Name: name, Description: frontmatter.Description, Content: string(raw),
+			Name: name, Description: frontmatter.Description, Content: string(raw), Critical: critical,
 			SourcePath: path.Join(attemptSkillsAsset, name, platform.SkillFileName),
 		})
 	}
 	matched.TotalAvailable = int64(len(matched.Matched))
 	return matched, nil
+}
+
+// skillCritical reads the optional exaix.yaml sidecar of one skill. A missing sidecar means not critical, and a
+// sidecar that does not decode refuses the load like an invalid SKILL.md.
+func (r daemonPlanSkills) skillCritical(ctx context.Context, name string) (bool, error) {
+	raw, err := r.source.ReadSkillFile(ctx, name, platform.SkillSidecarFileName)
+	readErr, isRead := errors.AsType[*platform.FileReadError](err)
+	if isRead && readErr.Kind == platform.FileReadMissing {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	sidecar, err := l1.DecodeSkillSidecar(raw)
+	if err != nil {
+		return false, err
+	}
+	return sidecar.Critical.IsSet() && sidecar.Critical.Value, nil
 }
 
 // planningPromptSettings resolves the prompt-budget policy of the startup config and the planning tokenizer.

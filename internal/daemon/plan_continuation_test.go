@@ -319,3 +319,31 @@ func TestPlanContinuationAppliesBudgetPolicy(t *testing.T) {
 		t.Fatalf("run.prompt_budget record = %+v (found %t)", record, found)
 	}
 }
+
+// TestRequestedSkillsAcceptsStringAndList pins skills written as one string, a comma list, a JSON-array string or
+// a YAML list. An empty or non-text value pins nothing.
+func TestRequestedSkillsAcceptsStringAndList(t *testing.T) {
+	for value, want := range map[string][]string{
+		"go-rules":            {"go-rules"},
+		"\"go-rules, style\"": {"go-rules", "style"},
+		"'[\"go-rules\"]'":    {"go-rules"},
+		"[go-rules, style]":   {"go-rules", "style"},
+		"\"\"":                nil,
+		"42":                  nil,
+		"[\" a \", \"\", a]":  {"a", "a"},
+	} {
+		skills := &fakeSkills{}
+		h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) { cfg.Skills = skills },
+			completedReply(validPlanReply))
+		raw := "---\ntrace_id: " + planningTraceID + "\nagent_role: coder\nskills: " + value + "\n---\n\nDo it.\n"
+		if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, raw)); err != nil {
+			t.Fatalf("skills %s: %v", value, err)
+		}
+		skills.mu.Lock()
+		got := skills.request
+		skills.mu.Unlock()
+		if !slices.Equal(got, want) {
+			t.Errorf("skills %s pinned %q, want %q", value, got, want)
+		}
+	}
+}
