@@ -43,7 +43,7 @@ func loadReferenceCorrections(t *testing.T) referenceCorrections {
 	if err := decoder.Decode(&out); err != nil {
 		t.Fatalf("%s: %v", correctionsPath, err)
 	}
-	if out.SchemaVersion != 1 || out.Suite != "request-to-plan-v1" {
+	if out.SchemaVersion != 1 || out.Suite != requestToPlanSuite {
 		t.Fatalf("%s: schema %d suite %q", correctionsPath, out.SchemaVersion, out.Suite)
 	}
 	return out
