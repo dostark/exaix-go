@@ -27,6 +27,8 @@ const (
 	RecordPlanViewWritten = "plan.view.written"
 	// RecordRunValidationRetry is the log record of one rejected plan reply.
 	RecordRunValidationRetry = "run.validation_retry"
+	// RecordPlanningPromptBudget is the log record of the skills one assembled planning prompt kept and dropped.
+	RecordPlanningPromptBudget = "run.prompt_budget"
 	// RecordRunParked is the log record of one parked run.
 	RecordRunParked = "run.parked"
 	// RecordRunFailed is the log record of one failed run.
@@ -41,6 +43,13 @@ const (
 	fieldBindingRefusal             = "binding_refusal"
 	reasonPortalBindingMissing      = "portal_binding_missing"
 	reasonPortalBindingStale        = "portal_binding_stale"
+	reasonPromptBudgetExceeded      = "prompt_budget_exceeded"
+	fieldIncluded                   = "included"
+	fieldDropped                    = "dropped"
+	// The prompt names a portal by its run repository ID and never by its host path.
+	portalLogicalRootPrefix = "portal/"
+	// The kept file list text of a portal with no listed entry.
+	portalEmptyListing = "Portal directory is empty."
 	// The run.parked record has eight fixed key-value items.
 	parkedRecordAttrs = 8
 )
@@ -119,18 +128,22 @@ type PlanViewWriter interface {
 
 // PlanContinuationConfig carries the trusted planning dependencies.
 type PlanContinuationConfig struct {
-	Journal                RunJournal
-	Runs                   RunDirectoryFactory
-	Blueprints             l1.BlueprintSource
-	Skills                 SkillCatalogReader
-	Attempts               PlanAttemptRunner
-	Tokens                 TokenSummaryReader
-	Views                  PlanViewWriter
-	Bindings               PortalBindingReader
-	BindingChecker         PortalBindingChecker
-	Image                  string
-	Model                  string
-	ContextWindow          int64
+	Journal        RunJournal
+	Runs           RunDirectoryFactory
+	Blueprints     l1.BlueprintSource
+	Skills         SkillCatalogReader
+	Attempts       PlanAttemptRunner
+	Tokens         TokenSummaryReader
+	Views          PlanViewWriter
+	Bindings       PortalBindingReader
+	BindingChecker PortalBindingChecker
+	Image          string
+	Model          string
+	ContextWindow  int64
+	// BudgetPolicy is the resolved prompt-budget policy. Its zero value disables enforcement.
+	BudgetPolicy l0.PromptBudgetPolicy
+	// Tokenizer counts prompt tokens. Nil uses l0.EstimateTokens.
+	Tokenizer              l0.Tokenizer
 	PortalContext          PortalContextReader
 	RequestAnalysisEnabled bool
 	QualityGateEnabled     bool
@@ -186,7 +199,7 @@ func (c *PlanContinuation) ContinueAdmitted(ctx context.Context, admitted Admitt
 	}
 	prompt, err := c.buildPrompt(ctx, request, run, loaded, parsed, planning.listing)
 	if err != nil {
-		return c.failRun(ctx, admitted, "prompt_budget_exceeded")
+		return c.failRun(ctx, admitted, reasonPromptBudgetExceeded)
 	}
 	outcome, err := c.planWithRetries(ctx, admitted, run, prompt, planning)
 	if err != nil {
@@ -265,10 +278,14 @@ func (c *PlanContinuation) continuePortal(
 	if err != nil {
 		return planContextOutcome{}, c.failRun(ctx, admitted, "portal_listing_failed")
 	}
+	fileList := portalEmptyListing
 	if len(names) > 0 {
-		result.listing = strings.Join(names, "\n")
+		fileList = strings.Join(names, "\n")
 		result.classification = leaf.DataClassificationRestricted
 	}
+	result.listing = l0.BuildPortalContextBlock(l0.PortalContextArgs{
+		PortalAlias: binding.Alias, PortalRoot: portalLogicalRootPrefix + binding.Alias, FileList: fileList,
+	})
 	return result, nil
 }
 
@@ -307,16 +324,44 @@ func (c *PlanContinuation) planWithRetries(
 		if !ok {
 			return planOutcome{}, c.failRun(ctx, admitted, "plan_validation_failed")
 		}
-		if stopped, stopErr := c.stopBeforeRetry(ctx, admitted, planning, retries); stopped {
+		next, stopped, stopErr := c.prepareRetry(ctx, admitted, planning, retryInput{
+			base: basePrompt, message: validationErr.Message, rejected: outcome.envelope.Content,
+			attempt: attempt, retries: retries,
+		})
+		if stopped {
 			return planOutcome{}, stopErr
 		}
-		c.recordRetry(ctx, admitted, attempt, validationErr.Message)
-		if retries >= DefaultMaxPlanValidationRetries {
-			return planOutcome{}, c.failRunWith(ctx, admitted, "plan_validation_failed", EventPlanValidationFailed)
-		}
-		prompt = l0.BuildPlanValidationFeedbackPrompt(basePrompt, validationErr.Message, outcome.envelope.Content)
+		prompt = next
 		retries++
 	}
+}
+
+// retryInput is the state of one rejected planning reply.
+type retryInput struct {
+	base     string
+	message  string
+	rejected string
+	attempt  int
+	retries  int
+}
+
+// prepareRetry fails the run when no retry remains, parks it when its portal binding is refused, and bounds the
+// feedback prompt by leaf.MaxPlanningPromptBytes. It records plan.validation.retry only for a prompt it returns.
+func (c *PlanContinuation) prepareRetry(
+	ctx context.Context, admitted AdmittedIngress, planning planContextOutcome, in retryInput,
+) (prompt string, stopped bool, err error) {
+	if in.retries >= DefaultMaxPlanValidationRetries {
+		return "", true, c.failRunWith(ctx, admitted, "plan_validation_failed", EventPlanValidationFailed)
+	}
+	if refusal := c.bindingRefusal(ctx, planning); refusal != "" {
+		return "", true, c.parkStaleBinding(ctx, admitted, refusal)
+	}
+	prompt, fitErr := l0.FitPlanValidationFeedback(in.base, in.message, in.rejected, leaf.MaxPlanningPromptBytes)
+	if fitErr != nil {
+		return "", true, c.failRun(ctx, admitted, reasonPromptBudgetExceeded)
+	}
+	c.recordRetry(ctx, admitted, in.attempt, in.message)
+	return prompt, false, nil
 }
 
 func parsePlanOutcome(result PlanAttemptResult) (planOutcome, error) {
@@ -419,21 +464,6 @@ func (c *PlanContinuation) failRunWith(
 	}
 	c.cfg.Logger.Error(RecordRunFailed, fieldRunID, string(admitted.RunID), fieldReasonCode, reason)
 	return nil
-}
-
-// stopBeforeRetry parks a portal run whose binding the broker refuses before the next validation retry.
-// It checks nothing when no retry remains, because the caller then fails the run.
-func (c *PlanContinuation) stopBeforeRetry(
-	ctx context.Context, admitted AdmittedIngress, planning planContextOutcome, retries int,
-) (bool, error) {
-	if retries >= DefaultMaxPlanValidationRetries {
-		return false, nil
-	}
-	refusal := c.bindingRefusal(ctx, planning)
-	if refusal == "" {
-		return false, nil
-	}
-	return true, c.parkStaleBinding(ctx, admitted, refusal)
 }
 
 // bindingRefusal rechecks the binding of a portal run. A run without a portal has no binding to check.
@@ -599,10 +629,13 @@ func (c *PlanContinuation) buildPrompt(
 	result, err := l0.AssemblePlanningPrompt(l0.PlanningPromptInput{
 		Blueprint: loaded.SystemPrompt, TaskBody: request.Objective, Skills: skills,
 		PortalContext: portalContext, ModelID: model, ContextWindow: c.cfg.ContextWindow,
+		BudgetPolicy: c.cfg.BudgetPolicy, Tokenizer: c.cfg.Tokenizer,
 	})
 	if err != nil {
 		return "", err
 	}
+	c.cfg.Logger.Info(RecordPlanningPromptBudget, fieldRunID, string(run.RunID),
+		fieldIncluded, result.Included, fieldDropped, result.Dropped)
 	return result.Prompt, nil
 }
 

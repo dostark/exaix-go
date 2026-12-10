@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/schemas"
 )
@@ -79,6 +80,35 @@ func BuildPlanValidationFeedbackPrompt(originalTask, validationError, invalidCon
 		"Your rejected previous response, for reference only:\n" + invalidContent + "\n\n" +
 		"Re-attempt the task above now, returning a single valid JSON object in <content> that\n" +
 		"strictly follows the schema."
+}
+
+// PlanFeedbackTruncatedMarker ends rejected reply content that was cut to fit the planner prompt bound.
+const PlanFeedbackTruncatedMarker = "\n[rejected reply truncated]"
+
+// ErrPlanFeedbackTooLarge reports a retry prompt whose fixed text alone exceeds the prompt bound.
+var ErrPlanFeedbackTooLarge = errors.New("plan validation feedback exceeds the prompt bound")
+
+// FitPlanValidationFeedback returns BuildPlanValidationFeedbackPrompt when it fits in maxBytes. Otherwise it cuts
+// invalidContent at a UTF-8 rune boundary to the remaining space and appends PlanFeedbackTruncatedMarker.
+func FitPlanValidationFeedback(originalTask, validationError, invalidContent string, maxBytes int) (string, error) {
+	full := BuildPlanValidationFeedbackPrompt(originalTask, validationError, invalidContent)
+	if len(full) <= maxBytes {
+		return full, nil
+	}
+	fixed := len(BuildPlanValidationFeedbackPrompt(originalTask, validationError, "")) +
+		len(PlanFeedbackTruncatedMarker)
+	room := maxBytes - fixed
+	if room < 0 {
+		return "", ErrPlanFeedbackTooLarge
+	}
+	cut := invalidContent[:min(room, len(invalidContent))]
+	for cut != "" {
+		if r, size := utf8.DecodeLastRuneInString(cut); r != utf8.RuneError || size > 1 {
+			break
+		}
+		cut = cut[:len(cut)-1]
+	}
+	return BuildPlanValidationFeedbackPrompt(originalTask, validationError, cut+PlanFeedbackTruncatedMarker), nil
 }
 
 // ParsePlanReply parses one model reply into a validated plan.

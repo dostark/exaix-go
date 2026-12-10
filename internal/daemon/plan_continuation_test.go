@@ -1,7 +1,10 @@
 package daemon_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -262,5 +265,57 @@ func TestPlanViewKeepsRequestSubject(t *testing.T) {
 				t.Fatalf("the frontmatter has a subject without a request subject:\n%s", frontmatter)
 			}
 		})
+	}
+}
+
+// largeSkills returns five ordinary skills of about 1600 tokens each.
+type largeSkills struct{}
+
+func (largeSkills) LoadSkills(context.Context, []string, []string) (*l0.SkillsContext, error) {
+	skills := &l0.SkillsContext{TotalAvailable: largeSkillCount}
+	for index := range largeSkillCount {
+		skills.Matched = append(skills.Matched, l0.SkillMatch{
+			Name: fmt.Sprintf("skill-%d", index), Description: "large", Content: strings.Repeat("word ", 1600),
+		})
+	}
+	return skills, nil
+}
+
+const largeSkillCount = 5
+
+// TestPlanContinuationAppliesBudgetPolicy drops ordinary skills under a small cost target and logs the outcome.
+func TestPlanContinuationAppliesBudgetPolicy(t *testing.T) {
+	target := int64(6000)
+	var logs bytes.Buffer
+	h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+		cfg.Skills = largeSkills{}
+		cfg.BudgetPolicy = l0.PromptBudgetPolicy{Cloud: true, Local: true, CostTargetTokens: &target}
+		cfg.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	}, completedReply(validPlanReply))
+	if err := h.cont.ContinueAdmitted(t.Context(), retryAdmitted(t)); err != nil {
+		t.Fatal(err)
+	}
+	if h.attempts.count() != 1 {
+		t.Fatalf("attempts = %d, want 1", h.attempts.count())
+	}
+	prompt := h.attempts.prompts[0]
+	if !strings.Contains(prompt, "Do it.") || strings.Count(prompt, "skill-") >= largeSkillCount {
+		t.Fatalf("the prompt kept every skill or lost the task (%d bytes)", len(prompt))
+	}
+	var record struct {
+		Msg      string `json:"msg"`
+		RunID    string `json:"run_id"`
+		Included int    `json:"included"`
+		Dropped  int    `json:"dropped"`
+	}
+	found := false
+	for line := range bytes.SplitSeq(bytes.TrimSpace(logs.Bytes()), []byte("\n")) {
+		if err := json.Unmarshal(line, &record); err == nil && record.Msg == daemon.RecordPlanningPromptBudget {
+			found = true
+			break
+		}
+	}
+	if !found || record.Dropped == 0 || record.Included+record.Dropped != largeSkillCount || record.RunID == "" {
+		t.Fatalf("run.prompt_budget record = %+v (found %t)", record, found)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/schemas"
 )
@@ -182,5 +183,31 @@ func TestBuildPlanValidationFeedbackPromptPreservesOriginalTask(t *testing.T) {
 		if got != reference.Feedback[index] {
 			t.Errorf("feedback %d\n got  %s\n want %s", index, got, reference.Feedback[index])
 		}
+	}
+}
+
+// TestFitPlanValidationFeedback bounds the retry prompt by bytes and keeps valid UTF-8.
+func TestFitPlanValidationFeedback(t *testing.T) {
+	const task, message = "Plan the task.", "invalid plan JSON"
+	fitting, err := FitPlanValidationFeedback(task, message, "not a plan", 1<<20)
+	if err != nil || fitting != BuildPlanValidationFeedbackPrompt(task, message, "not a plan") {
+		t.Fatalf("fitting feedback = %q, %v", fitting, err)
+	}
+	content := strings.Repeat("ü", 4000)
+	empty := BuildPlanValidationFeedbackPrompt(task, message, "")
+	limit := len(empty) + len(PlanFeedbackTruncatedMarker) + 1001
+	cut, err := FitPlanValidationFeedback(task, message, content, limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cut) > limit || !utf8.ValidString(cut) || !strings.Contains(cut, "ü"+PlanFeedbackTruncatedMarker) {
+		t.Fatalf("cut feedback has %d bytes for limit %d, valid %t", len(cut), limit, utf8.ValidString(cut))
+	}
+	if !strings.HasPrefix(cut, task) {
+		t.Fatal("the cut feedback lost the original task")
+	}
+	_, err = FitPlanValidationFeedback(task, message, content, len(empty))
+	if !errors.Is(err, ErrPlanFeedbackTooLarge) {
+		t.Fatalf("too small a bound = %v, want ErrPlanFeedbackTooLarge", err)
 	}
 }

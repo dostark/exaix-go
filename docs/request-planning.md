@@ -77,8 +77,10 @@ A local request is planned with `internal` classification. A bound portal reques
 
 The daemon parks a request with a missing or stale portal binding before it starts a planning attempt.
 
+The planning prompt is sized with the resolved `[budget_enforcement]` policy, or the `[budget]` cost target, and the o200k tokenizer. Enforcement is on by default. When the prompt exceeds the budget, ordinary skills are dropped first, and the daemon logs `run.prompt_budget` with the included and dropped counts. A prompt that cannot fit fails the run with `prompt_budget_exceeded`. A portal listing is framed by the `Portal Context (SYSTEM CONTROLLED)` block, which names the portal as `portal/<alias>` and never by its host path. A validation retry repeats the task with the rejected reply. A reply that would push the retry prompt over 256 KiB is cut and marked `[rejected reply truncated]`.
+
 ## Skipped gates and refusals
 
 Request analysis, the quality gate and planning tools are skipped in this phase and journal `request.analysis.skipped`, `request.quality_gate.skipped` and `planning.tools.skipped`.
 
-Common refusal reasons: `flow_unsupported`, `request_empty`, `request_too_large`, `frontmatter_invalid`, `missing_trace_id`, `portal_binding_missing`, `symlink_refused`, `duplicate_ingress`, `planning_unavailable`, `plan_image_invalid`, `plan_validation_failed`, `backend_unqualified`, `budget_exceeded`, `classification_exceeds_destination`.
+Common refusal reasons: `flow_unsupported`, `request_empty`, `request_too_large`, `frontmatter_invalid`, `missing_trace_id`, `portal_binding_missing`, `symlink_refused`, `duplicate_ingress`, `planning_unavailable`, `plan_image_invalid`, `plan_validation_failed`, `prompt_budget_exceeded`, `backend_unqualified`, `budget_exceeded`, `classification_exceeds_destination`.

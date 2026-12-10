@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -164,15 +165,24 @@ func assertRetrySucceeds(t *testing.T) {
 }
 
 func assertRetryExhausts(t *testing.T) {
+	oversized := strings.Repeat("x", leaf.MaxPlanningPromptBytes)
 	h := newRetryHarness(t,
-		completedReply("not a plan"), completedReply("still not a plan"), completedReply("bad again"))
+		completedReply("not a plan"), completedReply(oversized), completedReply("bad again"))
 	if err := h.cont.ContinueAdmitted(t.Context(), retryAdmitted(t)); err != nil {
 		t.Fatal(err)
 	}
 	if h.attempts.count() != 3 {
 		t.Fatalf("attempts = %d, want 3", h.attempts.count())
 	}
+	for index, prompt := range h.attempts.prompts {
+		if len(prompt) > leaf.MaxPlanningPromptBytes {
+			t.Fatalf("prompt %d has %d bytes, above the planner bound", index, len(prompt))
+		}
+	}
 	actions := h.journal.actions()
+	if got := countAction(actions, daemon.EventPlanValidationRetry); got != 2 {
+		t.Fatalf("retry rows = %d, want 2 for two resubmissions", got)
+	}
 	for _, want := range []string{daemon.EventPlanValidationFailed, daemon.EventRequestFailed} {
 		if countAction(actions, want) != 1 {
 			t.Fatalf("missing %s in %v", want, actions)

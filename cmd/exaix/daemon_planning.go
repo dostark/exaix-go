@@ -21,6 +21,8 @@ import (
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/platform/journalstore"
+	"github.com/dostark/exaix-go/internal/platform/tokenizer"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 const (
@@ -96,6 +98,7 @@ func openDaemonPlanning(
 		return daemonPlanning{close: func() {}}, err
 	}
 	planAttempts := daemonPlanAttempts{coordinator: coordinator}
+	budgetPolicy, promptTokenizer := planningPromptSettings(startup.Config)
 	runs := func(runID leaf.RunID) (*l1.RunDirectory, error) {
 		return l1.NewRunDirectory(string(runID), runRoot)
 	}
@@ -105,7 +108,8 @@ func openDaemonPlanning(
 		Bindings: store, BindingChecker: submitter,
 		PortalContext: daemonPortalContext{broker: portal.broker, uid: ownerUID},
 		Image:         image, Model: startup.Config.Agents.DefaultModel,
-		ContextWindow:          daemon.DefaultPlanningContextWindowTokens,
+		ContextWindow: daemon.DefaultPlanningContextWindowTokens,
+		BudgetPolicy:  budgetPolicy, Tokenizer: promptTokenizer,
 		RequestAnalysisEnabled: startup.Config.RequestAnalysis.Enabled,
 		QualityGateEnabled:     startup.Config.QualityGate.Enabled,
 		PlanningToolsEnabled:   startup.Config.Planning.ToolsEnabled,
@@ -278,6 +282,23 @@ func (r daemonPlanSkills) LoadSkills(
 	}
 	matched.TotalAvailable = int64(len(matched.Matched))
 	return matched, nil
+}
+
+// planningPromptSettings resolves the prompt-budget policy of the startup config and the planning tokenizer.
+// A config without [budget_enforcement] keeps the kept defaults: enforcement on for cloud and local models.
+// The persisted override store is not wired in this phase, so the override reader is nil.
+func planningPromptSettings(cfg schemas.Config) (l0.PromptBudgetPolicy, l0.Tokenizer) {
+	effective := l1.ResolveEffectiveBudgetPolicy(cfg, nil)
+	policy := l0.PromptBudgetPolicy{Cloud: effective.Cloud, Local: effective.Local}
+	if effective.Enabled.IsSet() {
+		enabled := effective.Enabled.Value
+		policy.Enabled = &enabled
+	}
+	if effective.CostTargetTokens.IsSet() {
+		target := int64(effective.CostTargetTokens.Value)
+		policy.CostTargetTokens = &target
+	}
+	return policy, tokenizer.NewO200k()
 }
 
 // daemonRequestFiles reads watched requests and writes plan views below two scoped roots.

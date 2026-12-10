@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 
@@ -170,4 +171,28 @@ func assertParkedRecord(t *testing.T, logs []byte, reason, refusal string) {
 		return
 	}
 	t.Fatalf("no run.parked record in %s", logs)
+}
+
+// TestPortalPromptUsesContextBlock frames the broker listing with the kept portal context block. The block names
+// the logical portal root and no host path.
+func TestPortalPromptUsesContextBlock(t *testing.T) {
+	portal := &flippingPortal{}
+	h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+		cfg.Bindings, cfg.BindingChecker, cfg.PortalContext = portal, portal, portal
+	}, completedReply(validPlanReply))
+	if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
+		t.Fatal(err)
+	}
+	if h.attempts.count() != 1 {
+		t.Fatalf("attempts = %d, want 1", h.attempts.count())
+	}
+	prompt := h.attempts.prompts[0]
+	for _, want := range []string{
+		"## Portal Context (SYSTEM CONTROLLED)", "Portal Alias: docs", "Portal Root: portal/docs",
+		"### File List:\nREADME.md", "Required Actions:",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("the prompt lacks %q", want)
+		}
+	}
 }
