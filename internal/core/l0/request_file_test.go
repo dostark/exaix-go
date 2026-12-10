@@ -281,11 +281,23 @@ func TestResolveSubjectFollowsJavaScriptLength(t *testing.T) {
 			"Deploy the new release candidate to staging and verify ab🚀…",
 		},
 		{strings.Repeat("a", 59) + "🚀tail", strings.Repeat("a", 59) + "…"},
+		{"\ufeffFix the bug", "Fix the bug"},
+		{"\u0085Fix the bug", "\u0085Fix the bug"},
+		{"Fix the bug\ufeff", "Fix the bug"},
 	}
 	for _, test := range cases {
 		got := ResolveSubject("", test.description)
 		if got != test.want || !utf8.ValidString(got) {
 			t.Errorf("ResolveSubject(%q) = %q, want %q", test.description, got, test.want)
+		}
+	}
+	explicit := []struct{ subject, want string }{
+		{"\ufeffSubject\ufeff", "Subject"},
+		{" \u0085Subject", "\u0085Subject"},
+	}
+	for _, test := range explicit {
+		if got := ResolveSubject(test.subject, "ignored"); got != test.want {
+			t.Errorf("ResolveSubject(%q, ...) = %q, want %q", test.subject, got, test.want)
 		}
 	}
 }

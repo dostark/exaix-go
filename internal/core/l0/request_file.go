@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -119,8 +118,8 @@ func validRequestPriority(priority string) bool {
 
 // ResolveSubject returns the explicit subject, or a bounded fallback from the first non-empty line.
 func ResolveSubject(explicit, description string) string {
-	if strings.TrimSpace(explicit) != "" {
-		return strings.TrimSpace(explicit)
+	if jsTrim(explicit) != "" {
+		return jsTrim(explicit)
 	}
 	return extractFallbackSubject(description, defaultSubjectMaxLength)
 }
@@ -134,12 +133,12 @@ func extractFallbackSubject(text string, maxLength int) string {
 	}
 	firstLine := ""
 	for line := range strings.SplitSeq(text, "\n") {
-		if strings.TrimSpace(line) != "" {
+		if jsTrim(line) != "" {
 			firstLine = line
 			break
 		}
 	}
-	cleaned := strings.TrimSpace(strings.TrimLeftFunc(firstLine, isSubjectLeader))
+	cleaned := jsTrim(strings.TrimLeftFunc(firstLine, isSubjectLeader))
 	units := utf16.Encode([]rune(cleaned))
 	if len(units) <= maxLength {
 		return cleaned
@@ -153,16 +152,16 @@ func extractFallbackSubject(text string, maxLength int) string {
 
 // isSubjectLeader matches the characters that the frozen helper strips from the start of a subject.
 func isSubjectLeader(r rune) bool {
-	return unicode.IsSpace(r) || strings.ContainsRune(subjectLeaderMarks, r) || ('0' <= r && r <= '9')
+	return isJSWhitespace(r) || strings.ContainsRune(subjectLeaderMarks, r) || ('0' <= r && r <= '9')
 }
 
 // trimTrailingWord removes the last whitespace run and the partial word after it, as /\s+\S*$/ does.
 func trimTrailingWord(text string) string {
-	last := strings.LastIndexFunc(text, unicode.IsSpace)
+	last := strings.LastIndexFunc(text, isJSWhitespace)
 	if last < 0 {
 		return text
 	}
-	kept := strings.LastIndexFunc(text[:last], func(r rune) bool { return !unicode.IsSpace(r) })
+	kept := strings.LastIndexFunc(text[:last], func(r rune) bool { return !isJSWhitespace(r) })
 	if kept < 0 {
 		return ""
 	}
