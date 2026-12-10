@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -62,6 +63,16 @@ func TestDecodeScenarioGoBounds(t *testing.T) {
 	scenario, err := DecodeScenario([]byte(withDriver))
 	if err != nil || scenario.RequiresDriver != "ts-whitebox" {
 		t.Fatalf("requires_driver = %+v, %v", scenario.RequiresDriver, err)
+	}
+	withTimeout := func(seconds int) string {
+		return strings.Replace(minimal, "    args: [\"start\"]\n",
+			"    args: [\"start\"]\n    timeout_sec: "+strconv.Itoa(seconds)+"\n", 1)
+	}
+	if _, err := DecodeScenario([]byte(withTimeout(MaxStepTimeoutSec))); err != nil {
+		t.Errorf("timeout_sec at the limit: %v", err)
+	}
+	if got := decodeCategory(t, withTimeout(MaxStepTimeoutSec+1)); got != CategoryInvalidValue {
+		t.Errorf("timeout_sec above the limit: category = %q, want %q", got, CategoryInvalidValue)
 	}
 	cases := map[string]struct {
 		raw  string

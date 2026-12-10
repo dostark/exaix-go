@@ -82,9 +82,6 @@ func (e *InfrastructureError) Error() string { return e.Reason + ": " + e.Err.Er
 // Unwrap returns the cause.
 func (e *InfrastructureError) Unwrap() error { return e.Err }
 
-// Verdict returns the scenario verdict of the fault.
-func (e *InfrastructureError) Verdict() Verdict { return VerdictInfrastructureFailure }
-
 func infraf(reason, format string, args ...any) error {
 	return &InfrastructureError{Reason: reason, Err: fmt.Errorf(format, args...)}
 }
@@ -126,28 +123,16 @@ type Sandbox struct {
 	logger        *slog.Logger
 }
 
-// Root returns the sandbox root directory.
-func (sb *Sandbox) Root() string { return sb.rootDir }
-
-// WorkspaceRoot returns the workspace that the daemon runs in.
-func (sb *Sandbox) WorkspaceRoot() string { return sb.workspaceRoot }
-
-// ConfigPath returns the seeded exa.config.toml.
-func (sb *Sandbox) ConfigPath() string { return sb.configPath }
-
 // Env returns a copy of the clean environment for the binaries.
 func (sb *Sandbox) Env() []string { return slices.Clone(sb.env) }
 
 // Vars returns a copy of the variables that the sandbox defines.
 func (sb *Sandbox) Vars() map[string]string { return maps.Clone(sb.vars) }
 
-// Portals returns the disposition of each declared portal.
-func (sb *Sandbox) Portals() []PortalStage { return slices.Clone(sb.portals) }
-
 // PrepareSandbox creates a disposable sandbox under opts.WorkDir. It stages Blueprints/, the request fixture and
 // the portals that a cell step names, then seeds exa.config.toml. Inputs are read through os.Root on the export,
 // so a "..", absolute or symlinked path is refused. A failure removes the partial sandbox.
-func PrepareSandbox(_ context.Context, opts SandboxOptions) (*Sandbox, error) {
+func PrepareSandbox(ctx context.Context, opts SandboxOptions) (*Sandbox, error) {
 	if opts.PlanningImage == "" {
 		return nil, infraf(ReasonPlanningImageMissing, "scenario %s has no planning image", opts.Scenario.ID)
 	}
@@ -160,7 +145,7 @@ func PrepareSandbox(_ context.Context, opts SandboxOptions) (*Sandbox, error) {
 	if err != nil {
 		return nil, infraf(ReasonSandboxSetupFailed, "create sandbox: %w", err)
 	}
-	sb, err := stageSandbox(export, rootDir, opts)
+	sb, err := stageSandbox(ctx, export, rootDir, opts)
 	if err != nil {
 		_ = os.RemoveAll(rootDir)
 		return nil, err
@@ -175,7 +160,7 @@ func PrepareSandbox(_ context.Context, opts SandboxOptions) (*Sandbox, error) {
 	return sb, nil
 }
 
-func stageSandbox(export *os.Root, rootDir string, opts SandboxOptions) (*Sandbox, error) {
+func stageSandbox(ctx context.Context, export *os.Root, rootDir string, opts SandboxOptions) (*Sandbox, error) {
 	sb := &Sandbox{
 		rootDir:       rootDir,
 		workspaceRoot: filepath.Join(rootDir, sandboxWorkspace),
@@ -196,13 +181,13 @@ func stageSandbox(export *os.Root, rootDir string, opts SandboxOptions) (*Sandbo
 			return nil, infraf(ReasonSandboxSetupFailed, "create %s: %w", dir, err)
 		}
 	}
-	if err := copyTree(export, blueprintsDir, root, path.Join(sandboxWorkspace, blueprintsDir)); err != nil {
+	if err := copyTree(ctx, export, blueprintsDir, root, path.Join(sandboxWorkspace, blueprintsDir)); err != nil {
 		return nil, err
 	}
-	if err := stageFixture(export, root, sb, opts.Scenario.RequestFixture); err != nil {
+	if err := stageFixture(ctx, export, root, sb, opts.Scenario.RequestFixture); err != nil {
 		return nil, err
 	}
-	if err := stagePortals(export, root, sb, opts); err != nil {
+	if err := stagePortals(ctx, export, root, sb, opts); err != nil {
 		return nil, err
 	}
 	if err := seedConfig(export, root, sb, opts); err != nil {
@@ -232,7 +217,7 @@ func exportPath(export *os.Root, name string) (string, error) {
 	return clean, nil
 }
 
-func stageFixture(export, root *os.Root, sb *Sandbox, fixture string) error {
+func stageFixture(ctx context.Context, export, root *os.Root, sb *Sandbox, fixture string) error {
 	if fixture == "" {
 		return nil
 	}
@@ -241,7 +226,7 @@ func stageFixture(export, root *os.Root, sb *Sandbox, fixture string) error {
 		return err
 	}
 	target := path.Join(sandboxInputsDir, name)
-	if err := copyFile(export, name, root, target); err != nil {
+	if err := copyFile(ctx, export, name, root, target); err != nil {
 		return err
 	}
 	sb.vars[varRequestFixture] = filepath.Join(sb.rootDir, filepath.FromSlash(target))
@@ -249,7 +234,7 @@ func stageFixture(export, root *os.Root, sb *Sandbox, fixture string) error {
 }
 
 // copyTree copies the regular files under source in the export into target in the sandbox.
-func copyTree(export *os.Root, source string, root *os.Root, target string) error {
+func copyTree(ctx context.Context, export *os.Root, source string, root *os.Root, target string) error {
 	name, err := exportPath(export, source)
 	if err != nil {
 		return err
@@ -270,11 +255,15 @@ func copyTree(export *os.Root, source string, root *os.Root, target string) erro
 		case !entry.Type().IsRegular():
 			return infraf(ReasonSandboxPathRejected, "%s is not a regular file", current)
 		}
-		return copyFile(export, current, root, destination)
+		return copyFile(ctx, export, current, root, destination)
 	})
 }
 
-func copyFile(export *os.Root, source string, root *os.Root, target string) error {
+// copyFile copies one export file into the sandbox. An ended context stops the staging before the copy.
+func copyFile(ctx context.Context, export *os.Root, source string, root *os.Root, target string) error {
+	if err := ctx.Err(); err != nil {
+		return infraf(InfraInterrupted, "stage %s: %w", source, err)
+	}
 	raw, err := export.ReadFile(source)
 	if err != nil {
 		return infraf(ReasonSandboxSetupFailed, "read %s: %w", source, err)
@@ -289,7 +278,7 @@ func copyFile(export *os.Root, source string, root *os.Root, target string) erro
 }
 
 // stagePortals copies each declared portal that a cell step names into the sandbox. Others are declared_unused.
-func stagePortals(export, root *os.Root, sb *Sandbox, opts SandboxOptions) error {
+func stagePortals(ctx context.Context, export, root *os.Root, sb *Sandbox, opts SandboxOptions) error {
 	steps := StepsForCell(opts.Scenario.Steps, opts.Cell)
 	for _, portal := range opts.Scenario.Portals {
 		namesAlias := func(step ScenarioStep) bool { return slices.Contains(step.Args, portal.Alias) }
@@ -304,7 +293,7 @@ func stagePortals(export, root *os.Root, sb *Sandbox, opts SandboxOptions) error
 			return infraf(ReasonSandboxPathRejected, "portal alias %q is not one path segment", portal.Alias)
 		}
 		target := path.Join(sandboxPortalsDir, portal.Alias)
-		if err := copyTree(export, ExpandVars(portal.SourcePath, sb.vars), root, target); err != nil {
+		if err := copyTree(ctx, export, ExpandVars(portal.SourcePath, sb.vars), root, target); err != nil {
 			return err
 		}
 		staged := filepath.Join(sb.rootDir, filepath.FromSlash(target))

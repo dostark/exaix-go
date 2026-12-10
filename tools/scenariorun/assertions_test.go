@@ -63,7 +63,7 @@ type scoringFixture struct {
 func writeWorkspaceFiles(t *testing.T, sb *Sandbox, files map[string]string) {
 	t.Helper()
 	for name, text := range files {
-		if err := writeFileAt(sb.WorkspaceRoot(), name, text); err != nil {
+		if err := writeFileAt(sb.workspaceRoot, name, text); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -150,7 +150,7 @@ func TestCriterionPathsStayInSandbox(t *testing.T) {
 	if err := writeFileAt(outsideDir, "secret.md", "---\ntrace_id: leaked\n---\n"); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, filepath.Join(sb.WorkspaceRoot(), "link.md")); err != nil {
+	if err := os.Symlink(outside, filepath.Join(sb.workspaceRoot, "link.md")); err != nil {
 		t.Fatal(err)
 	}
 	cases := map[string]string{

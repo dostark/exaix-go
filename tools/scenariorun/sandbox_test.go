@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -116,7 +117,7 @@ func sandboxOptions(t *testing.T, pack string, scenario ScenarioFile, logs *byte
 
 func readSeededConfig(t *testing.T, sb *Sandbox) map[string]any {
 	t.Helper()
-	raw, err := os.ReadFile(sb.ConfigPath())
+	raw, err := os.ReadFile(sb.configPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +208,7 @@ func TestPrepareSandboxSeedsConfigAndRejectsTraversal(t *testing.T) {
 		{[]string{"rate_limiting", "max_cost_per_day"}, 2.5},
 		{[]string{"ai", "provider"}, "mock"},
 		{[]string{"ai", "mock", "strategy"}, "recorded"},
-		{[]string{"memory", "root_hint"}, sb.WorkspaceRoot() + "/memory"},
+		{[]string{"memory", "root_hint"}, sb.workspaceRoot + "/memory"},
 		{[]string{"system", "root"}, "."},
 	}
 	for _, check := range checks {
@@ -239,7 +240,7 @@ func TestPrepareSandboxSeedsConfigAndRejectsTraversal(t *testing.T) {
 
 func assertSeededFiles(t *testing.T, sb *Sandbox) {
 	t.Helper()
-	agent, err := os.ReadFile(filepath.Join(sb.WorkspaceRoot(), filepath.FromSlash(testAgentPath)))
+	agent, err := os.ReadFile(filepath.Join(sb.workspaceRoot, filepath.FromSlash(testAgentPath)))
 	if err != nil || string(agent) != testAgentText {
 		t.Errorf("staged Blueprint = %q, %v", agent, err)
 	}
@@ -248,12 +249,12 @@ func assertSeededFiles(t *testing.T, sb *Sandbox) {
 		t.Errorf("staged fixture = %q, %v", fixture, err)
 	}
 	for name, path := range map[string]string{
-		"config": sb.ConfigPath(), "workspace": sb.WorkspaceRoot(), varRequestFixture: sb.Vars()[varRequestFixture],
+		"config": sb.configPath, "workspace": sb.workspaceRoot, varRequestFixture: sb.Vars()[varRequestFixture],
 		varRepoRoot: sb.Vars()[varRepoRoot],
 	} {
-		assertUnder(t, sb.Root(), path, name)
+		assertUnder(t, sb.rootDir, path, name)
 	}
-	if sb.Vars()[varWorkspaceRoot] != sb.WorkspaceRoot() || sb.Vars()[varCellProvider] != "mock" {
+	if sb.Vars()[varWorkspaceRoot] != sb.workspaceRoot || sb.Vars()[varCellProvider] != "mock" {
 		t.Errorf("sandbox vars = %v", sb.Vars())
 	}
 }
@@ -297,7 +298,7 @@ func testSandboxRejections(t *testing.T) {
 			opts := sandboxOptions(t, pack, decodeTestScenario(t, tc.scenario), &logs)
 			sb, err := PrepareSandbox(t.Context(), opts)
 			if err == nil {
-				t.Fatalf("PrepareSandbox accepted %s at %s", tc.name, sb.Root())
+				t.Fatalf("PrepareSandbox accepted %s at %s", tc.name, sb.rootDir)
 			}
 			if reason := rejectedReason(t, err); reason != ReasonSandboxPathRejected {
 				t.Errorf("reason = %q, want %q (%v)", reason, ReasonSandboxPathRejected, err)
@@ -431,11 +432,10 @@ func TestPrepareSandboxSeedsPlanningImage(t *testing.T) {
 		opts.PlanningImage = ""
 		sb, err := PrepareSandbox(t.Context(), opts)
 		if err == nil {
-			t.Fatalf("PrepareSandbox prepared %s without an image", sb.Root())
+			t.Fatalf("PrepareSandbox prepared %s without an image", sb.rootDir)
 		}
 		var infra *InfrastructureError
-		if !errors.As(err, &infra) || infra.Reason != ReasonPlanningImageMissing ||
-			infra.Verdict() != VerdictInfrastructureFailure {
+		if !errors.As(err, &infra) || infra.Reason != ReasonPlanningImageMissing {
 			t.Errorf("error = %#v, want %s", err, ReasonPlanningImageMissing)
 		}
 		assertEmptyDir(t, opts.WorkDir)
@@ -463,7 +463,7 @@ func TestSeedConfigRefusesWorkspaceEscape(t *testing.T) {
 			opts := sandboxOptions(t, writePack(t, basePack()), scenario, &logs)
 			sb, err := PrepareSandbox(t.Context(), opts)
 			if err == nil {
-				t.Fatalf("PrepareSandbox accepted %s = %q at %s", tc.key, tc.value, sb.Root())
+				t.Fatalf("PrepareSandbox accepted %s = %q at %s", tc.key, tc.value, sb.rootDir)
 			}
 			infra, ok := errors.AsType[*InfrastructureError](err)
 			if !ok || infra.Reason != ReasonSandboxPathRejected || !strings.Contains(err.Error(), tc.key) {
@@ -489,6 +489,22 @@ func TestSeedConfigRefusesWorkspaceEscape(t *testing.T) {
 			t.Errorf("system.root = %#v, want the cell value %q", got, ".")
 		}
 	})
+}
+
+func TestPrepareSandboxStopsOnCancelledContext(t *testing.T) {
+	scenario := decodeTestScenario(t, scenarioYAML(testFixture, "[]", "", defaultSubmitArgs()))
+	var logs bytes.Buffer
+	opts := sandboxOptions(t, writePack(t, basePack()), scenario, &logs)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	sb, err := PrepareSandbox(ctx, opts)
+	if err == nil {
+		t.Fatalf("PrepareSandbox staged %s under a cancelled context", sb.rootDir)
+	}
+	if infra, ok := errors.AsType[*InfrastructureError](err); !ok || infra.Reason != InfraInterrupted {
+		t.Errorf("error = %v, want %s", err, InfraInterrupted)
+	}
+	assertEmptyDir(t, opts.WorkDir)
 }
 
 func recordedScenario(t *testing.T, id string) (ScenarioFile, smokeCase) {
@@ -517,10 +533,10 @@ func TestUnusedDeclaredPortalIsNotStaged(t *testing.T) {
 		t.Fatalf("PrepareSandbox: %v", err)
 	}
 	want := []PortalStage{{Alias: "portal-exaix", Disposition: PortalDeclaredUnused}}
-	if got := sb.Portals(); !slices.Equal(got, want) {
+	if got := sb.portals; !slices.Equal(got, want) {
 		t.Errorf("portals = %#v, want %#v", got, want)
 	}
-	if _, err := os.Stat(filepath.Join(sb.Root(), sandboxPortalsDir)); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(sb.rootDir, sandboxPortalsDir)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a portal directory was staged: %v", err)
 	}
 	assertEmptyDir(t, sb.Vars()[varRepoRoot])
@@ -591,11 +607,11 @@ func TestStandalonePackCannotResolveParentSource(t *testing.T) {
 			t.Errorf("$%s=%q names the parent checkout", name, value)
 		}
 	}
-	stages := sb.Portals()
+	stages := sb.portals
 	if len(stages) != 1 || stages[0].Disposition != PortalStaged {
 		t.Fatalf("portals = %#v, want one staged portal", stages)
 	}
-	assertUnder(t, sb.Root(), stages[0].Path, "portal")
+	assertUnder(t, sb.rootDir, stages[0].Path, "portal")
 	staged, err := os.ReadFile(filepath.Join(stages[0].Path, "README.md"))
 	if err != nil || string(staged) != files[testPortalFile] {
 		t.Errorf("staged portal file = %q, %v", staged, err)

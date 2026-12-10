@@ -19,6 +19,9 @@ const MaxScenarioYAMLBytes = 1 << 20
 // MaxWorkspaceConfigKeys bounds the dotted-key overrides of one scenario.
 const MaxWorkspaceConfigKeys = 50
 
+// MaxStepTimeoutSec bounds the timeout_sec of one step, one hour.
+const MaxStepTimeoutSec = 3600
+
 const maxWorkspaceConfigItems = 100
 
 // Decode error categories. The reference records the same names for its rejected cases.
@@ -271,6 +274,7 @@ func validateScenario(scenario ScenarioFile, tree map[string]any) error {
 		func() error { return validateMatrix(tree[fieldMatrix]) },
 		func() error { return validateWorkspaceConfig(scenario.WorkspaceConfig) },
 		func() error { return validateStepIDs(scenario.Steps) },
+		func() error { return validateStepTimeouts(scenario.Steps) },
 	}
 	for _, check := range checks {
 		if err := check(); err != nil {
@@ -436,6 +440,17 @@ func validateStepIDs(steps []ScenarioStep) error {
 			return rejectf(CategoryDuplicateStepID, fmt.Sprintf("steps[%d].id", index), "duplicate step id %q", step.ID)
 		}
 		seen[step.ID] = true
+	}
+	return nil
+}
+
+// validateStepTimeouts refuses a timeout_sec above MaxStepTimeoutSec.
+func validateStepTimeouts(steps []ScenarioStep) error {
+	for index, step := range steps {
+		if step.TimeoutSec > MaxStepTimeoutSec {
+			return rejectf(CategoryInvalidValue, fmt.Sprintf("steps[%d].timeout_sec", index), "at most %d seconds",
+				MaxStepTimeoutSec)
+		}
 	}
 	return nil
 }

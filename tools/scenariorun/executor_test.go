@@ -106,7 +106,7 @@ func TestExecuteExactlAndFileSteps(t *testing.T) {
 		"FAKE_STDOUT": "hello $WORKSPACE_ROOT", "FAKE_EXIT": "3", "FAKE_STDERR": "warn",
 	}))
 	assertObservation(t, ran, 3, "")
-	if ran.Stdout != "hello "+sb.WorkspaceRoot() || ran.Stderr != "warn" {
+	if ran.Stdout != "hello "+sb.workspaceRoot || ran.Stderr != "warn" {
 		t.Errorf("exactl output = %q / %q", ran.Stdout, ran.Stderr)
 	}
 	steps := stepsOf(t, `  - id: "write"
@@ -139,7 +139,7 @@ func TestExecuteExactlAndFileSteps(t *testing.T) {
 	for _, step := range steps {
 		assertObservation(t, executor.Execute(ctx, step), 0, "")
 	}
-	planPath := filepath.Join(sb.WorkspaceRoot(), filepath.FromSlash(planFile))
+	planPath := filepath.Join(sb.workspaceRoot, filepath.FromSlash(planFile))
 	if _, err := os.Stat(planPath); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("remove-files left the plan: %v", err)
 	}
@@ -180,7 +180,7 @@ func assertStepRecord(t *testing.T, logs *bytes.Buffer, stepID, status string) {
 // appendEvents writes events to the sandbox journal, creating it on first use.
 func appendEvents(t *testing.T, sb *Sandbox, inputs ...l1.JournalInput) {
 	t.Helper()
-	path := filepath.Join(sb.WorkspaceRoot(), defaultRuntimeDir, journalFile)
+	path := filepath.Join(sb.workspaceRoot, defaultRuntimeDir, journalFile)
 	if err := os.MkdirAll(filepath.Dir(path), dirMode); err != nil {
 		t.Fatal(err)
 	}
@@ -248,10 +248,10 @@ func TestExecutorRefusesSandboxEscape(t *testing.T) {
 	if err := os.WriteFile(victim, []byte("keep\n"), fileMode); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, filepath.Join(sb.WorkspaceRoot(), "link")); err != nil {
+	if err := os.Symlink(outside, filepath.Join(sb.workspaceRoot, "link")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(victim, filepath.Join(sb.WorkspaceRoot(), "victim_plan.md")); err != nil {
+	if err := os.Symlink(victim, filepath.Join(sb.workspaceRoot, "victim_plan.md")); err != nil {
 		t.Fatal(err)
 	}
 	escape := filepath.Join("..", "..", filepath.Base(outside), "victim.md")

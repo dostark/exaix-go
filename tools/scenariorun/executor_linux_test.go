@@ -231,10 +231,10 @@ func TestCleanupStopsDaemonAfterMidScenarioFailure(t *testing.T) {
 	t.Cleanup(func() { _ = sb.Cleanup(context.Background()) })
 	started := executor.Execute(t.Context(), fakeExactlStep("start-daemon", "daemon", []string{"start"}, nil))
 	if started.ExitCode != 0 || !strings.Contains(started.Stdout, "daemon.started") {
-		daemonLog, _ := os.ReadFile(filepath.Join(sb.WorkspaceRoot(), defaultRuntimeDir, "daemon.log"))
+		daemonLog, _ := os.ReadFile(filepath.Join(sb.workspaceRoot, defaultRuntimeDir, "daemon.log"))
 		t.Fatalf("daemon start = %+v\ndaemon.log:\n%s", started, daemonLog)
 	}
-	lock, err := os.Open(filepath.Join(sb.WorkspaceRoot(), defaultRuntimeDir, "daemon.lock"))
+	lock, err := os.Open(filepath.Join(sb.workspaceRoot, defaultRuntimeDir, "daemon.lock"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +252,7 @@ func TestCleanupStopsDaemonAfterMidScenarioFailure(t *testing.T) {
 	if lockHeld(t, lock) {
 		t.Error("daemon.lock is still held after Cleanup")
 	}
-	if _, statErr := os.Stat(sb.Root()); !errors.Is(statErr, os.ErrNotExist) {
+	if _, statErr := os.Stat(sb.rootDir); !errors.Is(statErr, os.ErrNotExist) {
 		t.Errorf("Cleanup left the sandbox: %v", statErr)
 	}
 }

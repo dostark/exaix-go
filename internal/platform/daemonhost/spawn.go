@@ -38,5 +38,5 @@ type SpawnedDaemon struct {
 	exitErr error
 }
 
-// ExitError returns the child's wait result. It is valid once Exited is closed.
-func (s *SpawnedDaemon) ExitError() error { return s.exitErr }
+// exitError returns the child's wait result. It is valid once Exited is closed.
+func (s *SpawnedDaemon) exitError() error { return s.exitErr }

@@ -59,7 +59,7 @@ func TestSpawnDetachedReportsEarlyExitAndLogFile(t *testing.T) {
 	root := t.TempDir()
 	spawned := spawnStub(t, root, earlyExitStub)
 	<-spawned.Exited
-	exitErr, ok := errors.AsType[*exec.ExitError](spawned.ExitError())
+	exitErr, ok := errors.AsType[*exec.ExitError](spawned.exitError())
 	if !ok || exitErr.ExitCode() != 3 {
 		t.Fatalf("Exited delivered %v, want exit status 3", exitErr)
 	}

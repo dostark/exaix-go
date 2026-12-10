@@ -158,10 +158,10 @@ The runner executes seven step types. Each step runs inside the sandbox; no step
 Every step also accepts `id`, `type`, `name`, `cells`, `input_criteria`, `output_criteria`, `continue_on_failure`,
 `expect_failure`, `step_weight`, `step_pass_threshold` and `timeout_sec`. The decoder accepts any other step field,
 but the runner refuses to run it: the step fails its infrastructure with `step_field_unsupported`, so no field is
-silently ignored. A waiting step stops after `timeout_sec` seconds, 120 by default. A `wait-for-file` timeout is
-`step_timeout`; a `file-contains` timeout fails the step. Each output stream of an `exactl` step is limited to
-4 MiB. With `trace_scoped: true`, a `journal-assert` step counts only events of the request that the scenario
-created.
+silently ignored. A waiting step stops after `timeout_sec` seconds, 120 by default; the decoder refuses a value above
+3600 with `invalid_value`. A `wait-for-file` timeout is `step_timeout`; a `file-contains` timeout fails the step.
+Each output stream of an `exactl` step is limited to 4 MiB. With `trace_scoped: true`, a `journal-assert` step counts
+only events of the request that the scenario created.
 
 Arguments, paths, file content and `env` values can use these variables:
 
@@ -245,6 +245,9 @@ The runner reads the pack and the sandbox through confined roots. A `..` path, a
 and a symbolic link fail with `sandbox_path_rejected`. With `--export-manifest`, the pack must hold exactly the
 listed files with their SHA-256 digests and match the manifest's `export_sha256`. An executable file or a `.ts`,
 `.js` or `.sh` file fails the check.
+
+An interruption while the sandbox is being staged stops the copy before the next file; the scenario is
+`infrastructure_failure` with `interrupted`, and the partial sandbox is removed.
 
 After the last step, after a failure and after an interruption, the runner runs `exactl daemon stop` when the
 scenario started a daemon, then removes the directory. A failed stop keeps the directory, and the verdict is
