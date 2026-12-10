@@ -686,10 +686,10 @@ func (c *PlanContinuation) writeView(
 	if err != nil {
 		return err
 	}
+	// The view keeps the originating request subject and never the subject the model wrote, as the frozen
+	// PlanWriter does. A request without a subject gives a view without one.
 	subject := ""
-	if state.plan.Subject.IsSet() {
-		subject = state.plan.Subject.Value
-	} else if state.parsed.Frontmatter.Subject != nil {
+	if state.parsed.Frontmatter.Subject != nil {
 		subject = *state.parsed.Frontmatter.Subject
 	}
 	targetBranch := state.run.WorkingBranch

@@ -160,8 +160,12 @@ func TestRequestCreateToPlanViewMockPattern(t *testing.T) {
 	created := d.createRequest(t, "Implement the login page with tests.", leaf.DefaultAgentRole)
 	d.waitPlanned(t)
 	view := d.planView(t, created.RequestID)
+	// The frontmatter subject is the request subject; the heading is the plan's own title.
+	if created.Subject == "" {
+		t.Fatalf("the receipt has no subject: %+v", created)
+	}
 	for _, want := range []string{
-		"agent_role: " + leaf.DefaultAgentRole, "subject: Implementation Plan",
+		"agent_role: " + leaf.DefaultAgentRole, "subject: " + created.Subject, "# Implementation Plan",
 		"trace_id: " + created.TraceID, "## Execution Steps", "## Step 1",
 	} {
 		if !strings.Contains(view, want) {

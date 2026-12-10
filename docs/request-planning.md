@@ -30,16 +30,17 @@ portal: docs
 Implement the login page with tests.
 ```
 
-The plan view is a projection, never authoritative state:
+The plan view is a projection, never authoritative state. Its `subject` is always the request subject; the
+heading is the plan's own title:
 
 ```markdown
 ---
-trace_id: "11111111-1111-4111-8111-111111111111"
+trace_id: 11111111-1111-4111-8111-111111111111
 request_id: request-11111111
 status: review
-created_at: "2026-12-09T10:00:00.000Z"
+created_at: '2026-12-09T10:00:00.000Z'
 agent_role: default
-subject: Implementation Plan
+subject: Implement the login page
 ---
 
 # Implementation Plan

@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -223,5 +224,43 @@ func newRecordingAdmissionJournal() *admissionJournal {
 	return &admissionJournal{
 		admitted: map[string]bool{}, skipped: make(chan struct{}, 1),
 		planned: make(chan struct{}, 1), failed: make(chan struct{}, 1),
+	}
+}
+
+// TestPlanViewKeepsRequestSubject writes the request subject into the view frontmatter and ignores the subject
+// the model wrote. A request without a subject gives frontmatter without one. The body heading keeps the plan's
+// own name, as the frozen PlanWriter does.
+func TestPlanViewKeepsRequestSubject(t *testing.T) {
+	reply := `{"subject":"Model subject","description":"Do it.",` +
+		`"steps":[{"step":1,"title":"One","description":"First."}]}`
+	for name, test := range map[string]struct{ request, want string }{
+		"request subject": {
+			request: "---\ntrace_id: " + planningTraceID +
+				"\nagent_role: coder\nsubject: Request subject\n---\n\nDo it.\n",
+			want: "subject: Request subject\n",
+		},
+		"no request subject": {request: retryRequest},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newRetryHarness(t, completedReply(reply))
+			if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, test.request)); err != nil {
+				t.Fatal(err)
+			}
+			<-h.views.seen
+			h.views.mu.Lock()
+			view := string(h.views.data)
+			h.views.mu.Unlock()
+			frontmatter, _, _ := strings.Cut(strings.TrimPrefix(view, "---\n"), "\n---\n")
+			frontmatter += "\n"
+			if strings.Contains(frontmatter, "Model subject") {
+				t.Fatalf("the frontmatter took the model subject:\n%s", frontmatter)
+			}
+			if test.want != "" && !strings.Contains(frontmatter, test.want) {
+				t.Fatalf("the frontmatter lacks %q:\n%s", test.want, frontmatter)
+			}
+			if test.want == "" && strings.Contains(frontmatter, "\nsubject:") {
+				t.Fatalf("the frontmatter has a subject without a request subject:\n%s", frontmatter)
+			}
+		})
 	}
 }

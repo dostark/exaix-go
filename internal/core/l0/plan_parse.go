@@ -299,36 +299,22 @@ func parseTomlAction(body string) (schemas.PlanAction, error) {
 	return action, nil
 }
 
+// parseTomlEnvelope decodes the envelope with the strict JSON decoder and replaces each TOML_BLOCK:N marker
+// in that value tree. Duplicate keys fail, and numbers keep their text until the tree is encoded once and
+// decoded by the same kept plan decoder as a plain JSON reply.
 func parseTomlEnvelope(blocks TomlActionBlocks) (schemas.Plan, error) {
-	var envelope map[string]any
-	if err := json.Unmarshal([]byte(blocks.Envelope), &envelope); err != nil {
+	envelope, err := schemas.DecodeJSON([]byte(blocks.Envelope), schemas.DefaultLimits())
+	if err != nil || envelope.Kind != schemas.KindMap {
 		return schemas.Plan{}, &PlanValidationError{Message: "invalid TOML envelope JSON"}
 	}
-	steps, _ := envelope[planKeySteps].([]any)
-	for _, rawStep := range steps {
-		step, ok := rawStep.(map[string]any)
-		if !ok {
-			continue
+	if steps, ok := envelope.Fields[planKeySteps]; ok && steps.Kind == schemas.KindList {
+		for _, step := range steps.Items {
+			if substituteErr := substituteTomlActions(step, blocks.Actions); substituteErr != nil {
+				return schemas.Plan{}, substituteErr
+			}
 		}
-		marker, ok := step[planKeyActions].(string)
-		if !ok || !strings.HasPrefix(marker, planTomlMarkerPrefix) {
-			continue
-		}
-		number, err := strconv.Atoi(strings.TrimPrefix(marker, planTomlMarkerPrefix))
-		if err != nil {
-			continue
-		}
-		actions, present := blocks.Actions[number]
-		if !present {
-			return schemas.Plan{}, &PlanValidationError{Message: "missing TOML block " + marker}
-		}
-		encoded, err := json.Marshal(actionsPayload(actions))
-		if err != nil {
-			return schemas.Plan{}, &PlanValidationError{Message: "TOML actions cannot be encoded"}
-		}
-		step[planKeyActions] = json.RawMessage(encoded)
 	}
-	encoded, err := json.Marshal(envelope)
+	encoded, err := json.Marshal(semanticValueAny(envelope))
 	if err != nil {
 		return schemas.Plan{}, &PlanValidationError{Message: "envelope cannot be encoded"}
 	}
@@ -339,24 +325,74 @@ func parseTomlEnvelope(blocks TomlActionBlocks) (schemas.Plan, error) {
 	return plan, nil
 }
 
-func actionsPayload(actions []schemas.PlanAction) []map[string]any {
-	payload := make([]map[string]any, len(actions))
-	for index, action := range actions {
-		fields := map[string]any{planKeyTool: action.Tool, planKeyParams: paramsPayload(action.Params)}
-		if action.Description.IsSet() {
-			fields[planKeyDescription] = action.Description.Value
-		}
-		payload[index] = fields
+// substituteTomlActions replaces the marker of one step with its parsed actions. The step map is shared with
+// the envelope tree, so the change is visible to the caller.
+func substituteTomlActions(step schemas.Value, actions map[int][]schemas.PlanAction) error {
+	if step.Kind != schemas.KindMap {
+		return nil
 	}
-	return payload
+	marker := step.Fields[planKeyActions]
+	number, isMarker := tomlMarkerNumber(marker)
+	if !isMarker {
+		return nil
+	}
+	found, present := actions[number]
+	if !present {
+		return &PlanValidationError{Message: "missing TOML block " + marker.Text}
+	}
+	step.Fields[planKeyActions] = actionsValue(found)
+	return nil
 }
 
-func paramsPayload(params map[string]schemas.Value) map[string]any {
-	payload := make(map[string]any, len(params))
-	for key, value := range params {
-		payload[key] = semanticValueAny(value)
+// tomlMarkerNumber returns N for a TOML_BLOCK:N string. Any other value is not a marker and stays unchanged.
+func tomlMarkerNumber(marker schemas.Value) (int, bool) {
+	if marker.Kind != schemas.KindString || !strings.HasPrefix(marker.Text, planTomlMarkerPrefix) {
+		return 0, false
 	}
-	return payload
+	number, err := strconv.Atoi(strings.TrimPrefix(marker.Text, planTomlMarkerPrefix))
+	return number, err == nil
+}
+
+// actionsValue builds the JSON-shaped value of parsed TOML actions. TOML date and time values become strings,
+// which is what the JSON form of the same plan carries.
+func actionsValue(actions []schemas.PlanAction) schemas.Value {
+	items := make([]schemas.Value, len(actions))
+	for index, action := range actions {
+		params := make(map[string]schemas.Value, len(action.Params))
+		for key, value := range action.Params {
+			params[key] = jsonShapedValue(value)
+		}
+		fields := map[string]schemas.Value{
+			planKeyTool:   {Kind: schemas.KindString, Text: action.Tool},
+			planKeyParams: {Kind: schemas.KindMap, Fields: params},
+		}
+		if action.Description.IsSet() {
+			fields[planKeyDescription] = schemas.Value{Kind: schemas.KindString, Text: action.Description.Value}
+		}
+		items[index] = schemas.Value{Kind: schemas.KindMap, Fields: fields}
+	}
+	return schemas.Value{Kind: schemas.KindList, Items: items}
+}
+
+func jsonShapedValue(value schemas.Value) schemas.Value {
+	switch value.Kind {
+	case schemas.KindDatetime, schemas.KindLocalDatetime, schemas.KindDate, schemas.KindTime:
+		return schemas.Value{Kind: schemas.KindString, Text: value.Text}
+	case schemas.KindList:
+		items := make([]schemas.Value, len(value.Items))
+		for index, item := range value.Items {
+			items[index] = jsonShapedValue(item)
+		}
+		return schemas.Value{Kind: schemas.KindList, Items: items}
+	case schemas.KindMap:
+		fields := make(map[string]schemas.Value, len(value.Fields))
+		for key, field := range value.Fields {
+			fields[key] = jsonShapedValue(field)
+		}
+		return schemas.Value{Kind: schemas.KindMap, Fields: fields}
+	default:
+		return value
+	}
 }
 
 func semanticValueAny(value schemas.Value) any {

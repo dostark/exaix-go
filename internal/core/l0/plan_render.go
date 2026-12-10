@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,7 +15,25 @@ import (
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
+// yamlAmbiguousPattern matches the YAML 1.1 null, bool, merge, int and float forms that @std/yaml quotes.
+var yamlAmbiguousPattern = regexp.MustCompile(`^(?:` +
+	`[yYnN~]|yes|Yes|YES|no|No|NO|true|True|TRUE|false|False|FALSE|on|On|ON|off|Off|OFF|null|Null|NULL|<<|` +
+	`[-+]?(?:0b[01_]+|0x[0-9a-fA-F_]+|0[0-7_]+|0|[1-9][0-9_]*)|` +
+	`[-+]?[0-9][0-9_]*(?:\.[0-9_]*)?(?:[eE][-+]?[0-9]+)?|\.[0-9_]+(?:[eE][-+]?[0-9]+)?|` +
+	`[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN)|` +
+	`[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}` +
+	`)$`)
+
 const (
+	// The characters below make @std/yaml quote a frontmatter string.
+	yamlPlainFirstRefused = "-?:,[]{}#&*!|>'\"%@` \t"
+	yamlPlainRefused      = ",[]{}:#"
+	asciiDelete           = 0x7f
+	c1ControlFirst        = 0x80
+	noBreakSpace          = 0xa0
+	lineSeparator         = 0x2028
+	paragraphSeparator    = 0x2029
+
 	planViewStatusLine         = "---"
 	planViewLegend             = "## Execution Steps"
 	planViewStepPrefix         = "## Step "
@@ -122,32 +141,32 @@ func RenderPlanMarkdown(in PlanRenderInput) (filename, markdown string, err erro
 
 func planViewFrontmatter(in PlanRenderInput) string {
 	lines := []string{planViewStatusLine}
-	lines = append(lines, "trace_id: "+in.TraceID, "request_id: "+in.RequestID,
+	lines = append(lines, "trace_id: "+planViewScalar(in.TraceID), "request_id: "+planViewScalar(in.RequestID),
 		"status: "+string(leaf.PlanStatusReview), "created_at: '"+in.CreatedAt.UTC().Format(planSecondsLayout)+"'")
 	if in.AgentRole != "" {
-		lines = append(lines, "agent_role: "+in.AgentRole)
+		lines = append(lines, "agent_role: "+planViewScalar(in.AgentRole))
 	}
 	if in.Model != "" {
-		lines = append(lines, "model: "+in.Model)
+		lines = append(lines, "model: "+planViewScalar(in.Model))
 	}
 	if in.Portal != "" {
-		lines = append(lines, "portal: "+in.Portal)
+		lines = append(lines, "portal: "+planViewScalar(in.Portal))
 	}
 	if in.TargetBranch != "" {
-		lines = append(lines, "target_branch: "+in.TargetBranch)
+		lines = append(lines, "target_branch: "+planViewScalar(in.TargetBranch))
 	}
 	if in.Subject != "" {
-		lines = append(lines, "subject: "+in.Subject)
+		lines = append(lines, "subject: "+planViewScalar(in.Subject))
 	}
 	if in.Usage != nil {
 		lines = append(lines, fmt.Sprintf("input_tokens: %d", in.Usage.InputTokens),
 			fmt.Sprintf("output_tokens: %d", in.Usage.OutputTokens),
 			fmt.Sprintf("total_tokens: %d", in.Usage.TotalTokens))
 		if in.Usage.Provider != "" {
-			lines = append(lines, "token_provider: "+in.Usage.Provider)
+			lines = append(lines, "token_provider: "+planViewScalar(in.Usage.Provider))
 		}
 		if in.Usage.Model != "" {
-			lines = append(lines, "token_model: "+in.Usage.Model)
+			lines = append(lines, "token_model: "+planViewScalar(in.Usage.Model))
 		}
 		if in.Usage.CostUSD.IsSet() {
 			lines = append(lines, "token_cost_usd: "+strconv.FormatFloat(in.Usage.CostUSD.Value, 'f', -1, 64))
@@ -249,24 +268,95 @@ func renderPlanActions(actions []schemas.PlanAction) []string {
 	return sections
 }
 
+// renderActionParam follows the frozen PlanAdapter: a multiline string without a TOML literal terminator or
+// a control character other than newline and tab is a multiline literal; every other value is its
+// JSON.stringify form.
 func renderActionParam(value schemas.Value) string {
-	if value.Kind == schemas.KindString && strings.Contains(value.Text, "\n") &&
-		!strings.Contains(value.Text, "'''") && !strings.HasSuffix(value.Text, "'") {
+	if value.Kind == schemas.KindString && tomlMultilineLiteralSafe(value.Text) {
 		return "'''\n" + value.Text + "'''"
 	}
-	encoded, err := json.Marshal(semanticValueAny(value))
-	if err != nil {
-		return `""`
+	return tomlJSONForm(semanticValueAny(value))
+}
+
+func tomlMultilineLiteralSafe(text string) bool {
+	if !strings.Contains(text, "\n") || strings.Contains(text, "'''") || strings.HasSuffix(text, "'") {
+		return false
 	}
-	return string(encoded)
+	return !strings.ContainsFunc(text, func(r rune) bool {
+		return r == asciiDelete || (r < ' ' && r != '\n' && r != '\t')
+	})
 }
 
 func jsonString(value string) string {
-	encoded, err := json.Marshal(value)
-	if err != nil {
+	return tomlJSONForm(value)
+}
+
+// tomlJSONForm writes value as JSON.stringify does, without HTML escaping. A DEL character is escaped as
+// \u007f, because JSON.stringify leaves it raw and TOML basic strings refuse it (D-261-12).
+func tomlJSONForm(value any) string {
+	var out strings.Builder
+	encoder := json.NewEncoder(&out)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
 		return `""`
 	}
-	return string(encoded)
+	encoded := strings.TrimSuffix(out.String(), "\n")
+	return strings.ReplaceAll(encoded, string(rune(asciiDelete)), `\u007f`)
+}
+
+// planViewScalar writes one frontmatter string as the frozen @std/yaml stringify chooses: plain when that is
+// safe, single-quoted when a plain form would read differently, and double-quoted when the value has a
+// character that needs an escape. A line break gives a double-quoted scalar where @std/yaml writes a block
+// literal; both decode to the same string.
+func planViewScalar(value string) string {
+	if strings.ContainsFunc(value, yamlNeedsEscape) {
+		return yamlDoubleQuoted(value)
+	}
+	if yamlPlainSafe(value) {
+		return value
+	}
+	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
+}
+
+func yamlPlainSafe(value string) bool {
+	if value == "" || strings.ContainsAny(value[:1], yamlPlainFirstRefused) ||
+		strings.HasSuffix(value, " ") || strings.ContainsAny(value, yamlPlainRefused) {
+		return false
+	}
+	return !yamlAmbiguousPattern.MatchString(value)
+}
+
+func yamlNeedsEscape(r rune) bool {
+	switch {
+	case r < ' ', r == asciiDelete, r >= c1ControlFirst && r <= noBreakSpace:
+		return true
+	case r == lineSeparator, r == paragraphSeparator, r == byteOrderMark:
+		return true
+	default:
+		return false
+	}
+}
+
+func yamlDoubleQuoted(value string) string {
+	var out strings.Builder
+	out.WriteByte('"')
+	for _, r := range value {
+		switch {
+		case r == '"' || r == '\\':
+			out.WriteByte('\\')
+			out.WriteRune(r)
+		case r == '\n':
+			out.WriteString(`\n`)
+		case r == '\t':
+			out.WriteString(`\t`)
+		case yamlNeedsEscape(r):
+			fmt.Fprintf(&out, `\u%04x`, r)
+		default:
+			out.WriteRune(r)
+		}
+	}
+	out.WriteByte('"')
+	return out.String()
 }
 
 func plainValue(value schemas.Value) string {
