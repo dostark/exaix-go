@@ -413,6 +413,8 @@ func assertSkippedWithoutContinuation(
 	t.Helper()
 	select {
 	case <-journal.skipped:
+	case <-spy.admitted:
+		t.Fatal("a duplicate launched a continuation")
 	case <-ctx.Done():
 		t.Fatal("duplicate admission was not skipped")
 	}
