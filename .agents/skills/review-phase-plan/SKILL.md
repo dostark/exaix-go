@@ -268,7 +268,7 @@ go version && go env GOTOOLCHAIN
   or continue with a hard rule: every finding, resolution and action touching that tree is
   `⛔ UNVERIFIED`, and do NOT adjudicate the design question it underpins. Record the
   prerequisite as a 🔴 gap of its own.
-- **Toolchain mismatch** → a plan that requires a Go version other than the pinned 1.27.4
+- **Toolchain mismatch** → a plan that requires a Go version other than the pinned 1.27.5
   is a 🟡 Feasibility gap. Read `go.mod` and the workflow pin.
 
 Why this gate exists: a review that assesses a mechanism while its source is unreadable

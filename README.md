@@ -62,23 +62,23 @@ Every gate needs the pinned Go toolchain. The steps below are verified on Linux 
 
 1. Install the host tools: `git`, `make`, `curl`, `tar`, `sha256sum` and a C compiler
    (`gcc` or `clang`). `make test` needs the C compiler for the race detector.
-1. Install Go 1.27.4, the version in [go.mod](go.mod). The user-level install needs no `sudo`:
+1. Install Go 1.27.5, the version in [go.mod](go.mod). The user-level install needs no `sudo`:
 
    ```bash
    cd "$(mktemp -d)"
-   curl -fsSLO https://go.dev/dl/go1.27.4.linux-amd64.tar.gz
-   echo "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840  go1.27.4.linux-amd64.tar.gz" | sha256sum -c -
-   mkdir -p ~/sdk && tar -C ~/sdk -xzf go1.27.4.linux-amd64.tar.gz && mv ~/sdk/go ~/sdk/go1.27.4
+   curl -fsSLO https://go.dev/dl/go1.27.5.linux-amd64.tar.gz
+   echo "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91  go1.27.5.linux-amd64.tar.gz" | sha256sum -c -
+   mkdir -p ~/sdk && tar -C ~/sdk -xzf go1.27.5.linux-amd64.tar.gz && mv ~/sdk/go ~/sdk/go1.27.5
    ```
 
 1. Put Go on `PATH`. In `~/.bashrc`, add the line above the "not running interactively"
    guard, so that git hooks and editor tasks also find Go:
 
    ```bash
-   export PATH="$HOME/sdk/go1.27.4/bin:$PATH"
+   export PATH="$HOME/sdk/go1.27.5/bin:$PATH"
    ```
 
-1. Check the install in a new shell: `go version` must print `go1.27.4 linux/amd64`.
+1. Check the install in a new shell: `go version` must print `go1.27.5 linux/amd64`.
 1. Run `make check`. The first run downloads the modules, the pinned `golangci-lint` and the
    `govulncheck` database, so it needs network access. A clean run ends with
    `edition stub ok`.

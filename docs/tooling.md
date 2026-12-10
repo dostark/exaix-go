@@ -5,7 +5,7 @@ and Go modules only.
 
 ## Toolchain setup
 
-Every gate needs Go 1.27.4, the version in [go.mod](../go.mod) and in the
+Every gate needs Go 1.27.5, the version in [go.mod](../go.mod) and in the
 [workflow](../.github/workflows/go.yml). The [README](../README.md#environment-setup) lists the
 quick steps. This section gives the reasons and the failure modes.
 
@@ -15,12 +15,12 @@ race suite in `make test` runs with `CGO_ENABLED=1`, so it also needs a C compil
 
 **Install.** Download the archive for the host from <https://go.dev/dl/>. Compare its
 SHA-256 with the digest on that page before you extract it. The user-level layout keeps one
-directory per version, for example `~/sdk/go1.27.4`, and needs no `sudo`. A system install
+directory per version, for example `~/sdk/go1.27.5`, and needs no `sudo`. A system install
 under `/usr/local/go` works too. Do not extract over an older version: remove the old
 directory first, because Go files from two releases do not mix.
 
-For Linux x86_64 the verified archive is `go1.27.4.linux-amd64.tar.gz` with SHA-256
-`7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840`. The pinned linter
+For Linux x86_64 the verified archive is `go1.27.5.linux-amd64.tar.gz` with SHA-256
+`174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91`. The pinned linter
 lock covers `linux/amd64`, `linux/arm64`, `darwin/amd64` and `darwin/arm64`. Windows
 hosts use WSL2 with the Linux archive.
 
@@ -29,7 +29,7 @@ for every caller. A git hook and an editor task start a non-interactive shell. B
 the rest of `~/.bashrc` in that case, so put the `export PATH=...` line above the
 "not running interactively" guard.
 
-**Toolchain selection.** Local runs use the default `GOTOOLCHAIN=auto`. With Go 1.27.4
+**Toolchain selection.** Local runs use the default `GOTOOLCHAIN=auto`. With Go 1.27.5
 installed, `go.mod` needs no other toolchain, so nothing downloads. CI sets
 `GOTOOLCHAIN=local`. To get the same behavior, run `export GOTOOLCHAIN=local`. Then a
 mismatch fails at once instead of fetching another Go version.
@@ -46,7 +46,7 @@ minute on a warm cache and ends with `edition stub ok`.
 | `make: go: No such file or directory` | `go` is not on `PATH` | Add the `export` line to `~/.bashrc` and open a new shell |
 | `gofmt: not found` from `make fmt` | `go env GOROOT` printed nothing, so the same cause | Same as above |
 | A hook or editor task fails with `go: not found` | The `export` line is below the interactive guard | Move it above the guard |
-| `go: downloading go1.27.4` | A different Go is first on `PATH` and `GOTOOLCHAIN=auto` | Fix `PATH`, or set `GOTOOLCHAIN=local` to see the mismatch |
+| `go: downloading go1.27.5` | A different Go is first on `PATH` and `GOTOOLCHAIN=auto` | Fix `PATH`, or set `GOTOOLCHAIN=local` to see the mismatch |
 | `Unstaged tracked changes are present` | `make check-index` found worktree edits | Stage or revert them |
 | `C compiler "gcc" not found` during `make test` | No C compiler for `-race` | Install `gcc` or `clang` |
 | `govulncheck` cannot reach `https://vuln.go.dev` | No network, or a proxy blocks it | Restore access, or set `VULN_DB` to a reachable mirror |
@@ -802,7 +802,7 @@ EXA_LIVE_OCI_IMAGE=alpine@sha256:<64 hex> go test -count=1 -run TestLiveCutoverB
 `make check` refuses to run with unstaged tracked changes, because a staged snapshot
 must not hide a worktree fix. The workflow invokes this list. The pre-commit hook runs
 `make check-cached`, which skips the list when `make check` already passed on the same
-index tree, Go version and untracked files. Any other change runs the full list. The workflow uses Go 1.27.4, `GOTOOLCHAIN=local`, `contents: read` and full
+index tree, Go version and untracked files. Any other change runs the full list. The workflow uses Go 1.27.5, `GOTOOLCHAIN=local`, `contents: read` and full
 history. It does not use a separate lint Action.
 
 The layer checker runs before every target that compiles an internal package. A forbidden

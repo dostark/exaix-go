@@ -6,9 +6,9 @@
 | --- | --- | --- |
 | Go YAML | `github.com/goccy/go-yaml v1.19.2` | Go module proxy, MIT |
 | Go TOML | `github.com/pelletier/go-toml/v2 v2.4.3` | Go module proxy, MIT |
-| Go JSON | `encoding/json/v2` and `encoding/json/jsontext` | pinned Go 1.27.4 distribution |
+| Go JSON | `encoding/json/v2` and `encoding/json/jsontext` | pinned Go 1.27.5 distribution |
 | Go Unicode | `golang.org/x/text v0.42.0` (`unicode/norm` only) | Go module proxy, BSD-3-Clause |
-| Go logging | `log/slog` | pinned Go 1.27.4 distribution |
+| Go logging | `log/slog` | pinned Go 1.27.5 distribution |
 | Go SQLite | `modernc.org/sqlite v1.63.0` | Go module proxy, BSD-3-Clause |
 | Go D-Bus | `github.com/godbus/dbus/v5 v5.2.4` | Go module proxy, BSD-2-Clause |
 | Go tokenizer | `github.com/tiktoken-go/tokenizer v0.10.0` | Go module proxy, MIT |

@@ -64,7 +64,7 @@ target builds, the edition stub and the message validator. The details are in
 Install the hooks once with `make hooks`. The hook uses the Git hook path, so it works
 in an ordinary clone and in a submodule checkout.
 
-Run `go version` before any gate. It must print `go1.27.4`. When `go` is missing, follow the
+Run `go version` before any gate. It must print `go1.27.5`. When `go` is missing, follow the
 [environment setup](README.md#environment-setup) and stop: do not skip a gate for a missing tool.
 
 ## Prose
