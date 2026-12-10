@@ -375,6 +375,8 @@ func daemonHostReason(err error) string {
 		return daemonhost.ErrEndpointPathTooLong.Error()
 	case errors.Is(err, daemonhost.ErrEndpointUnsafe):
 		return daemonhost.ErrEndpointUnsafe.Error()
+	case errors.Is(err, daemonhost.ErrSpawnFailed):
+		return daemonhost.ErrSpawnFailed.Error()
 	default:
 		return daemonhost.ErrRuntimeDirUnsafe.Error()
 	}

@@ -54,6 +54,20 @@ func isDaemonStop(args []string) bool {
 	return len(args) >= len(words) && slices.Equal(args[:len(words)], words)
 }
 
+// runDaemonControl runs exactl daemon start, status or stop. It reports false for any other command.
+func runDaemonControl(args []string, stdout, stderr io.Writer) (code int, handled bool) {
+	switch {
+	case isDaemonStart(args):
+		return runDaemonStart(args[len(daemonStartWords()):], stdout, stderr), true
+	case isDaemonStatus(args):
+		return runDaemonStatus(args[len(daemonStatusWords()):], stdout, stderr), true
+	case isDaemonStop(args):
+		return runDaemonStop(args[len(daemonStopWords()):], stdout, stderr), true
+	default:
+		return 0, false
+	}
+}
+
 func parseDaemonControlOptions(args []string) (daemonControlOptions, bool) {
 	var opts daemonControlOptions
 	for len(args) > 0 {

@@ -39,10 +39,80 @@ All daemon state lives under `<root>/<paths.runtime>` (default `.exa`):
 - `daemon.lock`: non-blocking exclusive `flock` file (`0600`) enforcing one owner per
   workspace.
 - `daemon.sock`: local Unix domain socket (`0600`) for daemon and portal control.
+- `daemon.log`: `stdout` and `stderr` of a daemon that `exactl daemon start` launched (`0600`).
+  Each start replaces it.
 
 The runtime directory must be a local relative path (not `.`), contain no symlink on any
 segment, be owned by the effective user, and carry no group or other permissions (`0700` max).
 Linux limits Unix socket paths to 107 bytes; longer paths fail with `endpoint_path_too_long`.
+
+## Starting a detached daemon
+
+`exactl daemon start` launches `exaix daemon` in the background and returns when that daemon is ready:
+
+```bash
+exactl daemon start --config ./exa.config.toml
+exactl daemon start --config ./exa.config.toml -o json
+```
+
+The command runs the `exaix` program from the directory that holds `exactl`. It resolves the
+configuration path, passes it to the daemon as `--config <absolute path>`, and starts the daemon in a
+new session with `stdin` closed and its output in `<root>/<paths.runtime>/daemon.log`. Then it waits
+until all of these are true:
+
+- `journal.db` has a `daemon.ready` row that was written after the command started;
+- `status` on the control socket reports `running` with the PID of the launched process;
+- the reported `instance_id` has its own `daemon.ready` row.
+
+A ready row or a status answer from another daemon instance never ends the wait.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--config <path>` | `EXA_CONFIG_PATH`, then `./exa.config.toml` | Configuration of the workspace to start. |
+| `--ready-timeout <sec>` | `30` | Readiness limit, `1` to `3600` seconds. |
+| `-o <text\|json>` | `text` | Output format. |
+
+On success, text output is one line:
+
+```text
+daemon.started pid=<pid> instance_id=<instance_id>
+```
+
+JSON output uses two-space indent:
+
+```json
+{
+  "event": "daemon.started",
+  "pid": 852823,
+  "instance_id": "45f6b0c0-72d0-4504-b83c-aba809ba4876",
+  "status": "running"
+}
+```
+
+When a daemon already runs for the workspace and its instance has a `daemon.ready` row, the command
+starts nothing, exits `0`, and prints `daemon.already_running pid=<pid>`. The JSON event is
+`daemon.already_running`.
+
+When the start fails, `stdout` stays empty and `stderr` carries one `daemon.start` record. A record
+for a launched process adds its `pid` and the `log` path:
+
+```json
+{"level":"INFO","msg":"daemon.start","outcome":"failed","reason":"daemon_exited_before_ready","pid":852917,"log":"/srv/ws/.exa/daemon.log"}
+```
+
+| Reason | Meaning |
+| --- | --- |
+| `daemon_exited_before_ready` | The launched daemon exited before it was ready. `daemon.log` holds its refusal, for example `daemon error: plan_image_invalid`. |
+| `ready_timeout` | The launched daemon was not ready within `--ready-timeout` (exit `124`). The command stops that process. |
+| `interrupted` | `SIGINT` or `SIGTERM` arrived before readiness. The command stops the launched process. |
+| `instance_unverified` | A daemon answers `running`, but its instance has no `daemon.ready` row in this journal. |
+| `spawn_failed` | The `exaix` program beside `exactl` could not be started. |
+
+A configuration that does not load fails with its category, for example `syntax_error`, before
+anything is launched. Runtime directory refusals use the reasons in
+[Refusal and failure reasons](#refusal-and-failure-reasons), and journal read failures use
+`journal_<kind>`. On a timeout or an interruption, the command stops only the process that it
+launched. A daemon that another command started keeps running.
 
 ## Starting and waiting for readiness
 
@@ -159,14 +229,14 @@ object with one identifiable portal operation. Portal replies from the broker ca
 
 ## Exit statuses
 
-| Exit | `exaix daemon` | `exactl daemon status` | `exactl daemon stop` |
-| --- | --- | --- | --- |
-| `0` | Ordered stop by signal or operator | State printed (including `stopped`) | Process ended or `not_running` |
-| `1` | Start or run failure (`daemon error: <reason>`) | Refused (`daemon control error: <reason>`) or config error (`config error: <category>`) | Refused or config error |
-| `2` | Usage error | Usage error | Usage error |
-| `4` | Workspace already owned (`already_running`) | — | — |
-| `5` | — | Endpoint accepted and did not answer (`unavailable`) | Same |
-| `124` | — | — | Accepted, did not finish in 10 s (`stop_timeout`) |
+| Exit | `exaix daemon` | `exactl daemon start` | `exactl daemon status` | `exactl daemon stop` |
+| --- | --- | --- | --- | --- |
+| `0` | Ordered stop by signal or operator | Ready, or already running | State printed (including `stopped`) | Process ended or `not_running` |
+| `1` | Start or run failure (`daemon error: <reason>`) | Config error, launch failure, early exit or interruption (`daemon.start` record) | Refused (`daemon control error: <reason>`) or config error (`config error: <category>`) | Refused or config error |
+| `2` | Usage error | Usage error | Usage error | Usage error |
+| `4` | Workspace already owned (`already_running`) | — | — | — |
+| `5` | — | — | Endpoint accepted and did not answer (`unavailable`) | Same |
+| `124` | — | Not ready in time (`ready_timeout`) | — | Accepted, did not finish in 10 s (`stop_timeout`) |
 
 ## Refusal and failure reasons
 

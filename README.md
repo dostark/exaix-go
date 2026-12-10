@@ -30,6 +30,7 @@ version-control metadata. When present, `modified` reports whether the source tr
 modified at build time. Both options write to standard output and exit with status 0.
 
 - `exaix daemon [--config <path>]` runs the foreground Linux workspace daemon. [Daemon guide](docs/daemon.md) lists profile controls, files, readiness, refusals and recovery.
+- `exactl daemon start [--config <path>] [--ready-timeout <sec>] [-o <text|json>]` starts the daemon in the background and returns when it is ready.
 - `exactl daemon status [--config <path>] [-o <text|json>]` queries authenticated local daemon state.
 - `exactl daemon stop [--config <path>] [-o <text|json>]` stops the running instance and waits for lock release.
 - `exactl portal activate|deactivate|grant issue|grant revoke|read` manages configured portals and reads one granted regular file through the running daemon. The [portal broker guide](docs/portal-broker.md) lists the commands, limits and refusal reasons.

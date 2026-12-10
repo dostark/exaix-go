@@ -18,6 +18,12 @@ func TestDaemonUnsupportedProfile(t *testing.T) {
 	}
 }
 
+func TestSpawnDetachedUnsupportedOffLinux(t *testing.T) {
+	if _, err := SpawnDetached(t.Context(), SpawnOptions{}); !errors.Is(err, ErrUnsupportedProfile) {
+		t.Fatalf("SpawnDetached err = %v, want ErrUnsupportedProfile", err)
+	}
+}
+
 func TestPortalClientUnsupportedOffLinux(t *testing.T) {
 	_, err := (&Client{}).Portal(t.Context(), daemon.ControlRequest{Op: "portal.file.read"})
 	if !errors.Is(err, ErrUnsupportedProfile) {
