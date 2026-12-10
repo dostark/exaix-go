@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,6 +15,8 @@ import (
 	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/platform/daemonhost"
+	"github.com/dostark/exaix-go/internal/platform/journalstore"
 )
 
 func startPortalPlanDaemon(t *testing.T) planDaemon {
@@ -65,8 +68,13 @@ func TestRequestSubmitBindsBeforePublish(t *testing.T) {
 			d.stop()
 		}
 	}()
-	got := createPortalRequest(t, d, "docs", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-		"Implement the login page.")
+	const trace = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	input := filepath.Join(d.root, "portal-input.md")
+	if err := os.WriteFile(input, []byte("---\nportal: docs\n---\n\nImplement the login page."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := runExactl(t, d.binary, "request", "create", "--config", d.config,
+		"--file", input, "--agent", leaf.DefaultAgentRole, "--trace-id", trace, "-o", "json")
 	if got.code != wantOK {
 		t.Fatalf("portal request create = %+v", got)
 	}
@@ -77,10 +85,14 @@ func TestRequestSubmitBindsBeforePublish(t *testing.T) {
 		stopped = true
 		t.Fatalf("request.planned wait = %+v", wait)
 	}
+	assertPortalBoundBeforeDetection(t, d, trace)
 
 	missing := createPortalRequest(t, d, "missing", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "Implement another page.")
 	if missing.code == wantOK {
 		t.Fatalf("an unconfigured alias succeeded: %+v", missing)
+	}
+	if _, err := os.Stat(filepath.Join(d.root, "Workspace", "Requests", "request-bbbbbbbb.md")); !os.IsNotExist(err) {
+		t.Fatalf("refused request file = %v", err)
 	}
 	d.stop()
 	stopped = true
@@ -88,6 +100,37 @@ func TestRequestSubmitBindsBeforePublish(t *testing.T) {
 		"Implement a third page.")
 	if stoppedResult.code == wantOK || !strings.Contains(stoppedResult.stderr, "daemon_unavailable") {
 		t.Fatalf("stopped daemon = %+v", stoppedResult)
+	}
+}
+
+func assertPortalBoundBeforeDetection(t *testing.T, d planDaemon, trace string) {
+	t.Helper()
+	name := requestNameForTrace(trace)
+	bound := false
+	for _, row := range readDaemonActivityRows(t, d.journal) {
+		if row.ActionType == daemon.EventRequestPortalBound && row.TraceID == trace {
+			assertPortalBindingProvenance(t, row.Payload)
+			bound = true
+		}
+		if row.ActionType == daemon.EventFileDetected && row.Target != nil && filepath.Base(*row.Target) == name {
+			if !bound {
+				t.Fatal("request was detected before its binding was recorded")
+			}
+			return
+		}
+	}
+	t.Fatal("request detection was not recorded")
+}
+
+func assertPortalBindingProvenance(t *testing.T, raw string) {
+	t.Helper()
+	var payload journalstore.PortalSubmission
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		t.Fatal(err)
+	}
+	uid, ok := daemonhost.EffectiveUID()
+	if !ok || payload.Alias != "docs" || payload.PeerUID == nil || *payload.PeerUID != uid {
+		t.Fatalf("binding provenance = %+v", payload)
 	}
 }
 
@@ -150,6 +193,10 @@ func (f fakeGrantIssuer) IssueGrant(context.Context, uint32, string, *int64) bro
 }
 
 func (f fakeGrantIssuer) GrantInfo(leaf.GrantID) (broker.Grant, bool) { return f.grant, f.ok }
+
+func (fakeGrantIssuer) RevokeGrant(context.Context, uint32, leaf.GrantID) broker.Reply {
+	return broker.Reply{}
+}
 
 func TestPortalBindingUsesGrantDeadline(t *testing.T) {
 	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)

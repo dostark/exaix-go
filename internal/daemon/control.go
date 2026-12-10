@@ -15,6 +15,7 @@ import (
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 // Control protocol version, operation names, refusal reasons, and wire status values.
@@ -153,6 +154,10 @@ func DecodeControlRequest(line []byte) (ControlRequest, bool) {
 		fields.Version != ControlProtocolVersion {
 		return ControlRequest{}, false
 	}
+	if fields.Op != ControlOpRequestSubmit &&
+		len(fields.RequestName)+len(fields.Request)+len(fields.FileSHA256)+len(fields.TraceID) != 0 {
+		return ControlRequest{}, false
+	}
 	if fields.Op == ControlOpAttemptRun {
 		return decodeAttemptRun(fields)
 	}
@@ -183,7 +188,8 @@ func decodeDaemonControl(fields controlFields) (ControlRequest, bool) {
 	if len(fields.InstanceID) != 0 && jsonv2.Unmarshal(fields.InstanceID, &instance) != nil {
 		return ControlRequest{}, false
 	}
-	if (fields.Op == ControlOpStop) != (instance != "") {
+	if fields.Op == ControlOpStatus && len(fields.InstanceID) != 0 ||
+		fields.Op == ControlOpStop && instance == "" {
 		return ControlRequest{}, false
 	}
 	return ControlRequest{Version: fields.Version, Op: fields.Op, InstanceID: instance}, true
@@ -191,7 +197,7 @@ func decodeDaemonControl(fields controlFields) (ControlRequest, bool) {
 
 func decodeRequestSubmit(fields controlFields) (ControlRequest, bool) {
 	req := ControlRequest{Version: fields.Version, Op: fields.Op}
-	if len(fields.InstanceID)+len(fields.GrantID)+len(fields.TTLSeconds) != 0 ||
+	if len(fields.InstanceID)+len(fields.GrantID)+len(fields.Path)+len(fields.TTLSeconds) != 0 ||
 		jsonv2.Unmarshal(fields.Portal, &req.Portal) != nil ||
 		jsonv2.Unmarshal(fields.RequestName, &req.RequestName) != nil ||
 		jsonv2.Unmarshal(fields.Request, &req.Request) != nil ||
@@ -200,7 +206,7 @@ func decodeRequestSubmit(fields controlFields) (ControlRequest, bool) {
 		return ControlRequest{}, false
 	}
 	if req.Portal == "" || !ValidRequestFileName(req.RequestName) || len(req.Request) == 0 ||
-		!validRequestDigest(req.FileSHA256) || req.TraceID == "" {
+		len(req.Request) > schemas.MaxDocumentBytes || !validRequestDigest(req.FileSHA256) || req.TraceID == "" {
 		return ControlRequest{}, false
 	}
 	return req, true
