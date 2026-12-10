@@ -49,6 +49,7 @@ func decodeStep(item any, path string) (ScenarioStep, error) {
 	if step.ID == "" {
 		return ScenarioStep{}, rejectf(CategoryMissingField, path+".id", "the field is required")
 	}
+	step.Raw = maps.Clone(object)
 	if !slices.Contains(stepTypes(), step.Type) {
 		return ScenarioStep{}, rejectf(CategoryUnknownStepType, path+".type", "unknown step type %q", step.Type)
 	}

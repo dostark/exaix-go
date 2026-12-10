@@ -135,6 +135,7 @@ type ScenarioStep struct {
 	StepPassThreshold *float64          `json:"step_pass_threshold"`
 	InputCriteria     []Criterion       `json:"-"`
 	OutputCriteria    []Criterion       `json:"-"`
+	Raw               map[string]any    `json:"-"`
 }
 
 // ScenarioFile is one decoded scenario.

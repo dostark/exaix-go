@@ -39,6 +39,8 @@ const (
 	sandboxConfigFile  = "exa.config.toml"
 	blueprintsDir      = "Blueprints"
 	planningTable      = "planning"
+	pathsTable         = "paths"
+	runtimeKey         = "runtime"
 	planningImageKey   = "image"
 	providerMock       = "mock"
 	envPath            = "PATH"
@@ -115,6 +117,9 @@ type Sandbox struct {
 	env           []string
 	vars          map[string]string
 	portals       []PortalStage
+	runtimeDir    string
+	exactl        string
+	daemonStarted bool
 }
 
 // Root returns the sandbox root directory.
@@ -336,6 +341,7 @@ func seedConfig(export, root *os.Root, sb *Sandbox, opts SandboxOptions) error {
 	if err := setDotted(config, []string{planningTable, planningImageKey}, opts.PlanningImage); err != nil {
 		return infraf(ReasonSandboxSetupFailed, "planning image: %w", err)
 	}
+	sb.runtimeDir = runtimeDirOf(config)
 	raw, err := toml.Marshal(config)
 	if err != nil {
 		return infraf(ReasonSandboxSetupFailed, "encode config: %w", err)
@@ -344,6 +350,16 @@ func seedConfig(export, root *os.Root, sb *Sandbox, opts SandboxOptions) error {
 		return infraf(ReasonSandboxSetupFailed, "write config: %w", err)
 	}
 	return nil
+}
+
+// runtimeDirOf returns paths.runtime of the seeded config, or the default runtime directory.
+func runtimeDirOf(config map[string]any) string {
+	if paths, ok := config[pathsTable].(map[string]any); ok {
+		if runtime, isText := paths[runtimeKey].(string); isText && runtime != "" {
+			return runtime
+		}
+	}
+	return defaultRuntimeDir
 }
 
 // splitConfigKey splits a dotted key into segments and unquotes the quoted ones.
