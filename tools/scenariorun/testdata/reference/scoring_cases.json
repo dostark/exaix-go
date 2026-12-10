@@ -1,0 +1,208 @@
+{
+  "schema_version": 1,
+  "suite": "scenario-runner-v1",
+  "reference": "a956e0c8a413919cd0be3099eaec83e2b100b9fc",
+  "lockfile": "7dfc040c77813c791a86d7c79162438668e33a7a1688ef3cb6961bf6d5dae6ef",
+  "step_scores": [
+    {
+      "id": "empty",
+      "criteria": [],
+      "score": 1
+    },
+    {
+      "id": "all-pass",
+      "criteria": [
+        {
+          "status": "passed",
+          "weight": null
+        },
+        {
+          "status": "passed",
+          "weight": null
+        }
+      ],
+      "score": 1
+    },
+    {
+      "id": "one-fail",
+      "criteria": [
+        {
+          "status": "passed",
+          "weight": null
+        },
+        {
+          "status": "failed",
+          "weight": null
+        }
+      ],
+      "score": 0.5
+    },
+    {
+      "id": "weighted",
+      "criteria": [
+        {
+          "status": "passed",
+          "weight": 0.3
+        },
+        {
+          "status": "failed",
+          "weight": 0.1
+        }
+      ],
+      "score": 0.7499999999999999
+    },
+    {
+      "id": "skipped-ignored",
+      "criteria": [
+        {
+          "status": "passed",
+          "weight": null
+        },
+        {
+          "status": "skipped",
+          "weight": null
+        }
+      ],
+      "score": 1
+    },
+    {
+      "id": "all-skipped",
+      "criteria": [
+        {
+          "status": "skipped",
+          "weight": null
+        }
+      ],
+      "score": 1
+    },
+    {
+      "id": "error-scores-zero",
+      "criteria": [
+        {
+          "status": "passed",
+          "weight": null
+        },
+        {
+          "status": "error",
+          "weight": null
+        }
+      ],
+      "score": 0.5
+    }
+  ],
+  "suite_scores": [
+    {
+      "id": "empty",
+      "steps": [],
+      "score": 1
+    },
+    {
+      "id": "lifecycle-only",
+      "steps": [
+        {
+          "command": "daemon",
+          "args": [
+            "start"
+          ],
+          "weight": null,
+          "score": 1
+        }
+      ],
+      "score": 0
+    },
+    {
+      "id": "lifecycle-ignored",
+      "steps": [
+        {
+          "command": "daemon",
+          "args": [
+            "start"
+          ],
+          "weight": null,
+          "score": 1
+        },
+        {
+          "command": "request",
+          "args": [
+            "create"
+          ],
+          "weight": null,
+          "score": 0.5
+        }
+      ],
+      "score": 0.5
+    },
+    {
+      "id": "explicit-weight",
+      "steps": [
+        {
+          "command": "request",
+          "args": [
+            "create"
+          ],
+          "weight": null,
+          "score": 1
+        },
+        {
+          "command": "request",
+          "args": [
+            "create"
+          ],
+          "weight": 0.25,
+          "score": 0
+        }
+      ],
+      "score": 0.8
+    }
+  ],
+  "gated": [
+    {
+      "id": "no-security",
+      "criteria": [
+        {
+          "status": "failed",
+          "security": false
+        }
+      ],
+      "suite": 0.75,
+      "score": 0.75
+    },
+    {
+      "id": "security-pass",
+      "criteria": [
+        {
+          "status": "passed",
+          "security": true
+        }
+      ],
+      "suite": 0.75,
+      "score": 0.75
+    },
+    {
+      "id": "security-fail",
+      "criteria": [
+        {
+          "status": "passed",
+          "security": false
+        },
+        {
+          "status": "failed",
+          "security": true
+        }
+      ],
+      "suite": 0.75,
+      "score": 0
+    },
+    {
+      "id": "security-skipped",
+      "criteria": [
+        {
+          "status": "skipped",
+          "security": true
+        }
+      ],
+      "suite": 0.75,
+      "score": 0.75
+    }
+  ]
+}
