@@ -35,6 +35,7 @@ const (
 	paragraphSeparator    = 0x2029
 
 	planViewStatusLine         = "---"
+	planNextStepsHeading       = "## Next Steps\n\n"
 	planViewLegend             = "## Execution Steps"
 	planViewStepPrefix         = "## Step "
 	planViewFileNameTail       = "_plan.md"
@@ -135,7 +136,7 @@ func RenderPlanMarkdown(in PlanRenderInput) (filename, markdown string, err erro
 	if len(in.ContextFiles) > 0 {
 		sections = append(sections, planContextReferences(in))
 	}
-	sections = append(sections, planNextSteps(in.RequestID))
+	sections = append(sections, planNextSteps())
 	return filename, strings.Join(sections, planViewNewLine), nil
 }
 
@@ -648,12 +649,12 @@ func planContextReferences(in PlanRenderInput) string {
 	return strings.Join(lines, "\n")
 }
 
-func planNextSteps(requestID string) string {
-	return "## Next Steps\n\n" +
-		"1. Review this plan for correctness and completeness\n" +
-		"2. If approved, move to `Workspace/Active/" + requestID + ".md`\n" +
-		"3. Agent will execute changes on a separate git branch\n" +
-		"4. Review the pull request before merging to main\n"
+// planNextSteps ends at the approval boundary of this slice. The frozen writer told the operator to move the
+// view to Workspace/Active, which starts nothing here (D-261-1); testdata/corrections records the change (D-261-12).
+func planNextSteps() string {
+	return planNextStepsHeading + "1. Review this plan for correctness and completeness\n" +
+		"2. The run waits in `awaiting_plan_approval`; this release stores the plan and does not approve or " +
+		"execute it\n"
 }
 
 func planValue(value schemas.Value, key string) schemas.Value {

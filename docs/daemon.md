@@ -20,6 +20,8 @@ record reporting its capability posture:
 - `journal`: `sqlite_acknowledged`
 - `worker_isolation`: `enabled` only when the latest host attestation admits worker runs, which needs rootless Podman. The daemon attests once at startup, within 10 seconds, and again before each attempt, so `daemon status` follows the latest result. A host with only Docker, rootful Podman or no trusted binary reports `unavailable`. See [attempt isolation](attempt-isolation.md#running-an-attempt).
 - `portal_broker`: `enabled` when the daemon has a portal broker
+- `request_planning`: `factory_slice` when a digest-pinned `[planning] image` and a worker backend are
+  configured, or `unavailable` otherwise. See [request planning](request-planning.md).
 - `network_ingress`: `disabled`
 - `provider_egress`: `brokered` when the worker runtime and a qualified provider policy are active,
   or `unavailable` otherwise. Status uses startup policy and performs no credential lookup,

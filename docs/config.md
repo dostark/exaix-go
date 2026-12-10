@@ -280,7 +280,8 @@ record holds no path, notes, alias or technology-stack value.
 `[planning] image` is a digest-pinned OCI reference for the planning worker. It is required for
 request planning. Without it the daemon reports `request_planning = "unavailable"` and skips
 detected requests with `planning_unavailable`; an unpinned value stops startup with
-`plan_image_invalid`. Request content never selects the image.
+`plan_image_invalid`. Request content never selects the image. The planning prompt budget comes
+from `[budget_enforcement]` and the `[budget]` cost target; see [request planning](request-planning.md).
 
 ```toml
 [planning]

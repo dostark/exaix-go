@@ -367,3 +367,28 @@ func runDaemonFails(t *testing.T, binary, config string) result {
 	}
 	return result{code: code, stdout: stdout.String(), stderr: stderr.String()}
 }
+
+// TestPlanningSkipsUnportedGatesFromRealConfig starts the built daemon from a TOML config that keeps the default
+// [request_analysis] and [quality_gate] settings and sets [planning] tools_enabled = true. The request still
+// plans, and its trace carries the three skip rows.
+func TestPlanningSkipsUnportedGatesFromRealConfig(t *testing.T) {
+	t.Setenv(l0.EnvLLMProvider, string(leaf.ProviderMock))
+	d := startPlanDaemonConfig(t, shortTempDir(t), planDaemonConfig(planTestImage)+"tools_enabled = true\n")
+	defer d.stop()
+	created := d.createRequest(t, "Implement the login page with tests.", leaf.DefaultAgentRole)
+	d.waitPlanned(t)
+	seen := map[string]bool{}
+	for _, row := range readDaemonActivityRows(t, d.journal) {
+		if row.TraceID == created.TraceID {
+			seen[row.ActionType] = true
+		}
+	}
+	for _, want := range []string{
+		daemon.EventRequestAnalysisSkipped, daemon.EventRequestQualityGateSkipped, daemon.EventPlanningToolsSkipped,
+		daemon.EventRequestPlanned,
+	} {
+		if !seen[want] {
+			t.Errorf("the request trace lacks %s", want)
+		}
+	}
+}

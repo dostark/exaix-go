@@ -29,6 +29,7 @@ func TestRequestPlanningGuideExamples(t *testing.T) {
 		"missing_trace_id", "portal_binding_missing", "symlink_refused", "duplicate_ingress",
 		"planning_unavailable", "plan_image_invalid", "plan_validation_failed",
 		"backend_unqualified", "budget_exceeded", "classification_exceeds_destination",
+		"prompt_budget_exceeded", "skill_load_failed", "portal_binding_stale", "awaiting_plan_approval",
 	} {
 		if !strings.Contains(text, reason) {
 			t.Fatalf("guide omits refusal reason %q", reason)

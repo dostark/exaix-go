@@ -75,7 +75,7 @@ image = "registry.example/planner@sha256:111111111111111111111111111111111111111
 
 A local request is planned with `internal` classification. A bound portal request lists names through the broker and is planned as `restricted`; an `internal`-only destination refuses it with `classification_exceeds_destination`.
 
-The daemon parks a request with a missing or stale portal binding before it starts a planning attempt.
+The daemon parks a request with a missing or stale portal binding before it starts a planning attempt, and before each validation retry. A grant lives five minutes from submit and does not survive a daemon restart, so a portal request that waits in a backlog or across a restart parks with `portal_binding_stale`. A parked run is not resumed in this release: submit the request again with a new `--trace-id`. The plan view ends at `awaiting_plan_approval`; this release stores the plan and does not approve or execute it.
 
 A request pins skills with `skills:` as a YAML list, one name, a comma-separated string or a JSON-array string. Pins come before the Blueprint `default_skills`, and each name appears once. A skill is critical when its optional `exaix.yaml` sidecar sets `critical: true`. Critical skills are rendered first, in full, and the budget never drops them. A sidecar that does not decode fails the load. Skills are not matched by trigger in this release.
 
@@ -85,4 +85,4 @@ The planning prompt is sized with the resolved `[budget_enforcement]` policy, or
 
 Request analysis, the quality gate and planning tools are skipped in this phase and journal `request.analysis.skipped`, `request.quality_gate.skipped` and `planning.tools.skipped`.
 
-Common refusal reasons: `flow_unsupported`, `request_empty`, `request_too_large`, `frontmatter_invalid`, `missing_trace_id`, `portal_binding_missing`, `symlink_refused`, `duplicate_ingress`, `planning_unavailable`, `plan_image_invalid`, `plan_validation_failed`, `prompt_budget_exceeded`, `backend_unqualified`, `budget_exceeded`, `classification_exceeds_destination`.
+Common refusal reasons: `flow_unsupported`, `request_empty`, `request_too_large`, `frontmatter_invalid`, `missing_trace_id`, `portal_binding_missing`, `symlink_refused`, `duplicate_ingress`, `planning_unavailable`, `plan_image_invalid`, `plan_validation_failed`, `prompt_budget_exceeded`, `skill_load_failed`, `portal_binding_stale`, `backend_unqualified`, `budget_exceeded`, `classification_exceeds_destination`.

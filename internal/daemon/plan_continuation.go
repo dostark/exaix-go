@@ -44,6 +44,7 @@ const (
 	reasonPortalBindingMissing      = "portal_binding_missing"
 	reasonPortalBindingStale        = "portal_binding_stale"
 	reasonPromptBudgetExceeded      = "prompt_budget_exceeded"
+	reasonSkillLoadFailed           = "skill_load_failed"
 	fieldIncluded                   = "included"
 	fieldDropped                    = "dropped"
 	// The prompt names a portal by its run repository ID and never by its host path.
@@ -197,9 +198,9 @@ func (c *PlanContinuation) ContinueAdmitted(ctx context.Context, admitted Admitt
 		c.append(ctx, EventBlueprintNotFound, admitted, map[string]any{"role": run.Agent.Blueprint})
 		return c.failRun(ctx, admitted, "blueprint_not_found")
 	}
-	prompt, err := c.buildPrompt(ctx, request, run, loaded, parsed, planning.listing)
-	if err != nil {
-		return c.failRun(ctx, admitted, reasonPromptBudgetExceeded)
+	prompt, refusal := c.buildPrompt(ctx, request, run, loaded, parsed, planning.listing)
+	if refusal != "" {
+		return c.failRun(ctx, admitted, refusal)
 	}
 	outcome, err := c.planWithRetries(ctx, admitted, run, prompt, planning)
 	if err != nil {
@@ -612,15 +613,17 @@ func (c *PlanContinuation) journalSkips(ctx context.Context, admitted AdmittedIn
 	}
 }
 
+// buildPrompt returns the assembled prompt, or the refusal reason when the skills cannot load
+// (skill_load_failed) or the prompt cannot fit its budget (prompt_budget_exceeded).
 func (c *PlanContinuation) buildPrompt(
 	ctx context.Context, request schemas.FactoryRequest, run schemas.Run,
 	loaded l1.LoadedBlueprint, parsed l0.ParsedRequestFile, portalContext string,
-) (string, error) {
+) (prompt, refusal string) {
 	requested := requestedSkills(parsed.Frontmatter.Skills)
 	defaults := loaded.Frontmatter.DefaultSkills.Value
 	skills, err := c.cfg.Skills.LoadSkills(ctx, requested, defaults)
 	if err != nil {
-		return "", err
+		return "", reasonSkillLoadFailed
 	}
 	model := run.Agent.Model
 	if model == "" {
@@ -632,11 +635,11 @@ func (c *PlanContinuation) buildPrompt(
 		BudgetPolicy: c.cfg.BudgetPolicy, Tokenizer: c.cfg.Tokenizer,
 	})
 	if err != nil {
-		return "", err
+		return "", reasonPromptBudgetExceeded
 	}
 	c.cfg.Logger.Info(RecordPlanningPromptBudget, fieldRunID, string(run.RunID),
 		fieldIncluded, result.Included, fieldDropped, result.Dropped)
-	return result.Prompt, nil
+	return result.Prompt, ""
 }
 
 // requestedSkills reads the request skill pins with the kept normalizer: a YAML list, one string, a comma list or a

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -346,4 +347,46 @@ func TestRequestedSkillsAcceptsStringAndList(t *testing.T) {
 			t.Errorf("skills %s pinned %q, want %q", value, got, want)
 		}
 	}
+}
+
+// failingSkills refuses every skill load, as an undecodable SKILL.md or sidecar does.
+type failingSkills struct{}
+
+func (failingSkills) LoadSkills(context.Context, []string, []string) (*l0.SkillsContext, error) {
+	return nil, errors.New("skill sidecar does not decode")
+}
+
+// TestSkillLoadFailureIsNotABudgetRefusal fails a run whose skills cannot load with skill_load_failed, not with
+// the prompt budget reason, and starts no attempt.
+func TestSkillLoadFailureIsNotABudgetRefusal(t *testing.T) {
+	h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) { cfg.Skills = failingSkills{} },
+		completedReply(validPlanReply))
+	if err := h.cont.ContinueAdmitted(t.Context(), retryAdmitted(t)); err != nil {
+		t.Fatal(err)
+	}
+	if h.attempts.count() != 0 || lastRunState(t, h.journal) != leaf.RunStateFailed {
+		t.Fatalf("attempts = %d, state = %s", h.attempts.count(), lastRunState(t, h.journal))
+	}
+	if got := failedReason(t, h.journal); got != "skill_load_failed" {
+		t.Fatalf("request.failed reason = %q, want skill_load_failed", got)
+	}
+}
+
+func failedReason(t *testing.T, journal *admissionJournal) string {
+	t.Helper()
+	journal.mu.Lock()
+	defer journal.mu.Unlock()
+	for _, input := range journal.inputs {
+		if input.ActionType != daemon.EventRequestFailed {
+			continue
+		}
+		var payload struct {
+			Reason string `json:"reason"`
+		}
+		if err := json.Unmarshal(input.Payload, &payload); err != nil {
+			t.Fatal(err)
+		}
+		return payload.Reason
+	}
+	return ""
 }
