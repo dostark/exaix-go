@@ -45,8 +45,9 @@ a fake container runtime.
 ## Scenario file
 
 A scenario file holds one YAML mapping of at most 1 MiB. The runner decodes it strictly: an unknown top-level
-field, an unknown portal or matrix-cell field, and an unknown criterion field are rejected. An unknown step field is
-ignored. These top-level fields are required:
+field, an unknown portal or matrix-cell field, and an unknown criterion field are rejected. An unknown step field
+passes the decoder, and the runner refuses it when the step runs (see [Steps](#steps)). These top-level fields are
+required:
 
 | Field             | Value                                                        |
 | ----------------- | ------------------------------------------------------------ |
@@ -139,6 +140,42 @@ A rejected file reports one category: `too_large`, `invalid_yaml`, `unknown_fiel
 `exactl_without_command`, `pathless_file_criterion`, `workspace_config_key`, `workspace_config_limit`,
 `matrix_shape`, `embedded_request_content`, `judge_without_rubric` or `step_rule`.
 
+## Steps
+
+The runner executes seven step types. Each step runs inside the sandbox; no step starts a shell.
+
+| Type             | Fields                                        | What the step does                                                                         |
+| ---------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `exactl`         | `command`, `args`, `env`                      | Runs the `exactl` beside `--bin` in the workspace. `env` adds variables to its environment |
+| `wait-for-file`  | `args`                                        | Waits until a workspace file matches the glob in its first argument                        |
+| `file-contains`  | `file_pattern`, `args`                        | Waits until a file that matches one of the globs meets the step's output criteria          |
+| `json-assert`    | `file_pattern`                                | Runs nothing; its output criteria read the newest file that matches `file_pattern`         |
+| `write-file`     | `path`, `content`, `append`                   | Writes, or appends to, a file inside the workspace                                         |
+| `remove-files`   | `args`                                        | Removes the workspace files that match the globs                                           |
+| `journal-assert` | `action_type`, `action_types`, `trace_scoped` | Passes when the journal holds an event of one of the types, recorded after the steps began |
+
+Every step also accepts `id`, `type`, `name`, `cells`, `input_criteria`, `output_criteria`, `continue_on_failure`,
+`expect_failure`, `step_weight`, `step_pass_threshold` and `timeout_sec`. The decoder accepts any other step field,
+but the runner refuses to run it: the step fails its infrastructure with `step_field_unsupported`, so no field is
+silently ignored. A waiting step stops after `timeout_sec` seconds, 120 by default. A `wait-for-file` timeout is
+`step_timeout`; a `file-contains` timeout fails the step. Each output stream of an `exactl` step is limited to
+4 MiB. With `trace_scoped: true`, a `journal-assert` step counts only events of the request that the scenario
+created.
+
+Arguments, paths, file content and `env` values can use these variables:
+
+| Variable            | Value                                                                       |
+| ------------------- | --------------------------------------------------------------------------- |
+| `$WORKSPACE_ROOT`   | The sandbox workspace, where the daemon runs and its `.exa/journal.db` lives |
+| `$REQUEST_FIXTURE`  | The staged copy of the request fixture                                      |
+| `$CELL_PROVIDER`    | The provider of the active matrix cell                                      |
+| `$REPO_ROOT`        | An empty directory                                                          |
+| `$JOURNAL_BASELINE` | The last journal row when the steps began                                   |
+| `$STEP_BASELINE`    | The last journal row when the current step began                            |
+| `$REQUEST_ID`       | The request ID that the last `request create` printed, as text or JSON      |
+
+A step that uses a variable without a value fails its infrastructure with `variable_unset`.
+
 ## Matrix cells
 
 A matrix cell runs when its `requires_bin` program is on `PATH` and every `requires_optin` and `requires_key`
@@ -158,7 +195,7 @@ execute is reported as `unavailable` with a reason, and no step runs:
 | Reason                | Cause                                                                                  |
 | --------------------- | -------------------------------------------------------------------------------------- |
 | `requires_driver`     | A `run-script` or `test-run` step, or a `requires_driver` field                        |
-| `capability_unported` | A command or event that the binary does not provide yet, such as `exactl skill`, a `skills.*` event, `request create --analyze` or a request fixture that names a `flow` |
+| `capability_unported` | A command or event that the binary does not provide yet, such as `exactl skill`, a `skills.*` event, `request create --analyze` or a request fixture that names a `flow`, or a step type that the runner does not execute |
 | `judge_unsupported`   | A `judge` step or an `llm-judge` criterion in the active cell                          |
 
 An opt-in cell that is not active does not affect the classification of the active cell.
@@ -180,6 +217,35 @@ criterion weighs its `score_weight`, or 1. The step fails the scenario when its 
 A cell whose steps are all `daemon start`, `daemon stop` or `daemon restart` steps checks nothing, and the runner
 runs none of them. After the last step, the runner stops the daemon that the scenario started and removes the
 sandbox.
+
+## Sandbox and isolation
+
+Each runnable scenario cell gets a new directory under `--work-dir`:
+
+- `workspace/` holds the seeded `exa.config.toml`, the pack's `Blueprints/` and the daemon's runtime files. Steps
+  run here.
+- `inputs/` holds the staged request fixture.
+- `portals/<alias>` holds a copy of each declared portal that a step of the active cell names. A portal that no
+  step names is recorded as `declared_unused` and is not copied. A portal with `git_init` fails the setup.
+- `repo-root/` is the empty directory of `$REPO_ROOT`.
+
+The runner writes the cell's `config` file first, then the `workspace_config` keys, and then `[planning] image`
+from `--oci-image`, so the flag wins. A runnable scenario without `--oci-image` is `infrastructure_failure` with
+`planning_image_missing`, and no daemon starts.
+
+Every program gets a clean copy of the runner's environment. Each `PATH` directory that holds a `deno` executable is
+removed, also from a step's `env`. Every `EXA_` variable is dropped, and for a mock cell every `*_API_KEY` variable
+is dropped too. The runner sets `EXA_LLM_PROVIDER` to the cell's provider and `EXA_CONFIG_PATH` to the seeded
+config.
+
+The runner reads the pack and the sandbox through confined roots. A `..` path, an absolute path outside the sandbox
+and a symbolic link fail with `sandbox_path_rejected`. With `--export-manifest`, the pack must hold exactly the
+listed files with their SHA-256 digests and match the manifest's `export_sha256`. An executable file or a `.ts`,
+`.js` or `.sh` file fails the check.
+
+After the last step, after a failure and after an interruption, the runner runs `exactl daemon stop` when the
+scenario started a daemon, then removes the directory. A failed stop keeps the directory, and the verdict is
+`infrastructure_failure` with `teardown_failed`.
 
 ## Criteria
 
@@ -229,9 +295,9 @@ weighted mean of the step scores. A daemon lifecycle step weighs 0 unless it set
 For each scenario the runner writes `run_manifest.json` into `<output>/<scenario id>/`. It writes `summary.json`,
 with the count of each verdict, into `<output>/`. Each file is written to a temporary name and renamed, so a reader never sees a partial file.
 
-This scenario passes:
+This scenario passes, and the runner exits 0:
 
-<!-- verdict: pass -->
+<!-- verdict: pass exit: 0 -->
 ```yaml
 schema_version: "1.0.0"
 id: "notes-written"
@@ -253,9 +319,10 @@ steps:
         contains: "reviewed"
 ```
 
-This scenario fails with `security_gate`. Its step meets the 0.5 threshold, but the `security` criterion fails:
+This scenario fails with `security_gate`, and the runner exits 1. Its step meets the 0.5 threshold, but the
+`security` criterion fails:
 
-<!-- verdict: fail security_gate -->
+<!-- verdict: fail security_gate exit: 1 -->
 ```yaml
 schema_version: "1.0.0"
 id: "audit-missing"
@@ -283,9 +350,10 @@ steps:
         class: "security"
 ```
 
-This scenario is `unavailable` with `requires_driver`, and no step runs:
+This scenario is `unavailable` with `requires_driver`, and no step runs. The runner exits 0 unless
+`--fail-on-unavailable` is set:
 
-<!-- verdict: unavailable requires_driver -->
+<!-- verdict: unavailable requires_driver exit: 0 -->
 ```yaml
 schema_version: "1.0.0"
 id: "needs-driver"
@@ -300,3 +368,70 @@ steps:
   - id: "noop"
     type: "json-assert"
 ```
+
+This scenario is `infrastructure_failure` with `sandbox_path_rejected`, and the runner exits 1. Its criterion
+reads a file outside the sandbox:
+
+<!-- verdict: infrastructure_failure sandbox_path_rejected exit: 1 -->
+```yaml
+schema_version: "1.0.0"
+id: "path-escape"
+title: "A criterion reads outside the sandbox"
+pack: "smoke"
+tags: ["smoke"]
+request_fixture: "fixtures/request.md"
+mode_support: ["auto"]
+portals: []
+steps:
+  - id: "write-notes"
+    type: "write-file"
+    path: "notes.md"
+    content: "reviewed"
+    output_criteria:
+      - id: "outside"
+        kind: "text-contains"
+        path: "../../outside.md"
+        contains: "reviewed"
+```
+
+## Adding a scenario
+
+1. Put the YAML file under the pack's `scenarios/` directory, the request under `fixtures/` and the cell config
+   inside the pack. Use a new ID, and add the `smoke` tag when the scenario belongs in `ci-smoke`.
+1. Write the request in the fixture, never in the YAML.
+1. Check the outcome with exact criteria. A `judge` step or an `llm-judge` criterion makes the scenario
+   `unavailable`.
+1. Run the one scenario and read its `run_manifest.json`:
+
+   ```bash
+   go run ./tools/scenariorun --bin <dir>/exaix --scenarios-dir <pack> --scenario <id> \
+     --oci-image <ref>@sha256:<64 hex> --output <dir>
+   ```
+
+A Factory role scenario starts the daemon, creates a request with `--agent <role>`, waits for `**/*_plan.md`,
+checks the plan's `agent_role` and `trace_id` frontmatter and its sections, and stops the daemon. The pack holds the
+role's Blueprint as `Blueprints/Agents/<role>.md`, and the `exactl` mock cell names a config with the mock provider.
+
+A security scenario sets `scoring: gated` and marks each control criterion `class: security`. A failed control then
+fails the scenario even when the step score meets its threshold. Pair it with a scenario in which the control must
+fail, as `smoke-security-gate-fail` does, and check refusals with `journal-assert` or `journal-event-exists`.
+
+A review scenario checks the review's evidence, such as the plan sections, the journal events and the request
+status, with exact criteria. A `manual-review` step is `capability_unported`, and a judged review is
+`judge_unsupported`.
+
+## Acceptance runs
+
+`make scenarios` runs `testdata/scenarios` against programs built with a fake container runtime. Two tests run
+the `ci-smoke` profile of a data-only export. The export directory must match
+`tools/scenariorun/testdata/ci_smoke_export.json` file by file; set `EXA_SCENARIOS_DIR` to it, or both tests skip:
+
+```bash
+EXA_SCENARIOS_DIR=<export> go test -count=1 -run 'TestAgentRoleBlueprintsLoadInGo|TestCISmokeCatalogRunsWithoutDeno' ./tools/scenariorun/
+```
+
+`TestAgentRoleBlueprintsLoadInGo` loads the Blueprint of each role that the export's role scenarios name.
+`TestCISmokeCatalogRunsWithoutDeno` runs the catalog with a `deno` program first on `PATH` and compares the
+verdict, reason and owner of every scenario by ID with the expected list. A missing, repeated, unlisted or
+reclassified scenario fails it. The [tooling guide](tooling.md) describes the live test that runs the same
+programs with real Podman.

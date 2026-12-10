@@ -382,6 +382,10 @@ allowed fixtures prove that leaf, schema, Layer 0, Layer 1 typed time, the platf
 `cmd/exaix_native` edges pass. `go test ./tools/layercheck` plants the Layer 1 fixtures in a disposable module for
 each of the four target contexts.
 
+`testdata/scenarios` is the standalone acceptance pack, and `tools/scenariorun/testdata` holds the recorded
+scenario cases and the export manifest. The [scenario runner guide](scenario-runner.md) describes the pack layout
+and how to add a scenario.
+
 ## Adding a package
 
 Place the package in its reserved tree, keep its imports inside the table above, give it a

@@ -64,7 +64,8 @@ until all of these are true:
 - `status` on the control socket reports `running` with the PID of the launched process;
 - the reported `instance_id` has its own `daemon.ready` row.
 
-A ready row or a status answer from another daemon instance never ends the wait.
+A ready row or a status answer from another daemon instance never ends the wait. The
+[scenario runner](scenario-runner.md) starts and stops each scenario daemon with these commands.
 
 | Option | Default | Meaning |
 | --- | --- | --- |

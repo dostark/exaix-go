@@ -77,7 +77,8 @@ the Exaix STE Extension v1. The limits are in
 
 Place Go tests next to the package under test as `_test.go`. Use table-driven tests.
 Put fixtures under `testdata`. Run `make test` for the host race suite. A behavior change
-starts with a failing test.
+starts with a failing test. Acceptance scenarios run through `tools/scenariorun`; the
+[scenario runner guide](docs/scenario-runner.md) describes the format, the verdicts and how to add a pack.
 
 Keep verification in this repository. A Go test verifies each committed fixture: the manifest,
 the exact file set, every digest and the values its author chose. Include tamper cases that

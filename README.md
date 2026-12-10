@@ -98,10 +98,10 @@ unstaged edits. Stage or revert them first.
 - `internal/core/l1` — Layer 1 boundary.
 - `internal/platform` — the platform seam.
 - `tools/` — the linter bootstrap, the layer checker, the compatibility replay, the
-  inventory checker, the package comment checker, the parser case replay and the commit-message
-  validator.
+  inventory checker, the package comment checker, the parser case replay, the commit-message
+  validator and the [scenario runner](docs/scenario-runner.md).
 - `docs/` — [runtime architecture](docs/architecture.md), [layout](docs/layout.md), [tooling](docs/tooling.md), [daemon](docs/daemon.md), [configuration](docs/config.md),
-  [attempt isolation](docs/attempt-isolation.md), [provider egress](docs/provider-egress.md), [mock provider](docs/mock-provider.md), [style](docs/style.md), [dependencies](docs/dependencies.md), the
+  [attempt isolation](docs/attempt-isolation.md), [provider egress](docs/provider-egress.md), [mock provider](docs/mock-provider.md), [scenario runner](docs/scenario-runner.md), [style](docs/style.md), [dependencies](docs/dependencies.md), the
   [Factory model](docs/factory-model.md) and the [glossary](docs/glossary.md).
 
 ## Gates

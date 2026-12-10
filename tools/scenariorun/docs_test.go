@@ -1,8 +1,10 @@
 package main
 
 import (
+	"maps"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -12,7 +14,8 @@ const scenarioGuidePath = "../../docs/scenario-runner.md"
 
 var (
 	guideExample        = regexp.MustCompile("(?s)<!-- (accepted|rejected: ([a-z_]+)) -->\n```yaml\n(.*?)```")
-	guideVerdictExample = regexp.MustCompile("(?s)<!-- verdict: ([a-z_]+)(?: ([a-z_]+))? -->\n```yaml\n(.*?)```")
+	guideVerdictExample = regexp.MustCompile(
+		"(?s)<!-- verdict: ([a-z_]+)(?: ([a-z_]+))? exit: ([0-9]) -->\n```yaml\n(.*?)```")
 )
 
 // TestGuideSchemaExamplesDecode decodes the guide's examples with the real decoder and checks its stated limits.
@@ -57,7 +60,11 @@ func checkGuideExamples(t *testing.T, guide string) {
 
 // guideStatements lists the limits, reasons, profiles and categories that the guide must state.
 func guideStatements() []string {
-	names := []string{
+	vars := make([]string, 0, len(knownVarNames()))
+	for _, name := range knownVarNames() {
+		vars = append(vars, "$"+name)
+	}
+	names := slices.Concat([]string{
 		CategoryTooLarge, CategoryInvalidYAML, CategoryUnknownField, CategoryMissingField, CategoryInvalidValue,
 		CategoryUnknownStepType, CategoryUnknownCriterionKind, CategoryDuplicateStepID, CategoryDuplicatePortalAlias,
 		CategoryExactlWithoutCommand, CategoryPathlessFileCriterion, CategoryWorkspaceConfigKey,
@@ -67,7 +74,9 @@ func guideStatements() []string {
 		string(VerdictInfrastructureFailure), ReasonSecurityGate, ReasonStepFailed, ReasonNoStepsExecuted,
 		ReasonTeardownFailed, InfraCriterionUnsupported, CriterionClassSecurity, manifestFileName, summaryFileName,
 		ReasonExportMismatch, ReasonCredentialMissing, runRecord, "--fail-on-unavailable", "--export-manifest",
-	}
+		InfraStepFieldUnsupported, InfraVariableUnset, InfraStepTimeout, ReasonPlanningImageMissing,
+		ReasonSandboxPathRejected, PortalDeclaredUnused, scenariosDirEnv,
+	}, slices.Sorted(maps.Keys(stepFields())), vars)
 	limits := []string{
 		strconv.Itoa(MaxScenarioYAMLBytes>>20) + " MiB",
 		"at most " + strconv.Itoa(MaxWorkspaceConfigKeys) + " dotted",
@@ -80,19 +89,34 @@ func guideStatements() []string {
 	return stated
 }
 
-// TestGuideVerdictExamplesRun runs the guide's verdict examples and compares each verdict to the guide.
-func TestGuideVerdictExamplesRun(t *testing.T) {
+// TestScenarioRunnerGuideExamples runs each verdict example of the guide as a one-scenario pack through the
+// command. It compares the verdict, the reason and the exit status to the guide and needs all four verdicts.
+func TestScenarioRunnerGuideExamples(t *testing.T) {
 	data, err := os.ReadFile(scenarioGuidePath)
 	if err != nil {
 		t.Fatal(err)
 	}
+	bin := fakeBin(t)
 	verdicts := map[Verdict]bool{}
 	for _, example := range guideVerdictExample.FindAllStringSubmatch(string(data), -1) {
-		manifest, _, _ := runCase(t, basePack(), decodeTestScenario(t, example[3]), MatrixCell{})
-		assertVerdict(t, manifest, Verdict(example[1]), example[2])
-		verdicts[manifest.Verdict] = true
+		files := basePack()
+		files[catalogDir+"/example.yaml"] = example[4]
+		code, stdout, stderr := runMain(t, os.Environ(), "--bin", bin, "--scenarios-dir", writePack(t, files),
+			"--oci-image", testImage, "--work-dir", t.TempDir(), "-o", formatJSON)
+		summary := decodeSummary(t, stdout)
+		if len(summary.Scenarios) != 1 {
+			t.Fatalf("example %s %s ran %d scenarios\n%s", example[1], example[2], len(summary.Scenarios), stderr)
+		}
+		got := summary.Scenarios[0]
+		if string(got.Verdict) != example[1] || got.Reason != example[2] || strconv.Itoa(code) != example[3] {
+			t.Errorf("example %s: verdict %s (%s), exit %d; the guide says %s (%s), exit %s\n%s",
+				got.ScenarioID, got.Verdict, got.Reason, code, example[1], example[2], example[3], stderr)
+		}
+		verdicts[got.Verdict] = true
 	}
-	if !verdicts[VerdictPass] || !verdicts[VerdictFail] {
-		t.Fatalf("the guide needs a passing and a failing verdict example, found %v", verdicts)
+	for _, verdict := range []Verdict{VerdictPass, VerdictFail, VerdictUnavailable, VerdictInfrastructureFailure} {
+		if !verdicts[verdict] {
+			t.Errorf("the guide has no %s example", verdict)
+		}
 	}
 }
