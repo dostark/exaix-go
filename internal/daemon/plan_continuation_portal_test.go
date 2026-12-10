@@ -1,8 +1,12 @@
 package daemon_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
+	"sync"
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/daemon"
@@ -24,8 +28,11 @@ func (p refusalPortal) PortalBinding(
 	return daemon.PortalBinding{}, p.found, p.readErr
 }
 
-func (p refusalPortal) BindingLive(context.Context, daemon.PortalBinding) bool {
-	return p.live
+func (p refusalPortal) BindingRefusal(context.Context, daemon.PortalBinding) string {
+	if p.live {
+		return ""
+	}
+	return "grant_not_found"
 }
 
 func (p refusalPortal) BuildListing(context.Context, daemon.PortalBinding) ([]string, error) {
@@ -71,4 +78,95 @@ func TestPortalRefusalCannotContinueAfterCommit(t *testing.T) {
 			}
 		})
 	}
+}
+
+// flippingPortal stays live until refuse is called and then reports one broker reason.
+type flippingPortal struct {
+	mu      sync.Mutex
+	refusal string
+	checks  int
+}
+
+func (p *flippingPortal) PortalBinding(
+	context.Context, leaf.Digest, string,
+) (daemon.PortalBinding, bool, error) {
+	return daemon.PortalBinding{Alias: "docs", Generation: 1, GrantID: "grant-1"}, true, nil
+}
+
+func (p *flippingPortal) BindingRefusal(context.Context, daemon.PortalBinding) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.checks++
+	return p.refusal
+}
+
+func (p *flippingPortal) BuildListing(context.Context, daemon.PortalBinding) ([]string, error) {
+	return []string{"README.md"}, nil
+}
+
+func (p *flippingPortal) refuse(reason string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.refusal = reason
+}
+
+// refusingAfterAttempt makes the binding stale after each planning reply is returned.
+type refusingAfterAttempt struct {
+	inner  daemon.PlanAttemptRunner
+	portal *flippingPortal
+}
+
+func (r refusingAfterAttempt) RunPlanAttempt(
+	ctx context.Context, spec daemon.PlanAttemptSpec,
+) (daemon.PlanAttemptResult, error) {
+	result, err := r.inner.RunPlanAttempt(ctx, spec)
+	r.portal.refuse("grant_expired")
+	return result, err
+}
+
+// TestBoundPortalStopsBeforeValidationRetry parks a portal run whose binding expires between two replies.
+func TestBoundPortalStopsBeforeValidationRetry(t *testing.T) {
+	portal := &flippingPortal{}
+	var logs bytes.Buffer
+	h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+		cfg.Bindings, cfg.BindingChecker, cfg.PortalContext = portal, portal, portal
+		cfg.Attempts = refusingAfterAttempt{inner: cfg.Attempts, portal: portal}
+		cfg.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	}, completedReply("not a plan"), completedReply(validPlanReply))
+	if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.attempts.count(); got != 1 {
+		t.Fatalf("planning attempts = %d, want 1", got)
+	}
+	if got := lastRunState(t, h.journal); got != leaf.RunStateParked {
+		t.Fatalf("run state = %s, want parked", got)
+	}
+	if got := countAction(h.journal.actions(), daemon.EventPlanValidationRetry); got != 0 {
+		t.Fatalf("retry rows = %d, want 0", got)
+	}
+	assertParkedRecord(t, logs.Bytes(), "portal_binding_stale", "grant_expired")
+}
+
+func assertParkedRecord(t *testing.T, logs []byte, reason, refusal string) {
+	t.Helper()
+	for line := range bytes.SplitSeq(bytes.TrimSpace(logs), []byte("\n")) {
+		var record struct {
+			Msg            string `json:"msg"`
+			RunID          string `json:"run_id"`
+			Reason         string `json:"reason"`
+			BindingRefusal string `json:"binding_refusal"`
+		}
+		if err := json.Unmarshal(line, &record); err != nil {
+			t.Fatal(err)
+		}
+		if record.Msg != daemon.RecordRunParked {
+			continue
+		}
+		if record.Reason != reason || record.BindingRefusal != refusal || record.RunID == "" {
+			t.Fatalf("run.parked record = %+v", record)
+		}
+		return
+	}
+	t.Fatalf("no run.parked record in %s", logs)
 }

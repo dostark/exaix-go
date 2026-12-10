@@ -13,10 +13,12 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/broker"
+	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform/daemonhost"
 	"github.com/dostark/exaix-go/internal/platform/journalstore"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 func startPortalPlanDaemon(t *testing.T) planDaemon {
@@ -26,6 +28,11 @@ func startPortalPlanDaemon(t *testing.T) planDaemon {
 	if err := os.Mkdir(target, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	return startActivatedPortalDaemon(t, root, portalPlanDaemonConfig(target, planTestImage))
+}
+
+// portalPlanDaemonConfig names one docs portal. An empty image leaves planning unavailable.
+func portalPlanDaemonConfig(target, image string) string {
 	config := fmt.Sprintf(`[system]
 root = "."
 [[portals]]
@@ -35,12 +42,19 @@ target_path = %q
 provider = "mock"
 [ai.mock]
 strategy = "pattern"
-[planning]
-image = %q
-`, target, planTestImage)
+`, target)
+	if image != "" {
+		config += fmt.Sprintf("[planning]\nimage = %q\n", image)
+	}
+	return config
+}
+
+func startActivatedPortalDaemon(t *testing.T, root, config string) planDaemon {
+	t.Helper()
 	d := startPlanDaemonConfig(t, root, config)
 	got := runExactl(t, d.binary, "portal", "activate", "docs", "--config", d.config, "-o", "json")
 	if got.code != wantOK {
+		d.stop()
 		t.Fatalf("portal activate = %+v", got)
 	}
 	return d
@@ -192,40 +206,90 @@ func (f fakeGrantIssuer) IssueGrant(context.Context, uint32, string, *int64) bro
 	}
 }
 
-func (f fakeGrantIssuer) GrantInfo(leaf.GrantID) (broker.Grant, bool) { return f.grant, f.ok }
+func (f fakeGrantIssuer) BindingRefusal(_ uint32, grantID leaf.GrantID, alias string, generation uint64) broker.Reason {
+	if !f.ok || grantID != f.grant.ID || alias != f.grant.Alias || generation != f.grant.Generation {
+		return broker.ReasonGrantNotFound
+	}
+	return ""
+}
 
 func (fakeGrantIssuer) RevokeGrant(context.Context, uint32, leaf.GrantID) broker.Reply {
 	return broker.Reply{}
 }
 
+// TestPortalBindingUsesGrantDeadline checks one durable binding against the real broker rule.
+// Expiry, revocation and reactivation each report their own broker reason.
 func TestPortalBindingUsesGrantDeadline(t *testing.T) {
-	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
-	expires := now.Add(leaf.DefaultPortalGrantTTL)
-	submitter := &daemonRequestSubmitter{
-		broker: fakeGrantIssuer{grant: broker.Grant{
-			ID: "grant-1", PrincipalID: "uid:1000", Alias: "docs", Generation: 3, ExpiresAt: expires,
-		}, ok: true},
-		principal: "uid:1000",
-		clock:     func() time.Time { return now },
+	const uid uint32 = 1000
+	now := time.Unix(100, 0).UTC()
+	portal := openBindingTestPortal(t, func() time.Time { return now })
+	submitter := &daemonRequestSubmitter{broker: portal.broker, uid: uid}
+	activate := func() {
+		t.Helper()
+		if reply := portal.broker.Activate(t.Context(), uid, "docs"); reply.Reason != "" {
+			t.Fatalf("activate: %+v", reply)
+		}
 	}
-	binding := daemon.PortalBinding{
-		Alias: "docs", Generation: 3, GrantID: "grant-1", ExpiresAt: expires,
+	issue := func() daemon.PortalBinding {
+		t.Helper()
+		reply := portal.broker.IssueGrant(t.Context(), uid, "docs", nil)
+		if reply.Reason != "" {
+			t.Fatalf("issue: %+v", reply)
+		}
+		return daemon.PortalBinding{
+			Alias: reply.Portal, Generation: reply.Generation, GrantID: reply.GrantID, ExpiresAt: reply.ExpiresAt,
+		}
 	}
-	if !submitter.BindingLive(t.Context(), binding) {
-		t.Fatal("a live binding was refused")
-	}
-	before := now.Add(leaf.DefaultPortalGrantTTL - time.Second)
-	submitter.clock = func() time.Time { return before }
-	if !submitter.BindingLive(t.Context(), binding) {
-		t.Fatal("a binding just before the deadline was refused")
-	}
-	submitter.clock = func() time.Time { return expires }
-	if submitter.BindingLive(t.Context(), binding) {
-		t.Fatal("a binding at the deadline stayed live")
-	}
+	activate()
+	binding := issue()
+	assertBindingRefusal(t, submitter, binding, "")
+	now = binding.ExpiresAt.Add(-time.Second)
+	assertBindingRefusal(t, submitter, binding, "")
+	now = binding.ExpiresAt
+	assertBindingRefusal(t, submitter, binding, broker.ReasonGrantExpired)
+	now = time.Unix(100, 0).UTC()
 	wrongGeneration := binding
-	wrongGeneration.Generation = 4
-	if submitter.BindingLive(t.Context(), wrongGeneration) {
-		t.Fatal("a stale generation stayed live")
+	wrongGeneration.Generation++
+	assertBindingRefusal(t, submitter, wrongGeneration, broker.ReasonStaleGeneration)
+	if reply := portal.broker.RevokeGrant(t.Context(), uid, binding.GrantID); reply.Reason != "" {
+		t.Fatalf("revoke: %+v", reply)
 	}
+	assertBindingRefusal(t, submitter, binding, broker.ReasonGrantRevoked)
+	binding = issue()
+	if reply := portal.broker.Deactivate(t.Context(), uid, "docs"); reply.Reason != "" {
+		t.Fatalf("deactivate: %+v", reply)
+	}
+	activate()
+	assertBindingRefusal(t, submitter, binding, broker.ReasonStaleGeneration)
+}
+
+func assertBindingRefusal(
+	t *testing.T, submitter *daemonRequestSubmitter, binding daemon.PortalBinding, want broker.Reason,
+) {
+	t.Helper()
+	if got := submitter.BindingRefusal(t.Context(), binding); got != string(want) {
+		t.Fatalf("BindingRefusal = %q, want %q", got, want)
+	}
+}
+
+func openBindingTestPortal(t *testing.T, clock func() time.Time) *daemonPortalAdapter {
+	t.Helper()
+	root := t.TempDir()
+	store, err := journalstore.Open(filepath.Join(root, "journal.db"), journalstore.Options{Create: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if schemaErr := store.EnsureSchema(t.Context()); schemaErr != nil {
+		t.Fatal(schemaErr)
+	}
+	startup := l1.StartupConfig{Config: schemas.Config{
+		Portals: []schemas.PortalPermissions{{Alias: "docs", TargetPath: root}},
+	}}
+	portal, err := openDaemonPortal(startup, "instance", store, nil, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = portal.Close() })
+	return portal
 }

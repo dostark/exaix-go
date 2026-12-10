@@ -51,6 +51,44 @@ func TestPortalFileWithoutBindingParks(t *testing.T) {
 	assertPortalRequestParked(t, traceID, readDaemonActivityRows(t, d.journal))
 }
 
+// TestRestartParksUnplannedPortalRequest parks a bound portal request after the daemon that issued its grant stops.
+// Grants live only in the broker, so the restarted daemon refuses the binding before any attempt (D-261-13).
+func TestRestartParksUnplannedPortalRequest(t *testing.T) {
+	t.Setenv("EXA_LLM_PROVIDER", string(leaf.ProviderMock))
+	root := shortTempDir(t)
+	target := filepath.Join(root, "portal-target")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const traceID = "abababab-abab-4bab-8bab-abababababab"
+	first := startActivatedPortalDaemon(t, root, portalPlanDaemonConfig(target, ""))
+	got := createPortalRequest(t, first, "docs", traceID, "Review the portal docs.")
+	if got.code != wantOK {
+		first.stop()
+		t.Fatalf("portal request = %+v", got)
+	}
+	skipped := runExactl(t, first.binary, "log", "wait", "--db", first.journal,
+		"--event", daemon.EventRequestSkipped, "--since-rowid", "0", "--timeout", "30")
+	first.stop()
+	if skipped.code != wantOK {
+		t.Fatalf("request.skipped wait = %+v", skipped)
+	}
+	restarted := startPlanDaemonConfig(t, root, portalPlanDaemonConfig(target, planTestImage))
+	parked := runExactl(t, restarted.binary, "log", "wait", "--db", restarted.journal,
+		"--event", l1.JournalActionSecurityEvaluated, "--since-rowid", "0", "--timeout", "30")
+	restarted.stop()
+	if parked.code != wantOK {
+		t.Logf("daemon logs: %s", restarted.logs.String())
+		t.Fatalf("park wait = %+v", parked)
+	}
+	assertPortalRequestParked(t, traceID, readDaemonActivityRows(t, restarted.journal))
+	logs := restarted.logs.String()
+	if !strings.Contains(logs, `"binding_refusal":"grant_not_found"`) ||
+		!strings.Contains(logs, `"reason":"portal_binding_stale"`) {
+		t.Fatalf("run.parked record lacks the broker reason: %s", logs)
+	}
+}
+
 func assertPortalRequestParked(t *testing.T, traceID string, rows []daemonActivityRow) {
 	t.Helper()
 	var states []leaf.RunState

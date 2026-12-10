@@ -9,7 +9,6 @@ import (
 	"errors"
 	"log/slog"
 	"os"
-	"strconv"
 	"sync"
 	"time"
 
@@ -35,7 +34,7 @@ const (
 
 type requestGrantIssuer interface {
 	IssueGrant(ctx context.Context, uid uint32, alias string, seconds *int64) broker.Reply
-	GrantInfo(grantID leaf.GrantID) (broker.Grant, bool)
+	BindingRefusal(uid uint32, grantID leaf.GrantID, alias string, generation uint64) broker.Reason
 	RevokeGrant(ctx context.Context, uid uint32, grantID leaf.GrantID) broker.Reply
 }
 
@@ -43,7 +42,6 @@ type daemonRequestSubmitter struct {
 	broker      requestGrantIssuer
 	journal     *journalstore.Store
 	requestsDir *os.Root
-	principal   leaf.SubjectID
 	uid         uint32
 	clock       func() time.Time
 	newID       func() (string, error)
@@ -57,8 +55,7 @@ func newDaemonRequestSubmitter(
 	journal *journalstore.Store, ownerUID uint32, logger *slog.Logger,
 ) *daemonRequestSubmitter {
 	return &daemonRequestSubmitter{
-		broker: portal.broker, journal: journal, requestsDir: requestsDir,
-		principal: leaf.SubjectID("uid:" + strconv.FormatUint(uint64(ownerUID), 10)), uid: ownerUID,
+		broker: portal.broker, journal: journal, requestsDir: requestsDir, uid: ownerUID,
 		clock: time.Now, newID: newUUIDv4, logger: logger,
 		publish: func(name string, data []byte) error {
 			return platform.WriteRequestFileNoReplace(requestsDir, name, data)
@@ -114,7 +111,7 @@ func (s *daemonRequestSubmitter) submitPrepared(
 		return submitSuccess(req.Portal, saved.Binding(), outcome)
 	}
 	binding := saved.Binding()
-	if !found || !s.bindingLive(binding) {
+	if !found || s.BindingRefusal(ctx, binding) != "" {
 		var refusal string
 		binding, refusal = s.bind(ctx, req, created)
 		if refusal != "" {
@@ -204,18 +201,10 @@ func (s *daemonRequestSubmitter) bind(
 	return submission.Binding(), ""
 }
 
-// BindingLive reports whether one durable binding still has a live grant.
-func (s *daemonRequestSubmitter) BindingLive(_ context.Context, binding daemon.PortalBinding) bool {
-	return s.bindingLive(binding)
-}
-
-func (s *daemonRequestSubmitter) bindingLive(binding daemon.PortalBinding) bool {
-	if !s.clock().UTC().Before(binding.ExpiresAt) {
-		return false
-	}
-	grant, ok := s.broker.GrantInfo(binding.GrantID)
-	return ok && grant.Alias == binding.Alias && grant.Generation == binding.Generation &&
-		grant.PrincipalID == s.principal
+// BindingRefusal reports the broker reason that refuses one durable binding, or "" when it is live.
+// The broker applies the same rule as a portal read; see broker.Broker.BindingRefusal.
+func (s *daemonRequestSubmitter) BindingRefusal(_ context.Context, binding daemon.PortalBinding) string {
+	return string(s.broker.BindingRefusal(s.uid, binding.GrantID, binding.Alias, binding.Generation))
 }
 
 func (s *daemonRequestSubmitter) journalBinding(

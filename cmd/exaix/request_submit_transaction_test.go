@@ -37,7 +37,7 @@ func TestPortalSubmitResumesPublication(t *testing.T) {
 	}
 	issuer := &countingGrantIssuer{fakeGrantIssuer: fake}
 	s := daemonRequestSubmitter{
-		broker: issuer, journal: journal.store, requestsDir: dir, principal: "uid:1000", uid: uid,
+		broker: issuer, journal: journal.store, requestsDir: dir, uid: uid,
 		clock: journal.clock, newID: newUUIDv4, logger: slog.New(slog.DiscardHandler),
 		publish: func(string, []byte) error { return errors.New("publication unavailable") },
 	}

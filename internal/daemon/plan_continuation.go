@@ -38,7 +38,11 @@ const (
 	fieldAttemptIndex               = "attempt"
 	fieldEscalationID               = "escalation_id"
 	fieldEscalationKind             = "kind"
+	fieldBindingRefusal             = "binding_refusal"
 	reasonPortalBindingMissing      = "portal_binding_missing"
+	reasonPortalBindingStale        = "portal_binding_stale"
+	// The run.parked record has eight fixed key-value items.
+	parkedRecordAttrs = 8
 )
 
 // PlanAttemptSpec is one controller-internal planning attempt.
@@ -80,9 +84,9 @@ type PortalBindingReader interface {
 	PortalBinding(ctx context.Context, digest leaf.Digest, alias string) (PortalBinding, bool, error)
 }
 
-// PortalBindingChecker reports whether one binding is still live.
+// PortalBindingChecker reports why one binding no longer authorizes planning, or "" when it is live.
 type PortalBindingChecker interface {
-	BindingLive(ctx context.Context, binding PortalBinding) bool
+	BindingRefusal(ctx context.Context, binding PortalBinding) string
 }
 
 // PortalContextReader returns the relative names listed under one bound portal.
@@ -184,7 +188,7 @@ func (c *PlanContinuation) ContinueAdmitted(ctx context.Context, admitted Admitt
 	if err != nil {
 		return c.failRun(ctx, admitted, "prompt_budget_exceeded")
 	}
-	outcome, err := c.planWithRetries(ctx, admitted, run, prompt, planning.classification)
+	outcome, err := c.planWithRetries(ctx, admitted, run, prompt, planning)
 	if err != nil {
 		return err
 	}
@@ -215,9 +219,11 @@ func (c *PlanContinuation) ContinueAdmitted(ctx context.Context, admitted Admitt
 
 // planContextOutcome permits planning only when allowed is set.
 // A committed park or failure returns the zero outcome and no error.
+// The binding field is set for a portal run, and it is checked again before each validation retry.
 type planContextOutcome struct {
 	listing        string
 	classification leaf.DataClassification
+	binding        *PortalBinding
 	allowed        bool
 }
 
@@ -246,10 +252,12 @@ func (c *PlanContinuation) continuePortal(
 		return planContextOutcome{}, c.parkRun(ctx, admitted,
 			reasonPortalBindingMissing, leaf.EscalationKindAccessDenied)
 	}
-	if !c.cfg.BindingChecker.BindingLive(ctx, binding) {
-		return planContextOutcome{}, c.parkRun(ctx, admitted, "portal_binding_stale", leaf.EscalationKindAccessDenied)
+	if refusal := c.cfg.BindingChecker.BindingRefusal(ctx, binding); refusal != "" {
+		return planContextOutcome{}, c.parkStaleBinding(ctx, admitted, refusal)
 	}
-	result := planContextOutcome{classification: leaf.DataClassificationInternal, allowed: true}
+	result := planContextOutcome{
+		classification: leaf.DataClassificationInternal, binding: &binding, allowed: true,
+	}
 	if c.cfg.PortalContext == nil {
 		return result, nil
 	}
@@ -275,8 +283,9 @@ type planOutcome struct {
 // A terminal failure or park already committed the run state and returns a zero outcome with no error.
 func (c *PlanContinuation) planWithRetries(
 	ctx context.Context, admitted AdmittedIngress, run schemas.Run, basePrompt string,
-	classification leaf.DataClassification,
+	planning planContextOutcome,
 ) (planOutcome, error) {
+	classification := planning.classification
 	prompt := basePrompt
 	retries := 0
 	for attempt := 1; ; attempt++ {
@@ -297,6 +306,9 @@ func (c *PlanContinuation) planWithRetries(
 		validationErr, ok := errors.AsType[*l0.PlanValidationError](parseErr)
 		if !ok {
 			return planOutcome{}, c.failRun(ctx, admitted, "plan_validation_failed")
+		}
+		if stopped, stopErr := c.stopBeforeRetry(ctx, admitted, planning, retries); stopped {
+			return planOutcome{}, stopErr
 		}
 		c.recordRetry(ctx, admitted, attempt, validationErr.Message)
 		if retries >= DefaultMaxPlanValidationRetries {
@@ -409,8 +421,44 @@ func (c *PlanContinuation) failRunWith(
 	return nil
 }
 
+// stopBeforeRetry parks a portal run whose binding the broker refuses before the next validation retry.
+// It checks nothing when no retry remains, because the caller then fails the run.
+func (c *PlanContinuation) stopBeforeRetry(
+	ctx context.Context, admitted AdmittedIngress, planning planContextOutcome, retries int,
+) (bool, error) {
+	if retries >= DefaultMaxPlanValidationRetries {
+		return false, nil
+	}
+	refusal := c.bindingRefusal(ctx, planning)
+	if refusal == "" {
+		return false, nil
+	}
+	return true, c.parkStaleBinding(ctx, admitted, refusal)
+}
+
+// bindingRefusal rechecks the binding of a portal run. A run without a portal has no binding to check.
+func (c *PlanContinuation) bindingRefusal(ctx context.Context, planning planContextOutcome) string {
+	if planning.binding == nil {
+		return ""
+	}
+	return c.cfg.BindingChecker.BindingRefusal(ctx, *planning.binding)
+}
+
+// parkStaleBinding parks a portal run whose binding the broker refused, and logs the broker reason.
+func (c *PlanContinuation) parkStaleBinding(ctx context.Context, admitted AdmittedIngress, refusal string) error {
+	return c.parkRunWith(ctx, admitted, reasonPortalBindingStale, leaf.EscalationKindAccessDenied,
+		fieldBindingRefusal, refusal)
+}
+
 func (c *PlanContinuation) parkRun(
 	ctx context.Context, admitted AdmittedIngress, reason string, kind leaf.EscalationKind,
+) error {
+	return c.parkRunWith(ctx, admitted, reason, kind)
+}
+
+// parkRunWith parks the run and adds the extra key-value pairs to the run.parked record.
+func (c *PlanContinuation) parkRunWith(
+	ctx context.Context, admitted AdmittedIngress, reason string, kind leaf.EscalationKind, extra ...any,
 ) error {
 	events, err := c.runEvents(ctx, admitted.RunID)
 	if err != nil {
@@ -453,8 +501,10 @@ func (c *PlanContinuation) parkRun(
 		c.cfg.Logger.Error(RecordRunFailed, fieldRunID, string(admitted.RunID), fieldReasonCode, reason)
 		return err
 	}
-	c.cfg.Logger.Warn(RecordRunParked, fieldRunID, string(admitted.RunID),
+	attrs := make([]any, 0, parkedRecordAttrs+len(extra))
+	attrs = append(attrs, fieldRunID, string(admitted.RunID),
 		fieldEscalationID, escalationID, fieldEscalationKind, string(kind), fieldReasonCode, reason)
+	c.cfg.Logger.Warn(RecordRunParked, append(attrs, extra...)...)
 	return nil
 }
 

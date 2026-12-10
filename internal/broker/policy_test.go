@@ -207,3 +207,82 @@ func TestPortalEligibility(t *testing.T) {
 		}
 	})
 }
+
+// TestBindingRefusalMatchesReadRule proves that a stored binding is refused for the same reason as a read.
+func TestBindingRefusalMatchesReadRule(t *testing.T) {
+	const owner, other uint32 = 42, 43
+	cases := []struct {
+		name   string
+		uid    uint32
+		alias  string
+		change func(f *managementFixture, grant Reply)
+		grant  func(grant Reply) leaf.GrantID
+		want   Reason
+	}{
+		{name: "live", uid: owner, alias: "docs"},
+		{name: "unknown portal", uid: owner, alias: "other", want: ReasonUnknownPortal},
+		{
+			name: "missing grant", uid: owner, alias: "docs", want: ReasonGrantNotFound,
+			grant: func(Reply) leaf.GrantID { return "grant-missing" },
+		},
+		{name: "other principal", uid: other, alias: "docs", want: ReasonPrincipalMismatch},
+		{
+			name: "revoked", uid: owner, alias: "docs", want: ReasonGrantRevoked,
+			change: func(f *managementFixture, grant Reply) {
+				mustPortalReply(t, f.broker.RevokeGrant(t.Context(), owner, grant.GrantID))
+			},
+		},
+		{
+			name: "expired", uid: owner, alias: "docs", want: ReasonGrantExpired,
+			change: func(f *managementFixture, grant Reply) { f.now = grant.ExpiresAt },
+		},
+		{
+			name: "inactive", uid: owner, alias: "docs", want: ReasonPortalInactive,
+			change: func(f *managementFixture, _ Reply) {
+				mustPortalReply(t, f.broker.Deactivate(t.Context(), owner, "docs"))
+			},
+		},
+		{
+			name: "reactivated", uid: owner, alias: "docs", want: ReasonStaleGeneration,
+			change: func(f *managementFixture, _ Reply) {
+				mustPortalReply(t, f.broker.Deactivate(t.Context(), owner, "docs"))
+				mustPortalReply(t, f.broker.Activate(t.Context(), owner, "docs"))
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newManagementFixture(t, nil)
+			mustPortalReply(t, f.broker.Activate(t.Context(), owner, "docs"))
+			issued := mustPortalReply(t, f.broker.IssueGrant(t.Context(), owner, "docs", nil))
+			if tc.change != nil {
+				tc.change(f, issued)
+			}
+			grantID := issued.GrantID
+			if tc.grant != nil {
+				grantID = tc.grant(issued)
+			}
+			got := f.broker.BindingRefusal(tc.uid, grantID, tc.alias, issued.Generation)
+			if got != tc.want {
+				t.Fatalf("BindingRefusal = %q, want %q", got, tc.want)
+			}
+			read := f.broker.Read(t.Context(), tc.uid, ReadRequest{
+				Alias: tc.alias, Action: leaf.ActionKindRead, GrantID: grantID, Path: "private-name",
+			})
+			if read.Reason != tc.want {
+				t.Fatalf("Read reason = %q, BindingRefusal reason = %q", read.Reason, tc.want)
+			}
+		})
+	}
+}
+
+// TestBindingRefusalRejectsAnotherGeneration refuses a binding recorded for a different activation.
+func TestBindingRefusalRejectsAnotherGeneration(t *testing.T) {
+	f := newManagementFixture(t, nil)
+	mustPortalReply(t, f.broker.Activate(t.Context(), 42, "docs"))
+	issued := mustPortalReply(t, f.broker.IssueGrant(t.Context(), 42, "docs", nil))
+	got := f.broker.BindingRefusal(42, issued.GrantID, "docs", issued.Generation+1)
+	if got != ReasonStaleGeneration {
+		t.Fatalf("BindingRefusal = %q, want %q", got, ReasonStaleGeneration)
+	}
+}

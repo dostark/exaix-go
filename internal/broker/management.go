@@ -130,12 +130,22 @@ func (b *Broker) IssueGrant(ctx context.Context, uid uint32, alias string, secon
 	}
 }
 
-// GrantInfo returns one grant that is present and not revoked.
-func (b *Broker) GrantInfo(grantID leaf.GrantID) (Grant, bool) {
+// BindingRefusal reports why a stored portal binding no longer authorizes a read, or "" when it is live.
+// It applies the read binding rule of Read and List, and refuses a grant from another activation.
+// It writes no journal row and does not open the portal root.
+func (b *Broker) BindingRefusal(uid uint32, grantID leaf.GrantID, alias string, generation uint64) Reason {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-	state := b.grants[grantID]
-	return state.Grant, state.Found && !state.Revoked && state.Grant.ID != ""
+	_, portal := b.portalState(alias)
+	grant := b.grants[grantID]
+	req := ReadRequest{Alias: alias, Action: leaf.ActionKindRead, GrantID: grantID}
+	if reason := bindingRefusal(contextForPeer(uid), req, grant, portal, b.cfg.Clock()); reason != "" {
+		return reason
+	}
+	if grant.Grant.Generation != generation {
+		return ReasonStaleGeneration
+	}
+	return ""
 }
 
 // Deactivate retires an active portal root first and then records the deactivation row.
