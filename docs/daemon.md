@@ -187,7 +187,7 @@ object with one identifiable portal operation. Portal replies from the broker ca
 | `busy` | All 8 concurrent control connection slots are occupied. |
 | `unavailable` | Control socket accepted a connection but did not answer within the operation deadline (exit `5`). |
 | `stop_timeout` | Accepted `stop` did not release the workspace within 10 s (exit `124`). |
-| `drain_timeout` | Background watcher did not stop within the 10 s drain limit; `daemon.stopped` is omitted. |
+| `drain_timeout` | Background watcher or request controller did not stop within the 10 s drain limit; `daemon.stopped` is omitted. |
 
 If `journal.db` rejects appends during teardown, the daemon emits a bounded
 `daemon.audit.degraded` error record to `stderr`, unlinks `daemon.sock`, and releases
@@ -226,4 +226,8 @@ and skills, assembles the planning prompt, runs one `exaix agent plan` container
 configured `[planning] image`, stores the canonical plan as `plan/plan-v1`, commits
 `Planning → AwaitingPlanApproval` and renders the plan view. Validation retries, failure and
 parking paths are documented in [request-planning.md](request-planning.md). A restart reconciles
-existing files and journals `request.skipped` for a duplicate ingress.
+existing files and journals `request.skipped` for a duplicate ingress. The daemon becomes ready
+without waiting for that backlog: one feeder queues the existing files as the controller takes
+them. A stop cancels the active planning attempt and waits for its cleanup and final journal row
+before it journals `daemon.stopped`; a controller that does not stop in time gives
+`drain_timeout` and the `daemon.request_controller.drain_timeout` log record.

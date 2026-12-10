@@ -7,9 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
@@ -36,18 +36,12 @@ func TestPortalFileWithoutBindingParks(t *testing.T) {
 	const traceID = "11111111-1111-4111-8111-111111111111"
 	writeHostileRequest(t, d.root, "request-aaaaaaaa.md",
 		"---\ntrace_id: "+traceID+"\nagent_role: default\nportal: docs\n---\n\nDo it.\n")
-	waitForJournal(t, d.journal, 15*time.Second, func(rows []daemonActivityRow) bool {
-		return slices.ContainsFunc(rows, func(row daemonActivityRow) bool {
-			return row.TraceID == traceID && row.ActionType == l1.JournalActionSecurityEvaluated
-		})
-	})
+	waitJournalRows(t, d, 1, func(row daemonActivityRow) bool { return row.TraceID == traceID },
+		l1.JournalActionSecurityEvaluated)
 	// Planning the next request proves that the single controller finished the refusal.
 	next := d.createRequest(t, "Implement the login page with tests.", leaf.DefaultAgentRole)
-	waitForJournal(t, d.journal, 30*time.Second, func(rows []daemonActivityRow) bool {
-		return slices.ContainsFunc(rows, func(row daemonActivityRow) bool {
-			return row.TraceID == next.TraceID && row.ActionType == daemon.EventRequestPlanned
-		})
-	})
+	waitJournalRows(t, d, 1, func(row daemonActivityRow) bool { return row.TraceID == next.TraceID },
+		daemon.EventRequestPlanned)
 	assertPortalRequestParked(t, traceID, readDaemonActivityRows(t, d.journal))
 }
 
@@ -167,15 +161,7 @@ func TestHostileRequestFilesFailClosedWithoutAttempt(t *testing.T) {
 	}
 	oversized := strings.Repeat("x", schemas.MaxDocumentBytes+1)
 	writeHostileRequest(t, d.root, "request-99999999.md", oversized)
-	waitForJournal(t, d.journal, 20*time.Second, func(rows []daemonActivityRow) bool {
-		refused := 0
-		for _, row := range rows {
-			if isRequestRefusal(row.ActionType) {
-				refused++
-			}
-		}
-		return refused > len(cases)
-	})
+	waitJournalRows(t, d, len(cases)+1, func(daemonActivityRow) bool { return true }, requestRefusalEvents()...)
 	for _, row := range readDaemonActivityRows(t, d.journal) {
 		if row.ActionType == daemon.EventAttemptStarted {
 			t.Fatalf("a hostile request started an attempt: %s", row.Payload)
@@ -249,13 +235,11 @@ func TestPlanViewNeverReadBackAsTruth(t *testing.T) {
 	}
 }
 
-func isRequestRefusal(action string) bool {
-	switch action {
-	case daemon.EventRequestInvalid, daemon.EventFrontmatterInvalid, daemon.EventFrontmatterMissingTraceID,
-		daemon.EventFileParseFailed:
-		return true
-	default:
-		return false
+// requestRefusalEvents returns the journal actions that refuse a watched request file.
+func requestRefusalEvents() []string {
+	return []string{
+		daemon.EventRequestInvalid, daemon.EventFrontmatterInvalid, daemon.EventFrontmatterMissingTraceID,
+		daemon.EventFileParseFailed,
 	}
 }
 
@@ -270,16 +254,31 @@ func writeHostileRequest(t *testing.T, root, name, body string) {
 	}
 }
 
-func waitForJournal(
-	t *testing.T, journal string, timeout time.Duration, done func([]daemonActivityRow) bool,
-) {
+// waitJournalRows returns when want rows with one of events satisfy keep.
+// Each round blocks in `exactl log wait` for the next row with one of events, so the test waits for
+// journaled events and has no sleep or poll interval of its own.
+func waitJournalRows(t *testing.T, d planDaemon, want int, keep func(daemonActivityRow) bool, events ...string) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if done(readDaemonActivityRows(t, journal)) {
+	for {
+		matched, since := 0, int64(0)
+		for _, row := range readDaemonActivityRows(t, d.journal) {
+			if !slices.Contains(events, row.ActionType) {
+				continue
+			}
+			since = max(since, row.RowID)
+			if keep(row) {
+				matched++
+			}
+		}
+		if matched >= want {
 			return
 		}
-		<-time.After(20 * time.Millisecond)
+		args := []string{"log", "wait", "--db", d.journal, "--since-rowid", strconv.FormatInt(since, 10)}
+		for _, event := range events {
+			args = append(args, "--event", event)
+		}
+		if got := runExactl(t, d.binary, args...); got.code != wantOK {
+			t.Fatalf("log wait for %v after rowid %d = %+v (matched %d of %d)", events, since, got, matched, want)
+		}
 	}
-	t.Fatalf("journal did not reach the expected state; rows=%d", len(readDaemonActivityRows(t, journal)))
 }

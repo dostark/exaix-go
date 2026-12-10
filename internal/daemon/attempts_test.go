@@ -732,3 +732,137 @@ func TestAttemptCoordinatorLogsReleaseFailure(t *testing.T) {
 		}
 	}
 }
+
+// attemptContinuation runs one probe attempt for each admitted run.
+type attemptContinuation struct{ coord *daemon.AttemptCoordinator }
+
+func (c attemptContinuation) ContinueAdmitted(ctx context.Context, _ daemon.AdmittedIngress) error {
+	c.coord.Run(ctx, probeRequest(attemptImage))
+	return nil
+}
+
+// stuckContinuation ignores the cancel and returns only when the test releases it.
+type stuckContinuation struct {
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (c *stuckContinuation) ContinueAdmitted(context.Context, daemon.AdmittedIngress) error {
+	close(c.entered)
+	<-c.release
+	return nil
+}
+
+// TestDaemonStopJoinsPlanningAttempt stops the daemon while a planning attempt runs.
+func TestDaemonStopJoinsPlanningAttempt(t *testing.T) {
+	t.Run("stops after the controller joins", testStopWaitsForController)
+	t.Run("joins the attempt", testStopJoinsAttempt)
+	t.Run("reports the drain timeout", testStopReportsDrainTimeout)
+}
+
+func testStopJoinsAttempt(t *testing.T) {
+	h := newHarness(t)
+	launched := make(chan struct{})
+	h.runtime.run = func(ctx context.Context, _ attempt.WorkerRunSpec) (attempt.AttemptOutcome, error) {
+		close(launched)
+		<-ctx.Done()
+		return attempt.AttemptOutcome{Category: attempt.OutcomeCanceled, CleanedUp: true}, nil
+	}
+	controller := newBacklogController(t, backlogFiles{names: backlogNames(1)}, attemptContinuation{coord: h.coord}, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := runDaemon(ctx, daemon.Startup{
+		InstanceID: "inst-1", Journal: h.journal, Watcher: blockingWatcher{}, RequestController: controller,
+		Attempts: &daemon.AttemptSeams{}, AttemptCoordinator: h.coord,
+		Clock: func() time.Time { return time.Unix(1, 0).UTC() }, NewID: serviceIDs(),
+	})
+	<-launched
+	cancel()
+	if result := <-done; result.err != nil {
+		t.Fatalf("daemon stop: reason=%q err=%v", result.reason, result.err)
+	}
+	if _, verifies := h.runtime.counts(); verifies == 0 {
+		t.Fatal("the attempt removal was not verified before the daemon stopped")
+	}
+	actions := h.journal.actions()
+	finished := slices.Index(actions, daemon.EventAttemptFinished)
+	stopped := slices.Index(actions, daemon.EventDaemonStopped)
+	if finished < 0 || stopped < 0 || finished > stopped {
+		t.Fatalf("attempt.finished at %d and daemon.stopped at %d in %v", finished, stopped, actions)
+	}
+}
+
+func testStopReportsDrainTimeout(t *testing.T) {
+	const drainLimit = 10 * time.Millisecond
+	stuck := &stuckContinuation{entered: make(chan struct{}), release: make(chan struct{})}
+	t.Cleanup(func() { close(stuck.release) })
+	controller := newBacklogController(t, backlogFiles{names: backlogNames(1)}, stuck, 1)
+	logs := &logBuffer{}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := runDaemon(ctx, daemon.Startup{
+		InstanceID: "inst-1", Journal: newLifecycleJournal(), Watcher: blockingWatcher{},
+		RequestController: controller, DrainLimit: drainLimit, Logger: slog.New(slog.NewJSONHandler(logs, nil)),
+		Clock: func() time.Time { return time.Unix(1, 0).UTC() }, NewID: serviceIDs(),
+	})
+	<-stuck.entered
+	cancel()
+	result := <-done
+	if !errors.Is(result.err, daemon.ErrDrainTimeout) {
+		t.Fatalf("daemon stop: reason=%q err=%v, want ErrDrainTimeout", result.reason, result.err)
+	}
+	text := logs.String()
+	if !strings.Contains(text, `"msg":"`+daemon.RecordRequestControllerDrainTimeout+`"`) ||
+		!strings.Contains(text, `"instance_id":"inst-1"`) {
+		t.Fatalf("missing the drain-timeout record in %s", text)
+	}
+}
+
+// joinProbeController blocks its Wait until the test releases it.
+type joinProbeController struct {
+	waiting chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (c *joinProbeController) Start(context.Context)                        {}
+func (c *joinProbeController) Reconcile(context.Context) error              { return nil }
+func (c *joinProbeController) HandleDetected(context.Context, string) error { return nil }
+
+func (c *joinProbeController) Wait(ctx context.Context) error {
+	c.once.Do(func() { close(c.waiting) })
+	select {
+	case <-c.release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func testStopWaitsForController(t *testing.T) {
+	probe := &joinProbeController{waiting: make(chan struct{}), release: make(chan struct{})}
+	journal := newLifecycleJournal()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := runDaemon(ctx, daemon.Startup{
+		InstanceID: "inst-1", Journal: journal, Watcher: blockingWatcher{}, RequestController: probe,
+		Clock: func() time.Time { return time.Unix(1, 0).UTC() }, NewID: serviceIDs(),
+	})
+	<-journal.ready
+	cancel()
+	select {
+	case <-probe.waiting:
+	case result := <-done:
+		t.Fatalf("daemon stopped without joining the controller: reason=%q err=%v", result.reason, result.err)
+	}
+	if slices.Contains(journal.snapshot(), daemon.EventDaemonStopped) {
+		t.Fatal("daemon.stopped was journaled before the controller joined")
+	}
+	close(probe.release)
+	if result := <-done; result.err != nil {
+		t.Fatalf("daemon stop: reason=%q err=%v", result.reason, result.err)
+	}
+	if !slices.Contains(journal.snapshot(), daemon.EventDaemonStopped) {
+		t.Fatal("daemon.stopped is missing after the controller joined")
+	}
+}

@@ -67,6 +67,8 @@ const (
 const (
 	// DefaultRunControllerQueue bounds the detected files waiting for admission.
 	DefaultRunControllerQueue = 32
+	// RecordRequestControllerDrainTimeout is the log record of a controller that did not stop within the drain limit.
+	RecordRequestControllerDrainTimeout = "daemon.request_controller.drain_timeout"
 	// RecordRunAdmitted is the log record of one admitted run.
 	recordRunAdmitted = "run.admitted"
 	// RecordRunState is the log record of one run state change.
@@ -90,10 +92,12 @@ var (
 )
 
 // RequestController receives one detected request file.
+// Wait returns after the goroutines that Start and Reconcile launched have exited.
 type RequestController interface {
 	Start(ctx context.Context)
 	Reconcile(ctx context.Context) error
 	HandleDetected(ctx context.Context, name string) error
+	Wait(ctx context.Context) error
 }
 
 // AdmissionContinuation runs the planning half after the admission transaction commits.
@@ -151,6 +155,7 @@ type RunController struct {
 	cfg   RunControllerConfig
 	queue chan string
 	once  sync.Once
+	group sync.WaitGroup
 }
 
 // NewRunController validates one controller configuration.
@@ -168,22 +173,45 @@ func NewRunController(cfg RunControllerConfig) (*RunController, error) {
 
 // Start drains the bounded queue until the context is cancelled.
 func (c *RunController) Start(ctx context.Context) {
-	c.once.Do(func() { go c.run(ctx) })
+	c.once.Do(func() { c.group.Go(func() { c.run(ctx) }) })
 }
 
-// Reconcile enqueues the regular request files already present at startup.
+// Reconcile lists the regular request files already present at startup and queues them from one feeder.
+// It returns after the feeder starts, so readiness does not wait for a backlog larger than the queue.
 // Admission deduplicates an overlapping live detection by its committed ingress key.
 func (c *RunController) Reconcile(ctx context.Context) error {
 	names, err := c.cfg.Files.ListRequestFiles(ctx)
 	if err != nil {
 		return err
 	}
+	c.group.Go(func() { c.feed(ctx, names) })
+	return nil
+}
+
+// feed waits for queue space for each name and stops when the context ends.
+func (c *RunController) feed(ctx context.Context, names []string) {
 	for _, name := range names {
-		if err := c.HandleDetected(ctx, name); err != nil {
-			return err
+		select {
+		case c.queue <- name:
+		case <-ctx.Done():
+			return
 		}
 	}
-	return nil
+}
+
+// Wait returns nil after the worker and the feeder have exited, or the context error when ctx ends first.
+func (c *RunController) Wait(ctx context.Context) error {
+	done := make(chan struct{})
+	go func() {
+		c.group.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (c *RunController) run(ctx context.Context) {

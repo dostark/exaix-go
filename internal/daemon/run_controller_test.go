@@ -229,7 +229,7 @@ func TestRunControllerAdmitsOnceBeforeContinuation(t *testing.T) {
 	journal := newRecordingJournal()
 	spy := &continuationSpy{admitted: make(chan daemon.AdmittedIngress, 1)}
 	controller := newRunController(t, journal, spy, 4)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	controller.Start(ctx)
 	if err := controller.HandleDetected(ctx, "request-12345678.md"); err != nil {
@@ -279,7 +279,7 @@ func TestRunControllerRollbackLaunchesNoContinuation(t *testing.T) {
 	journal.fail = errors.New("journal unavailable")
 	spy := &continuationSpy{admitted: make(chan daemon.AdmittedIngress, 1)}
 	controller := newRunController(t, journal, spy, 1)
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	controller.Start(ctx)
 	if err := controller.HandleDetected(ctx, "request-1.md"); err != nil {

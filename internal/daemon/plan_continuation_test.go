@@ -152,7 +152,7 @@ func TestRunControllerHappyPathJournalsTransitionsBeforeView(t *testing.T) {
 		`{"description":"Do it.","steps":[{"step":1,"title":"One","description":"First."}]}`,
 	)}
 	controller := newPlanningController(t, journal, views, attempts)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	controller.Start(ctx)
 	if err := controller.HandleDetected(ctx, "request-12345678.md"); err != nil {

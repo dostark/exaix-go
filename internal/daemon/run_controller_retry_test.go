@@ -355,7 +355,7 @@ func TestIngressGuardsAreIndependentlyObservable(t *testing.T) {
 	firstJournal := newRecordingAdmissionJournal()
 	firstSpy := &continuationSpy{admitted: make(chan daemon.AdmittedIngress, 1)}
 	first := newRunController(t, firstJournal, firstSpy, 4)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	first.Start(ctx)
 	if err := first.HandleDetected(ctx, "request-12345678.md"); err != nil {

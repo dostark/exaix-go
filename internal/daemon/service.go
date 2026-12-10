@@ -327,7 +327,7 @@ func (s *service) finishLifecycle(
 	if ctrlErr != nil && runErr == nil {
 		runErr = ctrlErr
 	}
-	if timedOut || ctrlTimedOut {
+	if timedOut || ctrlTimedOut || s.joinController(teardownCtx) != nil {
 		return reason, ErrDrainTimeout
 	}
 	// The teardown cancels the watcher context, so that cancellation is not a run failure.
@@ -377,7 +377,7 @@ func (s *service) stopOnSignal(
 	s.logger.Info(recordDaemonState, fieldInstanceID, s.startup.InstanceID, fieldState, string(StateStopping))
 	teardownCtx, cancelTeardown := context.WithTimeout(context.WithoutCancel(ctx), s.drainLimit())
 	defer cancelTeardown()
-	stopBackground(teardownCtx, cancelWatch, watchErrCh, cancelControl, controlErrCh)
+	s.stopBackground(teardownCtx, cancelWatch, watchErrCh, cancelControl, controlErrCh)
 	teardownJournal(ctx, s.startup, s.logger, StopReasonSignal)
 }
 
@@ -407,17 +407,31 @@ func (s *service) abortStart(
 	s.setState(StateStopping)
 	teardownCtx, cancelTeardown := context.WithTimeout(context.WithoutCancel(ctx), s.drainLimit())
 	defer cancelTeardown()
-	stopBackground(teardownCtx, cancelWatch, watchErrCh, cancelControl, controlErrCh)
+	s.stopBackground(teardownCtx, cancelWatch, watchErrCh, cancelControl, controlErrCh)
 	teardownJournal(ctx, s.startup, s.logger, reason)
 }
 
-func stopBackground(
+func (s *service) stopBackground(
 	ctx context.Context,
 	cancelWatch context.CancelFunc, watchErrCh <-chan error,
 	cancelControl context.CancelFunc, controlErrCh <-chan error,
 ) {
 	_, _ = drainWatcher(ctx, cancelWatch, watchErrCh)
 	_, _ = drainWatcher(ctx, cancelControl, controlErrCh)
+	_ = s.joinController(ctx)
+}
+
+// joinController waits for the request controller after the watcher context is canceled.
+// The controller context derives from the watcher context, so the cancel also ends an active attempt.
+func (s *service) joinController(ctx context.Context) error {
+	if s.startup.RequestController == nil {
+		return nil
+	}
+	if err := s.startup.RequestController.Wait(ctx); err != nil {
+		s.logger.Error(RecordRequestControllerDrainTimeout, fieldInstanceID, s.startup.InstanceID)
+		return err
+	}
+	return nil
 }
 
 func (s *service) publishReady(ctx context.Context) error {

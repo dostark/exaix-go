@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"slices"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -142,13 +144,14 @@ func (s *offlineRunStore) WriteRunFile(_ context.Context, name string, data []by
 func (s *offlineRunStore) EnsureRunDir(context.Context, string) error { return nil }
 
 type blockingContinuation struct {
-	entered chan struct{}
-	release chan struct{}
-	mu      sync.Mutex
-	calls   int
+	entered  chan struct{}
+	release  chan struct{}
+	finished chan leaf.RunID
+	mu       sync.Mutex
+	calls    int
 }
 
-func (b *blockingContinuation) ContinueAdmitted(ctx context.Context, _ daemon.AdmittedIngress) error {
+func (b *blockingContinuation) ContinueAdmitted(ctx context.Context, admitted daemon.AdmittedIngress) error {
 	b.mu.Lock()
 	b.calls++
 	b.mu.Unlock()
@@ -158,10 +161,13 @@ func (b *blockingContinuation) ContinueAdmitted(ctx context.Context, _ daemon.Ad
 	}
 	select {
 	case <-b.release:
-		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+	if b.finished != nil {
+		b.finished <- admitted.RunID
+	}
+	return nil
 }
 
 func (b *blockingContinuation) count() int {
@@ -170,15 +176,25 @@ func (b *blockingContinuation) count() int {
 	return b.calls
 }
 
-type offlineFiles struct{}
+// offlineFiles lists names at startup. The first name holds offlineRequest, and name i has trace run-<i+1>.
+type offlineFiles struct{ names []string }
 
-func (offlineFiles) ReadRequestFile(context.Context, string) ([]byte, error) {
-	return []byte(offlineRequest), nil
+func (f offlineFiles) ReadRequestFile(_ context.Context, name string) ([]byte, error) {
+	index := slices.Index(f.names, name)
+	if index <= 0 {
+		return []byte(offlineRequest), nil
+	}
+	trace := "run-" + strconv.Itoa(index+1)
+	return []byte("---\ntrace_id: " + trace + "\nagent_role: coder\n---\n\nDo it.\n"), nil
 }
 
-func (offlineFiles) ListRequestFiles(context.Context) ([]string, error) { return nil, nil }
+func (f offlineFiles) ListRequestFiles(context.Context) ([]string, error) { return f.names, nil }
 
+// TestOfflineRequestAdmittedOnceAlongsideExistingRun starts with more request files than the queue holds.
+// Reconcile does not report a full queue, each file is admitted once, and an overlapping live
+// notification of an admitted file is skipped.
 func TestOfflineRequestAdmittedOnceAlongsideExistingRun(t *testing.T) {
+	const queueSize = 1
 	journal := newOfflineJournal()
 	journal.admitted["existing-ingress"] = true
 	journal.events = []l1.FactoryJournalEntry{{
@@ -187,12 +203,16 @@ func TestOfflineRequestAdmittedOnceAlongsideExistingRun(t *testing.T) {
 			RunState: schemas.Set(leaf.RunStatePlanning),
 		},
 	}}
+	files := offlineFiles{names: []string{"request-12345678.md", "request-2.md", "request-3.md"}}
 	store := &offlineRunStore{files: map[string][]byte{}}
-	continuation := &blockingContinuation{entered: make(chan struct{}, 1), release: make(chan struct{})}
+	continuation := &blockingContinuation{
+		entered: make(chan struct{}, 1), release: make(chan struct{}),
+		finished: make(chan leaf.RunID, len(files.names)),
+	}
 	nextID := 0
 	newID := func() (string, error) { nextID++; return "row-" + string(rune('0'+nextID)), nil }
 	controller, err := daemon.NewRunController(daemon.RunControllerConfig{
-		Files: offlineFiles{}, Journal: journal, Continue: continuation,
+		Files: files, Journal: journal, Continue: continuation, QueueSize: queueSize,
 		Runs: func(runID leaf.RunID) (*l1.RunDirectory, error) {
 			return l1.NewRunDirectory(string(runID), store)
 		},
@@ -204,28 +224,30 @@ func TestOfflineRequestAdmittedOnceAlongsideExistingRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	controller.Start(ctx)
-	if err := controller.HandleDetected(ctx, "request-12345678.md"); err != nil {
-		t.Fatal(err)
+	if err := controller.Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile with a backlog above the queue = %v", err)
 	}
-	select {
-	case <-continuation.entered:
-	case <-ctx.Done():
-		t.Fatal("the first admission did not reach the held slot")
-	}
-	// The overlapping watcher notification waits behind the held slot.
-	if err := controller.HandleDetected(ctx, "request-12345678.md"); err != nil {
-		t.Fatal(err)
-	}
+	<-continuation.entered
 	close(continuation.release)
-	select {
-	case <-journal.skipped:
-	case <-ctx.Done():
-		t.Fatal("the overlapping notification was not skipped")
+	seen := map[leaf.RunID]bool{}
+	for range files.names {
+		seen[<-continuation.finished] = true
 	}
-	if continuation.count() != 1 {
-		t.Fatalf("continuations = %d, want 1", continuation.count())
+	if len(seen) != len(files.names) {
+		t.Fatalf("admitted runs = %v, want %d distinct", seen, len(files.names))
+	}
+	if err := controller.HandleDetected(ctx, files.names[0]); err != nil {
+		t.Fatal(err)
+	}
+	<-journal.skipped
+	if continuation.count() != len(files.names) {
+		t.Fatalf("continuations = %d, want %d", continuation.count(), len(files.names))
+	}
+	cancel()
+	if err := controller.Wait(t.Context()); err != nil {
+		t.Fatalf("Wait after cancel = %v", err)
 	}
 }
