@@ -108,6 +108,54 @@ func TestMainVerifiesExportBeforeAnyScenario(t *testing.T) {
 	})
 }
 
+func TestRejectedExportWithUnknownScenarioIsUsageError(t *testing.T) {
+	files, pack := copyPack(t)
+	manifestPath, _ := writeExportManifest(t, files)
+	fixture := filepath.Join(pack, "fixtures", "request.md")
+	if err := os.WriteFile(fixture, []byte(files["fixtures/request.md"]+"tampered\n"), fileMode); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name, scenario string
+		want           int
+	}{
+		{name: "unknown case", scenario: "no-such-case", want: exitUsage},
+		{name: "exported case", scenario: scenarioPassing, want: exitFailure},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			workDir := t.TempDir()
+			code, stdout, stderr := runMain(t, os.Environ(), "--bin", fakeBin(t), "--scenarios-dir", pack,
+				"--work-dir", workDir, "--oci-image", testImage, "--export-manifest", manifestPath,
+				"--scenario", tc.scenario, "-o", formatJSON)
+			if code != tc.want {
+				t.Fatalf("exit %d, want %d\nstdout %s\nstderr %s", code, tc.want, stdout, stderr)
+			}
+			assertExportRejected(t, stderr)
+			assertEmptyDir(t, workDir)
+			assertRejectedOutput(t, tc.scenario, code, stdout, stderr)
+		})
+	}
+}
+
+// assertRejectedOutput checks a rejected-export run: a usage error names the scenario and prints no summary,
+// and a run of an exported case reports only that case as export_mismatch.
+func assertRejectedOutput(t *testing.T, scenario string, code int, stdout, stderr string) {
+	t.Helper()
+	if code == exitUsage {
+		if !strings.Contains(stderr, scenario) || stdout != "" {
+			t.Errorf("usage error does not name %s, or a summary was printed\nstdout %s\nstderr %s",
+				scenario, stdout, stderr)
+		}
+		return
+	}
+	summary := decodeSummary(t, stdout)
+	if len(summary.Scenarios) != 1 || summary.Scenarios[0].ScenarioID != scenario {
+		t.Errorf("summary = %+v, want only %s", summary, scenario)
+	}
+	assertMismatchReasons(t, summary)
+}
+
 func assertMismatchReasons(t *testing.T, summary RunSummary) {
 	t.Helper()
 	for _, entry := range summary.Scenarios {

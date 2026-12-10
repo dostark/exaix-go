@@ -27,8 +27,9 @@ go run ./tools/scenariorun --bin <dir>/exaix --scenarios-dir <pack> --oci-image 
 
 The runner picks the `exactl` mock cell of a matrix scenario when it is active, else the first active cell. A
 matrix scenario with no active cell is `unavailable` with `credential_missing`. When the pack does not match
-`--export-manifest`, every case in the manifest is `infrastructure_failure` with `export_mismatch`, and no
-scenario runs. The runner logs JSON records to stderr; its last record is `scenario.run.summary` with the count of
+`--export-manifest`, every case in the manifest, or only the `--scenario` case, is `infrastructure_failure` with
+`export_mismatch`, and no scenario runs. A `--scenario` that names no case in the manifest is then a usage error,
+so a rejected export always exits 1 or 2. The runner logs JSON records to stderr; its last record is `scenario.run.summary` with the count of
 each verdict.
 
 | Exit | Meaning                                                                                                   |

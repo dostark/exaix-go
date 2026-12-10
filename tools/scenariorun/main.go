@@ -168,17 +168,23 @@ func runSelection(ctx context.Context, opts options, environ []string, logger *s
 }
 
 // checkExport verifies the pack against the named export manifest. A mismatch is not an error: it
-// logs the rejection record and returns one infrastructure_failure manifest per case.
+// logs the rejection record and returns one infrastructure_failure manifest per case. A --scenario that
+// names no exported case is a usage error, so a rejected export never reports zero results.
 func checkExport(opts options, logger *slog.Logger) (mismatch []RunManifest, rejected bool, err error) {
 	manifest, err := ReadExportManifest(opts.exportManifest)
 	if err != nil {
 		return nil, false, err
 	}
-	if verifyErr := VerifyExport(opts.scenariosDir, manifest); verifyErr != nil {
-		logger.Error(exportRecord, logReason, ReasonExportMismatch, "cause", verifyErr.Error())
-		mismatch, rejected = mismatchManifests(manifest, opts.scenario), true
+	verifyErr := VerifyExport(opts.scenariosDir, manifest)
+	if verifyErr == nil {
+		return nil, false, nil
 	}
-	return mismatch, rejected, nil
+	logger.Error(exportRecord, logReason, ReasonExportMismatch, "cause", verifyErr.Error())
+	mismatch = mismatchManifests(manifest, opts.scenario)
+	if len(mismatch) == 0 {
+		return nil, true, fmt.Errorf("scenario %q is not in the export: %w", opts.scenario, errUsage)
+	}
+	return mismatch, true, nil
 }
 
 // mismatchManifests reports every case of a failed export as infrastructure_failure; no scenario runs.
