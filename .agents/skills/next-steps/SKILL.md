@@ -9,7 +9,7 @@ scope: dev
 title: "Next Steps"
 description: Implement a parent phase plan one Go step at a time with evidence.
 short_summary: "Implement a parent phase plan one Go step at a time with evidence."
-version: "1.2.0"
+version: "1.3.0"
 topics: ["go", "plan", "workflow", "tdd"]
 qwen_skill: next-steps
 ---
@@ -313,6 +313,11 @@ PHASE-COMPLETION GATE (ONCE, after the last step, before declaring the phase com
       `**Status**:` header in the SAME closing commit. Two separate fields; one without the
       other leaves the phase invisible or stuck open. Reconcile the parent phase registry:
       remove or close every mention per its "completed phases are not listed" rule.
+      In the same closing commit, append the Outcome row to the plan's `## Planning Quality`
+      section with the formula in [review-phase-code](../review-phase-code/SKILL.md) Phase 10,
+      unless a review-phase-code run with verdict `✅ IMPLEMENTATION COMPLETE` already wrote it.
+      Count every post-implementation gap of the phase, including the gaps that remediation
+      steps closed.
   G8. Delegated review report: run [go-review-code](../go-review-code/SKILL.md) in the same
       post-implementation review pass as [review-phase-code](../review-phase-code/SKILL.md)
       (before starting gap remediation) so plan gaps and Go quality findings close in one cycle.
