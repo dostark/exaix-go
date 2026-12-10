@@ -424,3 +424,27 @@ func assertSkippedWithoutContinuation(
 	default:
 	}
 }
+
+// TestRetryPromptFitsTokenBudget keeps a validation retry within the resolved cost target when the rejected reply
+// alone is far larger than the budget.
+func TestRetryPromptFitsTokenBudget(t *testing.T) {
+	target := int64(6000)
+	rejected := strings.Repeat("not a plan ", 200*1024/len("not a plan "))
+	h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+		cfg.BudgetPolicy = l0.PromptBudgetPolicy{Cloud: true, Local: true, CostTargetTokens: &target}
+	}, completedReply(rejected), completedReply(validPlanReply))
+	if err := h.cont.ContinueAdmitted(t.Context(), retryAdmitted(t)); err != nil {
+		t.Fatal(err)
+	}
+	if h.attempts.count() != 2 {
+		t.Fatalf("attempts = %d, want 2", h.attempts.count())
+	}
+	for index, prompt := range h.attempts.prompts {
+		if tokens := int64(l0.EstimateTokens(prompt)); tokens > target || len(prompt) > leaf.MaxPlanningPromptBytes {
+			t.Fatalf("prompt %d has %d tokens and %d bytes for a %d-token target", index, tokens, len(prompt), target)
+		}
+	}
+	if !strings.Contains(h.attempts.prompts[1], l0.PlanFeedbackTruncatedMarker) {
+		t.Fatal("the retry prompt did not cut the rejected reply")
+	}
+}

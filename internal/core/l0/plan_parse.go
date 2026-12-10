@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -88,27 +89,43 @@ const PlanFeedbackTruncatedMarker = "\n[rejected reply truncated]"
 // ErrPlanFeedbackTooLarge reports a retry prompt whose fixed text alone exceeds the prompt bound.
 var ErrPlanFeedbackTooLarge = errors.New("plan validation feedback exceeds the prompt bound")
 
-// FitPlanValidationFeedback returns BuildPlanValidationFeedbackPrompt when it fits in maxBytes. Otherwise it cuts
-// invalidContent at a UTF-8 rune boundary to the remaining space and appends PlanFeedbackTruncatedMarker.
-func FitPlanValidationFeedback(originalTask, validationError, invalidContent string, maxBytes int) (string, error) {
-	full := BuildPlanValidationFeedbackPrompt(originalTask, validationError, invalidContent)
-	if len(full) <= maxBytes {
+// PlanFeedbackLimits bounds one validation retry prompt. A zero MaxTokens applies the byte bound only, and a nil
+// Tokenizer counts with EstimateTokens.
+type PlanFeedbackLimits struct {
+	MaxBytes  int
+	MaxTokens int64
+	Tokenizer Tokenizer
+	ModelID   string
+}
+
+// FitPlanValidationFeedback returns BuildPlanValidationFeedbackPrompt when it fits the limits. Otherwise it keeps the
+// longest rune-aligned prefix of invalidContent that fits, followed by PlanFeedbackTruncatedMarker.
+func FitPlanValidationFeedback(
+	originalTask, validationError, invalidContent string, limits PlanFeedbackLimits,
+) (string, error) {
+	fits := func(prompt string) bool {
+		return len(prompt) <= limits.MaxBytes &&
+			(limits.MaxTokens <= 0 || promptTokens(limits.Tokenizer, limits.ModelID, prompt) <= limits.MaxTokens)
+	}
+	build := func(content string) string {
+		return BuildPlanValidationFeedbackPrompt(originalTask, validationError, content)
+	}
+	if full := build(invalidContent); fits(full) {
 		return full, nil
 	}
-	fixed := len(BuildPlanValidationFeedbackPrompt(originalTask, validationError, "")) +
-		len(PlanFeedbackTruncatedMarker)
-	room := maxBytes - fixed
-	if room < 0 {
+	if !fits(build(PlanFeedbackTruncatedMarker)) {
 		return "", ErrPlanFeedbackTooLarge
 	}
-	cut := invalidContent[:min(room, len(invalidContent))]
-	for cut != "" {
-		if r, size := utf8.DecodeLastRuneInString(cut); r != utf8.RuneError || size > 1 {
-			break
-		}
-		cut = cut[:len(cut)-1]
+	starts := make([]int, 0, utf8.RuneCountInString(invalidContent)+1)
+	for index := range invalidContent {
+		starts = append(starts, index)
 	}
-	return BuildPlanValidationFeedbackPrompt(originalTask, validationError, cut+PlanFeedbackTruncatedMarker), nil
+	starts = append(starts, len(invalidContent))
+	// The first prefix that no longer fits; the prefix before it is the longest that fits. starts[0] fits.
+	tooLong := sort.Search(len(starts), func(index int) bool {
+		return !fits(build(invalidContent[:starts[index]] + PlanFeedbackTruncatedMarker))
+	})
+	return build(invalidContent[:starts[tooLong-1]] + PlanFeedbackTruncatedMarker), nil
 }
 
 // ParsePlanReply parses one model reply into a validated plan.

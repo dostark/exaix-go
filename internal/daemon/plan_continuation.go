@@ -300,11 +300,11 @@ type planOutcome struct {
 // planWithRetries parses replies up to DefaultMaxPlanValidationRetries times after the first reply.
 // A terminal failure or park already committed the run state and returns a zero outcome with no error.
 func (c *PlanContinuation) planWithRetries(
-	ctx context.Context, admitted AdmittedIngress, run schemas.Run, basePrompt string,
+	ctx context.Context, admitted AdmittedIngress, run schemas.Run, base builtPrompt,
 	planning planContextOutcome,
 ) (planOutcome, error) {
 	classification := planning.classification
-	prompt := basePrompt
+	prompt := base.text
 	retries := 0
 	for attempt := 1; ; attempt++ {
 		result, err := c.cfg.Attempts.RunPlanAttempt(ctx, PlanAttemptSpec{
@@ -326,7 +326,7 @@ func (c *PlanContinuation) planWithRetries(
 			return planOutcome{}, c.failRun(ctx, admitted, "plan_validation_failed")
 		}
 		next, stopped, stopErr := c.prepareRetry(ctx, admitted, planning, retryInput{
-			base: basePrompt, message: validationErr.Message, rejected: outcome.envelope.Content,
+			base: base, message: validationErr.Message, rejected: outcome.envelope.Content,
 			attempt: attempt, retries: retries,
 		})
 		if stopped {
@@ -339,7 +339,7 @@ func (c *PlanContinuation) planWithRetries(
 
 // retryInput is the state of one rejected planning reply.
 type retryInput struct {
-	base     string
+	base     builtPrompt
 	message  string
 	rejected string
 	attempt  int
@@ -357,7 +357,7 @@ func (c *PlanContinuation) prepareRetry(
 	if refusal := c.bindingRefusal(ctx, planning); refusal != "" {
 		return "", true, c.parkStaleBinding(ctx, admitted, refusal)
 	}
-	prompt, fitErr := l0.FitPlanValidationFeedback(in.base, in.message, in.rejected, leaf.MaxPlanningPromptBytes)
+	prompt, fitErr := l0.FitPlanValidationFeedback(in.base.text, in.message, in.rejected, in.base.feedback)
 	if fitErr != nil {
 		return "", true, c.failRun(ctx, admitted, reasonPromptBudgetExceeded)
 	}
@@ -613,17 +613,23 @@ func (c *PlanContinuation) journalSkips(ctx context.Context, admitted AdmittedIn
 	}
 }
 
+// builtPrompt is one assembled planning prompt and the limits that every validation retry of it must fit.
+type builtPrompt struct {
+	text     string
+	feedback l0.PlanFeedbackLimits
+}
+
 // buildPrompt returns the assembled prompt, or the refusal reason when the skills cannot load
 // (skill_load_failed) or the prompt cannot fit its budget (prompt_budget_exceeded).
 func (c *PlanContinuation) buildPrompt(
 	ctx context.Context, request schemas.FactoryRequest, run schemas.Run,
 	loaded l1.LoadedBlueprint, parsed l0.ParsedRequestFile, portalContext string,
-) (prompt, refusal string) {
+) (prompt builtPrompt, refusal string) {
 	requested := requestedSkills(parsed.Frontmatter.Skills)
 	defaults := loaded.Frontmatter.DefaultSkills.Value
 	skills, err := c.cfg.Skills.LoadSkills(ctx, requested, defaults)
 	if err != nil {
-		return "", reasonSkillLoadFailed
+		return builtPrompt{}, reasonSkillLoadFailed
 	}
 	model := run.Agent.Model
 	if model == "" {
@@ -635,11 +641,18 @@ func (c *PlanContinuation) buildPrompt(
 		BudgetPolicy: c.cfg.BudgetPolicy, Tokenizer: c.cfg.Tokenizer,
 	})
 	if err != nil {
-		return "", reasonPromptBudgetExceeded
+		return builtPrompt{}, reasonPromptBudgetExceeded
 	}
 	c.cfg.Logger.Info(RecordPlanningPromptBudget, fieldRunID, string(run.RunID),
 		fieldIncluded, result.Included, fieldDropped, result.Dropped)
-	return result.Prompt, ""
+	feedback := l0.PlanFeedbackLimits{
+		MaxBytes: leaf.MaxPlanningPromptBytes, Tokenizer: c.cfg.Tokenizer, ModelID: model,
+	}
+	// A retry prompt fits the same token total as the first prompt; a relaxed budget keeps the byte bound only.
+	if l0.PromptBudgetEnforced(c.cfg.BudgetPolicy, false) {
+		feedback.MaxTokens = result.Budget.TotalBudgetTokens
+	}
+	return builtPrompt{text: result.Prompt, feedback: feedback}, ""
 }
 
 // requestedSkills reads the request skill pins with the kept normalizer: a YAML list, one string, a comma list or a

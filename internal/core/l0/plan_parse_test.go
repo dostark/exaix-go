@@ -186,17 +186,18 @@ func TestBuildPlanValidationFeedbackPromptPreservesOriginalTask(t *testing.T) {
 	}
 }
 
-// TestFitPlanValidationFeedback bounds the retry prompt by bytes and keeps valid UTF-8.
+// TestFitPlanValidationFeedback bounds the retry prompt by bytes and, when set, by tokens, and keeps valid UTF-8.
 func TestFitPlanValidationFeedback(t *testing.T) {
 	const task, message = "Plan the task.", "invalid plan JSON"
-	fitting, err := FitPlanValidationFeedback(task, message, "not a plan", 1<<20)
+	bytesOnly := func(limit int) PlanFeedbackLimits { return PlanFeedbackLimits{MaxBytes: limit} }
+	fitting, err := FitPlanValidationFeedback(task, message, "not a plan", bytesOnly(1<<20))
 	if err != nil || fitting != BuildPlanValidationFeedbackPrompt(task, message, "not a plan") {
 		t.Fatalf("fitting feedback = %q, %v", fitting, err)
 	}
 	content := strings.Repeat("ü", 4000)
 	empty := BuildPlanValidationFeedbackPrompt(task, message, "")
 	limit := len(empty) + len(PlanFeedbackTruncatedMarker) + 1001
-	cut, err := FitPlanValidationFeedback(task, message, content, limit)
+	cut, err := FitPlanValidationFeedback(task, message, content, bytesOnly(limit))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,8 +207,24 @@ func TestFitPlanValidationFeedback(t *testing.T) {
 	if !strings.HasPrefix(cut, task) {
 		t.Fatal("the cut feedback lost the original task")
 	}
-	_, err = FitPlanValidationFeedback(task, message, content, len(empty))
+	_, err = FitPlanValidationFeedback(task, message, content, bytesOnly(len(empty)))
 	if !errors.Is(err, ErrPlanFeedbackTooLarge) {
 		t.Fatalf("too small a bound = %v, want ErrPlanFeedbackTooLarge", err)
+	}
+	fixedTokens := int64(EstimateTokens(BuildPlanValidationFeedbackPrompt(task, message, PlanFeedbackTruncatedMarker)))
+	tokenLimit := fixedTokens + 100
+	byTokens, err := FitPlanValidationFeedback(task, message, strings.Repeat("word ", 20000),
+		PlanFeedbackLimits{MaxBytes: 1 << 20, MaxTokens: tokenLimit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := int64(EstimateTokens(byTokens)); got > tokenLimit || !strings.HasSuffix(
+		strings.SplitN(byTokens, "\n\nRe-attempt", 2)[0], PlanFeedbackTruncatedMarker) {
+		t.Fatalf("token-bounded feedback has %d tokens for limit %d", got, tokenLimit)
+	}
+	_, err = FitPlanValidationFeedback(task, message, strings.Repeat("word ", 20000),
+		PlanFeedbackLimits{MaxBytes: 1 << 20, MaxTokens: fixedTokens - 1})
+	if !errors.Is(err, ErrPlanFeedbackTooLarge) {
+		t.Fatalf("a token limit below the fixed feedback text = %v, want ErrPlanFeedbackTooLarge", err)
 	}
 }
