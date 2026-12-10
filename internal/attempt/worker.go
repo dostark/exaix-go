@@ -67,6 +67,8 @@ const (
 	IPCOpReportResult = "report_result"
 	// IPCOpProviderComplete names the authenticated single completion operation.
 	IPCOpProviderComplete = "provider_complete"
+	// IPCOpPlanComplete names the authenticated single planning operation.
+	IPCOpPlanComplete = "plan_complete"
 	// IPCOpUnknown names any operation outside the accepted set.
 	IPCOpUnknown = "unknown"
 	// IPCReasonUnauthorized reports a missing, wrong or cross-attempt token.

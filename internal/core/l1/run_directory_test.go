@@ -317,3 +317,95 @@ func TestSpecificationSlotPublishesImmutableRevisions(t *testing.T) {
 		}
 	}
 }
+
+func TestRunDirectoryPublishesRequestAndRunSlots(t *testing.T) {
+	dir := t.TempDir()
+	run := newRunDirectory(t, dir)
+	cases := []struct {
+		kind string
+		item string
+	}{
+		{l1.RunSlotRequest, "ingress"},
+		{l1.RunSlotRun, "definition"},
+	}
+	for _, test := range cases {
+		slot, err := l1.NewRunSlot(test.kind, test.item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		content := []byte(test.kind + " content")
+		first, err := run.PublishRunContent(t.Context(), slot, content)
+		if err != nil || first.Outcome != l1.RunPublishCreated {
+			t.Fatalf("%s first = %+v, %v", test.kind, first, err)
+		}
+		repeat, err := run.PublishRunContent(t.Context(), slot, content)
+		if err != nil || repeat.Outcome != l1.RunPublishUnchanged {
+			t.Fatalf("%s repeat = %+v, %v", test.kind, repeat, err)
+		}
+		if _, err = run.PublishRunContent(t.Context(), slot, []byte("different")); err == nil {
+			t.Fatalf("%s accepted different bytes", test.kind)
+		} else if category, detail := l1.DescribeRunError(err); detail != nil || category != l1.RunErrorConflict {
+			t.Fatalf("%s conflict = %q, %v", test.kind, category, detail)
+		}
+	}
+}
+
+func TestRunContentUsesSingleRunPrefix(t *testing.T) {
+	base := t.TempDir()
+	runsDir := filepath.Join(base, "runs")
+	if err := os.Mkdir(runsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	roots := platform.NewScopedRoots()
+	t.Cleanup(func() { _ = roots.Close() })
+	grant := platform.RootGrant{
+		Tenant: "tenant-1", Resource: "run-1", RootID: "run-root-1",
+		Operations: []platform.Operation{
+			platform.OperationRead, platform.OperationList, platform.OperationPublish,
+		},
+		Generation: 1, Profile: platform.QualifiedProfile("private-fixture"),
+	}
+	if err := roots.Activate(grant, runsDir); err != nil {
+		t.Fatal(err)
+	}
+	request := platform.AccessRequest{Tenant: "tenant-1", Resource: "run-1", Generation: 1}
+	reader, err := roots.Reader(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lister, err := roots.Lister(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publisher, err := roots.Publisher(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := platform.NewRunRoot(reader, lister, publisher, l1.MapRunStoreName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := l1.NewRunDirectory("run-1", store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requestSlot, _ := l1.NewRunSlot(l1.RunSlotRequest, "ingress")
+	runSlot, _ := l1.NewRunSlot(l1.RunSlotRun, "definition")
+	if _, err = run.PublishRunContent(t.Context(), requestSlot, []byte("request")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = run.PublishRunContent(t.Context(), runSlot, []byte("run")); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{
+		filepath.Join(runsDir, "run-1", "slots", "request", "ingress"),
+		filepath.Join(runsDir, "run-1", "slots", "run", "definition"),
+	} {
+		if _, statErr := os.Stat(path); statErr != nil {
+			t.Fatalf("%s: %v", path, statErr)
+		}
+	}
+	if _, err = os.Stat(filepath.Join(runsDir, "runs")); !os.IsNotExist(err) {
+		t.Fatalf("a doubled runs directory exists: %v", err)
+	}
+}

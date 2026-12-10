@@ -23,6 +23,12 @@ CGO_ENABLED=0 go build -o exaix ./cmd/exaix
 CGO_ENABLED=0 go build -o exactl ./cmd/exaix
 ```
 
+Run `exaix --help` or `exactl --help` for the installed command's usage. Run either
+program with `--version` to see its module version, edition, target, and source revision.
+A local build can report `(devel)`. The revision is `unknown` when the build has no
+version-control metadata. When present, `modified` reports whether the source tree was
+modified at build time. Both options write to standard output and exit with status 0.
+
 - `exaix daemon [--config <path>]` runs the foreground Linux workspace daemon. [Daemon guide](docs/daemon.md) lists profile controls, files, readiness, refusals and recovery.
 - `exactl daemon status [--config <path>] [-o <text|json>]` queries authenticated local daemon state.
 - `exactl daemon stop [--config <path>] [-o <text|json>]` stops the running instance and waits for lock release.
@@ -114,3 +120,11 @@ make test         # host race suite
 
 The gate details are in [docs/tooling.md](docs/tooling.md). Agent procedures are in
 [AGENTS.md](AGENTS.md) and [.agents/skills](.agents/skills).
+
+## Request planning
+
+`exactl request create --file request.md --agent default` writes a request into
+`Workspace/Requests/`. The daemon admits it, runs one digest-pinned planning attempt, stores the
+canonical plan under the run directory and renders `Workspace/Plans/<request-id>_plan.md`. Use
+`--portal` to bind a portal request before publication. The full guide is
+[docs/request-planning.md](docs/request-planning.md).

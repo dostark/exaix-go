@@ -20,6 +20,8 @@ record reporting its capability posture:
 - `journal`: `sqlite_acknowledged`
 - `worker_isolation`: `enabled` only when the latest host attestation admits worker runs, which needs rootless Podman. The daemon attests once at startup, within 10 seconds, and again before each attempt, so `daemon status` follows the latest result. A host with only Docker, rootful Podman or no trusted binary reports `unavailable`. See [attempt isolation](attempt-isolation.md#running-an-attempt).
 - `portal_broker`: `enabled` when the daemon has a portal broker
+- `request_planning`: `factory_slice` when a digest-pinned `[planning] image` and a worker backend are
+  configured, or `unavailable` otherwise. See [request planning](request-planning.md).
 - `network_ingress`: `disabled`
 - `provider_egress`: `brokered` when the worker runtime and a qualified provider policy are active,
   or `unavailable` otherwise. Status uses startup policy and performs no credential lookup,
@@ -187,7 +189,7 @@ object with one identifiable portal operation. Portal replies from the broker ca
 | `busy` | All 8 concurrent control connection slots are occupied. |
 | `unavailable` | Control socket accepted a connection but did not answer within the operation deadline (exit `5`). |
 | `stop_timeout` | Accepted `stop` did not release the workspace within 10 s (exit `124`). |
-| `drain_timeout` | Background watcher did not stop within the 10 s drain limit; `daemon.stopped` is omitted. |
+| `drain_timeout` | Background watcher or request controller did not stop within the 10 s drain limit; `daemon.stopped` is omitted. |
 
 If `journal.db` rejects appends during teardown, the daemon emits a bounded
 `daemon.audit.degraded` error record to `stderr`, unlinks `daemon.sock`, and releases
@@ -216,3 +218,18 @@ An interrupted run is visible in the journal as a `daemon.ready` row with no mat
 the same user ID can read `status`, request `stop`, activate portals, issue portal grants and
 read granted portal files. Isolated attempt workers must run under
 a separate identity or without access to the runtime directory.
+
+## Request planning
+
+The watcher admits each stable `Workspace/Requests/*.md` file once by ingress key and committed
+run events. Admission writes the canonical `request` and `run` objects under
+`<runtime>/runs/<run-id>/` and commits `Queued → Planning`. The continuation loads the Blueprint
+and skills, assembles the planning prompt, runs one `exaix agent plan` container under the
+configured `[planning] image`, stores the canonical plan as `plan/plan-v1`, commits
+`Planning → AwaitingPlanApproval` and renders the plan view. Validation retries, failure and
+parking paths are documented in [request-planning.md](request-planning.md). A restart reconciles
+existing files and journals `request.skipped` for a duplicate ingress. The daemon becomes ready
+without waiting for that backlog: one feeder queues the existing files as the controller takes
+them. A stop cancels the active planning attempt and waits for its cleanup and final journal row
+before it journals `daemon.stopped`; a controller that does not stop in time gives
+`drain_timeout` and the `daemon.request_controller.drain_timeout` log record.

@@ -1,0 +1,797 @@
+package daemon
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
+)
+
+const (
+	// DefaultPlanningContextWindowTokens is the conservative context window of one planning prompt.
+	DefaultPlanningContextWindowTokens int64 = 128000
+	// PlanSlotItem names the single stored plan of one run.
+	PlanSlotItem = "plan-v1"
+	// RecordRunGateSkipped is the log record of one skipped config gate.
+	RecordRunGateSkipped = "run.gate_skipped"
+	// RecordPlanViewWritten is the log record of one rendered plan view.
+	RecordPlanViewWritten = "plan.view.written"
+	// RecordRunValidationRetry is the log record of one rejected plan reply.
+	RecordRunValidationRetry = "run.validation_retry"
+	// RecordPlanningPromptBudget is the log record of the skills one assembled planning prompt kept and dropped.
+	RecordPlanningPromptBudget = "run.prompt_budget"
+	// RecordRunParked is the log record of one parked run.
+	RecordRunParked = "run.parked"
+	// RecordRunFailed is the log record of one failed run.
+	RecordRunFailed = "run.failed"
+	// DefaultMaxPlanValidationRetries bounds the plan-validation retries after the first reply.
+	DefaultMaxPlanValidationRetries = 2
+	fieldPlanDigest                 = "plan_digest"
+	fieldGate                       = "gate"
+	fieldAttemptIndex               = "attempt"
+	fieldEscalationID               = "escalation_id"
+	fieldEscalationKind             = "kind"
+	fieldBindingRefusal             = "binding_refusal"
+	reasonPortalBindingMissing      = "portal_binding_missing"
+	reasonPortalBindingStale        = "portal_binding_stale"
+	reasonPromptBudgetExceeded      = "prompt_budget_exceeded"
+	reasonSkillLoadFailed           = "skill_load_failed"
+	fieldIncluded                   = "included"
+	fieldDropped                    = "dropped"
+	// The prompt names a portal by its run repository ID and never by its host path.
+	portalLogicalRootPrefix = "portal/"
+	// The kept file list text of a portal with no listed entry.
+	portalEmptyListing = "Portal directory is empty."
+	// The run.parked record has eight fixed key-value items.
+	parkedRecordAttrs = 8
+)
+
+// PlanAttemptSpec is one controller-internal planning attempt.
+type PlanAttemptSpec struct {
+	RunID          leaf.RunID
+	TraceID        string
+	Role           string
+	Lang           string
+	Image          string
+	Prompt         string
+	Classification leaf.DataClassification
+}
+
+// PlanAttemptResult is the reply of one planning attempt.
+type PlanAttemptResult struct {
+	Reply     []byte
+	ReplySHA  leaf.Digest
+	AttemptID string
+	Category  string
+	Reason    string
+}
+
+// PlanAttemptRunner runs one planning attempt in an isolated worker.
+type PlanAttemptRunner interface {
+	RunPlanAttempt(ctx context.Context, spec PlanAttemptSpec) (PlanAttemptResult, error)
+}
+
+// PortalBinding is one durable portal request binding.
+type PortalBinding struct {
+	Alias      string
+	Generation uint64
+	GrantID    leaf.GrantID
+	ExpiresAt  time.Time
+	FileSHA256 leaf.Digest
+}
+
+// PortalBindingReader reads the binding of one request digest and alias.
+type PortalBindingReader interface {
+	PortalBinding(ctx context.Context, digest leaf.Digest, alias string) (PortalBinding, bool, error)
+}
+
+// PortalBindingChecker reports why one binding no longer authorizes planning, or "" when it is live.
+type PortalBindingChecker interface {
+	BindingRefusal(ctx context.Context, binding PortalBinding) string
+}
+
+// PortalContextReader returns the relative names listed under one bound portal.
+type PortalContextReader interface {
+	BuildListing(ctx context.Context, binding PortalBinding) ([]string, error)
+}
+
+// PortalListingError reports a broker listing refusal that parks the run.
+type PortalListingError struct {
+	Reason string
+}
+
+// Error returns the broker refusal reason.
+func (e *PortalListingError) Error() string { return e.Reason }
+
+// TokenSummaryReader reports the usage of one run trace.
+type TokenSummaryReader interface {
+	RunTokenSummary(ctx context.Context, traceID string) (*l0.PlanTokenSummary, error)
+}
+
+// SkillCatalogReader loads the requested and default skills of one Blueprint.
+type SkillCatalogReader interface {
+	LoadSkills(ctx context.Context, requested, defaults []string) (*l0.SkillsContext, error)
+}
+
+// PlanViewWriter stores the rendered plan view.
+type PlanViewWriter interface {
+	WritePlanView(ctx context.Context, filename string, data []byte) error
+}
+
+// PlanContinuationConfig carries the trusted planning dependencies.
+type PlanContinuationConfig struct {
+	Journal        RunJournal
+	Runs           RunDirectoryFactory
+	Blueprints     l1.BlueprintSource
+	Skills         SkillCatalogReader
+	Attempts       PlanAttemptRunner
+	Tokens         TokenSummaryReader
+	Views          PlanViewWriter
+	Bindings       PortalBindingReader
+	BindingChecker PortalBindingChecker
+	Image          string
+	Model          string
+	ContextWindow  int64
+	// BudgetPolicy is the resolved prompt-budget policy. Its zero value disables enforcement.
+	BudgetPolicy l0.PromptBudgetPolicy
+	// Tokenizer counts prompt tokens. Nil uses l0.EstimateTokens.
+	Tokenizer              l0.Tokenizer
+	PortalContext          PortalContextReader
+	RequestAnalysisEnabled bool
+	QualityGateEnabled     bool
+	PlanningToolsEnabled   bool
+	IncludeReasoning       bool
+	PolicyRevision         string
+	Clock                  func() time.Time
+	NewID                  func() (string, error)
+	Logger                 *slog.Logger
+}
+
+// PlanContinuation runs the planning half of an admitted run.
+type PlanContinuation struct {
+	cfg PlanContinuationConfig
+}
+
+// NewPlanContinuation validates one continuation configuration.
+func NewPlanContinuation(cfg PlanContinuationConfig) (*PlanContinuation, error) {
+	if cfg.Journal == nil || cfg.Runs == nil || cfg.Blueprints == nil || cfg.Skills == nil ||
+		cfg.Attempts == nil || cfg.Tokens == nil || cfg.Views == nil || cfg.Image == "" ||
+		cfg.Clock == nil || cfg.NewID == nil {
+		return nil, ErrInvalidStartup
+	}
+	if cfg.ContextWindow <= 0 {
+		cfg.ContextWindow = DefaultPlanningContextWindowTokens
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = slog.New(slog.DiscardHandler)
+	}
+	return &PlanContinuation{cfg: cfg}, nil
+}
+
+// ContinueAdmitted journals the config skips, plans the request and publishes the plan view.
+func (c *PlanContinuation) ContinueAdmitted(ctx context.Context, admitted AdmittedIngress) error {
+	request, err := schemas.DecodeFactoryRequest(admitted.RequestJSON, schemas.DefaultLimits())
+	if err != nil {
+		return err
+	}
+	run, err := schemas.DecodeRun(admitted.RunJSON, schemas.DefaultLimits())
+	if err != nil {
+		return err
+	}
+	parsed := admitted.Parsed
+	c.journalSkips(ctx, admitted)
+	planning, err := c.planContext(ctx, admitted, parsed)
+	if err != nil || !planning.allowed {
+		return err
+	}
+	loaded, err := l1.LoadBlueprint(ctx, c.cfg.Blueprints, run.Agent.Blueprint, c.cfg.Model)
+	if err != nil {
+		c.append(ctx, EventBlueprintNotFound, admitted, map[string]any{"role": run.Agent.Blueprint})
+		return c.failRun(ctx, admitted, "blueprint_not_found")
+	}
+	prompt, refusal := c.buildPrompt(ctx, request, run, loaded, parsed, planning.listing)
+	if refusal != "" {
+		return c.failRun(ctx, admitted, refusal)
+	}
+	outcome, err := c.planWithRetries(ctx, admitted, run, prompt, planning)
+	if err != nil {
+		return err
+	}
+	if !outcome.planned {
+		return nil
+	}
+	envelope, plan := outcome.envelope, outcome.plan
+	c.append(ctx, EventPlanValidationSuccess, admitted, map[string]any{})
+	digest, err := c.publishPlan(ctx, admitted, plan)
+	if err != nil {
+		return err
+	}
+	c.append(ctx, EventPlanParsed, admitted, map[string]any{fieldPlanDigest: digest})
+	if err := c.commitPlanState(ctx, admitted, digest); err != nil {
+		return err
+	}
+	if err := c.writeView(ctx, admitted, planViewState{
+		run: run, request: request, parsed: parsed, plan: plan, thought: envelope.Thought, digest: digest,
+	}); err != nil {
+		c.cfg.Logger.Error(RecordPlanViewWriteFailed, fieldRunID, string(admitted.RunID),
+			fieldReasonCode, "write_failed")
+		return err
+	}
+	c.append(ctx, EventPlanCreated, admitted, map[string]any{fieldPlanDigest: digest})
+	c.append(ctx, EventRequestPlanned, admitted, map[string]any{fieldPlanDigest: digest})
+	return nil
+}
+
+// planContextOutcome permits planning only when allowed is set.
+// A committed park or failure returns the zero outcome and no error.
+// The binding field is set for a portal run, and it is checked again before each validation retry.
+type planContextOutcome struct {
+	listing        string
+	classification leaf.DataClassification
+	binding        *PortalBinding
+	allowed        bool
+}
+
+func (c *PlanContinuation) planContext(
+	ctx context.Context, admitted AdmittedIngress, parsed l0.ParsedRequestFile,
+) (planContextOutcome, error) {
+	if parsed.Frontmatter.Portal == nil || *parsed.Frontmatter.Portal == "" {
+		return planContextOutcome{classification: leaf.DataClassificationInternal, allowed: true}, nil
+	}
+	return c.continuePortal(ctx, admitted, *parsed.Frontmatter.Portal)
+}
+
+// continuePortal checks the binding and obtains the listing before it permits planning.
+func (c *PlanContinuation) continuePortal(
+	ctx context.Context, admitted AdmittedIngress, alias string,
+) (planContextOutcome, error) {
+	if c.cfg.Bindings == nil || c.cfg.BindingChecker == nil {
+		return planContextOutcome{}, c.parkRun(ctx, admitted,
+			reasonPortalBindingMissing, leaf.EscalationKindAccessDenied)
+	}
+	binding, found, err := c.cfg.Bindings.PortalBinding(ctx, admitted.RequestSHA256, alias)
+	if err != nil {
+		return planContextOutcome{}, c.failRun(ctx, admitted, "portal_binding_unreadable")
+	}
+	if !found {
+		return planContextOutcome{}, c.parkRun(ctx, admitted,
+			reasonPortalBindingMissing, leaf.EscalationKindAccessDenied)
+	}
+	if refusal := c.cfg.BindingChecker.BindingRefusal(ctx, binding); refusal != "" {
+		return planContextOutcome{}, c.parkStaleBinding(ctx, admitted, refusal)
+	}
+	result := planContextOutcome{
+		classification: leaf.DataClassificationInternal, binding: &binding, allowed: true,
+	}
+	if c.cfg.PortalContext == nil {
+		return result, nil
+	}
+	names, err := c.cfg.PortalContext.BuildListing(ctx, binding)
+	if err != nil {
+		return planContextOutcome{}, c.failRun(ctx, admitted, "portal_listing_failed")
+	}
+	fileList := portalEmptyListing
+	if len(names) > 0 {
+		fileList = strings.Join(names, "\n")
+		result.classification = leaf.DataClassificationRestricted
+	}
+	result.listing = l0.BuildPortalContextBlock(l0.PortalContextArgs{
+		PortalAlias: binding.Alias, PortalRoot: portalLogicalRootPrefix + binding.Alias, FileList: fileList,
+	})
+	return result, nil
+}
+
+// planOutcome carries one parsed plan and its reply envelope.
+type planOutcome struct {
+	envelope l0.ParsedReplyEnvelope
+	plan     schemas.Plan
+	planned  bool
+}
+
+// planWithRetries parses replies up to DefaultMaxPlanValidationRetries times after the first reply.
+// A terminal failure or park already committed the run state and returns a zero outcome with no error.
+func (c *PlanContinuation) planWithRetries(
+	ctx context.Context, admitted AdmittedIngress, run schemas.Run, base builtPrompt,
+	planning planContextOutcome,
+) (planOutcome, error) {
+	classification := planning.classification
+	prompt := base.text
+	retries := 0
+	for attempt := 1; ; attempt++ {
+		result, err := c.cfg.Attempts.RunPlanAttempt(ctx, PlanAttemptSpec{
+			RunID: admitted.RunID, TraceID: admitted.TraceID, Role: run.Agent.Blueprint,
+			Image: c.cfg.Image, Prompt: prompt, Classification: classification,
+		})
+		if err != nil {
+			return c.handleAttemptError(ctx, admitted, err)
+		}
+		if stopped, stopErr := c.stopForAttemptResult(ctx, admitted, result); stopped {
+			return planOutcome{}, stopErr
+		}
+		outcome, parseErr := parsePlanOutcome(result)
+		if parseErr == nil {
+			return outcome, nil
+		}
+		validationErr, ok := errors.AsType[*l0.PlanValidationError](parseErr)
+		if !ok {
+			return planOutcome{}, c.failRun(ctx, admitted, "plan_validation_failed")
+		}
+		next, stopped, stopErr := c.prepareRetry(ctx, admitted, planning, retryInput{
+			base: base, message: validationErr.Message, rejected: outcome.envelope.Content,
+			attempt: attempt, retries: retries,
+		})
+		if stopped {
+			return planOutcome{}, stopErr
+		}
+		prompt = next
+		retries++
+	}
+}
+
+// retryInput is the state of one rejected planning reply.
+type retryInput struct {
+	base     builtPrompt
+	message  string
+	rejected string
+	attempt  int
+	retries  int
+}
+
+// prepareRetry fails the run when no retry remains, parks it when its portal binding is refused, and bounds the
+// feedback prompt by leaf.MaxPlanningPromptBytes. It records plan.validation.retry only for a prompt it returns.
+func (c *PlanContinuation) prepareRetry(
+	ctx context.Context, admitted AdmittedIngress, planning planContextOutcome, in retryInput,
+) (prompt string, stopped bool, err error) {
+	if in.retries >= DefaultMaxPlanValidationRetries {
+		return "", true, c.failRunWith(ctx, admitted, "plan_validation_failed", EventPlanValidationFailed)
+	}
+	if refusal := c.bindingRefusal(ctx, planning); refusal != "" {
+		return "", true, c.parkStaleBinding(ctx, admitted, refusal)
+	}
+	prompt, fitErr := l0.FitPlanValidationFeedback(in.base.text, in.message, in.rejected, in.base.feedback)
+	if fitErr != nil {
+		return "", true, c.failRun(ctx, admitted, reasonPromptBudgetExceeded)
+	}
+	c.recordRetry(ctx, admitted, in.attempt, in.message)
+	return prompt, false, nil
+}
+
+func parsePlanOutcome(result PlanAttemptResult) (planOutcome, error) {
+	envelope := l0.ExtractXMLTags(string(result.Reply))
+	plan, err := l0.ParsePlanReply(envelope.Content)
+	if err != nil {
+		return planOutcome{envelope: envelope}, err
+	}
+	return planOutcome{envelope: envelope, plan: plan, planned: true}, nil
+}
+
+func (c *PlanContinuation) handleAttemptError(
+	ctx context.Context, admitted AdmittedIngress, _ error,
+) (planOutcome, error) {
+	if ctx.Err() != nil {
+		return planOutcome{}, ctx.Err()
+	}
+	return planOutcome{}, c.failRun(ctx, admitted, "attempt_failed")
+}
+
+func (c *PlanContinuation) stopForAttemptResult(
+	ctx context.Context, admitted AdmittedIngress, result PlanAttemptResult,
+) (bool, error) {
+	if result.Category == AttemptCategoryCompleted {
+		return false, nil
+	}
+	if ctx.Err() != nil || result.Category == AttemptCategoryCancelled {
+		return true, ctx.Err()
+	}
+	if kind, park := planningParkKind(result.Reason); park {
+		return true, c.parkRun(ctx, admitted, result.Reason, kind)
+	}
+	return true, c.failRun(ctx, admitted, failureReason(result))
+}
+
+func (c *PlanContinuation) recordRetry(ctx context.Context, admitted AdmittedIngress, attempt int, reason string) {
+	c.append(ctx, EventPlanValidationRetry, admitted, map[string]any{
+		fieldAttemptIndex: attempt, fieldReasonCode: reason,
+	})
+	c.cfg.Logger.Warn(RecordRunValidationRetry, fieldRunID, string(admitted.RunID),
+		fieldAttemptIndex, attempt, fieldReasonCode, reason)
+}
+
+func planningParkKind(reason string) (leaf.EscalationKind, bool) {
+	switch reason {
+	case leaf.CostBudgetReasonExceeded, leaf.CostBudgetReasonPricingUnavailable:
+		return leaf.EscalationKindBudgetExceeded, true
+	case string(leaf.ProviderDestinationUnregistered), string(leaf.ProviderClassificationDenied),
+		reasonPortalBindingMissing, "portal_binding_stale":
+		return leaf.EscalationKindAccessDenied, true
+	default:
+		return "", false
+	}
+}
+
+func failureReason(result PlanAttemptResult) string {
+	if result.Reason == "" {
+		return "attempt_failed"
+	}
+	return result.Reason
+}
+
+func (c *PlanContinuation) failRun(ctx context.Context, admitted AdmittedIngress, reason string) error {
+	return c.failRunWith(ctx, admitted, reason)
+}
+
+func (c *PlanContinuation) failRunWith(
+	ctx context.Context, admitted AdmittedIngress, reason string, extraEvents ...string,
+) error {
+	digest := PlanReplyDigest(admitted.RunJSON)
+	_, err := c.cfg.Journal.WithWriteTx(ctx, func(tx l1.JournalTx) error {
+		events, err := tx.RunEvents(admitted.RunID)
+		if err != nil {
+			return err
+		}
+		event, err := l0.TransitionRunState(admitted.RunID, digest, events, leaf.RunStateFailed)
+		if err != nil {
+			return err
+		}
+		entry := l1.FactoryJournalEntry{
+			Envelope: l1.JournalEnvelope{
+				ID: c.newID(), TraceID: admitted.TraceID, Actor: daemonActor, Timestamp: c.cfg.Clock(),
+			},
+			Event: event,
+		}
+		if err := tx.AppendFactoryEvents(admitted.RunID, []l1.FactoryJournalEntry{entry}); err != nil {
+			return err
+		}
+		inputs := []l1.JournalInput{c.journalRow(admitted, EventRequestFailed, map[string]any{
+			fieldReasonCode: reason,
+		})}
+		for _, extra := range extraEvents {
+			inputs = append(inputs, c.journalRow(admitted, extra, map[string]any{fieldReasonCode: reason}))
+		}
+		return tx.AppendInputs(inputs)
+	})
+	if err != nil {
+		c.cfg.Logger.Error(RecordRunFailed, fieldRunID, string(admitted.RunID), fieldReasonCode, reason)
+		return err
+	}
+	c.cfg.Logger.Error(RecordRunFailed, fieldRunID, string(admitted.RunID), fieldReasonCode, reason)
+	return nil
+}
+
+// bindingRefusal rechecks the binding of a portal run. A run without a portal has no binding to check.
+func (c *PlanContinuation) bindingRefusal(ctx context.Context, planning planContextOutcome) string {
+	if planning.binding == nil {
+		return ""
+	}
+	return c.cfg.BindingChecker.BindingRefusal(ctx, *planning.binding)
+}
+
+// parkStaleBinding parks a portal run whose binding the broker refused, and logs the broker reason.
+func (c *PlanContinuation) parkStaleBinding(ctx context.Context, admitted AdmittedIngress, refusal string) error {
+	return c.parkRunWith(ctx, admitted, reasonPortalBindingStale, leaf.EscalationKindAccessDenied,
+		fieldBindingRefusal, refusal)
+}
+
+func (c *PlanContinuation) parkRun(
+	ctx context.Context, admitted AdmittedIngress, reason string, kind leaf.EscalationKind,
+) error {
+	return c.parkRunWith(ctx, admitted, reason, kind)
+}
+
+// parkRunWith parks the run and adds the extra key-value pairs to the run.parked record.
+func (c *PlanContinuation) parkRunWith(
+	ctx context.Context, admitted AdmittedIngress, reason string, kind leaf.EscalationKind, extra ...any,
+) error {
+	events, err := c.runEvents(ctx, admitted.RunID)
+	if err != nil {
+		return err
+	}
+	escalationID := c.newID()
+	decisionID := c.newID()
+	raw := encodeEscalation(admitted.RunID, escalationID, kind, reason)
+	runDir, err := c.cfg.Runs(admitted.RunID)
+	if err != nil {
+		return c.failRun(ctx, admitted, "park_failed")
+	}
+	result, err := runDir.ParkForEscalation(ctx, PlanReplyDigest(admitted.RunJSON), events, raw,
+		leaf.DecisionID(decisionID), c.policyRevision())
+	if err != nil {
+		return c.failRun(ctx, admitted, "park_failed")
+	}
+	_, err = c.cfg.Journal.WithWriteTx(ctx, func(tx l1.JournalTx) error {
+		entry := l1.FactoryJournalEntry{
+			Envelope: l1.JournalEnvelope{
+				ID: c.newID(), TraceID: admitted.TraceID, Actor: daemonActor, Timestamp: c.cfg.Clock(),
+			},
+			Event: result.RunEvent,
+		}
+		if appendErr := tx.AppendFactoryEvents(admitted.RunID, []l1.FactoryJournalEntry{entry}); appendErr != nil {
+			return appendErr
+		}
+		if result.Security == nil {
+			return nil
+		}
+		input, inputErr := l1.SecurityJournalInput(*result.Security)
+		if inputErr != nil {
+			return inputErr
+		}
+		input.ID, input.TraceID = c.newID(), admitted.TraceID
+		input.Actor, input.Timestamp = daemonActor, c.cfg.Clock()
+		return tx.AppendInputs([]l1.JournalInput{input})
+	})
+	if err != nil {
+		c.cfg.Logger.Error(RecordRunFailed, fieldRunID, string(admitted.RunID), fieldReasonCode, reason)
+		return err
+	}
+	attrs := make([]any, 0, parkedRecordAttrs+len(extra))
+	attrs = append(attrs, fieldRunID, string(admitted.RunID),
+		fieldEscalationID, escalationID, fieldEscalationKind, string(kind), fieldReasonCode, reason)
+	c.cfg.Logger.Warn(RecordRunParked, append(attrs, extra...)...)
+	return nil
+}
+
+func (c *PlanContinuation) runEvents(
+	ctx context.Context, runID leaf.RunID,
+) ([]schemas.FactoryEvent, error) {
+	var events []schemas.FactoryEvent
+	_, err := c.cfg.Journal.WithWriteTx(ctx, func(tx l1.JournalTx) error {
+		found, err := tx.RunEvents(runID)
+		if err != nil {
+			return err
+		}
+		events = found
+		return nil
+	})
+	return events, err
+}
+
+func (c *PlanContinuation) policyRevision() string {
+	if c.cfg.PolicyRevision == "" {
+		return "config-generation-unavailable"
+	}
+	return c.cfg.PolicyRevision
+}
+
+func encodeEscalation(
+	runID leaf.RunID, escalationID string, kind leaf.EscalationKind, reason string,
+) []byte {
+	raw, _ := json.Marshal(map[string]any{
+		"schema_version":    1,
+		"escalation_id":     escalationID,
+		"run_id":            string(runID),
+		fieldEscalationKind: string(kind),
+		"required_decision": map[string]any{
+			"gate": string(leaf.DecisionGatePlan),
+		},
+		"context":  reason,
+		"options":  []string{},
+		"not_done": []string{},
+	})
+	return raw
+}
+
+func (c *PlanContinuation) journalRow(
+	admitted AdmittedIngress, action string, payload map[string]any,
+) l1.JournalInput {
+	encoded, _ := json.Marshal(payload)
+	return l1.JournalInput{
+		ID: c.newID(), TraceID: admitted.TraceID, Actor: daemonActor, ActionType: action,
+		Payload: encoded, Timestamp: c.cfg.Clock(),
+	}
+}
+
+func (c *PlanContinuation) journalSkips(ctx context.Context, admitted AdmittedIngress) {
+	if c.cfg.RequestAnalysisEnabled {
+		c.append(ctx, EventRequestAnalysisSkipped, admitted, map[string]any{
+			fieldReasonCode: "analysis_unported", "configured_mode": "enabled",
+		})
+		c.cfg.Logger.Info(RecordRunGateSkipped, fieldRunID, string(admitted.RunID),
+			fieldGate, "request_analysis", fieldReasonCode, "analysis_unported")
+	}
+	if c.cfg.QualityGateEnabled {
+		c.append(ctx, EventRequestQualityGateSkipped, admitted, map[string]any{
+			fieldReasonCode: "quality_gate_unported", "configured_mode": "enabled",
+		})
+		c.cfg.Logger.Info(RecordRunGateSkipped, fieldRunID, string(admitted.RunID),
+			fieldGate, "quality_gate", fieldReasonCode, "quality_gate_unported")
+	}
+	if c.cfg.PlanningToolsEnabled {
+		c.append(ctx, EventPlanningToolsSkipped, admitted, map[string]any{
+			fieldReasonCode: "tools_unsupported",
+		})
+		c.cfg.Logger.Info(RecordRunGateSkipped, fieldRunID, string(admitted.RunID),
+			fieldGate, "planning_tools", fieldReasonCode, "tools_unsupported")
+	}
+}
+
+// builtPrompt is one assembled planning prompt and the limits that every validation retry of it must fit.
+type builtPrompt struct {
+	text     string
+	feedback l0.PlanFeedbackLimits
+}
+
+// buildPrompt returns the assembled prompt, or the refusal reason when the skills cannot load
+// (skill_load_failed) or the prompt cannot fit its budget (prompt_budget_exceeded).
+func (c *PlanContinuation) buildPrompt(
+	ctx context.Context, request schemas.FactoryRequest, run schemas.Run,
+	loaded l1.LoadedBlueprint, parsed l0.ParsedRequestFile, portalContext string,
+) (prompt builtPrompt, refusal string) {
+	requested := requestedSkills(parsed.Frontmatter.Skills)
+	defaults := loaded.Frontmatter.DefaultSkills.Value
+	skills, err := c.cfg.Skills.LoadSkills(ctx, requested, defaults)
+	if err != nil {
+		return builtPrompt{}, reasonSkillLoadFailed
+	}
+	model := run.Agent.Model
+	if model == "" {
+		model = c.cfg.Model
+	}
+	result, err := l0.AssemblePlanningPrompt(l0.PlanningPromptInput{
+		Blueprint: loaded.SystemPrompt, TaskBody: request.Objective, Skills: skills,
+		PortalContext: portalContext, ModelID: model, ContextWindow: c.cfg.ContextWindow,
+		BudgetPolicy: c.cfg.BudgetPolicy, Tokenizer: c.cfg.Tokenizer,
+	})
+	if err != nil {
+		return builtPrompt{}, reasonPromptBudgetExceeded
+	}
+	c.cfg.Logger.Info(RecordPlanningPromptBudget, fieldRunID, string(run.RunID),
+		fieldIncluded, result.Included, fieldDropped, result.Dropped)
+	feedback := l0.PlanFeedbackLimits{
+		MaxBytes: leaf.MaxPlanningPromptBytes, Tokenizer: c.cfg.Tokenizer, ModelID: model,
+	}
+	// A retry prompt fits the same token total as the first prompt; a relaxed budget keeps the byte bound only.
+	if l0.PromptBudgetEnforced(c.cfg.BudgetPolicy, false) {
+		feedback.MaxTokens = result.Budget.TotalBudgetTokens
+	}
+	return builtPrompt{text: result.Prompt, feedback: feedback}, ""
+}
+
+// requestedSkills reads the request skill pins with the kept normalizer: a YAML list, one string, a comma list or a
+// JSON-array string. Duplicates stay; l0.MergePlanningSkills keeps the first.
+func requestedSkills(raw json.RawMessage) []string {
+	return l0.NormalizeFrontmatterList(raw)
+}
+
+func (c *PlanContinuation) publishPlan(
+	ctx context.Context, admitted AdmittedIngress, plan schemas.Plan,
+) (string, error) {
+	runDir, err := c.cfg.Runs(admitted.RunID)
+	if err != nil {
+		return "", err
+	}
+	slot, err := l1.NewRunSlot(l1.RunSlotPlan, PlanSlotItem)
+	if err != nil {
+		return "", err
+	}
+	encoded, err := schemas.EncodePlan(plan)
+	if err != nil {
+		return "", err
+	}
+	published, err := runDir.PublishRunContent(ctx, slot, encoded)
+	if err != nil {
+		return "", err
+	}
+	stored, err := runDir.ReadRunContent(ctx, slot)
+	if err != nil {
+		return "", err
+	}
+	if _, err = schemas.DecodePlan(stored, schemas.DefaultLimits()); err != nil {
+		return "", err
+	}
+	return published.Digest, nil
+}
+
+func (c *PlanContinuation) commitPlanState(ctx context.Context, admitted AdmittedIngress, digest string) error {
+	_, err := c.cfg.Journal.WithWriteTx(ctx, func(tx l1.JournalTx) error {
+		events, err := tx.RunEvents(admitted.RunID)
+		if err != nil {
+			return err
+		}
+		event, err := l0.TransitionRunState(
+			admitted.RunID, leaf.Digest(digest), events, leaf.RunStateAwaitingPlanApproval,
+		)
+		if err != nil {
+			return err
+		}
+		entry := l1.FactoryJournalEntry{
+			Envelope: l1.JournalEnvelope{
+				ID: c.newID(), TraceID: admitted.TraceID, Actor: daemonActor, Timestamp: c.cfg.Clock(),
+			},
+			Event: event,
+		}
+		return tx.AppendFactoryEvents(admitted.RunID, []l1.FactoryJournalEntry{entry})
+	})
+	return err
+}
+
+// planViewState carries the parsed plan and trusted facts of one view.
+type planViewState struct {
+	run     schemas.Run
+	request schemas.FactoryRequest
+	parsed  l0.ParsedRequestFile
+	plan    schemas.Plan
+	thought string
+	digest  string
+}
+
+func (c *PlanContinuation) writeView(
+	ctx context.Context, admitted AdmittedIngress, state planViewState,
+) error {
+	usage, err := c.cfg.Tokens.RunTokenSummary(ctx, admitted.TraceID)
+	if err != nil {
+		return err
+	}
+	// The view keeps the originating request subject and never the subject the model wrote, as the frozen
+	// PlanWriter does. A request without a subject gives a view without one.
+	subject := ""
+	if state.parsed.Frontmatter.Subject != nil {
+		subject = *state.parsed.Frontmatter.Subject
+	}
+	targetBranch := state.run.WorkingBranch
+	if state.parsed.Frontmatter.TargetBranch != nil && *state.parsed.Frontmatter.TargetBranch != "" {
+		targetBranch = *state.parsed.Frontmatter.TargetBranch
+	}
+	portal := ""
+	if state.parsed.Frontmatter.Portal != nil {
+		portal = *state.parsed.Frontmatter.Portal
+	}
+	filename, markdown, err := l0.RenderPlanMarkdown(l0.PlanRenderInput{
+		Plan: state.plan, Thought: state.thought, RequestID: string(admitted.RequestID),
+		TraceID: admitted.TraceID, AgentRole: state.run.Agent.Blueprint, Model: state.run.Agent.Model,
+		Portal: portal, TargetBranch: targetBranch, Subject: subject, CreatedAt: c.cfg.Clock(),
+		IncludeReasoning: c.cfg.IncludeReasoning, Usage: usage,
+	})
+	if err != nil {
+		return err
+	}
+	if err := c.cfg.Views.WritePlanView(ctx, filename, []byte(markdown)); err != nil {
+		return err
+	}
+	c.cfg.Logger.Info(RecordPlanViewWritten, fieldRunID, string(admitted.RunID),
+		fieldRequestID, string(state.request.RequestID), fieldPlanDigest, state.digest)
+	return nil
+}
+
+func (c *PlanContinuation) append(
+	ctx context.Context, action string, admitted AdmittedIngress, payload map[string]any,
+) {
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	row := l1.JournalInput{
+		ID: c.newID(), TraceID: admitted.TraceID, Actor: daemonActor, ActionType: action,
+		Payload: encoded, Timestamp: c.cfg.Clock(),
+	}
+	if _, err = c.cfg.Journal.AppendInputs(ctx, []l1.JournalInput{row}); err != nil {
+		c.cfg.Logger.Error(recordRunRefused, fieldReasonCode, "audit_unavailable", "event", action)
+	}
+}
+
+func (c *PlanContinuation) newID() string {
+	id, err := c.cfg.NewID()
+	if err != nil {
+		return ""
+	}
+	return id
+}
+
+// PlanReplyDigest returns the SHA-256 digest of one plan reply.
+func PlanReplyDigest(reply []byte) leaf.Digest {
+	sum := sha256.Sum256(reply)
+	return leaf.Digest(hex.EncodeToString(sum[:]))
+}
+
+// RequestFileReader reads one watched request file.
+type RequestFileReader interface {
+	ReadRequestFile(ctx context.Context, name string) ([]byte, error)
+}

@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -94,6 +95,10 @@ func runDaemon(args []string, _, stderr io.Writer) int {
 		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, reason)
 		return writeLine(stderr, daemonErrorPrefix+reason, exitFailure)
 	}
+	if err := validatePlanImage(startup.Config.Planning.Image); err != nil {
+		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, "plan_image_invalid")
+		return writeLine(stderr, daemonErrorPrefix+"plan_image_invalid", exitFailure)
+	}
 	return runDaemonOwned(root, instanceID, startup, logger, stderr)
 }
 
@@ -111,15 +116,10 @@ func runDaemonOwned(
 	var endpoint *daemonhost.Endpoint
 	defer func() { endpoint.ReleaseStopHold() }()
 
-	lock, err := rtDir.Lock()
+	lock, code, err := acquireDaemonLock(rtDir)
 	if err != nil {
-		reason := daemonHostReason(err)
-		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, reason)
-		code := exitFailure
-		if errors.Is(err, daemonhost.ErrAlreadyRunning) {
-			code = exitAlreadyRunning
-		}
-		return writeLine(stderr, daemonErrorPrefix+reason, code)
+		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, daemonHostReason(err))
+		return writeLine(stderr, daemonErrorPrefix+daemonHostReason(err), code)
 	}
 	defer func() { _ = lock.Close() }()
 
@@ -158,28 +158,41 @@ func runDaemonOwned(
 		return writeLine(stderr, daemonErrorPrefix+err.Error(), exitFailure)
 	}
 
-	watcher, reqDirRel, err := openDaemonWatcher(root, startup)
+	watcher, requests, reqDirRel, err := openDaemonWatcher(root, startup)
 	if err != nil {
 		reason := string(daemon.StopReasonWatchFailed)
 		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, reason)
 		return writeLine(stderr, daemonErrorPrefix+reason, exitFailure)
 	}
+	defer func() { _ = requests.Close() }()
 	defer func() { _ = watcher.Close() }()
+
+	planning, err := openDaemonPlanning(root, startup, store, provider.broker, portal, ownerUID, logger)
+	if err != nil {
+		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, err.Error())
+		return writeLine(stderr, daemonErrorPrefix+err.Error(), exitFailure)
+	}
+	defer planning.close()
 
 	sigCtx, cleanupSignals := notifyDaemonSignals()
 	defer cleanupSignals()
 
-	stopReason, runErr := daemon.Run(sigCtx, daemon.Startup{
+	return runDaemonLoop(sigCtx, daemon.Startup{
 		InstanceID:         instanceID,
 		ConfigGeneration:   startup.Generation,
 		ConfigSource:       startup.Source,
 		Journal:            store,
 		Control:            endpoint,
 		Portal:             portal,
+		RequestSubmit:      planning.submitter,
 		Provider:           provider.broker,
 		ProviderConfigured: provider.remoteEgress(startup.Config),
 		ProviderSelection:  provider.selection,
-		Attempts:           openDaemonAttempts(root, startup, logger),
+		Attempts:           planning.attempts,
+		AttemptCoordinator: planning.coordinator,
+		RequestController:  planning.controller,
+		PlanImage:          startup.Config.Planning.Image,
+		PlanAttempts:       planning.planAttempts,
 		Watcher:            &daemonWatcherAdapter{inner: watcher},
 		RequestDirRel:      reqDirRel,
 		IsBusy:             func(err error) bool { return journalstore.KindOf(err) == journalstore.StoreBusy },
@@ -188,7 +201,28 @@ func runDaemonOwned(
 		NewID:              newUUIDv4,
 		DrainLimit:         daemonDrainLimit,
 		PID:                os.Getpid(),
-	})
+	}, instanceID, logger, stderr)
+}
+
+// acquireDaemonLock takes the workspace lock and maps an occupied lock to its exit code.
+func acquireDaemonLock(rtDir *daemonhost.RuntimeDir) (*daemonhost.Lock, int, error) {
+	lock, err := rtDir.Lock()
+	if err == nil {
+		return lock, exitOK, nil
+	}
+	code := exitFailure
+	if errors.Is(err, daemonhost.ErrAlreadyRunning) {
+		code = exitAlreadyRunning
+	}
+	return nil, code, err
+}
+
+// runDaemonLoop serves the daemon lifecycle and reports a failed run.
+func runDaemonLoop(
+	sigCtx context.Context, runStartup daemon.Startup, instanceID string,
+	logger *slog.Logger, stderr io.Writer,
+) int {
+	stopReason, runErr := daemon.Run(sigCtx, runStartup)
 	if runErr != nil {
 		reason := daemonRunReason(stopReason, runErr)
 		logger.Error(
@@ -198,6 +232,14 @@ func runDaemonOwned(
 		return writeLine(stderr, daemonErrorPrefix+reason, exitFailure)
 	}
 	return exitOK
+}
+
+// validatePlanImage refuses a configured image that is not digest-pinned.
+func validatePlanImage(image string) error {
+	if image == "" {
+		return nil
+	}
+	return attempt.ValidateImageDigest(image)
 }
 
 func notifyDaemonSignals() (sigCtx context.Context, cleanup func()) {
@@ -271,22 +313,28 @@ func (a *daemonWatcherAdapter) Run(ctx context.Context, report func(daemon.Watch
 	})
 }
 
-func openDaemonWatcher(root string, startup l1.StartupConfig) (*platform.DirWatcher, string, error) {
-	reqAbs, reqRel, err := platform.EnsureLocalDir(root, startup.Config.Paths.Workspace, startup.Config.Paths.Requests)
+//nolint:revive // the watcher, its retained request root and the relative path travel together.
+func openDaemonWatcher(
+	root string, startup l1.StartupConfig,
+) (*platform.DirWatcher, *os.Root, string, error) {
+	requests, relative, err := platform.OpenLocalDir(
+		root, startup.Config.Paths.Workspace, startup.Config.Paths.Requests,
+	)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, "", err
 	}
 	watchCfg := startup.Config.Watcher
-	watcher, err := platform.OpenDirWatcher(reqAbs, platform.DirWatchOptions{
+	watcher, err := platform.OpenDirWatcherAt(requests, platform.DirWatchOptions{
 		Interval:       platform.DefaultDirScanInterval,
 		Debounce:       time.Duration(watchCfg.DebounceMs) * time.Millisecond,
 		StabilityCheck: watchCfg.StabilityCheck,
 		Clock:          time.Now,
 	})
 	if err != nil {
-		return nil, "", err
+		_ = requests.Close()
+		return nil, nil, "", err
 	}
-	return watcher, reqRel, nil
+	return watcher, requests, relative, nil
 }
 
 func loadDaemonStartupConfig(

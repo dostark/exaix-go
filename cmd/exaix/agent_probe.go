@@ -25,7 +25,7 @@ import (
 const (
 	agentWord                      = "agent"
 	agentProbeWord                 = "probe"
-	agentSyntax                    = "exaix agent <probe|complete>"
+	agentSyntax                    = "exaix agent <probe|complete|plan>"
 	agentProbeErrPrefix            = "agent probe error: "
 	agentProbeTokenMissing         = "token_missing"
 	agentProbeMangledAccepted      = "wrong_token_accepted"
@@ -113,7 +113,7 @@ func isAgentCommand(args []string) bool {
 
 // runAgent dispatches the probe or completion entry point.
 func runAgent(args []string, stderr io.Writer) int {
-	if len(args) != 1 || (args[0] != agentProbeWord && args[0] != agentCompleteWord) {
+	if len(args) != 1 || (args[0] != agentProbeWord && args[0] != agentCompleteWord && args[0] != agentPlanWord) {
 		return writeLine(stderr, "usage: "+agentSyntax, exitUsage)
 	}
 	if err := (runtime.Bootstrap{}).Run(sdk.RoleAgent); err != nil {
@@ -121,6 +121,9 @@ func runAgent(args []string, stderr io.Writer) int {
 	}
 	if args[0] == agentCompleteWord {
 		return runAgentComplete(context.Background(), completionAgentPaths(), stderr)
+	}
+	if args[0] == agentPlanWord {
+		return runAgentPlan(context.Background(), completionAgentPaths(), stderr)
 	}
 	return runAgentProbe(context.Background(), agentProbePaths{
 		socket:    attempt.ContainerWorkerSocket,

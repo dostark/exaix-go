@@ -43,3 +43,14 @@ The worker never sees `daemon.sock` or `journal.db`. Its only path back to the d
 The peer UID check cannot tell apart processes of the same user. Any process of the workspace owner can use `daemon.sock`, including another AI coding agent or editor extension that runs as that user. Such a process can issue portal grants, read granted files, start attempts and spend provider budget within the configured rate limits.
 
 The attempt worker is the only process that runs untrusted code, and it gets no path to `daemon.sock`. Its container user maps to the workspace owner, so a process that escapes the container runs as the owner.
+
+## Request-to-plan path
+
+The request watcher hands a stable file to the run controller. The controller parses the kept
+frontmatter, publishes the `request` and `run` objects under the single `runs/<run-id>/` prefix,
+and commits admission in one journal transaction. The continuation assembles the trusted prompt
+from the Blueprint, selected skills and any broker-listed portal names, then runs one isolated
+`exaix agent plan` attempt. The worker sends the prompt digest over `plan_complete`; the daemon
+parses the bounded reply, publishes `plan/plan-v1`, commits `Planning → AwaitingPlanApproval`,
+and writes the rendered view only after the state commit. A failed view write is logged as
+`plan.view.write_failed` and never changes the run state.

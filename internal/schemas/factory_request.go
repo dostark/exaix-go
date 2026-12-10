@@ -130,3 +130,59 @@ func decodeRequestDependencies(kept map[string]Value, base Path, issues []Issue)
 func decodeRequestDependency(item Value, path Path) (leaf.RequestID, error) {
 	return parseEnumField(item, path, leaf.ParseRequestID)
 }
+
+// EncodeFactoryRequest emits the canonical wire bytes of one Factory request.
+func EncodeFactoryRequest(in FactoryRequest) ([]byte, error) {
+	fields := []encodeField{
+		fieldValue(keySchemaVersion, supportedSchemaVersion),
+		fieldValue(keyRequestIDMem, string(in.RequestID)),
+		fieldOf(keySpecificationID, in.SpecificationID),
+		fieldOf(keyPhaseID, in.PhaseID),
+		fieldOf(keyParentRequestID, in.ParentRequestID),
+	}
+	if in.DependsOn != nil {
+		fields = append(fields, fieldValue(keyRequestDependsOn, stringIDs(in.DependsOn)))
+	}
+	fields = append(fields,
+		fieldValue(keyDeliverable, string(in.Deliverable)),
+		fieldValue(keyObjective, in.Objective),
+		fieldValue(keyScope, encodeRequestScope(in.Scope)),
+		fieldValue(keyIngress, encodeIngress(in.Ingress)),
+		fieldValue(keyRequester, encodeRequester(in.Requester)),
+	)
+	return encodeValidated(fields, func(raw []byte) error {
+		_, err := DecodeFactoryRequest(raw, DefaultLimits())
+		return err
+	})
+}
+
+func encodeRequestScope(scope RequestScope) map[string]any {
+	return map[string]any{
+		keyIncludes: nonNilStrings(scope.Includes),
+		keyExcludes: nonNilStrings(scope.Excludes),
+	}
+}
+
+func encodeIngress(in IngressProvenance) map[string]any {
+	fields := map[string]any{
+		keySource:          string(in.Source),
+		keySourceRef:       in.SourceRef,
+		keyExternalEventID: in.ExternalEventID,
+		keySenderClaim:     in.SenderClaim,
+	}
+	if in.SignatureRef.IsSet() {
+		fields[keySignatureRef] = in.SignatureRef.Value
+	}
+	if in.ParentTraceIDs != nil {
+		fields[keyParentTraceIDs] = in.ParentTraceIDs
+	}
+	return fields
+}
+
+func encodeRequester(in RunRequesterClaim) map[string]any {
+	fields := map[string]any{keySubject: string(in.Subject)}
+	if in.Tenant.IsSet() {
+		fields[keyTenant] = string(in.Tenant.Value)
+	}
+	return fields
+}

@@ -5,6 +5,10 @@ import "unicode/utf8"
 const (
 	// MaxCompletionPromptBytes bounds the raw prompt of a completion task.
 	MaxCompletionPromptBytes = 1024
+	// MaxPlanningPromptBytes bounds the raw prompt of a planning task.
+	MaxPlanningPromptBytes = 262144
+	// MaxPlanningReplyBytes bounds one planning reply.
+	MaxPlanningReplyBytes = 1 << 20
 	// ProviderFinishStop identifies a final text completion.
 	ProviderFinishStop = "stop"
 )
@@ -12,6 +16,16 @@ const (
 // ValidCompletionPrompt reports whether a nonempty prompt fits the completion task.
 func ValidCompletionPrompt(prompt string) bool {
 	return prompt != "" && len(prompt) <= MaxCompletionPromptBytes && utf8.ValidString(prompt)
+}
+
+// ValidPlanningPrompt reports whether a nonempty planning prompt fits its bound.
+func ValidPlanningPrompt(prompt string) bool {
+	return prompt != "" && len(prompt) <= MaxPlanningPromptBytes && utf8.ValidString(prompt)
+}
+
+// ValidPlanningReply reports whether a nonempty planning reply fits its bound.
+func ValidPlanningReply(reply string) bool {
+	return reply != "" && len(reply) <= MaxPlanningReplyBytes && utf8.ValidString(reply)
 }
 
 // ProviderReason is a stable refusal or failure code shared by the pure provider and attempt layers.

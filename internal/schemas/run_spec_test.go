@@ -78,7 +78,7 @@ func TestRunStateTransitionTableIsClosed(t *testing.T) {
 	// The Factory lifecycle diagram defines these edges. Empty targets denote terminal states.
 	want := map[leaf.RunState][]leaf.RunState{
 		"queued":                        {"planning"},
-		"planning":                      {"awaiting_plan_approval", "parked", "completed"},
+		"planning":                      {"awaiting_plan_approval", "parked", "completed", "failed"},
 		"awaiting_plan_approval":        {"executing", "cancelled", "planning", "completed"},
 		"executing":                     {"verifying", "parked", "failed"},
 		"verifying":                     {"executing", "awaiting_integration_approval", "parked"},

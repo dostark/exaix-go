@@ -69,10 +69,10 @@
     {
       "key": "RequestBlueprintNotFound",
       "value": "blueprint.not_found",
-      "class": "move",
-      "reason": "The Stage 4 runtime port owns this event.",
-      "step": 0,
-      "target_phase": "stage-4-runtime"
+      "class": "keep",
+      "reason": "",
+      "step": 8,
+      "target_phase": ""
     },
     {
       "key": "ChildRunCompleted",
@@ -749,10 +749,10 @@
     {
       "key": "FrontmatterParseFailed",
       "value": "file.parse_failed",
-      "class": "move",
-      "reason": "The Stage 4 runtime port owns this event.",
-      "step": 0,
-      "target_phase": "stage-4-runtime"
+      "class": "keep",
+      "reason": "",
+      "step": 7,
+      "target_phase": ""
     },
     {
       "key": "FlowBranchDecided",
@@ -1013,42 +1013,42 @@
     {
       "key": "FrontmatterAcceptanceCriteriaMalformed",
       "value": "frontmatter.acceptance_criteria.malformed",
-      "class": "move",
-      "reason": "The Stage 4 runtime port owns this event.",
-      "step": 0,
-      "target_phase": "stage-4-runtime"
+      "class": "keep",
+      "reason": "",
+      "step": 7,
+      "target_phase": ""
     },
     {
       "key": "FrontmatterExpectedOutcomesMalformed",
       "value": "frontmatter.expected_outcomes.malformed",
-      "class": "move",
-      "reason": "The Stage 4 runtime port owns this event.",
-      "step": 0,
-      "target_phase": "stage-4-runtime"
+      "class": "keep",
+      "reason": "",
+      "step": 7,
+      "target_phase": ""
     },
     {
       "key": "FrontmatterInvalid",
       "value": "frontmatter.invalid",
-      "class": "move",
-      "reason": "The Stage 4 runtime port owns this event.",
-      "step": 0,
-      "target_phase": "stage-4-runtime"
+      "class": "keep",
+      "reason": "",
+      "step": 7,
+      "target_phase": ""
     },
     {
       "key": "FrontmatterMissingTraceId",
       "value": "frontmatter.missing_trace_id",
-      "class": "move",
-      "reason": "The Stage 4 runtime port owns this event.",
-      "step": 0,
-      "target_phase": "stage-4-runtime"
+      "class": "keep",
+      "reason": "",
+      "step": 7,
+      "target_phase": ""
     },
     {
       "key": "FrontmatterScopeMalformed",
       "value": "frontmatter.scope.malformed",
-      "class": "move",
-      "reason": "The Stage 4 runtime port owns this event.",
-      "step": 0,
-      "target_phase": "stage-4-runtime"
+      "class": "keep",
+      "reason": "",
+      "step": 7,
+      "target_phase": ""
     },
     {
       "key": "GitAuditFailed",
@@ -1949,10 +1949,10 @@
     {
       "key": "PlanCreated",
       "value": "plan.created",
-      "class": "move",
-      "reason": "The Stage 4 runtime port owns this event.",
-      "step": 0,
-      "target_phase": "stage-4-runtime"
+      "class": "keep",
+      "reason": "",
+      "step": 8,
+      "target_phase": ""
     },
     {
       "key": "PlanDetected",
@@ -2013,10 +2013,10 @@
     {
       "key": "PlanParsed",
       "value": "plan.parsed",
-      "class": "move",
-      "reason": "The Stage 4 runtime port owns this event.",
-      "step": 0,
-      "target_phase": "stage-4-runtime"
+      "class": "keep",
+      "reason": "",
+      "step": 8,
+      "target_phase": ""
     },
     {
       "key": "RequestPlanSaveRejectedFailed",
@@ -2053,26 +2053,26 @@
     {
       "key": "PlanValidationFailed",
       "value": "plan.validation.failed",
-      "class": "move",
-      "reason": "The Stage 4 runtime port owns this event.",
-      "step": 0,
-      "target_phase": "stage-4-runtime"
+      "class": "keep",
+      "reason": "",
+      "step": 9,
+      "target_phase": ""
     },
     {
       "key": "RequestValidationRetry",
       "value": "plan.validation.retry",
-      "class": "move",
-      "reason": "The Stage 4 runtime port owns this event.",
-      "step": 0,
-      "target_phase": "stage-4-runtime"
+      "class": "keep",
+      "reason": "",
+      "step": 9,
+      "target_phase": ""
     },
     {
       "key": "PlanValidationSuccess",
       "value": "plan.validation.success",
-      "class": "move",
-      "reason": "The Stage 4 runtime port owns this event.",
-      "step": 0,
-      "target_phase": "stage-4-runtime"
+      "class": "keep",
+      "reason": "",
+      "step": 8,
+      "target_phase": ""
     },
     {
       "key": "PlanningToolLoopAborted",
@@ -2093,10 +2093,10 @@
     {
       "key": "PlanningToolsSkipped",
       "value": "planning.tools.skipped",
-      "class": "move",
-      "reason": "The Stage 4 runtime port owns this event.",
-      "step": 0,
-      "target_phase": "stage-4-runtime"
+      "class": "keep",
+      "reason": "",
+      "step": 8,
+      "target_phase": ""
     },
     {
       "key": "PortalAnalyzed",
@@ -2181,10 +2181,10 @@
     {
       "key": "RequestFailed",
       "value": "request.failed",
-      "class": "move",
-      "reason": "The Stage 4 runtime port owns this event.",
-      "step": 0,
-      "target_phase": "stage-4-runtime"
+      "class": "keep",
+      "reason": "",
+      "step": 9,
+      "target_phase": ""
     },
     {
       "key": "RequestFlowValidated",
@@ -2205,18 +2205,18 @@
     {
       "key": "RequestInvalid",
       "value": "request.invalid",
-      "class": "move",
-      "reason": "The Stage 4 runtime port owns this event.",
-      "step": 0,
-      "target_phase": "stage-4-runtime"
+      "class": "keep",
+      "reason": "",
+      "step": 7,
+      "target_phase": ""
     },
     {
       "key": "RequestPlanned",
       "value": "request.planned",
-      "class": "move",
-      "reason": "The Stage 4 runtime port owns this event.",
-      "step": 0,
-      "target_phase": "stage-4-runtime"
+      "class": "keep",
+      "reason": "",
+      "step": 8,
+      "target_phase": ""
     },
     {
       "key": "RequestProcessStarted",
@@ -2229,10 +2229,10 @@
     {
       "key": "RequestProcessing",
       "value": "request.processing",
-      "class": "move",
-      "reason": "The Stage 4 runtime port owns this event.",
-      "step": 0,
-      "target_phase": "stage-4-runtime"
+      "class": "keep",
+      "reason": "",
+      "step": 7,
+      "target_phase": ""
     },
     {
       "key": "RequestProcessingDuration",
@@ -2301,10 +2301,10 @@
     {
       "key": "RequestSkipped",
       "value": "request.skipped",
-      "class": "move",
-      "reason": "The Stage 4 runtime port owns this event.",
-      "step": 0,
-      "target_phase": "stage-4-runtime"
+      "class": "keep",
+      "reason": "",
+      "step": 7,
+      "target_phase": ""
     },
     {
       "key": "RequestStatusUpdateFailed",

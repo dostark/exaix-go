@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 	"testing/fstest"
 )
@@ -158,4 +159,92 @@ func checkCompatibleReferenceTamper(t *testing.T) {
 	if err = replayCompatibleRoute(loadCompatibleReference(t, tree).Routes[0]); err == nil {
 		t.Fatal("route replay accepted a changed expected model with a valid digest")
 	}
+}
+
+const (
+	// The suite ID that the parent request-to-plan recorder writes into its files.
+	requestToPlanSuite = "request-to-plan-v1"
+	// The SHA-256 of the frozen deno.lock that the recorder verifies before it collects.
+	pinnedLockfile = "7dfc040c77813c791a86d7c79162438668e33a7a1688ef3cb6961bf6d5dae6ef"
+)
+
+// requestToPlanFiles returns the fixture files that the parent request-to-plan recorder owns.
+func requestToPlanFiles() []string {
+	return []string{"request_file.json", "planning_prompt.json", "plan_parse.json", "plan_render.json"}
+}
+
+type fixtureProvenance struct {
+	SchemaVersion int     `json:"schema_version"`
+	Suite         string  `json:"suite"`
+	Reference     string  `json:"reference"`
+	Lockfile      *string `json:"lockfile"`
+}
+
+// verifyRequestToPlanProvenance checks the producer metadata of every request-to-plan file. The plan_parse.json
+// file was recorded without a lockfile field and v1 files stay byte-identical (D-261-12), so the field is checked
+// where present.
+func verifyRequestToPlanProvenance(fsys fs.FS) error {
+	for _, name := range requestToPlanFiles() {
+		raw, err := fs.ReadFile(fsys, referenceFolder+"/"+name)
+		if err != nil {
+			return err
+		}
+		var header fixtureProvenance
+		if err := json.Unmarshal(raw, &header); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		switch {
+		case header.SchemaVersion != 1 || header.Suite != requestToPlanSuite:
+			return fmt.Errorf("%s: suite %q version %d", name, header.Suite, header.SchemaVersion)
+		case header.Reference != pinnedParent:
+			return fmt.Errorf("%s: reference %q differs from the frozen producer", name, header.Reference)
+		case header.Lockfile != nil && *header.Lockfile != pinnedLockfile:
+			return fmt.Errorf("%s: lockfile %q differs from the frozen producer", name, *header.Lockfile)
+		}
+	}
+	return nil
+}
+
+// TestRequestToPlanFixtureProvenance accepts the committed producer metadata and refuses a file from another
+// suite, reference or lockfile.
+func TestRequestToPlanFixtureProvenance(t *testing.T) {
+	if err := verifyRequestToPlanProvenance(referenceTree); err != nil {
+		t.Fatal(err)
+	}
+	tampered := map[string][2]string{
+		"other suite":     {"request_file.json", `"suite": "request-to-plan-v2"`},
+		"other reference": {"plan_parse.json", `"reference": "0000000000000000000000000000000000000000"`},
+		"other lockfile":  {"plan_render.json", `"lockfile": "` + strings.Repeat("0", sha256.Size*2) + `"`},
+	}
+	original := map[string]string{
+		"other suite":     `"suite": "request-to-plan-v1"`,
+		"other reference": `"reference": "` + pinnedParent + `"`,
+		"other lockfile":  `"lockfile": "` + pinnedLockfile + `"`,
+	}
+	for name, change := range tampered {
+		fsys := tamperedRequestToPlanFS(t, change[0], original[name], change[1])
+		if err := verifyRequestToPlanProvenance(fsys); err == nil {
+			t.Errorf("%s: the provenance check accepted the file", name)
+		}
+	}
+}
+
+// tamperedRequestToPlanFS copies the request-to-plan files and replaces one header field in file.
+func tamperedRequestToPlanFS(t *testing.T, file, from, to string) fstest.MapFS {
+	t.Helper()
+	fsys := fstest.MapFS{}
+	for _, name := range requestToPlanFiles() {
+		raw, err := fs.ReadFile(referenceTree, referenceFolder+"/"+name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name == file {
+			if !strings.Contains(string(raw), from) {
+				t.Fatalf("%s has no %s", name, from)
+			}
+			raw = []byte(strings.Replace(string(raw), from, to, 1))
+		}
+		fsys[referenceFolder+"/"+name] = &fstest.MapFile{Data: raw}
+	}
+	return fsys
 }

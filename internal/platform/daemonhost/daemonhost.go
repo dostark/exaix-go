@@ -4,19 +4,28 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 const (
-	runtimeDirMode         = 0o700
-	lockFileMode           = 0o600
-	socketFileMode         = 0o600
-	groupOtherMask         = 0o077
-	lockFileName           = "daemon.lock"
-	unixNetwork            = "unix"
-	maxSocketPathBytes     = 107
-	maxControlConns        = 8
-	maxControlLineBytes    = 1024
-	maxPortalRequestBytes  = 8192
+	runtimeDirMode        = 0o700
+	lockFileMode          = 0o600
+	socketFileMode        = 0o600
+	groupOtherMask        = 0o077
+	lockFileName          = "daemon.lock"
+	unixNetwork           = "unix"
+	maxSocketPathBytes    = 107
+	maxControlConns       = 8
+	maxControlLineBytes   = 1024
+	maxPortalRequestBytes = 8192
+	// The request-submit frame holds one base64 document plus 4 KiB of framing.
+	requestSubmitFrameBytes = 4 << 10
+	base64BlockBytes        = 3
+	base64BlockPadding      = 2
+	base64BlockEncoded      = 4
+	maxRequestSubmitBytes   = requestSubmitFrameBytes +
+		base64BlockEncoded*((schemas.MaxDocumentBytes+base64BlockPadding)/base64BlockBytes)
 	maxControlRespBytes    = 4096
 	controlMessageDeadline = 5
 	busyWriteDeadlineMs    = 100

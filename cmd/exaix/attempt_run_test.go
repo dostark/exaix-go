@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/attempt"
@@ -57,6 +59,8 @@ esac
 case "$*" in
 *"/opt/exaix/bin/exaix agent complete"*)
 	exec "$dir/run-completion-agent" "$@" ;;
+*"/opt/exaix/bin/exaix agent plan"*)
+	exec "$dir/run-plan-agent" "$@" ;;
 *"/opt/exaix/bin/exaix agent probe"*)
 	printf 'worker\n' >> "$dir/worker-runs"
 	staging=""
@@ -165,9 +169,24 @@ func startAttemptDaemonConfig(t *testing.T, binary, root, config string) attempt
 		t.Fatalf("daemon readiness wait: %+v", ready)
 	}
 	logs := new(strings.Builder)
+	var logsMu sync.Mutex
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		for scanner.Scan() {
+			logsMu.Lock()
+			logs.WriteString(scanner.Text())
+			logs.WriteByte('\n')
+			logsMu.Unlock()
+		}
+	}()
 	return attemptDaemon{
 		binary: binary, config: cfg, journal: journal, startup: startup, logs: logs,
-		stop: func() { stopDaemonProcessInto(t, proc, scanner, logs) },
+		stop: func() {
+			_ = proc.Process.Signal(syscall.SIGTERM)
+			_ = proc.Wait()
+			<-drained
+		},
 	}
 }
 

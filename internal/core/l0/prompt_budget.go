@@ -127,14 +127,7 @@ func AllocatePromptBudget(input PromptBudgetInput) (PromptBudget, error) {
 	if target := input.Policy.CostTargetTokens; target != nil {
 		total = min(total, *target)
 	}
-	enforced := input.Policy.Cloud
-	if input.Local {
-		enforced = input.Policy.Local
-	}
-	if input.Policy.Enabled != nil {
-		enforced = *input.Policy.Enabled
-	}
-	if !enforced {
+	if !PromptBudgetEnforced(input.Policy, input.Local) {
 		return relaxedPromptBudget(input.Model, total), nil
 	}
 	safety := floorTokens(float64(total) * leaf.SafetyBufferRatio)
@@ -148,6 +141,18 @@ func AllocatePromptBudget(input PromptBudgetInput) (PromptBudget, error) {
 	return PromptBudget{
 		Model: input.Model, TotalBudgetTokens: total, SafetyBufferTokens: safety, Sections: sections,
 	}, nil
+}
+
+// PromptBudgetEnforced reports whether policy enforces the prompt budget for a cloud or local model.
+// The Enabled override wins over the Cloud and Local switches.
+func PromptBudgetEnforced(policy PromptBudgetPolicy, local bool) bool {
+	if policy.Enabled != nil {
+		return *policy.Enabled
+	}
+	if local {
+		return policy.Local
+	}
+	return policy.Cloud
 }
 
 func validatePromptBudgetInput(input PromptBudgetInput) error {

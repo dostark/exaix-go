@@ -76,6 +76,8 @@ const (
 	ControlUnavailable    = "unavailable"
 	ControlEnabled        = "enabled"
 	ControlDisabled       = "disabled"
+	// RequestPlanningFactorySlice reports the phase-261 planning half.
+	RequestPlanningFactorySlice = "factory_slice"
 )
 
 const (
@@ -115,6 +117,7 @@ type ProfileCapabilities struct {
 	PortalBroker    string `json:"portal_broker"`
 	NetworkIngress  string `json:"network_ingress"`
 	ProviderEgress  string `json:"provider_egress"`
+	RequestPlanning string `json:"request_planning"`
 }
 
 // SoloLinuxCapabilities returns the capability posture of the solo-local-linux profile.
@@ -127,6 +130,7 @@ func SoloLinuxCapabilities() ProfileCapabilities {
 		PortalBroker:    ControlUnavailable,
 		NetworkIngress:  ControlDisabled,
 		ProviderEgress:  ControlUnavailable,
+		RequestPlanning: ControlUnavailable,
 	}
 }
 
@@ -139,19 +143,24 @@ type Startup struct {
 	Journal            Journal
 	Control            Control
 	Portal             PortalService
+	RequestSubmit      RequestSubmitter
 	Provider           ProviderBroker
 	ProviderConfigured bool
 	// ProviderSelection names the selected provider and where the selection came from. Status reports both.
-	ProviderSelection l0.ProviderSelection
-	Attempts          *AttemptSeams
-	Watcher           Watcher
-	RequestDirRel     string
-	IsBusy            func(error) bool
-	Logger            *slog.Logger
-	Clock             func() time.Time
-	NewID             func() (string, error)
-	DrainLimit        time.Duration
-	PID               int
+	ProviderSelection  l0.ProviderSelection
+	Attempts           *AttemptSeams
+	AttemptCoordinator *AttemptCoordinator
+	RequestController  RequestController
+	PlanImage          string
+	PlanAttempts       PlanAttemptRunner
+	Watcher            Watcher
+	RequestDirRel      string
+	IsBusy             func(error) bool
+	Logger             *slog.Logger
+	Clock              func() time.Time
+	NewID              func() (string, error)
+	DrainLimit         time.Duration
+	PID                int
 }
 
 // detectionAppendError marks a watcher failure that the journal caused, not the directory scan.
@@ -166,6 +175,11 @@ func (e *detectionAppendError) Unwrap() error { return e.cause }
 type fileDetectedPayload struct {
 	InstanceID string `json:"instance_id"`
 	Size       int64  `json:"size"`
+}
+
+// requestSkippedPayload names why a detected request file was not admitted.
+type requestSkippedPayload struct {
+	Reason string `json:"reason"`
 }
 
 type startingPayload struct {
@@ -227,6 +241,9 @@ func Run(ctx context.Context, startup Startup) (StopReason, error) {
 	if startup.Portal != nil {
 		caps.PortalBroker = ControlEnabled
 	}
+	if startup.RequestController != nil && startup.PlanImage != "" {
+		caps.RequestPlanning = RequestPlanningFactorySlice
+	}
 	svc := &service{
 		state:        StateStarting,
 		startedAt:    startup.Clock().UTC(),
@@ -272,9 +289,13 @@ func (s *service) attachAttempts(ctx context.Context) error {
 	if s.startup.Attempts == nil {
 		return nil
 	}
-	coordinator, err := NewAttemptCoordinator(s.startup)
-	if err != nil {
-		return err
+	coordinator := s.startup.AttemptCoordinator
+	if coordinator == nil {
+		created, err := NewAttemptCoordinator(s.startup)
+		if err != nil {
+			return err
+		}
+		coordinator = created
 	}
 	s.attempts = coordinator
 	coordinator.RefreshAdmission(ctx)
@@ -306,7 +327,7 @@ func (s *service) finishLifecycle(
 	if ctrlErr != nil && runErr == nil {
 		runErr = ctrlErr
 	}
-	if timedOut || ctrlTimedOut {
+	if timedOut || ctrlTimedOut || s.joinController(teardownCtx) != nil {
 		return reason, ErrDrainTimeout
 	}
 	// The teardown cancels the watcher context, so that cancellation is not a run failure.
@@ -356,7 +377,7 @@ func (s *service) stopOnSignal(
 	s.logger.Info(recordDaemonState, fieldInstanceID, s.startup.InstanceID, fieldState, string(StateStopping))
 	teardownCtx, cancelTeardown := context.WithTimeout(context.WithoutCancel(ctx), s.drainLimit())
 	defer cancelTeardown()
-	stopBackground(teardownCtx, cancelWatch, watchErrCh, cancelControl, controlErrCh)
+	s.stopBackground(teardownCtx, cancelWatch, watchErrCh, cancelControl, controlErrCh)
 	teardownJournal(ctx, s.startup, s.logger, StopReasonSignal)
 }
 
@@ -386,17 +407,31 @@ func (s *service) abortStart(
 	s.setState(StateStopping)
 	teardownCtx, cancelTeardown := context.WithTimeout(context.WithoutCancel(ctx), s.drainLimit())
 	defer cancelTeardown()
-	stopBackground(teardownCtx, cancelWatch, watchErrCh, cancelControl, controlErrCh)
+	s.stopBackground(teardownCtx, cancelWatch, watchErrCh, cancelControl, controlErrCh)
 	teardownJournal(ctx, s.startup, s.logger, reason)
 }
 
-func stopBackground(
+func (s *service) stopBackground(
 	ctx context.Context,
 	cancelWatch context.CancelFunc, watchErrCh <-chan error,
 	cancelControl context.CancelFunc, controlErrCh <-chan error,
 ) {
 	_, _ = drainWatcher(ctx, cancelWatch, watchErrCh)
 	_, _ = drainWatcher(ctx, cancelControl, controlErrCh)
+	_ = s.joinController(ctx)
+}
+
+// joinController waits for the request controller after the watcher context is canceled.
+// The controller context derives from the watcher context, so the cancel also ends an active attempt.
+func (s *service) joinController(ctx context.Context) error {
+	if s.startup.RequestController == nil {
+		return nil
+	}
+	if err := s.startup.RequestController.Wait(ctx); err != nil {
+		s.logger.Error(RecordRequestControllerDrainTimeout, fieldInstanceID, s.startup.InstanceID)
+		return err
+	}
+	return nil
 }
 
 func (s *service) publishReady(ctx context.Context) error {
@@ -451,6 +486,13 @@ func (s *service) startWatcher(ctx context.Context) (<-chan error, context.Cance
 		return nil, func() {}, err
 	}
 	watchCtx, cancel := context.WithCancel(ctx)
+	if s.startup.RequestController != nil {
+		s.startup.RequestController.Start(watchCtx)
+		if err := s.startup.RequestController.Reconcile(watchCtx); err != nil {
+			cancel()
+			return nil, func() {}, err
+		}
+	}
 	errCh := make(chan error, 1)
 	go func() {
 		defer close(errCh)
@@ -472,6 +514,23 @@ func (s *service) reportFileDetected(ctx context.Context, ch WatchChange) error 
 	err := appendTargetedRow(ctx, s.startup, EventFileDetected, target, fileDetectedPayload{
 		InstanceID: s.startup.InstanceID,
 		Size:       ch.Size,
+	})
+	if err == nil {
+		if s.startup.RequestController != nil {
+			return s.startup.RequestController.HandleDetected(ctx, ch.Name)
+		}
+		return s.reportPlanningUnavailable(ctx, target)
+	}
+	if s.startup.IsBusy != nil && s.startup.IsBusy(err) {
+		return ErrWatchRetry
+	}
+	return &detectionAppendError{cause: err}
+}
+
+// reportPlanningUnavailable journals the skip of a detected file when no planning image is configured.
+func (s *service) reportPlanningUnavailable(ctx context.Context, target string) error {
+	err := appendTargetedRow(ctx, s.startup, EventRequestSkipped, target, requestSkippedPayload{
+		Reason: "planning_unavailable",
 	})
 	if err == nil {
 		return nil
@@ -554,6 +613,14 @@ func (s *service) HandleControl(ctx context.Context, req ControlRequest) Control
 			return refusal
 		}
 		return s.startup.Portal.HandlePortal(ctx, req)
+	case ControlOpRequestSubmit:
+		if refusal, refused := s.lifecycleRefusal(ctx, req.Op); refused {
+			return refusal
+		}
+		if s.startup.RequestSubmit == nil {
+			return ControlResponse{Version: ControlProtocolVersion, OK: false, Reason: ControlReasonBadRequest}
+		}
+		return s.startup.RequestSubmit.Submit(ctx, req)
 	case ControlOpAttemptRun:
 		return s.handleAttemptRun(ctx, req)
 	default:

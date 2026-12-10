@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "suite": "request-to-plan-v1",
+  "reference": "a956e0c8a413919cd0be3099eaec83e2b100b9fc",
+  "lockfile": "7dfc040c77813c791a86d7c79162438668e33a7a1688ef3cb6961bf6d5dae6ef",
+  "render": [
+    {
+      "plan": {
+        "title": "Execution",
+        "description": "Do the work.",
+        "steps": [
+          {
+            "step": 1,
+            "title": "One",
+            "description": "First.",
+            "successCriteria": [
+              "done"
+            ],
+            "rollback": "revert"
+          },
+          {
+            "step": 2,
+            "title": "Two",
+            "description": "Second.",
+            "dependencies": [
+              1
+            ]
+          }
+        ],
+        "estimatedDuration": "10m",
+        "risks": [
+          "risk one"
+        ]
+      },
+      "markdown": "# Execution\n\nDo the work.\n\n**Estimated Duration:** 10m\n\n## Risks\n\n- risk one\n\n## Execution Steps\n\n## Step 1: One\n\nFirst.\n\n**Success Criteria:**\n- done\n\n**Rollback:** revert\n\n## Step 2: Two\n\nSecond.\n\n**Dependencies:** Steps 1\n",
+      "view": "---\ntrace_id: 12345678-1234-4123-8123-1234567890ab\nrequest_id: request-0\nstatus: review\ncreated_at: '2026-12-08T10:30:00.000Z'\nagent_role: coder\nsubject: Keep the request subject\n---\n\n\n## Reasoning\n\nReasoning.\n\n# Execution\n\nDo the work.\n\n**Estimated Duration:** 10m\n\n## Risks\n\n- risk one\n\n## Execution Steps\n\n## Step 1: One\n\nFirst.\n\n**Success Criteria:**\n- done\n\n**Rollback:** revert\n\n## Step 2: Two\n\nSecond.\n\n**Dependencies:** Steps 1\n\n\n## Context References\n\nThis plan was based on the following context:\n\n- [[main.go]]\n\n## Next Steps\n\n1. Review this plan for correctness and completeness\n2. If approved, move to `Workspace/Active/request-0.md`\n3. Agent will execute changes on a separate git branch\n4. Review the pull request before merging to main\n"
+    },
+    {
+      "plan": {
+        "subject": "Security Audit",
+        "description": "Audit of the authentication system",
+        "steps": [
+          {
+            "step": 1,
+            "title": "Initial Scan",
+            "description": "Scan all entry points"
+          }
+        ],
+        "security": {
+          "executiveSummary": "Found one critical vulnerability.",
+          "findings": [
+            {
+              "title": "Hardcoded Credentials",
+              "severity": "CRITICAL",
+              "location": "src/auth.ts:45",
+              "description": "Admin password is hardcoded.",
+              "impact": "Full system compromise.",
+              "remediation": "Use environment variables.",
+              "codeExample": "const pass = 'admin123';"
+            }
+          ],
+          "recommendations": [
+            "Rotate all passwords"
+          ],
+          "compliance": [
+            "SOC2 Section 4.5"
+          ]
+        },
+        "title": "Security Audit"
+      },
+      "markdown": "# Security Audit\n\nAudit of the authentication system\n\n## Execution Steps\n\n## Step 1: Initial Scan\n\nScan all entry points\n\n## Security Analysis\n\n### Executive Summary\n\nFound one critical vulnerability.\n\n### Critical Findings\n\n#### Hardcoded Credentials [CRITICAL]\n- **Location:** src/auth.ts:45\n- **Impact:** Full system compromise.\n- **Remediation:** Use environment variables.\n\nAdmin password is hardcoded.\n\n```typescript\nconst pass = 'admin123';\n```\n\n### Security Recommendations\n\n- Rotate all passwords\n\n### Compliance Notes\n\n- SOC2 Section 4.5\n",
+      "view": "---\ntrace_id: 12345678-1234-4123-8123-1234567890ab\nrequest_id: request-1\nstatus: review\ncreated_at: '2026-12-08T10:30:00.000Z'\nagent_role: coder\nsubject: Keep the request subject\n---\n\n\n## Reasoning\n\nReasoning.\n\n# Security Audit\n\nAudit of the authentication system\n\n## Execution Steps\n\n## Step 1: Initial Scan\n\nScan all entry points\n\n## Security Analysis\n\n### Executive Summary\n\nFound one critical vulnerability.\n\n### Critical Findings\n\n#### Hardcoded Credentials [CRITICAL]\n- **Location:** src/auth.ts:45\n- **Impact:** Full system compromise.\n- **Remediation:** Use environment variables.\n\nAdmin password is hardcoded.\n\n```typescript\nconst pass = 'admin123';\n```\n\n### Security Recommendations\n\n- Rotate all passwords\n\n### Compliance Notes\n\n- SOC2 Section 4.5\n\n\n## Context References\n\nThis plan was based on the following context:\n\n- [[main.go]]\n\n## Next Steps\n\n1. Review this plan for correctness and completeness\n2. If approved, move to `Workspace/Active/request-1.md`\n3. Agent will execute changes on a separate git branch\n4. Review the pull request before merging to main\n"
+    }
+  ]
+}

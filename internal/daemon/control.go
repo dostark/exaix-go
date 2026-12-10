@@ -15,6 +15,7 @@ import (
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 // Control protocol version, operation names, refusal reasons, and wire status values.
@@ -31,6 +32,7 @@ const (
 	ControlOpPortalGrantRevoke = "portal.grant.revoke"
 	ControlOpUnknownPortal     = "unknown"
 	ControlOpAttemptRun        = "attempt.run"
+	ControlOpRequestSubmit     = "request.submit"
 
 	PortalControlDeadline = 10 * time.Second
 
@@ -66,6 +68,11 @@ type Handler interface {
 // PeerIdentity is the effective UID verified by the endpoint.
 type PeerIdentity struct{ UID uint32 }
 
+// RequestSubmitter binds a portal request, then publishes the request file.
+type RequestSubmitter interface {
+	Submit(ctx context.Context, req ControlRequest) ControlResponse
+}
+
 // PortalService handles authorized transport requests and journals rejected portal lines.
 type PortalService interface {
 	HandlePortal(ctx context.Context, req ControlRequest) ControlResponse
@@ -74,15 +81,19 @@ type PortalService interface {
 
 // ControlRequest is one bounded JSON line sent on the local control socket.
 type ControlRequest struct {
-	Version    int                `json:"v"`
-	Op         string             `json:"op"`
-	InstanceID string             `json:"instance_id,omitempty"`
-	Portal     string             `json:"portal,omitempty"`
-	GrantID    string             `json:"grant_id,omitempty"`
-	Path       string             `json:"path,omitempty"`
-	TTLSeconds *int64             `json:"ttl_seconds,omitempty"`
-	Attempt    *AttemptRunRequest `json:"attempt,omitempty"`
-	Peer       PeerIdentity       `json:"-"`
+	Version     int                `json:"v"`
+	Op          string             `json:"op"`
+	InstanceID  string             `json:"instance_id,omitempty"`
+	Portal      string             `json:"portal,omitempty"`
+	GrantID     string             `json:"grant_id,omitempty"`
+	Path        string             `json:"path,omitempty"`
+	TTLSeconds  *int64             `json:"ttl_seconds,omitempty"`
+	Attempt     *AttemptRunRequest `json:"attempt,omitempty"`
+	RequestName string             `json:"request_name,omitempty"`
+	Request     []byte             `json:"request,omitempty"`
+	FileSHA256  string             `json:"file_sha256,omitempty"`
+	TraceID     string             `json:"trace_id,omitempty"`
+	Peer        PeerIdentity       `json:"-"`
 }
 
 // StatusSnapshot is the status payload returned on the control channel and CLI.
@@ -117,18 +128,23 @@ type PortalResult struct {
 	ExpiresAt  string  `json:"expires_at,omitempty"`
 	Size       *int    `json:"size,omitempty"`
 	Content    *[]byte `json:"content,omitempty"`
+	Outcome    string  `json:"outcome,omitempty"`
 }
 
 // controlFields retains field presence, including explicit null values.
 type controlFields struct {
-	Version    int            `json:"v"`
-	Op         string         `json:"op"`
-	InstanceID jsontext.Value `json:"instance_id"`
-	Portal     jsontext.Value `json:"portal"`
-	GrantID    jsontext.Value `json:"grant_id"`
-	Path       jsontext.Value `json:"path"`
-	TTLSeconds jsontext.Value `json:"ttl_seconds"`
-	Attempt    jsontext.Value `json:"attempt"`
+	Version     int            `json:"v"`
+	Op          string         `json:"op"`
+	InstanceID  jsontext.Value `json:"instance_id"`
+	Portal      jsontext.Value `json:"portal"`
+	GrantID     jsontext.Value `json:"grant_id"`
+	Path        jsontext.Value `json:"path"`
+	TTLSeconds  jsontext.Value `json:"ttl_seconds"`
+	Attempt     jsontext.Value `json:"attempt"`
+	RequestName jsontext.Value `json:"request_name"`
+	Request     jsontext.Value `json:"request"`
+	FileSHA256  jsontext.Value `json:"file_sha256"`
+	TraceID     jsontext.Value `json:"trace_id"`
 }
 
 // DecodeControlRequest decodes one control object using the fields allowed for its operation.
@@ -136,6 +152,10 @@ func DecodeControlRequest(line []byte) (ControlRequest, bool) {
 	var fields controlFields
 	if err := jsonv2.Unmarshal(line, &fields, jsonv2.RejectUnknownMembers(true)); err != nil ||
 		fields.Version != ControlProtocolVersion {
+		return ControlRequest{}, false
+	}
+	if fields.Op != ControlOpRequestSubmit &&
+		len(fields.RequestName)+len(fields.Request)+len(fields.FileSHA256)+len(fields.TraceID) != 0 {
 		return ControlRequest{}, false
 	}
 	if fields.Op == ControlOpAttemptRun {
@@ -153,6 +173,8 @@ func DecodeControlRequest(line []byte) (ControlRequest, bool) {
 		return decodePortalManagement(fields)
 	case ControlOpPortalGrantRevoke:
 		return decodePortalGrantRevoke(fields)
+	case ControlOpRequestSubmit:
+		return decodeRequestSubmit(fields)
 	default:
 		return ControlRequest{}, false
 	}
@@ -166,10 +188,39 @@ func decodeDaemonControl(fields controlFields) (ControlRequest, bool) {
 	if len(fields.InstanceID) != 0 && jsonv2.Unmarshal(fields.InstanceID, &instance) != nil {
 		return ControlRequest{}, false
 	}
-	if (fields.Op == ControlOpStop) != (instance != "") {
+	if fields.Op == ControlOpStatus && len(fields.InstanceID) != 0 ||
+		fields.Op == ControlOpStop && instance == "" {
 		return ControlRequest{}, false
 	}
 	return ControlRequest{Version: fields.Version, Op: fields.Op, InstanceID: instance}, true
+}
+
+func decodeRequestSubmit(fields controlFields) (ControlRequest, bool) {
+	req := ControlRequest{Version: fields.Version, Op: fields.Op}
+	if len(fields.InstanceID)+len(fields.GrantID)+len(fields.Path)+len(fields.TTLSeconds) != 0 ||
+		jsonv2.Unmarshal(fields.Portal, &req.Portal) != nil ||
+		jsonv2.Unmarshal(fields.RequestName, &req.RequestName) != nil ||
+		jsonv2.Unmarshal(fields.Request, &req.Request) != nil ||
+		jsonv2.Unmarshal(fields.FileSHA256, &req.FileSHA256) != nil ||
+		jsonv2.Unmarshal(fields.TraceID, &req.TraceID) != nil {
+		return ControlRequest{}, false
+	}
+	if req.Portal == "" || !ValidRequestFileName(req.RequestName) || len(req.Request) == 0 ||
+		len(req.Request) > schemas.MaxDocumentBytes || !validRequestDigest(req.FileSHA256) || req.TraceID == "" {
+		return ControlRequest{}, false
+	}
+	return req, true
+}
+
+// ValidRequestFileName accepts one request file name without path separators.
+func ValidRequestFileName(name string) bool {
+	return name != "" && len(name) <= 128 && !strings.ContainsAny(name, "/\\") &&
+		strings.HasSuffix(name, ".md")
+}
+
+func validRequestDigest(raw string) bool {
+	_, err := leaf.ParseDigest(raw)
+	return err == nil
 }
 
 func decodePortalRead(fields controlFields) (ControlRequest, bool) {

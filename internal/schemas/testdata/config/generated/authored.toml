@@ -388,6 +388,7 @@ summarization_model = "smallx"
 milestone_journal_path = "journal.ndjsonx"
 
 [planning]
+image = "registry.example/planner@sha256:1111111111111111111111111111111111111111111111111111111111111111"
 tools_enabled = true
 max_tool_rounds = 3
 max_tool_result_tokens = 2001

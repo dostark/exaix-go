@@ -20,6 +20,7 @@ func RunStateTransitions() []RunTransition {
 		{leaf.RunStateQueued, leaf.RunStatePlanning},
 		{leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval},
 		{leaf.RunStatePlanning, leaf.RunStateParked},
+		{leaf.RunStatePlanning, leaf.RunStateFailed},
 		{leaf.RunStatePlanning, leaf.RunStateCompleted},
 		{leaf.RunStateAwaitingPlanApproval, leaf.RunStateExecuting},
 		{leaf.RunStateAwaitingPlanApproval, leaf.RunStateCancelled},

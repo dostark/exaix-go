@@ -103,11 +103,13 @@ type ProviderSender interface {
 // AdmittedCompletion binds one provider completion request to an admitted attempt.
 // CallSite is the admitted call site. Only the mock route reads it.
 type AdmittedCompletion struct {
-	AttemptID string
-	TraceID   string
-	Mode      attempt.WorkerMode
-	Prompt    string
-	CallSite  *attempt.CallSite
+	AttemptID      string
+	TraceID        string
+	Mode           attempt.WorkerMode
+	Prompt         string
+	CallSite       *attempt.CallSite
+	Task           string
+	Classification leaf.DataClassification
 }
 
 // ProviderConfig supplies the trusted configuration and dependencies of a provider broker.
@@ -302,10 +304,19 @@ func (b *providerBroker) authorizeOrdinal(call AdmittedCompletion, ordinal int) 
 		ConfigGeneration: b.cfg.ConfigGeneration,
 		Purpose:          leaf.EgressPurposeGeneration,
 	}
-	if call.Mode != attempt.WorkerModeSandboxed || !leaf.ValidCompletionPrompt(call.Prompt) {
+	task := call.Task
+	if task == "" {
+		task = AttemptTaskComplete
+	}
+	classification := call.Classification
+	if classification == "" {
+		classification = leaf.DataClassificationInternal
+	}
+	if call.Mode != attempt.WorkerModeSandboxed || !validAdmittedPrompt(task, call.Prompt) ||
+		(classification != leaf.DataClassificationInternal && classification != leaf.DataClassificationRestricted) {
 		return ordinalOnePlan{denied: denied, reason: leaf.ProviderScopeDenied}, false
 	}
-	denied.Classification = leaf.DataClassificationInternal
+	denied.Classification = classification
 
 	resolved, err := l0.ResolveCompatibleRoute(b.cfg.Config.AI)
 	if err != nil {
@@ -316,7 +327,7 @@ func (b *providerBroker) authorizeOrdinal(call AdmittedCompletion, ordinal int) 
 	denied.Model = resolved.Model
 	denied.CredentialRef = resolved.KeyEnv
 
-	chatReq, err := l0.BuildCompatibleChatRequest(resolved, call.Prompt)
+	chatReq, err := buildAdmittedRequest(task, resolved, call.Prompt)
 	if err != nil {
 		return ordinalOnePlan{denied: denied, reason: mapBuildError(err)}, false
 	}
@@ -338,7 +349,7 @@ func (b *providerBroker) authorizeOrdinal(call AdmittedCompletion, ordinal int) 
 			ConfigGeneration: b.cfg.ConfigGeneration,
 			Route:            resolved,
 			Purpose:          leaf.EgressPurposeGeneration,
-			Classification:   leaf.DataClassificationInternal,
+			Classification:   classification,
 			Ordinal:          ordinal,
 			Body:             chatReq.Body,
 			BodySHA256:       chatReq.SHA256,
@@ -444,7 +455,7 @@ func (b *providerBroker) finishSend(
 		Content:      httpRes.Result.Content,
 		FinishReason: httpRes.Result.FinishReason,
 	}
-	if _, err := attempt.EncodeCompletion(completion); err != nil {
+	if _, err := encodeTaskReply(call.Task, completion); err != nil {
 		return b.recordDispatchFailure(ctx, call, permit, run, leaf.ProviderResponseInvalid)
 	}
 	return b.recordTerminalSuccess(ctx, call, permit, run, httpRes.Result, completion)
@@ -691,4 +702,18 @@ func providerReasonErr(reason leaf.ProviderReason) error {
 	}
 	fallback, _ := attempt.NewProviderError(leaf.ProviderErrorReason)
 	return fallback
+}
+
+func validAdmittedPrompt(task, prompt string) bool {
+	if task == AttemptTaskPlan {
+		return leaf.ValidPlanningPrompt(prompt)
+	}
+	return leaf.ValidCompletionPrompt(prompt)
+}
+
+func buildAdmittedRequest(task string, route l0.CompatibleRoute, prompt string) (l0.CompatibleChatRequest, error) {
+	if task == AttemptTaskPlan {
+		return l0.BuildCompatiblePlanningRequest(route, prompt)
+	}
+	return l0.BuildCompatibleChatRequest(route, prompt)
 }

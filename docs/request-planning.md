@@ -1,0 +1,92 @@
+# Request planning
+
+`exactl request create` writes one request into `Workspace/Requests/` and the daemon plans it into `Workspace/Plans/`.
+
+```bash
+exactl request create --file request.md --agent default
+exactl request create --file request.md --agent default --trace-id 11111111-1111-4111-8111-111111111111
+exactl request create --file request.md --agent default --portal docs
+```
+
+A new invocation mints a UUIDv4 trace. Reusing `--trace-id` makes the call idempotent: identical bytes return `unchanged`, different bytes return `request_conflict`, and an occupied name from another trace returns `request_filename_collision`. A new file is published without replacing an existing name.
+
+Without `--subject` or a frontmatter `subject`, the subject is the first non-empty line of the input, cut to 60 UTF-16 code units at a word boundary. A value that YAML would read as another type, such as one with a quote, `#` or `true`, is written as a double-quoted string. The JSON receipt reports the subject and agent role of the stored file.
+
+A portal set by `--portal` or by input frontmatter requires a running daemon. The daemon records the binding before it publishes the file. If publication fails after that record, retry the same input with the same trace ID to publish the original request.
+
+```markdown
+---
+trace_id: "11111111-1111-4111-8111-111111111111"
+created: "2026-12-09T10:00:00.000Z"
+status: pending
+priority: normal
+agent_role: default
+source: file
+created_by: operator
+subject: Implement the login page
+portal: docs
+---
+
+Implement the login page with tests.
+```
+
+The plan view is a projection, never authoritative state. Its `subject` is always the request subject; the
+heading is the plan's own title:
+
+```markdown
+---
+trace_id: 11111111-1111-4111-8111-111111111111
+request_id: request-11111111
+status: review
+created_at: '2026-12-09T10:00:00.000Z'
+agent_role: default
+subject: Implement the login page
+---
+
+# Implementation Plan
+
+## Execution Steps
+
+## Step 1: Analyze Requirements
+
+Review the request.
+```
+
+```json
+{"description":"Do it.","steps":[{"step":1,"title":"One","description":"First."}]}
+```
+
+## Runtime state
+
+A request admits one run through `Queued → Planning → AwaitingPlanApproval`. Validation retries may transition to `Failed`; budget, classification or policy refusals transition to `Parked` with an immutable escalation. A restart reconciles existing request files and journals `request.skipped` for a committed ingress.
+
+After a successful run, review the plan in `Workspace/Plans/`. The request-to-plan workflow
+ends at `AwaitingPlanApproval`. Moving the Markdown file cannot approve the run or start execution.
+
+A watched file must carry a UUID `trace_id`. The daemon uses its lowercase form as the run ID and refuses any other value with `frontmatter_invalid`. A `flow` key of any type is refused with `flow_unsupported`.
+
+The daemon reads the request once, hashes it, and publishes write-once `request` and `run` objects under `<root>/<paths.runtime>/runs/<run-id>/`. Nothing creates `runs/runs`. The plan object is `plan/plan-v1`; the rendered `Workspace/Plans/<request-id>_plan.md` is derived from it.
+
+## Planning image and classification
+
+Set a digest-pinned `[planning] image`. Without it `request_planning` is `unavailable` and detected files are skipped with `planning_unavailable`; an unpinned image stops the daemon with `plan_image_invalid`.
+
+```toml
+[planning]
+image = "registry.example/planner@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+```
+
+A local request is planned with `internal` classification. A bound portal request lists names through the broker and is planned as `restricted`; an `internal`-only destination refuses it with `classification_exceeds_destination`.
+
+The daemon parks a request with a missing or stale portal binding before it starts a planning attempt, and before each validation retry. A grant lives five minutes from submit and does not survive a daemon restart, so a portal request that waits in a backlog or across a restart parks with `portal_binding_stale`. A parked run is not resumed in this release: submit the request again with a new `--trace-id`. The plan view ends at `awaiting_plan_approval`; this release stores the plan and does not approve or execute it.
+
+A request pins skills with `skills:` as a YAML list, one name, a comma-separated string or a JSON-array string. Pins come before the Blueprint `default_skills`, and each name appears once. A skill is critical when its optional `exaix.yaml` sidecar sets `critical: true`. Critical skills are rendered first, in full, and the budget never drops them. A sidecar that does not decode fails the load. Skills are not matched by trigger in this release.
+
+The planning prompt is sized with the resolved `[budget_enforcement]` policy, or the `[budget]` cost target, and the o200k tokenizer. Enforcement is on by default. When the prompt exceeds the budget, ordinary skills are dropped first, and the daemon logs `run.prompt_budget` with the included and dropped counts. A prompt that cannot fit fails the run with `prompt_budget_exceeded`. A portal listing is framed by the `Portal Context (SYSTEM CONTROLLED)` block, which names the portal as `portal/<alias>` and never by its host path. A validation retry repeats the task with the rejected reply. When budget enforcement is on, a retry prompt must fit the same token total as the first prompt, and every retry prompt must fit 256 KiB. A rejected reply that would exceed either limit is cut and marked `[rejected reply truncated]`.
+
+## Skipped gates and refusals
+
+The request-to-plan workflow skips request analysis, the quality gate and planning tools.
+It journals `request.analysis.skipped`, `request.quality_gate.skipped` and `planning.tools.skipped`.
+
+Common refusal reasons: `flow_unsupported`, `request_empty`, `request_too_large`, `frontmatter_invalid`, `missing_trace_id`, `portal_binding_missing`, `symlink_refused`, `duplicate_ingress`, `planning_unavailable`, `plan_image_invalid`, `plan_validation_failed`, `prompt_budget_exceeded`, `skill_load_failed`, `portal_binding_stale`, `backend_unqualified`, `budget_exceeded`, `classification_exceeds_destination`.

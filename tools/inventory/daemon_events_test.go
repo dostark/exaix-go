@@ -145,12 +145,15 @@ func TestDaemonEventInventory(t *testing.T) {
 	assertDaemonDomainEvents(t, inv.Entries)
 	// These actions have no reference event to keep.
 	assertEveryDaemonEventAccounted(t, inv.Entries, []string{
-		daemon.EventControlRefused, broker.EventReadDenied, broker.EventRequestDenied,
+		daemon.EventControlRefused, daemon.EventFactoryIngressAdmitted, daemon.EventRequestPortalBound,
+		broker.EventReadDenied, broker.EventRequestDenied,
+		broker.EventListAllowed, broker.EventListCompleted, broker.EventListFailed, broker.EventListDenied,
 		broker.EventPortalActivated, broker.EventPortalDeactivated,
 		broker.EventGrantIssued, broker.EventGrantRevoked,
 		broker.EventReadAllowed, broker.EventReadCompleted, broker.EventReadFailed,
 		daemon.EventAttemptQualified, daemon.EventAttemptRefused, daemon.EventAttemptStarted,
 		daemon.EventAttemptIPCDenied, daemon.EventAttemptFinished, daemon.EventAttemptQuarantined,
+		daemon.EventRequestAnalysisSkipped, daemon.EventRequestQualityGateSkipped,
 		daemon.EventEgressAllowed, daemon.EventEgressDenied, daemon.EventProviderAdmissionRefused,
 		daemon.EventProviderCallSettled, l0.EventMockFixtureDrift,
 	})

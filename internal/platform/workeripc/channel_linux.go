@@ -169,6 +169,14 @@ func (c *channel) handleConn(ctx context.Context, conn *net.UnixConn, handler Ha
 		c.serveCompletion(ctx, conn, handler, *req.Prompt, req.CallSite)
 		return
 	}
+	if req.Op == attempt.IPCOpPlanComplete {
+		if reader.Buffered() > 0 {
+			c.refuse(ctx, conn, handler, refusal(req.Op, attempt.IPCReasonBadRequest))
+			return
+		}
+		c.servePlan(ctx, conn, handler, req.PromptSHA256)
+		return
+	}
 	if err := dispatch(ctx, handler, req); err != nil {
 		c.refuse(ctx, conn, handler, refusal(req.Op, attempt.IPCReasonScopeDenied))
 		return
@@ -221,6 +229,47 @@ func (c *channel) refuse(ctx context.Context, conn net.Conn, handler Handler, r 
 	writeResponse(conn, Response{Version: ProtocolVersion, Error: r.Reason}, IODeadline)
 }
 
+func (c *channel) servePlan(
+	ctx context.Context, conn net.Conn, handler Handler, digest string,
+) {
+	if err := conn.SetReadDeadline(time.Time{}); err != nil {
+		return
+	}
+	callCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		var extra [1]byte
+		if _, err := conn.Read(extra[:]); !errors.Is(err, os.ErrDeadlineExceeded) {
+			cancel()
+		}
+	}()
+	result, err := handler.Plan(callCtx, digest)
+	if deadlineErr := conn.SetReadDeadline(time.Now()); deadlineErr != nil {
+		_ = conn.Close()
+	}
+	<-watched
+	if callCtx.Err() != nil {
+		return
+	}
+	if err != nil {
+		reason := leaf.ProviderErrorReason
+		if refused, ok := errors.AsType[*attempt.ProviderError](err); ok {
+			reason = refused.Reason()
+		}
+		if reason == leaf.ProviderScopeDenied {
+			c.refuse(ctx, conn, handler, refusal(attempt.IPCOpPlanComplete, string(reason)))
+			return
+		}
+		writeResponseLimit(conn, Response{Version: ProtocolVersion, Error: string(reason)},
+			attempt.MaxPlanningFrameBytes, attempt.MaxAttemptTimeout)
+		return
+	}
+	writeResponseLimit(conn, Response{Version: ProtocolVersion, OK: true, Completion: &result},
+		attempt.MaxPlanningFrameBytes, attempt.MaxAttemptTimeout)
+}
+
 // readLine reports whether any byte arrived, so an idle connection closes without a refusal.
 func readLine(conn net.Conn, reader *bufio.Reader) (line []byte, received, ok bool) {
 	if err := conn.SetReadDeadline(time.Now().Add(IODeadline)); err != nil {
@@ -234,8 +283,12 @@ func readLine(conn net.Conn, reader *bufio.Reader) (line []byte, received, ok bo
 }
 
 func writeResponse(conn net.Conn, resp Response, limit time.Duration) {
+	writeResponseLimit(conn, resp, MaxLineBytes, limit)
+}
+
+func writeResponseLimit(conn net.Conn, resp Response, limitBytes int, limit time.Duration) {
 	encoded, err := json.Marshal(resp)
-	if err != nil || len(encoded) >= MaxLineBytes {
+	if err != nil || len(encoded) >= limitBytes {
 		return
 	}
 	if err := conn.SetWriteDeadline(time.Now().Add(limit)); err != nil {

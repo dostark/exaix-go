@@ -157,10 +157,11 @@ func assertRefusalRedacted(t *testing.T, log string, payload []byte) {
 }
 
 type portalRootProbe struct {
-	active map[string]uint64
-	held   bool
-	reads  int
-	onHold func()
+	active  map[string]uint64
+	held    bool
+	reads   int
+	onHold  func()
+	entries map[string][]PortalEntry
 }
 
 func (p *portalRootProbe) Activate(alias string, generation uint64, _ string) error {
@@ -181,6 +182,20 @@ func (p *portalRootProbe) Reader(alias string, generation uint64) (PortalReader,
 		return nil, errors.New("wrong root generation")
 	}
 	return p, nil
+}
+
+func (p *portalRootProbe) Lister(alias string, generation uint64) (PortalLister, error) {
+	if p.active[alias] != generation {
+		return nil, errors.New("wrong root generation")
+	}
+	return p, nil
+}
+
+func (p *portalRootProbe) List(_ context.Context, dir string) ([]PortalEntry, error) {
+	if p.entries == nil {
+		return nil, nil
+	}
+	return p.entries[dir], nil
 }
 
 func (p *portalRootProbe) Hold(ctx context.Context, fn func(ReadFunc) error) error {

@@ -14,6 +14,7 @@ import (
 )
 
 type daemonActivityRow struct {
+	RowID      int64
 	ID         string
 	TraceID    string
 	Actor      string
@@ -33,7 +34,7 @@ func readDaemonActivityRows(t *testing.T, journalPath string) []daemonActivityRo
 
 	rows, err := db.QueryContext(
 		context.Background(),
-		`SELECT id, trace_id, actor, actor_type, action_type, target, payload FROM activity ORDER BY rowid`,
+		`SELECT rowid, id, trace_id, actor, actor_type, action_type, target, payload FROM activity ORDER BY rowid`,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -45,7 +46,7 @@ func readDaemonActivityRows(t *testing.T, journalPath string) []daemonActivityRo
 		var row daemonActivityRow
 		var actorType, target sql.NullString
 		if err := rows.Scan(
-			&row.ID, &row.TraceID, &row.Actor, &actorType, &row.ActionType, &target, &row.Payload,
+			&row.RowID, &row.ID, &row.TraceID, &row.Actor, &actorType, &row.ActionType, &target, &row.Payload,
 		); err != nil {
 			t.Fatal(err)
 		}

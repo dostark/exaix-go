@@ -153,7 +153,7 @@ func (e *Endpoint) handleConn(ctx context.Context, conn *net.UnixConn, handler d
 		drainRejectedRequest(conn)
 		return
 	}
-	line, ok := readControlLine(conn, maxPortalRequestBytes)
+	line, ok := readControlLine(conn, maxRequestSubmitBytes)
 	if !ok {
 		writeControlBadRequest(conn)
 		return
@@ -165,15 +165,15 @@ func (e *Endpoint) handleConn(ctx context.Context, conn *net.UnixConn, handler d
 		return
 	}
 	req.Peer = peer
-	if daemon.IsPortalControlOp(req.Op) {
+	if len(line) > controlRequestLimit(req) {
+		writeControlBadRequest(conn)
+		return
+	}
+	if daemon.IsPortalControlOp(req.Op) || req.Op == daemon.ControlOpRequestSubmit {
 		portalCtx, cancel := context.WithTimeout(ctx, daemon.PortalControlDeadline)
 		defer cancel()
 		resp := handler.HandleControl(portalCtx, req)
 		writePortalControlResponse(portalCtx, conn, resp)
-		return
-	}
-	if len(line) > controlRequestLimit(req) {
-		writeControlBadRequest(conn)
 		return
 	}
 	if req.Op == daemon.ControlOpAttemptRun {
@@ -437,6 +437,20 @@ func (c *Client) Portal(ctx context.Context, req daemon.ControlRequest) (daemon.
 	return c.exchangeRequest(ctx, req, daemon.PortalControlDeadline)
 }
 
+// RequestSubmit sends one portal-bound request with the portal deadline.
+func (c *Client) RequestSubmit(ctx context.Context, req daemon.ControlRequest) (daemon.ControlResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return daemon.ControlResponse{}, err
+	}
+	if c == nil || c.conn == nil {
+		return daemon.ControlResponse{}, ErrControlUnavailable
+	}
+	stopCancel := context.AfterFunc(ctx, func() { _ = c.conn.SetDeadline(time.Now()) })
+	defer stopCancel()
+	req.Version = daemon.ControlProtocolVersion
+	return c.exchangeRequest(ctx, req, daemon.PortalControlDeadline)
+}
+
 // RunAttempt sends one attempt.run request and waits for the attempt deadline.
 func (c *Client) RunAttempt(ctx context.Context, req daemon.AttemptRunRequest) (daemon.ControlResponse, error) {
 	if err := ctx.Err(); err != nil {
@@ -512,6 +526,9 @@ func isCompletionControlRequest(req daemon.ControlRequest) bool {
 }
 
 func controlRequestLimit(req daemon.ControlRequest) int {
+	if req.Op == daemon.ControlOpRequestSubmit {
+		return maxRequestSubmitBytes
+	}
 	if isCompletionControlRequest(req) || daemon.IsPortalControlOp(req.Op) {
 		return maxPortalRequestBytes
 	}

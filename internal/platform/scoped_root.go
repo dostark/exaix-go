@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"slices"
@@ -570,6 +571,9 @@ func (r *rootFiles) listDirectory(ctx context.Context, dir string) ([]ListedEntr
 	}
 	defer func() { _ = handle.Close() }()
 	entries, err := handle.ReadDir(MaxListEntries + 1)
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
 	if err != nil {
 		return nil, classifyRead(dir, err)
 	}

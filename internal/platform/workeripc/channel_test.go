@@ -57,6 +57,10 @@ func (h *recordingHandler) Complete(context.Context, string, *attempt.CallSite) 
 	return attempt.ProviderCompletion{}, attempt.ErrInvalidCompletion
 }
 
+func (h *recordingHandler) Plan(context.Context, string) (attempt.ProviderCompletion, error) {
+	return attempt.ProviderCompletion{}, attempt.ErrInvalidCompletion
+}
+
 func (h *recordingHandler) ReportResult(_ context.Context, r attempt.WorkerReport) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()

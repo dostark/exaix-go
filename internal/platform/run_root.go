@@ -11,25 +11,51 @@ type RunRoot struct {
 	reader    *RootReader
 	lister    *RootLister
 	publisher *RootPublisher
+	mapper    RunNameMapper
 }
 
+// RunNameMapper maps a logical run store name into the granted runs subtree.
+type RunNameMapper func(name string) (string, error)
+
 // NewRunRoot combines the capabilities of one grant. All three capabilities must be present.
-func NewRunRoot(reader *RootReader, lister *RootLister, publisher *RootPublisher) (*RunRoot, error) {
+// An optional mapper strips the logical runs prefix before the scoped facets see the name.
+func NewRunRoot(
+	reader *RootReader, lister *RootLister, publisher *RootPublisher, mappers ...RunNameMapper,
+) (*RunRoot, error) {
 	if reader == nil || lister == nil || publisher == nil ||
 		reader.entry != publisher.entry || lister.entry != publisher.entry {
 		return nil, ErrInvalidGrant
 	}
-	return &RunRoot{reader: reader, lister: lister, publisher: publisher}, nil
+	var mapper RunNameMapper
+	if len(mappers) > 0 {
+		mapper = mappers[0]
+	}
+	return &RunRoot{reader: reader, lister: lister, publisher: publisher, mapper: mapper}, nil
+}
+
+func (r *RunRoot) name(logical string) (string, error) {
+	if r.mapper == nil {
+		return logical, nil
+	}
+	return r.mapper(logical)
 }
 
 // ReadRunFile returns one regular file below the root.
 func (r *RunRoot) ReadRunFile(ctx context.Context, name string) ([]byte, error) {
-	return r.reader.Read(ctx, name)
+	mapped, err := r.name(name)
+	if err != nil {
+		return nil, err
+	}
+	return r.reader.Read(ctx, mapped)
 }
 
 // ListRunFiles returns the sorted names in one directory below the root.
 func (r *RunRoot) ListRunFiles(ctx context.Context, dir string) ([]string, error) {
-	entries, err := r.lister.List(ctx, dir)
+	mapped, err := r.name(dir)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := r.lister.List(ctx, mapped)
 	if err != nil {
 		return nil, err
 	}
@@ -47,12 +73,20 @@ func runFileNames(entries []ListedEntry) []string {
 
 // WriteRunFile stores one regular file below the root.
 func (r *RunRoot) WriteRunFile(ctx context.Context, name string, data []byte) error {
-	return r.publisher.Write(ctx, name, data)
+	mapped, err := r.name(name)
+	if err != nil {
+		return err
+	}
+	return r.publisher.Write(ctx, mapped, data)
 }
 
 // RemoveRunTemp removes one writer temporary below the run root.
 func (r *RunRoot) RemoveRunTemp(ctx context.Context, name string) error {
-	return r.publisher.RemoveTemp(ctx, name)
+	mapped, err := r.name(name)
+	if err != nil {
+		return err
+	}
+	return r.publisher.RemoveTemp(ctx, mapped)
 }
 
 // RunRecoveryFiles is the read, list and temporary removal facet of a locked run root.
@@ -74,15 +108,16 @@ func (r *RunRoot) WithWriterLock(ctx context.Context, fn func(context.Context, R
 		if err := entry.recoveryContext.Err(); err != nil {
 			return err
 		}
-		scope := &runRecoveryScope{files: entry.files}
+		scope := &runRecoveryScope{files: entry.files, mapper: r.mapper}
 		defer scope.close()
 		return fn(recoveryCtx, scope)
 	})
 }
 
 type runRecoveryScope struct {
-	mu    sync.RWMutex
-	files *rootFiles
+	mu     sync.RWMutex
+	files  *rootFiles
+	mapper RunNameMapper
 }
 
 func (s *runRecoveryScope) close() {
@@ -97,7 +132,11 @@ func (s *runRecoveryScope) ReadRunFile(ctx context.Context, name string) ([]byte
 	if s.files == nil {
 		return nil, ErrAccessDenied
 	}
-	data, _, err := s.files.readFile(ctx, name, MaxScopedFileBytes)
+	mapped, mapErr := s.mapName(name)
+	if mapErr != nil {
+		return nil, mapErr
+	}
+	data, _, err := s.files.readFile(ctx, mapped, MaxScopedFileBytes)
 	return data, err
 }
 
@@ -107,7 +146,11 @@ func (s *runRecoveryScope) ListRunFiles(ctx context.Context, dir string) ([]stri
 	if s.files == nil {
 		return nil, ErrAccessDenied
 	}
-	entries, err := s.files.listDirectory(ctx, dir)
+	mapped, mapErr := s.mapName(dir)
+	if mapErr != nil {
+		return nil, mapErr
+	}
+	entries, err := s.files.listDirectory(ctx, mapped)
 	if err != nil {
 		return nil, err
 	}
@@ -120,10 +163,25 @@ func (s *runRecoveryScope) RemoveRunTemp(ctx context.Context, name string) error
 	if s.files == nil {
 		return ErrAccessDenied
 	}
-	return s.files.removeTemp(ctx, name)
+	mapped, mapErr := s.mapName(name)
+	if mapErr != nil {
+		return mapErr
+	}
+	return s.files.removeTemp(ctx, mapped)
 }
 
 // EnsureRunDir creates one directory below the root when it is absent.
 func (r *RunRoot) EnsureRunDir(ctx context.Context, dir string) error {
-	return r.publisher.EnsureDir(ctx, dir)
+	mapped, err := r.name(dir)
+	if err != nil {
+		return err
+	}
+	return r.publisher.EnsureDir(ctx, mapped)
+}
+
+func (s *runRecoveryScope) mapName(name string) (string, error) {
+	if s.mapper == nil {
+		return name, nil
+	}
+	return s.mapper(name)
 }

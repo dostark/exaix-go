@@ -116,7 +116,7 @@ Write-once data types and strict decoders live in `internal/schemas`. Closed sta
 
 - **Run (`schemas.Run`):** Write-once content naming the requester as an untrusted claim; admission resolves subject and tenant from trusted bindings. Mutable fields (`state`, worker claim, terminal outcome) derive from journal events and are rejected as unknown keys on the content form.
 - **Deliverable (`leaf.DeliverableKind`):** Every persisted Run requires `deliverable` to be one of `code_change`, `specification`, `brief`, `plan` or `investigation`. Only `code_change` permits implementer dispatch.
-- **Run state (`leaf.RunState`):** A closed set that includes `completed` for an accepted non-code deliverable. `schemas.RunStateTransitions` lists 22 structurally valid moves. `schemas.TerminalRunStates` derives the five terminal states (`integrated`, `completed`, `cancelled`, `escalated`, `failed`) from the absence of an outgoing move. The caller must check the authority for a guarded move before it records the event.
+- **Run state (`leaf.RunState`):** A closed set that includes `completed` for an accepted non-code deliverable. `schemas.RunStateTransitions` owns the list of structurally valid moves. `schemas.TerminalRunStates` derives the terminal states from the absence of an outgoing move. The caller must check the authority for a guarded move before it records the event.
 - **Acceptance criterion (`schemas.AcceptanceCriterion`):** EARS behavior statement with mandatory `visibility` (omission is rejected so hidden criteria never leak). `schemas.ProjectImplementerView` exposes hidden criteria to the implementer as references only — omitting text, check kind, digest and fixtures.
 - **Policy (`schemas.PolicyConfig`):** Ordered `[policy]` rules and required integration checks. Operators cannot set a default allow outcome; unmatched requests default to `ask`, so an empty policy grants nothing.
 
@@ -256,3 +256,11 @@ Stateful runtime capabilities (foreground daemon, local broker, isolated worker 
 | DeepSeek model | The `deepseek` profile uses `deepseek-v4-pro`. | The `deepseek` profile uses `deepseek-flash` and also accepts `deepseek-v4-pro`. Another model stops the daemon start with `profile_mismatch`. | `l0.TestResolveProviderSelectionDeepSeekModels` |
 | Mock settings | `ai.mock.error_message` and `ai.mock.delay_ms` are not read. | `delay_ms` sets the wait of `slow`. `error_message` is read, but the daemon does not return or journal it. | `l0.TestResolveProviderSelectionMockSettings` |
 | Empty scripted list | An empty reply list answers with no content. | An empty reply list refuses with `mock_scripted_empty`. The daemon always supplies the default list, so a daemon call cannot reach it. | `l0.TestMockScriptedFailingSlowMatchReference` |
+
+## Planning transitions and slots
+
+The planning half uses `Queued → Planning → AwaitingPlanApproval`, with `Planning → Failed` for
+unrecoverable errors and `Planning → Parked` for budget, classification, portal-binding or policy
+refusals. A park publishes an immutable escalation and resolves back to `Planning` when approved.
+The run directory stores `request/ingress`, `run/definition` and `plan/plan-v1` below one
+`runs/<run-id>/` prefix; the rendered `Workspace/Plans` view is not a run artifact.

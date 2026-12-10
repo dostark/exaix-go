@@ -1,0 +1,230 @@
+package l0
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"reflect"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/dostark/exaix-go/internal/schemas"
+)
+
+type planXMLTagCase struct {
+	Input  string `json:"input"`
+	Result struct {
+		Thought string `json:"thought"`
+		Content string `json:"content"`
+		Raw     string `json:"raw"`
+	} `json:"result"`
+}
+
+type planParseReference struct {
+	XMLTags []planXMLTagCase `json:"xml_tags"`
+	Parse   []struct {
+		Input string          `json:"input"`
+		OK    bool            `json:"ok"`
+		Plan  json.RawMessage `json:"plan"`
+	} `json:"parse"`
+}
+
+func loadPlanParseReference(t *testing.T) planParseReference {
+	t.Helper()
+	raw, err := fs.ReadFile(referenceTree, "testdata/reference/plan_parse.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reference struct {
+		planParseReference
+		Feedback []string `json:"feedback"`
+	}
+	if decodeErr := json.Unmarshal(raw, &reference); decodeErr != nil {
+		t.Fatal(decodeErr)
+	}
+	return reference.planParseReference
+}
+
+func TestExtractXMLTagsAndParsePlanReplyMatchReference(t *testing.T) {
+	reference := loadPlanParseReference(t)
+	assertXMLTags(t, reference.XMLTags)
+	for index, test := range reference.Parse {
+		want := correctedRaw(t, "plan_parse.json", "parse", index, "plan", test.Plan)
+		assertParsedPlan(t, index, test.Input, test.OK, want)
+	}
+	assertTomlEnvelopeMatchesJSON(t)
+	assertTomlEnvelopeIsStrict(t)
+}
+
+// tomlActionBlock is one marked action block with an integer above 2^53 and a string param.
+const tomlActionBlock = "\n\n```toml\n# TOML_BLOCK:1\ntool = \"read_file\"\n[params]\n" +
+	"path = \"a.go\"\nlimit = 9007199254740993\n```"
+
+// inlineActions is the JSON form of tomlActionBlock.
+const inlineActions = `[{"tool":"read_file","params":{"path":"a.go","limit":9007199254740993}}]`
+
+// assertTomlEnvelopeMatchesJSON parses each envelope through the TOML block path and through plain JSON with the
+// same actions inline. Both must give the same canonical plan, so exact numbers and an explicit null extra key
+// survive. The kept decoder refuses null for title and subject on both paths.
+func assertTomlEnvelopeMatchesJSON(t *testing.T) {
+	t.Helper()
+	envelopes := []string{
+		`{"description":"Do it.","budget":9007199254740993,"steps":[{"step":1,"title":"One","description":"First.",` +
+			`"actions":%s}]}`,
+		`{"description":"Do it.","review":null,"steps":[{"step":1,"title":"One","description":"First.",` +
+			`"actions":%s}]}`,
+		`{"description":"Do it.","note":{"deep":[1,2.50,-0]},"steps":[{"step":1,"title":"One",` +
+			`"description":"First.","actions":%s}]}`,
+	}
+	for index, envelope := range envelopes {
+		viaToml, err := ParsePlanReply(fmt.Sprintf(envelope, `"TOML_BLOCK:1"`) + tomlActionBlock)
+		if err != nil {
+			t.Fatalf("envelope %d TOML path: %v", index, err)
+		}
+		viaJSON, err := ParsePlanReply(fmt.Sprintf(envelope, inlineActions))
+		if err != nil {
+			t.Fatalf("envelope %d JSON path: %v", index, err)
+		}
+		tomlBytes, tomlErr := schemas.EncodePlan(viaToml)
+		jsonBytes, jsonErr := schemas.EncodePlan(viaJSON)
+		if tomlErr != nil || jsonErr != nil || string(tomlBytes) != string(jsonBytes) {
+			t.Errorf("envelope %d:\n TOML %s %v\n JSON %s %v", index, tomlBytes, tomlErr, jsonBytes, jsonErr)
+		}
+		if !strings.Contains(string(tomlBytes), "9007199254740993") {
+			t.Errorf("envelope %d lost the exact integer: %s", index, tomlBytes)
+		}
+		if index == 1 && !strings.Contains(string(tomlBytes), `"review":null`) {
+			t.Errorf("the explicit null extra key was lost: %s", tomlBytes)
+		}
+	}
+}
+
+// assertTomlEnvelopeIsStrict refuses an envelope with a duplicate key, as the plain JSON path does.
+func assertTomlEnvelopeIsStrict(t *testing.T) {
+	t.Helper()
+	duplicate := `{"description":"a","description":"b","steps":[{"step":1,"title":"One","description":"First.",` +
+		`"actions":%s}]}`
+	for name, input := range map[string]string{
+		"TOML": fmt.Sprintf(duplicate, `"TOML_BLOCK:1"`) + tomlActionBlock,
+		"JSON": fmt.Sprintf(duplicate, inlineActions),
+	} {
+		if _, err := ParsePlanReply(input); err == nil {
+			t.Errorf("%s path accepted a duplicate key", name)
+		} else if _, ok := errors.AsType[*PlanValidationError](err); !ok {
+			t.Errorf("%s path error %v is not a PlanValidationError", name, err)
+		}
+	}
+}
+
+func assertXMLTags(t *testing.T, cases []planXMLTagCase) {
+	t.Helper()
+	for _, test := range cases {
+		got := ExtractXMLTags(test.Input)
+		if got.Thought != test.Result.Thought || got.Content != test.Result.Content || got.Raw != test.Result.Raw {
+			t.Errorf("xml %q = %+v", test.Input, got)
+		}
+	}
+}
+
+func assertParsedPlan(t *testing.T, index int, input string, ok bool, want json.RawMessage) {
+	t.Helper()
+	plan, err := ParsePlanReply(input)
+	if !ok {
+		if _, invalid := errors.AsType[*PlanValidationError](err); !invalid {
+			t.Errorf("case %d: got %v, want a PlanValidationError", index, err)
+		}
+		return
+	}
+	if err != nil {
+		t.Errorf("case %d: %v", index, err)
+		return
+	}
+	encoded, err := schemas.EncodePlan(plan)
+	if err != nil {
+		t.Fatalf("case %d encode: %v", index, err)
+	}
+	var gotAny, wantAny any
+	if err = json.Unmarshal(encoded, &gotAny); err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal(want, &wantAny); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(gotAny, wantAny) {
+		t.Errorf("case %d plan\n got  %s\n want %s", index, encoded, want)
+	}
+	again, err := schemas.EncodePlan(plan)
+	if err != nil || string(again) != string(encoded) {
+		t.Errorf("case %d plan is not byte-stable", index)
+	}
+}
+
+func TestBuildPlanValidationFeedbackPromptPreservesOriginalTask(t *testing.T) {
+	raw, err := fs.ReadFile(referenceTree, "testdata/reference/planning_prompt.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reference struct {
+		Feedback []string `json:"feedback"`
+	}
+	if err = json.Unmarshal(raw, &reference); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		task, validationError, invalid string
+	}{
+		{"Do the task.", "title is required", `{"description":"x"}`},
+		{"  Another task.  ", "steps is required", "<plan></plan>"},
+	}
+	for index, test := range cases {
+		got := BuildPlanValidationFeedbackPrompt(test.task, test.validationError, test.invalid)
+		if got != reference.Feedback[index] {
+			t.Errorf("feedback %d\n got  %s\n want %s", index, got, reference.Feedback[index])
+		}
+	}
+}
+
+// TestFitPlanValidationFeedback bounds the retry prompt by bytes and, when set, by tokens, and keeps valid UTF-8.
+func TestFitPlanValidationFeedback(t *testing.T) {
+	const task, message = "Plan the task.", "invalid plan JSON"
+	bytesOnly := func(limit int) PlanFeedbackLimits { return PlanFeedbackLimits{MaxBytes: limit} }
+	fitting, err := FitPlanValidationFeedback(task, message, "not a plan", bytesOnly(1<<20))
+	if err != nil || fitting != BuildPlanValidationFeedbackPrompt(task, message, "not a plan") {
+		t.Fatalf("fitting feedback = %q, %v", fitting, err)
+	}
+	content := strings.Repeat("ü", 4000)
+	empty := BuildPlanValidationFeedbackPrompt(task, message, "")
+	limit := len(empty) + len(PlanFeedbackTruncatedMarker) + 1001
+	cut, err := FitPlanValidationFeedback(task, message, content, bytesOnly(limit))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cut) > limit || !utf8.ValidString(cut) || !strings.Contains(cut, "ü"+PlanFeedbackTruncatedMarker) {
+		t.Fatalf("cut feedback has %d bytes for limit %d, valid %t", len(cut), limit, utf8.ValidString(cut))
+	}
+	if !strings.HasPrefix(cut, task) {
+		t.Fatal("the cut feedback lost the original task")
+	}
+	_, err = FitPlanValidationFeedback(task, message, content, bytesOnly(len(empty)))
+	if !errors.Is(err, ErrPlanFeedbackTooLarge) {
+		t.Fatalf("too small a bound = %v, want ErrPlanFeedbackTooLarge", err)
+	}
+	fixedTokens := int64(EstimateTokens(BuildPlanValidationFeedbackPrompt(task, message, PlanFeedbackTruncatedMarker)))
+	tokenLimit := fixedTokens + 100
+	byTokens, err := FitPlanValidationFeedback(task, message, strings.Repeat("word ", 20000),
+		PlanFeedbackLimits{MaxBytes: 1 << 20, MaxTokens: tokenLimit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := int64(EstimateTokens(byTokens)); got > tokenLimit || !strings.HasSuffix(
+		strings.SplitN(byTokens, "\n\nRe-attempt", 2)[0], PlanFeedbackTruncatedMarker) {
+		t.Fatalf("token-bounded feedback has %d tokens for limit %d", got, tokenLimit)
+	}
+	_, err = FitPlanValidationFeedback(task, message, strings.Repeat("word ", 20000),
+		PlanFeedbackLimits{MaxBytes: 1 << 20, MaxTokens: fixedTokens - 1})
+	if !errors.Is(err, ErrPlanFeedbackTooLarge) {
+		t.Fatalf("a token limit below the fixed feedback text = %v, want ErrPlanFeedbackTooLarge", err)
+	}
+}

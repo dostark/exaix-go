@@ -27,14 +27,14 @@ type RequestScope struct {
 // RequestFrontmatter is the frontmatter of a request file after parsing. Skills and tags hold a list or a lone string.
 // Thinking holds a boolean or the text "auto".
 type RequestFrontmatter struct {
-	TraceID                  string                     `json:"trace_id"`
-	Created                  string                     `json:"created"`
-	Status                   leaf.RequestStatus         `json:"status"`
-	Priority                 string                     `json:"priority"`
+	TraceID                  string                     `json:"trace_id,omitzero"`
+	Created                  string                     `json:"created,omitzero"`
+	Status                   leaf.RequestStatus         `json:"status,omitzero"`
+	Priority                 string                     `json:"priority,omitzero"`
 	AgentRole                *string                    `json:"agent_role,omitzero"`
 	Flow                     *string                    `json:"flow,omitzero"`
-	Source                   string                     `json:"source"`
-	CreatedBy                string                     `json:"created_by"`
+	Source                   string                     `json:"source,omitzero"`
+	CreatedBy                string                     `json:"created_by,omitzero"`
 	Portal                   *string                    `json:"portal,omitzero"`
 	AllowDynamicRouting      *bool                      `json:"allow_dynamic_routing,omitzero"`
 	TargetBranch             *string                    `json:"target_branch,omitzero"`
@@ -58,9 +58,13 @@ type RequestFrontmatter struct {
 	PlanContextRef           *string                    `json:"plan_context_ref,omitzero"`
 }
 
-// ParsedRequestFile is a request file split into its frontmatter and body, with the raw text.
+// ParsedRequestFile is a request file split into its frontmatter and body, with the raw text and parse warnings.
 type ParsedRequestFile struct {
 	Frontmatter RequestFrontmatter `json:"frontmatter"`
 	Body        string             `json:"body"`
 	RawContent  string             `json:"rawContent"`
+	Warnings    []string           `json:"warnings,omitzero"`
+	// FlowDeclared reports a non-null flow key of any type. Frontmatter.Flow keeps only a string value,
+	// so admission refuses a declared flow that the string field drops.
+	FlowDeclared bool `json:"-"`
 }

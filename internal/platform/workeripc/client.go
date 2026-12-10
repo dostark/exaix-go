@@ -49,9 +49,13 @@ func Send(ctx context.Context, socketPath string, req Request) (Response, error)
 
 func readResponse(ctx context.Context, conn net.Conn, op string, ioLimit time.Time) (Response, error) {
 	limit := ioLimit
-	complete := op == attempt.IPCOpProviderComplete
-	if complete {
+	longRead := op == attempt.IPCOpProviderComplete || op == attempt.IPCOpPlanComplete
+	if longRead {
 		limit = time.Now().Add(attempt.MaxAttemptTimeout)
+	}
+	limitBytes := MaxLineBytes
+	if op == attempt.IPCOpPlanComplete {
+		limitBytes = attempt.MaxPlanningFrameBytes
 	}
 	if deadline, ok := ctx.Deadline(); ok && deadline.Before(limit) {
 		limit = deadline
@@ -59,15 +63,16 @@ func readResponse(ctx context.Context, conn net.Conn, op string, ioLimit time.Ti
 	if err := conn.SetReadDeadline(limit); err != nil {
 		return Response{}, errors.Join(ErrExchange, err)
 	}
-	raw, err := bufio.NewReader(io.LimitReader(conn, MaxLineBytes+1)).ReadBytes('\n')
+	raw, err := bufio.NewReader(io.LimitReader(conn, int64(limitBytes)+1)).ReadBytes('\n')
 	if err != nil {
 		return Response{}, errors.Join(ErrExchange, err)
 	}
-	if complete {
-		if resp, valid := decodeCompletionResponse(raw); valid {
-			return resp, nil
+	if longRead {
+		resp, handled := decodeLongResponse(op, raw)
+		if !handled {
+			return Response{}, ErrExchange
 		}
-		return Response{}, ErrExchange
+		return resp, nil
 	}
 	var resp Response
 	if len(raw) > MaxLineBytes || jsonv2.Unmarshal(raw, &resp, jsonv2.RejectUnknownMembers(true)) != nil ||

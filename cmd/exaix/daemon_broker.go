@@ -108,7 +108,7 @@ func (r daemonPortalRoots) Activate(alias string, generation uint64, target stri
 	resource := portalRootPrefix + alias
 	return r.roots.Activate(platform.RootGrant{
 		Tenant: r.tenant, Resource: resource, RootID: resource, Generation: generation,
-		Operations: []platform.Operation{platform.OperationRead},
+		Operations: []platform.Operation{platform.OperationRead, platform.OperationList},
 	}, target)
 }
 
@@ -124,6 +124,33 @@ func (r daemonPortalRoots) Reader(alias string, generation uint64) (broker.Porta
 		return nil, portalPlatformError(err)
 	}
 	return daemonPortalReader{reader: reader}, nil
+}
+
+func (r daemonPortalRoots) Lister(alias string, generation uint64) (broker.PortalLister, error) {
+	lister, err := r.roots.Lister(platform.AccessRequest{
+		Tenant: r.tenant, Resource: portalRootPrefix + alias, Generation: generation,
+	})
+	if err != nil {
+		return nil, portalPlatformError(err)
+	}
+	return daemonPortalLister{lister: lister}, nil
+}
+
+type daemonPortalLister struct{ lister *platform.RootLister }
+
+func (l daemonPortalLister) List(ctx context.Context, dir string) ([]broker.PortalEntry, error) {
+	if dir == "" {
+		dir = "."
+	}
+	entries, err := l.lister.List(ctx, dir)
+	if err != nil {
+		return nil, portalPlatformError(err)
+	}
+	out := make([]broker.PortalEntry, 0, len(entries))
+	for _, entry := range entries {
+		out = append(out, broker.PortalEntry{Name: entry.Name, IsDir: entry.IsDir})
+	}
+	return out, nil
 }
 
 type daemonPortalReader struct{ reader *platform.RootReader }

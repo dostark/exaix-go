@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"log/slog"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -24,7 +25,7 @@ func TestDecodeControlRequestPortalFields(t *testing.T) {
 		{`{"v":1,"op":"stop","instance_id":"one"}`, ControlRequest{Version: 1, Op: "stop", InstanceID: "one"}},
 	}
 	for _, tc := range valid {
-		if got, ok := DecodeControlRequest([]byte(tc.line)); !ok || got != tc.want {
+		if got, ok := DecodeControlRequest([]byte(tc.line)); !ok || !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("decode %s: got %+v, %t, want %+v", tc.line, got, ok, tc.want)
 		}
 	}
@@ -42,6 +43,8 @@ func TestDecodeControlRequestPortalFields(t *testing.T) {
 		"duplicate path":   strings.TrimSuffix(read, "}") + `,"path":"another"}`,
 		"incorrect case":   strings.Replace(read, `"portal"`, `"Portal"`, 1),
 		"status with path": `{"v":1,"op":"status","path":null}`,
+		"status instance":  `{"v":1,"op":"status","instance_id":null}`,
+		"status with body": `{"v":1,"op":"status","request":null}`,
 		"stop with portal": `{"v":1,"op":"stop","instance_id":"one","portal":"docs"}`,
 		"trailing JSON":    read + " {}",
 	}

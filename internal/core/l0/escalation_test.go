@@ -425,7 +425,6 @@ func TestPlanningEscalationRefusesMismatchedPark(t *testing.T) {
 		"missing decision binding": func(in *ResumeInput) {
 			in.Escalation.RequiredDecision.DecisionID = schemas.Absent[leaf.DecisionID]()
 		},
-		"ordinary kind in planning": func(in *ResumeInput) { in.Escalation.Kind = leaf.EscalationKindBlocked },
 	} {
 		in := planningReply(t, "critic_limit")
 		change(&in)
@@ -518,5 +517,65 @@ func TestRaisePlanningEscalationRequiresFreshDecisionAndCause(t *testing.T) {
 		if err == nil || got.RunEvent.Type != "" {
 			t.Fatalf("raised park for spent decision: %+v %v", got, err)
 		}
+	}
+}
+
+func TestRaiseEscalationFromPlanningAllowsBudgetAndPolicyParks(t *testing.T) {
+	planning := eventsFor(testRunID, leaf.RunStatePlanning)
+	for _, kind := range []leaf.EscalationKind{
+		leaf.EscalationKindBudgetExceeded, leaf.EscalationKindAccessDenied, leaf.EscalationKindBlocked,
+	} {
+		request := testEscalation(kind)
+		request.RequiredDecision.DecisionID = schemas.Absent[leaf.DecisionID]()
+		got, err := RaiseEscalation(testRunID, testDigest, planning, request,
+			testEscalationDigest, testDecisionRef, testPolicyRev)
+		if err != nil || got.RunEvent.RunState.Value != leaf.RunStateParked {
+			t.Fatalf("%s: got %+v %v", kind, got, err)
+		}
+		if kind == leaf.EscalationKindAccessDenied && got.Security == nil {
+			t.Fatalf("%s: a security row is required", kind)
+		}
+	}
+	for _, kind := range []leaf.EscalationKind{
+		leaf.EscalationKindInterviewRequired, leaf.EscalationKindCriticLimit,
+	} {
+		request := testEscalation(kind)
+		request.RequiredDecision.DecisionID = schemas.Absent[leaf.DecisionID]()
+		if _, err := RaiseEscalation(testRunID, testDigest, planning, request,
+			testEscalationDigest, testDecisionRef, testPolicyRev); !errors.Is(err, ErrEscalationMismatch) {
+			t.Fatalf("%s without a decision id: got %v", kind, err)
+		}
+		request.RequiredDecision.DecisionID = schemas.Set(testDecisionID)
+		if _, err := RaiseEscalation(testRunID, testDigest, planning, request,
+			testEscalationDigest, testDecisionRef, testPolicyRev); err != nil {
+			t.Fatalf("%s with a decision id: %v", kind, err)
+		}
+	}
+}
+
+func TestPlanningParkResumesToPlanning(t *testing.T) {
+	for _, kind := range []leaf.EscalationKind{
+		leaf.EscalationKindBudgetExceeded, leaf.EscalationKindAccessDenied,
+	} {
+		in := resumeInput(t)
+		in.Escalation.Kind = kind
+		in.Escalation.RequiredDecision.DecisionID = schemas.Absent[leaf.DecisionID]()
+		in.Decision, in.ExpectedScope = planDecision()
+		in.Escalation.RequiredDecision.Gate = in.Decision.Gate
+		in.VerifiedPlanningApprover = testApprover()
+		in.Events = eventsFor(in.RunID, leaf.RunStatePlanning)
+		park, err := RaiseEscalation(in.RunID, in.RunContentDigest, in.Events, in.Escalation,
+			in.EscalationContentDigest, testDecisionID, testPolicyRev)
+		if err != nil {
+			t.Fatalf("%s: raise: %v", kind, err)
+		}
+		in.Events = append(in.Events, park.RunEvent)
+		in.Policy.Authority.RawAuthorityEnvelope = nil
+		in.Decision.Outcome = leaf.DecisionOutcomeApproved
+		got, err := ResolveEscalationAndResume(in)
+		if err != nil {
+			t.Fatalf("%s: resume: %v", kind, err)
+		}
+		requireResumeEvents(t, got, leaf.RunStatePlanning, leaf.DecisionOutcomeApproved)
 	}
 }
