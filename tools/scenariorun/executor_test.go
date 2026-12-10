@@ -335,3 +335,35 @@ func TestNewStepExecutorNeedsExactlBesideBin(t *testing.T) {
 		t.Fatalf("NewStepExecutor = %v, want %v", err, ErrExactlMissing)
 	}
 }
+
+func TestStepEnvScrubsDenoFromStepPath(t *testing.T) {
+	executor, sb, _ := newTestExecutor(t, fakeBin(t))
+	denoDir, toolDir := t.TempDir(), t.TempDir()
+	writeExecutable(t, denoDir, denoCommand)
+	stepPath := strings.Join([]string{toolDir, denoDir, "$WORKSPACE_ROOT/bin", "/usr/bin"},
+		string(os.PathListSeparator))
+	env, err := executor.stepEnv(map[string]string{envPath: stepPath, "STEP_FLAG": "on"})
+	if err != nil {
+		t.Fatalf("stepEnv: %v", err)
+	}
+	want := strings.Join([]string{toolDir, sb.workspaceRoot + "/bin", "/usr/bin"}, string(os.PathListSeparator))
+	values := envMap(env)
+	if values[envPath] != want {
+		t.Errorf("PATH = %q, want %q without the deno directory", values[envPath], want)
+	}
+	if lookPathIn(values[envPath], denoCommand) {
+		t.Errorf("deno is reachable on the step PATH %q", values[envPath])
+	}
+	if values["STEP_FLAG"] != "on" {
+		t.Errorf("STEP_FLAG = %q, want the step value", values["STEP_FLAG"])
+	}
+	paths := 0
+	for _, entry := range env {
+		if strings.HasPrefix(entry, envPath+"=") {
+			paths++
+		}
+	}
+	if paths != 1 {
+		t.Errorf("env holds %d PATH entries, want one", paths)
+	}
+}

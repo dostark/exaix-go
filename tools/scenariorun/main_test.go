@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io/fs"
 	"os"
@@ -273,4 +274,52 @@ func assertSummaryRecord(t *testing.T, stderr string, counts map[string]float64)
 		return
 	}
 	t.Errorf("no %s record in %s", runSummaryMsg, stderr)
+}
+
+// cancelOnRecord forwards log lines to a buffer and cancels when a record with message msg arrives.
+type cancelOnRecord struct {
+	buffer bytes.Buffer
+	msg    string
+	cancel context.CancelFunc
+}
+
+func (c *cancelOnRecord) Write(data []byte) (int, error) {
+	var record map[string]any
+	if json.Unmarshal(data, &record) == nil && record["msg"] == c.msg {
+		c.cancel()
+	}
+	return c.buffer.Write(data)
+}
+
+func TestRunInterruptedWritesPartialSummary(t *testing.T) {
+	files := basePack()
+	for _, id := range []string{"interrupt-first", "interrupt-second"} {
+		files[catalogDir+"/"+id+".yaml"] = strings.Replace(
+			scenarioYAML(testFixture, "[]", "", defaultSubmitArgs()), `id: "sandbox-case"`, `id: "`+id+`"`, 1)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stderr := &cancelOnRecord{msg: verdictRecord, cancel: cancel}
+	var stdout bytes.Buffer
+	workDir, output := t.TempDir(), t.TempDir()
+	code := run(ctx, []string{
+		"--bin", fakeBin(t), "--scenarios-dir", writePack(t, files), "--oci-image", testImage,
+		"--work-dir", workDir, "--output", output, "-o", formatJSON,
+	}, &stdout, stderr, os.Environ())
+	if code != exitFailure {
+		t.Errorf("exit %d, want %d after an interruption\n%s", code, exitFailure, stderr.buffer.String())
+	}
+	summary := decodeSummary(t, stdout.String())
+	if len(summary.Scenarios) != 1 || summary.Scenarios[0].ScenarioID != "interrupt-first" {
+		t.Fatalf("summary = %+v, want only the scenario that ran before the interruption", summary)
+	}
+	var published RunSummary
+	readJSON(t, filepath.Join(output, summaryFileName), &published)
+	if len(published.Scenarios) != 1 || published.Scenarios[0].ScenarioID != "interrupt-first" {
+		t.Errorf("published summary = %+v, want the one finished scenario", published)
+	}
+	if _, err := os.Stat(filepath.Join(output, "interrupt-second")); err == nil {
+		t.Error("the scenario after the interruption has a run manifest")
+	}
+	assertEmptyDir(t, workDir)
 }
