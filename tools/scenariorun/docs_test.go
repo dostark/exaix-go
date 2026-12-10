@@ -75,11 +75,15 @@ func guideStatements() []string {
 		ReasonTeardownFailed, InfraCriterionUnsupported, CriterionClassSecurity, manifestFileName, summaryFileName,
 		ReasonExportMismatch, ReasonCredentialMissing, runRecord, "--fail-on-unavailable", "--export-manifest",
 		InfraStepFieldUnsupported, InfraVariableUnset, InfraStepTimeout, ReasonPlanningImageMissing,
-		ReasonSandboxPathRejected, PortalDeclaredUnused, scenariosDirEnv,
+		ReasonSandboxPathRejected, PortalDeclaredUnused, scenariosDirEnv, InfraInterrupted,
+		systemTable + "." + systemRootKey, systemTable, pathsTable, teardownRecord, teardownStopFailed,
+		teardownStopTimeout, teardownKilled, teardownAlreadyGone, teardownKillFailed,
 	}, slices.Sorted(maps.Keys(stepFields())), vars)
 	limits := []string{
 		strconv.Itoa(MaxScenarioYAMLBytes>>20) + " MiB",
 		"at most " + strconv.Itoa(MaxWorkspaceConfigKeys) + " dotted",
+		strconv.Itoa(MaxStepTimeoutSec) + " with `" + CategoryInvalidValue + "`",
+		"a rejected export always exits " + strconv.Itoa(exitFailure) + " or " + strconv.Itoa(exitUsage),
 	}
 	stated := make([]string, 0, len(names)+len(limits))
 	stated = append(stated, limits...)
@@ -90,7 +94,8 @@ func guideStatements() []string {
 }
 
 // TestScenarioRunnerGuideExamples runs each verdict example of the guide as a one-scenario pack through the
-// command. It compares the verdict, the reason and the exit status to the guide and needs all four verdicts.
+// command. It compares the verdict, the reason and the exit status to the guide, needs all four verdicts and needs
+// an example whose workspace_config tries to move the workspace.
 func TestScenarioRunnerGuideExamples(t *testing.T) {
 	data, err := os.ReadFile(scenarioGuidePath)
 	if err != nil {
@@ -98,7 +103,9 @@ func TestScenarioRunnerGuideExamples(t *testing.T) {
 	}
 	bin := fakeBin(t)
 	verdicts := map[Verdict]bool{}
+	movedWorkspace := false
 	for _, example := range guideVerdictExample.FindAllStringSubmatch(string(data), -1) {
+		movedWorkspace = movedWorkspace || triesToMoveWorkspace(example[4])
 		files := basePack()
 		files[catalogDir+"/example.yaml"] = example[4]
 		code, stdout, stderr := runMain(t, os.Environ(), "--bin", bin, "--scenarios-dir", writePack(t, files),
@@ -119,4 +126,21 @@ func TestScenarioRunnerGuideExamples(t *testing.T) {
 			t.Errorf("the guide has no %s example", verdict)
 		}
 	}
+	if !movedWorkspace {
+		t.Error("the guide has no example of a workspace_config key that moves the workspace")
+	}
+}
+
+// triesToMoveWorkspace reports whether a scenario example sets a workspace_config key that the runner refuses.
+func triesToMoveWorkspace(example string) bool {
+	scenario, err := DecodeScenario([]byte(example))
+	if err != nil {
+		return false
+	}
+	for key := range scenario.WorkspaceConfig {
+		if movesWorkspace(splitConfigKey(key)) {
+			return true
+		}
+	}
+	return false
 }

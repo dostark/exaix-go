@@ -403,6 +403,28 @@ steps:
         contains: "reviewed"
 ```
 
+This scenario is also `infrastructure_failure` with `sandbox_path_rejected`, and the runner exits 1. Its
+`workspace_config` moves the workspace root, so the runner refuses it before any step runs and starts no daemon:
+
+<!-- verdict: infrastructure_failure sandbox_path_rejected exit: 1 -->
+```yaml
+schema_version: "1.0.0"
+id: "root-override"
+title: "A workspace_config key moves the workspace"
+pack: "smoke"
+tags: ["smoke"]
+request_fixture: "fixtures/request.md"
+mode_support: ["auto"]
+portals: []
+workspace_config:
+  "system.root": "../.."
+steps:
+  - id: "write-notes"
+    type: "write-file"
+    path: "notes.md"
+    content: "reviewed"
+```
+
 ## Adding a scenario
 
 1. Put the YAML file under the pack's `scenarios/` directory, the request under `fixtures/` and the cell config
