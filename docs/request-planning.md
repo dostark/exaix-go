@@ -60,6 +60,9 @@ Review the request.
 
 A request admits one run through `Queued → Planning → AwaitingPlanApproval`. Validation retries may transition to `Failed`; budget, classification or policy refusals transition to `Parked` with an immutable escalation. A restart reconciles existing request files and journals `request.skipped` for a committed ingress.
 
+After a successful run, review the plan in `Workspace/Plans/`. The request-to-plan workflow
+ends at `AwaitingPlanApproval`. Moving the Markdown file cannot approve the run or start execution.
+
 A watched file must carry a UUID `trace_id`. The daemon uses its lowercase form as the run ID and refuses any other value with `frontmatter_invalid`. A `flow` key of any type is refused with `flow_unsupported`.
 
 The daemon reads the request once, hashes it, and publishes write-once `request` and `run` objects under `<root>/<paths.runtime>/runs/<run-id>/`. Nothing creates `runs/runs`. The plan object is `plan/plan-v1`; the rendered `Workspace/Plans/<request-id>_plan.md` is derived from it.
@@ -83,6 +86,7 @@ The planning prompt is sized with the resolved `[budget_enforcement]` policy, or
 
 ## Skipped gates and refusals
 
-Request analysis, the quality gate and planning tools are skipped in this phase and journal `request.analysis.skipped`, `request.quality_gate.skipped` and `planning.tools.skipped`.
+The request-to-plan workflow skips request analysis, the quality gate and planning tools.
+It journals `request.analysis.skipped`, `request.quality_gate.skipped` and `planning.tools.skipped`.
 
 Common refusal reasons: `flow_unsupported`, `request_empty`, `request_too_large`, `frontmatter_invalid`, `missing_trace_id`, `portal_binding_missing`, `symlink_refused`, `duplicate_ingress`, `planning_unavailable`, `plan_image_invalid`, `plan_validation_failed`, `prompt_budget_exceeded`, `skill_load_failed`, `portal_binding_stale`, `backend_unqualified`, `budget_exceeded`, `classification_exceeds_destination`.

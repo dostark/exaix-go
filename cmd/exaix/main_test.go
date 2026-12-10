@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"debug/buildinfo"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -410,6 +412,49 @@ func TestRoleDispatchIsUnchanged(t *testing.T) {
 	}
 	if got := runExaix(t, binary); got.code != wantUsage || !strings.Contains(got.stderr, "usage:") {
 		t.Errorf("no arguments: exit %d, stderr %q, want exit 2 and usage", got.code, got.stderr)
+	}
+}
+
+func TestBuiltBinaryHelpAndVersion(t *testing.T) {
+	binary := buildBinary(t)
+	info, err := buildinfo.ReadFile(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		program string
+		path    string
+		usage   string
+	}{
+		{runtimeProgram, binary, daemonSyntax},
+		{controllerProgram, controllerBinary(binary), requestCreateSyntax},
+	} {
+		t.Run(tt.program, func(t *testing.T) {
+			help := runExaix(t, tt.path, "--help")
+			if help.code != wantOK || help.stderr != "" || !strings.Contains(help.stdout, tt.usage) {
+				t.Errorf("--help should print %q to stdout and exit zero: %+v", tt.usage, help)
+			}
+			checkVersionOutput(t, tt.program, info, runExaix(t, tt.path, "--version"))
+		})
+	}
+}
+
+func checkVersionOutput(t *testing.T, program string, info *buildinfo.BuildInfo, version result) {
+	t.Helper()
+	if version.code != wantOK || version.stderr != "" {
+		t.Fatalf("--version should print build information and exit zero: %+v", version)
+	}
+	for _, field := range []string{
+		program + " " + info.Main.Version, "edition=solo", "target=" + runtime.GOOS + "/" + runtime.GOARCH,
+	} {
+		if !strings.Contains(version.stdout, field) {
+			t.Errorf("--version misses %q: %q", field, version.stdout)
+		}
+	}
+	for _, setting := range info.Settings {
+		if setting.Key == "vcs.revision" && !strings.Contains(version.stdout, "revision="+setting.Value) {
+			t.Errorf("--version misses the embedded revision: %q", version.stdout)
+		}
 	}
 }
 
