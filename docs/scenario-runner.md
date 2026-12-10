@@ -1,8 +1,46 @@
 # Scenario Runner
 
 `tools/scenariorun` runs acceptance scenarios against a built `exaix` binary. A scenario is one YAML file. It
-names a request fixture, the steps to run and the criteria each step must meet. This guide describes the scenario
-format that the runner accepts and how it decides which scenarios it can run.
+names a request fixture, the steps to run and the criteria each step must meet. This guide describes the command, the
+scenario format that the runner accepts, how it decides which scenarios it can run and how it judges them.
+
+## Command line
+
+```bash
+go run ./tools/scenariorun --bin <dir>/exaix --scenarios-dir <pack> --oci-image <ref>@sha256:<64 hex> \
+  [--profile ci-smoke|all] [--pack <name>] [--scenario <id>] [--output <dir>] [--work-dir <dir>] \
+  [--export-manifest <path>] [--fail-on-unavailable] [-o text|json]
+```
+
+| Flag                    | Meaning                                                                                       |
+| ----------------------- | --------------------------------------------------------------------------------------------- |
+| `--bin`                 | The `exaix` program. An `exactl` program built from the same sources must sit beside it     |
+| `--scenarios-dir`       | The scenario pack: every YAML file under its `scenarios/` directory is a scenario, and request fixtures, cell configs and `Blueprints/` resolve inside it |
+| `--profile`             | `ci-smoke` (the default) or `all`                                                             |
+| `--pack`, `--scenario`  | Run only the scenarios of one pack, or the one scenario with this ID                          |
+| `--oci-image`           | The planning image written into each sandbox config; a runnable scenario without it fails its infrastructure |
+| `--work-dir`            | Where the disposable sandboxes go; the default is the system temporary directory              |
+| `--output`              | Where `run_manifest.json` and `summary.json` go; without it the runner writes no file         |
+| `--export-manifest`     | Verify the pack against this export manifest before any scenario runs                         |
+| `--fail-on-unavailable` | Count an `unavailable` scenario as a failure                                                  |
+| `-o`                    | `text` (the default) prints one line per scenario and a `summary` line; `json` prints the summary |
+
+The runner picks the `exactl` mock cell of a matrix scenario when it is active, else the first active cell. A
+matrix scenario with no active cell is `unavailable` with `credential_missing`. When the pack does not match
+`--export-manifest`, every case in the manifest is `infrastructure_failure` with `export_mismatch`, and no
+scenario runs. The runner logs JSON records to stderr; its last record is `scenario.run.summary` with the count of
+each verdict.
+
+| Exit | Meaning                                                                                                   |
+| ---- | --------------------------------------------------------------------------------------------------------- |
+| 0    | No scenario is `fail` or `infrastructure_failure`, and with `--fail-on-unavailable` none is `unavailable` |
+| 1    | A scenario is `fail` or `infrastructure_failure`, a refused `unavailable`, or the run was interrupted     |
+| 2    | A usage error, a `--bin` without `exactl` beside it, or a malformed scenario file in the catalog         |
+
+`testdata/scenarios` is a standalone pack. `smoke-request-to-plan` passes: a daemon starts, a request becomes a
+plan and the daemon stops. `smoke-requires-driver` is `unavailable` with `requires_driver`, and
+`smoke-security-gate-fail` fails with `security_gate`. `make scenarios` runs the pack against programs built with
+a fake container runtime.
 
 ## Scenario file
 

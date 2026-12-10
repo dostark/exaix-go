@@ -66,6 +66,7 @@ func guideStatements() []string {
 		ProfileAll, string(VerdictPass), string(VerdictFail), string(VerdictUnavailable),
 		string(VerdictInfrastructureFailure), ReasonSecurityGate, ReasonStepFailed, ReasonNoStepsExecuted,
 		ReasonTeardownFailed, InfraCriterionUnsupported, CriterionClassSecurity, manifestFileName, summaryFileName,
+		ReasonExportMismatch, ReasonCredentialMissing, runRecord, "--fail-on-unavailable", "--export-manifest",
 	}
 	limits := []string{
 		strconv.Itoa(MaxScenarioYAMLBytes>>20) + " MiB",

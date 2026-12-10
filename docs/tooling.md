@@ -782,7 +782,13 @@ make inventory-close # require verified inventory evidence
 make parsers      # replay the YAML and TOML cases
 make hooks        # install the pre-commit and commit-msg hooks through the Git hook path
 make pkgdoc       # check the purpose and boundary of every package comment
+make scenarios    # run the standalone scenario pack end to end
 ```
+
+`make scenarios` builds `exaix` and `exactl` with the test-only `exaix_fakeoci` tag, puts fake `podman` and
+`run-plan-agent` programs beside them and runs `tools/scenariorun` on `testdata/scenarios`. `make test`, and
+therefore `make check`, runs the same test. The [scenario runner guide](scenario-runner.md) describes the
+command.
 
 `make check` refuses to run with unstaged tracked changes, because a staged snapshot
 must not hide a worktree fix. The workflow invokes this list. The pre-commit hook runs

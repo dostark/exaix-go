@@ -23,6 +23,7 @@ const (
 	ReasonRequiresDriver     = "requires_driver"
 	ReasonCapabilityUnported = "capability_unported"
 	ReasonJudgeUnsupported   = "judge_unsupported"
+	ReasonCredentialMissing  = "credential_missing" // #nosec G101 -- a verdict reason name, not a credential.
 )
 
 // Catalog profiles and the default edition.
