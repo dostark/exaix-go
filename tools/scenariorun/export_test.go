@@ -189,16 +189,16 @@ func checkExportedCase(t *testing.T, recorded smokeCase, exported ExportCase, di
 	if digests[yamlPath] != yamlDigest {
 		t.Errorf("%s: the exported YAML digest differs from the recorded digest", recorded.ID)
 	}
-	var paths []string
+	paths := []string{scenario.RequestFixture}
 	if exported.Verdict == VerdictPass {
-		paths = append(paths, scenario.RequestFixture, scenario.Matrix.Cells[recorded.ActiveCells[0].Index].Config)
+		paths = append(paths, scenario.Matrix.Cells[recorded.ActiveCells[0].Index].Config)
 	}
 	for _, path := range paths {
 		if digests[path] == "" {
 			t.Errorf("%s: %s is not exported", recorded.ID, path)
 		}
 	}
-	if exported.Verdict == VerdictPass && digests[scenario.RequestFixture] != sha256Text(recorded.RequestFixture) {
+	if digests[scenario.RequestFixture] != sha256Text(recorded.RequestFixture) {
 		t.Errorf("%s: the exported fixture digest differs from the recorded text", recorded.ID)
 	}
 }

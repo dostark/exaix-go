@@ -599,9 +599,39 @@
       "sha256": "48a530eb77a15ed86f80b709b233e09955be6655ee87e065638e659a0f759291"
     },
     {
+      "export_path": "fixtures/requests/agent_flows/scratchpad_extraction.md",
+      "source_path": "tests/scenario_framework/fixtures/requests/agent_flows/scratchpad_extraction.md",
+      "sha256": "cbc15901c974458b833793391c059dbb4662cc12b9b015d39395e949cac526cf"
+    },
+    {
       "export_path": "fixtures/requests/agent_role_eval/quality-judge-quality.md",
       "source_path": "tests/scenario_framework/fixtures/requests/agent_role_eval/quality-judge-quality.md",
       "sha256": "66a85f8bc4283d9b5a4a8a11dec21f9cd3a364736dc9040af66406e165b8d9f5"
+    },
+    {
+      "export_path": "fixtures/requests/flow_blueprints/pr_review.md",
+      "source_path": "tests/scenario_framework/fixtures/requests/flow_blueprints/pr_review.md",
+      "sha256": "1404edf102e917bf2775e48d70e09241846e3ea88579c71b23613697d6be743c"
+    },
+    {
+      "export_path": "fixtures/requests/flow_blueprints/requirements_skill_delivery.md",
+      "source_path": "tests/scenario_framework/fixtures/requests/flow_blueprints/requirements_skill_delivery.md",
+      "sha256": "d7892c8fc0b05378030e81f52c59b10dce538835985bfc180faa5b5f5010a193"
+    },
+    {
+      "export_path": "fixtures/requests/framework_test/smoke.md",
+      "source_path": "tests/scenario_framework/fixtures/requests/framework_test/smoke.md",
+      "sha256": "9064df6ff4017e660c53cf1a78982e7bebed1c199dd1efca80ebbdee3567e07a"
+    },
+    {
+      "export_path": "fixtures/requests/mcp_tools_extended/read_file.md",
+      "source_path": "tests/scenario_framework/fixtures/requests/mcp_tools_extended/read_file.md",
+      "sha256": "6e9ff26bfb118dbbe38a1dcbfb19ef46206de1a932a9768b7461a8dadf1eae18"
+    },
+    {
+      "export_path": "fixtures/requests/portal_knowledge/portal_knowledge_strategies.md",
+      "source_path": "tests/scenario_framework/fixtures/requests/portal_knowledge/portal_knowledge_strategies.md",
+      "sha256": "837ce6e255a5638843bdd9fc079f556c4be424ce85e70b4fd81257645a48ef7e"
     },
     {
       "export_path": "fixtures/requests/provider_live/code_analyst_cli_structure.md",
@@ -667,6 +697,66 @@
       "export_path": "fixtures/requests/shared/workspace_health_smoke.md",
       "source_path": "tests/scenario_framework/fixtures/requests/shared/workspace_health_smoke.md",
       "sha256": "c7b3d1d4ffda9a70338cfcc7231172b4ba054e7d17eee7907d8c1ad57496fa16"
+    },
+    {
+      "export_path": "fixtures/requests/skill_eval/blueprint_authoring_delivery.md",
+      "source_path": "tests/scenario_framework/fixtures/requests/skill_eval/blueprint_authoring_delivery.md",
+      "sha256": "efb499a59a12ec51b5f683276a7d1f5b5c6aa2327a9df44fb4d7f85095cb5449"
+    },
+    {
+      "export_path": "fixtures/requests/skill_eval/code_review_cutover.md",
+      "source_path": "tests/scenario_framework/fixtures/requests/skill_eval/code_review_cutover.md",
+      "sha256": "55d1927789982fb66afc05c8aaf050f48fb3f0996fa8cdbf003acaf4f5847a3b"
+    },
+    {
+      "export_path": "fixtures/requests/skill_eval/foreign_fallback.md",
+      "source_path": "tests/scenario_framework/fixtures/requests/skill_eval/foreign_fallback.md",
+      "sha256": "ac1ac3cb791025a154ad331f63586ac4fbe553ca582840cf84336a9ca9657b88"
+    },
+    {
+      "export_path": "fixtures/requests/skill_eval/implementation_plan_delivery.md",
+      "source_path": "tests/scenario_framework/fixtures/requests/skill_eval/implementation_plan_delivery.md",
+      "sha256": "f02519ebd6b34bf346842972f2e5a88a62611a397cb7ba18a8fee06501057a5c"
+    },
+    {
+      "export_path": "fixtures/requests/skill_eval/phase234/p234-s6-c1.md",
+      "source_path": "tests/scenario_framework/fixtures/requests/skill_eval/phase234/p234-s6-c1.md",
+      "sha256": "b94b087f332a36325554994419f3b11949a706aad52a81bb5f50b880a27a9c78"
+    },
+    {
+      "export_path": "fixtures/requests/skill_eval/pin_batch1.md",
+      "source_path": "tests/scenario_framework/fixtures/requests/skill_eval/pin_batch1.md",
+      "sha256": "b52335ba0eae5a22b45d128fe1bdec60bff5317c2b493234c20f28b2a5b77c8f"
+    },
+    {
+      "export_path": "fixtures/requests/skill_eval/pin_batch2.md",
+      "source_path": "tests/scenario_framework/fixtures/requests/skill_eval/pin_batch2.md",
+      "sha256": "ab7cff8ab584654df721e2d49f935a01a4f732d065db38504d59d9641ff57a24"
+    },
+    {
+      "export_path": "fixtures/requests/skill_eval/pin_batch3.md",
+      "source_path": "tests/scenario_framework/fixtures/requests/skill_eval/pin_batch3.md",
+      "sha256": "1eb9165c10ef1f66ae2efe502950b1bda112a34d79eb633dc1318e80de4cb1cc"
+    },
+    {
+      "export_path": "fixtures/requests/skill_eval/pin_batch4.md",
+      "source_path": "tests/scenario_framework/fixtures/requests/skill_eval/pin_batch4.md",
+      "sha256": "0fa78f8f63a05f1f521662cbeb6fc6485ef5a2954264557de04980e4dd1f2e7b"
+    },
+    {
+      "export_path": "fixtures/requests/skill_eval/pin_batch5.md",
+      "source_path": "tests/scenario_framework/fixtures/requests/skill_eval/pin_batch5.md",
+      "sha256": "158b604f2129ef2cd0fc3287e37e82e72b56aa4f364971b0023a51c380fb8f38"
+    },
+    {
+      "export_path": "fixtures/requests/skill_eval/review_approve.md",
+      "source_path": "tests/scenario_framework/fixtures/requests/skill_eval/review_approve.md",
+      "sha256": "7ac4bd7184e78aea2486d85de60910763b8fb624fb4c6562a9b75447de98a5dd"
+    },
+    {
+      "export_path": "fixtures/requests/skill_eval/trigger_match.md",
+      "source_path": "tests/scenario_framework/fixtures/requests/skill_eval/trigger_match.md",
+      "sha256": "db4df44d9bdd8b4d577b3c725673108f43c2995954aa14146c16256d8b9e4797"
     },
     {
       "export_path": "scenarios/agent_flows/scratchpad-extraction.yaml",
@@ -839,5 +929,5 @@
       "sha256": "718587c8efe61b7964258a564dcfdd54436289c4f5ff9c780d8c697de4ddff0f"
     }
   ],
-  "export_sha256": "09061457bff2926033394d5f870b23face4d992e9c19fae5a805b8bfc72c30a4"
+  "export_sha256": "71cfbda7bd2d6587668adc2b1b6e462d77c5d843e5d43ffb72a86f58f0d7cd87"
 }
