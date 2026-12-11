@@ -149,8 +149,9 @@ compatibility and has no effect on provider admission.
 | `thresholds.enrichment` | `50` | Lower bound of the enrichment band |
 | `thresholds.proceed` | `70` | Lower bound of the proceed band |
 
-`heuristic` scores the request text with the kept rules and makes no provider call. `hybrid` uses
-that score as a floor: a score at or above `proceed` or below `minimum` keeps the heuristic result,
+`heuristic` scores the request text with built-in rules and makes no assessment call. A file
+named as a path such as `src/parser.go`, in backticks or as a file name such as `README.md` earns
+a score bonus. `hybrid` uses that score as a floor: a score at or above `proceed` or below `minimum` keeps the heuristic result,
 and a score in the remaining band is assessed by the provider. `llm` always uses the provider. The
 provider call is an admitted completion classified `internal`, so it counts against the provider
 spend windows in the same way as a planning call.
@@ -161,6 +162,27 @@ or an oversized prompt writes a `request.quality_gate.failed` row with reason
 `assessment_unavailable`. In `hybrid` mode the request continues with the heuristic result; in
 `llm` mode the request is held for clarification and no run is admitted. A successful assessment
 is stored in the run's `request/quality` slot.
+
+The daemon decides one outcome for each assessed revision. The first matching row applies:
+
+| Assessment | Outcome |
+| --- | --- |
+| A blocker issue, with `block_unactionable = true` | block |
+| Score at or above `thresholds.proceed` | proceed |
+| Score at or above `thresholds.enrichment` | enrich with `auto_enrich = true`, otherwise proceed |
+| Score at or above `thresholds.minimum` | clarify |
+| Score below `thresholds.minimum` | block with `block_unactionable = true`, otherwise clarify |
+
+Proceed and enrich admit a run. Clarify holds the request, and block refuses it; neither creates a
+run. The [request planning guide](request-planning.md#skipped-gates-and-refusals) lists the
+journal rows of each outcome, and `exactl request clarify` answers a held request.
+
+Enrich makes one more provider call in every mode, with the same classification and prompt bound
+as the assessment. A non-empty result is stored in the run's `request/enriched` slot, and a
+`request.quality.enriched` row records the SHA-256 digests of the original and the enriched text
+with their byte and line counts. A refused call or an empty result admits the run without
+enrichment. The original text stays authoritative, as
+[planning transitions and slots](factory-model.md#planning-transitions-and-slots) describes.
 
 ## Provider selection settings
 

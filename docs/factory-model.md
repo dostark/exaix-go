@@ -257,6 +257,29 @@ Stateful runtime capabilities (foreground daemon, local broker, isolated worker 
 | Mock settings | `ai.mock.error_message` and `ai.mock.delay_ms` are not read. | `delay_ms` sets the wait of `slow`. `error_message` is read, but the daemon does not return or journal it. | `l0.TestResolveProviderSelectionMockSettings` |
 | Empty scripted list | An empty reply list answers with no content. | An empty reply list refuses with `mock_scripted_empty`. The daemon always supplies the default list, so a daemon call cannot reach it. | `l0.TestMockScriptedFailingSlowMatchReference` |
 
+## Request intake before admission
+
+With `[quality_gate]` enabled, the daemon assesses each new request revision after it parses the
+request and before it publishes a run. The [configuration guide](config.md#request-quality-gate-settings)
+lists the modes and the outcome bands.
+
+- A held, blocked or exhausted request has no run, no run ID and no run state. Its state is the
+  journal rows of its request ID and file digest. The daemon does not rewrite the request file to
+  hold it.
+- `exactl request clarify` appends the answers to the request file. The changed file is a new
+  revision with a new digest, and intake assesses it again. An answer is not a decision on a run.
+- Only an admitted revision becomes a run, and `request/ingress` keeps the admitted text. A later
+  edit of the request file creates no second run for the same trace.
+
+Request-level clarification is not one of the states of an admitted run:
+
+| State | Applies to | Recorded as | Way forward |
+| --- | --- | --- | --- |
+| Held for clarification | A request revision before admission | `request.clarification.requested` row | `exactl request clarify` writes a new revision |
+| `Parked` | An admitted run | Run state and an immutable escalation | An approved escalation resumes `Planning` |
+| `AwaitingPlanApproval` | An admitted run with a stored plan | Run state | The plan gate |
+| `outcome_unknown` | An interrupted effect of an admitted run | Effect state | Reconciliation with an independent receipt |
+
 ## Planning transitions and slots
 
 The planning half uses `Queued → Planning → AwaitingPlanApproval`, with `Planning → Failed` for

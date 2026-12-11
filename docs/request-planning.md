@@ -94,6 +94,20 @@ To find held requests, run this command from the workspace root:
 exactl log list --db .exa/journal.db --filter request.clarification.requested -o json
 ```
 
-You can edit the request file to submit a new revision. The planned `request clarify` command will answer a held request by question ID. With the gate disabled, intake writes no quality-gate rows. The analysis and planning-tool skip rows are `request.analysis.skipped` and `planning.tools.skipped`.
+Answer a held request with `exactl request clarify <request-id> --answer <question-id>=<text>`, as the [README](../README.md#request-planning) shows, or edit the request file. Either way the file gets a new digest, and intake assesses the new revision again. The gate writes these journal rows:
+
+| Row | Written when |
+| --- | --- |
+| `request.quality_assessed` | A revision is assessed. It records the score, recommendation, issue count and mode. |
+| `request.quality.enriched` | An admitted run stores an enrichment. |
+| `request.quality_gate.failed` | The assessment call failed. The reason is `assessment_unavailable`, and the cause is `prompt_too_large`, `prompt_invalid`, `response_invalid`, `provider_error` or the provider refusal reason. |
+| `request.clarification.requested` | A revision is held. It records the request ID, file digest, round and questions. |
+| `request.clarification.answered` | `exactl request clarify` appended the answers of a round. |
+| `request.clarification.refused` | `exactl request clarify` refused an answer. |
+| `request.clarification.exhausted` | A revision still needs clarification after `max_clarification_rounds` answered rounds. No run is created. |
+| `request.quality.rejected` | A revision is blocked. |
+| `request.skipped` | A held, blocked or exhausted revision is seen again with the same digest. The reason is `clarification_pending`, `quality_rejected` or `clarification_exhausted`. |
+
+With the gate disabled, intake writes no quality-gate rows. The analysis and planning-tool skip rows are `request.analysis.skipped` and `planning.tools.skipped`.
 
 Common refusal reasons: `flow_unsupported`, `request_empty`, `request_too_large`, `frontmatter_invalid`, `missing_trace_id`, `portal_binding_missing`, `symlink_refused`, `duplicate_ingress`, `planning_unavailable`, `plan_image_invalid`, `plan_validation_failed`, `prompt_budget_exceeded`, `skill_load_failed`, `portal_binding_stale`, `backend_unqualified`, `budget_exceeded`, `classification_exceeds_destination`.

@@ -145,5 +145,10 @@ to the request file. The daemon then assesses the new revision again. After
 refused with `request.clarification.exhausted`. A refused command prints `request error:
 <reason>`: `request_id_invalid`, `peer_refused`, `not_held`, `stale_round`,
 `unknown_question`, `answer_invalid`, `request_too_large`, `request_missing` or
-`journal_unavailable`. A refused answer also writes a `request.clarification.refused` journal
-row.
+`journal_unavailable`. A second answer to a round that is already answered, or an answer after
+the request file changed, gives `stale_round`. A request with no open round gives `not_held`. A
+refused answer also writes a `request.clarification.refused` journal row. Without a
+`[planning] image` and a worker backend, the daemon does not plan requests, and the command
+prints `request error: bad_request`. The [configuration guide](docs/config.md#request-quality-gate-settings) lists the gate modes
+and outcomes, and the [Factory model](docs/factory-model.md#request-intake-before-admission)
+explains how a held request differs from a parked run.
