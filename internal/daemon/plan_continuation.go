@@ -605,6 +605,23 @@ func (c *PlanContinuation) journalSkips(ctx context.Context, admitted AdmittedIn
 	}
 }
 
+// runEnrichment returns the stored enrichment of one admitted run. A missing or unreadable slot keeps the original.
+func (c *PlanContinuation) runEnrichment(ctx context.Context, runID leaf.RunID) string {
+	run, err := c.cfg.Runs(runID)
+	if err != nil {
+		return ""
+	}
+	slot, err := l1.NewRunSlot(l1.RunSlotRequest, "enriched")
+	if err != nil {
+		return ""
+	}
+	raw, err := run.ReadRunContent(ctx, slot)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
 // builtPrompt is one assembled planning prompt and the limits that every validation retry of it must fit.
 type builtPrompt struct {
 	text     string
@@ -628,7 +645,8 @@ func (c *PlanContinuation) buildPrompt(
 		model = c.cfg.Model
 	}
 	result, err := l0.AssemblePlanningPrompt(l0.PlanningPromptInput{
-		Blueprint: loaded.SystemPrompt, TaskBody: request.Objective, Skills: skills,
+		Blueprint: loaded.SystemPrompt, TaskBody: request.Objective, Enrichment: c.runEnrichment(ctx, run.RunID),
+		Skills:        skills,
 		PortalContext: portalContext, ModelID: model, ContextWindow: c.cfg.ContextWindow,
 		BudgetPolicy: c.cfg.BudgetPolicy, Tokenizer: c.cfg.Tokenizer,
 	})

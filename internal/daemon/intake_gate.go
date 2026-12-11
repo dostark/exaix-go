@@ -2,9 +2,12 @@ package daemon
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -20,18 +23,21 @@ const (
 	EventRequestQualityAssessed = "request.quality_assessed"
 	// EventRequestQualityGateFailed records an assessment that the provider path could not produce.
 	EventRequestQualityGateFailed = "request.quality_gate.failed"
-	recordRequestHeld             = "request.held"
-	recordRequestRejected         = "request.rejected"
-	reasonPending                 = "clarification_pending"
-	reasonRejected                = "quality_rejected"
-	reasonExhausted               = "clarification_exhausted"
-	reasonStateUnavailable        = "clarification_state_unavailable"
-	reasonAssessmentUnavailable   = "assessment_unavailable"
-	causePromptTooLarge           = "prompt_too_large"
-	causePromptInvalid            = "prompt_invalid"
-	causeResponseInvalid          = "response_invalid"
-	causeProviderError            = "provider_error"
-	intakeCallSiteStep            = "intake"
+	// EventRequestQualityEnriched records an admitted request whose enrichment was stored.
+	EventRequestQualityEnriched = "request.quality.enriched"
+	recordRequestHeld           = "request.held"
+	recordRequestRejected       = "request.rejected"
+	reasonPending               = "clarification_pending"
+	reasonRejected              = "quality_rejected"
+	reasonExhausted             = "clarification_exhausted"
+	reasonStateUnavailable      = "clarification_state_unavailable"
+	reasonAssessmentUnavailable = "assessment_unavailable"
+	causePromptTooLarge         = "prompt_too_large"
+	causePromptInvalid          = "prompt_invalid"
+	causeResponseInvalid        = "response_invalid"
+	causeProviderError          = "provider_error"
+	intakeCallSiteStep          = "intake"
+	intakeEnrichmentCallIndex   = 1
 )
 
 var errIntakeStateChanged = errors.New("request clarification state changed during assessment")
@@ -59,6 +65,8 @@ type IntakeResult struct {
 	FailureCause string
 	Unavailable  bool
 	Exhausted    bool
+	// Enrichment is the stored enriched body when the enrichment call succeeded.
+	Enrichment string
 }
 
 type intakeGate struct {
@@ -77,41 +85,44 @@ func NewIntakeGate(cfg schemas.QualityGateConfig, provider ProviderBroker) Intak
 func (g intakeGate) Evaluate(ctx context.Context, in IntakeRequest) (IntakeResult, error) {
 	switch g.cfg.Mode {
 	case leaf.QualityGateHeuristic:
-		return g.decide(l0.AssessHeuristic(in.Body, g.cfg.Thresholds), in)
+		return g.decide(ctx, l0.AssessHeuristic(in.Body, g.cfg.Thresholds), in)
 	case leaf.QualityGateLLM:
 		assessment, cause, ok := g.assess(ctx, in)
 		if !ok {
 			return g.unavailable(in, cause), nil
 		}
 		assessment.Metadata.Mode = leaf.QualityGateLLM
-		return g.decide(assessment, in)
+		return g.decide(ctx, assessment, in)
 	case leaf.QualityGateHybrid:
 		heuristic := l0.AssessHeuristic(in.Body, g.cfg.Thresholds)
 		if heuristic.Score >= g.cfg.Thresholds.Proceed || heuristic.Score < g.cfg.Thresholds.Minimum {
-			return g.decide(heuristic, in)
+			return g.decide(ctx, heuristic, in)
 		}
 		assessment, cause, ok := g.assess(ctx, in)
 		if !ok {
 			heuristic.Metadata.Mode = leaf.QualityGateLLM
-			result, err := g.decide(heuristic, in)
+			result, err := g.decide(ctx, heuristic, in)
 			result.FailureCause = cause
 			return result, err
 		}
 		assessment.Metadata.Mode = leaf.QualityGateLLM
-		return g.decide(assessment, in)
+		return g.decide(ctx, assessment, in)
 	default:
 		return IntakeResult{}, l0.ErrGateModeUnsupported
 	}
 }
 
 func (g intakeGate) decide(
-	assessment schemas.RequestQualityAssessment, in IntakeRequest,
+	ctx context.Context, assessment schemas.RequestQualityAssessment, in IntakeRequest,
 ) (IntakeResult, error) {
 	outcome, err := l0.GateDecision(assessment, g.cfg)
 	if err != nil {
 		return IntakeResult{}, err
 	}
 	result := IntakeResult{Outcome: outcome, Assessment: assessment, Mode: g.cfg.Mode}
+	if outcome == l0.GateEnrich {
+		result.Enrichment = g.enrich(ctx, in, assessment)
+	}
 	if outcome == l0.GateClarify {
 		result.Exhausted = in.Round > g.cfg.MaxClarificationRounds
 		if !result.Exhausted {
@@ -148,7 +159,7 @@ func (g intakeGate) assess(
 		return schemas.RequestQualityAssessment{}, causeProviderError, false
 	}
 	completion, err := g.provider.Complete(ctx, AdmittedCompletion{
-		AttemptID: "intake-" + string(in.RequestID) + "-" + strconv.Itoa(in.Round),
+		AttemptID: intakeAttemptID(in),
 		TraceID:   in.TraceID, Mode: attempt.WorkerModeSandboxed, Prompt: prompt,
 		CallSite: &attempt.CallSite{ScenarioID: string(in.RequestID), StepID: intakeCallSiteStep},
 		Task:     AttemptTaskQualityAssessment, Classification: leaf.DataClassificationInternal,
@@ -163,6 +174,32 @@ func (g intakeGate) assess(
 	return assessment, "", true
 }
 
+// enrich makes the admitted enrichment call. A refused, empty or oversized result keeps the original request.
+func (g intakeGate) enrich(
+	ctx context.Context, in IntakeRequest, assessment schemas.RequestQualityAssessment,
+) string {
+	prompt := l0.EnricherPrompt(in.Body, assessment.Issues)
+	if !utf8.ValidString(prompt) || prompt == "" || len(prompt) > leaf.MaxPlanningPromptBytes || g.provider == nil {
+		return ""
+	}
+	completion, err := g.provider.Complete(ctx, AdmittedCompletion{
+		AttemptID: intakeAttemptID(in),
+		TraceID:   in.TraceID, Mode: attempt.WorkerModeSandboxed, Prompt: prompt,
+		CallSite: &attempt.CallSite{
+			ScenarioID: string(in.RequestID), StepID: intakeCallSiteStep, CallIndex: intakeEnrichmentCallIndex,
+		},
+		Task: AttemptTaskEnrichment, Classification: leaf.DataClassificationInternal,
+	})
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(completion.Content)
+}
+
+func intakeAttemptID(in IntakeRequest) string {
+	return "intake-" + string(in.RequestID) + "-" + strconv.Itoa(in.Round)
+}
+
 func providerFailureCause(err error) string {
 	if refusal, ok := errors.AsType[*attempt.ProviderError](err); ok {
 		if reason := string(refusal.Reason()); reason != "" {
@@ -170,6 +207,19 @@ func providerFailureCause(err error) string {
 		}
 	}
 	return causeProviderError
+}
+
+func bodyDigest(body string) leaf.Digest {
+	sum := sha256.Sum256([]byte(body))
+	return leaf.Digest(hex.EncodeToString(sum[:]))
+}
+
+func lineCount(text string) int {
+	trimmed := strings.TrimRight(text, "\n")
+	if trimmed == "" {
+		return 0
+	}
+	return strings.Count(trimmed, "\n") + 1
 }
 
 type assessmentRecord struct {
@@ -186,6 +236,22 @@ type qualityGateFailure struct {
 	Round      int            `json:"round"`
 	Reason     string         `json:"reason"`
 	Cause      string         `json:"cause,omitempty"`
+}
+
+type enrichmentDiff struct {
+	OriginalBytes int `json:"original_bytes"`
+	EnrichedBytes int `json:"enriched_bytes"`
+	OriginalLines int `json:"original_lines"`
+	EnrichedLines int `json:"enriched_lines"`
+}
+
+type enrichmentRecord struct {
+	RequestID      leaf.RequestID `json:"request_id"`
+	FileSHA256     leaf.Digest    `json:"file_sha256"`
+	Round          int            `json:"round"`
+	OriginalSHA256 leaf.Digest    `json:"original_sha256"`
+	EnrichedSHA256 leaf.Digest    `json:"enriched_sha256"`
+	Diff           enrichmentDiff `json:"diff"`
 }
 
 type skippedRevision struct {
@@ -249,10 +315,16 @@ func (c *RunController) skipRevision(tx l1.JournalTx, in IntakeRequest, name str
 	return tx.AppendInputs([]l1.JournalInput{row})
 }
 
+// screenedIntake carries the write-once request slots of one admitted run.
+type screenedIntake struct {
+	Quality    schemas.RequestQualityAssessment
+	Enrichment string
+}
+
 // screenIntake evaluates outside the writer transaction. The second read prevents a stale hold.
 func (c *RunController) screenIntake(
 	ctx context.Context, in IntakeRequest, name string, warnings []string,
-) (*schemas.RequestQualityAssessment, bool, error) {
+) (*screenedIntake, bool, error) {
 	state, err := c.intakeSnapshot(ctx, in, name)
 	if err != nil || state.admitted || state.skipReason(in.FileSHA256) != "" {
 		return nil, state.admitted, err
@@ -269,7 +341,7 @@ func (c *RunController) screenIntake(
 	}
 	event, reason := result.stop()
 	if event == "" {
-		return &result.Assessment, true, nil
+		return &screenedIntake{Quality: result.Assessment, Enrichment: result.Enrichment}, true, nil
 	}
 	logger := c.cfg.Logger.With(fieldRequestID, string(in.RequestID), fieldFileSHA256, string(in.FileSHA256),
 		"round", in.Round, fieldReasonCode, reason)
@@ -349,6 +421,20 @@ func (c *RunController) recordAssessment(
 			return err
 		}
 		rows = append(rows, row)
+	}
+	if result.Enrichment != "" {
+		enriched, err := c.row(in.TraceID, EventRequestQualityEnriched, name, enrichmentRecord{
+			RequestID: in.RequestID, FileSHA256: in.FileSHA256, Round: in.Round,
+			OriginalSHA256: bodyDigest(in.Body), EnrichedSHA256: bodyDigest(result.Enrichment),
+			Diff: enrichmentDiff{
+				OriginalBytes: len(in.Body), EnrichedBytes: len(result.Enrichment),
+				OriginalLines: lineCount(in.Body), EnrichedLines: lineCount(result.Enrichment),
+			},
+		})
+		if err != nil {
+			return err
+		}
+		rows = append(rows, enriched)
 	}
 	if event != "" {
 		decision, encodeErr := c.row(in.TraceID, event, name, l1.RequestClarificationRecord{

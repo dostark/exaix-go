@@ -3,6 +3,8 @@ package daemon_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -60,6 +62,7 @@ type gateProvider struct {
 	mu      sync.Mutex
 	calls   []daemon.AdmittedCompletion
 	content string
+	replies map[string]string
 	err     error
 }
 
@@ -68,12 +71,16 @@ func (p *gateProvider) Complete(
 ) (attempt.ProviderCompletion, error) {
 	p.mu.Lock()
 	p.calls = append(p.calls, call)
+	content := p.content
+	if reply, ok := p.replies[call.Task]; ok {
+		content = reply
+	}
 	p.mu.Unlock()
 	if p.err != nil {
 		return attempt.ProviderCompletion{}, p.err
 	}
 	return attempt.ProviderCompletion{
-		Model: "gate-fixture", Content: p.content, FinishReason: leaf.ProviderFinishStop,
+		Model: "gate-fixture", Content: content, FinishReason: leaf.ProviderFinishStop,
 	}, nil
 }
 
@@ -317,6 +324,7 @@ func TestHybridFallsBackToHeuristic(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newIntakeFixture()
 		f.cfg.Mode = leaf.QualityGateHybrid
+		f.cfg.AutoEnrich = false
 		provider := &gateProvider{err: errors.New("provider down")}
 		f.provider = provider
 		rows := f.detect(t, technicalBody)
@@ -455,6 +463,169 @@ func TestInvalidUTF8IntakePromptIsUnavailable(t *testing.T) {
 		requireGateRow(t, rows, l1.ActionRequestClarificationRequested)
 		if len(f.store.files) != 0 || len(f.journal.events) != 0 {
 			t.Fatal("invalid UTF-8 prompt admitted a run")
+		}
+	})
+}
+
+func TestEnrichmentKeepsOriginal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newIntakeFixture()
+		f.cfg.Mode = leaf.QualityGateHeuristic
+		originalBody := technicalBody + "\n"
+		enrichedText := "Update the API endpoint and verify the JSON response for every order."
+		provider := &gateProvider{replies: map[string]string{daemon.AttemptTaskEnrichment: enrichedText}}
+		f.provider = provider
+		rows := f.detect(t, technicalBody)
+		assertEnrichmentRow(t, requireGateRow(t, rows, daemon.EventRequestQualityEnriched), originalBody, enrichedText)
+		assertEnrichmentSlots(t, f.store, originalBody, enrichedText)
+		assertEnrichmentCall(t, provider.recordedCalls(), originalBody)
+	})
+}
+
+func assertEnrichmentRow(t *testing.T, row l1.JournalInput, originalBody, enrichedText string) {
+	t.Helper()
+	var record struct {
+		RequestID      string `json:"request_id"`
+		FileSHA256     string `json:"file_sha256"`
+		Round          int
+		OriginalSHA256 string `json:"original_sha256"`
+		EnrichedSHA256 string `json:"enriched_sha256"`
+		Diff           struct {
+			OriginalBytes int `json:"original_bytes"`
+			EnrichedBytes int `json:"enriched_bytes"`
+			OriginalLines int `json:"original_lines"`
+			EnrichedLines int `json:"enriched_lines"`
+		}
+	}
+	if err := json.Unmarshal(row.Payload, &record); err != nil || record.RequestID != gateRequestID ||
+		record.Round != 1 || record.FileSHA256 == "" || len(record.OriginalSHA256) != 64 ||
+		len(record.EnrichedSHA256) != 64 || record.Diff.OriginalBytes != len(originalBody) ||
+		record.Diff.EnrichedBytes != len(enrichedText) || record.Diff.OriginalLines != 1 ||
+		record.Diff.EnrichedLines != 1 {
+		t.Fatalf("enriched row %+v: %v", record, err)
+	}
+	originalSum := sha256.Sum256([]byte(originalBody))
+	enrichedSum := sha256.Sum256([]byte(enrichedText))
+	if record.OriginalSHA256 != hex.EncodeToString(originalSum[:]) ||
+		record.EnrichedSHA256 != hex.EncodeToString(enrichedSum[:]) {
+		t.Fatalf("enriched hashes do not bind the bodies: %+v", record)
+	}
+}
+
+func assertEnrichmentSlots(t *testing.T, store *memoryRunStore, originalBody, enrichedText string) {
+	t.Helper()
+	run, err := l1.NewRunDirectory(planningTraceID, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ingressSlot, err := l1.NewRunSlot(l1.RunSlotRequest, "ingress")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ingress, err := run.ReadRunContent(t.Context(), ingressSlot)
+	if err != nil {
+		t.Fatalf("ingress slot: %v", err)
+	}
+	request, err := schemas.DecodeFactoryRequest(ingress, schemas.DefaultLimits())
+	if err != nil || request.Objective != strings.TrimSpace(originalBody) {
+		t.Fatalf("authoritative objective = %q, %v", request.Objective, err)
+	}
+	enrichedSlot, err := l1.NewRunSlot(l1.RunSlotRequest, "enriched")
+	if err != nil {
+		t.Fatal(err)
+	}
+	enriched, err := run.ReadRunContent(t.Context(), enrichedSlot)
+	if err != nil || string(enriched) != enrichedText {
+		t.Fatalf("enriched slot = %q, %v", enriched, err)
+	}
+}
+
+func assertEnrichmentCall(t *testing.T, calls []daemon.AdmittedCompletion, originalBody string) {
+	t.Helper()
+	if len(calls) != 1 || calls[0].Task != daemon.AttemptTaskEnrichment ||
+		calls[0].CallSite == nil || calls[0].CallSite.CallIndex != 1 ||
+		calls[0].Prompt != l0.EnricherPrompt(originalBody, nil) {
+		t.Fatalf("enrichment calls = %+v", calls)
+	}
+}
+
+func TestEnricherPromptMatchesKept(t *testing.T) {
+	issues := []schemas.RequestQualityIssue{{
+		Type: schemas.RequestQualityIssueMissingContext, Description: "The request names no file.",
+		Severity: schemas.RequestQualitySeverityMajor, Suggestion: "Name the parser file.",
+	}}
+	assessment := `{"score":60,"level":"acceptable","issues":[{"type":"missing_context",` +
+		`"description":"The request names no file.","severity":"major","suggestion":"Name the parser file."}],` +
+		`"recommendation":"auto-enrich"}`
+	for _, test := range []struct {
+		name string
+		body string
+	}{
+		{"ordinary", "Update the uploader so the progress bar stops at the end."},
+		{"dollar-ampersand", "Fix the parser and keep $& in the error message."},
+		{"issues-placeholder", "Fix the parser and keep {issues} literal in the prompt."},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newIntakeFixture()
+				f.cfg.Mode = leaf.QualityGateLLM
+				provider := &gateProvider{replies: map[string]string{
+					daemon.AttemptTaskQualityAssessment: assessment,
+					daemon.AttemptTaskEnrichment:        "Enriched request body.",
+				}}
+				f.provider = provider
+				body := test.body + "\n"
+				f.detect(t, test.body)
+				calls := provider.recordedCalls()
+				if len(calls) != 2 || calls[1].Task != daemon.AttemptTaskEnrichment ||
+					calls[1].CallSite == nil || calls[1].CallSite.CallIndex != 1 {
+					t.Fatalf("calls = %+v", calls)
+				}
+				want := l0.EnricherPrompt(body, issues)
+				if calls[1].Prompt != want {
+					t.Fatalf("enricher prompt is not the literal substitution")
+				}
+				if test.name != "ordinary" && !strings.Contains(calls[1].Prompt, body) {
+					t.Fatalf("D-275-16 body changed the literal enricher substitution")
+				}
+			})
+		})
+	}
+}
+
+func TestOversizedEnricherPromptKeepsOriginal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newIntakeFixture()
+		f.cfg.Mode = leaf.QualityGateLLM
+		huge := strings.Repeat("a", leaf.MaxPlanningPromptBytes)
+		assessment := `{"score":60,"level":"acceptable","issues":[{"type":"missing_context",` +
+			`"description":"The request names no file.","severity":"major","suggestion":"` + huge + `"}],` +
+			`"recommendation":"auto-enrich"}`
+		provider := &gateProvider{replies: map[string]string{
+			daemon.AttemptTaskQualityAssessment: assessment,
+			daemon.AttemptTaskEnrichment:        "never used",
+		}}
+		f.provider = provider
+		rows := f.detect(t, clearBody)
+		if slices.ContainsFunc(rows, func(row l1.JournalInput) bool {
+			return row.ActionType == daemon.EventRequestQualityEnriched
+		}) {
+			t.Fatal("an oversized enricher prompt wrote an enriched row")
+		}
+		if calls := provider.recordedCalls(); len(calls) != 1 ||
+			calls[0].Task != daemon.AttemptTaskQualityAssessment {
+			t.Fatalf("provider calls = %+v", calls)
+		}
+		run, err := l1.NewRunDirectory(planningTraceID, f.store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		enrichedSlot, err := l1.NewRunSlot(l1.RunSlotRequest, "enriched")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = run.ReadRunContent(t.Context(), enrichedSlot); err == nil {
+			t.Fatal("an oversized enricher prompt published a slot")
 		}
 	})
 }

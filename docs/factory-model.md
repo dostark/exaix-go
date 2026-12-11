@@ -264,3 +264,9 @@ unrecoverable errors and `Planning → Parked` for budget, classification, porta
 refusals. A park publishes an immutable escalation and resolves back to `Planning` when approved.
 The run directory stores `request/ingress`, `run/definition` and `plan/plan-v1` below one
 `runs/<run-id>/` prefix; the rendered `Workspace/Plans` view is not a run artifact.
+
+Admission also stores `request/quality` and, when enrichment runs, `request/enriched` before the
+admission transaction. `request/ingress` stays the authoritative operator text: enrichment is
+model output and never replaces it. The planner prompt keeps the original task first and places
+the enrichment after it under a heading that marks the text non-authoritative; the original wins
+on conflict. A missing or oversized enrichment leaves the prompt without an enrichment section.

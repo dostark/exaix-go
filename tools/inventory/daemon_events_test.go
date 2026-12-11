@@ -155,6 +155,7 @@ func TestDaemonEventInventory(t *testing.T) {
 		daemon.EventAttemptQualified, daemon.EventAttemptRefused, daemon.EventAttemptStarted,
 		daemon.EventAttemptIPCDenied, daemon.EventAttemptFinished, daemon.EventAttemptQuarantined,
 		daemon.EventRequestAnalysisSkipped, daemon.EventRequestQualityAssessed,
+		daemon.EventRequestQualityEnriched,
 		l1.ActionRequestClarificationRequested, l1.ActionRequestQualityRejected, l1.ActionRequestClarificationExhausted,
 		daemon.EventEgressAllowed, daemon.EventEgressDenied, daemon.EventProviderAdmissionRefused,
 		daemon.EventProviderCallSettled, l0.EventMockFixtureDrift,

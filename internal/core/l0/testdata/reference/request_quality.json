@@ -1935,5 +1935,67 @@
         "valid": false
       }
     ]
+  },
+  "enricher": {
+    "prompts": [
+      {
+        "id": "enricher-prompt-missing-context",
+        "body": "Update the uploader so the progress bar stops at the end.",
+        "issues": [
+          {
+            "type": "missing_context",
+            "description": "The request names no file.",
+            "severity": "major",
+            "suggestion": "Name the uploader file."
+          }
+        ],
+        "prompt": "You are improving a task request to make it more actionable for an AI agent.\n\n## Original Request\n\nUpdate the uploader so the progress bar stops at the end.\n\n## Issues Found\n\n1. [MAJOR] The request names no file.\n   Suggestion: Name the uploader file.\n\n## Your Task\n\nRewrite the request body to be:\n\n1. **Specific** — Include concrete requirements, not vague wishes\n2. **Structured** — Use numbered lists or clear sections where appropriate\n3. **Bounded** — Define what is in scope and what is not\n4. **Testable** — Include acceptance criteria or expected outcomes\n5. **Contextual** — Reference relevant files, APIs, or systems where known\n\n## Rules\n\n- Preserve the original intent exactly. Do not add requirements the user did not imply.\n- Do not pad with unnecessary boilerplate.\n- Do not add explanatory commentary — output ONLY the improved request body.\n\nRespond with ONLY the improved request body text."
+      },
+      {
+        "id": "enricher-prompt-vague-ambiguous",
+        "body": "Fix the thing in the API.",
+        "issues": [
+          {
+            "type": "vague",
+            "description": "The change is not specific.",
+            "severity": "major",
+            "suggestion": "State the change in one sentence."
+          },
+          {
+            "type": "ambiguous",
+            "description": "Two endpoints match the request.",
+            "severity": "blocker",
+            "suggestion": "Name one endpoint."
+          }
+        ],
+        "prompt": "You are improving a task request to make it more actionable for an AI agent.\n\n## Original Request\n\nFix the thing in the API.\n\n## Issues Found\n\n1. [MAJOR] The change is not specific.\n   Suggestion: State the change in one sentence.\n2. [BLOCKER] Two endpoints match the request.\n   Suggestion: Name one endpoint.\n\n## Your Task\n\nRewrite the request body to be:\n\n1. **Specific** — Include concrete requirements, not vague wishes\n2. **Structured** — Use numbered lists or clear sections where appropriate\n3. **Bounded** — Define what is in scope and what is not\n4. **Testable** — Include acceptance criteria or expected outcomes\n5. **Contextual** — Reference relevant files, APIs, or systems where known\n\n## Rules\n\n- Preserve the original intent exactly. Do not add requirements the user did not imply.\n- Do not pad with unnecessary boilerplate.\n- Do not add explanatory commentary — output ONLY the improved request body.\n\nRespond with ONLY the improved request body text."
+      },
+      {
+        "id": "enricher-prompt-dollar-ampersand",
+        "body": "Fix the parser and keep $& in the error message.",
+        "issues": [
+          {
+            "type": "missing_context",
+            "description": "The request names no file.",
+            "severity": "major",
+            "suggestion": "Name the parser file."
+          }
+        ],
+        "prompt": "You are improving a task request to make it more actionable for an AI agent.\n\n## Original Request\n\nFix the parser and keep {body} in the error message.\n\n## Issues Found\n\n1. [MAJOR] The request names no file.\n   Suggestion: Name the parser file.\n\n## Your Task\n\nRewrite the request body to be:\n\n1. **Specific** — Include concrete requirements, not vague wishes\n2. **Structured** — Use numbered lists or clear sections where appropriate\n3. **Bounded** — Define what is in scope and what is not\n4. **Testable** — Include acceptance criteria or expected outcomes\n5. **Contextual** — Reference relevant files, APIs, or systems where known\n\n## Rules\n\n- Preserve the original intent exactly. Do not add requirements the user did not imply.\n- Do not pad with unnecessary boilerplate.\n- Do not add explanatory commentary — output ONLY the improved request body.\n\nRespond with ONLY the improved request body text."
+      },
+      {
+        "id": "enricher-prompt-issues-placeholder",
+        "body": "Fix the parser and keep {issues} literal in the prompt.",
+        "issues": [
+          {
+            "type": "missing_context",
+            "description": "The request names no file.",
+            "severity": "major",
+            "suggestion": "Name the parser file."
+          }
+        ],
+        "prompt": "You are improving a task request to make it more actionable for an AI agent.\n\n## Original Request\n\nFix the parser and keep 1. [MAJOR] The request names no file.\n   Suggestion: Name the parser file. literal in the prompt.\n\n## Issues Found\n\n{issues}\n\n## Your Task\n\nRewrite the request body to be:\n\n1. **Specific** — Include concrete requirements, not vague wishes\n2. **Structured** — Use numbered lists or clear sections where appropriate\n3. **Bounded** — Define what is in scope and what is not\n4. **Testable** — Include acceptance criteria or expected outcomes\n5. **Contextual** — Reference relevant files, APIs, or systems where known\n\n## Rules\n\n- Preserve the original intent exactly. Do not add requirements the user did not imply.\n- Do not pad with unnecessary boilerplate.\n- Do not add explanatory commentary — output ONLY the improved request body.\n\nRespond with ONLY the improved request body text."
+      }
+    ]
   }
 }

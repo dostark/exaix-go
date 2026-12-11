@@ -8,6 +8,7 @@ import (
 
 const (
 	planningTaskDelimiter   = "---\nYOUR TASK — this is the actual task to complete now:\n---\n\n"
+	enrichmentDelimiter     = "\n\n## Non-authoritative enrichment (the original request above wins on conflict)\n\n"
 	promptSegmentJoin       = "\n\n"
 	planningSegmentCapacity = 6
 )
@@ -16,6 +17,7 @@ const (
 type PlanningPromptInput struct {
 	Blueprint     string
 	TaskBody      string
+	Enrichment    string
 	Skills        *SkillsContext
 	PortalContext string
 	ModelID       string
@@ -44,6 +46,9 @@ func AssemblePlanningPrompt(in PlanningPromptInput) (PlanningPromptResult, error
 	schema := PlanSchemaInstructions()
 	portal := strings.TrimSpace(in.PortalContext)
 	task := planningTaskDelimiter + strings.TrimSpace(in.TaskBody)
+	if enrichment := strings.TrimSpace(in.Enrichment); enrichment != "" {
+		task += enrichmentDelimiter + enrichment
+	}
 	fitted, err := fitPlanningSkills(in, ordinaryMatches, system, critical, schema, portal, task)
 	if err != nil {
 		return PlanningPromptResult{}, err

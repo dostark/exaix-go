@@ -276,10 +276,10 @@ func (c *RunController) admitFile(ctx context.Context, name string, raw []byte) 
 		c.refuse(ctx, name, parsed.Frontmatter.TraceID, EventRequestInvalid, admitReason(err))
 		return
 	}
-	var quality *schemas.RequestQualityAssessment
+	var screened *screenedIntake
 	if c.cfg.Gate != nil {
 		var proceed bool
-		quality, proceed, err = c.screenIntake(ctx, IntakeRequest{
+		screened, proceed, err = c.screenIntake(ctx, IntakeRequest{
 			RequestID: admitted.FactoryRequest.RequestID, TraceID: string(admitted.RunID),
 			Body: parsed.Body, FileSHA256: facts.FileSHA256,
 		}, name, parsed.Warnings)
@@ -291,19 +291,19 @@ func (c *RunController) admitFile(ctx context.Context, name string, raw []byte) 
 			return
 		}
 	}
-	c.admitScreened(ctx, admitted, parsed, name, quality)
+	c.admitScreened(ctx, admitted, parsed, name, screened)
 }
 
 func (c *RunController) admitScreened(
 	ctx context.Context, admitted l0.AdmittedRun, parsed l0.ParsedRequestFile, name string,
-	quality *schemas.RequestQualityAssessment,
+	screened *screenedIntake,
 ) {
 	run, err := c.cfg.Runs(admitted.RunID)
 	if err != nil {
 		c.logRefused(admitted.RunID, "run_store_unavailable")
 		return
 	}
-	if err = c.publish(ctx, run, admitted, quality); err != nil {
+	if err = c.publish(ctx, run, admitted, screened); err != nil {
 		c.logRefused(admitted.RunID, "run_publish_failed")
 		return
 	}
@@ -325,7 +325,7 @@ func (c *RunController) admitScreened(
 }
 
 func (c *RunController) publish(
-	ctx context.Context, run *l1.RunDirectory, admitted l0.AdmittedRun, quality *schemas.RequestQualityAssessment,
+	ctx context.Context, run *l1.RunDirectory, admitted l0.AdmittedRun, screened *screenedIntake,
 ) error {
 	requestSlot, err := l1.NewRunSlot(l1.RunSlotRequest, "ingress")
 	if err != nil {
@@ -338,10 +338,21 @@ func (c *RunController) publish(
 	if err != nil {
 		return err
 	}
-	if _, err = run.PublishRunContent(ctx, runSlot, admitted.RunJSON); err != nil || quality == nil {
+	if _, err = run.PublishRunContent(ctx, runSlot, admitted.RunJSON); err != nil || screened == nil {
 		return err
 	}
-	return publishQuality(ctx, run, *quality)
+	if qualityErr := publishQuality(ctx, run, screened.Quality); qualityErr != nil {
+		return qualityErr
+	}
+	if screened.Enrichment == "" {
+		return nil
+	}
+	enrichedSlot, err := l1.NewRunSlot(l1.RunSlotRequest, "enriched")
+	if err != nil {
+		return err
+	}
+	_, err = run.PublishRunContent(ctx, enrichedSlot, []byte(screened.Enrichment))
+	return err
 }
 
 func (c *RunController) admit(ctx context.Context, admitted l0.AdmittedRun, name string, fileSHA leaf.Digest) error {

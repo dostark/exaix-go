@@ -83,6 +83,17 @@ type assessorReference struct {
 	Parse   []assessorParseCase  `json:"parse"`
 }
 
+type enricherPromptCase struct {
+	ID     string                 `json:"id"`
+	Body   string                 `json:"body"`
+	Issues []recordedQualityIssue `json:"issues"`
+	Prompt string                 `json:"prompt"`
+}
+
+type enricherReference struct {
+	Prompts []enricherPromptCase `json:"prompts"`
+}
+
 type requestQualityReference struct {
 	SchemaVersion int               `json:"schema_version"`
 	Suite         string            `json:"suite"`
@@ -91,6 +102,7 @@ type requestQualityReference struct {
 	Heuristic     []heuristicCase   `json:"heuristic"`
 	Gate          []gateCase        `json:"gate"`
 	Assessor      assessorReference `json:"assessor"`
+	Enricher      enricherReference `json:"enricher"`
 }
 
 const (
@@ -118,6 +130,9 @@ func loadRequestQualityReference(t *testing.T) requestQualityReference {
 	}
 	if len(reference.Assessor.Prompts) == 0 || len(reference.Assessor.Parse) == 0 {
 		t.Fatal("the reference has no assessor prompt or parser cases")
+	}
+	if len(reference.Enricher.Prompts) == 0 {
+		t.Fatal("the reference has no enricher prompt cases")
 	}
 	return reference
 }
@@ -503,6 +518,56 @@ func assertRecordedAssessorResult(
 	case want.EnrichedBody != nil && (!got.EnrichedBody.IsSet() || got.EnrichedBody.Value != *want.EnrichedBody):
 		t.Fatalf("enriched body = %+v, want %q", got.EnrichedBody, *want.EnrichedBody)
 	}
+}
+
+func TestEnricherPromptMatchesKeptCases(t *testing.T) {
+	reference := loadRequestQualityReference(t)
+	keptReplacementCases := map[string]bool{
+		"enricher-prompt-dollar-ampersand":   true,
+		"enricher-prompt-issues-placeholder": true,
+	}
+	seen := map[string]bool{}
+	for _, test := range reference.Enricher.Prompts {
+		t.Run(test.ID, func(t *testing.T) {
+			assertEnricherPromptCase(t, test, keptReplacementCases[test.ID])
+			if keptReplacementCases[test.ID] {
+				seen[test.ID] = true
+			}
+		})
+	}
+	for id := range keptReplacementCases {
+		if !seen[id] {
+			t.Errorf("replacement case %s is not recorded", id)
+		}
+	}
+}
+
+func assertEnricherPromptCase(t *testing.T, test enricherPromptCase, keptExpansion bool) {
+	t.Helper()
+	got := EnricherPrompt(test.Body, qualityIssuesFromRecorded(test.Issues))
+	if keptExpansion {
+		if got == test.Prompt {
+			t.Fatalf("D-275-16 body kept the JavaScript replacement expansion")
+		}
+		if !strings.Contains(got, test.Body) {
+			t.Fatalf("literal body is not in the prompt")
+		}
+		return
+	}
+	if got != test.Prompt {
+		t.Fatalf("prompt differs from the kept prompt for an ordinary body")
+	}
+}
+
+func qualityIssuesFromRecorded(recorded []recordedQualityIssue) []schemas.RequestQualityIssue {
+	issues := make([]schemas.RequestQualityIssue, 0, len(recorded))
+	for _, issue := range recorded {
+		issues = append(issues, schemas.RequestQualityIssue{
+			Type: schemas.RequestQualityIssueType(issue.Type), Description: issue.Description,
+			Severity: schemas.RequestQualityIssueSeverity(issue.Severity), Suggestion: issue.Suggestion,
+		})
+	}
+	return issues
 }
 
 func TestClarificationQuestionTextBounded(t *testing.T) {
