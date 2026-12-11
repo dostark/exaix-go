@@ -40,6 +40,7 @@ const (
 // daemonPlanning is the assembled admission and planning wiring.
 type daemonPlanning struct {
 	controller   daemon.RequestController
+	clarifier    daemon.RequestClarifier
 	coordinator  *daemon.AttemptCoordinator
 	attempts     *daemon.AttemptSeams
 	planAttempts daemon.PlanAttemptRunner
@@ -125,6 +126,7 @@ func openDaemonPlanning(
 	controller, err := daemon.NewRunController(daemon.RunControllerConfig{
 		Files: requests, Journal: store, Runs: runs, Continue: continuation,
 		Gate:     daemon.NewIntakeGate(startup.Config.QualityGate, provider),
+		Replacer: requests, OwnerUID: ownerUID,
 		TenantID: attemptSourceTenant, PrincipalID: leaf.SubjectID(planningPrincipalID),
 		AdapterID: "workspace-request-watcher", Model: startup.Config.Agents.DefaultModel,
 		Blueprint: leaf.DefaultAgentRole, WorkflowVer: requestWorkflowVersion,
@@ -138,6 +140,7 @@ func openDaemonPlanning(
 		return daemonPlanning{close: func() {}}, err
 	}
 	e.controller = controller
+	e.clarifier = controller
 	e.planAttempts = planAttempts
 	e.close = func() {
 		_ = requests.requestsRoot.Close()
@@ -352,6 +355,17 @@ func (f daemonRequestFiles) ReadRequestFile(ctx context.Context, name string) ([
 		return nil, daemon.ErrRequestSymlink
 	}
 	return data, err
+}
+
+// ReplaceRequestFile replaces one held request file when its digest still equals expected.
+func (f daemonRequestFiles) ReplaceRequestFile(
+	ctx context.Context, name string, data []byte, expected leaf.Digest,
+) error {
+	err := platform.ReplaceRequestFile(ctx, f.requestsRoot, name, data, expected)
+	if errors.Is(err, platform.ErrRequestChanged) {
+		return daemon.ErrRequestFileChanged
+	}
+	return err
 }
 
 // ListRequestFiles returns the regular Markdown files below the request root.

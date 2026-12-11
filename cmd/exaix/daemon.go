@@ -185,6 +185,7 @@ func runDaemonOwned(
 		Control:            endpoint,
 		Portal:             portal,
 		RequestSubmit:      planning.submitter,
+		RequestClarify:     planning.clarifier,
 		Provider:           provider.broker,
 		ProviderConfigured: provider.remoteEgress(startup.Config),
 		ProviderSelection:  provider.selection,

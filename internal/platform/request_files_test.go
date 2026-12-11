@@ -1,10 +1,16 @@
 package platform
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 func TestRequestFileIOEnforcesContainment(t *testing.T) {
@@ -82,5 +88,64 @@ func TestWriteRequestFileNoReplaceRefusesSymlinkedDirectory(t *testing.T) {
 	}
 	if _, _, err := OpenLocalDir(dir, "Requests"); err == nil {
 		t.Fatal("a symlinked request directory was accepted")
+	}
+}
+
+func requestDigest(data []byte) leaf.Digest {
+	sum := sha256.Sum256(data)
+	return leaf.Digest(hex.EncodeToString(sum[:]))
+}
+
+func TestReplaceRequestFileComparesDigest(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	name := "request-12345678.md"
+	held := []byte("held body\n")
+	if err = os.WriteFile(filepath.Join(dir, name), held, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	if err = ReplaceRequestFile(ctx, root, name, []byte("answered\n"), requestDigest([]byte("other"))); !errors.Is(
+		err, ErrRequestChanged) {
+		t.Fatalf("changed file error = %v", err)
+	}
+	oversized := []byte(strings.Repeat("x", schemas.MaxDocumentBytes+1))
+	if err = ReplaceRequestFile(ctx, root, name, oversized, requestDigest(held)); !errors.Is(
+		err, ErrRequestFileTooLarge) {
+		t.Fatalf("oversized result error = %v", err)
+	}
+	assertFileContent(t, filepath.Join(dir, name), held)
+	if err = ReplaceRequestFile(ctx, root, name, []byte("answered\n"), requestDigest(held)); err != nil {
+		t.Fatalf("replace: %v", err)
+	}
+	assertFileContent(t, filepath.Join(dir, name), []byte("answered\n"))
+	link := "request-87654321.md"
+	if err = os.Symlink(filepath.Join(dir, name), filepath.Join(dir, link)); err != nil {
+		t.Fatal(err)
+	}
+	if err = ReplaceRequestFile(ctx, root, link, []byte("x"), requestDigest([]byte("answered\n"))); !errors.Is(err,
+		ErrRequestInputInvalid) {
+		t.Fatalf("symlink error = %v", err)
+	}
+	if err = ReplaceRequestFile(ctx, root, "../"+name, []byte("x"), requestDigest(held)); !errors.Is(err,
+		ErrRequestInputInvalid) {
+		t.Fatalf("traversal error = %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("leftover entries = %v, %v", entries, err)
+	}
+	assertFileContent(t, filepath.Join(dir, name), []byte("answered\n"))
+}
+
+func assertFileContent(t *testing.T, path string, want []byte) {
+	t.Helper()
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != string(want) {
+		t.Fatalf("content = %q, %v; want %q", got, err, want)
 	}
 }

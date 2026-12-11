@@ -169,7 +169,8 @@ func (e *Endpoint) handleConn(ctx context.Context, conn *net.UnixConn, handler d
 		writeControlBadRequest(conn)
 		return
 	}
-	if daemon.IsPortalControlOp(req.Op) || req.Op == daemon.ControlOpRequestSubmit {
+	if daemon.IsPortalControlOp(req.Op) || req.Op == daemon.ControlOpRequestSubmit ||
+		req.Op == daemon.ControlOpRequestClarify {
 		portalCtx, cancel := context.WithTimeout(ctx, daemon.PortalControlDeadline)
 		defer cancel()
 		resp := handler.HandleControl(portalCtx, req)
@@ -451,6 +452,11 @@ func (c *Client) RequestSubmit(ctx context.Context, req daemon.ControlRequest) (
 	return c.exchangeRequest(ctx, req, daemon.PortalControlDeadline)
 }
 
+// RequestClarify sends one request.clarify operation with the portal deadline.
+func (c *Client) RequestClarify(ctx context.Context, req daemon.ControlRequest) (daemon.ControlResponse, error) {
+	return c.RequestSubmit(ctx, req)
+}
+
 // RunAttempt sends one attempt.run request and waits for the attempt deadline.
 func (c *Client) RunAttempt(ctx context.Context, req daemon.AttemptRunRequest) (daemon.ControlResponse, error) {
 	if err := ctx.Err(); err != nil {
@@ -518,6 +524,9 @@ func controlResponseLimit(req daemon.ControlRequest) int {
 	if req.Op == daemon.ControlOpPortalRead {
 		return maxControlRespBytes + base64.StdEncoding.EncodedLen(leaf.MaxPortalReadBytes)
 	}
+	if req.Op == daemon.ControlOpRequestClarify {
+		return daemon.MaxClarifyResponseBytes
+	}
 	return attemptResponseLimit(isCompletionControlRequest(req))
 }
 
@@ -528,6 +537,9 @@ func isCompletionControlRequest(req daemon.ControlRequest) bool {
 func controlRequestLimit(req daemon.ControlRequest) int {
 	if req.Op == daemon.ControlOpRequestSubmit {
 		return maxRequestSubmitBytes
+	}
+	if req.Op == daemon.ControlOpRequestClarify {
+		return daemon.MaxClarifyFrameBytes
 	}
 	if isCompletionControlRequest(req) || daemon.IsPortalControlOp(req.Op) {
 		return maxPortalRequestBytes

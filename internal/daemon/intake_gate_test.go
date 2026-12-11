@@ -42,6 +42,7 @@ type intakeFixture struct {
 	id          int
 	clockOffset time.Duration
 	frontmatter string
+	files       *clarifyFiles
 }
 
 func newIntakeFixture() *intakeFixture {
@@ -131,12 +132,32 @@ func decodeFailedRow(t *testing.T, row l1.JournalInput) (reason, cause string) {
 }
 
 // detect starts a new controller over the same files and journal, then drains one detection.
+// With a clarify file store, the body is written to it first.
 func (f *intakeFixture) detect(t *testing.T, body string) []l1.JournalInput {
 	t.Helper()
-	start := len(f.journal.inputs)
 	request := strings.Replace(controllerRequest, "agent_role: coder", "agent_role: coder"+f.frontmatter, 1)
+	content := strings.Replace(request, "Do it.", body, 1)
+	if f.files != nil {
+		f.files.set([]byte(content))
+		return f.drain(t, f.files)
+	}
+	return f.drain(t, requestFiles{raw: content})
+}
+
+// redetect drains one detection of the current clarify store file.
+func (f *intakeFixture) redetect(t *testing.T) []l1.JournalInput {
+	t.Helper()
+	return f.drain(t, f.files)
+}
+
+func (f *intakeFixture) controller(t *testing.T, files daemon.RequestFileStore) *daemon.RunController {
+	t.Helper()
+	var replacer daemon.RequestFileReplacer
+	if store, ok := files.(*clarifyFiles); ok {
+		replacer = store
+	}
 	controller, err := daemon.NewRunController(daemon.RunControllerConfig{
-		Files: requestFiles{raw: strings.Replace(request, "Do it.", body, 1)}, Journal: f.journal,
+		Files: files, Journal: f.journal, Replacer: replacer, OwnerUID: clarifyOwnerUID,
 		Gate:     daemon.NewIntakeGate(f.cfg, f.provider),
 		Runs:     func(id leaf.RunID) (*l1.RunDirectory, error) { return l1.NewRunDirectory(string(id), f.store) },
 		TenantID: "solo-local", PrincipalID: "user-1", AdapterID: "workspace-request-watcher",
@@ -148,18 +169,41 @@ func (f *intakeFixture) detect(t *testing.T, body string) []l1.JournalInput {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return controller
+}
+
+func (f *intakeFixture) drain(t *testing.T, files daemon.RequestFileStore) []l1.JournalInput {
+	t.Helper()
+	start := len(f.journal.inputs)
+	controller := f.controller(t, files)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	controller.Start(ctx)
-	if err = controller.HandleDetected(ctx, gateFile); err != nil {
+	if err := controller.HandleDetected(ctx, gateFile); err != nil {
 		t.Fatal(err)
 	}
 	synctest.Wait()
 	cancel()
-	if err = controller.Wait(t.Context()); err != nil {
+	if err := controller.Wait(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	return f.journal.inputs[start:]
+}
+
+// clarify sends one request.clarify operation from the owner peer unless req names another peer.
+func (f *intakeFixture) clarify(t *testing.T, req daemon.ControlRequest) (daemon.ControlResponse, []l1.JournalInput) {
+	t.Helper()
+	var files daemon.RequestFileStore = requestFiles{}
+	if f.files != nil {
+		files = f.files
+	}
+	start := len(f.journal.inputs)
+	req.Version, req.Op = daemon.ControlProtocolVersion, daemon.ControlOpRequestClarify
+	if req.Peer == (daemon.PeerIdentity{}) {
+		req.Peer = daemon.PeerIdentity{UID: clarifyOwnerUID}
+	}
+	resp := f.controller(t, files).Clarify(t.Context(), req)
+	return resp, f.journal.inputs[start:]
 }
 
 func requireGateRows(t *testing.T, rows []l1.JournalInput, actions ...string) {
@@ -246,6 +290,7 @@ func TestHeldStateTransitions(t *testing.T) {
 			})
 		})
 	}
+	t.Run("answered", func(t *testing.T) { synctest.Test(t, checkAnswered) })
 	t.Run("exhausted", func(t *testing.T) { synctest.Test(t, checkExhausted) })
 	t.Run("fallback question", func(t *testing.T) { synctest.Test(t, checkFallbackQuestion) })
 	t.Run("journal failure", func(t *testing.T) { synctest.Test(t, checkJournalFailure) })
@@ -687,20 +732,59 @@ func evaluateAssessorCall(t *testing.T, cfg schemas.QualityGateConfig, body stri
 	return call
 }
 
+// checkExhausted answers round 1 with a text that still scores clarify under a one-round limit.
 func checkExhausted(t *testing.T) {
 	t.Helper()
-	f := newIntakeFixture()
+	f := heldFixture(t)
 	f.cfg.MaxClarificationRounds = 1
-	rows := f.detect(t, vagueBody)
-	requireGateRows(t, rows, "request.quality_assessed", l1.ActionRequestClarificationRequested)
-	answered := rows[1]
-	answered.ActionType = l1.ActionRequestClarificationAnswered
-	f.journal.inputs = append(f.journal.inputs, answered)
-	requireGateRows(t, f.detect(t, "How?"), "request.quality_assessed", l1.ActionRequestClarificationExhausted)
-	requireSkippedReason(t, f.detect(t, "How?"), "clarification_exhausted")
-	if len(f.store.files) != 0 {
+	if resp, _ := f.clarify(t, daemon.ControlRequest{
+		RequestID: gateRequestID, Answers: answer("q1-1", "How?"),
+	}); !resp.OK || resp.Round != 1 {
+		t.Fatalf("answer %+v", resp)
+	}
+	requireGateRows(t, f.redetect(t), "request.quality_assessed", l1.ActionRequestClarificationExhausted)
+	requireSkippedReason(t, f.redetect(t), "clarification_exhausted")
+	f.files.set(append(f.files.get(), []byte("- note: Why?\n")...))
+	requireGateRows(t, f.redetect(t), "request.quality_assessed", l1.ActionRequestClarificationExhausted)
+	if resp, rows := f.clarify(t, daemon.ControlRequest{
+		RequestID: gateRequestID, Answers: answer("q2-1", "x"),
+	}); resp.Reason != "not_held" || len(rows) != 1 {
+		t.Fatalf("clarify exhausted %+v", resp)
+	}
+	if len(f.store.files) != 0 || len(f.journal.events) != 0 {
 		t.Fatal("published exhausted request")
 	}
+}
+
+// checkAnswered covers the Answered state: the old bytes are held again, the round is not consumed twice,
+// and the answered revision enters intake as round 2.
+func checkAnswered(t *testing.T) {
+	t.Helper()
+	f := heldFixture(t)
+	held := f.files.get()
+	resp, rows := f.clarify(t, daemon.ControlRequest{RequestID: gateRequestID, Answers: answer("q1-1", clearBody)})
+	if !resp.OK || resp.Round != 1 {
+		t.Fatalf("answer %+v", resp)
+	}
+	requireGateRows(t, rows, l1.ActionRequestClarificationAnswered)
+	answered := f.files.get()
+	if !bytes.HasPrefix(answered, held) ||
+		!strings.HasSuffix(string(answered), "\n## Clarification round 1\n\n- q1-1: "+clearBody+"\n") {
+		t.Fatalf("answered file %q", answered)
+	}
+	f.files.set(held)
+	requireSkippedReason(t, f.redetect(t), "clarification_pending")
+	if resp, _ = f.clarify(t, daemon.ControlRequest{
+		RequestID: gateRequestID, Answers: answer("q1-1", clearBody),
+	}); resp.Reason != "stale_round" {
+		t.Fatalf("repeated answer %+v", resp)
+	}
+	f.files.set(answered)
+	f.redetect(t)
+	if len(f.journal.events) != 1 {
+		t.Fatalf("answered revision not admitted: %s", f.logs.String())
+	}
+	requireSkippedReason(t, f.redetect(t), "duplicate_ingress")
 }
 
 func checkFallbackQuestion(t *testing.T) {
@@ -735,5 +819,63 @@ func TestHeldDuplicateWritesOnlySkipWithMalformedScope(t *testing.T) {
 		requireGateRows(t, rows, daemon.EventFrontmatterScopeMalformed, daemon.EventRequestQualityAssessed,
 			l1.ActionRequestClarificationRequested)
 		requireSkippedReason(t, f.detect(t, vagueBody), "clarification_pending")
+	})
+}
+
+func TestClarificationRoundLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := heldFixture(t)
+		f.cfg.MaxClarificationRounds = 1
+		if resp, _ := f.clarify(t, daemon.ControlRequest{
+			RequestID: gateRequestID, Answers: answer("q1-1", "How?"),
+		}); !resp.OK {
+			t.Fatalf("answer %+v", resp)
+		}
+		rows := f.redetect(t)
+		requireGateRows(t, rows, "request.quality_assessed", l1.ActionRequestClarificationExhausted)
+		var record l1.RequestClarificationRecord
+		if err := json.Unmarshal(rows[1].Payload, &record); err != nil || record.Round != 2 ||
+			record.RequestID != gateRequestID || len(record.Questions) != 0 {
+			t.Fatalf("exhausted record %+v: %v", record, err)
+		}
+		if len(f.store.files) != 0 || len(f.journal.events) != 0 || len(f.journal.admitted) != 0 {
+			t.Fatal("exhausted request produced a run")
+		}
+	})
+}
+
+func TestAtMostFiveQuestionsPerRound(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newIntakeFixture()
+		f.files = newClarifyFiles()
+		f.cfg.Mode = leaf.QualityGateLLM
+		severities := []string{"minor", "major", "blocker", "minor", "major", "blocker", "minor"}
+		issues := make([]string, 0, len(severities))
+		for index, severity := range severities {
+			issues = append(issues, fmt.Sprintf(
+				`{"type":"vague","description":"d%d","severity":%q,"suggestion":"s%d"}`, index, severity, index))
+		}
+		f.provider = &gateProvider{content: `{"score":30,"level":"poor","issues":[` + strings.Join(issues, ",") +
+			`],"recommendation":"needs-clarification"}`}
+		rows := f.detect(t, technicalBody)
+		requireGateRows(t, rows, "request.quality_assessed", l1.ActionRequestClarificationRequested)
+		var record l1.RequestClarificationRecord
+		if err := json.Unmarshal(rows[1].Payload, &record); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"s2", "s5", "s1", "s4", "s0"}
+		resp, _ := f.clarify(t, daemon.ControlRequest{RequestID: gateRequestID})
+		if len(record.Questions) != len(want) || len(resp.Questions) != len(want) {
+			t.Fatalf("questions %+v listing %+v", record.Questions, resp.Questions)
+		}
+		for index, text := range want {
+			id := fmt.Sprintf("q1-%d", index+1)
+			if record.Questions[index].Text != text || record.Questions[index].ID != id ||
+				resp.Questions[index] != (daemon.ClarifyQuestion{
+					ID: id, Text: text, Severity: string(record.Questions[index].Severity),
+				}) {
+				t.Fatalf("question %d: %+v listing %+v", index, record.Questions[index], resp.Questions[index])
+			}
+		}
 	})
 }

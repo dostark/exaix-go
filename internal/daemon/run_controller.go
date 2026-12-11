@@ -132,11 +132,15 @@ type RunDirectoryFactory func(runID leaf.RunID) (*l1.RunDirectory, error)
 
 // RunControllerConfig carries the trusted controller dependencies.
 type RunControllerConfig struct {
-	Files       RequestFileStore
-	Journal     RunJournal
-	Runs        RunDirectoryFactory
-	Continue    AdmissionContinuation
-	Gate        IntakeGate
+	Files    RequestFileStore
+	Journal  RunJournal
+	Runs     RunDirectoryFactory
+	Continue AdmissionContinuation
+	Gate     IntakeGate
+	// Replacer replaces a held request file for Clarify; nil refuses every clarify operation.
+	Replacer RequestFileReplacer
+	// OwnerUID is the only peer UID that Clarify serves.
+	OwnerUID    uint32
 	TenantID    leaf.TenantID
 	PrincipalID leaf.SubjectID
 	AdapterID   string

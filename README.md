@@ -129,3 +129,21 @@ The gate details are in [docs/tooling.md](docs/tooling.md). Agent procedures are
 canonical plan under the run directory and renders `Workspace/Plans/<request-id>_plan.md`. Use
 `--portal` to bind a portal request before publication. The full guide is
 [docs/request-planning.md](docs/request-planning.md).
+
+When the `[quality_gate]` holds a request for clarification, no run exists yet. Only the daemon
+owner can list and answer the open questions:
+
+```bash
+exactl request clarify request-1a2b3c4d
+exactl request clarify request-1a2b3c4d --answer "q1-1=Update src/parser.go to parse JSON and verify that the API returns the expected result."
+```
+
+The first command prints each open question as `<question-id>: <text>` and writes nothing. The
+second command prints `request <id> answered round <n>` and appends a `## Clarification round <n>` section
+to the request file. The daemon then assesses the new revision again. After
+`max_clarification_rounds` answered rounds, a request that still needs clarification is
+refused with `request.clarification.exhausted`. A refused command prints `request error:
+<reason>`: `request_id_invalid`, `peer_refused`, `not_held`, `stale_round`,
+`unknown_question`, `answer_invalid`, `request_too_large`, `request_missing` or
+`journal_unavailable`. A refused answer also writes a `request.clarification.refused` journal
+row.

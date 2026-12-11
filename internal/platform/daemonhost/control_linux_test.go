@@ -400,3 +400,82 @@ func TestControlCompletionFrameLimits(t *testing.T) {
 		t.Fatal("probe received expanded completion limits")
 	}
 }
+
+// clarifyStub answers request.clarify with a listing of five maximal escaped questions.
+type clarifyStub struct {
+	portalControlStub
+	got chan daemon.ControlRequest
+}
+
+func (h clarifyStub) HandleControl(ctx context.Context, req daemon.ControlRequest) daemon.ControlResponse {
+	if req.Op != daemon.ControlOpRequestClarify {
+		return h.portalControlStub.HandleControl(ctx, req)
+	}
+	deadline, ok := ctx.Deadline()
+	if !ok || time.Until(deadline) > daemon.PortalControlDeadline || req.Peer.UID != h.uid {
+		return daemon.ControlResponse{Version: daemon.ControlProtocolVersion, Reason: "deadline"}
+	}
+	h.got <- req
+	text := strings.Repeat(" ", 170) + `""`
+	questions := make([]daemon.ClarifyQuestion, 0, 5)
+	for range 5 {
+		questions = append(questions, daemon.ClarifyQuestion{ID: "q1-1", Text: text, Severity: "blocker"})
+	}
+	return daemon.ControlResponse{Version: daemon.ControlProtocolVersion, OK: true, Round: 1, Questions: questions}
+}
+
+func TestClarifyFrameFitsMaxAnswers(t *testing.T) {
+	uid, ok := EffectiveUID()
+	if !ok {
+		t.Fatal("cannot read peer UID")
+	}
+	got := make(chan daemon.ControlRequest, 2)
+	rt := serveControlTest(t, clarifyStub{uid: uid, got: got}, false)
+	answers := make([]daemon.ClarifyAnswer, 0, 5)
+	for range 5 {
+		answers = append(answers, daemon.ClarifyAnswer{
+			QuestionID: strings.Repeat("<", 16), Text: strings.Repeat("\x01", daemon.MaxClarificationAnswerBytes),
+		})
+	}
+	client, err := rt.Dial(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close() }()
+	req := daemon.ControlRequest{Op: daemon.ControlOpRequestClarify, RequestID: "request-12345678", Answers: answers}
+	resp, err := client.RequestClarify(t.Context(), req)
+	if err != nil || !resp.OK || resp.Round != 1 || len(resp.Questions) != 5 {
+		t.Fatalf("clarify = %+v, %v", resp, err)
+	}
+	if decoded := <-got; len(decoded.Answers) != 5 || decoded.Answers[4] != answers[4] {
+		t.Fatalf("decoded answers %+v", decoded.Answers)
+	}
+	assertClarifyFrameBounds(t, rt, req, resp)
+}
+
+// assertClarifyFrameBounds checks the listing size and refuses a frame one byte past the bound.
+func assertClarifyFrameBounds(
+	t *testing.T, rt *RuntimeDir, req daemon.ControlRequest, resp daemon.ControlResponse,
+) {
+	t.Helper()
+	encoded, err := daemon.EncodeControlResponse(resp)
+	if err != nil || len(encoded) > daemon.MaxClarifyResponseBytes || len(encoded) < daemon.MaxClarifyResponseBytes/2 {
+		t.Fatalf("listing response is %d bytes, bound %d: %v", len(encoded), daemon.MaxClarifyResponseBytes, err)
+	}
+	req.Version = daemon.ControlProtocolVersion
+	raw, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw)+1 > daemon.MaxClarifyFrameBytes || len(raw) < daemon.MaxClarifyFrameBytes-2048 {
+		t.Fatalf("maximal frame is %d bytes, bound %d", len(raw)+1, daemon.MaxClarifyFrameBytes)
+	}
+	line := string(raw) + strings.Repeat(" ", daemon.MaxClarifyFrameBytes-len(raw))
+	if resp := exchangePortalControlLine(t, rt, line); resp.OK || resp.Reason != daemon.ControlReasonBadRequest {
+		t.Fatalf("frame one byte past the bound = %+v", resp)
+	}
+	if controlRequestLimit(req) != daemon.MaxClarifyFrameBytes ||
+		controlResponseLimit(req) != daemon.MaxClarifyResponseBytes {
+		t.Fatal("request.clarify frame limits not applied")
+	}
+}

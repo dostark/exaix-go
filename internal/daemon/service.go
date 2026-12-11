@@ -144,6 +144,7 @@ type Startup struct {
 	Control            Control
 	Portal             PortalService
 	RequestSubmit      RequestSubmitter
+	RequestClarify     RequestClarifier
 	Provider           ProviderBroker
 	ProviderConfigured bool
 	// ProviderSelection names the selected provider and where the selection came from. Status reports both.
@@ -621,6 +622,14 @@ func (s *service) HandleControl(ctx context.Context, req ControlRequest) Control
 			return ControlResponse{Version: ControlProtocolVersion, OK: false, Reason: ControlReasonBadRequest}
 		}
 		return s.startup.RequestSubmit.Submit(ctx, req)
+	case ControlOpRequestClarify:
+		if refusal, refused := s.lifecycleRefusal(ctx, req.Op); refused {
+			return refusal
+		}
+		if s.startup.RequestClarify == nil {
+			return ControlResponse{Version: ControlProtocolVersion, OK: false, Reason: ControlReasonBadRequest}
+		}
+		return s.startup.RequestClarify.Clarify(ctx, req)
 	case ControlOpAttemptRun:
 		return s.handleAttemptRun(ctx, req)
 	default:

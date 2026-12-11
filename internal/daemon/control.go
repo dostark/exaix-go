@@ -33,6 +33,7 @@ const (
 	ControlOpUnknownPortal     = "unknown"
 	ControlOpAttemptRun        = "attempt.run"
 	ControlOpRequestSubmit     = "request.submit"
+	ControlOpRequestClarify    = "request.clarify"
 
 	PortalControlDeadline = 10 * time.Second
 
@@ -73,6 +74,24 @@ type RequestSubmitter interface {
 	Submit(ctx context.Context, req ControlRequest) ControlResponse
 }
 
+// RequestClarifier lists or answers the open questions of one held request.
+type RequestClarifier interface {
+	Clarify(ctx context.Context, req ControlRequest) ControlResponse
+}
+
+// ClarifyAnswer is one answer of a request.clarify frame.
+type ClarifyAnswer struct {
+	QuestionID string `json:"question_id"`
+	Text       string `json:"text"`
+}
+
+// ClarifyQuestion is one open question of a request.clarify listing.
+type ClarifyQuestion struct {
+	ID       string `json:"id"`
+	Text     string `json:"text"`
+	Severity string `json:"severity"`
+}
+
 // PortalService handles authorized transport requests and journals rejected portal lines.
 type PortalService interface {
 	HandlePortal(ctx context.Context, req ControlRequest) ControlResponse
@@ -93,6 +112,8 @@ type ControlRequest struct {
 	Request     []byte             `json:"request,omitempty"`
 	FileSHA256  string             `json:"file_sha256,omitempty"`
 	TraceID     string             `json:"trace_id,omitempty"`
+	RequestID   string             `json:"request_id,omitempty"`
+	Answers     []ClarifyAnswer    `json:"answers,omitempty"`
 	Peer        PeerIdentity       `json:"-"`
 }
 
@@ -118,6 +139,9 @@ type ControlResponse struct {
 	TraceID string              `json:"trace_id,omitempty"`
 	Result  *PortalResult       `json:"result,omitempty"`
 	Attempt *AttemptRunResponse `json:"attempt,omitempty"`
+	// Round is the answered round, or the round of the listed questions.
+	Round     int               `json:"round,omitempty"`
+	Questions []ClarifyQuestion `json:"questions,omitempty"`
 }
 
 // PortalResult holds the acknowledged values for a successful portal operation.
@@ -145,6 +169,8 @@ type controlFields struct {
 	Request     jsontext.Value `json:"request"`
 	FileSHA256  jsontext.Value `json:"file_sha256"`
 	TraceID     jsontext.Value `json:"trace_id"`
+	RequestID   jsontext.Value `json:"request_id"`
+	Answers     jsontext.Value `json:"answers"`
 }
 
 // DecodeControlRequest decodes one control object using the fields allowed for its operation.
@@ -156,6 +182,9 @@ func DecodeControlRequest(line []byte) (ControlRequest, bool) {
 	}
 	if fields.Op != ControlOpRequestSubmit &&
 		len(fields.RequestName)+len(fields.Request)+len(fields.FileSHA256)+len(fields.TraceID) != 0 {
+		return ControlRequest{}, false
+	}
+	if fields.Op != ControlOpRequestClarify && len(fields.RequestID)+len(fields.Answers) != 0 {
 		return ControlRequest{}, false
 	}
 	if fields.Op == ControlOpAttemptRun {
@@ -175,6 +204,8 @@ func DecodeControlRequest(line []byte) (ControlRequest, bool) {
 		return decodePortalGrantRevoke(fields)
 	case ControlOpRequestSubmit:
 		return decodeRequestSubmit(fields)
+	case ControlOpRequestClarify:
+		return decodeRequestClarify(fields)
 	default:
 		return ControlRequest{}, false
 	}
@@ -212,10 +243,32 @@ func decodeRequestSubmit(fields controlFields) (ControlRequest, bool) {
 	return req, true
 }
 
+// decodeRequestClarify checks the frame shape only. RunController.Clarify checks and journals the values.
+func decodeRequestClarify(fields controlFields) (ControlRequest, bool) {
+	req := ControlRequest{Version: fields.Version, Op: fields.Op}
+	if len(fields.InstanceID)+len(fields.Portal)+len(fields.GrantID)+len(fields.Path)+len(fields.TTLSeconds) != 0 ||
+		len(fields.RequestID) == 0 || jsonv2.Unmarshal(fields.RequestID, &req.RequestID) != nil {
+		return ControlRequest{}, false
+	}
+	if len(fields.Answers) != 0 &&
+		jsonv2.Unmarshal(fields.Answers, &req.Answers, jsonv2.RejectUnknownMembers(true)) != nil {
+		return ControlRequest{}, false
+	}
+	if len(req.Answers) > maxClarifyAnswers {
+		return ControlRequest{}, false
+	}
+	if len(req.Answers) == 0 {
+		req.Answers = nil
+	}
+	return req, true
+}
+
+const requestFileSuffix = ".md"
+
 // ValidRequestFileName accepts one request file name without path separators.
 func ValidRequestFileName(name string) bool {
 	return name != "" && len(name) <= 128 && !strings.ContainsAny(name, "/\\") &&
-		strings.HasSuffix(name, ".md")
+		strings.HasSuffix(name, requestFileSuffix)
 }
 
 func validRequestDigest(raw string) bool {

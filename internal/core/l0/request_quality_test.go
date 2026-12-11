@@ -571,7 +571,7 @@ func qualityIssuesFromRecorded(recorded []recordedQualityIssue) []schemas.Reques
 }
 
 func TestClarificationQuestionTextBounded(t *testing.T) {
-	long := strings.Repeat("a", maxClarificationQuestionBytes-1) + "\U0001F600"
+	long := strings.Repeat("a", MaxClarificationQuestionBytes-1) + "\U0001F600"
 	tests := []struct {
 		name       string
 		suggestion string
@@ -581,14 +581,14 @@ func TestClarificationQuestionTextBounded(t *testing.T) {
 		{"nul and newline", "a\x00b\r\nc", "a�b��c"},
 		{"supplementary plane", "fix \U0001F600 now", "fix \U0001F600 now"},
 		{"invalid utf-8", "bad \xff byte", "bad � byte"},
-		{"cut on a rune boundary", long, strings.Repeat("a", maxClarificationQuestionBytes-1)},
+		{"cut on a rune boundary", long, strings.Repeat("a", MaxClarificationQuestionBytes-1)},
 		{
-			"bound plus one byte", strings.Repeat("b", maxClarificationQuestionBytes+1),
-			strings.Repeat("b", maxClarificationQuestionBytes),
+			"bound plus one byte", strings.Repeat("b", MaxClarificationQuestionBytes+1),
+			strings.Repeat("b", MaxClarificationQuestionBytes),
 		},
 		{
-			"replacement before the cut", strings.Repeat("c", maxClarificationQuestionBytes-2) + "\x07d",
-			strings.Repeat("c", maxClarificationQuestionBytes-2),
+			"replacement before the cut", strings.Repeat("c", MaxClarificationQuestionBytes-2) + "\x07d",
+			strings.Repeat("c", MaxClarificationQuestionBytes-2),
 		},
 	}
 	for _, test := range tests {
@@ -604,7 +604,7 @@ func TestClarificationQuestionTextBounded(t *testing.T) {
 			if text != test.want {
 				t.Fatalf("text = %q, want %q", text, test.want)
 			}
-			if !utf8.ValidString(text) || len(text) > maxClarificationQuestionBytes ||
+			if !utf8.ValidString(text) || len(text) > MaxClarificationQuestionBytes ||
 				strings.IndexFunc(text, unicode.IsControl) >= 0 {
 				t.Fatalf("text %q is not bounded, valid UTF-8 without control characters", text)
 			}

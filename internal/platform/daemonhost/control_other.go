@@ -53,6 +53,11 @@ func (c *Client) RequestSubmit(_ context.Context, _ daemon.ControlRequest) (daem
 	return daemon.ControlResponse{}, ErrUnsupportedProfile
 }
 
+// RequestClarify refuses non-Linux targets with ErrUnsupportedProfile.
+func (c *Client) RequestClarify(_ context.Context, _ daemon.ControlRequest) (daemon.ControlResponse, error) {
+	return daemon.ControlResponse{}, ErrUnsupportedProfile
+}
+
 // RunAttempt refuses non-Linux targets with ErrUnsupportedProfile.
 func (c *Client) RunAttempt(_ context.Context, _ daemon.AttemptRunRequest) (daemon.ControlResponse, error) {
 	return daemon.ControlResponse{}, ErrUnsupportedProfile

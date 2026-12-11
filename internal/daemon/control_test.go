@@ -274,3 +274,58 @@ func TestDecodeAttemptRunCallSite(t *testing.T) {
 		})
 	}
 }
+
+func TestDecodeRequestClarify(t *testing.T) {
+	const answer = `{"v":1,"op":"request.clarify","request_id":"request-12345678",` +
+		`"answers":[{"question_id":"q1-1","text":"Use src/parser.go."}]}`
+	valid := []struct {
+		line string
+		want ControlRequest
+	}{
+		{answer, ControlRequest{
+			Version: 1, Op: ControlOpRequestClarify, RequestID: "request-12345678",
+			Answers: []ClarifyAnswer{{QuestionID: "q1-1", Text: "Use src/parser.go."}},
+		}},
+		{`{"v":1,"op":"request.clarify","request_id":"request-12345678"}`, ControlRequest{
+			Version: 1, Op: ControlOpRequestClarify, RequestID: "request-12345678",
+		}},
+		{`{"v":1,"op":"request.clarify","request_id":""}`, ControlRequest{Version: 1, Op: ControlOpRequestClarify}},
+		{`{"v":1,"op":"request.clarify","request_id":"../x"}`, ControlRequest{
+			Version: 1, Op: ControlOpRequestClarify, RequestID: "../x",
+		}},
+		{strings.Replace(answer, `}]}`, `},{"question_id":"q1-1","text":"again"}]}`, 1), ControlRequest{
+			Version: 1, Op: ControlOpRequestClarify, RequestID: "request-12345678",
+			Answers: []ClarifyAnswer{
+				{QuestionID: "q1-1", Text: "Use src/parser.go."}, {QuestionID: "q1-1", Text: "again"},
+			},
+		}},
+	}
+	for _, tc := range valid {
+		if got, ok := DecodeControlRequest([]byte(tc.line)); !ok || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("decode %s: got %+v, %t, want %+v", tc.line, got, ok, tc.want)
+		}
+	}
+	six := strings.Repeat(`{"question_id":"q1-1","text":"a"},`, maxClarifyAnswers) + `{"question_id":"q1-1","text":"a"}`
+	invalid := map[string]string{
+		"unknown member":         strings.TrimSuffix(answer, "}") + `,"round":1}`,
+		"unknown answer member":  strings.Replace(answer, `"text"`, `"round":1,"text"`, 1),
+		"portal member":          strings.TrimSuffix(answer, "}") + `,"portal":"docs"}`,
+		"trace member":           strings.TrimSuffix(answer, "}") + `,"trace_id":"t"}`,
+		"mistyped request id":    strings.Replace(answer, `"request-12345678"`, `12`, 1),
+		"mistyped answers":       `{"v":1,"op":"request.clarify","request_id":"r","answers":"a"}`,
+		"mistyped answer text":   strings.Replace(answer, `"Use src/parser.go."`, `7`, 1),
+		"absent request id":      `{"v":1,"op":"request.clarify","answers":[]}`,
+		"sixth answer":           `{"v":1,"op":"request.clarify","request_id":"r","answers":[` + six + `]}`,
+		"request id on status":   `{"v":1,"op":"status","request_id":"r"}`,
+		"answers on status":      `{"v":1,"op":"status","answers":null}`,
+		"request id on submit":   `{"v":1,"op":"request.submit","request_id":"r"}`,
+		"answers on attempt run": `{"v":1,"op":"attempt.run","answers":[],"attempt":{}}`,
+	}
+	for name, line := range invalid {
+		t.Run(name, func(t *testing.T) {
+			if req, ok := DecodeControlRequest([]byte(line)); ok {
+				t.Errorf("accepted invalid request %+v", req)
+			}
+		})
+	}
+}

@@ -3,11 +3,15 @@ package platform
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 var (
@@ -17,6 +21,8 @@ var (
 	ErrRequestInputInvalid = errors.New("request_input_invalid")
 	// ErrRequestFileTooLarge reports an input or publication over the configured byte bound.
 	ErrRequestFileTooLarge = errors.New("request_file_too_large")
+	// ErrRequestChanged reports a request file whose digest differs from the expected one.
+	ErrRequestChanged = errors.New("request_changed")
 )
 
 const (
@@ -78,6 +84,44 @@ func WriteRequestFileNoReplace(root *os.Root, name string, data []byte) error {
 		return ErrRequestInputInvalid
 	}
 	return root.Remove(temp)
+}
+
+// ReplaceRequestFile replaces one regular request file atomically when its current digest equals expected.
+// The new bytes go to a temporary file in the same root, which is renamed over the name.
+func ReplaceRequestFile(ctx context.Context, root *os.Root, name string, data []byte, expected leaf.Digest) error {
+	if len(data) > schemas.MaxDocumentBytes {
+		return ErrRequestFileTooLarge
+	}
+	if _, ok := (&rootFiles{}).components(name); !ok {
+		return ErrRequestInputInvalid
+	}
+	current, err := ReadBoundedRequestFile(ctx, root, name, schemas.MaxDocumentBytes)
+	if err != nil {
+		return ErrRequestInputInvalid
+	}
+	sum := sha256.Sum256(current)
+	if leaf.Digest(hex.EncodeToString(sum[:])) != expected {
+		return ErrRequestChanged
+	}
+	temp, err := requestTempName()
+	if err != nil {
+		return ErrRequestInputInvalid
+	}
+	file, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, requestFileMode)
+	if err != nil {
+		return ErrRequestInputInvalid
+	}
+	writeErr := writeAndSync(file, data)
+	closeErr := file.Close()
+	if writeErr != nil || closeErr != nil {
+		_ = root.Remove(temp)
+		return ErrRequestInputInvalid
+	}
+	if err = root.Rename(temp, name); err != nil {
+		_ = root.Remove(temp)
+		return ErrRequestInputInvalid
+	}
+	return nil
 }
 
 func writeAndSync(file *os.File, data []byte) error {

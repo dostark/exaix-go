@@ -42,8 +42,9 @@ const (
 	minStructuredItems    = 2
 
 	// MaxClarificationQuestions is the most questions that one held revision asks.
-	MaxClarificationQuestions     = 5
-	maxClarificationQuestionBytes = 512
+	MaxClarificationQuestions = 5
+	// MaxClarificationQuestionBytes bounds the text of one question after control characters are replaced.
+	MaxClarificationQuestionBytes = 512
 	clarificationFallbackQuestion = "Describe the change you expect, the files or components it touches, " +
 		"and how to check the result."
 	clarificationQuestionPrefix = "q"
@@ -244,7 +245,7 @@ func severityRank(severity schemas.RequestQualityIssueSeverity) int {
 
 // ClarificationQuestions builds the one to five questions of a held revision from the assessment issues: blocker,
 // then major, then minor, then issue order. The text is the issue suggestion, or its description when the suggestion
-// is empty, with every control character replaced by U+FFFD and then cut at maxClarificationQuestionBytes on a rune
+// is empty, with every control character replaced by U+FFFD and then cut at MaxClarificationQuestionBytes on a rune
 // boundary. An issue whose text is empty after trimming gives no question. When no issue gives one, the round asks
 // the fallback question. IDs are q<round>-<n>.
 func ClarificationQuestions(a schemas.RequestQualityAssessment, round int) []ClarificationQuestion {
@@ -290,10 +291,10 @@ func boundedQuestionText(text string) string {
 		}
 		return r
 	}, strings.ToValidUTF8(text, string(utf8.RuneError)))
-	if len(text) <= maxClarificationQuestionBytes {
+	if len(text) <= MaxClarificationQuestionBytes {
 		return text
 	}
-	cut := maxClarificationQuestionBytes
+	cut := MaxClarificationQuestionBytes
 	for cut > 0 && !utf8.RuneStart(text[cut]) {
 		cut--
 	}
