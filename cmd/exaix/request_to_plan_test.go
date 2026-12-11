@@ -115,14 +115,18 @@ func writePlanBlueprint(t *testing.T, root, role string) {
 	}
 }
 
-func (d planDaemon) createRequest(t *testing.T, body, role string) requestCreateOutput {
+// createRequest runs request create with the body and role, and with any extra flags.
+func (d planDaemon) createRequest(t *testing.T, body, role string, extra ...string) requestCreateOutput {
 	t.Helper()
 	input := filepath.Join(d.root, "request-input.md")
 	if err := os.WriteFile(input, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got := runExactl(t, d.binary, "request", "create", "--config", d.config,
-		"--file", input, "--agent", role, "-o", "json")
+	args := append([]string{
+		"request", "create", "--config", d.config,
+		"--file", input, "--agent", role, "-o", "json",
+	}, extra...)
+	got := runExactl(t, d.binary, args...)
 	if got.code != wantOK {
 		t.Fatalf("request create = %+v", got)
 	}

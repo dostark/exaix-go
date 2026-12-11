@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -195,4 +196,109 @@ func checkClarificationRoundsOptIn(t *testing.T) {
 	}
 	d.waitEvent(t, l1.ActionRequestClarificationExhausted)
 	d.assertNoRun(t, held.TraceID)
+}
+
+// gateModeTrace fixes the request ID request-33333333, which names the intake call site of the fixture.
+const gateModeTrace = "33333333-3333-4333-8333-333333333333"
+
+// TestRealConfigGateModes proves that the model assessment reaches the gate through the real config of a
+// built daemon and the recorded mock provider: in hybrid mode it decides a borderline request, and in llm
+// mode an assessment that is not valid holds the request.
+func TestRealConfigGateModes(t *testing.T) {
+	t.Run("hybrid", checkHybridModelDecides)
+	t.Run("llm", checkLLMHoldsInvalidAssessment)
+}
+
+// startModeDaemon starts a daemon with the recorded mock and the gate in mode. A non-empty response is
+// recorded as the assessment of the intake call site of gateModeTrace.
+func startModeDaemon(t *testing.T, mode, response string) planDaemon {
+	t.Helper()
+	t.Setenv(l0.EnvLLMProvider, string(leaf.ProviderMock))
+	root := shortTempDir(t)
+	mock := "strategy = \"recorded\""
+	if response != "" {
+		writeIntakeFixture(t, filepath.Join(root, "fixtures"), response)
+		mock += "\nfixtures_dir = \"fixtures\""
+	}
+	config := strings.Replace(planDaemonConfig(planTestImage), "strategy = \"pattern\"", mock, 1)
+	gate := "[quality_gate]\nenabled = true\nmode = \"" + mode + "\""
+	config = strings.Replace(config, "[quality_gate]\nenabled = false", gate, 1)
+	return startPlanDaemonConfig(t, root, config)
+}
+
+func writeIntakeFixture(t *testing.T, dir, response string) {
+	t.Helper()
+	fixture, err := json.Marshal(map[string]any{
+		"promptHash": "0000000000000000", "promptPreview": "recorded intake assessment",
+		"response": response, "model": "recorded-model", "tokens": map[string]int{"input": 1, "output": 1},
+		"recordedAt": "2026-12-11T00:00:00.000Z",
+		"callSite":   map[string]any{"scenarioId": "request-" + gateModeTrace[:8], "stepId": "intake", "callIndex": 0},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, "intake.json"), fixture, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func checkHybridModelDecides(t *testing.T) {
+	defaults, err := schemas.DecodeConfig([]byte("[system]\n"), schemas.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	heuristic := l0.AssessHeuristic(enrichmentBandBody, defaults.QualityGate.Thresholds)
+	if outcome, decideErr := l0.GateDecision(heuristic, defaults.QualityGate); decideErr != nil ||
+		outcome != l0.GateEnrich {
+		t.Fatalf("heuristic outcome %s (score %d): %v", outcome, heuristic.Score, decideErr)
+	}
+	const modelScore = 80
+	d := startModeDaemon(t, "hybrid", fmt.Sprintf(
+		`{"score":%d,"level":"good","issues":[],"recommendation":"proceed"}`, modelScore))
+	defer d.stop()
+	admitted := d.createRequest(t, enrichmentBandBody, leaf.DefaultAgentRole, "--trace-id", gateModeTrace)
+	d.waitPlanned(t)
+	var assessed struct {
+		Mode  string `json:"mode"`
+		Score int    `json:"score"`
+	}
+	row := gateRow(t, d, daemon.EventRequestQualityAssessed)
+	if err = json.Unmarshal([]byte(row.Payload), &assessed); err != nil ||
+		assessed.Mode != "hybrid" || assessed.Score != modelScore {
+		t.Fatalf("assessment %+v: %v", assessed, err)
+	}
+	if countRows(t, d, daemon.EventRequestQualityEnriched) != 0 ||
+		countRows(t, d, daemon.EventRequestQualityGateFailed) != 0 ||
+		countRows(t, d, daemon.EventFactoryIngressAdmitted) != 1 {
+		t.Fatal("the model assessment did not decide the request")
+	}
+	assertStoredScore(t, d, admitted.TraceID, modelScore)
+}
+
+func checkLLMHoldsInvalidAssessment(t *testing.T) {
+	d := startModeDaemon(t, "llm", "")
+	defer d.stop()
+	held := d.createRequest(t, enrichmentBandBody, leaf.DefaultAgentRole, "--trace-id", gateModeTrace)
+	d.waitEvent(t, l1.ActionRequestClarificationRequested)
+	var failed struct{ Reason, Cause string }
+	row := gateRow(t, d, daemon.EventRequestQualityGateFailed)
+	if err := json.Unmarshal([]byte(row.Payload), &failed); err != nil ||
+		failed.Reason != "assessment_unavailable" || failed.Cause != "response_invalid" {
+		t.Fatalf("gate failure %+v: %v", failed, err)
+	}
+	d.assertNoRun(t, held.TraceID)
+}
+
+func gateRow(t *testing.T, d planDaemon, action string) daemonActivityRow {
+	t.Helper()
+	for _, row := range readDaemonActivityRows(t, d.journal) {
+		if row.ActionType == action {
+			return row
+		}
+	}
+	t.Fatalf("no %s row", action)
+	return daemonActivityRow{}
 }
