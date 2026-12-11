@@ -1,10 +1,10 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -37,6 +37,7 @@ const (
 	causeResponseInvalid        = "response_invalid"
 	causeProviderError          = "provider_error"
 	intakeCallSiteStep          = "intake"
+	slotRequestEnriched         = "enriched"
 	intakeEnrichmentCallIndex   = 1
 )
 
@@ -448,28 +449,48 @@ func (c *RunController) recordAssessment(
 	return tx.AppendInputs(rows)
 }
 
-// publishQuality reuses the recorded assessment time if a previous admission rolled back.
-// PublishRunContent verifies that all other assessment bytes still match the immutable slot.
+// storedIntake returns the request slots that an earlier attempt of the same request revision published.
+// A nil result means the gate must screen the request.
+func storedIntake(ctx context.Context, run *l1.RunDirectory, requestJSON []byte) (*screenedIntake, error) {
+	ingress, found, err := readRequestSlot(ctx, run, "ingress")
+	if err != nil || !found || !bytes.Equal(ingress, requestJSON) {
+		return nil, err
+	}
+	raw, found, err := readRequestSlot(ctx, run, "quality")
+	if err != nil || !found {
+		return nil, err
+	}
+	quality, err := schemas.DecodeRequestQualityAssessment(raw)
+	if err != nil {
+		return nil, err
+	}
+	enriched, _, err := readRequestSlot(ctx, run, slotRequestEnriched)
+	if err != nil {
+		return nil, err
+	}
+	return &screenedIntake{Quality: quality, Enrichment: string(enriched)}, nil
+}
+
+func readRequestSlot(
+	ctx context.Context, run *l1.RunDirectory, name string,
+) (raw []byte, found bool, err error) {
+	slot, err := l1.NewRunSlot(l1.RunSlotRequest, name)
+	if err != nil {
+		return nil, false, err
+	}
+	raw, err = run.ReadRunContent(ctx, slot)
+	if cause, ok := errors.AsType[*l1.RunDirectoryError](err); ok && cause.Category == l1.RunErrorMissing {
+		return nil, false, nil
+	}
+	return raw, err == nil, err
+}
+
 func publishQuality(ctx context.Context, run *l1.RunDirectory, assessment schemas.RequestQualityAssessment) error {
 	slot, err := l1.NewRunSlot(l1.RunSlotRequest, "quality")
 	if err != nil {
 		return err
 	}
-	raw, err := run.ReadRunContent(ctx, slot)
-	if err == nil {
-		var saved struct {
-			Metadata struct {
-				AssessedAt string `json:"assessedAt"`
-			} `json:"metadata"`
-		}
-		if decodeErr := json.Unmarshal(raw, &saved); decodeErr != nil {
-			return decodeErr
-		}
-		assessment.Metadata.AssessedAt = saved.Metadata.AssessedAt
-	} else if cause, ok := errors.AsType[*l1.RunDirectoryError](err); !ok || cause.Category != l1.RunErrorMissing {
-		return err
-	}
-	raw, err = schemas.EncodeRequestQualityAssessment(assessment)
+	raw, err := schemas.EncodeRequestQualityAssessment(assessment)
 	if err != nil {
 		return err
 	}

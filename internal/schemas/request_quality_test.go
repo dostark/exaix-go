@@ -19,13 +19,12 @@ func TestEncodeRequestQualityAssessmentRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	val, err := decodeStructuredBytes(raw, DefaultLimits())
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := decodeRequestQualityAssessmentValue(val, nil)
+	got, err := DecodeRequestQualityAssessment(raw)
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("round trip = %+v, %v", got, err)
+	}
+	if _, err = DecodeRequestQualityAssessment([]byte(`{"score":70}`)); err == nil {
+		t.Fatal("an assessment without level, issues, recommendation and metadata was decoded")
 	}
 	again, err := EncodeRequestQualityAssessment(got)
 	if err != nil || !bytes.Equal(again, raw) {

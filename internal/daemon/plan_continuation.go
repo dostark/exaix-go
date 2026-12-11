@@ -611,7 +611,7 @@ func (c *PlanContinuation) runEnrichment(ctx context.Context, runID leaf.RunID) 
 	if err != nil {
 		return ""
 	}
-	slot, err := l1.NewRunSlot(l1.RunSlotRequest, "enriched")
+	slot, err := l1.NewRunSlot(l1.RunSlotRequest, slotRequestEnriched)
 	if err != nil {
 		return ""
 	}

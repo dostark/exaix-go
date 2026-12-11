@@ -155,6 +155,16 @@ func decodeRequestQualityMetadataValue(val Value, base Path) (RequestQualityMeta
 	return out, nil
 }
 
+// DecodeRequestQualityAssessment decodes the stored bytes of one assessment, as
+// EncodeRequestQualityAssessment emits them.
+func DecodeRequestQualityAssessment(raw []byte) (RequestQualityAssessment, error) {
+	val, err := DecodeJSON(raw, DefaultLimits())
+	if err != nil {
+		return RequestQualityAssessment{}, err
+	}
+	return decodeRequestQualityAssessmentValue(val, nil)
+}
+
 func decodeRequestQualityAssessmentValue(val Value, base Path) (RequestQualityAssessment, error) {
 	known := []string{keyScore, keyLevel, keyIssues, keyRecommendation, keyEnrichedBody, keyMetadata}
 	kept, issues := decodeObjectKeys(val, known, UnknownKeysStrip, base)

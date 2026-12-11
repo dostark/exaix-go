@@ -283,19 +283,39 @@ func (c *RunController) admitFile(ctx context.Context, name string, raw []byte) 
 	var screened *screenedIntake
 	if c.cfg.Gate != nil {
 		var proceed bool
-		screened, proceed, err = c.screenIntake(ctx, IntakeRequest{
-			RequestID: admitted.FactoryRequest.RequestID, TraceID: string(admitted.RunID),
-			Body: parsed.Body, FileSHA256: facts.FileSHA256,
-		}, name, parsed.Warnings)
-		if err != nil {
-			c.logRefused(admitted.RunID, reasonStateUnavailable)
-			return
-		}
-		if !proceed {
+		if screened, proceed = c.reuseOrScreen(ctx, admitted, parsed, name); !proceed {
 			return
 		}
 	}
 	c.admitScreened(ctx, admitted, parsed, name, screened)
+}
+
+// reuseOrScreen returns the stored slots of an attempt whose admission rolled back, or screens the request.
+func (c *RunController) reuseOrScreen(
+	ctx context.Context, admitted l0.AdmittedRun, parsed l0.ParsedRequestFile, name string,
+) (*screenedIntake, bool) {
+	run, err := c.cfg.Runs(admitted.RunID)
+	if err != nil {
+		c.logRefused(admitted.RunID, "run_store_unavailable")
+		return nil, false
+	}
+	stored, err := storedIntake(ctx, run, admitted.RequestJSON)
+	if err != nil {
+		c.logRefused(admitted.RunID, "run_publish_failed")
+		return nil, false
+	}
+	if stored != nil {
+		return stored, true
+	}
+	screened, proceed, err := c.screenIntake(ctx, IntakeRequest{
+		RequestID: admitted.FactoryRequest.RequestID, TraceID: string(admitted.RunID),
+		Body: parsed.Body, FileSHA256: admitted.FileSHA256,
+	}, name, parsed.Warnings)
+	if err != nil {
+		c.logRefused(admitted.RunID, reasonStateUnavailable)
+		return nil, false
+	}
+	return screened, proceed
 }
 
 func (c *RunController) admitScreened(
@@ -351,7 +371,7 @@ func (c *RunController) publish(
 	if screened.Enrichment == "" {
 		return nil
 	}
-	enrichedSlot, err := l1.NewRunSlot(l1.RunSlotRequest, "enriched")
+	enrichedSlot, err := l1.NewRunSlot(l1.RunSlotRequest, slotRequestEnriched)
 	if err != nil {
 		return err
 	}

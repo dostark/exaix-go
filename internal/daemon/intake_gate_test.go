@@ -337,6 +337,71 @@ func TestIntakeRetriesAfterAdmissionRollback(t *testing.T) {
 	})
 }
 
+func TestIntakeRetryReusesStoredEnrichment(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newIntakeFixture()
+		firstText := "Update the API endpoint and verify the JSON response for every order."
+		provider := &gateProvider{replies: map[string]string{daemon.AttemptTaskEnrichment: firstText}}
+		f.provider = provider
+		f.journal.failAdmission = errors.New("admission commit failed")
+		f.detect(t, technicalBody)
+		firstCalls := len(provider.recordedCalls())
+		if firstCalls == 0 || len(f.journal.events) != 0 {
+			t.Fatalf("first attempt: %d calls, %d events", firstCalls, len(f.journal.events))
+		}
+		f.journal.failAdmission = nil
+		f.clockOffset = time.Second
+		provider.mu.Lock()
+		provider.replies[daemon.AttemptTaskEnrichment] = "A different enrichment of the same request."
+		provider.mu.Unlock()
+		rows := f.detect(t, technicalBody)
+		if len(f.journal.events) != 1 {
+			t.Fatalf("retry did not admit the run: %v %s", gateActions(rows), f.logs.String())
+		}
+		if calls := len(provider.recordedCalls()); calls != firstCalls {
+			t.Fatalf("retry called the provider again: %d calls after %d", calls, firstCalls)
+		}
+		if slices.ContainsFunc(rows, func(row l1.JournalInput) bool {
+			return row.ActionType == daemon.EventRequestQualityAssessed ||
+				row.ActionType == daemon.EventRequestQualityEnriched
+		}) {
+			t.Fatalf("retry wrote new assessment rows: %v", gateActions(rows))
+		}
+		assertEnrichmentSlots(t, f.store, technicalBody+"\n", firstText)
+	})
+}
+
+func TestIntakeRetryRefusesUndecodableQuality(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newIntakeFixture()
+		f.journal.failAdmission = errors.New("admission commit failed")
+		f.detect(t, clearBody)
+		for name := range f.store.files {
+			if strings.Contains(name, "quality") {
+				delete(f.store.files, name)
+			}
+		}
+		run, err := l1.NewRunDirectory(planningTraceID, f.store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slot, err := l1.NewRunSlot(l1.RunSlotRequest, "quality")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = run.PublishRunContent(t.Context(), slot, []byte(`{"score":70}`)); err != nil {
+			t.Fatal(err)
+		}
+		f.journal.failAdmission = nil
+		rows := f.detect(t, clearBody)
+		if len(f.journal.events) != 0 || len(rows) != 0 ||
+			!strings.Contains(f.logs.String(), `"reason":"run_publish_failed"`) {
+			t.Fatalf("undecodable stored assessment: rows %v, %d events, logs %s",
+				gateActions(rows), len(f.journal.events), f.logs.String())
+		}
+	})
+}
+
 func TestHybridUsesModelAssessment(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newIntakeFixture()
