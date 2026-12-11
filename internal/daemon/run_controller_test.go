@@ -175,8 +175,10 @@ func (tx *admissionTx) IngressAdmitted(ingressKey string) (bool, error) {
 	return tx.journal.admitted[ingressKey], nil
 }
 
-// RequestClarification folds the committed and pending clarification rows of one request.
-func (tx *admissionTx) RequestClarification(requestID leaf.RequestID) (l1.RequestClarificationState, error) {
+// RequestClarification folds the committed and pending clarification rows of one request trace.
+func (tx *admissionTx) RequestClarification(
+	requestID leaf.RequestID, traceID leaf.RunID,
+) (l1.RequestClarificationState, error) {
 	tx.journal.mu.Lock()
 	defer tx.journal.mu.Unlock()
 	rows := []l1.ClarificationRow{}
@@ -190,7 +192,8 @@ func (tx *admissionTx) RequestClarification(requestID leaf.RequestID) (l1.Reques
 		var key struct {
 			RequestID leaf.RequestID `json:"request_id"`
 		}
-		if json.Unmarshal(input.Payload, &key) == nil && key.RequestID == requestID {
+		if input.TraceID == string(traceID) && json.Unmarshal(input.Payload, &key) == nil &&
+			key.RequestID == requestID {
 			rows = append(rows, l1.ClarificationRow{ActionType: input.ActionType, Payload: input.Payload})
 		}
 	}

@@ -17,7 +17,11 @@ import (
 	"github.com/dostark/exaix-go/internal/leaf"
 )
 
-const clarifyOwnerUID = 1000
+const (
+	clarifyOwnerUID = 1000
+	otherRequestID  = "request-87654321"
+	requestSuffix   = ".md"
+)
 
 // clarifyFiles is a mutable request store that also replaces files by digest.
 type clarifyFiles struct {
@@ -33,6 +37,13 @@ func (f *clarifyFiles) set(data []byte) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.files[gateFile] = bytes.Clone(data)
+}
+
+// putOther writes a second request, never assessed, under the name request-87654321.
+func (f *clarifyFiles) putOther() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.files[otherRequestID+requestSuffix] = []byte(controllerRequest)
 }
 
 func (f *clarifyFiles) remove() {
@@ -114,9 +125,14 @@ func clarifyRefusals() []clarifyRefusal {
 		return daemon.ControlRequest{RequestID: gateRequestID, Answers: answers}
 	}
 	return append(refusals,
-		clarifyRefusal{name: "not held", reason: "not_held", req: daemon.ControlRequest{
-			RequestID: "request-87654321", Answers: answer("q1-1", "x"),
-		}},
+		clarifyRefusal{
+			name: "not held", reason: "not_held", setup: func(f *intakeFixture) { f.files.putOther() },
+			req: daemon.ControlRequest{RequestID: otherRequestID, Answers: answer("q1-1", "x")},
+		},
+		clarifyRefusal{
+			name: "unparseable file", reason: "request_missing", req: held(answer("q1-1", "x")),
+			setup: func(f *intakeFixture) { f.files.set([]byte("no front matter\n")) },
+		},
 		clarifyRefusal{name: "unknown question", reason: "unknown_question", req: held(answer("q9-9", "x"))},
 		clarifyRefusal{name: "oversized answer", reason: "answer_invalid", req: held(answer("q1-1", long))},
 		clarifyRefusal{name: "multi-line answer", reason: "answer_invalid", req: held(answer("q1-1", "a\nb"))},
@@ -232,7 +248,8 @@ func TestClarifyListsOpenQuestions(t *testing.T) {
 			t.Fatalf("listing wrote rows %v or the file", gateActions(rows))
 		}
 		f.logs.Reset()
-		resp, rows = f.clarify(t, daemon.ControlRequest{RequestID: "request-87654321"})
+		f.files.putOther()
+		resp, rows = f.clarify(t, daemon.ControlRequest{RequestID: otherRequestID})
 		if resp.OK || resp.Reason != "not_held" || len(rows) != 0 {
 			t.Fatalf("not held listing %+v rows %v", resp, gateActions(rows))
 		}

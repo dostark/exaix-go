@@ -38,7 +38,7 @@ type FactoryJournalEntry struct {
 type JournalTx interface {
 	RunEvents(runID leaf.RunID) ([]schemas.FactoryEvent, error)
 	IngressAdmitted(ingressKey string) (bool, error)
-	RequestClarification(requestID leaf.RequestID) (RequestClarificationState, error)
+	RequestClarification(requestID leaf.RequestID, traceID leaf.RunID) (RequestClarificationState, error)
 	AppendInputs(inputs []JournalInput) error
 	AppendFactoryEvents(runID leaf.RunID, entries []FactoryJournalEntry) error
 }

@@ -78,7 +78,7 @@ func BuildAdmittedRun(parsed ParsedRequestFile, facts LocalIngressFacts) (Admitt
 		}
 		return AdmittedRun{}, &AdmitError{Reason: AdmitReasonFlowUnsupported}
 	}
-	runID, traceErr := admittedRunID(parsed.Frontmatter.TraceID)
+	runID, traceErr := AdmittedRunID(parsed.Frontmatter.TraceID)
 	if traceErr != nil {
 		return AdmittedRun{}, traceErr
 	}
@@ -192,9 +192,9 @@ func admittedRepository(portal *PortalTarget) schemas.RunRepository {
 	return schemas.RunRepository{ID: repositoryID, BaseRef: baseRef, BaseSHA: nullOID}
 }
 
-// admittedRunID returns the lowercase UUID run ID of a watched request trace.
+// AdmittedRunID returns the lowercase UUID run ID of a watched request trace.
 // A trace with surrounding space or that is not a UUID is refused before any run object is built.
-func admittedRunID(traceID string) (leaf.RunID, error) {
+func AdmittedRunID(traceID string) (leaf.RunID, error) {
 	trimmed := strings.TrimSpace(traceID)
 	if trimmed == "" {
 		return "", &AdmitError{Reason: AdmitReasonMissingTraceID}

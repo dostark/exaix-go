@@ -271,7 +271,7 @@ func readIntakeState(tx l1.JournalTx, in IntakeRequest) (intakeState, error) {
 	if err != nil || len(events) > 0 {
 		return intakeState{admitted: len(events) > 0}, err
 	}
-	state, err := tx.RequestClarification(in.RequestID)
+	state, err := tx.RequestClarification(in.RequestID, leaf.RunID(in.TraceID))
 	return intakeState{clarification: state}, err
 }
 

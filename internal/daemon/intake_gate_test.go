@@ -909,6 +909,37 @@ func TestClarificationRoundLimit(t *testing.T) {
 	})
 }
 
+func TestReusedRequestNameStartsAtRoundOne(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := heldFixture(t)
+		f.cfg.MaxClarificationRounds = 1
+		if resp, _ := f.clarify(t, daemon.ControlRequest{
+			RequestID: gateRequestID, Answers: answer("q1-1", "How?"),
+		}); !resp.OK {
+			t.Fatalf("answer %+v", resp)
+		}
+		requireGateRows(t, f.redetect(t), "request.quality_assessed", l1.ActionRequestClarificationExhausted)
+		request := strings.Replace(controllerRequest, "Do it.", vagueBody, 1)
+		f.files.set([]byte(strings.Replace(request, planningTraceID, "22222222-2222-4222-8222-222222222222", 1)))
+		rows := f.redetect(t)
+		requireGateRows(t, rows, "request.quality_assessed", l1.ActionRequestClarificationRequested)
+		var record l1.RequestClarificationRecord
+		if err := json.Unmarshal(rows[1].Payload, &record); err != nil || record.Round != 1 ||
+			len(record.Questions) == 0 {
+			t.Fatalf("new request under a reused name %+v: %v", record, err)
+		}
+		resp, _ := f.clarify(t, daemon.ControlRequest{RequestID: gateRequestID})
+		if !resp.OK || resp.Round != 1 || len(resp.Questions) != len(record.Questions) {
+			t.Fatalf("listing of the new request %+v", resp)
+		}
+		if resp, _ = f.clarify(t, daemon.ControlRequest{
+			RequestID: gateRequestID, Answers: answer("q1-1", clearBody),
+		}); !resp.OK || resp.Round != 1 {
+			t.Fatalf("answer of the new request %+v", resp)
+		}
+	})
+}
+
 func TestAtMostFiveQuestionsPerRound(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newIntakeFixture()

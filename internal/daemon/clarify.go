@@ -122,10 +122,16 @@ func openRound(state l1.RequestClarificationState) bool {
 }
 
 func (c *RunController) listClarification(ctx context.Context, id leaf.RequestID) ControlResponse {
+	_, trace, found := c.readRequestTrace(ctx, string(id)+requestFileSuffix)
+	if !found {
+		return c.refuseClarify(ctx, true, string(id), clarifyRefusalRecord{
+			RequestID: id, Reason: clarifyReasonRequestMissing,
+		})
+	}
 	var state l1.RequestClarificationState
 	_, err := c.cfg.Journal.WithWriteTx(ctx, func(tx l1.JournalTx) error {
 		var readErr error
-		state, readErr = tx.RequestClarification(id)
+		state, readErr = tx.RequestClarification(id, trace)
 		return readErr
 	})
 	if err != nil {
@@ -188,29 +194,28 @@ func (c *RunController) answerClarification(
 	return ControlResponse{Version: ControlProtocolVersion, OK: true, Round: decision.round}
 }
 
-// decideAnswer reads the held state and the request file, then checks the answers in the documented order.
+// decideAnswer reads the request file and the held state of its trace, then checks the answers in the
+// documented order.
 func (c *RunController) decideAnswer(
 	ctx context.Context, tx l1.JournalTx, id leaf.RequestID, name string, answers []ClarifyAnswer,
 ) (clarifyDecision, error) {
-	state, err := tx.RequestClarification(id)
+	decision := clarifyDecision{traceID: string(id), refusal: clarifyRefusalRecord{RequestID: id}}
+	raw, trace, found := c.readRequestTrace(ctx, name)
+	if !found {
+		decision.refusal.Reason = clarifyReasonRequestMissing
+		return decision, nil
+	}
+	decision.traceID = string(trace)
+	state, err := tx.RequestClarification(id, trace)
 	if err != nil {
 		return clarifyDecision{}, err
 	}
-	decision := clarifyDecision{traceID: string(id), refusal: clarifyRefusalRecord{RequestID: id}}
 	if state.Outcome != l1.ClarificationHeld {
 		decision.refusal.Reason = clarifyReasonNotHeld
 		return decision, nil
 	}
 	decision.held, decision.round = state.Digest, state.Round
 	decision.refusal.FileSHA256, decision.refusal.Round = state.Digest, state.Round
-	raw, found := c.readHeldFile(ctx, name)
-	if !found {
-		decision.refusal.Reason = clarifyReasonRequestMissing
-		return decision, nil
-	}
-	if parsed, parseErr := l0.ParseRequestFile(string(raw)); parseErr == nil && parsed.Frontmatter.TraceID != "" {
-		decision.traceID = parsed.Frontmatter.TraceID
-	}
 	if reason := checkAnswers(state, answers); reason != "" {
 		decision.refusal.Reason = reason
 		return decision, nil
@@ -229,10 +234,21 @@ func (c *RunController) decideAnswer(
 	return decision, nil
 }
 
-// readHeldFile reports any read failure as a missing file: the held regular file is gone.
-func (c *RunController) readHeldFile(ctx context.Context, name string) ([]byte, bool) {
+// readRequestTrace reads the request file and the run ID of its trace. Any read failure means that the
+// held regular file is gone; a file that does not parse or names no valid trace has no clarification state.
+func (c *RunController) readRequestTrace(
+	ctx context.Context, name string,
+) (raw []byte, trace leaf.RunID, found bool) {
 	raw, err := c.cfg.Files.ReadRequestFile(ctx, name)
-	return raw, err == nil
+	if err != nil {
+		return nil, "", false
+	}
+	parsed, err := l0.ParseRequestFile(string(raw))
+	if err != nil {
+		return nil, "", false
+	}
+	trace, err = l0.AdmittedRunID(parsed.Frontmatter.TraceID)
+	return raw, trace, err == nil
 }
 
 // checkAnswers checks the question IDs, then the active round, then the answer bounds.

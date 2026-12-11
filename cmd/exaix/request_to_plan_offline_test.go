@@ -90,7 +90,7 @@ func (tx *offlineTx) IngressAdmitted(ingressKey string) (bool, error) {
 }
 
 // RequestClarification reports no clarification state: these tests run without the quality gate.
-func (*offlineTx) RequestClarification(leaf.RequestID) (l1.RequestClarificationState, error) {
+func (*offlineTx) RequestClarification(leaf.RequestID, leaf.RunID) (l1.RequestClarificationState, error) {
 	return l1.RequestClarificationState{}, nil
 }
 

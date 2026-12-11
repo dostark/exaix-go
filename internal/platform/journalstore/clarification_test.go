@@ -16,6 +16,7 @@ import (
 const (
 	clarifyRequest = leaf.RequestID("request-12345678")
 	clarifyOther   = leaf.RequestID("request-87654321")
+	clarifyTrace   = "trace-1"
 	digestA        = leaf.Digest("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 	digestB        = leaf.Digest("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
 )
@@ -27,7 +28,7 @@ func clarificationInput(t *testing.T, id, action string, record l1.RequestClarif
 		t.Fatal(err)
 	}
 	return l1.JournalInput{
-		ID: id, TraceID: "trace-1", Actor: "system", ActionType: action, Payload: payload,
+		ID: id, TraceID: clarifyTrace, Actor: "system", ActionType: action, Payload: payload,
 		Timestamp: time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC),
 	}
 }
@@ -46,7 +47,7 @@ func clarificationState(t *testing.T, store *Store, request leaf.RequestID) (l1.
 	var state l1.RequestClarificationState
 	_, err := store.WithWriteTx(context.Background(), func(tx l1.JournalTx) error {
 		var readErr error
-		state, readErr = tx.RequestClarification(request)
+		state, readErr = tx.RequestClarification(request, clarifyTrace)
 		return readErr
 	})
 	return state, err
@@ -94,6 +95,30 @@ func checkClarificationState(t *testing.T, store *Store, request leaf.RequestID,
 	got, err := clarificationState(t, store, request)
 	if err != nil || !reflect.DeepEqual(want, got) {
 		t.Fatalf("request %s: got %+v, %v; want %+v", request, got, err, want)
+	}
+}
+
+func TestRequestClarificationIsScopedToTrace(t *testing.T) {
+	store := openCreated(t)
+	if err := store.EnsureSchema(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	held := heldRecord(clarifyRequest, digestA, 2)
+	appendClarification(t, store, clarificationInput(t, "row-1", l1.ActionRequestClarificationRequested, held))
+	exhausted := l1.RequestClarificationRecord{RequestID: clarifyRequest, FileSHA256: digestB, Round: 1}
+	reused := clarificationInput(t, "row-2", l1.ActionRequestClarificationExhausted, exhausted)
+	reused.TraceID = "trace-2"
+	appendClarification(t, store, reused)
+	checkClarificationState(t, store, clarifyRequest, l1.RequestClarificationState{
+		Digest: digestA, Outcome: l1.ClarificationHeld, Round: 2, Questions: held.Questions,
+	})
+	var other l1.RequestClarificationState
+	if _, err := store.WithWriteTx(t.Context(), func(tx l1.JournalTx) error {
+		var readErr error
+		other, readErr = tx.RequestClarification(clarifyRequest, "trace-2")
+		return readErr
+	}); err != nil || other.Outcome != l1.ClarificationExhausted || other.Digest != digestB {
+		t.Fatalf("trace-2 state %+v: %v", other, err)
 	}
 }
 
