@@ -293,7 +293,10 @@ Execution-time budget — avoid time bottlenecks
      Then canary by removing only the behavior under test.
   2. **Do not redo what a helper already did.** A fixture copy, a compiled test binary or a
      parsed schema is built once per package (for example in `TestMain`) and reused. Check
-     the helper before adding another setup step.
+     the helper before adding another setup step. In `cmd/exaix`, `buildBinary` links the
+     `TestMain` build and `buildTaggedPrograms` links one build per tag set into the test's
+     directory. A new built-binary test uses one of them. A test that needs its own build
+     states the cost in a comment: each build takes seconds.
   3. **Run independent I/O concurrently.** When a test makes several independent calls,
      issue them in goroutines with a `sync.WaitGroup` and a buffered error channel. Preserve
      error attribution: name the failing operation in the returned error. Serialize only
@@ -304,8 +307,9 @@ Execution-time budget — avoid time bottlenecks
   5. **Mark independent cases `t.Parallel()`.** Do not mark a case parallel when it uses
      `t.Setenv`, `t.Chdir`, binds a fixed port, writes a shared path or depends on process
      state. Bind `:0` and read the assigned port when a listener is required.
-  6. **Build a child binary into `t.TempDir()`.** Never write it into the repository or a
-     shared cache path that another test observes.
+  6. **Give each test its own `t.TempDir()` with the child binary**, linked to the package
+     build. Never write a binary into the repository. Never change the shared build: a test
+     adds files beside its link, not to the linked file.
 
   A time win is not done until the same tests still pass. Re-run the changed files and the
   owning package, confirm identical pass and fail counts, then record before and after in
