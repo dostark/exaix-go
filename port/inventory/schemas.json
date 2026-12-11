@@ -167,24 +167,22 @@
     {
       "module": "packages/schemas/src/clarification_session.ts",
       "symbol": "ClarificationQuestionSchema",
-      "class": "redesign",
-      "factory_concept": "escalation",
-      "reason": "The clarification loop is a request lifecycle that the Factory escalation replaces.",
+      "class": "omit",
+      "factory_concept": "request clarification",
+      "reason": "Clarification happens before admission and is recorded in journal rows.",
       "callers": [
         "packages/quality-gate/src/clarification_engine.ts"
       ],
       "evidence": {
-        "replacement": "Escalation",
-        "spec_test": "TestEscalationRejectsMalformedDocuments"
-      },
-      "step": 11
+        "disposition": "Clarification is a pre-admission request state kept in journal rows, not an <id>_clarification.json session sidecar (D-275-1), and the LLM interview is not ported (D-275-9)."
+      }
     },
     {
       "module": "packages/schemas/src/clarification_session.ts",
       "symbol": "ClarificationRoundSchema",
-      "class": "redesign",
-      "factory_concept": "escalation",
-      "reason": "The clarification loop is a request lifecycle that the Factory escalation replaces.",
+      "class": "omit",
+      "factory_concept": "request clarification",
+      "reason": "Clarification happens before admission and is recorded in journal rows.",
       "callers": [],
       "audit": {
         "roots": [
@@ -195,26 +193,22 @@
         "lookup": "word-boundary search for the symbol outside packages/schemas, tests and scripts/go_port"
       },
       "evidence": {
-        "replacement": "Escalation",
-        "spec_test": "TestEscalationRejectsMalformedDocuments"
-      },
-      "step": 11
+        "disposition": "Clarification is a pre-admission request state kept in journal rows, not an <id>_clarification.json session sidecar (D-275-1), and the LLM interview is not ported (D-275-9)."
+      }
     },
     {
       "module": "packages/schemas/src/clarification_session.ts",
       "symbol": "ClarificationSessionSchema",
-      "class": "redesign",
-      "factory_concept": "escalation",
-      "reason": "The clarification loop is a request lifecycle that the Factory escalation replaces.",
+      "class": "omit",
+      "factory_concept": "request clarification",
+      "reason": "Clarification happens before admission and is recorded in journal rows.",
       "callers": [
         "packages/quality-gate/src/clarification_persistence.ts",
         "packages/session/src/gate_mappers.ts"
       ],
       "evidence": {
-        "replacement": "Escalation",
-        "spec_test": "TestEscalationRejectsMalformedDocuments"
-      },
-      "step": 11
+        "disposition": "Clarification is a pre-admission request state kept in journal rows, not an <id>_clarification.json session sidecar (D-275-1), and the LLM interview is not ported (D-275-9)."
+      }
     },
     {
       "module": "packages/schemas/src/config.ts",

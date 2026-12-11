@@ -67,3 +67,49 @@ func TestStandaloneFixturePackEndToEnd(t *testing.T) {
 		})
 	})
 }
+
+// TestGateScenarioReceipts runs the quality-gate scenarios against the built binaries. The receipt of each is its
+// run_manifest.json: a pass verdict and a passed status for every named receipt criterion.
+func TestGateScenarioReceipts(t *testing.T) {
+	bin, image := buildFakeOCIPrograms(t)
+	environ := denoEnviron(t)
+	receipts := map[string][]string{
+		"request-gate-hold-clarify": {
+			"admitted-before-clarify", "question-listed", "admitted-runs-min", "admitted-runs-max",
+			"original-kept", "answer-appended",
+		},
+		"request-gate-enrich": {
+			"admitted-runs-min", "admitted-runs-max", "original-digest", "enriched-digest",
+		},
+	}
+	for id, criteria := range receipts {
+		t.Run(id, func(t *testing.T) {
+			output := t.TempDir()
+			code, stdout, stderr := runMain(t, environ,
+				"--bin", bin, "--scenarios-dir", standalonePack, "--work-dir", shortWorkDir(t),
+				"--oci-image", image, "--output", output, "-o", "json",
+				"--profile", ProfileAll, "--scenario", id)
+			var manifest RunManifest
+			readJSON(t, filepath.Join(output, id, manifestFileName), &manifest)
+			if code != 0 || manifest.Verdict != VerdictPass {
+				t.Fatalf("exit %d, manifest %+v\nstdout %s\nstderr %s", code, manifest, stdout, stderr)
+			}
+			statuses := manifestCriterionStatuses(manifest)
+			for _, criterion := range criteria {
+				if statuses[criterion] != CriterionPassed {
+					t.Errorf("criterion %s = %q, want %q", criterion, statuses[criterion], CriterionPassed)
+				}
+			}
+		})
+	}
+}
+
+func manifestCriterionStatuses(manifest RunManifest) map[string]string {
+	statuses := map[string]string{}
+	for _, step := range manifest.Steps {
+		for _, criterion := range step.Criteria {
+			statuses[criterion.ID] = criterion.Status
+		}
+	}
+	return statuses
+}

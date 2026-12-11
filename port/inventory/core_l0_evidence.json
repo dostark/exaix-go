@@ -12276,6 +12276,27 @@
         "TestKeptDataTypesRejectAWrongValueType"
       ],
       "reason": "Differential reference parity against a956e0c8a fixtures."
+    },
+    {
+      "module": "packages/core/src/types/i_request_quality_gate_service.ts",
+      "symbol": "IRequestQualityContext",
+      "class": "redesign",
+      "replacement": "l0.GateDecision",
+      "spec_test": "TestGateDecisionThresholds"
+    },
+    {
+      "module": "packages/core/src/types/i_request_quality_gate_service.ts",
+      "symbol": "IRequestQualityGateConfig",
+      "class": "redesign",
+      "replacement": "l0.GateDecision",
+      "spec_test": "TestGateDecisionThresholds"
+    },
+    {
+      "module": "packages/core/src/types/i_request_quality_gate_service.ts",
+      "symbol": "IRequestQualityGateService",
+      "class": "redesign",
+      "replacement": "l0.GateDecision",
+      "spec_test": "TestGateDecisionThresholds"
     }
   ]
 }

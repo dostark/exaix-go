@@ -109,27 +109,6 @@
       ]
     },
     {
-      "module": "packages/schemas/src/clarification_session.ts",
-      "symbol": "ClarificationQuestionSchema",
-      "class": "redesign",
-      "replacement": "Escalation",
-      "spec_test": "TestEscalationRejectsMalformedDocuments"
-    },
-    {
-      "module": "packages/schemas/src/clarification_session.ts",
-      "symbol": "ClarificationRoundSchema",
-      "class": "redesign",
-      "replacement": "Escalation",
-      "spec_test": "TestEscalationRejectsMalformedDocuments"
-    },
-    {
-      "module": "packages/schemas/src/clarification_session.ts",
-      "symbol": "ClarificationSessionSchema",
-      "class": "redesign",
-      "replacement": "Escalation",
-      "spec_test": "TestEscalationRejectsMalformedDocuments"
-    },
-    {
       "module": "packages/schemas/src/config.ts",
       "symbol": "ConfigSchema",
       "class": "keep",

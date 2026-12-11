@@ -1,9 +1,11 @@
 package l0
 
 import (
+	"embed"
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"path"
 	"slices"
 	"strings"
 	"testing"
@@ -609,5 +611,65 @@ func TestClarificationQuestionTextBounded(t *testing.T) {
 				t.Fatalf("text %q is not bounded, valid UTF-8 without control characters", text)
 			}
 		})
+	}
+}
+
+//go:embed testdata/gate_controls
+var gateControls embed.FS
+
+// TestGateControlsAreNotHeld counts false holds over the clear control requests at the kept defaults (D-275-6).
+// A control at or above proceed is admitted in hybrid mode with no provider call; one below it reaches the model.
+func TestGateControlsAreNotHeld(t *testing.T) {
+	cfg, err := schemas.DecodeConfig([]byte("[system]\n"), schemas.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := cfg.QualityGate
+	if gate.Mode != leaf.QualityGateHybrid {
+		t.Fatalf("default mode %q", gate.Mode)
+	}
+	controls, err := fs.Glob(gateControls, "testdata/gate_controls/*.md")
+	if err != nil || len(controls) == 0 {
+		t.Fatalf("no control requests: %v", err)
+	}
+	falseHolds := 0
+	for _, name := range controls {
+		raw, readErr := fs.ReadFile(gateControls, name)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		assessment := AssessHeuristic(string(raw), gate.Thresholds)
+		outcome, decideErr := GateDecision(assessment, gate)
+		if decideErr != nil {
+			t.Fatal(decideErr)
+		}
+		id := strings.TrimSuffix(path.Base(name), ".md")
+		t.Logf("gate-control %s score=%d outcome=%s", id, assessment.Score, outcome)
+		if outcome == GateClarify || outcome == GateBlock {
+			falseHolds++
+			t.Errorf("control %s is held: score %d, outcome %s", id, assessment.Score, outcome)
+		}
+	}
+	t.Logf("false-holds %d/%d", falseHolds, len(controls))
+}
+
+// TestHeuristicCountsRootFileNames gives the file-reference bonus to a bare file name, which the kept patterns miss
+// without a "/" or backticks (D-275-17). Abbreviations and version numbers stay without it.
+func TestHeuristicCountsRootFileNames(t *testing.T) {
+	for _, test := range []struct {
+		text string
+		want bool
+	}{
+		{"Update README.md to describe the command.", true},
+		{"Bump the module in go.mod and config.toml.", true},
+		{"Check (Makefile.am) first", true},
+		{"Describe it, e.g. in prose.", false},
+		{"Describe it, i.e. briefly.", false},
+		{"Release v1.2 now.", false},
+		{"Read the readme.markdown file.", false},
+	} {
+		if got := hasFileReference(test.text); got != test.want {
+			t.Errorf("hasFileReference(%q) = %v, want %v", test.text, got, test.want)
+		}
 	}
 }

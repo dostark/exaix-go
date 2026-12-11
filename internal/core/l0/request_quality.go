@@ -64,6 +64,10 @@ const (
 
 var (
 	qualityFileReference = regexp.MustCompile(`(?:` + strings.Join(leaf.QgFileRefPatterns(), `)|(?:`) + `)`)
+	// A bare file name such as README.md or go.mod is a file reference too (D-275-17). The name has at least two
+	// characters, so abbreviations such as e.g. and i.e. do not match.
+	qualityBareFileName = regexp.MustCompile(
+		`(?:^|[^A-Za-z0-9_./-])[A-Za-z0-9][A-Za-z0-9_-]+\.[a-z]{1,4}(?:$|[^A-Za-z0-9_-])`)
 	qualityTechSpecifics = regexp.MustCompile(leaf.QgTechSpecificsPattern)
 	qualityBulletItem    = regexp.MustCompile(
 		jsLineStart + `[` + jsSpaceClass + `]*[-*\x{2022}][` + jsSpaceClass + `]+` + jsDotClass + `+`)
@@ -154,7 +158,7 @@ func containsAny(text string, words []string) bool {
 }
 
 func hasFileReference(text string) bool {
-	return qualityFileReference.MatchString(text)
+	return qualityFileReference.MatchString(text) || qualityBareFileName.MatchString(text)
 }
 
 // onlyQuestions reports whether every non-empty sentence, split at "." and "!", contains a question mark.

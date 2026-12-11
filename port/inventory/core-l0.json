@@ -19070,46 +19070,52 @@
       "module": "packages/core/src/types/i_request_quality_gate_service.ts",
       "symbol": "IRequestQualityContext",
       "kind": "data_type",
-      "class": "move",
-      "factory_concept": "data contract",
-      "reason": "Parameter of the request quality gate service; it moves with that service.",
+      "class": "redesign",
+      "factory_concept": "request quality gate",
+      "reason": "The gate decides from the request body and the configured gate; no context object crosses a service boundary.",
       "callers": [
         "packages/quality-gate/src/request_quality_gate.ts"
       ],
       "evidence": {
-        "phase": "stage-4-runtime"
-      }
+        "replacement": "l0.GateDecision",
+        "spec_test": "TestGateDecisionThresholds"
+      },
+      "step": 6
     },
     {
       "module": "packages/core/src/types/i_request_quality_gate_service.ts",
       "symbol": "IRequestQualityGateConfig",
       "kind": "data_type",
-      "class": "move",
-      "factory_concept": "data contract",
-      "reason": "Parameter of the request quality gate service; it moves with that service.",
+      "class": "redesign",
+      "factory_concept": "request quality gate",
+      "reason": "l0.GateDecision reads the configured [quality_gate] table and its thresholds, which replace the service config.",
       "callers": [
         "packages/quality-gate/mod.ts",
         "packages/quality-gate/src/request_quality_gate.ts"
       ],
       "evidence": {
-        "phase": "stage-4-runtime"
-      }
+        "replacement": "l0.GateDecision",
+        "spec_test": "TestGateDecisionThresholds"
+      },
+      "step": 6
     },
     {
       "module": "packages/core/src/types/i_request_quality_gate_service.ts",
       "symbol": "IRequestQualityGateService",
       "kind": "service_interface",
-      "class": "move",
-      "factory_concept": "consumer interface",
-      "reason": "Service interfaces are defined narrowly at their first Go consumer, not ported as a core block.",
+      "class": "redesign",
+      "factory_concept": "request quality gate",
+      "reason": "The intake gate calls the pure gate decision before admission instead of a quality gate service.",
       "callers": [
         "packages/quality-gate/src/request_quality_gate.ts",
         "packages/request/src/clarification_gateway.ts",
         "packages/request/src/processor.ts"
       ],
       "evidence": {
-        "phase": "stage-4-runtime"
-      }
+        "replacement": "l0.GateDecision",
+        "spec_test": "TestGateDecisionThresholds"
+      },
+      "step": 6
     },
     {
       "module": "packages/core/src/types/i_request_service.ts",

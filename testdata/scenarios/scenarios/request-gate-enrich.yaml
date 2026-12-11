@@ -1,0 +1,76 @@
+schema_version: "1.0.0"
+id: "request-gate-enrich"
+title: "A request in the enrichment band runs once with its original and enriched text"
+pack: "quality-gate"
+tags: ["quality-gate"]
+request_fixture: "fixtures/request-enrich.md"
+mode_support: ["auto"]
+portals: []
+matrix:
+  cells:
+    - tool: "exactl"
+      provider: "mock"
+      config: "configs/mock-gate-heuristic.toml"
+      requires_bin: "true"
+steps:
+  - id: "start-daemon"
+    type: "exactl"
+    command: "daemon"
+    args: ["start"]
+    output_criteria:
+      - id: "daemon-started"
+        kind: "command-output-contains"
+        contains: ["daemon.started"]
+  - id: "submit-request"
+    type: "exactl"
+    command: "request"
+    args: ["create", "--file", "$REQUEST_FIXTURE"]
+    input_criteria:
+      - id: "fixture-exists"
+        kind: "file-exists"
+        path: "$REQUEST_FIXTURE"
+    output_criteria:
+      - id: "request-created"
+        kind: "command-output-contains"
+        contains: ["request.created"]
+  - id: "wait-for-plan"
+    type: "wait-for-file"
+    args: ["**/*_plan.md"]
+    output_criteria:
+      - id: "plan-produced"
+        kind: "file-found"
+        path_pattern: "**/*_plan.md"
+  - id: "list-admitted"
+    type: "exactl"
+    command: "log"
+    args: ["list", "--db", "$WORKSPACE_ROOT/.exa/journal.db", "--filter", "factory.ingress.admitted", "-o", "json"]
+    output_criteria:
+      - id: "admitted-runs-min"
+        kind: "json-query"
+        query: "."
+        min: 1
+      - id: "admitted-runs-max"
+        kind: "json-query"
+        query: "."
+        max: 1
+  - id: "list-enrichment"
+    type: "exactl"
+    command: "log"
+    args: ["list", "--db", "$WORKSPACE_ROOT/.exa/journal.db", "--filter", "request.quality.enriched", "-o", "json"]
+    output_criteria:
+      - id: "original-digest"
+        kind: "json-query"
+        query: ".[0].payload"
+        contains: "\\\"original_sha256\\\":\\\""
+      - id: "enriched-digest"
+        kind: "json-query"
+        query: ".[0].payload"
+        contains: "\\\"enriched_sha256\\\":\\\""
+  - id: "stop-daemon"
+    type: "exactl"
+    command: "daemon"
+    args: ["stop"]
+    output_criteria:
+      - id: "daemon-stopped"
+        kind: "command-exit-code"
+        equals: 0

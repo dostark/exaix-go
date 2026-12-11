@@ -16,6 +16,7 @@
     "TestPolicyTerminalDenialSurvivesHumanApprovalAndCrossTenant": true,
     "TestRunDecodesRequesterAsClaimAndRejectsBadForms": true,
     "TestRunStateFoldAcceptsEveryLegalTransition": true,
-    "TestRunStateOutsideTheClosedSetIsRejected": true
+    "TestRunStateOutsideTheClosedSetIsRejected": true,
+    "TestGateDecisionThresholds": true
   }
 }
