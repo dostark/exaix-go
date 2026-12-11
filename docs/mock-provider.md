@@ -175,6 +175,32 @@ worker sends it back with its completion request. The daemon answers `scope_deni
 worker's call site differs from the admitted one. The call site selects only a fixture, never a
 provider, destination, model or classification. A remote route ignores it.
 
+### Request intake call sites
+
+Request intake calls the mock before any run exists. It sends the assessment call in `llm` mode,
+and in `hybrid` mode when the heuristic score is at or above `minimum` and below `proceed`. It
+sends the enrichment call for a request in the enrichment band with `auto_enrich = true`, in
+every mode. Each call has a call site that no command passes:
+
+| Field | Value |
+| --- | --- |
+| `scenarioId` | The request ID, the file name without `.md`, for example `request-33333333` |
+| `stepId` | `intake` |
+| `callIndex` | `0` for the assessment, `1` for the enrichment |
+
+A recorded assessment fixture for the request created with `--trace-id
+33333333-3333-4333-8333-333333333333` has this call site:
+
+```json
+{"scenarioId":"request-33333333","stepId":"intake","callIndex":0}
+```
+
+Its `response` is the assessment JSON, for example
+`{"score":80,"level":"good","issues":[],"recommendation":"proceed"}`.
+
+Without a matching fixture, `recorded` answers as `pattern`. That reply is not an assessment, so
+the gate journals `request.quality_gate.failed` with the cause `response_invalid`.
+
 ## Drift
 
 When the prompt of a call-site hit has another hash than the fixture, the daemon still replays the

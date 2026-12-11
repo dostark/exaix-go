@@ -108,6 +108,17 @@ Answer a held request with `exactl request clarify <request-id> --answer <questi
 | `request.quality.rejected` | A revision is blocked. |
 | `request.skipped` | A held, blocked or exhausted revision is seen again with the same digest. The reason is `clarification_pending`, `quality_rejected` or `clarification_exhausted`. |
 
+Clarification rounds belong to one request trace, the `trace_id` of the request file. A new
+request with another `trace_id`, written under a file name that an earlier request used, starts
+at round 1 with its own questions. The rounds, held digest and outcome of the earlier request
+do not apply to it.
+
+The daemon stores `request/quality` and `request/enriched` before the admission transaction.
+When that transaction fails, the next detection of the same revision reuses the stored
+assessment and enrichment. It makes no second provider call and writes no second
+`request.quality_assessed` or `request.quality.enriched` row. A stored assessment that does not
+decode refuses the detection, and the daemon logs `run.refused` with `run_publish_failed`.
+
 With the gate disabled, intake writes no quality-gate rows. The analysis and planning-tool skip rows are `request.analysis.skipped` and `planning.tools.skipped`.
 
 Common refusal reasons: `flow_unsupported`, `request_empty`, `request_too_large`, `frontmatter_invalid`, `missing_trace_id`, `portal_binding_missing`, `symlink_refused`, `duplicate_ingress`, `planning_unavailable`, `plan_image_invalid`, `plan_validation_failed`, `prompt_budget_exceeded`, `skill_load_failed`, `portal_binding_stale`, `backend_unqualified`, `budget_exceeded`, `classification_exceeds_destination`.
