@@ -10,8 +10,9 @@ Every gate needs Go 1.27.5, the version in [go.mod](../go.mod) and in the
 quick steps. This section gives the reasons and the failure modes.
 
 **Host tools.** The gates call `git`, `make`, `find`, `curl`, `tar` and `sha256sum`. The
-race suite in `make test` runs with `CGO_ENABLED=1`, so it also needs a C compiler
-(`gcc` or `clang`). Without one, report the missing compiler. Do not drop `-race`.
+tests in `make test` run with `CGO_ENABLED=1`, and `RACE=1` adds the race detector, so they
+also need a C compiler (`gcc` or `clang`). Without one, report the missing compiler. Do not
+drop `RACE=1` where a gate requires it.
 
 **Install.** Download the archive for the host from <https://go.dev/dl/>. Compare its
 SHA-256 with the digest on that page before you extract it. The user-level layout keeps one
@@ -34,9 +35,9 @@ installed, `go.mod` needs no other toolchain, so nothing downloads. CI sets
 `GOTOOLCHAIN=local`. To get the same behavior, run `export GOTOOLCHAIN=local`. Then a
 mismatch fails at once instead of fetching another Go version.
 
-**Network.** The first `make check` downloads the modules, the pinned `golangci-lint`
-archive (see below) and the `govulncheck` database from `VULN_DB`. A later run reuses the
-module cache and the lint cache. The vulnerability database still needs the network.
+**Network.** The first `make check` downloads the modules and the pinned `golangci-lint`
+archive (see below). A later run reuses the module cache and the lint cache. `make vuln` and
+`make ci` also read the `govulncheck` database from `VULN_DB`, which always needs the network.
 
 **Verify.** In a new shell run `go version`, then `make check`. A clean run takes under a
 minute on a warm cache and ends with `edition stub ok`.
@@ -179,6 +180,8 @@ The `govulncheck` tool is pinned by the `tool` directive in `go.mod` and by `go.
 The accepted pin is `v1.10.0`. `make vuln` runs the scanner against the three modules and prints the scanner
 version, Go version, database URL and database update time. `VULN_DB` can point the
 scanner at another database. A scanner error or an unreachable database fails the gate.
+`make ci` runs `make vuln`; `make check` does not. Run `make vuln` locally when a step adds or
+updates a module.
 
 ## Commit messages
 
@@ -772,8 +775,10 @@ case or assertion, a wrong owner, a missing handoff and a missing row.
 ## Targets
 
 ```bash
-make check        # index, format, agent docs, layers, inventory reference, conformance, vet, tidy, lint, scan, tests, targets and stub
-make ci           # the same list used by CI
+make check        # index, format, agent docs, layers, inventory reference, conformance, vet, tidy, lint, tests, linux/amd64 build and stub
+make check RACE=1 # the same list with the race detector, before a merge
+make ci           # the CI list: the vulnerability scan, then check with RACE=1 and every release target
+make build-all    # build every release target: linux/amd64, linux/arm64, darwin/arm64 and windows/amd64
 make lint         # pinned golangci-lint plus formatter checks
 make lint-version # verified linter version
 make conformance  # replay every published compatibility suite
@@ -800,7 +805,9 @@ EXA_LIVE_OCI_IMAGE=alpine@sha256:<64 hex> go test -count=1 -run TestLiveCutoverB
 ```
 
 `make check` refuses to run with unstaged tracked changes, because a staged snapshot
-must not hide a worktree fix. The workflow invokes this list. The pre-commit hook runs
+must not hide a worktree fix. The workflow invokes `make ci`. The local list leaves out the
+vulnerability scan, the race detector and the other release targets, because they are slow;
+CI runs them on every pull request. The pre-commit hook runs
 `make check-cached`, which skips the list when `make check` already passed on the same
 index tree, Go version and untracked files. Any other change runs the full list. The workflow uses Go 1.27.5, `GOTOOLCHAIN=local`, `contents: read` and full
 history. It does not use a separate lint Action.

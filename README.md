@@ -61,7 +61,7 @@ Every gate needs the pinned Go toolchain. The steps below are verified on Linux 
 (including WSL2). Other hosts: [docs/tooling.md](docs/tooling.md#toolchain-setup).
 
 1. Install the host tools: `git`, `make`, `curl`, `tar`, `sha256sum` and a C compiler
-   (`gcc` or `clang`). `make test` needs the C compiler for the race detector.
+   (`gcc` or `clang`). `make test RACE=1` needs the C compiler for the race detector.
 1. Install Go 1.27.5, the version in [go.mod](go.mod). The user-level install needs no `sudo`:
 
    ```bash
@@ -107,8 +107,8 @@ unstaged edits. Stage or revert them first.
 ## Gates
 
 ```bash
-make check        # local gate list
-make ci           # the same list for CI
+make check        # local gate list; RACE=1 adds the race detector
+make ci           # check with the race detector, the vulnerability scan and every release target
 make hooks        # install the pre-commit and commit-msg hooks
 make docs-check   # check the generated inventory flag reference
 make docs-update  # refresh the inventory flag reference
@@ -116,7 +116,7 @@ make lint         # pinned golangci-lint and formatters
 make pkgdoc       # package comments with purpose and boundary
 make layercheck   # package layers and the addon boundary
 make vuln         # pinned govulncheck against both modules
-make test         # host race suite
+make test         # host test suite; RACE=1 adds the race detector
 ```
 
 The gate details are in [docs/tooling.md](docs/tooling.md). Agent procedures are in

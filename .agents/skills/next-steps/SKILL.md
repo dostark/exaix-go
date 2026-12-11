@@ -69,15 +69,18 @@ Workflow per step
 Validation policy
    0a. Default to file-scoped: `go test ./internal/schemas/...` or the touched packages.
        Add `-run` to isolate one case while iterating.
-   0b. No full-suite run for every edit. `make test` is the host race suite
-       (`CGO_ENABLED=1 go test -race ./...`). `make check` adds formatting, layercheck,
-       conformance, inventory, parsers, vet, tidy, lint, vuln, tests, cross-target builds
-       and the edition stub. `make check` already runs the race suite over `./...`, so do
+   0b. No full-suite run for every edit. `make test` is the host suite
+       (`CGO_ENABLED=1 go test ./...`). `make check` adds formatting, layercheck,
+       conformance, inventory, parsers, vet, tidy, lint, tests, the `linux/amd64` build
+       and the edition stub. `make check` already runs the suite over `./...`, so do
        not run `go test ./...` or `make test` before it. That duplicate costs one full suite.
+       A step check does not use the race detector, the vulnerability scan or the other
+       release targets. `make ci` runs them, and the phase-closing check runs
+       `make check RACE=1`.
    0c. The pre-commit hook runs `make check-cached`, so `make check` is the commit gate, not
        the inner loop. During RED, GREEN and fixes use focused tests. Before the step's commit,
        stage all changes and run `make check` once. The hook then skips the rerun on the same
-       tree. Follow the gate order in the commit skill. `make ci` runs the same list in CI. `make hooks`
+       tree. Follow the gate order in the commit skill. `make ci` runs the CI list. `make hooks`
        installs the pre-commit and commit-msg hooks once per clone.
        `make check` starts with `check-index`, which
        refuses to run while unstaged tracked changes exist: a staged snapshot must not hide
@@ -92,7 +95,7 @@ Validation policy
        A file-scoped run misses importers outside the step's test set.
        When a step deletes or renames a test that an earlier step's `✅` line cites, add a
        dated "Later change" note under that earlier step in the same commit.
-   0e. A change under `editionstub/` or a build-tagged file also needs `make build` and
+   0e. A change under `editionstub/` or a build-tagged file also needs `make build-all` and
        `make stub`. `make test` covers the root module only, so the nested module needs its
        own `cd editionstub && go test ./...`.
 
@@ -214,9 +217,10 @@ REFACTOR + CI gates
       inventory-close` when it claims verified evidence.
   20. `make tidy` when a module requirement changes. `make vuln` when a module is added or
       updated. Fix the first failing gate, do not bypass it.
-  21. `make build` when the step adds a platform file, a build tag or a cgo file. It
+  21. `make build-all` when the step adds a platform file, a build tag or a cgo file. It
       cross-compiles `linux/amd64`, `linux/arm64`, `darwin/arm64` and `windows/amd64` with
-      `CGO_ENABLED=0`, then builds `./cmd/exaix`. `make stub` when `editionstub` changes and
+      `CGO_ENABLED=0`, after the host build. `make build`, which `make check` runs, builds
+      `linux/amd64` only. `make stub` when `editionstub` changes and
       must print `edition stub ok`.
   22. Stage every change, then run `make check` once. It runs `check-index`, so an unstaged
       tracked change fails it by design. Fix that first, not the gate.
@@ -302,8 +306,9 @@ PHASE-COMPLETION GATE (ONCE, after the last step, before declaring the phase com
       production-dead set with the explicit claim that the feature would ship non-functional.
   G5. Every test implemented was EXECUTED and passed. Run `go test -count=1 ./...` (and
       `cd editionstub && go test -count=1 ./...` when that module changed). Go caches a
-      passing result, so a cached line is not fresh evidence. `make test` runs the race
-      suite. `make check` runs the complete gate list.
+      passing result, so a cached line is not fresh evidence. `make check RACE=1` runs the
+      local gate list with the race detector, once, to close the phase. `make ci` adds the
+      vulnerability scan and every release target.
   G6. Observability and boundaries: read every record the phase added and confirm a test
       asserts its name and fields. Run `make layercheck` and `make lint`. A confirmed
       missing record on a state-changing or cross-component function is BLOCKING: add the

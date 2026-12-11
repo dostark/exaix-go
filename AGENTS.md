@@ -56,10 +56,11 @@ The layer contract is in [docs/layout.md](docs/layout.md). The Factory classific
 
 ## Gates
 
-`make check` is the local gate list. `make ci` is the same list for CI. Both run
-formatting, the package comment check, the layer checker, vet, tidy, lint, vulnerability scanning, race tests,
-target builds, the edition stub and the message validator. The details are in
-[docs/tooling.md](docs/tooling.md).
+`make check` is the local gate list. It runs formatting, the package comment check, the layer checker,
+vet, tidy, lint, the tests, the `linux/amd64` build, the edition stub and the message validator.
+`make check RACE=1` adds the race detector; run it to close a phase. `make ci` is the CI list:
+`make check` with the race detector, the vulnerability scan and every release target. The details are
+in [docs/tooling.md](docs/tooling.md).
 
 Install the hooks once with `make hooks`. The hook uses the Git hook path, so it works
 in an ordinary clone and in a submodule checkout.

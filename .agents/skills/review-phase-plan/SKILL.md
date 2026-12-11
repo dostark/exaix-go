@@ -467,9 +467,10 @@ Check the step-manifest on every step: `step`, `title`, `agent_role`, `skills`, 
 `target_branch` is the same `feat/phase-NN` on every step. A parent-only skill name is a
 gap: it loads no Go guidance.
 
-Gate evidence must be named per step: the focused `go test ./path/...`, the host race suite
-`go test -race ./...` (run by `make test`), and `make check`, which is the same list that
-`make ci` runs. `make hooks` installs both hooks once per clone.
+Gate evidence must be named per step: the focused `go test ./path/...` and `make check`.
+The phase-closing check adds the race suite with `make check RACE=1`. `make ci` adds the
+vulnerability scan, the race detector and every release target. `make hooks` installs both
+hooks once per clone.
 
 ### Phase 4A — Step Scope & Workload Balance
 

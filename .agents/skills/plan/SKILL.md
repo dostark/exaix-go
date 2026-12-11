@@ -511,8 +511,9 @@ suite or an inventory row?
 ### 4. Derived best practices
 
 - Phase dependencies listed. Risk L/M/H with justification. `file:Symbol` references.
-- Gate evidence: `make check` is the local list and `make ci` is the same list in CI.
-  `make test` runs `go test -race ./...`; `make hooks` installs the pre-commit and
+- Gate evidence: `make check` is the local list for each step. `make check RACE=1` adds
+  the race detector to close a phase. `make ci` adds the vulnerability scan, the race
+  detector and every release target. `make hooks` installs the pre-commit and
   commit-msg hooks once per clone.
 - Convention survey: 5–10 examples in the package before choosing a shape. Divergence noted.
 - Claim-to-test mapping: every prose behavioral claim has a named Go test.

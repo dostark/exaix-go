@@ -354,8 +354,9 @@ CI pitfalls
   - Run both modules: the root and `editionstub`. A change that ignores the nested module
     fails `make vet`, `make tidy` or `make lint`.
   - `GOWORK=off` in a gate. Do not rely on a developer workspace file.
-  - `make test` uses `CGO_ENABLED=1` for the race detector. A host without a C toolchain
-    cannot run the race suite; report it, do not silently drop `-race`.
+  - `make test RACE=1` uses `CGO_ENABLED=1` for the race detector; `make ci` and the
+    phase-closing check set it. A host without a C toolchain cannot run the race suite;
+    report it, do not silently drop `RACE=1` where a gate requires it.
   - `GOTOOLCHAIN=local` in CI. Do not download a toolchain during a gate.
   - Platform suffixes (`_linux.go`, `_windows.go`) and build tags are real inputs. A test
     asserts behavior for the host target; a cross-target claim needs the layer check or a

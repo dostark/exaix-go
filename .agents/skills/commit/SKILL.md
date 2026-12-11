@@ -83,8 +83,9 @@ Required validation before commit
 
 - `make check` is the local gate list: staged-index guard, Go format, `tools/agentsdoc`,
   `tools/layercheck`, conformance replay, inventory classify and close, parser replay,
-  `go vet`, module tidy and verify, pinned lint, vulnerability scan, race tests, target
-  builds and the edition stub.
+  `go vet`, module tidy and verify, pinned lint, the tests, the `linux/amd64` build and the
+  edition stub. `make ci` adds the vulnerability scan, the race detector and every release
+  target; the phase-closing check runs `make check RACE=1`.
 - `make check` fails when an unstaged tracked change exists. Stage or revert it first.
 - `make check` does not read the commit message. `tools/commitmsg` checks the message
   through the commit-msg hook, and CI checks it with `-range`.
@@ -92,7 +93,7 @@ Required validation before commit
   the commit-msg hook through the Git hook path, so a clone and a submodule checkout behave
   the same.
 - Use focused tests for the touched package, for example `go test -race ./internal/...`.
-  `make check` runs the host race suite over `./...`. Do not run `go test ./...` or
+  `make check` runs the host suite over `./...`. Do not run `go test ./...` or
   `make test` before it: that repeats the slowest gate.
 - Run the gates in this order, once each:
   1. Focused tests for the touched packages.

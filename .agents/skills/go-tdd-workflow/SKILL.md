@@ -101,14 +101,15 @@ CI
   14. go vet ./...        → or `make vet`, both modules
   15. make layercheck     → leaf, schemas, l0, cgo and walk rules pass
   16. make lint           → pinned golangci-lint and formatter diff
-  17. make test           → CGO_ENABLED=1 go test -race ./...; skip it when step 22 follows,
-                            because make check runs the same suite
+  17. make test           → CGO_ENABLED=1 go test ./...; skip it when step 22 follows,
+                            because make check runs the same suite. RACE=1 adds -race
   18. make conformance    → when a frozen suite or its reader changed
   19. make parsers        → when parser behavior or a decision case changed
   20. make inventory      → when a ported area or its classification changed
-  21. make build          → host build plus the four target builds
+  21. make build          → host build plus linux/amd64; make build-all adds the other
+                            release targets when a platform file or build tag changes
   22. make check          → the full local list, including `agentsdoc` and `stub`
-  23. make ci             → CI runs the same list. A local pass and a CI pass must agree.
+  23. make ci             → CI adds vuln, the race detector and every release target.
 
 Coverage (only when the user explicitly requests measurement)
   24. Run `go test -cover ./...` for the focused packages and record the delta. Do not add

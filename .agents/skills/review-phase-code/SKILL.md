@@ -23,7 +23,8 @@ Key points
 - A documented limitation, deferral or workaround is NOT resolved because it is tracked. It
   stays a gap when it prevents a required outcome.
 - Read the plan, then every Go file it references.
-- Run `make check`, the step's focused `go test`, `make layercheck`, `make conformance`,
+- Run `make check RACE=1` (the phase-closing check: the local list with the race
+  detector), the step's focused `go test`, `make layercheck`, `make conformance`,
   `make inventory`, `make inventory-close`, `make parsers` and `make vuln`. Name what each
   command proves. A green `make check` does not prove a specific runtime criterion.
 - Check every done criterion and test (`- ✅ <text> -> path`, `✅ WIRED`) against real Go
@@ -63,7 +64,7 @@ Do / Don't
   (decoder, validator, caller) and write a characterization test. Report a gap only when it
   fails.
 - ✅ Read actual Go source. Never trust the plan's description.
-- ✅ Run every planned test the steps cite. `make check` runs the race suite, but it does not
+- ✅ Run every planned test the steps cite. `make check RACE=1` runs the race suite, but it does not
   prove that a named test exists, asserts the claimed value or fails without the change.
 - ✅ Verify every criterion against real Go code and `_test.go` files.
 - ✅ Cross-check each step against the Go step shape (Goal, Dependencies, Actions,

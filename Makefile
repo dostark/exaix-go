@@ -2,7 +2,11 @@
 GO ?= go
 GOFMT ?= $(shell $(GO) env GOROOT)/bin/gofmt
 GO_FILES := $(shell find . -name '*.go' -not -path './.build/*' -not -path './vendor/*')
+# TARGETS are the release targets that make ci builds. make check builds BUILD_TARGETS only.
 TARGETS := linux/amd64 linux/arm64 darwin/arm64 windows/amd64
+BUILD_TARGETS ?= linux/amd64
+# RACE=1 runs the tests with the race detector. make ci sets it; run make check RACE=1 before a merge.
+RACE ?=
 HOOKS := $(shell git rev-parse --path-format=absolute --git-path hooks 2>/dev/null)
 VULN_DB ?= https://vuln.go.dev
 # CHECK_STAMP holds the key of the last tree that passed check. The key covers the index tree,
@@ -11,9 +15,9 @@ CHECK_STAMP := $(shell git rev-parse --path-format=absolute --git-path exaix-che
 CHECK_KEY = { git write-tree && $(GO) version && git ls-files -o --exclude-standard && \
   git ls-files -o --exclude-standard | git hash-object --stdin-paths; } | git hash-object --stdin
 
-.PHONY: docs-update check check-cached ci check-index fmt agentsdoc docs-check pkgdoc layercheck conformance sqlitequal inventory inventory-close parsers vet tidy lint lint-version vuln test build stub hooks scenarios
+.PHONY: docs-update check check-cached ci build-all check-index fmt agentsdoc docs-check pkgdoc layercheck conformance sqlitequal inventory inventory-close parsers vet tidy lint lint-version vuln test build stub hooks scenarios
 
-check: check-index fmt agentsdoc layercheck docs-check pkgdoc conformance inventory inventory-close parsers vet tidy lint vuln test build stub
+check: check-index fmt agentsdoc layercheck docs-check pkgdoc conformance inventory inventory-close parsers vet tidy lint test build stub
 	@set -eu; \
 	if [ -n "$(CHECK_STAMP)" ]; then key="$$($(CHECK_KEY))"; printf '%s\n' "$$key" > "$(CHECK_STAMP)"; fi
 
@@ -27,7 +31,12 @@ check-cached:
 	  $(MAKE) check; \
 	fi
 
-ci: check
+# ci adds the vulnerability scan, the race detector and the release targets to the check list.
+ci: vuln
+	$(MAKE) check RACE=1 BUILD_TARGETS="$(TARGETS)"
+
+build-all:
+	$(MAKE) build BUILD_TARGETS="$(TARGETS)"
 
 check-index:
 	@set -eu; \
@@ -125,14 +134,15 @@ scenarios:
 
 test:
 	@set -eu; \
-	GOWORK=off CGO_ENABLED=1 $(GO) test -race ./...; \
-	(cd tools/sqlitequal && GOWORK=off CGO_ENABLED=1 $(GO) test -race ./...)
+	race="$(if $(filter 1,$(RACE)),-race,)"; \
+	GOWORK=off CGO_ENABLED=1 $(GO) test $$race ./...; \
+	(cd tools/sqlitequal && GOWORK=off CGO_ENABLED=1 $(GO) test $$race ./...)
 
 build:
 	@set -eu; \
 	tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT INT TERM; \
 	GOWORK=off CGO_ENABLED=0 $(GO) build ./...; \
-	for target in $(TARGETS); do \
+	for target in $(BUILD_TARGETS); do \
 	  os="$${target%/*}"; arch="$${target#*/}"; \
 	  echo "build $$os/$$arch"; \
 	  GOWORK=off CGO_ENABLED=0 GOOS="$$os" GOARCH="$$arch" $(GO) build -o "$$tmp/exaix-$$os-$$arch" ./cmd/exaix; \

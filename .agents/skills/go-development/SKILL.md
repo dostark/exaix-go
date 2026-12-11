@@ -325,19 +325,21 @@ Implementation verification checklist
   [ ] The worktree has no unstaged tracked change (`make check` refuses one).
   [ ] The commit message passes `tools/commitmsg`.
 
-Gate list (local and CI run the same list)
+Gate list (CI adds the slow gates to the local list)
 
   make check        # check-index, fmt, agentsdoc, layercheck, conformance, inventory,
-                    # inventory-close, parsers, vet, tidy, lint, vuln, test, build, stub
-  make ci           # the same list used by CI
+                    # inventory-close, parsers, vet, tidy, lint, test, build, stub
+  make check RACE=1 # the same list with the race detector, to close a phase
+  make ci           # vuln, then check with RACE=1 and every release target
   make lint         # pinned golangci-lint plus the formatter diff
   make layercheck   # leaf, schemas, l0-layer, l0-io, cgo, parse and walk rules
   make conformance  # replay the selected frozen suite
   make inventory    # classify the committed Factory inventory
   make parsers      # replay the recorded YAML and TOML decision cases
   make vuln         # pinned govulncheck against both modules
-  make test         # CGO_ENABLED=1 go test -race ./...
-  make build        # host build plus linux/amd64, linux/arm64, darwin/arm64, windows/amd64
+  make test         # CGO_ENABLED=1 go test ./...; RACE=1 adds -race
+  make build        # host build plus linux/amd64
+  make build-all    # host build plus linux/amd64, linux/arm64, darwin/arm64, windows/amd64
 
 Plan-driven development workflow
 
