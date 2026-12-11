@@ -1,0 +1,1654 @@
+{
+  "schema_version": 1,
+  "suite": "request-quality-v1",
+  "reference": "a956e0c8a413919cd0be3099eaec83e2b100b9fc",
+  "lockfile": "7dfc040c77813c791a86d7c79162438668e33a7a1688ef3cb6961bf6d5dae6ef",
+  "heuristic": [
+    {
+      "id": "empty",
+      "body": "",
+      "result": {
+        "score": 0,
+        "level": "unactionable",
+        "issues": [
+          {
+            "type": "vague",
+            "description": "Request body is empty",
+            "severity": "blocker",
+            "suggestion": "Provide a description of what you want to achieve"
+          }
+        ],
+        "recommendation": "reject",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "whitespace-only",
+      "body": "  \n\t　 ",
+      "result": {
+        "score": 0,
+        "level": "unactionable",
+        "issues": [
+          {
+            "type": "vague",
+            "description": "Request body is empty",
+            "severity": "blocker",
+            "suggestion": "Provide a description of what you want to achieve"
+          }
+        ],
+        "recommendation": "reject",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "question-word",
+      "body": "Why?",
+      "result": {
+        "score": 0,
+        "level": "unactionable",
+        "issues": [
+          {
+            "type": "vague",
+            "description": "Request body is too short (4 characters)",
+            "severity": "major",
+            "suggestion": "Provide a more detailed description with specific requirements"
+          },
+          {
+            "type": "missing_context",
+            "description": "Request does not contain action verbs indicating what to do",
+            "severity": "major",
+            "suggestion": "Use action verbs like 'implement', 'fix', 'add', 'create', 'update' to specify what should be done"
+          },
+          {
+            "type": "ambiguous",
+            "description": "Request contains only questions with no directives",
+            "severity": "major",
+            "suggestion": "Rephrase as instructions rather than questions"
+          },
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "reject",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "short-verb",
+      "body": "Fix it",
+      "result": {
+        "score": 0,
+        "level": "unactionable",
+        "issues": [
+          {
+            "type": "vague",
+            "description": "Request body is too short (6 characters)",
+            "severity": "major",
+            "suggestion": "Provide a more detailed description with specific requirements"
+          },
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "reject",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "no-verb",
+      "body": "The login page looks strange on small phones today.",
+      "result": {
+        "score": 15,
+        "level": "unactionable",
+        "issues": [
+          {
+            "type": "missing_context",
+            "description": "Request does not contain action verbs indicating what to do",
+            "severity": "major",
+            "suggestion": "Use action verbs like 'implement', 'fix', 'add', 'create', 'update' to specify what should be done"
+          },
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "reject",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "questions-only",
+      "body": "Why does the parser fail on long lines? Can we avoid it?",
+      "result": {
+        "score": 0,
+        "level": "unactionable",
+        "issues": [
+          {
+            "type": "missing_context",
+            "description": "Request does not contain action verbs indicating what to do",
+            "severity": "major",
+            "suggestion": "Use action verbs like 'implement', 'fix', 'add', 'create', 'update' to specify what should be done"
+          },
+          {
+            "type": "ambiguous",
+            "description": "Request contains only questions with no directives",
+            "severity": "major",
+            "suggestion": "Rephrase as instructions rather than questions"
+          },
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "reject",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "questions-and-exclamation",
+      "body": "Is the cache broken! Why is it slow? Nobody knows.",
+      "result": {
+        "score": 15,
+        "level": "unactionable",
+        "issues": [
+          {
+            "type": "missing_context",
+            "description": "Request does not contain action verbs indicating what to do",
+            "severity": "major",
+            "suggestion": "Use action verbs like 'implement', 'fix', 'add', 'create', 'update' to specify what should be done"
+          },
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "reject",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "no-specific-nouns",
+      "body": "Create a nicer welcome message for new visitors of the site.",
+      "result": {
+        "score": 35,
+        "level": "poor",
+        "issues": [
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "needs-clarification",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "file-reference-path",
+      "body": "Fix the crash in src/parser/main.ts when the input is empty.",
+      "result": {
+        "score": 85,
+        "level": "excellent",
+        "issues": [],
+        "recommendation": "proceed",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "file-reference-backtick",
+      "body": "Update `config.toml` so the cache stays enabled after restart.",
+      "result": {
+        "score": 75,
+        "level": "good",
+        "issues": [],
+        "recommendation": "proceed",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "acceptance-keywords",
+      "body": "Implement retry logic for uploads. It must retry three times and should log each failure.",
+      "result": {
+        "score": 55,
+        "level": "acceptable",
+        "issues": [
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "auto-enrich",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "bullet-list",
+      "body": "Refactor the upload module:\n- split the reader\n- rename the writer",
+      "result": {
+        "score": 50,
+        "level": "acceptable",
+        "issues": [
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "auto-enrich",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "numbered-list",
+      "body": "Write cases for the parser:\n1. empty input\n2) very long input",
+      "result": {
+        "score": 50,
+        "level": "acceptable",
+        "issues": [
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "auto-enrich",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "unicode-bullets",
+      "body": "Change the menu:\n• move the help item\n• hide the beta item",
+      "result": {
+        "score": 50,
+        "level": "acceptable",
+        "issues": [
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "auto-enrich",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "bullet-across-lines",
+      "body": "Remove dead code\n-\nthe old reader\n*\nthe old writer",
+      "result": {
+        "score": 50,
+        "level": "acceptable",
+        "issues": [
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "auto-enrich",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "technical-terms",
+      "body": "Add an API endpoint that returns JSON for every order.",
+      "result": {
+        "score": 60,
+        "level": "acceptable",
+        "issues": [],
+        "recommendation": "auto-enrich",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "context-heading",
+      "body": "## Context\nThe exporter drops rows.\n\nFix the exporter so that no rows are dropped.",
+      "result": {
+        "score": 45,
+        "level": "poor",
+        "issues": [
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "needs-clarification",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "context-colon",
+      "body": "Background: users lose drafts when the tab closes.\nCreate an autosave for drafts.",
+      "result": {
+        "score": 65,
+        "level": "acceptable",
+        "issues": [
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "auto-enrich",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "full-marks",
+      "body": "## Context\nUploads fail on slow links.\n\nImplement resumable uploads in src/upload/client.ts using the HTTP API:\n- keep a JSON progress file\n- retry each chunk\n\nThe upload must resume after a restart.",
+      "result": {
+        "score": 100,
+        "level": "excellent",
+        "issues": [],
+        "recommendation": "proceed",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "crlf-list",
+      "body": "Refactor the upload module:\r\n- split the reader\r\n- rename the writer\r\nSee src/reader/mod.go",
+      "result": {
+        "score": 80,
+        "level": "good",
+        "issues": [],
+        "recommendation": "proceed",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "line-separator-list",
+      "body": "　 Fix the API timeout - retry once - log the failure ",
+      "result": {
+        "score": 75,
+        "level": "good",
+        "issues": [],
+        "recommendation": "proceed",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "supplementary-plane",
+      "body": "😀😀😀😀😀😀😀😀😀 fix",
+      "result": {
+        "score": 35,
+        "level": "poor",
+        "issues": [
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "needs-clarification",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "next-line-kept",
+      "body": "Fix the bug",
+      "result": {
+        "score": 0,
+        "level": "unactionable",
+        "issues": [
+          {
+            "type": "vague",
+            "description": "Request body is too short (13 characters)",
+            "severity": "major",
+            "suggestion": "Provide a more detailed description with specific requirements"
+          },
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "reject",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "dotted-capital-i",
+      "body": "İmplement a cache for the API layer.",
+      "result": {
+        "score": 40,
+        "level": "poor",
+        "issues": [
+          {
+            "type": "missing_context",
+            "description": "Request does not contain action verbs indicating what to do",
+            "severity": "major",
+            "suggestion": "Use action verbs like 'implement', 'fix', 'add', 'create', 'update' to specify what should be done"
+          }
+        ],
+        "recommendation": "needs-clarification",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "long-s-folding",
+      "body": "Fix the jſon export of the report screen.",
+      "result": {
+        "score": 35,
+        "level": "poor",
+        "issues": [
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "needs-clarification",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "kelvin-folding",
+      "body": "Fix the docKer image for the worker pods.",
+      "result": {
+        "score": 35,
+        "level": "poor",
+        "issues": [
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "needs-clarification",
+        "mode": "heuristic"
+      }
+    }
+  ],
+  "gate": [
+    {
+      "id": "defaults/question-word",
+      "config": {},
+      "body": "Why?",
+      "result": {
+        "score": 0,
+        "level": "unactionable",
+        "issues": [
+          {
+            "type": "vague",
+            "description": "Request body is too short (4 characters)",
+            "severity": "major",
+            "suggestion": "Provide a more detailed description with specific requirements"
+          },
+          {
+            "type": "missing_context",
+            "description": "Request does not contain action verbs indicating what to do",
+            "severity": "major",
+            "suggestion": "Use action verbs like 'implement', 'fix', 'add', 'create', 'update' to specify what should be done"
+          },
+          {
+            "type": "ambiguous",
+            "description": "Request contains only questions with no directives",
+            "severity": "major",
+            "suggestion": "Rephrase as instructions rather than questions"
+          },
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "reject",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "defaults/short-verb",
+      "config": {},
+      "body": "Fix it",
+      "result": {
+        "score": 0,
+        "level": "unactionable",
+        "issues": [
+          {
+            "type": "vague",
+            "description": "Request body is too short (6 characters)",
+            "severity": "major",
+            "suggestion": "Provide a more detailed description with specific requirements"
+          },
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "reject",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "defaults/no-specific-nouns",
+      "config": {},
+      "body": "Create a nicer welcome message for new visitors of the site.",
+      "result": {
+        "score": 35,
+        "level": "poor",
+        "issues": [
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "needs-clarification",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "defaults/file-reference-path",
+      "config": {},
+      "body": "Fix the crash in src/parser/main.ts when the input is empty.",
+      "result": {
+        "score": 85,
+        "level": "excellent",
+        "issues": [],
+        "recommendation": "proceed",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "defaults/technical-terms",
+      "config": {},
+      "body": "Add an API endpoint that returns JSON for every order.",
+      "result": {
+        "score": 60,
+        "level": "acceptable",
+        "issues": [],
+        "recommendation": "auto-enrich",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "defaults/full-marks",
+      "config": {},
+      "body": "## Context\nUploads fail on slow links.\n\nImplement resumable uploads in src/upload/client.ts using the HTTP API:\n- keep a JSON progress file\n- retry each chunk\n\nThe upload must resume after a restart.",
+      "result": {
+        "score": 100,
+        "level": "excellent",
+        "issues": [],
+        "recommendation": "proceed",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "heuristic/question-word",
+      "config": {
+        "mode": "heuristic"
+      },
+      "body": "Why?",
+      "result": {
+        "score": 0,
+        "level": "unactionable",
+        "issues": [
+          {
+            "type": "vague",
+            "description": "Request body is too short (4 characters)",
+            "severity": "major",
+            "suggestion": "Provide a more detailed description with specific requirements"
+          },
+          {
+            "type": "missing_context",
+            "description": "Request does not contain action verbs indicating what to do",
+            "severity": "major",
+            "suggestion": "Use action verbs like 'implement', 'fix', 'add', 'create', 'update' to specify what should be done"
+          },
+          {
+            "type": "ambiguous",
+            "description": "Request contains only questions with no directives",
+            "severity": "major",
+            "suggestion": "Rephrase as instructions rather than questions"
+          },
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "reject",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "heuristic/short-verb",
+      "config": {
+        "mode": "heuristic"
+      },
+      "body": "Fix it",
+      "result": {
+        "score": 0,
+        "level": "unactionable",
+        "issues": [
+          {
+            "type": "vague",
+            "description": "Request body is too short (6 characters)",
+            "severity": "major",
+            "suggestion": "Provide a more detailed description with specific requirements"
+          },
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "reject",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "heuristic/no-specific-nouns",
+      "config": {
+        "mode": "heuristic"
+      },
+      "body": "Create a nicer welcome message for new visitors of the site.",
+      "result": {
+        "score": 35,
+        "level": "poor",
+        "issues": [
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "needs-clarification",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "heuristic/file-reference-path",
+      "config": {
+        "mode": "heuristic"
+      },
+      "body": "Fix the crash in src/parser/main.ts when the input is empty.",
+      "result": {
+        "score": 85,
+        "level": "excellent",
+        "issues": [],
+        "recommendation": "proceed",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "heuristic/technical-terms",
+      "config": {
+        "mode": "heuristic"
+      },
+      "body": "Add an API endpoint that returns JSON for every order.",
+      "result": {
+        "score": 60,
+        "level": "acceptable",
+        "issues": [],
+        "recommendation": "auto-enrich",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "heuristic/full-marks",
+      "config": {
+        "mode": "heuristic"
+      },
+      "body": "## Context\nUploads fail on slow links.\n\nImplement resumable uploads in src/upload/client.ts using the HTTP API:\n- keep a JSON progress file\n- retry each chunk\n\nThe upload must resume after a restart.",
+      "result": {
+        "score": 100,
+        "level": "excellent",
+        "issues": [],
+        "recommendation": "proceed",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "llm-without-provider/question-word",
+      "config": {
+        "mode": "llm"
+      },
+      "body": "Why?",
+      "result": {
+        "score": 0,
+        "level": "unactionable",
+        "issues": [
+          {
+            "type": "vague",
+            "description": "Request body is too short (4 characters)",
+            "severity": "major",
+            "suggestion": "Provide a more detailed description with specific requirements"
+          },
+          {
+            "type": "missing_context",
+            "description": "Request does not contain action verbs indicating what to do",
+            "severity": "major",
+            "suggestion": "Use action verbs like 'implement', 'fix', 'add', 'create', 'update' to specify what should be done"
+          },
+          {
+            "type": "ambiguous",
+            "description": "Request contains only questions with no directives",
+            "severity": "major",
+            "suggestion": "Rephrase as instructions rather than questions"
+          },
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "reject",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "llm-without-provider/short-verb",
+      "config": {
+        "mode": "llm"
+      },
+      "body": "Fix it",
+      "result": {
+        "score": 0,
+        "level": "unactionable",
+        "issues": [
+          {
+            "type": "vague",
+            "description": "Request body is too short (6 characters)",
+            "severity": "major",
+            "suggestion": "Provide a more detailed description with specific requirements"
+          },
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "reject",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "llm-without-provider/no-specific-nouns",
+      "config": {
+        "mode": "llm"
+      },
+      "body": "Create a nicer welcome message for new visitors of the site.",
+      "result": {
+        "score": 35,
+        "level": "poor",
+        "issues": [
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "needs-clarification",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "llm-without-provider/file-reference-path",
+      "config": {
+        "mode": "llm"
+      },
+      "body": "Fix the crash in src/parser/main.ts when the input is empty.",
+      "result": {
+        "score": 85,
+        "level": "excellent",
+        "issues": [],
+        "recommendation": "proceed",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "llm-without-provider/technical-terms",
+      "config": {
+        "mode": "llm"
+      },
+      "body": "Add an API endpoint that returns JSON for every order.",
+      "result": {
+        "score": 60,
+        "level": "acceptable",
+        "issues": [],
+        "recommendation": "auto-enrich",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "llm-without-provider/full-marks",
+      "config": {
+        "mode": "llm"
+      },
+      "body": "## Context\nUploads fail on slow links.\n\nImplement resumable uploads in src/upload/client.ts using the HTTP API:\n- keep a JSON progress file\n- retry each chunk\n\nThe upload must resume after a restart.",
+      "result": {
+        "score": 100,
+        "level": "excellent",
+        "issues": [],
+        "recommendation": "proceed",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "unknown-mode/question-word",
+      "config": {
+        "mode": "bogus"
+      },
+      "body": "Why?",
+      "result": {
+        "score": 0,
+        "level": "unactionable",
+        "issues": [
+          {
+            "type": "vague",
+            "description": "Request body is too short (4 characters)",
+            "severity": "major",
+            "suggestion": "Provide a more detailed description with specific requirements"
+          },
+          {
+            "type": "missing_context",
+            "description": "Request does not contain action verbs indicating what to do",
+            "severity": "major",
+            "suggestion": "Use action verbs like 'implement', 'fix', 'add', 'create', 'update' to specify what should be done"
+          },
+          {
+            "type": "ambiguous",
+            "description": "Request contains only questions with no directives",
+            "severity": "major",
+            "suggestion": "Rephrase as instructions rather than questions"
+          },
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "reject",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "unknown-mode/short-verb",
+      "config": {
+        "mode": "bogus"
+      },
+      "body": "Fix it",
+      "result": {
+        "score": 0,
+        "level": "unactionable",
+        "issues": [
+          {
+            "type": "vague",
+            "description": "Request body is too short (6 characters)",
+            "severity": "major",
+            "suggestion": "Provide a more detailed description with specific requirements"
+          },
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "reject",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "unknown-mode/no-specific-nouns",
+      "config": {
+        "mode": "bogus"
+      },
+      "body": "Create a nicer welcome message for new visitors of the site.",
+      "result": {
+        "score": 35,
+        "level": "poor",
+        "issues": [
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "needs-clarification",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "unknown-mode/file-reference-path",
+      "config": {
+        "mode": "bogus"
+      },
+      "body": "Fix the crash in src/parser/main.ts when the input is empty.",
+      "result": {
+        "score": 85,
+        "level": "excellent",
+        "issues": [],
+        "recommendation": "proceed",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "unknown-mode/technical-terms",
+      "config": {
+        "mode": "bogus"
+      },
+      "body": "Add an API endpoint that returns JSON for every order.",
+      "result": {
+        "score": 60,
+        "level": "acceptable",
+        "issues": [],
+        "recommendation": "auto-enrich",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "unknown-mode/full-marks",
+      "config": {
+        "mode": "bogus"
+      },
+      "body": "## Context\nUploads fail on slow links.\n\nImplement resumable uploads in src/upload/client.ts using the HTTP API:\n- keep a JSON progress file\n- retry each chunk\n\nThe upload must resume after a restart.",
+      "result": {
+        "score": 100,
+        "level": "excellent",
+        "issues": [],
+        "recommendation": "proceed",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "disabled/question-word",
+      "config": {
+        "enabled": false
+      },
+      "body": "Why?",
+      "result": {
+        "score": 100,
+        "level": "excellent",
+        "issues": [],
+        "recommendation": "proceed",
+        "mode": "hybrid"
+      }
+    },
+    {
+      "id": "disabled/short-verb",
+      "config": {
+        "enabled": false
+      },
+      "body": "Fix it",
+      "result": {
+        "score": 100,
+        "level": "excellent",
+        "issues": [],
+        "recommendation": "proceed",
+        "mode": "hybrid"
+      }
+    },
+    {
+      "id": "disabled/no-specific-nouns",
+      "config": {
+        "enabled": false
+      },
+      "body": "Create a nicer welcome message for new visitors of the site.",
+      "result": {
+        "score": 100,
+        "level": "excellent",
+        "issues": [],
+        "recommendation": "proceed",
+        "mode": "hybrid"
+      }
+    },
+    {
+      "id": "disabled/file-reference-path",
+      "config": {
+        "enabled": false
+      },
+      "body": "Fix the crash in src/parser/main.ts when the input is empty.",
+      "result": {
+        "score": 100,
+        "level": "excellent",
+        "issues": [],
+        "recommendation": "proceed",
+        "mode": "hybrid"
+      }
+    },
+    {
+      "id": "disabled/technical-terms",
+      "config": {
+        "enabled": false
+      },
+      "body": "Add an API endpoint that returns JSON for every order.",
+      "result": {
+        "score": 100,
+        "level": "excellent",
+        "issues": [],
+        "recommendation": "proceed",
+        "mode": "hybrid"
+      }
+    },
+    {
+      "id": "disabled/full-marks",
+      "config": {
+        "enabled": false
+      },
+      "body": "## Context\nUploads fail on slow links.\n\nImplement resumable uploads in src/upload/client.ts using the HTTP API:\n- keep a JSON progress file\n- retry each chunk\n\nThe upload must resume after a restart.",
+      "result": {
+        "score": 100,
+        "level": "excellent",
+        "issues": [],
+        "recommendation": "proceed",
+        "mode": "hybrid"
+      }
+    },
+    {
+      "id": "block-unactionable/question-word",
+      "config": {
+        "block_unactionable": true
+      },
+      "body": "Why?",
+      "result": {
+        "score": 0,
+        "level": "unactionable",
+        "issues": [
+          {
+            "type": "vague",
+            "description": "Request body is too short (4 characters)",
+            "severity": "major",
+            "suggestion": "Provide a more detailed description with specific requirements"
+          },
+          {
+            "type": "missing_context",
+            "description": "Request does not contain action verbs indicating what to do",
+            "severity": "major",
+            "suggestion": "Use action verbs like 'implement', 'fix', 'add', 'create', 'update' to specify what should be done"
+          },
+          {
+            "type": "ambiguous",
+            "description": "Request contains only questions with no directives",
+            "severity": "major",
+            "suggestion": "Rephrase as instructions rather than questions"
+          },
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "reject",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "block-unactionable/short-verb",
+      "config": {
+        "block_unactionable": true
+      },
+      "body": "Fix it",
+      "result": {
+        "score": 0,
+        "level": "unactionable",
+        "issues": [
+          {
+            "type": "vague",
+            "description": "Request body is too short (6 characters)",
+            "severity": "major",
+            "suggestion": "Provide a more detailed description with specific requirements"
+          },
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "reject",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "block-unactionable/no-specific-nouns",
+      "config": {
+        "block_unactionable": true
+      },
+      "body": "Create a nicer welcome message for new visitors of the site.",
+      "result": {
+        "score": 35,
+        "level": "poor",
+        "issues": [
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "needs-clarification",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "block-unactionable/file-reference-path",
+      "config": {
+        "block_unactionable": true
+      },
+      "body": "Fix the crash in src/parser/main.ts when the input is empty.",
+      "result": {
+        "score": 85,
+        "level": "excellent",
+        "issues": [],
+        "recommendation": "proceed",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "block-unactionable/technical-terms",
+      "config": {
+        "block_unactionable": true
+      },
+      "body": "Add an API endpoint that returns JSON for every order.",
+      "result": {
+        "score": 60,
+        "level": "acceptable",
+        "issues": [],
+        "recommendation": "auto-enrich",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "block-unactionable/full-marks",
+      "config": {
+        "block_unactionable": true
+      },
+      "body": "## Context\nUploads fail on slow links.\n\nImplement resumable uploads in src/upload/client.ts using the HTTP API:\n- keep a JSON progress file\n- retry each chunk\n\nThe upload must resume after a restart.",
+      "result": {
+        "score": 100,
+        "level": "excellent",
+        "issues": [],
+        "recommendation": "proceed",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "no-auto-enrich/question-word",
+      "config": {
+        "auto_enrich": false
+      },
+      "body": "Why?",
+      "result": {
+        "score": 0,
+        "level": "unactionable",
+        "issues": [
+          {
+            "type": "vague",
+            "description": "Request body is too short (4 characters)",
+            "severity": "major",
+            "suggestion": "Provide a more detailed description with specific requirements"
+          },
+          {
+            "type": "missing_context",
+            "description": "Request does not contain action verbs indicating what to do",
+            "severity": "major",
+            "suggestion": "Use action verbs like 'implement', 'fix', 'add', 'create', 'update' to specify what should be done"
+          },
+          {
+            "type": "ambiguous",
+            "description": "Request contains only questions with no directives",
+            "severity": "major",
+            "suggestion": "Rephrase as instructions rather than questions"
+          },
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "reject",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "no-auto-enrich/short-verb",
+      "config": {
+        "auto_enrich": false
+      },
+      "body": "Fix it",
+      "result": {
+        "score": 0,
+        "level": "unactionable",
+        "issues": [
+          {
+            "type": "vague",
+            "description": "Request body is too short (6 characters)",
+            "severity": "major",
+            "suggestion": "Provide a more detailed description with specific requirements"
+          },
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "reject",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "no-auto-enrich/no-specific-nouns",
+      "config": {
+        "auto_enrich": false
+      },
+      "body": "Create a nicer welcome message for new visitors of the site.",
+      "result": {
+        "score": 35,
+        "level": "poor",
+        "issues": [
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "needs-clarification",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "no-auto-enrich/file-reference-path",
+      "config": {
+        "auto_enrich": false
+      },
+      "body": "Fix the crash in src/parser/main.ts when the input is empty.",
+      "result": {
+        "score": 85,
+        "level": "excellent",
+        "issues": [],
+        "recommendation": "proceed",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "no-auto-enrich/technical-terms",
+      "config": {
+        "auto_enrich": false
+      },
+      "body": "Add an API endpoint that returns JSON for every order.",
+      "result": {
+        "score": 60,
+        "level": "acceptable",
+        "issues": [],
+        "recommendation": "auto-enrich",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "no-auto-enrich/full-marks",
+      "config": {
+        "auto_enrich": false
+      },
+      "body": "## Context\nUploads fail on slow links.\n\nImplement resumable uploads in src/upload/client.ts using the HTTP API:\n- keep a JSON progress file\n- retry each chunk\n\nThe upload must resume after a restart.",
+      "result": {
+        "score": 100,
+        "level": "excellent",
+        "issues": [],
+        "recommendation": "proceed",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "low-thresholds/question-word",
+      "config": {
+        "mode": "heuristic",
+        "thresholds": {
+          "minimum": 10,
+          "enrichment": 25,
+          "proceed": 30
+        }
+      },
+      "body": "Why?",
+      "result": {
+        "score": 0,
+        "level": "unactionable",
+        "issues": [
+          {
+            "type": "vague",
+            "description": "Request body is too short (4 characters)",
+            "severity": "major",
+            "suggestion": "Provide a more detailed description with specific requirements"
+          },
+          {
+            "type": "missing_context",
+            "description": "Request does not contain action verbs indicating what to do",
+            "severity": "major",
+            "suggestion": "Use action verbs like 'implement', 'fix', 'add', 'create', 'update' to specify what should be done"
+          },
+          {
+            "type": "ambiguous",
+            "description": "Request contains only questions with no directives",
+            "severity": "major",
+            "suggestion": "Rephrase as instructions rather than questions"
+          },
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "reject",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "low-thresholds/short-verb",
+      "config": {
+        "mode": "heuristic",
+        "thresholds": {
+          "minimum": 10,
+          "enrichment": 25,
+          "proceed": 30
+        }
+      },
+      "body": "Fix it",
+      "result": {
+        "score": 0,
+        "level": "unactionable",
+        "issues": [
+          {
+            "type": "vague",
+            "description": "Request body is too short (6 characters)",
+            "severity": "major",
+            "suggestion": "Provide a more detailed description with specific requirements"
+          },
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "reject",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "low-thresholds/no-specific-nouns",
+      "config": {
+        "mode": "heuristic",
+        "thresholds": {
+          "minimum": 10,
+          "enrichment": 25,
+          "proceed": 30
+        }
+      },
+      "body": "Create a nicer welcome message for new visitors of the site.",
+      "result": {
+        "score": 35,
+        "level": "poor",
+        "issues": [
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "needs-clarification",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "low-thresholds/file-reference-path",
+      "config": {
+        "mode": "heuristic",
+        "thresholds": {
+          "minimum": 10,
+          "enrichment": 25,
+          "proceed": 30
+        }
+      },
+      "body": "Fix the crash in src/parser/main.ts when the input is empty.",
+      "result": {
+        "score": 85,
+        "level": "excellent",
+        "issues": [],
+        "recommendation": "proceed",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "low-thresholds/technical-terms",
+      "config": {
+        "mode": "heuristic",
+        "thresholds": {
+          "minimum": 10,
+          "enrichment": 25,
+          "proceed": 30
+        }
+      },
+      "body": "Add an API endpoint that returns JSON for every order.",
+      "result": {
+        "score": 60,
+        "level": "acceptable",
+        "issues": [],
+        "recommendation": "auto-enrich",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "low-thresholds/full-marks",
+      "config": {
+        "mode": "heuristic",
+        "thresholds": {
+          "minimum": 10,
+          "enrichment": 25,
+          "proceed": 30
+        }
+      },
+      "body": "## Context\nUploads fail on slow links.\n\nImplement resumable uploads in src/upload/client.ts using the HTTP API:\n- keep a JSON progress file\n- retry each chunk\n\nThe upload must resume after a restart.",
+      "result": {
+        "score": 100,
+        "level": "excellent",
+        "issues": [],
+        "recommendation": "proceed",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "high-thresholds/question-word",
+      "config": {
+        "mode": "heuristic",
+        "thresholds": {
+          "minimum": 40,
+          "enrichment": 60,
+          "proceed": 90
+        }
+      },
+      "body": "Why?",
+      "result": {
+        "score": 0,
+        "level": "unactionable",
+        "issues": [
+          {
+            "type": "vague",
+            "description": "Request body is too short (4 characters)",
+            "severity": "major",
+            "suggestion": "Provide a more detailed description with specific requirements"
+          },
+          {
+            "type": "missing_context",
+            "description": "Request does not contain action verbs indicating what to do",
+            "severity": "major",
+            "suggestion": "Use action verbs like 'implement', 'fix', 'add', 'create', 'update' to specify what should be done"
+          },
+          {
+            "type": "ambiguous",
+            "description": "Request contains only questions with no directives",
+            "severity": "major",
+            "suggestion": "Rephrase as instructions rather than questions"
+          },
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "reject",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "high-thresholds/short-verb",
+      "config": {
+        "mode": "heuristic",
+        "thresholds": {
+          "minimum": 40,
+          "enrichment": 60,
+          "proceed": 90
+        }
+      },
+      "body": "Fix it",
+      "result": {
+        "score": 0,
+        "level": "unactionable",
+        "issues": [
+          {
+            "type": "vague",
+            "description": "Request body is too short (6 characters)",
+            "severity": "major",
+            "suggestion": "Provide a more detailed description with specific requirements"
+          },
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "reject",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "high-thresholds/no-specific-nouns",
+      "config": {
+        "mode": "heuristic",
+        "thresholds": {
+          "minimum": 40,
+          "enrichment": 60,
+          "proceed": 90
+        }
+      },
+      "body": "Create a nicer welcome message for new visitors of the site.",
+      "result": {
+        "score": 35,
+        "level": "poor",
+        "issues": [
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "needs-clarification",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "high-thresholds/file-reference-path",
+      "config": {
+        "mode": "heuristic",
+        "thresholds": {
+          "minimum": 40,
+          "enrichment": 60,
+          "proceed": 90
+        }
+      },
+      "body": "Fix the crash in src/parser/main.ts when the input is empty.",
+      "result": {
+        "score": 85,
+        "level": "excellent",
+        "issues": [],
+        "recommendation": "proceed",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "high-thresholds/technical-terms",
+      "config": {
+        "mode": "heuristic",
+        "thresholds": {
+          "minimum": 40,
+          "enrichment": 60,
+          "proceed": 90
+        }
+      },
+      "body": "Add an API endpoint that returns JSON for every order.",
+      "result": {
+        "score": 60,
+        "level": "acceptable",
+        "issues": [],
+        "recommendation": "auto-enrich",
+        "mode": "heuristic"
+      }
+    },
+    {
+      "id": "high-thresholds/full-marks",
+      "config": {
+        "mode": "heuristic",
+        "thresholds": {
+          "minimum": 40,
+          "enrichment": 60,
+          "proceed": 90
+        }
+      },
+      "body": "## Context\nUploads fail on slow links.\n\nImplement resumable uploads in src/upload/client.ts using the HTTP API:\n- keep a JSON progress file\n- retry each chunk\n\nThe upload must resume after a restart.",
+      "result": {
+        "score": 100,
+        "level": "excellent",
+        "issues": [],
+        "recommendation": "proceed",
+        "mode": "heuristic"
+      }
+    }
+  ]
+}

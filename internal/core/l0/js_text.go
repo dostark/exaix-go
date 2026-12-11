@@ -36,6 +36,29 @@ func utf16Prefix(text string, units int) string {
 // jsDotClass is the JavaScript dot class: any code point that is not a line terminator.
 const jsDotClass = `[^\n\r\x{2028}\x{2029}]`
 
+// jsLineStart matches where the JavaScript m flag lets ^ match: the text start, or a consumed line terminator.
+const jsLineStart = `(?:^|[\n\r\x{2028}\x{2029}])`
+
+// dottedCapitalI is the one code point whose JavaScript lowercase form is two code points.
+const dottedCapitalI = "İ"
+
+// jsLowerCase lowercases like JavaScript String.prototype.toLowerCase. Go maps U+0130 to "i"; JavaScript maps it
+// to "i" followed by U+0307, so a dotted capital I never completes an ASCII word.
+func jsLowerCase(value string) string {
+	return strings.ToLower(strings.ReplaceAll(value, dottedCapitalI, "i̇"))
+}
+
+// jsIgnoreCaseASCII prepares text for a lowercase ASCII pattern with the JavaScript i flag and no u flag. That flag
+// folds ASCII letters only, while the Go (?i) flag also folds U+017F to s and U+212A to k.
+func jsIgnoreCaseASCII(value string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}, value)
+}
+
 // jsTrimStart removes the leading characters that JavaScript String.prototype.trimStart removes.
 func jsTrimStart(value string) string {
 	return strings.TrimLeftFunc(value, isJSWhitespace)
