@@ -70,16 +70,18 @@ Plan-step commits (phase-plan implementation)
   commit-msg hook validate the message.
 - The orchestrator stores a receipt at `$(git rev-parse --git-path plan-step-receipt.json)`
   in the parent (works in linked worktrees as well as `.git/`) and compares the message
-  byte-for-byte. If a hook rejects after `exaix-dev-docs` already committed and you edit the
-  message, roll back all three places before retrying: `git -C exaix-dev-docs reset --soft HEAD~1`,
-  `git reset HEAD -- exaix-dev-docs` in the parent (clears the staged gitlink that otherwise
-  fails with "Unexpected base or staged pointer"), and remove the receipt file. A different
-  message without clearing the receipt fails with "A different plan-step commit is pending".
-- Keep the message file after a failed commit. When the fix changes no staged file of a
-  child, rerun with the same bytes: the receipt matches and needs no edit. When the fix
-  changes a child's staged files, the receipt still pins the earlier child tree and the
-  retry fails with "Child branch or staged content changed"; ask the owner before you edit
-  the receipt. Run the gates before the commit so the first run succeeds.
+  byte-for-byte. A different message fails with
+  "A different plan-step commit is pending".
+- Keep the message file after a failed commit. When a hook rejects in `exaix-go`, fix the
+  files, re-stage them and rerun with the same bytes: the rerun reads the new staged files
+  of a repository that is not yet committed.
+- To change the message, or the files of a repository that already committed, run
+  `deno run -A scripts/commit_plan_step.ts --abort` from the parent checkout first. It
+  soft-resets each committed child, restores the parent gitlinks and removes the receipt.
+  Do not reset by hand or edit the receipt.
+- The orchestrator runs the parent Markdown path check on `.md` files staged in
+  `exaix-go` before it commits anything. Run the gates before the commit so the first run
+  succeeds.
 
 Required validation before commit
 
