@@ -4,8 +4,10 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -118,22 +120,48 @@ func buildFakeOCIBinaryCGO(t *testing.T, cgo string) string {
 	return buildTaggedPrograms(t, fakeOCITag, cgo)
 }
 
-// buildTaggedPrograms builds exaix and exactl with the build tags into one owner-only directory.
+// buildTaggedPrograms gives the test its own owner-only directory with exaix and exactl linked to one
+// build for the tags. A build takes seconds, so the package builds each tag set once.
 func buildTaggedPrograms(t *testing.T, tags, cgo string) string {
 	t.Helper()
+	build, err := taggedBuild(t.Context(), filepath.Dir(sharedBinary(t)), tags, cgo)
+	if err != nil {
+		t.Fatal(err)
+	}
 	dir := t.TempDir()
 	if err := os.Chmod(dir, fakeOCIDirMode); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{runtimeProgram, controllerProgram} {
-		build := exec.CommandContext(t.Context(), "go", "build", "-tags", tags,
-			"-o", filepath.Join(dir, name), ".")
-		build.Env = append(os.Environ(), "CGO_ENABLED="+cgo, "GOWORK=off")
-		if out, err := build.CombinedOutput(); err != nil {
-			t.Fatalf("build %s: %v\n%s", name, err, out)
+		if err := linkOrCopy(build, filepath.Join(dir, name)); err != nil {
+			t.Fatalf("place %s: %v", name, err)
 		}
 	}
 	return filepath.Join(dir, runtimeProgram)
+}
+
+// taggedBuild returns the build for the tags and CGO_ENABLED value in root and builds it on first use.
+// It renames a finished build into place, so no test runs a partial file.
+func taggedBuild(ctx context.Context, root, tags, cgo string) (string, error) {
+	path := filepath.Join(root, "tagged-"+tags+"-cgo"+cgo)
+	if _, err := os.Stat(path); err == nil {
+		return path, nil
+	}
+	partial, err := os.MkdirTemp(root, "partial-")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = os.RemoveAll(partial) }()
+	output := filepath.Join(partial, runtimeProgram)
+	build := exec.CommandContext(ctx, "go", "build", "-tags", tags, "-o", output, ".")
+	build.Env = append(os.Environ(), "CGO_ENABLED="+cgo, "GOWORK=off")
+	if out, err := build.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("build with tags %s: %w\n%s", tags, err, out)
+	}
+	if err := os.Rename(output, path); err != nil {
+		return "", err
+	}
+	return path, nil
 }
 
 func startAttemptDaemon(t *testing.T, withPodman bool) attemptDaemon {
@@ -256,6 +284,34 @@ func removeKeptAttempt(t *testing.T, dir string) {
 	})
 	if err := os.RemoveAll(dir); err != nil {
 		t.Errorf("remove kept attempt: %v", err)
+	}
+}
+
+func TestTaggedProgramsShareOneBuild(t *testing.T) {
+	first := buildFakeOCIBinary(t)
+	second := buildFakeOCIBinary(t)
+	if filepath.Dir(first) == filepath.Dir(second) {
+		t.Fatalf("two tests got the same directory %s", filepath.Dir(first))
+	}
+	want, err := os.Stat(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{second, filepath.Join(filepath.Dir(second), controllerProgram)} {
+		got, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !os.SameFile(want, got) {
+			t.Fatalf("%s is a separate build of %s", path, first)
+		}
+		dir, err := os.Stat(filepath.Dir(path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if dir.Mode().Perm() != fakeOCIDirMode {
+			t.Fatalf("%s mode = %v, want %v", filepath.Dir(path), dir.Mode().Perm(), os.FileMode(fakeOCIDirMode))
+		}
 	}
 }
 
