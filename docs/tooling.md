@@ -816,6 +816,23 @@ documents share, such as `README.md`, selects the readers of all of them.
 The documents-only path never writes the check stamp, so the next commit that stages code runs
 the full list. CI runs `make ci` on every pull request whatever the hook ran.
 
+## Built-binary tests
+
+The `cmd/exaix` tests run the compiled command, and they take most of the `test` gate.
+
+- `TestMain` builds `exaix` once with `CGO_ENABLED=0` into a temporary directory and removes
+  it after the run. `buildBinary` gives each test its own directory with `exaix` and `exactl`
+  linked to that build. The program selects its role from its name.
+- A test that needs build tags calls `buildTaggedPrograms`. It builds the command once per
+  tag set and `CGO_ENABLED` value in the `TestMain` directory, renames the finished file into
+  place and links it into the test's own owner-only directory.
+- A test adds files beside its links and never changes the linked file. For example, the
+  `exaix_fakeoci` build trusts a fake `podman` because it is in the binary's directory.
+- Each test starts its own daemon in its own workspace, so no journal or request is shared
+  between tests. A start takes about a second; a build takes a few seconds on a warm cache.
+- A new built-binary test uses one of the two helpers. A test that needs its own build
+  states the cost in a comment.
+
 ## Targets
 
 ```bash

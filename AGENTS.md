@@ -94,7 +94,8 @@ checkout. Verify them from an initialized parent checkout.
 A plan-step commit spans the parent, `exaix-dev-docs` and `exaix-go`. From the parent
 checkout only, run `deno run -A scripts/commit_plan_step.ts <message> --commit`. Do not
 commit the docs or Go child first. The parent validates plan provenance and the three
-gitlinks. This repository has no Deno runtime; every Deno command in this guidance is a
+gitlinks. After a hook rejection, follow the retry and the parent `--abort` rollback in the
+[commit skill](.agents/skills/commit/SKILL.md). This repository has no Deno runtime; every Deno command in this guidance is a
 parent-side action.
 
 ## Documentation

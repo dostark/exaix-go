@@ -293,10 +293,8 @@ Execution-time budget — avoid time bottlenecks
      Then canary by removing only the behavior under test.
   2. **Do not redo what a helper already did.** A fixture copy, a compiled test binary or a
      parsed schema is built once per package (for example in `TestMain`) and reused. Check
-     the helper before adding another setup step. In `cmd/exaix`, `buildBinary` links the
-     `TestMain` build and `buildTaggedPrograms` links one build per tag set into the test's
-     directory. A new built-binary test uses one of them. A test that needs its own build
-     states the cost in a comment: each build takes seconds.
+     the helper before adding another setup step. A new `cmd/exaix` test uses the shared
+     builds in [built-binary tests](../../../docs/tooling.md#built-binary-tests).
   3. **Run independent I/O concurrently.** When a test makes several independent calls,
      issue them in goroutines with a `sync.WaitGroup` and a buffered error channel. Preserve
      error attribution: name the failing operation in the returned error. Serialize only
