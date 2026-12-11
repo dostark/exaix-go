@@ -393,6 +393,7 @@ func TestIntakeRetryRefusesUndecodableQuality(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.journal.failAdmission = nil
+		f.logs.Reset()
 		rows := f.detect(t, clearBody)
 		if len(f.journal.events) != 0 || len(rows) != 0 ||
 			!strings.Contains(f.logs.String(), `"reason":"run_publish_failed"`) {

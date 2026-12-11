@@ -158,6 +158,10 @@ func clarifyRefusals() []clarifyRefusal {
 			name: "replace race", reason: "stale_round", req: held(answer("q1-1", "x")),
 			setup: func(f *intakeFixture) { f.files.replaceErr = daemon.ErrRequestFileChanged },
 		},
+		clarifyRefusal{
+			name: "write failure", reason: "request_unwritable", req: held(answer("q1-1", "x")),
+			setup: func(f *intakeFixture) { f.files.replaceErr = daemon.ErrRequestWriteFailed },
+		},
 	)
 }
 
@@ -167,6 +171,9 @@ func TestClarifyRefusals(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) { checkClarifyRefusal(t, tc) })
 		})
 	}
+	t.Run("answer after admission", func(t *testing.T) {
+		synctest.Test(t, checkAnswerAfterAdmission)
+	})
 	t.Run("no replacer", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			f := newIntakeFixture()
@@ -176,6 +183,42 @@ func TestClarifyRefusals(t *testing.T) {
 			}
 		})
 	})
+}
+
+// checkAnswerAfterAdmission answers round 1 of an admitted request again: the answer names the answered
+// round with stale_round, also when the held bytes are restored so that the digest matches, and a listing
+// gives not_held.
+func checkAnswerAfterAdmission(t *testing.T) {
+	f := heldFixture(t)
+	held := f.files.get()
+	if resp, _ := f.clarify(t, daemon.ControlRequest{
+		RequestID: gateRequestID, Answers: answer("q1-1", clearBody),
+	}); !resp.OK {
+		t.Fatalf("answer %+v", resp)
+	}
+	f.redetect(t)
+	if len(f.journal.events) != 1 {
+		t.Fatalf("answered request was not admitted: %s", f.logs.String())
+	}
+	admitted := f.files.get()
+	resp, rows := f.clarify(t, daemon.ControlRequest{RequestID: gateRequestID, Answers: answer("q1-1", "x")})
+	if resp.Reason != "stale_round" {
+		t.Fatalf("answer after admission %+v", resp)
+	}
+	requireGateRows(t, rows, daemon.EventRequestClarificationRefused)
+	if resp, rows = f.clarify(t, daemon.ControlRequest{RequestID: gateRequestID}); resp.Reason != "not_held" ||
+		len(rows) != 0 {
+		t.Fatalf("listing after admission %+v rows %v", resp, gateActions(rows))
+	}
+	if !bytes.Equal(admitted, f.files.get()) || len(f.journal.events) != 1 {
+		t.Fatal("clarify after admission changed the request or the run")
+	}
+	f.files.set(held)
+	resp, rows = f.clarify(t, daemon.ControlRequest{RequestID: gateRequestID, Answers: answer("q1-1", "x")})
+	if resp.Reason != "stale_round" || f.files.replacedCount() != 1 || !bytes.Equal(held, f.files.get()) {
+		t.Fatalf("answer to the answered round with the held bytes %+v, replaced %d", resp, f.files.replacedCount())
+	}
+	requireGateRows(t, rows, daemon.EventRequestClarificationRefused)
 }
 
 func checkClarifyRefusal(t *testing.T, tc clarifyRefusal) {

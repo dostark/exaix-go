@@ -47,13 +47,18 @@ const (
 	clarifyReasonAnswerInvalid      = "answer_invalid"
 	clarifyReasonRequestTooLarge    = "request_too_large"
 	clarifyReasonRequestMissing     = "request_missing"
+	clarifyReasonRequestUnwritable  = "request_unwritable"
 	clarifyReasonJournalUnavailable = "journal_unavailable"
 	clarificationHeading            = "## Clarification round "
 	fieldRound                      = "round"
 )
 
-// ErrRequestFileChanged reports a request file whose digest no longer equals the held digest.
-var ErrRequestFileChanged = errors.New("request_file_changed")
+var (
+	// ErrRequestFileChanged reports a request file whose digest no longer equals the held digest.
+	ErrRequestFileChanged = errors.New("request_file_changed")
+	// ErrRequestWriteFailed reports a replacement that could not write the request file.
+	ErrRequestWriteFailed = errors.New("request_write_failed")
+)
 
 // RequestFileReplacer replaces one request file when its digest still equals expected.
 type RequestFileReplacer interface {
@@ -179,8 +184,11 @@ func (c *RunController) answerClarification(
 		refusal := clarifyRefusalRecord{
 			RequestID: id, FileSHA256: decision.held, Round: decision.round, Reason: clarifyReasonRequestMissing,
 		}
-		if errors.Is(replaceErr, ErrRequestFileChanged) {
+		switch {
+		case errors.Is(replaceErr, ErrRequestFileChanged):
 			refusal.Reason = clarifyReasonStaleRound
+		case errors.Is(replaceErr, ErrRequestWriteFailed):
+			refusal.Reason = clarifyReasonRequestUnwritable
 		}
 		return c.refuseClarify(ctx, false, decision.traceID, refusal)
 	}

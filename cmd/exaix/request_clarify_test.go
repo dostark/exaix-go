@@ -166,6 +166,18 @@ func TestRequestFilesReplaceMapsChanged(t *testing.T) {
 	if got, _ := os.ReadFile(path); string(got) != "new\n" {
 		t.Fatalf("replaced content %q", got)
 	}
+	if os.Geteuid() == 0 {
+		return
+	}
+	if err = os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	sum = sha256.Sum256([]byte("new\n"))
+	if err = files.ReplaceRequestFile(t.Context(), "request-12345678.md", []byte("newer\n"),
+		leaf.Digest(hex.EncodeToString(sum[:]))); !errors.Is(err, daemon.ErrRequestWriteFailed) {
+		t.Fatalf("write failure error = %v", err)
+	}
 }
 
 func TestClarifyRaceDoesNotAdvanceRoundTwice(t *testing.T) {

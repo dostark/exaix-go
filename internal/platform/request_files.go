@@ -23,6 +23,8 @@ var (
 	ErrRequestFileTooLarge = errors.New("request_file_too_large")
 	// ErrRequestChanged reports a request file whose digest differs from the expected one.
 	ErrRequestChanged = errors.New("request_changed")
+	// ErrRequestWriteFailed reports a replacement whose temporary file, sync or rename failed.
+	ErrRequestWriteFailed = errors.New("request_write_failed")
 )
 
 const (
@@ -105,21 +107,21 @@ func ReplaceRequestFile(ctx context.Context, root *os.Root, name string, data []
 	}
 	temp, err := requestTempName()
 	if err != nil {
-		return ErrRequestInputInvalid
+		return ErrRequestWriteFailed
 	}
 	file, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, requestFileMode)
 	if err != nil {
-		return ErrRequestInputInvalid
+		return ErrRequestWriteFailed
 	}
 	writeErr := writeAndSync(file, data)
 	closeErr := file.Close()
 	if writeErr != nil || closeErr != nil {
 		_ = root.Remove(temp)
-		return ErrRequestInputInvalid
+		return ErrRequestWriteFailed
 	}
 	if err = root.Rename(temp, name); err != nil {
 		_ = root.Remove(temp)
-		return ErrRequestInputInvalid
+		return ErrRequestWriteFailed
 	}
 	return nil
 }

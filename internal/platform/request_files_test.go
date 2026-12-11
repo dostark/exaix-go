@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -138,6 +139,24 @@ func TestReplaceRequestFileComparesDigest(t *testing.T) {
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != 2 {
 		t.Fatalf("leftover entries = %v, %v", entries, err)
+	}
+	assertFileContent(t, filepath.Join(dir, name), []byte("answered\n"))
+	t.Run("write failure", func(t *testing.T) { checkReplaceWriteFailure(t, root, dir, name) })
+}
+
+// checkReplaceWriteFailure replaces a file in a read-only directory: the temporary file cannot be created.
+func checkReplaceWriteFailure(t *testing.T, root *os.Root, dir, name string) {
+	t.Helper()
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("directory permissions do not refuse this user")
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	err := ReplaceRequestFile(t.Context(), root, name, []byte("x"), requestDigest([]byte("answered\n")))
+	if !errors.Is(err, ErrRequestWriteFailed) {
+		t.Fatalf("read-only directory error = %v", err)
 	}
 	assertFileContent(t, filepath.Join(dir, name), []byte("answered\n"))
 }

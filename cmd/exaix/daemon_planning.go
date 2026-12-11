@@ -362,10 +362,14 @@ func (f daemonRequestFiles) ReplaceRequestFile(
 	ctx context.Context, name string, data []byte, expected leaf.Digest,
 ) error {
 	err := platform.ReplaceRequestFile(ctx, f.requestsRoot, name, data, expected)
-	if errors.Is(err, platform.ErrRequestChanged) {
+	switch {
+	case errors.Is(err, platform.ErrRequestChanged):
 		return daemon.ErrRequestFileChanged
+	case errors.Is(err, platform.ErrRequestWriteFailed):
+		return daemon.ErrRequestWriteFailed
+	default:
+		return err
 	}
-	return err
 }
 
 // ListRequestFiles returns the regular Markdown files below the request root.

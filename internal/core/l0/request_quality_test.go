@@ -607,10 +607,43 @@ func TestClarificationQuestionTextBounded(t *testing.T) {
 				t.Fatalf("text = %q, want %q", text, test.want)
 			}
 			if !utf8.ValidString(text) || len(text) > MaxClarificationQuestionBytes ||
-				strings.IndexFunc(text, unicode.IsControl) >= 0 {
+				strings.IndexFunc(text, unsafeQuestionRune) >= 0 {
 				t.Fatalf("text %q is not bounded, valid UTF-8 without control characters", text)
 			}
 		})
+	}
+	t.Run("every bidirectional control", checkBidiControlsReplaced)
+}
+
+func unsafeQuestionRune(r rune) bool {
+	return unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)
+}
+
+// checkBidiControlsReplaced takes every rune of the Unicode Bidi_Control property from the unicode package and
+// requires that a question replaces it with U+FFFD.
+func checkBidiControlsReplaced(t *testing.T) {
+	var checked []rune
+	for _, span := range unicode.Bidi_Control.R16 {
+		for r := rune(span.Lo); r <= rune(span.Hi); r += rune(span.Stride) {
+			checked = append(checked, r)
+		}
+	}
+	for _, span := range unicode.Bidi_Control.R32 {
+		for r := rune(span.Lo); r <= rune(span.Hi); r += rune(span.Stride) {
+			checked = append(checked, r)
+		}
+	}
+	if len(checked) == 0 {
+		t.Fatal("the Bidi_Control table is empty")
+	}
+	for _, r := range checked {
+		issue := qualityIssue(schemas.RequestQualitySeverityMajor, "a"+string(r)+"b")
+		got := ClarificationQuestions(schemas.RequestQualityAssessment{
+			Issues: []schemas.RequestQualityIssue{issue},
+		}, 1)
+		if want := "a\uFFFDb"; len(got) != 1 || got[0].Text != want {
+			t.Fatalf("U+%04X: questions %+v, want text %q", r, got, want)
+		}
 	}
 }
 

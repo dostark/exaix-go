@@ -287,10 +287,11 @@ func clarificationQuestionID(round, index int) string {
 	return clarificationQuestionPrefix + strconv.Itoa(round) + "-" + strconv.Itoa(index)
 }
 
-// boundedQuestionText replaces invalid bytes and control characters with U+FFFD, then cuts on a rune boundary.
+// boundedQuestionText replaces invalid bytes, control characters and bidirectional controls with U+FFFD,
+// then cuts on a rune boundary. A bidirectional control could reorder the question on the operator's terminal.
 func boundedQuestionText(text string) string {
 	text = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
 			return utf8.RuneError
 		}
 		return r
