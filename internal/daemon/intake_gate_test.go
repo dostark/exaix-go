@@ -10,10 +10,13 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -33,6 +36,7 @@ type intakeFixture struct {
 	store       *memoryRunStore
 	logs        bytes.Buffer
 	cfg         schemas.QualityGateConfig
+	provider    daemon.ProviderBroker
 	id          int
 	clockOffset time.Duration
 	frontmatter string
@@ -49,6 +53,76 @@ func newIntakeFixture() *intakeFixture {
 	}
 }
 
+const validAssessmentResponse = `{"score":72,"level":"good","issues":[],"recommendation":"proceed"}`
+
+// gateProvider answers the gate's admitted completions from a script and records every call.
+type gateProvider struct {
+	mu      sync.Mutex
+	calls   []daemon.AdmittedCompletion
+	content string
+	err     error
+}
+
+func (p *gateProvider) Complete(
+	_ context.Context, call daemon.AdmittedCompletion,
+) (attempt.ProviderCompletion, error) {
+	p.mu.Lock()
+	p.calls = append(p.calls, call)
+	p.mu.Unlock()
+	if p.err != nil {
+		return attempt.ProviderCompletion{}, p.err
+	}
+	return attempt.ProviderCompletion{
+		Model: "gate-fixture", Content: p.content, FinishReason: leaf.ProviderFinishStop,
+	}, nil
+}
+
+func (p *gateProvider) recordedCalls() []daemon.AdmittedCompletion {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.calls)
+}
+
+func requireGateRow(t *testing.T, rows []l1.JournalInput, action string) l1.JournalInput {
+	t.Helper()
+	for _, row := range rows {
+		if row.ActionType == action {
+			return row
+		}
+	}
+	t.Fatalf("missing %s in %v", action, gateActions(rows))
+	return l1.JournalInput{}
+}
+
+func requireNoAssessedRow(t *testing.T, rows []l1.JournalInput) {
+	t.Helper()
+	if slices.ContainsFunc(rows, func(row l1.JournalInput) bool {
+		return row.ActionType == daemon.EventRequestQualityAssessed
+	}) {
+		t.Fatalf("unexpected %s in %v", daemon.EventRequestQualityAssessed, gateActions(rows))
+	}
+}
+
+func gateActions(rows []l1.JournalInput) []string {
+	actions := make([]string, 0, len(rows))
+	for _, row := range rows {
+		actions = append(actions, row.ActionType)
+	}
+	return actions
+}
+
+func decodeFailedRow(t *testing.T, row l1.JournalInput) (reason, cause string) {
+	t.Helper()
+	var payload struct {
+		Reason string `json:"reason"`
+		Cause  string `json:"cause"`
+	}
+	if err := json.Unmarshal(row.Payload, &payload); err != nil {
+		t.Fatalf("failed row %s: %v", row.Payload, err)
+	}
+	return payload.Reason, payload.Cause
+}
+
 // detect starts a new controller over the same files and journal, then drains one detection.
 func (f *intakeFixture) detect(t *testing.T, body string) []l1.JournalInput {
 	t.Helper()
@@ -56,7 +130,7 @@ func (f *intakeFixture) detect(t *testing.T, body string) []l1.JournalInput {
 	request := strings.Replace(controllerRequest, "agent_role: coder", "agent_role: coder"+f.frontmatter, 1)
 	controller, err := daemon.NewRunController(daemon.RunControllerConfig{
 		Files: requestFiles{raw: strings.Replace(request, "Do it.", body, 1)}, Journal: f.journal,
-		Gate:     daemon.NewIntakeGate(f.cfg),
+		Gate:     daemon.NewIntakeGate(f.cfg, f.provider),
 		Runs:     func(id leaf.RunID) (*l1.RunDirectory, error) { return l1.NewRunDirectory(string(id), f.store) },
 		TenantID: "solo-local", PrincipalID: "user-1", AdapterID: "workspace-request-watcher",
 		Model: "mock/model", Blueprint: "coder",
@@ -211,29 +285,235 @@ func TestIntakeRetriesAfterAdmissionRollback(t *testing.T) {
 	})
 }
 
-func TestIntakeRecordsNoProviderFallback(t *testing.T) {
-	for _, mode := range []leaf.QualityGateMode{leaf.QualityGateLLM, leaf.QualityGateHybrid} {
-		t.Run(string(mode), func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				f := newIntakeFixture()
-				f.cfg.Mode = mode
-				rows := f.detect(t, vagueBody)
-				requireGateRows(t, rows, "request.quality_assessed", l1.ActionRequestClarificationRequested)
-				var p struct {
-					Mode           leaf.QualityGateMode
-					Fallback       string `json:"fallback_reason"`
-					Score          int
-					Recommendation string
-					IssueCount     int
-				}
-				if err := json.Unmarshal(rows[0].Payload, &p); err != nil || p.Mode != mode ||
-					p.Fallback != "llm_unavailable" ||
-					p.Score != 0 || p.IssueCount == 0 || p.Recommendation != "reject" {
-					t.Fatalf("assessment %s: %v", rows[0].Payload, err)
-				}
-			})
+func TestHybridUsesModelAssessment(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newIntakeFixture()
+		f.cfg.Mode = leaf.QualityGateHybrid
+		f.provider = &gateProvider{
+			content: `{"score":80,"level":"good","issues":[],"recommendation":"proceed"}`,
+		}
+		rows := f.detect(t, technicalBody)
+		if slices.ContainsFunc(rows, func(row l1.JournalInput) bool {
+			return row.ActionType == daemon.EventRequestQualityGateFailed
+		}) {
+			t.Fatal("successful hybrid assessment wrote a failure row")
+		}
+		assessed := requireGateRow(t, rows, daemon.EventRequestQualityAssessed)
+		var payload struct {
+			Mode  leaf.QualityGateMode `json:"mode"`
+			Score int
+		}
+		if err := json.Unmarshal(assessed.Payload, &payload); err != nil || payload.Mode != leaf.QualityGateHybrid ||
+			payload.Score != 80 {
+			t.Fatalf("assessment %s: %v", assessed.Payload, err)
+		}
+		if len(f.journal.events) != 1 {
+			t.Fatal("hybrid model assessment did not admit the request")
+		}
+	})
+}
+
+func TestHybridFallsBackToHeuristic(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newIntakeFixture()
+		f.cfg.Mode = leaf.QualityGateHybrid
+		provider := &gateProvider{err: errors.New("provider down")}
+		f.provider = provider
+		rows := f.detect(t, technicalBody)
+		failed := requireGateRow(t, rows, daemon.EventRequestQualityGateFailed)
+		if reason, cause := decodeFailedRow(t, failed); reason != "assessment_unavailable" ||
+			cause != "provider_error" {
+			t.Fatalf("failed row = %q %q", reason, cause)
+		}
+		assessed := requireGateRow(t, rows, daemon.EventRequestQualityAssessed)
+		var payload struct {
+			Mode  leaf.QualityGateMode `json:"mode"`
+			Score int
+		}
+		if err := json.Unmarshal(assessed.Payload, &payload); err != nil || payload.Mode != leaf.QualityGateHybrid ||
+			payload.Score != 60 {
+			t.Fatalf("assessment %s: %v", assessed.Payload, err)
+		}
+		if calls := provider.recordedCalls(); len(calls) != 1 {
+			t.Fatalf("provider calls = %d, want 1", len(calls))
+		}
+		if len(f.journal.events) != 1 {
+			t.Fatal("hybrid fallback did not admit the enrichable request")
+		}
+	})
+}
+
+func TestLLMModeHoldsOnFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newIntakeFixture()
+		f.cfg.Mode = leaf.QualityGateLLM
+		f.provider = &gateProvider{err: errors.New("provider down")}
+		rows := f.detect(t, clearBody)
+		failed := requireGateRow(t, rows, daemon.EventRequestQualityGateFailed)
+		if reason, cause := decodeFailedRow(t, failed); reason != "assessment_unavailable" ||
+			cause != "provider_error" {
+			t.Fatalf("failed row = %q %q", reason, cause)
+		}
+		requireNoAssessedRow(t, rows)
+		held := requireGateRow(t, rows, l1.ActionRequestClarificationRequested)
+		var record l1.RequestClarificationRecord
+		if err := json.Unmarshal(held.Payload, &record); err != nil || len(record.Questions) != 1 ||
+			record.Questions[0].ID != "q1-1" {
+			t.Fatalf("held record %s: %v", held.Payload, err)
+		}
+		if !strings.Contains(f.logs.String(), `"msg":"request.held"`) ||
+			!strings.Contains(f.logs.String(), "clarification_pending") {
+			t.Fatal(f.logs.String())
+		}
+		if len(f.store.files) != 0 || len(f.journal.events) != 0 {
+			t.Fatal("unavailable assessment admitted a run")
+		}
+	})
+}
+
+func TestAssessorParseFailureIsUnavailable(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newIntakeFixture()
+		f.cfg.Mode = leaf.QualityGateLLM
+		f.provider = &gateProvider{content: "not a json object"}
+		rows := f.detect(t, clearBody)
+		failed := requireGateRow(t, rows, daemon.EventRequestQualityGateFailed)
+		if reason, cause := decodeFailedRow(t, failed); reason != "assessment_unavailable" ||
+			cause != "response_invalid" {
+			t.Fatalf("failed row = %q %q", reason, cause)
+		}
+		requireNoAssessedRow(t, rows)
+		requireGateRow(t, rows, l1.ActionRequestClarificationRequested)
+		if len(f.store.files) != 0 || len(f.journal.events) != 0 {
+			t.Fatal("malformed assessment admitted a run")
+		}
+	})
+}
+
+func TestDeniedSpendIsUnavailable(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		refusal, ok := attempt.NewProviderError(leaf.ProviderScopeDenied)
+		if !ok {
+			t.Fatal("scope_denied is not a declared provider reason")
+		}
+		f := newIntakeFixture()
+		f.cfg.Mode = leaf.QualityGateLLM
+		f.provider = &gateProvider{err: refusal}
+		rows := f.detect(t, clearBody)
+		failed := requireGateRow(t, rows, daemon.EventRequestQualityGateFailed)
+		if reason, cause := decodeFailedRow(t, failed); reason != "assessment_unavailable" ||
+			cause != string(leaf.ProviderScopeDenied) {
+			t.Fatalf("failed row = %q %q", reason, cause)
+		}
+		requireNoAssessedRow(t, rows)
+		requireGateRow(t, rows, l1.ActionRequestClarificationRequested)
+		if len(f.store.files) != 0 || len(f.journal.events) != 0 {
+			t.Fatal("denied spend admitted a run")
+		}
+	})
+}
+
+func TestOversizedIntakePromptIsUnavailable(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newIntakeFixture()
+		f.cfg.Mode = leaf.QualityGateLLM
+		provider := &gateProvider{content: validAssessmentResponse}
+		f.provider = provider
+		rows := f.detect(t, strings.Repeat("a", leaf.MaxPlanningPromptBytes))
+		failed := requireGateRow(t, rows, daemon.EventRequestQualityGateFailed)
+		if reason, cause := decodeFailedRow(t, failed); reason != "assessment_unavailable" ||
+			cause != "prompt_too_large" {
+			t.Fatalf("failed row = %q %q", reason, cause)
+		}
+		if calls := provider.recordedCalls(); len(calls) != 0 {
+			t.Fatalf("provider calls = %d, want 0", len(calls))
+		}
+		requireNoAssessedRow(t, rows)
+		requireGateRow(t, rows, l1.ActionRequestClarificationRequested)
+		if len(f.store.files) != 0 || len(f.journal.events) != 0 {
+			t.Fatal("oversized prompt admitted a run")
+		}
+	})
+}
+
+func TestInvalidUTF8IntakePromptIsUnavailable(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newIntakeFixture()
+		f.cfg.Mode = leaf.QualityGateLLM
+		provider := &gateProvider{content: validAssessmentResponse}
+		f.provider = provider
+		rows := f.detect(t, "Fix the API \xff byte")
+		failed := requireGateRow(t, rows, daemon.EventRequestQualityGateFailed)
+		if reason, cause := decodeFailedRow(t, failed); reason != "assessment_unavailable" ||
+			cause != "prompt_invalid" {
+			t.Fatalf("failed row = %q %q", reason, cause)
+		}
+		if calls := provider.recordedCalls(); len(calls) != 0 {
+			t.Fatalf("provider calls = %d, want 0", len(calls))
+		}
+		requireNoAssessedRow(t, rows)
+		requireGateRow(t, rows, l1.ActionRequestClarificationRequested)
+		if len(f.store.files) != 0 || len(f.journal.events) != 0 {
+			t.Fatal("invalid UTF-8 prompt admitted a run")
+		}
+	})
+}
+
+func TestAssessorPromptMatchesKept(t *testing.T) {
+	cfg := schemas.QualityGateConfig{
+		Enabled: true, Mode: leaf.QualityGateLLM, AutoEnrich: true, MaxClarificationRounds: 2,
+		Thresholds: schemas.QualityGateThresholds{Minimum: 20, Enrichment: 50, Proceed: 70},
+	}
+	for _, body := range []string{"", vagueBody, clearBody, technicalBody} {
+		t.Run("ordinary-"+body, func(t *testing.T) {
+			call := evaluateAssessorCall(t, cfg, body)
+			if call.Prompt != l0.AssessorPrompt(body) {
+				t.Fatalf("prompt is not the literal assessor substitution")
+			}
 		})
 	}
+	for _, test := range []struct {
+		name string
+		body string
+	}{
+		{"dollar-ampersand", "Fix the parser and keep $& in the error message."},
+		{"dollar-dollar", "Fix the report so it prints $$ instead of the matched text."},
+		{"dollar-backtick", "Document $` in the prompt template guide."},
+		{"dollar-quote", "Document $' in the prompt template guide."},
+		{"request-text-placeholder", "Replace {requestText} only once in the template."},
+		{"replacement-mix", "Keep $&, $$, $`, $' and {requestText} literal in the assessor prompt."},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			call := evaluateAssessorCall(t, cfg, test.body)
+			if call.Prompt != l0.AssessorPrompt(test.body) || !strings.Contains(call.Prompt, test.body) {
+				t.Fatalf("D-275-16 body changed the literal assessor substitution")
+			}
+		})
+	}
+}
+
+func evaluateAssessorCall(t *testing.T, cfg schemas.QualityGateConfig, body string) daemon.AdmittedCompletion {
+	t.Helper()
+	provider := &gateProvider{content: validAssessmentResponse}
+	gate := daemon.NewIntakeGate(cfg, provider)
+	if _, err := gate.Evaluate(t.Context(), daemon.IntakeRequest{
+		RequestID: gateRequestID, TraceID: planningTraceID, Body: body,
+		FileSHA256: leaf.Digest(strings.Repeat("a", 64)), Round: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	calls := provider.recordedCalls()
+	if len(calls) != 1 {
+		t.Fatalf("provider calls = %d, want 1", len(calls))
+	}
+	call := calls[0]
+	if call.AttemptID != "intake-"+gateRequestID+"-1" || call.TraceID != planningTraceID ||
+		call.Task != daemon.AttemptTaskQualityAssessment || call.Mode != attempt.WorkerModeSandboxed ||
+		call.Classification != leaf.DataClassificationInternal || call.CallSite == nil ||
+		call.CallSite.StepID != "intake" {
+		t.Fatalf("admitted call = %+v", call)
+	}
+	return call
 }
 
 func checkExhausted(t *testing.T) {

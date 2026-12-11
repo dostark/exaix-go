@@ -51,6 +51,10 @@ const (
 	AttemptTaskComplete = "complete"
 	// AttemptTaskPlan names the controller-internal planning attempt.
 	AttemptTaskPlan = "plan"
+	// AttemptTaskQualityAssessment names the controller-internal request quality assessment.
+	AttemptTaskQualityAssessment = "quality_assessment"
+	// AttemptTaskEnrichment names the controller-internal request enrichment.
+	AttemptTaskEnrichment = "enrichment"
 
 	// AttemptCategoryCompleted marks an attempt that exited cleanly with matching assets.
 	AttemptCategoryCompleted = "completed"

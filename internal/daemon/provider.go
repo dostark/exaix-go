@@ -705,15 +705,19 @@ func providerReasonErr(reason leaf.ProviderReason) error {
 }
 
 func validAdmittedPrompt(task, prompt string) bool {
-	if task == AttemptTaskPlan {
+	switch task {
+	case AttemptTaskPlan, AttemptTaskQualityAssessment, AttemptTaskEnrichment:
 		return leaf.ValidPlanningPrompt(prompt)
+	default:
+		return leaf.ValidCompletionPrompt(prompt)
 	}
-	return leaf.ValidCompletionPrompt(prompt)
 }
 
 func buildAdmittedRequest(task string, route l0.CompatibleRoute, prompt string) (l0.CompatibleChatRequest, error) {
-	if task == AttemptTaskPlan {
+	switch task {
+	case AttemptTaskPlan, AttemptTaskQualityAssessment, AttemptTaskEnrichment:
 		return l0.BuildCompatiblePlanningRequest(route, prompt)
+	default:
+		return l0.BuildCompatibleChatRequest(route, prompt)
 	}
-	return l0.BuildCompatibleChatRequest(route, prompt)
 }

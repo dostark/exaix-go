@@ -6,16 +6,11 @@ import (
 
 const (
 	// Config keys.
-	keyScore          = "score"
-	keyLevel          = "level"
-	keyRecommendation = "recommendation"
-	keyEnrichedBody   = "enrichedBody"
-	keyAssessedAt     = "assessedAt"
-	keySuggestion     = "suggestion"
+	keyAssessedAt = "assessedAt"
+	keySuggestion = "suggestion"
 
 	// Other.
 	// Request quality.
-	maxQualityScore = 100
 )
 
 // RequestQualityIssueType names the category of a quality issue.

@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"time"
+	"unicode/utf8"
 
+	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -15,12 +18,20 @@ import (
 const (
 	// EventRequestQualityAssessed records the score that decides intake.
 	EventRequestQualityAssessed = "request.quality_assessed"
-	recordRequestHeld           = "request.held"
-	recordRequestRejected       = "request.rejected"
-	reasonPending               = "clarification_pending"
-	reasonRejected              = "quality_rejected"
-	reasonExhausted             = "clarification_exhausted"
-	reasonStateUnavailable      = "clarification_state_unavailable"
+	// EventRequestQualityGateFailed records an assessment that the provider path could not produce.
+	EventRequestQualityGateFailed = "request.quality_gate.failed"
+	recordRequestHeld             = "request.held"
+	recordRequestRejected         = "request.rejected"
+	reasonPending                 = "clarification_pending"
+	reasonRejected                = "quality_rejected"
+	reasonExhausted               = "clarification_exhausted"
+	reasonStateUnavailable        = "clarification_state_unavailable"
+	reasonAssessmentUnavailable   = "assessment_unavailable"
+	causePromptTooLarge           = "prompt_too_large"
+	causePromptInvalid            = "prompt_invalid"
+	causeResponseInvalid          = "response_invalid"
+	causeProviderError            = "provider_error"
+	intakeCallSiteStep            = "intake"
 )
 
 var errIntakeStateChanged = errors.New("request clarification state changed during assessment")
@@ -41,34 +52,66 @@ type IntakeRequest struct {
 
 // IntakeResult carries the assessment and its pre-admission decision.
 type IntakeResult struct {
-	Assessment     schemas.RequestQualityAssessment
-	Outcome        l0.GateOutcome
-	Questions      []l0.ClarificationQuestion
-	Mode           leaf.QualityGateMode
-	FallbackReason string
-	Exhausted      bool
+	Assessment   schemas.RequestQualityAssessment
+	Outcome      l0.GateOutcome
+	Questions    []l0.ClarificationQuestion
+	Mode         leaf.QualityGateMode
+	FailureCause string
+	Unavailable  bool
+	Exhausted    bool
 }
 
-type heuristicGate struct{ cfg schemas.QualityGateConfig }
+type intakeGate struct {
+	cfg      schemas.QualityGateConfig
+	provider ProviderBroker
+}
 
 // NewIntakeGate builds the configured gate. A disabled gate leaves admission unchanged.
-func NewIntakeGate(cfg schemas.QualityGateConfig) IntakeGate {
+func NewIntakeGate(cfg schemas.QualityGateConfig, provider ProviderBroker) IntakeGate {
 	if !cfg.Enabled {
 		return nil
 	}
-	return heuristicGate{cfg: cfg}
+	return intakeGate{cfg: cfg, provider: provider}
 }
 
-func (g heuristicGate) Evaluate(_ context.Context, in IntakeRequest) (IntakeResult, error) {
-	assessment := l0.AssessHeuristic(in.Body, g.cfg.Thresholds)
+func (g intakeGate) Evaluate(ctx context.Context, in IntakeRequest) (IntakeResult, error) {
+	switch g.cfg.Mode {
+	case leaf.QualityGateHeuristic:
+		return g.decide(l0.AssessHeuristic(in.Body, g.cfg.Thresholds), in)
+	case leaf.QualityGateLLM:
+		assessment, cause, ok := g.assess(ctx, in)
+		if !ok {
+			return g.unavailable(in, cause), nil
+		}
+		assessment.Metadata.Mode = leaf.QualityGateLLM
+		return g.decide(assessment, in)
+	case leaf.QualityGateHybrid:
+		heuristic := l0.AssessHeuristic(in.Body, g.cfg.Thresholds)
+		if heuristic.Score >= g.cfg.Thresholds.Proceed || heuristic.Score < g.cfg.Thresholds.Minimum {
+			return g.decide(heuristic, in)
+		}
+		assessment, cause, ok := g.assess(ctx, in)
+		if !ok {
+			heuristic.Metadata.Mode = leaf.QualityGateLLM
+			result, err := g.decide(heuristic, in)
+			result.FailureCause = cause
+			return result, err
+		}
+		assessment.Metadata.Mode = leaf.QualityGateLLM
+		return g.decide(assessment, in)
+	default:
+		return IntakeResult{}, l0.ErrGateModeUnsupported
+	}
+}
+
+func (g intakeGate) decide(
+	assessment schemas.RequestQualityAssessment, in IntakeRequest,
+) (IntakeResult, error) {
 	outcome, err := l0.GateDecision(assessment, g.cfg)
 	if err != nil {
 		return IntakeResult{}, err
 	}
 	result := IntakeResult{Outcome: outcome, Assessment: assessment, Mode: g.cfg.Mode}
-	if g.cfg.Mode != leaf.QualityGateHeuristic {
-		result.FallbackReason = "llm_unavailable"
-	}
 	if outcome == l0.GateClarify {
 		result.Exhausted = in.Round > g.cfg.MaxClarificationRounds
 		if !result.Exhausted {
@@ -78,13 +121,71 @@ func (g heuristicGate) Evaluate(_ context.Context, in IntakeRequest) (IntakeResu
 	return result, nil
 }
 
+func (g intakeGate) unavailable(in IntakeRequest, cause string) IntakeResult {
+	result := IntakeResult{
+		Outcome: l0.GateClarify, Mode: g.cfg.Mode, FailureCause: cause, Unavailable: true,
+	}
+	if in.Round > g.cfg.MaxClarificationRounds {
+		result.Exhausted = true
+		return result
+	}
+	result.Questions = l0.ClarificationQuestions(schemas.RequestQualityAssessment{}, in.Round)
+	return result
+}
+
+// assess makes the admitted quality-assessment call and parses its strict response.
+func (g intakeGate) assess(
+	ctx context.Context, in IntakeRequest,
+) (schemas.RequestQualityAssessment, string, bool) {
+	prompt := l0.AssessorPrompt(in.Body)
+	if !utf8.ValidString(prompt) || prompt == "" {
+		return schemas.RequestQualityAssessment{}, causePromptInvalid, false
+	}
+	if len(prompt) > leaf.MaxPlanningPromptBytes {
+		return schemas.RequestQualityAssessment{}, causePromptTooLarge, false
+	}
+	if g.provider == nil {
+		return schemas.RequestQualityAssessment{}, causeProviderError, false
+	}
+	completion, err := g.provider.Complete(ctx, AdmittedCompletion{
+		AttemptID: "intake-" + string(in.RequestID) + "-" + strconv.Itoa(in.Round),
+		TraceID:   in.TraceID, Mode: attempt.WorkerModeSandboxed, Prompt: prompt,
+		CallSite: &attempt.CallSite{ScenarioID: string(in.RequestID), StepID: intakeCallSiteStep},
+		Task:     AttemptTaskQualityAssessment, Classification: leaf.DataClassificationInternal,
+	})
+	if err != nil {
+		return schemas.RequestQualityAssessment{}, providerFailureCause(err), false
+	}
+	assessment, err := l0.ParseAssessorResponse(completion.Content)
+	if err != nil {
+		return schemas.RequestQualityAssessment{}, causeResponseInvalid, false
+	}
+	return assessment, "", true
+}
+
+func providerFailureCause(err error) string {
+	if refusal, ok := errors.AsType[*attempt.ProviderError](err); ok {
+		if reason := string(refusal.Reason()); reason != "" {
+			return reason
+		}
+	}
+	return causeProviderError
+}
+
 type assessmentRecord struct {
 	RequestID      leaf.RequestID                       `json:"request_id"`
 	Score          int                                  `json:"score"`
 	Recommendation schemas.RequestQualityRecommendation `json:"recommendation"`
 	IssueCount     int                                  `json:"issueCount"`
 	Mode           leaf.QualityGateMode                 `json:"mode"`
-	FallbackReason string                               `json:"fallback_reason,omitempty"`
+}
+
+type qualityGateFailure struct {
+	RequestID  leaf.RequestID `json:"request_id"`
+	FileSHA256 leaf.Digest    `json:"file_sha256"`
+	Round      int            `json:"round"`
+	Reason     string         `json:"reason"`
+	Cause      string         `json:"cause,omitempty"`
 }
 
 type skippedRevision struct {
@@ -220,15 +321,17 @@ func (r IntakeResult) stop() (event, reason string) {
 func (c *RunController) recordAssessment(
 	tx l1.JournalTx, in IntakeRequest, name string, result IntakeResult, event string, warnings []string,
 ) error {
-	assessment := result.Assessment
-	row, err := c.row(in.TraceID, EventRequestQualityAssessed, name, assessmentRecord{
-		in.RequestID, assessment.Score, assessment.Recommendation, len(assessment.Issues),
-		result.Mode, result.FallbackReason,
-	})
-	if err != nil {
-		return err
-	}
 	var rows []l1.JournalInput
+	if result.FailureCause != "" {
+		failure, err := c.row(in.TraceID, EventRequestQualityGateFailed, name, qualityGateFailure{
+			RequestID: in.RequestID, FileSHA256: in.FileSHA256, Round: in.Round,
+			Reason: reasonAssessmentUnavailable, Cause: result.FailureCause,
+		})
+		if err != nil {
+			return err
+		}
+		rows = append(rows, failure)
+	}
 	for _, warning := range warnings {
 		warningRow, encodeErr := c.row(in.TraceID, warning, name, runPayload("", warning))
 		if encodeErr != nil {
@@ -236,7 +339,17 @@ func (c *RunController) recordAssessment(
 		}
 		rows = append(rows, warningRow)
 	}
-	rows = append(rows, row)
+	if !result.Unavailable {
+		assessment := result.Assessment
+		row, err := c.row(in.TraceID, EventRequestQualityAssessed, name, assessmentRecord{
+			RequestID: in.RequestID, Score: assessment.Score, Recommendation: assessment.Recommendation,
+			IssueCount: len(assessment.Issues), Mode: result.Mode,
+		})
+		if err != nil {
+			return err
+		}
+		rows = append(rows, row)
+	}
 	if event != "" {
 		decision, encodeErr := c.row(in.TraceID, event, name, l1.RequestClarificationRecord{
 			RequestID: in.RequestID, FileSHA256: in.FileSHA256, Round: in.Round, Questions: result.Questions,

@@ -57,13 +57,40 @@ type gateCase struct {
 	Result recordedQualityResult `json:"result"`
 }
 
+type assessorPromptCase struct {
+	ID     string `json:"id"`
+	Body   string `json:"body"`
+	Prompt string `json:"prompt"`
+}
+
+type recordedAssessorResult struct {
+	Score          int                    `json:"score"`
+	Level          string                 `json:"level"`
+	Issues         []recordedQualityIssue `json:"issues"`
+	Recommendation string                 `json:"recommendation"`
+	EnrichedBody   *string                `json:"enrichedBody"`
+}
+
+type assessorParseCase struct {
+	ID       string                  `json:"id"`
+	Response string                  `json:"response"`
+	Valid    bool                    `json:"valid"`
+	Result   *recordedAssessorResult `json:"result"`
+}
+
+type assessorReference struct {
+	Prompts []assessorPromptCase `json:"prompts"`
+	Parse   []assessorParseCase  `json:"parse"`
+}
+
 type requestQualityReference struct {
-	SchemaVersion int             `json:"schema_version"`
-	Suite         string          `json:"suite"`
-	Reference     string          `json:"reference"`
-	Lockfile      string          `json:"lockfile"`
-	Heuristic     []heuristicCase `json:"heuristic"`
-	Gate          []gateCase      `json:"gate"`
+	SchemaVersion int               `json:"schema_version"`
+	Suite         string            `json:"suite"`
+	Reference     string            `json:"reference"`
+	Lockfile      string            `json:"lockfile"`
+	Heuristic     []heuristicCase   `json:"heuristic"`
+	Gate          []gateCase        `json:"gate"`
+	Assessor      assessorReference `json:"assessor"`
 }
 
 const (
@@ -88,6 +115,9 @@ func loadRequestQualityReference(t *testing.T) requestQualityReference {
 	}
 	if len(reference.Heuristic) == 0 || len(reference.Gate) == 0 {
 		t.Fatal("the reference has no heuristic or no gate cases")
+	}
+	if len(reference.Assessor.Prompts) == 0 || len(reference.Assessor.Parse) == 0 {
+		t.Fatal("the reference has no assessor prompt or parser cases")
 	}
 	return reference
 }
@@ -387,6 +417,91 @@ func TestClarificationQuestionsOrderAndCap(t *testing.T) {
 			got, fallback) {
 			t.Fatalf("%s: questions = %+v, want %+v", name, got, fallback)
 		}
+	}
+}
+
+func TestAssessorPromptMatchesKeptCases(t *testing.T) {
+	reference := loadRequestQualityReference(t)
+	keptReplacementCases := map[string]bool{
+		"dollar-ampersand": true,
+		"dollar-dollar":    true,
+		"dollar-backtick":  true,
+		"dollar-quote":     true,
+		"replacement-mix":  true,
+	}
+	seen := map[string]bool{}
+	for _, test := range reference.Assessor.Prompts {
+		t.Run(test.ID, func(t *testing.T) {
+			assertAssessorPromptCase(t, test, keptReplacementCases[test.ID])
+			if keptReplacementCases[test.ID] {
+				seen[test.ID] = true
+			}
+		})
+	}
+	for id := range keptReplacementCases {
+		if !seen[id] {
+			t.Errorf("replacement case %s is not recorded", id)
+		}
+	}
+}
+
+func assertAssessorPromptCase(t *testing.T, test assessorPromptCase, keptExpansion bool) {
+	t.Helper()
+	got := AssessorPrompt(test.Body)
+	literal := strings.Replace(assessorPromptTemplate, assessorPromptPlaceholder, test.Body, 1)
+	if got != literal {
+		t.Fatalf("prompt is not the literal substitution")
+	}
+	if keptExpansion {
+		if got == test.Prompt {
+			t.Fatalf("D-275-16 body kept the JavaScript replacement expansion")
+		}
+		return
+	}
+	if got != test.Prompt {
+		t.Fatalf("prompt differs from the kept prompt for an ordinary body")
+	}
+}
+
+func TestAssessorParserMatchesKeptCases(t *testing.T) {
+	reference := loadRequestQualityReference(t)
+	for _, test := range reference.Assessor.Parse {
+		t.Run(test.ID, func(t *testing.T) {
+			got, err := ParseAssessorResponse(test.Response)
+			if !test.Valid {
+				if err == nil {
+					t.Fatalf("ParseAssessorResponse accepted an invalid response")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ParseAssessorResponse: %v", err)
+			}
+			assertRecordedAssessorResult(t, got, *test.Result)
+			if got.Metadata != (schemas.RequestQualityMetadata{}) {
+				t.Fatalf("metadata = %+v; the gate stamps it", got.Metadata)
+			}
+		})
+	}
+}
+
+func assertRecordedAssessorResult(
+	t *testing.T, got schemas.RequestQualityAssessment, want recordedAssessorResult,
+) {
+	t.Helper()
+	if got.Score != want.Score || string(got.Level) != want.Level ||
+		string(got.Recommendation) != want.Recommendation {
+		t.Fatalf("got %d %s %s, want %d %s %s", got.Score, got.Level, got.Recommendation,
+			want.Score, want.Level, want.Recommendation)
+	}
+	if issues := recordedIssues(got.Issues); !slices.Equal(issues, want.Issues) {
+		t.Fatalf("issues = %+v, want %+v", issues, want.Issues)
+	}
+	switch {
+	case want.EnrichedBody == nil && got.EnrichedBody.IsSet():
+		t.Fatalf("enriched body = %q, want absent", got.EnrichedBody.Value)
+	case want.EnrichedBody != nil && (!got.EnrichedBody.IsSet() || got.EnrichedBody.Value != *want.EnrichedBody):
+		t.Fatalf("enriched body = %+v, want %q", got.EnrichedBody, *want.EnrichedBody)
 	}
 }
 

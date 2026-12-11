@@ -44,6 +44,15 @@ const (
 )
 
 const (
+	// Request quality keys shared by the published assessment and the assessor response.
+	keyScore          = "score"
+	keyLevel          = "level"
+	keyRecommendation = "recommendation"
+	keyEnrichedBody   = "enrichedBody"
+	maxQualityScore   = 100
+)
+
+const (
 	defaultMCPAgentRole = "system"
 
 	keyInclusion = "inclusion"

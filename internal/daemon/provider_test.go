@@ -595,3 +595,47 @@ func TestProviderCompleteStateTriggerMatrix(t *testing.T) {
 	t.Parallel()
 	runProviderStateTriggerMatrix(t)
 }
+
+func TestIntakeCompletionAdmitted(t *testing.T) {
+	for _, task := range []string{daemon.AttemptTaskQualityAssessment, daemon.AttemptTaskEnrichment} {
+		t.Run(task, func(t *testing.T) { testIntakeCompletionAdmitted(t, task) })
+	}
+}
+
+func testIntakeCompletionAdmitted(t *testing.T, task string) {
+	t.Helper()
+	journal := &providerTestJournal{}
+	sender := &fakeProviderSender{}
+	provider, err := daemon.NewProviderBroker(validProviderConfig(journal, sender, &logBuffer{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := daemon.AdmittedCompletion{
+		AttemptID: "intake-request-1-1", TraceID: "trace-1", Mode: attempt.WorkerModeSandboxed,
+		Task: task, Prompt: strings.Repeat("a", leaf.MaxPlanningPromptBytes),
+	}
+	if _, err = provider.Complete(t.Context(), call); err != nil {
+		t.Fatalf("full-size intake prompt: %v", err)
+	}
+	if sender.count() != 1 {
+		t.Fatalf("sends = %d, want 1", sender.count())
+	}
+	oversized := call
+	oversized.Prompt += "a"
+	if _, err = provider.Complete(t.Context(), oversized); err == nil {
+		t.Fatal("oversized intake prompt was admitted")
+	}
+	assertProviderReason(t, err, leaf.ProviderScopeDenied)
+	if sender.count() != 1 {
+		t.Fatalf("oversized prompt sent %d requests", sender.count())
+	}
+	deniedMode := call
+	deniedMode.Mode = ""
+	if _, err = provider.Complete(t.Context(), deniedMode); err == nil {
+		t.Fatal("zero-mode intake prompt was admitted")
+	}
+	assertProviderReason(t, err, leaf.ProviderScopeDenied)
+	if sender.count() != 1 {
+		t.Fatalf("zero-mode prompt sent %d requests", sender.count())
+	}
+}

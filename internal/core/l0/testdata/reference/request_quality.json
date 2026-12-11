@@ -1650,5 +1650,290 @@
         "mode": "heuristic"
       }
     }
-  ]
+  ],
+  "assessor": {
+    "prompts": [
+      {
+        "id": "empty",
+        "body": "",
+        "prompt": "You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\n\n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text."
+      },
+      {
+        "id": "whitespace-only",
+        "body": "  \n\t　 ",
+        "prompt": "You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\n  \n\t　 \n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text."
+      },
+      {
+        "id": "question-word",
+        "body": "Why?",
+        "prompt": "You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\nWhy?\n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text."
+      },
+      {
+        "id": "short-verb",
+        "body": "Fix it",
+        "prompt": "You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\nFix it\n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text."
+      },
+      {
+        "id": "no-verb",
+        "body": "The login page looks strange on small phones today.",
+        "prompt": "You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\nThe login page looks strange on small phones today.\n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text."
+      },
+      {
+        "id": "questions-only",
+        "body": "Why does the parser fail on long lines? Can we avoid it?",
+        "prompt": "You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\nWhy does the parser fail on long lines? Can we avoid it?\n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text."
+      },
+      {
+        "id": "questions-and-exclamation",
+        "body": "Is the cache broken! Why is it slow? Nobody knows.",
+        "prompt": "You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\nIs the cache broken! Why is it slow? Nobody knows.\n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text."
+      },
+      {
+        "id": "no-specific-nouns",
+        "body": "Create a nicer welcome message for new visitors of the site.",
+        "prompt": "You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\nCreate a nicer welcome message for new visitors of the site.\n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text."
+      },
+      {
+        "id": "file-reference-path",
+        "body": "Fix the crash in src/parser/main.ts when the input is empty.",
+        "prompt": "You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\nFix the crash in src/parser/main.ts when the input is empty.\n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text."
+      },
+      {
+        "id": "file-reference-backtick",
+        "body": "Update `config.toml` so the cache stays enabled after restart.",
+        "prompt": "You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\nUpdate `config.toml` so the cache stays enabled after restart.\n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text."
+      },
+      {
+        "id": "acceptance-keywords",
+        "body": "Implement retry logic for uploads. It must retry three times and should log each failure.",
+        "prompt": "You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\nImplement retry logic for uploads. It must retry three times and should log each failure.\n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text."
+      },
+      {
+        "id": "bullet-list",
+        "body": "Refactor the upload module:\n- split the reader\n- rename the writer",
+        "prompt": "You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\nRefactor the upload module:\n- split the reader\n- rename the writer\n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text."
+      },
+      {
+        "id": "numbered-list",
+        "body": "Write cases for the parser:\n1. empty input\n2) very long input",
+        "prompt": "You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\nWrite cases for the parser:\n1. empty input\n2) very long input\n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text."
+      },
+      {
+        "id": "unicode-bullets",
+        "body": "Change the menu:\n• move the help item\n• hide the beta item",
+        "prompt": "You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\nChange the menu:\n• move the help item\n• hide the beta item\n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text."
+      },
+      {
+        "id": "bullet-across-lines",
+        "body": "Remove dead code\n-\nthe old reader\n*\nthe old writer",
+        "prompt": "You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\nRemove dead code\n-\nthe old reader\n*\nthe old writer\n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text."
+      },
+      {
+        "id": "technical-terms",
+        "body": "Add an API endpoint that returns JSON for every order.",
+        "prompt": "You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\nAdd an API endpoint that returns JSON for every order.\n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text."
+      },
+      {
+        "id": "context-heading",
+        "body": "## Context\nThe exporter drops rows.\n\nFix the exporter so that no rows are dropped.",
+        "prompt": "You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\n## Context\nThe exporter drops rows.\n\nFix the exporter so that no rows are dropped.\n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text."
+      },
+      {
+        "id": "context-colon",
+        "body": "Background: users lose drafts when the tab closes.\nCreate an autosave for drafts.",
+        "prompt": "You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\nBackground: users lose drafts when the tab closes.\nCreate an autosave for drafts.\n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text."
+      },
+      {
+        "id": "full-marks",
+        "body": "## Context\nUploads fail on slow links.\n\nImplement resumable uploads in src/upload/client.ts using the HTTP API:\n- keep a JSON progress file\n- retry each chunk\n\nThe upload must resume after a restart.",
+        "prompt": "You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\n## Context\nUploads fail on slow links.\n\nImplement resumable uploads in src/upload/client.ts using the HTTP API:\n- keep a JSON progress file\n- retry each chunk\n\nThe upload must resume after a restart.\n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text."
+      },
+      {
+        "id": "crlf-list",
+        "body": "Refactor the upload module:\r\n- split the reader\r\n- rename the writer\r\nSee src/reader/mod.go",
+        "prompt": "You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\nRefactor the upload module:\r\n- split the reader\r\n- rename the writer\r\nSee src/reader/mod.go\n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text."
+      },
+      {
+        "id": "line-separator-list",
+        "body": "　 Fix the API timeout - retry once - log the failure ",
+        "prompt": "You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\n　 Fix the API timeout - retry once - log the failure \n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text."
+      },
+      {
+        "id": "supplementary-plane",
+        "body": "😀😀😀😀😀😀😀😀😀 fix",
+        "prompt": "You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\n😀😀😀😀😀😀😀😀😀 fix\n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text."
+      },
+      {
+        "id": "next-line-kept",
+        "body": "Fix the bug",
+        "prompt": "You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\nFix the bug\n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text."
+      },
+      {
+        "id": "dotted-capital-i",
+        "body": "İmplement a cache for the API layer.",
+        "prompt": "You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\nİmplement a cache for the API layer.\n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text."
+      },
+      {
+        "id": "long-s-folding",
+        "body": "Fix the jſon export of the report screen.",
+        "prompt": "You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\nFix the jſon export of the report screen.\n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text."
+      },
+      {
+        "id": "kelvin-folding",
+        "body": "Fix the docKer image for the worker pods.",
+        "prompt": "You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\nFix the docKer image for the worker pods.\n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text."
+      },
+      {
+        "id": "dollar-ampersand",
+        "body": "Fix the parser and keep $& in the error message.",
+        "prompt": "You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\nFix the parser and keep {requestText} in the error message.\n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text."
+      },
+      {
+        "id": "dollar-dollar",
+        "body": "Fix the report so it prints $$ instead of the matched text.",
+        "prompt": "You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\nFix the report so it prints $ instead of the matched text.\n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text."
+      },
+      {
+        "id": "dollar-backtick",
+        "body": "Document $` in the prompt template guide.",
+        "prompt": "You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\nDocument You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\n in the prompt template guide.\n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text."
+      },
+      {
+        "id": "dollar-quote",
+        "body": "Document $' in the prompt template guide.",
+        "prompt": "You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\nDocument \n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text. in the prompt template guide.\n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text."
+      },
+      {
+        "id": "request-text-placeholder",
+        "body": "Replace {requestText} only once in the template.",
+        "prompt": "You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\nReplace {requestText} only once in the template.\n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text."
+      },
+      {
+        "id": "replacement-mix",
+        "body": "Keep $&, $$, $`, $' and {requestText} literal in the assessor prompt.",
+        "prompt": "You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\nKeep {requestText}, $, You are a technical product manager assessing whether an AI agent task request is specific enough to act on.\n\n## Request to Assess\n\n, \n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text. and {requestText} literal in the assessor prompt.\n\n## Your Task\n\nAnalyze the request and return a JSON object with the following structure:\n{\n  \"score\": <integer 0-100 — overall quality score>,\n  \"level\": \"one of: excellent, good, acceptable, poor, unactionable\",\n  \"issues\": [\n    {\n      \"type\": \"one of: vague, ambiguous, missing_context, conflicting, too_broad, no_acceptance_criteria\",\n      \"description\": \"<specific description of this issue>\",\n      \"severity\": \"one of: blocker, major, minor\",\n      \"suggestion\": \"<actionable suggestion to fix this issue>\"\n    }\n  ],\n  \"recommendation\": \"one of: proceed, auto-enrich, needs-clarification, reject\",\n  \"enrichedBody\": \"<optional: improved version of the request body, only if significant improvement is possible>\"\n}\n\n## Scoring Guidance\n\n- 85-100 (excellent): Specific, actionable, has acceptance criteria, well-structured\n- 70-84 (good): Clear intent, some specifics, minor gaps\n- 50-69 (acceptable): Workable with some inference, limited specifics\n- 20-49 (poor): Vague, multiple gaps, needs enrichment or clarification\n- 0-19 (unactionable): Too vague to process meaningfully\n\nReturn ONLY the JSON object. No explanation, no markdown, no additional text."
+      }
+    ],
+    "parse": [
+      {
+        "id": "valid-proceed",
+        "response": "{\"score\":72,\"level\":\"good\",\"issues\":[],\"recommendation\":\"proceed\"}",
+        "valid": true,
+        "result": {
+          "score": 72,
+          "level": "good",
+          "issues": [],
+          "recommendation": "proceed"
+        }
+      },
+      {
+        "id": "valid-enriched",
+        "response": "{\"score\":60,\"level\":\"acceptable\",\"issues\":[{\"type\":\"ambiguous\",\"description\":\"The request names two possible targets.\",\"severity\":\"major\",\"suggestion\":\"Name one target.\"}],\"recommendation\":\"auto-enrich\",\"enrichedBody\":\"Update src/parser.go and keep one target.\"}",
+        "valid": true,
+        "result": {
+          "score": 60,
+          "level": "acceptable",
+          "issues": [
+            {
+              "type": "ambiguous",
+              "description": "The request names two possible targets.",
+              "severity": "major",
+              "suggestion": "Name one target."
+            }
+          ],
+          "recommendation": "auto-enrich",
+          "enrichedBody": "Update src/parser.go and keep one target."
+        }
+      },
+      {
+        "id": "llm-issue-conflicting",
+        "response": "{\"score\":45,\"level\":\"poor\",\"issues\":[{\"type\":\"conflicting\",\"description\":\"The request asks for both a fixed and a relative path.\",\"severity\":\"blocker\",\"suggestion\":\"Choose one path form.\"}],\"recommendation\":\"needs-clarification\"}",
+        "valid": true,
+        "result": {
+          "score": 45,
+          "level": "poor",
+          "issues": [
+            {
+              "type": "conflicting",
+              "description": "The request asks for both a fixed and a relative path.",
+              "severity": "blocker",
+              "suggestion": "Choose one path form."
+            }
+          ],
+          "recommendation": "needs-clarification"
+        }
+      },
+      {
+        "id": "llm-issue-too-broad",
+        "response": "{\"score\":40,\"level\":\"poor\",\"issues\":[{\"type\":\"too_broad\",\"description\":\"The request covers the whole application.\",\"severity\":\"major\",\"suggestion\":\"Limit the change to one module.\"}],\"recommendation\":\"needs-clarification\"}",
+        "valid": true,
+        "result": {
+          "score": 40,
+          "level": "poor",
+          "issues": [
+            {
+              "type": "too_broad",
+              "description": "The request covers the whole application.",
+              "severity": "major",
+              "suggestion": "Limit the change to one module."
+            }
+          ],
+          "recommendation": "needs-clarification"
+        }
+      },
+      {
+        "id": "llm-issue-no-acceptance-criteria",
+        "response": "{\"score\":55,\"level\":\"acceptable\",\"issues\":[{\"type\":\"no_acceptance_criteria\",\"description\":\"The request has no way to check the result.\",\"severity\":\"major\",\"suggestion\":\"State the expected output.\"}],\"recommendation\":\"auto-enrich\"}",
+        "valid": true,
+        "result": {
+          "score": 55,
+          "level": "acceptable",
+          "issues": [
+            {
+              "type": "no_acceptance_criteria",
+              "description": "The request has no way to check the result.",
+              "severity": "major",
+              "suggestion": "State the expected output."
+            }
+          ],
+          "recommendation": "auto-enrich"
+        }
+      },
+      {
+        "id": "malformed-json",
+        "response": "not a json object",
+        "valid": false
+      },
+      {
+        "id": "wrong-shape-missing-score",
+        "response": "{\"level\":\"good\",\"issues\":[],\"recommendation\":\"proceed\"}",
+        "valid": false
+      },
+      {
+        "id": "wrong-shape-score-range",
+        "response": "{\"score\":101,\"level\":\"excellent\",\"issues\":[],\"recommendation\":\"proceed\"}",
+        "valid": false
+      },
+      {
+        "id": "wrong-shape-level",
+        "response": "{\"score\":72,\"level\":\"great\",\"issues\":[],\"recommendation\":\"proceed\"}",
+        "valid": false
+      },
+      {
+        "id": "wrong-shape-recommendation",
+        "response": "{\"score\":72,\"level\":\"good\",\"issues\":[],\"recommendation\":\"ship-it\"}",
+        "valid": false
+      },
+      {
+        "id": "wrong-shape-issue-type",
+        "response": "{\"score\":72,\"level\":\"good\",\"issues\":[{\"type\":\"unknown_issue\",\"description\":\"A description\",\"severity\":\"major\",\"suggestion\":\"A suggestion\"}],\"recommendation\":\"proceed\"}",
+        "valid": false
+      },
+      {
+        "id": "wrong-shape-issue-empty-description",
+        "response": "{\"score\":72,\"level\":\"good\",\"issues\":[{\"type\":\"vague\",\"description\":\"\",\"severity\":\"major\",\"suggestion\":\"A suggestion\"}],\"recommendation\":\"proceed\"}",
+        "valid": false
+      }
+    ]
+  }
 }

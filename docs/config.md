@@ -134,6 +134,34 @@ limits are disabled, so a cap enabled later in the day counts the earlier spend.
 calls have no paid exposure. The `cost_per_1k_tokens` setting is accepted for config
 compatibility and has no effect on provider admission.
 
+## Request quality gate settings
+
+`[quality_gate]` controls the pre-admission assessment of each new request revision. The default
+`mode` is `hybrid`; set `enabled = false` to admit every valid request without an assessment.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `mode` | `hybrid` | `heuristic`, `llm` or `hybrid` assessment |
+| `auto_enrich` | `true` | An `enrichment`-band score may enrich the request |
+| `block_unactionable` | `false` | A blocker issue or a score below `minimum` refuses the request |
+| `max_clarification_rounds` | `5` | Answered rounds before a held request is exhausted |
+| `thresholds.minimum` | `20` | Lower bound of the clarification band |
+| `thresholds.enrichment` | `50` | Lower bound of the enrichment band |
+| `thresholds.proceed` | `70` | Lower bound of the proceed band |
+
+`heuristic` scores the request text with the kept rules and makes no provider call. `hybrid` uses
+that score as a floor: a score at or above `proceed` or below `minimum` keeps the heuristic result,
+and a score in the remaining band is assessed by the provider. `llm` always uses the provider. The
+provider call is an admitted completion classified `internal`, so it counts against the provider
+spend windows in the same way as a planning call.
+
+The assessor prompt carries the whole request and is bounded by the planning prompt bound of
+256 KiB. A prompt past that bound makes no provider call. A provider refusal, a malformed response
+or an oversized prompt writes a `request.quality_gate.failed` row with reason
+`assessment_unavailable`. In `hybrid` mode the request continues with the heuristic result; in
+`llm` mode the request is held for clarification and no run is admitted. A successful assessment
+is stored in the run's `request/quality` slot.
+
 ## Provider selection settings
 
 The daemon reads these variables from its startup environment:
