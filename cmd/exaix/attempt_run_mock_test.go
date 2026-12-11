@@ -197,6 +197,7 @@ func writeRecordedCallSite(t *testing.T, root string) string {
 }
 
 func TestAttemptRunCompleteReplaysCallSite(t *testing.T) {
+	t.Parallel()
 	const recordedPrompt, changedPrompt = recordedSitePrompt, changedSitePrompt
 	root := shortTempDir(t)
 	sitePath := writeRecordedCallSite(t, root)
@@ -224,6 +225,7 @@ func TestAttemptRunCompleteReplaysCallSite(t *testing.T) {
 
 // TestMockDriftWarningInDaemonLog checks that the daemon logs one drift warning when every call-site hit drifts.
 func TestMockDriftWarningInDaemonLog(t *testing.T) {
+	t.Parallel()
 	root := shortTempDir(t)
 	sitePath := writeRecordedCallSite(t, root)
 	d := startCompletionDaemonIn(t, root, recordedMockConfig)

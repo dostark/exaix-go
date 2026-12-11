@@ -31,6 +31,7 @@ var guideTOMLBlock = regexp.MustCompile("(?s)```toml\n(.*?)```")
 
 // TestProviderEgressGuideExamples runs the guide examples through the real decoder and checks its stated contract.
 func TestProviderEgressGuideExamples(t *testing.T) {
+	t.Parallel()
 	data, err := os.ReadFile(providerGuidePath)
 	if err != nil {
 		t.Fatal(err)

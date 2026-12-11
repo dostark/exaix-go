@@ -163,7 +163,10 @@ const (
 )
 
 // TestProviderBackoffSeams checks the production retry wait and jitter that the daemon composes.
+//
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestProviderBackoffSeams(t *testing.T) {
+	t.Parallel()
 	t.Run("jitter_range", checkJitterRange)
 	t.Run("canceled_wait", checkCanceledWait)
 	t.Run("cancel_during_wait", checkCancelDuringWait)
@@ -216,7 +219,10 @@ func checkNonpositiveDelay(t *testing.T) {
 }
 
 // TestStrictRecordedMockWithoutFixturesAnswersByPattern checks that the mock answers with its effective strategy.
+//
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestStrictRecordedMockWithoutFixturesAnswersByPattern(t *testing.T) {
+	t.Parallel()
 	for name, dir := range map[string]schemas.Field[string]{
 		"no fixtures_dir":     {},
 		"missing fixture dir": schemas.Set("fixtures"),

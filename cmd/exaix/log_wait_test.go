@@ -38,7 +38,9 @@ type waitFixtureCase struct {
 	} `json:"go"`
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestLogWaitMatchesPinnedCases(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	path := copyListFixture(t)
 	raw := queryFixtureBytes(t, filepath.Join(queryFixturePath, "query_cases.json"))
@@ -70,7 +72,9 @@ func assertWaitResult(t *testing.T, got, want result) {
 	}
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestLogWaitSinceNormalizes(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	path := copyListFixture(t)
 	for _, since := range []string{"2026-01-01T00:30:00Z", "2026-01-01T01:30:00+01:00"} {
@@ -149,7 +153,9 @@ func testWaitResult(signalCtx, ctx context.Context, opts logWaitOptions, hooks w
 	return result{code: code, stdout: stdout.String(), stderr: stderr.String()}
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestLogWaitDeadlineAndContention(t *testing.T) {
+	t.Parallel()
 	t.Run("expired before open", func(t *testing.T) {
 		ctx, cancel := context.WithDeadline(t.Context(), time.Unix(0, 0))
 		defer cancel()
@@ -331,6 +337,7 @@ func writeChildMarker(t *testing.T, marker byte) {
 }
 
 func TestLogWaitSeesOnlyCommittedEvents(t *testing.T) {
+	t.Parallel()
 	path := copyListFixture(t)
 	writer, cancel := waitChild(t, "TestLogWaitWriterChild", "wait-writer", path)
 	defer cancel()
@@ -430,6 +437,7 @@ func assertWaitSignalChild(t *testing.T, configure func(*exec.Cmd), send func(*o
 }
 
 func TestLogWaitRejectsMalformedStoredTimestamp(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	path := copyListFixture(t)
 	mutateJournal(t, path, "UPDATE activity SET timestamp=? WHERE id='q6'", "2026-01-01 01:00:00\x00junk")

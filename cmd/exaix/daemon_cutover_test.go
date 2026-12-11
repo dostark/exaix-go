@@ -92,6 +92,7 @@ func runStandaloneRestartLeg(t *testing.T, binary, cfgPath, journalPath string) 
 }
 
 func TestStandaloneDaemonLifecycle(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	assertStandaloneBuild(t, binary)
 

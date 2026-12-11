@@ -28,6 +28,7 @@ func journalHeadRowID(t *testing.T, journalPath string) int64 {
 }
 
 func TestDaemonDetectsRequestFile(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	root := shortTempDir(t)
 	runtimeRel := "custom-runtime"

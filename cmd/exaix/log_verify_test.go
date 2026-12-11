@@ -17,7 +17,9 @@ import (
 	"github.com/dostark/exaix-go/internal/platform/journalstore"
 )
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestLogVerifyAcceptsRelativePath(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	for _, relative := range []string{"j.db", "./j.db", "sub/j.db", ".exa/journal.db"} {
 		t.Run(relative, func(t *testing.T) {
@@ -90,7 +92,9 @@ func assertRefusedUnchanged(t *testing.T, binary string, test refusedFile) {
 	}
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestLogVerifyLeavesRefusedFileUnchanged(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	cases := map[string]refusedFile{
 		"empty file":     {kind: journalstore.StoreNotJournal},
@@ -119,6 +123,7 @@ func TestLogVerifyLeavesRefusedFileUnchanged(t *testing.T) {
 
 // An intact chain whose outcome cannot be appended prints no report and one error line.
 func TestLogVerifyStderrHoldsOneLine(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	path := copyJournal(t)
 	holder, err := sql.Open("sqlite", path)
@@ -141,7 +146,9 @@ func TestLogVerifyStderrHoldsOneLine(t *testing.T) {
 	}
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestLogVerifyEscapesRowID(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	cases := map[string]string{
 		"escape and newline": "'a' || char(27) || '[2J' || char(10) || 'OK: true'",
@@ -176,6 +183,7 @@ func assertPlainLines(t *testing.T, text string, lines int) {
 }
 
 func TestLogVerifyRefusedWalFileKeepsItsBytes(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	source := filepath.Join(t.TempDir(), "source.db")
 	writer, err := sql.Open("sqlite", source)
@@ -237,7 +245,9 @@ func assertPinnedResult(t *testing.T, path, caseName string) {
 	}
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestLogVerifyReportsDamagedHead(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	cases := map[string]string{
 		"not hex":    "UPDATE activity SET row_hash = 'NOTHEX'" + lastRow,
@@ -267,6 +277,7 @@ func TestLogVerifyReportsDamagedHead(t *testing.T) {
 }
 
 func TestLogVerifyReportsNullRowID(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	path := copyJournal(t)
 	mutateJournal(t, path, "UPDATE activity SET id = NULL, payload = '{}' WHERE id = ?", journalID(t, path, 2))
@@ -280,7 +291,9 @@ func TestLogVerifyReportsNullRowID(t *testing.T) {
 	}
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestValidTextReplacesAsThePinnedDecoderDoes(t *testing.T) {
+	t.Parallel()
 	tests := map[string]struct{ in, want string }{
 		"valid":              {in: "a\u00e9b", want: "a\u00e9b"},
 		"two bad bytes":      {in: "A\xff\xffB", want: "A\ufffd\ufffdB"},
@@ -299,6 +312,7 @@ func TestValidTextReplacesAsThePinnedDecoderDoes(t *testing.T) {
 }
 
 func TestLogVerifyRecordsReplacedInvalidBytes(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	path := copyJournal(t)
 	mutateJournal(t, path, "UPDATE activity SET id = CAST(x'41ffff42' AS TEXT) WHERE id = ?", journalID(t, path, 2))
@@ -407,7 +421,9 @@ func assertLogVerifyCrossedLink(t *testing.T, binary string, paths logVerifyPath
 	}
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestLogVerifyUsesTheAdmittedJournal(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	root := t.TempDir()
 	paths := logVerifyPathFixture(t, root)

@@ -279,6 +279,7 @@ func TestAttemptQualifyFailsClosedWithoutTrustedBackend(t *testing.T) {
 }
 
 func TestStandaloneAttemptQualifyFailsClosedWithoutBackend(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	assertStandaloneBuild(t, binary)
 	missingSock := filepath.Join(t.TempDir(), "missing.sock")
@@ -339,7 +340,9 @@ func runDocumentedCommandCase(t *testing.T, binary string, tc documentedCommandC
 	assertContainsAll(t, "stderr", stderr.String(), tc.wantStderrSubs)
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestAttemptQualifyDocumentedCommands(t *testing.T) {
+	t.Parallel()
 	docBytes, err := os.ReadFile(filepath.Join("..", "..", "docs", "attempt-isolation.md"))
 	if err != nil {
 		t.Fatalf("read docs/attempt-isolation.md: %v", err)

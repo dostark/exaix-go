@@ -133,6 +133,7 @@ func assertStoppedStatus(t *testing.T, binary, cfgPath string) {
 }
 
 func TestDaemonStatusReportsState(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	root := shortTempDir(t)
 	cfgPath := writeDaemonConfig(t, root, "[system]\nroot = \".\"\n")
@@ -210,6 +211,7 @@ func assertRefusedJournalRow(t *testing.T, journalPath string) {
 }
 
 func TestDaemonControlRequiresLocalIdentity(t *testing.T) {
+	t.Parallel()
 	root := shortTempDir(t)
 	rtDir, err := daemonhost.OpenRuntimeDir(root, ".exa")
 	if err != nil {
@@ -290,6 +292,7 @@ func assertSilentClientsEvicted(t *testing.T, conns []net.Conn) {
 }
 
 func TestDaemonControlBoundsInput(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	root := shortTempDir(t)
 	cfgPath := writeDaemonConfig(t, root, "[system]\nroot = \".\"\n")
@@ -341,6 +344,7 @@ func TestDaemonControlBoundsInput(t *testing.T) {
 }
 
 func TestDaemonStatusUnavailable(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	root := shortTempDir(t)
 	cfgPath := writeDaemonConfig(t, root, "[system]\nroot = \".\"\n")
@@ -388,7 +392,9 @@ func setupUnsafeEndpointCase(t *testing.T, kind, root string) string {
 	}
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestDaemonRefusesUnsafeEndpoint(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	cases := map[string]struct {
 		kind   string

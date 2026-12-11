@@ -180,6 +180,7 @@ func lockTree(t *testing.T, root string) {
 }
 
 func TestAgentProbeReportsAssetDigests(t *testing.T) {
+	t.Parallel()
 	fx := newProbeFixture(t)
 	var stderr bytes.Buffer
 	if code := runAgentProbe(t.Context(), fx.paths, &stderr); code != exitOK {
@@ -221,7 +222,9 @@ func assertProbeResultFile(t *testing.T, staging string, assets int) {
 	}
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestAgentProbeFailsOnVisibleHostControlFiles(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"daemon.sock", "journal.db"} {
 		t.Run(name, func(t *testing.T) {
 			fx := newProbeFixture(t)
@@ -239,6 +242,7 @@ func TestAgentProbeFailsOnVisibleHostControlFiles(t *testing.T) {
 }
 
 func TestAssetsReadOnlyRequiresReadOnlyMount(t *testing.T) {
+	t.Parallel()
 	assets := t.TempDir()
 	lockTree(t, assets)
 	cases := []struct {
@@ -328,7 +332,9 @@ func writeManyAssets(t *testing.T, count int) string {
 	return dir
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestAgentProbeFailureBranches(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		reason string
 		answer func(workeripc.Request) workeripc.Response
@@ -358,7 +364,9 @@ func TestAgentProbeFailureBranches(t *testing.T) {
 	}
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestAgentProbeRequiresWorkerIsolation(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		reason string

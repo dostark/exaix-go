@@ -10,6 +10,7 @@ import (
 const controlBreakEvent = 1
 
 func TestLogWaitWindowsInterrupt(t *testing.T) {
+	t.Parallel()
 	kernel := syscall.NewLazyDLL("kernel32.dll")
 	generate := kernel.NewProc("GenerateConsoleCtrlEvent")
 	console := kernel.NewProc("GetConsoleWindow")

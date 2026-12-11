@@ -32,6 +32,7 @@ var (
 
 // TestMockProviderGuideExamples decodes the guide's examples and checks its reasons and defaults against the code.
 func TestMockProviderGuideExamples(t *testing.T) {
+	t.Parallel()
 	data, err := os.ReadFile(mockGuidePath)
 	if err != nil {
 		t.Fatal(err)

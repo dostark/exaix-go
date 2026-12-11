@@ -57,6 +57,7 @@ func writeResolverFixture(t *testing.T, dir string) {
 }
 
 func TestDaemonAttemptAssetsResolveBlueprintAndSkills(t *testing.T) {
+	t.Parallel()
 	dir := newResolverFixture(t)
 	assets, err := daemonAttemptAssets{blueprintsDir: dir}.Resolve(t.Context(), resolverRole, "go")
 	if err != nil {
@@ -79,6 +80,7 @@ func TestDaemonAttemptAssetsResolveBlueprintAndSkills(t *testing.T) {
 }
 
 func TestDaemonAttemptAssetsRefuseMissingOrInvalidSkills(t *testing.T) {
+	t.Parallel()
 	missing := newResolverFixture(t)
 	if err := os.RemoveAll(filepath.Join(missing, "Skills", "style")); err != nil {
 		t.Fatal(err)
@@ -109,6 +111,7 @@ func TestDaemonAttemptAssetsRefuseMissingOrInvalidSkills(t *testing.T) {
 }
 
 func TestStaticExecutableCheck(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "linux" {
 		t.Skip("the daemon runs attempts on Linux only")
 	}

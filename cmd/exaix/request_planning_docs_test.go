@@ -10,6 +10,7 @@ import (
 )
 
 func TestRequestPlanningGuideExamples(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("../../docs/request-planning.md")
 	if err != nil {
 		t.Fatal(err)

@@ -199,6 +199,7 @@ func (f offlineFiles) ListRequestFiles(context.Context) ([]string, error) { retu
 // Reconcile does not report a full queue, each file is admitted once, and an overlapping live
 // notification of an admitted file is skipped.
 func TestOfflineRequestAdmittedOnceAlongsideExistingRun(t *testing.T) {
+	t.Parallel()
 	const queueSize = 1
 	journal := newOfflineJournal()
 	journal.admitted["existing-ingress"] = true

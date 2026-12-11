@@ -76,6 +76,7 @@ func startPortalDaemonWithConfig(t *testing.T, configBody func(target string) st
 }
 
 func TestPortalReadDeniedWithoutGrant(t *testing.T) {
+	t.Parallel()
 	d := startPortalDaemon(t)
 	defer d.stop()
 	r := runExactl(t, d.binary, "portal", "read", portalReadAlias, portalReadFile,
@@ -95,6 +96,7 @@ func TestPortalReadDeniedWithoutGrant(t *testing.T) {
 }
 
 func TestPortalRequestWithIdentityFieldRefusedAndJournaled(t *testing.T) {
+	t.Parallel()
 	d := startPortalDaemon(t)
 	defer d.stop()
 	const line = `{"v":1,"op":"portal.file.read","portal":"claim-alias","grant_id":"claim-grant",` +
@@ -110,6 +112,7 @@ func TestPortalRequestWithIdentityFieldRefusedAndJournaled(t *testing.T) {
 }
 
 func TestPortalUnregisteredOperationRefusedAndJournaled(t *testing.T) {
+	t.Parallel()
 	d := startPortalDaemon(t)
 	defer d.stop()
 	resp := sendPortalLine(t, d, `{"v":1,"op":"portal.file.write","path":"claim-path"}`)
@@ -203,6 +206,7 @@ func (d livePortalDaemon) grant(t *testing.T) testPortalResult {
 }
 
 func TestPortalReadEndToEnd(t *testing.T) {
+	t.Parallel()
 	d := startPortalDaemon(t)
 	defer d.stop()
 	grant := d.grant(t)
@@ -227,6 +231,7 @@ func TestPortalReadEndToEnd(t *testing.T) {
 }
 
 func TestPortalJournalRowsCarryBoundValues(t *testing.T) {
+	t.Parallel()
 	d := startPortalDaemon(t)
 	defer d.stop()
 	grant := d.grant(t)
@@ -312,6 +317,7 @@ func assertBrokerRefusal(t *testing.T, got result, reason string) {
 }
 
 func TestPortalActivateRefusesUnconfiguredOrWriteOnlyPortal(t *testing.T) {
+	t.Parallel()
 	d := startPortalDaemon(t)
 	defer d.stop()
 	assertBrokerRefusal(t, d.run(t, "activate", "unknown"), "unknown_portal")
@@ -324,6 +330,7 @@ func TestPortalActivateRefusesUnconfiguredOrWriteOnlyPortal(t *testing.T) {
 }
 
 func TestPortalReadRefusesGrantForAnotherPortal(t *testing.T) {
+	t.Parallel()
 	d := startPortalDaemon(t)
 	defer d.stop()
 	grant := d.grant(t)
@@ -336,6 +343,7 @@ func TestPortalReadRefusesGrantForAnotherPortal(t *testing.T) {
 }
 
 func TestPortalReadRefusesSymlinkAndTraversal(t *testing.T) {
+	t.Parallel()
 	d := startPortalDaemon(t)
 	defer d.stop()
 	grant := d.grant(t)
@@ -353,6 +361,7 @@ func TestPortalReadRefusesSymlinkAndTraversal(t *testing.T) {
 }
 
 func TestPortalReadSizeBoundary(t *testing.T) {
+	t.Parallel()
 	d := startPortalDaemon(t)
 	defer d.stop()
 	grant := d.grant(t)
@@ -372,6 +381,7 @@ func TestPortalReadSizeBoundary(t *testing.T) {
 }
 
 func TestPortalReadDeniedAfterExpiry(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, portalReadFile), []byte(portalTestContent), 0o600); err != nil {
 		t.Fatal(err)
@@ -417,6 +427,7 @@ func TestPortalReadDeniedAfterExpiry(t *testing.T) {
 }
 
 func TestPortalReadWithheldWhenJournalFails(t *testing.T) {
+	t.Parallel()
 	d := startPortalDaemon(t)
 	defer d.stop()
 	grant := d.grant(t)
@@ -444,6 +455,7 @@ func TestPortalReadWithheldWhenJournalFails(t *testing.T) {
 }
 
 func TestPortalGrantIssueRejectsOutOfRangeTTL(t *testing.T) {
+	t.Parallel()
 	for _, raw := range []string{"0", "3601", "1.5", "9223372036854775808"} {
 		var stdout, stderr strings.Builder
 		args := []string{"portal", "grant", "issue", portalReadAlias, "--ttl", raw}
@@ -455,6 +467,7 @@ func TestPortalGrantIssueRejectsOutOfRangeTTL(t *testing.T) {
 }
 
 func TestPortalReadEndToEndAndRevocation(t *testing.T) {
+	t.Parallel()
 	d := startPortalDaemon(t)
 	defer d.stop()
 	grant := d.grant(t)
@@ -508,6 +521,7 @@ func assertPortalRowOutcome(t *testing.T, row daemonActivityRow, wantOutcome, wa
 }
 
 func TestPortalReadDeniedAfterGenerationAdvance(t *testing.T) {
+	t.Parallel()
 	d := startPortalDaemon(t)
 	defer d.stop()
 	firstGrant := d.grant(t)
@@ -546,6 +560,7 @@ func TestPortalReadDeniedAfterGenerationAdvance(t *testing.T) {
 }
 
 func TestPortalGrantsDoNotSurviveRestart(t *testing.T) {
+	t.Parallel()
 	d := startPortalDaemon(t)
 	stopped := false
 	defer func() {
@@ -582,6 +597,7 @@ func TestPortalGrantsDoNotSurviveRestart(t *testing.T) {
 }
 
 func TestPortalRevokeAndDeactivateRejectMalformedArgs(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{
 		{"portal", "deactivate"},
 		{"portal", "deactivate", "docs", "extra"},
@@ -599,6 +615,7 @@ func TestPortalRevokeAndDeactivateRejectMalformedArgs(t *testing.T) {
 }
 
 func TestMilestone4StandaloneSecurityAcceptance(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	assertStandaloneBuild(t, binary)
 
@@ -699,6 +716,7 @@ func assertMilestone4JournalIntact(t *testing.T, binary, journal, root string) {
 const portalGuidePath = "../../docs/portal-broker.md"
 
 func TestPortalBrokerDocumentedCommands(t *testing.T) {
+	t.Parallel()
 	guide := readDoc(t, portalGuidePath)
 	assertPortalGuideVocabulary(t, guide)
 	assertPortalGuideLinked(t)

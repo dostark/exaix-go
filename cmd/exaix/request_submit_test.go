@@ -222,6 +222,7 @@ func (fakeGrantIssuer) RevokeGrant(context.Context, uint32, leaf.GrantID) broker
 // TestPortalBindingUsesGrantDeadline checks one durable binding against the real broker rule.
 // Expiry, revocation and reactivation each report their own broker reason.
 func TestPortalBindingUsesGrantDeadline(t *testing.T) {
+	t.Parallel()
 	const uid uint32 = 1000
 	now := time.Unix(100, 0).UTC()
 	portal := openBindingTestPortal(t, func() time.Time { return now })

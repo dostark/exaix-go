@@ -11,6 +11,7 @@ import (
 )
 
 func TestPlanningFilesRetainVerifiedRoot(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	var startup l1.StartupConfig
 	startup.Config.Paths.Workspace = "Workspace"

@@ -15,6 +15,7 @@ import (
 // pinned skill critical, pins written as a string or as a list select the same skills, and the order is pinned
 // before Blueprint defaults with no matched skill (D-261-14).
 func TestPlanningPromptProductionSkills(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeResolverSkill(t, dir, "crit-skill", "crit-skill", "critical: true\n")
 	writeResolverSkill(t, dir, "pinned-skill", "pinned-skill", "")

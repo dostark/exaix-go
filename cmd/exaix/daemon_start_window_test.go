@@ -121,6 +121,7 @@ func assertStateStopping(t *testing.T, rtDir *daemonhost.RuntimeDir) {
 }
 
 func TestDaemonStopDuringStarting(t *testing.T) {
+	t.Parallel()
 	sockPath, rtDir, endpoint := openTestEndpoint(t)
 	watcher := &gatedStartWatcher{baselineEntered: make(chan struct{}), releaseBaseline: make(chan struct{})}
 	journal := &blockingReadyJournal{stoppingEntered: make(chan struct{}), releaseStopping: make(chan struct{})}
@@ -211,7 +212,9 @@ func assertSignalRows(t *testing.T, rows []l1.JournalInput, want []string) {
 	}
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestDaemonSignalDuringStart(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name        string
 		blockAction string
@@ -256,6 +259,7 @@ func TestDaemonSignalDuringStart(t *testing.T) {
 }
 
 func TestDaemonStopInterruptsDetection(t *testing.T) {
+	t.Parallel()
 	journal := &signalStartJournal{blockAction: daemon.EventFileDetected, blocked: make(chan struct{})}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

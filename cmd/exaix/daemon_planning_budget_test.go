@@ -21,6 +21,7 @@ const budgetTestConfig = "[system]\nroot = \".\"\n[budget_enforcement]\ncostTarg
 // TestPlanningPromptProductionBudget resolves the planning prompt settings from a TOML config and trims real
 // skill files with the o200k tokenizer. A config without [budget_enforcement] keeps enforcement on.
 func TestPlanningPromptProductionBudget(t *testing.T) {
+	t.Parallel()
 	cfg, err := schemas.DecodeConfig([]byte(budgetTestConfig), schemas.DefaultLimits())
 	if err != nil {
 		t.Fatal(err)

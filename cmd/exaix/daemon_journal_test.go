@@ -160,6 +160,7 @@ func assertLifecycleRow(t *testing.T, row daemonActivityRow, wantAction, wantTra
 }
 
 func TestDaemonCreatesStartupJournal(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	root := t.TempDir()
 	cfgPath := writeDaemonConfig(t, root, "[system]\nroot = \".\"\n")
@@ -210,6 +211,7 @@ func assertInitialLifecycleRows(t *testing.T, rows []daemonActivityRow) {
 }
 
 func TestDaemonPassesLoggerToStore(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 
 	debugRoot := t.TempDir()
@@ -228,6 +230,7 @@ func TestDaemonPassesLoggerToStore(t *testing.T) {
 }
 
 func TestDaemonUsesConfiguredJournalMode(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 
 	defaultRoot := t.TempDir()
@@ -262,6 +265,7 @@ func TestDaemonUsesConfiguredJournalMode(t *testing.T) {
 }
 
 func TestDaemonRowsHoldNoPath(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	root := t.TempDir()
 	cfgPath := writeDaemonConfig(t, root, "[system]\nroot = \".\"\nlog_level = \"debug\"\n")
@@ -283,6 +287,7 @@ func TestDaemonRowsHoldNoPath(t *testing.T) {
 }
 
 func TestDaemonReportsProfileCapabilities(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	root := t.TempDir()
 	cfgPath := writeDaemonConfig(t, root, "[system]\nroot = \".\"\n")

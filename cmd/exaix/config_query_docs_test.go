@@ -15,7 +15,9 @@ const (
 		"3   -                   cli     2026-01-01 00:00:03\n"
 )
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestConfigQueryDocumentedCommands(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	root := configWorkspace(t)
 	verifyConfigExamplesInDocs(t)

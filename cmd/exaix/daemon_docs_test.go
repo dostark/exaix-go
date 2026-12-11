@@ -11,6 +11,7 @@ import (
 )
 
 func TestDaemonDocumentedRecovery(t *testing.T) {
+	t.Parallel()
 	assertDaemonGuideContent(t)
 	replayDaemonRecoveryFlow(t)
 }

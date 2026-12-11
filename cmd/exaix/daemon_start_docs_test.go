@@ -88,6 +88,7 @@ func textTemplate(line string) *regexp.Regexp {
 
 // TestDaemonGuideStartCommands runs the documented start commands and compares their output with the guide.
 func TestDaemonGuideStartCommands(t *testing.T) {
+	t.Parallel()
 	section, blocks := startGuide(t)
 	for _, stated := range []string{
 		errExitedBeforeReady.Error(), reasonReadyTimeout, reasonInterrupted, errInstanceUnverified.Error(),

@@ -15,6 +15,7 @@ import (
 const documentedJournal = ".exa/journal.db"
 
 func TestLogQueryDocumentedCommands(t *testing.T) {
+	t.Parallel()
 	guide := string(queryFixtureBytes(t, "../../docs/tooling.md"))
 	binary := buildBinary(t)
 	dir := t.TempDir()

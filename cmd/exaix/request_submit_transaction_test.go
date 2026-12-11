@@ -19,6 +19,7 @@ import (
 )
 
 func TestPortalSubmitResumesPublication(t *testing.T) {
+	t.Parallel()
 	const trace = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 	const body = "Review the docs."
 	const uid = 1000

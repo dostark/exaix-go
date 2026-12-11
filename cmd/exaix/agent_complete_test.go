@@ -27,6 +27,7 @@ func TestAgentCommandDispatchesComplete(t *testing.T) {
 }
 
 func TestAttemptRunCompleteFlags(t *testing.T) {
+	t.Parallel()
 	opts, valid := parseAttemptRunOptions([]string{
 		"--image", attemptRunImage, "--task", "complete", "--prompt-file", "prompt.txt",
 	})

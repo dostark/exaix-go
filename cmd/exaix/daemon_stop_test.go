@@ -38,6 +38,7 @@ func decodeStopJSON(t *testing.T, raw string) stopJSONOutput {
 }
 
 func TestDaemonStopsAndReleasesWorkspace(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	root := shortTempDir(t)
 	cfgPath := writeDaemonConfig(t, root, "[system]\nroot = \".\"\n")
@@ -166,6 +167,7 @@ func assertUnauthorizedStopRefused(t *testing.T, rtDir *daemonhost.RuntimeDir, w
 }
 
 func TestDaemonStopRefusals(t *testing.T) {
+	t.Parallel()
 	root := shortTempDir(t)
 	rtDir, err := daemonhost.OpenRuntimeDir(root, ".exa")
 	if err != nil {
@@ -245,6 +247,7 @@ func TestDaemonStopRefusals(t *testing.T) {
 }
 
 func TestDaemonStopNotRunning(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	root := shortTempDir(t)
 	cfgPath := writeDaemonConfig(t, root, "[system]\nroot = \".\"\n")
@@ -280,6 +283,7 @@ func (w *blockingWatcher) Run(_ context.Context, _ func(daemon.WatchChange) erro
 }
 
 func TestDaemonDrainLimit(t *testing.T) {
+	t.Parallel()
 	root := shortTempDir(t)
 	rtDir, err := daemonhost.OpenRuntimeDir(root, ".exa")
 	if err != nil {

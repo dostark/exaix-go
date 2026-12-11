@@ -57,7 +57,9 @@ func expectConfigResult(t *testing.T, got, want result) {
 	}
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestConfigGetResolvesTypedPrecedence(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	dir := t.TempDir()
 	root := t.TempDir()
@@ -124,6 +126,7 @@ func checkConfigRootCases(t *testing.T, binary, dir, config, root string) {
 }
 
 func TestConfigGetRefusesUnregisteredKey(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	got := runConfigAt(t, binary, t.TempDir(), "no-file.toml", "get", "unregistered")
 	refusal := result{code: 3, stderr: "config key not found\n"}
@@ -140,6 +143,7 @@ func TestConfigGetRefusesUnregisteredKey(t *testing.T) {
 }
 
 func TestConfigGetRedactsInvalidConfig(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	dir := t.TempDir()
 	writeConfigText(t, filepath.Join(dir, inputName), "[system]\nlog_level = \"authored-private-value\"\n")

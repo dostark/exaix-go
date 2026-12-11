@@ -18,6 +18,7 @@ import (
 var architectureChannelName = regexp.MustCompile("`([A-Za-z0-9_./-]+\\.(?:sock|db))`")
 
 func TestArchitectureDocNamesEveryChannel(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join("..", "..", "docs", "architecture.md"))
 	if err != nil {
 		t.Fatalf("read docs/architecture.md: %v", err)

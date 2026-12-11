@@ -123,6 +123,7 @@ func hasDaemonRecord(records []daemonLogLine, msg string, requireGen bool) bool 
 }
 
 func TestDaemonOwnsOneWorkspace(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	workspace := t.TempDir()
 	configPath := writeDaemonConfig(t, workspace, "[system]\nroot = \".\"\n")
@@ -197,7 +198,9 @@ func mkdirChmod(t *testing.T, path string, mode os.FileMode) {
 	}
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestDaemonRefusesUnsafeRuntimeDir(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	cases := map[string]string{
 		"symlink runtime dir":        "symlink",
@@ -221,6 +224,7 @@ func TestDaemonRefusesUnsafeRuntimeDir(t *testing.T) {
 }
 
 func TestDaemonEmitsConfigLifecycle(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 
 	validRoot := t.TempDir()

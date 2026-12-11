@@ -121,7 +121,9 @@ func checkRequestPathFileFailure(t *testing.T, binary string) {
 	assertNoSocket(t, root)
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestDaemonFailureWithholdsReadiness(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 
 	t.Run("foreign journal", func(t *testing.T) { checkForeignJournalFailure(t, binary) })
@@ -154,6 +156,7 @@ func TestDaemonFailureWithholdsReadiness(t *testing.T) {
 }
 
 func TestDaemonRestartsAfterKill(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	root := shortTempDir(t)
 	cfgPath := writeDaemonConfig(t, root, "[system]\nroot = \".\"\n")
@@ -200,7 +203,9 @@ func drainProcessFailure(t *testing.T, proc *exec.Cmd, scanner *bufio.Scanner) s
 	return stderrLines.String()
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestDaemonRunFailureStops(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 
 	t.Run("removed request directory", func(t *testing.T) {
@@ -368,10 +373,12 @@ func assertBusyDetectionRetried(t *testing.T, inner daemon.Journal, hold func() 
 }
 
 func TestDaemonRetriesBusyDetectionDeterministic(t *testing.T) {
+	t.Parallel()
 	assertBusyDetectionRetried(t, &busyOnceJournal{}, func() func() { return func() {} })
 }
 
 func TestDaemonRetriesBusyDetection(t *testing.T) {
+	t.Parallel()
 	journalPath := filepath.Join(t.TempDir(), "journal.db")
 	store, err := journalstore.Open(journalPath, journalstore.Options{Create: true, BusyTimeoutMs: 100})
 	if err != nil {
@@ -452,7 +459,9 @@ func assertStopRowReasons(t *testing.T, rows []l1.JournalInput, want daemon.Stop
 	}
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestDaemonRunFailureReasons(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		watcher oneShotWatcher

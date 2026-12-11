@@ -152,7 +152,9 @@ func assertListJSONFieldOrder(t *testing.T, text string) {
 	}
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestLogListReadsPinnedJournal(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	fixtures := loadListFixture(t)
 	t.Run("default table", func(t *testing.T) {
@@ -211,7 +213,9 @@ func assertListRefusal(t *testing.T, got result, kind journalstore.StoreErrorKin
 	}
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestLogListRefusesUnsafeFiles(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	runList := func(t *testing.T, path string) result {
 		t.Helper()
@@ -300,7 +304,9 @@ func testListUsage(t *testing.T, binary string) {
 	}
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestLogListStoredRowDomains(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	t.Run("nullable values", func(t *testing.T) {
 		path := copyListFixture(t)
@@ -335,6 +341,7 @@ func TestLogListStoredRowDomains(t *testing.T) {
 }
 
 func TestLogListOrdersStoredTimestamps(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	path := copyListFixture(t)
 	mutateJournal(t, path,
@@ -342,7 +349,9 @@ func TestLogListOrdersStoredTimestamps(t *testing.T) {
 	assertListRefusal(t, listFile(t, binary, path, "-n", "1"), journalstore.StoreNotJournal)
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestLogQueryOptionSpellings(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	path := copyListFixture(t)
 	mutateJournal(t, path, "UPDATE activity SET target='-archive' WHERE id='q1'")
@@ -430,6 +439,7 @@ func checkNullableListRows(t *testing.T, text string) {
 }
 
 func TestLogListCostRounding(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	got := listFile(t, binary, copyListFixture(t))
 	assertListSuccess(t, got)
@@ -438,7 +448,9 @@ func TestLogListCostRounding(t *testing.T) {
 	}
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestLogListFiltersMatchPinnedCases(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	path := copyListFixture(t)
 	for id, item := range loadListFixture(t) {
@@ -473,6 +485,7 @@ func TestLogListFiltersMatchPinnedCases(t *testing.T) {
 }
 
 func TestLogListRefusesOptionsBeforeOpen(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	missing := filepath.Join(t.TempDir(), "missing.db")
 	for _, args := range [][]string{
@@ -502,11 +515,13 @@ func TestLogListRefusesOptionsBeforeOpen(t *testing.T) {
 }
 
 func TestLogListBindsHostileValues(t *testing.T) {
+	t.Parallel()
 	got := listFile(t, buildBinary(t), copyListFixture(t), "--actor", "alpha' OR '1'='1", "-o", listJSON)
 	assertListJSON(t, got, "[]\n", true)
 }
 
 func TestLogListCleansTerminalControls(t *testing.T) {
+	t.Parallel()
 	got := listFile(t, buildBinary(t), copyListFixture(t), "--filter", "request.completed")
 	assertListTable(t, got, loadListFixture(t)["list.and"].Go.Cells)
 	got = listFile(t, buildBinary(t), copyListFixture(t), "--limit", "2")
@@ -533,7 +548,10 @@ func runLogListAt(t *testing.T, binary, path string, args ...string) result {
 // TestLogQueryUsesTheAdmittedJournal covers the path the kernel resolves and the
 // path filepath.Abs cleans. A final link reached through a symlinked ancestor
 // must not bypass the final-component refusal.
+//
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestLogQueryUsesTheAdmittedJournal(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	root := t.TempDir()
 	base := filepath.Join(root, "base")
@@ -599,7 +617,9 @@ func TestLogQueryUsesTheAdmittedJournal(t *testing.T) {
 	})
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestLogListBoundsResultBytes(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	path := copyListFixture(t)
 	largePayload := `{"note":"` + strings.Repeat("x", journalstore.MaxListBytes) + `"}`

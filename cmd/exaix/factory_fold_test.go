@@ -56,7 +56,9 @@ func writeSnapshot(t *testing.T, dir, name, body string) string {
 	return path
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestFactoryFoldBinary(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	dir := t.TempDir()
 	for _, test := range []struct {
@@ -147,7 +149,9 @@ func decodeFoldFailure(t *testing.T, text string) foldFailure {
 	return out
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestFactoryFoldBinaryRejectsInvalidInput(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	dir := t.TempDir()
 	valid := writeSnapshot(t, dir, "valid.json", foldSnapshotJSON(foldStateRow("planning")))
@@ -194,7 +198,9 @@ func TestFactoryFoldBinaryRejectsInvalidInput(t *testing.T) {
 	}
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestFactoryFoldBinaryRejectsMalformedArguments(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	path := filepath.Join(t.TempDir(), "snapshot.json")
 	for name, args := range map[string][]string{

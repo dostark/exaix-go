@@ -11,6 +11,7 @@ import (
 )
 
 func TestDaemonUnsupportedProfile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "exa.config.toml")
 	if err := os.WriteFile(cfg, []byte("[system]\nroot = \".\"\n"), 0o600); err != nil {

@@ -108,6 +108,7 @@ func linkOrCopy(src, dst string) error {
 }
 
 func TestBuildBinaryGivesEachTestItsOwnDirectory(t *testing.T) {
+	t.Parallel()
 	first, second := buildBinary(t), buildBinary(t)
 	if filepath.Dir(first) == filepath.Dir(second) {
 		t.Fatalf("two calls share the directory %s", filepath.Dir(first))
@@ -219,7 +220,9 @@ func decodeOutput(t *testing.T, text string) checkOutput {
 	return out
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestConfigReadCommandUsesScopedLoader(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	valid := []struct{ id, level string }{
 		{"config-explicit-root", "debug"},
@@ -308,7 +311,9 @@ func failureTree(t *testing.T) (string, []failureCase) {
 	}
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestConfigReadCommandReportsInvalidAndUnreadableFiles(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	dir, tests := failureTree(t)
 	for _, tt := range tests {
@@ -317,6 +322,7 @@ func TestConfigReadCommandReportsInvalidAndUnreadableFiles(t *testing.T) {
 }
 
 func TestConfigReadCommandRejectsMalformedArguments(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	path := filepath.Join(referenceDir, "config-explicit-root", inputName)
 	tests := map[string]result{
@@ -379,7 +385,10 @@ func checkSilentRoles(t *testing.T, binary string) {
 
 // TestLayerOneReadOnlyCheckpoint ties the pinned configuration cases to the standalone binary.
 // It proves the command reaches the loader and decoder and leaves each input tree unchanged.
+//
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestLayerOneReadOnlyCheckpoint(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	assertStandaloneBuild(t, binary)
 	levels := map[string]string{
@@ -401,6 +410,7 @@ func TestLayerOneReadOnlyCheckpoint(t *testing.T) {
 }
 
 func TestRoleDispatchIsUnchanged(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	checkSilentRoles(t, binary)
 	if got := runExaix(t, binary, "daemon", "--unknown"); got.code != wantUsage ||
@@ -415,7 +425,9 @@ func TestRoleDispatchIsUnchanged(t *testing.T) {
 	}
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestBuiltBinaryHelpAndVersion(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	info, err := buildinfo.ReadFile(binary)
 	if err != nil {
@@ -461,6 +473,7 @@ func checkVersionOutput(t *testing.T, program string, info *buildinfo.BuildInfo,
 // TestProgramNameSelectsCommands proves that each program accepts only its own commands.
 // The exaix program runs the daemon and refuses the exactl word. The exactl program runs the controller commands.
 func TestProgramNameSelectsCommands(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	missing := filepath.Join(t.TempDir(), "absent.db")
 	for name, args := range map[string][]string{
@@ -483,6 +496,7 @@ func TestProgramNameSelectsCommands(t *testing.T) {
 }
 
 func TestControllerProgramMatchesTheProgramName(t *testing.T) {
+	t.Parallel()
 	for program, want := range map[string]bool{
 		"exactl":            true,
 		"/usr/bin/exactl":   true,
@@ -570,6 +584,7 @@ func runVerify(t *testing.T, args ...string) result {
 }
 
 func TestLogVerifyReadsTypeScriptJournal(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	manifestBytes, err := os.ReadFile(filepath.Join(journalFixtureDir, journalManifest))
 	if err != nil {
@@ -609,7 +624,9 @@ func TestLogVerifyReadsTypeScriptJournal(t *testing.T) {
 	}
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestLogVerifyRejectsMalformedArguments(t *testing.T) {
+	t.Parallel()
 	cases := map[string][]string{
 		"missing":  {},
 		"empty":    {"--db", ""},
@@ -626,7 +643,9 @@ func TestLogVerifyRejectsMalformedArguments(t *testing.T) {
 	}
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestLogVerifyRejectsUnusableFiles(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	valid := copyJournal(t)
 	link := filepath.Join(dir, "link.db")
@@ -665,6 +684,7 @@ func TestLogVerifyRejectsUnusableFiles(t *testing.T) {
 }
 
 func TestLogVerifyRefusesActivityView(t *testing.T) {
+	t.Parallel()
 	// The view serves a chain that verifies, so only the table type can refuse it.
 	path := copyJournal(t)
 	writeDatabase(t, path,
@@ -831,6 +851,7 @@ func assertOutcomeShape(t *testing.T, got, want outcomeRow) {
 }
 
 func TestLogVerifyAppendsPinnedOutcome(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	expected := loadOutcomeFixture(t)
 	intact := copyJournal(t)

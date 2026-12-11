@@ -288,6 +288,7 @@ func removeKeptAttempt(t *testing.T, dir string) {
 }
 
 func TestTaggedProgramsShareOneBuild(t *testing.T) {
+	t.Parallel()
 	first := buildFakeOCIBinary(t)
 	second := buildFakeOCIBinary(t)
 	if filepath.Dir(first) == filepath.Dir(second) {
@@ -315,7 +316,9 @@ func TestTaggedProgramsShareOneBuild(t *testing.T) {
 	}
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestAttemptRunUsageAndExitCodes(t *testing.T) {
+	t.Parallel()
 	missing := filepath.Join(t.TempDir(), "absent.toml")
 	base := []string{"attempt", "run", "--config", missing}
 	usage := map[string][]string{
@@ -354,6 +357,7 @@ func TestAttemptRunUsageAndExitCodes(t *testing.T) {
 }
 
 func TestAttemptRunRefusedWithoutWorkerIsolation(t *testing.T) {
+	t.Parallel()
 	d := startAttemptDaemon(t, false)
 	defer d.stop()
 	if got := d.workerIsolation(t); got != daemon.ControlUnavailable {
@@ -373,6 +377,7 @@ func TestAttemptRunRefusedWithoutWorkerIsolation(t *testing.T) {
 }
 
 func TestAttemptRunJournalsLifecycleThroughDaemon(t *testing.T) {
+	t.Parallel()
 	d := startAttemptDaemon(t, true)
 	defer d.stop()
 	if got := d.workerIsolation(t); got != daemon.ControlEnabled {
@@ -442,6 +447,7 @@ func (d attemptDaemon) runWithJournalLocked(t *testing.T) result {
 }
 
 func TestAttemptRunQuarantinesTamperedStaging(t *testing.T) {
+	t.Parallel()
 	d := startAttemptDaemon(t, true)
 	defer d.stop()
 	tamper := filepath.Join(filepath.Dir(d.binary), fakeTamperSwitch)
@@ -529,7 +535,9 @@ func documentedOrphanCommands() []string {
 	}
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestAttemptRunDocumentedCommands(t *testing.T) {
+	t.Parallel()
 	readme, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
 	if err != nil {
 		t.Fatalf("read README.md: %v", err)
@@ -686,6 +694,7 @@ func replayQuarantineRecovery(t *testing.T, quarantinedLine string) {
 }
 
 func TestAttemptRunRefusedWithDynamicExecutable(t *testing.T) {
+	t.Parallel()
 	binary := buildFakeOCIBinaryCGO(t, cgoEnabled)
 	script := filepath.Join(filepath.Dir(binary), fakePodmanName)
 	if err := os.WriteFile(script, []byte(fakePodmanScript), fakeOCIDirMode); err != nil {

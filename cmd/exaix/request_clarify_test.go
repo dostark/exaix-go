@@ -139,6 +139,7 @@ func assertHostileIDsRefused(t *testing.T, d planDaemon) {
 }
 
 func TestRequestFilesReplaceMapsChanged(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	root, err := os.OpenRoot(dir)
 	if err != nil {

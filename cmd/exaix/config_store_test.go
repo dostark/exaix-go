@@ -83,7 +83,9 @@ func copyPinnedConfig(t *testing.T, root, filename string) string {
 	return path
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestConfigGetUsesLatestDurableValue(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	count := 0
 	for _, fixture := range pinnedConfigCases(t) {
@@ -148,7 +150,9 @@ func checkLatestPinned(t *testing.T, binary string, fixture pinnedConfigCase) {
 	}
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestConfigGetRefusesInvalidStoredValue(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	count := 0
 	for _, fixture := range pinnedConfigCases(t) {
@@ -180,7 +184,9 @@ func configSQL(t *testing.T, path, statement string) {
 	}
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestConfigQueriesRefuseUntrustedStore(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	for _, verb := range []string{"get", "history"} {
 		t.Run(verb, func(t *testing.T) {
@@ -316,6 +322,7 @@ func checkStorePermissions(t *testing.T, binary, verb string) {
 const configHotWriterEnv = "EXA_TEST_CONFIG_HOT_DB"
 
 func TestConfigHotWriterProcess(t *testing.T) {
+	t.Parallel()
 	path := os.Getenv(configHotWriterEnv)
 	if path == "" {
 		return
@@ -367,7 +374,9 @@ func readConfigFile(t *testing.T, path string) string {
 	return string(data)
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestConfigQueryContextFailures(t *testing.T) {
+	t.Parallel()
 	t.Run("startup", func(t *testing.T) {
 		for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
 			assertStartupConfigContext(t, cause)

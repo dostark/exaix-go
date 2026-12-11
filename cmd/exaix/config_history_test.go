@@ -58,6 +58,7 @@ func decodeConfigHistory(t *testing.T, output string) []pinnedHistoryRow {
 }
 
 func TestConfigHistoryKeepsUnsetRows(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	root := configWorkspace(t)
 	verifyEmptyConfigHistory(t, binary, root)
@@ -101,6 +102,7 @@ func expectConfigHistoryCells(t *testing.T, rows []pinnedHistoryRow, table strin
 }
 
 func TestConfigHistoryShowsInvalidRows(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	root := configWorkspace(t)
 	fixture := namedConfigCase(t, "malformed-history")
@@ -119,7 +121,9 @@ func TestConfigHistoryShowsInvalidRows(t *testing.T) {
 	}
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestConfigHistoryIsBounded(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	t.Run("limit flags", func(t *testing.T) { checkHistoryRowLimit(t, binary) })
 	t.Run("byte preflight", func(t *testing.T) { checkHistoryByteLimit(t, binary) })
@@ -212,6 +216,7 @@ func checkLateInvalidHistory(t *testing.T, binary string) {
 }
 
 func TestConfigHistoryRefusesUnregisteredKey(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	root := t.TempDir()
 	refusal := result{code: 3, stderr: "config key not found\n"}
@@ -224,7 +229,9 @@ func TestConfigHistoryRefusesUnregisteredKey(t *testing.T) {
 	expectConfigResult(t, runConfigAt(t, binary, root, "", "history", fixture.Key), refusal)
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestConfigQueryArguments(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	dir := t.TempDir()
 	for _, tc := range []struct {

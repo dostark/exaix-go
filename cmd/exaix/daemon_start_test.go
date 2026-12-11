@@ -159,6 +159,7 @@ func stopDaemon(t *testing.T, binary, cfgPath string) {
 }
 
 func TestExactlDaemonStartStatusStopLifecycle(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	root := shortTempDir(t)
 	cfgPath := writeDaemonConfig(t, root, plainDaemonConfig)
@@ -190,7 +191,9 @@ func TestExactlDaemonStartStatusStopLifecycle(t *testing.T) {
 	}
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestExactlDaemonStartFailsFastOnBadConfig(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	t.Run("child exits before ready", func(t *testing.T) { assertChildExitFailsFast(t, binary) })
 	t.Run("config does not load", func(t *testing.T) { assertRefusedConfigSpawnsNothing(t, binary) })
@@ -264,6 +267,7 @@ func foreignDaemonStub(t *testing.T, realBinary string) (stub, pidFile string) {
 }
 
 func TestDaemonStartIgnoresAnotherInstancesReadyRow(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	root := shortTempDir(t)
 	cfgPath := writeDaemonConfig(t, root, plainDaemonConfig)
@@ -360,6 +364,7 @@ func TestDaemonStartWaitAcceptsOnlyItsOwnChild(t *testing.T) {
 }
 
 func TestDaemonStartWaitStopsOnExitAndCancel(t *testing.T) {
+	t.Parallel()
 	never := &scriptedProbe{ready: []bool{false}, statuses: []daemon.StatusSnapshot{{}}}
 	exited := make(chan struct{})
 	close(exited)

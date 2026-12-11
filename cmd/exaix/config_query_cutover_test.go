@@ -17,7 +17,9 @@ import (
 
 const configCutoverTimeout = 12 * time.Second
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestStandaloneConfigQueriesUsePinnedStore(t *testing.T) {
+	t.Parallel()
 	executable := buildBinary(t)
 	t.Run("clean", func(t *testing.T) {
 		root := configWorkspace(t)

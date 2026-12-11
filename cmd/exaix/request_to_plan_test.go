@@ -277,6 +277,7 @@ func TestPlanningUnavailableWithoutConfiguredImage(t *testing.T) {
 }
 
 func TestPlanningRefusesUnpinnedImage(t *testing.T) {
+	t.Parallel()
 	binary := buildFakeOCIBinary(t)
 	root := shortTempDir(t)
 	writePlanBlueprint(t, root, leaf.DefaultAgentRole)

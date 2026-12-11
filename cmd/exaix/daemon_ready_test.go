@@ -20,6 +20,7 @@ import (
 )
 
 func TestDaemonReadyMeansReady(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	root := shortTempDir(t)
 	runtimeRel := "rt-ready"
@@ -136,6 +137,7 @@ func (j *blockingReadyJournal) recorded() []string {
 }
 
 func TestDaemonStatusWaitsForReadyAppend(t *testing.T) {
+	t.Parallel()
 	root := shortTempDir(t)
 	rtDir, err := daemonhost.OpenRuntimeDir(root, ".exa")
 	if err != nil {
@@ -208,6 +210,7 @@ func TestDaemonStatusWaitsForReadyAppend(t *testing.T) {
 }
 
 func TestDaemonReadyAppendFailure(t *testing.T) {
+	t.Parallel()
 	root := shortTempDir(t)
 	rtDir, err := daemonhost.OpenRuntimeDir(root, ".exa")
 	if err != nil {

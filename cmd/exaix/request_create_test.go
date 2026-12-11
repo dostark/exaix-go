@@ -74,6 +74,7 @@ func readOnlyRequest(t *testing.T, root string) (string, l0.ParsedRequestFile) {
 }
 
 func TestExactlRequestCreateWritesKeptFile(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	root, cfg := requestTestConfig(t)
 	input := writeRequestInput(t, root, "Add the request command\nMore detail.\n")
@@ -105,6 +106,7 @@ func TestExactlRequestCreateWritesKeptFile(t *testing.T) {
 }
 
 func TestExactlRequestCreateMergesFileFrontmatter(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	root, cfg := requestTestConfig(t)
 	input := writeRequestInput(t, root,
@@ -130,6 +132,7 @@ func TestExactlRequestCreateMergesFileFrontmatter(t *testing.T) {
 }
 
 func TestExactlRequestCreateRefusesFlowAndAnalyze(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	root, cfg := requestTestConfig(t)
 	input := writeRequestInput(t, root, "Refused.\n")
@@ -160,6 +163,7 @@ func TestExactlRequestCreateRefusesFlowAndAnalyze(t *testing.T) {
 }
 
 func TestExactlRequestCreateRetryAndCollision(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	root, cfg := requestTestConfig(t)
 	input := writeRequestInput(t, root, "Retry the request.\n")
@@ -199,7 +203,10 @@ func TestExactlRequestCreateRetryAndCollision(t *testing.T) {
 
 // TestRequestCreateRoundTripsSubjectAndReceipt checks that the stored file decodes to the subject the receipt
 // reports, and that an identical retry is unchanged. The inferred subjects come from the frozen helper.
+//
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestRequestCreateRoundTripsSubjectAndReceipt(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	cases := []struct {
 		name  string

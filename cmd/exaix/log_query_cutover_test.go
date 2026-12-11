@@ -21,7 +21,9 @@ import (
 
 const cutoverVerifyEvent = "journal.integrity.verified"
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestStandaloneLogQueriesUseRealJournal(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	assertStandaloneBuild(t, binary)
 	t.Run("pinned journal", func(t *testing.T) { testQueryCutoverPinned(t, binary) })
@@ -29,6 +31,7 @@ func TestStandaloneLogQueriesUseRealJournal(t *testing.T) {
 }
 
 func TestLogWaitCursorsAcrossUTCRange(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	path := copyListFixture(t)
 	got := runWaitBinary(t, binary, path,

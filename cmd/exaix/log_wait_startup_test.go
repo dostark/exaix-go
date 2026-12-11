@@ -61,6 +61,7 @@ func runStartupWait(t *testing.T, opts logWaitOptions, hooks waitHooks) result {
 }
 
 func TestLogWaitDefaultBaseline(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "journal.db")
 	writer := newStartupJournal(t, path)
 	appendStartupRows(t.Context(), t, writer, startupInput("old", startupEarly, 1))
@@ -102,7 +103,9 @@ func TestLogWaitDefaultBaseline(t *testing.T) {
 	}
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestLogWaitStartsBeforeTheJournal(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		state     string
@@ -183,7 +186,9 @@ func TestLogWaitStartupChild(t *testing.T) {
 	writeChildMarker(t, waitChildDone)
 }
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestLogWaitRefusesForeignDatabase(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		ddl  string
 		kind journalstore.StoreErrorKind
@@ -220,6 +225,7 @@ func TestLogWaitRefusesForeignDatabase(t *testing.T) {
 }
 
 func TestLogWaitSeesWriteAheadCommits(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "journal.db")
 	writer := newStartupJournal(t, path)
 	mutateJournal(t, path, "PRAGMA wal_checkpoint(TRUNCATE)")

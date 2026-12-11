@@ -832,6 +832,12 @@ The `cmd/exaix` tests run the compiled command, and they take most of the `test`
   between tests. A start takes about a second; a build takes a few seconds on a warm cache.
 - A new built-binary test uses one of the two helpers. A test that needs its own build
   states the cost in a comment.
+- Each test calls `t.Parallel()`, because its workspace, daemon and binary directory are its
+  own. A test stays serial when it changes process state: `t.Setenv`, a signal handler, or an
+  in-process `attempt qualify` run, which sets the host sentinel variable. Go runs the serial
+  tests first and the parallel tests after them, so the two never overlap.
+- A parallel test keeps its subtests in order and states it with
+  `//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.`
 
 ## Targets
 

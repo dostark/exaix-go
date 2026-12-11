@@ -2,7 +2,9 @@ package main
 
 import "testing"
 
+//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestConfigQueriesIgnoreUnrelatedTables(t *testing.T) {
+	t.Parallel()
 	binary := buildBinary(t)
 	root := configWorkspace(t)
 	path := copyPinnedConfig(t, root, "set-second.db")
