@@ -69,19 +69,16 @@ Workflow per step
 Validation policy
    0a. Default to file-scoped: `go test ./internal/schemas/...` or the touched packages.
        Add `-run` to isolate one case while iterating.
-   0b. No full-suite run for every edit. `make test` is the host suite
-       (`CGO_ENABLED=1 go test ./...`). `make check` adds formatting, layercheck,
-       conformance, inventory, parsers, vet, tidy, lint, tests, the `linux/amd64` build
-       and the edition stub. `make check` already runs the suite over `./...`, so do
-       not run `go test ./...` or `make test` before it. That duplicate costs one full suite.
-       A step check does not use the race detector, the vulnerability scan or the other
-       release targets. `make ci` runs them, and the phase-closing check runs
-       `make check RACE=1`.
+   0b. No full-suite run for every edit. The [gate tiers](../../../docs/tooling.md#gate-tiers) table names what the step, close
+       and CI tiers run. `make check` already runs the suite over `./...`, so do not run
+       `go test ./...` or `make test` before it. That duplicate costs one full suite.
+       Run each of the cross-repository gates in the [commit skill](../commit/SKILL.md) whose trigger the step meets
+       before the commit.
    0c. The pre-commit hook runs `make check-cached`, so `make check` is the commit gate, not
        the inner loop. During RED, GREEN and fixes use focused tests. Before the step's commit,
        stage all changes and run `make check` once. The hook then skips the rerun on the same
-       tree. Follow the gate order in the commit skill. `make ci` runs the CI list. `make hooks`
-       installs the pre-commit and commit-msg hooks once per clone.
+       tree. Follow the gate order in the commit skill. `make hooks` installs the pre-commit and
+       commit-msg hooks once per clone.
        `make check` starts with `check-index`, which
        refuses to run while unstaged tracked changes exist: a staged snapshot must not hide
        a worktree fix.
@@ -304,11 +301,10 @@ PHASE-COMPLETION GATE (ONCE, after the last step, before declaring the phase com
       is BLOCKING.
   G4. G1–G3 fail? Do not close. Implement the wiring as more steps, or surface the
       production-dead set with the explicit claim that the feature would ship non-functional.
-  G5. Every test implemented was EXECUTED and passed. Run `go test -count=1 ./...` (and
-      `cd editionstub && go test -count=1 ./...` when that module changed). Go caches a
-      passing result, so a cached line is not fresh evidence. `make check RACE=1` runs the
-      local gate list with the race detector, once, to close the phase. `make ci` adds the
-      vulnerability scan and every release target.
+  G5. Every test implemented was EXECUTED and passed. Run the close tier of the [gate tiers](../../../docs/tooling.md#gate-tiers)
+      table once (and `cd editionstub && go test -count=1 ./...` when that module
+      changed). Go caches a passing result, so a cached line is not fresh evidence; the
+      close tier sets `-count=1`. Do not run a separate `go test ./...` beside it.
   G6. Observability and boundaries: read every record the phase added and confirm a test
       asserts its name and fields. Run `make layercheck` and `make lint`. A confirmed
       missing record on a state-changing or cross-component function is BLOCKING: add the

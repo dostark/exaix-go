@@ -90,7 +90,7 @@ Security check (refactor touching paths, downloads, subprocesses, cgo)
 Gates
 
   go test ./path/to/package
-  go test -race ./...
+  go test -race ./path/to/package   (when the package has concurrent code)
   make lint
   make layercheck
   make conformance       (when a frozen suite is touched)

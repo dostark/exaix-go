@@ -61,7 +61,11 @@ Sync and validation commands
   # After any AGENTS.md, README.md, docs/ or .agents/ change
   go run ./tools/agentsdoc
 
-  # The full Go gate list, including tools/agentsdoc
+  # The tests that read the edited document, before staging it
+  grep -l 'docs/<file>.md' cmd/exaix/*_docs_test.go
+  go test -run '<TestName>' ./cmd/exaix
+
+  # The step gate, including tools/agentsdoc
   make check
 
   # Formatting and layer checks alone, when iterating
@@ -69,7 +73,10 @@ Sync and validation commands
   make layercheck
 
 `tools/agentsdoc` checks skill frontmatter, the required skill set, the aliases and every
-Markdown link. There is no manifest, chunk index, prompt wrapper or schema sync in this
+Markdown link. The `cmd/exaix/*_docs_test.go` tests decode the examples of `README.md` and
+`docs/`: a JSON block in the mock provider guide must be a fixture or a call site, and a
+documented command must run. Run them before staging a document; otherwise the pre-commit
+hook finds the failure after a full gate run. There is no manifest, chunk index, prompt wrapper or schema sync in this
 repository. The parent owns its documentation gates; a private planning-tree edit is
 validated in the parent checkout, not here.
 

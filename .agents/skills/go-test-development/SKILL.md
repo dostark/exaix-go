@@ -51,8 +51,11 @@ Unified helpers (prefer over bespoke setup):
                                     require the decoded field of the same name to change alone. Add a decoder
                                     to `factorySubjects` or `realFileKinds` instead of writing literals.
 
-Mocking: a fake implements the consumer interface in full. No generated mock dependency
-without a recorded decision. No real network, real clock or real reference checkout in a
+Mocking: a fake implements the consumer interface in full. A fake of a production seam
+also enforces the real component's refusals (mode, scope, size and authorization checks),
+or a contract test runs the same cases against the fake and the real component. A fake that
+accepts what the real component refuses proves a path that production never takes.
+No generated mock dependency without a recorded decision. No real network, real clock or real reference checkout in a
 unit test. Conformance input is frozen JSON, never a live parent process.
 
 Canonical prompt (short):
@@ -227,9 +230,12 @@ Verification method selection — match the method to the defect
   input and show that dropping or misrouting a value makes the test fail.
 
   For each proposed test, record:
+  - The required outcome or Falsification Matrix row the test guards. A test that guards
+    neither is not added.
   - Behavior and the production entry point that must show it.
   - The independent oracle or contract that supplies the expected value.
-  - Substituted dependencies and what they hide.
+  - Substituted dependencies and what they hide. Each hidden property names the test that
+    covers it with the real component, or becomes a residual row in the plan.
   - What the test cannot establish.
 
   An example-based test remains the right default for a fixed table or a simple formatter.
@@ -243,8 +249,9 @@ Verification method selection — match the method to the defect
 Edge case coverage — mandatory test dimensions
 
   Every feature that takes input, crosses a layer boundary or composes operations MUST test
-  each applicable dimension. Happy-path-only planned tests are incomplete; a missing
-  dimension is a Testing gap.
+  each applicable dimension. A dimension applies when a required outcome or a Falsification
+  Matrix row depends on it. Happy-path-only planned tests are incomplete; a missing
+  applicable dimension is a Testing gap.
 
   1. **Invalid or malformed input** — every flag, config value, JSON field and case field at
      its type boundary: empty string, missing required field, negative or zero where it must

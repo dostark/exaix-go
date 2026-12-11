@@ -150,6 +150,9 @@ Position in the loop — this skill is the terminal step:
      says so in the Retrospective.
    - **Process-level gap** → note it in the phase document's Retrospective section with a
      pointer to the patch.
+   - **Escaped gap with `Missed by: no check`** (the Post-Gap Gap Summary) → a mandatory
+     patch: add the missing check to the review skill phase that owns the area. It cannot
+     be DEFERRED or REJECTED.
    - Each finding gets one of: **PATCHED** (with the diff), **DEFERRED** (with reason and
      owner), or **REJECTED** (with rationale). No finding dies silently.
 
@@ -249,8 +252,7 @@ restructure the sentence so no backtick span straddles a likely wrap point. A lo
        (`exaix-dev-docs/...` or `../exaix-dev-docs/...`) or written as plain text.
    - Write every in-repo path as a relative Markdown link. A bare backticked path still
      fails the parent path checker.
-   - Run `make check`. It runs `tools/agentsdoc` plus the format, layer, conformance,
-     inventory, parser, vet, tidy, lint, vulnerability, test, build and stub gates.
+   - Run `make check`, the step tier of the [gate tiers](../../../docs/tooling.md#gate-tiers) table.
    - A delegated skill edit is not accepted until `go run ./tools/agentsdoc` passes and the
      parent checkout's `deno task check:md-path` passes.
    - There is no manifest, chunk index or prompt wrapper to rebuild in this repository.

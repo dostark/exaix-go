@@ -108,8 +108,8 @@ CI
   20. make inventory      → when a ported area or its classification changed
   21. make build          → host build plus linux/amd64; make build-all adds the other
                             release targets when a platform file or build tag changes
-  22. make check          → the full local list, including `agentsdoc` and `stub`
-  23. make ci             → CI adds vuln, the race detector and every release target.
+  22. make check          → the step tier of the [gate tiers](../../../docs/tooling.md#gate-tiers) table, plus the cross-repository
+                            gates of the commit skill whose trigger the change meets
 
 Coverage (only when the user explicitly requests measurement)
   24. Run `go test -cover ./...` for the focused packages and record the delta. Do not add

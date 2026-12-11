@@ -75,24 +75,31 @@ Plan-step commits (phase-plan implementation)
   `git reset HEAD -- exaix-dev-docs` in the parent (clears the staged gitlink that otherwise
   fails with "Unexpected base or staged pointer"), and remove the receipt file. A different
   message without clearing the receipt fails with "A different plan-step commit is pending".
-- Keep the message file after a failed commit. Fix the cause and rerun with the same
-  bytes: the receipt then matches and needs no edit. Run the gates before the commit so
-  the first run succeeds.
+- Keep the message file after a failed commit. When the fix changes no staged file of a
+  child, rerun with the same bytes: the receipt matches and needs no edit. When the fix
+  changes a child's staged files, the receipt still pins the earlier child tree and the
+  retry fails with "Child branch or staged content changed"; ask the owner before you edit
+  the receipt. Run the gates before the commit so the first run succeeds.
 
 Required validation before commit
 
-- `make check` is the local gate list: staged-index guard, Go format, `tools/agentsdoc`,
-  `tools/layercheck`, conformance replay, inventory classify and close, parser replay,
-  `go vet`, module tidy and verify, pinned lint, the tests, the `linux/amd64` build and the
-  edition stub. `make ci` adds the vulnerability scan, the race detector and every release
-  target; the phase-closing check runs `make check RACE=1`.
+- `make check` is the step gate. The [gate tiers](../../../docs/tooling.md#gate-tiers) table lists what each tier runs.
+- Cross-repository gates: parent gates also read this repository's files. Run each one
+  whose trigger applies from the parent checkout before the commit, not at the merge:
+
+  | Gate | Trigger | Command |
+  | --- | --- | --- |
+  | Parent Markdown path check | any staged `.md` file, including `testdata/` and fixtures | `deno task check:md-path` |
+  | Parent step-manifest check | a plan-step commit or a plan edit | `deno run -A scripts/check_step_manifests.ts <plan>` |
+  | Parent commit-message check | the parent commit that bumps the `exaix-go` pointer | the parent commit-msg hook |
+
 - `make check` fails when an unstaged tracked change exists. Stage or revert it first.
 - `make check` does not read the commit message. `tools/commitmsg` checks the message
   through the commit-msg hook, and CI checks it with `-range`.
 - Install the hooks once per checkout with `make hooks`. It writes the pre-commit hook and
   the commit-msg hook through the Git hook path, so a clone and a submodule checkout behave
   the same.
-- Use focused tests for the touched package, for example `go test -race ./internal/...`.
+- Use focused tests for the touched package, for example `go test -run 'TestName' ./internal/daemon`.
   `make check` runs the host suite over `./...`. Do not run `go test ./...` or
   `make test` before it: that repeats the slowest gate.
 - Run the gates in this order, once each:

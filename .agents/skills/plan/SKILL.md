@@ -250,6 +250,9 @@ unclear without its rationale. Do not create an ADR or a glossary hierarchy auto
    real binary run.
 1. **Reachability Ledger (§2E)**: a seeded table. #next-steps maintains it. The phase
    cannot close while a row is ⏳.
+1. **Falsification Matrix**: for each required outcome, the adversarial cases of the five
+   [review-phase-plan Phase 2E](../review-phase-plan/SKILL.md#phase-2e--falsification-matrix-failure-modes)
+   categories, each with the planned test that fails when the case breaks the outcome.
 1. **Documentation Updates (§3D)**: mandatory final step.
 1. **Success Metrics**: quantitative targets. An opt-in reachability metric per
    `enabled`-style field.
@@ -334,6 +337,10 @@ values and conditions. Name the reading function. Document the end-to-end flow a
 a named test that exercises the complete chain. A field present but never read is dead
 data, even when the gate is green.
 
+Each row of a table that defines behavior (a State × Trigger matrix, an exact-values list,
+a refusal-reason list) names the planned test that covers it, or one table-driven test
+walks the whole table.
+
 #### E. Reachability & integration anchoring (the production-dead guard)
 
 TDD, coverage and grounding all pass on production-dead code. Go makes this easy to miss:
@@ -392,7 +399,10 @@ Run before writing any step's Actions or Notes:
    NOT-FOUND, identify a new symbol or correct the name.
 2. **Call-site tracing** — read each claimed call or data flow at its real call site. Check
    parameters, return types, error returns and hidden indirection. Do not claim an option
-   reaches a function unless its signature accepts it.
+   reaches a function unless its signature accepts it. For each call the plan adds into an
+   existing component, read the callee's refusal and limit branches (mode, scope, size,
+   authorization, locks) and state how the new caller meets each. A matching signature is
+   not a trace.
 3. **Side-effect audit** — `os.Getenv` at request time, package-level mutable state,
    `init()` functions, goroutines, `time.Now`, filesystem writes. Note whether each side
    effect is removed or preserved.
@@ -511,10 +521,9 @@ suite or an inventory row?
 ### 4. Derived best practices
 
 - Phase dependencies listed. Risk L/M/H with justification. `file:Symbol` references.
-- Gate evidence: `make check` is the local list for each step. `make check RACE=1` adds
-  the race detector to close a phase. `make ci` adds the vulnerability scan, the race
-  detector and every release target. `make hooks` installs the pre-commit and
-  commit-msg hooks once per clone.
+- Gate evidence: each step names its focused tests and the tier of the [gate tiers](../../../docs/tooling.md#gate-tiers) table
+  it runs, plus each of the cross-repository gates in the [commit skill](../commit/SKILL.md) whose
+  trigger it meets.
 - Convention survey: 5–10 examples in the package before choosing a shape. Divergence noted.
 - Claim-to-test mapping: every prose behavioral claim has a named Go test.
 - Library grounding (§2F) with version, licence and date.

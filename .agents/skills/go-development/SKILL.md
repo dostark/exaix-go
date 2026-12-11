@@ -304,7 +304,7 @@ Implementation verification checklist
       through the reader's interface and report the result with the owning documentation.
   [ ] Focused tests pass, including the canary from the test skill. Coverage is manual-only
       under the parent policy and needs an explicit user request.
-  [ ] `go test -race ./...` passes (`make test`).
+  [ ] `make check` passes; `go test -race` passes for a package with concurrent code.
   [ ] `make fmt` and `make lint` pass with zero violations.
   [ ] `make layercheck` passes for every supported target context.
   [ ] No `import "C"` outside `cmd/exaix_native`.
@@ -325,12 +325,8 @@ Implementation verification checklist
   [ ] The worktree has no unstaged tracked change (`make check` refuses one).
   [ ] The commit message passes `tools/commitmsg`.
 
-Gate list (CI adds the slow gates to the local list)
+Targets (the [gate tiers](../../../docs/tooling.md#gate-tiers) table says which tier runs which)
 
-  make check        # check-index, fmt, agentsdoc, layercheck, conformance, inventory,
-                    # inventory-close, parsers, vet, tidy, lint, test, build, stub
-  make check RACE=1 # the same list with the race detector, to close a phase
-  make ci           # vuln, then check with RACE=1 and every release target
   make lint         # pinned golangci-lint plus the formatter diff
   make layercheck   # leaf, schemas, l0-layer, l0-io, cgo, parse and walk rules
   make conformance  # replay the selected frozen suite

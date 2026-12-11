@@ -1,7 +1,8 @@
 # Go tooling
 
-`exaix-go` uses one gate list for the local hook and CI. The Go tools consume frozen JSON
-and Go modules only.
+`exaix-go` runs one gate list in three tiers: each step, the phase close and CI. The
+[gate tiers](#gate-tiers) table is the only copy of the tier rules; skills link to it. The
+Go tools consume frozen JSON and Go modules only.
 
 ## Toolchain setup
 
@@ -39,8 +40,9 @@ mismatch fails at once instead of fetching another Go version.
 archive (see below). A later run reuses the module cache and the lint cache. `make vuln` and
 `make ci` also read the `govulncheck` database from `VULN_DB`, which always needs the network.
 
-**Verify.** In a new shell run `go version`, then `make check`. A clean run takes under a
-minute on a warm cache and ends with `edition stub ok`.
+**Verify.** In a new shell run `go version`, then `make check`. A clean run takes several
+minutes on a warm cache, most of it in the built-binary tests of `cmd/exaix`, and ends with
+`edition stub ok`.
 
 | Symptom | Cause | Action |
 | --- | --- | --- |
@@ -771,6 +773,21 @@ its replacement and a passing Go spec test.
 
 The close rejects a stale generation, a partial or substituted receipt, an unrelated
 case or assertion, a wrong owner, a missing handoff and a missing row.
+
+## Gate tiers
+
+| Tier | When | Command | Adds to the tier above |
+| --- | --- | --- | --- |
+| Focused | RED, GREEN and fixes | `go test -run '<Test>' ./<package>` | — |
+| Step | once per plan step, before its commit; the pre-commit hook runs it as `make check-cached` | `make check` | index, format, agent docs, layers, inventory reference, conformance, vet, tidy, lint, the host tests, the `linux/amd64` build and the edition stub |
+| Close | once, to close a phase or before a merge | `GOFLAGS=-count=1 make check RACE=1` | the race detector; `-count=1` makes every test run fresh instead of reusing a cached pass |
+| CI | every pull request | `make ci` | the vulnerability scan and every release target (`make build-all`) |
+
+Do not run `go test ./...` or `make test` before `make check`: the step tier already runs the
+suite once. A step that adds a module runs `make vuln`; a step that adds a platform file, a
+build tag or a cgo file runs `make build-all`. Both stay out of the step tier because they
+are slow. A staged `README.md` or `docs/*.md` file also runs, before the commit, the
+`cmd/exaix/*_docs_test.go` tests that read it.
 
 ## Targets
 
