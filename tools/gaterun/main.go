@@ -1,0 +1,191 @@
+// Command gaterun runs the local gate targets one at a time and reports how long each one took.
+// For a staged tree that changes only documents, precommit runs the document gates and the tests
+// that read the staged documents instead of the full list.
+//
+// Boundary: tool. It runs make, git and go in the working directory and writes only to standard
+// output and standard error.
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+)
+
+const (
+	exitFailure       = 1
+	exitUsage         = 2
+	durationPrecision = 100 * time.Millisecond
+	markdownSuffix    = ".md"
+)
+
+var errUsage = errors.New("usage: gaterun run [-make <make>] <target>... | gaterun precommit [-make <make>] [-go <go>]")
+
+// step is one gate: the name the report prints and the function that runs it.
+type step struct {
+	name string
+	run  func() error
+}
+
+func main() {
+	if err := dispatch(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "gaterun:", err)
+		if errors.Is(err, errUsage) {
+			os.Exit(exitUsage)
+		}
+		os.Exit(exitFailure)
+	}
+}
+
+func dispatch(args []string) error {
+	if len(args) == 0 {
+		return errUsage
+	}
+	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	makeCommand := flags.String("make", "make", "the make command that runs a gate target")
+	goCommand := flags.String("go", "go", "the go command that runs the selected tests")
+	if err := flags.Parse(args[1:]); err != nil {
+		return errUsage
+	}
+	switch args[0] {
+	case "run":
+		if flags.NArg() == 0 {
+			return errUsage
+		}
+		return runSteps(makeSteps(*makeCommand, flags.Args()), time.Now, os.Stdout)
+	case "precommit":
+		if flags.NArg() != 0 {
+			return errUsage
+		}
+		return precommit(*makeCommand, *goCommand)
+	default:
+		return errUsage
+	}
+}
+
+// docGates are the make targets that check documents without running the Go suite.
+func docGates() []string {
+	return []string{"check-index", "agentsdoc", "docs-check"}
+}
+
+// precommit runs the full check, or the document gates and the reading tests when only documents
+// are staged. It never writes the check stamp, so a later commit of code runs the full list.
+func precommit(makeCommand, goCommand string) error {
+	paths, err := stagedPaths()
+	if err != nil {
+		return err
+	}
+	if !docsOnly(paths) {
+		return run(nil, makeCommand, "--no-print-directory", "check")
+	}
+	selected, err := selectDocTests(".", paths)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("gaterun: only documents are staged; running the document gates and the tests of %d packages\n",
+		len(selected))
+	steps := makeSteps(makeCommand, docGates())
+	testEnv := []string{"GOWORK=off", "CGO_ENABLED=1"}
+	for _, args := range testCommands(selected) {
+		steps = append(steps, step{
+			name: goCommand + " " + strings.Join(args, " "),
+			run:  func() error { return run(testEnv, goCommand, args...) },
+		})
+	}
+	return runSteps(steps, time.Now, os.Stdout)
+}
+
+// docsOnly reports whether every staged path is a document that no build or test consumes as
+// input. Test data, fixtures and package READMEs are not documents here.
+func docsOnly(paths []string) bool {
+	if len(paths) == 0 {
+		return false
+	}
+	for _, path := range paths {
+		if !isDocument(path) {
+			return false
+		}
+	}
+	return true
+}
+
+func isDocument(path string) bool {
+	if path == "README.md" || path == "AGENTS.md" {
+		return true
+	}
+	if !strings.HasSuffix(path, markdownSuffix) {
+		return false
+	}
+	return strings.HasPrefix(path, "docs/") || strings.HasPrefix(path, ".agents/")
+}
+
+func makeSteps(makeCommand string, targets []string) []step {
+	steps := make([]step, 0, len(targets))
+	for _, target := range targets {
+		steps = append(steps, step{
+			name: target,
+			run:  func() error { return run(nil, makeCommand, "--no-print-directory", target) },
+		})
+	}
+	return steps
+}
+
+// runSteps runs each step in order, prints its duration and stops at the first failure.
+func runSteps(steps []step, now func() time.Time, out io.Writer) error {
+	begin := now()
+	previous := begin
+	for _, current := range steps {
+		err := current.run()
+		end := now()
+		elapsed := end.Sub(previous).Round(durationPrecision)
+		previous = end
+		if err != nil {
+			return errors.Join(report(out, "gate %s: failed (%s)\n", current.name, elapsed),
+				fmt.Errorf("gate %s: %w", current.name, err))
+		}
+		if err := report(out, "gate %s: ok (%s)\n", current.name, elapsed); err != nil {
+			return err
+		}
+	}
+	return report(out, "gates: ok, %d in %s\n", len(steps), previous.Sub(begin).Round(durationPrecision))
+}
+
+func report(out io.Writer, format string, args ...any) error {
+	_, err := fmt.Fprintf(out, format, args...)
+	return err
+}
+
+// stagedPaths lists every staged path. A rename is listed as its deleted and its added path.
+func stagedPaths() ([]string, error) {
+	// #nosec G204 -- The arguments are fixed git options.
+	command := exec.CommandContext(context.Background(), "git", "diff", "--cached", "--name-only", "--no-renames", "-z")
+	var out bytes.Buffer
+	command.Stdout, command.Stderr = &out, os.Stderr
+	if err := command.Run(); err != nil {
+		return nil, fmt.Errorf("list staged paths: %w", err)
+	}
+	var paths []string
+	for path := range strings.SplitSeq(out.String(), "\x00") {
+		if path != "" {
+			paths = append(paths, path)
+		}
+	}
+	return paths, nil
+}
+
+func run(extraEnv []string, name string, args ...string) error {
+	// #nosec G204 G702 -- name is the make or go command of the Makefile, and args are gate targets or go test flags.
+	command := exec.CommandContext(context.Background(), name, args...)
+	command.Stdout, command.Stderr = os.Stdout, os.Stderr
+	if len(extraEnv) > 0 {
+		command.Env = append(os.Environ(), extraEnv...)
+	}
+	return command.Run()
+}

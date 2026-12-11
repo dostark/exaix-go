@@ -17,18 +17,26 @@ CHECK_KEY = { git write-tree && $(GO) version && git ls-files -o --exclude-stand
 
 .PHONY: docs-update check check-cached ci build-all check-index fmt agentsdoc docs-check pkgdoc layercheck conformance sqlitequal inventory inventory-close parsers vet tidy lint lint-version vuln test build stub hooks scenarios
 
-check: check-index fmt agentsdoc layercheck docs-check pkgdoc conformance inventory inventory-close parsers vet tidy lint test build stub
+# CHECK_TARGETS is the step gate list. tools/gaterun runs it in order and prints each target's duration.
+CHECK_TARGETS := check-index fmt agentsdoc layercheck docs-check pkgdoc conformance inventory inventory-close parsers vet tidy lint test build stub
+
+# The stamp is written on its own recipe line: make runs a line that names $(MAKE) even under -n,
+# and a dry run must never record a pass.
+check:
+	@GOWORK=off $(GO) run ./tools/gaterun run -make "$(MAKE)" $(CHECK_TARGETS)
 	@set -eu; \
 	if [ -n "$(CHECK_STAMP)" ]; then key="$$($(CHECK_KEY))"; printf '%s\n' "$$key" > "$(CHECK_STAMP)"; fi
 
 # check-cached skips check when the stamp matches the current key. The pre-commit hook calls it.
+# Otherwise tools/gaterun runs check, or only the document gates and the tests that read the
+# staged documents when every staged path is a document.
 check-cached:
 	@set -eu; \
 	if [ -n "$(CHECK_STAMP)" ] && [ -s "$(CHECK_STAMP)" ] && git diff --quiet && \
 	  key="$$($(CHECK_KEY))" && [ "$$key" = "$$(cat "$(CHECK_STAMP)")" ]; then \
 	  echo "make check passed on this tree. Skipping the rerun."; \
 	else \
-	  $(MAKE) check; \
+	  GOWORK=off $(GO) run ./tools/gaterun precommit -make "$(MAKE)" -go "$(GO)"; \
 	fi
 
 # ci adds the vulnerability scan, the race detector and the release targets to the check list.

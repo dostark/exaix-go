@@ -786,8 +786,35 @@ case or assertion, a wrong owner, a missing handoff and a missing row.
 Do not run `go test ./...` or `make test` before `make check`: the step tier already runs the
 suite once. A step that adds a module runs `make vuln`; a step that adds a platform file, a
 build tag or a cgo file runs `make build-all`. Both stay out of the step tier because they
-are slow. A staged `README.md` or `docs/*.md` file also runs, before the commit, the
-`cmd/exaix/*_docs_test.go` tests that read it.
+are slow.
+
+`make check` prints one line per target with its duration, for example `gate lint: ok (41.2s)`,
+and a total, so a slow gate shows in every run. A commit that stages only documents runs a
+shorter list in the pre-commit hook; the [gate runner](#gate-runner) section describes it.
+
+## Gate runner
+
+`tools/gaterun` runs the gate lists. `make check` calls `go run ./tools/gaterun run -make make <targets>`:
+it runs each target in order, prints its duration and stops at the first failure with
+`gate <target>: failed (<duration>)`.
+
+The pre-commit hook calls `go run ./tools/gaterun precommit` through `make check-cached` when the
+check stamp does not match. It reads the staged paths with `git diff --cached --name-only --no-renames`.
+When every staged path is a document, it runs `check-index`, `agentsdoc` and `docs-check`, then
+the tests that read a staged document. Otherwise it runs `make check`.
+
+A document here is `README.md`, `AGENTS.md`, or a `.md` file under `docs/` or `.agents/`. A `.md`
+file under `testdata/`, a fixture or a package `README.md` is test input, so staging one runs the
+full list. A renamed file counts as its deleted and its added path.
+
+A test reads a document when the test, or a function or variable that it refers to, holds a
+string literal that is the document's file name, or a relative path that ends with it. The
+runner runs those tests with `go test -count=1 -run`. When no test reaches a reading function
+or variable, it runs the whole package. A file name that several
+documents share, such as `README.md`, selects the readers of all of them.
+
+The documents-only path never writes the check stamp, so the next commit that stages code runs
+the full list. CI runs `make ci` on every pull request whatever the hook ran.
 
 ## Targets
 
@@ -826,7 +853,8 @@ must not hide a worktree fix. The workflow invokes `make ci`. The local list lea
 vulnerability scan, the race detector and the other release targets, because they are slow;
 CI runs them on every pull request. The pre-commit hook runs
 `make check-cached`, which skips the list when `make check` already passed on the same
-index tree, Go version and untracked files. Any other change runs the full list. The workflow uses Go 1.27.5, `GOTOOLCHAIN=local`, `contents: read` and full
+index tree, Go version and untracked files. Any other change runs the full list, or the
+shorter documents-only list of the [gate runner](#gate-runner). The workflow uses Go 1.27.5, `GOTOOLCHAIN=local`, `contents: read` and full
 history. It does not use a separate lint Action.
 
 The layer checker runs before every target that compiles an internal package. A forbidden
