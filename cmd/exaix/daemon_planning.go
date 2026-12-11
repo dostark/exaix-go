@@ -111,7 +111,6 @@ func openDaemonPlanning(
 		ContextWindow: daemon.DefaultPlanningContextWindowTokens,
 		BudgetPolicy:  budgetPolicy, Tokenizer: promptTokenizer,
 		RequestAnalysisEnabled: startup.Config.RequestAnalysis.Enabled,
-		QualityGateEnabled:     startup.Config.QualityGate.Enabled,
 		PlanningToolsEnabled:   startup.Config.Planning.ToolsEnabled,
 		PolicyRevision:         startup.Generation,
 		Clock:                  time.Now, NewID: newUUIDv4, Logger: logger,
@@ -125,6 +124,7 @@ func openDaemonPlanning(
 	}
 	controller, err := daemon.NewRunController(daemon.RunControllerConfig{
 		Files: requests, Journal: store, Runs: runs, Continue: continuation,
+		Gate:     daemon.NewIntakeGate(startup.Config.QualityGate),
 		TenantID: attemptSourceTenant, PrincipalID: leaf.SubjectID(planningPrincipalID),
 		AdapterID: "workspace-request-watcher", Model: startup.Config.Agents.DefaultModel,
 		Blueprint: leaf.DefaultAgentRole, WorkflowVer: requestWorkflowVersion,

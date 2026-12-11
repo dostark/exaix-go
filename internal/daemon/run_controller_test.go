@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -56,21 +57,27 @@ func (s *memoryRunStore) WriteRunFile(_ context.Context, name string, data []byt
 
 func (s *memoryRunStore) EnsureRunDir(context.Context, string) error { return nil }
 
+// journalRowBuffer holds the rows of one test without blocking the controller.
+const journalRowBuffer = 256
+
 type admissionJournal struct {
-	mu       sync.Mutex
-	inputs   []l1.JournalInput
-	events   []l1.FactoryJournalEntry
-	admitted map[string]bool
-	skipped  chan struct{}
-	planned  chan struct{}
-	failed   chan struct{}
-	fail     error
+	mu            sync.Mutex
+	inputs        []l1.JournalInput
+	events        []l1.FactoryJournalEntry
+	admitted      map[string]bool
+	skipped       chan struct{}
+	planned       chan struct{}
+	failed        chan struct{}
+	rows          chan l1.JournalInput
+	failAdmission error
+	fail          error
 }
 
 func newRecordingJournal() *admissionJournal {
 	return &admissionJournal{
 		admitted: map[string]bool{}, skipped: make(chan struct{}, 1),
 		planned: make(chan struct{}, 1), failed: make(chan struct{}, 1),
+		rows: make(chan l1.JournalInput, journalRowBuffer),
 	}
 }
 
@@ -96,6 +103,9 @@ func (j *admissionJournal) WithWriteTx(
 	if err := fn(tx); err != nil {
 		return l1.JournalAck{}, err
 	}
+	if len(tx.entries) > 0 && j.failAdmission != nil {
+		return l1.JournalAck{}, j.failAdmission
+	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	j.inputs = append(j.inputs, tx.inputs...)
@@ -113,6 +123,10 @@ func (j *admissionJournal) WithWriteTx(
 
 func (j *admissionJournal) signal(inputs []l1.JournalInput) {
 	for _, input := range inputs {
+		select {
+		case j.rows <- input:
+		default:
+		}
 		var channel chan struct{}
 		switch input.ActionType {
 		case daemon.EventRequestSkipped:
@@ -159,6 +173,28 @@ func (tx *admissionTx) IngressAdmitted(ingressKey string) (bool, error) {
 	tx.journal.mu.Lock()
 	defer tx.journal.mu.Unlock()
 	return tx.journal.admitted[ingressKey], nil
+}
+
+// RequestClarification folds the committed and pending clarification rows of one request.
+func (tx *admissionTx) RequestClarification(requestID leaf.RequestID) (l1.RequestClarificationState, error) {
+	tx.journal.mu.Lock()
+	defer tx.journal.mu.Unlock()
+	rows := []l1.ClarificationRow{}
+	for _, input := range append(slices.Clone(tx.journal.inputs), tx.inputs...) {
+		switch input.ActionType {
+		case l1.ActionRequestClarificationRequested, l1.ActionRequestClarificationAnswered,
+			l1.ActionRequestClarificationExhausted, l1.ActionRequestQualityRejected:
+		default:
+			continue
+		}
+		var key struct {
+			RequestID leaf.RequestID `json:"request_id"`
+		}
+		if json.Unmarshal(input.Payload, &key) == nil && key.RequestID == requestID {
+			rows = append(rows, l1.ClarificationRow{ActionType: input.ActionType, Payload: input.Payload})
+		}
+	}
+	return l1.FoldRequestClarification(rows)
 }
 
 func (tx *admissionTx) AppendInputs(inputs []l1.JournalInput) error {

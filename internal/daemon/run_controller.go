@@ -40,8 +40,6 @@ const (
 	EventFrontmatterExpectedOutcomesMalformed = "frontmatter.expected_outcomes.malformed"
 	// EventRequestAnalysisSkipped records a skipped request-analysis gate.
 	EventRequestAnalysisSkipped = "request.analysis.skipped"
-	// EventRequestQualityGateSkipped records a skipped quality gate.
-	EventRequestQualityGateSkipped = "request.quality_gate.skipped"
 	// EventPlanningToolsSkipped records a skipped planning tool loop.
 	EventPlanningToolsSkipped = "planning.tools.skipped"
 	// EventBlueprintNotFound records a request whose role has no Blueprint.
@@ -138,6 +136,7 @@ type RunControllerConfig struct {
 	Journal     RunJournal
 	Runs        RunDirectoryFactory
 	Continue    AdmissionContinuation
+	Gate        IntakeGate
 	TenantID    leaf.TenantID
 	PrincipalID leaf.SubjectID
 	AdapterID   string
@@ -259,9 +258,6 @@ func (c *RunController) admitFile(ctx context.Context, name string, raw []byte) 
 		c.refuse(ctx, name, "", parseRefusalEvent(err), requestFileRefusal(err))
 		return
 	}
-	for _, warning := range parsed.Warnings {
-		c.append(ctx, warning, name, runPayload("", warning))
-	}
 	facts := l0.LocalIngressFacts{
 		TenantID: c.cfg.TenantID, PrincipalID: c.cfg.PrincipalID, AdapterID: c.cfg.AdapterID,
 		Filename: name, FileSHA256: leaf.Digest(hex.EncodeToString(digest[:])),
@@ -271,20 +267,47 @@ func (c *RunController) admitFile(ctx context.Context, name string, raw []byte) 
 		facts.Portal = &l0.PortalTarget{Alias: *parsed.Frontmatter.Portal}
 	}
 	admitted, err := l0.BuildAdmittedRun(parsed, facts)
+	if err != nil || c.cfg.Gate == nil {
+		for _, warning := range parsed.Warnings {
+			c.append(ctx, warning, name, runPayload("", warning))
+		}
+	}
 	if err != nil {
 		c.refuse(ctx, name, parsed.Frontmatter.TraceID, EventRequestInvalid, admitReason(err))
 		return
 	}
+	var quality *schemas.RequestQualityAssessment
+	if c.cfg.Gate != nil {
+		var proceed bool
+		quality, proceed, err = c.screenIntake(ctx, IntakeRequest{
+			RequestID: admitted.FactoryRequest.RequestID, TraceID: string(admitted.RunID),
+			Body: parsed.Body, FileSHA256: facts.FileSHA256,
+		}, name, parsed.Warnings)
+		if err != nil {
+			c.logRefused(admitted.RunID, reasonStateUnavailable)
+			return
+		}
+		if !proceed {
+			return
+		}
+	}
+	c.admitScreened(ctx, admitted, parsed, name, quality)
+}
+
+func (c *RunController) admitScreened(
+	ctx context.Context, admitted l0.AdmittedRun, parsed l0.ParsedRequestFile, name string,
+	quality *schemas.RequestQualityAssessment,
+) {
 	run, err := c.cfg.Runs(admitted.RunID)
 	if err != nil {
 		c.logRefused(admitted.RunID, "run_store_unavailable")
 		return
 	}
-	if err = c.publish(ctx, run, admitted); err != nil {
+	if err = c.publish(ctx, run, admitted, quality); err != nil {
 		c.logRefused(admitted.RunID, "run_publish_failed")
 		return
 	}
-	if err = c.admit(ctx, admitted, name, facts.FileSHA256); err != nil {
+	if err = c.admit(ctx, admitted, name, admitted.FileSHA256); err != nil {
 		if errors.Is(err, errDuplicateIngress) {
 			c.append(ctx, EventRequestSkipped, name, runPayload(string(admitted.RunID), "duplicate_ingress"))
 			return
@@ -301,7 +324,9 @@ func (c *RunController) admitFile(ctx context.Context, name string, raw []byte) 
 	}
 }
 
-func (c *RunController) publish(ctx context.Context, run *l1.RunDirectory, admitted l0.AdmittedRun) error {
+func (c *RunController) publish(
+	ctx context.Context, run *l1.RunDirectory, admitted l0.AdmittedRun, quality *schemas.RequestQualityAssessment,
+) error {
 	requestSlot, err := l1.NewRunSlot(l1.RunSlotRequest, "ingress")
 	if err != nil {
 		return err
@@ -313,8 +338,10 @@ func (c *RunController) publish(ctx context.Context, run *l1.RunDirectory, admit
 	if err != nil {
 		return err
 	}
-	_, err = run.PublishRunContent(ctx, runSlot, admitted.RunJSON)
-	return err
+	if _, err = run.PublishRunContent(ctx, runSlot, admitted.RunJSON); err != nil || quality == nil {
+		return err
+	}
+	return publishQuality(ctx, run, *quality)
 }
 
 func (c *RunController) admit(ctx context.Context, admitted l0.AdmittedRun, name string, fileSHA leaf.Digest) error {
@@ -419,7 +446,7 @@ func appendTrace(payload map[string]any, fallback string) string {
 	return fallback
 }
 
-func (c *RunController) row(traceID, event, target string, payload map[string]any) (l1.JournalInput, error) {
+func (c *RunController) row(traceID, event, target string, payload any) (l1.JournalInput, error) {
 	encoded, err := json.Marshal(payload)
 	if err != nil {
 		return l1.JournalInput{}, err

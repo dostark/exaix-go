@@ -178,3 +178,33 @@ func decodeRequestQualityAssessmentValue(val Value, base Path) (RequestQualityAs
 	}
 	return out, nil
 }
+
+// EncodeRequestQualityAssessment emits the canonical wire bytes of one assessment.
+func EncodeRequestQualityAssessment(in RequestQualityAssessment) ([]byte, error) {
+	issues := make([]map[string]any, 0, len(in.Issues))
+	for _, issue := range in.Issues {
+		issues = append(issues, map[string]any{
+			keyType: string(issue.Type), keyDescription: issue.Description,
+			keySeverity: string(issue.Severity), keySuggestion: issue.Suggestion,
+		})
+	}
+	fields := []encodeField{
+		fieldValue(keyScore, in.Score),
+		fieldValue(keyLevel, string(in.Level)),
+		fieldValue(keyIssues, issues),
+		fieldValue(keyRecommendation, string(in.Recommendation)),
+		fieldOf(keyEnrichedBody, in.EnrichedBody),
+		fieldValue(keyMetadata, map[string]any{
+			keyAssessedAt: in.Metadata.AssessedAt, keyMode: string(in.Metadata.Mode),
+			keyDurationMs: in.Metadata.DurationMs,
+		}),
+	}
+	return encodeValidated(fields, func(raw []byte) error {
+		val, err := decodeStructuredBytes(raw, DefaultLimits())
+		if err != nil {
+			return err
+		}
+		_, err = decodeRequestQualityAssessmentValue(val, nil)
+		return err
+	})
+}

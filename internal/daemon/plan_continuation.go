@@ -147,7 +147,6 @@ type PlanContinuationConfig struct {
 	Tokenizer              l0.Tokenizer
 	PortalContext          PortalContextReader
 	RequestAnalysisEnabled bool
-	QualityGateEnabled     bool
 	PlanningToolsEnabled   bool
 	IncludeReasoning       bool
 	PolicyRevision         string
@@ -596,13 +595,6 @@ func (c *PlanContinuation) journalSkips(ctx context.Context, admitted AdmittedIn
 		})
 		c.cfg.Logger.Info(RecordRunGateSkipped, fieldRunID, string(admitted.RunID),
 			fieldGate, "request_analysis", fieldReasonCode, "analysis_unported")
-	}
-	if c.cfg.QualityGateEnabled {
-		c.append(ctx, EventRequestQualityGateSkipped, admitted, map[string]any{
-			fieldReasonCode: "quality_gate_unported", "configured_mode": "enabled",
-		})
-		c.cfg.Logger.Info(RecordRunGateSkipped, fieldRunID, string(admitted.RunID),
-			fieldGate, "quality_gate", fieldReasonCode, "quality_gate_unported")
 	}
 	if c.cfg.PlanningToolsEnabled {
 		c.append(ctx, EventPlanningToolsSkipped, admitted, map[string]any{

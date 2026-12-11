@@ -47,7 +47,6 @@ func goOnlyRequestPlanEvents() []goOnlyEvent {
 		{daemon.EventFactoryIngressAdmitted, "factory.ingress.admitted"},
 		{daemon.EventRequestPortalBound, "request.portal.bound"},
 		{daemon.EventRequestAnalysisSkipped, "request.analysis.skipped"},
-		{daemon.EventRequestQualityGateSkipped, "request.quality_gate.skipped"},
 		{broker.EventListAllowed, "broker.portal.list.allowed"},
 		{broker.EventListCompleted, "broker.portal.list.completed"},
 		{broker.EventListFailed, "broker.portal.list.failed"},

@@ -9,3 +9,6 @@ provider = "mock"
 
 [ai.mock]
 strategy = "pattern"
+
+[quality_gate]
+enabled = false

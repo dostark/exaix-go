@@ -79,6 +79,8 @@ root = "."
 provider = "mock"
 [ai.mock]
 strategy = "pattern"
+[quality_gate]
+enabled = false
 [planning]
 image = %q
 `, image)
@@ -248,7 +250,8 @@ func TestPlanningUnavailableWithoutConfiguredImage(t *testing.T) {
 	writePlanBlueprint(t, root, leaf.DefaultAgentRole)
 	d := planDaemon{
 		attemptDaemon: startAttemptDaemonConfig(t, binary, root,
-			"[system]\nroot = \".\"\n[ai]\nprovider = \"mock\"\n[ai.mock]\nstrategy = \"pattern\"\n"),
+			"[system]\nroot = \".\"\n[ai]\nprovider = \"mock\"\n[ai.mock]\nstrategy = \"pattern\"\n"+
+				"[quality_gate]\nenabled = false\n"),
 		root: root,
 	}
 	defer d.stop()
@@ -368,9 +371,6 @@ func runDaemonFails(t *testing.T, binary, config string) result {
 	return result{code: code, stdout: stdout.String(), stderr: stderr.String()}
 }
 
-// TestPlanningSkipsUnportedGatesFromRealConfig starts the built daemon from a TOML config that keeps the default
-// [request_analysis] and [quality_gate] settings and sets [planning] tools_enabled = true. The request still
-// plans, and its trace carries the three skip rows.
 func TestPlanningSkipsUnportedGatesFromRealConfig(t *testing.T) {
 	t.Setenv(l0.EnvLLMProvider, string(leaf.ProviderMock))
 	d := startPlanDaemonConfig(t, shortTempDir(t), planDaemonConfig(planTestImage)+"tools_enabled = true\n")
@@ -380,11 +380,14 @@ func TestPlanningSkipsUnportedGatesFromRealConfig(t *testing.T) {
 	seen := map[string]bool{}
 	for _, row := range readDaemonActivityRows(t, d.journal) {
 		if row.TraceID == created.TraceID {
+			if strings.HasPrefix(row.ActionType, "request.quality") {
+				t.Fatalf("disabled gate emitted %s", row.ActionType)
+			}
 			seen[row.ActionType] = true
 		}
 	}
 	for _, want := range []string{
-		daemon.EventRequestAnalysisSkipped, daemon.EventRequestQualityGateSkipped, daemon.EventPlanningToolsSkipped,
+		daemon.EventRequestAnalysisSkipped, daemon.EventPlanningToolsSkipped,
 		daemon.EventRequestPlanned,
 	} {
 		if !seen[want] {

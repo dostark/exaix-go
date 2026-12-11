@@ -128,7 +128,7 @@ func newPlanningController(
 		Skills:     &fakeSkills{}, Attempts: attempts, Tokens: fakeTokens{}, Views: views,
 		Image: "registry.example/planner@sha256:" +
 			"1111111111111111111111111111111111111111111111111111111111111111",
-		Model: "mock/model", RequestAnalysisEnabled: true, QualityGateEnabled: true,
+		Model: "mock/model", RequestAnalysisEnabled: true,
 		PlanningToolsEnabled: true, Clock: func() time.Time {
 			return time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 		},
@@ -190,7 +190,7 @@ func TestRunControllerHappyPathJournalsTransitionsBeforeView(t *testing.T) {
 	}
 	actions := journal.actions()
 	for _, want := range []string{
-		daemon.EventRequestAnalysisSkipped, daemon.EventRequestQualityGateSkipped,
+		daemon.EventRequestAnalysisSkipped,
 		daemon.EventPlanningToolsSkipped, daemon.EventPlanValidationSuccess,
 		daemon.EventPlanParsed, daemon.EventPlanCreated, daemon.EventRequestPlanned,
 	} {

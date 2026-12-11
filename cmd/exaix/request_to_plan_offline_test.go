@@ -89,6 +89,11 @@ func (tx *offlineTx) IngressAdmitted(ingressKey string) (bool, error) {
 	return tx.journal.admitted[ingressKey], nil
 }
 
+// RequestClarification reports no clarification state: these tests run without the quality gate.
+func (*offlineTx) RequestClarification(leaf.RequestID) (l1.RequestClarificationState, error) {
+	return l1.RequestClarificationState{}, nil
+}
+
 func (tx *offlineTx) AppendInputs(inputs []l1.JournalInput) error {
 	tx.inputs = append(tx.inputs, inputs...)
 	for _, input := range inputs {

@@ -86,7 +86,14 @@ The planning prompt is sized with the resolved `[budget_enforcement]` policy, or
 
 ## Skipped gates and refusals
 
-The request-to-plan workflow skips request analysis, the quality gate and planning tools.
-It journals `request.analysis.skipped`, `request.quality_gate.skipped` and `planning.tools.skipped`.
+With `[quality_gate] enabled = true`, the daemon assesses each new request before it creates a run. A request in the proceed or enrichment band enters planning with its assessment in the immutable `request/quality` slot. A vague request stays in the requests directory. Its trace has a `request.clarification.requested` row with the request ID, file digest, round and questions. A blocked request has a `request.quality.rejected` row. Neither outcome creates a run.
+
+To find held requests, run this command from the workspace root:
+
+```bash
+exactl log list --db .exa/journal.db --filter request.clarification.requested -o json
+```
+
+You can edit the request file to submit a new revision. The planned `request clarify` command will answer a held request by question ID. With the gate disabled, intake writes no quality-gate rows. The analysis and planning-tool skip rows are `request.analysis.skipped` and `planning.tools.skipped`.
 
 Common refusal reasons: `flow_unsupported`, `request_empty`, `request_too_large`, `frontmatter_invalid`, `missing_trace_id`, `portal_binding_missing`, `symlink_refused`, `duplicate_ingress`, `planning_unavailable`, `plan_image_invalid`, `plan_validation_failed`, `prompt_budget_exceeded`, `skill_load_failed`, `portal_binding_stale`, `backend_unqualified`, `budget_exceeded`, `classification_exceeds_destination`.

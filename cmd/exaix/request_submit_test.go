@@ -35,6 +35,8 @@ func startPortalPlanDaemon(t *testing.T) planDaemon {
 func portalPlanDaemonConfig(target, image string) string {
 	config := fmt.Sprintf(`[system]
 root = "."
+[quality_gate]
+enabled = false
 [[portals]]
 alias = "docs"
 target_path = %q

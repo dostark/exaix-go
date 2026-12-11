@@ -30,9 +30,9 @@ var ErrGateModeUnsupported = errors.New("quality gate mode unsupported")
 
 // ClarificationQuestion is one question that a held request asks the operator.
 type ClarificationQuestion struct {
-	ID       string
-	Text     string
-	Severity schemas.RequestQualityIssueSeverity
+	ID       string                              `json:"id"`
+	Text     string                              `json:"text"`
+	Severity schemas.RequestQualityIssueSeverity `json:"severity"`
 }
 
 const (
@@ -41,7 +41,8 @@ const (
 	maxQualityScore       = 100
 	minStructuredItems    = 2
 
-	maxClarificationQuestions     = 5
+	// MaxClarificationQuestions is the most questions that one held revision asks.
+	MaxClarificationQuestions     = 5
 	maxClarificationQuestionBytes = 512
 	clarificationFallbackQuestion = "Describe the change you expect, the files or components it touches, " +
 		"and how to check the result."
@@ -253,7 +254,7 @@ func ClarificationQuestions(a schemas.RequestQualityAssessment, round int) []Cla
 	})
 	var questions []ClarificationQuestion
 	for _, issue := range issues {
-		if len(questions) == maxClarificationQuestions {
+		if len(questions) == MaxClarificationQuestions {
 			break
 		}
 		text := issue.Suggestion
