@@ -9,7 +9,7 @@ scope: dev
 title: "Remediate Go Plan Gaps"
 description: Close plan-level gaps in the parent Go phase plan.
 short_summary: "Close plan-level gaps in the parent Go phase plan."
-version: "1.4.0"
+version: "1.5.0"
 topics: ["go", "workflow"]
 qwen_skill: remediate-plan-gaps
 ---
@@ -20,7 +20,8 @@ Key points
 - Consume the parent plan's Pre-Gap Analysis. Close every non-trivial gap by editing the step
   definitions: Actions, Architecture Notes, Planned Tests and Success Criteria.
 - Close the gaps that the analysis opened. **Close the whole class**: fix every instance of a
-  gap's defect in the steps and contracts you touch, not only the named example. No new scope:
+  gap's defect in the steps and contracts you touch, and in each step that consumes a contract
+  you change, not only the named example. No new scope:
   a new step, capability or decision needs a gap or an owner decision.
 - Ask every owner question of the round in one batch before you edit.
 - Per gap: read the step text, then edit it to satisfy the gap's Resolution. Clarify an
@@ -51,7 +52,8 @@ Key points
   one evidence line per closed gap. A claim you did not trace stays `⛔ UNVERIFIED`, and its
   gap stays open.
 - Trace every new or widened contract back to code that exists, not one step back, and record
-  it in the **New contracts** table. The next review traces one step further than you did.
+  it in the **New contracts** table, with one representative call read at both ends. The next
+  review traces one step further than you did.
 - A step added for new scope (an owner decision, not a narrow fix) is plan authoring: write it
   in full plan form under the [plan](../plan/SKILL.md) rules, run the review passes of
   #review-phase-plan on it before you finalize, and list it in the record as new so that the
@@ -89,7 +91,7 @@ Do / Don't
 - ❌ Set `READY_FOR_IMPLEMENTATION` or a ✅ READY verdict. Only #review-phase-plan sets them,
   after it scores the plan.
 - ✅ Fix another instance of a gap's defect, or a mechanical contract fix, in the steps and
-  contracts you touch, and list it in the record.
+  contracts you touch and in the consumers of a contract you change, and list it in the record.
 - ❌ Fix a defect elsewhere in the plan, or one that needs a new decision. Report it as a
   candidate for the next review.
 - ❌ Leave "Gap Remediation In Progress" on a plan whose gaps are all closed.
@@ -97,7 +99,8 @@ Do / Don't
 - ✅ Keep owner actions owner-gated.
 - ✅ Keep the plan self-contained: an agent step needs an exact Go path and a gate command.
 - ❌ Add new gaps or new scope. Close the existing gaps and the other instances of their defects.
-- ❌ Change a step that has no open gap and no other instance of a gap's defect.
+- ❌ Change a step that has no open gap, no other instance of a gap's defect and no affected
+  consumer of a contract you change.
 - ❌ Edit Go source files. This skill edits the planning document only.
 - ❌ Renumber completed steps.
 - ❌ Write a Deno or TypeScript step for work in this repository.
@@ -157,8 +160,13 @@ Severity order; per gap:
 1. Ambiguous Resolution? Clarify it from the Finding and stay in scope.
 1. **Close the whole class.** A gap names an example: one missing field, one omitted
    behavior, one unbounded input. Find every instance of the same defect in the same step,
-   contract, table or inventory, fix each one, and list it under the gap in the record. Do NOT
-   change a step that has no open gap and no other instance of the defect.
+   contract, table or inventory, fix each one, and list it under the gap in the record.
+1. **Follow the consumers.** When a fix changes a contract (a field, value set, parameter,
+   carrier or refusal), search the whole plan for it: every step, decision, Exact values row,
+   planned test, Falsification Matrix row and Reachability Ledger row that names it. Fix each
+   consumer whose obligation the change affects, and list it under the gap. Stop at a consumer
+   whose obligation does not change. Do NOT change a step that has no open gap, no other
+   instance of the defect and no affected consumer.
 
 Write Go-specific detail into the step:
 
@@ -209,7 +217,9 @@ introduces, so check each claim before you finalize.
 1. Record every new or widened symbol, field, parameter, carrier and step in a **New
    contracts** table in the remediation record: `| Contract | Producer | Consumer | Evidence |`.
    The producer is existing code (`file:Symbol`) or a traced step of this plan. A row without
-   one is `⛔ UNVERIFIED`, and its gap stays open.
+   one is `⛔ UNVERIFIED`, and its gap stays open. In the Evidence cell, link one
+   representative call that you read at both ends: where the producer supplies the value and
+   where the consumer reads it (`file:Symbol`, or the step for a planned side).
 1. A new step (a split or an owner decision): run the review passes of
    [review-phase-plan](../review-phase-plan/SKILL.md) on it (integration trace, failure modes,
    TS parity, security) before you finalize, and close what they find.
@@ -219,7 +229,7 @@ introduces, so check each claim before you finalize.
 1. A defect that self-verification finds:
    - The same kind as a gap of this round, or a mechanical contract fix (a missing field, enum
      value or parameter whose content the plan already fixes), in a step or contract you
-     touch: fix it and list it in the record.
+     touch or in a consumer of a contract you changed: fix it and list it in the record.
    - Anywhere else, or when it needs a new decision: do not fix it. List it in the output as
      a candidate for the next review.
 
