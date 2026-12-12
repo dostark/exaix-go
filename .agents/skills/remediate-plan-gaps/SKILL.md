@@ -9,7 +9,7 @@ scope: dev
 title: "Remediate Go Plan Gaps"
 description: Close plan-level gaps in the parent Go phase plan.
 short_summary: "Close plan-level gaps in the parent Go phase plan."
-version: "1.3.0"
+version: "1.4.0"
 topics: ["go", "workflow"]
 qwen_skill: remediate-plan-gaps
 ---
@@ -19,7 +19,10 @@ Key points
 
 - Consume the parent plan's Pre-Gap Analysis. Close every non-trivial gap by editing the step
   definitions: Actions, Architecture Notes, Planned Tests and Success Criteria.
-- Close only the gaps that the analysis explicitly opened. No new analysis and no scope creep.
+- Close the gaps that the analysis opened. **Close the whole class**: fix every instance of a
+  gap's defect in the steps and contracts you touch, not only the named example. No new scope:
+  a new step, capability or decision needs a gap or an owner decision.
+- Ask every owner question of the round in one batch before you edit.
 - Per gap: read the step text, then edit it to satisfy the gap's Resolution. Clarify an
   imprecise Resolution from the Finding, but stay in the gap's scope.
 
@@ -47,9 +50,12 @@ Key points
   config value the text relies on, and Falsification Matrix rows for each new outcome. Record
   one evidence line per closed gap. A claim you did not trace stays `⛔ UNVERIFIED`, and its
   gap stays open.
-- A step added for new scope (an owner decision, not a narrow fix) is plan authoring: it
-  follows the [plan](../plan/SKILL.md) tracing rules, and the remediation record lists it as
-  not yet reviewed.
+- Trace every new or widened contract back to code that exists, not one step back, and record
+  it in the **New contracts** table. The next review traces one step further than you did.
+- A step added for new scope (an owner decision, not a narrow fix) is plan authoring: write it
+  in full plan form under the [plan](../plan/SKILL.md) rules, run the review passes of
+  #review-phase-plan on it before you finalize, and list it in the record as new so that the
+  re-review reads it in full.
 - Status follows the gaps, but only #review-phase-plan sets READY, because only it computes
   the score. Every gap closed: `status: RE_REVIEW_REQUIRED` and Status line "🔁 Remediated —
   re-review required". Any gap still open: `status: GAP_REMEDIATION_IN_PROGRESS` and "🚧 Gap
@@ -82,14 +88,16 @@ Do / Don't
 - ✅ Self-verify every added or changed claim against the code before finalizing (Phase 2A).
 - ❌ Set `READY_FOR_IMPLEMENTATION` or a ✅ READY verdict. Only #review-phase-plan sets them,
   after it scores the plan.
-- ❌ Fix a defect found in text the remediation did not touch. Report it as a candidate for
-  the next review.
+- ✅ Fix another instance of a gap's defect, or a mechanical contract fix, in the steps and
+  contracts you touch, and list it in the record.
+- ❌ Fix a defect elsewhere in the plan, or one that needs a new decision. Report it as a
+  candidate for the next review.
 - ❌ Leave "Gap Remediation In Progress" on a plan whose gaps are all closed.
 - ✅ Add a documentation step last if interfaces, schemas, the CLI or a corpus format changed.
 - ✅ Keep owner actions owner-gated.
 - ✅ Keep the plan self-contained: an agent step needs an exact Go path and a gate command.
-- ❌ Add new analysis or gaps. Only close existing ones.
-- ❌ Change steps with no open gap.
+- ❌ Add new gaps or new scope. Close the existing gaps and the other instances of their defects.
+- ❌ Change a step that has no open gap and no other instance of a gap's defect.
 - ❌ Edit Go source files. This skill edits the planning document only.
 - ❌ Renumber completed steps.
 - ❌ Write a Deno or TypeScript step for work in this repository.
@@ -132,6 +140,9 @@ edit Go source.
    gate rules.
 1. Read the Factory classification for a ported area in
    [docs/factory-model.md](../../../docs/factory-model.md).
+1. Ask every owner question of this round in one batch before you edit: the review's
+   `### Owner Decisions` list and each other Resolution that needs a choice. Do not ask again
+   in the middle of the remediation unless self-verification finds a new question.
 
 ### Phase 2 — Remediate
 
@@ -144,7 +155,10 @@ Severity order; per gap:
    observable behavior, Go step, class, Requirement Cost and user decision. A `keep` names
    the replaying test; a `redesign`/`omit` names the decision.
 1. Ambiguous Resolution? Clarify it from the Finding and stay in scope.
-1. Do NOT change a step with no open gap.
+1. **Close the whole class.** A gap names an example: one missing field, one omitted
+   behavior, one unbounded input. Find every instance of the same defect in the same step,
+   contract, table or inventory, fix each one, and list it under the gap in the record. Do NOT
+   change a step that has no open gap and no other instance of the defect.
 
 Write Go-specific detail into the step:
 
@@ -164,7 +178,9 @@ Write Go-specific detail into the step:
 - Owner action: mark it owner-gated. Do not write it as an agent step.
 
 If the gap needs a new step, append it after the last existing step and keep the sequence
-continuous. Do not renumber an existing step.
+continuous. Do not renumber an existing step. Write a new step in full plan form: Goal,
+Dependencies, Actions, Architecture Notes, Planned Tests, Success Criteria, step-manifest,
+Falsification Matrix rows, Reachability Ledger rows and §2K rows.
 
 ### Phase 2A — Self-verify the changed text
 
@@ -177,7 +193,9 @@ introduces, so check each claim before you finalize.
    [review-phase-plan](../review-phase-plan/SKILL.md):
    - Symbol and signature (review Phase 2A): grep the symbol and read its signature and
      fields. A seam that the text passes new data through must already carry that data, or
-     the text must say how the seam is widened.
+     the text must say how the seam is widened. A widening is a new claim: trace where its
+     value comes from, then where that value comes from. Stop only at existing code, or at a
+     step of this plan whose own producer you traced.
    - Call path (review Phase 2B): trace from the entry point to the named call site, and read
      the callee's refusal and limit branches. Name the carrier of every value that crosses a
      component, a process or a restart.
@@ -188,11 +206,22 @@ introduces, so check each claim before you finalize.
    - Failure modes (review Phase 2E): add Falsification Matrix rows for each new outcome.
    - TS parity (plan §2K): read the frozen TS source and confirm the row and the recorded
      case for a kept behavior; a missing row or decision stays unverified.
+1. Record every new or widened symbol, field, parameter, carrier and step in a **New
+   contracts** table in the remediation record: `| Contract | Producer | Consumer | Evidence |`.
+   The producer is existing code (`file:Symbol`) or a traced step of this plan. A row without
+   one is `⛔ UNVERIFIED`, and its gap stays open.
+1. A new step (a split or an owner decision): run the review passes of
+   [review-phase-plan](../review-phase-plan/SKILL.md) on it (integration trace, failure modes,
+   TS parity, security) before you finalize, and close what they find.
 1. Record the evidence in the remediation record: one line per gap with the claim, the grep or
    file read, and the result.
 1. A claim you could not verify is `⛔ UNVERIFIED`, and its gap stays open.
-1. A defect in text that the remediation did not touch is not fixed silently. List it in the
-   output as a candidate for the next review.
+1. A defect that self-verification finds:
+   - The same kind as a gap of this round, or a mechanical contract fix (a missing field, enum
+     value or parameter whose content the plan already fixes), in a step or contract you
+     touch: fix it and list it in the record.
+   - Anywhere else, or when it needs a new decision: do not fix it. List it in the output as
+     a candidate for the next review.
 
 ### Phase 3 — Validate
 
@@ -252,6 +281,7 @@ Use #commit. Type: `fix`. Fields: `what:`, `rationale:`, `tests:`, `who:`, `impa
 1. Gaps closed (count by severity).
 1. Steps edited, and what changed in each.
 1. Confirmation that the planned Go tests and the named gates pass.
-1. Self-verification evidence, one line per gap, and the candidates found in untouched text.
+1. Self-verification evidence, one line per gap, the New contracts table, the other instances
+   fixed, and the candidates for the next review.
 1. Version bump and Status update (re-review required, or the open gaps that keep it in remediation).
 1. Commit payload.
