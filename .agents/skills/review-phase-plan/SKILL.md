@@ -9,7 +9,7 @@ scope: dev
 title: "Review a Go Phase Plan"
 description: Find gaps in a Go phase plan before implementation starts.
 short_summary: "Find gaps in a Go phase plan before implementation starts."
-version: "1.4.0"
+version: "1.5.0"
 topics: ["go", "workflow"]
 qwen_skill: review-phase-plan
 ---
@@ -85,7 +85,8 @@ Key points
   Fixes" subsection afterward.
 
 - **A first review reads every step; a re-review reads the remediation diff** (Review
-  scope). The rule version of the first review applies to the whole review cycle.
+  scope), plus the unchanged text of each authority, persistence or scope boundary that the
+  diff changes. The rule version of the first review applies to the whole review cycle.
 
 - Collect every gap that needs an owner decision in one `### Owner Decisions` list.
 
@@ -297,7 +298,14 @@ may run as its own agent with the plan, its checklist and the repository.
   (`git -C <planning-checkout> diff <commit of the last review> -- <plan>`) and on every
   symbol, carrier and step that the diff adds or changes. Trace each producer in the
   remediation's New contracts table to existing code. Read each step that the record lists as
-  new in full, as in a first review. Do not reread the unchanged text in full.
+  new in full, as in a first review. Do not reread the unchanged text in full, except for the
+  boundary pass.
+- **Boundary pass**: when the diff changes an authority, persistence or scope boundary (a
+  permission, classification or path rule; a write or stored state; added scope), also run the
+  security pass on the unchanged text of that boundary. Read every step, decision and Exact
+  values row that names the changed component, and its call path from producer to consumer.
+  List the boundary and the sections you read in the review. A changed caller can break the
+  security reasoning of text that did not change.
 - A gap that you find in unchanged text during a re-review is a miss of an earlier review.
   Register it with its real severity and add `Missed by: <pass and phase>` to its Finding, so
   that the retro patches the check that missed it.
@@ -864,8 +872,8 @@ is not closed.
 ## Output format
 
 1. Chat summary: gaps by severity, in-place fixes, TS parity result, implementable verdict.
-1. Review scope: the Review Coverage table (first review) or the diff that was reviewed
-   (re-review), and the rule version.
+1. Review scope: the Review Coverage table (first review) or the diff that was reviewed and
+   each boundary pass (re-review), and the rule version.
 1. Owner Decisions list.
 1. Readiness scorecard: `R`, the five parts with their counts, the decision rule result and
    each part below its floor.
