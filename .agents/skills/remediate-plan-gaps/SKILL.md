@@ -9,7 +9,7 @@ scope: dev
 title: "Remediate Go Plan Gaps"
 description: Close plan-level gaps in the parent Go phase plan.
 short_summary: "Close plan-level gaps in the parent Go phase plan."
-version: "1.2.0"
+version: "1.3.0"
 topics: ["go", "workflow"]
 qwen_skill: remediate-plan-gaps
 ---
@@ -22,6 +22,9 @@ Key points
 - Close only the gaps that the analysis explicitly opened. No new analysis and no scope creep.
 - Per gap: read the step text, then edit it to satisfy the gap's Resolution. Clarify an
   imprecise Resolution from the Finding, but stay in the gap's scope.
+
+- **Parity changes carry a §2K row.** A resolution that changes a kept TS behavior adds or
+  updates the plan's §2K row and the divergence decision in the same remediation.
 - Go shape: Actions name exact paths in this repository, Planned Tests name `_test.go` cases,
   and Success Criteria name the observable evidence and the gate command.
 - A remediation step must be implementable in Go with `make check`. Do not add Deno or
@@ -63,6 +66,11 @@ Examples
 
 Do / Don't
 - ✅ Read each gap entry and its Resolution before editing.
+- ✅ Add or update the plan's §2K row when a resolution changes a kept TS behavior.
+- ✅ Keep a `keep` row's replaying test; record a `redesign`/`omit` decision and Requirement
+  Cost row.
+- ❌ Close a parity gap by naming a TS module without its behavior, or drop a kept behavior
+  without a decision.
 - ✅ Scope edits to exactly what the gap resolution requires.
 - ✅ Escalate scope instead of growing it: when closing a gap needs a new runtime package or
   defense layer, or one capability keeps growing across steps, stop and ask the user whether
@@ -132,6 +140,9 @@ Severity order; per gap:
 1. Locate the affected step or steps.
 1. Apply the Resolution to the step's Actions, Architecture Notes, Planned Tests or Success
    Criteria.
+1. **Parity.** If the gap changes a kept TS behavior, add or update the §2K row: TS source,
+   observable behavior, Go step, class, Requirement Cost and user decision. A `keep` names
+   the replaying test; a `redesign`/`omit` names the decision.
 1. Ambiguous Resolution? Clarify it from the Finding and stay in scope.
 1. Do NOT change a step with no open gap.
 
@@ -175,6 +186,8 @@ introduces, so check each claim before you finalize.
    - Scripts and tools: read the inputs of every script or tool the text names, not only its
      usage line.
    - Failure modes (review Phase 2E): add Falsification Matrix rows for each new outcome.
+   - TS parity (plan §2K): read the frozen TS source and confirm the row and the recorded
+     case for a kept behavior; a missing row or decision stays unverified.
 1. Record the evidence in the remediation record: one line per gap with the claim, the grep or
    file read, and the result.
 1. A claim you could not verify is `⛔ UNVERIFIED`, and its gap stays open.
@@ -183,7 +196,8 @@ introduces, so check each claim before you finalize.
 
 ### Phase 3 — Validate
 
-1. Re-run each affected step's Planned Tests; confirm they pass.
+1. Re-run each affected step's Planned Tests; confirm they pass. A `keep` parity case must
+   run; a `keep` row with no replaying test is not closed.
 1. Run `make check` from this repository. Stage any Go change first: `make check` refuses
    unstaged tracked changes.
 1. Run the gates that the edited steps name, even when `make check` also runs them. Record the
@@ -210,6 +224,8 @@ introduces, so check each claim before you finalize.
      other plan. Name the dependency in the Status line.
 1. Interfaces, schemas, the CLI or a corpus format changed? Ensure that a documentation step is
    final.
+1. A gap changed parity? Confirm the §2K row, Requirement Cost and decision record are
+   updated and the `keep` replaying test is named in the step.
 1. Validate every `step-manifest` from the parent checkout with the parent's manifest checker
    (`scripts/check_step_manifests.ts`). A missing or invalid manifest fails the parent gate at
    commit time, not at write time.

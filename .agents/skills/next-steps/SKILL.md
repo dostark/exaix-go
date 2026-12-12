@@ -9,7 +9,7 @@ scope: dev
 title: "Next Steps"
 description: Implement a parent phase plan one Go step at a time with evidence.
 short_summary: "Implement a parent phase plan one Go step at a time with evidence."
-version: "1.3.0"
+version: "1.4.0"
 topics: ["go", "plan", "workflow", "tdd"]
 qwen_skill: next-steps
 ---
@@ -39,6 +39,11 @@ Key points
 - **Tests must RUN and pass before a step is complete.** A `_test.go` file that was only
   written and compiled does not count. Go caches passing results: use `-count=1` when you
   need proof of a fresh run.
+
+- **Port steps start from the §2K parity row.** Read the frozen TS behavior for the step and
+  name the recorded parity case. A `keep` row with no replaying test is not done. A
+  `redesign`/`omit` must already carry its decision and Requirement Cost row; do not invent a
+  new divergence during implementation.
 
 - Reading more than ~20 files: batches of 5–10. Read a batch, record findings, continue.
 
@@ -107,6 +112,12 @@ RED phase
        contaminates everything above it. Determine "which step am I on" from
        `git log --oneline` in the parent, the planning tree and this repository, plus the
        plan's `**Status:**` markers — not chat memory.
+   1b. **TS parity.** Read the plan's §2K row for this step and the frozen TS source at the
+       commit named in Sources. A `keep` row names the recorded case or test that replays
+       the TS output; that test is part of the step's RED/GREEN set. A `redesign` or `omit`
+       already carries its Requirement Cost row and user decision. No §2K row for a ported
+       behavior means the plan is not ready: stop and surface the missing plan row; do not
+       choose a divergence during implementation.
    2. Cross-reference the pre-gap analysis findings for this step. Confirm the step's tests
       and notes cover them.
    3. Add the test case in `_test.go` next to the package under test. Use the same package
@@ -291,7 +302,8 @@ PHASE-COMPLETION GATE (ONCE, after the last step, before declaring the phase com
   G1. Integration-surface audit: every symbol the phase added — grep production Go for a
       real importer or caller. A runtime-claiming symbol still production-dead is BLOCKING.
       G1 also requires that the production caller passes each optional dependency the symbol
-      needs.
+      needs, and that every `keep` row in the plan's §2K inventory has a passing replaying
+      test.
   G2. Reachability Ledger: every row ✅ or the table empty. Any ⏳ is BLOCKING — drain it;
       that is the terminal cutover step's job. A step marked ✅ WIRED whose ledger row is
       still ⏳ contradicts itself — trust the ⏳, wire it or relabel to ✅ CORE. Confirm each
@@ -326,6 +338,11 @@ PHASE-COMPLETION GATE (ONCE, after the last step, before declaring the phase com
 
 Do / Don't
 - ✅ Write the test BEFORE the source (RED first).
+- ✅ Read the plan's §2K row and the frozen TS source for a port step before writing RED.
+- ✅ Replay the recorded TS output for every `keep` row; stop if a ported behavior has no
+  parity row or decision.
+- ❌ Invent a `redesign`/`omit` during implementation, or mark a `keep` criterion done with
+  only a unit test of the gated component.
 - ✅ Run `go test -count=1` at the criterion gate; a cached pass is not fresh evidence.
 - ✅ Tag every new exported identifier with a doc comment that starts with its name.
 - ✅ Run `make fmt` before staging.
@@ -395,7 +412,8 @@ Workflow chain (typical):
 1. Step selected and why.
 1. RED evidence (failing `go test` output).
 1. GREEN evidence (passing `go test` summary).
-1. VERIFY evidence: call-site grep, consumer trace, record assertion.
+1. VERIFY evidence: call-site grep, consumer trace, record assertion, and the §2K parity
+   case for a port step.
 1. REFACTOR and CI gate results, including `make check`.
 1. Planning doc updates (done-marks, ledger) and the commit payload.
 
