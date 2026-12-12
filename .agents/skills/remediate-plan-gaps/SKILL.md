@@ -9,7 +9,7 @@ scope: dev
 title: "Remediate Go Plan Gaps"
 description: Close plan-level gaps in the parent Go phase plan.
 short_summary: "Close plan-level gaps in the parent Go phase plan."
-version: "1.1.0"
+version: "1.2.0"
 topics: ["go", "workflow"]
 qwen_skill: remediate-plan-gaps
 ---
@@ -38,10 +38,20 @@ Key points
   corpus format change.
 - After remediation: re-run the planned Go tests and the gates the steps name, bump the
   document version and update the Status line.
-- Status follows the gaps. Every gap closed: `status: READY_FOR_IMPLEMENTATION`, Status line
-  "✅ Ready for implementation", and the Pre-Gap verdict "✅ READY TO IMPLEMENT". Any gap still
-  open: `status: GAP_REMEDIATION_IN_PROGRESS` and "🚧 Gap Remediation In Progress". An ordering
-  dependency on another phase is not an open gap. Name it in the Status line.
+- Self-verify before finalizing (Phase 2A). Check every claim the remediation adds or changes
+  against the code, the way #review-phase-plan checks a plan: the symbol and its signature,
+  the call path from the entry point with the callee's refusal branches, the default of every
+  config value the text relies on, and Falsification Matrix rows for each new outcome. Record
+  one evidence line per closed gap. A claim you did not trace stays `⛔ UNVERIFIED`, and its
+  gap stays open.
+- A step added for new scope (an owner decision, not a narrow fix) is plan authoring: it
+  follows the [plan](../plan/SKILL.md) tracing rules, and the remediation record lists it as
+  not yet reviewed.
+- Status follows the gaps, but only #review-phase-plan sets READY, because only it computes
+  the score. Every gap closed: `status: RE_REVIEW_REQUIRED` and Status line "🔁 Remediated —
+  re-review required". Any gap still open: `status: GAP_REMEDIATION_IN_PROGRESS` and "🚧 Gap
+  Remediation In Progress". An ordering dependency on another phase is not an open gap. Name it
+  in the Status line.
 - Work gaps in severity order: 🔴 → 🔒 → 🟡 → 🟠 → 🔵.
 
 Canonical prompt (short):
@@ -59,8 +69,13 @@ Do / Don't
   to narrow the requirement. Present both options with their cost. Never add the code
   silently and never drop the requirement silently.
 - ✅ Re-run the affected Go tests and gates after each edit.
-- ✅ Bump the version. Set Status to "✅ Ready for implementation" when every gap is closed, or
-  to "🚧 Gap Remediation In Progress" while any gap is open.
+- ✅ Bump the version. Set Status to "🔁 Remediated — re-review required" when every gap is
+  closed, or to "🚧 Gap Remediation In Progress" while any gap is open.
+- ✅ Self-verify every added or changed claim against the code before finalizing (Phase 2A).
+- ❌ Set `READY_FOR_IMPLEMENTATION` or a ✅ READY verdict. Only #review-phase-plan sets them,
+  after it scores the plan.
+- ❌ Fix a defect found in text the remediation did not touch. Report it as a candidate for
+  the next review.
 - ❌ Leave "Gap Remediation In Progress" on a plan whose gaps are all closed.
 - ✅ Add a documentation step last if interfaces, schemas, the CLI or a corpus format changed.
 - ✅ Keep owner actions owner-gated.
@@ -140,6 +155,32 @@ Write Go-specific detail into the step:
 If the gap needs a new step, append it after the last existing step and keep the sequence
 continuous. Do not renumber an existing step.
 
+### Phase 2A — Self-verify the changed text
+
+A remediation edit is a new, unreviewed claim. The next review counts every gap that it
+introduces, so check each claim before you finalize.
+
+1. List every claim the remediation added or changed: a symbol, signature, file path, call
+   site, config value or default, test file, command, script, and every new step or decision.
+1. Verify each claim against the code with the checks of
+   [review-phase-plan](../review-phase-plan/SKILL.md):
+   - Symbol and signature (review Phase 2A): grep the symbol and read its signature and
+     fields. A seam that the text passes new data through must already carry that data, or
+     the text must say how the seam is widened.
+   - Call path (review Phase 2B): trace from the entry point to the named call site, and read
+     the callee's refusal and limit branches. Name the carrier of every value that crosses a
+     component, a process or a restart.
+   - Defaults: read the default of every config value the text relies on, and state what the
+     change does on a default config.
+   - Scripts and tools: read the inputs of every script or tool the text names, not only its
+     usage line.
+   - Failure modes (review Phase 2E): add Falsification Matrix rows for each new outcome.
+1. Record the evidence in the remediation record: one line per gap with the claim, the grep or
+   file read, and the result.
+1. A claim you could not verify is `⛔ UNVERIFIED`, and its gap stays open.
+1. A defect in text that the remediation did not touch is not fixed silently. List it in the
+   output as a candidate for the next review.
+
 ### Phase 3 — Validate
 
 1. Re-run each affected step's Planned Tests; confirm they pass.
@@ -159,9 +200,10 @@ continuous. Do not renumber an existing step.
 1. Count the open gaps. A gap is open while its Resolution is unapplied, its pre-implementation
    action is `⛔ UNVERIFIED` or `⏳ DEFERRED-TO-IMPLEMENTATION`, or a decision it needs is
    unmade.
-   - No open gap: set frontmatter `status: READY_FOR_IMPLEMENTATION`, the Status line to
-     `✅ Ready for implementation`, and the Pre-Gap verdict heading to
-     `✅ READY TO IMPLEMENT`.
+   - No open gap: set frontmatter `status: RE_REVIEW_REQUIRED` and the Status line to
+     `🔁 Remediated — re-review required`. Keep the Pre-Gap verdict heading as the review wrote
+     it and add "gaps closed in version <N>". Only #review-phase-plan sets
+     `READY_FOR_IMPLEMENTATION` and `✅ READY TO IMPLEMENT`, after it scores the plan.
    - Any open gap: set frontmatter `status: GAP_REMEDIATION_IN_PROGRESS` and the Status line
      to `🚧 Gap Remediation In Progress`, and list the open gaps.
    - A step that waits for another phase's task is not an open gap when that task is in the
@@ -194,5 +236,6 @@ Use #commit. Type: `fix`. Fields: `what:`, `rationale:`, `tests:`, `who:`, `impa
 1. Gaps closed (count by severity).
 1. Steps edited, and what changed in each.
 1. Confirmation that the planned Go tests and the named gates pass.
-1. Version bump and Status update (ready, or the open gaps that keep it in remediation).
+1. Self-verification evidence, one line per gap, and the candidates found in untouched text.
+1. Version bump and Status update (re-review required, or the open gaps that keep it in remediation).
 1. Commit payload.
