@@ -9,7 +9,7 @@ scope: dev
 title: "Plan a Go Phase"
 description: Create a Go phase plan with TDD steps, layers, gates and conformance evidence.
 short_summary: "Create a Go phase plan with TDD steps, layers, gates and conformance evidence."
-version: "1.3.0"
+version: "1.4.0"
 topics: ["go", "workflow"]
 qwen_skill: plan
 ---
@@ -76,6 +76,10 @@ Key points
 - **Ground every code-facing claim in real source (§2G)**: grep the Go symbol and read its
   call site before drafting a step that references existing code.
 
+- **Inventory kept TS behaviors (§2K)**: a port phase names each observable TypeScript
+  behavior and its keep/redesign/omit/move class before drafting steps. A behavior with no
+  row and no recorded decision is a pre-gap.
+
 - **Map prose claims to named tests**: every behavioral claim gets a named Go test.
 
 - **Reachability over layering (§2E)**: sequence the smallest end-to-end slice before
@@ -99,8 +103,9 @@ Key points
 
 Canonical prompt (short):
 "Draft a new Go phase plan for <FEATURE> in the parent planning tree. Follow the parent
-planning template. Include security (§2A), traceability/configurability (§2B), a §3D
-documentation step, and Go gate evidence (`make check`, focused `go test`)."
+planning template. Include security (§2A), traceability/configurability (§2B), the
+kept-behavior parity inventory (§2K) for a port, a §3D documentation step, and Go gate
+evidence (`make check`, focused `go test`)."
 
 Example prompt:
 "#plan Implement the précis tokenizer in internal/schemas. Keep Layer 0 free of os and
@@ -134,6 +139,18 @@ Do / Don't
   configuration-only alternative and what that alternative gives up. Let the user choose.
 
 - ✅ Ground every code-facing claim in real source (§2G).
+
+- ✅ Build the §2K kept-behavior inventory from the frozen TS reference before drafting
+  steps, and give every behavior a keep/redesign/omit/move row.
+
+- ✅ Record every `redesign` or `omit` in the Requirement Cost table with the user decision.
+
+- ✅ Keep the audit behavioral: the Go layers, RE2, portal-relative paths and hard-link
+  checks are deliberate redesigns, not TS structure to copy.
+
+- ❌ Cite a TS module without its behaviors, or port a behavior with no §2K row.
+
+- ❌ Treat the TS source as a structural template.
 
 - ✅ Map every prose behavioral claim to a named Go test.
 
@@ -242,7 +259,8 @@ unclear without its rationale. Do not create an ADR or a glossary hierarchy auto
 1. **Current State Analysis**: Key Files table with Go paths, Constraints, Affected
    Interfaces.
 1. **Technical Architecture**: Schemas (Go structs and validation), Interfaces (Go
-   interfaces), Logic Flows (Mermaid or ordered text), Design Decisions.
+   interfaces), Logic Flows (Mermaid or ordered text), Design Decisions. A ported area also
+   carries the kept-behavior parity inventory (§2K).
 1. **Implementation Plan**: numbered TDD-first steps (Actions, Architecture Notes, Planned
    Tests, Success Criteria), sequenced as a small vertical slice first. Include a Step
    Workload Assessment table (§2I).
@@ -483,6 +501,34 @@ Example: a format-normalization requirement can sometimes be met by recording th
 divergence as a parser case and returning the reference result. That costs one test case and
 no new runtime package. The package may still win — but the tradeoff belongs in the plan.
 
+#### K. Kept-behavior parity inventory (port phases)
+
+A Go port keeps the TypeScript implementation's observable behavior unless the plan records
+a deliberate divergence. Before drafting steps for a ported area, read the frozen TS
+reference at the commit named in Sources and inventory the behaviors, not only the modules.
+
+| TS source (`module:symbol`) | Observable behavior | Go step | Class | Divergence decision |
+| --------------------------- | ------------------- | ------- | ----- | ------------------- |
+| `packages/request/src/analysis/persistence.ts:saveAnalysis` | writes `<stem>_analysis.json` with camelCase JSON | 13 | redesign | run slot `analysis`; scenario receipt and D-263-17 |
+| `packages/ai/src/types.ts:IProviderAssistantReplay` | keeps assistant content, reasoning details and the raw `toolCalls` | 1, 7 | keep | recorded in `compatible_chat_tools.json` |
+| `packages/tool-runtime/src/path_security.ts:resolveWithinRoots` | `realPath` and root containment; no link-count/device check | 3, 4 | redesign | Go adds the D-263-15 hard-link and mount checks |
+
+1. **Enumerate behaviors**, not symbols: input → output, persistence path and JSON shape,
+   event payloads, config defaults and reload, prompt context, provider request/response and
+   replay fields, error categories, path normalization and CLI output. Read the TS source;
+   do not infer from the plan's previous citations.
+1. **Class each row** `keep`, `redesign`, `omit` or `move` per [factory model](../../../docs/factory-model.md).
+1. **Name the evidence.** A `keep` names the recorded reference case or Go test that replays
+   the TS output. A `redesign` or `omit` records its Requirement Cost row (§2J) and the user
+   decision. A behavior with no row and no decision is a pre-gap.
+1. **Treat a TS residual as a redesign.** A behavior the Go port deliberately hardens — for
+   example hard-link or mount containment that TS `path_security` does not check — is a
+   recorded `redesign` with the reason, not a parity gap.
+1. **Keep the inventory in the plan.** It cites the frozen reference and recorded cases; it
+   is not a Deno or TypeScript step in this repository.
+1. **Sources.** Name the frozen TS commit, the modules read and the reference cases. A
+   behavior in the inventory without a source path is ungrounded.
+
 ### 3. Documentation update protocol (§3D)
 
 The final step updates the applicable documents in this repository:
@@ -528,7 +574,8 @@ suite or an inventory row?
 - Claim-to-test mapping: every prose behavioral claim has a named Go test.
 - Library grounding (§2F) with version, licence and date.
 - Step-manifest convention per step (additive, beside the prose).
-- Codebase-ground every claim before writing it (§2G).
+- Codebase-ground every claim before writing it (§2G). A port also inventories the frozen
+  TS behavior surface (§2K) with a keep/redesign/omit/move class.
 - Cross-target impact: `tools/layercheck` evaluates `linux/amd64`, `linux/arm64`,
   `darwin/arm64` and `windows/amd64`. A plan that adds a platform file states which
   targets it changes.

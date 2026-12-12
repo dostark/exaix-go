@@ -9,7 +9,7 @@ scope: dev
 title: "Review a Go Phase Plan"
 description: Find gaps in a Go phase plan before implementation starts.
 short_summary: "Find gaps in a Go phase plan before implementation starts."
-version: "1.2.0"
+version: "1.3.0"
 topics: ["go", "workflow"]
 qwen_skill: review-phase-plan
 ---
@@ -48,6 +48,10 @@ Key points
   `port/inventory/` independently by capability before answering "does it exist". Verifying
   the plan's own citations can never reveal what it failed to cite. Flag 🟡 Feasibility or
   recommend cancellation or postponement when the value is already covered.
+
+- **Port-phase TS parity (Phase 2F)**: enumerate the frozen TypeScript behavior surface
+  independently and compare it to the plan's §2K inventory. A `keep` with no replaying test,
+  or a `redesign`/`omit` with no recorded decision, is a gap.
 
 - Phase 6 security is mandatory for input, path, secrets, subprocess, cgo and network
   steps. Findings are 🔒 and rank above 🟡.
@@ -133,6 +137,16 @@ Do / Don't
 - ✅ Survey package conventions before accepting a pattern choice.
 
 - ✅ Trace every prose behavioral claim to a named Go test.
+
+- ✅ Run Phase 2F on every Go port plan: read the frozen TS reference and enumerate its
+  behaviors, not only the modules the plan cites.
+
+- ✅ Flag a TS behavior the plan omits or silently redesigns. The Go layer and security
+  differences are not a reason to drop behavior without a decision.
+
+- ❌ Accept a plan whose §2K inventory is only a module list or only the plan's cited symbols.
+
+- ❌ Treat "the plan says it is out of scope" as evidence without a recorded user decision.
 
 - ✅ Check the decision record, terminology and ADR threshold before calling a plan ready.
 
@@ -256,6 +270,7 @@ may run as its own agent with the plan, its checklist and the repository.
 
 1. Integration trace: Phases 2A, 2B, 2C, 3 and 8.
 1. Failure modes: Phase 2E.
+1. TS parity: Phase 2F.
 1. Security: Phase 6.
 1. Then Phases 2, 2D, 4, 4A, 5 and 7, the Phase 9 classification and the Phase 9A score.
 
@@ -471,6 +486,27 @@ planned test is a 🟡 Feasibility gap when the behavior is undecided and a 🟠
 only the test is missing. A category that does not apply to an outcome says why in one line.
 #review-phase-code Phase 1b runs the same matrix against the code.
 
+### Phase 2F — TS Parity Audit (port phases)
+
+For a Go port, the TypeScript implementation at the frozen reference commit is the behavior
+source. Verify the plan's §2K inventory independently; do not trust the plan's citation list.
+
+1. **Read the frozen TS commit** named in Sources. Enumerate the observable behavior surface
+   of the ported area: input → output, persistence path and JSON shape, event payloads,
+   config defaults and reload, prompt context, provider request/response and replay fields,
+   error categories, path normalization and CLI output.
+1. **Classify and compare.** For each behavior, assign `keep`, `redesign`, `omit` or `move`
+   and compare with the plan's §2K row and Go step.
+1. **Flag parity gaps.** A `keep` with no named recorded case or Go test; a `redesign` or
+   `omit` with no Requirement Cost row and user decision; a behavior with no row at all; a
+   row that cites a TS module but not a behavior.
+1. **Distinguish the categories.** A TS residual that the Go port deliberately hardens is a
+   recorded `redesign`, not a parity gap. A Go-only architecture gap (wiring, type, error
+   kind) is handled by the Go grounding and reachability phases, not this one.
+1. **Do not require TS structure.** The audit is behavioral parity with recorded
+   divergences. The Go layers, RE2, portal-relative paths and hard-link checks are
+   deliberate redesigns.
+
 ```markdown
 ## Falsification Matrix
 
@@ -563,7 +599,9 @@ For every step affecting the parse → schema → layer → command pipeline:
 
 A behavior change with no conformance or parser case is 🟠 Testing. A published generation
 edit is 🔴 Critical. `make inventory` accepts planned evidence; `make inventory-close`
-requires verified evidence. A plan that claims closure on planned evidence is 🟡.
+requires verified evidence. A plan that claims closure on planned evidence is 🟡. A `keep`
+behavior in the §2K inventory needs a recorded case or a Go test; a `keep` with neither is
+🟠 Testing.
 
 ### Phase 6 — Security Feasibility
 
@@ -644,7 +682,9 @@ is required.
 | 🟠 Testing     | Missing or under-specified test                                       |
 | 🔵 Conceptual  | Minor ambiguity or style — low risk, clarify                          |
 
-Reachability → 🟡 by default, 🔴 when a runtime criterion has no wiring path. An open 🔴
+Reachability → 🟡 by default, 🔴 when a runtime criterion has no wiring path. A port parity
+gap (a `keep` with no replaying test, or a `redesign`/`omit` with no recorded decision) is
+🟡 Feasibility; a kept behavior that crosses a security boundary is 🔒 or 🔴. An open 🔴
 blocks `✅ READY TO IMPLEMENT`. A Resolution that defers the decision to implementation time
 ("choose (a) or (b)", "to be defined") does NOT close a 🔴/🔒 — mark the action
 `⏳ DEFERRED-TO-IMPLEMENTATION`, keep `⚠️ GAPS FOUND` until the decision is made in text, or
@@ -776,7 +816,7 @@ is not closed.
 
 ## Output format
 
-1. Chat summary: gaps by severity, in-place fixes, implementable verdict.
+1. Chat summary: gaps by severity, in-place fixes, TS parity result, implementable verdict.
 1. Readiness scorecard: `R`, the five parts with their counts, the decision rule result and
    each part below its floor.
 1. Gap summary table.
