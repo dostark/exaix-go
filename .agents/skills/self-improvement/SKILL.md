@@ -9,7 +9,7 @@ scope: dev
 title: "Improve Go Agent Guidance"
 description: Patch Go instructions when a repeated task exposes a guidance gap.
 short_summary: "Patch Go instructions when a repeated task exposes a guidance gap."
-version: "1.1.0"
+version: "1.2.0"
 topics: ["go", "workflow"]
 qwen_skill: self-improvement
 ---
@@ -34,6 +34,11 @@ Key points
 - Validate each proposal against the existing skill and document text before reporting it.
   A finding already covered by an instruction is an execution miss, not a proposal: mark it
   REJECTED and cite the rule instead of adding a duplicate patch.
+- The retro runs in two passes: propose, then patch. First present every finding with its
+  proposed fix. A finding marked **DECISION** waits for the owner; the second pass patches
+  the rest. When the owner asks for proposals only, stop after the first pass.
+- Any correction the owner makes during the retro is a finding against this skill. Give it
+  PATCHED, DEFERRED or REJECTED like every other finding.
 - This repository is pure Go. Never add Deno, TypeScript, npm or `.copilot/` guidance here.
   The parent owns that toolchain and its documentation tree.
 - Keep parent public documents free of stealth-repository references. The Go port and this
@@ -46,8 +51,10 @@ Canonical prompt (short):
   proceed with the primary task."
 - Retro (terminal, phase loop): "Run the self-improvement-retro for phase-NN: review the
   loop we just ran (plan → review-phase-plan → remediate-plan-gaps → next-steps →
-  review-phase-code → remediate-code-gaps), answer the four retro questions from session
-  evidence, list every gap the loop revealed, patch the smallest fix for each, add a Go
+  review-phase-code → remediate-code-gaps), compare R with O and group the escaped gaps by
+  class, answer the four retro questions from session evidence, list every gap the loop
+  revealed, present the proposals and ask the owner on each DECISION finding, patch the
+  smallest fix for each, add a Go
   test where friction recurred, validate the guidance, and write the Retrospective into
   the phase doc."
 ````
@@ -110,6 +117,21 @@ Position in the loop — this skill is the terminal step:
      commit, gate failure, re-read and "I had to figure this out" moment.
    - `git log` for the phase in each repository: the parent, `exaix-dev-docs` and
      `exaix-go`. Compare what happened with what the plan predicted.
+   - The Readiness score (R) from the plan review and the Outcome score (O) from the
+     Closing Review, as the planning quality metric note defines them
+     (`exaix-dev-docs/dev/Exaix_Phase_Planning_Quality_Metric.md`, parent checkout).
+
+   Find the systemic causes before you list the session friction:
+   - Compare R with O. A high R with a low O means the plan review scored parts that did not
+     predict the outcome. Name the part that over-scored, and record the pair as a
+     calibration point in the metric note.
+   - Group the escaped gaps by class (contract, failure mode, test double, documentation,
+     gate cost) and by their `Missed by` column. Two or more escapes in one class are one
+     process finding, not separate glitches.
+   - Search the Retrospectives of earlier phases for the same class. A class that recurs
+     names the process step that lets it through.
+   - Ask "which process step let this class through?" before "what went wrong in this
+     step?". Report these process findings first, then the friction from step 2.
 
 2. **Answer the four retro questions (mandatory — one honest answer each)**
    - **Q1 — Session issues**: What slowed this session — failed tool calls, blocked or
@@ -148,13 +170,29 @@ Position in the loop — this skill is the terminal step:
      add a focused Go test where the repository can enforce the rule, or extend
      `tools/agentsdoc` with a Go test for the new check. A prose-only rule stays prose and
      says so in the Retrospective.
-   - **Process-level gap** → note it in the phase document's Retrospective section with a
-     pointer to the patch.
+   - **Tooling or infrastructure defect** (a slow or missing gate, a commit script that
+     cannot recover, a costly test harness) → a code change, test-first, as its own step on
+     the phase branch. Keep its Retrospective row PENDING until the change lands, then mark
+     it PATCHED with the commit.
+   - **Process-level gap with no file to patch** → note it in the phase document's
+     Retrospective section, with the owner who decides it.
+   - **Which tree to patch.** A finding about the phase loop (plan, review, remediation,
+     next-steps, commit, retro) patches the skill in both trees: `.agents/skills/` here and
+     the parent's `.copilot/skills/`. A toolchain finding patches only the tree that owns
+     the toolchain: Go tooling here, Deno tooling in the parent.
+   - **A fix states its measure.** A fix that targets time, cost or an escape rate names the
+     number it should move, and its Retrospective row records the number before and after.
+   - **DECISION**: a fix that adds work to every later phase, or that has real alternatives,
+     is the owner's choice. Ask with the options and the cost of each (the parent's
+     brainstorm skill structures this). Record the choice and its date in a Decisions
+     section of the metric note, then patch. Do not patch a DECISION finding before the
+     owner answers.
    - **Escaped gap with `Missed by: no check`** (the Post-Gap Gap Summary) → a mandatory
      patch: add the missing check to the review skill phase that owns the area. It cannot
      be DEFERRED or REJECTED.
    - Each finding gets one of: **PATCHED** (with the diff), **DEFERRED** (with reason and
-     owner), or **REJECTED** (with rationale). No finding dies silently.
+     owner), **REJECTED** (with rationale), **DECISION** (waiting for the owner) or
+     **PENDING** (a code step that has not landed). No finding dies silently.
 
 4. **Patch, validate, then write the Retrospective**
    - Apply the smallest patch per finding, following the Doc Patch Loop below.
@@ -295,8 +333,12 @@ Do / Don't
 - ✅ Do validate each proposal against the existing skill and document text. An
   already-documented rule is an execution miss, not a proposal.
 - ✅ Do answer all four retro questions from session evidence.
-- ✅ Do route every retro finding to PATCHED, DEFERRED or REJECTED. Findings without a
-  disposition are noise.
+- ✅ Do route every retro finding to PATCHED, DEFERRED, REJECTED, DECISION or PENDING.
+  Findings without a disposition are noise.
+- ✅ Do compare R with O and group the escaped gaps by class before you list session
+  friction.
+- ✅ Do ask the owner before you patch a DECISION finding.
+- ✅ Do treat an owner correction during the retro as a finding against this skill.
 - ✅ Do remember that `.claude` and `.cursor` are symlinks to `.agents`, so one edit updates
   every mirror. Verify with `ls -la .`.
 - ✅ Do keep general skills general. A phase or domain detail belongs in the owning
@@ -308,6 +350,7 @@ Do / Don't
 - ❌ Don't declare a retro complete on a summary alone. A retro with zero patches must say
   why every finding was REJECTED or DEFERRED.
 - ❌ Don't propose a new rule before proving the corpus does not already state it.
+- ❌ Don't route a tooling defect to a Retrospective note. Fix it as a code step.
 - ❌ Don't copy parent toolchain guidance into this repository: no Deno, TypeScript, npm or
   `.copilot/` content.
 - ❌ Don't trust a phase document's top-line status before checking the step markers.
@@ -337,6 +380,15 @@ Do / Don't
     not say that `make check` rejects an unstaged tracked change.
   - Patch: move both rules into the commit skill's Key points and Do/Don't list, validate
     with `tools/agentsdoc`, and append the Retrospective section to the phase document.
+
+- **Example: Systemic finding**
+  - Evidence: the plan review scored R = 100, and the Closing Review scored O = 66.7. All six
+    plan-origin escapes were failure modes that no readiness part scored.
+  - Wrong first answer: six separate fixes, one per escape. The owner asked for general gaps.
+  - Finding: the readiness score has no failure-mode part. Marked DECISION because it adds
+    work to every later plan.
+  - Owner decision: a Falsification Matrix and a new readiness part F, written to the
+    Decisions section of the metric note with the date; both skill trees patched.
 
 - **Example: Phase-document status audit**
   - Task: "Update the status of every phase that is actually complete."
