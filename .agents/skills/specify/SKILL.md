@@ -8,7 +8,7 @@ scope: dev
 title: "Specify Go Work"
 description: Write a Specification, the pre-plan for one or more Go phases, with EARS criteria, decisions, risks and a sized phase list.
 short_summary: "Write a Specification ahead of the Go phases: problem, scope, decisions, EARS criteria with stable IDs, risks, requirement cost and a sized phase list. No steps and no code names."
-version: "1.0.0"
+version: "1.1.0"
 topics: ["go", "workflow", "requirements"]
 qwen_skill: specify
 ---
@@ -75,8 +75,8 @@ Workflow chain: #specify → #plan (at phase start) → #review-phase-plan → #
 - Rank the open decisions by their effect on the criteria, then by the cost of delay. Ask
   only about the top one.
 - For a consequential, hard-to-reverse decision, compare three or more options, including
-  do-nothing. Name the criteria before the recommendation, and record each option's failure
-  mode and reversal cost.
+  do-nothing. This repository has no brainstorm skill, so the comparison happens here. Name the
+  criteria before the recommendation, and record each option's failure mode and reversal cost.
 - On a changed answer, list each dependent decision, assumption and criterion as stale.
 - On "I don't know", offer the cheapest evidence step. Otherwise record
   `PENDING USER DECISION` with the affected criteria.
@@ -128,8 +128,11 @@ Stop when no open question can change the criteria, or each one is
 1. Phases: ID, title, depends_on, criteria IDs, size estimate.
 1. Open questions.
 
-The sections carry the fields of the factory's `schemas.Specification` and `schemas.Phase`:
-problem, scope, decisions, criterion IDs, ADR candidates, and the phase dependencies.
+Some sections map to fields of the factory's `schemas.Specification` and `schemas.Phase`:
+`spec_id`, problem, scope, the decision ledger, ADR candidates, criterion IDs, and each phase's
+ID and dependencies. The other frontmatter fields, risks, requirement cost, open questions, and
+each phase's title, criteria IDs and size are Markdown only. The factory has no field for them
+yet. In the factory, a revision names the digest of the revision it replaces, not its path.
 
 ### Where it lives
 
