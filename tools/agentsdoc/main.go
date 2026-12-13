@@ -22,6 +22,7 @@ const (
 
 func requiredSkills() []string {
 	return []string{
+		"specify",
 		"plan",
 		"review-phase-plan",
 		"next-steps",

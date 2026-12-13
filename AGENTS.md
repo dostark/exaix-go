@@ -27,6 +27,7 @@ messages. The Go meaning wins over the legacy meaning. Record each divergence th
 
 Read this file and the task skill before editing code. The skill chain mirrors the parent:
 
+- [Specify](.agents/skills/specify/SKILL.md)
 - [Plan](.agents/skills/plan/SKILL.md)
 - [Review phase plan](.agents/skills/review-phase-plan/SKILL.md)
 - [Next steps](.agents/skills/next-steps/SKILL.md)

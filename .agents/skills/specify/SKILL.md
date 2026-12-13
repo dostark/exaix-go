@@ -1,0 +1,151 @@
+---
+name: specify
+agent: general
+tools:
+  - read_file
+  - run_command
+scope: dev
+title: "Specify Go Work"
+description: Write a Specification, the pre-plan for one or more Go phases, with EARS criteria, decisions, risks and a sized phase list.
+short_summary: "Write a Specification ahead of the Go phases: problem, scope, decisions, EARS criteria with stable IDs, risks, requirement cost and a sized phase list. No steps and no code names."
+version: "1.0.0"
+topics: ["go", "workflow", "requirements"]
+qwen_skill: specify
+---
+
+```text
+Key points
+
+- A Specification is the pre-plan. It says what and why, never how.
+
+- It can be written phases ahead, so it names no symbol, signature, line, test name or step.
+  Code drifts before the phase starts. #plan names code at phase start.
+
+- The Specification lives in the private parent planning tree. Do not write it inside
+  exaix-go.
+
+- Evidence first. Read this repository, the reference implementation and the planning tree
+  before you ask the user.
+
+- Ask one question at a time, about the open decision with the largest effect on the
+  criteria. Give two or more answers, the criteria and one recommendation.
+
+- Every acceptance criterion is an EARS sentence with a stable ID that no revision reuses.
+
+- The phase list gives each phase depends_on, its criteria IDs and a size estimate. It has
+  no steps.
+
+- Write nothing before the user confirms the draft.
+
+Workflow chain: #specify → #plan (at phase start) → #review-phase-plan → #next-steps →
+#review-phase-code → #commit
+```
+
+## See also
+
+- [plan](../plan/SKILL.md) — writes each phase plan from the Specification
+- [review-phase-plan](../review-phase-plan/SKILL.md) — reviews the plan, and the
+  Specification for design only
+- [docs/factory-model.md](../../../docs/factory-model.md) — keep, redesign, omit, move
+- [docs/glossary.md](../../../docs/glossary.md) — the Go terms
+
+---
+
+## Instructions for Agent
+
+### 1. Read the evidence
+
+- Read the request, the phase registry of the parent planning tree, the existing
+  Specifications and the open Go phase plans. Report an open phase or Specification that already covers
+  the goal, and stop.
+- Read [AGENTS.md](../../../AGENTS.md), [docs/layout.md](../../../docs/layout.md) and
+  [docs/factory-model.md](../../../docs/factory-model.md). A port names the reference area
+  and its Factory class: keep, redesign, omit or move.
+- Record the source of each fact. Never ask for a fact you can read.
+
+### 2. Frame the problem
+
+- State the problem, who has it and the result they need.
+- State the do-nothing baseline.
+- Name the owner of the Specification.
+
+### 3. Interview
+
+- Keep a decision ledger: facts, decisions, assumptions and pending questions.
+- Rank the open decisions by their effect on the criteria, then by the cost of delay. Ask
+  only about the top one.
+- For a consequential, hard-to-reverse decision, compare three or more options, including
+  do-nothing. Name the criteria before the recommendation, and record each option's failure
+  mode and reversal cost.
+- On a changed answer, list each dependent decision, assumption and criterion as stale.
+- On "I don't know", offer the cheapest evidence step. Otherwise record
+  `PENDING USER DECISION` with the affected criteria.
+- Park new scope in Open questions. Do not reopen a settled decision without new evidence.
+
+### 4. Write the acceptance criteria
+
+- One EARS pattern per criterion:
+  - Ubiquitous: "The <system> shall <response>."
+  - Event: "When <trigger>, the <system> shall <response>."
+  - State: "While <state>, the <system> shall <response>."
+  - Unwanted behavior: "If <condition>, then the <system> shall <response>."
+  - Optional feature: "Where <feature>, the <system> shall <response>."
+- IDs are `AC-01`, `AC-02` and so on. Never reuse or renumber an ID.
+- Each criterion is a pass or fail check that a Go test or a Make target can decide.
+- A non-functional criterion names its quality: performance, compatibility, interaction,
+  reliability, security, portability or safety.
+
+### 5. Price the requirements
+
+For each requirement that needs a new module, tool, generated artifact or gate, record the
+standard-library or configuration-only alternative and what it gives up. A new module also
+needs a [dependency decision](../../../docs/dependencies.md) at plan time. Ask the owner to keep or drop a
+costly requirement.
+
+### 6. Split into phases
+
+- Split only when one phase is too large to review and verify.
+- For each phase: an ID, a title, depends_on, the criteria IDs it delivers, and a size
+  estimate of S, M or L with a short reason. Do not write steps.
+
+### 7. Stop and confirm
+
+Stop when no open question can change the criteria, or each one is
+`PENDING USER DECISION`. Show the draft, ask for explicit confirmation, then write the file.
+
+### Specification sections, in this order
+
+1. Frontmatter: `spec_id`, `title`, `status` (`DRAFT`, `ACCEPTED` or `SUPERSEDED`), `owner`,
+   `created`, `supersedes` (the path of the replaced revision, or `none`).
+1. Problem.
+1. Scope and exclusions.
+1. Decision ledger: ID, decision, reason, source, owner. Assumptions and pending items follow.
+1. ADR candidates: only consequential, hard-to-reverse tradeoffs.
+1. Acceptance criteria: ID, EARS sentence, quality, source decision.
+1. Risks: risk, effect, mitigation.
+1. Requirement cost: requirement, module or tool, configuration-only alternative, what it
+   gives up.
+1. Phases: ID, title, depends_on, criteria IDs, size estimate.
+1. Open questions.
+
+The sections carry the fields of the factory's `schemas.Specification` and `schemas.Phase`:
+problem, scope, decisions, criterion IDs, ADR candidates, and the phase dependencies.
+
+### Where it lives
+
+- `planning/specifications/<kebab-slug>.md` in the private parent planning tree.
+- A changed Specification is a new revision: set `supersedes` and keep the criteria IDs. A
+  phase plan written from an older revision is stale, and #plan writes it again.
+
+## Output format
+
+1. Evidence with a source per fact, and any overlap with open phases.
+1. Decision ledger and the ranked open decisions.
+1. One question at a time, with its answers, criteria and recommendation.
+1. The Specification draft in the ten sections above.
+1. The confirmation request, then the path of the written file in the parent planning tree.
+
+## Examples
+
+- "#specify the portal scope storage for the Go port"
+- "#specify a token budget for agent sessions, phases ahead"

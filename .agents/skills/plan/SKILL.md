@@ -9,7 +9,7 @@ scope: dev
 title: "Plan a Go Phase"
 description: Create a Go phase plan with TDD steps, layers, gates and conformance evidence.
 short_summary: "Create a Go phase plan with TDD steps, layers, gates and conformance evidence."
-version: "1.4.0"
+version: "1.5.0"
 topics: ["go", "workflow"]
 qwen_skill: plan
 ---
@@ -213,7 +213,8 @@ Prototypes & validation:
 - #review-phase-plan re-verifies the plan against the Go source (a second pass, not first
   discovery). #review-phase-code verifies the implementation against the plan.
 
-Workflow chain: #plan → #review-phase-plan → #next-steps → #review-phase-code → #commit
+Workflow chain: #specify (ahead, optional) → #plan → #review-phase-plan → #next-steps →
+#review-phase-code → #commit
 
 Parent handoff: the plan-step commit spans the parent, the private planning tree and this
 repository. Run the parent orchestrator from the parent checkout. Never commit this
@@ -238,6 +239,10 @@ Refine the goal into a formal planning document in the private parent planning t
 
 ### 0. Resolve decisions before drafting
 
+- Specification first. When the parent `planning/specifications/` holds a Specification
+  for the phase, read it before anything else. Take its scope, decisions and criteria IDs
+  as given. Each Success Criterion names the criteria IDs it proves. Reopen a decision only
+  with new evidence, and record it in the Specification as a new revision.
 Read the [glossary](../../../docs/glossary.md), the relevant accepted decisions and the user's recorded choices.
 Use established meanings in the plan and its acceptance criteria. If a term has multiple
 meanings, use a concrete scenario to establish which meaning affects the required result.
