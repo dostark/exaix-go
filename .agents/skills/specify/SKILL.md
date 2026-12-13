@@ -8,7 +8,7 @@ scope: dev
 title: "Specify Go Work"
 description: Write a Specification, the pre-plan for one or more Go phases, with EARS criteria, decisions, risks and a sized phase list.
 short_summary: "Write a Specification ahead of the Go phases: problem, scope, decisions, EARS criteria with stable IDs, risks, requirement cost and a sized phase list. No steps and no code names."
-version: "1.3.0"
+version: "1.4.0"
 topics: ["go", "workflow", "requirements"]
 qwen_skill: specify
 ---
@@ -100,19 +100,23 @@ Workflow chain: #specify → #plan (at phase start) → #review-phase-plan → #
 
 ### 5. Name the formal components
 
-Do this step only when the owner asks for formal components.
+Do this step when the criteria touch a component of one of three kinds: a state machine, a
+security or authorization rule, or decision logic that other components trust.
 
-- List each component that needs a proof: a state machine, a security or authorization rule, or
-  decision logic that other components trust. Give each a name, its kind and the criteria IDs it
-  must prove. Ask the owner to confirm the list.
-- For each component, write a Dafny model. Put the state or data in datatypes and each criterion
-  in a predicate. A state machine also gets its initial predicate, its next-state relation and
-  its invariants. Mark the model functions `ghost`.
+- List each such component. Record a decision for each: formal, with the criteria IDs that its
+  proofs must cover, or tests only, with a reason. Ask the owner to confirm the list. The owner
+  or the Specification reviewer can change a decision; the change is a new revision.
+- For each formal component, write a Dafny model in `<component>.dfy`, in a module named
+  `<Component>Model`. Put the state or data in datatypes. A state machine gets its initial
+  predicate `Init` and its next-state relation `Next`. Mark the model functions `ghost`.
 - The model states what, never how. It names no Go symbol, file or test.
-- Prove the model's own lemmas: each invariant holds at the start and after each step, and one
-  witness meets all criteria together.
-- Run `dafny verify` without `--allow-warnings`, then `dafny audit`. Stop on any warning or audit
-  finding.
+- Prove each criterion as a lemma over `Init` and `Next`, or as an invariant that `Init` sets up
+  and every `Next` step keeps. Add one witness lemma: a state that meets every state criterion.
+  The witness shows only that the criteria are not vacuous.
+- Use Dafny 4.11.0 from the pinned toolchain image. Run `dafny verify` without
+  `--allow-warnings`, then `dafny audit`. `dafny audit` exits 0 even when it reports a finding,
+  so read its report. Stop on any warning or audit finding: a model has no approved finding. Do
+  not use `expect`.
 
 ### 6. Price the requirements
 
@@ -148,7 +152,9 @@ The status stays `DRAFT` while a criterion depends on a `PENDING USER DECISION`.
 1. Requirement cost: requirement, module or tool, configuration-only alternative, what it
    gives up.
 1. Phases: ID, title, depends_on, criteria IDs, size estimate.
-1. Formal components, only when the owner asks for them: name, kind, criteria IDs, model file.
+1. Formal components: each component of the three kinds, its kind, its decision (formal with
+   criteria IDs, or tests only with a reason) and, when formal, its model file path relative to
+   the models folder.
 1. Open questions.
 
 Some sections map to fields of the factory's `schemas.Specification` and `schemas.Phase`:
@@ -163,11 +169,15 @@ yet. In the factory, a revision names the digest of the revision it replaces, no
 - `planning/specifications/<kebab-slug>-r<N>.md` in the private parent planning tree. `N` is
   the revision, from 1. Each revision is its own file.
 - The Dafny models of revision N live in `planning/specifications/<kebab-slug>-r<N>-formal/`, one
-  file per component. They belong to the revision. Do not edit them after it is `ACCEPTED`.
+  `<component>.dfy` file per formal component. They belong to the revision and are frozen with it:
+  a change is a new revision with a new folder.
+- The revision digest is the SHA-256 of the sorted `sha256sum` lines of the revision file and
+  every file of its models folder, with paths relative to the specifications folder.
 - Do not edit an `ACCEPTED` revision. To change it, write revision N+1 as a new file with the
   same `spec_id`, set `supersedes` to the path of revision N, and keep the criteria IDs.
 - When the owner accepts revision N+1, set revision N to `SUPERSEDED` and change nothing else.
-- The accepted head of a `spec_id` is its one `ACCEPTED` revision. #plan pins it.
+- The accepted head of a `spec_id` is its one `ACCEPTED` revision. #plan pins its `spec_id`,
+  its revision digest and the phase.
 - A phase plan written from an older revision is stale, and #plan writes it again.
 
 ## Output format
