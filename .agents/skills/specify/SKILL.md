@@ -8,7 +8,7 @@ scope: dev
 title: "Specify Go Work"
 description: Write a Specification, the pre-plan for one or more Go phases, with EARS criteria, decisions, risks and a sized phase list.
 short_summary: "Write a Specification ahead of the Go phases: problem, scope, decisions, EARS criteria with stable IDs, risks, requirement cost and a sized phase list. No steps and no code names."
-version: "1.1.0"
+version: "1.2.0"
 topics: ["go", "workflow", "requirements"]
 qwen_skill: specify
 ---
@@ -30,7 +30,8 @@ Key points
 - Ask one question at a time, about the open decision with the largest effect on the
   criteria. Give two or more answers, the criteria and one recommendation.
 
-- Every acceptance criterion is an EARS sentence with a stable ID that no revision reuses.
+- Every acceptance criterion is an EARS sentence with a stable ID. The same criterion keeps
+  its ID in every revision, and a retired ID never names another criterion.
 
 - The phase list gives each phase depends_on, its criteria IDs and a size estimate. It has
   no steps.
@@ -57,7 +58,8 @@ Workflow chain: #specify → #plan (at phase start) → #review-phase-plan → #
 
 - Read the request, the phase registry of the parent planning tree, the existing
   Specifications and the open Go phase plans. Report an open phase or Specification that already covers
-  the goal, and stop.
+  the goal, and stop. A change to an existing Specification is a revision, not a duplicate
+  (see Where it lives).
 - Read [AGENTS.md](../../../AGENTS.md), [docs/layout.md](../../../docs/layout.md) and
   [docs/factory-model.md](../../../docs/factory-model.md). A port names the reference area
   and its Factory class: keep, redesign, omit or move.
@@ -90,7 +92,8 @@ Workflow chain: #specify → #plan (at phase start) → #review-phase-plan → #
   - State: "While <state>, the <system> shall <response>."
   - Unwanted behavior: "If <condition>, then the <system> shall <response>."
   - Optional feature: "Where <feature>, the <system> shall <response>."
-- IDs are `AC-01`, `AC-02` and so on. Never reuse or renumber an ID.
+- IDs are `AC-01`, `AC-02` and so on. The same criterion keeps its ID in every revision.
+  Never give a retired ID to another criterion.
 - Each criterion is a pass or fail check that a Go test or a Make target can decide.
 - A non-functional criterion names its quality: performance, compatibility, interaction,
   reliability, security, portability or safety.
@@ -112,11 +115,14 @@ costly requirement.
 
 Stop when no open question can change the criteria, or each one is
 `PENDING USER DECISION`. Show the draft, ask for explicit confirmation, then write the file.
+The status stays `DRAFT` while a criterion depends on a `PENDING USER DECISION`. Set
+`ACCEPTED` only when the owner accepts the revision.
 
 ### Specification sections, in this order
 
-1. Frontmatter: `spec_id`, `title`, `status` (`DRAFT`, `ACCEPTED` or `SUPERSEDED`), `owner`,
-   `created`, `supersedes` (the path of the replaced revision, or `none`).
+1. Frontmatter: `spec_id`, `revision`, `title`, `status` (`DRAFT`, `ACCEPTED` or
+   `SUPERSEDED`), `owner`, `created`, `supersedes` (the path of the replaced revision file, or
+   `none`).
 1. Problem.
 1. Scope and exclusions.
 1. Decision ledger: ID, decision, reason, source, owner. Assumptions and pending items follow.
@@ -136,9 +142,13 @@ yet. In the factory, a revision names the digest of the revision it replaces, no
 
 ### Where it lives
 
-- `planning/specifications/<kebab-slug>.md` in the private parent planning tree.
-- A changed Specification is a new revision: set `supersedes` and keep the criteria IDs. A
-  phase plan written from an older revision is stale, and #plan writes it again.
+- `planning/specifications/<kebab-slug>-r<N>.md` in the private parent planning tree. `N` is
+  the revision, from 1. Each revision is its own file.
+- Do not edit an `ACCEPTED` revision. To change it, write revision N+1 as a new file with the
+  same `spec_id`, set `supersedes` to the path of revision N, and keep the criteria IDs.
+- When the owner accepts revision N+1, set revision N to `SUPERSEDED` and change nothing else.
+- The accepted head of a `spec_id` is its one `ACCEPTED` revision. #plan pins it.
+- A phase plan written from an older revision is stale, and #plan writes it again.
 
 ## Output format
 
