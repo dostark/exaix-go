@@ -8,7 +8,7 @@ scope: dev
 title: "Specify Go Work"
 description: Write a Specification, the pre-plan for one or more Go phases, with EARS criteria, decisions, risks and a sized phase list.
 short_summary: "Write a Specification ahead of the Go phases: problem, scope, decisions, EARS criteria with stable IDs, risks, requirement cost and a sized phase list. No steps and no code names."
-version: "1.2.0"
+version: "1.3.0"
 topics: ["go", "workflow", "requirements"]
 qwen_skill: specify
 ---
@@ -98,20 +98,36 @@ Workflow chain: #specify → #plan (at phase start) → #review-phase-plan → #
 - A non-functional criterion names its quality: performance, compatibility, interaction,
   reliability, security, portability or safety.
 
-### 5. Price the requirements
+### 5. Name the formal components
+
+Do this step only when the owner asks for formal components.
+
+- List each component that needs a proof: a state machine, a security or authorization rule, or
+  decision logic that other components trust. Give each a name, its kind and the criteria IDs it
+  must prove. Ask the owner to confirm the list.
+- For each component, write a Dafny model. Put the state or data in datatypes and each criterion
+  in a predicate. A state machine also gets its initial predicate, its next-state relation and
+  its invariants. Mark the model functions `ghost`.
+- The model states what, never how. It names no Go symbol, file or test.
+- Prove the model's own lemmas: each invariant holds at the start and after each step, and one
+  witness meets all criteria together.
+- Run `dafny verify` without `--allow-warnings`, then `dafny audit`. Stop on any warning or audit
+  finding.
+
+### 6. Price the requirements
 
 For each requirement that needs a new module, tool, generated artifact or gate, record the
 standard-library or configuration-only alternative and what it gives up. A new module also
 needs a [dependency decision](../../../docs/dependencies.md) at plan time. Ask the owner to keep or drop a
 costly requirement.
 
-### 6. Split into phases
+### 7. Split into phases
 
 - Split only when one phase is too large to review and verify.
 - For each phase: an ID, a title, depends_on, the criteria IDs it delivers, and a size
   estimate of S, M or L with a short reason. Do not write steps.
 
-### 7. Stop and confirm
+### 8. Stop and confirm
 
 Stop when no open question can change the criteria, or each one is
 `PENDING USER DECISION`. Show the draft, ask for explicit confirmation, then write the file.
@@ -132,18 +148,22 @@ The status stays `DRAFT` while a criterion depends on a `PENDING USER DECISION`.
 1. Requirement cost: requirement, module or tool, configuration-only alternative, what it
    gives up.
 1. Phases: ID, title, depends_on, criteria IDs, size estimate.
+1. Formal components, only when the owner asks for them: name, kind, criteria IDs, model file.
 1. Open questions.
 
 Some sections map to fields of the factory's `schemas.Specification` and `schemas.Phase`:
 `spec_id`, problem, scope, the decision ledger, ADR candidates, criterion IDs, and each phase's
 ID and dependencies. The other frontmatter fields, risks, requirement cost, open questions, and
-each phase's title, criteria IDs and size are Markdown only. The factory has no field for them
+each phase's title, criteria IDs and size are Markdown only. The formal components are Markdown
+and Dafny files only. The factory has no field for them
 yet. In the factory, a revision names the digest of the revision it replaces, not its path.
 
 ### Where it lives
 
 - `planning/specifications/<kebab-slug>-r<N>.md` in the private parent planning tree. `N` is
   the revision, from 1. Each revision is its own file.
+- The Dafny models of revision N live in `planning/specifications/<kebab-slug>-r<N>-formal/`, one
+  file per component. They belong to the revision. Do not edit them after it is `ACCEPTED`.
 - Do not edit an `ACCEPTED` revision. To change it, write revision N+1 as a new file with the
   same `spec_id`, set `supersedes` to the path of revision N, and keep the criteria IDs.
 - When the owner accepts revision N+1, set revision N to `SUPERSEDED` and change nothing else.
@@ -155,7 +175,7 @@ yet. In the factory, a revision names the digest of the revision it replaces, no
 1. Evidence with a source per fact, and any overlap with open phases.
 1. Decision ledger and the ranked open decisions.
 1. One question at a time, with its answers, criteria and recommendation.
-1. The Specification draft in the ten sections above.
+1. The Specification draft in the sections above, and the verified Dafny models.
 1. The confirmation request, then the path of the written file in the parent planning tree.
 
 ## Examples
