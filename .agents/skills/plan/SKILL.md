@@ -243,6 +243,7 @@ Refine the goal into a formal planning document in the private parent planning t
   for the phase, read it before anything else. Take its scope, decisions and criteria IDs
   as given. Each Success Criterion names the criteria IDs it proves. Reopen a decision only
   with new evidence, and record it in the Specification as a new revision.
+
 Read the [glossary](../../../docs/glossary.md), the relevant accepted decisions and the user's recorded choices.
 Use established meanings in the plan and its acceptance criteria. If a term has multiple
 meanings, use a concrete scenario to establish which meaning affects the required result.
