@@ -120,9 +120,9 @@ func TestDecodeString(t *testing.T) {
 	}
 }
 
-const memberSource = `class Outside { }
+const memberSource = `class {:attr} Outside { }
 module M {
-  class K extends T {
+  class {:attr} K extends T {
     static lemma L()
       ensures false
   }
@@ -132,6 +132,7 @@ module M {
   method Top()
 }
 lemma Loose()
+import opened Lib
 `
 
 func TestParseFileReadsMemberBlocks(t *testing.T) {
@@ -144,7 +145,7 @@ func TestParseFileReadsMemberBlocks(t *testing.T) {
 	if want := []string{"M.K.L", "M.D.F", "M.Top", "Loose"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("declarations = %v, want %v", got, want)
 	}
-	if want := []int{1, 12}; !reflect.DeepEqual(f.outside, want) {
+	if want := []int{1, 12, 13}; !reflect.DeepEqual(f.outside, want) {
 		t.Fatalf("outside = %v, want %v", f.outside, want)
 	}
 	if d := f.declAt(4, 18, "L"); d == nil || d.qualified() != "M.K.L" {

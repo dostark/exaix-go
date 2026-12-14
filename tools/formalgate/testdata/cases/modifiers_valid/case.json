@@ -1,0 +1,4 @@
+{
+  "description": "Opaque function, twostate lemma and least and greatest predicates with bodies.",
+  "want": ["lock"]
+}

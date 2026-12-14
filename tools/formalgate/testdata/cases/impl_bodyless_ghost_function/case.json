@@ -1,0 +1,4 @@
+{
+  "description": "A ghost function with no body and no ensures clause in the refining module. It is uninterpreted and adds no axiom, and its proofs cannot use a meaning for it.",
+  "want": []
+}

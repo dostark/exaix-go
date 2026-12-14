@@ -1,0 +1,4 @@
+{
+  "description": "A comment outside every module is valid; the default module stays empty.",
+  "want": []
+}

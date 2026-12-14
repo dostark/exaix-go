@@ -1,0 +1,6 @@
+{
+  "description": "A ghost function with no body and no ensures clause in the model module. It is uninterpreted and adds no axiom, so only the lock changes: the body rule covers the abstract module.",
+  "want": [
+    "lock"
+  ]
+}

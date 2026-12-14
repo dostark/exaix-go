@@ -199,13 +199,14 @@ type itemState struct {
 
 // item parses one declaration, or skips one token that starts none.
 func (p *parser) item(parent *module, inBlock bool, state *itemState) {
+	name, next, isType := p.typeName()
 	switch word := p.at(0); {
-	case p.startsType():
-		state.owner = string(p.at(1))
+	case isType:
+		state.owner = name
 		if parent == nil && !inBlock {
 			p.file.outside = append(p.file.outside, p.toks[p.i].line)
 		}
-		p.i += 2
+		p.i = next
 	case word == attributeOpen:
 		p.skipBalanced()
 	case word == kwAbstract:
@@ -230,9 +231,20 @@ func (p *parser) item(parent *module, inBlock bool, state *itemState) {
 	}
 }
 
-// startsType reports whether the next tokens declare a named class, trait or datatype.
-func (p *parser) startsType() bool {
-	return ownerWords()[p.at(0)] && p.i+1 < len(p.toks) && p.toks[p.i+1].kind == kindIdent
+// typeName returns the name of the class, trait or datatype that the next tokens declare, past
+// the attributes between the keyword and the name, and the index of the token after the name.
+func (p *parser) typeName() (name string, next int, ok bool) {
+	if !ownerWords()[p.at(0)] {
+		return "", 0, false
+	}
+	start := p.i
+	defer func() { p.i = start }()
+	p.i++
+	p.skipAttributes()
+	if p.done() || p.toks[p.i].kind != kindIdent {
+		return "", 0, false
+	}
+	return string(p.at(0)), p.i + 1, true
 }
 
 // include records an include directive and its decoded path.
@@ -297,9 +309,11 @@ func (p *parser) importDecl(parent *module) {
 		p.i++
 		target = p.dotted()
 	}
-	if parent != nil {
-		parent.imports = append(parent.imports, importRef{target: target, line: line})
+	if parent == nil {
+		p.file.outside = append(p.file.outside, line)
+		return
 	}
+	parent.imports = append(parent.imports, importRef{target: target, line: line})
 }
 
 // callable parses a method, lemma, function, predicate or constructor.

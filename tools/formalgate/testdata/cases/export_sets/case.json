@@ -1,0 +1,4 @@
+{
+  "description": "An export set with reveals and provides clauses in the abstract module.",
+  "want": ["lock"]
+}

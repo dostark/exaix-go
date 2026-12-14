@@ -1,0 +1,4 @@
+{
+  "description": "A bodyless iterator in the abstract module: only methods may be bodyless.",
+  "want": ["abstract-body", "audit", "lock"]
+}

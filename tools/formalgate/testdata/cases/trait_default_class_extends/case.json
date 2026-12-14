@@ -1,0 +1,4 @@
+{
+  "description": "A trait method with a default body and its witness, and a class extending the trait.",
+  "want": ["lock"]
+}

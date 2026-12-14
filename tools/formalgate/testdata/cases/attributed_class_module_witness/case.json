@@ -1,0 +1,4 @@
+{
+  "description": "An attributed class method uses a module-level precondition predicate and witness, not the type's own.",
+  "want": ["lock", "witness", "witness-proof"]
+}

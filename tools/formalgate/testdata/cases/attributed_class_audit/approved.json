@@ -1,0 +1,14 @@
+[
+  {
+    "file": "runlifecycle_impl.dfy",
+    "declaration": "RunLifecycleImpl.A.M",
+    "kind": "Declaration has explicit `{:axiom}` attribute.",
+    "reason": "class A axiom"
+  },
+  {
+    "file": "runlifecycle_impl.dfy",
+    "declaration": "RunLifecycleImpl.B.M",
+    "kind": "Declaration has explicit `{:axiom}` attribute.",
+    "reason": "class B axiom"
+  }
+]

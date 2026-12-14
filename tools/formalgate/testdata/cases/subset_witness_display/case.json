@@ -1,0 +1,4 @@
+{
+  "description": "A subset type whose witness is a set display: the rebraces are not a member block.",
+  "want": ["lock"]
+}

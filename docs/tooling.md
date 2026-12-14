@@ -790,7 +790,7 @@ The folder holds a model module `<C>Model` with no include and no import, and an
 `<C>Impl` is optional. The `check` command applies these rules:
 
 - The folder holds only regular `.dfy` files. A symlink, a project file or another file fails.
-  Every declaration is inside a module: the default module is empty.
+  Every declaration and every import is inside a module: the default module is empty.
 - Every include stays in the folder. The include path is the value of the string, plain or
   verbatim (`@"..."`), with its escapes decoded. The model file includes and imports nothing. The file of
   the abstract module includes only the model file, and the abstract module imports only
@@ -801,8 +801,11 @@ The folder holds a model module `<C>Model` with no include and no import, and an
   attribute matches with any space after `{:`.
 - In the abstract module only methods have no body. Every predicate, function, lemma and
   constant has a body or a value, and no type is opaque. The rule covers the modules nested in
-  the abstract module and the members of its classes, traits and datatypes: Dafny reports
-  nothing for a bodyless lemma there.
+  the abstract module and the members of its classes, traits and datatypes, also when an
+  attribute stands before the type's name: Dafny reports nothing for a bodyless lemma there. The
+  rule does not cover the model or the refining module. There Dafny warns on a bodyless lemma and
+  on a bodyless declaration with an ensures clause, and a bodyless function with neither is
+  uninterpreted: it adds no axiom.
 - The requires clause of each method `<M>` is one call of the predicate `<M>Pre`, in any number
   of parentheses. The lemma `<M>Witness` has no parameters, no requires clause, one ensures
   clause that is one call of `<M>Pre`, and a body. The rule covers every method in the abstract

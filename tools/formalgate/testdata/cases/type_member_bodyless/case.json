@@ -1,0 +1,4 @@
+{
+  "description": "An abstract type of the abstract module has a bodyless lemma in its member block.",
+  "want": ["lock", "abstract-body"]
+}

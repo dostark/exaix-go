@@ -1,0 +1,6 @@
+{
+  "description": "An import outside every module, in a file of its own: the default module is empty.",
+  "want": [
+    "structure"
+  ]
+}

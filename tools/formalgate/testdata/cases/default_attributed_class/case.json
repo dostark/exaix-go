@@ -1,0 +1,4 @@
+{
+  "description": "An attributed class outside every module: the default module is empty.",
+  "want": ["structure"]
+}

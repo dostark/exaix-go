@@ -1,0 +1,4 @@
+{
+  "description": "A datatype member block with a constant that has a value.",
+  "want": ["lock"]
+}

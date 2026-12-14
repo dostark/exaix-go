@@ -1,0 +1,4 @@
+{
+  "description": "A function with a by method body in the abstract module.",
+  "want": ["lock"]
+}

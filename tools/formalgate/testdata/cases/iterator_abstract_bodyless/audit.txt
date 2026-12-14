@@ -1,0 +1,6 @@
+runlifecycle_contracts.dfy(19,11): Warning: _ctor: Declaration has explicit `{:axiom}` attribute. Possible mitigation: Provide a proof or test.
+runlifecycle_contracts.dfy(19,11): Warning: Valid: Declaration has explicit `{:axiom}` attribute. Possible mitigation: Provide a proof or test.
+runlifecycle_contracts.dfy(19,11): Warning: MoveNext: Declaration has explicit `{:axiom}` attribute. Possible mitigation: Provide a proof or test.
+Dafny auditor completed with 3 findings
+
+Dafny program verifier did not attempt verification
