@@ -790,9 +790,13 @@ The folder holds a model module `<C>Model` with no include and no import, and an
 `<C>Impl` is optional. The `check` command applies these rules:
 
 - The folder holds only regular `.dfy` files. A symlink, a project file or another file fails.
-- Every include stays in the folder.
+- Every include stays in the folder. The model file includes and imports nothing. The file of
+  the abstract module includes only the model file, and the abstract module imports only
+  `<C>Model`. Every file of the folder is on the command line, so an import alone reaches a
+  module of any of them.
 - No file uses `expect`, `print`, the `{:extern}`, `{:print}` or `{:main}` attribute, or a method
-  named `Main`. Comments and strings do not count.
+  named `Main`. The scan reads the token stream, so comments and strings do not count, and an
+  attribute matches with any space after `{:`.
 - In the abstract module only methods have no body. Every predicate, function, lemma and
   constant has a body or a value, and no type is opaque.
 - The requires clause of each method `<M>` is one call of the predicate `<M>Pre`. The lemma
@@ -810,9 +814,54 @@ The folder holds a model module `<C>Model` with no include and no import, and an
 - With a refining module, `dafny translate go --include-runtime=false` must produce the Go tree
   that is committed beside the `dafny` folder. Pass the package path with `-go-module-name`.
 
-The Dafny commands name only the regular `.dfy` files of the folder, sorted, and run in that
-folder. `-static` runs only the rules that need no Dafny binary. `-resource-limit` is in Dafny
-resource units; the default is 2,000,000. `digest` prints the lock of a folder as JSON.
+`-static` runs only the rules that need no Dafny binary. `digest` prints the lock of a folder as
+JSON: an object that maps the model file and the abstract module's file to their digests. A
+structure problem, such as a missing model or a misnamed module, stops the check before the other
+rules.
+
+### Dafny commands and reports
+
+The commands run in the `dafny` folder and name its regular `.dfy` files, sorted. The argument
+vectors are fixed:
+
+```bash
+dafny --version
+dafny verify <files> --resource-limit <n> --log-format "csv;LogFileName=<scratch>/verify.csv"
+dafny audit <files>
+dafny translate go <files> --go-module-name <name> --include-runtime=false \
+  --resource-limit <n> --output <scratch>/<component>
+```
+
+No command passes `--allow-warnings`, `--library`, `--standard-libraries`, `--prelude`,
+`--solver-path` or a project file. `<scratch>` is a temporary folder outside the component, so the
+reports do not break the folder rule. `--resource-limit` counts Dafny resource units, not seconds;
+the default is 2,000,000.
+
+- **Version.** The first line of `dafny --version` is `4.11.0` or starts with `4.11.0+`.
+- **Verify.** A non-zero exit fails the `verify` rule; a warning gives one. The csv report has a
+  row `<Module>.<Name> (correctness),<Outcome>,...` for each declaration with a proof obligation.
+  The row of each witness lemma, such as `RunLifecycleContracts.StepWitness`, must read `Passed`.
+  A bodyless lemma has no row, so a missing row fails too.
+- **Audit.** `dafny audit` exits 0 when it reports a finding, so the gate parses its output. A
+  finding line reads `<file>(<line>,<col>): Warning: <Name>: <message> Possible mitigation: ...`.
+  The kind is the message up to ` Possible mitigation:`, with its full stop, for example
+  ``Declaration has explicit `{:axiom}` attribute.``. The declaration is the path of the innermost
+  module at the line and column, a dot, and the name. The output also repeats the resolver's
+  warnings, with no name, and shows a resolution error as an `Error` line. Neither can be
+  approved. `dafny audit` reports only the files on its command line: an assumption in a file
+  outside the folder gives no finding, and the include rule stops it.
+- **Approved list.** A JSON list of objects with `file`, `declaration`, `kind` and `reason`.
+  Unknown fields fail. Each entry approves one finding, so two findings with one key need two
+  entries. The key has no line, so moved code keeps its approval.
+- **Translate.** With a refining module, the gate translates into `<scratch>/<component>-go`. It
+  keeps the folder of each module package and the `.dtr` record, and drops the top-level Go file.
+  The kept files must equal the module folders and the `.dtr` record beside the `dafny` folder,
+  which hold the committed tree.
+  A missing, changed or extra file fails. The `.dtr` record and the generated Go hold no machine
+  path, so the translation is the same on every run.
+
+The canonical form of the lock joins the tokens of a file with one space. It drops comments and
+keeps every literal byte for byte. The digest is the SHA-256 of that text, in hexadecimal.
 
 The fixtures in `tools/formalgate/testdata/cases` lay out one escape each over the base
 component in `testdata/base`: the base `dafny` folder, the case's `dafny` files over it, its
