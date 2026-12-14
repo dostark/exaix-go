@@ -1,0 +1,7 @@
+{
+  "description": "A datatype of the abstract module declares a bodyless lemma in its member block.",
+  "want": [
+    "abstract-body",
+    "lock"
+  ]
+}

@@ -92,10 +92,62 @@ func TestIsSingleCall(t *testing.T) {
 		{"StepPre", false},
 		{"Other(s)", false},
 		{"StepPre(s)(t)", false},
+		{"(StepPre(s))", true},
+		{"((StepPre(s)))", true},
+		{"(StepPre(s)) && (t)", false},
 	}
 	for _, tc := range cases {
 		if got := isSingleCall(tokenize(tc.expr), "StepPre"); got != tc.want {
 			t.Errorf("isSingleCall(%q) = %v, want %v", tc.expr, got, tc.want)
 		}
+	}
+}
+
+func TestDecodeString(t *testing.T) {
+	t.Parallel()
+	cases := map[lexeme]string{
+		`"a.dfy"`:       "a.dfy",
+		`@"a.dfy"`:      "a.dfy",
+		`@"a""b.dfy"`:   `a"b.dfy`,
+		`"a\"b.dfy"`:    `a"b.dfy`,
+		`"a\\b.dfy"`:    `a\b.dfy`,
+		`"a\u0041.dfy"`: `a\u0041.dfy`,
+	}
+	for lit, want := range cases {
+		if got := decodeString(lit); got != want {
+			t.Errorf("decodeString(%s) = %q, want %q", lit, got, want)
+		}
+	}
+}
+
+const memberSource = `class Outside { }
+module M {
+  class K extends T {
+    static lemma L()
+      ensures false
+  }
+  datatype D = A | B {
+    function F(): int { 1 }
+  }
+  method Top()
+}
+lemma Loose()
+`
+
+func TestParseFileReadsMemberBlocks(t *testing.T) {
+	t.Parallel()
+	f := parseFile("m.dfy", memberSource)
+	got := make([]string, 0, len(f.decls))
+	for _, d := range f.decls {
+		got = append(got, d.qualified())
+	}
+	if want := []string{"M.K.L", "M.D.F", "M.Top", "Loose"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("declarations = %v, want %v", got, want)
+	}
+	if want := []int{1, 12}; !reflect.DeepEqual(f.outside, want) {
+		t.Fatalf("outside = %v, want %v", f.outside, want)
+	}
+	if d := f.declAt(4, 18, "L"); d == nil || d.qualified() != "M.K.L" {
+		t.Fatalf("declAt(4, 18, L) = %v", d)
 	}
 }

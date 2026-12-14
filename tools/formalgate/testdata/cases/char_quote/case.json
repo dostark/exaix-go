@@ -1,0 +1,4 @@
+{
+  "description": "A character literal with an escaped quote.",
+  "want": ["lock"]
+}

@@ -1,0 +1,4 @@
+{
+  "description": "A ghost function with a body is valid.",
+  "want": ["lock"]
+}

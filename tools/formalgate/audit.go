@@ -66,8 +66,10 @@ func parseAudit(report string) []finding {
 	return findings
 }
 
-// qualify sets the module-qualified declaration of each named finding from the module that
-// contains its position.
+// qualify sets the qualified declaration of each named finding. Dafny names a member of a class
+// by its bare name and reports a 0-based column, so the declaration whose name token is at the
+// reported position gives the module and the type. Without one, the module that contains the
+// position qualifies the name.
 func (c *component) qualify(findings []finding) {
 	for i := range findings {
 		f := &findings[i]
@@ -75,7 +77,9 @@ func (c *component) qualify(findings []finding) {
 		if f.name == "" || src == nil {
 			continue
 		}
-		if m := src.moduleAt(position{f.line, f.col}); m != nil {
+		if d := src.declAt(f.line, f.col+1, f.name); d != nil {
+			f.declaration = d.qualified()
+		} else if m := src.moduleAt(position{f.line, f.col}); m != nil {
 			f.declaration = m.path + separator + f.name
 		}
 	}

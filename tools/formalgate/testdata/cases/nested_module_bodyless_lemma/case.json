@@ -1,0 +1,7 @@
+{
+  "description": "An abstract module nested in the abstract module declares a bodyless lemma.",
+  "want": [
+    "abstract-body",
+    "lock"
+  ]
+}

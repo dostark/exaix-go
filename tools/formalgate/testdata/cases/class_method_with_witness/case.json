@@ -1,0 +1,6 @@
+{
+  "description": "A class method has its precondition predicate and its proved witness lemma in the same class.",
+  "want": [
+    "lock"
+  ]
+}

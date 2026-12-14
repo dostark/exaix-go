@@ -140,6 +140,15 @@ func (c *component) topModules() (models, contracts, impls []*module) {
 // assignRoles finds the model module, the abstract module and the refining module by name.
 // It sets no role when it reports a problem, so the check stops there.
 func (c *component) assignRoles() []problem {
+	var outside []problem
+	for _, name := range c.files {
+		for _, line := range c.sources[name].outside {
+			outside = append(outside, problem{checkStructure, name, line, "a declaration is outside every module"})
+		}
+	}
+	if len(outside) > 0 {
+		return outside
+	}
 	models, contracts, impls := c.topModules()
 	if len(models) != 1 || len(contracts) != 1 || len(impls) > 1 {
 		return []problem{{checkStructure, "", 0, fmt.Sprintf("want one model module, one abstract module and "+
@@ -285,18 +294,27 @@ func methodName(rest []token) lexeme {
 	return p.at(0)
 }
 
-// bodyProblems checks that only the methods of the abstract module have no body.
+// contractModules returns the abstract module and every module nested in it.
+func (c *component) contractModules() []*module {
+	var modules []*module
+	for _, m := range c.sources[c.contracts.file].modules {
+		if m.within(c.contracts) {
+			modules = append(modules, m)
+		}
+	}
+	return modules
+}
+
+// bodyProblems checks that only the methods of the abstract module have no body. Members of
+// classes, traits and datatypes count, and so do nested modules.
 func (c *component) bodyProblems() []problem {
 	var problems []problem
-	for _, m := range c.sources[c.contracts.file].modules {
-		if !m.within(c.contracts) {
-			continue
-		}
+	for _, m := range c.contractModules() {
 		for _, d := range m.decls {
 			if d.kind != kwMethod && !d.hasBody {
 				problems = append(problems, problem{
 					checkAbstractBody, m.file, d.line,
-					fmt.Sprintf("%s %s of the abstract module has no body or value", d.kind, d.name),
+					fmt.Sprintf("%s %s of the abstract module has no body or value", d.kind, d.local()),
 				})
 			}
 		}
@@ -304,48 +322,64 @@ func (c *component) bodyProblems() []problem {
 	return problems
 }
 
-// witnessProblems checks each method's precondition predicate and its witness lemma.
+// witnessProblems checks each method's precondition predicate and its witness lemma, in every
+// module within the abstract module. The predicate and the lemma belong to the same module and
+// the same type as the method.
 func (c *component) witnessProblems() []problem {
 	var problems []problem
-	byName := map[string]*decl{}
-	for _, d := range c.contracts.decls {
-		byName[d.name] = d
-	}
-	for _, d := range c.contracts.decls {
-		if d.kind != kwMethod {
-			continue
+	for _, m := range c.contractModules() {
+		byName := map[string]*decl{}
+		for _, d := range m.decls {
+			byName[d.local()] = d
 		}
-		pre, witness := d.name+preSuffix, d.name+witnessSuffix
-		report := func(msg string) {
-			problems = append(problems, problem{checkWitness, c.contracts.file, d.line, msg})
-		}
-		if len(d.requires) != 1 || !isSingleCall(d.requires[0], pre) {
-			report(fmt.Sprintf("the requires clause of %s is one call of %s", d.name, pre))
-		}
-		if byName[pre] == nil {
-			report("the abstract module declares no predicate " + pre)
-		}
-		w := byName[witness]
-		switch {
-		case w == nil || w.kind != kwLemma:
-			report("the abstract module declares no lemma " + witness)
-		case w.params || len(w.requires) != 0:
-			report(witness + " has no parameters and no requires clause")
-		case len(w.ensures) != 1 || !isSingleCall(w.ensures[0], pre):
-			report(fmt.Sprintf("the one ensures clause of %s is a single call of %s", witness, pre))
-		case !w.hasBody:
-			report(witness + " has a body: without one it is an axiom")
+		for _, d := range m.decls {
+			if d.kind == kwMethod {
+				problems = append(problems, methodWitnessProblems(m, d, byName)...)
+			}
 		}
 	}
 	return problems
 }
 
-// witnessNames returns the qualified witness lemma of each method of the abstract module.
+// methodWitnessProblems checks the precondition predicate and the witness lemma of one method.
+func methodWitnessProblems(m *module, d *decl, byName map[string]*decl) []problem {
+	var problems []problem
+	report := func(msg string) {
+		problems = append(problems, problem{checkWitness, m.file, d.line, msg})
+	}
+	pre, witness := d.name+preSuffix, d.name+witnessSuffix
+	prefix := ""
+	if d.owner != "" {
+		prefix = d.owner + separator
+	}
+	if len(d.requires) != 1 || !isSingleCall(d.requires[0], pre) {
+		report(fmt.Sprintf("the requires clause of %s is one call of %s", d.local(), pre))
+	}
+	if byName[prefix+pre] == nil {
+		report("the abstract module declares no predicate " + prefix + pre)
+	}
+	w := byName[prefix+witness]
+	switch {
+	case w == nil || w.kind != kwLemma:
+		report("the abstract module declares no lemma " + prefix + witness)
+	case w.params || len(w.requires) != 0:
+		report(prefix + witness + " has no parameters and no requires clause")
+	case len(w.ensures) != 1 || !isSingleCall(w.ensures[0], pre):
+		report(fmt.Sprintf("the one ensures clause of %s is a single call of %s", prefix+witness, pre))
+	case !w.hasBody:
+		report(prefix + witness + " has a body: without one it is an axiom")
+	}
+	return problems
+}
+
+// witnessNames returns the qualified witness lemma of each method within the abstract module.
 func (c *component) witnessNames() []string {
 	var names []string
-	for _, d := range c.contracts.decls {
-		if d.kind == kwMethod {
-			names = append(names, c.contracts.path+separator+d.name+witnessSuffix)
+	for _, m := range c.contractModules() {
+		for _, d := range m.decls {
+			if d.kind == kwMethod {
+				names = append(names, m.path+separator+d.local()+witnessSuffix)
+			}
 		}
 	}
 	return names

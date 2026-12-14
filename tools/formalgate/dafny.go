@@ -175,38 +175,45 @@ func (r *runner) translate(ctx context.Context, c *component) ([]problem, error)
 	if translated.code != 0 {
 		return []problem{{checkGenerated, "", 0, "dafny translate failed: " + tail(translated.output)}}, nil
 	}
-	want, err := generatedTree(out+translationSuffix, "")
+	want, _, err := readTree(out+translationSuffix, "", isTranslated)
 	if err != nil {
 		return nil, err
 	}
-	have, err := generatedTree(componentDir, dafnyFolder)
+	have, irregular, err := readTree(componentDir, dafnyFolder, func(string) bool { return true })
 	if err != nil {
 		return nil, err
 	}
-	return compareTrees(want, have), nil
+	return append(irregular, compareTrees(want, have)...), nil
 }
 
-// generatedTree reads the module package folders and the translation record under dir through
-// an os.Root, so no read leaves it. It skips the top-level Go file of a translation and the
-// named folder.
-func generatedTree(dir, skip string) (map[string]string, error) {
+// isTranslated keeps the package folders and the translation record of a translation. The
+// top-level Go file holds the entry point of a whole program, which the component does not ship.
+func isTranslated(name string) bool {
+	return strings.Contains(name, "/") || path.Ext(name) == translationRecord
+}
+
+// readTree reads the files under dir that keep accepts, through an os.Root, so no read leaves
+// it. It skips the top-level folder skip. A file that is not regular is a problem, not a read.
+func readTree(dir, skip string, keep func(name string) bool) (map[string]string, []problem, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return nil, fmt.Errorf("open the generated tree: %w", err)
+		return nil, nil, fmt.Errorf("open the generated tree: %w", err)
 	}
 	defer func() { _ = root.Close() }()
 	tree := map[string]string{}
+	var problems []problem
 	err = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
-		if err != nil {
+		switch {
+		case err != nil:
 			return err
-		}
-		if entry.IsDir() {
-			if name == skip {
-				return fs.SkipDir
-			}
+		case entry.IsDir() && name == skip:
+			return fs.SkipDir
+		case entry.IsDir() || !keep(name):
 			return nil
-		}
-		if !strings.Contains(name, "/") && path.Ext(name) != translationRecord {
+		case !entry.Type().IsRegular():
+			problems = append(problems, problem{
+				checkGenerated, name, 0, "the committed tree holds a file that is not regular",
+			})
 			return nil
 		}
 		data, err := fs.ReadFile(root.FS(), name)
@@ -217,9 +224,9 @@ func generatedTree(dir, skip string) (map[string]string, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("read the generated tree: %w", err)
+		return nil, nil, fmt.Errorf("read the generated tree: %w", err)
 	}
-	return tree, nil
+	return tree, problems, nil
 }
 
 func compareTrees(want, have map[string]string) []problem {

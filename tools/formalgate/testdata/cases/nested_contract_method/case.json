@@ -1,0 +1,8 @@
+{
+  "description": "A module nested in the abstract module declares a method with no precondition predicate and no witness lemma.",
+  "want": [
+    "witness",
+    "lock",
+    "witness-proof"
+  ]
+}

@@ -25,6 +25,12 @@ type lexeme string
 // attributeOpen opens an attribute such as {:axiom}. The lexer keeps it as one token.
 const attributeOpen lexeme = "{:"
 
+// Escape lengths: a backslash and one character, and the hex digits of a \uXXXX escape.
+const (
+	escapeLength  = 2
+	unicodeDigits = 4
+)
+
 // Lexical markers.
 const (
 	lineComment  = "//"
@@ -219,18 +225,34 @@ func verbatimLength(s string) int {
 func charLength(s string) int {
 	n := 1
 	if n < len(s) && s[n] == '\\' {
-		end := strings.IndexByte(s[n+1:], '\'')
-		if end < 0 {
-			return 0
-		}
-		return n + 1 + end + 1
+		n = escapeEnd(s, n)
+	} else if n < len(s) {
+		_, size := utf8.DecodeRuneInString(s[n:])
+		n += size
 	}
-	_, size := utf8.DecodeRuneInString(s[n:])
-	n += size
-	if n < len(s) && s[n] == '\'' {
+	if n > 0 && n < len(s) && s[n] == '\'' {
 		return n + 1
 	}
 	return 0
+}
+
+// escapeEnd returns the end of the escape that starts at the backslash at i: \uXXXX, \U{...}
+// or one escaped character. It returns 0 when the escape does not end.
+func escapeEnd(s string, i int) int {
+	switch {
+	case i+1 >= len(s):
+		return 0
+	case s[i+1] == 'u':
+		return min(i+escapeLength+unicodeDigits, len(s))
+	case s[i+1] == 'U':
+		end := strings.IndexByte(s[i:], '}')
+		if end < 0 {
+			return 0
+		}
+		return i + end + 1
+	default:
+		return i + escapeLength
+	}
 }
 
 func punctLength(s string) int {

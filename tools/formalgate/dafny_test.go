@@ -1,6 +1,9 @@
 package main
 
 import (
+	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -79,5 +82,35 @@ func TestCompareTrees(t *testing.T) {
 	slices.Sort(got)
 	if reported := []string{"b/b.go", "c/c.go", "m.dtr"}; !slices.Equal(got, reported) {
 		t.Fatalf("compareTrees reports %v, want %v", got, reported)
+	}
+}
+
+func TestReadTreeReportsAFileThatIsNotRegular(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for _, name := range []string{"dafny/a.dfy", "Pkg/Pkg.go", "extra.go"} {
+		if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(name)), dirPerm); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(name), filePerm); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("extra.go", filepath.Join(dir, "link.go")); err != nil {
+		t.Fatal(err)
+	}
+	tree, problems, err := readTree(dir, dafnyFolder, func(string) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := slices.Sorted(maps.Keys(tree))
+	if want := []string{"Pkg/Pkg.go", "extra.go"}; !slices.Equal(names, want) {
+		t.Fatalf("tree = %v, want %v", names, want)
+	}
+	if len(problems) != 1 || problems[0].file != "link.go" {
+		t.Fatalf("problems = %v, want one for link.go", problems)
+	}
+	if isTranslated("runlifecycle.go") || !isTranslated("Pkg/Pkg.go") || !isTranslated("m-go.dtr") {
+		t.Fatal("isTranslated keeps the package folders and the record, not the top-level Go file")
 	}
 }
