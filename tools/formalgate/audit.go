@@ -10,7 +10,7 @@ import (
 // Patterns.
 var (
 	auditLinePattern = regexp.MustCompile(`^(.+?)\((\d+),(\d+)\): (Warning|Error): (.*)$`)
-	auditNamePattern = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_?']*): (.*)$`)
+	auditNamePattern = regexp.MustCompile(`^([A-Za-z_?'][A-Za-z0-9_?']*): (.*)$`)
 )
 
 // Names.

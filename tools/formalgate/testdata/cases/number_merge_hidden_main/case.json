@@ -1,0 +1,6 @@
+{
+  "description": "A method Main is hidden from the token scan because the number before method absorbs its letters into one number token. Dafny reads the number and the method keyword.",
+  "want": [
+    "token"
+  ]
+}

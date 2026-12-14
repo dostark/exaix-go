@@ -44,6 +44,7 @@ const (
 	tokAngle    lexeme = "<"
 	tokAngleEnd lexeme = ">"
 	tokAt       lexeme = "@"
+	tokComma    lexeme = ","
 )
 
 // reservedTypePattern matches the type names that Dafny reserves by pattern: array, its numbered
@@ -77,7 +78,7 @@ func allowedAttributes() map[lexeme]bool {
 // words of its productions. A few of them, such as least and reveal, are names too in Dafny.
 func dafnyKeywords() map[lexeme]bool {
 	set := map[lexeme]bool{}
-	for w := range strings.FieldsSeq(`ORDINAL abstract allocated array as assert assigned assume bool break bv by
+	for w := range strings.FieldsSeq(`ORDINAL abstract allocated array as assert assigned assume bool break by
 		calc case char class codatatype colemma const constructor continue copredicate datatype
 		decreases else ensures exists expect export extends false field for forall fresh function
 		ghost greatest hide if imap import in include inductive int invariant is iset iterator label
@@ -495,28 +496,104 @@ func (p *parser) clauses(d *decl) {
 // brace that closes the module, or at a brace that follows a complete operand: the body. A match
 // takes the first such brace at its own depth as its block, unless a case comes first.
 func (p *parser) expression() []token {
-	start := p.i
-	depth := 0
-	var matches []int
-	for !p.done() {
+	s := &clauseScan{start: p.i, generic: map[int]bool{}}
+	for !p.done() && !s.ends(p) {
 		word := p.at(0)
-		if depth == 0 && (clauseWords()[word] || declStarts()[word] || word == tokClose) {
-			break
-		}
-		block := word == tokOpen && p.i > start && endsOperand(p.toks[p.i-1])
-		if n := len(matches); n > 0 && matches[n-1] == depth && (block || word == kwCase) {
-			matches, block = matches[:n-1], false
-		}
-		if depth == 0 && block {
-			break
-		}
 		if word == kwMatch {
-			matches = append(matches, depth)
+			s.matches = append(s.matches, s.depth)
 		}
-		depth += nesting(word)
+		s.depth += nesting(word)
 		p.i++
 	}
-	return p.toks[start:p.i]
+	return p.toks[s.start:p.i]
+}
+
+// clauseScan is the state of one clause expression: its nesting depth, the depths of the match
+// expressions whose block or first case is still to come, and the > tokens that close type
+// arguments.
+type clauseScan struct {
+	start   int
+	depth   int
+	matches []int
+	generic map[int]bool
+}
+
+// noteTypeArguments records the > that closes type arguments starting at the cursor, so that a
+// brace after it can open a body, as after any other operand.
+func (s *clauseScan) noteTypeArguments(p *parser) {
+	if p.at(0) == tokAngle && p.i > s.start && isTypeName(p.toks[p.i-1]) {
+		if end := typeListEnd(p.toks, p.i); end > 0 {
+			s.generic[end] = true
+		}
+	}
+}
+
+// ends reports whether the clause ends at the parser's cursor.
+func (s *clauseScan) ends(p *parser) bool {
+	word := p.at(0)
+	if s.depth == 0 && (clauseWords()[word] || declStarts()[word] || word == tokClose) {
+		return true
+	}
+	s.noteTypeArguments(p)
+	block := word == tokOpen && p.i > s.start && (endsOperand(p.toks[p.i-1]) || s.generic[p.i-1])
+	if n := len(s.matches); n > 0 && s.matches[n-1] == s.depth && (block || word == kwCase) {
+		s.matches, block = s.matches[:n-1], false
+	}
+	return s.depth == 0 && block
+}
+
+// typeListEnd returns the index of the > that closes a type argument list <T, U<V>> at i, or -1
+// when the tokens there are not one. A type is a name, dotted names and type arguments only: a
+// stricter form than the one Dafny uses to read type arguments, so the gate never takes a > for
+// the end of type arguments where Dafny takes it for a comparison.
+func typeListEnd(toks []token, i int) int {
+	for {
+		j := typeEnd(toks, i+1)
+		if j < 0 || j >= len(toks) {
+			return -1
+		}
+		switch toks[j].text {
+		case tokAngleEnd:
+			return j
+		case tokComma:
+			i = j
+		default:
+			return -1
+		}
+	}
+}
+
+// typeEnd returns the index after the type at i, or -1.
+func typeEnd(toks []token, i int) int {
+	if i >= len(toks) || !isTypeName(toks[i]) {
+		return -1
+	}
+	i++
+	for i+1 < len(toks) && toks[i].text == tokDot && toks[i+1].kind == kindIdent && !isKeyword(toks[i+1].text) {
+		i += 2
+	}
+	if i < len(toks) && toks[i].text == tokAngle {
+		end := typeListEnd(toks, i)
+		if end < 0 {
+			return -1
+		}
+		return end + 1
+	}
+	return i
+}
+
+// isTypeName reports whether a token names a type: a name that is not a keyword, or a type
+// keyword of the subset.
+func isTypeName(tok token) bool {
+	return tok.kind == kindIdent && (!isKeyword(tok.text) || typeWords()[tok.text])
+}
+
+// typeWords are the type keywords of the subset.
+func typeWords() map[lexeme]bool {
+	return map[lexeme]bool{
+		"bool": true, "int": true, "nat": true, "char": true, "string": true, "real": true,
+		"seq": true, "set": true, "multiset": true, "map": true,
+	}
 }
 
 // endsOperand reports whether a token can end an operand, so that a brace after it opens a body

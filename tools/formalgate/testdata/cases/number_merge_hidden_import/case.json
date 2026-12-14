@@ -1,0 +1,6 @@
+{
+  "description": "The abstract module imports an abstract helper module through an import keyword right after a number, and the helper's bodyless lemma proves a false precondition. The abstract module of the contracts is the only abstract module.",
+  "want": [
+    "structure"
+  ]
+}

@@ -266,3 +266,28 @@ func reducedCSV(report string) string {
 	slices.Sort(rows)
 	return strings.Join(append([]string{csvHeader}, rows...), "\n") + "\n"
 }
+
+// TestLoadComponentRejectsALinkedFolder pins that the gate does not follow a dafny folder or a
+// component folder that is a symbolic link out of the component.
+func TestLoadComponentRejectsALinkedFolder(t *testing.T) {
+	t.Parallel()
+	outside := filepath.Join(t.TempDir(), dafnyFolder)
+	copyTree(t, baseDir, outside)
+	for _, link := range []string{dafnyFolder, ""} {
+		root := filepath.Join(t.TempDir(), componentName)
+		target, at := outside, filepath.Join(root, dafnyFolder)
+		if link == "" {
+			target, at = filepath.Dir(outside), root
+		}
+		if err := os.MkdirAll(filepath.Dir(at), dirPerm); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, at); err != nil {
+			t.Skipf("this host cannot make a symlink: %v", err)
+		}
+		c, problems, err := loadComponent(filepath.Join(root, dafnyFolder))
+		if err != nil || c.model != nil || len(problems) != 1 || problems[0].check != checkFolder {
+			t.Errorf("link at %s: problems = %v, err = %v, want one folder problem", at, problems, err)
+		}
+	}
+}

@@ -99,6 +99,10 @@ func loadComponent(dir string) (*component, []problem, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("resolve the dafny folder: %w", err)
 	}
+	linked, err := linkProblems(abs)
+	if err != nil || len(linked) > 0 {
+		return &component{dir: dir}, linked, err
+	}
 	comp := &component{
 		dir: dir, name: filepath.Base(filepath.Dir(abs)), folder: filepath.Base(abs),
 		sources: map[string]*sourceFile{},
@@ -126,6 +130,23 @@ func loadComponent(dir string) (*component, []problem, error) {
 		return comp, append(problems, rejected...), nil
 	}
 	return comp, append(problems, comp.assignRoles()...), nil
+}
+
+// linkProblems reports a dafny folder or a component folder that is not a plain folder, such as
+// a symbolic link: os.Root would follow it out of the component.
+func linkProblems(abs string) ([]problem, error) {
+	for _, path := range []string{abs, filepath.Dir(abs)} {
+		info, err := os.Lstat(path) // #nosec G703 -- the folder that the caller names, checked before any read
+		if err != nil {
+			return nil, fmt.Errorf("stat %s: %w", filepath.Base(path), err)
+		}
+		if !info.IsDir() {
+			return []problem{{
+				checkFolder, filepath.Base(path), 0, "the component folder and its dafny folder are plain folders",
+			}}, nil
+		}
+	}
+	return nil, nil
 }
 
 // allowProblems reports each form outside the allowed subset. Any one stops the check: the other
@@ -199,12 +220,21 @@ func (c *component) filesProblem(prefix string, model, abstract *module, impls [
 	switch {
 	case c.folder != dafnyFolder:
 		return &problem{checkStructure, "", 0, "the Dafny files of a component are in a folder named " + dafnyFolder}
-	case strings.ToLower(prefix) != c.name:
+	case !strings.EqualFold(prefix, c.name):
 		return &problem{checkStructure, abstract.file, abstract.start.line, fmt.Sprintf(
 			"the modules of component %s are named after it, not %s", c.name, prefix)}
 	case model.file != c.name+dafnySuffix:
 		return &problem{checkStructure, model.file, model.start.line, fmt.Sprintf(
 			"the model module %s is in %s", model.name, c.name+dafnySuffix)}
+	}
+	for _, name := range c.files {
+		for _, m := range c.sources[name].modules {
+			if m.abstract && m != abstract {
+				return &problem{checkStructure, m.file, m.start.line, fmt.Sprintf(
+					"%s is the only abstract module, not %s: Dafny reports nothing for a bodyless lemma of an "+
+						"abstract module", abstract.name, m.name)}
+			}
+		}
 	}
 	for _, m := range []*module{model, abstract} {
 		if m.refines != "" {
@@ -372,7 +402,7 @@ func methodWitnessProblems(m *module, d *decl, byName map[string]*decl) []proble
 	if len(d.requires) != 1 || !isSingleCall(d.requires[0], pre) {
 		report(fmt.Sprintf("the requires clause of %s is one call of %s", d.name, pre))
 	}
-	if byName[pre] == nil {
+	if p := byName[pre]; p == nil || p.kind != kwPredicate {
 		report("the abstract module declares no predicate " + pre)
 	}
 	w := byName[witness]

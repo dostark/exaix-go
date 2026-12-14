@@ -164,6 +164,10 @@ func TestParseFileTellsClauseBracesFromBodies(t *testing.T) {
 		"lemma E(x: int) ensures x in multiset{1}":                                   false,
 		"lemma F() ensures if true then {1} == {1} else false { }":                   true,
 		"lemma G() ensures var s := {1}; s == s":                                     false,
+		"lemma H(x: int) ensures x as T<bool> == x as T<bool> { }":                   true,
+		"lemma I(s: set<int>) ensures s > {1}":                                       false,
+		"lemma J(x: int) ensures match x as T<seq<int>> { case _ => true }":          false,
+		"lemma K(x: int) ensures x < y > {1}":                                        true,
 	}
 	for src, want := range cases {
 		f := parseFile("m.dfy", "module M {\n"+src+"\n}\n")

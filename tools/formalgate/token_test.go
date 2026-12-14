@@ -40,6 +40,37 @@ func TestTokenizeKeepsLiteralsAndDropsComments(t *testing.T) {
 	}
 }
 
+// TestTokenizeScansAsDafny pins the token boundaries of the Dafny 4.11.0 scanner: a number
+// never takes a letter, an identifier may start with ' or ?, the longer of a character literal
+// and a quoted identifier wins, and only Dafny's operators are one token.
+func TestTokenizeScansAsDafny(t *testing.T) {
+	t.Parallel()
+	cases := map[string][]string{
+		"0method Main":        {"0", "method", "Main"},
+		"1by 0import 2lemma":  {"1", "by", "0", "import", "2", "lemma"},
+		"1in {1}":             {"1", "in", "{", "1", "}"},
+		"1_000 0x1F_2 1.5e-3": {"1_000", "0x1F_2", "1.5e-3"},
+		"1__2 0xg 1e 1.x":     {"1", "__2", "0", "xg", "1", "e", "1", ".", "x"},
+		"?print 'by _x":       {"?print", "'by", "_x"},
+		"'' 'a 'ab 'a'b":      {"''", "'a", "'ab", "'a'b"},
+		`'a' ' ' '\n' 'a'`:    {"'a'", "' '", `'\n'`, "'a'"},
+		`'\q'`:                {"'", `\`, "q'"},
+		"a !in b !inx":        {"a", "!in", "b", "!", "inx"},
+		"a !! b <-c d!==e":    {"a", "!", "!", "b", "<", "-", "c", "d", "!=", "=", "e"},
+		"a --> b ~> c ... d":  {"a", "-->", "b", "~>", "c", "...", "d"},
+		"é\v":                 {"é", "\v"},
+	}
+	for src, want := range cases {
+		got := make([]string, 0, len(want))
+		for _, tok := range tokenize(src) {
+			got = append(got, string(tok.text))
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("tokenize(%q) = %q, want %q", src, got, want)
+		}
+	}
+}
+
 func TestTokenizePositions(t *testing.T) {
 	tokens := tokenize("a\n  /* x\n */ bc")
 	if len(tokens) != 2 {
@@ -80,12 +111,22 @@ func TestDigestIgnoresCommentsAndLayoutOnly(t *testing.T) {
 	}
 }
 
+// TestDigestFollowsDafnyTokens pins that two layouts with the same Dafny tokens have one digest.
+func TestDigestFollowsDafnyTokens(t *testing.T) {
+	t.Parallel()
+	if digest("ensures 1in {1}") != digest("ensures 1 in {1}") {
+		t.Fatal("1in and 1 in are the same Dafny tokens but have different digests")
+	}
+}
+
 func TestDigestKeepsStringBytes(t *testing.T) {
 	pairs := [][2]string{
 		{`const L := "a b"`, `const L := "a  b"`},
 		{`const L := "a // b"`, `const L := "a // c"`},
 		{`const L := @"a""b"`, `const L := @"a""c"`},
 		{`const C := 'a'`, `const C := 'b'`},
+		{`const C: char := ' '`, `const C: char := ''`},
+		{"const C := ' '", "const C := '\n'"},
 	}
 	for _, pair := range pairs {
 		if digest(pair[0]) == digest(pair[1]) {

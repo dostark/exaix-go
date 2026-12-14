@@ -1,0 +1,6 @@
+{
+  "description": "The refining module is abstract. Dafny translates no package for it and reports nothing for a bodyless lemma in it. The abstract module of the contracts is the only abstract module.",
+  "want": [
+    "structure"
+  ]
+}

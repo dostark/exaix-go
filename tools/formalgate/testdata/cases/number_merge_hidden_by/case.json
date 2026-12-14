@@ -1,0 +1,6 @@
+{
+  "description": "An assert-by statement is outside the allowed subset. The word by is absorbed into the number token before it, so it passes allow unread.",
+  "want": [
+    "allow"
+  ]
+}

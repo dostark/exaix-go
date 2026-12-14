@@ -788,10 +788,18 @@ go run ./tools/formalgate digest <dafny-folder>
 The folder is `<component>/dafny`. The model copy `<component>.dfy` holds the model module
 `<C>Model`, with no include and no import. The abstract module `<C>Contracts` includes only the
 model file and imports only `<C>Model`. A refining module `<C>Impl` is optional. `<C>` is the
-component name in any letter case, such as `RunLifecycle` for `runlifecycle`. The `check` command
-applies these rules:
+component name in any letter case, such as `RunLifecycle` for `runlifecycle`.
 
-- The folder holds only regular `.dfy` files. A symlink, a project file or another file fails.
+Every rule reads the tokens that the Dafny 4.11.0 scanner reads. White space is a space, a
+tab, a carriage return or a line feed. Letters are ASCII. An identifier is a run of letters,
+digits and the characters `'`, `_` and `?`, and may start with any of them except a digit,
+such as `?x` or `'b`. A number never takes a letter after it, so `0method` is a number and the
+keyword `method`. Of a character literal and an identifier that starts with a quote, the longer
+token wins, so `''` and `'a'b` are identifiers. `!!`, `<-`, `<<` and `>>` are two tokens each, as
+in Dafny. The `check` command applies these rules:
+
+- The component folder and its `dafny` folder are plain folders, not symbolic links. The folder
+  holds only regular `.dfy` files. A symlink, a project file or another file fails.
 - Every file uses only the allowed subset of Dafny. Any other form fails the `allow` rule:
   - Outside every module: `include "<file>"` and `[abstract] module <Name> [refines <Name>] { ... }`
     only. A module has a plain name, and no module is nested in another. The include string has
@@ -818,7 +826,9 @@ applies these rules:
   `old` and `this`, and a `reads` or `modifies` clause, in a lambda too, all fail. The word check
   reads every token of every file, bodies and values included, so no keyword passes unread. An
   `allow` problem stops the check: the other rules read only the subset.
-- The model module and the abstract module refine no module. The model module, the abstract
+- The model module and the abstract module refine no module. `<C>Contracts` is the only
+  abstract module of the folder: Dafny reports nothing for a bodyless lemma of any abstract
+  module, and an abstract refining module generates no Go. The model module, the abstract
   module and the refining module are each the only module of their file. A refined module, or
   one that shares a role module's file, would bring text into the contract that the lock does
   not hash.
@@ -831,17 +841,19 @@ applies these rules:
   such as `{:extern}`, `{:print}`, `{:main}` or `{:verify false}`, fail the `allow` rule.
 - In the abstract module only methods have no body. Every predicate, function, lemma and
   constant has a body or a value, and no type is opaque: Dafny reports nothing for a bodyless
-  lemma of an abstract module. The rule does not cover the model or the refining module. There Dafny warns on a bodyless lemma and
+  lemma of an abstract module. A brace after a clause opens the body when it follows an operand,
+  such as a name, a literal, a closing bracket or type arguments `<...>`; after a keyword it opens
+  a display or a `match` block. The rule does not cover the model or the refining module. There Dafny warns on a bodyless lemma and
   on a bodyless declaration with an ensures clause, and a bodyless function with neither is
   uninterpreted: it adds no axiom.
 - The requires clause of each method `<M>` is one call of the predicate `<M>Pre`, in any number
-  of parentheses. The lemma `<M>Witness` has no parameters, no requires clause, one ensures
+  of parentheses. `<M>Pre` is a `predicate`, not a function. The lemma `<M>Witness` has no parameters, no requires clause, one ensures
   clause that is one call of `<M>Pre`, and a body. A method with no real precondition has the
   same form, with an `<M>Pre` whose body is `true`; a `requires true` or no requires clause
   fails.
 - With `-lock`, the canonical digest of the model and contracts files matches the lock. The
   canonical form is the token stream with comments dropped and literals kept byte for byte, so
-  a comment or layout change keeps the digest.
+  a comment or layout change keeps the digest, and a change of the tokens changes it.
 - `dafny --version` reports 4.11.0. `dafny verify` passes with the resource limit and without
   `--allow-warnings`, and its report shows `Passed` for every witness lemma.
 - Each `dafny audit` finding has its own entry in the `-approved` list, keyed by file,
@@ -902,8 +914,11 @@ the default is 2,000,000.
   is not regular. Dafny runs `goimports` from `PATH` on the translation and fails without it. The `.dtr` record and the generated Go hold no machine
   path, so the translation is the same on every run.
 
-The canonical form of the lock joins the tokens of a file with one space. It drops comments and
-keeps every literal byte for byte. The digest is the SHA-256 of that text, in hexadecimal.
+The canonical form of the lock writes each token of a file on its own line, as its length in
+bytes, a colon and its bytes. It drops comments and keeps every literal byte for byte. The length
+keeps two token streams apart even when their texts join to the same bytes, such as the
+character `' '` and the identifiers `'` and `'`. The digest is the SHA-256 of that text, in
+hexadecimal.
 
 The fixtures in `tools/formalgate/testdata/cases` lay out one escape each over the base
 component in `testdata/base/runlifecycle`: the base `dafny` folder, the case's `dafny` files
