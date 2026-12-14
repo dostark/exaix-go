@@ -1,6 +1,9 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -39,16 +42,16 @@ const (
 	implSuffix      = "Impl"
 	preSuffix       = "Pre"
 	witnessSuffix   = "Witness"
-	parentDir       = ".."
+	separator       = "."
+	entryName       = "Main"
 )
 
-// entryName is the method name that Dafny takes as a program entry point.
-const entryName lexeme = "Main"
-
-// forbiddenWords are statements whose generated Go reaches host output or a halt.
-func forbiddenWords() map[lexeme]bool {
-	return map[lexeme]bool{"expect": true, "print": true}
-}
+// The declaration kinds of the fact extractor.
+const (
+	kindMethod    = "method"
+	kindLemma     = "lemma"
+	kindPredicate = "predicate"
+)
 
 // problem is one broken rule.
 type problem struct {
@@ -69,23 +72,31 @@ func (p problem) String() string {
 	return fmt.Sprintf("%s: %s: %s", p.check, where, p.message)
 }
 
-// component is the dafny folder of one formal component and the roles of its modules. Name is
-// the folder that holds the dafny folder: the component's name.
+// component is the dafny folder of one formal component, its facts and the roles of its modules.
+// Name is the folder that holds the dafny folder: the component's name.
 type component struct {
 	dir       string
 	name      string
 	folder    string
 	files     []string
-	sources   map[string]*sourceFile
-	model     *module
-	contracts *module
-	impl      *module
+	facts     *facts
+	model     *factModule
+	contracts *factModule
+	impl      *factModule
 }
 
-// loadComponent reads the dafny folder through an os.Root, so no read leaves it. A folder entry
-// that is not a regular .dfy file is a problem and is not read: the fixed argument vector passes
-// only the regular .dfy files.
+// loadComponent lists the dafny folder through an os.Root, so no read leaves it. A folder entry
+// that is not a regular .dfy file is a problem: the fixed argument vector passes only the regular
+// .dfy files. The folders are checked before they are opened, so a link is never followed.
 func loadComponent(dir string) (*component, []problem, error) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, nil, fmt.Errorf("resolve the dafny folder: %w", err)
+	}
+	linked, err := linkProblems(abs)
+	if err != nil || len(linked) > 0 {
+		return &component{dir: dir}, linked, err
+	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, nil, fmt.Errorf("open the dafny folder: %w", err)
@@ -95,18 +106,7 @@ func loadComponent(dir string) (*component, []problem, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("read the dafny folder: %w", err)
 	}
-	abs, err := filepath.Abs(dir)
-	if err != nil {
-		return nil, nil, fmt.Errorf("resolve the dafny folder: %w", err)
-	}
-	linked, err := linkProblems(abs)
-	if err != nil || len(linked) > 0 {
-		return &component{dir: dir}, linked, err
-	}
-	comp := &component{
-		dir: dir, name: filepath.Base(filepath.Dir(abs)), folder: filepath.Base(abs),
-		sources: map[string]*sourceFile{},
-	}
+	comp := &component{dir: dir, name: filepath.Base(filepath.Dir(abs)), folder: filepath.Base(abs)}
 	var problems []problem
 	for _, entry := range entries {
 		name := entry.Name()
@@ -118,29 +118,21 @@ func loadComponent(dir string) (*component, []problem, error) {
 			problems = append(problems, problem{checkFolder, name, 0, "the dafny folder holds only regular .dfy files"})
 			continue
 		}
-		src, err := root.ReadFile(name)
-		if err != nil {
-			return nil, nil, fmt.Errorf("read %s: %w", name, err)
-		}
 		comp.files = append(comp.files, name)
-		comp.sources[name] = parseFile(name, string(src))
 	}
 	slices.Sort(comp.files)
-	if rejected := comp.allowProblems(); len(rejected) > 0 {
-		return comp, append(problems, rejected...), nil
-	}
-	return comp, append(problems, comp.assignRoles()...), nil
+	return comp, problems, nil
 }
 
 // linkProblems reports a dafny folder or a component folder that is not a plain folder, such as
-// a symbolic link: os.Root would follow it out of the component.
+// a symbolic link, or that does not exist.
 func linkProblems(abs string) ([]problem, error) {
 	for _, path := range []string{abs, filepath.Dir(abs)} {
 		info, err := os.Lstat(path) // #nosec G703 -- the folder that the caller names, checked before any read
-		if err != nil {
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, fmt.Errorf("stat %s: %w", filepath.Base(path), err)
 		}
-		if !info.IsDir() {
+		if plain := err == nil && info.IsDir(); !plain {
 			return []problem{{
 				checkFolder, filepath.Base(path), 0, "the component folder and its dafny folder are plain folders",
 			}}, nil
@@ -149,61 +141,62 @@ func linkProblems(abs string) ([]problem, error) {
 	return nil, nil
 }
 
-// allowProblems reports each form outside the allowed subset. Any one stops the check: the other
-// rules read only the subset.
-func (c *component) allowProblems() []problem {
-	var problems []problem
+// useFacts takes the facts of the folder and runs the rules that stop the check: the allowed
+// subset first, then the roles of the modules. It sets no role when it reports a problem.
+func (c *component) useFacts(f *facts) []problem {
+	c.facts = f
+	problems := make([]problem, 0, len(c.files))
 	for _, name := range c.files {
-		for _, r := range c.sources[name].rejected {
-			problems = append(problems, problem{checkAllow, name, r.line, fmt.Sprintf("%s: %s", r.reason, r.word)})
-		}
+		problems = append(problems, tokenProblems(name, f.Files[name].Tokens)...)
 	}
-	return problems
+	problems = append(problems, nodeProblems(f.Nodes)...)
+	if len(problems) > 0 {
+		return problems
+	}
+	return c.assignRoles()
 }
 
-// topModules sorts the top-level modules into models, abstract modules and refining modules.
-func (c *component) topModules() (models, contracts, impls []*module) {
-	for _, name := range c.files {
-		for _, m := range c.sources[name].modules {
-			switch {
-			case m.abstract && strings.HasSuffix(m.name, contractsSuffix):
-				contracts = append(contracts, m)
-			case !m.abstract && strings.HasSuffix(m.name, modelSuffix):
-				models = append(models, m)
-			case m.refines != "":
-				impls = append(impls, m)
-			}
+// roleModules sorts the top-level modules into models, abstract modules and refining modules. A
+// module named for the refining role is one even when it refines nothing.
+func (c *component) roleModules() (models, contracts, impls []*factModule) {
+	for _, m := range c.facts.topModules() {
+		switch {
+		case m.Abstract && strings.HasSuffix(m.Name, contractsSuffix):
+			contracts = append(contracts, m)
+		case !m.Abstract && strings.HasSuffix(m.Name, modelSuffix):
+			models = append(models, m)
+		case m.Refines != "" || strings.HasSuffix(m.Name, implSuffix):
+			impls = append(impls, m)
 		}
 	}
 	return models, contracts, impls
 }
 
 // assignRoles finds the model module, the abstract module and the refining module by name and
-// checks the files of the component. It sets no role when it reports a problem, so the check
-// stops there.
+// checks the files of the component.
 func (c *component) assignRoles() []problem {
-	models, contracts, impls := c.topModules()
+	models, contracts, impls := c.roleModules()
 	if len(models) != 1 || len(contracts) != 1 || len(impls) > 1 {
 		return []problem{{checkStructure, "", 0, fmt.Sprintf("want one model module, one abstract module and "+
 			"at most one refining module, found %d, %d and %d", len(models), len(contracts), len(impls))}}
 	}
 	model, abstract := models[0], contracts[0]
-	prefix := strings.TrimSuffix(abstract.name, contractsSuffix)
-	if model.name != prefix+modelSuffix {
+	prefix := strings.TrimSuffix(abstract.Name, contractsSuffix)
+	if model.Name != prefix+modelSuffix {
 		return []problem{{
-			checkStructure, model.file, model.start.line,
-			fmt.Sprintf("the model module of %s is named %s", abstract.name, prefix+modelSuffix),
+			checkStructure, model.File, model.Line,
+			fmt.Sprintf("the model module of %s is named %s", abstract.Name, prefix+modelSuffix),
 		}}
 	}
 	if p := c.filesProblem(prefix, model, abstract, impls); p != nil {
 		return []problem{*p}
 	}
 	for _, m := range impls {
-		if m.refines != abstract.name || m.name != prefix+implSuffix {
+		if m.Refines != abstract.Name || m.Name != prefix+implSuffix {
 			return []problem{{
-				checkStructure, m.file, m.start.line,
-				fmt.Sprintf("%s refines %s; the refining module is %s and refines %s",
-					m.name, m.refines, prefix+implSuffix, abstract.name),
+				checkStructure, m.File, m.Line,
+				fmt.Sprintf("%s refines %q; the refining module is %s and refines %s",
+					m.Name, m.Refines, prefix+implSuffix, abstract.Name),
 			}}
 		}
 		c.impl = m
@@ -214,95 +207,75 @@ func (c *component) assignRoles() []problem {
 
 // filesProblem checks the files of the component: the folder <component>/dafny, modules named
 // after the component, the model copy <component>.dfy, no refinement of the model or the
-// abstract module, and each role module alone in its file. A refined or shared module would
-// bring text into the contract that the lock does not hash.
-func (c *component) filesProblem(prefix string, model, abstract *module, impls []*module) *problem {
+// abstract module, one abstract module, and each role module alone in its file. A refined or
+// shared module would bring text into the contract that the lock does not hash.
+func (c *component) filesProblem(prefix string, model, abstract *factModule, impls []*factModule) *problem {
 	switch {
 	case c.folder != dafnyFolder:
 		return &problem{checkStructure, "", 0, "the Dafny files of a component are in a folder named " + dafnyFolder}
 	case !strings.EqualFold(prefix, c.name):
-		return &problem{checkStructure, abstract.file, abstract.start.line, fmt.Sprintf(
+		return &problem{checkStructure, abstract.File, abstract.Line, fmt.Sprintf(
 			"the modules of component %s are named after it, not %s", c.name, prefix)}
-	case model.file != c.name+dafnySuffix:
-		return &problem{checkStructure, model.file, model.start.line, fmt.Sprintf(
-			"the model module %s is in %s", model.name, c.name+dafnySuffix)}
+	case model.File != c.name+dafnySuffix:
+		return &problem{checkStructure, model.File, model.Line, fmt.Sprintf(
+			"the model module %s is in %s", model.Name, c.name+dafnySuffix)}
 	}
-	for _, name := range c.files {
-		for _, m := range c.sources[name].modules {
-			if m.abstract && m != abstract {
-				return &problem{checkStructure, m.file, m.start.line, fmt.Sprintf(
-					"%s is the only abstract module, not %s: Dafny reports nothing for a bodyless lemma of an "+
-						"abstract module", abstract.name, m.name)}
+	perFile := map[string]int{}
+	for _, m := range c.facts.topModules() {
+		perFile[m.File]++
+		if m.Abstract && m != abstract {
+			return &problem{checkStructure, m.File, m.Line, fmt.Sprintf(
+				"%s is the only abstract module, not %s: Dafny reports nothing for a bodyless lemma of an "+
+					"abstract module", abstract.Name, m.Name)}
+		}
+	}
+	for _, m := range []*factModule{model, abstract} {
+		if m.Refines != "" {
+			return &problem{
+				checkStructure, m.File, m.Line, fmt.Sprintf("%s refines no module, not %s", m.Name, m.Refines),
 			}
 		}
 	}
-	for _, m := range []*module{model, abstract} {
-		if m.refines != "" {
-			return &problem{checkStructure, m.file, m.start.line, fmt.Sprintf(
-				"%s refines no module, not %s", m.name, m.refines)}
-		}
-	}
-	for _, m := range append([]*module{model, abstract}, impls...) {
-		if len(c.sources[m.file].modules) != 1 {
-			return &problem{checkStructure, m.file, m.start.line, m.name + " is the only module of its file"}
+	for _, m := range append([]*factModule{model, abstract}, impls...) {
+		if perFile[m.File] != 1 {
+			return &problem{checkStructure, m.File, m.Line, m.Name + " is the only module of its file"}
 		}
 	}
 	return nil
 }
 
-// staticProblems runs every rule that needs no Dafny tool.
+// staticProblems runs every rule that reads only the facts.
 func (c *component) staticProblems(lock map[string]string) []problem {
 	var problems []problem
 	problems = append(problems, c.includeProblems()...)
 	problems = append(problems, c.importProblems()...)
-	problems = append(problems, c.tokenProblems()...)
+	problems = append(problems, c.entryProblems()...)
 	problems = append(problems, c.bodyProblems()...)
 	problems = append(problems, c.witnessProblems()...)
 	return append(problems, c.lockProblems(lock)...)
 }
 
 // includeProblems checks that every include stays in the folder, that the model copy includes
-// nothing and that the abstract module's file includes only the model copy.
+// nothing and that the abstract module's file includes only the model copy. Dafny resolved each
+// include path, so the check reads the file that Dafny read.
 func (c *component) includeProblems() []problem {
 	var problems []problem
-	for _, name := range c.files {
-		for _, inc := range c.sources[name].includes {
-			target, inside := c.resolve(inc.path)
-			switch {
-			case !inside:
-				problems = append(problems, problem{
-					checkInclude, name, inc.line,
-					fmt.Sprintf("include %q leaves the dafny folder", inc.path),
-				})
-			case c.sources[target] == nil:
-				problems = append(problems, problem{
-					checkInclude, name, inc.line,
-					fmt.Sprintf("include %q names no regular .dfy file of the folder", inc.path),
-				})
-			case name == c.model.file:
-				problems = append(problems, problem{checkInclude, name, inc.line, "the model copy includes no file"})
-			case name == c.contracts.file && target != c.model.file:
-				problems = append(problems, problem{
-					checkInclude, name, inc.line,
-					fmt.Sprintf("the abstract module includes only the model copy, not %q", inc.path),
-				})
-			}
+	for _, inc := range c.facts.Includes {
+		switch {
+		case !inFolder(inc.To):
+			problems = append(problems, problem{
+				checkInclude, inc.From, inc.Line, fmt.Sprintf("include %q leaves the dafny folder", inc.To),
+			})
+		case inc.From == c.model.File:
+			problems = append(problems, problem{checkInclude, inc.From, inc.Line, "the model copy includes no file"})
+		case inc.From == c.contracts.File && inc.To != c.model.File:
+			problems = append(problems, problem{
+				checkInclude, inc.From, inc.Line,
+				fmt.Sprintf("the abstract module includes only the model copy, not %q", inc.To),
+			})
 		}
 	}
 	return problems
-}
-
-// resolve maps an include path to a folder file name, and reports whether it stays inside.
-func (c *component) resolve(path string) (string, bool) {
-	if filepath.IsAbs(path) {
-		return "", false
-	}
-	rel := filepath.Clean(path)
-	if rel == parentDir || strings.HasPrefix(rel, parentDir+string(filepath.Separator)) ||
-		strings.ContainsRune(rel, filepath.Separator) {
-		return "", false
-	}
-	return rel, true
 }
 
 // importProblems checks that the model imports nothing and that the abstract module imports
@@ -310,45 +283,39 @@ func (c *component) resolve(path string) (string, bool) {
 // reach a module of any of them.
 func (c *component) importProblems() []problem {
 	var problems []problem
-	for _, name := range c.files {
-		for _, m := range c.sources[name].modules {
-			for _, imp := range m.imports {
-				switch {
-				case m == c.model:
-					problems = append(problems, problem{
-						checkImport, name, imp.line,
-						"the model imports nothing, not " + imp.target,
-					})
-				case m == c.contracts && imp.target != c.model.name:
-					problems = append(problems, problem{
-						checkImport, name, imp.line,
-						fmt.Sprintf("the abstract module imports only %s, not %s", c.model.name, imp.target),
-					})
-				}
-			}
+	for _, imp := range c.model.Imports {
+		problems = append(problems, problem{
+			checkImport, c.model.File, imp.Line, "the model imports nothing, not " + imp.Target,
+		})
+	}
+	for _, imp := range c.contracts.Imports {
+		if imp.Target != c.model.Name {
+			problems = append(problems, problem{
+				checkImport, c.contracts.File, imp.Line,
+				fmt.Sprintf("the abstract module imports only %s, not %s", c.model.Name, imp.Target),
+			})
 		}
 	}
 	return problems
 }
 
-// tokenProblems rejects the statements expect and print, and a method
-// named Main, in every file. Comments and strings are not tokens, so they cannot match.
-func (c *component) tokenProblems() []problem {
+// entryProblems rejects the statements expect and print, and a method named Main, in every
+// file of the folder. The facts come from the parse tree, so comments and strings cannot match.
+func (c *component) entryProblems() []problem {
 	var problems []problem
-	for _, name := range c.files {
-		toks := c.sources[name].tokens
-		for i, tok := range toks {
-			afterAttribute := i > 0 && toks[i-1].text == attributeOpen
-			switch {
-			case !afterAttribute && tok.kind == kindIdent && forbiddenWords()[tok.text]:
+	for _, n := range c.facts.Nodes {
+		if inFolder(n.File) && (n.Kind == nodeExpect || n.Kind == nodePrint) {
+			problems = append(problems, problem{
+				checkToken, n.File, n.Line, "expect and print are not allowed in a formal component",
+			})
+		}
+	}
+	for i := range c.facts.Modules {
+		m := &c.facts.Modules[i]
+		for _, d := range m.Decls {
+			if inFolder(m.File) && d.Kind == kindMethod && d.Name == entryName {
 				problems = append(problems, problem{
-					checkToken, name, tok.line,
-					fmt.Sprintf("%s is not allowed in a formal component", tok.text),
-				})
-			case tok.text == kwMethod && methodName(toks[i+1:]) == entryName:
-				problems = append(problems, problem{
-					checkToken, name, tok.line,
-					"a method named Main is not allowed in a formal component",
+					checkToken, m.File, d.Line, "a method named Main is not allowed in a formal component",
 				})
 			}
 		}
@@ -356,21 +323,15 @@ func (c *component) tokenProblems() []problem {
 	return problems
 }
 
-// methodName returns the name that follows a method keyword, past its attributes.
-func methodName(rest []token) lexeme {
-	p := &parser{toks: rest}
-	p.skipAttributes()
-	return p.at(0)
-}
-
-// bodyProblems checks that only the methods of the abstract module have no body.
+// bodyProblems checks that only the methods of the abstract module have no body, and that no
+// type of it is opaque.
 func (c *component) bodyProblems() []problem {
 	var problems []problem
-	for _, d := range c.contracts.decls {
-		if d.kind != kwMethod && !d.hasBody {
+	for _, d := range c.contracts.Decls {
+		if d.Kind != kindMethod && !d.Body {
 			problems = append(problems, problem{
-				checkAbstractBody, c.contracts.file, d.line,
-				fmt.Sprintf("%s %s of the abstract module has no body or value", d.kind, d.name),
+				checkAbstractBody, c.contracts.File, d.Line,
+				fmt.Sprintf("%s %s of the abstract module has no body or value", d.Kind, d.Name),
 			})
 		}
 	}
@@ -379,13 +340,13 @@ func (c *component) bodyProblems() []problem {
 
 // witnessProblems checks each method's precondition predicate and its witness lemma.
 func (c *component) witnessProblems() []problem {
-	var problems []problem
-	byName := map[string]*decl{}
-	for _, d := range c.contracts.decls {
-		byName[d.name] = d
+	byName := map[string]*factDecl{}
+	for i := range c.contracts.Decls {
+		byName[c.contracts.Decls[i].Name] = &c.contracts.Decls[i]
 	}
-	for _, d := range c.contracts.decls {
-		if d.kind == kwMethod {
+	var problems []problem
+	for i := range c.contracts.Decls {
+		if d := &c.contracts.Decls[i]; d.Kind == kindMethod {
 			problems = append(problems, methodWitnessProblems(c.contracts, d, byName)...)
 		}
 	}
@@ -393,38 +354,55 @@ func (c *component) witnessProblems() []problem {
 }
 
 // methodWitnessProblems checks the precondition predicate and the witness lemma of one method.
-func methodWitnessProblems(m *module, d *decl, byName map[string]*decl) []problem {
+// The requires clause passes the method's own parameters, in order, to a predicate with the same
+// parameter types; the witness proves that predicate on concrete values. So the precondition
+// that the witness shows satisfiable is the one that the method assumes.
+func methodWitnessProblems(m *factModule, d *factDecl, byName map[string]*factDecl) []problem {
 	var problems []problem
 	report := func(msg string) {
-		problems = append(problems, problem{checkWitness, m.file, d.line, msg})
+		problems = append(problems, problem{checkWitness, m.File, d.Line, msg})
 	}
-	pre, witness := d.name+preSuffix, d.name+witnessSuffix
-	if len(d.requires) != 1 || !isSingleCall(d.requires[0], pre) {
-		report(fmt.Sprintf("the requires clause of %s is one call of %s", d.name, pre))
+	pre, witness := d.Name+preSuffix, d.Name+witnessSuffix
+	names := make([]string, 0, len(d.Params))
+	for _, p := range d.Params {
+		names = append(names, p.Name)
 	}
-	if p := byName[pre]; p == nil || p.kind != kwPredicate {
+	if len(d.Requires) != 1 || d.Requires[0].Call != pre || !slices.Equal(d.Requires[0].Args, names) {
+		report(fmt.Sprintf("the requires clause of %s is one call of %s that passes (%s) in order",
+			d.Name, pre, strings.Join(names, ", ")))
+	}
+	p := byName[pre]
+	switch {
+	case p == nil || p.Kind != kindPredicate:
 		report("the abstract module declares no predicate " + pre)
+	case !sameTypes(p.Params, d.Params):
+		report(fmt.Sprintf("%s takes the parameter types of %s", pre, d.Name))
 	}
 	w := byName[witness]
 	switch {
-	case w == nil || w.kind != kwLemma:
+	case w == nil || w.Kind != kindLemma:
 		report("the abstract module declares no lemma " + witness)
-	case w.params || len(w.requires) != 0:
+	case len(w.Params) != 0 || len(w.Requires) != 0:
 		report(witness + " has no parameters and no requires clause")
-	case len(w.ensures) != 1 || !isSingleCall(w.ensures[0], pre):
+	case len(w.Ensures) != 1 || w.Ensures[0].Call != pre:
 		report(fmt.Sprintf("the one ensures clause of %s is a single call of %s", witness, pre))
-	case !w.hasBody:
+	case !w.Body:
 		report(witness + " has a body: without one it is an axiom")
 	}
 	return problems
 }
 
+// sameTypes reports whether two parameter lists have the same types in the same order.
+func sameTypes(a, b []factParam) bool {
+	return slices.EqualFunc(a, b, func(x, y factParam) bool { return x.Type == y.Type })
+}
+
 // witnessNames returns the qualified witness lemma of each method of the abstract module.
 func (c *component) witnessNames() []string {
 	var names []string
-	for _, d := range c.contracts.decls {
-		if d.kind == kwMethod {
-			names = append(names, c.contracts.name+separator+d.name+witnessSuffix)
+	for _, d := range c.contracts.Decls {
+		if d.Kind == kindMethod {
+			names = append(names, c.contracts.Name+separator+d.Name+witnessSuffix)
 		}
 	}
 	return names
@@ -432,18 +410,20 @@ func (c *component) witnessNames() []string {
 
 // lockedFiles are the files whose canonical digests the lock holds.
 func (c *component) lockedFiles() []string {
-	files := []string{c.model.file}
-	if c.contracts.file != c.model.file {
-		files = append(files, c.contracts.file)
+	files := []string{c.model.File}
+	if c.contracts.File != c.model.File {
+		files = append(files, c.contracts.File)
 	}
 	return files
 }
 
-// digests returns the canonical digest of each locked file.
+// digests returns the canonical digest of each locked file: the SHA-256 of its canonical form,
+// in hexadecimal.
 func (c *component) digests() map[string]string {
 	out := map[string]string{}
 	for _, name := range c.lockedFiles() {
-		out[name] = digest(c.sources[name].src)
+		sum := sha256.Sum256([]byte(canonical(c.facts.Files[name].Tokens)))
+		out[name] = hex.EncodeToString(sum[:])
 	}
 	return out
 }

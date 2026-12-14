@@ -16,3 +16,8 @@ node_modules/
 
 # Built edition stub binary
 /editionstub/exaix-go-editionstub
+
+# Built formal-gate plugin
+/.build/
+/tools/formalgate/plugin/obj/
+/tools/formalgate/plugin/bin/

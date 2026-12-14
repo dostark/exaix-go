@@ -68,16 +68,16 @@ func parseAudit(report string) []finding {
 
 // qualify sets the module-qualified declaration of each named finding from the module that
 // contains its position. In the allowed subset a module holds no module and no type, so the
-// module and the bare name that Dafny reports name the declaration.
+// module and the bare name that Dafny reports name the declaration. The audit counts columns
+// from 0 and the scanner from 1.
 func (c *component) qualify(findings []finding) {
 	for i := range findings {
 		f := &findings[i]
-		src := c.sources[f.file]
-		if f.name == "" || src == nil {
+		if f.name == "" {
 			continue
 		}
-		if m := src.moduleAt(position{f.line, f.col}); m != nil {
-			f.declaration = m.name + separator + f.name
+		if m := c.facts.moduleAt(f.file, f.line, f.col+1); m != nil {
+			f.declaration = m.Name + separator + f.name
 		}
 	}
 }
@@ -151,8 +151,8 @@ func consume(f finding, approvals []approval, usable []bool) bool {
 
 // namesContract reports whether a qualified declaration is in the model or the abstract module.
 func (c *component) namesContract(declaration string) bool {
-	for _, m := range []*module{c.model, c.contracts} {
-		if strings.HasPrefix(declaration, m.name+separator) {
+	for _, m := range []*factModule{c.model, c.contracts} {
+		if strings.HasPrefix(declaration, m.Name+separator) {
 			return true
 		}
 	}

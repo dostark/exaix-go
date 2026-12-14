@@ -1,0 +1,6 @@
+{
+  "description": "A type declaration in a helper module has a member block. The allowed subset has no member block.",
+  "want": [
+    "allow"
+  ]
+}

@@ -21,6 +21,7 @@ type dafnyWord string
 
 // The Dafny commands and options that the gate passes.
 const (
+	verbResolve      dafnyWord = "resolve"
 	verbVerify       dafnyWord = "verify"
 	verbAudit        dafnyWord = "audit"
 	verbTranslate    dafnyWord = "translate"
@@ -31,6 +32,7 @@ const (
 	optNoRuntime     dafnyWord = "--include-runtime=false"
 	optOutput        dafnyWord = "--output"
 	optVersion       dafnyWord = "--version"
+	optPlugin        dafnyWord = "--plugin"
 )
 
 // Names.
@@ -44,6 +46,8 @@ const (
 	translationSuffix = "-go"
 	translationRecord = ".dtr"
 	dafnyFolder       = "dafny"
+	factsName         = "facts.json"
+	pluginSeparator   = ","
 )
 
 // Limits.
@@ -55,6 +59,7 @@ const (
 // runner runs the pinned Dafny tool in a component's dafny folder.
 type runner struct {
 	dafny         string
+	plugin        string
 	resourceLimit int
 	goModuleName  string
 	scratch       string
@@ -92,6 +97,13 @@ func (r *runner) verifyArgs(files []string, csvPath string) []string {
 		string(optLogFormat), csvLogPrefix+csvPath)
 }
 
+// resolveArgs is the argument vector of dafny resolve with the fact extractor, which writes the
+// facts to output. Dafny splits the plugin argument at its first comma.
+func (r *runner) resolveArgs(files []string, output string) []string {
+	args := append([]string{string(verbResolve)}, files...)
+	return append(args, string(optPlugin), r.plugin+pluginSeparator+output)
+}
+
 func auditArgs(files []string) []string {
 	return append([]string{string(verbAudit)}, files...)
 }
@@ -104,30 +116,59 @@ func (r *runner) translateArgs(files []string, output string) []string {
 		string(optResourceLimit), strconv.Itoa(r.resourceLimit), string(optOutput), output)
 }
 
-// checkResult holds the problems of one check and the reports of the Dafny tools.
+// checkResult holds the problems of one check, the facts and the reports of the Dafny tools.
 type checkResult struct {
 	problems []problem
+	facts    *facts
 	audit    string
 	csv      string
 }
 
-// check runs the version check, the verifier, the auditor and, for a refining module, the
-// translation and the comparison with the committed tree.
-func (r *runner) check(ctx context.Context, c *component, approvals []approval) (checkResult, error) {
-	var run checkResult
-	version, err := r.run(ctx, c.dir, []string{string(optVersion)})
+// versionProblems checks that the Dafny binary is the pinned version: the facts and the reports
+// of another version can differ.
+func (r *runner) versionProblems(ctx context.Context, dir string) ([]problem, error) {
+	version, err := r.run(ctx, dir, []string{string(optVersion)})
 	if err != nil {
-		return run, err
+		return nil, err
 	}
 	firstLine, _, _ := strings.Cut(version.output, "\n")
 	got := strings.TrimSpace(firstLine)
 	if got != pinnedVersion && !strings.HasPrefix(got, pinnedVersion+versionSeparator) {
-		run.problems = append(run.problems, problem{
-			checkVersion, "", 0,
-			fmt.Sprintf("Dafny %s, want %s", got, pinnedVersion),
-		})
-		return run, nil
+		return []problem{{checkVersion, "", 0, fmt.Sprintf("Dafny %s, want %s", got, pinnedVersion)}}, nil
 	}
+	return nil, nil
+}
+
+// readFacts runs dafny resolve with the fact extractor and reads the facts. Dafny parses every
+// file of the folder and every file they include before the extractor runs. When it stops
+// earlier, for example at a syntax error or a missing include, there are no facts and its
+// report is a structure problem.
+func (r *runner) readFacts(ctx context.Context, c *component) (*facts, []problem, error) {
+	if strings.ContainsAny(r.scratch, pluginSeparator+" ") {
+		return nil, nil, fmt.Errorf("the scratch folder %q holds a comma or a space", r.scratch)
+	}
+	output := filepath.Join(r.scratch, factsName)
+	resolved, err := r.run(ctx, c.dir, r.resolveArgs(c.files, output))
+	if err != nil {
+		return nil, nil, err
+	}
+	data, err := os.ReadFile(output) // #nosec G304 -- the facts are in the gate's own scratch folder.
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, []problem{{
+			checkStructure, "", 0, "dafny resolve stopped before the facts: " + tail(resolved.output),
+		}}, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("read the facts: %w", err)
+	}
+	f, err := decodeFacts(data, c.dir)
+	return f, nil, err
+}
+
+// prove runs the verifier, the auditor and, for a refining module, the translation and the
+// comparison with the committed tree.
+func (r *runner) prove(ctx context.Context, c *component, approvals []approval) (checkResult, error) {
+	var run checkResult
 	csvPath := filepath.Join(r.scratch, csvName)
 	verified, err := r.run(ctx, c.dir, r.verifyArgs(c.files, csvPath))
 	if err != nil {
@@ -149,6 +190,11 @@ func (r *runner) check(ctx context.Context, c *component, approvals []approval) 
 		return run, err
 	}
 	run.audit = audited.output
+	if audited.code != 0 {
+		run.problems = append(run.problems, problem{
+			checkAudit, "", 0, fmt.Sprintf("dafny audit exited with %d: %s", audited.code, tail(audited.output)),
+		})
+	}
 	run.problems = append(run.problems, c.reportProblems(run.csv, run.audit, approvals)...)
 	if c.impl == nil || verified.code != 0 {
 		return run, nil
@@ -179,11 +225,36 @@ func (r *runner) translate(ctx context.Context, c *component) ([]problem, error)
 	if err != nil {
 		return nil, err
 	}
-	have, irregular, err := readTree(componentDir, dafnyFolder, func(string) bool { return true })
+	have, irregular, err := readTree(componentDir, dafnyFolder, keepAll)
 	if err != nil {
 		return nil, err
 	}
 	return append(irregular, compareTrees(want, have)...), nil
+}
+
+// keepAll keeps every file of a tree.
+func keepAll(string) bool { return true }
+
+// treeProblems checks that a component with no refining module holds nothing beside its dafny
+// folder: without a refining module there is no translation to compare a committed tree with.
+func (c *component) treeProblems() ([]problem, error) {
+	if c.impl != nil {
+		return nil, nil
+	}
+	dir, err := filepath.Abs(c.dir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve the dafny folder: %w", err)
+	}
+	have, problems, err := readTree(filepath.Dir(dir), dafnyFolder, keepAll)
+	if err != nil {
+		return nil, err
+	}
+	for name := range have {
+		problems = append(problems, problem{
+			checkGenerated, name, 0, "a component with no refining module holds only its dafny folder",
+		})
+	}
+	return problems, nil
 }
 
 // isTranslated keeps the package folders and the translation record of a translation. The
@@ -273,7 +344,7 @@ func (c *component) witnessProofProblems(report string) []problem {
 				got = "no row"
 			}
 			problems = append(problems, problem{
-				checkWitnessProof, c.contracts.file, 0,
+				checkWitnessProof, c.contracts.File, 0,
 				fmt.Sprintf("%s: %s, want %s", name, got, outcomePassed),
 			})
 		}

@@ -1,0 +1,6 @@
+{
+  "description": "A generic method passes its parameters to a generic predicate StepPre<T>(s, x). Only the lock differs from the base.",
+  "want": [
+    "lock"
+  ]
+}

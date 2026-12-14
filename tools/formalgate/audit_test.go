@@ -3,7 +3,6 @@ package main
 import (
 	"reflect"
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -41,20 +40,19 @@ func TestParseAuditReadsPositionsNamesAndKinds(t *testing.T) {
 const movedLine = 50
 
 // auditComponent is a component whose helper file holds two modules with a lemma Fact each.
-func auditComponent(t *testing.T) *component {
-	t.Helper()
-	c, problems, err := loadComponent(baseDir)
-	if err != nil || len(problems) > 0 {
-		t.Fatalf("load the base component: %v %v", problems, err)
-	}
-	c.sources[helperFile] = parseFile(helperFile, "module Other {\n  lemma {:axiom} Fact()\n}\nmodule Helper {\n"+
-		"  lemma {:axiom} Fact()\n"+strings.Repeat("\n", movedLine)+"}\n")
-	return c
+func auditComponent() *component {
+	f := &facts{Modules: []factModule{
+		{Name: "RunLifecycleModel", File: "runlifecycle.dfy", Line: 1, Col: 1, EndLine: 30, EndCol: 1},
+		{Name: "RunLifecycleContracts", File: "runlifecycle_contracts.dfy", Line: 2, Col: 1, EndLine: 20, EndCol: 1},
+		{Name: "Other", File: helperFile, Line: 1, Col: 1, EndLine: 3, EndCol: 1},
+		{Name: "Helper", File: helperFile, Line: 4, Col: 1, EndLine: movedLine + 1, EndCol: 1},
+	}}
+	return &component{facts: f, model: &f.Modules[0], contracts: &f.Modules[1]}
 }
 
 func TestQualifyUsesTheModuleOfThePosition(t *testing.T) {
 	t.Parallel()
-	c := auditComponent(t)
+	c := auditComponent()
 	findings := []finding{
 		{file: helperFile, line: 2, col: 17, name: "Fact"},
 		{file: helperFile, line: 5, col: 17, name: "Fact"},
@@ -111,7 +109,7 @@ func TestAuditProblems(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			c := auditComponent(t)
+			c := auditComponent()
 			findings := slices.Clone(tc.findings)
 			c.qualify(findings)
 			if got := checkIDs(c.auditProblems(findings, tc.approvals)); !slices.Equal(got, tc.want) {

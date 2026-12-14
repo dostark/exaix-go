@@ -9,8 +9,11 @@ BUILD_TARGETS ?= linux/amd64
 RACE ?=
 HOOKS := $(shell git rev-parse --path-format=absolute --git-path hooks 2>/dev/null)
 VULN_DB ?= https://vuln.go.dev
-# DAFNY is the pinned Dafny 4.11.0 binary that make formalgate runs.
+# DAFNY is the pinned Dafny 4.11.0 binary that make formalgate runs. DOTNET is the .NET 8 SDK that
+# builds the gate's fact extractor plugin against that Dafny install.
 DAFNY ?=
+DOTNET ?= dotnet
+FORMALGATE_PLUGIN_DIR := .build/formalgate-plugin
 # CHECK_STAMP holds the key of the last tree that passed check. The key covers the index tree,
 # the Go version and the untracked files, so any change to them runs check again.
 CHECK_STAMP := $(shell git rev-parse --path-format=absolute --git-path exaix-check-pass 2>/dev/null)
@@ -138,11 +141,16 @@ vuln:
 	$(GO) tool govulncheck -db "$(VULN_DB)" -C editionstub ./...; \
 	$(GO) tool govulncheck -db "$(VULN_DB)" -C tools/sqlitequal ./...
 
-# formalgate runs the formal-layer gate fixtures with the pinned Dafny binary. It is manual: make test
-# runs the same fixtures against the recorded Dafny reports.
+# formalgate builds the fact extractor plugin against the Dafny install of DAFNY and runs the
+# formal-layer gate tests with both. It is manual: make test runs the same fixtures against the
+# recorded facts and Dafny reports.
 formalgate:
 	@test -n "$(DAFNY)" || { echo "Set DAFNY to the pinned Dafny 4.11.0 binary."; exit 1; }
-	@GOWORK=off EXAIX_GO_DAFNY="$(DAFNY)" $(GO) test ./tools/formalgate -run '^TestFixtureCasesLive$$' -count=1
+	@$(DOTNET) build tools/formalgate/plugin/FormalGateFacts.csproj -c Release --nologo -v quiet \
+		-p:DafnyHome="$$(dirname "$$(readlink -f "$(DAFNY)")")" -o $(FORMALGATE_PLUGIN_DIR)
+	@GOWORK=off EXAIX_GO_DAFNY="$(DAFNY)" \
+		EXAIX_GO_FORMALGATE_PLUGIN="$(CURDIR)/$(FORMALGATE_PLUGIN_DIR)/FormalGateFacts.dll" \
+		$(GO) test ./tools/formalgate -count=1
 
 # scenarios runs the standalone scenario pack end to end. make test runs the same test inside check.
 scenarios:

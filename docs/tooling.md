@@ -780,9 +780,9 @@ case or assertion, a wrong owner, a missing handoff and a missing row.
 `make verify` gate for components with a Dafny model.
 
 ```bash
-go run ./tools/formalgate check [-dafny <path>] [-static] [-lock <file>] [-approved <file>] \
+go run ./tools/formalgate check -plugin <dll> [-dafny <path>] [-lock <file>] [-approved <file>] \
   [-go-module-name <name>] [-resource-limit <n>] <dafny-folder>
-go run ./tools/formalgate digest <dafny-folder>
+go run ./tools/formalgate digest -plugin <dll> [-dafny <path>] <dafny-folder>
 ```
 
 The folder is `<component>/dafny`. The model copy `<component>.dfy` holds the model module
@@ -790,84 +790,93 @@ The folder is `<component>/dafny`. The model copy `<component>.dfy` holds the mo
 model file and imports only `<C>Model`. A refining module `<C>Impl` is optional. `<C>` is the
 component name in any letter case, such as `RunLifecycle` for `runlifecycle`.
 
-Every rule reads the tokens that the Dafny 4.11.0 scanner reads. White space is a space, a
-tab, a carriage return or a line feed. Letters are ASCII. An identifier is a run of letters,
-digits and the characters `'`, `_` and `?`, and may start with any of them except a digit,
-such as `?x` or `'b`. A number never takes a letter after it, so `0method` is a number and the
-keyword `method`. Of a character literal and an identifier that starts with a quote, the longer
-token wins, so `''` and `'a'b` are identifiers. `!!`, `<-`, `<<` and `>>` are two tokens each, as
-in Dafny. The `check` command applies these rules:
+The gate does not parse Dafny itself. `-plugin` names the fact extractor, a Dafny plugin built
+from `tools/formalgate/plugin` against the Dafny install. The gate runs `dafny resolve` with it.
+After Dafny parses every file of the folder and every file they include, the plugin writes the
+facts as JSON and Dafny goes on to resolve:
 
-- The component folder and its `dafny` folder are plain folders, not symbolic links. The folder
-  holds only regular `.dfy` files. A symlink, a project file or another file fails.
-- Every file uses only the allowed subset of Dafny. Any other form fails the `allow` rule:
-  - Outside every module: `include "<file>"` and `[abstract] module <Name> [refines <Name>] { ... }`
-    only. A module has a plain name, and no module is nested in another. The include string has
-    no escape and no doubled quote, so its text is the path.
-  - Inside a module: `import [opened] <Name>` with no alias; `datatype` with no member block;
-    `type <Name> = ...` or a bodyless `type <Name>`; `[ghost] const`; `[ghost] function` and
-    `[ghost] predicate`; `lemma`; `method`.
-  - Clauses: `requires`, `ensures` and `decreases` only.
-  - Attributes: `{:axiom}`, `{:trigger ...}` and `{:induction ...}` only, anywhere in a file.
-    The `@` attribute form fails.
-  - Keywords: of the words of the Dafny 4.11.0 grammar, only these appear, in a declaration, a
-    clause, a value or a body: `include`, `module`, `abstract`, `refines`, `import`, `opened`,
-    `ghost`, `method`, `lemma`, `function`, `predicate`, `const`, `type`, `datatype`, `returns`,
-    `witness`, `requires`, `ensures`, `decreases`, `bool`, `int`, `nat`, `char`, `string`,
-    `real`, `seq`, `set`, `multiset`, `map`, `true`, `false`, `if`, `then`, `else`, `match`,
-    `case`, `forall`, `exists`, `in`, `var`, `assert`, `assume`, `while`, `invariant`, `return`
-    and `as`. The token rule owns `expect` and `print`. Every other word of the grammar fails
-    wherever it stands, and so do the type names `array<N>` and `bv<N>`. Some of these words,
-    such as `least`, `greatest`, `hide`, `older` and `reveal`, are also names in Dafny; the
-    subset does not take them as names.
+- the tokens of each file, from Dafny's own scanner, with comments and white space dropped;
+- each include, with the file that Dafny resolved it to;
+- each module, with its span, `abstract`, `refines`, imports and declarations: the kind, name,
+  parameters with their types, and requires and ensures clauses read as calls;
+- each node of the parse tree: its kind, file, line and the features that the subset forbids.
 
-  So classes, traits, iterators, newtypes, codatatypes, export sets, `by method` and `assert ...
-  by`, `opaque` blocks and declarations, `static`, `twostate`, `calc`, heap words such as `new`,
-  `old` and `this`, and a `reads` or `modifies` clause, in a lambda too, all fail. The word check
-  reads every token of every file, bodies and values included, so no keyword passes unread. An
-  `allow` problem stops the check: the other rules read only the subset.
+Every rule below reads these facts, so a rule sees the program as Dafny reads it. When Dafny stops
+before the plugin runs, for example at a syntax error or a missing included file, the check fails
+the `structure` rule with Dafny's message. The `check` command applies these rules:
+
+- The component folder and its `dafny` folder are plain folders, not symbolic links; the gate
+  checks this before it opens either. The folder holds only regular `.dfy` files. A symlink, a
+  project file or another file fails.
+- Every file of the folder uses only the allowed subset of Dafny. Any other form fails the
+  `allow` rule:
+  - Node kinds: each node of a folder file has a kind on the gate's allowed list. The list is
+    closed, so a kind that a new Dafny version adds fails until the list names it. Classes,
+    traits, iterators, newtypes, codatatypes, export sets, `assert ... by`, `calc`, `opaque`
+    blocks, labels, `break`, `:-`, `this`, `old`, `fresh`, `is`, bitvectors and the extreme and
+    two-state declarations are not on it.
+  - Features: a `reads` or `modifies` clause, in a lambda or a loop too, `by method`, `static`,
+    `opaque`, a member block of a type or a datatype, a nested module, a module with a dotted
+    name, an import with an alias, and any declaration outside every module fail.
+  - Keywords: of the words of the Dafny 4.11.0 grammar, only these appear: `include`, `module`,
+    `abstract`, `refines`, `import`, `opened`, `ghost`, `method`, `lemma`, `function`,
+    `predicate`, `const`, `type`, `datatype`, `returns`, `witness`, `requires`, `ensures`,
+    `decreases`, `bool`, `int`, `nat`, `char`, `string`, `real`, `seq`, `set`, `multiset`, `map`,
+    `true`, `false`, `if`, `then`, `else`, `match`, `case`, `forall`, `exists`, `in`, `var`,
+    `assert`, `assume`, `while`, `invariant`, `return` and `as`. The token rule owns `expect`
+    and `print`. The array and bitvector type tokens, such as `array2` or `bv8`, fail; Dafny
+    scans `array1` and `bv01` as identifiers, and so does the gate. Some keywords, such as
+    `least`, `greatest`, `hide`, `older` and `reveal`, are also names in Dafny; the subset does
+    not take them as names.
+  - Attributes: `{:axiom}`, `{:trigger ...}` and `{:induction ...}` only. The `@` attribute form
+    fails.
+
+  An `allow` problem stops the check: the other rules read only the subset.
 - The model module and the abstract module refine no module. `<C>Contracts` is the only
   abstract module of the folder: Dafny reports nothing for a bodyless lemma of any abstract
-  module, and an abstract refining module generates no Go. The model module, the abstract
-  module and the refining module are each the only module of their file. A refined module, or
-  one that shares a role module's file, would bring text into the contract that the lock does
-  not hash.
-- Every include stays in the folder. The model file includes and imports nothing. The file of
-  the abstract module includes only the model file, and the abstract module imports only
-  `<C>Model`. Every file of the folder is on the command line, so an import alone reaches a
+  module, and an abstract refining module generates no Go. A module named `<C>Impl` refines
+  `<C>Contracts`: without the refinement no translation would be compared with the committed Go.
+  The model module, the abstract module and the refining module are each the only module of
+  their file. A refined module, or one that shares a role module's file, would bring text into
+  the contract that the lock does not hash.
+- Every include resolves to a file of the folder. The model file includes and imports nothing.
+  The file of the abstract module includes only the model file, and the abstract module imports
+  only `<C>Model`. Every file of the folder is on the command line, so an import alone reaches a
   module of any of them.
-- No file uses the statements `expect` or `print`, or a method named `Main`. The scan reads the
-  token stream, so comments and strings do not count. The attributes that would leave the proof,
+- No file uses the statements `expect` or `print`, or a method named `Main`. The rule reads the
+  parse tree, so comments and strings do not count. The attributes that would leave the proof,
   such as `{:extern}`, `{:print}`, `{:main}` or `{:verify false}`, fail the `allow` rule.
 - In the abstract module only methods have no body. Every predicate, function, lemma and
   constant has a body or a value, and no type is opaque: Dafny reports nothing for a bodyless
-  lemma of an abstract module. A brace after a clause opens the body when it follows an operand,
-  such as a name, a literal, a closing bracket or type arguments `<...>`; after a keyword it opens
-  a display or a `match` block. The rule does not cover the model or the refining module. There Dafny warns on a bodyless lemma and
-  on a bodyless declaration with an ensures clause, and a bodyless function with neither is
-  uninterpreted: it adds no axiom.
+  lemma of an abstract module. The rule does not cover the model or the refining module. There
+  Dafny warns on a bodyless lemma and on a bodyless declaration with an ensures clause, and a
+  bodyless function with neither is uninterpreted: it adds no axiom.
 - The requires clause of each method `<M>` is one call of the predicate `<M>Pre`, in any number
-  of parentheses. `<M>Pre` is a `predicate`, not a function. The lemma `<M>Witness` has no parameters, no requires clause, one ensures
-  clause that is one call of `<M>Pre`, and a body. A method with no real precondition has the
-  same form, with an `<M>Pre` whose body is `true`; a `requires true` or no requires clause
-  fails.
+  of parentheses, that passes the method's parameters by name, all of them and in order. The
+  clause may have a label, and the call may give type arguments. `<M>Pre` is a `predicate`, not
+  a function, and its parameter types are the method's. So the precondition that the witness
+  shows satisfiable is the one that the method assumes. The lemma `<M>Witness` has no
+  parameters, no requires clause, one ensures clause that is one call of `<M>Pre`, and a body.
+  A method with no real precondition has the same form, with an `<M>Pre` whose body is `true`; a
+  `requires true` or no requires clause fails.
 - With `-lock`, the canonical digest of the model and contracts files matches the lock. The
-  canonical form is the token stream with comments dropped and literals kept byte for byte, so
-  a comment or layout change keeps the digest, and a change of the tokens changes it.
+  canonical form is the file's token stream from Dafny's scanner, so a comment or layout change
+  keeps the digest, and a change of the tokens changes it.
 - `dafny --version` reports 4.11.0. `dafny verify` passes with the resource limit and without
   `--allow-warnings`, and its report shows `Passed` for every witness lemma.
-- Each `dafny audit` finding has its own entry in the `-approved` list, keyed by file,
-  module-qualified declaration and message. An entry needs a reason, cannot name the model or
-  the abstract module, and must match a finding. A finding with no declaration cannot be
-  approved.
+- `dafny audit` exits 0. Each of its findings has its own entry in the `-approved` list, keyed
+  by file, module-qualified declaration and message. An entry needs a reason, cannot name the
+  model or the abstract module, and must match a finding. A finding with no declaration cannot
+  be approved.
 - With a refining module, `dafny translate go --include-runtime=false` must produce the Go tree
   that is committed beside the `dafny` folder. Every file beside the folder is compared. Pass the
-  package path with `-go-module-name`.
+  package path with `-go-module-name`. Without a refining module, the component holds nothing
+  beside its `dafny` folder, and any file there fails the `generated` rule.
 
-`-static` runs only the rules that need no Dafny binary. `digest` prints the lock of a folder as
-JSON: an object that maps the model file and the abstract module's file to their digests. An
-`allow` problem or a structure problem, such as a missing model, a misnamed module or file, or a
-refined contract module, stops the check before the other rules.
+`digest` prints the lock of a folder as JSON: an object that maps the model file and the abstract
+module's file to their digests. A folder, version, `allow` or structure problem, such as a
+missing model, a misnamed module or file, or a refined contract module, stops the check before
+the other rules.
 
 ### Dafny commands and reports
 
@@ -876,6 +885,7 @@ vectors are fixed:
 
 ```bash
 dafny --version
+dafny resolve <files> --plugin <dll>,<scratch>/facts.json
 dafny verify <files> --resource-limit <n> --log-format "csv;LogFileName=<scratch>/verify.csv"
 dafny audit <files>
 dafny translate go <files> --go-module-name <name> --include-runtime=false \
@@ -893,7 +903,10 @@ the default is 2,000,000.
   The row of each witness lemma, such as
   `RunLifecycleContracts.StepWitness`, must read `Passed`.
   A bodyless lemma has no row, so a missing row fails too.
+- **Resolve.** Dafny splits the plugin argument at its first comma, so the scratch path holds no
+  comma and no space; the gate refuses to run otherwise.
 - **Audit.** `dafny audit` exits 0 when it reports a finding, so the gate parses its output. A
+  non-zero exit, such as a resolution error, fails the `audit` rule. A
   finding line reads `<file>(<line>,<col>): Warning: <Name>: <message> Possible mitigation: ...`.
   The kind is the message up to ` Possible mitigation:`, with its full stop, for example
   ``Declaration has explicit `{:axiom}` attribute.``. The finding gives the bare name. The
@@ -916,18 +929,30 @@ the default is 2,000,000.
 
 The canonical form of the lock writes each token of a file on its own line, as its length in
 bytes, a colon and its bytes. It drops comments and keeps every literal byte for byte. The length
-keeps two token streams apart even when their texts join to the same bytes, such as the
-character `' '` and the identifiers `'` and `'`. The digest is the SHA-256 of that text, in
-hexadecimal.
+keeps two token streams apart even when their texts join to the same bytes. The digest is the
+SHA-256 of that text, in hexadecimal.
+
+The plugin source is `tools/formalgate/plugin`: a .NET 8 class library that references
+`DafnyCore.dll`, `Boogie.Core.dll` and `Boogie.BaseTypes.dll` from the Dafny install and does not
+copy them. Build it against the same install that the gate runs:
+
+```bash
+dotnet build tools/formalgate/plugin/FormalGateFacts.csproj -c Release \
+  -p:DafnyHome=$HOME/.local/dafny/current -o .build/formalgate-plugin
+```
 
 The fixtures in `tools/formalgate/testdata/cases` lay out one escape each over the base
 component in `testdata/base/runlifecycle`: the base `dafny` folder, the case's `dafny` files
-over it, its `tree` beside the folder, and an optional symlink, approved list and recorded reports. The
-`case.json` file lists the rules the case breaks. `TestFixtureCases` runs in `make test` and
-checks the static rules and the recorded `verify.csv` and `audit.txt`.
-`TestFixtureCasesLive` runs real Dafny on every case. It skips unless `EXAIX_GO_DAFNY` names the
-Dafny binary, and fails when a recorded report differs from the live one.
-`EXAIX_GO_FORMALGATE_UPDATE=1` rewrites the recordings instead. `make formalgate` runs it:
+over it, its `tree` beside the folder, and an optional symlink, approved list and recordings. The
+`case.json` file lists the rules the case breaks. Each case records the plugin's facts in
+`facts.json`, or `null` when Dafny stopped before the plugin, and the reports in `verify.csv` and
+`audit.txt`; `testdata/base/facts.json` holds the facts of the base component, from which the
+tests take the lock. `TestFixtureCases` runs in `make test` and checks every rule except the
+version, verify and translation rules on the recordings. `TestFixtureCasesLive` runs real Dafny
+with the plugin on every case. It skips unless `EXAIX_GO_DAFNY` names the Dafny binary and
+`EXAIX_GO_FORMALGATE_PLUGIN` the built plugin, and fails when a recording differs from the live
+output. `EXAIX_GO_FORMALGATE_UPDATE=1` rewrites the recordings instead. `make formalgate` builds
+the plugin into `.build/formalgate-plugin` and runs every test of the gate with it:
 
 ```bash
 make formalgate DAFNY=$HOME/.local/dafny/current/dafny

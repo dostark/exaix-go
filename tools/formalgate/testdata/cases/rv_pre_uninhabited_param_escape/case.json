@@ -1,0 +1,7 @@
+{
+  "description": "Step takes a parameter of an empty subset type that it does not pass to StepPre, so its ensures false holds vacuously.",
+  "want": [
+    "witness",
+    "lock"
+  ]
+}

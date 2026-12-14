@@ -30,7 +30,10 @@ func TestArgumentVectorsAreFixed(t *testing.T) {
 	r := &runner{resourceLimit: defaultResourceLimit, goModuleName: fixtureModule}
 	verify := r.verifyArgs(c.files, "/scratch/verify.csv")
 	translate := r.translateArgs(c.files, "/scratch/out")
-	for name, args := range map[string][]string{"verify": verify, "audit": auditArgs(c.files), "translate": translate} {
+	resolve := r.resolveArgs(c.files, "/scratch/facts.json")
+	for name, args := range map[string][]string{
+		"resolve": resolve, "verify": verify, "audit": auditArgs(c.files), "translate": translate,
+	} {
 		checkVector(t, name, args, c.files)
 	}
 	if !slices.Contains(verify, string(optResourceLimit)) || !slices.Contains(translate, string(optNoRuntime)) {

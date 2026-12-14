@@ -1,0 +1,6 @@
+{
+  "description": "The requires clause of Step has a label: requires Pre: StepPre(s). Only the lock differs from the base.",
+  "want": [
+    "lock"
+  ]
+}

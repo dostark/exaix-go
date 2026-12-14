@@ -1,0 +1,6 @@
+{
+  "description": "Lemmas whose ensures clauses end in generic type arguments with an arrow type and a tuple type have bodies. Only the lock differs from the base.",
+  "want": [
+    "lock"
+  ]
+}

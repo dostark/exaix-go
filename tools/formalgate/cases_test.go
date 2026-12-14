@@ -21,11 +21,15 @@ const (
 	approvedFile  = "approved.json"
 	auditFile     = "audit.txt"
 	verifyFile    = "verify.csv"
+	factsFile     = "facts.json"
 	treeDir       = "tree"
 	lockFile      = "lock.json"
+	baseFacts     = "testdata/base/facts.json"
+	noFacts       = "null"
 	fixtureModule = "example.com/formal/internal/verified/runlifecycle"
 	csvHeader     = "TestResult.DisplayName,TestResult.Outcome"
 	envDafny      = "EXAIX_GO_DAFNY"
+	envPlugin     = "EXAIX_GO_FORMALGATE_PLUGIN"
 	envUpdate     = "EXAIX_GO_FORMALGATE_UPDATE"
 )
 
@@ -52,6 +56,56 @@ type symlinkSpec struct {
 // liveOnly are the rules that need the Dafny binary and have no recording.
 func liveOnly() []checkID {
 	return []checkID{checkVersion, checkVerify, checkGenerated}
+}
+
+// liveTools returns the Dafny binary and the fact extractor plugin, or skips the test.
+func liveTools(t *testing.T) (dafny, plugin string) {
+	t.Helper()
+	dafny, plugin = os.Getenv(envDafny), os.Getenv(envPlugin)
+	if dafny == "" || plugin == "" {
+		t.Skipf("set %s to the pinned Dafny binary and %s to the built plugin to run this test", envDafny, envPlugin)
+	}
+	return dafny, plugin
+}
+
+// liveOptions are the options of a live check of one folder.
+func liveOptions(t *testing.T, dir string) options {
+	t.Helper()
+	dafny, plugin := liveTools(t)
+	return options{
+		dir: dir, dafny: dafny, plugin: plugin, goModuleName: fixtureModule, resourceLimit: defaultResourceLimit,
+	}
+}
+
+// recordedFacts reads a facts recording. A recording of null means that Dafny stopped before the
+// extractor ran.
+func recordedFacts(t *testing.T, path string) *facts {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("no recording %s; run the live test with %s=1: %v", path, envUpdate, err)
+	}
+	if strings.TrimSpace(string(data)) == noFacts {
+		return nil
+	}
+	f, err := parseFacts(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+// factsRecording is the recorded form of facts: null when there are none.
+func factsRecording(t *testing.T, f *facts) string {
+	t.Helper()
+	if f == nil {
+		return noFacts + "\n"
+	}
+	data, err := encodeFacts(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
 }
 
 func caseNames(t *testing.T) []string {
@@ -116,10 +170,14 @@ func copyTree(t *testing.T, from, to string) {
 	}
 }
 
-// baseLock is the lock of the base component: every case is checked against it.
+// baseLock is the lock of the base component, from its recorded facts: every case is checked
+// against it.
 func baseLock(t *testing.T) map[string]string {
 	t.Helper()
 	c, problems, err := loadComponent(baseDir)
+	if err == nil && len(problems) == 0 {
+		problems = c.useFacts(recordedFacts(t, baseFacts))
+	}
 	if err != nil || len(problems) > 0 {
 		t.Fatalf("load the base component: %v %v", problems, err)
 	}
@@ -162,15 +220,15 @@ func wantIDs(want, drop []checkID) []checkID {
 
 func readRecording(t *testing.T, name, file string) string {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(casesDir, name, file))
+	data, err := os.ReadFile(filepath.Join(casesDir, name, file)) // #nosec G304 -- a fixture of this package.
 	if err != nil {
 		t.Fatalf("no recording %s; run the live test with %s=1: %v", file, envUpdate, err)
 	}
 	return string(data)
 }
 
-// TestFixtureCases runs every rule except the live ones on each escape fixture, and checks the
-// recorded Dafny reports with the approved list.
+// TestFixtureCases runs every rule except the live ones on each escape fixture, from the recorded
+// facts, and checks the recorded Dafny reports with the approved list.
 func TestFixtureCases(t *testing.T) {
 	t.Parallel()
 	lock := baseLock(t)
@@ -181,6 +239,9 @@ func TestFixtureCases(t *testing.T) {
 			c, problems, err := loadComponent(dir)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if len(problems) == 0 {
+				problems = caseFacts(t, c, name)
 			}
 			if c.model != nil {
 				_, approvals := caseApprovals(t, name)
@@ -195,16 +256,29 @@ func TestFixtureCases(t *testing.T) {
 	}
 }
 
+// caseFacts gives the component the recorded facts of a case and returns the problems that stop
+// the check there.
+func caseFacts(t *testing.T, c *component, name string) []problem {
+	t.Helper()
+	f := recordedFacts(t, filepath.Join(casesDir, name, factsFile))
+	if f == nil {
+		return []problem{{checkStructure, "", 0, "dafny resolve stopped before the facts"}}
+	}
+	return c.useFacts(f)
+}
+
 // TestFixtureCasesLive runs the pinned Dafny binary on each escape fixture. It checks every rule
 // and that the recorded reports match the live ones; with EXAIX_GO_FORMALGATE_UPDATE=1 it
 // rewrites the recordings instead.
 func TestFixtureCasesLive(t *testing.T) {
 	t.Parallel()
-	dafny := os.Getenv(envDafny)
-	if dafny == "" {
-		t.Skipf("set %s to the pinned Dafny binary to run the live fixtures", envDafny)
-	}
+	liveTools(t)
 	update := os.Getenv(envUpdate) == "1"
+	base, err := check(context.Background(), liveOptions(t, baseDir))
+	if err != nil || len(base.problems) > 0 {
+		t.Fatalf("the base component fails: %v %v", base.problems, err)
+	}
+	compareFile(t, baseFacts, factsRecording(t, base.facts), update)
 	lockPath := filepath.Join(t.TempDir(), lockFile)
 	data, err := json.Marshal(baseLock(t))
 	if err != nil {
@@ -219,39 +293,52 @@ func TestFixtureCasesLive(t *testing.T) {
 			t.Parallel()
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			dir, spec := buildCase(t, name)
-			approvedPath, _ := caseApprovals(t, name)
-			result, err := check(context.Background(), options{
-				dir: dir, dafny: dafny, lockPath: lockPath,
-				approvedPath: approvedPath, goModuleName: fixtureModule, resourceLimit: defaultResourceLimit,
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got, want := checkIDs(result.problems), wantIDs(spec.Want, nil); !slices.Equal(got, want) {
-				t.Fatalf("%s: rules %v, want %v; problems:\n%v", spec.Description, got, want, result.problems)
-			}
-			if result.audit == "" && result.csv == "" {
-				return
-			}
-			compareRecording(t, name, verifyFile, reducedCSV(result.csv), update)
-			compareRecording(t, name, auditFile, result.audit, update)
+			runLiveCase(t, name, lockPath, update)
 		})
 	}
 }
 
-func compareRecording(t *testing.T, name, file, live string, update bool) {
+// runLiveCase checks one fixture with the Dafny binary and compares or rewrites its recordings.
+func runLiveCase(t *testing.T, name, lockPath string, update bool) {
 	t.Helper()
-	path := filepath.Join(casesDir, name, file)
+	dir, spec := buildCase(t, name)
+	opts := liveOptions(t, dir)
+	opts.approvedPath, _ = caseApprovals(t, name)
+	opts.lockPath = lockPath
+	result, err := check(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := checkIDs(result.problems), wantIDs(spec.Want, nil); !slices.Equal(got, want) {
+		t.Fatalf("%s: rules %v, want %v; problems:\n%v", spec.Description, got, want, result.problems)
+	}
+	if !folderStopped(result.problems) {
+		compareFile(t, filepath.Join(casesDir, name, factsFile), factsRecording(t, result.facts), update)
+	}
+	if result.audit == "" && result.csv == "" {
+		return
+	}
+	compareFile(t, filepath.Join(casesDir, name, verifyFile), reducedCSV(result.csv), update)
+	compareFile(t, filepath.Join(casesDir, name, auditFile), result.audit, update)
+}
+
+// folderStopped reports whether a folder problem stopped the check before Dafny ran.
+func folderStopped(problems []problem) bool {
+	return slices.ContainsFunc(problems, func(p problem) bool { return p.check == checkFolder })
+}
+
+// compareFile compares a recording with its live form, or rewrites it when update is set.
+func compareFile(t *testing.T, path, live string, update bool) {
+	t.Helper()
 	if update {
 		if err := os.WriteFile(path, []byte(live), filePerm); err != nil {
 			t.Fatal(err)
 		}
 		return
 	}
-	if recorded := readRecording(t, name, file); recorded != live {
-		t.Fatalf("%s differs from the live report; rerun with %s=1:\nrecorded:\n%s\nlive:\n%s",
-			path, envUpdate, recorded, live)
+	recorded, err := os.ReadFile(path) // #nosec G304 -- a fixture of this package.
+	if err != nil || string(recorded) != live {
+		t.Fatalf("%s differs from the live output; rerun with %s=1: %v", path, envUpdate, err)
 	}
 }
 

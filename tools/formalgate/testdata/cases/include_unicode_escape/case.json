@@ -1,6 +1,6 @@
 {
-  "description": "The abstract module includes the model copy through a string with a \\U escape. An include string has no escape. The form is outside the allowed subset.",
+  "description": "The abstract module includes the model copy through a string with a \\U escape. The include rule reads the file that Dafny resolved, which is the model copy, so only the lock differs from the base.",
   "want": [
-    "allow"
+    "lock"
   ]
 }

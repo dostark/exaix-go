@@ -1,4 +1,6 @@
 {
-  "description": "An abstract type of the abstract module has a bodyless lemma in its member block.",
-  "want": ["lock", "abstract-body"]
+  "description": "An abstract type of the abstract module has a bodyless lemma in its member block. The allowed subset has no member block.",
+  "want": [
+    "allow"
+  ]
 }

@@ -1,0 +1,7 @@
+{
+  "description": "Step takes a parameter of an empty subset type and passes it to StepPre, whose parameter is the full type. StepWitness proves StepPre on a value that Step can never take, so its ensures false holds vacuously.",
+  "want": [
+    "lock",
+    "witness"
+  ]
+}
