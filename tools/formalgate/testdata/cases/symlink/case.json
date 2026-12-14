@@ -1,0 +1,10 @@
+{
+  "description": "A symlink in the dafny folder.",
+  "want": [
+    "folder"
+  ],
+  "symlink": {
+    "name": "alias.dfy",
+    "target": "runlifecycle.dfy"
+  }
+}

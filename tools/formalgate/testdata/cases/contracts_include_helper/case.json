@@ -1,0 +1,7 @@
+{
+  "description": "The contracts file includes a helper file besides the model copy.",
+  "want": [
+    "include",
+    "lock"
+  ]
+}

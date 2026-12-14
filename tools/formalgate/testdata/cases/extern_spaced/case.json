@@ -1,0 +1,6 @@
+{
+  "description": "The extern attribute with spaces after the brace.",
+  "want": [
+    "token"
+  ]
+}

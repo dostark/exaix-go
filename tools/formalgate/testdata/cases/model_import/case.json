@@ -1,0 +1,7 @@
+{
+  "description": "The model imports a helper module of the folder with no include: the command line reaches it.",
+  "want": [
+    "import",
+    "lock"
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "description": "The requires clause is not a single call of StepPre.",
+  "want": [
+    "witness",
+    "lock"
+  ]
+}

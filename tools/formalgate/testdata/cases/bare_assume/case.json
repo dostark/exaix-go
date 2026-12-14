@@ -1,0 +1,7 @@
+{
+  "description": "An assume statement without the axiom attribute.",
+  "want": [
+    "verify",
+    "audit"
+  ]
+}

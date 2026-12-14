@@ -1,0 +1,6 @@
+{
+  "description": "Two findings with one key and one approval: the second is not approved.",
+  "want": [
+    "audit"
+  ]
+}

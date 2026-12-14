@@ -1,0 +1,8 @@
+{
+  "description": "The refining module adds a requires clause.",
+  "want": [
+    "verify",
+    "witness-proof",
+    "audit"
+  ]
+}

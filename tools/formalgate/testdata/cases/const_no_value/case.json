@@ -1,0 +1,7 @@
+{
+  "description": "A constant of the abstract module without a value.",
+  "want": [
+    "abstract-body",
+    "lock"
+  ]
+}

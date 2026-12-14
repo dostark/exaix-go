@@ -9,13 +9,15 @@ BUILD_TARGETS ?= linux/amd64
 RACE ?=
 HOOKS := $(shell git rev-parse --path-format=absolute --git-path hooks 2>/dev/null)
 VULN_DB ?= https://vuln.go.dev
+# DAFNY is the pinned Dafny 4.11.0 binary that make formalgate runs.
+DAFNY ?=
 # CHECK_STAMP holds the key of the last tree that passed check. The key covers the index tree,
 # the Go version and the untracked files, so any change to them runs check again.
 CHECK_STAMP := $(shell git rev-parse --path-format=absolute --git-path exaix-check-pass 2>/dev/null)
 CHECK_KEY = { git write-tree && $(GO) version && git ls-files -o --exclude-standard && \
   git ls-files -o --exclude-standard | git hash-object --stdin-paths; } | git hash-object --stdin
 
-.PHONY: docs-update check check-cached ci build-all check-index fmt agentsdoc docs-check pkgdoc layercheck conformance sqlitequal inventory inventory-close parsers vet tidy lint lint-version vuln test build stub hooks scenarios
+.PHONY: docs-update check check-cached ci build-all check-index fmt agentsdoc docs-check pkgdoc layercheck conformance sqlitequal inventory inventory-close parsers vet tidy lint lint-version vuln test build stub hooks scenarios formalgate
 
 # CHECK_TARGETS is the step gate list. tools/gaterun runs it in order and prints each target's duration.
 CHECK_TARGETS := check-index fmt agentsdoc layercheck docs-check pkgdoc conformance inventory inventory-close parsers vet tidy lint test build stub
@@ -135,6 +137,12 @@ vuln:
 	$(GO) tool govulncheck -db "$(VULN_DB)" ./...; \
 	$(GO) tool govulncheck -db "$(VULN_DB)" -C editionstub ./...; \
 	$(GO) tool govulncheck -db "$(VULN_DB)" -C tools/sqlitequal ./...
+
+# formalgate runs the formal-layer gate fixtures with the pinned Dafny binary. It is manual: make test
+# runs the same fixtures against the recorded Dafny reports.
+formalgate:
+	@test -n "$(DAFNY)" || { echo "Set DAFNY to the pinned Dafny 4.11.0 binary."; exit 1; }
+	@GOWORK=off EXAIX_GO_DAFNY="$(DAFNY)" $(GO) test ./tools/formalgate -run '^TestFixtureCasesLive$$' -count=1
 
 # scenarios runs the standalone scenario pack end to end. make test runs the same test inside check.
 scenarios:

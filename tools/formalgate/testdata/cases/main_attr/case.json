@@ -1,0 +1,6 @@
+{
+  "description": "The main attribute on a helper method.",
+  "want": [
+    "token"
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "description": "The abstract module imports a helper module besides the model.",
+  "want": [
+    "import",
+    "lock"
+  ]
+}

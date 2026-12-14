@@ -1,0 +1,7 @@
+{
+  "description": "An opaque type in the abstract module.",
+  "want": [
+    "abstract-body",
+    "lock"
+  ]
+}

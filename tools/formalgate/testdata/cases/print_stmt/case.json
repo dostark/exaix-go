@@ -1,0 +1,6 @@
+{
+  "description": "A print statement in a helper file.",
+  "want": [
+    "token"
+  ]
+}

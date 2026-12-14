@@ -774,6 +774,59 @@ its replacement and a passing Go spec test.
 The close rejects a stale generation, a partial or substituted receipt, an unrelated
 case or assertion, a wrong owner, a missing handoff and a missing row.
 
+## Formal-layer gate
+
+`tools/formalgate` checks the `dafny` folder of one formal component. It is a prototype of the
+`make verify` gate for components with a Dafny model.
+
+```bash
+go run ./tools/formalgate check [-dafny <path>] [-static] [-lock <file>] [-approved <file>] \
+  [-go-module-name <name>] [-resource-limit <n>] <dafny-folder>
+go run ./tools/formalgate digest <dafny-folder>
+```
+
+The folder holds a model module `<C>Model` with no include and no import, and an abstract module
+`<C>Contracts` that includes only the model file and imports only `<C>Model`. A refining module
+`<C>Impl` is optional. The `check` command applies these rules:
+
+- The folder holds only regular `.dfy` files. A symlink, a project file or another file fails.
+- Every include stays in the folder.
+- No file uses `expect`, `print`, the `{:extern}`, `{:print}` or `{:main}` attribute, or a method
+  named `Main`. Comments and strings do not count.
+- In the abstract module only methods have no body. Every predicate, function, lemma and
+  constant has a body or a value, and no type is opaque.
+- The requires clause of each method `<M>` is one call of the predicate `<M>Pre`. The lemma
+  `<M>Witness` has no parameters, no requires clause, one ensures clause that is one call of
+  `<M>Pre`, and a body.
+- With `-lock`, the canonical digest of the model and contracts files matches the lock. The
+  canonical form is the token stream with comments dropped and literals kept byte for byte, so
+  a comment or layout change keeps the digest.
+- `dafny --version` reports 4.11.0. `dafny verify` passes with the resource limit and without
+  `--allow-warnings`, and its report shows `Passed` for every witness lemma.
+- Each `dafny audit` finding has its own entry in the `-approved` list, keyed by file,
+  module-qualified declaration and message. An entry needs a reason, cannot name the model or
+  the abstract module, and must match a finding. A finding with no declaration cannot be
+  approved.
+- With a refining module, `dafny translate go --include-runtime=false` must produce the Go tree
+  that is committed beside the `dafny` folder. Pass the package path with `-go-module-name`.
+
+The Dafny commands name only the regular `.dfy` files of the folder, sorted, and run in that
+folder. `-static` runs only the rules that need no Dafny binary. `-resource-limit` is in Dafny
+resource units; the default is 2,000,000. `digest` prints the lock of a folder as JSON.
+
+The fixtures in `tools/formalgate/testdata/cases` lay out one escape each over the base
+component in `testdata/base`: the base `dafny` folder, the case's `dafny` files over it, its
+`tree` beside the folder, and an optional symlink, approved list and recorded reports. The
+`case.json` file lists the rules the case breaks. `TestFixtureCases` runs in `make test` and
+checks the static rules and the recorded `verify.csv` and `audit.txt`.
+`TestFixtureCasesLive` runs real Dafny on every case. It skips unless `EXAIX_GO_DAFNY` names the
+Dafny binary, and fails when a recorded report differs from the live one.
+`EXAIX_GO_FORMALGATE_UPDATE=1` rewrites the recordings instead. `make formalgate` runs it:
+
+```bash
+make formalgate DAFNY=$HOME/.local/dafny/current/dafny
+```
+
 ## Gate tiers
 
 | Tier | When | Command | Adds to the tier above |
@@ -855,6 +908,7 @@ make parsers      # replay the YAML and TOML cases
 make hooks        # install the pre-commit and commit-msg hooks through the Git hook path
 make pkgdoc       # check the purpose and boundary of every package comment
 make scenarios    # run the standalone scenario pack end to end
+make formalgate DAFNY=<path> # run the formal-layer gate fixtures with real Dafny
 ```
 
 `make scenarios` builds `exaix` and `exactl` with the test-only `exaix_fakeoci` tag, puts fake `podman` and

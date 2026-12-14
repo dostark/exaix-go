@@ -1,0 +1,7 @@
+{
+  "description": "A lemma with verification turned off. The finding names no declaration, so no approval can match it.",
+  "want": [
+    "audit",
+    "verify"
+  ]
+}

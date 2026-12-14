@@ -1,0 +1,8 @@
+{
+  "description": "The abstract module has no witness lemma.",
+  "want": [
+    "witness",
+    "lock",
+    "witness-proof"
+  ]
+}

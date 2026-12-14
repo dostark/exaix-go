@@ -1,0 +1,6 @@
+{
+  "description": "A project file in the dafny folder.",
+  "want": [
+    "folder"
+  ]
+}

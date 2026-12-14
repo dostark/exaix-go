@@ -1,0 +1,7 @@
+{
+  "description": "The witness proves true, not the precondition.",
+  "want": [
+    "witness",
+    "lock"
+  ]
+}

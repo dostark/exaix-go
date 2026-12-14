@@ -1,0 +1,6 @@
+{
+  "description": "The committed Go tree differs from a fresh translation.",
+  "want": [
+    "generated"
+  ]
+}

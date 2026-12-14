@@ -1,0 +1,8 @@
+{
+  "description": "An assumed witness with an approval that names the abstract module.",
+  "want": [
+    "lock",
+    "audit",
+    "approval"
+  ]
+}
