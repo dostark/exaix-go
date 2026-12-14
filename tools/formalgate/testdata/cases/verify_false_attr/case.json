@@ -1,5 +1,5 @@
 {
-  "description": "A lemma with verification turned off. The finding names no declaration, so no approval can match it.",
+  "description": "A lemma with verification turned off. dafny verify fails on the resolver warning. dafny audit reports the finding on Helper.Fake and repeats the warning on a line with no declaration, which no approval can match.",
   "want": [
     "audit",
     "verify"
