@@ -790,27 +790,36 @@ The folder holds a model module `<C>Model` with no include and no import, and an
 `<C>Impl` is optional. The `check` command applies these rules:
 
 - The folder holds only regular `.dfy` files. A symlink, a project file or another file fails.
-  Every declaration and every import is inside a module: the default module is empty.
+- Every file uses only the allowed subset of Dafny. Any other form fails the `allow` rule:
+  - Outside every module: `include "<file>"` and `[abstract] module <Name> [refines <Name>] { ... }`
+    only. A module has a plain name, and no module is nested in another.
+  - Inside a module: `import [opened] <Name>` with no alias; `datatype` with no member block;
+    `type <Name> = ...` or a bodyless `type <Name>`; `[ghost] const`; `[ghost] function` and
+    `[ghost] predicate`; `lemma`; `method`.
+  - Clauses: `requires`, `ensures` and `decreases` only.
+  - Attributes: `{:axiom}`, `{:trigger ...}` and `{:induction ...}` only, anywhere in a file.
+
+  So classes, traits, iterators, newtypes, codatatypes, export sets, `by method`, `static`,
+  `opaque`, `twostate`, `least` and `greatest`, and a `reads` or `modifies` clause all fail. The
+  parser reads every token of a declaration head: a token that starts no allowed form fails, so
+  no form is skipped unread. An `allow` problem stops the check: the other rules read only the
+  subset.
 - Every include stays in the folder. The include path is the value of the string, plain or
   verbatim (`@"..."`), with its escapes decoded. The model file includes and imports nothing. The file of
   the abstract module includes only the model file, and the abstract module imports only
   `<C>Model`. Every file of the folder is on the command line, so an import alone reaches a
   module of any of them.
-- No file uses `expect`, `print`, the `{:extern}`, `{:print}` or `{:main}` attribute, or a method
-  named `Main`. The scan reads the token stream, so comments and strings do not count, and an
-  attribute matches with any space after `{:`.
+- No file uses the statements `expect` or `print`, or a method named `Main`. The scan reads the
+  token stream, so comments and strings do not count. The attributes that would leave the proof,
+  such as `{:extern}`, `{:print}`, `{:main}` or `{:verify false}`, fail the `allow` rule.
 - In the abstract module only methods have no body. Every predicate, function, lemma and
-  constant has a body or a value, and no type is opaque. The rule covers the modules nested in
-  the abstract module and the members of its classes, traits and datatypes, also when an
-  attribute stands before the type's name: Dafny reports nothing for a bodyless lemma there. The
-  rule does not cover the model or the refining module. There Dafny warns on a bodyless lemma and
+  constant has a body or a value, and no type is opaque: Dafny reports nothing for a bodyless
+  lemma of an abstract module. The rule does not cover the model or the refining module. There Dafny warns on a bodyless lemma and
   on a bodyless declaration with an ensures clause, and a bodyless function with neither is
   uninterpreted: it adds no axiom.
 - The requires clause of each method `<M>` is one call of the predicate `<M>Pre`, in any number
   of parentheses. The lemma `<M>Witness` has no parameters, no requires clause, one ensures
-  clause that is one call of `<M>Pre`, and a body. The rule covers every method in the abstract
-  module, its nested modules and its types. `<M>Pre` and `<M>Witness` belong to the same module
-  and the same type as `<M>`.
+  clause that is one call of `<M>Pre`, and a body.
 - With `-lock`, the canonical digest of the model and contracts files matches the lock. The
   canonical form is the token stream with comments dropped and literals kept byte for byte, so
   a comment or layout change keeps the digest.
@@ -825,9 +834,9 @@ The folder holds a model module `<C>Model` with no include and no import, and an
   package path with `-go-module-name`.
 
 `-static` runs only the rules that need no Dafny binary. `digest` prints the lock of a folder as
-JSON: an object that maps the model file and the abstract module's file to their digests. A
-structure problem, such as a missing model or a misnamed module, stops the check before the other
-rules.
+JSON: an object that maps the model file and the abstract module's file to their digests. An
+`allow` problem or a structure problem, such as a missing model or a misnamed module, stops the
+check before the other rules.
 
 ### Dafny commands and reports
 
@@ -849,17 +858,16 @@ the default is 2,000,000.
 
 - **Version.** The first line of `dafny --version` is `4.11.0` or starts with `4.11.0+`.
 - **Verify.** A non-zero exit fails the `verify` rule; a warning gives one. The csv report has a
-  row `<Module>.<Name> (correctness),<Outcome>,...` for each declaration with a proof obligation;
-  a member of a type is `<Module>.<Type>.<Name>`. The row of each witness lemma, such as
+  row `<Module>.<Name> (correctness),<Outcome>,...` for each declaration with a proof obligation.
+  The row of each witness lemma, such as
   `RunLifecycleContracts.StepWitness`, must read `Passed`.
   A bodyless lemma has no row, so a missing row fails too.
 - **Audit.** `dafny audit` exits 0 when it reports a finding, so the gate parses its output. A
   finding line reads `<file>(<line>,<col>): Warning: <Name>: <message> Possible mitigation: ...`.
   The kind is the message up to ` Possible mitigation:`, with its full stop, for example
-  ``Declaration has explicit `{:axiom}` attribute.``. The finding gives the bare name, also for a
-  member of a class, and a 0-based column. The declaration is the module path, the type and the
-  name of the declaration whose name is at that position, such as `RunLifecycleImpl.A.M`. With
-  no declaration there, it is the path of the innermost module, a dot, and the name. The output also repeats the resolver's
+  ``Declaration has explicit `{:axiom}` attribute.``. The finding gives the bare name. The
+  declaration is the module that contains the finding's position, a dot, and the name, such as
+  `RunLifecycleImpl.Fact`: in the allowed subset no module holds a module or a type. The output also repeats the resolver's
   warnings, with no name, and shows a resolution error as an `Error` line. Neither can be
   approved. `dafny audit` reports only the files on its command line: an assumption in a file
   outside the folder gives no finding, and the include rule stops it.

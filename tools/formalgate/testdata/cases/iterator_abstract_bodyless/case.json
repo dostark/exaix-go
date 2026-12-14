@@ -1,4 +1,6 @@
 {
-  "description": "A bodyless iterator in the abstract module: only methods may be bodyless.",
-  "want": ["abstract-body", "audit", "lock"]
+  "description": "A bodyless iterator in the abstract module: only methods may be bodyless. The form is outside the allowed subset.",
+  "want": [
+    "allow"
+  ]
 }

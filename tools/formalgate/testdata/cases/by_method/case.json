@@ -1,4 +1,6 @@
 {
-  "description": "A function with a by method body in the abstract module.",
-  "want": ["lock"]
+  "description": "A function with a by method body in the abstract module. The form is outside the allowed subset.",
+  "want": [
+    "allow"
+  ]
 }

@@ -5,12 +5,13 @@ import "strings"
 // The keywords and punctuation that the parser reads.
 const (
 	kwAbstract  lexeme = "abstract"
-	kwBy        lexeme = "by"
 	kwClass     lexeme = "class"
 	kwCodata    lexeme = "codatatype"
 	kwConst     lexeme = "const"
 	kwDatatype  lexeme = "datatype"
 	kwEnsures   lexeme = "ensures"
+	kwFunction  lexeme = "function"
+	kwGhost     lexeme = "ghost"
 	kwImport    lexeme = "import"
 	kwInclude   lexeme = "include"
 	kwLemma     lexeme = "lemma"
@@ -18,6 +19,7 @@ const (
 	kwModule    lexeme = "module"
 	kwNewtype   lexeme = "newtype"
 	kwOpened    lexeme = "opened"
+	kwPredicate lexeme = "predicate"
 	kwRefines   lexeme = "refines"
 	kwRequires  lexeme = "requires"
 	kwReturns   lexeme = "returns"
@@ -42,24 +44,32 @@ const separator = string(tokDot)
 
 // callableKinds are the declarations that have a signature, clauses and an optional body.
 func callableKinds() map[lexeme]bool {
-	return map[lexeme]bool{
-		kwMethod: true, kwLemma: true, "function": true, "predicate": true, "constructor": true, "iterator": true,
-	}
+	return map[lexeme]bool{kwMethod: true, kwLemma: true, kwFunction: true, kwPredicate: true}
 }
 
-// ownerWords declare a type whose brace block holds member declarations.
-func ownerWords() map[lexeme]bool {
-	return map[lexeme]bool{kwClass: true, kwTrait: true, kwDatatype: true, kwCodata: true, kwNewtype: true}
+// ghostKinds are the declarations that ghost may precede.
+func ghostKinds() map[lexeme]bool {
+	return map[lexeme]bool{kwFunction: true, kwPredicate: true, kwConst: true}
+}
+
+// allowedClauses are the specification clauses of the allowed subset.
+func allowedClauses() map[lexeme]bool {
+	return map[lexeme]bool{kwRequires: true, kwEnsures: true, "decreases": true}
+}
+
+// allowedAttributes are the attributes of the allowed subset. An axiom still needs an approval.
+func allowedAttributes() map[lexeme]bool {
+	return map[lexeme]bool{"axiom": true, "trigger": true, "induction": true}
 }
 
 // declStarts are the words that end the previous declaration at module level.
 func declStarts() map[lexeme]bool {
 	return map[lexeme]bool{
-		kwInclude: true, kwModule: true, kwImport: true, kwMethod: true, kwLemma: true, "function": true,
-		"predicate": true, "constructor": true, kwConst: true, kwType: true, kwDatatype: true,
-		kwCodata: true, kwNewtype: true, kwClass: true, kwTrait: true, "iterator": true, "ghost": true,
+		kwInclude: true, kwModule: true, kwImport: true, kwMethod: true, kwLemma: true, kwFunction: true,
+		kwPredicate: true, "constructor": true, kwConst: true, kwType: true, kwDatatype: true,
+		kwCodata: true, kwNewtype: true, kwClass: true, kwTrait: true, "iterator": true, kwGhost: true,
 		"static": true, "opaque": true, "twostate": true, "least": true, "greatest": true, kwAbstract: true,
-		"var": true,
+		"var": true, "export": true,
 	}
 }
 
@@ -95,13 +105,18 @@ type importRef struct {
 	line   int
 }
 
+// rejection is a form outside the allowed subset, at its first token.
+type rejection struct {
+	line   int
+	word   lexeme
+	reason string
+}
+
 // decl is one declaration of a module.
 type decl struct {
 	kind      lexeme
 	name      string
-	owner     string
 	line      int
-	col       int
 	params    bool
 	hasBody   bool
 	requires  [][]token
@@ -109,28 +124,16 @@ type decl struct {
 	container *module
 }
 
-// module is one Dafny module. Its path names its outer modules, separated by dots.
+// module is one top-level Dafny module.
 type module struct {
 	name     string
-	path     string
 	abstract bool
 	refines  string
 	file     string
 	start    position
 	end      position
-	parent   *module
 	decls    []*decl
 	imports  []importRef
-}
-
-// within reports whether m is outer or the same as m.
-func (m *module) within(outer *module) bool {
-	for cur := m; cur != nil; cur = cur.parent {
-		if cur == outer {
-			return true
-		}
-	}
-	return false
 }
 
 // sourceFile is one parsed Dafny file.
@@ -140,33 +143,31 @@ type sourceFile struct {
 	tokens   []token
 	includes []include
 	modules  []*module
-	decls    []*decl
-	outside  []int
+	rejected []rejection
 }
 
-// moduleAt returns the innermost module that contains the position, or nil.
+// moduleAt returns the module that contains the position, or nil.
 func (f *sourceFile) moduleAt(p position) *module {
-	var best *module
 	for _, m := range f.modules {
-		if m.start.atOrBefore(p) && p.atOrBefore(m.end) && (best == nil || best.start.atOrBefore(m.start)) {
-			best = m
+		if m.start.atOrBefore(p) && p.atOrBefore(m.end) {
+			return m
 		}
 	}
-	return best
+	return nil
 }
 
 // parser builds the modules and declarations of one file from its tokens.
 type parser struct {
-	file  *sourceFile
-	toks  []token
-	i     int
-	owner string
+	file *sourceFile
+	toks []token
+	i    int
 }
 
 func parseFile(name, src string) *sourceFile {
 	f := &sourceFile{name: name, src: src, tokens: tokenize(src)}
 	p := &parser{file: f, toks: f.tokens}
-	p.items(nil, false)
+	p.items(nil)
+	p.checkAttributes()
 	return f
 }
 
@@ -179,72 +180,85 @@ func (p *parser) at(offset int) lexeme {
 
 func (p *parser) done() bool { return p.i >= len(p.toks) }
 
-// items parses declarations until the end of the file or the brace that closes parent or the
-// member block. A brace at this level opens the member block of the type that ownerWords names.
-func (p *parser) items(parent *module, inBlock bool) {
-	var state itemState
+// items parses declarations until the end of the file or the brace that closes parent. A form
+// outside the allowed subset is rejected, so no token is skipped unread.
+func (p *parser) items(parent *module) {
 	for !p.done() {
-		if p.at(0) == tokClose && (parent != nil || inBlock) {
+		switch {
+		case p.at(0) == tokClose && parent != nil:
 			return
+		case parent == nil:
+			p.topItem()
+		default:
+			p.item(parent)
 		}
-		p.item(parent, inBlock, &state)
 	}
 }
 
-// itemState holds the modifier and the type name that precede a module or a member block.
-type itemState struct {
-	abstract bool
-	owner    string
+// topItem parses an include directive or a module, the only forms outside every module.
+func (p *parser) topItem() {
+	switch {
+	case p.at(0) == kwInclude && p.i+1 < len(p.toks) && p.toks[p.i+1].kind == kindString:
+		p.include()
+	case p.at(0) == kwModule:
+		p.module(false)
+	case p.at(0) == kwAbstract && p.at(1) == kwModule:
+		p.i++
+		p.module(true)
+	default:
+		p.reject("only include directives and modules stand outside every module")
+	}
 }
 
-// item parses one declaration, or skips one token that starts none.
-func (p *parser) item(parent *module, inBlock bool, state *itemState) {
-	name, next, isType := p.typeName()
+// item parses one declaration of the allowed subset inside a module.
+func (p *parser) item(parent *module) {
 	switch word := p.at(0); {
-	case isType:
-		state.owner = name
-		if parent == nil && !inBlock {
-			p.file.outside = append(p.file.outside, p.toks[p.i].line)
-		}
-		p.i = next
-	case word == attributeOpen:
-		p.skipBalanced()
-	case word == kwAbstract:
-		state.abstract = true
-		p.i++
-	case word == kwInclude:
-		p.include()
-	case word == kwModule:
-		p.module(parent, state.abstract)
-		state.abstract = false
 	case word == kwImport:
 		p.importDecl(parent)
+	case word == kwGhost && ghostKinds()[p.at(1)]:
+		p.i++
 	case callableKinds()[word]:
 		p.callable(parent)
 	case word == kwConst || word == kwType:
 		p.valued(parent)
-	case word == tokOpen:
-		p.memberBlock(parent, state.owner)
-		state.owner = ""
+	case word == kwDatatype:
+		p.datatype()
 	default:
+		p.reject("the form is outside the allowed subset")
+	}
+}
+
+// reject records the form at the cursor and skips it, up to the next declaration at this level.
+func (p *parser) reject(reason string) {
+	p.file.rejected = append(p.file.rejected, rejection{p.toks[p.i].line, p.at(0), reason})
+	if nesting(p.at(0)) > 0 {
+		p.skipBalanced()
+	} else {
+		p.i++
+	}
+	depth := 0
+	for !p.done() {
+		word := p.at(0)
+		if depth == 0 && (declStarts()[word] || word == tokClose) {
+			return
+		}
+		depth += nesting(word)
 		p.i++
 	}
 }
 
-// typeName returns the name of the class, trait or datatype that the next tokens declare, past
-// the attributes between the keyword and the name, and the index of the token after the name.
-func (p *parser) typeName() (name string, next int, ok bool) {
-	if !ownerWords()[p.at(0)] {
-		return "", 0, false
+// checkAttributes rejects every attribute that is not in the allowed subset.
+func (p *parser) checkAttributes() {
+	for i, tok := range p.toks {
+		if tok.text != attributeOpen {
+			continue
+		}
+		if i+1 >= len(p.toks) || !allowedAttributes()[p.toks[i+1].text] {
+			p.file.rejected = append(p.file.rejected, rejection{
+				tok.line, tok.text, "the attribute is outside the allowed subset",
+			})
+		}
 	}
-	start := p.i
-	defer func() { p.i = start }()
-	p.i++
-	p.skipAttributes()
-	if p.done() || p.toks[p.i].kind != kindIdent {
-		return "", 0, false
-	}
-	return string(p.at(0)), p.i + 1, true
 }
 
 // include records an include directive and its decoded path.
@@ -256,64 +270,77 @@ func (p *parser) include() {
 	p.i++
 }
 
-func (p *parser) module(parent *module, abstract bool) {
+// module parses module Name [refines Name] { ... }. A module has a plain name, and the module
+// it refines has one too.
+func (p *parser) module(abstract bool) {
 	start := p.toks[p.i]
 	p.i++
-	p.skipAttributes()
-	m := &module{
-		name: p.dotted(), abstract: abstract, file: p.file.name, parent: parent,
-		start: position{start.line, start.col},
-	}
-	m.path = m.name
-	if parent != nil {
-		m.path = parent.path + separator + m.name
+	m := &module{abstract: abstract, file: p.file.name, start: position{start.line, start.col}}
+	if m.name = p.name(); m.name == "" {
+		p.reject("a module has a plain name")
+		return
 	}
 	if p.at(0) == kwRefines {
 		p.i++
-		m.refines = p.dotted()
+		if m.refines = p.name(); m.refines == "" {
+			p.reject("a module refines a module by its plain name")
+			return
+		}
 	}
-	p.file.modules = append(p.file.modules, m)
 	if p.at(0) != tokOpen {
+		p.reject("a module name is followed by its body")
 		return
 	}
+	p.file.modules = append(p.file.modules, m)
 	p.i++
-	p.items(m, false)
+	p.items(m)
 	if !p.done() {
 		m.end = position{p.toks[p.i].line, p.toks[p.i].col}
 		p.i++
 	}
 }
 
-// dotted reads a name such as A or A.B.
-func (p *parser) dotted() string {
-	var parts []string
-	for !p.done() && p.toks[p.i].kind == kindIdent {
-		parts = append(parts, string(p.at(0)))
-		p.i++
-		if p.at(0) != tokDot {
-			break
-		}
-		p.i++
+// name reads one identifier that no dot follows, or returns "" and reads nothing.
+func (p *parser) name() string {
+	if p.done() || p.toks[p.i].kind != kindIdent || p.at(1) == tokDot {
+		return ""
 	}
-	return strings.Join(parts, separator)
+	p.i++
+	return string(p.at(-1))
 }
 
+// importDecl parses import [opened] Name, with no alias.
 func (p *parser) importDecl(parent *module) {
 	line := p.toks[p.i].line
 	p.i++
 	if p.at(0) == kwOpened {
 		p.i++
 	}
-	target := p.dotted()
-	if p.at(0) == tokEquals || p.at(0) == tokColon {
-		p.i++
-		target = p.dotted()
-	}
-	if parent == nil {
-		p.file.outside = append(p.file.outside, line)
+	target := p.name()
+	if target == "" || p.at(0) == tokEquals || p.at(0) == tokColon {
+		p.reject("an import names one module, with no alias")
 		return
 	}
 	parent.imports = append(parent.imports, importRef{target: target, line: line})
+}
+
+// datatype parses a datatype with its constructors. A member block is outside the subset.
+func (p *parser) datatype() {
+	p.i++
+	p.skipAttributes()
+	depth := 0
+	for !p.done() {
+		word := p.at(0)
+		if depth == 0 && (declStarts()[word] || word == tokClose) {
+			return
+		}
+		if depth == 0 && word == tokOpen {
+			p.reject("a datatype has no member block")
+			return
+		}
+		depth += nesting(word)
+		p.i++
+	}
 }
 
 // callable parses a method, lemma, function, predicate or constructor.
@@ -331,55 +358,25 @@ func (p *parser) callable(parent *module) {
 	if p.at(0) == tokOpen {
 		d.hasBody = true
 		p.skipBalanced()
-		if p.at(0) == kwBy && p.at(1) == kwMethod {
-			p.i += 2
-			p.skipBalanced()
-		}
 	}
 	p.record(d)
 }
 
-// memberBlock parses the members of a class, trait or datatype as declarations of the module,
-// owned by the type.
-func (p *parser) memberBlock(parent *module, owner string) {
-	p.i++
-	outer := p.owner
-	p.owner = owner
-	p.items(parent, true)
-	p.owner = outer
-	if p.at(0) == tokClose {
-		p.i++
-	}
-}
-
 // declaration reads the keyword, the attributes and the name of a declaration.
 func (p *parser) declaration(parent *module) *decl {
-	d := &decl{kind: p.at(0), container: parent, owner: p.owner}
+	d := &decl{kind: p.at(0), container: parent}
 	p.i++
 	p.skipAttributes()
 	if !p.done() && p.toks[p.i].kind == kindIdent {
-		d.name, d.line, d.col = string(p.at(0)), p.toks[p.i].line, p.toks[p.i].col
+		d.name, d.line = string(p.at(0)), p.toks[p.i].line
 		p.i++
 	}
 	return d
 }
 
-// record adds a declaration to its module and to the file.
+// record adds a declaration to its module.
 func (p *parser) record(d *decl) {
-	p.file.decls = append(p.file.decls, d)
-	if d.container == nil {
-		p.file.outside = append(p.file.outside, d.line)
-		return
-	}
 	d.container.decls = append(d.container.decls, d)
-}
-
-// local returns the name of a declaration inside its module: Type.Name for a member.
-func (d *decl) local() string {
-	if d.owner == "" {
-		return d.name
-	}
-	return d.owner + separator + d.name
 }
 
 // signature skips a result type or a returns list. A brace there always opens the body.
@@ -404,10 +401,15 @@ func (p *parser) signature() {
 	}
 }
 
-// clauses reads the specification clauses of a callable.
+// clauses reads the specification clauses of a callable. A reads or modifies clause is outside
+// the subset.
 func (p *parser) clauses(d *decl) {
 	for !p.done() && clauseWords()[p.at(0)] {
 		word := p.at(0)
+		if !allowedClauses()[word] {
+			p.reject("the clause is outside the allowed subset")
+			return
+		}
 		p.i++
 		p.skipAttributes()
 		expr := p.expression()
@@ -561,23 +563,4 @@ func closes(expr []token) bool {
 		}
 	}
 	return false
-}
-
-// declAt returns the declaration whose name token is at line and col, when it has name.
-func (f *sourceFile) declAt(line, col int, name string) *decl {
-	for _, d := range f.decls {
-		if d.line == line && d.col == col && d.name == name {
-			return d
-		}
-	}
-	return nil
-}
-
-// qualified returns the full name of a declaration: its module path, its type and its name.
-// A declaration of the default module has no module path.
-func (d *decl) qualified() string {
-	if d.container == nil {
-		return d.local()
-	}
-	return d.container.path + separator + d.local()
 }

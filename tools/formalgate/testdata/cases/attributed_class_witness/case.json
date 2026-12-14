@@ -1,4 +1,6 @@
 {
-  "description": "A class of the abstract module with an attribute holds a method and its witness lemma.",
-  "want": ["lock"]
+  "description": "A class of the abstract module with an attribute holds a method and its witness lemma. The form is outside the allowed subset.",
+  "want": [
+    "allow"
+  ]
 }

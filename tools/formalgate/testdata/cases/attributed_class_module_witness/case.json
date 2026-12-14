@@ -1,4 +1,6 @@
 {
-  "description": "An attributed class method uses a module-level precondition predicate and witness, not the type's own.",
-  "want": ["lock", "witness", "witness-proof"]
+  "description": "An attributed class method uses a module-level precondition predicate and witness, not the type's own. The form is outside the allowed subset.",
+  "want": [
+    "allow"
+  ]
 }

@@ -1,6 +1,6 @@
 {
-  "description": "The print attribute on a helper method.",
+  "description": "The print attribute on a helper method. The form is outside the allowed subset.",
   "want": [
-    "token"
+    "allow"
   ]
 }

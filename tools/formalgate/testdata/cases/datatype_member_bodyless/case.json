@@ -1,7 +1,6 @@
 {
-  "description": "A datatype of the abstract module declares a bodyless lemma in its member block.",
+  "description": "A datatype of the abstract module declares a bodyless lemma in its member block. The form is outside the allowed subset.",
   "want": [
-    "abstract-body",
-    "lock"
+    "allow"
   ]
 }

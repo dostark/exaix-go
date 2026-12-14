@@ -40,28 +40,30 @@ func TestParseAuditReadsPositionsNamesAndKinds(t *testing.T) {
 // movedLine is a line inside the helper module, far below the finding it repeats.
 const movedLine = 50
 
-// auditComponent is a component whose helper file holds a nested module.
+// auditComponent is a component whose helper file holds two modules with a lemma Fact each.
 func auditComponent(t *testing.T) *component {
 	t.Helper()
 	c, problems, err := loadComponent(baseDir)
 	if err != nil || len(problems) > 0 {
 		t.Fatalf("load the base component: %v %v", problems, err)
 	}
-	c.sources[helperFile] = parseFile(helperFile, "module Helper {\n  module Inner {\n    lemma {:axiom} Fact()\n  }\n"+
+	c.sources[helperFile] = parseFile(helperFile, "module Other {\n  lemma {:axiom} Fact()\n}\nmodule Helper {\n"+
 		"  lemma {:axiom} Fact()\n"+strings.Repeat("\n", movedLine)+"}\n")
 	return c
 }
 
-func TestQualifyUsesTheInnermostModule(t *testing.T) {
+func TestQualifyUsesTheModuleOfThePosition(t *testing.T) {
 	t.Parallel()
 	c := auditComponent(t)
 	findings := []finding{
-		{file: helperFile, line: 3, col: 20, name: "Fact"},
-		{file: helperFile, line: 5, col: 18, name: "Fact"},
+		{file: helperFile, line: 2, col: 17, name: "Fact"},
+		{file: helperFile, line: 5, col: 17, name: "Fact"},
+		{file: helperFile, line: movedLine, col: 3, name: "Fact"},
 	}
 	c.qualify(findings)
-	if findings[0].declaration != "Helper.Inner.Fact" || findings[1].declaration != "Helper.Fact" {
-		t.Fatalf("qualify = %q and %q", findings[0].declaration, findings[1].declaration)
+	got := []string{findings[0].declaration, findings[1].declaration, findings[2].declaration}
+	if want := []string{"Other.Fact", "Helper.Fact", "Helper.Fact"}; !slices.Equal(got, want) {
+		t.Fatalf("qualify = %q, want %q", got, want)
 	}
 }
 

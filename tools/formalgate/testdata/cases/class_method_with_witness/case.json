@@ -1,6 +1,6 @@
 {
-  "description": "A class method has its precondition predicate and its proved witness lemma in the same class.",
+  "description": "A class method has its precondition predicate and its proved witness lemma in the same class. The form is outside the allowed subset.",
   "want": [
-    "lock"
+    "allow"
   ]
 }

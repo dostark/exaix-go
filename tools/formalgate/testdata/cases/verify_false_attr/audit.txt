@@ -1,5 +1,0 @@
-helper.dfy(2,24): Warning: The {:verify false} attribute should only be used during development. Consider using a bodyless lemma together with the {:axiom} attribute instead
-helper.dfy(2,24): Warning: Fake: Declaration has `{:verify false}` attribute. Possible mitigation: Remove `{:verify false}` attribute and prove if possible.
-Dafny auditor completed with 1 findings
-
-Dafny program verifier did not attempt verification

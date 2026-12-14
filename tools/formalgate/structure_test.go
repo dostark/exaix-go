@@ -7,15 +7,12 @@ import (
 
 const structureSource = `include "a.dfy"
 
-abstract module Outer.Contracts refines Base {
-  import opened M = Lib.Model
-  module Inner {
-    import Other
-  }
+abstract module Contracts refines Base {
+  import opened Model
   const Limit: int := 3
   type Alias = int
   type Opaque
-  function F(x: int): set<int>
+  ghost function F(x: int): set<int>
     ensures F(x) == {x}
   {
     {x}
@@ -26,8 +23,9 @@ abstract module Outer.Contracts refines Base {
   method {:axiom} Run<T>(s: T) returns (t: T)
     requires RunPre(s)
     ensures t == s
+    decreases 0
   predicate P(x: int) { x in {1} }
-  function G(): int { 1 } by method { return 1; }
+  datatype D = A | B(x: int)
 }
 `
 
@@ -44,39 +42,90 @@ type declShape struct {
 func TestParseFileFindsModulesImportsAndDeclarations(t *testing.T) {
 	t.Parallel()
 	f := parseFile("c.dfy", structureSource)
+	if len(f.rejected) != 0 {
+		t.Fatalf("rejected = %+v", f.rejected)
+	}
 	if len(f.includes) != 1 || f.includes[0].path != "a.dfy" {
 		t.Fatalf("includes = %+v", f.includes)
 	}
-	if len(f.modules) != 2 {
-		t.Fatalf("modules = %d, want 2", len(f.modules))
+	if len(f.modules) != 1 {
+		t.Fatalf("modules = %d, want 1", len(f.modules))
 	}
-	outer, inner := f.modules[0], f.modules[1]
-	if outer.path != "Outer.Contracts" || !outer.abstract || outer.refines != "Base" ||
-		inner.path != "Outer.Contracts.Inner" {
-		t.Fatalf("modules = %+v and %+v", outer, inner)
+	m := f.modules[0]
+	if m.name != "Contracts" || !m.abstract || m.refines != "Base" || m.imports[0].target != "Model" {
+		t.Fatalf("module = %+v", m)
 	}
-	if outer.imports[0].target != "Lib.Model" || inner.imports[0].target != "Other" {
-		t.Fatalf("imports = %+v and %+v", outer.imports, inner.imports)
+	if got := f.moduleAt(position{5, 3}); got != m {
+		t.Fatalf("moduleAt(5,3) = %v, want the module", got)
 	}
-	if got := f.moduleAt(position{6, 5}); got != inner {
-		t.Fatalf("moduleAt(6,5) = %v, want the inner module", got)
-	}
-	got := make([]declShape, 0, len(outer.decls))
-	for _, d := range outer.decls {
+	got := make([]declShape, 0, len(m.decls))
+	for _, d := range m.decls {
 		got = append(got, declShape{d.kind, d.name, d.params, d.hasBody, len(d.requires), len(d.ensures)})
 	}
 	want := []declShape{
 		{kwConst, "Limit", false, true, 0, 0},
 		{kwType, "Alias", false, true, 0, 0},
 		{kwType, "Opaque", false, false, 0, 0},
-		{"function", "F", true, true, 0, 1},
+		{kwFunction, "F", true, true, 0, 1},
 		{kwLemma, "L", false, false, 1, 1},
 		{kwMethod, "Run", true, false, 1, 1},
-		{"predicate", "P", true, true, 0, 0},
-		{"function", "G", false, true, 0, 0},
+		{kwPredicate, "P", true, true, 0, 0},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("declarations:\n got %+v\nwant %+v", got, want)
+	}
+}
+
+func TestParseFileRejectsFormsOutsideTheSubset(t *testing.T) {
+	t.Parallel()
+	inModule := []struct {
+		src  string
+		word lexeme
+	}{
+		{"class K { }", kwClass},
+		{"trait T { }", kwTrait},
+		{"iterator I() { }", "iterator"},
+		{"newtype N = int", kwNewtype},
+		{"codatatype S = S(s: S)", kwCodata},
+		{"module Inner { }", kwModule},
+		{"export E reveals *", "export"},
+		{"static lemma L() { }", "static"},
+		{"opaque function F(): int { 1 }", "opaque"},
+		{"twostate lemma L() { }", "twostate"},
+		{"ghost method M() { }", kwGhost},
+		{"var x: int", "var"},
+		{"function F(): int { 1 } by method { return 1; }", "by"},
+		{"function F(): int reads {} { 1 }", "reads"},
+		{"method M() modifies {} { }", "modifies"},
+		{"import M = Lib", tokEquals},
+		{"import A.B", "A"},
+		{"datatype D = A { lemma L() { } }", tokOpen},
+		{"lemma {:extern} L() { }", attributeOpen},
+		{"lemma L() { assert {:only} true; }", attributeOpen},
+		{"{ }", tokOpen},
+	}
+	for _, tc := range inModule {
+		f := parseFile("m.dfy", "module M {\n"+tc.src+"\n}\n")
+		if len(f.rejected) == 0 || f.rejected[0].word != tc.word {
+			t.Errorf("%q: rejected = %+v, want one at %q", tc.src, f.rejected, tc.word)
+		}
+	}
+	topLevel := []struct {
+		src  string
+		word lexeme
+	}{
+		{"lemma L() { }", kwLemma},
+		{"import opened M", kwImport},
+		{"class {:attr} C { }", kwClass},
+		{"module A.B { }", "A"},
+		{`module {:options "--allow-warnings"} M { }`, attributeOpen},
+		{"include M", kwInclude},
+	}
+	for _, tc := range topLevel {
+		f := parseFile("t.dfy", tc.src+"\n")
+		if len(f.rejected) == 0 || f.rejected[0].word != tc.word {
+			t.Errorf("%q: rejected = %+v, want one at %q", tc.src, f.rejected, tc.word)
+		}
 	}
 }
 
@@ -117,38 +166,5 @@ func TestDecodeString(t *testing.T) {
 		if got := decodeString(lit); got != want {
 			t.Errorf("decodeString(%s) = %q, want %q", lit, got, want)
 		}
-	}
-}
-
-const memberSource = `class {:attr} Outside { }
-module M {
-  class {:attr} K extends T {
-    static lemma L()
-      ensures false
-  }
-  datatype D = A | B {
-    function F(): int { 1 }
-  }
-  method Top()
-}
-lemma Loose()
-import opened Lib
-`
-
-func TestParseFileReadsMemberBlocks(t *testing.T) {
-	t.Parallel()
-	f := parseFile("m.dfy", memberSource)
-	got := make([]string, 0, len(f.decls))
-	for _, d := range f.decls {
-		got = append(got, d.qualified())
-	}
-	if want := []string{"M.K.L", "M.D.F", "M.Top", "Loose"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("declarations = %v, want %v", got, want)
-	}
-	if want := []int{1, 12, 13}; !reflect.DeepEqual(f.outside, want) {
-		t.Fatalf("outside = %v, want %v", f.outside, want)
-	}
-	if d := f.declAt(4, 18, "L"); d == nil || d.qualified() != "M.K.L" {
-		t.Fatalf("declAt(4, 18, L) = %v", d)
 	}
 }

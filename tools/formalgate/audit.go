@@ -66,10 +66,9 @@ func parseAudit(report string) []finding {
 	return findings
 }
 
-// qualify sets the qualified declaration of each named finding. Dafny names a member of a class
-// by its bare name and reports a 0-based column, so the declaration whose name token is at the
-// reported position gives the module and the type. Without one, the module that contains the
-// position qualifies the name.
+// qualify sets the module-qualified declaration of each named finding from the module that
+// contains its position. In the allowed subset a module holds no module and no type, so the
+// module and the bare name that Dafny reports name the declaration.
 func (c *component) qualify(findings []finding) {
 	for i := range findings {
 		f := &findings[i]
@@ -77,10 +76,8 @@ func (c *component) qualify(findings []finding) {
 		if f.name == "" || src == nil {
 			continue
 		}
-		if d := src.declAt(f.line, f.col+1, f.name); d != nil {
-			f.declaration = d.qualified()
-		} else if m := src.moduleAt(position{f.line, f.col}); m != nil {
-			f.declaration = m.path + separator + f.name
+		if m := src.moduleAt(position{f.line, f.col}); m != nil {
+			f.declaration = m.name + separator + f.name
 		}
 	}
 }
@@ -155,7 +152,7 @@ func consume(f finding, approvals []approval, usable []bool) bool {
 // namesContract reports whether a qualified declaration is in the model or the abstract module.
 func (c *component) namesContract(declaration string) bool {
 	for _, m := range []*module{c.model, c.contracts} {
-		if strings.HasPrefix(declaration, m.path+separator) {
+		if strings.HasPrefix(declaration, m.name+separator) {
 			return true
 		}
 	}

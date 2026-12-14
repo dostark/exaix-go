@@ -1,7 +1,6 @@
 {
-  "description": "An abstract module nested in the abstract module declares a bodyless lemma.",
+  "description": "An abstract module nested in the abstract module declares a bodyless lemma. The form is outside the allowed subset.",
   "want": [
-    "abstract-body",
-    "lock"
+    "allow"
   ]
 }

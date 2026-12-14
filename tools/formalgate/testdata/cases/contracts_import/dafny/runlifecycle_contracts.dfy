@@ -2,7 +2,7 @@ include "runlifecycle.dfy"
 
 abstract module RunLifecycleContracts {
   import opened RunLifecycleModel
-  import H = Helper
+  import Helper
 
   predicate StepPre(s: State) {
     s.Running?

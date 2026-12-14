@@ -1,4 +1,6 @@
 {
-  "description": "Two classes outside every module declare an axiom lemma of one name. The default module is closed: a declaration outside the three modules stops the check.",
-  "want": ["structure"]
+  "description": "Two classes outside every module declare an axiom lemma of one name. The default module is closed: a declaration outside the three modules stops the check. The form is outside the allowed subset.",
+  "want": [
+    "allow"
+  ]
 }

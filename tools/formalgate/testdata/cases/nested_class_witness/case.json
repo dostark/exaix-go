@@ -1,4 +1,6 @@
 {
-  "description": "A class in a nested module of the abstract module holds a method and its witness lemma.",
-  "want": ["lock"]
+  "description": "A class in a nested module of the abstract module holds a method and its witness lemma. The form is outside the allowed subset.",
+  "want": [
+    "allow"
+  ]
 }
