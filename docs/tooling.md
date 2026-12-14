@@ -946,8 +946,8 @@ component in `testdata/base/runlifecycle`: the base `dafny` folder, the case's `
 over it, its `tree` beside the folder, and an optional symlink, approved list and recordings. The
 `case.json` file lists the rules the case breaks. Each case records the plugin's facts in
 `facts.json`, or `null` when Dafny stopped before the plugin, and the reports in `verify.csv` and
-`audit.txt`; `testdata/base/facts.json` holds the facts of the base component, from which the
-tests take the lock. `TestFixtureCases` runs in `make test` and checks every rule except the
+`audit.txt`; the base folder's own `facts.json` holds the facts of the base component, from which
+the tests take the lock. `TestFixtureCases` runs in `make test` and checks every rule except the
 version, verify and translation rules on the recordings. `TestFixtureCasesLive` runs real Dafny
 with the plugin on every case. It skips unless `EXAIX_GO_DAFNY` names the Dafny binary and
 `EXAIX_GO_FORMALGATE_PLUGIN` the built plugin, and fails when a recording differs from the live

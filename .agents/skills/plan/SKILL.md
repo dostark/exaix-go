@@ -240,11 +240,14 @@ Refine the goal into a formal planning document in the private parent planning t
 ### 0. Resolve decisions before drafting
 
 - Specification first. When the parent `planning/specifications/` holds a Specification
-  for the phase, read it before anything else. Use its accepted head: the one revision of
-  its `spec_id` with status `ACCEPTED`. Record its `spec_id`, its revision digest and the
-  phase in the plan. The #specify skill defines the revision digest over the revision file and
-  its models folder. A new accepted revision makes the plan stale, and #plan writes it again. Stop and
-  report when no revision is `ACCEPTED` or when two are. Also stop when a
+  for the phase, read it before anything else. Use its accepted head: the revision of its
+  `spec_id` with status `ACCEPTED` that no other `ACCEPTED` revision supersedes. Record its
+  `spec_id`, its revision digest and the phase in the plan. The #specify skill gives the command
+  for the revision digest over the revision file and its models folder. A new accepted revision
+  makes the plan stale, and #plan writes it again. Stop and report when no revision is the head
+  or when two are. Carry each component of the head's Formal components section into the plan:
+  a formal component gets a contract with its abstract module and witnesses, and its model file
+  from the revision's models folder is copied byte for byte. Also stop when a
   criterion of the phase depends on a `PENDING USER DECISION`. Take the head's scope, decisions and
   criteria IDs as given. Each Success Criterion names the criteria IDs it proves. Reopen a
   decision only with new evidence, as a new revision through #specify. A phase with no

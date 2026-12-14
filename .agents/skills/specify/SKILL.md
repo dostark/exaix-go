@@ -7,8 +7,8 @@ tools:
 scope: dev
 title: "Specify Go Work"
 description: Write a Specification, the pre-plan for one or more Go phases, with EARS criteria, decisions, risks and a sized phase list.
-short_summary: "Write a Specification ahead of the Go phases: problem, scope, decisions, EARS criteria with stable IDs, risks, requirement cost and a sized phase list. No steps and no code names."
-version: "1.4.0"
+short_summary: "Write a Specification ahead of the Go phases: problem, scope, decisions, EARS criteria with stable IDs, risks, requirement cost and a sized phase list. No steps and no Go code names."
+version: "1.5.0"
 topics: ["go", "workflow", "requirements"]
 qwen_skill: specify
 ---
@@ -18,8 +18,9 @@ Key points
 
 - A Specification is the pre-plan. It says what and why, never how.
 
-- It can be written phases ahead, so it names no symbol, signature, line, test name or step.
-  Code drifts before the phase starts. #plan names code at phase start.
+- It can be written phases ahead, so it names no Go symbol, signature, line, test name or step.
+  Code drifts before the phase starts. #plan names code at phase start. The Dafny models of
+  formal components are its only code.
 
 - The Specification lives in the private parent planning tree. Do not write it inside
   exaix-go.
@@ -94,9 +95,12 @@ Workflow chain: #specify → #plan (at phase start) → #review-phase-plan → #
   - Optional feature: "Where <feature>, the <system> shall <response>."
 - IDs are `AC-01`, `AC-02` and so on. The same criterion keeps its ID in every revision.
   Never give a retired ID to another criterion.
-- Each criterion is a pass or fail check that a Go test or a Make target can decide.
-- A non-functional criterion names its quality: performance, compatibility, interaction,
-  reliability, security, portability or safety.
+- Each criterion is a pass or fail check that a Go test, a Make target or a Dafny proof can
+  decide.
+- A non-functional criterion names its quality by its ISO/IEC 25010:2023 name:
+  `performance-efficiency`, `compatibility`, `interaction-capability`, `reliability`,
+  `security`, `maintainability`, `flexibility` or `safety`. A functional criterion is
+  `functional-suitability`.
 
 ### 5. Name the formal components
 
@@ -108,7 +112,14 @@ security or authorization rule, or decision logic that other components trust.
   or the Specification reviewer can change a decision; the change is a new revision.
 - For each formal component, write a Dafny model in `<component>.dfy`, in a module named
   `<Component>Model`. Put the state or data in datatypes. A state machine gets its initial
-  predicate `Init` and its next-state relation `Next`. Mark the model functions `ghost`.
+  predicate `Init` and its next-state relation `Next`. Mark the model functions and predicates
+  `ghost`, `Init` and `Next` among them.
+- Write the model in the allowed subset of the formal-layer gate
+  ([Formal-layer gate](../../../docs/tooling.md#formal-layer-gate)). The file holds only the
+  module `<Component>Model`: no `include`, no `import`, no `expect`, no `print`, no
+  `{:extern}` attribute, and no form outside the subset, such as `newtype`, `calc` or
+  `assert ... by`. A model outside the subset fails `make verify` at #plan, and the fix is a new
+  revision.
 - The model states what, never how. It names no Go symbol, file or test.
 - Prove each criterion as a lemma over `Init` and `Next`, or as an invariant that `Init` sets up
   and every `Next` step keeps. Add one witness lemma: a state that meets every state criterion.
@@ -140,8 +151,8 @@ The status stays `DRAFT` while a criterion depends on a `PENDING USER DECISION`.
 
 ### Specification sections, in this order
 
-1. Frontmatter: `spec_id`, `revision`, `title`, `status` (`DRAFT`, `ACCEPTED` or
-   `SUPERSEDED`), `owner`, `created`, `supersedes` (the path of the replaced revision file, or
+1. Frontmatter: `spec_id`, `revision`, `title`, `status` (`DRAFT` or `ACCEPTED`), `owner`,
+   `created`, `supersedes` (the path of the replaced revision file, or
    `none`).
 1. Problem.
 1. Scope and exclusions.
@@ -172,12 +183,19 @@ yet. In the factory, a revision names the digest of the revision it replaces, no
   `<component>.dfy` file per formal component. They belong to the revision and are frozen with it:
   a change is a new revision with a new folder.
 - The revision digest is the SHA-256 of the sorted `sha256sum` lines of the revision file and
-  every file of its models folder, with paths relative to the specifications folder.
+  every file of its models folder, with paths relative to the specifications folder and no `./`
+  prefix. Compute it in the specifications folder with exactly this command; without a models
+  folder, the list holds only the revision file:
+
+  ```bash
+  { sha256sum <slug>-r<N>.md; find <slug>-r<N>-formal -type f -exec sha256sum {} + 2>/dev/null; } | LC_ALL=C sort | sha256sum
+  ```
 - Do not edit an `ACCEPTED` revision. To change it, write revision N+1 as a new file with the
   same `spec_id`, set `supersedes` to the path of revision N, and keep the criteria IDs.
-- When the owner accepts revision N+1, set revision N to `SUPERSEDED` and change nothing else.
-- The accepted head of a `spec_id` is its one `ACCEPTED` revision. #plan pins its `spec_id`,
-  its revision digest and the phase.
+- When the owner accepts revision N+1, set its status to `ACCEPTED`. Do not change revision N:
+  a change to its file would change its digest and break every pin of it.
+- The accepted head of a `spec_id` is the `ACCEPTED` revision that no other `ACCEPTED` revision
+  supersedes. #plan pins its `spec_id`, its revision digest and the phase.
 - A phase plan written from an older revision is stale, and #plan writes it again.
 
 ## Output format
