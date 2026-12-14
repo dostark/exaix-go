@@ -1,0 +1,6 @@
+{
+  "description": "The abstract module includes the model copy through a string with a \\U escape. An include string has no escape. The form is outside the allowed subset.",
+  "want": [
+    "allow"
+  ]
+}

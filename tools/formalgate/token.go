@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -39,7 +40,8 @@ const (
 	verbatimOpen = `@"`
 )
 
-// token is one Dafny token with its 1-based position. Text holds the source bytes unchanged.
+// token is one Dafny token with its position as Dafny reports one: a 1-based line and a 0-based
+// column in UTF-16 code units. Text holds the source bytes unchanged.
 type token struct {
 	kind tokenKind
 	text lexeme
@@ -67,7 +69,7 @@ type lexer struct {
 // tokenize splits a Dafny source into tokens and drops comments and white space.
 // It never fails: an unterminated literal or comment ends at the end of the source.
 func tokenize(src string) []token {
-	lx := &lexer{src: src, line: 1, col: 1}
+	lx := &lexer{src: src, line: 1}
 	var tokens []token
 	for lx.pos < len(lx.src) {
 		rest := lx.src[lx.pos:]
@@ -108,15 +110,17 @@ func (lx *lexer) next(rest string, r rune) token {
 	return start
 }
 
-// advance moves the cursor by n bytes and keeps the line and column current.
+// advance moves the cursor by n bytes and keeps the line and column current. The column counts
+// UTF-16 code units, as Dafny's does, so a character outside the Basic Multilingual Plane
+// counts two.
 func (lx *lexer) advance(n int) {
 	for _, r := range lx.src[lx.pos : lx.pos+n] {
 		if r == '\n' {
 			lx.line++
-			lx.col = 1
+			lx.col = 0
 			continue
 		}
-		lx.col++
+		lx.col += max(utf16.RuneLen(r), 1)
 	}
 	lx.pos += n
 }

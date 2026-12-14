@@ -1,0 +1,6 @@
+{
+  "description": "The model and the abstract module share one file and the abstract module's file is empty. Each role module is the only module of its file.",
+  "want": [
+    "structure"
+  ]
+}

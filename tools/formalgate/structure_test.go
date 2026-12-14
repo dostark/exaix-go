@@ -152,19 +152,76 @@ func TestIsSingleCall(t *testing.T) {
 	}
 }
 
-func TestDecodeString(t *testing.T) {
+// TestParseFileTellsClauseBracesFromBodies pins which brace after a clause opens the body: a
+// match block, a display or a brace after a keyword never does.
+func TestParseFileTellsClauseBracesFromBodies(t *testing.T) {
 	t.Parallel()
-	cases := map[lexeme]string{
-		`"a.dfy"`:       "a.dfy",
-		`@"a.dfy"`:      "a.dfy",
-		`@"a""b.dfy"`:   `a"b.dfy`,
-		`"a\"b.dfy"`:    `a"b.dfy`,
-		`"a\\b.dfy"`:    `a\b.dfy`,
-		`"a\u0041.dfy"`: `a\u0041.dfy`,
+	cases := map[string]bool{
+		"lemma A(x: int) ensures match x { case 0 => false case _ => false }":        false,
+		"lemma B(x: int) ensures match x { case _ => true } { }":                     true,
+		"lemma C(x: int) ensures match x case _ => true { }":                         true,
+		"lemma D(x: int) ensures match (x) { case _ => match x { case _ => true } }": false,
+		"lemma E(x: int) ensures x in multiset{1}":                                   false,
+		"lemma F() ensures if true then {1} == {1} else false { }":                   true,
+		"lemma G() ensures var s := {1}; s == s":                                     false,
 	}
-	for lit, want := range cases {
-		if got := decodeString(lit); got != want {
-			t.Errorf("decodeString(%s) = %q, want %q", lit, got, want)
+	for src, want := range cases {
+		f := parseFile("m.dfy", "module M {\n"+src+"\n}\n")
+		if len(f.rejected) != 0 || len(f.modules) != 1 || len(f.modules[0].decls) != 1 {
+			t.Errorf("%q: rejected = %+v", src, f.rejected)
+			continue
+		}
+		if got := f.modules[0].decls[0].hasBody; got != want {
+			t.Errorf("%q: hasBody = %v, want %v", src, got, want)
+		}
+	}
+}
+
+// TestParseFileReadsEveryToken pins that a form outside the subset fails in a body, a value and
+// a clause too, and that a module may carry an allowed attribute.
+func TestParseFileReadsEveryToken(t *testing.T) {
+	t.Parallel()
+	rejected := map[string]lexeme{
+		"lemma L() { opaque { } }":                                 "opaque",
+		"method M() { assert true by { } }":                        "by",
+		"const X := 1 @Print method F() { }":                       tokAt,
+		"function F(): int { var f := (x: int) reads {} => x; 1 }": "reads",
+		"function least(): int { 1 }":                              "least",
+		"lemma L() ensures reveal() { }":                           "reveal",
+		"method M() { var a := new int[3]; }":                      "new",
+		"function F(x: int): bv8 { 0 }":                            "bv8",
+	}
+	for src, word := range rejected {
+		f := parseFile("m.dfy", "module M {\n"+src+"\n}\n")
+		if len(f.rejected) != 1 || f.rejected[0].word != word {
+			t.Errorf("%q: rejected = %+v, want one at %q", src, f.rejected, word)
+		}
+	}
+	for _, src := range []string{
+		"module {:trigger} M { }",
+		"abstract module {:trigger} M { }",
+		"module M { method N() { expect true; print 1; } }",
+	} {
+		if f := parseFile("m.dfy", src); len(f.rejected) != 0 {
+			t.Errorf("%q: rejected = %+v, want none", src, f.rejected)
+		}
+	}
+}
+
+// TestParseFileReadsIncludePaths pins that an include path is the text of its string, and that a
+// string with an escape or a doubled quote is outside the subset.
+func TestParseFileReadsIncludePaths(t *testing.T) {
+	t.Parallel()
+	for src, want := range map[string]string{`include "a.dfy"`: "a.dfy", `include @"a\b.dfy"`: `a\b.dfy`} {
+		f := parseFile("t.dfy", src+"\n")
+		if len(f.rejected) != 0 || len(f.includes) != 1 || f.includes[0].path != want {
+			t.Errorf("%s: includes = %+v, rejected = %+v, want %q", src, f.includes, f.rejected, want)
+		}
+	}
+	for _, src := range []string{`include "a\\b.dfy"`, `include "\U{61}.dfy"`, `include @"a""b.dfy"`} {
+		f := parseFile("t.dfy", src+"\n")
+		if len(f.rejected) != 1 || f.rejected[0].word != kwInclude || len(f.includes) != 0 {
+			t.Errorf("%s: includes = %+v, rejected = %+v, want a rejection", src, f.includes, f.rejected)
 		}
 	}
 }

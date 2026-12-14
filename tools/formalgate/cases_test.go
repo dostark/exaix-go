@@ -15,7 +15,7 @@ import (
 // Fixture names.
 const (
 	casesDir      = "testdata/cases"
-	baseDir       = "testdata/base/dafny"
+	baseDir       = "testdata/base/runlifecycle/dafny"
 	componentName = "runlifecycle"
 	caseFile      = "case.json"
 	approvedFile  = "approved.json"

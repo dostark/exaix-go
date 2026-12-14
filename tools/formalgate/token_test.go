@@ -45,8 +45,17 @@ func TestTokenizePositions(t *testing.T) {
 	if len(tokens) != 2 {
 		t.Fatalf("got %d tokens, want 2", len(tokens))
 	}
-	if got := tokens[1]; got.line != 3 || got.col != 5 {
-		t.Fatalf("second token at %d:%d, want 3:5", got.line, got.col)
+	if got := tokens[1]; got.line != 3 || got.col != 4 {
+		t.Fatalf("second token at %d:%d, want 3:4", got.line, got.col)
+	}
+}
+
+// TestTokenizeColumnsCountUTF16Units pins Dafny's column: 0-based, in UTF-16 code units, so a
+// character outside the Basic Multilingual Plane counts two.
+func TestTokenizeColumnsCountUTF16Units(t *testing.T) {
+	tokens := tokenize("/* \U0001F600é */ L")
+	if len(tokens) != 1 || tokens[0].col != 10 {
+		t.Fatalf("got %v, want one token at column 10", tokens)
 	}
 }
 

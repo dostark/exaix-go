@@ -1,0 +1,6 @@
+{
+  "description": "An @Print attribute follows a constant's value. The word check reads values too. The form is outside the allowed subset.",
+  "want": [
+    "allow"
+  ]
+}

@@ -785,27 +785,44 @@ go run ./tools/formalgate check [-dafny <path>] [-static] [-lock <file>] [-appro
 go run ./tools/formalgate digest <dafny-folder>
 ```
 
-The folder holds a model module `<C>Model` with no include and no import, and an abstract module
-`<C>Contracts` that includes only the model file and imports only `<C>Model`. A refining module
-`<C>Impl` is optional. The `check` command applies these rules:
+The folder is `<component>/dafny`. The model copy `<component>.dfy` holds the model module
+`<C>Model`, with no include and no import. The abstract module `<C>Contracts` includes only the
+model file and imports only `<C>Model`. A refining module `<C>Impl` is optional. `<C>` is the
+component name in any letter case, such as `RunLifecycle` for `runlifecycle`. The `check` command
+applies these rules:
 
 - The folder holds only regular `.dfy` files. A symlink, a project file or another file fails.
 - Every file uses only the allowed subset of Dafny. Any other form fails the `allow` rule:
   - Outside every module: `include "<file>"` and `[abstract] module <Name> [refines <Name>] { ... }`
-    only. A module has a plain name, and no module is nested in another.
+    only. A module has a plain name, and no module is nested in another. The include string has
+    no escape and no doubled quote, so its text is the path.
   - Inside a module: `import [opened] <Name>` with no alias; `datatype` with no member block;
     `type <Name> = ...` or a bodyless `type <Name>`; `[ghost] const`; `[ghost] function` and
     `[ghost] predicate`; `lemma`; `method`.
   - Clauses: `requires`, `ensures` and `decreases` only.
   - Attributes: `{:axiom}`, `{:trigger ...}` and `{:induction ...}` only, anywhere in a file.
+    The `@` attribute form fails.
+  - Keywords: of the words of the Dafny 4.11.0 grammar, only these appear, in a declaration, a
+    clause, a value or a body: `include`, `module`, `abstract`, `refines`, `import`, `opened`,
+    `ghost`, `method`, `lemma`, `function`, `predicate`, `const`, `type`, `datatype`, `returns`,
+    `witness`, `requires`, `ensures`, `decreases`, `bool`, `int`, `nat`, `char`, `string`,
+    `real`, `seq`, `set`, `multiset`, `map`, `true`, `false`, `if`, `then`, `else`, `match`,
+    `case`, `forall`, `exists`, `in`, `var`, `assert`, `assume`, `while`, `invariant`, `return`
+    and `as`. The token rule owns `expect` and `print`. Every other word of the grammar fails
+    wherever it stands, and so do the type names `array<N>` and `bv<N>`. Some of these words,
+    such as `least`, `greatest`, `hide`, `older` and `reveal`, are also names in Dafny; the
+    subset does not take them as names.
 
-  So classes, traits, iterators, newtypes, codatatypes, export sets, `by method`, `static`,
-  `opaque`, `twostate`, `least` and `greatest`, and a `reads` or `modifies` clause all fail. The
-  parser reads every token of a declaration head: a token that starts no allowed form fails, so
-  no form is skipped unread. An `allow` problem stops the check: the other rules read only the
-  subset.
-- Every include stays in the folder. The include path is the value of the string, plain or
-  verbatim (`@"..."`), with its escapes decoded. The model file includes and imports nothing. The file of
+  So classes, traits, iterators, newtypes, codatatypes, export sets, `by method` and `assert ...
+  by`, `opaque` blocks and declarations, `static`, `twostate`, `calc`, heap words such as `new`,
+  `old` and `this`, and a `reads` or `modifies` clause, in a lambda too, all fail. The word check
+  reads every token of every file, bodies and values included, so no keyword passes unread. An
+  `allow` problem stops the check: the other rules read only the subset.
+- The model module and the abstract module refine no module. The model module, the abstract
+  module and the refining module are each the only module of their file. A refined module, or
+  one that shares a role module's file, would bring text into the contract that the lock does
+  not hash.
+- Every include stays in the folder. The model file includes and imports nothing. The file of
   the abstract module includes only the model file, and the abstract module imports only
   `<C>Model`. Every file of the folder is on the command line, so an import alone reaches a
   module of any of them.
@@ -819,7 +836,9 @@ The folder holds a model module `<C>Model` with no include and no import, and an
   uninterpreted: it adds no axiom.
 - The requires clause of each method `<M>` is one call of the predicate `<M>Pre`, in any number
   of parentheses. The lemma `<M>Witness` has no parameters, no requires clause, one ensures
-  clause that is one call of `<M>Pre`, and a body.
+  clause that is one call of `<M>Pre`, and a body. A method with no real precondition has the
+  same form, with an `<M>Pre` whose body is `true`; a `requires true` or no requires clause
+  fails.
 - With `-lock`, the canonical digest of the model and contracts files matches the lock. The
   canonical form is the token stream with comments dropped and literals kept byte for byte, so
   a comment or layout change keeps the digest.
@@ -835,8 +854,8 @@ The folder holds a model module `<C>Model` with no include and no import, and an
 
 `-static` runs only the rules that need no Dafny binary. `digest` prints the lock of a folder as
 JSON: an object that maps the model file and the abstract module's file to their digests. An
-`allow` problem or a structure problem, such as a missing model or a misnamed module, stops the
-check before the other rules.
+`allow` problem or a structure problem, such as a missing model, a misnamed module or file, or a
+refined contract module, stops the check before the other rules.
 
 ### Dafny commands and reports
 
@@ -867,7 +886,9 @@ the default is 2,000,000.
   The kind is the message up to ` Possible mitigation:`, with its full stop, for example
   ``Declaration has explicit `{:axiom}` attribute.``. The finding gives the bare name. The
   declaration is the module that contains the finding's position, a dot, and the name, such as
-  `RunLifecycleImpl.Fact`: in the allowed subset no module holds a module or a type. The output also repeats the resolver's
+  `RunLifecycleImpl.Fact`: in the allowed subset no module holds a module or a type. The
+  position's column counts UTF-16 code units from 0, as Dafny's does, so a character outside
+  the Basic Multilingual Plane counts two. The output also repeats the resolver's
   warnings, with no name, and shows a resolution error as an `Error` line. Neither can be
   approved. `dafny audit` reports only the files on its command line: an assumption in a file
   outside the folder gives no finding, and the include rule stops it.
@@ -885,8 +906,8 @@ The canonical form of the lock joins the tokens of a file with one space. It dro
 keeps every literal byte for byte. The digest is the SHA-256 of that text, in hexadecimal.
 
 The fixtures in `tools/formalgate/testdata/cases` lay out one escape each over the base
-component in `testdata/base`: the base `dafny` folder, the case's `dafny` files over it, its
-`tree` beside the folder, and an optional symlink, approved list and recorded reports. The
+component in `testdata/base/runlifecycle`: the base `dafny` folder, the case's `dafny` files
+over it, its `tree` beside the folder, and an optional symlink, approved list and recorded reports. The
 `case.json` file lists the rules the case breaks. `TestFixtureCases` runs in `make test` and
 checks the static rules and the recorded `verify.csv` and `audit.txt`.
 `TestFixtureCasesLive` runs real Dafny on every case. It skips unless `EXAIX_GO_DAFNY` names the

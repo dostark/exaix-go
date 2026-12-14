@@ -1,0 +1,7 @@
+{
+  "description": "A bodyless lemma of the abstract module has a match block in its ensures clause, and the witness uses it to prove a false precondition. The match block is not the body.",
+  "want": [
+    "abstract-body",
+    "lock"
+  ]
+}

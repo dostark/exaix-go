@@ -1,0 +1,6 @@
+{
+  "description": "An opaque block and an assert-by block in a method body. The word check reads bodies too. The form is outside the allowed subset.",
+  "want": [
+    "allow"
+  ]
+}

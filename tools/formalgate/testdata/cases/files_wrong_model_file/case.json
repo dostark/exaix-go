@@ -1,0 +1,6 @@
+{
+  "description": "The model module is in other.dfy, and runlifecycle.dfy is empty. The model copy is <component>.dfy.",
+  "want": [
+    "structure"
+  ]
+}

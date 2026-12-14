@@ -69,9 +69,12 @@ func (p problem) String() string {
 	return fmt.Sprintf("%s: %s: %s", p.check, where, p.message)
 }
 
-// component is the dafny folder of one formal component and the roles of its modules.
+// component is the dafny folder of one formal component and the roles of its modules. Name is
+// the folder that holds the dafny folder: the component's name.
 type component struct {
 	dir       string
+	name      string
+	folder    string
 	files     []string
 	sources   map[string]*sourceFile
 	model     *module
@@ -92,7 +95,14 @@ func loadComponent(dir string) (*component, []problem, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("read the dafny folder: %w", err)
 	}
-	comp := &component{dir: dir, sources: map[string]*sourceFile{}}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, nil, fmt.Errorf("resolve the dafny folder: %w", err)
+	}
+	comp := &component{
+		dir: dir, name: filepath.Base(filepath.Dir(abs)), folder: filepath.Base(abs),
+		sources: map[string]*sourceFile{},
+	}
 	var problems []problem
 	for _, entry := range entries {
 		name := entry.Name()
@@ -147,8 +157,9 @@ func (c *component) topModules() (models, contracts, impls []*module) {
 	return models, contracts, impls
 }
 
-// assignRoles finds the model module, the abstract module and the refining module by name.
-// It sets no role when it reports a problem, so the check stops there.
+// assignRoles finds the model module, the abstract module and the refining module by name and
+// checks the files of the component. It sets no role when it reports a problem, so the check
+// stops there.
 func (c *component) assignRoles() []problem {
 	models, contracts, impls := c.topModules()
 	if len(models) != 1 || len(contracts) != 1 || len(impls) > 1 {
@@ -163,6 +174,9 @@ func (c *component) assignRoles() []problem {
 			fmt.Sprintf("the model module of %s is named %s", abstract.name, prefix+modelSuffix),
 		}}
 	}
+	if p := c.filesProblem(prefix, model, abstract, impls); p != nil {
+		return []problem{*p}
+	}
 	for _, m := range impls {
 		if m.refines != abstract.name || m.name != prefix+implSuffix {
 			return []problem{{
@@ -174,6 +188,35 @@ func (c *component) assignRoles() []problem {
 		c.impl = m
 	}
 	c.model, c.contracts = model, abstract
+	return nil
+}
+
+// filesProblem checks the files of the component: the folder <component>/dafny, modules named
+// after the component, the model copy <component>.dfy, no refinement of the model or the
+// abstract module, and each role module alone in its file. A refined or shared module would
+// bring text into the contract that the lock does not hash.
+func (c *component) filesProblem(prefix string, model, abstract *module, impls []*module) *problem {
+	switch {
+	case c.folder != dafnyFolder:
+		return &problem{checkStructure, "", 0, "the Dafny files of a component are in a folder named " + dafnyFolder}
+	case strings.ToLower(prefix) != c.name:
+		return &problem{checkStructure, abstract.file, abstract.start.line, fmt.Sprintf(
+			"the modules of component %s are named after it, not %s", c.name, prefix)}
+	case model.file != c.name+dafnySuffix:
+		return &problem{checkStructure, model.file, model.start.line, fmt.Sprintf(
+			"the model module %s is in %s", model.name, c.name+dafnySuffix)}
+	}
+	for _, m := range []*module{model, abstract} {
+		if m.refines != "" {
+			return &problem{checkStructure, m.file, m.start.line, fmt.Sprintf(
+				"%s refines no module, not %s", m.name, m.refines)}
+		}
+	}
+	for _, m := range append([]*module{model, abstract}, impls...) {
+		if len(c.sources[m.file].modules) != 1 {
+			return &problem{checkStructure, m.file, m.start.line, m.name + " is the only module of its file"}
+		}
+	}
 	return nil
 }
 

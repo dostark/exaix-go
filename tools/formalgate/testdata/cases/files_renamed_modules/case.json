@@ -1,0 +1,6 @@
+{
+  "description": "The model and abstract modules are FooModel and FooContracts in the folder of component runlifecycle. The modules are named after the component.",
+  "want": [
+    "structure"
+  ]
+}

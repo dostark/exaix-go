@@ -1,10 +1,14 @@
 package main
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 // The keywords and punctuation that the parser reads.
 const (
 	kwAbstract  lexeme = "abstract"
+	kwCase      lexeme = "case"
 	kwClass     lexeme = "class"
 	kwCodata    lexeme = "codatatype"
 	kwConst     lexeme = "const"
@@ -15,6 +19,7 @@ const (
 	kwImport    lexeme = "import"
 	kwInclude   lexeme = "include"
 	kwLemma     lexeme = "lemma"
+	kwMatch     lexeme = "match"
 	kwMethod    lexeme = "method"
 	kwModule    lexeme = "module"
 	kwNewtype   lexeme = "newtype"
@@ -24,6 +29,7 @@ const (
 	kwRequires  lexeme = "requires"
 	kwReturns   lexeme = "returns"
 	kwTrait     lexeme = "trait"
+	kwTrue      lexeme = "true"
 	kwType      lexeme = "type"
 	tokAssign   lexeme = ":="
 	tokColon    lexeme = ":"
@@ -37,7 +43,12 @@ const (
 	tokBrackEnd lexeme = "]"
 	tokAngle    lexeme = "<"
 	tokAngleEnd lexeme = ">"
+	tokAt       lexeme = "@"
 )
+
+// reservedTypePattern matches the type names that Dafny reserves by pattern: array, its numbered
+// and nullable forms, and the bit-vector types such as bv8.
+var reservedTypePattern = regexp.MustCompile(`^(array\d*\??|bv\d+)$`)
 
 // separator joins the names of a module path and of a qualified declaration.
 const separator = string(tokDot)
@@ -62,6 +73,49 @@ func allowedAttributes() map[lexeme]bool {
 	return map[lexeme]bool{"axiom": true, "trigger": true, "induction": true}
 }
 
+// dafnyKeywords are the words of the Dafny 4.11.0 grammar, Dafny.atg: its keyword tokens and the
+// words of its productions. A few of them, such as least and reveal, are names too in Dafny.
+func dafnyKeywords() map[lexeme]bool {
+	set := map[lexeme]bool{}
+	for w := range strings.FieldsSeq(`ORDINAL abstract allocated array as assert assigned assume bool break bv by
+		calc case char class codatatype colemma const constructor continue copredicate datatype
+		decreases else ensures exists expect export extends false field for forall fresh function
+		ghost greatest hide if imap import in include inductive int invariant is iset iterator label
+		least lemma locals map match method modifies modify module multiset nameonly nat new newtype
+		nonincreases null object object? old older opaque opened predicate print provides reads real
+		refines replaceable replaces requires return returns reveal reveals seq set static string then
+		this trait true twostate type unchanged var while witness yield yields`) {
+		set[lexeme(w)] = true
+	}
+	return set
+}
+
+// allowedWords are the Dafny keywords of the allowed subset. Every other keyword fails the allow
+// rule wherever it stands, in a body too, and so does a keyword that Dafny also takes as a name.
+func allowedWords() map[lexeme]bool {
+	allowed := map[lexeme]bool{}
+	for _, set := range []map[lexeme]bool{callableKinds(), ghostKinds(), allowedClauses()} {
+		for w := range set {
+			allowed[w] = true
+		}
+	}
+	for w := range strings.FieldsSeq(`include module abstract refines import opened ghost type datatype
+		returns witness bool int nat char string real seq set multiset map true false if then else
+		match case forall exists in var assert assume while invariant return as`) {
+		allowed[lexeme(w)] = true
+	}
+	return allowed
+}
+
+// operandWords are the keywords that end an operand: the literals and the type names. Every
+// other keyword before a brace makes it a display or a match block, never a body.
+func operandWords() map[lexeme]bool {
+	return map[lexeme]bool{
+		kwTrue: true, "false": true, "bool": true, "int": true, "nat": true, "char": true,
+		"string": true, "real": true,
+	}
+}
+
 // declStarts are the words that end the previous declaration at module level.
 func declStarts() map[lexeme]bool {
 	return map[lexeme]bool{
@@ -69,18 +123,13 @@ func declStarts() map[lexeme]bool {
 		kwPredicate: true, "constructor": true, kwConst: true, kwType: true, kwDatatype: true,
 		kwCodata: true, kwNewtype: true, kwClass: true, kwTrait: true, "iterator": true, kwGhost: true,
 		"static": true, "opaque": true, "twostate": true, "least": true, "greatest": true, kwAbstract: true,
-		"var": true, "export": true,
+		"export": true,
 	}
 }
 
 // clauseWords start a specification clause.
 func clauseWords() map[lexeme]bool {
 	return map[lexeme]bool{kwRequires: true, kwEnsures: true, "modifies": true, "decreases": true, "reads": true}
-}
-
-// continuingWords are words after which a brace opens a set or multiset display, not a body.
-func continuingWords() map[lexeme]bool {
-	return map[lexeme]bool{"in": true, "then": true, "else": true, "multiset": true, "iset": true}
 }
 
 // position is a 1-based source position.
@@ -167,7 +216,7 @@ func parseFile(name, src string) *sourceFile {
 	f := &sourceFile{name: name, src: src, tokens: tokenize(src)}
 	p := &parser{file: f, toks: f.tokens}
 	p.items(nil)
-	p.checkAttributes()
+	p.checkWords()
 	return f
 }
 
@@ -247,27 +296,45 @@ func (p *parser) reject(reason string) {
 	}
 }
 
-// checkAttributes rejects every attribute that is not in the allowed subset.
-func (p *parser) checkAttributes() {
+// checkWords reads every token of the file, bodies and values included. It rejects each Dafny
+// keyword outside the allowed subset, each attribute outside it, and the @ attribute form. The
+// token rule owns expect and print.
+func (p *parser) checkWords() {
 	for i, tok := range p.toks {
-		if tok.text != attributeOpen {
+		var reason string
+		switch {
+		case tok.text == attributeOpen && (i+1 >= len(p.toks) || !allowedAttributes()[p.toks[i+1].text]):
+			reason = "the attribute is outside the allowed subset"
+		case tok.text == tokAt:
+			reason = "the @ attribute form is outside the allowed subset"
+		case tok.kind == kindIdent && isKeyword(tok.text) && !allowedWords()[tok.text] &&
+			!forbiddenWords()[tok.text]:
+			reason = "the keyword is outside the allowed subset"
+		default:
 			continue
 		}
-		if i+1 >= len(p.toks) || !allowedAttributes()[p.toks[i+1].text] {
-			p.file.rejected = append(p.file.rejected, rejection{
-				tok.line, tok.text, "the attribute is outside the allowed subset",
-			})
-		}
+		p.file.rejected = append(p.file.rejected, rejection{tok.line, tok.text, reason})
 	}
 }
 
-// include records an include directive and its decoded path.
+// isKeyword reports whether Dafny reserves the word, by its grammar or by a type name pattern.
+func isKeyword(word lexeme) bool {
+	return dafnyKeywords()[word] || reservedTypePattern.MatchString(string(word))
+}
+
+// include records an include directive and its path. The path is the text of the string: a
+// string with an escape or a doubled quote is outside the subset, so no decoding can differ from
+// Dafny's.
 func (p *parser) include() {
-	if p.i+1 < len(p.toks) && p.toks[p.i+1].kind == kindString {
-		p.file.includes = append(p.file.includes, include{path: decodeString(p.at(1)), line: p.toks[p.i].line})
-		p.i++
+	lit := string(p.at(1))
+	body, verbatim := strings.CutPrefix(lit, verbatimOpen)
+	body = strings.TrimSuffix(strings.TrimPrefix(body, `"`), `"`)
+	if (!verbatim && strings.Contains(body, `\`)) || strings.Contains(body, `"`) {
+		p.reject("an include names its file with no escape and no doubled quote")
+		return
 	}
-	p.i++
+	p.file.includes = append(p.file.includes, include{path: body, line: p.toks[p.i].line})
+	p.i += 2
 }
 
 // module parses module Name [refines Name] { ... }. A module has a plain name, and the module
@@ -275,6 +342,7 @@ func (p *parser) include() {
 func (p *parser) module(abstract bool) {
 	start := p.toks[p.i]
 	p.i++
+	p.skipAttributes()
 	m := &module{abstract: abstract, file: p.file.name, start: position{start.line, start.col}}
 	if m.name = p.name(); m.name == "" {
 		p.reject("a module has a plain name")
@@ -424,17 +492,26 @@ func (p *parser) clauses(d *decl) {
 }
 
 // expression reads one clause expression. It stops at the next clause, at a declaration, at the
-// brace that closes the module, or at a brace that follows a complete operand: the body.
+// brace that closes the module, or at a brace that follows a complete operand: the body. A match
+// takes the first such brace at its own depth as its block, unless a case comes first.
 func (p *parser) expression() []token {
 	start := p.i
 	depth := 0
+	var matches []int
 	for !p.done() {
 		word := p.at(0)
 		if depth == 0 && (clauseWords()[word] || declStarts()[word] || word == tokClose) {
 			break
 		}
-		if depth == 0 && word == tokOpen && p.i > start && endsOperand(p.toks[p.i-1]) {
+		block := word == tokOpen && p.i > start && endsOperand(p.toks[p.i-1])
+		if n := len(matches); n > 0 && matches[n-1] == depth && (block || word == kwCase) {
+			matches, block = matches[:n-1], false
+		}
+		if depth == 0 && block {
 			break
+		}
+		if word == kwMatch {
+			matches = append(matches, depth)
 		}
 		depth += nesting(word)
 		p.i++
@@ -442,10 +519,12 @@ func (p *parser) expression() []token {
 	return p.toks[start:p.i]
 }
 
+// endsOperand reports whether a token can end an operand, so that a brace after it opens a body
+// or a match block. A keyword ends one only when it is a literal or a type name.
 func endsOperand(tok token) bool {
 	switch tok.kind {
 	case kindIdent:
-		return !continuingWords()[tok.text]
+		return !isKeyword(tok.text) || operandWords()[tok.text]
 	case kindNumber, kindString, kindChar:
 		return true
 	default:
@@ -515,23 +594,6 @@ func (p *parser) skipAngles() {
 			return
 		}
 	}
-}
-
-// decodeString returns the value of a string literal: a plain one with its escapes, or a
-// verbatim one, in which a doubled quote stands for one quote. An escape that it does not know
-// stays as written, so the include names no file of the folder.
-func decodeString(lit lexeme) string {
-	s := string(lit)
-	if body, ok := strings.CutPrefix(s, verbatimOpen); ok {
-		return strings.ReplaceAll(strings.TrimSuffix(body, `"`), `""`, `"`)
-	}
-	s = strings.TrimSuffix(strings.TrimPrefix(s, `"`), `"`)
-	return stringEscapes().Replace(s)
-}
-
-// stringEscapes decodes the single-character escapes of a plain string literal.
-func stringEscapes() *strings.Replacer {
-	return strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\'`, `'`)
 }
 
 // isSingleCall reports whether an expression is exactly one call of name, inside any number of
