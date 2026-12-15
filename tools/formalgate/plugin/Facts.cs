@@ -152,14 +152,14 @@ internal sealed class Collector {
     }
     switch (node) {
       case Function f:
-        Add(f.Reads != null && f.Reads.Expressions.Count > 0, "reads");
+        Add(f.Reads?.Expressions?.Count > 0, "reads");
         Add(f.ByMethodBody != null, "by-method");
         Add(f.HasStaticKeyword, "static");
         Add(f.IsOpaque, "opaque");
         break;
       case MethodOrConstructor m:
-        Add(m.Mod != null && m.Mod.Expressions.Count > 0, "modifies");
-        Add(m.Reads != null && m.Reads.Expressions.Count > 0, "reads");
+        Add(m.Mod?.Expressions?.Count > 0, "modifies");
+        Add(m.Reads?.Expressions?.Count > 0, "reads");
         Add(m.HasStaticKeyword, "static");
         Add(m.IsOpaque, "opaque");
         break;
@@ -168,10 +168,10 @@ internal sealed class Collector {
         Add(c.IsOpaque, "opaque");
         break;
       case LoopStmt loop:
-        Add(loop.Mod != null && loop.Mod.Expressions.Count > 0, "modifies");
+        Add(loop.Mod?.Expressions?.Count > 0, "modifies");
         break;
       case LambdaExpr lambda:
-        Add(lambda.Reads != null && lambda.Reads.Expressions.Count > 0, "reads");
+        Add(lambda.Reads?.Expressions?.Count > 0, "reads");
         break;
       case LiteralModuleDecl literal:
         Add(literal.ModuleDef.EnclosingModule != null && !literal.ModuleDef.EnclosingModule.IsDefaultModule, "nested");
