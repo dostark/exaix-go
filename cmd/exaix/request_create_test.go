@@ -18,7 +18,7 @@ const (
 
 func requestTestConfig(t *testing.T) (root, configPath string) {
 	t.Helper()
-	root = shortTempDir(t)
+	root = t.TempDir()
 	configPath = filepath.Join(root, "exa.config.toml")
 	writeStartup(t, configPath, root)
 	return root, configPath

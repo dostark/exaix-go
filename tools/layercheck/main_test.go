@@ -1,12 +1,23 @@
 package main
 
 import (
+	"go/ast"
 	"io/fs"
+	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func moduleDiagnostics(mod module, tgt target) []diagnostic {
+	return moduleDiagnosticsWithTags(mod, tgt, nil)
+}
+
+func astDiagnostics(mod module, relativeDir, relativeFile string, file *ast.File) []diagnostic {
+	return astDiagnosticsWithWitness(mod, relativeDir, relativeFile, file, false)
+}
 
 const (
 	testModulePath = "github.com/dostark/exaix-go"
@@ -231,6 +242,7 @@ func TestSQLiteDriverBoundary(t *testing.T) {
 			}
 		})
 	}
+	t.Run("allowed separate tools/sqlitequal module", testSeparateSQLiteQualModule)
 }
 
 func writeAttemptModule(t *testing.T, src string) module {
@@ -426,6 +438,423 @@ func assertTokenizerImportRejected(t *testing.T, rel, path string) {
 	for _, target := range targets() {
 		if items := moduleDiagnostics(mod, target); !hasDiagnostic(items, want) {
 			t.Errorf("%s/%s: missing %v in %v", target.goos, target.goarch, want, items)
+		}
+	}
+}
+
+func writeFixtureFiles(t *testing.T, root string, files map[string]string) {
+	t.Helper()
+	for rel, content := range files {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func writeBaseCLIRepo(t *testing.T, extra map[string]string) string {
+	t.Helper()
+	root := t.TempDir()
+	files := map[string]string{
+		"go.mod":                   "module " + testModulePath + "\n\ngo 1.27\n",
+		"tools/layercheck/main.go": "package main\n",
+	}
+	maps.Copy(files, extra)
+	writeFixtureFiles(t, root, files)
+	return root
+}
+
+func buildLayercheckBinary(t *testing.T) string {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "layercheck")
+	cmd := exec.CommandContext(t.Context(), "go", "build", "-o", bin, ".")
+	cmd.Env = append(os.Environ(), "GOWORK=off")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("build layercheck binary: %v\n%s", err, out)
+	}
+	return bin
+}
+
+func runLayercheckCLI(t *testing.T, bin, dir string, args ...string) (string, error) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), bin, args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func testSeparateSQLiteQualModule(t *testing.T) {
+	root := writeBaseCLIRepo(t, map[string]string{
+		"tools/sqlitequal/go.mod":              "module " + testModulePath + "/tools/sqlitequal\n\ngo 1.27\n",
+		"tools/sqlitequal/drivers.go":          "package sqlitequal\n\nimport _ \"modernc.org/sqlite\"\n",
+		"tools/sqlitequal/cmd/modernc/main.go": "package main\n\nimport _ \"modernc.org/sqlite\"\n",
+	})
+	mods, err := loadModules(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mods) != 2 {
+		t.Fatalf("loaded %d modules, want 2 (root + tools/sqlitequal): %+v", len(mods), mods)
+	}
+	for _, target := range targets() {
+		for _, mod := range mods {
+			if items := moduleDiagnostics(mod, target); len(items) != 0 {
+				t.Errorf("%s/%s (%s): unexpected diagnostics %v", target.goos, target.goarch, mod.path, items)
+			}
+		}
+	}
+}
+
+func TestLayercheckBuildTagsWitness(t *testing.T) {
+	bin := buildLayercheckBinary(t)
+	t.Run("default skips valid witness while -tags planwitness reports daemon-host", func(t *testing.T) {
+		dir := writeBaseCLIRepo(t, map[string]string{
+			"internal/daemon/bad_planwitness_test.go": "//go:build planwitness\n\npackage daemon\n\nimport _ \"os\"\n",
+		})
+		out, err := runLayercheckCLI(t, bin, dir)
+		if err != nil || !strings.Contains(out, "layercheck: ok") {
+			t.Fatalf("default run = (%v, %q), want ok", err, out)
+		}
+		out, err = runLayercheckCLI(t, bin, dir, "-tags", "planwitness")
+		if err == nil {
+			t.Fatalf("-tags planwitness succeeded unexpectedly:\n%s", out)
+		}
+		want := "internal/daemon/bad_planwitness_test.go: daemon-host:"
+		if !strings.Contains(out, want) {
+			t.Fatalf("output missing %q:\n%s", want, out)
+		}
+	})
+	t.Run("valid OS-neutral and target-conjunction witnesses pass", func(t *testing.T) {
+		dir := writeBaseCLIRepo(t, map[string]string{
+			"internal/leaf/ok_planwitness_test.go": "//go:build planwitness\n\npackage leaf\n\n" +
+				"import _ \"strings\"\n",
+			"internal/leaf/linux_planwitness_test.go": "//go:build planwitness && linux\n\npackage leaf\n\n" +
+				"import _ \"strings\"\n",
+		})
+		out, err := runLayercheckCLI(t, bin, dir, "-tags", "planwitness")
+		if err != nil || !strings.Contains(out, "layercheck: ok") {
+			t.Fatalf("valid witnesses = (%v, %q), want ok", err, out)
+		}
+	})
+	t.Run("rejects malformed CLI arguments", func(t *testing.T) {
+		testLayercheckMalformedArgs(t, bin)
+	})
+	t.Run("rejects invalid witness forms constraints and nested modules", func(t *testing.T) {
+		testLayercheckInvalidWitnessCases(t, bin)
+	})
+}
+
+func testLayercheckMalformedArgs(t *testing.T, bin string) {
+	t.Helper()
+	dir := writeBaseCLIRepo(t, nil)
+	badArgs := [][]string{
+		{"-tags"},
+		{"-tags="},
+		{"-tags", ""},
+		{"-tags", "planwitness,,linux"},
+		{"-tags", "bad!tag"},
+		{"-unknown"},
+		{"positional"},
+	}
+	for _, args := range badArgs {
+		out, err := runLayercheckCLI(t, bin, dir, args...)
+		if err == nil {
+			t.Errorf("args %v unexpectedly succeeded: %q", args, out)
+			continue
+		}
+		if !strings.Contains(out, "layercheck:") || strings.Contains(out, "layercheck: ok") {
+			t.Errorf("args %v unexpected output: %q", args, out)
+		}
+	}
+}
+
+func testLayercheckInvalidWitnessCases(t *testing.T, bin string) {
+	t.Helper()
+	cases := []struct {
+		name     string
+		files    map[string]string
+		wantFile string
+		wantRule string
+	}{
+		{
+			name: "non-test planwitness file",
+			files: map[string]string{
+				"internal/leaf/bad_planwitness.go": "//go:build planwitness\n\npackage leaf\n",
+			},
+			wantFile: "internal/leaf/bad_planwitness.go",
+			wantRule: "planwitness-form",
+		},
+		{
+			name: "non-witness filename with planwitness tag",
+			files: map[string]string{
+				"internal/leaf/bad.go": "//go:build planwitness\n\npackage leaf\n",
+			},
+			wantFile: "internal/leaf/bad.go",
+			wantRule: "planwitness-form",
+		},
+		{
+			name: "wrong suffix before test",
+			files: map[string]string{
+				"internal/leaf/bad_planwitness_windows_test.go": "//go:build planwitness\n\npackage leaf\n",
+			},
+			wantFile: "internal/leaf/bad_planwitness_windows_test.go",
+			wantRule: "planwitness-form",
+		},
+		{
+			name: "missing build constraint",
+			files: map[string]string{
+				"internal/leaf/missing_planwitness_test.go": "package leaf\n",
+			},
+			wantFile: "internal/leaf/missing_planwitness_test.go",
+			wantRule: "planwitness-constraint",
+		},
+		{
+			name: "line 2 constraint",
+			files: map[string]string{
+				"internal/leaf/line2_planwitness_test.go": "// header\n//go:build planwitness\n\npackage leaf\n",
+			},
+			wantFile: "internal/leaf/line2_planwitness_test.go",
+			wantRule: "planwitness-constraint",
+		},
+		{
+			name: "logical OR constraint",
+			files: map[string]string{
+				"internal/leaf/or_planwitness_test.go": "//go:build planwitness || linux\n\npackage leaf\n",
+			},
+			wantFile: "internal/leaf/or_planwitness_test.go",
+			wantRule: "planwitness-constraint",
+		},
+		{
+			name: "negated constraint",
+			files: map[string]string{
+				"internal/leaf/not_planwitness_test.go": "//go:build planwitness && !windows\n\npackage leaf\n",
+			},
+			wantFile: "internal/leaf/not_planwitness_test.go",
+			wantRule: "planwitness-constraint",
+		},
+		{
+			name: "non-target extra tag",
+			files: map[string]string{
+				"internal/leaf/extra_planwitness_test.go": "//go:build planwitness && exaix_fakeoci\n\npackage leaf\n",
+			},
+			wantFile: "internal/leaf/extra_planwitness_test.go",
+			wantRule: "planwitness-constraint",
+		},
+		{
+			name: "duplicate target token",
+			files: map[string]string{
+				"internal/leaf/dup_planwitness_test.go": "//go:build planwitness && linux && linux\n\npackage leaf\n",
+			},
+			wantFile: "internal/leaf/dup_planwitness_test.go",
+			wantRule: "planwitness-constraint",
+		},
+		{
+			name: "legacy-only plus-build constraint",
+			files: map[string]string{
+				"internal/leaf/legacy_planwitness_test.go": "// +build planwitness\n\npackage leaf\n",
+			},
+			wantFile: "internal/leaf/legacy_planwitness_test.go",
+			wantRule: "planwitness-constraint",
+		},
+		{
+			name: "extra pre-package build constraint line",
+			files: map[string]string{
+				"internal/leaf/two_planwitness_test.go": "//go:build planwitness\n" +
+					"// +build planwitness\n\npackage leaf\n",
+			},
+			wantFile: "internal/leaf/two_planwitness_test.go",
+			wantRule: "planwitness-constraint",
+		},
+		{
+			name: "vacuous OS pair",
+			files: map[string]string{
+				"internal/leaf/vacuous_planwitness_test.go": "//go:build planwitness && linux && windows\n\n" +
+					"package leaf\n",
+			},
+			wantFile: "internal/leaf/vacuous_planwitness_test.go",
+			wantRule: "planwitness-constraint",
+		},
+		{
+			name: "unsupported target pair darwin amd64",
+			files: map[string]string{
+				"internal/leaf/unsup_planwitness_test.go": "//go:build planwitness && darwin && amd64\n\n" +
+					"package leaf\n",
+			},
+			wantFile: "internal/leaf/unsup_planwitness_test.go",
+			wantRule: "planwitness-constraint",
+		},
+		{
+			name: "nested editionstub placement",
+			files: map[string]string{
+				"editionstub/go.mod":                  "module " + testModulePath + "/editionstub\n\ngo 1.27\n",
+				"editionstub/bad_planwitness_test.go": "//go:build planwitness\n\npackage main\n",
+			},
+			wantFile: "editionstub/bad_planwitness_test.go",
+			wantRule: "planwitness-module",
+		},
+		{
+			name: "nested sqlitequal placement",
+			files: map[string]string{
+				"tools/sqlitequal/go.mod": "module " + testModulePath +
+					"/tools/sqlitequal\n\ngo 1.27\n",
+				"tools/sqlitequal/bad_planwitness_test.go": "//go:build planwitness\n\npackage sqlitequal\n",
+			},
+			wantFile: "tools/sqlitequal/bad_planwitness_test.go",
+			wantRule: "planwitness-module",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := writeBaseCLIRepo(t, tc.files)
+			out, err := runLayercheckCLI(t, bin, dir, "-tags", "planwitness")
+			if err == nil {
+				t.Fatalf("expected failure for %s, got ok:\n%s", tc.name, out)
+			}
+			want := tc.wantFile + ": " + tc.wantRule + ":"
+			if !strings.Contains(out, want) {
+				t.Fatalf("output missing %q:\n%s", want, out)
+			}
+		})
+	}
+}
+
+func TestLayercheckWitnessTargetMatrix(t *testing.T) {
+	t.Run("target-specific negative witnesses fire only on matching context", func(t *testing.T) {
+		testTargetMatrixWitnessSelection(t)
+	})
+	t.Run("nested modules keep repo-relative paths and prune root walk", func(t *testing.T) {
+		testNestedModuleRepoRelativePaths(t)
+	})
+	t.Run("cgo-on context preserved across all four targets", func(t *testing.T) {
+		dir := writeBaseCLIRepo(t, map[string]string{
+			"internal/leaf/cgo_bad.go": "//go:build cgo\n\npackage leaf\n\nimport \"C\"\n",
+		})
+		mods, err := loadModules(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := diagnostic{"internal/leaf/cgo_bad.go", "cgo", "cmd/exaix_native"}
+		for _, target := range targets() {
+			items := moduleDiagnosticsWithTags(mods[0], target, []string{"planwitness"})
+			if !hasDiagnostic(items, want) {
+				t.Errorf("%s/%s: missing %v in %v", target.goos, target.goarch, want, items)
+			}
+		}
+	})
+}
+
+func testTargetMatrixWitnessSelection(t *testing.T) {
+	t.Helper()
+	files := map[string]string{
+		"internal/daemon/linux_amd64_planwitness_test.go": "//go:build planwitness && linux && amd64\n\n" +
+			"package daemon\n\nimport _ \"os\"\n",
+		"internal/daemon/linux_arm64_planwitness_test.go": "//go:build planwitness && linux && arm64\n\n" +
+			"package daemon\n\nimport _ \"os\"\n",
+		"internal/daemon/darwin_arm64_planwitness_test.go": "//go:build planwitness && darwin && arm64\n\n" +
+			"package daemon\n\nimport _ \"os\"\n",
+		"internal/daemon/windows_amd64_planwitness_test.go": "//go:build planwitness && windows && amd64\n\n" +
+			"package daemon\n\nimport _ \"os\"\n",
+	}
+	dir := writeBaseCLIRepo(t, files)
+	mods, err := loadModules(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range targets() {
+		items := moduleDiagnosticsWithTags(mods[0], target, []string{"planwitness"})
+		wantFile := "internal/daemon/" + target.goos + "_" + target.goarch + "_planwitness_test.go"
+		if len(items) != 1 || !hasDiagnostic(items, diagnostic{wantFile, "daemon-host", "os"}) {
+			t.Errorf("%s/%s: got %v, want single daemon-host on %s", target.goos, target.goarch, items, wantFile)
+		}
+	}
+}
+
+func testNestedModuleRepoRelativePaths(t *testing.T) {
+	t.Helper()
+	dir := writeBaseCLIRepo(t, map[string]string{
+		"editionstub/go.mod":             "module " + testModulePath + "/editionstub\n\ngo 1.27\n",
+		"editionstub/bad_cgo.go":         "package main\n\nimport \"C\"\n",
+		"tools/sqlitequal/go.mod":        "module " + testModulePath + "/tools/sqlitequal\n\ngo 1.27\n",
+		"tools/sqlitequal/drivers.go":    "package sqlitequal\n\nimport _ \"modernc.org/sqlite\"\n",
+		"tools/sqlitequal/cmd/m/main.go": "package main\n\nimport _ \"modernc.org/sqlite\"\n",
+		"tools/sqlitequal/bad_cgo.go":    "package sqlitequal\n\nimport \"C\"\n",
+	})
+	mods, err := loadModules(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mods) != 3 {
+		t.Fatalf("loaded %d modules, want 3: %+v", len(mods), mods)
+	}
+	var all []diagnostic
+	for _, mod := range mods {
+		items := moduleDiagnosticsWithTags(mod, targets()[0], nil)
+		if mod.prefix == "" && len(items) != 0 {
+			t.Errorf("root walk leaked nested diagnostics: %v", items)
+		}
+		all = append(all, items...)
+	}
+	for _, want := range []diagnostic{
+		{"editionstub/bad_cgo.go", "cgo", "cmd/exaix_native"},
+		{"tools/sqlitequal/bad_cgo.go", "cgo", "cmd/exaix_native"},
+	} {
+		if !hasDiagnostic(all, want) {
+			t.Errorf("missing %v in %v", want, all)
+		}
+	}
+	for _, item := range all {
+		if item.rule == "sqlite-driver" {
+			t.Errorf("unexpected sqlite-driver diagnostic for tools/sqlitequal: %v", item)
+		}
+	}
+}
+
+func TestLayercheckWitnessPolicyEnforcement(t *testing.T) {
+	dir := writeBaseCLIRepo(t, map[string]string{
+		"internal/daemon/bad_planwitness_test.go": "//go:build planwitness\n\npackage daemon\n\n" +
+			"import (\n\t_ \"os\"\n\t\"time\"\n)\n\nvar _ = time.Now\n",
+		"internal/platform/bad_planwitness_test.go": "//go:build planwitness\n\npackage platform\n\n" +
+			"import _ \"net/http\"\n",
+		"internal/platform/ok_test.go": "package platform\n\nimport _ \"net/http\"\n",
+		"cmd/exaix/bad_planwitness_test.go": "//go:build planwitness\n\npackage main\n\n" +
+			"import _ \"modernc.org/sqlite\"\n",
+		"cmd/exaix/ok_test.go": "package main\n\nimport _ \"modernc.org/sqlite\"\n",
+		"internal/core/l1/bad_planwitness_test.go": "//go:build planwitness\n\n" +
+			"//layercheck:host-test attempted bypass\npackage l1\n\n" +
+			"import (\n\t_ \"os\"\n\t\"time\"\n)\n\nvar _ = time.Now\n",
+		"internal/core/l1/ok_test.go": "//layercheck:host-test ordinary test exemption\n" +
+			"package l1\n\nimport _ \"os\"\n",
+	})
+	mods, err := loadModules(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaultItems := moduleDiagnosticsWithTags(mods[0], targets()[0], nil)
+	if len(defaultItems) != 0 {
+		t.Fatalf("default run had unexpected diagnostics: %v", defaultItems)
+	}
+	items := moduleDiagnosticsWithTags(mods[0], targets()[0], []string{"planwitness"})
+	wants := []diagnostic{
+		{"internal/daemon/bad_planwitness_test.go", "daemon-host", "os"},
+		{"internal/daemon/bad_planwitness_test.go", "daemon-clock", "time.Now"},
+		{"internal/platform/bad_planwitness_test.go", "http-egress", "net/http"},
+		{"cmd/exaix/bad_planwitness_test.go", "sqlite-driver", "modernc.org/sqlite"},
+		{"internal/core/l1/bad_planwitness_test.go", "planwitness-exemption", "host-test"},
+		{"internal/core/l1/bad_planwitness_test.go", "l1-host", "os"},
+		{"internal/core/l1/bad_planwitness_test.go", "l1-clock", "time.Now"},
+	}
+	for _, want := range wants {
+		if !hasDiagnostic(items, want) {
+			t.Errorf("missing %v in %v", want, items)
+		}
+	}
+	for _, item := range items {
+		if strings.HasSuffix(item.file, "/ok_test.go") {
+			t.Errorf("ordinary test exemption broken: %v", item)
 		}
 	}
 }

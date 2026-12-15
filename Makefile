@@ -20,7 +20,7 @@ CHECK_STAMP := $(shell git rev-parse --path-format=absolute --git-path exaix-che
 CHECK_KEY = { git write-tree && $(GO) version && git ls-files -o --exclude-standard && \
   git ls-files -o --exclude-standard | git hash-object --stdin-paths; } | git hash-object --stdin
 
-.PHONY: docs-update check check-cached ci build-all check-index fmt agentsdoc docs-check pkgdoc layercheck conformance sqlitequal inventory inventory-close parsers vet tidy lint lint-version vuln test build stub hooks scenarios formalgate
+.PHONY: docs-update check check-cached ci build-all check-index fmt agentsdoc docs-check pkgdoc layercheck witness conformance sqlitequal inventory inventory-close parsers vet tidy lint lint-version vuln test build stub hooks scenarios formalgate
 
 # CHECK_TARGETS is the step gate list. tools/gaterun runs it in order and prints each target's duration.
 CHECK_TARGETS := check-index fmt agentsdoc layercheck docs-check pkgdoc conformance inventory inventory-close parsers vet tidy lint test build stub
@@ -89,6 +89,36 @@ pkgdoc:
 
 layercheck:
 	@GOWORK=off $(GO) run ./tools/layercheck
+
+witness:
+	@set -eu; \
+	tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT INT TERM; \
+	echo "witness gate: layercheck"; \
+	GOWORK=off $(GO) run ./tools/layercheck -tags planwitness || { echo "witness gate rejected: layercheck"; exit 1; }; \
+	echo "witness gate: build"; \
+	GOWORK=off CGO_ENABLED=0 $(GO) build -tags planwitness ./... || { echo "witness gate rejected: build"; exit 1; }; \
+	echo "witness gate: test-compile-host"; \
+	host_pkgs="$$(GOWORK=off CGO_ENABLED=1 $(GO) list -tags planwitness -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' ./...)" || { echo "witness gate rejected: test-compile-host"; exit 1; }; \
+	i=0; \
+	for pkg in $$host_pkgs; do \
+	  i=$$((i + 1)); \
+	  GOWORK=off CGO_ENABLED=1 $(GO) test -tags planwitness -c -o "$$tmp/host-$$i.test" "$$pkg" || { echo "witness gate rejected: test-compile-host"; exit 1; }; \
+	done; \
+	echo "witness gate: test-compile-foreign"; \
+	for target in $(TARGETS); do \
+	  os="$${target%/*}"; arch="$${target#*/}"; \
+	  mkdir -p "$$tmp/$${os}_$${arch}"; \
+	  foreign_pkgs="$$(GOWORK=off GOOS="$$os" GOARCH="$$arch" CGO_ENABLED=0 $(GO) list -tags planwitness -f '{{.ImportPath}}|{{join .TestGoFiles " "}} {{join .XTestGoFiles " "}}' ./... | awk -F '|' '$$2 ~ /_planwitness_test\.go/ {print $$1}')" || { echo "witness gate rejected: test-compile-foreign"; exit 1; }; \
+	  j=0; \
+	  for pkg in $$foreign_pkgs; do \
+	    j=$$((j + 1)); \
+	    GOWORK=off GOOS="$$os" GOARCH="$$arch" CGO_ENABLED=0 $(GO) test -tags planwitness -c -o "$$tmp/$${os}_$${arch}/witness-$$j.test" "$$pkg" || { echo "witness gate rejected: test-compile-foreign"; exit 1; }; \
+	  done; \
+	done; \
+	echo "witness gate: vet"; \
+	GOWORK=off $(GO) vet -tags planwitness ./... || { echo "witness gate rejected: vet"; exit 1; }; \
+	echo "witness gate: lint"; \
+	GOWORK=off $(GO) run ./tools/lint run --build-tags=planwitness ./... || { echo "witness gate rejected: lint"; exit 1; }
 
 conformance:
 	@GOWORK=off $(GO) run ./tools/conformance

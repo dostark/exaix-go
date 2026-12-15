@@ -24,8 +24,9 @@ const (
 )
 
 type module struct {
-	root string
-	path string
+	root   string
+	path   string
+	prefix string
 }
 
 type target struct {
@@ -49,6 +50,10 @@ func targets() []target {
 }
 
 func main() {
+	tags, err := parseCLIArgs(os.Args[1:])
+	if err != nil {
+		fail(err)
+	}
 	root, err := repoRoot()
 	if err != nil {
 		fail(err)
@@ -57,17 +62,25 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
+	items := collectDiagnostics(modules, tags)
+	if len(items) == 0 {
+		fmt.Println("layercheck: ok")
+		return
+	}
+	for _, item := range items {
+		fmt.Printf("%s: %s: %s\n", item.file, item.rule, item.detail)
+	}
+	os.Exit(exitFailure)
+}
+
+func collectDiagnostics(modules []module, tags []string) []diagnostic {
 	found := map[string]diagnostic{}
-	for _, target := range targets() {
-		for _, module := range modules {
-			for _, item := range moduleDiagnostics(module, target) {
+	for _, tgt := range targets() {
+		for _, mod := range modules {
+			for _, item := range moduleDiagnosticsWithTags(mod, tgt, tags) {
 				found[item.file+"\x00"+item.rule+"\x00"+item.detail] = item
 			}
 		}
-	}
-	if len(found) == 0 {
-		fmt.Println("layercheck: ok")
-		return
 	}
 	items := make([]diagnostic, 0, len(found))
 	for _, item := range found {
@@ -82,10 +95,7 @@ func main() {
 		}
 		return items[left].detail < items[right].detail
 	})
-	for _, item := range items {
-		fmt.Printf("%s: %s: %s\n", item.file, item.rule, item.detail)
-	}
-	os.Exit(exitFailure)
+	return items
 }
 
 func fail(err error) {
@@ -111,7 +121,11 @@ func repoRoot() (string, error) {
 }
 
 func loadModules(root string) ([]module, error) {
-	roots := []string{root, filepath.Join(root, "editionstub")}
+	roots := []string{
+		root,
+		filepath.Join(root, "editionstub"),
+		filepath.Join(root, "tools", "sqlitequal"),
+	}
 	modules := make([]module, 0, len(roots))
 	for _, candidate := range roots {
 		if _, err := os.Stat(filepath.Join(candidate, "go.mod")); err != nil {
@@ -121,7 +135,15 @@ func loadModules(root string) ([]module, error) {
 		if err != nil {
 			return nil, err
 		}
-		modules = append(modules, module{root: candidate, path: name})
+		rel, err := filepath.Rel(root, candidate)
+		if err != nil {
+			return nil, err
+		}
+		prefix := filepath.ToSlash(rel)
+		if prefix == "." {
+			prefix = ""
+		}
+		modules = append(modules, module{root: candidate, path: name, prefix: prefix})
 	}
 	return modules, nil
 }
@@ -141,18 +163,27 @@ func modulePath(goMod string) (string, error) {
 	return "", fmt.Errorf("module path missing in %s", goMod)
 }
 
-func moduleDiagnostics(module module, target target) []diagnostic {
+func moduleDiagnosticsWithTags(module module, target target, tags []string) []diagnostic {
 	context := build.Default
 	context.GOOS = target.goos
 	context.GOARCH = target.goarch
 	context.CgoEnabled = true
+	context.BuildTags = append([]string(nil), tags...)
 	var items []diagnostic
 	err := filepath.WalkDir(module.root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if entry.IsDir() {
-			return skipDir(entry.Name())
+			if skipErr := skipDir(entry.Name()); skipErr != nil {
+				return skipErr
+			}
+			if path != module.root {
+				if _, modErr := os.Stat(filepath.Join(path, "go.mod")); modErr == nil {
+					return filepath.SkipDir
+				}
+			}
+			return nil
 		}
 		found, err := fileDiagnostics(module, context, target.goos, path, entry)
 		items = append(items, found...)
@@ -195,6 +226,22 @@ func matchPureService(relativeDir string) (pureServiceRule, bool) {
 	return pureServiceRule{}, false
 }
 
+func repoRelativePaths(mod module, dir, fullPath string) (repoDir, repoFile string, err error) {
+	relativeDir, err := filepath.Rel(mod.root, dir)
+	if err != nil {
+		return "", "", err
+	}
+	relativeDir = filepath.ToSlash(relativeDir)
+	if relativeDir == "." {
+		relativeDir = ""
+	}
+	relativeFile, err := filepath.Rel(mod.root, fullPath)
+	if err != nil {
+		return "", "", err
+	}
+	return joinRepoPath(mod.prefix, relativeDir), joinRepoPath(mod.prefix, filepath.ToSlash(relativeFile)), nil
+}
+
 func fileDiagnostics(
 	module module, context build.Context, goos, path string, entry fs.DirEntry,
 ) ([]diagnostic, error) {
@@ -202,57 +249,59 @@ func fileDiagnostics(
 		return nil, nil
 	}
 	dir := filepath.Dir(path)
+	repoDir, repoFile, err := repoRelativePaths(module, dir, path)
+	if err != nil {
+		return nil, err
+	}
+	isWitness, policyItems, err := witnessPolicyDiagnostics(module, repoFile, path)
+	if err != nil || len(policyItems) > 0 {
+		return policyItems, err
+	}
 	matched, err := context.MatchFile(dir, entry.Name())
 	if err != nil || !matched {
 		return nil, err
 	}
-	relativeDir, err := filepath.Rel(module.root, dir)
-	if err != nil {
-		return nil, err
-	}
-	relativeDir = filepath.ToSlash(relativeDir)
-	if relativeDir == "." {
-		relativeDir = ""
-	}
-	relativeFile, err := filepath.Rel(module.root, path)
-	if err != nil {
-		return nil, err
-	}
-	relativeFile = filepath.ToSlash(relativeFile)
-	layerOne := isUnderPath(relativeDir, "internal/core/l1")
-	_, pureService := matchPureService(relativeDir)
+	return parseAndCheckFile(module, goos, repoDir, repoFile, path, isWitness), nil
+}
+
+func parseAndCheckFile(
+	module module, goos, repoDir, repoFile, path string, isWitness bool,
+) []diagnostic {
+	layerOne := isUnderPath(repoDir, "internal/core/l1")
+	_, pureService := matchPureService(repoDir)
 	mode := parser.ImportsOnly
-	if layerOne || pureService {
+	if layerOne || pureService || isWitness {
 		mode = parser.ParseComments | parser.SkipObjectResolution
 	}
 	file, err := parser.ParseFile(token.NewFileSet(), path, nil, mode)
 	if err != nil {
-		//nolint:nilerr // A file that does not parse becomes a diagnostic, not a tool failure.
-		return []diagnostic{{file: relativeFile, rule: "parse", detail: err.Error()}}, nil
+		return []diagnostic{{file: repoFile, rule: "parse", detail: err.Error()}}
 	}
 	var items []diagnostic
 	for _, spec := range file.Imports {
 		importPath, err := strconv.Unquote(spec.Path.Value)
-		if err != nil {
+		if err != nil || externalSchemaSelfImport(module, repoDir, repoFile, file.Name.Name, importPath) {
 			continue
 		}
-		if externalSchemaSelfImport(module, relativeDir, relativeFile, file.Name.Name, importPath) {
-			continue
-		}
-		items = append(items, importDiagnostics(module, goos, relativeDir, relativeFile, importPath)...)
+		items = append(items, importDiagnostics(module, goos, repoDir, repoFile, importPath, isWitness)...)
 	}
-	items = append(items, astDiagnostics(module, relativeDir, relativeFile, file)...)
-	return items, nil
+	return append(items, astDiagnosticsWithWitness(module, repoDir, repoFile, file, isWitness)...)
 }
 
-func astDiagnostics(module module, relativeDir, relativeFile string, file *ast.File) []diagnostic {
+func astDiagnosticsWithWitness(
+	module module, relativeDir, relativeFile string, file *ast.File, isWitness bool,
+) []diagnostic {
+	var items []diagnostic
+	if isWitness {
+		items = append(items, witnessHostExemptionDiagnostics(relativeFile, file)...)
+	}
 	if isUnderPath(relativeDir, "internal/core/l1") {
-		return layerOneDiagnostics(relativeFile, file)
+		return append(items, layerOneDiagnostics(relativeFile, file, isWitness)...)
 	}
 	if rule, ok := matchPureService(relativeDir); ok {
-		return pureServiceDiagnostics(module, relativeFile, rule.label, file)
+		return append(items, pureServiceDiagnostics(module, relativeFile, rule.label, file)...)
 	}
-	return nil
+	return items
 }
 
 func externalSchemaSelfImport(module module, directory, filename, packageName, importPath string) bool {
@@ -260,7 +309,9 @@ func externalSchemaSelfImport(module module, directory, filename, packageName, i
 		packageName == "schemas_test" && importPath == module.path+"/internal/schemas"
 }
 
-func importDiagnostics(module module, goos, relativeDir, relativeFile, importPath string) []diagnostic {
+func importDiagnostics(
+	module module, goos, relativeDir, relativeFile, importPath string, isWitness bool,
+) []diagnostic {
 	var items []diagnostic
 	internal := isUnderImport(importPath, module.path+"/internal")
 	switch {
@@ -287,22 +338,22 @@ func importDiagnostics(module module, goos, relativeDir, relativeFile, importPat
 			})
 		}
 	}
-	return append(items, runtimeBoundaryDiagnostics(goos, relativeDir, relativeFile, importPath)...)
+	return append(items, runtimeBoundaryDiagnostics(goos, relativeDir, relativeFile, importPath, isWitness)...)
 }
 
-func runtimeBoundaryDiagnostics(goos, relativeDir, relativeFile, importPath string) []diagnostic {
+func runtimeBoundaryDiagnostics(goos, relativeDir, relativeFile, importPath string, isWitness bool) []diagnostic {
 	var items []diagnostic
 	if importPath == "C" && !isUnderPath(relativeDir, "cmd/exaix_native") {
 		items = append(items, diagnostic{relativeFile, "cgo", `import "C" is allowed only under cmd/exaix_native`})
 	}
-	if isSQLiteDriver(importPath) && !sqliteDriverAllowed(relativeDir, relativeFile) {
+	if isSQLiteDriver(importPath) && !sqliteDriverAllowed(relativeDir, relativeFile, isWitness) {
 		items = append(items, diagnostic{
 			relativeFile, "sqlite-driver",
 			"the SQLite driver is allowed only in journalstore, configstore, sqlitefile, sqlitequal " +
 				"and cmd/exaix tests: " + importPath,
 		})
 	}
-	if isHTTPImport(importPath) && !httpEgressAllowed(relativeDir, relativeFile) {
+	if isHTTPImport(importPath) && !httpEgressAllowed(relativeDir, relativeFile, isWitness) {
 		items = append(items, diagnostic{
 			relativeFile, "http-egress",
 			"runtime net/http imports are allowed only in internal/platform/egress: " + importPath,
@@ -341,10 +392,10 @@ func isHTTPImport(importPath string) bool {
 	return importPath == "net/http" || strings.HasPrefix(importPath, "net/http/")
 }
 
-func httpEgressAllowed(directory, filename string) bool {
+func httpEgressAllowed(directory, filename string, isWitness bool) bool {
 	return isUnderPath(directory, "internal/platform/egress") ||
 		isUnderPath(directory, "tools") ||
-		strings.HasSuffix(filename, "_test.go")
+		(!isWitness && strings.HasSuffix(filename, "_test.go"))
 }
 
 func isSQLiteDriver(importPath string) bool {
@@ -353,7 +404,7 @@ func isSQLiteDriver(importPath string) bool {
 
 // sqliteDriverAllowed permits the driver in the SQLite stores, shared file rules,
 // qualification tool and cmd/exaix test setup.
-func sqliteDriverAllowed(directory, filename string) bool {
+func sqliteDriverAllowed(directory, filename string, isWitness bool) bool {
 	for _, allowed := range []string{
 		"internal/platform/journalstore",
 		"internal/platform/configstore",
@@ -364,7 +415,7 @@ func sqliteDriverAllowed(directory, filename string) bool {
 			return true
 		}
 	}
-	return directory == "cmd/exaix" && strings.HasSuffix(filename, "_test.go")
+	return !isWitness && directory == "cmd/exaix" && strings.HasSuffix(filename, "_test.go")
 }
 
 func isUnderPath(path, prefix string) bool {
@@ -414,10 +465,26 @@ func isHostImport(path string) bool {
 }
 
 // layerOneDiagnostics checks one Layer 1 file for host imports and wall-clock use.
-// Only a test file that states a reason with the host-test directive may use either.
-func layerOneDiagnostics(relativeFile string, file *ast.File) []diagnostic {
+// Only an ordinary test file that states a reason with the host-test directive may use either.
+func layerOneDiagnostics(relativeFile string, file *ast.File, isWitness bool) []diagnostic {
 	var items []diagnostic
-	exempt := false
+	if !isWitness {
+		exempt, exemptItems := layerOneHostExemption(relativeFile, file)
+		items = append(items, exemptItems...)
+		if exempt {
+			return items
+		}
+	}
+	for _, spec := range file.Imports {
+		importPath, err := strconv.Unquote(spec.Path.Value)
+		if err == nil && isHostImport(importPath) {
+			items = append(items, diagnostic{relativeFile, "l1-host", "Layer 1 imports host package: " + importPath})
+		}
+	}
+	return append(items, clockDiagnostics(relativeFile, "l1-clock", "Layer 1", file)...)
+}
+
+func layerOneHostExemption(relativeFile string, file *ast.File) (exempt bool, items []diagnostic) {
 	for _, group := range file.Comments {
 		for _, comment := range group.List {
 			reason, found := strings.CutPrefix(comment.Text, hostTestDirective)
@@ -438,16 +505,7 @@ func layerOneDiagnostics(relativeFile string, file *ast.File) []diagnostic {
 			}
 		}
 	}
-	if exempt {
-		return items
-	}
-	for _, spec := range file.Imports {
-		importPath, err := strconv.Unquote(spec.Path.Value)
-		if err == nil && isHostImport(importPath) {
-			items = append(items, diagnostic{relativeFile, "l1-host", "Layer 1 imports host package: " + importPath})
-		}
-	}
-	return append(items, clockDiagnostics(relativeFile, "l1-clock", "Layer 1", file)...)
+	return exempt, items
 }
 
 func pureServiceDiagnostics(module module, relativeFile, label string, file *ast.File) []diagnostic {

@@ -992,6 +992,7 @@ make formalgate DAFNY=$HOME/.local/dafny/current/dafny
 | Tier | When | Command | Adds to the tier above |
 | --- | --- | --- | --- |
 | Focused | RED, GREEN and fixes | `go test -run '<Test>' ./<package>` | — |
+| Witness | explicit check for committed `-tags planwitness` caller witnesses | `make witness` | `layercheck -tags planwitness`, tagged `go build`, host and four-target foreign compile-only test binaries in a temp directory, host `vet`, and host `lint` |
 | Step | once per plan step, before its commit; the pre-commit hook runs it as `make check-cached` | `make check` | index, format, agent docs, layers, inventory reference, conformance, vet, tidy, lint, the host tests, the `linux/amd64` build and the edition stub |
 | Close | once, to close a phase or before a merge | `GOFLAGS=-count=1 make check RACE=1` | the race detector; `-count=1` makes every test run fresh instead of reusing a cached pass |
 | CI | every pull request | `make ci` | the vulnerability scan and every release target (`make build-all`) |
@@ -1027,7 +1028,8 @@ or variable, it runs the whole package. A file name that several
 documents share, such as `README.md`, selects the readers of all of them.
 
 The documents-only path never writes the check stamp, so the next commit that stages code runs
-the full list. CI runs `make ci` on every pull request whatever the hook ran.
+the full list. `make witness` is invoked explicitly and is not part of the default untagged
+`CHECK_TARGETS` list. CI runs `make ci` on every pull request whatever the hook ran.
 
 ## Built-binary tests
 
@@ -1067,9 +1069,41 @@ make inventory-close # require verified inventory evidence
 make parsers      # replay the YAML and TOML cases
 make hooks        # install the pre-commit and commit-msg hooks through the Git hook path
 make pkgdoc       # check the purpose and boundary of every package comment
+make witness      # check root-module *_planwitness_test.go files under -tags planwitness
 make scenarios    # run the standalone scenario pack end to end
 make formalgate DAFNY=<path> # run the formal-layer gate fixtures with real Dafny
 ```
+
+### Witness gate
+
+`make witness` validates committed root-module caller witnesses named `*_planwitness_test.go`.
+Each witness file must sit in the root module (`editionstub` and `tools/sqlitequal` reject witness
+files with `planwitness-module`) and start on line 1 with either `//go:build planwitness` or a
+strict conjunction `//go:build planwitness && <target-expr>` using distinct tokens from
+`{linux, darwin, windows, unix, amd64, arm64}` that match at least one declared target
+(`linux/amd64`, `linux/arm64`, `darwin/arm64`, `windows/amd64`). Non-test or misnamed files fail
+`planwitness-form`; missing, line-2+, logical OR, negated, duplicate, non-target, legacy `+build`,
+extra, or vacuous constraints fail `planwitness-constraint`; `//layercheck:host-test` fails
+`planwitness-exemption`. Witness files are checked under production import policy without test
+exemptions.
+
+The target prints `witness gate: <name>` before each step and `witness gate rejected: <name>` on
+failure, stopping before later gates and removing its temporary binary directory on exit:
+
+1. `GOWORK=off go run ./tools/layercheck -tags planwitness` (four targets, `CGO_ENABLED=1` file policy)
+2. `GOWORK=off CGO_ENABLED=0 go build -tags planwitness ./...`
+3. Host compile-only test binaries (`CGO_ENABLED=1 go test -tags planwitness -c`) into a temporary
+   directory for every root package with tests, never executing `init` or `TestMain`
+4. Per-target foreign compile-only test binaries (`CGO_ENABLED=0 GOOS=<os> GOARCH=<arch>`) for root
+   packages whose per-target `go list -tags planwitness` output selects a `*_planwitness_test.go`,
+   never executing them
+5. `GOWORK=off go vet -tags planwitness ./...` (host target only)
+6. `GOWORK=off go run ./tools/lint run --build-tags=planwitness ./...` (host target only)
+
+`go vet` and `tools/lint` evaluate only the host platform context; four-target import policy is
+checked by `tools/layercheck` and four-target witness compilation by step 4. When running
+`make witness` standalone, pair it with the companion style checks `make fmt`, `make tidy`,
+`make lint`, `make pkgdoc`, `make inventory` and `make agentsdoc`.
 
 `make scenarios` builds `exaix` and `exactl` with the test-only `exaix_fakeoci` tag, puts fake `podman` and
 `run-plan-agent` programs beside them and runs `tools/scenariorun` on `testdata/scenarios`. `make test`, and
