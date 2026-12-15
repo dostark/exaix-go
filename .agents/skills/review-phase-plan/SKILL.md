@@ -9,7 +9,7 @@ scope: dev
 title: "Review a Go Phase Plan"
 description: Find gaps in a Go phase plan before implementation starts.
 short_summary: "Find gaps in a Go phase plan before implementation starts."
-version: "1.5.0"
+version: "1.6.0"
 topics: ["go", "workflow"]
 qwen_skill: review-phase-plan
 ---
@@ -868,6 +868,28 @@ is not closed.
    `step: N` key with the parent manifest checker.
 1. If this repository's docs changed during the review, run `go run ./tools/agentsdoc` and
    `make check` here. Fix the first failing gate; do not bypass it.
+
+## Caller-Witness Verification and Direction 2 Triage
+
+For every Go plan with changed cross-package or persistent boundaries:
+
+1. **Verify author witness evidence.** Confirm Direction 1 scratch replay (`base_sha`,
+   `plan_revision`, `plan_digest`, `overlay_digest`, ancestor-only `closure_steps`, matching
+   `expected_files`/`observed_files`, `negative_control`, and `behavioral_example`) or Direction 3
+   committed `*_planwitness_test.go` (`make witness` with nonempty selection per
+   [docs/tooling.md](../../../docs/tooling.md#witness-gate)). Reject empty, stale, mixed, or
+   future-declaration evidence as a blocker.
+2. **Require independent adjudication (Direction 2) before remediation.** Every blocking finding
+   enters one triage table adjudicated by an owner or second engineer (never the remediator) using
+   one of six dispositions: `accept`, `correct in place`, `defer with owner`, `reject`,
+   `duplicate`, or `split scope`. Missing adjudicator, unsupported rejection, unowned deferral,
+   missing duplicate link, or missing scope baseline stays open.
+3. **Enforce independent scoring and child intake/review gates.** Remediation never sets
+   `READY_FOR_IMPLEMENTATION`; only a fresh independent `#review-phase-plan` may score the revised
+   text and award `READY_FOR_IMPLEMENTATION` when `R ≥ 80`, every part meets its 70% floor, and
+   zero 🔴/🔒/🟡 blockers remain open. Child-plan remediations require source-backed intake rows,
+   `GAP_REMEDIATION_IN_PROGRESS` while open, `RE_REVIEW_REQUIRED` after repair, and preserved
+   landing order before updating the phase registry.
 
 ## Output format
 
