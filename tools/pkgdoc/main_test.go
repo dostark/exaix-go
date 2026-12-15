@@ -173,3 +173,38 @@ func TestCommittedTreePasses(t *testing.T) {
 		t.Fatalf("%d packages, problems: %v", count, problems)
 	}
 }
+
+func TestPkgdocPlanwitnessFilesIgnored(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "internal/leaf/doc.go", goodLeaf)
+	writeFile(t, root, "internal/leaf/extra_planwitness_test.go", `//go:build planwitness
+
+// Package leaf has a witness comment that must be ignored.
+package leaf
+`)
+	writeFile(t, root, "internal/leaf/tagged_witness.go", `//go:build planwitness
+
+// Package leaf has a planwitness-tagged comment that must be ignored.
+package leaf
+`)
+	writeFile(t, root, "internal/platform/cred_linux.go", `//go:build linux
+
+// Package platform holds platform adapters for host integration.
+//
+// Boundary: platform. It may call host packages directly.
+package platform
+`)
+	problems, count, err := check(root)
+	if err != nil || len(problems) > 0 || count != 2 {
+		t.Fatalf("problems=%v count=%d err=%v, want 0 problems across 2 packages", problems, count, err)
+	}
+	// Legitimate platform file with a duplicate package comment still fails.
+	writeFile(t, root, "internal/platform/cred_windows.go", `//go:build windows
+
+// Package platform duplicates the package comment on another platform.
+package platform
+`)
+	if dupProblems := problemsOf(t, root); !hasProblem(dupProblems, "several files") {
+		t.Fatalf("legitimate platform duplicate was not reported: %v", dupProblems)
+	}
+}

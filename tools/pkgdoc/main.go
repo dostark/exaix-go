@@ -5,13 +5,16 @@ package main
 
 import (
 	"fmt"
+	"go/build/constraint"
 	"go/parser"
 	"go/token"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 const (
@@ -19,6 +22,8 @@ const (
 	minPurposeWords  = 5
 	minBoundaryWords = 4
 	boundaryPrefix   = "Boundary:"
+	witnessPart      = "_planwitness"
+	witnessTag       = "planwitness"
 )
 
 // layerRule maps a directory tree to the layer label that its package comments must claim.
@@ -94,35 +99,79 @@ func collect(root string) (map[string][]sourceFile, error) {
 	fset := token.NewFileSet()
 	// #nosec G703 -- The root is the working directory or an argument of a developer-run tool.
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if entry.IsDir() {
-			if path != root && skipDirectory(entry.Name()) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		file, err := parseFile(fset, path)
-		if err != nil {
-			return err
-		}
-		relative, err := filepath.Rel(root, filepath.Dir(path))
-		if err != nil {
-			return err
-		}
-		directory := filepath.ToSlash(relative)
-		packages[directory] = append(packages[directory], file)
-		return nil
+		return collectSourceFile(root, path, entry, walkErr, fset, packages)
 	})
 	return packages, err
 }
 
+func collectSourceFile(
+	root, filePath string, entry fs.DirEntry, walkErr error, fset *token.FileSet, packages map[string][]sourceFile,
+) error {
+	if walkErr != nil {
+		return walkErr
+	}
+	if entry.IsDir() {
+		if filePath != root && skipDirectory(entry.Name()) {
+			return filepath.SkipDir
+		}
+		return nil
+	}
+	if !strings.HasSuffix(filePath, ".go") || strings.HasSuffix(filePath, "_test.go") {
+		return nil
+	}
+	skip, skipErr := isPlanwitnessGoFile(filePath)
+	if skipErr != nil || skip {
+		return skipErr
+	}
+	file, err := parseFile(fset, filePath)
+	if err != nil {
+		return err
+	}
+	relative, err := filepath.Rel(root, filepath.Dir(filePath))
+	if err != nil {
+		return err
+	}
+	directory := filepath.ToSlash(relative)
+	packages[directory] = append(packages[directory], file)
+	return nil
+}
+
 func skipDirectory(name string) bool {
 	return strings.HasPrefix(name, ".") || name == "testdata" || name == "vendor"
+}
+
+func isPlanwitnessGoFile(filePath string) (bool, error) {
+	if strings.Contains(filepath.Base(filePath), witnessPart) {
+		return true, nil
+	}
+	// #nosec G304 G703 -- filePath comes from walking the developer working tree.
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		return false, err
+	}
+	for raw := range strings.SplitSeq(string(data), "\n") {
+		line := strings.TrimSuffix(raw, "\r")
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "//") {
+			if (constraint.IsGoBuild(line) || constraint.IsPlusBuild(line)) && hasWitnessTag(line) {
+				return true, nil
+			}
+			continue
+		}
+		break
+	}
+	return false, nil
+}
+
+func hasWitnessTag(line string) bool {
+	text := line
+	if expr, err := constraint.Parse(line); err == nil {
+		text = expr.String()
+	}
+	parts := strings.FieldsFunc(text, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' && r != '.'
+	})
+	return slices.Contains(parts, witnessTag)
 }
 
 func parseFile(fset *token.FileSet, path string) (sourceFile, error) {

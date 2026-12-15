@@ -3,25 +3,30 @@ package main
 import (
 	"fmt"
 	"go/ast"
+	"go/build/constraint"
 	"go/parser"
 	"go/token"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 const (
-	testFileSuffix = "_test.go"
-	testPrefix     = "Test"
-	testMain       = "TestMain"
-	rootModule     = "."
-	goModFile      = "go.mod"
-	testDataDir    = "testdata"
-	vendorDir      = "vendor"
+	testFileSuffix   = "_test.go"
+	testPrefix       = "Test"
+	testMain         = "TestMain"
+	rootModule       = "."
+	goModFile        = "go.mod"
+	testDataDir      = "testdata"
+	vendorDir        = "vendor"
+	witnessMarker    = "_planwitness"
+	planwitnessIdent = "planwitness"
 )
 
 // packageTests names the tests of one package that read a staged document.
@@ -78,27 +83,36 @@ func selectDocTests(root string, docs []string) ([]packageTests, error) {
 // and hidden directories.
 func testFilesByDir(root string) (map[string][]string, error) {
 	byDir := map[string][]string{}
-	err := filepath.WalkDir(root, func(current string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			name := entry.Name()
-			if current != root && (name == testDataDir || name == vendorDir || strings.HasPrefix(name, ".")) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if strings.HasSuffix(current, testFileSuffix) {
-			dir := filepath.Dir(current)
-			byDir[dir] = append(byDir[dir], current)
-		}
-		return nil
+	err := filepath.WalkDir(root, func(current string, entry fs.DirEntry, walkErr error) error {
+		return collectTestFile(root, current, entry, walkErr, byDir)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("walk %s: %w", root, err)
 	}
 	return byDir, nil
+}
+
+func collectTestFile(root, current string, entry fs.DirEntry, walkErr error, byDir map[string][]string) error {
+	if walkErr != nil {
+		return walkErr
+	}
+	if entry.IsDir() {
+		name := entry.Name()
+		if current != root && (name == testDataDir || name == vendorDir || strings.HasPrefix(name, ".")) {
+			return filepath.SkipDir
+		}
+		return nil
+	}
+	if !strings.HasSuffix(current, testFileSuffix) {
+		return nil
+	}
+	skip, err := isPlanwitnessFile(current)
+	if err != nil || skip {
+		return err
+	}
+	dir := filepath.Dir(current)
+	byDir[dir] = append(byDir[dir], current)
+	return nil
 }
 
 // selectInPackage returns the tests that reach a reading declaration, or Whole when some reading
@@ -141,23 +155,42 @@ func parsePackage(files, names []string) (decls map[string]*declaration, tests [
 	fset := token.NewFileSet()
 	decls = map[string]*declaration{}
 	for _, file := range files {
-		parsed, parseErr := parser.ParseFile(fset, file, nil, 0)
+		skip, skipErr := isPlanwitnessFile(file)
+		if skipErr != nil {
+			return nil, nil, skipErr
+		}
+		if skip {
+			continue
+		}
+		fileTests, parseErr := parsePackageFile(fset, file, names, decls)
 		if parseErr != nil {
-			return nil, nil, fmt.Errorf("parse %s: %w", file, parseErr)
+			return nil, nil, parseErr
 		}
-		for _, node := range parsed.Decls {
-			switch decl := node.(type) {
-			case *ast.FuncDecl:
-				merge(decls, decl.Name.Name, decl, names)
-				if decl.Recv == nil && strings.HasPrefix(decl.Name.Name, testPrefix) && decl.Name.Name != testMain {
-					tests = append(tests, decl.Name.Name)
-				}
-			case *ast.GenDecl:
-				mergeSpecs(decls, decl, names)
-			}
-		}
+		tests = append(tests, fileTests...)
 	}
 	return decls, tests, nil
+}
+
+func parsePackageFile(
+	fset *token.FileSet, file string, names []string, decls map[string]*declaration,
+) ([]string, error) {
+	parsed, err := parser.ParseFile(fset, file, nil, 0)
+	if err != nil {
+		return nil, fmt.Errorf("parse %s: %w", file, err)
+	}
+	var tests []string
+	for _, node := range parsed.Decls {
+		switch decl := node.(type) {
+		case *ast.FuncDecl:
+			merge(decls, decl.Name.Name, decl, names)
+			if decl.Recv == nil && strings.HasPrefix(decl.Name.Name, testPrefix) && decl.Name.Name != testMain {
+				tests = append(tests, decl.Name.Name)
+			}
+		case *ast.GenDecl:
+			mergeSpecs(decls, decl, names)
+		}
+	}
+	return tests, nil
 }
 
 func mergeSpecs(decls map[string]*declaration, decl *ast.GenDecl, names []string) {
@@ -257,4 +290,38 @@ func testCommands(selected []packageTests) [][]string {
 		commands = append(commands, append(args, pkg.Dir))
 	}
 	return commands
+}
+
+func isPlanwitnessFile(filePath string) (bool, error) {
+	if strings.Contains(filepath.Base(filePath), witnessMarker) {
+		return true, nil
+	}
+	// #nosec G304 -- filePath comes from walking the repository tree.
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		return false, err
+	}
+	for raw := range strings.SplitSeq(string(data), "\n") {
+		line := strings.TrimSuffix(raw, "\r")
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "//") {
+			if (constraint.IsGoBuild(line) || constraint.IsPlusBuild(line)) && hasPlanwitnessToken(line) {
+				return true, nil
+			}
+			continue
+		}
+		break
+	}
+	return false, nil
+}
+
+func hasPlanwitnessToken(line string) bool {
+	text := line
+	if expr, err := constraint.Parse(line); err == nil {
+		text = expr.String()
+	}
+	tokens := strings.FieldsFunc(text, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' && r != '.'
+	})
+	return slices.Contains(tokens, planwitnessIdent)
 }

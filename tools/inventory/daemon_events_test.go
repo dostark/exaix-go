@@ -5,6 +5,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -61,25 +62,14 @@ func assertDaemonDomainEvents(t *testing.T, entries []domainEventEntry) {
 // declaredInternalEventConstants walks internal/ and returns every exported Event* string constant (value by name).
 func declaredInternalEventConstants(t *testing.T) map[string]string {
 	t.Helper()
+	return declaredInternalEventConstantsIn(t, "../../internal")
+}
+
+func declaredInternalEventConstantsIn(t *testing.T, root string) map[string]string {
+	t.Helper()
 	found := map[string]string{}
-	err := filepath.WalkDir("../../internal", func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
-			return nil
-		}
-		file, parseErr := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
-		if parseErr != nil {
-			return parseErr
-		}
-		ast.Inspect(file, func(node ast.Node) bool {
-			if spec, ok := node.(*ast.ValueSpec); ok {
-				collectEventConstants(t, spec, found)
-			}
-			return true
-		})
-		return nil
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		return collectInternalEventFile(t, path, entry, walkErr, found)
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -88,6 +78,33 @@ func declaredInternalEventConstants(t *testing.T) map[string]string {
 		t.Fatal("no internal Event* constant found")
 	}
 	return found
+}
+
+func collectInternalEventFile(
+	t *testing.T, filePath string, entry fs.DirEntry, walkErr error, found map[string]string,
+) error {
+	t.Helper()
+	if walkErr != nil {
+		return walkErr
+	}
+	if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
+		return nil
+	}
+	skip, skipErr := isPlanwitnessFile(filePath)
+	if skipErr != nil || skip {
+		return skipErr
+	}
+	file, parseErr := parser.ParseFile(token.NewFileSet(), filePath, nil, parser.SkipObjectResolution)
+	if parseErr != nil {
+		return parseErr
+	}
+	ast.Inspect(file, func(node ast.Node) bool {
+		if spec, ok := node.(*ast.ValueSpec); ok {
+			collectEventConstants(t, spec, found)
+		}
+		return true
+	})
+	return nil
 }
 
 func collectEventConstants(t *testing.T, spec *ast.ValueSpec, found map[string]string) {
@@ -167,4 +184,28 @@ func TestDaemonEventInventory(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertCoreL1RuntimeMoves(t, coreL1.Entries)
+
+	t.Run("ignores witness-only event constants while keeping production controls", func(t *testing.T) {
+		dir := t.TempDir()
+		writeEv := func(rel, body string) {
+			t.Helper()
+			full := filepath.Join(dir, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(full, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		writeEv("daemon/prod.go", "package daemon\n\nconst EventRealControl = \"daemon.real\"\n")
+		writeEv("daemon/witness_tagged.go",
+			"//go:build planwitness\n\npackage daemon\n\nconst EventWitnessOnly = \"daemon.witness\"\n")
+		got := declaredInternalEventConstantsIn(t, dir)
+		if got["EventRealControl"] != "daemon.real" {
+			t.Fatalf("missing control event: %v", got)
+		}
+		if _, leaked := got["EventWitnessOnly"]; leaked {
+			t.Fatalf("witness-only event leaked into declaredInternalEventConstants: %v", got)
+		}
+	})
 }

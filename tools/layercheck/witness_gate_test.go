@@ -325,3 +325,162 @@ func TestWitnessGateFailureDiagnostics(t *testing.T) {
 		}
 	})
 }
+
+func setupReleaseFixture(t *testing.T, extra map[string]string) string {
+	t.Helper()
+	files := map[string]string{
+		"cmd/exaix/main.go": "// Command exaix is a release fixture.\n//\n" +
+			"// Boundary: command. It runs fixture builds only.\npackage main\n\nfunc main() {}\n",
+		"sdk/sdk.go": "// Package sdk exposes a fixture symbol.\n//\n" +
+			"// Boundary: public. It exposes a constant only.\npackage sdk\n\n" +
+			"// Greeting returns the stub banner.\nfunc Greeting() string { return \"edition stub ok\" }\n",
+		"editionstub/go.mod": "module " + testModulePath + "/editionstub\n\ngo 1.27.5\n\n" +
+			"require " + testModulePath + " v0.0.0\n\nreplace " + testModulePath + " => ..\n",
+		"editionstub/main.go": "// Command editionstub prints the fixture banner.\n//\n" +
+			"// Boundary: edition stub. It imports sdk only.\npackage main\n\n" +
+			"import (\n\t\"fmt\"\n\n\t\"" + testModulePath + "/sdk\"\n)\n\n" +
+			"func main() { fmt.Println(sdk.Greeting()) }\n",
+	}
+	maps.Copy(files, extra)
+	return setupWitnessMakeFixture(t, files)
+}
+
+func runMakeTarget(t *testing.T, dir, target string, envExtra ...string) (string, error) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "make", target)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), envExtra...)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func TestReleaseBuildRejectsAmbientWitnessTag(t *testing.T) {
+	dir := setupReleaseFixture(t, map[string]string{
+		"sdk/ok_planwitness_test.go": "//go:build planwitness\n\npackage sdk\n\nvar _ = Greeting()\n",
+	})
+	t.Run("unrelated GOFLAGS preserved and build succeeds", func(t *testing.T) {
+		out, err := runMakeTarget(t, dir, "build", "GOFLAGS=-buildvcs=false")
+		if err != nil {
+			t.Fatalf("make build with -buildvcs=false failed: %v\n%s", err, out)
+		}
+		if !strings.Contains(out, "build linux/amd64") {
+			t.Fatalf("expected build output, got:\n%s", out)
+		}
+	})
+	for _, target := range []string{"build", "build-all", "stub"} {
+		for _, goflags := range []string{
+			"-tags=planwitness",
+			"--tags=foo,planwitness",
+			"-tags planwitness",
+		} {
+			t.Run(target+" refuses "+goflags, func(t *testing.T) {
+				assertReleaseRefusesAmbientTag(t, dir, target, goflags)
+			})
+		}
+	}
+	t.Run("non-test witness preflight fails before build output", func(t *testing.T) {
+		assertReleasePreflightRejectsNonTestWitness(t)
+	})
+}
+
+func assertReleaseRefusesAmbientTag(t *testing.T, dir, target, goflags string) {
+	t.Helper()
+	out, err := runMakeTarget(t, dir, target, "GOFLAGS="+goflags)
+	if err == nil {
+		t.Fatalf("make %s with GOFLAGS=%q succeeded:\n%s", target, goflags, out)
+	}
+	const want = "release build refuses GOFLAGS tag planwitness"
+	if !strings.Contains(out, want) {
+		t.Fatalf("missing %q in output:\n%s", want, out)
+	}
+	if strings.Contains(out, "build linux/amd64") || strings.Contains(out, "edition stub ok") {
+		t.Fatalf("release target produced build output despite refusal:\n%s", out)
+	}
+}
+
+func assertReleasePreflightRejectsNonTestWitness(t *testing.T) {
+	t.Helper()
+	badDir := setupReleaseFixture(t, map[string]string{
+		"sdk/bad_planwitness.go": "//go:build planwitness\n\npackage sdk\n\nvar _ = UndefinedSymbol\n",
+	})
+	out, err := runMakeTarget(t, badDir, "build")
+	if err == nil {
+		t.Fatalf("make build with non-test witness succeeded:\n%s", out)
+	}
+	if !strings.Contains(out, "sdk/bad_planwitness.go: planwitness-form:") {
+		t.Fatalf("expected planwitness-form preflight failure:\n%s", out)
+	}
+	if strings.Contains(out, "build linux/amd64") {
+		t.Fatalf("build ran after layercheck preflight failure:\n%s", out)
+	}
+}
+
+func TestReleaseBuildSelectionExcludesPlanwitness(t *testing.T) {
+	dir := setupReleaseFixture(t, map[string]string{
+		"sdk/ok_planwitness_test.go": "//go:build planwitness\n\npackage sdk\n\n" +
+			"var _ = UndefinedInProduction\n",
+	})
+	for _, target := range []string{"build", "build-all", "stub"} {
+		out, err := runMakeTarget(t, dir, target)
+		if err != nil {
+			t.Fatalf("untagged make %s failed with valid witness present: %v\n%s", target, err, out)
+		}
+	}
+	cmd := exec.CommandContext(t.Context(), "go", "list", "-f", "{{join .GoFiles \" \"}}", "./...")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOWORK=off", "CGO_ENABLED=0")
+	listOut, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list failed: %v\n%s", err, listOut)
+	}
+	if strings.Contains(string(listOut), "_planwitness") {
+		t.Fatalf("release GoFiles selected witness file: %s", listOut)
+	}
+}
+
+func TestWitnessNonTestPolicyProbe(t *testing.T) {
+	repo, err := repoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lintCfg, err := os.ReadFile(filepath.Join(repo, ".golangci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(lintCfg), "planwitness") {
+		t.Fatal(".golangci.yml must not add planwitness exclusions")
+	}
+	dir := setupWitnessMakeFixture(t, map[string]string{
+		"internal/platform/probe.go": "// Package platform is a policy probe.\n//\n" +
+			"// Boundary: platform. It avoids direct net/http imports.\npackage platform\n\n" +
+			"import \"net/http\"\n\n// Client returns a default HTTP client.\n" +
+			"func Client() *http.Client { return http.DefaultClient }\n",
+		"internal/platform/bad_planwitness_test.go": "//go:build planwitness\n\npackage platform\n\n" +
+			"import \"net/http\"\n\nvar _ = http.DefaultClient\n",
+	})
+	lcCmd := exec.CommandContext(t.Context(), "go", "run", "./tools/layercheck", "-tags", "planwitness")
+	lcCmd.Dir = dir
+	lcCmd.Env = append(os.Environ(), "GOWORK=off")
+	lcOut, lcErr := lcCmd.CombinedOutput()
+	if lcErr == nil {
+		t.Fatalf("layercheck unexpectedly passed:\n%s", lcOut)
+	}
+	for _, want := range []string{
+		"internal/platform/probe.go: http-egress:",
+		"internal/platform/bad_planwitness_test.go: http-egress:",
+	} {
+		if !strings.Contains(string(lcOut), want) {
+			t.Fatalf("layercheck missing %q:\n%s", want, lcOut)
+		}
+	}
+	lintCmd := exec.CommandContext(t.Context(), "go", "run", "./tools/lint", "run", "./internal/platform/...")
+	lintCmd.Dir = dir
+	lintCmd.Env = append(os.Environ(), "GOWORK=off")
+	lintOut, lintErr := lintCmd.CombinedOutput()
+	if lintErr == nil {
+		t.Fatalf("non-test policy probe unexpectedly passed lint:\n%s", lintOut)
+	}
+	if !strings.Contains(string(lintOut), "depguard") {
+		t.Fatalf("non-test policy probe missing depguard rejection:\n%s", lintOut)
+	}
+}

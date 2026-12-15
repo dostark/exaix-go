@@ -404,9 +404,19 @@ func testFiles(dir string) ([]string, error) {
 	if !info.IsDir() {
 		return nil, fmt.Errorf("test path %s is not a directory", dir)
 	}
-	files, err := filepath.Glob(filepath.Join(dir, "*_test.go"))
+	matches, err := filepath.Glob(filepath.Join(dir, "*_test.go"))
 	if err != nil {
 		return nil, err
+	}
+	files := make([]string, 0, len(matches))
+	for _, candidate := range matches {
+		skip, skipErr := isPlanwitnessFile(candidate)
+		if skipErr != nil {
+			return nil, skipErr
+		}
+		if !skip {
+			files = append(files, candidate)
+		}
 	}
 	if len(files) == 0 {
 		return nil, fmt.Errorf("no Go test files in %s", dir)
@@ -415,6 +425,10 @@ func testFiles(dir string) ([]string, error) {
 }
 
 func parseTestFile(file string, names map[string]bool, bodies map[string]string) error {
+	skip, err := isPlanwitnessFile(file)
+	if err != nil || skip {
+		return err
+	}
 	// #nosec G304 -- The test directory is a tool flag under the repository root.
 	src, err := os.ReadFile(file)
 	if err != nil {

@@ -3,16 +3,60 @@ package main
 import (
 	"fmt"
 	"go/ast"
+	"go/build/constraint"
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // fixtureDirName holds passive input that the go tool ignores, so it declares nothing.
-const fixtureDirName = "testdata"
+const (
+	fixtureDirName      = "testdata"
+	planwitnessFilePart = "_planwitness"
+	planwitnessBuildTag = "planwitness"
+)
+
+// isPlanwitnessFile reports whether filePath is named *_planwitness*.go or carries a pre-package
+// build constraint referencing planwitness.
+func isPlanwitnessFile(filePath string) (bool, error) {
+	if strings.Contains(filepath.Base(filePath), planwitnessFilePart) {
+		return true, nil
+	}
+	// #nosec G304 -- filePath comes from walking repository source or test directories.
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		return false, err
+	}
+	for raw := range strings.SplitSeq(string(data), "\n") {
+		line := strings.TrimSuffix(raw, "\r")
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "//") {
+			if (constraint.IsGoBuild(line) || constraint.IsPlusBuild(line)) && lineHasPlanwitness(line) {
+				return true, nil
+			}
+			continue
+		}
+		break
+	}
+	return false, nil
+}
+
+func lineHasPlanwitness(line string) bool {
+	text := line
+	if expr, err := constraint.Parse(line); err == nil {
+		text = expr.String()
+	}
+	tokens := strings.FieldsFunc(text, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' && r != '.'
+	})
+	return slices.Contains(tokens, planwitnessBuildTag)
+}
 
 // productionDirs hold the Go code that can implement a kept value or table.
 func productionDirs() []string { return []string{"internal", "cmd"} }
@@ -23,22 +67,32 @@ func goStringLiterals(root string) (map[string]bool, error) {
 	files := token.NewFileSet()
 	for _, dir := range productionDirs() {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, entry fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return walkErr
-			}
-			if entry.IsDir() && entry.Name() == fixtureDirName {
-				return filepath.SkipDir
-			}
-			if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return nil
-			}
-			return addLiterals(files, path, literals)
+			return collectProductionLiterals(files, path, entry, walkErr, literals)
 		})
 		if err != nil {
 			return nil, err
 		}
 	}
 	return literals, nil
+}
+
+func collectProductionLiterals(
+	files *token.FileSet, filePath string, entry fs.DirEntry, walkErr error, literals map[string]bool,
+) error {
+	if walkErr != nil {
+		return walkErr
+	}
+	if entry.IsDir() && entry.Name() == fixtureDirName {
+		return filepath.SkipDir
+	}
+	if entry.IsDir() || !strings.HasSuffix(filePath, ".go") || strings.HasSuffix(filePath, "_test.go") {
+		return nil
+	}
+	skip, skipErr := isPlanwitnessFile(filePath)
+	if skipErr != nil || skip {
+		return skipErr
+	}
+	return addLiterals(files, filePath, literals)
 }
 
 func addLiterals(files *token.FileSet, path string, literals map[string]bool) error {

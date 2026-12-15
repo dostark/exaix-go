@@ -992,7 +992,7 @@ make formalgate DAFNY=$HOME/.local/dafny/current/dafny
 | Tier | When | Command | Adds to the tier above |
 | --- | --- | --- | --- |
 | Focused | RED, GREEN and fixes | `go test -run '<Test>' ./<package>` | — |
-| Witness | explicit check for committed `-tags planwitness` caller witnesses | `make witness` | `layercheck -tags planwitness`, tagged `go build`, host and four-target foreign compile-only test binaries in a temp directory, host `vet`, and host `lint` |
+| Witness | automatic in `make check` and `make ci` when witness files exist; explicit anytime | `make witness` | `layercheck -tags planwitness`, tagged `go build`, host and four-target foreign compile-only test binaries in a temp directory, host `vet`, and host `lint` |
 | Step | once per plan step, before its commit; the pre-commit hook runs it as `make check-cached` | `make check` | index, format, agent docs, layers, inventory reference, conformance, vet, tidy, lint, the host tests, the `linux/amd64` build and the edition stub |
 | Close | once, to close a phase or before a merge | `GOFLAGS=-count=1 make check RACE=1` | the race detector; `-count=1` makes every test run fresh instead of reusing a cached pass |
 | CI | every pull request | `make ci` | the vulnerability scan and every release target (`make build-all`) |
@@ -1027,9 +1027,11 @@ runner runs those tests with `go test -count=1 -run`. When no test reaches a rea
 or variable, it runs the whole package. A file name that several
 documents share, such as `README.md`, selects the readers of all of them.
 
-The documents-only path never writes the check stamp, so the next commit that stages code runs
-the full list. `make witness` is invoked explicitly and is not part of the default untagged
-`CHECK_TARGETS` list. CI runs `make ci` on every pull request whatever the hook ran.
+The documents-only path skips `*_planwitness_test.go` and planwitness-constrained files during
+test selection so tagged witnesses never run untagged, and it never writes the check stamp, so
+the next commit that stages code runs the full list. When witness files exist in the tree,
+`CHECK_TARGETS` includes `witness` automatically for `make check`, `make check-cached` and
+`make ci`. CI runs `make ci` on every pull request whatever the hook ran.
 
 ## Built-binary tests
 
@@ -1104,6 +1106,25 @@ failure, stopping before later gates and removing its temporary binary directory
 checked by `tools/layercheck` and four-target witness compilation by step 4. When running
 `make witness` standalone, pair it with the companion style checks `make fmt`, `make tidy`,
 `make lint`, `make pkgdoc`, `make inventory` and `make agentsdoc`.
+
+**Activation and caching.** `WITNESS_FILES` scans non-excluded Go files (excluding `.git`,
+`.build`, `vendor` and `testdata`, including nested modules) for `*_planwitness*.go` or any
+pre-`package` `//go:build` or `// +build` line referencing `planwitness`. When `WITNESS_FILES`
+is empty, `CHECK_TARGETS` omits `witness`, and explicit `make witness` prints
+`witness: no planwitness files selected` and exits 0 without running tagged gates. When
+`WITNESS_FILES` is nonempty, `make check`, `make check-cached` (on code changes) and `make ci`
+run `witness` automatically. Because `CHECK_KEY` hashes the staged index tree, Go version and
+untracked files, adding, editing, renaming or deleting a witness invalidates the stamp; a failed
+gate or a docs-only precommit run writes no stamp, so retries always rerun until green.
+
+**Release isolation and source scanners.** `make build`, `make build-all` and `make stub` run a
+preflight before creating temporary build outputs: they reject any `GOFLAGS` `-tags` or `--tags`
+token equal to `planwitness` with `release build refuses GOFLAGS tag planwitness` (preserving
+unrelated flags such as `-buildvcs=false`), run `tools/layercheck`, and verify that release file
+selection contains no witness files. `tools/magicvalues`, `tools/pkgdoc` and `tools/inventory`
+ignore `*_planwitness_test.go` and planwitness-constrained files without any tag flag, so
+witness code never supplies repeated-literal findings, duplicate package comments, kept
+declarations or ordinary test evidence while production and platform checks stay active.
 
 `make scenarios` builds `exaix` and `exactl` with the test-only `exaix_fakeoci` tag, puts fake `podman` and
 `run-plan-agent` programs beside them and runs `tools/scenariorun` on `testdata/scenarios`. `make test`, and

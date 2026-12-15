@@ -209,3 +209,56 @@ func TestRunStepsStopsAtFirstFailure(t *testing.T) {
 		t.Fatalf("output %q does not name only the failed gate", got)
 	}
 }
+
+func TestGaterunDocSelectionSkipsPlanwitnessTests(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "go.mod", "module example.test\n\ngo 1.27\n")
+	writeFile(t, root, "cmd/app/ordinary_test.go", `package main
+
+import "testing"
+
+func TestOrdinaryGuide(t *testing.T) { _ = "docs/guide.md" }
+`)
+	writeFile(t, root, "cmd/app/reader_planwitness_test.go", `//go:build planwitness
+
+package main
+
+import "testing"
+
+func TestWitnessGuide(t *testing.T) { _ = "docs/guide.md" }
+`)
+	writeFile(t, root, "tools/onlywitness/only_planwitness_test.go", `//go:build planwitness
+
+package onlywitness
+
+import "testing"
+
+func TestOnlyWitnessGuide(t *testing.T) { _ = "docs/guide.md" }
+`)
+	writeFile(t, root, "tools/tagged/custom_test.go", `// header comment
+//go:build planwitness
+
+package tagged
+
+import "testing"
+
+func TestLineTwoWitnessGuide(t *testing.T) { _ = "docs/guide.md" }
+`)
+	got, err := selectDocTests(root, []string{"docs/guide.md"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []packageTests{
+		{Module: ".", Dir: "./cmd/app", Tests: []string{"TestOrdinaryGuide"}},
+	}
+	if !slices.EqualFunc(got, want, equalPackageTests) {
+		t.Fatalf("selectDocTests = %+v, want %+v", got, want)
+	}
+	cmds := testCommands(got)
+	for _, cmd := range cmds {
+		joined := strings.Join(cmd, " ")
+		if strings.Contains(joined, "Witness") {
+			t.Fatalf("generated command selected witness test without tag: %s", joined)
+		}
+	}
+}

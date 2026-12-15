@@ -710,3 +710,43 @@ func TestEventInventoryClose(t *testing.T) {
 		t.Fatalf("false keep: %v", got)
 	}
 }
+
+func TestWitnessFilesDoNotSupplyEvidence(t *testing.T) {
+	root := t.TempDir()
+	writeFixture := func(rel, body string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFixture("internal/leaf/prod.go", "package leaf\n\nconst KeptProd = \"prod.kept.event\"\n")
+	writeFixture("internal/leaf/witness_tagged.go",
+		"//go:build planwitness\n\npackage leaf\n\nconst WitnessOnly = \"witness.only.event\"\n")
+	writeFixture("internal/leaf/ordinary_test.go",
+		"package leaf\n\nimport \"testing\"\n\nfunc TestOrdinaryControl(t *testing.T) {}\n")
+	writeFixture("internal/leaf/caller_planwitness_test.go",
+		"//go:build planwitness\n\npackage leaf\n\nimport \"testing\"\n\n"+
+			"func TestWitnessOnlyEvidence(t *testing.T) {}\n")
+	writeFixture("cmd/exaix/main.go", "package main\n\nfunc main() {}\n")
+
+	names, _, err := goTestNames(filepath.Join(root, "internal", "leaf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !names["TestOrdinaryControl"] {
+		t.Fatalf("ordinary test control missing from goTestNames: %v", names)
+	}
+	if names["TestWitnessOnlyEvidence"] {
+		t.Fatalf("witness test name leaked into goTestNames: %v", names)
+	}
+
+	problems := missingDeclarations(root, "domain-events", []string{"prod.kept.event", "witness.only.event"})
+	want := []string{"domain-events: keep witness.only.event has no Go declaration"}
+	if !slices.Equal(problems, want) {
+		t.Fatalf("missingDeclarations = %v, want %v", problems, want)
+	}
+}

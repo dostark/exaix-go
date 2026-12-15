@@ -6,6 +6,7 @@ package main
 import (
 	"fmt"
 	"go/ast"
+	"go/build/constraint"
 	"go/parser"
 	"go/token"
 	"io/fs"
@@ -16,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 const (
@@ -23,6 +25,8 @@ const (
 	minPackageOccurrences      = 3
 	minCrossPackageOccurrences = 4
 	vocabularyPattern          = `^[a-zA-Z][a-zA-Z0-9_.-]{3,}$`
+	planwitnessNamePart        = "_planwitness"
+	planwitnessTagName         = "planwitness"
 )
 
 func main() {
@@ -51,6 +55,13 @@ func collectVocabulary() (positions map[string][]token.Position, files int, walk
 		if !isSourceFile(entry) {
 			return nil
 		}
+		skip, skipErr := isPlanwitnessSource(path)
+		if skipErr != nil {
+			return skipErr
+		}
+		if skip {
+			return nil
+		}
 		file, err := parser.ParseFile(fset, path, nil, parser.ParseComments|parser.SkipObjectResolution)
 		if err != nil {
 			return err
@@ -76,7 +87,41 @@ func checkDirectory(path, name string) error {
 
 func isSourceFile(entry fs.DirEntry) bool {
 	name := entry.Name()
-	return entry.Type().IsRegular() && strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go")
+	return entry.Type().IsRegular() &&
+		strings.HasSuffix(name, ".go") &&
+		!strings.HasSuffix(name, "_test.go") &&
+		!strings.Contains(name, planwitnessNamePart)
+}
+
+func isPlanwitnessSource(filePath string) (bool, error) {
+	// #nosec G304 -- filePath comes from WalkDir under the working directory.
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		return false, err
+	}
+	for raw := range strings.SplitSeq(string(data), "\n") {
+		line := strings.TrimSuffix(raw, "\r")
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "//") {
+			if (constraint.IsGoBuild(line) || constraint.IsPlusBuild(line)) && hasWitnessBuildTag(line) {
+				return true, nil
+			}
+			continue
+		}
+		break
+	}
+	return false, nil
+}
+
+func hasWitnessBuildTag(line string) bool {
+	text := line
+	if expr, err := constraint.Parse(line); err == nil {
+		text = expr.String()
+	}
+	fields := strings.FieldsFunc(text, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' && r != '.'
+	})
+	return slices.Contains(fields, planwitnessTagName)
 }
 
 func recordVocabulary(

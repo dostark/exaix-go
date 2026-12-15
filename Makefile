@@ -2,6 +2,71 @@
 GO ?= go
 GOFMT ?= $(shell $(GO) env GOROOT)/bin/gofmt
 GO_FILES := $(shell find . -name '*.go' -not -path './.build/*' -not -path './vendor/*')
+# WITNESS_FILES finds any root or nested Go file named *_planwitness*.go or carrying a pre-package
+# //go:build or // +build line referencing planwitness (excluding .git, .build, vendor, testdata).
+WITNESS_FILES := $(shell find . -name '*.go' -not -path './.git/*' -not -path './.build/*' -not -path './vendor/*' -not -path '*/testdata/*' | LC_ALL=C sort | awk ' \
+  function is_witness(file,    line, inblock, rest) { \
+    if (file ~ /_planwitness[^\/]*\.go$$/) return 1; \
+    inblock = 0; \
+    while ((getline line < file) > 0) { \
+      sub(/\r$$/, "", line); \
+      if (inblock) { \
+        if (index(line, "*/") > 0) { \
+          rest = substr(line, index(line, "*/") + 2); \
+          sub(/^[[:space:]]+/, "", rest); \
+          inblock = 0; \
+          if (rest != "" && rest !~ /^\/\// && rest !~ /^\/\*/) break; \
+        } \
+        continue; \
+      } \
+      if (line ~ /^[[:space:]]*$$/) continue; \
+      if (line ~ /^[[:space:]]*\/\*/) { \
+        rest = substr(line, index(line, "/*") + 2); \
+        if (index(rest, "*/") == 0) { inblock = 1; continue; } \
+        rest = substr(rest, index(rest, "*/") + 2); \
+        sub(/^[[:space:]]+/, "", rest); \
+        if (rest != "" && rest !~ /^\/\//) break; \
+        continue; \
+      } \
+      if (line ~ /^\/\//) { \
+        if ((line ~ /^\/\/go:build[[:space:]]/ || line ~ /^\/\/[[:space:]]*\+build[[:space:]]/) && \
+            line ~ /(^|[^[:alnum:]_.])planwitness([^[:alnum:]_.]|$$)/) { close(file); return 1; } \
+        continue; \
+      } \
+      break; \
+    } \
+    close(file); \
+    return 0; \
+  } \
+  { if (is_witness($$0)) print $$0 }')
+# RELEASE_GOFLAGS_GUARD rejects any GOFLAGS -tags/--tags token equal to planwitness while preserving other flags.
+define RELEASE_GOFLAGS_GUARD
+printf '%s\n' "$${GOFLAGS:-}" | awk ' \
+  function check_tags(val,    n, arr, k) { \
+    gsub(/^["'\'']|["'\'']$$/, "", val); \
+    n = split(val, arr, /[,[:space:]]+/); \
+    for (k = 1; k <= n; k++) if (arr[k] == "planwitness") exit 1; \
+  } \
+  { \
+    s = $$0; expect = 0; \
+    while (length(s) > 0) { \
+      sub(/^[[:space:]]+/, "", s); \
+      if (length(s) == 0) break; \
+      if (substr(s, 1, 1) == "\"" || substr(s, 1, 1) == "'\''") { \
+        q = substr(s, 1, 1); s = substr(s, 2); \
+        i = index(s, q); \
+        tok = (i > 0) ? substr(s, 1, i - 1) : s; \
+        s = (i > 0) ? substr(s, i + 1) : ""; \
+      } else { \
+        if (match(s, /[[:space:]]/)) { tok = substr(s, 1, RSTART - 1); s = substr(s, RSTART); } \
+        else { tok = s; s = ""; } \
+      } \
+      if (expect) { check_tags(tok); expect = 0; continue; } \
+      if (tok == "-tags" || tok == "--tags") { expect = 1; continue; } \
+      if (tok ~ /^--?tags=/) { sub(/^--?tags=/, "", tok); check_tags(tok); } \
+    } \
+  }' || { echo "release build refuses GOFLAGS tag planwitness" >&2; exit 1; }
+endef
 # TARGETS are the release targets that make ci builds. make check builds BUILD_TARGETS only.
 TARGETS := linux/amd64 linux/arm64 darwin/arm64 windows/amd64
 BUILD_TARGETS ?= linux/amd64
@@ -24,6 +89,9 @@ CHECK_KEY = { git write-tree && $(GO) version && git ls-files -o --exclude-stand
 
 # CHECK_TARGETS is the step gate list. tools/gaterun runs it in order and prints each target's duration.
 CHECK_TARGETS := check-index fmt agentsdoc layercheck docs-check pkgdoc conformance inventory inventory-close parsers vet tidy lint test build stub
+ifneq ($(strip $(WITNESS_FILES)),)
+CHECK_TARGETS += witness
+endif
 
 # The stamp is written on its own recipe line: make runs a line that names $(MAKE) even under -n,
 # and a dry run must never record a pass.
@@ -49,6 +117,8 @@ ci: vuln
 	$(MAKE) check RACE=1 BUILD_TARGETS="$(TARGETS)"
 
 build-all:
+	@set -eu; \
+	$(RELEASE_GOFLAGS_GUARD)
 	$(MAKE) build BUILD_TARGETS="$(TARGETS)"
 
 check-index:
@@ -92,6 +162,10 @@ layercheck:
 
 witness:
 	@set -eu; \
+	if [ -z "$(strip $(WITNESS_FILES))" ]; then \
+	  echo "witness: no planwitness files selected"; \
+	  exit 0; \
+	fi; \
 	tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT INT TERM; \
 	echo "witness gate: layercheck"; \
 	GOWORK=off $(GO) run ./tools/layercheck -tags planwitness || { echo "witness gate rejected: layercheck"; exit 1; }; \
@@ -194,6 +268,10 @@ test:
 
 build:
 	@set -eu; \
+	$(RELEASE_GOFLAGS_GUARD); \
+	lc_out="$$(GOWORK=off $(GO) run ./tools/layercheck)" || { printf '%s\n' "$$lc_out" >&2; exit 1; }; \
+	selected="$$(GOWORK=off CGO_ENABLED=0 $(GO) list -f '{{join .GoFiles " "}}' ./...)"; \
+	case "$$selected" in *_planwitness*) echo "release build selected planwitness file" >&2; exit 1 ;; esac; \
 	tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT INT TERM; \
 	GOWORK=off CGO_ENABLED=0 $(GO) build ./...; \
 	for target in $(BUILD_TARGETS); do \
@@ -204,6 +282,10 @@ build:
 
 stub:
 	@set -eu; \
+	$(RELEASE_GOFLAGS_GUARD); \
+	lc_out="$$(GOWORK=off $(GO) run ./tools/layercheck)" || { printf '%s\n' "$$lc_out" >&2; exit 1; }; \
+	selected="$$(cd editionstub && GOWORK=off CGO_ENABLED=0 $(GO) list -f '{{join .GoFiles " "}}' .)"; \
+	case "$$selected" in *_planwitness*) echo "release stub selected planwitness file" >&2; exit 1 ;; esac; \
 	tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT INT TERM; \
 	(cd editionstub && GOWORK=off CGO_ENABLED=0 $(GO) build -o "$$tmp/editionstub" .); \
 	status=0; out="$$("$$tmp/editionstub")" || status=$$?; \
