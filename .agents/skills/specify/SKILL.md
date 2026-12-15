@@ -8,7 +8,7 @@ scope: dev
 title: "Specify Go Work"
 description: Write a Specification, the pre-plan for one or more Go phases, with EARS criteria, decisions, risks and a sized phase list.
 short_summary: "Write a Specification ahead of the Go phases: problem, scope, decisions, EARS criteria with stable IDs, risks, requirement cost and a sized phase list. No steps and no Go code names."
-version: "1.6.0"
+version: "1.7.0"
 topics: ["go", "workflow", "requirements"]
 qwen_skill: specify
 ---
@@ -130,6 +130,17 @@ security or authorization rule, or decision logic that other components trust.
   against the model and challenge one omitted condition. Record the traces and result.
   For a persistent rule, prove an invariant over all steps. A one-step check can miss
   cancellation followed by reset and completion. Resolve discrepancies before freezing.
+  Model each required action and its allowed results. Specify how invalid actions
+  are refused and whether they preserve state.
+  Match the component folder exactly, including case. For lifecycle use lifecycle.dfy
+  and LifecycleModel. Start with these two declarations inside the model. Add the
+  criterion lemma, initial state and reachable witness before review.
+
+      datatype State = Open | Closed
+      ghost predicate Next(s: State, t: State) { s.Closed? ==> t.Closed? }
+
+  Use bare type parameters. Spell each parameter type the same way in the method
+  and its precondition at planning time. Avoid constrained binders such as T(==).
 - Use Dafny 4.11.0 from the pinned toolchain image. Run `dafny verify` without
   `--allow-warnings`, then `dafny audit`. `dafny audit` exits 0 even when it reports a finding,
   so read its report. Stop on any warning or audit finding: a model has no approved finding. Do
@@ -191,15 +202,18 @@ yet. In the factory, a revision names the digest of the revision it replaces, no
 - The revision digest is the SHA-256 of the sorted `sha256sum` lines of the revision file and
   every file of its models folder, with paths relative to the specifications folder and no `./`
   prefix.
-  Run this in Bash with GNU tools from the specifications folder. Set rev to the
-  revision stem and models to all declared model basenames. Use models=() for none.
-  Stop on failure. Only an empty model list permits an absent folder.
+  Define this Bash function once with GNU tools. From the specifications folder,
+  pass the revision stem and every declared model basename in exact case.
+  Use spec_revision_digest example-r1 lifecycle.dfy for the lifecycle component.
+  Use spec_revision_digest example-r1 for no models. Stop on failure.
 
   ```bash
-  (
+  spec_revision_digest() (
     set -uo pipefail
-    rev=example-r1
-    models=(Lifecycle.dfy)
+    [[ $# -ge 1 && $1 =~ ^[a-z0-9][a-z0-9-]*-r[1-9][0-9]*$ ]] || exit 1
+    rev=$1
+    shift
+    models=("$@")
     dir=$rev-formal
     files=("$rev.md")
     [[ ! -L $dir ]] || exit 1

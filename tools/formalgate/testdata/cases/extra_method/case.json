@@ -1,0 +1,4 @@
+{
+  "description": "An extra compiled method in the refinement has no locked contract.",
+  "want": ["structure"]
+}

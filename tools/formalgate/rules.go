@@ -48,6 +48,7 @@ const (
 
 // The declaration kinds of the fact extractor.
 const (
+	kindFunction  = "function"
 	kindMethod    = "method"
 	kindLemma     = "lemma"
 	kindPredicate = "predicate"
@@ -250,6 +251,7 @@ func (c *component) staticProblems(lock map[string]string) []problem {
 	problems = append(problems, c.includeProblems()...)
 	problems = append(problems, c.importProblems()...)
 	problems = append(problems, c.entryProblems()...)
+	problems = append(problems, c.operationProblems()...)
 	problems = append(problems, c.bodyProblems()...)
 	problems = append(problems, c.witnessProblems()...)
 	return append(problems, c.lockProblems(lock)...)
@@ -338,6 +340,47 @@ func (c *component) bodyProblems() []problem {
 	return problems
 }
 
+// operationProblems limits executable operations in the translated component. The parser
+// includes inherited declarations in a refinement, so match their names and kinds against
+// the locked abstract module. Dafny checks signature compatibility during resolution.
+func (c *component) operationProblems() []problem {
+	var problems []problem
+	for i := range c.facts.Modules {
+		m := &c.facts.Modules[i]
+		for j := range m.Decls {
+			d := &m.Decls[j]
+			if message := c.operationProblem(m, d); message != "" {
+				problems = append(problems, problem{checkStructure, m.File, d.Line, d.Name + message})
+			}
+		}
+	}
+	return problems
+}
+
+func (c *component) operationProblem(m *factModule, d *factDecl) string {
+	if d.Ghost {
+		return ""
+	}
+	switch d.Kind {
+	case kindFunction, kindPredicate:
+		if len(d.Requires) != 0 {
+			return " is compiled and must be total: remove requires or use a witnessed method"
+		}
+	case kindMethod:
+		if m == c.model || (c.impl != nil && m != c.contracts && m != c.impl) {
+			return " is a compiled method outside the contract and its refinement"
+		}
+	default:
+		return ""
+	}
+	if m == c.impl && !slices.ContainsFunc(c.contracts.Decls, func(base factDecl) bool {
+		return !base.Ghost && base.Kind == d.Kind && base.Name == d.Name
+	}) {
+		return " has no matching compiled declaration in the abstract module"
+	}
+	return ""
+}
+
 // witnessProblems checks each method's precondition predicate and its witness lemma.
 func (c *component) witnessProblems() []problem {
 	byName := map[string]*factDecl{}
@@ -373,7 +416,7 @@ func methodWitnessProblems(m *factModule, d *factDecl, byName map[string]*factDe
 	case !sameDomain(d, p):
 		report(fmt.Sprintf("%s must use the same plain type parameters as %s, forwarded in order", pre, d.Name))
 	case !sameTypes(p.Params, d.Params):
-		report(fmt.Sprintf("%s takes the parameter types of %s", pre, d.Name))
+		report(fmt.Sprintf("%s must use the same parameter type spellings as %s, including qualification", pre, d.Name))
 	}
 	w := byName[witness]
 	switch {

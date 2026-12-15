@@ -9,7 +9,7 @@ scope: dev
 title: "Plan a Go Phase"
 description: Create a Go phase plan with TDD steps, layers, gates and conformance evidence.
 short_summary: "Create a Go phase plan with TDD steps, layers, gates and conformance evidence."
-version: "1.8.0"
+version: "1.9.0"
 topics: ["go", "workflow"]
 qwen_skill: plan
 ---
@@ -252,6 +252,10 @@ Refine the goal into a formal planning document in the private parent planning t
   witness, refining step and adapter test. Recheck existing refinements in place. Review any
   changed contract and renew its evidence. Keep decisions in Dafny. Test conversion errors
   and replay the independent traces through both generated Go and the adapter.
+  Prefer a total public method with a typed refusal. For a partial method require a proved
+  domain check before any call. List the adapter's allowed operations and conversions.
+  Test each required action and invalid inputs. Treat a changed live contract and its
+  refinement as one verified implementation change.
   Also stop when a criterion of this phase depends on a `PENDING USER DECISION`.
   Take the head's scope, decisions and
   criteria IDs as given. Each Success Criterion names the criteria IDs it proves. Reopen a
