@@ -9,7 +9,7 @@ scope: dev
 title: "Plan a Go Phase"
 description: Create a Go phase plan with TDD steps, layers, gates and conformance evidence.
 short_summary: "Create a Go phase plan with TDD steps, layers, gates and conformance evidence."
-version: "1.7.0"
+version: "1.8.0"
 topics: ["go", "workflow"]
 qwen_skill: plan
 ---
@@ -245,10 +245,15 @@ Refine the goal into a formal planning document in the private parent planning t
   `spec_id`, its revision digest and the phase in the plan. The #specify skill gives the command
   for the revision digest over the revision file and its models folder. A new accepted revision
   makes the plan stale, and #plan writes it again. Stop and report when no revision is the head
-  or when two are. Carry each component of the head's Formal components section into the plan:
-  a formal component gets a contract with its abstract module and witnesses, and its model file
-  from the revision's models folder is copied byte for byte. Also stop when a
-  criterion of the phase depends on a `PENDING USER DECISION`. Take the head's scope, decisions and
+  or when two are.
+  Intersect each formal component's criterion IDs with this phase's IDs. Use all IDs for a
+  standalone Specification. Keep empty intersections as context only. For each nonempty set,
+  copy or verify the pinned model byte for byte. Map each criterion to its lemma, contract,
+  witness, refining step and adapter test. Recheck existing refinements in place. Review any
+  changed contract and renew its evidence. Keep decisions in Dafny. Test conversion errors
+  and replay the independent traces through both generated Go and the adapter.
+  Also stop when a criterion of this phase depends on a `PENDING USER DECISION`.
+  Take the head's scope, decisions and
   criteria IDs as given. Each Success Criterion names the criteria IDs it proves. Reopen a
   decision only with new evidence, as a new revision through #specify. A phase with no
   Specification is planned as before.

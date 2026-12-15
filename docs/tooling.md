@@ -821,7 +821,7 @@ the `structure` rule with Dafny's message. The `check` command applies these rul
   - Keywords: of the words of the Dafny 4.11.0 grammar, only these appear: `include`, `module`,
     `abstract`, `refines`, `import`, `opened`, `ghost`, `method`, `lemma`, `function`,
     `predicate`, `const`, `type`, `datatype`, `returns`, `witness`, `requires`, `ensures`,
-    `decreases`, `bool`, `int`, `nat`, `char`, `string`, `real`, `seq`, `set`, `multiset`, `map`,
+    `decreases`, `bool`, `int`, `nat`, `char`, `string`, `real`, `seq`, `set`, `map`,
     `true`, `false`, `if`, `then`, `else`, `match`, `case`, `forall`, `exists`, `in`, `var`,
     `assert`, `assume`, `while`, `invariant`, `return` and `as`. The token rule owns `expect`
     and `print`. The array and bitvector type tokens, such as `array2` or `bv8`, fail; Dafny
@@ -853,12 +853,16 @@ the `structure` rule with Dafny's message. The `check` command applies these rul
   bodyless function with neither is uninterpreted: it adds no axiom.
 - The requires clause of each method `<M>` is one call of the predicate `<M>Pre`, in any number
   of parentheses, that passes the method's parameters by name, all of them and in order. The
-  clause may have a label, and the call may give type arguments. `<M>Pre` is a `predicate`, not
-  a function, and its parameter types are the method's. So the precondition that the witness
-  shows satisfiable is the one that the method assumes. The lemma `<M>Witness` has no
+  clause may have a label. The predicate and method must declare the same bare type
+  parameters in order. Forward them explicitly in that order. The input types must match.
+  A non-generic method cannot use a generic predicate with a shadowing type name. A
+  non-generic `<M>Witness` proves one admissible input at one instantiation. It has no
   parameters, no requires clause, one ensures clause that is one call of `<M>Pre`, and a body.
   A method with no real precondition has the same form, with an `<M>Pre` whose body is `true`; a
   `requires true` or no requires clause fails.
+- Multisets are excluded even in models. Before admitting them, check the generated Go
+  result for an empty multiset compared with one containing 2^64 copies of one value.
+  They must compare unequal. The pinned runtime can return equal.
 - With `-lock`, the canonical digest of the model and contracts files matches the lock. The
   canonical form is the file's token stream from Dafny's scanner, so a comment or layout change
   keeps the digest, and a change of the tokens changes it.

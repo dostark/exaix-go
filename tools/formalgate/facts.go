@@ -71,8 +71,9 @@ type factInclude struct {
 // each argument, the plain name that it passes or an empty string. A clause that is not one
 // call of a plain name has an empty Call.
 type factClause struct {
-	Call string   `json:"call"`
-	Args []string `json:"args"`
+	Call     string   `json:"call"`
+	Args     []string `json:"args"`
+	TypeArgs []string `json:"typeArgs,omitempty"`
 }
 
 // factParam is one in-parameter: its name and its type as Dafny prints it.
@@ -89,6 +90,7 @@ type factDecl struct {
 	Ghost      bool         `json:"ghost"`
 	Body       bool         `json:"body"`
 	TypeParams int          `json:"typeParams"`
+	Binders    []string     `json:"binders,omitempty"`
 	Params     []factParam  `json:"params"`
 	Requires   []factClause `json:"requires"`
 	Ensures    []factClause `json:"ensures"`

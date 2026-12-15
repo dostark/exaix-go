@@ -8,7 +8,7 @@ scope: dev
 title: "Specify Go Work"
 description: Write a Specification, the pre-plan for one or more Go phases, with EARS criteria, decisions, risks and a sized phase list.
 short_summary: "Write a Specification ahead of the Go phases: problem, scope, decisions, EARS criteria with stable IDs, risks, requirement cost and a sized phase list. No steps and no Go code names."
-version: "1.5.0"
+version: "1.6.0"
 topics: ["go", "workflow", "requirements"]
 qwen_skill: specify
 ---
@@ -88,11 +88,12 @@ Workflow chain: #specify → #plan (at phase start) → #review-phase-plan → #
 ### 4. Write the acceptance criteria
 
 - One EARS pattern per criterion:
-  - Ubiquitous: "The <system> shall <response>."
-  - Event: "When <trigger>, the <system> shall <response>."
-  - State: "While <state>, the <system> shall <response>."
-  - Unwanted behavior: "If <condition>, then the <system> shall <response>."
-  - Optional feature: "Where <feature>, the <system> shall <response>."
+  - Ubiquitous: "THE <system> SHALL <response>."
+  - Event: "WHEN <trigger>, the <system> SHALL <response>."
+  - State: "WHILE <state>, the <system> SHALL <response>."
+  - Unwanted behavior: "IF <condition>, then the <system> SHALL <response>."
+  - Optional feature: "WHERE <feature>, the <system> SHALL <response>."
+- Keep the leading keyword and SHALL uppercase before hashing. Preserve all other text.
 - IDs are `AC-01`, `AC-02` and so on. The same criterion keeps its ID in every revision.
   Never give a retired ID to another criterion.
 - Each criterion is a pass or fail check that a Go test, a Make target or a Dafny proof can
@@ -124,6 +125,11 @@ security or authorization rule, or decision logic that other components trust.
 - Prove each criterion as a lemma over `Init` and `Next`, or as an invariant that `Init` sets up
   and every `Next` step keeps. Add one witness lemma: a state that meets every state criterion.
   The witness shows only that the criteria are not vacuous.
+- Exclude multisets throughout. Before acceptance, ask an independent reviewer to
+  derive an allowed trace and a forbidden trace from the criteria first. Check them
+  against the model and challenge one omitted condition. Record the traces and result.
+  For a persistent rule, prove an invariant over all steps. A one-step check can miss
+  cancellation followed by reset and completion. Resolve discrepancies before freezing.
 - Use Dafny 4.11.0 from the pinned toolchain image. Run `dafny verify` without
   `--allow-warnings`, then `dafny audit`. `dafny audit` exits 0 even when it reports a finding,
   so read its report. Stop on any warning or audit finding: a model has no approved finding. Do
@@ -184,12 +190,39 @@ yet. In the factory, a revision names the digest of the revision it replaces, no
   a change is a new revision with a new folder.
 - The revision digest is the SHA-256 of the sorted `sha256sum` lines of the revision file and
   every file of its models folder, with paths relative to the specifications folder and no `./`
-  prefix. Compute it in the specifications folder with exactly this command; without a models
-  folder, the list holds only the revision file:
+  prefix.
+  Run this in Bash with GNU tools from the specifications folder. Set rev to the
+  revision stem and models to all declared model basenames. Use models=() for none.
+  Stop on failure. Only an empty model list permits an absent folder.
 
   ```bash
-  { sha256sum <slug>-r<N>.md; find <slug>-r<N>-formal -type f -exec sha256sum {} + 2>/dev/null; } | LC_ALL=C sort | sha256sum
+  (
+    set -uo pipefail
+    rev=example-r1
+    models=(Lifecycle.dfy)
+    dir=$rev-formal
+    files=("$rev.md")
+    [[ ! -L $dir ]] || exit 1
+    if [[ -e $dir ]]; then
+      [[ -d $dir && -r $dir && -x $dir ]] || exit 1
+      entries=$(find "$dir" -mindepth 1 -maxdepth 1 -printf x) || exit 1
+      (( ${#entries} == ${#models[@]} )) || exit 1
+    fi
+    for name in "${models[@]}"; do
+      [[ $name == *.dfy && $name != */* ]] || exit 1
+      for path in "${files[@]}"; do
+        [[ $path != "$dir/$name" ]] || exit 1
+      done
+      files+=("$dir/$name")
+    done
+    for path in "${files[@]}"; do
+      [[ -f $path && -r $path && ! -L $path ]] || exit 1
+    done
+    result=$(sha256sum -- "${files[@]}" | LC_ALL=C sort | sha256sum) || exit 1
+    printf '%s\n' "$result"
+  )
   ```
+
 - Do not edit an `ACCEPTED` revision. To change it, write revision N+1 as a new file with the
   same `spec_id`, set `supersedes` to the path of revision N, and keep the criteria IDs.
 - When the owner accepts revision N+1, set its status to `ACCEPTED`. Do not change revision N:

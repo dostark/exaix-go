@@ -363,18 +363,15 @@ func methodWitnessProblems(m *factModule, d *factDecl, byName map[string]*factDe
 		problems = append(problems, problem{checkWitness, m.File, d.Line, msg})
 	}
 	pre, witness := d.Name+preSuffix, d.Name+witnessSuffix
-	names := make([]string, 0, len(d.Params))
-	for _, p := range d.Params {
-		names = append(names, p.Name)
-	}
-	if len(d.Requires) != 1 || d.Requires[0].Call != pre || !slices.Equal(d.Requires[0].Args, names) {
-		report(fmt.Sprintf("the requires clause of %s is one call of %s that passes (%s) in order",
-			d.Name, pre, strings.Join(names, ", ")))
+	if !callsPre(d, pre) {
+		report(fmt.Sprintf("the requires clause of %s is one call of %s with all inputs in order", d.Name, pre))
 	}
 	p := byName[pre]
 	switch {
 	case p == nil || p.Kind != kindPredicate:
 		report("the abstract module declares no predicate " + pre)
+	case !sameDomain(d, p):
+		report(fmt.Sprintf("%s must use the same plain type parameters as %s, forwarded in order", pre, d.Name))
 	case !sameTypes(p.Params, d.Params):
 		report(fmt.Sprintf("%s takes the parameter types of %s", pre, d.Name))
 	}
@@ -382,7 +379,7 @@ func methodWitnessProblems(m *factModule, d *factDecl, byName map[string]*factDe
 	switch {
 	case w == nil || w.Kind != kindLemma:
 		report("the abstract module declares no lemma " + witness)
-	case len(w.Params) != 0 || len(w.Requires) != 0:
+	case w.TypeParams != 0 || len(w.Params) != 0 || len(w.Requires) != 0:
 		report(witness + " has no parameters and no requires clause")
 	case len(w.Ensures) != 1 || w.Ensures[0].Call != pre:
 		report(fmt.Sprintf("the one ensures clause of %s is a single call of %s", witness, pre))
@@ -390,6 +387,25 @@ func methodWitnessProblems(m *factModule, d *factDecl, byName map[string]*factDe
 		report(witness + " has a body: without one it is an axiom")
 	}
 	return problems
+}
+
+// callsPre checks positional forwarding of all the method inputs.
+func callsPre(d *factDecl, pre string) bool {
+	names := make([]string, 0, len(d.Params))
+	for _, p := range d.Params {
+		names = append(names, p.Name)
+	}
+	return len(d.Requires) == 1 && d.Requires[0].Call == pre && slices.Equal(d.Requires[0].Args, names)
+}
+
+// sameDomain rejects shadowing and specialization before comparing printed parameter types.
+// Within one module, identical bare binders and explicit forwarding let a concrete witness
+// instantiate the method at the same types as the predicate.
+func sameDomain(method, pre *factDecl) bool {
+	return method.TypeParams == pre.TypeParams &&
+		len(method.Binders) == method.TypeParams && !slices.Contains(method.Binders, "") &&
+		slices.Equal(method.Binders, pre.Binders) && len(method.Requires) == 1 &&
+		slices.Equal(method.Requires[0].TypeArgs, method.Binders)
 }
 
 // sameTypes reports whether two parameter lists have the same types in the same order.

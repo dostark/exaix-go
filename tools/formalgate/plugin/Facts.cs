@@ -251,9 +251,9 @@ internal sealed class Collector {
       _ => new List<AttributedExpression>(),
     };
     var typeParams = member switch {
-      MethodOrConstructor m => m.TypeArgs.Count,
-      Function f => f.TypeArgs.Count,
-      _ => 0,
+      MethodOrConstructor m => m.TypeArgs,
+      Function f => f.TypeArgs,
+      _ => new List<TypeParameter>(),
     };
     return new {
       kind,
@@ -261,7 +261,9 @@ internal sealed class Collector {
       line = member.StartToken?.line ?? 0,
       ghost = member.IsGhost,
       body,
-      typeParams,
+      typeParams = typeParams.Count,
+      // Preserve bare binders. A constrained declaration needs more than name comparison.
+      binders = typeParams.Select(t => t.StartToken == t.EndToken ? t.Name : "").ToList(),
       @params = ins.Select(p => new { name = p.Name, type = p.Type?.ToString() ?? "" }).ToList(),
       requires = req.Select(ClauseFacts).ToList(),
       ensures = ens.Select(ClauseFacts).ToList(),
@@ -277,8 +279,12 @@ internal sealed class Collector {
     }
     var call = "";
     var args = new List<string>();
+    var typeArgs = new List<string>();
     if (e is ApplySuffix apply && apply.Lhs is NameSegment callee) {
       call = callee.Name;
+      if (callee.OptTypeArguments != null) {
+        typeArgs.AddRange(callee.OptTypeArguments.Select(t => t.ToString() ?? ""));
+      }
       foreach (var binding in apply.Bindings.ArgumentBindings) {
         var arg = binding.Actual;
         while (arg is ParensExpression inner) {
@@ -287,6 +293,6 @@ internal sealed class Collector {
         args.Add(binding.FormalParameterName == null && arg is NameSegment { OptTypeArguments: null } name ? name.Name : "");
       }
     }
-    return new { call, args };
+    return new { call, args, typeArgs };
   }
 }
