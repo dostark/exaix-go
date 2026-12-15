@@ -139,8 +139,8 @@ security or authorization rule, or decision logic that other components trust.
       datatype State = Open | Closed
       ghost predicate Next(s: State, t: State) { s.Closed? ==> t.Closed? }
 
-  Use bare type parameters. Spell each parameter type the same way in the method
-  and its precondition at planning time. Avoid constrained binders such as T(==).
+  Use non-variant, unbounded type parameters (including characteristics such as `T(==)`,
+  `(0)`, `(00)` or `(!new)` when needed) and match them on both the method and its precondition.
 - Use Dafny 4.11.0 from the pinned toolchain image. Run `dafny verify` without
   `--allow-warnings`, then `dafny audit`. `dafny audit` exits 0 even when it reports a finding,
   so read its report. Stop on any warning or audit finding: a model has no approved finding. Do

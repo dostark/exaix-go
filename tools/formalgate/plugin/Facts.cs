@@ -5,6 +5,7 @@
 // nothing: tools/formalgate applies the rules.
 
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Dafny;
 using Microsoft.Dafny.Plugins;
 
@@ -25,6 +26,8 @@ public sealed class FormalGateFacts : PluginConfiguration {
 
 internal sealed class FactsRewriter : Rewriter {
   private readonly string output;
+  private Collector collector;
+  private object facts;
 
   public FactsRewriter(ErrorReporter reporter, string output) : base(reporter) {
     this.output = output;
@@ -34,9 +37,26 @@ internal sealed class FactsRewriter : Rewriter {
     if (!module.IsDefaultModule) {
       return;
     }
-    var facts = new Collector().Collect(module);
+    collector = new Collector();
+    facts = collector.Collect(module);
     File.WriteAllText(output, JsonSerializer.Serialize(facts));
   }
+
+  public override void PostResolve(ModuleDefinition module) {
+    if (collector == null || facts == null || Reporter.HasErrors) {
+      return;
+    }
+    if (collector.AttachResolvedTypes(module)) {
+      File.WriteAllText(output, JsonSerializer.Serialize(facts));
+    }
+  }
+}
+
+internal sealed class FactParam {
+  public string name { get; init; } = "";
+  public string type { get; init; } = "";
+  [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+  public string resolvedType { get; set; }
 }
 
 internal sealed class Collector {
@@ -48,6 +68,7 @@ internal sealed class Collector {
   private readonly List<object> includes = new();
   private readonly List<object> modules = new();
   private readonly List<object> nodes = new();
+  private readonly Dictionary<(string Module, string Member, int Line), List<FactParam>> memberParams = new();
 
   public object Collect(ModuleDefinition root) {
     foreach (var child in root.PreResolveChildren) {
@@ -203,7 +224,7 @@ internal sealed class Collector {
       }
     }
     if (def.DefaultClass != null) {
-      decls.AddRange(def.DefaultClass.Members.Select(MemberFacts));
+      decls.AddRange(def.DefaultClass.Members.Select(m => MemberFacts(def.Name, m)));
     }
     modules.Add(new {
       name = def.Name,
@@ -220,7 +241,7 @@ internal sealed class Collector {
     });
   }
 
-  private static object MemberFacts(MemberDecl member) {
+  private object MemberFacts(string moduleName, MemberDecl member) {
     var kind = member switch {
       Lemma => "lemma",
       Method => "method",
@@ -255,18 +276,104 @@ internal sealed class Collector {
       Function f => f.TypeArgs,
       _ => new List<TypeParameter>(),
     };
+    var line = member.StartToken?.line ?? 0;
+    var paramFacts = ins.Select(p => new FactParam { name = p.Name, type = p.Type?.ToString() ?? "" }).ToList();
+    if (paramFacts.Count > 0) {
+      memberParams[(moduleName, member.Name, line)] = paramFacts;
+    }
     return new {
       kind,
       name = member.Name,
-      line = member.StartToken?.line ?? 0,
+      line,
       ghost = member.IsGhost,
       body,
       typeParams = typeParams.Count,
-      // Preserve bare binders. A constrained declaration needs more than name comparison.
-      binders = typeParams.Select(t => t.StartToken == t.EndToken ? t.Name : "").ToList(),
-      @params = ins.Select(p => new { name = p.Name, type = p.Type?.ToString() ?? "" }).ToList(),
+      binders = typeParams.Select(FormatBinder).ToList(),
+      @params = paramFacts,
       requires = req.Select(ClauseFacts).ToList(),
       ensures = ens.Select(ClauseFacts).ToList(),
+    };
+  }
+
+  public bool AttachResolvedTypes(ModuleDefinition module) {
+    if (module == null) {
+      return false;
+    }
+    var updated = false;
+    foreach (var decl in module.TopLevelDecls) {
+      if (decl is LiteralModuleDecl literal) {
+        updated |= AttachResolvedTypes(literal.ModuleDef);
+      }
+    }
+    if (module.DefaultClass == null) {
+      return updated;
+    }
+    foreach (var member in module.DefaultClass.Members) {
+      var key = (module.Name, member.Name, member.StartToken?.line ?? 0);
+      if (!memberParams.TryGetValue(key, out var paramFacts)) {
+        continue;
+      }
+      List<Formal> ins = member switch {
+        MethodOrConstructor m => m.Ins,
+        Function f => f.Ins,
+        _ => new List<Formal>(),
+      };
+      for (var i = 0; i < paramFacts.Count && i < ins.Count; i++) {
+        var resolved = CanonicalResolvedType(ins[i].Type);
+        if (resolved != "") {
+          paramFacts[i].resolvedType = resolved;
+          updated = true;
+        }
+      }
+    }
+    return updated;
+  }
+
+  // FormatBinder preserves non-variant binders without type bounds, including their canonical
+  // characteristics such as (==), (0), (00) and (!new). Variance or type bounds emit "".
+  private static string FormatBinder(TypeParameter t) {
+    if (t.VarianceSyntax != TPVarianceSyntax.NonVariant_Strict || t.TypeBounds.Count > 0) {
+      return "";
+    }
+    var parts = new List<string>();
+    if (t.Characteristics.EqualitySupport == TypeParameter.EqualitySupportValue.Required) {
+      parts.Add("==");
+    }
+    if (t.Characteristics.AutoInit == Microsoft.Dafny.Type.AutoInitInfo.CompilableValue) {
+      parts.Add("0");
+    } else if (t.Characteristics.AutoInit == Microsoft.Dafny.Type.AutoInitInfo.Nonempty) {
+      parts.Add("00");
+    }
+    if (t.Characteristics.ContainsNoReferenceTypes) {
+      parts.Add("!new");
+    }
+    return parts.Count == 0 ? t.Name : $"{t.Name}({string.Join(",", parts)})";
+  }
+
+  // CanonicalResolvedType formats a resolved type after expanding non-constraining synonyms while
+  // keeping subset-type constraints intact, so module-qualified and opened spellings match without
+  // collapsing subset types onto their base types.
+  private static string CanonicalResolvedType(Microsoft.Dafny.Type type) {
+    if (type == null) {
+      return "";
+    }
+    type = type.NormalizeExpandKeepConstraints();
+    if (type.IsTypeParameter) {
+      return "#" + type.AsTypeParameter.Name;
+    }
+    return type switch {
+      BoolType => "bool",
+      IntType => "int",
+      CharType => "char",
+      RealType => "real",
+      SeqType seq => $"seq<{CanonicalResolvedType(seq.Arg)}>",
+      SetType set => $"{(set.Finite ? "set" : "iset")}<{CanonicalResolvedType(set.Arg)}>",
+      MapType map => $"{(map.Finite ? "map" : "imap")}<{CanonicalResolvedType(map.Domain)},{CanonicalResolvedType(map.Range)}>",
+      ArrowType arrow => $"({string.Join(",", arrow.Args.Select(CanonicalResolvedType))})->{CanonicalResolvedType(arrow.Result)}",
+      UserDefinedType udt when udt.ResolvedClass != null => udt.TypeArgs.Count == 0
+        ? udt.ResolvedClass.FullDafnyName
+        : $"{udt.ResolvedClass.FullDafnyName}<{string.Join(",", udt.TypeArgs.Select(CanonicalResolvedType))}>",
+      _ => type.ToString() ?? "",
     };
   }
 

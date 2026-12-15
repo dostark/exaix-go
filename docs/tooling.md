@@ -793,12 +793,14 @@ component name in any letter case, such as `RunLifecycle` for `runlifecycle`.
 The gate does not parse Dafny itself. `-plugin` names the fact extractor, a Dafny plugin built
 from `tools/formalgate/plugin` against the Dafny install. The gate runs `dafny resolve` with it.
 After Dafny parses every file of the folder and every file they include, the plugin writes the
-facts as JSON and Dafny goes on to resolve:
+facts as JSON and Dafny goes on to resolve; once resolution succeeds without errors, the plugin
+also attaches canonical resolved parameter types:
 
 - the tokens of each file, from Dafny's own scanner, with comments and white space dropped;
 - each include, with the file that Dafny resolved it to;
 - each module, with its span, `abstract`, `refines`, imports and declarations: the kind, name,
-  parameters with their types, and requires and ensures clauses read as calls;
+  non-variant type parameters with their characteristics, parameters with their written and
+  resolved types, and requires and ensures clauses read as calls;
 - each node of the parse tree: its kind, file, line and the features that the subset forbids.
 
 Every rule below reads these facts, so a rule sees the program as Dafny reads it. When Dafny stops
@@ -854,15 +856,16 @@ the `structure` rule with Dafny's message. The `check` command applies these rul
 - Compiled functions and predicates cannot declare preconditions. Use a witnessed method
   for a partial operation. A model cannot define compiled methods. With a refinement,
   compiled methods must belong to the contract or its refinement. Each compiled method,
-  function and predicate of the refinement must match a compiled contract member by kind
+  function, predicate and constant of the refinement must match a compiled contract member by kind
   and name. Dafny checks the signature. Ghost helpers remain available.
 - The requires clause of each method `<M>` is one call of the predicate `<M>Pre`, in any number
   of parentheses, that passes the method's parameters by name, all of them and in order. The
-  clause may have a label. The predicate and method must declare the same bare type
-  parameters in order. Forward them explicitly in that order. Match the printed input types exactly.
-  Use the same qualification on both sides, even with an opened import. A qualified and
-  an unqualified spelling may denote the same type and still fail. Constrained binders
-  such as `T(==)` are outside this subset.
+  clause may have a label. The predicate and method must declare the same non-variant, unbounded
+  type parameters in order, including matching characteristics such as `(==)`, `(0)`, `(00)` or
+  `(!new)`, and forward their names explicitly in that order. Input types are compared by Dafny's
+  canonical resolved types when resolution succeeds (expanding non-constraining synonyms while
+  keeping subset-type constraints intact), so module-qualified and opened spellings of the same
+  type match while subset types remain distinct.
   A non-generic method cannot use a generic predicate with a shadowing type name. A
   non-generic `<M>Witness` proves one admissible input at one instantiation. It has no
   parameters, no requires clause, one ensures clause that is one call of `<M>Pre`, and a body.

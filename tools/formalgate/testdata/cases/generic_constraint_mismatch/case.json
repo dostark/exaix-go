@@ -1,0 +1,4 @@
+{
+  "description": "Step constrains T with (==) while StepPre leaves T unconstrained, so their type-parameter domains differ.",
+  "want": ["lock", "witness"]
+}

@@ -76,10 +76,12 @@ type factClause struct {
 	TypeArgs []string `json:"typeArgs,omitempty"`
 }
 
-// factParam is one in-parameter: its name and its type as Dafny prints it.
+// factParam is one in-parameter: its name, its written type and, after resolution, its canonical
+// resolved type.
 type factParam struct {
-	Name string `json:"name"`
-	Type string `json:"type"`
+	Name         string `json:"name"`
+	Type         string `json:"type"`
+	ResolvedType string `json:"resolvedType,omitempty"`
 }
 
 // factDecl is one declaration of a module.

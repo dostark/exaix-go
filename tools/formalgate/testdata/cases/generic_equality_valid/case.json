@@ -1,0 +1,4 @@
+{
+  "description": "A generic method and precondition predicate share an equality-constrained type parameter T(==) and forward T explicitly. Only the lock differs from the base.",
+  "want": ["lock"]
+}

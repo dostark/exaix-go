@@ -1,0 +1,4 @@
+{
+  "description": "StepPre spells State with its module qualifier while Step uses the opened name. Both resolve to RunLifecycleModel.State, so only the lock differs from the base.",
+  "want": ["lock"]
+}

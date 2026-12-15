@@ -48,6 +48,7 @@ const (
 
 // The declaration kinds of the fact extractor.
 const (
+	kindConst     = "const"
 	kindFunction  = "function"
 	kindMethod    = "method"
 	kindLemma     = "lemma"
@@ -362,6 +363,7 @@ func (c *component) operationProblem(m *factModule, d *factDecl) string {
 		return ""
 	}
 	switch d.Kind {
+	case kindConst:
 	case kindFunction, kindPredicate:
 		if len(d.Requires) != 0 {
 			return " is compiled and must be total: remove requires or use a witnessed method"
@@ -414,9 +416,9 @@ func methodWitnessProblems(m *factModule, d *factDecl, byName map[string]*factDe
 	case p == nil || p.Kind != kindPredicate:
 		report("the abstract module declares no predicate " + pre)
 	case !sameDomain(d, p):
-		report(fmt.Sprintf("%s must use the same plain type parameters as %s, forwarded in order", pre, d.Name))
+		report(fmt.Sprintf("%s must use the same type parameters as %s, forwarded in order", pre, d.Name))
 	case !sameTypes(p.Params, d.Params):
-		report(fmt.Sprintf("%s must use the same parameter type spellings as %s, including qualification", pre, d.Name))
+		report(fmt.Sprintf("%s must use the same parameter types as %s", pre, d.Name))
 	}
 	w := byName[witness]
 	switch {
@@ -441,19 +443,31 @@ func callsPre(d *factDecl, pre string) bool {
 	return len(d.Requires) == 1 && d.Requires[0].Call == pre && slices.Equal(d.Requires[0].Args, names)
 }
 
-// sameDomain rejects shadowing and specialization before comparing printed parameter types.
-// Within one module, identical bare binders and explicit forwarding let a concrete witness
-// instantiate the method at the same types as the predicate.
+// sameDomain rejects shadowing, specialization and mismatched binder characteristics before
+// comparing parameter types. Within one module, identical binders and explicit forwarding of
+// their names let a concrete witness instantiate the method at the same types as the predicate.
 func sameDomain(method, pre *factDecl) bool {
-	return method.TypeParams == pre.TypeParams &&
-		len(method.Binders) == method.TypeParams && !slices.Contains(method.Binders, "") &&
-		slices.Equal(method.Binders, pre.Binders) && len(method.Requires) == 1 &&
-		slices.Equal(method.Requires[0].TypeArgs, method.Binders)
+	if method.TypeParams != pre.TypeParams ||
+		len(method.Binders) != method.TypeParams || slices.Contains(method.Binders, "") ||
+		!slices.Equal(method.Binders, pre.Binders) || len(method.Requires) != 1 {
+		return false
+	}
+	bare := make([]string, len(method.Binders))
+	for i, b := range method.Binders {
+		bare[i], _, _ = strings.Cut(b, "(")
+	}
+	return slices.Equal(method.Requires[0].TypeArgs, bare)
 }
 
-// sameTypes reports whether two parameter lists have the same types in the same order.
+// sameTypes reports whether two parameter lists have the same types in the same order, preferring
+// Dafny's canonical resolved types when available.
 func sameTypes(a, b []factParam) bool {
-	return slices.EqualFunc(a, b, func(x, y factParam) bool { return x.Type == y.Type })
+	return slices.EqualFunc(a, b, func(x, y factParam) bool {
+		if x.ResolvedType != "" && y.ResolvedType != "" {
+			return x.ResolvedType == y.ResolvedType
+		}
+		return x.Type == y.Type
+	})
 }
 
 // witnessNames returns the qualified witness lemma of each method of the abstract module.
