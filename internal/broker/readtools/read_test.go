@@ -2,12 +2,13 @@ package readtools
 
 import (
 	"context"
-	"embed"
+	_ "embed"
 	"encoding/json"
 	"io/fs"
 	"reflect"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
@@ -16,14 +17,25 @@ import (
 //go:embed testdata/read_tools.json
 var readToolsFixtureJSON []byte
 
-//go:embed testdata/portal
-var portalTree embed.FS
-
 const (
-	portalTreeRoot = "testdata/portal"
+	portalTreeRoot = "portal"
 	readFileTool   = "read_file"
 	listDirTool    = "list_directory"
 )
+
+// portalTree builds the recorded portal fixtures in memory so the Go repository stays free of
+// TypeScript source files and dependency-tree directories.
+func portalTree() fs.FS {
+	file := func(data string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(data)} }
+	return fstest.MapFS{
+		"portal/docs/readme.md":              file("# Fixture Docs\nalpha beta\n"),
+		"portal/node_modules/pkg/ignored.ts": file("export const alpha = 999;\n"),
+		"portal/src/alpha.ts":                file("export const alpha = 1;\nexport const beta = 2;\n"),
+		"portal/src/bad_utf8.txt":            file("hi\xff\xfe\n"),
+		"portal/src/beta.js":                 file("export const beta = 'hello';\n"),
+		"portal/src/nested/gamma.ts":         file("export const gamma = alpha + beta;\n"),
+	}
+}
 
 type readToolsFixtureCase struct {
 	ID     string          `json:"id"`
@@ -142,7 +154,7 @@ func assertToolResultMatches(t *testing.T, id string, got l0.ToolCallResult, wan
 
 func TestReadToolsMatchReference(t *testing.T) {
 	fixture := loadReadToolsFixture(t)
-	fsys := treeFS{source: portalTree, root: portalTreeRoot}
+	fsys := treeFS{source: portalTree(), root: portalTreeRoot}
 	limits := Limits{MaxResultBytes: 1 << 20, CallDeadline: 5 * time.Second}
 	matched := 0
 	for _, tc := range fixture.ToolCalls {
@@ -171,7 +183,7 @@ func TestReadToolsReplaceInvalidUTF8(t *testing.T) {
 	if invalid.ID == "" {
 		t.Fatal("fixture lacks the read_invalid_utf8 case")
 	}
-	fsys := treeFS{source: portalTree, root: portalTreeRoot}
+	fsys := treeFS{source: portalTree(), root: portalTreeRoot}
 	got := executeFixtureCase(t, fsys, invalid, Limits{MaxResultBytes: 1 << 20})
 	assertToolResultMatches(t, invalid.ID, got, invalid.Result)
 	var decoded struct {

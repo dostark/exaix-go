@@ -9,6 +9,7 @@ import (
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/platform"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 // TestPlanningPromptProductionSkills loads real skill folders through the production loader. A sidecar marks one
@@ -30,10 +31,13 @@ func TestPlanningPromptProductionSkills(t *testing.T) {
 	prompts := make([]string, 0, len(pins))
 	for _, raw := range pins {
 		requested := l0.NormalizeFrontmatterList([]byte(raw))
-		skills, loadErr := loader.LoadSkills(t.Context(), requested, []string{"default-skill"})
+		loaded, loadErr := loader.LoadSkills(t.Context(), daemon.SkillLoadRequest{
+			Requested: requested, Defaults: []string{"default-skill"},
+		})
 		if loadErr != nil {
 			t.Fatal(loadErr)
 		}
+		skills := loaded.Skills
 		assertSkillOrder(t, skills)
 		result, assembleErr := l0.AssemblePlanningPrompt(l0.PlanningPromptInput{
 			Blueprint: "You are a planner.", TaskBody: "Do it.", Skills: skills, ModelID: "mock/model",
@@ -56,7 +60,9 @@ func TestPlanningPromptProductionSkills(t *testing.T) {
 		t.Fatal("a Blueprint default came before a pinned skill")
 	}
 	writeResolverSkill(t, dir, "broken-skill", "broken-skill", "critical: [unclosed\n")
-	if _, err := loader.LoadSkills(t.Context(), []string{"broken-skill"}, nil); err == nil {
+	if _, err := loader.LoadSkills(t.Context(), daemon.SkillLoadRequest{
+		Requested: []string{"broken-skill"},
+	}); err == nil {
 		t.Fatal("a sidecar that does not decode was accepted")
 	}
 }
@@ -75,5 +81,132 @@ func assertSkillOrder(t *testing.T, skills *l0.SkillsContext) {
 	}
 	if want := []string{"crit-skill", "pinned-skill", "default-skill"}; !slices.Equal(names, want) {
 		t.Fatalf("skills = %v, want %v", names, want)
+	}
+}
+
+func testSkillMatchSettings() schemas.SkillsConfig {
+	return schemas.SkillsConfig{
+		MaxPerRequest: 5, MatchThreshold: 0.3, KeywordMatchSaturation: 2, ContextBudgetChars: 32000,
+		FallbackMinWordChars: 4, FallbackMaxKeywords: 32,
+	}
+}
+
+func writeTriggerSkill(t *testing.T, dir, name, description, sidecar string) {
+	t.Helper()
+	writeResolverFile(t, filepath.Join(dir, "Skills", name, "SKILL.md"),
+		"---\nname: "+name+"\ndescription: "+description+"\n---\n\nInstructions for "+name+".\n")
+	if sidecar != "" {
+		writeResolverFile(t, filepath.Join(dir, "Skills", name, "exaix.yaml"), sidecar)
+	}
+}
+
+func skillNames(context *l0.SkillsContext) []string {
+	if context == nil {
+		return nil
+	}
+	names := make([]string, 0, len(context.Matched))
+	for _, match := range context.Matched {
+		names = append(names, match.SkillID)
+	}
+	return names
+}
+
+func TestLoadSkillsMatchesTriggersWithoutPins(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeTriggerSkill(t, dir, "keyword-skill", "Keyword skill", "triggers:\n  keywords: [alpha]\n")
+	writeTriggerSkill(t, dir, "tag-skill", "Tag skill", "triggers:\n  tags: [tagmatch]\n")
+	writeTriggerSkill(t, dir, "default-skill", "Default skill", "")
+	source, err := platform.OpenSkillSource(filepath.Join(dir, "Skills"), attemptSourceTenant, attemptSourceGeneration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = source.Close() })
+	loader := daemonPlanSkills{source: source}
+	request := daemon.SkillLoadRequest{
+		Defaults: []string{"default-skill"},
+		Match:    l0.SkillMatchRequest{Text: "implement alpha flow", Tags: []string{"tagmatch"}},
+		Settings: testSkillMatchSettings(),
+	}
+	result, err := loader.LoadSkills(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Match == nil || len(result.Match.Matched) != 2 ||
+		result.Match.Matched[0].SkillID != "tag-skill" ||
+		result.Match.Matched[1].SkillID != "keyword-skill" ||
+		result.Match.TriggersSourceByName["tag-skill"] != "authored" {
+		t.Fatalf("match result = %+v", result.Match)
+	}
+	wantSkills := []string{"tag-skill", "keyword-skill", "default-skill"}
+	if got := skillNames(result.Skills); !slices.Equal(got, wantSkills) {
+		t.Fatalf("skills = %v, want %v", got, wantSkills)
+	}
+	pinned, err := loader.LoadSkills(t.Context(), daemon.SkillLoadRequest{
+		Requested: []string{"tag-skill"}, Defaults: []string{"default-skill"},
+		Match: request.Match, Settings: request.Settings,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pinned.Match != nil || pinned.MatchedTools != nil {
+		t.Fatalf("pinned result carried match data: %+v", pinned)
+	}
+	if got, want := skillNames(pinned.Skills), []string{"tag-skill", "default-skill"}; !slices.Equal(got, want) {
+		t.Fatalf("pinned skills = %v, want %v", got, want)
+	}
+}
+
+func TestLoadSkillsReturnsSidecarTools(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeTriggerSkill(t, dir, "a-tools", "Tools skill",
+		"triggers:\n  tags: [toolmatch]\ntools: [search_text, list_directory]\n")
+	writeTriggerSkill(t, dir, "b-empty", "No tools skill", "triggers:\n  tags: [toolmatch]\n")
+	writeTriggerSkill(t, dir, "c-default", "Default skill", "")
+	source, err := platform.OpenSkillSource(filepath.Join(dir, "Skills"), attemptSourceTenant, attemptSourceGeneration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = source.Close() })
+	loader := daemonPlanSkills{source: source}
+	result, err := loader.LoadSkills(t.Context(), daemon.SkillLoadRequest{
+		Defaults: []string{"c-default"},
+		Match:    l0.SkillMatchRequest{Tags: []string{"toolmatch"}},
+		Settings: testSkillMatchSettings(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.MatchedTools) != 2 ||
+		!slices.Equal(result.MatchedTools[0], []string{"search_text", "list_directory"}) ||
+		len(result.MatchedTools[1]) != 0 || result.MatchedTools[1] == nil {
+		t.Fatalf("matched tools = %#v", result.MatchedTools)
+	}
+	pinned, err := loader.LoadSkills(t.Context(), daemon.SkillLoadRequest{
+		Requested: []string{"a-tools"}, Settings: testSkillMatchSettings(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pinned.Match != nil || pinned.MatchedTools != nil {
+		t.Fatalf("pinned result = %+v, want nil match and tools", pinned)
+	}
+}
+
+func TestLoadSkillsRefusesUndecodableSidecar(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeTriggerSkill(t, dir, "broken-skill", "Broken skill", "critical: [unclosed\n")
+	source, err := platform.OpenSkillSource(filepath.Join(dir, "Skills"), attemptSourceTenant, attemptSourceGeneration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = source.Close() })
+	if _, err := (daemonPlanSkills{source: source}).LoadSkills(t.Context(), daemon.SkillLoadRequest{
+		Match:    l0.SkillMatchRequest{Text: "broken"},
+		Settings: testSkillMatchSettings(),
+	}); err == nil {
+		t.Fatal("an undecodable sidecar was accepted")
 	}
 }

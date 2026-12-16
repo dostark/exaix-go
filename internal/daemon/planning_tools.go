@@ -676,7 +676,7 @@ func (c *PlanContinuation) engagePlanningTools(
 	if err != nil {
 		return nil, skipNoGrantedTools
 	}
-	offer := l0.ResolvePlanningToolOffer(access.PermittedTools, nil, portedPlanningTools())
+	offer := l0.ResolvePlanningToolOffer(access.PermittedTools, prompt.matchedTools, portedPlanningTools())
 	if len(offer.Offered) == 0 {
 		return nil, skipNoGrantedTools
 	}

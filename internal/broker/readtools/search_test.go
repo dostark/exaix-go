@@ -38,7 +38,7 @@ func decodeSearchFiles(t *testing.T, raw json.RawMessage) []string {
 //nolint:gocyclo,gocognit // The fixture replay covers each search outcome in one test.
 func TestSearchToolsMatchReference(t *testing.T) {
 	fixture := loadReadToolsFixture(t)
-	fsys := treeFS{source: portalTree, root: portalTreeRoot}
+	fsys := treeFS{source: portalTree(), root: portalTreeRoot}
 	limits := searchLimits()
 	matched := 0
 	for _, tc := range fixture.ToolCalls {
@@ -87,7 +87,7 @@ func TestSearchToolsMatchReference(t *testing.T) {
 //nolint:gocyclo,gocognit // The round-trip test checks every searched path.
 func TestSearchResultsArePortalRelative(t *testing.T) {
 	fixture := loadReadToolsFixture(t)
-	fsys := treeFS{source: portalTree, root: portalTreeRoot}
+	fsys := treeFS{source: portalTree(), root: portalTreeRoot}
 	limits := searchLimits()
 	var paths []string
 	for _, tc := range fixture.ToolCalls {
@@ -198,7 +198,7 @@ func searchCall(t *testing.T, id, tool, rawParams string) l0.ProviderToolCall {
 
 //nolint:gocyclo,gocognit // The hostile search test keeps its submission matrix together.
 func TestSearchToolsRefuseEscapesAndBound(t *testing.T) {
-	fsys := treeFS{source: portalTree, root: portalTreeRoot}
+	fsys := treeFS{source: portalTree(), root: portalTreeRoot}
 	limits := searchLimits()
 	t.Run("patterns and paths stay inside the root", func(t *testing.T) {
 		for _, pattern := range []string{"../*.ts", "/etc/*.ts", "src/../../*", "C:/x/*.ts"} {
@@ -388,7 +388,7 @@ func TestSearchToolsStopAtDeadlineAndBudget(t *testing.T) {
 	t.Run("file scan limit", func(t *testing.T) {
 		big := append(bytes.Repeat([]byte("b"), MaxSearchFileBytes), []byte("alpha\n")...)
 		fsys := virtualFileFS{
-			base:  treeFS{source: portalTree, root: portalTreeRoot},
+			base:  treeFS{source: portalTree(), root: portalTreeRoot},
 			files: map[string][]byte{"big.txt": big},
 		}
 		call := searchCall(t, "g", "search_text", `{"pattern":"alpha","path":"."}`)

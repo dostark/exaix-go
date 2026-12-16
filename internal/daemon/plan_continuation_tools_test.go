@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -577,4 +578,237 @@ func (r *loopingPlanAttempts) RunPlanAttempt(
 		AttemptID: id, Category: daemon.AttemptCategoryCompleted,
 		Reply: []byte(response.Content), ReplySHA: daemon.PlanReplyDigest([]byte(response.Content)),
 	}, nil
+}
+
+type scriptedSkillLoader struct {
+	mu       sync.Mutex
+	results  []daemon.SkillLoadResult
+	requests []daemon.SkillLoadRequest
+	calls    int
+}
+
+func (l *scriptedSkillLoader) LoadSkills(
+	_ context.Context, req daemon.SkillLoadRequest,
+) (daemon.SkillLoadResult, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.calls++
+	l.requests = append(l.requests, req)
+	if len(l.results) == 0 {
+		return daemon.SkillLoadResult{}, nil
+	}
+	index := min(l.calls-1, len(l.results)-1)
+	return l.results[index], nil
+}
+
+func (l *scriptedSkillLoader) recordedRequests() []daemon.SkillLoadRequest {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.requests)
+}
+
+func toolsConfigSourceWithSkills(
+	toolsEnabled bool, portals []schemas.PortalPermissions, skillsCfg schemas.SkillsConfig,
+) daemon.PlanningConfigSource {
+	return daemon.NewStaticPlanningConfig(l1.StartupConfig{
+		Config: schemas.Config{
+			Planning: schemas.PlanningConfig{
+				ToolsEnabled: toolsEnabled, MaxToolRounds: 2,
+				MaxToolResultTokens:  leaf.DefaultPlanningMaxToolResultTokens,
+				MaxToolCallsPerRound: leaf.DefaultPlanningMaxToolCallsPerRound,
+			},
+			Portals: portals, Skills: skillsCfg,
+		},
+		Generation: "gen-1",
+	})
+}
+
+func skillMatchRows(t *testing.T, journal *admissionJournal) []l1.JournalInput {
+	t.Helper()
+	journal.mu.Lock()
+	defer journal.mu.Unlock()
+	out := []l1.JournalInput{}
+	for _, input := range journal.inputs {
+		if input.ActionType == daemon.EventSkillsMatchCompleted {
+			out = append(out, input)
+		}
+	}
+	return out
+}
+
+//nolint:gocyclo,gocognit // The journal test covers matched, zero-match, pinned and retry paths.
+func TestLoadSkillsJournalsMatchCompleted(t *testing.T) {
+	settings := schemas.SkillsConfig{
+		MaxPerRequest: 3, MatchThreshold: 0.25, KeywordMatchSaturation: 4, ContextBudgetChars: 12345,
+	}
+	matchResult := daemon.SkillLoadResult{Match: &l0.SkillMatchResult{
+		Matched: []l0.SkillMatch{{
+			SkillID: "alpha-skill", Confidence: 0.75,
+			MatchedTriggers: l0.MatchedTriggers{Keywords: []string{"alpha"}},
+		}},
+		TotalAvailable: 2, MaxPerRequest: 3, BudgetTruncated: false,
+		TriggersSourceByName: map[string]string{"alpha-skill": "authored"},
+	}}
+	raw := "---\ntrace_id: " + planningTraceID + "\nagent_role: coder\ntags: [alpha]\n---\n\nImplement alpha.\n"
+
+	t.Run("match journals one row with result fields", func(t *testing.T) {
+		loader := &scriptedSkillLoader{results: []daemon.SkillLoadResult{matchResult}}
+		h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+			cfg.Skills = loader
+			cfg.ConfigSource = toolsConfigSourceWithSkills(false, nil, settings)
+		}, completedReply(validPlanReply))
+		if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, raw)); err != nil {
+			t.Fatal(err)
+		}
+		requests := loader.recordedRequests()
+		if len(requests) != 1 || strings.TrimSpace(requests[0].Match.Text) != "Implement alpha." ||
+			!slices.Equal(requests[0].Match.Tags, []string{"alpha"}) ||
+			!reflect.DeepEqual(requests[0].Settings, settings) {
+			t.Fatalf("skill load request = %+v", requests)
+		}
+		rows := skillMatchRows(t, h.journal)
+		if len(rows) != 1 {
+			t.Fatalf("skills.match_completed rows = %d, want 1: %v", len(rows), h.journal.actions())
+		}
+		var payload struct {
+			MatchedSkillIDs      []string           `json:"matched_skill_ids"`
+			MatchedCount         int                `json:"matched_count"`
+			ConfidenceByName     map[string]float64 `json:"confidence_by_name"`
+			TriggersSourceByName map[string]string  `json:"triggers_source_by_name"`
+			TotalAvailable       int                `json:"total_available"`
+			MaxPerRequest        int                `json:"max_per_request"`
+			BudgetTruncated      bool               `json:"budget_truncated"`
+		}
+		if err := json.Unmarshal(rows[0].Payload, &payload); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(payload.MatchedSkillIDs, []string{"alpha-skill"}) ||
+			payload.MatchedCount != 1 || payload.ConfidenceByName["alpha-skill"] != 0.75 ||
+			payload.TriggersSourceByName["alpha-skill"] != "authored" ||
+			payload.TotalAvailable != 2 || payload.MaxPerRequest != 3 || payload.BudgetTruncated {
+			t.Fatalf("skills.match_completed payload = %+v", payload)
+		}
+	})
+
+	t.Run("zero matches still journals", func(t *testing.T) {
+		loader := &scriptedSkillLoader{results: []daemon.SkillLoadResult{{Match: &l0.SkillMatchResult{
+			Matched: []l0.SkillMatch{}, TotalAvailable: 0, MaxPerRequest: 3,
+			TriggersSourceByName: map[string]string{},
+		}}}}
+		h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) { cfg.Skills = loader },
+			completedReply(validPlanReply))
+		if err := h.cont.ContinueAdmitted(t.Context(), retryAdmitted(t)); err != nil {
+			t.Fatal(err)
+		}
+		rows := skillMatchRows(t, h.journal)
+		if len(rows) != 1 {
+			t.Fatalf("skills.match_completed rows = %d, want 1", len(rows))
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(rows[0].Payload, &payload); err != nil {
+			t.Fatal(err)
+		}
+		ids, ok := payload["matched_skill_ids"].([]any)
+		truncated, truncatedOK := payload["budget_truncated"].(bool)
+		if !ok || len(ids) != 0 || payload["matched_count"] != float64(0) ||
+			payload["total_available"] != float64(0) || payload["max_per_request"] != float64(3) ||
+			!truncatedOK || truncated {
+			t.Fatalf("zero-match payload = %+v", payload)
+		}
+	})
+
+	t.Run("pinned skill skips matching", func(t *testing.T) {
+		loader := &scriptedSkillLoader{results: []daemon.SkillLoadResult{{}}}
+		h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) { cfg.Skills = loader },
+			completedReply(validPlanReply))
+		pinned := "---\ntrace_id: " + planningTraceID + "\nagent_role: coder\nskills: [pinned-skill]\n---\n\nDo it.\n"
+		if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, pinned)); err != nil {
+			t.Fatal(err)
+		}
+		if rows := skillMatchRows(t, h.journal); len(rows) != 0 {
+			t.Fatalf("pinned skill journaled %d match rows", len(rows))
+		}
+		requests := loader.recordedRequests()
+		if len(requests) != 1 || !slices.Equal(requests[0].Requested, []string{"pinned-skill"}) {
+			t.Fatalf("pinned skill load request = %+v", requests)
+		}
+	})
+
+	t.Run("validation retry journals no second row", func(t *testing.T) {
+		loader := &scriptedSkillLoader{results: []daemon.SkillLoadResult{matchResult}}
+		h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) { cfg.Skills = loader },
+			completedReply("not a plan"), completedReply(validPlanReply))
+		if err := h.cont.ContinueAdmitted(t.Context(), retryAdmitted(t)); err != nil {
+			t.Fatal(err)
+		}
+		if h.attempts.count() != 2 {
+			t.Fatalf("attempts = %d, want 2", h.attempts.count())
+		}
+		if rows := skillMatchRows(t, h.journal); len(rows) != 1 {
+			t.Fatalf("retry journaled %d match rows, want 1", len(rows))
+		}
+	})
+
+	t.Run("prompt budget refusal still journals the match", func(t *testing.T) {
+		loader := &scriptedSkillLoader{results: []daemon.SkillLoadResult{matchResult}}
+		h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+			cfg.Skills = loader
+			cfg.ContextWindow = 1
+		})
+		if err := h.cont.ContinueAdmitted(t.Context(), retryAdmitted(t)); err != nil {
+			t.Fatal(err)
+		}
+		if state := lastRunState(t, h.journal); state != leaf.RunStateFailed {
+			t.Fatalf("state = %q, want failed", state)
+		}
+		if rows := skillMatchRows(t, h.journal); len(rows) != 1 {
+			t.Fatalf("budget refusal journaled %d match rows, want 1", len(rows))
+		}
+	})
+}
+
+func TestGateUsesPortalsGrantAndMatchedTools(t *testing.T) {
+	t.Run("matched tools narrow the offer", func(t *testing.T) {
+		portal := newToolsPortal()
+		attempts := &specRecordingAttempts{replies: []daemon.PlanAttemptResult{completedReply(validPlanReply)}}
+		loader := &scriptedSkillLoader{
+			results: []daemon.SkillLoadResult{{MatchedTools: [][]string{{"list_directory"}}}},
+		}
+		h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+			configureEngagedTools(cfg, portal, portal, portal)
+			cfg.Skills = loader
+			cfg.Attempts = attempts
+		})
+		if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
+			t.Fatal(err)
+		}
+		specs, _ := attempts.recorded()
+		if len(specs) != 1 || specs[0].PlanningTools == nil ||
+			len(specs[0].PlanningTools.Loop.Offered) != 1 ||
+			specs[0].PlanningTools.Loop.Offered[0].Name != "list_directory" {
+			t.Fatalf("specs = %+v, want only list_directory offered", specs)
+		}
+	})
+	t.Run("matched tools with no ported offer skip", func(t *testing.T) {
+		portal := newToolsPortal()
+		attempts := &specRecordingAttempts{replies: []daemon.PlanAttemptResult{completedReply(validPlanReply)}}
+		loader := &scriptedSkillLoader{results: []daemon.SkillLoadResult{{MatchedTools: [][]string{{"git_info"}}}}}
+		h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+			configureEngagedTools(cfg, portal, portal, portal)
+			cfg.Skills = loader
+			cfg.Attempts = attempts
+		})
+		if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
+			t.Fatal(err)
+		}
+		specs, _ := attempts.recorded()
+		if len(specs) != 1 || specs[0].PlanningTools != nil {
+			t.Fatalf("specs = %+v, want one base single call", specs)
+		}
+		if got := skipReasons(t, h.journal.actions(), h.journal); !slices.Contains(
+			got, string(leaf.PlanningToolsSkipReason("no_granted_tools")),
+		) {
+			t.Fatalf("skip reasons = %v", got)
+		}
+	})
 }

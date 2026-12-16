@@ -17,6 +17,7 @@ import (
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 type fakeBlueprintSource struct {
@@ -38,18 +39,23 @@ func (s fakeBlueprintSource) ListBlueprints(context.Context) ([]string, error) {
 }
 
 type fakeSkills struct {
-	mu      sync.Mutex
-	request []string
-	initial []string
+	mu       sync.Mutex
+	request  []string
+	initial  []string
+	match    l0.SkillMatchRequest
+	settings schemas.SkillsConfig
 }
 
-func (s *fakeSkills) LoadSkills(_ context.Context, requested, defaults []string) (*l0.SkillsContext, error) {
+func (s *fakeSkills) LoadSkills(
+	_ context.Context, req daemon.SkillLoadRequest,
+) (daemon.SkillLoadResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.request = append([]string(nil), requested...)
-	s.initial = append([]string(nil), defaults...)
-	//nolint:nilnil // no selected skills is a valid empty result.
-	return nil, nil
+	s.request = append([]string(nil), req.Requested...)
+	s.initial = append([]string(nil), req.Defaults...)
+	s.match = req.Match
+	s.settings = req.Settings
+	return daemon.SkillLoadResult{}, nil
 }
 
 type fakePlanAttempts struct {
@@ -337,14 +343,14 @@ func TestPlanViewKeepsRequestSubject(t *testing.T) {
 // largeSkills returns five ordinary skills of about 1600 tokens each.
 type largeSkills struct{}
 
-func (largeSkills) LoadSkills(context.Context, []string, []string) (*l0.SkillsContext, error) {
+func (largeSkills) LoadSkills(context.Context, daemon.SkillLoadRequest) (daemon.SkillLoadResult, error) {
 	skills := &l0.SkillsContext{TotalAvailable: largeSkillCount}
 	for index := range largeSkillCount {
 		skills.Matched = append(skills.Matched, l0.SkillMatch{
 			Name: fmt.Sprintf("skill-%d", index), Description: "large", Content: strings.Repeat("word ", 1600),
 		})
 	}
-	return skills, nil
+	return daemon.SkillLoadResult{Skills: skills}, nil
 }
 
 const largeSkillCount = 5
@@ -417,8 +423,8 @@ func TestRequestedSkillsAcceptsStringAndList(t *testing.T) {
 // failingSkills refuses every skill load, as an undecodable SKILL.md or sidecar does.
 type failingSkills struct{}
 
-func (failingSkills) LoadSkills(context.Context, []string, []string) (*l0.SkillsContext, error) {
-	return nil, errors.New("skill sidecar does not decode")
+func (failingSkills) LoadSkills(context.Context, daemon.SkillLoadRequest) (daemon.SkillLoadResult, error) {
+	return daemon.SkillLoadResult{}, errors.New("skill sidecar does not decode")
 }
 
 // TestSkillLoadFailureIsNotABudgetRefusal fails a run whose skills cannot load with skill_load_failed, not with

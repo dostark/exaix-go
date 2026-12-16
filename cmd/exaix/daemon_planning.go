@@ -323,55 +323,217 @@ type daemonPlanSkills struct {
 	source *platform.SkillSource
 }
 
-// LoadSkills returns the requested and default skills in order.
+// LoadSkills returns the pinned or trigger-matched skills and their sidecar tools.
 func (r daemonPlanSkills) LoadSkills(
-	ctx context.Context, requested, defaults []string,
+	ctx context.Context, req daemon.SkillLoadRequest,
+) (daemon.SkillLoadResult, error) {
+	if len(req.Requested) > 0 {
+		selected := l0.MergePlanningSkills(req.Requested, nil, req.Defaults, nil)
+		if len(selected) == 0 {
+			return daemon.SkillLoadResult{}, nil
+		}
+		matched := &l0.SkillsContext{Matched: make([]l0.SkillMatch, 0, len(selected))}
+		for _, name := range selected {
+			entry, err := r.loadPinnedSkill(ctx, name)
+			if err != nil {
+				return daemon.SkillLoadResult{}, err
+			}
+			matched.Matched = append(matched.Matched, entry)
+		}
+		matched.TotalAvailable = int64(len(matched.Matched))
+		return daemon.SkillLoadResult{Skills: matched}, nil
+	}
+	return r.loadMatchedSkills(ctx, req)
+}
+
+func (r daemonPlanSkills) loadPinnedSkill(ctx context.Context, name string) (l0.SkillMatch, error) {
+	raw, err := r.source.ReadSkillFile(ctx, name, platform.SkillFileName)
+	if err != nil {
+		return l0.SkillMatch{}, err
+	}
+	frontmatter, err := l1.DecodeSkillFile(raw)
+	if err != nil {
+		return l0.SkillMatch{}, err
+	}
+	sidecar, hasSidecar, err := r.skillSidecar(ctx, name)
+	if err != nil {
+		return l0.SkillMatch{}, err
+	}
+	critical := hasSidecar && sidecar.Critical.IsSet() && sidecar.Critical.Value
+	return l0.SkillMatch{
+		SkillID: name, Name: name, Description: frontmatter.Description, Content: string(raw), Critical: critical,
+		SourcePath: path.Join(attemptSkillsAsset, name, platform.SkillFileName),
+	}, nil
+}
+
+func (r daemonPlanSkills) loadMatchedSkills(
+	ctx context.Context, req daemon.SkillLoadRequest,
+) (daemon.SkillLoadResult, error) {
+	names, err := r.source.ListSkills(ctx)
+	if err != nil {
+		return daemon.SkillLoadResult{}, err
+	}
+	slices.Sort(names)
+	catalog := make([]l0.SkillTriggerEntry, 0, len(names))
+	byName := make(map[string]l0.SkillMatch, len(names))
+	sidecarTools := make(map[string][]string, len(names))
+	for _, name := range names {
+		entry, tools, loadErr := r.catalogEntry(ctx, name, req.Settings)
+		if loadErr != nil {
+			return daemon.SkillLoadResult{}, loadErr
+		}
+		catalog = append(catalog, entry)
+		byName[name] = entry.Skill
+		sidecarTools[name] = tools
+	}
+	result := l0.MatchSkills(catalog, req.Match, req.Settings)
+	matchedByName := make(map[string]l0.SkillMatch, len(result.Matched))
+	matchedIDs := make([]string, 0, len(result.Matched))
+	for _, match := range result.Matched {
+		matchedByName[match.SkillID] = match
+		matchedIDs = append(matchedIDs, match.SkillID)
+	}
+	skills, err := r.selectMatchedSkills(ctx, req, matchedIDs, matchedByName, byName)
+	if err != nil {
+		return daemon.SkillLoadResult{}, err
+	}
+	matchedTools := matchedSkillTools(catalog, sidecarTools, matchedByName)
+	return daemon.SkillLoadResult{Skills: skills, Match: &result, MatchedTools: matchedTools}, nil
+}
+
+func (r daemonPlanSkills) selectMatchedSkills(
+	ctx context.Context,
+	req daemon.SkillLoadRequest,
+	matchedIDs []string,
+	matchedByName map[string]l0.SkillMatch,
+	byName map[string]l0.SkillMatch,
 ) (*l0.SkillsContext, error) {
-	// Request pins come first, then Blueprint defaults. Phase 261 matches no skill by trigger (D-261-14).
-	selected := l0.MergePlanningSkills(requested, nil, defaults, nil)
+	selected := l0.MergePlanningSkills(req.Requested, matchedIDs, req.Defaults, nil)
 	if len(selected) == 0 {
 		//nolint:nilnil // no selected skills is a valid empty result.
 		return nil, nil
 	}
-	matched := &l0.SkillsContext{Matched: make([]l0.SkillMatch, 0, len(selected))}
+	skillsContext := &l0.SkillsContext{Matched: make([]l0.SkillMatch, 0, len(selected))}
 	for _, name := range selected {
-		raw, err := r.source.ReadSkillFile(ctx, name, platform.SkillFileName)
-		if err != nil {
-			return nil, err
+		if matched, ok := matchedByName[name]; ok {
+			skillsContext.Matched = append(skillsContext.Matched, matched)
+			continue
 		}
-		frontmatter, err := l1.DecodeSkillFile(raw)
-		if err != nil {
-			return nil, err
+		if loaded, ok := byName[name]; ok {
+			skillsContext.Matched = append(skillsContext.Matched, loaded)
+			continue
 		}
-		critical, err := r.skillCritical(ctx, name)
-		if err != nil {
-			return nil, err
+		pinned, loadErr := r.loadPinnedSkill(ctx, name)
+		if loadErr != nil {
+			return nil, loadErr
 		}
-		matched.Matched = append(matched.Matched, l0.SkillMatch{
-			Name: name, Description: frontmatter.Description, Content: string(raw), Critical: critical,
-			SourcePath: path.Join(attemptSkillsAsset, name, platform.SkillFileName),
-		})
+		skillsContext.Matched = append(skillsContext.Matched, pinned)
 	}
-	matched.TotalAvailable = int64(len(matched.Matched))
-	return matched, nil
+	skillsContext.TotalAvailable = int64(len(skillsContext.Matched))
+	return skillsContext, nil
 }
 
-// skillCritical reads the optional exaix.yaml sidecar of one skill. A missing sidecar means not critical, and a
-// sidecar that does not decode refuses the load like an invalid SKILL.md.
-func (r daemonPlanSkills) skillCritical(ctx context.Context, name string) (bool, error) {
+func matchedSkillTools(
+	catalog []l0.SkillTriggerEntry, sidecarTools map[string][]string,
+	matchedByName map[string]l0.SkillMatch,
+) [][]string {
+	matchedTools := make([][]string, 0, len(matchedByName))
+	for _, entry := range catalog {
+		if _, matched := matchedByName[entry.Name]; !matched {
+			continue
+		}
+		tools := slices.Clone(sidecarTools[entry.Name])
+		if tools == nil {
+			tools = []string{}
+		}
+		matchedTools = append(matchedTools, tools)
+	}
+	return matchedTools
+}
+
+func (r daemonPlanSkills) catalogEntry(
+	ctx context.Context, name string, settings schemas.SkillsConfig,
+) (l0.SkillTriggerEntry, []string, error) {
+	raw, err := r.source.ReadSkillFile(ctx, name, platform.SkillFileName)
+	if err != nil {
+		return l0.SkillTriggerEntry{}, nil, err
+	}
+	frontmatter, err := l1.DecodeSkillFile(raw)
+	if err != nil {
+		return l0.SkillTriggerEntry{}, nil, err
+	}
+	sidecar, hasSidecar, err := r.skillSidecar(ctx, name)
+	if err != nil {
+		return l0.SkillTriggerEntry{}, nil, err
+	}
+	var triggers schemas.SkillTriggers
+	source := schemas.SkillTriggersSourceDescription
+	if hasSidecar && sidecar.Triggers.IsSet() {
+		triggers = sidecar.Triggers.Value
+		source = schemas.SkillTriggersSourceAuthored
+	} else {
+		triggers.Keywords = schemas.Set(l0.FallbackSkillKeywords(name, frontmatter.Description, settings))
+	}
+	tools := sidecarSkillTools(sidecar, hasSidecar)
+	title := name
+	if hasSidecar && sidecar.Title.IsSet() {
+		title = sidecar.Title.Value
+	}
+	critical := hasSidecar && sidecar.Critical.IsSet() && sidecar.Critical.Value
+	var tags []string
+	if triggers.Tags.IsSet() {
+		tags = slices.Clone(triggers.Tags.Value)
+	}
+	skill := l0.SkillMatch{
+		SkillID: name, Name: title, Description: frontmatter.Description,
+		Content: skillBody(raw), Critical: critical, Tags: tags,
+		SourcePath: path.Join(attemptSkillsAsset, name, platform.SkillFileName),
+	}
+	return l0.SkillTriggerEntry{
+		Name: name, Triggers: triggers, Tools: tools, Source: source, Skill: skill,
+	}, tools, nil
+}
+
+func sidecarSkillTools(sidecar schemas.SkillSidecar, hasSidecar bool) []string {
+	if !hasSidecar || !sidecar.Tools.IsSet() || len(sidecar.Tools.Value) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(sidecar.Tools.Value))
+	for _, name := range sidecar.Tools.Value {
+		out = append(out, string(name))
+	}
+	return out
+}
+
+// skillSidecar reads the optional exaix.yaml sidecar. A missing sidecar is absent; an invalid sidecar is an error.
+func (r daemonPlanSkills) skillSidecar(
+	ctx context.Context, name string,
+) (schemas.SkillSidecar, bool, error) {
 	raw, err := r.source.ReadSkillFile(ctx, name, platform.SkillSidecarFileName)
 	readErr, isRead := errors.AsType[*platform.FileReadError](err)
 	if isRead && readErr.Kind == platform.FileReadMissing {
-		return false, nil
+		return schemas.SkillSidecar{}, false, nil
 	}
 	if err != nil {
-		return false, err
+		return schemas.SkillSidecar{}, false, err
 	}
 	sidecar, err := l1.DecodeSkillSidecar(raw)
 	if err != nil {
-		return false, err
+		return schemas.SkillSidecar{}, false, err
 	}
-	return sidecar.Critical.IsSet() && sidecar.Critical.Value, nil
+	return sidecar, true, nil
+}
+
+func skillBody(raw []byte) string {
+	text := string(raw)
+	if !strings.HasPrefix(text, "---\n") {
+		return text
+	}
+	_, body, found := strings.Cut(text[len("---\n"):], "\n---\n")
+	if !found {
+		return text
+	}
+	return strings.TrimSpace(body)
 }
 
 // planningPromptSettings resolves the prompt-budget policy of the startup config and the planning tokenizer.

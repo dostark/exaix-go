@@ -33,6 +33,8 @@ const (
 	RecordRunParked = "run.parked"
 	// RecordRunFailed is the log record of one failed run.
 	RecordRunFailed = "run.failed"
+	// EventSkillsMatchCompleted is the kept action of one skill trigger matcher run.
+	EventSkillsMatchCompleted = "skills.match_completed"
 	// DefaultMaxPlanValidationRetries bounds the plan-validation retries after the first reply.
 	DefaultMaxPlanValidationRetries = 2
 	fieldPlanDigest                 = "plan_digest"
@@ -118,9 +120,23 @@ type TokenSummaryReader interface {
 	RunTokenSummary(ctx context.Context, traceID string) (*l0.PlanTokenSummary, error)
 }
 
+// SkillLoadRequest carries the trusted inputs of one skill catalog load.
+type SkillLoadRequest struct {
+	Requested, Defaults []string
+	Match               l0.SkillMatchRequest
+	Settings            schemas.SkillsConfig
+}
+
+// SkillLoadResult carries the loaded skills, the matcher result and the matched skills' sidecar tools.
+type SkillLoadResult struct {
+	Skills       *l0.SkillsContext
+	Match        *l0.SkillMatchResult
+	MatchedTools [][]string
+}
+
 // SkillCatalogReader loads the requested and default skills of one Blueprint.
 type SkillCatalogReader interface {
-	LoadSkills(ctx context.Context, requested, defaults []string) (*l0.SkillsContext, error)
+	LoadSkills(ctx context.Context, req SkillLoadRequest) (SkillLoadResult, error)
 }
 
 // PlanViewWriter stores the rendered plan view.
@@ -205,7 +221,10 @@ func (c *PlanContinuation) ContinueAdmitted(ctx context.Context, admitted Admitt
 		c.append(ctx, EventBlueprintNotFound, admitted, map[string]any{"role": run.Agent.Blueprint})
 		return c.failRun(ctx, admitted, "blueprint_not_found")
 	}
-	prompt, refusal := c.buildPrompt(ctx, request, run, loaded, parsed, planning.listing)
+	prompt, refusal := c.buildPrompt(ctx, snapshot, request, run, loaded, parsed, planning.listing)
+	if prompt.match != nil {
+		c.append(ctx, EventSkillsMatchCompleted, admitted, skillsMatchCompletedPayload(*prompt.match))
+	}
 	if refusal != "" {
 		return c.failRun(ctx, admitted, refusal)
 	}
@@ -643,23 +662,32 @@ func (c *PlanContinuation) runEnrichment(ctx context.Context, runID leaf.RunID) 
 
 // builtPrompt is one assembled planning prompt and the limits that every validation retry of it must fit.
 type builtPrompt struct {
-	text     string
-	feedback l0.PlanFeedbackLimits
-	budget   l0.PromptBudget
+	text         string
+	feedback     l0.PlanFeedbackLimits
+	budget       l0.PromptBudget
+	match        *l0.SkillMatchResult
+	matchedTools [][]string
 }
 
 // buildPrompt returns the assembled prompt, or the refusal reason when the skills cannot load
 // (skill_load_failed) or the prompt cannot fit its budget (prompt_budget_exceeded).
 func (c *PlanContinuation) buildPrompt(
-	ctx context.Context, request schemas.FactoryRequest, run schemas.Run,
+	ctx context.Context, snapshot PlanningConfigSnapshot, request schemas.FactoryRequest, run schemas.Run,
 	loaded l1.LoadedBlueprint, parsed l0.ParsedRequestFile, portalContext string,
 ) (prompt builtPrompt, refusal string) {
 	requested := requestedSkills(parsed.Frontmatter.Skills)
 	defaults := loaded.Frontmatter.DefaultSkills.Value
-	skills, err := c.cfg.Skills.LoadSkills(ctx, requested, defaults)
+	loadedSkills, err := c.cfg.Skills.LoadSkills(ctx, SkillLoadRequest{
+		Requested: requested, Defaults: defaults,
+		Match: l0.SkillMatchRequest{
+			Text: parsed.Body, Tags: l0.NormalizeFrontmatterList(parsed.Frontmatter.Tags),
+		},
+		Settings: snapshot.Config.Skills,
+	})
 	if err != nil {
 		return builtPrompt{}, reasonSkillLoadFailed
 	}
+	skills := loadedSkills.Skills
 	model := run.Agent.Model
 	if model == "" {
 		model = c.cfg.Model
@@ -671,7 +699,9 @@ func (c *PlanContinuation) buildPrompt(
 		BudgetPolicy: c.cfg.BudgetPolicy, Tokenizer: c.cfg.Tokenizer,
 	})
 	if err != nil {
-		return builtPrompt{}, reasonPromptBudgetExceeded
+		return builtPrompt{
+			match: loadedSkills.Match, matchedTools: loadedSkills.MatchedTools,
+		}, reasonPromptBudgetExceeded
 	}
 	c.cfg.Logger.Info(RecordPlanningPromptBudget, fieldRunID, string(run.RunID),
 		fieldIncluded, result.Included, fieldDropped, result.Dropped)
@@ -682,7 +712,30 @@ func (c *PlanContinuation) buildPrompt(
 	if l0.PromptBudgetEnforced(c.cfg.BudgetPolicy, false) {
 		feedback.MaxTokens = result.Budget.TotalBudgetTokens
 	}
-	return builtPrompt{text: result.Prompt, feedback: feedback, budget: result.Budget}, ""
+	return builtPrompt{
+		text: result.Prompt, feedback: feedback, budget: result.Budget,
+		match: loadedSkills.Match, matchedTools: loadedSkills.MatchedTools,
+	}, ""
+}
+
+func skillsMatchCompletedPayload(result l0.SkillMatchResult) map[string]any {
+	ids := make([]string, 0, len(result.Matched))
+	confidences := make(map[string]float64, len(result.Matched))
+	triggers := make(map[string]string, len(result.Matched))
+	for _, match := range result.Matched {
+		ids = append(ids, match.SkillID)
+		confidences[match.SkillID] = match.Confidence
+		triggers[match.SkillID] = result.TriggersSourceByName[match.SkillID]
+	}
+	return map[string]any{
+		"matched_skill_ids":       ids,
+		"matched_count":           len(result.Matched),
+		"confidence_by_name":      confidences,
+		"triggers_source_by_name": triggers,
+		"total_available":         result.TotalAvailable,
+		"max_per_request":         result.MaxPerRequest,
+		"budget_truncated":        result.BudgetTruncated,
+	}
 }
 
 // requestedSkills reads the request skill pins with the kept normalizer: a YAML list, one string, a comma list or a

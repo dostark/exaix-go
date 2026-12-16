@@ -51,20 +51,27 @@ const (
 // An empty reason marks a runnable case.
 func expectedClassification() map[string]Classification {
 	return map[string]Classification{
-		"code-analyst-smoke":         runnable(),
-		"default-smoke":              runnable(),
-		"dogfood-developer-smoke":    runnable(),
-		"performance-engineer-smoke": runnable(),
-		"product-manager-smoke":      runnable(),
-		"qa-engineer-smoke":          runnable(),
-		"quality-judge-smoke":        runnable(),
-		"research-synthesizer-smoke": runnable(),
-		"security-expert-smoke":      runnable(),
-		"senior-coder-smoke":         runnable(),
-		"software-architect-smoke":   runnable(),
-		"technical-writer-smoke":     runnable(),
-		"test-engineer-smoke":        runnable(),
-		"workspace-health-smoke":     runnable(),
+		"code-analyst-smoke":            runnable(),
+		"default-smoke":                 runnable(),
+		"dogfood-developer-smoke":       runnable(),
+		"performance-engineer-smoke":    runnable(),
+		"product-manager-smoke":         runnable(),
+		"qa-engineer-smoke":             runnable(),
+		"quality-judge-smoke":           runnable(),
+		"research-synthesizer-smoke":    runnable(),
+		"security-expert-smoke":         runnable(),
+		"senior-coder-smoke":            runnable(),
+		"software-architect-smoke":      runnable(),
+		"technical-writer-smoke":        runnable(),
+		"test-engineer-smoke":           runnable(),
+		"workspace-health-smoke":        runnable(),
+		"skill-engine-defaults-merge":   runnable(),
+		"skill-engine-trigger-matching": runnable(),
+		"skill-pin-batch-1":             runnable(),
+		"skill-pin-batch-2":             runnable(),
+		"skill-pin-batch-3":             runnable(),
+		"skill-pin-batch-4":             runnable(),
+		"skill-pin-batch-5":             runnable(),
 
 		"blueprint-authoring-delivery":         unavailable(ReasonRequiresDriver, ownerDriver),
 		"implementation-plan-delivery":         unavailable(ReasonRequiresDriver, ownerDriver),
@@ -75,17 +82,10 @@ func expectedClassification() map[string]Classification {
 		"skill-evaluation-evidence":            unavailable(ReasonRequiresDriver, ownerDriver),
 		"skill-revision-cutover":               unavailable(ReasonRequiresDriver, ownerDriver),
 
-		"foreign-skill-fallback":        unavailable(ReasonCapabilityUnported, ownerSkills),
-		"skill-engine-defaults-merge":   unavailable(ReasonCapabilityUnported, ownerSkills),
-		"skill-engine-trigger-matching": unavailable(ReasonCapabilityUnported, ownerSkills),
-		"skill-pin-batch-1":             unavailable(ReasonCapabilityUnported, ownerSkills),
-		"skill-pin-batch-2":             unavailable(ReasonCapabilityUnported, ownerSkills),
-		"skill-pin-batch-3":             unavailable(ReasonCapabilityUnported, ownerSkills),
-		"skill-pin-batch-4":             unavailable(ReasonCapabilityUnported, ownerSkills),
-		"skill-pin-batch-5":             unavailable(ReasonCapabilityUnported, ownerSkills),
-		"skill-review-approve":          unavailable(ReasonCapabilityUnported, ownerSkills),
-		"framework-smoke-validation":    unavailable(ReasonCapabilityUnported, ownerAnalyze),
-		"pr_review":                     unavailable(ReasonCapabilityUnported, ownerFlow),
+		"foreign-skill-fallback":     unavailable(ReasonCapabilityUnported, ownerSkills),
+		"skill-review-approve":       unavailable(ReasonCapabilityUnported, ownerSkills),
+		"framework-smoke-validation": unavailable(ReasonCapabilityUnported, ownerAnalyze),
+		"pr_review":                  unavailable(ReasonCapabilityUnported, ownerFlow),
 	}
 }
 
@@ -223,5 +223,22 @@ func TestLiveOnlyJudgeDoesNotExcludeMockCell(t *testing.T) {
 	got := ClassifyScenario(scenario, scenario.Matrix.Cells[live], nil)
 	if got.Verdict != VerdictUnavailable || got.Reason != ReasonJudgeUnsupported {
 		t.Fatalf("live cell = %+v, want unavailable judge_unsupported", got)
+	}
+}
+
+func TestCatalogRunsSkillEventScenarios(t *testing.T) {
+	cases := readReference[smokeFixture](t, "ci_smoke_cases.json")
+	for _, id := range []string{
+		"skill-engine-defaults-merge", "skill-engine-trigger-matching",
+		"skill-pin-batch-1", "skill-pin-batch-2", "skill-pin-batch-3", "skill-pin-batch-4", "skill-pin-batch-5",
+	} {
+		index := slices.IndexFunc(cases.Cases, func(entry smokeCase) bool { return entry.ID == id })
+		if index < 0 {
+			t.Fatalf("%s is not recorded", id)
+		}
+		_, got := classifyRecorded(t, cases.Cases[index])
+		if got.Verdict == VerdictUnavailable && got.Reason == ReasonCapabilityUnported {
+			t.Fatalf("%s is still capability_unported: %+v", id, got)
+		}
 	}
 }

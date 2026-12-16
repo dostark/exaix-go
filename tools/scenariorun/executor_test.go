@@ -309,7 +309,11 @@ func TestRunnableCasesUseSupportedStepFields(t *testing.T) {
 		if !classification.Runnable {
 			continue
 		}
-		for _, step := range StepsForCell(scenario.Steps, scenario.Matrix.Cells[recorded.ActiveCells[0].Index]) {
+		var cell MatrixCell
+		if scenario.Matrix != nil && len(recorded.ActiveCells) > 0 {
+			cell = scenario.Matrix.Cells[recorded.ActiveCells[0].Index]
+		}
+		for _, step := range StepsForCell(scenario.Steps, cell) {
 			if field := unsupportedStepField(step); field != "" {
 				t.Errorf("%s step %s: unsupported field %s", recorded.ID, step.ID, field)
 			}

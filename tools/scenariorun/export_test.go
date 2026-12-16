@@ -190,7 +190,7 @@ func checkExportedCase(t *testing.T, recorded smokeCase, exported ExportCase, di
 		t.Errorf("%s: the exported YAML digest differs from the recorded digest", recorded.ID)
 	}
 	paths := []string{scenario.RequestFixture}
-	if exported.Verdict == VerdictPass {
+	if exported.Verdict == VerdictPass && scenario.Matrix != nil && len(recorded.ActiveCells) > 0 {
 		paths = append(paths, scenario.Matrix.Cells[recorded.ActiveCells[0].Index].Config)
 	}
 	for _, path := range paths {

@@ -49,6 +49,34 @@
       "verdict": "pass"
     },
     {
+      "id": "skill-engine-defaults-merge",
+      "verdict": "pass"
+    },
+    {
+      "id": "skill-engine-trigger-matching",
+      "verdict": "pass"
+    },
+    {
+      "id": "skill-pin-batch-1",
+      "verdict": "pass"
+    },
+    {
+      "id": "skill-pin-batch-2",
+      "verdict": "pass"
+    },
+    {
+      "id": "skill-pin-batch-3",
+      "verdict": "pass"
+    },
+    {
+      "id": "skill-pin-batch-4",
+      "verdict": "pass"
+    },
+    {
+      "id": "skill-pin-batch-5",
+      "verdict": "pass"
+    },
+    {
       "id": "software-architect-smoke",
       "verdict": "pass"
     },

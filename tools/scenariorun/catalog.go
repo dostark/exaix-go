@@ -42,10 +42,8 @@ const (
 	autoMode           = "auto"
 	denoCommand        = "deno"
 	skillCommand       = "skill"
-	skillEventPrefix   = "skills."
 	analyzeFlag        = "--analyze"
 	flowFlag           = "--flow"
-	eventFlag          = "--event"
 	frontmatterFence   = "---"
 	flowFrontmatterKey = "flow:"
 )
@@ -187,18 +185,12 @@ func unportedOwner(scenario ScenarioFile, steps []ScenarioStep, fixtureRaw []byt
 	return "", false
 }
 
-func isSkillEvent(action string) bool { return strings.HasPrefix(action, skillEventPrefix) }
-
 func stepOwner(step ScenarioStep) string {
-	if isSkillEvent(step.ActionType) ||
-		slices.ContainsFunc(step.ActionTypes, isSkillEvent) {
-		return ownerSkillsPhase
-	}
 	if step.Type != StepExactl {
 		return ""
 	}
 	switch {
-	case step.Command == skillCommand, waitsForSkillEvent(step.Args):
+	case step.Command == skillCommand:
 		return ownerSkillsPhase
 	case step.Command == exactlRequestCommand && slices.Contains(step.Args, analyzeFlag):
 		return ownerAnalysisPhase
@@ -206,11 +198,6 @@ func stepOwner(step ScenarioStep) string {
 		return ownerFlowPhase
 	}
 	return ""
-}
-
-func waitsForSkillEvent(args []string) bool {
-	index := slices.Index(args, eventFlag)
-	return index >= 0 && index+1 < len(args) && strings.HasPrefix(args[index+1], skillEventPrefix)
 }
 
 // fixtureNamesFlow reports whether the request fixture frontmatter names a flow.

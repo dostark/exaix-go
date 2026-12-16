@@ -833,3 +833,72 @@ func TestSessionAbortsAtAttemptDeadline(t *testing.T) {
 		t.Fatalf("aborted payload = %+v, want deadline_exceeded", aborted)
 	}
 }
+
+type productionMatcherSkills struct {
+	loadedSkill l0.SkillMatch
+	tools       []string
+}
+
+func (s productionMatcherSkills) LoadSkills(
+	_ context.Context, req daemon.SkillLoadRequest,
+) (daemon.SkillLoadResult, error) {
+	catalog := []l0.SkillTriggerEntry{{
+		Name: "narrow-skill",
+		Triggers: schemas.SkillTriggers{
+			Keywords: schemas.Set([]string{"narrow"}),
+		},
+		Tools:  slices.Clone(s.tools),
+		Source: schemas.SkillTriggersSourceAuthored,
+		Skill:  s.loadedSkill,
+	}}
+	result := l0.MatchSkills(catalog, req.Match, req.Settings)
+	matchedTools := make([][]string, 0, len(result.Matched))
+	if len(result.Matched) > 0 {
+		matchedTools = append(matchedTools, slices.Clone(s.tools))
+	}
+	var skills *l0.SkillsContext
+	if len(result.Matched) > 0 {
+		skills = &l0.SkillsContext{Matched: result.Matched, TotalAvailable: int64(len(result.Matched))}
+	}
+	return daemon.SkillLoadResult{Skills: skills, Match: &result, MatchedTools: matchedTools}, nil
+}
+
+func TestOfferNarrowsByMatchedSkillTools(t *testing.T) {
+	settings := schemas.SkillsConfig{
+		MaxPerRequest: 5, MatchThreshold: 0.3, KeywordMatchSaturation: 2, ContextBudgetChars: 32000,
+		FallbackMinWordChars: 4, FallbackMaxKeywords: 32,
+	}
+	attempts := &specRecordingAttempts{replies: []daemon.PlanAttemptResult{completedReply(validPlanReply)}}
+	loader := productionMatcherSkills{
+		loadedSkill: l0.SkillMatch{
+			SkillID: "narrow-skill", Name: "narrow-skill", Description: "Narrows tools", Content: "Use narrow tools.",
+		},
+		tools: []string{"list_directory", "search_text"},
+	}
+	h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+		portal := newToolsPortal()
+		configureEngagedTools(cfg, portal, portal, portal)
+		cfg.ConfigSource = toolsConfigSourceWithSkills(true, defaultToolsPortals(), settings)
+		cfg.Skills = loader
+		cfg.Attempts = attempts
+	})
+	raw := "---\ntrace_id: " + planningTraceID + "\nagent_role: coder\nportal: docs\n---\n\nnarrow task\n"
+	if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, raw)); err != nil {
+		t.Fatal(err)
+	}
+	rows := skillMatchRows(t, h.journal)
+	if len(rows) != 1 {
+		t.Fatalf("skills.match_completed rows = %d, want 1", len(rows))
+	}
+	specs, _ := attempts.recorded()
+	if len(specs) != 1 || specs[0].PlanningTools == nil {
+		t.Fatalf("specs = %+v, want one engaged attempt", specs)
+	}
+	offered := make([]string, 0, len(specs[0].PlanningTools.Loop.Offered))
+	for _, tool := range specs[0].PlanningTools.Loop.Offered {
+		offered = append(offered, tool.Name)
+	}
+	if !slices.Equal(offered, []string{"list_directory", "search_text"}) {
+		t.Fatalf("offered = %v, want the matched skill tools in catalog order", offered)
+	}
+}
