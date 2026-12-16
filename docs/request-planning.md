@@ -227,7 +227,28 @@ exactl log list --db .exa/journal.db --filter dynamic_tool_call -o json
 
 The planner trace also records `planning.tools.unported` with the granted catalog tools that were
 withheld, and `planning.tools.completed` with the final `rounds`, `toolCalls`, `stopReason`,
-`promptTokens` and `completionTokens` when the loop ends.
+`promptTokens` and `completionTokens` when the loop ends. Calls that change a tool alias journal
+`tool.alias.rewritten`; calls refused by daemon confinement or by the broker journal
+`security.path_access_denied` with `tool`, `params` and `error`. When the loop ends with
+`empty_final`, the session makes one Phase 261 single call with the base prompt and returns that
+reply instead. The fallback carries no tool results, and a revoked binding, paid-cap refusal or
+access-policy refusal parks the run instead of falling back.
+
+### Planning tool skip reasons
+
+A skipped gate journals `planning.tools.skipped` with one of these reasons. Checks 1–4 run
+before `planContext`; checks 5–7 run after `buildPrompt`. `tools_enabled = false` or
+`max_tool_rounds <= 1` skips without a row. Every skip continues on the Phase 261 single-call
+path, which applies its own binding and destination checks to the base prompt.
+
+| Reason | Gate check | Setting or action that changes it |
+| --- | --- | --- |
+| `provider_unsupported` | 2: route replay capability | Select the `mock` grouped-round route or the `openai-chat` native-conversation route. |
+| `no_portal` | 3: request portal | Add `portal: <alias>` to the request and configure a matching `[[portals]]` entry. |
+| `portal_read_denied` | 4: run binding and portal read authority | Activate the portal and obtain a live binding; allow the agent role in portal `agents_allowed` (or `"*"`) and include `read` in `operations`. A missing or revoked binding still parks the run in `planContext`. |
+| `guardrail_unported` | 5: guardrail | Remove `[guardrail]` or set `enabled = false`. An enabled guardrail keeps tool results away from the model until a guardrail port exists. |
+| `no_granted_tools` | 6: effective offer | Declare at least one ported read-only tool (`read_file`, `list_directory`, `search_files`, `search_text`) in Blueprint `permitted_tools`, or remove a matched skill's narrowing `tools` list. |
+| `classification_exceeds_destination` | 7: remote destination ceiling | Register the route origin in `[[security.egress.destinations]]` with `purposes = ["generation"]`, a matching `system.allow_net` entry, and `max_classification = "restricted"`; or use a local or mock route. |
 
 ### Provider capabilities for tool rounds
 

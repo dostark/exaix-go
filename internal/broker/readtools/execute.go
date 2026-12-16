@@ -12,7 +12,7 @@ import (
 
 const (
 	// PathDeniedMessage is the kept generic path-denial result.
-	PathDeniedMessage = "Access denied: path is outside allowed roots"
+	PathDeniedMessage = l0.PathAccessDeniedMessage
 	// DeadlineExceededMessage is the bounded refusal of a tool call over its deadline.
 	DeadlineExceededMessage = "deadline_exceeded"
 

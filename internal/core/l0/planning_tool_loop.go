@@ -271,6 +271,9 @@ type assistantReplayWire struct {
 	ToolCalls        json.RawMessage   `json:"toolCalls"`
 }
 
+// PathAccessDeniedMessage is the kept refusal text for a broker path denial.
+const PathAccessDeniedMessage = "Access denied: path is outside allowed roots"
+
 // PlanningToolLoop is the pure grouped-round planning tool loop state machine.
 type PlanningToolLoop struct {
 	cfg              PlanningLoopConfig
@@ -742,7 +745,7 @@ func (l *PlanningToolLoop) processCall(
 	enriched := enrichPortalPathParam(canonical.Name, canonical.Params, l.cfg.PortalAlias)
 	relative, denied := CheckToolConfinement(canonical.Name, enriched, l.cfg.PortalAlias)
 	if denied != "" {
-		event, err := pathAccessDeniedEvent(canonical.Name, enriched, denied)
+		event, err := PathAccessDeniedEvent(canonical.Name, enriched, denied)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -844,7 +847,8 @@ func aliasRewriteEvent(
 	return PlanningLoopEvent{Type: eventToolAliasRewritten, Target: canonical.Name, Payload: payload}, nil
 }
 
-func pathAccessDeniedEvent(tool string, params ToolParams, message string) (PlanningLoopEvent, error) {
+// PathAccessDeniedEvent builds the kept security.path_access_denied event for a refused tool call.
+func PathAccessDeniedEvent(tool string, params ToolParams, message string) (PlanningLoopEvent, error) {
 	payload, err := json.Marshal(pathAccessDeniedPayload{Tool: tool, Params: params, Error: message})
 	if err != nil {
 		return PlanningLoopEvent{}, err

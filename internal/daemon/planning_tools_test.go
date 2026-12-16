@@ -1125,3 +1125,257 @@ func TestPaidRoundRefusedBeforeTransport(t *testing.T) {
 		}
 	})
 }
+
+//nolint:gocognit,gocyclo // The denial test checks alias, confinement and broker rows together.
+func TestSessionJournalsAliasAndDenials(t *testing.T) {
+	journal := &toolsTestJournal{}
+	aliasInput := toolParams(t, `{"file_path":"README.md"}`)
+	calls := []l0.ProviderToolCall{
+		{
+			ID: "alias-1", Name: "read", Input: aliasInput,
+			RawArguments: `{"file_path":"README.md"}`,
+		},
+		{
+			ID: "confined-1", Name: "read_file", Input: toolParams(t, `{"path":"../secret.txt"}`),
+			RawArguments: `{"path":"../secret.txt"}`,
+		},
+		{
+			ID: "broker-1", Name: "read_file", Input: toolParams(t, `{"path":"README.md"}`),
+			RawArguments: `{"path":"README.md"}`,
+		},
+	}
+	broker := &scriptedRoundBroker{
+		journal: journal,
+		replies: []l0.ProviderRoundResponse{
+			toolRoundReply(t, calls...), finalRoundReply(toolsTestPlan),
+		},
+	}
+	brokerDenied := l0.PathAccessDeniedMessage
+	portal := &fakePortalReader{results: []l0.ToolCallResult{
+		{ID: "alias-1", Success: true, Data: json.RawMessage(`{"content":"alpha"}`)},
+		{ID: "broker-1", Success: false, Error: &brokerDenied},
+	}}
+	session := toolsSession(t, broker, portal, journal, &sequenceBindingChecker{})
+	response, err := session.Run(t.Context(), "attempt-1")
+	if err != nil {
+		t.Fatalf("session run: %v", err)
+	}
+	if response.Content != toolsTestPlan {
+		t.Fatalf("final content = %q", response.Content)
+	}
+	var aliasRows, deniedRows []map[string]any
+	for _, batch := range journal.batches {
+		for _, input := range batch {
+			var payload map[string]any
+			switch input.ActionType {
+			case "tool.alias.rewritten":
+				if err := json.Unmarshal(input.Payload, &payload); err != nil {
+					t.Fatal(err)
+				}
+				aliasRows = append(aliasRows, payload)
+			case "security.path_access_denied":
+				if err := json.Unmarshal(input.Payload, &payload); err != nil {
+					t.Fatal(err)
+				}
+				deniedRows = append(deniedRows, payload)
+			}
+		}
+	}
+	if len(aliasRows) != 1 || aliasRows[0]["requestedName"] != "read" ||
+		aliasRows[0]["canonicalName"] != "read_file" ||
+		aliasRows[0]["entryPoint"] != string(leaf.ToolCallEntryPointPlanningLoop) {
+		t.Fatalf("alias rewrite rows = %+v", aliasRows)
+	}
+	if len(deniedRows) != 2 {
+		t.Fatalf("path denied rows = %d, want 2: %+v", len(deniedRows), deniedRows)
+	}
+	deniedMessages := map[string]bool{}
+	for _, row := range deniedRows {
+		if row["tool"] != string(leaf.ToolReadFile) {
+			t.Fatalf("denied row tool = %v", row)
+		}
+		message, _ := row["error"].(string)
+		deniedMessages[message] = true
+	}
+	if !deniedMessages["Access denied: path is outside the request portal"] ||
+		!deniedMessages[l0.PathAccessDeniedMessage] {
+		t.Fatalf("denied messages = %v", deniedMessages)
+	}
+	if portal.count() != 1 {
+		t.Fatalf("portal reads = %d, want 1", portal.count())
+	}
+	if got := journal.countAction("dynamic_tool_call"); got != 3 {
+		t.Fatalf("dynamic tool rows = %d, want 3", got)
+	}
+}
+
+type emptyFinalFallbackProvider struct {
+	completion    daemon.ProviderBroker
+	replies       []l0.ProviderRoundResponse
+	roundCalls    []daemon.AdmittedRound
+	completeCalls []daemon.AdmittedCompletion
+}
+
+func (p *emptyFinalFallbackProvider) Complete(
+	ctx context.Context, call daemon.AdmittedCompletion,
+) (attempt.ProviderCompletion, error) {
+	p.completeCalls = append(p.completeCalls, call)
+	return p.completion.Complete(ctx, call)
+}
+
+func (p *emptyFinalFallbackProvider) CompleteRound(
+	_ context.Context, call daemon.AdmittedRound,
+) (l0.ProviderRoundResponse, error) {
+	p.roundCalls = append(p.roundCalls, call)
+	if len(p.replies) == 0 {
+		return l0.ProviderRoundResponse{}, errors.New("no empty reply")
+	}
+	reply := p.replies[0]
+	p.replies = p.replies[1:]
+	return reply, nil
+}
+
+//nolint:gocyclo // The fallback test checks session rounds, the single-call payload and journal rows in one flow.
+func TestEmptyFinalFallsBackToSingleCall(t *testing.T) {
+	providerJournal := &providerTestJournal{}
+	sender := &fakeProviderSender{onSend: func(
+		context.Context, brokerpkg.EgressPermit,
+	) (daemon.ProviderHTTPResult, error) {
+		return daemon.ProviderHTTPResult{
+			StatusCode: 200,
+			Result: l0.CompatibleChatResult{
+				Model: "compat-fixture-v1", Content: validPlanReply,
+				FinishReason: leaf.ProviderFinishStop,
+				Usage: l0.CompatibleChatUsage{
+					PromptTokens: 10, CompletionTokens: 4, TotalTokens: 14,
+				},
+			},
+		}, nil
+	}}
+	providerCfg := validProviderConfig(providerJournal, sender, &logBuffer{})
+	providerCfg.Config.Security.Egress.Destinations[0].MaxClassification = leaf.DataClassificationRestricted
+	realBroker := admittedProvider(t, providerCfg)
+	wrapper := &emptyFinalFallbackProvider{
+		completion: realBroker,
+		replies: []l0.ProviderRoundResponse{
+			{Model: "mock:test", FinishReason: leaf.ProviderFinishStop},
+			{Model: "mock:test", FinishReason: leaf.ProviderFinishStop},
+		},
+	}
+	sessionJournal := &toolsTestJournal{}
+	nextID := 0
+	loop := testLoopConfig(t)
+	session, err := daemon.NewPlanningToolSession(daemon.PlanningToolSessionConfig{
+		AttemptID: "attempt-1", TraceID: toolsTestTraceID, Role: "coder",
+		Binding: daemon.PortalBinding{Alias: "docs", Generation: 1, GrantID: "grant-1"},
+		Loop:    loop, Classification: leaf.DataClassificationRestricted,
+		ConfigSource:   testConfigSource([]schemas.PortalPermissions{{Alias: "docs"}}),
+		BindingChecker: &sequenceBindingChecker{}, Provider: wrapper,
+		Portal: &fakePortalReader{}, Journal: sessionJournal,
+		Clock: func() time.Time { return time.Unix(10, 0).UTC() },
+		NewID: func() (string, error) {
+			nextID++
+			return fmt.Sprintf("row-%d", nextID), nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := session.Run(t.Context(), "attempt-1")
+	if err != nil {
+		t.Fatalf("session run: %v", err)
+	}
+	if response.Content != validPlanReply {
+		t.Fatalf("fallback content = %q, want plan", response.Content)
+	}
+	if len(wrapper.roundCalls) != 2 || len(wrapper.completeCalls) != 1 {
+		t.Fatalf("round calls = %d, complete calls = %d", len(wrapper.roundCalls), len(wrapper.completeCalls))
+	}
+	fallback := wrapper.completeCalls[0]
+	if fallback.Prompt != loop.BasePrompt || fallback.Task != daemon.AttemptTaskPlan ||
+		fallback.Mode != attempt.WorkerModeSandboxed ||
+		fallback.Classification != leaf.DataClassificationRestricted {
+		t.Fatalf("fallback admission = %+v", fallback)
+	}
+	route, err := l0.ResolveCompatibleRoute(providerCfg.Config.AI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected, err := l0.BuildCompatiblePlanningRequest(route, loop.BasePrompt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sender.count() != 1 {
+		t.Fatalf("fallback sends = %d, want 1", sender.count())
+	}
+	permit := sender.permits[0]
+	if !strings.EqualFold(string(permit.BodySHA256()), string(expected.SHA256)) ||
+		string(permit.Body()) != string(expected.Body) {
+		t.Fatalf("fallback payload = %s / %s, want base prompt body %s / %s",
+			permit.Body(), permit.BodySHA256(), expected.Body, expected.SHA256)
+	}
+	if strings.Contains(string(permit.Body()), "README") {
+		t.Fatalf("fallback carried tool data: %s", permit.Body())
+	}
+	completed := sessionJournal.payloadFor(t, daemon.EventPlanningToolLoopCompleted)
+	if completed["stopReason"] != string(leaf.PlanningToolLoopStopReasonEmptyFinal) {
+		t.Fatalf("completed payload = %+v, want empty_final", completed)
+	}
+}
+
+func TestConcurrentEngagedPlansKeepSeparateSessions(t *testing.T) {
+	type runOutcome struct {
+		index    int
+		response l0.ProviderRoundResponse
+		err      error
+		journal  *toolsTestJournal
+	}
+	outcomes := make(chan runOutcome, 2)
+	var wg sync.WaitGroup
+	for index := range 2 {
+		wg.Go(func() {
+			journal := &toolsTestJournal{}
+			content := fmt.Sprintf("plan-%d", index+1)
+			call := l0.ProviderToolCall{
+				ID: fmt.Sprintf("call-%d", index+1), Name: string(leaf.ToolReadFile),
+				Input:        toolParams(t, `{"path":"README.md"}`),
+				RawArguments: `{"path":"README.md"}`,
+			}
+			broker := &scriptedRoundBroker{
+				journal: journal,
+				replies: []l0.ProviderRoundResponse{
+					toolRoundReply(t, call), finalRoundReply(content),
+				},
+			}
+			portal := &fakePortalReader{results: []l0.ToolCallResult{{
+				ID: call.ID, Success: true,
+				Data: json.RawMessage(fmt.Sprintf(`{"content":"portal-%d"}`, index+1)),
+			}}}
+			session := toolsSession(t, broker, portal, journal, &sequenceBindingChecker{})
+			response, err := session.Run(t.Context(), fmt.Sprintf("attempt-%d", index+1))
+			outcomes <- runOutcome{index: index, response: response, err: err, journal: journal}
+		})
+	}
+	wg.Wait()
+	close(outcomes)
+	seenContent := map[string]bool{}
+	for outcome := range outcomes {
+		if outcome.err != nil {
+			t.Fatalf("session %d: %v", outcome.index, outcome.err)
+		}
+		want := fmt.Sprintf("plan-%d", outcome.index+1)
+		if outcome.response.Content != want {
+			t.Fatalf("session %d content = %q, want %q", outcome.index, outcome.response.Content, want)
+		}
+		seenContent[outcome.response.Content] = true
+		if got := outcome.journal.countAction("dynamic_tool_call"); got != 1 {
+			t.Fatalf("session %d dynamic rows = %d, want 1", outcome.index, got)
+		}
+		if got := outcome.journal.countAction(daemon.EventPlanningToolLoopCompleted); got != 1 {
+			t.Fatalf("session %d completed rows = %d, want 1", outcome.index, got)
+		}
+	}
+	if len(seenContent) != 2 {
+		t.Fatalf("session results = %v, want two distinct results", seenContent)
+	}
+}

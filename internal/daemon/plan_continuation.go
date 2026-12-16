@@ -238,7 +238,7 @@ func (c *PlanContinuation) ContinueAdmitted(ctx context.Context, admitted Admitt
 		return c.failRun(ctx, admitted, refusal)
 	}
 	toolsSpec := c.engagedPlanningTools(ctx, admitted, gate, run, loaded, prompt, &planning)
-	outcome, err := c.planWithRetries(ctx, admitted, run, prompt, planning, toolsSpec)
+	outcome, err := c.planWithRetries(ctx, admitted, run, snapshot, prompt, planning, toolsSpec)
 	if err != nil {
 		return err
 	}
@@ -348,8 +348,8 @@ type planOutcome struct {
 // planWithRetries parses replies up to DefaultMaxPlanValidationRetries times after the first reply.
 // A terminal failure or park already committed the run state and returns a zero outcome with no error.
 func (c *PlanContinuation) planWithRetries(
-	ctx context.Context, admitted AdmittedIngress, run schemas.Run, base builtPrompt,
-	planning planContextOutcome, toolsSpec *PlanningToolsSpec,
+	ctx context.Context, admitted AdmittedIngress, run schemas.Run, snapshot PlanningConfigSnapshot,
+	base builtPrompt, planning planContextOutcome, toolsSpec *PlanningToolsSpec,
 ) (planOutcome, error) {
 	classification := planning.classification
 	prompt := base.text
@@ -374,7 +374,7 @@ func (c *PlanContinuation) planWithRetries(
 		if !ok {
 			return planOutcome{}, c.failRun(ctx, admitted, "plan_validation_failed")
 		}
-		next, stopped, stopErr := c.prepareRetry(ctx, admitted, run, planning, toolsSpec, retryInput{
+		next, stopped, stopErr := c.prepareRetry(ctx, admitted, run, snapshot, planning, toolsSpec, retryInput{
 			base: base, message: validationErr.Message, rejected: outcome.envelope.Content,
 			attempt: attempt, retries: retries,
 		})
@@ -403,8 +403,8 @@ type preparedRetry struct {
 }
 
 func (c *PlanContinuation) prepareRetry(
-	ctx context.Context, admitted AdmittedIngress, run schemas.Run, planning planContextOutcome,
-	toolsSpec *PlanningToolsSpec, in retryInput,
+	ctx context.Context, admitted AdmittedIngress, run schemas.Run, snapshot PlanningConfigSnapshot,
+	planning planContextOutcome, toolsSpec *PlanningToolsSpec, in retryInput,
 ) (preparedRetry, bool, error) {
 	if in.retries >= DefaultMaxPlanValidationRetries {
 		return preparedRetry{}, true,
@@ -414,7 +414,11 @@ func (c *PlanContinuation) prepareRetry(
 		return preparedRetry{}, true, c.parkStaleBinding(ctx, admitted, refusal)
 	}
 	if toolsSpec != nil {
-		if refusal := c.retryGateRefusal(ctx, run, toolsSpec); refusal != "" {
+		if skip, denied := c.remoteDestinationSkip(snapshot); denied {
+			return preparedRetry{}, true,
+				c.parkRun(ctx, admitted, string(skip), leaf.EscalationKindAccessDenied)
+		}
+		if refusal := c.retryGateRefusal(ctx, snapshot, run, toolsSpec); refusal != "" {
 			return preparedRetry{}, true, c.parkStaleBinding(ctx, admitted, refusal)
 		}
 	}
@@ -475,7 +479,8 @@ func planningParkKind(reason string) (leaf.EscalationKind, bool) {
 	switch reason {
 	case leaf.CostBudgetReasonExceeded, leaf.CostBudgetReasonPricingUnavailable:
 		return leaf.EscalationKindBudgetExceeded, true
-	case string(leaf.ProviderDestinationUnregistered), string(leaf.ProviderClassificationDenied),
+	case string(leaf.ProviderDestinationUnregistered), string(leaf.ProviderNetPermissionDenied),
+		string(leaf.ProviderPurposeNotAllowed), string(leaf.ProviderClassificationDenied),
 		reasonPortalBindingMissing, "portal_binding_stale":
 		return leaf.EscalationKindAccessDenied, true
 	default:

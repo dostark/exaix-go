@@ -231,10 +231,7 @@ func (s *planningToolSession) nextRound(
 		return planningStepResult{pending: nextPending}, failure
 	}
 	if step.Done {
-		if completeErr := s.complete(ctx, loop, nextPending, step.StopReason); completeErr != nil {
-			return planningStepResult{}, completeErr
-		}
-		return planningStepResult{final: step.Final, done: true}, nil
+		return s.finishRound(ctx, loop, attemptID, nextPending, step)
 	}
 	if len(step.Dispatch) == 0 {
 		return planningStepResult{pending: nextPending}, nil
@@ -256,6 +253,19 @@ func (s *planningToolSession) prepareRound(
 	return s.refreshRoundPolicy(loop, snapshot)
 }
 
+func (s *planningToolSession) finishRound(
+	ctx context.Context, loop *l0.PlanningToolLoop, attemptID string,
+	pending []l1.JournalInput, step l0.RoundStep,
+) (planningStepResult, *planningSessionError) {
+	if completeErr := s.complete(ctx, loop, pending, step.StopReason); completeErr != nil {
+		return planningStepResult{}, completeErr
+	}
+	if step.StopReason == leaf.PlanningToolLoopStopReasonEmptyFinal {
+		return s.emptyFinalFallback(ctx, attemptID)
+	}
+	return planningStepResult{final: step.Final, done: true}, nil
+}
+
 func (s *planningToolSession) refreshRoundPolicy(
 	loop *l0.PlanningToolLoop, snapshot PlanningConfigSnapshot,
 ) *planningSessionError {
@@ -266,6 +276,24 @@ func (s *planningToolSession) refreshRoundPolicy(
 	}
 	loop.SetPolicy(policy)
 	return nil
+}
+
+func (s *planningToolSession) emptyFinalFallback(
+	ctx context.Context, attemptID string,
+) (planningStepResult, *planningSessionError) {
+	completion, err := s.cfg.Provider.Complete(ctx, AdmittedCompletion{
+		AttemptID: attemptID, TraceID: s.cfg.TraceID, Mode: attempt.WorkerModeSandboxed,
+		Prompt: s.cfg.Loop.BasePrompt, Task: AttemptTaskPlan, Classification: s.cfg.Classification,
+	})
+	if err != nil {
+		return planningStepResult{}, sessionFailureFromError(ctx, err)
+	}
+	return planningStepResult{
+		final: l0.ProviderRoundResponse{
+			Model: completion.Model, Content: completion.Content, FinishReason: completion.FinishReason,
+		},
+		done: true,
+	}, nil
 }
 
 func (s *planningToolSession) completeRound(
@@ -388,9 +416,32 @@ func (s *planningToolSession) executeTools(
 	if err != nil {
 		return nil, sessionFailureFromPortal(ctx, err)
 	}
+	denials, err := brokerPathDenialEvents(dispatch, results)
+	if err != nil {
+		return nil, &planningSessionError{text: err.Error(), reason: leaf.ProviderResponseInvalid}
+	}
 	events, err := loop.AcceptResults(results)
 	if err != nil {
 		return nil, &planningSessionError{text: err.Error(), reason: leaf.ProviderResponseInvalid}
+	}
+	return append(denials, events...), nil
+}
+
+func brokerPathDenialEvents(
+	dispatch []l0.ProviderToolCall, results []l0.ToolCallResult,
+) ([]l0.PlanningLoopEvent, error) {
+	events := make([]l0.PlanningLoopEvent, 0)
+	for index, result := range results {
+		if index >= len(dispatch) || result.Success || result.Error == nil ||
+			*result.Error != l0.PathAccessDeniedMessage {
+			continue
+		}
+		call := dispatch[index]
+		event, err := l0.PathAccessDeniedEvent(call.Name, call.Input, *result.Error)
+		if err != nil {
+			return nil, err
+		}
+		events = append(events, event)
 	}
 	return events, nil
 }
@@ -775,7 +826,7 @@ func (c *PlanContinuation) journalPlanningToolsSkip(
 }
 
 func (c *PlanContinuation) retryGateRefusal(
-	ctx context.Context, run schemas.Run, toolsSpec *PlanningToolsSpec,
+	ctx context.Context, snapshot PlanningConfigSnapshot, run schemas.Run, toolsSpec *PlanningToolsSpec,
 ) string {
 	if c.cfg.BindingChecker == nil {
 		return string(leaf.ProviderPortalBindingStale)
@@ -783,7 +834,6 @@ func (c *PlanContinuation) retryGateRefusal(
 	if refusal := c.cfg.BindingChecker.BindingRefusal(ctx, toolsSpec.Binding); refusal != "" {
 		return refusal
 	}
-	snapshot := c.configSnapshot()
 	if !l0.CheckPortalOperationAllowed(snapshot.Config.Portals, toolsSpec.Binding.Alias,
 		run.Agent.Blueprint, leaf.PortalOperationRead) {
 		return string(leaf.PlanningToolsSkipReasonPortalReadDenied)

@@ -29,6 +29,7 @@ type toolsPortal struct {
 	listing      []string
 	bindingCalls int
 	listCalls    int
+	afterList    func()
 }
 
 func newToolsPortal() *toolsPortal {
@@ -59,7 +60,11 @@ func (p *toolsPortal) BuildListing(context.Context, daemon.PortalBinding) ([]str
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.listCalls++
-	return slices.Clone(p.listing), nil
+	names := slices.Clone(p.listing)
+	if p.afterList != nil {
+		p.afterList()
+	}
+	return names, nil
 }
 
 func toolsConfigSource(
@@ -147,6 +152,80 @@ func (a *specRecordingAttempts) recorded() (specs []daemon.PlanAttemptSpec, prom
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return slices.Clone(a.specs), slices.Clone(a.prompts)
+}
+
+type providerPeerAttempts struct {
+	mu       sync.Mutex
+	provider daemon.ProviderBroker
+	specs    []daemon.PlanAttemptSpec
+}
+
+func (a *providerPeerAttempts) RunPlanAttempt(
+	ctx context.Context, spec daemon.PlanAttemptSpec,
+) (daemon.PlanAttemptResult, error) {
+	a.mu.Lock()
+	a.specs = append(a.specs, spec)
+	attemptID := fmt.Sprintf("attempt-%d", len(a.specs))
+	a.mu.Unlock()
+	completion, err := a.provider.Complete(ctx, daemon.AdmittedCompletion{
+		AttemptID: attemptID, TraceID: spec.TraceID, Mode: attempt.WorkerModeSandboxed,
+		Prompt: spec.Prompt, Task: daemon.AttemptTaskPlan, Classification: spec.Classification,
+	})
+	if err != nil {
+		reason := leaf.ProviderErrorReason
+		if refusal, ok := errors.AsType[*attempt.ProviderError](err); ok {
+			reason = refusal.Reason()
+		}
+		return daemon.PlanAttemptResult{
+			AttemptID: attemptID, Category: daemon.AttemptCategoryFailed, Reason: string(reason),
+		}, nil
+	}
+	reply := []byte(completion.Content)
+	return daemon.PlanAttemptResult{
+		AttemptID: attemptID, Category: daemon.AttemptCategoryCompleted,
+		Reply: reply, ReplySHA: daemon.PlanReplyDigest(reply),
+	}, nil
+}
+
+func (a *providerPeerAttempts) recorded() []daemon.PlanAttemptSpec {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.specs)
+}
+
+func compatiblePlanSender(content string) *fakeProviderSender {
+	return &fakeProviderSender{onSend: func(
+		context.Context, brokerpkg.EgressPermit,
+	) (daemon.ProviderHTTPResult, error) {
+		return daemon.ProviderHTTPResult{
+			StatusCode: providerTestStatusOK,
+			Result: l0.CompatibleChatResult{
+				Model: "compat-fixture-v1", Content: content, FinishReason: leaf.ProviderFinishStop,
+				Usage: l0.CompatibleChatUsage{PromptTokens: 10, CompletionTokens: 4, TotalTokens: 14},
+			},
+		}, nil
+	}}
+}
+
+func providerBrokerFromSource(
+	t *testing.T, source daemon.PlanningConfigSource, journal *providerTestJournal, sender *fakeProviderSender,
+) daemon.ProviderBroker {
+	t.Helper()
+	cfg := validProviderConfig(journal, sender, &logBuffer{})
+	snapshot := source.Current()
+	cfg.Config = snapshot.Config
+	cfg.ConfigGeneration = snapshot.Generation
+	return admittedProvider(t, cfg)
+}
+
+func snapshotRemoteCeiling(
+	snapshot daemon.PlanningConfigSnapshot, route l0.CompatibleRoute,
+) (leaf.DataClassification, bool) {
+	var allowNet []string
+	if snapshot.Config.System.HasAllowNet {
+		allowNet = snapshot.Config.System.AllowNet
+	}
+	return brokerpkg.DestinationCeiling(snapshot.Config.Security.Egress, allowNet, route)
 }
 
 //nolint:gocognit // The binding test covers missing, revoked and stale in one table.
@@ -973,5 +1052,522 @@ func TestGateCheckSevenUsesDestinationCeiling(t *testing.T) {
 				t.Fatal("destination skip journaled unported tools")
 			}
 		})
+	}
+}
+
+func gateMatrixConfig(
+	toolsEnabled bool, maxRounds float64, portals []schemas.PortalPermissions, guardrail *schemas.GuardrailConfig,
+) daemon.PlanningConfigSource {
+	return daemon.NewStaticPlanningConfig(l1.StartupConfig{
+		Config: schemas.Config{
+			Planning: schemas.PlanningConfig{
+				ToolsEnabled: toolsEnabled, MaxToolRounds: maxRounds,
+				MaxToolResultTokens:  leaf.DefaultPlanningMaxToolResultTokens,
+				MaxToolCallsPerRound: leaf.DefaultPlanningMaxToolCallsPerRound,
+			},
+			Portals: portals, Guardrail: guardrail,
+		},
+		Generation: "gen-1",
+	})
+}
+
+func gateMatrixSkillLoader() *scriptedSkillLoader {
+	return &scriptedSkillLoader{results: []daemon.SkillLoadResult{{Match: &l0.SkillMatchResult{
+		Matched:        []l0.SkillMatch{{SkillID: "alpha", Confidence: 1}},
+		TotalAvailable: 1, MaxPerRequest: 5, TriggersSourceByName: map[string]string{"alpha": "authored"},
+	}}}}
+}
+
+//nolint:gocognit,gocyclo // The skip matrix checks every gate check in order through the real config struct.
+func TestPlanningGateSkipMatrix(t *testing.T) {
+	type gateCase struct {
+		name           string
+		configure      func(*daemon.PlanContinuationConfig)
+		request        string
+		skip           string
+		engaged        bool
+		attempts       int
+		park           bool
+		preGateRow     bool
+		missingBinding bool
+		refusal        string
+	}
+	remoteInternal := func(t *testing.T) func(*daemon.PlanContinuationConfig) {
+		t.Helper()
+		ai := localCompatAI(string(leaf.ProviderOpenAIChat))
+		source := compatibleToolsSource(leaf.DataClassificationInternal, []string{"127.0.0.1:43210"}, ai)
+		return func(cfg *daemon.PlanContinuationConfig) {
+			cfg.ConfigSource = source
+			cfg.RouteReplay = l0.ReplayNativeConversation
+			cfg.RemoteCeiling = remoteCeilingFromSource(source)
+		}
+	}
+	cases := []gateCase{
+		{
+			name: "tools disabled", request: portalPlanningRequest, attempts: 1,
+			configure: func(cfg *daemon.PlanContinuationConfig) {
+				cfg.ConfigSource = gateMatrixConfig(false, 2, defaultToolsPortals(), nil)
+			},
+		},
+		{
+			name: "single round disabled", request: portalPlanningRequest, attempts: 1,
+			configure: func(cfg *daemon.PlanContinuationConfig) {
+				cfg.ConfigSource = gateMatrixConfig(true, 1, defaultToolsPortals(), nil)
+			},
+		},
+		{
+			name: "provider unsupported", request: portalPlanningRequest, skip: "provider_unsupported",
+			attempts: 1, preGateRow: true,
+			configure: func(cfg *daemon.PlanContinuationConfig) { cfg.RouteReplay = "" },
+		},
+		{
+			name: "route checked before portal", request: portalPlanningRequest, skip: "provider_unsupported",
+			attempts: 1, preGateRow: true,
+			configure: func(cfg *daemon.PlanContinuationConfig) {
+				cfg.RouteReplay = ""
+				cfg.ConfigSource = gateMatrixConfig(true, 2, nil, nil)
+			},
+		},
+		{
+			name: "request has no portal", request: retryRequest, skip: "no_portal",
+			attempts: 1, preGateRow: true,
+		},
+		{
+			name: "portal not configured", request: portalPlanningRequest, skip: "no_portal",
+			attempts: 1, preGateRow: true,
+			configure: func(cfg *daemon.PlanContinuationConfig) {
+				cfg.ConfigSource = gateMatrixConfig(true, 2, nil, nil)
+			},
+		},
+		{
+			name: "missing binding", request: portalPlanningRequest, skip: "portal_read_denied",
+			attempts: 0, park: true, preGateRow: true, missingBinding: true,
+		},
+		{
+			name: "revoked binding", request: portalPlanningRequest, skip: "portal_read_denied",
+			attempts: 0, park: true, preGateRow: true, refusal: "grant_revoked",
+		},
+		{
+			name: "portal role denied", request: portalPlanningRequest, skip: "portal_read_denied",
+			attempts: 1, preGateRow: true,
+			configure: func(cfg *daemon.PlanContinuationConfig) {
+				cfg.ConfigSource = gateMatrixConfig(true, 2, []schemas.PortalPermissions{{
+					Alias: "docs", AgentsAllowed: []string{"other"},
+					Operations: []leaf.PortalOperation{leaf.PortalOperationRead},
+				}}, nil)
+			},
+		},
+		{
+			name: "guardrail enabled", request: portalPlanningRequest, skip: "guardrail_unported",
+			attempts: 1,
+			configure: func(cfg *daemon.PlanContinuationConfig) {
+				cfg.ConfigSource = gateMatrixConfig(true, 2, defaultToolsPortals(),
+					&schemas.GuardrailConfig{Enabled: true})
+			},
+		},
+		{
+			name: "guardrail disabled", request: portalPlanningRequest, engaged: true, attempts: 1,
+			configure: func(cfg *daemon.PlanContinuationConfig) {
+				cfg.ConfigSource = gateMatrixConfig(true, 2, defaultToolsPortals(),
+					&schemas.GuardrailConfig{Enabled: false})
+			},
+		},
+		{
+			name: "guardrail absent", request: portalPlanningRequest, engaged: true, attempts: 1,
+		},
+		{
+			name: "guardrail before offer", request: portalPlanningRequest, skip: "guardrail_unported",
+			attempts: 1,
+			configure: func(cfg *daemon.PlanContinuationConfig) {
+				cfg.ConfigSource = gateMatrixConfig(true, 2, defaultToolsPortals(),
+					&schemas.GuardrailConfig{Enabled: true})
+				cfg.BlueprintGrant.Tools = nil
+			},
+		},
+		{
+			name: "empty narrowed offer", request: portalPlanningRequest, skip: "no_granted_tools",
+			attempts:  1,
+			configure: func(cfg *daemon.PlanContinuationConfig) { cfg.BlueprintGrant.Tools = nil },
+		},
+		{
+			name: "offer before destination", request: portalPlanningRequest, skip: "no_granted_tools",
+			attempts: 1,
+			configure: func(cfg *daemon.PlanContinuationConfig) {
+				setup := remoteInternal(t)
+				setup(cfg)
+				cfg.BlueprintGrant.Tools = nil
+			},
+		},
+		{
+			name: "remote internal ceiling", request: portalPlanningRequest, skip: "classification_exceeds_destination",
+			attempts: 1,
+			configure: func(cfg *daemon.PlanContinuationConfig) {
+				remoteInternal(t)(cfg)
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			portal := newToolsPortal()
+			if tc.missingBinding {
+				portal.found = false
+			}
+			if tc.refusal != "" {
+				portal.refusal = tc.refusal
+			}
+			attempts := &specRecordingAttempts{replies: []daemon.PlanAttemptResult{completedReply(validPlanReply)}}
+			loader := gateMatrixSkillLoader()
+			h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+				configureEngagedTools(cfg, portal, portal, portal)
+				cfg.Skills = loader
+				cfg.Attempts = attempts
+				if tc.configure != nil {
+					tc.configure(cfg)
+				}
+			})
+			if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, tc.request)); err != nil {
+				t.Fatal(err)
+			}
+			reasons := skipReasons(t, h.journal.actions(), h.journal)
+			if tc.skip == "" {
+				if len(reasons) != 0 {
+					t.Fatalf("unexpected skip reasons = %v", reasons)
+				}
+			} else if !slices.Equal(reasons, []string{tc.skip}) {
+				t.Fatalf("skip reasons = %v, want [%s]", reasons, tc.skip)
+			}
+			specs, prompts := attempts.recorded()
+			if len(specs) != tc.attempts {
+				t.Fatalf("attempts = %d, want %d", len(specs), tc.attempts)
+			}
+			if tc.attempts == 1 {
+				if (specs[0].PlanningTools != nil) != tc.engaged {
+					t.Fatalf("engaged = %t, want %t", specs[0].PlanningTools != nil, tc.engaged)
+				}
+				if tc.engaged && specs[0].Classification != leaf.DataClassificationRestricted {
+					t.Fatalf("engaged classification = %q", specs[0].Classification)
+				}
+			}
+			if tc.skip == "guardrail_unported" {
+				if countAction(h.journal.actions(), daemon.EventPlanningToolLoopCompleted) != 0 ||
+					countAction(h.journal.actions(), "dynamic_tool_call") != 0 {
+					t.Fatal("guardrail skip kept tool results")
+				}
+				if len(prompts) == 1 && strings.Contains(prompts[0], leaf.PlanningToolResultTag) {
+					t.Fatal("guardrail skip sent tool results")
+				}
+			}
+			if tc.park && lastRunState(t, h.journal) != leaf.RunStateParked {
+				t.Fatalf("run state = %s, want parked", lastRunState(t, h.journal))
+			}
+			actions := h.journal.actions()
+			skipIndex := slices.Index(actions, daemon.EventPlanningToolsSkipped)
+			skillsIndex := slices.Index(actions, daemon.EventSkillsMatchCompleted)
+			if skipIndex >= 0 && skillsIndex >= 0 {
+				if tc.preGateRow && skipIndex > skillsIndex {
+					t.Fatalf("pre-gate skip index %d after skills row %d", skipIndex, skillsIndex)
+				}
+				if !tc.preGateRow && skipIndex < skillsIndex {
+					t.Fatalf("post-gate skip index %d before skills row %d", skipIndex, skillsIndex)
+				}
+			}
+		})
+	}
+}
+
+//nolint:gocyclo // The empty-listing test checks the gate, base prompt and sent body.
+func TestEmptyListingEngagedRoundRefusesInternalDestination(t *testing.T) {
+	portal := newToolsPortal()
+	portal.listing = nil
+	portal.afterList = func() { portal.listing = []string{"created-after-listing.txt"} }
+	ai := localCompatAI(string(leaf.ProviderOpenAIChat))
+	source := compatibleToolsSource(leaf.DataClassificationInternal, []string{"127.0.0.1:43210"}, ai)
+	sender := compatiblePlanSender(validPlanReply)
+	provider := providerBrokerFromSource(t, source, &providerTestJournal{}, sender)
+	attempts := &providerPeerAttempts{provider: provider}
+	h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+		configureEngagedTools(cfg, portal, portal, portal)
+		cfg.ConfigSource = source
+		cfg.RouteReplay = l0.ReplayNativeConversation
+		cfg.RemoteCeilingSnapshot = snapshotRemoteCeiling
+		cfg.Attempts = attempts
+	})
+	if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
+		t.Fatal(err)
+	}
+	reasons := skipReasons(t, h.journal.actions(), h.journal)
+	if !slices.Equal(reasons, []string{"classification_exceeds_destination"}) {
+		t.Fatalf("skip reasons = %v, want classification_exceeds_destination", reasons)
+	}
+	if portal.listCalls != 1 {
+		t.Fatalf("broker listing calls = %d, want 1", portal.listCalls)
+	}
+	specs := attempts.recorded()
+	if len(specs) != 1 || specs[0].PlanningTools != nil {
+		t.Fatalf("attempts = %+v, want one base single call", specs)
+	}
+	if specs[0].Classification != leaf.DataClassificationInternal {
+		t.Fatalf("empty-listing base classification = %q, want internal", specs[0].Classification)
+	}
+	if !strings.Contains(specs[0].Prompt, "Portal directory is empty.") ||
+		strings.Contains(specs[0].Prompt, "created-after-listing.txt") ||
+		strings.Contains(specs[0].Prompt, leaf.PlanningToolResultTag) {
+		t.Fatalf("fallback prompt = %q", specs[0].Prompt)
+	}
+	if sender.count() != 1 {
+		t.Fatalf("fallback sends = %d, want 1", sender.count())
+	}
+	body := string(sender.permits[0].Body())
+	if strings.Contains(body, "created-after-listing.txt") ||
+		strings.Contains(body, "TOOL_RESULT_SENTINEL") ||
+		strings.Contains(body, leaf.PlanningToolResultTag) {
+		t.Fatalf("fallback body carries portal content: %s", body)
+	}
+	if countAction(h.journal.actions(), daemon.EventPlanningToolsUnported) != 0 {
+		t.Fatal("destination skip journaled unported tools")
+	}
+	if got := lastRunState(t, h.journal); got != leaf.RunStateAwaitingPlanApproval {
+		t.Fatalf("run state = %s, want awaiting plan approval", got)
+	}
+}
+
+//nolint:gocognit,gocyclo // The fallback test checks the gate, provider denial and parked outcome together.
+func TestFallbackAfterRefusalSendsNoDeniedData(t *testing.T) {
+	t.Run("classification ceiling parks restricted base prompt with zero sends", func(t *testing.T) {
+		portal := newToolsPortal()
+		portal.listing = []string{"src/alpha.ts"}
+		ai := localCompatAI(string(leaf.ProviderOpenAIChat))
+		source := compatibleToolsSource(leaf.DataClassificationInternal, []string{"127.0.0.1:43210"}, ai)
+		sender := compatiblePlanSender(validPlanReply)
+		providerJournal := &providerTestJournal{}
+		provider := providerBrokerFromSource(t, source, providerJournal, sender)
+		attempts := &providerPeerAttempts{provider: provider}
+		h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+			configureEngagedTools(cfg, portal, portal, portal)
+			cfg.ConfigSource = source
+			cfg.RouteReplay = l0.ReplayNativeConversation
+			cfg.RemoteCeilingSnapshot = snapshotRemoteCeiling
+			cfg.Attempts = attempts
+		})
+		if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
+			t.Fatal(err)
+		}
+		reasons := skipReasons(t, h.journal.actions(), h.journal)
+		if !slices.Equal(reasons, []string{"classification_exceeds_destination"}) {
+			t.Fatalf("skip reasons = %v, want classification_exceeds_destination", reasons)
+		}
+		specs := attempts.recorded()
+		if len(specs) != 1 || specs[0].PlanningTools != nil {
+			t.Fatalf("specs = %+v, want one base single call", specs)
+		}
+		if specs[0].Classification != leaf.DataClassificationRestricted ||
+			strings.Contains(specs[0].Prompt, "TOOL_RESULT_SENTINEL") ||
+			strings.Contains(specs[0].Prompt, leaf.PlanningToolResultTag) {
+			t.Fatalf("fallback spec = %+v", specs[0])
+		}
+		if sender.count() != 0 {
+			t.Fatalf("fallback sends = %d, want 0", sender.count())
+		}
+		if lastRunState(t, h.journal) != leaf.RunStateParked {
+			t.Fatalf("run state = %s, want parked", lastRunState(t, h.journal))
+		}
+		if !slices.Contains(providerJournal.actions(), daemon.EventEgressDenied) {
+			t.Fatalf("provider actions = %v, want egress denied", providerJournal.actions())
+		}
+	})
+	t.Run("revoked binding parks without fallback", func(t *testing.T) {
+		portal := newToolsPortal()
+		portal.refusal = "grant_revoked"
+		attempts := &specRecordingAttempts{replies: []daemon.PlanAttemptResult{completedReply(validPlanReply)}}
+		h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+			configureEngagedTools(cfg, portal, portal, portal)
+			cfg.Attempts = attempts
+		})
+		if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
+			t.Fatal(err)
+		}
+		reasons := skipReasons(t, h.journal.actions(), h.journal)
+		if !slices.Equal(reasons, []string{"portal_read_denied"}) {
+			t.Fatalf("skip reasons = %v", reasons)
+		}
+		specs, _ := attempts.recorded()
+		if len(specs) != 0 || lastRunState(t, h.journal) != leaf.RunStateParked {
+			t.Fatalf("attempts = %d, state = %s", len(specs), lastRunState(t, h.journal))
+		}
+		if countAction(h.journal.actions(), daemon.EventPlanningToolLoopAborted) != 0 {
+			t.Fatal("revoked binding fallback ran the loop")
+		}
+	})
+}
+
+func TestLoopFailureUsesRunOutcome(t *testing.T) {
+	cases := []struct {
+		name   string
+		reason string
+		state  leaf.RunState
+		park   bool
+	}{
+		{name: "protocol violation", reason: string(leaf.ProviderResponseInvalid), state: leaf.RunStateFailed},
+		{name: "provider failure", reason: string(leaf.ProviderErrorReason), state: leaf.RunStateFailed},
+		{name: "paid budget", reason: leaf.CostBudgetReasonExceeded, state: leaf.RunStateParked, park: true},
+		{
+			name: "pricing unavailable", reason: leaf.CostBudgetReasonPricingUnavailable,
+			state: leaf.RunStateParked, park: true,
+		},
+		{
+			name: "destination unregistered", reason: string(leaf.ProviderDestinationUnregistered),
+			state: leaf.RunStateParked, park: true,
+		},
+		{
+			name: "classification denied", reason: string(leaf.ProviderClassificationDenied),
+			state: leaf.RunStateParked, park: true,
+		},
+		{
+			name: "network permission denied", reason: string(leaf.ProviderNetPermissionDenied),
+			state: leaf.RunStateParked, park: true,
+		},
+		{
+			name: "purpose not allowed", reason: string(leaf.ProviderPurposeNotAllowed),
+			state: leaf.RunStateParked, park: true,
+		},
+		{
+			name: "portal binding stale", reason: string(leaf.ProviderPortalBindingStale),
+			state: leaf.RunStateParked, park: true,
+		},
+		{
+			name: "context budget exceeded", reason: string(leaf.ProviderContextBudgetExceeded),
+			state: leaf.RunStateFailed,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			portal := newToolsPortal()
+			h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+				configureEngagedTools(cfg, portal, portal, portal)
+			}, daemon.PlanAttemptResult{Category: daemon.AttemptCategoryFailed, Reason: tc.reason})
+			if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
+				t.Fatal(err)
+			}
+			assertLoopFailureOutcome(t, h, tc.reason, tc.state, tc.park)
+		})
+	}
+}
+
+func assertLoopFailureOutcome(
+	t *testing.T, h retryHarness, reason string, wantState leaf.RunState, park bool,
+) {
+	t.Helper()
+	if got := lastRunState(t, h.journal); got != wantState {
+		t.Fatalf("state = %q, want %q", got, wantState)
+	}
+	if h.attempts.count() != 1 {
+		t.Fatalf("attempts = %d, want 1", h.attempts.count())
+	}
+	event := lastRunEvent(t, h.journal)
+	if park {
+		if !event.EscalationID.IsSet() || !event.EscalationDigest.IsSet() {
+			t.Fatalf("park event = %+v, want escalation", event)
+		}
+		assertEscalationMatches(t, h, event)
+		if countAction(h.journal.actions(), l1.JournalActionSecurityEvaluated) == 0 &&
+			reason == string(leaf.ProviderPortalBindingStale) {
+			t.Fatal("access refusal parked without security row")
+		}
+		return
+	}
+	if event.EscalationID.IsSet() || event.EscalationDigest.IsSet() {
+		t.Fatalf("failed run has escalation: %+v", event)
+	}
+	if got := failedReason(t, h.journal); got != reason {
+		t.Fatalf("request.failed reason = %q, want %q", got, reason)
+	}
+}
+
+type switchingPlanningConfigSource struct {
+	mu        sync.Mutex
+	snapshots []daemon.PlanningConfigSnapshot
+	calls     int
+}
+
+func (s *switchingPlanningConfigSource) Current() daemon.PlanningConfigSnapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls++
+	index := min(s.calls-1, len(s.snapshots)-1)
+	return s.snapshots[index]
+}
+
+func (s *switchingPlanningConfigSource) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.calls
+}
+
+func TestRunSnapshotGovernsGateAndAnalyzer(t *testing.T) {
+	initial := daemon.PlanningConfigSnapshot{
+		Config: schemas.Config{
+			Planning: schemas.PlanningConfig{
+				ToolsEnabled: true, MaxToolRounds: 2,
+				MaxToolResultTokens:  leaf.DefaultPlanningMaxToolResultTokens,
+				MaxToolCallsPerRound: leaf.DefaultPlanningMaxToolCallsPerRound,
+			},
+			Portals: defaultToolsPortals(),
+			RequestAnalysis: schemas.RequestAnalysisConfig{
+				Enabled: true, Mode: leaf.AnalysisModeHeuristic,
+				ActionabilityThreshold: 60,
+			},
+		},
+		Generation: "gen-1",
+	}
+	reloaded := daemon.PlanningConfigSnapshot{
+		Config: schemas.Config{
+			Planning: schemas.PlanningConfig{
+				ToolsEnabled: true, MaxToolRounds: 2,
+				MaxToolResultTokens:  leaf.DefaultPlanningMaxToolResultTokens,
+				MaxToolCallsPerRound: leaf.DefaultPlanningMaxToolCallsPerRound,
+			},
+			Portals:   defaultToolsPortals(),
+			Guardrail: &schemas.GuardrailConfig{Enabled: true},
+			RequestAnalysis: schemas.RequestAnalysisConfig{
+				Enabled: true, Mode: leaf.AnalysisModeLLM,
+				ActionabilityThreshold: 60,
+			},
+		},
+		Generation: "gen-2",
+	}
+	source := &switchingPlanningConfigSource{snapshots: []daemon.PlanningConfigSnapshot{initial, reloaded}}
+	portal := newToolsPortal()
+	attempts := &specRecordingAttempts{replies: []daemon.PlanAttemptResult{completedReply(validPlanReply)}}
+	h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+		configureEngagedTools(cfg, portal, portal, portal)
+		cfg.ConfigSource = source
+		cfg.Attempts = attempts
+	})
+	if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
+		t.Fatal(err)
+	}
+	if got := source.count(); got != 1 {
+		t.Fatalf("ConfigSource.Current calls = %d, want 1", got)
+	}
+	reasons := skipReasons(t, h.journal.actions(), h.journal)
+	if len(reasons) != 0 {
+		t.Fatalf("skip reasons = %v, want none from initial snapshot", reasons)
+	}
+	specs, _ := attempts.recorded()
+	if len(specs) != 1 || specs[0].PlanningTools == nil {
+		t.Fatalf("attempts = %+v, want engaged from initial snapshot", specs)
+	}
+	rows := analysisRows(t, h.journal)
+	if len(rows) != 1 {
+		t.Fatalf("request.analyzed rows = %d, want 1", len(rows))
+	}
+	var payload struct {
+		Mode string `json:"mode"`
+	}
+	if err := json.Unmarshal(rows[0].Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Mode != string(leaf.AnalysisModeHeuristic) {
+		t.Fatalf("analysis mode = %q, want heuristic from initial snapshot", payload.Mode)
 	}
 }
