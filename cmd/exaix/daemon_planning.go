@@ -64,7 +64,16 @@ func planningConfig(
 		BlueprintGrant: l1.BlueprintAccessGrant{
 			Tenant: attemptSourceTenant, Read: true, Tools: planningToolCatalogNames(),
 		},
-		RouteReplay:    l0.RouteReplay(selection),
+		RouteReplay:       l0.RouteReplay(selection),
+		ProviderSelection: selection,
+		RemoteCeiling: func(route l0.CompatibleRoute) (leaf.DataClassification, bool) {
+			snapshot := configSource.Current()
+			var allowNet []string
+			if snapshot.Config.System.HasAllowNet {
+				allowNet = snapshot.Config.System.AllowNet
+			}
+			return broker.DestinationCeiling(snapshot.Config.Security.Egress, allowNet, route)
+		},
 		PolicyRevision: startup.Generation,
 		Clock:          time.Now, NewID: newUUIDv4,
 	}

@@ -208,6 +208,15 @@ func (s *countingSender) Send(context.Context, brokerpkg.EgressPermit) (daemon.P
 	return daemon.ProviderHTTPResult{}, errors.New("unexpected send")
 }
 
+func (s *countingSender) SendRound(
+	context.Context, brokerpkg.EgressPermit,
+) (daemon.ProviderRoundHTTPResult, error) {
+	s.mu.Lock()
+	s.calls++
+	s.mu.Unlock()
+	return daemon.ProviderRoundHTTPResult{}, errors.New("unexpected round send")
+}
+
 func testToolsPolicy(t *testing.T) l0.ToolsRoundPolicy {
 	t.Helper()
 	toolsCfg := schemas.ToolsConfig{
@@ -901,4 +910,218 @@ func TestOfferNarrowsByMatchedSkillTools(t *testing.T) {
 	if !slices.Equal(offered, []string{"list_directory", "search_text"}) {
 		t.Fatalf("offered = %v, want the matched skill tools in catalog order", offered)
 	}
+}
+
+func remoteRoundRequest() l0.ProviderRoundRequest {
+	return l0.ProviderRoundRequest{
+		Prompt:     "plan the task",
+		Tools:      l0.PlanningToolCatalog()[:1],
+		ToolChoice: "auto",
+		NativeConversation: &l0.NativeConversation{
+			InitialPrompt: "plan the task", RoundInstruction: "explore the workspace",
+		},
+	}
+}
+
+func remoteAdmittedRound(request l0.ProviderRoundRequest) daemon.AdmittedRound {
+	return daemon.AdmittedRound{
+		AttemptID: "attempt-round-1", TraceID: "trace-round-1", Mode: attempt.WorkerModeSandboxed,
+		Task: daemon.AttemptTaskPlan, Classification: leaf.DataClassificationRestricted,
+		PendingInputs: []l1.JournalInput{{
+			ID: "pending-round-1", TraceID: "trace-round-1", Actor: "test",
+			ActionType: "dynamic_tool_call", Payload: []byte(`{}`), Timestamp: time.Unix(0, 0).UTC(),
+		}},
+		Request: request,
+	}
+}
+
+func paidRoundReply() daemon.ProviderRoundHTTPResult {
+	content := "round complete"
+	return daemon.ProviderRoundHTTPResult{
+		StatusCode: 200,
+		Result: l0.CompatibleChatToolRoundResult{
+			Model: "deepseek-flash", Content: &content, FinishReason: leaf.ProviderFinishStop,
+			Usage: l0.CompatibleChatUsage{PromptTokens: 1_000_000, CompletionTokens: 1_000_000, TotalTokens: 2_000_000},
+		},
+	}
+}
+
+func paidRoundProviderConfig(
+	t *testing.T, journal *providerTestJournal, sender *fakeProviderSender, maxCostUSD float64,
+) daemon.ProviderConfig {
+	t.Helper()
+	limits := admissionSettings(t, "enabled = true\nmax_cost_per_day = 1000\n")
+	limits.MaxCostPerDay = maxCostUSD
+	cfg := admissionProviderConfig(journal, sender, &logBuffer{}, limits)
+	cfg.Config.AI.MaxTokens = schemas.Set(1000.0)
+	cfg.Config.Security.Egress.Destinations[0].MaxClassification = leaf.DataClassificationRestricted
+	return cfg
+}
+
+func paidRoundSender() *fakeProviderSender {
+	send := func(context.Context, brokerpkg.EgressPermit) (daemon.ProviderRoundHTTPResult, error) {
+		return paidRoundReply(), nil
+	}
+	return &fakeProviderSender{onSendRound: send}
+}
+
+//nolint:gocognit,gocyclo // The paid round test checks budget, retry and denial paths together.
+func TestPaidRoundRefusedBeforeTransport(t *testing.T) {
+	t.Parallel()
+
+	t.Run("first paid round admitted next refused over balance", func(t *testing.T) {
+		t.Parallel()
+		probeJournal := &providerTestJournal{}
+		probeSender := paidRoundSender()
+		probeProvider := admittedProvider(t, paidRoundProviderConfig(t, probeJournal, probeSender, 1000))
+		probeCall := remoteAdmittedRound(remoteRoundRequest())
+		if _, err := probeProvider.CompleteRound(t.Context(), probeCall); err != nil {
+			t.Fatalf("probe paid round: %v", err)
+		}
+		permits := probeJournal.ledgerRows(t, daemon.EventEgressAllowed)
+		settled := probeJournal.ledgerRows(t, daemon.EventProviderCallSettled)
+		if len(permits) != 1 || len(settled) != 1 || permits[0].EstimateNUSD == nil ||
+			settled[0].CostNUSD == nil || *permits[0].EstimateNUSD <= 0 || *settled[0].CostNUSD <= 0 {
+			t.Fatalf("probe paid rows = %+v / %+v", permits, settled)
+		}
+		estimate, settledCost := *permits[0].EstimateNUSD, *settled[0].CostNUSD
+		capNUSD := settledCost + estimate - 1
+
+		journal := &providerTestJournal{}
+		sender := paidRoundSender()
+		provider := admittedProvider(t, paidRoundProviderConfig(t, journal, sender, float64(capNUSD)/1e9))
+		call := remoteAdmittedRound(remoteRoundRequest())
+		response, err := provider.CompleteRound(t.Context(), call)
+		if err != nil {
+			t.Fatalf("first paid round: %v", err)
+		}
+		if response.Model != "deepseek-flash" || response.Content != "round complete" {
+			t.Fatalf("first paid response = %+v", response)
+		}
+		if sender.count() != 1 {
+			t.Fatalf("first round sends = %d, want 1", sender.count())
+		}
+		actions := journal.actions()
+		start := slices.Index(actions, "dynamic_tool_call")
+		allowed := slices.Index(actions, daemon.EventEgressAllowed)
+		started := slices.Index(actions, l0.CompatibleCallStarted)
+		if start < 0 || allowed < 0 || started < 0 || start >= allowed || allowed >= started {
+			t.Fatalf("first round actions = %v, want pending, allowed, started", actions)
+		}
+		permitRows := journal.ledgerRows(t, daemon.EventEgressAllowed)
+		if len(permitRows) != 1 || permitRows[0].CostNUSD != nil {
+			t.Fatalf("first round permit rows = %+v", permitRows)
+		}
+		allowedRow := journal.recordFor(t, daemon.EventEgressAllowed)
+		var payload struct {
+			PayloadBytes  int    `json:"payload_bytes"`
+			PayloadDigest string `json:"payload_digest"`
+		}
+		if decodeErr := json.Unmarshal([]byte(allowedRow.Payload), &payload); decodeErr != nil {
+			t.Fatal(decodeErr)
+		}
+		body := sender.permits[0].Body()
+		if payload.PayloadBytes != len(body) || payload.PayloadDigest != string(sender.permits[0].BodySHA256()) {
+			t.Fatalf("round egress payload = %+v, body len %d", payload, len(body))
+		}
+		if !slices.Contains(actions, l0.CompatibleCallCompleted) ||
+			!slices.Contains(actions, l0.CompatibleUsageRecorded) ||
+			!slices.Contains(actions, daemon.EventProviderCallSettled) {
+			t.Fatalf("terminal round actions = %v", actions)
+		}
+
+		nextCall := remoteAdmittedRound(remoteRoundRequest())
+		nextCall.AttemptID = "attempt-round-2"
+		nextCall.PendingInputs = nil
+		_, err = provider.CompleteRound(t.Context(), nextCall)
+		assertProviderReason(t, err, leaf.ProviderBudgetExceeded)
+		if sender.count() != 1 {
+			t.Fatalf("refused round reached transport: sends = %d", sender.count())
+		}
+		if got := len(journal.ledgerRows(t, daemon.EventEgressAllowed)); got != 1 {
+			t.Fatalf("egress allowed rows after refused round = %d, want 1", got)
+		}
+		refused := journal.recordFor(t, daemon.EventProviderAdmissionRefused)
+		if !strings.Contains(refused.Payload, string(leaf.ProviderBudgetExceeded)) {
+			t.Fatalf("admission refusal payload = %s", refused.Payload)
+		}
+	})
+
+	t.Run("retry ordinal gets a separate egress authorization", func(t *testing.T) {
+		t.Parallel()
+		journal := &providerTestJournal{}
+		calls := 0
+		send := func(context.Context, brokerpkg.EgressPermit) (daemon.ProviderRoundHTTPResult, error) {
+			calls++
+			if calls == 1 {
+				return daemon.ProviderRoundHTTPResult{StatusCode: 429}, nil
+			}
+			return paidRoundReply(), nil
+		}
+		sender := &fakeProviderSender{onSendRound: send}
+		provider := admittedProvider(t, paidRoundProviderConfig(t, journal, sender, 1000))
+		response, err := provider.CompleteRound(t.Context(), remoteAdmittedRound(remoteRoundRequest()))
+		if err != nil {
+			t.Fatalf("retried round: %v", err)
+		}
+		if response.Content != "round complete" || sender.count() != 2 {
+			t.Fatalf("retried response = %+v, sends = %d", response, sender.count())
+		}
+		perms := journal.ledgerRows(t, daemon.EventEgressAllowed)
+		if len(perms) != 2 {
+			t.Fatalf("egress allowed rows = %d, want 2", len(perms))
+		}
+		ordinals := make([]int, 0, len(perms))
+		for _, row := range perms {
+			ordinals = append(ordinals, row.Ordinal)
+		}
+		if !slices.Equal(ordinals, []int{1, 2}) {
+			t.Fatalf("retry permit ordinals = %v, want [1 2]", ordinals)
+		}
+		if got := len(journal.ledgerRows(t, daemon.EventProviderCallSettled)); got != 1 {
+			t.Fatalf("settled rows = %d, want 1", got)
+		}
+	})
+
+	t.Run("mutated conversation sends nothing", func(t *testing.T) {
+		t.Parallel()
+		journal := &providerTestJournal{}
+		sender := paidRoundSender()
+		provider := admittedProvider(t, paidRoundProviderConfig(t, journal, sender, 1000))
+		request := remoteRoundRequest()
+		mutated := *request.NativeConversation
+		mutated.InitialPrompt = "a different prompt"
+		request.NativeConversation = &mutated
+		_, err := provider.CompleteRound(t.Context(), remoteAdmittedRound(request))
+		assertProviderReason(t, err, leaf.ProviderScopeDenied)
+		if sender.count() != 0 {
+			t.Fatalf("mutated conversation sends = %d, want 0", sender.count())
+		}
+		if slices.Contains(journal.actions(), daemon.EventEgressAllowed) {
+			t.Fatalf("mutated conversation wrote egress allowed: %v", journal.actions())
+		}
+		if !slices.Contains(journal.actions(), daemon.EventEgressDenied) {
+			t.Fatalf("mutated conversation actions = %v, want egress denied", journal.actions())
+		}
+	})
+
+	t.Run("lower destination ceiling sends nothing", func(t *testing.T) {
+		t.Parallel()
+		journal := &providerTestJournal{}
+		sender := paidRoundSender()
+		cfg := paidRoundProviderConfig(t, journal, sender, 1000)
+		cfg.Config.Security.Egress.Destinations[0].MaxClassification = leaf.DataClassificationInternal
+		provider := admittedProvider(t, cfg)
+		_, err := provider.CompleteRound(t.Context(), remoteAdmittedRound(remoteRoundRequest()))
+		assertProviderReason(t, err, leaf.ProviderClassificationDenied)
+		if sender.count() != 0 {
+			t.Fatalf("lower ceiling sends = %d, want 0", sender.count())
+		}
+		if slices.Contains(journal.actions(), daemon.EventEgressAllowed) {
+			t.Fatalf("lower ceiling wrote egress allowed: %v", journal.actions())
+		}
+		if !slices.Contains(journal.actions(), daemon.EventEgressDenied) {
+			t.Fatalf("lower ceiling actions = %v, want egress denied", journal.actions())
+		}
+	})
 }

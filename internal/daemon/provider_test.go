@@ -108,9 +108,10 @@ func (j *providerTestJournal) recordFor(t *testing.T, action string) l1.JournalA
 }
 
 type fakeProviderSender struct {
-	mu      sync.Mutex
-	permits []broker.EgressPermit
-	onSend  func(ctx context.Context, permit broker.EgressPermit) (daemon.ProviderHTTPResult, error)
+	mu          sync.Mutex
+	permits     []broker.EgressPermit
+	onSend      func(ctx context.Context, permit broker.EgressPermit) (daemon.ProviderHTTPResult, error)
+	onSendRound func(ctx context.Context, permit broker.EgressPermit) (daemon.ProviderRoundHTTPResult, error)
 }
 
 func (s *fakeProviderSender) Send(
@@ -138,6 +139,19 @@ func (s *fakeProviderSender) Send(
 			},
 		},
 	}, nil
+}
+
+func (s *fakeProviderSender) SendRound(
+	ctx context.Context, permit broker.EgressPermit,
+) (daemon.ProviderRoundHTTPResult, error) {
+	s.mu.Lock()
+	s.permits = append(s.permits, permit)
+	fn := s.onSendRound
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, permit)
+	}
+	return daemon.ProviderRoundHTTPResult{}, errors.New("unexpected SendRound")
 }
 
 func (s *fakeProviderSender) count() int {

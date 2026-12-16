@@ -26,8 +26,9 @@ const (
 	// EventContextBudgetExceeded is the kept action of a native round over its prompt budget.
 	EventContextBudgetExceeded = "context.budget.exceeded"
 
-	skipGuardrailUnported leaf.PlanningToolsSkipReason = "guardrail_unported"
-	skipNoGrantedTools    leaf.PlanningToolsSkipReason = "no_granted_tools"
+	skipGuardrailUnported                leaf.PlanningToolsSkipReason = "guardrail_unported"
+	skipNoGrantedTools                   leaf.PlanningToolsSkipReason = "no_granted_tools"
+	skipClassificationExceedsDestination leaf.PlanningToolsSkipReason = "classification_exceeds_destination"
 
 	planningLoopJSONSchema     = true
 	planningEventTarget        = "planning"
@@ -631,7 +632,7 @@ func (c *PlanContinuation) prePlanningGate(
 	if !planningCfg.ToolsEnabled || int(planningCfg.MaxToolRounds) <= 1 {
 		return state
 	}
-	if c.cfg.RouteReplay != l0.ReplayGroupedRound {
+	if c.cfg.RouteReplay != l0.ReplayGroupedRound && c.cfg.RouteReplay != l0.ReplayNativeConversation {
 		state.skip = leaf.PlanningToolsSkipReasonProviderUnsupported
 		return state
 	}
@@ -685,6 +686,9 @@ func (c *PlanContinuation) engagePlanningTools(
 	if err != nil {
 		return nil, skipNoGrantedTools
 	}
+	if skip, denied := c.remoteDestinationSkip(snapshot); denied {
+		return nil, skip
+	}
 	if len(offer.Unported) > 0 {
 		c.append(ctx, EventPlanningToolsUnported, admitted, map[string]any{planningUnportedToolsField: offer.Unported})
 	}
@@ -698,6 +702,24 @@ func (c *PlanContinuation) engagePlanningTools(
 			PortalAlias: gate.portalAlias, Replay: c.cfg.RouteReplay, JSONSchema: planningLoopJSONSchema,
 		},
 	}, ""
+}
+
+func (c *PlanContinuation) remoteDestinationSkip(
+	snapshot PlanningConfigSnapshot,
+) (leaf.PlanningToolsSkipReason, bool) {
+	selected := SelectedProviderConfig(snapshot.Config, c.cfg.ProviderSelection)
+	if selected.AI == nil || selected.AI.Provider != string(leaf.ProviderOpenAIChat) {
+		return "", false
+	}
+	route, err := l0.ResolveCompatibleRoute(selected.AI)
+	if err != nil || c.cfg.RemoteCeiling == nil {
+		return skipClassificationExceedsDestination, true
+	}
+	ceiling, ok := c.cfg.RemoteCeiling(route)
+	if !ok || leaf.DataClassificationRestricted.Exceeds(ceiling) {
+		return skipClassificationExceedsDestination, true
+	}
+	return "", false
 }
 
 func (c *PlanContinuation) engagedPlanningTools(

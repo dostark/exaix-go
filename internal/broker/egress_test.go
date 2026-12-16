@@ -262,3 +262,98 @@ func testAuthorizeEgressDefaultPortAndIncompleteInputs(t *testing.T) {
 		}
 	}
 }
+
+func TestDestinationCeilingMatchesAuthorizeEgress(t *testing.T) {
+	t.Parallel()
+	fx := newEgressFixture(t)
+	fx.cfg.Destinations = []schemas.EgressDestination{
+		{
+			ID: "public-dest", Origin: "https://api.openai.com",
+			Purposes:          []leaf.EgressPurpose{leaf.EgressPurposeGeneration},
+			MaxClassification: leaf.DataClassificationPublic,
+		},
+		{
+			ID: "internal-dest", Origin: "https://api.deepseek.com",
+			Purposes:          []leaf.EgressPurpose{leaf.EgressPurposeGeneration},
+			MaxClassification: leaf.DataClassificationInternal,
+		},
+		{
+			ID: "confidential-dest", Origin: "https://api.example.com",
+			Purposes:          []leaf.EgressPurpose{leaf.EgressPurposeGeneration},
+			MaxClassification: leaf.DataClassificationConfidential,
+		},
+		{
+			ID: "restricted-dest", Origin: "https://api.secure.example",
+			Purposes:          []leaf.EgressPurpose{leaf.EgressPurposeGeneration},
+			MaxClassification: leaf.DataClassificationRestricted,
+		},
+		{
+			ID: "no-purpose", Origin: "https://api.embed.example",
+			Purposes:          nil,
+			MaxClassification: leaf.DataClassificationRestricted,
+		},
+	}
+	routes := []l0.CompatibleRoute{
+		{
+			Profile: schemas.CompatibleProfileOpenAI, ProviderID: "openai-chat-gpt-6-luna",
+			Model: "gpt-6-luna", Endpoint: "https://api.openai.com/v1/chat/completions",
+			Origin: "https://api.openai.com", KeyEnv: "OPENAI_API_KEY", MaxResponseBytes: 4096,
+		},
+		{
+			Profile: schemas.CompatibleProfileDeepSeek, ProviderID: "openai-chat-deepseek-flash",
+			Model: "deepseek-flash", Endpoint: "https://api.deepseek.com/v1/chat/completions",
+			Origin: "https://api.deepseek.com", KeyEnv: "DEEPSEEK_API_KEY", MaxResponseBytes: 4096,
+		},
+		{
+			Profile: schemas.CompatibleProfileOpenAI, ProviderID: "openai-chat-gpt-6-luna",
+			Model: "gpt-6-luna", Endpoint: "https://api.example.com/v1/chat/completions",
+			Origin: "https://api.example.com", KeyEnv: "OPENAI_API_KEY", MaxResponseBytes: 4096,
+		},
+		{
+			Profile: schemas.CompatibleProfileOpenAI, ProviderID: "openai-chat-gpt-6-luna",
+			Model: "gpt-6-luna", Endpoint: "https://api.secure.example/v1/chat/completions",
+			Origin: "https://api.secure.example", KeyEnv: "OPENAI_API_KEY", MaxResponseBytes: 4096,
+		},
+		{
+			Profile: schemas.CompatibleProfileOpenAI, ProviderID: "openai-chat-gpt-6-luna",
+			Model: "gpt-6-luna", Endpoint: "https://api.embed.example/v1/chat/completions",
+			Origin: "https://api.embed.example", KeyEnv: "OPENAI_API_KEY", MaxResponseBytes: 4096,
+		},
+		{
+			Profile: schemas.CompatibleProfileOpenAI, ProviderID: "openai-chat-gpt-6-luna",
+			Model: "gpt-6-luna", Endpoint: "https://unregistered.example/v1/chat/completions",
+			Origin: "https://unregistered.example", KeyEnv: "OPENAI_API_KEY", MaxResponseBytes: 4096,
+		},
+	}
+	allowNets := [][]string{
+		{"api.openai.com"},
+		{"api.deepseek.com"},
+		{"api.example.com"},
+		{"api.secure.example"},
+		{"api.embed.example"},
+		{"unregistered.example"},
+		nil,
+	}
+	classifications := []leaf.DataClassification{
+		leaf.DataClassificationPublic, leaf.DataClassificationInternal,
+		leaf.DataClassificationConfidential, leaf.DataClassificationRestricted,
+	}
+	for _, route := range routes {
+		for _, allowNet := range allowNets {
+			ceiling, allowed := DestinationCeiling(fx.cfg, allowNet, route)
+			for _, classification := range classifications {
+				req := fx.req
+				req.Route = route
+				req.Classification = classification
+				req.Body = []byte(`{"model":"probe"}`)
+				req.BodySHA256 = ""
+				_, decision := AuthorizeEgress(fx.cfg, allowNet, req)
+				wantAllowed := allowed && !classification.Exceeds(ceiling)
+				if decision.Allowed != wantAllowed {
+					t.Fatalf("route=%s allowNet=%v class=%s: AuthorizeEgress allowed=%t, DestinationCeiling=(%q,%t)",
+						route.Endpoint, allowNet, classification, decision.Allowed, ceiling, allowed)
+				}
+			}
+		}
+	}
+}

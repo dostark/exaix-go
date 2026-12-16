@@ -5,19 +5,37 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/platform/credential"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 const (
 	toolsSliceTraceID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
 	toolsSliceBody    = "Implement the login page with tests."
+)
+
+const (
+	compatibleRoundOneResponse = `{"model":"compat-fixture-v1","choices":[{"message":` +
+		`{"role":"assistant","content":"Inspecting alpha first.",` +
+		`"reasoning_content":"Need to inspect alpha.","tool_calls":[{"id":"call_native_1",` +
+		`"type":"function","function":{"name":"read_file",` +
+		`"arguments":"{\"path\":\"src/alpha.ts\"}"}}]},"finish_reason":"tool_calls"}],` +
+		`"usage":{"prompt_tokens":50,"completion_tokens":15,"total_tokens":65}}`
+	compatibleRoundFinalResponse = `{"model":"compat-fixture-v1","choices":[{"message":` +
+		`{"role":"assistant","content":"{\"description\":\"Plan ready\",\"steps\":` +
+		`[{\"step\":1,\"title\":\"Edit\",\"description\":\"Update alpha.\"}]}"},` +
+		`"finish_reason":"stop"}],"usage":{"prompt_tokens":110,"completion_tokens":28,"total_tokens":138}}`
 )
 
 func toolsSliceConfig(target, image string, toolsEnabled bool) string {
@@ -275,4 +293,150 @@ func TestPlanningToolsSliceSearchThenRead(t *testing.T) {
 	if _, err := schemas.DecodePlan(stored, schemas.DefaultLimits()); err != nil {
 		t.Fatalf("stored plan does not decode: %v", err)
 	}
+}
+
+func toolsSliceCompatibleConfig(origin, target, image string) string {
+	return fmt.Sprintf(`[system]
+root = "."
+allow_net = [%q]
+[quality_gate]
+enabled = false
+[[portals]]
+alias = "docs"
+target_path = %q
+[ai]
+provider = "openai-chat"
+[ai.compatible]
+profile = "local-test"
+endpoint = %q
+allow_insecure_loopback = true
+[[security.egress.destinations]]
+id = "local-fixture"
+origin = %q
+purposes = ["generation"]
+max_classification = "restricted"
+[planning]
+image = %q
+tools_enabled = true
+max_tool_rounds = 2
+[request_analysis]
+enabled = false
+`, strings.TrimPrefix(origin, "http://"), target, origin+"/v1/chat/completions", origin, image)
+}
+
+type compatibleRoundServer struct {
+	mu        sync.Mutex
+	bodies    []string
+	responses []string
+}
+
+func (s *compatibleRoundServer) handle(t *testing.T, w http.ResponseWriter, r *http.Request) {
+	t.Helper()
+	if r.Method != http.MethodPost || r.URL.Path != "/v1/chat/completions" ||
+		r.Header.Get("Authorization") != "Bearer "+fixtureCompletionKey {
+		t.Errorf("unexpected compatible request: %s %s", r.Method, r.URL.Path)
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, schemas.DefaultEgressMaxPayloadBytes+1))
+	if err != nil {
+		t.Error(err)
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	s.mu.Lock()
+	index := len(s.bodies)
+	s.bodies = append(s.bodies, string(body))
+	s.mu.Unlock()
+	if index >= len(s.responses) {
+		t.Errorf("unexpected compatible call %d", index+1)
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = io.WriteString(w, s.responses[index])
+}
+
+func (s *compatibleRoundServer) recorded() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.bodies...)
+}
+
+func TestPlanningToolsSliceCompatibleLocalTest(t *testing.T) {
+	unsetSelectionEnv(t)
+	t.Setenv(credential.EnvCompatTestAPIKey, fixtureCompletionKey)
+	server := &compatibleRoundServer{responses: []string{
+		compatibleRoundOneResponse, compatibleRoundFinalResponse,
+	}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		server.handle(t, w, r)
+	}))
+	defer srv.Close()
+
+	root := shortTempDir(t)
+	target := filepath.Join(root, "portal-target")
+	if err := os.MkdirAll(filepath.Join(target, "src"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "src", "alpha.ts"),
+		[]byte("export const alpha = 1;\nexport const beta = 2;\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := startActivatedPortalDaemon(t, root,
+		toolsSliceCompatibleConfig(srv.URL, target, planTestImage))
+	defer d.stop()
+	createToolsSliceRequest(t, d)
+	bodies := server.recorded()
+	if len(bodies) != 2 {
+		t.Fatalf("compatible requests = %d, want 2", len(bodies))
+	}
+	recordedExpected := readCompatibleBodies(t, "testdata/planning_tools_local_test_bodies.json")
+	if len(recordedExpected) != 2 {
+		t.Fatalf("recorded bodies = %d, want 2", len(recordedExpected))
+	}
+	for i := range recordedExpected {
+		if bodies[i] != recordedExpected[i] {
+			t.Fatalf("compatible request %d differs from recorded body\n got: %s\nwant: %s",
+				i+1, bodies[i], recordedExpected[i])
+		}
+	}
+	rows := traceRows(t, d, toolsSliceTraceID)
+	seen := map[string]bool{}
+	egressAllowed := 0
+	for _, row := range rows {
+		seen[row.ActionType] = true
+		if row.ActionType == daemon.EventEgressAllowed {
+			egressAllowed++
+		}
+	}
+	for _, want := range []string{
+		"dynamic_tool_call", "broker.portal.tools.allowed", "broker.portal.tools.completed",
+		daemon.EventPlanningToolLoopCompleted, daemon.EventRequestPlanned,
+	} {
+		if !seen[want] {
+			t.Fatalf("trace lacks %s: %v", want, seen)
+		}
+	}
+	if egressAllowed != 2 {
+		t.Fatalf("egress allowed rows = %d, want one per round", egressAllowed)
+	}
+	digest := stateDigest(t, d, toolsSliceTraceID)
+	stored := readPlanObject(t, d, toolsSliceTraceID, digest)
+	if _, err := schemas.DecodePlan(stored, schemas.DefaultLimits()); err != nil {
+		t.Fatalf("stored plan does not decode: %v", err)
+	}
+}
+
+func readCompatibleBodies(t *testing.T, path string) []string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bodies []string
+	if err := json.Unmarshal(data, &bodies); err != nil {
+		t.Fatal(err)
+	}
+	return bodies
 }

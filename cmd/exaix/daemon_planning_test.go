@@ -45,7 +45,7 @@ func TestEngagedPlanAttemptUsesMaxTimeout(t *testing.T) {
 	}
 }
 
-//nolint:gocyclo // The planning config test checks every config-derived field.
+//nolint:gocognit,gocyclo // The planning config test checks every config-derived field.
 func TestOpenDaemonPlanningSetsRouteReplay(t *testing.T) {
 	startup := l1.StartupConfig{
 		Config: schemas.Config{
@@ -64,6 +64,9 @@ func TestOpenDaemonPlanningSetsRouteReplay(t *testing.T) {
 	cfg := planningConfig(startup, selection, source)
 	if cfg.RouteReplay != l0.ReplayGroupedRound || cfg.RouteReplay != l0.RouteReplay(selection) {
 		t.Fatalf("RouteReplay = %q, want %q", cfg.RouteReplay, l0.RouteReplay(selection))
+	}
+	if cfg.ProviderSelection != selection || cfg.RemoteCeiling == nil {
+		t.Fatalf("provider selection = %+v, remote ceiling nil = %t", cfg.ProviderSelection, cfg.RemoteCeiling == nil)
 	}
 	if cfg.ConfigSource != source || cfg.ConfigSource.Current().Generation != startup.Generation {
 		t.Fatalf("config source generation = %q, want %q", cfg.ConfigSource.Current().Generation, startup.Generation)

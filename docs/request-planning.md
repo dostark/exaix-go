@@ -160,8 +160,18 @@ max_tool_rounds = 2
 ```
 
 Use a route that supports tool rounds. The mock route replays a recorded grouped-round fixture
-with `toolCalls`; the `openai-chat` route uses native-conversation tool rounds. Start the daemon,
-activate the portal, then submit a portal request:
+with `toolCalls`; the `openai-chat` route uses native-conversation tool rounds. To enable remote
+rounds over `openai-chat`, select that route through `[ai]` or the environment and register its
+origin in `[[security.egress.destinations]]` with `purposes = ["generation"]`, a matching
+`system.allow_net` entry, and `max_classification = "restricted"`. Engaged rounds carry portal
+content and are admitted as `restricted` even when the portal listing is empty. Each round is a
+separate egress authorization and paid-budget check, and each retry gets its own permit ordinal.
+
+A destination ceiling below `restricted`, a missing destination or network entry, or an unresolved
+route journals `planning.tools.skipped` with `reason: "classification_exceeds_destination"` and
+continues on the single-call planning path, which applies its own destination and classification
+checks before sending the base prompt. A route with no tool-round replay mode skips with
+`reason: "provider_unsupported"`. Start the daemon, activate the portal, then submit a portal request:
 
 ```bash
 exactl portal activate docs --config exaix.toml

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	brokerpkg "github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
@@ -827,4 +828,150 @@ func TestGateUsesPortalsGrantAndMatchedTools(t *testing.T) {
 			t.Fatalf("skip reasons = %v", got)
 		}
 	})
+}
+
+func compatibleToolsSource(
+	ceiling leaf.DataClassification, allowNet []string, ai *schemas.AiConfig,
+) daemon.PlanningConfigSource {
+	return daemon.NewStaticPlanningConfig(l1.StartupConfig{
+		Config: schemas.Config{
+			Planning: schemas.PlanningConfig{
+				ToolsEnabled: true, MaxToolRounds: 2,
+				MaxToolResultTokens:  leaf.DefaultPlanningMaxToolResultTokens,
+				MaxToolCallsPerRound: leaf.DefaultPlanningMaxToolCallsPerRound,
+			},
+			Portals: defaultToolsPortals(),
+			System:  schemas.SystemConfig{AllowNet: allowNet, HasAllowNet: true},
+			Security: schemas.SecurityConfig{Egress: schemas.SecurityEgressConfig{
+				MaxPayloadBytes: schemas.DefaultEgressMaxPayloadBytes,
+				Destinations: []schemas.EgressDestination{{
+					ID: "local-fixture", Origin: "http://127.0.0.1:43210",
+					Purposes:          []leaf.EgressPurpose{leaf.EgressPurposeGeneration},
+					MaxClassification: ceiling,
+				}},
+			}},
+			AI: ai,
+		},
+		Generation: "gen-1",
+	})
+}
+
+func localCompatAI(provider string) *schemas.AiConfig {
+	ai := &schemas.AiConfig{
+		Provider: provider,
+		Compatible: &schemas.CompatibleChatOverride{
+			Profile:               schemas.Set(schemas.CompatibleProfileLocalTest),
+			Endpoint:              schemas.Set("http://127.0.0.1:43210/v1/chat/completions"),
+			AllowInsecureLoopback: schemas.Set(true),
+		},
+	}
+	if provider == string(leaf.ProviderOpenAIChat) {
+		ai.Model = schemas.Set("compat-fixture-v1")
+	}
+	return ai
+}
+
+func remoteCeilingFromSource(
+	source daemon.PlanningConfigSource,
+) func(l0.CompatibleRoute) (leaf.DataClassification, bool) {
+	return func(route l0.CompatibleRoute) (leaf.DataClassification, bool) {
+		snapshot := source.Current()
+		var allowNet []string
+		if snapshot.Config.System.HasAllowNet {
+			allowNet = snapshot.Config.System.AllowNet
+		}
+		return brokerpkg.DestinationCeiling(snapshot.Config.Security.Egress, allowNet, route)
+	}
+}
+
+//nolint:gocognit // The table checks destination ceiling skip and engagement paths together.
+func TestGateCheckSevenUsesDestinationCeiling(t *testing.T) {
+	cases := []struct {
+		name       string
+		ceiling    leaf.DataClassification
+		allowNet   []string
+		aiProvider string
+		selection  l0.ProviderSelection
+		engaged    bool
+		skipReason string
+	}{
+		{
+			name: "restricted ceiling engages", ceiling: leaf.DataClassificationRestricted,
+			allowNet: []string{"127.0.0.1:43210"}, aiProvider: string(leaf.ProviderOpenAIChat),
+			engaged: true,
+		},
+		{
+			name: "internal ceiling refuses even an empty listing", ceiling: leaf.DataClassificationInternal,
+			allowNet: []string{"127.0.0.1:43210"}, aiProvider: string(leaf.ProviderOpenAIChat),
+			skipReason: "classification_exceeds_destination",
+		},
+		{
+			name: "missing network permission refuses", ceiling: leaf.DataClassificationRestricted,
+			allowNet: nil, aiProvider: string(leaf.ProviderOpenAIChat),
+			skipReason: "classification_exceeds_destination",
+		},
+		{
+			name:    "environment selection projects the remote route",
+			ceiling: leaf.DataClassificationRestricted, allowNet: []string{"127.0.0.1:43210"},
+			aiProvider: string(leaf.ProviderMock),
+			selection: l0.ProviderSelection{
+				Provider: leaf.ProviderOpenAIChat, Model: "compat-fixture-v1",
+			},
+			engaged: true,
+		},
+		{
+			name: "unresolvable remote route skips", ceiling: leaf.DataClassificationRestricted,
+			allowNet: []string{"127.0.0.1:43210"}, aiProvider: string(leaf.ProviderOpenAIChat),
+			skipReason: "classification_exceeds_destination",
+			// Endpoint is chosen by the case setup below.
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			portal := newToolsPortal()
+			portal.listing = nil
+			ai := localCompatAI(tc.aiProvider)
+			source := compatibleToolsSource(tc.ceiling, tc.allowNet, ai)
+			if tc.name == "unresolvable remote route skips" {
+				ai.Compatible.Endpoint = schemas.Set("http://127.0.0.1:0/v1/chat/completions")
+				source = compatibleToolsSource(tc.ceiling, tc.allowNet, ai)
+			}
+			attempts := &specRecordingAttempts{replies: []daemon.PlanAttemptResult{completedReply(validPlanReply)}}
+			h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+				configureEngagedTools(cfg, portal, portal, portal)
+				cfg.ConfigSource = source
+				cfg.RouteReplay = l0.ReplayNativeConversation
+				cfg.ProviderSelection = tc.selection
+				cfg.RemoteCeiling = remoteCeilingFromSource(source)
+				cfg.Attempts = attempts
+			})
+			if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
+				t.Fatal(err)
+			}
+			specs, _ := attempts.recorded()
+			if len(specs) != 1 {
+				t.Fatalf("attempts = %d, want 1", len(specs))
+			}
+			if (specs[0].PlanningTools != nil) != tc.engaged {
+				t.Fatalf("engaged = %t, want %t (skips=%v)", specs[0].PlanningTools != nil, tc.engaged,
+					skipReasons(t, h.journal.actions(), h.journal))
+			}
+			reasons := skipReasons(t, h.journal.actions(), h.journal)
+			if tc.skipReason == "" {
+				if len(reasons) != 0 {
+					t.Fatalf("unexpected skips = %v", reasons)
+				}
+				if specs[0].Classification != leaf.DataClassificationRestricted {
+					t.Fatalf("engaged classification = %q, want restricted", specs[0].Classification)
+				}
+				return
+			}
+			if !slices.Contains(reasons, tc.skipReason) {
+				t.Fatalf("skip reasons = %v, want %s", reasons, tc.skipReason)
+			}
+			if countAction(h.journal.actions(), daemon.EventPlanningToolsUnported) != 0 {
+				t.Fatal("destination skip journaled unported tools")
+			}
+		})
+	}
 }

@@ -262,8 +262,26 @@ The recorded OpenAI first-round request body with parallel calls disabled:
 Each round of a native conversation is measured against the run's prompt budget before it is
 sent. A round over budget journals `context.budget.exceeded` and `planning.tools.aborted` with
 `error: "context_budget_exceeded"`, sends nothing, and fails the run with
-`context_budget_exceeded`. Remote planning tool rounds apply the same destination, classification,
-credential and paid-budget checks as other provider calls.
+`context_budget_exceeded`.
+
+An operator enables remote planning tool rounds with `[planning] tools_enabled = true`,
+`max_tool_rounds > 1`, a digest-pinned planning image, and the `openai-chat` route selected through
+`[ai]` or the environment. The route destination entry must include `purposes = ["generation"]`,
+`system.allow_net` must match its origin, and `max_classification` must be `restricted`. Engaged
+rounds carry portal content and are admitted as `restricted` even when the portal listing is empty.
+Each round is a separate `broker.egress.allowed` authorization with its own payload digest and
+permit ordinal, and each transport retry gets its own permit ordinal. Every round also applies the
+same credential brokerage and paid-budget admission as another provider call. The round response
+screens every decoded key and string, including tool-call IDs, refusal, reasoning details, raw
+tool calls and nested arguments, for the credential before release.
+
+When the destination ceiling is below `restricted`, no destination matches, `system.allow_net` does
+not permit the route, or the selected route does not resolve, the daemon journals
+`planning.tools.skipped` with `reason: "classification_exceeds_destination"` and continues on the
+single-call planning path. That path applies its own destination and classification checks before
+it sends the base prompt. A selected route without a tool-round replay mode journals
+`planning.tools.skipped` with `reason: "provider_unsupported"` and also continues on the single-call
+path.
 
 ## Limits
 
