@@ -250,6 +250,31 @@ path, which applies its own binding and destination checks to the base prompt.
 | `no_granted_tools` | 6: effective offer | Declare at least one ported read-only tool (`read_file`, `list_directory`, `search_files`, `search_text`) in Blueprint `permitted_tools`, or remove a matched skill's narrowing `tools` list. |
 | `classification_exceeds_destination` | 7: remote destination ceiling | Register the route origin in `[[security.egress.destinations]]` with `purposes = ["generation"]`, a matching `system.allow_net` entry, and `max_classification = "restricted"`; or use a local or mock route. |
 
+A stale or revoked portal binding is an access failure, not a context failure: the round aborts
+with `planning.tools.aborted` (`portal_binding_stale`) and the run parks with an access-denied
+escalation. A native round whose measured input exceeds the prompt budget records
+`context.budget.exceeded` and `planning.tools.aborted` (`context_budget_exceeded`), fails the run,
+and does not park or fall back. A gate skip with `no_granted_tools` continues on the single-call
+base-prompt path; a context-budget refusal is terminal.
+
+### Unported planning tools and guardrail screening
+
+Only `read_file`, `list_directory`, `search_files` and `search_text` are ported planning read
+tools in this release. The other read-only catalog tools remain in the catalog but are withheld
+and reported in `planning.tools.unported` when a grant names them. Each unavailable capability
+below names its kept caller, its release owner and the kept scenario that would demonstrate it:
+
+| Capability | Kept caller | Owner or disposition | Demonstrating scenario |
+| --- | --- | --- | --- |
+| `query_relationships` | `ToolRegistry.queryRelationshipsTool` | Unported; Phase 278 release disposition | `tools-relationship-query`, `portal-knowledge-strategies` |
+| `find_dependents` | `ToolRegistry.whoDependsOnTool` | Unported; Phase 278 release disposition | `tools-relationship-query` |
+| `query_symbols` | `ToolRegistry.querySymbolsTool` | Unported; Phase 278 release disposition | `portal-knowledge-adaptive-tools`, `tools-portal-symbols` |
+| `get_module_dependencies` | `ToolRegistry.getModuleDependenciesTool` | Unported; Phase 278 release disposition | No kept planning scenario; a cached-graph scenario is needed |
+| `guardrail_unported` skip | `PlanningToolLoop` guardrail runner | Unported; Phase 278 release disposition; an enabled guardrail skips before any tool result reaches the model | `guardrail-block-violation` (provider-live and Team; not passing) |
+
+`git_info` is reserved for broker Git reads in Phase 265, and `search_memory` is reserved for
+Phase 271. The text ReAct execution loop is also Phase 265 work, not a planning-tool path.
+
 ### Provider capabilities for tool rounds
 
 Planning tool rounds replay in one of two provider modes:

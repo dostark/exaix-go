@@ -91,7 +91,9 @@ A refused grant records `broker.portal.read.denied` and opens no file. A round t
 results is capped by the result byte limit, and each call has a five-second deadline. A hard
 link or a mount crossing inside the portal is refused for `portal read` and for every read
 tool: `portal read` reports `not_regular`, and a read tool returns `Access denied: path is
-outside allowed roots`. A listing skips a directory on another device.
+outside allowed roots`. The scoped root refuses a regular file whose link count is above 1 or
+whose device differs from the root, and a listing skips a directory on another device. On a
+platform that cannot supply the file identity, the read or listing returns `unsupported`.
 
 ```json
 {"id":"hard","tool":"read_file","params":{"path":"hard.md"},"result":{"success":false,"error":"Access denied: path is outside allowed roots"}}
