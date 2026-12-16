@@ -21,6 +21,10 @@
       "verdict": "pass"
     },
     {
+      "id": "framework-smoke-validation",
+      "verdict": "pass"
+    },
+    {
       "id": "performance-engineer-smoke",
       "verdict": "pass"
     },

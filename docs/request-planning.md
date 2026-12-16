@@ -6,7 +6,11 @@
 exactl request create --file request.md --agent default
 exactl request create --file request.md --agent default --trace-id 11111111-1111-4111-8111-111111111111
 exactl request create --file request.md --agent default --portal docs
+exactl request create --file request.md --agent default --analyze
+exactl request create --file request.md --agent default --portal docs --analyze --engine llm
 ```
+
+With `--analyze`, the request file records `analyze: heuristic` by default, or `analyze: llm` with `--engine llm`. Any other `--engine` value maps to `heuristic`, and `--engine` alone writes no key. The key sits after `target_branch` and before `skills`. The daemon analyzes the request when it admits the run, even when `[request_analysis] enabled = false`; a hand-written `analyze` key has the same effect. When both the real config and the request key select analysis, the key mode replaces the configured mode and one analysis runs. The CLI prints no analysis; inspect the `request.analyzed` row in the journal. The choice travels inside the request file bytes on both the non-portal and portal create paths, with no new control member.
 
 A new invocation mints a UUIDv4 trace. Reusing `--trace-id` makes the call idempotent: identical bytes return `unchanged`, different bytes return `request_conflict`, and an occupied name from another trace returns `request_filename_collision`. A new file is published without replacing an existing name.
 

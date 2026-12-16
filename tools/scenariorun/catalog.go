@@ -36,13 +36,11 @@ const (
 const (
 	ownerDriverPhase   = "278"
 	ownerSkillsPhase   = "271"
-	ownerAnalysisPhase = "275"
 	ownerFlowPhase     = "276"
 	smokeTag           = "smoke"
 	autoMode           = "auto"
 	denoCommand        = "deno"
 	skillCommand       = "skill"
-	analyzeFlag        = "--analyze"
 	flowFlag           = "--flow"
 	frontmatterFence   = "---"
 	flowFrontmatterKey = "flow:"
@@ -192,8 +190,6 @@ func stepOwner(step ScenarioStep) string {
 	switch {
 	case step.Command == skillCommand:
 		return ownerSkillsPhase
-	case step.Command == exactlRequestCommand && slices.Contains(step.Args, analyzeFlag):
-		return ownerAnalysisPhase
 	case step.Command == exactlRequestCommand && slices.Contains(step.Args, flowFlag):
 		return ownerFlowPhase
 	}

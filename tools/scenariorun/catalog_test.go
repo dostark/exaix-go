@@ -3,6 +3,7 @@ package main
 import (
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -41,10 +42,9 @@ type baselineFixture struct {
 }
 
 const (
-	ownerDriver  = "278"
-	ownerSkills  = "271"
-	ownerAnalyze = "275"
-	ownerFlow    = "276"
+	ownerDriver = "278"
+	ownerSkills = "271"
+	ownerFlow   = "276"
 )
 
 // expectedClassification is the plan's per-ID ledger for the pinned ci-smoke catalog.
@@ -54,6 +54,7 @@ func expectedClassification() map[string]Classification {
 		"code-analyst-smoke":            runnable(),
 		"default-smoke":                 runnable(),
 		"dogfood-developer-smoke":       runnable(),
+		"framework-smoke-validation":    runnable(),
 		"performance-engineer-smoke":    runnable(),
 		"product-manager-smoke":         runnable(),
 		"qa-engineer-smoke":             runnable(),
@@ -82,10 +83,9 @@ func expectedClassification() map[string]Classification {
 		"skill-evaluation-evidence":            unavailable(ReasonRequiresDriver, ownerDriver),
 		"skill-revision-cutover":               unavailable(ReasonRequiresDriver, ownerDriver),
 
-		"foreign-skill-fallback":     unavailable(ReasonCapabilityUnported, ownerSkills),
-		"skill-review-approve":       unavailable(ReasonCapabilityUnported, ownerSkills),
-		"framework-smoke-validation": unavailable(ReasonCapabilityUnported, ownerAnalyze),
-		"pr_review":                  unavailable(ReasonCapabilityUnported, ownerFlow),
+		"foreign-skill-fallback": unavailable(ReasonCapabilityUnported, ownerSkills),
+		"skill-review-approve":   unavailable(ReasonCapabilityUnported, ownerSkills),
+		"pr_review":              unavailable(ReasonCapabilityUnported, ownerFlow),
 	}
 }
 
@@ -240,5 +240,23 @@ func TestCatalogRunsSkillEventScenarios(t *testing.T) {
 		if got.Verdict == VerdictUnavailable && got.Reason == ReasonCapabilityUnported {
 			t.Fatalf("%s is still capability_unported: %+v", id, got)
 		}
+	}
+}
+
+func TestCatalogRunsAnalyzeScenarios(t *testing.T) {
+	cases := readReference[smokeFixture](t, "ci_smoke_cases.json")
+	found := 0
+	for _, recorded := range cases.Cases {
+		if !strings.Contains(recorded.YAML, "--analyze") {
+			continue
+		}
+		found++
+		_, got := classifyRecorded(t, recorded)
+		if got.Verdict == VerdictUnavailable && got.Reason == ReasonCapabilityUnported {
+			t.Fatalf("%s is still capability_unported: %+v", recorded.ID, got)
+		}
+	}
+	if found == 0 {
+		t.Fatal("no recorded scenario runs --analyze")
 	}
 }

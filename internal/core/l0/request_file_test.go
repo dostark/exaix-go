@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/dostark/exaix-go/internal/leaf"
 )
 
 type requestSubjectCase struct {
@@ -327,4 +329,101 @@ func TestFormatRequestFileRoundTripsScalars(t *testing.T) {
 				value, fm.Subject, fm.TargetBranch, content)
 		}
 	}
+}
+
+//nolint:gocognit,gocyclo // The key test checks decode, warning and format cases together.
+func TestRequestFrontmatterAnalyzeKey(t *testing.T) {
+	const traceID = "12345678-1234-4123-8123-1234567890ab"
+	request := func(frontmatter string) string {
+		return "---\ntrace_id: \"" + traceID + "\"\n" + frontmatter + "---\n\nDo it.\n"
+	}
+	t.Run("absent key decodes as nil", func(t *testing.T) {
+		parsed, err := ParseRequestFile(request(""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if parsed.Frontmatter.Analyze != nil || len(parsed.Warnings) != 0 {
+			t.Fatalf("absent analyze = %v, warnings = %v", parsed.Frontmatter.Analyze, parsed.Warnings)
+		}
+		if fm, _ := SplitInputFrontmatter(request("")); fm == nil || fm.Analyze != nil {
+			t.Fatalf("split absent analyze = %+v", fm)
+		}
+	})
+	for _, mode := range []leaf.AnalysisMode{
+		leaf.AnalysisModeHeuristic, leaf.AnalysisModeLLM, leaf.AnalysisModeHybrid,
+	} {
+		t.Run("decodes "+string(mode), func(t *testing.T) {
+			raw := request("analyze: " + string(mode) + "\n")
+			parsed, err := ParseRequestFile(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if parsed.Frontmatter.Analyze == nil || *parsed.Frontmatter.Analyze != mode {
+				t.Fatalf("analyze = %v, want %s", parsed.Frontmatter.Analyze, mode)
+			}
+			if len(parsed.Warnings) != 0 {
+				t.Fatalf("warnings = %v", parsed.Warnings)
+			}
+			frontmatter, _ := SplitInputFrontmatter(raw)
+			if frontmatter == nil || frontmatter.Analyze == nil || *frontmatter.Analyze != mode {
+				t.Fatalf("split analyze = %+v, want %s", frontmatter, mode)
+			}
+		})
+	}
+	for _, malformed := range []string{
+		"analyze: full\n", "analyze: [llm]\n", "analyze: 3\n", "analyze: null\n",
+	} {
+		t.Run("malformed "+strings.TrimSpace(malformed), func(t *testing.T) {
+			raw := request(malformed)
+			parsed, err := ParseRequestFile(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if parsed.Frontmatter.Analyze != nil {
+				t.Fatalf("malformed analyze = %v, want nil", parsed.Frontmatter.Analyze)
+			}
+			if !reflect.DeepEqual(parsed.Warnings, []string{WarningFrontmatterAnalyzeMalformed}) {
+				t.Fatalf("warnings = %v, want %s", parsed.Warnings, WarningFrontmatterAnalyzeMalformed)
+			}
+			if frontmatter, _ := SplitInputFrontmatter(raw); frontmatter == nil || frontmatter.Analyze != nil {
+				t.Fatalf("split malformed analyze = %+v, want nil", frontmatter)
+			}
+		})
+	}
+	t.Run("format writes key after target_branch and before skills only when set", func(t *testing.T) {
+		created := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)
+		base := RequestCreateInput{
+			Description: "Do it.", Portal: "docs", TargetBranch: "main",
+			Skills: []string{"a"}, Tags: []string{"b"}, Source: RequestSourceFile,
+			CreatedBy: "operator", TraceID: traceID, CreatedAt: created,
+		}
+		_, unsetContent, err := FormatRequestFile(base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(unsetContent, "analyze:") {
+			t.Fatalf("unset analyze wrote key:\n%s", unsetContent)
+		}
+		for _, mode := range []leaf.AnalysisMode{
+			leaf.AnalysisModeHeuristic, leaf.AnalysisModeLLM, leaf.AnalysisModeHybrid,
+		} {
+			input := base
+			input.Analyze = mode
+			_, content, err := FormatRequestFile(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "target_branch: main\nanalyze: " + string(mode) + "\nskills: [\"a\"]\n"
+			if !strings.Contains(content, want) {
+				t.Fatalf("formatted analyze %s missing %q:\n%s", mode, want, content)
+			}
+			parsed, err := ParseRequestFile(content)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if parsed.Frontmatter.Analyze == nil || *parsed.Frontmatter.Analyze != mode {
+				t.Fatalf("round-trip analyze = %v, want %s", parsed.Frontmatter.Analyze, mode)
+			}
+		}
+	})
 }

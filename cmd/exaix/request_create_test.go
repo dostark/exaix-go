@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/leaf"
 )
 
 const (
@@ -131,14 +132,76 @@ func TestExactlRequestCreateMergesFileFrontmatter(t *testing.T) {
 	}
 }
 
-func TestExactlRequestCreateRefusesFlowAndAnalyze(t *testing.T) {
+//nolint:gocognit // The table checks CLI flags, the stored key and the flow refusal in one flow.
+func TestRequestCreateAnalyzeWritesKey(t *testing.T) {
+	t.Parallel()
+	binary := buildBinary(t)
+	heuristic := leaf.AnalysisModeHeuristic
+	llm := leaf.AnalysisModeLLM
+	cases := []struct {
+		name string
+		args []string
+		want *leaf.AnalysisMode
+	}{
+		{name: "analyze defaults to heuristic", args: []string{"--analyze"}, want: &heuristic},
+		{name: "analyze engine llm", args: []string{"--analyze", "--engine", "llm"}, want: &llm},
+		{
+			name: "analyze engine hybrid maps to heuristic",
+			args: []string{"--analyze", "--engine", "hybrid"}, want: &heuristic,
+		},
+		{name: "engine alone writes no key", args: []string{"--engine", "llm"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root, cfg := requestTestConfig(t)
+			input := writeRequestInput(t, root, "Analyze the request.\n")
+			args := append([]string{
+				"request", "create", "--file", input, "--agent", "coder",
+				"--trace-id", requestTestTrace, "--config", cfg, "-o", "json",
+			}, tc.args...)
+			got := runExactl(t, binary, args...)
+			if got.code != wantOK {
+				t.Fatalf("create = %+v", got)
+			}
+			name, parsed := readOnlyRequest(t, root)
+			raw, err := os.ReadFile(filepath.Join(root, "Workspace", "Requests", name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == nil {
+				if parsed.Frontmatter.Analyze != nil || strings.Contains(string(raw), "\nanalyze:") {
+					t.Fatalf("engine alone wrote analyze key:\n%s", raw)
+				}
+				return
+			}
+			if parsed.Frontmatter.Analyze == nil || *parsed.Frontmatter.Analyze != *tc.want {
+				t.Fatalf("analyze = %v, want %s\n%s", parsed.Frontmatter.Analyze, *tc.want, raw)
+			}
+			if !strings.Contains(string(raw), "\nanalyze: "+string(*tc.want)+"\n") {
+				t.Fatalf("file does not contain the analyze key:\n%s", raw)
+			}
+		})
+	}
+	t.Run("flow is still refused", func(t *testing.T) {
+		t.Parallel()
+		root, cfg := requestTestConfig(t)
+		input := writeRequestInput(t, root, "Refused.\n")
+		got := runExactl(t, binary, "request", "create", "--file", input,
+			"--flow", "--config", cfg)
+		if got.code != wantInvalid || !strings.Contains(got.stderr, "flow_unsupported") {
+			t.Fatalf("--flow = %+v", got)
+		}
+	})
+}
+
+func TestExactlRequestCreateRefusesFlowAndPortal(t *testing.T) {
 	t.Parallel()
 	binary := buildBinary(t)
 	root, cfg := requestTestConfig(t)
 	input := writeRequestInput(t, root, "Refused.\n")
 	for _, args := range [][]string{
 		{"request", "create", "--file", input, "--flow", "--config", cfg},
-		{"request", "create", "--file", input, "--analyze", "--config", cfg},
 		{"request", "create", "--file", input, "--portal", "docs", "--config", cfg},
 	} {
 		got := runExactl(t, binary, args...)

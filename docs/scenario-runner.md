@@ -153,7 +153,7 @@ The runner executes seven step types. Each step runs inside the sandbox; no step
 | `json-assert`    | `file_pattern`                                | Runs nothing; its output criteria read the newest file that matches `file_pattern`         |
 | `write-file`     | `path`, `content`, `append`                   | Writes, or appends to, a file inside the workspace                                         |
 | `remove-files`   | `args`                                        | Removes the workspace files that match the globs                                           |
-| `journal-assert` | `action_type`, `action_types`, `trace_scoped` | Passes when the journal holds an event of one of the types, recorded after the steps began |
+| `journal-assert` | `action_type`, `action_types`, `trace_scoped`, `latest_only`, `project` | Passes when the journal holds an event of one of the types, recorded after the steps began; `latest_only` selects the newest matching row and `project` maps event fields to JSON output keys |
 
 Every step also accepts `id`, `type`, `name`, `cells`, `input_criteria`, `output_criteria`, `continue_on_failure`,
 `expect_failure`, `step_weight`, `step_pass_threshold` and `timeout_sec`. The decoder accepts any other step field,

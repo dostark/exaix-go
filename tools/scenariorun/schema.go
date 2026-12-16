@@ -132,6 +132,8 @@ type ScenarioStep struct {
 	ActionType        string            `json:"action_type"`
 	ActionTypes       []string          `json:"action_types"`
 	TraceScoped       bool              `json:"trace_scoped"`
+	LatestOnly        bool              `json:"latest_only"`
+	Project           map[string]string `json:"project"`
 	ContinueOnFailure bool              `json:"continue_on_failure"`
 	ExpectFailure     bool              `json:"expect_failure"`
 	StepWeight        *float64          `json:"step_weight"`

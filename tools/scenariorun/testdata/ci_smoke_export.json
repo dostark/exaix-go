@@ -29,7 +29,7 @@
     },
     {
       "id": "framework-smoke-validation",
-      "verdict": "unavailable"
+      "verdict": "pass"
     },
     {
       "id": "implementation-plan-delivery",

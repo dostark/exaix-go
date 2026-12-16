@@ -275,3 +275,117 @@ func TestRequestAnalysisDefaultConfigKeepsPlanFixtures(t *testing.T) {
 		// and the following plan calls consume the next responses without a reviewer call.
 	})
 }
+
+func assertSingleAnalysisMode(
+	t *testing.T, d planDaemon, traceID string, want leaf.AnalysisMode,
+) {
+	t.Helper()
+	payloads, skipped, _ := analysisRowsInTrace(t, d, traceID)
+	if len(payloads) != 1 || payloads[0].Mode != string(want) {
+		t.Fatalf("request.analyzed rows = %+v, want one mode %s", payloads, want)
+	}
+	if skipped != 0 {
+		t.Fatal("request.analysis.skipped was still journaled")
+	}
+}
+
+func TestRequestAnalyzeFlagEachPath(t *testing.T) {
+	t.Setenv(l0.EnvLLMProvider, string(leaf.ProviderMock))
+	t.Run("non-portal heuristic", func(t *testing.T) {
+		d := startPlanDaemonConfig(t, shortTempDir(t),
+			disabledAnalysisConfig(planDaemonConfig(planTestImage)))
+		defer d.stop()
+		created := d.createRequest(t, analysisSliceSimpleBody, leaf.DefaultAgentRole, "--analyze")
+		waitForAnalysisEvent(t, d)
+		d.waitPlanned(t)
+		assertSingleAnalysisMode(t, d, created.TraceID, leaf.AnalysisModeHeuristic)
+	})
+	t.Run("non-portal llm", func(t *testing.T) {
+		d := startPlanDaemonConfig(t, shortTempDir(t),
+			disabledAnalysisConfig(planDaemonConfig(planTestImage)))
+		defer d.stop()
+		created := d.createRequest(t, analysisSliceSimpleBody, leaf.DefaultAgentRole,
+			"--analyze", "--engine", "llm")
+		waitForAnalysisEvent(t, d)
+		d.waitPlanned(t)
+		assertSingleAnalysisMode(t, d, created.TraceID, leaf.AnalysisModeLLM)
+	})
+	t.Run("portal heuristic", func(t *testing.T) {
+		root := shortTempDir(t)
+		target := filepath.Join(root, "portal-target")
+		if err := os.Mkdir(target, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		config := portalPlanDaemonConfig(target, planTestImage) +
+			"[request_analysis]\nenabled = false\n"
+		d := startActivatedPortalDaemon(t, root, config)
+		defer d.stop()
+		created := d.createRequest(t, analysisSliceSimpleBody, leaf.DefaultAgentRole,
+			"--portal", "docs", "--analyze")
+		waitForAnalysisEvent(t, d)
+		d.waitPlanned(t)
+		assertSingleAnalysisMode(t, d, created.TraceID, leaf.AnalysisModeHeuristic)
+		name, parsed := readOnlyRequest(t, root)
+		raw, err := os.ReadFile(filepath.Join(root, "Workspace", "Requests", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if parsed.Frontmatter.Analyze == nil || *parsed.Frontmatter.Analyze != leaf.AnalysisModeHeuristic ||
+			!strings.Contains(string(raw), "analyze: heuristic") {
+			t.Fatalf("portal request did not carry analyze key:\n%s", raw)
+		}
+	})
+	t.Run("no flag journals no analysis", func(t *testing.T) {
+		d := startPlanDaemonConfig(t, shortTempDir(t),
+			disabledAnalysisConfig(planDaemonConfig(planTestImage)))
+		defer d.stop()
+		created := d.createRequest(t, analysisSliceSimpleBody, leaf.DefaultAgentRole)
+		d.waitPlanned(t)
+		payloads, skipped, _ := analysisRowsInTrace(t, d, created.TraceID)
+		if len(payloads) != 0 || skipped != 0 {
+			t.Fatalf("unflagged request analytics = %+v, skipped = %d", payloads, skipped)
+		}
+		_, parsed := readOnlyRequest(t, d.root)
+		if parsed.Frontmatter.Analyze != nil {
+			t.Fatalf("unflagged request has analyze = %v", parsed.Frontmatter.Analyze)
+		}
+	})
+}
+
+func TestRequestAnalyzeOverridesConfigWithoutDoubleAnalysis(t *testing.T) {
+	t.Setenv(l0.EnvLLMProvider, string(leaf.ProviderMock))
+	d := startPlanDaemonConfig(t, shortTempDir(t), requestAnalysisModeConfig("heuristic"))
+	defer d.stop()
+	created := d.createRequest(t, analysisSliceSimpleBody, leaf.DefaultAgentRole,
+		"--analyze", "--engine", "llm")
+	waitForAnalysisEvent(t, d)
+	d.waitPlanned(t)
+	payloads, skipped, started := analysisRowsInTrace(t, d, created.TraceID)
+	if len(payloads) != 1 || payloads[0].Mode != string(leaf.AnalysisModeLLM) || skipped != 0 {
+		t.Fatalf("request.analyzed rows = %+v, skipped = %d, want one mode llm", payloads, skipped)
+	}
+	if started != 2 {
+		t.Fatalf("llm.call.started rows = %d, want analysis and plan calls only", started)
+	}
+}
+
+func TestRequestAnalyzeSurvivesRestart(t *testing.T) {
+	t.Setenv(l0.EnvLLMProvider, string(leaf.ProviderMock))
+	root := shortTempDir(t)
+	config := disabledAnalysisConfig(planDaemonConfig(planTestImage))
+	configPath := writeDaemonConfig(t, root, config)
+	writePlanBlueprint(t, root, leaf.DefaultAgentRole)
+	binary := buildFakeOCIBinary(t)
+	input := writeRequestInput(t, root, analysisSliceSimpleBody+"\n")
+	got := runExactl(t, binary, "request", "create", "--config", configPath,
+		"--file", input, "--agent", leaf.DefaultAgentRole, "--analyze", "-o", "json")
+	if got.code != wantOK {
+		t.Fatalf("stopped-daemon request create = %+v", got)
+	}
+	created := decodeRequestCreate(t, got.stdout)
+	d := startPlanDaemonConfig(t, root, config)
+	defer d.stop()
+	waitForAnalysisEvent(t, d)
+	d.waitPlanned(t)
+	assertSingleAnalysisMode(t, d, created.TraceID, leaf.AnalysisModeHeuristic)
+}

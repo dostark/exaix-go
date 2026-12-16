@@ -224,7 +224,7 @@ func stepFields() map[string][]string {
 		stepTypeJSONAssert:    {stepFieldFilePattern},
 		stepTypeWriteFile:     {"path", "content", "append"},
 		stepTypeRemoveFiles:   {stepFieldArgs},
-		stepTypeJournalAssert: {"action_type", "action_types", "trace_scoped"},
+		stepTypeJournalAssert: {"action_type", "action_types", "trace_scoped", "latest_only", "project"},
 	}
 }
 
@@ -780,6 +780,9 @@ func (e *StepExecutor) journalAssert(ctx context.Context, step ScenarioStep) Ste
 		return infraObservation(InfraStepInvalid, "journal-assert needs 1 to %d action types",
 			journalstore.MaxWaitEvents)
 	}
+	if len(step.Project) > 0 {
+		return e.projectedJournalAssert(ctx, step, actions)
+	}
 	query := journalstore.EventQuery{Actions: actions, SinceRowID: &e.journalBaseline}
 	if step.TraceScoped {
 		if e.traceID == "" {
@@ -803,6 +806,64 @@ func (e *StepExecutor) journalAssert(ctx context.Context, step ScenarioStep) Ste
 		return StepObservation{Stdout: journalMatched}
 	}
 	return StepObservation{ExitCode: failedExitCode, Stdout: journalNoMatch, Stderr: "no matching journal event"}
+}
+
+func (e *StepExecutor) projectedJournalAssert(
+	ctx context.Context, step ScenarioStep, actions []string,
+) StepObservation {
+	trace := ""
+	if step.TraceScoped {
+		if e.traceID == "" {
+			return infraObservation(InfraVariableUnset, "no request trace is known")
+		}
+		trace = e.traceID
+	}
+	events := make([]journalEvent, 0)
+	for _, action := range actions {
+		rows, err := e.journalEvents(ctx, Criterion{EventType: action}, trace)
+		if errors.Is(err, errNoJournal) {
+			return StepObservation{ExitCode: failedExitCode, Stdout: journalNoMatch, Stderr: err.Error()}
+		}
+		if err != nil {
+			return infraObservation(InfraJournalUnreadable, "%v", err)
+		}
+		events = append(events, rows...)
+	}
+	if len(events) == 0 {
+		return StepObservation{ExitCode: failedExitCode, Stdout: journalNoMatch, Stderr: "no matching journal event"}
+	}
+	if step.LatestOnly {
+		events = events[:1]
+	}
+	projected := make([]map[string]any, 0, len(events))
+	for _, event := range events {
+		projected = append(projected, projectJournalEvent(event, step.Project))
+	}
+	encoded, err := json.Marshal(projected)
+	if err != nil {
+		return infraObservation(InfraCriterionUnreadable, "%v", err)
+	}
+	return StepObservation{Stdout: string(encoded)}
+}
+
+func projectJournalEvent(event journalEvent, fields map[string]string) map[string]any {
+	payload := event.Payload
+	if text, ok := payload.(string); ok {
+		var decoded any
+		if json.Unmarshal([]byte(text), &decoded) == nil {
+			payload = decoded
+		}
+	}
+	root := map[string]any{
+		"action_type": event.ActionType, "trace_id": event.TraceID, "payload": payload,
+	}
+	row := make(map[string]any, len(fields))
+	for alias, field := range fields {
+		if value, ok := readJSONPath(root, jsonPathRoot+"."+field); ok {
+			row[alias] = value
+		}
+	}
+	return row
 }
 
 // Cleanup stops a daemon that a step started, then removes the sandbox. It runs after cancellation too.

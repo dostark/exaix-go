@@ -38,6 +38,7 @@ type RequestFrontmatter struct {
 	Portal                   *string                    `json:"portal,omitzero"`
 	AllowDynamicRouting      *bool                      `json:"allow_dynamic_routing,omitzero"`
 	TargetBranch             *string                    `json:"target_branch,omitzero"`
+	Analyze                  *leaf.AnalysisMode         `json:"analyze,omitzero"`
 	Model                    *string                    `json:"model,omitzero"`
 	ModelSize                *string                    `json:"model_size,omitzero"`
 	PreferredProvider        *string                    `json:"preferred_provider,omitzero"`

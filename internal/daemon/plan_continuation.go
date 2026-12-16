@@ -218,9 +218,8 @@ func (c *PlanContinuation) ContinueAdmitted(ctx context.Context, admitted Admitt
 		return err
 	}
 	var analysis *schemas.RequestAnalysis
-	if snapshot.Config.RequestAnalysis.Enabled {
-		cfg := snapshot.Config.RequestAnalysis
-		result := c.runRequestAnalysis(ctx, admitted, parsed, cfg, cfg.Mode)
+	if mode, selected := selectedAnalysisMode(snapshot.Config.RequestAnalysis, parsed.Frontmatter.Analyze); selected {
+		result := c.runRequestAnalysis(ctx, admitted, parsed, snapshot.Config.RequestAnalysis, mode)
 		analysis = &result
 	}
 	loaded, err := l1.LoadBlueprint(ctx, c.cfg.Blueprints, run.Agent.Blueprint, c.cfg.Model)
@@ -263,6 +262,18 @@ func (c *PlanContinuation) ContinueAdmitted(ctx context.Context, admitted Admitt
 	c.append(ctx, EventPlanCreated, admitted, map[string]any{fieldPlanDigest: digest})
 	c.append(ctx, EventRequestPlanned, admitted, map[string]any{fieldPlanDigest: digest})
 	return nil
+}
+
+func selectedAnalysisMode(
+	cfg schemas.RequestAnalysisConfig, override *leaf.AnalysisMode,
+) (leaf.AnalysisMode, bool) {
+	if override != nil {
+		return *override, true
+	}
+	if cfg.Enabled {
+		return cfg.Mode, true
+	}
+	return "", false
 }
 
 // planContextOutcome permits planning only when allowed is set.

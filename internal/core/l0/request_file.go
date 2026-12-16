@@ -42,6 +42,7 @@ const (
 	keyRequestSubject              = "subject"
 	keyRequestPortal               = "portal"
 	keyRequestTargetBranch         = "target_branch"
+	keyRequestAnalyze              = "analyze"
 	keyRequestSkills               = "skills"
 	keyRequestTags                 = "tags"
 	keyRequestFlow                 = "flow"
@@ -65,6 +66,8 @@ const (
 	WarningFrontmatterAcceptanceCriteriaMalformed = "frontmatter.acceptance_criteria.malformed"
 	// WarningFrontmatterExpectedOutcomesMalformed reports expected_outcomes that is not a string list.
 	WarningFrontmatterExpectedOutcomesMalformed = "frontmatter.expected_outcomes.malformed"
+	// WarningFrontmatterAnalyzeMalformed reports an analyze value outside the analysis mode set.
+	WarningFrontmatterAnalyzeMalformed = "frontmatter.analyze.malformed"
 
 	// RequestFileErrorFrontmatterInvalid reports a missing or malformed frontmatter block.
 	RequestFileErrorFrontmatterInvalid = "frontmatter_invalid"
@@ -84,6 +87,7 @@ type RequestCreateInput struct {
 	AgentRole    string
 	Portal       string
 	TargetBranch string
+	Analyze      leaf.AnalysisMode
 	Priority     string
 	Subject      string
 	Skills       []string
@@ -222,6 +226,9 @@ func FormatRequestFile(in RequestCreateInput) (filename, content string, err err
 	if in.TargetBranch != "" {
 		fields = append(fields, [2]string{keyRequestTargetBranch, in.TargetBranch})
 	}
+	if in.Analyze != "" {
+		fields = append(fields, [2]string{keyRequestAnalyze, string(in.Analyze)})
+	}
 	if encoded, err := json.Marshal(in.Skills); err == nil && len(in.Skills) > 0 {
 		fields = append(fields, [2]string{keyRequestSkills, string(encoded)})
 	}
@@ -348,6 +355,11 @@ func stripMalformedLists(value schemas.Value, out *RequestFrontmatter) []string 
 			out.Scope = scope
 		}
 	}
+	if field, present := value.Fields[keyRequestAnalyze]; present {
+		if analyzeMode(field) == nil {
+			warnings = append(warnings, WarningFrontmatterAnalyzeMalformed)
+		}
+	}
 	return warnings
 }
 
@@ -393,6 +405,9 @@ func requestFrontmatterFromValue(value schemas.Value) RequestFrontmatter {
 	out.Flow = optionalStringField(value, keyRequestFlow)
 	out.Portal = optionalStringField(value, keyRequestPortal)
 	out.TargetBranch = optionalStringField(value, keyRequestTargetBranch)
+	if field, ok := value.Fields[keyRequestAnalyze]; ok {
+		out.Analyze = analyzeMode(field)
+	}
 	out.Model = optionalStringField(value, keyRequestModel)
 	out.ModelSize = optionalStringField(value, "model_size")
 	out.PreferredProvider = optionalStringField(value, "preferred_provider")
@@ -428,6 +443,17 @@ func stringField(value schemas.Value, key string) string {
 	default:
 		return ""
 	}
+}
+
+func analyzeMode(value schemas.Value) *leaf.AnalysisMode {
+	if value.Kind != schemas.KindString {
+		return nil
+	}
+	mode, err := leaf.ParseAnalysisMode(value.Text)
+	if err != nil {
+		return nil
+	}
+	return &mode
 }
 
 func optionalStringField(value schemas.Value, key string) *string {
