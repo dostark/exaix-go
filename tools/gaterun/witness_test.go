@@ -76,6 +76,10 @@ func setupActivationFixture(t *testing.T) string {
 		}
 	}
 	writeFile(t, dir, "go.mod", "module github.com/dostark/exaix-go\n\ngo 1.27.5\n")
+	writeFile(t, dir, "tools/agentsdoc/main.go", "// Command agentsdoc runs a fixture document gate.\n//\n"+
+		"// Boundary: tool. It exits without writing files.\npackage main\n\nfunc main() {}\n")
+	writeFile(t, dir, "tools/inventory/main.go", "// Command inventory runs a fixture document check.\n//\n"+
+		"// Boundary: tool. It exits without writing files.\npackage main\n\nfunc main() {}\n")
 	writeFile(t, dir, "docs/guide.md", "# Guide\n")
 	writeFile(t, dir, "internal/leaf/leaf.go", "// Package leaf holds fixture values.\n//\n"+
 		"// Boundary: leaf. It imports the standard library only.\npackage leaf\n\n"+
@@ -90,13 +94,6 @@ func setupActivationFixture(t *testing.T) string {
 
 func checkTargetsOf(t *testing.T, dir string) string {
 	t.Helper()
-	out, err := runMakeCmd(
-		t, dir, "--no-print-directory", "-f", "Makefile", "-f", "-",
-		"print-targets",
-	)
-	if err == nil {
-		return out
-	}
 	cmd := exec.CommandContext(
 		t.Context(),
 		"make", "--no-print-directory",
@@ -159,7 +156,11 @@ func TestMakeWitnessActivationAndCacheInvalidation(t *testing.T) {
 		}
 	})
 
-	t.Run("line-2 and legacy plus-build witnesses rejected by make witness", func(t *testing.T) {
+	t.Run("nested build and vendor witness files are excluded from discovery", func(t *testing.T) {
+		testNestedExcludedDirectories(t, dir)
+	})
+
+	t.Run("malformed and comment-header witnesses rejected by make witness", func(t *testing.T) {
 		testMalformedDiscoveryRejection(t, dir)
 	})
 
@@ -172,42 +173,121 @@ func TestMakeWitnessActivationAndCacheInvalidation(t *testing.T) {
 	})
 }
 
+func testNestedExcludedDirectories(t *testing.T, dir string) {
+	t.Helper()
+	for _, rel := range []string{
+		"internal/leaf/.build/hidden_planwitness_test.go",
+		"internal/leaf/vendor/hidden_planwitness_test.go",
+	} {
+		writeFile(t, dir, rel, "//go:build planwitness\n\npackage leaf\n")
+		excludedDir := filepath.Dir(filepath.Join(dir, filepath.FromSlash(rel)))
+		t.Cleanup(func() { _ = os.RemoveAll(excludedDir) })
+	}
+	if targets := checkTargetsOf(t, dir); strings.Contains(targets, "witness") {
+		t.Fatalf("CHECK_TARGETS included nested excluded witness files: %q", targets)
+	}
+}
+
+type malformedDiscoveryCase struct {
+	name        string
+	rel         string
+	body        string
+	wantWitness bool
+}
+
 func testMalformedDiscoveryRejection(t *testing.T, dir string) {
 	t.Helper()
-	cases := []struct {
-		name string
-		rel  string
-		body string
-	}{
+	cases := []malformedDiscoveryCase{
 		{
-			name: "line-2 go:build planwitness",
-			rel:  "internal/leaf/line2.go",
-			body: "// header comment\n//go:build planwitness\n\npackage leaf\n",
+			name:        "line-2 go:build planwitness",
+			rel:         "internal/leaf/line2.go",
+			body:        "// header comment\n//go:build planwitness\n\npackage leaf\n",
+			wantWitness: true,
 		},
 		{
-			name: "legacy plus-build planwitness",
-			rel:  "internal/leaf/legacy.go",
-			body: "// +build planwitness\n\npackage leaf\n",
+			name:        "legacy plus-build planwitness",
+			rel:         "internal/leaf/legacy.go",
+			body:        "// +build planwitness\n\npackage leaf\n",
+			wantWitness: true,
+		},
+		{
+			name:        "chained block comments before constraint",
+			rel:         "internal/leaf/chained.go",
+			body:        "/* a */ /* b\n*/\n//go:build planwitness\n\npackage leaf\n",
+			wantWitness: true,
+		},
+		{
+			name:        "copyright block comment before constraint",
+			rel:         "internal/leaf/copyright.go",
+			body:        "/* Copyright */\n//go:build planwitness\n\npackage leaf\n",
+			wantWitness: true,
+		},
+		{
+			name:        "leading whitespace constraint",
+			rel:         "internal/leaf/leading.go",
+			body:        " //go:build planwitness\n\npackage leaf\n",
+			wantWitness: true,
+		},
+		{
+			name:        "indented comment before constraint",
+			rel:         "internal/leaf/indented.go",
+			body:        "  // note\n//go:build planwitness\n\npackage leaf\n",
+			wantWitness: true,
+		},
+		{
+			name:        "constraint inside block comment",
+			rel:         "internal/leaf/commented.go",
+			body:        "/*\n//go:build planwitness\n*/\npackage leaf\n",
+			wantWitness: false,
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			writeFile(t, dir, tc.rel, tc.body)
-			t.Cleanup(func() { _ = os.Remove(filepath.Join(dir, filepath.FromSlash(tc.rel))) })
-			if targets := checkTargetsOf(t, dir); !strings.Contains(targets, "witness") {
-				t.Fatalf("CHECK_TARGETS missed %s: %q", tc.name, targets)
-			}
-			out, err := runMakeCmd(t, dir, "witness")
-			if err == nil {
-				t.Fatalf("standalone make witness unexpectedly succeeded on %s:\n%s", tc.name, out)
-			}
-			if strings.Contains(out, "witness: no planwitness files selected") {
-				t.Fatalf("standalone make witness printed zero-selected on %s:\n%s", tc.name, out)
-			}
-			if !strings.Contains(out, "witness gate rejected: layercheck") {
-				t.Fatalf("expected layercheck rejection on %s:\n%s", tc.name, out)
-			}
+			runMalformedDiscoveryCase(t, dir, tc)
 		})
+	}
+}
+
+func runMalformedDiscoveryCase(t *testing.T, dir string, tc malformedDiscoveryCase) {
+	t.Helper()
+	writeFile(t, dir, tc.rel, tc.body)
+	t.Cleanup(func() { _ = os.Remove(filepath.Join(dir, filepath.FromSlash(tc.rel))) })
+	targets := checkTargetsOf(t, dir)
+	if tc.wantWitness {
+		assertDiscoveredWitnessRejected(t, dir, tc.name, targets)
+		return
+	}
+	assertNonWitnessNotDiscovered(t, dir, tc.name, targets)
+}
+
+func assertDiscoveredWitnessRejected(t *testing.T, dir, name, targets string) {
+	t.Helper()
+	if !strings.Contains(targets, "witness") {
+		t.Fatalf("CHECK_TARGETS missed %s: %q", name, targets)
+	}
+	out, err := runMakeCmd(t, dir, "witness")
+	if err == nil {
+		t.Fatalf("standalone make witness unexpectedly succeeded on %s:\n%s", name, out)
+	}
+	if strings.Contains(out, "witness: no planwitness files selected") {
+		t.Fatalf("standalone make witness printed zero-selected on %s:\n%s", name, out)
+	}
+	if !strings.Contains(out, "witness gate rejected: layercheck") {
+		t.Fatalf("expected layercheck rejection on %s:\n%s", name, out)
+	}
+}
+
+func assertNonWitnessNotDiscovered(t *testing.T, dir, name, targets string) {
+	t.Helper()
+	if strings.Contains(targets, "witness") {
+		t.Fatalf("CHECK_TARGETS falsely selected %s: %q", name, targets)
+	}
+	out, err := runMakeCmd(t, dir, "witness")
+	if err != nil || !strings.Contains(out, "witness: no planwitness files selected") {
+		t.Fatalf("false-positive witness run = (%v, %q)", err, out)
+	}
+	if strings.Contains(out, "witness gate:") {
+		t.Fatalf("witness gates ran on a non-witness file:\n%s", out)
 	}
 }
 
@@ -274,9 +354,15 @@ func testRenameAndStaleStamp(t *testing.T, dir, stamp, firstStamp string) string
 	if writeErr := os.WriteFile(stamp, []byte("stale-key\n"), 0o600); writeErr != nil {
 		t.Fatal(writeErr)
 	}
-	staleOut, _ := runMakeCmd(t, dir, "check-cached")
+	staleOut, staleErr := runMakeCmd(t, dir, "check-cached", "CHECK_TARGETS=check-index")
+	if staleErr != nil {
+		t.Fatalf("stale stamp check-cached failed: %v\n%s", staleErr, staleOut)
+	}
 	if strings.Contains(staleOut, "Skipping the rerun.") {
 		t.Fatalf("stale stamp unexpectedly skipped rerun:\n%s", staleOut)
+	}
+	if restored := readNonEmptyStamp(t, stamp); restored != renamedStamp {
+		t.Fatalf("stale stamp rerun did not restore the current key: %q want %q", restored, renamedStamp)
 	}
 	return renamedStamp
 }
@@ -317,7 +403,25 @@ func testDocsOnlyNoStamp(t *testing.T, dir, stamp string) {
 	if len(selected) != 1 || len(selected[0].Tests) != 1 || selected[0].Tests[0] != "TestGuideReader" {
 		t.Fatalf("docs-only selection = %+v, want only TestGuideReader", selected)
 	}
-	if _, statErr := os.Stat(stamp); !os.IsNotExist(statErr) {
-		t.Fatalf("docs-only path must not write check stamp")
+	out, err := runMakeCmd(t, dir, "check-cached")
+	if err != nil {
+		t.Fatalf("docs-only check-cached failed: %v\n%s", err, out)
 	}
+	for _, want := range []string{
+		"gaterun: only documents are staged; running the document gates and the tests of 1 packages",
+		"gate check-index: ok",
+		"gate agentsdoc: ok",
+		"gate docs-check: ok",
+		"gate go test -count=1 -run ^(TestGuideReader)$ ./internal/leaf: ok",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("docs-only check-cached output missing %q:\n%s", want, out)
+		}
+	}
+	for _, forbidden := range []string{"Skipping the rerun.", "witness gate:", "gate witness"} {
+		if strings.Contains(out, forbidden) {
+			t.Fatalf("docs-only check-cached unexpectedly contained %q:\n%s", forbidden, out)
+		}
+	}
+	assertStampEmpty(t, stamp)
 }

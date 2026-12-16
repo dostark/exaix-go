@@ -548,6 +548,100 @@ func TestLayercheckBuildTagsWitness(t *testing.T) {
 	})
 }
 
+func TestLayercheckPrePackageCommentParity(t *testing.T) {
+	cases := []struct {
+		name       string
+		body       string
+		wantTags   bool
+		wantNumber int
+	}{
+		{
+			name:       "chained block comments",
+			body:       "/* a */ /* b\ncopyright\n*/\n//go:build planwitness\n\npackage leaf\n",
+			wantTags:   true,
+			wantNumber: 1,
+		},
+		{
+			name:       "closed chained block comments",
+			body:       "/* a */ /* b */\n//go:build planwitness\n\npackage leaf\n",
+			wantTags:   true,
+			wantNumber: 1,
+		},
+		{
+			name:       "copyright block comment",
+			body:       "/* Copyright */\n//go:build planwitness\n\npackage leaf\n",
+			wantTags:   true,
+			wantNumber: 1,
+		},
+		{
+			name:       "leading whitespace constraint",
+			body:       " //go:build planwitness\n\npackage leaf\n",
+			wantTags:   true,
+			wantNumber: 1,
+		},
+		{
+			name:       "indented comment before constraint",
+			body:       "  // note\n//go:build planwitness\n\npackage leaf\n",
+			wantTags:   true,
+			wantNumber: 1,
+		},
+		{
+			name:       "constraint inside block comment",
+			body:       "/*\n//go:build planwitness\n*/\npackage leaf\n",
+			wantTags:   false,
+			wantNumber: 0,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			scanned := scanPrePackageConstraints([]byte(tc.body))
+			if scanned.hasWitness != tc.wantTags || len(scanned.constraints) != tc.wantNumber {
+				t.Fatalf("scan = %+v, want hasWitness=%v constraints=%d", scanned, tc.wantTags, tc.wantNumber)
+			}
+		})
+	}
+
+	if lineMentionsPlanwitness("//go:build ( foo.planwitness") {
+		t.Fatal("foo.planwitness must not be classified as the planwitness build tag")
+	}
+	if !lineMentionsPlanwitness("//go:build ( planwitness") {
+		t.Fatal("planwitness token must be recognized in malformed fallback scanning")
+	}
+
+	bin := buildLayercheckBinary(t)
+	dir := writeBaseCLIRepo(t, map[string]string{
+		"internal/leaf/chained.go":   "/* a */ /* b\n*/\n//go:build planwitness\n\npackage leaf\n",
+		"internal/leaf/leading.go":   " //go:build planwitness\n\npackage leaf\n",
+		"internal/leaf/commented.go": "/*\n//go:build planwitness\n*/\npackage leaf\n",
+	})
+	out, err := runLayercheckCLI(t, bin, dir, "-tags", "planwitness")
+	if err == nil {
+		t.Fatalf("malformed headers unexpectedly passed:\n%s", out)
+	}
+	for _, want := range []string{
+		"internal/leaf/chained.go: planwitness-form:",
+		"internal/leaf/chained.go: planwitness-constraint:",
+		"internal/leaf/leading.go: planwitness-form:",
+		"internal/leaf/leading.go: planwitness-constraint:",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("output missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "internal/leaf/commented.go:") {
+		t.Fatalf("block-comment text was misclassified as a witness:\n%s", out)
+	}
+
+	for _, args := range [][]string{
+		{"-tags", "bad!tag", "-tags", "planwitness"},
+		{"-tags", "planwitness", "-tags", "planwitness"},
+	} {
+		if out, err := runLayercheckCLI(t, bin, dir, args...); err == nil {
+			t.Errorf("args %v unexpectedly succeeded:\n%s", args, out)
+		}
+	}
+}
+
 func testLayercheckMalformedArgs(t *testing.T, bin string) {
 	t.Helper()
 	dir := writeBaseCLIRepo(t, nil)
@@ -557,6 +651,8 @@ func testLayercheckMalformedArgs(t *testing.T, bin string) {
 		{"-tags", ""},
 		{"-tags", "planwitness,,linux"},
 		{"-tags", "bad!tag"},
+		{"-tags", "bad!tag", "-tags", "planwitness"},
+		{"-tags", "planwitness", "-tags", "linux"},
 		{"-unknown"},
 		{"positional"},
 	}

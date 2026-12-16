@@ -3,37 +3,42 @@ GO ?= go
 GOFMT ?= $(shell $(GO) env GOROOT)/bin/gofmt
 GO_FILES := $(shell find . -name '*.go' -not -path './.build/*' -not -path './vendor/*')
 # WITNESS_FILES finds any root or nested Go file named *_planwitness*.go or carrying a pre-package
-# //go:build or // +build line referencing planwitness (excluding .git, .build, vendor, testdata).
-WITNESS_FILES := $(shell find . -name '*.go' -not -path './.git/*' -not -path './.build/*' -not -path './vendor/*' -not -path '*/testdata/*' | LC_ALL=C sort | awk ' \
-  function is_witness(file,    line, inblock, rest) { \
+# //go:build or // +build line referencing planwitness (excluding .git, .build, vendor, testdata at any depth).
+WITNESS_FILES := $(shell find . -name '*.go' -not -path '*/.git/*' -not -path '*/.build/*' -not -path '*/vendor/*' -not -path '*/testdata/*' | LC_ALL=C sort | awk ' \
+  function is_witness(file,    line, s, inblock, stop) { \
     if (file ~ /_planwitness[^\/]*\.go$$/) return 1; \
     inblock = 0; \
     while ((getline line < file) > 0) { \
       sub(/\r$$/, "", line); \
-      if (inblock) { \
-        if (index(line, "*/") > 0) { \
-          rest = substr(line, index(line, "*/") + 2); \
-          sub(/^[[:space:]]+/, "", rest); \
-          inblock = 0; \
-          if (rest != "" && rest !~ /^\/\// && rest !~ /^\/\*/) break; \
+      sub(/^[[:space:]]+/, "", line); \
+      sub(/[[:space:]]+$$/, "", line); \
+      if (!inblock && (line ~ /^\/\/go:build([[:space:]]|$$)/ || line ~ /^\/\/[[:space:]]*\+build([[:space:]]|$$)/) && \
+          line ~ /(^|[^[:alnum:]_.])planwitness([^[:alnum:]_.]|$$)/) { close(file); return 1; } \
+      stop = 0; \
+      s = line; \
+      while (length(s) > 0) { \
+        if (inblock) { \
+          if (index(s, "*/") > 0) { \
+            s = substr(s, index(s, "*/") + 2); \
+            sub(/^[[:space:]]+/, "", s); \
+            sub(/[[:space:]]+$$/, "", s); \
+            inblock = 0; \
+            continue; \
+          } \
+          break; \
         } \
-        continue; \
+        if (substr(s, 1, 2) == "//") break; \
+        if (substr(s, 1, 2) == "/*") { \
+          inblock = 1; \
+          s = substr(s, 3); \
+          sub(/^[[:space:]]+/, "", s); \
+          sub(/[[:space:]]+$$/, "", s); \
+          continue; \
+        } \
+        stop = 1; \
+        break; \
       } \
-      if (line ~ /^[[:space:]]*$$/) continue; \
-      if (line ~ /^[[:space:]]*\/\*/) { \
-        rest = substr(line, index(line, "/*") + 2); \
-        if (index(rest, "*/") == 0) { inblock = 1; continue; } \
-        rest = substr(rest, index(rest, "*/") + 2); \
-        sub(/^[[:space:]]+/, "", rest); \
-        if (rest != "" && rest !~ /^\/\//) break; \
-        continue; \
-      } \
-      if (line ~ /^\/\//) { \
-        if ((line ~ /^\/\/go:build[[:space:]]/ || line ~ /^\/\/[[:space:]]*\+build[[:space:]]/) && \
-            line ~ /(^|[^[:alnum:]_.])planwitness([^[:alnum:]_.]|$$)/) { close(file); return 1; } \
-        continue; \
-      } \
-      break; \
+      if (stop) break; \
     } \
     close(file); \
     return 0; \
@@ -41,7 +46,8 @@ WITNESS_FILES := $(shell find . -name '*.go' -not -path './.git/*' -not -path '.
   { if (is_witness($$0)) print $$0 }')
 # RELEASE_GOFLAGS_GUARD rejects any GOFLAGS -tags/--tags token equal to planwitness while preserving other flags.
 define RELEASE_GOFLAGS_GUARD
-printf '%s\n' "$${GOFLAGS:-}" | awk ' \
+goflags_env="$$($(GO) env GOFLAGS)"; \
+printf '%s\n%s\n' "$${GOFLAGS:-}" "$$goflags_env" | awk ' \
   function check_tags(val,    n, arr, k) { \
     gsub(/^["'\'']|["'\'']$$/, "", val); \
     n = split(val, arr, /[,[:space:]]+/); \
@@ -182,7 +188,8 @@ witness:
 	for target in $(TARGETS); do \
 	  os="$${target%/*}"; arch="$${target#*/}"; \
 	  mkdir -p "$$tmp/$${os}_$${arch}"; \
-	  foreign_pkgs="$$(GOWORK=off GOOS="$$os" GOARCH="$$arch" CGO_ENABLED=0 $(GO) list -tags planwitness -f '{{.ImportPath}}|{{join .TestGoFiles " "}} {{join .XTestGoFiles " "}}' ./... | awk -F '|' '$$2 ~ /_planwitness_test\.go/ {print $$1}')" || { echo "witness gate rejected: test-compile-foreign"; exit 1; }; \
+	  list_out="$$(GOWORK=off GOOS="$$os" GOARCH="$$arch" CGO_ENABLED=0 $(GO) list -tags planwitness -f '{{.ImportPath}}|{{join .TestGoFiles " "}} {{join .XTestGoFiles " "}}' ./...)" || { echo "witness gate rejected: test-compile-foreign"; exit 1; }; \
+	  foreign_pkgs="$$(printf '%s\n' "$$list_out" | awk -F '|' '$$2 ~ /_planwitness_test\.go/ {print $$1}')" || { echo "witness gate rejected: test-compile-foreign"; exit 1; }; \
 	  j=0; \
 	  for pkg in $$foreign_pkgs; do \
 	    j=$$((j + 1)); \

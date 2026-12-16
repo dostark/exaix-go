@@ -149,18 +149,43 @@ func isPlanwitnessGoFile(filePath string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	inBlock := false
 	for raw := range strings.SplitSeq(string(data), "\n") {
-		line := strings.TrimSuffix(raw, "\r")
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "//") {
-			if (constraint.IsGoBuild(line) || constraint.IsPlusBuild(line)) && hasWitnessTag(line) {
-				return true, nil
-			}
-			continue
+		line := strings.TrimSpace(strings.TrimSuffix(raw, "\r"))
+		if !inBlock && (constraint.IsGoBuild(line) || constraint.IsPlusBuild(line)) &&
+			hasWitnessTag(line) {
+			return true, nil
 		}
-		break
+		var stop bool
+		inBlock, stop = advancePrePackageComment(line, inBlock)
+		if stop {
+			return false, nil
+		}
 	}
 	return false, nil
+}
+
+func advancePrePackageComment(line string, inBlock bool) (nextInBlock, stop bool) {
+	for line != "" {
+		if inBlock {
+			if index := strings.Index(line, "*/"); index >= 0 {
+				inBlock = false
+				line = strings.TrimSpace(line[index+2:])
+				continue
+			}
+			return true, false
+		}
+		if strings.HasPrefix(line, "//") {
+			return false, false
+		}
+		if strings.HasPrefix(line, "/*") {
+			inBlock = true
+			line = strings.TrimSpace(line[2:])
+			continue
+		}
+		return false, true
+	}
+	return inBlock, false
 }
 
 func hasWitnessTag(line string) bool {

@@ -239,6 +239,26 @@ func testWitnessGateImportCycle(t *testing.T) {
 	assertNoTestBinaryArtifacts(t, dir)
 }
 
+func TestWitnessGateForeignGoListFailure(t *testing.T) {
+	dir := setupWitnessMakeFixture(t, map[string]string{
+		"internal/leaf/mismatch_planwitness_test.go": "//go:build planwitness && windows && amd64\n\n" +
+			"package wrong\n",
+	})
+	out, err := runMakeWitness(t, dir)
+	if err == nil {
+		t.Fatalf("expected foreign go list failure, got ok:\n%s", out)
+	}
+	assertGateOrder(t, out,
+		"witness gate: test-compile-host",
+		"witness gate: test-compile-foreign",
+		"witness gate rejected: test-compile-foreign",
+	)
+	if strings.Contains(out, "witness gate: vet") || strings.Contains(out, "witness gate: lint") {
+		t.Fatalf("later gates ran after foreign go list failure:\n%s", out)
+	}
+	assertNoTestBinaryArtifacts(t, dir)
+}
+
 func TestWitnessGateCompileOnlyNoExecution(t *testing.T) {
 	markerPath := filepath.Join(t.TempDir(), "executed.marker")
 	witnessSrc := `//go:build planwitness
@@ -381,13 +401,31 @@ func TestReleaseBuildRejectsAmbientWitnessTag(t *testing.T) {
 	t.Run("non-test witness preflight fails before build output", func(t *testing.T) {
 		assertReleasePreflightRejectsNonTestWitness(t)
 	})
+	t.Run("persistent go env GOFLAGS rejected", func(t *testing.T) {
+		envFile := filepath.Join(t.TempDir(), "goenv")
+		cmd := exec.CommandContext(t.Context(), "go", "env", "-w", "GOFLAGS=-tags=planwitness")
+		cmd.Env = append(os.Environ(), "GOENV="+envFile)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("go env -w failed: %v\n%s", err, out)
+		}
+		for _, target := range []string{"build", "build-all", "stub"} {
+			t.Run(target, func(t *testing.T) {
+				assertReleaseRefusesEnv(t, dir, target, "GOFLAGS=", "GOENV="+envFile)
+			})
+		}
+	})
 }
 
 func assertReleaseRefusesAmbientTag(t *testing.T, dir, target, goflags string) {
 	t.Helper()
-	out, err := runMakeTarget(t, dir, target, "GOFLAGS="+goflags)
+	assertReleaseRefusesEnv(t, dir, target, "GOFLAGS="+goflags)
+}
+
+func assertReleaseRefusesEnv(t *testing.T, dir, target string, envExtra ...string) {
+	t.Helper()
+	out, err := runMakeTarget(t, dir, target, envExtra...)
 	if err == nil {
-		t.Fatalf("make %s with GOFLAGS=%q succeeded:\n%s", target, goflags, out)
+		t.Fatalf("make %s with env %v succeeded:\n%s", target, envExtra, out)
 	}
 	const want = "release build refuses GOFLAGS tag planwitness"
 	if !strings.Contains(out, want) {

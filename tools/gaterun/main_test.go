@@ -244,12 +244,49 @@ import "testing"
 
 func TestLineTwoWitnessGuide(t *testing.T) { _ = "docs/guide.md" }
 `)
+	writeFile(t, root, "tools/copyright/copyright_test.go", `/* Copyright */
+//go:build planwitness
+
+package copyright
+
+import "testing"
+
+func TestCopyrightWitnessGuide(t *testing.T) { _ = "docs/guide.md" }
+`)
+	writeFile(t, root, "tools/leading/leading_test.go", ` //go:build planwitness
+
+package leading
+
+import "testing"
+
+func TestLeadingWitnessGuide(t *testing.T) { _ = "docs/guide.md" }
+`)
+	writeFile(t, root, "tools/chained/chained_test.go", `/* a */ /* b
+*/
+//go:build planwitness
+
+package chained
+
+import "testing"
+
+func TestChainedWitnessGuide(t *testing.T) { _ = "docs/guide.md" }
+`)
+	writeFile(t, root, "cmd/app/commented_test.go", `/*
+//go:build planwitness
+*/
+
+package main
+
+import "testing"
+
+func TestCommentedGuide(t *testing.T) { _ = "docs/guide.md" }
+`)
 	got, err := selectDocTests(root, []string{"docs/guide.md"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []packageTests{
-		{Module: ".", Dir: "./cmd/app", Tests: []string{"TestOrdinaryGuide"}},
+		{Module: ".", Dir: "./cmd/app", Tests: []string{"TestCommentedGuide", "TestOrdinaryGuide"}},
 	}
 	if !slices.EqualFunc(got, want, equalPackageTests) {
 		t.Fatalf("selectDocTests = %+v, want %+v", got, want)

@@ -726,11 +726,34 @@ func TestWitnessFilesDoNotSupplyEvidence(t *testing.T) {
 	writeFixture("internal/leaf/prod.go", "package leaf\n\nconst KeptProd = \"prod.kept.event\"\n")
 	writeFixture("internal/leaf/witness_tagged.go",
 		"//go:build planwitness\n\npackage leaf\n\nconst WitnessOnly = \"witness.only.event\"\n")
+	writeFixture("internal/leaf/copyright_witness.go",
+		"/* Copyright */\n//go:build planwitness\n\npackage leaf\n\n"+
+			"const CopyrightOnly = \"copyright.only.event\"\n")
+	writeFixture("internal/leaf/leading_witness.go",
+		" //go:build planwitness\n\npackage leaf\n\nconst LeadingOnly = \"leading.only.event\"\n")
+	writeFixture("internal/leaf/chained_witness.go",
+		"/* a */ /* b\n*/\n//go:build planwitness\n\npackage leaf\n\n"+
+			"const ChainedOnly = \"chained.only.event\"\n")
+	writeFixture("internal/leaf/commented_control.go",
+		"/*\n//go:build planwitness\n*/\n\npackage leaf\n\n"+
+			"const CommentedControl = \"commented.control.event\"\n")
 	writeFixture("internal/leaf/ordinary_test.go",
 		"package leaf\n\nimport \"testing\"\n\nfunc TestOrdinaryControl(t *testing.T) {}\n")
 	writeFixture("internal/leaf/caller_planwitness_test.go",
 		"//go:build planwitness\n\npackage leaf\n\nimport \"testing\"\n\n"+
 			"func TestWitnessOnlyEvidence(t *testing.T) {}\n")
+	writeFixture("internal/leaf/copyright_caller_test.go",
+		"/* Copyright */\n//go:build planwitness\n\npackage leaf\n\nimport \"testing\"\n\n"+
+			"func TestCopyrightWitnessEvidence(t *testing.T) {}\n")
+	writeFixture("internal/leaf/leading_caller_test.go",
+		" //go:build planwitness\n\npackage leaf\n\nimport \"testing\"\n\n"+
+			"func TestLeadingWitnessEvidence(t *testing.T) {}\n")
+	writeFixture("internal/leaf/chained_caller_test.go",
+		"/* a */ /* b\n*/\n//go:build planwitness\n\npackage leaf\n\nimport \"testing\"\n\n"+
+			"func TestChainedWitnessEvidence(t *testing.T) {}\n")
+	writeFixture("internal/leaf/commented_control_test.go",
+		"/*\n//go:build planwitness\n*/\n\npackage leaf\n\nimport \"testing\"\n\n"+
+			"func TestCommentedControlEvidence(t *testing.T) {}\n")
 	writeFixture("cmd/exaix/main.go", "package main\n\nfunc main() {}\n")
 
 	names, _, err := goTestNames(filepath.Join(root, "internal", "leaf"))
@@ -740,12 +763,34 @@ func TestWitnessFilesDoNotSupplyEvidence(t *testing.T) {
 	if !names["TestOrdinaryControl"] {
 		t.Fatalf("ordinary test control missing from goTestNames: %v", names)
 	}
-	if names["TestWitnessOnlyEvidence"] {
-		t.Fatalf("witness test name leaked into goTestNames: %v", names)
+	if !names["TestCommentedControlEvidence"] {
+		t.Fatalf("block-comment control test missing from goTestNames: %v", names)
+	}
+	for _, name := range []string{
+		"TestWitnessOnlyEvidence",
+		"TestCopyrightWitnessEvidence",
+		"TestLeadingWitnessEvidence",
+		"TestChainedWitnessEvidence",
+	} {
+		if names[name] {
+			t.Fatalf("witness test name %q leaked into goTestNames: %v", name, names)
+		}
 	}
 
-	problems := missingDeclarations(root, "domain-events", []string{"prod.kept.event", "witness.only.event"})
-	want := []string{"domain-events: keep witness.only.event has no Go declaration"}
+	problems := missingDeclarations(root, "domain-events", []string{
+		"prod.kept.event",
+		"witness.only.event",
+		"copyright.only.event",
+		"leading.only.event",
+		"chained.only.event",
+		"commented.control.event",
+	})
+	want := []string{
+		"domain-events: keep witness.only.event has no Go declaration",
+		"domain-events: keep copyright.only.event has no Go declaration",
+		"domain-events: keep leading.only.event has no Go declaration",
+		"domain-events: keep chained.only.event has no Go declaration",
+	}
 	if !slices.Equal(problems, want) {
 		t.Fatalf("missingDeclarations = %v, want %v", problems, want)
 	}

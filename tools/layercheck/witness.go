@@ -44,11 +44,18 @@ func supportedWitnessTargetTokens() map[string]bool {
 func parseCLIArgs(args []string) ([]string, error) {
 	fs := flag.NewFlagSet("layercheck", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	var rawTags string
+	var tags []string
 	tagsSet := false
 	fs.Func("tags", "comma-separated build tags", func(value string) error {
+		if tagsSet {
+			return errors.New("duplicate -tags flag")
+		}
+		parsed, err := parseTagList(value)
+		if err != nil {
+			return err
+		}
+		tags = parsed
 		tagsSet = true
-		rawTags = value
 		return nil
 	})
 	if err := fs.Parse(args); err != nil {
@@ -60,7 +67,7 @@ func parseCLIArgs(args []string) ([]string, error) {
 	if !tagsSet {
 		return nil, nil
 	}
-	return parseTagList(rawTags)
+	return tags, nil
 }
 
 func parseTagList(raw string) ([]string, error) {
@@ -114,41 +121,43 @@ func scanPrePackageConstraints(data []byte) prePackageConstraints {
 	}
 	inBlockComment := false
 	for _, rawLine := range lines {
-		line := strings.TrimSuffix(rawLine, "\r")
-		trimmed := strings.TrimSpace(line)
-		var stop bool
-		inBlockComment, stop = advanceCommentState(trimmed, inBlockComment)
-		if stop {
-			break
-		}
-		if constraint.IsGoBuild(line) || constraint.IsPlusBuild(line) {
+		line := strings.TrimSpace(strings.TrimSuffix(rawLine, "\r"))
+		if !inBlockComment && (constraint.IsGoBuild(line) || constraint.IsPlusBuild(line)) {
 			result.constraints = append(result.constraints, line)
 			if lineMentionsPlanwitness(line) {
 				result.hasWitness = true
 			}
 		}
+		var stop bool
+		inBlockComment, stop = advanceCommentState(line, inBlockComment)
+		if stop {
+			break
+		}
 	}
 	return result
 }
 
-func advanceCommentState(trimmed string, inBlock bool) (nextInBlock, stop bool) {
-	if inBlock {
-		if _, after, found := strings.Cut(trimmed, "*/"); found {
-			rest := strings.TrimSpace(after)
-			if rest != "" && !strings.HasPrefix(rest, "//") && !strings.HasPrefix(rest, "/*") {
-				return false, true
+func advanceCommentState(line string, inBlock bool) (nextInBlock, stop bool) {
+	for line != "" {
+		if inBlock {
+			if index := strings.Index(line, "*/"); index >= 0 {
+				inBlock = false
+				line = strings.TrimSpace(line[index+2:])
+				continue
 			}
+			return true, false
+		}
+		if strings.HasPrefix(line, "//") {
 			return false, false
 		}
-		return true, false
+		if strings.HasPrefix(line, "/*") {
+			inBlock = true
+			line = strings.TrimSpace(line[2:])
+			continue
+		}
+		return false, true
 	}
-	if trimmed == "" || strings.HasPrefix(trimmed, "//") {
-		return false, false
-	}
-	if strings.HasPrefix(trimmed, "/*") {
-		return advanceCommentState(trimmed[2:], true)
-	}
-	return false, true
+	return inBlock, false
 }
 
 func lineMentionsPlanwitness(line string) bool {
@@ -156,7 +165,7 @@ func lineMentionsPlanwitness(line string) bool {
 		return exprHasTag(expr, planwitnessTag)
 	}
 	fields := strings.FieldsFunc(line, func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_'
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' && r != '.'
 	})
 	return slices.Contains(fields, planwitnessTag)
 }

@@ -187,6 +187,34 @@ package leaf
 // Package leaf has a planwitness-tagged comment that must be ignored.
 package leaf
 `)
+	writeFile(t, root, "internal/leaf/copyright_witness.go", `/* Copyright */
+//go:build planwitness
+
+// Package leaf has a copyright-header witness comment that must be ignored.
+package leaf
+`)
+	writeFile(t, root, "internal/leaf/leading_witness.go", ` //go:build planwitness
+
+// Package leaf has a leading-space witness comment that must be ignored.
+package leaf
+`)
+	writeFile(t, root, "internal/leaf/chained_witness.go", `/* a */ /* b
+*/
+//go:build planwitness
+
+// Package leaf has a chained-comment witness comment that must be ignored.
+package leaf
+`)
+	writeFile(t, root, "internal/leaf/commented_control.go", `/*
+//go:build planwitness
+*/
+
+package leaf
+`)
+	skip, err := isPlanwitnessGoFile(filepath.Join(root, "internal", "leaf", "commented_control.go"))
+	if err != nil || skip {
+		t.Fatalf("block-comment control classified as witness: skip=%v err=%v", skip, err)
+	}
 	writeFile(t, root, "internal/platform/cred_linux.go", `//go:build linux
 
 // Package platform holds platform adapters for host integration.
