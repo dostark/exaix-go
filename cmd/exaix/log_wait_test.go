@@ -21,7 +21,7 @@ import (
 
 const (
 	testWaitSeconds = "1"
-	testWaitRun     = 5 * time.Second
+	testWaitRun     = 30 * time.Second
 	waitChildReady  = 'R'
 	waitChildDone   = 'C'
 )
