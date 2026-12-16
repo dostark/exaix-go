@@ -36,6 +36,7 @@ The worker never sees `daemon.sock` or `journal.db`. Its only path back to the d
 - `attempt.run` on `daemon.sock` starts one attempt. The daemon attests the backend, qualifies the image, stages the Blueprint and skills read-only, opens the worker socket and journals each step under one trace ID.
 - `portal.grant.issue` on `daemon.sock` issues a portal grant. A portal file read needs a live grant for that portal. The portal broker in the daemon resolves the path. The controller never opens portal files itself.
 - `provider_complete` on `worker.sock` asks for one model completion. The daemon checks the task and prompt, authorizes the destination, journals the permit, reads the key and sends the request. The [provider egress guide](provider-egress.md) gives the details. When the mock provider is selected, the daemon answers the request itself: it reads no key, opens no provider connection and writes no permit. The [mock provider guide](mock-provider.md) gives the details.
+- `config.reload` on `daemon.sock` re-reads the startup config file. The daemon journals `config.reload.applied` with `previous_generation` and `generation`, or `config.reload.failed` with a bounded `reason` while keeping the last good config. `SIGHUP` triggers the same reload. `[tools]` policy changes apply from the next planning round; `[planning]` and `[request_analysis]` changes apply from the next run.
 - `stop` and `status` on `daemon.sock` need the same peer UID as every other operation.
 
 ## Residual risk
@@ -53,4 +54,6 @@ from the Blueprint, selected skills and any broker-listed portal names, then run
 `exaix agent plan` attempt. The worker sends the prompt digest over `plan_complete`; the daemon
 parses the bounded reply, publishes `plan/plan-v1`, commits `Planning → AwaitingPlanApproval`,
 and writes the rendered view only after the state commit. A failed view write is logged as
-`plan.view.write_failed` and never changes the run state.
+`plan.view.write_failed` and never changes the run state. Each run captures one planning config
+snapshot at the start; the planning tool session refreshes the `[tools]` round policy before each
+round, while a reload keeps an in-flight round and run on their captured snapshot.

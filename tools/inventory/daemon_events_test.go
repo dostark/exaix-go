@@ -178,6 +178,7 @@ func TestDaemonEventInventory(t *testing.T) {
 		daemon.EventEgressAllowed, daemon.EventEgressDenied, daemon.EventProviderAdmissionRefused,
 		daemon.EventProviderCallSettled, l0.EventMockFixtureDrift, l0.EventAgentResponseRefused,
 		daemon.EventPlanningToolsUnported,
+		daemon.EventConfigReloadApplied, daemon.EventConfigReloadFailed,
 		broker.EventBrokerPortalToolsAllowed, broker.EventBrokerPortalToolsCompleted,
 		broker.EventBrokerPortalToolsFailed,
 	})

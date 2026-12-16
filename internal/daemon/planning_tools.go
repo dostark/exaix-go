@@ -200,7 +200,7 @@ func (s *planningToolSession) nextRound(
 	ctx context.Context, loop *l0.PlanningToolLoop, attemptID string, pending []l1.JournalInput,
 ) (planningStepResult, *planningSessionError) {
 	snapshot := s.cfg.ConfigSource.Current()
-	if failure := s.checkRound(ctx, snapshot); failure != nil {
+	if failure := s.prepareRound(ctx, loop, snapshot); failure != nil {
 		return planningStepResult{pending: pending}, failure
 	}
 	req, err := loop.NextRequest()
@@ -245,6 +245,27 @@ func (s *planningToolSession) nextRound(
 	}
 	nextPending, failure = s.eventInputs(nextPending, results)
 	return planningStepResult{pending: nextPending}, failure
+}
+
+func (s *planningToolSession) prepareRound(
+	ctx context.Context, loop *l0.PlanningToolLoop, snapshot PlanningConfigSnapshot,
+) *planningSessionError {
+	if failure := s.checkRound(ctx, snapshot); failure != nil {
+		return failure
+	}
+	return s.refreshRoundPolicy(loop, snapshot)
+}
+
+func (s *planningToolSession) refreshRoundPolicy(
+	loop *l0.PlanningToolLoop, snapshot PlanningConfigSnapshot,
+) *planningSessionError {
+	toolsCfg, planningCfg := normalizePlanningConfigs(snapshot.Config)
+	policy, err := l0.ResolveToolsRoundPolicy(toolsCfg, planningCfg, leaf.ToolsRoundLoopPlanning)
+	if err != nil {
+		return &planningSessionError{text: err.Error(), reason: leaf.ProviderScopeDenied}
+	}
+	loop.SetPolicy(policy)
+	return nil
 }
 
 func (s *planningToolSession) completeRound(
@@ -712,10 +733,16 @@ func (c *PlanContinuation) remoteDestinationSkip(
 		return "", false
 	}
 	route, err := l0.ResolveCompatibleRoute(selected.AI)
-	if err != nil || c.cfg.RemoteCeiling == nil {
+	if err != nil || (c.cfg.RemoteCeiling == nil && c.cfg.RemoteCeilingSnapshot == nil) {
 		return skipClassificationExceedsDestination, true
 	}
-	ceiling, ok := c.cfg.RemoteCeiling(route)
+	var ceiling leaf.DataClassification
+	var ok bool
+	if c.cfg.RemoteCeilingSnapshot != nil {
+		ceiling, ok = c.cfg.RemoteCeilingSnapshot(snapshot, route)
+	} else {
+		ceiling, ok = c.cfg.RemoteCeiling(route)
+	}
 	if !ok || leaf.DataClassificationRestricted.Exceeds(ceiling) {
 		return skipClassificationExceedsDestination, true
 	}

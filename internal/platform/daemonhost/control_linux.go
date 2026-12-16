@@ -399,6 +399,22 @@ func (c *Client) Status(ctx context.Context) (daemon.ControlResponse, error) {
 	}, time.Duration(controlMessageDeadline)*time.Second)
 }
 
+// ConfigReload asks the daemon to reload its startup config file.
+func (c *Client) ConfigReload(ctx context.Context) (daemon.ControlResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return daemon.ControlResponse{}, err
+	}
+	if c == nil || c.conn == nil {
+		return daemon.ControlResponse{}, ErrControlUnavailable
+	}
+	stopCancel := context.AfterFunc(ctx, func() { _ = c.conn.SetDeadline(time.Now()) })
+	defer stopCancel()
+	return c.exchangeRequest(ctx, daemon.ControlRequest{
+		Version: daemon.ControlProtocolVersion,
+		Op:      daemon.ControlOpConfigReload,
+	}, time.Duration(controlMessageDeadline)*time.Second)
+}
+
 // Stop sends one stop request for instanceID, reads the initial reply under 5s, and waits for EOF under stopLimit.
 func (c *Client) Stop(
 	ctx context.Context, instanceID string, stopLimit time.Duration,

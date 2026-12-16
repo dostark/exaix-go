@@ -38,6 +38,11 @@ func (c *Client) Status(_ context.Context) (daemon.ControlResponse, error) {
 	return daemon.ControlResponse{}, ErrUnsupportedProfile
 }
 
+// ConfigReload refuses non-Linux targets with ErrUnsupportedProfile.
+func (c *Client) ConfigReload(_ context.Context) (daemon.ControlResponse, error) {
+	return daemon.ControlResponse{}, ErrUnsupportedProfile
+}
+
 // Stop refuses non-Linux targets with ErrUnsupportedProfile.
 func (c *Client) Stop(_ context.Context, _ string, _ time.Duration) (daemon.ControlResponse, error) {
 	return daemon.ControlResponse{}, ErrUnsupportedProfile

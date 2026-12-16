@@ -38,6 +38,7 @@ const (
 		"       " + requestCreateSyntax + "\n" +
 		"       " + requestClarifySyntax + "\n" +
 		"       exactl config check-file <path>\n" +
+		"       " + configReloadSyntax + "\n" +
 		"       " + configGetSyntax + "\n" +
 		"       " + configHistorySyntax + "\n" +
 		"       exactl factory fold <snapshot.json>\n" +
@@ -107,6 +108,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 // runController dispatches the exactl arguments and returns the exit status.
+//
+//nolint:gocyclo // The controller dispatch checks each command once in fixed order.
 func runController(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		return runRole(sdk.RoleExactl, stderr)
@@ -122,6 +125,9 @@ func runController(args []string, stdout, stderr io.Writer) int {
 	}
 	if code, handled := runPortal(args, stdout, stderr); handled {
 		return code
+	}
+	if isConfigReload(args) {
+		return runConfigReload(args[len(configReloadWords()):], stdout, stderr)
 	}
 	if isConfigQuery(args, configGetWord) {
 		return runConfigGet(args[len(configQueryWords(configGetWord)):], stdout, stderr)

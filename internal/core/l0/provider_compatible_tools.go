@@ -65,7 +65,7 @@ func BuildCompatibleChatToolRequest(
 		ToolChoice:          options.toolChoice,
 		ParallelToolCalls:   options.parallelToolCalls,
 	}
-	body, err := jsonv2.Marshal(wire)
+	body, err := jsonv2.Marshal(wire, jsonv2.Deterministic(true))
 	if err != nil {
 		return CompatibleChatRequest{}, ErrCompatibleProfileMismatch
 	}

@@ -361,6 +361,11 @@ func buildAcceptedParams(offered []Tool) map[string]map[string]struct{} {
 	return out
 }
 
+// SetPolicy replaces the round policy used by subsequent rounds.
+func (l *PlanningToolLoop) SetPolicy(policy ToolsRoundPolicy) {
+	l.cfg.Policy = policy
+}
+
 // NextRequest builds the provider request for the next planning round.
 func (l *PlanningToolLoop) NextRequest() (ProviderRoundRequest, error) {
 	if l.phase != loopPhaseReady {

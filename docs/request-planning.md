@@ -90,6 +90,38 @@ When a request pins no skill, the daemon runs the trigger matcher over the activ
 
 The planning prompt is sized with the resolved `[budget_enforcement]` policy, or the `[budget]` cost target, and the o200k tokenizer. Enforcement is on by default. When the prompt exceeds the budget, ordinary skills are dropped first, and the daemon logs `run.prompt_budget` with the included and dropped counts. A prompt that cannot fit fails the run with `prompt_budget_exceeded`. A portal listing is framed by the `Portal Context (SYSTEM CONTROLLED)` block, which names the portal as `portal/<alias>` and never by its host path. A validation retry repeats the task with the rejected reply. When budget enforcement is on, a retry prompt must fit the same token total as the first prompt, and every retry prompt must fit 256 KiB. A rejected reply that would exceed either limit is cut and marked `[rejected reply truncated]`.
 
+## Reload the planning configuration
+
+The daemon reads its planning configuration from the selected startup config file. Apply a change
+without a restart by editing that file and then running either:
+
+```bash
+exactl config reload --config exaix.toml
+kill -HUP <daemon-pid>
+```
+
+`exactl config reload` sends the authenticated `config.reload` control op, and `SIGHUP` triggers
+the same reload in the daemon process. A successful reload journals `config.reload.applied` with
+`previous_generation` and `generation`; `exactl daemon status` reports the active generation.
+
+The application scope depends on the setting:
+
+- A `[tools]` policy change, for example `parallel_calls = "off"`, applies from the next planning
+  round. An in-flight round keeps its snapshot and its current policy.
+- A `[planning]` or `[request_analysis]` change, for example `tools_enabled = true`, applies from
+  the next run. An in-flight run keeps the snapshot captured when it started.
+
+```toml
+[tools]
+parallel_calls = "off"
+
+[planning]
+tools_enabled = true
+```
+
+An invalid reload journals `config.reload.failed` with a bounded `reason` and the last good
+`generation`. The daemon keeps the last good configuration in force and continues to plan new runs.
+
 ## Request analysis
 
 The daemon analyzes a request before it loads skills or assembles the planning prompt. The kept
