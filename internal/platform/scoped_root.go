@@ -500,6 +500,118 @@ func (r *RootReader) Hold(ctx context.Context, fn func(read LeasedRead) error) e
 	})
 }
 
+// LeasedList lists one directory during a held activation lease.
+// The call expires when HoldTools returns.
+type LeasedList func(ctx context.Context, dir string) ([]ListedEntry, error)
+
+type leaseGate struct {
+	mu     sync.RWMutex
+	active bool
+}
+
+func (g *leaseGate) close() {
+	g.mu.Lock()
+	g.active = false
+	g.mu.Unlock()
+}
+
+func (g *leaseGate) with(fn func() error) error {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	if !g.active {
+		return &FileReadError{Kind: FileReadClosed}
+	}
+	return fn()
+}
+
+// HoldTools keeps one activation current for both leased reads and listings.
+// The activation must grant both the read and the list operation.
+func (r *RootReader) HoldTools(
+	ctx context.Context,
+	fn func(read LeasedRead, list LeasedList) error,
+) error {
+	if r == nil || r.entry == nil {
+		return &FileReadError{Kind: FileReadClosed}
+	}
+	if fn == nil {
+		return errMissingReadCallback
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return r.entry.withLease(r.request, OperationRead, func() error {
+		if !r.entry.grants(OperationList) {
+			return deny(r.request, OperationList, DenialOperationNotGranted)
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return r.withLeasedTools(ctx, fn)
+	})
+}
+
+func (r *RootReader) withLeasedTools(
+	ctx context.Context,
+	fn func(LeasedRead, LeasedList) error,
+) error {
+	gate := &leaseGate{active: true}
+	defer gate.close()
+	read := r.leasedToolRead(ctx, gate)
+	list := r.leasedToolList(ctx, gate)
+	return fn(read, list)
+}
+
+func (r *RootReader) leasedToolRead(ctx context.Context, gate *leaseGate) LeasedRead {
+	return func(readCtx context.Context, name string, limit int) ([]byte, error) {
+		var data []byte
+		err := gate.with(func() error {
+			if limit < 0 {
+				return errInvalidReadLimit
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			content, _, readErr := r.entry.files.readFile(readCtx, name, min(limit, MaxScopedFileBytes))
+			if readErr != nil {
+				return readErr
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := readCtx.Err(); err != nil {
+				return err
+			}
+			data = content
+			return nil
+		})
+		return data, err
+	}
+}
+
+func (r *RootReader) leasedToolList(ctx context.Context, gate *leaseGate) LeasedList {
+	return func(listCtx context.Context, dir string) ([]ListedEntry, error) {
+		var listed []ListedEntry
+		err := gate.with(func() error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			items, listErr := r.entry.files.listDirectory(listCtx, dir)
+			if listErr != nil {
+				return listErr
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := listCtx.Err(); err != nil {
+				return err
+			}
+			listed = items
+			return nil
+		})
+		return listed, err
+	}
+}
+
 func (r *RootReader) withLeasedRead(ctx context.Context, fn func(LeasedRead) error) error {
 	var gate sync.RWMutex
 	active := true
@@ -556,6 +668,9 @@ func (r *rootFiles) listDirectory(ctx context.Context, dir string) ([]ListedEntr
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("list directory: %w", err)
 	}
+	if !hasScopedIdentity() {
+		return nil, &FileReadError{Name: dir, Kind: FileReadUnsupported}
+	}
 	if dir != currentDirectory {
 		parts, ok := r.components(dir)
 		if !ok {
@@ -565,6 +680,26 @@ func (r *rootFiles) listDirectory(ctx context.Context, dir string) ([]ListedEntr
 			return nil, err
 		}
 	}
+	entries, err := r.directoryEntries(dir)
+	if err != nil {
+		return nil, err
+	}
+	listed := make([]ListedEntry, 0, len(entries))
+	for _, entry := range entries {
+		if entry.Type().IsRegular() {
+			listed = append(listed, ListedEntry{Name: entry.Name()})
+			continue
+		}
+		if !entry.IsDir() || r.directoryOnOtherDevice(dir, entry.Name()) {
+			continue
+		}
+		listed = append(listed, ListedEntry{Name: entry.Name(), IsDir: true})
+	}
+	slices.SortFunc(listed, func(a, b ListedEntry) int { return strings.Compare(a.Name, b.Name) })
+	return listed, nil
+}
+
+func (r *rootFiles) directoryEntries(dir string) ([]fs.DirEntry, error) {
 	handle, err := r.root.Open(dir)
 	if err != nil {
 		return nil, classifyRead(dir, err)
@@ -580,18 +715,12 @@ func (r *rootFiles) listDirectory(ctx context.Context, dir string) ([]ListedEntr
 	if len(entries) > MaxListEntries {
 		return nil, ErrListTooLarge
 	}
-	listed := make([]ListedEntry, 0, len(entries))
-	for _, entry := range entries {
-		if entry.Type().IsRegular() || entry.IsDir() {
-			listed = append(listed, ListedEntry{Name: entry.Name(), IsDir: entry.IsDir()})
-		}
-	}
-	slices.SortFunc(listed, func(a, b ListedEntry) int { return strings.Compare(a.Name, b.Name) })
-	return listed, nil
+	return entries, nil
 }
 
 // checkDirectories rejects a symlink or a non-directory at any component.
 func (r *rootFiles) checkDirectories(name string, parts []string) error {
+	rootDevice, known := r.scopedRootDevice()
 	for index := range parts {
 		info, err := r.root.Lstat(strings.Join(parts[:index+1], "/"))
 		if err != nil {
@@ -603,8 +732,31 @@ func (r *rootFiles) checkDirectories(name string, parts []string) error {
 		if !info.IsDir() {
 			return &FileReadError{Name: name, Kind: FileReadNotDirectory}
 		}
+		if known {
+			if _, device, ok := fileIdentity(info); ok && device != rootDevice {
+				return &FileReadError{Name: name, Kind: FileReadNotRegular}
+			}
+		}
 	}
 	return nil
+}
+
+// directoryOnOtherDevice reports whether a listed child directory is on another device.
+func (r *rootFiles) directoryOnOtherDevice(dir, name string) bool {
+	rootDevice, known := r.scopedRootDevice()
+	if !known {
+		return false
+	}
+	path := name
+	if dir != currentDirectory {
+		path = strings.TrimSuffix(dir, "/") + "/" + name
+	}
+	info, err := r.root.Lstat(path)
+	if err != nil {
+		return false
+	}
+	_, device, ok := fileIdentity(info)
+	return ok && device != rootDevice
 }
 
 // WithWriterLock holds the writer lock and the active generation lease for fn.

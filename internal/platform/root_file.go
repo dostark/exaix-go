@@ -27,6 +27,8 @@ const (
 	FileReadTooLarge     FileReadKind = "too_large"
 	FileReadClosed       FileReadKind = "closed"
 	FileReadUnreadable   FileReadKind = "unreadable"
+	// FileReadUnsupported reports that the platform cannot supply the scoped file identity.
+	FileReadUnsupported FileReadKind = "unsupported"
 )
 
 var errOverLimit = errors.New("file exceeds the byte limit")
@@ -63,6 +65,9 @@ type rootFiles struct {
 	nested bool
 	// beforeReadOpen is a test hook between the path check and open.
 	beforeReadOpen func()
+	// device is the device ID of the managed root when the platform exposes it.
+	device      uint64
+	deviceKnown bool
 }
 
 func openRootFiles(dir string, nested bool) (*rootFiles, error) {
@@ -70,7 +75,53 @@ func openRootFiles(dir string, nested bool) (*rootFiles, error) {
 	if err != nil {
 		return nil, &FileReadError{Kind: FileReadUnreadable, cause: err}
 	}
-	return &rootFiles{root: root, nested: nested}, nil
+	files := &rootFiles{root: root, nested: nested}
+	if hasScopedIdentity() {
+		info, statErr := os.Stat(dir)
+		if statErr != nil {
+			_ = root.Close()
+			return nil, &FileReadError{Kind: FileReadUnreadable, cause: statErr}
+		}
+		_, device, ok := fileIdentity(info)
+		if !ok {
+			_ = root.Close()
+			return nil, &FileReadError{Kind: FileReadUnsupported}
+		}
+		files.device, files.deviceKnown = device, true
+	}
+	return files, nil
+}
+
+// scopedRootDevice returns the device ID of the managed root.
+func (r *rootFiles) scopedRootDevice() (uint64, bool) {
+	if r.deviceKnown {
+		return r.device, true
+	}
+	if r.root == nil || !hasScopedIdentity() {
+		return 0, false
+	}
+	info, err := r.root.Lstat(".")
+	if err != nil {
+		return 0, false
+	}
+	_, device, ok := fileIdentity(info)
+	return device, ok
+}
+
+// checkFileIdentity refuses a link count above one and a file on another device.
+func (r *rootFiles) checkFileIdentity(relative string, info fs.FileInfo) error {
+	nlink, device, ok := fileIdentity(info)
+	if !ok {
+		return &FileReadError{Name: relative, Kind: FileReadUnsupported}
+	}
+	rootDevice, known := r.scopedRootDevice()
+	if !known {
+		return &FileReadError{Name: relative, Kind: FileReadUnsupported}
+	}
+	if nlink > 1 || device != rootDevice {
+		return &FileReadError{Name: relative, Kind: FileReadNotRegular}
+	}
+	return nil
 }
 
 // readFile returns the bytes and the modification time of one regular file. A file over limit is rejected.
@@ -139,6 +190,9 @@ func (r *rootFiles) checkPath(relative string, components []string, limit int) (
 }
 
 func (r *rootFiles) readRegular(relative string, listed fs.FileInfo, limit int) ([]byte, error) {
+	if !hasScopedIdentity() {
+		return nil, &FileReadError{Name: relative, Kind: FileReadUnsupported}
+	}
 	if hook := r.beforeReadOpen; hook != nil {
 		hook()
 	}
@@ -156,6 +210,9 @@ func (r *rootFiles) readRegular(relative string, listed fs.FileInfo, limit int) 
 	}
 	if !os.SameFile(listed, opened) {
 		return nil, &FileReadError{Name: relative, Kind: FileReadUnreadable}
+	}
+	if identityErr := r.checkFileIdentity(relative, opened); identityErr != nil {
+		return nil, identityErr
 	}
 	data, err := readWithinLimit(file, limit)
 	if errors.Is(err, errOverLimit) {

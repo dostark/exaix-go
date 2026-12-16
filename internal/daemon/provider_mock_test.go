@@ -403,3 +403,47 @@ func TestMockReplyRecord(t *testing.T) {
 		})
 	}
 }
+
+// TestMockSurfacesRecordedToolCallsOnlyWithTools checks the recorded tool-call surface of the mock.
+func TestMockSurfacesRecordedToolCallsOnlyWithTools(t *testing.T) {
+	const prompt = "planning round 1 prompt"
+	site := l0.CallSite{ScenarioID: "plan-tools", StepID: "round-1"}
+	fixture := l0.MockFixture{
+		PromptHash: l0.HashMockPrompt(prompt), PromptPreview: "planning round 1",
+		Response: "", Model: "mock:gpt-5.2-pro", RecordedAt: "2026-09-23T00:00:00.000Z",
+		CallSite: &site,
+		ToolCalls: []l0.MockToolCall{
+			{ID: "toolu_01", Name: "read_file", Input: json.RawMessage(`{"path":"src/alpha.ts"}`)},
+		},
+	}
+	provider, err := l0.NewMockProvider(
+		l0.MockSettings{Strategy: leaf.MockStrategyRecorded}, []l0.MockFixture{fixture}, nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := l0.PlanningToolCatalog()[:2]
+	withTools, err := provider.Reply(l0.MockRequest{Prompt: prompt, CallSite: &site, Tools: tools})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(withTools.ToolCalls) != 1 || withTools.ToolCalls[0].ID != "toolu_01" ||
+		withTools.ToolCalls[0].Name != "read_file" ||
+		string(withTools.ToolCalls[0].Input) != `{"path":"src/alpha.ts"}` {
+		t.Fatalf("tool calls with tools = %+v", withTools.ToolCalls)
+	}
+	withoutTools, err := provider.Reply(l0.MockRequest{Prompt: prompt, CallSite: &site})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(withoutTools.ToolCalls) != 0 {
+		t.Fatalf("tool calls without tools = %+v, want none", withoutTools.ToolCalls)
+	}
+	promptLookup, err := provider.Reply(l0.MockRequest{Prompt: prompt, Tools: tools})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(promptLookup.ToolCalls) != 1 {
+		t.Fatalf("prompt lookup tool calls = %+v, want one", promptLookup.ToolCalls)
+	}
+}

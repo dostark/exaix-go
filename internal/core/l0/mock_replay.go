@@ -56,6 +56,7 @@ type MockRequest struct {
 	Prompt   string
 	CallSite *CallSite
 	Contract *ResponseContract
+	Tools    []Tool
 }
 
 // MockDrift reports a call-site hit whose prompt hash differs from the recorded hash.
@@ -68,12 +69,13 @@ type MockDrift struct {
 // MockReply is the kept mock reply. Wait is the delay that the caller applies for the slow strategy.
 // CostUSD is set when the replayed fixture records a cost.
 type MockReply struct {
-	Model   string
-	Content string
-	Usage   CompatibleChatUsage
-	Wait    time.Duration
-	CostUSD schemas.Field[float64]
-	Drift   *MockDrift
+	Model     string
+	Content   string
+	Usage     CompatibleChatUsage
+	Wait      time.Duration
+	CostUSD   schemas.Field[float64]
+	Drift     *MockDrift
+	ToolCalls []MockToolCall
 }
 
 // MockDriftSummary rates the drifted call-site hits against the recapture threshold.
@@ -125,7 +127,7 @@ func (m *MockProvider) Reply(req MockRequest) (MockReply, error) {
 		if req.CallSite != nil {
 			return m.replayCallSite(req, *req.CallSite)
 		}
-		return m.replayPrompt(req.Prompt)
+		return m.replayPrompt(req.Prompt, req.Tools != nil)
 	case leaf.MockStrategyFailing:
 		return MockReply{}, &MockRefusalError{Reason: MockReasonFailing, Message: m.settings.ErrorMessage}
 	case leaf.MockStrategyScripted, leaf.MockStrategySlow:
@@ -167,7 +169,7 @@ func (m *MockProvider) replyPattern(prompt string) (MockReply, error) {
 }
 
 // replayPrompt looks up the prompt hash, then the preview. The kept lookup checks no recorded failure or contract.
-func (m *MockProvider) replayPrompt(prompt string) (MockReply, error) {
+func (m *MockProvider) replayPrompt(prompt string, withTools bool) (MockReply, error) {
 	hash := HashMockPrompt(prompt)
 	where := lookupPromptHash + hash
 	index := slices.IndexFunc(m.fixtures, func(fixture MockFixture) bool { return fixture.PromptHash == hash })
@@ -184,7 +186,7 @@ func (m *MockProvider) replayPrompt(prompt string) (MockReply, error) {
 	if err := AssertExpectedInput(fixture, prompt, where); err != nil {
 		return MockReply{}, err
 	}
-	return recordedReply(fixture), nil
+	return recordedReply(fixture, withTools), nil
 }
 
 // replayCallSite replays the first fixture keyed by the call site.
@@ -213,7 +215,7 @@ func (m *MockProvider) replayCallSite(req MockRequest, site CallSite) (MockReply
 		refusal.Drift = drift
 		return MockReply{}, refusal
 	}
-	reply := recordedReply(fixture)
+	reply := recordedReply(fixture, req.Tools != nil)
 	reply.Drift = drift
 	return reply, nil
 }
@@ -245,10 +247,17 @@ func (m *MockProvider) replayMiss(prompt, where string) (MockReply, error) {
 	}
 }
 
-func recordedReply(fixture MockFixture) MockReply {
+func recordedReply(fixture MockFixture, withTools bool) MockReply {
 	reply := mockReply(fixture.Response)
 	if fixture.CostUSD != nil {
 		reply.CostUSD = schemas.Set(*fixture.CostUSD)
+	}
+	if withTools && len(fixture.ToolCalls) > 0 {
+		reply.ToolCalls = make([]MockToolCall, len(fixture.ToolCalls))
+		for index, call := range fixture.ToolCalls {
+			call.Input = slices.Clone(call.Input)
+			reply.ToolCalls[index] = call
+		}
 	}
 	return reply
 }

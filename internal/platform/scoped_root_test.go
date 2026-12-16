@@ -345,7 +345,7 @@ func TestScopedRootCapabilitiesAreSeparateAndIssuedOnlyForGrantedOperations(t *t
 		}
 	}
 	wantMethods := map[reflect.Type][]string{
-		reflect.TypeFor[*RootReader](): {"Hold", "Read"},
+		reflect.TypeFor[*RootReader](): {"Hold", "HoldTools", "Read"},
 		reflect.TypeFor[*RootLister](): {"List"},
 		reflect.TypeFor[*RootPublisher](): {
 			"EnsureDir", "Publish", "RemoveTemp", "WithWriterLock", "Write",
@@ -876,5 +876,214 @@ func TestRootReaderHoldBlocksRetirement(t *testing.T) {
 	})
 	if denialReason(err) != DenialRevoked {
 		t.Errorf("after retirement got %v, want revoked", err)
+	}
+}
+
+func TestReadToolsRefuseEscapes(t *testing.T) {
+	outside := fixtureTree(t, map[string]string{"secret.txt": "outside"})
+	dir := fixtureTree(t, map[string]string{"target.txt": "inside"})
+	mustSymlink(t, filepath.Join(outside, "secret.txt"), filepath.Join(dir, "link-out.txt"))
+	mustSymlink(t, "target.txt", filepath.Join(dir, "link-in.txt"))
+	mustSymlink(t, "..", filepath.Join(dir, "link-parent"))
+	must(t, os.MkdirAll(filepath.Join(dir, "mounted"), 0o700))
+	roots := newRoots(t)
+	activate(t, roots, testGrant(1, OperationRead, OperationList), dir)
+	reader, err := roots.Reader(testRequest(1))
+	must(t, err)
+	t.Run("symlinks and path escapes", func(t *testing.T) {
+		checkSymlinkAndPathEscapes(t, reader, dir)
+	})
+	t.Run("hard link", func(t *testing.T) {
+		checkHardLinkEscape(t, reader, dir)
+	})
+	t.Run("fifo", func(t *testing.T) {
+		checkFIFOEscape(t, reader, dir)
+	})
+	t.Run("mount crossing", func(t *testing.T) {
+		checkMountCrossing(t, reader, dir)
+	})
+}
+
+func checkSymlinkAndPathEscapes(t *testing.T, reader *RootReader, dir string) {
+	t.Helper()
+	must(t, reader.HoldTools(t.Context(), func(read LeasedRead, list LeasedList) error {
+		for _, tc := range []struct {
+			path string
+			kind FileReadKind
+		}{
+			{"link-out.txt", FileReadSymlink},
+			{"link-in.txt", FileReadSymlink},
+			{"link-parent/secret.txt", FileReadSymlink},
+			{"../outside/secret.txt", FileReadInvalidName},
+			{filepath.Join(dir, "target.txt"), FileReadInvalidName},
+		} {
+			data, readErr := read(t.Context(), tc.path, MaxScopedFileBytes)
+			assertLeasedReadRefused(t, data, readErr, tc.kind)
+		}
+		entries, listErr := list(t.Context(), ".")
+		if listErr != nil {
+			return listErr
+		}
+		for _, entry := range entries {
+			if entry.Name == "link-out.txt" || entry.Name == "link-in.txt" || entry.Name == "link-parent" {
+				t.Errorf("listing included link %q", entry.Name)
+			}
+		}
+		return nil
+	}))
+}
+
+func checkHardLinkEscape(t *testing.T, reader *RootReader, dir string) {
+	t.Helper()
+	if !hasScopedIdentity() {
+		t.Skip("scoped identity helper is unavailable")
+	}
+	must(t, os.Link(filepath.Join(dir, "target.txt"), filepath.Join(dir, "hard.txt")))
+	must(t, reader.HoldTools(t.Context(), func(read LeasedRead, _ LeasedList) error {
+		data, readErr := read(t.Context(), "hard.txt", MaxScopedFileBytes)
+		assertLeasedReadRefused(t, data, readErr, FileReadNotRegular)
+		return nil
+	}))
+}
+
+func checkFIFOEscape(t *testing.T, reader *RootReader, dir string) {
+	t.Helper()
+	if !createTestFIFO(t, filepath.Join(dir, "fifo")) {
+		t.Skip("fifo creation is unavailable")
+	}
+	must(t, reader.HoldTools(t.Context(), func(read LeasedRead, _ LeasedList) error {
+		data, readErr := read(t.Context(), "fifo", MaxScopedFileBytes)
+		assertLeasedReadRefused(t, data, readErr, FileReadNotRegular)
+		return nil
+	}))
+}
+
+func checkMountCrossing(t *testing.T, reader *RootReader, dir string) {
+	t.Helper()
+	if !hasScopedIdentity() {
+		t.Skip("scoped identity helper is unavailable")
+	}
+	cleanup, mounted := mountCrossDevice(t, filepath.Join(dir, "mounted"))
+	if !mounted {
+		t.Skip("mounting a device is unavailable")
+	}
+	defer cleanup()
+	must(t, os.WriteFile(filepath.Join(dir, "mounted", "secret.txt"), []byte("mounted"), 0o600))
+	must(t, reader.HoldTools(t.Context(), func(read LeasedRead, list LeasedList) error {
+		entries, listErr := list(t.Context(), ".")
+		if listErr != nil {
+			return listErr
+		}
+		for _, entry := range entries {
+			if entry.Name == "mounted" {
+				t.Error("listing included the mounted directory")
+			}
+		}
+		data, readErr := read(t.Context(), "mounted/secret.txt", MaxScopedFileBytes)
+		assertLeasedReadRefused(t, data, readErr, FileReadNotRegular)
+		if _, mountListErr := list(t.Context(), "mounted"); mountListErr == nil {
+			t.Error("listing the mounted directory succeeded")
+		}
+		return nil
+	}))
+}
+
+func holdToolsLeaseCallback(
+	t *testing.T,
+	reader *RootReader,
+	entered, resume chan struct{},
+	retainedRead *LeasedRead,
+	retainedList *LeasedList,
+) error {
+	t.Helper()
+	return reader.HoldTools(t.Context(), func(read LeasedRead, list LeasedList) error {
+		*retainedRead, *retainedList = read, list
+		close(entered)
+		<-resume
+		if reader.entry.mu.TryLock() {
+			reader.entry.mu.Unlock()
+			t.Error("the activation had no shared lease inside HoldTools")
+		}
+		data, readErr := read(t.Context(), "file", MaxScopedFileBytes)
+		if readErr != nil || string(data) != "current" {
+			t.Errorf("read inside lease = %q, %v", data, readErr)
+		}
+		entries, listErr := list(t.Context(), ".")
+		if listErr != nil || len(entries) != 1 || entries[0].Name != "file" {
+			t.Errorf("list inside lease = %v, %v", entries, listErr)
+		}
+		return listErr
+	})
+}
+
+func TestHoldToolsUsesOneLease(t *testing.T) {
+	t.Run("requires the list grant", checkHoldToolsRequiresListGrant)
+	t.Run("read and list share one lease across revocation", checkSharedHoldToolsLease)
+}
+
+func checkHoldToolsRequiresListGrant(t *testing.T) {
+	t.Helper()
+	dir := fixtureTree(t, map[string]string{"file": "value"})
+	roots := newRoots(t)
+	activate(t, roots, testGrant(1, OperationRead), dir)
+	reader, err := roots.Reader(testRequest(1))
+	must(t, err)
+	ran := false
+	holdErr := reader.HoldTools(t.Context(), func(LeasedRead, LeasedList) error {
+		ran = true
+		return nil
+	})
+	denied, ok := errors.AsType[*AccessDeniedError](holdErr)
+	if !ok || denied.Decision.Reason != DenialOperationNotGranted ||
+		denied.Decision.Operation != OperationList || ran {
+		t.Fatalf("hold tools error = %v, ran=%t; want list operation denial", holdErr, ran)
+	}
+}
+
+func checkSharedHoldToolsLease(t *testing.T) {
+	t.Helper()
+	dir := fixtureTree(t, map[string]string{"file": "current"})
+	roots := newRoots(t)
+	activate(t, roots, testGrant(1, OperationRead, OperationList), dir)
+	reader, err := roots.Reader(testRequest(1))
+	must(t, err)
+
+	entered, resume, revokeReached := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	roots.hooks.beforeExclusive = func() { close(revokeReached) }
+	held, retired := make(chan error, 1), make(chan error, 1)
+	var retainedRead LeasedRead
+	var retainedList LeasedList
+	go func() {
+		held <- holdToolsLeaseCallback(t, reader, entered, resume, &retainedRead, &retainedList)
+	}()
+	<-entered
+	if reader.entry.mu.TryLock() {
+		reader.entry.mu.Unlock()
+		t.Error("the activation had no shared lease during HoldTools")
+	}
+	go func() { retired <- roots.Revoke(testTenant, testResource) }()
+	<-revokeReached
+	select {
+	case retiredErr := <-retired:
+		t.Fatalf("revocation finished before the HoldTools callback returned: %v", retiredErr)
+	default:
+	}
+	close(resume)
+	must(t, <-held)
+	must(t, <-retired)
+
+	data, readErr := retainedRead(t.Context(), "file", MaxScopedFileBytes)
+	assertLeasedReadRefused(t, data, readErr, FileReadClosed)
+	entries, listErr := retainedList(t.Context(), ".")
+	if entries != nil || listErr == nil {
+		t.Fatalf("retained list = (%v, %v), want closed error and no entries", entries, listErr)
+	}
+	ran := false
+	revokedErr := reader.HoldTools(t.Context(), func(LeasedRead, LeasedList) error {
+		ran = true
+		return nil
+	})
+	if denialReason(revokedErr) != DenialRevoked || ran {
+		t.Fatalf("revoked HoldTools = %v, ran=%t", revokedErr, ran)
 	}
 }

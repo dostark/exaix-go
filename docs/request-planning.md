@@ -97,6 +97,30 @@ The effective offer for one run is the intersection of:
 
 For example, a Blueprint with `permitted_tools: [read_file, search_text, git_info, git_commit]` and no narrowing skill declarations drops `git_commit`, offers `read_file` and `search_text` in catalog order, and withholds `git_info` as unported.
 
+## Planning read tools
+
+Planning rounds offer two file and directory read tools over the request portal: `read_file` and `list_directory`.
+
+- `read_file` takes `path` and returns `data.content` as text. Invalid UTF-8 bytes become U+FFFD.
+- `list_directory` takes an optional `path` (the portal root by default) and returns `data.entries` sorted by name as `{ "name", "isDirectory" }` objects.
+
+Paths are relative to the portal root. A path may start with `@<alias>/` for the request portal; the prefix is removed before the broker runs the call. Another alias, an absolute path and a `..` segment are refused before any broker read with `Access denied: path is outside the request portal`.
+
+The broker runs each call under the run-bound grant and one activation lease. It refuses symlinks, special files, hard links, mount crossings and invalid paths with `Access denied: path is outside allowed roots`. A missing entry returns `File: <path> not found` or `Directory: <path> not found`. Each result is capped to the configured result byte limit, and a call over its five second deadline returns `deadline_exceeded`.
+
+A mock round can request a file and a directory:
+
+```json
+{"id":"read_alpha","tool":"read_file","params":{"path":"src/alpha.ts"},"result":{"success":true,"data":{"content":"export const alpha = 1;\nexport const beta = 2;\n"}}}
+{"id":"list_src","tool":"list_directory","params":{"path":"src"},"result":{"success":true,"data":{"entries":[{"name":"alpha.ts","isDirectory":false},{"name":"nested","isDirectory":true}]}}}
+```
+
+A refused call returns `{ "success": false, "error": "..." }`:
+
+```json
+{"id":"bad_path","tool":"read_file","params":{"path":"../outside.txt"},"result":{"success":false,"error":"Access denied: path is outside the request portal"}}
+```
+
 ## Skipped gates and refusals
 
 With `[quality_gate] enabled = true`, the daemon assesses each new request before it creates a run. A request in the proceed or enrichment band enters planning with its assessment in the immutable `request/quality` slot. A vague request stays in the requests directory. Its trace has a `request.clarification.requested` row with the request ID, file digest, round and questions. A blocked request has a `request.quality.rejected` row. Neither outcome creates a run.

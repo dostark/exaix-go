@@ -954,3 +954,14 @@ func TestLayercheckWitnessPolicyEnforcement(t *testing.T) {
 		}
 	}
 }
+
+func TestBrokerReadtoolsIsPureService(t *testing.T) {
+	rel := "internal/broker/readtools/escape.go"
+	mod := writeDBusFixtureMod(t, rel, "package readtools\n\nimport _ \"os\"\n")
+	want := diagnostic{rel, "broker-host", "broker imports host package: os"}
+	for _, target := range targets() {
+		if items := moduleDiagnostics(mod, target); !hasDiagnostic(items, want) {
+			t.Errorf("%s/%s: missing %v in %v", target.goos, target.goarch, want, items)
+		}
+	}
+}
