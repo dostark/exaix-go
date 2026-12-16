@@ -84,6 +84,19 @@ A request pins skills with `skills:` as a YAML list, one name, a comma-separated
 
 The planning prompt is sized with the resolved `[budget_enforcement]` policy, or the `[budget]` cost target, and the o200k tokenizer. Enforcement is on by default. When the prompt exceeds the budget, ordinary skills are dropped first, and the daemon logs `run.prompt_budget` with the included and dropped counts. A prompt that cannot fit fails the run with `prompt_budget_exceeded`. A portal listing is framed by the `Portal Context (SYSTEM CONTROLLED)` block, which names the portal as `portal/<alias>` and never by its host path. A validation retry repeats the task with the rejected reply. When budget enforcement is on, a retry prompt must fit the same token total as the first prompt, and every retry prompt must fit 256 KiB. A rejected reply that would exceed either limit is cut and marked `[rejected reply truncated]`.
 
+## Planning tools and Blueprint grants
+
+Planning tool rounds offer only read-only tools from the planning catalog: `read_file`, `list_directory`, `search_files`, `search_text`, `git_info`, `query_relationships`, `find_dependents`, `query_symbols`, `get_module_dependencies`, and `search_memory`.
+
+The effective offer for one run is the intersection of:
+
+1. The planning catalog above. Write and Git-mutation tools (`write_file`, `patch_file`, `run_command`, `git_commit`, `git_create_branch`, `git_worktree`) are always dropped.
+2. The Blueprint's `permitted_tools` declaration (or the default read-only tool set when a Blueprint declares no `permitted_tools`).
+3. The union of `tools` declared by matched skills, when any matched skill declares tools. Skills can only narrow the role's grant; they never widen it.
+4. The tools implemented for brokered planning reads (`read_file`, `list_directory`, `search_files`, `search_text`). Granted catalog tools outside that set are withheld and reported as unported.
+
+For example, a Blueprint with `permitted_tools: [read_file, search_text, git_info, git_commit]` and no narrowing skill declarations drops `git_commit`, offers `read_file` and `search_text` in catalog order, and withholds `git_info` as unported.
+
 ## Skipped gates and refusals
 
 With `[quality_gate] enabled = true`, the daemon assesses each new request before it creates a run. A request in the proceed or enrichment band enters planning with its assessment in the immutable `request/quality` slot. A vague request stays in the requests directory. Its trace has a `request.clarification.requested` row with the request ID, file digest, round and questions. A blocked request has a `request.quality.rejected` row. Neither outcome creates a run.

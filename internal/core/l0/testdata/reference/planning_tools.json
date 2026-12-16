@@ -1,0 +1,2257 @@
+{
+  "schema_version": 1,
+  "suite": "planning-tools-v1",
+  "reference": "a956e0c8a413919cd0be3099eaec83e2b100b9fc",
+  "lockfile": "7dfc040c77813c791a86d7c79162438668e33a7a1688ef3cb6961bf6d5dae6ef",
+  "catalog": [
+    {
+      "name": "read_file",
+      "description": "Return the full text content of a file at the given path. Use when you need to read or analyze file contents; for searching within files use search_text; for finding files by pattern use search_files. Returns file text as a string in data.content.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Path to the file to read"
+          }
+        },
+        "required": [
+          "path"
+        ]
+      },
+      "sideEffectScope": "none",
+      "aciDoc": {
+        "summary": "Reads the complete text content of exactly one file at a known path.",
+        "when_to_use": "Use when you already know a file's path and need to see or analyze its full content, e.g. before editing it or to answer a question about its contents.",
+        "when_not_to_use": "Do not use to locate files by name or pattern (use search_files) or to find a string across many files (use search_text) — read_file takes exactly one literal path and has no glob or pattern support.",
+        "example": {
+          "input": {
+            "path": "src/example.ts"
+          },
+          "output": "export function example(): string {\n  return \"ok\";\n}\n",
+          "rationale": "The caller already knows the exact path from a prior list_directory or search_files call and needs the file's full text before patching it."
+        },
+        "anti_example": {
+          "input": {
+            "path": "src/**/*.ts",
+            "recursive": true
+          },
+          "why_wrong": "read_file's only parameter is a single literal `path`; there is no `recursive` option, and a glob pattern like 'src/**/*.ts' will fail to resolve as a literal file path — use search_files to resolve the glob to concrete paths first, then read_file once per match."
+        }
+      }
+    },
+    {
+      "name": "list_directory",
+      "description": "List files and directories at the given path. Use when you need to explore a directory or verify a file exists; for pattern-matching files use search_files. Returns data.entries as an array of { name, isDirectory } objects.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Path to the directory to list (optional, defaults to the workspace root)"
+          }
+        },
+        "required": []
+      },
+      "sideEffectScope": "none",
+      "aciDoc": {
+        "summary": "Lists the file and subdirectory names at a given path, one directory level deep.",
+        "when_to_use": "Use to explore a directory's structure or confirm a file or directory exists before acting on it.",
+        "when_not_to_use": "Do not use to find files by name pattern across a directory tree — use search_files, which supports glob matching and recurses; list_directory only lists one literal directory's immediate contents.",
+        "example": {
+          "input": {
+            "path": "packages/core/src"
+          },
+          "output": "{\"entries\":[{\"name\":\"types\",\"isDirectory\":true},{\"name\":\"index.ts\",\"isDirectory\":false}]}",
+          "rationale": "Confirms what exists directly under packages/core/src before deciding whether to read_file a specific entry."
+        },
+        "anti_example": {
+          "input": {
+            "path": "packages/core",
+            "pattern": "**/*.ts"
+          },
+          "why_wrong": "list_directory has no `pattern` parameter — glob matching belongs to search_files; list_directory only lists the literal directory named by `path`, one level deep."
+        }
+      }
+    },
+    {
+      "name": "search_files",
+      "description": "Find files matching a glob pattern (e.g. '**/*.ts') under a directory. Use when you need to locate files by name pattern; for searching file contents use search_text; for listing all items use list_directory. Returns data.files as an array of absolute file paths.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "pattern": {
+            "type": "string",
+            "description": "Glob pattern to match (e.g., '*.ts', '**/*.md')"
+          },
+          "path": {
+            "type": "string",
+            "description": "Directory to search in (optional, defaults to the workspace root)"
+          }
+        },
+        "required": [
+          "pattern"
+        ]
+      },
+      "sideEffectScope": "none",
+      "aciDoc": {
+        "summary": "Finds files whose path matches a glob pattern under a directory.",
+        "when_to_use": "Use when you know a file naming pattern but not the exact path, e.g. finding all test files.",
+        "when_not_to_use": "Do not use to search inside file contents for a string or regex — use search_text instead; search_files only matches file names/paths against a glob, never file contents.",
+        "example": {
+          "input": {
+            "pattern": "**/*_test.ts",
+            "path": "packages/core"
+          },
+          "output": "{\"files\":[\"packages/core/tests/foo_test.ts\",\"packages/core/tests/bar_test.ts\"]}",
+          "rationale": "Locates every test file under packages/core by name pattern without needing to already know each one's exact path."
+        },
+        "anti_example": {
+          "input": {
+            "path": "packages/core",
+            "glob": "*.ts"
+          },
+          "why_wrong": "search_files' glob-pattern parameter is named `pattern`, not `glob` — this omits the required `pattern` field entirely."
+        }
+      }
+    },
+    {
+      "name": "search_text",
+      "description": "Search files under a directory for a string or regex pattern and return line-level matches. Use for code and text search within the workspace; prefer over read_file when scanning many files for a specific pattern. Returns an array of { file, line, content } match objects up to the configured max_results limit.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "pattern": {
+            "type": "string",
+            "description": "Regex or literal string to search for"
+          },
+          "path": {
+            "type": "string",
+            "description": "Root directory to search in (relative to workspace or portal)"
+          },
+          "case_sensitive": {
+            "type": "boolean",
+            "description": "Case sensitive search (default: true)"
+          }
+        },
+        "required": [
+          "pattern",
+          "path"
+        ]
+      },
+      "sideEffectScope": "none",
+      "aciDoc": {
+        "summary": "Searches file contents under a directory for a string or regex pattern, returning line-level matches.",
+        "when_to_use": "Use to find where a specific string, function name, or pattern appears across many files, without knowing which file contains it.",
+        "when_not_to_use": "Do not use to find files by name — use search_files; search_text only matches file contents, and a wide, unbounded `path` on a common pattern can return far more matches than useful.",
+        "example": {
+          "input": {
+            "pattern": "function greet",
+            "path": "src"
+          },
+          "output": "[{\"file\":\"src/greeting.ts\",\"line\":1,\"content\":\"export function greet(name: string): string {\"}]",
+          "rationale": "Locates the exact file and line defining `greet` without first needing to know which file it lives in."
+        },
+        "anti_example": {
+          "input": {
+            "pattern": "greeting.ts"
+          },
+          "why_wrong": "search_text requires both pattern and path — path bounds the search to a directory; omitting it leaves the tool with no root to scan."
+        }
+      }
+    },
+    {
+      "name": "git_info",
+      "description": "Retrieve git repository information: working-tree status, current branch name, or diff summary. Use when you need to inspect repo state without running run_command directly; scope 'status' returns changed files, 'branch' returns the branch name, 'diff_summary' returns a diff stat. Returns parsed git output in data.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "repo_path": {
+            "type": "string",
+            "description": "Path to git repository root (default: workspace root)"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "status",
+              "branch",
+              "diff_summary"
+            ],
+            "description": "Information to retrieve (default: status)"
+          }
+        },
+        "required": [
+          "repo_path"
+        ]
+      },
+      "sideEffectScope": "none",
+      "aciDoc": {
+        "summary": "Retrieves read-only git repository information: working-tree status, current branch, or a diff summary.",
+        "when_to_use": "Use to check repo state (uncommitted changes, current branch, or diff stats) without running run_command with raw git commands yourself.",
+        "when_not_to_use": "Do not use to make git changes such as commits or branches — git_info is read-only inspection only.",
+        "example": {
+          "input": {
+            "repo_path": ".",
+            "scope": "status"
+          },
+          "output": "{\"changed_files\":[\"src/a.ts\",\"src/b.ts\"]}",
+          "rationale": "Checks what has changed so far in the current task before deciding whether more edits are needed."
+        },
+        "anti_example": {
+          "input": {
+            "repo_path": ".",
+            "scope": "stash_list"
+          },
+          "why_wrong": "scope must be one of the tool's read-only options (status, branch, or diff_summary) — 'stash_list' is not a supported scope value; git_info exposes only those three read-only views."
+        }
+      }
+    },
+    {
+      "name": "query_relationships",
+      "description": "List relationship edges leading forward from a layer name or file path in the current portal's knowledge graph (populated by 'portal knowledge analyze' standard/deep mode). Combines persisted file-import edges with layer-membership edges computed on demand. Use when you need to discover which files a layer contains or which files a given file imports internally; for the reverse direction (who imports a file) use find_dependents. Optionally filter by edge kind. Returns an array of edge records in data, or an error if no portal-knowledge service is available or the current execution root is not a configured portal.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "A layer name or portal-relative file path to list outgoing edges from"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "layer_contains_file",
+              "file_imports_file_internal"
+            ],
+            "description": "Optional edge-kind filter"
+          }
+        },
+        "required": [
+          "from"
+        ]
+      },
+      "sideEffectScope": "none",
+      "aciDoc": {
+        "summary": "Lists relationship edges leading forward from a layer name or file path in the portal's knowledge graph.",
+        "when_to_use": "Use to discover which files belong to an architecture layer, or which files a given file imports internally, when navigating an unfamiliar codebase.",
+        "when_not_to_use": "Do not use to find who imports a given file — that's the reverse direction, use find_dependents instead.",
+        "example": {
+          "input": {
+            "from": "services"
+          },
+          "output": "[{\"from\":\"services\",\"to\":\"services/main.ts\",\"kind\":\"layer_contains_file\"}]",
+          "rationale": "Lists every file the 'services' layer contains, without reading any files directly."
+        },
+        "anti_example": {
+          "input": {},
+          "why_wrong": "query_relationships requires 'from' — there is no default starting point to list edges from."
+        }
+      }
+    },
+    {
+      "name": "find_dependents",
+      "description": "List relationship edges pointing INTO a file path or a symbol in the current portal's knowledge graph — the reverse of query_relationships. Pass '<file>#<symbolName>' to answer \"who calls this function or uses this type\" from the symbol-level graph; pass a bare file path to find every file that imports it internally. Use before changing or removing a symbol's or a file's exports. Prefer this over search_text for call-graph questions: a text search cannot scope a name to one file, and across a large portal the same name recurs, so it reports unrelated matches. Returns an array of edge records in data, or an error if no portal-knowledge service is available or the current execution root is not a configured portal.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "A portal-relative file path, or a '<file>#<symbolName>' symbol endpoint such as 'src/util.ts#format', to find dependents of"
+          }
+        },
+        "required": [
+          "path"
+        ]
+      },
+      "sideEffectScope": "none",
+      "aciDoc": {
+        "summary": "Lists relationship edges pointing into a file path or a '<file>#<symbol>' endpoint — the files or symbols that depend on it.",
+        "when_to_use": "Use before changing or removing a symbol's or a file's exports. Use to answer \"who calls this function\" without reading files, which a text search cannot scope to one file.",
+        "when_not_to_use": "Do not use to list what a file itself imports — that's the forward direction, use query_relationships instead. Do not use search_text for a call-graph question; it matches the name anywhere in the portal.",
+        "example": {
+          "input": {
+            "path": "src/util.ts#format"
+          },
+          "output": "[{\"from\":\"src/main.ts#run\",\"to\":\"src/util.ts#format\",\"kind\":\"symbol_references_symbol\"}]",
+          "rationale": "Finds every call site of one symbol before changing its signature."
+        },
+        "anti_example": {
+          "input": {},
+          "why_wrong": "find_dependents requires 'path' — there is no default target to find dependents of."
+        }
+      }
+    },
+    {
+      "name": "query_symbols",
+      "description": "List cached AST symbols (functions, classes, interfaces, consts, types, enums) from the current portal's knowledge graph, ranked by connectivity. Reads only the last cached analysis — never triggers a new one. Use when you need to discover exported symbols by name, kind, or file without reading files directly. Optionally filter by a case-insensitive name substring, exact kind, or exact portal-relative file. For module-to-module import edges use get_module_dependencies instead. Returns an array of symbol records (name, kind, file, signature, doc, pageRankScore) in data.symbols, capped at 50 and possibly truncated (data.truncated), or an error if no cached knowledge exists for this portal.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Optional case-insensitive substring to match against symbol names"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "function",
+              "class",
+              "interface",
+              "const",
+              "type",
+              "enum"
+            ],
+            "description": "Optional exact symbol-kind filter"
+          },
+          "file": {
+            "type": "string",
+            "description": "Optional exact portal-relative file path filter"
+          },
+          "limit": {
+            "type": "number",
+            "description": "Maximum symbols to return (default and cap: 50)"
+          }
+        },
+        "required": []
+      },
+      "sideEffectScope": "none",
+      "aciDoc": {
+        "summary": "Lists cached AST symbols from the portal's knowledge graph, ranked by connectivity.",
+        "when_to_use": "Use to discover exported functions/classes/types by name, kind, or file without reading files directly.",
+        "when_not_to_use": "Do not use to list import edges between files — that's get_module_dependencies. Do not use if no 'portal knowledge analyze' has ever run for this portal; it returns an error, not an empty list.",
+        "example": {
+          "input": {
+            "name": "Router",
+            "kind": "class"
+          },
+          "output": "{\"symbols\":[{\"name\":\"PaymentRouter\",\"kind\":\"class\",\"file\":\"src/router.ts\",\"signature\":\"class PaymentRouter\"}],\"truncated\":false}",
+          "rationale": "Finds every cached class whose name contains 'Router' without opening any files."
+        },
+        "anti_example": {
+          "input": {
+            "limit": "many"
+          },
+          "why_wrong": "limit must be a number — a string like 'many' fails validation before the query ever runs."
+        }
+      }
+    },
+    {
+      "name": "get_module_dependencies",
+      "description": "Breadth-first traverse cached internal import edges (file_imports_file_internal) forward from a portal-relative file path, up to a bounded depth. Reads only the last cached analysis — never triggers a new one. Use to understand what a file transitively depends on before changing it. For the reverse direction (who imports a file) use find_dependents, which is single-hop only. Returns an array of edge records in data.edges, capped at 50 and possibly truncated (data.truncated), or an error if no cached knowledge exists for this portal.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "A portal-relative file path to traverse import edges from"
+          },
+          "depth": {
+            "type": "number",
+            "description": "Maximum hops to traverse forward (default 1, cap 3)"
+          }
+        },
+        "required": [
+          "path"
+        ]
+      },
+      "sideEffectScope": "none",
+      "aciDoc": {
+        "summary": "Breadth-first traverses cached internal import edges forward from a file, up to a bounded depth.",
+        "when_to_use": "Use to understand what a file (transitively) depends on before changing it, without reading every file in the chain.",
+        "when_not_to_use": "Do not use to find who imports a file — that's the reverse direction, use find_dependents. Do not request a depth beyond 3, it is rejected.",
+        "example": {
+          "input": {
+            "path": "src/router.ts",
+            "depth": 2
+          },
+          "output": "{\"edges\":[{\"from\":\"src/router.ts\",\"to\":\"src/auth.ts\",\"kind\":\"file_imports_file_internal\"}],\"truncated\":false}",
+          "rationale": "Traces the import chain two hops forward from router.ts without opening any files."
+        },
+        "anti_example": {
+          "input": {
+            "depth": 2
+          },
+          "why_wrong": "get_module_dependencies requires 'path' — there is no default file to traverse edges from."
+        }
+      }
+    },
+    {
+      "name": "search_memory",
+      "description": "Search project and global memory (patterns, decisions, learnings) for the current portal. The portal is always the current execution root — any 'portal' argument is ignored. Use to recall prior decisions, established patterns, or approved cross-project learnings relevant to the task at hand. Returns an array of scored memory results in data, or an error if no memory service is available.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Free-text search query"
+          },
+          "limit": {
+            "type": "number",
+            "description": "Maximum number of results to return"
+          }
+        },
+        "required": [
+          "query"
+        ]
+      },
+      "sideEffectScope": "none",
+      "aciDoc": {
+        "summary": "Searches project and global memory for the current portal, scored by relevance.",
+        "when_to_use": "Use to recall prior decisions, established patterns, or approved cross-project learnings before starting or during a task.",
+        "when_not_to_use": "Do not use to persist a new note — that's remember_fact. search_memory only reads existing memory.",
+        "example": {
+          "input": {
+            "query": "auth token refresh"
+          },
+          "output": "[{\"type\":\"pattern\",\"title\":\"Refresh token rotation\",\"summary\":\"...\"}]",
+          "rationale": "Surfaces prior decisions relevant to the current task before implementing similar logic."
+        },
+        "anti_example": {
+          "input": {},
+          "why_wrong": "search_memory requires 'query' — there is no default search term."
+        }
+      }
+    }
+  ],
+  "native_definitions": [
+    {
+      "name": "read_file",
+      "description": "Return the full text content of a file at the given path. Use when you need to read or analyze file contents; for searching within files use search_text; for finding files by pattern use search_files. Returns file text as a string in data.content.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Path to the file to read"
+          }
+        },
+        "required": [
+          "path"
+        ]
+      }
+    },
+    {
+      "name": "list_directory",
+      "description": "List files and directories at the given path. Use when you need to explore a directory or verify a file exists; for pattern-matching files use search_files. Returns data.entries as an array of { name, isDirectory } objects.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Path to the directory to list (optional, defaults to the workspace root)"
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "search_files",
+      "description": "Find files matching a glob pattern (e.g. '**/*.ts') under a directory. Use when you need to locate files by name pattern; for searching file contents use search_text; for listing all items use list_directory. Returns data.files as an array of absolute file paths.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pattern": {
+            "type": "string",
+            "description": "Glob pattern to match (e.g., '*.ts', '**/*.md')"
+          },
+          "path": {
+            "type": "string",
+            "description": "Directory to search in (optional, defaults to the workspace root)"
+          }
+        },
+        "required": [
+          "pattern"
+        ]
+      }
+    },
+    {
+      "name": "search_text",
+      "description": "Search files under a directory for a string or regex pattern and return line-level matches. Use for code and text search within the workspace; prefer over read_file when scanning many files for a specific pattern. Returns an array of { file, line, content } match objects up to the configured max_results limit.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pattern": {
+            "type": "string",
+            "description": "Regex or literal string to search for"
+          },
+          "path": {
+            "type": "string",
+            "description": "Root directory to search in (relative to workspace or portal)"
+          },
+          "case_sensitive": {
+            "type": "boolean",
+            "description": "Case sensitive search (default: true)"
+          }
+        },
+        "required": [
+          "pattern",
+          "path"
+        ]
+      }
+    },
+    {
+      "name": "git_info",
+      "description": "Retrieve git repository information: working-tree status, current branch name, or diff summary. Use when you need to inspect repo state without running run_command directly; scope 'status' returns changed files, 'branch' returns the branch name, 'diff_summary' returns a diff stat. Returns parsed git output in data.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_path": {
+            "type": "string",
+            "description": "Path to git repository root (default: workspace root)"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "status",
+              "branch",
+              "diff_summary"
+            ],
+            "description": "Information to retrieve (default: status)"
+          }
+        },
+        "required": [
+          "repo_path"
+        ]
+      }
+    },
+    {
+      "name": "query_relationships",
+      "description": "List relationship edges leading forward from a layer name or file path in the current portal's knowledge graph (populated by 'portal knowledge analyze' standard/deep mode). Combines persisted file-import edges with layer-membership edges computed on demand. Use when you need to discover which files a layer contains or which files a given file imports internally; for the reverse direction (who imports a file) use find_dependents. Optionally filter by edge kind. Returns an array of edge records in data, or an error if no portal-knowledge service is available or the current execution root is not a configured portal.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "A layer name or portal-relative file path to list outgoing edges from"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "layer_contains_file",
+              "file_imports_file_internal"
+            ],
+            "description": "Optional edge-kind filter"
+          }
+        },
+        "required": [
+          "from"
+        ]
+      }
+    },
+    {
+      "name": "find_dependents",
+      "description": "List relationship edges pointing INTO a file path or a symbol in the current portal's knowledge graph — the reverse of query_relationships. Pass '<file>#<symbolName>' to answer \"who calls this function or uses this type\" from the symbol-level graph; pass a bare file path to find every file that imports it internally. Use before changing or removing a symbol's or a file's exports. Prefer this over search_text for call-graph questions: a text search cannot scope a name to one file, and across a large portal the same name recurs, so it reports unrelated matches. Returns an array of edge records in data, or an error if no portal-knowledge service is available or the current execution root is not a configured portal.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "A portal-relative file path, or a '<file>#<symbolName>' symbol endpoint such as 'src/util.ts#format', to find dependents of"
+          }
+        },
+        "required": [
+          "path"
+        ]
+      }
+    },
+    {
+      "name": "query_symbols",
+      "description": "List cached AST symbols (functions, classes, interfaces, consts, types, enums) from the current portal's knowledge graph, ranked by connectivity. Reads only the last cached analysis — never triggers a new one. Use when you need to discover exported symbols by name, kind, or file without reading files directly. Optionally filter by a case-insensitive name substring, exact kind, or exact portal-relative file. For module-to-module import edges use get_module_dependencies instead. Returns an array of symbol records (name, kind, file, signature, doc, pageRankScore) in data.symbols, capped at 50 and possibly truncated (data.truncated), or an error if no cached knowledge exists for this portal.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Optional case-insensitive substring to match against symbol names"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "function",
+              "class",
+              "interface",
+              "const",
+              "type",
+              "enum"
+            ],
+            "description": "Optional exact symbol-kind filter"
+          },
+          "file": {
+            "type": "string",
+            "description": "Optional exact portal-relative file path filter"
+          },
+          "limit": {
+            "type": "number",
+            "description": "Maximum symbols to return (default and cap: 50)"
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "get_module_dependencies",
+      "description": "Breadth-first traverse cached internal import edges (file_imports_file_internal) forward from a portal-relative file path, up to a bounded depth. Reads only the last cached analysis — never triggers a new one. Use to understand what a file transitively depends on before changing it. For the reverse direction (who imports a file) use find_dependents, which is single-hop only. Returns an array of edge records in data.edges, capped at 50 and possibly truncated (data.truncated), or an error if no cached knowledge exists for this portal.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "A portal-relative file path to traverse import edges from"
+          },
+          "depth": {
+            "type": "number",
+            "description": "Maximum hops to traverse forward (default 1, cap 3)"
+          }
+        },
+        "required": [
+          "path"
+        ]
+      }
+    },
+    {
+      "name": "search_memory",
+      "description": "Search project and global memory (patterns, decisions, learnings) for the current portal. The portal is always the current execution root — any 'portal' argument is ignored. Use to recall prior decisions, established patterns, or approved cross-project learnings relevant to the task at hand. Returns an array of scored memory results in data, or an error if no memory service is available.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Free-text search query"
+          },
+          "limit": {
+            "type": "number",
+            "description": "Maximum number of results to return"
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    }
+  ],
+  "round_policy": [
+    {
+      "id": "planning_defaults",
+      "tools": {
+        "strict_params": false,
+        "parallel_calls": "auto",
+        "max_calls_per_turn": 4,
+        "max_concurrent_calls": 4,
+        "max_response_calls": 64,
+        "max_call_argument_bytes": 65536,
+        "max_round_replay_bytes": 1048576,
+        "max_result_tokens": 2048,
+        "fetch_url": {
+          "enabled": false,
+          "allowed_domains": [
+            "deno.land",
+            "docs.deno.com",
+            "npmjs.com",
+            "github.com",
+            "stackoverflow.com"
+          ],
+          "timeout_ms": 5000,
+          "max_response_size_kb": 50
+        },
+        "grep_search": {
+          "max_results": 50,
+          "exclude_dirs": [
+            ".git",
+            "node_modules",
+            "dist",
+            "coverage"
+          ]
+        }
+      },
+      "planning": {
+        "tools_enabled": false,
+        "max_tool_rounds": 2,
+        "max_tool_result_tokens": 2000,
+        "max_tool_calls_per_round": 3
+      },
+      "overrides": [],
+      "loop": "planning",
+      "expected": {
+        "mode": "auto",
+        "executionCap": 3,
+        "concurrency": 4,
+        "maxResponseCalls": 64,
+        "maxArgumentBytes": 65536,
+        "maxReplayBytes": 1048576,
+        "resultTokenCap": 2000
+      },
+      "error": null
+    },
+    {
+      "id": "react_defaults",
+      "tools": {
+        "strict_params": false,
+        "parallel_calls": "auto",
+        "max_calls_per_turn": 4,
+        "max_concurrent_calls": 4,
+        "max_response_calls": 64,
+        "max_call_argument_bytes": 65536,
+        "max_round_replay_bytes": 1048576,
+        "max_result_tokens": 2048,
+        "fetch_url": {
+          "enabled": false,
+          "allowed_domains": [
+            "deno.land",
+            "docs.deno.com",
+            "npmjs.com",
+            "github.com",
+            "stackoverflow.com"
+          ],
+          "timeout_ms": 5000,
+          "max_response_size_kb": 50
+        },
+        "grep_search": {
+          "max_results": 50,
+          "exclude_dirs": [
+            ".git",
+            "node_modules",
+            "dist",
+            "coverage"
+          ]
+        }
+      },
+      "planning": {
+        "tools_enabled": false,
+        "max_tool_rounds": 2,
+        "max_tool_result_tokens": 2000,
+        "max_tool_calls_per_round": 3
+      },
+      "overrides": [],
+      "loop": "react",
+      "expected": {
+        "mode": "auto",
+        "executionCap": 4,
+        "concurrency": 4,
+        "maxResponseCalls": 64,
+        "maxArgumentBytes": 65536,
+        "maxReplayBytes": 1048576,
+        "resultTokenCap": 2048
+      },
+      "error": null
+    },
+    {
+      "id": "planning_off",
+      "tools": {
+        "strict_params": false,
+        "parallel_calls": "off",
+        "max_calls_per_turn": 4,
+        "max_concurrent_calls": 4,
+        "max_response_calls": 64,
+        "max_call_argument_bytes": 65536,
+        "max_round_replay_bytes": 1048576,
+        "max_result_tokens": 2048,
+        "fetch_url": {
+          "enabled": false,
+          "allowed_domains": [
+            "deno.land",
+            "docs.deno.com",
+            "npmjs.com",
+            "github.com",
+            "stackoverflow.com"
+          ],
+          "timeout_ms": 5000,
+          "max_response_size_kb": 50
+        },
+        "grep_search": {
+          "max_results": 50,
+          "exclude_dirs": [
+            ".git",
+            "node_modules",
+            "dist",
+            "coverage"
+          ]
+        }
+      },
+      "planning": {
+        "tools_enabled": false,
+        "max_tool_rounds": 2,
+        "max_tool_result_tokens": 1800,
+        "max_tool_calls_per_round": 4
+      },
+      "overrides": [],
+      "loop": "planning",
+      "expected": {
+        "mode": "off",
+        "executionCap": 1,
+        "concurrency": 1,
+        "maxResponseCalls": 64,
+        "maxArgumentBytes": 65536,
+        "maxReplayBytes": 1048576,
+        "resultTokenCap": 1800
+      },
+      "error": null
+    },
+    {
+      "id": "react_off",
+      "tools": {
+        "strict_params": false,
+        "parallel_calls": "off",
+        "max_calls_per_turn": 6,
+        "max_concurrent_calls": 3,
+        "max_response_calls": 64,
+        "max_call_argument_bytes": 65536,
+        "max_round_replay_bytes": 1048576,
+        "max_result_tokens": 2048,
+        "fetch_url": {
+          "enabled": false,
+          "allowed_domains": [
+            "deno.land",
+            "docs.deno.com",
+            "npmjs.com",
+            "github.com",
+            "stackoverflow.com"
+          ],
+          "timeout_ms": 5000,
+          "max_response_size_kb": 50
+        },
+        "grep_search": {
+          "max_results": 50,
+          "exclude_dirs": [
+            ".git",
+            "node_modules",
+            "dist",
+            "coverage"
+          ]
+        }
+      },
+      "planning": {
+        "tools_enabled": false,
+        "max_tool_rounds": 2,
+        "max_tool_result_tokens": 2000,
+        "max_tool_calls_per_round": 3
+      },
+      "overrides": [],
+      "loop": "react",
+      "expected": {
+        "mode": "off",
+        "executionCap": 1,
+        "concurrency": 1,
+        "maxResponseCalls": 64,
+        "maxArgumentBytes": 65536,
+        "maxReplayBytes": 1048576,
+        "resultTokenCap": 2048
+      },
+      "error": null
+    },
+    {
+      "id": "planning_custom_caps",
+      "tools": {
+        "strict_params": false,
+        "parallel_calls": "auto",
+        "max_calls_per_turn": 4,
+        "max_concurrent_calls": 2,
+        "max_response_calls": 16,
+        "max_call_argument_bytes": 32768,
+        "max_round_replay_bytes": 524288,
+        "max_result_tokens": 1200,
+        "fetch_url": {
+          "enabled": false,
+          "allowed_domains": [
+            "deno.land",
+            "docs.deno.com",
+            "npmjs.com",
+            "github.com",
+            "stackoverflow.com"
+          ],
+          "timeout_ms": 5000,
+          "max_response_size_kb": 50
+        },
+        "grep_search": {
+          "max_results": 50,
+          "exclude_dirs": [
+            ".git",
+            "node_modules",
+            "dist",
+            "coverage"
+          ]
+        }
+      },
+      "planning": {
+        "tools_enabled": false,
+        "max_tool_rounds": 2,
+        "max_tool_result_tokens": 1500,
+        "max_tool_calls_per_round": 5
+      },
+      "overrides": [],
+      "loop": "planning",
+      "expected": {
+        "mode": "auto",
+        "executionCap": 5,
+        "concurrency": 2,
+        "maxResponseCalls": 16,
+        "maxArgumentBytes": 32768,
+        "maxReplayBytes": 524288,
+        "resultTokenCap": 1500
+      },
+      "error": null
+    },
+    {
+      "id": "planning_with_overrides",
+      "tools": {
+        "strict_params": false,
+        "parallel_calls": "off",
+        "max_calls_per_turn": 4,
+        "max_concurrent_calls": 4,
+        "max_response_calls": 32,
+        "max_call_argument_bytes": 65536,
+        "max_round_replay_bytes": 1048576,
+        "max_result_tokens": 2048,
+        "fetch_url": {
+          "enabled": false,
+          "allowed_domains": [
+            "deno.land",
+            "docs.deno.com",
+            "npmjs.com",
+            "github.com",
+            "stackoverflow.com"
+          ],
+          "timeout_ms": 5000,
+          "max_response_size_kb": 50
+        },
+        "grep_search": {
+          "max_results": 50,
+          "exclude_dirs": [
+            ".git",
+            "node_modules",
+            "dist",
+            "coverage"
+          ]
+        }
+      },
+      "planning": {
+        "tools_enabled": false,
+        "max_tool_rounds": 2,
+        "max_tool_result_tokens": 2000,
+        "max_tool_calls_per_round": 3
+      },
+      "overrides": [
+        {
+          "key": "tools.parallel_calls",
+          "value": "off",
+          "swap_class": "hot"
+        },
+        {
+          "key": "tools.max_response_calls",
+          "value": 32,
+          "swap_class": "hot"
+        }
+      ],
+      "loop": "planning",
+      "expected": {
+        "mode": "off",
+        "executionCap": 1,
+        "concurrency": 1,
+        "maxResponseCalls": 32,
+        "maxArgumentBytes": 65536,
+        "maxReplayBytes": 1048576,
+        "resultTokenCap": 2000
+      },
+      "error": null
+    },
+    {
+      "id": "response_ceiling_refusal_planning",
+      "tools": {
+        "strict_params": false,
+        "parallel_calls": "auto",
+        "max_calls_per_turn": 2,
+        "max_concurrent_calls": 4,
+        "max_response_calls": 2,
+        "max_call_argument_bytes": 65536,
+        "max_round_replay_bytes": 1048576,
+        "max_result_tokens": 2048,
+        "fetch_url": {
+          "enabled": false,
+          "allowed_domains": [
+            "deno.land",
+            "docs.deno.com",
+            "npmjs.com",
+            "github.com",
+            "stackoverflow.com"
+          ],
+          "timeout_ms": 5000,
+          "max_response_size_kb": 50
+        },
+        "grep_search": {
+          "max_results": 50,
+          "exclude_dirs": [
+            ".git",
+            "node_modules",
+            "dist",
+            "coverage"
+          ]
+        }
+      },
+      "planning": {
+        "tools_enabled": false,
+        "max_tool_rounds": 2,
+        "max_tool_result_tokens": 2000,
+        "max_tool_calls_per_round": 4
+      },
+      "overrides": [
+        {
+          "key": "tools.max_response_calls",
+          "value": 2,
+          "swap_class": "hot"
+        }
+      ],
+      "loop": "planning",
+      "expected": null,
+      "error": "tools.max_response_calls (2) must be at least the loop caps (tools.max_calls_per_turn 2, planning cap 4)"
+    },
+    {
+      "id": "response_ceiling_refusal_react",
+      "tools": {
+        "strict_params": false,
+        "parallel_calls": "auto",
+        "max_calls_per_turn": 5,
+        "max_concurrent_calls": 4,
+        "max_response_calls": 3,
+        "max_call_argument_bytes": 65536,
+        "max_round_replay_bytes": 1048576,
+        "max_result_tokens": 2048,
+        "fetch_url": {
+          "enabled": false,
+          "allowed_domains": [
+            "deno.land",
+            "docs.deno.com",
+            "npmjs.com",
+            "github.com",
+            "stackoverflow.com"
+          ],
+          "timeout_ms": 5000,
+          "max_response_size_kb": 50
+        },
+        "grep_search": {
+          "max_results": 50,
+          "exclude_dirs": [
+            ".git",
+            "node_modules",
+            "dist",
+            "coverage"
+          ]
+        }
+      },
+      "planning": {
+        "tools_enabled": false,
+        "max_tool_rounds": 2,
+        "max_tool_result_tokens": 2000,
+        "max_tool_calls_per_round": 2
+      },
+      "overrides": [
+        {
+          "key": "tools.max_response_calls",
+          "value": 3,
+          "swap_class": "hot"
+        }
+      ],
+      "loop": "react",
+      "expected": null,
+      "error": "tools.max_response_calls (3) must be at least the loop caps (tools.max_calls_per_turn 5, planning cap 2)"
+    }
+  ],
+  "skill_tools": [
+    {
+      "id": "empty_unrestricted",
+      "matched_skill_tools": [],
+      "permitted_tools": null,
+      "permitted_declared": false,
+      "expected": []
+    },
+    {
+      "id": "union_dedup_unrestricted",
+      "matched_skill_tools": [
+        [
+          "read_file",
+          "search_text"
+        ],
+        [
+          "search_text",
+          "list_directory"
+        ]
+      ],
+      "permitted_tools": null,
+      "permitted_declared": false,
+      "expected": [
+        "read_file",
+        "search_text",
+        "list_directory"
+      ]
+    },
+    {
+      "id": "empty_permitted_fail_closed",
+      "matched_skill_tools": [
+        [
+          "read_file"
+        ]
+      ],
+      "permitted_tools": [],
+      "permitted_declared": true,
+      "expected": []
+    },
+    {
+      "id": "narrow_by_permitted",
+      "matched_skill_tools": [
+        [
+          "read_file",
+          "write_file",
+          "search_text"
+        ]
+      ],
+      "permitted_tools": [
+        "read_file",
+        "search_text"
+      ],
+      "permitted_declared": true,
+      "expected": [
+        "read_file",
+        "search_text"
+      ]
+    },
+    {
+      "id": "undefined_entries_skipped",
+      "matched_skill_tools": [
+        null,
+        [
+          "read_file"
+        ],
+        []
+      ],
+      "permitted_tools": [
+        "read_file",
+        "list_directory"
+      ],
+      "permitted_declared": true,
+      "expected": [
+        "read_file"
+      ]
+    },
+    {
+      "id": "no_overlap",
+      "matched_skill_tools": [
+        [
+          "write_file"
+        ]
+      ],
+      "permitted_tools": [
+        "read_file"
+      ],
+      "permitted_declared": true,
+      "expected": []
+    }
+  ],
+  "portal_operation": [
+    {
+      "id": "unknown_portal",
+      "portals": [
+        {
+          "alias": "docs",
+          "target_path": "/portals/docs",
+          "default_branch": "main",
+          "agents_allowed": [
+            "*"
+          ],
+          "operations": [
+            "read",
+            "write",
+            "git"
+          ]
+        },
+        {
+          "alias": "readonly",
+          "target_path": "/portals/ro",
+          "default_branch": "main",
+          "agents_allowed": [
+            "planner",
+            "reviewer"
+          ],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "locked",
+          "target_path": "/portals/locked",
+          "default_branch": "main",
+          "agents_allowed": [],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "noops",
+          "target_path": "/portals/noops",
+          "default_branch": "main",
+          "agents_allowed": [
+            "*"
+          ],
+          "operations": []
+        },
+        {
+          "alias": "dup",
+          "target_path": "/portals/dup1",
+          "default_branch": "main",
+          "agents_allowed": [
+            "planner"
+          ],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "dup",
+          "target_path": "/portals/dup2",
+          "default_branch": "main",
+          "agents_allowed": [
+            "reviewer"
+          ],
+          "operations": [
+            "write"
+          ]
+        }
+      ],
+      "alias": "missing",
+      "agent_role": "planner",
+      "operation": "read",
+      "allowed": false,
+      "reason": "Portal 'missing' not found"
+    },
+    {
+      "id": "wildcard_read",
+      "portals": [
+        {
+          "alias": "docs",
+          "target_path": "/portals/docs",
+          "default_branch": "main",
+          "agents_allowed": [
+            "*"
+          ],
+          "operations": [
+            "read",
+            "write",
+            "git"
+          ]
+        },
+        {
+          "alias": "readonly",
+          "target_path": "/portals/ro",
+          "default_branch": "main",
+          "agents_allowed": [
+            "planner",
+            "reviewer"
+          ],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "locked",
+          "target_path": "/portals/locked",
+          "default_branch": "main",
+          "agents_allowed": [],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "noops",
+          "target_path": "/portals/noops",
+          "default_branch": "main",
+          "agents_allowed": [
+            "*"
+          ],
+          "operations": []
+        },
+        {
+          "alias": "dup",
+          "target_path": "/portals/dup1",
+          "default_branch": "main",
+          "agents_allowed": [
+            "planner"
+          ],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "dup",
+          "target_path": "/portals/dup2",
+          "default_branch": "main",
+          "agents_allowed": [
+            "reviewer"
+          ],
+          "operations": [
+            "write"
+          ]
+        }
+      ],
+      "alias": "docs",
+      "agent_role": "planner",
+      "operation": "read",
+      "allowed": true,
+      "reason": null
+    },
+    {
+      "id": "wildcard_write",
+      "portals": [
+        {
+          "alias": "docs",
+          "target_path": "/portals/docs",
+          "default_branch": "main",
+          "agents_allowed": [
+            "*"
+          ],
+          "operations": [
+            "read",
+            "write",
+            "git"
+          ]
+        },
+        {
+          "alias": "readonly",
+          "target_path": "/portals/ro",
+          "default_branch": "main",
+          "agents_allowed": [
+            "planner",
+            "reviewer"
+          ],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "locked",
+          "target_path": "/portals/locked",
+          "default_branch": "main",
+          "agents_allowed": [],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "noops",
+          "target_path": "/portals/noops",
+          "default_branch": "main",
+          "agents_allowed": [
+            "*"
+          ],
+          "operations": []
+        },
+        {
+          "alias": "dup",
+          "target_path": "/portals/dup1",
+          "default_branch": "main",
+          "agents_allowed": [
+            "planner"
+          ],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "dup",
+          "target_path": "/portals/dup2",
+          "default_branch": "main",
+          "agents_allowed": [
+            "reviewer"
+          ],
+          "operations": [
+            "write"
+          ]
+        }
+      ],
+      "alias": "docs",
+      "agent_role": "planner",
+      "operation": "write",
+      "allowed": true,
+      "reason": null
+    },
+    {
+      "id": "wildcard_git",
+      "portals": [
+        {
+          "alias": "docs",
+          "target_path": "/portals/docs",
+          "default_branch": "main",
+          "agents_allowed": [
+            "*"
+          ],
+          "operations": [
+            "read",
+            "write",
+            "git"
+          ]
+        },
+        {
+          "alias": "readonly",
+          "target_path": "/portals/ro",
+          "default_branch": "main",
+          "agents_allowed": [
+            "planner",
+            "reviewer"
+          ],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "locked",
+          "target_path": "/portals/locked",
+          "default_branch": "main",
+          "agents_allowed": [],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "noops",
+          "target_path": "/portals/noops",
+          "default_branch": "main",
+          "agents_allowed": [
+            "*"
+          ],
+          "operations": []
+        },
+        {
+          "alias": "dup",
+          "target_path": "/portals/dup1",
+          "default_branch": "main",
+          "agents_allowed": [
+            "planner"
+          ],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "dup",
+          "target_path": "/portals/dup2",
+          "default_branch": "main",
+          "agents_allowed": [
+            "reviewer"
+          ],
+          "operations": [
+            "write"
+          ]
+        }
+      ],
+      "alias": "docs",
+      "agent_role": "planner",
+      "operation": "git",
+      "allowed": true,
+      "reason": null
+    },
+    {
+      "id": "explicit_agent_read_allowed",
+      "portals": [
+        {
+          "alias": "docs",
+          "target_path": "/portals/docs",
+          "default_branch": "main",
+          "agents_allowed": [
+            "*"
+          ],
+          "operations": [
+            "read",
+            "write",
+            "git"
+          ]
+        },
+        {
+          "alias": "readonly",
+          "target_path": "/portals/ro",
+          "default_branch": "main",
+          "agents_allowed": [
+            "planner",
+            "reviewer"
+          ],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "locked",
+          "target_path": "/portals/locked",
+          "default_branch": "main",
+          "agents_allowed": [],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "noops",
+          "target_path": "/portals/noops",
+          "default_branch": "main",
+          "agents_allowed": [
+            "*"
+          ],
+          "operations": []
+        },
+        {
+          "alias": "dup",
+          "target_path": "/portals/dup1",
+          "default_branch": "main",
+          "agents_allowed": [
+            "planner"
+          ],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "dup",
+          "target_path": "/portals/dup2",
+          "default_branch": "main",
+          "agents_allowed": [
+            "reviewer"
+          ],
+          "operations": [
+            "write"
+          ]
+        }
+      ],
+      "alias": "readonly",
+      "agent_role": "planner",
+      "operation": "read",
+      "allowed": true,
+      "reason": null
+    },
+    {
+      "id": "explicit_agent_denied",
+      "portals": [
+        {
+          "alias": "docs",
+          "target_path": "/portals/docs",
+          "default_branch": "main",
+          "agents_allowed": [
+            "*"
+          ],
+          "operations": [
+            "read",
+            "write",
+            "git"
+          ]
+        },
+        {
+          "alias": "readonly",
+          "target_path": "/portals/ro",
+          "default_branch": "main",
+          "agents_allowed": [
+            "planner",
+            "reviewer"
+          ],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "locked",
+          "target_path": "/portals/locked",
+          "default_branch": "main",
+          "agents_allowed": [],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "noops",
+          "target_path": "/portals/noops",
+          "default_branch": "main",
+          "agents_allowed": [
+            "*"
+          ],
+          "operations": []
+        },
+        {
+          "alias": "dup",
+          "target_path": "/portals/dup1",
+          "default_branch": "main",
+          "agents_allowed": [
+            "planner"
+          ],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "dup",
+          "target_path": "/portals/dup2",
+          "default_branch": "main",
+          "agents_allowed": [
+            "reviewer"
+          ],
+          "operations": [
+            "write"
+          ]
+        }
+      ],
+      "alias": "readonly",
+      "agent_role": "coder",
+      "operation": "read",
+      "allowed": false,
+      "reason": "Agent 'coder' is not allowed to access portal 'readonly'"
+    },
+    {
+      "id": "restricted_write_denied",
+      "portals": [
+        {
+          "alias": "docs",
+          "target_path": "/portals/docs",
+          "default_branch": "main",
+          "agents_allowed": [
+            "*"
+          ],
+          "operations": [
+            "read",
+            "write",
+            "git"
+          ]
+        },
+        {
+          "alias": "readonly",
+          "target_path": "/portals/ro",
+          "default_branch": "main",
+          "agents_allowed": [
+            "planner",
+            "reviewer"
+          ],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "locked",
+          "target_path": "/portals/locked",
+          "default_branch": "main",
+          "agents_allowed": [],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "noops",
+          "target_path": "/portals/noops",
+          "default_branch": "main",
+          "agents_allowed": [
+            "*"
+          ],
+          "operations": []
+        },
+        {
+          "alias": "dup",
+          "target_path": "/portals/dup1",
+          "default_branch": "main",
+          "agents_allowed": [
+            "planner"
+          ],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "dup",
+          "target_path": "/portals/dup2",
+          "default_branch": "main",
+          "agents_allowed": [
+            "reviewer"
+          ],
+          "operations": [
+            "write"
+          ]
+        }
+      ],
+      "alias": "readonly",
+      "agent_role": "planner",
+      "operation": "write",
+      "allowed": false,
+      "reason": "Operation 'write' is not permitted on portal 'readonly'"
+    },
+    {
+      "id": "restricted_git_denied",
+      "portals": [
+        {
+          "alias": "docs",
+          "target_path": "/portals/docs",
+          "default_branch": "main",
+          "agents_allowed": [
+            "*"
+          ],
+          "operations": [
+            "read",
+            "write",
+            "git"
+          ]
+        },
+        {
+          "alias": "readonly",
+          "target_path": "/portals/ro",
+          "default_branch": "main",
+          "agents_allowed": [
+            "planner",
+            "reviewer"
+          ],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "locked",
+          "target_path": "/portals/locked",
+          "default_branch": "main",
+          "agents_allowed": [],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "noops",
+          "target_path": "/portals/noops",
+          "default_branch": "main",
+          "agents_allowed": [
+            "*"
+          ],
+          "operations": []
+        },
+        {
+          "alias": "dup",
+          "target_path": "/portals/dup1",
+          "default_branch": "main",
+          "agents_allowed": [
+            "planner"
+          ],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "dup",
+          "target_path": "/portals/dup2",
+          "default_branch": "main",
+          "agents_allowed": [
+            "reviewer"
+          ],
+          "operations": [
+            "write"
+          ]
+        }
+      ],
+      "alias": "readonly",
+      "agent_role": "planner",
+      "operation": "git",
+      "allowed": false,
+      "reason": "Operation 'git' is not permitted on portal 'readonly'"
+    },
+    {
+      "id": "empty_agents_denied",
+      "portals": [
+        {
+          "alias": "docs",
+          "target_path": "/portals/docs",
+          "default_branch": "main",
+          "agents_allowed": [
+            "*"
+          ],
+          "operations": [
+            "read",
+            "write",
+            "git"
+          ]
+        },
+        {
+          "alias": "readonly",
+          "target_path": "/portals/ro",
+          "default_branch": "main",
+          "agents_allowed": [
+            "planner",
+            "reviewer"
+          ],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "locked",
+          "target_path": "/portals/locked",
+          "default_branch": "main",
+          "agents_allowed": [],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "noops",
+          "target_path": "/portals/noops",
+          "default_branch": "main",
+          "agents_allowed": [
+            "*"
+          ],
+          "operations": []
+        },
+        {
+          "alias": "dup",
+          "target_path": "/portals/dup1",
+          "default_branch": "main",
+          "agents_allowed": [
+            "planner"
+          ],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "dup",
+          "target_path": "/portals/dup2",
+          "default_branch": "main",
+          "agents_allowed": [
+            "reviewer"
+          ],
+          "operations": [
+            "write"
+          ]
+        }
+      ],
+      "alias": "locked",
+      "agent_role": "planner",
+      "operation": "read",
+      "allowed": false,
+      "reason": "Agent 'planner' is not allowed to access portal 'locked'"
+    },
+    {
+      "id": "empty_ops_denied",
+      "portals": [
+        {
+          "alias": "docs",
+          "target_path": "/portals/docs",
+          "default_branch": "main",
+          "agents_allowed": [
+            "*"
+          ],
+          "operations": [
+            "read",
+            "write",
+            "git"
+          ]
+        },
+        {
+          "alias": "readonly",
+          "target_path": "/portals/ro",
+          "default_branch": "main",
+          "agents_allowed": [
+            "planner",
+            "reviewer"
+          ],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "locked",
+          "target_path": "/portals/locked",
+          "default_branch": "main",
+          "agents_allowed": [],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "noops",
+          "target_path": "/portals/noops",
+          "default_branch": "main",
+          "agents_allowed": [
+            "*"
+          ],
+          "operations": []
+        },
+        {
+          "alias": "dup",
+          "target_path": "/portals/dup1",
+          "default_branch": "main",
+          "agents_allowed": [
+            "planner"
+          ],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "dup",
+          "target_path": "/portals/dup2",
+          "default_branch": "main",
+          "agents_allowed": [
+            "reviewer"
+          ],
+          "operations": [
+            "write"
+          ]
+        }
+      ],
+      "alias": "noops",
+      "agent_role": "planner",
+      "operation": "read",
+      "allowed": false,
+      "reason": "Operation 'read' is not permitted on portal 'noops'"
+    },
+    {
+      "id": "duplicate_alias_last_wins_denied",
+      "portals": [
+        {
+          "alias": "docs",
+          "target_path": "/portals/docs",
+          "default_branch": "main",
+          "agents_allowed": [
+            "*"
+          ],
+          "operations": [
+            "read",
+            "write",
+            "git"
+          ]
+        },
+        {
+          "alias": "readonly",
+          "target_path": "/portals/ro",
+          "default_branch": "main",
+          "agents_allowed": [
+            "planner",
+            "reviewer"
+          ],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "locked",
+          "target_path": "/portals/locked",
+          "default_branch": "main",
+          "agents_allowed": [],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "noops",
+          "target_path": "/portals/noops",
+          "default_branch": "main",
+          "agents_allowed": [
+            "*"
+          ],
+          "operations": []
+        },
+        {
+          "alias": "dup",
+          "target_path": "/portals/dup1",
+          "default_branch": "main",
+          "agents_allowed": [
+            "planner"
+          ],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "dup",
+          "target_path": "/portals/dup2",
+          "default_branch": "main",
+          "agents_allowed": [
+            "reviewer"
+          ],
+          "operations": [
+            "write"
+          ]
+        }
+      ],
+      "alias": "dup",
+      "agent_role": "planner",
+      "operation": "read",
+      "allowed": false,
+      "reason": "Agent 'planner' is not allowed to access portal 'dup'"
+    },
+    {
+      "id": "duplicate_alias_last_wins_allowed",
+      "portals": [
+        {
+          "alias": "docs",
+          "target_path": "/portals/docs",
+          "default_branch": "main",
+          "agents_allowed": [
+            "*"
+          ],
+          "operations": [
+            "read",
+            "write",
+            "git"
+          ]
+        },
+        {
+          "alias": "readonly",
+          "target_path": "/portals/ro",
+          "default_branch": "main",
+          "agents_allowed": [
+            "planner",
+            "reviewer"
+          ],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "locked",
+          "target_path": "/portals/locked",
+          "default_branch": "main",
+          "agents_allowed": [],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "noops",
+          "target_path": "/portals/noops",
+          "default_branch": "main",
+          "agents_allowed": [
+            "*"
+          ],
+          "operations": []
+        },
+        {
+          "alias": "dup",
+          "target_path": "/portals/dup1",
+          "default_branch": "main",
+          "agents_allowed": [
+            "planner"
+          ],
+          "operations": [
+            "read"
+          ]
+        },
+        {
+          "alias": "dup",
+          "target_path": "/portals/dup2",
+          "default_branch": "main",
+          "agents_allowed": [
+            "reviewer"
+          ],
+          "operations": [
+            "write"
+          ]
+        }
+      ],
+      "alias": "dup",
+      "agent_role": "reviewer",
+      "operation": "write",
+      "allowed": true,
+      "reason": null
+    }
+  ],
+  "canonicalize": [
+    {
+      "id": "canonical_read_file",
+      "name": "read_file",
+      "params": {
+        "path": "src/alpha.ts"
+      },
+      "result": {
+        "name": "read_file",
+        "params": {
+          "path": "src/alpha.ts"
+        },
+        "rewritten": false,
+        "requestedName": "read_file",
+        "renamedParams": [],
+        "droppedParams": []
+      }
+    },
+    {
+      "id": "alias_file_read_param",
+      "name": "file_read",
+      "params": {
+        "file_path": "src/alpha.ts"
+      },
+      "result": {
+        "name": "file_read",
+        "params": {
+          "file_path": "src/alpha.ts"
+        },
+        "rewritten": false,
+        "requestedName": "file_read",
+        "renamedParams": [],
+        "droppedParams": []
+      }
+    },
+    {
+      "id": "alias_grep_query",
+      "name": "grep",
+      "params": {
+        "query": "alpha",
+        "directory": "src"
+      },
+      "result": {
+        "name": "search_text",
+        "params": {
+          "pattern": "alpha",
+          "path": "src"
+        },
+        "rewritten": true,
+        "requestedName": "grep",
+        "renamedParams": [
+          {
+            "from": "query",
+            "to": "pattern"
+          },
+          {
+            "from": "directory",
+            "to": "path"
+          }
+        ],
+        "droppedParams": []
+      }
+    },
+    {
+      "id": "canonical_wins_over_alias",
+      "name": "read_file",
+      "params": {
+        "path": "keep.ts",
+        "file_path": "drop.ts"
+      },
+      "result": {
+        "name": "read_file",
+        "params": {
+          "path": "keep.ts"
+        },
+        "rewritten": true,
+        "requestedName": "read_file",
+        "renamedParams": [],
+        "droppedParams": [
+          "file_path"
+        ]
+      }
+    },
+    {
+      "id": "unknown_tool_unchanged",
+      "name": "custom_unknown_tool",
+      "params": {
+        "foo": "bar"
+      },
+      "result": {
+        "name": "custom_unknown_tool",
+        "params": {
+          "foo": "bar"
+        },
+        "rewritten": false,
+        "requestedName": "custom_unknown_tool",
+        "renamedParams": [],
+        "droppedParams": []
+      }
+    }
+  ],
+  "confinement": [
+    {
+      "id": "relative_ok",
+      "tool": "read_file",
+      "portal_alias": "docs",
+      "params": {
+        "path": "src/alpha.ts"
+      },
+      "denied": null
+    },
+    {
+      "id": "alias_match_ok",
+      "tool": "read_file",
+      "portal_alias": "docs",
+      "params": {
+        "path": "@docs/src/alpha.ts"
+      },
+      "denied": null
+    },
+    {
+      "id": "alias_root_ok",
+      "tool": "list_directory",
+      "portal_alias": "docs",
+      "params": {
+        "path": "@docs"
+      },
+      "denied": null
+    },
+    {
+      "id": "alias_mismatch_denied",
+      "tool": "read_file",
+      "portal_alias": "docs",
+      "params": {
+        "path": "@other/src/alpha.ts"
+      },
+      "denied": "Access denied: path is outside the request portal"
+    },
+    {
+      "id": "absolute_denied",
+      "tool": "read_file",
+      "portal_alias": "docs",
+      "params": {
+        "path": "/etc/passwd"
+      },
+      "denied": "Access denied: path is outside the request portal"
+    },
+    {
+      "id": "traversal_denied",
+      "tool": "read_file",
+      "portal_alias": "docs",
+      "params": {
+        "path": "../escape.txt"
+      },
+      "denied": "Access denied: path is outside the request portal"
+    },
+    {
+      "id": "alias_traversal_denied",
+      "tool": "read_file",
+      "portal_alias": "docs",
+      "params": {
+        "path": "@docs/../../escape.txt"
+      },
+      "denied": "Access denied: path is outside the request portal"
+    },
+    {
+      "id": "search_pattern_unconfined",
+      "tool": "search_text",
+      "portal_alias": "docs",
+      "params": {
+        "pattern": "/etc/passwd",
+        "path": "src"
+      },
+      "denied": null
+    },
+    {
+      "id": "directory_traversal_denied",
+      "tool": "search_files",
+      "portal_alias": "docs",
+      "params": {
+        "pattern": "*.ts",
+        "directory": "../out"
+      },
+      "denied": "Access denied: path is outside the request portal"
+    }
+  ],
+  "token_cap": [
+    {
+      "id": "under_limit",
+      "model": "gpt-5.2-pro",
+      "max_tokens": 50,
+      "text": "short tool output",
+      "capped": "short tool output"
+    },
+    {
+      "id": "over_limit_o200k",
+      "model": "gpt-5.2-pro",
+      "max_tokens": 12,
+      "text": "word0 word1 word2 word3 word4 word5 word6 word7 word8 word9 word10 word11 word12 word13 word14 word15 word16 word17 word18 word19 word20 word21 word22 word23 word24 word25 word26 word27 word28 word29 word30 word31 word32 word33 word34 word35 word36 word37 word38 word39",
+      "capped": "word0 word1 word2 word3 word4 word5 [truncated]"
+    },
+    {
+      "id": "fallback_chars_per_token",
+      "model": "unknown-model-id",
+      "max_tokens": 5,
+      "text": "abcdefghijklmnopqrstuvwxyz0123456789",
+      "capped": "abcdefghijklmnopqrst [truncated]"
+    }
+  ]
+}
