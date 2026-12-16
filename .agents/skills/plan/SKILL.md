@@ -668,12 +668,12 @@ two contracts (template in parent `exaix-dev-docs/planning/README.md`):
 1. **Direction 1 — Disposable scratch replay (untagged, per step).** Export the clean Go base into a
    sibling scratch directory outside the repo, overlay only the target step and its transitive
    `depends_on` ancestors onto real declarations, implementers, and test doubles (never future
-   steps or shadow types), and record: `base_sha`, `plan_revision`, `plan_digest`,
-   `overlay_digest`, `closure_steps`, `changed_declarations`, `real_caller_contexts`,
-   `expected_files`, `observed_files`, `go_version`, `GOOS/GOARCH`, `CGO_ENABLED`, `commands`,
-   `results`, `negative_control` (failing mutation proving the caller breaks when the contract
-   drifts), and `behavioral_example` (concrete refusal, screening, data-preservation, or
-   confinement check for non-compiler obligations).
+   steps or shadow types), and record: `plan`, `step`, `base_sha`, `plan_revision`,
+   `plan_digest`, `overlay_digest`, `closure_steps`, `changed_declarations`,
+   `real_caller_contexts`, `expected_files`, `observed_files`, `go_version`, `GOOS/GOARCH`,
+   `CGO_ENABLED`, `commands`, `results`, `negative_control` (failing mutation proving the
+   caller breaks when the contract drifts), and `behavioral_example` (concrete refusal,
+   screening, data-preservation, or confinement check for non-compiler obligations).
 2. **Direction 3 — Committed test-only witness (`*_planwitness_test.go`).** Allowed only in the
    root module with first-line `//go:build planwitness` or a strict target conjunction over
    `{linux, darwin, windows, unix, amd64, arm64}`, validated via `make witness` per

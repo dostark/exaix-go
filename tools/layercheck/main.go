@@ -1,6 +1,6 @@
 // Command layercheck enforces the reserved package layers and the addon boundary.
 //
-// Boundary: tool. It parses the Go source files of both modules and writes nothing.
+// Boundary: tool. It parses the Go source files of all checked modules and writes nothing.
 package main
 
 import (

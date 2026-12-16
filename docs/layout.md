@@ -338,13 +338,29 @@ lowercase SHA-256 `leaf.Digest` of the remaining object in RFC 8785 canonical JS
 ## Layer checker
 
 `make layercheck` runs `go run ./tools/layercheck`. The checker walks the root module and
-the nested `editionstub` module. It parses imports directly, so build tags, platform
-suffixes and cgo files are visible even when they are not active on the host. It evaluates
-the four supported target contexts: `linux/amd64`, `linux/arm64`, `darwin/arm64` and
-`windows/amd64`. It skips `vendor`, VCS directories and `testdata`.
+the nested `editionstub` and `tools/sqlitequal` modules. It parses imports directly, so build
+tags, platform suffixes and cgo files are visible even when they are not active on the host.
+It evaluates the four supported target contexts: `linux/amd64`, `linux/arm64`,
+`darwin/arm64` and `windows/amd64`. It skips `.build`, `vendor`, VCS directories and
+`testdata`. The optional `-tags` flag accepts comma-separated build tags, such as
+`-tags planwitness`, and adds them to all four target contexts.
 
 Each diagnostic names the file, the rule and the offending import. The rules are `leaf`,
-`schemas`, `l0-layer`, `l0-io`, `l0-platform`, `l1-host`, `l1-clock`, `l1-exemption`, `cgo`, `sqlite-driver`, `http-egress`, `dbus-keychain`, `tokenizer-module`, `parse` and `walk`.
+`schemas`, `l0-layer`, `l0-io`, `l0-platform`, `l1-host`, `l1-clock`, `l1-exemption`, `cgo`,
+`sqlite-driver`, `http-egress`, `dbus-keychain`, `tokenizer-module`, `planwitness-form`,
+`planwitness-constraint`, `planwitness-module`, `planwitness-exemption`, `parse` and `walk`.
+
+Witness policy rules apply to root or nested Go files named `*_planwitness*.go` or carrying a
+pre-`package` `//go:build` or `// +build` constraint that names `planwitness`:
+
+- `planwitness-module` requires witness files to live in the root module.
+- `planwitness-form` requires the `*_planwitness_test.go` name.
+- `planwitness-constraint` requires exactly one first-line `//go:build planwitness` or strict
+  target-conjunction constraint over `{linux, darwin, windows, unix, amd64, arm64}`.
+- `planwitness-exemption` rejects a `//layercheck:host-test` directive in a witness file.
+
+Under `-tags planwitness`, witness files receive production import policy without ordinary test
+exemptions; stealth and product hygiene stay enforced without special exclusions.
 
 Runtime HTTP, keychain and tokenizer boundaries:
 
