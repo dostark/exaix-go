@@ -474,4 +474,10 @@ decode refuses the detection, and the daemon logs `run.refused` with `run_publis
 
 With the gate disabled, intake writes no quality-gate rows. The planning-tool skip row is `planning.tools.skipped`; request analysis runs before planning and journals `request.analyzed` unless `[request_analysis] enabled = false`.
 
+`exactl log list` prints a table row for each journal entry and replaces every control character
+(Unicode category Cc) and format character (category Cf) in a rendered value with a space. For
+example, a target value `a\u202eb\u2066c` with U+202E RIGHT-TO-LEFT OVERRIDE and U+2066
+LEFT-TO-RIGHT ISOLATE prints as `a b c`. The table omits the payload; `-o json` preserves the
+original valid strings for both the target and payload.
+
 Common refusal reasons: `flow_unsupported`, `request_empty`, `request_too_large`, `frontmatter_invalid`, `missing_trace_id`, `portal_binding_missing`, `symlink_refused`, `duplicate_ingress`, `planning_unavailable`, `plan_image_invalid`, `plan_validation_failed`, `prompt_budget_exceeded`, `skill_load_failed`, `portal_binding_stale`, `backend_unqualified`, `budget_exceeded`, `classification_exceeds_destination`.
