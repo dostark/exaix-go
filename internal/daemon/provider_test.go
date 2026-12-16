@@ -2,6 +2,8 @@ package daemon_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -638,4 +640,136 @@ func testIntakeCompletionAdmitted(t *testing.T, task string) {
 	if sender.count() != 1 {
 		t.Fatalf("zero-mode prompt sent %d requests", sender.count())
 	}
+}
+
+//nolint:gocognit,gocyclo // The options test checks body, digest, reservation and profile projection in one flow.
+func TestAdmittedCompletionOptionsOverrideRoute(t *testing.T) {
+	t.Parallel()
+
+	t.Run("options override paid route body digest and reservation", func(t *testing.T) {
+		t.Parallel()
+		runCall := func(t *testing.T, call daemon.AdmittedCompletion, routeMax float64) ([]byte, *int64) {
+			t.Helper()
+			journal := &providerTestJournal{}
+			sender := admissionSender("deepseek-flash")
+			limits := admissionSettings(t, "max_cost_per_day = 1000\n")
+			cfg := admissionProviderConfig(journal, sender, &logBuffer{}, limits)
+			cfg.Config.AI.MaxTokens = schemas.Set(routeMax)
+			provider := admittedProvider(t, cfg)
+			if _, err := provider.Complete(t.Context(), call); err != nil {
+				t.Fatal(err)
+			}
+			if sender.count() != 1 {
+				t.Fatalf("sender calls = %d, want 1", sender.count())
+			}
+			body := sender.permits[0].Body()
+			permits := journal.ledgerRows(t, daemon.EventEgressAllowed)
+			if len(permits) != 1 || permits[0].EstimateNUSD == nil {
+				t.Fatalf("permits = %+v, want one paid reservation", permits)
+			}
+			var payload struct {
+				PayloadBytes  int    `json:"payload_bytes"`
+				PayloadDigest string `json:"payload_digest"`
+			}
+			row := journal.recordFor(t, daemon.EventEgressAllowed)
+			if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
+				t.Fatal(err)
+			}
+			sum := sha256.Sum256(body)
+			digest := hex.EncodeToString(sum[:])
+			if payload.PayloadBytes != len(body) || payload.PayloadDigest != digest ||
+				string(sender.permits[0].BodySHA256()) != digest {
+				t.Fatalf("digest payload = %+v, body sha %s, want len=%d digest=%s",
+					payload, sender.permits[0].BodySHA256(), len(body), digest)
+			}
+			return body, permits[0].EstimateNUSD
+		}
+
+		maxTokens := int64(1500)
+		temperature := 0.0
+		withOptions := sampleAdmittedCall()
+		withOptions.MaxTokens = &maxTokens
+		withOptions.Temperature = &temperature
+		body, estimate := runCall(t, withOptions, 50000)
+		var wire struct {
+			MaxTokens   int64    `json:"max_completion_tokens"`
+			Temperature *float64 `json:"temperature"`
+		}
+		if err := json.Unmarshal(body, &wire); err != nil {
+			t.Fatal(err)
+		}
+		if wire.MaxTokens != maxTokens || wire.Temperature == nil || *wire.Temperature != temperature {
+			t.Fatalf("option body = %s", body)
+		}
+		_, routeEstimate := runCall(t, sampleAdmittedCall(), 1500)
+		if estimate == nil || routeEstimate == nil || *estimate != *routeEstimate {
+			t.Fatalf("paid reservation = %v, route reservation = %v", estimate, routeEstimate)
+		}
+	})
+
+	t.Run("openai profile omits temperature", func(t *testing.T) {
+		t.Parallel()
+		journal := &providerTestJournal{}
+		sender := &fakeProviderSender{
+			onSend: func(context.Context, broker.EgressPermit) (daemon.ProviderHTTPResult, error) {
+				return daemon.ProviderHTTPResult{}, &daemon.ProviderSendError{Reason: leaf.ProviderCredentialMissing}
+			},
+		}
+		cfg := validProviderConfig(journal, sender, &logBuffer{})
+		cfg.Config.AI.Compatible = &schemas.CompatibleChatOverride{
+			Profile: schemas.Set(schemas.CompatibleProfileOpenAI),
+		}
+		cfg.Config.System.AllowNet = []string{"api.openai.com"}
+		cfg.Config.Security.Egress.Destinations[0].Origin = "https://api.openai.com"
+		provider, err := daemon.NewProviderBroker(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		maxTokens := int64(1500)
+		temperature := 0.0
+		call := sampleAdmittedCall()
+		call.MaxTokens = &maxTokens
+		call.Temperature = &temperature
+		_, err = provider.Complete(t.Context(), call)
+		assertProviderReason(t, err, leaf.ProviderCredentialMissing)
+		if sender.count() != 1 {
+			t.Fatalf("sender calls = %d, want 1", sender.count())
+		}
+		var wire map[string]json.RawMessage
+		if err := json.Unmarshal(sender.permits[0].Body(), &wire); err != nil {
+			t.Fatal(err)
+		}
+		if _, present := wire["temperature"]; present {
+			t.Fatalf("openai profile body carries temperature: %s", sender.permits[0].Body())
+		}
+		if string(wire["max_completion_tokens"]) != "1500" {
+			t.Fatalf("openai max_completion_tokens = %s", wire["max_completion_tokens"])
+		}
+	})
+
+	t.Run("nil options keep the route body byte for byte", func(t *testing.T) {
+		t.Parallel()
+		journal := &providerTestJournal{}
+		sender := &fakeProviderSender{}
+		cfg := validProviderConfig(journal, sender, &logBuffer{})
+		route, err := l0.ResolveCompatibleRoute(cfg.Config.AI)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := l0.BuildCompatiblePlanningRequest(route, "summarize fixture")
+		if err != nil {
+			t.Fatal(err)
+		}
+		provider, err := daemon.NewProviderBroker(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := provider.Complete(t.Context(), sampleAdmittedCall()); err != nil {
+			t.Fatal(err)
+		}
+		got := sender.permits[0]
+		if string(got.Body()) != string(want.Body) || got.BodySHA256() != want.SHA256 {
+			t.Fatalf("nil options body = %s, want %s", got.Body(), want.Body)
+		}
+	})
 }

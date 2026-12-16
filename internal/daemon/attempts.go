@@ -55,6 +55,8 @@ const (
 	AttemptTaskQualityAssessment = "quality_assessment"
 	// AttemptTaskEnrichment names the controller-internal request enrichment.
 	AttemptTaskEnrichment = "enrichment"
+	// AttemptTaskRequestAnalysis names the controller-internal request analysis.
+	AttemptTaskRequestAnalysis = "request_analysis"
 
 	// AttemptCategoryCompleted marks an attempt that exited cleanly with matching assets.
 	AttemptCategoryCompleted = "completed"

@@ -39,6 +39,7 @@ func keptRequestPlanEvents() []requestPlanEvent {
 		{"RequestValidationRetry", daemon.EventPlanValidationRetry, "plan.validation.retry", 9},
 		{"PlanValidationFailed", daemon.EventPlanValidationFailed, "plan.validation.failed", 9},
 		{"RequestFailed", daemon.EventRequestFailed, "request.failed", 9},
+		{"RequestAnalyzed", daemon.EventRequestAnalyzed, "request.analyzed", 13},
 	}
 }
 
@@ -46,7 +47,6 @@ func goOnlyRequestPlanEvents() []goOnlyEvent {
 	return []goOnlyEvent{
 		{daemon.EventFactoryIngressAdmitted, "factory.ingress.admitted"},
 		{daemon.EventRequestPortalBound, "request.portal.bound"},
-		{daemon.EventRequestAnalysisSkipped, "request.analysis.skipped"},
 		{broker.EventListAllowed, "broker.portal.list.allowed"},
 		{broker.EventListCompleted, "broker.portal.list.completed"},
 		{broker.EventListFailed, "broker.portal.list.failed"},

@@ -37,6 +37,10 @@ const (
 	causeResponseInvalid        = "response_invalid"
 	causeProviderError          = "provider_error"
 	intakeCallSiteStep          = "intake"
+	analysisCallSiteStep        = "request_analysis"
+	analysisReviewCallIndex     = 1
+	analysisMaxTokens           = int64(1500)
+	analysisTemperature         = 0.0
 	slotRequestEnriched         = "enriched"
 	intakeEnrichmentCallIndex   = 1
 )

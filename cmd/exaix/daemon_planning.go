@@ -64,10 +64,9 @@ func planningConfig(
 		BlueprintGrant: l1.BlueprintAccessGrant{
 			Tenant: attemptSourceTenant, Read: true, Tools: planningToolCatalogNames(),
 		},
-		RouteReplay:            l0.RouteReplay(selection),
-		RequestAnalysisEnabled: startup.Config.RequestAnalysis.Enabled,
-		PolicyRevision:         startup.Generation,
-		Clock:                  time.Now, NewID: newUUIDv4,
+		RouteReplay:    l0.RouteReplay(selection),
+		PolicyRevision: startup.Generation,
+		Clock:          time.Now, NewID: newUUIDv4,
 	}
 }
 
@@ -159,7 +158,7 @@ func openDaemonPlanning(
 		return l1.NewRunDirectory(string(runID), runRoot)
 	}
 	continuationCfg := planningConfig(startup, selection, configSource)
-	continuationCfg.Journal = store
+	continuationCfg.Journal, continuationCfg.Provider = store, provider
 	continuationCfg.Runs = runs
 	continuationCfg.Blueprints = agents
 	continuationCfg.Skills = daemonPlanSkills{source: skills}

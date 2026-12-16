@@ -171,7 +171,7 @@ func TestDaemonEventInventory(t *testing.T) {
 		broker.EventReadAllowed, broker.EventReadCompleted, broker.EventReadFailed,
 		daemon.EventAttemptQualified, daemon.EventAttemptRefused, daemon.EventAttemptStarted,
 		daemon.EventAttemptIPCDenied, daemon.EventAttemptFinished, daemon.EventAttemptQuarantined,
-		daemon.EventRequestAnalysisSkipped, daemon.EventRequestQualityAssessed,
+		daemon.EventRequestQualityAssessed,
 		daemon.EventRequestQualityEnriched, daemon.EventRequestClarificationRefused,
 		l1.ActionRequestClarificationRequested, l1.ActionRequestQualityRejected, l1.ActionRequestClarificationExhausted,
 		l1.ActionRequestClarificationAnswered,

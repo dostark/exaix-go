@@ -110,6 +110,8 @@ type AdmittedCompletion struct {
 	CallSite       *attempt.CallSite
 	Task           string
 	Classification leaf.DataClassification
+	MaxTokens      *int64
+	Temperature    *float64
 }
 
 // ProviderConfig supplies the trusted configuration and dependencies of a provider broker.
@@ -344,6 +346,12 @@ func (b *providerBroker) authorizeOrdinal(call AdmittedCompletion, ordinal int) 
 	resolved, err := l0.ResolveCompatibleRoute(b.cfg.Config.AI)
 	if err != nil {
 		return ordinalOnePlan{denied: denied, reason: mapRouteError(err)}, false
+	}
+	if call.MaxTokens != nil {
+		resolved.MaxCompletionTokens = *call.MaxTokens
+	}
+	if call.Temperature != nil {
+		resolved.Temperature = schemas.Set(*call.Temperature)
 	}
 	denied.Origin = resolved.Origin
 	denied.ProviderID = resolved.ProviderID
@@ -729,7 +737,7 @@ func providerReasonErr(reason leaf.ProviderReason) error {
 
 func validAdmittedPrompt(task, prompt string) bool {
 	switch task {
-	case AttemptTaskPlan, AttemptTaskQualityAssessment, AttemptTaskEnrichment:
+	case AttemptTaskPlan, AttemptTaskQualityAssessment, AttemptTaskEnrichment, AttemptTaskRequestAnalysis:
 		return leaf.ValidPlanningPrompt(prompt)
 	default:
 		return leaf.ValidCompletionPrompt(prompt)
@@ -738,7 +746,7 @@ func validAdmittedPrompt(task, prompt string) bool {
 
 func buildAdmittedRequest(task string, route l0.CompatibleRoute, prompt string) (l0.CompatibleChatRequest, error) {
 	switch task {
-	case AttemptTaskPlan, AttemptTaskQualityAssessment, AttemptTaskEnrichment:
+	case AttemptTaskPlan, AttemptTaskQualityAssessment, AttemptTaskEnrichment, AttemptTaskRequestAnalysis:
 		return l0.BuildCompatiblePlanningRequest(route, prompt)
 	default:
 		return l0.BuildCompatibleChatRequest(route, prompt)

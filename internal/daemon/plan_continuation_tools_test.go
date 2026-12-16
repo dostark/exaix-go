@@ -62,12 +62,12 @@ func (p *toolsPortal) BuildListing(context.Context, daemon.PortalBinding) ([]str
 }
 
 func toolsConfigSource(
-	toolsEnabled bool, guardrail *schemas.GuardrailConfig, portals []schemas.PortalPermissions,
+	guardrail *schemas.GuardrailConfig, portals []schemas.PortalPermissions,
 ) daemon.PlanningConfigSource {
 	return daemon.NewStaticPlanningConfig(l1.StartupConfig{
 		Config: schemas.Config{
 			Planning: schemas.PlanningConfig{
-				ToolsEnabled: toolsEnabled, MaxToolRounds: 2,
+				ToolsEnabled: true, MaxToolRounds: 2,
 				MaxToolResultTokens:  leaf.DefaultPlanningMaxToolResultTokens,
 				MaxToolCallsPerRound: leaf.DefaultPlanningMaxToolCallsPerRound,
 			},
@@ -91,7 +91,7 @@ func configureEngagedTools(
 	cfg *daemon.PlanContinuationConfig, portal daemon.PortalBindingReader,
 	checker daemon.PortalBindingChecker, listing daemon.PortalContextReader,
 ) {
-	cfg.ConfigSource = toolsConfigSource(true, nil, defaultToolsPortals())
+	cfg.ConfigSource = toolsConfigSource(nil, defaultToolsPortals())
 	cfg.BlueprintGrant = grantCatalogTools()
 	cfg.RouteReplay = l0.ReplayGroupedRound
 	cfg.Bindings = portal
@@ -243,7 +243,7 @@ func TestEmptyListingEngagedRoundIsRestricted(t *testing.T) {
 		AttemptID: "attempt-1", TraceID: toolsTestTraceID, Role: "coder",
 		Binding: specs[0].PlanningTools.Binding, Loop: specs[0].PlanningTools.Loop,
 		Classification: specs[0].Classification,
-		ConfigSource:   toolsConfigSource(true, nil, defaultToolsPortals()),
+		ConfigSource:   toolsConfigSource(nil, defaultToolsPortals()),
 		BindingChecker: &sequenceBindingChecker{}, Provider: broker, Portal: reader, Journal: journal,
 		Clock: func() time.Time { return time.Unix(10, 0).UTC() },
 		NewID: func() (string, error) { nextID++; return fmt.Sprintf("row-%d", nextID), nil },
@@ -292,7 +292,7 @@ func TestGateUsesPortalsAndBlueprintGrant(t *testing.T) {
 		attempts := &specRecordingAttempts{replies: []daemon.PlanAttemptResult{completedReply(validPlanReply)}}
 		h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
 			configureEngagedTools(cfg, portal, portal, portal)
-			cfg.ConfigSource = toolsConfigSource(true, nil, []schemas.PortalPermissions{{
+			cfg.ConfigSource = toolsConfigSource(nil, []schemas.PortalPermissions{{
 				Alias:         "docs",
 				AgentsAllowed: []string{"other"},
 				Operations:    []leaf.PortalOperation{leaf.PortalOperationRead},
@@ -374,7 +374,7 @@ func TestGateGuardrailAbsentDisabledEnabled(t *testing.T) {
 			attempts := &specRecordingAttempts{replies: []daemon.PlanAttemptResult{completedReply(validPlanReply)}}
 			h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
 				configureEngagedTools(cfg, portal, portal, portal)
-				cfg.ConfigSource = toolsConfigSource(true, tc.guardrail, defaultToolsPortals())
+				cfg.ConfigSource = toolsConfigSource(tc.guardrail, defaultToolsPortals())
 				cfg.Attempts = attempts
 			})
 			if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
@@ -412,19 +412,35 @@ func TestGateGuardrailAbsentDisabledEnabled(t *testing.T) {
 	}
 }
 
-func TestPlanningToolsGateKeepsAnalysisSkip(t *testing.T) {
+func TestAnalysisBranchReplacesSkipRow(t *testing.T) {
 	attempts := &specRecordingAttempts{replies: []daemon.PlanAttemptResult{completedReply(validPlanReply)}}
 	h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
-		cfg.RequestAnalysisEnabled = true
-		cfg.ConfigSource = toolsConfigSource(false, nil, defaultToolsPortals())
+		cfg.ConfigSource = daemon.NewStaticPlanningConfig(l1.StartupConfig{
+			Config: schemas.Config{
+				Planning: schemas.PlanningConfig{
+					ToolsEnabled: false, MaxToolRounds: 2,
+					MaxToolResultTokens:  leaf.DefaultPlanningMaxToolResultTokens,
+					MaxToolCallsPerRound: leaf.DefaultPlanningMaxToolCallsPerRound,
+				},
+				Portals: defaultToolsPortals(),
+				RequestAnalysis: schemas.RequestAnalysisConfig{
+					Enabled: true, Mode: leaf.AnalysisModeHybrid,
+					ActionabilityThreshold: leaf.DefaultActionabilityThreshold, PersistAnalysis: true,
+				},
+			},
+			Generation: "gen-1",
+		})
 		cfg.Attempts = attempts
 	})
 	if err := h.cont.ContinueAdmitted(t.Context(), retryAdmitted(t)); err != nil {
 		t.Fatal(err)
 	}
 	actions := h.journal.actions()
-	if !slices.Contains(actions, daemon.EventRequestAnalysisSkipped) {
-		t.Fatalf("actions = %v, missing request.analysis.skipped", actions)
+	if !slices.Contains(actions, daemon.EventRequestAnalyzed) {
+		t.Fatalf("actions = %v, missing request.analyzed", actions)
+	}
+	if slices.Contains(actions, "request.analysis.skipped") {
+		t.Fatalf("actions = %v, skip row still emitted", actions)
 	}
 	if slices.Contains(actions, daemon.EventPlanningToolsSkipped) {
 		t.Fatalf("actions = %v, tools skip branch still ran", actions)
@@ -551,7 +567,7 @@ func (r *loopingPlanAttempts) RunPlanAttempt(
 		AttemptID: id, TraceID: spec.TraceID, Role: spec.Role,
 		Binding: spec.PlanningTools.Binding, Loop: spec.PlanningTools.Loop,
 		Classification: spec.Classification,
-		ConfigSource:   toolsConfigSource(true, nil, defaultToolsPortals()),
+		ConfigSource:   toolsConfigSource(nil, defaultToolsPortals()),
 		BindingChecker: &sequenceBindingChecker{}, Provider: broker, Portal: r.reader, Journal: r.journal,
 		Clock: func() time.Time { return time.Unix(10, 0).UTC() },
 		NewID: func() (string, error) { nextID++; return fmt.Sprintf("row-%d", nextID), nil },

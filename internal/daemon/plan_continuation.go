@@ -161,17 +161,17 @@ type PlanContinuationConfig struct {
 	// BudgetPolicy is the resolved prompt-budget policy. Its zero value disables enforcement.
 	BudgetPolicy l0.PromptBudgetPolicy
 	// Tokenizer counts prompt tokens. Nil uses l0.EstimateTokens.
-	Tokenizer              l0.Tokenizer
-	PortalContext          PortalContextReader
-	ConfigSource           PlanningConfigSource
-	BlueprintGrant         l1.BlueprintAccessGrant
-	RouteReplay            l0.ReplayMode
-	RequestAnalysisEnabled bool
-	IncludeReasoning       bool
-	PolicyRevision         string
-	Clock                  func() time.Time
-	NewID                  func() (string, error)
-	Logger                 *slog.Logger
+	Tokenizer        l0.Tokenizer
+	PortalContext    PortalContextReader
+	ConfigSource     PlanningConfigSource
+	BlueprintGrant   l1.BlueprintAccessGrant
+	RouteReplay      l0.ReplayMode
+	Provider         ProviderBroker
+	IncludeReasoning bool
+	PolicyRevision   string
+	Clock            func() time.Time
+	NewID            func() (string, error)
+	Logger           *slog.Logger
 }
 
 // PlanContinuation runs the planning half of an admitted run.
@@ -207,7 +207,6 @@ func (c *PlanContinuation) ContinueAdmitted(ctx context.Context, admitted Admitt
 	}
 	parsed := admitted.Parsed
 	snapshot := c.configSnapshot()
-	c.journalSkips(ctx, admitted)
 	gate := c.prePlanningGate(ctx, admitted, snapshot, run.Agent.Blueprint, parsed)
 	if gate.skip != "" {
 		c.journalPlanningToolsSkip(ctx, admitted, gate.skip)
@@ -216,12 +215,18 @@ func (c *PlanContinuation) ContinueAdmitted(ctx context.Context, admitted Admitt
 	if err != nil || !planning.allowed {
 		return err
 	}
+	var analysis *schemas.RequestAnalysis
+	if snapshot.Config.RequestAnalysis.Enabled {
+		cfg := snapshot.Config.RequestAnalysis
+		result := c.runRequestAnalysis(ctx, admitted, parsed, cfg, cfg.Mode)
+		analysis = &result
+	}
 	loaded, err := l1.LoadBlueprint(ctx, c.cfg.Blueprints, run.Agent.Blueprint, c.cfg.Model)
 	if err != nil {
 		c.append(ctx, EventBlueprintNotFound, admitted, map[string]any{"role": run.Agent.Blueprint})
 		return c.failRun(ctx, admitted, "blueprint_not_found")
 	}
-	prompt, refusal := c.buildPrompt(ctx, snapshot, request, run, loaded, parsed, planning.listing)
+	prompt, refusal := c.buildPrompt(ctx, snapshot, request, run, loaded, parsed, planning.listing, analysis)
 	if prompt.match != nil {
 		c.append(ctx, EventSkillsMatchCompleted, admitted, skillsMatchCompletedPayload(*prompt.match))
 	}
@@ -633,16 +638,6 @@ func (c *PlanContinuation) journalRow(
 	}
 }
 
-func (c *PlanContinuation) journalSkips(ctx context.Context, admitted AdmittedIngress) {
-	if c.cfg.RequestAnalysisEnabled {
-		c.append(ctx, EventRequestAnalysisSkipped, admitted, map[string]any{
-			fieldReasonCode: "analysis_unported", "configured_mode": "enabled",
-		})
-		c.cfg.Logger.Info(RecordRunGateSkipped, fieldRunID, string(admitted.RunID),
-			fieldGate, "request_analysis", fieldReasonCode, "analysis_unported")
-	}
-}
-
 // runEnrichment returns the stored enrichment of one admitted run. A missing or unreadable slot keeps the original.
 func (c *PlanContinuation) runEnrichment(ctx context.Context, runID leaf.RunID) string {
 	run, err := c.cfg.Runs(runID)
@@ -671,18 +666,24 @@ type builtPrompt struct {
 
 // buildPrompt returns the assembled prompt, or the refusal reason when the skills cannot load
 // (skill_load_failed) or the prompt cannot fit its budget (prompt_budget_exceeded).
+//
+//nolint:revive // The explicit inputs keep prompt assembly readable.
 func (c *PlanContinuation) buildPrompt(
 	ctx context.Context, snapshot PlanningConfigSnapshot, request schemas.FactoryRequest, run schemas.Run,
 	loaded l1.LoadedBlueprint, parsed l0.ParsedRequestFile, portalContext string,
+	analysis *schemas.RequestAnalysis,
 ) (prompt builtPrompt, refusal string) {
 	requested := requestedSkills(parsed.Frontmatter.Skills)
 	defaults := loaded.Frontmatter.DefaultSkills.Value
+	match := l0.SkillMatchRequest{
+		Text: parsed.Body, Tags: l0.NormalizeFrontmatterList(parsed.Frontmatter.Tags),
+	}
+	if analysis != nil {
+		match = l0.ApplyAnalysis(match, *analysis)
+	}
 	loadedSkills, err := c.cfg.Skills.LoadSkills(ctx, SkillLoadRequest{
 		Requested: requested, Defaults: defaults,
-		Match: l0.SkillMatchRequest{
-			Text: parsed.Body, Tags: l0.NormalizeFrontmatterList(parsed.Frontmatter.Tags),
-		},
-		Settings: snapshot.Config.Skills,
+		Match: match, Settings: snapshot.Config.Skills,
 	})
 	if err != nil {
 		return builtPrompt{}, reasonSkillLoadFailed

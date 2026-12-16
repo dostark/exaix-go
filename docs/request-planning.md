@@ -86,6 +86,54 @@ When a request pins no skill, the daemon runs the trigger matcher over the activ
 
 The planning prompt is sized with the resolved `[budget_enforcement]` policy, or the `[budget]` cost target, and the o200k tokenizer. Enforcement is on by default. When the prompt exceeds the budget, ordinary skills are dropped first, and the daemon logs `run.prompt_budget` with the included and dropped counts. A prompt that cannot fit fails the run with `prompt_budget_exceeded`. A portal listing is framed by the `Portal Context (SYSTEM CONTROLLED)` block, which names the portal as `portal/<alias>` and never by its host path. A validation retry repeats the task with the rejected reply. When budget enforcement is on, a retry prompt must fit the same token total as the first prompt, and every retry prompt must fit 256 KiB. A rejected reply that would exceed either limit is cut and marked `[rejected reply truncated]`.
 
+## Request analysis
+
+The daemon analyzes a request before it loads skills or assembles the planning prompt. The kept
+default configuration is on:
+
+```toml
+[request_analysis]
+enabled = true
+mode = "hybrid"
+actionability_threshold = 60
+persist_analysis = true
+```
+
+`mode = "heuristic"` is pure and calls no provider. It scores complexity, task type, action verbs
+and domains, file references, tags and ambiguities from the request body. `mode = "llm"` sends the
+kept analysis prompt to the provider; a valid reply is followed by one reviewer call whose valid
+reply replaces the first result, and a failed or invalid reviewer reply keeps the first result.
+`mode = "hybrid"` runs the heuristic first and calls the provider only when the heuristic
+actionability score is below `actionability_threshold`. A provider error, an invalid first reply,
+or a prompt over the planning prompt byte bound gives the empty LLM fallback: mode `llm`, score
+`0`, task type `unknown`, the default complexity, and heuristic file references merged. Each
+heuristic file reference is merged into every LLM result and duplicate paths are removed.
+
+Both analysis prompts include the request-file context when present: the `agent_role` (or `flow`)
+and `priority`, in a `CONTEXT/MEMORIES:` section. Session memory text is deferred in this release.
+The provider calls use task `request_analysis` with `internal` classification, `max_tokens` 1500
+and temperature 0 (the OpenAI profile omits temperature), and no JSON schema or thinking field.
+The mock call site is the request ID with step `request_analysis`: call index `0` is the analysis
+call and call index `1` is the reviewer. A `recorded` miss goes to the pattern table unless strict
+mode is set, and a `pattern` reply is not analysis JSON so it gives the empty LLM fallback. With
+`strategy = "scripted"` the analysis call takes the first scripted response; a valid analysis
+reply consumes the second for the reviewer, and the plan call takes the next response. For
+example, `Fix the login bug.` in heuristic mode is `simple`, scores `90`, and has task type
+`bugfix`. `Phase 1: maybe fix the thing? It should work? Could add tests?` scores `20`; with the
+default hybrid threshold `60`, it calls the provider, and a provider failure gives the empty LLM
+fallback with mode `llm`.
+
+Each run journals one `request.analyzed` row with `mode`, `complexity`, `taskType`,
+`actionabilityScore`, `durationMs` and `requestLength`. A validation retry reuses the same
+analysis and writes no second row. When `persist_analysis = true`, the analysis JSON is written
+to the run slot `request/analysis`; the kept `_analysis.json` sibling is not written. The
+analysis task type, union of frontmatter and analysis tags, and referenced files feed the skill
+trigger matcher. The CLI prints no analysis; inspect it with:
+
+```bash
+exactl log list --db .exa/journal.db --filter request.analyzed -o json
+```
+
 ## Planning tools and Blueprint grants
 
 Planning tool rounds offer only read-only tools from the planning catalog: `read_file`, `list_directory`, `search_files`, `search_text`, `git_info`, `query_relationships`, `find_dependents`, `query_symbols`, `get_module_dependencies`, and `search_memory`.
@@ -357,6 +405,6 @@ assessment and enrichment. It makes no second provider call and writes no second
 `request.quality_assessed` or `request.quality.enriched` row. A stored assessment that does not
 decode refuses the detection, and the daemon logs `run.refused` with `run_publish_failed`.
 
-With the gate disabled, intake writes no quality-gate rows. The analysis and planning-tool skip rows are `request.analysis.skipped` and `planning.tools.skipped`.
+With the gate disabled, intake writes no quality-gate rows. The planning-tool skip row is `planning.tools.skipped`; request analysis runs before planning and journals `request.analyzed` unless `[request_analysis] enabled = false`.
 
 Common refusal reasons: `flow_unsupported`, `request_empty`, `request_too_large`, `frontmatter_invalid`, `missing_trace_id`, `portal_binding_missing`, `symlink_refused`, `duplicate_ingress`, `planning_unavailable`, `plan_image_invalid`, `plan_validation_failed`, `prompt_budget_exceeded`, `skill_load_failed`, `portal_binding_stale`, `backend_unqualified`, `budget_exceeded`, `classification_exceeds_destination`.
