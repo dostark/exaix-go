@@ -22,12 +22,32 @@ func copyRepoFile(t *testing.T, src, dst string) {
 	}
 }
 
+const gitEnvPrefix = "GIT_"
+
+// clearInheritedGitEnvironment unsets GIT_* variables exported by git hooks (such as GIT_DIR and
+// GIT_INDEX_FILE) so fixture repositories never mutate the host or submodule repository.
+func clearInheritedGitEnvironment(t *testing.T) {
+	t.Helper()
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		if !strings.HasPrefix(key, gitEnvPrefix) {
+			continue
+		}
+		t.Setenv(key, "")
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func runGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), "git", args...)
 	cmd.Dir = dir
 	cmd.Env = append(
 		os.Environ(),
+		"GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_CONFIG_NOSYSTEM=1",
 		"GIT_AUTHOR_NAME=Test",
 		"GIT_AUTHOR_EMAIL=test@example.com",
 		"GIT_COMMITTER_NAME=Test",
@@ -50,6 +70,7 @@ func runMakeCmd(t *testing.T, dir string, args ...string) (string, error) {
 
 func setupActivationFixture(t *testing.T) string {
 	t.Helper()
+	clearInheritedGitEnvironment(t)
 	repo, err := filepath.Abs("../..")
 	if err != nil {
 		t.Fatal(err)
@@ -134,6 +155,22 @@ func runFastCheck(t *testing.T, dir string) (string, error) {
 	cmd.Stdin = strings.NewReader(override)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
+}
+
+func TestMakeWitnessActivationIgnoresInheritedGitDir(t *testing.T) {
+	decoy := t.TempDir()
+	t.Setenv("GIT_DIR", decoy)
+	t.Setenv("GIT_INDEX_FILE", filepath.Join(decoy, "index"))
+
+	_ = setupActivationFixture(t)
+
+	entries, err := os.ReadDir(decoy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("setupActivationFixture wrote %d entries into inherited GIT_DIR %s", len(entries), decoy)
+	}
 }
 
 func TestMakeWitnessActivationAndCacheInvalidation(t *testing.T) {

@@ -72,7 +72,15 @@ func runMakeWitness(t *testing.T, dir string, envExtra ...string) (string, error
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), "make", "witness")
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), envExtra...)
+	baseEnv := make([]string, 0, len(os.Environ())+len(envExtra))
+	for _, entry := range os.Environ() {
+		if strings.HasPrefix(entry, "GIT_") {
+			continue
+		}
+		baseEnv = append(baseEnv, entry)
+	}
+	baseEnv = append(baseEnv, envExtra...)
+	cmd.Env = baseEnv
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }

@@ -34,6 +34,7 @@ const (
 type livePortalDaemon struct {
 	binary, config, socket, journal, target string
 	stop                                    func()
+	wait                                    func()
 }
 
 func startPortalDaemon(t *testing.T) livePortalDaemon {
@@ -72,6 +73,14 @@ func startPortalDaemonWithConfig(t *testing.T, configBody func(target string) st
 		binary: binary, config: cfg, socket: filepath.Join(root, ".exa", "daemon.sock"), journal: journal,
 		target: target,
 		stop:   func() { stopDaemonProcess(t, proc, scanner) },
+		wait: func() {
+			t.Helper()
+			for scanner.Scan() {
+			}
+			if err := proc.Wait(); err != nil {
+				t.Fatalf("daemon exit: %v", err)
+			}
+		},
 	}
 }
 
@@ -576,8 +585,8 @@ func TestPortalGrantsDoNotSurviveRestart(t *testing.T) {
 	if stopOut.code != wantOK {
 		t.Fatalf("daemon stop: %+v", stopOut)
 	}
-	d.stop()
 	stopped = true
+	d.wait()
 
 	beforeRows := len(readDaemonActivityRows(t, d.journal))
 	proc, scanner := startDaemonProcess(t, d.binary, "--config", d.config)
