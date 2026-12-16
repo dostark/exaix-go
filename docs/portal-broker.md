@@ -75,6 +75,28 @@ Path and target digests stand in for the actual paths. If a required append fail
 broker reports `audit_unavailable` and writes a `broker.audit.degraded` error record.
 Verify the journal with [the daemon recovery command](daemon.md#recovery-after-interruption).
 
+## Tool read rounds
+
+Planning tool rounds use the same grant and activation authority as `portal read`. One round
+holds one activation lease and acknowledges one permit before the first file open. The
+broker records these rows for each round:
+
+| Row | Fields | Written when |
+| --- | --- | --- |
+| `broker.portal.tools.allowed` | `grant_id`, `alias`, `generation`, `calls` | The permit is acknowledged before the first open. |
+| `broker.portal.tools.completed` | `calls`, `bytes` | Every call in the round returned a bounded result. |
+| `broker.portal.tools.failed` | `reason` (`generation_changed`, `io_error`, `deadline_exceeded`), `calls` | The round stopped before returning results. |
+
+A refused grant records `broker.portal.read.denied` and opens no file. A round that returns
+results is capped by the result byte limit, and each call has a five-second deadline. A hard
+link or a mount crossing inside the portal is refused for `portal read` and for every read
+tool: `portal read` reports `not_regular`, and a read tool returns `Access denied: path is
+outside allowed roots`. A listing skips a directory on another device.
+
+```json
+{"id":"hard","tool":"read_file","params":{"path":"hard.md"},"result":{"success":false,"error":"Access denied: path is outside allowed roots"}}
+```
+
 ## Refusal reasons
 
 A broker refusal prints `broker error: <reason>` on standard error and exits `1`. Control
@@ -102,6 +124,7 @@ refusals before the broker sees the request, such as `not_ready`, `stopping` and
 | `file_missing` | The path does not exist under the portal root. |
 | `file_too_large` | The file exceeds the 1 MiB read limit. |
 | `file_unreadable` | The file could not be opened or read. |
+| `unsupported` | The platform cannot supply the scoped file identity, so the read or listing is refused. |
 | `canceled` | The request was interrupted before the read finished. |
 | `audit_unavailable` | The journal did not acknowledge a required row. |
 
@@ -120,9 +143,9 @@ activated root after the permit, so the read records `broker.portal.read.allowed
   again or deactivated, or the daemon stops.
 - Activations and grants live in daemon memory only. A restart clears them, and the journal
   keeps the record.
-- The broker refuses symbolic links, but a hard link inside a portal reads its target file,
-  and a mount point inside a portal is followed. Keep hard links and mounts that lead to
-  other data out of the target directory.
+- The broker refuses symbolic links, a hard link inside a portal and a mount point inside a
+  portal for every scoped read and listing. Keep hard links that lead to other data out of
+  the target directory and do not rely on a portal to cross a mount boundary.
 - Revocation and deactivation wait for reads in flight. The 2-second journal wait and the
   1 MiB read limit bound each read, but a stalled filesystem can extend the wait.
 - The broker reads regular files only. It does not write, publish, run Git or serve

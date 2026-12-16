@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/broker"
+	"github.com/dostark/exaix-go/internal/broker/readtools"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -165,6 +166,34 @@ func (r daemonPortalReader) Hold(ctx context.Context, fn func(broker.ReadFunc) e
 	return portalPlatformError(err)
 }
 
+func (r daemonPortalReader) HoldTools(ctx context.Context, fn func(readtools.FS) error) error {
+	err := r.reader.HoldTools(ctx, func(read platform.LeasedRead, list platform.LeasedList) error {
+		return fn(portalToolFS{read: read, list: list})
+	})
+	return portalPlatformError(err)
+}
+
+type portalToolFS struct {
+	read platform.LeasedRead
+	list platform.LeasedList
+}
+
+func (f portalToolFS) Read(ctx context.Context, name string, limit int) ([]byte, error) {
+	return f.read(ctx, name, limit)
+}
+
+func (f portalToolFS) List(ctx context.Context, dir string) ([]readtools.Entry, error) {
+	entries, err := f.list(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]readtools.Entry, 0, len(entries))
+	for _, entry := range entries {
+		out = append(out, readtools.Entry{Name: entry.Name, IsDir: entry.IsDir})
+	}
+	return out, nil
+}
+
 func portalPlatformError(err error) error {
 	if denied, ok := errors.AsType[*platform.AccessDeniedError](err); ok {
 		return &broker.ReadError{Reason: portalRootDenial(denied.Decision.Reason)}
@@ -198,6 +227,8 @@ func portalFileDenial(kind platform.FileReadKind) broker.Reason {
 		return broker.ReasonFileMissing
 	case platform.FileReadTooLarge:
 		return broker.ReasonFileTooLarge
+	case platform.FileReadUnsupported:
+		return broker.ReasonUnsupported
 	default:
 		return broker.ReasonFileUnreadable
 	}

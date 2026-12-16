@@ -751,6 +751,7 @@ func assertPortalGuideVocabulary(t *testing.T, guide string) {
 		broker.ReasonActivationFailed, broker.ReasonAuditUnavailable, broker.ReasonCanceled,
 		broker.ReasonPathTraversal, broker.ReasonSymlinkRefused, broker.ReasonNotRegular,
 		broker.ReasonFileMissing, broker.ReasonFileTooLarge, broker.ReasonFileUnreadable,
+		broker.ReasonUnsupported,
 	}
 	for _, reason := range reasons {
 		if !strings.Contains(guide, "`"+string(reason)+"`") {
@@ -761,6 +762,8 @@ func assertPortalGuideVocabulary(t *testing.T, guide string) {
 		broker.EventReadDenied, broker.EventRequestDenied, broker.EventPortalActivated,
 		broker.EventPortalDeactivated, broker.EventGrantIssued, broker.EventGrantRevoked,
 		broker.EventReadAllowed, broker.EventReadCompleted, broker.EventReadFailed,
+		broker.EventBrokerPortalToolsAllowed, broker.EventBrokerPortalToolsCompleted,
+		broker.EventBrokerPortalToolsFailed,
 	}
 	for _, event := range events {
 		if !strings.Contains(guide, "`"+event+"`") {
