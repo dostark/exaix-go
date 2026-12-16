@@ -157,6 +157,11 @@
       "disposition": "declared_unused"
     },
     {
+      "scenario_id": "framework-smoke-validation",
+      "alias": "portal-exaix",
+      "disposition": "declared_unused"
+    },
+    {
       "scenario_id": "performance-engineer-smoke",
       "alias": "portal-exaix",
       "disposition": "declared_unused"

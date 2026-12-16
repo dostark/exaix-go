@@ -312,7 +312,9 @@ func portalSummary(stages []PortalStage) []string {
 
 // seedConfig writes the cell config, then the workspace_config overrides, then [planning] image.
 func seedConfig(export, root *os.Root, sb *Sandbox, opts SandboxOptions) error {
-	config := map[string]any{}
+	config := map[string]any{
+		systemTable: map[string]any{systemRootKey: "."},
+	}
 	if opts.Cell.Config != "" {
 		name, err := exportPath(export, opts.Cell.Config)
 		if err != nil {
