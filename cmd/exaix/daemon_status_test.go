@@ -301,27 +301,6 @@ func TestDaemonControlBoundsInput(t *testing.T) {
 	waitForDaemonStarting(t, scanner)
 	sockPath := filepath.Join(root, ".exa", "daemon.sock")
 
-	badPayloads := []string{
-		strings.Repeat("a", 2048) + "\n",
-		`{"v":1,"op":"status","extra":true}` + "\n",
-		`{"v":99,"op":"status"}` + "\n",
-		`{"v":1,"op":"status"}`,
-	}
-	for _, payload := range badPayloads {
-		conn := dialUnixContext(t, sockPath)
-		_, _ = conn.Write([]byte(payload))
-		if uConn, ok := conn.(*net.UnixConn); ok {
-			_ = uConn.CloseWrite()
-		}
-		buf := make([]byte, 512)
-		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-		n, _ := conn.Read(buf)
-		_ = conn.Close()
-		if !strings.Contains(string(buf[:n]), `"ok":false`) {
-			t.Fatalf("bad payload %q: got %q, want ok:false", payload[:min(len(payload), 32)], string(buf[:n]))
-		}
-	}
-
 	conns := make([]net.Conn, 0, 8)
 	for range 8 {
 		conns = append(conns, dialUnixContext(t, sockPath))
@@ -335,6 +314,26 @@ func TestDaemonControlBoundsInput(t *testing.T) {
 		t.Fatalf("9th connection: got %q, want busy", string(buf[:n]))
 	}
 	assertSilentClientsEvicted(t, conns)
+
+	badPayloads := []string{
+		strings.Repeat("a", 2048) + "\n",
+		`{"v":1,"op":"status","extra":true}` + "\n",
+		`{"v":99,"op":"status"}` + "\n",
+		`{"v":1,"op":"status"}`,
+	}
+	for _, payload := range badPayloads {
+		conn := dialUnixContext(t, sockPath)
+		_, _ = conn.Write([]byte(payload))
+		if uConn, ok := conn.(*net.UnixConn); ok {
+			_ = uConn.CloseWrite()
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		reply, _ := io.ReadAll(conn)
+		_ = conn.Close()
+		if !strings.Contains(string(reply), `"ok":false`) {
+			t.Fatalf("bad payload %q: got %q, want ok:false", payload[:min(len(payload), 32)], string(reply))
+		}
+	}
 
 	after := runExactl(t, binary, "daemon", "status", "--config", cfgPath, "-o", "json")
 	if after.code != wantOK {
