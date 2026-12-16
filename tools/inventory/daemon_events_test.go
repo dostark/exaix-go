@@ -176,7 +176,7 @@ func TestDaemonEventInventory(t *testing.T) {
 		l1.ActionRequestClarificationRequested, l1.ActionRequestQualityRejected, l1.ActionRequestClarificationExhausted,
 		l1.ActionRequestClarificationAnswered,
 		daemon.EventEgressAllowed, daemon.EventEgressDenied, daemon.EventProviderAdmissionRefused,
-		daemon.EventProviderCallSettled, l0.EventMockFixtureDrift,
+		daemon.EventProviderCallSettled, l0.EventMockFixtureDrift, l0.EventAgentResponseRefused,
 	})
 
 	coreL1, err := loadInventory("../../port/inventory/core-l1.json")
