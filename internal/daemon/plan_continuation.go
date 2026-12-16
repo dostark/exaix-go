@@ -645,6 +645,7 @@ func (c *PlanContinuation) runEnrichment(ctx context.Context, runID leaf.RunID) 
 type builtPrompt struct {
 	text     string
 	feedback l0.PlanFeedbackLimits
+	budget   l0.PromptBudget
 }
 
 // buildPrompt returns the assembled prompt, or the refusal reason when the skills cannot load
@@ -681,7 +682,7 @@ func (c *PlanContinuation) buildPrompt(
 	if l0.PromptBudgetEnforced(c.cfg.BudgetPolicy, false) {
 		feedback.MaxTokens = result.Budget.TotalBudgetTokens
 	}
-	return builtPrompt{text: result.Prompt, feedback: feedback}, ""
+	return builtPrompt{text: result.Prompt, feedback: feedback, budget: result.Budget}, ""
 }
 
 // requestedSkills reads the request skill pins with the kept normalizer: a YAML list, one string, a comma list or a

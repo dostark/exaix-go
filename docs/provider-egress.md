@@ -136,6 +136,135 @@ The lookup never unlocks a collection and never shows a prompt. A locked collect
 item or two matching items fail with `credential_unavailable`. Unlock the collection in your
 desktop session, or keep the key in the environment.
 
+## Tool rounds
+
+Planning tool rounds replay in one of two provider modes. The mock route supports grouped-round
+replay (`priorRound`): the next request carries the latest completed round's assistant message
+and its tool results. The `openai-chat` route supports native conversation
+(`nativeConversation`): the initial prompt stays immutable, completed turns or rounds replay as
+assistant and tool messages, and control text travels in `roundInstruction`.
+
+The `openai-chat` request adds `tools`, `tool_choice` (`auto` or `none`), and
+`parallel_tool_calls: false` when parallel calls are disabled. The `deepseek` profile omits
+`parallel_tool_calls`. An `openai` profile with tools, or a reasoning model with tools, sends
+`reasoning_effort: "none"`. The assistant message replays its content, reasoning content,
+reasoning details and exact raw `tool_calls` array; each tool result is a `tool` message with the
+same `tool_call_id`.
+
+The recorded DeepSeek first-round request body:
+
+```json
+{
+  "model": "deepseek-chat",
+  "messages": [
+    {
+      "role": "user",
+      "content": "Plan alpha."
+    }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "read_file",
+        "description": "Return the full text content of a file at the given path. Use when you need to read or analyze file contents; for searching within files use search_text; for finding files by pattern use search_files. Returns file text as a string in data.content.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Path to the file to read"
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "list_directory",
+        "description": "List files and directories at the given path. Use when you need to explore a directory or verify a file exists; for pattern-matching files use search_files. Returns data.entries as an array of { name, isDirectory } objects.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Path to the directory to list (optional, defaults to the workspace root)"
+            }
+          },
+          "required": []
+        }
+      }
+    }
+  ],
+  "tool_choice": "auto"
+}
+```
+
+The recorded OpenAI first-round request body with parallel calls disabled:
+
+```json
+{
+  "model": "gpt-5.2-pro",
+  "messages": [
+    {
+      "role": "user",
+      "content": "Plan alpha."
+    }
+  ],
+  "reasoning_effort": "none",
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "read_file",
+        "description": "Return the full text content of a file at the given path. Use when you need to read or analyze file contents; for searching within files use search_text; for finding files by pattern use search_files. Returns file text as a string in data.content.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Path to the file to read"
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "list_directory",
+        "description": "List files and directories at the given path. Use when you need to explore a directory or verify a file exists; for pattern-matching files use search_files. Returns data.entries as an array of { name, isDirectory } objects.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Path to the directory to list (optional, defaults to the workspace root)"
+            }
+          },
+          "required": []
+        }
+      }
+    }
+  ],
+  "tool_choice": "auto",
+  "parallel_tool_calls": false
+}
+```
+
+Each round of a native conversation is measured against the run's prompt budget before it is
+sent. A round over budget journals `context.budget.exceeded` and `planning.tools.aborted` with
+`error: "context_budget_exceeded"`, sends nothing, and fails the run with
+`context_budget_exceeded`. Remote planning tool rounds apply the same destination, classification,
+credential and paid-budget checks as other provider calls.
+
 ## Limits
 
 | Item | Limit |

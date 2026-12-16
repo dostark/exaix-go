@@ -481,6 +481,98 @@ func TestSessionRechecksBindingBeforeEachRound(t *testing.T) {
 	})
 }
 
+func nativeToolsSession(
+	t *testing.T, broker daemon.ProviderBroker, portal daemon.PortalToolReader,
+	journal daemon.Journal, checker daemon.PortalBindingChecker, budget *l0.PromptBudget,
+) daemon.PlanningToolSession {
+	t.Helper()
+	nextID := 0
+	loop := testLoopConfig(t)
+	loop.Replay = l0.ReplayNativeConversation
+	loop.MaxRounds = 3
+	source := daemon.NewStaticPlanningConfig(l1.StartupConfig{
+		Config: schemas.Config{
+			Portals: []schemas.PortalPermissions{{Alias: "docs"}},
+			AI: &schemas.AiConfig{
+				Provider: string(leaf.ProviderOpenAIChat),
+				Compatible: &schemas.CompatibleChatOverride{
+					Profile: schemas.Set(schemas.CompatibleProfileDeepSeek),
+				},
+			},
+		},
+		Generation: "gen-1",
+	})
+	session, err := daemon.NewPlanningToolSession(daemon.PlanningToolSessionConfig{
+		AttemptID: "attempt-1", TraceID: toolsTestTraceID, Role: "coder",
+		Binding: daemon.PortalBinding{Alias: "docs", Generation: 1, GrantID: "grant-1"},
+		Loop:    loop, Classification: leaf.DataClassificationRestricted,
+		ConfigSource: source, BindingChecker: checker, Provider: broker, Portal: portal,
+		Journal: journal, PromptBudget: budget,
+		Clock: func() time.Time { return time.Unix(10, 0).UTC() },
+		NewID: func() (string, error) { nextID++; return fmt.Sprintf("row-%d", nextID), nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return session
+}
+
+//nolint:gocyclo,gocognit // The budget test asserts the journal rows and run outcome in one place.
+func TestSessionRefusesRoundOverPromptBudget(t *testing.T) {
+	t.Run("native round over budget journals both rows and sends nothing", func(t *testing.T) {
+		journal := &toolsTestJournal{}
+		broker := &scriptedRoundBroker{journal: journal}
+		portal := &fakePortalReader{}
+		budget := &l0.PromptBudget{TotalBudgetTokens: 10}
+		session := nativeToolsSession(t, broker, portal, journal, &sequenceBindingChecker{}, budget)
+		_, err := session.Run(t.Context(), "attempt-1")
+		assertToolProviderReason(t, err, leaf.ProviderContextBudgetExceeded)
+		if len(broker.recordedCalls()) != 0 || portal.count() != 0 {
+			t.Fatalf("broker calls = %d, portal calls = %d, want 0, 0",
+				len(broker.recordedCalls()), portal.count())
+		}
+		if journal.countAction(daemon.EventContextBudgetExceeded) != 1 ||
+			journal.countAction(daemon.EventPlanningToolLoopAborted) != 1 ||
+			journal.countAction(daemon.EventPlanningToolLoopCompleted) != 0 {
+			t.Fatalf("batches = %v", journal.batchActions())
+		}
+		wantBatch := []string{daemon.EventContextBudgetExceeded, daemon.EventPlanningToolLoopAborted}
+		foundBatch := false
+		for _, batch := range journal.batchActions() {
+			if slices.Equal(batch, wantBatch) {
+				foundBatch = true
+			}
+		}
+		if !foundBatch {
+			t.Fatalf("batches = %v, want one batch %v", journal.batchActions(), wantBatch)
+		}
+		aborted := journal.payloadFor(t, daemon.EventPlanningToolLoopAborted)
+		if aborted["error"] != string(leaf.ProviderContextBudgetExceeded) {
+			t.Fatalf("aborted payload = %+v", aborted)
+		}
+		budgetRow := journal.payloadFor(t, daemon.EventContextBudgetExceeded)
+		limit, limitOK := budgetRow["limit"].(float64)
+		inputTokens, tokensOK := budgetRow["input_tokens"].(float64)
+		if budgetRow["model"] != "deepseek-flash" || !limitOK || limit != 10 ||
+			!tokensOK || inputTokens <= 10 || budgetRow["token_source"] == "" {
+			t.Fatalf("context.budget.exceeded payload = %+v", budgetRow)
+		}
+	})
+	t.Run("run fails without paid-cap escalation", func(t *testing.T) {
+		h := newRetryHarness(t, daemon.PlanAttemptResult{
+			Category: daemon.AttemptCategoryFailed, Reason: string(leaf.ProviderContextBudgetExceeded),
+		})
+		if err := h.cont.ContinueAdmitted(t.Context(), retryAdmitted(t)); err != nil {
+			t.Fatal(err)
+		}
+		event := lastRunEvent(t, h.journal)
+		if lastRunState(t, h.journal) != leaf.RunStateFailed ||
+			event.EscalationID.IsSet() || event.EscalationDigest.IsSet() {
+			t.Fatalf("event = %+v, state = %s", event, lastRunState(t, h.journal))
+		}
+	})
+}
+
 //nolint:gocyclo,gocognit // The mock route test checks rows, egress and sender in one flow.
 func TestMockRoundsUseNoEgressPermit(t *testing.T) {
 	journal := &toolsTestJournal{}

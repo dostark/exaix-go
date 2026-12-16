@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"slices"
@@ -22,6 +23,8 @@ const (
 	EventPlanningToolLoopCompleted = "planning.tools.completed"
 	// EventPlanningToolLoopAborted is the kept action of an aborted planning tool loop.
 	EventPlanningToolLoopAborted = "planning.tools.aborted"
+	// EventContextBudgetExceeded is the kept action of a native round over its prompt budget.
+	EventContextBudgetExceeded = "context.budget.exceeded"
 
 	skipGuardrailUnported leaf.PlanningToolsSkipReason = "guardrail_unported"
 	skipNoGrantedTools    leaf.PlanningToolsSkipReason = "no_granted_tools"
@@ -34,6 +37,14 @@ const (
 	toolLimitsMaxGrep          = 200
 	toolLimitsMinGrep          = 1
 	toolLimitsDefaultGrep      = 50
+	planningTokenSource        = "tokenizer_estimate" //nolint:gosec // Payload field value, not a credential.
+	planningTurnMessageCount   = 2
+	planningSectionSystem      = "system"
+	planningSectionPlan        = "plan"
+	planningSectionPortal      = "portalKnowledge"
+	planningSectionMemory      = "memory"
+	planningSectionSkills      = "skills"
+	planningSectionLoopHistory = "loopHistory"
 	maxPlanningRounds          = 10
 	minPlanningRounds          = 1
 	maxPlanningTokens          = 50000
@@ -71,8 +82,9 @@ type PortalToolReader interface {
 
 // PlanningToolsSpec carries one engaged planning attempt's binding and loop configuration.
 type PlanningToolsSpec struct {
-	Binding PortalBinding
-	Loop    l0.PlanningLoopConfig
+	Binding      PortalBinding
+	Loop         l0.PlanningLoopConfig
+	PromptBudget *l0.PromptBudget
 }
 
 // PlanningToolSessionConfig is the trusted input of one planning tool session.
@@ -81,6 +93,7 @@ type PlanningToolSessionConfig struct {
 	Role               string
 	Binding            PortalBinding
 	Loop               l0.PlanningLoopConfig
+	PromptBudget       *l0.PromptBudget
 	Classification     leaf.DataClassification
 	ConfigSource       PlanningConfigSource
 	BindingChecker     PortalBindingChecker
@@ -111,6 +124,14 @@ type planningToolsAbortedPayload struct {
 	PromptTokens     int    `json:"promptTokens"`
 	CompletionTokens int    `json:"completionTokens"`
 	Error            string `json:"error"`
+}
+
+type planningBudgetExceededPayload struct {
+	Model         string           `json:"model"`
+	SectionCounts map[string]int64 `json:"section_counts"`
+	Limit         int64            `json:"limit"`
+	InputTokens   int64            `json:"input_tokens"`
+	TokenSource   string           `json:"token_source"`
 }
 
 type planningSessionError struct {
@@ -181,7 +202,22 @@ func (s *planningToolSession) nextRound(
 	if failure := s.checkRound(ctx, snapshot); failure != nil {
 		return planningStepResult{pending: pending}, failure
 	}
-	response, failure := s.completeRound(ctx, loop, attemptID, pending)
+	req, err := loop.NextRequest()
+	if err != nil {
+		return planningStepResult{pending: pending}, &planningSessionError{
+			text: err.Error(), reason: leaf.ProviderResponseInvalid,
+		}
+	}
+	if req.NativeConversation != nil {
+		budgetInput, failure := s.preflightNativeRound(snapshot, req)
+		if budgetInput != nil {
+			pending = append(slices.Clone(pending), *budgetInput)
+		}
+		if failure != nil {
+			return planningStepResult{pending: pending}, failure
+		}
+	}
+	response, failure := s.completeRound(ctx, attemptID, pending, req)
 	if failure != nil {
 		return planningStepResult{pending: pending}, failure
 	}
@@ -211,14 +247,8 @@ func (s *planningToolSession) nextRound(
 }
 
 func (s *planningToolSession) completeRound(
-	ctx context.Context, loop *l0.PlanningToolLoop, attemptID string, pending []l1.JournalInput,
+	ctx context.Context, attemptID string, pending []l1.JournalInput, req l0.ProviderRoundRequest,
 ) (l0.ProviderRoundResponse, *planningSessionError) {
-	req, err := loop.NextRequest()
-	if err != nil {
-		return l0.ProviderRoundResponse{}, &planningSessionError{
-			text: err.Error(), reason: leaf.ProviderResponseInvalid,
-		}
-	}
 	resp, err := s.cfg.Provider.CompleteRound(ctx, AdmittedRound{
 		AttemptID: attemptID, TraceID: s.cfg.TraceID, Mode: attempt.WorkerModeSandboxed,
 		Task: AttemptTaskPlan, Classification: s.cfg.Classification,
@@ -228,6 +258,79 @@ func (s *planningToolSession) completeRound(
 		return l0.ProviderRoundResponse{}, sessionFailureFromError(ctx, err)
 	}
 	return resp, nil
+}
+
+func (s *planningToolSession) preflightNativeRound(
+	snapshot PlanningConfigSnapshot, req l0.ProviderRoundRequest,
+) (*l1.JournalInput, *planningSessionError) {
+	if s.cfg.PromptBudget == nil {
+		return nil, nil
+	}
+	route, err := l0.ResolveCompatibleRoute(snapshot.Config.AI)
+	if err != nil {
+		return nil, &planningSessionError{text: err.Error(), reason: mapRouteError(err)}
+	}
+	body, err := l0.BuildCompatibleChatToolRequest(route, req)
+	if err != nil {
+		return nil, &planningSessionError{text: err.Error(), reason: mapBuildError(err)}
+	}
+	measure, err := l0.MeasureCompatibleInput(s.cfg.Tokenizer, route.Model, req.Prompt, body.Body)
+	if err != nil {
+		return nil, &planningSessionError{text: err.Error(), reason: leaf.ProviderResponseInvalid}
+	}
+	budget := *s.cfg.PromptBudget
+	limit := max(int64(0), budget.TotalBudgetTokens-budget.SafetyBufferTokens)
+	if measure.Tokens <= limit {
+		return nil, nil
+	}
+	sections := nativeSectionCounts(s.cfg.Tokenizer, route.Model, req, body.Body, measure.Tokens)
+	input, err := s.newInput(EventContextBudgetExceeded, route.Model, planningBudgetExceededPayload{
+		Model: route.Model, SectionCounts: sections, Limit: limit,
+		InputTokens: measure.Tokens, TokenSource: planningTokenSource,
+	})
+	if err != nil {
+		return nil, &planningSessionError{
+			text: string(leaf.ProviderAuditUnavailable), reason: leaf.ProviderAuditUnavailable,
+		}
+	}
+	return &input, &planningSessionError{
+		text: string(leaf.ProviderContextBudgetExceeded), reason: leaf.ProviderContextBudgetExceeded,
+	}
+}
+
+func nativeSectionCounts(
+	tok l0.Tokenizer, model string, req l0.ProviderRoundRequest, body []byte, total int64,
+) map[string]int64 {
+	sections := map[string]int64{
+		planningSectionSystem: 0, planningSectionPlan: 0, planningSectionPortal: 0,
+		planningSectionMemory: 0, planningSectionSkills: 0, planningSectionLoopHistory: 0,
+	}
+	historyCount := 0
+	if req.NativeConversation != nil {
+		for _, round := range req.NativeConversation.Rounds {
+			historyCount += 1 + len(round.Calls)
+		}
+		historyCount += len(req.NativeConversation.Turns) * planningTurnMessageCount
+	} else if req.PriorRound != nil {
+		historyCount = 1 + len(req.PriorRound.Calls)
+	}
+	var decoded struct {
+		Messages []json.RawMessage `json:"messages"`
+	}
+	if historyCount > 0 && json.Unmarshal(body, &decoded) == nil &&
+		len(decoded.Messages) >= 1+historyCount {
+		historyRaw, err := json.Marshal(decoded.Messages[1 : 1+historyCount])
+		if err == nil {
+			if count, _, countErr := l0.CountModelTokens(tok, string(historyRaw), model); countErr == nil {
+				historyTokens := min(count, total)
+				sections[planningSectionLoopHistory] = historyTokens
+				sections[planningSectionSystem] = total - historyTokens
+				return sections
+			}
+		}
+	}
+	sections[planningSectionSystem] = total
+	return sections
 }
 
 func (s *planningToolSession) acceptResponse(
@@ -458,6 +561,10 @@ func freshPlanningToolsSpec(spec *PlanningToolsSpec) *PlanningToolsSpec {
 	}
 	copied := *spec
 	copied.Loop.Offered = slices.Clone(spec.Loop.Offered)
+	if spec.PromptBudget != nil {
+		budget := *spec.PromptBudget
+		copied.PromptBudget = &budget
+	}
 	return &copied
 }
 
@@ -583,8 +690,9 @@ func (c *PlanContinuation) engagePlanningTools(
 	}
 	maxRounds := floorBoundedInt(planningCfg.MaxToolRounds,
 		minPlanningRounds, maxPlanningRounds, leaf.DefaultPlanningMaxToolRounds)
+	budget := prompt.budget
 	return &PlanningToolsSpec{
-		Binding: gate.binding,
+		Binding: gate.binding, PromptBudget: &budget,
 		Loop: l0.PlanningLoopConfig{
 			BasePrompt: prompt.text, Offered: offer.Offered, MaxRounds: maxRounds, Policy: policy,
 			PortalAlias: gate.portalAlias, Replay: c.cfg.RouteReplay, JSONSchema: planningLoopJSONSchema,

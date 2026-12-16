@@ -205,13 +205,14 @@ type pendingDispatch struct {
 }
 
 type pendingRound struct {
-	round     int
-	model     string
-	calls     []validatedCall
-	assistant ProviderAssistantReplay
-	outcomes  []roundOutcome
-	completed []bool
-	dispatch  []pendingDispatch
+	round            int
+	model            string
+	calls            []validatedCall
+	assistant        ProviderAssistantReplay
+	reasoningContent *string
+	outcomes         []roundOutcome
+	completed        []bool
+	dispatch         []pendingDispatch
 }
 
 type roundLimits struct {
@@ -285,6 +286,7 @@ type PlanningToolLoop struct {
 	transcript       string
 	priorRound       *ProviderToolRound
 	priorRoundNumber int
+	nativeTurns      []ProviderTurn
 	consumedIDs      map[string]struct{}
 	rounds           int
 	toolCallCount    int
@@ -297,9 +299,7 @@ type PlanningToolLoop struct {
 // NewPlanningToolLoop validates cfg and returns a grouped-round planning tool loop.
 func NewPlanningToolLoop(cfg PlanningLoopConfig, tok Tokenizer) (*PlanningToolLoop, error) {
 	switch cfg.Replay {
-	case ReplayGroupedRound:
-	case ReplayNativeConversation:
-		return nil, errReplayModeUnsupported
+	case ReplayGroupedRound, ReplayNativeConversation:
 	default:
 		return nil, errReplayModeUnsupported
 	}
@@ -375,10 +375,21 @@ func (l *PlanningToolLoop) NextRequest() (ProviderRoundRequest, error) {
 	l.rounds = round
 	l.phase = loopPhaseAwaitingResponse
 	isFinal := round == l.finalRound
-	req := ProviderRoundRequest{
-		Prompt: l.buildRoundPrompt(l.transcript, isFinal), CallIndex: l.callIndex,
-	}
+	req := ProviderRoundRequest{CallIndex: l.callIndex}
 	l.callIndex++
+	if l.cfg.MaxRounds > 1 && l.cfg.Replay == ReplayNativeConversation {
+		req.Prompt = l.basePrompt
+		req.NativeConversation = l.buildNativeConversation(isFinal)
+		if !isFinal {
+			req.Tools = slices.Clone(l.toolDefs)
+			req.ToolChoice = planningLoopToolChoiceAuto
+			req.DisableParallel = l.cfg.Policy.Mode == leaf.ToolsRoundModeOff
+		} else {
+			req.ToolChoice = planningLoopToolChoiceNone
+		}
+		return req, nil
+	}
+	req.Prompt = l.buildRoundPrompt(l.transcript, isFinal)
 	if l.cfg.MaxRounds > 1 {
 		req.Tools = slices.Clone(l.toolDefs)
 		if isFinal {
@@ -393,6 +404,22 @@ func (l *PlanningToolLoop) NextRequest() (ProviderRoundRequest, error) {
 		}
 	}
 	return req, nil
+}
+
+func (l *PlanningToolLoop) buildNativeConversation(isFinal bool) *NativeConversation {
+	instruction := leaf.PlanningToolsExploreRoundInstruction
+	if isFinal {
+		instruction = leaf.PlanningToolsFinalRoundInstruction
+	} else if len(l.nativeTurns) > 0 {
+		instruction = leaf.PlanningToolsContinueRoundInstruction
+	}
+	turns := make([]ProviderTurn, len(l.nativeTurns))
+	for index, turn := range l.nativeTurns {
+		turns[index] = cloneProviderTurn(turn)
+	}
+	return &NativeConversation{
+		InitialPrompt: l.basePrompt, Turns: turns, RoundInstruction: instruction,
+	}
 }
 
 func (l *PlanningToolLoop) buildRoundPrompt(transcript string, isFinal bool) string {
@@ -431,7 +458,12 @@ func (l *PlanningToolLoop) AcceptResponse(resp ProviderRoundResponse) (RoundStep
 	if len(resp.ToolCalls) == 0 {
 		return l.acceptEmptyRound(resp, round, events), nil
 	}
-	pending, err := l.admitRound(resp)
+	var pending *pendingRound
+	if l.cfg.Replay == ReplayNativeConversation {
+		pending, err = l.admitNativeRound(resp)
+	} else {
+		pending, err = l.admitRound(resp)
+	}
 	if err != nil {
 		l.fail()
 		return RoundStep{}, err
@@ -510,6 +542,20 @@ func (l *PlanningToolLoop) admitRound(resp ProviderRoundResponse) (*pendingRound
 		maxReplayBytes:   l.cfg.Policy.MaxReplayBytes,
 	}
 	return validateProviderRound(resp.ToolCalls, assistant, limits, l.consumedIDs)
+}
+
+func (l *PlanningToolLoop) admitNativeRound(resp ProviderRoundResponse) (*pendingRound, error) {
+	limits := roundLimits{
+		maxResponseCalls: l.cfg.Policy.MaxResponseCalls,
+		maxArgumentBytes: l.cfg.Policy.MaxArgumentBytes,
+		maxReplayBytes:   l.cfg.Policy.MaxReplayBytes,
+	}
+	pending, err := validateProviderRound(resp.ToolCalls, ProviderAssistantReplay{}, limits, l.consumedIDs)
+	if err != nil {
+		return nil, err
+	}
+	pending.reasoningContent = cloneStringPointer(resp.ReasoningContent)
+	return pending, nil
 }
 
 func buildAssistantReplay(resp ProviderRoundResponse) (ProviderAssistantReplay, error) {
@@ -855,6 +901,9 @@ func toolResultText(result ToolCallResult) string {
 }
 
 func (l *PlanningToolLoop) finishRound(pending *pendingRound) error {
+	if l.cfg.Replay == ReplayNativeConversation {
+		return l.finishNativeRound(pending)
+	}
 	limits := roundLimits{
 		maxResponseCalls: l.cfg.Policy.MaxResponseCalls,
 		maxArgumentBytes: l.cfg.Policy.MaxArgumentBytes,
@@ -865,6 +914,29 @@ func (l *PlanningToolLoop) finishRound(pending *pendingRound) error {
 		return err
 	}
 	l.recordRound(pending.round, round)
+	return nil
+}
+
+func (l *PlanningToolLoop) finishNativeRound(pending *pendingRound) error {
+	if len(pending.calls) == 0 {
+		return errors.New(planningLoopEmptyRoundBuildText)
+	}
+	for _, call := range pending.calls {
+		l.consumedIDs[call.id] = struct{}{}
+	}
+	lastIndex := len(pending.calls) - 1
+	if !pending.completed[lastIndex] {
+		return fmt.Errorf("missing outcome for tool call %s", pending.calls[lastIndex].id)
+	}
+	lastCall := pending.calls[lastIndex]
+	outcome := pending.outcomes[lastIndex]
+	l.nativeTurns = append(l.nativeTurns, ProviderTurn{
+		ToolUseID: lastCall.id, ToolName: lastCall.original.Name,
+		ToolInput:         cloneToolParams(lastCall.original.Input),
+		ToolResultContent: json.RawMessage(encodeJSONString(outcome.content)),
+		ToolResultIsError: outcome.isError,
+		ReasoningContent:  cloneStringPointer(pending.reasoningContent),
+	})
 	return nil
 }
 
@@ -988,6 +1060,15 @@ func cloneStringPointer(value *string) *string {
 func cloneProviderToolCall(call ProviderToolCall) ProviderToolCall {
 	call.Input = cloneToolParams(call.Input)
 	return call
+}
+
+func cloneProviderTurn(turn ProviderTurn) ProviderTurn {
+	turn.AssistantContent = cloneStringPointer(turn.AssistantContent)
+	turn.ToolInput = cloneToolParams(turn.ToolInput)
+	turn.ToolResultContent = cloneRawMessage(turn.ToolResultContent)
+	turn.ThoughtSignature = cloneStringPointer(turn.ThoughtSignature)
+	turn.ReasoningContent = cloneStringPointer(turn.ReasoningContent)
+	return turn
 }
 
 func cloneProviderToolRound(round ProviderToolRound) ProviderToolRound {

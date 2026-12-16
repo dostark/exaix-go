@@ -197,10 +197,8 @@
     {
       "key": "ContextBudgetExceeded",
       "value": "context.budget.exceeded",
-      "class": "move",
-      "reason": "The Stage 4 runtime port owns this event.",
-      "step": 0,
-      "target_phase": "stage-4-runtime"
+      "class": "keep",
+      "step": 7
     },
     {
       "key": "ContextFileLoadError",

@@ -87,6 +87,22 @@ type loopFixtureObservedRound struct {
 	Options loopFixtureOptions `json:"options"`
 }
 
+type loopFixtureNativeTurn struct {
+	ToolUseID         string          `json:"toolUseId"`
+	ToolName          string          `json:"toolName"`
+	ToolInput         json.RawMessage `json:"toolInput"`
+	ToolResultContent json.RawMessage `json:"toolResultContent"`
+	ToolResultIsError bool            `json:"toolResultIsError"`
+	ReasoningContent  *string         `json:"reasoningContent"`
+}
+
+type loopFixtureNativeConversation struct {
+	InitialPrompt    string                  `json:"initialPrompt"`
+	Turns            []loopFixtureNativeTurn `json:"turns"`
+	Rounds           json.RawMessage         `json:"rounds"`
+	RoundInstruction string                  `json:"roundInstruction"`
+}
+
 type loopFixtureResult struct {
 	Final            loopFixtureReply `json:"final"`
 	Rounds           int              `json:"rounds"`
@@ -181,6 +197,10 @@ func providerResponseFromFixture(t *testing.T, reply loopFixtureReply) ProviderR
 		resp.ToolCalls = append(resp.ToolCalls, ProviderToolCall{
 			ID: call.ID, Name: call.Name, Input: toolParamsFromFixture(t, call.Input),
 		})
+		if resp.ReasoningContent == nil && call.ReasoningContent != nil {
+			reasoning := *call.ReasoningContent
+			resp.ReasoningContent = &reasoning
+		}
 	}
 	return resp
 }
@@ -205,7 +225,7 @@ func referencePolicy(executionCap int) ToolsRoundPolicy {
 	}
 }
 
-func referenceLoopConfig(executionCap, maxRounds int, jsonSchema bool) PlanningLoopConfig {
+func referenceLoopConfigReplay(executionCap, maxRounds int, jsonSchema bool, replay ReplayMode) PlanningLoopConfig {
 	ported := []string{
 		string(leaf.ToolReadFile),
 		string(leaf.ToolListDirectory),
@@ -220,14 +240,22 @@ func referenceLoopConfig(executionCap, maxRounds int, jsonSchema bool) PlanningL
 		MaxRounds:   maxRounds,
 		Policy:      referencePolicy(executionCap),
 		PortalAlias: "docs",
-		Replay:      ReplayGroupedRound,
+		Replay:      replay,
 		JSONSchema:  jsonSchema,
 	}
 }
 
-func newReferenceTestLoop(t *testing.T, executionCap, maxRounds int, jsonSchema bool) *PlanningToolLoop {
+func newReferenceTestLoop(t *testing.T, maxRounds int, jsonSchema bool) *PlanningToolLoop {
 	t.Helper()
-	loop, err := NewPlanningToolLoop(referenceLoopConfig(executionCap, maxRounds, jsonSchema), fixtureTokenizer{})
+	return newReferenceTestLoopReplay(t, 3, maxRounds, jsonSchema, ReplayGroupedRound)
+}
+
+func newReferenceTestLoopReplay(
+	t *testing.T, executionCap, maxRounds int, jsonSchema bool, replay ReplayMode,
+) *PlanningToolLoop {
+	t.Helper()
+	cfg := referenceLoopConfigReplay(executionCap, maxRounds, jsonSchema, replay)
+	loop, err := NewPlanningToolLoop(cfg, fixtureTokenizer{})
 	if err != nil {
 		t.Fatalf("NewPlanningToolLoop: %v", err)
 	}
@@ -374,10 +402,62 @@ func assertObservedRoundMatches(t *testing.T, index int, req ProviderRoundReques
 		t.Fatalf("round %d disable parallel = %t, want %t",
 			index, req.DisableParallel, expected.Options.ToolChoice.DisableParallelToolUse)
 	}
+	if len(expected.Options.NativeConversation) > 0 {
+		if req.NativeConversation == nil {
+			t.Fatalf("round %d native mode carried no native conversation", index)
+		}
+		assertNativeConversationMatches(t, index, req.NativeConversation, expected.Options.NativeConversation)
+		if req.PriorRound != nil {
+			t.Fatalf("round %d native mode carried a prior round", index)
+		}
+		return
+	}
 	if req.NativeConversation != nil {
 		t.Fatalf("round %d grouped mode carried a native conversation", index)
 	}
 	assertPriorRoundMatches(t, req.PriorRound, expected.Options.PriorRound)
+}
+
+func assertNativeConversationMatches(
+	t *testing.T, index int, got *NativeConversation, raw json.RawMessage,
+) {
+	t.Helper()
+	var want loopFixtureNativeConversation
+	if err := json.Unmarshal(raw, &want); err != nil {
+		t.Fatalf("decode native conversation: %v", err)
+	}
+	if got.InitialPrompt != want.InitialPrompt {
+		t.Fatalf("round %d initial prompt = %q, want %q", index, got.InitialPrompt, want.InitialPrompt)
+	}
+	if len(want.Rounds) > 0 && string(want.Rounds) != "null" {
+		t.Fatalf("round %d expected rounds in native conversation, not ported", index)
+	}
+	if len(got.Rounds) != 0 {
+		t.Fatalf("round %d carried %d rounds", index, len(got.Rounds))
+	}
+	if len(got.Turns) != len(want.Turns) {
+		t.Fatalf("round %d native turns = %d, want %d", index, len(got.Turns), len(want.Turns))
+	}
+	for turnIndex, wantTurn := range want.Turns {
+		gotTurn := got.Turns[turnIndex]
+		if gotTurn.ToolUseID != wantTurn.ToolUseID || gotTurn.ToolName != wantTurn.ToolName ||
+			gotTurn.ToolResultIsError != wantTurn.ToolResultIsError ||
+			!pointerStringsEqual(gotTurn.ReasoningContent, wantTurn.ReasoningContent) {
+			t.Fatalf("round %d turn %d = %+v, want %+v", index, turnIndex, gotTurn, wantTurn)
+		}
+		if gotTurn.AssistantContent != nil {
+			t.Fatalf("round %d turn %d carried assistant content", index, turnIndex)
+		}
+		encodedInput, err := json.Marshal(gotTurn.ToolInput)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertJSONBytesEqual(t, "native turn input", encodedInput, wantTurn.ToolInput)
+		assertJSONBytesEqual(t, "native turn result", gotTurn.ToolResultContent, wantTurn.ToolResultContent)
+	}
+	if got.RoundInstruction != want.RoundInstruction {
+		t.Fatalf("round %d round instruction = %q, want %q", index, got.RoundInstruction, want.RoundInstruction)
+	}
 }
 
 func assertJournalRowsMatch(
@@ -472,6 +552,8 @@ func expectedDispatchCount(id string) int {
 		return 2
 	case "mock_empty_final_and_refusal":
 		return 1
+	case "openai_chat_native_conversation_two_rounds":
+		return 1
 	default:
 		return 0
 	}
@@ -507,8 +589,17 @@ func assertFixtureResult(
 
 func runFixtureScenario(t *testing.T, scenario loopFixtureScenario) {
 	t.Helper()
+	replay := ReplayGroupedRound
+	if scenario.ProviderID == string(leaf.ProviderOpenAIChat) {
+		replay = ReplayNativeConversation
+	}
+	runFixtureScenarioWithReplay(t, scenario, replay)
+}
+
+func runFixtureScenarioWithReplay(t *testing.T, scenario loopFixtureScenario, replay ReplayMode) {
+	t.Helper()
 	jsonSchema := len(scenario.BaseOptions.JSONSchema) > 0
-	loop := newReferenceTestLoop(t, scenario.MaxToolCallsPerRound, scenario.MaxRounds, jsonSchema)
+	loop := newReferenceTestLoopReplay(t, scenario.MaxToolCallsPerRound, scenario.MaxRounds, jsonSchema, replay)
 	outcome := driveScriptedLoop(t, loop, scenario.ScriptedReplies)
 	if want := expectedDispatchCount(scenario.ID); outcome.dispatches != want {
 		t.Fatalf("dispatched %d calls, want %d", outcome.dispatches, want)
@@ -535,18 +626,67 @@ func TestGroupedRoundLoopMatchesReference(t *testing.T) {
 	if mockScenarios == 0 || nativeScenarios == 0 {
 		t.Fatalf("fixture scenario split: mock=%d native=%d", mockScenarios, nativeScenarios)
 	}
-	t.Run("native conversation mode stays unsupported until Step 7", func(t *testing.T) {
-		cfg := referenceLoopConfig(3, 3, false)
-		cfg.Replay = ReplayNativeConversation
-		_, err := NewPlanningToolLoop(cfg, fixtureTokenizer{})
-		if err == nil || !strings.Contains(err.Error(), "replay mode") {
-			t.Fatalf("native mode error = %v", err)
+}
+
+//nolint:gocyclo // The native loop test checks the recorded scenario and final/continue round shapes.
+func TestNativeConversationLoopMatchesReference(t *testing.T) {
+	fixture := loadPlanningLoopReferenceFixture(t)
+	ran := 0
+	for _, scenario := range fixture.Scenarios {
+		if scenario.ProviderID != string(leaf.ProviderOpenAIChat) {
+			continue
+		}
+		ran++
+		t.Run(scenario.ID, func(t *testing.T) {
+			runFixtureScenarioWithReplay(t, scenario, ReplayNativeConversation)
+		})
+	}
+	if ran == 0 {
+		t.Fatal("no native-conversation scenario recorded")
+	}
+	t.Run("final round drops tools and uses the final instruction", func(t *testing.T) {
+		loop := newReferenceTestLoopReplay(t, 3, 2, true, ReplayNativeConversation)
+		first := nextRequestOrFatal(t, loop)
+		if first.NativeConversation == nil || len(first.NativeConversation.Turns) != 0 ||
+			first.NativeConversation.RoundInstruction != leaf.PlanningToolsExploreRoundInstruction ||
+			len(first.Tools) != 4 || first.ToolChoice != "auto" {
+			t.Fatalf("round 1 request = %+v", first)
+		}
+		step := acceptResponseOrFatal(t, loop, ProviderRoundResponse{
+			Model: "deepseek-chat", ToolCalls: []ProviderToolCall{readFileCall(t, "native-1")},
+		})
+		if len(step.Dispatch) != 1 {
+			t.Fatalf("round 1 dispatch = %d", len(step.Dispatch))
+		}
+		acceptResultsOrFatal(t, loop, fixtureDispatchResults(t, step.Dispatch))
+		second := nextRequestOrFatal(t, loop)
+		if second.Prompt != first.Prompt ||
+			second.NativeConversation == nil ||
+			second.NativeConversation.InitialPrompt != first.Prompt ||
+			second.NativeConversation.RoundInstruction != leaf.PlanningToolsFinalRoundInstruction ||
+			len(second.NativeConversation.Turns) != 1 ||
+			len(second.Tools) != 0 || second.ToolChoice != "none" || second.DisableParallel {
+			t.Fatalf("final request = %+v", second)
+		}
+	})
+	t.Run("continue instruction after prior turns", func(t *testing.T) {
+		loop := newReferenceTestLoopReplay(t, 3, 3, true, ReplayNativeConversation)
+		first := nextRequestOrFatal(t, loop)
+		step := acceptResponseOrFatal(t, loop, ProviderRoundResponse{
+			Model: "deepseek-chat", ToolCalls: []ProviderToolCall{readFileCall(t, "native-1")},
+		})
+		acceptResultsOrFatal(t, loop, fixtureDispatchResults(t, step.Dispatch))
+		second := nextRequestOrFatal(t, loop)
+		if second.NativeConversation == nil ||
+			second.NativeConversation.RoundInstruction != leaf.PlanningToolsContinueRoundInstruction ||
+			second.Prompt != first.Prompt || len(second.Tools) != 4 {
+			t.Fatalf("continue request = %+v", second)
 		}
 	})
 }
 
 func TestLoopNeverDispatchesOnFinalRound(t *testing.T) {
-	loop := newReferenceTestLoop(t, 3, 2, false)
+	loop := newReferenceTestLoop(t, 2, false)
 	_ = nextRequestOrFatal(t, loop)
 	first := ProviderRoundResponse{
 		Model: "gpt-5.2-pro", PromptTokens: 10, CompletionTokens: 5,
@@ -593,7 +733,7 @@ func TestLoopRefusesReusedCallIDs(t *testing.T) {
 
 func checkReusedAcrossRounds(t *testing.T) {
 	t.Helper()
-	loop := newReferenceTestLoop(t, 3, 3, false)
+	loop := newReferenceTestLoop(t, 3, false)
 	_ = nextRequestOrFatal(t, loop)
 	step := acceptResponseOrFatal(t, loop, ProviderRoundResponse{
 		Model: "gpt-5.2-pro", ToolCalls: []ProviderToolCall{readFileCall(t, "dup")},
@@ -613,7 +753,7 @@ func checkReusedAcrossRounds(t *testing.T) {
 
 func checkDuplicateIDWithinRound(t *testing.T) {
 	t.Helper()
-	loop := newReferenceTestLoop(t, 3, 3, false)
+	loop := newReferenceTestLoop(t, 3, false)
 	_ = nextRequestOrFatal(t, loop)
 	_, acceptErr := loop.AcceptResponse(ProviderRoundResponse{
 		Model: "gpt-5.2-pro",
@@ -633,7 +773,7 @@ func TestLoopForcesFinalRoundUnderJSONSchema(t *testing.T) {
 
 func checkJSONSchemaForcesFinalRound(t *testing.T) {
 	t.Helper()
-	loop := newReferenceTestLoop(t, 3, 3, true)
+	loop := newReferenceTestLoop(t, 3, true)
 	firstReq := nextRequestOrFatal(t, loop)
 	if !strings.Contains(firstReq.Prompt, leaf.PlanningToolsExploreRoundInstruction) {
 		t.Fatalf("first prompt lacks the explore instruction: %q", firstReq.Prompt)
@@ -665,7 +805,7 @@ func checkJSONSchemaForcesFinalRound(t *testing.T) {
 
 func checkEmptyToolRoundEndsWithoutSchema(t *testing.T) {
 	t.Helper()
-	loop := newReferenceTestLoop(t, 3, 3, false)
+	loop := newReferenceTestLoop(t, 3, false)
 	_ = nextRequestOrFatal(t, loop)
 	step := acceptResponseOrFatal(t, loop, ProviderRoundResponse{Model: "gpt-5.2-pro", Content: "Draft"})
 	if !step.Done || step.StopReason != leaf.PlanningToolLoopStopReasonNoToolCalls {
@@ -674,7 +814,7 @@ func checkEmptyToolRoundEndsWithoutSchema(t *testing.T) {
 }
 
 func TestLoopRefusesInvalidArguments(t *testing.T) {
-	loop := newReferenceTestLoop(t, 3, 3, false)
+	loop := newReferenceTestLoop(t, 3, false)
 	_ = nextRequestOrFatal(t, loop)
 	valid := readFileCall(t, "valid")
 	valid.RawArguments = `{"path":"src/alpha.ts"}`
@@ -705,7 +845,7 @@ func TestLoopRefusesInvalidArguments(t *testing.T) {
 }
 
 func TestLoopExecutesDuplicateCallsSeparately(t *testing.T) {
-	loop := newReferenceTestLoop(t, 3, 3, false)
+	loop := newReferenceTestLoop(t, 3, false)
 	_ = nextRequestOrFatal(t, loop)
 	step := acceptResponseOrFatal(t, loop, ProviderRoundResponse{
 		Model: "gpt-5.2-pro", PromptTokens: 40, CompletionTokens: 16,

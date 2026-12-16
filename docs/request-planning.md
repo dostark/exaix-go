@@ -109,9 +109,9 @@ tools_enabled = true
 max_tool_rounds = 2
 ```
 
-Use a route that supports tool rounds. In this release the mock route replays a recorded round
-fixture with `toolCalls`; later steps add the `openai-chat` route. Start the daemon, activate the
-portal, then submit a portal request:
+Use a route that supports tool rounds. The mock route replays a recorded grouped-round fixture
+with `toolCalls`; the `openai-chat` route uses native-conversation tool rounds. Start the daemon,
+activate the portal, then submit a portal request:
 
 ```bash
 exactl portal activate docs --config exaix.toml
@@ -132,6 +132,137 @@ exactl log list --db .exa/journal.db --filter dynamic_tool_call -o json
 The planner trace also records `planning.tools.unported` with the granted catalog tools that were
 withheld, and `planning.tools.completed` with the final `rounds`, `toolCalls`, `stopReason`,
 `promptTokens` and `completionTokens` when the loop ends.
+
+### Provider capabilities for tool rounds
+
+Planning tool rounds replay in one of two provider modes:
+
+- **Grouped rounds** (the mock route): the next request carries `priorRound` with the whole
+  latest completed round, its assistant message and every tool result entry.
+- **Native conversation** (the `openai-chat` route): the next request carries `nativeConversation`
+  with the immutable `initialPrompt`, the completed rounds or turns as assistant and tool message
+  pairs, and a `roundInstruction` for the explore, continue or final round. The prompt itself
+  stays frozen across rounds. A mismatched initial prompt, a blank or repeated replayed call id,
+  and a snapshot that carries both rounds and legacy turns are refused before any send.
+
+The `openai-chat` projection sends the offered tool definitions, `tool_choice` (`auto` or `none`),
+`parallel_tool_calls: false` when parallel calls are disabled, and the replay messages. The
+`deepseek` profile omits `parallel_tool_calls`. An `openai` profile with tools, or a reasoning
+model with tools, sends `reasoning_effort: "none"`.
+
+The recorded DeepSeek first-round request body:
+
+```json
+{
+  "model": "deepseek-chat",
+  "messages": [
+    {
+      "role": "user",
+      "content": "Plan alpha."
+    }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "read_file",
+        "description": "Return the full text content of a file at the given path. Use when you need to read or analyze file contents; for searching within files use search_text; for finding files by pattern use search_files. Returns file text as a string in data.content.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Path to the file to read"
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "list_directory",
+        "description": "List files and directories at the given path. Use when you need to explore a directory or verify a file exists; for pattern-matching files use search_files. Returns data.entries as an array of { name, isDirectory } objects.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Path to the directory to list (optional, defaults to the workspace root)"
+            }
+          },
+          "required": []
+        }
+      }
+    }
+  ],
+  "tool_choice": "auto"
+}
+```
+
+The recorded OpenAI first-round request body with parallel calls disabled:
+
+```json
+{
+  "model": "gpt-5.2-pro",
+  "messages": [
+    {
+      "role": "user",
+      "content": "Plan alpha."
+    }
+  ],
+  "reasoning_effort": "none",
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "read_file",
+        "description": "Return the full text content of a file at the given path. Use when you need to read or analyze file contents; for searching within files use search_text; for finding files by pattern use search_files. Returns file text as a string in data.content.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Path to the file to read"
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "list_directory",
+        "description": "List files and directories at the given path. Use when you need to explore a directory or verify a file exists; for pattern-matching files use search_files. Returns data.entries as an array of { name, isDirectory } objects.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Path to the directory to list (optional, defaults to the workspace root)"
+            }
+          },
+          "required": []
+        }
+      }
+    }
+  ],
+  "tool_choice": "auto",
+  "parallel_tool_calls": false
+}
+```
+
+Before a native-conversation round is sent, the daemon measures its input with the compatible
+input measurement and the run's prompt budget. A round over budget is refused before any send.
+The trace records `context.budget.exceeded` and `planning.tools.aborted` with
+`error: "context_budget_exceeded"`, and the run fails with `context_budget_exceeded` without a
+paid-budget escalation.
 
 ## Planning read tools
 
