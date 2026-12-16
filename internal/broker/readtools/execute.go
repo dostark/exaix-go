@@ -61,6 +61,10 @@ func Execute(ctx context.Context, fsys FS, call l0.ProviderToolCall, limits Limi
 		return executeReadFile(ctx, fsys, call, limits.MaxResultBytes)
 	case string(leaf.ToolListDirectory):
 		return executeListDirectory(ctx, fsys, call, limits.MaxResultBytes)
+	case string(leaf.ToolSearchFiles):
+		return executeSearchFiles(ctx, fsys, call, limits)
+	case string(leaf.ToolGrepSearch):
+		return executeSearchText(ctx, fsys, call, limits)
 	default:
 		return failure(call.ID, fmt.Sprintf(unknownToolFormat, call.Name))
 	}

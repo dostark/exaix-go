@@ -27,7 +27,7 @@ func toolsSliceConfig(target, image string, toolsEnabled bool) string {
 	return config + fmt.Sprintf("tools_enabled = %t\n", toolsEnabled)
 }
 
-func writeToolsSliceFixture(t *testing.T, root string) {
+func writeToolsSliceFixtureCalls(t *testing.T, root string, calls []map[string]any) {
 	t.Helper()
 	dir := filepath.Join(root, mockFixturesDir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -41,9 +41,7 @@ func writeToolsSliceFixture(t *testing.T, root string) {
 		"model":         "mock:test",
 		"tokens":        map[string]any{"input": 10, "output": 5},
 		"recordedAt":    "2026-12-16T00:00:00.000Z",
-		"toolCalls": []map[string]any{{
-			"id": "call_1", "name": "read_file", "input": map[string]any{"path": "README.md"},
-		}},
+		"toolCalls":     calls,
 	}
 	encoded, err := json.Marshal(fixture)
 	if err != nil {
@@ -56,15 +54,32 @@ func writeToolsSliceFixture(t *testing.T, root string) {
 
 func startToolsSliceDaemon(t *testing.T, toolsEnabled bool) planDaemon {
 	t.Helper()
+	return startToolsSliceDaemonWith(t, toolsEnabled, map[string]string{
+		"README.md": "alpha\n",
+	}, []map[string]any{{
+		"id": "call_1", "name": "read_file", "input": map[string]any{"path": "README.md"},
+	}})
+}
+
+func startToolsSliceDaemonWith(
+	t *testing.T, toolsEnabled bool, files map[string]string, calls []map[string]any,
+) planDaemon {
+	t.Helper()
 	root := shortTempDir(t)
 	target := filepath.Join(root, "portal-target")
 	if err := os.Mkdir(target, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(target, "README.md"), []byte("alpha\n"), 0o600); err != nil {
-		t.Fatal(err)
+	for name, content := range files {
+		full := filepath.Join(target, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	writeToolsSliceFixture(t, root)
+	writeToolsSliceFixtureCalls(t, root, calls)
 	return startActivatedPortalDaemon(t, root, toolsSliceConfig(target, planTestImage, toolsEnabled))
 }
 
@@ -197,6 +212,63 @@ func TestPlanningToolsDisabledKeepsSingleCall(t *testing.T) {
 	}
 	if starts != 1 {
 		t.Fatalf("planning calls = %d, want one single call", starts)
+	}
+	digest := stateDigest(t, d, toolsSliceTraceID)
+	stored := readPlanObject(t, d, toolsSliceTraceID, digest)
+	if _, err := schemas.DecodePlan(stored, schemas.DefaultLimits()); err != nil {
+		t.Fatalf("stored plan does not decode: %v", err)
+	}
+}
+
+func TestPlanningToolsSliceSearchThenRead(t *testing.T) {
+	t.Setenv("EXA_LLM_PROVIDER", string(leaf.ProviderMock))
+	calls := []map[string]any{
+		{"id": "call_search", "name": "search_text", "input": map[string]any{"pattern": "alpha", "path": "."}},
+		{"id": "call_read", "name": "read_file", "input": map[string]any{"path": "src/alpha.ts"}},
+	}
+	d := startToolsSliceDaemonWith(t, true, map[string]string{
+		"README.md":    "alpha\n",
+		"src/alpha.ts": "export const alpha = 1;\n",
+	}, calls)
+	defer d.stop()
+	createToolsSliceRequest(t, d)
+	rows := traceRows(t, d, toolsSliceTraceID)
+	var tools []string
+	var summaries []string
+	for _, row := range rows {
+		if row.ActionType != "dynamic_tool_call" {
+			continue
+		}
+		var payload struct {
+			Tool          string `json:"tool"`
+			ResultSummary string `json:"resultSummary"`
+		}
+		if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
+			t.Fatal(err)
+		}
+		tools = append(tools, payload.Tool)
+		summaries = append(summaries, payload.ResultSummary)
+	}
+	if len(tools) != 2 || tools[0] != "search_text" || tools[1] != "read_file" {
+		t.Fatalf("dynamic tools = %v, want search_text then read_file", tools)
+	}
+	if !strings.Contains(summaries[0], "src/alpha.ts") {
+		t.Fatalf("search result summary = %q, want returned path", summaries[0])
+	}
+	if !strings.Contains(summaries[1], "export const alpha = 1;") {
+		t.Fatalf("read result summary = %q, want searched file content", summaries[1])
+	}
+	seen := map[string]bool{}
+	for _, row := range rows {
+		seen[row.ActionType] = true
+	}
+	for _, want := range []string{
+		"broker.portal.tools.allowed", "broker.portal.tools.completed",
+		daemon.EventPlanningToolLoopCompleted, daemon.EventRequestPlanned,
+	} {
+		if !seen[want] {
+			t.Fatalf("trace lacks %s: %v", want, seen)
+		}
 	}
 	digest := stateDigest(t, d, toolsSliceTraceID)
 	stored := readPlanObject(t, d, toolsSliceTraceID, digest)

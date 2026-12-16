@@ -4,7 +4,9 @@
     "yaml": "@std/yaml@1.2.0",
     "toml": "@std/toml@1.0.11",
     "go_yaml": "github.com/goccy/go-yaml v1.19.2",
-    "go_toml": "github.com/pelletier/go-toml/v2 v2.4.3"
+    "go_toml": "github.com/pelletier/go-toml/v2 v2.4.3",
+    "glob": "@std/fs@1.0.24",
+    "regex": "grep (GNU grep) 3.11"
   },
   "cases": [
     {
@@ -190,6 +192,120 @@
       "input": "b = 1",
       "path": ["a"],
       "expected": {"kind": "absent"}
+    },
+    {
+      "parser": "glob",
+      "id": "glob-star",
+      "input": "src/*.ts",
+      "candidates": ["node_modules/pkg/ignored.ts", "src/alpha.ts", "src/beta.js", "src/nested/gamma.ts"],
+      "expected": {"kind": "list", "value": ["src/alpha.ts"]}
+    },
+    {
+      "parser": "glob",
+      "id": "glob-question",
+      "input": "src/?????.ts",
+      "candidates": ["node_modules/pkg/ignored.ts", "src/alpha.ts", "src/beta.js", "src/nested/gamma.ts"],
+      "expected": {"kind": "list", "value": ["src/alpha.ts"]}
+    },
+    {
+      "parser": "glob",
+      "id": "glob-class-brace",
+      "input": "src/[ab]*.{ts,js}",
+      "candidates": ["node_modules/pkg/ignored.ts", "src/alpha.ts", "src/beta.js", "src/nested/gamma.ts"],
+      "expected": {"kind": "list", "value": ["src/alpha.ts", "src/beta.js"]}
+    },
+    {
+      "parser": "glob",
+      "id": "glob-doublestar",
+      "input": "**/*.ts",
+      "candidates": ["node_modules/pkg/ignored.ts", "src/alpha.ts", "src/beta.js", "src/nested/gamma.ts"],
+      "expected": {"kind": "list", "value": ["node_modules/pkg/ignored.ts", "src/alpha.ts", "src/nested/gamma.ts"]}
+    },
+    {
+      "parser": "glob",
+      "id": "glob-brace",
+      "input": "src/{alpha.ts,beta.js}",
+      "candidates": ["node_modules/pkg/ignored.ts", "src/alpha.ts", "src/beta.js", "src/nested/gamma.ts"],
+      "expected": {"kind": "list", "value": ["src/alpha.ts", "src/beta.js"]}
+    },
+    {
+      "parser": "glob",
+      "id": "glob-nested-brace",
+      "input": "src/{alpha.ts,{beta.js,nested/gamma.ts}}",
+      "candidates": ["node_modules/pkg/ignored.ts", "src/alpha.ts", "src/beta.js", "src/nested/gamma.ts"],
+      "expected": {"kind": "error", "error": "unsupported glob syntax"},
+      "d28": true,
+      "reference": {"kind": "list", "value": []}
+    },
+    {
+      "parser": "glob",
+      "id": "glob-extended-at",
+      "input": "src/@(alpha|beta).ts",
+      "candidates": ["node_modules/pkg/ignored.ts", "src/alpha.ts", "src/beta.js", "src/nested/gamma.ts"],
+      "expected": {"kind": "error", "error": "unsupported glob syntax"},
+      "d28": true,
+      "reference": {"kind": "list", "value": ["src/alpha.ts"]}
+    },
+    {
+      "parser": "glob",
+      "id": "glob-extended-bang",
+      "input": "src/!(beta).ts",
+      "candidates": ["node_modules/pkg/ignored.ts", "src/alpha.ts", "src/beta.js", "src/nested/gamma.ts"],
+      "expected": {"kind": "error", "error": "unsupported glob syntax"},
+      "d28": true,
+      "reference": {"kind": "list", "value": ["src/alpha.ts"]}
+    },
+    {
+      "parser": "glob",
+      "id": "glob-extended-plus",
+      "input": "src/+(alpha).ts",
+      "candidates": ["node_modules/pkg/ignored.ts", "src/alpha.ts", "src/beta.js", "src/nested/gamma.ts"],
+      "expected": {"kind": "error", "error": "unsupported glob syntax"},
+      "d28": true,
+      "reference": {"kind": "list", "value": ["src/alpha.ts"]}
+    },
+    {
+      "parser": "glob",
+      "id": "glob-extended-star",
+      "input": "src/*(alpha).ts",
+      "candidates": ["node_modules/pkg/ignored.ts", "src/alpha.ts", "src/beta.js", "src/nested/gamma.ts"],
+      "expected": {"kind": "error", "error": "unsupported glob syntax"},
+      "d28": true,
+      "reference": {"kind": "list", "value": ["src/alpha.ts"]}
+    },
+    {
+      "parser": "glob",
+      "id": "glob-extended-question",
+      "input": "src/?(alpha).ts",
+      "candidates": ["node_modules/pkg/ignored.ts", "src/alpha.ts", "src/beta.js", "src/nested/gamma.ts"],
+      "expected": {"kind": "error", "error": "unsupported glob syntax"},
+      "d28": true,
+      "reference": {"kind": "list", "value": ["src/alpha.ts"]}
+    },
+    {
+      "parser": "regex",
+      "id": "regex-literal",
+      "input": "alpha",
+      "target": "export const alpha = 1;",
+      "expected": {"kind": "bool", "value": true},
+      "reference": {"kind": "bool", "value": true}
+    },
+    {
+      "parser": "regex",
+      "id": "regex-bre-group",
+      "input": "\\(alpha\\|beta\\)",
+      "target": "export const alpha = 1;",
+      "expected": {"kind": "bool", "value": false},
+      "d28": true,
+      "reference": {"kind": "bool", "value": true}
+    },
+    {
+      "parser": "regex",
+      "id": "regex-invalid",
+      "input": "[unclosed",
+      "expected": {"kind": "error", "error": "syntax"},
+      "d28": true,
+      "reference": {"kind": "error", "value": "GNU grep: Unmatched ["}
     }
   ]
 }

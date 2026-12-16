@@ -105,3 +105,36 @@ func TestD28NeedsReference(t *testing.T) {
 		t.Fatal("D28 case without reference accepted")
 	}
 }
+
+func TestGlobAndRegexDivergenceCases(t *testing.T) {
+	doc := committed(t)
+	counts := map[string]int{}
+	divergent := map[string]bool{}
+	for _, item := range doc.Cases {
+		counts[item.Parser]++
+		if item.D28 {
+			divergent[item.ID] = true
+		}
+	}
+	if counts["glob"] < 10 || counts["regex"] < 3 {
+		t.Fatalf("glob/regex cases = %v, want complete dialect coverage", counts)
+	}
+	for _, id := range []string{
+		"glob-nested-brace", "glob-extended-at", "glob-extended-bang", "glob-extended-plus",
+		"glob-extended-star", "glob-extended-question", "regex-bre-group", "regex-invalid",
+	} {
+		if !divergent[id] {
+			t.Fatalf("case %s is not recorded as a divergence", id)
+		}
+	}
+	// Replay only the glob and regex cases through the same runner.
+	filtered := document{SchemaVersion: doc.SchemaVersion, Cases: make([]testCase, 0)}
+	for _, item := range doc.Cases {
+		if item.Parser == "glob" || item.Parser == "regex" {
+			filtered.Cases = append(filtered.Cases, item)
+		}
+	}
+	if err := run(filtered); err != nil {
+		t.Fatal(err)
+	}
+}

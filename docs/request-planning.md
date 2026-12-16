@@ -135,12 +135,44 @@ withheld, and `planning.tools.completed` with the final `rounds`, `toolCalls`, `
 
 ## Planning read tools
 
-Planning rounds offer two file and directory read tools over the request portal: `read_file` and `list_directory`.
+Planning rounds offer four read-only tools over the request portal: `read_file`,
+`list_directory`, `search_files` and `search_text`.
 
 - `read_file` takes `path` and returns `data.content` as text. Invalid UTF-8 bytes become U+FFFD.
 - `list_directory` takes an optional `path` (the portal root by default) and returns `data.entries` sorted by name as `{ "name", "isDirectory" }` objects.
+- `search_files` takes `pattern` and an optional `path` (the portal root by default). It returns
+  `data.files` with the matching regular files as portal-relative paths in sorted order. The glob
+  dialect supports `*`, `?`, `[...]`, `**` and one level of `{a,b}` alternatives. Extended globs
+  (`@(`, `!(`, `+(`, `*(`, `?(`, `)`) and nested braces are refused with `unsupported glob syntax`.
+  One walk visits at most 20,000 entries and descends at most 32 directories. A result that exceeds
+  `tools.max_round_replay_bytes` or the broker result cap is truncated to fit.
+- `search_text` takes `pattern` and `path`, plus an optional `case_sensitive` flag (default
+  `true`). The pattern is Go RE2; an invalid pattern is refused with `invalid search pattern`.
+  Directories in `tools.grep_search.exclude_dirs` are skipped, a file that contains a NUL byte is
+  skipped, and each file scan reads at most 8 MiB. The result is a JSON array of
+  `{ "file", "line", "content" }` objects in sorted file and line order, up to
+  `tools.grep_search.max_results` matches and the broker result cap. The `file` is portal-relative
+  and the content is trimmed. A search call has the five second call deadline and returns
+  `deadline_exceeded` when it expires.
 
-Paths are relative to the portal root. A path may start with `@<alias>/` for the request portal; the prefix is removed before the broker runs the call. Another alias, an absolute path and a `..` segment are refused before any broker read with `Access denied: path is outside the request portal`.
+Paths are relative to the portal root. A path may start with `@<alias>/` for the request portal; the prefix is removed before the broker runs the call. Another alias, an absolute path and a `..` segment are refused before any broker read with `Access denied: path is outside the request portal`. An absolute search pattern or a `..` path segment is refused with `Access denied: path is outside allowed roots`.
+
+A search result uses portal-relative paths so the next round can pass a returned path back to
+`read_file`:
+
+```json
+{"files":["node_modules/pkg/ignored.ts","src/alpha.ts","src/nested/gamma.ts"]}
+```
+
+```json
+[{"file":"docs/readme.md","line":2,"content":"alpha beta"}]
+```
+
+A search refusal returns `{ "success": false, "error": "..." }`:
+
+```json
+{"success":false,"error":"invalid search pattern"}
+```
 
 The broker runs each call under the run-bound grant and one activation lease. It refuses symlinks, special files, hard links, mount crossings and invalid paths with `Access denied: path is outside allowed roots`. A missing entry returns `File: <path> not found` or `Directory: <path> not found`. Each result is capped to the configured result byte limit, and a call over its five second deadline returns `deadline_exceeded`.
 

@@ -8,15 +8,19 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/dostark/exaix-go/internal/broker/readtools"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 const (
-	exitFailure = 1
-	schema      = 1
+	exitFailure     = 1
+	schema          = 1
+	parserErrorKind = "error"
 )
 
 type expected struct {
@@ -31,13 +35,15 @@ type reference struct {
 }
 
 type testCase struct {
-	Parser    string    `json:"parser"`
-	ID        string    `json:"id"`
-	Input     string    `json:"input"`
-	Path      []string  `json:"path"`
-	Expected  expected  `json:"expected"`
-	D28       bool      `json:"d28"`
-	Reference reference `json:"reference"`
+	Parser     string    `json:"parser"`
+	ID         string    `json:"id"`
+	Input      string    `json:"input"`
+	Path       []string  `json:"path"`
+	Candidates []string  `json:"candidates"`
+	Target     string    `json:"target"`
+	Expected   expected  `json:"expected"`
+	D28        bool      `json:"d28"`
+	Reference  reference `json:"reference"`
 }
 
 type document struct {
@@ -88,21 +94,95 @@ func run(cases document) error {
 		if item.D28 && item.Reference.Kind == "" {
 			return fmt.Errorf("%s: D28 case has no reference outcome", item.ID)
 		}
-		actual, err := parseCase(item)
-		if err != nil {
-			if item.Expected.Kind == "error" && item.Expected.Error == "syntax" && isSyntaxError(err) {
-				continue
+		switch item.Parser {
+		case "glob":
+			if err := runGlobCase(item); err != nil {
+				return fmt.Errorf("%s: %w", item.ID, err)
 			}
-			return fmt.Errorf("%s: %w", item.ID, err)
-		}
-		if item.Expected.Kind == "error" {
-			return fmt.Errorf("%s: expected a %s error", item.ID, item.Expected.Error)
-		}
-		if err := compare(item.Expected, actual); err != nil {
-			return fmt.Errorf("%s: %w", item.ID, err)
+		case "regex":
+			if err := runRegexCase(item); err != nil {
+				return fmt.Errorf("%s: %w", item.ID, err)
+			}
+		default:
+			if err := runDataCase(item); err != nil {
+				return fmt.Errorf("%s: %w", item.ID, err)
+			}
 		}
 	}
 	return nil
+}
+
+func runGlobCase(item testCase) error {
+	matches := make([]string, 0)
+	for _, candidate := range item.Candidates {
+		matched, err := readtools.MatchGlob(item.Input, candidate)
+		if err != nil {
+			if item.Expected.Kind == parserErrorKind {
+				if err.Error() != item.Expected.Error {
+					return fmt.Errorf("error %q != %q", err.Error(), item.Expected.Error)
+				}
+				return nil
+			}
+			return err
+		}
+		if matched {
+			matches = append(matches, candidate)
+		}
+	}
+	if item.Expected.Kind == parserErrorKind {
+		return fmt.Errorf("expected a %s error", item.Expected.Error)
+	}
+	slices.Sort(matches)
+	return compareStringList(item.Expected, matches)
+}
+
+func compareStringList(want expected, got []string) error {
+	var expectedList []string
+	if err := json.Unmarshal(want.Value, &expectedList); err != nil {
+		return err
+	}
+	if !slices.Equal(got, expectedList) {
+		return fmt.Errorf("matches %v != %v", got, expectedList)
+	}
+	return nil
+}
+
+func runRegexCase(item testCase) error {
+	compiled, err := regexp.Compile(item.Input)
+	if item.Expected.Kind == parserErrorKind {
+		if err == nil {
+			return fmt.Errorf("expected a %s error", item.Expected.Error)
+		}
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if item.Expected.Kind != "bool" {
+		return fmt.Errorf("unsupported regex expectation %s", item.Expected.Kind)
+	}
+	var want bool
+	if err := json.Unmarshal(item.Expected.Value, &want); err != nil {
+		return err
+	}
+	if got := compiled.MatchString(item.Target); got != want {
+		return fmt.Errorf("match %t != %t", got, want)
+	}
+	return nil
+}
+
+func runDataCase(item testCase) error {
+	actual, err := parseCase(item)
+	if err != nil {
+		if item.Expected.Kind == parserErrorKind && item.Expected.Error == "syntax" && isSyntaxError(err) {
+			return nil
+		}
+		return err
+	}
+	if item.Expected.Kind == parserErrorKind {
+		return fmt.Errorf("expected a %s error", item.Expected.Error)
+	}
+	return compare(item.Expected, actual)
 }
 
 func isSyntaxError(err error) bool {
