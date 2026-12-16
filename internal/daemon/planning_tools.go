@@ -1,0 +1,635 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"slices"
+	"time"
+
+	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/broker"
+	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
+)
+
+const (
+	// EventPlanningToolsUnported is the Go-only action of granted catalog tools that are not ported.
+	EventPlanningToolsUnported = "planning.tools.unported"
+	// EventPlanningToolLoopCompleted is the kept action of a completed planning tool loop.
+	EventPlanningToolLoopCompleted = "planning.tools.completed"
+	// EventPlanningToolLoopAborted is the kept action of an aborted planning tool loop.
+	EventPlanningToolLoopAborted = "planning.tools.aborted"
+
+	skipGuardrailUnported leaf.PlanningToolsSkipReason = "guardrail_unported"
+	skipNoGrantedTools    leaf.PlanningToolsSkipReason = "no_granted_tools"
+
+	planningLoopJSONSchema     = true
+	planningEventTarget        = "planning"
+	planningDeadlineError      = "deadline_exceeded"
+	planningPortalReadDeny     = "portal_read_denied"
+	planningUnportedToolsField = "tools"
+	toolLimitsMaxGrep          = 200
+	toolLimitsMinGrep          = 1
+	toolLimitsDefaultGrep      = 50
+	maxPlanningRounds          = 10
+	minPlanningRounds          = 1
+	maxPlanningTokens          = 50000
+	minPlanningTokens          = 256
+	maxPlanningCalls           = 20
+	minPlanningCalls           = 1
+)
+
+// PlanningToolSession drives one engaged planning claim through provider rounds.
+type PlanningToolSession interface {
+	Run(ctx context.Context, attemptID string) (l0.ProviderRoundResponse, error)
+}
+
+// PortalToolLimits carries per-round read-tool bounds without importing the readtools package.
+type PortalToolLimits struct {
+	MaxResultBytes  int
+	GrepMaxResults  int
+	GrepExcludeDirs []string
+}
+
+// PortalToolRequest asks the portal broker to execute one round of read tools.
+type PortalToolRequest struct {
+	TraceID    string
+	Alias      string
+	GrantID    leaf.GrantID
+	Generation uint64
+	Limits     PortalToolLimits
+	Calls      []l0.ProviderToolCall
+}
+
+// PortalToolReader executes confined read-tool calls through the portal broker.
+type PortalToolReader interface {
+	ExecuteReadTools(ctx context.Context, req PortalToolRequest) ([]l0.ToolCallResult, error)
+}
+
+// PlanningToolsSpec carries one engaged planning attempt's binding and loop configuration.
+type PlanningToolsSpec struct {
+	Binding PortalBinding
+	Loop    l0.PlanningLoopConfig
+}
+
+// PlanningToolSessionConfig is the trusted input of one planning tool session.
+type PlanningToolSessionConfig struct {
+	AttemptID, TraceID string
+	Role               string
+	Binding            PortalBinding
+	Loop               l0.PlanningLoopConfig
+	Classification     leaf.DataClassification
+	ConfigSource       PlanningConfigSource
+	BindingChecker     PortalBindingChecker
+	Tokenizer          l0.Tokenizer
+	Provider           ProviderBroker
+	Portal             PortalToolReader
+	Journal            Journal
+	Clock              func() time.Time
+	NewID              func() (string, error)
+	Logger             *slog.Logger
+}
+
+type planningToolSession struct {
+	cfg PlanningToolSessionConfig
+}
+
+type planningToolsCompletedPayload struct {
+	Rounds           int    `json:"rounds"`
+	ToolCalls        int    `json:"toolCalls"`
+	StopReason       string `json:"stopReason"`
+	PromptTokens     int    `json:"promptTokens"`
+	CompletionTokens int    `json:"completionTokens"`
+}
+
+type planningToolsAbortedPayload struct {
+	Rounds           int    `json:"rounds"`
+	ToolCalls        int    `json:"toolCalls"`
+	PromptTokens     int    `json:"promptTokens"`
+	CompletionTokens int    `json:"completionTokens"`
+	Error            string `json:"error"`
+}
+
+type planningSessionError struct {
+	text   string
+	reason leaf.ProviderReason
+}
+
+func (e *planningSessionError) Error() string { return e.text }
+
+// NewPlanningToolSession validates one session configuration and returns its session.
+func NewPlanningToolSession(cfg PlanningToolSessionConfig) (*planningToolSession, error) {
+	if cfg.TraceID == "" || cfg.Role == "" || cfg.ConfigSource == nil || cfg.BindingChecker == nil ||
+		cfg.Provider == nil || cfg.Portal == nil || cfg.Journal == nil || cfg.Clock == nil || cfg.NewID == nil {
+		return nil, errors.New("planning_tool_session_config_invalid")
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = slog.New(slog.DiscardHandler)
+	}
+	return &planningToolSession{cfg: cfg}, nil
+}
+
+// Run drives the grouped-round planning loop until a final response or a failure.
+func (s *planningToolSession) Run(ctx context.Context, attemptID string) (l0.ProviderRoundResponse, error) {
+	if attemptID == "" {
+		attemptID = s.cfg.AttemptID
+	}
+	loop, err := l0.NewPlanningToolLoop(s.cfg.Loop, s.cfg.Tokenizer)
+	if err != nil {
+		failure := &planningSessionError{text: err.Error(), reason: leaf.ProviderErrorReason}
+		s.abort(ctx, nil, nil, failure)
+		return l0.ProviderRoundResponse{}, providerReasonErr(failure.reason)
+	}
+	pending, final, failure := s.driveLoop(ctx, loop, attemptID)
+	if failure != nil {
+		failure = s.failureForContext(ctx, failure)
+		s.abort(ctx, loop, pending, failure)
+		return l0.ProviderRoundResponse{}, providerReasonErr(failure.reason)
+	}
+	return final, nil
+}
+
+type planningStepResult struct {
+	pending []l1.JournalInput
+	final   l0.ProviderRoundResponse
+	done    bool
+}
+
+func (s *planningToolSession) driveLoop(
+	ctx context.Context, loop *l0.PlanningToolLoop, attemptID string,
+) ([]l1.JournalInput, l0.ProviderRoundResponse, *planningSessionError) {
+	state := planningStepResult{}
+	for {
+		next, failure := s.nextRound(ctx, loop, attemptID, state.pending)
+		if failure != nil {
+			return next.pending, l0.ProviderRoundResponse{}, failure
+		}
+		state = next
+		if state.done {
+			return nil, state.final, nil
+		}
+	}
+}
+
+func (s *planningToolSession) nextRound(
+	ctx context.Context, loop *l0.PlanningToolLoop, attemptID string, pending []l1.JournalInput,
+) (planningStepResult, *planningSessionError) {
+	snapshot := s.cfg.ConfigSource.Current()
+	if failure := s.checkRound(ctx, snapshot); failure != nil {
+		return planningStepResult{pending: pending}, failure
+	}
+	response, failure := s.completeRound(ctx, loop, attemptID, pending)
+	if failure != nil {
+		return planningStepResult{pending: pending}, failure
+	}
+	step, failure := s.acceptResponse(loop, response)
+	if failure != nil {
+		return planningStepResult{}, failure
+	}
+	nextPending, failure := s.eventInputs(nil, step.Events)
+	if failure != nil {
+		return planningStepResult{pending: nextPending}, failure
+	}
+	if step.Done {
+		if completeErr := s.complete(ctx, loop, nextPending, step.StopReason); completeErr != nil {
+			return planningStepResult{}, completeErr
+		}
+		return planningStepResult{final: step.Final, done: true}, nil
+	}
+	if len(step.Dispatch) == 0 {
+		return planningStepResult{pending: nextPending}, nil
+	}
+	results, failure := s.executeTools(ctx, loop, snapshot, step.Dispatch)
+	if failure != nil {
+		return planningStepResult{pending: nextPending}, failure
+	}
+	nextPending, failure = s.eventInputs(nextPending, results)
+	return planningStepResult{pending: nextPending}, failure
+}
+
+func (s *planningToolSession) completeRound(
+	ctx context.Context, loop *l0.PlanningToolLoop, attemptID string, pending []l1.JournalInput,
+) (l0.ProviderRoundResponse, *planningSessionError) {
+	req, err := loop.NextRequest()
+	if err != nil {
+		return l0.ProviderRoundResponse{}, &planningSessionError{
+			text: err.Error(), reason: leaf.ProviderResponseInvalid,
+		}
+	}
+	resp, err := s.cfg.Provider.CompleteRound(ctx, AdmittedRound{
+		AttemptID: attemptID, TraceID: s.cfg.TraceID, Mode: attempt.WorkerModeSandboxed,
+		Task: AttemptTaskPlan, Classification: s.cfg.Classification,
+		PendingInputs: pending, Request: req,
+	})
+	if err != nil {
+		return l0.ProviderRoundResponse{}, sessionFailureFromError(ctx, err)
+	}
+	return resp, nil
+}
+
+func (s *planningToolSession) acceptResponse(
+	loop *l0.PlanningToolLoop, response l0.ProviderRoundResponse,
+) (l0.RoundStep, *planningSessionError) {
+	step, err := loop.AcceptResponse(response)
+	if err != nil {
+		return l0.RoundStep{}, &planningSessionError{
+			text: err.Error(), reason: leaf.ProviderResponseInvalid,
+		}
+	}
+	return step, nil
+}
+
+func (s *planningToolSession) failureForContext(
+	ctx context.Context, failure *planningSessionError,
+) *planningSessionError {
+	if ctx.Err() != nil {
+		return &planningSessionError{text: planningDeadlineError, reason: leaf.ProviderCancelled}
+	}
+	return failure
+}
+
+func (s *planningToolSession) executeTools(
+	ctx context.Context, loop *l0.PlanningToolLoop, snapshot PlanningConfigSnapshot,
+	dispatch []l0.ProviderToolCall,
+) ([]l0.PlanningLoopEvent, *planningSessionError) {
+	results, err := s.cfg.Portal.ExecuteReadTools(ctx, PortalToolRequest{
+		TraceID: s.cfg.TraceID, Alias: s.cfg.Binding.Alias,
+		GrantID: s.cfg.Binding.GrantID, Generation: s.cfg.Binding.Generation,
+		Limits: portalToolLimits(snapshot.Config.Tools), Calls: dispatch,
+	})
+	if err != nil {
+		return nil, sessionFailureFromPortal(ctx, err)
+	}
+	events, err := loop.AcceptResults(results)
+	if err != nil {
+		return nil, &planningSessionError{text: err.Error(), reason: leaf.ProviderResponseInvalid}
+	}
+	return events, nil
+}
+
+func (s *planningToolSession) checkRound(
+	ctx context.Context, snapshot PlanningConfigSnapshot,
+) *planningSessionError {
+	if ctx.Err() != nil {
+		return &planningSessionError{text: planningDeadlineError, reason: leaf.ProviderCancelled}
+	}
+	if refusal := s.cfg.BindingChecker.BindingRefusal(ctx, s.cfg.Binding); refusal != "" {
+		return &planningSessionError{
+			text: string(leaf.ProviderPortalBindingStale), reason: leaf.ProviderPortalBindingStale,
+		}
+	}
+	if !l0.CheckPortalOperationAllowed(snapshot.Config.Portals, s.cfg.Binding.Alias, s.cfg.Role,
+		leaf.PortalOperationRead) {
+		return &planningSessionError{text: planningPortalReadDeny, reason: leaf.ProviderScopeDenied}
+	}
+	return nil
+}
+
+func sessionFailureFromError(ctx context.Context, err error) *planningSessionError {
+	if ctx.Err() != nil {
+		return &planningSessionError{text: planningDeadlineError, reason: leaf.ProviderCancelled}
+	}
+	if refusal, ok := errors.AsType[*attempt.ProviderError](err); ok {
+		return &planningSessionError{text: string(refusal.Reason()), reason: refusal.Reason()}
+	}
+	return &planningSessionError{text: err.Error(), reason: leaf.ProviderErrorReason}
+}
+
+func sessionFailureFromPortal(ctx context.Context, err error) *planningSessionError {
+	if ctx.Err() != nil {
+		return &planningSessionError{text: planningDeadlineError, reason: leaf.ProviderCancelled}
+	}
+	if readErr, ok := errors.AsType[*broker.ReadError](err); ok {
+		reason := sessionProviderReason(readErr.Reason)
+		return &planningSessionError{text: string(readErr.Reason), reason: reason}
+	}
+	return &planningSessionError{text: err.Error(), reason: leaf.ProviderErrorReason}
+}
+
+func sessionProviderReason(reason broker.Reason) leaf.ProviderReason {
+	switch reason {
+	case broker.ReasonGrantNotFound, broker.ReasonPrincipalMismatch, broker.ReasonGrantRevoked,
+		broker.ReasonGrantExpired, broker.ReasonGrantPortalMismatch, broker.ReasonPortalInactive,
+		broker.ReasonStaleGeneration:
+		return leaf.ProviderPortalBindingStale
+	case broker.ReasonAuditUnavailable:
+		return leaf.ProviderAuditUnavailable
+	default:
+		return leaf.ProviderErrorReason
+	}
+}
+
+func (s *planningToolSession) complete(
+	ctx context.Context, loop *l0.PlanningToolLoop, pending []l1.JournalInput,
+	stopReason leaf.PlanningToolLoopStopReason,
+) *planningSessionError {
+	rounds, calls, promptTokens, completionTokens := loop.Progress()
+	input, err := s.newInput(EventPlanningToolLoopCompleted, planningEventTarget,
+		planningToolsCompletedPayload{
+			Rounds: rounds, ToolCalls: calls, StopReason: string(stopReason),
+			PromptTokens: promptTokens, CompletionTokens: completionTokens,
+		})
+	if err != nil {
+		return &planningSessionError{
+			text: string(leaf.ProviderAuditUnavailable), reason: leaf.ProviderAuditUnavailable,
+		}
+	}
+	inputs := append(slices.Clone(pending), input)
+	if err := s.appendBatch(ctx, inputs); err != nil {
+		return &planningSessionError{
+			text: string(leaf.ProviderAuditUnavailable), reason: leaf.ProviderAuditUnavailable,
+		}
+	}
+	return nil
+}
+
+func (s *planningToolSession) abort(
+	ctx context.Context, loop *l0.PlanningToolLoop, pending []l1.JournalInput,
+	failure *planningSessionError,
+) {
+	if ctx.Err() != nil {
+		failure = &planningSessionError{text: planningDeadlineError, reason: leaf.ProviderCancelled}
+	}
+	rounds, calls, promptTokens, completionTokens := 0, 0, 0, 0
+	if loop != nil {
+		rounds, calls, promptTokens, completionTokens = loop.Progress()
+	}
+	input, err := s.newInput(EventPlanningToolLoopAborted, planningEventTarget,
+		planningToolsAbortedPayload{
+			Rounds: rounds, ToolCalls: calls, PromptTokens: promptTokens,
+			CompletionTokens: completionTokens, Error: failure.text,
+		})
+	if err != nil {
+		s.cfg.Logger.Warn(EventPlanningToolLoopAborted, fieldRunID, s.cfg.TraceID,
+			fieldReasonCode, string(leaf.ProviderAuditUnavailable))
+		return
+	}
+	inputs := append(slices.Clone(pending), input)
+	if err := s.appendBatch(context.WithoutCancel(ctx), inputs); err != nil {
+		s.cfg.Logger.Warn(EventPlanningToolLoopAborted, fieldRunID, s.cfg.TraceID,
+			fieldReasonCode, string(leaf.ProviderAuditUnavailable))
+	}
+}
+
+func (s *planningToolSession) eventInputs(
+	pending []l1.JournalInput, events []l0.PlanningLoopEvent,
+) ([]l1.JournalInput, *planningSessionError) {
+	for _, event := range events {
+		input, err := s.newRawInput(event.Type, event.Target, event.Payload)
+		if err != nil {
+			return pending, &planningSessionError{
+				text: string(leaf.ProviderAuditUnavailable), reason: leaf.ProviderAuditUnavailable,
+			}
+		}
+		pending = append(pending, input)
+	}
+	return pending, nil
+}
+
+func (s *planningToolSession) newInput(action, target string, body any) (l1.JournalInput, error) {
+	payload, err := l1.MarshalJournalPayload(body)
+	if err != nil {
+		return l1.JournalInput{}, err
+	}
+	return s.newRawInput(action, target, payload)
+}
+
+func (s *planningToolSession) newRawInput(action, target string, payload []byte) (l1.JournalInput, error) {
+	rowID, err := s.cfg.NewID()
+	if err != nil || rowID == "" {
+		return l1.JournalInput{}, errors.New("planning_tool_row_id_unavailable")
+	}
+	var targetPtr *string
+	if target != "" {
+		copied := target
+		targetPtr = &copied
+	}
+	return l1.JournalInput{
+		ID: rowID, TraceID: s.cfg.TraceID, Actor: daemonActor, ActionType: action,
+		Target: targetPtr, Payload: payload, Timestamp: s.cfg.Clock().UTC(),
+	}, nil
+}
+
+func (s *planningToolSession) appendBatch(ctx context.Context, inputs []l1.JournalInput) error {
+	if len(inputs) == 0 {
+		return nil
+	}
+	ack, err := s.cfg.Journal.AppendInputs(ctx, inputs)
+	if err != nil || !validJournalAck(ack, len(inputs)) {
+		return errors.New("planning_tool_journal_ack_invalid")
+	}
+	return nil
+}
+
+func portalToolLimits(tools schemas.ToolsConfig) PortalToolLimits {
+	grepMax := floorBoundedInt(tools.GrepSearch.MaxResults,
+		toolLimitsMinGrep, toolLimitsMaxGrep, toolLimitsDefaultGrep)
+	return PortalToolLimits{
+		MaxResultBytes:  tools.MaxRoundReplayBytes,
+		GrepMaxResults:  grepMax,
+		GrepExcludeDirs: slices.Clone(tools.GrepSearch.ExcludeDirs),
+	}
+}
+
+func guardrailEnabled(cfg schemas.Config) bool {
+	return cfg.Guardrail != nil && cfg.Guardrail.Enabled
+}
+
+func planningGateGuardrailSkip(cfg schemas.Config) (leaf.PlanningToolsSkipReason, bool) {
+	if !guardrailEnabled(cfg) {
+		return "", false
+	}
+	return skipGuardrailUnported, true
+}
+
+func portedPlanningTools() []string {
+	return []string{
+		string(leaf.ToolReadFile), string(leaf.ToolListDirectory),
+		string(leaf.ToolSearchFiles), string(leaf.ToolGrepSearch),
+	}
+}
+
+func freshPlanningToolsSpec(spec *PlanningToolsSpec) *PlanningToolsSpec {
+	if spec == nil {
+		return nil
+	}
+	copied := *spec
+	copied.Loop.Offered = slices.Clone(spec.Loop.Offered)
+	return &copied
+}
+
+func normalizePlanningConfigs(cfg schemas.Config) (schemas.ToolsConfig, schemas.PlanningConfig) {
+	tools := cfg.Tools
+	if tools.ParallelCalls == "" {
+		tools.ParallelCalls = leaf.ToolsRoundModeAuto
+	}
+	if tools.MaxCallsPerTurn == 0 {
+		tools.MaxCallsPerTurn = leaf.DefaultToolsMaxCallsPerTurn
+	}
+	if tools.MaxConcurrentCalls == 0 {
+		tools.MaxConcurrentCalls = leaf.DefaultToolsMaxConcurrentCalls
+	}
+	if tools.MaxResponseCalls == 0 {
+		tools.MaxResponseCalls = leaf.DefaultToolsMaxResponseCalls
+	}
+	if tools.MaxCallArgumentBytes == 0 {
+		tools.MaxCallArgumentBytes = leaf.DefaultToolsMaxCallArgumentBytes
+	}
+	if tools.MaxRoundReplayBytes == 0 {
+		tools.MaxRoundReplayBytes = leaf.DefaultToolsMaxRoundReplayBytes
+	}
+	if tools.MaxResultTokens == 0 {
+		tools.MaxResultTokens = leaf.DefaultToolsMaxResultTokens
+	}
+	planning := cfg.Planning
+	planning.MaxToolRounds = float64(floorBoundedInt(planning.MaxToolRounds,
+		minPlanningRounds, maxPlanningRounds, leaf.DefaultPlanningMaxToolRounds))
+	planning.MaxToolResultTokens = float64(floorBoundedInt(planning.MaxToolResultTokens,
+		minPlanningTokens, maxPlanningTokens, leaf.DefaultPlanningMaxToolResultTokens))
+	planning.MaxToolCallsPerRound = float64(floorBoundedInt(planning.MaxToolCallsPerRound,
+		minPlanningCalls, maxPlanningCalls, leaf.DefaultPlanningMaxToolCallsPerRound))
+	return tools, planning
+}
+
+type planningGateState struct {
+	snapshot    PlanningConfigSnapshot
+	eligible    bool
+	portalAlias string
+	binding     PortalBinding
+	skip        leaf.PlanningToolsSkipReason
+}
+
+func (c *PlanContinuation) configSnapshot() PlanningConfigSnapshot {
+	if c.cfg.ConfigSource != nil {
+		return c.cfg.ConfigSource.Current()
+	}
+	return PlanningConfigSnapshot{}
+}
+
+func portalConfigured(portals []schemas.PortalPermissions, alias string) bool {
+	return slices.ContainsFunc(portals, func(portal schemas.PortalPermissions) bool {
+		return portal.Alias == alias
+	})
+}
+
+func (c *PlanContinuation) prePlanningGate(
+	ctx context.Context, admitted AdmittedIngress, snapshot PlanningConfigSnapshot,
+	role string, parsed l0.ParsedRequestFile,
+) planningGateState {
+	state := planningGateState{snapshot: snapshot}
+	planningCfg := snapshot.Config.Planning
+	if !planningCfg.ToolsEnabled || int(planningCfg.MaxToolRounds) <= 1 {
+		return state
+	}
+	if c.cfg.RouteReplay != l0.ReplayGroupedRound {
+		state.skip = leaf.PlanningToolsSkipReasonProviderUnsupported
+		return state
+	}
+	alias := ""
+	if parsed.Frontmatter.Portal != nil {
+		alias = *parsed.Frontmatter.Portal
+	}
+	if alias == "" || !portalConfigured(snapshot.Config.Portals, alias) {
+		state.skip = leaf.PlanningToolsSkipReasonNoPortal
+		return state
+	}
+	if c.cfg.Bindings == nil || c.cfg.BindingChecker == nil {
+		state.skip = leaf.PlanningToolsSkipReasonPortalReadDenied
+		return state
+	}
+	binding, found, err := c.cfg.Bindings.PortalBinding(ctx, admitted.RequestSHA256, alias)
+	if err != nil || !found || binding.Alias != alias ||
+		c.cfg.BindingChecker.BindingRefusal(ctx, binding) != "" ||
+		!l0.CheckPortalOperationAllowed(snapshot.Config.Portals, alias, role, leaf.PortalOperationRead) {
+		state.skip = leaf.PlanningToolsSkipReasonPortalReadDenied
+		return state
+	}
+	state.eligible = true
+	state.portalAlias = alias
+	state.binding = binding
+	return state
+}
+
+func (c *PlanContinuation) engagePlanningTools(
+	ctx context.Context, admitted AdmittedIngress, snapshot PlanningConfigSnapshot,
+	gate planningGateState, run schemas.Run, loaded l1.LoadedBlueprint, prompt builtPrompt,
+) (*PlanningToolsSpec, leaf.PlanningToolsSkipReason) {
+	if reason, skipped := planningGateGuardrailSkip(snapshot.Config); skipped {
+		return nil, reason
+	}
+	grant := c.cfg.BlueprintGrant
+	grant.Role = run.Agent.Blueprint
+	grant.Generation = gate.binding.Generation
+	grant.Read = true
+	grant.Write = false
+	access, err := l1.ResolveBlueprintAccess(&loaded, grant)
+	if err != nil {
+		return nil, skipNoGrantedTools
+	}
+	offer := l0.ResolvePlanningToolOffer(access.PermittedTools, nil, portedPlanningTools())
+	if len(offer.Offered) == 0 {
+		return nil, skipNoGrantedTools
+	}
+	toolsCfg, planningCfg := normalizePlanningConfigs(snapshot.Config)
+	policy, err := l0.ResolveToolsRoundPolicy(toolsCfg, planningCfg, leaf.ToolsRoundLoopPlanning)
+	if err != nil {
+		return nil, skipNoGrantedTools
+	}
+	if len(offer.Unported) > 0 {
+		c.append(ctx, EventPlanningToolsUnported, admitted, map[string]any{planningUnportedToolsField: offer.Unported})
+	}
+	maxRounds := floorBoundedInt(planningCfg.MaxToolRounds,
+		minPlanningRounds, maxPlanningRounds, leaf.DefaultPlanningMaxToolRounds)
+	return &PlanningToolsSpec{
+		Binding: gate.binding,
+		Loop: l0.PlanningLoopConfig{
+			BasePrompt: prompt.text, Offered: offer.Offered, MaxRounds: maxRounds, Policy: policy,
+			PortalAlias: gate.portalAlias, Replay: c.cfg.RouteReplay, JSONSchema: planningLoopJSONSchema,
+		},
+	}, ""
+}
+
+func (c *PlanContinuation) engagedPlanningTools(
+	ctx context.Context, admitted AdmittedIngress, gate planningGateState,
+	run schemas.Run, loaded l1.LoadedBlueprint, prompt builtPrompt, planning *planContextOutcome,
+) *PlanningToolsSpec {
+	if !gate.eligible {
+		return nil
+	}
+	toolsSpec, skip := c.engagePlanningTools(ctx, admitted, gate.snapshot, gate, run, loaded, prompt)
+	if skip != "" {
+		c.journalPlanningToolsSkip(ctx, admitted, skip)
+	}
+	if toolsSpec != nil {
+		planning.classification = leaf.DataClassificationRestricted
+	}
+	return toolsSpec
+}
+
+func (c *PlanContinuation) journalPlanningToolsSkip(
+	ctx context.Context, admitted AdmittedIngress, reason leaf.PlanningToolsSkipReason,
+) {
+	c.append(ctx, EventPlanningToolsSkipped, admitted, map[string]any{fieldReasonCode: string(reason)})
+	c.cfg.Logger.Info(RecordRunGateSkipped, fieldRunID, string(admitted.RunID),
+		fieldGate, "planning_tools", fieldReasonCode, string(reason))
+}
+
+func (c *PlanContinuation) retryGateRefusal(
+	ctx context.Context, run schemas.Run, toolsSpec *PlanningToolsSpec,
+) string {
+	if c.cfg.BindingChecker == nil {
+		return string(leaf.ProviderPortalBindingStale)
+	}
+	if refusal := c.cfg.BindingChecker.BindingRefusal(ctx, toolsSpec.Binding); refusal != "" {
+		return refusal
+	}
+	snapshot := c.configSnapshot()
+	if !l0.CheckPortalOperationAllowed(snapshot.Config.Portals, toolsSpec.Binding.Alias,
+		run.Agent.Blueprint, leaf.PortalOperationRead) {
+		return string(leaf.PlanningToolsSkipReasonPortalReadDenied)
+	}
+	return ""
+}

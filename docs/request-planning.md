@@ -97,6 +97,42 @@ The effective offer for one run is the intersection of:
 
 For example, a Blueprint with `permitted_tools: [read_file, search_text, git_info, git_commit]` and no narrowing skill declarations drops `git_commit`, offers `read_file` and `search_text` in catalog order, and withholds `git_info` as unported.
 
+### Enable planning tools and find the first tool round
+
+The built-daemon planning scenario enables tool rounds with an activated `docs` portal, a
+digest-pinned planner image, and `tools_enabled = true` in the real daemon config:
+
+```toml
+[planning]
+image = "registry.example/planner@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+tools_enabled = true
+max_tool_rounds = 2
+```
+
+Use a route that supports tool rounds. In this release the mock route replays a recorded round
+fixture with `toolCalls`; later steps add the `openai-chat` route. Start the daemon, activate the
+portal, then submit a portal request:
+
+```bash
+exactl portal activate docs --config exaix.toml
+exactl request create --file request.md --agent default --portal docs
+```
+
+The first successful tool round is the first `broker.portal.tools.completed` row for the run.
+Before that row, the broker acknowledges `broker.portal.tools.allowed`; each executed call then
+writes a `dynamic_tool_call` row with `phase: "planning"` and a bounded `resultSummary`. The next
+provider round starts in the same acknowledged batch after the tool rows. Wait for or list the
+rows to identify the round:
+
+```bash
+exactl log wait --db .exa/journal.db --event broker.portal.tools.completed --timeout 30
+exactl log list --db .exa/journal.db --filter dynamic_tool_call -o json
+```
+
+The planner trace also records `planning.tools.unported` with the granted catalog tools that were
+withheld, and `planning.tools.completed` with the final `rounds`, `toolCalls`, `stopReason`,
+`promptTokens` and `completionTokens` when the loop ends.
+
 ## Planning read tools
 
 Planning rounds offer two file and directory read tools over the request portal: `read_file` and `list_directory`.

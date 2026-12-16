@@ -2,8 +2,10 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -78,6 +80,126 @@ func NewSelectedProviderBroker(
 	return &mockProviderBroker{
 		audit: &providerBroker{cfg: audit, admission: newProviderAdmission(audit)}, selection: selection, mock: mock,
 	}, nil
+}
+
+// CompleteRound journals pending tool rows with the call start, answers from the mock, then records the terminal rows.
+func (b *mockProviderBroker) CompleteRound(
+	ctx context.Context, call AdmittedRound,
+) (l0.ProviderRoundResponse, error) {
+	if ctx.Err() != nil {
+		return l0.ProviderRoundResponse{}, providerReasonErr(leaf.ProviderCancelled)
+	}
+	if !validAdmittedRound(call) {
+		return l0.ProviderRoundResponse{}, providerReasonErr(leaf.ProviderScopeDenied)
+	}
+	admitted := admittedRoundCompletion(call)
+	target := admissionTarget{provider: b.selection.ID, model: b.selection.Model}
+	if err := b.audit.checkCallLimit(ctx, admitted, target); err != nil {
+		return l0.ProviderRoundResponse{}, err
+	}
+	tokens := int64(l0.EstimateTokens(call.Request.Prompt))
+	measure := l0.InputMeasure{Tokens: tokens, Encoding: l0.TokenEncodingHeuristic}
+	b.audit.logInputMeasure(ctx, admitted, target.provider, target.model, measure)
+	reservation, err := b.audit.admit(ctx, admitted, target, min(tokens, leaf.TokenEstimationMaxTokens), 0)
+	if err != nil {
+		return l0.ProviderRoundResponse{}, err
+	}
+	defer reservation.release()
+	return b.replyRound(ctx, call, admitted, reservation)
+}
+
+func validAdmittedRound(call AdmittedRound) bool {
+	task := call.Task
+	if task == "" {
+		task = AttemptTaskComplete
+	}
+	classification := call.Classification
+	return call.AttemptID != "" && call.TraceID != "" && call.Mode == attempt.WorkerModeSandboxed &&
+		validAdmittedPrompt(task, call.Request.Prompt) &&
+		(classification == leaf.DataClassificationInternal || classification == leaf.DataClassificationRestricted)
+}
+
+func admittedRoundCompletion(call AdmittedRound) AdmittedCompletion {
+	return AdmittedCompletion{
+		AttemptID: call.AttemptID, TraceID: call.TraceID, Mode: call.Mode, Prompt: call.Request.Prompt,
+		CallSite: call.CallSite, Task: call.Task, Classification: call.Classification,
+	}
+}
+
+func (b *mockProviderBroker) replyRound(
+	ctx context.Context, call AdmittedRound, admitted AdmittedCompletion,
+	reservation *providerReservation,
+) (l0.ProviderRoundResponse, error) {
+	providerID := b.selection.ID
+	startedAt := b.audit.cfg.Clock().UTC()
+	started := l0.BuildMockCallStarted(providerID, call.Request.Prompt, call.TraceID)
+	startedInput, err := b.audit.newJournalInput(call.TraceID, providerID, l0.CompatibleCallStarted, started)
+	if err != nil {
+		return l0.ProviderRoundResponse{}, b.audit.auditUnavailable(admitted, l0.CompatibleCallStarted)
+	}
+	inputs := make([]l1.JournalInput, 0, len(call.PendingInputs)+1)
+	inputs = append(inputs, slices.Clone(call.PendingInputs)...)
+	inputs = append(inputs, startedInput)
+	ack, err := b.audit.cfg.Journal.AppendInputs(ctx, inputs)
+	if err != nil || !validJournalAck(ack, len(inputs)) {
+		return l0.ProviderRoundResponse{}, b.audit.auditUnavailable(admitted, l0.CompatibleCallStarted)
+	}
+	reply, err := b.mock.Reply(l0.MockRequest{
+		Prompt: call.Request.Prompt, CallSite: mockCallSite(call.CallSite), Tools: call.Request.Tools,
+	})
+	if call.CallSite != nil {
+		b.warnDriftOverThreshold(admitted)
+	}
+	if err != nil {
+		var refusal *l0.MockRefusalError
+		if !errors.As(err, &refusal) {
+			refusal = &l0.MockRefusalError{Reason: l0.MockReason(leaf.ProviderErrorReason)}
+		}
+		failure := b.recordFailure(
+			ctx, admitted, string(refusal.Reason), leaf.ProviderErrorReason, refusal.Drift, startedAt,
+		)
+		return l0.ProviderRoundResponse{}, failure
+	}
+	if reply.Wait > 0 {
+		if err := b.audit.cfg.Wait(ctx, reply.Wait); err != nil {
+			failure := b.recordFailure(
+				ctx, admitted, string(leaf.ProviderCancelled), leaf.ProviderCancelled, reply.Drift, startedAt,
+			)
+			return l0.ProviderRoundResponse{}, failure
+		}
+	}
+	reservation.settle()
+	elapsed := b.audit.cfg.Clock().UTC().Sub(startedAt)
+	if _, terminalErr := b.recordReply(ctx, admitted, reply, elapsed); terminalErr != nil {
+		return l0.ProviderRoundResponse{}, terminalErr
+	}
+	return mockRoundResponse(reply), nil
+}
+
+func mockRoundResponse(reply l0.MockReply) l0.ProviderRoundResponse {
+	return l0.ProviderRoundResponse{
+		Model: reply.Model, Content: reply.Content, FinishReason: leaf.ProviderFinishStop,
+		ToolCalls:        mockRoundToolCalls(reply.ToolCalls),
+		PromptTokens:     int(reply.Usage.PromptTokens),
+		CompletionTokens: int(reply.Usage.CompletionTokens),
+	}
+}
+
+func mockRoundToolCalls(calls []l0.MockToolCall) []l0.ProviderToolCall {
+	if len(calls) == 0 {
+		return nil
+	}
+	out := make([]l0.ProviderToolCall, 0, len(calls))
+	for _, call := range calls {
+		var input l0.ToolParams
+		if err := json.Unmarshal(call.Input, &input); err != nil {
+			input = nil
+		}
+		out = append(out, l0.ProviderToolCall{
+			ID: call.ID, Name: call.Name, Input: input, RawArguments: string(call.Input),
+		})
+	}
+	return out
 }
 
 // Complete journals the kept started row, answers from the mock, then journals the terminal rows.

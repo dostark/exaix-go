@@ -215,6 +215,8 @@ A refusal exits 1 and prints the reason in the result.
 | `net_permission_denied` | `system.allow_net` has no matching host. | Add the host, or the host and port. |
 | `purpose_not_allowed` | The entry does not list `generation`. | Add `generation` to `purposes`. |
 | `classification_exceeds_destination` | The attempt data class is above `max_classification`. | Raise `max_classification` only if the destination may receive that data. |
+| `portal_binding_stale` | A planning tool round stopped because the run-bound portal binding was stale or revoked. | Submit the portal request again with a new trace ID. |
+| `context_budget_exceeded` | A planning tool round exceeded its prompt budget. | Reduce the prompt or skill content, or raise the budget. |
 | `payload_too_large` | The request body is larger than `max_payload_bytes`. | Use a shorter prompt or raise the cap. |
 | `profile_unsupported` | The profile is not `local-test`, `deepseek` or `openai`. | Use a supported profile. |
 | `profile_mismatch` | The model, endpoint, headers or key variable do not match the profile. | Remove the overrides, or use the profile's own values. |

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"reflect"
 	"strings"
@@ -327,5 +328,27 @@ func TestDecodeRequestClarify(t *testing.T) {
 				t.Errorf("accepted invalid request %+v", req)
 			}
 		})
+	}
+}
+
+func TestControlAttemptRunCannotCarryPlanningTools(t *testing.T) {
+	const image = "registry.example/worker@sha256:" +
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	line := `{"v":1,"op":"attempt.run","attempt":{"image":"` + image +
+		`","task":"probe","role":"coder","planning_tools":{"binding":{},"loop":{}}}}`
+	if req, ok := DecodeControlRequest([]byte(line)); ok {
+		t.Fatalf("accepted planning_tools on the control wire: %+v", req)
+	}
+	valid := `{"v":1,"op":"attempt.run","attempt":{"image":"` + image + `","task":"probe","role":"coder"}}`
+	req, ok := DecodeControlRequest([]byte(valid))
+	if !ok || req.Attempt == nil || req.Attempt.PlanningTools != nil {
+		t.Fatalf("decoded attempt = %+v, ok=%t", req.Attempt, ok)
+	}
+	encoded, err := json.Marshal(AttemptRunRequest{
+		Image: image, Task: AttemptTaskPlan, Role: "coder",
+		PlanningTools: &PlanningToolsSpec{Binding: PortalBinding{Alias: "docs"}},
+	})
+	if err != nil || strings.Contains(string(encoded), "planning_tools") {
+		t.Fatalf("encoded attempt leaked planning tools: %s, %v", encoded, err)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/leaf"
 )
 
@@ -58,6 +59,15 @@ type planTestProvider struct {
 func (p *planTestProvider) Complete(context.Context, AdmittedCompletion) (attempt.ProviderCompletion, error) {
 	p.calls++
 	return attempt.ProviderCompletion{
+		Model: "fixture", Content: strings.Repeat("r", 3000), FinishReason: leaf.ProviderFinishStop,
+	}, nil
+}
+
+func (p *planTestProvider) CompleteRound(
+	context.Context, AdmittedRound,
+) (l0.ProviderRoundResponse, error) {
+	p.calls++
+	return l0.ProviderRoundResponse{
 		Model: "fixture", Content: strings.Repeat("r", 3000), FinishReason: leaf.ProviderFinishStop,
 	}, nil
 }

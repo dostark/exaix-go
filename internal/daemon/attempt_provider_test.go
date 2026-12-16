@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/leaf"
 )
 
@@ -16,6 +17,12 @@ func (b testCompletionBroker) Complete(
 	ctx context.Context, call AdmittedCompletion,
 ) (attempt.ProviderCompletion, error) {
 	return b(ctx, call)
+}
+
+func (testCompletionBroker) CompleteRound(
+	context.Context, AdmittedRound,
+) (l0.ProviderRoundResponse, error) {
+	return l0.ProviderRoundResponse{}, providerReasonErr(leaf.ProviderProfileUnsupported)
 }
 
 func TestAttemptCompletionScope(t *testing.T) {

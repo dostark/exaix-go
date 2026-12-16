@@ -1,0 +1,580 @@
+package daemon_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/daemon"
+	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
+)
+
+type toolsPortal struct {
+	mu           sync.Mutex
+	binding      daemon.PortalBinding
+	found        bool
+	refusal      string
+	listing      []string
+	bindingCalls int
+	listCalls    int
+}
+
+func newToolsPortal() *toolsPortal {
+	return &toolsPortal{
+		binding: daemon.PortalBinding{
+			Alias: "docs", Generation: 1, GrantID: "grant-1",
+		},
+		found: true, listing: []string{"README.md"},
+	}
+}
+
+func (p *toolsPortal) PortalBinding(
+	context.Context, leaf.Digest, string,
+) (daemon.PortalBinding, bool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.bindingCalls++
+	return p.binding, p.found, nil
+}
+
+func (p *toolsPortal) BindingRefusal(context.Context, daemon.PortalBinding) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.refusal
+}
+
+func (p *toolsPortal) BuildListing(context.Context, daemon.PortalBinding) ([]string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.listCalls++
+	return slices.Clone(p.listing), nil
+}
+
+func toolsConfigSource(
+	toolsEnabled bool, guardrail *schemas.GuardrailConfig, portals []schemas.PortalPermissions,
+) daemon.PlanningConfigSource {
+	return daemon.NewStaticPlanningConfig(l1.StartupConfig{
+		Config: schemas.Config{
+			Planning: schemas.PlanningConfig{
+				ToolsEnabled: toolsEnabled, MaxToolRounds: 2,
+				MaxToolResultTokens:  leaf.DefaultPlanningMaxToolResultTokens,
+				MaxToolCallsPerRound: leaf.DefaultPlanningMaxToolCallsPerRound,
+			},
+			Portals: portals, Guardrail: guardrail,
+		},
+		Generation: "gen-1",
+	})
+}
+
+func defaultToolsPortals() []schemas.PortalPermissions {
+	return []schemas.PortalPermissions{{Alias: "docs"}}
+}
+
+func grantCatalogTools() l1.BlueprintAccessGrant {
+	return l1.BlueprintAccessGrant{
+		Tenant: "solo-local", Read: true, Tools: catalogNamesForTest(),
+	}
+}
+
+func configureEngagedTools(
+	cfg *daemon.PlanContinuationConfig, portal daemon.PortalBindingReader,
+	checker daemon.PortalBindingChecker, listing daemon.PortalContextReader,
+) {
+	cfg.ConfigSource = toolsConfigSource(true, nil, defaultToolsPortals())
+	cfg.BlueprintGrant = grantCatalogTools()
+	cfg.RouteReplay = l0.ReplayGroupedRound
+	cfg.Bindings = portal
+	cfg.BindingChecker = checker
+	cfg.PortalContext = listing
+}
+
+func skipReasons(t *testing.T, actions []string, journal *admissionJournal) []string {
+	t.Helper()
+	journal.mu.Lock()
+	defer journal.mu.Unlock()
+	reasons := []string{}
+	for _, input := range journal.inputs {
+		if input.ActionType != daemon.EventPlanningToolsSkipped {
+			continue
+		}
+		var payload struct {
+			Reason string `json:"reason"`
+		}
+		if err := json.Unmarshal(input.Payload, &payload); err != nil {
+			t.Fatal(err)
+		}
+		reasons = append(reasons, payload.Reason)
+	}
+	_ = actions
+	return reasons
+}
+
+type specRecordingAttempts struct {
+	mu      sync.Mutex
+	specs   []daemon.PlanAttemptSpec
+	prompts []string
+	replies []daemon.PlanAttemptResult
+}
+
+func (a *specRecordingAttempts) RunPlanAttempt(
+	_ context.Context, spec daemon.PlanAttemptSpec,
+) (daemon.PlanAttemptResult, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.specs = append(a.specs, spec)
+	a.prompts = append(a.prompts, spec.Prompt)
+	if len(a.replies) == 0 {
+		return daemon.PlanAttemptResult{Category: daemon.AttemptCategoryFailed, Reason: "attempt_failed"}, nil
+	}
+	reply := a.replies[0]
+	a.replies = a.replies[1:]
+	return reply, nil
+}
+
+func (a *specRecordingAttempts) recorded() (specs []daemon.PlanAttemptSpec, prompts []string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.specs), slices.Clone(a.prompts)
+}
+
+//nolint:gocognit // The binding test covers missing, revoked and stale in one table.
+func TestGateUsesRunBindingBeforeFirstRound(t *testing.T) {
+	cases := []struct {
+		name   string
+		portal *toolsPortal
+		state  leaf.RunState
+	}{
+		{
+			name:   "missing",
+			portal: &toolsPortal{found: false, listing: []string{"README.md"}},
+			state:  leaf.RunStateParked,
+		},
+		{name: "revoked", portal: func() *toolsPortal {
+			p := newToolsPortal()
+			p.refusal = "grant_revoked"
+			return p
+		}(), state: leaf.RunStateParked},
+		{name: "stale", portal: func() *toolsPortal {
+			p := newToolsPortal()
+			p.refusal = "stale_generation"
+			return p
+		}(), state: leaf.RunStateParked},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			attempts := &specRecordingAttempts{replies: []daemon.PlanAttemptResult{completedReply(validPlanReply)}}
+			h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+				configureEngagedTools(cfg, tc.portal, tc.portal, tc.portal)
+				cfg.Attempts = attempts
+			})
+			if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
+				t.Fatal(err)
+			}
+			specs, _ := attempts.recorded()
+			if len(specs) != 0 {
+				t.Fatalf("attempts = %d, want 0 before a live binding", len(specs))
+			}
+			reasons := skipReasons(t, h.journal.actions(), h.journal)
+			if !slices.Contains(reasons, string(leaf.PlanningToolsSkipReasonPortalReadDenied)) {
+				t.Fatalf("skip reasons = %v, want portal_read_denied", reasons)
+			}
+			if tc.portal.listCalls != 0 {
+				t.Fatalf("broker listing calls = %d, want 0", tc.portal.listCalls)
+			}
+			if got := lastRunState(t, h.journal); got != tc.state {
+				t.Fatalf("run state = %s, want %s", got, tc.state)
+			}
+		})
+	}
+}
+
+func TestEmptyListingEngagedRoundIsRestricted(t *testing.T) {
+	portal := newToolsPortal()
+	portal.listing = nil
+	attempts := &specRecordingAttempts{replies: []daemon.PlanAttemptResult{completedReply(validPlanReply)}}
+	h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+		configureEngagedTools(cfg, portal, portal, portal)
+		cfg.Attempts = attempts
+	})
+	if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
+		t.Fatal(err)
+	}
+	specs, _ := attempts.recorded()
+	if len(specs) != 1 || specs[0].PlanningTools == nil {
+		t.Fatalf("attempts = %+v, skips=%v, want one engaged attempt",
+			specs, skipReasons(t, h.journal.actions(), h.journal))
+	}
+	if specs[0].Classification != leaf.DataClassificationRestricted {
+		t.Fatalf("attempt classification = %q, want restricted", specs[0].Classification)
+	}
+	if !specs[0].PlanningTools.Loop.JSONSchema || specs[0].PlanningTools.Loop.MaxRounds != 2 {
+		t.Fatalf("loop config = %+v", specs[0].PlanningTools.Loop)
+	}
+	if got := offeredNames(l0.PlanningToolOffer{Offered: specs[0].PlanningTools.Loop.Offered}); len(got) == 0 {
+		t.Fatal("engaged loop has no offered tools")
+	}
+	journal := &toolsTestJournal{}
+	broker := &scriptedRoundBroker{
+		journal: journal,
+		replies: []l0.ProviderRoundResponse{
+			toolRoundReply(t, l0.ProviderToolCall{
+				ID: "call-1", Name: "read_file", Input: toolParams(t, `{"path":"README.md"}`),
+				RawArguments: `{"path":"README.md"}`,
+			}),
+			finalRoundReply(toolsTestPlan),
+		},
+	}
+	reader := &fakePortalReader{results: []l0.ToolCallResult{{
+		ID: "call-1", Success: true, Data: json.RawMessage(`{"content":"alpha"}`),
+	}}}
+	nextID := 0
+	session, err := daemon.NewPlanningToolSession(daemon.PlanningToolSessionConfig{
+		AttemptID: "attempt-1", TraceID: toolsTestTraceID, Role: "coder",
+		Binding: specs[0].PlanningTools.Binding, Loop: specs[0].PlanningTools.Loop,
+		Classification: specs[0].Classification,
+		ConfigSource:   toolsConfigSource(true, nil, defaultToolsPortals()),
+		BindingChecker: &sequenceBindingChecker{}, Provider: broker, Portal: reader, Journal: journal,
+		Clock: func() time.Time { return time.Unix(10, 0).UTC() },
+		NewID: func() (string, error) { nextID++; return fmt.Sprintf("row-%d", nextID), nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Run(t.Context(), "attempt-1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range broker.recordedCalls() {
+		if call.Classification != leaf.DataClassificationRestricted {
+			t.Fatalf("session round classification = %q, want restricted", call.Classification)
+		}
+	}
+	if countAction(h.journal.actions(), daemon.EventPlanningToolsUnported) == 0 {
+		t.Fatal("missing planning.tools.unported row")
+	}
+}
+
+//nolint:gocyclo,gocognit // The gate test covers each check in one table.
+func TestGateUsesPortalsAndBlueprintGrant(t *testing.T) {
+	t.Run("missing route capability", func(t *testing.T) {
+		portal := newToolsPortal()
+		attempts := &specRecordingAttempts{replies: []daemon.PlanAttemptResult{completedReply(validPlanReply)}}
+		h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+			configureEngagedTools(cfg, portal, portal, portal)
+			cfg.RouteReplay = ""
+			cfg.Attempts = attempts
+		})
+		if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
+			t.Fatal(err)
+		}
+		specs, _ := attempts.recorded()
+		if len(specs) != 1 || specs[0].PlanningTools != nil {
+			t.Fatalf("specs = %+v, want one single call", specs)
+		}
+		if got := skipReasons(t, h.journal.actions(), h.journal); !slices.Contains(
+			got, string(leaf.PlanningToolsSkipReasonProviderUnsupported),
+		) {
+			t.Fatalf("skip reasons = %v", got)
+		}
+	})
+	t.Run("portal permission", func(t *testing.T) {
+		portal := newToolsPortal()
+		attempts := &specRecordingAttempts{replies: []daemon.PlanAttemptResult{completedReply(validPlanReply)}}
+		h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+			configureEngagedTools(cfg, portal, portal, portal)
+			cfg.ConfigSource = toolsConfigSource(true, nil, []schemas.PortalPermissions{{
+				Alias:         "docs",
+				AgentsAllowed: []string{"other"},
+				Operations:    []leaf.PortalOperation{leaf.PortalOperationRead},
+			}})
+			cfg.Attempts = attempts
+		})
+		if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
+			t.Fatal(err)
+		}
+		specs, _ := attempts.recorded()
+		if len(specs) != 1 || specs[0].PlanningTools != nil {
+			t.Fatalf("specs = %+v, want one single call", specs)
+		}
+		if got := skipReasons(t, h.journal.actions(), h.journal); !slices.Contains(
+			got, string(leaf.PlanningToolsSkipReasonPortalReadDenied),
+		) {
+			t.Fatalf("skip reasons = %v", got)
+		}
+	})
+	t.Run("empty narrowed offer", func(t *testing.T) {
+		portal := newToolsPortal()
+		attempts := &specRecordingAttempts{replies: []daemon.PlanAttemptResult{completedReply(validPlanReply)}}
+		h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+			configureEngagedTools(cfg, portal, portal, portal)
+			cfg.BlueprintGrant.Tools = nil
+			cfg.Attempts = attempts
+		})
+		if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
+			t.Fatal(err)
+		}
+		specs, _ := attempts.recorded()
+		if len(specs) != 1 || specs[0].PlanningTools != nil {
+			t.Fatalf("specs = %+v, want one single call", specs)
+		}
+		if got := skipReasons(t, h.journal.actions(), h.journal); !slices.Contains(
+			got, string(leaf.PlanningToolsSkipReason("no_granted_tools")),
+		) {
+			t.Fatalf("skip reasons = %v", got)
+		}
+	})
+	t.Run("grant narrows the offer", func(t *testing.T) {
+		portal := newToolsPortal()
+		attempts := &specRecordingAttempts{replies: []daemon.PlanAttemptResult{completedReply(validPlanReply)}}
+		h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+			configureEngagedTools(cfg, portal, portal, portal)
+			cfg.BlueprintGrant.Tools = []string{"list_directory"}
+			cfg.Attempts = attempts
+		})
+		if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
+			t.Fatal(err)
+		}
+		specs, _ := attempts.recorded()
+		if len(specs) != 1 || specs[0].PlanningTools == nil {
+			t.Fatalf("specs = %+v, skips=%v, want one engaged attempt",
+				specs, skipReasons(t, h.journal.actions(), h.journal))
+		}
+		if len(specs[0].PlanningTools.Loop.Offered) != 1 ||
+			specs[0].PlanningTools.Loop.Offered[0].Name != "list_directory" {
+			t.Fatalf("offered = %+v, want list_directory only", specs[0].PlanningTools.Loop.Offered)
+		}
+	})
+}
+
+//nolint:gocognit,nestif // The guardrail test shares its fixture across three modes.
+func TestGateGuardrailAbsentDisabledEnabled(t *testing.T) {
+	cases := []struct {
+		name       string
+		guardrail  *schemas.GuardrailConfig
+		engaged    bool
+		skipReason string
+	}{
+		{"absent", nil, true, ""},
+		{"disabled", &schemas.GuardrailConfig{Enabled: false}, true, ""},
+		{"enabled", &schemas.GuardrailConfig{Enabled: true}, false, "guardrail_unported"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			portal := newToolsPortal()
+			attempts := &specRecordingAttempts{replies: []daemon.PlanAttemptResult{completedReply(validPlanReply)}}
+			h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+				configureEngagedTools(cfg, portal, portal, portal)
+				cfg.ConfigSource = toolsConfigSource(true, tc.guardrail, defaultToolsPortals())
+				cfg.Attempts = attempts
+			})
+			if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
+				t.Fatal(err)
+			}
+			specs, prompts := attempts.recorded()
+			if len(specs) != 1 {
+				t.Fatalf("attempts = %d, want 1", len(specs))
+			}
+			if (specs[0].PlanningTools != nil) != tc.engaged {
+				t.Fatalf("engaged = %t, want %t, skips=%v", specs[0].PlanningTools != nil,
+					tc.engaged, skipReasons(t, h.journal.actions(), h.journal))
+			}
+			reasons := skipReasons(t, h.journal.actions(), h.journal)
+			if tc.skipReason == "" {
+				if len(reasons) != 0 {
+					t.Fatalf("unexpected skips = %v", reasons)
+				}
+				if countAction(h.journal.actions(), daemon.EventPlanningToolsUnported) == 0 {
+					t.Fatal("engaged path did not journal planning.tools.unported")
+				}
+			} else {
+				if !slices.Contains(reasons, tc.skipReason) {
+					t.Fatalf("skip reasons = %v, want %s", reasons, tc.skipReason)
+				}
+				if strings.Contains(prompts[0], leaf.PlanningToolResultTag) {
+					t.Fatal("guardrail skip sent tool results to the model")
+				}
+				if countAction(h.journal.actions(), daemon.EventPlanningToolLoopCompleted) != 0 ||
+					countAction(h.journal.actions(), "dynamic_tool_call") != 0 {
+					t.Fatal("guardrail skip ran the tool loop")
+				}
+			}
+		})
+	}
+}
+
+func TestPlanningToolsGateKeepsAnalysisSkip(t *testing.T) {
+	attempts := &specRecordingAttempts{replies: []daemon.PlanAttemptResult{completedReply(validPlanReply)}}
+	h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+		cfg.RequestAnalysisEnabled = true
+		cfg.ConfigSource = toolsConfigSource(false, nil, defaultToolsPortals())
+		cfg.Attempts = attempts
+	})
+	if err := h.cont.ContinueAdmitted(t.Context(), retryAdmitted(t)); err != nil {
+		t.Fatal(err)
+	}
+	actions := h.journal.actions()
+	if !slices.Contains(actions, daemon.EventRequestAnalysisSkipped) {
+		t.Fatalf("actions = %v, missing request.analysis.skipped", actions)
+	}
+	if slices.Contains(actions, daemon.EventPlanningToolsSkipped) {
+		t.Fatalf("actions = %v, tools skip branch still ran", actions)
+	}
+	specs, _ := attempts.recorded()
+	if len(specs) != 1 || specs[0].PlanningTools != nil {
+		t.Fatalf("specs = %+v, want one base single call", specs)
+	}
+}
+
+//nolint:gocyclo // The retry test asserts the full attempt and row sequence.
+func TestValidationRetryRerunsTheLoop(t *testing.T) {
+	portal := newToolsPortal()
+	journal := &toolsTestJournal{}
+	reader := &fakePortalReader{results: []l0.ToolCallResult{{
+		ID: "call-1", Success: true, Data: json.RawMessage(`{"content":"alpha"}`),
+	}}}
+	runner := &loopingPlanAttempts{
+		journal: journal, reader: reader,
+		replies: []string{"not a plan", validPlanReply},
+	}
+	h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+		configureEngagedTools(cfg, portal, portal, portal)
+		cfg.Attempts = runner
+	})
+	if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
+		t.Fatal(err)
+	}
+	if countAction(h.journal.actions(), daemon.EventPlanValidationRetry) != 1 {
+		t.Fatalf("retry rows = %d, want 1", countAction(h.journal.actions(), daemon.EventPlanValidationRetry))
+	}
+	if got := lastRunState(t, h.journal); got != leaf.RunStateAwaitingPlanApproval {
+		t.Fatalf("run state = %s", got)
+	}
+	if runner.count() != 2 {
+		t.Fatalf("attempts = %d, want 2", runner.count())
+	}
+	ids := runner.attemptIDs()
+	if len(ids) != 2 || ids[0] == ids[1] {
+		t.Fatalf("attempt IDs = %v, want distinct", ids)
+	}
+	specs := runner.specsRecorded()
+	if len(specs) != 2 || specs[0].PlanningTools == nil || specs[1].PlanningTools == nil {
+		t.Fatalf("specs = %+v", specs)
+	}
+	if specs[0].PlanningTools == specs[1].PlanningTools {
+		t.Fatal("retry reused the same PlanningToolsSpec")
+	}
+	if specs[0].Classification != leaf.DataClassificationRestricted ||
+		specs[1].Classification != leaf.DataClassificationRestricted {
+		t.Fatalf("classifications = %q, %q", specs[0].Classification, specs[1].Classification)
+	}
+	if specs[0].PlanningTools.Loop.BasePrompt == specs[1].PlanningTools.Loop.BasePrompt {
+		t.Fatal("retry kept the old loop base prompt")
+	}
+	if runner.rounds() != 4 {
+		t.Fatalf("rounds = %d, want 4", runner.rounds())
+	}
+	if got := journal.countAction("dynamic_tool_call"); got != 2 {
+		t.Fatalf("dynamic tool rows = %d, want 2", got)
+	}
+}
+
+type loopingPlanAttempts struct {
+	mu      sync.Mutex
+	journal *toolsTestJournal
+	reader  *fakePortalReader
+	replies []string
+	ids     []string
+	specs   []daemon.PlanAttemptSpec
+	roundsN int
+}
+
+func (r *loopingPlanAttempts) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.ids)
+}
+
+func (r *loopingPlanAttempts) attemptIDs() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.ids)
+}
+
+func (r *loopingPlanAttempts) specsRecorded() []daemon.PlanAttemptSpec {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.specs)
+}
+
+func (r *loopingPlanAttempts) rounds() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.roundsN
+}
+
+func (r *loopingPlanAttempts) RunPlanAttempt(
+	ctx context.Context, spec daemon.PlanAttemptSpec,
+) (daemon.PlanAttemptResult, error) {
+	r.mu.Lock()
+	index := len(r.ids)
+	id := fmt.Sprintf("attempt-%d", index+1)
+	content := r.replies[index]
+	r.ids = append(r.ids, id)
+	r.specs = append(r.specs, spec)
+	nextID := 0
+	r.mu.Unlock()
+	broker := &scriptedRoundBroker{
+		journal: r.journal,
+		replies: []l0.ProviderRoundResponse{
+			{
+				Model: "mock:test", FinishReason: leaf.ProviderFinishStop,
+				ToolCalls: []l0.ProviderToolCall{{
+					ID: "call-1", Name: "read_file",
+					Input:        l0.ToolParams{{Key: "path", Value: json.RawMessage(`"README.md"`)}},
+					RawArguments: `{"path":"README.md"}`,
+				}},
+			},
+			finalRoundReply(content),
+		},
+	}
+	session, err := daemon.NewPlanningToolSession(daemon.PlanningToolSessionConfig{
+		AttemptID: id, TraceID: spec.TraceID, Role: spec.Role,
+		Binding: spec.PlanningTools.Binding, Loop: spec.PlanningTools.Loop,
+		Classification: spec.Classification,
+		ConfigSource:   toolsConfigSource(true, nil, defaultToolsPortals()),
+		BindingChecker: &sequenceBindingChecker{}, Provider: broker, Portal: r.reader, Journal: r.journal,
+		Clock: func() time.Time { return time.Unix(10, 0).UTC() },
+		NewID: func() (string, error) { nextID++; return fmt.Sprintf("row-%d", nextID), nil },
+	})
+	if err != nil {
+		return daemon.PlanAttemptResult{}, err
+	}
+	response, err := session.Run(ctx, id)
+	if err != nil {
+		refusal, ok := errors.AsType[*attempt.ProviderError](err)
+		if ok {
+			failed := daemon.PlanAttemptResult{
+				AttemptID: id, Category: daemon.AttemptCategoryFailed,
+				Reason: string(refusal.Reason()),
+			}
+			return failed, nil
+		}
+		return daemon.PlanAttemptResult{}, err
+	}
+	r.mu.Lock()
+	r.roundsN += len(broker.recordedCalls())
+	r.mu.Unlock()
+	return daemon.PlanAttemptResult{
+		AttemptID: id, Category: daemon.AttemptCategoryCompleted,
+		Reply: []byte(response.Content), ReplySHA: daemon.PlanReplyDigest([]byte(response.Content)),
+	}, nil
+}

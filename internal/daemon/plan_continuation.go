@@ -64,6 +64,7 @@ type PlanAttemptSpec struct {
 	Image          string
 	Prompt         string
 	Classification leaf.DataClassification
+	PlanningTools  *PlanningToolsSpec
 }
 
 // PlanAttemptResult is the reply of one planning attempt.
@@ -146,8 +147,10 @@ type PlanContinuationConfig struct {
 	// Tokenizer counts prompt tokens. Nil uses l0.EstimateTokens.
 	Tokenizer              l0.Tokenizer
 	PortalContext          PortalContextReader
+	ConfigSource           PlanningConfigSource
+	BlueprintGrant         l1.BlueprintAccessGrant
+	RouteReplay            l0.ReplayMode
 	RequestAnalysisEnabled bool
-	PlanningToolsEnabled   bool
 	IncludeReasoning       bool
 	PolicyRevision         string
 	Clock                  func() time.Time
@@ -187,7 +190,12 @@ func (c *PlanContinuation) ContinueAdmitted(ctx context.Context, admitted Admitt
 		return err
 	}
 	parsed := admitted.Parsed
+	snapshot := c.configSnapshot()
 	c.journalSkips(ctx, admitted)
+	gate := c.prePlanningGate(ctx, admitted, snapshot, run.Agent.Blueprint, parsed)
+	if gate.skip != "" {
+		c.journalPlanningToolsSkip(ctx, admitted, gate.skip)
+	}
 	planning, err := c.planContext(ctx, admitted, parsed)
 	if err != nil || !planning.allowed {
 		return err
@@ -201,7 +209,8 @@ func (c *PlanContinuation) ContinueAdmitted(ctx context.Context, admitted Admitt
 	if refusal != "" {
 		return c.failRun(ctx, admitted, refusal)
 	}
-	outcome, err := c.planWithRetries(ctx, admitted, run, prompt, planning)
+	toolsSpec := c.engagedPlanningTools(ctx, admitted, gate, run, loaded, prompt, &planning)
+	outcome, err := c.planWithRetries(ctx, admitted, run, prompt, planning, toolsSpec)
 	if err != nil {
 		return err
 	}
@@ -300,7 +309,7 @@ type planOutcome struct {
 // A terminal failure or park already committed the run state and returns a zero outcome with no error.
 func (c *PlanContinuation) planWithRetries(
 	ctx context.Context, admitted AdmittedIngress, run schemas.Run, base builtPrompt,
-	planning planContextOutcome,
+	planning planContextOutcome, toolsSpec *PlanningToolsSpec,
 ) (planOutcome, error) {
 	classification := planning.classification
 	prompt := base.text
@@ -309,6 +318,7 @@ func (c *PlanContinuation) planWithRetries(
 		result, err := c.cfg.Attempts.RunPlanAttempt(ctx, PlanAttemptSpec{
 			RunID: admitted.RunID, TraceID: admitted.TraceID, Role: run.Agent.Blueprint,
 			Image: c.cfg.Image, Prompt: prompt, Classification: classification,
+			PlanningTools: freshPlanningToolsSpec(toolsSpec),
 		})
 		if err != nil {
 			return c.handleAttemptError(ctx, admitted, err)
@@ -324,14 +334,14 @@ func (c *PlanContinuation) planWithRetries(
 		if !ok {
 			return planOutcome{}, c.failRun(ctx, admitted, "plan_validation_failed")
 		}
-		next, stopped, stopErr := c.prepareRetry(ctx, admitted, planning, retryInput{
+		next, stopped, stopErr := c.prepareRetry(ctx, admitted, run, planning, toolsSpec, retryInput{
 			base: base, message: validationErr.Message, rejected: outcome.envelope.Content,
 			attempt: attempt, retries: retries,
 		})
 		if stopped {
 			return planOutcome{}, stopErr
 		}
-		prompt = next
+		prompt, toolsSpec = next.prompt, next.tools
 		retries++
 	}
 }
@@ -347,21 +357,37 @@ type retryInput struct {
 
 // prepareRetry fails the run when no retry remains, parks it when its portal binding is refused, and bounds the
 // feedback prompt by leaf.MaxPlanningPromptBytes. It records plan.validation.retry only for a prompt it returns.
+type preparedRetry struct {
+	prompt string
+	tools  *PlanningToolsSpec
+}
+
 func (c *PlanContinuation) prepareRetry(
-	ctx context.Context, admitted AdmittedIngress, planning planContextOutcome, in retryInput,
-) (prompt string, stopped bool, err error) {
+	ctx context.Context, admitted AdmittedIngress, run schemas.Run, planning planContextOutcome,
+	toolsSpec *PlanningToolsSpec, in retryInput,
+) (preparedRetry, bool, error) {
 	if in.retries >= DefaultMaxPlanValidationRetries {
-		return "", true, c.failRunWith(ctx, admitted, "plan_validation_failed", EventPlanValidationFailed)
+		return preparedRetry{}, true,
+			c.failRunWith(ctx, admitted, "plan_validation_failed", EventPlanValidationFailed)
 	}
 	if refusal := c.bindingRefusal(ctx, planning); refusal != "" {
-		return "", true, c.parkStaleBinding(ctx, admitted, refusal)
+		return preparedRetry{}, true, c.parkStaleBinding(ctx, admitted, refusal)
+	}
+	if toolsSpec != nil {
+		if refusal := c.retryGateRefusal(ctx, run, toolsSpec); refusal != "" {
+			return preparedRetry{}, true, c.parkStaleBinding(ctx, admitted, refusal)
+		}
 	}
 	prompt, fitErr := l0.FitPlanValidationFeedback(in.base.text, in.message, in.rejected, in.base.feedback)
 	if fitErr != nil {
-		return "", true, c.failRun(ctx, admitted, reasonPromptBudgetExceeded)
+		return preparedRetry{}, true, c.failRun(ctx, admitted, reasonPromptBudgetExceeded)
 	}
 	c.recordRetry(ctx, admitted, in.attempt, in.message)
-	return prompt, false, nil
+	nextTools := freshPlanningToolsSpec(toolsSpec)
+	if nextTools != nil {
+		nextTools.Loop.BasePrompt = prompt
+	}
+	return preparedRetry{prompt: prompt, tools: nextTools}, false, nil
 }
 
 func parsePlanOutcome(result PlanAttemptResult) (planOutcome, error) {
@@ -566,7 +592,7 @@ func encodeEscalation(
 	raw, _ := json.Marshal(map[string]any{
 		"schema_version":    1,
 		"escalation_id":     escalationID,
-		"run_id":            string(runID),
+		fieldRunID:          string(runID),
 		fieldEscalationKind: string(kind),
 		"required_decision": map[string]any{
 			"gate": string(leaf.DecisionGatePlan),
@@ -595,13 +621,6 @@ func (c *PlanContinuation) journalSkips(ctx context.Context, admitted AdmittedIn
 		})
 		c.cfg.Logger.Info(RecordRunGateSkipped, fieldRunID, string(admitted.RunID),
 			fieldGate, "request_analysis", fieldReasonCode, "analysis_unported")
-	}
-	if c.cfg.PlanningToolsEnabled {
-		c.append(ctx, EventPlanningToolsSkipped, admitted, map[string]any{
-			fieldReasonCode: "tools_unsupported",
-		})
-		c.cfg.Logger.Info(RecordRunGateSkipped, fieldRunID, string(admitted.RunID),
-			fieldGate, "planning_tools", fieldReasonCode, "tools_unsupported")
 	}
 }
 

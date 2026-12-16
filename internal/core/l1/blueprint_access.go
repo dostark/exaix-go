@@ -103,28 +103,26 @@ func canonicalTools(tools []string) ([]string, error) {
 
 func canonicalTool(tool string) (string, bool) {
 	trimmed := strings.TrimSpace(tool)
-	switch strings.ToLower(trimmed) {
-	case "read", "read_file":
-		return string(leaf.ToolReadFile), true
-	case "list", "list_directory":
-		return string(leaf.ToolListDirectory), true
-	case "search", "search_files":
-		return string(leaf.ToolSearchFiles), true
-	case "grep", "grep_search", "search_text":
-		return string(leaf.ToolGrepSearch), true
-	case "git_info", "git_status":
-		return string(leaf.ToolGitInfo), true
-	case "search_memory":
-		return string(leaf.ToolSearchMemory), true
-	case "write", "write_file":
-		return string(leaf.ToolWriteFile), true
-	case "git_commit":
-		return string(leaf.ToolGitCommit), true
-	case "git_create_branch":
-		return string(leaf.ToolGitCreateBranch), true
-	default:
-		return "", false
+	aliases := map[string]string{
+		"read": string(leaf.ToolReadFile), "read_file": string(leaf.ToolReadFile),
+		"list": string(leaf.ToolListDirectory), "list_directory": string(leaf.ToolListDirectory),
+		"search": string(leaf.ToolSearchFiles), "search_files": string(leaf.ToolSearchFiles),
+		"grep": string(leaf.ToolGrepSearch), "grep_search": string(leaf.ToolGrepSearch),
+		"search_text": string(leaf.ToolGrepSearch),
+		"git_info":    string(leaf.ToolGitInfo), "git_status": string(leaf.ToolGitInfo),
+		"git_log": string(leaf.MCPToolGitLog), "search_memory": string(leaf.ToolSearchMemory),
+		"write": string(leaf.ToolWriteFile), "write_file": string(leaf.ToolWriteFile),
+		"patch_file": string(leaf.ToolPatchFile), "fetch_url": string(leaf.ToolFetchURL),
+		"query_relationships":     string(leaf.ToolQueryRelationships),
+		"find_dependents":         string(leaf.ToolWhoDependsOn),
+		"query_symbols":           string(leaf.ToolQuerySymbols),
+		"get_module_dependencies": string(leaf.ToolGetModuleDependencies),
+		"create_directory":        string(leaf.ToolCreateDirectory), "run_command": string(leaf.ToolRunCommand),
+		"run_deno_task": string(leaf.ToolDenoTask), "move_file": string(leaf.ToolMoveFile),
+		"git_commit": string(leaf.ToolGitCommit), "git_create_branch": string(leaf.ToolGitCreateBranch),
 	}
+	name, ok := aliases[strings.ToLower(trimmed)]
+	return name, ok
 }
 
 func intersect(items, base []string) []string {

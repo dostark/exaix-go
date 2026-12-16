@@ -1,0 +1,743 @@
+package daemon_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/dostark/exaix-go/internal/attempt"
+	brokerpkg "github.com/dostark/exaix-go/internal/broker"
+	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/daemon"
+	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
+)
+
+const (
+	toolsTestTraceID = "run-1"
+	toolsTestPlan    = `{"description":"Do it.","steps":[{"step":1,"title":"One","description":"First."}]}`
+)
+
+type toolsTestJournal struct {
+	mu        sync.Mutex
+	batches   [][]l1.JournalInput
+	failBatch int
+	calls     int
+	seq       int64
+}
+
+func (j *toolsTestJournal) EnsureSchema(context.Context) error { return nil }
+
+func (j *toolsTestJournal) AppendInputs(ctx context.Context, inputs []l1.JournalInput) (l1.JournalAck, error) {
+	if err := ctx.Err(); err != nil {
+		return l1.JournalAck{}, err
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.calls++
+	if j.failBatch == j.calls {
+		return l1.JournalAck{}, errors.New("journal down")
+	}
+	j.batches = append(j.batches, append([]l1.JournalInput(nil), inputs...))
+	first := j.seq + 1
+	j.seq += int64(len(inputs))
+	return l1.JournalAck{
+		Rows: len(inputs), FirstSequence: first, LastSequence: j.seq,
+		HeadHash: strings.Repeat("a", 64),
+	}, nil
+}
+
+func (j *toolsTestJournal) batchActions() [][]string {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	out := make([][]string, 0, len(j.batches))
+	for _, batch := range j.batches {
+		actions := make([]string, 0, len(batch))
+		for _, input := range batch {
+			actions = append(actions, input.ActionType)
+		}
+		out = append(out, actions)
+	}
+	return out
+}
+
+func (j *toolsTestJournal) countAction(action string) int {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	count := 0
+	for _, batch := range j.batches {
+		for _, input := range batch {
+			if input.ActionType == action {
+				count++
+			}
+		}
+	}
+	return count
+}
+
+func (j *toolsTestJournal) payloadFor(t *testing.T, action string) map[string]any {
+	t.Helper()
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	for _, batch := range j.batches {
+		for _, input := range batch {
+			if input.ActionType != action {
+				continue
+			}
+			var payload map[string]any
+			if err := json.Unmarshal(input.Payload, &payload); err != nil {
+				t.Fatalf("payload of %s: %v", action, err)
+			}
+			return payload
+		}
+	}
+	t.Fatalf("missing action %s in %v", action, j.batchActions())
+	return nil
+}
+
+type scriptedRoundBroker struct {
+	mu      sync.Mutex
+	journal *toolsTestJournal
+	replies []l0.ProviderRoundResponse
+	err     error
+	calls   []daemon.AdmittedRound
+}
+
+func (b *scriptedRoundBroker) Complete(
+	context.Context, daemon.AdmittedCompletion,
+) (attempt.ProviderCompletion, error) {
+	return attempt.ProviderCompletion{}, errors.New("unexpected single call")
+}
+
+func (b *scriptedRoundBroker) CompleteRound(
+	ctx context.Context, call daemon.AdmittedRound,
+) (l0.ProviderRoundResponse, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.err != nil {
+		return l0.ProviderRoundResponse{}, b.err
+	}
+	if b.journal != nil {
+		inputs := append([]l1.JournalInput(nil), call.PendingInputs...)
+		inputs = append(inputs, l1.JournalInput{
+			ID: fmt.Sprintf("start-%d", len(b.calls)), TraceID: call.TraceID, Actor: "system",
+			ActionType: l0.CompatibleCallStarted, Payload: []byte(`{}`), Timestamp: time.Unix(0, 0),
+		})
+		if _, err := b.journal.AppendInputs(ctx, inputs); err != nil {
+			fail, _ := attempt.NewProviderError(leaf.ProviderAuditUnavailable)
+			return l0.ProviderRoundResponse{}, fail
+		}
+	}
+	b.calls = append(b.calls, call)
+	if len(b.replies) == 0 {
+		return l0.ProviderRoundResponse{}, errors.New("no scripted reply")
+	}
+	reply := b.replies[0]
+	b.replies = b.replies[1:]
+	return reply, nil
+}
+
+func (b *scriptedRoundBroker) recordedCalls() []daemon.AdmittedRound {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.calls)
+}
+
+type fakePortalReader struct {
+	mu       sync.Mutex
+	results  []l0.ToolCallResult
+	requests []daemon.PortalToolRequest
+	err      error
+	block    bool
+}
+
+func (p *fakePortalReader) ExecuteReadTools(
+	ctx context.Context, req daemon.PortalToolRequest,
+) ([]l0.ToolCallResult, error) {
+	p.mu.Lock()
+	p.requests = append(p.requests, req)
+	p.mu.Unlock()
+	if p.block {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	if p.err != nil {
+		return nil, p.err
+	}
+	return slices.Clone(p.results), nil
+}
+
+func (p *fakePortalReader) count() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.requests)
+}
+
+type sequenceBindingChecker struct {
+	mu       sync.Mutex
+	refusals []string
+	calls    int
+}
+
+func (c *sequenceBindingChecker) BindingRefusal(context.Context, daemon.PortalBinding) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.calls++
+	if c.calls <= len(c.refusals) {
+		return c.refusals[c.calls-1]
+	}
+	return ""
+}
+
+type countingSender struct {
+	mu    sync.Mutex
+	calls int
+}
+
+func (s *countingSender) Send(context.Context, brokerpkg.EgressPermit) (daemon.ProviderHTTPResult, error) {
+	s.mu.Lock()
+	s.calls++
+	s.mu.Unlock()
+	return daemon.ProviderHTTPResult{}, errors.New("unexpected send")
+}
+
+func testToolsPolicy(t *testing.T) l0.ToolsRoundPolicy {
+	t.Helper()
+	toolsCfg := schemas.ToolsConfig{
+		ParallelCalls:        leaf.ToolsRoundModeAuto,
+		MaxCallsPerTurn:      leaf.DefaultToolsMaxCallsPerTurn,
+		MaxConcurrentCalls:   leaf.DefaultToolsMaxConcurrentCalls,
+		MaxResponseCalls:     leaf.DefaultToolsMaxResponseCalls,
+		MaxCallArgumentBytes: leaf.DefaultToolsMaxCallArgumentBytes,
+		MaxRoundReplayBytes:  leaf.DefaultToolsMaxRoundReplayBytes,
+		MaxResultTokens:      leaf.DefaultToolsMaxResultTokens,
+	}
+	planningCfg := schemas.PlanningConfig{
+		ToolsEnabled: true, MaxToolRounds: 2,
+		MaxToolResultTokens:  leaf.DefaultPlanningMaxToolResultTokens,
+		MaxToolCallsPerRound: leaf.DefaultPlanningMaxToolCallsPerRound,
+	}
+	policy, err := l0.ResolveToolsRoundPolicy(toolsCfg, planningCfg, leaf.ToolsRoundLoopPlanning)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return policy
+}
+
+func testLoopConfig(t *testing.T) l0.PlanningLoopConfig {
+	t.Helper()
+	return l0.PlanningLoopConfig{
+		BasePrompt: "base planning prompt", Offered: l0.PlanningToolCatalog()[:2],
+		MaxRounds: 2, Policy: testToolsPolicy(t), PortalAlias: "docs",
+		Replay: l0.ReplayGroupedRound, JSONSchema: true,
+	}
+}
+
+func testConfigSource(portals []schemas.PortalPermissions) daemon.PlanningConfigSource {
+	return daemon.NewStaticPlanningConfig(l1.StartupConfig{
+		Config: schemas.Config{Portals: portals}, Generation: "gen-1",
+	})
+}
+
+func toolsSession(
+	t *testing.T, broker daemon.ProviderBroker, portal daemon.PortalToolReader,
+	journal daemon.Journal, checker daemon.PortalBindingChecker,
+) daemon.PlanningToolSession {
+	t.Helper()
+	nextID := 0
+	session, err := daemon.NewPlanningToolSession(daemon.PlanningToolSessionConfig{
+		AttemptID: "attempt-1", TraceID: toolsTestTraceID, Role: "coder",
+		Binding: daemon.PortalBinding{Alias: "docs", Generation: 1, GrantID: "grant-1"},
+		Loop:    testLoopConfig(t), Classification: leaf.DataClassificationRestricted,
+		ConfigSource:   testConfigSource([]schemas.PortalPermissions{{Alias: "docs"}}),
+		BindingChecker: checker, Provider: broker, Portal: portal, Journal: journal,
+		Clock: func() time.Time { return time.Unix(10, 0).UTC() },
+		NewID: func() (string, error) { nextID++; return fmt.Sprintf("row-%d", nextID), nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return session
+}
+
+func toolParams(t *testing.T, raw string) l0.ToolParams {
+	t.Helper()
+	var params l0.ToolParams
+	if err := json.Unmarshal([]byte(raw), &params); err != nil {
+		t.Fatal(err)
+	}
+	return params
+}
+
+func toolRoundReply(t *testing.T, calls ...l0.ProviderToolCall) l0.ProviderRoundResponse {
+	t.Helper()
+	return l0.ProviderRoundResponse{
+		Model: "mock:test", FinishReason: leaf.ProviderFinishStop, ToolCalls: calls,
+		PromptTokens: 10, CompletionTokens: 4,
+	}
+}
+
+func finalRoundReply(content string) l0.ProviderRoundResponse {
+	return l0.ProviderRoundResponse{
+		Model: "mock:test", Content: content, FinishReason: leaf.ProviderFinishStop,
+		PromptTokens: 20, CompletionTokens: 8,
+	}
+}
+
+func assertToolProviderReason(t *testing.T, err error, want leaf.ProviderReason) {
+	t.Helper()
+	refusal, ok := errors.AsType[*attempt.ProviderError](err)
+	if !ok || refusal.Reason() != want {
+		t.Fatalf("error = %v, want reason %s", err, want)
+	}
+}
+
+//nolint:gocyclo,gocognit // The session ordering test keeps its batch assertions in one place.
+func TestSessionJournalsToolRowsBeforeTheRoundThatCarriesThem(t *testing.T) {
+	journal := &toolsTestJournal{}
+	call := l0.ProviderToolCall{
+		ID: "call-1", Name: "read_file", Input: toolParams(t, `{"path":"README.md"}`),
+		RawArguments: `{"path":"README.md"}`,
+	}
+	broker := &scriptedRoundBroker{
+		journal: journal,
+		replies: []l0.ProviderRoundResponse{
+			toolRoundReply(t, call), finalRoundReply(toolsTestPlan),
+		},
+	}
+	portal := &fakePortalReader{results: []l0.ToolCallResult{{
+		ID: "call-1", Success: true, Data: json.RawMessage(`{"content":"alpha"}`),
+	}}}
+	session := toolsSession(t, broker, portal, journal, &sequenceBindingChecker{})
+	response, err := session.Run(t.Context(), "attempt-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Content != toolsTestPlan {
+		t.Fatalf("final content = %q", response.Content)
+	}
+	batches := journal.batchActions()
+	if len(batches) != 3 {
+		t.Fatalf("journal batches = %v, want 3", batches)
+	}
+	if !slices.Equal(batches[0], []string{l0.CompatibleCallStarted}) {
+		t.Fatalf("first batch = %v", batches[0])
+	}
+	if !slices.Equal(batches[1], []string{"dynamic_tool_call", l0.CompatibleCallStarted}) {
+		t.Fatalf("second batch = %v, want tool row before the round start", batches[1])
+	}
+	if !slices.Equal(batches[2], []string{daemon.EventPlanningToolLoopCompleted}) {
+		t.Fatalf("completion batch = %v", batches[2])
+	}
+	completed := journal.payloadFor(t, daemon.EventPlanningToolLoopCompleted)
+	if completed["stopReason"] != string(leaf.PlanningToolLoopStopReasonRoundCap) ||
+		completed["rounds"] != float64(2) || completed["toolCalls"] != float64(1) {
+		t.Fatalf("completed payload = %+v", completed)
+	}
+	calls := broker.recordedCalls()
+	if len(calls) != 2 || calls[0].Classification != leaf.DataClassificationRestricted {
+		t.Fatalf("round calls = %+v", calls)
+	}
+	if calls[0].Mode != attempt.WorkerModeSandboxed || calls[0].Task != daemon.AttemptTaskPlan ||
+		calls[0].AttemptID != "attempt-1" || calls[0].TraceID != toolsTestTraceID {
+		t.Fatalf("first round admission = %+v", calls[0])
+	}
+	if calls[0].Request.CallIndex != 0 || calls[1].Request.CallIndex != 1 {
+		t.Fatalf("call indexes = %d, %d", calls[0].Request.CallIndex, calls[1].Request.CallIndex)
+	}
+	if len(calls[1].PendingInputs) != 1 || calls[1].PendingInputs[0].ActionType != "dynamic_tool_call" {
+		t.Fatalf("second round pending = %+v", calls[1].PendingInputs)
+	}
+
+	t.Run("failed append sends nothing", func(t *testing.T) {
+		journal := &toolsTestJournal{failBatch: 2}
+		broker := &scriptedRoundBroker{
+			journal: journal,
+			replies: []l0.ProviderRoundResponse{
+				toolRoundReply(t, call), finalRoundReply(toolsTestPlan),
+			},
+		}
+		portal := &fakePortalReader{results: []l0.ToolCallResult{{
+			ID: "call-1", Success: true, Data: json.RawMessage(`{"content":"alpha"}`),
+		}}}
+		session := toolsSession(t, broker, portal, journal, &sequenceBindingChecker{})
+		if _, err := session.Run(t.Context(), "attempt-1"); err == nil {
+			t.Fatal("a failed append was accepted")
+		}
+		if got := len(broker.recordedCalls()); got != 1 {
+			t.Fatalf("sent rounds = %d, want 1", got)
+		}
+		if journal.countAction(daemon.EventPlanningToolLoopAborted) != 1 {
+			t.Fatalf("aborted rows = %d, want 1", journal.countAction(daemon.EventPlanningToolLoopAborted))
+		}
+	})
+}
+
+func TestSessionRefusesMismatchedBrokerResults(t *testing.T) {
+	twoCalls := []l0.ProviderToolCall{
+		{ID: "call-1", Name: "read_file", Input: toolParams(t, `{"path":"a"}`), RawArguments: `{"path":"a"}`},
+		{ID: "call-2", Name: "read_file", Input: toolParams(t, `{"path":"b"}`), RawArguments: `{"path":"b"}`},
+	}
+	oneCall := twoCalls[:1]
+	cases := []struct {
+		name    string
+		calls   []l0.ProviderToolCall
+		results []l0.ToolCallResult
+	}{
+		{"missing result", oneCall, nil},
+		{"extra result", oneCall, []l0.ToolCallResult{
+			{ID: "call-1", Success: true}, {ID: "call-1", Success: true},
+		}},
+		{"reordered results", twoCalls, []l0.ToolCallResult{
+			{ID: "call-2", Success: true}, {ID: "call-1", Success: true},
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			journal := &toolsTestJournal{}
+			broker := &scriptedRoundBroker{
+				journal: journal,
+				replies: []l0.ProviderRoundResponse{
+					toolRoundReply(t, tc.calls...), finalRoundReply(toolsTestPlan),
+				},
+			}
+			portal := &fakePortalReader{results: tc.results}
+			session := toolsSession(t, broker, portal, journal, &sequenceBindingChecker{})
+			if _, err := session.Run(t.Context(), "attempt-1"); err == nil {
+				t.Fatal("mismatched results were accepted")
+			}
+			if got := len(broker.recordedCalls()); got != 1 {
+				t.Fatalf("rounds = %d, want 1", got)
+			}
+			if journal.countAction(daemon.EventPlanningToolLoopAborted) != 1 {
+				t.Fatalf("aborted rows = %d, want 1", journal.countAction(daemon.EventPlanningToolLoopAborted))
+			}
+			if journal.countAction(daemon.EventPlanningToolLoopCompleted) != 0 {
+				t.Fatal("an aborted loop recorded completion")
+			}
+		})
+	}
+}
+
+func TestSessionRechecksBindingBeforeEachRound(t *testing.T) {
+	call := l0.ProviderToolCall{
+		ID: "call-1", Name: "read_file", Input: toolParams(t, `{"path":"README.md"}`),
+		RawArguments: `{"path":"README.md"}`,
+	}
+	journal := &toolsTestJournal{}
+	broker := &scriptedRoundBroker{
+		journal: journal,
+		replies: []l0.ProviderRoundResponse{
+			toolRoundReply(t, call), finalRoundReply(toolsTestPlan),
+		},
+	}
+	portal := &fakePortalReader{results: []l0.ToolCallResult{{
+		ID: "call-1", Success: true, Data: json.RawMessage(`{"content":"alpha"}`),
+	}}}
+	checker := &sequenceBindingChecker{refusals: []string{"", "grant_revoked"}}
+	session := toolsSession(t, broker, portal, journal, checker)
+	_, err := session.Run(t.Context(), "attempt-1")
+	assertToolProviderReason(t, err, leaf.ProviderPortalBindingStale)
+	if got := len(broker.recordedCalls()); got != 1 {
+		t.Fatalf("rounds = %d, want 1", got)
+	}
+	if journal.countAction(daemon.EventPlanningToolLoopAborted) != 1 ||
+		journal.countAction(daemon.EventPlanningToolLoopCompleted) != 0 {
+		t.Fatalf("batches = %v", journal.batchActions())
+	}
+	aborted := journal.payloadFor(t, daemon.EventPlanningToolLoopAborted)
+	if aborted["error"] != string(leaf.ProviderPortalBindingStale) {
+		t.Fatalf("aborted payload = %+v", aborted)
+	}
+
+	t.Run("unknown reason stays provider_error", func(t *testing.T) {
+		journal := &toolsTestJournal{}
+		broker := &scriptedRoundBroker{journal: journal, err: errors.New("mystery failure")}
+		session := toolsSession(t, broker, &fakePortalReader{}, journal, &sequenceBindingChecker{})
+		_, err := session.Run(t.Context(), "attempt-1")
+		assertToolProviderReason(t, err, leaf.ProviderErrorReason)
+		if journal.countAction(daemon.EventPlanningToolLoopAborted) != 1 {
+			t.Fatalf("aborted rows = %d, want 1", journal.countAction(daemon.EventPlanningToolLoopAborted))
+		}
+	})
+
+	t.Run("parked escalation", func(t *testing.T) {
+		h := newRetryHarness(t, daemon.PlanAttemptResult{
+			Category: daemon.AttemptCategoryFailed, Reason: string(leaf.ProviderPortalBindingStale),
+		})
+		if err := h.cont.ContinueAdmitted(t.Context(), retryAdmitted(t)); err != nil {
+			t.Fatal(err)
+		}
+		if h.attempts.count() != 1 || lastRunState(t, h.journal) != leaf.RunStateParked {
+			t.Fatalf("attempts = %d, state = %s", h.attempts.count(), lastRunState(t, h.journal))
+		}
+	})
+}
+
+//nolint:gocyclo,gocognit // The mock route test checks rows, egress and sender in one flow.
+func TestMockRoundsUseNoEgressPermit(t *testing.T) {
+	journal := &toolsTestJournal{}
+	nextID := 0
+	mockConfig := schemas.MockConfig{Strategy: leaf.MockStrategyRecorded}
+	selection, err := l0.ResolveProviderSelection(&schemas.AiConfig{Mock: &mockConfig}, l0.SelectionEnv{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := l0.MockFixture{
+		PromptHash: l0.HashMockPrompt("round prompt"), PromptPreview: "round prompt",
+		Response: "", Model: "mock:test", RecordedAt: "2026-12-16T00:00:00.000Z",
+		ToolCalls: []l0.MockToolCall{{
+			ID: "call_1", Name: "read_file", Input: json.RawMessage(`{"path":"README.md"}`),
+		}},
+	}
+	mock, err := l0.NewMockProvider(selection.Mock, []l0.MockFixture{fixture}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sender := &countingSender{}
+	route, err := daemon.NewSelectedProviderBroker(selection, mock, daemon.ProviderConfig{
+		Sender: sender, Journal: journal, Clock: func() time.Time { return time.Unix(10, 0).UTC() },
+		NewID: func() (string, error) { nextID++; return fmt.Sprintf("row-%d", nextID), nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := route.CompleteRound(t.Context(), daemon.AdmittedRound{
+		AttemptID: "attempt-1", TraceID: toolsTestTraceID, Mode: attempt.WorkerModeSandboxed,
+		Task: daemon.AttemptTaskPlan, Classification: leaf.DataClassificationRestricted,
+		PendingInputs: []l1.JournalInput{{
+			ID: "tool-row", TraceID: toolsTestTraceID, Actor: "system",
+			ActionType: "dynamic_tool_call", Payload: []byte(`{}`), Timestamp: time.Unix(0, 0),
+		}},
+		Request: l0.ProviderRoundRequest{
+			Prompt: "round prompt", Tools: l0.PlanningToolCatalog()[:1], CallIndex: 0,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(response.ToolCalls) != 1 || response.ToolCalls[0].ID != "call_1" ||
+		response.ToolCalls[0].Name != "read_file" ||
+		string(response.ToolCalls[0].Input[0].Value) != `"README.md"` ||
+		response.ToolCalls[0].RawArguments != `{"path":"README.md"}` {
+		t.Fatalf("round tool calls = %+v", response.ToolCalls)
+	}
+	batches := journal.batchActions()
+	if len(batches) < 1 || len(batches[0]) < 2 ||
+		batches[0][0] != "dynamic_tool_call" || batches[0][1] != l0.CompatibleCallStarted {
+		t.Fatalf("first batch = %v, want tool row before the local replay", batches)
+	}
+	for _, batch := range batches {
+		for _, action := range batch {
+			if action == daemon.EventEgressAllowed || action == daemon.EventEgressDenied {
+				t.Fatalf("mock round wrote egress row: %v", batch)
+			}
+		}
+	}
+	sender.mu.Lock()
+	sends := sender.calls
+	sender.mu.Unlock()
+	if sends != 0 {
+		t.Fatalf("mock round sends = %d, want 0", sends)
+	}
+}
+
+func shippedToolDeclarations() [][]string {
+	return [][]string{
+		{"read_file", "search_text"},
+		{
+			"list_directory", "search_text", "query_relationships", "find_dependents",
+			"query_symbols", "get_module_dependencies", "fetch_url", "git_info",
+		},
+		{"list_directory", "search_files", "git_status", "git_log"},
+		{"list_directory", "search_files", "patch_file", "write_file"},
+		{"write_file", "patch_file", "search_files", "run_command", "list_directory", "create_directory"},
+		{"list_directory", "search_text", "fetch_url", "git_info"},
+		{"list_directory", "fetch_url"},
+		{"list_directory", "run_command", "search_text", "run_deno_task", "fetch_url", "git_info"},
+		{"list_directory", "search_text", "fetch_url", "git_info"},
+		{"list_directory", "search_text", "fetch_url", "git_info", "run_deno_task", "patch_file"},
+		{"list_directory", "search_files", "patch_file", "write_file"},
+		{"list_directory", "search_text", "fetch_url", "git_info", "move_file", "run_deno_task"},
+		{"write_file", "list_directory", "fetch_url", "search_text", "git_info"},
+		{"write_file", "list_directory", "run_command", "search_text", "run_deno_task", "patch_file", "git_info"},
+	}
+}
+
+func catalogNamesForTest() []string {
+	catalog := l0.PlanningToolCatalog()
+	names := make([]string, 0, len(catalog))
+	for _, tool := range catalog {
+		names = append(names, tool.Name)
+	}
+	return names
+}
+
+func offeredNames(offer l0.PlanningToolOffer) []string {
+	names := make([]string, 0, len(offer.Offered))
+	for _, tool := range offer.Offered {
+		names = append(names, tool.Name)
+	}
+	return names
+}
+
+//nolint:gocyclo,gocognit // The offer test replays the shipped declarations.
+func TestPlanningOfferNarrowsGrant(t *testing.T) {
+	const generation = uint64(1)<<40 + 3
+	ported := []string{"read_file", "list_directory", "search_files", "search_text"}
+	catalog := catalogNamesForTest()
+	grant := l1.BlueprintAccessGrant{
+		Tenant: "tenant-a", Role: "coder", Generation: generation, Read: true,
+		Tools: append(slices.Clone(catalog), "write_file", "patch_file", "fetch_url", "git_log", "git_status"),
+	}
+	seenDefault, seenSenior := false, false
+	for _, declared := range shippedToolDeclarations() {
+		if slices.Equal(declared, []string{"list_directory", "search_files", "patch_file", "write_file"}) {
+			seenDefault = true
+		}
+		if slices.Equal(declared, []string{"list_directory", "search_files", "patch_file", "write_file"}) {
+			seenSenior = true
+		}
+		loaded := &l1.LoadedBlueprint{AgentRole: "coder", Frontmatter: schemas.RuntimeBlueprintFrontmatter{
+			PermittedTools: schemas.Set(declared),
+		}}
+		access, err := l1.ResolveBlueprintAccess(loaded, grant)
+		if err != nil {
+			t.Fatalf("declared %v: %v", declared, err)
+		}
+		if access.Generation != generation {
+			t.Fatalf("generation = %d, want %d", access.Generation, generation)
+		}
+		offer := l0.ResolvePlanningToolOffer(access.PermittedTools, nil, ported)
+		for _, name := range offeredNames(offer) {
+			if !slices.Contains(ported, name) {
+				t.Fatalf("declared %v offered unported tool %q", declared, name)
+			}
+		}
+		for _, forbidden := range []string{
+			"write_file", "patch_file", "fetch_url", "git_log", "git_status",
+			"query_relationships", "find_dependents", "query_symbols", "get_module_dependencies", "git_info",
+		} {
+			if slices.Contains(offeredNames(offer), forbidden) {
+				t.Fatalf("declared %v offered forbidden tool %q", declared, forbidden)
+			}
+		}
+		if slices.Contains(declared, "query_relationships") &&
+			!slices.Contains(offer.Unported, "query_relationships") {
+			t.Fatalf("declared %v did not report query_relationships unported", declared)
+		}
+	}
+	if !seenDefault || !seenSenior {
+		t.Fatal("default or senior-coder declarations were not replayed")
+	}
+	if _, err := l1.ResolveBlueprintAccess(&l1.LoadedBlueprint{
+		AgentRole: "other", Frontmatter: schemas.RuntimeBlueprintFrontmatter{
+			PermittedTools: schemas.Set([]string{"read_file"}),
+		},
+	}, grant); !l1.IsBlueprintAccessError(err) {
+		t.Fatalf("role mismatch error = %v", err)
+	}
+	if _, err := l1.ResolveBlueprintAccess(&l1.LoadedBlueprint{
+		AgentRole: "coder", Frontmatter: schemas.RuntimeBlueprintFrontmatter{
+			PermittedTools: schemas.Set([]string{"not_a_tool"}),
+		},
+	}, grant); !l1.IsBlueprintAccessError(err) {
+		t.Fatalf("unknown name error = %v", err)
+	}
+	emptyGrant := grant
+	emptyGrant.Tools = nil
+	emptyAccess, err := l1.ResolveBlueprintAccess(&l1.LoadedBlueprint{
+		AgentRole: "coder", Frontmatter: schemas.RuntimeBlueprintFrontmatter{
+			PermittedTools: schemas.Set([]string{"read_file"}),
+		},
+	}, emptyGrant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if offer := l0.ResolvePlanningToolOffer(emptyAccess.PermittedTools, nil, ported); len(offer.Offered) != 0 {
+		t.Fatalf("empty grant offered %v", offeredNames(offer))
+	}
+	all := &l1.LoadedBlueprint{AgentRole: "coder"}
+	allAccess, err := l1.ResolveBlueprintAccess(all, grant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	narrowed := l0.ResolvePlanningToolOffer(allAccess.PermittedTools, [][]string{{"read_file", "search_text"}}, ported)
+	if got := offeredNames(narrowed); !slices.Equal(got, []string{"read_file", "search_text"}) {
+		t.Fatalf("matched skill offer = %v, want read_file and search_text", got)
+	}
+	onlyUnported := l0.ResolvePlanningToolOffer(allAccess.PermittedTools, [][]string{{"git_info"}}, ported)
+	if len(onlyUnported.Offered) != 0 || !slices.Equal(onlyUnported.Unported, []string{"git_info"}) {
+		t.Fatalf("unported skill offer = %+v", onlyUnported)
+	}
+}
+
+type deadlineRoundBroker struct {
+	mu      sync.Mutex
+	calls   int
+	started chan struct{}
+	once    sync.Once
+}
+
+func (b *deadlineRoundBroker) Complete(
+	context.Context, daemon.AdmittedCompletion,
+) (attempt.ProviderCompletion, error) {
+	return attempt.ProviderCompletion{}, errors.New("unexpected single call")
+}
+
+func (b *deadlineRoundBroker) CompleteRound(
+	ctx context.Context, _ daemon.AdmittedRound,
+) (l0.ProviderRoundResponse, error) {
+	b.mu.Lock()
+	b.calls++
+	b.mu.Unlock()
+	b.once.Do(func() { close(b.started) })
+	<-ctx.Done()
+	return l0.ProviderRoundResponse{}, ctx.Err()
+}
+
+func (b *deadlineRoundBroker) count() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.calls
+}
+
+func TestSessionAbortsAtAttemptDeadline(t *testing.T) {
+	journal := &toolsTestJournal{}
+	broker := &deadlineRoundBroker{started: make(chan struct{})}
+	portal := &fakePortalReader{block: true}
+	session := toolsSession(t, broker, portal, journal, &sequenceBindingChecker{})
+	ctx, cancel := context.WithCancel(t.Context())
+	result := make(chan error, 1)
+	go func() {
+		_, err := session.Run(ctx, "attempt-1")
+		result <- err
+	}()
+	select {
+	case <-broker.started:
+	case <-ctx.Done():
+		t.Fatal("round did not start")
+	}
+	cancel()
+	if err := <-result; err == nil {
+		t.Fatal("a cancelled round succeeded")
+	}
+	if broker.count() != 1 || portal.count() != 0 {
+		t.Fatalf("broker calls = %d, portal calls = %d, want 1, 0", broker.count(), portal.count())
+	}
+	if journal.countAction(daemon.EventPlanningToolLoopCompleted) != 0 ||
+		journal.countAction(daemon.EventPlanningToolLoopAborted) != 1 {
+		t.Fatalf("batches = %v", journal.batchActions())
+	}
+	aborted := journal.payloadFor(t, daemon.EventPlanningToolLoopAborted)
+	if aborted["error"] != "deadline_exceeded" {
+		t.Fatalf("aborted payload = %+v, want deadline_exceeded", aborted)
+	}
+}

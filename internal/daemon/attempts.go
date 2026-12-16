@@ -196,6 +196,8 @@ type AttemptRunRequest struct {
 	Classification leaf.DataClassification `json:"-"`
 	// TraceID binds an internal attempt to the run trace. The control wire never sets it.
 	TraceID string `json:"-"`
+	// PlanningTools enables the daemon-driven planning tool session for an internal plan attempt.
+	PlanningTools *PlanningToolsSpec `json:"-"`
 }
 
 // EffectiveTimeout returns the attempt timeout, or attempt.DefaultAttemptTimeout when TimeoutMS is zero.

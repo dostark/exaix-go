@@ -147,15 +147,13 @@ func runDaemonOwned(
 
 	portal, err := openDaemonPortal(startup, instanceID, store, logger, time.Now)
 	if err != nil {
-		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, err.Error())
-		return writeLine(stderr, daemonErrorPrefix+err.Error(), exitFailure)
+		return failDaemonStart(stderr, logger, instanceID, err.Error())
 	}
 	defer func() { _ = portal.Close() }()
 
 	provider, err := openDaemonProvider(startup, root, ownerUID, store, logger, time.Now)
 	if err != nil {
-		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, err.Error())
-		return writeLine(stderr, daemonErrorPrefix+err.Error(), exitFailure)
+		return failDaemonStart(stderr, logger, instanceID, err.Error())
 	}
 
 	watcher, requests, reqDirRel, err := openDaemonWatcher(root, startup)
@@ -167,10 +165,11 @@ func runDaemonOwned(
 	defer func() { _ = requests.Close() }()
 	defer func() { _ = watcher.Close() }()
 
-	planning, err := openDaemonPlanning(root, startup, store, provider.broker, portal, ownerUID, logger)
+	configSource := daemon.NewStaticPlanningConfig(startup)
+	planning, err := openDaemonPlanning(root, startup, provider.selection, configSource, store, provider.broker,
+		portal, ownerUID, logger)
 	if err != nil {
-		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, err.Error())
-		return writeLine(stderr, daemonErrorPrefix+err.Error(), exitFailure)
+		return failDaemonStart(stderr, logger, instanceID, err.Error())
 	}
 	defer planning.close()
 
@@ -189,6 +188,7 @@ func runDaemonOwned(
 		Provider:           provider.broker,
 		ProviderConfigured: provider.remoteEgress(startup.Config),
 		ProviderSelection:  provider.selection,
+		PlanningConfig:     configSource,
 		Attempts:           planning.attempts,
 		AttemptCoordinator: planning.coordinator,
 		RequestController:  planning.controller,
@@ -203,6 +203,11 @@ func runDaemonOwned(
 		DrainLimit:         daemonDrainLimit,
 		PID:                os.Getpid(),
 	}, instanceID, logger, stderr)
+}
+
+func failDaemonStart(stderr io.Writer, logger *slog.Logger, instanceID, reason string) int {
+	logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, reason)
+	return writeLine(stderr, daemonErrorPrefix+reason, exitFailure)
 }
 
 // acquireDaemonLock takes the workspace lock and maps an occupied lock to its exit code.

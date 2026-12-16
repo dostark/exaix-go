@@ -147,6 +147,14 @@ type Startup struct {
 	RequestClarify     RequestClarifier
 	Provider           ProviderBroker
 	ProviderConfigured bool
+	// PortalTools executes planning read-tool rounds through the portal broker.
+	PortalTools PortalToolReader
+	// PlanningConfig supplies the current planning config snapshot.
+	PlanningConfig PlanningConfigSource
+	// Tokenizer counts planning tool tokens. Nil uses l0.EstimateTokens.
+	Tokenizer l0.Tokenizer
+	// BindingChecker reports why one portal binding no longer authorizes planning.
+	BindingChecker PortalBindingChecker
 	// ProviderSelection names the selected provider and where the selection came from. Status reports both.
 	ProviderSelection  l0.ProviderSelection
 	Attempts           *AttemptSeams

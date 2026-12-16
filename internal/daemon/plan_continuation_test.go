@@ -129,7 +129,7 @@ func newPlanningController(
 		Image: "registry.example/planner@sha256:" +
 			"1111111111111111111111111111111111111111111111111111111111111111",
 		Model: "mock/model", RequestAnalysisEnabled: true,
-		PlanningToolsEnabled: true, Clock: func() time.Time {
+		Clock: func() time.Time {
 			return time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 		},
 		NewID: newID, Logger: slog.New(slog.DiscardHandler),
@@ -191,7 +191,7 @@ func TestRunControllerHappyPathJournalsTransitionsBeforeView(t *testing.T) {
 	actions := journal.actions()
 	for _, want := range []string{
 		daemon.EventRequestAnalysisSkipped,
-		daemon.EventPlanningToolsSkipped, daemon.EventPlanValidationSuccess,
+		daemon.EventPlanValidationSuccess,
 		daemon.EventPlanParsed, daemon.EventPlanCreated, daemon.EventRequestPlanned,
 	} {
 		if !containsAction(actions, want) {

@@ -129,9 +129,22 @@ type ProviderConfig struct {
 	Usage UsageReader
 }
 
-// ProviderBroker authorizes, journals, and executes bounded provider completions.
+// AdmittedRound binds one planning tool round to an admitted attempt and its pending journal rows.
+type AdmittedRound struct {
+	AttemptID      string
+	TraceID        string
+	Mode           attempt.WorkerMode
+	Task           string
+	Classification leaf.DataClassification
+	CallSite       *attempt.CallSite
+	PendingInputs  []l1.JournalInput
+	Request        l0.ProviderRoundRequest
+}
+
+// ProviderBroker authorizes, journals, and executes bounded provider completions and tool rounds.
 type ProviderBroker interface {
 	Complete(ctx context.Context, call AdmittedCompletion) (attempt.ProviderCompletion, error)
+	CompleteRound(ctx context.Context, call AdmittedRound) (l0.ProviderRoundResponse, error)
 }
 
 type egressAuditPayload struct {
@@ -213,6 +226,16 @@ type providerDispatch struct {
 	route       l0.CompatibleRoute
 	startedAt   time.Time
 	reservation *providerReservation
+}
+
+// CompleteRound refuses remote planning rounds until the remote round path is wired.
+func (b *providerBroker) CompleteRound(
+	ctx context.Context, _ AdmittedRound,
+) (l0.ProviderRoundResponse, error) {
+	if ctx.Err() != nil {
+		return l0.ProviderRoundResponse{}, providerReasonErr(leaf.ProviderCancelled)
+	}
+	return l0.ProviderRoundResponse{}, providerReasonErr(leaf.ProviderProfileUnsupported)
 }
 
 func (b *providerBroker) Complete(

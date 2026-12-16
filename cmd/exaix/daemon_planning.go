@@ -15,6 +15,7 @@ import (
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/broker"
+	"github.com/dostark/exaix-go/internal/broker/readtools"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
@@ -49,10 +50,63 @@ type daemonPlanning struct {
 	close        func()
 }
 
+// planningConfig builds the config-derived planning continuation fields.
+func planningConfig(
+	startup l1.StartupConfig, selection l0.ProviderSelection, configSource daemon.PlanningConfigSource,
+) daemon.PlanContinuationConfig {
+	budgetPolicy, promptTokenizer := planningPromptSettings(startup.Config)
+	return daemon.PlanContinuationConfig{
+		Image:         startup.Config.Planning.Image,
+		Model:         startup.Config.Agents.DefaultModel,
+		ContextWindow: daemon.DefaultPlanningContextWindowTokens,
+		BudgetPolicy:  budgetPolicy, Tokenizer: promptTokenizer,
+		ConfigSource: configSource,
+		BlueprintGrant: l1.BlueprintAccessGrant{
+			Tenant: attemptSourceTenant, Read: true, Tools: planningToolCatalogNames(),
+		},
+		RouteReplay:            l0.RouteReplay(selection),
+		RequestAnalysisEnabled: startup.Config.RequestAnalysis.Enabled,
+		PolicyRevision:         startup.Generation,
+		Clock:                  time.Now, NewID: newUUIDv4,
+	}
+}
+
+func planningToolCatalogNames() []string {
+	catalog := l0.PlanningToolCatalog()
+	names := make([]string, 0, len(catalog))
+	for _, tool := range catalog {
+		names = append(names, tool.Name)
+	}
+	return names
+}
+
+// daemonPortalTools adapts the portal broker to the daemon planning tool reader.
+type daemonPortalTools struct {
+	broker *broker.Broker
+	uid    uint32
+}
+
+// ExecuteReadTools runs one planning read-tool round under the daemon's own uid.
+func (p daemonPortalTools) ExecuteReadTools(
+	ctx context.Context, req daemon.PortalToolRequest,
+) ([]l0.ToolCallResult, error) {
+	return p.broker.ExecuteReadTools(ctx, p.uid, broker.ReadToolsRequest{
+		TraceID: req.TraceID, Alias: req.Alias, GrantID: req.GrantID, Generation: req.Generation,
+		Limits: readtools.Limits{
+			MaxResultBytes: req.Limits.MaxResultBytes, GrepMaxResults: req.Limits.GrepMaxResults,
+			GrepExcludeDirs: req.Limits.GrepExcludeDirs,
+		},
+		Calls: req.Calls,
+	})
+}
+
 // openDaemonPlanning wires the admission controller and the planning continuation.
 // It returns no controller when the planning image is absent or no trusted worker backend exists.
+//
+//nolint:revive // The explicit dependencies keep the daemon wiring readable.
 func openDaemonPlanning(
-	root string, startup l1.StartupConfig, store *journalstore.Store, provider daemon.ProviderBroker,
+	root string, startup l1.StartupConfig, selection l0.ProviderSelection,
+	configSource daemon.PlanningConfigSource, store *journalstore.Store, provider daemon.ProviderBroker,
 	portal *daemonPortalAdapter, ownerUID uint32, logger *slog.Logger,
 ) (daemonPlanning, error) {
 	e := daemonPlanning{close: func() {}}
@@ -69,9 +123,11 @@ func openDaemonPlanning(
 	if image == "" || attempts == nil {
 		return e, nil
 	}
+	_, promptTokenizer := planningPromptSettings(startup.Config)
 	coordinator, err := daemon.NewAttemptCoordinator(daemon.Startup{
-		Journal: store, Provider: provider, Clock: time.Now, NewID: newUUIDv4,
-		Attempts: attempts, Logger: logger,
+		Journal: store, Provider: provider, PortalTools: daemonPortalTools{broker: portal.broker, uid: ownerUID},
+		PlanningConfig: configSource, Tokenizer: promptTokenizer, BindingChecker: submitter,
+		Clock: time.Now, NewID: newUUIDv4, Attempts: attempts, Logger: logger,
 	})
 	if err != nil {
 		return daemonPlanning{close: func() {}}, err
@@ -99,23 +155,22 @@ func openDaemonPlanning(
 		return daemonPlanning{close: func() {}}, err
 	}
 	planAttempts := daemonPlanAttempts{coordinator: coordinator}
-	budgetPolicy, promptTokenizer := planningPromptSettings(startup.Config)
 	runs := func(runID leaf.RunID) (*l1.RunDirectory, error) {
 		return l1.NewRunDirectory(string(runID), runRoot)
 	}
-	continuation, err := daemon.NewPlanContinuation(daemon.PlanContinuationConfig{
-		Journal: store, Runs: runs, Blueprints: agents,
-		Skills: daemonPlanSkills{source: skills}, Attempts: planAttempts, Tokens: store, Views: requests,
-		Bindings: store, BindingChecker: submitter,
-		PortalContext: daemonPortalContext{broker: portal.broker, uid: ownerUID},
-		Image:         image, Model: startup.Config.Agents.DefaultModel,
-		ContextWindow: daemon.DefaultPlanningContextWindowTokens,
-		BudgetPolicy:  budgetPolicy, Tokenizer: promptTokenizer,
-		RequestAnalysisEnabled: startup.Config.RequestAnalysis.Enabled,
-		PlanningToolsEnabled:   startup.Config.Planning.ToolsEnabled,
-		PolicyRevision:         startup.Generation,
-		Clock:                  time.Now, NewID: newUUIDv4, Logger: logger,
-	})
+	continuationCfg := planningConfig(startup, selection, configSource)
+	continuationCfg.Journal = store
+	continuationCfg.Runs = runs
+	continuationCfg.Blueprints = agents
+	continuationCfg.Skills = daemonPlanSkills{source: skills}
+	continuationCfg.Attempts = planAttempts
+	continuationCfg.Tokens = store
+	continuationCfg.Views = requests
+	continuationCfg.Bindings = store
+	continuationCfg.BindingChecker = submitter
+	continuationCfg.PortalContext = daemonPortalContext{broker: portal.broker, uid: ownerUID}
+	continuationCfg.Logger = logger
+	continuation, err := daemon.NewPlanContinuation(continuationCfg)
 	if err != nil {
 		_ = requests.plansRoot.Close()
 		_ = skills.Close()
@@ -207,13 +262,8 @@ type daemonPlanAttempts struct {
 func (r daemonPlanAttempts) RunPlanAttempt(
 	ctx context.Context, spec daemon.PlanAttemptSpec,
 ) (daemon.PlanAttemptResult, error) {
-	prompt := spec.Prompt
 	for {
-		response := r.coordinator.Run(ctx, daemon.AttemptRunRequest{
-			Image: spec.Image, Task: daemon.AttemptTaskPlan, Role: spec.Role,
-			Lang: attempt.AttemptLanguage(spec.Lang), Prompt: &prompt,
-			Classification: spec.Classification, TraceID: spec.TraceID,
-		})
+		response := r.coordinator.Run(ctx, planAttemptRequest(spec))
 		if response.Category != daemon.AttemptCategoryRefused || response.Reason != daemon.AttemptReasonBusy {
 			return planAttemptResult(response), nil
 		}
@@ -223,6 +273,20 @@ func (r daemonPlanAttempts) RunPlanAttempt(
 			}, ctx.Err()
 		}
 	}
+}
+
+func planAttemptRequest(spec daemon.PlanAttemptSpec) daemon.AttemptRunRequest {
+	prompt := spec.Prompt
+	req := daemon.AttemptRunRequest{
+		Image: spec.Image, Task: daemon.AttemptTaskPlan, Role: spec.Role,
+		Lang: attempt.AttemptLanguage(spec.Lang), Prompt: &prompt,
+		Classification: spec.Classification, TraceID: spec.TraceID,
+		PlanningTools: spec.PlanningTools,
+	}
+	if spec.PlanningTools != nil {
+		req.TimeoutMS = attempt.MaxAttemptTimeout.Milliseconds()
+	}
+	return req
 }
 
 func planAttemptResult(response daemon.AttemptRunResponse) daemon.PlanAttemptResult {
