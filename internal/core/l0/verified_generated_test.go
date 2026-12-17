@@ -366,3 +366,166 @@ func testGeneratedDecisionReplayRefusal(t *testing.T) {
 		t.Fatalf("replay result = %v", res)
 	}
 }
+
+func generatedGrantScope(revision, digest string) DecisionModel.GrantScope {
+	return DecisionModel.Companion_GrantScope_.Create_GrantScope_(
+		generatedText("op"), generatedText("t"), generatedText("r"),
+		generatedText(revision), generatedText(digest),
+	)
+}
+
+func generatedGrantFold(events []any, expired bool) DecisionModel.GrantFoldResult {
+	return DecisionImpl.Companion_Default___.FoldGrant(_dafny.SeqOf(events...), expired)
+}
+
+func generatedGrantEventValue(state DecisionModel.GrantState) DecisionModel.GrantEvent {
+	return DecisionModel.Companion_GrantEvent_.Create_GrantStateValue_(state)
+}
+
+func generatedGrantCheck(
+	state DecisionModel.GrantState, grantScope, expectedScope DecisionModel.GrantScope,
+) DecisionModel.GrantCheckResult {
+	return DecisionImpl.Companion_Default___.CheckGrant(state, grantScope, expectedScope)
+}
+
+func TestGeneratedGrantRefusals(t *testing.T) {
+	t.Parallel()
+	t.Run("fold allows approved state", testGeneratedGrantFoldAllowed)
+	t.Run("fold refuses illegal and unknown events", testGeneratedGrantFoldIllegal)
+	t.Run("fold refuses unset state", testGeneratedGrantFoldUnset)
+	t.Run("fold applies expiry", testGeneratedGrantFoldExpiry)
+	t.Run("check grant state results", testGeneratedGrantCheckStates)
+	t.Run("check grant scope results", testGeneratedGrantCheckScope)
+	t.Run("transition predicate", testGeneratedGrantTransitionPredicate)
+}
+
+func testGeneratedGrantFoldAllowed(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	approved := DecisionModel.Companion_GrantState_.Create_GrantApproved_()
+	res := generatedGrantFold([]any{generatedGrantEventValue(approved)}, false)
+	if !res.Is_GrantFoldOk() || !res.Dtor_state().Is_GrantApproved() {
+		t.Fatalf("approved fold result = %v", res)
+	}
+}
+
+func testGeneratedGrantFoldIllegal(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	approved := DecisionModel.Companion_GrantState_.Create_GrantApproved_()
+	consumed := DecisionModel.Companion_GrantState_.Create_GrantConsumed_()
+	events := []any{
+		generatedGrantEventValue(approved),
+		generatedGrantEventValue(consumed),
+		generatedGrantEventValue(approved),
+	}
+	res := generatedGrantFold(events, false)
+	if !res.Is_GrantIllegalMove() || res.Dtor_index().Int() != 2 ||
+		!res.Dtor_fromState().Is_GrantConsumed() {
+		t.Fatalf("illegal move result = %v", res)
+	}
+	unknownEvent := DecisionModel.Companion_GrantEvent_.Create_GrantUnknown_()
+	unknown := generatedGrantFold([]any{unknownEvent}, false)
+	if !unknown.Is_GrantIllegalMove() || unknown.Dtor_index().Int() != 0 ||
+		!unknown.Dtor_fromState().Is_GrantPending() {
+		t.Fatalf("unknown event result = %v", unknown)
+	}
+}
+
+func testGeneratedGrantFoldUnset(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	unset := DecisionModel.Companion_GrantEvent_.Create_GrantUnset_()
+	res := generatedGrantFold([]any{unset}, false)
+	if !res.Is_GrantMissingState() || res.Dtor_index().Int() != 0 {
+		t.Fatalf("unset state result = %v", res)
+	}
+}
+
+func testGeneratedGrantFoldExpiry(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	res := generatedGrantFold(nil, true)
+	if !res.Is_GrantFoldOk() || !res.Dtor_state().Is_GrantExpired() {
+		t.Fatalf("empty expired result = %v", res)
+	}
+	approved := DecisionModel.Companion_GrantState_.Create_GrantApproved_()
+	res = generatedGrantFold([]any{generatedGrantEventValue(approved)}, true)
+	if !res.Is_GrantFoldOk() || !res.Dtor_state().Is_GrantExpired() {
+		t.Fatalf("approved expired result = %v", res)
+	}
+	consumed := DecisionModel.Companion_GrantState_.Create_GrantConsumed_()
+	res = generatedGrantFold([]any{
+		generatedGrantEventValue(approved), generatedGrantEventValue(consumed),
+	}, true)
+	if !res.Is_GrantFoldOk() || !res.Dtor_state().Is_GrantConsumed() {
+		t.Fatalf("consumed expiry result = %v", res)
+	}
+}
+
+func testGeneratedGrantCheckStates(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	scope := generatedGrantScope("rev", "d")
+	other := generatedGrantScope("rev2", "d")
+	cases := []struct {
+		name    string
+		check   func(DecisionModel.GrantCheckResult) bool
+		pending DecisionModel.GrantState
+	}{
+		{
+			"pending", func(res DecisionModel.GrantCheckResult) bool { return res.Is_CheckNotApproved() },
+			DecisionModel.Companion_GrantState_.Create_GrantPending_(),
+		},
+		{
+			"consumed", func(res DecisionModel.GrantCheckResult) bool { return res.Is_CheckConsumed() },
+			DecisionModel.Companion_GrantState_.Create_GrantConsumed_(),
+		},
+		{
+			"revoked", func(res DecisionModel.GrantCheckResult) bool { return res.Is_CheckRevoked() },
+			DecisionModel.Companion_GrantState_.Create_GrantRevoked_(),
+		},
+		{
+			"expired", func(res DecisionModel.GrantCheckResult) bool { return res.Is_CheckExpired() },
+			DecisionModel.Companion_GrantState_.Create_GrantExpired_(),
+		},
+	}
+	for _, tc := range cases {
+		res := generatedGrantCheck(tc.pending, scope, other)
+		if !tc.check(res) {
+			t.Errorf("%s result = %v", tc.name, res)
+		}
+	}
+}
+
+func testGeneratedGrantCheckScope(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	approved := DecisionModel.Companion_GrantState_.Create_GrantApproved_()
+	scope := generatedGrantScope("rev", "d")
+	if res := generatedGrantCheck(approved, scope, scope); !res.Is_CheckUsable() {
+		t.Fatalf("usable result = %v", res)
+	}
+	for _, mismatched := range []DecisionModel.GrantScope{
+		generatedGrantScope("rev2", "d"),
+		generatedGrantScope("rev", "d2"),
+	} {
+		if res := generatedGrantCheck(approved, scope, mismatched); !res.Is_CheckScopeMismatch() {
+			t.Fatalf("scope mismatch result = %v", res)
+		}
+	}
+}
+
+func testGeneratedGrantTransitionPredicate(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	pending := DecisionModel.Companion_GrantState_.Create_GrantPending_()
+	approved := DecisionModel.Companion_GrantState_.Create_GrantApproved_()
+	consumed := DecisionModel.Companion_GrantState_.Create_GrantConsumed_()
+	if !DecisionModel.Companion_Default___.IsLegalGrantMove(pending, approved) {
+		t.Fatal("pending to approved refused")
+	}
+	if DecisionModel.Companion_Default___.IsLegalGrantMove(pending, consumed) {
+		t.Fatal("pending to consumed accepted")
+	}
+}

@@ -77,6 +77,65 @@ func (_static *CompanionStruct_Default___) ScopeMatches(gate Gate, decisionScope
 		}
 	}
 }
+func (_static *CompanionStruct_Default___) IsLegalGrantMove(from GrantState, to GrantState) bool {
+	var _source0 GrantState = from
+	_ = _source0
+	{
+		if _source0.Is_GrantPending() {
+			return (((to).Equals(Companion_GrantState_.Create_GrantApproved_())) || ((to).Equals(Companion_GrantState_.Create_GrantRevoked_()))) || ((to).Equals(Companion_GrantState_.Create_GrantExpired_()))
+		}
+	}
+	{
+		if _source0.Is_GrantApproved() {
+			return (((to).Equals(Companion_GrantState_.Create_GrantConsumed_())) || ((to).Equals(Companion_GrantState_.Create_GrantRevoked_()))) || ((to).Equals(Companion_GrantState_.Create_GrantExpired_()))
+		}
+	}
+	{
+		if _source0.Is_GrantConsumed() {
+			return false
+		}
+	}
+	{
+		if _source0.Is_GrantRevoked() {
+			return false
+		}
+	}
+	{
+		return false
+	}
+}
+func (_static *CompanionStruct_Default___) ApplyGrantExpiry(result GrantFoldResult, expired bool) GrantFoldResult {
+	var _source0 GrantFoldResult = result
+	_ = _source0
+	{
+		if _source0.Is_GrantFoldOk() {
+			var _0_state GrantState = _source0.Get_().(GrantFoldResult_GrantFoldOk).State
+			_ = _0_state
+			if (expired) && (((_0_state).Equals(Companion_GrantState_.Create_GrantPending_())) || ((_0_state).Equals(Companion_GrantState_.Create_GrantApproved_()))) {
+				return Companion_GrantFoldResult_.Create_GrantFoldOk_(Companion_GrantState_.Create_GrantExpired_())
+			} else {
+				return Companion_GrantFoldResult_.Create_GrantFoldOk_(_0_state)
+			}
+		}
+	}
+	{
+		if _source0.Is_GrantMissingState() {
+			var _1_index _dafny.Int = _source0.Get_().(GrantFoldResult_GrantMissingState).Index
+			_ = _1_index
+			return Companion_GrantFoldResult_.Create_GrantMissingState_(_1_index)
+		}
+	}
+	{
+		var _2_index _dafny.Int = _source0.Get_().(GrantFoldResult_GrantIllegalMove).Index
+		_ = _2_index
+		var _3_state GrantState = _source0.Get_().(GrantFoldResult_GrantIllegalMove).FromState
+		_ = _3_state
+		return Companion_GrantFoldResult_.Create_GrantIllegalMove_(_2_index, _3_state)
+	}
+}
+func (_static *CompanionStruct_Default___) ScopeEquals(grantScope GrantScope, expectedScope GrantScope) bool {
+	return ((((_dafny.Companion_Sequence_.Equal((grantScope).Dtor_operationId(), (expectedScope).Dtor_operationId())) && (_dafny.Companion_Sequence_.Equal((grantScope).Dtor_tenantId(), (expectedScope).Dtor_tenantId()))) && (_dafny.Companion_Sequence_.Equal((grantScope).Dtor_resourceId(), (expectedScope).Dtor_resourceId()))) && (_dafny.Companion_Sequence_.Equal((grantScope).Dtor_policyRevision(), (expectedScope).Dtor_policyRevision()))) && (_dafny.Companion_Sequence_.Equal((grantScope).Dtor_contentDigest(), (expectedScope).Dtor_contentDigest()))
+}
 
 // End of class Default__
 
@@ -837,3 +896,857 @@ func (_this ConsumeResult) ParentTraits_() []*_dafny.TraitID {
 var _ _dafny.TraitOffspring = ConsumeResult{}
 
 // End of datatype ConsumeResult
+
+// Definition of datatype GrantState
+type GrantState struct {
+	Data_GrantState_
+}
+
+func (_this GrantState) Get_() Data_GrantState_ {
+	return _this.Data_GrantState_
+}
+
+type Data_GrantState_ interface {
+	isGrantState()
+}
+
+type CompanionStruct_GrantState_ struct {
+}
+
+var Companion_GrantState_ = CompanionStruct_GrantState_{}
+
+type GrantState_GrantPending struct {
+}
+
+func (GrantState_GrantPending) isGrantState() {}
+
+func (CompanionStruct_GrantState_) Create_GrantPending_() GrantState {
+	return GrantState{GrantState_GrantPending{}}
+}
+
+func (_this GrantState) Is_GrantPending() bool {
+	_, ok := _this.Get_().(GrantState_GrantPending)
+	return ok
+}
+
+type GrantState_GrantApproved struct {
+}
+
+func (GrantState_GrantApproved) isGrantState() {}
+
+func (CompanionStruct_GrantState_) Create_GrantApproved_() GrantState {
+	return GrantState{GrantState_GrantApproved{}}
+}
+
+func (_this GrantState) Is_GrantApproved() bool {
+	_, ok := _this.Get_().(GrantState_GrantApproved)
+	return ok
+}
+
+type GrantState_GrantConsumed struct {
+}
+
+func (GrantState_GrantConsumed) isGrantState() {}
+
+func (CompanionStruct_GrantState_) Create_GrantConsumed_() GrantState {
+	return GrantState{GrantState_GrantConsumed{}}
+}
+
+func (_this GrantState) Is_GrantConsumed() bool {
+	_, ok := _this.Get_().(GrantState_GrantConsumed)
+	return ok
+}
+
+type GrantState_GrantRevoked struct {
+}
+
+func (GrantState_GrantRevoked) isGrantState() {}
+
+func (CompanionStruct_GrantState_) Create_GrantRevoked_() GrantState {
+	return GrantState{GrantState_GrantRevoked{}}
+}
+
+func (_this GrantState) Is_GrantRevoked() bool {
+	_, ok := _this.Get_().(GrantState_GrantRevoked)
+	return ok
+}
+
+type GrantState_GrantExpired struct {
+}
+
+func (GrantState_GrantExpired) isGrantState() {}
+
+func (CompanionStruct_GrantState_) Create_GrantExpired_() GrantState {
+	return GrantState{GrantState_GrantExpired{}}
+}
+
+func (_this GrantState) Is_GrantExpired() bool {
+	_, ok := _this.Get_().(GrantState_GrantExpired)
+	return ok
+}
+
+func (CompanionStruct_GrantState_) Default() GrantState {
+	return Companion_GrantState_.Create_GrantPending_()
+}
+
+func (_ CompanionStruct_GrantState_) AllSingletonConstructors() _dafny.Iterator {
+	i := -1
+	return func() (interface{}, bool) {
+		i++
+		switch i {
+		case 0:
+			return Companion_GrantState_.Create_GrantPending_(), true
+		case 1:
+			return Companion_GrantState_.Create_GrantApproved_(), true
+		case 2:
+			return Companion_GrantState_.Create_GrantConsumed_(), true
+		case 3:
+			return Companion_GrantState_.Create_GrantRevoked_(), true
+		case 4:
+			return Companion_GrantState_.Create_GrantExpired_(), true
+		default:
+			return GrantState{}, false
+		}
+	}
+}
+
+func (_this GrantState) String() string {
+	switch _this.Get_().(type) {
+	case nil:
+		return "null"
+	case GrantState_GrantPending:
+		{
+			return "DecisionModel.GrantState.GrantPending"
+		}
+	case GrantState_GrantApproved:
+		{
+			return "DecisionModel.GrantState.GrantApproved"
+		}
+	case GrantState_GrantConsumed:
+		{
+			return "DecisionModel.GrantState.GrantConsumed"
+		}
+	case GrantState_GrantRevoked:
+		{
+			return "DecisionModel.GrantState.GrantRevoked"
+		}
+	case GrantState_GrantExpired:
+		{
+			return "DecisionModel.GrantState.GrantExpired"
+		}
+	default:
+		{
+			return "<unexpected>"
+		}
+	}
+}
+
+func (_this GrantState) Equals(other GrantState) bool {
+	switch _this.Get_().(type) {
+	case GrantState_GrantPending:
+		{
+			_, ok := other.Get_().(GrantState_GrantPending)
+			return ok
+		}
+	case GrantState_GrantApproved:
+		{
+			_, ok := other.Get_().(GrantState_GrantApproved)
+			return ok
+		}
+	case GrantState_GrantConsumed:
+		{
+			_, ok := other.Get_().(GrantState_GrantConsumed)
+			return ok
+		}
+	case GrantState_GrantRevoked:
+		{
+			_, ok := other.Get_().(GrantState_GrantRevoked)
+			return ok
+		}
+	case GrantState_GrantExpired:
+		{
+			_, ok := other.Get_().(GrantState_GrantExpired)
+			return ok
+		}
+	default:
+		{
+			return false // unexpected
+		}
+	}
+}
+
+func (_this GrantState) EqualsGeneric(other interface{}) bool {
+	typed, ok := other.(GrantState)
+	return ok && _this.Equals(typed)
+}
+
+func Type_GrantState_() _dafny.TypeDescriptor {
+	return type_GrantState_{}
+}
+
+type type_GrantState_ struct {
+}
+
+func (_this type_GrantState_) Default() interface{} {
+	return Companion_GrantState_.Default()
+}
+
+func (_this type_GrantState_) String() string {
+	return "DecisionModel.GrantState"
+}
+func (_this GrantState) ParentTraits_() []*_dafny.TraitID {
+	return [](*_dafny.TraitID){}
+}
+
+var _ _dafny.TraitOffspring = GrantState{}
+
+// End of datatype GrantState
+
+// Definition of datatype GrantEvent
+type GrantEvent struct {
+	Data_GrantEvent_
+}
+
+func (_this GrantEvent) Get_() Data_GrantEvent_ {
+	return _this.Data_GrantEvent_
+}
+
+type Data_GrantEvent_ interface {
+	isGrantEvent()
+}
+
+type CompanionStruct_GrantEvent_ struct {
+}
+
+var Companion_GrantEvent_ = CompanionStruct_GrantEvent_{}
+
+type GrantEvent_GrantUnset struct {
+}
+
+func (GrantEvent_GrantUnset) isGrantEvent() {}
+
+func (CompanionStruct_GrantEvent_) Create_GrantUnset_() GrantEvent {
+	return GrantEvent{GrantEvent_GrantUnset{}}
+}
+
+func (_this GrantEvent) Is_GrantUnset() bool {
+	_, ok := _this.Get_().(GrantEvent_GrantUnset)
+	return ok
+}
+
+type GrantEvent_GrantStateValue struct {
+	State GrantState
+}
+
+func (GrantEvent_GrantStateValue) isGrantEvent() {}
+
+func (CompanionStruct_GrantEvent_) Create_GrantStateValue_(State GrantState) GrantEvent {
+	return GrantEvent{GrantEvent_GrantStateValue{State}}
+}
+
+func (_this GrantEvent) Is_GrantStateValue() bool {
+	_, ok := _this.Get_().(GrantEvent_GrantStateValue)
+	return ok
+}
+
+type GrantEvent_GrantUnknown struct {
+}
+
+func (GrantEvent_GrantUnknown) isGrantEvent() {}
+
+func (CompanionStruct_GrantEvent_) Create_GrantUnknown_() GrantEvent {
+	return GrantEvent{GrantEvent_GrantUnknown{}}
+}
+
+func (_this GrantEvent) Is_GrantUnknown() bool {
+	_, ok := _this.Get_().(GrantEvent_GrantUnknown)
+	return ok
+}
+
+func (CompanionStruct_GrantEvent_) Default() GrantEvent {
+	return Companion_GrantEvent_.Create_GrantUnset_()
+}
+
+func (_this GrantEvent) Dtor_state() GrantState {
+	return _this.Get_().(GrantEvent_GrantStateValue).State
+}
+
+func (_this GrantEvent) String() string {
+	switch data := _this.Get_().(type) {
+	case nil:
+		return "null"
+	case GrantEvent_GrantUnset:
+		{
+			return "DecisionModel.GrantEvent.GrantUnset"
+		}
+	case GrantEvent_GrantStateValue:
+		{
+			return "DecisionModel.GrantEvent.GrantStateValue" + "(" + _dafny.String(data.State) + ")"
+		}
+	case GrantEvent_GrantUnknown:
+		{
+			return "DecisionModel.GrantEvent.GrantUnknown"
+		}
+	default:
+		{
+			return "<unexpected>"
+		}
+	}
+}
+
+func (_this GrantEvent) Equals(other GrantEvent) bool {
+	switch data1 := _this.Get_().(type) {
+	case GrantEvent_GrantUnset:
+		{
+			_, ok := other.Get_().(GrantEvent_GrantUnset)
+			return ok
+		}
+	case GrantEvent_GrantStateValue:
+		{
+			data2, ok := other.Get_().(GrantEvent_GrantStateValue)
+			return ok && data1.State.Equals(data2.State)
+		}
+	case GrantEvent_GrantUnknown:
+		{
+			_, ok := other.Get_().(GrantEvent_GrantUnknown)
+			return ok
+		}
+	default:
+		{
+			return false // unexpected
+		}
+	}
+}
+
+func (_this GrantEvent) EqualsGeneric(other interface{}) bool {
+	typed, ok := other.(GrantEvent)
+	return ok && _this.Equals(typed)
+}
+
+func Type_GrantEvent_() _dafny.TypeDescriptor {
+	return type_GrantEvent_{}
+}
+
+type type_GrantEvent_ struct {
+}
+
+func (_this type_GrantEvent_) Default() interface{} {
+	return Companion_GrantEvent_.Default()
+}
+
+func (_this type_GrantEvent_) String() string {
+	return "DecisionModel.GrantEvent"
+}
+func (_this GrantEvent) ParentTraits_() []*_dafny.TraitID {
+	return [](*_dafny.TraitID){}
+}
+
+var _ _dafny.TraitOffspring = GrantEvent{}
+
+// End of datatype GrantEvent
+
+// Definition of datatype GrantScope
+type GrantScope struct {
+	Data_GrantScope_
+}
+
+func (_this GrantScope) Get_() Data_GrantScope_ {
+	return _this.Data_GrantScope_
+}
+
+type Data_GrantScope_ interface {
+	isGrantScope()
+}
+
+type CompanionStruct_GrantScope_ struct {
+}
+
+var Companion_GrantScope_ = CompanionStruct_GrantScope_{}
+
+type GrantScope_GrantScope struct {
+	OperationId    _dafny.Sequence
+	TenantId       _dafny.Sequence
+	ResourceId     _dafny.Sequence
+	PolicyRevision _dafny.Sequence
+	ContentDigest  _dafny.Sequence
+}
+
+func (GrantScope_GrantScope) isGrantScope() {}
+
+func (CompanionStruct_GrantScope_) Create_GrantScope_(OperationId _dafny.Sequence, TenantId _dafny.Sequence, ResourceId _dafny.Sequence, PolicyRevision _dafny.Sequence, ContentDigest _dafny.Sequence) GrantScope {
+	return GrantScope{GrantScope_GrantScope{OperationId, TenantId, ResourceId, PolicyRevision, ContentDigest}}
+}
+
+func (_this GrantScope) Is_GrantScope() bool {
+	_, ok := _this.Get_().(GrantScope_GrantScope)
+	return ok
+}
+
+func (CompanionStruct_GrantScope_) Default() GrantScope {
+	return Companion_GrantScope_.Create_GrantScope_(_dafny.EmptySeq, _dafny.EmptySeq, _dafny.EmptySeq, _dafny.EmptySeq, _dafny.EmptySeq)
+}
+
+func (_this GrantScope) Dtor_operationId() _dafny.Sequence {
+	return _this.Get_().(GrantScope_GrantScope).OperationId
+}
+
+func (_this GrantScope) Dtor_tenantId() _dafny.Sequence {
+	return _this.Get_().(GrantScope_GrantScope).TenantId
+}
+
+func (_this GrantScope) Dtor_resourceId() _dafny.Sequence {
+	return _this.Get_().(GrantScope_GrantScope).ResourceId
+}
+
+func (_this GrantScope) Dtor_policyRevision() _dafny.Sequence {
+	return _this.Get_().(GrantScope_GrantScope).PolicyRevision
+}
+
+func (_this GrantScope) Dtor_contentDigest() _dafny.Sequence {
+	return _this.Get_().(GrantScope_GrantScope).ContentDigest
+}
+
+func (_this GrantScope) String() string {
+	switch data := _this.Get_().(type) {
+	case nil:
+		return "null"
+	case GrantScope_GrantScope:
+		{
+			return "DecisionModel.GrantScope.GrantScope" + "(" + data.OperationId.VerbatimString(true) + ", " + data.TenantId.VerbatimString(true) + ", " + data.ResourceId.VerbatimString(true) + ", " + data.PolicyRevision.VerbatimString(true) + ", " + data.ContentDigest.VerbatimString(true) + ")"
+		}
+	default:
+		{
+			return "<unexpected>"
+		}
+	}
+}
+
+func (_this GrantScope) Equals(other GrantScope) bool {
+	switch data1 := _this.Get_().(type) {
+	case GrantScope_GrantScope:
+		{
+			data2, ok := other.Get_().(GrantScope_GrantScope)
+			return ok && data1.OperationId.Equals(data2.OperationId) && data1.TenantId.Equals(data2.TenantId) && data1.ResourceId.Equals(data2.ResourceId) && data1.PolicyRevision.Equals(data2.PolicyRevision) && data1.ContentDigest.Equals(data2.ContentDigest)
+		}
+	default:
+		{
+			return false // unexpected
+		}
+	}
+}
+
+func (_this GrantScope) EqualsGeneric(other interface{}) bool {
+	typed, ok := other.(GrantScope)
+	return ok && _this.Equals(typed)
+}
+
+func Type_GrantScope_() _dafny.TypeDescriptor {
+	return type_GrantScope_{}
+}
+
+type type_GrantScope_ struct {
+}
+
+func (_this type_GrantScope_) Default() interface{} {
+	return Companion_GrantScope_.Default()
+}
+
+func (_this type_GrantScope_) String() string {
+	return "DecisionModel.GrantScope"
+}
+func (_this GrantScope) ParentTraits_() []*_dafny.TraitID {
+	return [](*_dafny.TraitID){}
+}
+
+var _ _dafny.TraitOffspring = GrantScope{}
+
+// End of datatype GrantScope
+
+// Definition of datatype GrantFoldResult
+type GrantFoldResult struct {
+	Data_GrantFoldResult_
+}
+
+func (_this GrantFoldResult) Get_() Data_GrantFoldResult_ {
+	return _this.Data_GrantFoldResult_
+}
+
+type Data_GrantFoldResult_ interface {
+	isGrantFoldResult()
+}
+
+type CompanionStruct_GrantFoldResult_ struct {
+}
+
+var Companion_GrantFoldResult_ = CompanionStruct_GrantFoldResult_{}
+
+type GrantFoldResult_GrantFoldOk struct {
+	State GrantState
+}
+
+func (GrantFoldResult_GrantFoldOk) isGrantFoldResult() {}
+
+func (CompanionStruct_GrantFoldResult_) Create_GrantFoldOk_(State GrantState) GrantFoldResult {
+	return GrantFoldResult{GrantFoldResult_GrantFoldOk{State}}
+}
+
+func (_this GrantFoldResult) Is_GrantFoldOk() bool {
+	_, ok := _this.Get_().(GrantFoldResult_GrantFoldOk)
+	return ok
+}
+
+type GrantFoldResult_GrantMissingState struct {
+	Index _dafny.Int
+}
+
+func (GrantFoldResult_GrantMissingState) isGrantFoldResult() {}
+
+func (CompanionStruct_GrantFoldResult_) Create_GrantMissingState_(Index _dafny.Int) GrantFoldResult {
+	return GrantFoldResult{GrantFoldResult_GrantMissingState{Index}}
+}
+
+func (_this GrantFoldResult) Is_GrantMissingState() bool {
+	_, ok := _this.Get_().(GrantFoldResult_GrantMissingState)
+	return ok
+}
+
+type GrantFoldResult_GrantIllegalMove struct {
+	Index     _dafny.Int
+	FromState GrantState
+}
+
+func (GrantFoldResult_GrantIllegalMove) isGrantFoldResult() {}
+
+func (CompanionStruct_GrantFoldResult_) Create_GrantIllegalMove_(Index _dafny.Int, FromState GrantState) GrantFoldResult {
+	return GrantFoldResult{GrantFoldResult_GrantIllegalMove{Index, FromState}}
+}
+
+func (_this GrantFoldResult) Is_GrantIllegalMove() bool {
+	_, ok := _this.Get_().(GrantFoldResult_GrantIllegalMove)
+	return ok
+}
+
+func (CompanionStruct_GrantFoldResult_) Default() GrantFoldResult {
+	return Companion_GrantFoldResult_.Create_GrantFoldOk_(Companion_GrantState_.Default())
+}
+
+func (_this GrantFoldResult) Dtor_state() GrantState {
+	return _this.Get_().(GrantFoldResult_GrantFoldOk).State
+}
+
+func (_this GrantFoldResult) Dtor_index() _dafny.Int {
+	switch data := _this.Get_().(type) {
+	case GrantFoldResult_GrantMissingState:
+		return data.Index
+	default:
+		return data.(GrantFoldResult_GrantIllegalMove).Index
+	}
+}
+
+func (_this GrantFoldResult) Dtor_fromState() GrantState {
+	return _this.Get_().(GrantFoldResult_GrantIllegalMove).FromState
+}
+
+func (_this GrantFoldResult) String() string {
+	switch data := _this.Get_().(type) {
+	case nil:
+		return "null"
+	case GrantFoldResult_GrantFoldOk:
+		{
+			return "DecisionModel.GrantFoldResult.GrantFoldOk" + "(" + _dafny.String(data.State) + ")"
+		}
+	case GrantFoldResult_GrantMissingState:
+		{
+			return "DecisionModel.GrantFoldResult.GrantMissingState" + "(" + _dafny.String(data.Index) + ")"
+		}
+	case GrantFoldResult_GrantIllegalMove:
+		{
+			return "DecisionModel.GrantFoldResult.GrantIllegalMove" + "(" + _dafny.String(data.Index) + ", " + _dafny.String(data.FromState) + ")"
+		}
+	default:
+		{
+			return "<unexpected>"
+		}
+	}
+}
+
+func (_this GrantFoldResult) Equals(other GrantFoldResult) bool {
+	switch data1 := _this.Get_().(type) {
+	case GrantFoldResult_GrantFoldOk:
+		{
+			data2, ok := other.Get_().(GrantFoldResult_GrantFoldOk)
+			return ok && data1.State.Equals(data2.State)
+		}
+	case GrantFoldResult_GrantMissingState:
+		{
+			data2, ok := other.Get_().(GrantFoldResult_GrantMissingState)
+			return ok && data1.Index.Cmp(data2.Index) == 0
+		}
+	case GrantFoldResult_GrantIllegalMove:
+		{
+			data2, ok := other.Get_().(GrantFoldResult_GrantIllegalMove)
+			return ok && data1.Index.Cmp(data2.Index) == 0 && data1.FromState.Equals(data2.FromState)
+		}
+	default:
+		{
+			return false // unexpected
+		}
+	}
+}
+
+func (_this GrantFoldResult) EqualsGeneric(other interface{}) bool {
+	typed, ok := other.(GrantFoldResult)
+	return ok && _this.Equals(typed)
+}
+
+func Type_GrantFoldResult_() _dafny.TypeDescriptor {
+	return type_GrantFoldResult_{}
+}
+
+type type_GrantFoldResult_ struct {
+}
+
+func (_this type_GrantFoldResult_) Default() interface{} {
+	return Companion_GrantFoldResult_.Default()
+}
+
+func (_this type_GrantFoldResult_) String() string {
+	return "DecisionModel.GrantFoldResult"
+}
+func (_this GrantFoldResult) ParentTraits_() []*_dafny.TraitID {
+	return [](*_dafny.TraitID){}
+}
+
+var _ _dafny.TraitOffspring = GrantFoldResult{}
+
+// End of datatype GrantFoldResult
+
+// Definition of datatype GrantCheckResult
+type GrantCheckResult struct {
+	Data_GrantCheckResult_
+}
+
+func (_this GrantCheckResult) Get_() Data_GrantCheckResult_ {
+	return _this.Data_GrantCheckResult_
+}
+
+type Data_GrantCheckResult_ interface {
+	isGrantCheckResult()
+}
+
+type CompanionStruct_GrantCheckResult_ struct {
+}
+
+var Companion_GrantCheckResult_ = CompanionStruct_GrantCheckResult_{}
+
+type GrantCheckResult_CheckUsable struct {
+}
+
+func (GrantCheckResult_CheckUsable) isGrantCheckResult() {}
+
+func (CompanionStruct_GrantCheckResult_) Create_CheckUsable_() GrantCheckResult {
+	return GrantCheckResult{GrantCheckResult_CheckUsable{}}
+}
+
+func (_this GrantCheckResult) Is_CheckUsable() bool {
+	_, ok := _this.Get_().(GrantCheckResult_CheckUsable)
+	return ok
+}
+
+type GrantCheckResult_CheckNotApproved struct {
+}
+
+func (GrantCheckResult_CheckNotApproved) isGrantCheckResult() {}
+
+func (CompanionStruct_GrantCheckResult_) Create_CheckNotApproved_() GrantCheckResult {
+	return GrantCheckResult{GrantCheckResult_CheckNotApproved{}}
+}
+
+func (_this GrantCheckResult) Is_CheckNotApproved() bool {
+	_, ok := _this.Get_().(GrantCheckResult_CheckNotApproved)
+	return ok
+}
+
+type GrantCheckResult_CheckConsumed struct {
+}
+
+func (GrantCheckResult_CheckConsumed) isGrantCheckResult() {}
+
+func (CompanionStruct_GrantCheckResult_) Create_CheckConsumed_() GrantCheckResult {
+	return GrantCheckResult{GrantCheckResult_CheckConsumed{}}
+}
+
+func (_this GrantCheckResult) Is_CheckConsumed() bool {
+	_, ok := _this.Get_().(GrantCheckResult_CheckConsumed)
+	return ok
+}
+
+type GrantCheckResult_CheckRevoked struct {
+}
+
+func (GrantCheckResult_CheckRevoked) isGrantCheckResult() {}
+
+func (CompanionStruct_GrantCheckResult_) Create_CheckRevoked_() GrantCheckResult {
+	return GrantCheckResult{GrantCheckResult_CheckRevoked{}}
+}
+
+func (_this GrantCheckResult) Is_CheckRevoked() bool {
+	_, ok := _this.Get_().(GrantCheckResult_CheckRevoked)
+	return ok
+}
+
+type GrantCheckResult_CheckExpired struct {
+}
+
+func (GrantCheckResult_CheckExpired) isGrantCheckResult() {}
+
+func (CompanionStruct_GrantCheckResult_) Create_CheckExpired_() GrantCheckResult {
+	return GrantCheckResult{GrantCheckResult_CheckExpired{}}
+}
+
+func (_this GrantCheckResult) Is_CheckExpired() bool {
+	_, ok := _this.Get_().(GrantCheckResult_CheckExpired)
+	return ok
+}
+
+type GrantCheckResult_CheckScopeMismatch struct {
+}
+
+func (GrantCheckResult_CheckScopeMismatch) isGrantCheckResult() {}
+
+func (CompanionStruct_GrantCheckResult_) Create_CheckScopeMismatch_() GrantCheckResult {
+	return GrantCheckResult{GrantCheckResult_CheckScopeMismatch{}}
+}
+
+func (_this GrantCheckResult) Is_CheckScopeMismatch() bool {
+	_, ok := _this.Get_().(GrantCheckResult_CheckScopeMismatch)
+	return ok
+}
+
+func (CompanionStruct_GrantCheckResult_) Default() GrantCheckResult {
+	return Companion_GrantCheckResult_.Create_CheckUsable_()
+}
+
+func (_ CompanionStruct_GrantCheckResult_) AllSingletonConstructors() _dafny.Iterator {
+	i := -1
+	return func() (interface{}, bool) {
+		i++
+		switch i {
+		case 0:
+			return Companion_GrantCheckResult_.Create_CheckUsable_(), true
+		case 1:
+			return Companion_GrantCheckResult_.Create_CheckNotApproved_(), true
+		case 2:
+			return Companion_GrantCheckResult_.Create_CheckConsumed_(), true
+		case 3:
+			return Companion_GrantCheckResult_.Create_CheckRevoked_(), true
+		case 4:
+			return Companion_GrantCheckResult_.Create_CheckExpired_(), true
+		case 5:
+			return Companion_GrantCheckResult_.Create_CheckScopeMismatch_(), true
+		default:
+			return GrantCheckResult{}, false
+		}
+	}
+}
+
+func (_this GrantCheckResult) String() string {
+	switch _this.Get_().(type) {
+	case nil:
+		return "null"
+	case GrantCheckResult_CheckUsable:
+		{
+			return "DecisionModel.GrantCheckResult.CheckUsable"
+		}
+	case GrantCheckResult_CheckNotApproved:
+		{
+			return "DecisionModel.GrantCheckResult.CheckNotApproved"
+		}
+	case GrantCheckResult_CheckConsumed:
+		{
+			return "DecisionModel.GrantCheckResult.CheckConsumed"
+		}
+	case GrantCheckResult_CheckRevoked:
+		{
+			return "DecisionModel.GrantCheckResult.CheckRevoked"
+		}
+	case GrantCheckResult_CheckExpired:
+		{
+			return "DecisionModel.GrantCheckResult.CheckExpired"
+		}
+	case GrantCheckResult_CheckScopeMismatch:
+		{
+			return "DecisionModel.GrantCheckResult.CheckScopeMismatch"
+		}
+	default:
+		{
+			return "<unexpected>"
+		}
+	}
+}
+
+func (_this GrantCheckResult) Equals(other GrantCheckResult) bool {
+	switch _this.Get_().(type) {
+	case GrantCheckResult_CheckUsable:
+		{
+			_, ok := other.Get_().(GrantCheckResult_CheckUsable)
+			return ok
+		}
+	case GrantCheckResult_CheckNotApproved:
+		{
+			_, ok := other.Get_().(GrantCheckResult_CheckNotApproved)
+			return ok
+		}
+	case GrantCheckResult_CheckConsumed:
+		{
+			_, ok := other.Get_().(GrantCheckResult_CheckConsumed)
+			return ok
+		}
+	case GrantCheckResult_CheckRevoked:
+		{
+			_, ok := other.Get_().(GrantCheckResult_CheckRevoked)
+			return ok
+		}
+	case GrantCheckResult_CheckExpired:
+		{
+			_, ok := other.Get_().(GrantCheckResult_CheckExpired)
+			return ok
+		}
+	case GrantCheckResult_CheckScopeMismatch:
+		{
+			_, ok := other.Get_().(GrantCheckResult_CheckScopeMismatch)
+			return ok
+		}
+	default:
+		{
+			return false // unexpected
+		}
+	}
+}
+
+func (_this GrantCheckResult) EqualsGeneric(other interface{}) bool {
+	typed, ok := other.(GrantCheckResult)
+	return ok && _this.Equals(typed)
+}
+
+func Type_GrantCheckResult_() _dafny.TypeDescriptor {
+	return type_GrantCheckResult_{}
+}
+
+type type_GrantCheckResult_ struct {
+}
+
+func (_this type_GrantCheckResult_) Default() interface{} {
+	return Companion_GrantCheckResult_.Default()
+}
+
+func (_this type_GrantCheckResult_) String() string {
+	return "DecisionModel.GrantCheckResult"
+}
+func (_this GrantCheckResult) ParentTraits_() []*_dafny.TraitID {
+	return [](*_dafny.TraitID){}
+}
+
+var _ _dafny.TraitOffspring = GrantCheckResult{}
+
+// End of datatype GrantCheckResult

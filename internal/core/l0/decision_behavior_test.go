@@ -4,7 +4,9 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
@@ -355,4 +357,295 @@ func differingDigest(current leaf.Digest, existing []leaf.Digest) leaf.Digest {
 		return candidate
 	}
 	return leaf.Digest("0000000000000000000000000000000000000000000000000000000000000000")
+}
+
+func grantEventNoState(grantID leaf.GrantID) schemas.FactoryEvent {
+	return schemas.FactoryEvent{
+		Version: 1, Type: schemas.FactoryEventGrantStateChanged,
+		RecordID: string(grantID), ContentDigest: testDigest,
+	}
+}
+
+func grantStates() []leaf.ApprovalGrantState {
+	return []leaf.ApprovalGrantState{
+		leaf.ApprovalGrantPending, leaf.ApprovalGrantApproved, leaf.ApprovalGrantConsumed,
+		leaf.ApprovalGrantRevoked, leaf.ApprovalGrantExpired,
+	}
+}
+
+func grantEventsTo(state leaf.ApprovalGrantState) []schemas.FactoryEvent {
+	switch state {
+	case leaf.ApprovalGrantPending:
+		return nil
+	case leaf.ApprovalGrantApproved:
+		return []schemas.FactoryEvent{grantEvent(testGrantID, leaf.ApprovalGrantApproved)}
+	case leaf.ApprovalGrantConsumed:
+		return []schemas.FactoryEvent{
+			grantEvent(testGrantID, leaf.ApprovalGrantApproved),
+			grantEvent(testGrantID, leaf.ApprovalGrantConsumed),
+		}
+	default:
+		return []schemas.FactoryEvent{grantEvent(testGrantID, state)}
+	}
+}
+
+func expectedGrantMoves() map[[2]leaf.ApprovalGrantState]bool {
+	return map[[2]leaf.ApprovalGrantState]bool{
+		{leaf.ApprovalGrantPending, leaf.ApprovalGrantApproved}:  true,
+		{leaf.ApprovalGrantPending, leaf.ApprovalGrantRevoked}:   true,
+		{leaf.ApprovalGrantPending, leaf.ApprovalGrantExpired}:   true,
+		{leaf.ApprovalGrantApproved, leaf.ApprovalGrantConsumed}: true,
+		{leaf.ApprovalGrantApproved, leaf.ApprovalGrantRevoked}:  true,
+		{leaf.ApprovalGrantApproved, leaf.ApprovalGrantExpired}:  true,
+	}
+}
+
+func TestApprovalGrantIndependentBehavior(t *testing.T) {
+	t.Parallel()
+	t.Run("every transition table move", testApprovalGrantTransitionMoves)
+	t.Run("expiry boundary", testApprovalGrantExpiryBoundary)
+	t.Run("terminal states", testApprovalGrantTerminalStates)
+	t.Run("out-of-scope use", testApprovalGrantOutOfScopeUse)
+	t.Run("second consumption", testApprovalGrantSecondConsumption)
+}
+
+func testApprovalGrantTransitionMoves(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	grant, _ := testGrant()
+	now := grantNow(t, -time.Hour)
+	legal := expectedGrantMoves()
+	for _, from := range grantStates() {
+		for _, to := range grantStates() {
+			events := append(grantEventsTo(from), grantEvent(testGrantID, to))
+			got, err := FoldApprovalGrant(grant, events, now)
+			if legal[[2]leaf.ApprovalGrantState{from, to}] {
+				if err != nil || got != to {
+					t.Errorf("%s -> %s: got %q %v, want %q", from, to, got, err, to)
+				}
+				continue
+			}
+			if !errors.Is(err, ErrIllegalGrantTransition) {
+				t.Errorf("%s -> %s: got %q %v, want ErrIllegalGrantTransition", from, to, got, err)
+			}
+		}
+	}
+}
+
+func testApprovalGrantExpiryBoundary(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	grant, _ := testGrant()
+	approved := []schemas.FactoryEvent{grantEvent(testGrantID, leaf.ApprovalGrantApproved)}
+	got, err := FoldApprovalGrant(grant, approved, grantNow(t, 0))
+	if err != nil || got != leaf.ApprovalGrantExpired {
+		t.Errorf("at expiry: got %q %v, want expired", got, err)
+	}
+	got, err = FoldApprovalGrant(grant, approved, grantNow(t, -time.Nanosecond))
+	if err != nil || got != leaf.ApprovalGrantApproved {
+		t.Errorf("just before expiry: got %q %v, want approved", got, err)
+	}
+	got, err = FoldApprovalGrant(grant, nil, grantNow(t, 0))
+	if err != nil || got != leaf.ApprovalGrantExpired {
+		t.Errorf("pending at expiry: got %q %v, want expired", got, err)
+	}
+}
+
+func testApprovalGrantTerminalStates(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	grant, expected := testGrant()
+	now := grantNow(t, -time.Hour)
+	cases := []struct {
+		state leaf.ApprovalGrantState
+		want  error
+	}{
+		{leaf.ApprovalGrantConsumed, ErrGrantConsumed},
+		{leaf.ApprovalGrantRevoked, ErrGrantRevoked},
+		{leaf.ApprovalGrantExpired, ErrGrantExpired},
+	}
+	for _, tc := range cases {
+		events := grantEventsTo(tc.state)
+		got, err := FoldApprovalGrant(grant, events, now)
+		if err != nil || got != tc.state {
+			t.Errorf("fold %s: got %q %v", tc.state, got, err)
+		}
+		if _, err := ConsumeApprovalGrant(grant, expected, events, now); !errors.Is(err, tc.want) {
+			t.Errorf("consume %s: got %v, want %v", tc.state, err, tc.want)
+		}
+	}
+}
+
+func testApprovalGrantOutOfScopeUse(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	grant, expected := testGrant()
+	approved := []schemas.FactoryEvent{grantEvent(testGrantID, leaf.ApprovalGrantApproved)}
+	now := grantNow(t, -time.Hour)
+	changes := map[string]func(*ExpectedGrantScope){
+		"operation": func(scope *ExpectedGrantScope) { scope.OperationID = "op-2" },
+		"tenant":    func(scope *ExpectedGrantScope) { scope.TenantID = "tenant-2" },
+		"resource":  func(scope *ExpectedGrantScope) { scope.ResourceID = "res-2" },
+		"policy":    func(scope *ExpectedGrantScope) { scope.PolicyRevision = "rev-2" },
+		"digest":    func(scope *ExpectedGrantScope) { scope.ContentDigest = testOtherDigest },
+	}
+	for name, change := range changes {
+		scope := expected
+		change(&scope)
+		if _, err := ConsumeApprovalGrant(grant, scope, approved, now); !errors.Is(err, ErrGrantScopeMismatch) {
+			t.Errorf("%s: got %v, want ErrGrantScopeMismatch", name, err)
+		}
+	}
+}
+
+func testApprovalGrantSecondConsumption(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	grant, expected := testGrant()
+	now := grantNow(t, -time.Hour)
+	approved := []schemas.FactoryEvent{grantEvent(testGrantID, leaf.ApprovalGrantApproved)}
+	consumed, err := ConsumeApprovalGrant(grant, expected, approved, now)
+	if err != nil {
+		t.Fatalf("first consumption: %v", err)
+	}
+	if _, err := ConsumeApprovalGrant(
+		grant, expected, append(slices.Clone(approved), consumed), now,
+	); !errors.Is(err, ErrGrantConsumed) {
+		t.Fatalf("second consumption: %v, want ErrGrantConsumed", err)
+	}
+}
+
+func TestApprovalGrantRefusesInvalidUTF8(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name        string
+		grantRev    string
+		expectedRev string
+	}{
+		{"equal invalid bytes", "rev-\xff", "rev-\xff"},
+		{"differing invalid bytes", "rev-\xff", "rev-\xfe"},
+	}
+	approved := []schemas.FactoryEvent{grantEvent(testGrantID, leaf.ApprovalGrantApproved)}
+	for _, tc := range cases {
+		grant, expected := testGrant()
+		grant.PolicyRevision = tc.grantRev
+		expected.PolicyRevision = tc.expectedRev
+		_, err := ConsumeApprovalGrant(grant, expected, approved, grantNow(t, -time.Hour))
+		if !errors.Is(err, ErrInvalidFactoryEventInput) {
+			t.Errorf("%s: %v, want invalid input", tc.name, err)
+		}
+	}
+}
+
+func TestApprovalGrantTransitionTableMatchesSchema(t *testing.T) {
+	t.Parallel()
+	transitions := schemas.ApprovalGrantStateTransitions()
+	for _, from := range grantStates() {
+		for _, to := range grantStates() {
+			want := false
+			for _, transition := range transitions {
+				if transition.From == from && transition.To == to {
+					want = true
+					break
+				}
+			}
+			if got := isLegalGrantMove(from, to); got != want {
+				t.Errorf("isLegalGrantMove(%s, %s) = %v, want %v", from, to, got, want)
+			}
+		}
+	}
+	if isLegalGrantMove(leaf.ApprovalGrantState("bogus"), leaf.ApprovalGrantApproved) {
+		t.Error("an out-of-set state moved to approved")
+	}
+}
+
+func TestApprovalGrantRefusalOrder(t *testing.T) {
+	t.Parallel()
+	t.Run("no state after illegal move", testGrantMissingAfterIllegal)
+	t.Run("no state before illegal move", testGrantMissingBeforeIllegal)
+	t.Run("other grant ignored", testGrantOtherEventIgnored)
+	t.Run("invalid expected field with revoked grant", testGrantInvalidExpectedBeforeState)
+	t.Run("bogus state cases", testGrantBogusState)
+}
+
+func testGrantMissingAfterIllegal(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	grant, _ := testGrant()
+	events := []schemas.FactoryEvent{
+		grantEvent(testGrantID, leaf.ApprovalGrantConsumed),
+		grantEventNoState(testGrantID),
+	}
+	if _, err := FoldApprovalGrant(grant, events, grantNow(t, -time.Hour)); !errors.Is(
+		err, ErrIllegalGrantTransition,
+	) {
+		t.Fatalf("got %v, want ErrIllegalGrantTransition", err)
+	}
+}
+
+func testGrantMissingBeforeIllegal(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	grant, _ := testGrant()
+	events := []schemas.FactoryEvent{
+		grantEventNoState(testGrantID),
+		grantEvent(testGrantID, leaf.ApprovalGrantConsumed),
+	}
+	if _, err := FoldApprovalGrant(grant, events, grantNow(t, -time.Hour)); !errors.Is(
+		err, ErrInvalidFactoryEventInput,
+	) {
+		t.Fatalf("got %v, want invalid input", err)
+	}
+}
+
+func testGrantOtherEventIgnored(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	grant, _ := testGrant()
+	otherInvalid := schemas.FactoryEvent{
+		Version: 1, Type: schemas.FactoryEventGrantStateChanged,
+		RecordID: "grant-\xff", ContentDigest: testDigest,
+		GrantState: schemas.Set(leaf.ApprovalGrantApproved),
+	}
+	otherNoState := grantEventNoState("grant-2")
+	got, err := FoldApprovalGrant(
+		grant, []schemas.FactoryEvent{otherInvalid, otherNoState}, grantNow(t, -time.Hour),
+	)
+	if err != nil || got != leaf.ApprovalGrantPending {
+		t.Fatalf("other-grant events: got %q %v, want pending", got, err)
+	}
+}
+
+func testGrantInvalidExpectedBeforeState(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	grant, expected := testGrant()
+	expected.OperationID = ""
+	revoked := []schemas.FactoryEvent{grantEvent(testGrantID, leaf.ApprovalGrantRevoked)}
+	if _, err := ConsumeApprovalGrant(grant, expected, revoked, grantNow(t, -time.Hour)); !errors.Is(
+		err, ErrInvalidFactoryEventInput,
+	) {
+		t.Fatalf("got %v, want invalid input", err)
+	}
+}
+
+func testGrantBogusState(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	grant, expected := testGrant()
+	now := grantNow(t, -time.Hour)
+	bogus := leaf.ApprovalGrantState("bogus")
+	events := []schemas.FactoryEvent{grantEvent(testGrantID, bogus)}
+	_, err := FoldApprovalGrant(grant, events, now)
+	if !errors.Is(err, ErrIllegalGrantTransition) || !strings.Contains(err.Error(), `"pending" to "bogus"`) {
+		t.Fatalf("bogus state fold: %v", err)
+	}
+	if _, err := FoldApprovalGrant(
+		grant, []schemas.FactoryEvent{grantEventNoState(testGrantID), grantEvent(testGrantID, bogus)}, now,
+	); !errors.Is(err, ErrInvalidFactoryEventInput) {
+		t.Fatalf("missing state before bogus: %v", err)
+	}
+	if _, err := ConsumeApprovalGrant(grant, expected, events, now); !errors.Is(err, ErrIllegalGrantTransition) {
+		t.Fatalf("bogus grant consumption: %v", err)
+	}
 }

@@ -39,4 +39,35 @@ abstract module DecisionContracts {
         ActionScope("", "", "", ""), IntegrationScope("", "", "", "")))
   {
   }
+
+  predicate FoldGrantPre(events: seq<GrantEvent>, expired: bool) {
+    true
+  }
+
+  method FoldGrant(events: seq<GrantEvent>, expired: bool) returns (r: GrantFoldResult)
+    requires FoldGrantPre(events, expired)
+    ensures r == FoldGrantSpec(events, expired)
+
+  lemma FoldGrantWitness()
+    ensures FoldGrantPre([], false)
+  {
+  }
+
+  predicate CheckGrantPre(state: GrantState, grantScope: GrantScope, expectedScope: GrantScope) {
+    true
+  }
+
+  method CheckGrant(
+    state: GrantState,
+    grantScope: GrantScope,
+    expectedScope: GrantScope
+  ) returns (r: GrantCheckResult)
+    requires CheckGrantPre(state, grantScope, expectedScope)
+    ensures r == CheckGrantSpec(state, grantScope, expectedScope)
+
+  lemma CheckGrantWitness()
+    ensures CheckGrantPre(GrantApproved, GrantScope("op", "t", "r", "rev", "d"),
+      GrantScope("op", "t", "r", "rev", "d"))
+  {
+  }
 }

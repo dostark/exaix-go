@@ -319,8 +319,69 @@ type ExpectedGrantScope struct {
 	ContentDigest  leaf.Digest
 }
 
+func dafnyGrantState(state leaf.ApprovalGrantState) (DecisionModel.GrantState, bool) {
+	switch state {
+	case leaf.ApprovalGrantPending:
+		return DecisionModel.Companion_GrantState_.Create_GrantPending_(), true
+	case leaf.ApprovalGrantApproved:
+		return DecisionModel.Companion_GrantState_.Create_GrantApproved_(), true
+	case leaf.ApprovalGrantConsumed:
+		return DecisionModel.Companion_GrantState_.Create_GrantConsumed_(), true
+	case leaf.ApprovalGrantRevoked:
+		return DecisionModel.Companion_GrantState_.Create_GrantRevoked_(), true
+	case leaf.ApprovalGrantExpired:
+		return DecisionModel.Companion_GrantState_.Create_GrantExpired_(), true
+	}
+	return DecisionModel.GrantState{}, false
+}
+
+func leafGrantState(state DecisionModel.GrantState) (leaf.ApprovalGrantState, bool) {
+	switch {
+	case state.Is_GrantPending():
+		return leaf.ApprovalGrantPending, true
+	case state.Is_GrantApproved():
+		return leaf.ApprovalGrantApproved, true
+	case state.Is_GrantConsumed():
+		return leaf.ApprovalGrantConsumed, true
+	case state.Is_GrantRevoked():
+		return leaf.ApprovalGrantRevoked, true
+	case state.Is_GrantExpired():
+		return leaf.ApprovalGrantExpired, true
+	}
+	return "", false
+}
+
 func isLegalGrantMove(from, to leaf.ApprovalGrantState) bool {
-	return slices.Contains(schemas.ApprovalGrantStateTransitions(), schemas.ApprovalGrantTransition{From: from, To: to})
+	fromState, fromOK := dafnyGrantState(from)
+	toState, toOK := dafnyGrantState(to)
+	if !fromOK || !toOK {
+		return false
+	}
+	return DecisionModel.Companion_Default___.IsLegalGrantMove(fromState, toState)
+}
+
+func encodeGrantEvents(
+	grantID leaf.GrantID, priorEvents []schemas.FactoryEvent,
+) (events []any, rawValues []string) {
+	events = make([]any, 0, len(priorEvents))
+	rawValues = make([]string, 0, len(priorEvents))
+	for _, event := range priorEvents {
+		if event.Type != schemas.FactoryEventGrantStateChanged || event.RecordID != string(grantID) {
+			continue
+		}
+		if !event.GrantState.IsSet() {
+			events = append(events, DecisionModel.Companion_GrantEvent_.Create_GrantUnset_())
+			rawValues = append(rawValues, "")
+			continue
+		}
+		rawValues = append(rawValues, string(event.GrantState.Value))
+		if state, ok := dafnyGrantState(event.GrantState.Value); ok {
+			events = append(events, DecisionModel.Companion_GrantEvent_.Create_GrantStateValue_(state))
+		} else {
+			events = append(events, DecisionModel.Companion_GrantEvent_.Create_GrantUnknown_())
+		}
+	}
+	return events, rawValues
 }
 
 // FoldApprovalGrant returns the state of a grant after its state changed events, starting from pending.
@@ -338,36 +399,30 @@ func FoldApprovalGrant(
 	if err != nil {
 		return "", invalidInput("grant expiry: %v", err)
 	}
-	state := leaf.ApprovalGrantPending
-	for _, event := range priorEvents {
-		if event.Type != schemas.FactoryEventGrantStateChanged || event.RecordID != string(grant.GrantID) {
-			continue
+	events, rawValues := encodeGrantEvents(grant.GrantID, priorEvents)
+	result := DecisionImpl.Companion_Default___.FoldGrant(_dafny.SeqOf(events...), !now.Before(expiresAt))
+	if result.Is_GrantFoldOk() {
+		state, ok := leafGrantState(result.Dtor_state())
+		if !ok {
+			return "", invalidInput("unexpected grant state representation")
 		}
-		if !event.GrantState.IsSet() {
-			return "", invalidInput("grant event of %q has no state", grant.GrantID)
-		}
-		if !isLegalGrantMove(state, event.GrantState.Value) {
-			return "", fmt.Errorf("%w: %q to %q", ErrIllegalGrantTransition, state, event.GrantState.Value)
-		}
-		state = event.GrantState.Value
+		return state, nil
 	}
-	if !now.Before(expiresAt) && (state == leaf.ApprovalGrantPending || state == leaf.ApprovalGrantApproved) {
-		return leaf.ApprovalGrantExpired, nil
+	if result.Is_GrantMissingState() {
+		return "", invalidInput("grant event of %q has no state", grant.GrantID)
 	}
-	return state, nil
-}
-
-func grantStateError(state leaf.ApprovalGrantState) error {
-	switch state {
-	case leaf.ApprovalGrantConsumed:
-		return ErrGrantConsumed
-	case leaf.ApprovalGrantRevoked:
-		return ErrGrantRevoked
-	case leaf.ApprovalGrantExpired:
-		return ErrGrantExpired
-	case leaf.ApprovalGrantPending, leaf.ApprovalGrantApproved:
+	if !result.Is_GrantIllegalMove() {
+		return "", invalidInput("unexpected grant fold result")
 	}
-	return ErrGrantNotApproved
+	index := result.Dtor_index().Int()
+	if index < 0 || index >= len(rawValues) {
+		return "", invalidInput("grant event index is out of range")
+	}
+	fromState, ok := leafGrantState(result.Dtor_fromState())
+	if !ok {
+		return "", invalidInput("unexpected grant state representation")
+	}
+	return "", fmt.Errorf("%w: %q to %q", ErrIllegalGrantTransition, fromState, rawValues[index])
 }
 
 func validateGrantScope(grant schemas.ApprovalGrant, expected ExpectedGrantScope) error {
@@ -379,6 +434,53 @@ func validateGrantScope(grant schemas.ApprovalGrant, expected ExpectedGrantScope
 		return invalidInput("expected grant scope has an empty field")
 	}
 	return nil
+}
+
+func dafnyGrantScope(
+	operationID leaf.OperationID, tenantID leaf.TenantID, resourceID leaf.ResourceID,
+	policyRevision string, contentDigest leaf.Digest,
+) (DecisionModel.GrantScope, error) {
+	operation, err := dafnyText("operation ID", string(operationID))
+	if err != nil {
+		return DecisionModel.GrantScope{}, err
+	}
+	tenant, err := dafnyText("tenant ID", string(tenantID))
+	if err != nil {
+		return DecisionModel.GrantScope{}, err
+	}
+	resource, err := dafnyText("resource ID", string(resourceID))
+	if err != nil {
+		return DecisionModel.GrantScope{}, err
+	}
+	revision, err := dafnyText("policy revision", policyRevision)
+	if err != nil {
+		return DecisionModel.GrantScope{}, err
+	}
+	digest, err := dafnyText("content digest", string(contentDigest))
+	if err != nil {
+		return DecisionModel.GrantScope{}, err
+	}
+	return DecisionModel.Companion_GrantScope_.Create_GrantScope_(
+		operation, tenant, resource, revision, digest,
+	), nil
+}
+
+func grantCheckError(result DecisionModel.GrantCheckResult) error {
+	switch {
+	case result.Is_CheckUsable():
+		return nil
+	case result.Is_CheckNotApproved():
+		return ErrGrantNotApproved
+	case result.Is_CheckConsumed():
+		return ErrGrantConsumed
+	case result.Is_CheckRevoked():
+		return ErrGrantRevoked
+	case result.Is_CheckExpired():
+		return ErrGrantExpired
+	case result.Is_CheckScopeMismatch():
+		return ErrGrantScopeMismatch
+	}
+	return invalidInput("unexpected grant check result")
 }
 
 // checkGrantUsable checks that a grant is approved, unexpired, unrevoked and unconsumed, and that it binds the
@@ -393,15 +495,24 @@ func checkGrantUsable(
 	if err != nil {
 		return err
 	}
-	if state != leaf.ApprovalGrantApproved {
-		return grantStateError(state)
+	grantScope, err := dafnyGrantScope(
+		grant.OperationID, grant.TenantID, grant.ResourceID, grant.PolicyRevision, grant.ContentDigest,
+	)
+	if err != nil {
+		return err
 	}
-	if grant.OperationID != expected.OperationID || grant.TenantID != expected.TenantID ||
-		grant.ResourceID != expected.ResourceID || grant.PolicyRevision != expected.PolicyRevision ||
-		grant.ContentDigest != expected.ContentDigest {
-		return ErrGrantScopeMismatch
+	expectedScope, err := dafnyGrantScope(
+		expected.OperationID, expected.TenantID, expected.ResourceID,
+		expected.PolicyRevision, expected.ContentDigest,
+	)
+	if err != nil {
+		return err
 	}
-	return nil
+	stateValue, ok := dafnyGrantState(state)
+	if !ok {
+		return invalidInput("unexpected grant state representation")
+	}
+	return grantCheckError(DecisionImpl.Companion_Default___.CheckGrant(stateValue, grantScope, expectedScope))
 }
 
 // ConsumeApprovalGrant spends an approved grant once. The grant must be unexpired, unrevoked and unconsumed,

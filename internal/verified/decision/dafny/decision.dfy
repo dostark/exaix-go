@@ -172,4 +172,167 @@ module DecisionModel {
         ActionScope("", "", "", ""), IntegrationScope("", "", "", ""))) == ScopeMismatch
   {
   }
+
+  datatype GrantState =
+    | GrantPending
+    | GrantApproved
+    | GrantConsumed
+    | GrantRevoked
+    | GrantExpired
+
+  datatype GrantEvent =
+    | GrantUnset
+    | GrantStateValue(state: GrantState)
+    | GrantUnknown
+
+  datatype GrantScope = GrantScope(
+    operationId: string,
+    tenantId: string,
+    resourceId: string,
+    policyRevision: string,
+    contentDigest: string
+  )
+
+  datatype GrantFoldResult =
+    | GrantFoldOk(state: GrantState)
+    | GrantMissingState(index: nat)
+    | GrantIllegalMove(index: nat, fromState: GrantState)
+
+  datatype GrantCheckResult =
+    | CheckUsable
+    | CheckNotApproved
+    | CheckConsumed
+    | CheckRevoked
+    | CheckExpired
+    | CheckScopeMismatch
+
+  predicate IsLegalGrantMove(from: GrantState, to: GrantState) {
+    match from
+    case GrantPending => to == GrantApproved || to == GrantRevoked || to == GrantExpired
+    case GrantApproved => to == GrantConsumed || to == GrantRevoked || to == GrantExpired
+    case GrantConsumed => false
+    case GrantRevoked => false
+    case GrantExpired => false
+  }
+
+  ghost function FoldGrantFrom(state: GrantState, events: seq<GrantEvent>, offset: nat): GrantFoldResult
+    decreases |events|
+  {
+    if |events| == 0 then
+      GrantFoldOk(state)
+    else
+      match events[0]
+      case GrantUnset => GrantMissingState(offset)
+      case GrantUnknown => GrantIllegalMove(offset, state)
+      case GrantStateValue(next) =>
+        if IsLegalGrantMove(state, next) then
+          FoldGrantFrom(next, events[1..], offset + 1)
+        else
+          GrantIllegalMove(offset, state)
+  }
+
+  function ApplyGrantExpiry(result: GrantFoldResult, expired: bool): GrantFoldResult {
+    match result
+    case GrantFoldOk(state) =>
+      if expired && (state == GrantPending || state == GrantApproved) then
+        GrantFoldOk(GrantExpired)
+      else
+        GrantFoldOk(state)
+    case GrantMissingState(index) => GrantMissingState(index)
+    case GrantIllegalMove(index, state) => GrantIllegalMove(index, state)
+  }
+
+  ghost function FoldGrantSpec(events: seq<GrantEvent>, expired: bool): GrantFoldResult {
+    ApplyGrantExpiry(FoldGrantFrom(GrantPending, events, 0), expired)
+  }
+
+  predicate ScopeEquals(grantScope: GrantScope, expectedScope: GrantScope) {
+    grantScope.operationId == expectedScope.operationId &&
+    grantScope.tenantId == expectedScope.tenantId &&
+    grantScope.resourceId == expectedScope.resourceId &&
+    grantScope.policyRevision == expectedScope.policyRevision &&
+    grantScope.contentDigest == expectedScope.contentDigest
+  }
+
+  ghost function CheckGrantSpec(
+    state: GrantState,
+    grantScope: GrantScope,
+    expectedScope: GrantScope
+  ): GrantCheckResult {
+    match state
+    case GrantPending => CheckNotApproved
+    case GrantConsumed => CheckConsumed
+    case GrantRevoked => CheckRevoked
+    case GrantExpired => CheckExpired
+    case GrantApproved =>
+      if ScopeEquals(grantScope, expectedScope) then
+        CheckUsable
+      else
+        CheckScopeMismatch
+  }
+
+  lemma TerminalStatesHaveNoLegalMove(from: GrantState, to: GrantState)
+    requires from == GrantConsumed || from == GrantRevoked || from == GrantExpired
+    ensures !IsLegalGrantMove(from, to)
+  {
+  }
+
+  lemma UnknownEventNeverLegal(state: GrantState, events: seq<GrantEvent>)
+    requires events == [GrantUnknown]
+    ensures FoldGrantFrom(state, events, 0) == GrantIllegalMove(0, state)
+  {
+  }
+
+  lemma ConsumptionOnlyFromApproved(from: GrantState)
+    requires IsLegalGrantMove(from, GrantConsumed)
+    ensures from == GrantApproved
+  {
+  }
+
+  lemma ExpiryOnlyFromOpenState(from: GrantState)
+    requires IsLegalGrantMove(from, GrantExpired)
+    ensures from == GrantPending || from == GrantApproved
+  {
+  }
+
+  lemma ApplyExpiryOnlyOpenStates(state: GrantState, expired: bool)
+    requires expired && (state == GrantPending || state == GrantApproved)
+    ensures ApplyGrantExpiry(GrantFoldOk(state), expired) == GrantFoldOk(GrantExpired)
+  {
+  }
+
+  lemma ApplyExpiryKeepsTerminalStates(state: GrantState, expired: bool)
+    requires state == GrantConsumed || state == GrantRevoked || state == GrantExpired
+    ensures ApplyGrantExpiry(GrantFoldOk(state), expired) == GrantFoldOk(state)
+  {
+  }
+
+  lemma ConsumedSingleUse(to: GrantState, grantScope: GrantScope, expectedScope: GrantScope)
+    ensures !IsLegalGrantMove(GrantConsumed, to)
+    ensures CheckGrantSpec(GrantConsumed, grantScope, expectedScope) == CheckConsumed
+  {
+  }
+
+  lemma GrantCriterionWitness()
+    ensures FoldGrantSpec([GrantStateValue(GrantApproved)], false) == GrantFoldOk(GrantApproved)
+    ensures FoldGrantSpec(
+      [GrantStateValue(GrantApproved), GrantStateValue(GrantConsumed)], false
+    ) == GrantFoldOk(GrantConsumed)
+    ensures FoldGrantSpec(
+      [GrantStateValue(GrantApproved), GrantStateValue(GrantConsumed), GrantStateValue(GrantApproved)],
+      false
+    ) == GrantIllegalMove(2, GrantConsumed)
+    ensures FoldGrantSpec([], true) == GrantFoldOk(GrantExpired)
+    ensures FoldGrantSpec([GrantStateValue(GrantApproved)], true) == GrantFoldOk(GrantExpired)
+    ensures FoldGrantSpec([GrantStateValue(GrantRevoked)], true) == GrantFoldOk(GrantRevoked)
+    ensures FoldGrantSpec([GrantUnset], false) == GrantMissingState(0)
+    ensures FoldGrantSpec([GrantUnknown], false) == GrantIllegalMove(0, GrantPending)
+    ensures CheckGrantSpec(
+      GrantApproved, GrantScope("op", "t", "r", "rev", "d"), GrantScope("op", "t", "r", "rev", "d")
+    ) == CheckUsable
+    ensures CheckGrantSpec(
+      GrantConsumed, GrantScope("op", "t", "r", "rev", "d"), GrantScope("op", "t", "r", "rev", "d")
+    ) == CheckConsumed
+  {
+  }
 }
