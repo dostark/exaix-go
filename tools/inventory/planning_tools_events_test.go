@@ -28,7 +28,6 @@ func keptPlanningToolsEvents() []planningToolsEvent {
 		{"PlanningToolsSkipped", "planning.tools.skipped", daemon.EventPlanningToolsSkipped, 8},
 		{"SkillsMatchCompleted", "skills.match_completed", daemon.EventSkillsMatchCompleted, 12},
 		{"RequestAnalyzed", "request.analyzed", daemon.EventRequestAnalyzed, 13},
-		{"SkillsResolved", "skills.resolved", daemon.EventSkillsResolved, 18},
 	}
 }
 
@@ -52,7 +51,44 @@ func TestPlanningToolsEventInventory(t *testing.T) {
 	byKey, byValue := indexDomainEvents(inv.Entries)
 	assertKeptPlanningToolsEvents(t, byKey)
 	assertGoOnlyPlanningToolsEvents(t, byValue)
+	assertSkillsResolvedCoreL0(t, byValue)
 	assertPlanningEventBuilders(t)
+}
+
+func assertSkillsResolvedCoreL0(t *testing.T, byValue map[string]domainEventEntry) {
+	t.Helper()
+	if entry, found := byValue[leaf.SkillEventResolved]; found {
+		t.Errorf("skills.resolved has a domain_events.json row %+v, want only core-l0 SKILL_EVENT_RESOLVED", entry)
+	}
+	if daemon.EventSkillsResolved != leaf.SkillEventResolved {
+		t.Errorf("daemon.EventSkillsResolved = %q, want leaf.SkillEventResolved %q",
+			daemon.EventSkillsResolved, leaf.SkillEventResolved)
+	}
+	exports, err := loadDomainEventExports("../../port/inventory/domain_events_exports.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range exports.Events {
+		if event.Value == leaf.SkillEventResolved {
+			t.Errorf("domain_events_exports.json invented row %+v", event)
+		}
+	}
+	core, err := loadInventory("../../port/inventory/core-l0.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range core.Entries {
+		if entry.Symbol != "SKILL_EVENT_RESOLVED" {
+			continue
+		}
+		if entry.Class != classKeep || entry.Kind != kindConstant ||
+			entry.Module != "packages/core/src/types/constants.ts" ||
+			entry.Evidence.Target != "leaf.SkillEventResolved" {
+			t.Errorf("core-l0 SKILL_EVENT_RESOLVED row = %+v, want keep constant leaf.SkillEventResolved", entry)
+		}
+		return
+	}
+	t.Fatal("core-l0 has no SKILL_EVENT_RESOLVED keep row")
 }
 
 func indexDomainEvents(entries []domainEventEntry) (

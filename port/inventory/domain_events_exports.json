@@ -1413,10 +1413,6 @@
       "value": "skills.pin_drifted"
     },
     {
-      "key": "SkillsResolved",
-      "value": "skills.resolved"
-    },
-    {
       "key": "SkillsRevisionRecorded",
       "value": "skills.revision_recorded"
     },

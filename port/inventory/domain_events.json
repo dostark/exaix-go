@@ -2821,12 +2821,6 @@
       "target_phase": "stage-4-storage-sqlite"
     },
     {
-      "key": "SkillsResolved",
-      "value": "skills.resolved",
-      "class": "keep",
-      "step": 18
-    },
-    {
       "key": "SkillsRevisionRecorded",
       "value": "skills.revision_recorded",
       "class": "move",
