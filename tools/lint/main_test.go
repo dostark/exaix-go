@@ -1,7 +1,9 @@
 package main
 
 import (
+	"os"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -25,5 +27,17 @@ func TestSplitDirTakesALeadingDirectory(t *testing.T) {
 				t.Fatalf("got %q %v, want %q %v", dir, rest, test.wantDir, test.wantRest)
 			}
 		})
+	}
+}
+
+// Concurrent go test packages run the linter in witness fixtures; without serial runners the
+// second instance exits with "parallel golangci-lint is running" instead of waiting for the lock.
+func TestLinterConfigSerializesConcurrentRuns(t *testing.T) {
+	config, err := os.ReadFile("../../.golangci.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(config), "\n  allow-serial-runners: true\n") {
+		t.Fatal(".golangci.yml run section must set allow-serial-runners: true")
 	}
 }
