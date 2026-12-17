@@ -239,7 +239,7 @@ func TestLivePlanningToolsDeepSeek(t *testing.T) {
 		[]byte("export const PLANNING_MARKER_LIMIT = \""+liveToolsMarker+"\";\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	writePlanBlueprint(t, root, leaf.DefaultAgentRole)
+	writeLiveReadOnlyBlueprint(t, root, leaf.DefaultAgentRole)
 	config := fmt.Sprintf(`[system]
 root = "."
 allow_net = ["api.deepseek.com"]
@@ -276,9 +276,9 @@ enabled = false
 	if got.code != wantOK {
 		t.Fatalf("portal activate = %+v", got)
 	}
-	created := d.createRequest(t, liveToolsPrompt, leaf.DefaultAgentRole, "--portal", "docs",
+	created := d.createRequest(t, liveRemediationPrompt, leaf.DefaultAgentRole, "--portal", "docs",
 		"--trace-id", liveToolsDeepSeekTrace)
-	d.waitPlanned(t)
+	waitLivePlannedSince(t, d, 0)
 	rows := traceRows(t, d, liveToolsDeepSeekTrace)
 	dynamics := liveToolsDynamicRows(t, rows)
 	foundTool := false
