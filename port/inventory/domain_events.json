@@ -197,10 +197,8 @@
     {
       "key": "ContextBudgetExceeded",
       "value": "context.budget.exceeded",
-      "class": "move",
-      "reason": "The Stage 4 runtime port owns this event.",
-      "step": 0,
-      "target_phase": "stage-4-runtime"
+      "class": "keep",
+      "step": 7
     },
     {
       "key": "ContextFileLoadError",
@@ -461,10 +459,10 @@
     {
       "key": "AgentDynamicToolCall",
       "value": "dynamic_tool_call",
-      "class": "move",
-      "reason": "The Stage 4 runtime port owns this event.",
-      "step": 0,
-      "target_phase": "stage-4-runtime"
+      "class": "keep",
+      "reason": "",
+      "step": 5,
+      "target_phase": ""
     },
     {
       "key": "DynamicToolsInitFailed",
@@ -2077,18 +2075,18 @@
     {
       "key": "PlanningToolLoopAborted",
       "value": "planning.tools.aborted",
-      "class": "move",
-      "reason": "The Stage 4 runtime port owns this event.",
-      "step": 0,
-      "target_phase": "stage-4-runtime"
+      "class": "keep",
+      "reason": "",
+      "step": 5,
+      "target_phase": ""
     },
     {
       "key": "PlanningToolLoopCompleted",
       "value": "planning.tools.completed",
-      "class": "move",
-      "reason": "The Stage 4 runtime port owns this event.",
-      "step": 0,
-      "target_phase": "stage-4-runtime"
+      "class": "keep",
+      "reason": "",
+      "step": 5,
+      "target_phase": ""
     },
     {
       "key": "PlanningToolsSkipped",
@@ -2165,10 +2163,8 @@
     {
       "key": "RequestAnalyzed",
       "value": "request.analyzed",
-      "class": "move",
-      "reason": "The Stage 4 runtime port owns this event.",
-      "step": 0,
-      "target_phase": "stage-4-runtime"
+      "class": "keep",
+      "step": 13
     },
     {
       "key": "RequestCancelled",
@@ -2453,10 +2449,10 @@
     {
       "key": "SecurityPathAccessDenied",
       "value": "security.path_access_denied",
-      "class": "move",
-      "reason": "The Stage 4 runtime port owns this event.",
-      "step": 0,
-      "target_phase": "stage-4-runtime"
+      "class": "keep",
+      "reason": "",
+      "step": 5,
+      "target_phase": ""
     },
     {
       "key": "SecurityPathTraversalAttempted",
@@ -2805,10 +2801,8 @@
     {
       "key": "SkillsMatchCompleted",
       "value": "skills.match_completed",
-      "class": "move",
-      "reason": "The Stage 4 storage-sqlite port owns this catalog event.",
-      "step": 0,
-      "target_phase": "stage-4-storage-sqlite"
+      "class": "keep",
+      "step": 12
     },
     {
       "key": "SkillsMutationFailed",
@@ -2861,10 +2855,10 @@
     {
       "key": "ToolAliasRewritten",
       "value": "tool.alias.rewritten",
-      "class": "move",
-      "reason": "The Stage 4 runtime port owns this event.",
-      "step": 0,
-      "target_phase": "stage-4-runtime"
+      "class": "keep",
+      "reason": "",
+      "step": 5,
+      "target_phase": ""
     },
     {
       "key": "ToolParamUnknown",

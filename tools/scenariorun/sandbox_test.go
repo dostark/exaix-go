@@ -398,6 +398,40 @@ func TestExpandVarsReplacesAllTokens(t *testing.T) {
 	}
 }
 
+func TestPrepareSandboxSeedsDefaultSystemRootWithoutCellConfig(t *testing.T) {
+	files := basePack()
+	delete(files, testCellConfig)
+	text := scenarioYAML(testFixture, "[]", "", defaultSubmitArgs())
+	start, end := strings.Index(text, "matrix:\n"), strings.Index(text, "steps:\n")
+	if start < 0 || end <= start {
+		t.Fatal("test scenario lacks a matrix block")
+	}
+	scenario := decodeTestScenario(t, text[:start]+text[end:])
+	var logs bytes.Buffer
+	sb, err := PrepareSandbox(t.Context(), sandboxOptions(t, writePack(t, files), scenario, &logs))
+	if err != nil {
+		t.Fatalf("PrepareSandbox: %v", err)
+	}
+	if got := tableValue(t, readSeededConfig(t, sb), systemTable, systemRootKey); got != "." {
+		t.Fatalf("system.root = %#v, want %q", got, ".")
+	}
+}
+
+func TestPrepareSandboxSeedsBaselineGateDefaults(t *testing.T) {
+	scenario := decodeTestScenario(t, scenarioYAML(testFixture, "[]", "", defaultSubmitArgs()))
+	var logs bytes.Buffer
+	sb, err := PrepareSandbox(t.Context(), sandboxOptions(t, writePack(t, basePack()), scenario, &logs))
+	if err != nil {
+		t.Fatalf("PrepareSandbox: %v", err)
+	}
+	config := readSeededConfig(t, sb)
+	for _, table := range []string{requestAnalysisKey, qualityGateKey} {
+		if got, isBool := tableValue(t, config, table, enabledKey).(bool); !isBool || got {
+			t.Errorf("%s.enabled = %#v, want false", table, got)
+		}
+	}
+}
+
 func TestPrepareSandboxSeedsPlanningImage(t *testing.T) {
 	planningOverride := `workspace_config:
   "planning.image": "` + testOtherImage + `"

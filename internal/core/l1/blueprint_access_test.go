@@ -7,10 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/platform"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 const accessFileName = "agent.md"
@@ -317,5 +319,91 @@ func TestBlueprintAccessStaleReaderIsDenied(t *testing.T) {
 	consumer := openAccessConsumerAtGeneration(t, access, fixture, grant.Generation-1)
 	if got, readErr := consumer.Read(t.Context(), accessFileName); !l1.IsBlueprintAccessError(readErr) || got != nil {
 		t.Fatalf("Read() = %q, %v; want stale-generation denial", got, readErr)
+	}
+}
+
+func shippedPlanningDeclarations() [][]string {
+	return [][]string{
+		{"read_file", "search_text"},
+		{
+			"list_directory", "search_text", "query_relationships", "find_dependents",
+			"query_symbols", "get_module_dependencies", "fetch_url", "git_info",
+		},
+		{"list_directory", "search_files", "git_status", "git_log"},
+		{"list_directory", "search_files", "patch_file", "write_file"},
+		{"write_file", "patch_file", "search_files", "run_command", "list_directory", "create_directory"},
+		{"list_directory", "search_text", "fetch_url", "git_info"},
+		{"list_directory", "fetch_url"},
+		{"list_directory", "run_command", "search_text", "run_deno_task", "fetch_url", "git_info"},
+		{"list_directory", "search_text", "fetch_url", "git_info"},
+		{"list_directory", "search_text", "fetch_url", "git_info", "run_deno_task", "patch_file"},
+		{"list_directory", "search_files", "patch_file", "write_file"},
+		{"list_directory", "search_text", "fetch_url", "git_info", "move_file", "run_deno_task"},
+		{"write_file", "list_directory", "fetch_url", "search_text", "git_info"},
+		{"write_file", "list_directory", "run_command", "search_text", "run_deno_task", "patch_file", "git_info"},
+	}
+}
+
+func permittedToolsBlueprint(tools []string) string {
+	return "---\nname: Agent A\npermitted_tools:\n  - " + strings.Join(tools, "\n  - ") + "\n---\nBody"
+}
+
+//nolint:gocyclo,gocognit // The declaration replay checks every shipped tool list.
+func TestPlanningBlueprintDeclarations(t *testing.T) {
+	catalog := []string{
+		"read_file", "list_directory", "search_files", "search_text", "git_info",
+		"query_relationships", "find_dependents", "query_symbols", "get_module_dependencies", "search_memory",
+	}
+	const generation = uint64(1)<<40 + 7
+	catalogSet := map[string]bool{}
+	for _, tool := range catalog {
+		catalogSet[tool] = true
+	}
+	for _, declared := range shippedPlanningDeclarations() {
+		grant := l1.BlueprintAccessGrant{
+			Tenant: "tenant-a", Role: "agent-a", Generation: generation, Read: true, Tools: catalog,
+		}
+		loaded := loadAccessBlueprint(t, permittedToolsBlueprint(declared), grant.Role)
+		access, err := l1.ResolveBlueprintAccess(loaded, grant)
+		if err != nil {
+			t.Fatalf("declared %v: %#v %v", declared, err, err)
+		}
+		if access.Generation != generation || access.Write || !access.Read || !access.ReadOnly {
+			t.Fatalf("declared %v: access = %+v", declared, access)
+		}
+		for _, tool := range access.PermittedTools {
+			if !catalogSet[tool] {
+				t.Fatalf("declared %v: granted non-catalog tool %q", declared, tool)
+			}
+		}
+		if slices.Contains(access.PermittedTools, "fetch_url") || slices.Contains(access.PermittedTools, "write_file") {
+			t.Fatalf("declared %v: write or fetch tool was offered", declared)
+		}
+	}
+	grant := l1.BlueprintAccessGrant{
+		Tenant: "tenant-a", Role: "agent-a", Generation: generation, Read: true, Tools: catalog,
+	}
+	if _, err := l1.ResolveBlueprintAccess(
+		loadAccessBlueprint(t, "---\nagent_role: other\n---\nBody", grant.Role), grant,
+	); !l1.IsBlueprintAccessError(err) {
+		t.Fatalf("role mismatch error = %v", err)
+	}
+	unknown := &l1.LoadedBlueprint{AgentRole: grant.Role, Frontmatter: schemas.RuntimeBlueprintFrontmatter{
+		PermittedTools: schemas.Set([]string{"not_a_tool"}),
+	}}
+	if _, err := l1.ResolveBlueprintAccess(unknown, grant); !l1.IsBlueprintAccessError(err) {
+		t.Fatalf("unknown tool error = %v", err)
+	}
+	empty := grant
+	empty.Tools = nil
+	readBlueprint := loadAccessBlueprint(t, "---\npermitted_tools: [read_file]\n---\nBody", grant.Role)
+	access, err := l1.ResolveBlueprintAccess(readBlueprint, empty)
+	if err != nil || len(access.PermittedTools) != 0 || access.Write {
+		t.Fatalf("empty grant access = %+v, err = %v", access, err)
+	}
+	alias := loadAccessBlueprint(t, "---\npermitted_tools: [git_status]\n---\nBody", grant.Role)
+	access, err = l1.ResolveBlueprintAccess(alias, grant)
+	if err != nil || !slices.Equal(access.PermittedTools, []string{"git_info"}) {
+		t.Fatalf("git_status alias access = %+v, err = %v", access, err)
 	}
 }

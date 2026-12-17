@@ -107,6 +107,10 @@ func TestReferenceManifestVerificationRejectsTampering(t *testing.T) {
 			file := tree[selectionFixture]
 			file.Data = append(file.Data, ' ')
 		},
+		"changed planning tools byte": func(tree fstest.MapFS) {
+			file := tree[planningToolsFixturePath]
+			file.Data = append(file.Data, ' ')
+		},
 		"extra fixture file": func(tree fstest.MapFS) {
 			tree[referenceFolder+"/extra.json"] = &fstest.MapFile{Data: []byte("{}")}
 		},

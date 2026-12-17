@@ -9,7 +9,7 @@ scope: dev
 title: "Go Test Development"
 description: Write Go tests and fixtures that match the exaix-go layer and gate conventions.
 short_summary: "Write Go tests and fixtures under the exaix-go conventions."
-version: "1.1.2"
+version: "1.1.3"
 topics: ["go", "testing", "fixtures"]
 qwen_skill: go-test-development
 ---
@@ -57,6 +57,19 @@ or a contract test runs the same cases against the fake and the real component. 
 accepts what the real component refuses proves a path that production never takes.
 No generated mock dependency without a recorded decision. No real network, real clock or real reference checkout in a
 unit test. Conformance input is frozen JSON, never a live parent process.
+
+Live and process-boundary tests
+
+  A behavior that reads the process environment, starts or drives a built binary/daemon,
+  crosses a worker or container boundary, calls a real provider or reloads runtime state
+  needs an executed test at that boundary in addition to unit tests:
+  - gate the live test with explicit environment inputs; a skipped live test is not a pass;
+  - use the built binary and the real subprocess/container boundary where the platform
+    permits;
+  - assert the resulting journal, file or output and run the real verifier;
+  - record the command, the final production commit and the result.
+  When the live environment is unavailable, record the behavior as pending verification
+  instead of claiming it passed.
 
 Canonical prompt (short):
 "Write table-driven Go tests for {package}. Put them next to the source as `_test.go`,

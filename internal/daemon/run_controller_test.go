@@ -61,16 +61,17 @@ func (s *memoryRunStore) EnsureRunDir(context.Context, string) error { return ni
 const journalRowBuffer = 256
 
 type admissionJournal struct {
-	mu            sync.Mutex
-	inputs        []l1.JournalInput
-	events        []l1.FactoryJournalEntry
-	admitted      map[string]bool
-	skipped       chan struct{}
-	planned       chan struct{}
-	failed        chan struct{}
-	rows          chan l1.JournalInput
-	failAdmission error
-	fail          error
+	mu               sync.Mutex
+	inputs           []l1.JournalInput
+	events           []l1.FactoryJournalEntry
+	admitted         map[string]bool
+	skipped          chan struct{}
+	planned          chan struct{}
+	failed           chan struct{}
+	rows             chan l1.JournalInput
+	failAppendAction string
+	failAdmission    error
+	fail             error
 }
 
 func newRecordingJournal() *admissionJournal {
@@ -84,6 +85,11 @@ func newRecordingJournal() *admissionJournal {
 func (j *admissionJournal) AppendInputs(_ context.Context, inputs []l1.JournalInput) (l1.JournalAck, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	if j.failAppendAction != "" && slices.ContainsFunc(inputs, func(input l1.JournalInput) bool {
+		return input.ActionType == j.failAppendAction
+	}) {
+		return l1.JournalAck{}, errors.New("journal down")
+	}
 	j.inputs = append(j.inputs, inputs...)
 	j.signal(inputs)
 	return l1.JournalAck{Rows: len(inputs)}, nil

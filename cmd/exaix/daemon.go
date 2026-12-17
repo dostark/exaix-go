@@ -19,6 +19,7 @@ import (
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/platform/daemonhost"
+	"github.com/dostark/exaix-go/internal/platform/egress"
 	"github.com/dostark/exaix-go/internal/platform/journalstore"
 )
 
@@ -80,7 +81,7 @@ func runDaemon(args []string, _, stderr io.Writer) int {
 	logger := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: levelVar}))
 
 	ctx, cancel := context.WithTimeout(context.Background(), configCheckTimeout)
-	startup, configDir, err := loadDaemonStartupConfig(ctx, opts.configPath, instanceID, logger)
+	startup, configDir, configPath, err := loadDaemonStartupConfigPaths(ctx, opts.configPath, instanceID, logger)
 	cancel()
 	if err != nil {
 		reason := configQueryCategory(context.Background(), err)
@@ -99,17 +100,16 @@ func runDaemon(args []string, _, stderr io.Writer) int {
 		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, "plan_image_invalid")
 		return writeLine(stderr, daemonErrorPrefix+"plan_image_invalid", exitFailure)
 	}
-	return runDaemonOwned(root, instanceID, startup, logger, stderr)
+	return runDaemonOwned(root, instanceID, startup, configPath, logger, stderr)
 }
 
 func runDaemonOwned(
-	root, instanceID string, startup l1.StartupConfig, logger *slog.Logger, stderr io.Writer,
+	root, instanceID string, startup l1.StartupConfig, configPath string,
+	logger *slog.Logger, stderr io.Writer,
 ) int {
 	rtDir, err := daemonhost.OpenRuntimeDir(root, startup.Config.Paths.Runtime)
 	if err != nil {
-		reason := daemonHostReason(err)
-		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, reason)
-		return writeLine(stderr, daemonErrorPrefix+reason, exitFailure)
+		return failDaemonStart(stderr, logger, instanceID, daemonHostReason(err))
 	}
 	defer func() { _ = rtDir.Close() }()
 
@@ -125,57 +125,52 @@ func runDaemonOwned(
 
 	ownerUID, ok := daemonhost.EffectiveUID()
 	if !ok {
-		reason := daemonhost.ErrUnsupportedProfile.Error()
-		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, reason)
-		return writeLine(stderr, daemonErrorPrefix+reason, exitFailure)
+		return failDaemonStart(stderr, logger, instanceID, daemonhost.ErrUnsupportedProfile.Error())
 	}
 	endpoint, err = rtDir.Listen(ownerUID)
 	if err != nil {
-		reason := daemonHostReason(err)
-		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, reason)
-		return writeLine(stderr, daemonErrorPrefix+reason, exitFailure)
+		return failDaemonStart(stderr, logger, instanceID, daemonHostReason(err))
 	}
 	defer func() { _ = endpoint.Close() }()
 
 	store, err := openDaemonJournal(rtDir, startup, logger)
 	if err != nil {
-		reason := daemonJournalReason(err)
-		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, reason)
-		return writeLine(stderr, daemonErrorPrefix+reason, exitFailure)
+		return failDaemonStart(stderr, logger, instanceID, daemonJournalReason(err))
 	}
 	defer func() { _ = store.Close() }()
 
 	portal, err := openDaemonPortal(startup, instanceID, store, logger, time.Now)
 	if err != nil {
-		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, err.Error())
-		return writeLine(stderr, daemonErrorPrefix+err.Error(), exitFailure)
+		return failDaemonStart(stderr, logger, instanceID, err.Error())
 	}
 	defer func() { _ = portal.Close() }()
 
-	provider, err := openDaemonProvider(startup, root, ownerUID, store, logger, time.Now)
+	configSource := openReloadablePlanningConfig(startup, configPath, store, logger)
+	provider, err := openDaemonProviderWithSource(
+		startup, root, ownerUID, store, logger, time.Now, configSource, egress.SenderOptions{},
+	)
 	if err != nil {
-		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, err.Error())
-		return writeLine(stderr, daemonErrorPrefix+err.Error(), exitFailure)
+		return failDaemonStart(stderr, logger, instanceID, err.Error())
 	}
 
 	watcher, requests, reqDirRel, err := openDaemonWatcher(root, startup)
 	if err != nil {
-		reason := string(daemon.StopReasonWatchFailed)
-		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, reason)
-		return writeLine(stderr, daemonErrorPrefix+reason, exitFailure)
+		return failDaemonStart(stderr, logger, instanceID, string(daemon.StopReasonWatchFailed))
 	}
 	defer func() { _ = requests.Close() }()
 	defer func() { _ = watcher.Close() }()
 
-	planning, err := openDaemonPlanning(root, startup, store, provider.broker, portal, ownerUID, logger)
+	planning, err := openDaemonPlanning(root, startup, provider.selection, configSource, store, provider.broker,
+		portal, ownerUID, logger)
 	if err != nil {
-		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, err.Error())
-		return writeLine(stderr, daemonErrorPrefix+err.Error(), exitFailure)
+		return failDaemonStart(stderr, logger, instanceID, err.Error())
 	}
 	defer planning.close()
 
 	sigCtx, cleanupSignals := notifyDaemonSignals()
 	defer cleanupSignals()
+	cleanupReload := startConfigReloadSignals(sigCtx, configSource, logger)
+	defer cleanupReload()
 
 	return runDaemonLoop(sigCtx, daemon.Startup{
 		InstanceID:         instanceID,
@@ -189,6 +184,7 @@ func runDaemonOwned(
 		Provider:           provider.broker,
 		ProviderConfigured: provider.remoteEgress(startup.Config),
 		ProviderSelection:  provider.selection,
+		PlanningConfig:     configSource,
 		Attempts:           planning.attempts,
 		AttemptCoordinator: planning.coordinator,
 		RequestController:  planning.controller,
@@ -203,6 +199,11 @@ func runDaemonOwned(
 		DrainLimit:         daemonDrainLimit,
 		PID:                os.Getpid(),
 	}, instanceID, logger, stderr)
+}
+
+func failDaemonStart(stderr io.Writer, logger *slog.Logger, instanceID, reason string) int {
+	logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, reason)
+	return writeLine(stderr, daemonErrorPrefix+reason, exitFailure)
 }
 
 // acquireDaemonLock takes the workspace lock and maps an occupied lock to its exit code.
@@ -338,12 +339,21 @@ func openDaemonWatcher(
 	return watcher, requests, relative, nil
 }
 
+//nolint:unparam // The six existing callers pass nil; the shared contract keeps the logger parameter.
 func loadDaemonStartupConfig(
 	ctx context.Context, explicit, traceID string, logger *slog.Logger,
 ) (l1.StartupConfig, string, error) {
-	dir, err := os.Getwd()
-	if err != nil {
-		return l1.StartupConfig{}, "", err
+	startup, configDir, _, err := loadDaemonStartupConfigPaths(ctx, explicit, traceID, logger)
+	return startup, configDir, err
+}
+
+//nolint:revive // The Step 16 path helper returns the startup config, directory and selected path separately.
+func loadDaemonStartupConfigPaths(
+	ctx context.Context, explicit, traceID string, logger *slog.Logger,
+) (startup l1.StartupConfig, configDir, configPath string, err error) {
+	dir, cwdErr := os.Getwd()
+	if cwdErr != nil {
+		return l1.StartupConfig{}, "", "", cwdErr
 	}
 	selection := l1.StartupConfigSelection{
 		ExplicitPath: explicit,
@@ -351,19 +361,11 @@ func loadDaemonStartupConfig(
 		Environment:  platform.SnapshotBootEnvironment(l1.EnvConfigPath),
 	}
 	path, source := selection.Select()
-	configDir := filepath.Dir(path)
-	reader, err := platform.OpenConfigFileSource(configDir)
+	startup, err = loadDaemonStartupConfigAtPath(ctx, path, source, traceID, logger)
 	if err != nil {
-		return l1.StartupConfig{}, "", err
+		return l1.StartupConfig{}, "", "", err
 	}
-	defer func() { _ = reader.Close() }()
-	startup, err := l1.ActivateStartupConfig(
-		ctx, reader, filepath.Base(path), source, traceID, l1.SlogConfigLifecycle{Logger: logger},
-	)
-	if err != nil {
-		return l1.StartupConfig{}, "", err
-	}
-	return startup, configDir, nil
+	return startup, filepath.Dir(path), path, nil
 }
 
 func daemonHostReason(err error) string {

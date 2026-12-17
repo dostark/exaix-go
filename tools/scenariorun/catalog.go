@@ -42,12 +42,10 @@ const (
 	autoMode           = "auto"
 	denoCommand        = "deno"
 	skillCommand       = "skill"
-	skillEventPrefix   = "skills."
-	analyzeFlag        = "--analyze"
 	flowFlag           = "--flow"
-	eventFlag          = "--event"
 	frontmatterFence   = "---"
 	flowFrontmatterKey = "flow:"
+	analysisArtifact   = "_analysis.json"
 )
 
 func ciExcludedTags() []string { return []string{"manual-only", "provider-live", "live", "docker"} }
@@ -55,7 +53,7 @@ func ciExcludedTags() []string { return []string{"manual-only", "provider-live",
 // executedStepTypes are the black-box step types that the runner executes.
 func executedStepTypes() []string {
 	return []string{
-		StepExactl, "wait-for-file", "json-assert", "file-contains", "journal-assert", "write-file", "remove-files",
+		StepExactl, stepTypeWaitForFile, "json-assert", "file-contains", "journal-assert", "write-file", "remove-files",
 	}
 }
 
@@ -187,30 +185,31 @@ func unportedOwner(scenario ScenarioFile, steps []ScenarioStep, fixtureRaw []byt
 	return "", false
 }
 
-func isSkillEvent(action string) bool { return strings.HasPrefix(action, skillEventPrefix) }
-
 func stepOwner(step ScenarioStep) string {
-	if isSkillEvent(step.ActionType) ||
-		slices.ContainsFunc(step.ActionTypes, isSkillEvent) {
-		return ownerSkillsPhase
+	if waitsOnAnalysisArtifact(step) {
+		return ownerAnalysisPhase
 	}
 	if step.Type != StepExactl {
 		return ""
 	}
 	switch {
-	case step.Command == skillCommand, waitsForSkillEvent(step.Args):
+	case step.Command == skillCommand:
 		return ownerSkillsPhase
-	case step.Command == exactlRequestCommand && slices.Contains(step.Args, analyzeFlag):
-		return ownerAnalysisPhase
 	case step.Command == exactlRequestCommand && slices.Contains(step.Args, flowFlag):
 		return ownerFlowPhase
 	}
 	return ""
 }
 
-func waitsForSkillEvent(args []string) bool {
-	index := slices.Index(args, eventFlag)
-	return index >= 0 && index+1 < len(args) && strings.HasPrefix(args[index+1], skillEventPrefix)
+// waitsOnAnalysisArtifact reports a wait for the kept _analysis.json sibling, which D-263-17 redesigns
+// to the run slot analysis and Go never writes.
+func waitsOnAnalysisArtifact(step ScenarioStep) bool {
+	if step.Type != stepTypeWaitForFile {
+		return false
+	}
+	return slices.ContainsFunc(step.Args, func(arg string) bool {
+		return strings.Contains(arg, analysisArtifact)
+	})
 }
 
 // fixtureNamesFlow reports whether the request fixture frontmatter names a flow.

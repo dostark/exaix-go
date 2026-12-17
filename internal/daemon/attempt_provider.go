@@ -32,10 +32,13 @@ func (h *attemptHandler) Complete(
 	})
 }
 
-// Plan answers the single planning send of an admitted attempt.
+// Plan answers the single planning send of an admitted attempt, or drives the planning tool session.
 func (h *attemptHandler) Plan(ctx context.Context, promptSHA256 string) (attempt.ProviderCompletion, error) {
 	if reason := h.claimPlan(ctx, promptSHA256); reason != "" {
 		return attempt.ProviderCompletion{}, providerReasonErr(reason)
+	}
+	if h.run.req.PlanningTools != nil {
+		return h.planTools(ctx)
 	}
 	return h.providerCall(ctx, AdmittedCompletion{
 		AttemptID: h.run.attemptID, TraceID: h.run.traceID, Mode: attempt.WorkerModeSandboxed,
@@ -43,10 +46,42 @@ func (h *attemptHandler) Plan(ctx context.Context, promptSHA256 string) (attempt
 	})
 }
 
+func (h *attemptHandler) planTools(ctx context.Context) (attempt.ProviderCompletion, error) {
+	spec := h.run.req.PlanningTools
+	startup := h.coordinator.startup
+	session, err := NewPlanningToolSession(PlanningToolSessionConfig{
+		AttemptID: h.run.attemptID, TraceID: h.run.traceID, Role: h.run.req.Role,
+		ProviderSelection: startup.ProviderSelection,
+		Binding:           spec.Binding, Loop: spec.Loop, PromptBudget: spec.PromptBudget,
+		Classification: h.run.req.Classification,
+		ConfigSource:   startup.PlanningConfig, BindingChecker: startup.BindingChecker,
+		Tokenizer: startup.Tokenizer, Provider: startup.Provider, Portal: startup.PortalTools,
+		Journal: startup.Journal, Clock: startup.Clock, NewID: startup.NewID, Logger: startup.Logger,
+	})
+	if err != nil {
+		return h.recordCompletion(ctx, AttemptTaskPlan, attempt.ProviderCompletion{},
+			providerReasonErr(leaf.ProviderScopeDenied))
+	}
+	resp, err := session.Run(ctx, h.run.attemptID)
+	if err != nil {
+		return h.recordCompletion(ctx, AttemptTaskPlan, attempt.ProviderCompletion{}, err)
+	}
+	completion := attempt.ProviderCompletion{
+		Model: resp.Model, Content: resp.Content, FinishReason: resp.FinishReason,
+	}
+	return h.recordCompletion(ctx, AttemptTaskPlan, completion, nil)
+}
+
 func (h *attemptHandler) providerCall(
 	ctx context.Context, call AdmittedCompletion,
 ) (attempt.ProviderCompletion, error) {
 	completion, err := h.coordinator.startup.Provider.Complete(ctx, call)
+	return h.recordCompletion(ctx, call.Task, completion, err)
+}
+
+func (h *attemptHandler) recordCompletion(
+	ctx context.Context, task string, completion attempt.ProviderCompletion, err error,
+) (attempt.ProviderCompletion, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if err != nil {
@@ -56,8 +91,8 @@ func (h *attemptHandler) providerCall(
 		}
 		return attempt.ProviderCompletion{}, providerReasonErr(h.providerRefusal)
 	}
-	artifact, err := encodeTaskReply(call.Task, completion)
-	if err != nil {
+	artifact, encodeErr := encodeTaskReply(task, completion)
+	if encodeErr != nil {
 		h.providerRefusal = leaf.ProviderResponseInvalid
 		return attempt.ProviderCompletion{}, providerReasonErr(h.providerRefusal)
 	}

@@ -3,6 +3,7 @@ package journalstore
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"testing"
@@ -85,6 +86,12 @@ func (s *realStoreSender) Send(
 			Usage:        l0.CompatibleChatUsage{PromptTokens: 4, CompletionTokens: 3, TotalTokens: 7},
 		},
 	}, nil
+}
+
+func (s *realStoreSender) SendRound(
+	context.Context, broker.EgressPermit,
+) (daemon.ProviderRoundHTTPResult, error) {
+	return daemon.ProviderRoundHTTPResult{}, errors.New("unexpected direct round send")
 }
 
 func assertCommittedProviderPermit(t *testing.T, rows []l1.JournalChainRow, permit broker.EgressPermit) {

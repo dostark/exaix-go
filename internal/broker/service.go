@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dostark/exaix-go/internal/broker/readtools"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
@@ -25,9 +26,10 @@ type Journal interface {
 // ReadFunc reads through a held portal lease.
 type ReadFunc func(ctx context.Context, path string) ([]byte, error)
 
-// PortalReader holds one portal activation during a read.
+// PortalReader holds one portal activation during a read or a tool round.
 type PortalReader interface {
 	Hold(ctx context.Context, fn func(read ReadFunc) error) error
+	HoldTools(ctx context.Context, fn func(readtools.FS) error) error
 }
 
 // PortalRoots manages activated portal roots through the composition adapter.

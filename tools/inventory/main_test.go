@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -681,6 +682,25 @@ func TestEventInventoryClose(t *testing.T) {
 	}
 	if problems := validateDomainEvents(valid, exportsPath, phasesPath); len(problems) != 0 {
 		t.Fatalf("committed inventory: %v", problems)
+	}
+	exports, err := loadDomainEventExports(exportsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inventedExports := append(slices.Clone(exports.Events),
+		domainEventExport{Key: "InventedEvent", Value: "zz.invented.event"})
+	inventedPath := filepath.Join(t.TempDir(), "domain_events_exports.json")
+	rawExports, err := json.Marshal(domainEventExports{Events: inventedExports})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(inventedPath, rawExports, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if problems := validateDomainEvents(valid, inventedPath, phasesPath); !strings.Contains(
+		strings.Join(problems, "\n"), "missing value zz.invented.event",
+	) {
+		t.Fatalf("invented export passed: %v", problems)
 	}
 	for name, want := range map[string]string{
 		"domain_events_missing_value.json":   "missing value journal.integrity.failed",

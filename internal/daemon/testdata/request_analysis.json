@@ -1,0 +1,779 @@
+{
+  "schema_version": 1,
+  "suite": "planning-tools-v1",
+  "reference": "a956e0c8a413919cd0be3099eaec83e2b100b9fc",
+  "lockfile": "7dfc040c77813c791a86d7c79162438668e33a7a1688ef3cb6961bf6d5dae6ef",
+  "fixed_now": "2026-12-16T10:00:00.000Z",
+  "heuristic": [
+    {
+      "id": "simple_bugfix",
+      "text": "Fix the login bug.",
+      "expected": {
+        "complexity": "simple",
+        "task_type": "bugfix",
+        "referenced_files": [],
+        "ambiguities": [],
+        "tags": [
+          "fix",
+          "bug"
+        ],
+        "constraints": [],
+        "actionability_score": 90
+      }
+    },
+    {
+      "id": "verb_tie_keeps_kept_order",
+      "text": "New fix for the parser.",
+      "expected": {
+        "complexity": "simple",
+        "task_type": "bugfix",
+        "referenced_files": [],
+        "ambiguities": [],
+        "tags": [
+          "fix"
+        ],
+        "constraints": [],
+        "actionability_score": 90
+      }
+    },
+    {
+      "id": "longest_matching_verb_wins",
+      "text": "Add tests for the parser.",
+      "expected": {
+        "complexity": "simple",
+        "task_type": "test",
+        "referenced_files": [],
+        "ambiguities": [],
+        "tags": [
+          "add",
+          "test"
+        ],
+        "constraints": [],
+        "actionability_score": 90
+      }
+    },
+    {
+      "id": "refactor",
+      "text": "Refactor the authentication module.",
+      "expected": {
+        "complexity": "simple",
+        "task_type": "refactor",
+        "referenced_files": [],
+        "ambiguities": [],
+        "tags": [
+          "refactor"
+        ],
+        "constraints": [],
+        "actionability_score": 90
+      }
+    },
+    {
+      "id": "docs_and_file_ref",
+      "text": "Document `src/services/api.ts` in the README.",
+      "expected": {
+        "complexity": "simple",
+        "task_type": "docs",
+        "referenced_files": [
+          "src/services/api.ts"
+        ],
+        "ambiguities": [],
+        "tags": [
+          "document",
+          "services"
+        ],
+        "constraints": [],
+        "actionability_score": 90
+      }
+    },
+    {
+      "id": "analysis",
+      "text": "Investigate the failing job.",
+      "expected": {
+        "complexity": "simple",
+        "task_type": "analysis",
+        "referenced_files": [],
+        "ambiguities": [],
+        "tags": [
+          "investigate"
+        ],
+        "constraints": [],
+        "actionability_score": 90
+      }
+    },
+    {
+      "id": "feature",
+      "text": "Implement a webhook notification.",
+      "expected": {
+        "complexity": "simple",
+        "task_type": "feature",
+        "referenced_files": [],
+        "ambiguities": [],
+        "tags": [
+          "implement"
+        ],
+        "constraints": [],
+        "actionability_score": 90
+      }
+    },
+    {
+      "id": "unknown_task_type",
+      "text": "Ship the release.",
+      "expected": {
+        "complexity": "simple",
+        "task_type": "unknown",
+        "referenced_files": [],
+        "ambiguities": [],
+        "tags": [],
+        "constraints": [],
+        "actionability_score": 90
+      }
+    },
+    {
+      "id": "epic_keyword",
+      "text": "Phase 1: design. Phase 2: build.",
+      "expected": {
+        "complexity": "epic",
+        "task_type": "feature",
+        "referenced_files": [],
+        "ambiguities": [],
+        "tags": [
+          "build"
+        ],
+        "constraints": [],
+        "actionability_score": 50
+      }
+    },
+    {
+      "id": "medium_by_bullets",
+      "text": "Plan the work:\n- one\n- two\n- three",
+      "expected": {
+        "complexity": "medium",
+        "task_type": "unknown",
+        "referenced_files": [],
+        "ambiguities": [],
+        "tags": [],
+        "constraints": [],
+        "actionability_score": 70
+      }
+    },
+    {
+      "id": "complex_by_bullets",
+      "text": "Plan the work:\n1. one\n2. two\n3. three\n4. four\n5. five\n6. six\n7. seven\n8. eight\n9. nine\n10. ten\n11. eleven",
+      "expected": {
+        "complexity": "complex",
+        "task_type": "unknown",
+        "referenced_files": [],
+        "ambiguities": [],
+        "tags": [],
+        "constraints": [],
+        "actionability_score": 70
+      }
+    },
+    {
+      "id": "complex_by_files",
+      "text": "Touch src/a/x.ts src/b/y.ts src/c/z.ts src/d/w.ts src/e/v.ts src/f/u.ts.",
+      "expected": {
+        "complexity": "medium",
+        "task_type": "unknown",
+        "referenced_files": [
+          "src/a/x.ts",
+          "src/b/y.ts",
+          "src/c/z.ts",
+          "src/d/w.ts",
+          "src/e/v.ts"
+        ],
+        "ambiguities": [],
+        "tags": [
+          "a",
+          "b",
+          "c",
+          "d",
+          "e"
+        ],
+        "constraints": [],
+        "actionability_score": 70
+      }
+    },
+    {
+      "id": "questions_and_hedging",
+      "text": "Maybe perhaps possibly it should make that? What? Why?",
+      "expected": {
+        "complexity": "simple",
+        "task_type": "unknown",
+        "referenced_files": [],
+        "ambiguities": [
+          {
+            "description": "Hedging language detected: \"maybe\", \"perhaps\", \"possibly\"",
+            "impact": "medium",
+            "interpretations": []
+          },
+          {
+            "description": "Request contains 3 unresolved question(s)",
+            "impact": "high",
+            "interpretations": []
+          },
+          {
+            "description": "Vague pronoun references: \"it should\", \"make that\"",
+            "impact": "high",
+            "interpretations": []
+          }
+        ],
+        "tags": [],
+        "constraints": [],
+        "actionability_score": 60
+      }
+    },
+    {
+      "id": "file_refs_and_domains",
+      "text": "Update `src/services/foo.ts`, src/schemas/bar.ts and src/shared/schemas/baz.ts.",
+      "expected": {
+        "complexity": "medium",
+        "task_type": "unknown",
+        "referenced_files": [
+          "src/services/foo.ts",
+          "@exaix/schemas/bar.ts"
+        ],
+        "ambiguities": [],
+        "tags": [
+          "update",
+          "services",
+          "schemas"
+        ],
+        "constraints": [],
+        "actionability_score": 70
+      }
+    },
+    {
+      "id": "empty",
+      "text": "",
+      "expected": {
+        "complexity": "",
+        "task_type": "",
+        "referenced_files": [],
+        "ambiguities": [],
+        "tags": [],
+        "constraints": [],
+        "actionability_score": 70
+      }
+    }
+  ],
+  "file_references": [
+    {
+      "id": "adjacent_refs_keep_leading_space_boundary",
+      "text": "src/a.ts src/b.ts",
+      "expected": [
+        "src/a.ts",
+        "src/b.ts"
+      ]
+    },
+    {
+      "id": "punctuation_and_quotes",
+      "text": "Open (src/a.ts), 'src/b.ts' and \"src/c.ts\"!",
+      "expected": [
+        "src/b.ts",
+        "src/c.ts"
+      ]
+    },
+    {
+      "id": "line_start_and_end_of_line",
+      "text": "first line\nsrc/a.ts\ntrailing text",
+      "expected": [
+        "src/a.ts"
+      ]
+    },
+    {
+      "id": "reject_unterminated_lookahead",
+      "text": "src/a.tsX and src/b.ts-",
+      "expected": []
+    },
+    {
+      "id": "normalize_schema_prefixes",
+      "text": "src/shared/schemas/a.ts src/schemas/b.ts other/c.ts",
+      "expected": [
+        "@exaix/schemas/a.ts",
+        "@exaix/schemas/b.ts",
+        "other/c.ts"
+      ]
+    },
+    {
+      "id": "duplicates_keep_first_order",
+      "text": "src/a.ts then src/a.ts and src/b.ts",
+      "expected": [
+        "src/a.ts",
+        "src/b.ts"
+      ]
+    }
+  ],
+  "parse_analysis": [
+    {
+      "id": "valid_full",
+      "content": "{\"goals\":[{\"description\":\"Implement the feature\",\"explicit\":true,\"priority\":1}],\"requirements\":[{\"description\":\"Add the unit tests\",\"confidence\":0.9,\"type\":\"functional\",\"explicit\":true}],\"constraints\":[\"No new dependencies\"],\"acceptanceCriteria\":[\"The tests pass\"],\"ambiguities\":[],\"actionabilityScore\":85,\"complexity\":\"medium\",\"taskType\":\"feature\",\"tags\":[\"implement\"],\"referencedFiles\":[]}",
+      "ok": true,
+      "expected_json": "{\n  \"goals\": [\n    {\n      \"description\": \"Implement the feature\",\n      \"explicit\": true,\n      \"priority\": 1\n    }\n  ],\n  \"requirements\": [\n    {\n      \"description\": \"Add the unit tests\",\n      \"confidence\": 0.9,\n      \"type\": \"functional\",\n      \"explicit\": true\n    }\n  ],\n  \"constraints\": [\n    \"No new dependencies\"\n  ],\n  \"acceptanceCriteria\": [\n    \"The tests pass\"\n  ],\n  \"ambiguities\": [],\n  \"actionabilityScore\": 85,\n  \"complexity\": \"medium\",\n  \"taskType\": \"feature\",\n  \"tags\": [\n    \"implement\"\n  ],\n  \"referencedFiles\": []\n}"
+    },
+    {
+      "id": "valid_defaults_and_unknown_members",
+      "content": "{\"goals\":[{\"description\":\"Goal\",\"explicit\":true,\"priority\":1}],\"requirements\":[{\"description\":\"Req\",\"confidence\":0.5}],\"constraints\":[],\"acceptanceCriteria\":[],\"ambiguities\":[{\"description\":\"Unclear\",\"impact\":\"medium\"}],\"actionabilityScore\":60,\"complexity\":\"simple\",\"taskType\":\"test\",\"tags\":[],\"referencedFiles\":[],\"extra\":\"stripped\"}",
+      "ok": true,
+      "expected_json": "{\n  \"goals\": [\n    {\n      \"description\": \"Goal\",\n      \"explicit\": true,\n      \"priority\": 1\n    }\n  ],\n  \"requirements\": [\n    {\n      \"description\": \"Req\",\n      \"confidence\": 0.5,\n      \"type\": \"functional\",\n      \"explicit\": true\n    }\n  ],\n  \"constraints\": [],\n  \"acceptanceCriteria\": [],\n  \"ambiguities\": [\n    {\n      \"description\": \"Unclear\",\n      \"impact\": \"medium\",\n      \"interpretations\": []\n    }\n  ],\n  \"actionabilityScore\": 60,\n  \"complexity\": \"simple\",\n  \"taskType\": \"test\",\n  \"tags\": [],\n  \"referencedFiles\": []\n}"
+    },
+    {
+      "id": "invalid_json",
+      "content": "not json",
+      "ok": false,
+      "expected_json": ""
+    },
+    {
+      "id": "invalid_schema",
+      "content": "{\"goals\":[{\"description\":\"Implement the feature\",\"explicit\":true,\"priority\":1}],\"requirements\":[{\"description\":\"Add the unit tests\",\"confidence\":0.9,\"type\":\"functional\",\"explicit\":true}],\"constraints\":[\"No new dependencies\"],\"acceptanceCriteria\":[\"The tests pass\"],\"ambiguities\":[],\"actionabilityScore\":101,\"complexity\":\"medium\",\"taskType\":\"feature\",\"tags\":[\"implement\"],\"referencedFiles\":[]}",
+      "ok": false,
+      "expected_json": ""
+    }
+  ],
+  "prompts": [
+    {
+      "id": "agent_role_and_priority",
+      "text": "Implement the cache layer in src/services/cache.ts.",
+      "context": {
+        "agent_role": "coder",
+        "priority": "high"
+      },
+      "first_reply": "{\"goals\":[{\"description\":\"Implement the feature\",\"explicit\":true,\"priority\":1}],\"requirements\":[{\"description\":\"Add the unit tests\",\"confidence\":0.9,\"type\":\"functional\",\"explicit\":true}],\"constraints\":[\"No new dependencies\"],\"acceptanceCriteria\":[\"The tests pass\"],\"ambiguities\":[],\"actionabilityScore\":85,\"complexity\":\"medium\",\"taskType\":\"feature\",\"tags\":[\"implement\"],\"referencedFiles\":[]}",
+      "expected": {
+        "analysis_prompt": "You are a request intent analyzer for an AI orchestration system.\nAnalyze the following request and extract structured information.\n\nREQUEST:\nImplement the cache layer in src/services/cache.ts.\n\n\nCONTEXT/MEMORIES:\nAgent: coder\nPriority: high\n\n\nRespond with ONLY a valid JSON object matching this exact structure (no markdown, no explanation):\n{\n  \"goals\": [{ \"description\": \"string\", \"explicit\": boolean, \"priority\": number (≥1) }],\n  \"requirements\": [{ \"description\": \"string\", \"confidence\": number (0.0-1.0), \"type\": \"functional|non-functional|constraint\", \"explicit\": boolean }],\n  \"constraints\": [\"string\"],\n  \"acceptanceCriteria\": [\"string\"],\n  \"ambiguities\": [{ \"description\": \"string\", \"impact\": \"low|medium|high\", \"interpretations\": [\"string\"], \"clarificationQuestion\": \"string (optional, omit if unknown)\" }],\n  \"actionabilityScore\": number (0-100, higher = clearer/more actionable),\n  \"complexity\": \"simple, medium, complex, or epic\",\n  \"taskType\": \"feature, bugfix, refactor, test, docs, analysis, or unknown\",\n  \"tags\": [\"string\"],\n  \"referencedFiles\": [\"string\"]\n}\n\nRules:\n- goals: EVERY request has at least one goal. Be specific and distinct.\n- do NOT return \"meta-goals\" like \"analyze this request\" or \"extract goals\". Analyze the CONTENT of the request, not your own instructions.\n- requirements: concrete conditions the implementation must satisfy; confidence 0.0-1.0\n- constraints: limitations or restrictions (e.g. \"no new dependencies\", \"Node 18\")\n- complexity: simple (<2 bullets), epic (multi-phase), complex (>10 bullets), else medium\n- taskType: primary signal (bug→bugfix, refactor→refactor, test→test, doc→docs, analyze→analysis, else feature)\n- IF the request is actionable, you MUST provide at least one clear goal. Do not return empty lists for intent-filled requests.",
+        "review_prompt": "You are reviewing a request analysis for accuracy and common sense.\nORIGINAL REQUEST:\nImplement the cache layer in src/services/cache.ts.\n\nEXTRACTED ANALYSIS:\n{\n  \"goals\": [\n    {\n      \"description\": \"Implement the feature\",\n      \"explicit\": true,\n      \"priority\": 1\n    }\n  ],\n  \"requirements\": [\n    {\n      \"description\": \"Add the unit tests\",\n      \"confidence\": 0.9,\n      \"type\": \"functional\",\n      \"explicit\": true\n    }\n  ],\n  \"constraints\": [\n    \"No new dependencies\"\n  ],\n  \"acceptanceCriteria\": [\n    \"The tests pass\"\n  ],\n  \"ambiguities\": [],\n  \"actionabilityScore\": 85,\n  \"complexity\": \"medium\",\n  \"taskType\": \"feature\",\n  \"tags\": [\n    \"implement\"\n  ],\n  \"referencedFiles\": []\n}\n\nYour task:\n1. Check if the \"goals\" accurately reflect the intent.\n2. If goals are missing or too generic (e.g. just \"process request\"), ADD the missing specific goals.\n3. Ensure \"actionabilityScore\" is realistic.\n4. Ensure ambiguous components specify \"interpretations\" and \"clarificationQuestion\" properly.\n5. Output ONLY the refined JSON matching the original structure.\n\n\nCONTEXT/MEMORIES:\nAgent: coder\nPriority: high\n"
+      }
+    },
+    {
+      "id": "empty_context",
+      "text": "Fix the bug.",
+      "context": {},
+      "first_reply": "{\"goals\":[{\"description\":\"Implement the feature\",\"explicit\":true,\"priority\":1}],\"requirements\":[{\"description\":\"Add the unit tests\",\"confidence\":0.9,\"type\":\"functional\",\"explicit\":true}],\"constraints\":[\"No new dependencies\"],\"acceptanceCriteria\":[\"The tests pass\"],\"ambiguities\":[],\"actionabilityScore\":85,\"complexity\":\"medium\",\"taskType\":\"feature\",\"tags\":[\"implement\"],\"referencedFiles\":[]}",
+      "expected": {
+        "analysis_prompt": "You are a request intent analyzer for an AI orchestration system.\nAnalyze the following request and extract structured information.\n\nREQUEST:\nFix the bug.\n\n\n\nRespond with ONLY a valid JSON object matching this exact structure (no markdown, no explanation):\n{\n  \"goals\": [{ \"description\": \"string\", \"explicit\": boolean, \"priority\": number (≥1) }],\n  \"requirements\": [{ \"description\": \"string\", \"confidence\": number (0.0-1.0), \"type\": \"functional|non-functional|constraint\", \"explicit\": boolean }],\n  \"constraints\": [\"string\"],\n  \"acceptanceCriteria\": [\"string\"],\n  \"ambiguities\": [{ \"description\": \"string\", \"impact\": \"low|medium|high\", \"interpretations\": [\"string\"], \"clarificationQuestion\": \"string (optional, omit if unknown)\" }],\n  \"actionabilityScore\": number (0-100, higher = clearer/more actionable),\n  \"complexity\": \"simple, medium, complex, or epic\",\n  \"taskType\": \"feature, bugfix, refactor, test, docs, analysis, or unknown\",\n  \"tags\": [\"string\"],\n  \"referencedFiles\": [\"string\"]\n}\n\nRules:\n- goals: EVERY request has at least one goal. Be specific and distinct.\n- do NOT return \"meta-goals\" like \"analyze this request\" or \"extract goals\". Analyze the CONTENT of the request, not your own instructions.\n- requirements: concrete conditions the implementation must satisfy; confidence 0.0-1.0\n- constraints: limitations or restrictions (e.g. \"no new dependencies\", \"Node 18\")\n- complexity: simple (<2 bullets), epic (multi-phase), complex (>10 bullets), else medium\n- taskType: primary signal (bug→bugfix, refactor→refactor, test→test, doc→docs, analyze→analysis, else feature)\n- IF the request is actionable, you MUST provide at least one clear goal. Do not return empty lists for intent-filled requests.",
+        "review_prompt": "You are reviewing a request analysis for accuracy and common sense.\nORIGINAL REQUEST:\nFix the bug.\n\nEXTRACTED ANALYSIS:\n{\n  \"goals\": [\n    {\n      \"description\": \"Implement the feature\",\n      \"explicit\": true,\n      \"priority\": 1\n    }\n  ],\n  \"requirements\": [\n    {\n      \"description\": \"Add the unit tests\",\n      \"confidence\": 0.9,\n      \"type\": \"functional\",\n      \"explicit\": true\n    }\n  ],\n  \"constraints\": [\n    \"No new dependencies\"\n  ],\n  \"acceptanceCriteria\": [\n    \"The tests pass\"\n  ],\n  \"ambiguities\": [],\n  \"actionabilityScore\": 85,\n  \"complexity\": \"medium\",\n  \"taskType\": \"feature\",\n  \"tags\": [\n    \"implement\"\n  ],\n  \"referencedFiles\": []\n}\n\nYour task:\n1. Check if the \"goals\" accurately reflect the intent.\n2. If goals are missing or too generic (e.g. just \"process request\"), ADD the missing specific goals.\n3. Ensure \"actionabilityScore\" is realistic.\n4. Ensure ambiguous components specify \"interpretations\" and \"clarificationQuestion\" properly.\n5. Output ONLY the refined JSON matching the original structure.\n\n"
+      }
+    },
+    {
+      "id": "memory_deferred",
+      "text": "Implement the cache layer in src/services/cache.ts.",
+      "context": {
+        "agent_role": "coder",
+        "priority": "normal"
+      },
+      "memory_text": "Known project files: src/memory.ts\nPrefer concise plans.",
+      "first_reply": "{\"goals\":[{\"description\":\"Implement the feature\",\"explicit\":true,\"priority\":1}],\"requirements\":[{\"description\":\"Add the unit tests\",\"confidence\":0.9,\"type\":\"functional\",\"explicit\":true}],\"constraints\":[\"No new dependencies\"],\"acceptanceCriteria\":[\"The tests pass\"],\"ambiguities\":[],\"actionabilityScore\":85,\"complexity\":\"medium\",\"taskType\":\"feature\",\"tags\":[\"implement\"],\"referencedFiles\":[]}",
+      "expected": {
+        "analysis_prompt": "You are a request intent analyzer for an AI orchestration system.\nAnalyze the following request and extract structured information.\n\nREQUEST:\nImplement the cache layer in src/services/cache.ts.\n\n\nCONTEXT/MEMORIES:\nAgent: coder\nPriority: normal\n\n\nRespond with ONLY a valid JSON object matching this exact structure (no markdown, no explanation):\n{\n  \"goals\": [{ \"description\": \"string\", \"explicit\": boolean, \"priority\": number (≥1) }],\n  \"requirements\": [{ \"description\": \"string\", \"confidence\": number (0.0-1.0), \"type\": \"functional|non-functional|constraint\", \"explicit\": boolean }],\n  \"constraints\": [\"string\"],\n  \"acceptanceCriteria\": [\"string\"],\n  \"ambiguities\": [{ \"description\": \"string\", \"impact\": \"low|medium|high\", \"interpretations\": [\"string\"], \"clarificationQuestion\": \"string (optional, omit if unknown)\" }],\n  \"actionabilityScore\": number (0-100, higher = clearer/more actionable),\n  \"complexity\": \"simple, medium, complex, or epic\",\n  \"taskType\": \"feature, bugfix, refactor, test, docs, analysis, or unknown\",\n  \"tags\": [\"string\"],\n  \"referencedFiles\": [\"string\"]\n}\n\nRules:\n- goals: EVERY request has at least one goal. Be specific and distinct.\n- do NOT return \"meta-goals\" like \"analyze this request\" or \"extract goals\". Analyze the CONTENT of the request, not your own instructions.\n- requirements: concrete conditions the implementation must satisfy; confidence 0.0-1.0\n- constraints: limitations or restrictions (e.g. \"no new dependencies\", \"Node 18\")\n- complexity: simple (<2 bullets), epic (multi-phase), complex (>10 bullets), else medium\n- taskType: primary signal (bug→bugfix, refactor→refactor, test→test, doc→docs, analyze→analysis, else feature)\n- IF the request is actionable, you MUST provide at least one clear goal. Do not return empty lists for intent-filled requests.",
+        "review_prompt": "You are reviewing a request analysis for accuracy and common sense.\nORIGINAL REQUEST:\nImplement the cache layer in src/services/cache.ts.\n\nEXTRACTED ANALYSIS:\n{\n  \"goals\": [\n    {\n      \"description\": \"Implement the feature\",\n      \"explicit\": true,\n      \"priority\": 1\n    }\n  ],\n  \"requirements\": [\n    {\n      \"description\": \"Add the unit tests\",\n      \"confidence\": 0.9,\n      \"type\": \"functional\",\n      \"explicit\": true\n    }\n  ],\n  \"constraints\": [\n    \"No new dependencies\"\n  ],\n  \"acceptanceCriteria\": [\n    \"The tests pass\"\n  ],\n  \"ambiguities\": [],\n  \"actionabilityScore\": 85,\n  \"complexity\": \"medium\",\n  \"taskType\": \"feature\",\n  \"tags\": [\n    \"implement\"\n  ],\n  \"referencedFiles\": []\n}\n\nYour task:\n1. Check if the \"goals\" accurately reflect the intent.\n2. If goals are missing or too generic (e.g. just \"process request\"), ADD the missing specific goals.\n3. Ensure \"actionabilityScore\" is realistic.\n4. Ensure ambiguous components specify \"interpretations\" and \"clarificationQuestion\" properly.\n5. Output ONLY the refined JSON matching the original structure.\n\n\nCONTEXT/MEMORIES:\nAgent: coder\nPriority: normal\n"
+      },
+      "kept_with_memory": {
+        "analysis_prompt": "You are a request intent analyzer for an AI orchestration system.\nAnalyze the following request and extract structured information.\n\nREQUEST:\nImplement the cache layer in src/services/cache.ts.\n\n\nCONTEXT/MEMORIES:\nAgent: coder\nPriority: normal\n\nKnown project files: src/memory.ts\nPrefer concise plans.\n\n\nRespond with ONLY a valid JSON object matching this exact structure (no markdown, no explanation):\n{\n  \"goals\": [{ \"description\": \"string\", \"explicit\": boolean, \"priority\": number (≥1) }],\n  \"requirements\": [{ \"description\": \"string\", \"confidence\": number (0.0-1.0), \"type\": \"functional|non-functional|constraint\", \"explicit\": boolean }],\n  \"constraints\": [\"string\"],\n  \"acceptanceCriteria\": [\"string\"],\n  \"ambiguities\": [{ \"description\": \"string\", \"impact\": \"low|medium|high\", \"interpretations\": [\"string\"], \"clarificationQuestion\": \"string (optional, omit if unknown)\" }],\n  \"actionabilityScore\": number (0-100, higher = clearer/more actionable),\n  \"complexity\": \"simple, medium, complex, or epic\",\n  \"taskType\": \"feature, bugfix, refactor, test, docs, analysis, or unknown\",\n  \"tags\": [\"string\"],\n  \"referencedFiles\": [\"string\"]\n}\n\nRules:\n- goals: EVERY request has at least one goal. Be specific and distinct.\n- do NOT return \"meta-goals\" like \"analyze this request\" or \"extract goals\". Analyze the CONTENT of the request, not your own instructions.\n- requirements: concrete conditions the implementation must satisfy; confidence 0.0-1.0\n- constraints: limitations or restrictions (e.g. \"no new dependencies\", \"Node 18\")\n- complexity: simple (<2 bullets), epic (multi-phase), complex (>10 bullets), else medium\n- taskType: primary signal (bug→bugfix, refactor→refactor, test→test, doc→docs, analyze→analysis, else feature)\n- IF the request is actionable, you MUST provide at least one clear goal. Do not return empty lists for intent-filled requests.",
+        "review_prompt": "You are reviewing a request analysis for accuracy and common sense.\nORIGINAL REQUEST:\nImplement the cache layer in src/services/cache.ts.\n\nEXTRACTED ANALYSIS:\n{\n  \"goals\": [\n    {\n      \"description\": \"Implement the feature\",\n      \"explicit\": true,\n      \"priority\": 1\n    }\n  ],\n  \"requirements\": [\n    {\n      \"description\": \"Add the unit tests\",\n      \"confidence\": 0.9,\n      \"type\": \"functional\",\n      \"explicit\": true\n    }\n  ],\n  \"constraints\": [\n    \"No new dependencies\"\n  ],\n  \"acceptanceCriteria\": [\n    \"The tests pass\"\n  ],\n  \"ambiguities\": [],\n  \"actionabilityScore\": 85,\n  \"complexity\": \"medium\",\n  \"taskType\": \"feature\",\n  \"tags\": [\n    \"implement\"\n  ],\n  \"referencedFiles\": []\n}\n\nYour task:\n1. Check if the \"goals\" accurately reflect the intent.\n2. If goals are missing or too generic (e.g. just \"process request\"), ADD the missing specific goals.\n3. Ensure \"actionabilityScore\" is realistic.\n4. Ensure ambiguous components specify \"interpretations\" and \"clarificationQuestion\" properly.\n5. Output ONLY the refined JSON matching the original structure.\n\n\nCONTEXT/MEMORIES:\nAgent: coder\nPriority: normal\n\nKnown project files: src/memory.ts\nPrefer concise plans.\n"
+      },
+      "divergence": "The kept prompts include session memory; Go defers the memory text in Phase 263."
+    }
+  ],
+  "fallback": [
+    {
+      "id": "short_request",
+      "text": "Add caching.",
+      "expected_json": "{\n  \"goals\": [],\n  \"requirements\": [],\n  \"constraints\": [],\n  \"acceptanceCriteria\": [],\n  \"ambiguities\": [],\n  \"actionabilityScore\": 0,\n  \"complexity\": \"simple\",\n  \"taskType\": \"unknown\",\n  \"tags\": [],\n  \"referencedFiles\": [],\n  \"metadata\": {\n    \"analyzedAt\": \"2026-12-16T10:00:00.000Z\",\n    \"durationMs\": 0,\n    \"mode\": \"llm\",\n    \"analyzerVersion\": \"1.0.0\"\n  }\n}"
+    },
+    {
+      "id": "long_request",
+      "text": "Implement the cache layer and update every caller across the repository with tests and documentation.",
+      "expected_json": "{\n  \"goals\": [],\n  \"requirements\": [],\n  \"constraints\": [],\n  \"acceptanceCriteria\": [],\n  \"ambiguities\": [],\n  \"actionabilityScore\": 0,\n  \"complexity\": \"simple\",\n  \"taskType\": \"unknown\",\n  \"tags\": [],\n  \"referencedFiles\": [],\n  \"metadata\": {\n    \"analyzedAt\": \"2026-12-16T10:00:00.000Z\",\n    \"durationMs\": 0,\n    \"mode\": \"llm\",\n    \"analyzerVersion\": \"1.0.0\"\n  }\n}"
+    }
+  ],
+  "complete": [
+    {
+      "id": "simple_goal_fallback",
+      "text": "Implement the login page with tests.",
+      "expected_json": "{\n  \"goals\": [\n    {\n      \"description\": \"Implement the login page with tests.\",\n      \"explicit\": true,\n      \"priority\": 1\n    }\n  ],\n  \"requirements\": [],\n  \"constraints\": [],\n  \"acceptanceCriteria\": [],\n  \"ambiguities\": [],\n  \"actionabilityScore\": 90,\n  \"complexity\": \"simple\",\n  \"taskType\": \"feature\",\n  \"tags\": [\n    \"implement\",\n    \"test\"\n  ],\n  \"referencedFiles\": [],\n  \"metadata\": {\n    \"analyzedAt\": \"2026-12-16T10:00:00.000Z\",\n    \"durationMs\": 0,\n    \"mode\": \"heuristic\",\n    \"analyzerVersion\": \"1.0.0\"\n  }\n}"
+    },
+    {
+      "id": "frontmatter_heading_skipped",
+      "text": "---\n# Heading\n\nImplement the cache layer.\n",
+      "expected_json": "{\n  \"goals\": [\n    {\n      \"description\": \"Implement the cache layer.\",\n      \"explicit\": true,\n      \"priority\": 1\n    }\n  ],\n  \"requirements\": [],\n  \"constraints\": [],\n  \"acceptanceCriteria\": [],\n  \"ambiguities\": [],\n  \"actionabilityScore\": 90,\n  \"complexity\": \"simple\",\n  \"taskType\": \"feature\",\n  \"tags\": [\n    \"implement\"\n  ],\n  \"referencedFiles\": [],\n  \"metadata\": {\n    \"analyzedAt\": \"2026-12-16T10:00:00.000Z\",\n    \"durationMs\": 0,\n    \"mode\": \"heuristic\",\n    \"analyzerVersion\": \"1.0.0\"\n  }\n}"
+    },
+    {
+      "id": "low_actionability",
+      "text": "Phase 1: maybe fix the thing? It should work? Could add tests?",
+      "expected_json": "{\n  \"goals\": [\n    {\n      \"description\": \"Phase 1: maybe fix the thing? It should work? Could add tests?\",\n      \"explicit\": true,\n      \"priority\": 1\n    }\n  ],\n  \"requirements\": [],\n  \"constraints\": [],\n  \"acceptanceCriteria\": [],\n  \"ambiguities\": [\n    {\n      \"description\": \"Hedging language detected: \\\"maybe\\\", \\\"could\\\"\",\n      \"impact\": \"medium\",\n      \"interpretations\": []\n    },\n    {\n      \"description\": \"Request contains 3 unresolved question(s)\",\n      \"impact\": \"high\",\n      \"interpretations\": []\n    },\n    {\n      \"description\": \"Vague pronoun references: \\\"it should\\\", \\\"the thing\\\"\",\n      \"impact\": \"high\",\n      \"interpretations\": []\n    }\n  ],\n  \"actionabilityScore\": 20,\n  \"complexity\": \"epic\",\n  \"taskType\": \"test\",\n  \"tags\": [\n    \"add\",\n    \"fix\",\n    \"test\"\n  ],\n  \"referencedFiles\": [],\n  \"metadata\": {\n    \"analyzedAt\": \"2026-12-16T10:00:00.000Z\",\n    \"durationMs\": 0,\n    \"mode\": \"heuristic\",\n    \"analyzerVersion\": \"1.0.0\"\n  }\n}"
+    },
+    {
+      "id": "empty",
+      "text": "",
+      "expected_json": "{\n  \"goals\": [],\n  \"requirements\": [],\n  \"constraints\": [],\n  \"acceptanceCriteria\": [],\n  \"ambiguities\": [],\n  \"actionabilityScore\": 70,\n  \"complexity\": \"simple\",\n  \"taskType\": \"unknown\",\n  \"tags\": [],\n  \"referencedFiles\": [],\n  \"metadata\": {\n    \"analyzedAt\": \"2026-12-16T10:00:00.000Z\",\n    \"durationMs\": 0,\n    \"mode\": \"heuristic\",\n    \"analyzerVersion\": \"1.0.0\"\n  }\n}"
+    }
+  ],
+  "merge_file_refs": [
+    {
+      "id": "merge_keeps_both",
+      "text": "Implement caching in src/services/cache.ts.",
+      "llm_referenced_files": [
+        "tests/llm.ts"
+      ],
+      "heuristic_referenced_files": [],
+      "expected_referenced_files": [
+        "tests/llm.ts"
+      ]
+    },
+    {
+      "id": "merge_deduplicates",
+      "text": "Implement caching in src/services/cache.ts.",
+      "llm_referenced_files": [
+        "src/services/cache.ts"
+      ],
+      "heuristic_referenced_files": [],
+      "expected_referenced_files": [
+        "src/services/cache.ts"
+      ]
+    }
+  ],
+  "save_analysis": {
+    "analysis": {
+      "goals": [
+        {
+          "description": "Implement caching",
+          "explicit": true,
+          "priority": 1
+        }
+      ],
+      "requirements": [
+        {
+          "description": "Add the unit tests",
+          "confidence": 0.9,
+          "type": "functional",
+          "explicit": true
+        }
+      ],
+      "constraints": [
+        "No new dependencies"
+      ],
+      "acceptanceCriteria": [
+        "The tests pass"
+      ],
+      "ambiguities": [
+        {
+          "description": "Cache scope unclear",
+          "impact": "medium",
+          "interpretations": [
+            "per-request"
+          ],
+          "clarificationQuestion": "Should the cache be shared?"
+        }
+      ],
+      "actionabilityScore": 80,
+      "complexity": "medium",
+      "taskType": "feature",
+      "tags": [
+        "implement",
+        "cache"
+      ],
+      "referencedFiles": [
+        "src/cache.ts"
+      ],
+      "metadata": {
+        "analyzedAt": "2026-12-16T10:00:00.000Z",
+        "durationMs": 0,
+        "mode": "llm",
+        "analyzerVersion": "1.0.0"
+      }
+    },
+    "expected_json": "{\n  \"goals\": [\n    {\n      \"description\": \"Implement caching\",\n      \"explicit\": true,\n      \"priority\": 1\n    }\n  ],\n  \"requirements\": [\n    {\n      \"description\": \"Add the unit tests\",\n      \"confidence\": 0.9,\n      \"type\": \"functional\",\n      \"explicit\": true\n    }\n  ],\n  \"constraints\": [\n    \"No new dependencies\"\n  ],\n  \"acceptanceCriteria\": [\n    \"The tests pass\"\n  ],\n  \"ambiguities\": [\n    {\n      \"description\": \"Cache scope unclear\",\n      \"impact\": \"medium\",\n      \"interpretations\": [\n        \"per-request\"\n      ],\n      \"clarificationQuestion\": \"Should the cache be shared?\"\n    }\n  ],\n  \"actionabilityScore\": 80,\n  \"complexity\": \"medium\",\n  \"taskType\": \"feature\",\n  \"tags\": [\n    \"implement\",\n    \"cache\"\n  ],\n  \"referencedFiles\": [\n    \"src/cache.ts\"\n  ],\n  \"metadata\": {\n    \"analyzedAt\": \"2026-12-16T10:00:00.000Z\",\n    \"durationMs\": 0,\n    \"mode\": \"llm\",\n    \"analyzerVersion\": \"1.0.0\"\n  }\n}"
+  },
+  "apply_analysis": [
+    {
+      "id": "union_frontmatter_and_analysis_tags",
+      "request": {
+        "text": "Implement the login feature in src/app/login.ts.",
+        "tags": [
+          "frontend"
+        ],
+        "task_type": "",
+        "file_paths": [
+          "old.ts"
+        ]
+      },
+      "analysis_json": "{\n  \"goals\": [\n    {\n      \"description\": \"Implement the login feature in src/app/login.ts.\",\n      \"explicit\": true,\n      \"priority\": 1\n    }\n  ],\n  \"requirements\": [],\n  \"constraints\": [],\n  \"acceptanceCriteria\": [],\n  \"ambiguities\": [],\n  \"actionabilityScore\": 90,\n  \"complexity\": \"simple\",\n  \"taskType\": \"feature\",\n  \"tags\": [\n    \"implement\"\n  ],\n  \"referencedFiles\": [],\n  \"metadata\": {\n    \"analyzedAt\": \"2026-12-16T10:00:00.000Z\",\n    \"durationMs\": 0,\n    \"mode\": \"heuristic\",\n    \"analyzerVersion\": \"1.0.0\"\n  }\n}",
+      "expected": {
+        "tags": [
+          "frontend",
+          "implement"
+        ],
+        "task_type": "feature",
+        "file_paths": []
+      }
+    },
+    {
+      "id": "deduplicate_existing_tags",
+      "request": {
+        "text": "Refactor the cache in src/services/cache.ts.",
+        "tags": [
+          "refactor",
+          "existing"
+        ],
+        "task_type": "feature",
+        "file_paths": []
+      },
+      "analysis_json": "{\n  \"goals\": [\n    {\n      \"description\": \"Refactor the cache in src/services/cache.ts.\",\n      \"explicit\": true,\n      \"priority\": 1\n    }\n  ],\n  \"requirements\": [],\n  \"constraints\": [],\n  \"acceptanceCriteria\": [],\n  \"ambiguities\": [],\n  \"actionabilityScore\": 90,\n  \"complexity\": \"simple\",\n  \"taskType\": \"refactor\",\n  \"tags\": [\n    \"refactor\"\n  ],\n  \"referencedFiles\": [],\n  \"metadata\": {\n    \"analyzedAt\": \"2026-12-16T10:00:00.000Z\",\n    \"durationMs\": 0,\n    \"mode\": \"heuristic\",\n    \"analyzerVersion\": \"1.0.0\"\n  }\n}",
+      "expected": {
+        "tags": [
+          "refactor",
+          "existing"
+        ],
+        "task_type": "refactor",
+        "file_paths": []
+      }
+    }
+  ],
+  "modes": [
+    {
+      "id": "heuristic_mode",
+      "mode": "heuristic",
+      "actionability_threshold": 60,
+      "context": {
+        "agent_role": "coder",
+        "priority": "high"
+      },
+      "responses": [],
+      "expected_json": "{\n  \"goals\": [\n    {\n      \"description\": \"Refactor the cache service in src/services/cache.ts.\",\n      \"explicit\": true,\n      \"priority\": 1\n    }\n  ],\n  \"requirements\": [],\n  \"constraints\": [],\n  \"acceptanceCriteria\": [],\n  \"ambiguities\": [],\n  \"actionabilityScore\": 90,\n  \"complexity\": \"simple\",\n  \"taskType\": \"refactor\",\n  \"tags\": [\n    \"refactor\"\n  ],\n  \"referencedFiles\": [],\n  \"metadata\": {\n    \"analyzedAt\": \"2026-12-16T10:00:00.000Z\",\n    \"durationMs\": 0,\n    \"mode\": \"heuristic\",\n    \"analyzerVersion\": \"1.0.0\"\n  }\n}",
+      "calls": [],
+      "text": "Refactor the cache service in src/services/cache.ts."
+    },
+    {
+      "id": "llm_valid_with_reviewer",
+      "mode": "llm",
+      "actionability_threshold": 60,
+      "context": {
+        "priority": "normal"
+      },
+      "responses": [
+        {
+          "kind": "content",
+          "content": "{\"goals\":[{\"description\":\"Implement the feature\",\"explicit\":true,\"priority\":1}],\"requirements\":[{\"description\":\"Add the unit tests\",\"confidence\":0.9,\"type\":\"functional\",\"explicit\":true}],\"constraints\":[\"No new dependencies\"],\"acceptanceCriteria\":[\"The tests pass\"],\"ambiguities\":[],\"actionabilityScore\":85,\"complexity\":\"medium\",\"taskType\":\"feature\",\"tags\":[\"implement\"],\"referencedFiles\":[]}"
+        },
+        {
+          "kind": "content",
+          "content": "{\"goals\":[{\"description\":\"Refined goal from reviewer\",\"explicit\":true,\"priority\":1}],\"requirements\":[{\"description\":\"Add the unit tests\",\"confidence\":0.9,\"type\":\"functional\",\"explicit\":true}],\"constraints\":[\"No new dependencies\"],\"acceptanceCriteria\":[\"The tests pass\"],\"ambiguities\":[],\"actionabilityScore\":80,\"complexity\":\"medium\",\"taskType\":\"refactor\",\"tags\":[\"refactor\"],\"referencedFiles\":[\"tests/reviewer.ts\"]}"
+        }
+      ],
+      "expected_json": "{\n  \"goals\": [\n    {\n      \"description\": \"Refined goal from reviewer\",\n      \"explicit\": true,\n      \"priority\": 1\n    }\n  ],\n  \"requirements\": [\n    {\n      \"description\": \"Add the unit tests\",\n      \"confidence\": 0.9,\n      \"type\": \"functional\",\n      \"explicit\": true\n    }\n  ],\n  \"constraints\": [\n    \"No new dependencies\"\n  ],\n  \"acceptanceCriteria\": [\n    \"The tests pass\"\n  ],\n  \"ambiguities\": [],\n  \"actionabilityScore\": 80,\n  \"complexity\": \"medium\",\n  \"taskType\": \"refactor\",\n  \"tags\": [\n    \"refactor\"\n  ],\n  \"referencedFiles\": [\n    \"tests/reviewer.ts\"\n  ],\n  \"metadata\": {\n    \"analyzedAt\": \"2026-12-16T10:00:00.000Z\",\n    \"durationMs\": 0,\n    \"mode\": \"llm\",\n    \"analyzerVersion\": \"1.0.0\"\n  }\n}",
+      "calls": [
+        {
+          "prompt": "You are a request intent analyzer for an AI orchestration system.\nAnalyze the following request and extract structured information.\n\nREQUEST:\nImplement caching in src/services/cache.ts.\n\n\nCONTEXT/MEMORIES:\nPriority: normal\n\n\nRespond with ONLY a valid JSON object matching this exact structure (no markdown, no explanation):\n{\n  \"goals\": [{ \"description\": \"string\", \"explicit\": boolean, \"priority\": number (≥1) }],\n  \"requirements\": [{ \"description\": \"string\", \"confidence\": number (0.0-1.0), \"type\": \"functional|non-functional|constraint\", \"explicit\": boolean }],\n  \"constraints\": [\"string\"],\n  \"acceptanceCriteria\": [\"string\"],\n  \"ambiguities\": [{ \"description\": \"string\", \"impact\": \"low|medium|high\", \"interpretations\": [\"string\"], \"clarificationQuestion\": \"string (optional, omit if unknown)\" }],\n  \"actionabilityScore\": number (0-100, higher = clearer/more actionable),\n  \"complexity\": \"simple, medium, complex, or epic\",\n  \"taskType\": \"feature, bugfix, refactor, test, docs, analysis, or unknown\",\n  \"tags\": [\"string\"],\n  \"referencedFiles\": [\"string\"]\n}\n\nRules:\n- goals: EVERY request has at least one goal. Be specific and distinct.\n- do NOT return \"meta-goals\" like \"analyze this request\" or \"extract goals\". Analyze the CONTENT of the request, not your own instructions.\n- requirements: concrete conditions the implementation must satisfy; confidence 0.0-1.0\n- constraints: limitations or restrictions (e.g. \"no new dependencies\", \"Node 18\")\n- complexity: simple (<2 bullets), epic (multi-phase), complex (>10 bullets), else medium\n- taskType: primary signal (bug→bugfix, refactor→refactor, test→test, doc→docs, analyze→analysis, else feature)\n- IF the request is actionable, you MUST provide at least one clear goal. Do not return empty lists for intent-filled requests.",
+          "options": {
+            "temperature": 0,
+            "max_tokens": 1500,
+            "thinking": false,
+            "json_schema": true
+          }
+        },
+        {
+          "prompt": "You are reviewing a request analysis for accuracy and common sense.\nORIGINAL REQUEST:\nImplement caching in src/services/cache.ts.\n\nEXTRACTED ANALYSIS:\n{\n  \"goals\": [\n    {\n      \"description\": \"Implement the feature\",\n      \"explicit\": true,\n      \"priority\": 1\n    }\n  ],\n  \"requirements\": [\n    {\n      \"description\": \"Add the unit tests\",\n      \"confidence\": 0.9,\n      \"type\": \"functional\",\n      \"explicit\": true\n    }\n  ],\n  \"constraints\": [\n    \"No new dependencies\"\n  ],\n  \"acceptanceCriteria\": [\n    \"The tests pass\"\n  ],\n  \"ambiguities\": [],\n  \"actionabilityScore\": 85,\n  \"complexity\": \"medium\",\n  \"taskType\": \"feature\",\n  \"tags\": [\n    \"implement\"\n  ],\n  \"referencedFiles\": []\n}\n\nYour task:\n1. Check if the \"goals\" accurately reflect the intent.\n2. If goals are missing or too generic (e.g. just \"process request\"), ADD the missing specific goals.\n3. Ensure \"actionabilityScore\" is realistic.\n4. Ensure ambiguous components specify \"interpretations\" and \"clarificationQuestion\" properly.\n5. Output ONLY the refined JSON matching the original structure.\n\n\nCONTEXT/MEMORIES:\nPriority: normal\n",
+          "options": {
+            "temperature": 0,
+            "max_tokens": 1500,
+            "thinking": false,
+            "json_schema": true
+          }
+        }
+      ],
+      "text": "Implement caching in src/services/cache.ts."
+    },
+    {
+      "id": "llm_valid_invalid_reviewer",
+      "mode": "llm",
+      "actionability_threshold": 60,
+      "context": {},
+      "responses": [
+        {
+          "kind": "content",
+          "content": "{\"goals\":[{\"description\":\"Implement the feature\",\"explicit\":true,\"priority\":1}],\"requirements\":[{\"description\":\"Add the unit tests\",\"confidence\":0.9,\"type\":\"functional\",\"explicit\":true}],\"constraints\":[\"No new dependencies\"],\"acceptanceCriteria\":[\"The tests pass\"],\"ambiguities\":[],\"actionabilityScore\":85,\"complexity\":\"medium\",\"taskType\":\"feature\",\"tags\":[\"implement\"],\"referencedFiles\":[]}"
+        },
+        {
+          "kind": "content",
+          "content": "not json"
+        }
+      ],
+      "expected_json": "{\n  \"goals\": [\n    {\n      \"description\": \"Implement the feature\",\n      \"explicit\": true,\n      \"priority\": 1\n    }\n  ],\n  \"requirements\": [\n    {\n      \"description\": \"Add the unit tests\",\n      \"confidence\": 0.9,\n      \"type\": \"functional\",\n      \"explicit\": true\n    }\n  ],\n  \"constraints\": [\n    \"No new dependencies\"\n  ],\n  \"acceptanceCriteria\": [\n    \"The tests pass\"\n  ],\n  \"ambiguities\": [],\n  \"actionabilityScore\": 85,\n  \"complexity\": \"medium\",\n  \"taskType\": \"feature\",\n  \"tags\": [\n    \"implement\"\n  ],\n  \"referencedFiles\": [],\n  \"metadata\": {\n    \"analyzedAt\": \"2026-12-16T10:00:00.000Z\",\n    \"durationMs\": 0,\n    \"mode\": \"llm\",\n    \"analyzerVersion\": \"1.0.0\"\n  }\n}",
+      "calls": [
+        {
+          "prompt": "You are a request intent analyzer for an AI orchestration system.\nAnalyze the following request and extract structured information.\n\nREQUEST:\nImplement caching in src/services/cache.ts.\n\n\n\nRespond with ONLY a valid JSON object matching this exact structure (no markdown, no explanation):\n{\n  \"goals\": [{ \"description\": \"string\", \"explicit\": boolean, \"priority\": number (≥1) }],\n  \"requirements\": [{ \"description\": \"string\", \"confidence\": number (0.0-1.0), \"type\": \"functional|non-functional|constraint\", \"explicit\": boolean }],\n  \"constraints\": [\"string\"],\n  \"acceptanceCriteria\": [\"string\"],\n  \"ambiguities\": [{ \"description\": \"string\", \"impact\": \"low|medium|high\", \"interpretations\": [\"string\"], \"clarificationQuestion\": \"string (optional, omit if unknown)\" }],\n  \"actionabilityScore\": number (0-100, higher = clearer/more actionable),\n  \"complexity\": \"simple, medium, complex, or epic\",\n  \"taskType\": \"feature, bugfix, refactor, test, docs, analysis, or unknown\",\n  \"tags\": [\"string\"],\n  \"referencedFiles\": [\"string\"]\n}\n\nRules:\n- goals: EVERY request has at least one goal. Be specific and distinct.\n- do NOT return \"meta-goals\" like \"analyze this request\" or \"extract goals\". Analyze the CONTENT of the request, not your own instructions.\n- requirements: concrete conditions the implementation must satisfy; confidence 0.0-1.0\n- constraints: limitations or restrictions (e.g. \"no new dependencies\", \"Node 18\")\n- complexity: simple (<2 bullets), epic (multi-phase), complex (>10 bullets), else medium\n- taskType: primary signal (bug→bugfix, refactor→refactor, test→test, doc→docs, analyze→analysis, else feature)\n- IF the request is actionable, you MUST provide at least one clear goal. Do not return empty lists for intent-filled requests.",
+          "options": {
+            "temperature": 0,
+            "max_tokens": 1500,
+            "thinking": false,
+            "json_schema": true
+          }
+        },
+        {
+          "prompt": "You are reviewing a request analysis for accuracy and common sense.\nORIGINAL REQUEST:\nImplement caching in src/services/cache.ts.\n\nEXTRACTED ANALYSIS:\n{\n  \"goals\": [\n    {\n      \"description\": \"Implement the feature\",\n      \"explicit\": true,\n      \"priority\": 1\n    }\n  ],\n  \"requirements\": [\n    {\n      \"description\": \"Add the unit tests\",\n      \"confidence\": 0.9,\n      \"type\": \"functional\",\n      \"explicit\": true\n    }\n  ],\n  \"constraints\": [\n    \"No new dependencies\"\n  ],\n  \"acceptanceCriteria\": [\n    \"The tests pass\"\n  ],\n  \"ambiguities\": [],\n  \"actionabilityScore\": 85,\n  \"complexity\": \"medium\",\n  \"taskType\": \"feature\",\n  \"tags\": [\n    \"implement\"\n  ],\n  \"referencedFiles\": []\n}\n\nYour task:\n1. Check if the \"goals\" accurately reflect the intent.\n2. If goals are missing or too generic (e.g. just \"process request\"), ADD the missing specific goals.\n3. Ensure \"actionabilityScore\" is realistic.\n4. Ensure ambiguous components specify \"interpretations\" and \"clarificationQuestion\" properly.\n5. Output ONLY the refined JSON matching the original structure.\n\n",
+          "options": {
+            "temperature": 0,
+            "max_tokens": 1500,
+            "thinking": false,
+            "json_schema": true
+          }
+        }
+      ],
+      "text": "Implement caching in src/services/cache.ts."
+    },
+    {
+      "id": "llm_valid_failed_reviewer",
+      "mode": "llm",
+      "actionability_threshold": 60,
+      "context": {},
+      "responses": [
+        {
+          "kind": "content",
+          "content": "{\"goals\":[{\"description\":\"Implement the feature\",\"explicit\":true,\"priority\":1}],\"requirements\":[{\"description\":\"Add the unit tests\",\"confidence\":0.9,\"type\":\"functional\",\"explicit\":true}],\"constraints\":[\"No new dependencies\"],\"acceptanceCriteria\":[\"The tests pass\"],\"ambiguities\":[],\"actionabilityScore\":85,\"complexity\":\"medium\",\"taskType\":\"feature\",\"tags\":[\"implement\"],\"referencedFiles\":[]}"
+        },
+        {
+          "kind": "error",
+          "message": "reviewer failed"
+        }
+      ],
+      "expected_json": "{\n  \"goals\": [\n    {\n      \"description\": \"Implement the feature\",\n      \"explicit\": true,\n      \"priority\": 1\n    }\n  ],\n  \"requirements\": [\n    {\n      \"description\": \"Add the unit tests\",\n      \"confidence\": 0.9,\n      \"type\": \"functional\",\n      \"explicit\": true\n    }\n  ],\n  \"constraints\": [\n    \"No new dependencies\"\n  ],\n  \"acceptanceCriteria\": [\n    \"The tests pass\"\n  ],\n  \"ambiguities\": [],\n  \"actionabilityScore\": 85,\n  \"complexity\": \"medium\",\n  \"taskType\": \"feature\",\n  \"tags\": [\n    \"implement\"\n  ],\n  \"referencedFiles\": [],\n  \"metadata\": {\n    \"analyzedAt\": \"2026-12-16T10:00:00.000Z\",\n    \"durationMs\": 0,\n    \"mode\": \"llm\",\n    \"analyzerVersion\": \"1.0.0\"\n  }\n}",
+      "calls": [
+        {
+          "prompt": "You are a request intent analyzer for an AI orchestration system.\nAnalyze the following request and extract structured information.\n\nREQUEST:\nImplement caching in src/services/cache.ts.\n\n\n\nRespond with ONLY a valid JSON object matching this exact structure (no markdown, no explanation):\n{\n  \"goals\": [{ \"description\": \"string\", \"explicit\": boolean, \"priority\": number (≥1) }],\n  \"requirements\": [{ \"description\": \"string\", \"confidence\": number (0.0-1.0), \"type\": \"functional|non-functional|constraint\", \"explicit\": boolean }],\n  \"constraints\": [\"string\"],\n  \"acceptanceCriteria\": [\"string\"],\n  \"ambiguities\": [{ \"description\": \"string\", \"impact\": \"low|medium|high\", \"interpretations\": [\"string\"], \"clarificationQuestion\": \"string (optional, omit if unknown)\" }],\n  \"actionabilityScore\": number (0-100, higher = clearer/more actionable),\n  \"complexity\": \"simple, medium, complex, or epic\",\n  \"taskType\": \"feature, bugfix, refactor, test, docs, analysis, or unknown\",\n  \"tags\": [\"string\"],\n  \"referencedFiles\": [\"string\"]\n}\n\nRules:\n- goals: EVERY request has at least one goal. Be specific and distinct.\n- do NOT return \"meta-goals\" like \"analyze this request\" or \"extract goals\". Analyze the CONTENT of the request, not your own instructions.\n- requirements: concrete conditions the implementation must satisfy; confidence 0.0-1.0\n- constraints: limitations or restrictions (e.g. \"no new dependencies\", \"Node 18\")\n- complexity: simple (<2 bullets), epic (multi-phase), complex (>10 bullets), else medium\n- taskType: primary signal (bug→bugfix, refactor→refactor, test→test, doc→docs, analyze→analysis, else feature)\n- IF the request is actionable, you MUST provide at least one clear goal. Do not return empty lists for intent-filled requests.",
+          "options": {
+            "temperature": 0,
+            "max_tokens": 1500,
+            "thinking": false,
+            "json_schema": true
+          }
+        },
+        {
+          "prompt": "You are reviewing a request analysis for accuracy and common sense.\nORIGINAL REQUEST:\nImplement caching in src/services/cache.ts.\n\nEXTRACTED ANALYSIS:\n{\n  \"goals\": [\n    {\n      \"description\": \"Implement the feature\",\n      \"explicit\": true,\n      \"priority\": 1\n    }\n  ],\n  \"requirements\": [\n    {\n      \"description\": \"Add the unit tests\",\n      \"confidence\": 0.9,\n      \"type\": \"functional\",\n      \"explicit\": true\n    }\n  ],\n  \"constraints\": [\n    \"No new dependencies\"\n  ],\n  \"acceptanceCriteria\": [\n    \"The tests pass\"\n  ],\n  \"ambiguities\": [],\n  \"actionabilityScore\": 85,\n  \"complexity\": \"medium\",\n  \"taskType\": \"feature\",\n  \"tags\": [\n    \"implement\"\n  ],\n  \"referencedFiles\": []\n}\n\nYour task:\n1. Check if the \"goals\" accurately reflect the intent.\n2. If goals are missing or too generic (e.g. just \"process request\"), ADD the missing specific goals.\n3. Ensure \"actionabilityScore\" is realistic.\n4. Ensure ambiguous components specify \"interpretations\" and \"clarificationQuestion\" properly.\n5. Output ONLY the refined JSON matching the original structure.\n\n",
+          "options": {
+            "temperature": 0,
+            "max_tokens": 1500,
+            "thinking": false,
+            "json_schema": true
+          }
+        }
+      ],
+      "text": "Implement caching in src/services/cache.ts."
+    },
+    {
+      "id": "llm_invalid_first_reply",
+      "mode": "llm",
+      "actionability_threshold": 60,
+      "context": {},
+      "responses": [
+        {
+          "kind": "content",
+          "content": "not json"
+        }
+      ],
+      "expected_json": "{\n  \"goals\": [],\n  \"requirements\": [],\n  \"constraints\": [],\n  \"acceptanceCriteria\": [],\n  \"ambiguities\": [],\n  \"actionabilityScore\": 0,\n  \"complexity\": \"simple\",\n  \"taskType\": \"unknown\",\n  \"tags\": [],\n  \"referencedFiles\": [],\n  \"metadata\": {\n    \"analyzedAt\": \"2026-12-16T10:00:00.000Z\",\n    \"durationMs\": 0,\n    \"mode\": \"llm\",\n    \"analyzerVersion\": \"1.0.0\"\n  }\n}",
+      "calls": [
+        {
+          "prompt": "You are a request intent analyzer for an AI orchestration system.\nAnalyze the following request and extract structured information.\n\nREQUEST:\nImplement caching in src/services/cache.ts.\n\n\n\nRespond with ONLY a valid JSON object matching this exact structure (no markdown, no explanation):\n{\n  \"goals\": [{ \"description\": \"string\", \"explicit\": boolean, \"priority\": number (≥1) }],\n  \"requirements\": [{ \"description\": \"string\", \"confidence\": number (0.0-1.0), \"type\": \"functional|non-functional|constraint\", \"explicit\": boolean }],\n  \"constraints\": [\"string\"],\n  \"acceptanceCriteria\": [\"string\"],\n  \"ambiguities\": [{ \"description\": \"string\", \"impact\": \"low|medium|high\", \"interpretations\": [\"string\"], \"clarificationQuestion\": \"string (optional, omit if unknown)\" }],\n  \"actionabilityScore\": number (0-100, higher = clearer/more actionable),\n  \"complexity\": \"simple, medium, complex, or epic\",\n  \"taskType\": \"feature, bugfix, refactor, test, docs, analysis, or unknown\",\n  \"tags\": [\"string\"],\n  \"referencedFiles\": [\"string\"]\n}\n\nRules:\n- goals: EVERY request has at least one goal. Be specific and distinct.\n- do NOT return \"meta-goals\" like \"analyze this request\" or \"extract goals\". Analyze the CONTENT of the request, not your own instructions.\n- requirements: concrete conditions the implementation must satisfy; confidence 0.0-1.0\n- constraints: limitations or restrictions (e.g. \"no new dependencies\", \"Node 18\")\n- complexity: simple (<2 bullets), epic (multi-phase), complex (>10 bullets), else medium\n- taskType: primary signal (bug→bugfix, refactor→refactor, test→test, doc→docs, analyze→analysis, else feature)\n- IF the request is actionable, you MUST provide at least one clear goal. Do not return empty lists for intent-filled requests.",
+          "options": {
+            "temperature": 0,
+            "max_tokens": 1500,
+            "thinking": false,
+            "json_schema": true
+          }
+        }
+      ],
+      "text": "Implement caching in src/services/cache.ts."
+    },
+    {
+      "id": "llm_provider_error",
+      "mode": "llm",
+      "actionability_threshold": 60,
+      "context": {},
+      "responses": [
+        {
+          "kind": "error",
+          "message": "network error"
+        }
+      ],
+      "expected_json": "{\n  \"goals\": [],\n  \"requirements\": [],\n  \"constraints\": [],\n  \"acceptanceCriteria\": [],\n  \"ambiguities\": [],\n  \"actionabilityScore\": 0,\n  \"complexity\": \"simple\",\n  \"taskType\": \"unknown\",\n  \"tags\": [],\n  \"referencedFiles\": [],\n  \"metadata\": {\n    \"analyzedAt\": \"2026-12-16T10:00:00.000Z\",\n    \"durationMs\": 0,\n    \"mode\": \"llm\",\n    \"analyzerVersion\": \"1.0.0\"\n  }\n}",
+      "calls": [
+        {
+          "prompt": "You are a request intent analyzer for an AI orchestration system.\nAnalyze the following request and extract structured information.\n\nREQUEST:\nImplement caching in src/services/cache.ts.\n\n\n\nRespond with ONLY a valid JSON object matching this exact structure (no markdown, no explanation):\n{\n  \"goals\": [{ \"description\": \"string\", \"explicit\": boolean, \"priority\": number (≥1) }],\n  \"requirements\": [{ \"description\": \"string\", \"confidence\": number (0.0-1.0), \"type\": \"functional|non-functional|constraint\", \"explicit\": boolean }],\n  \"constraints\": [\"string\"],\n  \"acceptanceCriteria\": [\"string\"],\n  \"ambiguities\": [{ \"description\": \"string\", \"impact\": \"low|medium|high\", \"interpretations\": [\"string\"], \"clarificationQuestion\": \"string (optional, omit if unknown)\" }],\n  \"actionabilityScore\": number (0-100, higher = clearer/more actionable),\n  \"complexity\": \"simple, medium, complex, or epic\",\n  \"taskType\": \"feature, bugfix, refactor, test, docs, analysis, or unknown\",\n  \"tags\": [\"string\"],\n  \"referencedFiles\": [\"string\"]\n}\n\nRules:\n- goals: EVERY request has at least one goal. Be specific and distinct.\n- do NOT return \"meta-goals\" like \"analyze this request\" or \"extract goals\". Analyze the CONTENT of the request, not your own instructions.\n- requirements: concrete conditions the implementation must satisfy; confidence 0.0-1.0\n- constraints: limitations or restrictions (e.g. \"no new dependencies\", \"Node 18\")\n- complexity: simple (<2 bullets), epic (multi-phase), complex (>10 bullets), else medium\n- taskType: primary signal (bug→bugfix, refactor→refactor, test→test, doc→docs, analyze→analysis, else feature)\n- IF the request is actionable, you MUST provide at least one clear goal. Do not return empty lists for intent-filled requests.",
+          "options": {
+            "temperature": 0,
+            "max_tokens": 1500,
+            "thinking": false,
+            "json_schema": true
+          }
+        }
+      ],
+      "text": "Implement caching in src/services/cache.ts."
+    },
+    {
+      "id": "hybrid_above_threshold",
+      "mode": "hybrid",
+      "actionability_threshold": 60,
+      "context": {},
+      "responses": [],
+      "expected_json": "{\n  \"goals\": [\n    {\n      \"description\": \"Fix the parser in src/parser.ts.\",\n      \"explicit\": true,\n      \"priority\": 1\n    }\n  ],\n  \"requirements\": [],\n  \"constraints\": [],\n  \"acceptanceCriteria\": [],\n  \"ambiguities\": [],\n  \"actionabilityScore\": 90,\n  \"complexity\": \"simple\",\n  \"taskType\": \"bugfix\",\n  \"tags\": [\n    \"fix\"\n  ],\n  \"referencedFiles\": [],\n  \"metadata\": {\n    \"analyzedAt\": \"2026-12-16T10:00:00.000Z\",\n    \"durationMs\": 0,\n    \"mode\": \"hybrid\",\n    \"analyzerVersion\": \"1.0.0\"\n  }\n}",
+      "calls": [],
+      "text": "Fix the parser in src/parser.ts."
+    },
+    {
+      "id": "hybrid_below_threshold_llm",
+      "mode": "hybrid",
+      "actionability_threshold": 60,
+      "context": {
+        "agent_role": "coder",
+        "priority": "critical"
+      },
+      "responses": [
+        {
+          "kind": "content",
+          "content": "{\"goals\":[{\"description\":\"Implement the feature\",\"explicit\":true,\"priority\":1}],\"requirements\":[{\"description\":\"Add the unit tests\",\"confidence\":0.9,\"type\":\"functional\",\"explicit\":true}],\"constraints\":[\"No new dependencies\"],\"acceptanceCriteria\":[\"The tests pass\"],\"ambiguities\":[],\"actionabilityScore\":85,\"complexity\":\"medium\",\"taskType\":\"feature\",\"tags\":[\"implement\"],\"referencedFiles\":[]}"
+        },
+        {
+          "kind": "content",
+          "content": "{\"goals\":[{\"description\":\"Refined goal from reviewer\",\"explicit\":true,\"priority\":1}],\"requirements\":[{\"description\":\"Add the unit tests\",\"confidence\":0.9,\"type\":\"functional\",\"explicit\":true}],\"constraints\":[\"No new dependencies\"],\"acceptanceCriteria\":[\"The tests pass\"],\"ambiguities\":[],\"actionabilityScore\":80,\"complexity\":\"medium\",\"taskType\":\"refactor\",\"tags\":[\"refactor\"],\"referencedFiles\":[\"tests/reviewer.ts\"]}"
+        }
+      ],
+      "expected_json": "{\n  \"goals\": [\n    {\n      \"description\": \"Refined goal from reviewer\",\n      \"explicit\": true,\n      \"priority\": 1\n    }\n  ],\n  \"requirements\": [\n    {\n      \"description\": \"Add the unit tests\",\n      \"confidence\": 0.9,\n      \"type\": \"functional\",\n      \"explicit\": true\n    }\n  ],\n  \"constraints\": [\n    \"No new dependencies\"\n  ],\n  \"acceptanceCriteria\": [\n    \"The tests pass\"\n  ],\n  \"ambiguities\": [],\n  \"actionabilityScore\": 80,\n  \"complexity\": \"medium\",\n  \"taskType\": \"refactor\",\n  \"tags\": [\n    \"refactor\"\n  ],\n  \"referencedFiles\": [\n    \"tests/reviewer.ts\"\n  ],\n  \"metadata\": {\n    \"analyzedAt\": \"2026-12-16T10:00:00.000Z\",\n    \"durationMs\": 0,\n    \"mode\": \"llm\",\n    \"analyzerVersion\": \"1.0.0\"\n  }\n}",
+      "calls": [
+        {
+          "prompt": "You are a request intent analyzer for an AI orchestration system.\nAnalyze the following request and extract structured information.\n\nREQUEST:\nPhase 1: maybe fix the thing? It should work? Could add tests?\n\n\nCONTEXT/MEMORIES:\nAgent: coder\nPriority: critical\n\n\nRespond with ONLY a valid JSON object matching this exact structure (no markdown, no explanation):\n{\n  \"goals\": [{ \"description\": \"string\", \"explicit\": boolean, \"priority\": number (≥1) }],\n  \"requirements\": [{ \"description\": \"string\", \"confidence\": number (0.0-1.0), \"type\": \"functional|non-functional|constraint\", \"explicit\": boolean }],\n  \"constraints\": [\"string\"],\n  \"acceptanceCriteria\": [\"string\"],\n  \"ambiguities\": [{ \"description\": \"string\", \"impact\": \"low|medium|high\", \"interpretations\": [\"string\"], \"clarificationQuestion\": \"string (optional, omit if unknown)\" }],\n  \"actionabilityScore\": number (0-100, higher = clearer/more actionable),\n  \"complexity\": \"simple, medium, complex, or epic\",\n  \"taskType\": \"feature, bugfix, refactor, test, docs, analysis, or unknown\",\n  \"tags\": [\"string\"],\n  \"referencedFiles\": [\"string\"]\n}\n\nRules:\n- goals: EVERY request has at least one goal. Be specific and distinct.\n- do NOT return \"meta-goals\" like \"analyze this request\" or \"extract goals\". Analyze the CONTENT of the request, not your own instructions.\n- requirements: concrete conditions the implementation must satisfy; confidence 0.0-1.0\n- constraints: limitations or restrictions (e.g. \"no new dependencies\", \"Node 18\")\n- complexity: simple (<2 bullets), epic (multi-phase), complex (>10 bullets), else medium\n- taskType: primary signal (bug→bugfix, refactor→refactor, test→test, doc→docs, analyze→analysis, else feature)\n- IF the request is actionable, you MUST provide at least one clear goal. Do not return empty lists for intent-filled requests.",
+          "options": {
+            "temperature": 0,
+            "max_tokens": 1500,
+            "thinking": false,
+            "json_schema": true
+          }
+        },
+        {
+          "prompt": "You are reviewing a request analysis for accuracy and common sense.\nORIGINAL REQUEST:\nPhase 1: maybe fix the thing? It should work? Could add tests?\n\nEXTRACTED ANALYSIS:\n{\n  \"goals\": [\n    {\n      \"description\": \"Implement the feature\",\n      \"explicit\": true,\n      \"priority\": 1\n    }\n  ],\n  \"requirements\": [\n    {\n      \"description\": \"Add the unit tests\",\n      \"confidence\": 0.9,\n      \"type\": \"functional\",\n      \"explicit\": true\n    }\n  ],\n  \"constraints\": [\n    \"No new dependencies\"\n  ],\n  \"acceptanceCriteria\": [\n    \"The tests pass\"\n  ],\n  \"ambiguities\": [],\n  \"actionabilityScore\": 85,\n  \"complexity\": \"medium\",\n  \"taskType\": \"feature\",\n  \"tags\": [\n    \"implement\"\n  ],\n  \"referencedFiles\": []\n}\n\nYour task:\n1. Check if the \"goals\" accurately reflect the intent.\n2. If goals are missing or too generic (e.g. just \"process request\"), ADD the missing specific goals.\n3. Ensure \"actionabilityScore\" is realistic.\n4. Ensure ambiguous components specify \"interpretations\" and \"clarificationQuestion\" properly.\n5. Output ONLY the refined JSON matching the original structure.\n\n\nCONTEXT/MEMORIES:\nAgent: coder\nPriority: critical\n",
+          "options": {
+            "temperature": 0,
+            "max_tokens": 1500,
+            "thinking": false,
+            "json_schema": true
+          }
+        }
+      ],
+      "text": "Phase 1: maybe fix the thing? It should work? Could add tests?"
+    },
+    {
+      "id": "llm_prompt_too_large",
+      "mode": "llm",
+      "actionability_threshold": 60,
+      "context": {},
+      "responses": [],
+      "expected_json": "{\n  \"goals\": [],\n  \"requirements\": [],\n  \"constraints\": [],\n  \"acceptanceCriteria\": [],\n  \"ambiguities\": [],\n  \"actionabilityScore\": 0,\n  \"complexity\": \"medium\",\n  \"taskType\": \"unknown\",\n  \"tags\": [],\n  \"referencedFiles\": [],\n  \"metadata\": {\n    \"analyzedAt\": \"2026-12-16T10:00:00.000Z\",\n    \"durationMs\": 0,\n    \"mode\": \"llm\",\n    \"analyzerVersion\": \"1.0.0\"\n  }\n}",
+      "calls": [],
+      "text_repeat": {
+        "char": "x",
+        "count": 262200,
+        "suffix": " implement"
+      },
+      "divergence": "Go refuses a prompt above leaf.MaxPlanningPromptBytes before provider send; kept calls generate."
+    }
+  ]
+}

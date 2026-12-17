@@ -24,6 +24,7 @@ const (
 
 	ControlOpStatus            = "status"
 	ControlOpStop              = "stop"
+	ControlOpConfigReload      = "config.reload"
 	ControlOpUnauthorized      = "connect"
 	ControlOpPortalRead        = "portal.file.read"
 	ControlOpPortalActivate    = "portal.activate"
@@ -43,6 +44,7 @@ const (
 	ControlReasonStopping           = "stopping"
 	ControlReasonBusy               = "busy"
 	ControlReasonNotReady           = "not_ready"
+	ControlReasonConfigReloadFailed = "config_reload_failed"
 	ControlReasonUnregisteredAction = "unregistered_action"
 
 	WireStatusRunning  = "running"
@@ -194,7 +196,7 @@ func DecodeControlRequest(line []byte) (ControlRequest, bool) {
 		return ControlRequest{}, false
 	}
 	switch fields.Op {
-	case ControlOpStatus, ControlOpStop:
+	case ControlOpStatus, ControlOpStop, ControlOpConfigReload:
 		return decodeDaemonControl(fields)
 	case ControlOpPortalRead:
 		return decodePortalRead(fields)
@@ -220,7 +222,8 @@ func decodeDaemonControl(fields controlFields) (ControlRequest, bool) {
 		return ControlRequest{}, false
 	}
 	if fields.Op == ControlOpStatus && len(fields.InstanceID) != 0 ||
-		fields.Op == ControlOpStop && instance == "" {
+		fields.Op == ControlOpStop && instance == "" ||
+		fields.Op == ControlOpConfigReload && len(fields.InstanceID) != 0 {
 		return ControlRequest{}, false
 	}
 	return ControlRequest{Version: fields.Version, Op: fields.Op, InstanceID: instance}, true

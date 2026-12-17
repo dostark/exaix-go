@@ -24,6 +24,8 @@ const (
 	ReasonFileTooLarge Reason = "file_too_large"
 	// ReasonFileUnreadable reports a file that cannot be read.
 	ReasonFileUnreadable Reason = "file_unreadable"
+	// ReasonUnsupported reports a platform without the scoped file identity.
+	ReasonUnsupported Reason = "unsupported"
 )
 
 // ReadError carries a bounded refusal from the root adapter.

@@ -1,0 +1,72 @@
+schema_version: "1.0.0"
+id: "skill-suppression-ablation"
+title: "Suppressed pinned and default skills leave the resolved set"
+pack: "core"
+tags: ["smoke"]
+request_fixture: "fixtures/request-ablation.md"
+mode_support: ["auto"]
+portals: []
+matrix:
+  cells:
+    - tool: "exactl"
+      provider: "mock"
+      config: "configs/mock.toml"
+      requires_bin: "true"
+steps:
+  - id: "start-daemon"
+    type: "exactl"
+    command: "daemon"
+    args: ["start"]
+    env:
+      EXA_LLM_PROVIDER: "mock"
+      EXA_EVAL_SUPPRESS_SKILLS: "pinned-skill,default-skill,ghost-skill"
+    output_criteria:
+      - id: "daemon-started"
+        kind: "command-output-contains"
+        contains: ["daemon.started"]
+  - id: "submit-request"
+    type: "exactl"
+    command: "request"
+    args: ["create", "--agent", "ablation-role", "--file", "$REQUEST_FIXTURE"]
+    output_criteria:
+      - id: "request-created"
+        kind: "command-output-contains"
+        contains: ["request.created"]
+  - id: "wait-for-skills"
+    type: "exactl"
+    command: "log"
+    args: ["wait", "--db", "$WORKSPACE_ROOT/.exa/journal.db", "--event", "skills.resolved", "--since-rowid", "$JOURNAL_BASELINE", "--timeout", "30"]
+    output_criteria:
+      - id: "suppression-journaled"
+        kind: "journal-event-exists"
+        event_type: "skills.resolved"
+        payload_equals:
+          agent_role: "ablation-role"
+          skill_ids: ["kept-skill"]
+          skill_count: 1
+          pinned_skill_ids: ["pinned-skill"]
+          default_skill_ids: ["default-skill", "kept-skill"]
+          suppressed_skill_ids: ["pinned-skill", "default-skill"]
+  - id: "wait-for-plan"
+    type: "wait-for-file"
+    args: ["**/*_plan.md"]
+    output_criteria:
+      - id: "plan-produced"
+        kind: "file-found"
+        path_pattern: "**/*_plan.md"
+  - id: "stop-daemon"
+    type: "exactl"
+    command: "daemon"
+    args: ["stop"]
+    output_criteria:
+      - id: "daemon-stopped"
+        kind: "command-exit-code"
+        equals: 0
+  - id: "verify-journal"
+    type: "exactl"
+    command: "log"
+    args: ["verify", "--db", "$WORKSPACE_ROOT/.exa/journal.db"]
+    output_criteria:
+      - id: "journal-chain-intact"
+        kind: "command-exit-code"
+        equals: 0

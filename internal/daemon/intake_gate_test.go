@@ -85,6 +85,21 @@ func (p *gateProvider) Complete(
 	}, nil
 }
 
+func (p *gateProvider) CompleteRound(
+	_ context.Context, call daemon.AdmittedRound,
+) (l0.ProviderRoundResponse, error) {
+	content := p.content
+	if reply, ok := p.replies[call.Task]; ok {
+		content = reply
+	}
+	if p.err != nil {
+		return l0.ProviderRoundResponse{}, p.err
+	}
+	return l0.ProviderRoundResponse{
+		Model: "gate-fixture", Content: content, FinishReason: leaf.ProviderFinishStop,
+	}, nil
+}
+
 func (p *gateProvider) recordedCalls() []daemon.AdmittedCompletion {
 	p.mu.Lock()
 	defer p.mu.Unlock()

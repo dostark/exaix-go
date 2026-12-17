@@ -273,7 +273,7 @@ func activityCell(value *string, maxRunes int) string {
 	}
 	text := listTerminalEscape.ReplaceAllString(*value, "")
 	text = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return ' '
 		}
 		return r

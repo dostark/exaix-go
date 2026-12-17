@@ -51,9 +51,10 @@ func TestStandaloneFixturePackEndToEnd(t *testing.T) {
 			t.Fatalf("exit %d, want %d; summary %+v\nstderr %s", code, exitFailure, summary, stderr)
 		}
 		want := map[string][2]string{
-			scenarioPassing:    {string(VerdictPass), ""},
-			scenarioNeedsDrive: {string(VerdictUnavailable), ReasonRequiresDriver},
-			scenarioGated:      {string(VerdictFail), ReasonSecurityGate},
+			scenarioPassing:     {string(VerdictPass), ""},
+			scenarioNeedsDrive:  {string(VerdictUnavailable), ReasonRequiresDriver},
+			scenarioGated:       {string(VerdictFail), ReasonSecurityGate},
+			scenarioSuppression: {string(VerdictPass), ""},
 		}
 		for id, verdict := range want {
 			var manifest RunManifest
@@ -63,9 +64,31 @@ func TestStandaloneFixturePackEndToEnd(t *testing.T) {
 			}
 		}
 		assertSummaryRecord(t, stderr, map[string]float64{
-			"pass": 1, "fail": 1, "unavailable": 1, "infrastructure_failure": 0,
+			"pass": 2, "fail": 1, "unavailable": 1, "infrastructure_failure": 0,
 		})
 	})
+}
+
+func TestSkillSuppressionAblationScenario(t *testing.T) {
+	bin, image := buildFakeOCIPrograms(t)
+	environ := denoEnviron(t)
+	output := t.TempDir()
+	code, stdout, stderr := runMain(t, environ,
+		"--bin", bin, "--scenarios-dir", standalonePack, "--work-dir", shortWorkDir(t),
+		"--oci-image", image, "--output", output, "-o", "json",
+		"--scenario", scenarioSuppression)
+	if code != 0 {
+		t.Fatalf("exit %d\nstdout %s\nstderr %s", code, stdout, stderr)
+	}
+	var manifest RunManifest
+	readJSON(t, filepath.Join(output, scenarioSuppression, manifestFileName), &manifest)
+	if manifest.Verdict != VerdictPass || manifest.Reason != "" {
+		t.Fatalf("manifest = %+v, want pass", manifest)
+	}
+	statuses := manifestCriterionStatuses(manifest)
+	if statuses["suppression-journaled"] != CriterionPassed || statuses["journal-chain-intact"] != CriterionPassed {
+		t.Fatalf("criteria = %v, want suppression-journaled and journal-chain-intact passed", statuses)
+	}
 }
 
 // TestGateScenarioReceipts runs the quality-gate scenarios against the built binaries. The receipt of each is its

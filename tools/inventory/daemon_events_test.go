@@ -171,12 +171,16 @@ func TestDaemonEventInventory(t *testing.T) {
 		broker.EventReadAllowed, broker.EventReadCompleted, broker.EventReadFailed,
 		daemon.EventAttemptQualified, daemon.EventAttemptRefused, daemon.EventAttemptStarted,
 		daemon.EventAttemptIPCDenied, daemon.EventAttemptFinished, daemon.EventAttemptQuarantined,
-		daemon.EventRequestAnalysisSkipped, daemon.EventRequestQualityAssessed,
+		daemon.EventRequestQualityAssessed,
 		daemon.EventRequestQualityEnriched, daemon.EventRequestClarificationRefused,
 		l1.ActionRequestClarificationRequested, l1.ActionRequestQualityRejected, l1.ActionRequestClarificationExhausted,
 		l1.ActionRequestClarificationAnswered,
 		daemon.EventEgressAllowed, daemon.EventEgressDenied, daemon.EventProviderAdmissionRefused,
-		daemon.EventProviderCallSettled, l0.EventMockFixtureDrift,
+		daemon.EventProviderCallSettled, l0.EventMockFixtureDrift, l0.EventAgentResponseRefused,
+		daemon.EventPlanningToolsUnported,
+		daemon.EventConfigReloadApplied, daemon.EventConfigReloadFailed,
+		broker.EventBrokerPortalToolsAllowed, broker.EventBrokerPortalToolsCompleted,
+		broker.EventBrokerPortalToolsFailed,
 	})
 
 	coreL1, err := loadInventory("../../port/inventory/core-l1.json")

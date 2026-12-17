@@ -163,6 +163,25 @@ func AuthorizeEgress(
 	return permit, EgressDecision{Allowed: true, DestinationID: dest.ID}
 }
 
+// DestinationCeiling returns the registered destination classification ceiling and whether the route
+// is allowed for generation. A denied destination still reports its matched ceiling when one matches.
+func DestinationCeiling(
+	cfg schemas.SecurityEgressConfig, allowNet []string, route l0.CompatibleRoute,
+) (leaf.DataClassification, bool) {
+	origin, reason := validateEgressRoute(route)
+	if reason != "" {
+		return "", false
+	}
+	dest, found := matchRegisteredDestination(cfg.Destinations, origin.Origin)
+	if !found {
+		return "", false
+	}
+	if !origin.AllowedByNet(allowNet) || !slices.Contains(dest.Purposes, leaf.EgressPurposeGeneration) {
+		return dest.MaxClassification, false
+	}
+	return dest.MaxClassification, true
+}
+
 func validateEgressRequestScope(req EgressRequest) ([]byte, leaf.Digest, bool) {
 	if req.AttemptID == "" || req.TraceID == "" || req.ConfigGeneration == "" ||
 		req.Ordinal < 1 || len(req.Body) == 0 {

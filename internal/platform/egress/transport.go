@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -116,37 +117,63 @@ func NewSender(opts SenderOptions) (*Sender, error) {
 
 // Send validates permit, resolves the credential, and performs one single-use HTTP request.
 func (s *Sender) Send(ctx context.Context, permit broker.EgressPermit) (daemon.ProviderHTTPResult, error) {
+	return sendWithCredential(ctx, s, permit,
+		func(origin leaf.EgressOrigin, body, secretBytes []byte) (daemon.ProviderHTTPResult, error) {
+			return sendOnce(ctx, s, permit, origin, body, secretBytes,
+				func(route l0.CompatibleRoute, resp *http.Response) (daemon.ProviderHTTPResult, error) {
+					return s.handleHTTPResponse(permit, route, resp, secretBytes)
+				})
+		})
+}
+
+// SendRound validates a tool-round permit, resolves the credential, and sends one HTTP request.
+func (s *Sender) SendRound(
+	ctx context.Context, permit broker.EgressPermit,
+) (daemon.ProviderRoundHTTPResult, error) {
+	return sendWithCredential(ctx, s, permit,
+		func(origin leaf.EgressOrigin, body, secretBytes []byte) (daemon.ProviderRoundHTTPResult, error) {
+			return sendOnce(ctx, s, permit, origin, body, secretBytes,
+				func(route l0.CompatibleRoute, resp *http.Response) (daemon.ProviderRoundHTTPResult, error) {
+					return s.handleRoundHTTPResponse(permit, route, resp, secretBytes)
+				})
+		})
+}
+
+func sendWithCredential[T any](
+	ctx context.Context, s *Sender, permit broker.EgressPermit,
+	send func(origin leaf.EgressOrigin, body, secretBytes []byte) (T, error),
+) (T, error) {
+	var zero T
 	origin, body, preErr := validateHTTPPermit(permit)
 	if preErr != nil {
 		s.logRefused(permit, preErr.Reason)
-		return daemon.ProviderHTTPResult{}, preErr
+		return zero, preErr
 	}
 	if ctx.Err() != nil {
-		return daemon.ProviderHTTPResult{}, preSendPolicyError(leaf.ProviderCancelled)
+		return zero, preSendPolicyError(leaf.ProviderCancelled)
 	}
 	if !permit.ClaimSend() {
 		s.logRefused(permit, leaf.ProviderScopeDenied)
-		return daemon.ProviderHTTPResult{}, preSendPolicyError(leaf.ProviderScopeDenied)
+		return zero, preSendPolicyError(leaf.ProviderScopeDenied)
 	}
 	lookupRes, credErr := s.lookupCredential(ctx, permit)
 	if credErr != nil {
 		s.logRefused(permit, credErr.Reason)
-		return daemon.ProviderHTTPResult{}, credErr
+		return zero, credErr
 	}
 	if ctx.Err() != nil {
-		return daemon.ProviderHTTPResult{}, preSendPolicyError(leaf.ProviderCancelled)
+		return zero, preSendPolicyError(leaf.ProviderCancelled)
 	}
-
-	var out daemon.ProviderHTTPResult
+	var out T
 	var sendErr error
 	withErr := lookupRes.Secret.WithBytes(func(secretBytes []byte) error {
-		out, sendErr = s.sendOnceWithSecret(ctx, permit, origin, body, secretBytes)
+		out, sendErr = send(origin, body, secretBytes)
 		return nil
 	})
 	if withErr != nil {
 		err := preSendPolicyError(leaf.ProviderCredentialUnavailable)
 		s.logRefused(permit, err.Reason)
-		return daemon.ProviderHTTPResult{}, err
+		return zero, err
 	}
 	return out, sendErr
 }
@@ -230,40 +257,44 @@ func postWriteError(reason leaf.ProviderReason, code int) *daemon.ProviderSendEr
 	}
 }
 
-func (s *Sender) sendOnceWithSecret(
+func sendOnce[T any](
 	ctx context.Context,
+	s *Sender,
 	permit broker.EgressPermit,
 	origin leaf.EgressOrigin,
 	body, secretBytes []byte,
-) (daemon.ProviderHTTPResult, error) {
+	handle func(l0.CompatibleRoute, *http.Response) (T, error),
+) (T, error) {
+	var zero T
 	dialAddr, ok := s.checkedDialAddress(ctx, origin)
 	if !ok {
-		return s.refuseConnection(ctx, permit, leaf.ProviderAddressNotAllowed, daemon.ProviderSendStagePolicy)
+		return zero, s.refuseConnection(
+			ctx, permit, leaf.ProviderAddressNotAllowed, daemon.ProviderSendStagePolicy,
+		)
 	}
 	var dialFailed atomic.Bool
 	transport := s.newPinnedHTTP1Transport(origin, dialAddr, &dialFailed)
 	cc, err := transport.NewClientConn(ctx, origin.Scheme, origin.HostPort())
 	if err != nil {
 		if dialFailed.Load() {
-			return s.refuseDial(ctx, permit)
+			return zero, s.refuseDial(ctx, permit)
 		}
 		reason := leaf.ProviderErrorReason
 		if _, certFailure := errors.AsType[*tls.CertificateVerificationError](err); certFailure ||
 			errors.Is(err, errUnexpectedDialTarget) {
 			reason = leaf.ProviderAddressNotAllowed
 		}
-		return s.refuseConnection(ctx, permit, reason, daemon.ProviderSendStagePolicy)
+		return zero, s.refuseConnection(ctx, permit, reason, daemon.ProviderSendStagePolicy)
 	}
 	defer func() { _ = cc.Close() }()
-
 	if ctx.Err() != nil {
-		return daemon.ProviderHTTPResult{}, preSendPolicyError(leaf.ProviderCancelled)
+		return zero, preSendPolicyError(leaf.ProviderCancelled)
 	}
 	route := permit.Route()
 	req, err := buildAuthorizedPOST(ctx, route.Endpoint, origin, body, secretBytes)
 	if err != nil {
 		s.logRefused(permit, leaf.ProviderProfileMismatch)
-		return daemon.ProviderHTTPResult{}, preSendPolicyError(leaf.ProviderProfileMismatch)
+		return zero, preSendPolicyError(leaf.ProviderProfileMismatch)
 	}
 	s.logger.Info(
 		recordEgressRequest,
@@ -278,11 +309,190 @@ func (s *Sender) sendOnceWithSecret(
 	resp, err := cc.RoundTrip(req)
 	if err != nil {
 		s.logRefused(permit, leaf.ProviderOutcomeUnknown)
-		return daemon.ProviderHTTPResult{}, postWriteError(leaf.ProviderOutcomeUnknown, 0)
+		return zero, postWriteError(leaf.ProviderOutcomeUnknown, 0)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	return handle(route, resp)
+}
 
-	return s.handleHTTPResponse(permit, route, resp, secretBytes)
+type screenedHTTPResponse struct {
+	code       int
+	retryAfter time.Duration
+	rawBody    []byte
+	bodyRead   bool
+	refusal    leaf.ProviderReason
+}
+
+func (s *Sender) readHTTPResponse(
+	permit broker.EgressPermit, route l0.CompatibleRoute, resp *http.Response,
+) screenedHTTPResponse {
+	code := resp.StatusCode
+	if code >= http.StatusMultipleChoices && code < http.StatusBadRequest {
+		s.logRefused(permit, leaf.ProviderRedirectRefused)
+		return screenedHTTPResponse{code: code, refusal: leaf.ProviderRedirectRefused}
+	}
+	if code < http.StatusOK || code >= http.StatusMultipleChoices {
+		return screenedHTTPResponse{
+			code: code, retryAfter: parseRetryAfterDelta(resp.Header.Values(retryAfterHeader)),
+		}
+	}
+	if !hasIdentityEncoding(resp.Header.Values(contentEncodingHeader)) {
+		s.logRefused(permit, leaf.ProviderResponseInvalid)
+		return screenedHTTPResponse{code: code, refusal: leaf.ProviderResponseInvalid}
+	}
+	rawBody, err := io.ReadAll(io.LimitReader(resp.Body, int64(route.MaxResponseBytes)+1))
+	if err != nil {
+		s.logRefused(permit, leaf.ProviderOutcomeUnknown)
+		return screenedHTTPResponse{code: code, refusal: leaf.ProviderOutcomeUnknown}
+	}
+	return screenedHTTPResponse{code: code, rawBody: rawBody, bodyRead: true}
+}
+
+func (s *Sender) handleRoundHTTPResponse(
+	permit broker.EgressPermit,
+	route l0.CompatibleRoute,
+	resp *http.Response,
+	secretBytes []byte,
+) (daemon.ProviderRoundHTTPResult, error) {
+	response := s.readHTTPResponse(permit, route, resp)
+	if response.refusal != "" {
+		return daemon.ProviderRoundHTTPResult{}, postWriteError(response.refusal, response.code)
+	}
+	if !response.bodyRead {
+		return daemon.ProviderRoundHTTPResult{
+			StatusCode: response.code, RetryAfter: response.retryAfter,
+			Stage: daemon.ProviderSendStagePostWrite,
+		}, nil
+	}
+	return s.parseAndScreenRoundSuccess(permit, route, response.code, response.rawBody, secretBytes)
+}
+
+func (s *Sender) parseAndScreenRoundSuccess(
+	permit broker.EgressPermit,
+	route l0.CompatibleRoute,
+	code int,
+	rawBody, secretBytes []byte,
+) (daemon.ProviderRoundHTTPResult, error) {
+	if reason, failed := s.screenRawResponse(permit, rawBody, secretBytes, route.MaxResponseBytes); failed {
+		return daemon.ProviderRoundHTTPResult{}, postWriteError(reason, code)
+	}
+	parsed, err := l0.ParseCompatibleChatToolRoundResponse(rawBody, route)
+	if err != nil {
+		reason := compatibleResponseReason(err)
+		s.logRefused(permit, reason)
+		return daemon.ProviderRoundHTTPResult{}, postWriteError(reason, code)
+	}
+	if containsReflectedSecretRound(secretBytes, parsed) {
+		s.logRefused(permit, leaf.ProviderResponseInvalid)
+		return daemon.ProviderRoundHTTPResult{}, postWriteError(leaf.ProviderResponseInvalid, code)
+	}
+	return daemon.ProviderRoundHTTPResult{
+		StatusCode: code, Result: parsed, Stage: daemon.ProviderSendStagePostWrite,
+	}, nil
+}
+
+func (s *Sender) screenRawResponse(
+	permit broker.EgressPermit, rawBody, secretBytes []byte, maxBytes int,
+) (leaf.ProviderReason, bool) {
+	if bytes.Contains(rawBody, secretBytes) {
+		s.logRefused(permit, leaf.ProviderResponseInvalid)
+		return leaf.ProviderResponseInvalid, true
+	}
+	if len(rawBody) > maxBytes {
+		s.logRefused(permit, leaf.ProviderResponseTooLarge)
+		return leaf.ProviderResponseTooLarge, true
+	}
+	return "", false
+}
+
+func compatibleResponseReason(err error) leaf.ProviderReason {
+	if errors.Is(err, l0.ErrCompatibleResponseTooLarge) {
+		return leaf.ProviderResponseTooLarge
+	}
+	return leaf.ProviderResponseInvalid
+}
+
+func containsReflectedSecretRound(
+	secretBytes []byte, result l0.CompatibleChatToolRoundResult,
+) bool {
+	if len(secretBytes) == 0 {
+		return false
+	}
+	return roundScalarsContainSecret(secretBytes, result) ||
+		roundJSONFieldsContainSecret(secretBytes, result) ||
+		roundToolCallsContainSecret(secretBytes, result.ToolCalls)
+}
+
+func roundScalarsContainSecret(
+	secretBytes []byte, result l0.CompatibleChatToolRoundResult,
+) bool {
+	if containsReflectedSecret(secretBytes, result.Model, result.FinishReason, result.Refusal) {
+		return true
+	}
+	if result.Content != nil && containsReflectedSecret(secretBytes, *result.Content) {
+		return true
+	}
+	return result.ReasoningContent != nil && containsReflectedSecret(secretBytes, *result.ReasoningContent)
+}
+
+func roundJSONFieldsContainSecret(
+	secretBytes []byte, result l0.CompatibleChatToolRoundResult,
+) bool {
+	for _, detail := range result.ReasoningDetails {
+		if containsReflectedSecretJSON(secretBytes, detail) {
+			return true
+		}
+	}
+	return containsReflectedSecretJSON(secretBytes, result.RawToolCalls)
+}
+
+func roundToolCallsContainSecret(secretBytes []byte, calls []l0.ProviderToolCall) bool {
+	for _, call := range calls {
+		if containsReflectedSecret(secretBytes, call.ID, call.Name) {
+			return true
+		}
+		if containsReflectedSecretJSON(secretBytes, []byte(call.RawArguments)) {
+			return true
+		}
+		encoded, err := json.Marshal(call.Input)
+		if err == nil && containsReflectedSecretJSON(secretBytes, encoded) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsReflectedSecretJSON(secretBytes, raw []byte) bool {
+	if len(secretBytes) == 0 || len(bytes.TrimSpace(raw)) == 0 {
+		return false
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var value any
+	if decoder.Decode(&value) != nil {
+		return false
+	}
+	return decodedValueContainsSecret(secretBytes, value)
+}
+
+func decodedValueContainsSecret(secretBytes []byte, value any) bool {
+	switch typed := value.(type) {
+	case string:
+		return bytes.Contains([]byte(typed), secretBytes)
+	case []any:
+		for _, item := range typed {
+			if decodedValueContainsSecret(secretBytes, item) {
+				return true
+			}
+		}
+	case map[string]any:
+		for key, item := range typed {
+			if bytes.Contains([]byte(key), secretBytes) || decodedValueContainsSecret(secretBytes, item) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (s *Sender) checkedDialAddress(ctx context.Context, origin leaf.EgressOrigin) (string, bool) {
@@ -302,23 +512,23 @@ func (s *Sender) checkedDialAddress(ctx context.Context, origin leaf.EgressOrigi
 
 func (s *Sender) refuseConnection(
 	ctx context.Context, permit broker.EgressPermit, reason leaf.ProviderReason, stage daemon.ProviderSendStage,
-) (daemon.ProviderHTTPResult, error) {
+) *daemon.ProviderSendError {
 	if ctx.Err() != nil {
 		reason = leaf.ProviderCancelled
 	}
 	s.logRefused(permit, reason)
-	return daemon.ProviderHTTPResult{}, &daemon.ProviderSendError{Reason: reason, Stage: stage}
+	return &daemon.ProviderSendError{Reason: reason, Stage: stage}
 }
 
 func (s *Sender) refuseDial(
 	ctx context.Context, permit broker.EgressPermit,
-) (daemon.ProviderHTTPResult, error) {
+) *daemon.ProviderSendError {
 	reason := leaf.ProviderErrorReason
 	if errors.Is(ctx.Err(), context.Canceled) {
 		reason = leaf.ProviderCancelled
 	}
 	s.logRefused(permit, reason)
-	return daemon.ProviderHTTPResult{}, &daemon.ProviderSendError{
+	return &daemon.ProviderSendError{
 		Reason: reason,
 		Stage:  daemon.ProviderSendStageDial,
 	}
@@ -384,32 +594,18 @@ func (s *Sender) handleHTTPResponse(
 	resp *http.Response,
 	secretBytes []byte,
 ) (daemon.ProviderHTTPResult, error) {
-	code := resp.StatusCode
-	if code >= http.StatusMultipleChoices && code < http.StatusBadRequest {
-		s.logRefused(permit, leaf.ProviderRedirectRefused)
-		return daemon.ProviderHTTPResult{
-			StatusCode: code,
-			Stage:      daemon.ProviderSendStagePostWrite,
-		}, postWriteError(leaf.ProviderRedirectRefused, code)
+	response := s.readHTTPResponse(permit, route, resp)
+	if response.refusal != "" {
+		return daemon.ProviderHTTPResult{}, postWriteError(response.refusal, response.code)
 	}
-	if code < http.StatusOK || code >= http.StatusMultipleChoices {
-		retryAfter := parseRetryAfterDelta(resp.Header.Values(retryAfterHeader))
+	if !response.bodyRead {
 		return daemon.ProviderHTTPResult{
-			StatusCode: code,
-			RetryAfter: retryAfter,
+			StatusCode: response.code,
+			RetryAfter: response.retryAfter,
 			Stage:      daemon.ProviderSendStagePostWrite,
 		}, nil
 	}
-	if !hasIdentityEncoding(resp.Header.Values(contentEncodingHeader)) {
-		s.logRefused(permit, leaf.ProviderResponseInvalid)
-		return daemon.ProviderHTTPResult{}, postWriteError(leaf.ProviderResponseInvalid, code)
-	}
-	rawBody, err := io.ReadAll(io.LimitReader(resp.Body, int64(route.MaxResponseBytes)+1))
-	if err != nil {
-		s.logRefused(permit, leaf.ProviderOutcomeUnknown)
-		return daemon.ProviderHTTPResult{}, postWriteError(leaf.ProviderOutcomeUnknown, code)
-	}
-	return s.parseAndScreenSuccess(permit, route, code, rawBody, secretBytes)
+	return s.parseAndScreenSuccess(permit, route, response.code, response.rawBody, secretBytes)
 }
 
 func (s *Sender) parseAndScreenSuccess(
@@ -418,20 +614,12 @@ func (s *Sender) parseAndScreenSuccess(
 	code int,
 	rawBody, secretBytes []byte,
 ) (daemon.ProviderHTTPResult, error) {
-	if bytes.Contains(rawBody, secretBytes) {
-		s.logRefused(permit, leaf.ProviderResponseInvalid)
-		return daemon.ProviderHTTPResult{}, postWriteError(leaf.ProviderResponseInvalid, code)
-	}
-	if len(rawBody) > route.MaxResponseBytes {
-		s.logRefused(permit, leaf.ProviderResponseTooLarge)
-		return daemon.ProviderHTTPResult{}, postWriteError(leaf.ProviderResponseTooLarge, code)
+	if reason, failed := s.screenRawResponse(permit, rawBody, secretBytes, route.MaxResponseBytes); failed {
+		return daemon.ProviderHTTPResult{}, postWriteError(reason, code)
 	}
 	parsed, err := l0.ParseCompatibleChatResponse(rawBody, route)
 	if err != nil {
-		reason := leaf.ProviderResponseInvalid
-		if errors.Is(err, l0.ErrCompatibleResponseTooLarge) {
-			reason = leaf.ProviderResponseTooLarge
-		}
+		reason := compatibleResponseReason(err)
 		s.logRefused(permit, reason)
 		return daemon.ProviderHTTPResult{}, postWriteError(reason, code)
 	}

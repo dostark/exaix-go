@@ -65,9 +65,9 @@ func loadLargeSkills(t *testing.T) *l0.SkillsContext {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = source.Close() })
-	skills, err := daemonPlanSkills{source: source}.LoadSkills(t.Context(), names, nil)
+	result, err := daemonPlanSkills{source: source}.LoadSkills(t.Context(), daemon.SkillLoadRequest{Requested: names})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return skills
+	return result.Skills
 }

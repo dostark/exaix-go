@@ -192,7 +192,7 @@ func ValidateAttemptSpec(spec AttemptSpec) error {
 	if !isValidNofileLimit(spec.NofileLimit) {
 		return &ValidationError{Field: "nofile_limit", Category: catInvalidFormat}
 	}
-	if spec.Timeout < MinQualifyTimeout || spec.Timeout > MaxQualifyTimeout {
+	if spec.Timeout < MinAttemptTimeout || spec.Timeout > MaxAttemptTimeout {
 		return &ValidationError{Field: "timeout", Category: catOutOfRange}
 	}
 	return nil

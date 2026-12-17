@@ -44,6 +44,9 @@ const (
 	systemRootKey      = "root"
 	runtimeKey         = "runtime"
 	planningImageKey   = "image"
+	requestAnalysisKey = "request_analysis"
+	qualityGateKey     = "quality_gate"
+	enabledKey         = "enabled"
 	providerMock       = "mock"
 	envPath            = "PATH"
 	envLLMProvider     = "EXA_LLM_PROVIDER"
@@ -312,7 +315,12 @@ func portalSummary(stages []PortalStage) []string {
 
 // seedConfig writes the cell config, then the workspace_config overrides, then [planning] image.
 func seedConfig(export, root *os.Root, sb *Sandbox, opts SandboxOptions) error {
-	config := map[string]any{}
+	// The frozen baseline records the mock scenarios with request analysis and the quality gate disabled.
+	config := map[string]any{
+		systemTable:        map[string]any{systemRootKey: "."},
+		requestAnalysisKey: map[string]any{enabledKey: false},
+		qualityGateKey:     map[string]any{enabledKey: false},
+	}
 	if opts.Cell.Config != "" {
 		name, err := exportPath(export, opts.Cell.Config)
 		if err != nil {

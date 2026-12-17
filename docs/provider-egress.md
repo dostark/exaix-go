@@ -136,6 +136,153 @@ The lookup never unlocks a collection and never shows a prompt. A locked collect
 item or two matching items fail with `credential_unavailable`. Unlock the collection in your
 desktop session, or keep the key in the environment.
 
+## Tool rounds
+
+Planning tool rounds replay in one of two provider modes. The mock route supports grouped-round
+replay (`priorRound`): the next request carries the latest completed round's assistant message
+and its tool results. The `openai-chat` route supports native conversation
+(`nativeConversation`): the initial prompt stays immutable, completed turns or rounds replay as
+assistant and tool messages, and control text travels in `roundInstruction`.
+
+The `openai-chat` request adds `tools`, `tool_choice` (`auto` or `none`), and
+`parallel_tool_calls: false` when parallel calls are disabled. The `deepseek` profile omits
+`parallel_tool_calls`. An `openai` profile with tools, or a reasoning model with tools, sends
+`reasoning_effort: "none"`. The assistant message replays its content, reasoning content,
+reasoning details and exact raw `tool_calls` array; each tool result is a `tool` message with the
+same `tool_call_id`.
+
+The recorded DeepSeek first-round request body:
+
+```json
+{
+  "model": "deepseek-chat",
+  "messages": [
+    {
+      "role": "user",
+      "content": "Plan alpha."
+    }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "read_file",
+        "description": "Return the full text content of a file at the given path. Use when you need to read or analyze file contents; for searching within files use search_text; for finding files by pattern use search_files. Returns file text as a string in data.content.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Path to the file to read"
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "list_directory",
+        "description": "List files and directories at the given path. Use when you need to explore a directory or verify a file exists; for pattern-matching files use search_files. Returns data.entries as an array of { name, isDirectory } objects.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Path to the directory to list (optional, defaults to the workspace root)"
+            }
+          },
+          "required": []
+        }
+      }
+    }
+  ],
+  "tool_choice": "auto"
+}
+```
+
+The recorded OpenAI first-round request body with parallel calls disabled:
+
+```json
+{
+  "model": "gpt-5.2-pro",
+  "messages": [
+    {
+      "role": "user",
+      "content": "Plan alpha."
+    }
+  ],
+  "reasoning_effort": "none",
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "read_file",
+        "description": "Return the full text content of a file at the given path. Use when you need to read or analyze file contents; for searching within files use search_text; for finding files by pattern use search_files. Returns file text as a string in data.content.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Path to the file to read"
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "list_directory",
+        "description": "List files and directories at the given path. Use when you need to explore a directory or verify a file exists; for pattern-matching files use search_files. Returns data.entries as an array of { name, isDirectory } objects.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Path to the directory to list (optional, defaults to the workspace root)"
+            }
+          },
+          "required": []
+        }
+      }
+    }
+  ],
+  "tool_choice": "auto",
+  "parallel_tool_calls": false
+}
+```
+
+Each round of a native conversation is measured against the run's prompt budget before it is
+sent. A round over budget journals `context.budget.exceeded` and `planning.tools.aborted` with
+`error: "context_budget_exceeded"`, sends nothing, and fails the run with
+`context_budget_exceeded`.
+
+An operator enables remote planning tool rounds with `[planning] tools_enabled = true`,
+`max_tool_rounds > 1`, a digest-pinned planning image, and the `openai-chat` route selected through
+`[ai]` or the environment. The route destination entry must include `purposes = ["generation"]`,
+`system.allow_net` must match its origin, and `max_classification` must be `restricted`. Engaged
+rounds carry portal content and are admitted as `restricted` even when the portal listing is empty.
+Each round is a separate `broker.egress.allowed` authorization with its own payload digest and
+permit ordinal, and each transport retry gets its own permit ordinal. Every round also applies the
+same credential brokerage and paid-budget admission as another provider call. The round response
+screens every decoded key and string, including tool-call IDs, refusal, reasoning details, raw
+tool calls and nested arguments, for the credential before release.
+
+When the destination ceiling is below `restricted`, no destination matches, `system.allow_net` does
+not permit the route, or the selected route does not resolve, the daemon journals
+`planning.tools.skipped` with `reason: "classification_exceeds_destination"` and continues on the
+single-call planning path. That path applies its own destination and classification checks before
+it sends the base prompt. A selected route without a tool-round replay mode journals
+`planning.tools.skipped` with `reason: "provider_unsupported"` and also continues on the single-call
+path.
+
 ## Limits
 
 | Item | Limit |
@@ -215,6 +362,8 @@ A refusal exits 1 and prints the reason in the result.
 | `net_permission_denied` | `system.allow_net` has no matching host. | Add the host, or the host and port. |
 | `purpose_not_allowed` | The entry does not list `generation`. | Add `generation` to `purposes`. |
 | `classification_exceeds_destination` | The attempt data class is above `max_classification`. | Raise `max_classification` only if the destination may receive that data. |
+| `portal_binding_stale` | A planning tool round stopped because the run-bound portal binding was stale or revoked. | Submit the portal request again with a new trace ID. |
+| `context_budget_exceeded` | A planning tool round exceeded its prompt budget. | Reduce the prompt or skill content, or raise the budget. |
 | `payload_too_large` | The request body is larger than `max_payload_bytes`. | Use a shorter prompt or raise the cap. |
 | `profile_unsupported` | The profile is not `local-test`, `deepseek` or `openai`. | Use a supported profile. |
 | `profile_mismatch` | The model, endpoint, headers or key variable do not match the profile. | Remove the overrides, or use the profile's own values. |

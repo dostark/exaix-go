@@ -392,7 +392,7 @@ func TestPlanningSkipsUnportedGatesFromRealConfig(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		daemon.EventRequestAnalysisSkipped, daemon.EventPlanningToolsSkipped,
+		daemon.EventRequestAnalyzed,
 		daemon.EventRequestPlanned,
 	} {
 		if !seen[want] {

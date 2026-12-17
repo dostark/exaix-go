@@ -550,3 +550,373 @@ func assertZeroCostAndCacheCreationPayloads(
 		t.Fatalf("completed payload lacks cache_creation_tokens: %s", completedRaw)
 	}
 }
+
+type chatToolsFixture struct {
+	SchemaVersion int    `json:"schema_version"`
+	Suite         string `json:"suite"`
+	Reference     string `json:"reference"`
+	Lockfile      string `json:"lockfile"`
+	Messages      []struct {
+		ID       string          `json:"id"`
+		Messages json.RawMessage `json:"messages"`
+	} `json:"messages"`
+	Requests []struct {
+		ID      string          `json:"id"`
+		Profile string          `json:"profile"`
+		Model   string          `json:"model"`
+		Body    json.RawMessage `json:"body"`
+	} `json:"requests"`
+	Responses []struct {
+		ID        string          `json:"id"`
+		Profile   string          `json:"profile"`
+		Input     json.RawMessage `json:"input"`
+		Validated json.RawMessage `json:"validated"`
+		Error     *string         `json:"error"`
+	} `json:"responses"`
+}
+
+func loadChatToolsFixture(t *testing.T) chatToolsFixture {
+	t.Helper()
+	if err := verifyReferenceManifest(referenceTree); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := fs.ReadFile(referenceTree, referenceFolder+"/compatible_chat_tools.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture chatToolsFixture
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	if fixture.SchemaVersion != 1 || fixture.Reference != pinnedParent || len(fixture.Requests) == 0 ||
+		len(fixture.Responses) == 0 || len(fixture.Messages) == 0 {
+		t.Fatal("incomplete compatible tools fixture")
+	}
+	return fixture
+}
+
+func sampleToolRoundFixture() ProviderToolRound {
+	rawCalls := json.RawMessage(`[{"id":"call_1","type":"function","function":` +
+		`{"name":"read_file","arguments":"{\"path\":\"src/alpha.ts\"}"}}]`)
+	return ProviderToolRound{
+		Assistant: ProviderAssistantReplay{
+			Provider:         string(leaf.ProviderOpenAIChat),
+			AssistantContent: new("Checking the file."),
+			ReasoningContent: new("Inspect alpha first."),
+			ReasoningDetails: []json.RawMessage{json.RawMessage(`{"type":"reasoning","text":"step 1"}`)},
+			ToolCalls: []ProviderToolCall{{
+				ID: "call_1", Name: "read_file",
+				Input:        ToolParams{{Key: "path", Value: json.RawMessage(`"src/alpha.ts"`)}},
+				RawArguments: `{"path":"src/alpha.ts"}`,
+			}},
+			RawToolCalls: rawCalls,
+		},
+		Calls: []ProviderToolResultEntry{{
+			ToolUseID: "call_1", ToolName: "read_file", Index: 0,
+			ToolInput:         ToolParams{{Key: "path", Value: json.RawMessage(`"src/alpha.ts"`)}},
+			ToolResultContent: json.RawMessage(`"{\"content\":\"export const alpha = 1;\\n\"}"`),
+		}},
+	}
+}
+
+func sampleNativeConversationFixture() NativeConversation {
+	return NativeConversation{
+		InitialPrompt:    "Plan alpha.",
+		Rounds:           []ProviderToolRound{sampleToolRoundFixture()},
+		Turns:            []ProviderTurn{},
+		RoundInstruction: "Return final plan.",
+	}
+}
+
+func toolRequestFixture(id string) (ProviderRoundRequest, CompatibleRoute) {
+	defs := PlanningToolCatalog()[:2]
+	switch id {
+	case "deepseek_round_1_auto":
+		return ProviderRoundRequest{
+			Prompt: "Plan alpha.", Tools: defs, ToolChoice: "auto", DisableParallel: true,
+		}, CompatibleRoute{Profile: schemas.CompatibleProfileDeepSeek, Model: "deepseek-chat"}
+	case "openai_round_1_auto_disable_parallel":
+		return ProviderRoundRequest{
+			Prompt: "Plan alpha.", Tools: defs, ToolChoice: "auto", DisableParallel: true,
+		}, CompatibleRoute{Profile: schemas.CompatibleProfileOpenAI, Model: "gpt-5.2-pro"}
+	case "deepseek_native_round_2_none":
+		conversation := sampleNativeConversationFixture()
+		return ProviderRoundRequest{
+			Prompt: "Plan alpha.", Tools: defs, ToolChoice: "none", NativeConversation: &conversation,
+		}, CompatibleRoute{Profile: schemas.CompatibleProfileDeepSeek, Model: "deepseek-chat"}
+	default:
+		return ProviderRoundRequest{}, CompatibleRoute{}
+	}
+}
+
+//nolint:gocyclo,gocognit // The reference test checks requests, message projections and refusals in one flow.
+func TestCompatibleChatToolRequestMatchesReference(t *testing.T) {
+	fixture := loadChatToolsFixture(t)
+	if len(fixture.Requests) != 3 {
+		t.Fatalf("request cases = %d, want 3", len(fixture.Requests))
+	}
+	for _, tc := range fixture.Requests {
+		t.Run(tc.ID, func(t *testing.T) {
+			request, route := toolRequestFixture(tc.ID)
+			if route.Model == "" {
+				t.Fatalf("no input fixture for %s", tc.ID)
+			}
+			built, err := BuildCompatibleChatToolRequest(route, request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertJSONBytesEqual(t, "request body "+tc.ID, built.Body, tc.Body)
+			want := sha256.Sum256(built.Body)
+			if built.SHA256.String() != hex.EncodeToString(want[:]) {
+				t.Fatalf("request digest = %s, want %s", built.SHA256, hex.EncodeToString(want[:]))
+			}
+		})
+	}
+	t.Run("messages projections", func(t *testing.T) {
+		for _, tc := range fixture.Messages {
+			if tc.ID == "prior_turn" {
+				continue // The legacy single priorTurn path is not ported (D-263-9).
+			}
+			t.Run(tc.ID, func(t *testing.T) {
+				var request ProviderRoundRequest
+				switch tc.ID {
+				case "plain_prompt":
+					request.Prompt = "Plan alpha."
+				case "prior_round":
+					round := sampleToolRoundFixture()
+					request = ProviderRoundRequest{Prompt: "Plan alpha.", PriorRound: &round}
+				case "native_rounds":
+					conversation := sampleNativeConversationFixture()
+					request = ProviderRoundRequest{Prompt: "Plan alpha.", NativeConversation: &conversation}
+				case "native_turns":
+					conversation := NativeConversation{
+						InitialPrompt: "Plan alpha.",
+						Turns: []ProviderTurn{{
+							ToolUseID: "turn_1", ToolName: "read_file",
+							ToolInput:         ToolParams{{Key: "path", Value: json.RawMessage(`"src/alpha.ts"`)}},
+							ToolResultContent: json.RawMessage(`"{\"content\":\"ok\"}"`),
+							ReasoningContent:  new("Checking."),
+						}},
+						RoundInstruction: "Continue.",
+					}
+					request = ProviderRoundRequest{Prompt: "Plan alpha.", NativeConversation: &conversation}
+				default:
+					t.Fatalf("unexpected message case %s", tc.ID)
+				}
+				route := CompatibleRoute{Profile: schemas.CompatibleProfileDeepSeek, Model: "deepseek-chat"}
+				built, err := BuildCompatibleChatToolRequest(route, request)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var decoded struct {
+					Messages json.RawMessage `json:"messages"`
+				}
+				if err := json.Unmarshal(built.Body, &decoded); err != nil {
+					t.Fatal(err)
+				}
+				assertJSONBytesEqual(t, "messages "+tc.ID, decoded.Messages, tc.Messages)
+			})
+		}
+	})
+	t.Run("refuses mismatched initial prompt and replayed ids", func(t *testing.T) {
+		conversation := sampleNativeConversationFixture()
+		route := CompatibleRoute{Profile: schemas.CompatibleProfileDeepSeek, Model: "deepseek-chat"}
+		if _, err := BuildCompatibleChatToolRequest(route, ProviderRoundRequest{
+			Prompt: "Plan beta.", NativeConversation: &conversation,
+		}); !errors.Is(err, ErrCompatibleRequestInvalid) {
+			t.Fatalf("mismatched initial prompt error = %v", err)
+		}
+		duplicate := conversation
+		duplicate.Rounds = []ProviderToolRound{sampleToolRoundFixture(), sampleToolRoundFixture()}
+		if _, err := BuildCompatibleChatToolRequest(route, ProviderRoundRequest{
+			Prompt: "Plan alpha.", NativeConversation: &duplicate,
+		}); !errors.Is(err, ErrCompatibleRequestInvalid) {
+			t.Fatalf("duplicate replay id error = %v", err)
+		}
+		blank := conversation
+		blank.Rounds = []ProviderToolRound{sampleToolRoundFixture()}
+		blank.Rounds[0].Calls[0].ToolUseID = " "
+		if _, err := BuildCompatibleChatToolRequest(route, ProviderRoundRequest{
+			Prompt: "Plan alpha.", NativeConversation: &blank,
+		}); !errors.Is(err, ErrCompatibleRequestInvalid) {
+			t.Fatalf("blank replay id error = %v", err)
+		}
+	})
+}
+
+//nolint:gocognit // The reference test checks accepted, structural-error and option-dependent cases.
+func TestCompatibleChatToolResponseMatchesReference(t *testing.T) {
+	fixture := loadChatToolsFixture(t)
+	structuralErrors := map[string]bool{
+		"refusal_rejected": true, "mismatch_calls_with_stop_finish": true,
+		"mismatch_no_calls_with_tool_calls_finish": true,
+	}
+	optionDependent := map[string]bool{
+		"unadvertised_tool_rejected": true, "tool_choice_none_with_call_rejected": true,
+	}
+	verified := 0
+	for _, tc := range fixture.Responses {
+		t.Run(tc.ID, func(t *testing.T) {
+			route := CompatibleRoute{
+				Profile: schemas.CompatibleChatProfile(tc.Profile), MaxResponseBytes: len(tc.Input),
+			}
+			result, err := ParseCompatibleChatToolRoundResponse(tc.Input, route)
+			if optionDependent[tc.ID] {
+				// These two reference cases depend on offered tools and tool choice; the body-only parser
+				// cannot see those options.
+				if err != nil {
+					t.Fatalf("structural parse of %s failed: %v", tc.ID, err)
+				}
+				verified++
+				return
+			}
+			if structuralErrors[tc.ID] {
+				if !errors.Is(err, ErrCompatibleResponseInvalid) {
+					t.Fatalf("error = %v, want invalid response", err)
+				}
+				verified++
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertCompatibleToolRoundValue(t, result, tc.Validated)
+			verified++
+		})
+	}
+	if verified != len(fixture.Responses) {
+		t.Fatalf("verified %d response cases, want %d", verified, len(fixture.Responses))
+	}
+	t.Run("strict single-call parser stays strict", func(t *testing.T) {
+		var raw string
+		for _, tc := range fixture.Responses {
+			if tc.ID == "valid_tool_calls_with_raw_args_and_reasoning" {
+				raw = string(tc.Input)
+			}
+		}
+		route := CompatibleRoute{MaxResponseBytes: len(raw)}
+		if _, err := ParseCompatibleChatResponse([]byte(raw), route); !errors.Is(err, ErrCompatibleResponseInvalid) {
+			t.Fatalf("strict parser error = %v", err)
+		}
+	})
+}
+
+//nolint:gocyclo,gocognit // The projection assertion compares every decoded response field.
+func assertCompatibleToolRoundValue(t *testing.T, got CompatibleChatToolRoundResult, raw json.RawMessage) {
+	t.Helper()
+	var want struct {
+		Model   string `json:"model"`
+		Choices []struct {
+			Message struct {
+				Content          *string         `json:"content"`
+				Refusal          *string         `json:"refusal"`
+				ReasoningContent *string         `json:"reasoning_content"`
+				ReasoningDetails json.RawMessage `json:"reasoning_details"`
+				ToolCalls        json.RawMessage `json:"tool_calls"`
+			} `json:"message"`
+			FinishReason string `json:"finish_reason"`
+		} `json:"choices"`
+		Usage struct {
+			PromptTokens     int64 `json:"prompt_tokens"`
+			CompletionTokens int64 `json:"completion_tokens"`
+			TotalTokens      int64 `json:"total_tokens"`
+			PromptDetails    struct {
+				CachedTokens *int64 `json:"cached_tokens"`
+			} `json:"prompt_tokens_details"`
+			CompletionDetails struct {
+				ReasoningTokens *int64 `json:"reasoning_tokens"`
+			} `json:"completion_tokens_details"`
+		} `json:"usage"`
+	}
+	if err := json.Unmarshal(raw, &want); err != nil || len(want.Choices) != 1 {
+		t.Fatalf("invalid validated response: %s, %v", raw, err)
+	}
+	choice := want.Choices[0]
+	if got.Model != want.Model || got.FinishReason != choice.FinishReason {
+		t.Fatalf("model/finish = (%q, %q), want (%q, %q)",
+			got.Model, got.FinishReason, want.Model, choice.FinishReason)
+	}
+	wantRefusal := ""
+	if choice.Message.Refusal != nil {
+		wantRefusal = *choice.Message.Refusal
+	}
+	if got.Refusal != wantRefusal {
+		t.Fatalf("refusal = %q, want %q", got.Refusal, wantRefusal)
+	}
+	if !pointerStringsEqual(got.Content, choice.Message.Content) {
+		t.Fatalf("content = %v, want %v", got.Content, choice.Message.Content)
+	}
+	if !pointerStringsEqual(got.ReasoningContent, choice.Message.ReasoningContent) {
+		t.Fatalf("reasoning_content = %v, want %v", got.ReasoningContent, choice.Message.ReasoningContent)
+	}
+	if len(choice.Message.ReasoningDetails) == 0 {
+		if len(got.ReasoningDetails) != 0 {
+			t.Fatalf("unexpected reasoning details: %s", got.ReasoningDetails)
+		}
+	} else {
+		gotDetails, err := json.Marshal(got.ReasoningDetails)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertJSONBytesEqual(t, "reasoning details", gotDetails, choice.Message.ReasoningDetails)
+	}
+	assertCompatibleToolCallsMatch(t, got.ToolCalls, got.RawToolCalls, choice.Message.ToolCalls)
+	wantUsage := CompatibleChatUsage{
+		PromptTokens: want.Usage.PromptTokens, CompletionTokens: want.Usage.CompletionTokens,
+		TotalTokens: want.Usage.TotalTokens, CacheReadTokens: want.Usage.PromptDetails.CachedTokens,
+		ReasoningTokens: want.Usage.CompletionDetails.ReasoningTokens,
+	}
+	if got.Usage.PromptTokens != wantUsage.PromptTokens ||
+		got.Usage.CompletionTokens != wantUsage.CompletionTokens ||
+		got.Usage.TotalTokens != wantUsage.TotalTokens ||
+		!sameInt64Pointer(got.Usage.CacheReadTokens, wantUsage.CacheReadTokens) ||
+		!sameInt64Pointer(got.Usage.ReasoningTokens, wantUsage.ReasoningTokens) {
+		t.Fatalf("usage = %+v, want %+v", got.Usage, wantUsage)
+	}
+}
+
+func assertCompatibleToolCallsMatch(
+	t *testing.T, gotCalls []ProviderToolCall, gotRaw, wantRaw json.RawMessage,
+) {
+	t.Helper()
+	if len(wantRaw) == 0 || string(wantRaw) == planningLoopJSONNullText {
+		if len(gotRaw) != 0 && string(gotRaw) != planningLoopJSONNullText {
+			t.Fatalf("unexpected raw tool calls: %s", gotRaw)
+		}
+		return
+	}
+	assertJSONBytesEqual(t, "raw tool calls", gotRaw, wantRaw)
+	var calls []struct {
+		ID       string `json:"id"`
+		Function struct {
+			Name      string `json:"name"`
+			Arguments string `json:"arguments"`
+		} `json:"function"`
+	}
+	if err := json.Unmarshal(wantRaw, &calls); err != nil {
+		t.Fatal(err)
+	}
+	if len(gotCalls) != len(calls) {
+		t.Fatalf("tool calls = %d, want %d", len(gotCalls), len(calls))
+	}
+	for index, wantCall := range calls {
+		gotCall := gotCalls[index]
+		if gotCall.ID != wantCall.ID || gotCall.Name != wantCall.Function.Name ||
+			gotCall.RawArguments != wantCall.Function.Arguments {
+			t.Fatalf("tool call %d = %+v, want id=%q name=%q args=%q", index,
+				gotCall, wantCall.ID, wantCall.Function.Name, wantCall.Function.Arguments)
+		}
+		encoded, err := json.Marshal(gotCall.Input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertJSONBytesEqual(t, "tool call input", encoded, json.RawMessage(wantCall.Function.Arguments))
+	}
+}
+
+func sameInt64Pointer(left, right *int64) bool {
+	if left == nil || right == nil {
+		return left == nil && right == nil
+	}
+	return *left == *right
+}

@@ -56,6 +56,10 @@ const (
 	ProviderTokensPerHourExceeded   ProviderReason = "tokens_per_hour_exceeded" //nolint:gosec // Fixed refusal code.
 	ProviderPricingUnavailable      ProviderReason = CostBudgetReasonPricingUnavailable
 	ProviderBudgetExceeded          ProviderReason = CostBudgetReasonExceeded
+	// ProviderPortalBindingStale reports a portal binding that is no longer live during a tool round.
+	ProviderPortalBindingStale ProviderReason = "portal_binding_stale"
+	// ProviderContextBudgetExceeded reports a native tool round over its prompt budget.
+	ProviderContextBudgetExceeded ProviderReason = "context_budget_exceeded"
 )
 
 // Valid reports whether reason is a declared provider refusal or failure.
@@ -67,7 +71,8 @@ func (reason ProviderReason) Valid() bool {
 		ProviderResponseTooLarge, ProviderResponseInvalid, ProviderErrorReason, ProviderAuditUnavailable,
 		ProviderScopeDenied, ProviderBusy, ProviderCancelled, ProviderOutcomeUnknown,
 		ProviderCallsPerMinuteExceeded, ProviderTokensPerHourExceeded,
-		ProviderPricingUnavailable, ProviderBudgetExceeded:
+		ProviderPricingUnavailable, ProviderBudgetExceeded,
+		ProviderPortalBindingStale, ProviderContextBudgetExceeded:
 		return true
 	default:
 		return false

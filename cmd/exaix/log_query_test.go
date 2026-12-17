@@ -671,3 +671,33 @@ func TestLogListBoundsResultBytes(t *testing.T) {
 		}
 	})
 }
+
+func TestLogQueryReplacesBidiControls(t *testing.T) {
+	t.Parallel()
+	binary := buildBinary(t)
+	path := copyListFixture(t)
+	const target = "a\u202eb\u2066c"
+	const payload = `{"tool":"read_file","resultSummary":"hidden\u202epayload","phase":"planning"}`
+	mutateJournal(t, path,
+		"UPDATE activity SET action_type='dynamic_tool_call', target=?, payload=? WHERE id='q1'",
+		target, payload)
+	table := listFile(t, binary, path, "--filter=action_type=dynamic_tool_call")
+	assertListSuccess(t, table)
+	if !strings.Contains(table.stdout, "a b c") ||
+		strings.ContainsAny(table.stdout, "\u202e\u2066") {
+		t.Fatalf("table did not replace format controls: %q", table.stdout)
+	}
+	if strings.Contains(table.stdout, "hidden") || strings.Contains(table.stdout, "resultSummary") {
+		t.Fatalf("table included payload content: %q", table.stdout)
+	}
+	encoded := listFile(t, binary, path, "--filter=action_type=dynamic_tool_call", "-o", listJSON)
+	assertListSuccess(t, encoded)
+	var rows []journalstore.ActivityRow
+	if err := json.Unmarshal([]byte(encoded.stdout), &rows); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Target == nil || *rows[0].Target != target ||
+		rows[0].ActionType != "dynamic_tool_call" || rows[0].Payload != payload {
+		t.Fatalf("JSON rows = %+v, want original target %q and payload %q", rows, target, payload)
+	}
+}

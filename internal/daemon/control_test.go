@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"reflect"
 	"strings"
@@ -22,6 +23,7 @@ func TestDecodeControlRequestPortalFields(t *testing.T) {
 			Version: 1, Op: "portal.file.read", Portal: "docs", GrantID: "grant-1", Path: "guide.md",
 		}},
 		{`{"v":1,"op":"status"}`, ControlRequest{Version: 1, Op: "status"}},
+		{`{"v":1,"op":"config.reload"}`, ControlRequest{Version: 1, Op: "config.reload"}},
 		{`{"v":1,"op":"stop","instance_id":"one"}`, ControlRequest{Version: 1, Op: "stop", InstanceID: "one"}},
 	}
 	for _, tc := range valid {
@@ -30,23 +32,25 @@ func TestDecodeControlRequestPortalFields(t *testing.T) {
 		}
 	}
 	invalid := map[string]string{
-		"missing portal":   strings.Replace(read, `"portal":"docs",`, "", 1),
-		"missing grant":    strings.Replace(read, `"grant_id":"grant-1",`, "", 1),
-		"missing path":     strings.Replace(read, `,"path":"guide.md"`, "", 1),
-		"empty path":       strings.Replace(read, "guide.md", "", 1),
-		"control in path":  strings.Replace(read, "guide.md", `guide\u007f.md`, 1),
-		"principal":        strings.TrimSuffix(read, "}") + `,"principal":"claimed"}`,
-		"tenant":           strings.TrimSuffix(read, "}") + `,"tenant":"claimed"}`,
-		"peer":             strings.TrimSuffix(read, "}") + `,"peer":{"UID":0}}`,
-		"instance":         strings.TrimSuffix(read, "}") + `,"instance_id":null}`,
-		"ttl":              strings.TrimSuffix(read, "}") + `,"ttl_seconds":1}`,
-		"duplicate path":   strings.TrimSuffix(read, "}") + `,"path":"another"}`,
-		"incorrect case":   strings.Replace(read, `"portal"`, `"Portal"`, 1),
-		"status with path": `{"v":1,"op":"status","path":null}`,
-		"status instance":  `{"v":1,"op":"status","instance_id":null}`,
-		"status with body": `{"v":1,"op":"status","request":null}`,
-		"stop with portal": `{"v":1,"op":"stop","instance_id":"one","portal":"docs"}`,
-		"trailing JSON":    read + " {}",
+		"missing portal":         strings.Replace(read, `"portal":"docs",`, "", 1),
+		"missing grant":          strings.Replace(read, `"grant_id":"grant-1",`, "", 1),
+		"missing path":           strings.Replace(read, `,"path":"guide.md"`, "", 1),
+		"empty path":             strings.Replace(read, "guide.md", "", 1),
+		"control in path":        strings.Replace(read, "guide.md", `guide\u007f.md`, 1),
+		"principal":              strings.TrimSuffix(read, "}") + `,"principal":"claimed"}`,
+		"tenant":                 strings.TrimSuffix(read, "}") + `,"tenant":"claimed"}`,
+		"peer":                   strings.TrimSuffix(read, "}") + `,"peer":{"UID":0}}`,
+		"instance":               strings.TrimSuffix(read, "}") + `,"instance_id":null}`,
+		"ttl":                    strings.TrimSuffix(read, "}") + `,"ttl_seconds":1}`,
+		"duplicate path":         strings.TrimSuffix(read, "}") + `,"path":"another"}`,
+		"incorrect case":         strings.Replace(read, `"portal"`, `"Portal"`, 1),
+		"status with path":       `{"v":1,"op":"status","path":null}`,
+		"status instance":        `{"v":1,"op":"status","instance_id":null}`,
+		"status with body":       `{"v":1,"op":"status","request":null}`,
+		"stop with portal":       `{"v":1,"op":"stop","instance_id":"one","portal":"docs"}`,
+		"config reload instance": `{"v":1,"op":"config.reload","instance_id":"one"}`,
+		"config reload portal":   `{"v":1,"op":"config.reload","portal":"docs"}`,
+		"trailing JSON":          read + " {}",
 	}
 	for name, line := range invalid {
 		t.Run(name, func(t *testing.T) {
@@ -327,5 +331,27 @@ func TestDecodeRequestClarify(t *testing.T) {
 				t.Errorf("accepted invalid request %+v", req)
 			}
 		})
+	}
+}
+
+func TestControlAttemptRunCannotCarryPlanningTools(t *testing.T) {
+	const image = "registry.example/worker@sha256:" +
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	line := `{"v":1,"op":"attempt.run","attempt":{"image":"` + image +
+		`","task":"probe","role":"coder","planning_tools":{"binding":{},"loop":{}}}}`
+	if req, ok := DecodeControlRequest([]byte(line)); ok {
+		t.Fatalf("accepted planning_tools on the control wire: %+v", req)
+	}
+	valid := `{"v":1,"op":"attempt.run","attempt":{"image":"` + image + `","task":"probe","role":"coder"}}`
+	req, ok := DecodeControlRequest([]byte(valid))
+	if !ok || req.Attempt == nil || req.Attempt.PlanningTools != nil {
+		t.Fatalf("decoded attempt = %+v, ok=%t", req.Attempt, ok)
+	}
+	encoded, err := json.Marshal(AttemptRunRequest{
+		Image: image, Task: AttemptTaskPlan, Role: "coder",
+		PlanningTools: &PlanningToolsSpec{Binding: PortalBinding{Alias: "docs"}},
+	})
+	if err != nil || strings.Contains(string(encoded), "planning_tools") {
+		t.Fatalf("encoded attempt leaked planning tools: %s, %v", encoded, err)
 	}
 }

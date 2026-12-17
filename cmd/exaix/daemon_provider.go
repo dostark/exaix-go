@@ -69,6 +69,16 @@ func openDaemonProviderWithEgress(
 	startup l1.StartupConfig, root string, ownerUID uint32, journal providerJournal, logger *slog.Logger,
 	clock func() time.Time, senderOpts egress.SenderOptions,
 ) (daemonProvider, error) {
+	return openDaemonProviderWithSource(
+		startup, root, ownerUID, journal, logger, clock, nil, senderOpts,
+	)
+}
+
+//nolint:revive // The explicit source dependency keeps the production provider wiring readable.
+func openDaemonProviderWithSource(
+	startup l1.StartupConfig, root string, ownerUID uint32, journal providerJournal, logger *slog.Logger,
+	clock func() time.Time, source daemon.PlanningConfigSource, senderOpts egress.SenderOptions,
+) (daemonProvider, error) {
 	boot := platform.SnapshotBootEnvironment(append([]string{
 		credential.EnvCompatTestAPIKey,
 		credential.EnvOpenAIAPIKey,
@@ -90,6 +100,9 @@ func openDaemonProviderWithEgress(
 		Logger:           logger,
 		Tokenizer:        tokenizer.NewO200k(),
 		Usage:            journal,
+	}
+	if source != nil {
+		cfg.CurrentGeneration = func() string { return source.Current().Generation }
 	}
 	var mock *l0.MockProvider
 	if selection.Provider == leaf.ProviderMock {

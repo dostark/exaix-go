@@ -38,8 +38,6 @@ const (
 	EventFrontmatterAcceptanceCriteriaMalformed = "frontmatter.acceptance_criteria.malformed"
 	// EventFrontmatterExpectedOutcomesMalformed records a stripped malformed expected_outcomes field.
 	EventFrontmatterExpectedOutcomesMalformed = "frontmatter.expected_outcomes.malformed"
-	// EventRequestAnalysisSkipped records a skipped request-analysis gate.
-	EventRequestAnalysisSkipped = "request.analysis.skipped"
 	// EventPlanningToolsSkipped records a skipped planning tool loop.
 	EventPlanningToolsSkipped = "planning.tools.skipped"
 	// EventBlueprintNotFound records a request whose role has no Blueprint.
@@ -466,7 +464,7 @@ func (c *RunController) append(ctx context.Context, event, name string, payload 
 	}
 	_, err = c.cfg.Journal.AppendInputs(ctx, []l1.JournalInput{row})
 	if err != nil {
-		c.cfg.Logger.Error(recordRunRefused, fieldReasonCode, "audit_unavailable", "event", event)
+		c.cfg.Logger.Error(recordRunRefused, fieldReasonCode, reasonAuditUnavailable, fieldEvent, event)
 	}
 }
 

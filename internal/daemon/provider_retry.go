@@ -136,9 +136,17 @@ func (s providerRetrySettings) nextDelay(ordinal int, jitterSample float64, retr
 
 // retryableSendFailure returns the Retry-After delay, the retry cause and whether the send may be retried.
 func retryableSendFailure(httpRes ProviderHTTPResult, sendErr error) (time.Duration, string, bool) {
+	return retryableFailure(httpRes.StatusCode, httpRes.RetryAfter, sendErr)
+}
+
+func retryableRoundSendFailure(httpRes ProviderRoundHTTPResult, sendErr error) (time.Duration, string, bool) {
+	return retryableFailure(httpRes.StatusCode, httpRes.RetryAfter, sendErr)
+}
+
+func retryableFailure(statusCode int, retryAfter time.Duration, sendErr error) (time.Duration, string, bool) {
 	if sendErr == nil {
-		if httpRes.StatusCode == httpStatusTooManyRequests {
-			return httpRes.RetryAfter, retryCauseStatus429, true
+		if statusCode == httpStatusTooManyRequests {
+			return retryAfter, retryCauseStatus429, true
 		}
 		return 0, "", false
 	}

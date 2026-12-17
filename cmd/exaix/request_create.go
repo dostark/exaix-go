@@ -34,6 +34,7 @@ const (
 	requestTagsFlag          = "--tags"
 	requestFlowFlag          = "--flow"
 	requestAnalyzeFlag       = "--analyze"
+	requestEngineFlag        = "--engine"
 	requestPriorityFlag      = "--priority"
 	requestSubjectFlag       = "--subject"
 	requestTargetFlag        = "--target-branch"
@@ -56,7 +57,8 @@ const (
 
 const requestCreateSyntax = "exactl request create --file <path> [--agent <role> | --agent-role <role>] " +
 	"[--portal <alias>] [--trace-id <uuid>] [--priority <low|normal|high|critical>] [--subject <text>] " +
-	"[--skills <a,b>] [--tags <a,b>] [--target-branch <ref>] [--config <path>] [-o <text|json>]"
+	"[--skills <a,b>] [--tags <a,b>] [--target-branch <ref>] [--analyze] [--engine <heuristic|llm>] " +
+	"[--config <path>] [-o <text|json>]"
 
 var requestTracePattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 
@@ -75,6 +77,7 @@ type requestCreateOptions struct {
 	tags         []string
 	flow         bool
 	analyze      bool
+	engine       string
 }
 
 type requestCreateOutput struct {
@@ -161,11 +164,8 @@ func runRequestCreate(args []string, stdout, stderr io.Writer) int {
 }
 
 func requestCreateRefusal(opts requestCreateOptions) string {
-	switch {
-	case opts.flow:
+	if opts.flow {
 		return "flow_unsupported"
-	case opts.analyze:
-		return "analysis_unsupported"
 	}
 	return ""
 }
@@ -312,6 +312,7 @@ type mergedRequest struct {
 	agentRole    string
 	portal       string
 	targetBranch string
+	analyze      leaf.AnalysisMode
 	priority     string
 	subject      string
 	skills       []string
@@ -339,8 +340,16 @@ func initialMergedRequest(opts requestCreateOptions) mergedRequest {
 	if agentRole == "" {
 		agentRole = opts.agent
 	}
+	analyze := leaf.AnalysisMode("")
+	if opts.analyze {
+		if opts.engine == string(leaf.AnalysisModeLLM) {
+			analyze = leaf.AnalysisModeLLM
+		} else {
+			analyze = leaf.AnalysisModeHeuristic
+		}
+	}
 	return mergedRequest{
-		agentRole: agentRole, portal: opts.portal, targetBranch: opts.targetBranch,
+		agentRole: agentRole, portal: opts.portal, targetBranch: opts.targetBranch, analyze: analyze,
 		priority: opts.priority, subject: opts.subject, skills: opts.skills, tags: opts.tags,
 	}
 }
@@ -354,6 +363,9 @@ func mergeFrontmatter(frontmatter *l0.RequestFrontmatter, merged mergedRequest) 
 	}
 	if merged.targetBranch == "" && frontmatter.TargetBranch != nil {
 		merged.targetBranch = *frontmatter.TargetBranch
+	}
+	if merged.analyze == "" && frontmatter.Analyze != nil {
+		merged.analyze = *frontmatter.Analyze
 	}
 	if merged.priority == "" {
 		merged.priority = frontmatter.Priority
@@ -379,7 +391,7 @@ func requestCreateInput(
 	}
 	return l0.RequestCreateInput{
 		Description: description, AgentRole: agentRole, Portal: merged.portal,
-		TargetBranch: merged.targetBranch, Priority: merged.priority, Subject: merged.subject,
+		TargetBranch: merged.targetBranch, Analyze: merged.analyze, Priority: merged.priority, Subject: merged.subject,
 		Skills: merged.skills, Tags: merged.tags, Source: l0.RequestSourceFile,
 		CreatedBy: "operator", TraceID: traceID, CreatedAt: createdAt,
 	}
@@ -489,6 +501,8 @@ func (o *requestCreateOptions) setListOrFlag(option, value string) bool {
 	case requestAnalyzeFlag:
 		o.analyze = true
 		return value == ""
+	case requestEngineFlag:
+		return setLogValue(&o.engine, value)
 	default:
 		return false
 	}

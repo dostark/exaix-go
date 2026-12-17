@@ -1,0 +1,929 @@
+{
+  "schema_version": 1,
+  "suite": "planning-tools-v1",
+  "reference": "a956e0c8a413919cd0be3099eaec83e2b100b9fc",
+  "lockfile": "7dfc040c77813c791a86d7c79162438668e33a7a1688ef3cb6961bf6d5dae6ef",
+  "extract_keywords": [
+    {
+      "id": "empty",
+      "text": "",
+      "min_length": 3,
+      "expected": []
+    },
+    {
+      "id": "stop_words_and_short_words",
+      "text": "The quick a an to for of and implement",
+      "min_length": 3,
+      "expected": [
+        "quick",
+        "implement"
+      ]
+    },
+    {
+      "id": "case_punctuation_and_repeats",
+      "text": "Alpha, ALPHA; beta_beta gamma-42 delta!",
+      "min_length": 3,
+      "expected": [
+        "alpha",
+        "beta",
+        "gamma",
+        "delta"
+      ]
+    },
+    {
+      "id": "custom_min_length_two",
+      "text": "go is an ok language",
+      "min_length": 2,
+      "expected": [
+        "go",
+        "ok",
+        "language"
+      ]
+    },
+    {
+      "id": "custom_min_length_five",
+      "text": "alpha bravo charlie delta",
+      "min_length": 3,
+      "expected": [
+        "alpha",
+        "bravo",
+        "charlie",
+        "delta"
+      ]
+    },
+    {
+      "id": "non_ascii_splits_words",
+      "text": "日本語 alpha コード beta",
+      "min_length": 3,
+      "expected": [
+        "alpha",
+        "beta"
+      ]
+    }
+  ],
+  "fallback_keywords": [
+    {
+      "id": "name_then_description_order_and_stopwords",
+      "name": "release-notes",
+      "description": "Draft the release notes using the changelog and the commit history, about 2024's v2.",
+      "min_word_chars": 4,
+      "max_keywords": 32,
+      "expected": [
+        "release",
+        "notes",
+        "draft",
+        "changelog",
+        "commit",
+        "history",
+        "2024"
+      ]
+    },
+    {
+      "id": "name_terms_keep_short_words",
+      "name": "qa-tool",
+      "description": "A qa run for web ui",
+      "min_word_chars": 4,
+      "max_keywords": 32,
+      "expected": [
+        "qa",
+        "tool"
+      ]
+    },
+    {
+      "id": "nfkc_case_and_repeats",
+      "name": "code-review",
+      "description": "ＲＥＶＩＥＷ Review REVIEW code, CODE! Review.",
+      "min_word_chars": 4,
+      "max_keywords": 32,
+      "expected": [
+        "code",
+        "review"
+      ]
+    },
+    {
+      "id": "non_ascii_and_punctuation",
+      "name": "lint-check",
+      "description": "日本語 コード lint/format_rules; deploy-pipeline",
+      "min_word_chars": 4,
+      "max_keywords": 32,
+      "expected": [
+        "lint",
+        "check",
+        "format",
+        "rules",
+        "deploy",
+        "pipeline"
+      ]
+    },
+    {
+      "id": "custom_limits",
+      "name": "tiny",
+      "description": "alpha bravo charlie delta echo foxtrot golf hotel india",
+      "min_word_chars": 5,
+      "max_keywords": 3,
+      "expected": [
+        "tiny",
+        "alpha",
+        "bravo"
+      ]
+    },
+    {
+      "id": "description_cap_default",
+      "name": "many",
+      "description": "worda0 wordb1 wordc2 wordd3 worde4 wordf5 wordg6 wordh7 wordi8 wordj9 wordk10 wordl11 wordm12 wordn13 wordo14 wordp15 wordq16 wordr17 words18 wordt19 wordu20 wordv21 wordw22 wordx23 wordy24 wordz25 worda26 wordb27 wordc28 wordd29 worde30 wordf31 wordg32 wordh33 wordi34 wordj35 wordk36 wordl37 wordm38 wordn39",
+      "min_word_chars": 4,
+      "max_keywords": 32,
+      "expected": [
+        "many",
+        "worda0",
+        "wordb1",
+        "wordc2",
+        "wordd3",
+        "worde4",
+        "wordf5",
+        "wordg6",
+        "wordh7",
+        "wordi8",
+        "wordj9",
+        "wordk10",
+        "wordl11",
+        "wordm12",
+        "wordn13",
+        "wordo14",
+        "wordp15",
+        "wordq16",
+        "wordr17",
+        "words18",
+        "wordt19",
+        "wordu20",
+        "wordv21",
+        "wordw22",
+        "wordx23",
+        "wordy24",
+        "wordz25",
+        "worda26",
+        "wordb27",
+        "wordc28",
+        "wordd29",
+        "worde30"
+      ]
+    },
+    {
+      "id": "no_useful_words",
+      "name": "the-and",
+      "description": "the and for with",
+      "min_word_chars": 4,
+      "max_keywords": 32,
+      "expected": []
+    }
+  ],
+  "match": [
+    {
+      "id": "keyword_saturation_and_order",
+      "skills": [
+        {
+          "name": "alpha-skill",
+          "description": "Alpha skill",
+          "instructions": "Use alpha carefully.",
+          "block_length": 70,
+          "triggers": {
+            "keywords": [
+              "alpha",
+              "beta"
+            ]
+          }
+        },
+        {
+          "name": "beta-skill",
+          "description": "Beta skill",
+          "instructions": "Use beta carefully.",
+          "block_length": 67,
+          "triggers": {
+            "keywords": [
+              "alpha",
+              "gamma"
+            ]
+          }
+        }
+      ],
+      "settings": {
+        "max_per_request": 5,
+        "match_threshold": 0.3,
+        "keyword_match_saturation": 2,
+        "context_budget_chars": 32000,
+        "fallback_min_word_chars": 4,
+        "fallback_max_keywords": 32
+      },
+      "request": {
+        "text": "Implement the alpha workflow"
+      },
+      "expected": {
+        "matches": [
+          {
+            "skill_id": "alpha-skill",
+            "confidence": 0.5,
+            "triggers_source": "authored",
+            "matched_triggers": {
+              "keywords": [
+                "alpha"
+              ]
+            }
+          },
+          {
+            "skill_id": "beta-skill",
+            "confidence": 0.5,
+            "triggers_source": "authored",
+            "matched_triggers": {
+              "keywords": [
+                "alpha"
+              ]
+            }
+          }
+        ],
+        "total_available": 2,
+        "budget_truncated": false,
+        "event": {
+          "matched_skill_ids": [
+            "alpha-skill",
+            "beta-skill"
+          ],
+          "matched_count": 2,
+          "confidence_by_name": {
+            "alpha-skill": 0.5,
+            "beta-skill": 0.5
+          },
+          "triggers_source_by_name": {
+            "alpha-skill": "authored",
+            "beta-skill": "authored"
+          },
+          "total_available": 2,
+          "max_per_request": 5,
+          "budget_truncated": false
+        }
+      }
+    },
+    {
+      "id": "task_file_tag_and_body_scores",
+      "skills": [
+        {
+          "name": "all-channels",
+          "description": "Matches every trigger field",
+          "instructions": "Follow all channels.",
+          "block_length": 105,
+          "triggers": {
+            "keywords": [
+              "migration",
+              "schema"
+            ],
+            "task_types": [
+              "feature"
+            ],
+            "file_patterns": [
+              "*.go",
+              "src/**/*.ts"
+            ],
+            "tags": [
+              "database"
+            ]
+          }
+        },
+        {
+          "name": "file-pattern-suffix",
+          "description": "Matches a suffix pattern only",
+          "instructions": "Check suffix patterns.",
+          "block_length": 98,
+          "triggers": {
+            "file_patterns": [
+              "*.ts"
+            ]
+          }
+        },
+        {
+          "name": "tag-only",
+          "description": "Matches a tag only",
+          "instructions": "Check tags.",
+          "block_length": 83,
+          "triggers": {
+            "tags": [
+              "database"
+            ]
+          }
+        }
+      ],
+      "settings": {
+        "max_per_request": 5,
+        "match_threshold": 0.3,
+        "keyword_match_saturation": 2,
+        "context_budget_chars": 32000,
+        "fallback_min_word_chars": 4,
+        "fallback_max_keywords": 32
+      },
+      "request": {
+        "text": "Plan a schema migration for the database layer",
+        "tags": [
+          "database"
+        ],
+        "task_type": "feature",
+        "file_paths": [
+          "src/alpha.ts",
+          "internal/main.go"
+        ]
+      },
+      "expected": {
+        "matches": [
+          {
+            "skill_id": "all-channels",
+            "confidence": 1,
+            "triggers_source": "authored",
+            "matched_triggers": {
+              "keywords": [
+                "migration",
+                "schema"
+              ],
+              "task_types": [
+                "feature"
+              ],
+              "file_patterns": [
+                "*.go"
+              ],
+              "tags": [
+                "database"
+              ]
+            }
+          },
+          {
+            "skill_id": "file-pattern-suffix",
+            "confidence": 1,
+            "triggers_source": "authored",
+            "matched_triggers": {
+              "file_patterns": [
+                "*.ts"
+              ]
+            }
+          },
+          {
+            "skill_id": "tag-only",
+            "confidence": 1,
+            "triggers_source": "authored",
+            "matched_triggers": {
+              "tags": [
+                "database"
+              ]
+            }
+          }
+        ],
+        "total_available": 3,
+        "budget_truncated": false,
+        "event": {
+          "matched_skill_ids": [
+            "all-channels",
+            "file-pattern-suffix",
+            "tag-only"
+          ],
+          "matched_count": 3,
+          "confidence_by_name": {
+            "all-channels": 1,
+            "file-pattern-suffix": 1,
+            "tag-only": 1
+          },
+          "triggers_source_by_name": {
+            "all-channels": "authored",
+            "file-pattern-suffix": "authored",
+            "tag-only": "authored"
+          },
+          "total_available": 3,
+          "max_per_request": 5,
+          "budget_truncated": false
+        }
+      }
+    },
+    {
+      "id": "threshold_filters_weak_match",
+      "skills": [
+        {
+          "name": "weak-match",
+          "description": "One keyword out of two and an unmatched task type",
+          "instructions": "Weakly matches.",
+          "block_length": 102,
+          "triggers": {
+            "keywords": [
+              "alpha",
+              "beta"
+            ],
+            "task_types": [
+              "feature"
+            ]
+          }
+        }
+      ],
+      "settings": {
+        "max_per_request": 5,
+        "match_threshold": 0.35,
+        "keyword_match_saturation": 2,
+        "context_budget_chars": 32000,
+        "fallback_min_word_chars": 4,
+        "fallback_max_keywords": 32
+      },
+      "request": {
+        "text": "alpha only",
+        "task_type": "bugfix"
+      },
+      "expected": {
+        "matches": [],
+        "total_available": 0,
+        "budget_truncated": false,
+        "event": {
+          "matched_skill_ids": [],
+          "matched_count": 0,
+          "confidence_by_name": {},
+          "triggers_source_by_name": {},
+          "total_available": 0,
+          "max_per_request": 5,
+          "budget_truncated": false
+        }
+      }
+    },
+    {
+      "id": "threshold_accepts_weak_match",
+      "skills": [
+        {
+          "name": "weak-match",
+          "description": "One keyword out of two and an unmatched task type",
+          "instructions": "Weakly matches.",
+          "block_length": 102,
+          "triggers": {
+            "keywords": [
+              "alpha",
+              "beta"
+            ],
+            "task_types": [
+              "feature"
+            ]
+          }
+        }
+      ],
+      "settings": {
+        "max_per_request": 5,
+        "match_threshold": 0.1,
+        "keyword_match_saturation": 2,
+        "context_budget_chars": 32000,
+        "fallback_min_word_chars": 4,
+        "fallback_max_keywords": 32
+      },
+      "request": {
+        "text": "alpha only",
+        "task_type": "bugfix"
+      },
+      "expected": {
+        "matches": [
+          {
+            "skill_id": "weak-match",
+            "confidence": 0.32608695652173914,
+            "triggers_source": "authored",
+            "matched_triggers": {
+              "keywords": [
+                "alpha"
+              ]
+            }
+          }
+        ],
+        "total_available": 1,
+        "budget_truncated": false,
+        "event": {
+          "matched_skill_ids": [
+            "weak-match"
+          ],
+          "matched_count": 1,
+          "confidence_by_name": {
+            "weak-match": 0.32608695652173914
+          },
+          "triggers_source_by_name": {
+            "weak-match": "authored"
+          },
+          "total_available": 1,
+          "max_per_request": 5,
+          "budget_truncated": false
+        }
+      }
+    },
+    {
+      "id": "confidence_ties_keep_catalog_order",
+      "skills": [
+        {
+          "name": "tie-a",
+          "description": "First tie",
+          "instructions": "First tie.",
+          "block_length": 65,
+          "triggers": {
+            "tags": [
+              "tie"
+            ]
+          }
+        },
+        {
+          "name": "tie-b",
+          "description": "Second tie",
+          "instructions": "Second tie.",
+          "block_length": 67,
+          "triggers": {
+            "tags": [
+              "tie"
+            ]
+          }
+        },
+        {
+          "name": "tie-c",
+          "description": "Third tie",
+          "instructions": "Third tie.",
+          "block_length": 65,
+          "triggers": {
+            "tags": [
+              "tie"
+            ]
+          }
+        }
+      ],
+      "settings": {
+        "max_per_request": 5,
+        "match_threshold": 0.3,
+        "keyword_match_saturation": 2,
+        "context_budget_chars": 32000,
+        "fallback_min_word_chars": 4,
+        "fallback_max_keywords": 32
+      },
+      "request": {
+        "text": "no matching keyword here",
+        "tags": [
+          "tie"
+        ]
+      },
+      "expected": {
+        "matches": [
+          {
+            "skill_id": "tie-a",
+            "confidence": 1,
+            "triggers_source": "authored",
+            "matched_triggers": {
+              "tags": [
+                "tie"
+              ]
+            }
+          },
+          {
+            "skill_id": "tie-b",
+            "confidence": 1,
+            "triggers_source": "authored",
+            "matched_triggers": {
+              "tags": [
+                "tie"
+              ]
+            }
+          },
+          {
+            "skill_id": "tie-c",
+            "confidence": 1,
+            "triggers_source": "authored",
+            "matched_triggers": {
+              "tags": [
+                "tie"
+              ]
+            }
+          }
+        ],
+        "total_available": 3,
+        "budget_truncated": false,
+        "event": {
+          "matched_skill_ids": [
+            "tie-a",
+            "tie-b",
+            "tie-c"
+          ],
+          "matched_count": 3,
+          "confidence_by_name": {
+            "tie-a": 1,
+            "tie-b": 1,
+            "tie-c": 1
+          },
+          "triggers_source_by_name": {
+            "tie-a": "authored",
+            "tie-b": "authored",
+            "tie-c": "authored"
+          },
+          "total_available": 3,
+          "max_per_request": 5,
+          "budget_truncated": false
+        }
+      }
+    },
+    {
+      "id": "max_per_request_cut",
+      "skills": [
+        {
+          "name": "cut-a",
+          "description": "First cut",
+          "instructions": "First cut.",
+          "block_length": 65,
+          "triggers": {
+            "tags": [
+              "cut"
+            ]
+          }
+        },
+        {
+          "name": "cut-b",
+          "description": "Second cut",
+          "instructions": "Second cut.",
+          "block_length": 67,
+          "triggers": {
+            "tags": [
+              "cut"
+            ]
+          }
+        },
+        {
+          "name": "cut-c",
+          "description": "Third cut",
+          "instructions": "Third cut.",
+          "block_length": 65,
+          "triggers": {
+            "tags": [
+              "cut"
+            ]
+          }
+        }
+      ],
+      "settings": {
+        "max_per_request": 2,
+        "match_threshold": 0.3,
+        "keyword_match_saturation": 2,
+        "context_budget_chars": 32000,
+        "fallback_min_word_chars": 4,
+        "fallback_max_keywords": 32
+      },
+      "request": {
+        "text": "no matching keyword here",
+        "tags": [
+          "cut"
+        ]
+      },
+      "expected": {
+        "matches": [
+          {
+            "skill_id": "cut-a",
+            "confidence": 1,
+            "triggers_source": "authored",
+            "matched_triggers": {
+              "tags": [
+                "cut"
+              ]
+            }
+          },
+          {
+            "skill_id": "cut-b",
+            "confidence": 1,
+            "triggers_source": "authored",
+            "matched_triggers": {
+              "tags": [
+                "cut"
+              ]
+            }
+          }
+        ],
+        "total_available": 3,
+        "budget_truncated": false,
+        "event": {
+          "matched_skill_ids": [
+            "cut-a",
+            "cut-b"
+          ],
+          "matched_count": 2,
+          "confidence_by_name": {
+            "cut-a": 1,
+            "cut-b": 1
+          },
+          "triggers_source_by_name": {
+            "cut-a": "authored",
+            "cut-b": "authored"
+          },
+          "total_available": 3,
+          "max_per_request": 2,
+          "budget_truncated": false
+        }
+      }
+    },
+    {
+      "id": "context_budget_skips_large_match",
+      "skills": [
+        {
+          "name": "oversized-first",
+          "description": "Ranks first but cannot fit the budget",
+          "instructions": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "block_length": 2602,
+          "triggers": {
+            "tags": [
+              "budget-probe"
+            ]
+          }
+        },
+        {
+          "name": "small-second",
+          "description": "Ranks lower but fits the budget",
+          "instructions": "A short instruction block that fits comfortably.",
+          "block_length": 141,
+          "triggers": {
+            "tags": [
+              "budget-probe"
+            ],
+            "file_patterns": [
+              "*.no-such-extension"
+            ]
+          }
+        }
+      ],
+      "settings": {
+        "max_per_request": 5,
+        "match_threshold": 0.3,
+        "keyword_match_saturation": 2,
+        "context_budget_chars": 2000,
+        "fallback_min_word_chars": 4,
+        "fallback_max_keywords": 32
+      },
+      "request": {
+        "text": "budgetprobe",
+        "tags": [
+          "budget-probe"
+        ]
+      },
+      "expected": {
+        "matches": [
+          {
+            "skill_id": "small-second",
+            "confidence": 0.37499999999999994,
+            "triggers_source": "authored",
+            "matched_triggers": {
+              "tags": [
+                "budget-probe"
+              ]
+            }
+          }
+        ],
+        "total_available": 2,
+        "budget_truncated": true,
+        "event": {
+          "matched_skill_ids": [
+            "small-second"
+          ],
+          "matched_count": 1,
+          "confidence_by_name": {
+            "small-second": 0.37499999999999994
+          },
+          "triggers_source_by_name": {
+            "small-second": "authored"
+          },
+          "total_available": 2,
+          "max_per_request": 5,
+          "budget_truncated": true
+        }
+      }
+    },
+    {
+      "id": "zero_matches_journal",
+      "skills": [
+        {
+          "name": "no-match",
+          "description": "Unrelated skill",
+          "instructions": "Nothing matches.",
+          "block_length": 82,
+          "triggers": {
+            "keywords": [
+              "unrelated"
+            ],
+            "tags": [
+              "other"
+            ]
+          }
+        }
+      ],
+      "settings": {
+        "max_per_request": 5,
+        "match_threshold": 0.3,
+        "keyword_match_saturation": 2,
+        "context_budget_chars": 32000,
+        "fallback_min_word_chars": 4,
+        "fallback_max_keywords": 32
+      },
+      "request": {
+        "text": "completely different words",
+        "tags": [
+          "absent"
+        ]
+      },
+      "expected": {
+        "matches": [],
+        "total_available": 0,
+        "budget_truncated": false,
+        "event": {
+          "matched_skill_ids": [],
+          "matched_count": 0,
+          "confidence_by_name": {},
+          "triggers_source_by_name": {},
+          "total_available": 0,
+          "max_per_request": 5,
+          "budget_truncated": false
+        }
+      }
+    },
+    {
+      "id": "fallback_description_match",
+      "skills": [
+        {
+          "name": "changelog-writer",
+          "description": "Compose changelog entries from merged commits",
+          "instructions": "Write the changelog from merged commits.",
+          "block_length": 129
+        }
+      ],
+      "settings": {
+        "max_per_request": 5,
+        "match_threshold": 0.3,
+        "keyword_match_saturation": 2,
+        "context_budget_chars": 32000,
+        "fallback_min_word_chars": 4,
+        "fallback_max_keywords": 32
+      },
+      "request": {
+        "text": "Draft changelog for the merged commits"
+      },
+      "expected": {
+        "matches": [
+          {
+            "skill_id": "changelog-writer",
+            "confidence": 1,
+            "triggers_source": "description",
+            "matched_triggers": {
+              "keywords": [
+                "changelog",
+                "merged",
+                "commits"
+              ]
+            }
+          }
+        ],
+        "total_available": 1,
+        "budget_truncated": false,
+        "event": {
+          "matched_skill_ids": [
+            "changelog-writer"
+          ],
+          "matched_count": 1,
+          "confidence_by_name": {
+            "changelog-writer": 1
+          },
+          "triggers_source_by_name": {
+            "changelog-writer": "description"
+          },
+          "total_available": 1,
+          "max_per_request": 5,
+          "budget_truncated": false
+        }
+      }
+    },
+    {
+      "id": "explicit_empty_triggers_do_not_match",
+      "skills": [
+        {
+          "name": "explicit-empty",
+          "description": "Compose changelog entries from merged commits",
+          "instructions": "Never matches without authored keywords.",
+          "block_length": 127,
+          "triggers": {}
+        }
+      ],
+      "settings": {
+        "max_per_request": 5,
+        "match_threshold": 0.3,
+        "keyword_match_saturation": 2,
+        "context_budget_chars": 32000,
+        "fallback_min_word_chars": 4,
+        "fallback_max_keywords": 32
+      },
+      "request": {
+        "text": "Draft changelog for the merged commits"
+      },
+      "expected": {
+        "matches": [],
+        "total_available": 0,
+        "budget_truncated": false,
+        "event": {
+          "matched_skill_ids": [],
+          "matched_count": 0,
+          "confidence_by_name": {},
+          "triggers_source_by_name": {},
+          "total_available": 0,
+          "max_per_request": 5,
+          "budget_truncated": false
+        }
+      }
+    }
+  ]
+}

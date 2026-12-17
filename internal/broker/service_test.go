@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dostark/exaix-go/internal/broker/readtools"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
@@ -157,11 +158,15 @@ func assertRefusalRedacted(t *testing.T, log string, payload []byte) {
 }
 
 type portalRootProbe struct {
-	active  map[string]uint64
-	held    bool
-	reads   int
-	onHold  func()
-	entries map[string][]PortalEntry
+	active    map[string]uint64
+	held      bool
+	reads     int
+	listCalls int
+	onHold    func()
+	entries   map[string][]PortalEntry
+	toolRead  func(ctx context.Context, name string, limit int) ([]byte, error)
+	toolList  func(ctx context.Context, dir string) ([]readtools.Entry, error)
+	toolHold  int
 }
 
 func (p *portalRootProbe) Activate(alias string, generation uint64, _ string) error {
@@ -210,16 +215,59 @@ func (p *portalRootProbe) Hold(ctx context.Context, fn func(ReadFunc) error) err
 	})
 }
 
+func (p *portalRootProbe) HoldTools(ctx context.Context, fn func(readtools.FS) error) error {
+	p.held = true
+	p.toolHold++
+	defer func() { p.held = false }()
+	if p.onHold != nil {
+		p.onHold()
+	}
+	return fn(&portalToolProbe{probe: p, ctx: ctx})
+}
+
+type portalToolProbe struct {
+	probe *portalRootProbe
+	ctx   context.Context
+}
+
+func (p *portalToolProbe) Read(ctx context.Context, name string, limit int) ([]byte, error) {
+	p.probe.reads++
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if p.probe.toolRead != nil {
+		return p.probe.toolRead(ctx, name, limit)
+	}
+	return []byte("content"), p.ctx.Err()
+}
+
+func (p *portalToolProbe) List(ctx context.Context, dir string) ([]readtools.Entry, error) {
+	p.probe.listCalls++
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if p.probe.toolList != nil {
+		return p.probe.toolList(ctx, dir)
+	}
+	entries := p.probe.entries[dir]
+	out := make([]readtools.Entry, 0, len(entries))
+	for _, entry := range entries {
+		out = append(out, readtools.Entry{Name: entry.Name, IsDir: entry.IsDir})
+	}
+	return out, nil
+}
+
 type portalJournalProbe struct {
-	mu          sync.Mutex
-	inputs      []l1.JournalInput
-	root        *portalRootProbe
-	badReceipt  bool
-	permitErr   error
-	txFail      string
-	txNoAck     string
-	permitCalls int
-	permits     int
+	mu            sync.Mutex
+	inputs        []l1.JournalInput
+	root          *portalRootProbe
+	badReceipt    bool
+	permitErr     error
+	txFail        string
+	txNoAck       string
+	permitCalls   int
+	permits       int
+	permitRecords []l1.JournalActivity
 }
 
 func (j *portalJournalProbe) AppendInputs(_ context.Context, rows []l1.JournalInput) (l1.JournalAck, error) {
@@ -248,6 +296,7 @@ func (j *portalJournalProbe) Append(
 		return l1.AuditReceipt{}, j.permitErr
 	}
 	j.permits++
+	j.permitRecords = append(j.permitRecords, record)
 	if j.badReceipt {
 		op = "mismatched"
 	}

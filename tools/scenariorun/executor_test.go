@@ -309,7 +309,11 @@ func TestRunnableCasesUseSupportedStepFields(t *testing.T) {
 		if !classification.Runnable {
 			continue
 		}
-		for _, step := range StepsForCell(scenario.Steps, scenario.Matrix.Cells[recorded.ActiveCells[0].Index]) {
+		var cell MatrixCell
+		if scenario.Matrix != nil && len(recorded.ActiveCells) > 0 {
+			cell = scenario.Matrix.Cells[recorded.ActiveCells[0].Index]
+		}
+		for _, step := range StepsForCell(scenario.Steps, cell) {
 			if field := unsupportedStepField(step); field != "" {
 				t.Errorf("%s step %s: unsupported field %s", recorded.ID, step.ID, field)
 			}
@@ -318,6 +322,44 @@ func TestRunnableCasesUseSupportedStepFields(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Fatal("no runnable step was checked")
+	}
+}
+
+func TestAdaptExactlLogArgsAddsSandboxJournal(t *testing.T) {
+	journal := "/sandbox/.exa/journal.db"
+	cases := []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{
+			name: "wait without db",
+			args: []string{"log", "wait", "--event", "skills.resolved", "--timeout", "60"},
+			want: []string{"log", "wait", "--event", "skills.resolved", "--timeout", "60", "--db", journal},
+		},
+		{
+			name: "wait with db",
+			args: []string{"log", "wait", "--db", "/other.db", "--event", "skills.resolved"},
+			want: []string{"log", "wait", "--db", "/other.db", "--event", "skills.resolved"},
+		},
+		{
+			name: "wait with attached db",
+			args: []string{"log", "wait", "--db=/other.db", "--event", "skills.resolved"},
+			want: []string{"log", "wait", "--db=/other.db", "--event", "skills.resolved"},
+		},
+		{
+			name: "request create unchanged",
+			args: []string{"request", "create", "--file", "request.md"},
+			want: []string{"request", "create", "--file", "request.md"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := adaptExactlLogArgs(tc.args, journal)
+			if strings.Join(got, "\x00") != strings.Join(tc.want, "\x00") {
+				t.Fatalf("adaptExactlLogArgs = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

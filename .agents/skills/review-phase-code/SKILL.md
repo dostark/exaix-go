@@ -9,7 +9,7 @@ scope: dev
 title: "Review Go Phase Code"
 description: Verify a completed Go phase against its parent plan and write gaps into the plan.
 short_summary: "Verify a completed Go phase against its parent plan and write gaps into the plan."
-version: "1.2.0"
+version: "1.2.1"
 topics: ["go", "workflow"]
 qwen_skill: review-phase-code
 ---
@@ -26,6 +26,13 @@ Key points
 - Run the close tier of the [gate tiers](../../../docs/tooling.md#gate-tiers) table, the step's focused `go test`, `make layercheck`, `make conformance`,
   `make inventory`, `make inventory-close`, `make parsers` and `make vuln`. Name what each
   command proves. A green `make check` does not prove a specific runtime criterion.
+- Runtime-claiming outcomes that cross the process environment, daemon startup, worker/OCI
+  boundary, provider call or reload need an executed built-binary or integration test on the
+  final tree. An in-memory config, scripted loader or fake lookup is not evidence for the
+  process boundary.
+- A test that skips, or a scenario excluded by tags or classified `requires_driver` /
+  `capability_unported`, is missing coverage, not a pass. Require a runnable Go test or
+  scenario, or a recorded owner disposition.
 - Check every done criterion and test (`- ✅ <text> -> path`, `✅ WIRED`) against real Go
   code, not the plan's prose. A `✅ -> path` whose path does not implement it is a gap. A
   `⚠️ deferred` needs a live Reachability Ledger row.
@@ -71,6 +78,10 @@ Do / Don't
 - ✅ Classify gaps 🔴 Critical / 🔒 Security / 🟡 Feasibility / 🟠 Testing / 🔵 Conceptual.
 - ✅ Verify values, not presence (Phase 2a).
 - ✅ Derive outcomes independently and record falsification evidence.
+- ✅ Require executed built-binary or live evidence for process-boundary and environment-driven
+  behavior; skipped tests and excluded scenarios are gaps.
+- ❌ Accept an in-memory config or fake-lookup test as live evidence, or close on a receipt
+  from an earlier production commit.
 - ✅ Exercise lifecycle alternatives: success, failure, cancellation, abandonment and early
   exit, not only the happy path and one error return.
 - ✅ Verify canonical persisted or indexed values for identity, provenance, status and routing.
@@ -180,6 +191,9 @@ materially imply. Go-specific adversarial cases:
   file and a symlink.
 - A parser: each recorded rejection category and each D28-pending correction.
 - A classification: an entry whose only evidence is planned, not verified.
+- Environment input or process boundary: a set/unset default, parsing, daemon-start read or
+  worker/provider crossing needs an executed built-binary or live test, not only a unit test
+  through an injected config or fake lookup.
 
 A done step does not prove an outcome. If an outcome can fail while every criterion passes, it
 needs its own trace and probe. A tracked limitation stays a gap when it prevents a required
@@ -324,6 +338,10 @@ cases exercise the behavior. Ask of each assertion: would it fail if the feature
 The parent owns the exaport prototype, the conformance-case generator and the scenario
 framework. This repository consumes frozen JSON. If the plan claims scenario behavior, verify the
 parent scenario result or require a Go-side replay; do not add the scenario framework here.
+- Live and scenario coverage: a test skipped by its environment gate and a scenario excluded by
+  tags or classified `requires_driver` / `capability_unported` are not coverage. For a
+  runtime-claiming behavior require a runnable Go test or scenario, or an explicit owner
+  disposition; a live receipt from before a production change does not cover the final tree.
 
 For lifecycle, streaming, transaction or retry operations, enumerate the terminal alternatives
 (completion, failure, cancellation, abandonment, early exit) and verify that each has an
@@ -517,6 +535,8 @@ mark that part as owner-gated when it needs an owner action.
 
 1. Bump the plan's frontmatter version.
 1. Set Status to `🚧 Gap Remediation In Progress` when gaps are open.
+1. Verify live and env-gated test receipts postdate the last production change on the final
+   tree; a skipped live test or excluded scenario is a recorded gap, not a pass.
 1. Outcome score. When the verdict is `✅ IMPLEMENTATION COMPLETE`, append one Outcome row to
    the plan's `## Planning Quality` section (create the section after `## Success Metrics` if
    it is missing). Use the severity weights `w` 🔴 5, 🔒 5, 🟡 3, 🟠 2, 🔵 1 and:

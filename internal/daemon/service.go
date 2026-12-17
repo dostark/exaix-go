@@ -147,6 +147,14 @@ type Startup struct {
 	RequestClarify     RequestClarifier
 	Provider           ProviderBroker
 	ProviderConfigured bool
+	// PortalTools executes planning read-tool rounds through the portal broker.
+	PortalTools PortalToolReader
+	// PlanningConfig supplies the current planning config snapshot.
+	PlanningConfig PlanningConfigSource
+	// Tokenizer counts planning tool tokens. Nil uses l0.EstimateTokens.
+	Tokenizer l0.Tokenizer
+	// BindingChecker reports why one portal binding no longer authorizes planning.
+	BindingChecker PortalBindingChecker
 	// ProviderSelection names the selected provider and where the selection came from. Status reports both.
 	ProviderSelection  l0.ProviderSelection
 	Attempts           *AttemptSeams
@@ -608,6 +616,11 @@ func (s *service) HandleControl(ctx context.Context, req ControlRequest) Control
 		return ControlResponse{Version: ControlProtocolVersion, OK: true, Status: &snap}
 	case ControlOpStop:
 		return s.handleStop(ctx, req.InstanceID)
+	case ControlOpConfigReload:
+		if refusal, refused := s.lifecycleRefusal(ctx, req.Op); refused {
+			return refusal
+		}
+		return s.handleConfigReload(ctx)
 	case ControlOpPortalRead, ControlOpPortalActivate, ControlOpPortalDeactivate,
 		ControlOpPortalGrantIssue, ControlOpPortalGrantRevoke:
 		if refusal, refused := s.portalStateRefusal(ctx, req.Op); refused {
@@ -635,6 +648,20 @@ func (s *service) HandleControl(ctx context.Context, req ControlRequest) Control
 	default:
 		return ControlResponse{Version: ControlProtocolVersion, OK: false, Reason: ControlReasonBadRequest}
 	}
+}
+
+func (s *service) handleConfigReload(ctx context.Context) ControlResponse {
+	reloader, ok := s.startup.PlanningConfig.(interface{ Reload(context.Context) error })
+	if !ok || s.startup.PlanningConfig == nil {
+		return ControlResponse{Version: ControlProtocolVersion, OK: false, Reason: ControlReasonBadRequest}
+	}
+	if err := reloader.Reload(ctx); err != nil {
+		return ControlResponse{
+			Version: ControlProtocolVersion, OK: false, Reason: ControlReasonConfigReloadFailed,
+		}
+	}
+	snap := s.snapshot()
+	return ControlResponse{Version: ControlProtocolVersion, OK: true, Status: &snap}
 }
 
 func (s *service) handleStop(ctx context.Context, instanceID string) ControlResponse {
@@ -687,6 +714,9 @@ func (s *service) snapshotLocked() StatusSnapshot {
 	pid := s.startup.PID
 	instanceID := s.startup.InstanceID
 	configGen := s.startup.ConfigGeneration
+	if s.startup.PlanningConfig != nil {
+		configGen = s.startup.PlanningConfig.Current().Generation
+	}
 	profile := ProfileSoloLocalLinux
 	caps := s.caps
 	if s.attempts != nil {

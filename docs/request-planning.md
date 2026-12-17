@@ -6,7 +6,11 @@
 exactl request create --file request.md --agent default
 exactl request create --file request.md --agent default --trace-id 11111111-1111-4111-8111-111111111111
 exactl request create --file request.md --agent default --portal docs
+exactl request create --file request.md --agent default --analyze
+exactl request create --file request.md --agent default --portal docs --analyze --engine llm
 ```
+
+With `--analyze`, the request file records `analyze: heuristic` by default, or `analyze: llm` with `--engine llm`. Any other `--engine` value maps to `heuristic`, and `--engine` alone writes no key. The key sits after `target_branch` and before `skills`. The daemon analyzes the request when it admits the run, even when `[request_analysis] enabled = false`; a hand-written `analyze` key has the same effect. When both the real config and the request key select analysis, the key mode replaces the configured mode and one analysis runs. The CLI prints no analysis; inspect the `request.analyzed` row in the journal. The choice travels inside the request file bytes on both the non-portal and portal create paths, with no new control member.
 
 A new invocation mints a UUIDv4 trace. Reusing `--trace-id` makes the call idempotent: identical bytes return `unchanged`, different bytes return `request_conflict`, and an occupied name from another trace returns `request_filename_collision`. A new file is published without replacing an existing name.
 
@@ -80,9 +84,400 @@ A local request is planned with `internal` classification. A bound portal reques
 
 The daemon parks a request with a missing or stale portal binding before it starts a planning attempt, and before each validation retry. A grant lives five minutes from submit and does not survive a daemon restart, so a portal request that waits in a backlog or across a restart parks with `portal_binding_stale`. A parked run is not resumed in this release: submit the request again with a new `--trace-id`. The plan view ends at `awaiting_plan_approval`; this release stores the plan and does not approve or execute it.
 
-A request pins skills with `skills:` as a YAML list, one name, a comma-separated string or a JSON-array string. Pins come before the Blueprint `default_skills`, and each name appears once. A skill is critical when its optional `exaix.yaml` sidecar sets `critical: true`. Critical skills are rendered first, in full, and the budget never drops them. A sidecar that does not decode fails the load. Skills are not matched by trigger in this release.
+A request pins skills with `skills:` as a YAML list, one name, a comma-separated string or a JSON-array string. Pins come before the Blueprint `default_skills`, and each name appears once. A skill is critical when its optional `exaix.yaml` sidecar sets `critical: true`. Critical skills are rendered first, in full, and the budget never drops them. A sidecar that does not decode fails the load.
+
+When a request pins no skill, the daemon runs the trigger matcher over the active skill catalog. It scores request keywords extracted from the body (lowercase ASCII words of at least 3 characters with common stop words removed), the request body text at half keyword weight, frontmatter `tags`, the task type and referenced files from the request analysis, and the skill's `keywords`, `task_types`, `file_patterns` and `tags` triggers from its `exaix.yaml` sidecar. Keyword triggers saturate at `keyword_match_saturation` matches (default 2), and `match_threshold` (default 0.3) is the minimum confidence. Matches sort by descending confidence; ties keep catalog order, `max_per_request` (default 5) caps the result, and a match whose rendered block exceeds `context_budget_chars` is skipped. A skill whose sidecar authors no triggers gets description-fallback keywords from its name and description words of at least `fallback_min_word_chars` (default 4) characters, with stop words and repeats removed, up to `fallback_max_keywords` (default 32); the source is `description`. An explicit empty `triggers: {}` authors no triggers and never matches. A pinned skill disables the matcher for that request. Each matcher run journals `skills.match_completed` with the matched ids, confidence and trigger source by name, totals, the cap and whether the budget skipped a match. For example, a skill named `changelog-writer` described as "Compose changelog entries from merged commits" with no triggers gets fallback keywords `changelog`, `merged` and `commits` and matches a body that asks to draft the changelog for the merged commits with confidence 1.0 and source `description`; the same skill with an authored empty `triggers: {}` matches nothing for the same request.
+
+After prompt assembly, each admitted run journals one `skills.resolved` row with `agent_role`, `skill_ids`, `skill_count`, `pinned_skill_ids`, `matched_skill_ids`, `default_skill_ids` and `suppressed_skill_ids`. The default list begins with the Blueprint `output_contract` skill (`response-contract` for `plan`, `response-contract-code-analysis` for `analysis`, `response-contract-security-analysis` for `security`, `response-contract-qa` for `qa`, `response-contract-performance` for `performance`, `response-contract-judge` for `verdict`) followed by `default_skills`; duplicate ids are removed. `skill_ids` merges pinned, matched and default ids in that order without duplicates. The loader skips a pinned skill whose skill file is missing; an invalid name, an undecodable skill file or an undecodable sidecar still fails the run. `EXA_EVAL_SUPPRESS_SKILLS` is a comma-separated list of skill ids read once at daemon start; each entry is trimmed and empty entries are dropped. The daemon removes those ids from the final pinned, matched and default set, including pinned and default ids, before prompt assembly, and journals the ids that were present in merge order as `suppressed_skill_ids`. An id that is not in the merged set is not listed. When the variable is unset, `suppressed_skill_ids` stays empty and the resolved set is unchanged. `TestLivePlanningToolsSkillSuppression` exercises this daemon-start input in a real OCI attempt, and the `skill-suppression-ablation` Go scenario asserts the resulting `skills.resolved` ids.
 
 The planning prompt is sized with the resolved `[budget_enforcement]` policy, or the `[budget]` cost target, and the o200k tokenizer. Enforcement is on by default. When the prompt exceeds the budget, ordinary skills are dropped first, and the daemon logs `run.prompt_budget` with the included and dropped counts. A prompt that cannot fit fails the run with `prompt_budget_exceeded`. A portal listing is framed by the `Portal Context (SYSTEM CONTROLLED)` block, which names the portal as `portal/<alias>` and never by its host path. A validation retry repeats the task with the rejected reply. When budget enforcement is on, a retry prompt must fit the same token total as the first prompt, and every retry prompt must fit 256 KiB. A rejected reply that would exceed either limit is cut and marked `[rejected reply truncated]`.
+
+## Reload the planning configuration
+
+The daemon reads its planning configuration from the selected startup config file. Apply a change
+without a restart by editing that file and then running either:
+
+```bash
+exactl config reload --config exaix.toml
+kill -HUP <daemon-pid>
+```
+
+`exactl config reload` sends the authenticated `config.reload` control op, and `SIGHUP` triggers
+the same reload in the daemon process. A successful reload journals `config.reload.applied` with
+`previous_generation` and `generation`; `exactl daemon status` reports the active generation.
+
+The application scope depends on the setting:
+
+- A `[tools]` policy change, for example `parallel_calls = "off"`, applies from the next planning
+  round. An in-flight round keeps its snapshot and its current policy.
+- A `[planning]` or `[request_analysis]` change, for example `tools_enabled = true`, applies from
+  the next run. An in-flight run keeps the snapshot captured when it started.
+- `[security.egress]`, `[system] allow_net` and `[ai]` apply after a daemon restart. A reload keeps
+  the startup values for these settings, so gate check 7 and provider egress authorization use the
+  same startup snapshot; the `config_generation` on `broker.egress.allowed` and
+  `broker.egress.denied` matches the active generation that `exactl daemon status` reports.
+
+```toml
+[tools]
+parallel_calls = "off"
+
+[planning]
+tools_enabled = true
+```
+
+An invalid reload journals `config.reload.failed` with a bounded `reason` and the last good
+`generation`. The daemon keeps the last good configuration in force and continues to plan new runs.
+
+## Request analysis
+
+The daemon analyzes a request before it loads skills or assembles the planning prompt. The kept
+default configuration is on:
+
+```toml
+[request_analysis]
+enabled = true
+mode = "hybrid"
+actionability_threshold = 60
+persist_analysis = true
+```
+
+`mode = "heuristic"` is pure and calls no provider. It scores complexity, task type, action verbs
+and domains, file references, tags and ambiguities from the request body. `mode = "llm"` sends the
+kept analysis prompt to the provider; a valid reply is followed by one reviewer call whose valid
+reply replaces the first result, and a failed or invalid reviewer reply keeps the first result.
+`mode = "hybrid"` runs the heuristic first and calls the provider only when the heuristic
+actionability score is below `actionability_threshold`. A provider error, an invalid first reply,
+or a prompt over the planning prompt byte bound gives the empty LLM fallback: mode `llm`, score
+`0`, task type `unknown`, the default complexity, and heuristic file references merged. Each
+heuristic file reference is merged into every LLM result and duplicate paths are removed.
+
+Both analysis prompts include the request-file context when present: the `agent_role` (or `flow`)
+and `priority`, in a `CONTEXT/MEMORIES:` section. Session memory text is deferred in this release.
+The provider calls use task `request_analysis` with `internal` classification, `max_tokens` 1500
+and temperature 0 (the OpenAI profile omits temperature), and no JSON schema or thinking field.
+The mock call site is the request ID with step `request_analysis`: call index `0` is the analysis
+call and call index `1` is the reviewer. A `recorded` miss goes to the pattern table unless strict
+mode is set, and a `pattern` reply is not analysis JSON so it gives the empty LLM fallback. With
+`strategy = "scripted"` the analysis call takes the first scripted response; a valid analysis
+reply consumes the second for the reviewer, and the plan call takes the next response. For
+example, `Fix the login bug.` in heuristic mode is `simple`, scores `90`, and has task type
+`bugfix`. `Phase 1: maybe fix the thing? It should work? Could add tests?` scores `20`; with the
+default hybrid threshold `60`, it calls the provider, and a provider failure gives the empty LLM
+fallback with mode `llm`.
+
+Each run journals one `request.analyzed` row with `mode`, `complexity`, `taskType`,
+`actionabilityScore`, `durationMs` and `requestLength`. A validation retry reuses the same
+analysis and writes no second row. When `persist_analysis = true`, the analysis JSON is written
+to the run slot `request/analysis`; the kept `_analysis.json` sibling is not written. The
+analysis task type, union of frontmatter and analysis tags, and referenced files feed the skill
+trigger matcher. The CLI prints no analysis; inspect it with:
+
+```bash
+exactl log list --db .exa/journal.db --filter request.analyzed -o json
+```
+
+## Planning tools and Blueprint grants
+
+Planning tool rounds offer only read-only tools from the planning catalog: `read_file`, `list_directory`, `search_files`, `search_text`, `git_info`, `query_relationships`, `find_dependents`, `query_symbols`, `get_module_dependencies`, and `search_memory`.
+
+The effective offer for one run is the intersection of:
+
+1. The planning catalog above. Write and Git-mutation tools (`write_file`, `patch_file`, `run_command`, `git_commit`, `git_create_branch`, `git_worktree`) are always dropped.
+2. The Blueprint's `permitted_tools` declaration (or the default read-only tool set when a Blueprint declares no `permitted_tools`).
+3. The union of `tools` declared by matched skills, when any matched skill declares tools. Skills can only narrow the role's grant; they never widen it.
+4. The tools implemented for brokered planning reads (`read_file`, `list_directory`, `search_files`, `search_text`). Granted catalog tools outside that set are withheld and reported as unported.
+
+For example, a Blueprint with `permitted_tools: [read_file, search_text, git_info, git_commit]` and no narrowing skill declarations drops `git_commit`, offers `read_file` and `search_text` in catalog order, and withholds `git_info` as unported.
+
+### Enable planning tools and find the first tool round
+
+The built-daemon planning scenario enables tool rounds with an activated `docs` portal, a
+digest-pinned planner image, and `tools_enabled = true` in the real daemon config:
+
+```toml
+[planning]
+image = "registry.example/planner@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+tools_enabled = true
+max_tool_rounds = 2
+```
+
+Use a route that supports tool rounds. The mock route replays a recorded grouped-round fixture
+with `toolCalls`; the `openai-chat` route uses native-conversation tool rounds. To enable remote
+rounds over `openai-chat`, select that route through `[ai]` or the environment and register its
+origin in `[[security.egress.destinations]]` with `purposes = ["generation"]`, a matching
+`system.allow_net` entry, and `max_classification = "restricted"`. Engaged rounds carry portal
+content and are admitted as `restricted` even when the portal listing is empty. Each round is a
+separate egress authorization and paid-budget check, and each retry gets its own permit ordinal.
+
+A destination ceiling below `restricted`, a missing destination or network entry, or an unresolved
+route journals `planning.tools.skipped` with `reason: "classification_exceeds_destination"` and
+continues on the single-call planning path, which applies its own destination and classification
+checks before sending the base prompt. A route with no tool-round replay mode skips with
+`reason: "provider_unsupported"`. Start the daemon, activate the portal, then submit a portal request:
+
+```bash
+exactl portal activate docs --config exaix.toml
+exactl request create --file request.md --agent default --portal docs
+```
+
+The first successful tool round is the first `broker.portal.tools.completed` row for the run.
+Before that row, the broker acknowledges `broker.portal.tools.allowed`; each executed call then
+writes a `dynamic_tool_call` row with `phase: "planning"` and a bounded `resultSummary`. The next
+provider round starts in the same acknowledged batch after the tool rows. Wait for or list the
+rows to identify the round:
+
+```bash
+exactl log wait --db .exa/journal.db --event broker.portal.tools.completed --timeout 30
+exactl log list --db .exa/journal.db --filter dynamic_tool_call -o json
+```
+
+The planner trace also records `planning.tools.unported` with the granted catalog tools that were
+withheld, and `planning.tools.completed` with the final `rounds`, `toolCalls`, `stopReason`,
+`promptTokens` and `completionTokens` when the loop ends. Calls that change a tool alias journal
+`tool.alias.rewritten`; calls refused by daemon confinement or by the broker journal
+`security.path_access_denied` with `tool`, `params` and `error`. When the loop ends with
+`empty_final`, the session makes one Phase 261 single call with the base prompt and returns that
+reply instead. The fallback carries no tool results, and a revoked binding, paid-cap refusal or
+access-policy refusal parks the run instead of falling back.
+
+### Planning tool skip reasons
+
+A skipped gate journals `planning.tools.skipped` with one of these reasons. Checks 1–4 run
+before `planContext`; checks 5–7 run after `buildPrompt`. `tools_enabled = false` or
+`max_tool_rounds <= 1` skips without a row. Every skip continues on the Phase 261 single-call
+path, which applies its own binding and destination checks to the base prompt.
+
+`planning.tools.skipped`, `planning.tools.unported`, `skills.match_completed` and
+`request.analyzed` are required audit rows. If the journal does not acknowledge any of them, the
+run fails with `request.failed` reason `audit_unavailable` and starts no planning attempt; other
+planning rows remain best-effort.
+
+| Reason | Gate check | Setting or action that changes it |
+| --- | --- | --- |
+| `provider_unsupported` | 2: route replay capability | Select the `mock` grouped-round route or the `openai-chat` native-conversation route. |
+| `no_portal` | 3: request portal | Add `portal: <alias>` to the request and configure a matching `[[portals]]` entry. |
+| `portal_read_denied` | 4: run binding and portal read authority | Activate the portal and obtain a live binding; allow the agent role in portal `agents_allowed` (or `"*"`) and include `read` in `operations`. A missing or revoked binding still parks the run in `planContext`. |
+| `guardrail_unported` | 5: guardrail | Remove `[guardrail]` or set `enabled = false`. An enabled guardrail keeps tool results away from the model until a guardrail port exists. |
+| `no_granted_tools` | 6: effective offer | Declare at least one ported read-only tool (`read_file`, `list_directory`, `search_files`, `search_text`) in Blueprint `permitted_tools`, or remove a matched skill's narrowing `tools` list. |
+| `classification_exceeds_destination` | 7: remote destination ceiling | Register the route origin in `[[security.egress.destinations]]` with `purposes = ["generation"]`, a matching `system.allow_net` entry, and `max_classification = "restricted"`; or use a local or mock route. |
+
+A stale or revoked portal binding is an access failure, not a context failure: the round aborts
+with `planning.tools.aborted` (`portal_binding_stale`) and the run parks with an access-denied
+escalation. A native round whose measured input exceeds the prompt budget records
+`context.budget.exceeded` and `planning.tools.aborted` (`context_budget_exceeded`), fails the run,
+and does not park or fall back. A gate skip with `no_granted_tools` continues on the single-call
+base-prompt path; a context-budget refusal is terminal.
+
+### Unported planning tools and guardrail screening
+
+Only `read_file`, `list_directory`, `search_files` and `search_text` are ported planning read
+tools in this release. The other read-only catalog tools remain in the catalog but are withheld
+and reported in `planning.tools.unported` when a grant names them. Each unavailable capability
+below names its kept caller, its release owner and the kept scenario that would demonstrate it:
+
+| Capability | Kept caller | Owner or disposition | Demonstrating scenario |
+| --- | --- | --- | --- |
+| `query_relationships` | `ToolRegistry.queryRelationshipsTool` | Unported; Phase 278 release disposition | `tools-relationship-query`, `portal-knowledge-strategies` |
+| `find_dependents` | `ToolRegistry.whoDependsOnTool` | Unported; Phase 278 release disposition | `tools-relationship-query` |
+| `query_symbols` | `ToolRegistry.querySymbolsTool` | Unported; Phase 278 release disposition | `portal-knowledge-adaptive-tools`, `tools-portal-symbols` |
+| `get_module_dependencies` | `ToolRegistry.getModuleDependenciesTool` | Unported; Phase 278 release disposition | No kept planning scenario; a cached-graph scenario is needed |
+| `guardrail_unported` skip | `PlanningToolLoop` guardrail runner | Unported; Phase 278 release disposition; an enabled guardrail skips before any tool result reaches the model | `guardrail-block-violation` (provider-live and Team; not passing) |
+
+`git_info` is reserved for broker Git reads in Phase 265, and `search_memory` is reserved for
+Phase 271. The text ReAct execution loop is also Phase 265 work, not a planning-tool path.
+
+### Provider capabilities for tool rounds
+
+Planning tool rounds replay in one of two provider modes:
+
+- **Grouped rounds** (the mock route): the next request carries `priorRound` with the whole
+  latest completed round, its assistant message and every tool result entry.
+- **Native conversation** (the `openai-chat` route): the next request carries `nativeConversation`
+  with the immutable `initialPrompt`, the completed rounds or turns as assistant and tool message
+  pairs, and a `roundInstruction` for the explore, continue or final round. The prompt itself
+  stays frozen across rounds. A mismatched initial prompt, a blank or repeated replayed call id,
+  and a snapshot that carries both rounds and legacy turns are refused before any send.
+
+The `openai-chat` projection sends the offered tool definitions, `tool_choice` (`auto` or `none`),
+`parallel_tool_calls: false` when parallel calls are disabled, and the replay messages. The
+`deepseek` profile omits `parallel_tool_calls`. An `openai` profile with tools, or a reasoning
+model with tools, sends `reasoning_effort: "none"`.
+
+The gate, the native-round preflight and the sending broker use the provider route selected for
+the daemon at boot: `EXA_LLM_PROVIDER` overrides `[ai] provider` and `EXA_LLM_MODEL` overrides
+the selected model. Gate check 2, gate check 7 and `preflightNativeRound` resolve that selected
+route, so an `openai-chat` selection over a config whose `[ai] provider` is `mock` runs native
+rounds, and a model override is the model named in `context.budget.exceeded`.
+
+The recorded DeepSeek first-round request body:
+
+```json
+{
+  "model": "deepseek-chat",
+  "messages": [
+    {
+      "role": "user",
+      "content": "Plan alpha."
+    }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "read_file",
+        "description": "Return the full text content of a file at the given path. Use when you need to read or analyze file contents; for searching within files use search_text; for finding files by pattern use search_files. Returns file text as a string in data.content.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Path to the file to read"
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "list_directory",
+        "description": "List files and directories at the given path. Use when you need to explore a directory or verify a file exists; for pattern-matching files use search_files. Returns data.entries as an array of { name, isDirectory } objects.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Path to the directory to list (optional, defaults to the workspace root)"
+            }
+          },
+          "required": []
+        }
+      }
+    }
+  ],
+  "tool_choice": "auto"
+}
+```
+
+The recorded OpenAI first-round request body with parallel calls disabled:
+
+```json
+{
+  "model": "gpt-5.2-pro",
+  "messages": [
+    {
+      "role": "user",
+      "content": "Plan alpha."
+    }
+  ],
+  "reasoning_effort": "none",
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "read_file",
+        "description": "Return the full text content of a file at the given path. Use when you need to read or analyze file contents; for searching within files use search_text; for finding files by pattern use search_files. Returns file text as a string in data.content.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Path to the file to read"
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "list_directory",
+        "description": "List files and directories at the given path. Use when you need to explore a directory or verify a file exists; for pattern-matching files use search_files. Returns data.entries as an array of { name, isDirectory } objects.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Path to the directory to list (optional, defaults to the workspace root)"
+            }
+          },
+          "required": []
+        }
+      }
+    }
+  ],
+  "tool_choice": "auto",
+  "parallel_tool_calls": false
+}
+```
+
+Before a native-conversation round is sent, the daemon measures its input with the compatible
+input measurement and the run's prompt budget. A round over budget is refused before any send.
+The trace records `context.budget.exceeded` and `planning.tools.aborted` with
+`error: "context_budget_exceeded"`, and the run fails with `context_budget_exceeded` without a
+paid-budget escalation.
+
+## Planning read tools
+
+Planning rounds offer four read-only tools over the request portal: `read_file`,
+`list_directory`, `search_files` and `search_text`.
+
+- `read_file` takes `path` and returns `data.content` as text. Invalid UTF-8 bytes become U+FFFD.
+- `list_directory` takes an optional `path` (the portal root by default) and returns `data.entries` sorted by name as `{ "name", "isDirectory" }` objects.
+- `search_files` takes `pattern` and an optional `path` (the portal root by default). It returns
+  `data.files` with the matching regular files as portal-relative paths in sorted order. The glob
+  dialect supports `*`, `?`, `[...]`, `**` and one level of `{a,b}` alternatives. Extended globs
+  (`@(`, `!(`, `+(`, `*(`, `?(`, `)`) and nested braces are refused with `unsupported glob syntax`.
+  One walk visits at most 20,000 entries and descends at most 32 directories. A result that exceeds
+  `tools.max_round_replay_bytes` or the broker result cap is truncated to fit.
+- `search_text` takes `pattern` and `path`, plus an optional `case_sensitive` flag (default
+  `true`). The pattern is Go RE2; an invalid pattern is refused with `invalid search pattern`.
+  Directories in `tools.grep_search.exclude_dirs` are skipped, a file that contains a NUL byte is
+  skipped, and each file scan reads at most 8 MiB. The result is a JSON array of
+  `{ "file", "line", "content" }` objects in sorted file and line order, up to
+  `tools.grep_search.max_results` matches and the broker result cap. The `file` is portal-relative
+  and the content is trimmed. A search call has the five second call deadline and returns
+  `deadline_exceeded` when it expires.
+
+Paths are relative to the portal root. A path may start with `@<alias>/` for the request portal; the prefix is removed before the broker runs the call. Another alias, an absolute path and a `..` segment are refused before any broker read with `Access denied: path is outside the request portal`. An absolute search pattern or a `..` path segment is refused with `Access denied: path is outside allowed roots`.
+
+A search result uses portal-relative paths so the next round can pass a returned path back to
+`read_file`:
+
+```json
+{"files":["node_modules/pkg/ignored.ts","src/alpha.ts","src/nested/gamma.ts"]}
+```
+
+```json
+[{"file":"docs/readme.md","line":2,"content":"alpha beta"}]
+```
+
+A search refusal returns `{ "success": false, "error": "..." }`:
+
+```json
+{"success":false,"error":"invalid search pattern"}
+```
+
+The broker runs each call under the run-bound grant and one activation lease. It refuses symlinks, special files, hard links, mount crossings and invalid paths with `Access denied: path is outside allowed roots`. A missing entry returns `File: <path> not found` or `Directory: <path> not found`. Each result is capped to the configured result byte limit, and a call over its five second deadline returns `deadline_exceeded`.
+
+A mock round can request a file and a directory:
+
+```json
+{"id":"read_alpha","tool":"read_file","params":{"path":"src/alpha.ts"},"result":{"success":true,"data":{"content":"export const alpha = 1;\nexport const beta = 2;\n"}}}
+{"id":"list_src","tool":"list_directory","params":{"path":"src"},"result":{"success":true,"data":{"entries":[{"name":"alpha.ts","isDirectory":false},{"name":"nested","isDirectory":true}]}}}
+```
+
+A refused call returns `{ "success": false, "error": "..." }`:
+
+```json
+{"id":"bad_path","tool":"read_file","params":{"path":"../outside.txt"},"result":{"success":false,"error":"Access denied: path is outside the request portal"}}
+```
 
 ## Skipped gates and refusals
 
@@ -119,6 +514,12 @@ assessment and enrichment. It makes no second provider call and writes no second
 `request.quality_assessed` or `request.quality.enriched` row. A stored assessment that does not
 decode refuses the detection, and the daemon logs `run.refused` with `run_publish_failed`.
 
-With the gate disabled, intake writes no quality-gate rows. The analysis and planning-tool skip rows are `request.analysis.skipped` and `planning.tools.skipped`.
+With the gate disabled, intake writes no quality-gate rows. The planning-tool skip row is `planning.tools.skipped`; request analysis runs before planning and journals `request.analyzed` unless `[request_analysis] enabled = false`.
+
+`exactl log list` prints a table row for each journal entry and replaces every control character
+(Unicode category Cc) and format character (category Cf) in a rendered value with a space. For
+example, a target value `a\u202eb\u2066c` with U+202E RIGHT-TO-LEFT OVERRIDE and U+2066
+LEFT-TO-RIGHT ISOLATE prints as `a b c`. The table omits the payload; `-o json` preserves the
+original valid strings for both the target and payload.
 
 Common refusal reasons: `flow_unsupported`, `request_empty`, `request_too_large`, `frontmatter_invalid`, `missing_trace_id`, `portal_binding_missing`, `symlink_refused`, `duplicate_ingress`, `planning_unavailable`, `plan_image_invalid`, `plan_validation_failed`, `prompt_budget_exceeded`, `skill_load_failed`, `portal_binding_stale`, `backend_unqualified`, `budget_exceeded`, `classification_exceeds_destination`.

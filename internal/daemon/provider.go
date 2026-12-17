@@ -38,6 +38,7 @@ const (
 	initialPermitOrdinal        = 1
 	singleRowAckCount           = 1
 	doubleRowAckCount           = 2
+	roundStartExtraRows         = 2
 	httpStatusOKMin             = 200
 	httpStatusRedirectMin       = 300
 	httpStatusClientErrorMin    = 400
@@ -95,9 +96,18 @@ func (e *ProviderSendError) Error() string {
 	return string(e.Reason)
 }
 
+// ProviderRoundHTTPResult carries the numeric status, parsed tool round, and bounded retry metadata.
+type ProviderRoundHTTPResult struct {
+	StatusCode int
+	Result     l0.CompatibleChatToolRoundResult
+	RetryAfter time.Duration
+	Stage      ProviderSendStage
+}
+
 // ProviderSender executes one broker-authorized HTTP send.
 type ProviderSender interface {
 	Send(ctx context.Context, permit broker.EgressPermit) (ProviderHTTPResult, error)
+	SendRound(ctx context.Context, permit broker.EgressPermit) (ProviderRoundHTTPResult, error)
 }
 
 // AdmittedCompletion binds one provider completion request to an admitted attempt.
@@ -110,28 +120,45 @@ type AdmittedCompletion struct {
 	CallSite       *attempt.CallSite
 	Task           string
 	Classification leaf.DataClassification
+	MaxTokens      *int64
+	Temperature    *float64
 }
 
 // ProviderConfig supplies the trusted configuration and dependencies of a provider broker.
 type ProviderConfig struct {
 	Config           schemas.Config
 	ConfigGeneration string
-	Sender           ProviderSender
-	Journal          Journal
-	Clock            func() time.Time
-	Wait             func(ctx context.Context, delay time.Duration) error
-	Jitter           func() float64
-	NewID            func() (string, error)
-	Logger           *slog.Logger
+	// CurrentGeneration returns the active config generation for egress rows. Nil uses ConfigGeneration.
+	CurrentGeneration func() string
+	Sender            ProviderSender
+	Journal           Journal
+	Clock             func() time.Time
+	Wait              func(ctx context.Context, delay time.Duration) error
+	Jitter            func() float64
+	NewID             func() (string, error)
+	Logger            *slog.Logger
 	// Tokenizer counts o200k_base input tokens. Nil measures every call with l0.EstimateTokens.
 	Tokenizer l0.Tokenizer
 	// Usage reads the journaled paid ledger. A capped paid call without it is refused audit_unavailable.
 	Usage UsageReader
 }
 
-// ProviderBroker authorizes, journals, and executes bounded provider completions.
+// AdmittedRound binds one planning tool round to an admitted attempt and its pending journal rows.
+type AdmittedRound struct {
+	AttemptID      string
+	TraceID        string
+	Mode           attempt.WorkerMode
+	Task           string
+	Classification leaf.DataClassification
+	CallSite       *attempt.CallSite
+	PendingInputs  []l1.JournalInput
+	Request        l0.ProviderRoundRequest
+}
+
+// ProviderBroker authorizes, journals, and executes bounded provider completions and tool rounds.
 type ProviderBroker interface {
 	Complete(ctx context.Context, call AdmittedCompletion) (attempt.ProviderCompletion, error)
+	CompleteRound(ctx context.Context, call AdmittedRound) (l0.ProviderRoundResponse, error)
 }
 
 type egressAuditPayload struct {
@@ -213,6 +240,270 @@ type providerDispatch struct {
 	route       l0.CompatibleRoute
 	startedAt   time.Time
 	reservation *providerReservation
+}
+
+// CompleteRound authorizes and executes one admitted remote planning tool round.
+func (b *providerBroker) CompleteRound(
+	ctx context.Context, call AdmittedRound,
+) (l0.ProviderRoundResponse, error) {
+	ctx, cancel := context.WithTimeout(ctx, attempt.MaxAttemptTimeout)
+	defer cancel()
+	if ctx.Err() != nil {
+		return l0.ProviderRoundResponse{}, providerReasonErr(leaf.ProviderCancelled)
+	}
+	if call.AttemptID == "" || call.TraceID == "" {
+		return l0.ProviderRoundResponse{}, providerReasonErr(leaf.ProviderScopeDenied)
+	}
+	completion := roundCompletion(call)
+	plan, allowed := b.authorizeRoundOrdinal(call, initialPermitOrdinal)
+	if !allowed {
+		return l0.ProviderRoundResponse{}, b.recordDenial(ctx, completion, plan.denied, plan.reason)
+	}
+	if ctx.Err() != nil {
+		return l0.ProviderRoundResponse{}, providerReasonErr(leaf.ProviderCancelled)
+	}
+	return b.dispatchAdmittedRound(ctx, call, completion, plan)
+}
+
+func roundCompletion(call AdmittedRound) AdmittedCompletion {
+	task := call.Task
+	if task == "" {
+		task = AttemptTaskComplete
+	}
+	classification := call.Classification
+	if classification == "" {
+		classification = leaf.DataClassificationInternal
+	}
+	return AdmittedCompletion{
+		AttemptID: call.AttemptID, TraceID: call.TraceID, Mode: call.Mode,
+		Prompt: call.Request.Prompt, CallSite: call.CallSite, Task: task, Classification: classification,
+	}
+}
+
+func (b *providerBroker) activeConfigGeneration() string {
+	if b.cfg.CurrentGeneration != nil {
+		if generation := b.cfg.CurrentGeneration(); generation != "" {
+			return generation
+		}
+	}
+	return b.cfg.ConfigGeneration
+}
+
+func (b *providerBroker) authorizeRoundOrdinal(call AdmittedRound, ordinal int) (ordinalOnePlan, bool) {
+	denied := egressAuditPayload{
+		AttemptID: call.AttemptID, ConfigGeneration: b.activeConfigGeneration(),
+		Purpose: leaf.EgressPurposeGeneration,
+	}
+	task := call.Task
+	if task == "" {
+		task = AttemptTaskComplete
+	}
+	classification := call.Classification
+	if classification == "" {
+		classification = leaf.DataClassificationInternal
+	}
+	if call.Mode != attempt.WorkerModeSandboxed || !validAdmittedPrompt(task, call.Request.Prompt) ||
+		(classification != leaf.DataClassificationInternal && classification != leaf.DataClassificationRestricted) {
+		return ordinalOnePlan{denied: denied, reason: leaf.ProviderScopeDenied}, false
+	}
+	denied.Classification = classification
+	resolved, err := l0.ResolveCompatibleRoute(b.cfg.Config.AI)
+	if err != nil {
+		return ordinalOnePlan{denied: denied, reason: mapRouteError(err)}, false
+	}
+	denied.Origin = resolved.Origin
+	denied.ProviderID = resolved.ProviderID
+	denied.Model = resolved.Model
+	denied.CredentialRef = resolved.KeyEnv
+	chatReq, err := l0.BuildCompatibleChatToolRequest(resolved, call.Request)
+	if err != nil {
+		return ordinalOnePlan{denied: denied, reason: mapRoundBuildError(err)}, false
+	}
+	size := len(chatReq.Body)
+	denied.PayloadBytes = &size
+	denied.PayloadDigest = string(chatReq.SHA256)
+	denied.Ordinal = ordinal
+	var allowNet []string
+	if b.cfg.Config.System.HasAllowNet {
+		allowNet = b.cfg.Config.System.AllowNet
+	}
+	permit, decision := broker.AuthorizeEgress(
+		b.cfg.Config.Security.Egress,
+		allowNet,
+		broker.EgressRequest{
+			AttemptID:        call.AttemptID,
+			TraceID:          call.TraceID,
+			ConfigGeneration: b.activeConfigGeneration(),
+			Route:            resolved,
+			Purpose:          leaf.EgressPurposeGeneration,
+			Classification:   classification,
+			Ordinal:          ordinal,
+			Body:             chatReq.Body,
+			BodySHA256:       chatReq.SHA256,
+		},
+	)
+	denied.DestinationID = decision.DestinationID
+	if !decision.Allowed || !permit.Valid() {
+		reason := decision.Reason
+		if !reason.Valid() {
+			reason = leaf.ProviderScopeDenied
+		}
+		return ordinalOnePlan{denied: denied, reason: reason}, false
+	}
+	return ordinalOnePlan{permit: permit, route: resolved}, true
+}
+
+func mapRoundBuildError(err error) leaf.ProviderReason {
+	switch {
+	case errors.Is(err, l0.ErrCompatibleProfileUnsupported):
+		return leaf.ProviderProfileUnsupported
+	case errors.Is(err, l0.ErrCompatiblePromptInvalid), errors.Is(err, l0.ErrCompatibleRequestInvalid):
+		return leaf.ProviderScopeDenied
+	default:
+		return mapBuildError(err)
+	}
+}
+
+func (b *providerBroker) dispatchAdmittedRound(
+	ctx context.Context, call AdmittedRound, completion AdmittedCompletion, plan ordinalOnePlan,
+) (l0.ProviderRoundResponse, error) {
+	target := admissionTarget{provider: plan.route.ProviderID, model: plan.route.Model, profile: plan.route.Profile}
+	if err := b.checkCallLimit(ctx, completion, target); err != nil {
+		return l0.ProviderRoundResponse{}, err
+	}
+	measure := b.measureRemoteInput(plan.route.Model, call.Request.Prompt, plan.permit.Body())
+	b.logInputMeasure(ctx, completion, plan.route.ProviderID, plan.route.Model, measure)
+	reservation, err := b.admit(ctx, completion, target, measure.Tokens, plan.route.MaxCompletionTokens)
+	if err != nil {
+		return l0.ProviderRoundResponse{}, err
+	}
+	defer reservation.release()
+	run := providerDispatch{route: plan.route, startedAt: b.cfg.Clock().UTC(), reservation: reservation}
+	if err := b.commitInitialRoundPermit(ctx, call, completion, plan.permit, run); err != nil {
+		return l0.ProviderRoundResponse{}, err
+	}
+	return b.executeRoundWithRetries(ctx, call, completion, plan.permit, run)
+}
+
+func (b *providerBroker) commitInitialRoundPermit(
+	ctx context.Context, call AdmittedRound, completion AdmittedCompletion,
+	permit broker.EgressPermit, run providerDispatch,
+) error {
+	permitInput, err := b.buildPermitInput(completion, permit, run)
+	if err != nil {
+		return b.auditUnavailable(completion, EventEgressAllowed)
+	}
+	startedPayload := l0.BuildCompatibleCallStarted(run.route, call.Request.Prompt, call.TraceID)
+	startedInput, err := b.newJournalInput(call.TraceID, run.route.ProviderID, l0.CompatibleCallStarted, startedPayload)
+	if err != nil {
+		return b.auditUnavailable(completion, l0.CompatibleCallStarted)
+	}
+	inputs := make([]l1.JournalInput, 0, len(call.PendingInputs)+roundStartExtraRows)
+	inputs = append(inputs, slices.Clone(call.PendingInputs)...)
+	inputs = append(inputs, permitInput, startedInput)
+	ack, err := b.cfg.Journal.AppendInputs(ctx, inputs)
+	if err != nil || !validJournalAck(ack, len(inputs)) {
+		return b.auditUnavailable(completion, EventEgressAllowed)
+	}
+	return nil
+}
+
+func (b *providerBroker) executeRoundWithRetries(
+	ctx context.Context, call AdmittedRound, completion AdmittedCompletion,
+	permit broker.EgressPermit, run providerDispatch,
+) (l0.ProviderRoundResponse, error) {
+	settings := resolveProviderRetrySettings(b.cfg.Config)
+	current := permit
+	for ordinal := initialPermitOrdinal; ; ordinal++ {
+		if ordinal > initialPermitOrdinal {
+			nextPermit, err := b.prepareRoundRetryOrdinal(ctx, call, completion, current, run, ordinal)
+			if err != nil {
+				return l0.ProviderRoundResponse{}, err
+			}
+			current = nextPermit
+		}
+		if ctx.Err() != nil {
+			return l0.ProviderRoundResponse{}, b.recordTerminalFailure(
+				ctx, completion, current, run, leaf.ProviderCancelled,
+			)
+		}
+		sendCtx, sendCancel := context.WithTimeout(ctx, settings.requestTimeout)
+		httpRes, sendErr := b.cfg.Sender.SendRound(sendCtx, current)
+		sendCancel()
+		retryAfter, cause, retryable := retryableRoundSendFailure(httpRes, sendErr)
+		if retryable && ordinal < settings.maxAttempts && ctx.Err() == nil {
+			retry := retryStep{delay: settings.nextDelay(ordinal, b.cfg.Jitter(), retryAfter), cause: cause}
+			if err := b.waitBeforeRetry(ctx, completion, current, run, retry); err != nil {
+				return l0.ProviderRoundResponse{}, err
+			}
+			continue
+		}
+		return b.finishRoundSend(ctx, completion, current, run, httpRes, sendErr)
+	}
+}
+
+func (b *providerBroker) prepareRoundRetryOrdinal(
+	ctx context.Context, call AdmittedRound, completion AdmittedCompletion,
+	current broker.EgressPermit, run providerDispatch, ordinal int,
+) (broker.EgressPermit, error) {
+	if ctx.Err() != nil {
+		return broker.EgressPermit{}, b.recordTerminalFailure(
+			ctx, completion, current, run, leaf.ProviderCancelled,
+		)
+	}
+	nextPlan, ok := b.authorizeRoundOrdinal(call, ordinal)
+	if !ok {
+		return broker.EgressPermit{}, b.recordTerminalFailure(
+			ctx, completion, current, run, nextPlan.reason,
+		)
+	}
+	if err := b.commitLaterPermit(ctx, completion, nextPlan.permit, run); err != nil {
+		return broker.EgressPermit{}, err
+	}
+	return nextPlan.permit, nil
+}
+
+func (b *providerBroker) finishRoundSend(
+	ctx context.Context, completion AdmittedCompletion, permit broker.EgressPermit, run providerDispatch,
+	httpRes ProviderRoundHTTPResult, sendErr error,
+) (l0.ProviderRoundResponse, error) {
+	if sendErr != nil {
+		reason := classifySendError(ctx, sendErr)
+		_, err := b.recordDispatchFailure(ctx, completion, permit, run, reason)
+		return l0.ProviderRoundResponse{}, err
+	}
+	if statusReason, failed := classifyHTTPStatus(httpRes.StatusCode); failed {
+		_, err := b.recordDispatchFailure(ctx, completion, permit, run, statusReason)
+		return l0.ProviderRoundResponse{}, err
+	}
+	compat := l0.CompatibleChatResult{
+		Model: httpRes.Result.Model, FinishReason: httpRes.Result.FinishReason, Usage: httpRes.Result.Usage,
+	}
+	_, err := b.recordTerminalSuccess(
+		ctx, completion, permit, run, compat, attempt.ProviderCompletion{},
+	)
+	if err != nil {
+		return l0.ProviderRoundResponse{}, err
+	}
+	return providerRoundResponse(httpRes.Result), nil
+}
+
+func providerRoundResponse(result l0.CompatibleChatToolRoundResult) l0.ProviderRoundResponse {
+	content := ""
+	if result.Content != nil {
+		content = *result.Content
+	}
+	var reasoning *string
+	if result.ReasoningContent != nil {
+		value := *result.ReasoningContent
+		reasoning = &value
+	}
+	return l0.ProviderRoundResponse{
+		Model: result.Model, Content: content, FinishReason: result.FinishReason,
+		ReasoningContent: reasoning, ReasoningDetails: slices.Clone(result.ReasoningDetails),
+		RawToolCalls: slices.Clone(result.RawToolCalls), ToolCalls: slices.Clone(result.ToolCalls),
+		PromptTokens: int(result.Usage.PromptTokens), CompletionTokens: int(result.Usage.CompletionTokens),
+	}
 }
 
 func (b *providerBroker) Complete(
@@ -301,7 +592,7 @@ func (b *providerBroker) authorizeOrdinalOne(call AdmittedCompletion) (ordinalOn
 func (b *providerBroker) authorizeOrdinal(call AdmittedCompletion, ordinal int) (ordinalOnePlan, bool) {
 	denied := egressAuditPayload{
 		AttemptID:        call.AttemptID,
-		ConfigGeneration: b.cfg.ConfigGeneration,
+		ConfigGeneration: b.activeConfigGeneration(),
 		Purpose:          leaf.EgressPurposeGeneration,
 	}
 	task := call.Task
@@ -321,6 +612,12 @@ func (b *providerBroker) authorizeOrdinal(call AdmittedCompletion, ordinal int) 
 	resolved, err := l0.ResolveCompatibleRoute(b.cfg.Config.AI)
 	if err != nil {
 		return ordinalOnePlan{denied: denied, reason: mapRouteError(err)}, false
+	}
+	if call.MaxTokens != nil {
+		resolved.MaxCompletionTokens = *call.MaxTokens
+	}
+	if call.Temperature != nil {
+		resolved.Temperature = schemas.Set(*call.Temperature)
 	}
 	denied.Origin = resolved.Origin
 	denied.ProviderID = resolved.ProviderID
@@ -346,7 +643,7 @@ func (b *providerBroker) authorizeOrdinal(call AdmittedCompletion, ordinal int) 
 		broker.EgressRequest{
 			AttemptID:        call.AttemptID,
 			TraceID:          call.TraceID,
-			ConfigGeneration: b.cfg.ConfigGeneration,
+			ConfigGeneration: b.activeConfigGeneration(),
 			Route:            resolved,
 			Purpose:          leaf.EgressPurposeGeneration,
 			Classification:   classification,
@@ -706,7 +1003,7 @@ func providerReasonErr(reason leaf.ProviderReason) error {
 
 func validAdmittedPrompt(task, prompt string) bool {
 	switch task {
-	case AttemptTaskPlan, AttemptTaskQualityAssessment, AttemptTaskEnrichment:
+	case AttemptTaskPlan, AttemptTaskQualityAssessment, AttemptTaskEnrichment, AttemptTaskRequestAnalysis:
 		return leaf.ValidPlanningPrompt(prompt)
 	default:
 		return leaf.ValidCompletionPrompt(prompt)
@@ -715,7 +1012,7 @@ func validAdmittedPrompt(task, prompt string) bool {
 
 func buildAdmittedRequest(task string, route l0.CompatibleRoute, prompt string) (l0.CompatibleChatRequest, error) {
 	switch task {
-	case AttemptTaskPlan, AttemptTaskQualityAssessment, AttemptTaskEnrichment:
+	case AttemptTaskPlan, AttemptTaskQualityAssessment, AttemptTaskEnrichment, AttemptTaskRequestAnalysis:
 		return l0.BuildCompatiblePlanningRequest(route, prompt)
 	default:
 		return l0.BuildCompatibleChatRequest(route, prompt)
