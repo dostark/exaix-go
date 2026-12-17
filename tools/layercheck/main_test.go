@@ -965,3 +965,118 @@ func TestBrokerReadtoolsIsPureService(t *testing.T) {
 		}
 	}
 }
+
+func verifiedFixtureModule(t *testing.T, files map[string]string) module {
+	t.Helper()
+	root := t.TempDir()
+	all := map[string]string{"go.mod": "module " + testModulePath + "\n\ngo 1.27\n"}
+	maps.Copy(all, files)
+	writeFixtureFiles(t, root, all)
+	return module{root: root, path: testModulePath}
+}
+
+func assertVerifiedPasses(t *testing.T, files map[string]string) {
+	t.Helper()
+	mod := verifiedFixtureModule(t, files)
+	for _, target := range targets() {
+		if items := moduleDiagnostics(mod, target); len(items) != 0 {
+			t.Errorf("%s/%s: unexpected diagnostics %v", target.goos, target.goarch, items)
+		}
+	}
+}
+
+func assertVerifiedDiagnostic(t *testing.T, files map[string]string, want diagnostic) {
+	t.Helper()
+	mod := verifiedFixtureModule(t, files)
+	for _, target := range targets() {
+		if items := moduleDiagnostics(mod, target); !hasDiagnostic(items, want) {
+			t.Errorf("%s/%s: missing %v in %v", target.goos, target.goarch, want, items)
+		}
+	}
+}
+
+func TestLayercheckVerifiedBoundary(t *testing.T) {
+	const (
+		verifiedDafny = "internal/verified/reachability/dafny/reachability.dfy"
+		runtimeDafny  = "github.com/dafny-lang/DafnyRuntimeGo/v4/dafny"
+		modelFile     = "internal/verified/reachability/ReachabilityModel/ReachabilityModel.go"
+	)
+	dafnyMarker := "module ReachabilityModel {}\n"
+	t.Run("allowlisted adapters pass", func(t *testing.T) {
+		assertVerifiedPasses(t, map[string]string{
+			"internal/core/l0/reachability.go": "package l0\n\nimport (\n\t_ \"" + runtimeDafny + "\"\n\t_ \"" +
+				testModulePath + "/internal/verified/reachability/ReachabilityImpl\"\n)\n",
+			"internal/core/l0/decision.go": "package l0\n\nimport _ \"" +
+				testModulePath + "/internal/verified/decision/DecisionImpl\"\n",
+			"internal/core/l0/verified_generated_test.go": "package l0\n\nimport _ \"" +
+				testModulePath + "/internal/verified/reachability/ReachabilityModel\"\n",
+		})
+	})
+	t.Run("generated file with os stub and sibling imports passes", func(t *testing.T) {
+		assertVerifiedPasses(t, map[string]string{
+			verifiedDafny: dafnyMarker,
+			modelFile:     "package ReachabilityModel\n\nimport os \"os\"\n\nvar _ = os.Args\n",
+			"internal/verified/reachability/ReachabilityImpl/ReachabilityImpl.go": "package ReachabilityImpl\n\n" +
+				"import (\n\tos \"os\"\n\t_ \"" + runtimeDafny + "\"\n\t_ \"" + testModulePath +
+				"/internal/verified/reachability/ReachabilityModel\"\n)\n\nvar _ = os.Args\n",
+		})
+	})
+	t.Run("unlisted l0 file importing internal verified fails", func(t *testing.T) {
+		rel := "internal/core/l0/other.go"
+		assertVerifiedDiagnostic(t, map[string]string{
+			rel: "package l0\n\nimport _ \"" + testModulePath + "/internal/verified/reachability/ReachabilityModel\"\n",
+		}, diagnostic{rel, "verified-adapter", "internal/verified"})
+	})
+	t.Run("unlisted file importing Dafny runtime fails", func(t *testing.T) {
+		rel := "internal/core/l0/unlisted.go"
+		assertVerifiedDiagnostic(t, map[string]string{
+			rel: "package l0\n\nimport _ \"" + runtimeDafny + "\"\n",
+		}, diagnostic{rel, "verified-adapter", "DafnyRuntimeGo"})
+	})
+	t.Run("generated file with os.WriteFile fails verified-os", func(t *testing.T) {
+		assertVerifiedDiagnostic(t, map[string]string{
+			verifiedDafny: dafnyMarker,
+			modelFile: "package ReachabilityModel\n\nimport os \"os\"\n\nvar _ = os.Args\n\n" +
+				"func write() error { return os.WriteFile(\"x\", nil, 0o600) }\n",
+		}, diagnostic{modelFile, "verified-os", "os.WriteFile"})
+	})
+	t.Run("generated file importing net fails", func(t *testing.T) {
+		assertVerifiedDiagnostic(t, map[string]string{
+			verifiedDafny: dafnyMarker,
+			modelFile: "package ReachabilityModel\n\nimport (\n\tos \"os\"\n\t_ \"net\"\n)\n\n" +
+				"var _ = os.Args\n",
+		}, diagnostic{modelFile, "verified-host", "net"})
+	})
+	t.Run("generated file importing net/smtp fails", func(t *testing.T) {
+		assertVerifiedDiagnostic(t, map[string]string{
+			verifiedDafny: dafnyMarker,
+			modelFile: "package ReachabilityModel\n\nimport (\n\tos \"os\"\n\t_ \"net/smtp\"\n)\n\n" +
+				"var _ = os.Args\n",
+		}, diagnostic{modelFile, "verified-host", "net/smtp"})
+	})
+	t.Run("generated file importing unrelated package fails", func(t *testing.T) {
+		assertVerifiedDiagnostic(t, map[string]string{
+			verifiedDafny: dafnyMarker,
+			modelFile: "package ReachabilityModel\n\nimport (\n\tos \"os\"\n\t_ \"example.com/other\"\n)\n\n" +
+				"var _ = os.Args\n",
+		}, diagnostic{modelFile, "verified-import", "example.com/other"})
+	})
+	t.Run("import-free go file directly in internal/verified fails", func(t *testing.T) {
+		rel := "internal/verified/stray.go"
+		assertVerifiedDiagnostic(t, map[string]string{
+			rel: "package verified\n",
+		}, diagnostic{rel, "verified-unchecked", "internal/verified"})
+	})
+	t.Run("import-free go file without dafny folder fails", func(t *testing.T) {
+		rel := "internal/verified/loose/loose.go"
+		assertVerifiedDiagnostic(t, map[string]string{
+			rel: "package loose\n",
+		}, diagnostic{rel, "verified-unchecked", "dafny"})
+	})
+	t.Run("build-constrained go file directly in internal/verified fails", func(t *testing.T) {
+		rel := "internal/verified/ignored.go"
+		assertVerifiedDiagnostic(t, map[string]string{
+			rel: "//go:build ignore\n\npackage verified\n",
+		}, diagnostic{rel, "verified-unchecked", "internal/verified"})
+	})
+}

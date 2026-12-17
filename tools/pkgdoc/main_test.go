@@ -236,3 +236,14 @@ package platform
 		t.Fatalf("legitimate platform duplicate was not reported: %v", dupProblems)
 	}
 }
+
+func TestPkgdocSkipsVerified(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "internal/leaf/doc.go", goodLeaf)
+	writeFile(t, root, "internal/verified/reachability/ReachabilityModel/model.go", "package ReachabilityModel\n")
+	writeFile(t, root, "internal/verified/stray.go", "package verified\n")
+	problems, count, err := check(root)
+	if err != nil || len(problems) > 0 || count != 1 {
+		t.Fatalf("problems %v, count %d, err %v; want no problems across 1 package", problems, count, err)
+	}
+}

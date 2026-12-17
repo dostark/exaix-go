@@ -2,6 +2,8 @@ package main
 
 import (
 	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -39,5 +41,69 @@ func TestLinterConfigSerializesConcurrentRuns(t *testing.T) {
 	}
 	if !strings.Contains(string(config), "\n  allow-serial-runners: true\n") {
 		t.Fatal(".golangci.yml run section must set allow-serial-runners: true")
+	}
+}
+
+func TestVerifiedPathKeepsCorrectnessLinters(t *testing.T) {
+	_, binary, err := resolve()
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := os.ReadFile("../../.golangci.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	files := map[string]string{
+		".golangci.yml": string(config),
+		"go.mod":        "module github.com/dostark/exaix-go\n\ngo 1.27\n",
+		"internal/verified/probe/probe.go": `package probe
+
+import (
+	"fmt"
+	"net/http"
+)
+
+var _ = http.DefaultClient
+
+func gen() (int, error) { return 1, nil }
+
+func reused() (int, error) {
+	x, err := gen()
+	if err != nil {
+		return 0, err
+	}
+	x, err = gen()
+	if x > 0 {
+		return x, nil
+	}
+	return x, err
+}
+
+func misuse() {
+	fmt.Printf("%d\n", "not a number")
+}
+`,
+	}
+	for rel, content := range files {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.CommandContext(t.Context(), binary, "run", "./...")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "GOWORK=off")
+	out, runErr := cmd.CombinedOutput()
+	if runErr == nil {
+		t.Fatalf("seeded verified probe unexpectedly passed lint:\n%s", out)
+	}
+	for _, want := range []string{"(depguard)", "(ineffassign)", "SA4006", "(govet)"} {
+		if !strings.Contains(string(out), want) {
+			t.Fatalf("verified probe output missing %s:\n%s", want, out)
+		}
 	}
 }

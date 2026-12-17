@@ -13,15 +13,31 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 )
 
 const (
-	exitFailure = 1
-	goosLinux   = "linux"
+	exitFailure           = 1
+	goosLinux             = "linux"
+	verifiedRootDir       = "internal/verified"
+	dafnyRuntimeModule    = "github.com/dafny-lang/DafnyRuntimeGo/v4"
+	ruleVerifiedUnchecked = "verified-unchecked"
+	ruleVerifiedOS        = "verified-os"
+	ruleVerifiedHost      = "verified-host"
+	ruleVerifiedImport    = "verified-import"
+	ruleVerifiedAdapter   = "verified-adapter"
 )
+
+func verifiedAdapterFiles() []string {
+	return []string{
+		"internal/core/l0/reachability.go",
+		"internal/core/l0/decision.go",
+		"internal/core/l0/verified_generated_test.go",
+	}
+}
 
 type module struct {
 	root   string
@@ -253,6 +269,9 @@ func fileDiagnostics(
 	if err != nil {
 		return nil, err
 	}
+	if layout := verifiedLayoutDiagnostics(module, repoDir, repoFile); len(layout) > 0 {
+		return layout, nil
+	}
 	isWitness, policyItems, err := witnessPolicyDiagnostics(module, repoFile, path)
 	if err != nil || len(policyItems) > 0 {
 		return policyItems, err
@@ -269,8 +288,9 @@ func parseAndCheckFile(
 ) []diagnostic {
 	layerOne := isUnderPath(repoDir, "internal/core/l1")
 	_, pureService := matchPureService(repoDir)
+	verified := isUnderPath(repoDir, verifiedRootDir)
 	mode := parser.ImportsOnly
-	if layerOne || pureService || isWitness {
+	if layerOne || pureService || isWitness || verified {
 		mode = parser.ParseComments | parser.SkipObjectResolution
 	}
 	file, err := parser.ParseFile(token.NewFileSet(), path, nil, mode)
@@ -294,6 +314,9 @@ func astDiagnosticsWithWitness(
 	var items []diagnostic
 	if isWitness {
 		items = append(items, witnessHostExemptionDiagnostics(relativeFile, file)...)
+	}
+	if isUnderPath(relativeDir, verifiedRootDir) {
+		items = append(items, verifiedOSDiagnostics(relativeFile, file)...)
 	}
 	if isUnderPath(relativeDir, "internal/core/l1") {
 		return append(items, layerOneDiagnostics(relativeFile, file, isWitness)...)
@@ -338,7 +361,8 @@ func importDiagnostics(
 			})
 		}
 	}
-	return append(items, runtimeBoundaryDiagnostics(goos, relativeDir, relativeFile, importPath, isWitness)...)
+	items = append(items, runtimeBoundaryDiagnostics(goos, relativeDir, relativeFile, importPath, isWitness)...)
+	return append(items, verifiedImportDiagnostics(module, relativeDir, relativeFile, importPath)...)
 }
 
 func runtimeBoundaryDiagnostics(goos, relativeDir, relativeFile, importPath string, isWitness bool) []diagnostic {
@@ -416,6 +440,186 @@ func sqliteDriverAllowed(directory, filename string, isWitness bool) bool {
 		}
 	}
 	return !isWitness && directory == "cmd/exaix" && strings.HasSuffix(filename, "_test.go")
+}
+
+func verifiedLayoutDiagnostics(module module, relativeDir, relativeFile string) []diagnostic {
+	if relativeDir == verifiedRootDir {
+		return []diagnostic{{
+			relativeFile, ruleVerifiedUnchecked,
+			"a Go file is not allowed directly in internal/verified",
+		}}
+	}
+	if !isUnderPath(relativeDir, verifiedRootDir) {
+		return nil
+	}
+	rest := strings.TrimPrefix(relativeDir, verifiedRootDir+"/")
+	component, _, _ := strings.Cut(rest, "/")
+	if component == "" {
+		return []diagnostic{{
+			relativeFile, ruleVerifiedUnchecked,
+			"a Go file is not allowed directly in internal/verified",
+		}}
+	}
+	dafnyDir := filepath.Join(module.root, "internal", "verified", component, "dafny")
+	if info, err := os.Stat(dafnyDir); err != nil || !info.IsDir() {
+		return []diagnostic{{
+			relativeFile, ruleVerifiedUnchecked,
+			"internal/verified/" + component + " has no dafny folder",
+		}}
+	}
+	return nil
+}
+
+func verifiedImportDiagnostics(
+	module module, relativeDir, relativeFile, importPath string,
+) []diagnostic {
+	if isUnderPath(relativeDir, verifiedRootDir) {
+		if verifiedImportAllowed(module, relativeDir, importPath) {
+			return nil
+		}
+		rule := ruleVerifiedImport
+		detail := "internal/verified imports a package outside its allowed set: " + importPath
+		if isHostImport(importPath) {
+			rule = ruleVerifiedHost
+			detail = "internal/verified imports host package: " + importPath
+		}
+		return []diagnostic{{relativeFile, rule, detail}}
+	}
+	if (isVerifiedImport(module, importPath) || isDafnyRuntimeImport(importPath)) &&
+		!verifiedAdapterAllowed(relativeFile) {
+		return []diagnostic{{
+			relativeFile, ruleVerifiedAdapter,
+			"only allowlisted l0 adapters may import internal/verified or the Dafny runtime: " + importPath,
+		}}
+	}
+	return nil
+}
+
+func verifiedImportAllowed(module module, relativeDir, importPath string) bool {
+	if importPath == "os" {
+		return true
+	}
+	if isHostImport(importPath) {
+		return false
+	}
+	if isDafnyRuntimeImport(importPath) || sameVerifiedComponentImport(module, relativeDir, importPath) {
+		return true
+	}
+	return isStandardLibraryImport(importPath)
+}
+
+func sameVerifiedComponentImport(module module, relativeDir, importPath string) bool {
+	rest, ok := strings.CutPrefix(relativeDir, verifiedRootDir+"/")
+	if !ok {
+		return false
+	}
+	component, _, _ := strings.Cut(rest, "/")
+	if component == "" {
+		return false
+	}
+	return isUnderImport(importPath, module.path+"/"+verifiedRootDir+"/"+component)
+}
+
+func isStandardLibraryImport(importPath string) bool {
+	first, _, _ := strings.Cut(importPath, "/")
+	return first != "" && !strings.Contains(first, ".")
+}
+
+func isVerifiedImport(module module, importPath string) bool {
+	return isUnderImport(importPath, module.path+"/"+verifiedRootDir)
+}
+
+func isDafnyRuntimeImport(importPath string) bool {
+	return importPath == dafnyRuntimeModule || strings.HasPrefix(importPath, dafnyRuntimeModule+"/")
+}
+
+func verifiedAdapterAllowed(relativeFile string) bool {
+	return slices.Contains(verifiedAdapterFiles(), relativeFile)
+}
+
+func verifiedOSDiagnostics(relativeFile string, file *ast.File) []diagnostic {
+	aliases, items := verifiedOSAliases(relativeFile, file)
+	if len(aliases) == 0 {
+		return items
+	}
+	allowed := verifiedOSAllowedSelectors(file, aliases)
+	ast.Inspect(file, func(node ast.Node) bool {
+		selector, ok := node.(*ast.SelectorExpr)
+		if !ok || allowed[selector] {
+			return true
+		}
+		if problem := verifiedOSSelectorProblem(selector, aliases); problem != "" {
+			items = append(items, diagnostic{relativeFile, ruleVerifiedOS, problem})
+		}
+		return true
+	})
+	return items
+}
+
+func verifiedOSAliases(relativeFile string, file *ast.File) (map[string]bool, []diagnostic) {
+	aliases := map[string]bool{}
+	var items []diagnostic
+	for _, spec := range file.Imports {
+		importPath, err := strconv.Unquote(spec.Path.Value)
+		if err != nil || importPath != "os" {
+			continue
+		}
+		if spec.Name == nil {
+			aliases["os"] = true
+			continue
+		}
+		switch spec.Name.Name {
+		case ".":
+			items = append(items, diagnostic{
+				relativeFile, ruleVerifiedOS, "internal/verified uses a dot import of os",
+			})
+		case "_":
+		default:
+			aliases[spec.Name.Name] = true
+		}
+	}
+	return aliases, items
+}
+
+func verifiedOSAllowedSelectors(file *ast.File, aliases map[string]bool) map[*ast.SelectorExpr]bool {
+	allowed := map[*ast.SelectorExpr]bool{}
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			valueSpec, ok := spec.(*ast.ValueSpec)
+			if !ok || valueSpec.Type != nil || len(valueSpec.Names) != 1 ||
+				valueSpec.Names[0].Name != "_" || len(valueSpec.Values) != 1 {
+				continue
+			}
+			if selector := osArgsSelector(valueSpec.Values[0], aliases); selector != nil {
+				allowed[selector] = true
+			}
+		}
+	}
+	return allowed
+}
+
+func osArgsSelector(expr ast.Expr, aliases map[string]bool) *ast.SelectorExpr {
+	selector, ok := expr.(*ast.SelectorExpr)
+	if !ok || selector.Sel.Name != "Args" {
+		return nil
+	}
+	ident, ok := selector.X.(*ast.Ident)
+	if !ok || !aliases[ident.Name] {
+		return nil
+	}
+	return selector
+}
+
+func verifiedOSSelectorProblem(selector *ast.SelectorExpr, aliases map[string]bool) string {
+	ident, ok := selector.X.(*ast.Ident)
+	if !ok || !aliases[ident.Name] {
+		return ""
+	}
+	return "internal/verified references os." + selector.Sel.Name
 }
 
 func isUnderPath(path, prefix string) bool {

@@ -111,12 +111,19 @@ func collectSourceFile(
 		return walkErr
 	}
 	if entry.IsDir() {
-		if filePath != root && skipDirectory(entry.Name()) {
+		if shouldSkipDirectory(root, filePath, entry.Name()) {
 			return filepath.SkipDir
 		}
 		return nil
 	}
 	if !strings.HasSuffix(filePath, ".go") || strings.HasSuffix(filePath, "_test.go") {
+		return nil
+	}
+	relativeFile, err := filepath.Rel(root, filePath)
+	if err != nil {
+		return err
+	}
+	if isVerifiedPath(filepath.ToSlash(relativeFile)) {
 		return nil
 	}
 	skip, skipErr := isPlanwitnessGoFile(filePath)
@@ -127,17 +134,28 @@ func collectSourceFile(
 	if err != nil {
 		return err
 	}
-	relative, err := filepath.Rel(root, filepath.Dir(filePath))
-	if err != nil {
-		return err
-	}
-	directory := filepath.ToSlash(relative)
+	directory := filepath.ToSlash(filepath.Dir(relativeFile))
 	packages[directory] = append(packages[directory], file)
 	return nil
 }
 
+func shouldSkipDirectory(root, filePath, name string) bool {
+	if filePath == root {
+		return false
+	}
+	if skipDirectory(name) {
+		return true
+	}
+	relative, err := filepath.Rel(root, filePath)
+	return err == nil && isVerifiedPath(filepath.ToSlash(relative))
+}
+
 func skipDirectory(name string) bool {
 	return strings.HasPrefix(name, ".") || name == "testdata" || name == "vendor"
+}
+
+func isVerifiedPath(path string) bool {
+	return path == "internal/verified" || strings.HasPrefix(path, "internal/verified/")
 }
 
 func isPlanwitnessGoFile(filePath string) (bool, error) {

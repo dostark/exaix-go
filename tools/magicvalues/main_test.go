@@ -104,3 +104,37 @@ func prodValues() []string {
 		t.Fatalf("control production token count = %d, want 3", len(occurrences["repeated-prod-token"]))
 	}
 }
+
+func TestMagicvaluesSkipsVerified(t *testing.T) {
+	root := t.TempDir()
+	verifiedModel := "internal/verified/reachability/ReachabilityModel/ReachabilityModel.go"
+	writeMagicFixture(t, root, verifiedModel, `package ReachabilityModel
+
+func values() []string {
+	return []string{
+		"null", "null", "null", "null", "null",
+		"null", "null", "null", "null", "null",
+	}
+}
+`)
+	writeMagicFixture(t, root, "internal/leaf/control.go", `package leaf
+
+func values() []string {
+	return []string{"null", "null"}
+}
+`)
+	t.Chdir(root)
+	occurrences, files, err := collectVocabulary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if files != 1 {
+		t.Fatalf("scanned %d files, want 1 (control only)", files)
+	}
+	if len(occurrences["null"]) != 2 {
+		t.Fatalf("verified literal was scanned: %v", occurrences["null"])
+	}
+	if reportVocabulary(occurrences) {
+		t.Fatal("magic values reported a finding caused by a verified literal")
+	}
+}

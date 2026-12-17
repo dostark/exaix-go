@@ -1,7 +1,7 @@
 # Shared Go gates for exaix-go. The pre-commit hook and CI both call this file.
 GO ?= go
 GOFMT ?= $(shell $(GO) env GOROOT)/bin/gofmt
-GO_FILES := $(shell find . -name '*.go' -not -path './.build/*' -not -path './vendor/*')
+GO_FILES := $(shell find . -name '*.go' -not -path './.build/*' -not -path './vendor/*' -not -path './internal/verified/*')
 # WITNESS_FILES finds any root or nested Go file named *_planwitness*.go or carrying a pre-package
 # //go:build or // +build line referencing planwitness (excluding .git, .build, vendor, testdata at any depth).
 WITNESS_FILES := $(shell find . -name '*.go' -not -path '*/.git/*' -not -path '*/.build/*' -not -path '*/vendor/*' -not -path '*/testdata/*' | LC_ALL=C sort | awk ' \

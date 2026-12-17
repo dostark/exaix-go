@@ -79,6 +79,10 @@ func checkDirectory(path, name string) error {
 	if path == "." {
 		return nil
 	}
+	slashPath := filepath.ToSlash(path)
+	if slashPath == "internal/verified" || strings.HasPrefix(slashPath, "internal/verified/") {
+		return fs.SkipDir
+	}
 	if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || name == "testdata" || name == "vendor" {
 		return fs.SkipDir
 	}
