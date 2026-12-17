@@ -136,7 +136,7 @@ func TestDecisionIsConsumedOncePerJournal(t *testing.T) {
 	// An identity that encoding would rewrite never matches the stored one, so it is not accepted at all.
 	before := activityCount(t, store)
 	for _, rowID := range []string{"row-7", "row-8"} {
-		if err := consumeThroughRule(t, store, rowID, "dec-\xff"); !errors.Is(err, l1.ErrInvalidJournalInput) {
+		if err := consumeThroughRule(t, store, rowID, "dec-\xff"); !errors.Is(err, l0.ErrInvalidFactoryEventInput) {
 			t.Fatalf("an invalid UTF-8 identity returned %v", err)
 		}
 	}
