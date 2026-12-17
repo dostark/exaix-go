@@ -12,11 +12,12 @@ import (
 )
 
 const (
-	standalonePack     = "../../testdata/scenarios"
-	scenarioPassing    = "smoke-request-to-plan"
-	scenarioNeedsDrive = "smoke-requires-driver"
-	scenarioGated      = "smoke-security-gate-fail"
-	runSummaryMsg      = "scenario.run.summary"
+	standalonePack      = "../../testdata/scenarios"
+	scenarioPassing     = "smoke-request-to-plan"
+	scenarioNeedsDrive  = "smoke-requires-driver"
+	scenarioGated       = "smoke-security-gate-fail"
+	scenarioSuppression = "skill-suppression-ablation"
+	runSummaryMsg       = "scenario.run.summary"
 )
 
 // copyPack copies the standalone pack into a fresh directory and returns its files and the directory.
@@ -62,7 +63,7 @@ func decodeSummary(t *testing.T, stdout string) RunSummary {
 func writeExportManifest(t *testing.T, files map[string]string) (path string, manifest ExportManifest) {
 	t.Helper()
 	manifest = manifestFor(files)
-	for _, id := range []string{scenarioPassing, scenarioNeedsDrive, scenarioGated} {
+	for _, id := range []string{scenarioPassing, scenarioNeedsDrive, scenarioGated, scenarioSuppression} {
 		manifest.Cases = append(manifest.Cases, ExportCase{ID: id})
 	}
 	raw, err := json.Marshal(manifest)

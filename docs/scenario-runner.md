@@ -39,9 +39,10 @@ each verdict.
 | 2    | A usage error, a `--bin` without `exactl` beside it, or a malformed scenario file in the catalog         |
 
 `testdata/scenarios` is a standalone pack. `smoke-request-to-plan` passes: a daemon starts, a request becomes a
-plan and the daemon stops. `smoke-requires-driver` is `unavailable` with `requires_driver`, and
-`smoke-security-gate-fail` fails with `security_gate`. `make scenarios` runs the pack against programs built with
-a fake container runtime.
+plan and the daemon stops. `skill-suppression-ablation` passes: a daemon starts with
+`EXA_EVAL_SUPPRESS_SKILLS` set and the scenario asserts the resolved and suppressed skill ids.
+`smoke-requires-driver` is `unavailable` with `requires_driver`, and `smoke-security-gate-fail` fails with
+`security_gate`. `make scenarios` runs the pack against programs built with a fake container runtime.
 
 ## Scenario file
 
