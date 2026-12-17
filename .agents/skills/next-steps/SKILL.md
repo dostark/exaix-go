@@ -9,7 +9,7 @@ scope: dev
 title: "Next Steps"
 description: Implement a parent phase plan one Go step at a time with evidence.
 short_summary: "Implement a parent phase plan one Go step at a time with evidence."
-version: "1.4.1"
+version: "1.4.2"
 topics: ["go", "plan", "workflow", "tdd"]
 qwen_skill: next-steps
 ---
@@ -340,6 +340,12 @@ PHASE-COMPLETION GATE (ONCE, after the last step, before declaring the phase com
       Count every post-implementation gap of the phase, including the gaps that remediation
       steps closed. Record live receipt commands with the final production commit; a receipt
       from an earlier tree does not close the phase.
+      Also in the closing commit, add a `## Delivered Summary` section immediately after the
+      planning-time `## Executive Summary`. Write a concise plain-English summary for a reader
+      who did not follow the steps: the user-visible capabilities the phase delivered,
+      authority and security boundaries, verification actually performed, and intentional
+      non-goals or recorded divergences. Keep it in short bullets and omit file-by-file or
+      step-by-step detail. Do not replace the planning-time Executive Summary.
   G8. Delegated review report: run [go-review-code](../go-review-code/SKILL.md) in the same
       post-implementation review pass as [review-phase-code](../review-phase-code/SKILL.md)
       (before starting gap remediation) so plan gaps and Go quality findings close in one cycle.
@@ -371,6 +377,8 @@ Do / Don't
   before closing; record the command and commit.
 - ❌ Treat a skipped env-gated test or an unavailable/excluded scenario as a pass.
 - ✅ Bump BOTH the frontmatter status and the prose header in the closing commit (G7).
+- ✅ Add the plain-English `## Delivered Summary` after `## Executive Summary` in the
+  closing commit (G7).
 - ❌ Implement source before the failing test.
 - ❌ Batch multiple steps into one commit.
 - ❌ Commit without checking `git branch --show-current`, or commit on `main`.
