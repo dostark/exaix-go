@@ -145,6 +145,12 @@ security or authorization rule, or decision logic that other components trust.
   `--allow-warnings`, then `dafny audit`. `dafny audit` exits 0 even when it reports a finding,
   so read its report. Stop on any warning or audit finding: a model has no approved finding. Do
   not use `expect`.
+- Adapter rule: Go adapters convert every string for Dafny through one helper that refuses
+  invalid UTF-8 with `invalidInput("<field>: invalid UTF-8")` before `UnicodeSeqOfUtf8Bytes`.
+  Convert back with `VerbatimString(false)` and use comma-ok type assertions.
+- Return idiom: Dafny implementations assign the result to the return variable (`r := ...`)
+  instead of ending with `return ...`. Contract methods are total with `<M>Pre = true` and
+  return typed result datatypes, so generated Go keeps `govet` clear.
 
 ### 6. Price the requirements
 

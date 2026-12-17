@@ -261,6 +261,12 @@ Refine the goal into a formal planning document in the private parent planning t
   and replay the independent traces through both generated Go and the adapter.
   Prefer a total public method with a typed refusal. For a partial method require a proved
   domain check before any call. List the adapter's allowed operations and conversions.
+  Adapter rule: every string converted for Dafny goes through one helper that refuses invalid
+  UTF-8 with `invalidInput("<field>: invalid UTF-8")` before `UnicodeSeqOfUtf8Bytes`; conversion
+  back uses `VerbatimString(false)` and comma-ok type assertions.
+  Return idiom: Dafny implementations assign `r := ...` instead of ending with `return ...`;
+  contract methods are total with `<M>Pre = true` and return typed result datatypes so generated
+  Go keeps `govet` clear.
   Test each required action and invalid inputs. Treat a changed live contract and its
   refinement as one verified implementation change.
   Also stop when a criterion of this phase depends on a `PENDING USER DECISION`.

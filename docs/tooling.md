@@ -782,6 +782,35 @@ pinned `goimports`. The pre-commit hook runs `make verify` when a staged path is
 `internal/verified/` or is `internal/core/l0/reachability.go` or `internal/core/l0/decision.go`.
 The [verify workflow](../.github/workflows/verify.yml) repeats the check in CI.
 
+`make verify` uses these Make variables:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DAFNY` | empty | Path to the pinned Dafny 4.11.0 binary; an empty value fails with `Set DAFNY to the pinned Dafny 4.11.0 binary.` |
+| `DOTNET` | `dotnet` | .NET 8 SDK command that builds `FormalGateFacts.dll`. |
+| `FORMALGATE_PLUGIN_DIR` | `.build/formalgate-plugin` | Output folder of the fact extractor plugin. |
+| `VERIFY_TOOLS_DIR` | `$(CURDIR)/.build/bin` | Folder that holds the pinned `goimports` built from the `go.mod` tool block. |
+| `VERIFY_RESOURCE_LIMIT` | `2000000` | Dafny resource limit passed to every component check. |
+
+Before it runs dotnet or Dafny, `make verify` checks the layout of `internal/verified/`. The allowed
+entries are a component folder `<comp>/` that holds `dafny/`, `<comp>.lock.json`, and
+`<comp>.approved.json`, each with a matching `<comp>/`; any other entry fails. With no component it
+prints `make verify: no components` and exits 0. A component without its lock file fails before the
+toolchain starts. Otherwise it builds the plugin and pinned `goimports`, then runs one
+`formalgate check` per component with `-lock internal/verified/<comp>.lock.json`, the optional
+`-approved internal/verified/<comp>.approved.json`, `-go-module-name
+github.com/dostark/exaix-go/internal/verified/<comp>` and `-resource-limit
+$(VERIFY_RESOURCE_LIMIT)`.
+
+The lock and approved list sit outside the component folder because the `generated` rule compares
+every file beside `dafny/` with a fresh translation. The pre-commit hook runs `make verify` for any
+staged path under `internal/verified/` or for `internal/core/l0/reachability.go` or
+`internal/core/l0/decision.go`, including when the `make check` stamp matches. A missing `DAFNY`
+fails that hook. The [verify workflow](../.github/workflows/verify.yml) runs the same target on
+`push` and `pull_request` for changes to `internal/verified/**`, the two Layer 0 adapters,
+`tools/formalgate/**`, `Makefile`, `go.mod`, `go.sum` and the workflow file. It installs .NET 8,
+verifies the archive SHA-256 below and uses the unpacked `dafny` binary.
+
 The pinned Dafny 4.11.0 Linux x86_64 archive is `dafny-4.11.0-x64-ubuntu-22.04.zip` with SHA-256
 `a46a9ff7cdd720f7955854c78e95df13f4cfe6b80691b05f8654fe19e8267179`. Download and verify it with:
 
@@ -905,6 +934,32 @@ the `structure` rule with Dafny's message. The `check` command applies these rul
 module's file to their digests. A folder, version, `allow` or structure problem, such as a
 missing model, a misnamed module or file, or a refined contract module, stops the check before
 the other rules.
+
+### Verified components and adapters
+
+`internal/verified/<comp>/` holds the Dafny sources under `dafny/` and the generated Go beside them
+(`<Comp>Model/`, `<Comp>Impl/`, `<comp>-go.dtr`). The lock at `internal/verified/<comp>.lock.json`
+and optional approved list at `internal/verified/<comp>.approved.json` sit outside the folder. The
+only allowed imports of `internal/verified/...` and `github.com/dafny-lang/DafnyRuntimeGo/v4/...`
+are `internal/core/l0/reachability.go`, `internal/core/l0/decision.go` and the test
+`internal/core/l0/verified_generated_test.go`. Adapters convert strings to Dafny only through one
+helper, `dafnyText`, which refuses invalid UTF-8 with `invalidInput("<field>: invalid UTF-8")`
+before `UnicodeSeqOfUtf8Bytes`; conversion back uses `VerbatimString(false)` and comma-ok type
+assertions. Dafny implementations use the `r := ...` return assignment idiom and total contract
+methods with `<M>Pre = true` returning typed result datatypes, so generated Go keeps `govet` clear.
+
+`tools/layercheck` adds `verified-unchecked` for a Go file directly in `internal/verified/` or in a
+component without `dafny/` (including excluded build tags), `verified-os` that permits only
+`var _ = os.Args` in `internal/verified/`, `verified-host` for host imports, `verified-import` for
+any other import outside the standard library, Dafny runtime and same component, and
+`verified-adapter` for an unlisted importer of the runtime or verified packages. `tools/magicvalues`
+and `tools/pkgdoc` skip `internal/verified/`, and `Makefile` `GO_FILES` excludes it. `.golangci.yml`
+keeps `govet`, `staticcheck` `SA*`, `gosec`, `ineffassign`, `depguard` and `http-egress` active on
+`internal/verified/` with zero exemptions. Its path-scoped exclusions apply only to `godoclint`,
+`revive`, `gocritic`, `modernize`, `lll`, `gochecknoglobals`, `godot`, `goconst`, `mnd`, `gocognit`,
+`errcheck`, `forcetypeassert`, `unused` on the `dummy` field and `staticcheck` `ST*`/`QF*`; the
+formatters skip the generated tree. Never add a `// Code generated ... DO NOT EDIT.` header:
+`generated: lax` would disable linters and the byte comparison forbids edits.
 
 ### Calling generated code
 
@@ -1087,6 +1142,7 @@ make pkgdoc       # check the purpose and boundary of every package comment
 make witness      # check root-module *_planwitness_test.go files under -tags planwitness
 make scenarios    # run the standalone scenario pack end to end
 make formalgate DAFNY=<path> # run the formal-layer gate fixtures with real Dafny
+make verify DAFNY=<path> # check every internal/verified component with pinned Dafny and goimports
 ```
 
 ### Witness gate

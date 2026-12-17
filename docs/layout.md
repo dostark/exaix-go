@@ -8,6 +8,7 @@ The reserved trees are:
 | `internal/schemas`     | Imports only `internal/leaf`, the standard library, `github.com/goccy/go-yaml` and `github.com/pelletier/go-toml/v2`. |
 | `internal/core/l0`     | May import lower internal packages except `internal/core/l1` and `internal/platform`, and `golang.org/x/text/unicode/norm`. Imports no `os`, `net`, `os/exec` or `syscall`. |
 | `internal/core/l1`     | May use the lower layers. It reads platform state only through interfaces that it declares. It imports no host package and reads no wall clock. |
+| `internal/verified/<component>` | Generated Go of one verified component and its `dafny/` folder. Imports only non-I/O standard library packages, `github.com/dafny-lang/DafnyRuntimeGo/v4/...` and sibling packages of the same component; only the allowlisted Layer 0 adapters import it. |
 | `internal/attempt`     | Pure attempt qualification policy and validation. Imports only non-host standard library packages, `internal/leaf`, and `internal/core/l1`; no `internal/platform`, host packages, or wall clock. |
 | `internal/broker`      | Pure portal and egress authorization. Imports only non-host standard library packages, `internal/leaf`, `internal/schemas`, `internal/core/l0`, `internal/core/l1` and itself. Reads no wall clock. |
 | `internal/daemon`      | Foreground daemon lifecycle state machine, provider broker and attempt coordinator. Imports only non-host standard library packages, `internal/leaf`, `internal/schemas`, `internal/core/l0`, `internal/core/l1`, `internal/attempt` and `internal/broker`; no `internal/platform`, host packages, or wall clock. |
@@ -64,6 +65,21 @@ organized by file, one file per domain.
   `golang.org/x/text/unicode/norm`. [Dependencies](dependencies.md) records the decision.
 - **Service interfaces do not live here.** An interface appears in the package of its first
   consumer. [The Layer 0 inventory](../port/inventory/core-l0.json) lists each moved export with its target stage.
+
+## Verified Layer 0 components
+
+`internal/verified/<component>/` holds the Dafny model, contracts and implementation under `dafny/`
+and their generated Go packages beside it (`<Component>Model/`, `<Component>Impl/`) plus the
+`<component>-go.dtr` record. The lock `internal/verified/<component>.lock.json` and optional
+approved list `internal/verified/<component>.approved.json` sit outside the component folder.
+`internal/verified/` holds only component folders with `dafny/` and those lock and approved files.
+
+Only `internal/core/l0/reachability.go`, `internal/core/l0/decision.go` and
+`internal/core/l0/verified_generated_test.go` may import `internal/verified/...` or
+`github.com/dafny-lang/DafnyRuntimeGo/v4/...`. Those adapters keep the public Layer 0 signatures,
+convert strings through a UTF-8-checking helper and use comma-ok type assertions. Generated Go
+imports only the standard library, the Dafny runtime and sibling packages of its component; it
+never imports host packages and its only `os` reference is `var _ = os.Args`.
 
 ## The core Layer 1 package
 
@@ -347,8 +363,16 @@ It evaluates the four supported target contexts: `linux/amd64`, `linux/arm64`,
 
 Each diagnostic names the file, the rule and the offending import. The rules are `leaf`,
 `schemas`, `l0-layer`, `l0-io`, `l0-platform`, `l1-host`, `l1-clock`, `l1-exemption`, `cgo`,
-`sqlite-driver`, `http-egress`, `dbus-keychain`, `tokenizer-module`, `planwitness-form`,
+`sqlite-driver`, `http-egress`, `dbus-keychain`, `tokenizer-module`, `verified-unchecked`,
+`verified-os`, `verified-host`, `verified-import`, `verified-adapter`, `planwitness-form`,
 `planwitness-constraint`, `planwitness-module`, `planwitness-exemption`, `parse` and `walk`.
+
+Verified-component rules:
+
+- `verified-unchecked` rejects a Go file directly in `internal/verified/` or in a component folder without a `dafny/` folder, including a file excluded by a build constraint.
+- `verified-os` allows only the `var _ = os.Args` reference to package `os` in `internal/verified/`; every other selector fails.
+- `verified-host` and `verified-import` reject a host or other disallowed import from `internal/verified/`.
+- `verified-adapter` rejects an import of `internal/verified/...` or the Dafny runtime outside `internal/core/l0/reachability.go`, `internal/core/l0/decision.go` and `internal/core/l0/verified_generated_test.go`.
 
 Witness policy rules apply to root or nested Go files named `*_planwitness*.go` or carrying a
 pre-`package` `//go:build` or `// +build` constraint that names `planwitness`:
