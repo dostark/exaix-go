@@ -95,6 +95,15 @@ outside allowed roots`. The scoped root refuses a regular file whose link count 
 whose device differs from the root, and a listing skips a directory on another device. On a
 platform that cannot supply the file identity, the read or listing returns `unsupported`.
 
+On Linux, `TestBrokerReadsRefuseHardLinksAndMounts/mount_crossing` and
+`TestReadToolsRefuseEscapes/mount_crossing` mount a tmpfs inside the activated root and assert
+that reads and listings refuse it. When the direct mount returns `EPERM`, each test re-executes
+only its subtest in a child user and mount namespace (`CLONE_NEWUSER | CLONE_NEWNS`) mapped to
+the caller, so the refusal runs without root. The test skips only when
+`/proc/sys/kernel/unprivileged_userns_clone` is `0` or the namespace clone returns `EPERM`, and
+logs the reason. A mutation that removes only the device comparison in the scoped file identity
+check, keeping the link-count check, fails both tests.
+
 ```json
 {"id":"hard","tool":"read_file","params":{"path":"hard.md"},"result":{"success":false,"error":"Access denied: path is outside allowed roots"}}
 ```

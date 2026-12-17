@@ -88,6 +88,8 @@ A request pins skills with `skills:` as a YAML list, one name, a comma-separated
 
 When a request pins no skill, the daemon runs the trigger matcher over the active skill catalog. It scores request keywords extracted from the body (lowercase ASCII words of at least 3 characters with common stop words removed), the request body text at half keyword weight, frontmatter `tags`, the task type and referenced files from the request analysis, and the skill's `keywords`, `task_types`, `file_patterns` and `tags` triggers from its `exaix.yaml` sidecar. Keyword triggers saturate at `keyword_match_saturation` matches (default 2), and `match_threshold` (default 0.3) is the minimum confidence. Matches sort by descending confidence; ties keep catalog order, `max_per_request` (default 5) caps the result, and a match whose rendered block exceeds `context_budget_chars` is skipped. A skill whose sidecar authors no triggers gets description-fallback keywords from its name and description words of at least `fallback_min_word_chars` (default 4) characters, with stop words and repeats removed, up to `fallback_max_keywords` (default 32); the source is `description`. An explicit empty `triggers: {}` authors no triggers and never matches. A pinned skill disables the matcher for that request. Each matcher run journals `skills.match_completed` with the matched ids, confidence and trigger source by name, totals, the cap and whether the budget skipped a match. For example, a skill named `changelog-writer` described as "Compose changelog entries from merged commits" with no triggers gets fallback keywords `changelog`, `merged` and `commits` and matches a body that asks to draft the changelog for the merged commits with confidence 1.0 and source `description`; the same skill with an authored empty `triggers: {}` matches nothing for the same request.
 
+After prompt assembly, each admitted run journals one `skills.resolved` row with `agent_role`, `skill_ids`, `skill_count`, `pinned_skill_ids`, `matched_skill_ids`, `default_skill_ids` and `suppressed_skill_ids`. The default list begins with the Blueprint `output_contract` skill (`response-contract` for `plan`, `response-contract-code-analysis` for `analysis`, `response-contract-security-analysis` for `security`, `response-contract-qa` for `qa`, `response-contract-performance` for `performance`, `response-contract-judge` for `verdict`) followed by `default_skills`; duplicate ids are removed. `skill_ids` merges pinned, matched and default ids in that order without duplicates. The loader skips a pinned skill whose skill file is missing; an invalid name, an undecodable skill file or an undecodable sidecar still fails the run.
+
 The planning prompt is sized with the resolved `[budget_enforcement]` policy, or the `[budget]` cost target, and the o200k tokenizer. Enforcement is on by default. When the prompt exceeds the budget, ordinary skills are dropped first, and the daemon logs `run.prompt_budget` with the included and dropped counts. A prompt that cannot fit fails the run with `prompt_budget_exceeded`. A portal listing is framed by the `Portal Context (SYSTEM CONTROLLED)` block, which names the portal as `portal/<alias>` and never by its host path. A validation retry repeats the task with the rejected reply. When budget enforcement is on, a retry prompt must fit the same token total as the first prompt, and every retry prompt must fit 256 KiB. A rejected reply that would exceed either limit is cut and marked `[rejected reply truncated]`.
 
 ## Reload the planning configuration
@@ -245,6 +247,11 @@ before `planContext`; checks 5–7 run after `buildPrompt`. `tools_enabled = fal
 `max_tool_rounds <= 1` skips without a row. Every skip continues on the Phase 261 single-call
 path, which applies its own binding and destination checks to the base prompt.
 
+`planning.tools.skipped`, `planning.tools.unported`, `skills.match_completed` and
+`request.analyzed` are required audit rows. If the journal does not acknowledge any of them, the
+run fails with `request.failed` reason `audit_unavailable` and starts no planning attempt; other
+planning rows remain best-effort.
+
 | Reason | Gate check | Setting or action that changes it |
 | --- | --- | --- |
 | `provider_unsupported` | 2: route replay capability | Select the `mock` grouped-round route or the `openai-chat` native-conversation route. |
@@ -295,6 +302,12 @@ The `openai-chat` projection sends the offered tool definitions, `tool_choice` (
 `parallel_tool_calls: false` when parallel calls are disabled, and the replay messages. The
 `deepseek` profile omits `parallel_tool_calls`. An `openai` profile with tools, or a reasoning
 model with tools, sends `reasoning_effort: "none"`.
+
+The gate, the native-round preflight and the sending broker use the provider route selected for
+the daemon at boot: `EXA_LLM_PROVIDER` overrides `[ai] provider` and `EXA_LLM_MODEL` overrides
+the selected model. Gate check 2, gate check 7 and `preflightNativeRound` resolve that selected
+route, so an `openai-chat` selection over a config whose `[ai] provider` is `mock` runs native
+rounds, and a model override is the model named in `context.budget.exceeded`.
 
 The recorded DeepSeek first-round request body:
 
