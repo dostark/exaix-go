@@ -153,9 +153,9 @@ func checkBrokerMountCrossing(t *testing.T, f *toolBrokerFixture, target string)
 	if err := os.MkdirAll(mounted, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	cleanup, ok := mountForBrokerTest(t, mounted)
-	if !ok {
-		t.Skip("mounting a device is unavailable")
+	cleanup, mountedOK := mountBrokerCrossing(t, mounted)
+	if !mountedOK {
+		return
 	}
 	defer cleanup()
 	if err := os.WriteFile(filepath.Join(mounted, "secret.txt"), []byte("mounted"), 0o600); err != nil {
