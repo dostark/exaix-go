@@ -85,13 +85,15 @@ VULN_DB ?= https://vuln.go.dev
 DAFNY ?=
 DOTNET ?= dotnet
 FORMALGATE_PLUGIN_DIR := .build/formalgate-plugin
+VERIFY_TOOLS_DIR := $(CURDIR)/.build/bin
+VERIFY_RESOURCE_LIMIT ?= 2000000
 # CHECK_STAMP holds the key of the last tree that passed check. The key covers the index tree,
 # the Go version and the untracked files, so any change to them runs check again.
 CHECK_STAMP := $(shell git rev-parse --path-format=absolute --git-path exaix-check-pass 2>/dev/null)
 CHECK_KEY = { git write-tree && $(GO) version && git ls-files -o --exclude-standard && \
   git ls-files -o --exclude-standard | git hash-object --stdin-paths; } | git hash-object --stdin
 
-.PHONY: docs-update check check-cached ci build-all check-index fmt agentsdoc docs-check pkgdoc layercheck witness conformance sqlitequal inventory inventory-close parsers vet tidy lint lint-version vuln test build stub hooks scenarios formalgate
+.PHONY: docs-update check check-cached ci build-all check-index fmt agentsdoc docs-check pkgdoc layercheck witness conformance sqlitequal inventory inventory-close parsers vet tidy lint lint-version vuln test build stub hooks scenarios formalgate verify
 
 # CHECK_TARGETS is the step gate list. tools/gaterun runs it in order and prints each target's duration.
 CHECK_TARGETS := check-index fmt agentsdoc layercheck docs-check pkgdoc conformance inventory inventory-close parsers vet tidy lint test build stub
@@ -114,6 +116,7 @@ check-cached:
 	if [ -n "$(CHECK_STAMP)" ] && [ -s "$(CHECK_STAMP)" ] && git diff --quiet && \
 	  key="$$($(CHECK_KEY))" && [ "$$key" = "$$(cat "$(CHECK_STAMP)")" ]; then \
 	  echo "make check passed on this tree. Skipping the rerun."; \
+	  GOWORK=off $(GO) run ./tools/gaterun verify-staged -make "$(MAKE)"; \
 	else \
 	  GOWORK=off $(GO) run ./tools/gaterun precommit -make "$(MAKE)" -go "$(GO)"; \
 	fi
@@ -262,6 +265,64 @@ formalgate:
 	@GOWORK=off EXAIX_GO_DAFNY="$(DAFNY)" \
 		EXAIX_GO_FORMALGATE_PLUGIN="$(CURDIR)/$(FORMALGATE_PLUGIN_DIR)/FormalGateFacts.dll" \
 		$(GO) test ./tools/formalgate -count=1
+
+# verify checks every internal/verified component with the pinned Dafny binary and goimports.
+# The layout and lock checks fail closed before dotnet or Dafny runs.
+verify:
+	@test -n "$(DAFNY)" || { echo "Set DAFNY to the pinned Dafny 4.11.0 binary."; exit 1; }
+	@set -eu; \
+	if [ -d internal/verified ]; then \
+	  for entry in internal/verified/* internal/verified/.[!.]*; do \
+	    [ -e "$$entry" ] || continue; \
+	    base="$$(basename "$$entry")"; \
+	    if [ -d "$$entry" ]; then \
+	      if [ ! -d "$$entry/dafny" ]; then \
+	        echo "make verify: layout: $$entry has no dafny folder" >&2; exit 1; \
+	      fi; \
+	    else \
+	      case "$$base" in \
+	        *.lock.json) comp="$${base%.lock.json}"; \
+	          [ -d "internal/verified/$$comp" ] || { \
+	            echo "make verify: layout: $$entry has no matching component folder" >&2; exit 1; } ;; \
+	        *.approved.json) comp="$${base%.approved.json}"; \
+	          [ -d "internal/verified/$$comp" ] || { \
+	            echo "make verify: layout: $$entry has no matching component folder" >&2; exit 1; } ;; \
+	        *) echo "make verify: layout: unexpected entry $$entry" >&2; exit 1 ;; \
+	      esac; \
+	    fi; \
+	  done; \
+	fi; \
+	components=""; \
+	for dafny in internal/verified/*/dafny; do \
+	  [ -d "$$dafny" ] || continue; \
+	  components="$$components $$dafny"; \
+	done; \
+	if [ -z "$$components" ]; then echo "make verify: no components"; exit 0; fi; \
+	for dafny in $$components; do \
+	  comp="$$(basename "$$(dirname "$$dafny")")"; \
+	  lock="internal/verified/$$comp.lock.json"; \
+	  [ -f "$$lock" ] || { echo "make verify: $$lock is missing" >&2; exit 1; }; \
+	done; \
+	$(DOTNET) build tools/formalgate/plugin/FormalGateFacts.csproj -c Release --nologo -v quiet \
+		-p:DafnyHome="$$(dirname "$$(readlink -f "$(DAFNY)")")" -o $(FORMALGATE_PLUGIN_DIR); \
+	mkdir -p $(VERIFY_TOOLS_DIR); \
+	GOWORK=off $(GO) build -o $(VERIFY_TOOLS_DIR)/goimports golang.org/x/tools/cmd/goimports; \
+	for dafny in internal/verified/*/dafny; do \
+	  [ -d "$$dafny" ] || continue; \
+	  comp="$$(basename "$$(dirname "$$dafny")")"; \
+	  approved=""; \
+	  if [ -f "internal/verified/$$comp.approved.json" ]; then \
+	    approved="-approved internal/verified/$$comp.approved.json"; \
+	  fi; \
+	  PATH="$(VERIFY_TOOLS_DIR):$$PATH" GOWORK=off $(GO) run ./tools/formalgate check \
+	    -plugin "$(CURDIR)/$(FORMALGATE_PLUGIN_DIR)/FormalGateFacts.dll" \
+	    -dafny "$(DAFNY)" \
+	    -lock "internal/verified/$$comp.lock.json" \
+	    $$approved \
+	    -go-module-name "github.com/dostark/exaix-go/internal/verified/$$comp" \
+	    -resource-limit "$(VERIFY_RESOURCE_LIMIT)" \
+	    "internal/verified/$$comp/dafny"; \
+	done
 
 # scenarios runs the standalone scenario pack end to end. make test runs the same test inside check.
 scenarios:

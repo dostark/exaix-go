@@ -776,8 +776,21 @@ case or assertion, a wrong owner, a missing handoff and a missing row.
 
 ## Formal-layer gate
 
-`tools/formalgate` checks the `dafny` folder of one formal component. It is a prototype of the
-`make verify` gate for components with a Dafny model.
+`tools/formalgate` checks the `dafny` folder of one formal component. `make verify DAFNY=<path>`
+runs it for every component under `internal/verified/` with the pinned Dafny 4.11.0 binary and
+pinned `goimports`. The pre-commit hook runs `make verify` when a staged path is under
+`internal/verified/` or is `internal/core/l0/reachability.go` or `internal/core/l0/decision.go`.
+The [verify workflow](../.github/workflows/verify.yml) repeats the check in CI.
+
+The pinned Dafny 4.11.0 Linux x86_64 archive is `dafny-4.11.0-x64-ubuntu-22.04.zip` with SHA-256
+`a46a9ff7cdd720f7955854c78e95df13f4cfe6b80691b05f8654fe19e8267179`. Download and verify it with:
+
+```bash
+curl -fsSL -o dafny-4.11.0-x64-ubuntu-22.04.zip \
+  https://github.com/dafny-lang/dafny/releases/download/v4.11.0/dafny-4.11.0-x64-ubuntu-22.04.zip
+echo "a46a9ff7cdd720f7955854c78e95df13f4cfe6b80691b05f8654fe19e8267179  dafny-4.11.0-x64-ubuntu-22.04.zip" | sha256sum -c -
+unzip -q dafny-4.11.0-x64-ubuntu-22.04.zip
+```
 
 ```bash
 go run ./tools/formalgate check -plugin <dll> [-dafny <path>] [-lock <file>] [-approved <file>] \

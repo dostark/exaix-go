@@ -299,3 +299,98 @@ func TestCommentedGuide(t *testing.T) { _ = "docs/guide.md" }
 		}
 	}
 }
+
+func TestVerifiedPathsSelectVerify(t *testing.T) {
+	tests := []struct {
+		path string
+		want bool
+	}{
+		{"internal/verified/reachability/ReachabilityModel/ReachabilityModel.go", true},
+		{"internal/verified/reachability/dafny/reachability.dfy", true},
+		{"internal/verified/reachability.lock.json", true},
+		{"internal/core/l0/reachability.go", true},
+		{"internal/core/l0/decision.go", true},
+		{"internal/core/l0/verified_generated_test.go", false},
+		{"internal/core/l0/other.go", false},
+		{"docs/tooling.md", false},
+		{"go.mod", false},
+		{"internal/verifiedx/probe.go", false},
+		{"internal/verified", false},
+	}
+	for _, tt := range tests {
+		if got := isVerifiedPath(tt.path); got != tt.want {
+			t.Errorf("isVerifiedPath(%q) = %v, want %v", tt.path, got, tt.want)
+		}
+	}
+}
+
+func verifyTargetFixture(t *testing.T, files map[string]string) string {
+	t.Helper()
+	repo, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	copyRepoFile(t, filepath.Join(repo, "Makefile"), filepath.Join(dir, "Makefile"))
+	for rel, body := range files {
+		writeFile(t, dir, rel, body)
+	}
+	return dir
+}
+
+func TestVerifyTargetFailsClosed(t *testing.T) {
+	const fakeDafny = "/nonexistent/dafny"
+	t.Run("DAFNY unset fails", func(t *testing.T) {
+		dir := verifyTargetFixture(t, nil)
+		out, err := runMakeCmd(t, dir, "verify", "DAFNY=")
+		if err == nil || !strings.Contains(out, "Set DAFNY to the pinned Dafny 4.11.0 binary.") {
+			t.Fatalf("make verify without DAFNY = (%v, %q), want the DAFNY error", err, out)
+		}
+	})
+	t.Run("zero components passes with the message", func(t *testing.T) {
+		dir := verifyTargetFixture(t, nil)
+		out, err := runMakeCmd(t, dir, "verify", "DAFNY="+fakeDafny)
+		if err != nil || !strings.Contains(out, "make verify: no components") {
+			t.Fatalf("make verify on zero components = (%v, %q)", err, out)
+		}
+	})
+	t.Run("component without lock fails before Dafny runs", func(t *testing.T) {
+		dir := verifyTargetFixture(t, map[string]string{
+			"internal/verified/reachability/dafny/reachability.dfy": "module ReachabilityModel {}\n",
+		})
+		out, err := runMakeCmd(t, dir, "verify", "DAFNY="+fakeDafny)
+		if err == nil || !strings.Contains(out, "internal/verified/reachability.lock.json") {
+			t.Fatalf("missing lock = (%v, %q), want lock error", err, out)
+		}
+	})
+	layoutCases := []struct {
+		name  string
+		files map[string]string
+		want  string
+	}{
+		{
+			name:  "go file directly under internal/verified",
+			files: map[string]string{"internal/verified/stray.go": "package verified\n"},
+			want:  "internal/verified/stray.go",
+		},
+		{
+			name:  "folder without dafny",
+			files: map[string]string{"internal/verified/broken/readme.txt": "x\n"},
+			want:  "internal/verified/broken has no dafny folder",
+		},
+		{
+			name:  "orphan lock",
+			files: map[string]string{"internal/verified/reachability.lock.json": "{}\n"},
+			want:  "internal/verified/reachability.lock.json has no matching component folder",
+		},
+	}
+	for _, tc := range layoutCases {
+		t.Run("layout rejects "+tc.name, func(t *testing.T) {
+			dir := verifyTargetFixture(t, tc.files)
+			out, err := runMakeCmd(t, dir, "verify", "DAFNY="+fakeDafny)
+			if err == nil || !strings.Contains(out, "make verify: layout:") || !strings.Contains(out, tc.want) {
+				t.Fatalf("layout case %s = (%v, %q), want layout error containing %q", tc.name, err, out, tc.want)
+			}
+		})
+	}
+}

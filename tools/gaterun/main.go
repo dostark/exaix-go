@@ -15,18 +15,23 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 )
 
 const (
-	exitFailure       = 1
-	exitUsage         = 2
-	durationPrecision = 100 * time.Millisecond
-	markdownSuffix    = ".md"
+	exitFailure         = 1
+	exitUsage           = 2
+	durationPrecision   = 100 * time.Millisecond
+	markdownSuffix      = ".md"
+	verifiedDirPrefix   = "internal/verified/"
+	adapterReachability = "internal/core/l0/reachability.go"
+	adapterDecision     = "internal/core/l0/decision.go"
 )
 
-var errUsage = errors.New("usage: gaterun run [-make <make>] <target>... | gaterun precommit [-make <make>] [-go <go>]")
+var errUsage = errors.New("usage: gaterun run [-make <make>] <target>... | " +
+	"gaterun precommit [-make <make>] [-go <go>] | gaterun verify-staged [-make <make>]")
 
 // step is one gate: the name the report prints and the function that runs it.
 type step struct {
@@ -65,9 +70,30 @@ func dispatch(args []string) error {
 			return errUsage
 		}
 		return precommit(*makeCommand, *goCommand)
+	case "verify-staged":
+		if flags.NArg() != 0 {
+			return errUsage
+		}
+		return verifyStaged(*makeCommand)
 	default:
 		return errUsage
 	}
+}
+
+func isVerifiedPath(path string) bool {
+	return strings.HasPrefix(path, verifiedDirPrefix) ||
+		path == adapterReachability || path == adapterDecision
+}
+
+func verifyStaged(makeCommand string) error {
+	paths, err := stagedPaths()
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(paths, isVerifiedPath) {
+		return nil
+	}
+	return run(nil, makeCommand, "--no-print-directory", "verify")
 }
 
 // docGates are the make targets that check documents without running the Go suite.
@@ -83,7 +109,10 @@ func precommit(makeCommand, goCommand string) error {
 		return err
 	}
 	if !docsOnly(paths) {
-		return run(nil, makeCommand, "--no-print-directory", "check")
+		if runErr := run(nil, makeCommand, "--no-print-directory", "check"); runErr != nil {
+			return runErr
+		}
+		return verifyStaged(makeCommand)
 	}
 	selected, err := selectDocTests(".", paths)
 	if err != nil {
@@ -99,7 +128,10 @@ func precommit(makeCommand, goCommand string) error {
 			run:  func() error { return run(testEnv, goCommand, args...) },
 		})
 	}
-	return runSteps(steps, time.Now, os.Stdout)
+	if err := runSteps(steps, time.Now, os.Stdout); err != nil {
+		return err
+	}
+	return verifyStaged(makeCommand)
 }
 
 // docsOnly reports whether every staged path is a document that no build or test consumes as
