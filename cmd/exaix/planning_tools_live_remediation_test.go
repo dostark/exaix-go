@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -19,10 +20,11 @@ import (
 )
 
 const (
-	liveToolsEnvRouteTrace = "77777777-7777-4777-8777-777777777777"
-	liveToolsReloadTrace   = "88888888-8888-4888-8888-888888888888"
-	liveToolsReloadSecond  = "99999999-9999-4999-8999-999999999999"
-	liveRemediationPrompt  = "Use read_file with path \"src/limits.ts\" in the portal " +
+	liveToolsEnvRouteTrace    = "77777777-7777-4777-8777-777777777777"
+	liveToolsReloadTrace      = "88888888-8888-4888-8888-888888888888"
+	liveToolsReloadSecond     = "99999999-9999-4999-8999-999999999999"
+	liveToolsSuppressionTrace = "cccccccc-7777-4777-8777-777777777777"
+	liveRemediationPrompt     = "Use read_file with path \"src/limits.ts\" in the portal " +
 		"(the exact tool path is src/limits.ts). The first plan step must quote the exact value of " +
 		"PLANNING_MARKER_LIMIT."
 	liveRemediationSecondPrompt = "After the config reload, use read_file with path \"src/limits.ts\" " +
@@ -337,4 +339,96 @@ func TestLivePlanningToolsReloadKeepsStartupEgress(t *testing.T) {
 	t.Logf("receipt: provider=deepseek reload_ceiling=restricted->internal startup_ceiling=kept "+
 		"image=%s traces=%s,%s egress_rows=%d active_generation=%s log_verify=ok",
 		image, liveToolsReloadTrace, liveToolsReloadSecond, len(egress), newGeneration)
+}
+
+func writeLiveAblationBlueprint(t *testing.T, root string) {
+	t.Helper()
+	agents := filepath.Join(root, "Blueprints", "Agents")
+	if err := os.MkdirAll(agents, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	blueprint := fmt.Sprintf(`---
+agent_role: %q
+name: %q
+model: ""
+model_size: M
+default_skills: [default-skill, kept-skill]
+permitted_tools:
+  - read_file
+  - list_directory
+  - search_files
+  - patch_file
+  - write_file
+---
+
+You are a planner.
+`, leaf.DefaultAgentRole, leaf.DefaultAgentRole)
+	if err := os.WriteFile(filepath.Join(agents, leaf.DefaultAgentRole+".md"),
+		[]byte(blueprint), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"default-skill", "kept-skill"} {
+		writeResolverSkill(t, filepath.Join(root, "Blueprints"), name, name, "")
+	}
+}
+
+// TestLivePlanningToolsSkillSuppression drives the daemon process with EXA_EVAL_SUPPRESS_SKILLS in its real
+// environment, runs one mock OCI attempt and checks the journaled skills.resolved payload.
+func TestLivePlanningToolsSkillSuppression(t *testing.T) {
+	image := liveCompletionImage(t)
+	unsetSelectionEnv(t)
+	t.Setenv(l0.EnvLLMProvider, string(leaf.ProviderMock))
+	t.Setenv(evalSuppressSkillsEnv, "default-skill,ghost-skill")
+	binary := buildBinary(t)
+	assertStandaloneBuild(t, binary)
+	root := shortTempDir(t)
+	target := filepath.Join(root, "portal-target")
+	if err := os.MkdirAll(filepath.Join(target, "src"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "src", "limits.ts"),
+		[]byte("export const PLANNING_MARKER_LIMIT = \""+liveToolsMarker+"\";\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeLiveAblationBlueprint(t, root)
+	writeToolsSliceFixtureCalls(t, root, liveToolsFixtureCalls())
+	d := planDaemon{
+		attemptDaemon: startAttemptDaemonConfig(t, binary, root, liveToolsMockConfig(target, image)),
+		root:          root,
+	}
+	defer d.stop()
+	got := runExactl(t, d.binary, "portal", "activate", "docs", "--config", d.config, "-o", "json")
+	if got.code != wantOK {
+		t.Fatalf("portal activate = %+v", got)
+	}
+	d.createRequest(t, toolsSliceBody, leaf.DefaultAgentRole, "--portal", "docs",
+		"--trace-id", liveToolsSuppressionTrace)
+	d.waitPlanned(t)
+	rows := traceRows(t, d, liveToolsSuppressionTrace)
+	assertLiveToolsTrace(t, rows, leaf.DefaultAgentRole)
+	resolvedRows := traceRowsForAction(rows, daemon.EventSkillsResolved)
+	if len(resolvedRows) != 1 {
+		t.Fatalf("skills.resolved rows = %d, want 1", len(resolvedRows))
+	}
+	var payload struct {
+		AgentRole          string   `json:"agent_role"`
+		SkillIDs           []string `json:"skill_ids"`
+		SkillCount         int      `json:"skill_count"`
+		PinnedSkillIDs     []string `json:"pinned_skill_ids"`
+		MatchedSkillIDs    []string `json:"matched_skill_ids"`
+		DefaultSkillIDs    []string `json:"default_skill_ids"`
+		SuppressedSkillIDs []string `json:"suppressed_skill_ids"`
+	}
+	if err := json.Unmarshal([]byte(resolvedRows[0].Payload), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.AgentRole != leaf.DefaultAgentRole || !slices.Equal(payload.SkillIDs, []string{"kept-skill"}) ||
+		payload.SkillCount != 1 || len(payload.PinnedSkillIDs) != 0 || len(payload.MatchedSkillIDs) != 0 ||
+		!slices.Equal(payload.DefaultSkillIDs, []string{"default-skill", "kept-skill"}) ||
+		!slices.Equal(payload.SuppressedSkillIDs, []string{"default-skill"}) {
+		t.Fatalf("skills.resolved payload = %+v, want only kept-skill and suppressed default-skill", payload)
+	}
+	assertLiveJournalVerifies(t, d.attemptDaemon)
+	t.Logf("receipt: suppressed=default-skill missing=ghost-skill image=%s trace=%s log_verify=ok",
+		image, liveToolsSuppressionTrace)
 }
