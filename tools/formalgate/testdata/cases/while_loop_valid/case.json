@@ -1,0 +1,4 @@
+{
+  "description": "A verified while loop without a modifies clause passes the gate and translates.",
+  "want": []
+}
