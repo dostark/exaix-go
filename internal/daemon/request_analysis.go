@@ -38,7 +38,7 @@ func (c *PlanContinuation) runRequestAnalysis(
 	parsed l0.ParsedRequestFile,
 	cfg schemas.RequestAnalysisConfig,
 	mode leaf.AnalysisMode,
-) schemas.RequestAnalysis {
+) (schemas.RequestAnalysis, error) {
 	text := parsed.Body
 	analysisCtx := l0.AnalysisContext{
 		AgentRole: analysisAgentRole(parsed.Frontmatter), Priority: parsed.Frontmatter.Priority,
@@ -68,11 +68,13 @@ func (c *PlanContinuation) runRequestAnalysis(
 		now := c.cfg.Clock()
 		result = l0.CompleteAnalysis(partial, text, mode, now.Sub(started), now)
 	}
-	c.append(ctx, EventRequestAnalyzed, admitted, requestAnalyzedPayload(text, result))
+	if err := c.appendRequired(ctx, EventRequestAnalyzed, admitted, requestAnalyzedPayload(text, result)); err != nil {
+		return result, err
+	}
 	if cfg.PersistAnalysis {
 		c.persistRequestAnalysis(ctx, admitted, result)
 	}
-	return result
+	return result, nil
 }
 
 func (c *PlanContinuation) completionAnalysis(

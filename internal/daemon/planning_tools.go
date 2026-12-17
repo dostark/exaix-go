@@ -738,9 +738,9 @@ func (c *PlanContinuation) prePlanningGate(
 func (c *PlanContinuation) engagePlanningTools(
 	ctx context.Context, admitted AdmittedIngress, snapshot PlanningConfigSnapshot,
 	gate planningGateState, run schemas.Run, loaded l1.LoadedBlueprint, prompt builtPrompt,
-) (*PlanningToolsSpec, leaf.PlanningToolsSkipReason) {
+) (*PlanningToolsSpec, leaf.PlanningToolsSkipReason, error) {
 	if reason, skipped := planningGateGuardrailSkip(snapshot.Config); skipped {
-		return nil, reason
+		return nil, reason, nil
 	}
 	grant := c.cfg.BlueprintGrant
 	grant.Role = run.Agent.Blueprint
@@ -749,22 +749,27 @@ func (c *PlanContinuation) engagePlanningTools(
 	grant.Write = false
 	access, err := l1.ResolveBlueprintAccess(&loaded, grant)
 	if err != nil {
-		return nil, skipNoGrantedTools
+		//nolint:nilerr // A refused access keeps the existing no_granted_tools skip.
+		return nil, skipNoGrantedTools, nil
 	}
 	offer := l0.ResolvePlanningToolOffer(access.PermittedTools, prompt.matchedTools, portedPlanningTools())
 	if len(offer.Offered) == 0 {
-		return nil, skipNoGrantedTools
+		return nil, skipNoGrantedTools, nil
 	}
 	toolsCfg, planningCfg := normalizePlanningConfigs(snapshot.Config)
 	policy, err := l0.ResolveToolsRoundPolicy(toolsCfg, planningCfg, leaf.ToolsRoundLoopPlanning)
 	if err != nil {
-		return nil, skipNoGrantedTools
+		//nolint:nilerr // A refused policy keeps the existing no_granted_tools skip.
+		return nil, skipNoGrantedTools, nil
 	}
 	if skip, denied := c.remoteDestinationSkip(snapshot); denied {
-		return nil, skip
+		return nil, skip, nil
 	}
 	if len(offer.Unported) > 0 {
-		c.append(ctx, EventPlanningToolsUnported, admitted, map[string]any{planningUnportedToolsField: offer.Unported})
+		if err := c.appendRequired(ctx, EventPlanningToolsUnported, admitted,
+			map[string]any{planningUnportedToolsField: offer.Unported}); err != nil {
+			return nil, "", err
+		}
 	}
 	maxRounds := floorBoundedInt(planningCfg.MaxToolRounds,
 		minPlanningRounds, maxPlanningRounds, leaf.DefaultPlanningMaxToolRounds)
@@ -775,7 +780,7 @@ func (c *PlanContinuation) engagePlanningTools(
 			BasePrompt: prompt.text, Offered: offer.Offered, MaxRounds: maxRounds, Policy: policy,
 			PortalAlias: gate.portalAlias, Replay: c.cfg.RouteReplay, JSONSchema: planningLoopJSONSchema,
 		},
-	}, ""
+	}, "", nil
 }
 
 func (c *PlanContinuation) remoteDestinationSkip(
@@ -805,26 +810,36 @@ func (c *PlanContinuation) remoteDestinationSkip(
 func (c *PlanContinuation) engagedPlanningTools(
 	ctx context.Context, admitted AdmittedIngress, gate planningGateState,
 	run schemas.Run, loaded l1.LoadedBlueprint, prompt builtPrompt, planning *planContextOutcome,
-) *PlanningToolsSpec {
+) (*PlanningToolsSpec, error) {
 	if !gate.eligible {
-		return nil
+		//nolint:nilnil // An ineligible gate uses the base single call.
+		return nil, nil
 	}
-	toolsSpec, skip := c.engagePlanningTools(ctx, admitted, gate.snapshot, gate, run, loaded, prompt)
+	toolsSpec, skip, err := c.engagePlanningTools(ctx, admitted, gate.snapshot, gate, run, loaded, prompt)
+	if err != nil {
+		return nil, err
+	}
 	if skip != "" {
-		c.journalPlanningToolsSkip(ctx, admitted, skip)
+		if err := c.journalPlanningToolsSkip(ctx, admitted, skip); err != nil {
+			return nil, err
+		}
 	}
 	if toolsSpec != nil {
 		planning.classification = leaf.DataClassificationRestricted
 	}
-	return toolsSpec
+	return toolsSpec, nil
 }
 
 func (c *PlanContinuation) journalPlanningToolsSkip(
 	ctx context.Context, admitted AdmittedIngress, reason leaf.PlanningToolsSkipReason,
-) {
-	c.append(ctx, EventPlanningToolsSkipped, admitted, map[string]any{fieldReasonCode: string(reason)})
+) error {
+	if err := c.appendRequired(ctx, EventPlanningToolsSkipped, admitted,
+		map[string]any{fieldReasonCode: string(reason)}); err != nil {
+		return err
+	}
 	c.cfg.Logger.Info(RecordRunGateSkipped, fieldRunID, string(admitted.RunID),
 		fieldGate, "planning_tools", fieldReasonCode, string(reason))
+	return nil
 }
 
 func (c *PlanContinuation) retryGateRefusal(

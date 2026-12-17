@@ -863,6 +863,76 @@ func TestLoadSkillsJournalsMatchCompleted(t *testing.T) {
 	})
 }
 
+//nolint:gocognit // The four-row table checks each refused append in one place.
+func TestGateJournalFailureStartsNoAttempt(t *testing.T) {
+	portal := newToolsPortal()
+	cases := []struct {
+		name      string
+		action    string
+		request   daemon.AdmittedIngress
+		configure func(*daemon.PlanContinuationConfig)
+	}{
+		{
+			name: "gate skip row", action: daemon.EventPlanningToolsSkipped, request: retryAdmitted(t),
+			configure: func(cfg *daemon.PlanContinuationConfig) {
+				cfg.ConfigSource = toolsConfigSource(nil, defaultToolsPortals())
+				cfg.RouteReplay = l0.ReplayGroupedRound
+			},
+		},
+		{
+			name: "match row", action: daemon.EventSkillsMatchCompleted, request: retryAdmitted(t),
+			configure: func(cfg *daemon.PlanContinuationConfig) {
+				cfg.Skills = &scriptedSkillLoader{results: []daemon.SkillLoadResult{{
+					Match: &l0.SkillMatchResult{Matched: []l0.SkillMatch{{SkillID: "matched-skill"}}},
+				}}}
+			},
+		},
+		{
+			name: "analysis row", action: daemon.EventRequestAnalyzed, request: retryAdmitted(t),
+			configure: func(cfg *daemon.PlanContinuationConfig) {
+				cfg.ConfigSource = daemon.NewStaticPlanningConfig(l1.StartupConfig{
+					Config: schemas.Config{RequestAnalysis: schemas.RequestAnalysisConfig{
+						Enabled: true, Mode: leaf.AnalysisModeHeuristic,
+						ActionabilityThreshold: leaf.DefaultActionabilityThreshold,
+					}},
+					Generation: "gen-1",
+				})
+			},
+		},
+		{
+			name: "unported tools row", action: daemon.EventPlanningToolsUnported,
+			request: retryAdmittedFrom(t, portalPlanningRequest),
+			configure: func(cfg *daemon.PlanContinuationConfig) {
+				configureEngagedTools(cfg, portal, portal, portal)
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newRetryHarnessWith(t, tc.configure, completedReply(validPlanReply))
+			h.journal.failAppendAction = tc.action
+			if err := h.cont.ContinueAdmitted(t.Context(), tc.request); err != nil {
+				t.Fatalf("ContinueAdmitted: %v", err)
+			}
+			if h.attempts.count() != 0 {
+				t.Fatalf("attempts = %d, want 0", h.attempts.count())
+			}
+			if got := lastRunState(t, h.journal); got != leaf.RunStateFailed {
+				t.Fatalf("state = %q, want failed", got)
+			}
+			if got := failedReason(t, h.journal); got != "audit_unavailable" {
+				t.Fatalf("request.failed reason = %q, want audit_unavailable", got)
+			}
+			if slices.Contains(h.journal.actions(), tc.action) {
+				t.Fatalf("refused %s row was recorded: %v", tc.action, h.journal.actions())
+			}
+			if slices.Contains(h.journal.actions(), daemon.EventAttemptStarted) {
+				t.Fatalf("an attempt started: %v", h.journal.actions())
+			}
+		})
+	}
+}
+
 func skillsResolvedRows(t *testing.T, journal *admissionJournal) []l1.JournalInput {
 	t.Helper()
 	journal.mu.Lock()

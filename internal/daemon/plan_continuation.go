@@ -50,8 +50,10 @@ const (
 	reasonPortalBindingStale        = "portal_binding_stale"
 	reasonPromptBudgetExceeded      = "prompt_budget_exceeded"
 	reasonSkillLoadFailed           = "skill_load_failed"
+	reasonAuditUnavailable          = "audit_unavailable"
 	fieldIncluded                   = "included"
 	fieldDropped                    = "dropped"
+	fieldEvent                      = "event"
 	// The prompt names a portal by its run repository ID and never by its host path.
 	portalLogicalRootPrefix = "portal/"
 	// The kept file list text of a portal with no listed entry.
@@ -203,43 +205,24 @@ func NewPlanContinuation(cfg PlanContinuationConfig) (*PlanContinuation, error) 
 	return &PlanContinuation{cfg: cfg}, nil
 }
 
+// planPreparation is the admitted run state after the gate, offer and analysis rows are durable.
+type planPreparation struct {
+	request  schemas.FactoryRequest
+	run      schemas.Run
+	snapshot PlanningConfigSnapshot
+	planning planContextOutcome
+	prompt   builtPrompt
+	tools    *PlanningToolsSpec
+	stopped  bool
+}
+
 // ContinueAdmitted journals the config skips, plans the request and publishes the plan view.
 func (c *PlanContinuation) ContinueAdmitted(ctx context.Context, admitted AdmittedIngress) error {
-	request, err := schemas.DecodeFactoryRequest(admitted.RequestJSON, schemas.DefaultLimits())
-	if err != nil {
+	prep, err := c.preparePlan(ctx, admitted)
+	if err != nil || prep.stopped {
 		return err
 	}
-	run, err := schemas.DecodeRun(admitted.RunJSON, schemas.DefaultLimits())
-	if err != nil {
-		return err
-	}
-	parsed := admitted.Parsed
-	snapshot := c.configSnapshot()
-	gate := c.prePlanningGate(ctx, admitted, snapshot, run.Agent.Blueprint, parsed)
-	if gate.skip != "" {
-		c.journalPlanningToolsSkip(ctx, admitted, gate.skip)
-	}
-	planning, err := c.planContext(ctx, admitted, parsed)
-	if err != nil || !planning.allowed {
-		return err
-	}
-	var analysis *schemas.RequestAnalysis
-	if mode, selected := selectedAnalysisMode(snapshot.Config.RequestAnalysis, parsed.Frontmatter.Analyze); selected {
-		result := c.runRequestAnalysis(ctx, admitted, parsed, snapshot.Config.RequestAnalysis, mode)
-		analysis = &result
-	}
-	loaded, err := l1.LoadBlueprint(ctx, c.cfg.Blueprints, run.Agent.Blueprint, c.cfg.Model)
-	if err != nil {
-		c.append(ctx, EventBlueprintNotFound, admitted, map[string]any{"role": run.Agent.Blueprint})
-		return c.failRun(ctx, admitted, "blueprint_not_found")
-	}
-	prompt, refusal := c.buildPrompt(ctx, snapshot, request, run, loaded, parsed, planning.listing, analysis)
-	c.journalSkillRows(ctx, admitted, prompt)
-	if refusal != "" {
-		return c.failRun(ctx, admitted, refusal)
-	}
-	toolsSpec := c.engagedPlanningTools(ctx, admitted, gate, run, loaded, prompt, &planning)
-	outcome, err := c.planWithRetries(ctx, admitted, run, snapshot, prompt, planning, toolsSpec)
+	outcome, err := c.planWithRetries(ctx, admitted, prep.run, prep.snapshot, prep.prompt, prep.planning, prep.tools)
 	if err != nil {
 		return err
 	}
@@ -257,7 +240,8 @@ func (c *PlanContinuation) ContinueAdmitted(ctx context.Context, admitted Admitt
 		return err
 	}
 	if err := c.writeView(ctx, admitted, planViewState{
-		run: run, request: request, parsed: parsed, plan: plan, thought: envelope.Thought, digest: digest,
+		run: prep.run, request: prep.request, parsed: admitted.Parsed, plan: plan,
+		thought: envelope.Thought, digest: digest,
 	}); err != nil {
 		c.cfg.Logger.Error(RecordPlanViewWriteFailed, fieldRunID, string(admitted.RunID),
 			fieldReasonCode, "write_failed")
@@ -266,6 +250,70 @@ func (c *PlanContinuation) ContinueAdmitted(ctx context.Context, admitted Admitt
 	c.append(ctx, EventPlanCreated, admitted, map[string]any{fieldPlanDigest: digest})
 	c.append(ctx, EventRequestPlanned, admitted, map[string]any{fieldPlanDigest: digest})
 	return nil
+}
+
+func (c *PlanContinuation) preparePlan(ctx context.Context, admitted AdmittedIngress) (planPreparation, error) {
+	var prep planPreparation
+	request, err := schemas.DecodeFactoryRequest(admitted.RequestJSON, schemas.DefaultLimits())
+	if err != nil {
+		return prep, err
+	}
+	run, err := schemas.DecodeRun(admitted.RunJSON, schemas.DefaultLimits())
+	if err != nil {
+		return prep, err
+	}
+	prep.request, prep.run = request, run
+	parsed := admitted.Parsed
+	prep.snapshot = c.configSnapshot()
+	gate := c.prePlanningGate(ctx, admitted, prep.snapshot, run.Agent.Blueprint, parsed)
+	if gate.skip != "" {
+		if journalErr := c.journalPlanningToolsSkip(ctx, admitted, gate.skip); journalErr != nil {
+			prep.stopped = true
+			return prep, c.failAuditUnavailable(ctx, admitted)
+		}
+	}
+	planning, err := c.planContext(ctx, admitted, parsed)
+	if err != nil || !planning.allowed {
+		prep.stopped = true
+		return prep, err
+	}
+	prep.planning = planning
+	var analysis *schemas.RequestAnalysis
+	mode, selected := selectedAnalysisMode(prep.snapshot.Config.RequestAnalysis, parsed.Frontmatter.Analyze)
+	if selected {
+		result, analysisErr := c.runRequestAnalysis(ctx, admitted, parsed, prep.snapshot.Config.RequestAnalysis, mode)
+		if analysisErr != nil {
+			prep.stopped = true
+			return prep, c.failAuditUnavailable(ctx, admitted)
+		}
+		analysis = &result
+	}
+	loaded, err := l1.LoadBlueprint(ctx, c.cfg.Blueprints, run.Agent.Blueprint, c.cfg.Model)
+	if err != nil {
+		c.append(ctx, EventBlueprintNotFound, admitted, map[string]any{"role": run.Agent.Blueprint})
+		prep.stopped = true
+		return prep, c.failRun(ctx, admitted, "blueprint_not_found")
+	}
+	prompt, refusal := c.buildPrompt(ctx, prep.snapshot, request, run, loaded, parsed, planning.listing, analysis)
+	if journalErr := c.journalSkillRows(ctx, admitted, prompt); journalErr != nil {
+		prep.stopped = true
+		return prep, c.failAuditUnavailable(ctx, admitted)
+	}
+	if refusal != "" {
+		prep.stopped = true
+		return prep, c.failRun(ctx, admitted, refusal)
+	}
+	tools, err := c.engagedPlanningTools(ctx, admitted, gate, run, loaded, prompt, &planning)
+	if err != nil {
+		prep.stopped = true
+		return prep, c.failAuditUnavailable(ctx, admitted)
+	}
+	prep.prompt, prep.planning, prep.tools = prompt, planning, tools
+	return prep, nil
+}
+
+func (c *PlanContinuation) failAuditUnavailable(ctx context.Context, admitted AdmittedIngress) error {
+	return c.failRun(ctx, admitted, reasonAuditUnavailable)
 }
 
 func selectedAnalysisMode(
@@ -816,13 +864,19 @@ func (c *PlanContinuation) buildPrompt(
 	}, ""
 }
 
-func (c *PlanContinuation) journalSkillRows(ctx context.Context, admitted AdmittedIngress, prompt builtPrompt) {
+func (c *PlanContinuation) journalSkillRows(
+	ctx context.Context, admitted AdmittedIngress, prompt builtPrompt,
+) error {
 	if prompt.match != nil {
-		c.append(ctx, EventSkillsMatchCompleted, admitted, skillsMatchCompletedPayload(*prompt.match))
+		if err := c.appendRequired(ctx, EventSkillsMatchCompleted, admitted,
+			skillsMatchCompletedPayload(*prompt.match)); err != nil {
+			return err
+		}
 	}
 	if prompt.resolved != nil {
 		c.append(ctx, EventSkillsResolved, admitted, skillsResolvedPayload(prompt.agentRole, *prompt.resolved))
 	}
+	return nil
 }
 
 func skillsResolvedPayload(agentRole string, resolved resolvedSkills) map[string]any {
@@ -975,8 +1029,26 @@ func (c *PlanContinuation) append(
 		Payload: encoded, Timestamp: c.cfg.Clock(),
 	}
 	if _, err = c.cfg.Journal.AppendInputs(ctx, []l1.JournalInput{row}); err != nil {
-		c.cfg.Logger.Error(recordRunRefused, fieldReasonCode, "audit_unavailable", "event", action)
+		c.cfg.Logger.Error(recordRunRefused, fieldReasonCode, reasonAuditUnavailable, fieldEvent, action)
 	}
+}
+
+func (c *PlanContinuation) appendRequired(
+	ctx context.Context, action string, admitted AdmittedIngress, payload map[string]any,
+) error {
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	row := l1.JournalInput{
+		ID: c.newID(), TraceID: admitted.TraceID, Actor: daemonActor, ActionType: action,
+		Payload: encoded, Timestamp: c.cfg.Clock(),
+	}
+	if _, err = c.cfg.Journal.AppendInputs(ctx, []l1.JournalInput{row}); err != nil {
+		c.cfg.Logger.Error(recordRunRefused, fieldReasonCode, reasonAuditUnavailable, fieldEvent, action)
+		return err
+	}
+	return nil
 }
 
 func (c *PlanContinuation) newID() string {

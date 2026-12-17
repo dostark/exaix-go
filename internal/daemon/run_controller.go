@@ -464,7 +464,7 @@ func (c *RunController) append(ctx context.Context, event, name string, payload 
 	}
 	_, err = c.cfg.Journal.AppendInputs(ctx, []l1.JournalInput{row})
 	if err != nil {
-		c.cfg.Logger.Error(recordRunRefused, fieldReasonCode, "audit_unavailable", "event", event)
+		c.cfg.Logger.Error(recordRunRefused, fieldReasonCode, reasonAuditUnavailable, fieldEvent, event)
 	}
 }
 
