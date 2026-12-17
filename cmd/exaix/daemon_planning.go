@@ -142,7 +142,7 @@ func openDaemonPlanning(
 	coordinator, err := daemon.NewAttemptCoordinator(daemon.Startup{
 		Journal: store, Provider: provider, PortalTools: daemonPortalTools{broker: portal.broker, uid: ownerUID},
 		PlanningConfig: configSource, Tokenizer: promptTokenizer, BindingChecker: submitter,
-		Clock: time.Now, NewID: newUUIDv4, Attempts: attempts, Logger: logger,
+		ProviderSelection: selection, Clock: time.Now, NewID: newUUIDv4, Attempts: attempts, Logger: logger,
 	})
 	if err != nil {
 		return daemonPlanning{close: func() {}}, err

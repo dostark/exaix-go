@@ -92,6 +92,7 @@ type PlanningToolsSpec struct {
 type PlanningToolSessionConfig struct {
 	AttemptID, TraceID string
 	Role               string
+	ProviderSelection  l0.ProviderSelection
 	Binding            PortalBinding
 	Loop               l0.PlanningLoopConfig
 	PromptBudget       *l0.PromptBudget
@@ -316,7 +317,8 @@ func (s *planningToolSession) preflightNativeRound(
 	if s.cfg.PromptBudget == nil {
 		return nil, nil
 	}
-	route, err := l0.ResolveCompatibleRoute(snapshot.Config.AI)
+	selected := SelectedProviderConfig(snapshot.Config, s.cfg.ProviderSelection)
+	route, err := l0.ResolveCompatibleRoute(selected.AI)
 	if err != nil {
 		return nil, &planningSessionError{text: err.Error(), reason: mapRouteError(err)}
 	}

@@ -582,6 +582,98 @@ func TestSessionRefusesRoundOverPromptBudget(t *testing.T) {
 	})
 }
 
+func selectedNativeToolsSession(
+	t *testing.T, source daemon.PlanningConfigSource, selection l0.ProviderSelection,
+	broker daemon.ProviderBroker, portal daemon.PortalToolReader, journal daemon.Journal,
+	budget *l0.PromptBudget,
+) daemon.PlanningToolSession {
+	t.Helper()
+	loop := testLoopConfig(t)
+	loop.Replay = l0.ReplayNativeConversation
+	nextID := 0
+	session, err := daemon.NewPlanningToolSession(daemon.PlanningToolSessionConfig{
+		AttemptID: "attempt-1", TraceID: toolsTestTraceID, Role: "coder",
+		ProviderSelection: selection,
+		Binding:           daemon.PortalBinding{Alias: "docs", Generation: 1, GrantID: "grant-1"},
+		Loop:              loop, Classification: leaf.DataClassificationRestricted,
+		ConfigSource:   source,
+		BindingChecker: &sequenceBindingChecker{}, Provider: broker, Portal: portal,
+		Journal: journal, PromptBudget: budget,
+		Clock: func() time.Time { return time.Unix(10, 0).UTC() },
+		NewID: func() (string, error) { nextID++; return fmt.Sprintf("row-%d", nextID), nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return session
+}
+
+func selectedRouteToolsSource() daemon.PlanningConfigSource {
+	return daemon.NewStaticPlanningConfig(l1.StartupConfig{
+		Config: schemas.Config{
+			Portals: []schemas.PortalPermissions{{Alias: "docs"}},
+			AI: &schemas.AiConfig{
+				Provider: string(leaf.ProviderMock),
+				Compatible: &schemas.CompatibleChatOverride{
+					Profile: schemas.Set(schemas.CompatibleProfileDeepSeek),
+				},
+			},
+		},
+		Generation: "gen-1",
+	})
+}
+
+func TestPreflightUsesSelectedProviderRoute(t *testing.T) {
+	t.Run("selected route preflights and runs a native round", func(t *testing.T) {
+		journal := &toolsTestJournal{}
+		call := l0.ProviderToolCall{
+			ID: "call-1", Name: string(leaf.ToolReadFile),
+			Input: toolParams(t, `{"path":"README.md"}`), RawArguments: `{"path":"README.md"}`,
+		}
+		broker := &scriptedRoundBroker{
+			journal: journal, replies: []l0.ProviderRoundResponse{
+				toolRoundReply(t, call), finalRoundReply(toolsTestPlan),
+			},
+		}
+		portal := &fakePortalReader{results: []l0.ToolCallResult{{
+			ID: "call-1", Success: true, Data: json.RawMessage(`{"content":"alpha"}`),
+		}}}
+		session := selectedNativeToolsSession(t, selectedRouteToolsSource(),
+			l0.ProviderSelection{Provider: leaf.ProviderOpenAIChat, Model: "deepseek-flash"},
+			broker, portal, journal, &l0.PromptBudget{TotalBudgetTokens: 100000})
+		response, err := session.Run(t.Context(), "attempt-1")
+		if err != nil {
+			t.Fatalf("selected native route failed: %v (batches=%v)", err, journal.batchActions())
+		}
+		if response.Content != toolsTestPlan || len(broker.recordedCalls()) != 2 {
+			t.Fatalf("response = %+v, calls = %d", response, len(broker.recordedCalls()))
+		}
+		if journal.countAction(daemon.EventPlanningToolLoopCompleted) != 1 ||
+			journal.countAction(daemon.EventPlanningToolLoopAborted) != 0 {
+			t.Fatalf("batches = %v", journal.batchActions())
+		}
+	})
+	t.Run("budget row names the selected model", func(t *testing.T) {
+		journal := &toolsTestJournal{}
+		broker := &scriptedRoundBroker{journal: journal}
+		session := selectedNativeToolsSession(t, selectedRouteToolsSource(),
+			l0.ProviderSelection{Provider: leaf.ProviderOpenAIChat, Model: "deepseek-v4-pro"},
+			broker, &fakePortalReader{}, journal, &l0.PromptBudget{TotalBudgetTokens: 10})
+		_, err := session.Run(t.Context(), "attempt-1")
+		assertToolProviderReason(t, err, leaf.ProviderContextBudgetExceeded)
+		if len(broker.recordedCalls()) != 0 {
+			t.Fatalf("broker calls = %d, want 0", len(broker.recordedCalls()))
+		}
+		row := journal.payloadFor(t, daemon.EventContextBudgetExceeded)
+		if row["model"] != "deepseek-v4-pro" {
+			t.Fatalf("context.budget.exceeded payload = %+v, want selected model", row)
+		}
+		if journal.countAction(daemon.EventPlanningToolLoopAborted) != 1 {
+			t.Fatalf("batches = %v", journal.batchActions())
+		}
+	})
+}
+
 //nolint:gocyclo,gocognit // The mock route test checks rows, egress and sender in one flow.
 func TestMockRoundsUseNoEgressPermit(t *testing.T) {
 	journal := &toolsTestJournal{}

@@ -51,7 +51,8 @@ func (h *attemptHandler) planTools(ctx context.Context) (attempt.ProviderComplet
 	startup := h.coordinator.startup
 	session, err := NewPlanningToolSession(PlanningToolSessionConfig{
 		AttemptID: h.run.attemptID, TraceID: h.run.traceID, Role: h.run.req.Role,
-		Binding: spec.Binding, Loop: spec.Loop, PromptBudget: spec.PromptBudget,
+		ProviderSelection: startup.ProviderSelection,
+		Binding:           spec.Binding, Loop: spec.Loop, PromptBudget: spec.PromptBudget,
 		Classification: h.run.req.Classification,
 		ConfigSource:   startup.PlanningConfig, BindingChecker: startup.BindingChecker,
 		Tokenizer: startup.Tokenizer, Provider: startup.Provider, Portal: startup.PortalTools,
