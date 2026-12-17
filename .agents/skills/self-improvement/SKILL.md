@@ -9,7 +9,7 @@ scope: dev
 title: "Improve Go Agent Guidance"
 description: Patch Go instructions when a repeated task exposes a guidance gap.
 short_summary: "Patch Go instructions when a repeated task exposes a guidance gap."
-version: "1.2.0"
+version: "1.2.1"
 topics: ["go", "workflow"]
 qwen_skill: self-improvement
 ---
@@ -117,6 +117,11 @@ Position in the loop — this skill is the terminal step:
      commit, gate failure, re-read and "I had to figure this out" moment.
    - `git log` for the phase in each repository: the parent, `exaix-dev-docs` and
      `exaix-go`. Compare what happened with what the plan predicted.
+   - **Live evidence audit:** list every env-gated/live test and scenario related to the
+     phase, the final production commit each receipt covers, every skipped test, and every
+     unavailable or excluded scenario. A skipped live test, a receipt older than the last
+     production change, or behavior covered only by in-memory doubles is a Testing gap, not a
+     documentation note.
    - The Readiness score (R) from the plan review and the Outcome score (O) from the
      Closing Review, as the planning quality metric note defines them
      (`exaix-dev-docs/dev/Exaix_Phase_Planning_Quality_Metric.md`, parent checkout).
@@ -337,6 +342,8 @@ Do / Don't
   Findings without a disposition are noise.
 - ✅ Do compare R with O and group the escaped gaps by class before you list session
   friction.
+- ✅ Do audit skipped live/env-gated tests, stale live receipts and excluded/unavailable
+  scenarios before writing findings; missing runtime evidence is a Testing gap.
 - ✅ Do ask the owner before you patch a DECISION finding.
 - ✅ Do treat an owner correction during the retro as a finding against this skill.
 - ✅ Do remember that `.claude` and `.cursor` are symlinks to `.agents`, so one edit updates

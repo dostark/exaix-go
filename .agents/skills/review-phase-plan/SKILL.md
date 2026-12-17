@@ -9,7 +9,7 @@ scope: dev
 title: "Review a Go Phase Plan"
 description: Find gaps in a Go phase plan before implementation starts.
 short_summary: "Find gaps in a Go phase plan before implementation starts."
-version: "1.6.0"
+version: "1.6.1"
 topics: ["go", "workflow"]
 qwen_skill: review-phase-plan
 ---
@@ -50,8 +50,14 @@ Key points
   recommend cancellation or postponement when the value is already covered.
 
 - **Port-phase TS parity (Phase 2F)**: enumerate the frozen TypeScript behavior surface
-  independently and compare it to the plan's §2K inventory. A `keep` with no replaying test,
-  or a `redesign`/`omit` with no recorded decision, is a gap.
+  independently and compare it to the plan's §2K inventory. The surface includes environment
+  inputs (names, defaults, parsing). A `keep` with no replaying test, or a `redesign`/`omit`
+  with no recorded decision, is a gap. A kept behavior that reads process environment or
+  crosses a process, daemon, worker or provider boundary needs a planned executable test at
+  that boundary, not only a config-struct unit test.
+- **Scenario reachability**: a scenario excluded by CI tags or classified `requires_driver` /
+  `capability_unported` is not planned coverage unless the plan names a runnable Go test or
+  scenario, or records an explicit owner disposition.
 
 - Phase 6 security is mandatory for input, path, secrets, subprocess, cgo and network
   steps. Findings are 🔒 and rank above 🟡.
@@ -148,6 +154,9 @@ Do / Don't
 
 - ✅ Run Phase 2F on every Go port plan: read the frozen TS reference and enumerate its
   behaviors, not only the modules the plan cites.
+- ✅ Require a planned built-binary or live test for environment-driven and process-boundary
+  behavior, and a runnable Go test/scenario or owner disposition for excluded scenarios.
+- ❌ Count a CI-excluded, requires-driver or capability-unported scenario as coverage.
 
 - ✅ Flag a TS behavior the plan omits or silently redesigns. The Go layer and security
   differences are not a reason to drop behavior without a decision.
@@ -535,13 +544,15 @@ source. Verify the plan's §2K inventory independently; do not trust the plan's 
 
 1. **Read the frozen TS commit** named in Sources. Enumerate the observable behavior surface
    of the ported area: input → output, persistence path and JSON shape, event payloads,
-   config defaults and reload, prompt context, provider request/response and replay fields,
-   error categories, path normalization and CLI output.
+   environment inputs (names, defaults, parsing), config defaults and reload, prompt context,
+   provider request/response and replay fields, error categories, path normalization and CLI
+   output.
 1. **Classify and compare.** For each behavior, assign `keep`, `redesign`, `omit` or `move`
    and compare with the plan's §2K row and Go step.
 1. **Flag parity gaps.** A `keep` with no named recorded case or Go test; a `redesign` or
    `omit` with no Requirement Cost row and user decision; a behavior with no row at all; a
-   row that cites a TS module but not a behavior.
+   row that cites a TS module but not a behavior; an environment or process-boundary behavior
+   with no planned executable test at that boundary.
 1. **Distinguish the categories.** A TS residual that the Go port deliberately hardens is a
    recorded `redesign`, not a parity gap. A Go-only architecture gap (wiring, type, error
    kind) is handled by the Go grounding and reachability phases, not this one.
@@ -644,6 +655,9 @@ edit is 🔴 Critical. `make inventory` accepts planned evidence; `make inventor
 requires verified evidence. A plan that claims closure on planned evidence is 🟡. A `keep`
 behavior in the §2K inventory needs a recorded case or a Go test; a `keep` with neither is
 🟠 Testing.
+- **Live and scenario coverage:** a scenario excluded by CI tags, or classified
+  `requires_driver` or `capability_unported`, does not count as coverage. Require a runnable
+  Go scenario or test, or record the owner disposition in the plan.
 
 ### Phase 6 — Security Feasibility
 

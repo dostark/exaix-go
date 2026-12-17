@@ -9,7 +9,7 @@ scope: dev
 title: "Plan a Go Phase"
 description: Create a Go phase plan with TDD steps, layers, gates and conformance evidence.
 short_summary: "Create a Go phase plan with TDD steps, layers, gates and conformance evidence."
-version: "1.10.0"
+version: "1.10.1"
 topics: ["go", "workflow"]
 qwen_skill: plan
 ---
@@ -77,8 +77,11 @@ Key points
   call site before drafting a step that references existing code.
 
 - **Inventory kept TS behaviors (§2K)**: a port phase names each observable TypeScript
-  behavior and its keep/redesign/omit/move class before drafting steps. A behavior with no
-  row and no recorded decision is a pre-gap.
+  behavior and its keep/redesign/omit/move class before drafting steps. The inventory includes
+  environment inputs (names, defaults, parsing). A behavior with no row and no recorded
+  decision is a pre-gap. A kept behavior that reads process environment or crosses a process,
+  daemon, worker or provider boundary needs a planned executable test at that boundary, not
+  only a config-struct unit test.
 
 - **Map prose claims to named tests**: every behavioral claim gets a named Go test.
 
@@ -142,6 +145,10 @@ Do / Don't
 
 - ✅ Build the §2K kept-behavior inventory from the frozen TS reference before drafting
   steps, and give every behavior a keep/redesign/omit/move row.
+- ✅ Include environment inputs in the §2K inventory and plan process-boundary tests.
+- ❌ Rely only on an in-memory config or fake lookup for environment-driven or process-boundary
+  behavior.
+- ❌ Count a CI-excluded or requires-driver scenario as planned coverage.
 
 - ✅ Record every `redesign` or `omit` in the Requirement Cost table with the user decision.
 
@@ -538,13 +545,18 @@ reference at the commit named in Sources and inventory the behaviors, not only t
 | `packages/tool-runtime/src/path_security.ts:resolveWithinRoots` | `realPath` and root containment; no link-count/device check | 3, 4 | redesign | Go adds the D-263-15 hard-link and mount checks |
 
 1. **Enumerate behaviors**, not symbols: input → output, persistence path and JSON shape,
-   event payloads, config defaults and reload, prompt context, provider request/response and
-   replay fields, error categories, path normalization and CLI output. Read the TS source;
-   do not infer from the plan's previous citations.
+   event payloads, environment inputs (names, defaults, parsing), config defaults and reload,
+   prompt context, provider request/response and replay fields, error categories, path
+   normalization and CLI output. Read the TS source; do not infer from the plan's previous
+   citations.
 1. **Class each row** `keep`, `redesign`, `omit` or `move` per [factory model](../../../docs/factory-model.md).
 1. **Name the evidence.** A `keep` names the recorded reference case or Go test that replays
    the TS output. A `redesign` or `omit` records its Requirement Cost row (§2J) and the user
    decision. A behavior with no row and no decision is a pre-gap.
+1. **Plan boundary evidence.** For a behavior that reads process environment or crosses a
+   process, daemon, worker or provider boundary, name the executable test at that boundary:
+   set/unset parsing plus a built-binary or scenario test where the platform permits. A
+   scripted-double-only plan is a pre-gap.
 1. **Treat a TS residual as a redesign.** A behavior the Go port deliberately hardens — for
    example hard-link or mount containment that TS `path_security` does not check — is a
    recorded `redesign` with the reason, not a parity gap.

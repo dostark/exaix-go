@@ -9,7 +9,7 @@ scope: dev
 title: "Next Steps"
 description: Implement a parent phase plan one Go step at a time with evidence.
 short_summary: "Implement a parent phase plan one Go step at a time with evidence."
-version: "1.4.0"
+version: "1.4.1"
 topics: ["go", "plan", "workflow", "tdd"]
 qwen_skill: next-steps
 ---
@@ -39,6 +39,11 @@ Key points
 - **Tests must RUN and pass before a step is complete.** A `_test.go` file that was only
   written and compiled does not count. Go caches passing results: use `-count=1` when you
   need proof of a fresh run.
+
+- **Skipped live tests are not passes.** An environment-gated or live test counts only when
+  it executes on the final tree. When production behavior changes after a live receipt,
+  rerun the affected live suite before claiming completion, and record the command and final
+  commit; otherwise record the behavior as pending verification.
 
 - **Port steps start from the §2K parity row.** Read the frozen TS behavior for the step and
   name the recorded parity case. A `keep` row with no replaying test is not done. A
@@ -316,7 +321,10 @@ PHASE-COMPLETION GATE (ONCE, after the last step, before declaring the phase com
   G5. Every test implemented was EXECUTED and passed. Run the close tier of the [gate tiers](../../../docs/tooling.md#gate-tiers)
       table once (and `cd editionstub && go test -count=1 ./...` when that module
       changed). Go caches a passing result, so a cached line is not fresh evidence; the
-      close tier sets `-count=1`. Do not run a separate `go test ./...` beside it.
+      close tier sets `-count=1`. Do not run a separate `go test ./...` beside it. Env-gated
+      and live tests count only when they execute on the final tree: a skipped test is not
+      a pass, and a live receipt older than the last production change must be rerun or
+      recorded as pending verification.
   G6. Observability and boundaries: read every record the phase added and confirm a test
       asserts its name and fields. Run `make layercheck` and `make lint`. A confirmed
       missing record on a state-changing or cross-component function is BLOCKING: add the
@@ -330,7 +338,8 @@ PHASE-COMPLETION GATE (ONCE, after the last step, before declaring the phase com
       section with the formula in [review-phase-code](../review-phase-code/SKILL.md) Phase 10,
       unless a review-phase-code run with verdict `✅ IMPLEMENTATION COMPLETE` already wrote it.
       Count every post-implementation gap of the phase, including the gaps that remediation
-      steps closed.
+      steps closed. Record live receipt commands with the final production commit; a receipt
+      from an earlier tree does not close the phase.
   G8. Delegated review report: run [go-review-code](../go-review-code/SKILL.md) in the same
       post-implementation review pass as [review-phase-code](../review-phase-code/SKILL.md)
       (before starting gap remediation) so plan gaps and Go quality findings close in one cycle.
@@ -358,6 +367,9 @@ Do / Don't
 - ✅ Re-read criteria after implementation (step 14a).
 - ✅ Keep the ledger current in the plan every step.
 - ✅ Re-ground on `git log --oneline` after a session gap; never trust chat alone.
+- ✅ Execute relevant env-gated/live tests and real-boundary scenarios on the final tree
+  before closing; record the command and commit.
+- ❌ Treat a skipped env-gated test or an unavailable/excluded scenario as a pass.
 - ✅ Bump BOTH the frontmatter status and the prose header in the closing commit (G7).
 - ❌ Implement source before the failing test.
 - ❌ Batch multiple steps into one commit.
