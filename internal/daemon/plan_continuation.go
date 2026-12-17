@@ -151,18 +151,19 @@ type PlanViewWriter interface {
 
 // PlanContinuationConfig carries the trusted planning dependencies.
 type PlanContinuationConfig struct {
-	Journal        RunJournal
-	Runs           RunDirectoryFactory
-	Blueprints     l1.BlueprintSource
-	Skills         SkillCatalogReader
-	Attempts       PlanAttemptRunner
-	Tokens         TokenSummaryReader
-	Views          PlanViewWriter
-	Bindings       PortalBindingReader
-	BindingChecker PortalBindingChecker
-	Image          string
-	Model          string
-	ContextWindow  int64
+	Journal          RunJournal
+	Runs             RunDirectoryFactory
+	Blueprints       l1.BlueprintSource
+	Skills           SkillCatalogReader
+	SuppressedSkills []string
+	Attempts         PlanAttemptRunner
+	Tokens           TokenSummaryReader
+	Views            PlanViewWriter
+	Bindings         PortalBindingReader
+	BindingChecker   PortalBindingChecker
+	Image            string
+	Model            string
+	ContextWindow    int64
 	// BudgetPolicy is the resolved prompt-budget policy. Its zero value disables enforcement.
 	BudgetPolicy l0.PromptBudgetPolicy
 	// Tokenizer counts prompt tokens. Nil uses l0.EstimateTokens.
@@ -788,6 +789,34 @@ func outputContractSkill(contract leaf.OutputContract) string {
 	}
 }
 
+// presentSuppressedSkills returns the suppressed ids that are present in the merged set, in merge order.
+func presentSuppressedSkills(merged, suppressed []string) []string {
+	present := make([]string, 0)
+	for _, id := range merged {
+		if slices.Contains(suppressed, id) {
+			present = append(present, id)
+		}
+	}
+	return present
+}
+
+// filterSuppressedSkills removes the suppressed ids from the loaded skill context.
+func filterSuppressedSkills(skills *l0.SkillsContext, suppressed []string) *l0.SkillsContext {
+	if skills == nil || len(suppressed) == 0 {
+		return skills
+	}
+	matches := make([]l0.SkillMatch, 0, len(skills.Matched))
+	for _, match := range skills.Matched {
+		if !slices.Contains(suppressed, match.SkillID) {
+			matches = append(matches, match)
+		}
+	}
+	if len(matches) == 0 {
+		return nil
+	}
+	return &l0.SkillsContext{Matched: matches, TotalAvailable: int64(len(matches))}
+}
+
 // buildPrompt returns the assembled prompt, or the refusal reason when the skills cannot load
 // (skill_load_failed) or the prompt cannot fit its budget (prompt_budget_exceeded).
 //
@@ -818,9 +847,11 @@ func (c *PlanContinuation) buildPrompt(
 			matchedIDs = append(matchedIDs, match.SkillID)
 		}
 	}
-	suppressed := []string{}
+	suppressed := presentSuppressedSkills(
+		l0.MergePlanningSkills(requested, matchedIDs, defaults, nil), c.cfg.SuppressedSkills,
+	)
 	resolved := &resolvedSkills{
-		skillIDs: l0.MergePlanningSkills(requested, matchedIDs, defaults, suppressed),
+		skillIDs: l0.MergePlanningSkills(requested, matchedIDs, defaults, c.cfg.SuppressedSkills),
 		pinned:   append([]string{}, requested...), matched: matchedIDs, defaults: defaults,
 		suppressed: suppressed,
 	}
@@ -828,7 +859,7 @@ func (c *PlanContinuation) buildPrompt(
 	if agentRole == "" {
 		agentRole = unknownAgentRole
 	}
-	skills := loadedSkills.Skills
+	skills := filterSuppressedSkills(loadedSkills.Skills, c.cfg.SuppressedSkills)
 	model := run.Agent.Model
 	if model == "" {
 		model = c.cfg.Model

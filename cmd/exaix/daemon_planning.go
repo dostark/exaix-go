@@ -36,6 +36,7 @@ const (
 	planningRequestLimit   = 4 << 20
 	planningRunsGeneration = 1
 	requestMarkdownSuffix  = ".md"
+	evalSuppressSkillsEnv  = "EXA_EVAL_SUPPRESS_SKILLS"
 )
 
 // daemonPlanning is the assembled admission and planning wiring.
@@ -50,17 +51,35 @@ type daemonPlanning struct {
 	close        func()
 }
 
+// suppressedSkillsFromEnvironment parses the comma-separated suppressed skill ids through lookup.
+func suppressedSkillsFromEnvironment(lookup func(string) (string, bool)) []string {
+	raw, found := lookup(evalSuppressSkillsEnv)
+	if !found {
+		return []string{}
+	}
+	ids := make([]string, 0)
+	for part := range strings.SplitSeq(raw, ",") {
+		if id := strings.TrimSpace(part); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
 // planningConfig builds the config-derived planning continuation fields.
 func planningConfig(
 	startup l1.StartupConfig, selection l0.ProviderSelection, configSource daemon.PlanningConfigSource,
+	lookupEnv func(string) (string, bool),
 ) daemon.PlanContinuationConfig {
 	budgetPolicy, promptTokenizer := planningPromptSettings(startup.Config)
 	return daemon.PlanContinuationConfig{
-		Image:         startup.Config.Planning.Image,
-		Model:         startup.Config.Agents.DefaultModel,
-		ContextWindow: daemon.DefaultPlanningContextWindowTokens,
-		BudgetPolicy:  budgetPolicy, Tokenizer: promptTokenizer,
-		ConfigSource: configSource,
+		Image:            startup.Config.Planning.Image,
+		Model:            startup.Config.Agents.DefaultModel,
+		ContextWindow:    daemon.DefaultPlanningContextWindowTokens,
+		BudgetPolicy:     budgetPolicy,
+		Tokenizer:        promptTokenizer,
+		SuppressedSkills: suppressedSkillsFromEnvironment(lookupEnv),
+		ConfigSource:     configSource,
 		BlueprintGrant: l1.BlueprintAccessGrant{
 			Tenant: attemptSourceTenant, Read: true, Tools: planningToolCatalogNames(),
 		},
@@ -171,7 +190,7 @@ func openDaemonPlanning(
 	runs := func(runID leaf.RunID) (*l1.RunDirectory, error) {
 		return l1.NewRunDirectory(string(runID), runRoot)
 	}
-	continuationCfg := planningConfig(startup, selection, configSource)
+	continuationCfg := planningConfig(startup, selection, configSource, os.LookupEnv)
 	continuationCfg.Journal, continuationCfg.Provider = store, provider
 	continuationCfg.Runs = runs
 	continuationCfg.Blueprints = agents

@@ -979,6 +979,96 @@ func TestPlanContinuationJournalsSkillsResolved(t *testing.T) {
 	}
 }
 
+//nolint:gocognit // The table verifies pinned, matched, default and absent suppressed ids in one named test.
+func TestPlanContinuationSuppressesSkills(t *testing.T) {
+	blueprint := "---\ndefault_skills: [default-skill, kept-default]\n---\n\nYou are a planner.\n"
+	skill := func(id string) l0.SkillMatch {
+		return l0.SkillMatch{
+			SkillID: id, Name: id, Description: "Skill " + id,
+			Content: "PROMPT-MARKER-" + id,
+		}
+	}
+	cases := []struct {
+		name           string
+		request        string
+		result         daemon.SkillLoadResult
+		suppressed     []string
+		wantIDs        []string
+		wantSuppressed []string
+	}{
+		{
+			name: "pinned and default",
+			request: "---\ntrace_id: " + planningTraceID +
+				"\nagent_role: coder\nskills: [pinned-skill]\n---\n\nDo it.\n",
+			result: daemon.SkillLoadResult{Skills: &l0.SkillsContext{
+				Matched:        []l0.SkillMatch{skill("pinned-skill"), skill("default-skill"), skill("kept-default")},
+				TotalAvailable: 3,
+			}},
+			suppressed:     []string{"pinned-skill", "default-skill", "ghost-skill"},
+			wantIDs:        []string{"kept-default"},
+			wantSuppressed: []string{"pinned-skill", "default-skill"},
+		},
+		{
+			name:    "matched and default",
+			request: retryRequest,
+			result: daemon.SkillLoadResult{
+				Skills: &l0.SkillsContext{
+					Matched: []l0.SkillMatch{
+						skill("matched-skill"), skill("default-skill"), skill("kept-default"),
+					},
+					TotalAvailable: 3,
+				},
+				Match: &l0.SkillMatchResult{Matched: []l0.SkillMatch{{SkillID: "matched-skill"}}},
+			},
+			suppressed:     []string{"default-skill", "ghost-skill", "matched-skill"},
+			wantIDs:        []string{"kept-default"},
+			wantSuppressed: []string{"matched-skill", "default-skill"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			loader := &scriptedSkillLoader{results: []daemon.SkillLoadResult{tc.result}}
+			h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+				cfg.Blueprints = fakeBlueprintSource{role: "coder", content: blueprint}
+				cfg.Skills = loader
+				cfg.SuppressedSkills = tc.suppressed
+			}, completedReply(validPlanReply))
+			if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, tc.request)); err != nil {
+				t.Fatal(err)
+			}
+			rows := skillsResolvedRows(t, h.journal)
+			if len(rows) != 1 {
+				t.Fatalf("skills.resolved rows = %d, want 1: %v", len(rows), h.journal.actions())
+			}
+			var payload struct {
+				SkillIDs      []string `json:"skill_ids"`
+				SkillCount    int      `json:"skill_count"`
+				SuppressedIDs []string `json:"suppressed_skill_ids"`
+			}
+			if err := json.Unmarshal(rows[0].Payload, &payload); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(payload.SkillIDs, tc.wantIDs) || payload.SkillCount != len(tc.wantIDs) ||
+				payload.SuppressedIDs == nil || !slices.Equal(payload.SuppressedIDs, tc.wantSuppressed) {
+				t.Fatalf("skills.resolved payload = %+v, want ids %v and suppressed %v",
+					payload, tc.wantIDs, tc.wantSuppressed)
+			}
+			if len(h.attempts.prompts) == 0 {
+				t.Fatal("no attempt prompt was recorded")
+			}
+			prompt := h.attempts.prompts[0]
+			for _, id := range []string{"pinned-skill", "matched-skill", "default-skill"} {
+				if strings.Contains(prompt, "PROMPT-MARKER-"+id) {
+					t.Fatalf("prompt contains suppressed skill %q:\n%s", id, prompt)
+				}
+			}
+			if !strings.Contains(prompt, "PROMPT-MARKER-kept-default") {
+				t.Fatalf("prompt omits kept skill:\n%s", prompt)
+			}
+		})
+	}
+}
+
 func TestPlanContinuationJournalsMatchedSkillsResolved(t *testing.T) {
 	loader := &scriptedSkillLoader{results: []daemon.SkillLoadResult{{
 		Match: &l0.SkillMatchResult{Matched: []l0.SkillMatch{{SkillID: "matched-skill"}}},

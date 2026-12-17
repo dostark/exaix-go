@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/attempt"
@@ -19,6 +20,38 @@ type trackingPlanningSource struct {
 func (s *trackingPlanningSource) Current() daemon.PlanningConfigSnapshot {
 	s.calls++
 	return s.snapshot
+}
+
+func noEnvironment(string) (string, bool) { return "", false }
+
+func TestSuppressedSkillsFromEnvironment(t *testing.T) {
+	t.Parallel()
+	lookup := func(key string) (string, bool) {
+		if key != evalSuppressSkillsEnv {
+			t.Errorf("lookup key = %q, want %q", key, evalSuppressSkillsEnv)
+		}
+		return " a, ,b ", true
+	}
+	if got, want := suppressedSkillsFromEnvironment(lookup), []string{"a", "b"}; !slices.Equal(got, want) {
+		t.Fatalf("suppressed skills = %#v, want %#v", got, want)
+	}
+	unset := func(string) (string, bool) { return "", false }
+	if got := suppressedSkillsFromEnvironment(unset); got == nil || len(got) != 0 {
+		t.Fatalf("unset suppressed skills = %#v, want empty list", got)
+	}
+	startup := l1.StartupConfig{
+		Config:     schemas.Config{Agents: schemas.AgentsConfig{DefaultModel: "mock/model"}},
+		Generation: "gen-1",
+	}
+	source := &trackingPlanningSource{snapshot: daemon.PlanningConfigSnapshot{
+		Config: startup.Config, Generation: startup.Generation,
+	}}
+	cfg := planningConfig(
+		startup, l0.ProviderSelection{Provider: leaf.ProviderMock, Model: "mock/model"}, source, lookup,
+	)
+	if !slices.Equal(cfg.SuppressedSkills, []string{"a", "b"}) {
+		t.Fatalf("config suppressed skills = %#v, want [a b]", cfg.SuppressedSkills)
+	}
 }
 
 func TestEngagedPlanAttemptUsesMaxTimeout(t *testing.T) {
@@ -61,7 +94,7 @@ func TestOpenDaemonPlanningSetsRouteReplay(t *testing.T) {
 		Config: startup.Config, Generation: startup.Generation,
 	}}
 	selection := l0.ProviderSelection{Provider: leaf.ProviderMock, Model: "mock-model"}
-	cfg := planningConfig(startup, selection, source)
+	cfg := planningConfig(startup, selection, source, noEnvironment)
 	if cfg.RouteReplay != l0.ReplayGroupedRound || cfg.RouteReplay != l0.RouteReplay(selection) {
 		t.Fatalf("RouteReplay = %q, want %q", cfg.RouteReplay, l0.RouteReplay(selection))
 	}
@@ -87,11 +120,13 @@ func TestOpenDaemonPlanningSetsRouteReplay(t *testing.T) {
 			t.Fatalf("grant tool %d = %q, want %q", index, cfg.BlueprintGrant.Tools[index], tool.Name)
 		}
 	}
-	remote := planningConfig(startup, l0.ProviderSelection{Provider: leaf.ProviderOpenAIChat}, source)
+	remote := planningConfig(startup, l0.ProviderSelection{Provider: leaf.ProviderOpenAIChat}, source, noEnvironment)
 	if remote.RouteReplay != l0.ReplayNativeConversation {
 		t.Fatalf("remote RouteReplay = %q", remote.RouteReplay)
 	}
-	unsupported := planningConfig(startup, l0.ProviderSelection{Provider: leaf.ProviderAnthropic}, source)
+	unsupported := planningConfig(
+		startup, l0.ProviderSelection{Provider: leaf.ProviderAnthropic}, source, noEnvironment,
+	)
 	if unsupported.RouteReplay != "" {
 		t.Fatalf("unsupported RouteReplay = %q, want empty", unsupported.RouteReplay)
 	}
@@ -136,7 +171,7 @@ func TestPlanningConfigRemoteCeilingUsesStartupSnapshot(t *testing.T) {
 		Generation: "gen-reloaded",
 	}}
 	selection := l0.ProviderSelection{Provider: leaf.ProviderOpenAIChat}
-	cfg := planningConfig(startup, selection, source)
+	cfg := planningConfig(startup, selection, source, noEnvironment)
 	route, err := l0.ResolveCompatibleRoute(ai)
 	if err != nil {
 		t.Fatal(err)
