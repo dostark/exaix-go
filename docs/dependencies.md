@@ -12,6 +12,7 @@
 | Go SQLite | `modernc.org/sqlite v1.63.0` | Go module proxy, BSD-3-Clause |
 | Go D-Bus | `github.com/godbus/dbus/v5 v5.2.4` | Go module proxy, BSD-2-Clause |
 | Go tokenizer | `github.com/tiktoken-go/tokenizer v0.10.0` | Go module proxy, MIT |
+| Go Dafny runtime | `github.com/dafny-lang/DafnyRuntimeGo/v4 v4.11.0` | Go module proxy, MIT |
 
 `golang.org/x/vuln`, `golang.org/x/tools`, `golang.org/x/mod`, `golang.org/x/sync`,
 `golang.org/x/sys` and `golang.org/x/telemetry` are pinned tool or indirect modules under
@@ -19,8 +20,8 @@ their BSD-3-Clause licences. `github.com/google/go-cmp` is an indirect BSD-3-Cla
 dependency. `github.com/dlclark/regexp2/v2 v2.5.1` is an indirect MIT dependency of the tokenizer.
 
 Only these modules may be imported directly: the standard library, this module, the two
-parser libraries above, `modernc.org/sqlite`, `github.com/godbus/dbus/v5` and
-`github.com/tiktoken-go/tokenizer`. The SQLite
+parser libraries above, `modernc.org/sqlite`, `github.com/godbus/dbus/v5`,
+`github.com/tiktoken-go/tokenizer` and `github.com/dafny-lang/DafnyRuntimeGo/v4`. The SQLite
 driver is allowed in the journal and configuration stores, `internal/platform/sqlitefile`,
 the tests of `cmd/exaix` and the `tools/sqlitequal` module. The D-Bus client is allowed only
 in the Linux credential adapter under `internal/platform/credential`. The tokenizer is
@@ -28,7 +29,23 @@ allowed only in `internal/platform/tokenizer`, through the `tokenizer` rule.
 The `default` rule in `.golangci.yml` enforces the list through `depguard`. Adding a module
 means a decision here and a rule change in the same commit.
 The `l0` rule replaces the `default` rule for `internal/core/l0`. It also allows
-`golang.org/x/text/unicode/norm`.
+`golang.org/x/text/unicode/norm`. The `verified` rule allows the Dafny runtime only under
+`internal/verified/`, and the `verified-adapter` rule allows it only in the allowlisted
+layer 0 adapters and the generated-code test.
+
+## Dafny runtime
+
+`github.com/dafny-lang/DafnyRuntimeGo/v4 v4.11.0` (MIT) is the runtime that the generated Go
+of `internal/verified/` imports. It ships with the pinned Dafny 4.11.0 verifier, so generated
+code keeps the compiler's sequence and datatype representations without a wrapper. The module
+reports zero vulnerabilities under `govulncheck`. The `verified` and `verified-adapter` rules
+in `.golangci.yml` limit its imports to `internal/verified/` and the allowlisted layer 0
+adapters.
+
+Rejected alternatives: copying the runtime into `internal/verified/` would add a large
+generated tree outside the formal gate; hand-written adapters for each datatype would
+reintroduce a conversion layer and risk drift from generated code; another runtime version
+would not match the Go output of the pinned Dafny 4.11.0 compiler.
 
 ## SQLite driver
 

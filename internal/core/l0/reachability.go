@@ -4,9 +4,14 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"unicode/utf8"
+
+	_dafny "github.com/dafny-lang/DafnyRuntimeGo/v4/dafny"
 
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
+	"github.com/dostark/exaix-go/internal/verified/reachability/ReachabilityImpl"
+	"github.com/dostark/exaix-go/internal/verified/reachability/ReachabilityModel"
 )
 
 // Errors of the Reachability Ledger rule.
@@ -16,6 +21,7 @@ var (
 	ErrReachabilityExpectedAbsent      = errors.New("reachability expectations are not verified")
 	ErrReachabilityUnexpectedKey       = errors.New("reachability row is not in the approved plan")
 	ErrReachabilityRunMismatch         = errors.New("reachability row belongs to another run")
+	ErrReachabilityDuplicateRow        = errors.New("reachability closure has duplicate observed rows")
 )
 
 // ReachabilityRow is one folded symbol row of one run.
@@ -45,8 +51,17 @@ func reachabilityEvent(
 	if _, err := leaf.ParseRunID(string(runID)); err != nil {
 		return schemas.FactoryEvent{}, invalidInput("%v", err)
 	}
+	if _, err := dafnyText("run ID", string(runID)); err != nil {
+		return schemas.FactoryEvent{}, err
+	}
+	if _, err := dafnyText("key", key); err != nil {
+		return schemas.FactoryEvent{}, err
+	}
 	if err := schemas.ValidateReachabilityKey(key); err != nil {
 		return schemas.FactoryEvent{}, invalidInput("invalid reachability key")
+	}
+	if _, err := dafnyText("digest", string(evidence)); err != nil {
+		return schemas.FactoryEvent{}, err
 	}
 	if _, err := leaf.ParseDigest(string(evidence)); err != nil {
 		return schemas.FactoryEvent{}, invalidInput("invalid reachability evidence: %v", err)
@@ -57,32 +72,35 @@ func reachabilityEvent(
 	}, nil
 }
 
+func dafnyText(field, value string) (_dafny.Sequence, error) {
+	if !utf8.ValidString(value) {
+		return nil, invalidInput("%s: invalid UTF-8", field)
+	}
+	return _dafny.UnicodeSeqOfUtf8Bytes(value), nil
+}
+
 // FoldReachabilityLedger returns the observed symbol rows of one run in key order.
 // A repeat of an equal event is idempotent, and a conflicting digest is an error.
 func FoldReachabilityLedger(runID leaf.RunID, events []schemas.FactoryEvent) ([]ReachabilityRow, error) {
 	if _, err := leaf.ParseRunID(string(runID)); err != nil {
 		return nil, invalidInput("%v", err)
 	}
-	rows, err := foldReachabilityEvents(runID, events)
+	if _, err := dafnyText("run ID", string(runID)); err != nil {
+		return nil, err
+	}
+	dafnyEvents, err := encodeReachabilityEvents(runID, events)
 	if err != nil {
 		return nil, err
 	}
-	keys := make([]string, 0, len(rows))
-	for key := range rows {
-		keys = append(keys, key)
+	res := ReachabilityImpl.Companion_Default___.FoldLedger(dafnyEvents)
+	if res.Is_FoldErrResult() {
+		return nil, decodeFoldErr(res.Dtor_err())
 	}
-	slices.Sort(keys)
-	out := make([]ReachabilityRow, 0, len(keys))
-	for _, key := range keys {
-		out = append(out, *rows[key])
-	}
-	return out, nil
+	return decodeFoldRows(runID, res.Dtor_rows())
 }
 
-func foldReachabilityEvents(
-	runID leaf.RunID, events []schemas.FactoryEvent,
-) (map[string]*ReachabilityRow, error) {
-	rows := map[string]*ReachabilityRow{}
+func encodeReachabilityEvents(runID leaf.RunID, events []schemas.FactoryEvent) (_dafny.Sequence, error) {
+	converted := make([]any, 0, len(events))
 	for _, event := range events {
 		if !isReachabilityEventType(event.Type) {
 			continue
@@ -93,56 +111,75 @@ func foldReachabilityEvents(
 		if event.RunID.Value != runID {
 			continue
 		}
-		if err := validateReachabilityEvent(event); err != nil {
+		encoded, err := encodeReachabilityEvent(event)
+		if err != nil {
 			return nil, err
 		}
-		if err := foldReachabilityEvent(rows, event); err != nil {
-			return nil, err
-		}
+		converted = append(converted, encoded)
 	}
-	return rows, nil
+	return _dafny.SeqOf(converted...), nil
+}
+
+func encodeReachabilityEvent(event schemas.FactoryEvent) (any, error) {
+	key, err := dafnyText("key", event.RecordID)
+	if err != nil {
+		return nil, err
+	}
+	if err = schemas.ValidateReachabilityKey(event.RecordID); err != nil {
+		return nil, invalidInput("invalid reachability key")
+	}
+	digest, err := dafnyText("digest", string(event.ContentDigest))
+	if err != nil {
+		return nil, err
+	}
+	if _, err := leaf.ParseDigest(string(event.ContentDigest)); err != nil {
+		return nil, invalidInput("invalid reachability evidence: %v", err)
+	}
+	if event.Type == schemas.FactoryEventReachabilityRecorded {
+		return ReachabilityModel.Companion_Event_.Create_Recorded_(key, digest), nil
+	}
+	return ReachabilityModel.Companion_Event_.Create_Wired_(key, digest), nil
+}
+
+func decodeFoldErr(err ReachabilityModel.FoldErr) error {
+	if err.Is_WiredBeforeRecorded() {
+		return ErrReachabilityWiredBeforeRecorded
+	}
+	return ErrReachabilityConflict
+}
+
+func decodeFoldRows(runID leaf.RunID, rows _dafny.Map) ([]ReachabilityRow, error) {
+	out := make([]ReachabilityRow, 0, int(rows.Cardinality().Uint32()))
+	for iter := _dafny.Iterate(rows.Keys()); ; {
+		val, ok := iter()
+		if !ok {
+			break
+		}
+		keySeq, ok := val.(_dafny.Sequence)
+		if !ok {
+			return nil, invalidInput("unexpected reachability key representation")
+		}
+		rowVal, ok := rows.Get(keySeq).(ReachabilityModel.Row)
+		if !ok {
+			return nil, invalidInput("unexpected reachability row representation")
+		}
+		row := ReachabilityRow{
+			RunID:         runID,
+			Key:           keySeq.VerbatimString(false),
+			AddedEvidence: leaf.Digest(rowVal.Dtor_added().VerbatimString(false)),
+		}
+		if rowVal.Dtor_wired().Is_Present() {
+			row.WiredEvidence = schemas.Set(leaf.Digest(rowVal.Dtor_wired().Dtor_digest().VerbatimString(false)))
+		}
+		out = append(out, row)
+	}
+	slices.SortFunc(out, func(a, b ReachabilityRow) int { return strings.Compare(a.Key, b.Key) })
+	return out, nil
 }
 
 func isReachabilityEventType(eventType schemas.FactoryEventType) bool {
 	return eventType == schemas.FactoryEventReachabilityRecorded ||
 		eventType == schemas.FactoryEventReachabilityWired
-}
-
-func validateReachabilityEvent(event schemas.FactoryEvent) error {
-	if err := schemas.ValidateReachabilityKey(event.RecordID); err != nil {
-		return invalidInput("invalid reachability key")
-	}
-	if _, err := leaf.ParseDigest(string(event.ContentDigest)); err != nil {
-		return invalidInput("invalid reachability evidence: %v", err)
-	}
-	return nil
-}
-
-func foldReachabilityEvent(rows map[string]*ReachabilityRow, event schemas.FactoryEvent) error {
-	row, known := rows[event.RecordID]
-	if event.Type == schemas.FactoryEventReachabilityRecorded {
-		if !known {
-			rows[event.RecordID] = &ReachabilityRow{
-				RunID: event.RunID.Value, Key: event.RecordID, AddedEvidence: event.ContentDigest,
-			}
-			return nil
-		}
-		if row.AddedEvidence != event.ContentDigest {
-			return ErrReachabilityConflict
-		}
-		return nil
-	}
-	if !known {
-		return ErrReachabilityWiredBeforeRecorded
-	}
-	if row.WiredEvidence.IsSet() {
-		if row.WiredEvidence.Value != event.ContentDigest {
-			return ErrReachabilityConflict
-		}
-		return nil
-	}
-	row.WiredEvidence = schemas.Set(event.ContentDigest)
-	return nil
 }
 
 // VerifiedWiring is one expected symbol with its verified wiring facts.
@@ -171,48 +208,112 @@ func CheckVerificationClosure(rows []ReachabilityRow, expected ExpectedReachabil
 	if _, err := leaf.ParseRunID(string(expected.RunID)); err != nil {
 		return nil, invalidInput("invalid expected run: %v", err)
 	}
-	expectedByKey, err := verifiedWiringByKey(expected.Wiring)
+	expectedRun, err := dafnyText("expected run ID", string(expected.RunID))
 	if err != nil {
 		return nil, err
 	}
-	observed := make(map[string]ReachabilityRow, len(rows))
-	for _, row := range rows {
-		if row.RunID != expected.RunID {
-			return nil, ErrReachabilityRunMismatch
-		}
-		if _, planned := expectedByKey[row.Key]; !planned {
-			return nil, ErrReachabilityUnexpectedKey
-		}
-		observed[row.Key] = row
+	dafnyExpected, err := encodeExpectedWiring(expected.Wiring)
+	if err != nil {
+		return nil, err
 	}
-	unresolved := make([]string, 0, len(expectedByKey))
-	for key, wiring := range expectedByKey {
-		row, found := observed[key]
-		if !found || row.Open() || row.WiredEvidence.Value != wiring.EvidenceDigest {
-			unresolved = append(unresolved, key)
-		}
+	dafnyRows, err := encodeObservedRows(rows)
+	if err != nil {
+		return nil, err
 	}
-	slices.Sort(unresolved)
-	return unresolved, nil
+	res := ReachabilityImpl.Companion_Default___.CheckClosure(
+		expected.Verified,
+		expectedRun,
+		dafnyRows,
+		dafnyExpected,
+	)
+	if res.Is_ClosureErrResult() {
+		return nil, decodeClosureErr(res.Dtor_err())
+	}
+	return decodeUnresolvedSet(res.Dtor_unresolved())
 }
 
-func verifiedWiringByKey(wiring []VerifiedWiring) (map[string]VerifiedWiring, error) {
-	out := make(map[string]VerifiedWiring, len(wiring))
-	for _, expected := range wiring {
-		if err := schemas.ValidateReachabilityKey(expected.Key); err != nil {
+func encodeExpectedWiring(wiring []VerifiedWiring) (_dafny.Sequence, error) {
+	converted := make([]any, 0, len(wiring))
+	for _, item := range wiring {
+		key, err := dafnyText("expected key", item.Key)
+		if err != nil {
+			return nil, err
+		}
+		if err = schemas.ValidateReachabilityKey(item.Key); err != nil {
 			return nil, invalidInput("invalid expected reachability key")
 		}
-		if _, err := leaf.ParseDigest(string(expected.EvidenceDigest)); err != nil {
+		digest, err := dafnyText("expected digest", string(item.EvidenceDigest))
+		if err != nil {
+			return nil, err
+		}
+		if _, err := leaf.ParseDigest(string(item.EvidenceDigest)); err != nil {
 			return nil, invalidInput("invalid expected evidence: %v", err)
 		}
-		if strings.TrimSpace(expected.WiringStep) == "" ||
-			strings.TrimSpace(expected.ConsumerAssertion) == "" {
+		if strings.TrimSpace(item.WiringStep) == "" ||
+			strings.TrimSpace(item.ConsumerAssertion) == "" {
 			return nil, invalidInput("expected wiring lacks a step or a consumer assertion")
 		}
-		if _, duplicate := out[expected.Key]; duplicate {
-			return nil, invalidInput("duplicate expected reachability key")
-		}
-		out[expected.Key] = expected
+		converted = append(converted, ReachabilityModel.Companion_ExpectedEntry_.Create_ExpectedEntry_(
+			key, digest,
+		))
 	}
+	return _dafny.SeqOf(converted...), nil
+}
+
+func encodeObservedRows(rows []ReachabilityRow) (_dafny.Sequence, error) {
+	converted := make([]any, 0, len(rows))
+	for _, row := range rows {
+		runID, err := dafnyText("row run ID", string(row.RunID))
+		if err != nil {
+			return nil, err
+		}
+		key, err := dafnyText("row key", row.Key)
+		if err != nil {
+			return nil, err
+		}
+		wired := ReachabilityModel.Companion_OptDigest_.Create_Absent_()
+		if row.WiredEvidence.IsSet() {
+			digest, err := dafnyText("row digest", string(row.WiredEvidence.Value))
+			if err != nil {
+				return nil, err
+			}
+			wired = ReachabilityModel.Companion_OptDigest_.Create_Present_(digest)
+		}
+		converted = append(converted, ReachabilityModel.Companion_ObservedRow_.Create_ObservedRow_(
+			runID, key, wired,
+		))
+	}
+	return _dafny.SeqOf(converted...), nil
+}
+
+func decodeClosureErr(err ReachabilityModel.ClosureErr) error {
+	switch {
+	case err.Is_ExpectedAbsent():
+		return ErrReachabilityExpectedAbsent
+	case err.Is_DuplicateExpected():
+		return invalidInput("duplicate expected reachability key")
+	case err.Is_RunMismatch():
+		return ErrReachabilityRunMismatch
+	case err.Is_DuplicateRow():
+		return ErrReachabilityDuplicateRow
+	default:
+		return ErrReachabilityUnexpectedKey
+	}
+}
+
+func decodeUnresolvedSet(unresolved _dafny.Set) ([]string, error) {
+	out := make([]string, 0, int(unresolved.Cardinality().Uint32()))
+	for iter := _dafny.Iterate(unresolved.Elements()); ; {
+		val, ok := iter()
+		if !ok {
+			break
+		}
+		keySeq, ok := val.(_dafny.Sequence)
+		if !ok {
+			return nil, invalidInput("unexpected unresolved key representation")
+		}
+		out = append(out, keySeq.VerbatimString(false))
+	}
+	slices.Sort(out)
 	return out, nil
 }
