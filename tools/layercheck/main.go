@@ -276,6 +276,9 @@ func fileDiagnostics(
 	if err != nil || len(policyItems) > 0 {
 		return policyItems, err
 	}
+	if isUnderPath(repoDir, verifiedRootDir) {
+		return parseAndCheckFile(module, goos, repoDir, repoFile, path, isWitness), nil
+	}
 	matched, err := context.MatchFile(dir, entry.Name())
 	if err != nil || !matched {
 		return nil, err
@@ -659,10 +662,10 @@ func pureNetPackages() map[string]bool {
 
 func isHostImport(path string) bool {
 	switch path {
-	case "os", "net", "syscall", "io/ioutil":
+	case "os", "net", "syscall", "io/ioutil", "plugin":
 		return true
 	}
-	if strings.HasPrefix(path, "os/") {
+	if strings.HasPrefix(path, "os/") || strings.HasPrefix(path, "syscall/") {
 		return true
 	}
 	return strings.HasPrefix(path, "net/") && !pureNetPackages()[path]

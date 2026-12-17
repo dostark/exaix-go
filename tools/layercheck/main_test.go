@@ -1079,4 +1079,28 @@ func TestLayercheckVerifiedBoundary(t *testing.T) {
 			rel: "//go:build ignore\n\npackage verified\n",
 		}, diagnostic{rel, "verified-unchecked", "internal/verified"})
 	})
+	t.Run("build-constrained generated file with os.WriteFile fails verified-os", func(t *testing.T) {
+		rel := "internal/verified/reachability/ReachabilityModel/buildtag.go"
+		assertVerifiedDiagnostic(t, map[string]string{
+			verifiedDafny: dafnyMarker,
+			modelFile:     "package ReachabilityModel\n\nimport os \"os\"\n\nvar _ = os.Args\n",
+			rel: "//go:build customtag\n\npackage ReachabilityModel\n\nimport os \"os\"\n\n" +
+				"func write() error { return os.WriteFile(\"x\", nil, 0o600) }\n",
+		}, diagnostic{rel, "verified-os", "os.WriteFile"})
+	})
+	t.Run("build-constrained generated file importing host package fails verified-host", func(t *testing.T) {
+		rel := "internal/verified/reachability/ReachabilityModel/buildtagnet.go"
+		assertVerifiedDiagnostic(t, map[string]string{
+			verifiedDafny: dafnyMarker,
+			modelFile:     "package ReachabilityModel\n\nimport os \"os\"\n\nvar _ = os.Args\n",
+			rel:           "//go:build customtag\n\npackage ReachabilityModel\n\nimport _ \"net\"\n",
+		}, diagnostic{rel, "verified-host", "net"})
+	})
+	t.Run("generated file importing plugin fails verified-host", func(t *testing.T) {
+		assertVerifiedDiagnostic(t, map[string]string{
+			verifiedDafny: dafnyMarker,
+			modelFile: "package ReachabilityModel\n\nimport (\n\tos \"os\"\n\t_ \"plugin\"\n)\n\n" +
+				"var _ = os.Args\n",
+		}, diagnostic{modelFile, "verified-host", "plugin"})
+	})
 }

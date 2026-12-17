@@ -151,6 +151,32 @@ func TestDecisionRefusesInvalidUTF8(t *testing.T) {
 			t.Errorf("%s: %v, want invalid input", tc.name, err)
 		}
 	}
+	expectedCases := []struct {
+		name   string
+		build  func() (schemas.Decision, ExpectedDecisionScope)
+		mutate func(*ExpectedDecisionScope)
+	}{
+		{"expected run ID", planDecision, func(e *ExpectedDecisionScope) {
+			e.RunID = leaf.RunID("run-\xff")
+		}},
+		{"expected plan digest", planDecision, func(e *ExpectedDecisionScope) {
+			e.Plan.PlanDigest = leaf.Digest("\xff")
+		}},
+		{"expected action resource", actionDecision, func(e *ExpectedDecisionScope) {
+			e.Action.ResourceID = "res-\xff"
+		}},
+		{"expected integration target", integrationDecision, func(e *ExpectedDecisionScope) {
+			e.Integration.TargetRef = "refs/heads/\xff"
+		}},
+	}
+	for _, tc := range expectedCases {
+		decision, expected := tc.build()
+		tc.mutate(&expected)
+		_, err := ConsumeDecision(decision, testDigest, expected, nil)
+		if !errors.Is(err, ErrInvalidFactoryEventInput) {
+			t.Errorf("%s: %v, want invalid input", tc.name, err)
+		}
+	}
 }
 
 func allScopeDecision(
@@ -524,6 +550,8 @@ func TestApprovalGrantRefusesInvalidUTF8(t *testing.T) {
 	}{
 		{"equal invalid bytes", "rev-\xff", "rev-\xff"},
 		{"differing invalid bytes", "rev-\xff", "rev-\xfe"},
+		{"only grant invalid bytes", "rev-\xff", "rev-1"},
+		{"only expected invalid bytes", "rev-1", "rev-\xff"},
 	}
 	approved := []schemas.FactoryEvent{grantEvent(testGrantID, leaf.ApprovalGrantApproved)}
 	for _, tc := range cases {
@@ -535,27 +563,42 @@ func TestApprovalGrantRefusesInvalidUTF8(t *testing.T) {
 			t.Errorf("%s: %v, want invalid input", tc.name, err)
 		}
 	}
+	grant, expected := testGrant()
+	expected.ContentDigest = leaf.Digest("\xff")
+	_, err := ConsumeApprovalGrant(grant, expected, approved, grantNow(t, -time.Hour))
+	if !errors.Is(err, ErrInvalidFactoryEventInput) {
+		t.Errorf("expected content digest: %v, want invalid input", err)
+	}
+}
+
+func schemaGrantMove(
+	transitions []schemas.ApprovalGrantTransition, from, to leaf.ApprovalGrantState,
+) bool {
+	for _, transition := range transitions {
+		if transition.From == from && transition.To == to {
+			return true
+		}
+	}
+	return false
 }
 
 func TestApprovalGrantTransitionTableMatchesSchema(t *testing.T) {
 	t.Parallel()
 	transitions := schemas.ApprovalGrantStateTransitions()
+	expected := expectedGrantMoves()
 	for _, from := range grantStates() {
 		for _, to := range grantStates() {
-			want := false
-			for _, transition := range transitions {
-				if transition.From == from && transition.To == to {
-					want = true
-					break
-				}
-			}
-			if got := isLegalGrantMove(from, to); got != want {
-				t.Errorf("isLegalGrantMove(%s, %s) = %v, want %v", from, to, got, want)
+			want := expected[[2]leaf.ApprovalGrantState{from, to}]
+			if got := schemaGrantMove(transitions, from, to); got != want {
+				t.Errorf("schema move %s -> %s = %v, want %v", from, to, got, want)
 			}
 		}
 	}
-	if isLegalGrantMove(leaf.ApprovalGrantState("bogus"), leaf.ApprovalGrantApproved) {
-		t.Error("an out-of-set state moved to approved")
+	bogus := leaf.ApprovalGrantState("bogus")
+	for _, transition := range transitions {
+		if transition.From == bogus || transition.To == bogus {
+			t.Errorf("schema transition contains bogus state: %+v", transition)
+		}
 	}
 }
 

@@ -253,6 +253,21 @@ func TestReachabilityRefusesInvalidUTF8(t *testing.T) {
 	badExpected.RunID = badRunID
 	_, err = CheckVerificationClosure(nil, badExpected)
 	assertReachabilityInvalidInput(t, "CheckVerificationClosure invalid expected run ID", err)
+	badExpectedWiring := closureExpectation()
+	badExpectedWiring.Wiring[0].Key = badKey
+	_, err = CheckVerificationClosure(nil, badExpectedWiring)
+	assertReachabilityInvalidInput(t, "CheckVerificationClosure invalid expected key", err)
+	badExpectedDigest := closureExpectation()
+	badExpectedDigest.Wiring[0].EvidenceDigest = leaf.Digest(invalid)
+	_, err = CheckVerificationClosure(nil, badExpectedDigest)
+	assertReachabilityInvalidInput(t, "CheckVerificationClosure invalid expected digest", err)
+	badWired := schemas.FactoryEvent{
+		Version: 1, Type: schemas.FactoryEventReachabilityWired,
+		RecordID: reachabilityKeyA, ContentDigest: leaf.Digest(invalid),
+		RunID: schemas.Set(testRunID),
+	}
+	_, err = FoldReachabilityLedger(testRunID, []schemas.FactoryEvent{badWired})
+	assertReachabilityInvalidInput(t, "FoldReachabilityLedger invalid wired digest", err)
 	badRowKey := ReachabilityRow{RunID: testRunID, Key: badKey, AddedEvidence: testDigest}
 	_, err = CheckVerificationClosure([]ReachabilityRow{badRowKey}, closureExpectation())
 	assertReachabilityInvalidInput(t, "CheckVerificationClosure invalid row key", err)

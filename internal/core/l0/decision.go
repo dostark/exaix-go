@@ -351,15 +351,6 @@ func leafGrantState(state DecisionModel.GrantState) (leaf.ApprovalGrantState, bo
 	return "", false
 }
 
-func isLegalGrantMove(from, to leaf.ApprovalGrantState) bool {
-	fromState, fromOK := dafnyGrantState(from)
-	toState, toOK := dafnyGrantState(to)
-	if !fromOK || !toOK {
-		return false
-	}
-	return DecisionModel.Companion_Default___.IsLegalGrantMove(fromState, toState)
-}
-
 func encodeGrantEvents(
 	grantID leaf.GrantID, priorEvents []schemas.FactoryEvent,
 ) (events []any, rawValues []string) {
