@@ -793,10 +793,11 @@ The [verify workflow](../.github/workflows/verify.yml) repeats the check in CI.
 | `VERIFY_RESOURCE_LIMIT` | `2000000` | Dafny resource limit passed to every component check. |
 
 Before it runs dotnet or Dafny, `make verify` checks the layout of `internal/verified/`. The allowed
-entries are a component folder `<comp>/` that holds `dafny/`, `<comp>.lock.json`, and
-`<comp>.approved.json`, each with a matching `<comp>/`; any other entry fails. With no component it
-prints `make verify: no components` and exits 0. A component without its lock file fails before the
-toolchain starts. Otherwise it builds the plugin and pinned `goimports`, then runs one
+entries are a component folder `<comp>/` that holds `dafny/`, and the top-level files
+`<comp>.lock.json` and optional `<comp>.approved.json`, each with a matching `<comp>/`; any other
+entry fails. With no component it prints `make verify: no components` and exits 0. A component
+without its lock file fails before the toolchain starts. Otherwise it builds the plugin and pinned
+`goimports`, then runs one
 `formalgate check` per component with `-lock internal/verified/<comp>.lock.json`, the optional
 `-approved internal/verified/<comp>.approved.json`, `-go-module-name
 github.com/dostark/exaix-go/internal/verified/<comp>` and `-resource-limit
