@@ -325,6 +325,44 @@ func TestRunnableCasesUseSupportedStepFields(t *testing.T) {
 	}
 }
 
+func TestAdaptExactlLogArgsAddsSandboxJournal(t *testing.T) {
+	journal := "/sandbox/.exa/journal.db"
+	cases := []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{
+			name: "wait without db",
+			args: []string{"log", "wait", "--event", "skills.resolved", "--timeout", "60"},
+			want: []string{"log", "wait", "--event", "skills.resolved", "--timeout", "60", "--db", journal},
+		},
+		{
+			name: "wait with db",
+			args: []string{"log", "wait", "--db", "/other.db", "--event", "skills.resolved"},
+			want: []string{"log", "wait", "--db", "/other.db", "--event", "skills.resolved"},
+		},
+		{
+			name: "wait with attached db",
+			args: []string{"log", "wait", "--db=/other.db", "--event", "skills.resolved"},
+			want: []string{"log", "wait", "--db=/other.db", "--event", "skills.resolved"},
+		},
+		{
+			name: "request create unchanged",
+			args: []string{"request", "create", "--file", "request.md"},
+			want: []string{"request", "create", "--file", "request.md"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := adaptExactlLogArgs(tc.args, journal)
+			if strings.Join(got, "\x00") != strings.Join(tc.want, "\x00") {
+				t.Fatalf("adaptExactlLogArgs = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestNewStepExecutorNeedsExactlBesideBin(t *testing.T) {
 	dir := t.TempDir()
 	writeExecutable(t, dir, runtimeProgramName)

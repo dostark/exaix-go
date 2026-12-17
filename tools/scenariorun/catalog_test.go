@@ -42,9 +42,10 @@ type baselineFixture struct {
 }
 
 const (
-	ownerDriver = "278"
-	ownerSkills = "271"
-	ownerFlow   = "276"
+	ownerDriver   = "278"
+	ownerSkills   = "271"
+	ownerAnalysis = "275"
+	ownerFlow     = "276"
 )
 
 // expectedClassification is the plan's per-ID ledger for the pinned ci-smoke catalog.
@@ -54,7 +55,6 @@ func expectedClassification() map[string]Classification {
 		"code-analyst-smoke":            runnable(),
 		"default-smoke":                 runnable(),
 		"dogfood-developer-smoke":       runnable(),
-		"framework-smoke-validation":    runnable(),
 		"performance-engineer-smoke":    runnable(),
 		"product-manager-smoke":         runnable(),
 		"qa-engineer-smoke":             runnable(),
@@ -83,9 +83,10 @@ func expectedClassification() map[string]Classification {
 		"skill-evaluation-evidence":            unavailable(ReasonRequiresDriver, ownerDriver),
 		"skill-revision-cutover":               unavailable(ReasonRequiresDriver, ownerDriver),
 
-		"foreign-skill-fallback": unavailable(ReasonCapabilityUnported, ownerSkills),
-		"skill-review-approve":   unavailable(ReasonCapabilityUnported, ownerSkills),
-		"pr_review":              unavailable(ReasonCapabilityUnported, ownerFlow),
+		"foreign-skill-fallback":     unavailable(ReasonCapabilityUnported, ownerSkills),
+		"skill-review-approve":       unavailable(ReasonCapabilityUnported, ownerSkills),
+		"framework-smoke-validation": unavailable(ReasonCapabilityUnported, ownerAnalysis),
+		"pr_review":                  unavailable(ReasonCapabilityUnported, ownerFlow),
 	}
 }
 
@@ -252,6 +253,15 @@ func TestCatalogRunsAnalyzeScenarios(t *testing.T) {
 		}
 		found++
 		_, got := classifyRecorded(t, recorded)
+		wantsAnalysis := strings.Contains(recorded.YAML, "type: wait-for-file") &&
+			strings.Contains(recorded.YAML, "_analysis.json")
+		if wantsAnalysis {
+			if got.Verdict != VerdictUnavailable || got.Reason != ReasonCapabilityUnported ||
+				got.OwnerPhase != ownerAnalysis {
+				t.Fatalf("%s = %+v, want capability_unported for the analysis artifact wait", recorded.ID, got)
+			}
+			continue
+		}
 		if got.Verdict == VerdictUnavailable && got.Reason == ReasonCapabilityUnported {
 			t.Fatalf("%s is still capability_unported: %+v", recorded.ID, got)
 		}

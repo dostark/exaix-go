@@ -29,7 +29,7 @@
     },
     {
       "id": "framework-smoke-validation",
-      "verdict": "pass"
+      "verdict": "unavailable"
     },
     {
       "id": "implementation-plan-delivery",
@@ -153,11 +153,6 @@
     },
     {
       "scenario_id": "dogfood-developer-smoke",
-      "alias": "portal-exaix",
-      "disposition": "declared_unused"
-    },
-    {
-      "scenario_id": "framework-smoke-validation",
       "alias": "portal-exaix",
       "disposition": "declared_unused"
     },

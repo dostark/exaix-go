@@ -349,11 +349,13 @@ func (r daemonPlanSkills) LoadSkills(
 		}
 		matched := &l0.SkillsContext{Matched: make([]l0.SkillMatch, 0, len(selected))}
 		for _, name := range selected {
-			entry, err := r.loadPinnedSkill(ctx, name)
+			entry, found, err := r.loadPinnedSkill(ctx, name)
 			if err != nil {
 				return daemon.SkillLoadResult{}, err
 			}
-			matched.Matched = append(matched.Matched, entry)
+			if found {
+				matched.Matched = append(matched.Matched, entry)
+			}
 		}
 		matched.TotalAvailable = int64(len(matched.Matched))
 		return daemon.SkillLoadResult{Skills: matched}, nil
@@ -361,24 +363,29 @@ func (r daemonPlanSkills) LoadSkills(
 	return r.loadMatchedSkills(ctx, req)
 }
 
-func (r daemonPlanSkills) loadPinnedSkill(ctx context.Context, name string) (l0.SkillMatch, error) {
+func (r daemonPlanSkills) loadPinnedSkill(
+	ctx context.Context, name string,
+) (l0.SkillMatch, bool, error) {
 	raw, err := r.source.ReadSkillFile(ctx, name, platform.SkillFileName)
+	if readErr, ok := errors.AsType[*platform.FileReadError](err); ok && readErr.Kind == platform.FileReadMissing {
+		return l0.SkillMatch{}, false, nil
+	}
 	if err != nil {
-		return l0.SkillMatch{}, err
+		return l0.SkillMatch{}, false, err
 	}
 	frontmatter, err := l1.DecodeSkillFile(raw)
 	if err != nil {
-		return l0.SkillMatch{}, err
+		return l0.SkillMatch{}, false, err
 	}
 	sidecar, hasSidecar, err := r.skillSidecar(ctx, name)
 	if err != nil {
-		return l0.SkillMatch{}, err
+		return l0.SkillMatch{}, false, err
 	}
 	critical := hasSidecar && sidecar.Critical.IsSet() && sidecar.Critical.Value
 	return l0.SkillMatch{
 		SkillID: name, Name: name, Description: frontmatter.Description, Content: string(raw), Critical: critical,
 		SourcePath: path.Join(attemptSkillsAsset, name, platform.SkillFileName),
-	}, nil
+	}, true, nil
 }
 
 func (r daemonPlanSkills) loadMatchedSkills(
@@ -438,11 +445,13 @@ func (r daemonPlanSkills) selectMatchedSkills(
 			skillsContext.Matched = append(skillsContext.Matched, loaded)
 			continue
 		}
-		pinned, loadErr := r.loadPinnedSkill(ctx, name)
+		pinned, found, loadErr := r.loadPinnedSkill(ctx, name)
 		if loadErr != nil {
 			return nil, loadErr
 		}
-		skillsContext.Matched = append(skillsContext.Matched, pinned)
+		if found {
+			skillsContext.Matched = append(skillsContext.Matched, pinned)
+		}
 	}
 	skillsContext.TotalAvailable = int64(len(skillsContext.Matched))
 	return skillsContext, nil

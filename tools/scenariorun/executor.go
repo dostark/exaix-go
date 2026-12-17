@@ -96,6 +96,11 @@ const (
 	daemonStatusAction    = "status"
 	daemonLockFile        = "daemon.lock"
 	outputFlag            = "-o"
+	logCommandWord        = "log"
+	logWaitCommand        = "wait"
+	logListCommand        = "list"
+	logVerifyCommand      = "verify"
+	dbFlag                = "--db"
 )
 
 // ErrExactlMissing reports a --bin whose directory holds no exactl program. The runner treats it as a usage error.
@@ -297,8 +302,9 @@ func (e *StepExecutor) runExactl(ctx context.Context, step ScenarioStep) StepObs
 	}
 	stdout := &cappedBuffer{limit: MaxStepOutputBytes}
 	stderr := &cappedBuffer{limit: MaxStepOutputBytes}
+	commandArgs := adaptExactlLogArgs(args, e.journalPath())
 	// #nosec G204 -- The program is the exactl beside --bin, and the arguments go to it without a shell.
-	command := exec.CommandContext(ctx, e.sandbox.exactl, args...)
+	command := exec.CommandContext(ctx, e.sandbox.exactl, commandArgs...)
 	command.Dir, command.Env, command.Stdout, command.Stderr = e.sandbox.workspaceRoot, env, stdout, stderr
 	command.WaitDelay = commandWaitDelay
 	if isAction(args, daemonCommand, daemonStartAction) {
@@ -320,6 +326,18 @@ func (e *StepExecutor) runExactl(ctx context.Context, step ScenarioStep) StepObs
 	}
 	e.afterExactl(args, observation)
 	return observation
+}
+
+// adaptExactlLogArgs supplies the sandbox journal path to a kept log command that omits --db.
+func adaptExactlLogArgs(args []string, journalPath string) []string {
+	if len(args) < 2 || args[0] != logCommandWord ||
+		!slices.Contains([]string{logWaitCommand, logListCommand, logVerifyCommand}, args[1]) ||
+		slices.ContainsFunc(args[2:], func(arg string) bool {
+			return arg == dbFlag || strings.HasPrefix(arg, dbFlag+"=")
+		}) {
+		return args
+	}
+	return append(slices.Clone(args), dbFlag, journalPath)
 }
 
 func withInfra(observation StepObservation, reason, format string, args ...any) StepObservation {

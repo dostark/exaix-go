@@ -111,6 +111,27 @@ func skillNames(context *l0.SkillsContext) []string {
 	return names
 }
 
+func TestLoadSkillsSkipsMissingPinnedSkill(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeResolverSkill(t, dir, "pinned-skill", "pinned-skill", "")
+	source, err := platform.OpenSkillSource(filepath.Join(dir, "Skills"), attemptSourceTenant, attemptSourceGeneration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = source.Close() })
+	result, err := (daemonPlanSkills{source: source}).LoadSkills(t.Context(), daemon.SkillLoadRequest{
+		Requested: []string{"missing-skill", "pinned-skill"},
+		Defaults:  []string{"missing-default"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := skillNames(result.Skills), []string{"pinned-skill"}; !slices.Equal(got, want) {
+		t.Fatalf("skills = %v, want %v", got, want)
+	}
+}
+
 func TestLoadSkillsMatchesTriggersWithoutPins(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

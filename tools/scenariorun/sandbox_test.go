@@ -417,6 +417,21 @@ func TestPrepareSandboxSeedsDefaultSystemRootWithoutCellConfig(t *testing.T) {
 	}
 }
 
+func TestPrepareSandboxSeedsBaselineGateDefaults(t *testing.T) {
+	scenario := decodeTestScenario(t, scenarioYAML(testFixture, "[]", "", defaultSubmitArgs()))
+	var logs bytes.Buffer
+	sb, err := PrepareSandbox(t.Context(), sandboxOptions(t, writePack(t, basePack()), scenario, &logs))
+	if err != nil {
+		t.Fatalf("PrepareSandbox: %v", err)
+	}
+	config := readSeededConfig(t, sb)
+	for _, table := range []string{requestAnalysisKey, qualityGateKey} {
+		if got, isBool := tableValue(t, config, table, enabledKey).(bool); !isBool || got {
+			t.Errorf("%s.enabled = %#v, want false", table, got)
+		}
+	}
+}
+
 func TestPrepareSandboxSeedsPlanningImage(t *testing.T) {
 	planningOverride := `workspace_config:
   "planning.image": "` + testOtherImage + `"

@@ -863,6 +863,96 @@ func TestLoadSkillsJournalsMatchCompleted(t *testing.T) {
 	})
 }
 
+func skillsResolvedRows(t *testing.T, journal *admissionJournal) []l1.JournalInput {
+	t.Helper()
+	journal.mu.Lock()
+	defer journal.mu.Unlock()
+	out := []l1.JournalInput{}
+	for _, input := range journal.inputs {
+		if input.ActionType == "skills.resolved" {
+			out = append(out, input)
+		}
+	}
+	return out
+}
+
+func TestPlanContinuationJournalsSkillsResolved(t *testing.T) {
+	blueprint := "---\ndefault_skills: [default-skill]\noutput_contract: plan\n---\n\nYou are a planner.\n"
+	loader := &scriptedSkillLoader{results: []daemon.SkillLoadResult{{}}}
+	h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+		cfg.Blueprints = fakeBlueprintSource{role: "coder", content: blueprint}
+		cfg.Skills = loader
+		cfg.ConfigSource = toolsConfigSourceWithSkills(false, nil, schemas.SkillsConfig{})
+	}, completedReply(validPlanReply))
+	pinned := "---\ntrace_id: " + planningTraceID + "\nagent_role: coder\nskills: [pinned-skill]\n---\n\nDo it.\n"
+	if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, pinned)); err != nil {
+		t.Fatal(err)
+	}
+	rows := skillsResolvedRows(t, h.journal)
+	if len(rows) != 1 {
+		t.Fatalf("skills.resolved rows = %d, want 1: %v", len(rows), h.journal.actions())
+	}
+	var payload struct {
+		AgentRole       string   `json:"agent_role"`
+		SkillIDs        []string `json:"skill_ids"`
+		SkillCount      int      `json:"skill_count"`
+		PinnedSkillIDs  []string `json:"pinned_skill_ids"`
+		MatchedSkillIDs []string `json:"matched_skill_ids"`
+		DefaultSkillIDs []string `json:"default_skill_ids"`
+		SuppressedIDs   []string `json:"suppressed_skill_ids"`
+	}
+	if err := json.Unmarshal(rows[0].Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.AgentRole != "coder" ||
+		!slices.Equal(payload.PinnedSkillIDs, []string{"pinned-skill"}) ||
+		len(payload.MatchedSkillIDs) != 0 ||
+		!slices.Equal(payload.DefaultSkillIDs, []string{"response-contract", "default-skill"}) ||
+		!slices.Equal(payload.SkillIDs, []string{"pinned-skill", "response-contract", "default-skill"}) ||
+		payload.SkillCount != 3 || payload.SuppressedIDs == nil || len(payload.SuppressedIDs) != 0 {
+		t.Fatalf("skills.resolved payload = %+v", payload)
+	}
+	requests := loader.recordedRequests()
+	if len(requests) != 1 || !slices.Equal(requests[0].Defaults, []string{"response-contract", "default-skill"}) {
+		t.Fatalf("skill load request defaults = %+v", requests)
+	}
+}
+
+func TestPlanContinuationJournalsMatchedSkillsResolved(t *testing.T) {
+	loader := &scriptedSkillLoader{results: []daemon.SkillLoadResult{{
+		Match: &l0.SkillMatchResult{Matched: []l0.SkillMatch{{SkillID: "matched-skill"}}},
+	}}}
+	h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+		cfg.Skills = loader
+	}, completedReply(validPlanReply))
+	if err := h.cont.ContinueAdmitted(t.Context(), retryAdmitted(t)); err != nil {
+		t.Fatal(err)
+	}
+	rows := skillsResolvedRows(t, h.journal)
+	if len(rows) != 1 {
+		t.Fatalf("skills.resolved rows = %d, want 1: %v", len(rows), h.journal.actions())
+	}
+	var payload struct {
+		AgentRole       string   `json:"agent_role"`
+		SkillIDs        []string `json:"skill_ids"`
+		SkillCount      int      `json:"skill_count"`
+		PinnedSkillIDs  []string `json:"pinned_skill_ids"`
+		MatchedSkillIDs []string `json:"matched_skill_ids"`
+		DefaultSkillIDs []string `json:"default_skill_ids"`
+		SuppressedIDs   []string `json:"suppressed_skill_ids"`
+	}
+	if err := json.Unmarshal(rows[0].Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.AgentRole != "coder" || len(payload.PinnedSkillIDs) != 0 ||
+		!slices.Equal(payload.MatchedSkillIDs, []string{"matched-skill"}) ||
+		len(payload.DefaultSkillIDs) != 0 ||
+		!slices.Equal(payload.SkillIDs, []string{"matched-skill"}) ||
+		payload.SkillCount != 1 || payload.SuppressedIDs == nil || len(payload.SuppressedIDs) != 0 {
+		t.Fatalf("skills.resolved payload = %+v", payload)
+	}
+}
+
 func TestGateUsesPortalsGrantAndMatchedTools(t *testing.T) {
 	t.Run("matched tools narrow the offer", func(t *testing.T) {
 		portal := newToolsPortal()

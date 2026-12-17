@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -35,6 +36,8 @@ const (
 	RecordRunFailed = "run.failed"
 	// EventSkillsMatchCompleted is the kept action of one skill trigger matcher run.
 	EventSkillsMatchCompleted = "skills.match_completed"
+	// EventSkillsResolved is the kept action of one resolved skill set.
+	EventSkillsResolved = leaf.SkillEventResolved
 	// DefaultMaxPlanValidationRetries bounds the plan-validation retries after the first reply.
 	DefaultMaxPlanValidationRetries = 2
 	fieldPlanDigest                 = "plan_digest"
@@ -231,9 +234,7 @@ func (c *PlanContinuation) ContinueAdmitted(ctx context.Context, admitted Admitt
 		return c.failRun(ctx, admitted, "blueprint_not_found")
 	}
 	prompt, refusal := c.buildPrompt(ctx, snapshot, request, run, loaded, parsed, planning.listing, analysis)
-	if prompt.match != nil {
-		c.append(ctx, EventSkillsMatchCompleted, admitted, skillsMatchCompletedPayload(*prompt.match))
-	}
+	c.journalSkillRows(ctx, admitted, prompt)
 	if refusal != "" {
 		return c.failRun(ctx, admitted, refusal)
 	}
@@ -683,6 +684,63 @@ type builtPrompt struct {
 	budget       l0.PromptBudget
 	match        *l0.SkillMatchResult
 	matchedTools [][]string
+	agentRole    string
+	resolved     *resolvedSkills
+}
+
+// resolvedSkills carries the kept skills.resolved payload of one admitted run.
+type resolvedSkills struct {
+	skillIDs   []string
+	pinned     []string
+	matched    []string
+	defaults   []string
+	suppressed []string
+}
+
+const (
+	outputContractSkillPlan        = "response-contract"
+	outputContractSkillAnalysis    = "response-contract-code-analysis"
+	outputContractSkillSecurity    = "response-contract-security-analysis"
+	outputContractSkillQA          = "response-contract-qa"
+	outputContractSkillPerformance = "response-contract-performance"
+	outputContractSkillVerdict     = "response-contract-judge"
+	unknownAgentRole               = "unknown"
+)
+
+func resolvedDefaultSkills(
+	contract schemas.Field[leaf.OutputContract], defaults []string,
+) []string {
+	ids := make([]string, 0, len(defaults)+1)
+	if contract.IsSet() {
+		if skill := outputContractSkill(contract.Value); skill != "" {
+			ids = append(ids, skill)
+		}
+	}
+	for _, id := range defaults {
+		if id != "" && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+func outputContractSkill(contract leaf.OutputContract) string {
+	switch contract {
+	case leaf.OutputContractPlan:
+		return outputContractSkillPlan
+	case leaf.OutputContractAnalysis:
+		return outputContractSkillAnalysis
+	case leaf.OutputContractSecurity:
+		return outputContractSkillSecurity
+	case leaf.OutputContractQA:
+		return outputContractSkillQA
+	case leaf.OutputContractPerformance:
+		return outputContractSkillPerformance
+	case leaf.OutputContractVerdict:
+		return outputContractSkillVerdict
+	default:
+		return ""
+	}
 }
 
 // buildPrompt returns the assembled prompt, or the refusal reason when the skills cannot load
@@ -695,7 +753,7 @@ func (c *PlanContinuation) buildPrompt(
 	analysis *schemas.RequestAnalysis,
 ) (prompt builtPrompt, refusal string) {
 	requested := requestedSkills(parsed.Frontmatter.Skills)
-	defaults := loaded.Frontmatter.DefaultSkills.Value
+	defaults := resolvedDefaultSkills(loaded.Frontmatter.OutputContract, loaded.Frontmatter.DefaultSkills.Value)
 	match := l0.SkillMatchRequest{
 		Text: parsed.Body, Tags: l0.NormalizeFrontmatterList(parsed.Frontmatter.Tags),
 	}
@@ -708,6 +766,22 @@ func (c *PlanContinuation) buildPrompt(
 	})
 	if err != nil {
 		return builtPrompt{}, reasonSkillLoadFailed
+	}
+	matchedIDs := make([]string, 0)
+	if loadedSkills.Match != nil {
+		for _, match := range loadedSkills.Match.Matched {
+			matchedIDs = append(matchedIDs, match.SkillID)
+		}
+	}
+	suppressed := []string{}
+	resolved := &resolvedSkills{
+		skillIDs: l0.MergePlanningSkills(requested, matchedIDs, defaults, suppressed),
+		pinned:   append([]string{}, requested...), matched: matchedIDs, defaults: defaults,
+		suppressed: suppressed,
+	}
+	agentRole := loaded.AgentRole
+	if agentRole == "" {
+		agentRole = unknownAgentRole
 	}
 	skills := loadedSkills.Skills
 	model := run.Agent.Model
@@ -723,6 +797,7 @@ func (c *PlanContinuation) buildPrompt(
 	if err != nil {
 		return builtPrompt{
 			match: loadedSkills.Match, matchedTools: loadedSkills.MatchedTools,
+			agentRole: agentRole, resolved: resolved,
 		}, reasonPromptBudgetExceeded
 	}
 	c.cfg.Logger.Info(RecordPlanningPromptBudget, fieldRunID, string(run.RunID),
@@ -737,7 +812,29 @@ func (c *PlanContinuation) buildPrompt(
 	return builtPrompt{
 		text: result.Prompt, feedback: feedback, budget: result.Budget,
 		match: loadedSkills.Match, matchedTools: loadedSkills.MatchedTools,
+		agentRole: agentRole, resolved: resolved,
 	}, ""
+}
+
+func (c *PlanContinuation) journalSkillRows(ctx context.Context, admitted AdmittedIngress, prompt builtPrompt) {
+	if prompt.match != nil {
+		c.append(ctx, EventSkillsMatchCompleted, admitted, skillsMatchCompletedPayload(*prompt.match))
+	}
+	if prompt.resolved != nil {
+		c.append(ctx, EventSkillsResolved, admitted, skillsResolvedPayload(prompt.agentRole, *prompt.resolved))
+	}
+}
+
+func skillsResolvedPayload(agentRole string, resolved resolvedSkills) map[string]any {
+	return map[string]any{
+		"agent_role":           agentRole,
+		"skill_ids":            resolved.skillIDs,
+		"skill_count":          len(resolved.skillIDs),
+		"pinned_skill_ids":     resolved.pinned,
+		"matched_skill_ids":    resolved.matched,
+		"default_skill_ids":    resolved.defaults,
+		"suppressed_skill_ids": resolved.suppressed,
+	}
 }
 
 func skillsMatchCompletedPayload(result l0.SkillMatchResult) map[string]any {

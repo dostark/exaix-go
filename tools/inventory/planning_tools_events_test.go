@@ -28,6 +28,7 @@ func keptPlanningToolsEvents() []planningToolsEvent {
 		{"PlanningToolsSkipped", "planning.tools.skipped", daemon.EventPlanningToolsSkipped, 8},
 		{"SkillsMatchCompleted", "skills.match_completed", daemon.EventSkillsMatchCompleted, 12},
 		{"RequestAnalyzed", "request.analyzed", daemon.EventRequestAnalyzed, 13},
+		{"SkillsResolved", "skills.resolved", daemon.EventSkillsResolved, 18},
 	}
 }
 

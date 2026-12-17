@@ -36,6 +36,7 @@ const (
 const (
 	ownerDriverPhase   = "278"
 	ownerSkillsPhase   = "271"
+	ownerAnalysisPhase = "275"
 	ownerFlowPhase     = "276"
 	smokeTag           = "smoke"
 	autoMode           = "auto"
@@ -44,6 +45,7 @@ const (
 	flowFlag           = "--flow"
 	frontmatterFence   = "---"
 	flowFrontmatterKey = "flow:"
+	analysisArtifact   = "_analysis.json"
 )
 
 func ciExcludedTags() []string { return []string{"manual-only", "provider-live", "live", "docker"} }
@@ -51,7 +53,7 @@ func ciExcludedTags() []string { return []string{"manual-only", "provider-live",
 // executedStepTypes are the black-box step types that the runner executes.
 func executedStepTypes() []string {
 	return []string{
-		StepExactl, "wait-for-file", "json-assert", "file-contains", "journal-assert", "write-file", "remove-files",
+		StepExactl, stepTypeWaitForFile, "json-assert", "file-contains", "journal-assert", "write-file", "remove-files",
 	}
 }
 
@@ -184,6 +186,9 @@ func unportedOwner(scenario ScenarioFile, steps []ScenarioStep, fixtureRaw []byt
 }
 
 func stepOwner(step ScenarioStep) string {
+	if waitsOnAnalysisArtifact(step) {
+		return ownerAnalysisPhase
+	}
 	if step.Type != StepExactl {
 		return ""
 	}
@@ -194,6 +199,17 @@ func stepOwner(step ScenarioStep) string {
 		return ownerFlowPhase
 	}
 	return ""
+}
+
+// waitsOnAnalysisArtifact reports a wait for the kept _analysis.json sibling, which D-263-17 redesigns
+// to the run slot analysis and Go never writes.
+func waitsOnAnalysisArtifact(step ScenarioStep) bool {
+	if step.Type != stepTypeWaitForFile {
+		return false
+	}
+	return slices.ContainsFunc(step.Args, func(arg string) bool {
+		return strings.Contains(arg, analysisArtifact)
+	})
 }
 
 // fixtureNamesFlow reports whether the request fixture frontmatter names a flow.
