@@ -1069,6 +1069,44 @@ func TestPlanContinuationSuppressesSkills(t *testing.T) {
 	}
 }
 
+func TestPlanContinuationSuppressesMatchedSkillTools(t *testing.T) {
+	portal := newToolsPortal()
+	attempts := &specRecordingAttempts{replies: []daemon.PlanAttemptResult{completedReply(validPlanReply)}}
+	loader := &scriptedSkillLoader{results: []daemon.SkillLoadResult{{
+		Skills: &l0.SkillsContext{
+			Matched: []l0.SkillMatch{
+				{SkillID: "suppressed-skill", Name: "suppressed-skill", Description: "S", Content: "S body."},
+				{SkillID: "kept-skill", Name: "kept-skill", Description: "K", Content: "K body."},
+			},
+			TotalAvailable: 2,
+		},
+		Match: &l0.SkillMatchResult{Matched: []l0.SkillMatch{
+			{SkillID: "suppressed-skill"}, {SkillID: "kept-skill"},
+		}},
+		MatchedTools: [][]string{{"list_directory"}, {"search_text"}},
+	}}}
+	h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+		configureEngagedTools(cfg, portal, portal, portal)
+		cfg.Skills = loader
+		cfg.Attempts = attempts
+		cfg.SuppressedSkills = []string{"suppressed-skill"}
+	})
+	if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
+		t.Fatal(err)
+	}
+	specs, _ := attempts.recorded()
+	if len(specs) != 1 || specs[0].PlanningTools == nil {
+		t.Fatalf("specs = %+v, want one engaged attempt", specs)
+	}
+	offered := make([]string, 0, len(specs[0].PlanningTools.Loop.Offered))
+	for _, tool := range specs[0].PlanningTools.Loop.Offered {
+		offered = append(offered, tool.Name)
+	}
+	if !slices.Equal(offered, []string{"search_text"}) {
+		t.Fatalf("offered = %v, want only the kept matched skill's tools", offered)
+	}
+}
+
 func TestPlanContinuationJournalsMatchedSkillsResolved(t *testing.T) {
 	loader := &scriptedSkillLoader{results: []daemon.SkillLoadResult{{
 		Match: &l0.SkillMatchResult{Matched: []l0.SkillMatch{{SkillID: "matched-skill"}}},

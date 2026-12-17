@@ -436,7 +436,7 @@ func (r daemonPlanSkills) loadMatchedSkills(
 	if err != nil {
 		return daemon.SkillLoadResult{}, err
 	}
-	matchedTools := matchedSkillTools(catalog, sidecarTools, matchedByName)
+	matchedTools := matchedSkillTools(result.Matched, sidecarTools)
 	return daemon.SkillLoadResult{Skills: skills, Match: &result, MatchedTools: matchedTools}, nil
 }
 
@@ -475,15 +475,11 @@ func (r daemonPlanSkills) selectMatchedSkills(
 }
 
 func matchedSkillTools(
-	catalog []l0.SkillTriggerEntry, sidecarTools map[string][]string,
-	matchedByName map[string]l0.SkillMatch,
+	matched []l0.SkillMatch, sidecarTools map[string][]string,
 ) [][]string {
-	matchedTools := make([][]string, 0, len(matchedByName))
-	for _, entry := range catalog {
-		if _, matched := matchedByName[entry.Name]; !matched {
-			continue
-		}
-		tools := slices.Clone(sidecarTools[entry.Name])
+	matchedTools := make([][]string, 0, len(matched))
+	for _, match := range matched {
+		tools := slices.Clone(sidecarTools[match.SkillID])
 		if tools == nil {
 			tools = []string{}
 		}

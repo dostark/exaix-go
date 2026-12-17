@@ -817,6 +817,21 @@ func filterSuppressedSkills(skills *l0.SkillsContext, suppressed []string) *l0.S
 	return &l0.SkillsContext{Matched: matches, TotalAvailable: int64(len(matches))}
 }
 
+// filterSuppressedMatchedTools drops the matched-skill tool entries for suppressed matched ids.
+func filterSuppressedMatchedTools(matchedIDs []string, matchedTools [][]string, suppressed []string) [][]string {
+	if len(suppressed) == 0 || len(matchedTools) == 0 || len(matchedTools) != len(matchedIDs) {
+		return matchedTools
+	}
+	filtered := make([][]string, 0, len(matchedTools))
+	for index, tools := range matchedTools {
+		if slices.Contains(suppressed, matchedIDs[index]) {
+			continue
+		}
+		filtered = append(filtered, tools)
+	}
+	return filtered
+}
+
 // buildPrompt returns the assembled prompt, or the refusal reason when the skills cannot load
 // (skill_load_failed) or the prompt cannot fit its budget (prompt_budget_exceeded).
 //
@@ -860,6 +875,7 @@ func (c *PlanContinuation) buildPrompt(
 		agentRole = unknownAgentRole
 	}
 	skills := filterSuppressedSkills(loadedSkills.Skills, c.cfg.SuppressedSkills)
+	matchedTools := filterSuppressedMatchedTools(matchedIDs, loadedSkills.MatchedTools, c.cfg.SuppressedSkills)
 	model := run.Agent.Model
 	if model == "" {
 		model = c.cfg.Model
@@ -872,7 +888,7 @@ func (c *PlanContinuation) buildPrompt(
 	})
 	if err != nil {
 		return builtPrompt{
-			match: loadedSkills.Match, matchedTools: loadedSkills.MatchedTools,
+			match: loadedSkills.Match, matchedTools: matchedTools,
 			agentRole: agentRole, resolved: resolved,
 		}, reasonPromptBudgetExceeded
 	}
@@ -887,7 +903,7 @@ func (c *PlanContinuation) buildPrompt(
 	}
 	return builtPrompt{
 		text: result.Prompt, feedback: feedback, budget: result.Budget,
-		match: loadedSkills.Match, matchedTools: loadedSkills.MatchedTools,
+		match: loadedSkills.Match, matchedTools: matchedTools,
 		agentRole: agentRole, resolved: resolved,
 	}, ""
 }

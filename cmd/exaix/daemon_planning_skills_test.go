@@ -178,6 +178,35 @@ func TestLoadSkillsMatchesTriggersWithoutPins(t *testing.T) {
 	}
 }
 
+func TestLoadSkillsMatchedToolsFollowMatchOrder(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeTriggerSkill(t, dir, "a-low", "Low confidence", "triggers:\n  keywords: [beta]\ntools: [list_directory]\n")
+	writeTriggerSkill(t, dir, "b-high", "High confidence",
+		"triggers:\n  keywords: [alpha, beta]\ntools: [search_text]\n")
+	source, err := platform.OpenSkillSource(filepath.Join(dir, "Skills"), attemptSourceTenant, attemptSourceGeneration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = source.Close() })
+	settings := testSkillMatchSettings()
+	settings.MatchThreshold = 0.2
+	result, err := (daemonPlanSkills{source: source}).LoadSkills(t.Context(), daemon.SkillLoadRequest{
+		Match: l0.SkillMatchRequest{Text: "alpha beta"}, Settings: settings,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Match == nil || len(result.Match.Matched) != 2 ||
+		result.Match.Matched[0].SkillID != "b-high" || result.Match.Matched[1].SkillID != "a-low" {
+		t.Fatalf("match order = %+v, want b-high then a-low", result.Match)
+	}
+	if len(result.MatchedTools) != 2 || !slices.Equal(result.MatchedTools[0], []string{"search_text"}) ||
+		!slices.Equal(result.MatchedTools[1], []string{"list_directory"}) {
+		t.Fatalf("matched tools = %#v, want match order [search_text] then [list_directory]", result.MatchedTools)
+	}
+}
+
 func TestLoadSkillsReturnsSidecarTools(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
