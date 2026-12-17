@@ -19,6 +19,7 @@ import (
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/platform/daemonhost"
+	"github.com/dostark/exaix-go/internal/platform/egress"
 	"github.com/dostark/exaix-go/internal/platform/journalstore"
 )
 
@@ -144,7 +145,10 @@ func runDaemonOwned(
 	}
 	defer func() { _ = portal.Close() }()
 
-	provider, err := openDaemonProvider(startup, root, ownerUID, store, logger, time.Now)
+	configSource := openReloadablePlanningConfig(startup, configPath, store, logger)
+	provider, err := openDaemonProviderWithSource(
+		startup, root, ownerUID, store, logger, time.Now, configSource, egress.SenderOptions{},
+	)
 	if err != nil {
 		return failDaemonStart(stderr, logger, instanceID, err.Error())
 	}
@@ -156,7 +160,6 @@ func runDaemonOwned(
 	defer func() { _ = requests.Close() }()
 	defer func() { _ = watcher.Close() }()
 
-	configSource := openReloadablePlanningConfig(startup, configPath, store, logger)
 	planning, err := openDaemonPlanning(root, startup, provider.selection, configSource, store, provider.broker,
 		portal, ownerUID, logger)
 	if err != nil {

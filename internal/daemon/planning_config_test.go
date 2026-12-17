@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -331,5 +332,61 @@ func TestPlanningConfigReloadInvalidKeepsLastGood(t *testing.T) {
 	}
 	if applied[0].TraceID == "" || applied[0].TraceID == failed[0].TraceID {
 		t.Fatalf("reload trace ids = %q and %q, want fresh ids", failed[0].TraceID, applied[0].TraceID)
+	}
+}
+
+func TestPlanningConfigReloadPinsRestartOnlyFields(t *testing.T) {
+	initial := reloadToolConfig("gen-1", leaf.ToolsRoundModeAuto, leaf.DefaultToolsMaxRoundReplayBytes)
+	initial.Config.System = schemas.SystemConfig{AllowNet: []string{"127.0.0.1:43210"}, HasAllowNet: true}
+	initial.Config.Security = schemas.SecurityConfig{Egress: schemas.SecurityEgressConfig{
+		MaxPayloadBytes: schemas.DefaultEgressMaxPayloadBytes,
+		Destinations: []schemas.EgressDestination{{
+			ID: "local-fixture", Origin: "http://127.0.0.1:43210",
+			Purposes:          []leaf.EgressPurpose{leaf.EgressPurposeGeneration},
+			MaxClassification: leaf.DataClassificationRestricted,
+		}},
+	}}
+	initial.Config.AI = &schemas.AiConfig{
+		Provider: string(leaf.ProviderOpenAIChat), Model: schemas.Set("startup-model"),
+	}
+	reloaded := reloadToolConfig("gen-2", leaf.ToolsRoundModeOff, 32768)
+	reloaded.Config.System = schemas.SystemConfig{AllowNet: []string{"10.0.0.1"}, HasAllowNet: true}
+	reloaded.Config.Security = schemas.SecurityConfig{Egress: schemas.SecurityEgressConfig{
+		MaxPayloadBytes: schemas.DefaultEgressMaxPayloadBytes,
+		Destinations: []schemas.EgressDestination{{
+			ID: "reloaded", Origin: "https://example.test",
+			Purposes:          []leaf.EgressPurpose{leaf.EgressPurposeGeneration},
+			MaxClassification: leaf.DataClassificationInternal,
+		}},
+	}}
+	reloaded.Config.AI = &schemas.AiConfig{
+		Provider: string(leaf.ProviderMock), Model: schemas.Set("reloaded-model"),
+	}
+	fixture := &reloadConfigFixture{}
+	fixture.set(reloaded, nil)
+	source := daemon.NewReloadablePlanningConfig(
+		initial, fixture.load, &toolsTestJournal{},
+		func() time.Time { return time.Unix(100, 0).UTC() },
+		func() (string, error) { return "reload-1", nil },
+		slog.New(slog.DiscardHandler),
+	)
+	if err := source.Reload(t.Context()); err != nil {
+		t.Fatalf("Reload: %v", err)
+	}
+	current := source.Current()
+	if current.Generation != "gen-2" || current.Config.Tools.ParallelCalls != leaf.ToolsRoundModeOff {
+		t.Fatalf("reloadable settings = generation %q tools %q", current.Generation, current.Config.Tools.ParallelCalls)
+	}
+	allowNet := []string{"127.0.0.1:43210"}
+	if !current.Config.System.HasAllowNet || !slices.Equal(current.Config.System.AllowNet, allowNet) {
+		t.Fatalf("reloaded allow_net = %+v, want startup", current.Config.System)
+	}
+	if got := current.Config.Security.Egress.Destinations; len(got) != 1 || got[0].ID != "local-fixture" ||
+		got[0].Origin != "http://127.0.0.1:43210" || got[0].MaxClassification != leaf.DataClassificationRestricted {
+		t.Fatalf("reloaded egress = %+v, want startup", got)
+	}
+	if current.Config.AI == nil || current.Config.AI.Provider != string(leaf.ProviderOpenAIChat) ||
+		current.Config.AI.Model.Value != "startup-model" {
+		t.Fatalf("reloaded AI = %+v, want startup", current.Config.AI)
 	}
 }

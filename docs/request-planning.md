@@ -110,6 +110,10 @@ The application scope depends on the setting:
   round. An in-flight round keeps its snapshot and its current policy.
 - A `[planning]` or `[request_analysis]` change, for example `tools_enabled = true`, applies from
   the next run. An in-flight run keeps the snapshot captured when it started.
+- `[security.egress]`, `[system] allow_net` and `[ai]` apply after a daemon restart. A reload keeps
+  the startup values for these settings, so gate check 7 and provider egress authorization use the
+  same startup snapshot; the `config_generation` on `broker.egress.allowed` and
+  `broker.egress.denied` matches the active generation that `exactl daemon status` reports.
 
 ```toml
 [tools]

@@ -52,14 +52,15 @@ func (s staticPlanningConfig) Current() PlanningConfigSnapshot { return s.snapsh
 
 // ReloadablePlanningConfig keeps the last good planning snapshot and reloads it through a loader.
 type ReloadablePlanningConfig struct {
-	mu       sync.Mutex
-	snapshot PlanningConfigSnapshot
-	reload   func() (l1.StartupConfig, error)
-	journal  Journal
-	clock    func() time.Time
-	newID    func() (string, error)
-	logger   *slog.Logger
-	reloadMu sync.Mutex
+	mu            sync.Mutex
+	snapshot      PlanningConfigSnapshot
+	restartConfig schemas.Config
+	reload        func() (l1.StartupConfig, error)
+	journal       Journal
+	clock         func() time.Time
+	newID         func() (string, error)
+	logger        *slog.Logger
+	reloadMu      sync.Mutex
 }
 
 // NewReloadablePlanningConfig builds one planning config source whose loader returns a decodable startup config.
@@ -75,12 +76,13 @@ func NewReloadablePlanningConfig(
 		logger = slog.New(slog.DiscardHandler)
 	}
 	return &ReloadablePlanningConfig{
-		snapshot: PlanningConfigSnapshot{Config: initial.Config, Generation: initial.Generation},
-		reload:   reload,
-		journal:  journal,
-		clock:    clock,
-		newID:    newID,
-		logger:   logger,
+		snapshot:      PlanningConfigSnapshot{Config: initial.Config, Generation: initial.Generation},
+		restartConfig: cloneProviderConfigSnapshot(initial.Config),
+		reload:        reload,
+		journal:       journal,
+		clock:         clock,
+		newID:         newID,
+		logger:        logger,
 	}
 }
 
@@ -118,12 +120,25 @@ func (c *ReloadablePlanningConfig) Reload(ctx context.Context) error {
 	}
 	c.mu.Lock()
 	previous := c.snapshot.Generation
-	c.snapshot = PlanningConfigSnapshot{Config: next.Config, Generation: next.Generation}
+	c.snapshot = PlanningConfigSnapshot{
+		Config: pinRestartOnlyConfig(c.restartConfig, next.Config), Generation: next.Generation,
+	}
 	c.mu.Unlock()
 	c.recordReload(ctx, EventConfigReloadApplied, configReloadAppliedPayload{
 		PreviousGeneration: previous, Generation: next.Generation,
 	})
 	return nil
+}
+
+// pinRestartOnlyConfig keeps [security.egress], [system] allow_net and [ai] from the startup
+// config; a reload applies only the reloadable planning settings until the next daemon restart.
+func pinRestartOnlyConfig(restart, next schemas.Config) schemas.Config {
+	pinned := cloneProviderConfigSnapshot(restart)
+	next.System.AllowNet = pinned.System.AllowNet
+	next.System.HasAllowNet = pinned.System.HasAllowNet
+	next.Security.Egress = pinned.Security.Egress
+	next.AI = pinned.AI
+	return next
 }
 
 func (c *ReloadablePlanningConfig) recordReload(ctx context.Context, action string, payload any) {

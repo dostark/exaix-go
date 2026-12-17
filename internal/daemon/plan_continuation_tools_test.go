@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"slices"
 	"strings"
@@ -216,16 +217,6 @@ func providerBrokerFromSource(
 	cfg.Config = snapshot.Config
 	cfg.ConfigGeneration = snapshot.Generation
 	return admittedProvider(t, cfg)
-}
-
-func snapshotRemoteCeiling(
-	snapshot daemon.PlanningConfigSnapshot, route l0.CompatibleRoute,
-) (leaf.DataClassification, bool) {
-	var allowNet []string
-	if snapshot.Config.System.HasAllowNet {
-		allowNet = snapshot.Config.System.AllowNet
-	}
-	return brokerpkg.DestinationCeiling(snapshot.Config.Security.Egress, allowNet, route)
 }
 
 //nolint:gocognit // The binding test covers missing, revoked and stale in one table.
@@ -1449,7 +1440,7 @@ func TestEmptyListingEngagedRoundRefusesInternalDestination(t *testing.T) {
 		configureEngagedTools(cfg, portal, portal, portal)
 		cfg.ConfigSource = source
 		cfg.RouteReplay = l0.ReplayNativeConversation
-		cfg.RemoteCeilingSnapshot = snapshotRemoteCeiling
+		cfg.RemoteCeiling = remoteCeilingFromSource(source)
 		cfg.Attempts = attempts
 	})
 	if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
@@ -1506,7 +1497,7 @@ func TestFallbackAfterRefusalSendsNoDeniedData(t *testing.T) {
 			configureEngagedTools(cfg, portal, portal, portal)
 			cfg.ConfigSource = source
 			cfg.RouteReplay = l0.ReplayNativeConversation
-			cfg.RemoteCeilingSnapshot = snapshotRemoteCeiling
+			cfg.RemoteCeiling = remoteCeilingFromSource(source)
 			cfg.Attempts = attempts
 		})
 		if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
@@ -1661,6 +1652,120 @@ func (s *switchingPlanningConfigSource) count() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.calls
+}
+
+func fixedRemoteCeiling(cfg schemas.Config) func(l0.CompatibleRoute) (leaf.DataClassification, bool) {
+	return func(route l0.CompatibleRoute) (leaf.DataClassification, bool) {
+		var allowNet []string
+		if cfg.System.HasAllowNet {
+			allowNet = cfg.System.AllowNet
+		}
+		return brokerpkg.DestinationCeiling(cfg.Security.Egress, allowNet, route)
+	}
+}
+
+func egressConfigGeneration(t *testing.T, journal *providerTestJournal, action string) string {
+	t.Helper()
+	row := journal.recordFor(t, action)
+	var payload struct {
+		ConfigGeneration string `json:"config_generation"`
+	}
+	if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
+		t.Fatalf("decode %s payload: %v", action, err)
+	}
+	return payload.ConfigGeneration
+}
+
+//nolint:gocognit,nestif // The table reloads both ceilings and checks the gate and broker together.
+func TestRemoteGateAndEgressUseOneSnapshot(t *testing.T) {
+	cases := []struct {
+		name    string
+		startup leaf.DataClassification
+		reload  leaf.DataClassification
+		engaged bool
+	}{
+		{
+			name: "startup restricted, reload lowered to internal", startup: leaf.DataClassificationRestricted,
+			reload: leaf.DataClassificationInternal, engaged: true,
+		},
+		{
+			name: "startup internal, reload raised to restricted", startup: leaf.DataClassificationInternal,
+			reload: leaf.DataClassificationRestricted, engaged: false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			allowNet := []string{"127.0.0.1:43210"}
+			ai := localCompatAI(string(leaf.ProviderOpenAIChat))
+			startupConfig := compatibleToolsSource(tc.startup, allowNet, ai).Current().Config
+			reloadedConfig := compatibleToolsSource(tc.reload, allowNet, ai).Current().Config
+			startup := l1.StartupConfig{Config: startupConfig, Generation: "gen-start"}
+			fixture := &reloadConfigFixture{}
+			fixture.set(l1.StartupConfig{Config: reloadedConfig, Generation: "gen-reloaded"}, nil)
+			source := daemon.NewReloadablePlanningConfig(
+				startup, fixture.load, &providerTestJournal{},
+				func() time.Time { return time.Unix(100, 0).UTC() },
+				func() (string, error) { return "reload-id", nil },
+				slog.New(slog.DiscardHandler),
+			)
+			if err := source.Reload(t.Context()); err != nil {
+				t.Fatalf("Reload: %v", err)
+			}
+			// The restart-only ceiling keeps the startup value while the active generation advances.
+			if got := source.Current().Config.Security.Egress.Destinations[0].MaxClassification; got != tc.startup {
+				t.Fatalf("reloaded ceiling = %q, want startup %q", got, tc.startup)
+			}
+			portal := newToolsPortal()
+			attempts := &specRecordingAttempts{replies: []daemon.PlanAttemptResult{completedReply(validPlanReply)}}
+			h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+				configureEngagedTools(cfg, portal, portal, portal)
+				cfg.ConfigSource = source
+				cfg.RouteReplay = l0.ReplayNativeConversation
+				cfg.ProviderSelection = l0.ProviderSelection{Provider: leaf.ProviderOpenAIChat}
+				cfg.RemoteCeiling = fixedRemoteCeiling(startup.Config)
+				cfg.Attempts = attempts
+			})
+			if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
+				t.Fatalf("ContinueAdmitted: %v", err)
+			}
+			specs, _ := attempts.recorded()
+			if len(specs) != 1 {
+				t.Fatalf("attempts = %d, want 1", len(specs))
+			}
+			if engaged := specs[0].PlanningTools != nil; engaged != tc.engaged {
+				t.Fatalf("gate engaged = %t, want %t (skips=%v)", engaged, tc.engaged,
+					skipReasons(t, h.journal.actions(), h.journal))
+			}
+
+			journal := &providerTestJournal{}
+			cfg := validProviderConfig(journal, &fakeProviderSender{}, &logBuffer{})
+			cfg.Config = startup.Config
+			cfg.ConfigGeneration = startup.Generation
+			cfg.CurrentGeneration = func() string { return source.Current().Generation }
+			provider := admittedProvider(t, cfg)
+			call := sampleAdmittedCall()
+			call.Classification = leaf.DataClassificationRestricted
+			_, err := provider.Complete(t.Context(), call)
+			activeGeneration := source.Current().Generation
+			// exactl daemon status reports PlanningConfig.Current().Generation; the broker
+			// egress row must carry that active generation.
+			if tc.engaged {
+				if err != nil {
+					t.Fatalf("broker refused the engaged route: %v", err)
+				}
+				if got := egressConfigGeneration(t, journal, daemon.EventEgressAllowed); got != activeGeneration {
+					t.Fatalf("broker.egress.allowed config_generation = %q, want %q", got, activeGeneration)
+				}
+			} else {
+				if err == nil {
+					t.Fatal("broker allowed the route the gate skipped")
+				}
+				if got := egressConfigGeneration(t, journal, daemon.EventEgressDenied); got != activeGeneration {
+					t.Fatalf("broker.egress.denied config_generation = %q, want %q", got, activeGeneration)
+				}
+			}
+		})
+	}
 }
 
 func TestRunSnapshotGovernsGateAndAnalyzer(t *testing.T) {

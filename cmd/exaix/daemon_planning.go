@@ -67,23 +67,21 @@ func planningConfig(
 		RouteReplay:       l0.RouteReplay(selection),
 		ProviderSelection: selection,
 		RemoteCeiling: func(route l0.CompatibleRoute) (leaf.DataClassification, bool) {
-			snapshot := configSource.Current()
-			return planningDestinationCeiling(snapshot, route)
+			return planningDestinationCeiling(startup.Config, route)
 		},
-		RemoteCeilingSnapshot: planningDestinationCeiling,
-		PolicyRevision:        startup.Generation,
-		Clock:                 time.Now, NewID: newUUIDv4,
+		PolicyRevision: startup.Generation,
+		Clock:          time.Now, NewID: newUUIDv4,
 	}
 }
 
 func planningDestinationCeiling(
-	snapshot daemon.PlanningConfigSnapshot, route l0.CompatibleRoute,
+	cfg schemas.Config, route l0.CompatibleRoute,
 ) (leaf.DataClassification, bool) {
 	var allowNet []string
-	if snapshot.Config.System.HasAllowNet {
-		allowNet = snapshot.Config.System.AllowNet
+	if cfg.System.HasAllowNet {
+		allowNet = cfg.System.AllowNet
 	}
-	return broker.DestinationCeiling(snapshot.Config.Security.Egress, allowNet, route)
+	return broker.DestinationCeiling(cfg.Security.Egress, allowNet, route)
 }
 
 func planningToolCatalogNames() []string {

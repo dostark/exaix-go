@@ -128,13 +128,15 @@ type AdmittedCompletion struct {
 type ProviderConfig struct {
 	Config           schemas.Config
 	ConfigGeneration string
-	Sender           ProviderSender
-	Journal          Journal
-	Clock            func() time.Time
-	Wait             func(ctx context.Context, delay time.Duration) error
-	Jitter           func() float64
-	NewID            func() (string, error)
-	Logger           *slog.Logger
+	// CurrentGeneration returns the active config generation for egress rows. Nil uses ConfigGeneration.
+	CurrentGeneration func() string
+	Sender            ProviderSender
+	Journal           Journal
+	Clock             func() time.Time
+	Wait              func(ctx context.Context, delay time.Duration) error
+	Jitter            func() float64
+	NewID             func() (string, error)
+	Logger            *slog.Logger
 	// Tokenizer counts o200k_base input tokens. Nil measures every call with l0.EstimateTokens.
 	Tokenizer l0.Tokenizer
 	// Usage reads the journaled paid ledger. A capped paid call without it is refused audit_unavailable.
@@ -278,9 +280,18 @@ func roundCompletion(call AdmittedRound) AdmittedCompletion {
 	}
 }
 
+func (b *providerBroker) activeConfigGeneration() string {
+	if b.cfg.CurrentGeneration != nil {
+		if generation := b.cfg.CurrentGeneration(); generation != "" {
+			return generation
+		}
+	}
+	return b.cfg.ConfigGeneration
+}
+
 func (b *providerBroker) authorizeRoundOrdinal(call AdmittedRound, ordinal int) (ordinalOnePlan, bool) {
 	denied := egressAuditPayload{
-		AttemptID: call.AttemptID, ConfigGeneration: b.cfg.ConfigGeneration,
+		AttemptID: call.AttemptID, ConfigGeneration: b.activeConfigGeneration(),
 		Purpose: leaf.EgressPurposeGeneration,
 	}
 	task := call.Task
@@ -322,7 +333,7 @@ func (b *providerBroker) authorizeRoundOrdinal(call AdmittedRound, ordinal int) 
 		broker.EgressRequest{
 			AttemptID:        call.AttemptID,
 			TraceID:          call.TraceID,
-			ConfigGeneration: b.cfg.ConfigGeneration,
+			ConfigGeneration: b.activeConfigGeneration(),
 			Route:            resolved,
 			Purpose:          leaf.EgressPurposeGeneration,
 			Classification:   classification,
@@ -581,7 +592,7 @@ func (b *providerBroker) authorizeOrdinalOne(call AdmittedCompletion) (ordinalOn
 func (b *providerBroker) authorizeOrdinal(call AdmittedCompletion, ordinal int) (ordinalOnePlan, bool) {
 	denied := egressAuditPayload{
 		AttemptID:        call.AttemptID,
-		ConfigGeneration: b.cfg.ConfigGeneration,
+		ConfigGeneration: b.activeConfigGeneration(),
 		Purpose:          leaf.EgressPurposeGeneration,
 	}
 	task := call.Task
@@ -632,7 +643,7 @@ func (b *providerBroker) authorizeOrdinal(call AdmittedCompletion, ordinal int) 
 		broker.EgressRequest{
 			AttemptID:        call.AttemptID,
 			TraceID:          call.TraceID,
-			ConfigGeneration: b.cfg.ConfigGeneration,
+			ConfigGeneration: b.activeConfigGeneration(),
 			Route:            resolved,
 			Purpose:          leaf.EgressPurposeGeneration,
 			Classification:   classification,

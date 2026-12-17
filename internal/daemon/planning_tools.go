@@ -791,16 +791,10 @@ func (c *PlanContinuation) remoteDestinationSkip(
 		return "", false
 	}
 	route, err := l0.ResolveCompatibleRoute(selected.AI)
-	if err != nil || (c.cfg.RemoteCeiling == nil && c.cfg.RemoteCeilingSnapshot == nil) {
+	if err != nil || c.cfg.RemoteCeiling == nil {
 		return skipClassificationExceedsDestination, true
 	}
-	var ceiling leaf.DataClassification
-	var ok bool
-	if c.cfg.RemoteCeilingSnapshot != nil {
-		ceiling, ok = c.cfg.RemoteCeilingSnapshot(snapshot, route)
-	} else {
-		ceiling, ok = c.cfg.RemoteCeiling(route)
-	}
+	ceiling, ok := c.cfg.RemoteCeiling(route)
 	if !ok || leaf.DataClassificationRestricted.Exceeds(ceiling) {
 		return skipClassificationExceedsDestination, true
 	}

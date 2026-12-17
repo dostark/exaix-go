@@ -166,22 +166,19 @@ type PlanContinuationConfig struct {
 	// BudgetPolicy is the resolved prompt-budget policy. Its zero value disables enforcement.
 	BudgetPolicy l0.PromptBudgetPolicy
 	// Tokenizer counts prompt tokens. Nil uses l0.EstimateTokens.
-	Tokenizer             l0.Tokenizer
-	PortalContext         PortalContextReader
-	ConfigSource          PlanningConfigSource
-	BlueprintGrant        l1.BlueprintAccessGrant
-	RouteReplay           l0.ReplayMode
-	ProviderSelection     l0.ProviderSelection
-	RemoteCeiling         func(route l0.CompatibleRoute) (leaf.DataClassification, bool)
-	RemoteCeilingSnapshot func(
-		snapshot PlanningConfigSnapshot, route l0.CompatibleRoute,
-	) (leaf.DataClassification, bool)
-	Provider         ProviderBroker
-	IncludeReasoning bool
-	PolicyRevision   string
-	Clock            func() time.Time
-	NewID            func() (string, error)
-	Logger           *slog.Logger
+	Tokenizer         l0.Tokenizer
+	PortalContext     PortalContextReader
+	ConfigSource      PlanningConfigSource
+	BlueprintGrant    l1.BlueprintAccessGrant
+	RouteReplay       l0.ReplayMode
+	ProviderSelection l0.ProviderSelection
+	RemoteCeiling     func(route l0.CompatibleRoute) (leaf.DataClassification, bool)
+	Provider          ProviderBroker
+	IncludeReasoning  bool
+	PolicyRevision    string
+	Clock             func() time.Time
+	NewID             func() (string, error)
+	Logger            *slog.Logger
 }
 
 // PlanContinuation runs the planning half of an admitted run.

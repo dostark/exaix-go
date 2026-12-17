@@ -96,3 +96,56 @@ func TestOpenDaemonPlanningSetsRouteReplay(t *testing.T) {
 		t.Fatalf("unsupported RouteReplay = %q, want empty", unsupported.RouteReplay)
 	}
 }
+
+func TestPlanningConfigRemoteCeilingUsesStartupSnapshot(t *testing.T) {
+	ai := &schemas.AiConfig{
+		Provider: string(leaf.ProviderOpenAIChat), Model: schemas.Set("compat-fixture-v1"),
+		Compatible: &schemas.CompatibleChatOverride{
+			Profile:               schemas.Set(schemas.CompatibleProfileLocalTest),
+			Endpoint:              schemas.Set("http://127.0.0.1:43210/v1/chat/completions"),
+			AllowInsecureLoopback: schemas.Set(true),
+		},
+	}
+	startup := l1.StartupConfig{
+		Config: schemas.Config{
+			System: schemas.SystemConfig{AllowNet: []string{"127.0.0.1:43210"}, HasAllowNet: true},
+			Security: schemas.SecurityConfig{Egress: schemas.SecurityEgressConfig{
+				MaxPayloadBytes: schemas.DefaultEgressMaxPayloadBytes,
+				Destinations: []schemas.EgressDestination{{
+					ID: "local-fixture", Origin: "http://127.0.0.1:43210",
+					Purposes:          []leaf.EgressPurpose{leaf.EgressPurposeGeneration},
+					MaxClassification: leaf.DataClassificationRestricted,
+				}},
+			}},
+			AI: ai,
+		},
+		Generation: "gen-start",
+	}
+	source := &trackingPlanningSource{snapshot: daemon.PlanningConfigSnapshot{
+		Config: schemas.Config{
+			Security: schemas.SecurityConfig{Egress: schemas.SecurityEgressConfig{
+				MaxPayloadBytes: schemas.DefaultEgressMaxPayloadBytes,
+				Destinations: []schemas.EgressDestination{{
+					ID: "local-fixture", Origin: "http://127.0.0.1:43210",
+					Purposes:          []leaf.EgressPurpose{leaf.EgressPurposeGeneration},
+					MaxClassification: leaf.DataClassificationInternal,
+				}},
+			}},
+			AI: ai,
+		},
+		Generation: "gen-reloaded",
+	}}
+	selection := l0.ProviderSelection{Provider: leaf.ProviderOpenAIChat}
+	cfg := planningConfig(startup, selection, source)
+	route, err := l0.ResolveCompatibleRoute(ai)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ceiling, ok := cfg.RemoteCeiling(route)
+	if !ok || ceiling != leaf.DataClassificationRestricted {
+		t.Fatalf("remote ceiling = %q, ok=%t, want startup restricted", ceiling, ok)
+	}
+	if source.calls != 0 {
+		t.Fatalf("planningConfig read the reloaded source %d times", source.calls)
+	}
+}
