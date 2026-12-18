@@ -571,34 +571,61 @@ func TestApprovalGrantRefusesInvalidUTF8(t *testing.T) {
 	}
 }
 
-func schemaGrantMove(
-	transitions []schemas.ApprovalGrantTransition, from, to leaf.ApprovalGrantState,
-) bool {
-	for _, transition := range transitions {
-		if transition.From == from && transition.To == to {
-			return true
-		}
-	}
-	return false
-}
-
 func TestApprovalGrantTransitionTableMatchesSchema(t *testing.T) {
 	t.Parallel()
 	transitions := schemas.ApprovalGrantStateTransitions()
-	expected := expectedGrantMoves()
+	grant, _ := testGrant()
+	now := grantNow(t, -time.Hour)
+	schemaMoves := schemaGrantMoves(transitions)
 	for _, from := range grantStates() {
 		for _, to := range grantStates() {
-			want := expected[[2]leaf.ApprovalGrantState{from, to}]
-			if got := schemaGrantMove(transitions, from, to); got != want {
-				t.Errorf("schema move %s -> %s = %v, want %v", from, to, got, want)
-			}
+			assertGrantStatePair(t, grant, now, schemaMoves, from, to)
 		}
 	}
-	bogus := leaf.ApprovalGrantState("bogus")
 	for _, transition := range transitions {
-		if transition.From == bogus || transition.To == bogus {
-			t.Errorf("schema transition contains bogus state: %+v", transition)
+		assertGrantSchemaTransition(t, grant, now, transition)
+	}
+}
+
+func schemaGrantMoves(transitions []schemas.ApprovalGrantTransition) map[[2]leaf.ApprovalGrantState]bool {
+	moves := make(map[[2]leaf.ApprovalGrantState]bool, len(transitions))
+	for _, transition := range transitions {
+		moves[[2]leaf.ApprovalGrantState{transition.From, transition.To}] = true
+	}
+	return moves
+}
+
+func assertGrantStatePair(
+	t *testing.T, grant schemas.ApprovalGrant, now time.Time,
+	moves map[[2]leaf.ApprovalGrantState]bool, from, to leaf.ApprovalGrantState,
+) {
+	t.Helper()
+	events := append(grantEventsTo(from), grantEvent(testGrantID, to))
+	got, err := FoldApprovalGrant(grant, events, now)
+	if moves[[2]leaf.ApprovalGrantState{from, to}] {
+		if err != nil || got != to {
+			t.Errorf("%s -> %s: got %q %v, want %q", from, to, got, err, to)
 		}
+		return
+	}
+	if !errors.Is(err, ErrIllegalGrantTransition) {
+		t.Errorf("%s -> %s: got %q %v, want ErrIllegalGrantTransition", from, to, got, err)
+	}
+}
+
+func assertGrantSchemaTransition(
+	t *testing.T, grant schemas.ApprovalGrant, now time.Time, transition schemas.ApprovalGrantTransition,
+) {
+	t.Helper()
+	if !slices.Contains(grantStates(), transition.From) ||
+		!slices.Contains(grantStates(), transition.To) {
+		t.Errorf("schema transition contains an unknown state: %+v", transition)
+		return
+	}
+	events := append(grantEventsTo(transition.From), grantEvent(testGrantID, transition.To))
+	got, err := FoldApprovalGrant(grant, events, now)
+	if err != nil || got != transition.To {
+		t.Errorf("schema transition %s -> %s rejected: got %q %v", transition.From, transition.To, got, err)
 	}
 }
 
