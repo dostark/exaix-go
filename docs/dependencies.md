@@ -47,6 +47,25 @@ generated tree outside the formal gate; hand-written adapters for each datatype 
 reintroduce a conversion layer and risk drift from generated code; another runtime version
 would not match the Go output of the pinned Dafny 4.11.0 compiler.
 
+## Third-party formal gate
+
+`dafnygate v0.1.0` (`v0.1.0`, Apache-2.0) is the pinned third-party Dafny gate and escape
+corpus from <https://github.com/dostark/dafnygate/releases/tag/v0.1.0>. Release downloads
+come from `https://github.com/dostark/dafnygate/releases/download/v0.1.0` and are pinned in
+[tools/formalgate/lock.json](../tools/formalgate/lock.json). The lock records
+`source_date_epoch: 1704067200`, the four host archives for `linux/amd64`, `linux/arm64`,
+`darwin/amd64` and `darwin/arm64`, the extracted `dafnygate` and `dafnygate-corpus` binary
+digests, the prebuilt `FormalGateFacts.dll` archive and DLL digest, and the portable corpus
+archive digest. `checksums.json` from the release supplies these fields; the wrapper re-hashes
+retained archives, binaries and the DLL on reuse. The prebuilt plugin removes the .NET 8 SDK
+and inline C# build from the repository gates.
+
+Rejected alternatives: adding a `go.mod` `tool` entry with inline C# source would keep the
+.NET build and plugin source inside this repository; keeping the inline prototype gate and
+118-case fixture tree would duplicate the upstream corpus and prevent independent versioned
+consumption. The verified release receipt file `phase-280-v0.1.0-release-receipt.json` records
+the tag commit, checksums and copied asset fields used by the lock.
+
 ## SQLite driver
 
 The journal store uses `modernc.org/sqlite v1.63.0` (BSD-3-Clause). It is the only

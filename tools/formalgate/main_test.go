@@ -1109,3 +1109,71 @@ func TestRepositoryHasNoInlineFormalGateAssets(t *testing.T) {
 		}
 	}
 }
+
+// TestDependencyDocsMatchLock keeps the dependency registry and tooling guide in
+// sync with the pinned lock and profile contracts.
+//
+//nolint:gocognit,gocyclo // The docs test checks both guides, lock fields, required commands and clean prose.
+func TestDependencyDocsMatchLock(t *testing.T) {
+	root, err := repoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockData, err := os.ReadFile(filepath.Join(root, lockDir, lockFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := decodeLock(lockData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profileData, err := os.ReadFile(filepath.Join(root, lockDir, profileFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, err := decodeProfile(profileData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if profile.DafnyVersion != lock.DafnyVersion {
+		t.Fatalf("profile dafny_version %s differs from lock %s", profile.DafnyVersion, lock.DafnyVersion)
+	}
+	depsData, err := os.ReadFile(filepath.Join(root, "docs", "dependencies.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	toolingData, err := os.ReadFile(filepath.Join(root, "docs", "tooling.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps := string(depsData)
+	tooling := string(toolingData)
+	for _, doc := range []struct {
+		name string
+		text string
+	}{{"dependencies.md", deps}, {"tooling.md", tooling}} {
+		for _, want := range []string{
+			lock.Version, lock.Tag, lock.BaseURL, "Apache-2.0", "FormalGateFacts.dll",
+			"checksums.json", "source_date_epoch", "1704067200",
+			"phase-280-v0.1.0-release-receipt.json",
+		} {
+			if !strings.Contains(doc.text, want) {
+				t.Errorf("%s lacks %q", doc.name, want)
+			}
+		}
+	}
+	for _, want := range []string{
+		"make verify", "make formalgate", "make formalgate-version",
+		"EXAIX_GO_FORMALGATE_CACHE", lockFileName, profileFileName,
+		"Updating the pin", "dafnygate pin",
+	} {
+		if !strings.Contains(tooling, want) {
+			t.Errorf("tooling.md lacks %q", want)
+		}
+	}
+	for _, forbidden := range []string{"Phase 280", "D-280", "exaix-dev-docs"} {
+		if strings.Contains(deps, forbidden) || strings.Contains(tooling, forbidden) {
+			t.Errorf("dependency docs contain forbidden phase or parent reference %q", forbidden)
+		}
+	}
+}
