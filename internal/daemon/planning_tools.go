@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
@@ -52,6 +53,14 @@ const (
 	minPlanningTokens          = 256
 	maxPlanningCalls           = 20
 	minPlanningCalls           = 1
+
+	planningMemoryToolUnavailable = "memory search unavailable"
+	planningMemoryToolQueryNeeded = "memory query is required"
+	planningMemoryDefaultLimit    = 5
+	planningMemoryMaxLimit        = 20
+	planningParamQuery            = "query"
+	planningParamLimit            = "limit"
+	planningToolResultMismatch    = "planning_tool_results_mismatch"
 )
 
 // PlanningToolSession drives one engaged planning claim through provider rounds.
@@ -81,6 +90,11 @@ type PortalToolReader interface {
 	ExecuteReadTools(ctx context.Context, req PortalToolRequest) ([]l0.ToolCallResult, error)
 }
 
+// MemorySearcher searches the derived memory index for planning.
+type MemorySearcher interface {
+	SearchMemory(ctx context.Context, query l0.MemoryQuery) ([]schemas.MemoryHit, error)
+}
+
 // PlanningToolsSpec carries one engaged planning attempt's binding and loop configuration.
 type PlanningToolsSpec struct {
 	Binding      PortalBinding
@@ -102,6 +116,7 @@ type PlanningToolSessionConfig struct {
 	Tokenizer          l0.Tokenizer
 	Provider           ProviderBroker
 	Portal             PortalToolReader
+	MemorySearch       MemorySearcher
 	Journal            Journal
 	Clock              func() time.Time
 	NewID              func() (string, error)
@@ -134,6 +149,23 @@ type planningBudgetExceededPayload struct {
 	Limit         int64            `json:"limit"`
 	InputTokens   int64            `json:"input_tokens"`
 	TokenSource   string           `json:"token_source"`
+}
+
+type memoryToolResult struct {
+	ContentTrust string          `json:"content_trust"`
+	Results      []memoryToolHit `json:"results"`
+}
+
+type memoryToolHit struct {
+	ID         string                   `json:"id"`
+	Kind       leaf.MemoryType          `json:"kind"`
+	Portal     string                   `json:"portal,omitempty"`
+	Title      string                   `json:"title"`
+	Snippet    string                   `json:"snippet"`
+	Tags       []string                 `json:"tags"`
+	Trust      schemas.MemoryTrust      `json:"trust"`
+	Provenance schemas.MemoryProvenance `json:"provenance"`
+	Score      float64                  `json:"score"`
 }
 
 type planningSessionError struct {
@@ -410,13 +442,32 @@ func (s *planningToolSession) executeTools(
 	ctx context.Context, loop *l0.PlanningToolLoop, snapshot PlanningConfigSnapshot,
 	dispatch []l0.ProviderToolCall,
 ) ([]l0.PlanningLoopEvent, *planningSessionError) {
-	results, err := s.cfg.Portal.ExecuteReadTools(ctx, PortalToolRequest{
-		TraceID: s.cfg.TraceID, Alias: s.cfg.Binding.Alias,
-		GrantID: s.cfg.Binding.GrantID, Generation: s.cfg.Binding.Generation,
-		Limits: portalToolLimits(snapshot.Config.Tools), Calls: dispatch,
-	})
-	if err != nil {
-		return nil, sessionFailureFromPortal(ctx, err)
+	results := make([]l0.ToolCallResult, len(dispatch))
+	portalCalls := make([]l0.ProviderToolCall, 0, len(dispatch))
+	portalIndices := make([]int, 0, len(dispatch))
+	for index, call := range dispatch {
+		if call.Name == string(leaf.ToolSearchMemory) {
+			results[index] = s.executeMemoryTool(ctx, call)
+			continue
+		}
+		portalCalls = append(portalCalls, call)
+		portalIndices = append(portalIndices, index)
+	}
+	if len(portalCalls) > 0 {
+		portalResults, err := s.cfg.Portal.ExecuteReadTools(ctx, PortalToolRequest{
+			TraceID: s.cfg.TraceID, Alias: s.cfg.Binding.Alias,
+			GrantID: s.cfg.Binding.GrantID, Generation: s.cfg.Binding.Generation,
+			Limits: portalToolLimits(snapshot.Config.Tools), Calls: portalCalls,
+		})
+		if err != nil {
+			return nil, sessionFailureFromPortal(ctx, err)
+		}
+		if len(portalResults) != len(portalCalls) {
+			return nil, &planningSessionError{text: planningToolResultMismatch, reason: leaf.ProviderResponseInvalid}
+		}
+		for index, result := range portalResults {
+			results[portalIndices[index]] = result
+		}
 	}
 	denials, err := brokerPathDenialEvents(dispatch, results)
 	if err != nil {
@@ -427,6 +478,74 @@ func (s *planningToolSession) executeTools(
 		return nil, &planningSessionError{text: err.Error(), reason: leaf.ProviderResponseInvalid}
 	}
 	return append(denials, events...), nil
+}
+
+func (s *planningToolSession) executeMemoryTool(ctx context.Context, call l0.ProviderToolCall) l0.ToolCallResult {
+	if s.cfg.MemorySearch == nil {
+		return memoryToolError(call.ID, planningMemoryToolUnavailable)
+	}
+	query, err := parseMemoryToolQuery(call.Input)
+	if err != nil {
+		return memoryToolError(call.ID, err.Error())
+	}
+	query.Portal = s.cfg.Binding.Alias
+	hits, err := s.cfg.MemorySearch.SearchMemory(ctx, query)
+	if err != nil {
+		return memoryToolError(call.ID, planningMemoryToolUnavailable)
+	}
+	results := make([]memoryToolHit, 0, len(hits))
+	for _, hit := range hits {
+		if hit.Trust == schemas.MemoryTrustRunDerived {
+			continue
+		}
+		tags := hit.Tags
+		if tags == nil {
+			tags = []string{}
+		}
+		results = append(results, memoryToolHit{
+			ID: hit.ID, Kind: hit.Kind, Portal: hit.Portal, Title: hit.Title, Snippet: hit.Snippet,
+			Tags: tags, Trust: hit.Trust, Provenance: hit.Provenance, Score: hit.Score,
+		})
+	}
+	data, err := json.Marshal(memoryToolResult{
+		ContentTrust: string(leaf.ContentTrustUntrusted), Results: results,
+	})
+	if err != nil {
+		return memoryToolError(call.ID, planningMemoryToolUnavailable)
+	}
+	return l0.ToolCallResult{ID: call.ID, Success: true, Data: data}
+}
+
+func memoryToolError(id, message string) l0.ToolCallResult {
+	return l0.ToolCallResult{ID: id, Success: false, Error: &message}
+}
+
+func parseMemoryToolQuery(params l0.ToolParams) (l0.MemoryQuery, error) {
+	text := ""
+	limit := 0
+	for _, param := range params {
+		switch param.Key {
+		case planningParamQuery:
+			if err := json.Unmarshal(param.Value, &text); err != nil {
+				return l0.MemoryQuery{}, errors.New(planningMemoryToolQueryNeeded)
+			}
+		case planningParamLimit:
+			var number float64
+			if err := json.Unmarshal(param.Value, &number); err == nil && number > 0 {
+				limit = int(number)
+			}
+		}
+	}
+	if strings.TrimSpace(text) == "" {
+		return l0.MemoryQuery{}, errors.New(planningMemoryToolQueryNeeded)
+	}
+	if limit <= 0 {
+		limit = planningMemoryDefaultLimit
+	}
+	if limit > planningMemoryMaxLimit {
+		limit = planningMemoryMaxLimit
+	}
+	return l0.MemoryQuery{Text: text, Limit: limit}, nil
 }
 
 func brokerPathDenialEvents(
@@ -627,6 +746,7 @@ func portedPlanningTools() []string {
 	return []string{
 		string(leaf.ToolReadFile), string(leaf.ToolListDirectory),
 		string(leaf.ToolSearchFiles), string(leaf.ToolGrepSearch),
+		string(leaf.ToolSearchMemory),
 	}
 }
 

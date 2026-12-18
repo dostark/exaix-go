@@ -115,6 +115,21 @@ reconciles any tombstone still present in the canonical file by removing its sea
 eligibility, and a later rebuild never returns the deleted entry. A missing id exits 3 with
 `memory entry not found`.
 
+## Planning search tool
+
+`search_memory` joins the planning tool offer when the blueprint permitted tools and the
+blueprint grant both allow it. The tool searches the current portal and global memory
+through the derived index without portal content and without a broker lease. Results are
+classified `restricted` and carry `content_trust: untrusted`.
+
+The result data lists `id`, `kind`, `portal`, `title`, `snippet`, `tags`, `trust`,
+`provenance` and `score` per hit. Memory text stays JSON string data and is never treated
+as an instruction. `run-derived` entries are excluded from planning results, and a hit
+whose cited `run_id` has no run directory under the workspace runtime `runs` directory is
+dropped. The default limit is 5 and the maximum is 20. A role or blueprint without the
+memory tool grant receives no offered tool, and a call to the unoffered tool is refused
+with no search and no snippet.
+
 ## Refusals
 
 The command writes one line to stderr and leaves stdout empty. Startup failures use the

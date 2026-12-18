@@ -596,3 +596,52 @@ func TestMemoryEntryProvenanceRecorded(t *testing.T) {
 		"2030-01-01T00:00:00.000Z", "run-derived",
 	})
 }
+
+func TestSearchMemoryFiltersRunDerived(t *testing.T) {
+	const liveID = "00000000-0000-4000-8000-000000000071"
+	const staleID = "00000000-0000-4000-8000-000000000072"
+	const runDerivedID = "00000000-0000-4000-8000-000000000073"
+	const noRunID = "00000000-0000-4000-8000-000000000074"
+	base := t.TempDir()
+	root := filepath.Join(base, "Memory")
+	live := learningDocument(liveID, "Live quasar", "quasar body", nil)
+	live["trust"] = "operator-verified"
+	live["run_id"] = "live-run"
+	live["created_at"] = "2030-01-01T00:00:00.000Z"
+	stale := learningDocument(staleID, "Stale quasar", "quasar body", nil)
+	stale["trust"] = "operator-verified"
+	stale["run_id"] = "stale-run"
+	stale["created_at"] = "2030-01-01T00:00:00.000Z"
+	runDerived := learningDocument(runDerivedID, "Run derived quasar", "quasar body", nil)
+	runDerived["trust"] = "run-derived"
+	runDerived["run_id"] = "live-run"
+	runDerived["source"] = "execution"
+	runDerived["created_at"] = "2030-01-01T00:00:00.000Z"
+	noRun := learningDocument(noRunID, "No run quasar", "quasar body", nil)
+	noRun["trust"] = "operator-verified"
+	noRun["created_at"] = "2030-01-01T00:00:00.000Z"
+	writeGlobalLearnings(t, root, []map[string]any{live, stale, runDerived, noRun})
+	dbDir := filepath.Join(base, ".exa")
+	if err := os.MkdirAll(filepath.Join(dbDir, "runs", "live-run"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(t.Context(), root, filepath.Join(dbDir, "memory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	if _, err = store.RebuildIndex(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	hits, err := store.SearchMemory(t.Context(), l0.MemoryQuery{Text: "quasar", Portal: "demo", Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]bool{}
+	for _, hit := range hits {
+		ids[hit.ID] = true
+	}
+	if len(hits) != 2 || !ids[liveID] || !ids[noRunID] || ids[staleID] || ids[runDerivedID] {
+		t.Fatalf("planning hits = %+v, want live and no-run only", hits)
+	}
+}

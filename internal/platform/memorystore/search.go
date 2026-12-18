@@ -3,6 +3,8 @@ package memorystore
 import (
 	"context"
 	"database/sql"
+	"os"
+	"path/filepath"
 	"strings"
 	"unicode"
 
@@ -24,10 +26,43 @@ const (
 		FROM main.memory_entries e
 		WHERE e.status = 'active' AND (e.expires_at = '' OR e.expires_at > ?)`
 	tagFilterSQL = " AND instr(? || lower(e.tags) || ?, ?) > 0"
+
+	textSearchArgCapacity = 7
+	tagSearchArgCapacity  = 2
 )
 
 // Search returns ranked memory hits from the derived index, bounded by the query limit.
 func (s *Store) Search(ctx context.Context, q l0.MemoryQuery) ([]schemas.MemoryHit, error) {
+	return s.search(ctx, q, false)
+}
+
+// SearchMemory returns planning-safe hits: global and portal-scoped entries without run-derived
+// entries or entries whose cited run directory is absent.
+func (s *Store) SearchMemory(ctx context.Context, q l0.MemoryQuery) ([]schemas.MemoryHit, error) {
+	limit := normalizedLimit(q.Limit)
+	searchQuery := q
+	searchQuery.Limit = maxMemorySearchLimit
+	hits, err := s.search(ctx, searchQuery, true)
+	if err != nil {
+		return nil, err
+	}
+	filtered := make([]schemas.MemoryHit, 0, len(hits))
+	for _, hit := range hits {
+		if hit.Trust == schemas.MemoryTrustRunDerived {
+			continue
+		}
+		if hit.Provenance.RunID != "" && !s.runExists(hit.Provenance.RunID) {
+			continue
+		}
+		filtered = append(filtered, hit)
+		if len(filtered) == limit {
+			break
+		}
+	}
+	return filtered, nil
+}
+
+func (s *Store) search(ctx context.Context, q l0.MemoryQuery, includeGlobal bool) ([]schemas.MemoryHit, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -39,9 +74,23 @@ func (s *Store) Search(ctx context.Context, q l0.MemoryQuery) ([]schemas.MemoryH
 	}
 	now := s.now().UTC().Format(timestampLayout)
 	if len(tokens) == 0 {
-		return s.searchByTags(ctx, q.Portal, tags, limit, now)
+		return s.searchByTags(ctx, q.Portal, tags, limit, now, includeGlobal)
 	}
-	return s.searchByText(ctx, q.Portal, tokens, tags, limit, now)
+	return s.searchByText(ctx, q.Portal, tokens, tags, limit, now, includeGlobal)
+}
+
+func (s *Store) runExists(runID string) bool {
+	if s.runsDir == "" || !validSegment(runID) {
+		return false
+	}
+	info, err := os.Lstat(filepath.Join(s.runsDir, runID))
+	if err != nil {
+		return false
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return false
+	}
+	return true
 }
 
 func normalizedLimit(limit int) int {
@@ -96,6 +145,16 @@ func normalizedTags(tags []string) []string {
 	return normalized
 }
 
+func appendPortalFilter(query string, args []any, portal string, includeGlobal bool) (filtered string, nextArgs []any) {
+	if portal == "" {
+		return query, args
+	}
+	if includeGlobal {
+		return query + " AND (e.portal = ? OR e.portal = '')", append(args, portal)
+	}
+	return query + " AND e.portal = ?", append(args, portal)
+}
+
 func appendTagFilters(query string, args []any, tags []string) (filtered string, nextArgs []any) {
 	if len(tags) == 0 {
 		return query, args
@@ -110,14 +169,12 @@ func appendTagFilters(query string, args []any, tags []string) (filtered string,
 }
 
 func (s *Store) searchByText(
-	ctx context.Context, portal string, tokens, tags []string, limit int, now string,
+	ctx context.Context, portal string, tokens, tags []string, limit int, now string, includeGlobal bool,
 ) ([]schemas.MemoryHit, error) {
 	query := textSearchSQL
-	args := []any{snippetMaxTokens, bm25TitleWeight, bm25BodyWeight, bm25TagsWeight, matchQuery(tokens), now}
-	if portal != "" {
-		query += " AND e.portal = ?"
-		args = append(args, portal)
-	}
+	args := make([]any, 0, textSearchArgCapacity)
+	args = append(args, snippetMaxTokens, bm25TitleWeight, bm25BodyWeight, bm25TagsWeight, matchQuery(tokens), now)
+	query, args = appendPortalFilter(query, args, portal, includeGlobal)
 	query, args = appendTagFilters(query, args, tags)
 	query += " ORDER BY score DESC, e.rowid ASC LIMIT ?"
 	args = append(args, limit)
@@ -158,14 +215,12 @@ func scanTextHit(rows *sql.Rows) (schemas.MemoryHit, error) {
 }
 
 func (s *Store) searchByTags(
-	ctx context.Context, portal string, tags []string, limit int, now string,
+	ctx context.Context, portal string, tags []string, limit int, now string, includeGlobal bool,
 ) ([]schemas.MemoryHit, error) {
 	query := tagSearchSQL
-	args := []any{now}
-	if portal != "" {
-		query += " AND e.portal = ?"
-		args = append(args, portal)
-	}
+	args := make([]any, 0, tagSearchArgCapacity)
+	args = append(args, now)
+	query, args = appendPortalFilter(query, args, portal, includeGlobal)
 	query, args = appendTagFilters(query, args, tags)
 	query += " ORDER BY e.created_at DESC, e.rowid ASC LIMIT ?"
 	args = append(args, limit)

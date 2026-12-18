@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -31,6 +32,7 @@ const (
 	maxMemoryDirItems  = 1024
 	timestampLayout    = "2006-01-02T15:04:05.000000000Z"
 	sqliteModeParam    = "mode"
+	planningRunsDir    = "runs"
 )
 
 const (
@@ -62,9 +64,10 @@ const (
 
 // Store owns the derived memory index and the admitted Memory tree root.
 type Store struct {
-	db   *sql.DB
-	root *os.Root
-	now  func() time.Time
+	db      *sql.DB
+	root    *os.Root
+	runsDir string
+	now     func() time.Time
 }
 
 // Open admits the Memory tree and opens or creates the derived index database.
@@ -96,7 +99,9 @@ func Open(ctx context.Context, memoryRoot, dbPath string) (*Store, error) {
 		_ = closeRoot(root)
 		return nil, err
 	}
-	store := &Store{db: db, root: root, now: time.Now}
+	store := &Store{
+		db: db, root: root, runsDir: filepath.Join(filepath.Dir(absolute), planningRunsDir), now: time.Now,
+	}
 	if err = store.reconcileDeleted(ctx); err != nil {
 		_ = store.Close()
 		return nil, err
