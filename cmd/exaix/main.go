@@ -57,6 +57,7 @@ const (
 		"       " + memoryExecutionSyntax + "\n" +
 		"       " + memoryGlobalSyntax + "\n" +
 		"       " + memoryDeleteSyntax + "\n" +
+		"       " + costReportSyntax + "\n" +
 		"       exactl factory fold <snapshot.json>\n" +
 		"       exactl log verify --db <path>\n" +
 		"       " + logListUsage + "\n" +
@@ -186,6 +187,9 @@ func runController(args []string, stdout, stderr io.Writer) int {
 	}
 	if isMemoryCommand(args, memoryDeleteWord) {
 		return runMemoryDelete(args[len(configQueryWords(memoryDeleteWord)):], stdout, stderr)
+	}
+	if isCostReport(args) {
+		return runCostReport(args[len(configQueryWords(costReportWord)):], stdout, stderr)
 	}
 	if isConfigFileCheck(args) {
 		return runConfigFileCheck(args[len(configFileCheckWords()):], stdout, stderr)

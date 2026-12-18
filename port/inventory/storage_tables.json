@@ -115,11 +115,11 @@
     {
       "database": "journal.db",
       "table": "provider_rate_limit",
-      "class": "move",
+      "class": "omit",
       "owner": "packages/model-registry-live",
-      "reason": "Team-owned table moves after cutover under D44",
+      "reason": "Phase 260 uses the journal; no Solo consumer (D-271-7)",
       "step": 0,
-      "target_phase": "post-cutover-team",
+      "target_phase": "",
       "source": ""
     },
     {
@@ -241,6 +241,26 @@
       "step": 0,
       "target_phase": "stage-4-scenario-runner",
       "source": "packages/eval-history/src/history_sqlite.ts"
+    },
+    {
+      "database": "memory.db",
+      "table": "memory_entries",
+      "class": "redesign",
+      "owner": "internal/platform/memorystore",
+      "reason": "Go-only derived index; files stay canonical (D-271-3)",
+      "step": 0,
+      "target_phase": "",
+      "source": ""
+    },
+    {
+      "database": "memory.db",
+      "table": "memory_fts",
+      "class": "redesign",
+      "owner": "internal/platform/memorystore",
+      "reason": "Go-only derived index; files stay canonical (D-271-3)",
+      "step": 0,
+      "target_phase": "",
+      "source": ""
     }
   ]
 }

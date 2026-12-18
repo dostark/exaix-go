@@ -147,3 +147,41 @@ func TestCloseModeRefusesAFalseKeep(t *testing.T) {
 		})
 	}
 }
+
+func TestMemoryDatabaseRows(t *testing.T) {
+	schemaPath := "../../internal/platform/journalstore/testdata/reference/storage_schema.json"
+	phasesPath := "../../port/inventory/phases.json"
+	tables, err := loadStorageTables("../../port/inventory/storage_tables.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if problems := validateStorageTables(tables, schemaPath, phasesPath); len(problems) != 0 {
+		t.Fatalf("committed inventory: %v", problems)
+	}
+	memoryRows := map[string]storageTableEntry{}
+	for _, entry := range tables.Entries {
+		if entry.Database == databaseMemory {
+			memoryRows[entry.Table] = entry
+		}
+	}
+	if len(memoryRows) != 2 {
+		t.Fatalf("memory.db rows = %+v, want 2", memoryRows)
+	}
+	for _, name := range []string{"memory_entries", "memory_fts"} {
+		row, ok := memoryRows[name]
+		if !ok || row.Class != storageClassRedesign || row.Owner != "internal/platform/memorystore" ||
+			row.Reason != "Go-only derived index; files stay canonical (D-271-3)" ||
+			row.Source != "" || row.TargetPhase != "" || row.Step != 0 {
+			t.Fatalf("memory.db row %s = %+v", name, row)
+		}
+	}
+	bad := tables
+	bad.Entries = append(append([]storageTableEntry{}, tables.Entries...), storageTableEntry{
+		Database: databaseMemory, Table: "memory_other", Class: storageClassRedesign,
+		Owner: "internal/platform/memorystore", Reason: "unknown",
+	})
+	problems := validateStorageTables(bad, schemaPath, phasesPath)
+	if !strings.Contains(strings.Join(problems, "\n"), "unknown memory.db table memory_other") {
+		t.Fatalf("unknown memory table problems = %v", problems)
+	}
+}

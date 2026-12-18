@@ -352,6 +352,48 @@ The records hold no authored value, no environment value and no host path. The f
 category is the single schema issue code when there is one, a `read_` prefix plus the read
 category, `invalid_config` for several issues, `canceled`, `deadline_exceeded` or `unknown`.
 
+## Cost report
+
+`exactl cost report` prints one table row per `llm.usage` journal row and reads the
+trace's `provider.call.settled` rows for the paid outcome. The report resolves the
+workspace root from the startup file and reads `<workspace>/<paths.runtime>/journal.db`
+through the read-only journal query store. Use `--config <path>` to select the startup
+file.
+
+```sh
+exactl cost report
+exactl cost report --trace trace-1 --portal demo --model mock-1 --since 2026-01-01
+exactl cost report --group-by model
+```
+
+The options are `--trace <id>`, `--portal <alias>`, `--since <date>`, `--model <model>`
+and `--group-by model|portal|service`. The report joins usage rows and settlement rows by
+trace and provider service. The portal is the trace's `request.portal.bound` alias. The
+service is the provider actor of the rows. `llm.usage.cost_usd` is the authoritative
+cost: a nil cost or an `unknown` settled outcome reports `unknown`, a `released` outcome
+reports zero, and a missing provider, model or portal reports `unknown`, never zero.
+
+The record table columns are Timestamp, Trace, Portal, Provider/Model, Service,
+Tokens (P/C/T), Cache (Read/Create), Cost (USD) and Source. Cost values print with six
+decimals, such as `$0.012000`, or `unknown`. Source is `estimate` for a priced usage row,
+`released` for a released settlement and `unknown` for an unpriced row. The total lines
+show `Total Cost:`, `Total Tokens:` and, when cache tokens exist, `Total Cache Tokens:`.
+An unknown total prints `unknown (known subtotal $...)`.
+
+`--group-by model|portal|service` prints Group, Calls, Prompt, Completion, Cache Read,
+Cache Create, Cost (USD), Unpriced and Share by source. A group with an unpriced call
+reports `unknown` cost and counts that call in Unpriced. Share by source lists each cost
+source share in percent with one decimal place.
+
+Example record report:
+
+```text
+Timestamp                 Trace    Portal  Provider/Model  Service  Tokens (P/C/T)  Cache (Read/Create)  Cost (USD)  Source
+2026-01-01T00:00:00.000Z  trace-1  demo    mock/mock-1     mock     1000/500/1500   -/-                  $0.012000   estimate
+Total Cost:    $0.012000
+Total Tokens:  1500 (Prompt: 1000, Completion: 500)
+```
+
 ## Scoped TOML writes
 
 `l1.EnsureConfigFile` writes the bootstrap file only when the file is absent. An existing
