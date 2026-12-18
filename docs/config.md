@@ -271,6 +271,18 @@ fails the load with its registry category. The config generation covers the TOML
 the sorted applied override lines. A missing `config.db` means no overrides, and no watcher
 reads the database.
 
+Override command examples:
+
+```sh
+exactl config set guardrail.screen_timeout_ms 2500
+exactl config history guardrail.screen_timeout_ms
+exactl config lock add guardrail.screen_timeout_ms --reason managed
+exactl config lock remove guardrail.screen_timeout_ms
+exactl config rollback guardrail.screen_timeout_ms 1
+exactl config block add "ai.*" --reason managed
+exactl config block remove "ai.*"
+```
+
 `--expected-head <id>` compares the key's latest history ID inside the write transaction
 and refuses a mismatch with `config store error: config_head_moved`. `--dry-run` runs the
 same validation and writes no store row, journal row or reload. A committed write appends a
@@ -307,7 +319,8 @@ failed recovery leaves the existing rows unchanged. An unreadable database repor
 `config store error: recovery_refused` and keeps its bytes.
 
 Only `leaf.ActorTypeUser` may run a config write at the writer boundary. Every other
-actor, including `leaf.ActorTypeMcpClient`, gives `config store error: actor_refused`.
+`leaf.ActorType` (`leaf.ActorTypeService`, `leaf.ActorTypeMcpClient`, `leaf.ActorTypeSystem`
+and `leaf.ActorTypeAgent`) gives `config store error: actor_refused`.
 
 `config lock add <key> [--reason <text>]` stores or refreshes a key lock in
 `config_locked_keys` with `locked_by` `cli`. `config lock remove <key>` deletes the lock,

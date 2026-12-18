@@ -77,6 +77,16 @@ map `source` `execution`, `agent`, `learned` or `llm` to `run` and `user` to `op
 other sources map to `import`. A legacy entry without trace metadata records
 `memory:<entry-id>` as its trace. A missing or unknown trust label stores as `untrusted`.
 
+The trust labels are:
+
+| Trust | Meaning |
+| --- | --- |
+| `operator` | The entry comes from an operator source. |
+| `operator-verified` | An operator reviewed or verified the entry. |
+| `run-derived` | The entry comes from execution memory and is excluded from planning search. |
+| `imported` | The entry comes from an import. |
+| `untrusted` | The entry has no trust metadata or an unknown trust label. |
+
 Entries with trust `run-derived` or `imported` expire after 90 days from `created_at`
 unless they carry an explicit `expires_at` or a verified trust label. Expired entries are
 excluded from ranking and snippets.
