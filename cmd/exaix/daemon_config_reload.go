@@ -13,6 +13,7 @@ import (
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/platform"
+	"github.com/dostark/exaix-go/internal/platform/configstore"
 	"github.com/dostark/exaix-go/internal/platform/daemonhost"
 )
 
@@ -51,7 +52,7 @@ func loadDaemonStartupConfigAtPath(
 }
 
 func openReloadablePlanningConfig(
-	startup l1.StartupConfig, configPath string, store daemon.Journal, logger *slog.Logger,
+	startup l1.StartupConfig, configPath, root string, store daemon.Journal, logger *slog.Logger,
 ) *daemon.ReloadablePlanningConfig {
 	return daemon.NewReloadablePlanningConfig(
 		startup,
@@ -62,9 +63,55 @@ func openReloadablePlanningConfig(
 			if traceErr != nil {
 				return l1.StartupConfig{}, traceErr
 			}
-			return loadDaemonStartupConfigAtPath(reloadCtx, configPath, startup.Source, traceID, logger)
+			return loadDaemonStartupConfigWithOverrides(
+				reloadCtx, configPath, startup.Source, traceID, root, logger,
+			)
 		},
 		store, time.Now, newUUIDv4, logger,
+	)
+}
+
+// readConfigOverrides returns the effective config.db overrides, or none when the store is absent.
+// An unsafe config.db path is ignored here; the daemon validates its runtime directory separately.
+func readConfigOverrides(ctx context.Context, root string) ([]l1.ConfigOverride, error) {
+	store, err := configstore.OpenRead(ctx, root)
+	if err != nil {
+		switch configstore.KindOf(err) {
+		case configstore.NotFound, configstore.Symlink, configstore.NotRegular:
+			return nil, nil
+		default:
+			return nil, err
+		}
+	}
+	defer func() { _ = store.Close() }()
+	rows, err := store.Overrides(ctx)
+	if err != nil {
+		return nil, err
+	}
+	overrides := make([]l1.ConfigOverride, 0, len(rows))
+	for _, row := range rows {
+		overrides = append(overrides, l1.ConfigOverride{Key: row.Key, Value: row.Value})
+	}
+	return overrides, nil
+}
+
+// loadDaemonStartupConfigWithOverrides loads the startup file and overlays the config.db overrides.
+func loadDaemonStartupConfigWithOverrides(
+	ctx context.Context, path string, source l1.ConfigSourceCategory, traceID, root string, logger *slog.Logger,
+) (l1.StartupConfig, error) {
+	overrides, err := readConfigOverrides(ctx, root)
+	if err != nil {
+		return l1.StartupConfig{}, err
+	}
+	configDir := filepath.Dir(path)
+	reader, err := platform.OpenConfigFileSource(configDir)
+	if err != nil {
+		return l1.StartupConfig{}, err
+	}
+	defer func() { _ = reader.Close() }()
+	return l1.LoadStartupConfigWithOverrides(
+		ctx, reader, filepath.Base(path), source, traceID, l1.SlogConfigLifecycle{Logger: logger},
+		l1.NewAdminConfigRegistry(), overrides,
 	)
 }
 

@@ -136,6 +136,38 @@ func DecodeConfig(raw []byte, limits Limits) (Config, error) {
 	return decodeConfigValue(val, nil)
 }
 
+// DecodeConfigValue decodes a normalized configuration value under limits.
+func DecodeConfigValue(value Value, limits Limits) (Config, error) {
+	resolved := resolveLimits(limits)
+	if err := checkConfigValueLimits(value, 0, resolved); err != nil {
+		return Config{}, err
+	}
+	return decodeConfigValue(value, nil)
+}
+
+func checkConfigValueLimits(value Value, depth int, limits Limits) error {
+	if err := checkDepthLimit(depth, limits.MaxNestingDepth); err != nil {
+		return err
+	}
+	if len(value.Fields) > limits.MaxCollectionEntries {
+		return collectionLimitError(objectCollection, limits.MaxCollectionEntries)
+	}
+	if len(value.Items) > limits.MaxCollectionEntries {
+		return collectionLimitError(listCollection, limits.MaxCollectionEntries)
+	}
+	for _, child := range value.Fields {
+		if err := checkConfigValueLimits(child, depth+1, limits); err != nil {
+			return err
+		}
+	}
+	for _, child := range value.Items {
+		if err := checkConfigValueLimits(child, depth+1, limits); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func configKnownKeys() []string {
 	return []string{
 		keyTools, keyOtelExport, keyVerification, keySecuritySection, keySystem, keyPaths,

@@ -197,8 +197,26 @@ func writeConfigOverride(t *testing.T, root, key, value string) {
 		swap_class TEXT NOT NULL DEFAULT 'hot',
 		created_at TEXT NOT NULL DEFAULT (datetime('now'))
 	)`
-	if _, err = db.ExecContext(t.Context(), ddl); err != nil {
-		t.Fatal(err)
+	for _, statement := range []string{
+		ddl,
+		`CREATE TABLE config_mcp_blocklist (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			agent_role TEXT,
+			key_pattern TEXT NOT NULL,
+			created_at TEXT NOT NULL DEFAULT (datetime('now')),
+			reason TEXT,
+			UNIQUE (agent_role, key_pattern)
+		)`,
+		`CREATE TABLE config_locked_keys (
+			key TEXT PRIMARY KEY,
+			locked_at TEXT NOT NULL DEFAULT (datetime('now')),
+			locked_by TEXT NOT NULL,
+			reason TEXT
+		)`,
+	} {
+		if _, err = db.ExecContext(t.Context(), statement); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err = db.ExecContext(t.Context(),
 		"INSERT INTO config_overrides(key, value, source, swap_class) VALUES (?, ?, 'cli', 'hot')",

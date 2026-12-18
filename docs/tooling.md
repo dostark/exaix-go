@@ -401,6 +401,34 @@ ID  Value               Source  Created
 ```
 
 
+### Configuration set and unset
+
+Write one override to `<root>/.exa/config.db`. The workspace root comes from the selected
+startup file. Use `--config` to choose the startup file.
+
+```sh
+exactl config set guardrail.screen_timeout_ms 2500 --config settings/exa.config.toml
+exactl config set planning.tools_enabled true --config settings/exa.config.toml -o json
+exactl config unset guardrail.screen_timeout_ms --config settings/exa.config.toml
+```
+
+The value is parsed as JSON first, then as a number, then as `true` or `false`, and
+otherwise as text. Both commands validate the value against `l1.NewAdminConfigRegistry`
+inside one transaction. A stored override takes precedence over the startup file. The
+daemon applies the override after `config reload`; `config set` and `config unset` ask a
+running daemon to reload after the commit. An absent daemon leaves the write committed.
+
+`--expected-head <id>` refuses a stale write with `config store error: config_head_moved`.
+`--dry-run` runs the same validation and writes no row, journal row or reload. A committed
+write appends a `config.updated` journal row with the key, source, swap class and history
+ID, but no value. JSON output carries the key, action and status.
+
+Only an operator actor may write. An unknown key exits 3 with `config key not found`. An
+invalid value exits 1 with `config value error: <category>`. A refused actor gives
+`config store error: actor_refused`; a stale head gives
+`config store error: config_head_moved`; the debounce and hard limit give
+`config store error: rate_limited`. Malformed arguments exit 2.
+
 ### Configuration refusals
 
 The commands write one diagnostic line to stderr and leave stdout empty.

@@ -157,6 +157,9 @@ func ConfigFailureCategory(err error) string {
 		}
 		return configCategoryInvalid
 	}
+	if invalid, ok := errors.AsType[*ConfigValueError](err); ok {
+		return invalid.Category
+	}
 	var kinded interface{ ReadKind() string }
 	if errors.As(err, &kinded) {
 		return configCategoryReadPrefix + kinded.ReadKind()

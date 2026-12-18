@@ -261,6 +261,30 @@ key. `config history` shows the raw rows newest first, including unset rows and 
 fail the get command's numeric rules. It defaults to 50 rows and accepts a limit from 1 to
 1000.
 
+`config set <key> <value>` and `config unset <key>` write overrides to
+`<root>/.exa/config.db`. Both require an operator actor. Each write validates the value
+against the registry inside one transaction and appends one `config_overrides` row. A
+stored override takes precedence over the startup file for its key. The startup loaders
+and `config reload` read the latest row per key, skip keys without a registry definition
+and overlay the remaining values at their dotted key paths. An invalid registered value
+fails the load with its registry category. The config generation covers the TOML bytes and
+the sorted applied override lines. A missing `config.db` means no overrides, and no watcher
+reads the database.
+
+`--expected-head <id>` compares the key's latest history ID inside the write transaction
+and refuses a mismatch with `config store error: config_head_moved`. `--dry-run` runs the
+same validation and writes no store row, journal row or reload. A committed write appends a
+`config.updated` journal row with the key, source, swap class and history ID, but no value.
+After the commit the command asks a running daemon to reload through
+`daemonhost.Client.ConfigReload`. An absent daemon leaves the write committed.
+
+The writer enforces the kept limits: 10 CLI writes inside 5 seconds give `rate_limited`,
+the override table accepts up to 1,000,000 rows and logs a warning at 100,000 rows. An
+unset row is exempt from the row limit so an operator can recover a full store. Only
+`leaf.ActorTypeUser` may write; every other actor gives `config store error: actor_refused`.
+An unknown key gives `config key not found`, an invalid value gives
+`config value error: <category>`, and a malformed command line exits 2.
+
 The commands open an existing database read-only and require the UTF-8 configuration
 schema. They check the filesystem entry types, row field types, and the 16 MiB per-query
 text limit before rendering a result. The byte limit includes text after an embedded NUL.

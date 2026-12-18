@@ -41,6 +41,8 @@ const (
 		"       " + configReloadSyntax + "\n" +
 		"       " + configGetSyntax + "\n" +
 		"       " + configHistorySyntax + "\n" +
+		"       " + configSetSyntax + "\n" +
+		"       " + configUnsetSyntax + "\n" +
 		"       exactl factory fold <snapshot.json>\n" +
 		"       exactl log verify --db <path>\n" +
 		"       " + logListUsage + "\n" +
@@ -109,7 +111,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 // runController dispatches the exactl arguments and returns the exit status.
 //
-//nolint:gocyclo // The controller dispatch checks each command once in fixed order.
+//nolint:gocyclo,gocognit // The controller dispatch checks each command once in fixed order.
 func runController(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		return runRole(sdk.RoleExactl, stderr)
@@ -134,6 +136,12 @@ func runController(args []string, stdout, stderr io.Writer) int {
 	}
 	if isConfigQuery(args, configHistoryWord) {
 		return runConfigHistory(args[len(configQueryWords(configHistoryWord)):], stdout, stderr)
+	}
+	if isConfigWrite(args, configSetWord) {
+		return runConfigSet(args[len(configQueryWords(configSetWord)):], stdout, stderr)
+	}
+	if isConfigWrite(args, configUnsetWord) {
+		return runConfigUnset(args[len(configQueryWords(configUnsetWord)):], stdout, stderr)
 	}
 	if isConfigFileCheck(args) {
 		return runConfigFileCheck(args[len(configFileCheckWords()):], stdout, stderr)

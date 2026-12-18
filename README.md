@@ -36,8 +36,9 @@ modified at build time. Both options write to standard output and exit with stat
 - `exactl portal activate|deactivate|grant issue|grant revoke|read` manages configured portals and reads one granted regular file through the running daemon. The [portal broker guide](docs/portal-broker.md) lists the commands, limits and refusal reasons.
 - `exactl config check-file <path>` checks one configuration file.
 - `exactl config get <key>` prints the effective value of any registered setting.
+- `exactl config set <key> <value>` and `exactl config unset <key>` write one override to `<root>/.exa/config.db` and ask a running daemon to reload. A stored override takes precedence over the startup file.
 - `exactl config history guardrail.screen_timeout_ms` shows recent stored overrides.
-  See [configuration tooling](docs/tooling.md#configuration-get) for flags and refusal categories.
+  See [configuration tooling](docs/tooling.md#configuration-get) and [configuration](docs/config.md#durable-overrides) for flags, precedence and refusal categories.
 - `exactl factory fold <snapshot.json>` prints the run state and the open reachability keys of one exported snapshot. It reads one file, opens no journal database and writes nothing. [Tooling](docs/tooling.md#factory-snapshot-fold) lists the input shape, limits and status codes.
 - `exactl log list --db <path>` lists the newest 50 rows from an existing journal. [Tooling](docs/tooling.md#journal-list) describes table and JSON output.
 - `exactl log wait --db <path> --event <name>` waits for a committed event. [Tooling](docs/tooling.md#journal-wait) describes the cursors and exit statuses.

@@ -145,7 +145,7 @@ func runDaemonOwned(
 	}
 	defer func() { _ = portal.Close() }()
 
-	configSource := openReloadablePlanningConfig(startup, configPath, store, logger)
+	configSource := openReloadablePlanningConfig(startup, configPath, root, store, logger)
 	provider, err := openDaemonProviderWithSource(
 		startup, root, ownerUID, store, logger, time.Now, configSource, egress.SenderOptions{},
 	)
@@ -365,7 +365,14 @@ func loadDaemonStartupConfigPaths(
 	if err != nil {
 		return l1.StartupConfig{}, "", "", err
 	}
-	return startup, filepath.Dir(path), path, nil
+	configDir = filepath.Dir(path)
+	if root, rootErr := platform.ResolveWorkspaceRoot(configDir, startup.Config.System.Root); rootErr == nil {
+		startup, err = loadDaemonStartupConfigWithOverrides(ctx, path, source, traceID, root, logger)
+		if err != nil {
+			return l1.StartupConfig{}, "", "", err
+		}
+	}
+	return startup, configDir, path, nil
 }
 
 func daemonHostReason(err error) string {

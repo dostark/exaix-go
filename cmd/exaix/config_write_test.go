@@ -1,0 +1,149 @@
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+type configJournalRow struct {
+	ActionType string
+	Target     string
+	Payload    string
+}
+
+func configJournalRows(t *testing.T, root string) []configJournalRow {
+	t.Helper()
+	path := filepath.Join(root, ".exa", "journal.db")
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	rows, err := db.QueryContext(t.Context(),
+		"SELECT action_type, COALESCE(target, ''), payload FROM activity "+
+			"WHERE action_type = ? ORDER BY rowid", configUpdatedAction)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	result := make([]configJournalRow, 0)
+	for rows.Next() {
+		var row configJournalRow
+		if err = rows.Scan(&row.ActionType, &row.Target, &row.Payload); err != nil {
+			t.Fatal(err)
+		}
+		result = append(result, row)
+	}
+	if err = rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func TestConfigSecretNotJournaled(t *testing.T) {
+	t.Parallel()
+	binary := buildBinary(t)
+	dir := t.TempDir()
+	root := t.TempDir()
+	explicit := filepath.Join(dir, "exa.toml")
+	writeStartup(t, explicit, root)
+	const secret = "super-secret-token-value"
+	got := runConfigAt(t, binary, dir, explicit, "set", "system.active_profile", secret)
+	expectConfigResult(t, got, result{})
+	if strings.Contains(got.stdout+got.stderr, secret) {
+		t.Fatalf("command output leaked the secret: %+v", got)
+	}
+	rows := configJournalRows(t, root)
+	if len(rows) != 1 {
+		t.Fatalf("config.updated rows = %+v, want one", rows)
+	}
+	if rows[0].Target != "system.active_profile" {
+		t.Fatalf("journal target = %q", rows[0].Target)
+	}
+	if strings.Contains(rows[0].Payload, secret) {
+		t.Fatalf("journal payload leaked the secret: %s", rows[0].Payload)
+	}
+	var payload struct {
+		Key       string `json:"key"`
+		Source    string `json:"source"`
+		SwapClass string `json:"swap_class"`
+		HistoryID int64  `json:"history_id"`
+	}
+	if err := json.Unmarshal([]byte(rows[0].Payload), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Key != "system.active_profile" || payload.Source != "cli" ||
+		payload.SwapClass != "restart" || payload.HistoryID != 1 {
+		t.Fatalf("journal payload = %+v", payload)
+	}
+	// JSON output carries the mutation row.
+	got = runConfigAt(t, binary, dir, explicit, "set", "system.active_profile", "other", "-o", "json")
+	expectConfigResult(t, got, result{
+		stdout: "{\n  \"id\": \"system.active_profile\",\n  \"action\": \"set\",\n  \"status\": \"set\"\n}\n",
+	})
+	// An invalid value is refused with the registry category.
+	got = runConfigAt(t, binary, dir, explicit, "set", "guardrail.screen_timeout_ms", "5")
+	expectConfigResult(t, got, result{code: wantInvalid, stderr: "config value error: out_of_range\n"})
+	// A stale expected head is refused.
+	got = runConfigAt(t, binary, dir, explicit, "set", "system.active_profile", "stale", "--expected-head", "0")
+	expectConfigResult(t, got, result{code: wantInvalid, stderr: "config store error: config_head_moved\n"})
+	// A dry run writes no row and no journal row.
+	before := len(configJournalRows(t, root))
+	got = runConfigAt(t, binary, dir, explicit, "set", "guardrail.screen_timeout_ms", "2500", "--dry-run")
+	expectConfigResult(t, got, result{})
+	if after := len(configJournalRows(t, root)); after != before {
+		t.Fatalf("dry run journal rows = %d, want %d", after, before)
+	}
+	got = runConfigAt(t, binary, dir, explicit, "get", "guardrail.screen_timeout_ms")
+	expectConfigResult(t, got, result{stdout: "10000\n"})
+}
+
+func TestUnsetWritesNullRow(t *testing.T) {
+	t.Parallel()
+	binary := buildBinary(t)
+	dir := t.TempDir()
+	root := t.TempDir()
+	explicit := filepath.Join(dir, "exa.toml")
+	writeStartup(t, explicit, root)
+	expectConfigResult(t, runConfigAt(t, binary, dir, explicit, "set", "guardrail.screen_timeout_ms", "2500"), result{})
+	expectConfigResult(t, runConfigAt(t, binary, dir, explicit, "unset", "guardrail.screen_timeout_ms"), result{})
+	history := runConfigAt(t, binary, dir, explicit, "history", "guardrail.screen_timeout_ms", "-o", "json")
+	if history.code != wantOK {
+		t.Fatalf("history = %+v", history)
+	}
+	var rows []struct {
+		ID        int64   `json:"id"`
+		Value     *string `json:"value"`
+		Source    string  `json:"source"`
+		SwapClass string  `json:"swap_class"`
+	}
+	if err := json.Unmarshal([]byte(history.stdout), &rows); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || rows[0].Value != nil || rows[0].Source != "cli" || rows[0].SwapClass != "hot" {
+		t.Fatalf("history rows = %+v", rows)
+	}
+	if rows[1].Value == nil || *rows[1].Value != "2500" || rows[1].SwapClass != "restart" {
+		t.Fatalf("history first row = %+v", rows[1])
+	}
+	expectConfigResult(t, runConfigAt(t, binary, dir, explicit, "get", "guardrail.screen_timeout_ms"),
+		result{stdout: "10000\n"})
+	journal := configJournalRows(t, root)
+	if len(journal) != 2 || !strings.Contains(journal[1].Payload, `"history_id":2`) {
+		t.Fatalf("config.updated rows = %+v", journal)
+	}
+	// A dry-run unset writes nothing.
+	expectConfigResult(t,
+		runConfigAt(t, binary, dir, explicit, "unset", "guardrail.screen_timeout_ms", "--dry-run"), result{})
+	got := runConfigAt(t, binary, dir, explicit, "history", "guardrail.screen_timeout_ms", "-o", "json")
+	if got.stdout != history.stdout {
+		t.Fatalf("dry-run unset changed history: %s", got.stdout)
+	}
+}
