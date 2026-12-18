@@ -1,4 +1,0 @@
-{
-  "description": "A local variable named ?print is one Dafny identifier. The tokenizer splits the leading question mark from the identifier and token scan rejects the identifier print.",
-  "want": []
-}

@@ -1,4 +1,0 @@
-{
-  "description": "An extra compiled constant in the refinement has no locked contract.",
-  "want": ["structure"]
-}

@@ -1,7 +1,0 @@
-{
-  "description": "StepPre is a function that returns bool, not a predicate. The precondition of each method is a predicate named <Method>Pre.",
-  "want": [
-    "witness",
-    "lock"
-  ]
-}

@@ -1,6 +1,0 @@
-{
-  "description": "The abstract module refines an abstract helper module in an unlocked file whose bodyless lemma proves false, so the witness proves a false precondition. The model and the abstract module refine no module.",
-  "want": [
-    "structure"
-  ]
-}

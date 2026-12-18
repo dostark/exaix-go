@@ -1,4 +1,0 @@
-{
-  "description": "The requires clause is one parenthesized call of StepPre.",
-  "want": ["lock"]
-}

@@ -1,4 +1,0 @@
-{
-  "description": "A verbatim string in the include directive.",
-  "want": ["lock"]
-}

@@ -1,9 +1,0 @@
-{
-  "description": "A bodyless witness is an axiom in contracts mode: no verification row.",
-  "want": [
-    "abstract-body",
-    "witness",
-    "witness-proof",
-    "lock"
-  ]
-}

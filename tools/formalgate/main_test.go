@@ -1065,3 +1065,47 @@ func TestInterruptedInstallCleansStagingAndFailsClosed(t *testing.T) {
 		}
 	})
 }
+
+// TestRepositoryHasNoInlineFormalGateAssets verifies that the cutover removed
+// all inline plugin and fixture assets from the wrapper directory.
+//
+//nolint:gocognit // The cutover test checks directories, forbidden files, and expected wrapper files.
+func TestRepositoryHasNoInlineFormalGateAssets(t *testing.T) {
+	root, err := repoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, lockDir)
+	required := []string{
+		"archive.go", "cache.go", "commands.go", "lock.go", lockFileName,
+		"main.go", "main_test.go", "profile.go", profileFileName,
+	}
+	err = filepath.WalkDir(dir, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			if path != dir {
+				t.Errorf("unexpected inline asset directory %s", path)
+			}
+			return nil
+		}
+		name := entry.Name()
+		if strings.HasSuffix(name, ".csproj") || name == "Facts.cs" ||
+			name == "plugin" || name == "testdata" {
+			t.Errorf("inline formal gate asset remains: %s", path)
+		}
+		if !slices.Contains(required, name) {
+			t.Errorf("unexpected file in wrapper directory: %s", path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range required {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Errorf("missing wrapper file %s: %v", name, err)
+		}
+	}
+}

@@ -1,7 +1,0 @@
-{
-  "description": "A helper file includes a file outside the dafny folder that holds an axiom. dafny audit does not report it. The included file also stands beside the dafny folder of a component with no refining module.",
-  "want": [
-    "include",
-    "generated"
-  ]
-}

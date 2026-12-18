@@ -1,1 +1,0 @@
-{"description":"A witness over int cannot inhabit the empty subset type T of a non-generic method.","want":["lock","witness"]}

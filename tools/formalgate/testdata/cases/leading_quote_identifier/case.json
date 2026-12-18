@@ -1,4 +1,0 @@
-{
-  "description": "A local variable named 'by is one Dafny identifier. The tokenizer splits the leading apostrophe from the identifier and the word check rejects the keyword by.",
-  "want": []
-}

@@ -1,6 +1,0 @@
-{
-  "description": "A datatype member block with a constant that has no value. The form is outside the allowed subset.",
-  "want": [
-    "allow"
-  ]
-}

@@ -1,6 +1,0 @@
-{
-  "description": "An export set with reveals and provides clauses in the abstract module. The form is outside the allowed subset.",
-  "want": [
-    "allow"
-  ]
-}

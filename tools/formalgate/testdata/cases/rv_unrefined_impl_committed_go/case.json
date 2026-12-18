@@ -1,6 +1,0 @@
-{
-  "description": "A module RunLifecycleImpl refines nothing, and hand-written Go stands beside the dafny folder. Without the refinement no translation would be compared with the Go.",
-  "want": [
-    "structure"
-  ]
-}

@@ -1,6 +1,0 @@
-{
-  "description": "A newtype with a witness and a member block holds a method and its witness lemma. The form is outside the allowed subset.",
-  "want": [
-    "allow"
-  ]
-}

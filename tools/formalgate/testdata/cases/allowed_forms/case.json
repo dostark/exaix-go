@@ -1,4 +1,0 @@
-{
-  "description": "Allowed subset features: ghost const, generic types and functions, subset witness, set and map displays, match and lambda in clauses and bodies, clauses, attributes on params and returns, and decreases.",
-  "want": []
-}

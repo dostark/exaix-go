@@ -1,4 +1,0 @@
-{
-  "description": "An extra top-level Go file beside the dafny folder is not compared with the fresh translation.",
-  "want": ["generated"]
-}

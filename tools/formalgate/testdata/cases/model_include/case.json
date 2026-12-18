@@ -1,7 +1,0 @@
-{
-  "description": "The model copy includes a helper file.",
-  "want": [
-    "include",
-    "lock"
-  ]
-}

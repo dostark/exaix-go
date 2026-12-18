@@ -1,6 +1,0 @@
-{
-  "description": "A lemma with a body has an ensures clause ending in a generic type cast. The parser does not treat a brace after the closing angle bracket as the body and reports the lemma bodyless.",
-  "want": [
-    "lock"
-  ]
-}

@@ -1,6 +1,0 @@
-{
-  "description": "A lambda in a method body has a reads clause. The word check reads bodies too. The form is outside the allowed subset.",
-  "want": [
-    "allow"
-  ]
-}

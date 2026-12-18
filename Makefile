@@ -83,7 +83,8 @@ VULN_DB ?= https://vuln.go.dev
 # DAFNY is the pinned Dafny 4.11.0 binary that make formalgate and make verify run.
 DAFNY ?=
 VERIFY_TOOLS_DIR := $(CURDIR)/.build/bin
-VERIFY_RESOURCE_LIMIT ?= 2000000
+# Contradictory-assumption checking needs headroom on the largest verified component.
+VERIFY_RESOURCE_LIMIT ?= 4000000
 # CHECK_STAMP holds the key of the last tree that passed check. The key covers the index tree,
 # the Go version and the untracked files, so any change to them runs check again.
 CHECK_STAMP := $(shell git rev-parse --path-format=absolute --git-path exaix-check-pass 2>/dev/null)

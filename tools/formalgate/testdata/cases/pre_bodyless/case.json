@@ -1,9 +1,0 @@
-{
-  "description": "A bodyless precondition predicate makes the witness unprovable.",
-  "want": [
-    "abstract-body",
-    "lock",
-    "verify",
-    "witness-proof"
-  ]
-}
