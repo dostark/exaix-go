@@ -496,8 +496,7 @@ a missing activity table or an invalid selected or hidden field gives `not_journ
 table definition, a separate unique index or an activity trigger gives `schema_refused`.
 Contention gives `busy`. A hot rollback journal or a directory that cannot supply the
 required side files gives `open_failed`. A result above the list byte budget gives
-`result_too_large`. To recover a hot rollback journal, run
-[`log verify`](#journal-verify), which also appends its verification outcome.
+`result_too_large`. A hot rollback journal is refused without recovery by the journal commands.
 
 ## Journal wait
 
@@ -564,8 +563,9 @@ and forced termination carry no exit-status guarantee.
 
 ## Journal verify
 
-`exactl log verify --db <path>` verifies one journal file and appends the outcome. The path can be
-relative or absolute, and `--db=<path>` is accepted.
+`exactl log verify --db <path> [--checkpoint <file>]` verifies one journal file read-only and
+offline. The path can be relative or absolute, and `--db=<path>` and `--checkpoint=<file>` are
+accepted. Each option may appear once; an empty value or another argument is a usage error.
 
 ```text
 $ exactl log verify --db .exa/journal.db
@@ -573,61 +573,76 @@ OK: true
 Rows checked: 8
 Unverifiable prefix: 2
 First broken row: -
+checkpoints: 0
+pin: none
 ```
 
 The command works in this order:
 
-1. `journalstore.Open` refuses a missing file, a symlink and a non-regular file. It resolves the
-   absolute path first, so the path it validates is the path it opens. It checks the journal on a
-   connection that cannot write, so a refused file keeps its bytes. A file with no write-ahead log and no
-   rollback journal gets no side file. A refused write-ahead file without a `-shm` file can gain one.
-   A rollback journal that a crashed writer left is rolled back first, on a connection that sets no journal
-   mode. This writes the file, also when the check then refuses it.
-2. It then opens the journal and sets write-ahead logging. This setting stays in the file.
-3. It reads the chain with `CAST(timestamp AS TEXT)` and verifies it with `l1.VerifyJournalChain`.
-4. It appends `journal.integrity.verified` or `journal.integrity.failed` in one `BEGIN IMMEDIATE` transaction
-   linked to the head. For an intact chain the command prints the report only after that commit.
+1. `journalstore.OpenQuery` refuses a missing file, a symlink, a non-regular file, a foreign database
+   or a schema mismatch on a read-only connection with `mode=ro`, `query_only(1)` and
+   `trusted_schema(0)`. It does not create, convert or recover the journal. A hot rollback journal is
+   refused as `open_failed` without changing any file. SQLite may create or use `-wal` and `-shm`
+   query side files as documented; the main journal bytes and row count stay unchanged.
+2. It reads the chain with `CAST(timestamp AS TEXT)` through `QueryStore.ChainRows` and verifies it
+   with `l1.VerifyJournalChain`. It never appends a row and never sets write-ahead logging.
+3. It counts `journal.checkpoint` rows and verifies each in rowid order: it decodes the payload
+   strictly, calls `l0.VerifyCheckpoint`, finds the earlier covered row with the same
+   `covered_row_id`, `covered_head` and SQLite sequence (`seq`), and requires one key ID and public
+   key across all checkpoints. A bad signature, key identity inside a checkpoint, covered row or
+   covered head fails `checkpoint_signature_invalid`; a second key ID fails `checkpoint_key_changed`.
+4. With `--checkpoint <file>`, after the chain and checkpoints verify, it reads the pin JSON
+   `{row_id, head, key_id, public_key, seq}` and requires a matching `journal.checkpoint` row with
+   the same covered head, key ID, public key and covered sequence. A missing row fails
+   `checkpoint_pin_missing`; any differing field or an unreadable or malformed pin fails
+   `checkpoint_pin_mismatch`. Only a successful pin check reports `pin: verified`; otherwise the
+   line is `pin: none`.
+
+The first four report lines describe the hash chain. `OK` is true only when the chain, every
+checkpoint and the optional pin verify. `checkpoints` is the number of checkpoint rows in the
+journal. A checkpoint or pin failure keeps the chain counts and prints `First broken row: -`, the
+row count and the `checkpoints` total.
 
 An `activity` table is accepted only when its definition equals the pinned one, apart from letter case, spacing
 and comments. A unique index other than the primary key, or a trigger on the table in any letter case, is
 refused. A row is acknowledged only after the store reads its hash links back.
 
-A report or error line shows the broken row ID as it is, unless the ID holds a character that cannot be printed
+A report or failure line shows a row ID as it is, unless the ID holds a character that cannot be printed
 or invalid UTF-8. Such an ID is printed as a quoted ASCII string. For a row with a NULL ID the report shows `-`
-and the failure line shows `null`.
-
-In the outcome payload each maximal invalid UTF-8 sequence of a stored value becomes one U+FFFD. The chain hash
-covers the stored bytes as they are.
+and a broken-chain failure line shows `null`.
 
 | Exit status | Meaning | Output |
 | --- | --- | --- |
-| 0 | The chain verifies. | The four report lines on standard output. |
-| 1 | The store refuses the file, or the append fails for an intact chain. | One `journal store error: <kind>` line on standard error; no report. |
+| 0 | The chain, every checkpoint and the optional pin verify. | Six report lines on standard output. |
+| 1 | The store refuses the file or a read fails. | One `journal store error: <kind>` line on standard error; no report. |
 | 2 | The command line is malformed. | A usage message on standard error. |
-| 6 | The chain is broken. | The report on standard output and `Journal integrity FAILED at row <id>` on standard error. |
+| 6 | The chain, a checkpoint or the pin fails. | Six report lines on standard output and one failure line on standard error. |
 
-A broken chain is always reported. When its outcome cannot be appended, for example because the last row hash
-is not a lowercase SHA-256, the command prints the report, writes the `journal store error: <kind>` line before
-the failure line, appends no row and exits 6.
+A broken chain reports `Journal integrity FAILED at row <id>`. A checkpoint failure reports
+`Journal integrity FAILED at row <checkpoint-row-id>: <reason>` with `checkpoint_signature_invalid`
+or `checkpoint_key_changed`. A pin field mismatch with a matching row reports
+`Journal integrity FAILED at row <row-id>: checkpoint_pin_mismatch`; a missing or unreadable pin
+reports `Journal integrity FAILED: <reason>` with `checkpoint_pin_missing` or
+`checkpoint_pin_mismatch`.
 
 | Store error kind | Meaning |
 | --- | --- |
 | `not_found`, `not_regular`, `symlink` | The path is missing, is no regular file, or is a symbolic link. |
 | `unsafe_mode` | The journal mode is `off`, `memory` or unknown. |
-| `open_failed` | The file cannot be opened, or a crashed journal cannot be rolled back, for example because the file or its directory is read-only. |
+| `open_failed` | The file cannot be opened, cannot be read, or is a hot rollback journal. No recovery is attempted. |
 | `not_journal` | The file is no database, or `activity` is missing or is not a table. |
 | `schema_refused` | The definition, an index or a trigger differs from the accepted table. |
 | `busy` | Another connection holds the lock, or the operation timed out. |
-| `write_failed` | An append or its read-back failed. |
+| `write_failed` | An append or its read-back failed on a writable store command. |
 
 `Error()` returns the kind only: never a driver message or a host path. A canceled context returns the context
 error. An acknowledgment means a committed transaction under `synchronous = FULL`.
 
 ### Store records
 
-The store writes `log/slog` records to `journalstore.Options.Logger`. A nil logger discards them. The
-`log verify` command discards them, so its standard error holds the one line above. No record holds payload
-content.
+The writable store writes `log/slog` records to `journalstore.Options.Logger`. A nil logger
+discards them. The read-only `log verify` and `log checkpoint export` commands never write store
+records. No record holds payload content.
 
 | Record | Level | Written when | Fields |
 | --- | --- | --- | --- |
@@ -689,6 +704,32 @@ a clean stop. An unavailable lookup constructs no checkpointer. On failure `log 
 `log key error: <reason>` (`config_invalid`, `root_invalid`, or `internal_error`) on standard error
 with no seed on standard output and exits `1`. Malformed arguments print
 `usage: exactl log key init [--config <path>]` and exit `2`.
+
+### Export a checkpoint pin
+
+```bash
+exactl log checkpoint export --db .exa/journal.db --out journal-pin.json
+```
+
+The command accepts `--db <path>` or `--db=<path>` and `--out <file>` or `--out=<file>`, each
+exactly once. It reads the journal through `OpenQuery` and `QueryStore.ChainRows` without changing
+the main journal bytes or rows, selects the latest `journal.checkpoint` row in rowid order, and
+writes the pin JSON `{row_id, head, key_id, public_key, seq}` with mode `0600`. It creates the output
+file with `O_CREATE|O_EXCL`, so an existing file is never replaced. A failed write removes the
+partial output and accepts no pin. Success prints nothing and exits `0`.
+
+Malformed arguments print `usage: exactl log checkpoint export --db <path> --out <file>` and exit
+`2`. A store refusal prints one `journal store error: <kind>` line and exits `1`. A journal with no
+checkpoint prints `log checkpoint error: checkpoint_pin_missing`; an existing output path prints
+`log checkpoint error: file_exists`; other export failures print `log checkpoint error: write_failed`;
+a malformed checkpoint payload prints `log checkpoint error: checkpoint_signature_invalid`. These
+failures exit `1`.
+
+Keep the exported pin outside the host or in a separate trusted location. Without `--checkpoint`,
+`log verify` checks signatures against the public key embedded in each checkpoint row; a same-user
+rewrite can replace that key and re-sign the chain. With `--checkpoint`, a matching pin detects a
+rollback, truncation behind the pinned checkpoint, a rewritten row or a key change. The guarantee is
+bounded by trust in the saved pin: replacing both the journal and the pin still passes.
 
 ## Portal broker
 

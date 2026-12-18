@@ -120,7 +120,8 @@ func replayDaemonRestartAndVerify(t *testing.T, binary, cfgPath, journalPath str
 	}
 
 	verify := runExactl(t, binary, "log", "verify", "--db", journalPath)
-	if verify.code != wantOK || !strings.Contains(verify.stdout, "OK: true") {
+	if verify.code != wantOK || !strings.Contains(verify.stdout, "OK: true") ||
+		!strings.HasSuffix(verify.stdout, "checkpoints: 0\npin: none\n") || verify.stderr != "" {
 		t.Fatalf("documented log verify: code=%d stdout=%q stderr=%q", verify.code, verify.stdout, verify.stderr)
 	}
 }

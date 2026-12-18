@@ -1,12 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,31 +16,39 @@ import (
 
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
-	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform/journalstore"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 const (
-	logVerifyTimeout         = 30 * time.Second
-	exitInvalid              = 6
-	logVerifyUsageText       = "usage: exactl log verify --db <path>"
-	storeErrorPrefix         = "journal store error: "
-	integrityFailedPrefix    = "Journal integrity FAILED at row "
-	emptyCell                = "-"
-	nullRowID                = "null" // how the pinned failure line names a row with a NULL id
-	dbOption                 = "--db"
-	dbOptionPrefix           = dbOption + "="
-	verifyReportFormat       = "OK: %t\nRows checked: %d\nUnverifiable prefix: %d\nFirst broken row: %s\n"
-	journalVerifyActor       = "system"
-	journalVerifyTarget      = "exactl-journal-verify"
-	journalIntegrityVerified = "journal.integrity.verified"
-	journalIntegrityFailed   = "journal.integrity.failed"
-	uuidLength               = 16
-	uuidVersionBits          = 0x40
-	uuidVersionClear         = 0x0f
-	uuidVariantBits          = 0x80
-	uuidVariantClear         = 0x3f
+	logVerifyTimeout            = 30 * time.Second
+	exitInvalid                 = 6
+	logVerifyUsageText          = "usage: exactl log verify --db <path> [--checkpoint <file>]"
+	storeErrorPrefix            = "journal store error: "
+	integrityFailedPrefix       = "Journal integrity FAILED at row "
+	integrityFailedReasonPrefix = "Journal integrity FAILED: "
+	emptyCell                   = "-"
+	nullRowID                   = "null" // how the pinned failure line names a row with a NULL id
+	dbOption                    = "--db"
+	checkpointOption            = "--checkpoint"
+	verifyReportFormat          = "OK: %t\nRows checked: %d\nUnverifiable prefix: %d\nFirst broken row: %s\n" +
+		"checkpoints: %d\npin: %s\n"
+	journalVerifyActor               = "system"
+	journalVerifyTarget              = "exactl-journal-verify"
+	journalIntegrityVerified         = "journal.integrity.verified"
+	journalIntegrityFailed           = "journal.integrity.failed"
+	checkpointPinNone                = "none"
+	checkpointPinVerified            = "verified"
+	checkpointActionType             = "journal.checkpoint"
+	checkpointReasonSignatureInvalid = "checkpoint_signature_invalid"
+	checkpointReasonKeyChanged       = "checkpoint_key_changed"
+	checkpointPinMissing             = "checkpoint_pin_missing"
+	checkpointPinMismatch            = "checkpoint_pin_mismatch"
+	uuidLength                       = 16
+	uuidVersionBits                  = 0x40
+	uuidVersionClear                 = 0x0f
+	uuidVariantBits                  = 0x80
+	uuidVariantClear                 = 0x3f
 )
 
 // logVerifyWords are the arguments that select the journal verification.
@@ -50,58 +59,226 @@ func isLogVerify(args []string) bool {
 	return len(args) >= len(words) && slices.Equal(args[:len(words)], words)
 }
 
+type logVerifyOptions struct {
+	path       string
+	checkpoint string
+}
+
 // runLogVerify verifies one journal file and prints the pinned report.
-// It exits 0 for an intact chain, 6 for a broken one, 1 for a store failure and 2 for a usage error.
+// It is read-only and offline: it opens the admitted query connection and never appends a row.
+// It exits 0 for an intact chain and checkpoints, 6 for a broken chain or checkpoint failure,
+// 1 for a store failure and 2 for a usage error.
 func runLogVerify(args []string, stdout, stderr io.Writer) int {
-	path, ok := logVerifyPath(args)
+	opts, ok := parseLogVerifyOptions(args)
 	if !ok {
 		return writeLine(stderr, logVerifyUsageText, exitUsage)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), logVerifyTimeout)
 	defer cancel()
-	store, err := journalstore.Open(path, journalstore.Options{
-		JournalMode:   leaf.SqliteJournalWAL,
+	store, err := journalstore.OpenQuery(ctx, opts.path, journalstore.QueryOptions{
 		BusyTimeoutMs: schemas.DefaultSQLiteBusyTimeoutMs,
-		// The command reports through its output and exit status, so stderr holds one line.
-		Logger: slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		return writeStoreFailure(stderr, err)
 	}
 	defer func() { _ = store.Close() }()
-	if err = store.CheckSchema(ctx); err != nil {
-		return writeStoreFailure(stderr, err)
-	}
 	rows, err := store.ChainRows(ctx)
 	if err != nil {
 		return writeStoreFailure(stderr, err)
 	}
-	result := l1.VerifyJournalChain(rows)
-	if err = appendOutcome(ctx, store, result); err != nil {
-		status := writeStoreFailure(stderr, err)
-		// A broken chain is reported even when its outcome cannot be appended, so damage is never hidden.
-		if result.OK {
-			return status
-		}
-	}
-	if !writeVerifyReport(stdout, result) {
+	evaluation := evaluateLogJournal(rows, opts.checkpoint)
+	if !writeVerifyReport(stdout, evaluation.result, evaluation.checkpoints, evaluation.pinMode) {
 		return exitFailure
 	}
-	if result.OK {
+	if evaluation.result.OK {
 		return exitOK
 	}
-	return writeLine(stderr, integrityFailedPrefix+failedRow(result), exitInvalid)
+	if evaluation.failureReason != "" {
+		if evaluation.failureRow != "" {
+			return writeLine(
+				stderr, integrityFailedPrefix+evaluation.failureRow+": "+evaluation.failureReason, exitInvalid,
+			)
+		}
+		return writeLine(stderr, integrityFailedReasonPrefix+evaluation.failureReason, exitInvalid)
+	}
+	return writeLine(stderr, integrityFailedPrefix+failedRow(evaluation.result), exitInvalid)
 }
 
-// appendOutcome journals one verification result.
-func appendOutcome(ctx context.Context, store l1.JournalAppender, result l0.JournalIntegrityResult) error {
-	input, err := verifyOutcomeInput(result, time.Now())
-	if err != nil {
-		return err
-	}
-	_, err = store.AppendInputs(ctx, []l1.JournalInput{input})
-	return err
+type logVerifyEvaluation struct {
+	result        l0.JournalIntegrityResult
+	checkpoints   int
+	pinMode       string
+	failureReason string
+	failureRow    string
 }
+
+func evaluateLogJournal(rows []l1.JournalChainRow, checkpointPath string) logVerifyEvaluation {
+	evaluation := logVerifyEvaluation{
+		result: l1.VerifyJournalChain(rows), checkpoints: countCheckpointRows(rows), pinMode: checkpointPinNone,
+	}
+	if !evaluation.result.OK {
+		return evaluation
+	}
+	verifyLogCheckpointsAndPin(&evaluation, rows, checkpointPath)
+	if evaluation.failureReason != "" {
+		evaluation.result.OK = false
+	}
+	return evaluation
+}
+
+func verifyLogCheckpointsAndPin(
+	evaluation *logVerifyEvaluation, rows []l1.JournalChainRow, checkpointPath string,
+) {
+	evaluation.failureReason, evaluation.failureRow = verifyJournalCheckpoints(rows)
+	if evaluation.failureReason != "" || checkpointPath == "" {
+		return
+	}
+	reason, row := verifyCheckpointPin(rows, checkpointPath)
+	if reason == "" {
+		evaluation.pinMode = checkpointPinVerified
+		return
+	}
+	evaluation.failureReason, evaluation.failureRow = reason, row
+}
+
+func parseLogVerifyOptions(args []string) (logVerifyOptions, bool) {
+	parsed, ok := parseLogPathOptions(args, [2]string{dbOption, checkpointOption})
+	if !ok || !parsed.seen[0] {
+		return logVerifyOptions{}, false
+	}
+	return logVerifyOptions{path: parsed.values[0], checkpoint: parsed.values[1]}, true
+}
+
+type logPathOptions struct {
+	values [2]string
+	seen   [2]bool
+}
+
+func parseLogPathOptions(args []string, options [2]string) (logPathOptions, bool) {
+	var parsed logPathOptions
+	for len(args) > 0 {
+		match, ok := takeLogPathOption(args, options)
+		if !ok || parsed.seen[match.index] {
+			return logPathOptions{}, false
+		}
+		parsed.values[match.index], parsed.seen[match.index], args = match.value, true, match.rest
+	}
+	return parsed, true
+}
+
+type logPathOptionMatch struct {
+	index int
+	value string
+	rest  []string
+}
+
+func takeLogPathOption(args []string, options [2]string) (logPathOptionMatch, bool) {
+	arg := args[0]
+	for candidate, option := range options {
+		if arg == option {
+			if len(args) < 2 || args[1] == "" || isLogPathOption(args[1], options) {
+				return logPathOptionMatch{}, false
+			}
+			return logPathOptionMatch{index: candidate, value: args[1], rest: args[2:]}, true
+		}
+		if attached, found := strings.CutPrefix(arg, option+"="); found {
+			if attached == "" {
+				return logPathOptionMatch{}, false
+			}
+			return logPathOptionMatch{index: candidate, value: attached, rest: args[1:]}, true
+		}
+	}
+	return logPathOptionMatch{}, false
+}
+
+func isLogPathOption(arg string, options [2]string) bool {
+	for _, option := range options {
+		if arg == option || strings.HasPrefix(arg, option+"=") {
+			return true
+		}
+	}
+	return false
+}
+
+func countCheckpointRows(rows []l1.JournalChainRow) int {
+	count := 0
+	for _, row := range rows {
+		if row.ActionType == checkpointActionType {
+			count++
+		}
+	}
+	return count
+}
+
+func decodeCheckpointPayload(payload string) (l0.Checkpoint, bool) {
+	var checkpoint l0.Checkpoint
+	if err := jsonv2.Unmarshal([]byte(payload), &checkpoint, jsonv2.RejectUnknownMembers(true)); err != nil {
+		return l0.Checkpoint{}, false
+	}
+	return checkpoint, true
+}
+
+func verifyJournalCheckpoints(rows []l1.JournalChainRow) (reason, rowID string) {
+	expectedKeyID := ""
+	var expectedPublicKey []byte
+	for index, row := range rows {
+		if row.ActionType != checkpointActionType {
+			continue
+		}
+		checkpoint, ok := decodeCheckpointPayload(row.Payload)
+		if !ok || l0.VerifyCheckpoint(checkpoint) != nil {
+			return checkpointReasonSignatureInvalid, displayRowID(row)
+		}
+		if !checkpointCoversEarlierRow(rows[:index], checkpoint) {
+			return checkpointReasonSignatureInvalid, displayRowID(row)
+		}
+		if expectedKeyID == "" {
+			expectedKeyID = checkpoint.KeyID
+			expectedPublicKey = append([]byte(nil), checkpoint.PublicKey...)
+		} else if checkpoint.KeyID != expectedKeyID || !bytes.Equal(checkpoint.PublicKey, expectedPublicKey) {
+			return checkpointReasonKeyChanged, displayRowID(row)
+		}
+	}
+	return "", ""
+}
+
+func checkpointCoversEarlierRow(earlier []l1.JournalChainRow, checkpoint l0.Checkpoint) bool {
+	for _, row := range earlier {
+		if row.ID == checkpoint.CoveredRowID && row.Sequence == checkpoint.Seq &&
+			row.RowHash != nil && *row.RowHash == string(checkpoint.CoveredHead) {
+			return true
+		}
+	}
+	return false
+}
+
+func verifyCheckpointPin(rows []l1.JournalChainRow, pinPath string) (reason, rowID string) {
+	pin, err := readCheckpointPin(pinPath)
+	if err != nil {
+		return checkpointPinMismatch, ""
+	}
+	for _, row := range rows {
+		if row.ActionType != checkpointActionType || row.ID != pin.RowID {
+			continue
+		}
+		checkpoint, ok := decodeCheckpointPayload(row.Payload)
+		if !ok || checkpoint.CoveredHead != pin.Head || checkpoint.KeyID != pin.KeyID ||
+			!bytes.Equal(checkpoint.PublicKey, pin.PublicKey) || checkpoint.Seq != pin.Seq {
+			return checkpointPinMismatch, displayRowID(row)
+		}
+		return "", ""
+	}
+	return checkpointPinMissing, ""
+}
+
+func displayRowID(row l1.JournalChainRow) string {
+	if row.ID == "" || row.IDMissing {
+		return emptyCell
+	}
+	return safeRowID(row.ID)
+}
+
+// appendOutcome is intentionally absent: log verify is read-only and never mutates the journal.
 
 // failedRow names the broken row as the pinned failure line does, which prints null for a NULL id.
 func failedRow(result l0.JournalIntegrityResult) string {
@@ -109,17 +286,6 @@ func failedRow(result l0.JournalIntegrityResult) string {
 		return nullRowID
 	}
 	return firstBroken(result)
-}
-
-// logVerifyPath accepts one --db option with a non-empty value.
-func logVerifyPath(args []string) (string, bool) {
-	if len(args) == 2 && args[0] == dbOption && args[1] != "" {
-		return args[1], true
-	}
-	if len(args) == 1 && len(args[0]) > len(dbOptionPrefix) && args[0][:len(dbOptionPrefix)] == dbOptionPrefix {
-		return args[0][len(dbOptionPrefix):], true
-	}
-	return "", false
 }
 
 func writeStoreFailure(stderr io.Writer, err error) int {
@@ -134,9 +300,10 @@ func storeFailureKind(err error) journalstore.StoreErrorKind {
 	return journalstore.StoreWriteFailed
 }
 
-func writeVerifyReport(stdout io.Writer, result l0.JournalIntegrityResult) bool {
+func writeVerifyReport(stdout io.Writer, result l0.JournalIntegrityResult, checkpoints int, pin string) bool {
 	_, err := fmt.Fprintf(
-		stdout, verifyReportFormat, result.OK, result.RowsChecked, result.UnhashedPrefix, firstBroken(result),
+		stdout, verifyReportFormat, result.OK, result.RowsChecked, result.UnhashedPrefix,
+		firstBroken(result), checkpoints, pin,
 	)
 	return err == nil
 }
@@ -147,7 +314,10 @@ func firstBroken(result l0.JournalIntegrityResult) string {
 	if result.FirstBrokenID == nil {
 		return emptyCell
 	}
-	id := *result.FirstBrokenID
+	return safeRowID(*result.FirstBrokenID)
+}
+
+func safeRowID(id string) string {
 	unprintable := func(char rune) bool { return !strconv.IsPrint(char) }
 	if utf8.ValidString(id) && !strings.ContainsFunc(id, unprintable) {
 		return id
@@ -165,6 +335,7 @@ type journalIntegrityPayload struct {
 }
 
 // verifyOutcomeInput builds the journal.integrity outcome row for one verification result.
+// It is retained only for fixture assertions; runLogVerify never calls it or writes rows.
 func verifyOutcomeInput(result l0.JournalIntegrityResult, now time.Time) (l1.JournalInput, error) {
 	id, err := newUUID()
 	if err != nil {

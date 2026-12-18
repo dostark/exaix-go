@@ -43,7 +43,8 @@ const (
 		"       " + configGetSyntax + "\n" +
 		"       " + configHistorySyntax + "\n" +
 		"       exactl factory fold <snapshot.json>\n" +
-		"       exactl log verify --db <path>\n" +
+		"       exactl log verify --db <path> [--checkpoint <file>]\n" +
+		"       exactl log checkpoint export --db <path> --out <file>\n" +
 		"       exactl log key init [--config <path>]\n" +
 		"       " + logListUsage + "\n" +
 		"       " + logWaitUsage + "\n" +
@@ -161,6 +162,8 @@ func runLogCommand(args []string, stdout, stderr io.Writer) (int, bool) {
 		return runLogWait(args[len(logWaitWords()):], stdout, stderr), true
 	case isLogVerify(args):
 		return runLogVerify(args[len(logVerifyWords()):], stdout, stderr), true
+	case isLogCheckpointExport(args):
+		return runLogCheckpointExport(args[len(logCheckpointExportWords()):], stdout, stderr), true
 	case isLogKeyInit(args):
 		return runLogKeyInit(args[len(logKeyInitWords()):], stdout, stderr), true
 	default:

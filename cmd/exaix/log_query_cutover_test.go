@@ -1,17 +1,13 @@
 package main
 
 import (
-	"bytes"
-	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -66,7 +62,8 @@ func testQueryCutoverPinned(t *testing.T, binary string) {
 
 	verify := copyJournal(t)
 	got := runExactl(t, binary, "log", "verify", "--db", verify)
-	assertWaitResult(t, got, result{stdout: "OK: true\nRows checked: 8\nUnverifiable prefix: 2\nFirst broken row: -\n"})
+	assertWaitResult(t, got, result{stdout: "OK: true\nRows checked: 8\nUnverifiable prefix: 2\nFirst broken row: -\n" +
+		"checkpoints: 0\npin: none\n"})
 	recordQuerySideFiles(t, verify)
 
 	fixture := copyListFixture(t)
@@ -107,75 +104,29 @@ func testQueryCutoverGo(t *testing.T, binary string) {
 	if err := db.QueryRowContext(t.Context(), "SELECT MAX(rowid) FROM activity").Scan(&baseline); err != nil {
 		t.Fatal(err)
 	}
-	old := lastActivity(t, path)
+	snapshot := captureQueryInterval(t, path, db)
 	args := []string{
 		"log", "wait", "--db", path, "--event", cutoverVerifyEvent,
 		"--since-rowid", strconv.FormatInt(baseline, 10),
 	}
-	assertWaitResult(t, runExactl(t, binary, slices.Concat(args, []string{"--timeout=1"})...), result{
+	assertWaitResult(t, runExactl(t, binary, append(args, "--timeout=1")...), result{
 		code: 124, stderr: "Timeout after 1s waiting for journal event: " + cutoverVerifyEvent + "\n",
 	})
-	runCutoverWaitAndVerify(t, binary, path, args)
-	actual := assertCutoverReceipt(t, path, db, baseline, old)
-	assertCutoverQueryInterval(t, binary, path, db, args, actual)
-}
-
-func runCutoverWaitAndVerify(t *testing.T, binary, path string, args []string) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), testWaitRun)
-	wait := slices.Concat(args, []string{"--timeout=5", "-o=jsonl"})
-	cmd := exec.CommandContext(ctx, controllerBinary(binary), wait...)
-	defer func() {
-		cancel()
-		if cmd.Process != nil && cmd.ProcessState == nil {
-			_ = cmd.Wait()
-		}
-	}()
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
 	got := runExactl(t, binary, "log", "verify", "--db", path)
-	assertWaitResult(t, got, result{stdout: "OK: true\nRows checked: 1\nUnverifiable prefix: 0\nFirst broken row: -\n"})
-	if err := cmd.Wait(); err != nil {
-		t.Fatalf("wait child: %v, stdout %q, stderr %q", err, stdout.String(), stderr.String())
-	}
-	assertWaitResult(t, result{stdout: stdout.String(), stderr: stderr.String()},
-		result{stdout: "{\"type\":\"journal.event\",\"action_type\":\"" + cutoverVerifyEvent + "\"}\n"})
-}
+	assertWaitResult(t, got, result{stdout: "OK: true\nRows checked: 1\nUnverifiable prefix: 0\nFirst broken row: -\n" +
+		"checkpoints: 0\npin: none\n"})
+	assertQueryInterval(t, path, db, snapshot)
 
-func assertCutoverReceipt(t *testing.T, path string, db *sql.DB, baseline int64, old outcomeRow) outcomeRow {
-	t.Helper()
-	var count, maxRow int64
-	if err := db.QueryRowContext(t.Context(), "SELECT count(*), MAX(rowid) FROM activity WHERE rowid > ?", baseline).
-		Scan(&count, &maxRow); err != nil || count != 1 || maxRow != baseline+1 {
-		t.Fatalf("receipt rows=%d, head=%d, baseline=%d: %v", count, maxRow, baseline, err)
+	listed := listFile(t, binary, path, "--output=json", "--filter="+cutoverVerifyEvent)
+	assertListSuccess(t, listed)
+	var listedRows []journalstore.ActivityRow
+	if err := json.Unmarshal([]byte(listed.stdout), &listedRows); err != nil ||
+		len(listedRows) != 1 || listedRows[0].ActionType != cutoverVerifyEvent {
+		t.Fatalf("list after read-only verify = %v: %s", err, listed.stdout)
 	}
-	actual := lastActivity(t, path)
-	want := outcomeRow{
-		Actor: "system", ActionType: cutoverVerifyEvent, Target: new("exactl-journal-verify"),
-		Payload: `{"rows_checked":1,"unhashed_prefix":0,"first_broken_id":null,` +
-			`"expected_hash":null,"actual_hash":null}`,
-		CostUSD: new(0.0), PrevHash: old.RowHash,
-	}
-	assertOutcomeValues(t, actual, want)
-	assertOutcomeShape(t, actual, want)
-	return actual
-}
-
-func assertCutoverQueryInterval(t *testing.T, binary, path string, db *sql.DB, args []string, receipt outcomeRow) {
-	t.Helper()
-	snapshot := captureQueryInterval(t, path, db)
-	got := listFile(t, binary, path, "--output=json", "--filter="+cutoverVerifyEvent)
-	assertListSuccess(t, got)
-	var listed []journalstore.ActivityRow
-	if err := json.Unmarshal([]byte(got.stdout), &listed); err != nil ||
-		len(listed) != 2 || listed[0].ID != receipt.ID || listed[0].Payload != receipt.Payload {
-		t.Fatalf("list did not report the independent receipt: %v: %s", err, got.stdout)
-	}
-	assertWaitResult(t, runExactl(t, binary, slices.Concat(args, []string{"--timeout=1"})...),
-		result{stdout: "Journal event present: " + cutoverVerifyEvent + "\n"})
+	assertWaitResult(t, runExactl(t, binary, append(args, "--timeout=1")...), result{
+		code: 124, stderr: "Timeout after 1s waiting for journal event: " + cutoverVerifyEvent + "\n",
+	})
 	assertQueryInterval(t, path, db, snapshot)
 }
 

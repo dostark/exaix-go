@@ -4,15 +4,18 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 
+	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/platform/journalstore"
 )
@@ -82,13 +85,16 @@ func assertRefusedUnchanged(t *testing.T, binary string, test refusedFile) {
 	if len(test.statements) > 0 {
 		writeDatabase(t, path, test.statements...)
 	}
-	before := treeDigest(t, dir)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	got := runExactl(t, binary, "log", "verify", "--db", path)
 	if got.code != wantInvalid || !strings.Contains(got.stderr, storeErrorPrefix+string(test.kind)) {
 		t.Fatalf("code %d, stderr %q, want %s", got.code, got.stderr, test.kind)
 	}
-	if after := treeDigest(t, dir); !sameTree(before, after) {
-		t.Fatalf("a refused file changed: %v to %v", before, after)
+	if after, readErr := os.ReadFile(path); readErr != nil || !bytes.Equal(after, before) {
+		t.Fatalf("a refused file changed: %v", readErr)
 	}
 }
 
@@ -121,27 +127,14 @@ func TestLogVerifyLeavesRefusedFileUnchanged(t *testing.T) {
 	}
 }
 
-// An intact chain whose outcome cannot be appended prints no report and one error line.
+// A store failure prints no report and one bounded stderr line.
 func TestLogVerifyStderrHoldsOneLine(t *testing.T) {
 	t.Parallel()
 	binary := buildBinary(t)
-	path := copyJournal(t)
-	holder, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = holder.Close() })
-	conn, err := holder.Conn(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
-	if _, err = conn.ExecContext(t.Context(), "BEGIN IMMEDIATE"); err != nil {
-		t.Fatal(err)
-	}
+	path := filepath.Join(t.TempDir(), "missing.db")
 	got := runExactl(t, binary, "log", "verify", "--db", path)
-	want := storeErrorPrefix + string(journalstore.StoreBusy) + "\n"
-	if got.code != wantInvalid || got.stderr != want || got.stdout != "" {
+	want := storeErrorPrefix + string(journalstore.StoreNotFound) + "\n"
+	if got.code != wantInvalid || got.stdout != "" || got.stderr != want {
 		t.Fatalf("code %d, stdout %q, stderr %q, want only %q", got.code, got.stdout, got.stderr, want)
 	}
 }
@@ -163,7 +156,7 @@ func TestLogVerifyEscapesRowID(t *testing.T) {
 			if got.code != exitInvalid {
 				t.Fatalf("code %d, stderr %q", got.code, got.stderr)
 			}
-			assertPlainLines(t, got.stdout, 4)
+			assertPlainLines(t, got.stdout, 6)
 			assertPlainLines(t, got.stderr, 1)
 		})
 	}
@@ -260,14 +253,14 @@ func TestLogVerifyReportsDamagedHead(t *testing.T) {
 			mutateJournal(t, path, statement)
 			before := lastActivity(t, path)
 			got := runExactl(t, binary, "log", "verify", "--db", path)
-			wantOut := "OK: false\nRows checked: 7\nUnverifiable prefix: 2\nFirst broken row: " + brokenID + "\n"
-			wantErr := storeErrorPrefix + string(journalstore.StoreWriteFailed) + "\n" +
-				integrityFailedPrefix + brokenID + "\n"
+			wantOut := "OK: false\nRows checked: 7\nUnverifiable prefix: 2\nFirst broken row: " + brokenID +
+				"\ncheckpoints: 0\npin: none\n"
+			wantErr := integrityFailedPrefix + brokenID + "\n"
 			if got.code != exitInvalid || got.stdout != wantOut || got.stderr != wantErr {
 				t.Fatalf("code %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
 			}
-			if after := lastActivity(t, path); after.ID != before.ID {
-				t.Fatalf("a row was appended to a damaged chain: %+v", after)
+			if after := lastActivity(t, path); after.ID != before.ID || after.Payload != before.Payload {
+				t.Fatalf("log verify changed the journal row: %+v to %+v", before, after)
 			}
 			if name == "not hex" {
 				assertPinnedResult(t, path, "damaged_head")
@@ -281,13 +274,14 @@ func TestLogVerifyReportsNullRowID(t *testing.T) {
 	binary := buildBinary(t)
 	path := copyJournal(t)
 	mutateJournal(t, path, "UPDATE activity SET id = NULL, payload = '{}' WHERE id = ?", journalID(t, path, 2))
+	rowsBefore := journalRowCount(t, path)
 	got := runExactl(t, binary, "log", "verify", "--db", path)
-	wantOut := "OK: false\nRows checked: 2\nUnverifiable prefix: 2\nFirst broken row: -\n"
+	wantOut := "OK: false\nRows checked: 2\nUnverifiable prefix: 2\nFirst broken row: -\ncheckpoints: 0\npin: none\n"
 	if got.code != exitInvalid || got.stdout != wantOut || got.stderr != integrityFailedPrefix+"null\n" {
 		t.Fatalf("code %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
 	}
-	if payload := lastActivity(t, path).Payload; !strings.Contains(payload, `"first_broken_id":null`) {
-		t.Fatalf("payload %s", payload)
+	if rowsAfter := journalRowCount(t, path); rowsAfter != rowsBefore {
+		t.Fatalf("log verify changed row count: %d to %d", rowsBefore, rowsAfter)
 	}
 }
 
@@ -316,12 +310,32 @@ func TestLogVerifyRecordsReplacedInvalidBytes(t *testing.T) {
 	binary := buildBinary(t)
 	path := copyJournal(t)
 	mutateJournal(t, path, "UPDATE activity SET id = CAST(x'41ffff42' AS TEXT) WHERE id = ?", journalID(t, path, 2))
+	rowsBefore := journalRowCount(t, path)
 	if got := runExactl(t, binary, "log", "verify", "--db", path); got.code != exitInvalid {
 		t.Fatalf("code %d, stderr %q", got.code, got.stderr)
 	}
+	if rowsAfter := journalRowCount(t, path); rowsAfter != rowsBefore {
+		t.Fatalf("log verify changed row count: %d to %d", rowsBefore, rowsAfter)
+	}
+	reader, err := journalstore.OpenQuery(t.Context(), path, journalstore.QueryOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := reader.ChainRows(t.Context())
+	if err != nil {
+		_ = reader.Close()
+		t.Fatal(err)
+	}
+	if err = reader.Close(); err != nil {
+		t.Fatal(err)
+	}
+	input, err := verifyOutcomeInput(l1.VerifyJournalChain(rows), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := "\"first_broken_id\":\"A\ufffd\ufffdB\""
-	if payload := lastActivity(t, path).Payload; !strings.Contains(payload, want) {
-		t.Fatalf("payload %q lacks %q", payload, want)
+	if !strings.Contains(string(input.Payload), want) {
+		t.Fatalf("payload %q lacks %q", input.Payload, want)
 	}
 }
 
@@ -436,4 +450,233 @@ func TestLogVerifyUsesTheAdmittedJournal(t *testing.T) {
 	t.Run("refuses a crossed ancestor link", func(t *testing.T) {
 		assertLogVerifyCrossedLink(t, binary, paths)
 	})
+}
+
+func TestVerifyLeavesInputUnchanged(t *testing.T) {
+	t.Parallel()
+	binary := buildBinary(t)
+
+	intact := copyJournal(t)
+	assertReadOnlyVerify(t, binary, intact, wantOK, true)
+
+	broken := copyJournal(t)
+	mutateJournal(t, broken, "UPDATE activity SET payload = ? WHERE id = ?", `{"a":2}`, journalID(t, broken, 2))
+	assertReadOnlyVerify(t, binary, broken, exitInvalid, false)
+
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+		t.Skip("hot rollback journal evidence covers linux/amd64")
+	}
+	hotDir := t.TempDir()
+	hot := filepath.Join(hotDir, "hot.db")
+	writeJournalCopy(t, hot)
+	leaveHotRollbackJournal(t, hot)
+	before := treeDigest(t, hotDir)
+	got := runExactl(t, binary, "log", "verify", "--db", hot)
+	want := storeErrorPrefix + string(journalstore.StoreOpenFailed) + "\n"
+	if got.code != wantInvalid || got.stdout != "" || got.stderr != want {
+		t.Fatalf("hot journal verify = %+v, want exit %d and %q", got, wantInvalid, want)
+	}
+	if after := treeDigest(t, hotDir); !sameTree(before, after) {
+		t.Fatalf("hot journal verify changed files: %v to %v", before, after)
+	}
+}
+
+func assertReadOnlyVerify(t *testing.T, binary, path string, wantCode int, expectOK bool) {
+	t.Helper()
+	beforeBytes, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeRows := journalRowCount(t, path)
+	got := runExactl(t, binary, "log", "verify", "--db", path)
+	if got.code != wantCode || !strings.Contains(got.stdout, "OK: "+strconv.FormatBool(expectOK)+"\n") ||
+		!strings.HasSuffix(got.stdout, "checkpoints: 0\npin: none\n") {
+		t.Fatalf("verify = %+v, want exit %d OK %t", got, wantCode, expectOK)
+	}
+	if wantCode == wantOK && got.stderr != "" {
+		t.Fatalf("intact verify stderr = %q", got.stderr)
+	}
+	if wantCode != wantOK && !strings.Contains(got.stderr, "Journal integrity FAILED at row ") {
+		t.Fatalf("broken verify stderr = %q", got.stderr)
+	}
+	if afterBytes, readErr := os.ReadFile(path); readErr != nil || !bytes.Equal(afterBytes, beforeBytes) {
+		t.Fatalf("verify changed journal bytes: %v", readErr)
+	}
+	if afterRows := journalRowCount(t, path); afterRows != beforeRows {
+		t.Fatalf("verify changed row count: %d to %d", beforeRows, afterRows)
+	}
+}
+
+func leaveHotRollbackJournal(t *testing.T, path string) {
+	t.Helper()
+	binary := filepath.Join(t.TempDir(), "hot_child")
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary,
+		"../../internal/platform/journalstore/testdata/hot_child")
+	build.Env = append(os.Environ(), "GOWORK=off", "CGO_ENABLED=0")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build hot child: %v\n%s", err, output)
+	}
+	command := exec.CommandContext(t.Context(), binary, "-db", path)
+	stdout, err := command.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	command.Stderr = os.Stderr
+	if err = command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = stdout.Read(make([]byte, 1)); err != nil {
+		_ = command.Process.Kill()
+		t.Fatalf("hot child did not signal: %v", err)
+	}
+	if err = command.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = command.Wait()
+	info, err := os.Stat(path + "-journal")
+	if err != nil || info.Size() == 0 {
+		t.Fatalf("no hot journal was left: %v, %v", info, err)
+	}
+}
+
+func TestVerifyDetectsRehashedRow(t *testing.T) {
+	t.Parallel()
+	binary := buildBinary(t)
+	signer := newLogVerifyTestSigner(21)
+	path := filepath.Join(t.TempDir(), "journal.db")
+	store := openLogVerifyJournal(t, path)
+	covered := appendLogVerifyRows(t, store, "row-1", "row-2")
+	checkpointID, _ := appendLogVerifyCheckpoint(t, store, signer, covered)
+	closeLogVerifyJournal(t, store)
+	clearLogVerifySideFiles(path)
+
+	rehashLogVerifyJournal(t, path, `{"row":"mutated"}`)
+	got := runExactl(t, binary, "log", "verify", "--db", path)
+	wantOut := "OK: false\nRows checked: 3\nUnverifiable prefix: 0\nFirst broken row: -\ncheckpoints: 1\npin: none\n"
+	wantErr := integrityFailedPrefix + checkpointID + ": " + checkpointReasonSignatureInvalid + "\n"
+	if got.code != exitInvalid || got.stdout != wantOut || got.stderr != wantErr {
+		t.Fatalf("rehashed verify = %+v, want out %q err %q", got, wantOut, wantErr)
+	}
+}
+
+func TestVerifyRefusesKeyChange(t *testing.T) {
+	t.Parallel()
+	binary := buildBinary(t)
+	firstSigner := newLogVerifyTestSigner(22)
+	secondSigner := newLogVerifyTestSigner(23)
+	path := filepath.Join(t.TempDir(), "journal.db")
+	store := openLogVerifyJournal(t, path)
+	firstCovered := appendLogVerifyRows(t, store, "row-a")
+	appendLogVerifyCheckpoint(t, store, firstSigner, firstCovered)
+	secondCovered := appendLogVerifyRows(t, store, "row-b")
+	secondID, _ := appendLogVerifyCheckpoint(t, store, secondSigner, secondCovered)
+	closeLogVerifyJournal(t, store)
+	clearLogVerifySideFiles(path)
+
+	got := runExactl(t, binary, "log", "verify", "--db", path)
+	wantOut := "OK: false\nRows checked: 4\nUnverifiable prefix: 0\nFirst broken row: -\ncheckpoints: 2\npin: none\n"
+	wantErr := integrityFailedPrefix + secondID + ": " + checkpointReasonKeyChanged + "\n"
+	if got.code != exitInvalid || got.stdout != wantOut || got.stderr != wantErr {
+		t.Fatalf("key change verify = %+v, want out %q err %q", got, wantOut, wantErr)
+	}
+}
+
+func TestVerifyPinDetectsRollback(t *testing.T) {
+	t.Parallel()
+	binary := buildBinary(t)
+	signer := newLogVerifyTestSigner(24)
+	path := filepath.Join(t.TempDir(), "journal.db")
+	store := openLogVerifyJournal(t, path)
+	covered := appendLogVerifyRows(t, store, "row-1", "row-2")
+	closeLogVerifyJournal(t, store)
+	clearLogVerifySideFiles(path)
+	snapshot := readLogVerifyTestFile(t, path)
+
+	store = openLogVerifyJournal(t, path)
+	checkpointID, _ := appendLogVerifyCheckpoint(t, store, signer, covered)
+	closeLogVerifyJournal(t, store)
+	clearLogVerifySideFiles(path)
+	signedBytes := readLogVerifyTestFile(t, path)
+	rows := journalRowCount(t, path)
+	pinPath := filepath.Join(t.TempDir(), "pin.json")
+	if err := exportLatestCheckpoint(t.Context(), path, pinPath); err != nil {
+		t.Fatal(err)
+	}
+
+	assertPinnedVerifyPasses(t, binary, path, pinPath, rows)
+	assertChangedPinVerifyFails(t, binary, path, checkpointID, rows, readLogVerifyTestFile(t, pinPath))
+	assertMalformedPinVerifyFails(t, binary, path, rows)
+	if after := readLogVerifyTestFile(t, path); !bytes.Equal(after, signedBytes) {
+		t.Fatal("pinned verify changed journal bytes")
+	}
+
+	writeLogVerifyTestFile(t, path, snapshot)
+	clearLogVerifySideFiles(path)
+	assertRollbackPinVerifyFails(t, binary, path, pinPath, rows-1)
+}
+
+func writeLogVerifyTestFile(t *testing.T, path string, data []byte) {
+	t.Helper()
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertPinnedVerifyPasses(t *testing.T, binary, path, pinPath string, rows int) {
+	t.Helper()
+	got := runExactl(t, binary, "log", "verify", "--db", path, "--checkpoint", pinPath)
+	wantOut := "OK: true\nRows checked: " + strconv.Itoa(rows) +
+		"\nUnverifiable prefix: 0\nFirst broken row: -\ncheckpoints: 1\npin: verified\n"
+	if got.code != wantOK || got.stdout != wantOut || got.stderr != "" {
+		t.Fatalf("pinned verify = %+v, want out %q", got, wantOut)
+	}
+}
+
+func assertChangedPinVerifyFails(
+	t *testing.T, binary, path, checkpointID string, rows int, pinBytes []byte,
+) {
+	t.Helper()
+	var pin l0.CheckpointPin
+	if err := json.Unmarshal(pinBytes, &pin); err != nil {
+		t.Fatal(err)
+	}
+	badPin := pin
+	badPin.Seq++
+	badData, err := json.Marshal(badPin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	badPath := filepath.Join(t.TempDir(), "bad-pin.json")
+	writeLogVerifyTestFile(t, badPath, badData)
+	got := runExactl(t, binary, "log", "verify", "--db", path, "--checkpoint", badPath)
+	wantOut := "OK: false\nRows checked: " + strconv.Itoa(rows) +
+		"\nUnverifiable prefix: 0\nFirst broken row: -\ncheckpoints: 1\npin: none\n"
+	wantErr := integrityFailedPrefix + checkpointID + ": " + checkpointPinMismatch + "\n"
+	if got.code != exitInvalid || got.stdout != wantOut || got.stderr != wantErr {
+		t.Fatalf("changed pin verify = %+v, want out %q err %q", got, wantOut, wantErr)
+	}
+}
+
+func assertMalformedPinVerifyFails(t *testing.T, binary, path string, rows int) {
+	t.Helper()
+	malformed := filepath.Join(t.TempDir(), "malformed.json")
+	writeLogVerifyTestFile(t, malformed, []byte("{"))
+	got := runExactl(t, binary, "log", "verify", "--db", path, "--checkpoint", malformed)
+	wantOut := "OK: false\nRows checked: " + strconv.Itoa(rows) +
+		"\nUnverifiable prefix: 0\nFirst broken row: -\ncheckpoints: 1\npin: none\n"
+	wantErr := integrityFailedReasonPrefix + checkpointPinMismatch + "\n"
+	if got.code != exitInvalid || got.stdout != wantOut || got.stderr != wantErr {
+		t.Fatalf("malformed pin verify = %+v, want out %q err %q", got, wantOut, wantErr)
+	}
+}
+
+func assertRollbackPinVerifyFails(t *testing.T, binary, path, pinPath string, rows int) {
+	t.Helper()
+	got := runExactl(t, binary, "log", "verify", "--db", path, "--checkpoint", pinPath)
+	wantOut := "OK: false\nRows checked: " + strconv.Itoa(rows) +
+		"\nUnverifiable prefix: 0\nFirst broken row: -\ncheckpoints: 0\npin: none\n"
+	wantErr := integrityFailedReasonPrefix + checkpointPinMissing + "\n"
+	if got.code != exitInvalid || got.stdout != wantOut || got.stderr != wantErr {
+		t.Fatalf("rollback verify = %+v, want out %q err %q", got, wantOut, wantErr)
+	}
 }

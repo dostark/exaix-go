@@ -720,10 +720,24 @@ func assertMilestone4JournalIntact(t *testing.T, binary, journal, root string) {
 			t.Fatalf("journal row leaked host path, filename or content: %+v", row)
 		}
 	}
+	beforeBytes, err := os.ReadFile(journal)
+	if err != nil {
+		t.Fatal(err)
+	}
 	verified := runExactlEmptyPath(t, binary, "log", "verify", "--db", journal)
-	want := fmt.Sprintf("OK: true\nRows checked: %d\nUnverifiable prefix: 0\nFirst broken row: -\n", len(beforeVerify))
+	want := fmt.Sprintf(
+		"OK: true\nRows checked: %d\nUnverifiable prefix: 0\nFirst broken row: -\ncheckpoints: 0\npin: none\n",
+		len(beforeVerify),
+	)
 	if verified.code != wantOK || verified.stdout != want || verified.stderr != "" {
 		t.Fatalf("log verify got %+v, want %q", verified, want)
+	}
+	afterBytes, err := os.ReadFile(journal)
+	if err != nil || !bytes.Equal(afterBytes, beforeBytes) {
+		t.Fatalf("log verify changed the journal bytes: %v", err)
+	}
+	if afterVerify := readDaemonActivityRows(t, journal); len(afterVerify) != len(beforeVerify) {
+		t.Fatalf("log verify changed row count: %d to %d", len(beforeVerify), len(afterVerify))
 	}
 }
 

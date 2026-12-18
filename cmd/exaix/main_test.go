@@ -14,17 +14,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	// The test builds hostile and tampered journal files.
 	_ "modernc.org/sqlite"
 
 	"github.com/dostark/exaix-go/internal/attempt"
-	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/platform/journalstore"
 )
 
@@ -597,7 +594,7 @@ func TestLogVerifyReadsTypeScriptJournal(t *testing.T) {
 	intact := copyJournal(t)
 	got := runExactl(t, binary, "log", "verify", "--db", intact)
 	wantStdout := fmt.Sprintf(
-		"OK: %t\nRows checked: %d\nUnverifiable prefix: %d\nFirst broken row: -\n",
+		"OK: %t\nRows checked: %d\nUnverifiable prefix: %d\nFirst broken row: -\ncheckpoints: 0\npin: none\n",
 		manifest.Expected.OK, manifest.Expected.RowsChecked, manifest.Expected.UnhashedPrefix,
 	)
 	if got.code != wantOK || got.stdout != wantStdout || got.stderr != "" {
@@ -628,10 +625,15 @@ func TestLogVerifyReadsTypeScriptJournal(t *testing.T) {
 func TestLogVerifyRejectsMalformedArguments(t *testing.T) {
 	t.Parallel()
 	cases := map[string][]string{
-		"missing":  {},
-		"empty":    {"--db", ""},
-		"repeated": {"--db", "one.db", "--db", "two.db"},
-		"extra":    {"--db", "one.db", "extra"},
+		"missing":                     {},
+		"empty":                       {"--db", ""},
+		"repeated":                    {"--db", "one.db", "--db", "two.db"},
+		"extra":                       {"--db", "one.db", "extra"},
+		"checkpoint missing value":    {"--db", "one.db", "--checkpoint"},
+		"checkpoint empty":            {"--db", "one.db", "--checkpoint", ""},
+		"checkpoint repeated":         {"--db", "one.db", "--checkpoint", "a.json", "--checkpoint", "b.json"},
+		"checkpoint attached empty":   {"--db", "one.db", "--checkpoint="},
+		"checkpoint without database": {"--checkpoint", "a.json"},
 	}
 	for name, args := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -801,92 +803,43 @@ func optionalInt(value sql.NullInt64) *int64 {
 	return &value.Int64
 }
 
-func sameOptionalString(got, want *string) bool {
-	if got == nil || want == nil {
-		return got == nil && want == nil
-	}
-	return *got == *want
-}
-
-func sameOptionalNumber(got, want *int64) bool {
-	if got == nil || want == nil {
-		return got == nil && want == nil
-	}
-	return *got == *want
-}
-
-func assertOutcomeValues(t *testing.T, got, want outcomeRow) {
-	t.Helper()
-	if got.Actor != want.Actor || !sameOptionalString(got.ActorType, want.ActorType) ||
-		!sameOptionalString(got.AgentRole, want.AgentRole) || !sameOptionalString(got.RunnerKind, want.RunnerKind) ||
-		got.ActionType != want.ActionType || !sameOptionalString(got.Target, want.Target) ||
-		got.Payload != want.Payload || got.PromptTokens != want.PromptTokens ||
-		got.CompletionTokens != want.CompletionTokens || (got.CostUSD == nil) != (want.CostUSD == nil) ||
-		(got.CostUSD != nil && *got.CostUSD != *want.CostUSD) ||
-		!sameOptionalNumber(got.CacheReadTokens, want.CacheReadTokens) ||
-		!sameOptionalNumber(got.CacheCreationTokens, want.CacheCreationTokens) {
-		t.Fatalf("outcome row %+v, want %+v", got, want)
-	}
-}
-
-func assertOutcomeShape(t *testing.T, got, want outcomeRow) {
-	t.Helper()
-	uuid := regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
-	if !uuid.MatchString(got.ID) || !uuid.MatchString(got.TraceID) {
-		t.Fatalf("identity %q/%q is not a version 4 UUID", got.ID, got.TraceID)
-	}
-	if _, err := time.Parse("2006-01-02T15:04:05.000Z", got.Timestamp); err != nil {
-		t.Fatalf("timestamp %q: %v", got.Timestamp, err)
-	}
-	if !sameOptionalString(got.PrevHash, want.PrevHash) || got.RowHash == nil || len(*got.RowHash) != 64 {
-		t.Fatalf("link %v/%v, want previous %v", got.PrevHash, got.RowHash, want.PrevHash)
-	}
-	activity := l1.JournalActivity{
-		ID: got.ID, TraceID: got.TraceID, Actor: got.Actor, ActionType: got.ActionType,
-		Timestamp: got.Timestamp, Payload: got.Payload,
-	}
-	if l1.HashJournalRecord(*got.PrevHash, activity) != *got.RowHash {
-		t.Fatalf("row hash %q does not bind the row", *got.RowHash)
-	}
-}
-
-func TestLogVerifyAppendsPinnedOutcome(t *testing.T) {
+func TestLogVerifyAppendsNothingToTheJournal(t *testing.T) {
 	t.Parallel()
 	binary := buildBinary(t)
-	expected := loadOutcomeFixture(t)
 	intact := copyJournal(t)
-	got := runExactl(t, binary, "log", "verify", "--db", intact)
-	if got.code != wantOK {
-		t.Fatalf("intact run: code %d, stderr %q", got.code, got.stderr)
-	}
-	verified := lastActivity(t, intact)
-	assertOutcomeValues(t, verified, expected["verified"])
-	assertOutcomeShape(t, verified, expected["verified"])
-
+	assertLogVerifyNoAppend(t, binary, intact, wantOK,
+		"OK: true\nRows checked: 8\nUnverifiable prefix: 2\nFirst broken row: -\ncheckpoints: 0\npin: none\n")
 	broken := copyJournal(t)
-	brokenID := journalID(t, broken, 2)
-	mutateJournal(t, broken, "UPDATE activity SET payload = ? WHERE id = ?", `{"a":2}`, brokenID)
-	got = runExactl(t, binary, "log", "verify", "--db", broken)
-	if got.code != exitInvalid {
-		t.Fatalf("broken run: code %d, stderr %q", got.code, got.stderr)
-	}
-	failed := lastActivity(t, broken)
-	assertOutcomeValues(t, failed, expected["failed"])
-	assertOutcomeShape(t, failed, expected["failed"])
-
+	mutateJournal(t, broken, "UPDATE activity SET payload = ? WHERE id = ?", `{"a":2}`, journalID(t, broken, 2))
+	assertLogVerifyNoAppend(t, binary, broken, exitInvalid, "")
 	escaped := copyJournal(t)
 	mutateJournal(t, escaped, "UPDATE activity SET id = ? WHERE id = ?", escapedRowID, journalID(t, escaped, 2))
-	got = runExactl(t, binary, "log", "verify", "--db", escaped)
-	if got.code != exitInvalid {
-		t.Fatalf("escaped run: code %d, stderr %q", got.code, got.stderr)
-	}
-	recorded := lastActivity(t, escaped)
-	assertOutcomeValues(t, recorded, expected["escaped"])
-	assertOutcomeShape(t, recorded, expected["escaped"])
+	assertLogVerifyNoAppend(t, binary, escaped, exitInvalid, "")
+}
 
-	second := runExactl(t, binary, "log", "verify", "--db", intact)
-	if second.code != wantOK || !strings.Contains(second.stdout, "OK: true") {
-		t.Fatalf("second run: code %d, stdout %q, stderr %q", second.code, second.stdout, second.stderr)
+func assertLogVerifyNoAppend(t *testing.T, binary, path string, wantCode int, wantStdout string) {
+	t.Helper()
+	beforeBytes, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeRows := journalRowCount(t, path)
+	got := runExactl(t, binary, "log", "verify", "--db", path)
+	if got.code != wantCode || (wantStdout != "" && got.stdout != wantStdout) {
+		t.Fatalf("verify = %+v, want code %d", got, wantCode)
+	}
+	if wantCode == exitInvalid && !strings.Contains(got.stderr, "Journal integrity FAILED") {
+		t.Fatalf("broken verify stderr = %q", got.stderr)
+	}
+	if wantCode == wantOK && got.stderr != "" {
+		t.Fatalf("intact verify stderr = %q", got.stderr)
+	}
+	afterBytes, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(afterBytes, beforeBytes) {
+		t.Fatalf("log verify changed journal bytes: %v", err)
+	}
+	if afterRows := journalRowCount(t, path); afterRows != beforeRows {
+		t.Fatalf("log verify appended rows: %d to %d", beforeRows, afterRows)
 	}
 }
 
