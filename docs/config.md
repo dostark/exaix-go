@@ -285,6 +285,27 @@ unset row is exempt from the row limit so an operator can recover a full store. 
 An unknown key gives `config key not found`, an invalid value gives
 `config value error: <category>`, and a malformed command line exits 2.
 
+`config history <key>` lists the append-only rows newest first, 50 by default and up to
+1,000. `config rollback <key> <id>` appends a new row with the value and swap class of
+history row `id`; it never rewrites old rows, and it refuses an id of another key with
+`config key not found`. A rollback to a non-null value counts toward the hard limit and
+journals `config.rolled_back` with the key, target id, source and swap class, but no value.
+
+Every write also appends a `_checksum` row with source `integrity`. The checksum is
+SHA-256 over the sorted effective non-null overrides as `key||value` lines, and it
+excludes `_checksum` itself. Reads compare the stored checksum with a fresh compute; the
+daemon startup and `config reload` journal `config.integrity_verified` or
+`config.integrity_mismatch`. A mismatch is reported and never repairs the store.
+
+`config compact` deletes superseded rows and keeps the newest row of every key, so every
+effective value and the history row the current value comes from stay intact. It reports
+the number of removed rows. `config compact --recover` is the explicit recovery path for
+a store with unreadable override rows: it rebuilds `config_overrides` from the readable
+history rows in one transaction, drops unreadable rows, keeps the newest readable row per
+key, regenerates the checksum and commits only after the rebuilt snapshot verifies. A
+failed recovery leaves the existing rows unchanged. An unreadable database reports
+`config store error: recovery_refused` and keeps its bytes.
+
 The commands open an existing database read-only and require the UTF-8 configuration
 schema. They check the filesystem entry types, row field types, and the 16 MiB per-query
 text limit before rendering a result. The byte limit includes text after an embedded NUL.

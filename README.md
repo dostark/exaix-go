@@ -37,7 +37,7 @@ modified at build time. Both options write to standard output and exit with stat
 - `exactl config check-file <path>` checks one configuration file.
 - `exactl config get <key>` prints the effective value of any registered setting.
 - `exactl config set <key> <value>` and `exactl config unset <key>` write one override to `<root>/.exa/config.db` and ask a running daemon to reload. A stored override takes precedence over the startup file.
-- `exactl config history guardrail.screen_timeout_ms` shows recent stored overrides.
+- `exactl config history guardrail.screen_timeout_ms`, `exactl config rollback <key> <id>` and `exactl config compact [--recover]` inspect history, append a rollback row and compact or recover the override table.
   See [configuration tooling](docs/tooling.md#configuration-get) and [configuration](docs/config.md#durable-overrides) for flags, precedence and refusal categories.
 - `exactl factory fold <snapshot.json>` prints the run state and the open reachability keys of one exported snapshot. It reads one file, opens no journal database and writes nothing. [Tooling](docs/tooling.md#factory-snapshot-fold) lists the input shape, limits and status codes.
 - `exactl log list --db <path>` lists the newest 50 rows from an existing journal. [Tooling](docs/tooling.md#journal-list) describes table and JSON output.

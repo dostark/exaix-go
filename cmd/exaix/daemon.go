@@ -145,6 +145,9 @@ func runDaemonOwned(
 	}
 	defer func() { _ = portal.Close() }()
 
+	verifyCtx, verifyCancel := context.WithTimeout(context.Background(), configCheckTimeout)
+	verifyAndJournalConfigIntegrity(verifyCtx, root, store, logger)
+	verifyCancel()
 	configSource := openReloadablePlanningConfig(startup, configPath, root, store, logger)
 	provider, err := openDaemonProviderWithSource(
 		startup, root, ownerUID, store, logger, time.Now, configSource, egress.SenderOptions{},

@@ -50,6 +50,8 @@ const (
 	InvalidValue     ErrorKind = "invalid_value"
 	HeadMoved        ErrorKind = "config_head_moved"
 	RateLimited      ErrorKind = "rate_limited"
+	HistoryNotFound  ErrorKind = "history_not_found"
+	RecoveryRefused  ErrorKind = "recovery_refused"
 )
 
 // Error holds the store refusal and an optional diagnostic cause.

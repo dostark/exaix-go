@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -30,6 +31,7 @@ const (
 	driverName           = "sqlite"
 	runtimeDirMode       = 0o700
 	configSourceCLI      = "cli"
+	configSourceRollback = "rollback"
 	configSwapHot        = "hot"
 	configSwapRestart    = "restart"
 	configChecksumKey    = "_checksum"
@@ -57,11 +59,25 @@ type WriterLimits struct {
 
 // Writer owns the read-write connection of one configuration store.
 type Writer struct {
-	db            *sql.DB
-	logger        *slog.Logger
-	hardLimit     int64
-	warnThreshold int64
-	debounceMax   int
+	db                  *sql.DB
+	logger              *slog.Logger
+	hardLimit           int64
+	warnThreshold       int64
+	debounceMax         int
+	recoverBeforeCommit func() error
+}
+
+type writeGuards struct {
+	hardLimit bool
+	debounce  bool
+	validate  func() error
+}
+
+type overrideWrite struct {
+	key    string
+	text   *string
+	source string
+	swap   string
 }
 
 // OpenWrite opens or creates <root>/.exa/config.db and admits the three configuration tables.
@@ -244,16 +260,21 @@ func (w *Writer) Set(
 	if !isNull {
 		stored = &text
 	}
-	if _, err = registry.Resolve(path, l1.ConfigSources{
-		Overrides: []l1.ConfigOverride{{Key: path, Value: stored}},
-	}); err != nil {
-		return OverrideRow{}, &Error{Kind: InvalidValue, cause: err}
-	}
 	swap := configSwapHot
 	if definition.Swap == l1.SwapRestart {
 		swap = configSwapRestart
 	}
-	return w.write(ctx, path, stored, configSourceCLI, swap, opts, stored != nil)
+	validate := func() error {
+		if _, resolveErr := registry.Resolve(path, l1.ConfigSources{
+			Overrides: []l1.ConfigOverride{{Key: path, Value: stored}},
+		}); resolveErr != nil {
+			return &Error{Kind: InvalidValue, cause: resolveErr}
+		}
+		return nil
+	}
+	return w.write(ctx, path, stored, configSourceCLI, swap, opts, writeGuards{
+		hardLimit: stored != nil, debounce: true, validate: validate,
+	})
 }
 
 // Unset appends a null override row for a registered key.
@@ -266,34 +287,130 @@ func (w *Writer) Unset(
 	if _, found := l1.NewAdminConfigRegistry().Definition(path); !found {
 		return OverrideRow{}, &Error{Kind: UnknownKey}
 	}
-	return w.write(ctx, path, nil, configSourceCLI, configSwapHot, opts, false)
+	return w.write(ctx, path, nil, configSourceCLI, configSwapHot, opts, writeGuards{})
+}
+
+// Rollback appends a row that restores the value and swap class of one history row of the key.
+func (w *Writer) Rollback(
+	ctx context.Context, path string, historyID int64, by leaf.ActorType, opts WriteOptions,
+) (OverrideRow, error) {
+	if err := requireOperator(by); err != nil {
+		return OverrideRow{}, err
+	}
+	if historyID < 1 {
+		return OverrideRow{}, &Error{Kind: HistoryNotFound}
+	}
+	tx, err := w.db.BeginTx(ctx, nil)
+	if err != nil {
+		return OverrideRow{}, classify(ctx, err, OpenFailed)
+	}
+	defer func() { _ = tx.Rollback() }()
+	target, err := historyRow(ctx, tx, path, historyID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return OverrideRow{}, &Error{Kind: HistoryNotFound}
+	}
+	if err != nil {
+		return OverrideRow{}, classify(ctx, err, InvalidRow)
+	}
+	if validateErr := validateRestoredValue(path, target.Value); validateErr != nil {
+		return OverrideRow{}, validateErr
+	}
+	row, err := w.writeTx(ctx, tx, overrideWrite{
+		key: path, text: target.Value, source: configSourceRollback, swap: target.SwapClass,
+	}, opts, writeGuards{hardLimit: target.Value != nil})
+	if err != nil {
+		return OverrideRow{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return OverrideRow{}, classify(ctx, err, OpenFailed)
+	}
+	return row, nil
+}
+
+func validateRestoredValue(path string, value *string) error {
+	if value == nil {
+		return nil
+	}
+	registry := l1.NewAdminConfigRegistry()
+	if _, found := registry.Definition(path); !found {
+		return nil
+	}
+	if _, err := registry.Resolve(path, l1.ConfigSources{
+		Overrides: []l1.ConfigOverride{{Key: path, Value: value}},
+	}); err != nil {
+		return &Error{Kind: InvalidValue, cause: err}
+	}
+	return nil
+}
+
+func historyRow(ctx context.Context, tx *sql.Tx, path string, id int64) (OverrideRow, error) {
+	var unset bool
+	var value, source, swap, created []byte
+	if err := tx.QueryRowContext(ctx,
+		"SELECT value IS NULL, CAST(value AS BLOB), CAST(source AS BLOB), "+
+			"CAST(swap_class AS BLOB), CAST(created_at AS BLOB) "+
+			"FROM main.config_overrides WHERE key = ? AND id = ?", path, id,
+	).Scan(&unset, &value, &source, &swap, &created); err != nil {
+		return OverrideRow{}, err
+	}
+	for _, field := range [][]byte{value, source, swap, created} {
+		if !utf8.Valid(field) {
+			return OverrideRow{}, &Error{Kind: InvalidRow}
+		}
+	}
+	row := OverrideRow{Key: path, ID: id, Source: string(source), SwapClass: string(swap), CreatedAt: string(created)}
+	if !unset {
+		row.Value = new(string(value))
+	}
+	return row, nil
 }
 
 func (w *Writer) write(
-	ctx context.Context, key string, text *string, source, swap string, opts WriteOptions, checkLimits bool,
+	ctx context.Context, key string, text *string, source, swap string, opts WriteOptions, guards writeGuards,
 ) (OverrideRow, error) {
 	tx, err := w.db.BeginTx(ctx, nil)
 	if err != nil {
 		return OverrideRow{}, classify(ctx, err, OpenFailed)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if headErr := checkExpectedHead(ctx, tx, key, opts.ExpectedHead); headErr != nil {
-		return OverrideRow{}, headErr
+	row, err := w.writeTx(ctx, tx, overrideWrite{key: key, text: text, source: source, swap: swap}, opts, guards)
+	if err != nil {
+		return OverrideRow{}, err
 	}
-	if checkLimits {
-		if limitErr := w.checkLimits(ctx, tx); limitErr != nil {
-			return OverrideRow{}, limitErr
+	if err = tx.Commit(); err != nil {
+		return OverrideRow{}, classify(ctx, err, OpenFailed)
+	}
+	return row, nil
+}
+
+func (w *Writer) writeTx(
+	ctx context.Context, tx *sql.Tx, write overrideWrite, opts WriteOptions, guards writeGuards,
+) (OverrideRow, error) {
+	if guards.validate != nil {
+		if validateErr := guards.validate(); validateErr != nil {
+			return OverrideRow{}, validateErr
 		}
 	}
-	planned := OverrideRow{Value: text, Source: source, SwapClass: swap}
+	if headErr := checkExpectedHead(ctx, tx, write.key, opts.ExpectedHead); headErr != nil {
+		return OverrideRow{}, headErr
+	}
+	if guards.debounce {
+		if debounceErr := w.checkDebounce(ctx, tx); debounceErr != nil {
+			return OverrideRow{}, debounceErr
+		}
+	}
+	if hardErr := w.checkHardLimit(ctx, tx, guards.hardLimit); hardErr != nil {
+		return OverrideRow{}, hardErr
+	}
+	planned := OverrideRow{Value: write.text, Source: write.source, SwapClass: write.swap}
 	if opts.DryRun {
 		return planned, nil
 	}
-	row, err := insertOverrideRow(ctx, tx, key, text, source, swap)
+	row, err := insertOverrideRow(ctx, tx, write.key, write.text, write.source, write.swap)
 	if err != nil {
 		return OverrideRow{}, classify(ctx, err, OpenFailed)
 	}
-	if err = tx.Commit(); err != nil {
+	if err = persistChecksumTx(ctx, tx); err != nil {
 		return OverrideRow{}, classify(ctx, err, OpenFailed)
 	}
 	return row, nil
@@ -314,17 +431,7 @@ func checkExpectedHead(ctx context.Context, tx *sql.Tx, key string, expected *in
 	return nil
 }
 
-func (w *Writer) checkLimits(ctx context.Context, tx *sql.Tx) error {
-	var count int64
-	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM main.config_overrides").Scan(&count); err != nil {
-		return classify(ctx, err, OpenFailed)
-	}
-	if count >= w.hardLimit {
-		return &Error{Kind: RateLimited}
-	}
-	if count >= w.warnThreshold && w.logger != nil {
-		w.logger.Warn("config.override.threshold", logFieldRows, count, "threshold", w.warnThreshold)
-	}
+func (w *Writer) checkDebounce(ctx context.Context, tx *sql.Tx) error {
 	var recent int64
 	if err := tx.QueryRowContext(ctx,
 		"SELECT COUNT(*) FROM main.config_overrides WHERE source = ? AND created_at >= datetime('now', ?)",
@@ -332,6 +439,20 @@ func (w *Writer) checkLimits(ctx context.Context, tx *sql.Tx) error {
 		return classify(ctx, err, OpenFailed)
 	}
 	if recent >= int64(w.debounceMax) {
+		return &Error{Kind: RateLimited}
+	}
+	return nil
+}
+
+func (w *Writer) checkHardLimit(ctx context.Context, tx *sql.Tx, enforce bool) error {
+	var count int64
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM main.config_overrides").Scan(&count); err != nil {
+		return classify(ctx, err, OpenFailed)
+	}
+	if count >= w.warnThreshold && w.logger != nil {
+		w.logger.Warn("config.override.threshold", logFieldRows, count, "threshold", w.warnThreshold)
+	}
+	if enforce && count >= w.hardLimit {
 		return &Error{Kind: RateLimited}
 	}
 	return nil

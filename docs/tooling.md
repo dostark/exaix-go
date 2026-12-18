@@ -429,6 +429,30 @@ invalid value exits 1 with `config value error: <category>`. A refused actor giv
 `config store error: config_head_moved`; the debounce and hard limit give
 `config store error: rate_limited`. Malformed arguments exit 2.
 
+### Configuration rollback and compact
+
+Append a rollback row or compact the stored override history.
+
+```sh
+exactl config history guardrail.screen_timeout_ms --limit 2
+exactl config rollback guardrail.screen_timeout_ms 1
+exactl config compact
+exactl config compact --recover
+```
+
+`config rollback <key> <id>` appends a row with the value and swap class of history row
+`id`. It refuses an id that does not belong to the key with `config key not found` and
+exits 3. `--expected-head <id>` refuses a stale head with
+`config store error: config_head_moved`. A committed rollback journals
+`config.rolled_back` with the key, target id, source and swap class, but no value, and
+asks a running daemon to reload.
+
+`config compact` keeps the newest row of every key and reports the number of removed rows.
+`config compact --recover` rebuilds the override table from readable history rows in one
+transaction, drops unreadable rows and regenerates the checksum. A failed recovery keeps
+the existing rows. An unreadable database gives `config store error: recovery_refused` and
+keeps its bytes. JSON output carries `id`, `action`, `status` and `removed`.
+
 ### Configuration refusals
 
 The commands write one diagnostic line to stderr and leave stdout empty.

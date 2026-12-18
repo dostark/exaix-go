@@ -116,7 +116,8 @@ func (opts *configWriteOptions) assignPositional(verb string, positional []strin
 	}
 	opts.key = positional[0]
 	switch {
-	case verb == configSetWord && len(positional) == configWritePositionalMax:
+	case (verb == configSetWord || verb == configRollbackWord) &&
+		len(positional) == configWritePositionalMax:
 		opts.value = positional[1]
 		return *opts, true
 	case verb == configUnsetWord && len(positional) == 1:
@@ -192,7 +193,7 @@ func commitConfigWrite(
 	if journalErr := appendConfigJournal(ctx, startup, root, key, row); journalErr != nil {
 		return writeLine(stderr, configStoreErrorPrefix+string(configstore.KindOf(journalErr)), exitFailure)
 	}
-	if _, reloadErr := applyConfigOverride(ctx, startup, root); reloadErr != nil {
+	if reloadErr := applyConfigOverride(ctx, startup, root); reloadErr != nil {
 		return writeLine(stderr, configReloadPrefix+reloadErr.Error(), exitFailure)
 	}
 	return exitOK
@@ -233,7 +234,7 @@ func parseConfigValue(verb, text string) schemas.Value {
 func reportConfigWriteError(err error, stderr io.Writer) int {
 	kind := configstore.KindOf(err)
 	switch kind {
-	case configstore.UnknownKey:
+	case configstore.UnknownKey, configstore.HistoryNotFound:
 		return writeLine(stderr, configKeyNotFound, exitConfigKeyNotFound)
 	case configstore.InvalidValue:
 		category := "invalid_value"
@@ -248,6 +249,15 @@ func reportConfigWriteError(err error, stderr io.Writer) int {
 
 func appendConfigJournal(
 	ctx context.Context, startup l1.StartupConfig, root, key string, row configstore.OverrideRow,
+) error {
+	payload := configUpdatedPayload{
+		Key: key, Source: row.Source, SwapClass: row.SwapClass, HistoryID: row.ID,
+	}
+	return appendConfigJournalEvent(ctx, startup, root, configUpdatedAction, key, payload)
+}
+
+func appendConfigJournalEvent(
+	ctx context.Context, startup l1.StartupConfig, root, action, targetKey string, event any,
 ) error {
 	segments := strings.Split(filepath.ToSlash(startup.Config.Paths.Runtime), "/")
 	if _, _, err := platform.EnsureLocalDir(root, segments...); err != nil {
@@ -276,51 +286,46 @@ func appendConfigJournal(
 	if err != nil {
 		return err
 	}
-	payload, err := l1.MarshalJournalPayload(configUpdatedPayload{
-		Key: key, Source: row.Source, SwapClass: row.SwapClass, HistoryID: row.ID,
-	})
+	payload, err := l1.MarshalJournalPayload(event)
 	if err != nil {
 		return err
 	}
-	target := key
+	target := targetKey
 	_, err = store.AppendInputs(ctx, []l1.JournalInput{{
-		ID: id, TraceID: trace, Actor: configJournalActor, ActionType: configUpdatedAction,
+		ID: id, TraceID: trace, Actor: configJournalActor, ActionType: action,
 		Target: &target, Payload: payload, CostUSD: schemas.Absent[float64](), Timestamp: time.Now().UTC(),
 	}})
 	return err
 }
 
 // applyConfigOverride asks a running daemon to reload. An absent daemon leaves the write committed.
-func applyConfigOverride(ctx context.Context, startup l1.StartupConfig, root string) (string, error) {
+func applyConfigOverride(ctx context.Context, startup l1.StartupConfig, root string) error {
 	rtDir, err := daemonhost.OpenExistingRuntimeDir(root, startup.Config.Paths.Runtime)
 	if errors.Is(err, daemonhost.ErrNotRunning) {
-		return "", nil
+		return nil
 	}
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer func() { _ = rtDir.Close() }()
 	client, err := rtDir.Dial(ctx)
 	if errors.Is(err, daemonhost.ErrNotRunning) {
-		return "", nil
+		return nil
 	}
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer func() { _ = client.Close() }()
 	resp, err := client.ConfigReload(ctx)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if !resp.OK {
 		reason := resp.Reason
 		if reason == "" {
 			reason = daemonhost.ErrControlUnavailable.Error()
 		}
-		return "", errors.New(reason)
+		return errors.New(reason)
 	}
-	if resp.Status != nil && resp.Status.ConfigGeneration != nil {
-		return *resp.Status.ConfigGeneration, nil
-	}
-	return "", nil
+	return nil
 }

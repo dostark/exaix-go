@@ -2,15 +2,23 @@ package configstore
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"errors"
 	"log/slog"
+	"os"
 	"path/filepath"
+	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
+
+var errRecoveryInterrupted = errors.New("recovery interrupted")
 
 const (
 	testGuardrailKey = "guardrail.screen_timeout_ms"
@@ -59,14 +67,14 @@ func mustSetNumber(t *testing.T, writer *Writer, number string, opts WriteOption
 	return row
 }
 
-func historyRows(t *testing.T, root, key string) []OverrideRow {
+func historyRows(t *testing.T, root string) []OverrideRow {
 	t.Helper()
 	store, err := OpenRead(t.Context(), root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = store.Close() }()
-	history, err := store.History(t.Context(), key, DefaultHistoryLimit)
+	history, err := store.History(t.Context(), testGuardrailKey, DefaultHistoryLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +91,7 @@ func TestSetWritesOverrideAndHistory(t *testing.T) {
 	if row.ID != 1 || row.CreatedAt == "" {
 		t.Fatalf("row id or created_at = %+v", row)
 	}
-	history := historyRows(t, root, testGuardrailKey)
+	history := historyRows(t, root)
 	if len(history) != 1 || history[0].Value == nil || *history[0].Value != "2500" {
 		t.Fatalf("history = %+v", history)
 	}
@@ -123,7 +131,7 @@ func TestExpectedHeadMismatchRefused(t *testing.T) {
 	if KindOf(err) != HeadMoved {
 		t.Fatalf("stale unset error = %v, want config_head_moved", err)
 	}
-	history := historyRows(t, root, testGuardrailKey)
+	history := historyRows(t, root)
 	if len(history) != 2 || history[0].Value == nil || *history[0].Value != "2600" {
 		t.Fatalf("history after refused writes = %+v", history)
 	}
@@ -134,7 +142,7 @@ func TestSetRateLimitAndHardLimit(t *testing.T) {
 	writer := openWriter(t, root)
 	var logs bytes.Buffer
 	writer.SetLogger(slog.New(slog.NewJSONHandler(&logs, nil)))
-	writer.SetLimits(WriterLimits{HardLimit: 4, WarnThreshold: 2, DebounceMax: 2})
+	writer.SetLimits(WriterLimits{HardLimit: 8, WarnThreshold: 2, DebounceMax: 2})
 	for index := range 2 {
 		if _, err := setNumber(t, writer, "2500", WriteOptions{}); err != nil {
 			t.Fatalf("write %d: %v", index, err)
@@ -147,7 +155,7 @@ func TestSetRateLimitAndHardLimit(t *testing.T) {
 	if !strings.Contains(logs.String(), "config.override.threshold") {
 		t.Fatalf("warn threshold log missing: %s", logs.String())
 	}
-	writer.SetLimits(WriterLimits{HardLimit: 3, WarnThreshold: 100, DebounceMax: 100})
+	writer.SetLimits(WriterLimits{HardLimit: 5, WarnThreshold: 100, DebounceMax: 100})
 	mustSetNumber(t, writer, "2500", WriteOptions{})
 	_, err = setNumber(t, writer, "2500", WriteOptions{})
 	if KindOf(err) != RateLimited {
@@ -225,5 +233,274 @@ func TestOverridesListsLatestPerKey(t *testing.T) {
 	}
 	if rows[1].Key != testTextKey || rows[1].Value != nil {
 		t.Fatalf("second override = %+v", rows[1])
+	}
+}
+
+func stringValue(text string) schemas.Value {
+	return schemas.Value{Kind: schemas.KindString, Text: text}
+}
+
+func insertInvalidValueRow(t *testing.T, root, key string) {
+	t.Helper()
+	db, err := sql.Open(driverName, filepath.Join(root, runtimeDirectory, databaseFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err = db.ExecContext(t.Context(),
+		"INSERT INTO config_overrides (key, value, source, swap_class) VALUES (?, CAST(X'80FF' AS TEXT), 'cli', 'hot')",
+		key); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func rawOverrideIDs(t *testing.T, root string) []int64 {
+	t.Helper()
+	db, err := sql.Open(driverName, filepath.Join(root, runtimeDirectory, databaseFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	rows, err := db.QueryContext(t.Context(), "SELECT id FROM config_overrides ORDER BY id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	ids := make([]int64, 0)
+	for rows.Next() {
+		var id int64
+		if err = rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	if err = rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return ids
+}
+
+func readEffectiveOverrides(t *testing.T, root string) []OverrideRow {
+	t.Helper()
+	store, err := OpenRead(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	rows, err := store.Overrides(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+func verifyIntegrity(t *testing.T, root string) IntegrityResult {
+	t.Helper()
+	store, err := OpenRead(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	result, err := store.VerifyIntegrity(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func TestRollbackAddsHistoryRow(t *testing.T) {
+	root := t.TempDir()
+	writer := openWriter(t, root)
+	mustSetNumber(t, writer, "2500", WriteOptions{})
+	mustSetNumber(t, writer, "3000", WriteOptions{})
+	row, err := writer.Rollback(t.Context(), testGuardrailKey, 1, leaf.ActorTypeUser, WriteOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.ID != 5 || row.Value == nil || *row.Value != "2500" ||
+		row.Source != "rollback" || row.SwapClass != "restart" {
+		t.Fatalf("rollback row = %+v", row)
+	}
+	history := historyRows(t, root)
+	if len(history) != 3 || history[0].ID != 5 || history[1].ID != 3 || history[2].ID != 1 {
+		t.Fatalf("history ids = %+v", history)
+	}
+	if history[0].Source != "rollback" || history[0].SwapClass != "restart" {
+		t.Fatalf("rollback history row = %+v", history[0])
+	}
+}
+
+func TestRollbackRejectsForeignID(t *testing.T) {
+	root := t.TempDir()
+	writer := openWriter(t, root)
+	mustSetNumber(t, writer, "2500", WriteOptions{})
+	profile, err := writer.Set(t.Context(), testTextKey, stringValue("dev"), leaf.ActorTypeUser, WriteOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = writer.Rollback(t.Context(), testGuardrailKey, profile.ID, leaf.ActorTypeUser, WriteOptions{})
+	if KindOf(err) != HistoryNotFound {
+		t.Fatalf("foreign rollback error = %v, want history_not_found", err)
+	}
+	_, err = writer.Rollback(t.Context(), testGuardrailKey, 999, leaf.ActorTypeUser, WriteOptions{})
+	if KindOf(err) != HistoryNotFound {
+		t.Fatalf("missing rollback error = %v, want history_not_found", err)
+	}
+	history := historyRows(t, root)
+	if len(history) != 1 || history[0].Value == nil || *history[0].Value != "2500" {
+		t.Fatalf("history after refused rollback = %+v", history)
+	}
+}
+
+func TestCompactRecoversCorruptOverrides(t *testing.T) {
+	root := t.TempDir()
+	writer := openWriter(t, root)
+	mustSetNumber(t, writer, "2500", WriteOptions{})
+	mustSetNumber(t, writer, "3000", WriteOptions{})
+	insertInvalidValueRow(t, root, testGuardrailKey)
+	store, err := OpenRead(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.Overrides(t.Context()); KindOf(err) != InvalidRow {
+		_ = store.Close()
+		t.Fatalf("corrupt read error = %v, want invalid_row", err)
+	}
+	_ = store.Close()
+	removed, err := writer.CompactRecover(t.Context())
+	if err != nil || removed != 1 {
+		t.Fatalf("recover = %d, %v, want 1 removed", removed, err)
+	}
+	rows := readEffectiveOverrides(t, root)
+	if len(rows) != 1 || rows[0].Value == nil || *rows[0].Value != "3000" {
+		t.Fatalf("recovered overrides = %+v", rows)
+	}
+	if result := verifyIntegrity(t, root); !result.OK {
+		t.Fatalf("integrity after recovery = %+v", result)
+	}
+	badRoot := t.TempDir()
+	exaDir := filepath.Join(badRoot, runtimeDirectory)
+	if err = os.Mkdir(exaDir, runtimeDirMode); err != nil {
+		t.Fatal(err)
+	}
+	badPath := filepath.Join(exaDir, databaseFile)
+	original := []byte("not a sqlite database")
+	if err = os.WriteFile(badPath, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = RecoverConfig(t.Context(), badRoot); KindOf(err) != RecoveryRefused {
+		t.Fatalf("unreadable recovery error = %v, want recovery_refused", err)
+	}
+	after, err := os.ReadFile(badPath)
+	if err != nil || !bytes.Equal(after, original) {
+		t.Fatalf("unreadable source changed: %v", err)
+	}
+}
+
+func assertSingleHistoryRow(t *testing.T, root string, wantID int64, wantValue string) {
+	t.Helper()
+	history := historyRows(t, root)
+	if len(history) != 1 || history[0].ID != wantID || history[0].Value == nil || *history[0].Value != wantValue {
+		t.Fatalf("history = %+v, want id %d value %q", history, wantID, wantValue)
+	}
+}
+
+func assertRecoveredOverrides(t *testing.T, root string) {
+	t.Helper()
+	rows := readEffectiveOverrides(t, root)
+	if len(rows) != 2 || rows[0].Key != testGuardrailKey || rows[0].Value == nil || *rows[0].Value != "3000" {
+		t.Fatalf("recovered overrides = %+v", rows)
+	}
+	if rows[1].Key != testTextKey || rows[1].Value == nil || *rows[1].Value != "dev" {
+		t.Fatalf("recovered profile = %+v", rows[1])
+	}
+	if result := verifyIntegrity(t, root); !result.OK {
+		t.Fatalf("integrity after recovery = %+v", result)
+	}
+}
+
+func TestConfigCompactRecoveryIsAtomic(t *testing.T) {
+	root := t.TempDir()
+	writer := openWriter(t, root)
+	mustSetNumber(t, writer, "2500", WriteOptions{})
+	mustSetNumber(t, writer, "3000", WriteOptions{})
+	if _, err := writer.Set(t.Context(), testTextKey, stringValue("dev"),
+		leaf.ActorTypeUser, WriteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := writer.Compact(t.Context())
+	if err != nil || removed != 3 {
+		t.Fatalf("compact = %d, %v, want 3 removed", removed, err)
+	}
+	assertSingleHistoryRow(t, root, 3, "3000")
+	insertInvalidValueRow(t, root, testGuardrailKey)
+	before := rawOverrideIDs(t, root)
+	writer.recoverBeforeCommit = func() error { return errRecoveryInterrupted }
+	_, err = writer.CompactRecover(t.Context())
+	if !errors.Is(err, errRecoveryInterrupted) {
+		t.Fatalf("interrupted recover error = %v", err)
+	}
+	if after := rawOverrideIDs(t, root); !reflect.DeepEqual(after, before) {
+		t.Fatalf("interrupted recovery changed ids: %v -> %v", before, after)
+	}
+	writer.recoverBeforeCommit = nil
+	if _, err = writer.CompactRecover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	assertRecoveredOverrides(t, root)
+}
+
+func TestIntegrityChecksumAfterWrite(t *testing.T) {
+	root := t.TempDir()
+	writer := openWriter(t, root)
+	mustSetNumber(t, writer, "2500", WriteOptions{})
+	if _, err := writer.Unset(t.Context(), testTextKey, leaf.ActorTypeUser, WriteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256([]byte(testGuardrailKey + "||2500"))
+	want := hex.EncodeToString(digest[:])
+	result := verifyIntegrity(t, root)
+	if !result.OK || result.Stored == nil || *result.Stored != want || result.Computed != want {
+		t.Fatalf("integrity after write = %+v, want %q", result, want)
+	}
+	value := "9999"
+	insertRawRow(t, root, testGuardrailKey, &value)
+	tampered := verifyIntegrity(t, root)
+	if tampered.OK || tampered.Stored == nil || *tampered.Stored != want || tampered.Computed == want {
+		t.Fatalf("tampered integrity = %+v", tampered)
+	}
+}
+
+func TestConfigHistoryLimit(t *testing.T) {
+	if DefaultHistoryLimit != 50 || MaxHistoryLimit != 1000 {
+		t.Fatalf("history limits = %d, %d", DefaultHistoryLimit, MaxHistoryLimit)
+	}
+	root := t.TempDir()
+	writer := openWriter(t, root)
+	for index := 1; index <= 60; index++ {
+		if _, err := writer.db.ExecContext(t.Context(),
+			"INSERT INTO main.config_overrides (key, value, source, swap_class) VALUES (?, ?, 'cli', 'hot')",
+			testGuardrailKey, strconv.Itoa(index)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store, err := OpenRead(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	rows, err := store.History(t.Context(), testGuardrailKey, DefaultHistoryLimit)
+	if err != nil || len(rows) != 50 || rows[0].Value == nil || *rows[0].Value != "60" {
+		t.Fatalf("default history = %d, %v", len(rows), err)
+	}
+	all, err := store.History(t.Context(), testGuardrailKey, MaxHistoryLimit)
+	if err != nil || len(all) != 60 {
+		t.Fatalf("max history = %d, %v", len(all), err)
+	}
+	if _, err = store.History(t.Context(), testGuardrailKey, 0); err == nil {
+		t.Fatal("zero history limit accepted")
+	}
+	if _, err = store.History(t.Context(), testGuardrailKey, MaxHistoryLimit+1); err == nil {
+		t.Fatal("over-max history limit accepted")
 	}
 }

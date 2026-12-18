@@ -43,6 +43,8 @@ const (
 		"       " + configHistorySyntax + "\n" +
 		"       " + configSetSyntax + "\n" +
 		"       " + configUnsetSyntax + "\n" +
+		"       " + configRollbackSyntax + "\n" +
+		"       " + configCompactSyntax + "\n" +
 		"       exactl factory fold <snapshot.json>\n" +
 		"       exactl log verify --db <path>\n" +
 		"       " + logListUsage + "\n" +
@@ -142,6 +144,12 @@ func runController(args []string, stdout, stderr io.Writer) int {
 	}
 	if isConfigWrite(args, configUnsetWord) {
 		return runConfigUnset(args[len(configQueryWords(configUnsetWord)):], stdout, stderr)
+	}
+	if isConfigWrite(args, configRollbackWord) {
+		return runConfigRollback(args[len(configQueryWords(configRollbackWord)):], stdout, stderr)
+	}
+	if isConfigWrite(args, configCompactWord) {
+		return runConfigCompact(args[len(configQueryWords(configCompactWord)):], stdout, stderr)
 	}
 	if isConfigFileCheck(args) {
 		return runConfigFileCheck(args[len(configFileCheckWords()):], stdout, stderr)

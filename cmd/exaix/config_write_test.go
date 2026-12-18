@@ -15,7 +15,7 @@ type configJournalRow struct {
 	Payload    string
 }
 
-func configJournalRows(t *testing.T, root string) []configJournalRow {
+func configJournalRows(t *testing.T, root, action string) []configJournalRow {
 	t.Helper()
 	path := filepath.Join(root, ".exa", "journal.db")
 	if _, err := os.Stat(path); err != nil {
@@ -28,7 +28,7 @@ func configJournalRows(t *testing.T, root string) []configJournalRow {
 	defer func() { _ = db.Close() }()
 	rows, err := db.QueryContext(t.Context(),
 		"SELECT action_type, COALESCE(target, ''), payload FROM activity "+
-			"WHERE action_type = ? ORDER BY rowid", configUpdatedAction)
+			"WHERE action_type = ? ORDER BY rowid", action)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestConfigSecretNotJournaled(t *testing.T) {
 	if strings.Contains(got.stdout+got.stderr, secret) {
 		t.Fatalf("command output leaked the secret: %+v", got)
 	}
-	rows := configJournalRows(t, root)
+	rows := configJournalRows(t, root, configUpdatedAction)
 	if len(rows) != 1 {
 		t.Fatalf("config.updated rows = %+v, want one", rows)
 	}
@@ -95,10 +95,10 @@ func TestConfigSecretNotJournaled(t *testing.T) {
 	got = runConfigAt(t, binary, dir, explicit, "set", "system.active_profile", "stale", "--expected-head", "0")
 	expectConfigResult(t, got, result{code: wantInvalid, stderr: "config store error: config_head_moved\n"})
 	// A dry run writes no row and no journal row.
-	before := len(configJournalRows(t, root))
+	before := len(configJournalRows(t, root, configUpdatedAction))
 	got = runConfigAt(t, binary, dir, explicit, "set", "guardrail.screen_timeout_ms", "2500", "--dry-run")
 	expectConfigResult(t, got, result{})
-	if after := len(configJournalRows(t, root)); after != before {
+	if after := len(configJournalRows(t, root, configUpdatedAction)); after != before {
 		t.Fatalf("dry run journal rows = %d, want %d", after, before)
 	}
 	got = runConfigAt(t, binary, dir, explicit, "get", "guardrail.screen_timeout_ms")
@@ -135,8 +135,8 @@ func TestUnsetWritesNullRow(t *testing.T) {
 	}
 	expectConfigResult(t, runConfigAt(t, binary, dir, explicit, "get", "guardrail.screen_timeout_ms"),
 		result{stdout: "10000\n"})
-	journal := configJournalRows(t, root)
-	if len(journal) != 2 || !strings.Contains(journal[1].Payload, `"history_id":2`) {
+	journal := configJournalRows(t, root, configUpdatedAction)
+	if len(journal) != 2 || !strings.Contains(journal[1].Payload, `"history_id":3`) {
 		t.Fatalf("config.updated rows = %+v", journal)
 	}
 	// A dry-run unset writes nothing.
@@ -145,5 +145,112 @@ func TestUnsetWritesNullRow(t *testing.T) {
 	got := runConfigAt(t, binary, dir, explicit, "history", "guardrail.screen_timeout_ms", "-o", "json")
 	if got.stdout != history.stdout {
 		t.Fatalf("dry-run unset changed history: %s", got.stdout)
+	}
+}
+
+type configRollbackMutation struct {
+	ID            string  `json:"id"`
+	Action        string  `json:"action"`
+	Status        string  `json:"status"`
+	ToID          int64   `json:"toId"`
+	RestoredValue *string `json:"restoredValue"`
+}
+
+type configCompactMutation struct {
+	ID      string `json:"id"`
+	Action  string `json:"action"`
+	Status  string `json:"status"`
+	Removed int    `json:"removed"`
+}
+
+func assertRollbackMutation(t *testing.T, stdout, key string) {
+	t.Helper()
+	var mutation configRollbackMutation
+	if err := json.Unmarshal([]byte(stdout), &mutation); err != nil {
+		t.Fatal(err)
+	}
+	if mutation.ID != key || mutation.Action != "rollback" || mutation.Status != "rolled_back" ||
+		mutation.ToID != 1 || mutation.RestoredValue == nil || *mutation.RestoredValue != "2500" {
+		t.Fatalf("rollback mutation = %+v", mutation)
+	}
+}
+
+func assertRolledBackJournal(t *testing.T, root, key string) {
+	t.Helper()
+	rows := configJournalRows(t, root, "config.rolled_back")
+	if len(rows) != 1 || rows[0].Target != key || strings.Contains(rows[0].Payload, "2500") {
+		t.Fatalf("rolled_back rows = %+v", rows)
+	}
+	var payload struct {
+		Key       string `json:"key"`
+		ToID      int64  `json:"to_id"`
+		Source    string `json:"source"`
+		SwapClass string `json:"swap_class"`
+	}
+	if err := json.Unmarshal([]byte(rows[0].Payload), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Key != key || payload.ToID != 1 || payload.Source != "rollback" || payload.SwapClass != "restart" {
+		t.Fatalf("rolled_back payload = %+v", payload)
+	}
+}
+
+func assertCompactOutput(t *testing.T, stdout string, wantRemoved int) {
+	t.Helper()
+	var out configCompactMutation
+	if err := json.Unmarshal([]byte(stdout), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.ID != "config" || out.Action != "compact" || out.Status != "compacted" || out.Removed != wantRemoved {
+		t.Fatalf("compact output = %+v, want removed %d", out, wantRemoved)
+	}
+}
+
+func assertHistoryAfterCompact(t *testing.T, stdout string) {
+	t.Helper()
+	var rows []struct {
+		ID    int64   `json:"id"`
+		Value *string `json:"value"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &rows); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].ID != 5 || rows[0].Value == nil || *rows[0].Value != "2500" {
+		t.Fatalf("history after compact = %+v", rows)
+	}
+}
+
+func TestConfigRollbackAndCompact(t *testing.T) {
+	t.Parallel()
+	binary := buildBinary(t)
+	dir := t.TempDir()
+	root := t.TempDir()
+	explicit := filepath.Join(dir, "exa.toml")
+	writeStartup(t, explicit, root)
+	const key = "guardrail.screen_timeout_ms"
+	expectConfigResult(t, runConfigAt(t, binary, dir, explicit, "set", key, "2500"), result{})
+	expectConfigResult(t, runConfigAt(t, binary, dir, explicit, "set", key, "3000"), result{})
+	rolled := runConfigAt(t, binary, dir, explicit, "rollback", key, "1", "-o", "json")
+	if rolled.code != wantOK {
+		t.Fatalf("rollback = %+v", rolled)
+	}
+	assertRollbackMutation(t, rolled.stdout, key)
+	expectConfigResult(t, runConfigAt(t, binary, dir, explicit, "get", key), result{stdout: "2500\n"})
+	assertRolledBackJournal(t, root, key)
+	compacted := runConfigAt(t, binary, dir, explicit, "compact", "-o", "json")
+	if compacted.code != wantOK {
+		t.Fatalf("compact = %+v", compacted)
+	}
+	assertCompactOutput(t, compacted.stdout, 4)
+	history := runConfigAt(t, binary, dir, explicit, "history", key, "-o", "json")
+	if history.code != wantOK {
+		t.Fatalf("history = %+v", history)
+	}
+	assertHistoryAfterCompact(t, history.stdout)
+	missing := runConfigAt(t, binary, dir, explicit, "rollback", key, "999")
+	expectConfigResult(t, missing, result{code: exitConfigKeyNotFound, stderr: configKeyNotFound + "\n"})
+	recovered := runConfigAt(t, binary, dir, explicit, "compact", "--recover", "-o", "json")
+	if recovered.code != wantOK {
+		t.Fatalf("recover = %+v", recovered)
 	}
 }
