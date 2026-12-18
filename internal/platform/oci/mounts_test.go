@@ -411,10 +411,10 @@ func assertWorkerSeccompProfile(t *testing.T, fx workerFixture, spec attempt.Wor
 		t.Fatalf("ValidateMounts: %v", validateErr)
 	}
 	written, readErr := os.ReadFile(fx.seccompProfile)
-	if readErr != nil || !bytes.Equal(written, platform.SeccompProfileBytes()) {
-		t.Fatalf("written profile differs from embedded bytes: %v", readErr)
+	if readErr != nil || !bytes.Equal(written, writtenSeccompProfile(t)) {
+		t.Fatalf("written profile differs from written embedded bytes: %v", readErr)
 	}
-	sum := sha256.Sum256(platform.SeccompProfileBytes())
+	sum := sha256.Sum256(written)
 	if got := string(platform.SeccompProfileSHA256()); got != hex.EncodeToString(sum[:]) {
 		t.Fatalf("SeccompProfileSHA256 = %q, want retained hex digest", got)
 	}

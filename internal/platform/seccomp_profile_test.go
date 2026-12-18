@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -14,19 +13,14 @@ func TestSeccompProfileStoredInPlatform(t *testing.T) {
 	if SeccompProfileName != "seccomp.json" {
 		t.Fatalf("profile name = %q, want seccomp.json", SeccompProfileName)
 	}
-	data := SeccompProfileBytes()
-	sum := sha256.Sum256(data)
+	sum := sha256.Sum256(seccompWorkerProfile)
 	want := hex.EncodeToString(sum[:])
 	if got := string(SeccompProfileSHA256()); got != want {
 		t.Fatalf("SeccompProfileSHA256 = %q, want %q", got, want)
 	}
-	if !strings.Contains(string(data), `"SCMP_ACT_ERRNO"`) || !strings.Contains(string(data), `"socket"`) {
-		t.Fatalf("profile = %q, missing allowlist markers", data)
-	}
-	copyBytes := SeccompProfileBytes()
-	copyBytes[0] = 'X'
-	if slices.Equal(copyBytes, SeccompProfileBytes()) {
-		t.Fatal("SeccompProfileBytes returned the shared embedding slice")
+	if !strings.Contains(string(seccompWorkerProfile), `"SCMP_ACT_ERRNO"`) ||
+		!strings.Contains(string(seccompWorkerProfile), `"socket"`) {
+		t.Fatalf("profile = %q, missing allowlist markers", seccompWorkerProfile)
 	}
 	dir := t.TempDir()
 	root, err := os.OpenRoot(dir)
@@ -50,7 +44,7 @@ func TestSeccompProfileStoredInPlatform(t *testing.T) {
 		t.Fatalf("seccomp.json mode = %o, want 444", info.Mode().Perm())
 	}
 	written, err := os.ReadFile(path)
-	if err != nil || string(written) != string(data) {
+	if err != nil || string(written) != string(seccompWorkerProfile) {
 		t.Fatalf("written seccomp profile differs from embedded bytes: %v", err)
 	}
 	if _, err := WriteSeccompProfile(root); err == nil {

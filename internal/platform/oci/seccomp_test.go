@@ -4,11 +4,31 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/platform"
 )
+
+func writtenSeccompProfile(t *testing.T) []byte {
+	t.Helper()
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	if _, err = platform.WriteSeccompProfile(root); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, platform.SeccompProfileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
 
 type seccompArg struct {
 	Index int    `json:"index"`
@@ -34,7 +54,7 @@ type seccompDocument struct {
 }
 
 func TestWorkerProfileIsAllowlistAndUnixOnlySocket(t *testing.T) {
-	data := platform.SeccompProfileBytes()
+	data := writtenSeccompProfile(t)
 	sum := sha256.Sum256(data)
 	if got := string(platform.SeccompProfileSHA256()); got != hex.EncodeToString(sum[:]) {
 		t.Fatalf("SeccompProfileSHA256 = %q, want embedded bytes digest", got)

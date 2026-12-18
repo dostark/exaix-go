@@ -18,9 +18,6 @@ const SeccompProfileName = "seccomp.json"
 //go:embed seccomp_worker.json
 var seccompWorkerProfile []byte
 
-// SeccompProfileBytes returns a copy of the embedded worker seccomp allowlist.
-func SeccompProfileBytes() []byte { return append([]byte(nil), seccompWorkerProfile...) }
-
 // SeccompProfileSHA256 returns the digest of the embedded worker seccomp allowlist.
 func SeccompProfileSHA256() leaf.Digest {
 	sum := sha256.Sum256(seccompWorkerProfile)

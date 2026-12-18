@@ -115,9 +115,6 @@ func isTrustedHelperName(name string) bool {
 // ErrStagingInspection reports an unreadable or malformed ownership inspection result.
 var ErrStagingInspection = errors.New("staging_inspection_failed")
 
-// StagingOwnershipReport aliases the attempt carrier for daemon purity.
-type StagingOwnershipReport = attempt.StagingOwnershipReport
-
 var (
 	errStagingHelperUnavailable = errors.New("staging_helper_unavailable")
 	errStagingUnshareFailed     = errors.New("staging_unshare_failed")
