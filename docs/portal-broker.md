@@ -99,8 +99,9 @@ On Linux, `TestBrokerReadsRefuseHardLinksAndMounts/mount_crossing` and
 `TestReadToolsRefuseEscapes/mount_crossing` mount a tmpfs inside the activated root and assert
 that reads and listings refuse it. When the direct mount returns `EPERM`, each test re-executes
 only its subtest in a child user and mount namespace (`CLONE_NEWUSER | CLONE_NEWNS`) mapped to
-the caller, so the refusal runs without root. The test skips only when
-`/proc/sys/kernel/unprivileged_userns_clone` is `0` or the namespace clone returns `EPERM`, and
+the caller, so the refusal runs without root. The test skips when
+`/proc/sys/kernel/unprivileged_userns_clone` is `0`, when the namespace clone returns `EPERM`,
+or when mounting tmpfs inside the child user namespace is refused (`EPERM` or `EACCES`), and
 logs the reason. A mutation that removes only the device comparison in the scoped file identity
 check, keeping the link-count check, fails both tests.
 

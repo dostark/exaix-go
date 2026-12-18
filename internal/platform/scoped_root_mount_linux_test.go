@@ -29,11 +29,11 @@ func mountCrossDevice(t *testing.T, target string) (func(), bool) {
 		}
 		return cleanup, true
 	}
-	if !errors.Is(err, syscall.EPERM) {
+	if !mountUnavailable(err) {
 		t.Fatalf("mount tmpfs %s: %v", target, err)
 	}
 	if os.Getenv(mountNamespaceChildEnv) != "" {
-		t.Fatalf("mount tmpfs %s in user namespace: %v", target, err)
+		t.Skipf("mount tmpfs %s in user namespace is unavailable: %v", target, err)
 	}
 	reexecSubtestInMountNamespace(t)
 	return nil, false
@@ -73,17 +73,36 @@ func reexecSubtestInMountNamespace(t *testing.T) {
 		GidMappingsEnableSetgroups: false,
 	}
 	output, err := command.CombinedOutput()
+	text := string(output)
 	if err != nil {
-		if errors.Is(err, syscall.EPERM) {
+		if mountUnavailable(err) {
 			t.Skipf("creating a user namespace was refused: %v", err)
 		}
 		t.Fatalf("mount-crossing child: %v\n%s", err, output)
 	}
-	text := string(output)
+	if reason := childSkipReason(text, t.Name()); reason != "" {
+		t.Skipf("mount-crossing child: %s", reason)
+	}
 	if !strings.Contains(text, "mounted tmpfs in user namespace") ||
 		!strings.Contains(text, "--- PASS: "+t.Name()) {
 		t.Fatalf("mount-crossing child did not run the subtest:\n%s", text)
 	}
+}
+
+func mountUnavailable(err error) bool {
+	return errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES)
+}
+
+func childSkipReason(output, testName string) string {
+	if !strings.Contains(output, "--- SKIP: "+testName) {
+		return ""
+	}
+	for line := range strings.SplitSeq(output, "\n") {
+		if strings.Contains(line, "mount tmpfs") || strings.Contains(line, "user namespaces are disabled") {
+			return strings.TrimSpace(line)
+		}
+	}
+	return "mount-crossing child skipped"
 }
 
 func usernsCloneDisabled() bool {
@@ -100,4 +119,29 @@ func subtestPattern(name string) string {
 		parts[index] = "^" + regexp.QuoteMeta(part) + "$"
 	}
 	return strings.Join(parts, "/")
+}
+
+func TestMountUnavailable(t *testing.T) {
+	t.Parallel()
+	for _, err := range []error{syscall.EPERM, syscall.EACCES} {
+		if !mountUnavailable(err) {
+			t.Errorf("mountUnavailable(%v) = false, want true", err)
+		}
+	}
+	if mountUnavailable(syscall.EINVAL) {
+		t.Error("mountUnavailable(EINVAL) = true, want false")
+	}
+}
+
+func TestChildSkipReason(t *testing.T) {
+	t.Parallel()
+	output := "    mount tmpfs /tmp/x in user namespace is unavailable: permission denied\n" +
+		"--- SKIP: TestExample/mount_crossing (0.00s)\n"
+	if reason := childSkipReason(output, "TestExample/mount_crossing"); !strings.Contains(reason, "permission denied") {
+		t.Fatalf("reason = %q, want permission denied", reason)
+	}
+	passingOutput := "--- PASS: TestExample/mount_crossing (0.00s)\n"
+	if reason := childSkipReason(passingOutput, "TestExample/mount_crossing"); reason != "" {
+		t.Fatalf("passing output returned skip reason %q", reason)
+	}
 }
