@@ -383,6 +383,28 @@ func TestVerifyTargetFailsClosed(t *testing.T) {
 			files: map[string]string{"internal/verified/reachability.lock.json": "{}\n"},
 			want:  "internal/verified/reachability.lock.json has no matching component folder",
 		},
+		{
+			name:  "dot-prefixed lock file",
+			files: map[string]string{"internal/verified/.lock.json": "{}\n"},
+			want:  "internal/verified/.lock.json",
+		},
+		{
+			name:  "dot-prefixed approved file",
+			files: map[string]string{"internal/verified/.approved.json": "{}\n"},
+			want:  "internal/verified/.approved.json",
+		},
+		{
+			name: "dot-prefixed component folder",
+			files: map[string]string{
+				"internal/verified/.hidden/dafny/reachability.dfy": "module ReachabilityModel {}\n",
+			},
+			want: "internal/verified/.hidden",
+		},
+		{
+			name:  "double-dot go file",
+			files: map[string]string{"internal/verified/..stray.go": "package verified\n"},
+			want:  "internal/verified/..stray.go",
+		},
 	}
 	for _, tc := range layoutCases {
 		t.Run("layout rejects "+tc.name, func(t *testing.T) {

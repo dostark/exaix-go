@@ -272,9 +272,12 @@ verify:
 	@test -n "$(DAFNY)" || { echo "Set DAFNY to the pinned Dafny 4.11.0 binary."; exit 1; }
 	@set -eu; \
 	if [ -d internal/verified ]; then \
-	  for entry in internal/verified/* internal/verified/.[!.]*; do \
+	  for entry in internal/verified/* internal/verified/.[!.]* internal/verified/..?*; do \
 	    [ -e "$$entry" ] || continue; \
 	    base="$$(basename "$$entry")"; \
+	    case "$$base" in \
+	      .*) echo "make verify: layout: unexpected entry $$entry" >&2; exit 1 ;; \
+	    esac; \
 	    if [ -d "$$entry" ]; then \
 	      if [ ! -d "$$entry/dafny" ]; then \
 	        echo "make verify: layout: $$entry has no dafny folder" >&2; exit 1; \
@@ -282,10 +285,10 @@ verify:
 	    else \
 	      case "$$base" in \
 	        *.lock.json) comp="$${base%.lock.json}"; \
-	          [ -d "internal/verified/$$comp" ] || { \
+	          [ -n "$$comp" ] && [ -d "internal/verified/$$comp" ] || { \
 	            echo "make verify: layout: $$entry has no matching component folder" >&2; exit 1; } ;; \
 	        *.approved.json) comp="$${base%.approved.json}"; \
-	          [ -d "internal/verified/$$comp" ] || { \
+	          [ -n "$$comp" ] && [ -d "internal/verified/$$comp" ] || { \
 	            echo "make verify: layout: $$entry has no matching component folder" >&2; exit 1; } ;; \
 	        *) echo "make verify: layout: unexpected entry $$entry" >&2; exit 1 ;; \
 	      esac; \

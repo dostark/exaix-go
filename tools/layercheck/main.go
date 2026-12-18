@@ -463,6 +463,12 @@ func verifiedLayoutDiagnostics(module module, relativeDir, relativeFile string) 
 			"a Go file is not allowed directly in internal/verified",
 		}}
 	}
+	if strings.HasPrefix(component, ".") {
+		return []diagnostic{{
+			relativeFile, ruleVerifiedUnchecked,
+			"internal/verified/" + component + " has a dot-prefixed component name",
+		}}
+	}
 	dafnyDir := filepath.Join(module.root, "internal", "verified", component, "dafny")
 	if info, err := os.Stat(dafnyDir); err != nil || !info.IsDir() {
 		return []diagnostic{{

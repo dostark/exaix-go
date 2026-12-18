@@ -1079,6 +1079,13 @@ func TestLayercheckVerifiedBoundary(t *testing.T) {
 			rel: "//go:build ignore\n\npackage verified\n",
 		}, diagnostic{rel, "verified-unchecked", "internal/verified"})
 	})
+	t.Run("go file in dot-prefixed component fails", func(t *testing.T) {
+		rel := "internal/verified/.hidden/H/hidden.go"
+		assertVerifiedDiagnostic(t, map[string]string{
+			"internal/verified/.hidden/dafny/hidden.dfy": "module HiddenModel {}\n",
+			rel: "package H\n",
+		}, diagnostic{rel, "verified-unchecked", ".hidden"})
+	})
 	t.Run("build-constrained generated file with os.WriteFile fails verified-os", func(t *testing.T) {
 		rel := "internal/verified/reachability/ReachabilityModel/buildtag.go"
 		assertVerifiedDiagnostic(t, map[string]string{
