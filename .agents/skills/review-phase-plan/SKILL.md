@@ -9,7 +9,7 @@ scope: dev
 title: "Review a Go Phase Plan"
 description: Find gaps in a Go phase plan before implementation starts.
 short_summary: "Find gaps in a Go phase plan before implementation starts."
-version: "1.6.1"
+version: "1.6.2"
 topics: ["go", "workflow"]
 qwen_skill: review-phase-plan
 ---
@@ -535,7 +535,9 @@ it. Verify the rows and add the missing ones. For each outcome, check every cate
 Each row names the planned test that fails when the case breaks the outcome. A row with no
 planned test is a 🟡 Feasibility gap when the behavior is undecided and a 🟠 Testing gap when
 only the test is missing. A category that does not apply to an outcome says why in one line.
-#review-phase-code Phase 1b runs the same matrix against the code.
+Every named test in the matrix resolves to an existing test or a Planned Tests entry whose
+description covers that row's adversarial case. #review-phase-code Phase 1b runs the same
+matrix against the code.
 
 ### Phase 2F — TS Parity Audit (port phases)
 
@@ -597,7 +599,12 @@ content at its own level before `###` (🟠 Conceptual, especially Executive Sum
 State Analysis, Technical Architecture and Security Constraints; write content, do not
 remove sub-sections). Test coverage is specified: named unit and integration cases, edge
 cases and error paths. A §3D doc step exists for each interface, schema or command change.
-Export paths are named. Missing constants are flagged.
+Export paths are named. Missing constants are flagged. Documented sets: when a step updates a
+reference table or command list, anchor it to the code declaration for the full set
+(constants, union or switch, CLI registration) and compare every member, not only new values.
+Production wrapper: a planned test for a production wrapper, decorator or seam drives the
+production implementation, not a test-local facsimile, and covers each wrapped success path,
+each error-discard path and state retained across a failure.
 
 Check the step-manifest on every step: `step`, `title`, `agent_role`, `skills`, `portal`,
 `target_branch`, `depends_on`, `acceptance`. `skills:` lists `.agents/skills` folders only.
@@ -676,6 +683,10 @@ state, apply the checklist. Findings are 🔒 and triage above 🟡.
 1. A containment criterion needs a hostile test that tries to escape it.
 1. `gosec` runs through `make lint`; a suppression needs a comment with a reason.
 1. Error messages returned to a user contain no absolute host path unless the design says so.
+1. Every read of a peer- or operator-selected path requires a named byte bound, a timeout or
+   context, a regular-file check and an open that cannot block after that check
+   (non-blocking flags or a rooted handle); the planned test covers oversized or non-regular
+   input and a stat/open swap race.
 
 ### Phase 7 — Traceability & Configurability
 

@@ -9,7 +9,7 @@ scope: dev
 title: "Remediate Go Code Gaps"
 description: Close code-level gaps found by the Go phase review.
 short_summary: "Close code-level gaps found by the Go phase review."
-version: "1.2.0"
+version: "1.2.1"
 topics: ["go", "workflow"]
 qwen_skill: remediate-code-gaps
 ---
@@ -22,10 +22,15 @@ Key points
 - Per gap: read the affected source, then edit it to satisfy the gap's Resolution (the
   remediation step that review-phase-code added to the plan).
 - TDD: new behavior starts with a failing `_test.go` case, then the minimum implementation.
-- Do NOT rewrite the remediation step's Actions or prose. review-phase-code owns those. The
-  ONLY plan-document edit is marking its Success Criteria and Planned Tests done:
+- Do NOT rewrite the remediation step's Actions or prose. review-phase-code owns those.
+  Except for a plan-text reconciliation that a remediation step's Actions explicitly require
+  (for example updated matrix citations or evidence wording), the ONLY plan-document edit is
+  marking its Success Criteria and Planned Tests done:
   `- ✅ <text> → <staged path>` (or `- ⚠️ deferred <text> → <LedgerSymbol>` plus a Reachability
   Ledger row). This is plan-step completion, so the plan-step commit gate applies.
+- When a remediation adds or strengthens a test cited by the Falsification Matrix or a
+  State × Trigger matrix, update the affected rows in the same plan-step commit so each row
+  cites the test that fails on its adversarial case.
 - Go verification: the focused `go test`, `make check`, `make layercheck` (layer imports and the
   cgo/addon boundary), `make conformance` (suite ID, reference revision, digest and case set),
   `make inventory`, `make inventory-close`, `make parsers` (reference versions and rejection
