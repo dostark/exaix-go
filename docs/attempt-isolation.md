@@ -211,7 +211,9 @@ The daemon answers `completed` only after the journal acknowledges the `attempt.
 | `refused` | `bad_request`, `attempt_busy`, `unsupported_profile`, `backend_unqualified`, `skill_missing`, `skill_invalid`, `asset_budget_exceeded`, `worker_isolation_unavailable` | No worker ran. |
 | `failed` | `failed`, `timed_out`, `runtime_error`, `journal_unavailable` | The worker exited non-zero, ran out of time, or the host could not run it or journal it. |
 | `cancelled` | none | The command or the daemon cancelled the attempt. |
-| `quarantined` | `cleanup_failed`, `staging_reclaim_failed`, `worker_uid_mapped`, `staging_unreadable`, `staging_violation`, `asset_mismatch` | The daemon kept the attempt directory for the operator. The result names it in `kept_dir`. |
+| `quarantined` | `cleanup_failed`, `staging_reclaim_failed`, `worker_uid_mapped`, `staging_unreadable`, `staging_violation`, `asset_mismatch`, `completion_mismatch` | The daemon kept the attempt directory for the operator. The result names it in `kept_dir`. |
+
+`completion_mismatch` means that a completion or plan artifact is missing or changed.
 
 `worker_isolation_unavailable` means that the daemon found no trusted `podman` or `docker` binary, or could not prepare the attempt directory, hand over `staging`, or open the worker channel. `daemon status` then shows `worker_isolation=unavailable`.
 

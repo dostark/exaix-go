@@ -593,7 +593,9 @@ The command works in this order:
    covered head fails `checkpoint_signature_invalid`; a second key ID fails `checkpoint_key_changed`.
 4. With `--checkpoint <file>`, after the chain and checkpoints verify, it reads the pin JSON
    `{row_id, head, key_id, public_key, seq}` and requires a matching `journal.checkpoint` row with
-   the same covered head, key ID, public key and covered sequence. A missing row fails
+   the same covered head, key ID, public key and covered sequence. The pin path must name a
+   regular file of at most 4096 bytes; an oversized, device, directory or other non-regular pin
+   path fails `checkpoint_pin_mismatch` without blocking. A missing row fails
    `checkpoint_pin_missing`; any differing field or an unreadable or malformed pin fails
    `checkpoint_pin_mismatch`. Only a successful pin check reports `pin: verified`; otherwise the
    line is `pin: none`.

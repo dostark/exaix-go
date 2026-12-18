@@ -356,6 +356,7 @@ func TestAttemptQualifyDocumentedCommands(t *testing.T) {
 		"staging_unreadable",
 		"staging_violation",
 		"asset_mismatch",
+		"completion_mismatch",
 		"worker_isolation_unavailable",
 		"landlock_unavailable",
 		"landlock_not_enforced",

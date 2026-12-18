@@ -33,7 +33,7 @@ modified at build time. Both options write to standard output and exit with stat
 - `exactl daemon start [--config <path>] [--ready-timeout <sec>] [-o <text|json>]` starts the daemon in the background and returns when it is ready.
 - `exactl daemon status [--config <path>] [-o <text|json>]` queries authenticated local daemon state.
 - `exactl daemon stop [--config <path>] [-o <text|json>]` stops the running instance and waits for lock release.
-- `exactl portal activate|deactivate|grant issue|grant revoke|read` manages configured portals and reads one granted regular file through the running daemon. The [portal broker guide](docs/portal-broker.md) lists the commands, limits and refusal reasons.
+- `exactl portal activate|deactivate|grant issue|grant revoke|grant ack|read` manages configured portals and reads one granted regular file through the running daemon. The [portal broker guide](docs/portal-broker.md) lists the commands, limits and refusal reasons.
 - `exactl config check-file <path>` checks one configuration file.
 - `exactl config get guardrail.screen_timeout_ms` prints the effective timeout.
 - `exactl config history guardrail.screen_timeout_ms` shows recent stored overrides.
@@ -41,6 +41,7 @@ modified at build time. Both options write to standard output and exit with stat
 - `exactl factory fold <snapshot.json>` prints the run state and the open reachability keys of one exported snapshot. It reads one file, opens no journal database and writes nothing. [Tooling](docs/tooling.md#factory-snapshot-fold) lists the input shape, limits and status codes.
 - `exactl log list --db <path>` lists the newest 50 rows from an existing journal. [Tooling](docs/tooling.md#journal-list) describes table and JSON output.
 - `exactl log wait --db <path> --event <name>` waits for a committed event. [Tooling](docs/tooling.md#journal-wait) describes the cursors and exit statuses.
+- `exactl log key init [--config <path>]` prints a new journal signing seed and the `secret-tool store` command for the workspace key without writing a file or Secret Service item. [Tooling](docs/tooling.md#journal-checkpoints-and-signing) lists key setup and pin trust.
 - `exactl log verify --db <path> [--checkpoint <file>]` verifies one journal hash chain and any signed checkpoints read-only, and checks an optional exported pin. [Tooling](docs/tooling.md#journal-verify) lists the report, store error kinds and exit codes.
 - `exactl log checkpoint export --db <path> --out <file>` writes the latest signed checkpoint pin with mode `0600` without replacing an existing file. [Tooling](docs/tooling.md#journal-checkpoints-and-signing) lists key setup and pin trust.
 - `exactl attempt qualify --image <ref@sha256:...>` qualifies the local Linux OCI attempt backend (Podman preferred, Docker accepted) across all 7 containment and cleanup checks. [Attempt isolation](docs/attempt-isolation.md) lists supported profiles, checks, failure reasons and quarantine recovery.

@@ -40,8 +40,12 @@ the portal's activation generation and the built-in policy revision. Each acknow
 unacknowledged count as `grant_alerts=<n>`. `exactl portal grant ack` journals
 `broker.grant.alert.acknowledged` with `count`, `actor` and `covered_head`, then clears the
 visible count. A failed acknowledgement leaves the count unchanged, and the count is rebuilt
-from journal rows after the last acknowledgement on startup. A grant issued after the covered
-head stays visible after a restart. The TTL defaults to
+from journal rows after the last acknowledgement on startup. The rebuild requires each
+acknowledgement row to carry a non-negative count, a non-empty actor and, unless it is a
+zero-count acknowledgement before any grant, a 64-character lowercase `covered_head` digest
+that matches an earlier journal row; a malformed or unmatched acknowledgement row refuses
+daemon startup instead of clearing the alert count. A grant issued after the covered head
+stays visible after a restart. The TTL defaults to
 300 seconds and accepts whole seconds from 1 to 3600. The daemon keeps at most 32 active
 portals and 64 unexpired grants in memory. Revoked grants count against the 64-grant limit
 until they expire. Restarting clears activations and grants. Activating the alias again
