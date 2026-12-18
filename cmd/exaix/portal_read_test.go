@@ -3,12 +3,17 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -761,8 +766,8 @@ func assertPortalGuideVocabulary(t *testing.T, guide string) {
 	events := []string{
 		broker.EventReadDenied, broker.EventRequestDenied, broker.EventPortalActivated,
 		broker.EventPortalDeactivated, broker.EventGrantIssued, broker.EventGrantRevoked,
-		broker.EventReadAllowed, broker.EventReadCompleted, broker.EventReadFailed,
-		broker.EventBrokerPortalToolsAllowed, broker.EventBrokerPortalToolsCompleted,
+		broker.EventGrantAlertAcknowledged, broker.EventReadAllowed, broker.EventReadCompleted,
+		broker.EventReadFailed, broker.EventBrokerPortalToolsAllowed, broker.EventBrokerPortalToolsCompleted,
 		broker.EventBrokerPortalToolsFailed,
 	}
 	for _, event := range events {
@@ -838,7 +843,7 @@ func replayPortalGuideCommands(t *testing.T, guide string) {
 		replayed = append(replayed, words[2])
 		grantID = checkGuideCommand(t, words, got, grantID)
 	}
-	want := []string{"activate", "grant", "read", "grant", "deactivate"}
+	want := []string{"activate", "grant", "grant", "read", "grant", "deactivate"}
 	if strings.Join(replayed, " ") != strings.Join(want, " ") {
 		t.Fatalf("replayed %v, want %v", replayed, want)
 	}
@@ -897,5 +902,251 @@ func fencedBlocks(doc, language string) []string {
 		}
 		blocks = append(blocks, rest[:end])
 		rest = rest[end:]
+	}
+}
+
+func restartPortalDaemon(t *testing.T, d livePortalDaemon) livePortalDaemon {
+	t.Helper()
+	stop := runExactl(t, d.binary, "daemon", "stop", "--config", d.config)
+	if stop.code != wantOK {
+		t.Fatalf("daemon stop: %+v", stop)
+	}
+	d.wait()
+	beforeRows := len(readDaemonActivityRows(t, d.journal))
+	proc, scanner := startDaemonProcess(t, d.binary, "--config", d.config)
+	if len(waitForDaemonStarting(t, scanner)) == 0 {
+		t.Fatal("restarted daemon did not log startup")
+	}
+	ready := runExactl(t, d.binary, "log", "wait", "--db", d.journal, "--event", "daemon.ready",
+		"--since-rowid", strconv.Itoa(beforeRows), "--timeout", "10")
+	if ready.code != wantOK {
+		t.Fatalf("restarted daemon readiness: %+v", ready)
+	}
+	return livePortalDaemon{
+		binary: d.binary, config: d.config, socket: d.socket, journal: d.journal, target: d.target,
+		stop: func() { stopDaemonProcess(t, proc, scanner) },
+		wait: func() {
+			t.Helper()
+			for scanner.Scan() {
+			}
+			if err := proc.Wait(); err != nil {
+				t.Fatalf("restarted daemon exit: %v", err)
+			}
+		},
+	}
+}
+
+func assertPortalGrantAlerts(t *testing.T, d livePortalDaemon, want int) {
+	t.Helper()
+	text := runExactl(t, d.binary, "daemon", "status", "--config", d.config)
+	if text.code != wantOK || !strings.Contains(text.stdout, fmt.Sprintf("grant_alerts=%d", want)) ||
+		!strings.Contains(text.stdout, "journal_signing="+daemon.ControlUnavailable) {
+		t.Fatalf("status text = %+v, want grant_alerts=%d and journal_signing=unavailable", text, want)
+	}
+	jsonStatus := runExactl(t, d.binary, "daemon", "status", "--config", d.config, "-o", "json")
+	if jsonStatus.code != wantOK {
+		t.Fatalf("status JSON = %+v", jsonStatus)
+	}
+	snap := decodeStatusJSON(t, jsonStatus.stdout)
+	if snap.Capabilities == nil || snap.Capabilities.GrantAlerts != want ||
+		snap.Capabilities.JournalSigning != daemon.ControlUnavailable {
+		t.Fatalf("status capabilities = %+v, want grant_alerts=%d and journal_signing unavailable",
+			snap.Capabilities, want)
+	}
+}
+
+func lastPortalAckRow(t *testing.T, journalPath string) map[string]any {
+	t.Helper()
+	var ack map[string]any
+	for _, row := range readDaemonActivityRows(t, journalPath) {
+		if row.ActionType != broker.EventGrantAlertAcknowledged {
+			continue
+		}
+		ack = nil
+		if err := json.Unmarshal([]byte(row.Payload), &ack); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ack == nil {
+		t.Fatalf("journal has no %s row", broker.EventGrantAlertAcknowledged)
+	}
+	return ack
+}
+
+func TestGrantAlertsRebuiltFromJournal(t *testing.T) {
+	t.Parallel()
+	d := startPortalDaemon(t)
+	defer func() { d.stop() }()
+	assertPortalGrantAlerts(t, d, 0)
+	mustPortalResult(t, d.run(t, "activate", portalReadAlias, "-o", "json"))
+	first := mustPortalResult(t, d.run(t, "grant", "issue", portalReadAlias, "-o", "json"))
+	second := mustPortalResult(t, d.run(t, "grant", "issue", portalReadAlias, "-o", "json"))
+	if first.GrantID == "" || second.GrantID == "" || first.GrantID == second.GrantID {
+		t.Fatalf("grant IDs = %q / %q, want two distinct grants", first.GrantID, second.GrantID)
+	}
+	assertPortalGrantAlerts(t, d, 2)
+	d = restartPortalDaemon(t, d)
+	assertPortalGrantAlerts(t, d, 2)
+	ack := d.run(t, "grant", "ack")
+	if ack.code != wantOK || ack.stderr != "" || ack.stdout != "Grant alerts acknowledged\n" {
+		t.Fatalf("grant ack = %+v", ack)
+	}
+	payload := lastPortalAckRow(t, d.journal)
+	if payload["count"] != float64(2) || payload["actor"] != fmt.Sprintf("uid:%d", os.Geteuid()) ||
+		payload["covered_head"] == "" {
+		t.Fatalf("ack payload = %v, want count 2 actor uid:%d and covered_head", payload, os.Geteuid())
+	}
+	assertPortalGrantAlerts(t, d, 0)
+	d = restartPortalDaemon(t, d)
+	assertPortalGrantAlerts(t, d, 0)
+}
+
+func TestPortalGrantAckThroughBuiltDaemon(t *testing.T) {
+	t.Parallel()
+	d := startPortalDaemon(t)
+	defer func() { d.stop() }()
+	mustPortalResult(t, d.run(t, "activate", portalReadAlias, "-o", "json"))
+	first := mustPortalResult(t, d.run(t, "grant", "issue", portalReadAlias, "-o", "json"))
+	if first.GrantID == "" {
+		t.Fatal("grant issue returned no grant ID")
+	}
+	assertPortalGrantAlerts(t, d, 1)
+	jsonAck := d.run(t, "grant", "ack", "-o", "json")
+	if jsonAck.code != wantOK || jsonAck.stderr != "" {
+		t.Fatalf("JSON ack = %+v", jsonAck)
+	}
+	var out struct {
+		Outcome string `json:"outcome"`
+	}
+	if err := json.Unmarshal([]byte(jsonAck.stdout), &out); err != nil || out.Outcome != "acknowledged" {
+		t.Fatalf("JSON ack stdout = %q, err = %v, want acknowledged outcome", jsonAck.stdout, err)
+	}
+	assertPortalGrantAlerts(t, d, 0)
+	second := mustPortalResult(t, d.run(t, "grant", "issue", portalReadAlias, "-o", "json"))
+	if second.GrantID == "" {
+		t.Fatal("second grant issue returned no grant ID")
+	}
+	resp := sendPortalLine(t, d, `{"v":1,"op":"portal.grant.ack","portal":"docs"}`)
+	if resp.OK || resp.Reason != daemon.ControlReasonBadRequest {
+		t.Fatalf("malformed grant ack response = %+v, want bad_request", resp)
+	}
+	assertPortalGrantAlerts(t, d, 1)
+	textAck := d.run(t, "grant", "ack")
+	if textAck.code != wantOK || textAck.stderr != "" || textAck.stdout != "Grant alerts acknowledged\n" {
+		t.Fatalf("text ack = %+v", textAck)
+	}
+	assertPortalGrantAlerts(t, d, 0)
+	for _, args := range [][]string{
+		{"portal", "grant", "ack", "extra"},
+		{"portal", "grant", "ack", "--portal", "docs"},
+		{"portal", "grant", "ack", "--ttl", "10"},
+	} {
+		assertPortalGrantAckUsage(t, args)
+	}
+}
+
+func assertPortalGrantAckUsage(t *testing.T, args []string) {
+	t.Helper()
+	var stdout, stderr strings.Builder
+	if code := runController(args, &stdout, &stderr); code != exitUsage || stdout.Len() != 0 ||
+		!strings.HasPrefix(stderr.String(), "usage: exactl portal grant ack ") {
+		t.Errorf("args %v: code=%d stdout=%q stderr=%q", args, code, stdout.String(), stderr.String())
+	}
+}
+
+type failingChainJournal struct {
+	*journalstore.Store
+	err error
+}
+
+func (j failingChainJournal) ChainRows(context.Context) ([]l1.JournalChainRow, error) {
+	return nil, j.err
+}
+
+func TestGrantAlertRebuildFailureRefusesStartup(t *testing.T) {
+	t.Parallel()
+	t.Run("replay chain error", func(t *testing.T) {
+		t.Parallel()
+		assertGrantAlertChainFailure(t)
+	})
+	t.Run("corrupt journal refuses startup", func(t *testing.T) {
+		t.Parallel()
+		assertCorruptJournalRefusesStartup(t)
+	})
+}
+
+func assertGrantAlertChainFailure(t *testing.T) {
+	t.Helper()
+	chainStore, err := journalstore.Open(filepath.Join(t.TempDir(), "chain.db"), journalstore.Options{Create: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = chainStore.EnsureSchema(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	chainPortal, err := openDaemonPortal(
+		l1.StartupConfig{}, "instance", failingChainJournal{Store: chainStore, err: errors.New("chain failed")},
+		nil, time.Now,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = rebuildGrantAlerts(t.Context(), chainPortal); err == nil ||
+		!strings.Contains(err.Error(), "chain failed") {
+		t.Fatalf("rebuildGrantAlerts error = %v, want chain failure", err)
+	}
+	if err = chainPortal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = chainStore.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertCorruptJournalRefusesStartup(t *testing.T) {
+	t.Helper()
+	binary := buildBinary(t)
+	root := shortTempDir(t)
+	cfgPath := writeDaemonConfig(t, root, "[system]\nroot = \".\"\n")
+	mkdirChmod(t, filepath.Join(root, ".exa"), 0o700)
+	journalPath := filepath.Join(root, ".exa", "journal.db")
+	store, err := journalstore.Open(journalPath, journalstore.Options{Create: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.EnsureSchema(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", journalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ExecContext(t.Context(), "DROP TABLE activity; CREATE TABLE activity (x TEXT)"); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), binary, "daemon", "--config", cfgPath)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	err = cmd.Run()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != exitFailure {
+		t.Fatalf("daemon error = %v, stderr=%s, want exit %d", err, stderr.String(), exitFailure)
+	}
+	output := stderr.String()
+	if !strings.Contains(output, `"msg":"daemon.failed"`) ||
+		!strings.Contains(output, `"reason":"journal_schema_refused"`) {
+		t.Fatalf("daemon stderr = %s, want daemon.failed with journal_schema_refused", output)
+	}
+	sock := filepath.Join(root, ".exa", "daemon.sock")
+	dialer := net.Dialer{Timeout: 200 * time.Millisecond}
+	if conn, dialErr := dialer.DialContext(t.Context(), "unix", sock); dialErr == nil {
+		_ = conn.Close()
+		t.Fatal("failed daemon served a control connection")
 	}
 }

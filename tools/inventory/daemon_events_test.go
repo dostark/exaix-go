@@ -167,7 +167,7 @@ func TestDaemonEventInventory(t *testing.T) {
 		broker.EventReadDenied, broker.EventRequestDenied,
 		broker.EventListAllowed, broker.EventListCompleted, broker.EventListFailed, broker.EventListDenied,
 		broker.EventPortalActivated, broker.EventPortalDeactivated,
-		broker.EventGrantIssued, broker.EventGrantRevoked,
+		broker.EventGrantIssued, broker.EventGrantRevoked, broker.EventGrantAlertAcknowledged,
 		broker.EventReadAllowed, broker.EventReadCompleted, broker.EventReadFailed,
 		daemon.EventAttemptQualified, daemon.EventAttemptRefused, daemon.EventAttemptStarted,
 		daemon.EventAttemptIPCDenied, daemon.EventAttemptFinished, daemon.EventAttemptQuarantined,

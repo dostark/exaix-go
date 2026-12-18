@@ -41,6 +41,12 @@ func openDaemonPortal(
 
 func (a *daemonPortalAdapter) Close() error { return a.roots.Close() }
 
+func (a *daemonPortalAdapter) GrantAlerts() int { return a.broker.GrantAlerts() }
+
+func rebuildGrantAlerts(ctx context.Context, portal *daemonPortalAdapter) error {
+	return portal.broker.RebuildGrantAlerts(ctx)
+}
+
 func (a *daemonPortalAdapter) HandlePortal(ctx context.Context, req daemon.ControlRequest) daemon.ControlResponse {
 	var reply broker.Reply
 	switch req.Op {
@@ -52,6 +58,8 @@ func (a *daemonPortalAdapter) HandlePortal(ctx context.Context, req daemon.Contr
 		reply = a.broker.IssueGrant(ctx, req.Peer.UID, req.Portal, req.TTLSeconds)
 	case daemon.ControlOpPortalGrantRevoke:
 		reply = a.broker.RevokeGrant(ctx, req.Peer.UID, leaf.GrantID(req.GrantID))
+	case daemon.ControlOpPortalGrantAck:
+		reply = a.broker.AcknowledgeGrantAlerts(ctx, req.Peer.UID)
 	case daemon.ControlOpPortalRead:
 		reply = a.broker.Read(ctx, req.Peer.UID, broker.ReadRequest{
 			Alias: req.Portal, GrantID: leaf.GrantID(req.GrantID), Path: req.Path, Action: leaf.ActionKindRead,
@@ -78,6 +86,10 @@ func portalControlReply(op string, reply broker.Reply) daemon.ControlResponse {
 	resp.OK = true
 	if op == daemon.ControlOpPortalGrantRevoke {
 		resp.Result = &daemon.PortalResult{GrantID: string(reply.GrantID)}
+		return resp
+	}
+	if op == daemon.ControlOpPortalGrantAck {
+		resp.Result = &daemon.PortalResult{Outcome: "acknowledged"}
 		return resp
 	}
 	gen := reply.Generation

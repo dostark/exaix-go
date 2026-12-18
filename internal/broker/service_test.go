@@ -36,6 +36,10 @@ func (j *refusalJournal) Append(context.Context, l1.JournalActivity, string) (l1
 	return l1.AuditReceipt{}, errors.New("unexpected permit append")
 }
 
+func (j *refusalJournal) ChainRows(context.Context) ([]l1.JournalChainRow, error) {
+	return nil, nil
+}
+
 func TestBrokerDenialJournalFailureReportsAuditUnavailable(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -304,6 +308,10 @@ func (j *portalJournalProbe) Append(
 		RecordID: record.ID, OperationRef: op, Sequence: int64(j.permits),
 		Digest: l1.HashJournalRecord("", record),
 	}, nil
+}
+
+func (j *portalJournalProbe) ChainRows(context.Context) ([]l1.JournalChainRow, error) {
+	return nil, nil
 }
 
 type managementFixture struct {

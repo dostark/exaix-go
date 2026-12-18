@@ -305,6 +305,8 @@ func TestDaemonReportsProfileCapabilities(t *testing.T) {
 		`"worker_isolation":"` + workerIsolation + `"`,
 		`"portal_broker":"enabled"`,
 		`"network_ingress":"disabled"`,
+		`"grant_alerts":0`,
+		`"journal_signing":"unavailable"`,
 	} {
 		if !strings.Contains(rawStderr, want) {
 			t.Fatalf("stderr missing %s in %q", want, rawStderr)

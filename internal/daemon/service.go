@@ -97,6 +97,8 @@ const (
 	fieldPortalBroker    = "portal_broker"
 	fieldNetworkIngress  = "network_ingress"
 	fieldProviderEgress  = "provider_egress"
+	fieldGrantAlerts     = "grant_alerts"
+	fieldJournalSigning  = "journal_signing"
 	fieldAction          = "action"
 	fieldReason          = "reason"
 	defaultDrainLimit    = 10 * time.Second
@@ -118,6 +120,8 @@ type ProfileCapabilities struct {
 	NetworkIngress  string `json:"network_ingress"`
 	ProviderEgress  string `json:"provider_egress"`
 	RequestPlanning string `json:"request_planning"`
+	GrantAlerts     int    `json:"grant_alerts"`
+	JournalSigning  string `json:"journal_signing"`
 }
 
 // SoloLinuxCapabilities returns the capability posture of the solo-local-linux profile.
@@ -131,6 +135,7 @@ func SoloLinuxCapabilities() ProfileCapabilities {
 		NetworkIngress:  ControlDisabled,
 		ProviderEgress:  ControlUnavailable,
 		RequestPlanning: ControlUnavailable,
+		JournalSigning:  ControlUnavailable,
 	}
 }
 
@@ -249,6 +254,7 @@ func Run(ctx context.Context, startup Startup) (StopReason, error) {
 	caps := SoloLinuxCapabilities()
 	if startup.Portal != nil {
 		caps.PortalBroker = ControlEnabled
+		caps.GrantAlerts = startup.Portal.GrantAlerts()
 	}
 	if startup.RequestController != nil && startup.PlanImage != "" {
 		caps.RequestPlanning = RequestPlanningFactorySlice
@@ -622,7 +628,7 @@ func (s *service) HandleControl(ctx context.Context, req ControlRequest) Control
 		}
 		return s.handleConfigReload(ctx)
 	case ControlOpPortalRead, ControlOpPortalActivate, ControlOpPortalDeactivate,
-		ControlOpPortalGrantIssue, ControlOpPortalGrantRevoke:
+		ControlOpPortalGrantIssue, ControlOpPortalGrantRevoke, ControlOpPortalGrantAck:
 		if refusal, refused := s.portalStateRefusal(ctx, req.Op); refused {
 			return refusal
 		}
@@ -719,6 +725,9 @@ func (s *service) snapshotLocked() StatusSnapshot {
 	}
 	profile := ProfileSoloLocalLinux
 	caps := s.caps
+	if s.startup.Portal != nil {
+		caps.GrantAlerts = s.startup.Portal.GrantAlerts()
+	}
 	if s.attempts != nil {
 		caps.WorkerIsolation = s.attempts.WorkerIsolation()
 	}
@@ -868,5 +877,7 @@ func logProfile(logger *slog.Logger, instanceID string, caps ProfileCapabilities
 		fieldPortalBroker, caps.PortalBroker,
 		fieldNetworkIngress, caps.NetworkIngress,
 		fieldProviderEgress, caps.ProviderEgress,
+		fieldGrantAlerts, caps.GrantAlerts,
+		fieldJournalSigning, caps.JournalSigning,
 	)
 }

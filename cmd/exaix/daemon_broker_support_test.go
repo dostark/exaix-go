@@ -54,6 +54,10 @@ func (j *toolBrokerJournal) Append(
 	}, nil
 }
 
+func (j *toolBrokerJournal) ChainRows(context.Context) ([]l1.JournalChainRow, error) {
+	return nil, nil
+}
+
 func (j *toolBrokerJournal) lastPayload(t *testing.T, action string) map[string]any {
 	t.Helper()
 	j.mu.Lock()

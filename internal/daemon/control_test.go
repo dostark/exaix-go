@@ -154,6 +154,15 @@ func TestValidatePortalReadPathByteBound(t *testing.T) {
 	}
 }
 
+func assertDecodePortalGrantAck(t *testing.T) {
+	t.Helper()
+	const ack = `{"v":1,"op":"portal.grant.ack"}`
+	got, ok := DecodeControlRequest([]byte(ack))
+	if !ok || got.Op != ControlOpPortalGrantAck || got.Portal != "" || got.GrantID != "" || got.TTLSeconds != nil {
+		t.Errorf("decode ack: got %+v, %t", got, ok)
+	}
+}
+
 func TestDecodePortalManagementFields(t *testing.T) {
 	const activate = `{"v":1,"op":"portal.activate","portal":"docs"}`
 	const deactivate = `{"v":1,"op":"portal.deactivate","portal":"docs"}`
@@ -164,6 +173,7 @@ func TestDecodePortalManagementFields(t *testing.T) {
 			t.Errorf("decode %s: got %+v, %t", line, got, ok)
 		}
 	}
+	assertDecodePortalGrantAck(t)
 	if got, ok := DecodeControlRequest([]byte(revoke)); !ok || got.GrantID != "grant-1" || got.Portal != "" {
 		t.Errorf("decode %s: got %+v, %t", revoke, got, ok)
 	}
@@ -195,6 +205,9 @@ func assertRejectedPortalManagementLines(t *testing.T, activate, deactivate, iss
 		strings.TrimSuffix(issue, "}") + `,"grant_id":null}`,
 		strings.TrimSuffix(revoke, "}") + `,"portal":"docs"}`,
 		strings.TrimSuffix(revoke, "}") + `,"ttl_seconds":10}`,
+		strings.TrimSuffix(`{"v":1,"op":"portal.grant.ack"}`, "}") + `,"portal":"docs"}`,
+		strings.TrimSuffix(`{"v":1,"op":"portal.grant.ack"}`, "}") + `,"grant_id":"grant-1"}`,
+		strings.TrimSuffix(`{"v":1,"op":"portal.grant.ack"}`, "}") + `,"instance_id":"one"}`,
 		`{"v":1,"op":"portal.activate"}`,
 		`{"v":1,"op":"portal.deactivate"}`,
 		`{"v":1,"op":"portal.grant.revoke"}`,

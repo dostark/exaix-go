@@ -2,9 +2,11 @@ package broker
 
 import (
 	"context"
+	"encoding/json"
 	"maps"
 	"math"
 
+	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
 )
 
@@ -120,9 +122,12 @@ func (b *Broker) IssueGrant(ctx context.Context, uid uint32, alias string, secon
 		Alias: alias, Generation: state.Generation, Action: leaf.ActionKindRead, ExpiresAt: now.Add(ttl),
 	}
 	payload.GrantID, payload.ExpiresAt, payload.Outcome = grant.ID, &grant.ExpiresAt, outcomeOK
-	if err := b.appendOutcome(ctx, audit, EventGrantIssued, payload); err != nil {
+	ack, err := b.appendOutcomeAck(ctx, audit, EventGrantIssued, payload)
+	if err != nil {
 		return b.auditUnavailable(audit.traceID, EventGrantIssued)
 	}
+	b.grantAlerts++
+	b.grantAlertHead = ack.HeadHash
 	b.grants[grant.ID] = GrantState{Grant: grant, Found: true}
 	return Reply{
 		TraceID: audit.traceID, Portal: alias, Generation: grant.Generation,
@@ -208,4 +213,97 @@ func (b *Broker) RevokeGrant(ctx context.Context, uid uint32, grantID leaf.Grant
 		return b.auditUnavailable(audit.traceID, EventGrantRevoked)
 	}
 	return Reply{TraceID: audit.traceID, GrantID: grant.Grant.ID}
+}
+
+type grantAlertAckPayload struct {
+	Count       int    `json:"count"`
+	Actor       string `json:"actor,omitempty"`
+	CoveredHead string `json:"covered_head,omitempty"`
+}
+
+// GrantAlerts reports the count of unacknowledged grant issues.
+func (b *Broker) GrantAlerts() int {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.grantAlerts
+}
+
+// RebuildGrantAlerts rebuilds the alert count from journal rows after the last acknowledgement.
+func (b *Broker) RebuildGrantAlerts(ctx context.Context) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	rows, err := b.cfg.Journal.ChainRows(ctx)
+	if err != nil {
+		return err
+	}
+	b.grantAlerts, b.grantAlertHead = replayGrantAlerts(rows)
+	return nil
+}
+
+func replayGrantAlerts(rows []l1.JournalChainRow) (count int, head string) {
+	lastAck := -1
+	covered := ""
+	for i, row := range rows {
+		if row.ActionType != EventGrantAlertAcknowledged {
+			continue
+		}
+		var payload grantAlertAckPayload
+		if json.Unmarshal([]byte(row.Payload), &payload) != nil {
+			continue
+		}
+		lastAck = i
+		covered = payload.CoveredHead
+	}
+	start := 0
+	if lastAck >= 0 {
+		start = lastAck + 1
+	}
+	for i := start; i < len(rows); i++ {
+		if rows[i].ActionType == EventGrantIssued {
+			count++
+			if rows[i].RowHash != nil {
+				head = *rows[i].RowHash
+			}
+		}
+	}
+	if lastAck >= 0 && count == 0 {
+		head = covered
+	}
+	return count, head
+}
+
+// AcknowledgeGrantAlerts journals the current alert count and resets it only after acknowledgement.
+func (b *Broker) AcknowledgeGrantAlerts(ctx context.Context, uid uint32) Reply {
+	audit, err := b.begin(uid, "portal.grant.ack")
+	if err != nil {
+		return b.auditUnavailable("", EventGrantAlertAcknowledged)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	count := b.grantAlerts
+	covered := b.grantAlertHead
+	rowID, err := b.cfg.NewID()
+	if err != nil {
+		return b.auditUnavailable(audit.traceID, EventGrantAlertAcknowledged)
+	}
+	payload, err := l1.MarshalJournalPayload(grantAlertAckPayload{
+		Count: count, Actor: string(audit.principal), CoveredHead: covered,
+	})
+	if err != nil {
+		return b.auditUnavailable(audit.traceID, EventGrantAlertAcknowledged)
+	}
+	target := portalResourcePrefix + "portal"
+	input := l1.JournalInput{
+		ID: rowID, TraceID: audit.traceID, Actor: string(audit.principal),
+		ActionType: EventGrantAlertAcknowledged, Target: &target, Payload: payload,
+		Timestamp: b.cfg.Clock().UTC(),
+	}
+	appendCtx, cancel := context.WithTimeout(ctx, MaxPortalJournalWait)
+	defer cancel()
+	ack, err := b.cfg.Journal.AppendInputs(appendCtx, []l1.JournalInput{input})
+	if err != nil || ack.Rows != 1 {
+		return b.auditUnavailable(audit.traceID, EventGrantAlertAcknowledged)
+	}
+	b.grantAlerts = 0
+	return Reply{TraceID: audit.traceID, Generation: b.generation}
 }

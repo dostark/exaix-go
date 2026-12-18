@@ -24,6 +24,8 @@ const (
 	EventGrantIssued = "broker.grant.issued"
 	// EventGrantRevoked records a grant revocation.
 	EventGrantRevoked = "broker.grant.revoked"
+	// EventGrantAlertAcknowledged records one acknowledged grant alert batch.
+	EventGrantAlertAcknowledged = "broker.grant.alert.acknowledged"
 	// EventReadAllowed is the committed permit for one read.
 	EventReadAllowed = "broker.portal.read.allowed"
 	// EventReadCompleted records the bytes made available after the permit.
@@ -106,20 +108,27 @@ func (b *Broker) journalInput(audit portalAudit, action string, payload portalPa
 }
 
 func (b *Broker) appendOutcome(ctx context.Context, audit portalAudit, action string, payload portalPayload) error {
+	_, err := b.appendOutcomeAck(ctx, audit, action, payload)
+	return err
+}
+
+func (b *Broker) appendOutcomeAck(
+	ctx context.Context, audit portalAudit, action string, payload portalPayload,
+) (l1.JournalAck, error) {
 	input, err := b.journalInput(audit, action, payload)
 	if err != nil {
-		return err
+		return l1.JournalAck{}, err
 	}
 	appendCtx, cancel := context.WithTimeout(ctx, MaxPortalJournalWait)
 	defer cancel()
 	ack, err := b.cfg.Journal.AppendInputs(appendCtx, []l1.JournalInput{input})
 	if err != nil {
-		return err
+		return l1.JournalAck{}, err
 	}
 	if ack.Rows != 1 {
-		return errMissingJournalAck
+		return l1.JournalAck{}, errMissingJournalAck
 	}
-	return nil
+	return ack, nil
 }
 
 // deny records a refusal. An ended context records ReasonCanceled without its cancellation.

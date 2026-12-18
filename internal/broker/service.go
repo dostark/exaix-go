@@ -21,6 +21,7 @@ const authnPeerUID = "so_peercred_uid"
 type Journal interface {
 	l1.AuditSink
 	l1.JournalAppender
+	l1.JournalReader
 }
 
 // ReadFunc reads through a held portal lease.
@@ -60,6 +61,9 @@ type Broker struct {
 	active     map[string]uint64
 	grants     map[leaf.GrantID]GrantState
 	generation uint64
+	// Grant alerts cover acknowledged grant rows after the last covered head.
+	grantAlerts    int
+	grantAlertHead string
 }
 
 // Reply carries a trace and either a refusal reason or the result of an acknowledged operation.

@@ -24,27 +24,28 @@ import (
 )
 
 const (
-	daemonWord          = "daemon"
-	daemonSyntax        = "exaix daemon [--config <path>]"
-	daemonErrorPrefix   = "daemon error: "
-	daemonJournalPrefix = "journal_"
-	exitAlreadyRunning  = 4
-	daemonDrainLimit    = 10 * time.Second
-	uuidByteCount       = 16
-	uuidVersionIndex    = 6
-	uuidVariantIndex    = 8
-	uuidVersionMask     = 0x0f
-	uuidVersionFour     = 0x40
-	uuidVariantMask     = 0x3f
-	uuidVariantRFC4122  = 0x80
-	uuidSeg1End         = 4
-	uuidSeg2End         = 6
-	uuidSeg3End         = 8
-	uuidSeg4End         = 10
-	recordDaemonFailed  = "daemon.failed"
-	daemonFieldInstID   = "instance_id"
-	daemonFieldReason   = "reason"
-	daemonFieldStop     = "stop_reason"
+	daemonWord              = "daemon"
+	daemonSyntax            = "exaix daemon [--config <path>]"
+	daemonErrorPrefix       = "daemon error: "
+	daemonJournalPrefix     = "journal_"
+	exitAlreadyRunning      = 4
+	daemonDrainLimit        = 10 * time.Second
+	uuidByteCount           = 16
+	uuidVersionIndex        = 6
+	uuidVariantIndex        = 8
+	uuidVersionMask         = 0x0f
+	uuidVersionFour         = 0x40
+	uuidVariantMask         = 0x3f
+	uuidVariantRFC4122      = 0x80
+	uuidSeg1End             = 4
+	uuidSeg2End             = 6
+	uuidSeg3End             = 8
+	uuidSeg4End             = 10
+	grantAlertReplayTimeout = 10 * time.Second
+	recordDaemonFailed      = "daemon.failed"
+	daemonFieldInstID       = "instance_id"
+	daemonFieldReason       = "reason"
+	daemonFieldStop         = "stop_reason"
 )
 
 type daemonOptions struct {
@@ -145,6 +146,10 @@ func runDaemonOwned(
 	}
 	defer func() { _ = portal.Close() }()
 
+	if err = replayPortalGrantAlerts(store, portal); err != nil {
+		return failDaemonStart(stderr, logger, instanceID, daemonJournalReason(err))
+	}
+
 	configSource := openReloadablePlanningConfig(startup, configPath, store, logger)
 	provider, err := openDaemonProviderWithSource(
 		startup, root, ownerUID, store, logger, time.Now, configSource, egress.SenderOptions{},
@@ -204,6 +209,15 @@ func runDaemonOwned(
 func failDaemonStart(stderr io.Writer, logger *slog.Logger, instanceID, reason string) int {
 	logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, reason)
 	return writeLine(stderr, daemonErrorPrefix+reason, exitFailure)
+}
+
+func replayPortalGrantAlerts(store *journalstore.Store, portal *daemonPortalAdapter) error {
+	replayCtx, cancel := context.WithTimeout(context.Background(), grantAlertReplayTimeout)
+	defer cancel()
+	if err := store.EnsureSchema(replayCtx); err != nil {
+		return err
+	}
+	return rebuildGrantAlerts(replayCtx, portal)
 }
 
 // acquireDaemonLock takes the workspace lock and maps an occupied lock to its exit code.

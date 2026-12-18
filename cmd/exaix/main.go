@@ -35,6 +35,7 @@ const (
 		"       " + portalDeactivateSyntax + "\n" +
 		"       " + portalGrantIssueSyntax + "\n" +
 		"       " + portalGrantRevokeSyntax + "\n" +
+		"       " + portalGrantAckSyntax + "\n" +
 		"       " + requestCreateSyntax + "\n" +
 		"       " + requestClarifySyntax + "\n" +
 		"       exactl config check-file <path>\n" +

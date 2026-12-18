@@ -31,6 +31,7 @@ const (
 	ControlOpPortalDeactivate  = "portal.deactivate"
 	ControlOpPortalGrantIssue  = "portal.grant.issue"
 	ControlOpPortalGrantRevoke = "portal.grant.revoke"
+	ControlOpPortalGrantAck    = "portal.grant.ack"
 	ControlOpUnknownPortal     = "unknown"
 	ControlOpAttemptRun        = "attempt.run"
 	ControlOpRequestSubmit     = "request.submit"
@@ -98,6 +99,7 @@ type ClarifyQuestion struct {
 type PortalService interface {
 	HandlePortal(ctx context.Context, req ControlRequest) ControlResponse
 	RejectPortal(ctx context.Context, peer PeerIdentity, op, reason string) ControlResponse
+	GrantAlerts() int
 }
 
 // ControlRequest is one bounded JSON line sent on the local control socket.
@@ -195,6 +197,10 @@ func DecodeControlRequest(line []byte) (ControlRequest, bool) {
 	if len(fields.Attempt) != 0 {
 		return ControlRequest{}, false
 	}
+	return decodeControlRequestFields(fields)
+}
+
+func decodeControlRequestFields(fields controlFields) (ControlRequest, bool) {
 	switch fields.Op {
 	case ControlOpStatus, ControlOpStop, ControlOpConfigReload:
 		return decodeDaemonControl(fields)
@@ -204,6 +210,8 @@ func DecodeControlRequest(line []byte) (ControlRequest, bool) {
 		return decodePortalManagement(fields)
 	case ControlOpPortalGrantRevoke:
 		return decodePortalGrantRevoke(fields)
+	case ControlOpPortalGrantAck:
+		return decodePortalGrantAck(fields)
 	case ControlOpRequestSubmit:
 		return decodeRequestSubmit(fields)
 	case ControlOpRequestClarify:
@@ -320,6 +328,13 @@ func decodePortalGrantRevoke(fields controlFields) (ControlRequest, bool) {
 	return req, true
 }
 
+func decodePortalGrantAck(fields controlFields) (ControlRequest, bool) {
+	if len(fields.InstanceID)+len(fields.Portal)+len(fields.GrantID)+len(fields.Path)+len(fields.TTLSeconds) != 0 {
+		return ControlRequest{}, false
+	}
+	return ControlRequest{Version: fields.Version, Op: fields.Op}, true
+}
+
 // decodeAttemptRun accepts only the attempt object, with known members and a bounded timeout.
 func decodeAttemptRun(fields controlFields) (ControlRequest, bool) {
 	if len(fields.InstanceID)+len(fields.Portal)+len(fields.GrantID)+len(fields.Path)+len(fields.TTLSeconds) != 0 {
@@ -393,7 +408,7 @@ func DecodeCompletionControlResponse(line []byte) (ControlResponse, bool) {
 func IsPortalControlOp(op string) bool {
 	switch op {
 	case ControlOpPortalRead, ControlOpPortalActivate, ControlOpPortalDeactivate,
-		ControlOpPortalGrantIssue, ControlOpPortalGrantRevoke:
+		ControlOpPortalGrantIssue, ControlOpPortalGrantRevoke, ControlOpPortalGrantAck:
 		return true
 	default:
 		return false

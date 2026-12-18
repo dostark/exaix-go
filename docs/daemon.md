@@ -20,6 +20,10 @@ record reporting its capability posture:
 - `journal`: `sqlite_acknowledged`
 - `worker_isolation`: `enabled` only when the latest host attestation admits worker runs, which needs rootless Podman. The daemon attests once at startup, within 10 seconds, and again before each attempt, so `daemon status` follows the latest result. A host with only Docker, rootful Podman or no trusted binary reports `unavailable`. See [attempt isolation](attempt-isolation.md#running-an-attempt).
 - `portal_broker`: `enabled` when the daemon has a portal broker
+- `grant_alerts`: number of unacknowledged portal grant issues. It is rebuilt from the
+  journal on startup, so it survives a restart until the owner runs `exactl portal grant ack`.
+- `journal_signing`: `enabled` when signed journal checkpoints are installed, or `unavailable`
+  when no signing key is available.
 - `request_planning`: `factory_slice` when a digest-pinned `[planning] image` and a worker backend are
   configured, or `unavailable` otherwise. See [request planning](request-planning.md).
 - `network_ingress`: `disabled`
@@ -167,9 +171,11 @@ exactl daemon status --config ./exa.config.toml -o json
 
 Text output prints `Status: Running ✓`, `Status: Starting`, `Status: Stopping`, or
 `Status: Stopped ✗`, followed by `PID`, `Uptime`, `Instance`, `Config`, `Profile`,
-`Capabilities` and `Provider` (`-` when absent). JSON output uses two-space indent with no HTML escaping and
+`Capabilities` and `Provider` (`-` when absent). The `Capabilities` line includes
+`grant_alerts=<n>` and `journal_signing=<state>`. JSON output uses two-space indent with no HTML escaping and
 returns `status` (`running`, `starting`, `stopping`, or `stopped`), `pid`, `uptime`,
 `instance_id`, `config_generation`, `profile`, `capabilities`, `provider` and `provider_source`.
+The capabilities object carries `grant_alerts` and `journal_signing`.
 
 `provider` names the provider that the daemon selected at startup, for example `mock`.
 `provider_source` is `env` when `EXA_LLM_PROVIDER` selected it and `config` otherwise. The
@@ -208,6 +214,7 @@ Protocol version `1` accepts these portal operations:
 | `portal.deactivate` | `portal` |
 | `portal.grant.issue` | `portal` and optional `ttl_seconds` |
 | `portal.grant.revoke` | `grant_id` |
+| `portal.grant.ack` | none |
 | `portal.file.read` | `portal`, `grant_id`, and `path` |
 
 The same protocol carries `attempt.run` with one `attempt` object. [Attempt isolation](attempt-isolation.md#running-an-attempt) describes its fields, limits and results.
