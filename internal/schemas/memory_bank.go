@@ -244,6 +244,33 @@ type MemoryUpdateProposal struct {
 	ReviewedBy    Field[leaf.ReviewSource]
 }
 
+// DecodeExecutionMemory decodes one execution memory document under limits.
+func DecodeExecutionMemory(raw []byte, limits Limits) (ExecutionMemory, error) {
+	value, err := decodeStructuredBytes(raw, limits)
+	if err != nil {
+		return ExecutionMemory{}, err
+	}
+	return decodeExecutionMemoryValue(value, nil)
+}
+
+// DecodeGlobalMemory decodes one global memory document under limits.
+func DecodeGlobalMemory(raw []byte, limits Limits) (GlobalMemory, error) {
+	value, err := decodeStructuredBytes(raw, limits)
+	if err != nil {
+		return GlobalMemory{}, err
+	}
+	return decodeGlobalMemoryValue(value, nil)
+}
+
+// DecodeLearning decodes one stored learning document under limits.
+func DecodeLearning(raw []byte, limits Limits) (Learning, error) {
+	value, err := decodeStructuredBytes(raw, limits)
+	if err != nil {
+		return Learning{}, err
+	}
+	return decodeLearningValue(value, nil)
+}
+
 func registerMemoryBankDecoders(registry map[string]Decoder) {
 	registry["memory_bank.ProjectMemorySchema"] = structuredDecoder(decodeProjectMemoryValue)
 	registry["memory_bank.ExecutionMemorySchema"] = structuredDecoder(decodeExecutionMemoryValue)

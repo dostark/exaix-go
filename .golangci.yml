@@ -276,6 +276,7 @@ linters:
             - "!**/internal/platform/tokenizer/**"
             - "!**/internal/platform/journalstore/**"
             - "!**/internal/platform/configstore/**"
+            - "!**/internal/platform/memorystore/**"
             - "!**/internal/platform/sqlitefile/**"
             - "!**/cmd/exaix/*_test.go"
             - "!**/tools/sqlitequal/**"
@@ -315,6 +316,7 @@ linters:
           files:
             - "**/internal/platform/journalstore/**"
             - "**/internal/platform/configstore/**"
+            - "**/internal/platform/memorystore/**"
             - "**/internal/platform/sqlitefile/**"
           allow:
             - $gostd

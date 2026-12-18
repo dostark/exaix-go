@@ -22,7 +22,7 @@ dependency. `github.com/dlclark/regexp2/v2 v2.5.1` is an indirect MIT dependency
 Only these modules may be imported directly: the standard library, this module, the two
 parser libraries above, `modernc.org/sqlite`, `github.com/godbus/dbus/v5`,
 `github.com/tiktoken-go/tokenizer` and `github.com/dafny-lang/DafnyRuntimeGo/v4`. The SQLite
-driver is allowed in the journal and configuration stores, `internal/platform/sqlitefile`,
+driver is allowed in the journal, configuration and memory stores, `internal/platform/sqlitefile`,
 the tests of `cmd/exaix` and the `tools/sqlitequal` module. The D-Bus client is allowed only
 in the Linux credential adapter under `internal/platform/credential`. The tokenizer is
 allowed only in `internal/platform/tokenizer`, through the `tokenizer` rule.
