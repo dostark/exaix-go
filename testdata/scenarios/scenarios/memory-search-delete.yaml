@@ -1,0 +1,158 @@
+schema_version: "1.0.0"
+id: "memory-search-delete"
+title: "A memory entry is searchable, deleted with a tombstone and stays deleted after restart and rebuild"
+pack: "admin"
+tags: ["smoke"]
+request_fixture: "fixtures/request.md"
+mode_support: ["auto"]
+portals: []
+matrix:
+  cells:
+    - tool: "exactl"
+      provider: "mock"
+      config: "configs/mock.toml"
+      requires_bin: "true"
+steps:
+  - id: "start-daemon"
+    type: "exactl"
+    command: "daemon"
+    args: ["start"]
+    output_criteria:
+      - id: "daemon-started"
+        kind: "command-output-contains"
+        contains: ["daemon.started"]
+  - id: "seed-global-memory"
+    type: "write-file"
+    path: "Memory/Global/learnings.json"
+    content: |
+      {
+        "version": "1.0.0",
+        "updated_at": "2030-01-01T00:00:00.000Z",
+        "learnings": [
+          {
+            "id": "00000000-0000-4000-8000-000000000002",
+            "created_at": "2030-01-01T00:00:00.000Z",
+            "source": "user",
+            "scope": "global",
+            "title": "Config shape",
+            "description": "Settings live in config.db for config shape.",
+            "category": "pattern",
+            "tags": ["config", "storage"],
+            "confidence": "high",
+            "status": "approved"
+          }
+        ],
+        "patterns": [],
+        "anti_patterns": [],
+        "statistics": {
+          "total_learnings": 1,
+          "by_category": {"pattern": 1},
+          "by_project": {},
+          "last_activity": "2030-01-01T00:00:00.000Z"
+        }
+      }
+  - id: "rebuild-index"
+    type: "exactl"
+    command: "memory"
+    args: ["rebuild-index", "-o", "json"]
+    output_criteria:
+      - id: "index-rebuilt"
+        kind: "command-output-contains"
+        contains: ["\"status\": \"rebuilt\""]
+  - id: "search-before-delete"
+    type: "exactl"
+    command: "memory"
+    args: ["search", "config", "-o", "json"]
+    output_criteria:
+      - id: "learning-found"
+        kind: "command-output-contains"
+        contains: ["00000000-0000-4000-8000-000000000002", "\"trust\": \"untrusted\""]
+  - id: "delete-learning"
+    type: "exactl"
+    command: "memory"
+    args: ["delete", "00000000-0000-4000-8000-000000000002", "--reason", "operator_requested", "-o", "json"]
+    output_criteria:
+      - id: "learning-deleted"
+        kind: "command-output-contains"
+        contains: ["\"status\": \"deleted\""]
+  - id: "search-after-delete"
+    type: "exactl"
+    command: "memory"
+    args: ["search", "config", "-o", "json"]
+    output_criteria:
+      - id: "deleted-not-found"
+        kind: "command-output-not-contains"
+        not_contains: ["00000000-0000-4000-8000-000000000002"]
+  - id: "delete-journaled"
+    type: "exactl"
+    command: "log"
+    args: ["list", "--db", "$WORKSPACE_ROOT/.exa/journal.db", "--filter", "memory.learning.deleted", "-o", "json"]
+    output_criteria:
+      - id: "delete-row"
+        kind: "command-output-contains"
+        contains: ["memory.learning.deleted", "operator_requested"]
+      - id: "delete-row-no-content"
+        kind: "command-output-not-contains"
+        not_contains: ["Settings live in config.db"]
+  - id: "tombstone-written"
+    type: "file-contains"
+    file_pattern: "Memory/Global/learnings.json"
+    output_criteria:
+      - id: "tombstone-status"
+        kind: "text-contains"
+        contains: "\"status\": \"deleted\""
+      - id: "tombstone-reason"
+        kind: "text-contains"
+        contains: "\"delete_reason\": \"operator_requested\""
+      - id: "body-cleared"
+        kind: "text-not-contains"
+        path: "Memory/Global/learnings.json"
+        not_contains: "Settings live in config.db"
+  - id: "stop-daemon"
+    type: "exactl"
+    command: "daemon"
+    args: ["stop"]
+    output_criteria:
+      - id: "daemon-stopped"
+        kind: "command-exit-code"
+        equals: 0
+  - id: "restart-daemon"
+    type: "exactl"
+    command: "daemon"
+    args: ["start"]
+    output_criteria:
+      - id: "daemon-restarted"
+        kind: "command-output-contains"
+        contains: ["daemon.started"]
+  - id: "rebuild-after-restart"
+    type: "exactl"
+    command: "memory"
+    args: ["rebuild-index", "-o", "json"]
+    output_criteria:
+      - id: "index-rebuilt-again"
+        kind: "command-output-contains"
+        contains: ["\"status\": \"rebuilt\""]
+  - id: "search-after-restart"
+    type: "exactl"
+    command: "memory"
+    args: ["search", "config", "-o", "json"]
+    output_criteria:
+      - id: "deleted-still-absent"
+        kind: "command-output-not-contains"
+        not_contains: ["00000000-0000-4000-8000-000000000002"]
+  - id: "stop-restarted-daemon"
+    type: "exactl"
+    command: "daemon"
+    args: ["stop"]
+    output_criteria:
+      - id: "daemon-stopped-again"
+        kind: "command-exit-code"
+        equals: 0
+  - id: "verify-journal"
+    type: "exactl"
+    command: "log"
+    args: ["verify", "--db", "$WORKSPACE_ROOT/.exa/journal.db"]
+    output_criteria:
+      - id: "journal-chain-intact"
+        kind: "command-exit-code"
+        equals: 0

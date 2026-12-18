@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
@@ -38,6 +39,8 @@ const (
 	configDebounceWindow = "-5 seconds"
 	sqliteModeParam      = "mode"
 	logFieldRows         = "rows"
+	configJournalMode    = "wal"
+	configBusyRetry      = 10 * time.Millisecond
 	boolTrueText         = "true"
 	boolFalseText        = "false"
 )
@@ -94,6 +97,10 @@ func OpenWrite(ctx context.Context, root string) (*Writer, error) {
 		return nil, classify(ctx, err, OpenFailed)
 	}
 	if err = db.PingContext(ctx); err != nil {
+		_ = db.Close()
+		return nil, classify(ctx, err, OpenFailed)
+	}
+	if err = ensureWriteJournalMode(ctx, db); err != nil {
 		_ = db.Close()
 		return nil, classify(ctx, err, OpenFailed)
 	}
@@ -177,6 +184,9 @@ func ensureRuntimeDir(dir string) error {
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		if mkdirErr := os.Mkdir(dir, runtimeDirMode); mkdirErr != nil {
+			if errors.Is(mkdirErr, os.ErrExist) {
+				return ensureRuntimeDir(dir)
+			}
 			return &Error{Kind: OpenFailed, cause: mkdirErr}
 		}
 		return nil
@@ -191,13 +201,72 @@ func ensureRuntimeDir(dir string) error {
 	}
 }
 
+// ensureWriteJournalMode switches the store to WAL once without failing a concurrent opener.
+// SQLite can return busy from the journal mode change before the busy handler waits.
+func ensureWriteJournalMode(ctx context.Context, db *sql.DB) error {
+	for {
+		ready, err := configJournalModeReady(ctx, db)
+		if err == nil && ready {
+			return nil
+		}
+		if err != nil {
+			if waitErr := waitConfigBusy(ctx, err); waitErr != nil {
+				return waitErr
+			}
+			continue
+		}
+		if err := waitConfigRetry(ctx); err != nil {
+			return err
+		}
+	}
+}
+
+func configJournalModeReady(ctx context.Context, db *sql.DB) (bool, error) {
+	mode, err := readJournalMode(ctx, db, "PRAGMA journal_mode")
+	if err != nil {
+		return false, err
+	}
+	if strings.EqualFold(mode, configJournalMode) {
+		return true, nil
+	}
+	changed, err := readJournalMode(ctx, db, "PRAGMA journal_mode=WAL")
+	if err != nil {
+		return false, err
+	}
+	return strings.EqualFold(changed, configJournalMode), nil
+}
+
+func readJournalMode(ctx context.Context, db *sql.DB, query string) (string, error) {
+	var mode string
+	err := db.QueryRowContext(ctx, query).Scan(&mode)
+	return mode, err
+}
+
+func waitConfigBusy(ctx context.Context, err error) error {
+	code := sqliteCode(err)
+	if code != sqliteBusy && code != sqliteLocked {
+		return err
+	}
+	return waitConfigRetry(ctx)
+}
+
+func waitConfigRetry(ctx context.Context) error {
+	timer := time.NewTimer(configBusyRetry)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
 func writeDSN(absolute string) string {
 	busy := strconv.FormatInt(sqlitefile.BusyTimeoutMs(schemas.DefaultSQLiteBusyTimeoutMs), 10)
 	query := url.Values{}
 	query.Set(sqliteModeParam, "rwc")
 	query.Set("_txlock", "immediate")
 	query.Add("_pragma", "busy_timeout("+busy+")")
-	query.Add("_pragma", "journal_mode(wal)")
 	query.Add("_pragma", "foreign_keys(1)")
 	query.Add("_pragma", "synchronous(FULL)")
 	query.Add("_pragma", "trusted_schema(0)")

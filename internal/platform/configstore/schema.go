@@ -152,6 +152,12 @@ func ensureSchema(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if scanErr := tx.QueryRowContext(ctx, query).Scan(&existing); scanErr != nil {
+		return scanErr
+	}
+	if existing > 0 {
+		return nil
+	}
 	for _, statement := range []string{
 		pinnedOverridesDDL, pinnedBlocklistDDL, pinnedLockedKeysDDL, pinnedOverridesIndex,
 	} {

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -17,8 +18,11 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/platform/configstore"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 func startPlanDaemonConfigAtPath(
@@ -410,5 +414,54 @@ image = %q
 	if status := daemonStatusSnapshot(t, d); status.ConfigGeneration == nil ||
 		*status.ConfigGeneration != newGeneration {
 		t.Fatalf("status generation = %v, want %s", status.ConfigGeneration, newGeneration)
+	}
+}
+
+func TestConfigReloadAppliesConfigDBOverride(t *testing.T) {
+	root := t.TempDir()
+	configPath := filepath.Join(root, "exa.toml")
+	writeConfigText(t, configPath,
+		"[system]\nroot = \".\"\n[planning]\ntools_enabled = false\n")
+	logger := slog.New(slog.DiscardHandler)
+	plain, err := loadDaemonStartupConfigAtPath(
+		t.Context(), configPath, l1.ConfigSourceDefaultFile, "trace", logger,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.Config.Planning.ToolsEnabled {
+		t.Fatal("plain startup enabled planning tools")
+	}
+	writeBoolOverride(t, root, "planning.tools_enabled", true)
+	source := openReloadablePlanningConfig(plain, configPath, root, nil, logger)
+	if err = source.Reload(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	current := source.Current()
+	if !current.Config.Planning.ToolsEnabled {
+		t.Fatal("reload did not apply the config.db override")
+	}
+	if current.Generation == plain.Generation {
+		t.Fatal("reload generation did not include the config.db override")
+	}
+	if current.Generation == configFileGeneration(t, configPath) {
+		t.Fatal("reload generation equals the TOML-only generation")
+	}
+}
+
+func writeBoolOverride(t *testing.T, root, key string, value bool) {
+	t.Helper()
+	writer, err := configstore.OpenWrite(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, setErr := writer.Set(t.Context(), key, schemas.Value{Kind: schemas.KindBool, Bool: value},
+		leaf.ActorTypeUser, configstore.WriteOptions{})
+	closeErr := writer.Close()
+	if setErr != nil {
+		t.Fatal(setErr)
+	}
+	if closeErr != nil {
+		t.Fatal(closeErr)
 	}
 }

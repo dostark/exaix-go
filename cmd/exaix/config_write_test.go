@@ -1,13 +1,23 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform/configstore"
 	"github.com/dostark/exaix-go/internal/schemas"
@@ -411,4 +421,262 @@ func TestConfigLockAndBlockCommands(t *testing.T) {
 	assertConfigMutation(t, removed.stdout, "guardrail.*", "remove", "removed")
 	assertBlockChangedJournal(t, root)
 	expectConfigResult(t, runConfigAt(t, binary, dir, explicit, "set", key, "3000"), result{})
+}
+
+func adminFileDigest(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+func adminStatusGeneration(t *testing.T, binary, configPath string) string {
+	t.Helper()
+	got := runExactl(t, binary, "daemon", "status", "--config", configPath, "-o", "json")
+	if got.code != wantOK {
+		t.Fatalf("daemon status = %+v", got)
+	}
+	var status struct {
+		ConfigGeneration *string `json:"config_generation"`
+	}
+	if err := json.Unmarshal([]byte(got.stdout), &status); err != nil {
+		t.Fatal(err)
+	}
+	if status.ConfigGeneration == nil {
+		t.Fatalf("daemon status has no generation: %s", got.stdout)
+	}
+	return *status.ConfigGeneration
+}
+
+func TestBuiltBinarySetIsAppliedByDaemon(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the daemon runtime is Linux only")
+	}
+	binary := buildBinary(t)
+	root := t.TempDir()
+	configPath := filepath.Join(root, "exa.toml")
+	writeConfigText(t, configPath, "[system]\nroot = \".\"\n[ai]\nprovider = \"mock\"\n"+
+		"[ai.mock]\nstrategy = \"pattern\"\n[quality_gate]\nenabled = false\n"+
+		"[planning]\ntools_enabled = false\n")
+	started := runExactl(t, binary, "daemon", "start", "--config", configPath, "-o", "json")
+	if started.code != wantOK {
+		t.Fatalf("daemon start = %+v", started)
+	}
+	t.Cleanup(func() { stopAdminDaemon(binary, configPath) })
+	tomlGeneration := adminFileDigest(t, configPath)
+	if got := adminStatusGeneration(t, binary, configPath); got != tomlGeneration {
+		t.Fatalf("initial daemon generation = %s, want TOML digest %s", got, tomlGeneration)
+	}
+	expectConfigResult(t, runConfigAt(t, binary, root, configPath,
+		"set", "planning.tools_enabled", "true"), result{})
+	reloaded := runExactl(t, binary, "config", "reload", "--config", configPath, "-o", "json")
+	if reloaded.code != wantOK {
+		t.Fatalf("config reload = %+v", reloaded)
+	}
+	var output configReloadOutput
+	if err := json.Unmarshal([]byte(reloaded.stdout), &output); err != nil {
+		t.Fatal(err)
+	}
+	if output.Event != "config.reload.applied" || output.Status != "applied" ||
+		output.Generation == "" || output.Generation == tomlGeneration {
+		t.Fatalf("reload output = %+v, want a generation that includes the override", output)
+	}
+	if got := adminStatusGeneration(t, binary, configPath); got != output.Generation {
+		t.Fatalf("daemon generation = %s, want %s", got, output.Generation)
+	}
+	assertReloadGenerationJournaled(t, root, output.Generation)
+	expectConfigResult(t, runConfigAt(t, binary, root, configPath, "get", "planning.tools_enabled"),
+		result{stdout: "true\n"})
+}
+
+func stopAdminDaemon(binary, configPath string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = exec.CommandContext(ctx, controllerBinary(binary),
+		"daemon", "stop", "--config", configPath).Run()
+}
+
+func assertReloadGenerationJournaled(t *testing.T, root, generation string) {
+	t.Helper()
+	rows := configJournalRows(t, root, "config.reload.applied")
+	if len(rows) == 0 {
+		t.Fatal("no config.reload.applied rows")
+	}
+	for _, row := range rows {
+		var payload struct {
+			Generation string `json:"generation"`
+		}
+		if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if payload.Generation == generation {
+			return
+		}
+	}
+	t.Fatalf("config.reload.applied rows = %+v, want generation %s", rows, generation)
+}
+
+func runConfigProcess(
+	ctx context.Context, binary, dir, env string, args ...string,
+) (result, error) {
+	var stdout, stderr bytes.Buffer
+	command := exec.CommandContext(ctx, controllerBinary(binary), append([]string{"config"}, args...)...)
+	command.Dir = dir
+	command.Env = append(os.Environ(), "EXA_CONFIG_PATH="+env)
+	command.Stdout, command.Stderr = &stdout, &stderr
+	err := command.Run()
+	code := wantOK
+	if err != nil {
+		exit, ok := errors.AsType[*exec.ExitError](err)
+		if !ok {
+			return result{}, err
+		}
+		code = exit.ExitCode()
+	}
+	return result{code: code, stdout: stdout.String(), stderr: stderr.String()}, nil
+}
+
+type concurrentConfigAttempt struct {
+	value string
+	got   result
+	err   error
+}
+
+func runConcurrentConfigWrites(
+	t *testing.T, binary, dir, explicit, key string, values []string,
+) []concurrentConfigAttempt {
+	t.Helper()
+	ctx := t.Context()
+	results := make(chan concurrentConfigAttempt, len(values))
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for _, value := range values {
+		wg.Add(1)
+		go func(value string) {
+			defer wg.Done()
+			<-start
+			got, err := runConfigProcess(ctx, binary, dir, explicit,
+				"set", key, value, "--expected-head", "0", "-o", "json")
+			results <- concurrentConfigAttempt{value: value, got: got, err: err}
+		}(value)
+	}
+	close(start)
+	wg.Wait()
+	close(results)
+	attempts := make([]concurrentConfigAttempt, 0, len(values))
+	for item := range results {
+		attempts = append(attempts, item)
+	}
+	return attempts
+}
+
+func TestConcurrentConfigWritesCheckExpectedHead(t *testing.T) {
+	t.Parallel()
+	binary := buildBinary(t)
+	dir := t.TempDir()
+	root := t.TempDir()
+	explicit := filepath.Join(dir, "exa.toml")
+	writeStartup(t, explicit, root)
+	const key = "guardrail.screen_timeout_ms"
+	attempts := runConcurrentConfigWrites(t, binary, dir, explicit, key, []string{"2500", "3000"})
+	winner := checkConcurrentAttempts(t, attempts)
+	assertConcurrentHistory(t, binary, dir, explicit, key, winner)
+	assertConcurrentOverrides(t, root, key, winner)
+	assertConcurrentGeneration(t, explicit, root, key, winner)
+	expectConfigResult(t, runConfigAt(t, binary, dir, explicit, "get", key),
+		result{stdout: winner + "\n"})
+}
+
+func checkConcurrentAttempts(t *testing.T, attempts []concurrentConfigAttempt) string {
+	t.Helper()
+	winner := ""
+	failures := 0
+	for _, item := range attempts {
+		if item.err != nil {
+			t.Fatal(item.err)
+		}
+		if item.got.code == wantOK {
+			winner = acceptConcurrentWinner(t, winner, item)
+			continue
+		}
+		failures++
+		assertConcurrentLoser(t, item.got)
+	}
+	if winner == "" || failures != 1 {
+		t.Fatalf("winner = %q, failures = %d", winner, failures)
+	}
+	return winner
+}
+
+func acceptConcurrentWinner(t *testing.T, winner string, item concurrentConfigAttempt) string {
+	t.Helper()
+	if winner != "" {
+		t.Fatalf("more than one expected-head writer succeeded: %+v", item.got)
+	}
+	if !strings.Contains(item.got.stdout, `"status": "set"`) {
+		t.Fatalf("winner output = %+v", item.got)
+	}
+	return item.value
+}
+
+func assertConcurrentLoser(t *testing.T, got result) {
+	t.Helper()
+	if got.code != exitFailure || got.stderr != "config store error: config_head_moved\n" {
+		t.Fatalf("loser output = %+v", got)
+	}
+}
+
+func assertConcurrentHistory(t *testing.T, binary, dir, explicit, key, winner string) {
+	t.Helper()
+	history := runConfigAt(t, binary, dir, explicit, "history", key, "-o", "json")
+	if history.code != wantOK {
+		t.Fatalf("history = %+v", history)
+	}
+	rows := decodeConfigHistory(t, history.stdout)
+	if len(rows) != 1 || rows[0].ID != 1 || rows[0].Value == nil || *rows[0].Value != winner ||
+		rows[0].Source != "cli" || rows[0].SwapClass != "restart" {
+		t.Fatalf("history rows = %+v, want one winner row", rows)
+	}
+}
+
+func assertConcurrentOverrides(t *testing.T, root, key, winner string) {
+	t.Helper()
+	store, err := configstore.OpenRead(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	overrides, err := store.Overrides(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(overrides) != 1 || overrides[0].Key != key || overrides[0].Value == nil ||
+		*overrides[0].Value != winner {
+		t.Fatalf("effective overrides = %+v, want %s=%s", overrides, key, winner)
+	}
+}
+
+func assertConcurrentGeneration(t *testing.T, explicit, root, key, winner string) {
+	t.Helper()
+	startup, err := loadDaemonStartupConfigWithOverrides(
+		t.Context(), explicit, l1.ConfigSourceExplicitFile, "trace", root, nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(explicit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.New()
+	_, _ = digest.Write(raw)
+	_, _ = digest.Write([]byte("\n"))
+	_, _ = digest.Write([]byte(key + "=" + winner + "\n"))
+	wantGeneration := hex.EncodeToString(digest.Sum(nil))
+	if startup.Generation != wantGeneration {
+		t.Fatalf("effective generation = %s, want %s", startup.Generation, wantGeneration)
+	}
 }
