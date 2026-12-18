@@ -53,7 +53,15 @@ while IFS= read -r line; do
 	esac
 done < "$envfile"
 [ -n "$token" ] && [ -n "$timeout" ]
+fixture=$(mktemp -d)
+trap 'rm -rf "$fixture"' EXIT
+printf '36 35 0:41 / / ro,relatime - tmpfs none ro\n' > "$fixture/mountinfo"
+printf '36 35 0:42 / %s ro,relatime - tmpfs none ro\n' "$assets" >> "$fixture/mountinfo"
+printf 'Inter-|   Receive\n' > "$fixture/dev"
+printf ' face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop\n' >> "$fixture/dev"
+printf '  lo: 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16\n' >> "$fixture/dev"
 env -i EXA_FAKE_OCI_ASSETS="$assets" EXA_FAKE_OCI_SOCKET="$socket" EXA_FAKE_OCI_STAGING="$staging" \
+	EXA_FAKE_OCI_MOUNTINFO="$fixture/mountinfo" EXA_FAKE_OCI_NETDEV="$fixture/dev" \
 	EXA_ATTEMPT_TOKEN="$token" EXA_ATTEMPT_COMPLETE_TIMEOUT_MS="$timeout" "$agent" agent plan
 `
 

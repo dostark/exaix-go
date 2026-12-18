@@ -442,6 +442,40 @@ func assertTokenizerImportRejected(t *testing.T, rel, path string) {
 	}
 }
 
+const (
+	landlockBoundary = "allowed only in internal/platform/workerconfine"
+	landlockModule   = "github.com/landlock-lsm/go-landlock"
+)
+
+func TestLandlockBoundaryRules(t *testing.T) {
+	for _, rel := range []string{
+		"internal/core/l0/confine.go", "internal/platform/confine.go", "internal/daemon/confine.go",
+		"cmd/exaix/confine.go",
+	} {
+		t.Run("rejects "+rel, func(t *testing.T) {
+			pkg := filepath.Base(filepath.Dir(rel))
+			mod := writeDBusFixtureMod(t, rel,
+				"package "+pkg+"\n\nimport _ \""+landlockModule+"/landlock\"\n")
+			want := diagnostic{rel, "landlock-module", landlockBoundary}
+			for _, target := range targets() {
+				if items := moduleDiagnostics(mod, target); !hasDiagnostic(items, want) {
+					t.Errorf("%s/%s: missing %v in %v", target.goos, target.goarch, want, items)
+				}
+			}
+		})
+	}
+	t.Run("allows the worker confiner", func(t *testing.T) {
+		rel := "internal/platform/workerconfine/confine_linux.go"
+		mod := writeDBusFixtureMod(t, rel,
+			"//go:build linux\n\npackage workerconfine\n\nimport _ \""+landlockModule+"/landlock\"\n")
+		for _, target := range targets() {
+			if items := moduleDiagnostics(mod, target); len(items) != 0 {
+				t.Errorf("%s/%s: unexpected diagnostic %v", target.goos, target.goarch, items)
+			}
+		}
+	})
+}
+
 func writeFixtureFiles(t *testing.T, root string, files map[string]string) {
 	t.Helper()
 	for rel, content := range files {

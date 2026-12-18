@@ -19,6 +19,7 @@ The reserved trees are:
 | `internal/platform/egress` | Sends approved provider requests. It is the only runtime package that may import `net/http`. |
 | `internal/platform/credential` | Reads provider keys from the startup environment and the Linux Secret Service. It is the only package that may import `github.com/godbus/dbus/v5`. |
 | `internal/platform/tokenizer` | Counts `o200k_base` input tokens with an embedded vocabulary. It is the only package that may import `github.com/tiktoken-go/tokenizer`. |
+| `internal/platform/workerconfine` | Applies the worker Landlock ruleset. It is the only package that may import `github.com/landlock-lsm/go-landlock`. |
 | `cmd/exaix_native`     | The only package tree that may contain `import "C"`.                                        |
 
 ## Why this layout
@@ -363,7 +364,7 @@ It evaluates the four supported target contexts: `linux/amd64`, `linux/arm64`,
 
 Each diagnostic names the file, the rule and the offending import. The rules are `leaf`,
 `schemas`, `l0-layer`, `l0-io`, `l0-platform`, `l1-host`, `l1-clock`, `l1-exemption`, `cgo`,
-`sqlite-driver`, `http-egress`, `dbus-keychain`, `tokenizer-module`, `verified-unchecked`,
+`sqlite-driver`, `http-egress`, `dbus-keychain`, `tokenizer-module`, `landlock-module`, `verified-unchecked`,
 `verified-os`, `verified-host`, `verified-import`, `verified-adapter`, `planwitness-form`,
 `planwitness-constraint`, `planwitness-module`, `planwitness-exemption`, `parse` and `walk`.
 
@@ -386,13 +387,15 @@ pre-`package` `//go:build` or `// +build` constraint that names `planwitness`:
 Under `-tags planwitness`, witness files receive production import policy without ordinary test
 exemptions; stealth and product hygiene stay enforced without special exclusions.
 
-Runtime HTTP, keychain and tokenizer boundaries:
+Runtime HTTP, keychain, tokenizer and Landlock boundaries:
 
 - `http-egress` rejects a non-test import of `net/http` or `net/http/*` outside `internal/platform/egress` and `tools/`.
 - `dbus-keychain` rejects an import of `github.com/godbus/dbus/v5` outside the Linux `internal/platform/credential`
   adapter.
 - `tokenizer-module` rejects an import of `github.com/tiktoken-go/tokenizer` or its packages outside
   `internal/platform/tokenizer`.
+- `landlock-module` rejects an import of `github.com/landlock-lsm/go-landlock` or its packages outside
+  `internal/platform/workerconfine`.
 
 Layer 1 rules:
 

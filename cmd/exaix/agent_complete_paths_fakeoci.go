@@ -4,28 +4,21 @@ package main
 
 import (
 	"os"
-	"path/filepath"
-)
 
-const fakeAssetWriteBits = 0o222
+	"github.com/dostark/exaix-go/internal/platform/workerconfine"
+)
 
 func completionAgentPaths() agentCompletePaths {
 	assets := os.Getenv("EXA_FAKE_OCI_ASSETS")
+	executable, _ := os.Executable()
 	return agentCompletePaths{
-		socket: os.Getenv("EXA_FAKE_OCI_SOCKET"), assets: assets, staging: os.Getenv("EXA_FAKE_OCI_STAGING"),
-		readOnly: func() bool { return fakeAssetsReadOnly(assets) },
+		socket:         os.Getenv("EXA_FAKE_OCI_SOCKET"),
+		assets:         assets,
+		staging:        os.Getenv("EXA_FAKE_OCI_STAGING"),
+		mountinfo:      os.Getenv("EXA_FAKE_OCI_MOUNTINFO"),
+		netdev:         os.Getenv("EXA_FAKE_OCI_NETDEV"),
+		expectedMounts: []string{rootMountPoint, assets},
+		executable:     executable,
+		confine:        workerconfine.Apply,
 	}
-}
-
-func fakeAssetsReadOnly(dir string) bool {
-	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
-		return false
-	}
-	root, err := os.OpenRoot(filepath.Dir(dir))
-	if err != nil {
-		return false
-	}
-	defer func() { _ = root.Close() }()
-	info, err := root.Lstat(filepath.Base(dir))
-	return err == nil && info.IsDir() && info.Mode().Perm()&fakeAssetWriteBits == 0
 }

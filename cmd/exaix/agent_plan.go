@@ -32,9 +32,13 @@ func runAgentPlan(ctx context.Context, paths agentCompletePaths, stderr io.Write
 	if err != nil || ms <= 0 || !daemon.ValidAttemptTimeoutMS(ms) {
 		return writeLine(stderr, agentPlanErrPrefix+agentPlanBudgetInvalid, exitFailure)
 	}
+	prepared, failure := paths.prepareAndConfine()
+	if failure != agentConfinementOK {
+		return writeLine(stderr, agentPlanErrPrefix+agentConfinementReason(failure, false), exitFailure)
+	}
 	callCtx, cancel := context.WithTimeout(ctx, time.Duration(ms)*time.Millisecond)
 	defer cancel()
-	if reason := planAndStage(callCtx, paths, token); reason != "" {
+	if reason := planAndStage(callCtx, prepared, token); reason != "" {
 		return writeLine(stderr, agentPlanErrPrefix+reason, exitFailure)
 	}
 	return exitOK
@@ -42,14 +46,14 @@ func runAgentPlan(ctx context.Context, paths agentCompletePaths, stderr io.Write
 
 func planAndStage(ctx context.Context, paths agentCompletePaths, token string) string {
 	prompt, err := platform.ReadPlanningPrompt(ctx, paths.assets, attempt.CompletionPromptPath)
-	if err != nil || !paths.readOnly() {
+	if err != nil || !assetsReadOnly(paths.assets, paths.mounts) {
 		return agentProbeAssetsInvalid
 	}
 	digests, err := digestAssets(paths.assets)
 	if err != nil || !completionAssets(digests, false) {
 		return agentProbeAssetsInvalid
 	}
-	report := attempt.WorkerReport{Assets: digests, AssetsReadOnly: true}
+	report := attempt.WorkerReport{Assets: digests, AssetsReadOnly: true, LandlockABI: paths.landlockABI}
 	resp, err := workeripc.Send(ctx, paths.socket, workeripc.Request{
 		Op: attempt.IPCOpReportResult, Token: token, Report: &report,
 	})

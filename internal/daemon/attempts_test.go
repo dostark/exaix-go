@@ -715,6 +715,21 @@ func TestReclaimFailureQuarantines(t *testing.T) {
 	}
 }
 
+func TestAttemptFinishedRecordsLandlockABI(t *testing.T) {
+	h := newHarness(t)
+	report := goodReport()
+	report.LandlockABI = 3
+	h.channels.script = reportScript(&report)
+	resp := h.coord.Run(t.Context(), probeRequest(attemptImage))
+	if resp.Category != daemon.AttemptCategoryCompleted {
+		t.Fatalf("response = %+v, want completed", resp)
+	}
+	body := h.journal.payload(t, daemon.EventAttemptFinished)
+	if body["landlock_abi"] != float64(3) {
+		t.Fatalf("finished payload = %v, want landlock_abi 3", body)
+	}
+}
+
 func TestAttemptCoordinatorQuarantinesAssetDigestMismatch(t *testing.T) {
 	wrong := goodReport()
 	wrong.Assets[0].SHA256 = digestHexA

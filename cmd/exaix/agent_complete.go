@@ -11,6 +11,7 @@ import (
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/platform"
+	"github.com/dostark/exaix-go/internal/platform/workerconfine"
 	"github.com/dostark/exaix-go/internal/platform/workeripc"
 )
 
@@ -24,7 +25,13 @@ const (
 
 type agentCompletePaths struct {
 	socket, assets, staging string
-	readOnly                func() bool
+	mountinfo, netdev       string
+	expectedMounts          []string
+	mounts                  mountVerification
+	interfaces              []string
+	landlockABI             int
+	executable              string
+	confine                 func(workerconfine.Paths, int) (int, error)
 }
 
 func runAgentComplete(ctx context.Context, paths agentCompletePaths, stderr io.Writer) int {
@@ -36,9 +43,13 @@ func runAgentComplete(ctx context.Context, paths agentCompletePaths, stderr io.W
 	if err != nil || ms <= 0 || !daemon.ValidAttemptTimeoutMS(ms) {
 		return writeLine(stderr, agentCompleteErrPrefix+agentCompleteBudgetInvalid, exitFailure)
 	}
+	prepared, failure := paths.prepareAndConfine()
+	if failure != agentConfinementOK {
+		return writeLine(stderr, agentCompleteErrPrefix+agentConfinementReason(failure, false), exitFailure)
+	}
 	callCtx, cancel := context.WithTimeout(ctx, time.Duration(ms)*time.Millisecond)
 	defer cancel()
-	if reason := completeAndStage(callCtx, paths, token); reason != "" {
+	if reason := completeAndStage(callCtx, prepared, token); reason != "" {
 		return writeLine(stderr, agentCompleteErrPrefix+reason, exitFailure)
 	}
 	return exitOK
@@ -46,7 +57,7 @@ func runAgentComplete(ctx context.Context, paths agentCompletePaths, stderr io.W
 
 func completeAndStage(ctx context.Context, paths agentCompletePaths, token string) string {
 	prompt, err := platform.ReadCompletionPrompt(ctx, paths.assets, attempt.CompletionPromptPath)
-	if err != nil || !paths.readOnly() {
+	if err != nil || !assetsReadOnly(paths.assets, paths.mounts) {
 		return agentProbeAssetsInvalid
 	}
 	read, found, err := platform.ReadCompletionCallSite(ctx, paths.assets, attempt.CompletionCallSitePath)
@@ -61,7 +72,7 @@ func completeAndStage(ctx context.Context, paths agentCompletePaths, token strin
 	if err != nil || !completionAssets(digests, found) {
 		return agentProbeAssetsInvalid
 	}
-	report := attempt.WorkerReport{Assets: digests, AssetsReadOnly: true}
+	report := attempt.WorkerReport{Assets: digests, AssetsReadOnly: true, LandlockABI: paths.landlockABI}
 	resp, err := workeripc.Send(ctx, paths.socket, workeripc.Request{
 		Op: attempt.IPCOpReportResult, Token: token, Report: &report,
 	})

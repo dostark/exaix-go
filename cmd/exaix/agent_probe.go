@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -38,6 +37,8 @@ const (
 	agentProbeRootWritable         = "root_writable"
 	agentProbeHostEnvVisible       = "host_env_visible"
 	agentProbeRuntimeSocketVisible = "runtime_socket_visible"
+	agentProbeLandlockUnavailable  = "landlock_unavailable"
+	agentProbeLandlockNotEnforced  = "landlock_not_enforced"
 	// TEST-NET-1 address: no isolated worker has a route to it.
 	agentProbeNoRouteAddr  = "192.0.2.1:9"
 	agentProbeUDP          = "udp"
@@ -82,18 +83,16 @@ func agentAllowedEnv() []string {
 
 // agentProbePaths names the container paths and the token of one probe run.
 type agentProbePaths struct {
-	socket    string
-	assets    string
-	staging   string
+	agentCompletePaths
 	token     string
-	mountinfo string
+	hostname  string
 	scanRoots []string
 	isolation agentIsolation
 }
 
 // agentIsolation holds the inputs of the in-worker isolation checks, so tests can replace them.
 type agentIsolation struct {
-	interfaces func() ([]net.Interface, error)
+	interfaces []string
 	dialUDP    func(context.Context) error
 	environ    []string
 	writeDirs  []string
@@ -126,21 +125,18 @@ func runAgent(args []string, stderr io.Writer) int {
 		return runAgentPlan(context.Background(), completionAgentPaths(), stderr)
 	}
 	return runAgentProbe(context.Background(), agentProbePaths{
-		socket:    attempt.ContainerWorkerSocket,
-		assets:    attempt.ContainerAssetsDir,
-		staging:   attempt.ContainerStagingDir,
-		token:     os.Getenv(attempt.EnvAttemptToken),
-		mountinfo: agentMountInfoPath,
+		agentCompletePaths: completionAgentPaths(),
+		token:              os.Getenv(attempt.EnvAttemptToken),
+		hostname:           agentHostnamePath,
 		scanRoots: []string{
 			attempt.ContainerAssetsDir, attempt.ContainerStagingDir, filepath.Dir(attempt.ContainerWorkerSocket),
 			filepath.Dir(attempt.ContainerExecutable), attempt.ContainerScratchDir,
 		},
 		isolation: agentIsolation{
-			interfaces: net.Interfaces,
-			dialUDP:    dialNoRoute,
-			environ:    os.Environ(),
-			writeDirs:  agentWritableCandidates(),
-			absent:     agentAbsentPaths(),
+			dialUDP:   dialNoRoute,
+			environ:   os.Environ(),
+			writeDirs: agentWritableCandidates(),
+			absent:    agentAbsentPaths(),
 		},
 	}, stderr)
 }
@@ -154,17 +150,29 @@ func runAgentProbe(ctx context.Context, paths agentProbePaths, stderr io.Writer)
 	if reason := probeTokenCheck(ctx, paths); reason != "" {
 		return writeLine(stderr, agentProbeErrPrefix+reason, exitFailure)
 	}
+	prepared, failure := paths.prepareAndConfine()
+	if failure != agentConfinementOK {
+		return writeLine(stderr, agentProbeErrPrefix+agentConfinementReason(failure, true), exitFailure)
+	}
+	paths.agentCompletePaths = prepared
+	paths.isolation.interfaces = prepared.interfaces
+	if !landlockDeniesHostname(paths.hostname) {
+		return writeLine(stderr, agentProbeErrPrefix+agentProbeLandlockNotEnforced, exitFailure)
+	}
 	if hostControlFileVisible(paths.scanRoots) {
 		return writeLine(stderr, agentProbeErrPrefix+agentProbeHostVisible, exitFailure)
 	}
-	if reason := isolationCheck(ctx, paths.isolation, paths.mountinfo); reason != "" {
+	if reason := isolationCheck(ctx, paths.isolation, paths.mounts); reason != "" {
 		return writeLine(stderr, agentProbeErrPrefix+reason, exitFailure)
 	}
 	digests, err := digestAssets(paths.assets)
 	if err != nil {
 		return writeLine(stderr, agentProbeErrPrefix+agentProbeAssetsInvalid, exitFailure)
 	}
-	report := attempt.WorkerReport{Assets: digests, AssetsReadOnly: assetsReadOnly(paths.assets, paths.mountinfo)}
+	report := attempt.WorkerReport{
+		Assets: digests, AssetsReadOnly: assetsReadOnly(paths.assets, paths.mounts),
+		LandlockABI: paths.landlockABI,
+	}
 	resp, err := workeripc.Send(ctx, paths.socket, workeripc.Request{
 		Op: attempt.IPCOpReportResult, Token: paths.token, Report: &report,
 	})
@@ -206,11 +214,11 @@ func mangledToken(token string) string {
 
 // isolationCheck proves network, root file system, environment and runtime socket isolation inside the worker.
 // It returns the reason of the first failed check, or an empty string.
-func isolationCheck(ctx context.Context, iso agentIsolation, mountinfo string) string {
+func isolationCheck(ctx context.Context, iso agentIsolation, mounts mountVerification) string {
 	switch {
 	case networkReachable(ctx, iso):
 		return agentProbeNetworkReachable
-	case rootWritable(mountinfo, iso.writeDirs):
+	case rootWritable(mounts, iso.writeDirs):
 		return agentProbeRootWritable
 	case hostEnvVisible(iso.environ):
 		return agentProbeHostEnvVisible
@@ -222,14 +230,8 @@ func isolationCheck(ctx context.Context, iso agentIsolation, mountinfo string) s
 
 // networkReachable reports a non-loopback interface, an unreadable interface list or a route to a public address.
 func networkReachable(ctx context.Context, iso agentIsolation) bool {
-	ifaces, err := iso.interfaces()
-	if err != nil {
+	if networkReachableNonNetlink(iso.interfaces, nil) {
 		return true
-	}
-	for _, iface := range ifaces {
-		if iface.Flags&net.FlagLoopback == 0 {
-			return true
-		}
 	}
 	return iso.dialUDP(ctx) == nil
 }
@@ -244,12 +246,12 @@ func dialNoRoute(ctx context.Context) error {
 }
 
 // rootWritable requires a read-only root mount, read-only own mounts for dirs and a failed file creation in each.
-func rootWritable(mountinfo string, dirs []string) bool {
-	if !mountReadOnly(mountinfo, rootMountPoint) {
+func rootWritable(mounts mountVerification, dirs []string) bool {
+	if !mountReadOnly(mounts, rootMountPoint) {
 		return true
 	}
 	for _, dir := range dirs {
-		if mountListed(mountinfo, dir) && !mountReadOnly(mountinfo, dir) {
+		if mountListed(mounts, dir) && !mountReadOnly(mounts, dir) {
 			return true
 		}
 		if file, err := os.CreateTemp(dir, agentWriteCheckPattern); err == nil {
@@ -261,21 +263,10 @@ func rootWritable(mountinfo string, dirs []string) bool {
 	return false
 }
 
-// mountListed reports whether mountinfo has an entry for mountPoint.
-func mountListed(mountinfo, mountPoint string) bool {
-	file, err := os.Open(mountinfo) // #nosec G304 -- The path is the fixed procfs file or a test fixture.
-	if err != nil {
-		return false
-	}
-	defer func() { _ = file.Close() }()
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		fields := strings.Fields(scanner.Text())
-		if len(fields) > mountInfoPointField && fields[mountInfoPointField] == mountPoint {
-			return true
-		}
-	}
-	return false
+// mountListed reports whether captured mountinfo has an entry for mountPoint.
+func mountListed(mounts mountVerification, mountPoint string) bool {
+	_, ok := mounts.ReadOnly[mountPoint]
+	return ok
 }
 
 // hostEnvVisible reports an environment name outside agentAllowedEnv.
@@ -363,9 +354,9 @@ func digestFile(path string) (string, error) {
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
-// assetsReadOnly requires a read-only mount of the assets root and a failed file creation in it.
-func assetsReadOnly(root, mountinfo string) bool {
-	if !mountReadOnly(mountinfo, root) {
+// assetsReadOnly requires a read-only captured mount of the assets root and a failed file creation in it.
+func assetsReadOnly(root string, mounts mountVerification) bool {
+	if !mountReadOnly(mounts, root) {
 		return false
 	}
 	file, err := os.CreateTemp(root, agentWriteCheckPattern)
@@ -377,30 +368,24 @@ func assetsReadOnly(root, mountinfo string) bool {
 	return false
 }
 
-// mountReadOnly reports whether the last mountinfo entry for mountPoint has the ro option.
-// A missing entry or an unreadable file counts as writable.
-func mountReadOnly(mountinfo, mountPoint string) bool {
-	file, err := os.Open(mountinfo) // #nosec G304 -- The path is the fixed procfs file or a test fixture.
-	if err != nil {
-		return false
-	}
-	defer func() { _ = file.Close() }()
-	return mountEntryReadOnly(file, mountPoint)
+// mountReadOnly reports whether the captured mountinfo marks mountPoint read-only.
+func mountReadOnly(mounts mountVerification, mountPoint string) bool {
+	readOnly, ok := mounts.ReadOnly[mountPoint]
+	return ok && readOnly
 }
 
-// mountEntryReadOnly parses mountinfo lines from r.
-func mountEntryReadOnly(r io.Reader, mountPoint string) bool {
-	readOnly := false
-	scanner := bufio.NewScanner(r)
-	for scanner.Scan() {
-		fields := strings.Fields(scanner.Text())
-		if len(fields) <= mountInfoOptionsField || fields[mountInfoPointField] != mountPoint {
-			continue
-		}
-		options := strings.Split(fields[mountInfoOptionsField], agentMountOptionSep)
-		readOnly = slices.Contains(options, agentMountReadOnly)
+// landlockDeniesHostname reports whether an open of the host name file fails.
+func landlockDeniesHostname(path string) bool {
+	if path == "" {
+		path = agentHostnamePath
 	}
-	return readOnly && scanner.Err() == nil
+	// #nosec G304 -- The path is the fixed hostname path or a test fixture.
+	file, err := os.Open(path)
+	if err != nil {
+		return true
+	}
+	_ = file.Close()
+	return false
 }
 
 // writeProbeResult writes probe.json through a temporary file and a rename.

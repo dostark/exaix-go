@@ -71,6 +71,7 @@ func planAgentAssets(t *testing.T, prompt string) string {
 	if err := os.WriteFile(path, []byte(prompt), 0o400); err != nil {
 		t.Fatal(err)
 	}
+	lockTree(t, assets)
 	return assets
 }
 
@@ -80,9 +81,7 @@ func TestAgentPlanOverRealWorkerChannel(t *testing.T) {
 	ctx, socket := servePlanAgentTest(t, prompt, reply)
 	stage := t.TempDir()
 	var stderr strings.Builder
-	code := runAgentPlan(ctx, agentCompletePaths{
-		assets: planAgentAssets(t, prompt), staging: stage, socket: socket, readOnly: func() bool { return true },
-	}, &stderr)
+	code := runAgentPlan(ctx, testAgentCompletePaths(t, planAgentAssets(t, prompt), stage, socket), &stderr)
 	if code != exitOK || stderr.Len() != 0 {
 		t.Fatalf("agent plan = %d, stderr %q", code, stderr.String())
 	}
@@ -102,9 +101,7 @@ func TestPlanTaskBindsPromptAndInspectedReply(t *testing.T) {
 	ctx, socket := servePlanAgentTest(t, prompt, reply)
 	stage := t.TempDir()
 	var stderr strings.Builder
-	code := runAgentPlan(ctx, agentCompletePaths{
-		assets: planAgentAssets(t, prompt), staging: stage, socket: socket, readOnly: func() bool { return true },
-	}, &stderr)
+	code := runAgentPlan(ctx, testAgentCompletePaths(t, planAgentAssets(t, prompt), stage, socket), &stderr)
 	if code != exitOK {
 		t.Fatalf("agent plan = %d, stderr %q", code, stderr.String())
 	}
@@ -120,9 +117,7 @@ func TestPlanTaskBindsPromptAndInspectedReply(t *testing.T) {
 	ctx, socket = servePlanAgentTest(t, prompt, oversized)
 	stage = t.TempDir()
 	stderr.Reset()
-	code = runAgentPlan(ctx, agentCompletePaths{
-		assets: planAgentAssets(t, prompt), staging: stage, socket: socket, readOnly: func() bool { return true },
-	}, &stderr)
+	code = runAgentPlan(ctx, testAgentCompletePaths(t, planAgentAssets(t, prompt), stage, socket), &stderr)
 	if code != exitFailure {
 		t.Fatalf("oversized reply = %d, stderr %q", code, stderr.String())
 	}

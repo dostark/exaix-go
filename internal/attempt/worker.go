@@ -179,6 +179,7 @@ type AssetDigest struct {
 type WorkerReport struct {
 	Assets         []AssetDigest `json:"assets"`
 	AssetsReadOnly bool          `json:"assets_read_only"`
+	LandlockABI    int           `json:"landlock_abi,omitempty"`
 }
 
 // IPCRefusal records one refused worker IPC request.

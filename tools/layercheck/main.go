@@ -392,6 +392,12 @@ func runtimeBoundaryDiagnostics(goos, relativeDir, relativeFile, importPath stri
 			"github.com/tiktoken-go/tokenizer is allowed only in internal/platform/tokenizer: " + importPath,
 		})
 	}
+	if isLandlockImport(importPath) && !isUnderPath(relativeDir, "internal/platform/workerconfine") {
+		items = append(items, diagnostic{
+			relativeFile, "landlock-module",
+			"github.com/landlock-lsm/go-landlock is allowed only in internal/platform/workerconfine: " + importPath,
+		})
+	}
 	if isDBusImport(importPath) && !dbusImportAllowed(goos, relativeDir) {
 		items = append(items, diagnostic{
 			relativeFile, "dbus-keychain",
@@ -405,6 +411,11 @@ func runtimeBoundaryDiagnostics(goos, relativeDir, relativeFile, importPath stri
 func isTokenizerImport(importPath string) bool {
 	const bpeModulePath = "github.com/tiktoken-go/tokenizer"
 	return importPath == bpeModulePath || strings.HasPrefix(importPath, bpeModulePath+"/")
+}
+
+func isLandlockImport(importPath string) bool {
+	const landlockModulePath = "github.com/landlock-lsm/go-landlock"
+	return importPath == landlockModulePath || strings.HasPrefix(importPath, landlockModulePath+"/")
 }
 
 func isDBusImport(importPath string) bool {

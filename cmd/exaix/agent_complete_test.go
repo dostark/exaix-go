@@ -65,11 +65,10 @@ func TestAgentCompleteOverRealChannel(t *testing.T) {
 	if err := os.WriteFile(path, []byte(prompt), 0o400); err != nil {
 		t.Fatal(err)
 	}
+	lockTree(t, assets)
 	ctx, socket, handler := serveCompletionAgentTest(t)
 	var stderr strings.Builder
-	code := runAgentComplete(ctx, agentCompletePaths{
-		assets: assets, staging: stage, socket: socket, readOnly: func() bool { return true },
-	}, &stderr)
+	code := runAgentComplete(ctx, testAgentCompletePaths(t, assets, stage, socket), &stderr)
 	if code != exitOK || stderr.Len() != 0 {
 		t.Fatalf("agent complete = %d, stderr %q", code, stderr.String())
 	}
@@ -134,7 +133,7 @@ func TestAgentCompleteRejectsInvalidBudget(t *testing.T) {
 		t.Run("budget_"+budget, func(t *testing.T) {
 			t.Setenv(attempt.EnvCompletionTimeoutMS, budget)
 			var stderr strings.Builder
-			code := runAgentComplete(t.Context(), agentCompletePaths{readOnly: func() bool { return true }}, &stderr)
+			code := runAgentComplete(t.Context(), agentCompletePaths{}, &stderr)
 			if code != exitFailure || !strings.Contains(stderr.String(), agentCompleteBudgetInvalid) {
 				t.Fatalf("budget %q = %d, %q", budget, code, stderr.String())
 			}

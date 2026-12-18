@@ -273,6 +273,7 @@ type attemptFinishedPayload struct {
 	StagedFiles int    `json:"staged_files"`
 	StagedBytes int64  `json:"staged_bytes"`
 	IPCDenied   int    `json:"ipc_denied"`
+	LandlockABI int    `json:"landlock_abi"`
 }
 
 type attemptQuarantinedPayload struct {
@@ -651,6 +652,7 @@ func (c *AttemptCoordinator) judge(
 	journalErr := c.appendRow(cleanupCtx, run, EventAttemptFinished, attemptFinishedPayload{
 		AttemptID: run.attemptID, Category: category, ExitCode: outcome.ExitCode,
 		StagedFiles: resp.StagedFiles, StagedBytes: resp.StagedBytes, IPCDenied: run.ipcDenied,
+		LandlockABI: reportLandlockABI(result.report),
 	})
 	c.release(run, ws)
 	if journalErr != nil {
@@ -695,6 +697,14 @@ func finishedCategory(ctx context.Context, outcome attempt.AttemptOutcome, runEr
 	default:
 		return AttemptCategoryCompleted, ""
 	}
+}
+
+// reportLandlockABI returns the reported worker Landlock ABI, or zero when no report exists.
+func reportLandlockABI(report *attempt.WorkerReport) int {
+	if report == nil {
+		return 0
+	}
+	return report.LandlockABI
 }
 
 // assetsMatch requires a report whose digests equal the staged files one for one, with read-only assets.

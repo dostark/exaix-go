@@ -297,16 +297,36 @@ is passed quarantines the attempt with `staging_violation`. A clean attempt repo
 count and byte total in `staged_files` and `staged_bytes`, and the daemon then removes the
 attempt directory.
 
+### Landlock and pre-Landlock captures
+
+Every worker task enables a Linux Landlock ruleset before it reads task input. It requires
+Landlock ABI 3 or later (Linux 6.2, truncate control). The ruleset allows read and execute
+of `/assets` and `/opt/exaix/bin/exaix`, and read and write of `/staging` and `/tmp`. It
+allows nothing else. Landlock applies to the whole worker process and its children.
+`/run/exaix/worker.sock` stays usable because the V3 ruleset does not mediate `connect` on
+a named Unix socket. An ABI below 3, an unsupported host or a refused ruleset exits with
+`agent probe error: landlock_unavailable`.
+
+Before Landlock activation and before task input, the worker captures two host inputs. It
+reads `/proc/self/mountinfo` and binds the snapshot digest and read-only options to the exact
+expected mount set of `/` and `/assets`. A read error, malformed line or stale or mismatched
+mount set fails closed before Landlock activation. It also reads `/proc/net/dev` into
+interface names and fails closed on a read or parse error. It accepts only `lo` and never
+opens a netlink socket. The worker opens neither `/proc/self/mountinfo` nor `/proc/net/dev`
+after Landlock activation.
+
 ### Worker probe
 
-`exaix agent probe` is the worker program of the `probe` task. It runs only inside the container. It sends a `ping` with a changed token and expects `unauthorized`, sends a `ping` with the real token, and fails when a `daemon.sock` or `journal.db` file is visible in its mounts. It then digests every file in `/assets` and checks that `/assets` is a read-only mount in `/proc/self/mountinfo` and refuses writes. It sends the digests in `report_result` and writes `probe.json` in `/staging`. The daemon completes the attempt only when the digests equal the staged assets.
+`exaix agent probe` is the worker program of the `probe` task. It runs only inside the container. It sends a `ping` with a changed token and expects `unauthorized`, sends a `ping` with the real token, and fails when a `daemon.sock` or `journal.db` file is visible in its mounts. After the captures, it applies Landlock and tries to open `/etc/hostname`. A successful open means Landlock is not enforced. It then digests every file in `/assets` and checks the captured snapshot shows `/assets` as a read-only mount and refuses writes. It sends the digests and `landlock_abi` in `report_result` and writes `probe.json` in `/staging`. The daemon completes the attempt only when the digests equal the staged assets and adds `landlock_abi` to `attempt.finished`.
 
 Before it reports, the probe checks the isolation of its own container. A failed check stops the probe with `agent probe error: <reason>` on its standard error and exit status 1. The daemon does not keep worker output, so the attempt ends `failed`, and the `attempt.finished` row shows `exit_code` 1.
 
 | Reason | The probe found |
 | --- | --- |
-| `network_reachable` | A network interface other than loopback, an interface list it could not read, or a UDP connect to an outside address that succeeded. |
-| `root_writable` | A root file system that `/proc/self/mountinfo` does not show as read-only, a writable mount on `/run`, `/var/tmp` or `/dev/shm`, or a file it could create in one of these directories or in `/`. |
+| `landlock_unavailable` | Landlock ABI below 3, an unsupported host or a refused ruleset. |
+| `landlock_not_enforced` | `/etc/hostname` was readable after Landlock activation. |
+| `network_reachable` | An interface other than `lo` in `/proc/net/dev`, an unreadable or malformed interface list, or a UDP connect to an outside address that succeeded. |
+| `root_writable` | A captured mount snapshot that does not show `/` as read-only, shows `/run`, `/var/tmp` or `/dev/shm` writable, or a stale or mismatched mount set; or a file it could create in one of these directories or in `/`. |
 | `host_env_visible` | An environment variable other than `PATH`, `HOSTNAME`, `HOME`, `TERM`, `container` and `EXA_ATTEMPT_TOKEN`. |
 | `runtime_socket_visible` | `/run/podman/podman.sock`, `/var/run/docker.sock`, `/run/docker.sock` or `/run/user`. |
 
