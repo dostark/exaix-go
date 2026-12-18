@@ -178,6 +178,7 @@ func newProbeFixture(t *testing.T) probeFixture {
 			agentCompletePaths: complete,
 			token:              probeTestToken,
 			hostname:           filepath.Join(root, "absent-hostname"),
+			socketAllowed:      func() bool { return false },
 			scanRoots:          []string{assets, staging, ipc},
 			isolation:          isolatedFixture(t),
 		},
@@ -638,5 +639,21 @@ func assertNetDevCapturedBeforeApply(t *testing.T) {
 	var stderr bytes.Buffer
 	if code := runAgentProbe(t.Context(), fx.paths, &stderr); code != exitOK {
 		t.Fatalf("probe with captured netdev = %d, stderr %q; want success", code, stderr.String())
+	}
+}
+
+func TestAgentProbeFailsWhenInetSocketAllowed(t *testing.T) {
+	t.Parallel()
+	if !inetSocketAllowed() {
+		t.Skip("host seccomp blocks AF_INET; cannot exercise an allowed socket")
+	}
+	fx := newProbeFixture(t)
+	fx.paths.socketAllowed = inetSocketAllowed
+	var stderr bytes.Buffer
+	code := runAgentProbe(t.Context(), fx.paths, &stderr)
+	if code != exitFailure || stderr.String() != agentProbeErrPrefix+agentProbeSeccompNotTight+"\n" ||
+		len(fx.handler.reports) != 0 {
+		t.Fatalf("probe exit = %d, stderr %q, reports %d, want seccomp_not_tight",
+			code, stderr.String(), len(fx.handler.reports))
 	}
 }

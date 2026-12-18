@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/platform/workerconfine"
 )
 
@@ -243,4 +244,8 @@ func agentConfinementReason(failure agentConfinementFailure, probe bool) string 
 	default:
 		return ""
 	}
+}
+
+func workerSeccompProfileSHA256() string {
+	return string(platform.SeccompProfileSHA256())
 }

@@ -24,6 +24,10 @@ reclaims the tree with trusted `podman unshare chown -R -h -P 0:0 <staging>`, an
 runs the ordinary staging inspection as the daemon user. No other backend gives this
 subordinate UID mapping, so the daemon refuses worker runs on every other profile.
 
+Worker containers also load the embedded Exaix seccomp allowlist through
+`--security-opt=seccomp=<attempt>/seccomp.json`. Qualification containers keep the runtime
+default seccomp profile because they run image tools.
+
 Under `--backend auto`, `exaix` prefers `podman` when a trusted binary and healthy runtime are available, and falls back to `docker`. Binary discovery checks only trusted system directories (`/usr/bin`, `/usr/local/bin`, `/bin`, `/run/current-system/sw/bin`) and rejects symlinks escaping trusted roots or group/world-writable binaries. Ambient `PATH` is ignored.
 
 ## Usage
@@ -250,7 +254,7 @@ $ echo $?
 
 ## Sandboxed worker mode
 
-Every worker runs in `Sandboxed` mode. It keeps the qualification flags above (`--network=none`, `--read-only`, `--read-only-tmpfs=false`, `--cap-drop=ALL`, `no-new-privileges`, the resource limits and `--user 65532:65532`), and it does not use `--userns=keep-id`. The token reaches the worker through an `--env-file`, never through the command line. The container sees exactly four bind mounts:
+Every worker runs in `Sandboxed` mode. It keeps the qualification flags above (`--network=none`, `--read-only`, `--read-only-tmpfs=false`, `--cap-drop=ALL`, `no-new-privileges`, the resource limits and `--user 65532:65532`), does not use `--userns=keep-id`, and adds `--security-opt=seccomp=<attempt>/seccomp.json`. The token reaches the worker through an `--env-file`, never through the command line. The container sees exactly four bind mounts:
 
 | Container path | Host source | Access |
 | --- | --- | --- |
@@ -259,7 +263,7 @@ Every worker runs in `Sandboxed` mode. It keeps the qualification flags above (`
 | `/run/exaix/worker.sock` | The attempt's worker socket | Socket |
 | `/opt/exaix/bin/exaix` | The running daemon executable | Read-only |
 
-The worker never sees the workspace, the runtime directory, `daemon.sock`, `journal.db`, the OCI runtime socket or the host environment. Each attempt directory is a fresh `exaix-attempt-*` directory in the system temporary directory, owned by the daemon user with mode `0711`. Its `ipc` directory has mode `0711`, asset directories have mode `0555`, asset files have mode `0444`, `staging` has mode `0700`, and `token.env` has mode `0600`.
+The worker never sees the workspace, the runtime directory, `daemon.sock`, `journal.db`, the OCI runtime socket or the host environment. Each attempt directory is a fresh `exaix-attempt-*` directory in the system temporary directory, owned by the daemon user with mode `0711`. Its `ipc` directory has mode `0711`, asset directories have mode `0555`, asset files have mode `0444`, `staging` has mode `0700`, `seccomp.json` has mode `0444`, and `token.env` has mode `0600`.
 
 ### Worker channel
 
@@ -315,9 +319,26 @@ interface names and fails closed on a read or parse error. It accepts only `lo` 
 opens a netlink socket. The worker opens neither `/proc/self/mountinfo` nor `/proc/net/dev`
 after Landlock activation.
 
+### Seccomp allowlist
+
+Every worker container loads the embedded `../internal/platform/seccomp_worker.json` profile as
+`<attempt>/seccomp.json`, written with mode `0444` for the attempt and removed with its
+directory. The profile is an allowlist for `SCMP_ARCH_X86_64` and `SCMP_ARCH_AARCH64` with
+`defaultAction: SCMP_ACT_ERRNO` and `defaultErrnoRet: 1` (`EPERM`). It allows the syscalls
+that the static Go worker, container init and Landlock setup need. It allows `socket` only
+when the domain argument is `AF_UNIX`; it does not allow `AF_INET`, `ptrace`, `bpf`,
+`mount`, `keyctl` or `unshare`. Qualification containers keep the runtime default profile.
+The worker profile is for Exaix-binary tasks; repository-executing tasks use their separate
+profile owned by Phase 266.
+
+The probe calls `socket(AF_INET, SOCK_STREAM, 0)` after Landlock activation. If the call
+succeeds, the seccomp filter is not tight and the probe fails with `seccomp_not_tight`. The
+probe reports `seccomp_profile_sha256` with `landlock_abi` in `report_result`; the daemon
+adds both values to `attempt.finished`.
+
 ### Worker probe
 
-`exaix agent probe` is the worker program of the `probe` task. It runs only inside the container. It sends a `ping` with a changed token and expects `unauthorized`, sends a `ping` with the real token, and fails when a `daemon.sock` or `journal.db` file is visible in its mounts. After the captures, it applies Landlock and tries to open `/etc/hostname`. A successful open means Landlock is not enforced. It then digests every file in `/assets` and checks the captured snapshot shows `/assets` as a read-only mount and refuses writes. It sends the digests and `landlock_abi` in `report_result` and writes `probe.json` in `/staging`. The daemon completes the attempt only when the digests equal the staged assets and adds `landlock_abi` to `attempt.finished`.
+`exaix agent probe` is the worker program of the `probe` task. It runs only inside the container. It sends a `ping` with a changed token and expects `unauthorized`, sends a `ping` with the real token, and fails when a `daemon.sock` or `journal.db` file is visible in its mounts. After the captures, it applies Landlock and tries to open `/etc/hostname`. A successful open means Landlock is not enforced. It calls `socket(AF_INET, SOCK_STREAM, 0)` and fails if the call succeeds. It then digests every file in `/assets` and checks the captured snapshot shows `/assets` as a read-only mount and refuses writes. It sends the digests, `landlock_abi` and `seccomp_profile_sha256` in `report_result` and writes `probe.json` in `/staging`. The daemon completes the attempt only when the digests equal the staged assets and adds `landlock_abi` and `seccomp_profile_sha256` to `attempt.finished`.
 
 Before it reports, the probe checks the isolation of its own container. A failed check stops the probe with `agent probe error: <reason>` on its standard error and exit status 1. The daemon does not keep worker output, so the attempt ends `failed`, and the `attempt.finished` row shows `exit_code` 1.
 
@@ -325,6 +346,7 @@ Before it reports, the probe checks the isolation of its own container. A failed
 | --- | --- |
 | `landlock_unavailable` | Landlock ABI below 3, an unsupported host or a refused ruleset. |
 | `landlock_not_enforced` | `/etc/hostname` was readable after Landlock activation. |
+| `seccomp_not_tight` | `socket(AF_INET, SOCK_STREAM, 0)` succeeded under the worker seccomp profile. |
 | `network_reachable` | An interface other than `lo` in `/proc/net/dev`, an unreadable or malformed interface list, or a UDP connect to an outside address that succeeded. |
 | `root_writable` | A captured mount snapshot that does not show `/` as read-only, shows `/run`, `/var/tmp` or `/dev/shm` writable, or a stale or mismatched mount set; or a file it could create in one of these directories or in `/`. |
 | `host_env_visible` | An environment variable other than `PATH`, `HOSTNAME`, `HOME`, `TERM`, `container` and `EXA_ATTEMPT_TOKEN`. |

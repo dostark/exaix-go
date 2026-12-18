@@ -130,9 +130,10 @@ type MountSpec struct {
 type WorkerRunSpec struct {
 	AttemptSpec
 
-	Mode    WorkerMode
-	Mounts  []MountSpec
-	EnvFile string
+	Mode           WorkerMode
+	Mounts         []MountSpec
+	EnvFile        string
+	SeccompProfile string
 }
 
 // StagingOwnershipReport is host-identity evidence from trusted podman unshare inspection.
@@ -177,9 +178,10 @@ type AssetDigest struct {
 
 // WorkerReport is the untrusted result a worker reports over its IPC channel.
 type WorkerReport struct {
-	Assets         []AssetDigest `json:"assets"`
-	AssetsReadOnly bool          `json:"assets_read_only"`
-	LandlockABI    int           `json:"landlock_abi,omitempty"`
+	Assets               []AssetDigest `json:"assets"`
+	AssetsReadOnly       bool          `json:"assets_read_only"`
+	LandlockABI          int           `json:"landlock_abi,omitempty"`
+	SeccompProfileSHA256 string        `json:"seccomp_profile_sha256,omitempty"`
 }
 
 // IPCRefusal records one refused worker IPC request.

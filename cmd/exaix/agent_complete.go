@@ -72,7 +72,10 @@ func completeAndStage(ctx context.Context, paths agentCompletePaths, token strin
 	if err != nil || !completionAssets(digests, found) {
 		return agentProbeAssetsInvalid
 	}
-	report := attempt.WorkerReport{Assets: digests, AssetsReadOnly: true, LandlockABI: paths.landlockABI}
+	report := attempt.WorkerReport{
+		Assets: digests, AssetsReadOnly: true, LandlockABI: paths.landlockABI,
+		SeccompProfileSHA256: workerSeccompProfileSHA256(),
+	}
 	resp, err := workeripc.Send(ctx, paths.socket, workeripc.Request{
 		Op: attempt.IPCOpReportResult, Token: token, Report: &report,
 	})

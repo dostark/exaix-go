@@ -5,6 +5,8 @@ package oci_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"net"
@@ -15,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/platform/oci"
 )
 
@@ -31,10 +34,11 @@ const (
 )
 
 type workerFixture struct {
-	root       string
-	executable string
-	envFile    string
-	mounts     []attempt.MountSpec
+	root           string
+	executable     string
+	envFile        string
+	seccompProfile string
+	mounts         []attempt.MountSpec
 }
 
 func resolvedTempDir(t *testing.T) string {
@@ -84,10 +88,22 @@ func newWorkerFixture(t *testing.T, executable string) workerFixture {
 	sock := listenSocket(t, filepath.Join(mkdirOwner(t, filepath.Join(root, "ipc")), "worker.sock"))
 	envLine := attempt.EnvAttemptToken + "=" + workerToken + "\n"
 	envFile := writeFile(t, filepath.Join(root, tokenEnvName), envLine, ownerFileMode)
+	rootFS, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = platform.WriteSeccompProfile(rootFS); err != nil {
+		_ = rootFS.Close()
+		t.Fatal(err)
+	}
+	if err = rootFS.Close(); err != nil {
+		t.Fatal(err)
+	}
 	return workerFixture{
-		root:       root,
-		executable: executable,
-		envFile:    envFile,
+		root:           root,
+		executable:     executable,
+		envFile:        envFile,
+		seccompProfile: filepath.Join(root, platform.SeccompProfileName),
 		mounts: []attempt.MountSpec{
 			{Source: assets, Target: attempt.ContainerAssetsDir, ReadOnly: true},
 			{Source: staging, Target: attempt.ContainerStagingDir},
@@ -102,6 +118,7 @@ func (f workerFixture) spec(mounts []attempt.MountSpec) attempt.WorkerRunSpec {
 	base.Command = []string{attempt.ContainerExecutable, "agent", "probe"}
 	return attempt.WorkerRunSpec{
 		AttemptSpec: base, Mode: attempt.WorkerModeSandboxed, Mounts: mounts, EnvFile: f.envFile,
+		SeccompProfile: f.seccompProfile,
 	}
 }
 
@@ -142,7 +159,7 @@ func wantMountRefused(t *testing.T, err error) {
 
 func TestMountAssemblyEnforcesSandboxedBoundary(t *testing.T) {
 	fx := newWorkerFixture(t, "")
-	if err := oci.ValidateMounts(fx.root, fx.mounts, fx.executable); err != nil {
+	if err := oci.ValidateMounts(fx.root, fx.mounts, fx.executable, fx.seccompProfile); err != nil {
 		t.Fatalf("ValidateMounts: %v", err)
 	}
 	args, err := oci.BuildWorkerRunArgs(fx.spec(fx.mounts), true)
@@ -181,7 +198,7 @@ func TestMountAssemblyEnforcesSandboxedBoundary(t *testing.T) {
 	}
 	for name, mounts := range refused {
 		t.Run(name, func(t *testing.T) {
-			wantMountRefused(t, oci.ValidateMounts(fx.root, mounts, fx.executable))
+			wantMountRefused(t, oci.ValidateMounts(fx.root, mounts, fx.executable, fx.seccompProfile))
 			_, err := oci.BuildWorkerRunArgs(fx.spec(mounts), true)
 			wantMountRefused(t, err)
 		})
@@ -229,7 +246,7 @@ func TestMountSourceRefusesLinkAncestorExaAndDaemonSock(t *testing.T) {
 	}
 	for name, mounts := range refused {
 		t.Run(name, func(t *testing.T) {
-			wantMountRefused(t, oci.ValidateMounts(fx.root, mounts, fx.executable))
+			wantMountRefused(t, oci.ValidateMounts(fx.root, mounts, fx.executable, fx.seccompProfile))
 		})
 	}
 
@@ -237,8 +254,8 @@ func TestMountSourceRefusesLinkAncestorExaAndDaemonSock(t *testing.T) {
 	if err := os.Symlink(fx.root, linkedRoot); err != nil {
 		t.Fatal(err)
 	}
-	wantMountRefused(t, oci.ValidateMounts(linkedRoot, fx.mounts, fx.executable))
-	wantMountRefused(t, oci.ValidateMounts(fx.root, fx.mounts, filepath.Dir(fx.executable)))
+	wantMountRefused(t, oci.ValidateMounts(linkedRoot, fx.mounts, fx.executable, fx.seccompProfile))
+	wantMountRefused(t, oci.ValidateMounts(fx.root, fx.mounts, filepath.Dir(fx.executable), fx.seccompProfile))
 }
 
 func TestBuildWorkerRunArgsKeepsTokenOutOfArgv(t *testing.T) {
@@ -367,5 +384,62 @@ func assertNoUserNamespaceFlags(t *testing.T, args []string) {
 		if strings.HasPrefix(arg, "--userns") || strings.Contains(arg, "keep-id") {
 			t.Fatalf("worker argv carries user namespace mapping %q in %q", arg, args)
 		}
+	}
+}
+
+func TestWorkerRunArgsLoadSeccompProfile(t *testing.T) {
+	fx := newWorkerFixture(t, "")
+	spec := fx.spec(fx.mounts)
+	args, err := oci.BuildWorkerRunArgs(spec, true)
+	if err != nil {
+		t.Fatalf("BuildWorkerRunArgs: %v", err)
+	}
+	assertWorkerSeccompProfile(t, fx, spec, args)
+	assertSeccompProfileRefusals(t, fx)
+}
+
+func assertWorkerSeccompProfile(t *testing.T, fx workerFixture, spec attempt.WorkerRunSpec, args []string) {
+	t.Helper()
+	wantFlag := "--security-opt=seccomp=" + fx.seccompProfile
+	if slices.Index(args, wantFlag) < 0 {
+		t.Fatalf("worker argv = %q, want %q", args, wantFlag)
+	}
+	if flag, flagErr := oci.WorkerSeccompFlag(spec); flagErr != nil || flag != wantFlag {
+		t.Fatalf("WorkerSeccompFlag = %q, %v, want %q", flag, flagErr, wantFlag)
+	}
+	if validateErr := oci.ValidateMounts(fx.root, fx.mounts, fx.executable, fx.seccompProfile); validateErr != nil {
+		t.Fatalf("ValidateMounts: %v", validateErr)
+	}
+	written, readErr := os.ReadFile(fx.seccompProfile)
+	if readErr != nil || !bytes.Equal(written, platform.SeccompProfileBytes()) {
+		t.Fatalf("written profile differs from embedded bytes: %v", readErr)
+	}
+	sum := sha256.Sum256(platform.SeccompProfileBytes())
+	if got := string(platform.SeccompProfileSHA256()); got != hex.EncodeToString(sum[:]) {
+		t.Fatalf("SeccompProfileSHA256 = %q, want retained hex digest", got)
+	}
+}
+
+func assertSeccompProfileRefusals(t *testing.T, fx workerFixture) {
+	t.Helper()
+	outside := writeFile(t, filepath.Join(resolvedTempDir(t), platform.SeccompProfileName), "{}", 0o444)
+	missing := filepath.Join(fx.root, "missing-seccomp.json")
+	otherName := writeFile(t, filepath.Join(fx.root, "other.json"), "{}", 0o444)
+	link := filepath.Join(fx.root, "link-seccomp.json")
+	if err := os.Symlink(fx.seccompProfile, link); err != nil {
+		t.Fatal(err)
+	}
+	for name, profile := range map[string]string{
+		"outside": outside, "missing": missing, "wrong name": otherName, "link": link,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := oci.ValidateSeccompProfile(fx.root, profile); !errors.Is(err, oci.ErrMountRefused) {
+				t.Fatalf("ValidateSeccompProfile = %v, want ErrMountRefused", err)
+			}
+			err := oci.ValidateMounts(fx.root, fx.mounts, fx.executable, profile)
+			if !errors.Is(err, oci.ErrMountRefused) {
+				t.Fatalf("ValidateMounts = %v, want ErrMountRefused", err)
+			}
+		})
 	}
 }

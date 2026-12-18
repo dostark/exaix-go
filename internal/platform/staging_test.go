@@ -147,6 +147,7 @@ func TestAttemptWorkspaceModesForSubordinateUID(t *testing.T) {
 		ws.IPCDir():                   modeAttemptRoot,
 		ws.StagingDir():               modeOwnerDir,
 		ws.EnvFile():                  modeOwnerFile,
+		ws.SeccompProfile():           modeAssetFile,
 		filepath.Join(root, "assets"): modeAssetDir,
 		filepath.Join(root, "assets", "blueprints"):                          modeAssetDir,
 		filepath.Join(root, "assets", "blueprints", "coder.md"):              modeAssetFile,

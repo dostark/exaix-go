@@ -400,16 +400,19 @@ func assertStagingAdapterCalls(
 ) {
 	t.Helper()
 	runner.calls = nil
-	for name, check := range map[string]func() error{
-		"hand-over": func() error { return adapter.HandOverStaging(t.Context(), staging) },
-		"inspect": func() error {
+	for _, check := range []struct {
+		name string
+		run  func() error
+	}{
+		{"hand-over", func() error { return adapter.HandOverStaging(t.Context(), staging) }},
+		{"inspect", func() error {
 			_, inspectErr := adapter.InspectStagingOwnership(t.Context(), staging)
 			return inspectErr
-		},
-		"reclaim": func() error { return adapter.ReclaimStaging(t.Context(), staging) },
+		}},
+		{"reclaim", func() error { return adapter.ReclaimStaging(t.Context(), staging) }},
 	} {
-		if err := check(); err != nil {
-			t.Fatalf("%s: %v", name, err)
+		if err := check.run(); err != nil {
+			t.Fatalf("%s: %v", check.name, err)
 		}
 	}
 	if len(runner.calls) != len(wantArgs) {

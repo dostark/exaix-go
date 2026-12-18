@@ -267,13 +267,14 @@ type attemptIPCDeniedPayload struct {
 }
 
 type attemptFinishedPayload struct {
-	AttemptID   string `json:"attempt_id"`
-	Category    string `json:"category"`
-	ExitCode    int    `json:"exit_code"`
-	StagedFiles int    `json:"staged_files"`
-	StagedBytes int64  `json:"staged_bytes"`
-	IPCDenied   int    `json:"ipc_denied"`
-	LandlockABI int    `json:"landlock_abi"`
+	AttemptID            string      `json:"attempt_id"`
+	Category             string      `json:"category"`
+	ExitCode             int         `json:"exit_code"`
+	StagedFiles          int         `json:"staged_files"`
+	StagedBytes          int64       `json:"staged_bytes"`
+	IPCDenied            int         `json:"ipc_denied"`
+	LandlockABI          int         `json:"landlock_abi"`
+	SeccompProfileSHA256 leaf.Digest `json:"seccomp_profile_sha256"`
 }
 
 type attemptQuarantinedPayload struct {
@@ -592,18 +593,19 @@ func (c *AttemptCoordinator) runWorker(
 		_ = ch.Serve(runCtx, handler)
 	}()
 	outcome, runErr := c.seams.Runtime.RunWorker(runCtx, attempt.WorkerRunSpec{
-		AttemptID:    run.attemptID,
-		ImageDigest:  run.req.Image,
-		Command:      []string{attempt.ContainerExecutable, attemptProbeCommand, run.req.Task},
-		ScratchLimit: attempt.DefaultScratchLimit,
-		PIDsLimit:    attempt.DefaultPIDsLimit,
-		MemoryLimit:  attempt.DefaultMemoryLimit,
-		CPUsLimit:    attempt.DefaultCPUsLimit,
-		NofileLimit:  attempt.DefaultNofileLimit,
-		Timeout:      timeout,
-		Mode:         attempt.WorkerModeSandboxed,
-		Mounts:       ws.Mounts(),
-		EnvFile:      ws.EnvFile(),
+		AttemptID:      run.attemptID,
+		ImageDigest:    run.req.Image,
+		Command:        []string{attempt.ContainerExecutable, attemptProbeCommand, run.req.Task},
+		ScratchLimit:   attempt.DefaultScratchLimit,
+		PIDsLimit:      attempt.DefaultPIDsLimit,
+		MemoryLimit:    attempt.DefaultMemoryLimit,
+		CPUsLimit:      attempt.DefaultCPUsLimit,
+		NofileLimit:    attempt.DefaultNofileLimit,
+		Timeout:        timeout,
+		Mode:           attempt.WorkerModeSandboxed,
+		Mounts:         ws.Mounts(),
+		EnvFile:        ws.EnvFile(),
+		SeccompProfile: ws.SeccompProfile(),
 	})
 	cancelRun()
 	<-served
@@ -652,7 +654,8 @@ func (c *AttemptCoordinator) judge(
 	journalErr := c.appendRow(cleanupCtx, run, EventAttemptFinished, attemptFinishedPayload{
 		AttemptID: run.attemptID, Category: category, ExitCode: outcome.ExitCode,
 		StagedFiles: resp.StagedFiles, StagedBytes: resp.StagedBytes, IPCDenied: run.ipcDenied,
-		LandlockABI: reportLandlockABI(result.report),
+		LandlockABI:          reportLandlockABI(result.report),
+		SeccompProfileSHA256: reportSeccompProfile(result.report),
 	})
 	c.release(run, ws)
 	if journalErr != nil {
@@ -697,6 +700,14 @@ func finishedCategory(ctx context.Context, outcome attempt.AttemptOutcome, runEr
 	default:
 		return AttemptCategoryCompleted, ""
 	}
+}
+
+// reportSeccompProfile returns the reported worker seccomp profile digest, or empty when no report exists.
+func reportSeccompProfile(report *attempt.WorkerReport) leaf.Digest {
+	if report == nil {
+		return ""
+	}
+	return leaf.Digest(report.SeccompProfileSHA256)
 }
 
 // reportLandlockABI returns the reported worker Landlock ABI, or zero when no report exists.

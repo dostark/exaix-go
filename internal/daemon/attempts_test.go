@@ -715,6 +715,37 @@ func TestReclaimFailureQuarantines(t *testing.T) {
 	}
 }
 
+func TestAttemptFinishedRecordsSeccompProfile(t *testing.T) {
+	h := newHarness(t)
+	report := goodReport()
+	report.SeccompProfileSHA256 = "seccomp-profile-digest"
+	h.channels.script = reportScript(&report)
+	resp := h.coord.Run(t.Context(), probeRequest(attemptImage))
+	if resp.Category != daemon.AttemptCategoryCompleted {
+		t.Fatalf("response = %+v, want completed", resp)
+	}
+	body := h.journal.payload(t, daemon.EventAttemptFinished)
+	if body["seccomp_profile_sha256"] != "seccomp-profile-digest" {
+		t.Fatalf("finished payload = %v, want seccomp_profile_sha256", body)
+	}
+}
+
+func TestAttemptWorkerReceivesSeccompProfile(t *testing.T) {
+	h := newHarness(t)
+	captured := make(chan attempt.WorkerRunSpec, 1)
+	h.runtime.run = func(_ context.Context, spec attempt.WorkerRunSpec) (attempt.AttemptOutcome, error) {
+		captured <- spec
+		return attempt.AttemptOutcome{Category: attempt.OutcomeOK, CleanedUp: true}, nil
+	}
+	resp := h.coord.Run(t.Context(), probeRequest(attemptImage))
+	if resp.Category != daemon.AttemptCategoryCompleted {
+		t.Fatalf("response = %+v, want completed", resp)
+	}
+	if spec := <-captured; spec.SeccompProfile != "/attempt/seccomp.json" {
+		t.Fatalf("worker spec seccomp profile = %q, want workspace profile", spec.SeccompProfile)
+	}
+}
+
 func TestAttemptFinishedRecordsLandlockABI(t *testing.T) {
 	h := newHarness(t)
 	report := goodReport()

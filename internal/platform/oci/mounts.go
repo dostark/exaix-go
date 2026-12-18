@@ -13,6 +13,7 @@ import (
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/platform"
 )
 
 // RecordMountRefused names the log record of a refused worker mount set.
@@ -129,15 +130,38 @@ func kindMatches(p string, kind mountKind) bool {
 	}
 }
 
+// ValidateSeccompProfile checks the carrier is the clean regular seccomp profile inside the attempt root.
+func ValidateSeccompProfile(attemptRoot, seccompProfile string) error {
+	if !cleanAbsPath(attemptRoot) || !resolvedPath(attemptRoot) ||
+		!cleanAbsPath(seccompProfile) || !resolvedPath(seccompProfile) ||
+		!insideRoot(attemptRoot, seccompProfile) ||
+		filepath.Base(seccompProfile) != platform.SeccompProfileName ||
+		!kindMatches(seccompProfile, mountKindRegular) {
+		return mountRefused(mountReasonUnsafePath)
+	}
+	return nil
+}
+
+// WorkerSeccompFlag returns the exact seccomp flag from the WorkerRunSpec carrier.
+func WorkerSeccompFlag(spec attempt.WorkerRunSpec) (string, error) {
+	if !cleanAbsPath(spec.SeccompProfile) {
+		return "", mountRefused(mountReasonUnsafePath)
+	}
+	return "--security-opt=seccomp=" + spec.SeccompProfile, nil
+}
+
 // ValidateMounts checks every worker mount source against the attempt root and the resolved daemon executable.
 // No source may pass through a link, sit in .exa, or be daemon.sock.
-func ValidateMounts(attemptRoot string, mounts []attempt.MountSpec, executable string) error {
+func ValidateMounts(attemptRoot string, mounts []attempt.MountSpec, executable, seccompProfile string) error {
 	ordered, err := orderedMounts(mounts)
 	if err != nil {
 		return err
 	}
 	if !resolvedPath(attemptRoot) || !resolvedPath(executable) {
 		return mountRefused(mountReasonUnsafePath)
+	}
+	if err := ValidateSeccompProfile(attemptRoot, seccompProfile); err != nil {
+		return err
 	}
 	for i, target := range sandboxedTargets() {
 		source := ordered[i].Source
@@ -174,7 +198,12 @@ func BuildWorkerRunArgs(spec attempt.WorkerRunSpec, swapLimit bool) ([]string, e
 	if !cleanAbsPath(spec.EnvFile) {
 		return nil, mountRefused(mountReasonEnvFile)
 	}
+	seccompFlag, err := WorkerSeccompFlag(spec)
+	if err != nil {
+		return nil, err
+	}
 	args := runFlags(spec.AttemptSpec, attempt.BackendPodman, swapLimit)
+	args = append(args, seccompFlag)
 	args = append(args, "--env-file", spec.EnvFile)
 	for _, m := range ordered {
 		flag := bindMountPrefix + m.Source + bindTargetField + m.Target
@@ -241,5 +270,5 @@ func validateWorkerFiles(spec attempt.WorkerRunSpec) error {
 	if executable, err = filepath.EvalSymlinks(executable); err != nil {
 		return mountRefused(mountReasonExecutable)
 	}
-	return ValidateMounts(filepath.Dir(spec.EnvFile), spec.Mounts, executable)
+	return ValidateMounts(filepath.Dir(spec.EnvFile), spec.Mounts, executable, spec.SeccompProfile)
 }

@@ -26,8 +26,6 @@ const (
 	RecordStagingQuarantined = "attempt.staging.quarantined"
 	// MaxStagingEntries bounds the entries that one inspection walks, directories included.
 	MaxStagingEntries = 4 * attempt.DefaultStagingMaxFiles
-	// SeccompProfileName is the file name of the staged worker seccomp profile below one attempt root.
-	SeccompProfileName = "seccomp.json"
 
 	attemptDirPattern        = "exaix-attempt-"
 	attemptDirMode           = 0o711
@@ -220,6 +218,9 @@ func (ws *AttemptWorkspace) stage(rels []string, files map[string][]byte, token 
 		if err := ws.mkdirOwner(dir.name, dir.mode); err != nil {
 			return err
 		}
+	}
+	if _, err := WriteSeccompProfile(ws.root); err != nil {
+		return ErrAttemptWorkspace
 	}
 	for _, rel := range rels {
 		name := path.Join(assetsDirName, rel)

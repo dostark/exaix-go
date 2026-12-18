@@ -39,6 +39,7 @@ const (
 	agentProbeRuntimeSocketVisible = "runtime_socket_visible"
 	agentProbeLandlockUnavailable  = "landlock_unavailable"
 	agentProbeLandlockNotEnforced  = "landlock_not_enforced"
+	agentProbeSeccompNotTight      = "seccomp_not_tight"
 	// TEST-NET-1 address: no isolated worker has a route to it.
 	agentProbeNoRouteAddr  = "192.0.2.1:9"
 	agentProbeUDP          = "udp"
@@ -84,10 +85,11 @@ func agentAllowedEnv() []string {
 // agentProbePaths names the container paths and the token of one probe run.
 type agentProbePaths struct {
 	agentCompletePaths
-	token     string
-	hostname  string
-	scanRoots []string
-	isolation agentIsolation
+	token         string
+	hostname      string
+	scanRoots     []string
+	isolation     agentIsolation
+	socketAllowed func() bool
 }
 
 // agentIsolation holds the inputs of the in-worker isolation checks, so tests can replace them.
@@ -128,6 +130,7 @@ func runAgent(args []string, stderr io.Writer) int {
 		agentCompletePaths: completionAgentPaths(),
 		token:              os.Getenv(attempt.EnvAttemptToken),
 		hostname:           agentHostnamePath,
+		socketAllowed:      inetSocketAllowed,
 		scanRoots: []string{
 			attempt.ContainerAssetsDir, attempt.ContainerStagingDir, filepath.Dir(attempt.ContainerWorkerSocket),
 			filepath.Dir(attempt.ContainerExecutable), attempt.ContainerScratchDir,
@@ -159,6 +162,9 @@ func runAgentProbe(ctx context.Context, paths agentProbePaths, stderr io.Writer)
 	if !landlockDeniesHostname(paths.hostname) {
 		return writeLine(stderr, agentProbeErrPrefix+agentProbeLandlockNotEnforced, exitFailure)
 	}
+	if paths.inetSocketAllowed() {
+		return writeLine(stderr, agentProbeErrPrefix+agentProbeSeccompNotTight, exitFailure)
+	}
 	if hostControlFileVisible(paths.scanRoots) {
 		return writeLine(stderr, agentProbeErrPrefix+agentProbeHostVisible, exitFailure)
 	}
@@ -171,7 +177,7 @@ func runAgentProbe(ctx context.Context, paths agentProbePaths, stderr io.Writer)
 	}
 	report := attempt.WorkerReport{
 		Assets: digests, AssetsReadOnly: assetsReadOnly(paths.assets, paths.mounts),
-		LandlockABI: paths.landlockABI,
+		LandlockABI: paths.landlockABI, SeccompProfileSHA256: workerSeccompProfileSHA256(),
 	}
 	resp, err := workeripc.Send(ctx, paths.socket, workeripc.Request{
 		Op: attempt.IPCOpReportResult, Token: paths.token, Report: &report,
@@ -186,6 +192,14 @@ func runAgentProbe(ctx context.Context, paths agentProbePaths, stderr io.Writer)
 		return writeLine(stderr, agentProbeErrPrefix+agentProbeWriteFailed, exitFailure)
 	}
 	return exitOK
+}
+
+// inetSocketAllowed reports whether the probe can open an AF_INET stream socket.
+func (p agentProbePaths) inetSocketAllowed() bool {
+	if p.socketAllowed == nil {
+		return inetSocketAllowed()
+	}
+	return p.socketAllowed()
 }
 
 // probeTokenCheck expects a wrong token to be refused and the real token to be accepted.
