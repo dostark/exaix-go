@@ -6,12 +6,15 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/platform"
+	"github.com/dostark/exaix-go/internal/platform/hostexec"
 	"github.com/dostark/exaix-go/internal/platform/oci"
 )
 
@@ -417,6 +420,201 @@ func assertStagingAdapterCalls(
 			t.Fatalf("call %d = %q %q, want podman %q", i, call.Executable, call.Args, wantArgs[i])
 		}
 	}
+}
+
+type recordingRunner struct {
+	inner       oci.ReadyProcessRunner
+	mu          sync.Mutex
+	calls       []l1.ProcessRequest
+	failUnshare bool
+}
+
+func (r *recordingRunner) Run(ctx context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+	r.mu.Lock()
+	r.calls = append(r.calls, req)
+	fail := r.failUnshare && len(req.Args) > 0 && req.Args[0] == "unshare"
+	r.mu.Unlock()
+	if fail {
+		return l1.RawProcessOutput{}, errors.New("unshare failed")
+	}
+	return r.inner.Run(ctx, req)
+}
+
+func (r *recordingRunner) RunUntilReady(
+	ctx context.Context, req l1.ProcessRequest, readyLine string, onReady func(),
+) (l1.RawProcessOutput, error) {
+	return r.inner.RunUntilReady(ctx, req, readyLine, onReady)
+}
+
+func (r *recordingRunner) snapshot() []l1.ProcessRequest {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.calls)
+}
+
+func (r *recordingRunner) reset() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls = nil
+}
+
+func (r *recordingRunner) setFailUnshare(fail bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.failUnshare = fail
+}
+
+type livePodmanHarness struct {
+	adapter   *oci.Adapter
+	runner    *recordingRunner
+	inner     oci.ReadyProcessRunner
+	env       []l1.ProcessEnvironment
+	chownPath string
+	findPath  string
+}
+
+func newLivePodmanHarness(t *testing.T) *livePodmanHarness {
+	t.Helper()
+	podmanPath, ok := oci.ResolveTrustedBinary(string(attempt.BackendPodman), oci.DefaultTrustedDirs())
+	if !ok {
+		t.Skip("no trusted podman binary found")
+	}
+	findPath, ok := oci.ResolveTrustedBinary("find", oci.DefaultTrustedDirs())
+	if !ok {
+		t.Fatal("no trusted find binary found")
+	}
+	chownPath, ok := oci.ResolveTrustedBinary("chown", oci.DefaultTrustedDirs())
+	if !ok {
+		t.Fatal("no trusted chown binary found")
+	}
+	inner, err := hostexec.NewRunner(
+		l1.ProcessPolicy{Approved: []string{string(attempt.BackendPodman)}},
+		map[string]string{string(attempt.BackendPodman): podmanPath},
+	)
+	if err != nil {
+		t.Fatalf("NewRunner: %v", err)
+	}
+	boot := platform.SnapshotBootEnvironment("HOME", "XDG_RUNTIME_DIR")
+	env, err := oci.BuildHostCLIEnv(boot)
+	if err != nil {
+		t.Fatalf("BuildHostCLIEnv: %v", err)
+	}
+	recording := &recordingRunner{inner: inner}
+	adapter, err := oci.NewAdapter(recording, attempt.BackendPodman)
+	if err != nil {
+		t.Fatalf("NewAdapter: %v", err)
+	}
+	adapter.SetHostEnv(env)
+	profile, attestErr := adapter.Attest(t.Context(), attempt.BackendPodman)
+	if attestErr != nil || !profile.Qualified || profile.ProfileClass != attempt.ProfileClassLinuxRootless {
+		t.Skipf("rootless podman unavailable: profile=%+v err=%v", profile, attestErr)
+	}
+	if !podmanUnshareAvailable(t, inner, env) {
+		t.Skip("rootless podman unshare unavailable")
+	}
+	return &livePodmanHarness{
+		adapter: adapter, runner: recording, inner: inner, env: env,
+		chownPath: chownPath, findPath: findPath,
+	}
+}
+
+func createStagingFixture(t *testing.T) (staging, workerDir string) {
+	t.Helper()
+	staging = filepath.Join(resolvedTempDir(t), "staging")
+	workerDir = filepath.Join(staging, "worker-owned")
+	if err := os.MkdirAll(workerDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staging, "daemon.txt"), []byte("daemon"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workerDir, "out.txt"), []byte("worker"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return staging, workerDir
+}
+
+func TestStagingOwnershipInspectionUsesUnshare(t *testing.T) {
+	h := newLivePodmanHarness(t)
+	staging, workerDir := createStagingFixture(t)
+	t.Cleanup(func() {
+		h.runner.setFailUnshare(false)
+		reclaimErr := h.adapter.ReclaimStaging(context.Background(), staging)
+		if reclaimErr != nil {
+			t.Errorf("ReclaimStaging cleanup: %v", reclaimErr)
+		}
+	})
+	runPodmanChown(t, h.inner, h.env, h.chownPath, workerDir, "-R", "65532:65532")
+	runPodmanChown(t, h.inner, h.env, h.chownPath, staging, "65532:65532")
+	if _, readErr := os.ReadDir(staging); readErr == nil {
+		t.Fatal("staging root is daemon-readable; fixture is not subordinate-owned")
+	}
+	h.runner.reset()
+	report, err := h.adapter.InspectStagingOwnership(t.Context(), staging)
+	if err != nil {
+		t.Fatalf("InspectStagingOwnership: %v", err)
+	}
+	assertInspectionCallAndReport(t, h, staging, report)
+	assertInspectionFailures(t, h, staging)
+}
+
+func assertInspectionCallAndReport(
+	t *testing.T, h *livePodmanHarness, staging string, report attempt.StagingOwnershipReport,
+) {
+	t.Helper()
+	calls := h.runner.snapshot()
+	wantArgs, err := oci.InspectStagingOwnershipArgv(h.findPath, staging)
+	if err != nil {
+		t.Fatalf("InspectStagingOwnershipArgv: %v", err)
+	}
+	if len(calls) != 1 || calls[0].Executable != string(attempt.BackendPodman) ||
+		!slices.Equal(calls[0].Args, wantArgs) {
+		t.Fatalf("inspection calls = %+v, want one podman %q", calls, wantArgs)
+	}
+	if got, want := strconv.FormatUint(uint64(report.HostUID), 10), strconv.Itoa(os.Geteuid()); got != want {
+		t.Fatalf("HostUID = %s, want host euid %s", got, want)
+	}
+	if report.Entries != 3 || report.DaemonOwned != 1 {
+		t.Fatalf("report = %+v, want 3 entries with 1 daemon-owned", report)
+	}
+}
+
+func podmanUnshareAvailable(t *testing.T, runner oci.ReadyProcessRunner, env []l1.ProcessEnvironment) bool {
+	t.Helper()
+	out, err := runner.Run(t.Context(), l1.ProcessRequest{
+		Executable: string(attempt.BackendPodman), Args: []string{"unshare", "true"},
+		Environment: env, MaxOutputBytes: l1.MaxProcessOutputBytes, Timeout: attempt.DefaultCleanupTimeout,
+	})
+	return err == nil && out.ExitCode == 0
+}
+
+func runPodmanChown(
+	t *testing.T, runner oci.ReadyProcessRunner, env []l1.ProcessEnvironment,
+	chownPath, target string, args ...string,
+) {
+	t.Helper()
+	argv := append([]string{"unshare", chownPath}, args...)
+	argv = append(argv, target)
+	out, err := runner.Run(t.Context(), l1.ProcessRequest{
+		Executable: string(attempt.BackendPodman), Args: argv,
+		Environment: env, MaxOutputBytes: l1.MaxProcessOutputBytes, Timeout: attempt.DefaultCleanupTimeout,
+	})
+	if err != nil || out.ExitCode != 0 {
+		t.Fatalf("podman %q: %v %+v", argv, err, out)
+	}
+}
+
+func assertInspectionFailures(t *testing.T, h *livePodmanHarness, staging string) {
+	t.Helper()
+	missing := filepath.Join(resolvedTempDir(t), "missing")
+	if _, err := h.adapter.InspectStagingOwnership(t.Context(), missing); !errors.Is(err, oci.ErrStagingInspection) {
+		t.Fatalf("missing staging error = %v, want ErrStagingInspection", err)
+	}
+	h.runner.setFailUnshare(true)
+	if _, err := h.adapter.InspectStagingOwnership(t.Context(), staging); !errors.Is(err, oci.ErrStagingInspection) {
+		t.Fatalf("unshare failure error = %v, want ErrStagingInspection", err)
+	}
+	h.runner.setFailUnshare(false)
 }
 
 func TestValidateSocketURI(t *testing.T) {

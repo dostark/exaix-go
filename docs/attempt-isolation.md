@@ -285,16 +285,17 @@ Each skill is read from `<paths.blueprints>/Skills/<name>/`. The daemon stages `
 ### Staged outputs
 
 After the worker exits, the daemon confirms the container removal. It inspects `staging`
-ownership through trusted `podman unshare find`: a daemon-owned entry quarantines the attempt
-with `worker_uid_mapped`, and an inspection error or unreadable metadata quarantines it with
-`staging_unreadable`; both keep the directory without reclaiming or inspecting it. The
-daemon then reclaims the tree with trusted `podman unshare chown -R -h -P 0:0 <staging>`; a
-failed reclaim quarantines the attempt with `staging_reclaim_failed`. After a successful
-reclaim, the daemon inspects `staging` without following links. It accepts regular files and
-directories only: at most 256 files, 4 MiB per file, 16 MiB in total and 8 path segments. A
-link, a special file, a hard link or a limit that is passed quarantines the attempt with
-`staging_violation`. A clean attempt reports the file count and byte total in `staged_files`
-and `staged_bytes`, and the daemon then removes the attempt directory.
+ownership through trusted `podman unshare find`: an ownership mismatch (a daemon-owned entry)
+quarantines the attempt with `worker_uid_mapped`, and an inspection error or unreadable
+metadata quarantines it with `staging_unreadable`. Both keep the directory without reclaiming
+or inspecting it. The daemon then reclaims the tree with trusted
+`podman unshare chown -R -h -P 0:0 <staging>`; a failed reclaim quarantines the attempt with
+`staging_reclaim_failed`. After a successful reclaim, the daemon inspects `staging` without
+following links. It accepts regular files and directories only: at most 256 files, 4 MiB per
+file, 16 MiB in total and 8 path segments. A link, a special file, a hard link or a limit that
+is passed quarantines the attempt with `staging_violation`. A clean attempt reports the file
+count and byte total in `staged_files` and `staged_bytes`, and the daemon then removes the
+attempt directory.
 
 ### Worker probe
 
@@ -335,7 +336,7 @@ When container removal fails or `inspect` returns a daemon error instead of not-
 
 ### Recovering a kept attempt directory
 
-A `quarantined` attempt run keeps its attempt directory and prints it on the `Kept: ` line (`kept_dir` in JSON). The daemon has already removed the token file. Treat the content as untrusted. When `staging_reclaim_failed` or `worker_uid_mapped` keeps a subordinate-owned tree, reclaim it with trusted Podman before the cleanup commands:
+A `quarantined` attempt run keeps its attempt directory and prints it on the `Kept: ` line (`kept_dir` in JSON). The daemon has already removed the token file. Treat the content as untrusted. When `staging_unreadable`, `staging_reclaim_failed`, or `worker_uid_mapped` keeps a subordinate-owned tree, reclaim it with trusted Podman before the cleanup commands:
 
 ```text
 podman unshare chown -R -h -P 0:0 <kept_dir>/staging

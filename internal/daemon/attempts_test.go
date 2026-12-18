@@ -613,6 +613,78 @@ func TestHandOverStagingFailureRefuses(t *testing.T) {
 	}
 }
 
+func TestDaemonOwnedStagingQuarantines(t *testing.T) {
+	h := newHarness(t)
+	h.runtime.ownership = attempt.StagingOwnershipReport{HostUID: 1000, Entries: 2, DaemonOwned: 1}
+	resp := h.coord.Run(t.Context(), probeRequest(attemptImage))
+	if resp.Category != daemon.AttemptCategoryQuarantined ||
+		resp.Reason != daemon.AttemptReasonWorkerUIDMapped || resp.KeptDir != keptDir {
+		t.Fatalf("response = %+v, want quarantined worker_uid_mapped with kept dir", resp)
+	}
+	body := h.journal.payload(t, daemon.EventAttemptQuarantined)
+	if body["reason"] != daemon.AttemptReasonWorkerUIDMapped {
+		t.Fatalf("quarantined payload = %v", body)
+	}
+	ws := h.workspaces.last(t)
+	if ws.inspects != 0 {
+		t.Fatalf("staging was inspected %d times after a daemon-owned entry, want 0", ws.inspects)
+	}
+	if !slices.Equal(ws.released, []bool{true}) {
+		t.Fatalf("workspace releases = %v, want keep", ws.released)
+	}
+	if h.runtime.handOvers != 1 || h.runtime.ownershipInspections != 1 || h.runtime.reclaims != 0 {
+		t.Fatalf("staging calls = hand-over %d, inspect %d, reclaim %d; want 1/1/0",
+			h.runtime.handOvers, h.runtime.ownershipInspections, h.runtime.reclaims)
+	}
+}
+
+func TestStagingOwnershipInspectionFailureQuarantines(t *testing.T) {
+	h := newHarness(t)
+	h.runtime.ownershipErr = errors.New("staging ownership unreadable")
+	resp := h.coord.Run(t.Context(), probeRequest(attemptImage))
+	if resp.Category != daemon.AttemptCategoryQuarantined ||
+		resp.Reason != daemon.AttemptReasonStagingUnreadable || resp.KeptDir != keptDir {
+		t.Fatalf("response = %+v, want quarantined staging_unreadable with kept dir", resp)
+	}
+	body := h.journal.payload(t, daemon.EventAttemptQuarantined)
+	if body["reason"] != daemon.AttemptReasonStagingUnreadable {
+		t.Fatalf("quarantined payload = %v", body)
+	}
+	ws := h.workspaces.last(t)
+	if ws.inspects != 0 {
+		t.Fatalf("staging was inspected %d times after an ownership error, want 0", ws.inspects)
+	}
+	if !slices.Equal(ws.released, []bool{true}) {
+		t.Fatalf("workspace releases = %v, want keep", ws.released)
+	}
+	if h.runtime.handOvers != 1 || h.runtime.ownershipInspections != 1 || h.runtime.reclaims != 0 {
+		t.Fatalf("staging calls = hand-over %d, inspect %d, reclaim %d; want 1/1/0",
+			h.runtime.handOvers, h.runtime.ownershipInspections, h.runtime.reclaims)
+	}
+}
+
+func TestStagingOwnershipCheckRequiresRemoval(t *testing.T) {
+	h := newHarness(t)
+	h.runtime.removed = false
+	h.runtime.ownership = attempt.StagingOwnershipReport{HostUID: 1000, Entries: 1, DaemonOwned: 1}
+	resp := h.coord.Run(t.Context(), probeRequest(attemptImage))
+	if resp.Category != daemon.AttemptCategoryQuarantined ||
+		resp.Reason != daemon.AttemptReasonCleanupFailed || resp.KeptDir != keptDir {
+		t.Fatalf("response = %+v, want quarantined cleanup_failed with kept dir", resp)
+	}
+	ws := h.workspaces.last(t)
+	if ws.inspects != 0 {
+		t.Fatalf("staging was inspected %d times without removal proof, want 0", ws.inspects)
+	}
+	if !slices.Equal(ws.released, []bool{true}) {
+		t.Fatalf("workspace releases = %v, want keep", ws.released)
+	}
+	if h.runtime.ownershipInspections != 0 || h.runtime.reclaims != 0 {
+		t.Fatalf("ownership inspection/reclaim ran %d/%d times without removal proof, want 0/0",
+			h.runtime.ownershipInspections, h.runtime.reclaims)
+	}
+}
+
 func TestReclaimFailureQuarantines(t *testing.T) {
 	h := newHarness(t)
 	h.runtime.reclaimErr = errors.New("reclaim denied")
