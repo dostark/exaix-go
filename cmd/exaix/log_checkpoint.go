@@ -25,6 +25,7 @@ const (
 	outOption                  = "--out"
 	logCheckpointExportTimeout = 30 * time.Second
 	checkpointPinMode          = os.FileMode(0o600)
+	maxCheckpointPinBytes      = 4096
 )
 
 var errCheckpointPinMissing = errors.New(checkpointPinMissing)
@@ -53,10 +54,32 @@ type logCheckpointExportOptions struct {
 
 // readCheckpointPin reads one exported checkpoint pin JSON file.
 func readCheckpointPin(path string) (l0.CheckpointPin, error) {
-	// #nosec G304 -- The operator-selected pin path is checked by strict JSON shape validation.
-	data, err := os.ReadFile(path)
+	listed, err := os.Stat(path)
 	if err != nil {
 		return l0.CheckpointPin{}, err
+	}
+	if !listed.Mode().IsRegular() {
+		return l0.CheckpointPin{}, errors.New("invalid checkpoint pin")
+	}
+	// #nosec G304 -- The operator-selected pin path is checked as a regular file for this bounded read.
+	file, err := os.Open(path)
+	if err != nil {
+		return l0.CheckpointPin{}, err
+	}
+	defer func() { _ = file.Close() }()
+	opened, err := file.Stat()
+	if err != nil {
+		return l0.CheckpointPin{}, err
+	}
+	if !opened.Mode().IsRegular() || !os.SameFile(listed, opened) {
+		return l0.CheckpointPin{}, errors.New("invalid checkpoint pin")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxCheckpointPinBytes+1))
+	if err != nil {
+		return l0.CheckpointPin{}, err
+	}
+	if len(data) > maxCheckpointPinBytes {
+		return l0.CheckpointPin{}, errors.New("invalid checkpoint pin")
 	}
 	var pin l0.CheckpointPin
 	if err := jsonv2.Unmarshal(data, &pin, jsonv2.RejectUnknownMembers(true)); err != nil {

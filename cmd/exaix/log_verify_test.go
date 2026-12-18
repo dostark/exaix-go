@@ -680,3 +680,60 @@ func assertRollbackPinVerifyFails(t *testing.T, binary, path, pinPath string, ro
 		t.Fatalf("rollback verify = %+v, want out %q err %q", got, wantOut, wantErr)
 	}
 }
+
+func signedVerifyJournal(t *testing.T) (path string, rows int) {
+	t.Helper()
+	signer := newLogVerifyTestSigner(25)
+	path = filepath.Join(t.TempDir(), "journal.db")
+	store := openLogVerifyJournal(t, path)
+	covered := appendLogVerifyRows(t, store, "row-1", "row-2")
+	appendLogVerifyCheckpoint(t, store, signer, covered)
+	closeLogVerifyJournal(t, store)
+	clearLogVerifySideFiles(path)
+	return path, journalRowCount(t, path)
+}
+
+func TestVerifyRejectsOversizedCheckpointPin(t *testing.T) {
+	t.Parallel()
+	binary := buildBinary(t)
+	path, rows := signedVerifyJournal(t)
+	pinPath := filepath.Join(t.TempDir(), "pin.json")
+	if err := exportLatestCheckpoint(t.Context(), path, pinPath); err != nil {
+		t.Fatal(err)
+	}
+	validPin := readLogVerifyTestFile(t, pinPath)
+	padded := append(bytes.Clone(validPin), bytes.Repeat([]byte(" "), maxCheckpointPinBytes+1)...)
+	oversized := filepath.Join(t.TempDir(), "oversized-pin.json")
+	writeLogVerifyTestFile(t, oversized, padded)
+	assertInvalidPinVerifyFails(t, binary, path, rows, oversized)
+}
+
+func TestVerifyRejectsNonRegularCheckpointPin(t *testing.T) {
+	t.Parallel()
+	binary := buildBinary(t)
+	path, rows := signedVerifyJournal(t)
+	cases := []struct{ name, path string }{
+		{"directory", t.TempDir()},
+		{"device", os.DevNull},
+	}
+	for _, tc := range cases {
+		got := runExactl(t, binary, "log", "verify", "--db", path, "--checkpoint", tc.path)
+		wantOut := "OK: false\nRows checked: " + strconv.Itoa(rows) +
+			"\nUnverifiable prefix: 0\nFirst broken row: -\ncheckpoints: 1\npin: none\n"
+		wantErr := integrityFailedReasonPrefix + checkpointPinMismatch + "\n"
+		if got.code != exitInvalid || got.stdout != wantOut || got.stderr != wantErr {
+			t.Fatalf("%s pin verify = %+v, want out %q err %q", tc.name, got, wantOut, wantErr)
+		}
+	}
+}
+
+func assertInvalidPinVerifyFails(t *testing.T, binary, path string, rows int, pinPath string) {
+	t.Helper()
+	got := runExactl(t, binary, "log", "verify", "--db", path, "--checkpoint", pinPath)
+	wantOut := "OK: false\nRows checked: " + strconv.Itoa(rows) +
+		"\nUnverifiable prefix: 0\nFirst broken row: -\ncheckpoints: 1\npin: none\n"
+	wantErr := integrityFailedReasonPrefix + checkpointPinMismatch + "\n"
+	if got.code != exitInvalid || got.stdout != wantOut || got.stderr != wantErr {
+		t.Fatalf("hostile pin verify = %+v, want out %q err %q", got, wantOut, wantErr)
+	}
+}
