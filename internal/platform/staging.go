@@ -26,11 +26,14 @@ const (
 	RecordStagingQuarantined = "attempt.staging.quarantined"
 	// MaxStagingEntries bounds the entries that one inspection walks, directories included.
 	MaxStagingEntries = 4 * attempt.DefaultStagingMaxFiles
+	// SeccompProfileName is the file name of the staged worker seccomp profile below one attempt root.
+	SeccompProfileName = "seccomp.json"
 
 	attemptDirPattern        = "exaix-attempt-"
-	attemptDirMode           = 0o700
-	assetDirMode             = 0o500
-	assetFileMode            = 0o400
+	attemptDirMode           = 0o711
+	stagingDirMode           = 0o700
+	assetDirMode             = 0o555
+	assetFileMode            = 0o444
 	tokenFileMode            = 0o600
 	attemptTokenBytes        = 32
 	tokenEnvName             = "token.env"
@@ -206,8 +209,15 @@ func openAttemptDir(created, attemptID, executable string) (*AttemptWorkspace, e
 }
 
 func (ws *AttemptWorkspace) stage(rels []string, files map[string][]byte, token string, timeout time.Duration) error {
-	for _, name := range []string{assetsDirName, stagingDirName, ipcDirName} {
-		if err := ws.mkdirOwner(name); err != nil {
+	for _, dir := range []struct {
+		name string
+		mode fs.FileMode
+	}{
+		{assetsDirName, attemptDirMode},
+		{stagingDirName, stagingDirMode},
+		{ipcDirName, attemptDirMode},
+	} {
+		if err := ws.mkdirOwner(dir.name, dir.mode); err != nil {
 			return err
 		}
 	}
@@ -274,11 +284,11 @@ func assetDirs(rels []string) []string {
 	return dirs
 }
 
-func (ws *AttemptWorkspace) mkdirOwner(name string) error {
-	if err := ws.root.Mkdir(name, attemptDirMode); err != nil {
+func (ws *AttemptWorkspace) mkdirOwner(name string, mode fs.FileMode) error {
+	if err := ws.root.Mkdir(name, mode); err != nil {
 		return ErrAttemptWorkspace
 	}
-	if err := ws.root.Chmod(name, attemptDirMode); err != nil {
+	if err := ws.root.Chmod(name, mode); err != nil {
 		return ErrAttemptWorkspace
 	}
 	return nil
@@ -310,11 +320,21 @@ func (ws *AttemptWorkspace) SetLogger(logger *slog.Logger) {
 	ws.mu.Unlock()
 }
 
+// StagingDir returns the host path of the staging mount.
+func (ws *AttemptWorkspace) StagingDir() string {
+	return filepath.Join(ws.dir, stagingDirName)
+}
+
+// SeccompProfile returns the host path of the staged worker seccomp profile.
+func (ws *AttemptWorkspace) SeccompProfile() string {
+	return filepath.Join(ws.dir, SeccompProfileName)
+}
+
 // Mounts returns the four Sandboxed bind mounts: assets, staging, worker.sock and the resolved executable.
 func (ws *AttemptWorkspace) Mounts() []attempt.MountSpec {
 	return []attempt.MountSpec{
 		{Source: filepath.Join(ws.dir, assetsDirName), Target: attempt.ContainerAssetsDir, ReadOnly: true},
-		{Source: filepath.Join(ws.dir, stagingDirName), Target: attempt.ContainerStagingDir},
+		{Source: ws.StagingDir(), Target: attempt.ContainerStagingDir},
 		{Source: filepath.Join(ws.dir, ipcDirName, workerSocketName), Target: attempt.ContainerWorkerSocket},
 		{Source: ws.executable, Target: attempt.ContainerExecutable, ReadOnly: true},
 	}

@@ -33,7 +33,7 @@ type channel struct {
 	closeErr  error
 }
 
-// NewChannel binds worker.sock with mode 0600 in an existing owner-only 0700 directory.
+// NewChannel binds worker.sock with mode 0666 in an existing 0711 owner-owned directory.
 func NewChannel(cfg ChannelConfig) (AttemptChannel, error) {
 	if err := validateConfig(cfg); err != nil {
 		return nil, err

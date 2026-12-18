@@ -24,7 +24,6 @@ const (
 	ownerFileMode  = 0o600
 	ownerDirMode   = 0o700
 	execFileMode   = 0o755
-	keepIDUserNS   = "--userns=keep-id:uid=65532,gid=65532"
 	tmpfsScratch   = "/tmp:rw,noexec,nosuid,nodev,size=64m"
 	mountFlag      = "--mount"
 	envFileFlag    = "--env-file"
@@ -265,7 +264,7 @@ func TestBuildWorkerRunArgsKeepsTokenOutOfArgv(t *testing.T) {
 	}
 }
 
-func TestBuildWorkerRunArgsUsesKeepIDUserNamespace(t *testing.T) {
+func TestWorkerRunArgsOmitKeepID(t *testing.T) {
 	fx := newWorkerFixture(t, "")
 	args, err := oci.BuildWorkerRunArgs(fx.spec(fx.mounts), true)
 	if err != nil {
@@ -275,11 +274,16 @@ func TestBuildWorkerRunArgsUsesKeepIDUserNamespace(t *testing.T) {
 		t.Fatalf("user flags = %q, want %q", got, attempt.AttemptContainerUser)
 	}
 	for _, flag := range []string{
-		keepIDUserNS, "--read-only", podmanNoReadOnlyTmpfs, "--cap-drop=ALL", "--security-opt=no-new-privileges:true",
+		"--read-only", podmanNoReadOnlyTmpfs, "--cap-drop=ALL", "--security-opt=no-new-privileges:true",
 		"--network=none", "--pull=never", "--ipc=none", "--memory-swap=256m",
 	} {
 		if !slices.Contains(args, flag) {
 			t.Fatalf("missing %q in %q", flag, args)
+		}
+	}
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "--userns") || strings.Contains(arg, "keep-id") {
+			t.Fatalf("worker argv carries user namespace mapping %q in %q", arg, args)
 		}
 	}
 }
@@ -348,10 +352,20 @@ func TestRunWorkerAdmitsRootlessPodmanAndValidatedMounts(t *testing.T) {
 		t.Fatalf("RunWorker = %+v, %v, want a cleaned-up outcome", outcome, err)
 	}
 	run := runner.calls[calls]
-	if run.Args[0] != "run" || !slices.Contains(run.Args, keepIDUserNS) || len(flagValues(run.Args, mountFlag)) != 4 {
+	if run.Args[0] != "run" || len(flagValues(run.Args, mountFlag)) != 4 {
 		t.Fatalf("worker run argv = %q", run.Args)
 	}
+	assertNoUserNamespaceFlags(t, run.Args)
 	if last := runner.calls[len(runner.calls)-1]; last.Args[0] != "inspect" {
 		t.Fatalf("last call = %q, want the removal check", last.Args)
+	}
+}
+
+func assertNoUserNamespaceFlags(t *testing.T, args []string) {
+	t.Helper()
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "--userns") || strings.Contains(arg, "keep-id") {
+			t.Fatalf("worker argv carries user namespace mapping %q in %q", arg, args)
+		}
 	}
 }

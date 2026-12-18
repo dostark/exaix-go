@@ -102,10 +102,14 @@ func newProbeFixture(t *testing.T) probeFixture {
 	for name, data := range files {
 		writeResolverFile(t, filepath.Join(assets, name), string(data))
 	}
-	for _, dir := range []string{ipc, staging} {
-		if err := os.Mkdir(dir, probeOwnerMode); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.Mkdir(ipc, 0o711); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(ipc, 0o711); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(staging, probeOwnerMode); err != nil {
+		t.Fatal(err)
 	}
 	lockTree(t, assets)
 	ch, err := workeripc.NewChannel(workeripc.ChannelConfig{

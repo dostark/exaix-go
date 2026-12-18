@@ -167,6 +167,20 @@ func (r *daemonWorkerRuntime) VerifyRemoved(ctx context.Context, attemptID strin
 	return r.adapter.VerifyRemoved(ctx, attemptID)
 }
 
+func (r *daemonWorkerRuntime) HandOverStaging(ctx context.Context, stagingDir string) error {
+	return r.adapter.HandOverStaging(ctx, stagingDir)
+}
+
+func (r *daemonWorkerRuntime) InspectStagingOwnership(
+	ctx context.Context, stagingDir string,
+) (attempt.StagingOwnershipReport, error) {
+	return r.adapter.InspectStagingOwnership(ctx, stagingDir)
+}
+
+func (r *daemonWorkerRuntime) ReclaimStaging(ctx context.Context, stagingDir string) error {
+	return r.adapter.ReclaimStaging(ctx, stagingDir)
+}
+
 // daemonAttemptAssets loads one Blueprint by role and the selected skills from the Blueprints directory.
 type daemonAttemptAssets struct {
 	blueprintsDir string

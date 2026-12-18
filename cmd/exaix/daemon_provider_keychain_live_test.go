@@ -327,10 +327,7 @@ max_classification = "internal"
 		t.Fatal(err)
 	}
 	const workerToken = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	dir := shortTempDir(t)
-	if chmodErr := os.Chmod(dir, 0o700); chmodErr != nil {
-		t.Fatal(chmodErr)
-	}
+	dir := shortTempDirWithMode(t, 0o711)
 	ch, err := workeripc.NewChannel(workeripc.ChannelConfig{
 		Dir: dir, AttemptID: "attempt-live-keychain", Token: workerToken,
 	})

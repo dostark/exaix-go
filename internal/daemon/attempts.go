@@ -85,6 +85,10 @@ const (
 	AttemptReasonStagingViolation = "staging_violation"
 	// AttemptReasonStagingUnreadable quarantines an attempt whose staging tree could not be inspected.
 	AttemptReasonStagingUnreadable = "staging_unreadable"
+	// AttemptReasonStagingReclaimFailed quarantines an attempt whose staging reclaim failed.
+	AttemptReasonStagingReclaimFailed = "staging_reclaim_failed"
+	// AttemptReasonWorkerUIDMapped quarantines an attempt whose staging contains daemon-owned entries.
+	AttemptReasonWorkerUIDMapped = "worker_uid_mapped"
 	// AttemptReasonAssetMismatch quarantines an attempt whose worker report differs from the staged assets.
 	AttemptReasonAssetMismatch = "asset_mismatch"
 	// AttemptReasonCompletionMismatch quarantines a missing or changed completion artifact.
@@ -109,6 +113,9 @@ type WorkerRuntime interface {
 	Qualify(ctx context.Context, imageDigest string) (attempt.QualificationReport, error)
 	RunWorker(ctx context.Context, spec attempt.WorkerRunSpec) (attempt.AttemptOutcome, error)
 	VerifyRemoved(ctx context.Context, attemptID string) (bool, error)
+	HandOverStaging(ctx context.Context, stagingDir string) error
+	InspectStagingOwnership(ctx context.Context, stagingDir string) (attempt.StagingOwnershipReport, error)
+	ReclaimStaging(ctx context.Context, stagingDir string) error
 }
 
 // AttemptAssets holds the resolved Blueprint, the selected skills and the files staged at /assets.
@@ -129,6 +136,8 @@ type AttemptWorkspace interface {
 	Mounts() []attempt.MountSpec
 	EnvFile() string
 	IPCDir() string
+	StagingDir() string
+	SeccompProfile() string
 	AgentSHA256() leaf.Digest
 	Inspect(
 		ctx context.Context, proof attempt.RemovalProof, policy attempt.StagingPolicy,
@@ -539,6 +548,10 @@ func (c *AttemptCoordinator) launch(ctx context.Context, run *attemptRun) Attemp
 			return c.refuse(ctx, run, AttemptReasonIsolationUnavailable)
 		}
 	}
+	if handOverErr := c.seams.Runtime.HandOverStaging(ctx, ws.StagingDir()); handOverErr != nil {
+		c.release(run, ws)
+		return c.refuse(ctx, run, AttemptReasonIsolationUnavailable)
+	}
 	ch, err := c.seams.Channels.Open(ctx, ws, identity)
 	if err != nil {
 		c.release(run, ws)
@@ -610,6 +623,9 @@ func (c *AttemptCoordinator) judge(
 	if proofErr != nil {
 		return c.quarantine(cleanupCtx, run, ws, AttemptReasonCleanupFailed, nil)
 	}
+	if reason, ok := c.readyStagingOwnership(cleanupCtx, ws.StagingDir()); !ok {
+		return c.quarantine(cleanupCtx, run, ws, reason, nil)
+	}
 	staging, inspectErr := ws.Inspect(cleanupCtx, proof, stagingPolicy(run.req.Task))
 	switch {
 	case inspectErr != nil:
@@ -641,6 +657,21 @@ func (c *AttemptCoordinator) judge(
 		return run.response(AttemptCategoryFailed, AttemptReasonJournalUnavailable)
 	}
 	return resp
+}
+
+// readyStagingOwnership inspects and reclaims staging, returning a quarantine reason on failure.
+func (c *AttemptCoordinator) readyStagingOwnership(ctx context.Context, stagingDir string) (string, bool) {
+	ownership, ownershipErr := c.seams.Runtime.InspectStagingOwnership(ctx, stagingDir)
+	if ownershipErr != nil {
+		return AttemptReasonStagingUnreadable, false
+	}
+	if ownership.DaemonOwned > 0 {
+		return AttemptReasonWorkerUIDMapped, false
+	}
+	if reclaimErr := c.seams.Runtime.ReclaimStaging(ctx, stagingDir); reclaimErr != nil {
+		return AttemptReasonStagingReclaimFailed, false
+	}
+	return "", true
 }
 
 // release removes the attempt directory and logs a failed removal.

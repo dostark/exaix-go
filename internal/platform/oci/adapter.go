@@ -1,10 +1,12 @@
 package oci
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -33,6 +35,19 @@ const (
 	unixScheme            = "unix"
 	ociCLIExitImageErr    = 125
 	ociCLIExitMax         = 127
+
+	stagingUnshareArg      = "unshare"
+	stagingHandOverOwner   = "65532:65532"
+	stagingReclaimOwner    = "0:0"
+	stagingFindXDev        = "-xdev"
+	stagingFindMinDepth    = "-mindepth"
+	stagingFindDepthOne    = "1"
+	stagingFindPrintf      = "-printf"
+	stagingFindFormat      = "%U\\0%y\\0%P\\0"
+	stagingHelperChown     = "chown"
+	stagingHelperFind      = "find"
+	stagingOutputFieldSize = 3
+	stagingNamespaceRoot   = 0
 )
 
 // ReadyProcessRunner extends l1.ProcessRecorder with live ready-line scanning for check 7.
@@ -88,6 +103,26 @@ func DefaultTrustedDirs() []string {
 	return []string{"/usr/bin", "/usr/local/bin", "/bin", "/run/current-system/sw/bin"}
 }
 
+func isTrustedHelperName(name string) bool {
+	switch name {
+	case string(attempt.BackendPodman), string(attempt.BackendDocker), stagingHelperChown, stagingHelperFind:
+		return true
+	default:
+		return false
+	}
+}
+
+// ErrStagingInspection reports an unreadable or malformed ownership inspection result.
+var ErrStagingInspection = errors.New("staging_inspection_failed")
+
+// StagingOwnershipReport aliases the attempt carrier for daemon purity.
+type StagingOwnershipReport = attempt.StagingOwnershipReport
+
+var (
+	errStagingHelperUnavailable = errors.New("staging_helper_unavailable")
+	errStagingUnshareFailed     = errors.New("staging_unshare_failed")
+)
+
 // DiscoverTrustedBinaries resolves podman and docker binaries from trustedDirs.
 func DiscoverTrustedBinaries(trustedDirs []string) map[string]string {
 	found := make(map[string]string)
@@ -99,9 +134,9 @@ func DiscoverTrustedBinaries(trustedDirs []string) map[string]string {
 	return found
 }
 
-// ResolveTrustedBinary resolves an approved OCI binary inside trustedDirs and rejects symlink escapes.
+// ResolveTrustedBinary resolves an approved OCI or staging helper inside trustedDirs.
 func ResolveTrustedBinary(name string, trustedDirs []string) (string, bool) {
-	if name != string(attempt.BackendPodman) && name != string(attempt.BackendDocker) {
+	if !isTrustedHelperName(name) {
 		return "", false
 	}
 	resolvedRoots := resolveTrustedRoots(trustedDirs)
@@ -343,6 +378,143 @@ func (a *Adapter) VerifyRemoved(ctx context.Context, attemptID string) (bool, er
 		return true, nil
 	}
 	return false, errors.New("oci: inspect failed without not-found")
+}
+
+// HandOverStagingArgv returns the exact argv after the trusted Podman executable for staging hand-over.
+func HandOverStagingArgv(chownPath, stagingDir string) ([]string, error) {
+	if !cleanAbsPath(stagingDir) || !cleanAbsPath(chownPath) {
+		return nil, ErrMountRefused
+	}
+	return []string{stagingUnshareArg, chownPath, stagingHandOverOwner, stagingDir}, nil
+}
+
+// ReclaimStagingArgv returns the exact argv after the trusted Podman executable for staging reclaim.
+func ReclaimStagingArgv(chownPath, stagingDir string) ([]string, error) {
+	if !cleanAbsPath(stagingDir) || !cleanAbsPath(chownPath) {
+		return nil, ErrMountRefused
+	}
+	return []string{stagingUnshareArg, chownPath, "-R", "-h", "-P", stagingReclaimOwner, stagingDir}, nil
+}
+
+// InspectStagingOwnershipArgv returns the read-only inspection argv after the trusted Podman executable.
+func InspectStagingOwnershipArgv(findPath, stagingDir string) ([]string, error) {
+	if !cleanAbsPath(stagingDir) || !cleanAbsPath(findPath) {
+		return nil, ErrMountRefused
+	}
+	return []string{
+		stagingUnshareArg, findPath, stagingDir,
+		stagingFindXDev, stagingFindMinDepth, stagingFindDepthOne, stagingFindPrintf, stagingFindFormat,
+	}, nil
+}
+
+// ParseStagingOwnershipOutput parses the fixed NUL-delimited find output into host-identity evidence.
+func ParseStagingOwnershipOutput(stdout []byte, hostUID uint32) (attempt.StagingOwnershipReport, error) {
+	report := attempt.StagingOwnershipReport{HostUID: hostUID}
+	if len(stdout) == 0 {
+		return report, nil
+	}
+	fields := bytes.Split(stdout, []byte{0})
+	if len(fields) < 1 || len(fields[len(fields)-1]) != 0 || len(fields)%stagingOutputFieldSize != 1 {
+		return attempt.StagingOwnershipReport{}, ErrStagingInspection
+	}
+	for i := 0; i+stagingOutputFieldSize-1 < len(fields)-1; i += stagingOutputFieldSize {
+		uid, err := strconv.ParseUint(string(fields[i]), 10, 32)
+		if err != nil || len(fields[i+1]) != 1 || len(fields[i+2]) == 0 {
+			return attempt.StagingOwnershipReport{}, ErrStagingInspection
+		}
+		report.Entries++
+		if uid == stagingNamespaceRoot {
+			report.DaemonOwned++
+		}
+	}
+	return report, nil
+}
+
+func (a *Adapter) runStagingUnshare(
+	ctx context.Context, argv func(chownPath string) ([]string, error),
+) error {
+	backend, _, err := a.activeConfig()
+	if err != nil {
+		return err
+	}
+	chownPath, ok := ResolveTrustedBinary(stagingHelperChown, DefaultTrustedDirs())
+	if !ok {
+		return errStagingHelperUnavailable
+	}
+	args, err := argv(chownPath)
+	if err != nil {
+		return err
+	}
+	cleanCtx, cancel := context.WithTimeout(ctx, attempt.DefaultCleanupTimeout)
+	defer cancel()
+	raw, runErr := a.runner.Run(cleanCtx, l1.ProcessRequest{
+		Executable:     string(backend),
+		Args:           args,
+		Environment:    a.hostEnvCopy(),
+		MaxOutputBytes: l1.MaxProcessOutputBytes,
+		Timeout:        attempt.DefaultCleanupTimeout,
+	})
+	if runErr != nil || raw.ExitCode != 0 {
+		return errStagingUnshareFailed
+	}
+	return nil
+}
+
+// HandOverStaging gives the staging tree to the worker container UID through trusted Podman unshare.
+func (a *Adapter) HandOverStaging(ctx context.Context, stagingDir string) error {
+	return a.runStagingUnshare(ctx, func(chownPath string) ([]string, error) {
+		return HandOverStagingArgv(chownPath, stagingDir)
+	})
+}
+
+// ReclaimStaging returns the staging tree to the daemon user through trusted Podman unshare.
+func (a *Adapter) ReclaimStaging(ctx context.Context, stagingDir string) error {
+	return a.runStagingUnshare(ctx, func(chownPath string) ([]string, error) {
+		return ReclaimStagingArgv(chownPath, stagingDir)
+	})
+}
+
+// InspectStagingOwnership reads staging ownership through trusted Podman unshare without a host-side walk.
+func (a *Adapter) InspectStagingOwnership(
+	ctx context.Context, stagingDir string,
+) (attempt.StagingOwnershipReport, error) {
+	backend, _, err := a.activeConfig()
+	if err != nil {
+		return attempt.StagingOwnershipReport{}, err
+	}
+	findPath, ok := ResolveTrustedBinary(stagingHelperFind, DefaultTrustedDirs())
+	if !ok {
+		return attempt.StagingOwnershipReport{}, ErrStagingInspection
+	}
+	args, err := InspectStagingOwnershipArgv(findPath, stagingDir)
+	if err != nil {
+		return attempt.StagingOwnershipReport{}, err
+	}
+	cleanCtx, cancel := context.WithTimeout(ctx, attempt.DefaultCleanupTimeout)
+	defer cancel()
+	raw, runErr := a.runner.Run(cleanCtx, l1.ProcessRequest{
+		Executable:     string(backend),
+		Args:           args,
+		Environment:    a.hostEnvCopy(),
+		MaxOutputBytes: l1.MaxProcessOutputBytes,
+		Timeout:        attempt.DefaultCleanupTimeout,
+	})
+	if runErr != nil || raw.ExitCode != 0 {
+		return attempt.StagingOwnershipReport{}, ErrStagingInspection
+	}
+	hostUID, uidErr := stagingHostUID()
+	if uidErr != nil {
+		return attempt.StagingOwnershipReport{}, uidErr
+	}
+	return ParseStagingOwnershipOutput([]byte(raw.Stdout), hostUID)
+}
+
+func stagingHostUID() (uint32, error) {
+	euid := os.Geteuid()
+	if euid < 0 || euid > math.MaxUint32 {
+		return 0, ErrStagingInspection
+	}
+	return uint32(euid), nil
 }
 
 func (a *Adapter) activeConfig() (attempt.BackendKind, bool, error) {

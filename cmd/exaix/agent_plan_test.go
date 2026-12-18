@@ -41,7 +41,7 @@ func servePlanAgentTest(t *testing.T, prompt, reply string) (ctx context.Context
 	t.Setenv(attempt.EnvAttemptToken, token)
 	t.Setenv(attempt.EnvCompletionTimeoutMS, "5000")
 	ch, err := workeripc.NewChannel(workeripc.ChannelConfig{
-		Dir: shortTempDir(t), AttemptID: "test-plan", Token: token,
+		Dir: shortTempDirWithMode(t, 0o711), AttemptID: "test-plan", Token: token,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -37,6 +37,15 @@ func shortTempDir(t *testing.T) string {
 	return dir
 }
 
+func shortTempDirWithMode(t *testing.T, mode os.FileMode) string {
+	t.Helper()
+	dir := shortTempDir(t)
+	if err := os.Chmod(dir, mode); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 type statusJSONOutput struct {
 	Status           string                      `json:"status"`
 	PID              *int                        `json:"pid"`

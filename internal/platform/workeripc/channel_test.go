@@ -27,8 +27,8 @@ const (
 	ipcAttemptID      = "11111111-2222-4333-8444-555555555555"
 	otherAttemptID    = "66666666-7777-4888-9999-aaaaaaaaaaaa"
 	ipcDirName        = "ipc"
-	ipcDirMode        = 0o700
-	ipcSocketMode     = 0o600
+	ipcDirMode        = 0o711
+	ipcSocketMode     = 0o666
 	unixNetwork       = "unix"
 	assetDigestSample = "0000000000000000000000000000000000000000000000000000000000000000"
 )
@@ -370,6 +370,28 @@ func TestWorkerIPCRefusesUnknownOps(t *testing.T) {
 			t.Fatalf("refusal = %+v, want unknown bad_request", r)
 		}
 	}
+}
+
+func TestChannelSocketWorldConnectableTokenRequired(t *testing.T) {
+	ch := serveChannel(t, ipcAttemptID, ipcToken)
+	dirInfo, err := os.Lstat(filepath.Dir(ch.path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dirInfo.Mode().Perm() != ipcDirMode {
+		t.Fatalf("ipc directory mode = %o, want %o", dirInfo.Mode().Perm(), ipcDirMode)
+	}
+	socketInfo, err := os.Lstat(ch.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if socketInfo.Mode()&fs.ModeSocket == 0 || socketInfo.Mode().Perm() != ipcSocketMode {
+		t.Fatalf("worker.sock mode = %v, want world-connectable socket %o", socketInfo.Mode(), ipcSocketMode)
+	}
+	wantRefusal(t, exchange(t, ch.path, []byte(`{"v":1,"op":"ping"}`+"\n")), attempt.IPCReasonUnauthorized)
+	wantRefusal(t, exchange(t, ch.path, pingLine(t, "")), attempt.IPCReasonUnauthorized)
+	wantRefusal(t, exchange(t, ch.path, pingLine(t, otherToken)), attempt.IPCReasonUnauthorized)
+	wantOK(t, exchange(t, ch.path, pingLine(t, ipcToken)))
 }
 
 func TestWorkerIPCDeadlineClosesIdleConnection(t *testing.T) {

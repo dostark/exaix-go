@@ -85,7 +85,7 @@ func serveCompletionAgentTest(t *testing.T) (context.Context, string, *completio
 	t.Setenv(attempt.EnvAttemptToken, token)
 	t.Setenv(attempt.EnvCompletionTimeoutMS, "5000")
 	ch, err := workeripc.NewChannel(workeripc.ChannelConfig{
-		Dir: shortTempDir(t), AttemptID: "test-agent", Token: token,
+		Dir: shortTempDirWithMode(t, 0o711), AttemptID: "test-agent", Token: token,
 	})
 	if err != nil {
 		t.Fatal(err)

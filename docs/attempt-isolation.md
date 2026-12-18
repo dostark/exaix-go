@@ -13,7 +13,16 @@ Two commands use the backend. `exactl attempt qualify` checks the host and an im
 | Linux rootful Podman or Docker | `linux_rootful_oci` | `podman` or `docker` | Supported | Refused with `unsupported_profile` |
 | macOS, Windows, or Linux without a qualified OCI runtime | `unsupported_profile` | none | Unsupported (fail-closed) | Unsupported (fail-closed) |
 
-Worker runs need rootless Podman. The worker runs as `65532:65532` under `--userns=keep-id:uid=65532,gid=65532`, which maps that user to the daemon's host user. The owner-only attempt directories and the `0600` worker socket then work without wider modes. No other backend gives this mapping, so the daemon refuses worker runs on every other profile. Under this mapping, a process that escapes the container runs as the daemon user, with that user's files in reach.
+Worker runs need rootless Podman. The worker container runs as `65532:65532`. Rootless
+Podman maps that container UID to a subordinate UID of the daemon user, not to the daemon
+user itself. The daemon creates the attempt root and its `ipc` directory with mode `0711`,
+asset directories with mode `0555`, asset files with mode `0444`, `staging` with mode `0700`,
+and `token.env` with mode `0600`. Before launch, the daemon hands `staging` to container UID
+`65532` with trusted `podman unshare chown 65532:65532 <staging>`. After verified container
+removal, the daemon inspects `staging` ownership through trusted `podman unshare find`,
+reclaims the tree with trusted `podman unshare chown -R -h -P 0:0 <staging>`, and only then
+runs the ordinary staging inspection as the daemon user. No other backend gives this
+subordinate UID mapping, so the daemon refuses worker runs on every other profile.
 
 Under `--backend auto`, `exaix` prefers `podman` when a trusted binary and healthy runtime are available, and falls back to `docker`. Binary discovery checks only trusted system directories (`/usr/bin`, `/usr/local/bin`, `/bin`, `/run/current-system/sw/bin`) and rejects symlinks escaping trusted roots or group/world-writable binaries. Ambient `PATH` is ignored.
 
@@ -197,9 +206,9 @@ The daemon answers `completed` only after the journal acknowledges the `attempt.
 | `refused` | `bad_request`, `attempt_busy`, `unsupported_profile`, `backend_unqualified`, `skill_missing`, `skill_invalid`, `asset_budget_exceeded`, `worker_isolation_unavailable` | No worker ran. |
 | `failed` | `failed`, `timed_out`, `runtime_error`, `journal_unavailable` | The worker exited non-zero, ran out of time, or the host could not run it or journal it. |
 | `cancelled` | none | The command or the daemon cancelled the attempt. |
-| `quarantined` | `cleanup_failed`, `staging_unreadable`, `staging_violation`, `asset_mismatch` | The daemon kept the attempt directory for the operator. The result names it in `kept_dir`. |
+| `quarantined` | `cleanup_failed`, `staging_reclaim_failed`, `worker_uid_mapped`, `staging_unreadable`, `staging_violation`, `asset_mismatch` | The daemon kept the attempt directory for the operator. The result names it in `kept_dir`. |
 
-`worker_isolation_unavailable` means that the daemon found no trusted `podman` or `docker` binary, or could not prepare the attempt directory or the worker channel. `daemon status` then shows `worker_isolation=unavailable`.
+`worker_isolation_unavailable` means that the daemon found no trusted `podman` or `docker` binary, or could not prepare the attempt directory, hand over `staging`, or open the worker channel. `daemon status` then shows `worker_isolation=unavailable`.
 
 ### Exit codes
 
@@ -241,7 +250,7 @@ $ echo $?
 
 ## Sandboxed worker mode
 
-Every worker runs in `Sandboxed` mode. It keeps the qualification flags above (`--network=none`, `--read-only`, `--read-only-tmpfs=false`, `--cap-drop=ALL`, `no-new-privileges`, the resource limits and `--user 65532:65532`) and adds `--userns=keep-id:uid=65532,gid=65532`. The token reaches the worker through an `--env-file`, never through the command line. The container sees exactly four bind mounts:
+Every worker runs in `Sandboxed` mode. It keeps the qualification flags above (`--network=none`, `--read-only`, `--read-only-tmpfs=false`, `--cap-drop=ALL`, `no-new-privileges`, the resource limits and `--user 65532:65532`), and it does not use `--userns=keep-id`. The token reaches the worker through an `--env-file`, never through the command line. The container sees exactly four bind mounts:
 
 | Container path | Host source | Access |
 | --- | --- | --- |
@@ -250,14 +259,16 @@ Every worker runs in `Sandboxed` mode. It keeps the qualification flags above (`
 | `/run/exaix/worker.sock` | The attempt's worker socket | Socket |
 | `/opt/exaix/bin/exaix` | The running daemon executable | Read-only |
 
-The worker never sees the workspace, the runtime directory, `daemon.sock`, `journal.db`, the OCI runtime socket or the host environment. Each attempt directory is a fresh `exaix-attempt-*` directory in the system temporary directory, owned by the daemon user with mode `0700`.
+The worker never sees the workspace, the runtime directory, `daemon.sock`, `journal.db`, the OCI runtime socket or the host environment. Each attempt directory is a fresh `exaix-attempt-*` directory in the system temporary directory, owned by the daemon user with mode `0711`. Its `ipc` directory has mode `0711`, asset directories have mode `0555`, asset files have mode `0444`, `staging` has mode `0700`, and `token.env` has mode `0600`.
 
 ### Worker channel
 
-Each attempt has its own Unix socket, `worker.sock`, in its own `ipc` directory with mode
-`0600`. Every request carries the attempt's `EXA_ATTEMPT_TOKEN`. A missing, wrong or foreign
-token gets `unauthorized`. The daemon journals the first 16 denials as `attempt.ipc.denied`
-rows. The terminal attempt row reports the full count in `ipc_denied`.
+Each attempt has its own Unix socket, `worker.sock`, with mode `0666` in its own `ipc`
+directory with mode `0711`. The socket accepts connections from any host UID, so the
+per-attempt `EXA_ATTEMPT_TOKEN` is the only access control. Every request carries the token.
+A missing, wrong or foreign token gets `unauthorized`. The daemon journals the first 16
+denials as `attempt.ipc.denied` rows. The terminal attempt row reports the full count in
+`ipc_denied`.
 
 The channel accepts `ping`, `report_result` and the task-scoped `provider_complete` operation.
 It serves at most four connections at once. Each connection carries one request and one reply
@@ -273,7 +284,17 @@ Each skill is read from `<paths.blueprints>/Skills/<name>/`. The daemon stages `
 
 ### Staged outputs
 
-After the worker exits, the daemon confirms the container removal and then inspects `staging` without following links. It accepts regular files and directories only: at most 256 files, 4 MiB per file, 16 MiB in total and 8 path segments. A link, a special file, a hard link or a limit that is passed quarantines the attempt with `staging_violation`. A clean attempt reports the file count and byte total in `staged_files` and `staged_bytes`, and the daemon then removes the attempt directory.
+After the worker exits, the daemon confirms the container removal. It inspects `staging`
+ownership through trusted `podman unshare find`: a daemon-owned entry quarantines the attempt
+with `worker_uid_mapped`, and an inspection error or unreadable metadata quarantines it with
+`staging_unreadable`; both keep the directory without reclaiming or inspecting it. The
+daemon then reclaims the tree with trusted `podman unshare chown -R -h -P 0:0 <staging>`; a
+failed reclaim quarantines the attempt with `staging_reclaim_failed`. After a successful
+reclaim, the daemon inspects `staging` without following links. It accepts regular files and
+directories only: at most 256 files, 4 MiB per file, 16 MiB in total and 8 path segments. A
+link, a special file, a hard link or a limit that is passed quarantines the attempt with
+`staging_violation`. A clean attempt reports the file count and byte total in `staged_files`
+and `staged_bytes`, and the daemon then removes the attempt directory.
 
 ### Worker probe
 
@@ -314,7 +335,11 @@ When container removal fails or `inspect` returns a daemon error instead of not-
 
 ### Recovering a kept attempt directory
 
-A `quarantined` attempt run keeps its attempt directory and prints it on the `Kept: ` line (`kept_dir` in JSON). The daemon has already removed the token file. Treat the content as untrusted.
+A `quarantined` attempt run keeps its attempt directory and prints it on the `Kept: ` line (`kept_dir` in JSON). The daemon has already removed the token file. Treat the content as untrusted. When `staging_reclaim_failed` or `worker_uid_mapped` keeps a subordinate-owned tree, reclaim it with trusted Podman before the cleanup commands:
+
+```text
+podman unshare chown -R -h -P 0:0 <kept_dir>/staging
+```
 
 ```text
 $ exactl attempt run --image alpine@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab

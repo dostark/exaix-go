@@ -135,6 +135,13 @@ type WorkerRunSpec struct {
 	EnvFile string
 }
 
+// StagingOwnershipReport is host-identity evidence from trusted podman unshare inspection.
+type StagingOwnershipReport struct {
+	HostUID     uint32
+	Entries     int
+	DaemonOwned int
+}
+
 // StagingPolicy bounds the staging tree that a worker leaves behind.
 // Nil or empty AllowedExts permits every extension. Zero limits permit nothing.
 type StagingPolicy struct {

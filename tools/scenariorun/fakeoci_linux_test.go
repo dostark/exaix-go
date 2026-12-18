@@ -30,6 +30,8 @@ inspect)
 	exit 125 ;;
 rm)
 	exit 0 ;;
+unshare)
+	exit 0 ;;
 run) ;;
 *)
 	exit 125 ;;

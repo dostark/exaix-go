@@ -105,14 +105,21 @@ func (j *recordingJournal) payload(t *testing.T, action string) map[string]any {
 }
 
 type fakeRuntime struct {
-	mu          sync.Mutex
-	profile     attempt.ProfileAttestation
-	unqualified map[string]bool
-	qualifies   map[string]int
-	runs        int
-	verifies    int
-	removed     bool
-	run         func(ctx context.Context, spec attempt.WorkerRunSpec) (attempt.AttemptOutcome, error)
+	mu                   sync.Mutex
+	profile              attempt.ProfileAttestation
+	unqualified          map[string]bool
+	qualifies            map[string]int
+	runs                 int
+	verifies             int
+	removed              bool
+	run                  func(ctx context.Context, spec attempt.WorkerRunSpec) (attempt.AttemptOutcome, error)
+	handOvers            int
+	ownershipInspections int
+	reclaims             int
+	handOverErr          error
+	ownership            attempt.StagingOwnershipReport
+	ownershipErr         error
+	reclaimErr           error
 }
 
 func newFakeRuntime() *fakeRuntime {
@@ -160,6 +167,27 @@ func (r *fakeRuntime) VerifyRemoved(context.Context, string) (bool, error) {
 	return r.removed, nil
 }
 
+func (r *fakeRuntime) HandOverStaging(context.Context, string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.handOvers++
+	return r.handOverErr
+}
+
+func (r *fakeRuntime) InspectStagingOwnership(context.Context, string) (attempt.StagingOwnershipReport, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.ownershipInspections++
+	return r.ownership, r.ownershipErr
+}
+
+func (r *fakeRuntime) ReclaimStaging(context.Context, string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.reclaims++
+	return r.reclaimErr
+}
+
 func (r *fakeRuntime) counts() (runs, verifies int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -194,6 +222,8 @@ type fakeWorkspace struct {
 func (w *fakeWorkspace) Mounts() []attempt.MountSpec { return nil }
 func (w *fakeWorkspace) EnvFile() string             { return "/attempt/token.env" }
 func (w *fakeWorkspace) IPCDir() string              { return "/attempt/ipc" }
+func (w *fakeWorkspace) StagingDir() string          { return "/attempt/staging" }
+func (w *fakeWorkspace) SeccompProfile() string      { return "/attempt/seccomp.json" }
 func (w *fakeWorkspace) AgentSHA256() leaf.Digest    { return "" }
 func (w *fakeWorkspace) ReadCompletion(
 	context.Context, attempt.RemovalProof, string,
@@ -560,6 +590,56 @@ func TestAttemptCoordinatorQuarantinesTamperedStaging(t *testing.T) {
 	}
 	if ws := unremoved.workspaces.last(t); ws.inspects != 0 {
 		t.Fatal("staging was inspected without a removal proof")
+	}
+}
+
+func TestHandOverStagingFailureRefuses(t *testing.T) {
+	h := newHarness(t)
+	h.runtime.handOverErr = errors.New("handover denied")
+	resp := h.coord.Run(t.Context(), probeRequest(attemptImage))
+	if resp.Category != daemon.AttemptCategoryRefused || resp.Reason != daemon.AttemptReasonIsolationUnavailable {
+		t.Fatalf("response = %+v, want refused worker_isolation_unavailable", resp)
+	}
+	wantRefusedReason(t, h.journal, daemon.AttemptReasonIsolationUnavailable)
+	if runs, verifies := h.runtime.counts(); runs != 0 || verifies != 0 {
+		t.Fatalf("RunWorker/VerifyRemoved ran %d/%d times after a failed hand-over", runs, verifies)
+	}
+	if ws := h.workspaces.last(t); !slices.Equal(ws.released, []bool{false}) {
+		t.Fatalf("workspace releases = %v, want one removal", ws.released)
+	}
+	if h.runtime.handOvers != 1 || h.runtime.ownershipInspections != 0 || h.runtime.reclaims != 0 {
+		t.Fatalf("staging calls = hand-over %d, inspect %d, reclaim %d; want 1/0/0",
+			h.runtime.handOvers, h.runtime.ownershipInspections, h.runtime.reclaims)
+	}
+}
+
+func TestReclaimFailureQuarantines(t *testing.T) {
+	h := newHarness(t)
+	h.runtime.reclaimErr = errors.New("reclaim denied")
+	resp := h.coord.Run(t.Context(), probeRequest(attemptImage))
+	if resp.Category != daemon.AttemptCategoryQuarantined ||
+		resp.Reason != daemon.AttemptReasonStagingReclaimFailed || resp.KeptDir != keptDir {
+		t.Fatalf("response = %+v, want quarantined staging_reclaim_failed with kept dir", resp)
+	}
+	body := h.journal.payload(t, daemon.EventAttemptQuarantined)
+	if body["reason"] != daemon.AttemptReasonStagingReclaimFailed {
+		t.Fatalf("quarantined payload = %v", body)
+	}
+	ws := h.workspaces.last(t)
+	if ws.inspects != 0 {
+		t.Fatalf("staging was inspected %d times after a failed reclaim, want 0", ws.inspects)
+	}
+	if !slices.Equal(ws.released, []bool{true}) {
+		t.Fatalf("workspace releases = %v, want keep", ws.released)
+	}
+	if h.runtime.handOvers != 1 || h.runtime.ownershipInspections != 1 || h.runtime.reclaims != 1 {
+		t.Fatalf("staging calls = hand-over %d, inspect %d, reclaim %d; want 1 each",
+			h.runtime.handOvers, h.runtime.ownershipInspections, h.runtime.reclaims)
+	}
+
+	h.runtime.reclaimErr = nil
+	if resp := h.coord.Run(t.Context(), probeRequest(attemptImage)); resp.Category != daemon.AttemptCategoryCompleted {
+		t.Fatalf("retry response = %+v, want completed", resp)
 	}
 }
 

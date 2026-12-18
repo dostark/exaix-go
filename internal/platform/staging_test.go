@@ -24,9 +24,10 @@ import (
 const (
 	stagingAttemptID = "11111111-2222-4333-8444-555555555555"
 	stagingToken     = "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
+	modeAttemptRoot  = 0o711
 	modeOwnerDir     = 0o700
-	modeAssetDir     = 0o500
-	modeAssetFile    = 0o400
+	modeAssetDir     = 0o555
+	modeAssetFile    = 0o444
 	modeOwnerFile    = 0o600
 	exaDirSegment    = ".exa"
 )
@@ -108,8 +109,8 @@ func TestPrepareAttemptWorkspaceStagesReadOnlyAssets(t *testing.T) {
 	if slices.Contains(strings.Split(root, string(filepath.Separator)), exaDirSegment) {
 		t.Fatalf("root %q lies under .exa", root)
 	}
-	wantMode(t, root, modeOwnerDir)
-	wantMode(t, ws.IPCDir(), modeOwnerDir)
+	wantMode(t, root, modeAttemptRoot)
+	wantMode(t, ws.IPCDir(), modeAttemptRoot)
 	wantMode(t, ws.EnvFile(), modeOwnerFile)
 	envData, err := os.ReadFile(ws.EnvFile())
 	if err != nil || string(envData) != attempt.EnvAttemptToken+"="+stagingToken+"\n" {
@@ -129,6 +130,48 @@ func TestPrepareAttemptWorkspaceStagesReadOnlyAssets(t *testing.T) {
 		if m.Target != attempt.ContainerExecutable && !strings.HasPrefix(m.Source, root+string(filepath.Separator)) {
 			t.Fatalf("mount %+v lies outside the attempt root %q", m, root)
 		}
+	}
+}
+
+func TestAttemptWorkspaceModesForSubordinateUID(t *testing.T) {
+	ws := prepareWorkspace(t, stagingAssets())
+	root := workspaceRoot(ws)
+	if ws.StagingDir() != filepath.Join(root, "staging") {
+		t.Fatalf("StagingDir() = %q, want %q", ws.StagingDir(), filepath.Join(root, "staging"))
+	}
+	if ws.SeccompProfile() != filepath.Join(root, "seccomp.json") {
+		t.Fatalf("SeccompProfile() = %q, want %q", ws.SeccompProfile(), filepath.Join(root, "seccomp.json"))
+	}
+	expected := map[string]fs.FileMode{
+		root:                          modeAttemptRoot,
+		ws.IPCDir():                   modeAttemptRoot,
+		ws.StagingDir():               modeOwnerDir,
+		ws.EnvFile():                  modeOwnerFile,
+		filepath.Join(root, "assets"): modeAssetDir,
+		filepath.Join(root, "assets", "blueprints"):                          modeAssetDir,
+		filepath.Join(root, "assets", "blueprints", "coder.md"):              modeAssetFile,
+		filepath.Join(root, "assets", "skills"):                              modeAssetDir,
+		filepath.Join(root, "assets", "skills", "code-review"):               modeAssetDir,
+		filepath.Join(root, "assets", "skills", "code-review", "SKILL.md"):   modeAssetFile,
+		filepath.Join(root, "assets", "skills", "code-review", "exaix.yaml"): modeAssetFile,
+	}
+	seen := map[string]bool{}
+	if err := filepath.WalkDir(root, func(path string, _ fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		want, ok := expected[path]
+		if !ok {
+			t.Fatalf("unexpected workspace entry %q", path)
+		}
+		wantMode(t, path, want)
+		seen[path] = true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != len(expected) {
+		t.Fatalf("checked %d entries, want %d", len(seen), len(expected))
 	}
 }
 

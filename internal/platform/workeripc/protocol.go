@@ -34,8 +34,8 @@ const (
 	RecordDenied = "workeripc.denied"
 
 	tokenBytes         = 32
-	dirMode            = 0o700
-	socketMode         = 0o600
+	dirMode            = 0o711
+	socketMode         = 0o666
 	maxSocketPathBytes = 107
 	busyWriteDeadline  = 100 * time.Millisecond
 	unixNetwork        = "unix"

@@ -255,6 +255,170 @@ func TestResolveTrustedBinaryRejectsSymlinkEscape(t *testing.T) {
 	}
 }
 
+func TestResolveTrustedChownAllowlist(t *testing.T) {
+	t.Parallel()
+	goodDir := t.TempDir()
+	resolvedGood, err := filepath.EvalSymlinks(goodDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"podman", "docker", "chown", "find"} {
+		writeFile(t, filepath.Join(goodDir, name), "#!/bin/sh\n", 0o755)
+		path, ok := oci.ResolveTrustedBinary(name, []string{goodDir})
+		if !ok || path != filepath.Join(resolvedGood, name) {
+			t.Fatalf("ResolveTrustedBinary(%q) = %q, %v; want %q", name, path, ok, filepath.Join(resolvedGood, name))
+		}
+	}
+	writeFile(t, filepath.Join(goodDir, "sh"), "#!/bin/sh\n", 0o755)
+	if path, ok := oci.ResolveTrustedBinary("sh", []string{goodDir}); ok {
+		t.Fatalf("ResolveTrustedBinary accepted arbitrary binary %q", path)
+	}
+
+	evilDir := t.TempDir()
+	evilChown := writeFile(t, filepath.Join(evilDir, "chown"), "#!/bin/sh\n", 0o755)
+	linkedDir := t.TempDir()
+	if err := os.Symlink(evilChown, filepath.Join(linkedDir, "chown")); err != nil {
+		t.Fatal(err)
+	}
+	if path, ok := oci.ResolveTrustedBinary("chown", []string{linkedDir}); ok {
+		t.Fatalf("ResolveTrustedBinary accepted symlink escape %q", path)
+	}
+
+	writableDir := t.TempDir()
+	writableFind := writeFile(t, filepath.Join(writableDir, "find"), "#!/bin/sh\n", 0o775)
+	if err := os.Chmod(writableFind, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	if path, ok := oci.ResolveTrustedBinary("find", []string{writableDir}); ok {
+		t.Fatalf("ResolveTrustedBinary accepted writable helper %q", path)
+	}
+}
+
+func TestStagingOwnershipArgvAndTrustedChown(t *testing.T) {
+	t.Parallel()
+	chownPath, ok := oci.ResolveTrustedBinary("chown", oci.DefaultTrustedDirs())
+	if !ok {
+		t.Fatal("no trusted chown binary found")
+	}
+	findPath, ok := oci.ResolveTrustedBinary("find", oci.DefaultTrustedDirs())
+	if !ok {
+		t.Fatal("no trusted find binary found")
+	}
+	staging := filepath.Join(resolvedTempDir(t), "staging")
+	if err := os.MkdirAll(staging, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	handover, reclaim, inspect := assertStagingArgvs(t, chownPath, findPath, staging)
+	assertStagingArgvRefusals(t, chownPath, staging)
+	assertStagingOwnershipParse(t)
+
+	runner := &fakeRunner{}
+	runner.runFn = func(_ context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+		if len(req.Args) > 0 && req.Args[0] == "info" {
+			return l1.RawProcessOutput{ExitCode: 0, Stdout: podmanInfoJSON}, nil
+		}
+		if len(req.Args) > 3 && req.Args[0] == "unshare" && req.Args[3] == "-xdev" {
+			return l1.RawProcessOutput{ExitCode: 0, Stdout: "0\x00f\x00daemon-owned\x00"}, nil
+		}
+		return l1.RawProcessOutput{ExitCode: 0}, nil
+	}
+	adapter, err := oci.NewAdapter(runner, attempt.BackendPodman)
+	if err != nil {
+		t.Fatalf("NewAdapter: %v", err)
+	}
+	if _, err = adapter.Attest(t.Context(), attempt.BackendPodman); err != nil {
+		t.Fatalf("Attest: %v", err)
+	}
+	assertStagingAdapterCalls(t, runner, adapter, staging, [][]string{handover, inspect, reclaim})
+}
+
+func assertStagingArgvs(
+	t *testing.T, chownPath, findPath, staging string,
+) (handover, reclaim, inspect []string) {
+	t.Helper()
+	handover, handoverErr := oci.HandOverStagingArgv(chownPath, staging)
+	if handoverErr != nil {
+		t.Fatalf("HandOverStagingArgv: %v", handoverErr)
+	}
+	if want := []string{"unshare", chownPath, "65532:65532", staging}; !slices.Equal(handover, want) {
+		t.Fatalf("hand-over argv = %q, want %q", handover, want)
+	}
+	reclaim, reclaimErr := oci.ReclaimStagingArgv(chownPath, staging)
+	if reclaimErr != nil {
+		t.Fatalf("ReclaimStagingArgv: %v", reclaimErr)
+	}
+	if want := []string{"unshare", chownPath, "-R", "-h", "-P", "0:0", staging}; !slices.Equal(reclaim, want) {
+		t.Fatalf("reclaim argv = %q, want %q", reclaim, want)
+	}
+	inspect, inspectErr := oci.InspectStagingOwnershipArgv(findPath, staging)
+	if inspectErr != nil {
+		t.Fatalf("InspectStagingOwnershipArgv: %v", inspectErr)
+	}
+	wantInspect := []string{"unshare", findPath, staging, "-xdev", "-mindepth", "1", "-printf", "%U\\0%y\\0%P\\0"}
+	if !slices.Equal(inspect, wantInspect) {
+		t.Fatalf("inspection argv = %q, want %q", inspect, wantInspect)
+	}
+	return handover, reclaim, inspect
+}
+
+func assertStagingArgvRefusals(t *testing.T, chownPath, staging string) {
+	t.Helper()
+	_, stagingErr := oci.HandOverStagingArgv(chownPath, "relative/staging")
+	_, chownErr := oci.ReclaimStagingArgv("relative/chown", staging)
+	for name, argvErr := range map[string]error{"relative staging": stagingErr, "relative chown": chownErr} {
+		if !errors.Is(argvErr, oci.ErrMountRefused) {
+			t.Fatalf("%s error = %v, want ErrMountRefused", name, argvErr)
+		}
+	}
+}
+
+func assertStagingOwnershipParse(t *testing.T) {
+	t.Helper()
+	report, reportErr := oci.ParseStagingOwnershipOutput(
+		[]byte("0\x00f\x00daemon-owned\x0065532\x00f\x00worker-file\x00"), 1000,
+	)
+	if reportErr != nil || report.HostUID != 1000 || report.Entries != 2 || report.DaemonOwned != 1 {
+		t.Fatalf("parsed ownership report = %+v, %v", report, reportErr)
+	}
+	for name, output := range map[string][]byte{
+		"truncated":          []byte("0\x00f"),
+		"invalid uid":        []byte("not-a-uid\x00f\x00path\x00"),
+		"missing terminator": []byte("0\x00f\x00path"),
+	} {
+		_, parseErr := oci.ParseStagingOwnershipOutput(output, 1000)
+		if !errors.Is(parseErr, oci.ErrStagingInspection) {
+			t.Fatalf("%s parse error = %v, want ErrStagingInspection", name, parseErr)
+		}
+	}
+}
+
+func assertStagingAdapterCalls(
+	t *testing.T, runner *fakeRunner, adapter *oci.Adapter, staging string, wantArgs [][]string,
+) {
+	t.Helper()
+	runner.calls = nil
+	for name, check := range map[string]func() error{
+		"hand-over": func() error { return adapter.HandOverStaging(t.Context(), staging) },
+		"inspect": func() error {
+			_, inspectErr := adapter.InspectStagingOwnership(t.Context(), staging)
+			return inspectErr
+		},
+		"reclaim": func() error { return adapter.ReclaimStaging(t.Context(), staging) },
+	} {
+		if err := check(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if len(runner.calls) != len(wantArgs) {
+		t.Fatalf("unshare calls = %d, want %d", len(runner.calls), len(wantArgs))
+	}
+	for i, call := range runner.calls {
+		if call.Executable != string(attempt.BackendPodman) || !slices.Equal(call.Args, wantArgs[i]) {
+			t.Fatalf("call %d = %q %q, want podman %q", i, call.Executable, call.Args, wantArgs[i])
+		}
+	}
+}
+
 func TestValidateSocketURI(t *testing.T) {
 	t.Parallel()
 	regularFile := filepath.Join(t.TempDir(), "not-a-socket")
