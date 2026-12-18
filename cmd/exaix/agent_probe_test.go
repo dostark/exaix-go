@@ -496,6 +496,36 @@ func TestAgentProbeFailsWhenLandlockUnavailable(t *testing.T) {
 	}
 }
 
+func TestMountAndNetworkCaptureReadsRealProc(t *testing.T) {
+	t.Parallel()
+	mounts, err := captureMountVerification(agentMountInfoPath, []string{rootMountPoint})
+	if err != nil || len(mounts.MountInfoSHA256) != sha256.Size*2 || len(mounts.ReadOnly) == 0 ||
+		!slices.Equal(mounts.MountSet, []string{rootMountPoint}) {
+		t.Fatalf("real mountinfo capture = %+v, %v", mounts, err)
+	}
+	if _, ok := mounts.ReadOnly[rootMountPoint]; !ok {
+		t.Fatalf("real mountinfo snapshot lacks root mount: %+v", mounts.ReadOnly)
+	}
+	staleSet := []string{rootMountPoint, attempt.ContainerStagingDir}
+	if staleErr := verifyMountSet(mounts, staleSet); !errors.Is(staleErr, ErrStaleMountVerification) {
+		t.Fatalf("real proc stale mount set error = %v, want ErrStaleMountVerification", staleErr)
+	}
+	if _, err = captureMountVerification(
+		agentMountInfoPath, []string{"/exaix-test-missing-mount"},
+	); !errors.Is(err, ErrStaleMountVerification) {
+		t.Fatalf("real proc mismatched mount set error = %v, want ErrStaleMountVerification", err)
+	}
+	names, err := readNetworkInterfaces(agentNetDevPath)
+	if err != nil || len(names) == 0 || !slices.Contains(names, agentLoopbackInterface) {
+		t.Fatalf("real net dev capture = (%q, %v), want at least loopback", names, err)
+	}
+	nonLoopback := slices.ContainsFunc(names, func(name string) bool { return name != agentLoopbackInterface })
+	if networkReachableNonNetlink(names, nil) != nonLoopback {
+		t.Fatalf("real net dev reachable = %t, names = %q, want %t",
+			networkReachableNonNetlink(names, nil), names, nonLoopback)
+	}
+}
+
 func TestMountVerificationBeforeLandlock(t *testing.T) {
 	t.Parallel()
 	base := t.TempDir()

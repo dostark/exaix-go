@@ -107,7 +107,8 @@ func liveStandaloneWorkerTasks(t *testing.T, binary, image string) {
 	probeRowID, probeFinishedID := liveTaskFinishedRow(t, rows, probeOut.TraceID)
 	completeRowID, completeFinishedID := liveTaskFinishedRow(t, rows, completeOut.TraceID)
 	planRowID, planFinishedID := liveTaskFinishedRow(t, rows, planTrace)
-	t.Logf("receipt: image=%s binary_sha256=%x host=%s/%s go=%s tasks=probe,complete,plan "+
+	receipt := fmt.Sprintf("receipt: image=%s binary_sha256=%x host=%s/%s go=%s tasks=probe,complete,plan "+
+		"pre_landlock_captures=proc_mountinfo+proc_net_dev "+
 		"attempt_ids=probe:%s,complete:%s,plan:%s "+
 		"attempt_finished_rows=probe:%d/%s,complete:%d/%s,plan:%d/%s "+
 		"distro=%q kernel=%s podman_version=%q landlock_abi=%d abi6_signal_scoping=%t "+
@@ -117,6 +118,21 @@ func liveStandaloneWorkerTasks(t *testing.T, binary, image string) {
 		probeRowID, probeFinishedID, completeRowID, completeFinishedID, planRowID, planFinishedID,
 		distro, kernel, podmanVersion, landlockABI, landlockABI >= 6, landlockABI >= 9,
 		profileDigest, len(journalRows), verifyRows)
+	assertLiveReceipt(t, receipt)
+	t.Log(receipt)
+}
+
+func assertLiveReceipt(t *testing.T, receipt string) {
+	t.Helper()
+	for _, want := range []string{
+		"tasks=probe,complete,plan",
+		"pre_landlock_captures=proc_mountinfo+proc_net_dev",
+		"log_verify=ok",
+	} {
+		if !strings.Contains(receipt, want) {
+			t.Fatalf("live receipt %q lacks %q", receipt, want)
+		}
+	}
 }
 
 // liveHostProfile returns the distribution, kernel and Podman version for the qualification receipt.
