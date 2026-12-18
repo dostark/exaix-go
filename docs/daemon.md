@@ -299,9 +299,14 @@ automatically while `daemon.sock` may remain as a stale socket owned by your UID
 
    The command opens the journal read-only and prints the six-line report, including
    `checkpoints` and `pin`, without appending an outcome row or recovering a hot rollback journal.
-   With a signing key, keep an exported checkpoint pin off-host with
+   Without `--checkpoint`, the check trusts the public key embedded in each checkpoint row (an
+   unpinned check) and cannot detect a same-user rewrite that replaces that key. With a signing
+   key, keep an exported checkpoint pin off-host with
    `exactl log checkpoint export --db ./.exa/journal.db --out journal-pin.json` and pass
-   `--checkpoint journal-pin.json` to `log verify`; see [the journal guide](tooling.md#journal-verify)
+   `--checkpoint journal-pin.json` to `log verify` (a pinned check that detects rollback,
+   truncation behind the pin and key changes). Signing runs on the supported host profiles in
+   [Attempt isolation](attempt-isolation.md#supported-profiles); without the key, `status` reports
+   `journal_signing=unavailable` and no checkpoint is written. See [the journal guide](tooling.md#journal-verify)
    and [journal checkpoints and signing](tooling.md#journal-checkpoints-and-signing).
 
 An interrupted run is visible in the journal as a `daemon.ready` row with no matching

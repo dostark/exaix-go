@@ -162,7 +162,7 @@ func TestDaemonEventInventory(t *testing.T) {
 	}
 	assertDaemonDomainEvents(t, inv.Entries)
 	// These actions have no reference event to keep.
-	assertEveryDaemonEventAccounted(t, inv.Entries, []string{
+	goOnly := []string{
 		daemon.EventControlRefused, daemon.EventFactoryIngressAdmitted, daemon.EventRequestPortalBound,
 		broker.EventReadDenied, broker.EventRequestDenied,
 		broker.EventListAllowed, broker.EventListCompleted, broker.EventListFailed, broker.EventListDenied,
@@ -182,7 +182,13 @@ func TestDaemonEventInventory(t *testing.T) {
 		daemon.EventConfigReloadApplied, daemon.EventConfigReloadFailed,
 		broker.EventBrokerPortalToolsAllowed, broker.EventBrokerPortalToolsCompleted,
 		broker.EventBrokerPortalToolsFailed,
-	})
+	}
+	assertEveryDaemonEventAccounted(t, inv.Entries, goOnly)
+	for _, want := range []string{broker.EventGrantAlertAcknowledged, daemon.EventJournalCheckpoint} {
+		if !slices.Contains(goOnly, want) {
+			t.Errorf("Go-only inventory list missing %q", want)
+		}
+	}
 
 	coreL1, err := loadInventory("../../port/inventory/core-l1.json")
 	if err != nil {

@@ -727,9 +727,15 @@ failures exit `1`.
 
 Keep the exported pin outside the host or in a separate trusted location. Without `--checkpoint`,
 `log verify` checks signatures against the public key embedded in each checkpoint row; a same-user
-rewrite can replace that key and re-sign the chain. With `--checkpoint`, a matching pin detects a
-rollback, truncation behind the pinned checkpoint, a rewritten row or a key change. The guarantee is
-bounded by trust in the saved pin: replacing both the journal and the pin still passes.
+rewrite can replace that key and re-sign the chain (an unpinned check). With `--checkpoint`, a
+matching pin detects a rollback, truncation behind the pinned checkpoint, a rewritten row or a key
+change (a pinned check). The guarantee is bounded by trust in the saved pin: replacing both the
+journal and the pin still passes.
+
+The daemon signs checkpoints on the supported host profiles in
+[Attempt isolation](attempt-isolation.md#supported-profiles), with a signing key in the Linux
+Secret Service. On a host or configuration without the key the daemon reports
+`journal_signing=unavailable`, writes no checkpoint, and `log verify` reports `checkpoints: 0`.
 
 ## Portal broker
 

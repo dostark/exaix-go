@@ -100,7 +100,12 @@ id = "deepseek"
 origin = "https://api.deepseek.com"
 purposes = ["generation"]
 max_classification = "internal"
+max_cost_per_day = 2.0
 ```
+
+The optional destination `max_cost_per_day` adds a lower local-day cap for that destination;
+a paid call over it is refused before the egress permit with `destination_budget_exceeded`.
+The shared daily cap stays active even when `[rate_limiting] enabled = false`.
 
 The daemon reads the key from `DEEPSEEK_API_KEY` or `OPENAI_API_KEY` in its startup environment.
 When that variable is absent or empty, it reads the Secret Service default collection on Linux.

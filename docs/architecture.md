@@ -8,7 +8,7 @@ This page shows the processes of one workspace, the channels between them and th
 | --- | --- | --- | --- |
 | Daemon | `exaix daemon` | The workspace owner | Owns one workspace and its runtime directory. Journals every state change, serves control requests and runs attempts. |
 | Controller | `exactl` | The workspace owner | Sends one control request per command and prints the answer. Journal commands open the journal file directly. |
-| Attempt worker | `exaix agent probe` or `exaix agent complete` in an OCI container | UID `65532` in a rootless Podman user namespace, mapped to the workspace owner | Runs one attempt with no network, a read-only root file system and four bind mounts. |
+| Attempt worker | `exaix agent probe`, `exaix agent complete` or `exaix agent plan` in an OCI container | UID `65532` in a rootless Podman user namespace, mapped to a subordinate UID of the workspace owner | Runs one attempt with no network, a read-only root file system, four bind mounts, a Landlock ruleset and the Exaix seccomp allowlist. |
 
 ```text
  exactl ──daemon.sock──▶ exaix daemon ──journal.db
@@ -24,8 +24,8 @@ This page shows the processes of one workspace, the channels between them and th
 | Channel | Location | Between | Trust boundary |
 | --- | --- | --- | --- |
 | `daemon.sock` | `<root>/<paths.runtime>/`, mode `0600` | Controller and daemon | The daemon reads the peer UID with `SO_PEERCRED` before it reads the request, and refuses any UID other than its own (`so_peercred_uid`). Each line is strict JSON with a closed operation set and size and time limits. |
-| `journal.db` | `<root>/<paths.runtime>/` | Daemon, and controller journal commands | Hash-chained SQLite journal. The daemon reports a state change only after its append is acknowledged (`sqlite_acknowledged`). `exactl log verify` checks the chain. |
-| `worker.sock` | The attempt's own `ipc` directory, mode `0600`, mounted at `/run/exaix/worker.sock` | Attempt worker and daemon | Every request carries the attempt token from `EXA_ATTEMPT_TOKEN`. A missing, wrong or foreign token gets `unauthorized` and a journal row. One socket serves one attempt. |
+| `journal.db` | `<root>/<paths.runtime>/` | Daemon, and controller journal commands | Hash-chained SQLite journal. The daemon reports a state change only after its append is acknowledged (`sqlite_acknowledged`). With a signing key in the Secret Service it appends Ed25519-signed `journal.checkpoint` rows every 256 rows and at a clean stop; `exactl log verify` checks the chain and checkpoints read-only, and an exported checkpoint pin detects rollback. |
+| `worker.sock` | The attempt's own `ipc` directory, mode `0666` in a `0711` directory, mounted at `/run/exaix/worker.sock` | Attempt worker and daemon | Every request carries the attempt token from `EXA_ATTEMPT_TOKEN`. A missing, wrong or foreign token gets `unauthorized` and a journal row. One socket serves one attempt. |
 
 | Provider connection | Outbound from the daemon | Daemon and a registered provider | One connection per approved request, to a checked public address with TLS hostname verification, or to an opted-in `127.0.0.1` fixture. No proxy and no redirect. |
 
@@ -44,7 +44,7 @@ The worker never sees `daemon.sock` or `journal.db`. Its only path back to the d
 
 The peer UID check cannot tell apart processes of the same user. Any process of the workspace owner can use `daemon.sock`, including another AI coding agent or editor extension that runs as that user. Such a process can issue portal grants, read granted files, start attempts and spend provider budget within the configured rate limits.
 
-The attempt worker is the only process that runs untrusted code, and it gets no path to `daemon.sock`. Its container user maps to the workspace owner, so a process that escapes the container runs as the owner.
+The attempt worker is the only process that runs untrusted code, and it gets no path to `daemon.sock`. Its container user maps to a subordinate UID of the workspace owner, not to the workspace owner, so a process that escapes the container runs as that subordinate UID with the Landlock ruleset and the Exaix seccomp allowlist; the host kernel and rootless runtime stay trusted.
 
 ## Request-to-plan path
 

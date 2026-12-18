@@ -351,6 +351,23 @@ func TestAttemptQualifyDocumentedCommands(t *testing.T) {
 		attemptQualifyUsageText,
 		"exactl attempt qualify --image alpine:3.21",
 		"attempt qualify error: unqualified_backend",
+		"worker_uid_mapped",
+		"staging_reclaim_failed",
+		"staging_unreadable",
+		"staging_violation",
+		"asset_mismatch",
+		"worker_isolation_unavailable",
+		"landlock_unavailable",
+		"landlock_not_enforced",
+		"seccomp_not_tight",
+		"network_reachable",
+		"root_writable",
+		"host_env_visible",
+		"runtime_socket_visible",
+		"--userns=keep-id",
+		"--security-opt=seccomp=<attempt>/seccomp.json",
+		"podman unshare chown 65532:65532",
+		"podman unshare chown -R -h -P 0:0",
 	})
 
 	binary := buildBinary(t)

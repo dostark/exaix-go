@@ -13,7 +13,8 @@ Two commands use the backend. `exactl attempt qualify` checks the host and an im
 | Linux rootful Podman or Docker | `linux_rootful_oci` | `podman` or `docker` | Supported | Refused with `unsupported_profile` |
 | macOS, Windows, or Linux without a qualified OCI runtime | `unsupported_profile` | none | Unsupported (fail-closed) | Unsupported (fail-closed) |
 
-Worker runs need rootless Podman. The worker container runs as `65532:65532`. Rootless
+Worker runs need rootless Podman. The accepted worker host profile is Linux with rootless Podman
+and Landlock ABI 3 or later. The worker container runs as `65532:65532`. Rootless
 Podman maps that container UID to a subordinate UID of the daemon user, not to the daemon
 user itself. The daemon creates the attempt root and its `ipc` directory with mode `0711`,
 asset directories with mode `0555`, asset files with mode `0444`, `staging` with mode `0700`,
@@ -242,7 +243,7 @@ On a daemon without a trusted backend:
 
 ```text
 $ exactl attempt run --image alpine@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
-Attempt: 
+Attempt:
 Category: refused
 Reason: worker_isolation_unavailable
 Staged: 0 files, 0 bytes
