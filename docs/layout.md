@@ -396,7 +396,7 @@ Runtime HTTP, keychain and tokenizer boundaries:
 
 Layer 1 rules:
 
-- `l1-host` rejects an import of `os`, `os/*`, `net`, `net/*`, `syscall` or `io/ioutil`. The pure packages `net/url`,
+- `l1-host` rejects an import of `os`, `os/*`, `net`, `net/*`, `syscall`, `syscall/*`, `io/ioutil` or `plugin`. The pure packages `net/url`,
   `net/netip` and `net/mail` stay allowed.
 - `l1-clock` rejects a use of `time.Now`, `Since`, `Until`, `Sleep`, `After`, `AfterFunc`, `Tick`, `NewTimer` and
   `NewTicker`, also through an import alias, and rejects a dot import of `time`. Typed values such as `time.Time` and

@@ -83,6 +83,10 @@ func reused() (int, error) {
 func misuse() {
 	fmt.Printf("%d\n", "not a number")
 }
+
+func unchecked() {
+	gen()
+}
 `,
 	}
 	for rel, content := range files {
@@ -101,7 +105,7 @@ func misuse() {
 	if runErr == nil {
 		t.Fatalf("seeded verified probe unexpectedly passed lint:\n%s", out)
 	}
-	for _, want := range []string{"(depguard)", "(ineffassign)", "SA4006", "(govet)"} {
+	for _, want := range []string{"(depguard)", "(ineffassign)", "SA4006", "(govet)", "(errcheck)"} {
 		if !strings.Contains(string(out), want) {
 			t.Fatalf("verified probe output missing %s:\n%s", want, out)
 		}

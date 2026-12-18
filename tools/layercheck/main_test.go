@@ -1110,4 +1110,11 @@ func TestLayercheckVerifiedBoundary(t *testing.T) {
 				"var _ = os.Args\n",
 		}, diagnostic{modelFile, "verified-host", "plugin"})
 	})
+	t.Run("generated file importing syscall subpackage fails verified-host", func(t *testing.T) {
+		assertVerifiedDiagnostic(t, map[string]string{
+			verifiedDafny: dafnyMarker,
+			modelFile: "package ReachabilityModel\n\nimport (\n\tos \"os\"\n\t_ \"syscall/js\"\n)\n\n" +
+				"var _ = os.Args\n",
+		}, diagnostic{modelFile, "verified-host", "syscall/js"})
+	})
 }

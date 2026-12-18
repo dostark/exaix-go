@@ -958,7 +958,7 @@ and `tools/pkgdoc` skip `internal/verified/`, and `Makefile` `GO_FILES` excludes
 keeps `govet`, `staticcheck` `SA*`, `gosec`, `ineffassign`, `depguard` and `http-egress` active on
 `internal/verified/` with zero exemptions. Its path-scoped exclusions apply only to `godoclint`,
 `revive`, `gocritic`, `modernize`, `lll`, `gochecknoglobals`, `godot`, `goconst`, `mnd`, `gocognit`,
-`errcheck`, `forcetypeassert`, `unused` on the `dummy` field and `staticcheck` `ST*`/`QF*`; the
+`errcheck` type assertions, `forcetypeassert`, `unused` on the `dummy` field and `staticcheck` `ST*`/`QF*`; the
 formatters skip the generated tree. Never add a `// Code generated ... DO NOT EDIT.` header:
 `generated: lax` would disable linters and the byte comparison forbids edits.
 

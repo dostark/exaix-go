@@ -474,8 +474,11 @@ linters:
           - goconst
           - mnd
           - gocognit
-          - errcheck
           - forcetypeassert
+      - path: ^internal/verified/
+        linters:
+          - errcheck
+        source: '\.\('
       - path: ^internal/verified/
         linters:
           - staticcheck
