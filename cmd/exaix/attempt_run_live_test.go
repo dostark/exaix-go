@@ -5,26 +5,33 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/daemon"
+	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/platform/credential"
 	"github.com/dostark/exaix-go/internal/platform/oci"
 	"github.com/dostark/exaix-go/internal/platform/workerconfine"
 )
 
-// TestLiveStandaloneWorkerSandboxed runs one probe attempt in a real container when EXA_LIVE_OCI_IMAGE is set.
-// A host without rootless Podman checks the unsupported_profile refusal instead.
+const livePlanFixtureJSON = `{"description":"Do it.","steps":[{"step":1,"title":"One","description":"First."}]}`
+
+// TestLiveStandaloneWorkerSandboxed runs probe, complete and plan in a real container when
+// EXA_LIVE_OCI_IMAGE is set. A host without rootless Podman checks the unsupported_profile refusal instead.
 func TestLiveStandaloneWorkerSandboxed(t *testing.T) {
 	image := strings.TrimSpace(os.Getenv(liveOCIImageEnv))
 	if image == "" {
@@ -32,29 +39,203 @@ func TestLiveStandaloneWorkerSandboxed(t *testing.T) {
 	}
 	binary := buildBinary(t)
 	assertStandaloneBuild(t, binary)
-	root := shortTempDir(t)
-	writeResolverFixture(t, filepath.Join(root, "Blueprints"))
-	d := startAttemptDaemonAt(t, binary, root)
-	defer d.stop()
-
-	got := d.run(t, "--image", image, "--task", "probe", "--role", resolverRole, "--lang", "go", "-o", "json")
-	out := decodeAttemptRunJSON(t, got)
-	if verify := runExactl(t, binary, "log", "verify", "--db", d.journal); verify.code != wantOK {
-		t.Fatalf("log verify = %+v", verify)
-	}
 	if !hostHasRootlessPodman(t) {
+		root := shortTempDir(t)
+		writeResolverFixture(t, filepath.Join(root, "Blueprints"))
+		d := startAttemptDaemonAt(t, binary, root)
+		defer d.stop()
+		got := d.run(t, "--image", image, "--task", "probe", "--role", resolverRole, "--lang", "go", "-o", "json")
+		out := decodeAttemptRunJSON(t, got)
 		if got.code != exitFailure || out.Category != daemon.AttemptCategoryRefused ||
 			out.Reason != attempt.ReasonUnsupportedProfile {
 			t.Fatalf("attempt run = %+v (%+v), want refused unsupported_profile", got, out)
 		}
 		return
 	}
-	if got.code != wantOK || out.Category != daemon.AttemptCategoryCompleted || out.StagedFiles != 1 {
-		t.Fatalf("attempt run = %+v (%+v), want completed with probe.json staged", got, out)
+	unsetSelectionEnv(t)
+	liveStandaloneWorkerTasks(t, binary, image)
+}
+
+func liveStandaloneWorkerTasks(t *testing.T, binary, image string) {
+	t.Helper()
+	tmpRoot := shortTempDir(t)
+	t.Setenv("TMPDIR", tmpRoot)
+	root := shortTempDir(t)
+	writeResolverFixture(t, filepath.Join(root, "Blueprints"))
+	writePlanBlueprint(t, root, leaf.DefaultAgentRole)
+	fixture := newProviderFixture(t, liveFixtureModel, livePlanFixtureJSON)
+	t.Setenv(credential.EnvCompatTestAPIKey, fixtureCompletionKey)
+	d := startAttemptDaemonConfig(t, binary, root, liveRootlessWorkerConfig(fixture.server.URL, image))
+	defer d.stop()
+	plan := planDaemon{attemptDaemon: d, root: root}
+
+	probeOut := runLiveAttempt(t, d, image)
+	if probeOut.Category != daemon.AttemptCategoryCompleted || probeOut.StagedFiles != 1 {
+		t.Fatalf("probe = %+v, want completed with probe.json staged", probeOut)
 	}
-	assertLiveAttemptRows(t, d.attemptRows(t), out)
-	assertNoLeftoverAttemptContainers(t, string(attempt.BackendPodman),
-		[]attempt.CheckResult{{AttemptID: out.AttemptID}})
+	completeGot := d.run(t, append(completionArgsFor(t, image, livePrompt), "-o", "json")...)
+	completeOut := decodeAttemptRunJSON(t, completeGot)
+	if completeGot.code != wantOK || completeOut.Category != daemon.AttemptCategoryCompleted ||
+		completeOut.StagedFiles != 1 || completeOut.Completion == nil ||
+		completeOut.Completion.Content != livePlanFixtureJSON {
+		t.Fatalf("complete = %+v (%+v), want completed local-test fixture", completeGot, completeOut)
+	}
+	created := plan.createRequest(t, livePlanRequestText, leaf.DefaultAgentRole)
+	plan.waitPlanned(t)
+	assertLivePlanReceipt(t, plan, created)
+	rows := d.attemptRows(t)
+	planTrace, planAttemptID := liveTaskAttempt(t, rows, daemon.AttemptTaskPlan)
+	assertLiveAttemptRows(t, liveTraceRows(rows, probeOut.TraceID), probeOut)
+	assertLiveSeccompFinished(t, rows, probeOut.TraceID)
+	assertLiveSeccompFinished(t, rows, completeOut.TraceID)
+	assertLiveSeccompFinished(t, rows, planTrace)
+	landlockABI, profileDigest := liveAttemptFinishedEvidence(t, rows, probeOut.TraceID)
+	d.stop()
+	verify := runExactl(t, binary, "log", "verify", "--db", d.journal)
+	verifyRows, _ := assertLiveVerifyReport(t, verify, 0, checkpointPinNone)
+	rows = d.attemptRows(t)
+	assertNoAttemptLeft(t, d, tmpRoot)
+	assertOwnedByEffectiveUser(t, tmpRoot)
+	assertOwnedByEffectiveUser(t, root)
+	binaryBytes, err := os.ReadFile(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binaryDigest := sha256.Sum256(binaryBytes)
+	journalRows := readDaemonActivityRows(t, d.journal)
+	distro, kernel, podmanVersion := liveHostProfile(t)
+	probeRowID, probeFinishedID := liveTaskFinishedRow(t, rows, probeOut.TraceID)
+	completeRowID, completeFinishedID := liveTaskFinishedRow(t, rows, completeOut.TraceID)
+	planRowID, planFinishedID := liveTaskFinishedRow(t, rows, planTrace)
+	t.Logf("receipt: image=%s binary_sha256=%x host=%s/%s go=%s tasks=probe,complete,plan "+
+		"attempt_ids=probe:%s,complete:%s,plan:%s "+
+		"attempt_finished_rows=probe:%d/%s,complete:%d/%s,plan:%d/%s "+
+		"distro=%q kernel=%s podman_version=%q landlock_abi=%d abi6_signal_scoping=%t "+
+		"abi9_unix_socket_scoping=%t seccomp_profile_sha256=%s journal_rows=%d verified_rows=%d log_verify=ok",
+		image, binaryDigest, runtime.GOOS, runtime.GOARCH, runtime.Version(),
+		probeOut.AttemptID, completeOut.AttemptID, planAttemptID,
+		probeRowID, probeFinishedID, completeRowID, completeFinishedID, planRowID, planFinishedID,
+		distro, kernel, podmanVersion, landlockABI, landlockABI >= 6, landlockABI >= 9,
+		profileDigest, len(journalRows), verifyRows)
+}
+
+// liveHostProfile returns the distribution, kernel and Podman version for the qualification receipt.
+func liveHostProfile(t *testing.T) (distro, kernel, podmanVersion string) {
+	t.Helper()
+	distro, kernel, podmanVersion = "unknown", "unknown", "unknown"
+	if data, err := os.ReadFile("/etc/os-release"); err == nil {
+		for line := range strings.SplitSeq(string(data), "\n") {
+			if value, ok := strings.CutPrefix(line, "PRETTY_NAME="); ok {
+				distro = strings.Trim(value, `"`)
+			}
+		}
+	}
+	if data, err := os.ReadFile("/proc/sys/kernel/osrelease"); err == nil {
+		kernel = strings.TrimSpace(string(data))
+	}
+	podman, found := oci.ResolveTrustedBinary(string(attempt.BackendPodman), oci.DefaultTrustedDirs())
+	if !found {
+		return distro, kernel, podmanVersion
+	}
+	// #nosec G204 -- The binary resolves from the trusted system directories.
+	if out, err := exec.CommandContext(t.Context(), podman, "--version").Output(); err == nil {
+		podmanVersion = strings.TrimSpace(string(out))
+	}
+	return distro, kernel, podmanVersion
+}
+
+// liveTaskFinishedRow returns the SQLite rowid and UUID of one task's attempt.finished row.
+func liveTaskFinishedRow(t *testing.T, rows []daemonActivityRow, traceID string) (rowid int64, id string) {
+	t.Helper()
+	for _, row := range rows {
+		if row.TraceID == traceID && row.ActionType == daemon.EventAttemptFinished {
+			return row.RowID, row.ID
+		}
+	}
+	t.Fatalf("no attempt.finished row for trace %s", traceID)
+	return 0, ""
+}
+
+// liveTraceRows returns the rows that carry traceID.
+func liveTraceRows(rows []daemonActivityRow, traceID string) []daemonActivityRow {
+	var out []daemonActivityRow
+	for _, row := range rows {
+		if row.TraceID == traceID {
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+func liveRootlessWorkerConfig(origin, image string) string {
+	config := strings.Replace(completeConfig(origin, true),
+		`max_classification = "internal"`, `max_classification = "restricted"`, 1)
+	return config + fmt.Sprintf(
+		"[quality_gate]\nenabled = false\n[request_analysis]\nenabled = false\n[planning]\nimage = %q\n", image)
+}
+
+func liveTaskAttempt(t *testing.T, rows []daemonActivityRow, task string) (traceID, attemptID string) {
+	t.Helper()
+	for _, row := range rows {
+		if row.ActionType != daemon.EventAttemptStarted {
+			continue
+		}
+		var payload struct {
+			AttemptID string `json:"attempt_id"`
+			Task      string `json:"task"`
+		}
+		if err := json.Unmarshal([]byte(row.Payload), &payload); err == nil && payload.Task == task {
+			return row.TraceID, payload.AttemptID
+		}
+	}
+	t.Fatalf("no attempt.started row for task %s", task)
+	return "", ""
+}
+
+func liveAttemptFinishedEvidence(
+	t *testing.T, rows []daemonActivityRow, traceID string,
+) (landlockABI int, profileDigest string) {
+	t.Helper()
+	for _, row := range rows {
+		if row.TraceID != traceID || row.ActionType != daemon.EventAttemptFinished {
+			continue
+		}
+		var payload struct {
+			LandlockABI          int    `json:"landlock_abi"`
+			SeccompProfileSHA256 string `json:"seccomp_profile_sha256"`
+		}
+		if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
+			t.Fatalf("attempt.finished payload %q: %v", row.Payload, err)
+		}
+		return payload.LandlockABI, payload.SeccompProfileSHA256
+	}
+	t.Fatalf("no attempt.finished row for trace %s", traceID)
+	return 0, ""
+}
+
+func assertOwnedByEffectiveUser(t *testing.T, root string) {
+	t.Helper()
+	wantUID := uint32(os.Geteuid())
+	err := filepath.WalkDir(root, func(path string, _ fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if !ok {
+			t.Fatalf("no ownership metadata for %s", path)
+		}
+		if stat.Uid != wantUID {
+			t.Fatalf("%s is owned by uid %d, want effective uid %d", path, stat.Uid, wantUID)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 // TestLiveWorkerRunsUnderSeccompProfile runs probe and completion under the embedded worker profile.
@@ -98,25 +279,12 @@ func TestLiveWorkerRunsUnderSeccompProfile(t *testing.T) {
 
 func assertLiveSeccompFinished(t *testing.T, rows []daemonActivityRow, traceID string) {
 	t.Helper()
-	for _, row := range rows {
-		if row.TraceID != traceID || row.ActionType != daemon.EventAttemptFinished {
-			continue
-		}
-		var payload struct {
-			LandlockABI          int    `json:"landlock_abi"`
-			SeccompProfileSHA256 string `json:"seccomp_profile_sha256"`
-		}
-		if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
-			t.Fatalf("attempt.finished payload %q: %v", row.Payload, err)
-		}
-		wantDigest := string(platform.SeccompProfileSHA256())
-		if payload.LandlockABI < workerconfine.MinLandlockABI || payload.SeccompProfileSHA256 != wantDigest {
-			t.Fatalf("attempt.finished evidence = %+v, want Landlock ABI >= %d and profile %s",
-				payload, workerconfine.MinLandlockABI, wantDigest)
-		}
-		return
+	landlockABI, profileDigest := liveAttemptFinishedEvidence(t, rows, traceID)
+	wantDigest := string(platform.SeccompProfileSHA256())
+	if landlockABI < workerconfine.MinLandlockABI || profileDigest != wantDigest {
+		t.Fatalf("attempt.finished evidence = landlock_abi %d, profile %q; want >= %d and %q",
+			landlockABI, profileDigest, workerconfine.MinLandlockABI, wantDigest)
 	}
-	t.Fatalf("no attempt.finished row for trace %s", traceID)
 }
 
 func assertLiveAttemptRows(t *testing.T, rows []daemonActivityRow, out attemptRunJSON) {

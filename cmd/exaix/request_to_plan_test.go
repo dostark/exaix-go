@@ -25,10 +25,12 @@ const planTestBlueprint = "---\nname: Default Planner\n---\n\nYou are a planner.
 const fakePlanAgent = `#!/bin/sh
 set -eu
 dir=$(dirname "$0")
-assets= staging= socket= agent= envfile= network=
+assets= staging= socket= agent= envfile= network= seccomp=
 while [ "$#" -gt 3 ]; do
 	case "$1" in
 		--network=none) network=none ;;
+		--security-opt=seccomp=*) seccomp=${1#--security-opt=seccomp=} ;;
+		--userns=keep-id*) exit 9 ;;
 		--env-file) shift; envfile=$1 ;;
 		type=bind,source=*,target=/assets,readonly)
 			assets=${1#type=bind,source=}; assets=${assets%,target=/assets,readonly} ;;
@@ -43,6 +45,7 @@ while [ "$#" -gt 3 ]; do
 done
 [ "$#" -eq 3 ] && [ "$1" = "/opt/exaix/bin/exaix" ] && [ "$2" = agent ] && [ "$3" = plan ]
 [ "$network" = none ] && [ "$agent" = "$dir/exaix" ]
+[ -n "$seccomp" ] && [ -f "$seccomp" ] && [ "${seccomp##*/}" = seccomp.json ]
 [ -d "$assets" ] && [ -d "$staging" ] && [ -S "$socket" ] && [ -f "$envfile" ]
 token= timeout=
 while IFS= read -r line; do

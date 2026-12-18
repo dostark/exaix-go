@@ -20,6 +20,7 @@ import (
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/daemon"
+	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform/daemonhost"
 )
 
@@ -44,6 +45,36 @@ const fakePodmanScript = `#!/bin/sh
 PATH=/usr/bin:/bin
 export PATH
 dir=$(dirname "$0")
+worker_args() {
+	case " $* " in
+	*" --userns=keep-id"*|*" keep-id:"*)
+		printf 'keep_id_refused\n' >&2
+		exit 125 ;;
+	esac
+	network= seccomp= assets= staging= socket= agent= envfile= mounts=0
+	while [ "$#" -gt 3 ]; do
+		case "$1" in
+		--network=none) network=none ;;
+		--security-opt=seccomp=*) seccomp=${1#--security-opt=seccomp=} ;;
+		--env-file) shift; envfile=$1 ;;
+		--mount) mounts=$((mounts + 1)) ;;
+		type=bind,source=*,target=/assets,readonly)
+			assets=${1#type=bind,source=}; assets=${assets%,target=/assets,readonly} ;;
+		type=bind,source=*,target=/staging)
+			staging=${1#type=bind,source=}; staging=${staging%,target=/staging} ;;
+		type=bind,source=*,target=/run/exaix/worker.sock)
+			socket=${1#type=bind,source=}; socket=${socket%,target=/run/exaix/worker.sock} ;;
+		type=bind,source=*,target=/opt/exaix/bin/exaix,readonly)
+			agent=${1#type=bind,source=}; agent=${agent%,target=/opt/exaix/bin/exaix,readonly} ;;
+		esac
+		shift
+	done
+	[ "$network" = none ] && [ "$mounts" -eq 4 ] && [ "$agent" = "$dir/exaix" ] &&
+		[ -n "$seccomp" ] && [ -f "$seccomp" ] && [ "${seccomp##*/}" = seccomp.json ] &&
+		[ -d "$assets" ] && [ -d "$staging" ] && [ -S "$socket" ] && [ -f "$envfile" ] ||
+		{ printf 'worker_args_refused\n' >&2; exit 125; }
+	printf 'worker\n' >> "$dir/worker-runs"
+}
 case "$1" in
 info)
 	printf '%s\n' '{"version":{"Version":"5.0.0"},"host":{"os":"linux","arch":"amd64","kernel":"6.6",` +
@@ -55,6 +86,7 @@ inspect)
 rm)
 	exit 0 ;;
 unshare)
+	printf '%s\n' "$*" >> "$dir/unshare-runs"
 	exit 0 ;;
 run) ;;
 *)
@@ -62,11 +94,13 @@ run) ;;
 esac
 case "$*" in
 *"/opt/exaix/bin/exaix agent complete"*)
+	worker_args "$@"
 	exec "$dir/run-completion-agent" "$@" ;;
 *"/opt/exaix/bin/exaix agent plan"*)
+	worker_args "$@"
 	exec "$dir/run-plan-agent" "$@" ;;
 *"/opt/exaix/bin/exaix agent probe"*)
-	printf 'worker\n' >> "$dir/worker-runs"
+	worker_args "$@"
 	staging=""
 	for arg in "$@"; do
 		case "$arg" in
@@ -407,6 +441,74 @@ func TestAttemptRunJournalsLifecycleThroughDaemon(t *testing.T) {
 	if after := actionsOf(d.attemptRows(t)); len(after) != len(want) {
 		t.Fatalf("attempt rows after the withheld run = %v, want %v", after, want)
 	}
+}
+
+func readFakeOCILog(t *testing.T, path string) []string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.TrimSuffix(string(data), "\n")
+	if text == "" {
+		return nil
+	}
+	return strings.Split(text, "\n")
+}
+
+func assertFakeOCILifecycle(t *testing.T, d attemptDaemon) {
+	t.Helper()
+	dir := filepath.Dir(d.binary)
+	unshare := readFakeOCILog(t, filepath.Join(dir, "unshare-runs"))
+	if len(unshare) != 3 {
+		t.Fatalf("unshare calls = %v, want handover, inspection and reclaim", unshare)
+	}
+	if !strings.Contains(unshare[0], "chown") || !strings.Contains(unshare[0], "65532:65532") {
+		t.Fatalf("handover argv = %q, want chown to 65532:65532", unshare[0])
+	}
+	if !strings.Contains(unshare[1], "find") || !strings.Contains(unshare[1], "-printf") {
+		t.Fatalf("inspection argv = %q, want trusted find ownership query", unshare[1])
+	}
+	if !strings.Contains(unshare[2], "chown") || !strings.Contains(unshare[2], "0:0") {
+		t.Fatalf("reclaim argv = %q, want chown to 0:0", unshare[2])
+	}
+	if runs := d.workerRuns(t); runs != 1 {
+		t.Fatalf("worker runs = %d, want 1", runs)
+	}
+}
+
+func TestFakeOCIHarnessesUseWorkerLifecycle(t *testing.T) {
+	t.Run("probe", func(t *testing.T) {
+		d := startAttemptDaemon(t, true)
+		defer d.stop()
+		got := d.run(t, "--image", attemptRunImage, "-o", "json")
+		out := decodeAttemptRunJSON(t, got)
+		if got.code != exitFailure || out.Category != daemon.AttemptCategoryFailed {
+			t.Fatalf("probe = %+v (%+v), want failed worker exit", got, out)
+		}
+		assertFakeOCILifecycle(t, d)
+	})
+	t.Run("complete", func(t *testing.T) {
+		fixture := newProviderFixture(t, liveFixtureModel, liveFixtureContent)
+		d := startCompletionDaemon(t, fixture, true)
+		defer d.stop()
+		got := d.run(t, append(completionArgs(t, livePrompt), "-o", "json")...)
+		out := decodeAttemptRunJSON(t, got)
+		if got.code != wantOK || out.Category != daemon.AttemptCategoryCompleted || out.StagedFiles != 1 {
+			t.Fatalf("complete = %+v (%+v), want completed", got, out)
+		}
+		assertFakeOCILifecycle(t, d)
+	})
+	t.Run("plan", func(t *testing.T) {
+		d := startPlanDaemon(t)
+		defer d.stop()
+		d.createRequest(t, "Implement the login page with tests.", leaf.DefaultAgentRole)
+		d.waitPlanned(t)
+		assertFakeOCILifecycle(t, d.attemptDaemon)
+	})
 }
 
 // assertAttemptRows checks the row actions, the one trace ID and the attempt.started target.

@@ -20,6 +20,36 @@ const fakePodmanScript = `#!/bin/sh
 PATH=/usr/bin:/bin
 export PATH
 dir=$(dirname "$0")
+worker_args() {
+	case " $* " in
+	*" --userns=keep-id"*|*" keep-id:"*)
+		printf 'keep_id_refused\n' >&2
+		exit 125 ;;
+	esac
+	network= seccomp= assets= staging= socket= agent= envfile= mounts=0
+	while [ "$#" -gt 3 ]; do
+		case "$1" in
+		--network=none) network=none ;;
+		--security-opt=seccomp=*) seccomp=${1#--security-opt=seccomp=} ;;
+		--env-file) shift; envfile=$1 ;;
+		--mount) mounts=$((mounts + 1)) ;;
+		type=bind,source=*,target=/assets,readonly)
+			assets=${1#type=bind,source=}; assets=${assets%,target=/assets,readonly} ;;
+		type=bind,source=*,target=/staging)
+			staging=${1#type=bind,source=}; staging=${staging%,target=/staging} ;;
+		type=bind,source=*,target=/run/exaix/worker.sock)
+			socket=${1#type=bind,source=}; socket=${socket%,target=/run/exaix/worker.sock} ;;
+		type=bind,source=*,target=/opt/exaix/bin/exaix,readonly)
+			agent=${1#type=bind,source=}; agent=${agent%,target=/opt/exaix/bin/exaix,readonly} ;;
+		esac
+		shift
+	done
+	[ "$network" = none ] && [ "$mounts" -eq 4 ] && [ "$agent" = "$dir/exaix" ] &&
+		[ -n "$seccomp" ] && [ -f "$seccomp" ] && [ "${seccomp##*/}" = seccomp.json ] &&
+		[ -d "$assets" ] && [ -d "$staging" ] && [ -S "$socket" ] && [ -f "$envfile" ] ||
+		{ printf 'worker_args_refused\n' >&2; exit 125; }
+	printf 'worker\n' >> "$dir/worker-runs"
+}
 case "$1" in
 info)
 	printf '%s\n' '{"version":{"Version":"5.0.0"},"host":{"os":"linux","arch":"amd64","kernel":"6.6",` +
@@ -31,6 +61,7 @@ inspect)
 rm)
 	exit 0 ;;
 unshare)
+	printf '%s\n' "$*" >> "$dir/unshare-runs"
 	exit 0 ;;
 run) ;;
 *)
@@ -38,11 +69,13 @@ run) ;;
 esac
 case "$*" in
 *"/opt/exaix/bin/exaix agent complete"*)
+	worker_args "$@"
 	exec "$dir/run-completion-agent" "$@" ;;
 *"/opt/exaix/bin/exaix agent plan"*)
+	worker_args "$@"
 	exec "$dir/run-plan-agent" "$@" ;;
 *"/opt/exaix/bin/exaix agent probe"*)
-	printf 'worker\n' >> "$dir/worker-runs"
+	worker_args "$@"
 	staging=""
 	for arg in "$@"; do
 		case "$arg" in
@@ -73,10 +106,12 @@ exit 1
 const fakePlanAgent = `#!/bin/sh
 set -eu
 dir=$(dirname "$0")
-assets= staging= socket= agent= envfile= network=
+assets= staging= socket= agent= envfile= network= seccomp=
 while [ "$#" -gt 3 ]; do
 	case "$1" in
 		--network=none) network=none ;;
+		--security-opt=seccomp=*) seccomp=${1#--security-opt=seccomp=} ;;
+		--userns=keep-id*) exit 9 ;;
 		--env-file) shift; envfile=$1 ;;
 		type=bind,source=*,target=/assets,readonly)
 			assets=${1#type=bind,source=}; assets=${assets%,target=/assets,readonly} ;;
@@ -91,6 +126,7 @@ while [ "$#" -gt 3 ]; do
 done
 [ "$#" -eq 3 ] && [ "$1" = "/opt/exaix/bin/exaix" ] && [ "$2" = agent ] && [ "$3" = plan ]
 [ "$network" = none ] && [ "$agent" = "$dir/exaix" ]
+[ -n "$seccomp" ] && [ -f "$seccomp" ] && [ "${seccomp##*/}" = seccomp.json ]
 [ -d "$assets" ] && [ -d "$staging" ] && [ -S "$socket" ] && [ -f "$envfile" ]
 token= timeout=
 while IFS= read -r line; do
