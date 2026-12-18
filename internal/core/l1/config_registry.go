@@ -1,6 +1,7 @@
 package l1
 
 import (
+	"encoding/json"
 	"math"
 	"regexp"
 	"slices"
@@ -17,6 +18,7 @@ const (
 	ConfigValueBoolean ConfigValueKind = "boolean"
 	ConfigValueNumber  ConfigValueKind = "number"
 	ConfigValueText    ConfigValueKind = "text"
+	ConfigValueArray   ConfigValueKind = "array"
 )
 
 // SwapClass names when a resolved setting takes effect.
@@ -66,6 +68,11 @@ const (
 	ConfigValueNotABoolean = "not_a_boolean"
 	// ConfigValueNotText reports a value that is not text.
 	ConfigValueNotText = "not_a_text"
+	// ConfigValueNotAList reports text that is not a string list.
+	ConfigValueNotAList = "not_a_list"
+
+	trueText = "true"
+	nullText = "null"
 	// ConfigValueOutOfRange reports a number outside its bounds.
 	ConfigValueOutOfRange = "out_of_range"
 	// ConfigValueNotAllowed reports text outside its allowed list.
@@ -83,6 +90,7 @@ type ConfigValue struct {
 	Boolean bool
 	Number  float64
 	Text    string
+	Items   []string
 }
 
 // BoolValue returns a boolean setting value.
@@ -98,6 +106,52 @@ func NumberValue(value float64) ConfigValue {
 // TextValue returns a text setting value.
 func TextValue(value string) ConfigValue {
 	return ConfigValue{Kind: ConfigValueText, Text: value}
+}
+
+// ArrayValue returns a string-list setting value.
+func ArrayValue(items []string) ConfigValue {
+	return ConfigValue{Kind: ConfigValueArray, Items: slices.Clone(items)}
+}
+
+// Display renders the value in the kept text form.
+func (v ConfigValue) Display() string {
+	if v.Null {
+		return nullText
+	}
+	switch v.Kind {
+	case ConfigValueBoolean:
+		if v.Boolean {
+			return trueText
+		}
+		return falseText
+	case ConfigValueNumber:
+		return strconv.FormatFloat(v.Number, 'f', -1, 64)
+	case ConfigValueText:
+		return v.Text
+	case ConfigValueArray:
+		return strings.Join(v.Items, ",")
+	default:
+		return ""
+	}
+}
+
+// JSONValue returns the value in its JSON form.
+func (v ConfigValue) JSONValue() any {
+	if v.Null {
+		return nil
+	}
+	switch v.Kind {
+	case ConfigValueBoolean:
+		return v.Boolean
+	case ConfigValueNumber:
+		return v.Number
+	case ConfigValueText:
+		return v.Text
+	case ConfigValueArray:
+		return slices.Clone(v.Items)
+	default:
+		return nil
+	}
 }
 
 // Int returns the value as an integer when it is a whole number.
@@ -119,6 +173,7 @@ type ConfigDefinition struct {
 	Min         float64
 	Max         float64
 	HasBounds   bool
+	Integer     bool
 	Allowed     []string
 	Swap        SwapClass
 	Edition     []string
@@ -250,6 +305,7 @@ func RegisterGuardrailScreenTimeout(registry *ConfigRegistry) error {
 		Min:         GuardrailScreenTimeoutMin,
 		Max:         GuardrailScreenTimeoutMax,
 		HasBounds:   true,
+		Integer:     true,
 		Swap:        SwapRestart,
 		Sources:     SourceExplicitOverride,
 	})
@@ -280,7 +336,7 @@ func validateDefinition(def ConfigDefinition) error {
 		return &ConfigValueError{Key: def.Key, Category: ConfigValueKindMismatch}
 	}
 	switch def.Value.Kind {
-	case ConfigValueBoolean, ConfigValueNumber, ConfigValueText:
+	case ConfigValueBoolean, ConfigValueNumber, ConfigValueText, ConfigValueArray:
 	default:
 		return &ConfigValueError{Key: def.Key, Category: ConfigValueKindMismatch}
 	}
@@ -325,9 +381,38 @@ func parseTextValue(def ConfigDefinition, raw string) (ConfigValue, error) {
 			return ConfigValue{}, &ConfigValueError{Key: def.Key, Category: ConfigValueNotAllowed}
 		}
 		return TextValue(raw), nil
+	case ConfigValueArray:
+		items, ok := parseStringList(text)
+		if !ok {
+			return ConfigValue{}, &ConfigValueError{Key: def.Key, Category: ConfigValueNotAList}
+		}
+		return ArrayValue(items), nil
 	default:
 		return ConfigValue{}, &ConfigValueError{Key: def.Key, Category: ConfigValueKindMismatch}
 	}
+}
+
+// parseStringList parses a JSON string array or a comma-separated list.
+func parseStringList(text string) ([]string, bool) {
+	if strings.HasPrefix(text, "[") {
+		var items []string
+		if err := json.Unmarshal([]byte(text), &items); err != nil || items == nil {
+			return nil, false
+		}
+		return items, true
+	}
+	if text == "" {
+		return []string{}, true
+	}
+	parts := strings.Split(text, ",")
+	items := make([]string, 0, len(parts))
+	for _, part := range parts {
+		item := strings.TrimSpace(part)
+		if item != "" {
+			items = append(items, item)
+		}
+	}
+	return items, true
 }
 
 // Go regular expressions treat \d as ASCII decimal digits.
@@ -362,11 +447,17 @@ func validateTypedValue(def ConfigDefinition, value ConfigValue) (ConfigValue, e
 	if value.Kind == ConfigValueText && len(def.Allowed) > 0 && !slices.Contains(def.Allowed, value.Text) {
 		return ConfigValue{}, &ConfigValueError{Key: def.Key, Category: ConfigValueNotAllowed}
 	}
+	if value.Kind == ConfigValueArray {
+		return ArrayValue(value.Items), nil
+	}
 	return value, nil
 }
 
 func validateNumber(def ConfigDefinition, value float64) (ConfigValue, error) {
 	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return ConfigValue{}, &ConfigValueError{Key: def.Key, Category: ConfigValueNotANumber}
+	}
+	if def.Integer && math.Trunc(value) != value {
 		return ConfigValue{}, &ConfigValueError{Key: def.Key, Category: ConfigValueNotANumber}
 	}
 	if def.HasBounds && (value < def.Min || value > def.Max) {

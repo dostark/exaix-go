@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"os/exec"
@@ -149,4 +150,59 @@ func TestConfigGetRedactsInvalidConfig(t *testing.T) {
 	writeConfigText(t, filepath.Join(dir, inputName), "[system]\nlog_level = \"authored-private-value\"\n")
 	expectConfigResult(t, runConfigAt(t, binary, dir, "", "get", queryTestKey),
 		result{code: wantInvalid, stderr: "config error: invalid_value\n"})
+}
+
+func TestConfigGetResolvesRegisteredSetting(t *testing.T) {
+	t.Parallel()
+	binary := buildBinary(t)
+	dir := t.TempDir()
+	root := t.TempDir()
+	explicit := filepath.Join(dir, "explicit.toml")
+	writeStartup(t, explicit, root)
+	get := func(key string, options ...string) result {
+		t.Helper()
+		args := append([]string{"get", key, "--config", explicit}, options...)
+		return runConfigAt(t, binary, dir, "no-file.toml", args...)
+	}
+	expectConfigResult(t, get("planning.max_tool_rounds"), result{stdout: "2\n"})
+	expectConfigResult(t, get("watcher.stability_check"), result{stdout: "true\n"})
+	expectConfigResult(t, get("skills.render_mode"), result{stdout: "full\n"})
+	expectConfigResult(t, get("effort.floor_agent_role_ids"), result{stdout: "quality-judge,voting-judge\n"})
+	expectConfigResult(t, get("planning.max_tool_rounds", "-o", "json"), result{
+		stdout: "{\n  \"path\": \"planning.max_tool_rounds\",\n  \"value\": 2,\n  \"profile\": null\n}\n",
+	})
+	writeConfigOverride(t, root, "planning.max_tool_rounds", "5")
+	expectConfigResult(t, get("planning.max_tool_rounds"), result{stdout: "5\n"})
+	expectConfigResult(t, get("planning.max_tool_rounds", "-o", "json"), result{
+		stdout: "{\n  \"path\": \"planning.max_tool_rounds\",\n  \"value\": 5,\n  \"profile\": null\n}\n",
+	})
+}
+
+func writeConfigOverride(t *testing.T, root, key, value string) {
+	t.Helper()
+	dir := filepath.Join(root, ".exa")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(dir, "config.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	const ddl = `CREATE TABLE config_overrides (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		key TEXT NOT NULL,
+		value TEXT,
+		source TEXT NOT NULL DEFAULT 'cli',
+		swap_class TEXT NOT NULL DEFAULT 'hot',
+		created_at TEXT NOT NULL DEFAULT (datetime('now'))
+	)`
+	if _, err = db.ExecContext(t.Context(), ddl); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ExecContext(t.Context(),
+		"INSERT INTO config_overrides(key, value, source, swap_class) VALUES (?, ?, 'cli', 'hot')",
+		key, value); err != nil {
+		t.Fatal(err)
+	}
 }

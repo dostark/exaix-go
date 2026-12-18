@@ -354,20 +354,25 @@ $ echo $?
 
 ## Configuration get
 
-Read the registered guardrail timeout in milliseconds. Use `--config` to choose a startup
-file before `EXA_CONFIG_PATH` or the default `exa.config.toml`.
+Read any registered setting. Use `--config` to choose a startup file before
+`EXA_CONFIG_PATH` or the default `exa.config.toml`.
 
 ```sh
 exactl config get guardrail.screen_timeout_ms --config settings/exa.config.toml
 exactl config get guardrail.screen_timeout_ms --config ./exa.config.toml -o json
+exactl config get planning.max_tool_rounds --config settings/exa.config.toml
 ```
 
-The command reads the latest override from `<root>/.exa/config.db`. An absent database,
-an absent key row or an unset row returns the registered default, 10000. An existing database
-must have the UTF-8 configuration schema and is opened read-only. A missing startup file
-gives `config error: read_missing`. A refused store gives `config store error: <category>`.
-A malformed stored value gives `config value error: <category>`. Each refusal exits 1 with
-empty stdout. An unknown setting exits 3. Invalid arguments exit 2.
+The command resolves the key in `l1.NewAdminConfigRegistry`, which holds the kept
+`configurable()` settings, and reads the latest override from `<root>/.exa/config.db`. An
+absent database, an absent key row or an unset row returns the registered default. The
+text output prints a number in decimal form, a boolean as `true` or `false`, text as
+written and a string list comma-separated. JSON carries the typed value. An existing
+database must have the UTF-8 configuration schema and is opened read-only. A missing startup
+file gives `config error: read_missing`. A refused store gives
+`config store error: <category>`. A malformed stored value gives
+`config value error: <category>`. Each refusal exits 1 with empty stdout. An unknown
+setting exits 3. `config set` refuses an unregistered key. Invalid arguments exit 2.
 
 ### Configuration history
 

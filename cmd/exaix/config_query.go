@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/platform"
@@ -43,7 +42,7 @@ type configQueryOptions struct {
 
 type configGetOutput struct {
 	Path    string  `json:"path"`
-	Value   int     `json:"value"`
+	Value   any     `json:"value"`
 	Profile *string `json:"profile"`
 }
 
@@ -69,10 +68,7 @@ func runConfigGet(args []string, out, stderr io.Writer) int {
 }
 
 func checkConfigKey(key string, stderr io.Writer) (registry *l1.ConfigRegistry, status int) {
-	registry = l1.NewConfigRegistry()
-	if err := l1.RegisterGuardrailScreenTimeout(registry); err != nil {
-		return nil, writeLine(stderr, configErrorPrefix+"unknown", exitFailure)
-	}
+	registry = l1.NewAdminConfigRegistry()
 	if _, found := registry.Definition(key); !found {
 		return nil, writeLine(stderr, configKeyNotFound, exitConfigKeyNotFound)
 	}
@@ -93,7 +89,7 @@ func executeConfigGet(
 	if err != nil {
 		return writeLine(stderr, configStoreErrorPrefix+string(configstore.KindOf(err)), exitFailure)
 	}
-	setting, err := l1.ResolveGuardrailSettings(registry, sources)
+	value, err := registry.Resolve(opts.key, sources)
 	if err != nil {
 		category := "unknown"
 		if invalid, ok := errors.AsType[*l1.ConfigValueError](err); ok {
@@ -101,7 +97,7 @@ func executeConfigGet(
 		}
 		return writeLine(stderr, configValueErrorPrefix+category, exitFailure)
 	}
-	return writeConfigGet(out, opts, int(setting.ScreenTimeout/time.Millisecond))
+	return writeConfigGet(out, opts, value)
 }
 
 func latestConfigSources(ctx context.Context, root, key string) (l1.ConfigSources, error) {
@@ -220,11 +216,11 @@ func (opts *configQueryOptions) setHistoryLimit(value string) bool {
 	return true
 }
 
-func writeConfigGet(out io.Writer, opts configQueryOptions, millis int) int {
+func writeConfigGet(out io.Writer, opts configQueryOptions, value l1.ConfigValue) int {
 	if opts.output != configJSON {
-		return writeLine(out, strconv.Itoa(millis), exitOK)
+		return writeLine(out, value.Display(), exitOK)
 	}
-	return writeConfigJSON(out, configGetOutput{Path: opts.key, Value: millis})
+	return writeConfigJSON(out, configGetOutput{Path: opts.key, Value: value.JSONValue()})
 }
 
 func writeConfigJSON(out io.Writer, value any) int {

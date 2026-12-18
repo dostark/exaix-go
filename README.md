@@ -35,7 +35,7 @@ modified at build time. Both options write to standard output and exit with stat
 - `exactl daemon stop [--config <path>] [-o <text|json>]` stops the running instance and waits for lock release.
 - `exactl portal activate|deactivate|grant issue|grant revoke|read` manages configured portals and reads one granted regular file through the running daemon. The [portal broker guide](docs/portal-broker.md) lists the commands, limits and refusal reasons.
 - `exactl config check-file <path>` checks one configuration file.
-- `exactl config get guardrail.screen_timeout_ms` prints the effective timeout.
+- `exactl config get <key>` prints the effective value of any registered setting.
 - `exactl config history guardrail.screen_timeout_ms` shows recent stored overrides.
   See [configuration tooling](docs/tooling.md#configuration-get) for flags and refusal categories.
 - `exactl factory fold <snapshot.json>` prints the run state and the open reachability keys of one exported snapshot. It reads one file, opens no journal database and writes nothing. [Tooling](docs/tooling.md#factory-snapshot-fold) lists the input shape, limits and status codes.

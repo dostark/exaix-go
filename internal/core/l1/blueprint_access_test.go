@@ -135,7 +135,7 @@ func checkStartupSourcePrecedence(t *testing.T) {
 	}
 	for _, want := range []string{"explicit", "environment", "toml", "registered"} {
 		got, resolveErr := registry.Resolve(key, sources)
-		if resolveErr != nil || got != l1.TextValue(want) {
+		if resolveErr != nil || got.Kind != l1.ConfigValueText || got.Text != want {
 			t.Fatalf("resolved value = %+v, error = %v; want %q", got, resolveErr, want)
 		}
 		switch want {

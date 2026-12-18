@@ -251,10 +251,15 @@ Both query commands read `<root>/.exa/config.db`. The workspace root comes from 
 selected startup file. The store location is fixed even when `[paths].runtime` names
 another directory.
 
-`config get` reads the last row for the registered key. An absent store, no matching row
-or an unset row gives the registered default. `config history` shows the raw rows newest
-first, including unset rows and values that fail the get command's numeric rules. It
-defaults to 50 rows and accepts a limit from 1 to 1000.
+`config get` resolves any key registered in `l1.NewAdminConfigRegistry`, which holds the
+kept `configurable()` settings. It reads the last row for the key. An absent store, no
+matching row or an unset row gives the registered default. The text output prints a number
+in decimal form, a boolean as `true` or `false`, text as written and a string list
+comma-separated. JSON carries the typed value: a number, boolean, string or string array.
+An unknown key exits 3 with `config key not found`. `config set` refuses an unregistered
+key. `config history` shows the raw rows newest first, including unset rows and values that
+fail the get command's numeric rules. It defaults to 50 rows and accepts a limit from 1 to
+1000.
 
 The commands open an existing database read-only and require the UTF-8 configuration
 schema. They check the filesystem entry types, row field types, and the 16 MiB per-query
