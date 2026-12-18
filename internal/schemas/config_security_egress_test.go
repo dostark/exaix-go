@@ -70,6 +70,111 @@ func TestDecodeSecurityEgress(t *testing.T) {
 	t.Run("field sensitivity", testSecurityEgressFieldSensitivity)
 }
 
+func assertDestinationCapAbsent(t *testing.T) {
+	t.Helper()
+	cfg, err := DecodeConfig([]byte("[system]\nroot = \".\"\n"+destinationCapBase), DefaultLimits())
+	if err != nil {
+		t.Fatalf("DecodeConfig error = %v", err)
+	}
+	if dest := cfg.Security.Egress.Destinations[0]; dest.MaxCostPerDay != nil {
+		t.Fatalf("MaxCostPerDay = %v, want nil", *dest.MaxCostPerDay)
+	}
+}
+
+func assertDestinationCapDecodes(t *testing.T, line string, want float64) {
+	t.Helper()
+	cfg, err := DecodeConfig([]byte("[system]\nroot = \".\"\n"+destinationCapBase+line), DefaultLimits())
+	if err != nil {
+		t.Fatalf("DecodeConfig error = %v", err)
+	}
+	dest := cfg.Security.Egress.Destinations[0]
+	if dest.MaxCostPerDay == nil || *dest.MaxCostPerDay != want {
+		t.Fatalf("MaxCostPerDay = %v, want %v", dest.MaxCostPerDay, want)
+	}
+}
+
+func assertDestinationCapRejects(t *testing.T, line string, wantCode IssueCode, wantMsg string) {
+	t.Helper()
+	const capPath = "security.egress.destinations[0].max_cost_per_day"
+	_, err := DecodeConfig([]byte("[system]\nroot = \".\"\n"+destinationCapBase+line), DefaultLimits())
+	if err == nil {
+		t.Fatalf("expected validation error at %s", capPath)
+	}
+	var found bool
+	for _, issue := range extractIssues(err) {
+		if issue.Path.String() == capPath && issue.Code == wantCode && issue.Message == wantMsg {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("issues = %+v, want %s %q at %s", extractIssues(err), wantCode, wantMsg, capPath)
+	}
+}
+
+const destinationCapBase = "[[security.egress.destinations]]\n" +
+	"id = \"dest-1\"\n" +
+	"origin = \"https://api.openai.com\"\n" +
+	"purposes = [\"generation\"]\n" +
+	"max_classification = \"internal\"\n"
+
+func TestDestinationMaxCostPerDayDecode(t *testing.T) {
+	t.Parallel()
+
+	t.Run("absent leaves no destination cap", func(t *testing.T) {
+		t.Parallel()
+		assertDestinationCapAbsent(t)
+	})
+	for _, tc := range []struct {
+		name string
+		line string
+		want float64
+	}{
+		{name: "fractional usd", line: "max_cost_per_day = 0.25\n", want: 0.25},
+		{name: "integer usd", line: "max_cost_per_day = 2\n", want: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assertDestinationCapDecodes(t, tc.line, tc.want)
+		})
+	}
+	for _, tc := range []struct {
+		name     string
+		line     string
+		wantCode IssueCode
+		wantMsg  string
+	}{
+		{
+			name: "zero", line: "max_cost_per_day = 0\n",
+			wantCode: IssueTooSmall, wantMsg: "must be positive",
+		},
+		{
+			name: "negative", line: "max_cost_per_day = -0.5\n",
+			wantCode: IssueTooSmall, wantMsg: "must be positive",
+		},
+		{
+			name: "nan", line: "max_cost_per_day = nan\n",
+			wantCode: IssueInvalidType, wantMsg: "expected number",
+		},
+		{
+			name: "positive infinity", line: "max_cost_per_day = inf\n",
+			wantCode: IssueInvalidType, wantMsg: "expected number",
+		},
+		{
+			name: "negative infinity", line: "max_cost_per_day = -inf\n",
+			wantCode: IssueInvalidType, wantMsg: "expected number",
+		},
+		{
+			name: "wrong type", line: "max_cost_per_day = \"0.25\"\n",
+			wantCode: IssueInvalidType, wantMsg: "expected number",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assertDestinationCapRejects(t, tc.line, tc.wantCode, tc.wantMsg)
+		})
+	}
+}
+
 func testSecurityEgressFieldSensitivity(t *testing.T) {
 	t.Parallel()
 	sample := mustSample(t, `{

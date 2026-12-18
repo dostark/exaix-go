@@ -215,6 +215,10 @@ func cloneProviderConfigSnapshot(cfg schemas.Config) schemas.Config {
 	dests := make([]schemas.EgressDestination, len(cfg.Security.Egress.Destinations))
 	for i, dest := range cfg.Security.Egress.Destinations {
 		dest.Purposes = slices.Clone(dest.Purposes)
+		if dest.MaxCostPerDay != nil {
+			maxCost := *dest.MaxCostPerDay
+			dest.MaxCostPerDay = &maxCost
+		}
 		dests[i] = dest
 	}
 	cfg.Security.Egress.Destinations = dests
@@ -367,7 +371,10 @@ func mapRoundBuildError(err error) leaf.ProviderReason {
 func (b *providerBroker) dispatchAdmittedRound(
 	ctx context.Context, call AdmittedRound, completion AdmittedCompletion, plan ordinalOnePlan,
 ) (l0.ProviderRoundResponse, error) {
-	target := admissionTarget{provider: plan.route.ProviderID, model: plan.route.Model, profile: plan.route.Profile}
+	target := admissionTarget{
+		provider: plan.route.ProviderID, model: plan.route.Model, profile: plan.route.Profile,
+		destinationID: plan.permit.DestinationID(),
+	}
 	if err := b.checkCallLimit(ctx, completion, target); err != nil {
 		return l0.ProviderRoundResponse{}, err
 	}
@@ -530,7 +537,10 @@ func (b *providerBroker) Complete(
 func (b *providerBroker) dispatchAdmittedCall(
 	ctx context.Context, call AdmittedCompletion, plan ordinalOnePlan,
 ) (attempt.ProviderCompletion, error) {
-	target := admissionTarget{provider: plan.route.ProviderID, model: plan.route.Model, profile: plan.route.Profile}
+	target := admissionTarget{
+		provider: plan.route.ProviderID, model: plan.route.Model, profile: plan.route.Profile,
+		destinationID: plan.permit.DestinationID(),
+	}
 	if err := b.checkCallLimit(ctx, call, target); err != nil {
 		return attempt.ProviderCompletion{}, err
 	}

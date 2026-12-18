@@ -401,6 +401,17 @@ func validateConfigRefinements(cfg Config, explicitModels map[string]NamedModelC
 			Message: fmt.Sprintf("default_model %q not found in models or fallback_chains", cfg.Agents.DefaultModel),
 		})
 	}
+	if cfg.RateLimiting.maxCostPerDayNonFinite {
+		issue := Issue{
+			Path:    base.Append(KeySeg(keyRateLimiting)).Append(KeySeg(keyMaxCostPerDay)),
+			Code:    IssueInvalidType,
+			Message: msgExpectedNumber,
+		}
+		if paidConfigProfile(cfg) {
+			issue.Code, issue.Message = IssueCustom, "paid_cap_required"
+		}
+		issues = append(issues, issue)
+	}
 	for chainName, chain := range cfg.ProviderStrategy.FallbackChains {
 		for idx, target := range chain {
 			if !slices.Contains(available, target) {

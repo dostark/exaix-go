@@ -1,6 +1,7 @@
 package l0
 
 import (
+	"slices"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -99,11 +100,32 @@ const (
 	SettlementUnknown  = "unknown"
 )
 
-// DailyUsage holds the known spend and unsettled paid calls of one local day.
-type DailyUsage struct {
+// DestinationUsage holds the paid ledger totals of one destination or unattributed rows.
+type DestinationUsage struct {
 	ChargedNUSD  int64
 	UnknownCalls int64
 	Unresolved   []string
+}
+
+// DailyUsage holds the known spend and unsettled paid calls of one local day.
+type DailyUsage struct {
+	ChargedNUSD   int64
+	UnknownCalls  int64
+	Unresolved    []string
+	ByDestination map[string]DestinationUsage
+	Unattributed  DestinationUsage
+}
+
+// ForDestination returns one destination's usage plus historical unattributed charges conservatively.
+func (d DailyUsage) ForDestination(destinationID string) DailyUsage {
+	dest := d.ByDestination[destinationID]
+	unresolved := slices.Concat(dest.Unresolved, d.Unattributed.Unresolved)
+	slices.Sort(unresolved)
+	return DailyUsage{
+		ChargedNUSD:  dest.ChargedNUSD + d.Unattributed.ChargedNUSD,
+		UnknownCalls: dest.UnknownCalls + d.Unattributed.UnknownCalls,
+		Unresolved:   unresolved,
+	}
 }
 
 // DecidePaidBudget checks a finite cap using integer nano-USD and each open reservation once.

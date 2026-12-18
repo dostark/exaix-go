@@ -178,6 +178,9 @@ func validProviderConfig(
 				AllowInsecureLoopback: schemas.Set(true),
 			},
 		},
+		RateLimiting: schemas.RateLimitingConfig{
+			MaxCallsPerMinute: 60, MaxTokensPerHour: 100000, MaxCostPerDay: 10, CostPer1kTokens: 0.002,
+		},
 		Security: schemas.SecurityConfig{
 			Egress: schemas.SecurityEgressConfig{
 				MaxPayloadBytes: schemas.DefaultEgressMaxPayloadBytes,
@@ -191,6 +194,10 @@ func validProviderConfig(
 		},
 	}
 	logger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	var usage daemon.UsageReader
+	if reader, ok := journal.(daemon.UsageReader); ok {
+		usage = reader
+	}
 	return daemon.ProviderConfig{
 		Config:           cfg,
 		ConfigGeneration: "cfg-gen-1",
@@ -205,6 +212,7 @@ func validProviderConfig(
 			return fmt.Sprintf("row-%d", nextID), nil
 		},
 		Logger: logger,
+		Usage:  usage,
 	}
 }
 

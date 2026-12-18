@@ -24,11 +24,12 @@ type UsageReader interface {
 }
 
 type callSettledPayload struct {
-	CallID     string `json:"call_id"`
-	BudgetDay  string `json:"budget_day"`
-	Outcome    string `json:"outcome"`
-	CostNUSD   *int64 `json:"cost_nusd,omitempty"`
-	CostStatus string `json:"cost_status,omitempty"`
+	CallID        string `json:"call_id"`
+	BudgetDay     string `json:"budget_day"`
+	DestinationID string `json:"destination_id,omitempty"`
+	Outcome       string `json:"outcome"`
+	CostNUSD      *int64 `json:"cost_nusd,omitempty"`
+	CostStatus    string `json:"cost_status,omitempty"`
 }
 
 // localDay returns the local date of now and the bounds of that day as UTC instants.
@@ -71,7 +72,8 @@ func (b *providerBroker) withSettlement(
 		return inputs, nil
 	}
 	payload := callSettledPayload{
-		CallID: reservation.id, BudgetDay: reservation.day.date, Outcome: outcome, CostNUSD: cost,
+		CallID: reservation.id, BudgetDay: reservation.day.date,
+		DestinationID: reservation.destinationID, Outcome: outcome, CostNUSD: cost,
 	}
 	if cost == nil {
 		payload.CostStatus = costStatusUnknown

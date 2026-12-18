@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -27,6 +28,7 @@ import (
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
+	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform/credential"
 	"github.com/dostark/exaix-go/internal/platform/egress"
 	"github.com/dostark/exaix-go/internal/platform/journalstore"
@@ -199,17 +201,20 @@ func unsetSelectionEnv(t *testing.T) {
 	}
 }
 
+type pricedCallCase struct {
+	name, providerLine, modelLine, envModel, requested, returned string
+	wantCost                                                     *float64
+	wantReason                                                   leaf.ProviderReason
+	zeroUsage                                                    bool
+}
+
 func TestPricedCallJournalsCost(t *testing.T) {
 	const (
 		flash              = "deepseek-flash"
 		pro                = "deepseek-v4-pro"
 		compatibleProvider = "provider = \"openai-chat\"\n"
 	)
-	for _, tc := range []struct {
-		name, providerLine, modelLine, envModel, requested, returned string
-		wantCost                                                     *float64
-		zeroUsage                                                    bool
-	}{
+	for _, tc := range []pricedCallCase{
 		{
 			name: "default flash", providerLine: compatibleProvider, requested: flash, returned: flash,
 			wantCost: new(pricingDeepSeekFlash),
@@ -234,44 +239,57 @@ func TestPricedCallJournalsCost(t *testing.T) {
 		},
 		{
 			name: "unknown snapshot", providerLine: compatibleProvider, requested: flash,
-			returned: "deepseek-flash-2026-12",
+			returned: "deepseek-flash-2026-12", wantReason: leaf.ProviderPricingUnavailable,
 		},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			unsetSelectionEnv(t)
-			t.Setenv(credential.EnvDeepSeekAPIKey, pricingTestSecret)
-			if tc.envModel != "" {
-				t.Setenv(l0.EnvLLMProvider, "openai-chat")
-				t.Setenv(l0.EnvLLMModel, tc.envModel)
-			}
-			reply := pricingCompletionJSON(tc.returned, 1000, 500, 400)
-			if tc.zeroUsage {
-				reply = pricingCompletionJSON(tc.returned, 0, 0, 0)
-			}
-			ps := startDeepSeekPricingTLS(t, reply)
-			config := deepSeekRealConfig(tc.providerLine, tc.modelLine)
-			if tc.wantCost == nil {
-				config += "\n[rate_limiting]\nenabled = false\n"
-			}
-			rows := runPricedProviderCompletion(t, config, ps.senderOpts)
-			if got := ps.lastReqModel.Load(); got != tc.requested {
-				t.Fatalf("sent model = %v, want %s", got, tc.requested)
-			}
-			assertJournaledCostRows(t, rows, tc.wantCost)
-		})
+		t.Run(tc.name, func(t *testing.T) { runPricedCallCase(t, tc) })
 	}
 	t.Run("local-test route journals unknown cost", func(t *testing.T) {
 		unsetSelectionEnv(t)
 		t.Setenv(credential.EnvCompatTestAPIKey, pricingTestSecret)
 		ps := startLocalPricingHTTP(t, "compat-fixture-v1")
-		rows := runPricedProviderCompletion(t, localRealConfig(ps.origin), egress.SenderOptions{})
+		rows, completeErr := runPricedProviderCompletion(t, localRealConfig(ps.origin), egress.SenderOptions{})
+		if completeErr != nil {
+			t.Fatalf("local-test Complete error = %v", completeErr)
+		}
 		assertJournaledCostRows(t, rows, nil)
 	})
 }
 
+func runPricedCallCase(t *testing.T, tc pricedCallCase) {
+	t.Helper()
+	unsetSelectionEnv(t)
+	t.Setenv(credential.EnvDeepSeekAPIKey, pricingTestSecret)
+	if tc.envModel != "" {
+		t.Setenv(l0.EnvLLMProvider, "openai-chat")
+		t.Setenv(l0.EnvLLMModel, tc.envModel)
+	}
+	reply := pricingCompletionJSON(tc.returned, 1000, 500, 400)
+	if tc.zeroUsage {
+		reply = pricingCompletionJSON(tc.returned, 0, 0, 0)
+	}
+	ps := startDeepSeekPricingTLS(t, reply)
+	config := deepSeekRealConfig(tc.providerLine, tc.modelLine)
+	if tc.wantCost == nil {
+		config += "\n[rate_limiting]\nenabled = false\n"
+	}
+	rows, completeErr := runPricedProviderCompletion(t, config, ps.senderOpts)
+	var gotReason leaf.ProviderReason
+	if providerErr, ok := errors.AsType[*attempt.ProviderError](completeErr); ok {
+		gotReason = providerErr.Reason()
+	}
+	if gotReason != tc.wantReason || (tc.wantReason == "" && completeErr != nil) {
+		t.Fatalf("Complete error = %v, want reason %q", completeErr, tc.wantReason)
+	}
+	if got := ps.lastReqModel.Load(); got != tc.requested {
+		t.Fatalf("sent model = %v, want %s", got, tc.requested)
+	}
+	assertJournaledCostRows(t, rows, tc.wantCost)
+}
+
 func runPricedProviderCompletion(
 	t *testing.T, rawConfig string, senderOpts egress.SenderOptions,
-) []journalstore.ActivityRow {
+) ([]journalstore.ActivityRow, error) {
 	t.Helper()
 	decoded, err := schemas.DecodeConfig([]byte(rawConfig), schemas.DefaultLimits())
 	if err != nil {
@@ -301,12 +319,15 @@ func runPricedProviderCompletion(
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := provider.broker.Complete(t.Context(), daemon.AdmittedCompletion{
+	res, completeErr := provider.broker.Complete(t.Context(), daemon.AdmittedCompletion{
 		AttemptID: "attempt-pricing", TraceID: traceID,
 		Mode: attempt.WorkerModeSandboxed, Prompt: pricingPromptText,
 	})
-	if err != nil || res.Content != "priced ok" {
-		t.Fatalf("Complete = (%+v, %v), want priced ok", res, err)
+	if completeErr == nil && res.Content != "priced ok" {
+		t.Fatalf("Complete = %+v, want priced ok", res)
+	}
+	if completeErr != nil && res.Content != "" {
+		t.Fatalf("Complete error = %v with non-empty completion %+v", completeErr, res)
 	}
 	queryStore, err := journalstore.OpenQuery(t.Context(), journalPath, journalstore.QueryOptions{})
 	if err != nil {
@@ -318,7 +339,7 @@ func runPricedProviderCompletion(
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
-	return rows
+	return rows, completeErr
 }
 
 func assertJournaledCostRows(t *testing.T, rows []journalstore.ActivityRow, wantCost *float64) {

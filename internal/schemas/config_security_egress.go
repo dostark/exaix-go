@@ -44,6 +44,7 @@ type EgressDestination struct {
 	Origin            string
 	Purposes          []leaf.EgressPurpose
 	MaxClassification leaf.DataClassification
+	MaxCostPerDay     *float64
 }
 
 func defaultSecurityConfig() SecurityConfig {
@@ -136,7 +137,7 @@ func decodeEgressDestinations(val Value, base Path, issues []Issue) ([]EgressDes
 }
 
 func decodeEgressDestinationValue(val Value, base Path) (EgressDestination, error) {
-	known := []string{keyID2, keyOrigin, keyPurposes, keyMaxClassification}
+	known := []string{keyID2, keyOrigin, keyPurposes, keyMaxClassification, keyMaxCostPerDay}
 	kept, issues := decodeObjectKeys(val, known, UnknownKeysStrict, base)
 	if val.Kind != KindMap {
 		return EgressDestination{}, &ValidationError{Issues: issues}
@@ -148,6 +149,13 @@ func decodeEgressDestinationValue(val Value, base Path) (EgressDestination, erro
 	out.MaxClassification, issues = requireEnum(
 		kept, keyMaxClassification, leaf.ParseDataClassification, base, issues,
 	)
+	if rawCost, ok := kept[keyMaxCostPerDay]; ok {
+		cost, costIssues := parseFloatBounded(rawCost, base.Append(KeySeg(keyMaxCostPerDay)), floatBounds{gtZero: true})
+		issues = append(issues, costIssues...)
+		if len(costIssues) == 0 {
+			out.MaxCostPerDay = &cost
+		}
+	}
 	if len(issues) > 0 {
 		return EgressDestination{}, &ValidationError{Issues: issues}
 	}

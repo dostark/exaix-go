@@ -143,21 +143,24 @@ func TestDailyCapSurvivesRestart(t *testing.T) {
 	}
 }
 
-// TestRateLimitingDisabledKeepsLedger checks that disabled limits admit paid calls and still journal the ledger.
+// TestRateLimitingDisabledKeepsLedger checks that disabled windows still journal the paid ledger and paid cap.
 func TestRateLimitingDisabledKeepsLedger(t *testing.T) {
 	unsetSelectionEnv(t)
 	journal := newBudgetJournal(t)
 	server := deepSeekBudgetServer(t, budgetNearCap)
 	disabled := deepSeekBudgetConfig("[rate_limiting]\nenabled = false\nmax_cost_per_day = 0.5\n")
-	for run := range 2 {
-		if err := journal.run(disabled, server); err != nil {
-			t.Fatalf("run %d: %v", run+1, err)
-		}
+	if err := journal.run(disabled, server); err != nil {
+		t.Fatalf("first run: %v", err)
+	}
+	err := journal.run(disabled, server)
+	if budgetReason(err) != leaf.ProviderBudgetExceeded || server.hits.Load() != 1 {
+		t.Fatalf("second run = %v after %d sends, want budget_exceeded while rate limiting is disabled",
+			err, server.hits.Load())
 	}
 	usage := journal.usage()
-	if server.hits.Load() != 2 || usage.ChargedNUSD != 2*budgetNearCapNUSD || usage.UnknownCalls != 0 ||
+	if usage.ChargedNUSD != budgetNearCapNUSD || usage.UnknownCalls != 0 ||
 		len(usage.Unresolved) != 0 {
-		t.Fatalf("sends = %d, usage = %+v, want two charged $0.9984 calls", server.hits.Load(), usage)
+		t.Fatalf("usage = %+v, want one charged $0.9984 call", usage)
 	}
 }
 

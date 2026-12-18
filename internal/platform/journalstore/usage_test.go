@@ -3,6 +3,7 @@ package journalstore
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
+	"github.com/dostark/exaix-go/internal/leaf"
 )
 
 // usageDay is 2026-03-29 in Europe/Berlin, a 23-hour day. Clocks move from 02:00 to 03:00.
@@ -21,19 +23,19 @@ type usageRows struct {
 	inputs []l1.JournalInput
 }
 
-func localDayBounds(t *testing.T, day string) (from, to time.Time) {
+func localDayBounds(t *testing.T) (from, to time.Time) {
 	t.Helper()
 	zone, err := time.LoadLocation("Europe/Berlin")
 	if err != nil {
 		t.Fatal(err)
 	}
-	start, err := time.ParseInLocation(time.DateOnly, day, zone)
+	start, err := time.ParseInLocation(time.DateOnly, usageDay, zone)
 	if err != nil {
 		t.Fatal(err)
 	}
 	end := time.Date(start.Year(), start.Month(), start.Day()+1, 0, 0, 0, 0, zone)
 	if hours := end.Sub(start).Hours(); hours != 23 {
-		t.Fatalf("%s lasts %v hours, want the 23-hour change day", day, hours)
+		t.Fatalf("%s lasts %v hours, want the 23-hour change day", usageDay, hours)
 	}
 	return start.UTC(), end.UTC()
 }
@@ -52,10 +54,20 @@ func (r *usageRows) add(action string, at time.Time, payload map[string]any) {
 // reserve adds an ordinal-1 paid permit with its reservation fields.
 func (r *usageRows) reserve(id, profile, day string, at time.Time) {
 	r.t.Helper()
-	r.add(daemon.EventEgressAllowed, at, map[string]any{
+	r.reserveDestination(id, profile, day, "", at)
+}
+
+// reserveDestination adds an ordinal-1 paid permit with an optional destination attribution.
+func (r *usageRows) reserveDestination(id, profile, day, destinationID string, at time.Time) {
+	r.t.Helper()
+	payload := map[string]any{
 		"ordinal": 1, "call_id": id, "billing": l0.PaidBilling, "profile": profile,
 		"estimate_nusd": 1000, "budget_day": day, "outcome": "allowed",
-	})
+	}
+	if destinationID != "" {
+		payload["destination_id"] = destinationID
+	}
+	r.add(daemon.EventEgressAllowed, at, payload)
 }
 
 func (r *usageRows) settle(id, day, outcome string, cost any, at time.Time) {
@@ -82,7 +94,7 @@ func (r *usageRows) usage(day string, from, to time.Time) l0.DailyUsage {
 
 // TestDailyUsageSumsLocalDay checks the day attribution of paid reservations and their charged settlements.
 func TestDailyUsageSumsLocalDay(t *testing.T) {
-	from, to := localDayBounds(t, usageDay)
+	from, to := localDayBounds(t)
 	rows := &usageRows{t: t}
 	rows.reserve("deepseek-call", "deepseek", usageDay, from.Add(time.Hour))
 	rows.settle("deepseek-call", usageDay, l0.SettlementCharged, 300_000_000, from.Add(2*time.Hour))
@@ -120,7 +132,7 @@ func TestDailyUsageSumsLocalDay(t *testing.T) {
 // TestDailyUsageCountsUnknownAndUnresolved checks unknown settlements, unsettled reservations
 // and permits without billing.
 func TestDailyUsageCountsUnknownAndUnresolved(t *testing.T) {
-	from, to := localDayBounds(t, usageDay)
+	from, to := localDayBounds(t)
 	rows := &usageRows{t: t}
 	rows.reserve("unknown-call", "deepseek", usageDay, from.Add(time.Hour))
 	rows.settle("unknown-call", usageDay, l0.SettlementUnknown, nil, from.Add(2*time.Hour))
@@ -140,5 +152,124 @@ func TestDailyUsageCountsUnknownAndUnresolved(t *testing.T) {
 	wantUnresolved := []string{"unsettled-a", "unsettled-b"}
 	if got.ChargedNUSD != 42 || got.UnknownCalls != 2 || !slices.Equal(got.Unresolved, wantUnresolved) {
 		t.Fatalf("DailyUsage = %+v, want 42 nUSD charged, 2 unknown and unsettled-a, unsettled-b unresolved", got)
+	}
+}
+
+// TestDailyUsageFoldsPerDestination checks the per-destination and unattributed paid totals.
+func TestDailyUsageFoldsPerDestination(t *testing.T) {
+	from, to := localDayBounds(t)
+	rows := &usageRows{t: t}
+	rows.reserveDestination("deepseek-charged", "deepseek", usageDay, "deepseek", from.Add(time.Hour))
+	rows.settle("deepseek-charged", usageDay, l0.SettlementCharged, 100, from.Add(2*time.Hour))
+	rows.reserveDestination("deepseek-unknown", "deepseek", usageDay, "deepseek", from.Add(3*time.Hour))
+	rows.settle("deepseek-unknown", usageDay, l0.SettlementCharged, nil, from.Add(4*time.Hour))
+	rows.reserveDestination("deepseek-released", "deepseek", usageDay, "deepseek", from.Add(5*time.Hour))
+	rows.settle("deepseek-released", usageDay, l0.SettlementReleased, 0, from.Add(6*time.Hour))
+	rows.reserveDestination("openai-unknown", "openai", usageDay, "openai", from.Add(7*time.Hour))
+	rows.settle("openai-unknown", usageDay, l0.SettlementUnknown, nil, from.Add(8*time.Hour))
+	rows.reserveDestination("openai-unsettled", "openai", usageDay, "openai", from.Add(9*time.Hour))
+	rows.reserveDestination("unattributed", "deepseek", usageDay, "", from.Add(10*time.Hour))
+	rows.settle("unattributed", usageDay, l0.SettlementCharged, 40, from.Add(11*time.Hour))
+
+	got := rows.usage(usageDay, from, to)
+	assertDailyUsageByDestination(t, got)
+}
+
+func assertDailyUsageByDestination(t *testing.T, got l0.DailyUsage) {
+	t.Helper()
+	assertDestinationTotals(t, got)
+	assertDestinationOverrides(t, got)
+}
+
+func assertDestinationTotals(t *testing.T, got l0.DailyUsage) {
+	t.Helper()
+	if got.ChargedNUSD != 140 || got.UnknownCalls != 2 || !slices.Equal(got.Unresolved, []string{"openai-unsettled"}) {
+		t.Fatalf("DailyUsage = %+v, want 140 charged, 2 unknown and openai-unsettled unresolved", got)
+	}
+	deepseek := got.ByDestination["deepseek"]
+	if deepseek.ChargedNUSD != 100 || deepseek.UnknownCalls != 1 || len(deepseek.Unresolved) != 0 {
+		t.Fatalf("deepseek usage = %+v, want charged 100 and one unknown", deepseek)
+	}
+	openai := got.ByDestination["openai"]
+	if openai.ChargedNUSD != 0 || openai.UnknownCalls != 1 ||
+		!slices.Equal(openai.Unresolved, []string{"openai-unsettled"}) {
+		t.Fatalf("openai usage = %+v, want one unknown and openai-unsettled unresolved", openai)
+	}
+	if got.Unattributed.ChargedNUSD != 40 || got.Unattributed.UnknownCalls != 0 ||
+		len(got.Unattributed.Unresolved) != 0 {
+		t.Fatalf("unattributed usage = %+v, want charged 40", got.Unattributed)
+	}
+}
+
+func assertDestinationOverrides(t *testing.T, got l0.DailyUsage) {
+	t.Helper()
+	if dest := got.ForDestination("deepseek"); dest.ChargedNUSD != 140 || dest.UnknownCalls != 1 ||
+		len(dest.Unresolved) != 0 {
+		t.Fatalf("ForDestination(deepseek) = %+v, want destination plus unattributed", dest)
+	}
+	if dest := got.ForDestination("openai"); dest.ChargedNUSD != 40 || dest.UnknownCalls != 1 ||
+		!slices.Equal(dest.Unresolved, []string{"openai-unsettled"}) {
+		t.Fatalf("ForDestination(openai) = %+v, want destination plus unattributed", dest)
+	}
+}
+
+// TestHistoricalPaidRowsStillCount checks historical unattributed charges remain in the workspace total and count
+// conservatively for each destination cap across a store restart.
+func TestHistoricalPaidRowsStillCount(t *testing.T) {
+	from, to := localDayBounds(t)
+	path := filepath.Join(t.TempDir(), "journal.db")
+	store, err := Open(path, Options{JournalMode: leaf.SqliteJournalWAL, Create: true})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if err = store.EnsureSchema(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	rows := &usageRows{t: t}
+	rows.reserveDestination("historical-a", "deepseek", usageDay, "", from.Add(time.Hour))
+	rows.settle("historical-a", usageDay, l0.SettlementCharged, 70, from.Add(2*time.Hour))
+	rows.reserveDestination("historical-b", "openai", usageDay, "", from.Add(3*time.Hour))
+	rows.settle("historical-b", usageDay, l0.SettlementCharged, 15, from.Add(4*time.Hour))
+	rows.reserveDestination("current-deepseek", "deepseek", usageDay, "deepseek", from.Add(5*time.Hour))
+	rows.settle("current-deepseek", usageDay, l0.SettlementCharged, 30, from.Add(6*time.Hour))
+	if _, err = store.AppendInputs(t.Context(), rows.inputs); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.DailyUsage(t.Context(), usageDay, from, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertHistoricalUsage(t, got)
+	if err = store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(path, Options{JournalMode: leaf.SqliteJournalWAL})
+	if err != nil {
+		t.Fatalf("reopen journal: %v", err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	after, err := reopened.DailyUsage(t.Context(), usageDay, from, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertHistoricalUsage(t, after)
+}
+
+func assertHistoricalUsage(t *testing.T, got l0.DailyUsage) {
+	t.Helper()
+	if got.ChargedNUSD != 115 || got.UnknownCalls != 0 || len(got.Unresolved) != 0 {
+		t.Fatalf("DailyUsage = %+v, want 115 charged across historical and current rows", got)
+	}
+	if got.ByDestination["deepseek"].ChargedNUSD != 30 {
+		t.Fatalf("deepseek usage = %+v, want 30", got.ByDestination["deepseek"])
+	}
+	if got.Unattributed.ChargedNUSD != 85 {
+		t.Fatalf("unattributed usage = %+v, want 85", got.Unattributed)
+	}
+	if dest := got.ForDestination("deepseek"); dest.ChargedNUSD != 115 {
+		t.Fatalf("ForDestination(deepseek) = %+v, want conservative 115", dest)
+	}
+	if dest := got.ForDestination("openai"); dest.ChargedNUSD != 85 {
+		t.Fatalf("ForDestination(openai) = %+v, want historical 85", dest)
 	}
 }

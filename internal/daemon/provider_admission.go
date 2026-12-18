@@ -25,10 +25,11 @@ const (
 )
 
 type providerAdmission struct {
-	mu      sync.Mutex
-	limits  l0.RateLimits
-	windows l0.RateWindows
-	day     *providerDay
+	mu              sync.Mutex
+	limits          l0.RateLimits
+	windows         l0.RateWindows
+	day             *providerDay
+	destinationCaps map[string]float64
 }
 
 // providerDay holds this run's open paid reservations of one local day. The journal holds the settled ones.
@@ -38,9 +39,10 @@ type providerDay struct {
 }
 
 type admissionTarget struct {
-	provider string
-	model    string
-	profile  schemas.CompatibleChatProfile
+	provider      string
+	model         string
+	profile       schemas.CompatibleChatProfile
+	destinationID string
 }
 
 func (t admissionTarget) paid() bool {
@@ -48,18 +50,20 @@ func (t admissionTarget) paid() bool {
 }
 
 type providerReservation struct {
-	owner    *providerAdmission
-	estimate l0.Admission
-	day      *providerDay
-	id       string
-	capped   bool
+	owner         *providerAdmission
+	estimate      l0.Admission
+	day           *providerDay
+	id            string
+	capped        bool
+	destinationID string
 }
 
 type admissionRefusalPayload struct {
-	AttemptID string              `json:"attempt_id"`
-	Provider  string              `json:"provider"`
-	Model     string              `json:"model"`
-	Reason    leaf.ProviderReason `json:"reason"`
+	AttemptID     string              `json:"attempt_id"`
+	Provider      string              `json:"provider"`
+	Model         string              `json:"model"`
+	DestinationID string              `json:"destination_id,omitempty"`
+	Reason        leaf.ProviderReason `json:"reason"`
 }
 
 func newProviderAdmission(cfg ProviderConfig) *providerAdmission {
@@ -67,7 +71,12 @@ func newProviderAdmission(cfg ProviderConfig) *providerAdmission {
 	state := &providerAdmission{limits: l0.RateLimits{
 		Enabled: limits.Enabled, CallsPerMinute: limits.MaxCallsPerMinute,
 		TokensPerHour: limits.MaxTokensPerHour, CostPerDay: limits.MaxCostPerDay,
-	}}
+	}, destinationCaps: map[string]float64{}}
+	for _, destination := range cfg.Config.Security.Egress.Destinations {
+		if destination.MaxCostPerDay != nil {
+			state.destinationCaps[destination.ID] = *destination.MaxCostPerDay
+		}
+	}
 	if limits.Enabled {
 		state.windows = l0.NewRateWindows(cfg.Clock())
 	}
@@ -119,7 +128,7 @@ func (b *providerBroker) reserveAdmission(
 	}
 	reservation := &providerReservation{owner: a, estimate: estimate}
 	if target.paid() {
-		if reason := a.checkPaid(ctx, now, reservation, priced, b.cfg.Usage); reason != "" {
+		if reason := a.checkPaid(ctx, now, reservation, priced, target, b.cfg.Usage); reason != "" {
 			return nil, reason
 		}
 	}
@@ -136,19 +145,20 @@ func (b *providerBroker) reserveAdmission(
 // checkPaid applies the shared paid cap to the journaled ledger of the day and this run's open reservations.
 // A failed or missing ledger read refuses the call before any permit.
 func (a *providerAdmission) checkPaid(
-	ctx context.Context, now time.Time, reservation *providerReservation, priced bool, ledger UsageReader,
+	ctx context.Context, now time.Time, reservation *providerReservation, priced bool,
+	target admissionTarget, ledger UsageReader,
 ) leaf.ProviderReason {
 	date, from, to := localDay(now)
 	if a.day == nil || date > a.day.date {
 		a.day = &providerDay{date: date, open: make(map[string]int64)}
 	}
 	reservation.day = a.day
-	reservation.capped = a.limits.Enabled && !math.IsInf(a.limits.CostPerDay, 1)
-	if !reservation.capped {
-		return ""
-	}
-	capNUSD, validCap := toNanoUSD(a.limits.CostPerDay, math.Round)
-	if !validCap || !priced || date < a.day.date {
+	reservation.destinationID = target.destinationID
+	reservation.capped = true
+	caps, valid := paidCaps(
+		a.limits.CostPerDay, a.destinationCaps, target.destinationID,
+	)
+	if !valid || !priced || date < a.day.date {
 		return leaf.ProviderPricingUnavailable
 	}
 	if ledger == nil {
@@ -158,8 +168,61 @@ func (a *providerAdmission) checkPaid(
 	if err != nil {
 		return leaf.ProviderAuditUnavailable
 	}
-	reason, _ := l0.DecidePaidBudget(capNUSD, usage, a.day.open, reservation.estimate.EstimatedNUSD)
+	if reason, _ := l0.DecidePaidBudget(
+		caps.global, usage, a.day.open, reservation.estimate.EstimatedNUSD,
+	); reason != "" {
+		return reason
+	}
+	if !caps.hasDest {
+		return ""
+	}
+	return destinationBudgetReason(
+		caps.destination, usage, a.day.open, reservation.estimate.EstimatedNUSD, target.destinationID,
+	)
+}
+
+type paidCapLimits struct {
+	global      int64
+	destination int64
+	hasDest     bool
+}
+
+func paidCaps(
+	costPerDay float64, destinationCaps map[string]float64, destinationID string,
+) (paidCapLimits, bool) {
+	global, validGlobal := validatePaidCap(costPerDay)
+	if !validGlobal {
+		return paidCapLimits{}, false
+	}
+	if destinationID == "" {
+		return paidCapLimits{global: global}, true
+	}
+	destinationCap, ok := destinationCaps[destinationID]
+	if !ok {
+		return paidCapLimits{global: global}, true
+	}
+	destination, validDestination := validatePaidCap(destinationCap)
+	if !validDestination {
+		return paidCapLimits{}, false
+	}
+	return paidCapLimits{global: global, destination: destination, hasDest: true}, true
+}
+
+func destinationBudgetReason(
+	capNUSD int64, usage l0.DailyUsage, open map[string]int64, estimate int64, destinationID string,
+) leaf.ProviderReason {
+	reason, _ := l0.DecidePaidBudget(capNUSD, usage.ForDestination(destinationID), open, estimate)
+	if reason == leaf.ProviderBudgetExceeded {
+		return leaf.ProviderDestinationBudgetExceeded
+	}
 	return reason
+}
+
+func validatePaidCap(costPerDay float64) (int64, bool) {
+	if math.IsNaN(costPerDay) || math.IsInf(costPerDay, 0) || costPerDay <= 0 {
+		return 0, false
+	}
+	return toNanoUSD(costPerDay, math.Round)
 }
 
 func (b *providerBroker) openPaidReservation(reservation *providerReservation) bool {
@@ -230,7 +293,8 @@ func (b *providerBroker) refuseAdmission(
 ) error {
 	b.logAdmission(ctx, target, estimate, admissionRefused)
 	payload := admissionRefusalPayload{
-		AttemptID: call.AttemptID, Provider: target.provider, Model: target.model, Reason: reason,
+		AttemptID: call.AttemptID, Provider: target.provider, Model: target.model,
+		DestinationID: target.destinationID, Reason: reason,
 	}
 	input, err := b.newJournalInput(call.TraceID, target.provider, EventProviderAdmissionRefused, payload)
 	if err != nil {

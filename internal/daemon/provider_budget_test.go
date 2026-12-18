@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"math"
 	"slices"
 	"sync/atomic"
@@ -29,16 +31,17 @@ const (
 
 // ledgerRow holds the reservation and settlement fields of a paid permit or a settlement row.
 type ledgerRow struct {
-	Ordinal      int     `json:"ordinal"`
-	CallID       string  `json:"call_id"`
-	Billing      string  `json:"billing"`
-	Profile      string  `json:"profile"`
-	EstimateNUSD *int64  `json:"estimate_nusd"`
-	BudgetDay    string  `json:"budget_day"`
-	Outcome      string  `json:"outcome"`
-	CostNUSD     *int64  `json:"cost_nusd"`
-	CostStatus   string  `json:"cost_status"`
-	CostUSD      float64 `json:"cost_usd"`
+	Ordinal       int     `json:"ordinal"`
+	CallID        string  `json:"call_id"`
+	Billing       string  `json:"billing"`
+	Profile       string  `json:"profile"`
+	EstimateNUSD  *int64  `json:"estimate_nusd"`
+	BudgetDay     string  `json:"budget_day"`
+	DestinationID string  `json:"destination_id"`
+	Outcome       string  `json:"outcome"`
+	CostNUSD      *int64  `json:"cost_nusd"`
+	CostStatus    string  `json:"cost_status"`
+	CostUSD       float64 `json:"cost_usd"`
 }
 
 // DailyUsage folds the recorded paid permits and settlements of day, as the journal store does.
@@ -46,6 +49,7 @@ func (j *providerTestJournal) DailyUsage(_ context.Context, day string, _, _ tim
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	var reserved []string
+	destinations := map[string]string{}
 	settled := map[string]ledgerRow{}
 	for _, rec := range j.records {
 		var row ledgerRow
@@ -54,26 +58,55 @@ func (j *providerTestJournal) DailyUsage(_ context.Context, day string, _, _ tim
 		}
 		switch rec.ActionType {
 		case daemon.EventEgressAllowed:
-			if row.Ordinal == 1 && row.Billing == l0.PaidBilling && row.BudgetDay == day && row.CallID != "" {
+			if _, seen := destinations[row.CallID]; !seen && row.Ordinal == 1 &&
+				row.Billing == l0.PaidBilling && row.BudgetDay == day && row.CallID != "" {
 				reserved = append(reserved, row.CallID)
+				destinations[row.CallID] = row.DestinationID
 			}
 		case daemon.EventProviderCallSettled:
 			settled[row.CallID] = row
 		}
 	}
 	var usage l0.DailyUsage
+	foldProviderDayUsage(&usage, reserved, destinations, settled)
+	slices.Sort(usage.Unresolved)
+	return usage, nil
+}
+
+func foldProviderDayUsage(
+	usage *l0.DailyUsage, reserved []string, destinations map[string]string, settled map[string]ledgerRow,
+) {
 	for _, id := range reserved {
 		row, ok := settled[id]
+		destination := destinations[id]
+		dest := l0.DestinationUsage{}
 		switch {
 		case !ok:
 			usage.Unresolved = append(usage.Unresolved, id)
-		case row.Outcome == l0.SettlementCharged && row.CostNUSD != nil:
+			dest.Unresolved = append(dest.Unresolved, id)
+		case row.Outcome == l0.SettlementCharged && row.CostNUSD != nil && *row.CostNUSD >= 0:
 			usage.ChargedNUSD += *row.CostNUSD
-		case row.Outcome != l0.SettlementReleased:
+			dest.ChargedNUSD += *row.CostNUSD
+		case row.Outcome == l0.SettlementReleased:
+		default:
 			usage.UnknownCalls++
+			dest.UnknownCalls++
 		}
+		if destination == "" {
+			usage.Unattributed.ChargedNUSD += dest.ChargedNUSD
+			usage.Unattributed.UnknownCalls += dest.UnknownCalls
+			usage.Unattributed.Unresolved = append(usage.Unattributed.Unresolved, dest.Unresolved...)
+			continue
+		}
+		if usage.ByDestination == nil {
+			usage.ByDestination = map[string]l0.DestinationUsage{}
+		}
+		current := usage.ByDestination[destination]
+		current.ChargedNUSD += dest.ChargedNUSD
+		current.UnknownCalls += dest.UnknownCalls
+		current.Unresolved = append(current.Unresolved, dest.Unresolved...)
+		usage.ByDestination[destination] = current
 	}
-	return usage, nil
 }
 
 // ledgerRows returns the payloads of the recorded rows with action, in journal order.
@@ -216,6 +249,7 @@ func assertSettlement(t *testing.T, tc settlementCase) {
 	permits := journal.ledgerRows(t, daemon.EventEgressAllowed)
 	settled := journal.ledgerRows(t, daemon.EventProviderCallSettled)
 	if len(permits) == 0 || len(settled) != 1 || settled[0].CallID != permits[0].CallID ||
+		settled[0].DestinationID != permits[0].DestinationID ||
 		settled[0].Outcome != tc.outcome || settled[0].BudgetDay != budgetDay {
 		t.Fatalf("permits = %+v, settlements = %+v, want one %s settlement", permits, settled, tc.outcome)
 	}
@@ -294,5 +328,103 @@ func TestUsageReadErrorRefusesBeforeSend(t *testing.T) {
 	assertAdmissionJournal(t, journal, leaf.ProviderAuditUnavailable)
 	if sender.count() != 0 || slices.Contains(journal.actions(), daemon.EventEgressAllowed) {
 		t.Fatalf("a failed usage read reached the permit or the transport: %v", journal.actions())
+	}
+}
+
+func realBudgetConfig(t *testing.T, destinationCap string) schemas.Config {
+	t.Helper()
+	raw := `[system]
+root = "."
+allow_net = ["api.deepseek.com"]
+
+[ai]
+provider = "openai-chat"
+max_tokens = 50000
+
+[ai.compatible]
+profile = "deepseek"
+
+[rate_limiting]
+enabled = false
+
+[[security.egress.destinations]]
+id = "deepseek"
+origin = "https://api.deepseek.com"
+purposes = ["generation"]
+max_classification = "internal"
+` + destinationCap
+	cfg, err := schemas.DecodeConfig([]byte(raw), schemas.DefaultLimits())
+	if err != nil {
+		t.Fatalf("DecodeConfig: %v", err)
+	}
+	return cfg
+}
+
+func realBudgetProviderConfig(
+	t *testing.T, journal *providerTestJournal, sender daemon.ProviderSender, destinationCap string,
+) daemon.ProviderConfig {
+	t.Helper()
+	id := 0
+	return daemon.ProviderConfig{
+		Config:           realBudgetConfig(t, destinationCap),
+		ConfigGeneration: "cfg-gen-1",
+		Sender:           sender,
+		Journal:          journal,
+		Clock:            func() time.Time { return time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC) },
+		NewID: func() (string, error) {
+			id++
+			return fmt.Sprintf("real-budget-call-%d", id), nil
+		},
+		Logger: slog.New(slog.DiscardHandler),
+		Usage:  journal,
+	}
+}
+
+// TestDestinationCapFromRealConfigFile checks the real config loader and paid admission path with and without
+// a destination cap while rate limiting is disabled.
+func TestDestinationCapFromRealConfigFile(t *testing.T) {
+	t.Run("configured cap refuses before send", assertRealConfigDestinationCapRefuses)
+	t.Run("omitted cap admits the paid call", assertRealConfigOmittedDestinationCapAdmits)
+}
+
+func assertRealConfigDestinationCapRefuses(t *testing.T) {
+	t.Helper()
+	journal := &providerTestJournal{}
+	sender := admissionSender("deepseek-flash")
+	cfg := realBudgetProviderConfig(t, journal, sender, "max_cost_per_day = 0.01\n")
+	if cfg.Config.RateLimiting.Enabled {
+		t.Fatal("rate_limiting.enabled = true, want false")
+	}
+	destinations := cfg.Config.Security.Egress.Destinations
+	if len(destinations) != 1 || destinations[0].MaxCostPerDay == nil ||
+		*destinations[0].MaxCostPerDay != 0.01 {
+		t.Fatalf("decoded destinations = %+v, want deepseek cap 0.01", destinations)
+	}
+	_, err := admittedProvider(t, cfg).Complete(t.Context(), sampleAdmittedCall())
+	assertProviderReason(t, err, leaf.ProviderDestinationBudgetExceeded)
+	if sender.count() != 0 {
+		t.Fatalf("destination cap refusal reached the transport %d times", sender.count())
+	}
+	if permits := journal.ledgerRows(t, daemon.EventEgressAllowed); len(permits) != 0 {
+		t.Fatalf("destination cap refusal wrote permits: %+v", permits)
+	}
+	assertAdmissionRefusal(t, journal, leaf.ProviderDestinationBudgetExceeded, "deepseek")
+}
+
+func assertRealConfigOmittedDestinationCapAdmits(t *testing.T) {
+	t.Helper()
+	journal := &providerTestJournal{}
+	sender := admissionSender("deepseek-flash")
+	cfg := realBudgetProviderConfig(t, journal, sender, "")
+	if destinations := cfg.Config.Security.Egress.Destinations; len(destinations) != 1 ||
+		destinations[0].MaxCostPerDay != nil {
+		t.Fatalf("decoded destinations = %+v, want no destination cap", destinations)
+	}
+	completion, err := admittedProvider(t, cfg).Complete(t.Context(), sampleAdmittedCall())
+	if err != nil || completion.Content != "verified completion" {
+		t.Fatalf("Complete = (%+v, %v), want an admitted paid call", completion, err)
+	}
+	if sender.count() != 1 {
+		t.Fatalf("transport sends = %d, want 1", sender.count())
 	}
 }

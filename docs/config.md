@@ -50,10 +50,15 @@ purposes = ["generation"]
 max_classification = "internal"
 ```
 
-Each entry requires all four fields. Use an origin without path, query, user information or
-fragment. HTTP origins require the literal address `127.0.0.1` and an explicit port. The
-classification order is `public`, `internal`, `confidential`, then `restricted`. Configuration
-validation rejects duplicate IDs, origins and purposes, and unknown security keys.
+Each entry requires the four core fields (`id`, `origin`, `purposes` and `max_classification`)
+and accepts an optional `max_cost_per_day` in USD. An omitted cap leaves the destination
+uncapped; a present value must be finite and greater than 0. Use an origin without path, query, user
+information or fragment. HTTP origins require the literal address `127.0.0.1` and an explicit
+port. The classification order is `public`, `internal`, `confidential`, then `restricted`.
+Configuration validation rejects duplicate IDs, origins and purposes, and unknown security keys.
+A destination `max_cost_per_day` caps that destination's local-day paid calls plus historical
+paid charges without a destination attribution. A paid call over it is refused before the
+egress permit with `destination_budget_exceeded`. It does not raise the shared daily cap.
 
 The broker also requires a matching entry in `system.allow_net`. An empty list grants no
 network access. A host without a port grants the scheme's default port. Other ports require
@@ -116,7 +121,8 @@ send uses the smallest positive timeout among `ai_retry.timeout_per_request_ms`,
 ### Completion rate limits
 
 `[rate_limiting]` applies to remote and mock completions. Set `enabled = false` to
-disable admission limits. The default is `true`.
+disable the minute and hour windows. The daily paid cap stays active for paid calls whatever
+the setting says. The default is `true`.
 
 | Setting | Default | Scope |
 | --- | --- | --- |
@@ -130,9 +136,15 @@ the configured `[ai] max_tokens` output bound. The default estimate uses 2,000 o
 The daily cap counts the paid calls in the journal for the local day, so it holds across daemon
 restarts and across a change between `deepseek` and `openai`. A paid call counts on the day of its
 admission, also when it finishes after midnight. The daemon writes the paid ledger rows even when
-limits are disabled, so a cap enabled later in the day counts the earlier spend. Mock and `local-test`
-calls have no paid exposure. The `cost_per_1k_tokens` setting is accepted for config
-compatibility and has no effect on provider admission.
+`enabled = false`, so the shared cap still applies and counts the earlier spend. An optional
+destination `max_cost_per_day` in USD adds a lower cap for that destination; see the
+[provider egress guide](provider-egress.md#refusal-reasons). Over either cap, the daemon refuses
+the call before send with `budget_exceeded` or `destination_budget_exceeded`. For a config that
+selects `deepseek` or `openai`, a non-finite `max_cost_per_day` is a configuration error
+(`paid_cap_required` at `rate_limiting.max_cost_per_day`). For other profiles, a non-finite
+value keeps the schema `invalid_type` error (`expected number`). Mock and `local-test` calls
+have no paid exposure. The `cost_per_1k_tokens` setting is accepted for config compatibility
+and has no effect on provider admission.
 
 ## Request quality gate settings
 

@@ -377,6 +377,7 @@ A refusal exits 1 and prints the reason in the result.
 | `calls_per_minute_exceeded` | The call window reached its limit. | Wait for the minute window to expire. |
 | `tokens_per_hour_exceeded` | The estimated input exceeds the remaining tokens in the hour window. | Shorten the prompt or wait for the hour window to expire. |
 | `budget_exceeded` | The estimate is larger than the day's remaining paid budget. | Reduce the output limit or wait for the next local day. |
+| `destination_budget_exceeded` | The estimate is larger than the destination's remaining local-day paid budget. | Reduce the output limit, wait for the next local day, or raise the destination `max_cost_per_day`. |
 | `pricing_unavailable` | The daemon cannot price the estimate or determine the cost of a paid call today. | Check the model and the day's provider activity. |
 | `audit_unavailable` | The journal did not acknowledge a provider row, or the daemon could not read the day's paid calls. | Run `exactl log verify` and check the disk. |
 | `scope_denied` | The worker asked outside its task, with a different prompt or call site, or a second time. | Use `--task complete` and one prompt file. |
@@ -407,9 +408,9 @@ The completed row then has a null cost column.
 
 A paid `deepseek` or `openai` call writes a paid ledger in the journal. The first
 `broker.egress.allowed` row of the call adds `call_id`, `billing` set to `paid`, `profile`,
-`estimate_nusd` (the admitted estimate in nano-USD) and `budget_day`, the local date of admission.
-A retry permit adds only the same `call_id`. The terminal batch adds one `provider.call.settled` row
-with `call_id`, `budget_day` and `outcome`:
+`estimate_nusd` (the admitted estimate in nano-USD), `budget_day`, the local date of admission,
+and `destination_id`. A retry permit adds only the same `call_id`. The terminal batch adds one
+`provider.call.settled` row with `call_id`, `budget_day`, `destination_id` and `outcome`:
 
 | Outcome | When | Cost |
 | --- | --- | --- |
@@ -419,14 +420,17 @@ with `call_id`, `budget_day` and `outcome`:
 
 Under a daily cap, the daemon reads these rows for the local day before each paid call. It admits
 the call when the charged cost, the open estimates of running calls and the new estimate fit the
-cap. An `unknown` outcome, or a paid permit without a settlement row, refuses capped paid calls with
+cap. The shared workspace cap applies across providers and restarts, also when
+`[rate_limiting] enabled = false`. An optional destination `max_cost_per_day` applies a second
+cap to that destination plus historical paid rows without a destination attribution. An
+`unknown` outcome, or a paid permit without a settlement row, refuses capped paid calls with
 `pricing_unavailable` until the next local day. A daemon that stops during a paid call leaves such
 a permit. Mock and `local-test` calls write no paid ledger.
 
 When a limit prevents dispatch, the daemon writes `provider.admission.refused` with the
-attempt, provider, model and reason. At debug level, `provider.admission` records the
-provider, estimated input tokens, estimated cost in USD and outcome. See
-[Completion rate limits](config.md#completion-rate-limits) for the settings.
+attempt, provider, model, `destination_id` when resolved and reason. At debug level,
+`provider.admission` records the provider, estimated input tokens, estimated cost in USD and
+outcome. See [Completion rate limits](config.md#completion-rate-limits) for the settings.
 
 The daemon log uses the same attempt and trace IDs in its `egress.request`, `egress.refused`,
 `credential.lookup`, `provider.call`, `provider.retry` and `broker.audit.degraded` records.

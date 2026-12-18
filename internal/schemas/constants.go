@@ -177,6 +177,7 @@ const (
 	keyBaseURL               = "base_url"
 	keyTimeoutMs             = "timeout_ms"
 	keyMaxTokens             = "max_tokens"
+	keyMaxCostPerDay         = "max_cost_per_day"
 	keyTemperature           = "temperature"
 	keyCompatible            = "compatible"
 	keyEnabled               = "enabled"

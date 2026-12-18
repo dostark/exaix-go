@@ -19,7 +19,8 @@ const (
 	// The query reads each paid reservation of a budget day and its settlement rows.
 	// The timestamp ranges use idx_activity_time.
 	dailyUsageQuery = `WITH reserved AS (
-	SELECT DISTINCT json_extract(payload, '$.call_id') AS call_id FROM activity
+	SELECT DISTINCT json_extract(payload, '$.call_id') AS call_id,
+		json_extract(payload, '$.destination_id') AS destination_id FROM activity
 	WHERE timestamp >= ? AND timestamp < ? AND action_type = ?
 		AND json_extract(payload, '$.ordinal') = 1 AND json_extract(payload, '$.billing') = ?
 		AND json_extract(payload, '$.budget_day') = ? AND json_type(payload, '$.call_id') = 'text'
@@ -28,15 +29,16 @@ const (
 		json_extract(payload, '$.cost_nusd') AS cost FROM activity
 	WHERE timestamp >= ? AND action_type = ?
 )
-SELECT reserved.call_id, settled.outcome, settled.cost FROM reserved
+SELECT reserved.call_id, reserved.destination_id, settled.outcome, settled.cost FROM reserved
 LEFT JOIN settled ON settled.call_id = reserved.call_id ORDER BY reserved.call_id`
 )
 
 // usageSettlement is the settlement state of one reserved paid call.
 type usageSettlement struct {
-	rows    int
-	outcome sql.NullString
-	cost    sql.NullInt64
+	rows        int
+	outcome     sql.NullString
+	cost        sql.NullInt64
+	destination sql.NullString
 }
 
 // DailyUsage reads the paid ledger of one budget day. The from and to instants bound the local day in UTC.
@@ -56,13 +58,16 @@ func (s *Store) DailyUsage(ctx context.Context, day string, from, to time.Time) 
 	for rows.Next() {
 		var id string
 		var row usageSettlement
-		if err = rows.Scan(&id, &row.outcome, &row.cost); err != nil {
+		if err = rows.Scan(&id, &row.destination, &row.outcome, &row.cost); err != nil {
 			return l0.DailyUsage{}, failure(ctx, err, StoreNotJournal)
 		}
 		call, seen := calls[id]
 		if !seen {
 			call = &usageSettlement{}
 			calls[id] = call
+		}
+		if row.destination.Valid && row.destination.String != "" {
+			call.destination = row.destination
 		}
 		if row.outcome.Valid {
 			call.rows++
@@ -78,17 +83,37 @@ func (s *Store) DailyUsage(ctx context.Context, day string, from, to time.Time) 
 func foldDailyUsage(calls map[string]*usageSettlement) l0.DailyUsage {
 	var usage l0.DailyUsage
 	for id, call := range calls {
+		destination := call.destination.String
+		dest := l0.DestinationUsage{}
 		switch {
 		case call.rows == 0:
 			usage.Unresolved = append(usage.Unresolved, id)
+			dest.Unresolved = append(dest.Unresolved, id)
 		case call.rows > 1:
 			usage.UnknownCalls++
+			dest.UnknownCalls++
 		case call.outcome.String == l0.SettlementReleased:
 		case call.outcome.String == l0.SettlementCharged && call.cost.Valid && call.cost.Int64 >= 0 &&
 			call.cost.Int64 <= math.MaxInt64-usage.ChargedNUSD:
 			usage.ChargedNUSD += call.cost.Int64
+			dest.ChargedNUSD += call.cost.Int64
 		default:
 			usage.UnknownCalls++
+			dest.UnknownCalls++
+		}
+		if destination == "" {
+			usage.Unattributed.ChargedNUSD += dest.ChargedNUSD
+			usage.Unattributed.UnknownCalls += dest.UnknownCalls
+			usage.Unattributed.Unresolved = append(usage.Unattributed.Unresolved, dest.Unresolved...)
+		} else {
+			if usage.ByDestination == nil {
+				usage.ByDestination = map[string]l0.DestinationUsage{}
+			}
+			current := usage.ByDestination[destination]
+			current.ChargedNUSD += dest.ChargedNUSD
+			current.UnknownCalls += dest.UnknownCalls
+			current.Unresolved = append(current.Unresolved, dest.Unresolved...)
+			usage.ByDestination[destination] = current
 		}
 	}
 	slices.Sort(usage.Unresolved)
