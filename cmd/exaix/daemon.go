@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -101,12 +102,24 @@ func runDaemon(args []string, _, stderr io.Writer) int {
 		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, "plan_image_invalid")
 		return writeLine(stderr, daemonErrorPrefix+"plan_image_invalid", exitFailure)
 	}
-	return runDaemonOwned(root, instanceID, startup, configPath, logger, stderr)
+	return runDaemonOwned(root, instanceID, startup, configPath, logger, stderr, defaultDaemonStartupSeam())
+}
+
+type daemonStartupSeam struct {
+	portalJournal func(*journalstore.Store, daemonJournalLayer) broker.Journal
+}
+
+func defaultDaemonStartupSeam() daemonStartupSeam {
+	return daemonStartupSeam{
+		portalJournal: func(_ *journalstore.Store, layer daemonJournalLayer) broker.Journal {
+			return layer.portal
+		},
+	}
 }
 
 func runDaemonOwned(
 	root, instanceID string, startup l1.StartupConfig, configPath string,
-	logger *slog.Logger, stderr io.Writer,
+	logger *slog.Logger, stderr io.Writer, seam daemonStartupSeam,
 ) int {
 	rtDir, err := daemonhost.OpenRuntimeDir(root, startup.Config.Paths.Runtime)
 	if err != nil {
@@ -141,7 +154,7 @@ func runDaemonOwned(
 	defer func() { _ = store.Close() }()
 
 	layer := openDaemonJournalLayer(root, ownerUID, store, logger)
-	portal, err := openDaemonPortal(startup, instanceID, layer.portal, logger, time.Now)
+	portal, err := openDaemonPortal(startup, instanceID, seam.portalJournal(store, layer), logger, time.Now)
 	if err != nil {
 		return failDaemonStart(stderr, logger, instanceID, err.Error())
 	}

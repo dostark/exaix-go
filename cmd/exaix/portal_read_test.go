@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"os/exec"
@@ -25,6 +26,7 @@ import (
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/platform/journalstore"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
@@ -1090,7 +1092,10 @@ type failingChainJournal struct {
 	err error
 }
 
-func (j failingChainJournal) ChainRows(context.Context) ([]l1.JournalChainRow, error) {
+func (j failingChainJournal) ChainRows(ctx context.Context) ([]l1.JournalChainRow, error) {
+	if _, err := j.Store.ChainRows(ctx); err != nil {
+		return nil, err
+	}
 	return nil, j.err
 }
 
@@ -1108,29 +1113,40 @@ func TestGrantAlertRebuildFailureRefusesStartup(t *testing.T) {
 
 func assertGrantAlertChainFailure(t *testing.T) {
 	t.Helper()
-	chainStore, err := journalstore.Open(filepath.Join(t.TempDir(), "chain.db"), journalstore.Options{Create: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = chainStore.EnsureSchema(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	chainPortal, err := openDaemonPortal(
-		l1.StartupConfig{}, "instance", failingChainJournal{Store: chainStore, err: errors.New("chain failed")},
-		nil, time.Now,
+	root := shortTempDir(t)
+	cfgPath := writeDaemonConfig(t, root, "[system]\nroot = \".\"\n")
+	var stderr bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&stderr, nil))
+	startup, configDir, configPath, err := loadDaemonStartupConfigPaths(
+		t.Context(), cfgPath, "chain-error", logger,
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = rebuildGrantAlerts(t.Context(), chainPortal); err == nil ||
-		!strings.Contains(err.Error(), "chain failed") {
-		t.Fatalf("rebuildGrantAlerts error = %v, want chain failure", err)
-	}
-	if err = chainPortal.Close(); err != nil {
+	resolvedRoot, err := platform.ResolveWorkspaceRoot(configDir, startup.Config.System.Root)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err = chainStore.Close(); err != nil {
-		t.Fatal(err)
+	seam := daemonStartupSeam{
+		portalJournal: func(store *journalstore.Store, _ daemonJournalLayer) broker.Journal {
+			return failingChainJournal{Store: store, err: errors.New("chain failed")}
+		},
+	}
+	code := runDaemonOwned(resolvedRoot, "instance", startup, configPath, logger, &stderr, seam)
+	if code != exitFailure {
+		t.Fatalf("daemon code = %d, want exit %d; stderr=%s", code, exitFailure, stderr.String())
+	}
+	output := stderr.String()
+	if !strings.Contains(output, `"msg":"daemon.failed"`) ||
+		!strings.Contains(output, `"reason":"journal_open_failed"`) ||
+		!strings.Contains(output, daemonErrorPrefix+"journal_open_failed") {
+		t.Fatalf("daemon stderr = %s, want daemon.failed with journal_open_failed", output)
+	}
+	sock := filepath.Join(resolvedRoot, ".exa", "daemon.sock")
+	dialer := net.Dialer{Timeout: 200 * time.Millisecond}
+	if conn, dialErr := dialer.DialContext(t.Context(), "unix", sock); dialErr == nil {
+		_ = conn.Close()
+		t.Fatal("failed daemon served a control connection")
 	}
 }
 
