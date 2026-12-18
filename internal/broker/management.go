@@ -3,8 +3,11 @@ package broker
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"maps"
 	"math"
+	"strings"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -221,6 +224,8 @@ type grantAlertAckPayload struct {
 	CoveredHead string `json:"covered_head,omitempty"`
 }
 
+var errInvalidGrantAlertAck = errors.New("invalid grant alert acknowledgement")
+
 // GrantAlerts reports the count of unacknowledged grant issues.
 func (b *Broker) GrantAlerts() int {
 	b.mu.RLock()
@@ -236,38 +241,93 @@ func (b *Broker) RebuildGrantAlerts(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	b.grantAlerts, b.grantAlertHead = replayGrantAlerts(rows)
+	count, head, err := replayGrantAlerts(rows)
+	if err != nil {
+		return err
+	}
+	b.grantAlerts, b.grantAlertHead = count, head
 	return nil
 }
 
-func replayGrantAlerts(rows []l1.JournalChainRow) (count int, head string) {
-	lastAck := -1
-	covered := ""
-	for i, row := range rows {
+func decodeGrantAlertAck(raw string) (grantAlertAckPayload, error) {
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	var payload grantAlertAckPayload
+	if err := decoder.Decode(&payload); err != nil {
+		return grantAlertAckPayload{}, errInvalidGrantAlertAck
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return grantAlertAckPayload{}, errInvalidGrantAlertAck
+	}
+	return payload, nil
+}
+
+func replayGrantAlerts(rows []l1.JournalChainRow) (count int, head string, err error) {
+	start := 0
+	haveAck := false
+	coveredHead := ""
+	for index, row := range rows {
 		if row.ActionType != EventGrantAlertAcknowledged {
 			continue
 		}
-		var payload grantAlertAckPayload
-		if json.Unmarshal([]byte(row.Payload), &payload) != nil {
+		payload, err := decodeGrantAlertAck(row.Payload)
+		if err != nil {
+			return 0, "", err
+		}
+		next, err := resolveGrantAlertAck(rows[:index], payload, index)
+		if err != nil {
+			return 0, "", err
+		}
+		start, haveAck, coveredHead = next, true, payload.CoveredHead
+	}
+	count, head = countGrantAlerts(rows[start:])
+	if haveAck && count == 0 {
+		head = coveredHead
+	}
+	return count, head, nil
+}
+
+func resolveGrantAlertAck(
+	earlier []l1.JournalChainRow, payload grantAlertAckPayload, ackIndex int,
+) (int, error) {
+	if payload.Count < 0 || payload.Actor == "" {
+		return 0, errInvalidGrantAlertAck
+	}
+	if payload.CoveredHead == "" {
+		if payload.Count != 0 || hasGrantRow(earlier) {
+			return 0, errInvalidGrantAlertAck
+		}
+		return ackIndex + 1, nil
+	}
+	if _, err := leaf.ParseDigest(payload.CoveredHead); err != nil {
+		return 0, errInvalidGrantAlertAck
+	}
+	for index, row := range earlier {
+		if row.RowHash != nil && *row.RowHash == payload.CoveredHead {
+			return index + 1, nil
+		}
+	}
+	return 0, errInvalidGrantAlertAck
+}
+
+func hasGrantRow(rows []l1.JournalChainRow) bool {
+	for _, row := range rows {
+		if row.ActionType == EventGrantIssued {
+			return true
+		}
+	}
+	return false
+}
+
+func countGrantAlerts(rows []l1.JournalChainRow) (count int, head string) {
+	for _, row := range rows {
+		if row.ActionType != EventGrantIssued {
 			continue
 		}
-		lastAck = i
-		covered = payload.CoveredHead
-	}
-	start := 0
-	if lastAck >= 0 {
-		start = lastAck + 1
-	}
-	for i := start; i < len(rows); i++ {
-		if rows[i].ActionType == EventGrantIssued {
-			count++
-			if rows[i].RowHash != nil {
-				head = *rows[i].RowHash
-			}
+		count++
+		if row.RowHash != nil {
+			head = *row.RowHash
 		}
-	}
-	if lastAck >= 0 && count == 0 {
-		head = covered
 	}
 	return count, head
 }

@@ -992,6 +992,7 @@ func TestGrantAlertsRebuiltFromJournal(t *testing.T) {
 	d := startPortalDaemon(t)
 	defer func() { d.stop() }()
 	assertPortalGrantAlerts(t, d, 0)
+	assertZeroCountGrantAck(t, d)
 	mustPortalResult(t, d.run(t, "activate", portalReadAlias, "-o", "json"))
 	first := mustPortalResult(t, d.run(t, "grant", "issue", portalReadAlias, "-o", "json"))
 	second := mustPortalResult(t, d.run(t, "grant", "issue", portalReadAlias, "-o", "json"))
@@ -1012,6 +1013,22 @@ func TestGrantAlertsRebuiltFromJournal(t *testing.T) {
 	}
 	assertPortalGrantAlerts(t, d, 0)
 	d = restartPortalDaemon(t, d)
+	assertPortalGrantAlerts(t, d, 0)
+}
+
+func assertZeroCountGrantAck(t *testing.T, d livePortalDaemon) {
+	t.Helper()
+	zeroAck := d.run(t, "grant", "ack")
+	if zeroAck.code != wantOK || zeroAck.stderr != "" || zeroAck.stdout != "Grant alerts acknowledged\n" {
+		t.Fatalf("zero-count grant ack = %+v", zeroAck)
+	}
+	zeroPayload := lastPortalAckRow(t, d.journal)
+	if zeroPayload["count"] != float64(0) || zeroPayload["actor"] != fmt.Sprintf("uid:%d", os.Geteuid()) {
+		t.Fatalf("zero-count ack payload = %v, want count 0 and actor uid:%d", zeroPayload, os.Geteuid())
+	}
+	if _, present := zeroPayload["covered_head"]; present {
+		t.Fatalf("zero-count ack payload = %v, want no covered_head before any grant", zeroPayload)
+	}
 	assertPortalGrantAlerts(t, d, 0)
 }
 
