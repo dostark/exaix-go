@@ -708,15 +708,25 @@ func TestVerifyRejectsOversizedCheckpointPin(t *testing.T) {
 	assertInvalidPinVerifyFails(t, binary, path, rows, oversized)
 }
 
+type checkpointPinPathCase struct {
+	name, path string
+}
+
+func nonRegularCheckpointPinCases(t *testing.T) []checkpointPinPathCase {
+	t.Helper()
+	cases := make([]checkpointPinPathCase, 0, 3)
+	cases = append(cases,
+		checkpointPinPathCase{"directory", t.TempDir()},
+		checkpointPinPathCase{"device", os.DevNull},
+	)
+	return append(cases, extraNonRegularCheckpointPinCases(t)...)
+}
+
 func TestVerifyRejectsNonRegularCheckpointPin(t *testing.T) {
 	t.Parallel()
 	binary := buildBinary(t)
 	path, rows := signedVerifyJournal(t)
-	cases := []struct{ name, path string }{
-		{"directory", t.TempDir()},
-		{"device", os.DevNull},
-	}
-	for _, tc := range cases {
+	for _, tc := range nonRegularCheckpointPinCases(t) {
 		got := runExactl(t, binary, "log", "verify", "--db", path, "--checkpoint", tc.path)
 		wantOut := "OK: false\nRows checked: " + strconv.Itoa(rows) +
 			"\nUnverifiable prefix: 0\nFirst broken row: -\ncheckpoints: 1\npin: none\n"

@@ -69,6 +69,12 @@ type logVerifyOptions struct {
 // It exits 0 for an intact chain and checkpoints, 6 for a broken chain or checkpoint failure,
 // 1 for a store failure and 2 for a usage error.
 func runLogVerify(args []string, stdout, stderr io.Writer) int {
+	return runLogVerifyWithReader(args, stdout, stderr, checkpointPinReader{})
+}
+
+func runLogVerifyWithReader(
+	args []string, stdout, stderr io.Writer, reader checkpointPinReader,
+) int {
 	opts, ok := parseLogVerifyOptions(args)
 	if !ok {
 		return writeLine(stderr, logVerifyUsageText, exitUsage)
@@ -86,7 +92,7 @@ func runLogVerify(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return writeStoreFailure(stderr, err)
 	}
-	evaluation := evaluateLogJournal(rows, opts.checkpoint)
+	evaluation := evaluateLogJournal(rows, opts.checkpoint, reader)
 	if !writeVerifyReport(stdout, evaluation.result, evaluation.checkpoints, evaluation.pinMode) {
 		return exitFailure
 	}
@@ -112,14 +118,16 @@ type logVerifyEvaluation struct {
 	failureRow    string
 }
 
-func evaluateLogJournal(rows []l1.JournalChainRow, checkpointPath string) logVerifyEvaluation {
+func evaluateLogJournal(
+	rows []l1.JournalChainRow, checkpointPath string, reader checkpointPinReader,
+) logVerifyEvaluation {
 	evaluation := logVerifyEvaluation{
 		result: l1.VerifyJournalChain(rows), checkpoints: countCheckpointRows(rows), pinMode: checkpointPinNone,
 	}
 	if !evaluation.result.OK {
 		return evaluation
 	}
-	verifyLogCheckpointsAndPin(&evaluation, rows, checkpointPath)
+	verifyLogCheckpointsAndPin(&evaluation, rows, checkpointPath, reader)
 	if evaluation.failureReason != "" {
 		evaluation.result.OK = false
 	}
@@ -128,12 +136,13 @@ func evaluateLogJournal(rows []l1.JournalChainRow, checkpointPath string) logVer
 
 func verifyLogCheckpointsAndPin(
 	evaluation *logVerifyEvaluation, rows []l1.JournalChainRow, checkpointPath string,
+	reader checkpointPinReader,
 ) {
 	evaluation.failureReason, evaluation.failureRow = verifyJournalCheckpoints(rows)
 	if evaluation.failureReason != "" || checkpointPath == "" {
 		return
 	}
-	reason, row := verifyCheckpointPin(rows, checkpointPath)
+	reason, row := verifyCheckpointPin(rows, checkpointPath, reader)
 	if reason == "" {
 		evaluation.pinMode = checkpointPinVerified
 		return
@@ -252,8 +261,10 @@ func checkpointCoversEarlierRow(earlier []l1.JournalChainRow, checkpoint l0.Chec
 	return false
 }
 
-func verifyCheckpointPin(rows []l1.JournalChainRow, pinPath string) (reason, rowID string) {
-	pin, err := readCheckpointPin(pinPath)
+func verifyCheckpointPin(
+	rows []l1.JournalChainRow, pinPath string, reader checkpointPinReader,
+) (reason, rowID string) {
+	pin, err := reader.read(pinPath)
 	if err != nil {
 		return checkpointPinMismatch, ""
 	}
