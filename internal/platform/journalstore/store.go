@@ -34,7 +34,7 @@ const (
 	sqliteIOError    = 10
 	sqliteCantOpen   = 14
 	sqlitePrimary    = 0xff
-	chainQuery       = "SELECT id, trace_id, actor, action_type, CAST(timestamp AS TEXT), payload, " +
+	chainQuery       = "SELECT rowid, id, trace_id, actor, action_type, CAST(timestamp AS TEXT), payload, " +
 		"prev_hash, row_hash FROM activity ORDER BY rowid"
 )
 
@@ -184,14 +184,15 @@ func (s *Store) ChainRows(ctx context.Context) ([]l1.JournalChainRow, error) {
 	defer func() { _ = rows.Close() }()
 	chain := make([]l1.JournalChainRow, 0)
 	for rows.Next() {
+		var sequence int64
 		var trace, actor, action, payload string
 		// A legacy row may hold a NULL id or timestamp. Both read as empty text, as the pinned join does.
 		var id, timestamp, prev, rowHash sql.NullString
-		if err = rows.Scan(&id, &trace, &actor, &action, &timestamp, &payload, &prev, &rowHash); err != nil {
+		if err = rows.Scan(&sequence, &id, &trace, &actor, &action, &timestamp, &payload, &prev, &rowHash); err != nil {
 			return nil, failure(ctx, err, StoreNotJournal)
 		}
 		chain = append(chain, l1.JournalChainRow{
-			ID: id.String, TraceID: trace, Actor: actor, ActionType: action,
+			Sequence: sequence, ID: id.String, TraceID: trace, Actor: actor, ActionType: action,
 			Timestamp: timestamp.String, Payload: payload,
 			PrevHash: nullableText(prev), RowHash: nullableText(rowHash), IDMissing: !id.Valid,
 		})

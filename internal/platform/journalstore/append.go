@@ -45,6 +45,7 @@ func (s *Store) AppendInputs(ctx context.Context, inputs []l1.JournalInput) (l1.
 	}
 	ack := l1.JournalAck{Rows: len(inputs)}
 	for index, input := range inputs {
+		ack.LastRowID = input.ID
 		record, encodeErr := l1.EncodeJournalRecord(input, head)
 		if encodeErr != nil {
 			s.records.refused(causeInvalidRecord, input.TraceID)
@@ -106,7 +107,10 @@ func (s *Store) Append(
 		s.records.rolledBack(causeCommitFailed, record.TraceID, 1)
 		return l1.AuditReceipt{}, failure(ctx, err, StoreWriteFailed)
 	}
-	ack := l1.JournalAck{Rows: 1, FirstSequence: sequence, LastSequence: sequence, HeadHash: linked.RowHash}
+	ack := l1.JournalAck{
+		Rows: 1, FirstSequence: sequence, LastSequence: sequence, LastRowID: linked.ID,
+		HeadHash: linked.RowHash,
+	}
 	s.records.appended(ack, record.TraceID)
 	return l1.AuditReceipt{
 		RecordID: record.ID, PrevHash: head, Digest: linked.RowHash,

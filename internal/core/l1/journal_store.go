@@ -14,7 +14,17 @@ type JournalAck struct {
 	Rows          int
 	FirstSequence int64
 	LastSequence  int64
-	HeadHash      string
+	// LastRowID is the UUID of the last committed row. It is empty when Rows is zero and is
+	// distinct from the SQLite sequence numbers in FirstSequence and LastSequence.
+	LastRowID string
+	HeadHash  string
+}
+
+// CheckpointSigner signs canonical journal checkpoint messages with one Ed25519 key.
+type CheckpointSigner interface {
+	KeyID() string
+	PublicKey() []byte
+	Sign(message []byte) ([]byte, error)
 }
 
 // JournalReader returns stored rows in rowid order.

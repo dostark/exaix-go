@@ -140,7 +140,8 @@ func runDaemonOwned(
 	}
 	defer func() { _ = store.Close() }()
 
-	portal, err := openDaemonPortal(startup, instanceID, store, logger, time.Now)
+	layer := openDaemonJournalLayer(root, ownerUID, store, logger)
+	portal, err := openDaemonPortal(startup, instanceID, layer.portal, logger, time.Now)
 	if err != nil {
 		return failDaemonStart(stderr, logger, instanceID, err.Error())
 	}
@@ -150,9 +151,9 @@ func runDaemonOwned(
 		return failDaemonStart(stderr, logger, instanceID, daemonJournalReason(err))
 	}
 
-	configSource := openReloadablePlanningConfig(startup, configPath, store, logger)
+	configSource := openReloadablePlanningConfig(startup, configPath, layer.service, logger)
 	provider, err := openDaemonProviderWithSource(
-		startup, root, ownerUID, store, logger, time.Now, configSource, egress.SenderOptions{},
+		startup, root, ownerUID, layer.provider, logger, time.Now, configSource, egress.SenderOptions{},
 	)
 	if err != nil {
 		return failDaemonStart(stderr, logger, instanceID, err.Error())
@@ -165,23 +166,23 @@ func runDaemonOwned(
 	defer func() { _ = requests.Close() }()
 	defer func() { _ = watcher.Close() }()
 
-	planning, err := openDaemonPlanning(root, startup, provider.selection, configSource, store, provider.broker,
-		portal, ownerUID, logger)
+	planning, err := openDaemonPlanning(root, startup, provider.selection, configSource, layer.planning,
+		provider.broker, portal, ownerUID, logger)
 	if err != nil {
 		return failDaemonStart(stderr, logger, instanceID, err.Error())
 	}
 	defer planning.close()
 
-	sigCtx, cleanupSignals := notifyDaemonSignals()
-	defer cleanupSignals()
-	cleanupReload := startConfigReloadSignals(sigCtx, configSource, logger)
-	defer cleanupReload()
+	sigCtx, cleanupDaemon := daemonSignalContext(configSource, logger)
+	defer cleanupDaemon()
 
 	return runDaemonLoop(sigCtx, daemon.Startup{
 		InstanceID:         instanceID,
 		ConfigGeneration:   startup.Generation,
 		ConfigSource:       startup.Source,
-		Journal:            store,
+		Journal:            layer.service,
+		StopDrain:          layer.stopDrain,
+		JournalSigning:     layer.signing,
 		Control:            endpoint,
 		Portal:             portal,
 		RequestSubmit:      planning.submitter,
@@ -209,6 +210,19 @@ func runDaemonOwned(
 func failDaemonStart(stderr io.Writer, logger *slog.Logger, instanceID, reason string) int {
 	logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, reason)
 	return writeLine(stderr, daemonErrorPrefix+reason, exitFailure)
+}
+
+func daemonSignalContext(
+	configSource *daemon.ReloadablePlanningConfig, logger *slog.Logger,
+) (signalCtx context.Context, cleanup func()) {
+	var cleanupSignals func()
+	signalCtx, cleanupSignals = notifyDaemonSignals()
+	cleanupReload := startConfigReloadSignals(signalCtx, configSource, logger)
+	cleanup = func() {
+		cleanupReload()
+		cleanupSignals()
+	}
+	return signalCtx, cleanup
 }
 
 func replayPortalGrantAlerts(store *journalstore.Store, portal *daemonPortalAdapter) error {
@@ -353,7 +367,6 @@ func openDaemonWatcher(
 	return watcher, requests, relative, nil
 }
 
-//nolint:unparam // The six existing callers pass nil; the shared contract keeps the logger parameter.
 func loadDaemonStartupConfig(
 	ctx context.Context, explicit, traceID string, logger *slog.Logger,
 ) (l1.StartupConfig, string, error) {

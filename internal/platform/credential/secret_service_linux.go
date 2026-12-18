@@ -3,6 +3,7 @@
 package credential
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net"
@@ -59,14 +60,16 @@ type keychainSource struct {
 	timeout time.Duration
 }
 
+var _ KeychainSource = keychainSource{}
+
 // NewKeychainSource builds a bounded Linux Secret Service reader over a boot session-bus snapshot.
-func NewKeychainSource(boot platform.BootEnvironment, uid uint32) Source {
+func NewKeychainSource(boot platform.BootEnvironment, uid uint32) KeychainSource {
 	return newKeychainSourceWithTimeout(boot, uid, DefaultCredentialLookupTimeout)
 }
 
 func newKeychainSourceWithTimeout(
 	boot platform.BootEnvironment, uid uint32, timeout time.Duration,
-) Source {
+) KeychainSource {
 	if timeout <= 0 {
 		timeout = DefaultCredentialLookupTimeout
 	}
@@ -118,6 +121,61 @@ func (s keychainSource) fetchSecret(
 	return readItemSecret(ctx, busConn, itemPath)
 }
 
+// LookupAttributes reads the journal signing item selected by the exact attributes.
+// It trims CR/LF around the returned value before validation and keeps named Lookup unchanged.
+func (s keychainSource) LookupAttributes(ctx context.Context, query AttributeQuery) (LookupResult, error) {
+	res := LookupResult{Source: SourceKeychain}
+	if err := ctx.Err(); err != nil {
+		return res, err
+	}
+	if !validAttributeQuery(query) {
+		return res, ErrUnavailable
+	}
+	socketPath, ok := parseUnixSessionBusPath(s.boot)
+	if !ok {
+		return res, ErrUnavailable
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, s.timeout)
+	defer cancel()
+
+	secret, err := s.fetchAttributeSecret(lookupCtx, socketPath, query)
+	if err != nil {
+		if ctx.Err() != nil {
+			return res, ctx.Err()
+		}
+		if errors.Is(err, ErrNotFound) {
+			return res, ErrNotFound
+		}
+		return res, ErrUnavailable
+	}
+	res.Secret = secret
+	return res, nil
+}
+
+func (s keychainSource) fetchAttributeSecret(
+	ctx context.Context, socketPath string, query AttributeQuery,
+) (Secret, error) {
+	busConn, err := s.openPrivateConn(ctx, socketPath)
+	if err != nil {
+		return Secret{}, ErrUnavailable
+	}
+	defer func() { _ = busConn.Close() }()
+
+	itemPath, err := findUnlockedItem(ctx, busConn, attributeMap(query))
+	if err != nil {
+		return Secret{}, err
+	}
+	return readItemSecretTrimmed(ctx, busConn, itemPath)
+}
+
+func attributeMap(query AttributeQuery) map[string]string {
+	return map[string]string{
+		JournalSigningAttributeApplication: query.Application,
+		JournalSigningAttributePurpose:     query.Purpose,
+		JournalSigningAttributeWorkspace:   query.Workspace,
+	}
+}
+
 func (s keychainSource) openPrivateConn(ctx context.Context, socketPath string) (*dbus.Conn, error) {
 	deadline, hasDeadline := ctx.Deadline()
 	var dialer net.Dialer
@@ -155,6 +213,16 @@ func (s keychainSource) openPrivateConn(ctx context.Context, socketPath string) 
 func findUnlockedDefaultItem(
 	ctx context.Context, busConn *dbus.Conn, name string,
 ) (dbus.ObjectPath, error) {
+	attrs := map[string]string{
+		secretAttrService:  KeychainServiceName,
+		secretAttrUsername: name,
+	}
+	return findUnlockedItem(ctx, busConn, attrs)
+}
+
+func findUnlockedItem(
+	ctx context.Context, busConn *dbus.Conn, attrs map[string]string,
+) (dbus.ObjectPath, error) {
 	serviceObj := busConn.Object(secretServiceBusName, secretServiceObjectPath)
 	var collectionPath dbus.ObjectPath
 	if err := serviceObj.CallWithContext(
@@ -166,10 +234,6 @@ func findUnlockedDefaultItem(
 		return "", ErrUnavailable
 	}
 	collObj := busConn.Object(secretServiceBusName, collectionPath)
-	attrs := map[string]string{
-		secretAttrService:  KeychainServiceName,
-		secretAttrUsername: name,
-	}
 	var items []dbus.ObjectPath
 	if err := collObj.CallWithContext(
 		ctx, secretSearchItemsMethod, 0, attrs,
@@ -208,6 +272,18 @@ func readLockedProperty(
 func readItemSecret(
 	ctx context.Context, busConn *dbus.Conn, itemPath dbus.ObjectPath,
 ) (Secret, error) {
+	return readItemSecretFrom(ctx, busConn, itemPath, false)
+}
+
+func readItemSecretTrimmed(
+	ctx context.Context, busConn *dbus.Conn, itemPath dbus.ObjectPath,
+) (Secret, error) {
+	return readItemSecretFrom(ctx, busConn, itemPath, true)
+}
+
+func readItemSecretFrom(
+	ctx context.Context, busConn *dbus.Conn, itemPath dbus.ObjectPath, trimNewlines bool,
+) (Secret, error) {
 	serviceObj := busConn.Object(secretServiceBusName, secretServiceObjectPath)
 	var sessionOut dbus.Variant
 	var sessionPath dbus.ObjectPath
@@ -235,7 +311,11 @@ func readItemSecret(
 	if !ok || entry.Session != sessionPath {
 		return Secret{}, ErrUnavailable
 	}
-	return NewSecretBytes(entry.Value)
+	value := entry.Value
+	if trimNewlines {
+		value = bytes.Trim(value, "\r\n")
+	}
+	return NewSecretBytes(value)
 }
 
 func clearSecretMap(secrets map[dbus.ObjectPath]dbusSecretValue) {

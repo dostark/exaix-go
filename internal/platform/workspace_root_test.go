@@ -1,6 +1,8 @@
 package platform
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -63,6 +65,44 @@ func checkWorkspaceRootInvalid(t *testing.T, base string) {
 				t.Fatalf("ResolveWorkspaceRoot(%q) = %v; want %v", tc.root, err, tc.want)
 			}
 		})
+	}
+}
+
+func TestWorkspaceRootDigest(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "work")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	canonical, err := ResolveWorkspaceRoot(base, "work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := WorkspaceRootDigest(canonical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte(canonical))
+	if string(digest) != hex.EncodeToString(sum[:]) {
+		t.Fatalf("WorkspaceRootDigest(%q) = %q, want %q", canonical, digest, hex.EncodeToString(sum[:]))
+	}
+	alias := filepath.Join(base, "alias")
+	if err = os.Symlink(root, alias); err == nil {
+		viaAlias, resolveErr := ResolveWorkspaceRoot(base, "alias")
+		if resolveErr != nil {
+			t.Fatal(resolveErr)
+		}
+		aliasDigest, digestErr := WorkspaceRootDigest(viaAlias)
+		if digestErr != nil || aliasDigest != digest {
+			t.Fatalf("alias digest = %q, %v, want %q", aliasDigest, digestErr, digest)
+		}
+	} else if runtime.GOOS != "windows" {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{"", "relative/work", "."} {
+		if _, digestErr := WorkspaceRootDigest(invalid); !errors.Is(digestErr, ErrWorkspaceRootInvalid) {
+			t.Fatalf("WorkspaceRootDigest(%q) error = %v, want ErrWorkspaceRootInvalid", invalid, digestErr)
+		}
 	}
 }
 

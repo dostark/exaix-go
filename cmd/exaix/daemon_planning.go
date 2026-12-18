@@ -132,13 +132,22 @@ func (p daemonPortalTools) ExecuteReadTools(
 	})
 }
 
+// daemonPlanningJournal is the journal contract consumed by the admission controller and continuation.
+type daemonPlanningJournal interface {
+	daemon.Journal
+	daemon.RunJournal
+	daemon.TokenSummaryReader
+	daemon.PortalBindingReader
+	PortalSubmission(ctx context.Context, trace string) (journalstore.PortalSubmission, bool, error)
+}
+
 // openDaemonPlanning wires the admission controller and the planning continuation.
 // It returns no controller when the planning image is absent or no trusted worker backend exists.
 //
 //nolint:revive // The explicit dependencies keep the daemon wiring readable.
 func openDaemonPlanning(
 	root string, startup l1.StartupConfig, selection l0.ProviderSelection,
-	configSource daemon.PlanningConfigSource, store *journalstore.Store, provider daemon.ProviderBroker,
+	configSource daemon.PlanningConfigSource, journal daemonPlanningJournal, provider daemon.ProviderBroker,
 	portal *daemonPortalAdapter, ownerUID uint32, logger *slog.Logger,
 ) (daemonPlanning, error) {
 	e := daemonPlanning{close: func() {}}
@@ -147,7 +156,7 @@ func openDaemonPlanning(
 		return daemonPlanning{close: func() {}}, err
 	}
 	e.requests = requests
-	submitter := newDaemonRequestSubmitter(requests.requestsRoot, portal, store, ownerUID, logger)
+	submitter := newDaemonRequestSubmitter(requests.requestsRoot, portal, journal, ownerUID, logger)
 	e.submitter = submitter
 	attempts := openDaemonAttempts(root, startup, logger)
 	e.attempts = attempts
@@ -157,7 +166,7 @@ func openDaemonPlanning(
 	}
 	_, promptTokenizer := planningPromptSettings(startup.Config)
 	coordinator, err := daemon.NewAttemptCoordinator(daemon.Startup{
-		Journal: store, Provider: provider, PortalTools: daemonPortalTools{broker: portal.broker, uid: ownerUID},
+		Journal: journal, Provider: provider, PortalTools: daemonPortalTools{broker: portal.broker, uid: ownerUID},
 		PlanningConfig: configSource, Tokenizer: promptTokenizer, BindingChecker: submitter,
 		ProviderSelection: selection, Clock: time.Now, NewID: newUUIDv4, Attempts: attempts, Logger: logger,
 	})
@@ -191,14 +200,14 @@ func openDaemonPlanning(
 		return l1.NewRunDirectory(string(runID), runRoot)
 	}
 	continuationCfg := planningConfig(startup, selection, configSource, os.LookupEnv)
-	continuationCfg.Journal, continuationCfg.Provider = store, provider
+	continuationCfg.Journal, continuationCfg.Provider = journal, provider
 	continuationCfg.Runs = runs
 	continuationCfg.Blueprints = agents
 	continuationCfg.Skills = daemonPlanSkills{source: skills}
 	continuationCfg.Attempts = planAttempts
-	continuationCfg.Tokens = store
+	continuationCfg.Tokens = journal
 	continuationCfg.Views = requests
-	continuationCfg.Bindings = store
+	continuationCfg.Bindings = journal
 	continuationCfg.BindingChecker = submitter
 	continuationCfg.PortalContext = daemonPortalContext{broker: portal.broker, uid: ownerUID}
 	continuationCfg.Logger = logger
@@ -211,7 +220,7 @@ func openDaemonPlanning(
 		return daemonPlanning{close: func() {}}, err
 	}
 	controller, err := daemon.NewRunController(daemon.RunControllerConfig{
-		Files: requests, Journal: store, Runs: runs, Continue: continuation,
+		Files: requests, Journal: journal, Runs: runs, Continue: continuation,
 		Gate:     daemon.NewIntakeGate(startup.Config.QualityGate, provider),
 		Replacer: requests, OwnerUID: ownerUID,
 		TenantID: attemptSourceTenant, PrincipalID: leaf.SubjectID(planningPrincipalID),

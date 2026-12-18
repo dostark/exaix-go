@@ -38,9 +38,14 @@ type requestGrantIssuer interface {
 	RevokeGrant(ctx context.Context, uid uint32, grantID leaf.GrantID) broker.Reply
 }
 
+type requestSubmitJournal interface {
+	PortalSubmission(ctx context.Context, trace string) (journalstore.PortalSubmission, bool, error)
+	l1.JournalAppender
+}
+
 type daemonRequestSubmitter struct {
 	broker      requestGrantIssuer
-	journal     *journalstore.Store
+	journal     requestSubmitJournal
 	requestsDir *os.Root
 	uid         uint32
 	clock       func() time.Time
@@ -52,7 +57,7 @@ type daemonRequestSubmitter struct {
 
 func newDaemonRequestSubmitter(
 	requestsDir *os.Root, portal *daemonPortalAdapter,
-	journal *journalstore.Store, ownerUID uint32, logger *slog.Logger,
+	journal requestSubmitJournal, ownerUID uint32, logger *slog.Logger,
 ) *daemonRequestSubmitter {
 	return &daemonRequestSubmitter{
 		broker: portal.broker, journal: journal, requestsDir: requestsDir, uid: ownerUID,

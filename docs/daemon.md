@@ -23,7 +23,16 @@ record reporting its capability posture:
 - `grant_alerts`: number of unacknowledged portal grant issues. It is rebuilt from the
   journal on startup, so it survives a restart until the owner runs `exactl portal grant ack`.
 - `journal_signing`: `enabled` when signed journal checkpoints are installed, or `unavailable`
-  when no signing key is available.
+  when no signing key is available. With a key, the daemon signs a `journal.checkpoint` row
+  after every 256 acknowledged non-checkpoint rows and writes one final checkpoint at a clean
+  stop when rows follow the last checkpoint. The signing key is a 32-byte Ed25519 seed stored
+  in the Secret Service default collection with the exact attributes `application=exaix`,
+  `purpose=journal-signing` and `workspace=<digest>`, where `<digest>` is the lowercase
+  SHA-256 of the canonical workspace root. [The journal guide](tooling.md#journal-checkpoints-and-signing)
+  documents the `exactl log key init` setup command. Without the key the daemon logs
+  `daemon.checkpoint.unavailable`, reports `journal_signing=unavailable` in `status` and
+  writes no checkpoint. A checkpoint sign or append failure logs `daemon.checkpoint.failed`,
+  never fails the original append, and retries with the next acknowledged rows.
 - `request_planning`: `factory_slice` when a digest-pinned `[planning] image` and a worker backend are
   configured, or `unavailable` otherwise. See [request planning](request-planning.md).
 - `network_ingress`: `disabled`
@@ -156,6 +165,7 @@ The [portal broker guide](portal-broker.md) describes the broker rows.
 | `daemon.start_failed` | A start fails after `daemon.starting` | `instance_id`, `config_generation`, `reason` |
 | `daemon.stopping` | The daemon begins to stop | `instance_id`, `config_generation`, `reason`; an operator stop adds `op` and `authn_method` |
 | `daemon.stopped` | The watcher and the control channel ended | `instance_id`, `config_generation`, `reason` |
+| `journal.checkpoint` | After every 256 acknowledged non-checkpoint rows and at a clean stop when rows follow the last checkpoint | `seq`, `covered_row_id`, `covered_head`, `key_id`, `public_key`, `signature`; the row joins the hash chain and uses actor `system` and target `exaix` |
 
 The stop reasons are `signal`, `operator`, `watch_failed`, `journal_failed` and
 `control_failed`. `journal_failed` means that an append failed; `watch_failed` means that the

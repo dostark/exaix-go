@@ -29,6 +29,7 @@ type writeTx struct {
 	rows    int
 	first   int64
 	last    int64
+	lastID  string
 	traceID string
 	run     leaf.RunID
 }
@@ -73,7 +74,8 @@ func (s *Store) WithWriteTx(ctx context.Context, fn func(l1.JournalTx) error) (l
 		return l1.JournalAck{}, failure(ctx, err, StoreWriteFailed)
 	}
 	ack := l1.JournalAck{
-		Rows: view.rows, FirstSequence: view.first, LastSequence: view.last, HeadHash: view.head,
+		Rows: view.rows, FirstSequence: view.first, LastSequence: view.last,
+		LastRowID: view.lastID, HeadHash: view.head,
 	}
 	if view.rows > 0 {
 		s.records.appended(ack, view.traceID)
@@ -258,6 +260,7 @@ func (v *writeTx) insert(record l1.JournalActivity, traceID string) error {
 		v.first = sequence
 	}
 	v.last = sequence
+	v.lastID = record.ID
 	v.rows++
 	v.head = record.RowHash
 	v.traceID = traceID

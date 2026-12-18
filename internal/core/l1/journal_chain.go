@@ -8,6 +8,7 @@ const JournalChainGenesis = ""
 
 // JournalChainRow is one stored activity row projected for chain verification, in rowid order.
 type JournalChainRow struct {
+	Sequence   int64   `json:"-"`
 	ID         string  `json:"id"`
 	TraceID    string  `json:"trace_id"`
 	Actor      string  `json:"actor"`

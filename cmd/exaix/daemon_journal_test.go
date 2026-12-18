@@ -6,11 +6,15 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/dostark/exaix-go/internal/daemon"
+	"github.com/dostark/exaix-go/internal/platform/credential"
 )
 
 type daemonActivityRow struct {
@@ -338,4 +342,51 @@ func TestDaemonReportsProfileCapabilities(t *testing.T) {
 			t.Fatalf("capabilities[%q]=%v, want %q", k, caps[k], want)
 		}
 	}
+}
+
+func TestDaemonStartupWithoutSigningKey(t *testing.T) {
+	t.Setenv(credential.EnvDBusSessionBusAddress, "")
+	binary := buildBinary(t)
+	root := shortTempDir(t)
+	cfgPath := writeDaemonConfig(t, root, "[system]\nroot = \".\"\n")
+
+	if checkpointer, err := openDaemonCheckpointer(
+		root, uint32(os.Geteuid()), nil, slog.New(slog.DiscardHandler),
+	); err == nil || checkpointer != nil {
+		t.Fatalf("openDaemonCheckpointer without a bus = %v, %v; want nil and an error", checkpointer, err)
+	}
+
+	proc, scanner := startDaemonProcess(t, binary, "--config", cfgPath)
+	records := waitForDaemonStarting(t, scanner)
+	if !hasDaemonRecord(records, daemon.RecordCheckpointUnavailable, false) {
+		t.Fatalf("startup records = %+v, want %s", records, daemon.RecordCheckpointUnavailable)
+	}
+	liveText := runExactl(t, binary, "daemon", "status", "--config", cfgPath)
+	if liveText.code != wantOK ||
+		!strings.Contains(liveText.stdout, "journal_signing="+daemon.ControlUnavailable) {
+		t.Fatalf("live status text: code=%d stdout=%q stderr=%q",
+			liveText.code, liveText.stdout, liveText.stderr)
+	}
+	liveJSON := runExactl(t, binary, "daemon", "status", "--config", cfgPath, "-o", "json")
+	if liveJSON.code != wantOK {
+		t.Fatalf("live status json: code=%d stderr=%q", liveJSON.code, liveJSON.stderr)
+	}
+	parsed := decodeStatusJSON(t, liveJSON.stdout)
+	if parsed.Capabilities == nil || parsed.Capabilities.JournalSigning != daemon.ControlUnavailable {
+		t.Fatalf("live status capabilities = %+v, want journal_signing unavailable", parsed.Capabilities)
+	}
+
+	journalPath := filepath.Join(root, ".exa", "journal.db")
+	assertNoCheckpointRows := func(phase string) {
+		t.Helper()
+		rows := readDaemonActivityRows(t, journalPath)
+		for _, row := range rows {
+			if row.ActionType == daemon.EventJournalCheckpoint {
+				t.Fatalf("%s: unexpected checkpoint row: %+v", phase, row)
+			}
+		}
+	}
+	assertNoCheckpointRows("before stop")
+	stopDaemonProcess(t, proc, scanner)
+	assertNoCheckpointRows("after clean stop")
 }

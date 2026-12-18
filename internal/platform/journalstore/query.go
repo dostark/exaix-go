@@ -8,6 +8,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/platform/sqlitefile"
 )
 
@@ -160,6 +161,34 @@ func (s *QueryStore) HeadSequence(ctx context.Context) (int64, error) {
 		return 0, s.readFailure(ctx, err)
 	}
 	return head, nil
+}
+
+// ChainRows returns every stored activity row in rowid order over the admitted read-only connection.
+// It matches Store.ChainRows without opening a writable connection or changing the journal.
+func (s *QueryStore) ChainRows(ctx context.Context) ([]l1.JournalChainRow, error) {
+	rows, err := s.handle.Conn().QueryContext(ctx, chainQuery)
+	if err != nil {
+		return nil, s.readFailure(ctx, err)
+	}
+	defer func() { _ = rows.Close() }()
+	chain := make([]l1.JournalChainRow, 0)
+	for rows.Next() {
+		var sequence int64
+		var trace, actor, action, payload string
+		var id, timestamp, prev, rowHash sql.NullString
+		if err = rows.Scan(&sequence, &id, &trace, &actor, &action, &timestamp, &payload, &prev, &rowHash); err != nil {
+			return nil, s.readFailure(ctx, err)
+		}
+		chain = append(chain, l1.JournalChainRow{
+			Sequence: sequence, ID: id.String, TraceID: trace, Actor: actor, ActionType: action,
+			Timestamp: timestamp.String, Payload: payload,
+			PrevHash: nullableText(prev), RowHash: nullableText(rowHash), IDMissing: !id.Valid,
+		})
+	}
+	if err = rows.Err(); err != nil {
+		return nil, s.readFailure(ctx, err)
+	}
+	return chain, nil
 }
 
 // ListOptions selects the projection for one list query.

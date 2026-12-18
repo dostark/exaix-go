@@ -142,12 +142,16 @@ func SoloLinuxCapabilities() ProfileCapabilities {
 // Startup configures one foreground daemon lifecycle run.
 // Clock is required. Journal and Portal each require NewID.
 type Startup struct {
-	InstanceID         string
-	ConfigGeneration   string
-	ConfigSource       l1.ConfigSourceCategory
-	Journal            Journal
-	Control            Control
-	Portal             PortalService
+	InstanceID       string
+	ConfigGeneration string
+	ConfigSource     l1.ConfigSourceCategory
+	Journal          Journal
+	Control          Control
+	Portal           PortalService
+	// StopDrain runs once inside the bounded stop drain after the stop rows and before the journal closes.
+	StopDrain func(context.Context) error
+	// JournalSigning reports the journal signing posture as enabled or unavailable.
+	JournalSigning     string
 	RequestSubmit      RequestSubmitter
 	RequestClarify     RequestClarifier
 	Provider           ProviderBroker
@@ -239,6 +243,7 @@ type service struct {
 	caps         ProfileCapabilities
 	operatorStop chan struct{}
 	stopOnce     sync.Once
+	drainOnce    sync.Once
 	attempts     *AttemptCoordinator
 }
 
@@ -251,14 +256,7 @@ func Run(ctx context.Context, startup Startup) (StopReason, error) {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	caps := SoloLinuxCapabilities()
-	if startup.Portal != nil {
-		caps.PortalBroker = ControlEnabled
-		caps.GrantAlerts = startup.Portal.GrantAlerts()
-	}
-	if startup.RequestController != nil && startup.PlanImage != "" {
-		caps.RequestPlanning = RequestPlanningFactorySlice
-	}
+	caps := startupCapabilities(startup)
 	svc := &service{
 		state:        StateStarting,
 		startedAt:    startup.Clock().UTC(),
@@ -300,6 +298,21 @@ func Run(ctx context.Context, startup Startup) (StopReason, error) {
 	return svc.finishLifecycle(ctx, reason, runErr, cancelWatch, watchErrCh, cancelControl, controlErrCh)
 }
 
+func startupCapabilities(startup Startup) ProfileCapabilities {
+	caps := SoloLinuxCapabilities()
+	if startup.JournalSigning != "" {
+		caps.JournalSigning = startup.JournalSigning
+	}
+	if startup.Portal != nil {
+		caps.PortalBroker = ControlEnabled
+		caps.GrantAlerts = startup.Portal.GrantAlerts()
+	}
+	if startup.RequestController != nil && startup.PlanImage != "" {
+		caps.RequestPlanning = RequestPlanningFactorySlice
+	}
+	return caps
+}
+
 func (s *service) attachAttempts(ctx context.Context) error {
 	if s.startup.Attempts == nil {
 		return nil
@@ -334,6 +347,7 @@ func (s *service) finishLifecycle(
 	limit := s.drainLimit()
 	teardownCtx, cancelTeardown := context.WithTimeout(context.WithoutCancel(ctx), limit)
 	defer cancelTeardown()
+	defer s.drainStopJournal(teardownCtx)
 
 	s.appendStopRow(teardownCtx, EventDaemonStopping, reason, reason == StopReasonOperator)
 
@@ -351,6 +365,16 @@ func (s *service) finishLifecycle(
 	}
 	s.appendStopRow(teardownCtx, EventDaemonStopped, reason, false)
 	return reason, runErr
+}
+
+// drainStopJournal invokes the injected stop-drain hook once inside the bounded teardown context.
+func (s *service) drainStopJournal(ctx context.Context) {
+	if s.startup.StopDrain == nil {
+		return
+	}
+	s.drainOnce.Do(func() {
+		_ = s.startup.StopDrain(ctx)
+	})
 }
 
 // drainLimit adds the attempt cleanup budget while an attempt runs, so the attempt can journal its final row.
@@ -392,6 +416,7 @@ func (s *service) stopOnSignal(
 	s.logger.Info(recordDaemonState, fieldInstanceID, s.startup.InstanceID, fieldState, string(StateStopping))
 	teardownCtx, cancelTeardown := context.WithTimeout(context.WithoutCancel(ctx), s.drainLimit())
 	defer cancelTeardown()
+	defer s.drainStopJournal(teardownCtx)
 	s.stopBackground(teardownCtx, cancelWatch, watchErrCh, cancelControl, controlErrCh)
 	teardownJournal(ctx, s.startup, s.logger, StopReasonSignal)
 }
@@ -422,6 +447,7 @@ func (s *service) abortStart(
 	s.setState(StateStopping)
 	teardownCtx, cancelTeardown := context.WithTimeout(context.WithoutCancel(ctx), s.drainLimit())
 	defer cancelTeardown()
+	defer s.drainStopJournal(teardownCtx)
 	s.stopBackground(teardownCtx, cancelWatch, watchErrCh, cancelControl, controlErrCh)
 	teardownJournal(ctx, s.startup, s.logger, reason)
 }

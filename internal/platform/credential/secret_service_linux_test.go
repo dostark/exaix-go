@@ -5,11 +5,14 @@ package credential
 import (
 	"bufio"
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net"
 	"os"
@@ -23,6 +26,8 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
+	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform"
 )
 
@@ -54,6 +59,7 @@ type fakeSecretBus struct {
 	searchResults    []dbus.ObjectPath
 	sessionPath      dbus.ObjectPath
 	secretsReply     map[dbus.ObjectPath]dbusSecretValue
+	lastSearchAttrs  map[string]string
 }
 
 func newFakeSecretBus() *fakeSecretBus {
@@ -210,7 +216,14 @@ func (b *fakeSecretBus) dispatchSecretCall(
 		return writeDBusReply(conn, msg, dbus.MakeVariant(b.itemLocked))
 	case "org.freedesktop.Secret.Collection.SearchItems":
 		attrs, _ := msg.Body[0].(map[string]string)
-		b.record(fmt.Sprintf("SearchItems:%s/%s", attrs["service"], attrs["username"]))
+		b.mu.Lock()
+		b.lastSearchAttrs = cloneAttributes(attrs)
+		b.mu.Unlock()
+		if attrs["service"] != "" || attrs["username"] != "" {
+			b.record(fmt.Sprintf("SearchItems:%s/%s", attrs["service"], attrs["username"]))
+		} else {
+			b.record("SearchItems:attrs")
+		}
 		if b.omitSearchReply {
 			b.markStalled()
 			return true
@@ -257,6 +270,15 @@ func writeDBusError(conn net.Conn, call *dbus.Message, name string) bool {
 		Body: []any{"refused"},
 	}
 	return reply.EncodeTo(conn, binary.LittleEndian) == nil
+}
+
+func cloneAttributes(attrs map[string]string) map[string]string {
+	if attrs == nil {
+		return nil
+	}
+	out := make(map[string]string, len(attrs))
+	maps.Copy(out, attrs)
+	return out
 }
 
 func bootWithBusAddress(t *testing.T, addr string) platform.BootEnvironment {
@@ -528,4 +550,151 @@ func TestSecretServiceRealSessionBusAuth(t *testing.T) {
 		t.Fatalf("real dbus-daemon rejected openPrivateConn(%q): %v", addr, err)
 	}
 	_ = conn.Close()
+}
+
+func TestSigningSeedLookupUsesWorkspaceAttributes(t *testing.T) {
+	bus := newFakeSecretBus()
+	sock := bus.start(t)
+	boot := bootWithBusAddress(t, "unix:path="+sock+",guid="+testServerGUID)
+	src := NewKeychainSource(boot, testBootUID)
+
+	assertNamedKeychainLookupUnchanged(t, src)
+	seed := make([]byte, ed25519.SeedSize)
+	for index := range seed {
+		seed[index] = byte(index + 1)
+	}
+	encoded := base64.StdEncoding.EncodeToString(seed)
+	bus.mu.Lock()
+	bus.secretsReply[testItemPath] = dbusSecretValue{
+		Session: testSessionPath, Value: []byte("\r\n" + encoded + "\r\n"), ContentType: "text/plain",
+	}
+	bus.mu.Unlock()
+	workspace := strings.Repeat("a", 64)
+
+	assertAttributeLookupTrimsSeed(t, src, bus, workspace, encoded)
+	assertJournalSignerVerifies(t, src, workspace)
+	assertInvalidAttributeQueriesRefused(t, src, workspace)
+	assertMalformedSeedsRefused(t, src, bus, workspace)
+	assertUnavailableAttributeSourcesRefused(t, workspace)
+}
+
+func assertNamedKeychainLookupUnchanged(t *testing.T, src KeychainSource) {
+	t.Helper()
+	named, err := src.Lookup(t.Context(), EnvOpenAIAPIKey)
+	if err != nil || named.Source != SourceKeychain {
+		t.Fatalf("named Lookup = %+v, %v, want unchanged keychain lookup", named, err)
+	}
+}
+
+func assertAttributeLookupTrimsSeed(
+	t *testing.T, src KeychainSource, bus *fakeSecretBus, workspace, encoded string,
+) {
+	t.Helper()
+	res, err := src.LookupAttributes(t.Context(), AttributeQuery{
+		Application: JournalSigningApplication, Purpose: JournalSigningPurpose, Workspace: workspace,
+	})
+	if err != nil || res.Source != SourceKeychain {
+		t.Fatalf("LookupAttributes = %+v, %v", res, err)
+	}
+	if err = res.Secret.WithBytes(func(raw []byte) error {
+		if string(raw) != encoded {
+			t.Fatalf("trimmed seed value = %q, want %q", raw, encoded)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	bus.mu.Lock()
+	attrs := cloneAttributes(bus.lastSearchAttrs)
+	bus.mu.Unlock()
+	wantAttrs := map[string]string{
+		JournalSigningAttributeApplication: JournalSigningApplication,
+		JournalSigningAttributePurpose:     JournalSigningPurpose,
+		JournalSigningAttributeWorkspace:   workspace,
+	}
+	if len(attrs) != len(wantAttrs) {
+		t.Fatalf("SearchItems attrs = %v, want exact %v", attrs, wantAttrs)
+	}
+	for key, want := range wantAttrs {
+		if attrs[key] != want {
+			t.Fatalf("SearchItems attr %q = %q, want %q", key, attrs[key], want)
+		}
+	}
+}
+
+func assertJournalSignerVerifies(t *testing.T, src KeychainSource, workspace string) {
+	t.Helper()
+	signer, err := NewJournalSigner(t.Context(), src, workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if signer.KeyID() != l0.CheckpointKeyID(signer.PublicKey()) {
+		t.Fatalf("key id = %q, want %q", signer.KeyID(), l0.CheckpointKeyID(signer.PublicKey()))
+	}
+	head := leaf.Digest(strings.Repeat("b", 64))
+	message := l0.CheckpointMessage("row-uuid", head)
+	signature, err := signer.Sign(message)
+	if err != nil || !ed25519.Verify(ed25519.PublicKey(signer.PublicKey()), message, signature) {
+		t.Fatalf("signature did not verify: %v", err)
+	}
+	checkpoint := l0.Checkpoint{
+		Seq: 1, CoveredRowID: "row-uuid", CoveredHead: head,
+		KeyID: signer.KeyID(), PublicKey: signer.PublicKey(), Signature: signature,
+	}
+	if err = l0.VerifyCheckpoint(checkpoint); err != nil {
+		t.Fatalf("VerifyCheckpoint: %v", err)
+	}
+}
+
+func assertInvalidAttributeQueriesRefused(t *testing.T, src KeychainSource, workspace string) {
+	t.Helper()
+	queries := []AttributeQuery{
+		{Application: "other", Purpose: JournalSigningPurpose, Workspace: workspace},
+		{Application: JournalSigningApplication, Purpose: "other", Workspace: workspace},
+		{Application: JournalSigningApplication, Purpose: JournalSigningPurpose, Workspace: "short"},
+		{Application: JournalSigningApplication, Purpose: JournalSigningPurpose, Workspace: strings.Repeat("A", 64)},
+		{Application: JournalSigningApplication, Purpose: JournalSigningPurpose, Workspace: strings.Repeat("g", 64)},
+		{},
+	}
+	for _, query := range queries {
+		badRes, badErr := src.LookupAttributes(t.Context(), query)
+		if !errors.Is(badErr, ErrUnavailable) || badRes.Source != SourceKeychain {
+			t.Fatalf("bad query %+v = %+v, %v; want ErrUnavailable", query, badRes, badErr)
+		}
+	}
+}
+
+func assertMalformedSeedsRefused(
+	t *testing.T, src KeychainSource, bus *fakeSecretBus, workspace string,
+) {
+	t.Helper()
+	shortSeed := base64.StdEncoding.EncodeToString([]byte("short"))
+	for _, raw := range []string{"not-base64!!", shortSeed} {
+		bus.mu.Lock()
+		bus.secretsReply[testItemPath] = dbusSecretValue{
+			Session: testSessionPath, Value: []byte(raw), ContentType: "text/plain",
+		}
+		bus.mu.Unlock()
+		if _, err := NewJournalSigner(t.Context(), src, workspace); !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("malformed seed %q returned %v, want ErrUnavailable", raw, err)
+		}
+	}
+}
+
+func assertUnavailableAttributeSourcesRefused(t *testing.T, workspace string) {
+	t.Helper()
+	if _, err := NewJournalSigner(
+		t.Context(), unavailableTestAttributeSource{}, workspace,
+	); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("unavailable source = %v, want ErrUnavailable", err)
+	}
+	if _, err := NewJournalSigner(t.Context(), nil, workspace); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("nil source = %v, want ErrUnavailable", err)
+	}
+}
+
+type unavailableTestAttributeSource struct{}
+
+func (unavailableTestAttributeSource) LookupAttributes(context.Context, AttributeQuery) (LookupResult, error) {
+	return LookupResult{Source: SourceKeychain}, ErrUnavailable
 }

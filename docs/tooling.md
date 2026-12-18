@@ -638,6 +638,58 @@ content.
 The refusal causes are `invalid_record`, `schema_refused`, `run_trace_mismatch` and `row_mismatch`. The
 rollback causes are `already_consumed`, `callback_error`, `commit_failed` and `write_failed`.
 
+## Journal checkpoints and signing
+
+With a signing key, the daemon appends one `journal.checkpoint` row after every 256 acknowledged
+non-checkpoint rows and one final checkpoint at a clean stop when rows follow the last checkpoint.
+The checkpoint row joins the hash chain. Its payload has the fields `{seq, covered_row_id,
+covered_head, key_id, public_key, signature}`:
+
+- `seq` is the SQLite rowid of the covered row.
+- `covered_row_id` is the UUID of the covered row.
+- `covered_head` is the chain head hash after the covered row.
+- `key_id` is the first 16 bytes of the SHA-256 of `public_key`, in lowercase hex.
+- `public_key` is the 32-byte Ed25519 public key and `signature` is the 64-byte Ed25519
+  signature over `exaix-journal-checkpoint-v1\n<covered_row_id>\n<covered_head>`.
+
+A checkpoint sign or append failure logs `daemon.checkpoint.failed`. It never fails the original
+append and keeps the pending rows for the next acknowledged append or stop drain. Observe and write
+run under one mutex, and the clean stop drain is bounded by the daemon drain limit.
+
+Prepare the signing key with:
+
+```bash
+exactl log key init --config ./exa.config.toml
+```
+
+The command selects the startup config exactly as the daemon does: `--config <path>` or
+`--config=<path>` (at most once), then `EXA_CONFIG_PATH`, then `exa.config.toml` in the current
+directory. It resolves a relative `system.root` against the config directory and follows symlinks
+before computing the canonical root digest. Each run writes no file and no Secret Service item.
+
+On success it prints a new base64 32-byte Ed25519 seed on standard output and one store command on
+standard error, then exits `0`:
+
+```text
+<base64 seed>
+secret-tool store --label=exaix-journal-signing application exaix purpose journal-signing workspace <digest>
+```
+
+Pass the seed through standard input to `secret-tool store` with the exact attributes printed on
+standard error. Never put the seed in command arguments, logs, files, journal rows, or failure
+output. The daemon reads the default collection item whose attributes are exactly
+`application=exaix`, `purpose=journal-signing` and `workspace=<digest>`, where `<digest>` is
+`sha256` of the canonical workspace root bytes. It trims leading and trailing CR/LF from the item
+value only; named provider key lookup is unchanged. Non-Linux hosts and hosts without a Secret
+Service item cannot read the key.
+
+When the key is missing or the lookup is unavailable, the daemon logs `daemon.checkpoint.unavailable`,
+keeps `journal_signing=unavailable` in `daemon status`, and writes no checkpoint row before or after
+a clean stop. An unavailable lookup constructs no checkpointer. On failure `log key init` prints
+`log key error: <reason>` (`config_invalid`, `root_invalid`, or `internal_error`) on standard error
+with no seed on standard output and exits `1`. Malformed arguments print
+`usage: exactl log key init [--config <path>]` and exit `2`.
+
 ## Portal broker
 
 `exactl portal activate`, `deactivate`, `grant issue`, `grant revoke` and `read` send

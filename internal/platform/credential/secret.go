@@ -3,8 +3,11 @@ package credential
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"log/slog"
+
+	"github.com/dostark/exaix-go/internal/leaf"
 )
 
 const (
@@ -51,6 +54,42 @@ type LookupResult struct {
 // Source resolves a named provider credential under a bounded context.
 type Source interface {
 	Lookup(ctx context.Context, name string) (LookupResult, error)
+}
+
+// Fixed Secret Service attributes and values for the journal signing seed.
+const (
+	JournalSigningAttributeApplication = "application"
+	JournalSigningAttributePurpose     = "purpose"
+	JournalSigningAttributeWorkspace   = "workspace"
+	JournalSigningApplication          = "exaix"
+	JournalSigningPurpose              = "journal-signing"
+	JournalSigningSeedBytes            = ed25519.SeedSize
+)
+
+// AttributeQuery selects the exact journal signing item attributes.
+type AttributeQuery struct {
+	Application string
+	Purpose     string
+	Workspace   string
+}
+
+// AttributeSource reads a secret by its exact Secret Service attributes.
+type AttributeSource interface {
+	LookupAttributes(ctx context.Context, query AttributeQuery) (LookupResult, error)
+}
+
+// KeychainSource combines named provider key lookup with attribute-based signing seed lookup.
+type KeychainSource interface {
+	Source
+	AttributeSource
+}
+
+func validAttributeQuery(query AttributeQuery) bool {
+	if query.Application != JournalSigningApplication || query.Purpose != JournalSigningPurpose {
+		return false
+	}
+	_, err := leaf.ParseDigest(query.Workspace)
+	return err == nil
 }
 
 // Secret holds validated credential bytes behind redacted formatters and scoped access.

@@ -44,6 +44,7 @@ const (
 		"       " + configHistorySyntax + "\n" +
 		"       exactl factory fold <snapshot.json>\n" +
 		"       exactl log verify --db <path>\n" +
+		"       exactl log key init [--config <path>]\n" +
 		"       " + logListUsage + "\n" +
 		"       " + logWaitUsage + "\n" +
 		"       exactl attempt qualify [--backend <auto|podman|docker>] " +
@@ -109,8 +110,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 // runController dispatches the exactl arguments and returns the exit status.
-//
-//nolint:gocyclo // The controller dispatch checks each command once in fixed order.
 func runController(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		return runRole(sdk.RoleExactl, stderr)
@@ -142,14 +141,8 @@ func runController(args []string, stdout, stderr io.Writer) int {
 	if isFactoryFold(args) {
 		return runFactoryFold(args[len(factoryFoldWords()):], stdout, stderr)
 	}
-	if isLogList(args) {
-		return runLogList(args[len(logListWords()):], stdout, stderr)
-	}
-	if isLogWait(args) {
-		return runLogWait(args[len(logWaitWords()):], stdout, stderr)
-	}
-	if isLogVerify(args) {
-		return runLogVerify(args[len(logVerifyWords()):], stdout, stderr)
+	if code, handled := runLogCommand(args, stdout, stderr); handled {
+		return code
 	}
 	if isAttemptQualify(args) {
 		return runAttemptQualify(args[len(attemptQualifyWords()):], stdout, stderr)
@@ -158,6 +151,21 @@ func runController(args []string, stdout, stderr io.Writer) int {
 		return runAttemptRun(args[len(attemptRunWords()):], stdout, stderr)
 	}
 	return writeLine(stderr, controllerUsage, exitUsage)
+}
+
+func runLogCommand(args []string, stdout, stderr io.Writer) (int, bool) {
+	switch {
+	case isLogList(args):
+		return runLogList(args[len(logListWords()):], stdout, stderr), true
+	case isLogWait(args):
+		return runLogWait(args[len(logWaitWords()):], stdout, stderr), true
+	case isLogVerify(args):
+		return runLogVerify(args[len(logVerifyWords()):], stdout, stderr), true
+	case isLogKeyInit(args):
+		return runLogKeyInit(args[len(logKeyInitWords()):], stdout, stderr), true
+	default:
+		return exitOK, false
+	}
 }
 
 // runRole dispatches one runtime role and returns the exit status.

@@ -1,10 +1,14 @@
 package platform
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/dostark/exaix-go/internal/leaf"
 )
 
 var (
@@ -43,6 +47,16 @@ func ResolveWorkspaceRoot(configDir, authoredRoot string) (string, error) {
 		return "", ErrWorkspaceRootInvalid
 	}
 	return resolved, nil
+}
+
+// WorkspaceRootDigest returns the lowercase SHA-256 digest of the canonical workspace root bytes.
+// Callers pass the canonical directory returned by ResolveWorkspaceRoot.
+func WorkspaceRootDigest(canonicalRoot string) (leaf.Digest, error) {
+	if canonicalRoot == "" || !filepath.IsAbs(canonicalRoot) {
+		return "", ErrWorkspaceRootInvalid
+	}
+	sum := sha256.Sum256([]byte(canonicalRoot))
+	return leaf.Digest(hex.EncodeToString(sum[:])), nil
 }
 
 func workspaceRootError(err error) error {

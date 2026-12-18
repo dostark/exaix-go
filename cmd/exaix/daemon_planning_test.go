@@ -1,6 +1,8 @@
 package main
 
 import (
+	"log/slog"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -9,6 +11,7 @@ import (
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/platform/journalstore"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
@@ -183,4 +186,28 @@ func TestPlanningConfigRemoteCeilingUsesStartupSnapshot(t *testing.T) {
 	if source.calls != 0 {
 		t.Fatalf("planningConfig read the reloaded source %d times", source.calls)
 	}
+}
+
+func TestOpenDaemonPlanningAcceptsCheckpointerDecorator(t *testing.T) {
+	root := t.TempDir()
+	store, err := journalstore.Open(filepath.Join(root, "journal.db"), journalstore.Options{Create: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err = store.EnsureSchema(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	decorated := newCheckpointedJournal(store, nil)
+	startup := l1.StartupConfig{Config: schemas.Config{Paths: schemas.DefaultPaths()}}
+	planning, err := openDaemonPlanning(
+		root, startup, l0.ProviderSelection{}, nil, decorated, nil, &daemonPortalAdapter{}, 0,
+		slog.New(slog.DiscardHandler),
+	)
+	if err != nil {
+		t.Fatalf("openDaemonPlanning with decorated journal = %v", err)
+	}
+	planning.close()
+	_ = planning.requests.requestsRoot.Close()
+	_ = planning.requests.plansRoot.Close()
 }
