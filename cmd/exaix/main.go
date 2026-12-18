@@ -53,6 +53,10 @@ const (
 		"       " + configBlockListSyntax + "\n" +
 		"       " + memorySearchSyntax + "\n" +
 		"       " + memoryRebuildSyntax + "\n" +
+		"       " + memoryProjectSyntax + "\n" +
+		"       " + memoryExecutionSyntax + "\n" +
+		"       " + memoryGlobalSyntax + "\n" +
+		"       " + memoryDeleteSyntax + "\n" +
 		"       exactl factory fold <snapshot.json>\n" +
 		"       exactl log verify --db <path>\n" +
 		"       " + logListUsage + "\n" +
@@ -170,6 +174,18 @@ func runController(args []string, stdout, stderr io.Writer) int {
 	}
 	if isMemoryCommand(args, memoryRebuildWord) {
 		return runMemoryRebuild(args[len(configQueryWords(memoryRebuildWord)):], stdout, stderr)
+	}
+	if isMemoryCommand(args, memoryProjectWord) {
+		return runMemoryProject(args[len(configQueryWords(memoryProjectWord)):], stdout, stderr)
+	}
+	if isMemoryCommand(args, memoryExecutionWord) {
+		return runMemoryExecution(args[len(configQueryWords(memoryExecutionWord)):], stdout, stderr)
+	}
+	if isMemoryCommand(args, memoryGlobalWord) {
+		return runMemoryGlobal(args[len(configQueryWords(memoryGlobalWord)):], stdout, stderr)
+	}
+	if isMemoryCommand(args, memoryDeleteWord) {
+		return runMemoryDelete(args[len(configQueryWords(memoryDeleteWord)):], stdout, stderr)
 	}
 	if isConfigFileCheck(args) {
 		return runConfigFileCheck(args[len(configFileCheckWords()):], stdout, stderr)

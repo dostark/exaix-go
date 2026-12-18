@@ -188,6 +188,7 @@ func collectPortalEntries(root *os.Root, portal string) ([]memoryEntry, error) {
 		entries = append(entries, memoryEntry{
 			ID: "project:" + portal + ":overview", Kind: leaf.MemoryTypeProject, Portal: portal,
 			Title: portal + " Overview", Body: body, Trust: schemas.MemoryTrustUntrusted,
+			TraceID:   syntheticTraceID("project:" + portal + ":overview"),
 			Principal: sourceOperator, Source: sourceOperator,
 			CreatedAt: fileTimestamp(root, base+"/overview.md"),
 		})
@@ -212,8 +213,8 @@ func projectPatternEntries(root *os.Root, portal, base, content string) []memory
 		}
 		entries = append(entries, memoryEntry{
 			ID: id, Kind: leaf.MemoryTypePattern, Portal: portal, Title: pattern.Name, Body: body,
-			Tags: pattern.Tags, Trust: schemas.MemoryTrustUntrusted, Principal: sourceOperator,
-			Source: sourceOperator, CreatedAt: created,
+			Tags: pattern.Tags, Trust: schemas.MemoryTrustUntrusted, TraceID: syntheticTraceID(id),
+			Principal: sourceOperator, Source: sourceOperator, CreatedAt: created,
 		})
 	}
 	return entries
@@ -238,7 +239,8 @@ func projectDecisionEntries(root *os.Root, portal, base, content string) []memor
 		entries = append(entries, memoryEntry{
 			ID: id, Kind: leaf.MemoryTypeDecision, Portal: portal, Title: "Decision: " + decision.Date,
 			Body: body, Tags: decision.Tags, Trust: schemas.MemoryTrustUntrusted,
-			Principal: sourceOperator, Source: sourceOperator, CreatedAt: created,
+			TraceID: syntheticTraceID(id), Principal: sourceOperator, Source: sourceOperator,
+			CreatedAt: created,
 		})
 	}
 	return entries
@@ -296,6 +298,10 @@ func executionEntry(root *os.Root, traceDir string) (memoryEntry, bool, error) {
 	}, true, nil
 }
 
+func syntheticTraceID(entryID string) string {
+	return "memory:" + entryID
+}
+
 func shortTraceID(traceID string) string {
 	if len(traceID) <= shortTraceIDLength {
 		return traceID
@@ -331,7 +337,8 @@ func collectGlobalEntries(root *os.Root) ([]memoryEntry, error) {
 	rawByID := rawLearningMetadata(data)
 	entries := make([]memoryEntry, 0, len(global.Learnings))
 	for _, learning := range global.Learnings {
-		if learning.Status != leaf.MemoryStatusApproved {
+		if learning.Status != leaf.MemoryStatusApproved || learning.DeletedAt.IsSet() ||
+			learning.DeleteReason.IsSet() {
 			continue
 		}
 		entries = append(entries, learningEntry(learning, rawByID[learning.ID]))
@@ -346,12 +353,15 @@ func learningEntry(learning schemas.Learning, raw map[string]any) memoryEntry {
 		trust = meta.Trust
 	}
 	traceID := meta.TraceID
+	if traceID == "" {
+		traceID = syntheticTraceID(learning.ID)
+	}
 	runID := meta.RunID
 	principal := meta.Principal
 	if principal == "" {
 		principal = "memory"
 	}
-	source := deriveLearningSource(meta, learning.Source, traceID, runID)
+	source := deriveLearningSource(meta, learning.Source, meta.TraceID, meta.RunID)
 	portal := ""
 	if learning.Project.IsSet() {
 		portal = learning.Project.Value

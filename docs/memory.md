@@ -8,11 +8,11 @@ index at `<workspace>/.exa/memory.db`. Hand edits to the files become searchable
 
 | Path | Content |
 | --- | --- |
-| `Memory/Projects/<portal>/overview.md` | Portal overview |
-| `Memory/Projects/<portal>/patterns.md` | Pattern sections with optional id marker, examples and tags |
-| `Memory/Projects/<portal>/decisions.md` | Decision sections with date, rationale, alternatives and tags |
-| `Memory/Projects/<portal>/references.md` | Reference links |
-| `Memory/Execution/<trace_id>/context.json` | Execution record with summary and changes |
+| `<workspace>/Memory/Projects/<portal>/overview.md` | Portal overview |
+| `<workspace>/Memory/Projects/<portal>/patterns.md` | Pattern sections with optional id marker, examples and tags |
+| `<workspace>/Memory/Projects/<portal>/decisions.md` | Decision sections with date, rationale, alternatives and tags |
+| `<workspace>/Memory/Projects/<portal>/references.md` | Reference links |
+| `<workspace>/Memory/Execution/<trace_id>/context.json` | Execution record with summary and changes |
 | `<workspace>/Memory/Global/learnings.json` | Global learnings, patterns, anti-patterns and statistics |
 
 Pattern sections start with `## <name>` and decision sections start with
@@ -39,10 +39,47 @@ tokenizer is `porter unicode61 remove_diacritics 2 tokenchars '_'`. A result car
 `snippet()` excerpt of at most 64 tokens, never the full body.
 
 The table columns are Type, Portal, Title and Score. JSON carries `id`, `kind`, `portal`,
-`title`, `snippet`, `tags`, `trust`, `provenance` and `score`. Provenance holds `trace_id`,
-`run_id` when present, `principal`, `source` (`run`, `operator` or `import`), `created_at`
-and `expires_at` when present. Trust is one of `operator`, `operator-verified`,
-`run-derived`, `imported` or `untrusted`.
+`title`, `snippet`, `tags`, `trust`, `provenance` and `score`.
+
+## Views
+
+```sh
+exactl memory project list
+exactl memory project show demo -o json
+exactl memory execution list --portal demo --limit 10
+exactl memory execution show 00000000-0000-4000-8000-000000000001 -o json
+exactl memory global show -o json
+exactl memory global learnings -o json
+exactl memory global stats -o json
+```
+
+Project list prints Name, Patterns and Decisions. Project show prints the portal overview,
+patterns, decisions and references. Execution list prints Trace, Status, Portal, Agent and
+Started, newest `started_at` first; execution show prints one execution record. Global show
+prints the global memory document, global learnings prints the learnings, and global stats
+prints the statistics object. Each command accepts `--config` and `-o` or `--output` with a
+separate value or an equals sign.
+
+A missing portal, trace id or global memory document exits 3 with
+`memory entry not found`.
+
+## Provenance
+
+Every indexed entry records `trace_id`, `run_id` when present, `principal`, `source`,
+`created_at` and `trust`; `expires_at` is present when the entry expires. `source` is `run`,
+`operator` or `import`. `trust` is one of `operator`, `operator-verified`, `run-derived`,
+`imported` or `untrusted`.
+
+Execution records index as `run-derived` with `source` `run`, `trace_id` from the record,
+`principal` from `agent_role` and `created_at` from `started_at`. Project memory indexes
+with `source` `operator`, `principal` `operator` and trust `untrusted`. Global learnings
+map `source` `execution`, `agent`, `learned` or `llm` to `run` and `user` to `operator`;
+other sources map to `import`. A legacy entry without trace metadata records
+`memory:<entry-id>` as its trace. A missing or unknown trust label stores as `untrusted`.
+
+Entries with trust `run-derived` or `imported` expire after 90 days from `created_at`
+unless they carry an explicit `expires_at` or a verified trust label. Expired entries are
+excluded from ranking and snippets.
 
 ## Rebuild
 
@@ -56,11 +93,27 @@ symlink components, non-regular files and files over 4 MiB, and replaces `memory
 and `memory_fts` in one transaction. A failed rebuild leaves the last valid index in
 place. The command journals `memory.indices.rebuilt` with the indexed entry count.
 
-Entries with a deleted status or tombstone are not indexed. Entries with trust
-`run-derived` or `imported` expire after 90 days from `created_at` unless they carry an
-explicit `expires_at` or a verified trust label; expired entries are excluded from ranking
-and snippets. Legacy entries without a trust label index as `untrusted`. Embedding search
-is not ported; JSON output carries `"embeddings": null`.
+Entries with a deleted status or tombstone are not indexed. Embedding search is not
+ported; JSON output carries `"embeddings": null`.
+
+## Delete
+
+```sh
+exactl memory delete 00000000-0000-4000-8000-000000000002 --reason operator_requested
+exactl memory delete 00000000-0000-4000-8000-000000000002 -o json
+```
+
+`memory delete <id>` finds the global learning by id and writes a durable tombstone into
+`<workspace>/Memory/Global/learnings.json` through a temporary file, rename and fsync. The
+learning keeps `status: deleted` and gains `deleted_at` and `delete_reason`; its
+`description` and references are cleared. The default reason is `soft_delete_requested`.
+
+After the tombstone commits, the command removes the FTS row and marks the index row
+deleted, so the entry is not searchable before the command reports success. The command
+journals `memory.learning.deleted` with the id and reason, never the content. A restart
+reconciles any tombstone still present in the canonical file by removing its search
+eligibility, and a later rebuild never returns the deleted entry. A missing id exits 3 with
+`memory entry not found`.
 
 ## Refusals
 

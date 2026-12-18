@@ -96,7 +96,12 @@ func Open(ctx context.Context, memoryRoot, dbPath string) (*Store, error) {
 		_ = closeRoot(root)
 		return nil, err
 	}
-	return &Store{db: db, root: root, now: time.Now}, nil
+	store := &Store{db: db, root: root, now: time.Now}
+	if err = store.reconcileDeleted(ctx); err != nil {
+		_ = store.Close()
+		return nil, err
+	}
+	return store, nil
 }
 
 // Close releases the index database and the Memory tree handle.
