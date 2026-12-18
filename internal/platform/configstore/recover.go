@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"unicode/utf8"
+
+	"github.com/dostark/exaix-go/internal/leaf"
 )
 
 const (
@@ -43,7 +45,10 @@ type rawOverrideRow struct {
 }
 
 // Compact removes superseded override rows while keeping the newest row of every key.
-func (w *Writer) Compact(ctx context.Context) (int, error) {
+func (w *Writer) Compact(ctx context.Context, by leaf.ActorType) (int, error) {
+	if err := requireOperator(by); err != nil {
+		return 0, err
+	}
 	tx, err := w.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, classify(ctx, err, OpenFailed)
@@ -69,7 +74,10 @@ func (w *Writer) Compact(ctx context.Context) (int, error) {
 // CompactRecover rebuilds config_overrides from its readable history rows in one transaction.
 // Unreadable rows are dropped, the newest readable row per key stays effective, and the
 // checksum row is regenerated. On any failure the existing rows stay unchanged.
-func (w *Writer) CompactRecover(ctx context.Context) (int, error) {
+func (w *Writer) CompactRecover(ctx context.Context, by leaf.ActorType) (int, error) {
+	if err := requireOperator(by); err != nil {
+		return 0, err
+	}
 	tx, err := w.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, classify(ctx, err, RecoveryRefused)
@@ -98,7 +106,10 @@ func (w *Writer) CompactRecover(ctx context.Context) (int, error) {
 
 // RecoverConfig opens an existing store read-only, then rebuilds it through CompactRecover.
 // An unreadable source reports RecoveryRefused and leaves its bytes unchanged.
-func RecoverConfig(ctx context.Context, root string) (int, error) {
+func RecoverConfig(ctx context.Context, root string, by leaf.ActorType) (int, error) {
+	if err := requireOperator(by); err != nil {
+		return 0, err
+	}
 	store, err := OpenRead(ctx, root)
 	if err != nil {
 		if KindOf(err) == NotFound {
@@ -112,7 +123,7 @@ func RecoverConfig(ctx context.Context, root string) (int, error) {
 		return 0, &Error{Kind: RecoveryRefused, cause: err}
 	}
 	defer func() { _ = writer.Close() }()
-	return writer.CompactRecover(ctx)
+	return writer.CompactRecover(ctx, by)
 }
 
 func validateAllRows(ctx context.Context, tx *sql.Tx) error {

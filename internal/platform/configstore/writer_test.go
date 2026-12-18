@@ -367,7 +367,7 @@ func TestCompactRecoversCorruptOverrides(t *testing.T) {
 		t.Fatalf("corrupt read error = %v, want invalid_row", err)
 	}
 	_ = store.Close()
-	removed, err := writer.CompactRecover(t.Context())
+	removed, err := writer.CompactRecover(t.Context(), leaf.ActorTypeUser)
 	if err != nil || removed != 1 {
 		t.Fatalf("recover = %d, %v, want 1 removed", removed, err)
 	}
@@ -388,7 +388,7 @@ func TestCompactRecoversCorruptOverrides(t *testing.T) {
 	if err = os.WriteFile(badPath, original, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = RecoverConfig(t.Context(), badRoot); KindOf(err) != RecoveryRefused {
+	if _, err = RecoverConfig(t.Context(), badRoot, leaf.ActorTypeUser); KindOf(err) != RecoveryRefused {
 		t.Fatalf("unreadable recovery error = %v, want recovery_refused", err)
 	}
 	after, err := os.ReadFile(badPath)
@@ -428,7 +428,7 @@ func TestConfigCompactRecoveryIsAtomic(t *testing.T) {
 		leaf.ActorTypeUser, WriteOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	removed, err := writer.Compact(t.Context())
+	removed, err := writer.Compact(t.Context(), leaf.ActorTypeUser)
 	if err != nil || removed != 3 {
 		t.Fatalf("compact = %d, %v, want 3 removed", removed, err)
 	}
@@ -436,7 +436,7 @@ func TestConfigCompactRecoveryIsAtomic(t *testing.T) {
 	insertInvalidValueRow(t, root, testGuardrailKey)
 	before := rawOverrideIDs(t, root)
 	writer.recoverBeforeCommit = func() error { return errRecoveryInterrupted }
-	_, err = writer.CompactRecover(t.Context())
+	_, err = writer.CompactRecover(t.Context(), leaf.ActorTypeUser)
 	if !errors.Is(err, errRecoveryInterrupted) {
 		t.Fatalf("interrupted recover error = %v", err)
 	}
@@ -444,7 +444,7 @@ func TestConfigCompactRecoveryIsAtomic(t *testing.T) {
 		t.Fatalf("interrupted recovery changed ids: %v -> %v", before, after)
 	}
 	writer.recoverBeforeCommit = nil
-	if _, err = writer.CompactRecover(t.Context()); err != nil {
+	if _, err = writer.CompactRecover(t.Context(), leaf.ActorTypeUser); err != nil {
 		t.Fatal(err)
 	}
 	assertRecoveredOverrides(t, root)
@@ -502,5 +502,155 @@ func TestConfigHistoryLimit(t *testing.T) {
 	}
 	if _, err = store.History(t.Context(), testGuardrailKey, MaxHistoryLimit+1); err == nil {
 		t.Fatal("over-max history limit accepted")
+	}
+}
+
+func readLocks(t *testing.T, root string) []LockedKey {
+	t.Helper()
+	store, err := OpenRead(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	locks, err := store.Locks(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return locks
+}
+
+func readBlocks(t *testing.T, root string) []BlockRule {
+	t.Helper()
+	store, err := OpenRead(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	blocks, err := store.Blocks(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return blocks
+}
+
+func TestLockedPathRefusesWrites(t *testing.T) {
+	root := t.TempDir()
+	writer := openWriter(t, root)
+	mustSetNumber(t, writer, "2500", WriteOptions{})
+	if err := writer.Lock(t.Context(), testGuardrailKey, "managed", leaf.ActorTypeUser); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := setNumber(t, writer, "3000", WriteOptions{}); KindOf(err) != KeyLocked {
+		t.Fatalf("locked set error = %v, want key_locked", err)
+	}
+	if _, err := writer.Unset(t.Context(), testGuardrailKey, leaf.ActorTypeUser,
+		WriteOptions{}); KindOf(err) != KeyLocked {
+		t.Fatalf("locked unset error = %v, want key_locked", err)
+	}
+	_, err := writer.Rollback(t.Context(), testGuardrailKey, 1, leaf.ActorTypeUser, WriteOptions{})
+	if KindOf(err) != KeyLocked {
+		t.Fatalf("locked rollback error = %v, want key_locked", err)
+	}
+	assertSingleHistoryRow(t, root, 1, "2500")
+	if err := writer.Unlock(t.Context(), testGuardrailKey, leaf.ActorTypeUser); err != nil {
+		t.Fatal(err)
+	}
+	mustSetNumber(t, writer, "3000", WriteOptions{})
+}
+
+func TestBlockPatternMatchesKeptGlob(t *testing.T) {
+	tests := []struct {
+		pattern string
+		key     string
+		want    bool
+	}{
+		{"ai.provider", "ai.provider", true},
+		{"ai.provider", "ai.provider.extra", false},
+		{"ai.*", "ai.provider", true},
+		{"ai.*", "ai", false},
+		{"ai.*", "xai.provider", false},
+		{"*.model", "ai.model", true},
+		{"*.model", "model", false},
+		{"*.model", "ai.model.extra", false},
+		{"ai.*.model", "ai.x.model", true},
+	}
+	for _, test := range tests {
+		if got := globMatches(test.pattern, test.key); got != test.want {
+			t.Errorf("globMatches(%q, %q) = %v, want %v", test.pattern, test.key, got, test.want)
+		}
+	}
+}
+
+func TestBlockedPatternRefusesOperatorWrite(t *testing.T) {
+	root := t.TempDir()
+	writer := openWriter(t, root)
+	mustSetNumber(t, writer, "2500", WriteOptions{})
+	if err := writer.Block(t.Context(), "guardrail.*", "fixed", leaf.ActorTypeUser); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := setNumber(t, writer, "3000", WriteOptions{}); KindOf(err) != PathBlocked {
+		t.Fatalf("blocked set error = %v, want path_blocked", err)
+	}
+	if _, err := writer.Unset(t.Context(), testGuardrailKey, leaf.ActorTypeUser,
+		WriteOptions{}); KindOf(err) != PathBlocked {
+		t.Fatalf("blocked unset error = %v, want path_blocked", err)
+	}
+	_, err := writer.Rollback(t.Context(), testGuardrailKey, 1, leaf.ActorTypeUser, WriteOptions{})
+	if KindOf(err) != PathBlocked {
+		t.Fatalf("blocked rollback error = %v, want path_blocked", err)
+	}
+	assertSingleHistoryRow(t, root, 1, "2500")
+	if err := writer.Unblock(t.Context(), "guardrail.*", leaf.ActorTypeUser); err != nil {
+		t.Fatal(err)
+	}
+	mustSetNumber(t, writer, "3000", WriteOptions{})
+}
+
+func assertSingleBlock(t *testing.T, root string) {
+	t.Helper()
+	blocks := readBlocks(t, root)
+	if len(blocks) != 1 || blocks[0].Pattern != "ai.*" || blocks[0].Reason == nil ||
+		*blocks[0].Reason != "first" {
+		t.Fatalf("blocks = %+v, want one first rule", blocks)
+	}
+}
+
+func assertSingleLock(t *testing.T, root string) {
+	t.Helper()
+	locks := readLocks(t, root)
+	if len(locks) != 1 || locks[0].Key != "ai.provider" || locks[0].LockedBy != "cli" ||
+		locks[0].Reason == nil || *locks[0].Reason != "other" {
+		t.Fatalf("locks = %+v", locks)
+	}
+}
+
+func TestBlockListUniquePattern(t *testing.T) {
+	root := t.TempDir()
+	writer := openWriter(t, root)
+	if err := writer.Block(t.Context(), "ai.*", "first", leaf.ActorTypeUser); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Block(t.Context(), "ai.*", "second", leaf.ActorTypeUser); err != nil {
+		t.Fatal(err)
+	}
+	assertSingleBlock(t, root)
+	if err := writer.Unblock(t.Context(), "ai.*", leaf.ActorTypeUser); err != nil {
+		t.Fatal(err)
+	}
+	if blocks := readBlocks(t, root); len(blocks) != 0 {
+		t.Fatalf("blocks after unblock = %+v", blocks)
+	}
+	if err := writer.Lock(t.Context(), "ai.provider", "managed", leaf.ActorTypeUser); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Lock(t.Context(), "ai.provider", "other", leaf.ActorTypeUser); err != nil {
+		t.Fatal(err)
+	}
+	assertSingleLock(t, root)
+	if err := writer.Unlock(t.Context(), "ai.provider", leaf.ActorTypeUser); err != nil {
+		t.Fatal(err)
+	}
+	if locks := readLocks(t, root); len(locks) != 0 {
+		t.Fatalf("locks after unlock = %+v", locks)
 	}
 }

@@ -45,6 +45,12 @@ const (
 		"       " + configUnsetSyntax + "\n" +
 		"       " + configRollbackSyntax + "\n" +
 		"       " + configCompactSyntax + "\n" +
+		"       " + configLockAddSyntax + "\n" +
+		"       " + configLockRemoveSyntax + "\n" +
+		"       " + configLockListSyntax + "\n" +
+		"       " + configBlockAddSyntax + "\n" +
+		"       " + configBlockRemoveSyntax + "\n" +
+		"       " + configBlockListSyntax + "\n" +
 		"       exactl factory fold <snapshot.json>\n" +
 		"       exactl log verify --db <path>\n" +
 		"       " + logListUsage + "\n" +
@@ -150,6 +156,12 @@ func runController(args []string, stdout, stderr io.Writer) int {
 	}
 	if isConfigWrite(args, configCompactWord) {
 		return runConfigCompact(args[len(configQueryWords(configCompactWord)):], stdout, stderr)
+	}
+	if isConfigWrite(args, configLockWord) {
+		return runConfigLock(args[len(configQueryWords(configLockWord)):], stdout, stderr)
+	}
+	if isConfigWrite(args, configBlockWord) {
+		return runConfigBlock(args[len(configQueryWords(configBlockWord)):], stdout, stderr)
 	}
 	if isConfigFileCheck(args) {
 		return runConfigFileCheck(args[len(configFileCheckWords()):], stdout, stderr)

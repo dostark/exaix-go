@@ -386,6 +386,9 @@ func (w *Writer) write(
 func (w *Writer) writeTx(
 	ctx context.Context, tx *sql.Tx, write overrideWrite, opts WriteOptions, guards writeGuards,
 ) (OverrideRow, error) {
+	if ruleErr := checkWriteRules(ctx, tx, write.key); ruleErr != nil {
+		return OverrideRow{}, ruleErr
+	}
 	if guards.validate != nil {
 		if validateErr := guards.validate(); validateErr != nil {
 			return OverrideRow{}, validateErr

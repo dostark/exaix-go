@@ -306,6 +306,26 @@ key, regenerates the checksum and commits only after the rebuilt snapshot verifi
 failed recovery leaves the existing rows unchanged. An unreadable database reports
 `config store error: recovery_refused` and keeps its bytes.
 
+Only `leaf.ActorTypeUser` may run a config write at the writer boundary. Every other
+actor, including `leaf.ActorTypeMcpClient`, gives `config store error: actor_refused`.
+
+`config lock add <key> [--reason <text>]` stores or refreshes a key lock in
+`config_locked_keys` with `locked_by` `cli`. `config lock remove <key>` deletes the lock,
+and `config lock list` shows Key, Locked by and Reason newest lock first. A locked key
+refuses `set`, `unset` and `rollback` with `config store error: key_locked`; the refusal
+leaves the head and effective value unchanged. A committed lock journals
+`config.key_locked` with the key, locked by and reason, and an unlock journals
+`config.key_unlocked` with the key and locked by.
+
+`config block add <pattern> [--reason <text>]` stores one global block pattern in
+`config_mcp_blocklist`; a duplicate pattern is ignored. `config block remove <pattern>`
+deletes the global pattern, and `config block list` shows Pattern, Reason and Created
+newest first. Patterns use one `*` wildcard: a prefix before `*` and a suffix after it
+must both match, and a pattern without `*` matches only an equal key. A matching block
+refuses `set`, `unset` and `rollback` for the operator principal with
+`config store error: path_blocked` and leaves the head and effective value unchanged. A
+block change journals `config.block.changed` with the action, pattern and optional reason.
+
 The commands open an existing database read-only and require the UTF-8 configuration
 schema. They check the filesystem entry types, row field types, and the 16 MiB per-query
 text limit before rendering a result. The byte limit includes text after an embedded NUL.

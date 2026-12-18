@@ -453,6 +453,28 @@ transaction, drops unreadable rows and regenerates the checksum. A failed recove
 the existing rows. An unreadable database gives `config store error: recovery_refused` and
 keeps its bytes. JSON output carries `id`, `action`, `status` and `removed`.
 
+### Configuration locks and blocks
+
+Lock a key or add a global block pattern.
+
+```sh
+exactl config lock add guardrail.screen_timeout_ms --reason managed
+exactl config lock list -o json
+exactl config lock remove guardrail.screen_timeout_ms
+exactl config block add "guardrail.*" --reason fixed
+exactl config block list
+exactl config block remove "guardrail.*"
+```
+
+Only the operator principal may write. A locked key refuses `set`, `unset` and `rollback`
+with `config store error: key_locked`. A matching block pattern refuses the same writes
+with `config store error: path_blocked`. Both refusals exit 1 and leave the head and
+effective value unchanged. A pattern with one `*` matches a key that starts with the
+prefix and ends with the suffix and is at least as long as both. Lock changes journal
+`config.key_locked` or `config.key_unlocked`; block changes journal
+`config.block.changed`. JSON mutation output carries `id`, `action` and `status`. List
+JSON carries the stored rows.
+
 ### Configuration refusals
 
 The commands write one diagnostic line to stderr and leave stdout empty.

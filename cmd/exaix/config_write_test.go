@@ -7,6 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/platform/configstore"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 type configJournalRow struct {
@@ -253,4 +257,158 @@ func TestConfigRollbackAndCompact(t *testing.T) {
 	if recovered.code != wantOK {
 		t.Fatalf("recover = %+v", recovered)
 	}
+}
+
+func assertActorRefused(t *testing.T, err error, label string) {
+	t.Helper()
+	if configstore.KindOf(err) != configstore.ActorRefused {
+		t.Fatalf("%s error = %v, want actor_refused", label, err)
+	}
+}
+
+func TestMcpPrincipalRefusedConfigWrite(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writer, err := configstore.OpenWrite(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = writer.Close() }()
+	const key = "guardrail.screen_timeout_ms"
+	value := schemas.Value{Kind: schemas.KindInt, Number: "2500"}
+	client := leaf.ActorTypeMcpClient
+	_, err = writer.Set(t.Context(), key, value, client, configstore.WriteOptions{})
+	assertActorRefused(t, err, "mcp set")
+	_, err = writer.Unset(t.Context(), key, client, configstore.WriteOptions{})
+	assertActorRefused(t, err, "mcp unset")
+	_, err = writer.Rollback(t.Context(), key, 1, client, configstore.WriteOptions{})
+	assertActorRefused(t, err, "mcp rollback")
+	assertActorRefused(t, writer.Lock(t.Context(), key, "managed", client), "mcp lock")
+	assertActorRefused(t, writer.Unlock(t.Context(), key, client), "mcp unlock")
+	assertActorRefused(t, writer.Block(t.Context(), "guardrail.*", "fixed", client), "mcp block")
+	assertActorRefused(t, writer.Unblock(t.Context(), "guardrail.*", client), "mcp unblock")
+	_, err = writer.Compact(t.Context(), client)
+	assertActorRefused(t, err, "mcp compact")
+	_, err = writer.CompactRecover(t.Context(), client)
+	assertActorRefused(t, err, "mcp recover")
+	_, err = configstore.RecoverConfig(t.Context(), root, client)
+	assertActorRefused(t, err, "mcp recover config")
+}
+
+func runConfigOK(t *testing.T, binary, dir, explicit string, args ...string) result {
+	t.Helper()
+	got := runConfigAt(t, binary, dir, explicit, args...)
+	if got.code != wantOK {
+		t.Fatalf("config %v = %+v", args, got)
+	}
+	return got
+}
+
+func assertConfigMutation(t *testing.T, stdout, id, action, status string) {
+	t.Helper()
+	var mutation struct {
+		ID     string `json:"id"`
+		Action string `json:"action"`
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &mutation); err != nil {
+		t.Fatal(err)
+	}
+	if mutation.ID != id || mutation.Action != action || mutation.Status != status {
+		t.Fatalf("mutation = %+v, want %s %s %s", mutation, id, action, status)
+	}
+}
+
+func assertKeyLockedJournal(t *testing.T, root, key string) {
+	t.Helper()
+	rows := configJournalRows(t, root, "config.key_locked")
+	if len(rows) != 1 || rows[0].Target != key {
+		t.Fatalf("key_locked rows = %+v", rows)
+	}
+	var payload struct {
+		Key      string  `json:"key"`
+		LockedBy string  `json:"locked_by"`
+		Reason   *string `json:"reason"`
+	}
+	if err := json.Unmarshal([]byte(rows[0].Payload), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Key != key || payload.LockedBy != "cli" || payload.Reason == nil ||
+		*payload.Reason != "managed" {
+		t.Fatalf("key_locked payload = %+v", payload)
+	}
+}
+
+func assertLockList(t *testing.T, stdout, key string) {
+	t.Helper()
+	var list []struct {
+		Key      string  `json:"key"`
+		LockedBy string  `json:"locked_by"`
+		Reason   *string `json:"reason"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].Key != key || list[0].LockedBy != "cli" ||
+		list[0].Reason == nil || *list[0].Reason != "managed" {
+		t.Fatalf("lock list = %+v", list)
+	}
+}
+
+func assertBlockList(t *testing.T, stdout, pattern string) {
+	t.Helper()
+	var list []struct {
+		Pattern string  `json:"pattern"`
+		Reason  *string `json:"reason"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].Pattern != pattern || list[0].Reason == nil ||
+		*list[0].Reason != "fixed" {
+		t.Fatalf("block list = %+v", list)
+	}
+}
+
+func assertBlockChangedJournal(t *testing.T, root string) {
+	t.Helper()
+	rows := configJournalRows(t, root, "config.block.changed")
+	if len(rows) != 2 || !strings.Contains(rows[1].Payload, `"action":"remove"`) {
+		t.Fatalf("block changed rows = %+v", rows)
+	}
+}
+
+func TestConfigLockAndBlockCommands(t *testing.T) {
+	t.Parallel()
+	binary := buildBinary(t)
+	dir := t.TempDir()
+	root := t.TempDir()
+	explicit := filepath.Join(dir, "exa.toml")
+	writeStartup(t, explicit, root)
+	const key = "guardrail.screen_timeout_ms"
+	locked := runConfigOK(t, binary, dir, explicit, "lock", "add", key, "--reason", "managed", "-o", "json")
+	assertConfigMutation(t, locked.stdout, key, "add", "locked")
+	expectConfigResult(t, runConfigAt(t, binary, dir, explicit, "set", key, "2500"),
+		result{code: wantInvalid, stderr: "config store error: key_locked\n"})
+	assertKeyLockedJournal(t, root, key)
+	locks := runConfigOK(t, binary, dir, explicit, "lock", "list", "-o", "json")
+	assertLockList(t, locks.stdout, key)
+	unlocked := runConfigOK(t, binary, dir, explicit, "lock", "remove", key, "-o", "json")
+	assertConfigMutation(t, unlocked.stdout, key, "remove", "unlocked")
+	unlockRows := configJournalRows(t, root, "config.key_unlocked")
+	if len(unlockRows) != 1 || !strings.Contains(unlockRows[0].Payload, `"locked_by":"cli"`) {
+		t.Fatalf("key_unlocked rows = %+v", unlockRows)
+	}
+	expectConfigResult(t, runConfigAt(t, binary, dir, explicit, "set", key, "2500"), result{})
+	blocked := runConfigOK(t, binary, dir, explicit, "block", "add", "guardrail.*", "--reason", "fixed",
+		"-o", "json")
+	assertConfigMutation(t, blocked.stdout, "guardrail.*", "add", "blocked")
+	expectConfigResult(t, runConfigAt(t, binary, dir, explicit, "set", key, "3000"),
+		result{code: wantInvalid, stderr: "config store error: path_blocked\n"})
+	blocks := runConfigOK(t, binary, dir, explicit, "block", "list", "-o", "json")
+	assertBlockList(t, blocks.stdout, "guardrail.*")
+	removed := runConfigOK(t, binary, dir, explicit, "block", "remove", "guardrail.*", "-o", "json")
+	assertConfigMutation(t, removed.stdout, "guardrail.*", "remove", "removed")
+	assertBlockChangedJournal(t, root)
+	expectConfigResult(t, runConfigAt(t, binary, dir, explicit, "set", key, "3000"), result{})
 }

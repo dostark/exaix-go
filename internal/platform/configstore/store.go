@@ -52,6 +52,8 @@ const (
 	RateLimited      ErrorKind = "rate_limited"
 	HistoryNotFound  ErrorKind = "history_not_found"
 	RecoveryRefused  ErrorKind = "recovery_refused"
+	KeyLocked        ErrorKind = "key_locked"
+	PathBlocked      ErrorKind = "path_blocked"
 )
 
 // Error holds the store refusal and an optional diagnostic cause.

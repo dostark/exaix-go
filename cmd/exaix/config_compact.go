@@ -5,6 +5,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform/configstore"
 )
 
@@ -60,14 +61,14 @@ func runConfigCompact(args []string, out, stderr io.Writer) int {
 
 func executeConfigCompact(ctx context.Context, root string, recoverMode bool) (int, error) {
 	if recoverMode {
-		return configstore.RecoverConfig(ctx, root)
+		return configstore.RecoverConfig(ctx, root, leaf.ActorTypeUser)
 	}
 	writer, err := configstore.OpenWrite(ctx, root)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = writer.Close() }()
-	return writer.Compact(ctx)
+	return writer.Compact(ctx, leaf.ActorTypeUser)
 }
 
 func parseConfigCompact(args []string) (configCompactOptions, bool) {
