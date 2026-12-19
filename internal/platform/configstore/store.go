@@ -45,6 +45,15 @@ const (
 	Canceled         ErrorKind = "canceled"
 	DeadlineExceeded ErrorKind = "deadline_exceeded"
 	Busy             ErrorKind = "busy"
+	ActorRefused     ErrorKind = "actor_refused"
+	UnknownKey       ErrorKind = "unknown_key"
+	InvalidValue     ErrorKind = "invalid_value"
+	HeadMoved        ErrorKind = "config_head_moved"
+	RateLimited      ErrorKind = "rate_limited"
+	HistoryNotFound  ErrorKind = "history_not_found"
+	RecoveryRefused  ErrorKind = "recovery_refused"
+	KeyLocked        ErrorKind = "key_locked"
+	PathBlocked      ErrorKind = "path_blocked"
 )
 
 // Error holds the store refusal and an optional diagnostic cause.

@@ -51,10 +51,12 @@ func TestStandaloneFixturePackEndToEnd(t *testing.T) {
 			t.Fatalf("exit %d, want %d; summary %+v\nstderr %s", code, exitFailure, summary, stderr)
 		}
 		want := map[string][2]string{
-			scenarioPassing:     {string(VerdictPass), ""},
-			scenarioNeedsDrive:  {string(VerdictUnavailable), ReasonRequiresDriver},
-			scenarioGated:       {string(VerdictFail), ReasonSecurityGate},
-			scenarioSuppression: {string(VerdictPass), ""},
+			scenarioPassing:        {string(VerdictPass), ""},
+			scenarioNeedsDrive:     {string(VerdictUnavailable), ReasonRequiresDriver},
+			scenarioGated:          {string(VerdictFail), ReasonSecurityGate},
+			scenarioSuppression:    {string(VerdictPass), ""},
+			"config-set-rollback":  {string(VerdictPass), ""},
+			"memory-search-delete": {string(VerdictPass), ""},
 		}
 		for id, verdict := range want {
 			var manifest RunManifest
@@ -64,7 +66,7 @@ func TestStandaloneFixturePackEndToEnd(t *testing.T) {
 			}
 		}
 		assertSummaryRecord(t, stderr, map[string]float64{
-			"pass": 2, "fail": 1, "unavailable": 1, "infrastructure_failure": 0,
+			"pass": 4, "fail": 1, "unavailable": 1, "infrastructure_failure": 0,
 		})
 	})
 }

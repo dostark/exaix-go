@@ -310,3 +310,104 @@ enabled = false
 	t.Logf("receipt: provider=deepseek image=%s trace=%s dynamic_rows=%d log_verify=ok",
 		image, liveToolsDeepSeekTrace, len(dynamics))
 }
+
+func writeLiveMemorySearchBlueprint(t *testing.T, root, role string) {
+	t.Helper()
+	agents := filepath.Join(root, "Blueprints", "Agents")
+	if err := os.MkdirAll(agents, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	content := fmt.Sprintf(`---
+agent_role: %q
+name: %q
+model: ""
+model_size: M
+permitted_tools:
+  - search_memory
+---
+
+You are a planner.
+`, role, role)
+	if err := os.WriteFile(filepath.Join(agents, role+".md"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "Blueprints", "Skills"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLivePlanningSearchMemoryUsesStore(t *testing.T) {
+	t.Setenv(l0.EnvLLMProvider, string(leaf.ProviderMock))
+	root := shortTempDir(t)
+	target := filepath.Join(root, "portal-target")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeLiveMemorySearchBlueprint(t, root, leaf.DefaultAgentRole)
+	copyMemoryTree(t, filepath.Join("..", "..", "internal", "platform", "memorystore", "testdata", "memory"),
+		filepath.Join(root, "Memory"))
+	call := map[string]any{
+		"id": "call_memory", "name": "search_memory",
+		"input": map[string]any{"query": "config", "limit": 3},
+	}
+	writeToolsSliceFixtureCalls(t, root, []map[string]any{call})
+	binary := buildFakeOCIBinary(t)
+	dir := filepath.Dir(binary)
+	for name, data := range map[string]string{
+		fakePodmanName: fakePodmanScript, "run-plan-agent": fakePlanAgent,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), fakeOCIDirMode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := planDaemon{
+		attemptDaemon: startAttemptDaemonConfig(t, binary, root, toolsSliceConfig(target, planTestImage, true)),
+		root:          root,
+	}
+	defer d.stop()
+	activated := runExactl(t, d.binary, "portal", "activate", "docs", "--config", d.config, "-o", "json")
+	if activated.code != wantOK {
+		t.Fatalf("portal activate = %+v", activated)
+	}
+	rebuild := runExactl(t, d.binary, "memory", "rebuild-index", "--config", d.config, "-o", "json")
+	if rebuild.code != wantOK {
+		t.Fatalf("memory rebuild = %+v", rebuild)
+	}
+	const trace = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	created := createPortalRequest(t, d, "docs", trace, toolsSliceBody)
+	if created.code != wantOK {
+		t.Fatalf("portal request create = %+v", created)
+	}
+	d.waitPlanned(t)
+	rows := traceRows(t, d, trace)
+	if !traceHasSearchMemoryResult(rows) {
+		t.Fatalf("trace lacks search_memory result with real store hit: %+v", rows)
+	}
+	for _, action := range []string{"broker.portal.tools.allowed", "broker.portal.tools.completed"} {
+		if len(traceRowsForAction(rows, action)) != 0 {
+			t.Fatalf("trace has %s rows for a memory-only tool call", action)
+		}
+	}
+}
+
+func traceHasSearchMemoryResult(rows []daemonActivityRow) bool {
+	for _, row := range rows {
+		if row.ActionType != "dynamic_tool_call" {
+			continue
+		}
+		var payload struct {
+			Tool          string `json:"tool"`
+			ResultSummary string `json:"resultSummary"`
+			Phase         string `json:"phase"`
+		}
+		if json.Unmarshal([]byte(row.Payload), &payload) != nil {
+			continue
+		}
+		if payload.Tool == "search_memory" && payload.Phase == "planning" &&
+			strings.Contains(payload.ResultSummary, "Config shape") &&
+			strings.Contains(payload.ResultSummary, "content_trust") {
+			return true
+		}
+	}
+	return false
+}

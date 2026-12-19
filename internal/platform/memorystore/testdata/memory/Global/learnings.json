@@ -1,0 +1,26 @@
+{
+  "version": "1.0.0",
+  "updated_at": "2030-01-01T00:00:00.000Z",
+  "learnings": [
+    {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "created_at": "2030-01-01T00:00:00.000Z",
+      "source": "user",
+      "scope": "global",
+      "title": "Config shape",
+      "description": "Settings live in config.db for config shape.",
+      "category": "pattern",
+      "tags": ["config", "storage"],
+      "confidence": "high",
+      "status": "approved"
+    }
+  ],
+  "patterns": [],
+  "anti_patterns": [],
+  "statistics": {
+    "total_learnings": 1,
+    "by_category": {"pattern": 1},
+    "by_project": {},
+    "last_activity": "2030-01-01T00:00:00.000Z"
+  }
+}

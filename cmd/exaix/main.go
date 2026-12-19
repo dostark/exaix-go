@@ -42,6 +42,23 @@ const (
 		"       " + configReloadSyntax + "\n" +
 		"       " + configGetSyntax + "\n" +
 		"       " + configHistorySyntax + "\n" +
+		"       " + configSetSyntax + "\n" +
+		"       " + configUnsetSyntax + "\n" +
+		"       " + configRollbackSyntax + "\n" +
+		"       " + configCompactSyntax + "\n" +
+		"       " + configLockAddSyntax + "\n" +
+		"       " + configLockRemoveSyntax + "\n" +
+		"       " + configLockListSyntax + "\n" +
+		"       " + configBlockAddSyntax + "\n" +
+		"       " + configBlockRemoveSyntax + "\n" +
+		"       " + configBlockListSyntax + "\n" +
+		"       " + memorySearchSyntax + "\n" +
+		"       " + memoryRebuildSyntax + "\n" +
+		"       " + memoryProjectSyntax + "\n" +
+		"       " + memoryExecutionSyntax + "\n" +
+		"       " + memoryGlobalSyntax + "\n" +
+		"       " + memoryDeleteSyntax + "\n" +
+		"       " + costReportSyntax + "\n" +
 		"       exactl factory fold <snapshot.json>\n" +
 		"       exactl log verify --db <path> [--checkpoint <file>]\n" +
 		"       exactl log checkpoint export --db <path> --out <file>\n" +
@@ -111,6 +128,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 // runController dispatches the exactl arguments and returns the exit status.
+//
+//nolint:gocyclo,gocognit // The controller dispatch checks each command once in fixed order.
 func runController(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		return runRole(sdk.RoleExactl, stderr)
@@ -135,6 +154,45 @@ func runController(args []string, stdout, stderr io.Writer) int {
 	}
 	if isConfigQuery(args, configHistoryWord) {
 		return runConfigHistory(args[len(configQueryWords(configHistoryWord)):], stdout, stderr)
+	}
+	if isConfigWrite(args, configSetWord) {
+		return runConfigSet(args[len(configQueryWords(configSetWord)):], stdout, stderr)
+	}
+	if isConfigWrite(args, configUnsetWord) {
+		return runConfigUnset(args[len(configQueryWords(configUnsetWord)):], stdout, stderr)
+	}
+	if isConfigWrite(args, configRollbackWord) {
+		return runConfigRollback(args[len(configQueryWords(configRollbackWord)):], stdout, stderr)
+	}
+	if isConfigWrite(args, configCompactWord) {
+		return runConfigCompact(args[len(configQueryWords(configCompactWord)):], stdout, stderr)
+	}
+	if isConfigWrite(args, configLockWord) {
+		return runConfigLock(args[len(configQueryWords(configLockWord)):], stdout, stderr)
+	}
+	if isConfigWrite(args, configBlockWord) {
+		return runConfigBlock(args[len(configQueryWords(configBlockWord)):], stdout, stderr)
+	}
+	if isMemoryCommand(args, memorySearchWord) {
+		return runMemorySearch(args[len(configQueryWords(memorySearchWord)):], stdout, stderr)
+	}
+	if isMemoryCommand(args, memoryRebuildWord) {
+		return runMemoryRebuild(args[len(configQueryWords(memoryRebuildWord)):], stdout, stderr)
+	}
+	if isMemoryCommand(args, memoryProjectWord) {
+		return runMemoryProject(args[len(configQueryWords(memoryProjectWord)):], stdout, stderr)
+	}
+	if isMemoryCommand(args, memoryExecutionWord) {
+		return runMemoryExecution(args[len(configQueryWords(memoryExecutionWord)):], stdout, stderr)
+	}
+	if isMemoryCommand(args, memoryGlobalWord) {
+		return runMemoryGlobal(args[len(configQueryWords(memoryGlobalWord)):], stdout, stderr)
+	}
+	if isMemoryCommand(args, memoryDeleteWord) {
+		return runMemoryDelete(args[len(configQueryWords(memoryDeleteWord)):], stdout, stderr)
+	}
+	if isCostReport(args) {
+		return runCostReport(args[len(configQueryWords(costReportWord)):], stdout, stderr)
 	}
 	if isConfigFileCheck(args) {
 		return runConfigFileCheck(args[len(configFileCheckWords()):], stdout, stderr)

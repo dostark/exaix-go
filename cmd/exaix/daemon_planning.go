@@ -144,7 +144,7 @@ type daemonPlanningJournal interface {
 // openDaemonPlanning wires the admission controller and the planning continuation.
 // It returns no controller when the planning image is absent or no trusted worker backend exists.
 //
-//nolint:revive // The explicit dependencies keep the daemon wiring readable.
+//nolint:revive,funlen // The explicit dependencies keep the daemon wiring readable.
 func openDaemonPlanning(
 	root string, startup l1.StartupConfig, selection l0.ProviderSelection,
 	configSource daemon.PlanningConfigSource, journal daemonPlanningJournal, provider daemon.ProviderBroker,
@@ -164,18 +164,27 @@ func openDaemonPlanning(
 	if image == "" || attempts == nil {
 		return e, nil
 	}
+	memoryCtx, cancelMemory := context.WithTimeout(context.Background(), configCheckTimeout)
+	memoryStore, err := openMemoryStore(memoryCtx, startup, root)
+	cancelMemory()
+	if err != nil {
+		return daemonPlanning{close: func() {}}, err
+	}
 	_, promptTokenizer := planningPromptSettings(startup.Config)
 	coordinator, err := daemon.NewAttemptCoordinator(daemon.Startup{
 		Journal: journal, Provider: provider, PortalTools: daemonPortalTools{broker: portal.broker, uid: ownerUID},
+		MemorySearch:   memoryStore,
 		PlanningConfig: configSource, Tokenizer: promptTokenizer, BindingChecker: submitter,
 		ProviderSelection: selection, Clock: time.Now, NewID: newUUIDv4, Attempts: attempts, Logger: logger,
 	})
 	if err != nil {
+		_ = memoryStore.Close()
 		return daemonPlanning{close: func() {}}, err
 	}
 	e.coordinator = coordinator
 	runRoot, cleanup, err := openPlanningRunRoot(root, startup)
 	if err != nil {
+		_ = memoryStore.Close()
 		return daemonPlanning{close: func() {}}, err
 	}
 	agents, err := platform.OpenAgentsSource(
@@ -183,6 +192,7 @@ func openDaemonPlanning(
 		attemptSourceTenant, attemptSourceGeneration,
 	)
 	if err != nil {
+		_ = memoryStore.Close()
 		cleanup()
 		return daemonPlanning{close: func() {}}, err
 	}
@@ -191,6 +201,7 @@ func openDaemonPlanning(
 		attemptSourceTenant, attemptSourceGeneration,
 	)
 	if err != nil {
+		_ = memoryStore.Close()
 		_ = agents.Close()
 		cleanup()
 		return daemonPlanning{close: func() {}}, err
@@ -213,6 +224,7 @@ func openDaemonPlanning(
 	continuationCfg.Logger = logger
 	continuation, err := daemon.NewPlanContinuation(continuationCfg)
 	if err != nil {
+		_ = memoryStore.Close()
 		_ = requests.plansRoot.Close()
 		_ = skills.Close()
 		_ = agents.Close()
@@ -229,6 +241,7 @@ func openDaemonPlanning(
 		NewID: newUUIDv4, Clock: time.Now, Logger: logger,
 	})
 	if err != nil {
+		_ = memoryStore.Close()
 		_ = requests.plansRoot.Close()
 		_ = skills.Close()
 		_ = agents.Close()
@@ -239,6 +252,7 @@ func openDaemonPlanning(
 	e.clarifier = controller
 	e.planAttempts = planAttempts
 	e.close = func() {
+		_ = memoryStore.Close()
 		_ = requests.requestsRoot.Close()
 		_ = requests.plansRoot.Close()
 		_ = skills.Close()

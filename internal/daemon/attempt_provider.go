@@ -56,7 +56,8 @@ func (h *attemptHandler) planTools(ctx context.Context) (attempt.ProviderComplet
 		Classification: h.run.req.Classification,
 		ConfigSource:   startup.PlanningConfig, BindingChecker: startup.BindingChecker,
 		Tokenizer: startup.Tokenizer, Provider: startup.Provider, Portal: startup.PortalTools,
-		Journal: startup.Journal, Clock: startup.Clock, NewID: startup.NewID, Logger: startup.Logger,
+		MemorySearch: startup.MemorySearch,
+		Journal:      startup.Journal, Clock: startup.Clock, NewID: startup.NewID, Logger: startup.Logger,
 	})
 	if err != nil {
 		return h.recordCompletion(ctx, AttemptTaskPlan, attempt.ProviderCompletion{},

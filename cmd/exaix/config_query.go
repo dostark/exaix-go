@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/platform"
@@ -43,7 +42,7 @@ type configQueryOptions struct {
 
 type configGetOutput struct {
 	Path    string  `json:"path"`
-	Value   int     `json:"value"`
+	Value   any     `json:"value"`
 	Profile *string `json:"profile"`
 }
 
@@ -69,10 +68,7 @@ func runConfigGet(args []string, out, stderr io.Writer) int {
 }
 
 func checkConfigKey(key string, stderr io.Writer) (registry *l1.ConfigRegistry, status int) {
-	registry = l1.NewConfigRegistry()
-	if err := l1.RegisterGuardrailScreenTimeout(registry); err != nil {
-		return nil, writeLine(stderr, configErrorPrefix+"unknown", exitFailure)
-	}
+	registry = l1.NewAdminConfigRegistry()
 	if _, found := registry.Definition(key); !found {
 		return nil, writeLine(stderr, configKeyNotFound, exitConfigKeyNotFound)
 	}
@@ -93,7 +89,7 @@ func executeConfigGet(
 	if err != nil {
 		return writeLine(stderr, configStoreErrorPrefix+string(configstore.KindOf(err)), exitFailure)
 	}
-	setting, err := l1.ResolveGuardrailSettings(registry, sources)
+	value, err := registry.Resolve(opts.key, sources)
 	if err != nil {
 		category := "unknown"
 		if invalid, ok := errors.AsType[*l1.ConfigValueError](err); ok {
@@ -101,7 +97,7 @@ func executeConfigGet(
 		}
 		return writeLine(stderr, configValueErrorPrefix+category, exitFailure)
 	}
-	return writeConfigGet(out, opts, int(setting.ScreenTimeout/time.Millisecond))
+	return writeConfigGet(out, opts, value)
 }
 
 func latestConfigSources(ctx context.Context, root, key string) (l1.ConfigSources, error) {
@@ -125,12 +121,17 @@ func latestConfigSources(ctx context.Context, root, key string) (l1.ConfigSource
 }
 
 func loadConfigQueryRoot(ctx context.Context, explicit string) (string, error) {
+	_, root, err := loadConfigQueryStartup(ctx, explicit)
+	return root, err
+}
+
+func loadConfigQueryStartup(ctx context.Context, explicit string) (l1.StartupConfig, string, error) {
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return l1.StartupConfig{}, "", err
 	}
 	dir, err := os.Getwd()
 	if err != nil {
-		return "", err
+		return l1.StartupConfig{}, "", err
 	}
 	selection := l1.StartupConfigSelection{
 		ExplicitPath: explicit, StartupDir: dir, Environment: platform.SnapshotBootEnvironment(l1.EnvConfigPath),
@@ -139,16 +140,20 @@ func loadConfigQueryRoot(ctx context.Context, explicit string) (string, error) {
 	dir = filepath.Dir(path)
 	reader, err := platform.OpenConfigFileSource(dir)
 	if err != nil {
-		return "", err
+		return l1.StartupConfig{}, "", err
 	}
 	defer func() { _ = reader.Close() }()
 	startup, err := l1.ActivateStartupConfig(
 		ctx, reader, filepath.Base(path), source, rand.Text(), l1.SlogConfigLifecycle{},
 	)
 	if err != nil {
-		return "", err
+		return l1.StartupConfig{}, "", err
 	}
-	return platform.ResolveWorkspaceRoot(dir, startup.Config.System.Root)
+	root, err := platform.ResolveWorkspaceRoot(dir, startup.Config.System.Root)
+	if err != nil {
+		return l1.StartupConfig{}, "", err
+	}
+	return startup, root, nil
 }
 
 func configQueryCategory(ctx context.Context, err error) string {
@@ -157,9 +162,11 @@ func configQueryCategory(ctx context.Context, err error) string {
 		return l1.ConfigFailureCategory(ctx.Err())
 	case errors.Is(err, platform.ErrWorkspaceRootMissing), errors.Is(err, platform.ErrWorkspaceRootInvalid):
 		return err.Error()
-	default:
-		return l1.ConfigFailureCategory(err)
 	}
+	if _, ok := errors.AsType[*configstore.Error](err); ok {
+		return string(configstore.KindOf(err))
+	}
+	return l1.ConfigFailureCategory(err)
 }
 
 func parseConfigQuery(args []string, verb string) (configQueryOptions, bool) {
@@ -220,11 +227,11 @@ func (opts *configQueryOptions) setHistoryLimit(value string) bool {
 	return true
 }
 
-func writeConfigGet(out io.Writer, opts configQueryOptions, millis int) int {
+func writeConfigGet(out io.Writer, opts configQueryOptions, value l1.ConfigValue) int {
 	if opts.output != configJSON {
-		return writeLine(out, strconv.Itoa(millis), exitOK)
+		return writeLine(out, value.Display(), exitOK)
 	}
-	return writeConfigJSON(out, configGetOutput{Path: opts.key, Value: millis})
+	return writeConfigJSON(out, configGetOutput{Path: opts.key, Value: value.JSONValue()})
 }
 
 func writeConfigJSON(out io.Writer, value any) int {

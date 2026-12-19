@@ -6,50 +6,52 @@ import (
 
 const (
 	// Config keys.
-	keyOverview       = "overview"
-	keyReferences2    = "references"
-	keyDate           = "date"
-	keyDecision       = "decision"
-	keyRationale      = "rationale"
-	keyAlternatives   = "alternatives"
-	keyStartedAt      = "started_at"
-	keyCompletedAt    = "completed_at"
-	keyRunnerID       = "runner_id"
-	keyContextFiles   = "context_files"
-	keyContextPortals = "context_portals"
-	keyChanges        = "changes"
-	keyFilesCreated   = "files_created"
-	keyFilesModified  = "files_modified"
-	keyFilesDeleted   = "files_deleted"
-	keyLessonsLearned = "lessons_learned"
-	keyErrorMessage2  = "error_message"
-	keyAmendments     = "amendments"
-	keyTrigger        = "trigger"
-	keySourceID       = "source_id"
-	keyQualityScore   = "quality_score"
-	keyApprovedAtMem  = "approved_at"
-	keyArchivedAt     = "archived_at"
-	keySupersedes     = "supersedes"
-	keySupersededBy   = "superseded_by"
-	keyLinks          = "links"
-	keyTargetID       = "target_id"
-	keyExtractedAt    = "extracted_at"
-	keyOperation      = "operation"
-	keyTargetScope    = "target_scope"
-	keyTargetProject  = "target_project"
-	keyLearning       = "learning"
-	keyReviewedAt     = "reviewed_at"
-	keyReviewedBy2    = "reviewed_by"
-	keyExecutionID    = "execution_id"
-	keyUpdatedAtMem   = "updated_at"
-	keyStatistics     = "statistics"
-	keyLearnings      = "learnings"
-	keyAppliesTo2     = "applies_to"
-	keyAlternative    = "alternative"
-	keyTotalLearnings = "total_learnings"
-	keyByCategory     = "by_category"
-	keyByProject      = "by_project"
-	keyLastActivity   = "last_activity"
+	keyOverview        = "overview"
+	keyReferences2     = "references"
+	keyDate            = "date"
+	keyDecision        = "decision"
+	keyRationale       = "rationale"
+	keyAlternatives    = "alternatives"
+	keyStartedAt       = "started_at"
+	keyCompletedAt     = "completed_at"
+	keyRunnerID        = "runner_id"
+	keyContextFiles    = "context_files"
+	keyContextPortals  = "context_portals"
+	keyChanges         = "changes"
+	keyFilesCreated    = "files_created"
+	keyFilesModified   = "files_modified"
+	keyFilesDeleted    = "files_deleted"
+	keyLessonsLearned  = "lessons_learned"
+	keyErrorMessage2   = "error_message"
+	keyAmendments      = "amendments"
+	keyTrigger         = "trigger"
+	keySourceID        = "source_id"
+	keyQualityScore    = "quality_score"
+	keyApprovedAtMem   = "approved_at"
+	keyArchivedAt      = "archived_at"
+	keySupersedes      = "supersedes"
+	keySupersededBy    = "superseded_by"
+	keyLinks           = "links"
+	keyTargetID        = "target_id"
+	keyExtractedAt     = "extracted_at"
+	keyOperation       = "operation"
+	keyTargetScope     = "target_scope"
+	keyTargetProject   = "target_project"
+	keyLearning        = "learning"
+	keyReviewedAt      = "reviewed_at"
+	keyReviewedBy2     = "reviewed_by"
+	keyExecutionID     = "execution_id"
+	keyUpdatedAtMem    = "updated_at"
+	keyStatistics      = "statistics"
+	keyLearnings       = "learnings"
+	keyAppliesTo2      = "applies_to"
+	keyAlternative     = "alternative"
+	keyTotalLearnings  = "total_learnings"
+	keyByCategory      = "by_category"
+	keyByProject       = "by_project"
+	keyLastActivity    = "last_activity"
+	keyDeletedAtMem    = "deleted_at"
+	keyDeleteReasonMem = "delete_reason"
 
 	// Patterns.
 	keyPatterns     = "patterns"
@@ -171,6 +173,8 @@ type Learning struct {
 	Supersedes   Field[string]
 	SupersededBy Field[string]
 	Links        Field[[]LearningLink]
+	DeletedAt    Field[string]
+	DeleteReason Field[string]
 }
 
 // GlobalPattern is a pattern of the global memory.
@@ -242,6 +246,33 @@ type MemoryUpdateProposal struct {
 	Status        leaf.MemoryStatus
 	ReviewedAt    Field[string]
 	ReviewedBy    Field[leaf.ReviewSource]
+}
+
+// DecodeExecutionMemory decodes one execution memory document under limits.
+func DecodeExecutionMemory(raw []byte, limits Limits) (ExecutionMemory, error) {
+	value, err := decodeStructuredBytes(raw, limits)
+	if err != nil {
+		return ExecutionMemory{}, err
+	}
+	return decodeExecutionMemoryValue(value, nil)
+}
+
+// DecodeGlobalMemory decodes one global memory document under limits.
+func DecodeGlobalMemory(raw []byte, limits Limits) (GlobalMemory, error) {
+	value, err := decodeStructuredBytes(raw, limits)
+	if err != nil {
+		return GlobalMemory{}, err
+	}
+	return decodeGlobalMemoryValue(value, nil)
+}
+
+// DecodeLearning decodes one stored learning document under limits.
+func DecodeLearning(raw []byte, limits Limits) (Learning, error) {
+	value, err := decodeStructuredBytes(raw, limits)
+	if err != nil {
+		return Learning{}, err
+	}
+	return decodeLearningValue(value, nil)
 }
 
 func registerMemoryBankDecoders(registry map[string]Decoder) {
@@ -459,7 +490,7 @@ func learningKeys() []string {
 	return []string{
 		keyID2, keyCreatedAt, keySource, keySourceID, keyScope, keyProject, keyTitle, keyDescription, keyCategoryMem,
 		keyTags, keyConfidenceMem, keyQualityScore, keyReferences2, keyStatus, keyApprovedAtMem, keyArchivedAt,
-		keySupersedes, keySupersededBy, keyLinks,
+		keySupersedes, keySupersededBy, keyLinks, keyDeletedAtMem, keyDeleteReasonMem,
 	}
 }
 
@@ -484,6 +515,8 @@ func decodeLearningValue(val Value, base Path) (Learning, error) {
 	out.Supersedes, issues = optionalUUID(kept, keySupersedes, base, issues)
 	out.SupersededBy, issues = optionalUUID(kept, keySupersededBy, base, issues)
 	out.Links, issues = optionalDecodedList(kept, keyLinks, base, decodeLearningLinkValue, issues)
+	out.DeletedAt, issues = optionalDateTime(kept, keyDeletedAtMem, base, issues)
+	out.DeleteReason, issues = optionalStringField(kept, keyDeleteReasonMem, base, issues)
 	if len(issues) > 0 {
 		return Learning{}, &ValidationError{Issues: issues}
 	}

@@ -158,6 +158,8 @@ type Startup struct {
 	ProviderConfigured bool
 	// PortalTools executes planning read-tool rounds through the portal broker.
 	PortalTools PortalToolReader
+	// MemorySearch searches the derived memory index for planning.
+	MemorySearch MemorySearcher
 	// PlanningConfig supplies the current planning config snapshot.
 	PlanningConfig PlanningConfigSource
 	// Tokenizer counts planning tool tokens. Nil uses l0.EstimateTokens.

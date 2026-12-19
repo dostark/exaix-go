@@ -29,11 +29,7 @@ func (e fakeEnv) Lookup(key string) (string, bool) {
 
 func mustRegisterGuardrail(t *testing.T) *l1.ConfigRegistry {
 	t.Helper()
-	registry := l1.NewConfigRegistry()
-	if err := l1.RegisterGuardrailScreenTimeout(registry); err != nil {
-		t.Fatal(err)
-	}
-	return registry
+	return l1.NewAdminConfigRegistry()
 }
 
 func guardrailOverride(value string) l1.ConfigOverride {
@@ -42,12 +38,16 @@ func guardrailOverride(value string) l1.ConfigOverride {
 
 func TestConfigRegistryRejectsDuplicateKey(t *testing.T) {
 	registry := mustRegisterGuardrail(t)
-	err := l1.RegisterGuardrailScreenTimeout(registry)
+	definition, found := registry.Definition(l1.GuardrailScreenTimeoutKey)
+	if !found {
+		t.Fatal("guardrail definition missing")
+	}
+	err := registry.Register(definition)
 	var duplicate *l1.DuplicateConfigKeyError
 	if !errors.As(err, &duplicate) || duplicate.Key != l1.GuardrailScreenTimeoutKey {
 		t.Fatalf("got %v, want a duplicate key error", err)
 	}
-	definition, found := registry.Definition(l1.GuardrailScreenTimeoutKey)
+	definition, found = registry.Definition(l1.GuardrailScreenTimeoutKey)
 	if !found || definition.Description == "" {
 		t.Fatal("the first definition was replaced")
 	}
@@ -595,5 +595,21 @@ func TestZeroValueConfigRegistryRegisterDoesNotPanic(t *testing.T) {
 	got, resolveErr := registry.Resolve("zero.key", l1.ConfigSources{})
 	if resolveErr != nil || got.Text != "ok" {
 		t.Errorf("Resolve(zero.key) = %+v, err = %v; want ok", got, resolveErr)
+	}
+}
+
+func TestGuardrailHasOneRegistryDefinition(t *testing.T) {
+	registry := l1.NewAdminConfigRegistry()
+	definition, found := registry.Definition(l1.GuardrailScreenTimeoutKey)
+	if !found || definition.Swap != l1.SwapRestart {
+		t.Fatalf("guardrail definition = %+v, found = %v", definition, found)
+	}
+	if tier := registry.ResolveTier(l1.GuardrailScreenTimeoutKey); tier != l1.ConfigTierDangerous {
+		t.Fatalf("guardrail tier = %q, want dangerous", tier)
+	}
+	err := registry.Register(definition)
+	var duplicate *l1.DuplicateConfigKeyError
+	if !errors.As(err, &duplicate) || duplicate.Key != l1.GuardrailScreenTimeoutKey {
+		t.Fatalf("second guardrail registration = %v, want duplicate key error", err)
 	}
 }

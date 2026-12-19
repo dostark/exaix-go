@@ -60,3 +60,38 @@ subject and `TestRealFileFieldSensitivity` for a real-file kind.
 The example is [example.json](example.json). It keeps
 `packages/core/src/planning/delegate_brief.ts:parseAcceptanceFromContent` through the
 `acceptance-bullets` suite. `replay.json` records the verified generation.
+
+## Storage tables
+
+[storage_tables.json](storage_tables.json) classifies every kept SQLite table. `make inventory`
+checks the row set, classes and references. `make inventory-close` also requires the recorded
+evidence. Each row is listed here with its class and disposition:
+
+| Database | Table | Class | Disposition |
+| --- | --- | --- | --- |
+| `journal.db` | `activity` | `keep` | Journal event store; written and read by the runtime. |
+| `journal.db` | `leases` | `redesign` | Factory state moves to journal events or files. |
+| `journal.db` | `reviews` | `redesign` | Factory state moves to journal events or files. |
+| `journal.db` | `notifications` | `redesign` | Factory state moves to journal events or files. |
+| `journal.db` | `pending_tool_confirmations` | `redesign` | Factory state moves to journal events or files. |
+| `journal.db` | `provider_costs` | `omit` | Paid spend is the `provider.call.settled` journal rows. No Go code writes this table, so cost reports that read it do not show Go spend. |
+| `journal.db` | `artifacts` | `move` | Catalog table deferred to the storage-sqlite port. |
+| `journal.db` | `session_delegate_cycle_claims` | `redesign` | Factory state moves to journal events or files. |
+| `journal.db` | `model_catalog` | `move` | Team-owned table deferred to the model-registry port. |
+| `journal.db` | `model_pricing` | `move` | Team-owned table deferred to the model-registry port. |
+| `journal.db` | `model_latency` | `move` | Team-owned table deferred to the model-registry port. |
+| `journal.db` | `provider_rate_limit` | `omit` | The runtime uses the journal; no Solo consumer. |
+| `journal.db` | `registry_refresh_audit` | `move` | Team-owned table deferred to the model-registry port. |
+| `journal.db` | `model_benchmark` | `move` | Team-owned table deferred to the model-registry port. |
+| `journal.db` | `skill_revisions` | `move` | Catalog table deferred to the storage-sqlite port. |
+| `journal.db` | `skill_usage` | `move` | Catalog table deferred to the storage-sqlite port. |
+| `journal.db` | `skill_revision_scopes` | `move` | Catalog table deferred to the storage-sqlite port. |
+| `config.db` | `config_overrides` | `move` | Go reads the latest row and history; the storage-sqlite port owns the schema lifecycle and mutation. |
+| `config.db` | `config_mcp_blocklist` | `move` | `config.db` stays with the config store in the storage-sqlite port. |
+| `config.db` | `config_locked_keys` | `move` | `config.db` stays with the config store in the storage-sqlite port. |
+| `eval-history` | `eval_schema_version` | `move` | `eval-history` is deferred to the scenario runner. |
+| `eval-history` | `eval_runs` | `move` | `eval-history` is deferred to the scenario runner. |
+| `eval-history` | `eval_run_steps` | `move` | `eval-history` is deferred to the scenario runner. |
+| `eval-history` | `eval_criteria_results` | `move` | `eval-history` is deferred to the scenario runner. |
+| `memory.db` | `memory_entries` | `redesign` | Go-only derived index; the canonical Memory files stay authoritative. |
+| `memory.db` | `memory_fts` | `redesign` | Go-only derived FTS5 index; the canonical Memory files stay authoritative. |

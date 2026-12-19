@@ -415,10 +415,7 @@ func assertStartupConfigContext(t *testing.T, cause error) {
 
 func contextGetResult(ctx context.Context, t *testing.T, opts configQueryOptions, latest configLatest) result {
 	t.Helper()
-	registry := l1.NewConfigRegistry()
-	if err := l1.RegisterGuardrailScreenTimeout(registry); err != nil {
-		t.Fatal(err)
-	}
+	registry := l1.NewAdminConfigRegistry()
 	var stdout, stderr bytes.Buffer
 	return result{
 		code:   executeConfigGet(ctx, opts, registry, latest, &stdout, &stderr),

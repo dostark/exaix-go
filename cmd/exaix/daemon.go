@@ -117,6 +117,7 @@ func defaultDaemonStartupSeam() daemonStartupSeam {
 	}
 }
 
+//nolint:funlen // The startup sequence keeps each ownership boundary explicit.
 func runDaemonOwned(
 	root, instanceID string, startup l1.StartupConfig, configPath string,
 	logger *slog.Logger, stderr io.Writer, seam daemonStartupSeam,
@@ -164,7 +165,10 @@ func runDaemonOwned(
 		return failDaemonStart(stderr, logger, instanceID, daemonJournalReason(err))
 	}
 
-	configSource := openReloadablePlanningConfig(startup, configPath, layer.service, logger)
+	verifyCtx, verifyCancel := context.WithTimeout(context.Background(), configCheckTimeout)
+	verifyAndJournalConfigIntegrity(verifyCtx, root, layer.service, logger)
+	verifyCancel()
+	configSource := openReloadablePlanningConfig(startup, configPath, root, layer.service, logger)
 	provider, err := openDaemonProviderWithSource(
 		startup, root, ownerUID, layer.provider, logger, time.Now, configSource, egress.SenderOptions{},
 	)
@@ -405,7 +409,14 @@ func loadDaemonStartupConfigPaths(
 	if err != nil {
 		return l1.StartupConfig{}, "", "", err
 	}
-	return startup, filepath.Dir(path), path, nil
+	configDir = filepath.Dir(path)
+	if root, rootErr := platform.ResolveWorkspaceRoot(configDir, startup.Config.System.Root); rootErr == nil {
+		startup, err = loadDaemonStartupConfigWithOverrides(ctx, path, source, traceID, root, logger)
+		if err != nil {
+			return l1.StartupConfig{}, "", "", err
+		}
+	}
+	return startup, configDir, path, nil
 }
 
 func daemonHostReason(err error) string {

@@ -202,22 +202,25 @@ func mkdirChmod(t *testing.T, path string, mode os.FileMode) {
 func TestDaemonRefusesUnsafeRuntimeDir(t *testing.T) {
 	t.Parallel()
 	binary := buildBinary(t)
-	cases := map[string]string{
-		"symlink runtime dir":        "symlink",
-		"file runtime dir":           "file",
-		"0755 runtime dir":           "mode0755",
-		"group-writable runtime dir": "groupWritable",
-		"symlinked journal.db":       "symlinkJournal",
-		"dot runtime dir":            "dot",
-		"escaping runtime dir":       "escape",
+	cases := map[string]struct {
+		kind string
+		want string
+	}{
+		"symlink runtime dir":        {"symlink", "symlink"},
+		"file runtime dir":           {"file", "not_regular"},
+		"0755 runtime dir":           {"mode0755", "runtime_dir_unsafe"},
+		"group-writable runtime dir": {"groupWritable", "runtime_dir_unsafe"},
+		"symlinked journal.db":       {"symlinkJournal", "runtime_dir_unsafe"},
+		"dot runtime dir":            {"dot", "runtime_dir_unsafe"},
+		"escaping runtime dir":       {"escape", "runtime_dir_unsafe"},
 	}
-	for name, kind := range cases {
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
-			cfgPath := writeDaemonConfig(t, root, setupUnsafeRuntimeDir(t, kind, root))
+			cfgPath := writeDaemonConfig(t, root, setupUnsafeRuntimeDir(t, tc.kind, root))
 			got := runExaix(t, binary, "daemon", "--config", cfgPath)
-			if got.code != wantInvalid || !strings.Contains(got.stderr, "daemon error: runtime_dir_unsafe") {
-				t.Fatalf("got code %d, stderr %q, want exit 1 and runtime_dir_unsafe", got.code, got.stderr)
+			if got.code != wantInvalid || !strings.Contains(got.stderr, "daemon error: "+tc.want) {
+				t.Fatalf("got code %d, stderr %q, want exit 1 and %s", got.code, got.stderr, tc.want)
 			}
 		})
 	}

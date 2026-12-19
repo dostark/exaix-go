@@ -18,6 +18,7 @@ const (
 	storageClassMove     = "move"
 	databaseJournal      = "journal.db"
 	databaseConfig       = "config.db"
+	databaseMemory       = "memory.db"
 	databaseEvalHistory  = "eval-history"
 )
 
@@ -49,6 +50,7 @@ type storageSchema struct {
 func expectedNonJournalTables() map[string][]string {
 	return map[string][]string{
 		databaseConfig:      {"config_locked_keys", "config_mcp_blocklist", "config_overrides"},
+		databaseMemory:      {"memory_entries", "memory_fts"},
 		databaseEvalHistory: {"eval_criteria_results", "eval_run_steps", "eval_runs", "eval_schema_version"},
 	}
 }
@@ -97,7 +99,9 @@ func validateStorageTables(inv storageTables, schemaPath, phasesPath string) []s
 	}
 	seen := map[string]bool{}
 	journalSeen := map[string]bool{}
-	nonJournalSeen := map[string]map[string]bool{databaseConfig: {}, databaseEvalHistory: {}}
+	nonJournalSeen := map[string]map[string]bool{
+		databaseConfig: {}, databaseMemory: {}, databaseEvalHistory: {},
+	}
 	var problems []string
 	for _, entry := range inv.Entries {
 		problems = append(
@@ -126,6 +130,8 @@ func validateStorageEntry(
 		return append(problems, validateJournalEntry(entry, journalTables, journalSeen)...)
 	case databaseConfig, databaseEvalHistory:
 		return append(problems, validateNonJournalEntry(entry, nonJournalSeen)...)
+	case databaseMemory:
+		return append(problems, validateMemoryEntry(entry, nonJournalSeen)...)
 	default:
 		return append(problems, "storage-tables: unknown database "+entry.Database)
 	}
@@ -154,6 +160,31 @@ func validateNonJournalEntry(entry storageTableEntry, nonJournalSeen map[string]
 	}
 	if entry.Class != storageClassMove {
 		problems = append(problems, "storage-tables: "+entry.Database+" table "+entry.Table+" must move")
+	}
+	return problems
+}
+
+func validateMemoryEntry(entry storageTableEntry, nonJournalSeen map[string]map[string]bool) []string {
+	expected := expectedNonJournalTables()
+	if !slices.Contains(expected[databaseMemory], entry.Table) {
+		return []string{"storage-tables: unknown memory.db table " + entry.Table}
+	}
+	nonJournalSeen[databaseMemory][entry.Table] = true
+	var problems []string
+	if entry.Class != storageClassRedesign {
+		problems = append(problems, "storage-tables: memory.db table "+entry.Table+" must redesign")
+	}
+	if strings.TrimSpace(entry.Reason) == "" {
+		problems = append(problems, "storage-tables: memory.db table "+entry.Table+" needs a reason")
+	}
+	if entry.Step != 0 {
+		problems = append(problems, "storage-tables: memory.db table "+entry.Table+" must not name a step")
+	}
+	if entry.Source != "" {
+		problems = append(problems, "storage-tables: memory.db table "+entry.Table+" must not name a source")
+	}
+	if entry.TargetPhase != "" {
+		problems = append(problems, "storage-tables: memory.db table "+entry.Table+" must not name a target_phase")
 	}
 	return problems
 }

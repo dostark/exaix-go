@@ -376,7 +376,7 @@ func runtimeBoundaryDiagnostics(goos, relativeDir, relativeFile, importPath stri
 	if isSQLiteDriver(importPath) && !sqliteDriverAllowed(relativeDir, relativeFile, isWitness) {
 		items = append(items, diagnostic{
 			relativeFile, "sqlite-driver",
-			"the SQLite driver is allowed only in journalstore, configstore, sqlitefile, sqlitequal " +
+			"the SQLite driver is allowed only in journalstore, configstore, memorystore, sqlitefile, sqlitequal " +
 				"and cmd/exaix tests: " + importPath,
 		})
 	}
@@ -446,6 +446,7 @@ func sqliteDriverAllowed(directory, filename string, isWitness bool) bool {
 	for _, allowed := range []string{
 		"internal/platform/journalstore",
 		"internal/platform/configstore",
+		"internal/platform/memorystore",
 		"internal/platform/sqlitefile",
 		"tools/sqlitequal",
 	} {

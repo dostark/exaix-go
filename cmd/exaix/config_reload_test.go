@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -17,8 +18,11 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/platform/configstore"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 func startPlanDaemonConfigAtPath(
@@ -411,4 +415,118 @@ image = %q
 		*status.ConfigGeneration != newGeneration {
 		t.Fatalf("status generation = %v, want %s", status.ConfigGeneration, newGeneration)
 	}
+}
+
+func TestConfigReloadAppliesConfigDBOverride(t *testing.T) {
+	root := t.TempDir()
+	configPath := filepath.Join(root, "exa.toml")
+	writeConfigText(t, configPath,
+		"[system]\nroot = \".\"\n[planning]\ntools_enabled = false\n")
+	logger := slog.New(slog.DiscardHandler)
+	plain, err := loadDaemonStartupConfigAtPath(
+		t.Context(), configPath, l1.ConfigSourceDefaultFile, "trace", logger,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.Config.Planning.ToolsEnabled {
+		t.Fatal("plain startup enabled planning tools")
+	}
+	writeBoolOverride(t, root, "planning.tools_enabled", true)
+	source := openReloadablePlanningConfig(plain, configPath, root, nil, logger)
+	if err = source.Reload(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	current := source.Current()
+	if !current.Config.Planning.ToolsEnabled {
+		t.Fatal("reload did not apply the config.db override")
+	}
+	if current.Generation == plain.Generation {
+		t.Fatal("reload generation did not include the config.db override")
+	}
+	if current.Generation == configFileGeneration(t, configPath) {
+		t.Fatal("reload generation equals the TOML-only generation")
+	}
+}
+
+func writeBoolOverride(t *testing.T, root, key string, value bool) {
+	t.Helper()
+	writer, err := configstore.OpenWrite(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, setErr := writer.Set(t.Context(), key, schemas.Value{Kind: schemas.KindBool, Bool: value},
+		leaf.ActorTypeUser, configstore.WriteOptions{})
+	closeErr := writer.Close()
+	if setErr != nil {
+		t.Fatal(setErr)
+	}
+	if closeErr != nil {
+		t.Fatal(closeErr)
+	}
+}
+
+//nolint:gocyclo // The retry test verifies commit, failed reload, retry and status in one flow.
+func TestBuiltBinaryReloadFailureRetryAppliesOverride(t *testing.T) {
+	binary := buildBinary(t)
+	root := t.TempDir()
+	configPath := filepath.Join(root, "exa.toml")
+	validConfig := "[system]\nroot = \".\"\n[ai]\nprovider = \"mock\"\n" +
+		"[ai.mock]\nstrategy = \"pattern\"\n[quality_gate]\nenabled = false\n" +
+		"[planning]\ntools_enabled = false\n"
+	writeConfigText(t, configPath, validConfig)
+	started := runExactl(t, binary, "daemon", "start", "--config", configPath, "-o", "json")
+	if started.code != wantOK {
+		t.Fatalf("daemon start = %+v", started)
+	}
+	stopped := false
+	stop := func() {
+		if !stopped {
+			stopAdminDaemon(binary, configPath)
+			stopped = true
+		}
+	}
+	t.Cleanup(stop)
+	initialGeneration := adminFileDigest(t, configPath)
+	if got := adminStatusGeneration(t, binary, configPath); got != initialGeneration {
+		t.Fatalf("initial generation = %s, want %s", got, initialGeneration)
+	}
+	writeConfigText(t, configPath, "[system\nroot = \"")
+	writerConfig := filepath.Join(root, "writer.toml")
+	writeConfigText(t, writerConfig, "[system]\nroot = \".\"\n")
+	committed := runConfigAt(t, binary, root, writerConfig, "set", "planning.tools_enabled", "true")
+	if committed.code != wantInvalid || !strings.Contains(committed.stderr, "config reload error") {
+		t.Fatalf("committed write with failed reload = %+v", committed)
+	}
+	updated := configJournalRows(t, root, configUpdatedAction)
+	if len(updated) != 1 || updated[0].Target != "planning.tools_enabled" {
+		t.Fatalf("config.updated rows = %+v, want one committed write", updated)
+	}
+	failed := configJournalRows(t, root, daemon.EventConfigReloadFailed)
+	if len(failed) == 0 {
+		t.Fatal("config.reload.failed row missing")
+	}
+	if got := adminStatusGeneration(t, binary, writerConfig); got != initialGeneration {
+		t.Fatalf("generation after failed reload = %s, want %s", got, initialGeneration)
+	}
+	expectConfigResult(t, runConfigAt(t, binary, root, writerConfig, "get", "planning.tools_enabled"),
+		result{stdout: "true\n"})
+	writeConfigText(t, configPath, validConfig)
+	reloaded := runExactl(t, binary, "config", "reload", "--config", configPath, "-o", "json")
+	if reloaded.code != wantOK {
+		t.Fatalf("retry reload = %+v", reloaded)
+	}
+	var output configReloadOutput
+	if err := json.Unmarshal([]byte(reloaded.stdout), &output); err != nil {
+		t.Fatalf("decode reload output %q: %v", reloaded.stdout, err)
+	}
+	if output.Event != daemon.EventConfigReloadApplied || output.Status != configReloadStatus ||
+		output.Generation == "" || output.Generation == initialGeneration {
+		t.Fatalf("retry reload output = %+v, want a generation with the override", output)
+	}
+	if got := adminStatusGeneration(t, binary, configPath); got != output.Generation {
+		t.Fatalf("generation after retry = %s, want %s", got, output.Generation)
+	}
+	assertReloadGenerationJournaled(t, root, output.Generation)
+	stop()
 }

@@ -216,7 +216,10 @@ effects.
 `l1.ConfigRegistry` holds the settings that are registered once at startup. `Register` takes
 one `ConfigDefinition` and rejects a duplicate key without replacing the first definition.
 Each definition names its value kind, its default, its optional bounds or allowed list, its
-swap class, its edition list, its approval tier and its permitted sources.
+swap class, its edition list, its approval tier and its permitted sources. A pattern key uses
+`*` for one dotted segment: `paths.*` matches `paths.<name>` and `models.*.model` matches
+`models.<name>.model`. `Definition` and `Resolve` resolve a concrete key through the matching
+pattern definition.
 
 `Resolve` uses the first present source that the definition permits:
 
@@ -263,10 +266,100 @@ Both query commands read `<root>/.exa/config.db`. The workspace root comes from 
 selected startup file. The store location is fixed even when `[paths].runtime` names
 another directory.
 
-`config get` reads the last row for the registered key. An absent store, no matching row
-or an unset row gives the registered default. `config history` shows the raw rows newest
-first, including unset rows and values that fail the get command's numeric rules. It
-defaults to 50 rows and accepts a limit from 1 to 1000.
+`config get` resolves any key registered in `l1.NewAdminConfigRegistry`, which holds the
+kept `configurable()` settings, including a concrete key matched by a pattern definition
+such as `paths.*` or `models.*.model`. It reads the last row for the key. An absent store, no
+matching row or an unset row gives the registered default. The text output prints a number
+in decimal form, a boolean as `true` or `false`, text as written and a string list
+comma-separated. JSON carries the typed value: a number, boolean, string or string array.
+An unknown key exits 3 with `config key not found`. `config set` refuses an unregistered
+key. `config history` shows the raw rows newest first, including unset rows and values that
+fail the get command's numeric rules. It defaults to 50 rows and accepts a limit from 1 to
+1000.
+
+`config set <key> <value>` and `config unset <key>` write overrides to
+`<root>/.exa/config.db`. Both require an operator actor. Each write validates the value
+against the registry inside one transaction and appends one `config_overrides` row. The CLI
+stores swap class `hot` for `set` and `unset`, even for a restart-only definition. A rollback
+stores the swap class of its target row. The CLI parses `<value>` as JSON first, then with the
+kept JavaScript Number grammar (`Infinity`, `0x`, `0b`, `0o`, decimal and exponent forms, and
+empty text as 0), then `true` or `false`, and otherwise as text. A JSON string list stores as
+JSON array text. A stored override takes precedence over the startup file for its key. The
+startup loaders and `config reload` read the latest row per key, skip unset rows and keys
+without a registry definition, and overlay the remaining values at their dotted key paths. An
+invalid registered value fails the load with its registry category. The config generation
+covers the TOML bytes and the sorted applied override lines. A missing `config.db` means no
+overrides, and no watcher reads the database.
+
+Override command examples:
+
+```sh
+exactl config set guardrail.screen_timeout_ms 2500
+exactl config history guardrail.screen_timeout_ms
+exactl config lock add guardrail.screen_timeout_ms --reason managed
+exactl config lock remove guardrail.screen_timeout_ms
+exactl config rollback guardrail.screen_timeout_ms 1
+exactl config block add "ai.*" --reason managed
+exactl config block remove "ai.*"
+```
+
+`--expected-head <id>` compares the key's latest history ID inside the write transaction
+and refuses a mismatch with `config store error: config_head_moved`. `--dry-run` runs the
+same validation and writes no store row, journal row or reload. A committed write appends a
+`config.updated` journal row with the key, source, swap class and history ID, but no value.
+After the commit the command asks a running daemon to reload through
+`daemonhost.Client.ConfigReload`. An absent daemon leaves the write committed.
+
+The writer enforces the kept limits: 10 CLI writes inside 5 seconds give `rate_limited`,
+the override table accepts up to 1,000,000 rows and logs a warning at 100,000 rows. An
+unset row is exempt from the row limit so an operator can recover a full store. Only
+`leaf.ActorTypeUser` may write; every other actor gives `config store error: actor_refused`.
+An unknown key gives `config key not found`, an invalid value gives
+`config value error: <category>`, and a malformed command line exits 2.
+
+`config history <key>` lists the append-only rows newest first, 50 by default and up to
+1,000. `config rollback <key> <id>` appends a new row with the value and swap class of
+history row `id`; it never rewrites old rows, and it refuses an id of another key with
+`config key not found`. A rollback to a non-null value counts toward the hard limit and
+journals `config.rolled_back` with the key, target id, source and swap class, but no value.
+
+Each `config set`, `config unset` and `config rollback` appends a `_checksum` row with
+source `integrity`; `config compact` does not append one. The checksum is SHA-256 over the
+sorted effective non-null overrides as `key||value` lines, and it excludes `_checksum`
+itself. Reads compare the stored checksum with a fresh compute. On daemon startup and
+`config reload`, a missing or unset `_checksum` row is seeded with the current computed
+checksum, and the outcome is journaled as `config.integrity_verified` or
+`config.integrity_mismatch`. A mismatch is reported and never repairs the store.
+
+`config compact` deletes superseded rows and keeps the newest row of every key, so every
+effective value and the history row the current value comes from stay intact. It reports
+the number of removed rows. `config compact --recover` is the explicit recovery path for
+a store with unreadable override rows: it rebuilds `config_overrides` from the readable
+history rows in one transaction, drops unreadable rows, keeps the newest readable row per
+key, regenerates the checksum and commits only after the rebuilt snapshot verifies. A
+failed recovery leaves the existing rows unchanged. An unreadable database reports
+`config store error: recovery_refused` and keeps its bytes.
+
+Only `leaf.ActorTypeUser` may run a config write at the writer boundary. Every other
+`leaf.ActorType` (`leaf.ActorTypeService`, `leaf.ActorTypeMcpClient`, `leaf.ActorTypeSystem`
+and `leaf.ActorTypeAgent`) gives `config store error: actor_refused`.
+
+`config lock add <key> [--reason <text>]` stores or refreshes a key lock in
+`config_locked_keys` with `locked_by` `cli`. `config lock remove <key>` deletes the lock,
+and `config lock list` shows Key, Locked by and Reason newest lock first. A locked key
+refuses `set`, `unset` and `rollback` with `config store error: key_locked`; the refusal
+leaves the head and effective value unchanged. A committed lock journals
+`config.key_locked` with the key, locked by and reason, and an unlock journals
+`config.key_unlocked` with the key and locked by.
+
+`config block add <pattern> [--reason <text>]` stores one global block pattern in
+`config_mcp_blocklist`; a duplicate pattern is ignored. `config block remove <pattern>`
+deletes the global pattern, and `config block list` shows Pattern, Reason and Created
+newest first. Patterns use one `*` wildcard: a prefix before `*` and a suffix after it
+must both match, and a pattern without `*` matches only an equal key. A matching block
+refuses `set`, `unset` and `rollback` for the operator principal with
+`config store error: path_blocked` and leaves the head and effective value unchanged. A
+block change journals `config.block.changed` with the action, pattern and optional reason.
 
 The commands open an existing database read-only and require the UTF-8 configuration
 schema. They check the filesystem entry types, row field types, and the 16 MiB per-query
@@ -276,7 +369,14 @@ update its bookkeeping files. Reads leave the committed rows, main database and
 existing WAL frames unchanged.
 
 The error line contains a category. The prefix identifies startup (`config error`),
-store access (`config store error`) or numeric resolution (`config value error`).
+store access (`config store error`) or numeric resolution (`config value error`). The store
+defines these refusal kinds: `not_found`, `not_regular`, `symlink`, `open_failed`,
+`not_config_store`, `schema_refused`, `invalid_row`, `result_too_large`, `canceled`,
+`deadline_exceeded`, `busy`, `actor_refused`, `unknown_key`, `invalid_value`,
+`config_head_moved`, `rate_limited`, `history_not_found`, `recovery_refused`, `key_locked`
+and `path_blocked`. The CLI prints `config store error: <kind>` for most kinds, `config key
+not found` for `unknown_key` and `history_not_found`, and `config value error: <category>`
+for `invalid_value`.
 
 ## Startup records
 
@@ -293,6 +393,48 @@ category and a generation. A failure also carries a bounded category. A failure 
 The records hold no authored value, no environment value and no host path. The failure
 category is the single schema issue code when there is one, a `read_` prefix plus the read
 category, `invalid_config` for several issues, `canceled`, `deadline_exceeded` or `unknown`.
+
+## Cost report
+
+`exactl cost report` prints one table row per `llm.usage` journal row and reads the
+trace's `provider.call.settled` rows for the paid outcome. The report resolves the
+workspace root from the startup file and reads `<workspace>/<paths.runtime>/journal.db`
+through the read-only journal query store. Use `--config <path>` to select the startup
+file.
+
+```sh
+exactl cost report
+exactl cost report --trace trace-1 --portal demo --model mock-1 --since 2026-01-01
+exactl cost report --group-by model
+```
+
+The options are `--trace <id>`, `--portal <alias>`, `--since <date>`, `--model <model>`
+and `--group-by model|portal|service`. The report joins usage rows and settlement rows by
+trace and provider service. The portal is the trace's `request.portal.bound` alias. The
+service is the provider actor of the rows. `llm.usage.cost_usd` is the authoritative
+cost: a nil cost or an `unknown` settled outcome reports `unknown`, a `released` outcome
+reports zero, and a missing provider, model or portal reports `unknown`, never zero.
+
+The record table columns are Timestamp, Trace, Portal, Provider/Model, Service,
+Tokens (P/C/T), Cache (Read/Create), Cost (USD) and Source. Cost values print with six
+decimals, such as `$0.012000`, or `unknown`. Source is `estimate` for a priced usage row,
+`released` for a released settlement and `unknown` for an unpriced row. The total lines
+show `Total Cost:`, `Total Tokens:` and, when cache tokens exist, `Total Cache Tokens:`.
+An unknown total prints `unknown (known subtotal $...)`.
+
+`--group-by model|portal|service` prints Group, Calls, Prompt, Completion, Cache Read,
+Cache Create, Cost (USD), Unpriced and Share by source. A group with an unpriced call
+reports `unknown` cost and counts that call in Unpriced. Share by source lists each cost
+source share in percent with one decimal place.
+
+Example record report:
+
+```text
+Timestamp                 Trace    Portal  Provider/Model  Service  Tokens (P/C/T)  Cache (Read/Create)  Cost (USD)  Source
+2026-01-01T00:00:00.000Z  trace-1  demo    mock/mock-1     mock     1000/500/1500   -/-                  $0.012000   estimate
+Total Cost:    $0.012000
+Total Tokens:  1500 (Prompt: 1000, Completion: 500)
+```
 
 ## Scoped TOML writes
 

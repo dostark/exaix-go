@@ -35,9 +35,13 @@ modified at build time. Both options write to standard output and exit with stat
 - `exactl daemon stop [--config <path>] [-o <text|json>]` stops the running instance and waits for lock release.
 - `exactl portal activate|deactivate|grant issue|grant revoke|grant ack|read` manages configured portals and reads one granted regular file through the running daemon. The [portal broker guide](docs/portal-broker.md) lists the commands, limits and refusal reasons.
 - `exactl config check-file <path>` checks one configuration file.
-- `exactl config get guardrail.screen_timeout_ms` prints the effective timeout.
-- `exactl config history guardrail.screen_timeout_ms` shows recent stored overrides.
-  See [configuration tooling](docs/tooling.md#configuration-get) for flags and refusal categories.
+- `exactl config get <key>` prints the effective value of any registered setting. Pattern keys such as `paths.*` and `models.*.model` resolve one concrete dotted segment.
+- `exactl config set <key> <value>` and `exactl config unset <key>` write one override to `<root>/.exa/config.db` and ask a running daemon to reload. They store swap class `hot` and parse the value as JSON, JavaScript Number, boolean or text; a JSON string list stores as JSON array text. A stored override takes precedence over the startup file.
+- `exactl config history guardrail.screen_timeout_ms`, `exactl config rollback <key> <id>` and `exactl config compact [--recover]` inspect history, append a rollback row and compact or recover the override table. Rollback keeps the target row's swap class; `set`, `unset` and `rollback` append a `_checksum` row, and daemon startup or reload seeds a missing checksum baseline. Startup and reload skip unset override rows.
+- `exactl config lock add|remove|list` and `exactl config block add|remove|list` lock keys and block patterns against config writes.
+- `exactl memory search <query>` ranks Memory entries from the derived FTS5 index and `exactl memory rebuild-index` rebuilds it from the canonical Memory files. `exactl memory project|execution|global` shows the canonical views and `exactl memory delete <id>` writes a durable tombstone. See [memory](docs/memory.md) for ranking fields, provenance, deletion, rebuild rules and the `search_memory` planning tool.
+- `exactl cost report` prints the LLM cost table from journal `llm.usage` and `provider.call.settled` rows with trace, portal, model and grouping filters. See [configuration](docs/config.md#cost-report) for fields, unknown rules and grouping.
+  See [configuration tooling](docs/tooling.md#configuration-get) and [configuration](docs/config.md#durable-overrides) for flags, precedence and refusal categories.
 - `exactl factory fold <snapshot.json>` prints the run state and the open reachability keys of one exported snapshot. It reads one file, opens no journal database and writes nothing. [Tooling](docs/tooling.md#factory-snapshot-fold) lists the input shape, limits and status codes.
 - `exactl log list --db <path>` lists the newest 50 rows from an existing journal. [Tooling](docs/tooling.md#journal-list) describes table and JSON output.
 - `exactl log wait --db <path> --event <name>` waits for a committed event. [Tooling](docs/tooling.md#journal-wait) describes the cursors and exit statuses.
