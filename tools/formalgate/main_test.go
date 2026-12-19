@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -1150,6 +1151,7 @@ func TestDependencyDocsMatchLock(t *testing.T) {
 	}
 	deps := string(depsData)
 	tooling := string(toolingData)
+	phaseNumber := regexp.MustCompile(`(?i)\bphase[\s_-]*\d+\b`)
 	for _, doc := range []struct {
 		name string
 		text string
@@ -1157,11 +1159,19 @@ func TestDependencyDocsMatchLock(t *testing.T) {
 		for _, want := range []string{
 			lock.Version, lock.Tag, lock.BaseURL, "Apache-2.0", "FormalGateFacts.dll",
 			"checksums.json", "source_date_epoch", "1704067200",
-			"phase-280-v0.1.0-release-receipt.json",
+			"verified release receipt", "tag_commit", "assets", "plugin", "corpus",
 		} {
 			if !strings.Contains(doc.text, want) {
 				t.Errorf("%s lacks %q", doc.name, want)
 			}
+		}
+		for _, forbidden := range []string{"phase-", "D-280", "exaix-dev-docs"} {
+			if strings.Contains(doc.text, forbidden) {
+				t.Errorf("%s contains forbidden phase or parent reference %q", doc.name, forbidden)
+			}
+		}
+		if phaseNumber.MatchString(doc.text) {
+			t.Errorf("%s contains a phase-number token", doc.name)
 		}
 	}
 	for _, want := range []string{
@@ -1171,11 +1181,6 @@ func TestDependencyDocsMatchLock(t *testing.T) {
 	} {
 		if !strings.Contains(tooling, want) {
 			t.Errorf("tooling.md lacks %q", want)
-		}
-	}
-	for _, forbidden := range []string{"Phase 280", "D-280", "exaix-dev-docs"} {
-		if strings.Contains(deps, forbidden) || strings.Contains(tooling, forbidden) {
-			t.Errorf("dependency docs contain forbidden phase or parent reference %q", forbidden)
 		}
 	}
 }

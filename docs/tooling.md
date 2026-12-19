@@ -916,10 +916,10 @@ documented JSON summary; it never invokes a shell.
 The reference gate records Dafny-version-specific snapshots outside the portable corpus and
 runs live conformance against pinned Dafny 4.11.0. The wrapper keeps `checksums.json`,
 `source_date_epoch: 1704067200`, and the release receipt fields consistent when the lock is
-updated. The receipt file `phase-280-v0.1.0-release-receipt.json` records `version`, `tag`,
-`tag_commit`, `release_url`, `dafny_version`, `source_date_epoch`, `checksums_asset`,
-`checksums_sha256`, `sha256sums_asset`, `sha256sums_sha256`, `assets`, `plugin` and `corpus`
-copied from the verified release.
+updated. The verified release receipt records `version`, `tag`, `tag_commit`, `release_url`,
+`dafny_version`, `source_date_epoch`, `checksums_asset`, `checksums_sha256`,
+`sha256sums_asset`, `sha256sums_sha256`, `assets`, `plugin` and `corpus` copied from the
+verified release.
 
 
 ## Gate tiers
@@ -1107,7 +1107,7 @@ A new target that compiles an internal package belongs after `layercheck`.
    `go run ./cmd/releasebundle -verify <download-dir>` in a `dafnygate` checkout.
 3. Copy the release `checksums.json` fields into [tools/formalgate/lock.json](../tools/formalgate/lock.json)
    and add the release `base_url`; keep `source_date_epoch` at `1704067200` for `v0.1.0`.
-4. Record the release receipt file `phase-280-v0.1.0-release-receipt.json` with the tag commit,
-   release URL, checksums/SHA256SUMS digests and copied asset, plugin and corpus fields.
+4. Record the verified release receipt with the tag commit, release URL,
+   checksums/SHA256SUMS digests and copied asset, plugin and corpus fields.
 5. Run `make formalgate-version`, `make formalgate DAFNY=<path>`,
    `make verify DAFNY=<path>`, and `make check` on every supported host.

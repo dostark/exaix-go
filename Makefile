@@ -263,7 +263,7 @@ formalgate-version:
 	@GOWORK=off $(GO) run ./tools/formalgate version
 
 # verify checks every internal/verified component with the pinned Dafny binary and goimports.
-# The layout and lock checks fail closed before dotnet or Dafny runs.
+# The layout and lock checks fail closed before Dafny or goimports runs.
 verify:
 	@test -n "$(DAFNY)" || { echo "Set DAFNY to the pinned Dafny 4.11.0 binary."; exit 1; }
 	@set -eu; \

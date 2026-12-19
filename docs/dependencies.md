@@ -63,8 +63,8 @@ and inline C# build from the repository gates.
 Rejected alternatives: adding a `go.mod` `tool` entry with inline C# source would keep the
 .NET build and plugin source inside this repository; keeping the inline prototype gate and
 118-case fixture tree would duplicate the upstream corpus and prevent independent versioned
-consumption. The verified release receipt file `phase-280-v0.1.0-release-receipt.json` records
-the tag commit, checksums and copied asset fields used by the lock.
+consumption. The verified release receipt records `version`, `tag`, `tag_commit`, the release
+URL, and the checksums, assets, plugin and corpus fields used by the lock.
 
 ## SQLite driver
 
