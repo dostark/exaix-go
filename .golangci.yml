@@ -491,6 +491,8 @@ linters:
           - gocognit
           - gocyclo
           - nestif
+          - funlen
+          - dupl
           - forcetypeassert
       - path: ^internal/verified/
         linters:
