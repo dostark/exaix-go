@@ -1,4 +1,0 @@
-TestResult.DisplayName,TestResult.Outcome
-RunLifecycleContracts.StepWitness (correctness),Failed
-RunLifecycleModel.CriterionWitness (correctness),Passed
-RunLifecycleModel.NextKeepsCancelledNeverDone (correctness),Passed

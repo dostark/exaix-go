@@ -1,7 +1,0 @@
-{
-  "description": "A method of the abstract module has decreases *, so it need not terminate. dafny audit reports it.",
-  "want": [
-    "audit",
-    "lock"
-  ]
-}

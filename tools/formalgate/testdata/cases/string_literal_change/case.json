@@ -1,6 +1,0 @@
-{
-  "description": "A changed space inside a string literal changes the canonical digest.",
-  "want": [
-    "lock"
-  ]
-}

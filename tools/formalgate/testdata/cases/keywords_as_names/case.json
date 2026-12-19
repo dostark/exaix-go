@@ -1,6 +1,0 @@
-{
-  "description": "The contextual keywords least and greatest name a function and a datatype. Dafny takes them as names, but the subset reserves every Dafny keyword it does not allow. The form is outside the allowed subset.",
-  "want": [
-    "allow"
-  ]
-}

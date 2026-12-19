@@ -1,4 +1,0 @@
-{
-  "description": "A helper module names values array0, array1, array1?, bv00 and bv01. Dafny scans them as identifiers, not as the type names array<N> and bv<N>, so they pass.",
-  "want": []
-}

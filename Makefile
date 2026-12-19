@@ -80,20 +80,18 @@ BUILD_TARGETS ?= linux/amd64
 RACE ?=
 HOOKS := $(shell git rev-parse --path-format=absolute --git-path hooks 2>/dev/null)
 VULN_DB ?= https://vuln.go.dev
-# DAFNY is the pinned Dafny 4.11.0 binary that make formalgate runs. DOTNET is the .NET 8 SDK that
-# builds the gate's fact extractor plugin against that Dafny install.
+# DAFNY is the pinned Dafny 4.11.0 binary that make formalgate and make verify run.
 DAFNY ?=
-DOTNET ?= dotnet
-FORMALGATE_PLUGIN_DIR := .build/formalgate-plugin
 VERIFY_TOOLS_DIR := $(CURDIR)/.build/bin
-VERIFY_RESOURCE_LIMIT ?= 2000000
+# Contradictory-assumption checking needs headroom on the largest verified component.
+VERIFY_RESOURCE_LIMIT ?= 4000000
 # CHECK_STAMP holds the key of the last tree that passed check. The key covers the index tree,
 # the Go version and the untracked files, so any change to them runs check again.
 CHECK_STAMP := $(shell git rev-parse --path-format=absolute --git-path exaix-check-pass 2>/dev/null)
 CHECK_KEY = { git write-tree && $(GO) version && git ls-files -o --exclude-standard && \
   git ls-files -o --exclude-standard | git hash-object --stdin-paths; } | git hash-object --stdin
 
-.PHONY: docs-update check check-cached ci build-all check-index fmt agentsdoc docs-check pkgdoc layercheck witness conformance sqlitequal inventory inventory-close parsers vet tidy lint lint-version vuln test build stub hooks scenarios formalgate verify
+.PHONY: docs-update check check-cached ci build-all check-index fmt agentsdoc docs-check pkgdoc layercheck witness conformance sqlitequal inventory inventory-close parsers vet tidy lint lint-version vuln test build stub hooks scenarios formalgate formalgate-version verify
 
 # CHECK_TARGETS is the step gate list. tools/gaterun runs it in order and prints each target's duration.
 CHECK_TARGETS := check-index fmt agentsdoc layercheck docs-check pkgdoc conformance inventory inventory-close parsers vet tidy lint test build stub
@@ -255,19 +253,17 @@ vuln:
 	$(GO) tool govulncheck -db "$(VULN_DB)" -C editionstub ./...; \
 	$(GO) tool govulncheck -db "$(VULN_DB)" -C tools/sqlitequal ./...
 
-# formalgate builds the fact extractor plugin against the Dafny install of DAFNY and runs the
-# formal-layer gate tests with both. It is manual: make test runs the same fixtures against the
-# recorded facts and Dafny reports.
+# formalgate runs the pinned dafnygate third-party conformance corpus with the Dafny binary of
+# DAFNY. It is manual: make test runs the unit suite without a Dafny install.
 formalgate:
 	@test -n "$(DAFNY)" || { echo "Set DAFNY to the pinned Dafny 4.11.0 binary."; exit 1; }
-	@$(DOTNET) build tools/formalgate/plugin/FormalGateFacts.csproj -c Release --nologo -v quiet \
-		-p:DafnyHome="$$(dirname "$$(readlink -f "$(DAFNY)")")" -o $(FORMALGATE_PLUGIN_DIR)
-	@GOWORK=off EXAIX_GO_DAFNY="$(DAFNY)" \
-		EXAIX_GO_FORMALGATE_PLUGIN="$(CURDIR)/$(FORMALGATE_PLUGIN_DIR)/FormalGateFacts.dll" \
-		$(GO) test ./tools/formalgate -count=1
+	@GOWORK=off $(GO) run ./tools/formalgate corpus -dafny "$(DAFNY)"
+
+formalgate-version:
+	@GOWORK=off $(GO) run ./tools/formalgate version
 
 # verify checks every internal/verified component with the pinned Dafny binary and goimports.
-# The layout and lock checks fail closed before dotnet or Dafny runs.
+# The layout and lock checks fail closed before Dafny or goimports runs.
 verify:
 	@test -n "$(DAFNY)" || { echo "Set DAFNY to the pinned Dafny 4.11.0 binary."; exit 1; }
 	@set -eu; \
@@ -306,8 +302,6 @@ verify:
 	  lock="internal/verified/$$comp.lock.json"; \
 	  [ -f "$$lock" ] || { echo "make verify: $$lock is missing" >&2; exit 1; }; \
 	done; \
-	$(DOTNET) build tools/formalgate/plugin/FormalGateFacts.csproj -c Release --nologo -v quiet \
-		-p:DafnyHome="$$(dirname "$$(readlink -f "$(DAFNY)")")" -o $(FORMALGATE_PLUGIN_DIR); \
 	mkdir -p $(VERIFY_TOOLS_DIR); \
 	GOWORK=off $(GO) build -o $(VERIFY_TOOLS_DIR)/goimports golang.org/x/tools/cmd/goimports; \
 	for dafny in internal/verified/*/dafny; do \
@@ -318,7 +312,6 @@ verify:
 	    approved="-approved internal/verified/$$comp.approved.json"; \
 	  fi; \
 	  PATH="$(VERIFY_TOOLS_DIR):$$PATH" GOWORK=off $(GO) run ./tools/formalgate check \
-	    -plugin "$(CURDIR)/$(FORMALGATE_PLUGIN_DIR)/FormalGateFacts.dll" \
 	    -dafny "$(DAFNY)" \
 	    -lock "internal/verified/$$comp.lock.json" \
 	    $$approved \

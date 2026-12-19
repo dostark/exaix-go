@@ -1,246 +1,251 @@
-// Command formalgate checks the dafny folder of one formal component as make verify does. It runs
-// dafny resolve with the fact extractor plugin, which writes the tokens and the parse tree that
-// Dafny itself read. On those facts it checks the allowed subset, the folder, include, import,
-// token, body and witness rules and the canonical lock. Then it runs dafny verify and dafny audit
-// with the approved list, and for a refining module a fresh translation that must match the
-// committed Go tree. It is a prototype of the formal-layer gate.
+// Command formalgate verifies and runs the pinned dafnygate third-party tool.
 //
-// Boundary: tool. It reads the dafny folder, the lock and the approved list, runs the pinned
-// Dafny binary with the plugin in that folder, writes only to a temporary folder and to standard
-// output and standard error.
+// Boundary: tool. It downloads and verifies pinned release assets in a cache,
+// then forwards check, digest, corpus, and version commands to the verified
+// binaries without building any inline plugin or gate implementation.
 package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
+	"strconv"
 )
 
-// Exit codes.
 const (
-	exitFailure = 1
-	exitUsage   = 2
+	commandVersion  = "version"
+	commandCheck    = "check"
+	commandDigest   = "digest"
+	exitUsageCode   = 2
+	commandCorpus   = "corpus"
+	dafnyName       = "dafny"
+	flagDafny       = "dafny"
+	flagJSON        = "json"
+	defaultDafny    = dafnyName
+	profileFileName = "profile.json"
+	lockFileName    = "lock.json"
+	runnerModule    = "example.com/formal/internal/verified/runlifecycle"
 )
 
-// Names.
-const (
-	commandCheck  = "check"
-	commandDigest = "digest"
-	defaultDafny  = "dafny"
-	scratchPrefix = "formalgate-"
-	jsonIndent    = "  "
-)
+var errUsage = errors.New("usage: formalgate version | formalgate check [-dafny path] [-lock file] " +
+	"[-approved file] [-go-module-name name] [-resource-limit n] <dafny-folder> | " +
+	"formalgate digest [-dafny path] <dafny-folder> | formalgate corpus [-dafny path] [-parallel n] [-json]")
 
-var (
-	errUsage = errors.New("usage: formalgate check -plugin dll [-dafny path] [-lock file] [-approved file] " +
-		"[-go-module-name name] [-resource-limit n] <dafny-folder> | formalgate digest -plugin dll [-dafny path] " +
-		"<dafny-folder>")
-	errProblems = errors.New("the formal component breaks the rules above")
-)
+type wrapper struct {
+	root   string
+	stdout io.Writer
+	stderr io.Writer
+	stdin  io.Reader
+	client *http.Client
+	rename func(string, string) error
+}
 
-// options are the inputs of one check.
-type options struct {
-	dir           string
+type parsedCommand struct {
+	name          string
 	dafny         string
-	plugin        string
 	lockPath      string
 	approvedPath  string
 	goModuleName  string
 	resourceLimit int
+	resourceSet   bool
+	folder        string
+	parallel      int
+	parallelSet   bool
+	jsonOutput    bool
+}
+
+func newWrapper(root string, stdout, stderr io.Writer) *wrapper {
+	return &wrapper{
+		root: root, stdout: stdout, stderr: stderr, stdin: os.Stdin,
+		client: http.DefaultClient, rename: os.Rename,
+	}
 }
 
 func main() {
-	if err := dispatch(context.Background(), os.Args[1:], os.Stdout); err != nil {
-		fmt.Fprintln(os.Stderr, "formalgate:", err)
-		if errors.Is(err, errUsage) {
-			os.Exit(exitUsage)
+	os.Exit(Run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// Run runs the pinned formal gate wrapper and returns the process exit code.
+func Run(args []string, stdout, stderr io.Writer) int {
+	root, err := repoRoot()
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "formalgate:", err)
+		return 1
+	}
+	return newWrapper(root, stdout, stderr).run(context.Background(), args)
+}
+
+func repoRoot() (string, error) {
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	for {
+		lockPath := filepath.Join(dir, lockDir, lockFileName)
+		if _, statErr := os.Stat(lockPath); statErr == nil {
+			return dir, nil
 		}
-		os.Exit(exitFailure)
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", errors.New("tools/formalgate/lock.json not found")
+		}
+		dir = parent
 	}
 }
 
-func dispatch(ctx context.Context, args []string, out io.Writer) error {
+func (w *wrapper) run(ctx context.Context, args []string) int {
+	command, err := parseCommand(args)
+	if err != nil {
+		return w.fail(err)
+	}
+	lock, profile, err := w.loadConfig()
+	if err != nil {
+		return w.fail(err)
+	}
+	if profile.DafnyVersion != lock.DafnyVersion {
+		return w.fail(fmt.Errorf("profile dafny_version %s differs from lock %s",
+			profile.DafnyVersion, lock.DafnyVersion))
+	}
+	code, err := w.execute(ctx, command, lock, profile)
+	if err != nil {
+		return w.fail(err)
+	}
+	return code
+}
+
+func (w *wrapper) fail(err error) int {
+	_, _ = fmt.Fprintln(w.stderr, "formalgate:", err)
+	if errors.Is(err, errUsage) {
+		return exitUsageCode
+	}
+	return 1
+}
+
+func (w *wrapper) loadConfig() (toolLock, gateProfile, error) {
+	var lock toolLock
+	var profile gateProfile
+	lockData, err := os.ReadFile(filepath.Join(w.root, lockDir, lockFileName)) // #nosec G304 -- Fixed repository path.
+	if err != nil {
+		return lock, profile, fmt.Errorf("read lock.json: %w", err)
+	}
+	lock, err = decodeLock(lockData)
+	if err != nil {
+		return lock, profile, err
+	}
+	profileData, err := os.ReadFile( // #nosec G304 -- Fixed repository path.
+		filepath.Join(w.root, lockDir, profileFileName))
+	if err != nil {
+		return lock, profile, fmt.Errorf("read profile.json: %w", err)
+	}
+	profile, err = decodeProfile(profileData)
+	if err != nil {
+		return lock, profile, err
+	}
+	return lock, profile, nil
+}
+
+func parseCommand(args []string) (parsedCommand, error) {
 	if len(args) == 0 {
-		return errUsage
+		return parsedCommand{}, errUsage
 	}
-	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	opts := options{}
-	flags.StringVar(&opts.dafny, "dafny", defaultDafny, "the pinned Dafny binary")
-	flags.StringVar(&opts.plugin, "plugin", "", "the fact extractor plugin, built from the plugin folder")
-	flags.StringVar(&opts.lockPath, "lock", "", "a JSON object that maps each locked file to its canonical digest")
-	flags.StringVar(&opts.approvedPath, "approved", "", "a JSON list of approved audit findings")
-	flags.StringVar(&opts.goModuleName, "go-module-name", "", "the Go package path of the generated tree")
-	flags.IntVar(&opts.resourceLimit, "resource-limit", defaultResourceLimit, "the Dafny resource limit per proof")
-	err := flags.Parse(args[1:])
-	if err != nil || flags.NArg() != 1 || opts.resourceLimit <= 0 || opts.plugin == "" {
-		return errUsage
-	}
-	opts.dir = flags.Arg(0)
 	switch args[0] {
+	case commandVersion:
+		if len(args) != 1 {
+			return parsedCommand{}, errUsage
+		}
+		return parsedCommand{name: commandVersion}, nil
 	case commandCheck:
-		result, err := check(ctx, opts)
-		if err != nil {
-			return err
-		}
-		return report(out, opts.dir, result.problems)
+		return parseCheckDigest(args, true)
 	case commandDigest:
-		return printDigests(ctx, out, opts)
+		return parseCheckDigest(args, false)
+	case commandCorpus:
+		return parseCorpus(args)
 	default:
-		return errUsage
+		return parsedCommand{}, errUsage
 	}
 }
 
-// check runs every rule on one dafny folder. A folder, version or structure problem stops the
-// check: the other rules need the facts and the roles of the modules.
-func check(ctx context.Context, opts options) (checkResult, error) {
-	lock, approvals, err := readInputs(opts)
+func parseCheckDigest(args []string, check bool) (parsedCommand, error) {
+	name := args[0]
+	flags := flag.NewFlagSet(name, flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	command := parsedCommand{name: name}
+	flags.StringVar(&command.dafny, flagDafny, defaultDafny, "the pinned Dafny binary")
+	if check {
+		flags.StringVar(&command.lockPath, "lock", "", "a JSON object that maps locked files to digests")
+		flags.StringVar(&command.approvedPath, "approved", "", "a JSON list of approved audit findings")
+		flags.StringVar(&command.goModuleName, "go-module-name", "", "Go module path of generated tree")
+		flags.IntVar(&command.resourceLimit, "resource-limit", 0, "Dafny resource limit per proof")
+	}
+	if err := flags.Parse(args[1:]); err != nil {
+		return command, fmt.Errorf("%w: %w", errUsage, err)
+	}
+	if flags.NArg() != 1 {
+		return command, errUsage
+	}
+	command.folder = flags.Arg(0)
+	visited := map[string]bool{}
+	flags.Visit(func(f *flag.Flag) { visited[f.Name] = true })
+	if check && visited["resource-limit"] {
+		if command.resourceLimit <= 0 {
+			return command, errUsage
+		}
+		command.resourceSet = true
+	}
+	return command, nil
+}
+
+func parseCorpus(args []string) (parsedCommand, error) {
+	flags := flag.NewFlagSet("corpus", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	command := parsedCommand{name: commandCorpus, parallel: 1}
+	flags.StringVar(&command.dafny, flagDafny, defaultDafny, "the pinned Dafny binary")
+	flags.IntVar(&command.parallel, "parallel", 1, "maximum concurrent cases")
+	flags.BoolVar(&command.jsonOutput, flagJSON, false, "print the JSON summary schema")
+	if err := flags.Parse(args[1:]); err != nil {
+		return command, fmt.Errorf("%w: %w", errUsage, err)
+	}
+	if flags.NArg() != 0 {
+		return command, errUsage
+	}
+	visited := map[string]bool{}
+	flags.Visit(func(f *flag.Flag) { visited[f.Name] = true })
+	if visited["parallel"] {
+		if command.parallel <= 0 {
+			return command, errUsage
+		}
+		command.parallelSet = true
+	}
+	return command, nil
+}
+
+func (w *wrapper) execute(ctx context.Context, command parsedCommand, lock toolLock,
+	profile gateProfile,
+) (int, error) {
+	profilePath, err := filepath.Abs(filepath.Join(w.root, lockDir, profileFileName))
 	if err != nil {
-		return checkResult{}, err
+		return 0, err
 	}
-	return withScratch(opts, func(r *runner) (checkResult, error) {
-		c, run, err := prepare(ctx, r, opts.dir)
-		if err != nil || c == nil {
-			return run, err
-		}
-		run.problems = append(run.problems, c.staticProblems(lock)...)
-		stray, err := c.treeProblems()
-		if err != nil {
-			return run, err
-		}
-		run.problems = append(run.problems, stray...)
-		if c.impl != nil && opts.goModuleName == "" {
-			return run, fmt.Errorf("%s refines %s: pass -go-module-name", c.impl.Name, c.contracts.Name)
-		}
-		proved, err := r.prove(ctx, c, approvals)
-		proved.problems = append(run.problems, proved.problems...)
-		proved.facts = run.facts
-		return proved, err
-	})
+	switch command.name {
+	case commandVersion:
+		return w.versionCommand(ctx, lock)
+	case commandCheck, commandDigest:
+		return w.checkDigestCommand(ctx, command, lock, profilePath)
+	case commandCorpus:
+		return w.corpusCommand(ctx, command, lock, profile, profilePath)
+	default:
+		return 0, errUsage
+	}
 }
 
-// withScratch runs fn with a runner whose scratch folder it removes afterwards.
-func withScratch(opts options, fn func(r *runner) (checkResult, error)) (checkResult, error) {
-	scratch, err := os.MkdirTemp("", scratchPrefix)
-	if err != nil {
-		return checkResult{}, fmt.Errorf("make the scratch folder: %w", err)
+func strconvPositive(value int) (string, error) {
+	if value <= 0 {
+		return "", errUsage
 	}
-	defer func() { _ = os.RemoveAll(scratch) }()
-	return fn(&runner{
-		dafny: opts.dafny, plugin: opts.plugin, resourceLimit: opts.resourceLimit,
-		goModuleName: opts.goModuleName, scratch: scratch,
-	})
-}
-
-// prepare loads the folder, checks the Dafny version, reads the facts and assigns the roles. It
-// returns no component when a problem stops the check.
-func prepare(ctx context.Context, r *runner, dir string) (*component, checkResult, error) {
-	var run checkResult
-	c, problems, err := loadComponent(dir)
-	if err != nil || len(problems) > 0 {
-		run.problems = problems
-		return nil, run, err
-	}
-	if run.problems, err = r.versionProblems(ctx, dir); err != nil || len(run.problems) > 0 {
-		return nil, run, err
-	}
-	f, problems, err := r.readFacts(ctx, c)
-	if err != nil || len(problems) > 0 {
-		run.problems = problems
-		return nil, run, err
-	}
-	run.facts = f
-	if run.problems = c.useFacts(f); len(run.problems) > 0 {
-		return nil, run, nil
-	}
-	return c, run, nil
-}
-
-func report(out io.Writer, dir string, problems []problem) error {
-	for _, p := range problems {
-		if _, err := fmt.Fprintln(out, p); err != nil {
-			return fmt.Errorf("write the report: %w", err)
-		}
-	}
-	if len(problems) > 0 {
-		return errProblems
-	}
-	if _, err := fmt.Fprintf(out, "formalgate ok: %s\n", dir); err != nil {
-		return fmt.Errorf("write the report: %w", err)
-	}
-	return nil
-}
-
-// printDigests prints the lock of a dafny folder: the canonical digest of each locked file.
-func printDigests(ctx context.Context, out io.Writer, opts options) error {
-	var digests map[string]string
-	run, err := withScratch(opts, func(r *runner) (checkResult, error) {
-		c, run, err := prepare(ctx, r, opts.dir)
-		if c != nil {
-			digests = c.digests()
-		}
-		return run, err
-	})
-	if err != nil {
-		return err
-	}
-	if digests == nil {
-		return report(out, opts.dir, run.problems)
-	}
-	data, err := json.MarshalIndent(digests, "", jsonIndent)
-	if err != nil {
-		return fmt.Errorf("encode the lock: %w", err)
-	}
-	_, err = fmt.Fprintln(out, string(data))
-	return err
-}
-
-// readInputs reads the lock and the approved list. An empty path reads nothing, and without a lock
-// the lock rule checks nothing. A lock of null holds no digest, so every locked file fails.
-func readInputs(opts options) (lock map[string]string, approvals []approval, err error) {
-	if opts.lockPath != "" {
-		if readErr := readJSON(opts.lockPath, &lock); readErr != nil {
-			return nil, nil, readErr
-		}
-		if lock == nil {
-			lock = map[string]string{}
-		}
-	}
-	if opts.approvedPath != "" {
-		if approvals, err = readApprovals(opts.approvedPath); err != nil {
-			return nil, nil, err
-		}
-	}
-	return lock, approvals, nil
-}
-
-func readApprovals(path string) ([]approval, error) {
-	var approvals []approval
-	if err := readJSON(path, &approvals); err != nil {
-		return nil, err
-	}
-	return approvals, nil
-}
-
-// readJSON decodes one JSON document and rejects unknown fields and trailing data.
-func readJSON(path string, into any) error {
-	data, err := os.ReadFile(filepath.Clean(path))
-	if err != nil {
-		return fmt.Errorf("read %s: %w", path, err)
-	}
-	dec := json.NewDecoder(strings.NewReader(string(data)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(into); err != nil {
-		return fmt.Errorf("decode %s: %w", path, err)
-	}
-	if dec.More() {
-		return fmt.Errorf("decode %s: trailing data", path)
-	}
-	return nil
+	return strconv.Itoa(value), nil
 }

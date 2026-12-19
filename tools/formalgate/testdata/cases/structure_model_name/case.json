@@ -1,6 +1,0 @@
-{
-  "description": "The model module does not carry the abstract module's prefix.",
-  "want": [
-    "structure"
-  ]
-}

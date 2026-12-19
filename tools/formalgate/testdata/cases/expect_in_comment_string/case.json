@@ -1,4 +1,0 @@
-{
-  "description": "Forbidden words in comments and strings are not tokens.",
-  "want": []
-}

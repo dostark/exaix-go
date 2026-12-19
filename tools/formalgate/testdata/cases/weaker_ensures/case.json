@@ -1,6 +1,0 @@
-{
-  "description": "A weaker ensures clause verifies; only the lock catches it.",
-  "want": [
-    "lock"
-  ]
-}

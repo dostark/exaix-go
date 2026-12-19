@@ -1,6 +1,0 @@
-{
-  "description": "Two classes of the refining module declare an axiom lemma of one name; each approval names its module and class. The form is outside the allowed subset.",
-  "want": [
-    "allow"
-  ]
-}

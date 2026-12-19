@@ -1,7 +1,0 @@
-{
-  "description": "The abstract module imports a plain helper module through an import keyword right after a number. Dafny scans a number and the keyword, and so does the gate, so the import rule sees the import.",
-  "want": [
-    "import",
-    "lock"
-  ]
-}

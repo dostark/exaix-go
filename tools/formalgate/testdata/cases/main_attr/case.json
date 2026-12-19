@@ -1,6 +1,0 @@
-{
-  "description": "The main attribute on a helper method. The form is outside the allowed subset.",
-  "want": [
-    "allow"
-  ]
-}

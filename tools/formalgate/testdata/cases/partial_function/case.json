@@ -1,4 +1,0 @@
-{
-  "description": "A compiled function with an impossible precondition escapes method witnesses.",
-  "want": ["lock", "structure"]
-}

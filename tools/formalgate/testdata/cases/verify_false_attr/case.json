@@ -1,6 +1,0 @@
-{
-  "description": "A lemma with verification turned off. dafny verify fails on the resolver warning. dafny audit reports the finding on Helper.Fake and repeats the warning on a line with no declaration, which no approval can match. The form is outside the allowed subset.",
-  "want": [
-    "allow"
-  ]
-}

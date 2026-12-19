@@ -1,4 +1,0 @@
-module Helper {
-  method Main() {
-  }
-}

@@ -1,7 +1,0 @@
-{
-  "description": "The witness takes a parameter and a requires clause.",
-  "want": [
-    "witness",
-    "lock"
-  ]
-}

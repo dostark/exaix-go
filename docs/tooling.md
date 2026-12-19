@@ -877,41 +877,57 @@ case or assertion, a wrong owner, a missing handoff and a missing row.
 
 ## Formal-layer gate
 
-`tools/formalgate` checks the `dafny` folder of one formal component. `make verify DAFNY=<path>`
-runs it for every component under `internal/verified/` with the pinned Dafny 4.11.0 binary and
-pinned `goimports`. The pre-commit hook runs `make verify` when a staged path is under
-`internal/verified/` or is `internal/core/l0/reachability.go` or `internal/core/l0/decision.go`.
-The [verify workflow](../.github/workflows/verify.yml) repeats the check in CI.
+`tools/formalgate` is a digest-verifying wrapper around the pinned third-party `dafnygate`
+`v0.1.0` (`v0.1.0`, Apache-2.0) tool. It verifies release assets from
+`https://github.com/dostark/dafnygate/releases/download/v0.1.0`, caches them, and forwards
+commands to the verified binaries. The repository does not build `FormalGateFacts.dll` from
+source and does not require .NET 8. The plugin is the prebuilt DLL archive locked in
+[tools/formalgate/lock.json](../tools/formalgate/lock.json).
+
+`make verify DAFNY=<path>` checks every component under `internal/verified/` with the pinned
+Dafny 4.11.0 binary and pinned `goimports`. The pre-commit hook runs `make verify` when a
+staged path is under `internal/verified/` or is `internal/core/l0/reachability.go` or
+`internal/core/l0/decision.go`. The [verify workflow](../.github/workflows/verify.yml) runs
+the same target on `push` and `pull_request`; it verifies the pinned Dafny archive and uses
+the unpacked `dafny` binary without a .NET setup step.
+
+`make formalgate-version` runs `go run ./tools/formalgate version`. `make formalgate
+DAFNY=<path>` runs `go run ./tools/formalgate corpus -dafny "$(DAFNY)"` against the verified
+portable corpus archive. Both commands report failures on standard error and by exit code.
 
 `make verify` uses these Make variables:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `DAFNY` | empty | Path to the pinned Dafny 4.11.0 binary; an empty value fails with `Set DAFNY to the pinned Dafny 4.11.0 binary.` |
-| `DOTNET` | `dotnet` | .NET 8 SDK command that builds `FormalGateFacts.dll`. |
-| `FORMALGATE_PLUGIN_DIR` | `.build/formalgate-plugin` | Output folder of the fact extractor plugin. |
 | `VERIFY_TOOLS_DIR` | `$(CURDIR)/.build/bin` | Folder that holds the pinned `goimports` built from the `go.mod` tool block. |
-| `VERIFY_RESOURCE_LIMIT` | `2000000` | Dafny resource limit passed to every component check. |
+| `VERIFY_RESOURCE_LIMIT` | `4000000` | Dafny resource limit passed to every component check. Contradictory-assumption warnings need headroom above the profile default on reachability. |
 
-Before it runs dotnet or Dafny, `make verify` checks the layout of `internal/verified/`. The allowed
+Before it runs Dafny, `make verify` checks the layout of `internal/verified/`. The allowed
 entries are a component folder `<comp>/` that holds `dafny/`, and the top-level files
 `<comp>.lock.json` and optional `<comp>.approved.json`, each with a matching `<comp>/`; any other
 entry fails. With no component it prints `make verify: no components` and exits 0. A component
-without its lock file fails before the toolchain starts. Otherwise it builds the plugin and pinned
-`goimports`, then runs one
-`formalgate check` per component with `-lock internal/verified/<comp>.lock.json`, the optional
-`-approved internal/verified/<comp>.approved.json`, `-go-module-name
-github.com/dostark/exaix-go/internal/verified/<comp>` and `-resource-limit
-$(VERIFY_RESOURCE_LIMIT)`.
+without its lock file fails before the toolchain starts. It builds pinned `goimports`, then
+runs one wrapper check per component:
 
-The lock and approved list sit outside the component folder because the `generated` rule compares
-every file beside `dafny/` with a fresh translation. The pre-commit hook runs `make verify` for any
-staged path under `internal/verified/` or for `internal/core/l0/reachability.go` or
-`internal/core/l0/decision.go`, including when the `make check` stamp matches. A missing `DAFNY`
-fails that hook. The [verify workflow](../.github/workflows/verify.yml) runs the same target on
-`push` and `pull_request` for changes to `internal/verified/**`, the two Layer 0 adapters,
-`tools/formalgate/**`, `Makefile`, `go.mod`, `go.sum` and the workflow file. It installs .NET 8,
-verifies the archive SHA-256 below and uses the unpacked `dafny` binary.
+```bash
+go run ./tools/formalgate check \
+  -dafny "$DAFNY" \
+  -lock internal/verified/<comp>.lock.json \
+  [-approved internal/verified/<comp>.approved.json] \
+  -go-module-name github.com/dostark/exaix-go/internal/verified/<comp> \
+  -resource-limit "$(VERIFY_RESOURCE_LIMIT)" \
+  internal/verified/<comp>/dafny
+```
+
+The component's `lock.json` and approved list sit outside the component folder because the
+`generated` rule compares every file beside `dafny/` with a fresh translation. The pre-commit
+hook runs `make verify` for any staged path under `internal/verified/` or for
+`internal/core/l0/reachability.go` or `internal/core/l0/decision.go`, including when the
+`make check` stamp matches. A missing `DAFNY` fails that hook. The
+[verify workflow](../.github/workflows/verify.yml) runs the same target on `push` and
+`pull_request` for changes to `internal/verified/**`, the two Layer 0 adapters,
+`tools/formalgate/**`, `Makefile`, `go.mod`, `go.sum` and the workflow file.
 
 The pinned Dafny 4.11.0 Linux x86_64 archive is `dafny-4.11.0-x64-ubuntu-22.04.zip` with SHA-256
 `a46a9ff7cdd720f7955854c78e95df13f4cfe6b80691b05f8654fe19e8267179`. Download and verify it with:
@@ -923,239 +939,89 @@ echo "a46a9ff7cdd720f7955854c78e95df13f4cfe6b80691b05f8654fe19e8267179  dafny-4.
 unzip -q dafny-4.11.0-x64-ubuntu-22.04.zip
 ```
 
+### Wrapper subcommands
+
+The wrapper accepts these forms:
+
 ```bash
-go run ./tools/formalgate check -plugin <dll> [-dafny <path>] [-lock <file>] [-approved <file>] \
+go run ./tools/formalgate version
+go run ./tools/formalgate check [-dafny <path>] [-lock <file>] [-approved <file>] \
   [-go-module-name <name>] [-resource-limit <n>] <dafny-folder>
-go run ./tools/formalgate digest -plugin <dll> [-dafny <path>] <dafny-folder>
+go run ./tools/formalgate digest [-dafny <path>] <dafny-folder>
+go run ./tools/formalgate corpus [-dafny <path>] [-parallel <n>] [-json]
 ```
 
-The folder is `<component>/dafny`. The model copy `<component>.dfy` holds the model module
-`<C>Model`, with no include and no import. The abstract module `<C>Contracts` includes only the
-model file and imports only `<C>Model`. A refining module `<C>Impl` is optional. `<C>` is the
-component name in any letter case, such as `RunLifecycle` for `runlifecycle`.
+`version` verifies the cached or downloaded CLI binaries, plugin DLL, and retained corpus
+archive, checks that `profile.dafny_version` equals `lock.dafny_version`, runs the verified
+`dafnygate version`, confirms its reported versions match the lock, and prints
+`dafnygate 0.1.0` and `dafny 4.11.0`. `check` and `digest` require profile/lock Dafny version
+equality, verify that `dafny --version` starts with the locked version or
+`<locked-version>+`, ensure the verified CLI and plugin assets, and run the verified reference
+gate with the absolute repository `profile.json` and cached plugin DLL. `check` forwards
+`-lock`, `-approved`, `-go-module-name` and `-resource-limit` when supplied and refuses a
+wrapper `-plugin` override. `digest` forwards only `-profile`, `-plugin`, `-dafny` and the
+folder. `corpus` verifies Dafny and assets, re-extracts the retained corpus archive into a fresh
+temporary directory, runs the verified `dafnygate-corpus` binary with the profile's profiles,
+absolute profile/plugin/Dafny paths, placeholders `{lock}`, `{approved}` and `{dafny_dir}`, and
+any forwarded `-parallel` or `-json` flag, then removes the temporary corpus tree and returns
+the child exit code.
 
-The gate does not parse Dafny itself. `-plugin` names the fact extractor, a Dafny plugin built
-from `tools/formalgate/plugin` against the Dafny install. The gate runs `dafny resolve` with it.
-After Dafny parses every file of the folder and every file they include, the plugin writes the
-facts as JSON and Dafny goes on to resolve; once resolution succeeds without errors, the plugin
-also attaches canonical resolved parameter types:
+The wrapper uses `EXAIX_GO_FORMALGATE_CACHE` when set; otherwise it uses
+`os.UserCacheDir()/exaix-go/formalgate`. Managed entries are keyed by archive digest prefix
+under `<base>/<version>/<archive-sha256[:16]>/`:
 
-- the tokens of each file, from Dafny's own scanner, with comments and white space dropped;
-- each include, with the file that Dafny resolved it to;
-- each module, with its span, `abstract`, `refines`, imports and declarations: the kind, name,
-  non-variant type parameters with their characteristics, parameters with their written and
-  resolved types, and requires and ensures clauses read as calls;
-- each node of the parse tree: its kind, file, line and the features that the subset forbids.
+- CLI entry: retained `archive.tar.gz`, verified `bin/dafnygate` and `bin/dafnygate-corpus`
+  (mode `0755`).
+- Plugin entry: retained `archive.tar.gz`, verified `plugin/FormalGateFacts.dll`.
+- Corpus entry: only retained `corpus.tar.gz`; no extracted corpus tree is persisted.
 
-Every rule below reads these facts, so a rule sees the program as Dafny reads it. When Dafny stops
-before the plugin runs, for example at a syntax error or a missing included file, the check fails
-the `structure` rule with Dafny's message. The `check` command applies these rules:
+The wrapper rejects a symlinked cache base, a symlinked managed path, or a cache base whose
+canonical path differs from its clean path. Installs use a unique sibling staging directory,
+verify the archive and every extracted binary/DLL digest, then rename completed entries into
+place and remove failed staging. Reuse re-hashes retained archives, binaries and the DLL.
+Extraction rejects absolute paths, empty or `..` segments, duplicate entries, symlinks, hard
+links, devices, FIFOs and other non-regular entries. All wrapper errors fail closed with a
+non-zero exit code.
 
-- The component folder and its `dafny` folder are plain folders, not symbolic links; the gate
-  checks this before it opens either. The folder holds only regular `.dfy` files. A symlink, a
-  project file or another file fails.
-- Every file of the folder uses only the allowed subset of Dafny. Any other form fails the
-  `allow` rule:
-  - Node kinds: each node of a folder file has a kind on the gate's allowed list. The list is
-    closed, so a kind that a new Dafny version adds fails until the list names it. Classes,
-    traits, iterators, newtypes, codatatypes, export sets, `assert ... by`, `calc`, `opaque`
-    blocks, labels, `break`, `:-`, `this`, `old`, `fresh`, `is`, bitvectors and the extreme and
-    two-state declarations are not on it.
-  - Features: a `reads` or `modifies` clause, in a lambda or a loop too, `by method`, `static`,
-    `opaque`, a member block of a type or a datatype, a nested module, a module with a dotted
-    name, an import with an alias, and any declaration outside every module fail.
-  - Keywords: of the words of the Dafny 4.11.0 grammar, only these appear: `include`, `module`,
-    `abstract`, `refines`, `import`, `opened`, `ghost`, `method`, `lemma`, `function`,
-    `predicate`, `const`, `type`, `datatype`, `returns`, `witness`, `requires`, `ensures`,
-    `decreases`, `bool`, `int`, `nat`, `char`, `string`, `real`, `seq`, `set`, `map`,
-    `true`, `false`, `if`, `then`, `else`, `match`, `case`, `forall`, `exists`, `in`, `var`,
-    `assert`, `assume`, `while`, `invariant`, `return` and `as`. The token rule owns `expect`
-    and `print`. The array and bitvector type tokens, such as `array2` or `bv8`, fail; Dafny
-    scans `array1` and `bv01` as identifiers, and so does the gate. Some keywords, such as
-    `least`, `greatest`, `hide`, `older` and `reveal`, are also names in Dafny; the subset does
-    not take them as names.
-  - Attributes: `{:axiom}`, `{:trigger ...}` and `{:induction ...}` only. The `@` attribute form
-    fails.
+### Lock, profile and cache contracts
 
-  An `allow` problem stops the check: the other rules read only the subset.
-- The model module and the abstract module refine no module. `<C>Contracts` is the only
-  abstract module of the folder: Dafny reports nothing for a bodyless lemma of any abstract
-  module, and an abstract refining module generates no Go. A module named `<C>Impl` refines
-  `<C>Contracts`: without the refinement no translation would be compared with the committed Go.
-  The model module, the abstract module and the refining module are each the only module of
-  their file. A refined module, or one that shares a role module's file, would bring text into
-  the contract that the lock does not hash.
-- Every include resolves to a file of the folder. The model file includes and imports nothing.
-  The file of the abstract module includes only the model file, and the abstract module imports
-  only `<C>Model`. Every file of the folder is on the command line, so an import alone reaches a
-  module of any of them.
-- No file uses the statements `expect` or `print`, or a method named `Main`. The rule reads the
-  parse tree, so comments and strings do not count. The attributes that would leave the proof,
-  such as `{:extern}`, `{:print}`, `{:main}` or `{:verify false}`, fail the `allow` rule.
-- In the abstract module only methods have no body. Every predicate, function, lemma and
-  constant has a body or a value, and no type is opaque: Dafny reports nothing for a bodyless
-  lemma of an abstract module. The rule does not cover the model or the refining module. There
-  Dafny warns on a bodyless lemma and on a bodyless declaration with an ensures clause, and a
-  bodyless function with neither is uninterpreted: it adds no axiom.
-- Compiled functions and predicates cannot declare preconditions. Use a witnessed method
-  for a partial operation. A model cannot define compiled methods. With a refinement,
-  compiled methods must belong to the contract or its refinement. Each compiled method,
-  function, predicate and constant of the refinement must match a compiled contract member by kind
-  and name. Dafny checks the signature. Ghost helpers remain available.
-- The requires clause of each method `<M>` is one call of the predicate `<M>Pre`, in any number
-  of parentheses, that passes the method's parameters by name, all of them and in order. The
-  clause may have a label. The predicate and method must declare the same non-variant, unbounded
-  type parameters in order, including matching characteristics such as `(==)`, `(0)`, `(00)` or
-  `(!new)`, and forward their names explicitly in that order. Input types are compared by Dafny's
-  canonical resolved types when resolution succeeds (expanding non-constraining synonyms while
-  keeping subset-type constraints intact), so module-qualified and opened spellings of the same
-  type match while subset types remain distinct.
-  A non-generic method cannot use a generic predicate with a shadowing type name. A
-  non-generic `<M>Witness` proves one admissible input at one instantiation. It has no
-  parameters, no requires clause, one ensures clause that is one call of `<M>Pre`, and a body.
-  A method with no real precondition has the same form, with an `<M>Pre` whose body is `true`; a
-  `requires true` or no requires clause fails.
-- Multisets are excluded even in models. Before admitting them, check the generated Go
-  result for an empty multiset compared with one containing 2^64 copies of one value.
-  They must compare unequal. The pinned runtime can return equal.
-- With `-lock`, the canonical digest of the model and contracts files matches the lock. The
-  canonical form is the file's token stream from Dafny's scanner, so a comment or layout change
-  keeps the digest, and a change of the tokens changes it.
-- `dafny --version` reports 4.11.0. `dafny verify` passes with the resource limit and without
-  `--allow-warnings`, and its report shows `Passed` for every witness lemma.
-- `dafny audit` exits 0. Each of its findings has its own entry in the `-approved` list, keyed
-  by file, module-qualified declaration and message. An entry needs a reason, cannot name the
-  model or the abstract module, and must match a finding. A finding with no declaration cannot
-  be approved.
-- With a refining module, `dafny translate go --include-runtime=false` must produce the Go tree
-  that is committed beside the `dafny` folder. Every file beside the folder is compared. Pass the
-  package path with `-go-module-name`. Without a refining module, the component holds nothing
-  beside its `dafny` folder, and any file there fails the `generated` rule.
+[tools/formalgate/lock.json](../tools/formalgate/lock.json) pins `version`, `tag`,
+`dafny_version`, `source_date_epoch`, `base_url`, host assets (`archive`, `sha256`, `binaries`
+with `dafnygate` and `dafnygate-corpus` digests), `plugin` (`archive`, `sha256`, `dll`,
+`dll_sha256`)
+and `corpus` (`archive`, `sha256`). Supported hosts are exactly `linux/amd64`, `linux/arm64`,
+`darwin/amd64` and `darwin/arm64`; a missing host asset fails closed. `checksums.json` is the
+release manifest that supplies those fields before `base_url` is added.
 
-`digest` prints the lock of a folder as JSON: an object that maps the model file and the abstract
-module's file to their digests. A folder, version, `allow` or structure problem, such as a
-missing model, a misnamed module or file, or a refined contract module, stops the check before
-the other rules.
+[tools/formalgate/profile.json](../tools/formalgate/profile.json) selects the reference gate
+policy: `schema_version: 1`, `profiles`, `warn_contradictory: true`, `resource_limit`, target
+backend, module suffixes, and the witness/contracted-impl requirements. The wrapper and both
+strict decoders reject duplicate JSON keys, unknown fields, trailing data, missing required
+fields, invalid enums or hosts, blank or duplicate suffixes, and a profile/lock Dafny version
+mismatch. The reference gate runs the four profiles (`core-soundness`,
+`lock-canonicalization`, `subset-pure`, `codegen-go`) and the prebuilt plugin under Dafny
+4.11.0; the wrapper forwards the profile and verified plugin to that gate.
 
-### Verified components and adapters
+The reference gate `dafnygate` reads `case.json` manifests, canonical token lock fixtures and
+`approved.json` lists in the portable corpus. The model copy `<component>.dfy` holds the model
+module `<C>Model`; the abstract module `<C>Contracts` includes only the model and imports only
+`<C>Model`; optional `<C>Impl` refines the abstract module. The gate runs `dafny resolve` with
+`FormalGateFacts.dll`, then checks the allowed subset, folder, include, import, token, abstract
+body, witness, canonical lock, verifier report, audit findings, approvals and refining
+translation rules. The plugin attaches canonical resolved parameter types and binder
+characteristics after resolution, and the canonical lock is the SHA-256 of each file's
+length-prefixed token stream. `dafnygate-corpus` runs selected manifest cases with exact
+argv templates, profile subset filtering, `--skip-live`, parallel isolation and the
+documented JSON summary; it never invokes a shell.
 
-`internal/verified/<comp>/` holds the Dafny sources under `dafny/` and the generated Go beside them
-(`<Comp>Model/`, `<Comp>Impl/`, `<comp>-go.dtr`). The lock at `internal/verified/<comp>.lock.json`
-and optional approved list at `internal/verified/<comp>.approved.json` sit outside the folder. The
-only allowed imports of `internal/verified/...` and `github.com/dafny-lang/DafnyRuntimeGo/v4/...`
-are `internal/core/l0/reachability.go`, `internal/core/l0/decision.go` and the test
-`internal/core/l0/verified_generated_test.go`. Adapters convert strings to Dafny only through one
-helper, `dafnyText`, which refuses invalid UTF-8 with `invalidInput("<field>: invalid UTF-8")`
-before `UnicodeSeqOfUtf8Bytes`; conversion back uses `VerbatimString(false)` and comma-ok type
-assertions. Dafny implementations use the `r := ...` return assignment idiom and total contract
-methods with `<M>Pre = true` returning typed result datatypes, so generated Go keeps `govet` clear.
+The reference gate records Dafny-version-specific snapshots outside the portable corpus and
+runs live conformance against pinned Dafny 4.11.0. The wrapper keeps `checksums.json`,
+`source_date_epoch: 1704067200`, and the release receipt fields consistent when the lock is
+updated. The verified release receipt records `version`, `tag`, `tag_commit`, `release_url`,
+`dafny_version`, `source_date_epoch`, `checksums_asset`, `checksums_sha256`,
+`sha256sums_asset`, `sha256sums_sha256`, `assets`, `plugin` and `corpus` copied from the
+verified release.
 
-`tools/layercheck` adds `verified-unchecked` for a Go file directly in `internal/verified/` or in a
-component without `dafny/` (including excluded build tags), `verified-os` that permits only
-`var _ = os.Args` in `internal/verified/`, `verified-host` for host imports, `verified-import` for
-any other import outside the standard library, Dafny runtime and same component, and
-`verified-adapter` for an unlisted importer of the runtime or verified packages. `tools/magicvalues`
-and `tools/pkgdoc` skip `internal/verified/`, and `Makefile` `GO_FILES` excludes it. `.golangci.yml`
-keeps `govet`, `staticcheck` `SA*`, `gosec`, `ineffassign`, `depguard` and `http-egress` active on
-`internal/verified/` with zero exemptions. Its path-scoped exclusions apply only to `godoclint`,
-`revive`, `gocritic`, `modernize`, `lll`, `gochecknoglobals`, `godot`, `goconst`, `mnd`, `gocognit`,
-`errcheck` type assertions, `forcetypeassert`, `unused` on the `dummy` field and `staticcheck` `ST*`/`QF*`; the
-formatters skip the generated tree. Never add a `// Code generated ... DO NOT EDIT.` header:
-`generated: lax` would disable linters and the byte comparison forbids edits.
-
-### Calling generated code
-
-The gate checks source declarations and generated bytes. It does not check adapter calls.
-Review each call and function value against the locked operations and a short list of
-constructors and conversions. Keep helpers internal. Prefer a total public method with
-a named true precondition. Return a typed refusal for an invalid action. Otherwise prove
-that a total wrapper checks the domain before calling the partial method and expose only
-the wrapper. Test invalid representations at the adapter and replay independent cases
-through both layers. Go callers can violate a Dafny precondition after translation.
-
-The small lifecycle fixture tests structure. Its step requires Running. Calling it on
-Cancelled in generated Go can return Done. For behavior tests include both completing a
-running run and refusing to finish a cancelled run with no state change.
-
-### Dafny commands and reports
-
-The commands run in the `dafny` folder and name its regular `.dfy` files, sorted. The argument
-vectors are fixed:
-
-```bash
-dafny --version
-dafny resolve <files> --plugin <dll>,<scratch>/facts.json
-dafny verify <files> --resource-limit <n> --log-format "csv;LogFileName=<scratch>/verify.csv"
-dafny audit <files>
-dafny translate go <files> --go-module-name <name> --include-runtime=false \
-  --resource-limit <n> --output <scratch>/<component>
-```
-
-No command passes `--allow-warnings`, `--library`, `--standard-libraries`, `--prelude`,
-`--solver-path` or a project file. `<scratch>` is a temporary folder outside the component, so the
-reports do not break the folder rule. `--resource-limit` counts Dafny resource units, not seconds;
-the default is 2,000,000.
-
-- **Version.** The first line of `dafny --version` is `4.11.0` or starts with `4.11.0+`.
-- **Verify.** A non-zero exit fails the `verify` rule; a warning gives one. The csv report has a
-  row `<Module>.<Name> (correctness),<Outcome>,...` for each declaration with a proof obligation.
-  The row of each witness lemma, such as
-  `RunLifecycleContracts.StepWitness`, must read `Passed`.
-  A bodyless lemma has no row, so a missing row fails too.
-- **Resolve.** Dafny splits the plugin argument at its first comma, so the scratch path holds no
-  comma and no space; the gate refuses to run otherwise.
-- **Audit.** `dafny audit` exits 0 when it reports a finding, so the gate parses its output. A
-  non-zero exit, such as a resolution error, fails the `audit` rule. A
-  finding line reads `<file>(<line>,<col>): Warning: <Name>: <message> Possible mitigation: ...`.
-  The kind is the message up to ` Possible mitigation:`, with its full stop, for example
-  ``Declaration has explicit `{:axiom}` attribute.``. The finding gives the bare name. The
-  declaration is the module that contains the finding's position, a dot, and the name, such as
-  `RunLifecycleImpl.Fact`: in the allowed subset no module holds a module or a type. The
-  position's column counts UTF-16 code units from 0, as Dafny's does, so a character outside
-  the Basic Multilingual Plane counts two. The output also repeats the resolver's
-  warnings, with no name, and shows a resolution error as an `Error` line. Neither can be
-  approved. `dafny audit` reports only the files on its command line: an assumption in a file
-  outside the folder gives no finding, and the include rule stops it.
-- **Approved list.** A JSON list of objects with `file`, `declaration`, `kind` and `reason`.
-  Unknown fields fail. Each entry approves one finding, so two findings with one key need two
-  entries. The key has no line, so moved code keeps its approval.
-- **Translate.** With a refining module, the gate translates into `<scratch>/<component>-go`. It
-  keeps the folder of each module package and the `.dtr` record, and drops the top-level Go file,
-  which holds only the empty default module. The kept files must equal every file beside the
-  `dafny` folder. A missing, changed or extra file fails, at any depth, and so does a file that
-  is not regular. Dafny runs `goimports` from `PATH` on the translation and fails without it. The `.dtr` record and the generated Go hold no machine
-  path, so the translation is the same on every run.
-
-The canonical form of the lock writes each token of a file on its own line, as its length in
-bytes, a colon and its bytes. It drops comments and keeps every literal byte for byte. The length
-keeps two token streams apart even when their texts join to the same bytes. The digest is the
-SHA-256 of that text, in hexadecimal.
-
-The plugin source is `tools/formalgate/plugin`: a .NET 8 class library that references
-`DafnyCore.dll`, `Boogie.Core.dll` and `Boogie.BaseTypes.dll` from the Dafny install and does not
-copy them. Build it against the same install that the gate runs:
-
-```bash
-dotnet build tools/formalgate/plugin/FormalGateFacts.csproj -c Release \
-  -p:DafnyHome=$HOME/.local/dafny/current -o .build/formalgate-plugin
-```
-
-The fixtures in `tools/formalgate/testdata/cases` lay out one escape each over the base
-component in `testdata/base/runlifecycle`: the base `dafny` folder, the case's `dafny` files
-over it, its `tree` beside the folder, and an optional symlink, approved list and recordings. The
-`case.json` file lists the rules the case breaks. Each case records the plugin's facts in
-`facts.json`, or `null` when Dafny stopped before the plugin, and the reports in `verify.csv` and
-`audit.txt`; the base folder's own `facts.json` holds the facts of the base component, from which
-the tests take the lock. `TestFixtureCases` runs in `make test` and checks every rule except the
-version, verify and translation rules on the recordings. `TestFixtureCasesLive` runs real Dafny
-with the plugin on every case. It skips unless `EXAIX_GO_DAFNY` names the Dafny binary and
-`EXAIX_GO_FORMALGATE_PLUGIN` the built plugin, and fails when a recording differs from the live
-output. `EXAIX_GO_FORMALGATE_UPDATE=1` rewrites the recordings instead. `make formalgate` builds
-the plugin into `.build/formalgate-plugin` and runs every test of the gate with it:
-
-```bash
-make formalgate DAFNY=$HOME/.local/dafny/current/dafny
-```
 
 ## Gate tiers
 
@@ -1326,8 +1192,23 @@ A new target that compiles an internal package belongs after `layercheck`.
 
 ## Updating the pin
 
+### linter pin
+
 1. Choose the release and confirm a clean runner can build the module with its Go version.
 2. Download every supported host archive from the official release URL.
 3. Compute the archive and extracted-binary SHA-256 for each host.
 4. Update [tools/lint/lock.json](../tools/lint/lock.json) and run `make lint-version` on each supported host.
 5. Run `make check`.
+
+### dafnygate pin
+
+1. Confirm the `dafnygate` release CI is green and download all published assets from the
+   release URL.
+2. Verify `(cd <download-dir> && sha256sum -c SHA256SUMS)` and
+   `go run ./cmd/releasebundle -verify <download-dir>` in a `dafnygate` checkout.
+3. Copy the release `checksums.json` fields into [tools/formalgate/lock.json](../tools/formalgate/lock.json)
+   and add the release `base_url`; keep `source_date_epoch` at `1704067200` for `v0.1.0`.
+4. Record the verified release receipt with the tag commit, release URL,
+   checksums/SHA256SUMS digests and copied asset, plugin and corpus fields.
+5. Run `make formalgate-version`, `make formalgate DAFNY=<path>`,
+   `make verify DAFNY=<path>`, and `make check` on every supported host.

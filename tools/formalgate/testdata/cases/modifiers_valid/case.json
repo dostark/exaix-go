@@ -1,6 +1,0 @@
-{
-  "description": "Opaque function, twostate lemma and least and greatest predicates with bodies. The form is outside the allowed subset.",
-  "want": [
-    "allow"
-  ]
-}

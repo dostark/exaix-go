@@ -1,8 +1,0 @@
-{
-  "description": "A false precondition: the witness fails.",
-  "want": [
-    "lock",
-    "verify",
-    "witness-proof"
-  ]
-}

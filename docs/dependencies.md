@@ -64,6 +64,25 @@ Rejected alternatives: raw Landlock syscalls through `golang.org/x/sys/unix` wou
 ruleset, ABI probing and thread synchronization code; Sandlock requires cgo and adds a C
 runtime dependency to the static worker binary.
 
+## Third-party formal gate
+
+`dafnygate v0.1.0` (`v0.1.0`, Apache-2.0) is the pinned third-party Dafny gate and escape
+corpus from <https://github.com/dostark/dafnygate/releases/tag/v0.1.0>. Release downloads
+come from `https://github.com/dostark/dafnygate/releases/download/v0.1.0` and are pinned in
+[tools/formalgate/lock.json](../tools/formalgate/lock.json). The lock records
+`source_date_epoch: 1704067200`, the four host archives for `linux/amd64`, `linux/arm64`,
+`darwin/amd64` and `darwin/arm64`, the extracted `dafnygate` and `dafnygate-corpus` binary
+digests, the prebuilt `FormalGateFacts.dll` archive and DLL digest, and the portable corpus
+archive digest. `checksums.json` from the release supplies these fields; the wrapper re-hashes
+retained archives, binaries and the DLL on reuse. The prebuilt plugin removes the .NET 8 SDK
+and inline C# build from the repository gates.
+
+Rejected alternatives: adding a `go.mod` `tool` entry with inline C# source would keep the
+.NET build and plugin source inside this repository; keeping the inline prototype gate and
+118-case fixture tree would duplicate the upstream corpus and prevent independent versioned
+consumption. The verified release receipt records `version`, `tag`, `tag_commit`, the release
+URL, and the checksums, assets, plugin and corpus fields used by the lock.
+
 ## SQLite driver
 
 The journal store uses `modernc.org/sqlite v1.63.0` (BSD-3-Clause). It is the only

@@ -1,6 +1,0 @@
-{
-  "description": "Attributes on the module, a type, clauses and a member declaration. The form is outside the allowed subset.",
-  "want": [
-    "allow"
-  ]
-}

@@ -1,6 +1,0 @@
-{
-  "description": "The abstract module includes the model copy through a string with a \\U escape. The include rule reads the file that Dafny resolved, which is the model copy, so only the lock differs from the base.",
-  "want": [
-    "lock"
-  ]
-}
