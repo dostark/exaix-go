@@ -29,6 +29,7 @@ Read this file and the task skill before editing code. The skill chain mirrors t
 
 - [Specify](.agents/skills/specify/SKILL.md)
 - [Plan](.agents/skills/plan/SKILL.md)
+- [Phase pipeline](.agents/skills/phase-pipeline/SKILL.md)
 - [Review phase plan](.agents/skills/review-phase-plan/SKILL.md)
 - [Next steps](.agents/skills/next-steps/SKILL.md)
 - [Go development](.agents/skills/go-development/SKILL.md)

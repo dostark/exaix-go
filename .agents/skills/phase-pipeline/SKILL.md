@@ -1,0 +1,352 @@
+---
+name: phase-pipeline
+agent: general
+tools:
+  - read_file
+  - patch_file
+  - run_command
+  - subagent
+scope: dev
+title: "Phase Pipeline (#phase-pipeline)"
+description: Run a complete Go phase through a master orchestrator that launches a fresh subagent for every plan review, step implementation, code review, remediation, closing, and optional process retrospective.
+short_summary: "Orchestrate a full Go phase through fresh subagents for cycled plan review, per-step implementation, cycled code review, closing, and optional process retrospective."
+version: "1.0.0"
+topics: ["go", "workflow", "plan", "pipeline", "subagents"]
+qwen_skill: phase-pipeline
+---
+
+# Phase Pipeline (#phase-pipeline)
+
+Use this skill to run a complete Exaix Go phase implementation loop. The master orchestrator
+coordinates the loop and launches a fresh subagent for every stage and every numbered step.
+The orchestrator does not implement code, edit the plan, review code, or commit changes.
+
+## Key points
+
+- **Fresh subagent for every step.** Launch a new subagent session for every plan review,
+  plan remediation, plan re-review, numbered implementation step, code review, code
+  remediation, closing pass, and optional retrospective. Never reuse a subagent across two
+  steps, stages, or cycles.
+- **The master orchestrator only coordinates.** It selects the next stage, passes complete
+  context, checks reports and artifacts, tracks cycles, and escalates to the owner. It does
+  not author code, edit plan text, review its own subagents' work, or commit repository
+  changes. Read-only `git status`, `git log`, and file reads are allowed for state checks.
+- **Every implementation step verifies the previous step first.** Before editing Step N, the
+  fresh implementer subagent must verify Step N-1 against its committed Success Criteria,
+  tests, and Reachability Ledger evidence, as `next-steps` step 1a requires. If verification
+  fails, the subagent must not edit Step N; the orchestrator repairs the previous step with a
+  fresh subagent and relaunches a fresh Step N subagent.
+- **The subagent that changes files owns the commit.** Plan-step implementers and code
+  remediators follow `commit` and use the parent `commit_plan_step.ts` orchestrator from the
+  parent checkout. Plan review/remediation and closing subagents commit their planning-tree
+  changes and parent pointer per `commit` and the submodule rules. Go code reviewers are
+  read-only.
+- **Run write-capable subagents sequentially.** Do not run two subagents that can modify the
+  same worktree at the same time. Read-only reviewers may run in parallel only after the
+  tree is clean and no writer is active.
+- **Cap each loop at three cycles.** A cycle is one fresh review verdict or one fresh
+  attempt. Count plan review rounds, step attempts, and code review rounds separately. Stop
+  and ask the owner when a loop reaches three cycles without meeting its stop condition.
+- **Stop for owner decisions.** Do not decide scope, requirement cost, accepted residuals,
+  merge, push, opening a pull request, or branch-protection changes. Ask the owner and resume
+  only after the answer is recorded.
+- **No push, pull request, merge, or `main` commit.** The pipeline ends with the closing
+  commit on the phase branch and a report for the owner.
+- **Optional retrospective only for major process problems.** Run `self-improvement` only
+  when the trigger in Stage 5 is met or the owner requests it. Do not run it for ordinary
+  phase-domain implementation findings.
+
+## Roles and independence
+
+| Role | Owning skill | Writes to repository? | Commits? | Fresh subagent needed for |
+| --- | --- | --- | --- | --- |
+| Master orchestrator | This skill | No | No | Current session only |
+| Plan reviewer | [review-phase-plan](../review-phase-plan/SKILL.md) | Plan document only | Yes, planning docs | Every review and re-review |
+| Plan remediator | [remediate-plan-gaps](../remediate-plan-gaps/SKILL.md) | Plan document only | Yes, planning docs | Every remediation pass |
+| Step implementer | [next-steps](../next-steps/SKILL.md), [go-development](../go-development/SKILL.md), [go-tdd-workflow](../go-tdd-workflow/SKILL.md) | Plan, Go code/tests, docs, tooling | Yes, parent plan-step commit | Every numbered step and every repair attempt |
+| Go code reviewer | [go-review-code](../go-review-code/SKILL.md) | No | No | Every code review round |
+| Phase code reviewer | [review-phase-code](../review-phase-code/SKILL.md) | Plan document only | Yes, planning docs | Every code review round |
+| Code remediator | [remediate-code-gaps](../remediate-code-gaps/SKILL.md) | Plan and Go code/tests | Yes, parent plan-step commit | Every remediation step and every repair attempt |
+| Closing subagent | This skill, `next-steps` phase-completion gate, `commit` | Plan and phase registry | Yes, closing planning commit | Every closing pass |
+| Retro subagent | [self-improvement](../self-improvement/SKILL.md) | Guidance and phase retrospective | Yes, guidance commit | At most once when triggered |
+
+## Master orchestrator protocol
+
+### Preflight
+
+1. Identify the phase ID, phase plan path in `exaix-dev-docs/planning/`, worktree, branch
+   `feat/<phase>`, and current commits in the parent, `exaix-dev-docs`, and `exaix-go`.
+2. Read [AGENTS.md](../../../AGENTS.md) and confirm the worktree has no unexplained staged or
+   unstaged changes. If the worktree is dirty or the branch is not the phase branch, stop and
+   ask the owner.
+3. Read the plan status and step headings. Record the original numbered step count and the
+   current plan version in the pipeline record.
+4. Maintain a pipeline record in your own session notes. For each subagent, record its role,
+   stage or step, cycle number, new session ID, inputs, verdict, commits, gate results, and
+   open owner decisions. Do not create scratch files inside the repository.
+
+### Subagent prompt contract
+
+Every subagent prompt must contain all of these fields:
+
+- Role and stage or step number, including the cycle number.
+- Repository worktree path, parent checkout path, branch, phase ID, plan path, and current
+  commit hashes.
+- The exact skill files the subagent must read. Tell it to follow the owning skill.
+- Whether the subagent may write files and whether it must commit.
+- The inputs from earlier subagents needed for the task: plan version, previous step commit
+  and verification evidence, review findings, owner decisions, and current cycle count.
+- For every step implementation or step remediation: the instruction to verify the previous
+  numbered step first and to stop without editing when that verification fails.
+- Required output fields: verdict or status, evidence and file paths, tests and gate
+  results, commit SHAs, open findings with severity, owner decisions, and any blocker.
+- The rule never to push, merge, open a pull request, commit on `main`, or bypass a gate.
+
+Do not pass hidden reasoning between subagents. Pass only reports, commits, plan text, and
+repository evidence.
+
+### Report discipline
+
+1. The orchestrator checks each report against the repository before the next stage. It may
+   read `git log`, `git status`, and plan lines. It must not edit files or rerun a subagent's
+   review in place of the subagent.
+2. Reject an incomplete report. Launch a fresh subagent for the missing work and count the
+   attempt. Do not silently fill gaps yourself.
+3. If a subagent reports an owner decision or blocker, pause the pipeline and ask the owner.
+   Record the answer, then launch a fresh subagent for the affected stage.
+4. After any write-capable subagent, confirm the worktree is clean and the reported commit
+   exists before starting the next stage.
+
+### Loop and stop rules
+
+1. Plan review loop: at most three fresh review verdicts. If the third verdict is still not
+   `READY_FOR_IMPLEMENTATION` with zero open `🔴`, `🔒`, and `🟡` gaps and a passing
+   readiness score, stop and report the remaining gaps and owner decisions.
+2. Step implementation loop: at most three fresh attempts per numbered step, including
+   previous-step verification failures and incomplete reports. At the cap, stop and report
+   the failed step and evidence.
+3. Code review loop: at most three fresh code review rounds. If the third round still reports
+   open gaps or open Go review findings, stop and report them.
+4. Closing: one fresh closing subagent attempt. If a closing precondition fails, return to the
+   code review loop with a fresh reviewer and count that round against the code review cap.
+5. Retrospective: at most one run per phase, only when the Stage 5 trigger is met or the owner
+   asks for it.
+
+## Stage 1 — Cycled plan review
+
+**Entry.** The phase has a plan document in `exaix-dev-docs/planning/`. The plan is not yet
+`READY_FOR_IMPLEMENTATION` with zero open blockers.
+
+**Stop condition.** The latest fresh plan-reviewer verdict is `✅ READY_TO_IMPLEMENT` or
+`✅ READY TO IMPLEMENT`, with zero open `🔴`, `🔒`, or `🟡` gaps, `R >= 80`, every readiness
+part at or above its floor, no unresolved owner decisions, and a valid step-manifest for
+every step.
+
+1. Launch a fresh **plan-reviewer** subagent. Tell it to read and follow
+   [review-phase-plan](../review-phase-plan/SKILL.md). It must read the actual Go and
+   planning sources, write its gap analysis and version/status edits into the plan as the
+   skill requires, commit planning-tree changes per [commit](../commit/SKILL.md), and report
+   the verdict, readiness counts, open gaps, owner decisions, and commit SHAs.
+2. If the verdict is ready and no owner decision is open, go to Stage 2.
+3. If an owner decision is open, ask the owner and pause. After the answer, launch a fresh
+   **plan-remediator** subagent to apply the recorded decision and then a fresh re-reviewer.
+4. If gaps are open, launch a fresh **plan-remediator** subagent. Tell it to read and follow
+   [remediate-plan-gaps](../remediate-plan-gaps/SKILL.md). It must close only the recorded
+   gaps, validate the plan, commit the planning changes per [commit](../commit/SKILL.md), and
+   report each gap's status and changed sections.
+5. Launch a fresh **plan re-reviewer** subagent to re-review the remediated plan under
+   [review-phase-plan](../review-phase-plan/SKILL.md), verify every resolution in the plan
+   text, update the readiness table and version, commit its planning changes, and report the
+   new verdict. Count this verdict as the next cycle.
+6. Repeat from step 4 while gaps remain and the cycle count is below three. Keep every
+   review, remediation, and re-review in a new subagent.
+
+## Stage 2 — Step-by-step implementation
+
+**Entry.** The plan is ready and the latest plan-reviewer report has no open owner decision.
+Determine the ordered numbered steps from the plan. Do not skip, merge, or reorder steps.
+
+**Per-step protocol.** For Step `N` from 1 through the last planned step:
+
+1. Launch a fresh **step implementer** subagent for Step `N`. Tell it to read
+   [next-steps](../next-steps/SKILL.md), [go-development](../go-development/SKILL.md),
+   [go-tdd-workflow](../go-tdd-workflow/SKILL.md), and any step skill or portal skill named
+   by the plan or step-manifest.
+2. Require the subagent to verify Step `N-1` before it edits Step `N`:
+   - Read Step `N-1` Success Criteria, planned tests, Reachability Ledger rows, and the
+     previous commit history.
+   - Confirm every criterion and test is marked done with a staged or committed path, every
+     ledger row is `✅` or explicitly deferred with a live row, and no `- [ ]` remains in
+     Step `N-1`.
+   - Re-run the focused tests or production greps named by Step `N-1`.
+   - Report `previous_step: PASSED` with the commands and evidence, or
+     `previous_step: FAILED` with the failing criterion, test, or commit.
+   - For Step 1, verify the plan is ready, the base commit is the expected clean base, and
+     the worktree is clean instead of verifying Step 0.
+3. If the subagent reports `previous_step: FAILED`, it must stop without editing Step `N`.
+   The orchestrator launches a fresh **step repair** subagent to fix Step `N-1` with a
+   failing test first and a compliant commit, then launches a new fresh Step `N` subagent to
+   verify Step `N-1` again. Count the attempt. At three attempts, stop and ask the owner.
+4. When previous-step verification passes, the same Step `N` subagent implements Step `N`
+   through RED → GREEN → VERIFY → REFACTOR → CI → DOC. It must:
+   - Mark every met Success Criterion and Planned Test `✅` with the required parent
+     repository path, keep every Reachability Ledger row current, and leave no `- [ ]` in
+     Step `N`.
+   - Run focused tests, the owning gates, and `make check` once at the step boundary.
+   - Stage every file and commit the plan step through the parent
+     `commit_plan_step.ts` orchestrator with the required `plan:` field from
+     [commit](../commit/SKILL.md) and the parent checkout. Check the branch before and after
+     the commit.
+   - Return `previous_step: PASSED`, step status, tests and gate results, planned-test and
+     ledger evidence, commit SHAs in every repository, and any blocker.
+5. The orchestrator checks that Step `N` has no `- [ ]`, the reported commits exist, and the
+   worktree is clean. Otherwise it launches a fresh Step `N` repair subagent and counts an
+   attempt. At three attempts, stop and report.
+6. After the last planned step, do not skip the code review stage. The next fresh reviewers
+   verify the final step and the complete tree.
+
+## Stage 3 — Cycled code review
+
+**Entry.** Every numbered implementation step is committed and the worktree is clean.
+
+**Stop condition.** The latest fresh **Go code reviewer** verdict is `✅ Approved` with no
+open findings (or an explicitly owner-accepted disposition recorded in the plan), and the
+latest fresh **phase code reviewer** verdict is `✅ IMPLEMENTATION COMPLETE` with zero open
+`🔴`, `🔒`, `🟡`, `🟠`, or `🔵` gaps, all Reachability Ledger rows `✅`, all Success Metrics
+`- [x]`, and an Outcome row in `## Planning Quality`.
+
+1. Launch a fresh **Go code reviewer** subagent. Tell it to read and follow
+   [go-review-code](../go-review-code/SKILL.md) on the full phase diff from the base commit.
+   It is read-only: it must not edit source or plan files. It returns its verdict, findings
+   with severity/file/symbol/line/evidence, and gate evidence.
+2. Launch a fresh **phase code reviewer** subagent. Tell it to read and follow
+   [review-phase-code](../review-phase-code/SKILL.md). Give it the separate Go review report
+   as the delegated Phase 7 input; it must verify each delegated finding against the code
+   itself and record every open finding as a gap. It must:
+   - Derive required outcomes independently and verify the plan's claims against real Go
+     code, tests, docs, and fresh gate output.
+   - Write the Post-Gap Analysis, gap table with severity and origin, and any numbered
+     remediation steps into the plan as the skill requires; set plan status/version as
+     required; commit planning changes per [commit](../commit/SKILL.md).
+   - Return the verdict, gap summary with origins and missed-by values, Outcome row when
+     complete, evidence, and owner decisions.
+   - Never return `IMPLEMENTATION COMPLETE` while the Go review report has an open finding
+     or while any gap is open.
+3. If both reports meet the stop condition, go to Stage 4.
+4. If an owner decision is open, pause and ask the owner. After the answer, apply it through
+   a fresh remediation subagent and start a fresh review round.
+5. If gaps or open Go review findings exist, launch fresh **code remediator** subagents for
+   the plan's numbered remediation steps in order. Give each remediation step its own fresh
+   subagent. Tell it to read and follow
+   [remediate-code-gaps](../remediate-code-gaps/SKILL.md), verify the previous numbered step
+   evidence first, edit only the named gap scope, run focused tests and `make check`, mark
+   the remediation step criteria/tests done, and commit through the parent
+   `commit_plan_step.ts` orchestrator per [commit](../commit/SKILL.md).
+6. After all remediation steps commit, start a new code review round with a fresh Go code
+   reviewer and a fresh phase code reviewer. Count the round. At three rounds without the
+   stop condition, stop and report the open gaps and owner decisions.
+
+## Stage 4 — Phase closing
+
+**Entry.** The latest Stage 3 reports meet the stop condition and the phase branch is clean.
+
+1. Launch one fresh **closing** subagent. Tell it to read this skill, the
+   `next-steps` phase-completion gate, and [commit](../commit/SKILL.md).
+2. The closing subagent verifies the closing preconditions from the plan text:
+   - Every numbered step has no `- [ ]`; every criterion/test is done or has an explicit
+     ledger row.
+   - Every Reachability Ledger row is `✅`; every Success Metric is `- [x]`; the Outcome row
+     is present and computed from the final gaps.
+   - The latest phase review verdict is `✅ IMPLEMENTATION COMPLETE` and the latest Go review
+     verdict is `✅ Approved`.
+   - No owner decision or residual obligation remains open. If a residual or missing
+     precondition exists, stop without closing and report it so the orchestrator returns to
+     Stage 3.
+3. Apply the closing document state:
+   - Add `## Delivered Summary` immediately after the planning-time Executive Summary if it
+     is missing. Keep it short and plain-English.
+   - Set frontmatter `status: COMPLETED` and the prose `**Status**:` header in the same
+     commit. Bump the plan version.
+   - Remove the completed phase from `PHASE_REGISTRY.md` open-work rows and bump the
+     registry version. Update dependency markers for following phases without adding
+     completed-phase history.
+   - Do not edit production code in this pass.
+4. Run the parent Markdown validators for the plan and registry and the step-manifest
+   checker. Run `agentsdoc` when Go documentation changed. Fix failures in the plan before
+   committing, or stop and report a blocker.
+5. Commit planning-tree changes and the parent pointer per [commit](../commit/SKILL.md) and
+   the submodule workflow. Do not push or merge. Return the closing commits, validator
+   results, final plan version/status, registry version, and any remaining owner actions.
+
+## Stage 5 — Optional self-improvement retrospective
+
+Evaluate the trigger after Stage 4, using the final `Post-Gap Analysis` Gap Summary and the
+pipeline record.
+
+Run the retrospective only when one of these conditions is true:
+
+- Any post-implementation gap has `Origin` `plan` or `evidence` and
+  `Missed by: no check`.
+- Two or more post-implementation gaps have `Origin` `plan` or `evidence` and show a
+  process-level escape rather than a phase-specific implementation detail.
+- The owner explicitly requests the retrospective.
+
+Do not run the retrospective for phase-domain `impl` findings, ordinary test edge cases, or
+a single phase-specific technical correction.
+
+If triggered, launch one fresh **retro** subagent. Tell it to read and follow
+[self-improvement](../self-improvement/SKILL.md). It must run the two-pass phase-loop retro,
+ask the owner about every `DECISION` finding through the orchestrator, apply minimal
+validated guidance patches, run required guidance checks, append a short
+`## Retrospective (self-improvement-retro)` section to the phase plan, and commit its
+guidance changes per the skill. It must not edit production code except for a separate
+tooling step required by the skill. The orchestrator pauses for owner decisions and records
+each finding disposition.
+
+If not triggered, skip the stage and record `retro: skipped — trigger not met` in the final
+report. Never invent a retrospective run or patch.
+
+## Do / Don't
+
+- ✅ Launch a new subagent session for every plan review, plan remediation, step, review
+  round, remediation step, closing, and triggered retrospective.
+- ✅ Tell every step implementer and code remediator to verify the previous numbered step
+  before editing.
+- ✅ Let the subagent that changes files own its commit; use the parent plan-step
+  orchestrator for plan-step commits.
+- ✅ Run write-capable subagents sequentially and check the worktree after each report.
+- ✅ Pause for owner decisions, blockers, and loop-cap escalation.
+- ✅ Keep the plan, commits, gates, and owner actions traceable in the orchestrator report.
+- ❌ Do not let the orchestrator implement, edit, review, or commit.
+- ❌ Do not reuse a subagent for another step, stage, or cycle.
+- ❌ Do not let a step subagent skip verification of the previous step.
+- ❌ Do not enter closing with an open gap, open Go review finding, open owner decision, or
+  unmet Metrics/Ledger row.
+- ❌ Do not run the self-improvement retrospective for ordinary phase-specific findings.
+- ❌ Do not push, open a pull request, merge, change protection, or commit on `main`.
+
+## Output format
+
+The master orchestrator's final report must list:
+
+1. Phase, plan path, branch, final version and status.
+2. Outcome score and review verdicts, or the blocking findings if the pipeline stopped.
+3. Each stage and numbered step with cycle count and fresh subagent session ID.
+4. Commits in the parent, planning tree, and Go repository.
+5. Gate and test evidence, including any failed or skipped check.
+6. Owner decisions and remaining owner actions (push, PR, merge).
+7. `retro: run` with its result or `retro: skipped — trigger not met`.
+
+## Related
+
+- [Review phase plan](../review-phase-plan/SKILL.md)
+- [Remediate plan gaps](../remediate-plan-gaps/SKILL.md)
+- [Next steps](../next-steps/SKILL.md)
+- [Go review](../go-review-code/SKILL.md)
+- [Review phase code](../review-phase-code/SKILL.md)
+- [Remediate code gaps](../remediate-code-gaps/SKILL.md)
+- [Commit](../commit/SKILL.md)
+- [Self improvement](../self-improvement/SKILL.md)
+- [Go development](../go-development/SKILL.md)
+- [Go TDD workflow](../go-tdd-workflow/SKILL.md)
+- [AGENTS.md](../../../AGENTS.md)

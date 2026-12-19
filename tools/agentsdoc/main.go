@@ -24,6 +24,7 @@ func requiredSkills() []string {
 	return []string{
 		"specify",
 		"plan",
+		"phase-pipeline",
 		"review-phase-plan",
 		"next-steps",
 		"go-development",
