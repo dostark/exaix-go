@@ -29,22 +29,45 @@ func TestAdminCasesReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Cases != 31 {
-		t.Fatalf("admin cases = %d, want 31", result.Cases)
+	if len(loaded.Cases) == 0 || result.Cases != len(loaded.Cases) {
+		t.Fatalf("admin cases = %d, want %d", result.Cases, len(loaded.Cases))
 	}
 	if result.Unported != 0 || len(result.Pending) != 0 {
 		t.Fatalf("admin replay report = %+v", result)
 	}
 }
 
+func adminExpectedCounts(t *testing.T, loaded suite) (kept, planned int) {
+	t.Helper()
+	kept, planned = 0, 0
+	for _, item := range loaded.Cases {
+		envelope, _, err := decodeAdminEnvelope(item.Input.Content)
+		if err != nil {
+			t.Fatalf("case %s: %v", item.ID, err)
+		}
+		if envelope.Class == adminClassKept {
+			kept++
+		} else {
+			planned++
+		}
+	}
+	return kept, planned
+}
+
 func TestAdminReferenceReceiptMatchesManifest(t *testing.T) {
 	directory := adminFixtureDir(t)
+	loaded, err := LoadSuite(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, planned := adminExpectedCounts(t, loaded)
 	receipt, err := AdminSuiteReceipt(directory)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if receipt.CaseCount != 31 || receipt.Kept != 29 || receipt.Planned != 2 {
-		t.Fatalf("receipt = %+v", receipt)
+	if receipt.CaseCount != len(loaded.Cases) || receipt.Kept != kept || receipt.Planned != planned {
+		t.Fatalf("receipt = %+v, want %d cases, %d kept, %d planned",
+			receipt, len(loaded.Cases), kept, planned)
 	}
 	if receipt.Reference.Parent != testParent || receipt.Reference.Lockfile != testLockfile {
 		t.Fatalf("reference = %+v", receipt.Reference)
@@ -181,4 +204,93 @@ func rewriteAdminManifest(t *testing.T, directory string, mutate func(map[string
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(directory, "suite.json"), string(selectionBytes)+"\n")
+}
+
+func TestAdminReplayRejectsCredentialContainers(t *testing.T) {
+	for _, output := range []string{
+		`{"api_key":["secret"]}`,
+		`{"api_key":{"value":"secret"}}`,
+		`{"api_key":42}`,
+		`{"api_key":0}`,
+		`{"nested":{"password":["secret"]}}`,
+		`{"settings":[{"secret":true}]}`,
+	} {
+		got, ported := replayAdmin(adminCommandOutputCase(output))
+		if !ported || got.Kind != kindError || !strings.Contains(got.Category, "credential-bearing") {
+			t.Fatalf("replay %s = %+v, want credential error", output, got)
+		}
+	}
+	for _, output := range []string{
+		`{"api_key":""}`,
+		`{"api_key":[]}`,
+		`{"api_key":{}}`,
+		`{"api_key":null}`,
+	} {
+		got, ported := replayAdmin(adminCommandOutputCase(output))
+		if !ported || got.Kind != kindValue {
+			t.Fatalf("replay %s = %+v, want accepted empty value", output, got)
+		}
+	}
+}
+
+func adminCommandOutputCase(output string) suiteCase {
+	content := `{"class":"kept","kind":"command","command":"config set","args":["x","y"],` +
+		`"output":` + output + `}`
+	return suiteCase{Input: input{Kind: "json", Content: content}}
+}
+
+func TestAdminRegistryMetadataMatchesResolveTier(t *testing.T) {
+	tests := []struct {
+		name     string
+		setting  string
+		wantKind string
+		wantText string
+	}{
+		{
+			name: "restart key dangerous",
+			setting: `{"key":"guardrail.screen_timeout_ms","type":"number",` +
+				`"swap":"restart","edition":[],"tier":"dangerous"}`,
+			wantKind: kindValue,
+		},
+		{
+			name: "hot key leaf",
+			setting: `{"key":"mock.delay_ms","type":"number","swap":"hot",` +
+				`"edition":[],"tier":"leaf"}`,
+			wantKind: kindValue,
+		},
+		{
+			name: "tier drift",
+			setting: `{"key":"guardrail.screen_timeout_ms","type":"number",` +
+				`"swap":"restart","edition":[],"tier":"leaf"}`,
+			wantKind: kindError,
+			wantText: "tier",
+		},
+		{
+			name: "edition drift",
+			setting: `{"key":"guardrail.screen_timeout_ms","type":"number",` +
+				`"swap":"restart","edition":["team"],"tier":"dangerous"}`,
+			wantKind: kindError,
+			wantText: "edition",
+		},
+		{
+			name: "edition shape",
+			setting: `{"key":"guardrail.screen_timeout_ms","type":"number",` +
+				`"swap":"restart","edition":"team","tier":"dangerous"}`,
+			wantKind: kindError,
+			wantText: "edition",
+		},
+	}
+	for _, item := range tests {
+		t.Run(item.name, func(t *testing.T) {
+			content := `{"class":"kept","kind":"registry","output":{"count":1,"settings":[` +
+				item.setting + `]}}`
+			got, ported := replayAdmin(suiteCase{Input: input{Kind: "json", Content: content}})
+			if !ported || got.Kind != item.wantKind {
+				t.Fatalf("replay = %+v, want kind %s", got, item.wantKind)
+			}
+			if item.wantText != "" && !strings.Contains(got.Category, item.wantText) {
+				t.Fatalf("replay category = %q, want %q", got.Category, item.wantText)
+			}
+		})
+	}
 }

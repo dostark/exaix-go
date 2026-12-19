@@ -25,6 +25,8 @@ type adminRegistryFixture struct {
 			Type          string          `json:"type"`
 			Description   string          `json:"description"`
 			Swap          string          `json:"swap"`
+			Edition       []string        `json:"edition"`
+			Tier          string          `json:"tier"`
 			Min           *float64        `json:"min"`
 			Max           *float64        `json:"max"`
 			Enum          []string        `json:"enum"`
@@ -211,5 +213,73 @@ func TestAdminConfigSettingsCount(t *testing.T) {
 	guardrail, ok := registry.Definition(l1.GuardrailScreenTimeoutKey)
 	if !ok || guardrail.Value.Number != l1.GuardrailScreenTimeoutDefault {
 		t.Fatalf("guardrail definition = %+v, want default %d", guardrail, l1.GuardrailScreenTimeoutDefault)
+	}
+}
+
+func TestAdminRegistryTierMatchesSwapAndEdition(t *testing.T) {
+	fixture := loadAdminRegistryFixture(t)
+	registry := l1.NewAdminConfigRegistry()
+	for _, want := range fixture.Output.Settings {
+		definition, found := registry.Definition(want.Key)
+		if !found {
+			t.Errorf("setting %s is not registered", want.Key)
+			continue
+		}
+		if !slices.Equal(definition.Edition, want.Edition) {
+			t.Errorf("%s edition = %v, want %v", want.Key, definition.Edition, want.Edition)
+		}
+		wantTier := want.Tier
+		if wantTier == "" {
+			wantTier = derivedAdminTier(want.Swap, want.Edition)
+		}
+		if got := string(registry.ResolveTier(want.Key)); got != wantTier {
+			t.Errorf("%s tier = %q, want %q", want.Key, got, wantTier)
+		}
+	}
+}
+
+func derivedAdminTier(swap string, edition []string) string {
+	if swap == string(l1.SwapRestart) || slices.Contains(edition, "team") {
+		return string(l1.ConfigTierDangerous)
+	}
+	return string(l1.ConfigTierLeaf)
+}
+
+func TestResolveTierUsesExplicitTierAndEdition(t *testing.T) {
+	registry := l1.NewConfigRegistry()
+	definitions := []l1.ConfigDefinition{
+		{
+			Key: "test.explicit", Description: "Explicit tier wins", Value: l1.BoolValue(false),
+			Swap: l1.SwapRestart, Tier: l1.ConfigTierSafe,
+		},
+		{
+			Key: "test.team", Description: "Team edition is dangerous", Value: l1.BoolValue(false),
+			Swap: l1.SwapHot, Edition: []string{"team"},
+		},
+		{
+			Key: "test.restart", Description: "Restart is dangerous", Value: l1.BoolValue(false),
+			Swap: l1.SwapRestart,
+		},
+		{
+			Key: "test.hot", Description: "Hot is leaf", Value: l1.BoolValue(false),
+			Swap: l1.SwapHot,
+		},
+	}
+	for _, definition := range definitions {
+		if err := registry.Register(definition); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := map[string]l1.ConfigTier{
+		"test.explicit": l1.ConfigTierSafe,
+		"test.team":     l1.ConfigTierDangerous,
+		"test.restart":  l1.ConfigTierDangerous,
+		"test.hot":      l1.ConfigTierLeaf,
+		"test.unknown":  l1.ConfigTierLeaf,
+	}
+	for key, tier := range want {
+		if got := registry.ResolveTier(key); got != tier {
+			t.Errorf("%s tier = %q, want %q", key, got, tier)
+		}
 	}
 }

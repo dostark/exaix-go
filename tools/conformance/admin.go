@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/dostark/exaix-go/internal/core/l1"
 )
 
 const (
@@ -215,9 +217,10 @@ func validateAdminRegistry(value any) error {
 	if err != nil || parsed != int64(len(settings)) {
 		return errors.New("registry count does not match its settings")
 	}
+	registry := l1.NewAdminConfigRegistry()
 	seen := map[string]bool{}
 	for _, entry := range settings {
-		key, err := validateAdminRegistrySetting(entry)
+		key, err := validateAdminRegistrySetting(entry, registry)
 		if err != nil {
 			return err
 		}
@@ -229,7 +232,7 @@ func validateAdminRegistry(value any) error {
 	return rejectAdminCredentials(value)
 }
 
-func validateAdminRegistrySetting(entry any) (string, error) {
+func validateAdminRegistrySetting(entry any, registry *l1.ConfigRegistry) (string, error) {
 	item, ok := entry.(map[string]any)
 	if !ok {
 		return "", errors.New("registry setting is not an object")
@@ -241,7 +244,57 @@ func validateAdminRegistrySetting(entry any) (string, error) {
 	if typ, ok := item[adminTypeMember].(string); !ok || typ == "" {
 		return "", fmt.Errorf("registry setting %s has no type", key)
 	}
+	if err := validateAdminRegistryMetadata(item, key, registry); err != nil {
+		return "", err
+	}
 	return key, nil
+}
+
+func validateAdminRegistryMetadata(item map[string]any, key string, registry *l1.ConfigRegistry) error {
+	definition, found := registry.Definition(key)
+	rawEdition, hasEdition := item["edition"]
+	rawTier, hasTier := item["tier"]
+	if !hasEdition && !hasTier {
+		return nil
+	}
+	if !found {
+		return fmt.Errorf("registry setting %s is not registered", key)
+	}
+	if hasEdition {
+		edition, err := adminStringList(rawEdition, key)
+		if err != nil {
+			return err
+		}
+		if !slices.Equal(edition, definition.Edition) {
+			return fmt.Errorf("registry setting %s edition differs from the registry", key)
+		}
+	}
+	if hasTier {
+		tier, ok := rawTier.(string)
+		if !ok || tier == "" {
+			return fmt.Errorf("registry setting %s has an invalid tier", key)
+		}
+		if tier != string(registry.ResolveTier(key)) {
+			return fmt.Errorf("registry setting %s tier differs from the registry", key)
+		}
+	}
+	return nil
+}
+
+func adminStringList(value any, key string) ([]string, error) {
+	items, ok := value.([]any)
+	if !ok {
+		return nil, fmt.Errorf("registry setting %s edition is not an array", key)
+	}
+	edition := make([]string, 0, len(items))
+	for _, item := range items {
+		text, ok := item.(string)
+		if !ok || text == "" {
+			return nil, fmt.Errorf("registry setting %s edition has an invalid value", key)
+		}
+		edition = append(edition, text)
+	}
+	return edition, nil
 }
 
 func validateAdminMemory(value any) error {
@@ -295,14 +348,27 @@ func rejectAdminCredentials(value any) error {
 func adminCredentialChildren(object map[string]any, forbidden []string) ([]any, error) {
 	children := make([]any, 0, len(object))
 	for key, child := range object {
-		if slices.Contains(forbidden, strings.ToLower(key)) {
-			if text, ok := child.(string); ok && text != "" {
-				return nil, fmt.Errorf("credential-bearing key %q", key)
-			}
+		if slices.Contains(forbidden, strings.ToLower(key)) && adminCredentialPresent(child) {
+			return nil, fmt.Errorf("credential-bearing key %q", key)
 		}
 		children = append(children, child)
 	}
 	return children, nil
+}
+
+func adminCredentialPresent(value any) bool {
+	switch typed := value.(type) {
+	case nil:
+		return false
+	case string:
+		return typed != ""
+	case []any:
+		return len(typed) > 0
+	case map[string]any:
+		return len(typed) > 0
+	default:
+		return true
+	}
 }
 
 // canonicalJSONValue renders one decoded JSON value in canonical member order.

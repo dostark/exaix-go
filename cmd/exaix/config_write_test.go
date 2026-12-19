@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -67,9 +68,16 @@ func TestConfigSecretNotJournaled(t *testing.T) {
 	dir := t.TempDir()
 	root := t.TempDir()
 	explicit := filepath.Join(dir, "exa.toml")
-	writeStartup(t, explicit, root)
+	writeConfigText(t, explicit, "[system]\nroot = "+strconv.Quote(root)+
+		"\n[ai]\nprovider = \"mock\"\n[ai.mock]\nstrategy = \"pattern\"\n"+
+		"[quality_gate]\nenabled = false\n[planning]\ntools_enabled = false\n")
+	const key = "system.active_profile"
+	if _, found := l1.NewAdminConfigRegistry().Definition(key); !found {
+		t.Fatalf("secret test key %s is not registered", key)
+	}
 	const secret = "super-secret-token-value"
-	got := runConfigAt(t, binary, dir, explicit, "set", "system.active_profile", secret)
+	daemonStarted, stop := startSecretTestDaemon(t, binary, explicit)
+	got := runConfigAt(t, binary, dir, explicit, "set", key, secret)
 	expectConfigResult(t, got, result{})
 	if strings.Contains(got.stdout+got.stderr, secret) {
 		t.Fatalf("command output leaked the secret: %+v", got)
@@ -78,7 +86,7 @@ func TestConfigSecretNotJournaled(t *testing.T) {
 	if len(rows) != 1 {
 		t.Fatalf("config.updated rows = %+v, want one", rows)
 	}
-	if rows[0].Target != "system.active_profile" {
+	if rows[0].Target != key {
 		t.Fatalf("journal target = %q", rows[0].Target)
 	}
 	if strings.Contains(rows[0].Payload, secret) {
@@ -93,12 +101,12 @@ func TestConfigSecretNotJournaled(t *testing.T) {
 	if err := json.Unmarshal([]byte(rows[0].Payload), &payload); err != nil {
 		t.Fatal(err)
 	}
-	if payload.Key != "system.active_profile" || payload.Source != "cli" ||
+	if payload.Key != key || payload.Source != "cli" ||
 		payload.SwapClass != "hot" || payload.HistoryID != 1 {
 		t.Fatalf("journal payload = %+v", payload)
 	}
 	// JSON output carries the mutation row.
-	got = runConfigAt(t, binary, dir, explicit, "set", "system.active_profile", "other", "-o", "json")
+	got = runConfigAt(t, binary, dir, explicit, "set", key, "other", "-o", "json")
 	expectConfigResult(t, got, result{
 		stdout: "{\n  \"id\": \"system.active_profile\",\n  \"action\": \"set\",\n  \"status\": \"set\"\n}\n",
 	})
@@ -106,7 +114,7 @@ func TestConfigSecretNotJournaled(t *testing.T) {
 	got = runConfigAt(t, binary, dir, explicit, "set", "guardrail.screen_timeout_ms", "5")
 	expectConfigResult(t, got, result{code: wantInvalid, stderr: "config value error: out_of_range\n"})
 	// A stale expected head is refused.
-	got = runConfigAt(t, binary, dir, explicit, "set", "system.active_profile", "stale", "--expected-head", "0")
+	got = runConfigAt(t, binary, dir, explicit, "set", key, "stale", "--expected-head", "0")
 	expectConfigResult(t, got, result{code: wantInvalid, stderr: "config store error: config_head_moved\n"})
 	// A dry run writes no row and no journal row.
 	before := len(configJournalRows(t, root, configUpdatedAction))
@@ -117,6 +125,52 @@ func TestConfigSecretNotJournaled(t *testing.T) {
 	}
 	got = runConfigAt(t, binary, dir, explicit, "get", "guardrail.screen_timeout_ms")
 	expectConfigResult(t, got, result{stdout: "10000\n"})
+	stop()
+	assertSecretAbsentFromJournalAndLog(t, root, secret, daemonStarted)
+}
+
+func startSecretTestDaemon(t *testing.T, binary, explicit string) (started bool, stop func()) {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		return false, func() {}
+	}
+	res := runExactl(t, binary, "daemon", "start", "--config", explicit, "-o", "json")
+	if res.code != wantOK {
+		t.Fatalf("daemon start = %+v", res)
+	}
+	stopped := false
+	stop = func() {
+		if !stopped {
+			stopAdminDaemon(binary, explicit)
+			stopped = true
+		}
+	}
+	t.Cleanup(stop)
+	return true, stop
+}
+
+func assertSecretAbsentFromJournalAndLog(t *testing.T, root, secret string, requireLog bool) {
+	t.Helper()
+	paths := []string{
+		filepath.Join(root, ".exa", "journal.db"),
+		filepath.Join(root, ".exa", "journal.db-wal"),
+		filepath.Join(root, ".exa", "daemon.log"),
+	}
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			if requireLog && filepath.Base(path) == "daemon.log" {
+				t.Fatalf("%s is missing", path)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(data, []byte(secret)) {
+			t.Fatalf("%s leaked the secret", path)
+		}
+	}
 }
 
 func TestUnsetWritesNullRow(t *testing.T) {
