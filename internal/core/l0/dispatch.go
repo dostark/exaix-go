@@ -207,7 +207,6 @@ func EvaluateDispatch(request DispatchRequest) DispatchDecision {
 	policy := EvaluatePolicy(request.Policy)
 	policyEval := dispatchPolicyEval(policy.Outcome)
 	if policy.Outcome != EvalOutcomeApproved {
-		_ = DispatchImpl.Companion_Default___.Evaluate(dispatchPolicyOnlyRequest(policyEval))
 		return DispatchDecision{Status: DispatchBlockedPolicy, Security: policy.Event}
 	}
 	parentSet := request.Run.ParentRunID.IsSet()
@@ -248,13 +247,6 @@ func dispatchPolicyEval(outcome EvalOutcome) DispatchModel.PolicyEval {
 	default:
 		return DispatchModel.Companion_PolicyEval_.Create_PDenied_()
 	}
-}
-
-func dispatchPolicyOnlyRequest(policyEval DispatchModel.PolicyEval) DispatchModel.Request {
-	return DispatchModel.Companion_Request_.Create_Request_(
-		DispatchModel.Run{}, DispatchModel.Purpose{}, policyEval,
-		DispatchModel.DecisionRef{}, DispatchModel.GrantRef{}, DispatchModel.Budget{},
-	)
 }
 
 type dispatchModelText struct {

@@ -1117,6 +1117,54 @@ func TestGeneratedDispatchTraces(t *testing.T) {
 		{"blocked budget invalid estimate", generatedDispatchRequest(
 			baseRun, implementer, approved, noDecision, noGrant, generatedDispatchBudget(invalidEstimateSpec),
 		), "blocked_budget_daily"},
+		{"blocked policy denied with invalid work deliverable", generatedDispatchRequest(
+			generatedDispatchRun(invalidDeliverable, false, false),
+			otherWork, denied, noDecision, noGrant, baseBudget,
+		), "blocked_policy"},
+		{"blocked policy denied with implementer on other deliverable", generatedDispatchRequest(
+			generatedDispatchRun(otherDeliverable, false, false),
+			implementer, denied, noDecision, noGrant, baseBudget,
+		), "blocked_policy"},
+		{"blocked policy denied with root child class", generatedDispatchRequest(
+			generatedDispatchRun(codeChange, false, true),
+			implementer, denied, noDecision, noGrant, baseBudget,
+		), "blocked_policy"},
+		{"blocked policy denied with child decision wrong run", generatedDispatchRequest(
+			childRun, implementer, denied, decisionWrongRun, noGrant, baseBudget,
+		), "blocked_policy"},
+		{"blocked policy denied with child grant wrong run", generatedDispatchRequest(
+			childRun, implementer, denied, noDecision, grantWrongRun, baseBudget,
+		), "blocked_policy"},
+		{"blocked policy denied with over-cap budget", generatedDispatchRequest(
+			baseRun, implementer, denied, noDecision, noGrant, generatedDispatchBudget(runOverSpec),
+		), "blocked_policy"},
+		{"blocked policy denied with full queue", generatedDispatchRequest(
+			baseRun, implementer, denied, noDecision, noGrant, generatedDispatchBudget(queuedSpec),
+		), "blocked_policy"},
+		{"blocked policy approval required with invalid work deliverable", generatedDispatchRequest(
+			generatedDispatchRun(invalidDeliverable, false, false),
+			otherWork, approvalRequired, noDecision, noGrant, baseBudget,
+		), "blocked_policy"},
+		{"blocked policy approval required with implementer on other deliverable", generatedDispatchRequest(
+			generatedDispatchRun(otherDeliverable, false, false),
+			implementer, approvalRequired, noDecision, noGrant, baseBudget,
+		), "blocked_policy"},
+		{"blocked policy approval required with root child class", generatedDispatchRequest(
+			generatedDispatchRun(codeChange, false, true),
+			implementer, approvalRequired, noDecision, noGrant, baseBudget,
+		), "blocked_policy"},
+		{"blocked policy approval required with child decision wrong run", generatedDispatchRequest(
+			childRun, implementer, approvalRequired, decisionWrongRun, noGrant, baseBudget,
+		), "blocked_policy"},
+		{"blocked policy approval required with child grant wrong run", generatedDispatchRequest(
+			childRun, implementer, approvalRequired, noDecision, grantWrongRun, baseBudget,
+		), "blocked_policy"},
+		{"blocked policy approval required with over-cap budget", generatedDispatchRequest(
+			baseRun, implementer, approvalRequired, noDecision, noGrant, generatedDispatchBudget(runOverSpec),
+		), "blocked_policy"},
+		{"blocked policy approval required with full queue", generatedDispatchRequest(
+			baseRun, implementer, approvalRequired, noDecision, noGrant, generatedDispatchBudget(queuedSpec),
+		), "blocked_policy"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

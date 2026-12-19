@@ -134,6 +134,78 @@ func TestPolicyRefusalOrderBlocksApprovalOnAuthorityDenial(t *testing.T) {
 	delegated.Authority.DelegatedActions = []leaf.ActionKind{leaf.ActionKindWrite}
 	delegated.Authority.DelegatedResources = []leaf.ResourceID{testResource}
 	requireOutcome(t, "inside both delegations", EvaluatePolicy(delegated), EvalOutcomeApproved)
+	testPolicyApprovalRequiredCauses(t)
+}
+
+func testPolicyApprovalRequiredCauses(t *testing.T) {
+	t.Helper()
+	integration := func(approver schemas.Field[schemas.DecisionApprover]) PolicyEvalInput {
+		input := testInput(t, allowRule(leaf.ActionKindIntegrate, "*"))
+		input.Action = leaf.ActionKindIntegrate
+		input.Gate = leaf.DecisionGateIntegration
+		input.Approver = approver
+		return input
+	}
+	plan := func(action leaf.ActionKind, optIn, critic bool) PolicyEvalInput {
+		input := testInput(t, allowRule(action, "*"))
+		input.Action = action
+		input.Gate = leaf.DecisionGatePlan
+		input.PlanAutoApproveOptIn, input.CriticReviewPassed = optIn, critic
+		return input
+	}
+	privileged := func(profile DeploymentProfile) PolicyEvalInput {
+		input := testInput(t, allowRule(leaf.ActionKindGitWrite, "*"))
+		input.Action = leaf.ActionKindGitWrite
+		input.Profile = profile
+		return input
+	}
+	cases := []struct {
+		name  string
+		cause string
+		input func() PolicyEvalInput
+	}{
+		{"integration absent approver", causeIntegrationHuman, func() PolicyEvalInput {
+			return integration(schemas.Absent[schemas.DecisionApprover]())
+		}},
+		{"integration policy-only approver", causeIntegrationHuman, func() PolicyEvalInput {
+			return integration(policyApprover())
+		}},
+		{"integration self approver", causeIntegrationHuman, func() PolicyEvalInput {
+			return integration(person(testRequester))
+		}},
+		{"integration empty-subject person approver", causeIntegrationHuman, func() PolicyEvalInput {
+			return integration(schemas.Set(schemas.DecisionApprover{Kind: schemas.ApproverKindPerson}))
+		}},
+		{"plan privileged action", causePlanNeedsHuman, func() PolicyEvalInput {
+			return plan(leaf.ActionKindGitWrite, true, true)
+		}},
+		{"plan missing opt-in", causePlanNeedsHuman, func() PolicyEvalInput {
+			return plan(leaf.ActionKindWrite, false, true)
+		}},
+		{"plan missing critic", causePlanNeedsHuman, func() PolicyEvalInput {
+			return plan(leaf.ActionKindWrite, true, false)
+		}},
+		{"privileged shared profile", causePrivilegedHuman, func() PolicyEvalInput {
+			return privileged(DeploymentProfileShared)
+		}},
+		{"privileged regulated profile", causePrivilegedHuman, func() PolicyEvalInput {
+			return privileged(DeploymentProfileRegulated)
+		}},
+		{"ask needs human", causeAskNeedsHuman, func() PolicyEvalInput {
+			return testInput(t, rule(leaf.PolicyNamespaceRepository, leaf.PolicyOutcomeAsk, "*"))
+		}},
+	}
+	for _, tc := range cases {
+		got := EvaluatePolicy(tc.input())
+		if got.Outcome != EvalOutcomeApprovalRequired || got.Event.Cause != tc.cause {
+			t.Errorf("%s: got %q with cause %q, want approval_required with cause %q",
+				tc.name, got.Outcome, got.Event.Cause, tc.cause)
+		}
+		if got.Event.Outcome != schemas.SecurityOutcomeApprovalRequired {
+			t.Errorf("%s: security outcome = %q, want approval_required", tc.name, got.Event.Outcome)
+		}
+		requireValidSecurityEvent(t, got.Event)
+	}
 }
 
 func TestPolicyPatternInvalidDenialOrder(t *testing.T) {

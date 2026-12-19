@@ -100,6 +100,33 @@ func TestDispatchBudgetScopeRefusals(t *testing.T) {
 		{"negative estimate with cap", BudgetScopeDaily, func(b *DispatchBudget) {
 			b.DailyCapUSD, b.EstimatedNextCallUSD = new(5.0), -1.5
 		}},
+		{"+Inf estimate under run cap", BudgetScopeRun, func(b *DispatchBudget) {
+			b.RunCapUSD, b.EstimatedNextCallUSD = new(10.0), math.Inf(1)
+		}},
+		{"-Inf estimate under run cap", BudgetScopeRun, func(b *DispatchBudget) {
+			b.RunCapUSD, b.EstimatedNextCallUSD = new(10.0), math.Inf(-1)
+		}},
+		{"NaN estimate under run cap", BudgetScopeRun, func(b *DispatchBudget) {
+			b.RunCapUSD, b.EstimatedNextCallUSD = new(10.0), math.NaN()
+		}},
+		{"+Inf estimate under repo cap", BudgetScopeRepo, func(b *DispatchBudget) {
+			b.RepoCapUSD, b.EstimatedNextCallUSD = new(10.0), math.Inf(1)
+		}},
+		{"-Inf estimate under repo cap", BudgetScopeRepo, func(b *DispatchBudget) {
+			b.RepoCapUSD, b.EstimatedNextCallUSD = new(10.0), math.Inf(-1)
+		}},
+		{"NaN estimate under repo cap", BudgetScopeRepo, func(b *DispatchBudget) {
+			b.RepoCapUSD, b.EstimatedNextCallUSD = new(10.0), math.NaN()
+		}},
+		{"+Inf estimate under daily cap", BudgetScopeDaily, func(b *DispatchBudget) {
+			b.DailyCapUSD, b.EstimatedNextCallUSD = new(5.0), math.Inf(1)
+		}},
+		{"-Inf estimate under daily cap", BudgetScopeDaily, func(b *DispatchBudget) {
+			b.DailyCapUSD, b.EstimatedNextCallUSD = new(5.0), math.Inf(-1)
+		}},
+		{"NaN estimate under daily cap", BudgetScopeDaily, func(b *DispatchBudget) {
+			b.DailyCapUSD, b.EstimatedNextCallUSD = new(5.0), math.NaN()
+		}},
 		{"NaN spend", BudgetScopeRun, func(b *DispatchBudget) {
 			b.RunCapUSD, b.RunSpendUSD = new(1.0), math.NaN()
 		}},
@@ -181,6 +208,21 @@ func TestDispatchChildBindingRefusals(t *testing.T) {
 		wantCause string
 	}{
 		{"repository child allows own approvals", dispatchChildBindingBase, nil, DispatchAllowed, ""},
+		{"repository child nil decision with grant", dispatchChildBindingBase, func(r *DispatchRequest) {
+			r.Decision = nil
+		}, DispatchAllowed, ""},
+		{"repository child empty decision with grant", dispatchChildBindingBase, func(r *DispatchRequest) {
+			r.Decision = &schemas.Decision{}
+		}, DispatchBlockedGrant, "decision binds another run"},
+		{"repository child nil grant with decision", dispatchChildBindingBase, func(r *DispatchRequest) {
+			r.Grant = nil
+		}, DispatchAllowed, ""},
+		{"repository child empty grant with decision", dispatchChildBindingBase, func(r *DispatchRequest) {
+			r.Grant = &GrantClaim{}
+		}, DispatchBlockedGrant, "grant was issued to another run"},
+		{"repository class with child step", dispatchChildBindingBase, func(r *DispatchRequest) {
+			r.ChildStep = childStepDispatch()
+		}, DispatchBlockedGrant, "child dispatch has an inconsistent classification"},
 		{"decision another run", dispatchChildBindingBase, func(r *DispatchRequest) {
 			decision := *r.Decision
 			decision.RunID = testRunID
@@ -222,6 +264,15 @@ func TestDispatchChildBindingRefusals(t *testing.T) {
 			r.Run.RunID = ""
 			r.Run.Repository.ID = ""
 		}, DispatchAllowed, ""},
+		{"plan-step without binding", childStepRequest, func(r *DispatchRequest) {
+			r.ChildStep = nil
+		}, DispatchBlockedGrant, "plan-step child has no broker binding"},
+		{"plan-step invalid binding", childStepRequest, func(r *DispatchRequest) {
+			r.ChildStep.Binding.AllowedPaths = []string{"src/b", "src/a"}
+		}, DispatchBlockedGrant, "child binding is invalid"},
+		{"plan-step run parent run mismatch", childStepRequest, func(r *DispatchRequest) {
+			r.Run.ParentRunID = schemas.Set(leaf.RunID("run-other"))
+		}, DispatchBlockedGrant, "child binding binds another parent run"},
 		{"plan-step rejects separate decision", childStepRequest, func(r *DispatchRequest) {
 			decision, _ := actionDecision()
 			r.Decision = &decision
@@ -264,6 +315,9 @@ func TestDispatchChildBindingRefusals(t *testing.T) {
 		requireDispatch(t, tc.name, got, tc.want)
 		if tc.wantCause != "" && got.Security.Cause != tc.wantCause {
 			t.Fatalf("%s: cause = %q, want %q", tc.name, got.Security.Cause, tc.wantCause)
+		}
+		if tc.want == DispatchAllowed && got.Security.Outcome != schemas.SecurityOutcomeApproved {
+			t.Fatalf("%s: outcome = %q, want approved", tc.name, got.Security.Outcome)
 		}
 	}
 }
@@ -314,6 +368,75 @@ func TestDispatchWorkDenialAndRootChildClass(t *testing.T) {
 		requireDispatch(t, tc.name, got, tc.want)
 		if tc.wantCause != "" && got.Security.Cause != tc.wantCause {
 			t.Fatalf("%s: cause = %q, want %q", tc.name, got.Security.Cause, tc.wantCause)
+		}
+	}
+}
+
+func TestDispatchPolicyPrecedenceOverLaterChecks(t *testing.T) {
+	policyCases := []struct {
+		name  string
+		want  EvalOutcome
+		apply func(*DispatchRequest)
+	}{
+		{"denied", EvalOutcomeDenied, func(r *DispatchRequest) {
+			r.Policy.Authority.ObservedResourceGeneration = 99
+		}},
+		{"approval required", EvalOutcomeApprovalRequired, func(r *DispatchRequest) {
+			r.Policy.Policy = testPolicy()
+		}},
+	}
+	laterChecks := []struct {
+		name  string
+		base  func(*testing.T) DispatchRequest
+		apply func(*DispatchRequest)
+	}{
+		{"implementer on non-code", dispatchRequest, func(r *DispatchRequest) {
+			r.Run.Deliverable = leaf.DeliverableBrief
+			r.Purpose = DispatchPurposeImplementer
+		}},
+		{"invalid purpose on code change", dispatchRequest, func(r *DispatchRequest) {
+			r.Purpose = ""
+		}},
+		{"root child class", dispatchRequest, func(r *DispatchRequest) {
+			r.ChildClass = ChildDispatchPlanStep
+		}},
+		{"child decision another run", dispatchChildBindingBase, func(r *DispatchRequest) {
+			decision := *r.Decision
+			decision.RunID = testRunID
+			r.Decision = &decision
+		}},
+		{"child grant another run", dispatchChildBindingBase, func(r *DispatchRequest) {
+			grant := *r.Grant
+			grant.RunID = testRunID
+			r.Grant = &grant
+		}},
+		{"full queue", dispatchRequest, func(r *DispatchRequest) {
+			r.Budget.RunningSlots = r.Budget.MaxSlots
+		}},
+		{"over-cap budget", dispatchRequest, func(r *DispatchRequest) {
+			r.Budget.RunCapUSD, r.Budget.RunSpendUSD = new(1.0), 2
+		}},
+	}
+	for _, policy := range policyCases {
+		for _, later := range laterChecks {
+			name := policy.name + "/" + later.name
+			t.Run(name, func(t *testing.T) {
+				request := later.base(t)
+				policy.apply(&request)
+				later.apply(&request)
+				wantPolicy := EvaluatePolicy(request.Policy)
+				if wantPolicy.Outcome != policy.want {
+					t.Fatalf("%s: policy outcome = %q, want %q", name, wantPolicy.Outcome, policy.want)
+				}
+				got := EvaluateDispatch(request)
+				requireDispatch(t, name, got, DispatchBlockedPolicy)
+				if got.BlockedScope != "" {
+					t.Fatalf("%s: blocked scope = %q, want empty", name, got.BlockedScope)
+				}
+				if got.Security != wantPolicy.Event {
+					t.Fatalf("%s: security = %+v, want policy event %+v", name, got.Security, wantPolicy.Event)
+				}
+			})
 		}
 	}
 }
