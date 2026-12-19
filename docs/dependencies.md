@@ -49,10 +49,10 @@ would not match the Go output of the pinned Dafny 4.11.0 compiler.
 
 ## SQLite driver
 
-The journal store uses `modernc.org/sqlite v1.63.0` (BSD-3-Clause). It is the only
+The journal, configuration and memory stores use `modernc.org/sqlite v1.63.0` (BSD-3-Clause). It is the only
 CGO-free driver that passed every qualification check, including native FTS5 support
-that the later memory port needs. The module enters `go.mod` and the `depguard`
-allow-list with the store.
+that the memory store needs. The module enters `go.mod` and the `depguard`
+allow-list with the stores.
 
 `tools/sqlitequal` measured both candidates on linux/amd64 with `CGO_ENABLED=0`,
 `synchronous = FULL` and `_txlock = immediate`:
@@ -112,7 +112,7 @@ of the selection. The full report is [sqlite_driver.json](../port/decisions/sqli
   standard library has no NFKC. The package is the only use of the module.
 - **Logging:** use standard-library `log/slog` from the pinned distribution. No external
   logging module is added.
-- **SQLite:** use `modernc.org/sqlite` for journal and configuration storage. It is the only
+- **SQLite:** use `modernc.org/sqlite` for journal, configuration and memory storage. It is the only
   CGO-free driver that passed the qualification checks, including native FTS5.
 - **Linux Secret Service:** use `github.com/godbus/dbus/v5 v5.2.4` (BSD-2-Clause) in the
   Linux credential adapter ([keychain setup](provider-egress.md#keychain-setup)). It requires only `golang.org/x/sys` (already pinned under

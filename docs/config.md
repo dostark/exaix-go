@@ -204,7 +204,10 @@ effects.
 `l1.ConfigRegistry` holds the settings that are registered once at startup. `Register` takes
 one `ConfigDefinition` and rejects a duplicate key without replacing the first definition.
 Each definition names its value kind, its default, its optional bounds or allowed list, its
-swap class, its edition list, its approval tier and its permitted sources.
+swap class, its edition list, its approval tier and its permitted sources. A pattern key uses
+`*` for one dotted segment: `paths.*` matches `paths.<name>` and `models.*.model` matches
+`models.<name>.model`. `Definition` and `Resolve` resolve a concrete key through the matching
+pattern definition.
 
 `Resolve` uses the first present source that the definition permits:
 
@@ -252,7 +255,8 @@ selected startup file. The store location is fixed even when `[paths].runtime` n
 another directory.
 
 `config get` resolves any key registered in `l1.NewAdminConfigRegistry`, which holds the
-kept `configurable()` settings. It reads the last row for the key. An absent store, no
+kept `configurable()` settings, including a concrete key matched by a pattern definition
+such as `paths.*` or `models.*.model`. It reads the last row for the key. An absent store, no
 matching row or an unset row gives the registered default. The text output prints a number
 in decimal form, a boolean as `true` or `false`, text as written and a string list
 comma-separated. JSON carries the typed value: a number, boolean, string or string array.
@@ -263,13 +267,17 @@ fail the get command's numeric rules. It defaults to 50 rows and accepts a limit
 
 `config set <key> <value>` and `config unset <key>` write overrides to
 `<root>/.exa/config.db`. Both require an operator actor. Each write validates the value
-against the registry inside one transaction and appends one `config_overrides` row. A
-stored override takes precedence over the startup file for its key. The startup loaders
-and `config reload` read the latest row per key, skip keys without a registry definition
-and overlay the remaining values at their dotted key paths. An invalid registered value
-fails the load with its registry category. The config generation covers the TOML bytes and
-the sorted applied override lines. A missing `config.db` means no overrides, and no watcher
-reads the database.
+against the registry inside one transaction and appends one `config_overrides` row. The CLI
+stores swap class `hot` for `set` and `unset`, even for a restart-only definition. A rollback
+stores the swap class of its target row. The CLI parses `<value>` as JSON first, then with the
+kept JavaScript Number grammar (`Infinity`, `0x`, `0b`, `0o`, decimal and exponent forms, and
+empty text as 0), then `true` or `false`, and otherwise as text. A JSON string list stores as
+JSON array text. A stored override takes precedence over the startup file for its key. The
+startup loaders and `config reload` read the latest row per key, skip unset rows and keys
+without a registry definition, and overlay the remaining values at their dotted key paths. An
+invalid registered value fails the load with its registry category. The config generation
+covers the TOML bytes and the sorted applied override lines. A missing `config.db` means no
+overrides, and no watcher reads the database.
 
 Override command examples:
 
@@ -303,10 +311,12 @@ history row `id`; it never rewrites old rows, and it refuses an id of another ke
 `config key not found`. A rollback to a non-null value counts toward the hard limit and
 journals `config.rolled_back` with the key, target id, source and swap class, but no value.
 
-Every write also appends a `_checksum` row with source `integrity`. The checksum is
-SHA-256 over the sorted effective non-null overrides as `key||value` lines, and it
-excludes `_checksum` itself. Reads compare the stored checksum with a fresh compute; the
-daemon startup and `config reload` journal `config.integrity_verified` or
+Each `config set`, `config unset` and `config rollback` appends a `_checksum` row with
+source `integrity`; `config compact` does not append one. The checksum is SHA-256 over the
+sorted effective non-null overrides as `key||value` lines, and it excludes `_checksum`
+itself. Reads compare the stored checksum with a fresh compute. On daemon startup and
+`config reload`, a missing or unset `_checksum` row is seeded with the current computed
+checksum, and the outcome is journaled as `config.integrity_verified` or
 `config.integrity_mismatch`. A mismatch is reported and never repairs the store.
 
 `config compact` deletes superseded rows and keeps the newest row of every key, so every
@@ -347,7 +357,14 @@ update its bookkeeping files. Reads leave the committed rows, main database and
 existing WAL frames unchanged.
 
 The error line contains a category. The prefix identifies startup (`config error`),
-store access (`config store error`) or numeric resolution (`config value error`).
+store access (`config store error`) or numeric resolution (`config value error`). The store
+defines these refusal kinds: `not_found`, `not_regular`, `symlink`, `open_failed`,
+`not_config_store`, `schema_refused`, `invalid_row`, `result_too_large`, `canceled`,
+`deadline_exceeded`, `busy`, `actor_refused`, `unknown_key`, `invalid_value`,
+`config_head_moved`, `rate_limited`, `history_not_found`, `recovery_refused`, `key_locked`
+and `path_blocked`. The CLI prints `config store error: <kind>` for most kinds, `config key
+not found` for `unknown_key` and `history_not_found`, and `config value error: <category>`
+for `invalid_value`.
 
 ## Startup records
 

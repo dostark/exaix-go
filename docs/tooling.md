@@ -364,8 +364,11 @@ exactl config get planning.max_tool_rounds --config settings/exa.config.toml
 ```
 
 The command resolves the key in `l1.NewAdminConfigRegistry`, which holds the kept
-`configurable()` settings, and reads the latest override from `<root>/.exa/config.db`. An
-absent database, an absent key row or an unset row returns the registered default. The
+`configurable()` settings, and reads the latest override from `<root>/.exa/config.db`. A
+pattern key uses `*` for one dotted segment: `paths.*` matches `paths.<name>` and
+`models.*.model` matches `models.<name>.model`; `config get` resolves a concrete key through
+the matching definition. An absent database, an absent key row or an unset row returns the
+registered default. The
 text output prints a number in decimal form, a boolean as `true` or `false`, text as
 written and a string list comma-separated. JSON carries the typed value. An existing
 database must have the UTF-8 configuration schema and is opened read-only. A missing startup
@@ -412,11 +415,17 @@ exactl config set planning.tools_enabled true --config settings/exa.config.toml 
 exactl config unset guardrail.screen_timeout_ms --config settings/exa.config.toml
 ```
 
-The value is parsed as JSON first, then as a number, then as `true` or `false`, and
-otherwise as text. Both commands validate the value against `l1.NewAdminConfigRegistry`
-inside one transaction. A stored override takes precedence over the startup file. The
-daemon applies the override after `config reload`; `config set` and `config unset` ask a
-running daemon to reload after the commit. An absent daemon leaves the write committed.
+The value is parsed as JSON first, then with the kept JavaScript Number grammar
+(`Infinity`, `0x`, `0b`, `0o`, decimal and exponent forms, and empty text as 0), then
+`true` or `false`, and otherwise as text. A JSON string list stores as JSON array text.
+Both commands validate the value against `l1.NewAdminConfigRegistry` inside one
+transaction and store swap class `hot`, even for a restart-only definition; a rollback
+stores the target row's swap class. A stored override takes precedence over the startup
+file. The daemon startup and `config reload` read the latest row per key, skip unset rows
+and keys without a registry definition, and overlay the remaining values at their dotted
+key paths. The daemon applies the override after `config reload`; `config set` and
+`config unset` ask a running daemon to reload after the commit. An absent daemon leaves
+the write committed.
 
 `--expected-head <id>` refuses a stale write with `config store error: config_head_moved`.
 `--dry-run` runs the same validation and writes no row, journal row or reload. A committed
@@ -448,10 +457,14 @@ exits 3. `--expected-head <id>` refuses a stale head with
 asks a running daemon to reload.
 
 `config compact` keeps the newest row of every key and reports the number of removed rows.
-`config compact --recover` rebuilds the override table from readable history rows in one
-transaction, drops unreadable rows and regenerates the checksum. A failed recovery keeps
-the existing rows. An unreadable database gives `config store error: recovery_refused` and
-keeps its bytes. JSON output carries `id`, `action`, `status` and `removed`.
+It does not append a `_checksum` row; `set`, `unset` and `rollback` append one. On daemon
+startup and `config reload`, a missing or unset `_checksum` row is seeded with the current
+computed checksum, and the outcome is journaled as `config.integrity_verified` or
+`config.integrity_mismatch`. `config compact --recover` rebuilds the override table from
+readable history rows in one transaction, drops unreadable rows and regenerates the
+checksum. A failed recovery keeps the existing rows. An unreadable database gives
+`config store error: recovery_refused` and keeps its bytes. JSON output carries `id`,
+`action`, `status` and `removed`.
 
 ### Configuration locks and blocks
 
@@ -479,18 +492,33 @@ JSON carries the stored rows.
 
 The commands write one diagnostic line to stderr and leave stdout empty.
 
-| Condition | Diagnostic |
-| --- | --- |
-| Missing startup file | `config error: read_missing` |
-| Missing workspace root | `config error: root_not_found` |
-| Empty or inaccessible workspace root | `config error: root_invalid` |
-| Canceled during startup | `config error: canceled` |
-| Timeout during startup | `config error: deadline_exceeded` |
-| Timeout during a store operation | `config store error: deadline_exceeded` |
-| SQLite lock with time remaining | `config store error: busy` |
-| UTF-16 database or incompatible configuration schema | `config store error: schema_refused` |
-| Required WAL side file is inaccessible, or a hot rollback journal needs recovery | `config store error: open_failed` |
-| Selected text exceeds 16 MiB | `config store error: result_too_large` |
+| Condition | Store kind | Diagnostic |
+| --- | --- | --- |
+| Missing startup file | — | `config error: read_missing` |
+| Missing workspace root | — | `config error: root_not_found` |
+| Empty or inaccessible workspace root | — | `config error: root_invalid` |
+| Canceled during startup | — | `config error: canceled` |
+| Timeout during startup | — | `config error: deadline_exceeded` |
+| Store is absent where the command requires it | `not_found` | `config store error: not_found` |
+| Store path is not a regular file | `not_regular` | `config store error: not_regular` |
+| Store path or side file is a symbolic link | `symlink` | `config store error: symlink` |
+| Store cannot be opened, or a hot rollback journal needs recovery | `open_failed` | `config store error: open_failed` |
+| Database has no configuration tables | `not_config_store` | `config store error: not_config_store` |
+| UTF-16 database or incompatible configuration schema | `schema_refused` | `config store error: schema_refused` |
+| Row field has an invalid type or encoding | `invalid_row` | `config store error: invalid_row` |
+| Selected text exceeds 16 MiB | `result_too_large` | `config store error: result_too_large` |
+| Canceled during a store operation | `canceled` | `config store error: canceled` |
+| Timeout during a store operation | `deadline_exceeded` | `config store error: deadline_exceeded` |
+| SQLite lock with time remaining | `busy` | `config store error: busy` |
+| Non-operator actor | `actor_refused` | `config store error: actor_refused` |
+| Key is not registered | `unknown_key` | `config key not found` (exit 3) |
+| Value fails registry validation | `invalid_value` | `config value error: <category>` |
+| Expected head differs | `config_head_moved` | `config store error: config_head_moved` |
+| Debounce window or hard limit reached | `rate_limited` | `config store error: rate_limited` |
+| Rollback history id is absent or belongs to another key | `history_not_found` | `config key not found` (exit 3) |
+| Recovery cannot read the store | `recovery_refused` | `config store error: recovery_refused` |
+| Key lock refuses the write | `key_locked` | `config store error: key_locked` |
+| Block pattern refuses the write | `path_blocked` | `config store error: path_blocked` |
 
 See [configuration](config.md#durable-overrides) for store behavior and the
 [numeric rules](config.md#guardrail-timeout).

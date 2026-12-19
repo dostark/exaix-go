@@ -15,6 +15,7 @@ The reserved trees are:
 | `internal/platform`    | The only tree besides `cmd` that imports host packages and reads the wall clock. It implements the Layer 1 interfaces. |
 | `internal/platform/journalstore` | Owns the journal. It imports `internal/core/l1` and may import the SQLite driver. |
 | `internal/platform/configstore` | Owns durable configuration reads and may import the SQLite driver. |
+| `internal/platform/memorystore` | Owns the canonical Memory tree and the derived memory index. It may import the SQLite driver. |
 | `internal/platform/sqlitefile` | Shares SQLite paths, read-only connections and DDL tokenization. It may import the SQLite driver. |
 | `internal/platform/egress` | Sends approved provider requests. It is the only runtime package that may import `net/http`. |
 | `internal/platform/credential` | Reads provider keys from the startup environment and the Linux Secret Service. It is the only package that may import `github.com/godbus/dbus/v5`. |
@@ -195,7 +196,7 @@ Two limits hold also for a local agent: a load reads at most `MaxContextFiles` f
 already imports the root `internal/platform`; a root-package import of `l1` would be a cycle. The subpackage imports
 `l1` for the row types and the chain hash, and `l1` never imports the subpackage.
 
-`depguard` and `tools/layercheck` allow `modernc.org/sqlite` in the journal and configuration stores,
+`depguard` and `tools/layercheck` allow `modernc.org/sqlite` in the journal, configuration and memory stores,
 in `internal/platform/sqlitefile`, in the qualification tool and in `cmd/exaix` test setup. They refuse it in the root `internal/platform`,
 `internal/core/l1` and command production code. It owns `Open`, `ChainRows`, `CheckSchema`, `EnsureSchema`,
 `AppendInputs`, `Append` and `WithWriteTx`. `l1` declares `JournalReader`, `JournalAppender`, `JournalTx`,

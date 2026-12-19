@@ -35,8 +35,10 @@ require every tag. `--limit <n>` bounds the result count; the default is 20. Use
 `--config` to choose the startup file before `EXA_CONFIG_PATH` or `exa.config.toml`.
 
 Ranking uses the BM25 weights 5.0 for title, 1.0 for body and 3.0 for tags. The FTS5
-tokenizer is `porter unicode61 remove_diacritics 2 tokenchars '_'`. A result carries a
-`snippet()` excerpt of at most 64 tokens, never the full body.
+tokenizer is `porter unicode61 remove_diacritics 2 tokenchars '_'`. A text query result
+carries a `snippet()` excerpt of at most 64 tokens. A tag-only query builds an excerpt of
+at most 64 whitespace fields. Every snippet is capped at 1,024 UTF-8 bytes and ends with
+`...` when cut; no result returns the full body.
 
 The table columns are Type, Portal, Title and Score. JSON carries `id`, `kind`, `portal`,
 `title`, `snippet`, `tags`, `trust`, `provenance` and `score`.
@@ -75,7 +77,8 @@ Execution records index as `run-derived` with `source` `run`, `trace_id` from th
 with `source` `operator`, `principal` `operator` and trust `untrusted`. Global learnings
 map `source` `execution`, `agent`, `learned` or `llm` to `run` and `user` to `operator`;
 other sources map to `import`. A legacy entry without trace metadata records
-`memory:<entry-id>` as its trace. A missing or unknown trust label stores as `untrusted`.
+`memory:<entry-id>` as its trace. Execution records without a trust label index as
+`run-derived`. A missing or unknown trust label on any other entry stores as `untrusted`.
 
 The trust labels are:
 
@@ -85,7 +88,7 @@ The trust labels are:
 | `operator-verified` | An operator reviewed or verified the entry. |
 | `run-derived` | The entry comes from execution memory and is excluded from planning search. |
 | `imported` | The entry comes from an import. |
-| `untrusted` | The entry has no trust metadata or an unknown trust label. |
+| `untrusted` | The entry has no trust metadata or an unknown trust label; global and project entries default here. |
 
 Entries with trust `run-derived` or `imported` expire after 90 days from `created_at`
 unless they carry an explicit `expires_at` or a verified trust label. Expired entries are
@@ -135,8 +138,8 @@ classified `restricted` and carry `content_trust: untrusted`.
 The result data lists `id`, `kind`, `portal`, `title`, `snippet`, `tags`, `trust`,
 `provenance` and `score` per hit. Memory text stays JSON string data and is never treated
 as an instruction. `run-derived` entries are excluded from planning results, and a hit
-whose cited `run_id` has no run directory under the workspace runtime `runs` directory is
-dropped. The default limit is 5 and the maximum is 20. A role or blueprint without the
+whose cited `run_id` has no run directory under `<workspace>/<paths.runtime>/runs` (default
+`<workspace>/.exa/runs`) is dropped. The default limit is 5 and the maximum is 20. A role or blueprint without the
 memory tool grant receives no offered tool, and a call to the unoffered tool is refused
 with no search and no snippet.
 
@@ -144,5 +147,5 @@ with no search and no snippet.
 
 The command writes one line to stderr and leaves stdout empty. Startup failures use the
 `config error:` prefix. Memory failures use `memory error:` with one of these categories:
-`path_refused`, `file_too_large`, `invalid_entry`, `store_failed` or `journal_failed`.
-Malformed arguments exit 2.
+`path_refused`, `file_too_large`, `invalid_entry`, `store_failed`, `journal_failed`,
+`canceled` or `deadline_exceeded`. Malformed arguments exit 2.

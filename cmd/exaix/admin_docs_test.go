@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -11,6 +12,9 @@ import (
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/platform/configstore"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 const (
@@ -503,5 +507,68 @@ func runDocumentedCostCommands(t *testing.T, binary string) {
 		"--group-by", "invalid", "--config", explicit)
 	if refused.code != exitUsage || !strings.HasPrefix(refused.stderr, "usage: ") {
 		t.Fatalf("cost report refusal = %+v", refused)
+	}
+}
+
+func TestDocumentedSetsMatchCode(t *testing.T) {
+	memoryDoc := readAdminDoc(t, filepath.Join("..", "..", "docs", "memory.md"))
+	configDoc := readAdminDoc(t, filepath.Join("..", "..", "docs", "config.md"))
+	toolingDoc := readAdminDoc(t, filepath.Join("..", "..", "docs", "tooling.md"))
+	memoryCategories := []string{
+		memoryCategoryPath,
+		memoryCategoryLarge,
+		memoryCategoryEntry,
+		memoryCategoryStore,
+		memoryCategoryAudit,
+		l1.ConfigFailureCategory(context.Canceled),
+		l1.ConfigFailureCategory(context.DeadlineExceeded),
+	}
+	for _, category := range memoryCategories {
+		if !strings.Contains(memoryDoc, "`"+category+"`") {
+			t.Errorf("docs/memory.md omits memory failure category %q", category)
+		}
+	}
+	trustLabels := []schemas.MemoryTrust{
+		schemas.MemoryTrustOperator,
+		schemas.MemoryTrustOperatorVerified,
+		schemas.MemoryTrustRunDerived,
+		schemas.MemoryTrustImported,
+		schemas.MemoryTrustUntrusted,
+	}
+	for _, label := range trustLabels {
+		if !strings.Contains(memoryDoc, "`"+string(label)+"`") {
+			t.Errorf("docs/memory.md omits memory trust label %q", label)
+		}
+	}
+	storeKinds := []configstore.ErrorKind{
+		configstore.NotFound,
+		configstore.NotRegular,
+		configstore.Symlink,
+		configstore.OpenFailed,
+		configstore.NotConfigStore,
+		configstore.SchemaRefused,
+		configstore.InvalidRow,
+		configstore.ResultTooLarge,
+		configstore.Canceled,
+		configstore.DeadlineExceeded,
+		configstore.Busy,
+		configstore.ActorRefused,
+		configstore.UnknownKey,
+		configstore.InvalidValue,
+		configstore.HeadMoved,
+		configstore.RateLimited,
+		configstore.HistoryNotFound,
+		configstore.RecoveryRefused,
+		configstore.KeyLocked,
+		configstore.PathBlocked,
+	}
+	for _, kind := range storeKinds {
+		text := "`" + string(kind) + "`"
+		if !strings.Contains(configDoc, text) {
+			t.Errorf("docs/config.md omits configuration store error kind %q", kind)
+		}
+		if !strings.Contains(toolingDoc, text) {
+			t.Errorf("docs/tooling.md omits configuration store error kind %q", kind)
+		}
 	}
 }
