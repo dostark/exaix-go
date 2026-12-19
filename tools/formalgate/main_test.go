@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -61,10 +63,10 @@ func (s *fixtureServer) serve(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
-func (s *fixtureServer) setFile(name string, data []byte) {
+func (s *fixtureServer) setCLIFile(data []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.files[name] = data
+	s.files["dafnygate-test-cli.tar.gz"] = data
 }
 
 func (s *fixtureServer) counts() (total int, requests map[string]int) {
@@ -349,7 +351,7 @@ func TestLoadLockAndVerifyDigests(t *testing.T) {
 	})
 	t.Run("tampered_archive_download", func(t *testing.T) {
 		fixture := newTestFixture(t)
-		fixture.server.setFile("dafnygate-test-cli.tar.gz", append(append([]byte{}, fixture.cliArchive...), 'x'))
+		fixture.server.setCLIFile(append(append([]byte{}, fixture.cliArchive...), 'x'))
 		code, _, stderr := fixture.run(t, "version")
 		if code != 1 || !strings.Contains(stderr, "digest mismatch") {
 			t.Fatalf("tampered download = exit %d stderr=%q", code, stderr)
@@ -1038,7 +1040,7 @@ func TestInterruptedInstallCleansStagingAndFailsClosed(t *testing.T) {
 	t.Run("extraction_failure", func(t *testing.T) {
 		fixture := newTestFixture(t)
 		corrupt := []byte("not a gzip stream")
-		fixture.server.setFile("dafnygate-test-cli.tar.gz", corrupt)
+		fixture.server.setCLIFile(corrupt)
 		host := runtime.GOOS + "/" + runtime.GOARCH
 		asset := fixture.lock.Assets[host]
 		asset.SHA256 = bytesSHA(corrupt)
@@ -1056,7 +1058,7 @@ func TestInterruptedInstallCleansStagingAndFailsClosed(t *testing.T) {
 				t.Fatalf("failed extraction left staging directory %s", name)
 			}
 		}
-		fixture.server.setFile("dafnygate-test-cli.tar.gz", fixture.cliArchive)
+		fixture.server.setCLIFile(fixture.cliArchive)
 		fixture.lock = testLockFor(fixture.serverURL, host, fixture)
 		fixture.writeConfig(t)
 		code, stdout, stderr := fixture.run(t, "version")
@@ -1176,4 +1178,108 @@ func TestDependencyDocsMatchLock(t *testing.T) {
 			t.Errorf("dependency docs contain forbidden phase or parent reference %q", forbidden)
 		}
 	}
+}
+
+//nolint:gocognit // The test walks unsafe metadata values across two lock fields and checks escaped paths.
+func TestCachePathRejectsUnsafeLockMetadata(t *testing.T) {
+	values := []string{
+		"", " ", "../escape", "0.1.0/../escape", `0.1.0\..\escape`,
+		".hidden", ".", "..", "0.1.0/child", "0.1..0",
+	}
+	for _, field := range []string{"version", "tag"} {
+		for i, value := range values {
+			t.Run(field+"_"+strconv.Itoa(i), func(t *testing.T) {
+				fixture := newTestFixture(t)
+				if field == "version" {
+					fixture.lock.Version = value
+				} else {
+					fixture.lock.Tag = value
+				}
+				fixture.writeConfig(t)
+				code, _, stderr := fixture.run(t, "version")
+				if code != 1 || stderr == "" {
+					t.Fatalf("unsafe %s %q = exit %d stderr=%q", field, value, code, stderr)
+				}
+				entries, err := os.ReadDir(fixture.cacheDir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(entries) != 0 {
+					t.Fatalf("unsafe %s left cache entries: %v", field, entries)
+				}
+				for _, escaped := range []string{
+					filepath.Join(filepath.Dir(fixture.cacheDir), "escape"),
+					filepath.Join(fixture.cacheDir, "escape"),
+				} {
+					if _, statErr := os.Lstat(escaped); !os.IsNotExist(statErr) {
+						t.Fatalf("unsafe %s created escaped path %s: %v", field, escaped, statErr)
+					}
+				}
+			})
+		}
+	}
+}
+
+//nolint:gocognit // The test covers declared, streamed and cache-staging oversized responses.
+func TestDownloadRejectsOversizedResponse(t *testing.T) {
+	t.Run("declared_length", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Length", strconv.FormatInt(maxArchiveBytes+1, 10))
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer server.Close()
+		dest := filepath.Join(t.TempDir(), "archive.tar.gz")
+		wrapper := newWrapper(t.TempDir(), io.Discard, io.Discard)
+		wrapper.client = server.Client()
+		if err := wrapper.download(context.Background(), server.URL+"/archive", dest); err == nil {
+			t.Fatal("download accepts a declared oversized response")
+		}
+		if _, err := os.Lstat(dest); !os.IsNotExist(err) {
+			t.Fatalf("oversized declared response left %s: %v", dest, err)
+		}
+	})
+	t.Run("stream_without_length", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			if flusher, ok := w.(http.Flusher); ok {
+				flusher.Flush()
+			}
+			chunk := make([]byte, 32*1024)
+			remaining := maxArchiveBytes + 1
+			for remaining > 0 {
+				n := min(int64(len(chunk)), remaining)
+				if _, err := w.Write(chunk[:n]); err != nil {
+					return
+				}
+				remaining -= n
+			}
+		}))
+		defer server.Close()
+		dest := filepath.Join(t.TempDir(), "archive.tar.gz")
+		wrapper := newWrapper(t.TempDir(), io.Discard, io.Discard)
+		wrapper.client = server.Client()
+		if err := wrapper.download(context.Background(), server.URL+"/archive", dest); err == nil {
+			t.Fatal("download accepts an oversized streamed response")
+		}
+		if _, err := os.Lstat(dest); !os.IsNotExist(err) {
+			t.Fatalf("oversized streamed response left %s: %v", dest, err)
+		}
+	})
+	t.Run("cache_entry_cleanup", func(t *testing.T) {
+		fixture := newTestFixture(t)
+		oversized := bytes.Repeat([]byte{0}, int(maxArchiveBytes+1))
+		fixture.server.setCLIFile(oversized)
+		code, _, stderr := fixture.run(t, "version")
+		if code != 1 || stderr == "" {
+			t.Fatalf("oversized cache download = exit %d stderr=%q", code, stderr)
+		}
+		if _, err := os.Lstat(fixture.cached(fixture.cliSHA())); !os.IsNotExist(err) {
+			t.Fatalf("oversized download left cache entry: %v", err)
+		}
+		for _, name := range cacheEntries(t, fixture.cacheDir) {
+			if strings.Contains(name, stagingPrefix) {
+				t.Fatalf("oversized download left staging directory %s", name)
+			}
+		}
+	})
 }

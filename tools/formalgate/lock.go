@@ -192,9 +192,11 @@ func validateLock(lock toolLock) error {
 }
 
 func validateLockMetadata(lock toolLock) error {
-	if strings.TrimSpace(lock.Version) == "" || strings.TrimSpace(lock.Tag) == "" ||
-		strings.TrimSpace(lock.DafnyVersion) == "" || lock.SourceDateEpoch < 0 {
-		return errors.New("blank version metadata or negative source date epoch")
+	if !safePathSegment(lock.Version) || !safePathSegment(lock.Tag) {
+		return errors.New("version and tag must be safe path segments")
+	}
+	if strings.TrimSpace(lock.DafnyVersion) == "" || lock.SourceDateEpoch < 0 {
+		return errors.New("blank dafny_version or negative source date epoch")
 	}
 	base, err := url.Parse(lock.BaseURL)
 	if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" {
@@ -247,13 +249,15 @@ func supportedHost(host string) bool {
 }
 
 func safeArchiveName(name string) bool {
-	if name == "" || name == "." || name == ".." || strings.HasPrefix(name, ".") {
+	return safePathSegment(name)
+}
+
+func safePathSegment(name string) bool {
+	if name == "" || name != strings.TrimSpace(name) || name == "." || name == ".." ||
+		strings.HasPrefix(name, ".") {
 		return false
 	}
-	if strings.ContainsAny(name, `/\`) || strings.Contains(name, "..") {
-		return false
-	}
-	return true
+	return !strings.ContainsAny(name, `/\`) && !strings.Contains(name, "..")
 }
 
 func isSHA256Hex(value string) bool {

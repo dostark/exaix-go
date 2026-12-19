@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
 
 const (
@@ -30,6 +31,8 @@ const (
 	dirMode           os.FileMode = 0o750
 	binaryMode        os.FileMode = 0o755
 	archiveMode       os.FileMode = 0o644
+	downloadTimeout               = 2 * time.Minute
+	maxArchiveBytes   int64       = 16 << 20
 )
 
 type verifiedAssets struct {
@@ -414,6 +417,8 @@ func (w *wrapper) ensureAllAssets(ctx context.Context, lock toolLock) (verifiedA
 }
 
 func (w *wrapper) download(ctx context.Context, rawURL, dest string) error {
+	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
+	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, http.NoBody)
 	if err != nil {
 		return err
@@ -430,16 +435,34 @@ func (w *wrapper) download(ctx context.Context, rawURL, dest string) error {
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("download %s: %s", rawURL, response.Status)
 	}
+	if response.ContentLength > maxArchiveBytes {
+		return fmt.Errorf("download %s: content length %d exceeds %d bytes",
+			rawURL, response.ContentLength, maxArchiveBytes)
+	}
+	return writeBoundedArchive(dest, response.Body)
+}
+
+func writeBoundedArchive(dest string, body io.Reader) error {
 	openFlags := os.O_CREATE | os.O_EXCL | os.O_WRONLY
 	file, err := os.OpenFile(dest, openFlags, archiveMode) // #nosec G304 -- Staging cache file.
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(file, response.Body); err != nil {
-		_ = file.Close()
-		return err
+	written, copyErr := io.Copy(file, io.LimitReader(body, maxArchiveBytes+1))
+	closeErr := file.Close()
+	if copyErr != nil {
+		_ = os.Remove(dest)
+		return copyErr
 	}
-	return file.Close()
+	if closeErr != nil {
+		_ = os.Remove(dest)
+		return closeErr
+	}
+	if written > maxArchiveBytes {
+		_ = os.Remove(dest)
+		return fmt.Errorf("download body exceeds %d bytes", maxArchiveBytes)
+	}
+	return nil
 }
 
 func hashFile(path string) (string, error) {
