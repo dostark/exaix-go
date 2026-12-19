@@ -12,6 +12,8 @@ import (
 	"github.com/dostark/exaix-go/internal/verified/decision/DecisionModel"
 	"github.com/dostark/exaix-go/internal/verified/lifecycle/LifecycleImpl"
 	"github.com/dostark/exaix-go/internal/verified/lifecycle/LifecycleModel"
+	"github.com/dostark/exaix-go/internal/verified/policy/PolicyImpl"
+	"github.com/dostark/exaix-go/internal/verified/policy/PolicyModel"
 	"github.com/dostark/exaix-go/internal/verified/reachability/ReachabilityImpl"
 	"github.com/dostark/exaix-go/internal/verified/reachability/ReachabilityModel"
 )
@@ -752,4 +754,162 @@ func testGeneratedLifecycleTransitionTable(t *testing.T) {
 	if legalCount != len(schemas.RunStateTransitions()) {
 		t.Fatalf("legal transition count = %d, want %d", legalCount, len(schemas.RunStateTransitions()))
 	}
+}
+
+func generatedPolicyAuthority(bindingMatches bool) PolicyModel.Authority {
+	return PolicyModel.Companion_Authority_.Create_Authority_(
+		bindingMatches, true, true, true, true, true,
+	)
+}
+
+func generatedPolicyRules(outcomes ...PolicyModel.Outcome) []any {
+	rules := make([]any, 0, len(outcomes))
+	for _, outcome := range outcomes {
+		rules = append(rules, PolicyModel.Companion_Rule_.Create_Rule_(true, false, true, outcome))
+	}
+	return rules
+}
+
+func generatedPolicyApprover(kind PolicyModel.ApproverKind, subject string) PolicyModel.Approver {
+	return PolicyModel.Companion_Approver_.Create_Approver_(kind, generatedText(subject))
+}
+
+type generatedPolicySpec struct {
+	authority      PolicyModel.Authority
+	rules          []any
+	defaultOutcome PolicyModel.Outcome
+	gate           PolicyModel.Gate
+	profile        PolicyModel.Profile
+	privileged     bool
+	optIn          bool
+	critic         bool
+	approver       PolicyModel.Approver
+}
+
+func generatedPolicyDefaultSpec() generatedPolicySpec {
+	return generatedPolicySpec{
+		authority:      generatedPolicyAuthority(true),
+		defaultOutcome: PolicyModel.Companion_Outcome_.Create_DenyRule_(),
+		gate:           PolicyModel.Companion_Gate_.Create_ActionGate_(),
+		profile:        PolicyModel.Companion_Profile_.Create_Solo_(),
+		approver: generatedPolicyApprover(
+			PolicyModel.Companion_ApproverKind_.Create_NoApprover_(), "",
+		),
+	}
+}
+
+func generatedPolicySpecWithRules(outcomes ...PolicyModel.Outcome) generatedPolicySpec {
+	spec := generatedPolicyDefaultSpec()
+	spec.rules = generatedPolicyRules(outcomes...)
+	return spec
+}
+
+func generatedPolicyInput(spec generatedPolicySpec) PolicyModel.Input {
+	return PolicyModel.Companion_Input_.Create_Input_(
+		spec.authority,
+		PolicyModel.Companion_Policy_.Create_Policy_(_dafny.SeqOf(spec.rules...), spec.defaultOutcome),
+		spec.gate,
+		spec.profile,
+		spec.privileged,
+		spec.optIn,
+		spec.critic,
+		generatedText("user-1"),
+		spec.approver,
+	)
+}
+
+func requireGeneratedPolicyOutcome(t *testing.T, got PolicyModel.EvalOutcome, want string) {
+	t.Helper()
+	switch want {
+	case "approved":
+		if !got.Is_Approved() {
+			t.Fatalf("result = %v, want Approved", got)
+		}
+	case "approval_required":
+		if !got.Is_ApprovalRequired() {
+			t.Fatalf("result = %v, want ApprovalRequired", got)
+		}
+	case "denied":
+		if !got.Is_Denied() {
+			t.Fatalf("result = %v, want Denied", got)
+		}
+	default:
+		t.Fatalf("unknown expected outcome %q", want)
+	}
+}
+
+func TestGeneratedPolicyTraces(t *testing.T) {
+	t.Parallel()
+	allow := PolicyModel.Companion_Outcome_.Create_AllowRule_()
+	ask := PolicyModel.Companion_Outcome_.Create_AskRule_()
+	deny := PolicyModel.Companion_Outcome_.Create_DenyRule_()
+	actionGate := PolicyModel.Companion_Gate_.Create_ActionGate_()
+	planGate := PolicyModel.Companion_Gate_.Create_PlanGate_()
+	integrationGate := PolicyModel.Companion_Gate_.Create_IntegrationGate_()
+	shared := PolicyModel.Companion_Profile_.Create_Shared_()
+	person := func(subject string) PolicyModel.Approver {
+		return generatedPolicyApprover(PolicyModel.Companion_ApproverKind_.Create_Person_(), subject)
+	}
+	allowedSpec := generatedPolicySpecWithRules(allow)
+	deniedSpec := generatedPolicySpecWithRules(allow, ask, deny)
+	authorityDeniedSpec := generatedPolicySpecWithRules(allow)
+	authorityDeniedSpec.authority = generatedPolicyAuthority(false)
+	defaultAllowSpec := generatedPolicyDefaultSpec()
+	defaultAllowSpec.defaultOutcome = allow
+	invalidPatternSpec := generatedPolicyDefaultSpec()
+	invalidPatternSpec.rules = []any{
+		PolicyModel.Companion_Rule_.Create_Rule_(true, true, false, allow),
+	}
+	askSpec := generatedPolicySpecWithRules(ask)
+	planAutoSpec := generatedPolicySpecWithRules(allow)
+	planAutoSpec.gate, planAutoSpec.optIn, planAutoSpec.critic = planGate, true, true
+	planHumanSpec := generatedPolicySpecWithRules(allow)
+	planHumanSpec.gate, planHumanSpec.critic = planGate, true
+	privilegedSpec := generatedPolicySpecWithRules(allow)
+	privilegedSpec.gate, privilegedSpec.profile, privilegedSpec.privileged = actionGate, shared, true
+	integrationApprovedSpec := generatedPolicySpecWithRules(allow)
+	integrationApprovedSpec.gate = integrationGate
+	integrationApprovedSpec.approver = person("user-2")
+	integrationSelfSpec := generatedPolicySpecWithRules(allow)
+	integrationSelfSpec.gate = integrationGate
+	integrationSelfSpec.approver = person("user-1")
+	unknownGateSpec := generatedPolicySpecWithRules(allow)
+	unknownGateSpec.gate = PolicyModel.Companion_Gate_.Create_UnknownGate_()
+	unknownProfileSpec := generatedPolicySpecWithRules(allow)
+	unknownProfileSpec.profile = PolicyModel.Companion_Profile_.Create_UnknownProfile_()
+	cases := []struct {
+		name    string
+		input   PolicyModel.Input
+		outcome string
+	}{
+		{"allowed", generatedPolicyInput(allowedSpec), "approved"},
+		{"rule denied", generatedPolicyInput(deniedSpec), "denied"},
+		{"authority denied", generatedPolicyInput(authorityDeniedSpec), "denied"},
+		{"default allow no match", generatedPolicyInput(defaultAllowSpec), "denied"},
+		{"invalid pattern denied", generatedPolicyInput(invalidPatternSpec), "denied"},
+		{"ask requires human", generatedPolicyInput(askSpec), "approval_required"},
+		{"plan auto approve", generatedPolicyInput(planAutoSpec), "approved"},
+		{"plan requires human", generatedPolicyInput(planHumanSpec), "approval_required"},
+		{"privileged shared requires human", generatedPolicyInput(privilegedSpec), "approval_required"},
+		{"integration independent human", generatedPolicyInput(integrationApprovedSpec), "approved"},
+		{"integration self approval", generatedPolicyInput(integrationSelfSpec), "approval_required"},
+		{"unknown gate denied", generatedPolicyInput(unknownGateSpec), "denied"},
+		{"unknown profile denied", generatedPolicyInput(unknownProfileSpec), "denied"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := PolicyImpl.Companion_Default___.Decide(tc.input)
+			requireGeneratedPolicyOutcome(t, got, tc.outcome)
+		})
+	}
+	t.Run("repeat determinism", func(t *testing.T) {
+		t.Parallel()
+		input := generatedPolicyInput(askSpec)
+		first := PolicyImpl.Companion_Default___.Decide(input)
+		second := PolicyImpl.Companion_Default___.Decide(input)
+		if !first.Equals(second) || !first.Is_ApprovalRequired() {
+			t.Fatalf("repeat results = %v and %v, want equal ApprovalRequired", first, second)
+		}
+	})
 }
