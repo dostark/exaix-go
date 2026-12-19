@@ -75,9 +75,12 @@ and their generated Go packages beside it (`<Component>Model/`, `<Component>Impl
 `<component>-go.dtr` record. The lock `internal/verified/<component>.lock.json` and optional
 approved list `internal/verified/<component>.approved.json` sit outside the component folder.
 `internal/verified/` holds only component folders with `dafny/` and those lock and approved files.
+The current components are `internal/verified/lifecycle`, `internal/verified/reachability`, and
+`internal/verified/decision`.
 
-Only `internal/core/l0/reachability.go`, `internal/core/l0/decision.go` and
-`internal/core/l0/verified_generated_test.go` may import `internal/verified/...` or
+Only `internal/core/l0/reachability.go`, `internal/core/l0/decision.go`,
+`internal/core/l0/run_state.go` and `internal/core/l0/verified_generated_test.go` may import
+`internal/verified/...` or
 `github.com/dafny-lang/DafnyRuntimeGo/v4/...`. Those adapters keep the public Layer 0 signatures,
 convert strings through a UTF-8-checking helper and use comma-ok type assertions. Generated Go
 imports only the standard library, the Dafny runtime and sibling packages of its component; it
@@ -374,7 +377,7 @@ Verified-component rules:
 - `verified-unchecked` rejects a Go file directly in `internal/verified/` or in a component folder without a `dafny/` folder, including a file excluded by a build constraint.
 - `verified-os` allows only the `var _ = os.Args` reference to package `os` in `internal/verified/`; every other selector fails.
 - `verified-host` and `verified-import` reject a host or other disallowed import from `internal/verified/`.
-- `verified-adapter` rejects an import of `internal/verified/...` or the Dafny runtime outside `internal/core/l0/reachability.go`, `internal/core/l0/decision.go` and `internal/core/l0/verified_generated_test.go`.
+- `verified-adapter` rejects an import of `internal/verified/...` or the Dafny runtime outside `internal/core/l0/reachability.go`, `internal/core/l0/decision.go`, `internal/core/l0/run_state.go` and `internal/core/l0/verified_generated_test.go`.
 
 Witness policy rules apply to root or nested Go files named `*_planwitness*.go` or carrying a
 pre-`package` `//go:build` or `// +build` constraint that names `planwitness`:
