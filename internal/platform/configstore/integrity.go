@@ -15,7 +15,8 @@ const (
 	configSourceIntegrity = "integrity"
 	configChecksumGlue    = "||"
 
-	effectiveValuesSelect = `SELECT key, value IS NULL, CAST(value AS BLOB)
+	effectiveValuesSelect = `SELECT typeof(key), CAST(key AS BLOB), typeof(value), value IS NULL,
+		CAST(value AS BLOB)
 		FROM main.config_overrides
 		WHERE id IN (SELECT MAX(id) FROM main.config_overrides GROUP BY key) AND key <> ?
 		ORDER BY key`
@@ -72,12 +73,20 @@ func (w *Writer) VerifyIntegrity(ctx context.Context) (IntegrityResult, error) {
 	if err != nil {
 		return IntegrityResult{}, classify(ctx, err, InvalidRow)
 	}
+	var keyType, valueType string
+	var key, value []byte
 	var unset bool
-	var value []byte
 	err = tx.QueryRowContext(ctx,
-		"SELECT value IS NULL, CAST(value AS BLOB) FROM main.config_overrides "+
+		"SELECT typeof(key), CAST(key AS BLOB), typeof(value), value IS NULL, "+
+			"CAST(value AS BLOB) FROM main.config_overrides "+
 			"WHERE key = ? ORDER BY id DESC LIMIT 1", configChecksumKey,
-	).Scan(&unset, &value)
+	).Scan(&keyType, &key, &valueType, &unset, &value)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return IntegrityResult{}, classify(ctx, err, OpenFailed)
+	}
+	if err == nil && !validChecksumRow(keyType, key, valueType, unset, value) {
+		return IntegrityResult{}, &Error{Kind: InvalidRow}
+	}
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && unset) {
 		if insertErr := insertChecksumValueTx(ctx, tx, computed); insertErr != nil {
 			return IntegrityResult{}, classify(ctx, insertErr, OpenFailed)
@@ -87,12 +96,6 @@ func (w *Writer) VerifyIntegrity(ctx context.Context) (IntegrityResult, error) {
 		}
 		stored := computed
 		return IntegrityResult{OK: true, Stored: &stored, Computed: computed}, nil
-	}
-	if err != nil {
-		return IntegrityResult{}, classify(ctx, err, OpenFailed)
-	}
-	if !utf8.Valid(value) {
-		return IntegrityResult{}, &Error{Kind: InvalidRow}
 	}
 	stored := string(value)
 	result := IntegrityResult{OK: stored == computed, Stored: &stored, Computed: computed}
@@ -116,6 +119,16 @@ func checksumRows(rows []OverrideRow) string {
 	return hex.EncodeToString(digest[:])
 }
 
+func validChecksumRow(keyType string, key []byte, valueType string, unset bool, value []byte) bool {
+	if keyType != sqliteTextType || !utf8.Valid(key) {
+		return false
+	}
+	if valueType == sqliteNullType {
+		return unset
+	}
+	return valueType == sqliteTextType && !unset && utf8.Valid(value)
+}
+
 func checksumTx(ctx context.Context, tx *sql.Tx) (string, error) {
 	rows, err := tx.QueryContext(ctx, effectiveValuesSelect, configChecksumKey)
 	if err != nil {
@@ -124,19 +137,19 @@ func checksumTx(ctx context.Context, tx *sql.Tx) (string, error) {
 	defer func() { _ = rows.Close() }()
 	parts := make([]string, 0)
 	for rows.Next() {
-		var key string
+		var keyType, valueType string
+		var key, value []byte
 		var unset bool
-		var value []byte
-		if scanErr := rows.Scan(&key, &unset, &value); scanErr != nil {
+		if scanErr := rows.Scan(&keyType, &key, &valueType, &unset, &value); scanErr != nil {
 			return "", scanErr
 		}
-		if !utf8.ValidString(key) || (!unset && !utf8.Valid(value)) {
+		if !validChecksumRow(keyType, key, valueType, unset, value) {
 			return "", &Error{Kind: InvalidRow}
 		}
 		if unset {
 			continue
 		}
-		parts = append(parts, key+configChecksumGlue+string(value))
+		parts = append(parts, string(key)+configChecksumGlue+string(value))
 	}
 	if err := rows.Err(); err != nil {
 		return "", err

@@ -658,6 +658,9 @@ func TestReconcileDeletedRejectsUnsafeTree(t *testing.T) {
 	t.Run("malformed", func(t *testing.T) {
 		assertReconcileRejects(t, setupMalformedLearnings, nil)
 	})
+	t.Run("trailing data", func(t *testing.T) {
+		assertReconcileRejects(t, setupTrailingLearnings, nil)
+	})
 }
 
 func assertReconcileRejects(t *testing.T, setup func(*testing.T, string), want error) {
@@ -710,6 +713,15 @@ func setupMalformedLearnings(t *testing.T, root string) {
 	t.Helper()
 	global := ensureGlobalDir(t, root)
 	if err := os.WriteFile(filepath.Join(global, "learnings.json"), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func setupTrailingLearnings(t *testing.T, root string) {
+	t.Helper()
+	global := ensureGlobalDir(t, root)
+	data := []byte(`{"learnings":[]} trailing`)
+	if err := os.WriteFile(filepath.Join(global, "learnings.json"), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -816,6 +828,34 @@ func TestMemoryStoreRefusesForeignSchema(t *testing.T) {
 			t.Fatalf("foreign trigger error = %v, want schema refused", err)
 		}
 	})
+}
+
+func TestMemoryStoreRefusesUppercaseTrigger(t *testing.T) {
+	root := t.TempDir()
+	dbPath := filepath.Join(t.TempDir(), "memory.db")
+	db, err := sql.Open(driverName, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := strings.Replace(pinnedEntriesDDL, "CREATE TABLE memory_entries",
+		"CREATE TABLE MEMORY_ENTRIES", 1)
+	fts := strings.Replace(pinnedFTSDDL, "CREATE VIRTUAL TABLE memory_fts",
+		"CREATE VIRTUAL TABLE MEMORY_FTS", 1)
+	trigger := "CREATE TRIGGER uppercase_trigger AFTER INSERT ON MEMORY_ENTRIES BEGIN SELECT 1; END"
+	for _, statement := range []string{entries, fts, trigger} {
+		if _, err = db.ExecContext(t.Context(), statement); err != nil {
+			_ = db.Close()
+			t.Fatal(err)
+		}
+	}
+	if triggerErr := refuseMemoryTriggers(t.Context(), db); !errors.Is(triggerErr, ErrSchemaRefused) {
+		_ = db.Close()
+		t.Fatalf("uppercase trigger admission = %v, want schema refused", triggerErr)
+	}
+	_ = db.Close()
+	if _, err = Open(t.Context(), root, dbPath); !errors.Is(err, ErrSchemaRefused) {
+		t.Fatalf("uppercase foreign trigger error = %v, want schema refused", err)
+	}
 }
 
 func TestMemoryStoreSecureDeleteConfigured(t *testing.T) {

@@ -240,7 +240,9 @@ func admitMemoryTable(ctx context.Context, db *sql.DB, name, ddl string) error {
 func refuseMemoryTriggers(ctx context.Context, db *sql.DB) error {
 	rows, err := db.QueryContext(ctx,
 		`SELECT name FROM main.sqlite_schema WHERE type = 'trigger' AND (
-			tbl_name = 'memory_entries' OR tbl_name = 'memory_fts' OR tbl_name LIKE 'memory_fts_%'
+			tbl_name = 'memory_entries' COLLATE NOCASE OR
+			tbl_name = 'memory_fts' COLLATE NOCASE OR
+			tbl_name LIKE 'memory_fts_%'
 		)`)
 	if err != nil {
 		return err

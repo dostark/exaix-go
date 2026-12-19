@@ -915,3 +915,70 @@ func assertOverridesInvalidKey(t *testing.T, insert func(*testing.T, string)) {
 	}
 	_ = writer.Close()
 }
+
+func TestVerifyIntegrityRejectsMalformedRows(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(*testing.T, string)
+	}{
+		{"blob checksum", setupBlobChecksum},
+		{"blob checksum key", setupBlobChecksumKey},
+		{"blob override key", setupBlobOverrideKey},
+		{"blob override value", setupBlobOverrideValue},
+	}
+	for _, item := range tests {
+		t.Run(item.name, func(t *testing.T) {
+			root := t.TempDir()
+			writer := openWriter(t, root)
+			value := "2500"
+			insertRawRow(t, root, testGuardrailKey, &value)
+			item.setup(t, root)
+			_, err := writer.VerifyIntegrity(t.Context())
+			if KindOf(err) != InvalidRow {
+				t.Fatalf("verify error = %v, kind = %s, want %s", err, KindOf(err), InvalidRow)
+			}
+		})
+	}
+}
+
+func setupBlobChecksum(t *testing.T, root string) {
+	t.Helper()
+	digest := sha256.Sum256([]byte(testGuardrailKey + "||2500"))
+	checksum := hex.EncodeToString(digest[:])
+	execRawConfig(t, root,
+		"INSERT INTO config_overrides (key, value, source, swap_class) VALUES (?, CAST(? AS BLOB), ?, ?)",
+		configChecksumKey, checksum, configSourceIntegrity, configSwapHot)
+}
+
+func setupBlobChecksumKey(t *testing.T, root string) {
+	t.Helper()
+	execRawConfig(t, root,
+		"INSERT INTO config_overrides (key, value, source, swap_class) VALUES (CAST(? AS BLOB), ?, ?, ?)",
+		configChecksumKey, "abc", configSourceIntegrity, configSwapHot)
+}
+
+func setupBlobOverrideKey(t *testing.T, root string) {
+	t.Helper()
+	execRawConfig(t, root,
+		"INSERT INTO config_overrides (key, value, source, swap_class) VALUES (CAST(? AS BLOB), ?, ?, ?)",
+		"ai.provider", "openai", configSourceCLI, configSwapHot)
+}
+
+func setupBlobOverrideValue(t *testing.T, root string) {
+	t.Helper()
+	execRawConfig(t, root,
+		"INSERT INTO config_overrides (key, value, source, swap_class) VALUES (?, CAST(? AS BLOB), ?, ?)",
+		testTextKey, "dev", configSourceCLI, configSwapHot)
+}
+
+func execRawConfig(t *testing.T, root, query string, args ...any) {
+	t.Helper()
+	db, err := sql.Open(driverName, filepath.Join(root, runtimeDirectory, databaseFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err = db.ExecContext(t.Context(), query, args...); err != nil {
+		t.Fatal(err)
+	}
+}
