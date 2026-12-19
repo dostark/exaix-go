@@ -105,7 +105,7 @@ func unchecked() {
 	if runErr == nil {
 		t.Fatalf("seeded verified probe unexpectedly passed lint:\n%s", out)
 	}
-	for _, want := range []string{"(depguard)", "(ineffassign)", "SA4006", "(govet)", "(errcheck)"} {
+	for _, want := range []string{"(depguard)", "(ineffassign)", "SA4006", "(govet)", "(errcheck)", "(gosec)"} {
 		if !strings.Contains(string(out), want) {
 			t.Fatalf("verified probe output missing %s:\n%s", want, out)
 		}

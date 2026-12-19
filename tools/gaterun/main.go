@@ -28,6 +28,7 @@ const (
 	verifiedDirPrefix   = "internal/verified/"
 	adapterReachability = "internal/core/l0/reachability.go"
 	adapterDecision     = "internal/core/l0/decision.go"
+	adapterRunState     = "internal/core/l0/run_state.go"
 )
 
 var errUsage = errors.New("usage: gaterun run [-make <make>] <target>... | " +
@@ -82,7 +83,7 @@ func dispatch(args []string) error {
 
 func isVerifiedPath(path string) bool {
 	return strings.HasPrefix(path, verifiedDirPrefix) ||
-		path == adapterReachability || path == adapterDecision
+		path == adapterReachability || path == adapterDecision || path == adapterRunState
 }
 
 func verifyStaged(makeCommand string) error {

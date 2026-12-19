@@ -310,6 +310,7 @@ func TestVerifiedPathsSelectVerify(t *testing.T) {
 		{"internal/verified/reachability.lock.json", true},
 		{"internal/core/l0/reachability.go", true},
 		{"internal/core/l0/decision.go", true},
+		{"internal/core/l0/run_state.go", true},
 		{"internal/core/l0/verified_generated_test.go", false},
 		{"internal/core/l0/other.go", false},
 		{"docs/tooling.md", false},
