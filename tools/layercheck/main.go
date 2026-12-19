@@ -35,6 +35,7 @@ func verifiedAdapterFiles() []string {
 	return []string{
 		"internal/core/l0/reachability.go",
 		"internal/core/l0/decision.go",
+		"internal/core/l0/run_state.go",
 		"internal/core/l0/verified_generated_test.go",
 	}
 }
