@@ -76,3 +76,31 @@ func TestLoadStartupConfigWithOverrides(t *testing.T) {
 		t.Fatalf("fraction error = %v, want not_a_number", err)
 	}
 }
+
+func TestLoadStartupConfigWithOverridesAppliesConcretePatternKey(t *testing.T) {
+	registry := l1.NewAdminConfigRegistry()
+	const document = "[system]\nroot = \".\"\n[paths]\nruntime = \".exa\"\n" +
+		"[models.default]\nprovider = \"mock\"\nmodel = \"old-model\"\n"
+	reader := fakeReader{name: "exa.config.toml", data: []byte(document)}
+	runtime := "alt-runtime"
+	model := "new-model"
+	loaded, err := l1.LoadStartupConfigWithOverrides(
+		t.Context(), reader, "exa.config.toml", l1.ConfigSourceDefaultFile, "trace", nil, registry,
+		[]l1.ConfigOverride{
+			{Key: "paths.runtime", Value: &runtime},
+			{Key: "models.default.model", Value: &model},
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Config.Paths.Runtime != runtime {
+		t.Fatalf("paths.runtime = %q, want %q", loaded.Config.Paths.Runtime, runtime)
+	}
+	if loaded.Config.Models["default"].Model != model {
+		t.Fatalf("models.default.model = %q, want %q", loaded.Config.Models["default"].Model, model)
+	}
+	if loaded.Generation == "" {
+		t.Fatal("generation is empty")
+	}
+}

@@ -3,6 +3,7 @@ package configstore
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/url"
@@ -303,7 +304,11 @@ func overrideText(value schemas.Value) (text string, isNull bool, err error) {
 			}
 			items = append(items, converted)
 		}
-		return strings.Join(items, ","), false, nil
+		encoded, err := json.Marshal(items)
+		if err != nil {
+			return "", false, &Error{Kind: InvalidValue}
+		}
+		return string(encoded), false, nil
 	default:
 		return "", false, &Error{Kind: InvalidValue}
 	}
@@ -317,8 +322,7 @@ func (w *Writer) Set(
 		return OverrideRow{}, err
 	}
 	registry := l1.NewAdminConfigRegistry()
-	definition, found := registry.Definition(path)
-	if !found {
+	if _, found := registry.Definition(path); !found {
 		return OverrideRow{}, &Error{Kind: UnknownKey}
 	}
 	text, isNull, err := overrideText(value)
@@ -329,10 +333,6 @@ func (w *Writer) Set(
 	if !isNull {
 		stored = &text
 	}
-	swap := configSwapHot
-	if definition.Swap == l1.SwapRestart {
-		swap = configSwapRestart
-	}
 	validate := func() error {
 		if _, resolveErr := registry.Resolve(path, l1.ConfigSources{
 			Overrides: []l1.ConfigOverride{{Key: path, Value: stored}},
@@ -341,7 +341,7 @@ func (w *Writer) Set(
 		}
 		return nil
 	}
-	return w.write(ctx, path, stored, configSourceCLI, swap, opts, writeGuards{
+	return w.write(ctx, path, stored, configSourceCLI, configSwapHot, opts, writeGuards{
 		hardLimit: stored != nil, debounce: true, validate: validate,
 	})
 }

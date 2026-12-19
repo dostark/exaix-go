@@ -250,15 +250,43 @@ func (r *ConfigRegistry) Register(def ConfigDefinition) error {
 	return nil
 }
 
-// Definition returns the registered definition.
+// Definition returns the registered definition, including a matching pattern definition.
 func (r *ConfigRegistry) Definition(key string) (ConfigDefinition, bool) {
-	def, found := r.definitions[key]
-	return def, found
+	return r.definitionFor(key)
+}
+
+func (r *ConfigRegistry) definitionFor(key string) (ConfigDefinition, bool) {
+	if def, found := r.definitions[key]; found {
+		return def, true
+	}
+	keyParts := strings.Split(key, ".")
+	for _, registeredKey := range r.order {
+		def := r.definitions[registeredKey]
+		if !strings.Contains(def.Key, "*") || !patternKeyMatches(def.Key, keyParts) {
+			continue
+		}
+		def.Key = key
+		return def, true
+	}
+	return ConfigDefinition{}, false
+}
+
+func patternKeyMatches(pattern string, keyParts []string) bool {
+	patternParts := strings.Split(pattern, ".")
+	if len(patternParts) != len(keyParts) {
+		return false
+	}
+	for index, part := range patternParts {
+		if part != "*" && part != keyParts[index] {
+			return false
+		}
+	}
+	return true
 }
 
 // ResolveTier returns the approval tier of a registered key. An unknown key is leaf.
 func (r *ConfigRegistry) ResolveTier(key string) ConfigTier {
-	def, found := r.definitions[key]
+	def, found := r.definitionFor(key)
 	if !found {
 		return ConfigTierLeaf
 	}
@@ -273,7 +301,7 @@ func (r *ConfigRegistry) ResolveTier(key string) ConfigTier {
 
 // Resolve returns the setting value from the first present permitted source.
 func (r *ConfigRegistry) Resolve(key string, sources ConfigSources) (ConfigValue, error) {
-	def, found := r.definitions[key]
+	def, found := r.definitionFor(key)
 	if !found {
 		return ConfigValue{}, &ConfigKeyNotFoundError{Key: key}
 	}

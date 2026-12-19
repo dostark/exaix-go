@@ -94,7 +94,7 @@ func TestConfigSecretNotJournaled(t *testing.T) {
 		t.Fatal(err)
 	}
 	if payload.Key != "system.active_profile" || payload.Source != "cli" ||
-		payload.SwapClass != "restart" || payload.HistoryID != 1 {
+		payload.SwapClass != "hot" || payload.HistoryID != 1 {
 		t.Fatalf("journal payload = %+v", payload)
 	}
 	// JSON output carries the mutation row.
@@ -144,7 +144,7 @@ func TestUnsetWritesNullRow(t *testing.T) {
 	if len(rows) != 2 || rows[0].Value != nil || rows[0].Source != "cli" || rows[0].SwapClass != "hot" {
 		t.Fatalf("history rows = %+v", rows)
 	}
-	if rows[1].Value == nil || *rows[1].Value != "2500" || rows[1].SwapClass != "restart" {
+	if rows[1].Value == nil || *rows[1].Value != "2500" || rows[1].SwapClass != "hot" {
 		t.Fatalf("history first row = %+v", rows[1])
 	}
 	expectConfigResult(t, runConfigAt(t, binary, dir, explicit, "get", "guardrail.screen_timeout_ms"),
@@ -204,7 +204,7 @@ func assertRolledBackJournal(t *testing.T, root, key string) {
 	if err := json.Unmarshal([]byte(rows[0].Payload), &payload); err != nil {
 		t.Fatal(err)
 	}
-	if payload.Key != key || payload.ToID != 1 || payload.Source != "rollback" || payload.SwapClass != "restart" {
+	if payload.Key != key || payload.ToID != 1 || payload.Source != "rollback" || payload.SwapClass != "hot" {
 		t.Fatalf("rolled_back payload = %+v", payload)
 	}
 }
@@ -637,7 +637,7 @@ func assertConcurrentHistory(t *testing.T, binary, dir, explicit, key, winner st
 	}
 	rows := decodeConfigHistory(t, history.stdout)
 	if len(rows) != 1 || rows[0].ID != 1 || rows[0].Value == nil || *rows[0].Value != winner ||
-		rows[0].Source != "cli" || rows[0].SwapClass != "restart" {
+		rows[0].Source != "cli" || rows[0].SwapClass != "hot" {
 		t.Fatalf("history rows = %+v, want one winner row", rows)
 	}
 }
@@ -731,5 +731,100 @@ func TestBuiltBinaryUnsetIsAppliedByDaemon(t *testing.T) {
 	}
 	if stopped := runExactl(t, binary, "daemon", "stop", "--config", configPath); stopped.code != wantOK {
 		t.Fatalf("restarted daemon stop = %+v", stopped)
+	}
+}
+
+type configParseCase struct {
+	name   string
+	input  string
+	kind   schemas.ValueKind
+	number string
+	text   string
+	truth  bool
+	items  []string
+}
+
+func TestConfigSetMatchesKeptValueParsing(t *testing.T) {
+	t.Parallel()
+	cases := []configParseCase{
+		{name: "json string", input: `"hello"`, kind: schemas.KindString, text: "hello"},
+		{name: "json bool", input: "true", kind: schemas.KindBool, truth: true},
+		{name: "json number", input: "2500", kind: schemas.KindInt, number: "2500"},
+		{name: "decimal sign", input: "+2500", kind: schemas.KindInt, number: "2500"},
+		{name: "exponent", input: "25.00e+2", kind: schemas.KindInt, number: "2500"},
+		{name: "hex", input: "0x9C4", kind: schemas.KindInt, number: "2500"},
+		{name: "binary", input: "0b101", kind: schemas.KindInt, number: "5"},
+		{name: "octal", input: "0o10", kind: schemas.KindInt, number: "8"},
+		{name: "infinity", input: "Infinity", kind: schemas.KindFloat, number: "Infinity"},
+		{name: "empty", input: "", kind: schemas.KindInt, number: "0"},
+		{name: "underscore", input: "2_500", kind: schemas.KindString, text: "2_500"},
+		{name: "hex float", input: "0x9C4p0", kind: schemas.KindString, text: "0x9C4p0"},
+		{name: "text", input: "bad", kind: schemas.KindString, text: "bad"},
+		{name: "json array", input: `["a,b","c"]`, kind: schemas.KindList, items: []string{"a,b", "c"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assertConfigParseCase(t, tc)
+		})
+	}
+}
+
+func assertConfigParseCase(t *testing.T, tc configParseCase) {
+	t.Helper()
+	got := parseConfigValue(configSetWord, tc.input)
+	if got.Kind != tc.kind || got.Number != tc.number || got.Text != tc.text || got.Bool != tc.truth {
+		t.Fatalf("parseConfigValue(%q) = %+v, want kind %s number %q text %q bool %v",
+			tc.input, got, tc.kind, tc.number, tc.text, tc.truth)
+	}
+	assertConfigParseItems(t, tc.input, got.Items, tc.items)
+}
+
+func assertConfigParseItems(t *testing.T, input string, got []schemas.Value, want []string) {
+	t.Helper()
+	if want == nil {
+		return
+	}
+	if len(got) != len(want) {
+		t.Fatalf("parseConfigValue(%q) items = %+v, want %v", input, got, want)
+	}
+	for index, item := range want {
+		if got[index].Text != item {
+			t.Fatalf("parseConfigValue(%q) item %d = %+v, want %q", input, index, got[index], item)
+		}
+	}
+}
+
+func TestConfigPatternKeysResolveAndWrite(t *testing.T) {
+	t.Parallel()
+	binary := buildBinary(t)
+	root := t.TempDir()
+	configPath := filepath.Join(root, "exa.toml")
+	writeConfigText(t, configPath, "[system]\nroot = \".\"\n[models.default]\nprovider = \"mock\"\n"+
+		"model = \"old-model\"\n")
+	expectConfigResult(t, runConfigAt(t, binary, root, configPath, "get", "paths.runtime", "-o", "json"),
+		result{stdout: "{\n  \"path\": \"paths.runtime\",\n  \"value\": \"\",\n  \"profile\": null\n}\n"})
+	expectConfigResult(t, runConfigAt(t, binary, root, configPath,
+		"set", "paths.runtime", "alt-runtime"), result{})
+	expectConfigResult(t, runConfigAt(t, binary, root, configPath,
+		"set", "models.default.model", "new-model"), result{})
+	expectConfigResult(t, runConfigAt(t, binary, root, configPath, "get", "paths.runtime"),
+		result{stdout: "alt-runtime\n"})
+	expectConfigResult(t, runConfigAt(t, binary, root, configPath, "get", "models.default.model"),
+		result{stdout: "new-model\n"})
+	startup, err := loadDaemonStartupConfigWithOverrides(
+		t.Context(), configPath, l1.ConfigSourceExplicitFile, "trace", root, nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if startup.Config.Paths.Runtime != "alt-runtime" {
+		t.Fatalf("paths.runtime = %q, want alt-runtime", startup.Config.Paths.Runtime)
+	}
+	if startup.Config.Models["default"].Model != "new-model" {
+		t.Fatalf("models.default.model = %q, want new-model", startup.Config.Models["default"].Model)
+	}
+	if startup.Generation == adminFileDigest(t, configPath) {
+		t.Fatal("generation did not include concrete pattern overrides")
 	}
 }

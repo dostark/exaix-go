@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
@@ -27,14 +28,19 @@ const (
 
 func insertRawRow(t *testing.T, root, key string, value *string) {
 	t.Helper()
+	insertRawRowWithSwap(t, root, key, value, configSwapHot)
+}
+
+func insertRawRowWithSwap(t *testing.T, root, key string, value *string, swap string) {
+	t.Helper()
 	db, err := sql.Open(driverName, filepath.Join(root, runtimeDirectory, databaseFile))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
 	if _, err = db.ExecContext(t.Context(),
-		"INSERT INTO config_overrides (key, value, source, swap_class) VALUES (?, ?, 'cli', 'hot')",
-		key, nullableArg(value)); err != nil {
+		"INSERT INTO config_overrides (key, value, source, swap_class) VALUES (?, ?, 'cli', ?)",
+		key, nullableArg(value), swap); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -85,7 +91,7 @@ func TestSetWritesOverrideAndHistory(t *testing.T) {
 	root := t.TempDir()
 	writer := openWriter(t, root)
 	row := mustSetNumber(t, writer, "2500", WriteOptions{})
-	if row.Value == nil || *row.Value != "2500" || row.Source != "cli" || row.SwapClass != "restart" {
+	if row.Value == nil || *row.Value != "2500" || row.Source != "cli" || row.SwapClass != "hot" {
 		t.Fatalf("row = %+v", row)
 	}
 	if row.ID != 1 || row.CreatedAt == "" {
@@ -318,14 +324,14 @@ func TestRollbackAddsHistoryRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	if row.ID != 5 || row.Value == nil || *row.Value != "2500" ||
-		row.Source != "rollback" || row.SwapClass != "restart" {
+		row.Source != "rollback" || row.SwapClass != "hot" {
 		t.Fatalf("rollback row = %+v", row)
 	}
 	history := historyRows(t, root)
 	if len(history) != 3 || history[0].ID != 5 || history[1].ID != 3 || history[2].ID != 1 {
 		t.Fatalf("history ids = %+v", history)
 	}
-	if history[0].Source != "rollback" || history[0].SwapClass != "restart" {
+	if history[0].Source != "rollback" || history[0].SwapClass != "hot" {
 		t.Fatalf("rollback history row = %+v", history[0])
 	}
 }
@@ -742,5 +748,66 @@ func TestVerifyIntegrityRefusesMissingChecksumOnRead(t *testing.T) {
 	}
 	if rows := checksumHistoryRows(t, root, 10); len(rows) != 0 {
 		t.Fatalf("read verification wrote checksum rows: %+v", rows)
+	}
+}
+
+func TestSetWritesKeptHotSwapClass(t *testing.T) {
+	root := t.TempDir()
+	writer := openWriter(t, root)
+	row := mustSetNumber(t, writer, "2500", WriteOptions{})
+	if row.Source != configSourceCLI || row.SwapClass != configSwapHot {
+		t.Fatalf("set row = %+v, want source cli and swap hot", row)
+	}
+	history := historyRows(t, root)
+	if len(history) != 1 || history[0].SwapClass != configSwapHot {
+		t.Fatalf("history = %+v, want hot swap class", history)
+	}
+}
+
+func TestRollbackPreservesLegacyRestartSwapClass(t *testing.T) {
+	root := t.TempDir()
+	writer := openWriter(t, root)
+	value := "2500"
+	insertRawRowWithSwap(t, root, testGuardrailKey, &value, configSwapRestart)
+	row, err := writer.Rollback(t.Context(), testGuardrailKey, 1, leaf.ActorTypeUser, WriteOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Source != configSourceRollback || row.SwapClass != configSwapRestart {
+		t.Fatalf("rollback row = %+v, want restart swap class", row)
+	}
+	history := historyRows(t, root)
+	if len(history) != 2 || history[0].SwapClass != configSwapRestart {
+		t.Fatalf("history = %+v, want preserved restart swap class", history)
+	}
+}
+
+func TestSetArrayOverridePreservesCommaItem(t *testing.T) {
+	root := t.TempDir()
+	writer := openWriter(t, root)
+	const key = "dogfood.context.trusted_agent_roles"
+	value := schemas.Value{Kind: schemas.KindList, Items: []schemas.Value{
+		{Kind: schemas.KindString, Text: "alpha,beta"},
+		{Kind: schemas.KindString, Text: "gamma"},
+	}}
+	row, err := writer.Set(t.Context(), key, value, leaf.ActorTypeUser, WriteOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Value == nil || *row.Value != `["alpha,beta","gamma"]` {
+		t.Fatalf("stored array value = %v, want JSON array text", row.Value)
+	}
+	rows := readEffectiveOverrides(t, root)
+	if len(rows) != 1 || rows[0].Value == nil || *rows[0].Value != `["alpha,beta","gamma"]` {
+		t.Fatalf("effective array row = %+v", rows)
+	}
+	resolved, err := l1.NewAdminConfigRegistry().Resolve(key, l1.ConfigSources{
+		Overrides: []l1.ConfigOverride{{Key: key, Value: row.Value}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resolved.Items) != 2 || resolved.Items[0] != "alpha,beta" || resolved.Items[1] != "gamma" {
+		t.Fatalf("resolved array items = %+v", resolved.Items)
 	}
 }

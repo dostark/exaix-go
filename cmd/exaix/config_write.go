@@ -5,7 +5,9 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -102,12 +104,19 @@ func parseConfigWrite(args []string, verb string) (configWriteOptions, bool) {
 			}
 			continue
 		}
-		if arg == "" || len(positional) == configWritePositionalMax {
+		if !configWritePositionalAllowed(arg, len(positional), verb) {
 			return opts, false
 		}
 		positional = append(positional, arg)
 	}
 	return opts.assignPositional(verb, positional)
+}
+
+func configWritePositionalAllowed(arg string, count int, verb string) bool {
+	if count == configWritePositionalMax {
+		return false
+	}
+	return arg != "" || (count == 1 && verb == configSetWord)
 }
 
 func (opts *configWriteOptions) assignPositional(verb string, positional []string) (configWriteOptions, bool) {
@@ -210,16 +219,18 @@ func writeConfigMutation(verb string, opts configWriteOptions, out io.Writer) in
 	return writeConfigJSON(out, configMutationOutput{ID: opts.key, Action: action, Status: status})
 }
 
-// parseConfigValue parses the CLI value text as the kept command does: JSON, number, boolean, else text.
+var configDecimalNumber = regexp.MustCompile(`^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$`)
+
+// parseConfigValue parses the CLI value text as the kept command does: JSON, JS Number, boolean, else text.
 func parseConfigValue(verb, text string) schemas.Value {
 	if verb != configSetWord {
 		return schemas.Value{Kind: schemas.KindNull}
 	}
 	if value, err := schemas.DecodeJSON([]byte(text), schemas.DefaultLimits()); err == nil {
-		return value
+		return normalizeConfigValue(value)
 	}
-	if number, err := strconv.ParseFloat(strings.TrimSpace(text), 64); err == nil {
-		return schemas.Value{Kind: schemas.KindFloat, Number: strconv.FormatFloat(number, 'g', -1, 64)}
+	if number, ok := parseJSNumber(text); ok {
+		return number
 	}
 	switch text {
 	case configBoolTrue:
@@ -228,6 +239,84 @@ func parseConfigValue(verb, text string) schemas.Value {
 		return schemas.Value{Kind: schemas.KindBool, Bool: false}
 	default:
 		return schemas.Value{Kind: schemas.KindString, Text: text}
+	}
+}
+
+func normalizeConfigValue(value schemas.Value) schemas.Value {
+	switch value.Kind {
+	case schemas.KindInt, schemas.KindFloat:
+		number, err := strconv.ParseFloat(value.Number, 64)
+		if err != nil {
+			return value
+		}
+		return jsNumberValue(number)
+	case schemas.KindList:
+		items := make([]schemas.Value, 0, len(value.Items))
+		for _, item := range value.Items {
+			items = append(items, normalizeConfigValue(item))
+		}
+		value.Items = items
+		return value
+	case schemas.KindMap:
+		for key, field := range value.Fields {
+			value.Fields[key] = normalizeConfigValue(field)
+		}
+		return value
+	default:
+		return value
+	}
+}
+
+func parseJSNumber(text string) (schemas.Value, bool) {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return jsNumberValue(0), true
+	}
+	switch trimmed {
+	case "Infinity", "+Infinity":
+		return jsNumberValue(math.Inf(1)), true
+	case "-Infinity":
+		return jsNumberValue(math.Inf(-1)), true
+	}
+	if strings.HasPrefix(trimmed, "0x") || strings.HasPrefix(trimmed, "0b") || strings.HasPrefix(trimmed, "0o") {
+		base := 16
+		switch trimmed[1] {
+		case 'b':
+			base = 2
+		case 'o':
+			base = 8
+		}
+		value, err := strconv.ParseUint(trimmed[2:], base, 64)
+		if err != nil {
+			return schemas.Value{}, false
+		}
+		return jsNumberValue(float64(value)), true
+	}
+	if !configDecimalNumber.MatchString(trimmed) {
+		return schemas.Value{}, false
+	}
+	number, err := strconv.ParseFloat(trimmed, 64)
+	if err != nil && !errors.Is(err, strconv.ErrRange) {
+		return schemas.Value{}, false
+	}
+	if math.IsNaN(number) {
+		return schemas.Value{}, false
+	}
+	return jsNumberValue(number), true
+}
+
+func jsNumberValue(number float64) schemas.Value {
+	switch {
+	case math.IsInf(number, 1):
+		return schemas.Value{Kind: schemas.KindFloat, Number: "Infinity"}
+	case math.IsInf(number, -1):
+		return schemas.Value{Kind: schemas.KindFloat, Number: "-Infinity"}
+	case number == 0:
+		return schemas.Value{Kind: schemas.KindInt, Number: "0"}
+	case math.Trunc(number) == number && math.Abs(number) <= 1<<53:
+		return schemas.Value{Kind: schemas.KindInt, Number: strconv.FormatInt(int64(number), 10)}
+	default:
+		return schemas.Value{Kind: schemas.KindFloat, Number: strconv.FormatFloat(number, 'g', -1, 64)}
 	}
 }
 
