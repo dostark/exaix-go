@@ -984,9 +984,9 @@ case or assertion, a wrong owner, a missing handoff and a missing row.
 
 ## Formal-layer gate
 
-`tools/formalgate` is a digest-verifying wrapper around the pinned third-party `dafnygate`
-`v0.1.0` (`v0.1.0`, Apache-2.0) tool. It verifies release assets from
-`https://github.com/dostark/dafnygate/releases/download/v0.1.0`, caches them, and forwards
+`tools/formalgate` is a digest-verifying wrapper around the pinned third-party `provright`
+`v0.2.0` (`v0.2.0`, Apache-2.0) tool. It verifies release assets from
+`https://github.com/dostark/provright/releases/download/v0.2.0`, caches them, and forwards
 commands to the verified binaries. The repository does not build `FormalGateFacts.dll` from
 source and does not require .NET 8. The plugin is the prebuilt DLL archive locked in
 [tools/formalgate/lock.json](../tools/formalgate/lock.json).
@@ -1073,15 +1073,15 @@ go run ./tools/formalgate corpus [-dafny <path>] [-parallel <n>] [-json]
 
 `version` verifies the cached or downloaded CLI binaries, plugin DLL, and retained corpus
 archive, checks that `profile.dafny_version` equals `lock.dafny_version`, runs the verified
-`dafnygate version`, confirms its reported versions match the lock, and prints
-`dafnygate 0.1.0` and `dafny 4.11.0`. `check` and `digest` require profile/lock Dafny version
+`provright version`, confirms its reported versions match the lock, and prints
+`provright 0.2.0` and `dafny 4.11.0`. `check` and `digest` require profile/lock Dafny version
 equality, verify that `dafny --version` starts with the locked version or
 `<locked-version>+`, ensure the verified CLI and plugin assets, and run the verified reference
 gate with the absolute repository `profile.json` and cached plugin DLL. `check` forwards
 `-lock`, `-approved`, `-go-module-name` and `-resource-limit` when supplied and refuses a
 wrapper `-plugin` override. `digest` forwards only `-profile`, `-plugin`, `-dafny` and the
 folder. `corpus` verifies Dafny and assets, re-extracts the retained corpus archive into a fresh
-temporary directory, runs the verified `dafnygate-corpus` binary with the profile's profiles,
+temporary directory, runs the verified `provright-corpus` binary with the profile's profiles,
 absolute profile/plugin/Dafny paths, placeholders `{lock}`, `{approved}` and `{dafny_dir}`, and
 any forwarded `-parallel` or `-json` flag, then removes the temporary corpus tree and returns
 the child exit code.
@@ -1090,7 +1090,7 @@ The wrapper uses `EXAIX_GO_FORMALGATE_CACHE` when set; otherwise it uses
 `os.UserCacheDir()/exaix-go/formalgate`. Managed entries are keyed by archive digest prefix
 under `<base>/<version>/<archive-sha256[:16]>/`:
 
-- CLI entry: retained `archive.tar.gz`, verified `bin/dafnygate` and `bin/dafnygate-corpus`
+- CLI entry: retained `archive.tar.gz`, verified `bin/provright` and `bin/provright-corpus`
   (mode `0755`).
 - Plugin entry: retained `archive.tar.gz`, verified `plugin/FormalGateFacts.dll`.
 - Corpus entry: only retained `corpus.tar.gz`; no extracted corpus tree is persisted.
@@ -1107,7 +1107,7 @@ non-zero exit code.
 
 [tools/formalgate/lock.json](../tools/formalgate/lock.json) pins `version`, `tag`,
 `dafny_version`, `source_date_epoch`, `base_url`, host assets (`archive`, `sha256`, `binaries`
-with `dafnygate` and `dafnygate-corpus` digests), `plugin` (`archive`, `sha256`, `dll`,
+with `provright` and `provright-corpus` digests), `plugin` (`archive`, `sha256`, `dll`,
 `dll_sha256`)
 and `corpus` (`archive`, `sha256`). Supported hosts are exactly `linux/amd64`, `linux/arm64`,
 `darwin/amd64` and `darwin/arm64`; a missing host asset fails closed. `checksums.json` is the
@@ -1122,7 +1122,7 @@ mismatch. The reference gate runs the four profiles (`core-soundness`,
 `lock-canonicalization`, `subset-pure`, `codegen-go`) and the prebuilt plugin under Dafny
 4.11.0; the wrapper forwards the profile and verified plugin to that gate.
 
-The reference gate `dafnygate` reads `case.json` manifests, canonical token lock fixtures and
+The reference gate `provright` reads `case.json` manifests, canonical token lock fixtures and
 `approved.json` lists in the portable corpus. The model copy `<component>.dfy` holds the model
 module `<C>Model`; the abstract module `<C>Contracts` includes only the model and imports only
 `<C>Model`; optional `<C>Impl` refines the abstract module. The gate runs `dafny resolve` with
@@ -1130,7 +1130,7 @@ module `<C>Model`; the abstract module `<C>Contracts` includes only the model an
 body, witness, canonical lock, verifier report, audit findings, approvals and refining
 translation rules. The plugin attaches canonical resolved parameter types and binder
 characteristics after resolution, and the canonical lock is the SHA-256 of each file's
-length-prefixed token stream. `dafnygate-corpus` runs selected manifest cases with exact
+length-prefixed token stream. `provright-corpus` runs selected manifest cases with exact
 argv templates, profile subset filtering, `--skip-live`, parallel isolation and the
 documented JSON summary; it never invokes a shell.
 
@@ -1320,14 +1320,14 @@ A new target that compiles an internal package belongs after `layercheck`.
 4. Update [tools/lint/lock.json](../tools/lint/lock.json) and run `make lint-version` on each supported host.
 5. Run `make check`.
 
-### dafnygate pin
+### provright pin
 
-1. Confirm the `dafnygate` release CI is green and download all published assets from the
+1. Confirm the `provright` release CI is green and download all published assets from the
    release URL.
 2. Verify `(cd <download-dir> && sha256sum -c SHA256SUMS)` and
-   `go run ./cmd/releasebundle -verify <download-dir>` in a `dafnygate` checkout.
+   `go run ./cmd/releasebundle -verify <download-dir>` in a `provright` checkout.
 3. Copy the release `checksums.json` fields into [tools/formalgate/lock.json](../tools/formalgate/lock.json)
-   and add the release `base_url`; keep `source_date_epoch` at `1704067200` for `v0.1.0`.
+   and add the release `base_url`; keep `source_date_epoch` at `1704067200` for `v0.2.0`.
 4. Record the verified release receipt with the tag commit, release URL,
    checksums/SHA256SUMS digests and copied asset, plugin and corpus fields.
 5. Run `make formalgate-version`, `make formalgate DAFNY=<path>`,

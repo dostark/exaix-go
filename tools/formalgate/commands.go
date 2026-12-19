@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	versionLinePrefix = "dafnygate "
+	versionLinePrefix = "provright "
 	dafnyLinePrefix   = "dafny "
 	versionSeparator  = "+"
 	versionLineCount  = 2
@@ -49,7 +49,7 @@ func verifyVersionOutput(output string, lock toolLock) error {
 	}
 	first := strings.Fields(lines[0])
 	second := strings.Fields(lines[1])
-	if len(first) != 2 || first[0] != "dafnygate" || first[1] != lock.Version ||
+	if len(first) != 2 || first[0] != "provright" || first[1] != lock.Version ||
 		len(second) != 2 || second[0] != dafnyName || second[1] != lock.DafnyVersion {
 		return fmt.Errorf("unexpected version output %q", strings.TrimSpace(output))
 	}

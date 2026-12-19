@@ -1,4 +1,4 @@
-// Command formalgate verifies and runs the pinned dafnygate third-party tool.
+// Command formalgate verifies and runs the pinned provright third-party tool.
 //
 // Boundary: tool. It downloads and verifies pinned release assets in a cache,
 // then forwards check, digest, corpus, and version commands to the verified

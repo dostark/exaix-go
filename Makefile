@@ -253,7 +253,7 @@ vuln:
 	$(GO) tool govulncheck -db "$(VULN_DB)" -C editionstub ./...; \
 	$(GO) tool govulncheck -db "$(VULN_DB)" -C tools/sqlitequal ./...
 
-# formalgate runs the pinned dafnygate third-party conformance corpus with the Dafny binary of
+# formalgate runs the pinned provright third-party conformance corpus with the Dafny binary of
 # DAFNY. It is manual: make test runs the unit suite without a Dafny install.
 formalgate:
 	@test -n "$(DAFNY)" || { echo "Set DAFNY to the pinned Dafny 4.11.0 binary."; exit 1; }

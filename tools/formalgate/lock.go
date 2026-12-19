@@ -12,8 +12,8 @@ import (
 
 const (
 	sha256HexLength = 64
-	toolName        = "dafnygate"
-	corpusRunner    = "dafnygate-corpus"
+	toolName        = "provright"
+	corpusRunner    = "provright-corpus"
 	pluginFileName  = "FormalGateFacts.dll"
 	lockDir         = "tools/formalgate"
 	jsonNull        = "null"
@@ -226,7 +226,7 @@ func validateAsset(asset lockAsset) error {
 	}
 	if len(asset.Binaries) != 2 || !isSHA256Hex(asset.Binaries[toolName]) ||
 		!isSHA256Hex(asset.Binaries[corpusRunner]) {
-		return errors.New("binaries must name dafnygate and dafnygate-corpus with SHA-256 digests")
+		return errors.New("binaries must name provright and provright-corpus with SHA-256 digests")
 	}
 	return nil
 }

@@ -67,7 +67,7 @@ func (s *fixtureServer) serve(w http.ResponseWriter, r *http.Request) {
 func (s *fixtureServer) setCLIFile(data []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.files["dafnygate-test-cli.tar.gz"] = data
+	s.files["provright-test-cli.tar.gz"] = data
 }
 
 func (s *fixtureServer) counts() (total int, requests map[string]int) {
@@ -165,11 +165,11 @@ func defaultTestProfile() gateProfile {
 }
 
 func testLockFor(serverURL, host string, fixture *testFixture) toolLock {
-	cliName := "dafnygate-test-cli.tar.gz"
-	pluginName := "dafnygate-test-plugin.tar.gz"
-	corpusName := "dafnygate-test-corpus.tar.gz"
+	cliName := "provright-test-cli.tar.gz"
+	pluginName := "provright-test-plugin.tar.gz"
+	corpusName := "provright-test-corpus.tar.gz"
 	return toolLock{
-		Version: "0.1.0", Tag: "v0.1.0", DafnyVersion: "4.11.0",
+		Version: "0.2.0", Tag: "v0.2.0", DafnyVersion: "4.11.0",
 		SourceDateEpoch: testEpoch, BaseURL: serverURL,
 		Assets: map[string]lockAsset{
 			host: {
@@ -197,7 +197,7 @@ if [ -n "$FORMALGATE_TEST_GATE_RECORD" ]; then
 fi
 # Report the pinned version lines.
 if [ "$1" = "version" ]; then
-  printf 'dafnygate 0.1.0\ndafny 4.11.0\n'
+  printf 'provright 0.2.0\ndafny 4.11.0\n'
   exit 0
 fi
 exit "${FORMALGATE_TEST_GATE_EXIT:-0}"
@@ -239,9 +239,9 @@ exit "${FORMALGATE_TEST_RUNNER_EXIT:-0}"
 	})
 	fixture.server = &fixtureServer{
 		files: map[string][]byte{
-			"dafnygate-test-cli.tar.gz":    fixture.cliArchive,
-			"dafnygate-test-plugin.tar.gz": fixture.pluginArchive,
-			"dafnygate-test-corpus.tar.gz": fixture.corpusArchive,
+			"provright-test-cli.tar.gz":    fixture.cliArchive,
+			"provright-test-plugin.tar.gz": fixture.pluginArchive,
+			"provright-test-corpus.tar.gz": fixture.corpusArchive,
 		},
 		requests: map[string]int{},
 	}
@@ -338,7 +338,7 @@ func TestLoadLockAndVerifyDigests(t *testing.T) {
 	t.Run("valid_download", func(t *testing.T) {
 		fixture := newTestFixture(t)
 		code, stdout, stderr := fixture.run(t, "version")
-		if code != 0 || stdout != "dafnygate 0.1.0\ndafny 4.11.0\n" || stderr != "" {
+		if code != 0 || stdout != "provright 0.2.0\ndafny 4.11.0\n" || stderr != "" {
 			t.Fatalf("version = exit %d stdout=%q stderr=%q", code, stdout, stderr)
 		}
 		for _, sha := range []string{fixture.cliSHA(), fixture.pluginSHA(), fixture.corpusSHA()} {
@@ -490,7 +490,7 @@ func TestLoadLockAndProfileStrictDecode(t *testing.T) {
 			data []byte
 		}{
 			{name: "duplicate_key", data: bytes.Replace(validLock,
-				[]byte(`"version": "0.1.0"`), []byte(`"version": "0.1.0", "version": "0.1.0"`), 1)},
+				[]byte(`"version": "0.2.0"`), []byte(`"version": "0.2.0", "version": "0.2.0"`), 1)},
 			{name: "unknown_field", data: func() []byte {
 				raw := lockMap(t, fixture)
 				raw["extra"] = true
@@ -744,7 +744,7 @@ func TestSymlinkedCacheRejected(t *testing.T) {
 		override := filepath.Join(t.TempDir(), "nested", "cache")
 		t.Setenv(cacheEnv, override)
 		code, stdout, stderr := fixture.run(t, "version")
-		if code != 0 || !strings.Contains(stdout, "dafnygate 0.1.0") {
+		if code != 0 || !strings.Contains(stdout, "provright 0.2.0") {
 			t.Fatalf("real override = exit %d stdout=%q stderr=%q", code, stdout, stderr)
 		}
 		if info, err := os.Stat(override); err != nil || !info.IsDir() {
@@ -821,7 +821,7 @@ func TestWrapperCommandsUseVerifiedAssets(t *testing.T) {
 	runnerBin := filepath.Join(fixture.cached(fixture.cliSHA()), binDirName, corpusRunner)
 
 	code, stdout, stderr := fixture.run(t, "version")
-	if code != 0 || stdout != "dafnygate 0.1.0\ndafny 4.11.0\n" {
+	if code != 0 || stdout != "provright 0.2.0\ndafny 4.11.0\n" {
 		t.Fatalf("version = exit %d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 	if args := recordArgsAfter(t, gateRecord, 0); !slices.Equal(args, []string{"version"}) {
@@ -1034,7 +1034,7 @@ func TestInterruptedInstallCleansStagingAndFailsClosed(t *testing.T) {
 		}
 		fixture.wrapper.rename = os.Rename
 		code, stdout, stderr := fixture.run(t, "version")
-		if code != 0 || !strings.Contains(stdout, "dafnygate 0.1.0") {
+		if code != 0 || !strings.Contains(stdout, "provright 0.2.0") {
 			t.Fatalf("clean retry = exit %d stdout=%q stderr=%q", code, stdout, stderr)
 		}
 	})
@@ -1063,7 +1063,7 @@ func TestInterruptedInstallCleansStagingAndFailsClosed(t *testing.T) {
 		fixture.lock = testLockFor(fixture.serverURL, host, fixture)
 		fixture.writeConfig(t)
 		code, stdout, stderr := fixture.run(t, "version")
-		if code != 0 || !strings.Contains(stdout, "dafnygate 0.1.0") {
+		if code != 0 || !strings.Contains(stdout, "provright 0.2.0") {
 			t.Fatalf("clean retry = exit %d stdout=%q stderr=%q", code, stdout, stderr)
 		}
 	})
@@ -1177,7 +1177,7 @@ func TestDependencyDocsMatchLock(t *testing.T) {
 	for _, want := range []string{
 		"make verify", "make formalgate", "make formalgate-version",
 		"EXAIX_GO_FORMALGATE_CACHE", lockFileName, profileFileName,
-		"Updating the pin", "dafnygate pin",
+		"Updating the pin", "provright pin",
 	} {
 		if !strings.Contains(tooling, want) {
 			t.Errorf("tooling.md lacks %q", want)
@@ -1188,8 +1188,8 @@ func TestDependencyDocsMatchLock(t *testing.T) {
 //nolint:gocognit // The test walks unsafe metadata values across two lock fields and checks escaped paths.
 func TestCachePathRejectsUnsafeLockMetadata(t *testing.T) {
 	values := []string{
-		"", " ", "../escape", "0.1.0/../escape", `0.1.0\..\escape`,
-		".hidden", ".", "..", "0.1.0/child", "0.1..0",
+		"", " ", "../escape", "0.2.0/../escape", `0.2.0\..\escape`,
+		".hidden", ".", "..", "0.2.0/child", "0.1..0",
 	}
 	for _, field := range []string{"version", "tag"} {
 		for i, value := range values {

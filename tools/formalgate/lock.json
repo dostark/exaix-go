@@ -1,51 +1,51 @@
 {
-  "version": "0.1.0",
-  "tag": "v0.1.0",
+  "version": "0.2.0",
+  "tag": "v0.2.0",
   "dafny_version": "4.11.0",
   "source_date_epoch": 1704067200,
-  "base_url": "https://github.com/dostark/dafnygate/releases/download/v0.1.0",
+  "base_url": "https://github.com/dostark/provright/releases/download/v0.2.0",
   "assets": {
     "darwin/amd64": {
-      "archive": "dafnygate-0.1.0-darwin-amd64.tar.gz",
-      "sha256": "3f59aa97e7926e420306320f6bec862d5abd2c20c90e2862273c5e1e26a86252",
+      "archive": "provright-0.2.0-darwin-amd64.tar.gz",
+      "sha256": "a5e2e85ca6de4237675c3cbb8c73f5a55825ec106fd2b57bb4b333a84e825b6d",
       "binaries": {
-        "dafnygate": "937c17b5fa1654742a4ba95dcbdd09d9a68ed156873ba5ab4775e5395c3d4c44",
-        "dafnygate-corpus": "e6c6332533edea9fba28ae7bb9b6a6de03b63357bf56a57a7d9bd2235b7a0dce"
+        "provright": "f94e7fead0f2fedfe27dd7a550b9b56282ec40ae13e8a036e390b42493941881",
+        "provright-corpus": "5bcf0c448bd53b8c2c4f46df4ce9d87d68925ed0ca06792ef61a04e163c21cea"
       }
     },
     "darwin/arm64": {
-      "archive": "dafnygate-0.1.0-darwin-arm64.tar.gz",
-      "sha256": "20f4335f449db7291a403a15700c45ef4ed77c9df697b9f891c430fa55c83b93",
+      "archive": "provright-0.2.0-darwin-arm64.tar.gz",
+      "sha256": "a6184cec8844167cf17911ac45a3ad0cf48a6f8b823cd7c1216ac4ea8b1c5804",
       "binaries": {
-        "dafnygate": "96d15951f3a0396d22b2ffc0a211b3aa7b83e4f1ff930ad54ddb5ee08802f3aa",
-        "dafnygate-corpus": "8ff5ed7da9950b334af32023ef63f38e8c8873dd15fbcdadd1054e9412454b56"
+        "provright": "eb397f0dff64cf6dff5977acd6773398758dca854abffccd58dd4cfe15674328",
+        "provright-corpus": "503c3ef3bfec8d2e2905467d82cece20bd6ec547e613d12294988732c040021a"
       }
     },
     "linux/amd64": {
-      "archive": "dafnygate-0.1.0-linux-amd64.tar.gz",
-      "sha256": "0c3bca030510a2e8f008aeda3074262ae03b4d1c1e2af6f921a4a94f21f8187c",
+      "archive": "provright-0.2.0-linux-amd64.tar.gz",
+      "sha256": "f602dd66cb84ef3916f955388435ed52aff4593b5d65105bff5a46c06f1ba803",
       "binaries": {
-        "dafnygate": "56d89ae02e2e61fc15b5655fc9ce9abd0c874359139d48d62bb62220beac00a1",
-        "dafnygate-corpus": "12054419a31ac081ac790a47b57371974a162ecea74a86ed3f9d888135de1d4b"
+        "provright": "49a610fae4b801d1660ec81f777d60c17088dc5192e950f85550d9a177ae7810",
+        "provright-corpus": "a86d6088b8faf1182c64d80a7442f91830ee574f62c6ebdf2a4129e53b161df0"
       }
     },
     "linux/arm64": {
-      "archive": "dafnygate-0.1.0-linux-arm64.tar.gz",
-      "sha256": "783d6b10a4be0f505c0b93a7a4916251f5d09c97111c01a72287733ee7db0f05",
+      "archive": "provright-0.2.0-linux-arm64.tar.gz",
+      "sha256": "4bf5cd093c035d923dd299297d39afde8d0f14ca0268fca1214bc030e805ff9d",
       "binaries": {
-        "dafnygate": "b1c59a3ac6437330180a3981ae39ac352ca16b1c2c29c50622e5a2a72b266e33",
-        "dafnygate-corpus": "2dd5a8e708cef2231b0dd38d23305824e6be0e13fd2c42e47427a9ddcc727aca"
+        "provright": "0fe2783d2f97a5e23384c87d7d49d8d065cc82b703e64a9052e89868bce16194",
+        "provright-corpus": "be62bc05e3fe6351d87e50e34103b39ddacdacc19bb07b1076a2c5268c9e1052"
       }
     }
   },
   "plugin": {
-    "archive": "dafnygate-plugin-0.1.0-dafny4.11.0.tar.gz",
-    "sha256": "3e445057c29dbc7e53880b94e1e8106135fb5c0229f949dcc30a1bbd6d90a6c5",
+    "archive": "provright-plugin-0.2.0-dafny4.11.0.tar.gz",
+    "sha256": "bed5a8e12905f9f0b46a2830716f5cd238cd174bec26ef4362ef70fc952523ba",
     "dll": "FormalGateFacts.dll",
-    "dll_sha256": "0a0e5fc89b08f9bbb33c29213225e9868b7e5266fe940e9b01dc8027f8f8d991"
+    "dll_sha256": "8db162b75ef377fd1e0a370e4e37055bd9838ddd7d20a63b9604e83e25ec2d85"
   },
   "corpus": {
-    "archive": "dafnygate-corpus-0.1.0.tar.gz",
-    "sha256": "79a8cea55b3bd74714db0e1db5212f718e82f2525f269c17881a018530ddd234"
+    "archive": "provright-corpus-0.2.0.tar.gz",
+    "sha256": "a0be9de2526412e5e8912ec94f2adaca271c43faf7d1a84fed9cc68a37c88bc8"
   }
 }
