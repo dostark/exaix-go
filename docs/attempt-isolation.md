@@ -29,7 +29,7 @@ Worker containers also load the embedded Exaix seccomp allowlist through
 `--security-opt=seccomp=<attempt>/seccomp.json`. Qualification containers keep the runtime
 default seccomp profile because they run image tools.
 
-Under `--backend auto`, `exaix` prefers `podman` when a trusted binary and healthy runtime are available, and falls back to `docker`. Binary discovery checks only trusted system directories (`/usr/bin`, `/usr/local/bin`, `/bin`, `/run/current-system/sw/bin`) and rejects symlinks escaping trusted roots or group/world-writable binaries. Ambient `PATH` is ignored.
+Under `--backend auto`, `exaix` prefers `podman` when a trusted binary and healthy runtime are available, and falls back to `docker`. Binary discovery checks only trusted system directories (`/usr/bin`, `/usr/local/bin`, `/bin`, `/run/current-system/sw/bin`, and Ubuntu's uutils provider directory `/usr/lib/cargo/bin/coreutils`) and rejects symlinks escaping trusted roots or group/world-writable binaries. Ambient `PATH` is ignored.
 
 ## Usage
 

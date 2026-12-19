@@ -297,6 +297,27 @@ func TestResolveTrustedChownAllowlist(t *testing.T) {
 	}
 }
 
+func TestResolveTrustedChownUutilsProviderLayout(t *testing.T) {
+	t.Parallel()
+	if !slices.Contains(oci.DefaultTrustedDirs(), "/usr/lib/cargo/bin/coreutils") {
+		t.Fatal("DefaultTrustedDirs lacks the uutils coreutils provider directory")
+	}
+	provider := t.TempDir()
+	providerRoot, err := filepath.EvalSymlinks(provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chown := writeFile(t, filepath.Join(provider, "chown"), "#!/bin/sh\n", 0o755)
+	bin := t.TempDir()
+	if err := os.Symlink(chown, filepath.Join(bin, "chown")); err != nil {
+		t.Fatal(err)
+	}
+	path, ok := oci.ResolveTrustedBinary("chown", []string{bin, provider})
+	if !ok || path != filepath.Join(providerRoot, "chown") {
+		t.Fatalf("ResolveTrustedBinary(chown) = %q, %v; want %q", path, ok, filepath.Join(providerRoot, "chown"))
+	}
+}
+
 func TestStagingOwnershipArgvAndTrustedChown(t *testing.T) {
 	t.Parallel()
 	chownPath, ok := oci.ResolveTrustedBinary("chown", oci.DefaultTrustedDirs())
