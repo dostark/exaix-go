@@ -993,10 +993,12 @@ source and does not require .NET 8. The plugin is the prebuilt DLL archive locke
 
 `make verify DAFNY=<path>` checks every component under `internal/verified/` with the pinned
 Dafny 4.11.0 binary and pinned `goimports`. The current components are
-`internal/verified/lifecycle`, `internal/verified/reachability`, and `internal/verified/decision`.
+`internal/verified/lifecycle`, `internal/verified/reachability`, `internal/verified/decision`,
+`internal/verified/policy`, and `internal/verified/dispatch`.
 The pre-commit hook runs `make verify` when a staged path is under `internal/verified/` or is
-`internal/core/l0/reachability.go`, `internal/core/l0/decision.go`, or
-`internal/core/l0/run_state.go`. The [verify workflow](../.github/workflows/verify.yml) runs
+`internal/core/l0/reachability.go`, `internal/core/l0/decision.go`,
+`internal/core/l0/run_state.go`, `internal/core/l0/policy.go`, or
+`internal/core/l0/dispatch.go`. The [verify workflow](../.github/workflows/verify.yml) runs
 the same target on `push` and `pull_request`; it verifies the pinned Dafny archive and uses
 the unpacked `dafny` binary without a .NET setup step.
 
@@ -1032,8 +1034,9 @@ go run ./tools/formalgate check \
 The component's `lock.json` and approved list sit outside the component folder because the
 `generated` rule compares every file beside `dafny/` with a fresh translation. The pre-commit
 hook runs `make verify` for any staged path under `internal/verified/` or for
-`internal/core/l0/reachability.go`, `internal/core/l0/decision.go`, or
-`internal/core/l0/run_state.go`, including when the
+`internal/core/l0/reachability.go`, `internal/core/l0/decision.go`,
+`internal/core/l0/run_state.go`, `internal/core/l0/policy.go`, or
+`internal/core/l0/dispatch.go`, including when the
 `make check` stamp matches. A missing `DAFNY` fails that hook. The
 [verify workflow](../.github/workflows/verify.yml) runs the same target on `push` and
 `pull_request` for changes to `internal/verified/**`, the Layer 0 adapters,
