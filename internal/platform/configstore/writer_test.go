@@ -654,3 +654,93 @@ func TestBlockListUniquePattern(t *testing.T) {
 		t.Fatalf("locks after unlock = %+v", locks)
 	}
 }
+
+func checksumHistoryRows(t *testing.T, root string, limit int) []OverrideRow {
+	t.Helper()
+	store, err := OpenRead(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	rows, err := store.History(t.Context(), configChecksumKey, limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+func TestVerifyIntegritySeedsMissingChecksum(t *testing.T) {
+	root := t.TempDir()
+	writer := openWriter(t, root)
+	value := "2500"
+	insertRawRow(t, root, testGuardrailKey, &value)
+	digest := sha256.Sum256([]byte(testGuardrailKey + "||" + value))
+	want := hex.EncodeToString(digest[:])
+	assertSeededIntegrity(t, writer, want)
+	assertChecksumHistory(t, root, want)
+	assertSecondIntegrity(t, writer, root, want)
+	tamperedValue := "3000"
+	insertRawRow(t, root, testGuardrailKey, &tamperedValue)
+	assertTamperedIntegrity(t, writer, want)
+}
+
+func assertSeededIntegrity(t *testing.T, writer *Writer, want string) {
+	t.Helper()
+	result, err := writer.VerifyIntegrity(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.OK || result.Stored == nil || *result.Stored != want || result.Computed != want {
+		t.Fatalf("seeded integrity = %+v, want %q", result, want)
+	}
+}
+
+func assertChecksumHistory(t *testing.T, root, want string) {
+	t.Helper()
+	rows := checksumHistoryRows(t, root, 10)
+	if len(rows) != 1 || rows[0].Source != configSourceIntegrity || rows[0].SwapClass != configSwapHot ||
+		rows[0].Value == nil || *rows[0].Value != want {
+		t.Fatalf("checksum rows = %+v, want one seeded row", rows)
+	}
+}
+
+func assertSecondIntegrity(t *testing.T, writer *Writer, root, want string) {
+	t.Helper()
+	again, err := writer.VerifyIntegrity(t.Context())
+	if err != nil || !again.OK || again.Stored == nil || *again.Stored != want {
+		t.Fatalf("second integrity = %+v, %v", again, err)
+	}
+	if rows := checksumHistoryRows(t, root, 10); len(rows) != 1 {
+		t.Fatalf("second verification added checksum rows: %+v", rows)
+	}
+}
+
+func assertTamperedIntegrity(t *testing.T, writer *Writer, want string) {
+	t.Helper()
+	mismatch, err := writer.VerifyIntegrity(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mismatch.OK || mismatch.Stored == nil || *mismatch.Stored != want || mismatch.Computed == want {
+		t.Fatalf("tampered integrity = %+v, want mismatch against %q", mismatch, want)
+	}
+}
+
+func TestVerifyIntegrityRefusesMissingChecksumOnRead(t *testing.T) {
+	root := t.TempDir()
+	writer := openWriter(t, root)
+	value := "2500"
+	insertRawRow(t, root, testGuardrailKey, &value)
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256([]byte(testGuardrailKey + "||" + value))
+	want := hex.EncodeToString(digest[:])
+	result := verifyIntegrity(t, root)
+	if result.OK || result.Stored != nil || result.Computed != want {
+		t.Fatalf("read integrity = %+v, want missing baseline with computed %q", result, want)
+	}
+	if rows := checksumHistoryRows(t, root, 10); len(rows) != 0 {
+		t.Fatalf("read verification wrote checksum rows: %+v", rows)
+	}
+}

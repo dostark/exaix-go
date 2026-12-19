@@ -26,6 +26,7 @@ const (
 	configIntegrityMismatch    = "config.integrity_mismatch"
 	configIntegrityTarget      = "_checksum"
 	configIntegrityJournalFail = "config.integrity.journal_failed"
+	configIntegrityVerifyFail  = "config.integrity.verify_failed"
 	configIntegrityReason      = "journal_append_failed"
 	configLogReasonField       = "reason"
 )
@@ -90,7 +91,7 @@ func openReloadablePlanningConfig(
 }
 
 // readConfigOverrides returns the effective config.db overrides, or none when the store is absent.
-// An unsafe config.db path is ignored here; the daemon validates its runtime directory separately.
+// Unset rows are skipped, and only a missing store is treated as no overrides.
 func readConfigOverrides(ctx context.Context, root string) ([]l1.ConfigOverride, error) {
 	store, err := configstore.OpenRead(ctx, root)
 	if err != nil {
@@ -106,38 +107,22 @@ func readConfigOverrides(ctx context.Context, root string) ([]l1.ConfigOverride,
 	}
 	overrides := make([]l1.ConfigOverride, 0, len(rows))
 	for _, row := range rows {
+		if row.Value == nil {
+			continue
+		}
 		overrides = append(overrides, l1.ConfigOverride{Key: row.Key, Value: row.Value})
 	}
 	return overrides, nil
 }
 
 func configStoreAbsent(err error) bool {
-	switch configstore.KindOf(err) {
-	case configstore.NotFound, configstore.Symlink, configstore.NotRegular:
-		return true
-	default:
-		return false
-	}
+	return configstore.KindOf(err) == configstore.NotFound
 }
 
-// verifyAndJournalConfigIntegrity journals the kept integrity result for the effective overrides.
+// verifyAndJournalConfigIntegrity seeds the checksum baseline and journals the integrity result.
 func verifyAndJournalConfigIntegrity(ctx context.Context, root string, journal daemon.Journal, logger *slog.Logger) {
-	if journal == nil {
-		return
-	}
-	store, err := configstore.OpenRead(ctx, root)
-	if err != nil {
-		if !configStoreAbsent(err) && logger != nil {
-			logger.Warn("config.integrity.verify_failed", configLogReasonField, string(configstore.KindOf(err)))
-		}
-		return
-	}
-	defer func() { _ = store.Close() }()
-	result, err := store.VerifyIntegrity(ctx)
-	if err != nil {
-		if logger != nil {
-			logger.Warn("config.integrity.verify_failed", configLogReasonField, string(configstore.KindOf(err)))
-		}
+	result, ok := verifyAndSeedConfigIntegrity(ctx, root, logger)
+	if !ok || journal == nil {
 		return
 	}
 	action := configIntegrityVerified
@@ -156,6 +141,35 @@ func verifyAndJournalConfigIntegrity(ctx context.Context, root string, journal d
 	if journalErr := appendIntegrityJournal(ctx, journal, action, payload); journalErr != nil && logger != nil {
 		logger.Error(configIntegrityJournalFail, configLogReasonField, configIntegrityReason)
 	}
+}
+
+func verifyAndSeedConfigIntegrity(
+	ctx context.Context, root string, logger *slog.Logger,
+) (configstore.IntegrityResult, bool) {
+	reader, err := configstore.OpenRead(ctx, root)
+	if err != nil {
+		if !configStoreAbsent(err) && logger != nil {
+			logger.Warn(configIntegrityVerifyFail, configLogReasonField, string(configstore.KindOf(err)))
+		}
+		return configstore.IntegrityResult{}, false
+	}
+	_ = reader.Close()
+	writer, err := configstore.OpenWrite(ctx, root)
+	if err != nil {
+		if !configStoreAbsent(err) && logger != nil {
+			logger.Warn(configIntegrityVerifyFail, configLogReasonField, string(configstore.KindOf(err)))
+		}
+		return configstore.IntegrityResult{}, false
+	}
+	defer func() { _ = writer.Close() }()
+	result, err := writer.VerifyIntegrity(ctx)
+	if err != nil {
+		if logger != nil {
+			logger.Warn(configIntegrityVerifyFail, configLogReasonField, string(configstore.KindOf(err)))
+		}
+		return configstore.IntegrityResult{}, false
+	}
+	return result, true
 }
 
 func appendIntegrityJournal(

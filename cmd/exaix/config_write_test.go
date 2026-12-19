@@ -680,3 +680,56 @@ func assertConcurrentGeneration(t *testing.T, explicit, root, key, winner string
 		t.Fatalf("effective generation = %s, want %s", startup.Generation, wantGeneration)
 	}
 }
+
+func TestBuiltBinaryUnsetIsAppliedByDaemon(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the daemon runtime is Linux only")
+	}
+	binary := buildBinary(t)
+	root := t.TempDir()
+	configPath := filepath.Join(root, "exa.toml")
+	writeConfigText(t, configPath, "[system]\nroot = \".\"\n[ai]\nprovider = \"mock\"\n"+
+		"[ai.mock]\nstrategy = \"pattern\"\n[quality_gate]\nenabled = false\n"+
+		"[planning]\ntools_enabled = false\n")
+	started := runExactl(t, binary, "daemon", "start", "--config", configPath, "-o", "json")
+	if started.code != wantOK {
+		t.Fatalf("daemon start = %+v", started)
+	}
+	t.Cleanup(func() { stopAdminDaemon(binary, configPath) })
+	tomlGeneration := adminFileDigest(t, configPath)
+	expectConfigResult(t, runConfigAt(t, binary, root, configPath,
+		"set", "planning.tools_enabled", "true"), result{})
+	expectConfigResult(t, runConfigAt(t, binary, root, configPath, "get", "planning.tools_enabled"),
+		result{stdout: "true\n"})
+	expectConfigResult(t, runConfigAt(t, binary, root, configPath,
+		"unset", "planning.tools_enabled"), result{})
+	expectConfigResult(t, runConfigAt(t, binary, root, configPath, "get", "planning.tools_enabled"),
+		result{stdout: "false\n"})
+	reloaded := runExactl(t, binary, "config", "reload", "--config", configPath, "-o", "json")
+	if reloaded.code != wantOK {
+		t.Fatalf("config reload = %+v", reloaded)
+	}
+	var output configReloadOutput
+	if err := json.Unmarshal([]byte(reloaded.stdout), &output); err != nil {
+		t.Fatal(err)
+	}
+	if output.Generation != tomlGeneration {
+		t.Fatalf("reload generation = %s, want TOML-only generation %s", output.Generation, tomlGeneration)
+	}
+	if got := adminStatusGeneration(t, binary, configPath); got != tomlGeneration {
+		t.Fatalf("daemon generation = %s, want %s", got, tomlGeneration)
+	}
+	if stopped := runExactl(t, binary, "daemon", "stop", "--config", configPath); stopped.code != wantOK {
+		t.Fatalf("daemon stop = %+v", stopped)
+	}
+	restarted := runExactl(t, binary, "daemon", "start", "--config", configPath, "-o", "json")
+	if restarted.code != wantOK {
+		t.Fatalf("daemon restart = %+v", restarted)
+	}
+	if got := adminStatusGeneration(t, binary, configPath); got != tomlGeneration {
+		t.Fatalf("restarted daemon generation = %s, want %s", got, tomlGeneration)
+	}
+	if stopped := runExactl(t, binary, "daemon", "stop", "--config", configPath); stopped.code != wantOK {
+		t.Fatalf("restarted daemon stop = %+v", stopped)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -43,6 +44,60 @@ func (s *Store) VerifyIntegrity(ctx context.Context) (IntegrityResult, error) {
 		stored := *latest.Value
 		result.Stored = &stored
 		result.OK = stored == computed
+		return result, nil
+	}
+	if hasEffectiveOverrides(rows) {
+		result.OK = false
+	}
+	return result, nil
+}
+
+func hasEffectiveOverrides(rows []OverrideRow) bool {
+	for _, row := range rows {
+		if row.Value != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// VerifyIntegrity seeds a missing checksum baseline and compares the stored checksum in one transaction.
+func (w *Writer) VerifyIntegrity(ctx context.Context) (IntegrityResult, error) {
+	tx, err := w.db.BeginTx(ctx, nil)
+	if err != nil {
+		return IntegrityResult{}, classify(ctx, err, OpenFailed)
+	}
+	defer func() { _ = tx.Rollback() }()
+	computed, err := checksumTx(ctx, tx)
+	if err != nil {
+		return IntegrityResult{}, classify(ctx, err, InvalidRow)
+	}
+	var unset bool
+	var value []byte
+	err = tx.QueryRowContext(ctx,
+		"SELECT value IS NULL, CAST(value AS BLOB) FROM main.config_overrides "+
+			"WHERE key = ? ORDER BY id DESC LIMIT 1", configChecksumKey,
+	).Scan(&unset, &value)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && unset) {
+		if insertErr := insertChecksumValueTx(ctx, tx, computed); insertErr != nil {
+			return IntegrityResult{}, classify(ctx, insertErr, OpenFailed)
+		}
+		if commitErr := tx.Commit(); commitErr != nil {
+			return IntegrityResult{}, classify(ctx, commitErr, OpenFailed)
+		}
+		stored := computed
+		return IntegrityResult{OK: true, Stored: &stored, Computed: computed}, nil
+	}
+	if err != nil {
+		return IntegrityResult{}, classify(ctx, err, OpenFailed)
+	}
+	if !utf8.Valid(value) {
+		return IntegrityResult{}, &Error{Kind: InvalidRow}
+	}
+	stored := string(value)
+	result := IntegrityResult{OK: stored == computed, Stored: &stored, Computed: computed}
+	if commitErr := tx.Commit(); commitErr != nil {
+		return IntegrityResult{}, classify(ctx, commitErr, OpenFailed)
 	}
 	return result, nil
 }
@@ -96,7 +151,11 @@ func persistChecksumTx(ctx context.Context, tx *sql.Tx) error {
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx,
+	return insertChecksumValueTx(ctx, tx, checksum)
+}
+
+func insertChecksumValueTx(ctx context.Context, tx *sql.Tx, checksum string) error {
+	_, err := tx.ExecContext(ctx,
 		"INSERT INTO main.config_overrides (key, value, source, swap_class) VALUES (?, ?, ?, ?)",
 		configChecksumKey, checksum, configSourceIntegrity, configSwapHot)
 	return err
