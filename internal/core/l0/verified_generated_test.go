@@ -1,12 +1,17 @@
 package l0
 
 import (
+	"slices"
 	"testing"
 
 	_dafny "github.com/dafny-lang/DafnyRuntimeGo/v4/dafny"
 
+	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
 	"github.com/dostark/exaix-go/internal/verified/decision/DecisionImpl"
 	"github.com/dostark/exaix-go/internal/verified/decision/DecisionModel"
+	"github.com/dostark/exaix-go/internal/verified/lifecycle/LifecycleImpl"
+	"github.com/dostark/exaix-go/internal/verified/lifecycle/LifecycleModel"
 	"github.com/dostark/exaix-go/internal/verified/reachability/ReachabilityImpl"
 	"github.com/dostark/exaix-go/internal/verified/reachability/ReachabilityModel"
 )
@@ -527,5 +532,190 @@ func testGeneratedGrantTransitionPredicate(t *testing.T) {
 	}
 	if DecisionModel.Companion_Default___.IsLegalGrantMove(pending, consumed) {
 		t.Fatal("pending to consumed accepted")
+	}
+}
+
+func generatedLifecycleState(state leaf.RunState) LifecycleModel.RunState {
+	switch state {
+	case leaf.RunStateQueued:
+		return LifecycleModel.Companion_RunState_.Create_Queued_()
+	case leaf.RunStatePlanning:
+		return LifecycleModel.Companion_RunState_.Create_Planning_()
+	case leaf.RunStateAwaitingPlanApproval:
+		return LifecycleModel.Companion_RunState_.Create_AwaitingPlanApproval_()
+	case leaf.RunStateExecuting:
+		return LifecycleModel.Companion_RunState_.Create_Executing_()
+	case leaf.RunStateVerifying:
+		return LifecycleModel.Companion_RunState_.Create_Verifying_()
+	case leaf.RunStateAwaitingIntegrationApproval:
+		return LifecycleModel.Companion_RunState_.Create_AwaitingIntegrationApproval_()
+	case leaf.RunStateIntegrating:
+		return LifecycleModel.Companion_RunState_.Create_Integrating_()
+	case leaf.RunStateIntegrated:
+		return LifecycleModel.Companion_RunState_.Create_Integrated_()
+	case leaf.RunStateParked:
+		return LifecycleModel.Companion_RunState_.Create_Parked_()
+	case leaf.RunStateEscalated:
+		return LifecycleModel.Companion_RunState_.Create_Escalated_()
+	case leaf.RunStateFailed:
+		return LifecycleModel.Companion_RunState_.Create_Failed_()
+	case leaf.RunStateCancelled:
+		return LifecycleModel.Companion_RunState_.Create_Cancelled_()
+	case leaf.RunStateCompleted:
+		return LifecycleModel.Companion_RunState_.Create_Completed_()
+	}
+	return LifecycleModel.RunState{}
+}
+
+func generatedLifecycleStateChanged(runID string, optState LifecycleModel.OptState) LifecycleModel.Event {
+	return LifecycleModel.Companion_Event_.Create_StateChanged_(generatedText(runID), optState)
+}
+
+func generatedLifecyclePresent(runID string, state leaf.RunState) LifecycleModel.Event {
+	return generatedLifecycleStateChanged(runID,
+		LifecycleModel.Companion_OptState_.Create_Present_(generatedLifecycleState(state)))
+}
+
+func generatedLifecycleAbsent(runID string) LifecycleModel.Event {
+	return generatedLifecycleStateChanged(runID, LifecycleModel.Companion_OptState_.Create_Absent_())
+}
+
+func generatedLifecycleFold(events []LifecycleModel.Event) LifecycleModel.FoldResult {
+	values := make([]any, len(events))
+	for i, event := range events {
+		values[i] = event
+	}
+	return LifecycleImpl.Companion_Default___.FoldRun(generatedText("run-1"), _dafny.SeqOf(values...))
+}
+
+func TestGeneratedLifecycleTraces(t *testing.T) {
+	t.Parallel()
+	t.Run("allowed trace reaches integrated", testGeneratedLifecycleAllowedTrace)
+	t.Run("unrelated and other-run events ignored", testGeneratedLifecycleIgnoredEvents)
+	t.Run("target absent state rejected", testGeneratedLifecycleAbsentState)
+	t.Run("illegal move rejected", testGeneratedLifecycleIllegalMove)
+	t.Run("terminal states absorbed", testGeneratedLifecycleTerminalAbsorption)
+	t.Run("repeat fold matches", testGeneratedLifecycleRepeatFold)
+	t.Run("check transition matches schema table", testGeneratedLifecycleTransitionTable)
+}
+
+func testGeneratedLifecycleAllowedTrace(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	events := make([]LifecycleModel.Event, 0, 7)
+	for _, state := range []leaf.RunState{
+		leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval, leaf.RunStateExecuting,
+		leaf.RunStateVerifying, leaf.RunStateAwaitingIntegrationApproval, leaf.RunStateIntegrating,
+		leaf.RunStateIntegrated,
+	} {
+		events = append(events, generatedLifecyclePresent("run-1", state))
+	}
+	res := generatedLifecycleFold(events)
+	if !res.Is_FoldOk() || !res.Dtor_state().Is_Integrated() {
+		t.Fatalf("allowed trace result = %v", res)
+	}
+}
+
+func testGeneratedLifecycleIgnoredEvents(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	res := generatedLifecycleFold([]LifecycleModel.Event{
+		LifecycleModel.Companion_Event_.Create_Unrelated_(),
+		generatedLifecyclePresent("run-2", leaf.RunStatePlanning),
+		generatedLifecycleAbsent("run-2"),
+	})
+	if !res.Is_FoldOk() || !res.Dtor_state().Is_Queued() {
+		t.Fatalf("ignored events result = %v", res)
+	}
+}
+
+func testGeneratedLifecycleAbsentState(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	res := generatedLifecycleFold([]LifecycleModel.Event{generatedLifecycleAbsent("run-1")})
+	if !res.Is_FoldInvalidState() || res.Dtor_runId().VerbatimString(false) != "run-1" {
+		t.Fatalf("absent state result = %v", res)
+	}
+}
+
+func testGeneratedLifecycleIllegalMove(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	res := generatedLifecycleFold([]LifecycleModel.Event{
+		generatedLifecyclePresent("run-1", leaf.RunStatePlanning),
+		generatedLifecyclePresent("run-1", leaf.RunStateExecuting),
+	})
+	if !res.Is_FoldIllegalMove() || !res.Dtor_from().Is_Planning() || !res.Dtor_to().Is_Executing() {
+		t.Fatalf("illegal move result = %v", res)
+	}
+}
+
+func testGeneratedLifecycleTerminalAbsorption(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	paths := map[leaf.RunState][]leaf.RunState{
+		leaf.RunStateIntegrated: {
+			leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval, leaf.RunStateExecuting,
+			leaf.RunStateVerifying, leaf.RunStateAwaitingIntegrationApproval, leaf.RunStateIntegrating,
+			leaf.RunStateIntegrated,
+		},
+		leaf.RunStateEscalated: {leaf.RunStatePlanning, leaf.RunStateParked, leaf.RunStateEscalated},
+		leaf.RunStateFailed:    {leaf.RunStatePlanning, leaf.RunStateFailed},
+		leaf.RunStateCancelled: {leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval, leaf.RunStateCancelled},
+		leaf.RunStateCompleted: {leaf.RunStatePlanning, leaf.RunStateCompleted},
+	}
+	for terminal, path := range paths {
+		events := make([]LifecycleModel.Event, 0, len(path)+1)
+		for _, state := range path {
+			events = append(events, generatedLifecyclePresent("run-1", state))
+		}
+		events = append(events, generatedLifecyclePresent("run-1", leaf.RunStateExecuting))
+		res := generatedLifecycleFold(events)
+		if !res.Is_FoldIllegalMove() || !res.Dtor_from().Equals(generatedLifecycleState(terminal)) ||
+			!res.Dtor_to().Is_Executing() {
+			t.Fatalf("%s absorption result = %v", terminal, res)
+		}
+	}
+}
+
+func testGeneratedLifecycleRepeatFold(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	events := []LifecycleModel.Event{
+		generatedLifecyclePresent("run-1", leaf.RunStatePlanning),
+		generatedLifecyclePresent("run-1", leaf.RunStateCompleted),
+	}
+	first := generatedLifecycleFold(events)
+	second := generatedLifecycleFold(events)
+	if !first.Is_FoldOk() || !first.Dtor_state().Is_Completed() || !first.Equals(second) {
+		t.Fatalf("repeat fold = %v and %v", first, second)
+	}
+}
+
+func testGeneratedLifecycleTransitionTable(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	legalCount := 0
+	for _, from := range leaf.RunStates() {
+		for _, to := range leaf.RunStates() {
+			result := LifecycleImpl.Companion_Default___.CheckTransition(
+				generatedLifecycleState(from), generatedLifecycleState(to),
+			)
+			legal := slices.Contains(schemas.RunStateTransitions(), schemas.RunTransition{From: from, To: to})
+			if result.Is_TransitionLegal() != legal {
+				t.Fatalf("%s -> %s legal = %v, want %v", from, to, result.Is_TransitionLegal(), legal)
+			}
+			if legal {
+				legalCount++
+				continue
+			}
+			if !result.Is_TransitionIllegal() || !result.Dtor_from().Equals(generatedLifecycleState(from)) ||
+				!result.Dtor_to().Equals(generatedLifecycleState(to)) {
+				t.Fatalf("illegal transition result for %s -> %s = %v", from, to, result)
+			}
+		}
+	}
+	if legalCount != len(schemas.RunStateTransitions()) {
+		t.Fatalf("legal transition count = %d, want %d", legalCount, len(schemas.RunStateTransitions()))
 	}
 }
