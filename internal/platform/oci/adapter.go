@@ -99,8 +99,10 @@ func (a *Adapter) hostEnvCopy() []l1.ProcessEnvironment {
 }
 
 // DefaultTrustedDirs returns the fixed system directories searched for OCI binaries.
+// Ubuntu 26.04 symlinks uutils coreutils helpers such as chown from /usr/bin into
+// /usr/lib/cargo/bin/coreutils, so that provider directory is trusted as a target root.
 func DefaultTrustedDirs() []string {
-	return []string{"/usr/bin", "/usr/local/bin", "/bin", "/run/current-system/sw/bin"}
+	return []string{"/usr/bin", "/usr/local/bin", "/bin", "/run/current-system/sw/bin", "/usr/lib/cargo/bin/coreutils"}
 }
 
 func isTrustedHelperName(name string) bool {
