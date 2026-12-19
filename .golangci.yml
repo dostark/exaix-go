@@ -487,6 +487,8 @@ linters:
           - goconst
           - mnd
           - gocognit
+          - gocyclo
+          - nestif
           - forcetypeassert
       - path: ^internal/verified/
         linters:
