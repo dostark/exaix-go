@@ -593,9 +593,11 @@ func TestGeneratedLifecycleTraces(t *testing.T) {
 	t.Run("allowed trace reaches integrated", testGeneratedLifecycleAllowedTrace)
 	t.Run("unrelated and other-run events ignored", testGeneratedLifecycleIgnoredEvents)
 	t.Run("target absent state rejected", testGeneratedLifecycleAbsentState)
+	t.Run("absent state after legal prefix rejected", testGeneratedLifecycleAbsentAfterPrefix)
 	t.Run("illegal move rejected", testGeneratedLifecycleIllegalMove)
 	t.Run("terminal states absorbed", testGeneratedLifecycleTerminalAbsorption)
 	t.Run("repeat fold matches", testGeneratedLifecycleRepeatFold)
+	t.Run("fold run matches all legal moves", testGeneratedLifecycleLegalMoveFold)
 	t.Run("check transition matches schema table", testGeneratedLifecycleTransitionTable)
 }
 
@@ -635,6 +637,19 @@ func testGeneratedLifecycleAbsentState(t *testing.T) {
 	res := generatedLifecycleFold([]LifecycleModel.Event{generatedLifecycleAbsent("run-1")})
 	if !res.Is_FoldInvalidState() || res.Dtor_runId().VerbatimString(false) != "run-1" {
 		t.Fatalf("absent state result = %v", res)
+	}
+}
+
+func testGeneratedLifecycleAbsentAfterPrefix(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	res := generatedLifecycleFold([]LifecycleModel.Event{
+		generatedLifecyclePresent("run-1", leaf.RunStatePlanning),
+		generatedLifecyclePresent("run-1", leaf.RunStateAwaitingPlanApproval),
+		generatedLifecycleAbsent("run-1"),
+	})
+	if !res.Is_FoldInvalidState() || res.Dtor_runId().VerbatimString(false) != "run-1" {
+		t.Fatalf("absent after legal prefix result = %v", res)
 	}
 }
 
@@ -689,6 +704,25 @@ func testGeneratedLifecycleRepeatFold(t *testing.T) {
 	second := generatedLifecycleFold(events)
 	if !first.Is_FoldOk() || !first.Dtor_state().Is_Completed() || !first.Equals(second) {
 		t.Fatalf("repeat fold = %v and %v", first, second)
+	}
+}
+
+func testGeneratedLifecycleLegalMoveFold(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	for _, move := range schemas.RunStateTransitions() {
+		path, ok := legalPathTo(move.From)
+		if !ok {
+			t.Fatalf("%s is not reachable from queued", move.From)
+		}
+		events := make([]LifecycleModel.Event, 0, len(path)+1)
+		for _, state := range append(path, move.To) {
+			events = append(events, generatedLifecyclePresent("run-1", state))
+		}
+		res := generatedLifecycleFold(events)
+		if !res.Is_FoldOk() || !res.Dtor_state().Equals(generatedLifecycleState(move.To)) {
+			t.Fatalf("%s -> %s fold result = %v", move.From, move.To, res)
+		}
 	}
 }
 

@@ -33,6 +33,7 @@ func TestRunStateRefusesInvalidUTF8(t *testing.T) {
 func TestRunStateRefusesUnknownState(t *testing.T) {
 	t.Parallel()
 	t.Run("missing target state", testRunStateMissingState)
+	t.Run("missing target state after legal prefix", testRunStateMissingStateAfterPrefix)
 	t.Run("unknown event state", testRunStateUnknownEventState)
 	t.Run("unknown target and error order", testRunStateUnknownTargetOrder)
 	t.Run("other-run missing and unknown states ignored", testRunStateUnknownOtherRun)
@@ -49,6 +50,20 @@ func testRunStateMissingState(t *testing.T) {
 	wantMissing := fmt.Sprintf("%s: run state event of run %q has no state", ErrInvalidFactoryEventInput, testRunID)
 	if !errors.Is(err, ErrInvalidFactoryEventInput) || err.Error() != wantMissing {
 		t.Fatalf("missing state error = %v, want %q", err, wantMissing)
+	}
+}
+
+func testRunStateMissingStateAfterPrefix(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	missing := schemas.FactoryEvent{
+		Version: 1, Type: schemas.FactoryEventRunStateChanged, RecordID: string(testRunID),
+		ContentDigest: testDigest,
+	}
+	_, err := FoldRunState(testRunID, append(eventsFor(testRunID, leaf.RunStatePlanning), missing))
+	wantMissing := fmt.Sprintf("%s: run state event of run %q has no state", ErrInvalidFactoryEventInput, testRunID)
+	if !errors.Is(err, ErrInvalidFactoryEventInput) || err.Error() != wantMissing {
+		t.Fatalf("missing state after legal prefix error = %v, want %q", err, wantMissing)
 	}
 }
 
