@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/broker"
@@ -58,6 +59,9 @@ const (
 	planningMemoryToolQueryNeeded = "memory query is required"
 	planningMemoryDefaultLimit    = 5
 	planningMemoryMaxLimit        = 20
+	planningMemorySnippetTokens   = 64
+	planningMemorySnippetBytes    = 1024
+	planningMemorySnippetEllipsis = "..."
 	planningParamQuery            = "query"
 	planningParamLimit            = "limit"
 	planningToolResultMismatch    = "planning_tool_results_mismatch"
@@ -493,18 +497,22 @@ func (s *planningToolSession) executeMemoryTool(ctx context.Context, call l0.Pro
 	if err != nil {
 		return memoryToolError(call.ID, planningMemoryToolUnavailable)
 	}
-	results := make([]memoryToolHit, 0, len(hits))
+	results := make([]memoryToolHit, 0, min(len(hits), query.Limit))
 	for _, hit := range hits {
 		if hit.Trust == schemas.MemoryTrustRunDerived {
 			continue
+		}
+		if len(results) >= query.Limit {
+			break
 		}
 		tags := hit.Tags
 		if tags == nil {
 			tags = []string{}
 		}
 		results = append(results, memoryToolHit{
-			ID: hit.ID, Kind: hit.Kind, Portal: hit.Portal, Title: hit.Title, Snippet: hit.Snippet,
-			Tags: tags, Trust: hit.Trust, Provenance: hit.Provenance, Score: hit.Score,
+			ID: hit.ID, Kind: hit.Kind, Portal: hit.Portal, Title: hit.Title,
+			Snippet: boundPlanningMemorySnippet(hit.Snippet),
+			Tags:    tags, Trust: hit.Trust, Provenance: hit.Provenance, Score: hit.Score,
 		})
 	}
 	data, err := json.Marshal(memoryToolResult{
@@ -514,6 +522,22 @@ func (s *planningToolSession) executeMemoryTool(ctx context.Context, call l0.Pro
 		return memoryToolError(call.ID, planningMemoryToolUnavailable)
 	}
 	return l0.ToolCallResult{ID: call.ID, Success: true, Data: data}
+}
+
+func boundPlanningMemorySnippet(text string) string {
+	fields := strings.Fields(text)
+	if len(fields) > planningMemorySnippetTokens {
+		text = strings.Join(fields[:planningMemorySnippetTokens], " ") + planningMemorySnippetEllipsis
+	}
+	if len(text) <= planningMemorySnippetBytes {
+		return text
+	}
+	limit := max(planningMemorySnippetBytes-len(planningMemorySnippetEllipsis), 0)
+	truncated := text[:limit]
+	for truncated != "" && !utf8.ValidString(truncated) {
+		truncated = truncated[:len(truncated)-1]
+	}
+	return truncated + planningMemorySnippetEllipsis
 }
 
 func memoryToolError(id, message string) l0.ToolCallResult {
