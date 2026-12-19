@@ -142,7 +142,8 @@ func openMemoryStore(
 		memoryRoot = filepath.Join(root, filepath.FromSlash(memoryRoot))
 	}
 	dbPath := filepath.Join(root, ".exa", "memory.db")
-	return memorystore.Open(ctx, memoryRoot, dbPath)
+	runsDir := filepath.Join(workspacePath(root, startup.Config.Paths.Runtime), "runs")
+	return memorystore.OpenWithRuns(ctx, memoryRoot, dbPath, runsDir)
 }
 
 func memoryFailureCategory(ctx context.Context, err error) string {

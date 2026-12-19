@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -211,6 +212,7 @@ func scanTextHit(rows *sql.Rows) (schemas.MemoryHit, error) {
 		&record.source, &record.createdAt, &record.expiresAt, &record.score); err != nil {
 		return schemas.MemoryHit{}, err
 	}
+	record.snippet = boundSnippet(record.snippet)
 	return buildHit(record), nil
 }
 
@@ -251,7 +253,7 @@ func scanTagHit(rows *sql.Rows) (schemas.MemoryHit, error) {
 		&record.source, &record.createdAt, &record.expiresAt); err != nil {
 		return schemas.MemoryHit{}, err
 	}
-	record.snippet = truncateTokens(body, snippetMaxTokens)
+	record.snippet = boundedTagSnippet(body)
 	return buildHit(record), nil
 }
 
@@ -275,10 +277,22 @@ func splitTags(tags string) []string {
 	return strings.Split(tags, tagSeparator)
 }
 
-func truncateTokens(text string, maxTokens int) string {
+func boundedTagSnippet(text string) string {
 	fields := strings.Fields(text)
-	if len(fields) <= maxTokens {
+	if len(fields) > snippetMaxTokens {
+		text = strings.Join(fields[:snippetMaxTokens], " ") + " " + snippetEllipsis
+	}
+	return boundSnippet(text)
+}
+
+func boundSnippet(text string) string {
+	if len(text) <= snippetMaxBytes {
 		return text
 	}
-	return strings.Join(fields[:maxTokens], " ") + " ..."
+	limit := max(snippetMaxBytes-len(snippetEllipsis), 0)
+	truncated := text[:limit]
+	for truncated != "" && !utf8.ValidString(truncated) {
+		truncated = truncated[:len(truncated)-1]
+	}
+	return truncated + snippetEllipsis
 }

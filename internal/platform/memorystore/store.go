@@ -4,11 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/platform/sqlitefile"
@@ -25,6 +28,8 @@ const (
 	bm25BodyWeight       = 1.0
 	bm25TagsWeight       = 3.0
 	snippetMaxTokens     = 64
+	snippetMaxBytes      = 1024
+	snippetEllipsis      = "..."
 	runDerivedExpiryDays = 90
 
 	tagSeparator       = "\x1f"
@@ -36,7 +41,7 @@ const (
 )
 
 const (
-	createEntriesSQL = `CREATE TABLE IF NOT EXISTS memory_entries (
+	entriesTableBody = `memory_entries (
 		rowid INTEGER PRIMARY KEY,
 		id TEXT NOT NULL UNIQUE,
 		kind TEXT NOT NULL,
@@ -55,10 +60,14 @@ const (
 		deleted_at TEXT NOT NULL,
 		delete_reason TEXT NOT NULL
 	)`
-	createFTSSQL = `CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
+	ftsTableBody = `memory_fts USING fts5(
 		title, body, tags,
 		tokenize = 'porter unicode61 remove_diacritics 2 tokenchars ''_'''
 	)`
+	createEntriesSQL      = `CREATE TABLE IF NOT EXISTS ` + entriesTableBody
+	pinnedEntriesDDL      = `CREATE TABLE ` + entriesTableBody
+	createFTSSQL          = `CREATE VIRTUAL TABLE IF NOT EXISTS ` + ftsTableBody
+	pinnedFTSDDL          = `CREATE VIRTUAL TABLE ` + ftsTableBody
 	enableSecureDeleteSQL = `INSERT INTO memory_fts(memory_fts, rank) VALUES('secure-delete', 1)`
 )
 
@@ -72,6 +81,11 @@ type Store struct {
 
 // Open admits the Memory tree and opens or creates the derived index database.
 func Open(ctx context.Context, memoryRoot, dbPath string) (*Store, error) {
+	return OpenWithRuns(ctx, memoryRoot, dbPath, "")
+}
+
+// OpenWithRuns admits the Memory tree and uses runsDir as the planning run directory.
+func OpenWithRuns(ctx context.Context, memoryRoot, dbPath, runsDir string) (*Store, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -94,14 +108,15 @@ func Open(ctx context.Context, memoryRoot, dbPath string) (*Store, error) {
 		_ = closeRoot(root)
 		return nil, err
 	}
-	if err = ensureSchema(ctx, db); err != nil {
+	if err = prepareSchema(ctx, db); err != nil {
 		_ = db.Close()
 		_ = closeRoot(root)
 		return nil, err
 	}
-	store := &Store{
-		db: db, root: root, runsDir: filepath.Join(filepath.Dir(absolute), planningRunsDir), now: time.Now,
+	if strings.TrimSpace(runsDir) == "" {
+		runsDir = filepath.Join(filepath.Dir(absolute), planningRunsDir)
 	}
+	store := &Store{db: db, root: root, runsDir: runsDir, now: time.Now}
 	if err = store.reconcileDeleted(ctx); err != nil {
 		_ = store.Close()
 		return nil, err
@@ -142,6 +157,31 @@ func writeDSN(absolute string) string {
 	return sqlitefile.FileURI(absolute, query)
 }
 
+func prepareSchema(ctx context.Context, db *sql.DB) error {
+	present, err := schemaPresent(ctx, db)
+	if err != nil {
+		return err
+	}
+	if !present {
+		if schemaErr := ensureSchema(ctx, db); schemaErr != nil {
+			return schemaErr
+		}
+	}
+	if admitErr := admitSchema(ctx, db); admitErr != nil {
+		return admitErr
+	}
+	_, err = db.ExecContext(ctx, enableSecureDeleteSQL)
+	return err
+}
+
+func schemaPresent(ctx context.Context, db *sql.DB) (bool, error) {
+	var count int
+	err := db.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM main.sqlite_schema WHERE type = 'table' "+
+			"AND name IN ('memory_entries', 'memory_fts')").Scan(&count)
+	return count > 0, err
+}
+
 func ensureSchema(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -153,8 +193,96 @@ func ensureSchema(ctx context.Context, db *sql.DB) error {
 			return err
 		}
 	}
-	if _, err = tx.ExecContext(ctx, enableSecureDeleteSQL); err != nil {
+	return tx.Commit()
+}
+
+func admitSchema(ctx context.Context, db *sql.DB) error {
+	var encoding string
+	if err := db.QueryRowContext(ctx, "PRAGMA main.encoding").Scan(&encoding); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if encoding != "UTF-8" {
+		return fmt.Errorf("%w: encoding", ErrSchemaRefused)
+	}
+	for _, table := range []struct{ name, ddl string }{
+		{name: "memory_entries", ddl: pinnedEntriesDDL},
+		{name: "memory_fts", ddl: pinnedFTSDDL},
+	} {
+		if err := admitMemoryTable(ctx, db, table.name, table.ddl); err != nil {
+			return err
+		}
+	}
+	if err := refuseMemoryTriggers(ctx, db); err != nil {
+		return err
+	}
+	return admitMemoryIndexes(ctx, db)
+}
+
+func admitMemoryTable(ctx context.Context, db *sql.DB, name, ddl string) error {
+	const query = `SELECT type, sql FROM main.sqlite_schema
+		WHERE name = ? COLLATE NOCASE AND type IN ('table', 'view')`
+	var kind string
+	var definition sql.NullString
+	err := db.QueryRowContext(ctx, query, name).Scan(&kind, &definition)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("%w: missing %s", ErrSchemaRefused, name)
+	}
+	if err != nil {
+		return err
+	}
+	if kind != "table" || !definition.Valid ||
+		!slices.Equal(sqlitefile.Tokens(definition.String), sqlitefile.Tokens(ddl)) {
+		return fmt.Errorf("%w: %s", ErrSchemaRefused, name)
+	}
+	return nil
+}
+
+func refuseMemoryTriggers(ctx context.Context, db *sql.DB) error {
+	rows, err := db.QueryContext(ctx,
+		`SELECT name FROM main.sqlite_schema WHERE type = 'trigger' AND (
+			tbl_name = 'memory_entries' OR tbl_name = 'memory_fts' OR tbl_name LIKE 'memory_fts_%'
+		)`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	if rows.Next() {
+		return fmt.Errorf("%w: trigger", ErrSchemaRefused)
+	}
+	return rows.Err()
+}
+
+func admitMemoryIndexes(ctx context.Context, db *sql.DB) error {
+	tables := []struct {
+		name    string
+		allowed []string
+	}{
+		{name: "memory_entries", allowed: []string{"sqlite_autoindex_memory_entries_1"}},
+		{name: "memory_fts"},
+	}
+	for _, table := range tables {
+		rows, err := db.QueryContext(ctx, "PRAGMA main.index_list('"+table.name+"')")
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var sequence, partial int
+			var name, origin string
+			var unique bool
+			if scanErr := rows.Scan(&sequence, &name, &unique, &origin, &partial); scanErr != nil {
+				_ = rows.Close()
+				return scanErr
+			}
+			if !slices.Contains(table.allowed, name) {
+				_ = rows.Close()
+				return fmt.Errorf("%w: index %s", ErrSchemaRefused, name)
+			}
+		}
+		rowsErr := rows.Err()
+		_ = rows.Close()
+		if rowsErr != nil {
+			return rowsErr
+		}
+	}
+	return nil
 }

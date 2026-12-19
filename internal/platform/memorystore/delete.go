@@ -1,6 +1,7 @@
 package memorystore
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"database/sql"
@@ -66,10 +67,14 @@ func (s *Store) Delete(ctx context.Context, id, reason string) error {
 	target[rawDeleteReasonKey] = reason
 	target[rawDescriptionKey] = ""
 	target[rawReferencesKey] = []any{}
-	updated, err := json.MarshalIndent(document, "", "  ")
-	if err != nil {
-		return err
+	var buffer bytes.Buffer
+	encoder := json.NewEncoder(&buffer)
+	encoder.SetEscapeHTML(false)
+	encoder.SetIndent("", "  ")
+	if encodeErr := encoder.Encode(document); encodeErr != nil {
+		return encodeErr
 	}
+	updated := bytes.TrimSuffix(buffer.Bytes(), []byte("\n"))
 	if _, err = schemas.DecodeGlobalMemory(updated, schemas.DefaultLimits()); err != nil {
 		return err
 	}
@@ -81,7 +86,9 @@ func (s *Store) Delete(ctx context.Context, id, reason string) error {
 
 func decodeRawGlobal(data []byte) (map[string]any, error) {
 	var document map[string]any
-	if err := json.Unmarshal(data, &document); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(&document); err != nil {
 		return nil, err
 	}
 	if _, ok := document[rawLearningsKey].([]any); !ok {
@@ -140,12 +147,15 @@ func (s *Store) reconcileDeleted(ctx context.Context) error {
 		return nil
 	}
 	data, err := readOptionalFile(s.root, globalLearningsPath)
-	if err != nil || data == nil {
+	if err != nil {
+		return err
+	}
+	if data == nil {
 		return nil
 	}
 	document, err := decodeRawGlobal(data)
 	if err != nil {
-		return nil
+		return err
 	}
 	tombstones := rawTombstones(document)
 	if len(tombstones) == 0 {
@@ -231,11 +241,15 @@ func writeRootFile(root *os.Root, rel string, data []byte) error {
 		_ = root.Remove(temp)
 		return err
 	}
-	if dirHandle, openErr := root.Open(dir); openErr == nil {
-		_ = dirHandle.Sync()
-		_ = dirHandle.Close()
+	dirHandle, err := root.Open(dir)
+	if err != nil {
+		return err
 	}
-	return nil
+	if err = dirHandle.Sync(); err != nil {
+		_ = dirHandle.Close()
+		return err
+	}
+	return dirHandle.Close()
 }
 
 func randomSuffix() (string, error) {

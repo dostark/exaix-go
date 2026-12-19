@@ -1,6 +1,8 @@
 package memorystore
 
 import (
+	"bytes"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
@@ -643,5 +645,244 @@ func TestSearchMemoryFiltersRunDerived(t *testing.T) {
 	}
 	if len(hits) != 2 || !ids[liveID] || !ids[noRunID] || ids[staleID] || ids[runDerivedID] {
 		t.Fatalf("planning hits = %+v, want live and no-run only", hits)
+	}
+}
+
+func TestReconcileDeletedRejectsUnsafeTree(t *testing.T) {
+	t.Run("symlink", func(t *testing.T) {
+		assertReconcileRejects(t, setupSymlinkLearnings, ErrPathRefused)
+	})
+	t.Run("oversized", func(t *testing.T) {
+		assertReconcileRejects(t, setupOversizedLearnings, ErrFileTooLarge)
+	})
+	t.Run("malformed", func(t *testing.T) {
+		assertReconcileRejects(t, setupMalformedLearnings, nil)
+	})
+}
+
+func assertReconcileRejects(t *testing.T, setup func(*testing.T, string), want error) {
+	t.Helper()
+	root := t.TempDir()
+	setup(t, root)
+	_, err := Open(t.Context(), root, filepath.Join(t.TempDir(), "memory.db"))
+	if want != nil {
+		if !errors.Is(err, want) {
+			t.Fatalf("open error = %v, want %v", err, want)
+		}
+		return
+	}
+	if err == nil {
+		t.Fatal("malformed learnings open succeeded")
+	}
+}
+
+func ensureGlobalDir(t *testing.T, root string) string {
+	t.Helper()
+	global := filepath.Join(root, "Global")
+	if err := os.MkdirAll(global, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	return global
+}
+
+func setupSymlinkLearnings(t *testing.T, root string) {
+	t.Helper()
+	global := ensureGlobalDir(t, root)
+	outside := filepath.Join(t.TempDir(), "learnings.json")
+	if err := os.WriteFile(outside, []byte(`{"learnings":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(global, "learnings.json")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func setupOversizedLearnings(t *testing.T, root string) {
+	t.Helper()
+	global := ensureGlobalDir(t, root)
+	data := bytes.Repeat([]byte(" "), maxMemoryFileBytes+1)
+	if err := os.WriteFile(filepath.Join(global, "learnings.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func setupMalformedLearnings(t *testing.T, root string) {
+	t.Helper()
+	global := ensureGlobalDir(t, root)
+	if err := os.WriteFile(filepath.Join(global, "learnings.json"), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTagSearchSnippetIsBounded(t *testing.T) {
+	root := t.TempDir()
+	body := strings.Repeat("a", maxMemoryFileBytes-1024)
+	dir := filepath.Join(root, "Projects", "demo")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	content := "## Huge tag\n\n" + body + "\n\n**Tags:** huge\n"
+	if err := os.WriteFile(filepath.Join(dir, "patterns.md"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := openStoreRoot(t, root)
+	if _, err := store.RebuildIndex(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	hits := searchFixture(t, store, l0.MemoryQuery{Tags: []string{"huge"}, Limit: 10})
+	if len(hits) != 1 || hits[0].Title != "Huge tag" {
+		t.Fatalf("tag hits = %+v, want one huge pattern", hits)
+	}
+	if len(hits[0].Snippet) > snippetMaxBytes {
+		t.Fatalf("tag snippet bytes = %d, want <= %d", len(hits[0].Snippet), snippetMaxBytes)
+	}
+	if len(hits[0].Snippet) >= len(body) {
+		t.Fatalf("tag snippet returned the full body: %d bytes", len(hits[0].Snippet))
+	}
+}
+
+func TestSearchMemoryUsesConfiguredRuntimePath(t *testing.T) {
+	const liveID = "00000000-0000-4000-8000-000000000091"
+	base := t.TempDir()
+	root := filepath.Join(base, "Memory")
+	learning := learningDocument(liveID, "Runtime quasar", "quasar body", nil)
+	learning["trust"] = "operator-verified"
+	learning["run_id"] = "live-run"
+	learning["created_at"] = "2030-01-01T00:00:00.000Z"
+	writeGlobalLearnings(t, root, []map[string]any{learning})
+	runtimeDir := filepath.Join(base, "custom-runtime")
+	if err := os.MkdirAll(filepath.Join(runtimeDir, "runs", "live-run"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(base, ".exa", "memory.db")
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenWithRuns(t.Context(), root, dbPath, filepath.Join(runtimeDir, "runs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	if _, err = store.RebuildIndex(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	hits, err := store.SearchMemory(t.Context(), l0.MemoryQuery{Text: "quasar", Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 1 || hits[0].ID != liveID {
+		t.Fatalf("planning hits = %+v, want cited run hit", hits)
+	}
+}
+
+func TestMemoryStoreRefusesForeignSchema(t *testing.T) {
+	t.Run("table", func(t *testing.T) {
+		root := t.TempDir()
+		dbPath := filepath.Join(t.TempDir(), "memory.db")
+		db, err := sql.Open(driverName, dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = db.ExecContext(t.Context(), "CREATE TABLE memory_entries (id TEXT)"); err != nil {
+			_ = db.Close()
+			t.Fatal(err)
+		}
+		_ = db.Close()
+		_, err = Open(t.Context(), root, dbPath)
+		if !errors.Is(err, ErrSchemaRefused) {
+			t.Fatalf("foreign table error = %v, want schema refused", err)
+		}
+	})
+	t.Run("trigger", func(t *testing.T) {
+		root := t.TempDir()
+		dbPath := filepath.Join(t.TempDir(), "memory.db")
+		store, err := Open(t.Context(), root, dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = store.Close()
+		db, err := sql.Open(driverName, dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = db.ExecContext(t.Context(),
+			"CREATE TRIGGER memory_entries_trigger AFTER INSERT ON memory_entries BEGIN SELECT 1; END"); err != nil {
+			_ = db.Close()
+			t.Fatal(err)
+		}
+		_ = db.Close()
+		_, err = Open(t.Context(), root, dbPath)
+		if !errors.Is(err, ErrSchemaRefused) {
+			t.Fatalf("foreign trigger error = %v, want schema refused", err)
+		}
+	})
+}
+
+func TestMemoryStoreSecureDeleteConfigured(t *testing.T) {
+	store := openFixtureStore(t)
+	var secureDelete int
+	if err := store.db.QueryRowContext(t.Context(), "PRAGMA secure_delete").Scan(&secureDelete); err != nil {
+		t.Fatal(err)
+	}
+	if secureDelete != 1 {
+		t.Fatalf("PRAGMA secure_delete = %d, want 1", secureDelete)
+	}
+	var ftsSecureDelete string
+	if err := store.db.QueryRowContext(t.Context(),
+		"SELECT v FROM memory_fts_config WHERE k = 'secure-delete'").Scan(&ftsSecureDelete); err != nil {
+		t.Fatal(err)
+	}
+	if ftsSecureDelete != "1" {
+		t.Fatalf("FTS5 secure-delete = %q, want 1", ftsSecureDelete)
+	}
+}
+
+func TestMemoryDeletePreservesUnrelatedLearningValues(t *testing.T) {
+	const targetID = "00000000-0000-4000-8000-0000000000a1"
+	const otherID = "00000000-0000-4000-8000-0000000000a2"
+	root := t.TempDir()
+	global := filepath.Join(root, "Global")
+	if err := os.MkdirAll(global, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	raw := `{"version":"1.0.0","updated_at":"2030-01-01T00:00:00.000Z","learnings":[` +
+		`{"id":"` + targetID + `","created_at":"2030-01-01T00:00:00.000Z","source":"user",` +
+		`"scope":"global","title":"Target","description":"delete me","category":"pattern",` +
+		`"tags":[],"confidence":"high","status":"approved","quality_score":0.5},` +
+		`{"id":"` + otherID + `","created_at":"2030-01-01T00:00:00.000Z","source":"user",` +
+		`"scope":"global","title":"Other","description":"Keep <tag> & value","category":"pattern",` +
+		`"tags":["a"],"confidence":"high","status":"approved","quality_score":0.123456789012345678}],` +
+		`"patterns":[],"anti_patterns":[],"statistics":{"total_learnings":2,"by_category":{"pattern":2},` +
+		`"by_project":{},"last_activity":"2030-01-01T00:00:00.000Z"}}`
+	path := filepath.Join(global, "learnings.json")
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := openStoreRoot(t, root)
+	if _, err := store.RebuildIndex(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Delete(t.Context(), targetID, "operator_requested"); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(updated), "Keep <tag> & value") {
+		t.Fatalf("unrelated description changed: %s", updated)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(updated))
+	decoder.UseNumber()
+	var document map[string]any
+	if err = decoder.Decode(&document); err != nil {
+		t.Fatal(err)
+	}
+	other := findRawLearning(document, otherID)
+	if other == nil {
+		t.Fatal("unrelated learning missing")
+	}
+	if value, ok := other["quality_score"].(json.Number); !ok || value.String() != "0.123456789012345678" {
+		t.Fatalf("unrelated quality_score = %#v, want exact 0.123456789012345678", other["quality_score"])
 	}
 }

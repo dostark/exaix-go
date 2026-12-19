@@ -18,6 +18,8 @@ var (
 	ErrPathRefused = errors.New("memory path refused")
 	// ErrFileTooLarge reports a Memory file or directory that exceeds its read bound.
 	ErrFileTooLarge = errors.New("memory file too large")
+	// ErrSchemaRefused reports an incompatible derived memory database schema.
+	ErrSchemaRefused = errors.New("memory schema refused")
 )
 
 const (
