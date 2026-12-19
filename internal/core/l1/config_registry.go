@@ -323,22 +323,6 @@ func (r *ConfigRegistry) Resolve(key string, sources ConfigSources) (ConfigValue
 	return def.Value, nil
 }
 
-// RegisterGuardrailScreenTimeout registers the restart-only guardrail timeout.
-// The pinned setting has no TOML field and no environment key.
-func RegisterGuardrailScreenTimeout(registry *ConfigRegistry) error {
-	return registry.Register(ConfigDefinition{
-		Key:         GuardrailScreenTimeoutKey,
-		Description: "Maximum time in milliseconds to wait for guardrail policy evaluation",
-		Value:       NumberValue(GuardrailScreenTimeoutDefault),
-		Min:         GuardrailScreenTimeoutMin,
-		Max:         GuardrailScreenTimeoutMax,
-		HasBounds:   true,
-		Integer:     true,
-		Swap:        SwapRestart,
-		Sources:     SourceExplicitOverride,
-	})
-}
-
 // GuardrailSettings is the startup view of the guardrail guard.
 type GuardrailSettings struct {
 	ScreenTimeout time.Duration

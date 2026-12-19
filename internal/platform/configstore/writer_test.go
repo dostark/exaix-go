@@ -147,8 +147,10 @@ func TestSetRateLimitAndHardLimit(t *testing.T) {
 	root := t.TempDir()
 	writer := openWriter(t, root)
 	var logs bytes.Buffer
-	writer.SetLogger(slog.New(slog.NewJSONHandler(&logs, nil)))
-	writer.SetLimits(WriterLimits{HardLimit: 8, WarnThreshold: 2, DebounceMax: 2})
+	writer.logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	writer.hardLimit = 8
+	writer.warnThreshold = 2
+	writer.debounceMax = 2
 	for index := range 2 {
 		if _, err := setNumber(t, writer, "2500", WriteOptions{}); err != nil {
 			t.Fatalf("write %d: %v", index, err)
@@ -161,7 +163,9 @@ func TestSetRateLimitAndHardLimit(t *testing.T) {
 	if !strings.Contains(logs.String(), "config.override.threshold") {
 		t.Fatalf("warn threshold log missing: %s", logs.String())
 	}
-	writer.SetLimits(WriterLimits{HardLimit: 5, WarnThreshold: 100, DebounceMax: 100})
+	writer.hardLimit = 5
+	writer.warnThreshold = 100
+	writer.debounceMax = 100
 	mustSetNumber(t, writer, "2500", WriteOptions{})
 	_, err = setNumber(t, writer, "2500", WriteOptions{})
 	if KindOf(err) != RateLimited {
@@ -810,4 +814,104 @@ func TestSetArrayOverridePreservesCommaItem(t *testing.T) {
 	if len(resolved.Items) != 2 || resolved.Items[0] != "alpha,beta" || resolved.Items[1] != "gamma" {
 		t.Fatalf("resolved array items = %+v", resolved.Items)
 	}
+}
+
+func TestWriterLimitsUsePackageFields(t *testing.T) {
+	root := t.TempDir()
+	writer := openWriter(t, root)
+	var logs bytes.Buffer
+	writer.logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	writer.hardLimit = 4
+	writer.warnThreshold = 1
+	writer.debounceMax = 100
+	mustSetNumber(t, writer, "2500", WriteOptions{})
+	mustSetNumber(t, writer, "3000", WriteOptions{})
+	_, err := setNumber(t, writer, "3500", WriteOptions{})
+	if KindOf(err) != RateLimited {
+		t.Fatalf("hard limit error = %v, want rate_limited", err)
+	}
+	if !strings.Contains(logs.String(), "config.override.threshold") {
+		t.Fatalf("warn threshold log missing: %s", logs.String())
+	}
+}
+
+func insertRawKeyRow(t *testing.T, root string, key any, value string) {
+	t.Helper()
+	db, err := sql.Open(driverName, filepath.Join(root, runtimeDirectory, databaseFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err = db.ExecContext(t.Context(),
+		"INSERT INTO config_overrides (key, value, source, swap_class) VALUES (?, ?, 'cli', 'hot')",
+		key, value); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOverridesRejectsOversizedKey(t *testing.T) {
+	root := t.TempDir()
+	writer := openWriter(t, root)
+	insertRawKeyRow(t, root, strings.Repeat("k", MaxConfigResultBytes), "1")
+	store, err := OpenRead(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	_, err = store.Overrides(t.Context())
+	if KindOf(err) != ResultTooLarge {
+		t.Fatalf("oversized key error = %v, want result_too_large", err)
+	}
+	_ = writer.Close()
+}
+
+func TestOverridesRejectsInvalidKey(t *testing.T) {
+	cases := []struct {
+		name   string
+		insert func(*testing.T, string)
+	}{
+		{name: "non-text", insert: insertBlobKeyRow},
+		{name: "invalid utf8", insert: insertInvalidUTF8KeyRow},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assertOverridesInvalidKey(t, tc.insert)
+		})
+	}
+}
+
+func insertBlobKeyRow(t *testing.T, root string) {
+	t.Helper()
+	insertRawKeyRow(t, root, []byte("blob-key"), "1")
+}
+
+func insertInvalidUTF8KeyRow(t *testing.T, root string) {
+	t.Helper()
+	db, err := sql.Open(driverName, filepath.Join(root, runtimeDirectory, databaseFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err = db.ExecContext(t.Context(),
+		"INSERT INTO config_overrides (key, value, source, swap_class) "+
+			"VALUES (CAST(X'80FF' AS TEXT), '1', 'cli', 'hot')"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertOverridesInvalidKey(t *testing.T, insert func(*testing.T, string)) {
+	t.Helper()
+	root := t.TempDir()
+	writer := openWriter(t, root)
+	insert(t, root)
+	store, err := OpenRead(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	_, err = store.Overrides(t.Context())
+	if KindOf(err) != InvalidRow {
+		t.Fatalf("invalid key error = %v, want invalid_row", err)
+	}
+	_ = writer.Close()
 }

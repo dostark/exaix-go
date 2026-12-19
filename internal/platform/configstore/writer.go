@@ -54,13 +54,6 @@ type WriteOptions struct {
 	DryRun bool
 }
 
-// WriterLimits overrides the kept store limits. A zero field keeps the kept default.
-type WriterLimits struct {
-	HardLimit     int64
-	WarnThreshold int64
-	DebounceMax   int
-}
-
 // Writer owns the read-write connection of one configuration store.
 type Writer struct {
 	db                  *sql.DB
@@ -124,26 +117,6 @@ func OpenWrite(ctx context.Context, root string) (*Writer, error) {
 		db: db, logger: slog.Default(),
 		hardLimit: OverrideHardLimit, warnThreshold: OverrideWarnThreshold, debounceMax: CLIDebounceMaxWrites,
 	}, nil
-}
-
-// SetLogger replaces the writer logger.
-func (w *Writer) SetLogger(logger *slog.Logger) {
-	if logger != nil {
-		w.logger = logger
-	}
-}
-
-// SetLimits overrides the store limits for tests. A zero field keeps the kept default.
-func (w *Writer) SetLimits(limits WriterLimits) {
-	if limits.HardLimit > 0 {
-		w.hardLimit = limits.HardLimit
-	}
-	if limits.WarnThreshold > 0 {
-		w.warnThreshold = limits.WarnThreshold
-	}
-	if limits.DebounceMax > 0 {
-		w.debounceMax = limits.DebounceMax
-	}
 }
 
 // Close releases the writer connection pool.
