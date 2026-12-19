@@ -10,6 +10,8 @@ import (
 	"github.com/dostark/exaix-go/internal/schemas"
 	"github.com/dostark/exaix-go/internal/verified/decision/DecisionImpl"
 	"github.com/dostark/exaix-go/internal/verified/decision/DecisionModel"
+	"github.com/dostark/exaix-go/internal/verified/dispatch/DispatchImpl"
+	"github.com/dostark/exaix-go/internal/verified/dispatch/DispatchModel"
 	"github.com/dostark/exaix-go/internal/verified/lifecycle/LifecycleImpl"
 	"github.com/dostark/exaix-go/internal/verified/lifecycle/LifecycleModel"
 	"github.com/dostark/exaix-go/internal/verified/policy/PolicyImpl"
@@ -910,6 +912,225 @@ func TestGeneratedPolicyTraces(t *testing.T) {
 		second := PolicyImpl.Companion_Default___.Decide(input)
 		if !first.Equals(second) || !first.Is_ApprovalRequired() {
 			t.Fatalf("repeat results = %v and %v, want equal ApprovalRequired", first, second)
+		}
+	})
+}
+
+type generatedDispatchBudgetSpec struct {
+	runSpend, runCap       int64
+	repoSpend, repoCap     int64
+	dailySpend, dailyCap   int64
+	estimate               int64
+	runCapSet, repoCapSet  bool
+	dailyCapSet            bool
+	runSpendInvalid        bool
+	estimateInvalid        bool
+	runningSlots, maxSlots int64
+}
+
+func generatedDispatchAmount(invalid bool, value int64) DispatchModel.Amount {
+	if invalid {
+		return DispatchModel.Companion_Amount_.Create_Invalid_()
+	}
+	return DispatchModel.Companion_Amount_.Create_Valid_(_dafny.IntOfInt64(value))
+}
+
+func generatedDispatchCap(set bool, value int64) DispatchModel.OptionalCap {
+	if !set {
+		return DispatchModel.Companion_OptionalCap_.Create_NoCap_()
+	}
+	return DispatchModel.Companion_OptionalCap_.Create_Cap_(_dafny.IntOfInt64(value))
+}
+
+func generatedDispatchBudget(spec generatedDispatchBudgetSpec) DispatchModel.Budget {
+	return DispatchModel.Companion_Budget_.Create_Budget_(
+		generatedDispatchAmount(spec.runSpendInvalid, spec.runSpend),
+		generatedDispatchCap(spec.runCapSet, spec.runCap),
+		generatedDispatchAmount(false, spec.repoSpend),
+		generatedDispatchCap(spec.repoCapSet, spec.repoCap),
+		generatedDispatchAmount(false, spec.dailySpend),
+		generatedDispatchCap(spec.dailyCapSet, spec.dailyCap),
+		generatedDispatchAmount(spec.estimateInvalid, spec.estimate),
+		_dafny.IntOfInt64(spec.runningSlots),
+		_dafny.IntOfInt64(spec.maxSlots),
+	)
+}
+
+func generatedDispatchRun(
+	deliverable DispatchModel.Deliverable, parentSet, hasChildClass bool,
+) DispatchModel.Run {
+	return DispatchModel.Companion_Run_.Create_Run_(
+		generatedText("run-1"), generatedText("repo-1"), deliverable, parentSet, hasChildClass,
+	)
+}
+
+func generatedDispatchRequest(
+	run DispatchModel.Run, purpose DispatchModel.Purpose, policy DispatchModel.PolicyEval,
+	decision DispatchModel.DecisionRef, grant DispatchModel.GrantRef, budget DispatchModel.Budget,
+) DispatchModel.Request {
+	return DispatchModel.Companion_Request_.Create_Request_(run, purpose, policy, decision, grant, budget)
+}
+
+func requireGeneratedDispatchBudgetScope(
+	t *testing.T, got DispatchModel.DispatchStatus, scope string,
+) {
+	t.Helper()
+	if !got.Is_BlockedBudget() {
+		t.Fatalf("result = %v, want BlockedBudget(%s)", got, scope)
+	}
+	scopeValue := got.Dtor_scope()
+	matched := (scope == "run" && scopeValue.Is_RunScope()) ||
+		(scope == "repo" && scopeValue.Is_RepoScope()) ||
+		(scope == "daily" && scopeValue.Is_DailyScope())
+	if !matched {
+		t.Fatalf("result = %v, want BlockedBudget(%s)", got, scope)
+	}
+}
+
+func requireGeneratedDispatchOutcome(t *testing.T, got DispatchModel.DispatchStatus, want string) {
+	t.Helper()
+	switch want {
+	case "allowed":
+		if !got.Is_Allowed() {
+			t.Fatalf("result = %v, want Allowed", got)
+		}
+	case "queued":
+		if !got.Is_Queued() {
+			t.Fatalf("result = %v, want Queued", got)
+		}
+	case "blocked_policy":
+		if !got.Is_BlockedPolicy() {
+			t.Fatalf("result = %v, want BlockedPolicy", got)
+		}
+	case "blocked_grant":
+		if !got.Is_BlockedGrant() {
+			t.Fatalf("result = %v, want BlockedGrant", got)
+		}
+	case "blocked_budget_run":
+		requireGeneratedDispatchBudgetScope(t, got, "run")
+	case "blocked_budget_repo":
+		requireGeneratedDispatchBudgetScope(t, got, "repo")
+	case "blocked_budget_daily":
+		requireGeneratedDispatchBudgetScope(t, got, "daily")
+	default:
+		t.Fatalf("unknown expected outcome %q", want)
+	}
+}
+
+func TestGeneratedDispatchTraces(t *testing.T) {
+	t.Parallel()
+	codeChange := DispatchModel.Companion_Deliverable_.Create_CodeChange_()
+	otherDeliverable := DispatchModel.Companion_Deliverable_.Create_OtherDeliverable_()
+	invalidDeliverable := DispatchModel.Companion_Deliverable_.Create_InvalidDeliverable_()
+	approved := DispatchModel.Companion_PolicyEval_.Create_PApproved_()
+	denied := DispatchModel.Companion_PolicyEval_.Create_PDenied_()
+	approvalRequired := DispatchModel.Companion_PolicyEval_.Create_PApprovalRequired_()
+	implementer := DispatchModel.Companion_Purpose_.Create_Implementer_()
+	otherWork := DispatchModel.Companion_Purpose_.Create_OtherWork_()
+	noDecision := DispatchModel.Companion_DecisionRef_.Create_NoDecision_()
+	noGrant := DispatchModel.Companion_GrantRef_.Create_NoGrant_()
+	baseRun := generatedDispatchRun(codeChange, false, false)
+	childRun := generatedDispatchRun(codeChange, true, false)
+	baseSpec := generatedDispatchBudgetSpec{maxSlots: 1}
+	baseBudget := generatedDispatchBudget(baseSpec)
+	queuedSpec := baseSpec
+	queuedSpec.runningSlots = 1
+	runOverSpec := baseSpec
+	runOverSpec.runCapSet, runOverSpec.runCap, runOverSpec.runSpend, runOverSpec.estimate = true, 10, 9, 2
+	repoOverSpec := baseSpec
+	repoOverSpec.repoCapSet, repoOverSpec.repoCap, repoOverSpec.repoSpend, repoOverSpec.estimate = true, 10, 5, 6
+	dailyOverSpec := baseSpec
+	dailyOverSpec.dailyCapSet, dailyOverSpec.dailyCap, dailyOverSpec.dailySpend, dailyOverSpec.estimate = true, 5, 3, 3
+	negativeSpendSpec := baseSpec
+	negativeSpendSpec.runCapSet, negativeSpendSpec.runCap, negativeSpendSpec.runSpend = true, 100, -1
+	invalidEstimateSpec := baseSpec
+	invalidEstimateSpec.dailyCapSet, invalidEstimateSpec.dailyCap, invalidEstimateSpec.estimateInvalid = true, 10, true
+	allowedRequest := generatedDispatchRequest(
+		baseRun, implementer, approved, noDecision, noGrant, baseBudget,
+	)
+	decisionWrongRun := DispatchModel.Companion_DecisionRef_.Create_Decision_(
+		generatedText("run-2"), generatedText("repo-1"), false,
+	)
+	decisionWrongRepo := DispatchModel.Companion_DecisionRef_.Create_Decision_(
+		generatedText("run-1"), generatedText("repo-2"), true,
+	)
+	grantWrongRun := DispatchModel.Companion_GrantRef_.Create_Grant_(
+		generatedText("run-2"), generatedText("repo-1"),
+	)
+	grantWrongRepo := DispatchModel.Companion_GrantRef_.Create_Grant_(
+		generatedText("run-1"), generatedText("repo-2"),
+	)
+	cases := []struct {
+		name    string
+		input   DispatchModel.Request
+		outcome string
+	}{
+		{"allowed", allowedRequest, "allowed"},
+		{"queued at slot boundary", generatedDispatchRequest(
+			baseRun, implementer, approved, noDecision, noGrant, generatedDispatchBudget(queuedSpec),
+		), "queued"},
+		{"queued when max slots zero", generatedDispatchRequest(
+			baseRun, implementer, approved, noDecision, noGrant, generatedDispatchBudget(generatedDispatchBudgetSpec{}),
+		), "queued"},
+		{"blocked policy denied", generatedDispatchRequest(
+			baseRun, implementer, denied, noDecision, noGrant, baseBudget,
+		), "blocked_policy"},
+		{"blocked policy approval required", generatedDispatchRequest(
+			baseRun, implementer, approvalRequired, noDecision, noGrant, baseBudget,
+		), "blocked_policy"},
+		{"blocked policy work denied", generatedDispatchRequest(
+			generatedDispatchRun(otherDeliverable, false, false),
+			implementer, approved, noDecision, noGrant, baseBudget,
+		), "blocked_policy"},
+		{"blocked policy invalid deliverable", generatedDispatchRequest(
+			generatedDispatchRun(invalidDeliverable, false, false),
+			otherWork, approved, noDecision, noGrant, baseBudget,
+		), "blocked_policy"},
+		{"blocked grant root child", generatedDispatchRequest(
+			generatedDispatchRun(codeChange, false, true),
+			implementer, approved, noDecision, noGrant, baseBudget,
+		), "blocked_grant"},
+		{"blocked grant child decision wrong run", generatedDispatchRequest(
+			childRun, implementer, approved, decisionWrongRun, noGrant, baseBudget,
+		), "blocked_grant"},
+		{"blocked grant child decision wrong integration repo", generatedDispatchRequest(
+			childRun, implementer, approved, decisionWrongRepo, noGrant, baseBudget,
+		), "blocked_grant"},
+		{"blocked grant child grant wrong run", generatedDispatchRequest(
+			childRun, implementer, approved, noDecision, grantWrongRun, baseBudget,
+		), "blocked_grant"},
+		{"blocked grant child grant wrong repo", generatedDispatchRequest(
+			childRun, implementer, approved, noDecision, grantWrongRepo, baseBudget,
+		), "blocked_grant"},
+		{"blocked budget run scope", generatedDispatchRequest(
+			baseRun, implementer, approved, noDecision, noGrant, generatedDispatchBudget(runOverSpec),
+		), "blocked_budget_run"},
+		{"blocked budget repo scope", generatedDispatchRequest(
+			baseRun, implementer, approved, noDecision, noGrant, generatedDispatchBudget(repoOverSpec),
+		), "blocked_budget_repo"},
+		{"blocked budget daily scope", generatedDispatchRequest(
+			baseRun, implementer, approved, noDecision, noGrant, generatedDispatchBudget(dailyOverSpec),
+		), "blocked_budget_daily"},
+		{"blocked budget negative spend", generatedDispatchRequest(
+			baseRun, implementer, approved, noDecision, noGrant, generatedDispatchBudget(negativeSpendSpec),
+		), "blocked_budget_run"},
+		{"blocked budget invalid estimate", generatedDispatchRequest(
+			baseRun, implementer, approved, noDecision, noGrant, generatedDispatchBudget(invalidEstimateSpec),
+		), "blocked_budget_daily"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := DispatchImpl.Companion_Default___.Evaluate(tc.input)
+			requireGeneratedDispatchOutcome(t, got, tc.outcome)
+		})
+	}
+	t.Run("repeat determinism", func(t *testing.T) {
+		t.Parallel()
+		first := DispatchImpl.Companion_Default___.Evaluate(allowedRequest)
+		second := DispatchImpl.Companion_Default___.Evaluate(allowedRequest)
+		if !first.Equals(second) || !first.Is_Allowed() {
+			t.Fatalf("repeat results = %v and %v, want equal Allowed", first, second)
 		}
 	})
 }
