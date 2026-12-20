@@ -164,7 +164,8 @@ func parseOrderedHexEscape(rest string, digits int) (decoded string, consumed in
 		return "", 0, errMalformedPlanFrontmatter
 	}
 	value, err := strconv.ParseUint(rest[:digits], 16, 32)
-	if err != nil || value > uint64(utf8.MaxRune) {
+	if err != nil || value > uint64(utf8.MaxRune) ||
+		(value >= orderedYAMLSurrogateMin && value <= orderedYAMLSurrogateMax) {
 		return "", 0, errMalformedPlanFrontmatter
 	}
 	return string(rune(value)), digits + 1, nil
@@ -325,7 +326,7 @@ func parseOrderedTimestamp(raw string) (string, bool) {
 		return "", false
 	}
 	parts, ok := parseOrderedTimestampFields(match)
-	if !ok {
+	if !ok || !orderedYAMLTimestampFieldsValid(parts) {
 		return "", false
 	}
 	nanos, ok := parseOrderedTimestampNanos(match[7])
@@ -339,6 +340,41 @@ func parseOrderedTimestamp(raw string) (string, bool) {
 	parsed := time.Date(parts[0], time.Month(parts[1]), parts[2], parts[3], parts[4], parts[5],
 		nanos, time.FixedZone("", offset)).UTC()
 	return parsed.Format(planSecondsLayout), true
+}
+
+func orderedYAMLTimestampFieldsValid(parts [orderedYAMLTimestampFields]int) bool {
+	year, month, day, hour, minute, second := parts[0], parts[1], parts[2], parts[3], parts[4], parts[5]
+	if month < orderedYAMLJanuary || month > orderedYAMLDecember {
+		return false
+	}
+	if day < orderedYAMLMinDay || day > orderedYAMLMonthDays(year, month) {
+		return false
+	}
+	if hour > orderedYAMLMaxHour || minute > orderedYAMLMaxMinute || second > orderedYAMLMaxSecond {
+		return false
+	}
+	return true
+}
+
+func orderedYAMLMonthDays(year, month int) int {
+	switch month {
+	case orderedYAMLJanuary, orderedYAMLMarch, orderedYAMLMay, orderedYAMLJuly,
+		orderedYAMLAugust, orderedYAMLOctober, orderedYAMLDecember:
+		return orderedYAMLMaxDay
+	case orderedYAMLApril, orderedYAMLJune, orderedYAMLSeptember, orderedYAMLNovember:
+		return orderedYAMLMaxShortMonthDay
+	case orderedYAMLFebruaryMonth:
+		if orderedYAMLIsLeapYear(year) {
+			return orderedYAMLLeapFebruaryDay
+		}
+		return orderedYAMLCommonFebruaryDay
+	default:
+		return 0
+	}
+}
+
+func orderedYAMLIsLeapYear(year int) bool {
+	return year%4 == 0 && (year%100 != 0 || year%400 == 0)
 }
 
 func parseOrderedTimestampFields(match []string) ([orderedYAMLTimestampFields]int, bool) {
@@ -377,12 +413,15 @@ func parseOrderedTimestampOffset(zone string) (int, bool) {
 	if zone == "" || zone == "Z" {
 		return 0, true
 	}
+	if len(zone) != orderedYAMLZoneLength {
+		return 0, false
+	}
 	hours, err := strconv.Atoi(zone[1:3])
-	if err != nil {
+	if err != nil || hours > orderedYAMLMaxOffsetHour {
 		return 0, false
 	}
 	minutes, err := strconv.Atoi(zone[4:6])
-	if err != nil {
+	if err != nil || minutes > orderedYAMLMaxOffsetMinute {
 		return 0, false
 	}
 	offset := hours*int(time.Hour/time.Second) + minutes*int(time.Minute/time.Second)
@@ -559,7 +598,7 @@ func applyOrderedChomp(raw string, chomp byte) string {
 	case '+':
 		return raw
 	default:
-		if strings.Trim(raw, "\n") == "" {
+		if raw == "" {
 			return ""
 		}
 		return strings.TrimRight(raw, "\n") + "\n"

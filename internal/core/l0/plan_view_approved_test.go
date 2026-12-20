@@ -229,6 +229,35 @@ func testOrderedScalarCoercion(t *testing.T) {
 		{"timestamp tab before zone", "2026-01-02T03:04:05\tZ", "timestamp", "2026-01-02T03:04:05.000Z"},
 		{"timestamp lowercase z", "2026-01-02T03:04:05z", "string", "2026-01-02T03:04:05z"},
 		{"quoted timestamp", "'2026-01-02T03:04:05Z'", "string", "2026-01-02T03:04:05Z"},
+		{"quoted newline", "\"line1\\nline2\"", "string", "line1\nline2"},
+		{"quoted tab", "\"a\\tb\"", "string", "a\tb"},
+		{"quoted unicode escape", "\"\\u0041\\u00e9\"", "string", "Aé"},
+		{"quoted escaped quote", "\"say \\\"hi\\\"\"", "string", "say \"hi\""},
+		{"quoted escaped backslash", "\"a\\\\b\"", "string", "a\\b"},
+		{"quoted single doubled quote", "'it''s'", "string", "it's"},
+		{"timestamp month zero", "2026-00-10", "string", "2026-00-10"},
+		{"timestamp month thirteen", "2026-13-10", "string", "2026-13-10"},
+		{"timestamp day zero", "2026-01-00", "string", "2026-01-00"},
+		{"timestamp day thirty two", "2026-01-32", "string", "2026-01-32"},
+		{"timestamp february thirty", "2026-02-30", "string", "2026-02-30"},
+		{"timestamp non leap february", "2023-02-29", "string", "2023-02-29"},
+		{"timestamp century non leap february", "1900-02-29", "string", "1900-02-29"},
+		{"timestamp invalid month day", "9999-99-99", "string", "9999-99-99"},
+		{"timestamp hour twenty four", "2026-01-02T24:00:00Z", "string", "2026-01-02T24:00:00Z"},
+		{"timestamp minute sixty", "2026-01-02T03:60:00Z", "string", "2026-01-02T03:60:00Z"},
+		{"timestamp second sixty", "2026-01-02T03:04:60Z", "string", "2026-01-02T03:04:60Z"},
+		{"timestamp offset hour twenty four", "2026-01-02T03:04:05+24:00", "string", "2026-01-02T03:04:05+24:00"},
+		{"timestamp offset minute sixty", "2026-01-02T03:04:05+00:60", "string", "2026-01-02T03:04:05+00:60"},
+		{"timestamp offset ninety nine", "2026-01-02T03:04:05+99:99", "string", "2026-01-02T03:04:05+99:99"},
+		{
+			"timestamp negative offset hour twenty four",
+			"2026-01-02T03:04:05-24:00",
+			"string",
+			"2026-01-02T03:04:05-24:00",
+		},
+		{"timestamp leap day", "2024-02-29T03:04:05Z", "timestamp", "2024-02-29T03:04:05.000Z"},
+		{"timestamp century leap day", "2000-02-29", "timestamp", "2000-02-29T00:00:00.000Z"},
+		{"timestamp max offset", "2026-01-02T03:04:05+23:59", "timestamp", "2026-01-01T03:05:05.000Z"},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
@@ -248,7 +277,11 @@ func testOrderedBlockScalars(t *testing.T) {
 	}{
 		{"literal strip", "---\na: |-\n  x\n---\n", "x"},
 		{"literal clip", "---\na: |\n  x\n---\n", "x\n"},
-		{"literal keep", "---\na: |+\n  x\n\n\n---\n", "x\n\n"},
+		{"literal keep", "---\na: |+\n  x\n\n---\n", "x\n\n"},
+		{"literal keep two blank lines", "---\na: |+\n  x\n\n\n---\n", "x\n\n\n"},
+		{"literal keep one blank line", "---\na: |+\n\n---\n", "\n"},
+		{"literal clip only newline", "---\na: |\n\n---\n", "\n"},
+		{"literal keep two line breaks", "---\na: |+\n\n\n---\n", "\n\n"},
 		{"literal strip blank", "---\na: |-\n  x\n\n---\n", "x"},
 		{"folded clip", "---\na: >\n  one\n  two\n---\n", "one two\n"},
 		{"folded strip blank", "---\na: >-\n  one\n\n  two\n---\n", "one\ntwo"},
@@ -308,6 +341,19 @@ func TestParsePlanFrontmatterOrderedRejectsUnsupportedYAML(t *testing.T) {
 		{"duplicate nested key", "---\nnested:\n  a: 1\n  a: 2\n---\n"},
 		{"duplicate flow key", "---\nflow: {a: 1, a: 2}\n---\n"},
 		{"unclosed quote", "---\na: 'unclosed\n---\n"},
+		{"high surrogate escape", "---\na: \"\\uD800\"\n---\n"},
+		{"low surrogate escape", "---\na: \"\\uDC00\"\n---\n"},
+		{"long surrogate escape", "---\na: \"\\U0000DFFF\"\n---\n"},
+		{"out of range unicode escape", "---\na: \"\\U00110000\"\n---\n"},
+		{"truncated unicode escape", "---\na: \"\\u12\"\n---\n"},
+		{"unknown escape", "---\na: \"\\q\"\n---\n"},
+		{"malformed hex escape", "---\na: \"\\x1G\"\n---\n"},
+		{"raw NUL in plain value", "---\na: a\x00b\n---\n"},
+		{"raw ESC in quoted value", "---\na: \"a\x1bb\"\n---\n"},
+		{"raw DEL in key", "---\na\x7fb: value\n---\n"},
+		{"raw C1 NEL in flow value", "---\na: [one, two\u0085three]\n---\n"},
+		{"raw C1 APC in block scalar", "---\na: |\n  line\u009f\n---\n"},
+		{"raw control in comment", "---\na: 1 # comment\x1b\n---\n"},
 		{"bad indentation", "---\na:\n  b: 1\n c: 2\n---\n"},
 		{"explicit mapping pair", "---\na: b: c\n---\n"},
 		{"unclosed flow", "---\na: [1, 2\n---\n"},
@@ -506,6 +552,12 @@ func TestRenderApprovedPlanViewQuotingCases(t *testing.T) {
 		renderCase(t, lines, want)
 	})
 
+	t.Run("no html escaping", func(t *testing.T) {
+		t.Parallel()
+		line := `html_text: "\t<tag> a & > b"` + "\n" + `html_quote: "\t<tag> \"a & b\""`
+		renderCase(t, line, line)
+	})
+
 	t.Run("nested collections and empty values", func(t *testing.T) {
 		t.Parallel()
 		lines := strings.Join([]string{
@@ -642,6 +694,235 @@ func testRenderInvalidSubjectAndTimeRefuses(t *testing.T) {
 	if got, err := RenderApprovedPlanView(input, approvedTestSubject, time.Time{}); err == nil || got != nil {
 		t.Errorf("zero time: got output=%q err=%v, want refusal", got, err)
 	}
+}
+
+func TestPlanFrontmatterBlockScalarBoundaryRoundTrip(t *testing.T) {
+	t.Parallel()
+	t.Run("parse final keep at top-level map and sequence", func(t *testing.T) {
+		t.Parallel()
+		testBlockBoundaryParseFinalKeep(t)
+	})
+	t.Run("render final keep after approved keys", func(t *testing.T) {
+		t.Parallel()
+		testBlockBoundaryRenderFinalKeep(t)
+	})
+	t.Run("render block scalar contexts round-trip", func(t *testing.T) {
+		t.Parallel()
+		testBlockBoundaryRenderContexts(t)
+	})
+	t.Run("only line break block scalars", func(t *testing.T) {
+		t.Parallel()
+		testOnlyLineBreakBlockScalars(t)
+	})
+}
+
+func testBlockBoundaryParseFinalKeep(t *testing.T) {
+	t.Helper()
+	doc, body := parseOrderedTestDoc(t, "---\nkeep: |+\n  a\n\n---\nbody")
+	assertScalarField(t, doc, "keep", "string", "a\n\n")
+	if body != "body" {
+		t.Errorf("top-level body = %q, want %q", body, "body")
+	}
+	doc, body = parseOrderedTestDoc(t, "---\nouter:\n  keep: |+\n    a\n\n---\nbody")
+	assertBlockContextValue(t, doc, "nested map")
+	if body != "body" {
+		t.Errorf("nested body = %q, want %q", body, "body")
+	}
+	doc, body = parseOrderedTestDoc(t, "---\nitems:\n  - |+\n    a\n\n---\nbody")
+	assertBlockContextValue(t, doc, "sequence")
+	if body != "body" {
+		t.Errorf("sequence body = %q, want %q", body, "body")
+	}
+}
+
+func assertBlockContextValue(t *testing.T, doc PlanFrontmatterOrdered, context string) {
+	t.Helper()
+	want := scalarValue("string", "a\n\n")
+	switch context {
+	case "top-level":
+		assertScalarField(t, doc, "keep", "string", "a\n\n")
+	case "nested map":
+		outer := findOrderedField(t, doc.Fields, "outer")
+		if outer.Kind != "map" || len(outer.Fields) != 1 {
+			t.Fatalf("outer = kind %q fields %d, want one map field", outer.Kind, len(outer.Fields))
+		}
+		assertOrderedValue(t, "outer", outer.Fields[0].Value, want)
+	case "sequence":
+		items := findOrderedField(t, doc.Fields, "items")
+		if items.Kind != "sequence" || len(items.Items) != 1 {
+			t.Fatalf("items = kind %q items %d, want one sequence item", items.Kind, len(items.Items))
+		}
+		assertOrderedValue(t, "items", items.Items[0], want)
+	default:
+		t.Fatalf("unknown block context %q", context)
+	}
+}
+
+func testBlockBoundaryRenderFinalKeep(t *testing.T) {
+	t.Helper()
+	input := "---\nstatus: review\napproved_by: old\napproved_at: 2026-01-01T00:00:00.000Z\n" +
+		"keep: \"a\\n\\n\"\n---\nBODY"
+	want := "---\nstatus: approved\napproved_by: 'uid:1000'\n" +
+		"approved_at: 2026-12-20T10:30:45.123Z\nkeep: |+\n  a\n\n---\n\nBODY"
+	got, err := RenderApprovedPlanView([]byte(input), approvedTestSubject, approvedTestTime())
+	if err != nil {
+		t.Fatalf("RenderApprovedPlanView returned error: %v", err)
+	}
+	if string(got) != want {
+		t.Fatalf("rendered bytes\n got  %q\n want %q", got, want)
+	}
+	doc, _ := parseOrderedTestDoc(t, string(got))
+	assertScalarField(t, doc, "status", "string", "approved")
+	assertScalarField(t, doc, "approved_by", "string", approvedTestSubject)
+	assertScalarField(t, doc, "approved_at", "timestamp", "2026-12-20T10:30:45.123Z")
+	assertScalarField(t, doc, "keep", "string", "a\n\n")
+}
+
+func testBlockBoundaryRenderContexts(t *testing.T) {
+	t.Helper()
+	cases := []struct {
+		name    string
+		extra   string
+		context string
+	}{
+		{"top-level", "keep: \"a\\n\\n\"", "top-level"},
+		{"nested map", "outer:\n  keep: \"a\\n\\n\"", "nested map"},
+		{"sequence", "items:\n  - \"a\\n\\n\"", "sequence"},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			rendered := renderApprovedTestInput(t, test.extra)
+			if !strings.Contains(rendered, "\n\n---\n\nBODY") {
+				t.Errorf("rendered bytes do not preserve trailing keep blank line before delimiter:\n%q", rendered)
+			}
+			doc, _ := parseOrderedTestDoc(t, rendered)
+			assertBlockContextValue(t, doc, test.context)
+		})
+	}
+}
+
+func testOnlyLineBreakBlockScalars(t *testing.T) {
+	t.Helper()
+	cases := []struct {
+		name       string
+		value      string
+		wantHeader string
+		wantLines  string
+	}{
+		{"one line break", "\n", "|", "\n"},
+		{"two line breaks", "\n\n", "|+", "\n\n"},
+		{"three line breaks", "\n\n\n", "|+", "\n\n\n"},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			extra := "only_breaks: \"" + strings.ReplaceAll(test.value, "\n", `\n`) + "\""
+			got := renderApprovedTestInput(t, extra)
+			header := "only_breaks: " + test.wantHeader + "\n"
+			if !strings.Contains(got, header) {
+				t.Errorf("rendered bytes missing header %q:\n%q", header, got)
+			}
+			if test.wantHeader == "|" && strings.Contains(got, "only_breaks: |+") {
+				t.Errorf("rendered bytes use keep chomping for one-line-break string:\n%q", got)
+			}
+			wantYAML := header + strings.Repeat("\n", len(test.wantLines)) + "---\n\nBODY"
+			if !strings.HasSuffix(got, wantYAML) {
+				t.Errorf("rendered suffix\n got  %q\n want %q", got, wantYAML)
+			}
+			doc, _ := parseOrderedTestDoc(t, got)
+			assertScalarField(t, doc, "only_breaks", "string", test.value)
+		})
+	}
+}
+
+func TestPlanFrontmatterQuotesAndComments(t *testing.T) {
+	t.Parallel()
+	const markdown = `---
+plain_apostrophe: it's fine # trailing comment
+plain_double: say "hi" now # trailing comment
+plain_unbalanced: 5" pipe # trailing comment
+it's: apostrophe key # key comment
+say "hi": double quote key # key comment
+list:
+  - it's fine # item comment
+  - say "hi" now # item comment
+  - 'quoted # item'
+flow: [it's fine, "say \"hi\" # inside", 'x # y'] # flow comment
+flow_map: {it's: fine, "a # b": 'c # d'} # flow map comment
+---
+body`
+	doc, body := parseOrderedTestDoc(t, markdown)
+	assertScalarField(t, doc, "plain_apostrophe", "string", "it's fine")
+	assertScalarField(t, doc, "plain_double", "string", `say "hi" now`)
+	assertScalarField(t, doc, "plain_unbalanced", "string", `5" pipe`)
+	assertScalarField(t, doc, "it's", "string", "apostrophe key")
+	assertScalarField(t, doc, `say "hi"`, "string", "double quote key")
+	list := findOrderedField(t, doc.Fields, "list")
+	if list.Kind != "sequence" || len(list.Items) != 3 {
+		t.Fatalf("list = kind %q items %d, want three sequence items", list.Kind, len(list.Items))
+	}
+	assertOrderedValue(t, "list", list, seqValue(
+		scalarValue("string", "it's fine"),
+		scalarValue("string", `say "hi" now`),
+		scalarValue("string", "quoted # item"),
+	))
+	flow := findOrderedField(t, doc.Fields, "flow")
+	if flow.Kind != "sequence" || len(flow.Items) != 3 {
+		t.Fatalf("flow = kind %q items %d, want three sequence items", flow.Kind, len(flow.Items))
+	}
+	assertOrderedValue(t, "flow", flow, seqValue(
+		scalarValue("string", "it's fine"),
+		scalarValue("string", `say "hi" # inside`),
+		scalarValue("string", "x # y"),
+	))
+	flowMap := findOrderedField(t, doc.Fields, "flow_map")
+	assertOrderedValue(t, "flow_map", flowMap, mapValue(
+		field("it's", scalarValue("string", "fine")),
+		field("a # b", scalarValue("string", "c # d")),
+	))
+	if body != "body" {
+		t.Errorf("body = %q, want %q", body, "body")
+	}
+
+	t.Run("render round-trip", func(t *testing.T) {
+		t.Parallel()
+		extra := strings.Join([]string{
+			"plain_apostrophe: it's fine # trailing comment",
+			`plain_double: say "hi" now # trailing comment`,
+			`plain_unbalanced: 5" pipe # trailing comment`,
+			"it's: apostrophe key # key comment",
+			`say "hi": double quote key # key comment`,
+			"list:",
+			"  - it's fine # item comment",
+			`  - say "hi" now # item comment`,
+			"flow: [it's fine, \"say \\\"hi\\\" # inside\", 'x # y'] # flow comment",
+			"flow_map: {it's: fine, \"a # b\": 'c # d'} # flow map comment",
+		}, "\n")
+		rendered := renderApprovedTestInput(t, extra)
+		parsed, _ := parseOrderedTestDoc(t, rendered)
+		assertScalarField(t, parsed, "plain_apostrophe", "string", "it's fine")
+		assertScalarField(t, parsed, "plain_double", "string", `say "hi" now`)
+		assertScalarField(t, parsed, "plain_unbalanced", "string", `5" pipe`)
+		assertScalarField(t, parsed, "it's", "string", "apostrophe key")
+		assertScalarField(t, parsed, `say "hi"`, "string", "double quote key")
+		list := findOrderedField(t, parsed.Fields, "list")
+		assertOrderedValue(t, "list", list, seqValue(
+			scalarValue("string", "it's fine"),
+			scalarValue("string", `say "hi" now`),
+		))
+		flow := findOrderedField(t, parsed.Fields, "flow")
+		assertOrderedValue(t, "flow", flow, seqValue(
+			scalarValue("string", "it's fine"),
+			scalarValue("string", `say "hi" # inside`),
+			scalarValue("string", "x # y"),
+		))
+		flowMap := findOrderedField(t, parsed.Fields, "flow_map")
+		assertOrderedValue(t, "flow_map", flowMap, mapValue(
+			field("it's", scalarValue("string", "fine")),
+			field("a # b", scalarValue("string", "c # d")),
+		))
+	})
 }
 
 func TestApprovedArchiveNameSuffixes(t *testing.T) {

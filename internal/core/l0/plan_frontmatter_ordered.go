@@ -3,6 +3,7 @@ package l0
 import (
 	"errors"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/schemas"
@@ -31,17 +32,43 @@ const (
 	orderedYAMLBlockAllChars = " \t"
 
 	// Numeric bounds.
-	orderedYAMLBaseIndent      = 2
-	orderedYAMLJSFixedMin      = 1e-6
-	orderedYAMLJSFixedMax      = 1e21
-	orderedYAMLHex2Digits      = 2
-	orderedYAMLHex4Digits      = 4
-	orderedYAMLHex8Digits      = 8
-	orderedYAMLHexLetterBase   = 10
-	orderedYAMLTimestampFields = 6
-	orderedYAMLTimestampGroups = 10
-	orderedYAMLMillisDigits    = 3
-	orderedYAMLFractionPad     = 3
+	orderedYAMLBaseIndent           = 2
+	orderedYAMLJSFixedMin           = 1e-6
+	orderedYAMLJSFixedMax           = 1e21
+	orderedYAMLHex2Digits           = 2
+	orderedYAMLHex4Digits           = 4
+	orderedYAMLHex8Digits           = 8
+	orderedYAMLHexLetterBase        = 10
+	orderedYAMLTimestampFields      = 6
+	orderedYAMLTimestampGroups      = 10
+	orderedYAMLMillisDigits         = 3
+	orderedYAMLFractionPad          = 3
+	orderedYAMLJanuary              = 1
+	orderedYAMLFebruaryMonth        = 2
+	orderedYAMLMarch                = 3
+	orderedYAMLApril                = 4
+	orderedYAMLMay                  = 5
+	orderedYAMLJune                 = 6
+	orderedYAMLJuly                 = 7
+	orderedYAMLAugust               = 8
+	orderedYAMLSeptember            = 9
+	orderedYAMLOctober              = 10
+	orderedYAMLNovember             = 11
+	orderedYAMLDecember             = 12
+	orderedYAMLMinDay               = 1
+	orderedYAMLMaxDay               = 31
+	orderedYAMLMaxShortMonthDay     = 30
+	orderedYAMLLeapFebruaryDay      = 29
+	orderedYAMLCommonFebruaryDay    = 28
+	orderedYAMLMaxHour              = 23
+	orderedYAMLMaxMinute            = 59
+	orderedYAMLMaxSecond            = 59
+	orderedYAMLMaxOffsetHour        = 23
+	orderedYAMLMaxOffsetMinute      = 59
+	orderedYAMLZoneLength           = 6
+	orderedYAMLKeepChompMinNewlines = 2
+	orderedYAMLSurrogateMin         = 0xD800
+	orderedYAMLSurrogateMax         = 0xDFFF
 )
 
 var errMalformedPlanFrontmatter = errors.New("malformed plan frontmatter")
@@ -89,8 +116,8 @@ func ParsePlanFrontmatterOrdered(markdown []byte) (doc PlanFrontmatterOrdered, b
 	default:
 		return PlanFrontmatterOrdered{}, "", errMalformedPlanFrontmatter
 	}
-	yamlText := rest[:marker]
-	if strings.ContainsRune(yamlText, '\r') || !utf8.ValidString(yamlText) {
+	yamlText := rest[:marker+1]
+	if !orderedYAMLTextIsValid(yamlText) {
 		return PlanFrontmatterOrdered{}, "", errMalformedPlanFrontmatter
 	}
 	doc, parseErr := parseOrderedYAML(yamlText, limits)
@@ -155,6 +182,21 @@ func (p *orderedYAMLParser) hasRemainingLine() bool {
 	return err != nil || more
 }
 
+func orderedYAMLTextIsValid(text string) bool {
+	if !utf8.ValidString(text) {
+		return false
+	}
+	for _, r := range text {
+		if r == '\n' || r == '\t' {
+			continue
+		}
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
+
 func splitOrderedYAMLLines(yamlText string) []string {
 	if yamlText == "" {
 		return nil
@@ -191,31 +233,90 @@ func (p *orderedYAMLParser) peekLine() (line orderedYAMLLine, ok bool, err error
 	return orderedYAMLLine{}, false, nil
 }
 
+type orderedYAMLScanStep struct {
+	next      int
+	inPlain   bool
+	flowDelta int
+}
+
 func stripOrderedYAMLComment(text string) string {
+	inPlain := false
+	flowDepth := 0
 	for index := 0; index < len(text); {
-		switch text[index] {
-		case '\'':
-			next, closed := orderedSkipSingleQuote(text, index)
-			if !closed {
-				return text
-			}
-			index = next
-		case '"':
-			next, closed := orderedSkipDoubleQuote(text, index)
-			if !closed {
-				return text
-			}
-			index = next
-		case '#':
-			if index == 0 || text[index-1] == ' ' || text[index-1] == '\t' {
-				return text[:index]
-			}
-			index++
-		default:
-			index++
+		c := text[index]
+		if c == '#' && (index == 0 || text[index-1] == ' ' || text[index-1] == '\t') {
+			return text[:index]
 		}
+		if inPlain {
+			step := orderedYAMLPlainTokenStep(text, index, flowDepth)
+			inPlain = step.inPlain
+			flowDepth += step.flowDelta
+			index = step.next
+			continue
+		}
+		step, ok := orderedYAMLTokenStartStep(text, index)
+		if !ok {
+			return text
+		}
+		inPlain = step.inPlain
+		flowDepth += step.flowDelta
+		index = step.next
 	}
 	return text
+}
+
+func orderedYAMLPlainTokenStep(text string, index, flowDepth int) orderedYAMLScanStep {
+	c := text[index]
+	if flowDepth > 0 {
+		switch c {
+		case ',', ':', ']', '}', '[', '{':
+			delta := 0
+			switch c {
+			case ']', '}':
+				delta = -1
+			case '[', '{':
+				delta = 1
+			}
+			return orderedYAMLScanStep{next: index + 1, flowDelta: delta}
+		}
+		return orderedYAMLScanStep{next: index + 1, inPlain: true}
+	}
+	if c == ':' && (index+1 == len(text) || text[index+1] == ' ' || text[index+1] == '\t') {
+		return orderedYAMLScanStep{next: index + 1}
+	}
+	return orderedYAMLScanStep{next: index + 1, inPlain: true}
+}
+
+func orderedYAMLTokenStartStep(text string, index int) (orderedYAMLScanStep, bool) {
+	switch text[index] {
+	case ' ', '\t':
+		return orderedYAMLScanStep{next: index + 1}, true
+	case '\'':
+		next, closed := orderedSkipSingleQuote(text, index)
+		if !closed {
+			return orderedYAMLScanStep{}, false
+		}
+		return orderedYAMLScanStep{next: next}, true
+	case '"':
+		next, closed := orderedSkipDoubleQuote(text, index)
+		if !closed {
+			return orderedYAMLScanStep{}, false
+		}
+		return orderedYAMLScanStep{next: next}, true
+	case '[', '{':
+		return orderedYAMLScanStep{next: index + 1, flowDelta: 1}, true
+	case ']', '}':
+		return orderedYAMLScanStep{next: index + 1, flowDelta: -1}, true
+	case '-':
+		if index+1 == len(text) || text[index+1] == ' ' || text[index+1] == '\t' {
+			return orderedYAMLScanStep{next: index + 1}, true
+		}
+		return orderedYAMLScanStep{next: index + 1, inPlain: true}, true
+	case ',', ':':
+		return orderedYAMLScanStep{next: index + 1}, true
+	default:
+		return orderedYAMLScanStep{next: index + 1, inPlain: true}, true
+	}
 }
 
 func orderedSkipSingleQuote(text string, start int) (next int, closed bool) {
@@ -496,27 +597,20 @@ func splitOrderedMappingEntry(content string) (orderedMappingSplit, error) {
 }
 
 func findOrderedMappingSeparator(content string) (int, error) {
-	for index := 0; index < len(content); {
-		switch content[index] {
-		case '\'':
-			next, closed := orderedSkipSingleQuote(content, index)
-			if !closed {
-				return -1, errMalformedPlanFrontmatter
-			}
-			index = next
-		case '"':
-			next, closed := orderedSkipDoubleQuote(content, index)
-			if !closed {
-				return -1, errMalformedPlanFrontmatter
-			}
-			index = next
-		case ':':
-			if index+1 == len(content) || content[index+1] == ' ' || content[index+1] == '\t' {
-				return index, nil
-			}
-			index++
-		default:
-			index++
+	start := 0
+	if content != "" && (content[0] == '\'' || content[0] == '"') {
+		_, next, err := parseOrderedQuotedAt(content, 0)
+		if err != nil {
+			return -1, errMalformedPlanFrontmatter
+		}
+		start = next
+	}
+	for index := start; index < len(content); index++ {
+		if content[index] != ':' {
+			continue
+		}
+		if index+1 == len(content) || content[index+1] == ' ' || content[index+1] == '\t' {
+			return index, nil
 		}
 	}
 	return -1, nil
