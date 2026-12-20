@@ -354,6 +354,193 @@ func TestApprovalGrantRejectsZeroClockAndInvalidIdentifiers(t *testing.T) {
 	}
 }
 
+func testV2Grant() (schemas.ApprovalGrant, ExpectedGrantScope) {
+	grant := schemas.ApprovalGrant{
+		GrantID: testGrantID, OperationID: "op-1", ApprovalReceiptID: "123e4567-e89b-42d3-a456-426614174000",
+		RequirementID: "123e4567-e89b-42d3-a456-426614174001", ApproverSubjectID: "user-1",
+		TenantID: "tenant-1", ResourceID: "res-1", PolicyRevision: "rev-1", ContentDigest: testDigest,
+		ExpiresAt: testGrantEnd, PlanDigest: testDigest, ValidationDigest: testOtherDigest,
+		RepositoryID: "portal/docs", PortalGeneration: 3, BaseRevision: "base-sha",
+	}
+	return grant, ExpectedGrantScope{
+		OperationID: "op-1", TenantID: "tenant-1", ResourceID: "res-1", PolicyRevision: "rev-1",
+		ContentDigest: testDigest, PlanDigest: testDigest, ValidationDigest: testOtherDigest,
+		RepositoryID: "portal/docs", PortalGeneration: 3, BaseRevision: "base-sha",
+	}
+}
+
+func TestConsumeApprovalGrantRefusesBindingMismatch(t *testing.T) {
+	t.Parallel()
+	grant, scope := testV2Grant()
+	approved := []schemas.FactoryEvent{grantEvent(testGrantID, leaf.ApprovalGrantApproved)}
+	now := grantNow(t, -time.Hour)
+	for _, tc := range []struct {
+		name   string
+		change func(*schemas.ApprovalGrant, *ExpectedGrantScope)
+	}{
+		{"plan on grant", func(g *schemas.ApprovalGrant, _ *ExpectedGrantScope) {
+			g.PlanDigest = testOtherDigest
+		}},
+		{"validation on grant", func(g *schemas.ApprovalGrant, _ *ExpectedGrantScope) {
+			g.ValidationDigest = testDigest
+		}},
+		{"repository on grant", func(g *schemas.ApprovalGrant, _ *ExpectedGrantScope) {
+			g.RepositoryID = "workspace"
+		}},
+		{"generation on grant", func(g *schemas.ApprovalGrant, _ *ExpectedGrantScope) {
+			g.PortalGeneration = 4
+		}},
+		{"base on grant", func(g *schemas.ApprovalGrant, _ *ExpectedGrantScope) {
+			g.BaseRevision = "other"
+		}},
+		{"plan on scope", func(_ *schemas.ApprovalGrant, e *ExpectedGrantScope) {
+			e.PlanDigest = testOtherDigest
+		}},
+		{"validation on scope", func(_ *schemas.ApprovalGrant, e *ExpectedGrantScope) {
+			e.ValidationDigest = testDigest
+		}},
+		{"repository on scope", func(_ *schemas.ApprovalGrant, e *ExpectedGrantScope) {
+			e.RepositoryID = "workspace"
+		}},
+		{"generation on scope", func(_ *schemas.ApprovalGrant, e *ExpectedGrantScope) {
+			e.PortalGeneration = 4
+		}},
+		{"base on scope", func(_ *schemas.ApprovalGrant, e *ExpectedGrantScope) {
+			e.BaseRevision = "other"
+		}},
+	} {
+		g, e := grant, scope
+		tc.change(&g, &e)
+		event, err := ConsumeApprovalGrant(g, e, approved, now)
+		if !errors.Is(err, ErrGrantScopeMismatch) || event != (schemas.FactoryEvent{}) {
+			t.Errorf("%s: got %+v, %v, want ErrGrantScopeMismatch", tc.name, event, err)
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*ExpectedGrantScope)
+	}{
+		{"partial plan", func(e *ExpectedGrantScope) { e.PlanDigest = "" }},
+		{"partial validation", func(e *ExpectedGrantScope) { e.ValidationDigest = "" }},
+		{"partial repository", func(e *ExpectedGrantScope) { e.RepositoryID = "" }},
+		{"partial generation", func(e *ExpectedGrantScope) { e.PortalGeneration = 0 }},
+		{"partial base", func(e *ExpectedGrantScope) { e.BaseRevision = "" }},
+		{"only plan extended", func(e *ExpectedGrantScope) {
+			*e = ExpectedGrantScope{
+				OperationID: e.OperationID, TenantID: e.TenantID, ResourceID: e.ResourceID,
+				PolicyRevision: e.PolicyRevision, ContentDigest: e.ContentDigest, PlanDigest: testDigest,
+			}
+		}},
+	} {
+		e := scope
+		tc.change(&e)
+		if _, err := ConsumeApprovalGrant(grant, e, approved, now); !errors.Is(err, ErrInvalidFactoryEventInput) {
+			t.Errorf("%s: got %v, want ErrInvalidFactoryEventInput", tc.name, err)
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*ExpectedGrantScope)
+	}{
+		{"malformed plan digest", func(e *ExpectedGrantScope) { e.PlanDigest = "bad" }},
+		{"malformed validation digest", func(e *ExpectedGrantScope) { e.ValidationDigest = "bad" }},
+		{"empty repository id", func(e *ExpectedGrantScope) { e.RepositoryID = "" }},
+		{"blank repository id", func(e *ExpectedGrantScope) { e.RepositoryID = " " }},
+		{"invalid utf8 base revision", func(e *ExpectedGrantScope) { e.BaseRevision = "base-\xff" }},
+	} {
+		e := scope
+		tc.change(&e)
+		if _, err := ConsumeApprovalGrant(grant, e, approved, now); !errors.Is(err, ErrInvalidFactoryEventInput) {
+			t.Errorf("%s: got %v, want ErrInvalidFactoryEventInput", tc.name, err)
+		}
+	}
+	legacy := ExpectedGrantScope{
+		OperationID: scope.OperationID, TenantID: scope.TenantID, ResourceID: scope.ResourceID,
+		PolicyRevision: scope.PolicyRevision, ContentDigest: scope.ContentDigest,
+	}
+	if _, err := ConsumeApprovalGrant(grant, legacy, approved, now); !errors.Is(err, ErrGrantScopeMismatch) {
+		t.Errorf("v2 grant with legacy zero scope: got %v, want ErrGrantScopeMismatch", err)
+	}
+	event, err := ConsumeApprovalGrant(grant, scope, approved, now)
+	if err != nil {
+		t.Fatalf("exact v2 grant: %v", err)
+	}
+	if event.Version != 1 || event.Type != schemas.FactoryEventGrantStateChanged ||
+		event.RecordID != string(grant.GrantID) || event.ContentDigest != grant.ContentDigest ||
+		event.GrantState.Value != leaf.ApprovalGrantConsumed {
+		t.Fatalf("unexpected consumed event %+v", event)
+	}
+	requireValidFactoryEvent(t, event)
+}
+
+func TestGrantV1CannotAuthorizeV2Scope(t *testing.T) {
+	t.Parallel()
+	v1Doc := fmt.Sprintf(`{"schema_version":1,"grant_id":"grant-1","operation_id":"op-1",`+
+		`"approval_receipt_id":"123e4567-e89b-42d3-a456-426614174000",`+
+		`"requirement_id":"123e4567-e89b-42d3-a456-426614174001",`+
+		`"approver_subject_id":"user-1","tenant_id":"tenant-1","resource_id":"res-1",`+
+		`"policy_revision":"rev-1","content_digest":%q,"expires_at":%q}`, testDigest, testGrantEnd)
+	v1, err := schemas.DecodeApprovalGrant([]byte(v1Doc), schemas.DefaultLimits())
+	if err != nil {
+		t.Fatalf("decode v1 grant: %v", err)
+	}
+	now := grantNow(t, -time.Hour)
+	v1Approved := []schemas.FactoryEvent{grantEvent(v1.GrantID, leaf.ApprovalGrantApproved)}
+	v2Scope := ExpectedGrantScope{
+		OperationID: v1.OperationID, TenantID: v1.TenantID, ResourceID: v1.ResourceID,
+		PolicyRevision: v1.PolicyRevision, ContentDigest: v1.ContentDigest,
+		PlanDigest: testDigest, ValidationDigest: testOtherDigest, RepositoryID: "portal/docs",
+		PortalGeneration: 1, BaseRevision: "base-sha",
+	}
+	if _, err := ConsumeApprovalGrant(v1, v2Scope, v1Approved, now); !errors.Is(err, ErrGrantScopeMismatch) {
+		t.Errorf("v1 grant with v2 scope: got %v, want ErrGrantScopeMismatch", err)
+	}
+	v2, v2Exact := testV2Grant()
+	v2Approved := []schemas.FactoryEvent{grantEvent(v2.GrantID, leaf.ApprovalGrantApproved)}
+	legacy := ExpectedGrantScope{
+		OperationID: v2Exact.OperationID, TenantID: v2Exact.TenantID, ResourceID: v2Exact.ResourceID,
+		PolicyRevision: v2Exact.PolicyRevision, ContentDigest: v2Exact.ContentDigest,
+	}
+	if _, err := ConsumeApprovalGrant(v2, legacy, v2Approved, now); !errors.Is(err, ErrGrantScopeMismatch) {
+		t.Errorf("v2 grant with legacy scope: got %v, want ErrGrantScopeMismatch", err)
+	}
+}
+
+func TestConsumeApprovalGrantRefusesUnusableState(t *testing.T) {
+	t.Parallel()
+	grant, scope := testV2Grant()
+	before := grantNow(t, -time.Hour)
+	approved := []schemas.FactoryEvent{grantEvent(grant.GrantID, leaf.ApprovalGrantApproved)}
+	consumed := append(slices.Clone(approved), grantEvent(grant.GrantID, leaf.ApprovalGrantConsumed))
+	revoked := append(slices.Clone(approved), grantEvent(grant.GrantID, leaf.ApprovalGrantRevoked))
+	for _, tc := range []struct {
+		name   string
+		events []schemas.FactoryEvent
+		now    time.Time
+		want   error
+	}{
+		{"pending", nil, before, ErrGrantNotApproved},
+		{"expired", approved, grantNow(t, 0), ErrGrantExpired},
+		{"revoked", revoked, before, ErrGrantRevoked},
+		{"already consumed", consumed, before, ErrGrantConsumed},
+	} {
+		event, err := ConsumeApprovalGrant(grant, scope, tc.events, tc.now)
+		if !errors.Is(err, tc.want) || event != (schemas.FactoryEvent{}) {
+			t.Errorf("%s: got %+v, %v, want %v", tc.name, event, err, tc.want)
+		}
+	}
+	event, err := ConsumeApprovalGrant(grant, scope, approved, before)
+	if err != nil {
+		t.Fatalf("approved grant: %v", err)
+	}
+	if event.Version != 1 || event.Type != schemas.FactoryEventGrantStateChanged ||
+		event.RecordID != string(grant.GrantID) || event.ContentDigest != grant.ContentDigest ||
+		event.GrantState.Value != leaf.ApprovalGrantConsumed {
+		t.Fatalf("consumed event = %+v", event)
+	}
+	requireValidFactoryEvent(t, event)
+}
+
 func decodedHoldoutDecision(t *testing.T, holdouts string) schemas.Decision {
 	t.Helper()
 	raw := fmt.Sprintf(`{"schema_version":1,"decision_id":"dec-1","run_id":"run-1","gate":"plan",`+

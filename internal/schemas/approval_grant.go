@@ -13,6 +13,18 @@ const (
 	keyExpiresAt            = "expires_at"
 	keyAuthorityBindingID   = "authority_binding_id"
 	keyAuthorityBindingHash = "authority_binding_digest"
+	keyValidationDigest     = "validation_digest"
+	keyPortalGeneration     = "portal_generation"
+
+	// Bounds.
+	approvalBaseRevisionMaxBytes = 128
+)
+
+type approvalGrantVersion int
+
+const (
+	approvalGrantVersion1 approvalGrantVersion = 1
+	approvalGrantVersion2 approvalGrantVersion = 2
 )
 
 // ApprovalGrant is the persisted form of one scoped approval. It is write-once content. State
@@ -28,6 +40,11 @@ type ApprovalGrant struct {
 	PolicyRevision    string
 	ContentDigest     leaf.Digest
 	ExpiresAt         string
+	PlanDigest        leaf.Digest
+	ValidationDigest  leaf.Digest
+	RepositoryID      leaf.ResourceID
+	PortalGeneration  uint64
+	BaseRevision      string
 }
 
 // AuthorityBindingRecord is the persisted identity and digest of an authority binding. The digest
@@ -44,6 +61,36 @@ func (r AuthorityBindingRecord) MatchesEnvelope(raw []byte) (bool, error) {
 		return false, err
 	}
 	return digest == r.AuthorityBindingDigest, nil
+}
+
+// EncodeApprovalGrant emits the canonical version 2 grant bytes.
+func EncodeApprovalGrant(grant ApprovalGrant) ([]byte, error) {
+	fields := []encodeField{
+		fieldValue(keySchemaVersion, int(approvalGrantVersion2)),
+		fieldValue(keyGrantID, string(grant.GrantID)),
+		fieldValue(keyOperationID, string(grant.OperationID)),
+		fieldValue(keyApprovalReceiptID, string(grant.ApprovalReceiptID)),
+		fieldValue(keyRequirementID, string(grant.RequirementID)),
+		fieldValue(keyApproverSubjectID, string(grant.ApproverSubjectID)),
+		fieldValue(keyTenantID, string(grant.TenantID)),
+		fieldValue(keyResourceID, string(grant.ResourceID)),
+		fieldValue(keyPolicyRevision, grant.PolicyRevision),
+		fieldValue(keyContentDigest, string(grant.ContentDigest)),
+		fieldValue(keyExpiresAt, grant.ExpiresAt),
+		fieldValue(keyPlanDigest, string(grant.PlanDigest)),
+		fieldValue(keyValidationDigest, string(grant.ValidationDigest)),
+		fieldValue(keyRepositoryID, string(grant.RepositoryID)),
+		fieldValue(keyPortalGeneration, grant.PortalGeneration),
+		fieldValue(keyBaseRevision, grant.BaseRevision),
+	}
+	return encodeValidated(fields, func(raw []byte) error {
+		_, err := DecodeApprovalGrant(raw, DefaultLimits())
+		return err
+	})
+}
+
+func invalidSchemaValue(field string) error {
+	return &ValidationError{Issues: []Issue{{Code: IssueInvalidValue, Message: "invalid " + field}}}
 }
 
 // DecodeApprovalGrant decodes a persisted approval grant under limits.
@@ -71,13 +118,41 @@ func approvalGrantKeys() []string {
 	}
 }
 
+func approvalGrantV2Keys() []string {
+	return append(
+		approvalGrantKeys(), keyPlanDigest, keyValidationDigest, keyRepositoryID, keyPortalGeneration, keyBaseRevision,
+	)
+}
+
 func decodeApprovalGrantValue(val Value, base Path) (ApprovalGrant, error) {
-	kept, issues := decodeObjectKeys(val, approvalGrantKeys(), UnknownKeysStrict, base)
 	if val.Kind != KindMap {
-		return ApprovalGrant{}, &ValidationError{Issues: issues}
+		return ApprovalGrant{}, &ValidationError{Issues: []Issue{{
+			Path: base, Code: IssueInvalidType, Message: msgExpectedObject,
+		}}}
 	}
+	versionPath := base.Append(KeySeg(keySchemaVersion))
+	versionVal, ok := val.Fields[keySchemaVersion]
+	if !ok {
+		return ApprovalGrant{}, &ValidationError{Issues: []Issue{{
+			Path: versionPath, Code: IssueInvalidType, Message: msgExpectedInteger,
+		}}}
+	}
+	version, err := parseSafeInt(versionVal, versionPath)
+	if err != nil {
+		return ApprovalGrant{}, err
+	}
+	grantVersion := approvalGrantVersion(version)
+	if grantVersion != approvalGrantVersion1 && grantVersion != approvalGrantVersion2 {
+		return ApprovalGrant{}, &ValidationError{Issues: []Issue{{
+			Path: versionPath, Code: IssueInvalidValue, Message: "expected 1 or 2",
+		}}}
+	}
+	keys := approvalGrantKeys()
+	if grantVersion == approvalGrantVersion2 {
+		keys = approvalGrantV2Keys()
+	}
+	kept, issues := decodeObjectKeys(val, keys, UnknownKeysStrict, base)
 	var out ApprovalGrant
-	_, issues = requireSchemaVersion(kept, keySchemaVersion, base, issues)
 	out.GrantID, issues = requireEnum(kept, keyGrantID, leaf.ParseGrantID, base, issues)
 	out.OperationID, issues = requireEnum(kept, keyOperationID, leaf.ParseOperationID, base, issues)
 	out.ApprovalReceiptID, issues = requireEnum(kept, keyApprovalReceiptID, parseUUIDReceiptID, base, issues)
@@ -88,10 +163,52 @@ func decodeApprovalGrantValue(val Value, base Path) (ApprovalGrant, error) {
 	out.PolicyRevision, issues = requireBounded(kept, keyPolicyRevision, 1, 0, base, issues)
 	out.ContentDigest, issues = requireDigest(kept, keyContentDigest, base, issues)
 	out.ExpiresAt, issues = requireDateTime(kept, keyExpiresAt, base, issues)
+	if grantVersion == approvalGrantVersion2 {
+		out.PlanDigest, issues = requireDigest(kept, keyPlanDigest, base, issues)
+		out.ValidationDigest, issues = requireDigest(kept, keyValidationDigest, base, issues)
+		out.RepositoryID, issues = requireEnum(kept, keyRepositoryID, leaf.ParseResourceID, base, issues)
+		out.PortalGeneration, issues = requirePositivePortalGeneration(kept, keyPortalGeneration, base, issues)
+		out.BaseRevision, issues = requireApprovalBaseRevision(kept, keyBaseRevision, base, issues)
+	}
 	if len(issues) > 0 {
 		return ApprovalGrant{}, &ValidationError{Issues: issues}
 	}
 	return out, nil
+}
+
+func requirePositivePortalGeneration(
+	fields map[string]Value, key string, base Path, issues []Issue,
+) (uint64, []Issue) {
+	v, ok := fields[key]
+	p := base.Append(KeySeg(key))
+	if !ok || (v.Kind != KindInt && v.Kind != KindFloat) {
+		return 0, append(issues, Issue{Path: p, Code: IssueInvalidType, Message: msgExpectedInteger})
+	}
+	n, err := parseSafeInt(v, p)
+	if err != nil {
+		return 0, append(issues, extractIssues(err)...)
+	}
+	if n <= 0 {
+		return 0, append(issues, Issue{Path: p, Code: IssueTooSmall, Message: msgMustBePositive})
+	}
+	return uint64(n), issues
+}
+
+func requireApprovalBaseRevision(
+	fields map[string]Value, key string, base Path, issues []Issue,
+) (string, []Issue) {
+	v, ok := fields[key]
+	p := base.Append(KeySeg(key))
+	if !ok || v.Kind != KindString {
+		return "", append(issues, Issue{Path: p, Code: IssueInvalidType, Message: msgExpectedString})
+	}
+	if v.Text == "" {
+		return "", append(issues, Issue{Path: p, Code: IssueTooSmall, Message: msgMustNotBeEmpty})
+	}
+	if len(v.Text) > approvalBaseRevisionMaxBytes {
+		return "", append(issues, Issue{Path: p, Code: IssueTooBig, Message: "exceeds 128 bytes"})
+	}
+	return v.Text, issues
 }
 
 func decodeAuthorityBindingRecordValue(val Value, base Path) (AuthorityBindingRecord, error) {

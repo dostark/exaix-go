@@ -312,11 +312,16 @@ func consumeDecision(
 
 // ExpectedGrantScope is what the caller needs an approval grant to bind.
 type ExpectedGrantScope struct {
-	OperationID    leaf.OperationID
-	TenantID       leaf.TenantID
-	ResourceID     leaf.ResourceID
-	PolicyRevision string
-	ContentDigest  leaf.Digest
+	OperationID      leaf.OperationID
+	TenantID         leaf.TenantID
+	ResourceID       leaf.ResourceID
+	PolicyRevision   string
+	ContentDigest    leaf.Digest
+	PlanDigest       leaf.Digest
+	ValidationDigest leaf.Digest
+	RepositoryID     leaf.ResourceID
+	PortalGeneration uint64
+	BaseRevision     string
 }
 
 func dafnyGrantState(state leaf.ApprovalGrantState) (DecisionModel.GrantState, bool) {
@@ -420,9 +425,85 @@ func validateGrantScope(grant schemas.ApprovalGrant, expected ExpectedGrantScope
 	if _, err := leaf.ParseDigest(string(grant.ContentDigest)); err != nil {
 		return invalidInput("grant content digest: %v", err)
 	}
-	if expected.OperationID == "" || expected.TenantID == "" || expected.ResourceID == "" ||
-		expected.PolicyRevision == "" || expected.ContentDigest == "" {
+	if hasEmptyOriginalExpectedScope(expected) {
 		return invalidInput("expected grant scope has an empty field")
+	}
+	if legacyExpectedGrantScope(expected) {
+		return nil
+	}
+	return validateExtendedExpectedScope(expected)
+}
+
+func hasEmptyOriginalExpectedScope(expected ExpectedGrantScope) bool {
+	return expected.OperationID == "" || expected.TenantID == "" || expected.ResourceID == "" ||
+		expected.PolicyRevision == "" || expected.ContentDigest == ""
+}
+
+func validateExtendedExpectedScope(expected ExpectedGrantScope) error {
+	if !extendedScopeComplete(
+		expected.PlanDigest, expected.ValidationDigest, expected.RepositoryID,
+		expected.PortalGeneration, expected.BaseRevision,
+	) {
+		return invalidInput("expected grant scope has a partial extended field set")
+	}
+	if _, err := leaf.ParseDigest(string(expected.PlanDigest)); err != nil {
+		return invalidInput("expected plan digest: %v", err)
+	}
+	if _, err := leaf.ParseDigest(string(expected.ValidationDigest)); err != nil {
+		return invalidInput("expected validation digest: %v", err)
+	}
+	if _, err := leaf.ParseResourceID(string(expected.RepositoryID)); err != nil {
+		return invalidInput("expected repository ID: %v", err)
+	}
+	if _, err := dafnyText("expected repository ID", string(expected.RepositoryID)); err != nil {
+		return err
+	}
+	if _, err := dafnyText("expected base revision", expected.BaseRevision); err != nil {
+		return err
+	}
+	return nil
+}
+
+func legacyExpectedGrantScope(expected ExpectedGrantScope) bool {
+	return extendedScopeEmpty(
+		expected.PlanDigest, expected.ValidationDigest, expected.RepositoryID,
+		expected.PortalGeneration, expected.BaseRevision,
+	)
+}
+
+func extendedScopeEmpty(
+	planDigest, validationDigest leaf.Digest, repositoryID leaf.ResourceID, generation uint64, baseRevision string,
+) bool {
+	if planDigest != "" || validationDigest != "" || repositoryID != "" || baseRevision != "" {
+		return false
+	}
+	return generation == 0
+}
+
+func extendedScopeComplete(
+	planDigest, validationDigest leaf.Digest, repositoryID leaf.ResourceID, generation uint64, baseRevision string,
+) bool {
+	return planDigest != "" && validationDigest != "" && repositoryID != "" &&
+		generation != 0 && baseRevision != ""
+}
+
+func checkExtendedGrantScope(grant schemas.ApprovalGrant, expected ExpectedGrantScope) error {
+	grantEmpty := extendedScopeEmpty(
+		grant.PlanDigest, grant.ValidationDigest, grant.RepositoryID, grant.PortalGeneration, grant.BaseRevision,
+	)
+	if legacyExpectedGrantScope(expected) {
+		if grantEmpty {
+			return nil
+		}
+		return ErrGrantScopeMismatch
+	}
+	if grantEmpty {
+		return ErrGrantScopeMismatch
+	}
+	if grant.PlanDigest != expected.PlanDigest || grant.ValidationDigest != expected.ValidationDigest ||
+		grant.RepositoryID != expected.RepositoryID || grant.PortalGeneration != expected.PortalGeneration ||
+		grant.BaseRevision != expected.BaseRevision {
+		return ErrGrantScopeMismatch
 	}
 	return nil
 }
@@ -503,11 +584,15 @@ func checkGrantUsable(
 	if !ok {
 		return invalidInput("unexpected grant state representation")
 	}
-	return grantCheckError(DecisionImpl.Companion_Default___.CheckGrant(stateValue, grantScope, expectedScope))
+	check := DecisionImpl.Companion_Default___.CheckGrant(stateValue, grantScope, expectedScope)
+	if err := grantCheckError(check); err != nil {
+		return err
+	}
+	return checkExtendedGrantScope(grant, expected)
 }
 
-// ConsumeApprovalGrant spends an approved grant once. The grant must be unexpired, unrevoked and unconsumed,
-// and it must bind the expected operation, tenant, resource, policy revision and content digest.
+// ConsumeApprovalGrant spends an approved grant once. The grant must be unexpired, unrevoked and unconsumed.
+// It must bind the expected original and extended scope fields.
 func ConsumeApprovalGrant(
 	grant schemas.ApprovalGrant, expected ExpectedGrantScope, priorEvents []schemas.FactoryEvent, now time.Time,
 ) (schemas.FactoryEvent, error) {

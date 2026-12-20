@@ -225,14 +225,30 @@ const (
 	keyDelayMs               = "delay_ms"
 	keyMock                  = "mock"
 	keyPolicyRevision        = "policy_revision"
+	keyVerification          = "verification"
+	keyPlanDigest            = "plan_digest"
+	keyRepositoryID          = "repository_id"
+	keyBaseRevision          = "base_revision"
+	keyPortalAlias           = "portal_alias"
+	keyTask                  = "task"
+	keyArgs2                 = "args"
+	keyPolicy                = "policy"
+	keyInclude               = "include"
+	keyExclude               = "exclude"
+	keyChecks                = "checks"
+	keyMaxRepair             = "max_repair_attempts"
+	keyCheckTimeo            = "check_timeout_ms"
+	keyOutputMax             = "output_max_chars"
 
 	// Defaults.
 	defaultAgentModelName = "default"
 
 	// Names.
-	objectCollection = "object"
-	listCollection   = "list"
-	wildcardAgent    = "*"
+	objectCollection  = "object"
+	listCollection    = "list"
+	wildcardAgent     = "*"
+	checkKindDenoTask = "deno_task"
+	checkKindDenoLint = "deno_lint"
 
 	// Patterns.
 	gitRevisionPattern     = `^([0-9a-f]{40}|[0-9a-f]{64})$`
@@ -243,6 +259,7 @@ const (
 	serviceModelIDPattern  = `^[A-Za-z0-9._:/@-]+$`
 	bindingSelectorPattern = `^(default|judge|judge:[A-Za-z0-9._-]+|role:[a-z0-9-]+|` +
 		`flow:[A-Za-z0-9._*-]+(/step:[A-Za-z0-9._*-]+)?)$`
+	lintPolicyNamePattern = `^[a-z][a-z0-9-]*$`
 
 	// Messages.
 	msgInvalidUUID     = "invalid uuid"
@@ -250,6 +267,7 @@ const (
 	msgExpectedNumber  = "expected number"
 	msgExpectedInteger = "expected integer"
 	msgMustNotBeEmpty  = "must not be empty"
+	msgMustBePositive  = "must be positive"
 	msgInvalidURL      = "invalid url"
 	msgInvalidPattern  = "invalid string format"
 	msgExpectedObject  = "expected object"

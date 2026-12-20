@@ -7,30 +7,16 @@ import (
 )
 
 const (
-	// Config keys.
-	keyTask       = "task"
-	keyArgs2      = "args"
-	keyPolicy     = "policy"
-	keyInclude    = "include"
-	keyExclude    = "exclude"
-	keyChecks     = "checks"
-	keyMaxRepair  = "max_repair_attempts"
-	keyCheckTimeo = "check_timeout_ms"
-	keyOutputMax  = "output_max_chars"
-
 	// Defaults.
 	defaultLintPolicyName = "unslop"
 	defaultCheckPath      = "."
 
 	// Names.
-	checkKindDenoTask = "deno_task"
-	checkKindDenoLint = "deno_lint"
-	allowFlagPrefix   = "--allow-"
-	flagValueSep      = "="
+	allowFlagPrefix = "--allow-"
+	flagValueSep    = "="
 
 	// Patterns.
-	lintPolicyNamePattern = `^[a-z][a-z0-9-]*$`
-	shortFlagPattern      = `^-[A-Za-z]+$`
+	shortFlagPattern = `^-[A-Za-z]+$`
 
 	// Other.
 	defaultVerificationOutChars = 4000

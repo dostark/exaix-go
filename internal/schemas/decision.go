@@ -14,13 +14,10 @@ const (
 	keySubjectID       = "subject_id"
 	keyReasonRecord    = "reason"
 	keyDecidedAt       = "decided_at"
-	keyPlanDigest      = "plan_digest"
 	keyCriteriaDigests = "criteria_digests"
 	keyHoldoutDigests  = "holdout_digests"
 	keyArgumentsDigest = "arguments_digest"
-	keyRepositoryID    = "repository_id"
 	keyTargetRef       = "target_ref"
-	keyBaseRevision    = "base_revision"
 	keyCandidateTree   = "candidate_tree"
 )
 

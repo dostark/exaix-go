@@ -48,7 +48,6 @@ const (
 	keyFlow              = "flow"
 	keyHitl              = "hitl"
 	keyOtelExport        = "otel_export"
-	keyVerification      = "verification"
 	keyAI                = "ai"
 	keyModelSizes        = "model_sizes"
 	keyModelPresets      = "model_presets"

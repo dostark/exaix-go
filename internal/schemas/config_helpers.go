@@ -24,7 +24,6 @@ const (
 
 	// Messages.
 	msgInvalidDateTime   = "invalid datetime"
-	msgMustBePositive    = "must be positive"
 	msgMustBeNonNegative = "must be non-negative"
 
 	// Other.
