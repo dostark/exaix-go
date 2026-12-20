@@ -225,9 +225,9 @@ func TestPlanViewStoreCreatesMissingRoots(t *testing.T) {
 	})
 }
 
-// One directory for both views makes the source name the published view, which must stay.
-func TestPlanViewStoreKeepsTheViewWhenPlansIsActive(t *testing.T) {
-	t.Parallel()
+// newSharedViewFixture points Plans and Active at one directory, so the source name is the Active entry.
+func newSharedViewFixture(t *testing.T) planViewFixture {
+	t.Helper()
 	dir := t.TempDir()
 	startup := planViewStartup()
 	startup.Config.Paths.Active = startup.Config.Paths.Plans
@@ -236,9 +236,15 @@ func TestPlanViewStoreKeepsTheViewWhenPlansIsActive(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(files.Close)
-	f := planViewFixture{dir: dir, files: files}
+	return planViewFixture{dir: dir, files: files}
+}
+
+// One directory for both views makes the source name the published view, which must stay.
+func TestPlanViewStoreKeepsTheViewWhenPlansIsActive(t *testing.T) {
+	t.Parallel()
+	f := newSharedViewFixture(t)
 	f.write(t, viewTestPlans+"/"+viewTestFile, viewTestSource)
-	if err = f.publish(t.Context()); err != nil {
+	if err := f.publish(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	requireViewFiles(t, f, map[string]string{
@@ -661,4 +667,185 @@ func TestPlanViewStoreMapsUnexpectedErrors(t *testing.T) {
 	if err := boundedPlanViewError(nil); err != nil {
 		t.Fatalf("nil error mapped to %v", err)
 	}
+}
+
+// stageContext runs sabotage at one check of the store and reports cause from that check on.
+type stageContext struct {
+	context.Context
+
+	stage, checks int
+	sabotage      func()
+	cause         error
+}
+
+func (c *stageContext) Err() error {
+	if c.checks == c.stage && c.sabotage != nil {
+		c.sabotage()
+	}
+	c.checks++
+	if c.checks > c.stage {
+		return c.cause
+	}
+	return nil
+}
+
+type sharedViewStop struct {
+	cause    error
+	sabotage func(*testing.T, planViewFixture)
+	reason   string
+	// readOnly marks a stop that denies writes, so the store cannot remove its temporary.
+	readOnly bool
+}
+
+// A failed publication must leave the source or the published view, also when both have one name.
+func TestPlanViewStoreSharedViewSurvivesEveryStop(t *testing.T) {
+	t.Parallel()
+	stops := map[string]sharedViewStop{
+		"canceled":       {cause: context.Canceled, reason: daemon.PlanViewReasonCanceled},
+		"temporary lost": {sabotage: removeViewTemps, reason: daemon.PlanViewReasonActiveFailed},
+		"directory turns readonly": {
+			sabotage: denySharedWrites, reason: daemon.PlanViewReasonActiveFailed, readOnly: true,
+		},
+	}
+	for name, stop := range stops {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if stop.readOnly && os.Geteuid() == 0 {
+				t.Skip("directory permissions do not bind the superuser")
+			}
+			checkSharedViewStops(t, stop)
+		})
+	}
+}
+
+// checkSharedViewStops applies one stop at each successive check until publication has no more checks.
+func checkSharedViewStops(t *testing.T, stop sharedViewStop) {
+	t.Helper()
+	failures := 0
+	for stage := 0; ; stage++ {
+		f := newSharedViewFixture(t)
+		f.write(t, viewTestPlans+"/"+viewTestFile, viewTestSource)
+		ctx := &stageContext{Context: t.Context(), stage: stage, cause: stop.cause}
+		if stop.sabotage != nil {
+			ctx.sabotage = func() { stop.sabotage(t, f) }
+		}
+		err := f.publish(ctx)
+		if ctx.checks <= stage {
+			break
+		}
+		if stop.readOnly {
+			allowWrites(t, f)
+		}
+		published := requireSharedState(t, f)
+		if err == nil {
+			if !published {
+				t.Fatalf("stage %d: success without the approved view", stage)
+			}
+			continue
+		}
+		failures++
+		requireViewReason(t, err, stop.reason)
+		if published {
+			t.Fatalf("stage %d: refusal after the view was published", stage)
+		}
+		requireRetryPublishes(t, f)
+	}
+	if failures == 0 {
+		t.Fatal("no stage failed")
+	}
+}
+
+func requireRetryPublishes(t *testing.T, f planViewFixture) {
+	t.Helper()
+	if err := f.publish(t.Context()); err != nil {
+		t.Fatalf("retry = %v", err)
+	}
+	if !requireSharedState(t, f) {
+		t.Fatal("the retry did not publish the approved view")
+	}
+}
+
+// requireSharedState checks that the shared name holds the source or the approved view, that the archive
+// holds only copies of the source and that no temporary is left. It reports whether the view is published.
+func requireSharedState(t *testing.T, f planViewFixture) bool {
+	t.Helper()
+	got := f.snapshot(t)
+	maps.DeleteFunc(got, func(_, value string) bool { return value == "dir" })
+	entry := got[viewTestPlans+"/"+viewTestFile]
+	delete(got, viewTestPlans+"/"+viewTestFile)
+	for name, content := range got {
+		if !strings.HasPrefix(name, viewTestStamped) || content != "file:"+viewTestSource {
+			t.Fatalf("unexpected entry %q = %q", name, content)
+		}
+	}
+	switch entry {
+	case "file:" + viewTestSource:
+		return false
+	case "file:" + renderedView(t, viewTestSource):
+		return true
+	}
+	t.Fatalf("the shared view is lost or partial: %q, archive %q", entry, got)
+	return false
+}
+
+func removeViewTemps(t *testing.T, f planViewFixture) {
+	t.Helper()
+	temps, err := filepath.Glob(f.path(viewTestPlans + "/.plan-*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, temp := range temps {
+		if err = os.Remove(temp); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// allowWrites ends a read-only stop and removes the temporary that the store could not remove.
+func allowWrites(t *testing.T, f planViewFixture) {
+	t.Helper()
+	if err := os.Chmod(f.path(viewTestPlans), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	removeViewTemps(t, f)
+}
+
+func denySharedWrites(t *testing.T, f planViewFixture) {
+	t.Helper()
+	denyWrites(t, f.path(viewTestPlans))
+}
+
+func TestPlanViewStoreBoundsTheRenderedView(t *testing.T) {
+	t.Parallel()
+	source, active := viewTestPlans+"/"+viewTestFile, viewTestActive+"/"+viewTestFile
+	growth := len(renderedView(t, viewTestSource)) - len(viewTestSource)
+	atLimit := viewTestSource + strings.Repeat("x", schemas.MaxDocumentBytes-growth-len(viewTestSource))
+	if got := len(renderedView(t, atLimit)); got != schemas.MaxDocumentBytes {
+		t.Fatalf("view at the limit has %d bytes", got)
+	}
+	t.Run("over the limit", func(t *testing.T) {
+		t.Parallel()
+		f := newPlanViewFixture(t)
+		f.write(t, source, atLimit+"x")
+		f.write(t, active, viewTestOldView)
+		before := f.snapshot(t)
+		requireViewReason(t, f.publish(t.Context()), daemon.PlanViewReasonRenderFailed)
+		f.requireUnchanged(t, before)
+	})
+	t.Run("at the limit stays archivable", func(t *testing.T) {
+		t.Parallel()
+		f := newPlanViewFixture(t)
+		f.write(t, source, atLimit)
+		if err := f.publish(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		f.write(t, source, viewTestSource)
+		if err := f.publish(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		requireViewFiles(t, f, map[string]string{
+			active:                  "file:" + renderedView(t, viewTestSource),
+			viewTestStamped + ".md": "file:" + renderedView(t, atLimit),
+		})
+	})
 }

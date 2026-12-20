@@ -19,7 +19,8 @@ const planViewFileSuffix = "_plan.md"
 var _ daemon.PlanViewStore = daemonRequestFiles{}
 
 // PublishApproved renders the Plans source, archives an existing Active view, publishes the approved view
-// and then removes the source. Every error is a *daemon.PlanViewError.
+// and then removes the source. When Plans and Active are one directory, the view replaces the source.
+// Every error is a *daemon.PlanViewError.
 func (f daemonRequestFiles) PublishApproved(
 	ctx context.Context, requestID leaf.RequestID, approvedBy leaf.SubjectID, approvedAt time.Time,
 ) error {
@@ -41,16 +42,37 @@ func (f daemonRequestFiles) publishApproved(
 		return planViewStageError(ctx, daemon.PlanViewReasonSourceUnreadable)
 	}
 	view, err := l0.RenderApprovedPlanView(source, string(approvedBy), approvedAt)
-	if err != nil {
+	// A larger view cannot be read back, so no later publication could archive it.
+	if err != nil || len(view) > schemas.MaxDocumentBytes {
 		return planViewStageError(ctx, daemon.PlanViewReasonRenderFailed)
 	}
-	if err := f.archiveActive(ctx, filename, requestID, approvedAt); err != nil {
+	// In one shared directory the Active entry is the source, so only the publication may replace it.
+	shared, err := samePlanViewDir(f.plansRoot, f.activeRoot)
+	if err != nil {
+		return planViewStageError(ctx, daemon.PlanViewReasonArchiveFailed)
+	}
+	if err := f.archiveActive(ctx, filename, requestID, approvedAt, shared); err != nil {
 		return err
 	}
-	if err := f.publishActive(ctx, filename, view); err != nil {
+	if err := f.publishActive(ctx, filename, view, shared); err != nil {
 		return err
+	}
+	if shared {
+		return nil
 	}
 	return f.removePlanSource(ctx, filename)
+}
+
+func samePlanViewDir(first, second *os.Root) (bool, error) {
+	firstInfo, err := first.Stat(".")
+	if err != nil {
+		return false, err
+	}
+	secondInfo, err := second.Stat(".")
+	if err != nil {
+		return false, err
+	}
+	return os.SameFile(firstInfo, secondInfo), nil
 }
 
 // approvedViewName validates the request before any file access and returns the view file name.
@@ -73,9 +95,10 @@ func readPlanView(ctx context.Context, root *os.Root, filename string) ([]byte, 
 	return platform.ReadBoundedRequestFile(ctx, root, filename, schemas.MaxDocumentBytes)
 }
 
-// archiveActive moves an existing Active view to the first free archive name.
+// archiveActive copies an existing Active view to the first free archive name and, unless keep is set,
+// removes it from Active.
 func (f daemonRequestFiles) archiveActive(
-	ctx context.Context, filename string, requestID leaf.RequestID, approvedAt time.Time,
+	ctx context.Context, filename string, requestID leaf.RequestID, approvedAt time.Time, keep bool,
 ) error {
 	previous, err := readPlanView(ctx, f.activeRoot, filename)
 	if failed, ok := errors.AsType[*platform.FileReadError](err); ok && failed.Kind == platform.FileReadMissing {
@@ -85,7 +108,7 @@ func (f daemonRequestFiles) archiveActive(
 		return planViewStageError(ctx, daemon.PlanViewReasonArchiveFailed)
 	}
 	archived, err := f.linkArchive(ctx, previous, requestID, approvedAt)
-	if err != nil {
+	if err != nil || keep {
 		return err
 	}
 	if err = f.activeRoot.Remove(filename); err != nil {
@@ -126,8 +149,8 @@ func (f daemonRequestFiles) linkArchive(
 	return "", planViewStageError(ctx, daemon.PlanViewReasonArchiveFailed)
 }
 
-// publishActive links the approved view into Active without replacing an entry.
-func (f daemonRequestFiles) publishActive(ctx context.Context, filename string, view []byte) error {
+// publishActive puts the approved view into Active. It replaces an existing entry only when replace is set.
+func (f daemonRequestFiles) publishActive(ctx context.Context, filename string, view []byte, replace bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -139,22 +162,19 @@ func (f daemonRequestFiles) publishActive(ctx context.Context, filename string, 
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return ctxErr
 	}
-	if err = f.activeRoot.Link(temp, filename); err != nil {
+	install := f.activeRoot.Link
+	if replace {
+		install = f.activeRoot.Rename
+	}
+	if err = install(temp, filename); err != nil {
 		return planViewStageError(ctx, daemon.PlanViewReasonActiveFailed)
 	}
 	return nil
 }
 
-// removePlanSource removes the Plans source. A config that points Plans at Active makes the source name
-// the published view, which stays.
 func (f daemonRequestFiles) removePlanSource(ctx context.Context, filename string) error {
 	if err := ctx.Err(); err != nil {
 		return err
-	}
-	source, sourceErr := f.plansRoot.Lstat(filename)
-	published, publishedErr := f.activeRoot.Lstat(filename)
-	if sourceErr == nil && publishedErr == nil && os.SameFile(source, published) {
-		return nil
 	}
 	if err := f.plansRoot.Remove(filename); err != nil {
 		return planViewStageError(ctx, daemon.PlanViewReasonSourceRemoveFailed)

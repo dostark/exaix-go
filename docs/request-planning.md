@@ -88,14 +88,18 @@ non-directory on one of these paths stops the start.
 
 One publication does these steps in order:
 
-1. Read the Plans source and render the approved frontmatter and the unchanged body.
+1. Read the Plans source and render the approved frontmatter and the unchanged body. A rendered
+   view over 1 MiB is refused with `render_failed`, and nothing changes.
 2. Copy an existing Active view to the archive, then remove it from Active. The timestamp is the
    approval time in UTC as `2006-01-02T15:04:05.000Z`, with `:` and `.` replaced by `-`. A taken
    name gets the suffix `_1` to `_99`.
 3. Write the approved view to Active through a `.plan-<16 lowercase hex>` temporary file of mode
    `0600`, synced and linked without replacing an entry.
-4. Remove the Plans source. When `paths.plans` and `paths.active` name one directory, the
-   published view stays.
+4. Remove the Plans source.
+
+When `paths.plans` and `paths.active` name one directory, the Plans source is also the Active
+entry. Step 2 copies it to the archive and does not remove it. Step 3 renames the temporary file
+over it, so the name always holds the source or the approved view. Step 4 does nothing.
 
 A read takes one regular file of at most 1 MiB and does not block. It refuses a symbolic link, a
 directory, a FIFO, a device, a file with a second hard link and an entry that changed between the
@@ -104,13 +108,17 @@ check and the open.
 A refusal returns one bounded reason as its whole error text, with no host path and no authored
 content: `invalid_request`, `source_unreadable`, `render_failed`, `archive_failed`,
 `active_failed`, `source_remove_failed`, `canceled`, `deadline_exceeded` or `write_failed`.
-A refusal never leaves a partial view and never loses the previous Active view:
+A refusal never leaves a partial view and never loses the previous Active view. With two
+directories for Plans and Active:
 
 | Stop point | What remains |
 | --- | --- |
 | Before the previous view leaves Active | All three directories are unchanged |
 | After the archive step, before the new view is linked | The archive holds the previous view, Active has none, the source remains |
 | After the new view is linked | Active holds the approved view, the source remains |
+
+With one directory for Plans and Active, a refusal always leaves the source under its name. After
+the archive step the archive also holds a copy of it.
 
 ## Planning image and classification
 
