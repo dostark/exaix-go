@@ -170,6 +170,142 @@ func assertDigestMatchesPreimage(t *testing.T, name, preimage, want string) {
 	}
 }
 
+func verificationCheckPortal(check VerificationCheck) []PortalPermissions {
+	return []PortalPermissions{{
+		Alias: "docs",
+		Verification: Set(PortalVerification{
+			Checks:            []VerificationCheck{check},
+			MaxRepairAttempts: defaultVerificationRepairs,
+			CheckTimeoutMs:    defaultVerificationTimeout,
+			OutputMaxChars:    defaultVerificationOutChars,
+		}),
+	}}
+}
+
+func TestValidationBindingDigestRejectsMalformedVerification(t *testing.T) {
+	t.Parallel()
+	taskCheck := VerificationCheck{
+		Kind:     "deno_task",
+		DenoTask: Set(DenoTaskCheck{Task: "test", Path: ".", Args: []string{}}),
+	}
+	lintCheck := VerificationCheck{
+		Kind: "deno_lint",
+		DenoLint: Set(DenoLintCheck{
+			Policy: "unslop", Include: []string{"**/*.ts"}, Exclude: []string{"vendor/**"},
+		}),
+	}
+	withVerification := func(edit func(*PortalVerification)) []PortalPermissions {
+		portals := verificationCheckPortal(taskCheck)
+		verification := portals[0].Verification.Value
+		edit(&verification)
+		portals[0].Verification = Set(verification)
+		return portals
+	}
+	taskEdit := func(edit func(*DenoTaskCheck)) []PortalPermissions {
+		return withVerification(func(v *PortalVerification) {
+			check := v.Checks[0].DenoTask.Value
+			edit(&check)
+			v.Checks[0].DenoTask = Set(check)
+		})
+	}
+	lintEdit := func(edit func(*DenoLintCheck)) []PortalPermissions {
+		return withVerification(func(v *PortalVerification) {
+			v.Checks[0] = lintCheck
+			check := v.Checks[0].DenoLint.Value
+			edit(&check)
+			v.Checks[0].DenoLint = Set(check)
+		})
+	}
+	checked := []struct {
+		name    string
+		portals []PortalPermissions
+	}{
+		{"negative max repair attempts", withVerification(func(v *PortalVerification) { v.MaxRepairAttempts = -1 })},
+		{"max repair attempts above limit", withVerification(func(v *PortalVerification) {
+			v.MaxRepairAttempts = maxVerificationRepairs + 1
+		})},
+		{"zero check timeout", withVerification(func(v *PortalVerification) { v.CheckTimeoutMs = 0 })},
+		{"zero output max chars", withVerification(func(v *PortalVerification) { v.OutputMaxChars = 0 })},
+		{"invalid UTF-8 task path", taskEdit(func(c *DenoTaskCheck) { c.Path = "bad\xff" })},
+		{"invalid UTF-8 task arg", taskEdit(func(c *DenoTaskCheck) { c.Args = []string{"ok", "arg\xff"} })},
+		{"invalid UTF-8 lint include", lintEdit(func(c *DenoLintCheck) {
+			c.Include = []string{"src/\xff.ts"}
+		})},
+		{"invalid UTF-8 lint exclude", lintEdit(func(c *DenoLintCheck) {
+			c.Exclude = []string{"vendor/\xff/**"}
+		})},
+	}
+	for _, tc := range checked {
+		got, err := ValidationBindingDigest(tc.portals, "docs", nil)
+		if err == nil || got != "" {
+			t.Errorf("%s: digest = %q, err = %v", tc.name, got, err)
+		}
+	}
+}
+
+func TestValidationBindingDigestRejectsUTF8ReplacementAlias(t *testing.T) {
+	t.Parallel()
+	checked := []struct {
+		name     string
+		invalid  VerificationCheck
+		replaced VerificationCheck
+	}{
+		{
+			name: "task path",
+			invalid: VerificationCheck{Kind: "deno_task", DenoTask: Set(DenoTaskCheck{
+				Task: "test", Path: "bad\xff",
+			})},
+			replaced: VerificationCheck{Kind: "deno_task", DenoTask: Set(DenoTaskCheck{
+				Task: "test", Path: "bad\ufffd",
+			})},
+		},
+		{
+			name: "task arg",
+			invalid: VerificationCheck{Kind: "deno_task", DenoTask: Set(DenoTaskCheck{
+				Task: "test", Path: ".", Args: []string{"arg\xff"},
+			})},
+			replaced: VerificationCheck{Kind: "deno_task", DenoTask: Set(DenoTaskCheck{
+				Task: "test", Path: ".", Args: []string{"arg\ufffd"},
+			})},
+		},
+		{
+			name: "lint include",
+			invalid: VerificationCheck{Kind: "deno_lint", DenoLint: Set(DenoLintCheck{
+				Policy: "unslop", Include: []string{"src/\xff.ts"},
+			})},
+			replaced: VerificationCheck{Kind: "deno_lint", DenoLint: Set(DenoLintCheck{
+				Policy: "unslop", Include: []string{"src/\ufffd.ts"},
+			})},
+		},
+		{
+			name: "lint exclude",
+			invalid: VerificationCheck{Kind: "deno_lint", DenoLint: Set(DenoLintCheck{
+				Policy: "unslop", Exclude: []string{"vendor/\xff/**"},
+			})},
+			replaced: VerificationCheck{Kind: "deno_lint", DenoLint: Set(DenoLintCheck{
+				Policy: "unslop", Exclude: []string{"vendor/\ufffd/**"},
+			})},
+		},
+	}
+	for _, tc := range checked {
+		replacedDigest, err := ValidationBindingDigest(
+			verificationCheckPortal(tc.replaced), "docs", nil,
+		)
+		if err != nil {
+			t.Fatalf("%s: replacement digest error: %v", tc.name, err)
+		}
+		got, err := ValidationBindingDigest(
+			verificationCheckPortal(tc.invalid), "docs", nil,
+		)
+		if err == nil || got != "" {
+			t.Errorf("%s: digest = %q, err = %v, want rejection", tc.name, got, err)
+		}
+		if got == replacedDigest {
+			t.Errorf("%s: invalid UTF-8 aliased U+FFFD digest %s", tc.name, got)
+		}
+	}
+}
+
 func TestValidationBindingDigestRejectsMissingOrDuplicatePortal(t *testing.T) {
 	t.Parallel()
 	portals := []PortalPermissions{{Alias: "docs"}}

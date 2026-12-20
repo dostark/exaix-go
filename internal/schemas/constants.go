@@ -282,6 +282,9 @@ const (
 	// Flow.
 	defaultFlowMaxGateEvals = 10
 
+	// Portal verification.
+	maxVerificationRepairs = 5
+
 	// Numeric widths.
 	maxSafeInteger = 1<<53 - 1
 	floatBits      = 64

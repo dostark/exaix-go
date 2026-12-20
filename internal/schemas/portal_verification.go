@@ -22,7 +22,6 @@ const (
 	defaultVerificationOutChars = 4000
 	// Portal verification.
 	defaultVerificationRepairs = 2
-	maxVerificationRepairs     = 5
 	defaultVerificationTimeout = 300000
 )
 

@@ -135,6 +135,15 @@ func encodeValidationVerification(verification PortalVerification) (any, error) 
 	if len(verification.Checks) == 0 {
 		return nil, invalidSchemaValue("verification checks")
 	}
+	if verification.MaxRepairAttempts < 0 || verification.MaxRepairAttempts > maxVerificationRepairs {
+		return nil, invalidSchemaValue("verification max repair attempts")
+	}
+	if verification.CheckTimeoutMs < 1 {
+		return nil, invalidSchemaValue("verification check timeout ms")
+	}
+	if verification.OutputMaxChars < 1 {
+		return nil, invalidSchemaValue("verification output max chars")
+	}
 	checks := make([]any, len(verification.Checks))
 	for i, check := range verification.Checks {
 		encoded, err := encodeVerificationCheck(check)
@@ -172,10 +181,10 @@ func encodeDenoTaskCheck(task DenoTaskCheck) (any, error) {
 	if _, err := parseDenoTask(task.Task); err != nil {
 		return nil, invalidSchemaValue("deno task")
 	}
-	if !isConfinedRelativePath(task.Path) {
+	if !utf8.ValidString(task.Path) || !isConfinedRelativePath(task.Path) {
 		return nil, invalidSchemaValue("deno task path")
 	}
-	if slices.ContainsFunc(task.Args, isForbiddenVerificationArg) {
+	if slices.ContainsFunc(task.Args, isUnsafeDenoTaskArg) {
 		return nil, invalidSchemaValue("deno task args")
 	}
 	args := task.Args
@@ -200,18 +209,22 @@ func encodeDenoLintCheck(lint DenoLintCheck) (any, error) {
 		exclude = []string{}
 	}
 	for _, glob := range include {
-		if glob == "" || !isSafeIncludeGlob(glob) {
+		if glob == "" || !utf8.ValidString(glob) || !isSafeIncludeGlob(glob) {
 			return nil, invalidSchemaValue("deno lint include")
 		}
 	}
 	for _, glob := range exclude {
-		if glob == "" || !isSafeIncludeGlob(glob) {
+		if glob == "" || !utf8.ValidString(glob) || !isSafeIncludeGlob(glob) {
 			return nil, invalidSchemaValue("deno lint exclude")
 		}
 	}
 	return map[string]any{
 		keyKind: checkKindDenoLint, keyPolicy: lint.Policy, keyInclude: include, keyExclude: exclude,
 	}, nil
+}
+
+func isUnsafeDenoTaskArg(arg string) bool {
+	return !utf8.ValidString(arg) || isForbiddenVerificationArg(arg)
 }
 
 func marshalCanonicalBinding(value any) ([]byte, error) {
