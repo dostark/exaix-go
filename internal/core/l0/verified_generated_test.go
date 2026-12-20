@@ -8,6 +8,8 @@ import (
 
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
+	"github.com/dostark/exaix-go/internal/verified/confinement/ConfinementImpl"
+	"github.com/dostark/exaix-go/internal/verified/confinement/ConfinementModel"
 	"github.com/dostark/exaix-go/internal/verified/decision/DecisionImpl"
 	"github.com/dostark/exaix-go/internal/verified/decision/DecisionModel"
 	"github.com/dostark/exaix-go/internal/verified/dispatch/DispatchImpl"
@@ -18,6 +20,8 @@ import (
 	"github.com/dostark/exaix-go/internal/verified/policy/PolicyModel"
 	"github.com/dostark/exaix-go/internal/verified/reachability/ReachabilityImpl"
 	"github.com/dostark/exaix-go/internal/verified/reachability/ReachabilityModel"
+	"github.com/dostark/exaix-go/internal/verified/tooloffer/ToolOfferImpl"
+	"github.com/dostark/exaix-go/internal/verified/tooloffer/ToolOfferModel"
 )
 
 func generatedText(value string) _dafny.Sequence {
@@ -1181,4 +1185,441 @@ func TestGeneratedDispatchTraces(t *testing.T) {
 			t.Fatalf("repeat results = %v and %v, want equal Allowed", first, second)
 		}
 	})
+}
+
+func generatedStringSet(values []string) _dafny.Set {
+	converted := make([]any, 0, len(values))
+	for _, value := range values {
+		converted = append(converted, generatedText(value))
+	}
+	return _dafny.SetOf(converted...)
+}
+
+func generatedOptStringSet(values []string) ToolOfferModel.OptStringSet {
+	if values == nil {
+		return ToolOfferModel.Companion_OptStringSet_.Create_NoSet_()
+	}
+	return ToolOfferModel.Companion_OptStringSet_.Create_SomeSet_(generatedStringSet(values))
+}
+
+func generatedPortal(alias string, agents, operations []string) ToolOfferModel.Portal {
+	return ToolOfferModel.Companion_Portal_.Create_Portal_(
+		generatedText(alias),
+		generatedOptStringSet(agents),
+		generatedOptStringSet(operations),
+	)
+}
+
+func generatedOffer(
+	catalog, access, skillTools, ported []string,
+) ToolOfferModel.Offer {
+	return ToolOfferImpl.Companion_Default___.ResolveOffer(
+		generatedStringSet(catalog),
+		generatedStringSet(access),
+		generatedStringSet(skillTools),
+		generatedStringSet(ported),
+	)
+}
+
+func generatedOfferValues(t *testing.T, set _dafny.Set) []string {
+	t.Helper()
+	values := make([]string, 0, int(set.Cardinality().Uint32()))
+	for iter := _dafny.Iterate(set.Elements()); ; {
+		value, ok := iter()
+		if !ok {
+			break
+		}
+		text, ok := value.(_dafny.Sequence)
+		if !ok {
+			t.Fatalf("set member %v is not a Dafny string", value)
+		}
+		values = append(values, text.VerbatimString(false))
+	}
+	slices.Sort(values)
+	return values
+}
+
+func generatedPortalAllowed(portals []ToolOfferModel.Portal, alias, role, op string) bool {
+	items := make([]any, 0, len(portals))
+	for _, portal := range portals {
+		items = append(items, portal)
+	}
+	return ToolOfferImpl.Companion_Default___.CheckPortalOperation(
+		_dafny.SeqOf(items...), generatedText(alias), generatedText(role), generatedText(op),
+	)
+}
+
+func generatedToolOfferCatalog() []string {
+	return []string{"read_file", "list_directory", "git_info", "search_memory"}
+}
+
+func TestGeneratedToolOfferTraces(t *testing.T) {
+	t.Parallel()
+	t.Run("narrowing leaves nonempty unported set", testGeneratedToolOfferNarrowing)
+	t.Run("skill-only narrowing", testGeneratedToolOfferSkillNarrowing)
+	t.Run("default portal wildcard and default operations", testGeneratedToolOfferDefaultPortal)
+	t.Run("unknown portal refusal", testGeneratedToolOfferUnknownPortal)
+	t.Run("foreign role refusal", testGeneratedToolOfferForeignRole)
+	t.Run("empty restrictions deny", testGeneratedToolOfferEmptyRestrictions)
+	t.Run("duplicate alias last match", testGeneratedToolOfferDuplicateAlias)
+	t.Run("repeat determinism", testGeneratedToolOfferRepeatDeterminism)
+}
+
+func testGeneratedToolOfferNarrowing(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	catalog := generatedToolOfferCatalog()
+	offer := generatedOffer(
+		catalog,
+		[]string{"read_file", "list_directory", "git_info"},
+		nil,
+		[]string{"read_file", "list_directory"},
+	)
+	offered := generatedOfferValues(t, offer.Dtor_offered())
+	unported := generatedOfferValues(t, offer.Dtor_unported())
+	if !slices.Equal(offered, []string{"list_directory", "read_file"}) {
+		t.Fatalf("offered = %v, want [list_directory read_file]", offered)
+	}
+	if !slices.Equal(unported, []string{"git_info"}) {
+		t.Fatalf("unported = %v, want [git_info]", unported)
+	}
+}
+
+func testGeneratedToolOfferSkillNarrowing(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	catalog := generatedToolOfferCatalog()
+	offer := generatedOffer(
+		catalog,
+		catalog,
+		[]string{"read_file", "git_info"},
+		[]string{"git_info"},
+	)
+	offered := generatedOfferValues(t, offer.Dtor_offered())
+	unported := generatedOfferValues(t, offer.Dtor_unported())
+	if !slices.Equal(offered, []string{"git_info"}) {
+		t.Fatalf("offered = %v, want [git_info]", offered)
+	}
+	if !slices.Equal(unported, []string{"read_file"}) {
+		t.Fatalf("unported = %v, want [read_file]", unported)
+	}
+}
+
+func testGeneratedToolOfferDefaultPortal(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	portals := []ToolOfferModel.Portal{generatedPortal("docs", nil, nil)}
+	for _, op := range []string{"read", "write", "git"} {
+		if !generatedPortalAllowed(portals, "docs", "anyone", op) {
+			t.Fatalf("default portal denied role anyone op %q", op)
+		}
+	}
+}
+
+func testGeneratedToolOfferUnknownPortal(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	portals := []ToolOfferModel.Portal{generatedPortal("docs", nil, nil)}
+	if generatedPortalAllowed(portals, "other", "anyone", "read") {
+		t.Fatal("unknown portal allowed")
+	}
+	if generatedPortalAllowed(nil, "docs", "anyone", "read") {
+		t.Fatal("empty portal sequence allowed")
+	}
+	other := []ToolOfferModel.Portal{generatedPortal("other", nil, nil)}
+	if !generatedPortalAllowed(other, "other", "anyone", "read") {
+		t.Fatal("renamed portal denied")
+	}
+}
+
+func testGeneratedToolOfferForeignRole(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	portals := []ToolOfferModel.Portal{
+		generatedPortal("docs", []string{"reviewer"}, []string{"read"}),
+	}
+	if generatedPortalAllowed(portals, "docs", "implementer", "read") {
+		t.Fatal("foreign role allowed")
+	}
+	if !generatedPortalAllowed(portals, "docs", "reviewer", "read") {
+		t.Fatal("listed role denied")
+	}
+}
+
+func testGeneratedToolOfferEmptyRestrictions(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	emptyAgents := []ToolOfferModel.Portal{generatedPortal("docs", []string{}, nil)}
+	if generatedPortalAllowed(emptyAgents, "docs", "reviewer", "read") {
+		t.Fatal("empty agents allowed")
+	}
+	emptyOperations := []ToolOfferModel.Portal{generatedPortal("docs", nil, []string{})}
+	for _, op := range []string{"read", "write", "git"} {
+		if generatedPortalAllowed(emptyOperations, "docs", "reviewer", op) {
+			t.Fatalf("empty operations allowed op %q", op)
+		}
+	}
+	emptyBoth := []ToolOfferModel.Portal{generatedPortal("docs", []string{}, []string{})}
+	if generatedPortalAllowed(emptyBoth, "docs", "reviewer", "read") {
+		t.Fatal("empty agents and operations allowed")
+	}
+}
+
+func testGeneratedToolOfferDuplicateAlias(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	portals := []ToolOfferModel.Portal{
+		generatedPortal("docs", nil, []string{"read", "write"}),
+		generatedPortal("docs", []string{"reviewer"}, []string{"read"}),
+	}
+	if !generatedPortalAllowed(portals, "docs", "reviewer", "read") {
+		t.Fatal("last matching portal read denied")
+	}
+	if generatedPortalAllowed(portals, "docs", "reviewer", "write") {
+		t.Fatal("shadowed write allowed")
+	}
+	if generatedPortalAllowed(portals, "docs", "implementer", "read") {
+		t.Fatal("shadowed role allowed")
+	}
+	reversed := []ToolOfferModel.Portal{
+		generatedPortal("docs", []string{"reviewer"}, []string{"write"}),
+		generatedPortal("docs", nil, nil),
+	}
+	if !generatedPortalAllowed(reversed, "docs", "implementer", "read") {
+		t.Fatal("later default portal did not allow read")
+	}
+}
+
+func testGeneratedToolOfferRepeatDeterminism(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	catalog := generatedToolOfferCatalog()
+	first := generatedOffer(
+		catalog,
+		[]string{"read_file", "list_directory", "git_info"},
+		nil,
+		[]string{"read_file"},
+	)
+	second := generatedOffer(
+		catalog,
+		[]string{"read_file", "list_directory", "git_info"},
+		nil,
+		[]string{"read_file"},
+	)
+	if !first.Equals(second) {
+		t.Fatalf("repeat offers differ: %v and %v", first, second)
+	}
+	portals := []ToolOfferModel.Portal{generatedPortal("docs", nil, nil)}
+	firstAllowed := generatedPortalAllowed(portals, "docs", "anyone", "read")
+	secondAllowed := generatedPortalAllowed(portals, "docs", "anyone", "read")
+	if firstAllowed != secondAllowed || !firstAllowed {
+		t.Fatalf("repeat portal results = %v and %v, want true", firstAllowed, secondAllowed)
+	}
+}
+
+func generatedConfinementInput(
+	absolute bool,
+	alias ConfinementModel.OptAlias,
+	segments ...ConfinementModel.Segment,
+) ConfinementModel.Input {
+	items := make([]any, 0, len(segments))
+	for _, segment := range segments {
+		items = append(items, segment)
+	}
+	return ConfinementModel.Companion_Input_.Create_Input_(
+		absolute, alias, _dafny.SeqOf(items...),
+	)
+}
+
+func generatedConfinementNamed(text string) ConfinementModel.Segment {
+	return ConfinementModel.Companion_Segment_.Create_Name_(generatedText(text))
+}
+
+func generatedConfinementNoAlias() ConfinementModel.OptAlias {
+	return ConfinementModel.Companion_OptAlias_.Create_NoAlias_()
+}
+
+func generatedConfinementSomeAlias(alias string) ConfinementModel.OptAlias {
+	return ConfinementModel.Companion_OptAlias_.Create_SomeAlias_(generatedText(alias))
+}
+
+const generatedConfinementAlias = "docs"
+
+func generatedConfinementCall(
+	input ConfinementModel.Input,
+) ConfinementModel.ConfineResult {
+	return ConfinementImpl.Companion_Default___.ConfinePath(
+		input, generatedText(generatedConfinementAlias),
+	)
+}
+
+func generatedConfinementPath(t *testing.T, result ConfinementModel.ConfineResult) []string {
+	t.Helper()
+	path := result.Dtor_path()
+	values := make([]string, 0, int(path.Cardinality()))
+	for iter := _dafny.Iterate(path.Elements()); ; {
+		value, ok := iter()
+		if !ok {
+			break
+		}
+		text, ok := value.(_dafny.Sequence)
+		if !ok {
+			t.Fatalf("confinement path entry %v is not a Dafny string", value)
+		}
+		values = append(values, text.VerbatimString(false))
+	}
+	return values
+}
+
+func requireGeneratedConfinementRelative(
+	t *testing.T, result ConfinementModel.ConfineResult, want []string,
+) {
+	t.Helper()
+	if !result.Is_Relative() || result.Is_Denied() {
+		t.Fatalf("confinement result = %v, want Relative(%v)", result, want)
+	}
+	got := generatedConfinementPath(t, result)
+	if !slices.Equal(got, want) {
+		t.Fatalf("confinement path = %v, want %v", got, want)
+	}
+}
+
+func requireGeneratedConfinementDenied(t *testing.T, result ConfinementModel.ConfineResult) {
+	t.Helper()
+	if !result.Is_Denied() || result.Is_Relative() {
+		t.Fatalf("confinement result = %v, want Denied", result)
+	}
+}
+
+func TestGeneratedConfinementTraces(t *testing.T) {
+	t.Parallel()
+	t.Run("relative path drops dot segments", testGeneratedConfinementDotNormalization)
+	t.Run("trailing slash preserves empty entry", testGeneratedConfinementTrailingSlash)
+	t.Run("leading empty segment denied", testGeneratedConfinementLeadingEmpty)
+	t.Run("unsafe name segment denied", testGeneratedConfinementUnsafeName)
+	t.Run("dotdot traversal denied", testGeneratedConfinementDotDot)
+	t.Run("absolute input denied", testGeneratedConfinementAbsolute)
+	t.Run("foreign alias denied", testGeneratedConfinementForeignAlias)
+	t.Run("repeat determinism", testGeneratedConfinementRepeatDeterminism)
+}
+
+func testGeneratedConfinementDotNormalization(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	input := generatedConfinementInput(
+		false,
+		generatedConfinementNoAlias(),
+		generatedConfinementNamed("src"),
+		ConfinementModel.Companion_Segment_.Create_Dot_(),
+		generatedConfinementNamed("main.go"),
+	)
+	requireGeneratedConfinementRelative(
+		t,
+		generatedConfinementCall(input),
+		[]string{"src", "main.go"},
+	)
+}
+
+func testGeneratedConfinementTrailingSlash(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	input := generatedConfinementInput(
+		false,
+		generatedConfinementNoAlias(),
+		generatedConfinementNamed("a"),
+		ConfinementModel.Companion_Segment_.Create_Empty_(),
+	)
+	result := generatedConfinementCall(input)
+	requireGeneratedConfinementRelative(t, result, []string{"a", ""})
+}
+
+func testGeneratedConfinementLeadingEmpty(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	input := generatedConfinementInput(
+		false,
+		generatedConfinementNoAlias(),
+		ConfinementModel.Companion_Segment_.Create_Empty_(),
+		generatedConfinementNamed("a"),
+	)
+	requireGeneratedConfinementDenied(t, generatedConfinementCall(input))
+}
+
+func testGeneratedConfinementUnsafeName(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	for _, text := range []string{"..", ""} {
+		input := generatedConfinementInput(
+			false,
+			generatedConfinementNoAlias(),
+			generatedConfinementNamed(text),
+		)
+		requireGeneratedConfinementDenied(t, generatedConfinementCall(input))
+	}
+}
+
+func testGeneratedConfinementDotDot(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	input := generatedConfinementInput(
+		false,
+		generatedConfinementNoAlias(),
+		ConfinementModel.Companion_Segment_.Create_DotDot_(),
+		generatedConfinementNamed("secret"),
+	)
+	requireGeneratedConfinementDenied(t, generatedConfinementCall(input))
+}
+
+func testGeneratedConfinementAbsolute(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	input := generatedConfinementInput(
+		true,
+		generatedConfinementNoAlias(),
+		generatedConfinementNamed("etc"),
+		generatedConfinementNamed("passwd"),
+	)
+	requireGeneratedConfinementDenied(t, generatedConfinementCall(input))
+}
+
+func testGeneratedConfinementForeignAlias(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	input := generatedConfinementInput(
+		false,
+		generatedConfinementSomeAlias("other"),
+		generatedConfinementNamed("src"),
+	)
+	requireGeneratedConfinementDenied(t, generatedConfinementCall(input))
+}
+
+func testGeneratedConfinementRepeatDeterminism(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	input := generatedConfinementInput(
+		false,
+		generatedConfinementNoAlias(),
+		generatedConfinementNamed("src"),
+		ConfinementModel.Companion_Segment_.Create_Dot_(),
+		generatedConfinementNamed("main.go"),
+	)
+	first := generatedConfinementCall(input)
+	second := generatedConfinementCall(input)
+	requireGeneratedConfinementRelative(t, first, []string{"src", "main.go"})
+	requireGeneratedConfinementRelative(t, second, []string{"src", "main.go"})
+	if !first.Equals(second) {
+		t.Fatalf("repeat confinement results differ: %v and %v", first, second)
+	}
+	deniedInput := generatedConfinementInput(
+		false,
+		generatedConfinementNoAlias(),
+		ConfinementModel.Companion_Segment_.Create_DotDot_(),
+	)
+	firstDenied := generatedConfinementCall(deniedInput)
+	secondDenied := generatedConfinementCall(deniedInput)
+	requireGeneratedConfinementDenied(t, firstDenied)
+	requireGeneratedConfinementDenied(t, secondDenied)
+	if !firstDenied.Equals(secondDenied) {
+		t.Fatalf("repeat confinement denials differ: %v and %v", firstDenied, secondDenied)
+	}
 }

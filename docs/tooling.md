@@ -994,11 +994,13 @@ source and does not require .NET 8. The plugin is the prebuilt DLL archive locke
 `make verify DAFNY=<path>` checks every component under `internal/verified/` with the pinned
 Dafny 4.11.0 binary and pinned `goimports`. The current components are
 `internal/verified/lifecycle`, `internal/verified/reachability`, `internal/verified/decision`,
-`internal/verified/policy`, and `internal/verified/dispatch`.
+`internal/verified/policy`, `internal/verified/dispatch`, `internal/verified/tooloffer`, and
+`internal/verified/confinement`.
 The pre-commit hook runs `make verify` when a staged path is under `internal/verified/` or is
 `internal/core/l0/reachability.go`, `internal/core/l0/decision.go`,
-`internal/core/l0/run_state.go`, `internal/core/l0/policy.go`, or
-`internal/core/l0/dispatch.go`. The [verify workflow](../.github/workflows/verify.yml) runs
+`internal/core/l0/run_state.go`, `internal/core/l0/policy.go`,
+`internal/core/l0/dispatch.go`, `internal/core/l0/planning_tools.go`, or
+`internal/core/l0/tool_confinement.go`. The [verify workflow](../.github/workflows/verify.yml) runs
 the same target on `push` and `pull_request`; it verifies the pinned Dafny archive and uses
 the unpacked `dafny` binary without a .NET setup step.
 
@@ -1035,12 +1037,17 @@ The component's `lock.json` and approved list sit outside the component folder b
 `generated` rule compares every file beside `dafny/` with a fresh translation. The pre-commit
 hook runs `make verify` for any staged path under `internal/verified/` or for
 `internal/core/l0/reachability.go`, `internal/core/l0/decision.go`,
-`internal/core/l0/run_state.go`, `internal/core/l0/policy.go`, or
-`internal/core/l0/dispatch.go`, including when the
+`internal/core/l0/run_state.go`, `internal/core/l0/policy.go`,
+`internal/core/l0/dispatch.go`, `internal/core/l0/planning_tools.go`, or
+`internal/core/l0/tool_confinement.go`, including when the
 `make check` stamp matches. A missing `DAFNY` fails that hook. The
 [verify workflow](../.github/workflows/verify.yml) runs the same target on `push` and
-`pull_request` for changes to `internal/verified/**`, the Layer 0 adapters,
-`tools/formalgate/**`, `Makefile`, `go.mod`, `go.sum` and the workflow file.
+`pull_request` for changes to `internal/verified/**`,
+`internal/core/l0/reachability.go`, `internal/core/l0/decision.go`,
+`internal/core/l0/run_state.go`, `internal/core/l0/policy.go`,
+`internal/core/l0/dispatch.go`, `internal/core/l0/planning_tools.go`,
+`internal/core/l0/tool_confinement.go`, `tools/formalgate/**`, `Makefile`, `go.mod`,
+`go.sum` and the workflow file.
 
 The pinned Dafny 4.11.0 Linux x86_64 archive is `dafny-4.11.0-x64-ubuntu-22.04.zip` with SHA-256
 `a46a9ff7cdd720f7955854c78e95df13f4cfe6b80691b05f8654fe19e8267179`. Download and verify it with:

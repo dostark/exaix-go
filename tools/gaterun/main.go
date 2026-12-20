@@ -21,16 +21,18 @@ import (
 )
 
 const (
-	exitFailure         = 1
-	exitUsage           = 2
-	durationPrecision   = 100 * time.Millisecond
-	markdownSuffix      = ".md"
-	verifiedDirPrefix   = "internal/verified/"
-	adapterReachability = "internal/core/l0/reachability.go"
-	adapterDecision     = "internal/core/l0/decision.go"
-	adapterRunState     = "internal/core/l0/run_state.go"
-	adapterPolicy       = "internal/core/l0/policy.go"
-	adapterDispatch     = "internal/core/l0/dispatch.go"
+	exitFailure            = 1
+	exitUsage              = 2
+	durationPrecision      = 100 * time.Millisecond
+	markdownSuffix         = ".md"
+	verifiedDirPrefix      = "internal/verified/"
+	adapterReachability    = "internal/core/l0/reachability.go"
+	adapterDecision        = "internal/core/l0/decision.go"
+	adapterRunState        = "internal/core/l0/run_state.go"
+	adapterPolicy          = "internal/core/l0/policy.go"
+	adapterDispatch        = "internal/core/l0/dispatch.go"
+	adapterPlanningTools   = "internal/core/l0/planning_tools.go"
+	adapterToolConfinement = "internal/core/l0/tool_confinement.go"
 )
 
 var errUsage = errors.New("usage: gaterun run [-make <make>] <target>... | " +
@@ -86,7 +88,8 @@ func dispatch(args []string) error {
 func isVerifiedPath(path string) bool {
 	return strings.HasPrefix(path, verifiedDirPrefix) ||
 		path == adapterReachability || path == adapterDecision ||
-		path == adapterRunState || path == adapterPolicy || path == adapterDispatch
+		path == adapterRunState || path == adapterPolicy || path == adapterDispatch ||
+		path == adapterPlanningTools || path == adapterToolConfinement
 }
 
 func verifyStaged(makeCommand string) error {

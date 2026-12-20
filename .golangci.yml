@@ -105,6 +105,8 @@ linters:
             - "!**/internal/core/l0/run_state.go"
             - "!**/internal/core/l0/policy.go"
             - "!**/internal/core/l0/dispatch.go"
+            - "!**/internal/core/l0/planning_tools.go"
+            - "!**/internal/core/l0/tool_confinement.go"
             - "!**/internal/core/l0/verified_generated_test.go"
           allow:
             - $gostd
@@ -131,6 +133,8 @@ linters:
             - "**/internal/core/l0/run_state.go"
             - "**/internal/core/l0/policy.go"
             - "**/internal/core/l0/dispatch.go"
+            - "**/internal/core/l0/planning_tools.go"
+            - "**/internal/core/l0/tool_confinement.go"
             - "**/internal/core/l0/verified_generated_test.go"
           allow:
             - $gostd
@@ -496,6 +500,7 @@ linters:
           - funlen
           - dupl
           - forcetypeassert
+          - unconvert
       - path: ^internal/verified/
         linters:
           - errcheck
@@ -503,7 +508,7 @@ linters:
       - path: ^internal/verified/
         linters:
           - staticcheck
-        text: "^(ST|QF)"
+        text: "^(ST|QF|S1021)"
       - path: ^internal/verified/
         linters:
           - unused
