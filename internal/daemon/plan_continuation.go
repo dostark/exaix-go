@@ -149,6 +149,15 @@ type PlanViewWriter interface {
 	WritePlanView(ctx context.Context, filename string, data []byte) error
 }
 
+// PlanViewStore stores the review view and publishes the approved view of one plan.
+// A view is a projection of the journal decision and is never read as authority.
+type PlanViewStore interface {
+	PlanViewWriter
+	PublishApproved(
+		ctx context.Context, requestID leaf.RequestID, approvedBy leaf.SubjectID, approvedAt time.Time,
+	) error
+}
+
 // PlanContinuationConfig carries the trusted planning dependencies.
 type PlanContinuationConfig struct {
 	Journal          RunJournal

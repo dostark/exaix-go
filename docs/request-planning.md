@@ -71,6 +71,47 @@ A watched file must carry a UUID `trace_id`. The daemon uses its lowercase form 
 
 The daemon reads the request once, hashes it, and publishes write-once `request` and `run` objects under `<root>/<paths.runtime>/runs/<run-id>/`. Nothing creates `runs/runs`. The plan object is `plan/plan-v1`; the rendered `Workspace/Plans/<request-id>_plan.md` is derived from it.
 
+## Approved plan view
+
+The daemon has a store for the approved view of a plan. `exactl` has no approval command in this
+release, so nothing publishes this view yet. The view is a projection. It is never authority.
+
+| View | Path |
+| --- | --- |
+| Plans source | `<workspace>/<paths.plans>/<request-id>_plan.md` |
+| Active view | `<workspace>/<paths.active>/<request-id>_plan.md` |
+| Archived Active view | `<workspace>/<paths.archive>/<request-id>_plan_archived_<timestamp>.md` |
+
+At start the daemon creates the Requests, Plans, Active and Archive directories and the run
+directory below `<paths.runtime>`, with or without a planning image. A symbolic link or a
+non-directory on one of these paths stops the start.
+
+One publication does these steps in order:
+
+1. Read the Plans source and render the approved frontmatter and the unchanged body.
+2. Copy an existing Active view to the archive, then remove it from Active. The timestamp is the
+   approval time in UTC as `2006-01-02T15:04:05.000Z`, with `:` and `.` replaced by `-`. A taken
+   name gets the suffix `_1` to `_99`.
+3. Write the approved view to Active through a `.plan-<16 lowercase hex>` temporary file of mode
+   `0600`, synced and linked without replacing an entry.
+4. Remove the Plans source. When `paths.plans` and `paths.active` name one directory, the
+   published view stays.
+
+A read takes one regular file of at most 1 MiB and does not block. It refuses a symbolic link, a
+directory, a FIFO, a device, a file with a second hard link and an entry that changed between the
+check and the open.
+
+A refusal returns one bounded reason as its whole error text, with no host path and no authored
+content: `invalid_request`, `source_unreadable`, `render_failed`, `archive_failed`,
+`active_failed`, `source_remove_failed`, `canceled`, `deadline_exceeded` or `write_failed`.
+A refusal never leaves a partial view and never loses the previous Active view:
+
+| Stop point | What remains |
+| --- | --- |
+| Before the previous view leaves Active | All three directories are unchanged |
+| After the archive step, before the new view is linked | The archive holds the previous view, Active has none, the source remains |
+| After the new view is linked | Active holds the approved view, the source remains |
+
 ## Planning image and classification
 
 Set a digest-pinned `[planning] image`. Without it `request_planning` is `unavailable` and detected files are skipped with `planning_unavailable`; an unpinned image stops the daemon with `plan_image_invalid`.

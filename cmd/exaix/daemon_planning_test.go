@@ -208,6 +208,4 @@ func TestOpenDaemonPlanningAcceptsCheckpointerDecorator(t *testing.T) {
 		t.Fatalf("openDaemonPlanning with decorated journal = %v", err)
 	}
 	planning.close()
-	_ = planning.requests.requestsRoot.Close()
-	_ = planning.requests.plansRoot.Close()
 }

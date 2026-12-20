@@ -48,8 +48,24 @@ type daemonPlanning struct {
 	planAttempts daemon.PlanAttemptRunner
 	submitter    *daemonRequestSubmitter
 	requests     daemonRequestFiles
+	runs         daemon.RunDirectoryFactory
 	close        func()
 }
+
+// planningResources releases the opened planning resources once, in the reverse order of opening.
+type planningResources struct{ releases []func() }
+
+func (r *planningResources) add(release func()) { r.releases = append(r.releases, release) }
+
+func (r *planningResources) close() {
+	for _, release := range slices.Backward(r.releases) {
+		release()
+	}
+	r.releases = nil
+}
+
+// planningAttemptsOpener opens the attempt seams of this host. A nil result disables planning.
+type planningAttemptsOpener func(string, l1.StartupConfig, *slog.Logger) *daemon.AttemptSeams
 
 // suppressedSkillsFromEnvironment parses the comma-separated suppressed skill ids through lookup.
 func suppressedSkillsFromEnvironment(lookup func(string) (string, bool)) []string {
@@ -143,22 +159,47 @@ type daemonPlanningJournal interface {
 
 // openDaemonPlanning wires the admission controller and the planning continuation.
 // It returns no controller when the planning image is absent or no trusted worker backend exists.
+// The caller calls close on the result in both cases.
 //
-//nolint:revive,funlen // The explicit dependencies keep the daemon wiring readable.
+//nolint:revive // The explicit dependencies keep the daemon wiring readable.
 func openDaemonPlanning(
 	root string, startup l1.StartupConfig, selection l0.ProviderSelection,
 	configSource daemon.PlanningConfigSource, journal daemonPlanningJournal, provider daemon.ProviderBroker,
 	portal *daemonPortalAdapter, ownerUID uint32, logger *slog.Logger,
 ) (daemonPlanning, error) {
-	e := daemonPlanning{close: func() {}}
-	requests, err := openPlanningFiles(root, startup)
-	if err != nil {
+	return openDaemonPlanningWith(openDaemonAttempts,
+		root, startup, selection, configSource, journal, provider, portal, ownerUID, logger)
+}
+
+//nolint:revive // The explicit dependencies keep the daemon wiring readable.
+func openDaemonPlanningWith(
+	openAttempts planningAttemptsOpener,
+	root string, startup l1.StartupConfig, selection l0.ProviderSelection,
+	configSource daemon.PlanningConfigSource, journal daemonPlanningJournal, provider daemon.ProviderBroker,
+	portal *daemonPortalAdapter, ownerUID uint32, logger *slog.Logger,
+) (daemonPlanning, error) {
+	resources := &planningResources{}
+	failed := func(err error) (daemonPlanning, error) {
+		resources.close()
 		return daemonPlanning{close: func() {}}, err
 	}
-	e.requests = requests
+	requests, err := openPlanningFiles(root, startup)
+	if err != nil {
+		return failed(err)
+	}
+	resources.add(requests.Close)
+	runRoot, cleanup, err := openPlanningRunRoot(root, startup)
+	if err != nil {
+		return failed(err)
+	}
+	resources.add(cleanup)
+	runs := func(runID leaf.RunID) (*l1.RunDirectory, error) {
+		return l1.NewRunDirectory(string(runID), runRoot)
+	}
+	e := daemonPlanning{requests: requests, runs: runs, close: resources.close}
 	submitter := newDaemonRequestSubmitter(requests.requestsRoot, portal, journal, ownerUID, logger)
 	e.submitter = submitter
-	attempts := openDaemonAttempts(root, startup, logger)
+	attempts := openAttempts(root, startup, logger)
 	e.attempts = attempts
 	image := startup.Config.Planning.Image
 	if image == "" || attempts == nil {
@@ -168,8 +209,9 @@ func openDaemonPlanning(
 	memoryStore, err := openMemoryStore(memoryCtx, startup, root)
 	cancelMemory()
 	if err != nil {
-		return daemonPlanning{close: func() {}}, err
+		return failed(err)
 	}
+	resources.add(func() { _ = memoryStore.Close() })
 	_, promptTokenizer := planningPromptSettings(startup.Config)
 	coordinator, err := daemon.NewAttemptCoordinator(daemon.Startup{
 		Journal: journal, Provider: provider, PortalTools: daemonPortalTools{broker: portal.broker, uid: ownerUID},
@@ -178,38 +220,26 @@ func openDaemonPlanning(
 		ProviderSelection: selection, Clock: time.Now, NewID: newUUIDv4, Attempts: attempts, Logger: logger,
 	})
 	if err != nil {
-		_ = memoryStore.Close()
-		return daemonPlanning{close: func() {}}, err
+		return failed(err)
 	}
 	e.coordinator = coordinator
-	runRoot, cleanup, err := openPlanningRunRoot(root, startup)
-	if err != nil {
-		_ = memoryStore.Close()
-		return daemonPlanning{close: func() {}}, err
-	}
 	agents, err := platform.OpenAgentsSource(
 		filepath.Join(workspacePath(root, startup.Config.Paths.Blueprints), attemptAgentsDir),
 		attemptSourceTenant, attemptSourceGeneration,
 	)
 	if err != nil {
-		_ = memoryStore.Close()
-		cleanup()
-		return daemonPlanning{close: func() {}}, err
+		return failed(err)
 	}
+	resources.add(func() { _ = agents.Close() })
 	skills, err := platform.OpenSkillSource(
 		filepath.Join(workspacePath(root, startup.Config.Paths.Blueprints), attemptSkillsDir),
 		attemptSourceTenant, attemptSourceGeneration,
 	)
 	if err != nil {
-		_ = memoryStore.Close()
-		_ = agents.Close()
-		cleanup()
-		return daemonPlanning{close: func() {}}, err
+		return failed(err)
 	}
+	resources.add(func() { _ = skills.Close() })
 	planAttempts := daemonPlanAttempts{coordinator: coordinator}
-	runs := func(runID leaf.RunID) (*l1.RunDirectory, error) {
-		return l1.NewRunDirectory(string(runID), runRoot)
-	}
 	continuationCfg := planningConfig(startup, selection, configSource, os.LookupEnv)
 	continuationCfg.Journal, continuationCfg.Provider = journal, provider
 	continuationCfg.Runs = runs
@@ -224,12 +254,7 @@ func openDaemonPlanning(
 	continuationCfg.Logger = logger
 	continuation, err := daemon.NewPlanContinuation(continuationCfg)
 	if err != nil {
-		_ = memoryStore.Close()
-		_ = requests.plansRoot.Close()
-		_ = skills.Close()
-		_ = agents.Close()
-		cleanup()
-		return daemonPlanning{close: func() {}}, err
+		return failed(err)
 	}
 	controller, err := daemon.NewRunController(daemon.RunControllerConfig{
 		Files: requests, Journal: journal, Runs: runs, Continue: continuation,
@@ -241,24 +266,11 @@ func openDaemonPlanning(
 		NewID: newUUIDv4, Clock: time.Now, Logger: logger,
 	})
 	if err != nil {
-		_ = memoryStore.Close()
-		_ = requests.plansRoot.Close()
-		_ = skills.Close()
-		_ = agents.Close()
-		cleanup()
-		return daemonPlanning{close: func() {}}, err
+		return failed(err)
 	}
 	e.controller = controller
 	e.clarifier = controller
 	e.planAttempts = planAttempts
-	e.close = func() {
-		_ = memoryStore.Close()
-		_ = requests.requestsRoot.Close()
-		_ = requests.plansRoot.Close()
-		_ = skills.Close()
-		_ = agents.Close()
-		cleanup()
-	}
 	return e, nil
 }
 
@@ -613,23 +625,43 @@ func planningPromptSettings(cfg schemas.Config) (l0.PromptBudgetPolicy, l0.Token
 	return policy, tokenizer.NewO200k()
 }
 
-// daemonRequestFiles reads watched requests and writes plan views below two scoped roots.
+// daemonRequestFiles reads watched requests and publishes plan views below four scoped roots.
 type daemonRequestFiles struct {
 	requestsRoot *os.Root
 	plansRoot    *os.Root
+	activeRoot   *os.Root
+	archiveRoot  *os.Root
 }
 
 func openPlanningFiles(root string, startup l1.StartupConfig) (daemonRequestFiles, error) {
-	requests, _, err := platform.OpenLocalDir(root, startup.Config.Paths.Workspace, startup.Config.Paths.Requests)
-	if err != nil {
-		return daemonRequestFiles{}, err
+	var files daemonRequestFiles
+	paths := startup.Config.Paths
+	for _, view := range []struct {
+		target **os.Root
+		path   string
+	}{
+		{&files.requestsRoot, paths.Requests},
+		{&files.plansRoot, paths.Plans},
+		{&files.activeRoot, paths.Active},
+		{&files.archiveRoot, paths.Archive},
+	} {
+		dir, _, err := platform.OpenLocalDir(root, paths.Workspace, view.path)
+		if err != nil {
+			files.Close()
+			return daemonRequestFiles{}, err
+		}
+		*view.target = dir
 	}
-	plans, _, err := platform.OpenLocalDir(root, startup.Config.Paths.Workspace, startup.Config.Paths.Plans)
-	if err != nil {
-		_ = requests.Close()
-		return daemonRequestFiles{}, err
+	return files, nil
+}
+
+// Close releases every opened root. It is safe on a zero value and on a repeated call.
+func (f daemonRequestFiles) Close() {
+	for _, root := range []*os.Root{f.requestsRoot, f.plansRoot, f.activeRoot, f.archiveRoot} {
+		if root != nil {
+			_ = root.Close()
+		}
 	}
-	return daemonRequestFiles{requestsRoot: requests, plansRoot: plans}, nil
 }
 
 // ReadRequestFile reads one watched request file below the request root.
@@ -681,26 +713,34 @@ func (f daemonRequestFiles) ListRequestFiles(_ context.Context) ([]string, error
 
 // WritePlanView writes the rendered view atomically below the plans root.
 func (f daemonRequestFiles) WritePlanView(_ context.Context, filename string, data []byte) error {
-	root := f.plansRoot
-	temp, err := planningTempName()
+	temp, err := writePlanViewTemp(f.plansRoot, data)
 	if err != nil {
 		return err
 	}
+	if err = f.plansRoot.Rename(temp, filename); err != nil {
+		_ = f.plansRoot.Remove(temp)
+		return err
+	}
+	return nil
+}
+
+// writePlanViewTemp writes data to a new synced temporary file in root and returns its name.
+func writePlanViewTemp(root *os.Root, data []byte) (string, error) {
+	temp, err := planningTempName()
+	if err != nil {
+		return "", err
+	}
 	file, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, planningViewMode)
 	if err != nil {
-		return err
+		return "", err
 	}
 	writeErr := planningWriteAndSync(file, data)
 	closeErr := file.Close()
 	if writeErr != nil || closeErr != nil {
 		_ = root.Remove(temp)
-		return errors.New("plan view write failed")
+		return "", errors.New("plan view write failed")
 	}
-	if err = root.Rename(temp, filename); err != nil {
-		_ = root.Remove(temp)
-		return err
-	}
-	return nil
+	return temp, nil
 }
 
 func planningTempName() (string, error) {

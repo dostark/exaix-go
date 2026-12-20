@@ -548,6 +548,16 @@ $ exactl factory fold snapshot.json
 
 An invalid snapshot reports `invalid_snapshot` with field paths and stable codes, or `invalid_transition` for an illegal state move. A read failure reports a `read_` code. Diagnostics hold no authored value, no host path and no error message.
 
+## Plan views
+
+The approved plan view store publishes `<request-id>_plan.md` from the Plans directory to the
+Active directory and archives a previous Active view as
+`<request-id>_plan_archived_<timestamp>.md`, with `_1` to `_99` for a taken name. It publishes
+the new view atomically, removes the Plans source last and returns a bounded reason on a
+refusal. The view is never authority. The
+[approved plan view](request-planning.md#approved-plan-view) section owns the paths, the order,
+the read limits and the refusal reasons.
+
 ## Journal list
 
 `exactl log list --db <path>` lists up to 50 rows in descending stored timestamp

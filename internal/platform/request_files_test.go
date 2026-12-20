@@ -161,6 +161,36 @@ func checkReplaceWriteFailure(t *testing.T, root *os.Root, dir, name string) {
 	assertFileContent(t, filepath.Join(dir, name), []byte("answered\n"))
 }
 
+func TestBoundedRequestFileReadRefusesFIFOSwapWithoutBlocking(t *testing.T) {
+	dir := t.TempDir()
+	filePath, fifoPath := filepath.Join(dir, "file"), filepath.Join(dir, "fifo")
+	if err := os.WriteFile(filePath, []byte("regular"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !createTestFIFO(t, fifoPath) {
+		t.Skip("fifo creation is unavailable")
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+
+	// ReadBoundedRequestFile reads through rootFiles.readFile. The hook swaps the entry after the path check.
+	files := rootFiles{root: root}
+	var swapErr error
+	files.beforeReadOpen = func() { swapErr = os.Rename(fifoPath, filePath) }
+	// A blocking open never returns, so a regression fails through the go test timeout.
+	data, _, err := files.readFile(t.Context(), "file", 64)
+	if swapErr != nil {
+		t.Fatalf("swap: %v", swapErr)
+	}
+	failed, ok := errors.AsType[*FileReadError](err)
+	if data != nil || !ok || failed.Kind != FileReadNotRegular {
+		t.Fatalf("swapped read = %q, %v, want FileReadNotRegular", data, err)
+	}
+}
+
 func assertFileContent(t *testing.T, path string, want []byte) {
 	t.Helper()
 	got, err := os.ReadFile(path)
