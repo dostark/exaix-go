@@ -496,6 +496,7 @@ linters:
           - funlen
           - dupl
           - forcetypeassert
+          - unconvert
       - path: ^internal/verified/
         linters:
           - errcheck
@@ -503,7 +504,7 @@ linters:
       - path: ^internal/verified/
         linters:
           - staticcheck
-        text: "^(ST|QF)"
+        text: "^(ST|QF|S1021)"
       - path: ^internal/verified/
         linters:
           - unused
