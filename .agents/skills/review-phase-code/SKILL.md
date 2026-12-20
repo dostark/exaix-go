@@ -9,7 +9,7 @@ scope: dev
 title: "Review Go Phase Code"
 description: Verify a completed Go phase against its parent plan and write gaps into the plan.
 short_summary: "Verify a completed Go phase against its parent plan and write gaps into the plan."
-version: "1.2.1"
+version: "1.2.2"
 topics: ["go", "workflow"]
 qwen_skill: review-phase-code
 ---
@@ -245,6 +245,17 @@ current inputs. Checksums prove integrity, not freshness. Check the conformance 
 generator version, the linter lock digest, and the vulnerability database URL and update time.
 Run the deployed consumer against a known violation rather than treating a valid manifest as
 proof of current behavior.
+
+**Recorded-witness freshness.** A Direction 1 scratch replay or Direction 3 witness record is
+evidence for the implementation that was committed, not for an earlier scratch draft. For every
+witness record the phase cites, compare its recorded `overlay_digest`, `expected_files` and
+`observed_files`, `changed_declarations`, `plan_revision` and `plan_digest`, implementation line
+count and proof ratio with the committed step commit (`git show <step-sha>:<path>` and `wc -l`).
+Recompute the closure overlay tar digest from the committed closure files and confirm it equals
+the record. Re-run the recorded behavioral example and negative control, or confirm their
+recorded results name the committed symbols and line count. A record from a superseded file set
+or implementation is stale: record it as an `evidence` gap and require a fresh replay on the
+committed implementation.
 
 ### Phase 2a — Semantic Value Verification
 
@@ -558,6 +569,15 @@ mark that part as owner-gated when it needs an owner action.
    Bands: Strong ≥ 80, Adequate 65–79, Weak 50–64, Poor < 50. `RR = M / N`. The escape rate
    is post-implementation gaps divided by all gaps of the phase. Implementation fidelity is
    the weighted `impl` gaps per original step. It is not part of `O`.
+1. Closing-record check. Before reporting `✅ IMPLEMENTATION COMPLETE` and before any closing
+   commit sets `COMPLETED`, verify the committed plan contains every required closing section:
+   `## Post-Gap Analysis — <date> — Verdict: ✅ IMPLEMENTATION COMPLETE`,
+   `### Required Outcome & Falsification Matrix`, `### Gap Summary`, `### Gap Detail` for each
+   gap when gaps exist, `### Delegated Go Code Review Report (#go-review-code)`, and the
+   Outcome row in `## Planning Quality`. Read the committed plan (for example
+   `git show HEAD:<plan-path>`) or re-read the file after the commit. A claim in the commit
+   message or chat that a section was appended is not proof; a missing section reopens the
+   phase.
 1. Run the parent's Markdown lint from the parent checkout. Do not add a Markdown linter to this
    repository.
 1. If this repository's own Markdown changed, run `go run ./tools/agentsdoc`.

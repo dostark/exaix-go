@@ -10,7 +10,7 @@ scope: dev
 title: "Phase Pipeline (#phase-pipeline)"
 description: Run a complete Go phase through a master orchestrator that launches a fresh subagent for every plan review, step implementation, code review, remediation, closing, and optional process retrospective.
 short_summary: "Orchestrate a full Go phase through fresh subagents for cycled plan review, per-step implementation, cycled code review, closing, and optional process retrospective."
-version: "1.0.0"
+version: "1.0.1"
 topics: ["go", "workflow", "plan", "pipeline", "subagents"]
 qwen_skill: phase-pipeline
 ---
@@ -257,6 +257,13 @@ latest fresh **phase code reviewer** verdict is `✅ IMPLEMENTATION COMPLETE` wi
      ledger row.
    - Every Reachability Ledger row is `✅`; every Success Metric is `- [x]`; the Outcome row
      is present and computed from the final gaps.
+   - The plan contains the closing `## Post-Gap Analysis` with the
+     `### Required Outcome & Falsification Matrix`, the delegated `#go-review-code` report,
+     and the Outcome row. A section claimed in a report but absent from the committed plan
+     blocks closing.
+   - Every Direction 1 or Direction 3 witness record cited in the plan matches the committed
+     step implementation: file set, `overlay_digest`, implementation line count and proof
+     ratio, and proof results. A stale record blocks closing until a fresh replay is recorded.
    - The latest phase review verdict is `✅ IMPLEMENTATION COMPLETE` and the latest Go review
      verdict is `✅ Approved`.
    - No owner decision or residual obligation remains open. If a residual or missing
