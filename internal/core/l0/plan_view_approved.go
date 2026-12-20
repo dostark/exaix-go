@@ -247,7 +247,7 @@ func orderedYAMLBlockHeaderAndLines(value string) (header string, lines []string
 	switch {
 	case trailing == 0:
 		chomp = "-"
-	case trailing >= orderedYAMLKeepChompMinNewlines:
+	case trailing == len(value) || trailing >= orderedYAMLKeepChompMinNewlines:
 		chomp = "+"
 	}
 	lines = strings.Split(value, "\n")

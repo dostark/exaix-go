@@ -280,7 +280,8 @@ func testOrderedBlockScalars(t *testing.T) {
 		{"literal keep", "---\na: |+\n  x\n\n---\n", "x\n\n"},
 		{"literal keep two blank lines", "---\na: |+\n  x\n\n\n---\n", "x\n\n\n"},
 		{"literal keep one blank line", "---\na: |+\n\n---\n", "\n"},
-		{"literal clip only newline", "---\na: |\n\n---\n", "\n"},
+		{"literal clip blank only", "---\na: |\n\n---\n", ""},
+		{"folded clip blank only", "---\na: >\n\n\n---\n", ""},
 		{"literal keep two line breaks", "---\na: |+\n\n\n---\n", "\n\n"},
 		{"literal strip blank", "---\na: |-\n  x\n\n---\n", "x"},
 		{"folded clip", "---\na: >\n  one\n  two\n---\n", "one two\n"},
@@ -805,33 +806,116 @@ func testBlockBoundaryRenderContexts(t *testing.T) {
 func testOnlyLineBreakBlockScalars(t *testing.T) {
 	t.Helper()
 	cases := []struct {
-		name       string
-		value      string
-		wantHeader string
-		wantLines  string
+		name  string
+		value string
 	}{
-		{"one line break", "\n", "|", "\n"},
-		{"two line breaks", "\n\n", "|+", "\n\n"},
-		{"three line breaks", "\n\n\n", "|+", "\n\n\n"},
+		{"one line break", "\n"},
+		{"two line breaks", "\n\n"},
+		{"three line breaks", "\n\n\n"},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			extra := "only_breaks: \"" + strings.ReplaceAll(test.value, "\n", `\n`) + "\""
 			got := renderApprovedTestInput(t, extra)
-			header := "only_breaks: " + test.wantHeader + "\n"
-			if !strings.Contains(got, header) {
-				t.Errorf("rendered bytes missing header %q:\n%q", header, got)
-			}
-			if test.wantHeader == "|" && strings.Contains(got, "only_breaks: |+") {
-				t.Errorf("rendered bytes use keep chomping for one-line-break string:\n%q", got)
-			}
-			wantYAML := header + strings.Repeat("\n", len(test.wantLines)) + "---\n\nBODY"
-			if !strings.HasSuffix(got, wantYAML) {
-				t.Errorf("rendered suffix\n got  %q\n want %q", got, wantYAML)
+			wantSuffix := "only_breaks: |+\n" + strings.Repeat("\n", len(test.value)) + "---\n\nBODY"
+			if !strings.HasSuffix(got, wantSuffix) {
+				t.Errorf("rendered suffix\n got  %q\n want %q", got, wantSuffix)
 			}
 			doc, _ := parseOrderedTestDoc(t, got)
 			assertScalarField(t, doc, "only_breaks", "string", test.value)
+		})
+	}
+}
+
+func TestFixPlanFrontmatterBlankBlockScalarReadsLikeReference(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		yaml string
+		want string
+	}{
+		{"literal strip spaces", "a: |-\n  \n", ""},
+		{"literal clip spaces", "a: |\n  \n", ""},
+		{"literal keep spaces", "a: |+\n  \n", "\n"},
+		{"folded strip spaces", "a: >-\n  \n", ""},
+		{"folded clip spaces", "a: >\n  \n", ""},
+		{"folded keep spaces", "a: >+\n  \n", "\n"},
+		{"strip spaces before next key", "a: |-\n    \nb: 1\n", ""},
+		{"keep spaces before next key", "a: |+\n    \n      \nb: 1\n", "\n\n"},
+		{"strip tab below indent", "a: |-\n\t\n", ""},
+		{"indented tab is content", "a: |-\n  \t\n", "\t"},
+		{"explicit indent keeps spaces", "a: |2\n    \n", "  \n"},
+		{"ideographic space is content", "a: |\n  \u3000\n", "\u3000\n"},
+		{"em space is content", "a: |-\n \u2003\n", "\u2003"},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			doc, _ := parseOrderedTestDoc(t, "---\n"+test.yaml+"---\n")
+			assertScalarField(t, doc, "a", "string", test.want)
+		})
+	}
+}
+
+func TestFixPlanFrontmatterKeepsUnicodeSpaces(t *testing.T) {
+	t.Parallel()
+	t.Run("flow and marker-like text", func(t *testing.T) {
+		t.Parallel()
+		doc, _ := parseOrderedTestDoc(t, "---\nseq: [\u3000a\u3000, \u2003]\nflow: {\u3000k: v}\n"+
+			"nested:\n  ---\u3000\ndots:\n  ...\u2003\n---\n")
+		assertOrderedValue(t, "seq", findOrderedField(t, doc.Fields, "seq"), seqValue(
+			scalarValue("string", "\u3000a\u3000"), scalarValue("string", "\u2003"),
+		))
+		assertOrderedValue(t, "flow", findOrderedField(t, doc.Fields, "flow"), mapValue(
+			field("\u3000k", scalarValue("string", "v")),
+		))
+		assertScalarField(t, doc, "nested", "string", "---\u3000")
+		assertScalarField(t, doc, "dots", "string", "...\u2003")
+	})
+	t.Run("unicode space line is not blank", func(t *testing.T) {
+		t.Parallel()
+		for _, markdown := range []string{
+			"---\n\u3000\na: 1\n---\n",
+			"---\na: 1\n\u2003\n---\n",
+			"---\na: |\n  x\n\u3000\n---\n",
+		} {
+			if _, _, err := ParsePlanFrontmatterOrdered([]byte(markdown)); err == nil {
+				t.Errorf("ParsePlanFrontmatterOrdered accepted %q", markdown)
+			}
+		}
+	})
+}
+
+func TestFixPlanFrontmatterRenderParseRoundTripsBlankLikeStrings(t *testing.T) {
+	t.Parallel()
+	values := []struct {
+		name  string
+		value string
+	}{
+		{"line break", "\n"},
+		{"ideographic space", "\u3000\n"},
+		{"em space", "\u2003\n"},
+		{"ideographic space first line", "\u3000\n  x\ny"},
+		{"em space first line", "\u2003\n  x\ny"},
+		{"ideographic space last line", "x\n\u3000"},
+		{"only unicode space lines", "\u3000\n\u2003"},
+	}
+	for _, test := range values {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			quoted := "\"" + strings.ReplaceAll(test.value, "\n", `\n`) + "\""
+			extra := "top: " + quoted + "\nnested:\n  inner: " + quoted + "\n  after: 1\n" +
+				"items:\n  - " + quoted + "\n  - 2"
+			doc, _ := parseOrderedTestDoc(t, renderApprovedTestInput(t, extra))
+			want := scalarValue("string", test.value)
+			assertOrderedValue(t, "top", findOrderedField(t, doc.Fields, "top"), want)
+			assertOrderedValue(t, "nested", findOrderedField(t, doc.Fields, "nested"), mapValue(
+				field("inner", want), field("after", scalarValue("int", "1")),
+			))
+			assertOrderedValue(t, "items", findOrderedField(t, doc.Fields, "items"), seqValue(
+				want, scalarValue("int", "2"),
+			))
 		})
 	}
 }

@@ -208,10 +208,15 @@ func splitOrderedYAMLLines(yamlText string) []string {
 	return lines
 }
 
+// orderedYAMLLineIsBlank uses YAML white space: space and tab only.
+func orderedYAMLLineIsBlank(line string) bool {
+	return strings.Trim(line, orderedYAMLBlockAllChars) == ""
+}
+
 func (p *orderedYAMLParser) peekLine() (line orderedYAMLLine, ok bool, err error) {
 	for p.pos < len(p.lines) {
 		raw := p.lines[p.pos]
-		if strings.TrimSpace(raw) == "" {
+		if orderedYAMLLineIsBlank(raw) {
 			p.pos++
 			continue
 		}
@@ -349,7 +354,7 @@ func orderedSkipDoubleQuote(text string, start int) (next int, closed bool) {
 }
 
 func isOrderedDocMarker(text string) bool {
-	trimmed := strings.TrimSpace(text)
+	trimmed := strings.Trim(text, orderedYAMLBlockAllChars)
 	return trimmed == "---" || trimmed == "..."
 }
 

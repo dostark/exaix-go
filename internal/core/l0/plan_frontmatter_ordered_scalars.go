@@ -488,7 +488,7 @@ func (p *orderedYAMLParser) parseBlockScalar(
 			p.pos++
 			continue
 		}
-		if strings.TrimSpace(line) == "" {
+		if orderedYAMLLineIsBlank(line) {
 			rawLines = append(rawLines, "")
 			p.pos++
 			continue
@@ -506,22 +506,22 @@ func orderedLeadingSpaces(line string) int {
 	return count
 }
 
+// detectBlockScalarIndent returns math.MaxInt for a block with no content line.
+// Then each blank line of the block is an empty line.
 func (p *orderedYAMLParser) detectBlockScalarIndent(baseIndent int) int {
 	for index := p.pos; index < len(p.lines); index++ {
 		line := p.lines[index]
-		if strings.TrimSpace(line) == "" {
+		leading := orderedLeadingSpaces(line)
+		// A tab after one or more indent spaces is content.
+		if leading == len(line) || (leading == 0 && orderedYAMLLineIsBlank(line)) {
 			continue
 		}
-		if strings.HasPrefix(line, "\t") {
-			return baseIndent + 1
-		}
-		leading := orderedLeadingSpaces(line)
 		if leading > baseIndent {
 			return leading
 		}
-		return baseIndent + 1
+		break
 	}
-	return baseIndent + 1
+	return math.MaxInt
 }
 
 func buildOrderedBlockScalar(lines []string, header orderedYAMLBlockHeader) string {
@@ -598,7 +598,7 @@ func applyOrderedChomp(raw string, chomp byte) string {
 	case '+':
 		return raw
 	default:
-		if raw == "" {
+		if strings.Trim(raw, "\n") == "" {
 			return ""
 		}
 		return strings.TrimRight(raw, "\n") + "\n"
@@ -805,7 +805,7 @@ func (f *orderedYAMLFlow) parseKey() (string, error) {
 	if f.pos >= len(f.text) {
 		return "", errMalformedPlanFrontmatter
 	}
-	key := strings.TrimSpace(f.text[start:f.pos])
+	key := strings.Trim(f.text[start:f.pos], orderedYAMLBlockAllChars)
 	if key == "" || strings.ContainsAny(key, "[]{},&*!%@`") || key == "<<" ||
 		strings.HasPrefix(key, "? ") || strings.HasPrefix(key, "?\t") {
 		return "", errMalformedPlanFrontmatter
@@ -821,7 +821,7 @@ func (f *orderedYAMLFlow) parsePlainValue() (PlanFrontmatterOrderedValue, error)
 		}
 		f.pos++
 	}
-	token := strings.TrimSpace(f.text[start:f.pos])
+	token := strings.Trim(f.text[start:f.pos], orderedYAMLBlockAllChars)
 	if err := validateOrderedPlainToken(token); err != nil {
 		return PlanFrontmatterOrderedValue{}, err
 	}
