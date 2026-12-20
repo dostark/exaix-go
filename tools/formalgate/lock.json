@@ -1,51 +1,51 @@
 {
-  "version": "0.2.0",
-  "tag": "v0.2.0",
+  "version": "0.3.0",
+  "tag": "v0.3.0",
   "dafny_version": "4.11.0",
   "source_date_epoch": 1704067200,
-  "base_url": "https://github.com/dostark/provright/releases/download/v0.2.0",
+  "base_url": "https://github.com/dostark/provright/releases/download/v0.3.0",
   "assets": {
     "darwin/amd64": {
-      "archive": "provright-0.2.0-darwin-amd64.tar.gz",
-      "sha256": "a5e2e85ca6de4237675c3cbb8c73f5a55825ec106fd2b57bb4b333a84e825b6d",
+      "archive": "provright-0.3.0-darwin-amd64.tar.gz",
+      "sha256": "36365f345d7b5bf16273c212acc889752a53ec6b6690eb3f39a7d95ddf697a9f",
       "binaries": {
-        "provright": "f94e7fead0f2fedfe27dd7a550b9b56282ec40ae13e8a036e390b42493941881",
-        "provright-corpus": "5bcf0c448bd53b8c2c4f46df4ce9d87d68925ed0ca06792ef61a04e163c21cea"
+        "provright": "51af8ff94af63663e2b100e9dcfb24cb965cd725b7be1170e897a4229e86ba12",
+        "provright-corpus": "7dec046a0648d5c9680871fabb65d7ba5c40e850aa039d0de2780f96167a8de9"
       }
     },
     "darwin/arm64": {
-      "archive": "provright-0.2.0-darwin-arm64.tar.gz",
-      "sha256": "a6184cec8844167cf17911ac45a3ad0cf48a6f8b823cd7c1216ac4ea8b1c5804",
+      "archive": "provright-0.3.0-darwin-arm64.tar.gz",
+      "sha256": "899f74030c66bea2052e06ff4651b9e12d2452700fb1a9a15ac9bddf58ff482f",
       "binaries": {
-        "provright": "eb397f0dff64cf6dff5977acd6773398758dca854abffccd58dd4cfe15674328",
-        "provright-corpus": "503c3ef3bfec8d2e2905467d82cece20bd6ec547e613d12294988732c040021a"
+        "provright": "c81dfb279268fa0e7842ece964acc1d16facb53dfaa7c6d356f5555395ee8f30",
+        "provright-corpus": "28bd764fb86997896b0af9c05dcb546705a2634a6f75fd0d740e24db595adf67"
       }
     },
     "linux/amd64": {
-      "archive": "provright-0.2.0-linux-amd64.tar.gz",
-      "sha256": "f602dd66cb84ef3916f955388435ed52aff4593b5d65105bff5a46c06f1ba803",
+      "archive": "provright-0.3.0-linux-amd64.tar.gz",
+      "sha256": "ec288c3ca466de0a99f771a3560fb1caa5f72ff5c06430ddefd20c5556527d0d",
       "binaries": {
-        "provright": "49a610fae4b801d1660ec81f777d60c17088dc5192e950f85550d9a177ae7810",
-        "provright-corpus": "a86d6088b8faf1182c64d80a7442f91830ee574f62c6ebdf2a4129e53b161df0"
+        "provright": "7ce610840a76609d66d39a22c64b9ef788ca46a89a8fcefef5e1ea0af89aac8c",
+        "provright-corpus": "a6a704d21f8f085aa716a3eb66b111c0038e7306e6d148e02e690e407fb81d53"
       }
     },
     "linux/arm64": {
-      "archive": "provright-0.2.0-linux-arm64.tar.gz",
-      "sha256": "4bf5cd093c035d923dd299297d39afde8d0f14ca0268fca1214bc030e805ff9d",
+      "archive": "provright-0.3.0-linux-arm64.tar.gz",
+      "sha256": "c53e9ade031607e92dbf2c1ddbc6cc733658b4f6faefcee593119f8eb02a73b9",
       "binaries": {
-        "provright": "0fe2783d2f97a5e23384c87d7d49d8d065cc82b703e64a9052e89868bce16194",
-        "provright-corpus": "be62bc05e3fe6351d87e50e34103b39ddacdacc19bb07b1076a2c5268c9e1052"
+        "provright": "46835c491ec6de0af11b379b54a2ae33f0439624a94443e70ac10bd22dc7da18",
+        "provright-corpus": "17f9629e7e035cab97972076ef6019ae343ceb72f730f780b629c55126dcbd61"
       }
     }
   },
   "plugin": {
-    "archive": "provright-plugin-0.2.0-dafny4.11.0.tar.gz",
-    "sha256": "bed5a8e12905f9f0b46a2830716f5cd238cd174bec26ef4362ef70fc952523ba",
+    "archive": "provright-plugin-0.3.0-dafny4.11.0.tar.gz",
+    "sha256": "ff48d7384f9264b37be7ea1f8112205d160980ef6ca7af2bca3233a25afac8b4",
     "dll": "FormalGateFacts.dll",
-    "dll_sha256": "8db162b75ef377fd1e0a370e4e37055bd9838ddd7d20a63b9604e83e25ec2d85"
+    "dll_sha256": "1a1b2f9e702b371b3dd95b0cd325c9bbdf658f7c21862a19a1d4705c23360c7f"
   },
   "corpus": {
-    "archive": "provright-corpus-0.2.0.tar.gz",
+    "archive": "provright-corpus-0.3.0.tar.gz",
     "sha256": "a0be9de2526412e5e8912ec94f2adaca271c43faf7d1a84fed9cc68a37c88bc8"
   }
 }

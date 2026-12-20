@@ -985,8 +985,8 @@ case or assertion, a wrong owner, a missing handoff and a missing row.
 ## Formal-layer gate
 
 `tools/formalgate` is a digest-verifying wrapper around the pinned third-party `provright`
-`v0.2.0` (`v0.2.0`, Apache-2.0) tool. It verifies release assets from
-`https://github.com/dostark/provright/releases/download/v0.2.0`, caches them, and forwards
+`v0.3.0` (`v0.3.0`, Apache-2.0) tool. It verifies release assets from
+`https://github.com/dostark/provright/releases/download/v0.3.0`, caches them, and forwards
 commands to the verified binaries. The repository does not build `FormalGateFacts.dll` from
 source and does not require .NET 8. The plugin is the prebuilt DLL archive locked in
 [tools/formalgate/lock.json](../tools/formalgate/lock.json).
@@ -1074,7 +1074,7 @@ go run ./tools/formalgate corpus [-dafny <path>] [-parallel <n>] [-json]
 `version` verifies the cached or downloaded CLI binaries, plugin DLL, and retained corpus
 archive, checks that `profile.dafny_version` equals `lock.dafny_version`, runs the verified
 `provright version`, confirms its reported versions match the lock, and prints
-`provright 0.2.0` and `dafny 4.11.0`. `check` and `digest` require profile/lock Dafny version
+`provright 0.3.0` and `dafny 4.11.0`. `check` and `digest` require profile/lock Dafny version
 equality, verify that `dafny --version` starts with the locked version or
 `<locked-version>+`, ensure the verified CLI and plugin assets, and run the verified reference
 gate with the absolute repository `profile.json` and cached plugin DLL. `check` forwards
@@ -1327,7 +1327,7 @@ A new target that compiles an internal package belongs after `layercheck`.
 2. Verify `(cd <download-dir> && sha256sum -c SHA256SUMS)` and
    `go run ./cmd/releasebundle -verify <download-dir>` in a `provright` checkout.
 3. Copy the release `checksums.json` fields into [tools/formalgate/lock.json](../tools/formalgate/lock.json)
-   and add the release `base_url`; keep `source_date_epoch` at `1704067200` for `v0.2.0`.
+   and add the release `base_url`; keep `source_date_epoch` at `1704067200` for `v0.3.0`.
 4. Record the verified release receipt with the tag commit, release URL,
    checksums/SHA256SUMS digests and copied asset, plugin and corpus fields.
 5. Run `make formalgate-version`, `make formalgate DAFNY=<path>`,

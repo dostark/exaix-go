@@ -66,9 +66,9 @@ runtime dependency to the static worker binary.
 
 ## Third-party formal gate
 
-`provright v0.2.0` (`v0.2.0`, Apache-2.0) is the pinned third-party Dafny gate and escape
-corpus from <https://github.com/dostark/provright/releases/tag/v0.2.0>. Release downloads
-come from `https://github.com/dostark/provright/releases/download/v0.2.0` and are pinned in
+`provright v0.3.0` (`v0.3.0`, Apache-2.0) is the pinned third-party Dafny gate and escape
+corpus from <https://github.com/dostark/provright/releases/tag/v0.3.0>. Release downloads
+come from `https://github.com/dostark/provright/releases/download/v0.3.0` and are pinned in
 [tools/formalgate/lock.json](../tools/formalgate/lock.json). The lock records
 `source_date_epoch: 1704067200`, the four host archives for `linux/amd64`, `linux/arm64`,
 `darwin/amd64` and `darwin/arm64`, the extracted `provright` and `provright-corpus` binary
