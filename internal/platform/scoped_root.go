@@ -914,6 +914,17 @@ func (r *rootFiles) removeTemp(ctx context.Context, name string) error {
 	return r.removeRegular(ctx, name, parts)
 }
 
+// removeRegularFile removes one regular file below the root while the writer lock and lease are held.
+func (p *RootPublisher) removeRegularFile(ctx context.Context, name string) error {
+	return p.WithWriterLock(ctx, func() error {
+		parts, ok := p.entry.files.components(name)
+		if !ok {
+			return &FileReadError{Name: name, Kind: FileReadInvalidName}
+		}
+		return p.entry.files.removeRegular(ctx, name, parts)
+	})
+}
+
 // EnsureDir creates a directory below the root. It rejects a symlink or a non-directory at any
 // existing component. It holds the writer lock and the generation lease.
 func (p *RootPublisher) EnsureDir(ctx context.Context, dir string) error {

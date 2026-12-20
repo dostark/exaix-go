@@ -28,6 +28,8 @@ const (
 	RunSlotRequest = "request"
 	// RunSlotRun holds the admitted run definition.
 	RunSlotRun = "run"
+	// RunSlotGrant holds one approval grant slot of one run.
+	RunSlotGrant = "grant"
 
 	// MaxRunContentBytes is the largest content that one slot accepts.
 	MaxRunContentBytes = 4 << 20
@@ -38,6 +40,12 @@ const (
 	runDescriptorSchema = 1
 	runPathSeparator    = "/"
 	runIdentityMax      = 128
+	runGrantPrefix      = "grant-"
+	runGrantUUIDLength  = 36
+	runGrantHyphen1     = 8
+	runGrantHyphen2     = 13
+	runGrantHyphen3     = 18
+	runGrantHyphen4     = 23
 
 	// RunPublishCreated reports a new immutable slot.
 	RunPublishCreated = "created"
@@ -100,6 +108,12 @@ type RunSlot struct {
 
 // NewRunSlot validates a slot kind and item identifier.
 func NewRunSlot(kind, item string) (RunSlot, error) {
+	if kind == RunSlotGrant {
+		if !validGrantSlotItem(item) {
+			return RunSlot{}, &RunDirectoryError{Category: RunErrorInvalidSlot}
+		}
+		return RunSlot{Kind: kind, Item: item}, nil
+	}
 	switch kind {
 	case RunSlotPlan, RunSlotSummary, RunSlotEvidence, RunSlotEscalation, RunSlotSpecification,
 		RunSlotRequest, RunSlotRun:
@@ -112,12 +126,34 @@ func NewRunSlot(kind, item string) (RunSlot, error) {
 	return RunSlot{Kind: kind, Item: item}, nil
 }
 
+func validGrantSlotItem(item string) bool {
+	if len(item) != len(runGrantPrefix)+runGrantUUIDLength || !strings.HasPrefix(item, runGrantPrefix) {
+		return false
+	}
+	uuid := item[len(runGrantPrefix):]
+	for index := range len(uuid) {
+		switch index {
+		case runGrantHyphen1, runGrantHyphen2, runGrantHyphen3, runGrantHyphen4:
+			if uuid[index] != '-' {
+				return false
+			}
+		default:
+			char := uuid[index]
+			if (char < '0' || char > '9') && (char < 'a' || char > 'f') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // RunStore reads, lists and writes one managed run root. The platform implements it.
 type RunStore interface {
 	ReadRunFile(ctx context.Context, name string) ([]byte, error)
 	ListRunFiles(ctx context.Context, dir string) ([]string, error)
 	WriteRunFile(ctx context.Context, name string, data []byte) error
 	EnsureRunDir(ctx context.Context, dir string) error
+	RemoveRunFile(ctx context.Context, name string) error
 }
 
 // RunDirectory publishes and reads immutable run content.
@@ -235,6 +271,52 @@ func (d *RunDirectory) ReadRunContent(ctx context.Context, slot RunSlot) ([]byte
 		return nil, &RunDirectoryError{Category: RunErrorCorrupt}
 	}
 	return slices.Clone(data), nil
+}
+
+// ListRunContent lists valid grant descriptors of one run in ascending item order.
+func (d *RunDirectory) ListRunContent(ctx context.Context, kind string) ([]RunSlot, error) {
+	if kind != RunSlotGrant {
+		return nil, &RunDirectoryError{Category: RunErrorInvalidSlot}
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	dir := d.prefix() + runPathSeparator + runSlotPrefix + RunSlotGrant
+	names, err := d.store.ListRunFiles(ctx, dir)
+	if err != nil {
+		if isMissingRunFile(err) {
+			return []RunSlot{}, nil
+		}
+		return nil, &RunDirectoryError{Category: RunErrorStore}
+	}
+	slots := make([]RunSlot, 0, len(names))
+	for _, name := range names {
+		slot, slotErr := NewRunSlot(RunSlotGrant, name)
+		if slotErr != nil {
+			continue
+		}
+		slots = append(slots, slot)
+	}
+	slices.SortFunc(slots, func(left, right RunSlot) int {
+		return strings.Compare(left.Item, right.Item)
+	})
+	return slots, nil
+}
+
+// RemoveRunContent removes one grant descriptor without removing its object bytes.
+func (d *RunDirectory) RemoveRunContent(ctx context.Context, slot RunSlot) error {
+	if slot.Kind != RunSlotGrant {
+		return &RunDirectoryError{Category: RunErrorInvalidSlot}
+	}
+	if _, err := NewRunSlot(slot.Kind, slot.Item); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	err := d.store.RemoveRunFile(ctx, d.slotName(slot))
+	if err != nil && !isMissingRunFile(err) {
+		return err
+	}
+	return nil
 }
 
 func (d *RunDirectory) ensureObject(ctx context.Context, digest string, data []byte) error {

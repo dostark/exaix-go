@@ -89,6 +89,15 @@ func (r *RunRoot) RemoveRunTemp(ctx context.Context, name string) error {
 	return r.publisher.RemoveTemp(ctx, mapped)
 }
 
+// RemoveRunFile removes one regular file below the run root with the writer lock and lease held.
+func (r *RunRoot) RemoveRunFile(ctx context.Context, name string) error {
+	mapped, err := r.name(name)
+	if err != nil {
+		return err
+	}
+	return r.publisher.removeRegularFile(ctx, mapped)
+}
+
 // RunRecoveryFiles is the read, list and temporary removal facet of a locked run root.
 type RunRecoveryFiles interface {
 	ReadRunFile(ctx context.Context, name string) ([]byte, error)

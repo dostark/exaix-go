@@ -57,6 +57,16 @@ func (s *memoryRunStore) WriteRunFile(_ context.Context, name string, data []byt
 
 func (s *memoryRunStore) EnsureRunDir(context.Context, string) error { return nil }
 
+func (s *memoryRunStore) RemoveRunFile(_ context.Context, name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.files[name]; !ok {
+		return missingRunFileError{}
+	}
+	delete(s.files, name)
+	return nil
+}
+
 // journalRowBuffer holds the rows of one test without blocking the controller.
 const journalRowBuffer = 256
 
@@ -204,6 +214,18 @@ func (tx *admissionTx) RequestClarification(
 		}
 	}
 	return l1.FoldRequestClarification(rows)
+}
+
+func (tx *admissionTx) PlanApprovalByRequestID(string) (l1.PlanApprovalState, bool, error) {
+	return l1.PlanApprovalState{}, false, nil
+}
+
+func (tx *admissionTx) PlanApprovalByRun(leaf.RunID) (l1.PlanApprovalState, bool, error) {
+	return l1.PlanApprovalState{}, false, nil
+}
+
+func (tx *admissionTx) PortalSubmissionByTrace(string) (l1.PortalSubmissionState, bool, error) {
+	return l1.PortalSubmissionState{}, false, nil
 }
 
 func (tx *admissionTx) AppendInputs(inputs []l1.JournalInput) error {

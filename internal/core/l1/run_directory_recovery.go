@@ -112,7 +112,7 @@ func (d *RunDirectory) recoverSlots(
 	slots := map[RunSlot]string{}
 	for _, kind := range []string{
 		RunSlotPlan, RunSlotSummary, RunSlotEvidence, RunSlotEscalation, RunSlotSpecification,
-		RunSlotRequest, RunSlotRun,
+		RunSlotRequest, RunSlotRun, RunSlotGrant,
 	} {
 		names, err := d.listRunDir(ctx, store, runSlotPrefix+kind)
 		if err != nil {
@@ -172,16 +172,10 @@ func (d *RunDirectory) checkJournalReferences(
 	complete := map[RunSlot]bool{}
 	incomplete := map[RunSlot]bool{}
 	for _, ref := range references {
-		if digest, found := slots[ref.Slot]; found && digest == ref.Digest {
-			complete[ref.Slot] = true
-		} else {
-			incomplete[ref.Slot] = true
-		}
+		recordJournalReference(ref, slots, complete, incomplete)
 	}
 	for slot := range slots {
-		if !complete[slot] {
-			incomplete[slot] = true
-		}
+		markUnreferencedSlot(slot, complete, incomplete)
 	}
 	for slot := range incomplete {
 		result.IncompleteJournal = append(result.IncompleteJournal, slot)
@@ -193,6 +187,29 @@ func (d *RunDirectory) checkJournalReferences(
 		return strings.Compare(a.Kind, b.Kind)
 	})
 	return nil
+}
+
+func recordJournalReference(
+	ref RunRecoveryReference, slots map[RunSlot]string,
+	complete, incomplete map[RunSlot]bool,
+) {
+	if ref.Slot.Kind == RunSlotGrant {
+		return
+	}
+	if digest, found := slots[ref.Slot]; found && digest == ref.Digest {
+		complete[ref.Slot] = true
+		return
+	}
+	incomplete[ref.Slot] = true
+}
+
+func markUnreferencedSlot(slot RunSlot, complete, incomplete map[RunSlot]bool) {
+	if slot.Kind == RunSlotGrant {
+		return
+	}
+	if !complete[slot] {
+		incomplete[slot] = true
+	}
 }
 
 func (d *RunDirectory) checkObjectBytes(

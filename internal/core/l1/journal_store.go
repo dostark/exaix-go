@@ -49,6 +49,9 @@ type JournalTx interface {
 	RunEvents(runID leaf.RunID) ([]schemas.FactoryEvent, error)
 	IngressAdmitted(ingressKey string) (bool, error)
 	RequestClarification(requestID leaf.RequestID, traceID leaf.RunID) (RequestClarificationState, error)
+	PlanApprovalByRequestID(requestID string) (PlanApprovalState, bool, error)
+	PlanApprovalByRun(runID leaf.RunID) (PlanApprovalState, bool, error)
+	PortalSubmissionByTrace(trace string) (PortalSubmissionState, bool, error)
 	AppendInputs(inputs []JournalInput) error
 	AppendFactoryEvents(runID leaf.RunID, entries []FactoryJournalEntry) error
 }

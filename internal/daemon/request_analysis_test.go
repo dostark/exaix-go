@@ -401,6 +401,16 @@ func (s *failingAnalysisStore) WriteRunFile(_ context.Context, name string, data
 
 func (s *failingAnalysisStore) EnsureRunDir(context.Context, string) error { return nil }
 
+func (s *failingAnalysisStore) RemoveRunFile(_ context.Context, name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.files[name]; !ok {
+		return missingRunFileError{}
+	}
+	delete(s.files, name)
+	return nil
+}
+
 func TestAnalysisPersistFailureDoesNotStopPlanning(t *testing.T) {
 	fixture := loadRequestAnalysisFixture(t)
 	now := fixtureAnalysisNow(t, fixture)

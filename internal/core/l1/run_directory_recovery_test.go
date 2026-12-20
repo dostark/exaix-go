@@ -64,6 +64,16 @@ func (s *memoryRunStore) WriteRunFile(_ context.Context, name string, data []byt
 
 func (s *memoryRunStore) EnsureRunDir(context.Context, string) error { return nil }
 
+func (s *memoryRunStore) RemoveRunFile(_ context.Context, name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, found := s.files[name]; !found {
+		return &missingRunFileError{name: name}
+	}
+	delete(s.files, name)
+	return nil
+}
+
 func (s *memoryRunStore) RemoveRunTemp(_ context.Context, name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -594,5 +604,42 @@ func TestSpecificationSlotRecoversVerifiedRevisions(t *testing.T) {
 	read, err := directory.ReadRunContent(t.Context(), firstSlot)
 	if err != nil || string(read) != contents[0] {
 		t.Fatalf("first revision after recovery: %q %v", read, err)
+	}
+}
+
+func TestRunRecoveryExcludesGrantSlotsFromJournalCompleteness(t *testing.T) {
+	const validItem = "grant-11111111-1111-4111-8111-111111111111"
+	const malformedItem = "grant-22222222-2222-4222-8222-222222222222"
+	directory, store := newRecoveryDirectory(t)
+	published := publishRunSlot(t, directory, l1.RunSlotGrant, validItem, "grant bytes")
+	store.files["runs/run-1/slots/grant/.publish-deadbeefdeadbeef"] = []byte("partial")
+	store.files["runs/run-1/slots/grant/not-a-grant"] = []byte("{}")
+	store.files["runs/run-1/slots/grant/"+malformedItem] = []byte("not json")
+	result, err := directory.RecoverRunContent(t.Context(), recoveryJournal{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(result.RemovedTemps, []string{"slots/grant/.publish-deadbeefdeadbeef"}) {
+		t.Errorf("removed temps = %v, want the grant publish temporary", result.RemovedTemps)
+	}
+	wantIncomplete := []string{"slots/grant/" + malformedItem, "slots/grant/not-a-grant"}
+	if !slices.Equal(result.Incomplete, wantIncomplete) {
+		t.Errorf("incomplete = %v, want %v", result.Incomplete, wantIncomplete)
+	}
+	if len(result.IncompleteJournal) != 0 {
+		t.Errorf("incomplete journal = %v, want no grant journal completeness failure", result.IncompleteJournal)
+	}
+	if len(result.Orphans) != 0 {
+		t.Errorf("orphans = %v, want no orphan for the referenced grant object", result.Orphans)
+	}
+	object := "runs/run-1/objects/" + published.Digest
+	if _, found := store.files[object]; !found {
+		t.Error("recovery removed the referenced grant object")
+	}
+	if _, found := store.files["runs/run-1/slots/grant/"+validItem]; !found {
+		t.Error("recovery removed the valid grant descriptor")
+	}
+	if _, found := store.files["runs/run-1/slots/grant/.publish-deadbeefdeadbeef"]; found {
+		t.Error("recovery kept the grant publish temporary")
 	}
 }

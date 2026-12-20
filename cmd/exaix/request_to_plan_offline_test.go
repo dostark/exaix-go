@@ -94,6 +94,18 @@ func (*offlineTx) RequestClarification(leaf.RequestID, leaf.RunID) (l1.RequestCl
 	return l1.RequestClarificationState{}, nil
 }
 
+func (*offlineTx) PlanApprovalByRequestID(string) (l1.PlanApprovalState, bool, error) {
+	return l1.PlanApprovalState{}, false, nil
+}
+
+func (*offlineTx) PlanApprovalByRun(leaf.RunID) (l1.PlanApprovalState, bool, error) {
+	return l1.PlanApprovalState{}, false, nil
+}
+
+func (*offlineTx) PortalSubmissionByTrace(string) (l1.PortalSubmissionState, bool, error) {
+	return l1.PortalSubmissionState{}, false, nil
+}
+
 func (tx *offlineTx) AppendInputs(inputs []l1.JournalInput) error {
 	tx.inputs = append(tx.inputs, inputs...)
 	for _, input := range inputs {
@@ -147,6 +159,16 @@ func (s *offlineRunStore) WriteRunFile(_ context.Context, name string, data []by
 }
 
 func (s *offlineRunStore) EnsureRunDir(context.Context, string) error { return nil }
+
+func (s *offlineRunStore) RemoveRunFile(_ context.Context, name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.files[name]; !ok {
+		return offlineMissingError{}
+	}
+	delete(s.files, name)
+	return nil
+}
 
 type blockingContinuation struct {
 	entered  chan struct{}

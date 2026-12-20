@@ -11,6 +11,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -238,6 +240,10 @@ func (fakeRunStore) EnsureRunDir(context.Context, string) error {
 	return errors.New("unused")
 }
 
+func (fakeRunStore) RemoveRunFile(context.Context, string) error {
+	return errors.New("unused")
+}
+
 func TestParkRunPublishesEscalationBeforeRelease(t *testing.T) {
 	dir := t.TempDir()
 	run := newRunDirectory(t, dir)
@@ -409,3 +415,201 @@ func TestRunContentUsesSingleRunPrefix(t *testing.T) {
 		t.Fatalf("a doubled runs directory exists: %v", err)
 	}
 }
+
+func TestGrantSlotAccepted(t *testing.T) {
+	const item = "grant-123e4567-e89b-42d3-a456-426614174000"
+	slot, err := l1.NewRunSlot(l1.RunSlotGrant, item)
+	if err != nil || slot.Kind != l1.RunSlotGrant || slot.Item != item {
+		t.Fatalf("NewRunSlot(grant, valid) = %+v, %v", slot, err)
+	}
+	dir := t.TempDir()
+	run := newRunDirectory(t, dir)
+	content := []byte("approval grant bytes")
+	result, err := run.PublishRunContent(t.Context(), slot, content)
+	if err != nil || result.Outcome != l1.RunPublishCreated || result.Kind != l1.RunSlotGrant ||
+		result.Item != item {
+		t.Fatalf("publish grant = %+v, %v", result, err)
+	}
+	read, err := run.ReadRunContent(t.Context(), slot)
+	if err != nil || string(read) != string(content) {
+		t.Fatalf("read grant = %q, %v", read, err)
+	}
+	descriptor := filepath.Join(dir, "runs", runTestID, "slots", "grant", item)
+	if _, err = os.Stat(descriptor); err != nil {
+		t.Fatalf("grant descriptor missing: %v", err)
+	}
+	for _, candidate := range []string{
+		"", "123e4567-e89b-42d3-a456-426614174000",
+		"grant-123E4567-e89b-42d3-a456-426614174000",
+		"grant-123e4567-e89b-42d3-a456-42661417400",
+		"grant-123e4567e89b42d3a456426614174000",
+		"grant-123e4567-e89b-42d3-a456-4266141740000",
+		"grant-123e4567-e89b-42d3-a456-42661417400g",
+		"grant-", "grant-UPPER", "../grant-123e4567-e89b-42d3-a456-426614174000",
+		"grant-" + strings.Repeat("a", 129),
+	} {
+		if _, err = l1.NewRunSlot(l1.RunSlotGrant, candidate); !isRunCategory(err, l1.RunErrorInvalidSlot) {
+			t.Errorf("NewRunSlot(grant, %q) = %v, want invalid_slot", candidate, err)
+		}
+	}
+}
+
+func TestRunDirectoryRemovesAndListsSlots(t *testing.T) {
+	dir := t.TempDir()
+	run := newRunDirectory(t, dir)
+	assertEmptyGrantList(t, run)
+	items := []string{
+		"grant-33333333-3333-4333-8333-333333333333",
+		"grant-11111111-1111-4111-8111-111111111111",
+		"grant-22222222-2222-4222-8222-222222222222",
+	}
+	published := publishGrantSlots(t, run, items)
+	writeGrantNoise(t, dir)
+	slots := listedGrantSlots(t, run)
+	wantItems := slices.Sorted(slices.Values(items))
+	if got := grantSlotItems(slots); !slices.Equal(got, wantItems) {
+		t.Fatalf("listed items = %v, want %v", got, wantItems)
+	}
+	assertGrantRemoved(t, dir, run, slots[0], published[slots[0].Item])
+	assertRemovalErrors(t, run, dir)
+}
+
+func assertEmptyGrantList(t *testing.T, run *l1.RunDirectory) {
+	t.Helper()
+	empty, err := run.ListRunContent(t.Context(), l1.RunSlotGrant)
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("empty grant list = %v, %v", empty, err)
+	}
+}
+
+func publishGrantSlots(
+	t *testing.T, run *l1.RunDirectory, items []string,
+) map[string]l1.RunPublishResult {
+	t.Helper()
+	published := map[string]l1.RunPublishResult{}
+	for _, item := range items {
+		slot, err := l1.NewRunSlot(l1.RunSlotGrant, item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := run.PublishRunContent(t.Context(), slot, []byte("grant "+item))
+		if err != nil {
+			t.Fatal(err)
+		}
+		published[item] = result
+	}
+	return published
+}
+
+func writeGrantNoise(t *testing.T, dir string) {
+	t.Helper()
+	slotsDir := filepath.Join(dir, "runs", runTestID, "slots", "grant")
+	for name, content := range map[string]string{
+		"malformed-item":                             "malformed",
+		".publish-deadbeefdeadbeef":                  "temp",
+		"grant-123E4567-E89B-42D3-A456-426614174000": "upper",
+	} {
+		if err := os.WriteFile(filepath.Join(slotsDir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func listedGrantSlots(t *testing.T, run *l1.RunDirectory) []l1.RunSlot {
+	t.Helper()
+	slots, err := run.ListRunContent(t.Context(), l1.RunSlotGrant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, slot := range slots {
+		if slot.Kind != l1.RunSlotGrant {
+			t.Fatalf("listed slot kind = %q, want grant", slot.Kind)
+		}
+	}
+	return slots
+}
+
+func grantSlotItems(slots []l1.RunSlot) []string {
+	items := make([]string, len(slots))
+	for index, slot := range slots {
+		items[index] = slot.Item
+	}
+	return items
+}
+
+func assertGrantRemoved(
+	t *testing.T, dir string, run *l1.RunDirectory,
+	slot l1.RunSlot, published l1.RunPublishResult,
+) {
+	t.Helper()
+	if err := run.RemoveRunContent(t.Context(), slot); err != nil {
+		t.Fatal(err)
+	}
+	slotsDir := filepath.Join(dir, "runs", runTestID, "slots", "grant")
+	if _, err := os.Stat(filepath.Join(slotsDir, slot.Item)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("removed descriptor stat error = %v", err)
+	}
+	object := filepath.Join(dir, "runs", runTestID, "objects", published.Digest)
+	if _, err := os.Stat(object); err != nil {
+		t.Fatalf("object bytes were removed: %v", err)
+	}
+	remaining, err := run.ListRunContent(t.Context(), l1.RunSlotGrant)
+	if err != nil || len(remaining) != 2 {
+		t.Fatalf("remaining slots = %v, %v", remaining, err)
+	}
+}
+
+func assertRemovalErrors(t *testing.T, run *l1.RunDirectory, dir string) {
+	t.Helper()
+	missing := l1.RunSlot{
+		Kind: l1.RunSlotGrant, Item: "grant-44444444-4444-4444-8444-444444444444",
+	}
+	if err := run.RemoveRunContent(t.Context(), missing); err != nil {
+		t.Fatalf("idempotent removal = %v", err)
+	}
+	for _, candidate := range []string{"not-a-grant", "grant-UPPER", ""} {
+		slot := l1.RunSlot{Kind: l1.RunSlotGrant, Item: candidate}
+		if err := run.RemoveRunContent(t.Context(), slot); !isRunCategory(err, l1.RunErrorInvalidSlot) {
+			t.Errorf("RemoveRunContent(%q) = %v, want invalid_slot", candidate, err)
+		}
+	}
+	boom := errors.New("remove boom")
+	failing, err := l1.NewRunDirectory(runTestID, failingRemoveRunStore{err: boom})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = failing.RemoveRunContent(t.Context(), missing); !errors.Is(err, boom) {
+		t.Fatalf("removal error = %v, want the store error", err)
+	}
+	if _, err = os.Stat(filepath.Join(dir, "runs", runTestID, "slots", "grant", "malformed-item")); err != nil {
+		t.Fatalf("unrelated malformed entry changed: %v", err)
+	}
+}
+
+func TestRunDirectoryListRemoveRefusesOtherKinds(t *testing.T) {
+	run, err := l1.NewRunDirectory(runTestID, fakeRunStore{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, slot := range []l1.RunSlot{
+		{Kind: l1.RunSlotPlan, Item: "plan-1"},
+		{Kind: l1.RunSlotRun, Item: "definition"},
+		{Kind: l1.RunSlotRequest, Item: "ingress"},
+		{Kind: "skills", Item: "skill-1"},
+		{Kind: "unknown", Item: "item"},
+	} {
+		if _, err = run.ListRunContent(t.Context(), slot.Kind); !isRunCategory(err, l1.RunErrorInvalidSlot) {
+			t.Errorf("ListRunContent(%q) = %v, want invalid_slot", slot.Kind, err)
+		}
+		if err = run.RemoveRunContent(t.Context(), slot); !isRunCategory(err, l1.RunErrorInvalidSlot) {
+			t.Errorf("RemoveRunContent(%q) = %v, want invalid_slot", slot.Kind, err)
+		}
+	}
+}
+
+type failingRemoveRunStore struct {
+	fakeRunStore
+	err error
+}
+
+func (s failingRemoveRunStore) RemoveRunFile(context.Context, string) error { return s.err }
