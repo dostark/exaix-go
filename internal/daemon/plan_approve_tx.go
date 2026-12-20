@@ -1,0 +1,195 @@
+package daemon
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"time"
+
+	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
+)
+
+// commitApproval repeats every check inside one write transaction, consumes the grant and appends the
+// approval row. The replayed result reports that another writer committed the same request first.
+func (c *planController) commitApproval(
+	ctx context.Context, attempt *approvalAttempt,
+) (row l1.PlanApprovalState, replayed bool, err error) {
+	_, err = c.cfg.Journal.WithWriteTx(ctx, func(tx l1.JournalTx) error {
+		stored, found, lookupErr := tx.PlanApprovalByRequestID(attempt.command.requestID)
+		if lookupErr != nil {
+			return lookupErr
+		}
+		if found {
+			row, replayed = stored, true
+			_, conflict := replayApproval(attempt.command, stored)
+			return conflict
+		}
+		if checkErr := c.recheckApproval(ctx, tx, attempt); checkErr != nil {
+			return checkErr
+		}
+		var appendErr error
+		row, appendErr = c.appendApproval(tx, attempt)
+		return appendErr
+	})
+	if err != nil {
+		return l1.PlanApprovalState{}, false, err
+	}
+	return row, replayed, nil
+}
+
+func (c *planController) recheckApproval(ctx context.Context, tx l1.JournalTx, attempt *approvalAttempt) error {
+	runID := attempt.command.runID
+	if _, found, err := tx.PlanApprovalByRun(runID); err != nil {
+		return err
+	} else if found {
+		return refusePlan(PlanReasonStateConflict)
+	}
+	events, err := tx.RunEvents(runID)
+	if err != nil {
+		return err
+	}
+	err = requireAwaitingPlan(attempt.command, events)
+	if err != nil {
+		return err
+	}
+	plan, err := c.recheckStoredPlan(ctx, attempt)
+	if err != nil {
+		return err
+	}
+	if err := c.recheckBinding(tx, attempt); err != nil {
+		return err
+	}
+	if err := recheckGrantSlot(ctx, attempt); err != nil {
+		return err
+	}
+	return validatePlanActions(plan)
+}
+
+// recheckStoredPlan reads the run definition and the plan again. A changed bound value is a conflict.
+func (c *planController) recheckStoredPlan(ctx context.Context, attempt *approvalAttempt) (schemas.Plan, error) {
+	before := attempt.stored
+	run, err := readRunDefinition(ctx, before.directory, attempt.command.runID)
+	if err != nil {
+		return schemas.Plan{}, err
+	}
+	if run.RequestID != before.run.RequestID || run.Repository != before.run.Repository ||
+		approvalTenant(run) != approvalTenant(before.run) {
+		return schemas.Plan{}, refusePlan(PlanReasonStateConflict)
+	}
+	raw, err := readPlanBytes(ctx, before.directory)
+	if err != nil {
+		return schemas.Plan{}, err
+	}
+	plan, err := decodeStoredPlan(raw)
+	if err != nil {
+		return schemas.Plan{}, err
+	}
+	if PlanReplyDigest(raw) != attempt.command.digest {
+		return schemas.Plan{}, refusePlan(PlanReasonStaleDigest)
+	}
+	return plan, nil
+}
+
+// recheckBinding compares the portal submission and the configuration with the values of the grant.
+func (c *planController) recheckBinding(tx l1.JournalTx, attempt *approvalAttempt) error {
+	submission, found, err := tx.PortalSubmissionByTrace(string(attempt.command.runID))
+	if err != nil {
+		return err
+	}
+	snapshot := c.cfg.Config.Current()
+	alias, _ := portalRepositoryAlias(attempt.stored.run.Repository)
+	validation, digestErr := schemas.ValidationBindingDigest(snapshot.Config.Portals, alias, nil)
+	if !found || !reflect.DeepEqual(submission, attempt.binding.submission) || digestErr != nil ||
+		validation != attempt.binding.validation || snapshot.Generation != attempt.binding.generation ||
+		policyRevisionOf(snapshot.Generation) != attempt.grant.PolicyRevision {
+		return refusePlan(PlanReasonStateConflict)
+	}
+	return nil
+}
+
+func recheckGrantSlot(ctx context.Context, attempt *approvalAttempt) error {
+	raw, err := attempt.stored.directory.ReadRunContent(ctx, attempt.slot)
+	if err != nil {
+		return slotRefusal(err, PlanReasonStateConflict)
+	}
+	if bytes.Equal(raw, attempt.raw) {
+		return nil
+	}
+	grant, err := schemas.DecodeApprovalGrant(raw, schemas.DefaultLimits())
+	// A version one grant decodes without a plan digest.
+	if err != nil || grant.PlanDigest == "" {
+		return refusePlan(PlanReasonApprovalBindingMissing)
+	}
+	return refusePlan(PlanReasonStateConflict)
+}
+
+// appendApproval writes the approved and consumed grant events and the approval row.
+func (c *planController) appendApproval(
+	tx l1.JournalTx, attempt *approvalAttempt,
+) (l1.PlanApprovalState, error) {
+	runID := attempt.command.runID
+	approved := schemas.FactoryEvent{
+		Version: 1, Type: schemas.FactoryEventGrantStateChanged, RecordID: string(attempt.grant.GrantID),
+		ContentDigest: attempt.stored.digest, GrantState: schemas.Set(leaf.ApprovalGrantApproved),
+	}
+	consumed, err := l0.ConsumeApprovalGrant(
+		attempt.grant, attempt.scope(), []schemas.FactoryEvent{approved}, attempt.approvedAt,
+	)
+	if errors.Is(err, l0.ErrGrantScopeMismatch) {
+		return l1.PlanApprovalState{}, refusePlan(PlanReasonStateConflict)
+	}
+	if err != nil {
+		return l1.PlanApprovalState{}, err
+	}
+	entry := func(id string, event schemas.FactoryEvent) l1.FactoryJournalEntry {
+		return l1.FactoryJournalEntry{Envelope: l1.JournalEnvelope{
+			ID: id, TraceID: string(runID), Actor: daemonActor, Timestamp: attempt.approvedAt,
+		}, Event: event}
+	}
+	err = tx.AppendFactoryEvents(runID, []l1.FactoryJournalEntry{
+		entry(attempt.ids.approved, approved), entry(attempt.ids.consumed, consumed),
+	})
+	if err != nil {
+		return l1.PlanApprovalState{}, err
+	}
+	row := c.approvalRow(attempt)
+	input, err := approvalInput(attempt.ids.row, EventPlanApproved, runID, attempt.approvedAt, row)
+	if err != nil {
+		return l1.PlanApprovalState{}, err
+	}
+	// The strict decoder is what every later reader applies, so a row it refuses must not commit.
+	if _, err = l1.DecodePlanApprovalState(input.Payload, schemas.DefaultLimits()); err != nil {
+		return l1.PlanApprovalState{}, err
+	}
+	return row, tx.AppendInputs([]l1.JournalInput{input})
+}
+
+func (c *planController) approvalRow(attempt *approvalAttempt) l1.PlanApprovalState {
+	grant := attempt.grant
+	return l1.PlanApprovalState{
+		RunID: attempt.command.runID, TraceID: string(attempt.command.runID),
+		ReplayRequestID: attempt.command.requestID, RequestID: attempt.stored.run.RequestID,
+		PlanDigest: grant.PlanDigest, ValidationDigest: grant.ValidationDigest,
+		RepositoryID: grant.RepositoryID, PortalGeneration: grant.PortalGeneration,
+		BaseRevision: grant.BaseRevision, ApprovalGrantID: grant.GrantID, ApprovedBy: grant.ApproverSubjectID,
+		ApprovedAt: attempt.approvedAt.Format(PlanApprovalTimestampLayout),
+		Outcome:    planApprovalOutcome, Via: planApprovalVia,
+	}
+}
+
+func approvalInput(
+	id, action string, runID leaf.RunID, at time.Time, payload any,
+) (l1.JournalInput, error) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return l1.JournalInput{}, err
+	}
+	return l1.JournalInput{
+		ID: id, TraceID: string(runID), Actor: daemonActor, ActionType: action, Payload: raw, Timestamp: at,
+	}, nil
+}

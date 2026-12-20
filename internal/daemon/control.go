@@ -118,6 +118,8 @@ type ControlRequest struct {
 	TraceID     string             `json:"trace_id,omitempty"`
 	RequestID   string             `json:"request_id,omitempty"`
 	Answers     []ClarifyAnswer    `json:"answers,omitempty"`
+	RunID       leaf.RunID         `json:"run_id,omitempty"`
+	PlanDigest  leaf.Digest        `json:"plan_digest,omitempty"`
 	Peer        PeerIdentity       `json:"-"`
 }
 
@@ -146,6 +148,9 @@ type ControlResponse struct {
 	// Round is the answered round, or the round of the listed questions.
 	Round     int               `json:"round,omitempty"`
 	Questions []ClarifyQuestion `json:"questions,omitempty"`
+	Plan      *PlanResult       `json:"plan,omitempty"`
+	// Message is the operator text of a refusal that has one.
+	Message string `json:"message,omitempty"`
 }
 
 // PortalResult holds the acknowledged values for a successful portal operation.

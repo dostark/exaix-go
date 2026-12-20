@@ -1,0 +1,195 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"log/slog"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/daemon"
+	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/platform/journalstore"
+	"github.com/dostark/exaix-go/internal/schemas"
+)
+
+const (
+	planControllerRunID   = leaf.RunID("11111111-2222-4333-8444-555555555555")
+	planControllerRequest = leaf.RequestID("request-11111111")
+	planControllerView    = "request-11111111_plan.md"
+)
+
+type staticPlanningSource struct{ snapshot daemon.PlanningConfigSnapshot }
+
+func (s staticPlanningSource) Current() daemon.PlanningConfigSnapshot { return s.snapshot }
+
+// seedPlanRun stores what a planned portal run leaves behind and returns the stored plan digest.
+func seedPlanRun(t *testing.T, s *planningSetup, runs daemon.RunDirectoryFactory) leaf.Digest {
+	t.Helper()
+	run, err := schemas.EncodeRun(schemas.Run{
+		RunID: planControllerRunID, RequestID: planControllerRequest, Deliverable: leaf.DeliverablePlan,
+		Requester:     schemas.RunRequesterClaim{Subject: "local-operator"},
+		Agent:         schemas.RunAgent{Blueprint: "coder", Model: "mock", Version: "1.0.0"},
+		Repository:    schemas.RunRepository{ID: "portal/app", BaseRef: "main", BaseSHA: strings.Repeat("0", 40)},
+		WorkingBranch: "feat/request-11111111", WorkflowVersion: "1.0.0",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := schemas.EncodePlan(schemas.Plan{
+		Description: "Change one file.",
+		Steps:       schemas.Set([]schemas.PlanStep{{Step: 1, Title: "Edit", Description: "Edit the file."}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	publishPlanSlot(t, runs, l1.RunSlotRun, "definition", run)
+	publishPlanSlot(t, runs, l1.RunSlotPlan, daemon.PlanSlotItem, plan)
+	digest := daemon.PlanReplyDigest(plan)
+	seedPlanJournal(t, s, digest)
+	return digest
+}
+
+func publishPlanSlot(t *testing.T, runs daemon.RunDirectoryFactory, kind, item string, data []byte) {
+	t.Helper()
+	directory, err := runs(planControllerRunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slot, err := l1.NewRunSlot(kind, item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = directory.PublishRunContent(t.Context(), slot, data); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func seedPlanJournal(t *testing.T, s *planningSetup, digest leaf.Digest) {
+	t.Helper()
+	submission, err := json.Marshal(map[string]any{
+		"alias": "app", "generation": 1, "grant_id": "grant-portal-1", "expires_at": "2030-01-01T00:00:00Z",
+		"file_sha256": string(digest), "request_id": string(planControllerRequest),
+		"trace_id": string(planControllerRunID),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.journal.AppendInputs(t.Context(), []l1.JournalInput{{
+		ID: "portal-row", TraceID: string(planControllerRunID), Actor: "local-operator",
+		ActionType: daemon.EventRequestPortalBound, Payload: submission, Timestamp: time.Now(),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.journal.WithWriteTx(t.Context(), func(tx l1.JournalTx) error {
+		events := []schemas.FactoryEvent{}
+		entries := []l1.FactoryJournalEntry{}
+		for _, state := range []leaf.RunState{leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval} {
+			event, transitionErr := l0.TransitionRunState(planControllerRunID, digest, events, state)
+			if transitionErr != nil {
+				return transitionErr
+			}
+			events = append(events, event)
+			entries = append(entries, l1.FactoryJournalEntry{Event: event, Envelope: l1.JournalEnvelope{
+				ID: "state-" + string(state), Actor: "system", Timestamp: time.Now(),
+			}})
+		}
+		return tx.AppendFactoryEvents(planControllerRunID, entries)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The controller runs against the real journal store, run root and view roots, whose contracts the
+// package fakes repeat.
+func TestPlanControllerOverDaemonStores(t *testing.T) {
+	t.Parallel()
+	s := newPlanningSetup(t)
+	files, err := openPlanningFiles(s.root, s.startup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(files.Close)
+	runRoot, cleanup, err := openPlanningRunRoot(s.root, s.startup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cleanup)
+	runs := func(runID leaf.RunID) (*l1.RunDirectory, error) {
+		return l1.NewRunDirectory(string(runID), runRoot)
+	}
+	store, ok := s.journal.(*journalstore.Store)
+	if !ok {
+		t.Fatalf("journal = %T", s.journal)
+	}
+	digest := seedPlanRun(t, s, runs)
+	const stale = "grant-aaaaaaaa-0000-4000-8000-000000000000"
+	publishPlanSlot(t, runs, l1.RunSlotGrant, stale, []byte("leftover"))
+	source := []byte("---\nstatus: review\n---\n\nPlan.\n")
+	if err = files.plansRoot.WriteFile(planControllerView, source, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	controller, err := daemon.NewPlanController(daemon.PlanControllerConfig{
+		Journal: store, State: store, Approvals: store, Submissions: store, Runs: runs,
+		Views: files, Clock: time.Now, NewID: newUUIDv4, Logger: slog.New(slog.DiscardHandler),
+		Config: staticPlanningSource{daemon.PlanningConfigSnapshot{
+			Config: schemas.Config{Portals: []schemas.PortalPermissions{{Alias: "app"}}},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approveAndShow(t, controller, digest)
+	requireOneGrantAndView(t, runs, files)
+}
+
+func approveAndShow(t *testing.T, controller daemon.PlanController, digest leaf.Digest) {
+	t.Helper()
+	req := daemon.ControlRequest{Version: daemon.ControlProtocolVersion, RunID: planControllerRunID}
+	before := controller.Show(t.Context(), req)
+	if !before.OK || before.Plan.State != leaf.RunStateAwaitingPlanApproval || before.Plan.ApprovalGrantID != "" {
+		t.Fatalf("show = %+v", before)
+	}
+	req.PlanDigest, req.RequestID = digest, "approve-1"
+	approved := controller.Approve(t.Context(), req)
+	if !approved.OK || approved.Plan.ApprovalGrantID == "" {
+		t.Fatalf("approve = %+v", approved)
+	}
+	for name, resp := range map[string]daemon.ControlResponse{
+		"replay": controller.Approve(t.Context(), req), "show": controller.Show(t.Context(), req),
+	} {
+		if !resp.OK || !reflect.DeepEqual(resp.Plan, approved.Plan) {
+			t.Errorf("%s = %+v %+v, want %+v", name, resp, resp.Plan, approved.Plan)
+		}
+	}
+	req.RequestID = "approve-2"
+	if resp := controller.Approve(t.Context(), req); resp.OK || resp.Reason != daemon.PlanReasonStateConflict {
+		t.Errorf("second approval = %+v", resp)
+	}
+}
+
+func requireOneGrantAndView(t *testing.T, runs daemon.RunDirectoryFactory, files daemonRequestFiles) {
+	t.Helper()
+	directory, err := runs(planControllerRunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slots, err := directory.ListRunContent(t.Context(), l1.RunSlotGrant)
+	if err != nil || len(slots) != 1 || strings.Contains(slots[0].Item, "aaaaaaaa") {
+		t.Errorf("grant slots = %v %v", slots, err)
+	}
+	view, err := files.activeRoot.ReadFile(planControllerView)
+	if err != nil || !strings.Contains(string(view), "status: approved") {
+		t.Errorf("active view = %q %v", view, err)
+	}
+	if _, err = files.plansRoot.Stat(planControllerView); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("plans source = %v", err)
+	}
+}

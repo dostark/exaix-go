@@ -164,6 +164,7 @@ func TestDaemonEventInventory(t *testing.T) {
 	// These actions have no reference event to keep.
 	goOnly := []string{
 		daemon.EventControlRefused, daemon.EventFactoryIngressAdmitted, daemon.EventRequestPortalBound,
+		daemon.EventPlanApproved, daemon.EventPlanViewWriteFailed,
 		broker.EventReadDenied, broker.EventRequestDenied,
 		broker.EventListAllowed, broker.EventListCompleted, broker.EventListFailed, broker.EventListDenied,
 		broker.EventPortalActivated, broker.EventPortalDeactivated,

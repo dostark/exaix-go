@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	planApprovalAction = "plan.approved"
+	planApprovalAction = daemon.EventPlanApproved
 
 	planApprovalByRunQuery = "SELECT payload FROM activity WHERE action_type = ? AND trace_id = ? " +
 		"ORDER BY rowid DESC LIMIT 1"

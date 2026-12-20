@@ -79,6 +79,10 @@ const (
 	fieldFileSHA256           = "file_sha256"
 	fieldReasonCode           = "reason"
 	fieldTraceIDValue         = "trace_id"
+	fieldItem                 = "item"
+	fieldApprovedBy           = "approved_by"
+	fieldApprovalGrantID      = "approval_grant_id"
+	runDefinitionSlotItem     = "definition"
 )
 
 var (
@@ -356,7 +360,7 @@ func (c *RunController) publish(
 	if _, err = run.PublishRunContent(ctx, requestSlot, admitted.RequestJSON); err != nil {
 		return err
 	}
-	runSlot, err := l1.NewRunSlot(l1.RunSlotRun, "definition")
+	runSlot, err := l1.NewRunSlot(l1.RunSlotRun, runDefinitionSlotItem)
 	if err != nil {
 		return err
 	}

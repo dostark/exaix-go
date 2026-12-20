@@ -680,12 +680,7 @@ func (c *PlanContinuation) runEvents(
 	return events, err
 }
 
-func (c *PlanContinuation) policyRevision() string {
-	if c.cfg.PolicyRevision == "" {
-		return "config-generation-unavailable"
-	}
-	return c.cfg.PolicyRevision
-}
+func (c *PlanContinuation) policyRevision() string { return policyRevisionOf(c.cfg.PolicyRevision) }
 
 func encodeEscalation(
 	runID leaf.RunID, escalationID string, kind leaf.EscalationKind, reason string,

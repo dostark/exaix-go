@@ -1,0 +1,209 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"time"
+
+	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
+)
+
+// Journal actions and log records of plan approval.
+const (
+	EventPlanApproved        = "plan.approved"
+	EventPlanViewWriteFailed = "plan.view.write_failed"
+	// RecordPlanApproved is the log record of a committed approval.
+	RecordPlanApproved = EventPlanApproved
+	// RecordPlanGrantSlotCleanupFailed is the log record of a grant slot that could not be removed.
+	RecordPlanGrantSlotCleanupFailed = "plan.grant_slot_cleanup_failed"
+)
+
+// Plan control refusal reasons.
+const (
+	PlanReasonNotFound                 = "not_found"
+	PlanReasonStateConflict            = "STATE_CONFLICT"
+	PlanReasonStaleDigest              = "plan_digest_stale"
+	PlanReasonUnsupportedRepository    = "unsupported_repository"
+	PlanReasonApprovalBindingMissing   = "approval_binding_missing"
+	PlanReasonUnsupportedExecutionPlan = l0.PlanApprovalReasonUnsupportedExecutionPlan
+	PlanReasonUnsupportedExecutionTool = l0.PlanApprovalReasonUnsupportedExecutionTool
+	PlanReasonUnauthorized             = ControlReasonUnauthorized
+	PlanReasonBadRequest               = ControlReasonBadRequest
+	PlanReasonStoreError               = "store_error"
+)
+
+// PlanResult is the plan view of one run that the control channel returns.
+type PlanResult struct {
+	RunID            leaf.RunID      `json:"run_id"`
+	RequestID        leaf.RequestID  `json:"request_id"`
+	State            leaf.RunState   `json:"state"`
+	PlanDigest       leaf.Digest     `json:"plan_digest"`
+	ValidationDigest leaf.Digest     `json:"validation_digest,omitempty"`
+	RepositoryID     leaf.ResourceID `json:"repository_id"`
+	PortalGeneration *uint64         `json:"portal_generation,omitempty"`
+	BaseRevision     string          `json:"base_revision,omitempty"`
+	ApprovalGrantID  leaf.GrantID    `json:"approval_grant_id,omitempty"`
+	ApprovedBy       leaf.SubjectID  `json:"approved_by,omitempty"`
+	ApprovedAt       string          `json:"approved_at,omitempty"`
+	Outcome          string          `json:"outcome,omitempty"`
+	Via              string          `json:"via,omitempty"`
+}
+
+// PlanController shows and approves the stored plan of one run for the daemon owner.
+type PlanController interface {
+	OwnerUID() uint32
+	Show(ctx context.Context, req ControlRequest) ControlResponse
+	Approve(ctx context.Context, req ControlRequest) ControlResponse
+}
+
+// PlanControllerConfig carries the trusted plan controller dependencies.
+type PlanControllerConfig struct {
+	Journal     RunJournal
+	State       l1.RunStateReader
+	Runs        RunDirectoryFactory
+	Approvals   l1.ApprovalReader
+	Submissions l1.PortalSubmissionReader
+	Views       PlanViewStore
+	Config      PlanningConfigSource
+	OwnerUID    uint32
+	Clock       func() time.Time
+	NewID       func() (string, error)
+	Logger      *slog.Logger
+}
+
+type planController struct {
+	cfg PlanControllerConfig
+	// approving admits one approval at a time. Grant slot cleanup would otherwise remove the slot that
+	// another approval published and has not committed yet.
+	approving chan struct{}
+}
+
+// NewPlanController requires every dependency and returns ErrInvalidStartup without one.
+func NewPlanController(cfg PlanControllerConfig) (PlanController, error) {
+	if cfg.Journal == nil || cfg.State == nil || cfg.Runs == nil || cfg.Approvals == nil ||
+		cfg.Submissions == nil || cfg.Views == nil || cfg.Config == nil || cfg.Clock == nil ||
+		cfg.NewID == nil || cfg.Logger == nil {
+		return nil, ErrInvalidStartup
+	}
+	return &planController{cfg: cfg, approving: make(chan struct{}, 1)}, nil
+}
+
+// OwnerUID returns the only peer UID that may show or approve a plan.
+func (c *planController) OwnerUID() uint32 { return c.cfg.OwnerUID }
+
+// Show returns the stored plan digest, the folded run state and the approval binding of one run.
+func (c *planController) Show(ctx context.Context, req ControlRequest) ControlResponse {
+	if req.Peer.UID != c.cfg.OwnerUID {
+		return planResponse(PlanResult{}, refusePlan(PlanReasonUnauthorized))
+	}
+	return planResponse(c.show(ctx, req))
+}
+
+// planRefusalError is a bounded answer to the operator. Every other error answers store_error.
+type planRefusalError struct{ reason, message string }
+
+func (r *planRefusalError) Error() string { return r.reason }
+
+func refusePlan(reason string) error { return &planRefusalError{reason: reason} }
+
+func planResponse(result PlanResult, err error) ControlResponse {
+	if err == nil {
+		return ControlResponse{Version: ControlProtocolVersion, OK: true, Plan: &result}
+	}
+	refusal := &planRefusalError{reason: PlanReasonStoreError}
+	errors.As(err, &refusal)
+	return ControlResponse{Version: ControlProtocolVersion, Reason: refusal.reason, Message: refusal.message}
+}
+
+func (c *planController) show(ctx context.Context, req ControlRequest) (PlanResult, error) {
+	runID, err := leaf.ParseRunID(string(req.RunID))
+	if err != nil {
+		return PlanResult{}, refusePlan(PlanReasonBadRequest)
+	}
+	stored, err := c.loadPlan(ctx, runID)
+	if err != nil {
+		return PlanResult{}, err
+	}
+	if _, err = decodeStoredPlan(stored.planBytes); err != nil {
+		return PlanResult{}, err
+	}
+	events, err := c.cfg.State.RunEvents(ctx, runID)
+	if err != nil {
+		return PlanResult{}, err
+	}
+	state, err := l0.FoldRunState(runID, events)
+	if err != nil {
+		return PlanResult{}, err
+	}
+	result := PlanResult{
+		RunID: runID, RequestID: stored.run.RequestID, State: state, PlanDigest: stored.digest,
+		RepositoryID: stored.run.Repository.ID,
+	}
+	if isWorkspaceRepository(stored.run.Repository) {
+		return result, nil
+	}
+	alias, ok := portalRepositoryAlias(stored.run.Repository)
+	if !ok {
+		return PlanResult{}, refusePlan(PlanReasonApprovalBindingMissing)
+	}
+	binding, err := c.bindPortal(ctx, stored.run, alias)
+	if err != nil {
+		return PlanResult{}, err
+	}
+	result.ValidationDigest, result.BaseRevision = binding.validation, stored.run.Repository.BaseSHA
+	result.PortalGeneration = &binding.submission.Generation
+	err = c.showApproval(ctx, stored, &result)
+	if err != nil {
+		return PlanResult{}, err
+	}
+	return result, nil
+}
+
+// showApproval adds the committed approval. The row and its grant must both match the shown binding.
+func (c *planController) showApproval(ctx context.Context, stored storedPlan, result *PlanResult) error {
+	approval, found, err := c.cfg.Approvals.PlanApprovalByRun(ctx, result.RunID)
+	if err != nil || !found {
+		return err
+	}
+	if approval.RunID != result.RunID || approval.RequestID != result.RequestID ||
+		approval.PlanDigest != result.PlanDigest || approval.ValidationDigest != result.ValidationDigest ||
+		approval.RepositoryID != result.RepositoryID || approval.PortalGeneration != *result.PortalGeneration ||
+		approval.BaseRevision != result.BaseRevision {
+		return refusePlan(PlanReasonApprovalBindingMissing)
+	}
+	grant, err := readGrant(ctx, stored.directory, approval.ApprovalGrantID)
+	if err != nil {
+		return err
+	}
+	want := approvalScope(stored.run, approvalBinding{
+		digest: result.PlanDigest, validation: result.ValidationDigest,
+		generation: approval.PortalGeneration, policyRevision: grant.PolicyRevision,
+	})
+	if grant.GrantID != approval.ApprovalGrantID || grant.ApproverSubjectID != approval.ApprovedBy ||
+		grantScope(grant) != want {
+		return refusePlan(PlanReasonApprovalBindingMissing)
+	}
+	result.ApprovalGrantID, result.ApprovedBy = approval.ApprovalGrantID, approval.ApprovedBy
+	result.ApprovedAt, result.Outcome, result.Via = approval.ApprovedAt, approval.Outcome, approval.Via
+	return nil
+}
+
+func readGrant(ctx context.Context, dir *l1.RunDirectory, id leaf.GrantID) (schemas.ApprovalGrant, error) {
+	slot, err := l1.NewRunSlot(l1.RunSlotGrant, string(id))
+	if err != nil {
+		return schemas.ApprovalGrant{}, refusePlan(PlanReasonApprovalBindingMissing)
+	}
+	raw, err := dir.ReadRunContent(ctx, slot)
+	if err != nil {
+		return schemas.ApprovalGrant{}, slotRefusal(err, PlanReasonApprovalBindingMissing)
+	}
+	grant, err := schemas.DecodeApprovalGrant(raw, schemas.DefaultLimits())
+	if err != nil {
+		return schemas.ApprovalGrant{}, refusePlan(PlanReasonApprovalBindingMissing)
+	}
+	return grant, nil
+}
