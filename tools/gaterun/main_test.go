@@ -313,6 +313,8 @@ func TestVerifiedPathsSelectVerify(t *testing.T) {
 		{"internal/core/l0/run_state.go", true},
 		{"internal/core/l0/policy.go", true},
 		{"internal/core/l0/dispatch.go", true},
+		{"internal/core/l0/planning_tools.go", true},
+		{"internal/core/l0/tool_confinement.go", true},
 		{"internal/core/l0/verified_generated_test.go", false},
 		{"internal/core/l0/other.go", false},
 		{"docs/tooling.md", false},

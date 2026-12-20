@@ -1050,6 +1050,10 @@ func TestLayercheckVerifiedBoundary(t *testing.T) {
 				testModulePath + "/internal/verified/policy/PolicyImpl\"\n",
 			"internal/core/l0/dispatch.go": "package l0\n\nimport _ \"" +
 				testModulePath + "/internal/verified/dispatch/DispatchImpl\"\n",
+			"internal/core/l0/planning_tools.go": "package l0\n\nimport _ \"" +
+				testModulePath + "/internal/verified/tooloffer/ToolOfferImpl\"\n",
+			"internal/core/l0/tool_confinement.go": "package l0\n\nimport _ \"" +
+				testModulePath + "/internal/verified/confinement/ConfinementImpl\"\n",
 			"internal/core/l0/verified_generated_test.go": "package l0\n\nimport _ \"" +
 				testModulePath + "/internal/verified/reachability/ReachabilityModel\"\n",
 		})
@@ -1085,6 +1089,18 @@ func TestLayercheckVerifiedBoundary(t *testing.T) {
 		rel := "internal/core/l0/other.go"
 		assertVerifiedDiagnostic(t, map[string]string{
 			rel: "package l0\n\nimport _ \"" + testModulePath + "/internal/verified/dispatch/DispatchImpl\"\n",
+		}, diagnostic{rel, "verified-adapter", "internal/verified"})
+	})
+	t.Run("unlisted l0 file importing tooloffer core fails", func(t *testing.T) {
+		rel := "internal/core/l0/other.go"
+		assertVerifiedDiagnostic(t, map[string]string{
+			rel: "package l0\n\nimport _ \"" + testModulePath + "/internal/verified/tooloffer/ToolOfferImpl\"\n",
+		}, diagnostic{rel, "verified-adapter", "internal/verified"})
+	})
+	t.Run("unlisted l0 file importing confinement core fails", func(t *testing.T) {
+		rel := "internal/core/l0/other.go"
+		assertVerifiedDiagnostic(t, map[string]string{
+			rel: "package l0\n\nimport _ \"" + testModulePath + "/internal/verified/confinement/ConfinementImpl\"\n",
 		}, diagnostic{rel, "verified-adapter", "internal/verified"})
 	})
 	t.Run("unlisted file importing Dafny runtime fails", func(t *testing.T) {
