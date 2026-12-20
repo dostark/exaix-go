@@ -8,6 +8,8 @@ import (
 
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
+	"github.com/dostark/exaix-go/internal/verified/confinement/ConfinementImpl"
+	"github.com/dostark/exaix-go/internal/verified/confinement/ConfinementModel"
 	"github.com/dostark/exaix-go/internal/verified/decision/DecisionImpl"
 	"github.com/dostark/exaix-go/internal/verified/decision/DecisionModel"
 	"github.com/dostark/exaix-go/internal/verified/dispatch/DispatchImpl"
@@ -1412,5 +1414,212 @@ func testGeneratedToolOfferRepeatDeterminism(t *testing.T) {
 	secondAllowed := generatedPortalAllowed(portals, "docs", "anyone", "read")
 	if firstAllowed != secondAllowed || !firstAllowed {
 		t.Fatalf("repeat portal results = %v and %v, want true", firstAllowed, secondAllowed)
+	}
+}
+
+func generatedConfinementInput(
+	absolute bool,
+	alias ConfinementModel.OptAlias,
+	segments ...ConfinementModel.Segment,
+) ConfinementModel.Input {
+	items := make([]any, 0, len(segments))
+	for _, segment := range segments {
+		items = append(items, segment)
+	}
+	return ConfinementModel.Companion_Input_.Create_Input_(
+		absolute, alias, _dafny.SeqOf(items...),
+	)
+}
+
+func generatedConfinementNamed(text string) ConfinementModel.Segment {
+	return ConfinementModel.Companion_Segment_.Create_Name_(generatedText(text))
+}
+
+func generatedConfinementNoAlias() ConfinementModel.OptAlias {
+	return ConfinementModel.Companion_OptAlias_.Create_NoAlias_()
+}
+
+func generatedConfinementSomeAlias(alias string) ConfinementModel.OptAlias {
+	return ConfinementModel.Companion_OptAlias_.Create_SomeAlias_(generatedText(alias))
+}
+
+const generatedConfinementAlias = "docs"
+
+func generatedConfinementCall(
+	input ConfinementModel.Input,
+) ConfinementModel.ConfineResult {
+	return ConfinementImpl.Companion_Default___.ConfinePath(
+		input, generatedText(generatedConfinementAlias),
+	)
+}
+
+func generatedConfinementPath(t *testing.T, result ConfinementModel.ConfineResult) []string {
+	t.Helper()
+	path := result.Dtor_path()
+	values := make([]string, 0, int(path.Cardinality()))
+	for iter := _dafny.Iterate(path.Elements()); ; {
+		value, ok := iter()
+		if !ok {
+			break
+		}
+		text, ok := value.(_dafny.Sequence)
+		if !ok {
+			t.Fatalf("confinement path entry %v is not a Dafny string", value)
+		}
+		values = append(values, text.VerbatimString(false))
+	}
+	return values
+}
+
+func requireGeneratedConfinementRelative(
+	t *testing.T, result ConfinementModel.ConfineResult, want []string,
+) {
+	t.Helper()
+	if !result.Is_Relative() || result.Is_Denied() {
+		t.Fatalf("confinement result = %v, want Relative(%v)", result, want)
+	}
+	got := generatedConfinementPath(t, result)
+	if !slices.Equal(got, want) {
+		t.Fatalf("confinement path = %v, want %v", got, want)
+	}
+}
+
+func requireGeneratedConfinementDenied(t *testing.T, result ConfinementModel.ConfineResult) {
+	t.Helper()
+	if !result.Is_Denied() || result.Is_Relative() {
+		t.Fatalf("confinement result = %v, want Denied", result)
+	}
+}
+
+func TestGeneratedConfinementTraces(t *testing.T) {
+	t.Parallel()
+	t.Run("relative path drops dot segments", testGeneratedConfinementDotNormalization)
+	t.Run("trailing slash preserves empty entry", testGeneratedConfinementTrailingSlash)
+	t.Run("leading empty segment denied", testGeneratedConfinementLeadingEmpty)
+	t.Run("unsafe name segment denied", testGeneratedConfinementUnsafeName)
+	t.Run("dotdot traversal denied", testGeneratedConfinementDotDot)
+	t.Run("absolute input denied", testGeneratedConfinementAbsolute)
+	t.Run("foreign alias denied", testGeneratedConfinementForeignAlias)
+	t.Run("repeat determinism", testGeneratedConfinementRepeatDeterminism)
+}
+
+func testGeneratedConfinementDotNormalization(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	input := generatedConfinementInput(
+		false,
+		generatedConfinementNoAlias(),
+		generatedConfinementNamed("src"),
+		ConfinementModel.Companion_Segment_.Create_Dot_(),
+		generatedConfinementNamed("main.go"),
+	)
+	requireGeneratedConfinementRelative(
+		t,
+		generatedConfinementCall(input),
+		[]string{"src", "main.go"},
+	)
+}
+
+func testGeneratedConfinementTrailingSlash(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	input := generatedConfinementInput(
+		false,
+		generatedConfinementNoAlias(),
+		generatedConfinementNamed("a"),
+		ConfinementModel.Companion_Segment_.Create_Empty_(),
+	)
+	result := generatedConfinementCall(input)
+	requireGeneratedConfinementRelative(t, result, []string{"a", ""})
+}
+
+func testGeneratedConfinementLeadingEmpty(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	input := generatedConfinementInput(
+		false,
+		generatedConfinementNoAlias(),
+		ConfinementModel.Companion_Segment_.Create_Empty_(),
+		generatedConfinementNamed("a"),
+	)
+	requireGeneratedConfinementDenied(t, generatedConfinementCall(input))
+}
+
+func testGeneratedConfinementUnsafeName(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	for _, text := range []string{"..", ""} {
+		input := generatedConfinementInput(
+			false,
+			generatedConfinementNoAlias(),
+			generatedConfinementNamed(text),
+		)
+		requireGeneratedConfinementDenied(t, generatedConfinementCall(input))
+	}
+}
+
+func testGeneratedConfinementDotDot(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	input := generatedConfinementInput(
+		false,
+		generatedConfinementNoAlias(),
+		ConfinementModel.Companion_Segment_.Create_DotDot_(),
+		generatedConfinementNamed("secret"),
+	)
+	requireGeneratedConfinementDenied(t, generatedConfinementCall(input))
+}
+
+func testGeneratedConfinementAbsolute(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	input := generatedConfinementInput(
+		true,
+		generatedConfinementNoAlias(),
+		generatedConfinementNamed("etc"),
+		generatedConfinementNamed("passwd"),
+	)
+	requireGeneratedConfinementDenied(t, generatedConfinementCall(input))
+}
+
+func testGeneratedConfinementForeignAlias(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	input := generatedConfinementInput(
+		false,
+		generatedConfinementSomeAlias("other"),
+		generatedConfinementNamed("src"),
+	)
+	requireGeneratedConfinementDenied(t, generatedConfinementCall(input))
+}
+
+func testGeneratedConfinementRepeatDeterminism(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	input := generatedConfinementInput(
+		false,
+		generatedConfinementNoAlias(),
+		generatedConfinementNamed("src"),
+		ConfinementModel.Companion_Segment_.Create_Dot_(),
+		generatedConfinementNamed("main.go"),
+	)
+	first := generatedConfinementCall(input)
+	second := generatedConfinementCall(input)
+	requireGeneratedConfinementRelative(t, first, []string{"src", "main.go"})
+	requireGeneratedConfinementRelative(t, second, []string{"src", "main.go"})
+	if !first.Equals(second) {
+		t.Fatalf("repeat confinement results differ: %v and %v", first, second)
+	}
+	deniedInput := generatedConfinementInput(
+		false,
+		generatedConfinementNoAlias(),
+		ConfinementModel.Companion_Segment_.Create_DotDot_(),
+	)
+	firstDenied := generatedConfinementCall(deniedInput)
+	secondDenied := generatedConfinementCall(deniedInput)
+	requireGeneratedConfinementDenied(t, firstDenied)
+	requireGeneratedConfinementDenied(t, secondDenied)
+	if !firstDenied.Equals(secondDenied) {
+		t.Fatalf("repeat confinement denials differ: %v and %v", firstDenied, secondDenied)
 	}
 }
