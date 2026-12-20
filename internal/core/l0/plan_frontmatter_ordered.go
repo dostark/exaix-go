@@ -1,0 +1,567 @@
+package l0
+
+import (
+	"errors"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/dostark/exaix-go/internal/schemas"
+)
+
+const (
+	// Ordered YAML value kinds.
+	orderedYAMLKindNull      = "null"
+	orderedYAMLKindBool      = "bool"
+	orderedYAMLKindInt       = "int"
+	orderedYAMLKindFloat     = "float"
+	orderedYAMLKindString    = "string"
+	orderedYAMLKindTimestamp = "timestamp"
+	orderedYAMLKindMap       = "map"
+	orderedYAMLKindSequence  = "sequence"
+
+	// Envelope and YAML names.
+	orderedYAMLEnvelopeStart = "---\n"
+	orderedYAMLClosingMarker = "\n---"
+	orderedYAMLNewLine       = "\n"
+
+	// Scalar names.
+	orderedYAMLNullValue     = "null"
+	orderedYAMLTrueValue     = "true"
+	orderedYAMLFalseValue    = "false"
+	orderedYAMLBlockAllChars = " \t"
+
+	// Numeric bounds.
+	orderedYAMLBaseIndent      = 2
+	orderedYAMLJSFixedMin      = 1e-6
+	orderedYAMLJSFixedMax      = 1e21
+	orderedYAMLHex2Digits      = 2
+	orderedYAMLHex4Digits      = 4
+	orderedYAMLHex8Digits      = 8
+	orderedYAMLHexLetterBase   = 10
+	orderedYAMLTimestampFields = 6
+	orderedYAMLTimestampGroups = 10
+	orderedYAMLMillisDigits    = 3
+	orderedYAMLFractionPad     = 3
+)
+
+var errMalformedPlanFrontmatter = errors.New("malformed plan frontmatter")
+
+// PlanFrontmatterOrdered holds the ordered fields of one plan view frontmatter.
+type PlanFrontmatterOrdered struct {
+	Fields []PlanFrontmatterOrderedField
+}
+
+// PlanFrontmatterOrderedField holds one ordered mapping key and its value.
+type PlanFrontmatterOrderedField struct {
+	Key   string
+	Value PlanFrontmatterOrderedValue
+}
+
+// PlanFrontmatterOrderedValue holds one typed YAML value from the bounded ordered grammar.
+type PlanFrontmatterOrderedValue struct {
+	Kind   string
+	Scalar string
+	Fields []PlanFrontmatterOrderedField
+	Items  []PlanFrontmatterOrderedValue
+}
+
+// ParsePlanFrontmatterOrdered parses the documented ordered YAML frontmatter subset and returns the exact body.
+func ParsePlanFrontmatterOrdered(markdown []byte) (doc PlanFrontmatterOrdered, body string, err error) {
+	limits := schemas.DefaultLimits()
+	if len(markdown) > limits.MaxDocumentBytes {
+		return PlanFrontmatterOrdered{}, "", errMalformedPlanFrontmatter
+	}
+	text := string(markdown)
+	if !strings.HasPrefix(text, orderedYAMLEnvelopeStart) {
+		return PlanFrontmatterOrdered{}, "", errMalformedPlanFrontmatter
+	}
+	rest := text[len(orderedYAMLEnvelopeStart):]
+	marker := strings.Index(rest, orderedYAMLClosingMarker)
+	if marker < 0 {
+		return PlanFrontmatterOrdered{}, "", errMalformedPlanFrontmatter
+	}
+	after := marker + len(orderedYAMLClosingMarker)
+	bodyText := ""
+	switch {
+	case after == len(rest):
+	case rest[after] == '\n':
+		bodyText = rest[after+1:]
+	default:
+		return PlanFrontmatterOrdered{}, "", errMalformedPlanFrontmatter
+	}
+	yamlText := rest[:marker]
+	if strings.ContainsRune(yamlText, '\r') || !utf8.ValidString(yamlText) {
+		return PlanFrontmatterOrdered{}, "", errMalformedPlanFrontmatter
+	}
+	doc, parseErr := parseOrderedYAML(yamlText, limits)
+	if parseErr != nil {
+		return PlanFrontmatterOrdered{}, "", parseErr
+	}
+	return doc, bodyText, nil
+}
+
+type orderedYAMLParser struct {
+	lines  []string
+	pos    int
+	limits schemas.Limits
+}
+
+type orderedYAMLLine struct {
+	indent int
+	text   string
+}
+
+type orderedMappingSplit struct {
+	key   string
+	value string
+	ok    bool
+}
+
+func parseOrderedYAML(yamlText string, limits schemas.Limits) (PlanFrontmatterOrdered, error) {
+	lines := splitOrderedYAMLLines(yamlText)
+	if len(lines) == 0 {
+		return PlanFrontmatterOrdered{}, errMalformedPlanFrontmatter
+	}
+	parser := &orderedYAMLParser{lines: lines, limits: limits}
+	first, ok, err := parser.peekLine()
+	if err != nil || !ok || first.indent != 0 || isInvalidOrderedRootStart(first.text) {
+		return PlanFrontmatterOrdered{}, errMalformedPlanFrontmatter
+	}
+	if strings.HasPrefix(first.text, "{") {
+		return parser.parseTopLevelFlow(first)
+	}
+	fields, err := parser.parseBlockMapping(0, 0, nil)
+	if err != nil || len(fields) == 0 || parser.hasRemainingLine() {
+		return PlanFrontmatterOrdered{}, errMalformedPlanFrontmatter
+	}
+	return PlanFrontmatterOrdered{Fields: fields}, nil
+}
+
+func isInvalidOrderedRootStart(text string) bool {
+	return strings.HasPrefix(text, "%") || isOrderedDocMarker(text) || isOrderedSequenceIndicator(text)
+}
+
+func (p *orderedYAMLParser) parseTopLevelFlow(first orderedYAMLLine) (PlanFrontmatterOrdered, error) {
+	p.pos++
+	value, err := p.parseFlowText(first.text, 0)
+	if err != nil || value.Kind != orderedYAMLKindMap || p.hasRemainingLine() {
+		return PlanFrontmatterOrdered{}, errMalformedPlanFrontmatter
+	}
+	return PlanFrontmatterOrdered{Fields: value.Fields}, nil
+}
+
+func (p *orderedYAMLParser) hasRemainingLine() bool {
+	_, more, err := p.peekLine()
+	return err != nil || more
+}
+
+func splitOrderedYAMLLines(yamlText string) []string {
+	if yamlText == "" {
+		return nil
+	}
+	lines := strings.Split(yamlText, orderedYAMLNewLine)
+	if len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return lines
+}
+
+func (p *orderedYAMLParser) peekLine() (line orderedYAMLLine, ok bool, err error) {
+	for p.pos < len(p.lines) {
+		raw := p.lines[p.pos]
+		if strings.TrimSpace(raw) == "" {
+			p.pos++
+			continue
+		}
+		indent := 0
+		for indent < len(raw) && raw[indent] == ' ' {
+			indent++
+		}
+		if indent < len(raw) && raw[indent] == '\t' {
+			return orderedYAMLLine{}, false, errMalformedPlanFrontmatter
+		}
+		body := stripOrderedYAMLComment(raw[indent:])
+		body = strings.TrimRight(body, orderedYAMLBlockAllChars)
+		if body == "" {
+			p.pos++
+			continue
+		}
+		return orderedYAMLLine{indent: indent, text: body}, true, nil
+	}
+	return orderedYAMLLine{}, false, nil
+}
+
+func stripOrderedYAMLComment(text string) string {
+	for index := 0; index < len(text); {
+		switch text[index] {
+		case '\'':
+			next, closed := orderedSkipSingleQuote(text, index)
+			if !closed {
+				return text
+			}
+			index = next
+		case '"':
+			next, closed := orderedSkipDoubleQuote(text, index)
+			if !closed {
+				return text
+			}
+			index = next
+		case '#':
+			if index == 0 || text[index-1] == ' ' || text[index-1] == '\t' {
+				return text[:index]
+			}
+			index++
+		default:
+			index++
+		}
+	}
+	return text
+}
+
+func orderedSkipSingleQuote(text string, start int) (next int, closed bool) {
+	for index := start + 1; index < len(text); index++ {
+		if text[index] != '\'' {
+			continue
+		}
+		if index+1 < len(text) && text[index+1] == '\'' {
+			index++
+			continue
+		}
+		return index + 1, true
+	}
+	return 0, false
+}
+
+func orderedSkipDoubleQuote(text string, start int) (next int, closed bool) {
+	for index := start + 1; index < len(text); index++ {
+		switch text[index] {
+		case '\\':
+			index++
+			if index >= len(text) {
+				return 0, false
+			}
+		case '"':
+			return index + 1, true
+		}
+	}
+	return 0, false
+}
+
+func isOrderedDocMarker(text string) bool {
+	trimmed := strings.TrimSpace(text)
+	return trimmed == "---" || trimmed == "..."
+}
+
+func isOrderedSequenceIndicator(text string) bool {
+	return text == "-" || strings.HasPrefix(text, "- ") || strings.HasPrefix(text, "-\t")
+}
+
+func isOrderedExplicitKeyIndicator(text string) bool {
+	return text == "?" || strings.HasPrefix(text, "? ") || strings.HasPrefix(text, "?\t")
+}
+
+func (p *orderedYAMLParser) parseBlockMapping(
+	indent, depth int, first *orderedYAMLLine,
+) ([]PlanFrontmatterOrderedField, error) {
+	if depth > p.limits.MaxNestingDepth {
+		return nil, errMalformedPlanFrontmatter
+	}
+	var fields []PlanFrontmatterOrderedField
+	seen := map[string]struct{}{}
+	current := first
+	for {
+		line, ok, err := p.nextBlockLine(indent, current)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return fields, nil
+		}
+		current = nil
+		if isOrderedSequenceIndicator(line.text) || isOrderedDocMarker(line.text) {
+			return nil, errMalformedPlanFrontmatter
+		}
+		entry, entryErr := p.parseMappingEntry(line, indent, depth)
+		if entryErr != nil {
+			return nil, entryErr
+		}
+		if _, duplicate := seen[entry.Key]; duplicate {
+			return nil, errMalformedPlanFrontmatter
+		}
+		seen[entry.Key] = struct{}{}
+		fields = append(fields, entry)
+		if len(fields) > p.limits.MaxCollectionEntries {
+			return nil, errMalformedPlanFrontmatter
+		}
+	}
+}
+
+func (p *orderedYAMLParser) nextBlockLine(
+	indent int, current *orderedYAMLLine,
+) (orderedYAMLLine, bool, error) {
+	if current != nil {
+		if current.indent < indent {
+			return orderedYAMLLine{}, false, nil
+		}
+		if current.indent > indent {
+			return orderedYAMLLine{}, false, errMalformedPlanFrontmatter
+		}
+		return *current, true, nil
+	}
+	next, ok, err := p.peekLine()
+	if err != nil || !ok {
+		return orderedYAMLLine{}, false, err
+	}
+	if next.indent < indent {
+		return orderedYAMLLine{}, false, nil
+	}
+	if next.indent > indent {
+		return orderedYAMLLine{}, false, errMalformedPlanFrontmatter
+	}
+	p.pos++
+	return next, true, nil
+}
+
+func (p *orderedYAMLParser) parseBlockSequence(
+	indent, depth int, first *orderedYAMLLine,
+) ([]PlanFrontmatterOrderedValue, error) {
+	if depth > p.limits.MaxNestingDepth {
+		return nil, errMalformedPlanFrontmatter
+	}
+	var items []PlanFrontmatterOrderedValue
+	current := first
+	for {
+		line, ok, err := p.nextBlockLine(indent, current)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return items, nil
+		}
+		current = nil
+		if isOrderedDocMarker(line.text) || !isOrderedSequenceIndicator(line.text) {
+			return nil, errMalformedPlanFrontmatter
+		}
+		value, itemErr := p.parseSequenceItem(line, indent, depth)
+		if itemErr != nil {
+			return nil, itemErr
+		}
+		items = append(items, value)
+		if len(items) > p.limits.MaxCollectionEntries {
+			return nil, errMalformedPlanFrontmatter
+		}
+	}
+}
+
+func splitOrderedSequenceIndicator(text string) (rest string, offset int, ok bool) {
+	if !isOrderedSequenceIndicator(text) {
+		return "", 0, false
+	}
+	if text == "-" {
+		return "", 1, true
+	}
+	offset = 1
+	for offset < len(text) && (text[offset] == ' ' || text[offset] == '\t') {
+		offset++
+	}
+	return text[offset:], offset, true
+}
+
+func (p *orderedYAMLParser) parseSequenceItem(
+	line orderedYAMLLine, indent, depth int,
+) (PlanFrontmatterOrderedValue, error) {
+	rest, offset, ok := splitOrderedSequenceIndicator(line.text)
+	if !ok {
+		return PlanFrontmatterOrderedValue{}, errMalformedPlanFrontmatter
+	}
+	if rest == "" {
+		return p.parseNestedOrNull(indent, depth+1)
+	}
+	if strings.HasPrefix(rest, "|") || strings.HasPrefix(rest, ">") {
+		return p.parseBlockScalar(rest, indent)
+	}
+	if strings.HasPrefix(rest, "[") || strings.HasPrefix(rest, "{") {
+		return p.parseFlowText(rest, depth+1)
+	}
+	if isOrderedExplicitKeyIndicator(rest) {
+		return PlanFrontmatterOrderedValue{}, errMalformedPlanFrontmatter
+	}
+	if isOrderedSequenceIndicator(rest) {
+		virtual := orderedYAMLLine{indent: indent + offset, text: rest}
+		items, err := p.parseBlockSequence(indent+offset, depth+1, &virtual)
+		if err != nil {
+			return PlanFrontmatterOrderedValue{}, err
+		}
+		return PlanFrontmatterOrderedValue{Kind: orderedYAMLKindSequence, Items: items}, nil
+	}
+	split, err := splitOrderedMappingEntry(rest)
+	if err != nil {
+		return PlanFrontmatterOrderedValue{}, err
+	}
+	if split.ok {
+		virtual := orderedYAMLLine{indent: indent + offset, text: rest}
+		fields, mapErr := p.parseBlockMapping(indent+offset, depth+1, &virtual)
+		if mapErr != nil {
+			return PlanFrontmatterOrderedValue{}, mapErr
+		}
+		return PlanFrontmatterOrderedValue{Kind: orderedYAMLKindMap, Fields: fields}, nil
+	}
+	return p.parseValueText(rest, indent, depth+1)
+}
+
+func (p *orderedYAMLParser) parseMappingEntry(
+	line orderedYAMLLine, indent, depth int,
+) (PlanFrontmatterOrderedField, error) {
+	split, err := splitOrderedMappingEntry(line.text)
+	if err != nil || !split.ok {
+		return PlanFrontmatterOrderedField{}, errMalformedPlanFrontmatter
+	}
+	key, err := parseOrderedKey(split.key)
+	if err != nil {
+		return PlanFrontmatterOrderedField{}, err
+	}
+	if split.value == "" {
+		value, nestedErr := p.parseNestedOrNull(indent, depth+1)
+		if nestedErr != nil {
+			return PlanFrontmatterOrderedField{}, nestedErr
+		}
+		return PlanFrontmatterOrderedField{Key: key, Value: value}, nil
+	}
+	value, valueErr := p.parseValueText(split.value, indent, depth+1)
+	if valueErr != nil {
+		return PlanFrontmatterOrderedField{}, valueErr
+	}
+	return PlanFrontmatterOrderedField{Key: key, Value: value}, nil
+}
+
+func (p *orderedYAMLParser) parseNestedOrNull(parentIndent, depth int) (PlanFrontmatterOrderedValue, error) {
+	next, ok, err := p.peekLine()
+	if err != nil {
+		return PlanFrontmatterOrderedValue{}, err
+	}
+	if !ok || next.indent <= parentIndent {
+		return orderedNullValue(), nil
+	}
+	return p.parseNestedBlock(next, depth)
+}
+
+func (p *orderedYAMLParser) parseNestedBlock(
+	line orderedYAMLLine, depth int,
+) (PlanFrontmatterOrderedValue, error) {
+	if isOrderedDocMarker(line.text) || strings.HasPrefix(line.text, "%") || isOrderedExplicitKeyIndicator(line.text) {
+		return PlanFrontmatterOrderedValue{}, errMalformedPlanFrontmatter
+	}
+	if isOrderedSequenceIndicator(line.text) {
+		items, err := p.parseBlockSequence(line.indent, depth, nil)
+		if err != nil {
+			return PlanFrontmatterOrderedValue{}, err
+		}
+		return PlanFrontmatterOrderedValue{Kind: orderedYAMLKindSequence, Items: items}, nil
+	}
+	split, err := splitOrderedMappingEntry(line.text)
+	if err != nil {
+		return PlanFrontmatterOrderedValue{}, err
+	}
+	if split.ok {
+		fields, mapErr := p.parseBlockMapping(line.indent, depth, nil)
+		if mapErr != nil {
+			return PlanFrontmatterOrderedValue{}, mapErr
+		}
+		return PlanFrontmatterOrderedValue{Kind: orderedYAMLKindMap, Fields: fields}, nil
+	}
+	p.pos++
+	return p.parseValueText(line.text, line.indent, depth)
+}
+
+func splitOrderedMappingEntry(content string) (orderedMappingSplit, error) {
+	if isOrderedExplicitKeyIndicator(content) {
+		return orderedMappingSplit{}, errMalformedPlanFrontmatter
+	}
+	index, err := findOrderedMappingSeparator(content)
+	if err != nil {
+		return orderedMappingSplit{}, err
+	}
+	if index < 0 {
+		return orderedMappingSplit{}, nil
+	}
+	rawKey := strings.TrimRight(content[:index], orderedYAMLBlockAllChars)
+	if rawKey == "" {
+		return orderedMappingSplit{}, errMalformedPlanFrontmatter
+	}
+	return orderedMappingSplit{
+		key:   rawKey,
+		value: strings.TrimLeft(content[index+1:], orderedYAMLBlockAllChars),
+		ok:    true,
+	}, nil
+}
+
+func findOrderedMappingSeparator(content string) (int, error) {
+	for index := 0; index < len(content); {
+		switch content[index] {
+		case '\'':
+			next, closed := orderedSkipSingleQuote(content, index)
+			if !closed {
+				return -1, errMalformedPlanFrontmatter
+			}
+			index = next
+		case '"':
+			next, closed := orderedSkipDoubleQuote(content, index)
+			if !closed {
+				return -1, errMalformedPlanFrontmatter
+			}
+			index = next
+		case ':':
+			if index+1 == len(content) || content[index+1] == ' ' || content[index+1] == '\t' {
+				return index, nil
+			}
+			index++
+		default:
+			index++
+		}
+	}
+	return -1, nil
+}
+
+func parseOrderedKey(raw string) (string, error) {
+	if raw == "" {
+		return "", errMalformedPlanFrontmatter
+	}
+	if raw[0] == '\'' || raw[0] == '"' {
+		key, end, err := parseOrderedQuotedAt(raw, 0)
+		if err != nil || strings.Trim(raw[end:], orderedYAMLBlockAllChars) != "" {
+			return "", errMalformedPlanFrontmatter
+		}
+		return key, nil
+	}
+	if strings.ContainsAny(raw[:1], "&*!%@`[]{},:") || raw == "<<" || strings.HasSuffix(raw, ":") {
+		return "", errMalformedPlanFrontmatter
+	}
+	if !utf8.ValidString(raw) {
+		return "", errMalformedPlanFrontmatter
+	}
+	return raw, nil
+}
+
+func (p *orderedYAMLParser) parseValueText(text string, baseIndent, depth int) (PlanFrontmatterOrderedValue, error) {
+	text = strings.Trim(text, orderedYAMLBlockAllChars)
+	if text == "" {
+		return PlanFrontmatterOrderedValue{}, errMalformedPlanFrontmatter
+	}
+	if strings.HasPrefix(text, "|") || strings.HasPrefix(text, ">") {
+		return p.parseBlockScalar(text, baseIndent)
+	}
+	if strings.HasPrefix(text, "[") || strings.HasPrefix(text, "{") {
+		return p.parseFlowText(text, depth)
+	}
+	if text[0] == '\'' || text[0] == '"' {
+		decoded, end, err := parseOrderedQuotedAt(text, 0)
+		if err != nil || strings.Trim(text[end:], orderedYAMLBlockAllChars) != "" {
+			return PlanFrontmatterOrderedValue{}, errMalformedPlanFrontmatter
+		}
+		return orderedScalarValue(orderedYAMLKindString, decoded), nil
+	}
+	if err := validateOrderedPlainToken(text); err != nil {
+		return PlanFrontmatterOrderedValue{}, err
+	}
+	return coerceOrderedPlainScalar(text), nil
+}
