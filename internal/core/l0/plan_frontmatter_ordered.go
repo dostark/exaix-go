@@ -31,6 +31,10 @@ const (
 	orderedYAMLFalseValue    = "false"
 	orderedYAMLBlockAllChars = " \t"
 
+	// A plain flow key ends at a colon only when one of these characters follows it.
+	orderedYAMLFlowKeyColonFollow = " \t,}"
+	orderedYAMLDocEndMarker       = "..."
+
 	// Numeric bounds.
 	orderedYAMLBaseIndent           = 2
 	orderedYAMLJSFixedMin           = 1e-6
@@ -233,6 +237,9 @@ func (p *orderedYAMLParser) peekLine() (line orderedYAMLLine, ok bool, err error
 			p.pos++
 			continue
 		}
+		if indent == 0 && startsOrderedDocEnd(body) {
+			return orderedYAMLLine{}, false, errMalformedPlanFrontmatter
+		}
 		return orderedYAMLLine{indent: indent, text: body}, true, nil
 	}
 	return orderedYAMLLine{}, false, nil
@@ -356,6 +363,12 @@ func orderedSkipDoubleQuote(text string, start int) (next int, closed bool) {
 func isOrderedDocMarker(text string) bool {
 	trimmed := strings.Trim(text, orderedYAMLBlockAllChars)
 	return trimmed == "---" || trimmed == "..."
+}
+
+// startsOrderedDocEnd reports text that ends the YAML document when it starts at column zero.
+func startsOrderedDocEnd(text string) bool {
+	rest, found := strings.CutPrefix(text, orderedYAMLDocEndMarker)
+	return found && rest != "" && strings.ContainsRune(orderedYAMLBlockAllChars, rune(rest[0]))
 }
 
 func isOrderedSequenceIndicator(text string) bool {
@@ -548,11 +561,11 @@ func (p *orderedYAMLParser) parseNestedOrNull(parentIndent, depth int) (PlanFron
 	if !ok || next.indent <= parentIndent {
 		return orderedNullValue(), nil
 	}
-	return p.parseNestedBlock(next, depth)
+	return p.parseNestedBlock(next, parentIndent, depth)
 }
 
 func (p *orderedYAMLParser) parseNestedBlock(
-	line orderedYAMLLine, depth int,
+	line orderedYAMLLine, parentIndent, depth int,
 ) (PlanFrontmatterOrderedValue, error) {
 	if isOrderedDocMarker(line.text) || strings.HasPrefix(line.text, "%") || isOrderedExplicitKeyIndicator(line.text) {
 		return PlanFrontmatterOrderedValue{}, errMalformedPlanFrontmatter
@@ -576,7 +589,12 @@ func (p *orderedYAMLParser) parseNestedBlock(
 		return PlanFrontmatterOrderedValue{Kind: orderedYAMLKindMap, Fields: fields}, nil
 	}
 	p.pos++
-	return p.parseValueText(line.text, line.indent, depth)
+	baseIndent := line.indent
+	if strings.HasPrefix(line.text, "|") || strings.HasPrefix(line.text, ">") {
+		// Block content is indented relative to the parent, not to a header on its own line.
+		baseIndent = parentIndent
+	}
+	return p.parseValueText(line.text, baseIndent, depth)
 }
 
 func splitOrderedMappingEntry(content string) (orderedMappingSplit, error) {

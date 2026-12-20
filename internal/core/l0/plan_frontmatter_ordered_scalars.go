@@ -583,6 +583,9 @@ func orderedTrailingEmptyLines(lines []string) int {
 func writeOrderedFoldGap(out *strings.Builder, pendingBlanks int, lastMore, more bool) {
 	switch {
 	case pendingBlanks > 0:
+		if lastMore || more {
+			out.WriteByte('\n')
+		}
 		out.WriteString(strings.Repeat("\n", pendingBlanks))
 	case lastMore || more:
 		out.WriteByte('\n')
@@ -802,7 +805,7 @@ func (f *orderedYAMLFlow) parseKey() (string, error) {
 	for f.pos < len(f.text) && f.text[f.pos] != ':' {
 		f.pos++
 	}
-	if f.pos >= len(f.text) {
+	if f.pos+1 >= len(f.text) || !strings.ContainsRune(orderedYAMLFlowKeyColonFollow, rune(f.text[f.pos+1])) {
 		return "", errMalformedPlanFrontmatter
 	}
 	key := strings.Trim(f.text[start:f.pos], orderedYAMLBlockAllChars)

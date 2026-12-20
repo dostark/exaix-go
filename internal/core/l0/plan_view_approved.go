@@ -25,6 +25,10 @@ const (
 	planArchiveNameTail     = ".md"
 	planArchiveCollisionSep = "_"
 	planApprovedKeyCount    = 3
+
+	// The pinned reader refuses these code points when they are not escaped.
+	orderedYAMLNonCharacterFFFE = '\uFFFE'
+	orderedYAMLNonCharacterFFFF = '\uFFFF'
 )
 
 var errInvalidPlanViewInput = errors.New("invalid plan view input")
@@ -101,7 +105,7 @@ func writeOrderedYAMLMap(
 }
 
 func writeOrderedYAMLMapEntry(out *strings.Builder, field PlanFrontmatterOrderedField, indent int) error {
-	out.WriteString(orderedYAMLKeyText(field.Key))
+	out.WriteString(orderedYAMLKeyText(field.Key, indent))
 	out.WriteByte(':')
 	value := field.Value
 	switch {
@@ -186,19 +190,30 @@ func writeOrderedYAMLSpaces(out *strings.Builder, count int) {
 	}
 }
 
-func orderedYAMLKeyText(key string) string {
-	if strings.ContainsFunc(key, yamlNeedsEscape) {
-		return yamlDoubleQuoted(key)
+func orderedYAMLNeedsEscape(r rune) bool {
+	return r == orderedYAMLNonCharacterFFFE || r == orderedYAMLNonCharacterFFFF || yamlNeedsEscape(r)
+}
+
+func orderedYAMLDoubleQuoted(value string) string {
+	return strings.NewReplacer(
+		string(orderedYAMLNonCharacterFFFE), `\ufffe`, string(orderedYAMLNonCharacterFFFF), `\uffff`,
+	).Replace(yamlDoubleQuoted(value))
+}
+
+// orderedYAMLKeyText also quotes a column-zero key that the reader would take as a document end.
+func orderedYAMLKeyText(key string, indent int) string {
+	if strings.ContainsFunc(key, orderedYAMLNeedsEscape) {
+		return orderedYAMLDoubleQuoted(key)
 	}
-	if yamlPlainSafe(key) {
+	if yamlPlainSafe(key) && (indent > 0 || !startsOrderedDocEnd(key)) {
 		return key
 	}
 	return "'" + strings.ReplaceAll(key, "'", "''") + "'"
 }
 
 func orderedYAMLStringText(value string) string {
-	if strings.ContainsFunc(value, yamlNeedsEscape) {
-		return yamlDoubleQuoted(value)
+	if strings.ContainsFunc(value, orderedYAMLNeedsEscape) {
+		return orderedYAMLDoubleQuoted(value)
 	}
 	if yamlPlainSafe(value) {
 		return value
@@ -231,7 +246,7 @@ func orderedYAMLStringIsBlock(value string) bool {
 		return false
 	}
 	for _, r := range value {
-		if r != '\n' && yamlNeedsEscape(r) {
+		if r != '\n' && orderedYAMLNeedsEscape(r) {
 			return false
 		}
 	}
