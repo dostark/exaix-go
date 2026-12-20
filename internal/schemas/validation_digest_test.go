@@ -19,6 +19,7 @@ func TestValidationBindingDigestIsVersioned(t *testing.T) {
 	t.Run("deno task defaults", testValidationBindingDenoTask)
 	t.Run("deno lint defaults", testValidationBindingDenoLint)
 	t.Run("empty arrays", testValidationBindingEmptyArrays)
+	t.Run("safe integer bounds", testValidationBindingSafeIntegerBounds)
 	t.Run("malformed entries", testValidationBindingMalformedEntries)
 }
 
@@ -143,6 +144,29 @@ func testValidationBindingEmptyArrays(t *testing.T) {
 	}
 }
 
+func testValidationBindingSafeIntegerBounds(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	boundsPortal, err := decodeAs[PortalPermissions](
+		t, "portal_permissions.PortalPermissionsSchema",
+		`{"alias":"bounds","target_path":"/p","verification":{"checks":[{"kind":"deno_task","task":"test"}],`+
+			`"max_repair_attempts":2,"check_timeout_ms":9007199254740991,"output_max_chars":9007199254740991}}`,
+	)
+	if err != nil {
+		t.Fatalf("decode max safe integer portal: %v", err)
+	}
+	preimage := "exaix.validation.v1\x00" +
+		`{"portal_alias":"bounds","validation":[],"verification":{"check_timeout_ms":9007199254740991,` +
+		`"checks":[{"args":[],"kind":"deno_task","path":".","task":"test"}],` +
+		`"max_repair_attempts":2,"output_max_chars":9007199254740991},"version":1}`
+	const want = "eb1660ac3af6e319620d96df507182b8ecf9dc5868f5f96aff523d35d336123d"
+	assertDigestMatchesPreimage(t, "max safe integer", preimage, want)
+	got, err := ValidationBindingDigest([]PortalPermissions{boundsPortal}, "bounds", nil)
+	if err != nil || string(got) != want {
+		t.Fatalf("max safe integer digest = %s, %v, want %s", got, err, want)
+	}
+}
+
 func testValidationBindingMalformedEntries(t *testing.T) {
 	t.Helper()
 	t.Parallel()
@@ -225,7 +249,19 @@ func TestValidationBindingDigestRejectsMalformedVerification(t *testing.T) {
 			v.MaxRepairAttempts = maxVerificationRepairs + 1
 		})},
 		{"zero check timeout", withVerification(func(v *PortalVerification) { v.CheckTimeoutMs = 0 })},
+		{"check timeout above safe integer", withVerification(func(v *PortalVerification) {
+			v.CheckTimeoutMs = maxSafeInteger + 1
+		})},
+		{"check timeout far above safe integer", withVerification(func(v *PortalVerification) {
+			v.CheckTimeoutMs = 1 << 60
+		})},
 		{"zero output max chars", withVerification(func(v *PortalVerification) { v.OutputMaxChars = 0 })},
+		{"output max chars above safe integer", withVerification(func(v *PortalVerification) {
+			v.OutputMaxChars = maxSafeInteger + 1
+		})},
+		{"output max chars far above safe integer", withVerification(func(v *PortalVerification) {
+			v.OutputMaxChars = 1 << 60
+		})},
 		{"invalid UTF-8 task path", taskEdit(func(c *DenoTaskCheck) { c.Path = "bad\xff" })},
 		{"invalid UTF-8 task arg", taskEdit(func(c *DenoTaskCheck) { c.Args = []string{"ok", "arg\xff"} })},
 		{"invalid UTF-8 lint include", lintEdit(func(c *DenoLintCheck) {

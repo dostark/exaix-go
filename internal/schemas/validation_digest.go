@@ -138,10 +138,10 @@ func encodeValidationVerification(verification PortalVerification) (any, error) 
 	if verification.MaxRepairAttempts < 0 || verification.MaxRepairAttempts > maxVerificationRepairs {
 		return nil, invalidSchemaValue("verification max repair attempts")
 	}
-	if verification.CheckTimeoutMs < 1 {
+	if verification.CheckTimeoutMs < 1 || verification.CheckTimeoutMs > maxSafeInteger {
 		return nil, invalidSchemaValue("verification check timeout ms")
 	}
-	if verification.OutputMaxChars < 1 {
+	if verification.OutputMaxChars < 1 || verification.OutputMaxChars > maxSafeInteger {
 		return nil, invalidSchemaValue("verification output max chars")
 	}
 	checks := make([]any, len(verification.Checks))
