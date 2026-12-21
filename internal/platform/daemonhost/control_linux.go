@@ -401,7 +401,7 @@ func (d *RuntimeDir) Dial(ctx context.Context) (*Client, error) {
 	if !uidOK || !statOK || stat.Uid != uid {
 		return nil, ErrEndpointUnsafe
 	}
-	dialer := net.Dialer{Timeout: time.Duration(controlMessageDeadline) * time.Second}
+	dialer := net.Dialer{Timeout: dialTimeout(ctx, time.Now())}
 	conn, err := dialer.DialContext(ctx, unixNetwork, sockPath)
 	if err != nil {
 		if errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, fs.ErrNotExist) {
@@ -410,6 +410,23 @@ func (d *RuntimeDir) Dial(ctx context.Context) (*Client, error) {
 		return nil, ErrEndpointUnsafe
 	}
 	return &Client{conn: conn}, nil
+}
+
+// dialTimeout bounds a dial by the message deadline and any shorter context deadline.
+func dialTimeout(ctx context.Context, now time.Time) time.Duration {
+	limit := time.Duration(controlMessageDeadline) * time.Second
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return limit
+	}
+	remaining := deadline.Sub(now)
+	if remaining <= 0 {
+		return 0
+	}
+	if remaining < limit {
+		return remaining
+	}
+	return limit
 }
 
 // Status sends one status request and decodes the bounded control response.
@@ -587,7 +604,7 @@ func decodeControlReply(req daemon.ControlRequest, line []byte) (daemon.ControlR
 		return daemon.ControlResponse{}, ErrControlUnavailable
 	}
 	if daemon.IsPlanControlOp(req.Op) {
-		return decodePlanReply(line)
+		return decodePlanReply(req, line)
 	}
 	var resp daemon.ControlResponse
 	if err := json.Unmarshal(line, &resp); err != nil || resp.Version != daemon.ControlProtocolVersion {
@@ -596,11 +613,15 @@ func decodeControlReply(req daemon.ControlRequest, line []byte) (daemon.ControlR
 	return resp, nil
 }
 
-// decodePlanReply accepts only known members in the shape of a plan reply.
-func decodePlanReply(line []byte) (daemon.ControlResponse, error) {
+// decodePlanReply accepts only known members in the shape of a plan reply and binds a success to the request.
+func decodePlanReply(req daemon.ControlRequest, line []byte) (daemon.ControlResponse, error) {
 	var resp daemon.ControlResponse
 	if err := jsonv2.Unmarshal(line, &resp, jsonv2.RejectUnknownMembers(true)); err != nil ||
 		resp.Version != daemon.ControlProtocolVersion || !hasPlanShape(resp) {
+		return daemon.ControlResponse{}, ErrControlUnavailable
+	}
+	if resp.OK && (resp.Plan.RunID != req.RunID ||
+		(req.Op == daemon.ControlOpPlanApprove && resp.Plan.PlanDigest != req.PlanDigest)) {
 		return daemon.ControlResponse{}, ErrControlUnavailable
 	}
 	return resp, nil

@@ -653,8 +653,8 @@ func planContextReferences(in PlanRenderInput) string {
 // view to Workspace/Active, which starts nothing here (D-261-1); testdata/corrections records the change (D-261-12).
 func planNextSteps() string {
 	return planNextStepsHeading + "1. Review this plan for correctness and completeness\n" +
-		"2. The run waits in `awaiting_plan_approval`; this release stores the plan and does not approve or " +
-		"execute it\n"
+		"2. The run waits in `awaiting_plan_approval`; the plan is stored for approval with " +
+		"`exactl plan approve`, and this release does not execute the plan\n"
 }
 
 func planValue(value schemas.Value, key string) schemas.Value {

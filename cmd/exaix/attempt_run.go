@@ -37,6 +37,9 @@ const (
 	attemptSiteInvalid   = "call_site_file_invalid"
 )
 
+// maxBMPRune is the highest code point that a four-digit \u escape encodes.
+const maxBMPRune = '\uFFFF'
+
 type attemptRunOptions struct {
 	control    daemonControlOptions
 	request    daemon.AttemptRunRequest
@@ -237,14 +240,18 @@ func escapeCompletionText(value string) string {
 	var out strings.Builder
 	for _, r := range value {
 		switch {
+		case r == '\\':
+			out.WriteString(`\\`)
 		case r == '\n':
 			out.WriteString(`\n`)
 		case r == '\r':
 			out.WriteString(`\r`)
 		case r == '\t':
 			out.WriteString(`\t`)
-		case isTerminalRune(r):
+		case isTerminalRune(r) && r <= maxBMPRune:
 			_, _ = fmt.Fprintf(&out, "\\u%04x", r)
+		case isTerminalRune(r):
+			_, _ = fmt.Fprintf(&out, "\\U%08x", r)
 		default:
 			out.WriteRune(r)
 		}

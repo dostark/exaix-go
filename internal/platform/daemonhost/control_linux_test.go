@@ -1133,3 +1133,72 @@ func assertPlanClientEndpoint(t *testing.T, success daemon.ControlResponse, show
 		t.Fatalf("the handler received %q", ops)
 	}
 }
+
+func TestDialDeadlineFollowsContext(t *testing.T) {
+	now := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
+	bound := time.Duration(controlMessageDeadline) * time.Second
+	shorter := 1500 * time.Millisecond
+	ctxFor := func(deadline time.Time) context.Context {
+		ctx, cancel := context.WithDeadline(t.Context(), deadline)
+		t.Cleanup(cancel)
+		return ctx
+	}
+	cases := []struct {
+		name string
+		ctx  context.Context
+		want time.Duration
+	}{
+		{"no deadline uses the named bound", t.Context(), bound},
+		{"shorter deadline wins", ctxFor(now.Add(shorter)), shorter},
+		{"longer deadline uses the named bound", ctxFor(now.Add(bound + time.Second)), bound},
+		{"expired deadline gives no timeout", ctxFor(now), 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := dialTimeout(tc.ctx, now); got != tc.want {
+				t.Fatalf("dialTimeout = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPlanClientRejectsMismatchedPlanReply(t *testing.T) {
+	otherRun := testPlanResult()
+	otherRun.RunID = leaf.RunID("99999999-2222-4333-8444-555555555555")
+	otherDigest := testPlanResult()
+	otherDigest.PlanDigest = leaf.Digest(strings.Repeat("b", 64))
+	reply := func(result daemon.PlanResult) []byte {
+		return planReplyLine(t, daemon.ControlResponse{
+			Version: daemon.ControlProtocolVersion, OK: true, Plan: &result,
+		})
+	}
+	show := func(c *Client) (daemon.ControlResponse, error) {
+		return c.PlanShow(t.Context(), planPeerRunID)
+	}
+	approve := func(c *Client) (daemon.ControlResponse, error) {
+		return c.PlanApprove(t.Context(), planPeerRunID, planTestDigest, "approve-1")
+	}
+	for name, call := range map[string]planCall{"show": show, "approve": approve} {
+		got := planExchange(t, reply(testPlanResult()), call)
+		if got.err != nil || got.resp.Plan == nil || *got.resp.Plan != testPlanResult() {
+			t.Errorf("%s matching reply = %+v, %v", name, got.resp, got.err)
+		}
+	}
+	mismatched := []struct {
+		name string
+		call planCall
+		line []byte
+	}{
+		{"show: another run ID", show, reply(otherRun)},
+		{"approve: another run ID", approve, reply(otherRun)},
+		{"approve: another plan digest", approve, reply(otherDigest)},
+	}
+	for _, tc := range mismatched {
+		t.Run(tc.name, func(t *testing.T) {
+			got := planExchange(t, tc.line, tc.call)
+			if !errors.Is(got.err, ErrControlUnavailable) || got.resp.OK || got.resp.Plan != nil {
+				t.Fatalf("mismatched reply = %+v, %v, want unavailable", got.resp, got.err)
+			}
+		})
+	}
+}

@@ -56,6 +56,31 @@ func TestRenderPlanMarkdownMatchesReference(t *testing.T) {
 	}
 }
 
+func TestRenderPlanMarkdownNextStepsApprovalBoundary(t *testing.T) {
+	_, view, err := RenderPlanMarkdown(PlanRenderInput{
+		Plan:      schemas.Plan{Description: "Do it."},
+		RequestID: "request-0", TraceID: "12345678-1234-4123-8123-1234567890ab",
+		CreatedAt: time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"## Next Steps",
+		"Review this plan for correctness and completeness",
+		"`awaiting_plan_approval`",
+		"stored for approval with `exactl plan approve`",
+		"this release does not execute the plan",
+	} {
+		if !strings.Contains(view, want) {
+			t.Errorf("review view omits %q", want)
+		}
+	}
+	if strings.Contains(strings.ToLower(view), "does not approve") {
+		t.Errorf("review view still claims approval is unavailable")
+	}
+}
+
 func TestEncodePlanRoundTripsOptionalAndReportPlans(t *testing.T) {
 	plan := schemas.Plan{
 		Title: schemas.Set("Plan"), Subject: schemas.Set("Subject"), Description: "Do it.",

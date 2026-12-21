@@ -260,7 +260,7 @@ func planResultLines(encoded io.Reader) (string, error) {
 			return "", err
 		}
 		if value := token.String(); value != "" {
-			_, _ = fmt.Fprintf(&lines, "%s: %s\n", name, escapeCompletionText(value))
+			_, _ = fmt.Fprintf(&lines, "%s: %s\n", escapeCompletionText(name), escapeCompletionText(value))
 		}
 	}
 	return lines.String(), nil

@@ -40,6 +40,16 @@ func TestAttemptRunCompleteFlags(t *testing.T) {
 	}
 }
 
+func TestEscapeCompletionTextIsUnambiguous(t *testing.T) {
+	t.Parallel()
+	got := escapeCompletionText("a\\nb\\\x1b\u202e\U000e0001z")
+	want := `a\\nb\\\u001b\u202e\U000e0001z`
+	if got != want {
+		t.Fatalf("escaped content = %q, want %q", got, want)
+	}
+	assertNoTerminalRunes(t, got)
+}
+
 type completionAgentHandler struct {
 	probeHandler
 	prompt chan string

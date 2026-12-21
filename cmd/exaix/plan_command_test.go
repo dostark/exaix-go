@@ -384,7 +384,7 @@ const (
 	// The hostile text holds terminal controls, format and separator runes and a forged output line.
 	// The printable runes at both ends stay as they are.
 	hostileText = "é日😀<&>\x1b[2J\u009b31m\u202e\u2028\u2029\x7f\r\n\tstate: forged\U000e0001z"
-	shownText   = `é日😀<&>\u001b[2J\u009b31m\u202e\u2028\u2029\u007f\r\n\tstate: forged\ue0001z`
+	shownText   = `é日😀<&>\u001b[2J\u009b31m\u202e\u2028\u2029\u007f\r\n\tstate: forged\U000e0001z`
 )
 
 // assertNoTerminalRunes accepts only the newline that ends each output line.
@@ -400,7 +400,7 @@ func assertNoTerminalRunes(t *testing.T, output string) {
 func hostilePlanResult() daemon.PlanResult {
 	generation := uint64(7)
 	return daemon.PlanResult{
-		RunID: hostileText, RequestID: hostileText, State: hostileText, PlanDigest: hostileText,
+		RunID: planControllerRunID, RequestID: hostileText, State: hostileText, PlanDigest: hostileText,
 		ValidationDigest: hostileText, RepositoryID: hostileText, PortalGeneration: &generation,
 		BaseRevision: hostileText, ApprovalGrantID: hostileText, ApprovedBy: hostileText,
 		ApprovedAt: hostileText, Outcome: hostileText, Via: hostileText,
@@ -433,7 +433,10 @@ func assertPlanEscapedText(t *testing.T, server *planCLIServer, show planShower)
 		"portal_generation", "base_revision", "approval_grant_id", "approved_by", "approved_at", "outcome", "via",
 	} {
 		value := shownText
-		if name == "portal_generation" {
+		switch name {
+		case "run_id":
+			value = string(planControllerRunID)
+		case "portal_generation":
 			value = "7"
 		}
 		want.WriteString(name + ": " + value + "\n")
@@ -512,5 +515,37 @@ func TestPlanCommandCLIRequestFrameBound(t *testing.T) {
 	}
 	if sent := server.requests(); len(sent) != 1 || sent[0].RequestID != longest {
 		t.Errorf("daemon received %d requests, want only the frame at the limit", len(sent))
+	}
+}
+
+func TestPlanResultLinesEscapesFieldNames(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		key  string
+		want string
+	}{
+		{"newline", "run\nname", `run\nname: v` + "\n"},
+		{"terminal control", "run\x1b[2Jname", `run\u001b[2Jname: v` + "\n"},
+		{"bidirectional and separator", "run\u202e\u2028\u2029name", `run\u202e\u2028\u2029name: v` + "\n"},
+		{"supplemental", "run\U000e0001name", `run\U000e0001name: v` + "\n"},
+		{"literal backslash", `run\name`, `run\\name: v` + "\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			encoded, err := json.Marshal(map[string]string{tc.key: "v"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := planResultLines(bytes.NewReader(encoded))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Fatalf("planResultLines = %q, want %q", got, tc.want)
+			}
+			assertNoTerminalRunes(t, got)
+		})
 	}
 }
