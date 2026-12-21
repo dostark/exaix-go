@@ -33,14 +33,15 @@ import (
 
 // The documentation sections that describe plan show and approve.
 const (
-	planDocReadme       = "readme"
-	planDocCommands     = "planning"
-	planDocViews        = "views"
-	planDocDaemon       = "daemon"
-	planDocArchitecture = "architecture"
-	planDocFactory      = "factory"
-	planDocTooling      = "tooling"
-	planDocToolingViews = "tooling views"
+	planDocReadme         = "readme"
+	planDocCommands       = "planning"
+	planDocViews          = "views"
+	planDocDaemon         = "daemon"
+	planDocArchitecture   = "architecture"
+	planDocFactory        = "factory"
+	planDocTooling        = "tooling"
+	planDocToolingViews   = "tooling views"
+	planDocClassification = "classification"
 
 	planDocRunID          = "11111111-1111-4111-8111-111111111111"
 	planDocDigest         = "<plan-digest>"
@@ -56,14 +57,15 @@ type planDocSection struct{ file, heading string }
 
 func planDocSections() map[string]planDocSection {
 	return map[string]planDocSection{
-		planDocReadme:       {"README.md", "### Plan approval"},
-		planDocCommands:     {"docs/request-planning.md", "## Show and approve a plan"},
-		planDocViews:        {"docs/request-planning.md", "## Approved plan view"},
-		planDocDaemon:       {"docs/daemon.md", "## Plan control protocol"},
-		planDocArchitecture: {"docs/architecture.md", "## Plan approval path"},
-		planDocFactory:      {"docs/factory-model.md", "## Plan approval records"},
-		planDocTooling:      {"docs/tooling.md", "## Plan commands"},
-		planDocToolingViews: {"docs/tooling.md", "## Plan views"},
+		planDocReadme:         {"README.md", "### Plan approval"},
+		planDocCommands:       {"docs/request-planning.md", "## Show and approve a plan"},
+		planDocViews:          {"docs/request-planning.md", "## Approved plan view"},
+		planDocDaemon:         {"docs/daemon.md", "## Plan control protocol"},
+		planDocArchitecture:   {"docs/architecture.md", "## Plan approval path"},
+		planDocFactory:        {"docs/factory-model.md", "## Plan approval records"},
+		planDocTooling:        {"docs/tooling.md", "## Plan commands"},
+		planDocToolingViews:   {"docs/tooling.md", "## Plan views"},
+		planDocClassification: {"docs/request-planning.md", "## Planning image and classification"},
 	}
 }
 
@@ -72,6 +74,7 @@ func TestPlanDocsMatchTheBinary(t *testing.T) {
 	t.Parallel()
 	docs := readPlanDocs(t)
 	t.Run("claims", func(t *testing.T) { assertPlanDocClaims(t, docs) })
+	t.Run("approval boundary", func(t *testing.T) { assertPlanDocApprovalBoundary(t, docs) })
 	t.Run("readme commands", assertPlanDocReadmeCommands)
 	t.Run("syntax", func(t *testing.T) { assertPlanDocSyntax(t, docs) })
 	t.Run("refusals", func(t *testing.T) { assertPlanDocRefusals(t, docs) })
@@ -92,17 +95,23 @@ func readPlanDocs(t *testing.T) map[string]string {
 	return docs
 }
 
-// docSection returns one section, up to the next heading of the same or a higher level.
-func docSection(t *testing.T, file, heading string) string {
+// docPage returns the text of one documentation page.
+func docPage(t *testing.T, file string) string {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(file)))
 	if err != nil {
 		t.Fatal(err)
 	}
+	return string(raw)
+}
+
+// docSection returns one section, up to the next heading of the same or a higher level.
+func docSection(t *testing.T, file, heading string) string {
+	t.Helper()
 	level := strings.Index(heading, " ")
 	var section strings.Builder
 	found, fenced := false, false
-	for line := range strings.Lines(string(raw)) {
+	for line := range strings.Lines(docPage(t, file)) {
 		title := !fenced && strings.HasPrefix(line, "#")
 		if strings.HasPrefix(strings.TrimSpace(line), "```") {
 			fenced = !fenced
@@ -124,12 +133,13 @@ func docSection(t *testing.T, file, heading string) string {
 var (
 	planDocForbidden = regexp.MustCompile(
 		`Phase [0-9]|\bD-[0-9]{3}|TypeScript|\bDeno\b|exaix-dev-docs|parent repository|(?i:conformance)`)
-	planDocEffects  = regexp.MustCompile(`(?i:execut|schedul|worker)|\bGit\b`)
-	planDocNegation = regexp.MustCompile(`(?i:\b(no|not|never|without|nothing)\b)`)
-	planDocCode     = regexp.MustCompile("(?s)```.*?```|`[^`]*`")
-	planDocSentence = regexp.MustCompile(`\.\s+|\n\n|\n[|-] `)
-	planDocSpan     = regexp.MustCompile("`([^`]*)`")
-	planDocByteMax  = regexp.MustCompile(`at most (\d+) bytes`)
+	planDocEffects       = regexp.MustCompile(`(?i:execut|schedul|worker)|\bGit\b`)
+	planDocNegation      = regexp.MustCompile(`(?i:\b(no|not|never|without|nothing)\b)`)
+	planDocCode          = regexp.MustCompile("(?s)```.*?```|`[^`]*`")
+	planDocSentence      = regexp.MustCompile(`\.\s+|\n\n|\n[|-] `)
+	planDocSpan          = regexp.MustCompile("`([^`]*)`")
+	planDocByteMax       = regexp.MustCompile(`at most (\d+) bytes`)
+	planDocStaleApproval = regexp.MustCompile(`(?i)\bdoes not approve\b`)
 )
 
 // planDocSpans returns the inline code spans of text that holds no fenced block.
@@ -170,6 +180,34 @@ func assertPlanDocClaims(t *testing.T, docs map[string]string) {
 	for _, name := range []string{planDocReadme, planDocCommands, planDocArchitecture, planDocFactory} {
 		if !strings.Contains(docs[name], string(leaf.RunStateAwaitingPlanApproval)) {
 			t.Errorf("%s section does not state that the run stays awaiting_plan_approval", name)
+		}
+	}
+}
+
+// assertPlanDocApprovalBoundary rejects stale wording that this release does not approve a plan and
+// requires the planning classification section to state the recorded approval and execution boundary.
+func assertPlanDocApprovalBoundary(t *testing.T, docs map[string]string) {
+	t.Helper()
+	for _, file := range []string{
+		"README.md",
+		"docs/architecture.md",
+		"docs/daemon.md",
+		"docs/request-planning.md",
+		"docs/factory-model.md",
+		"docs/tooling.md",
+	} {
+		if found := planDocStaleApproval.FindString(docPage(t, file)); found != "" {
+			t.Errorf("%s states %q; this release records approval through plan.approve", file, found)
+		}
+	}
+	section := strings.Join(strings.Fields(docs[planDocClassification]), " ")
+	for _, claim := range []string{
+		"planning flow ends at `awaiting_plan_approval`",
+		"`exactl plan approve` records approval through `plan.approve`",
+		"this release does not execute the plan",
+	} {
+		if !strings.Contains(section, claim) {
+			t.Errorf("classification section omits %q", claim)
 		}
 	}
 }
