@@ -8,10 +8,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"unicode"
 
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -373,5 +375,140 @@ func assertPlanApproveRequest(t *testing.T, server *planCLIServer, run planRun, 
 	}
 	if sent[1].RequestID == sent[2].RequestID {
 		t.Errorf("two approvals used one generated request ID %q", sent[1].RequestID)
+	}
+}
+
+const (
+	// The hostile text holds terminal controls, format and separator runes and a forged output line.
+	// The printable runes at both ends stay as they are.
+	hostileText = "é日😀<&>\x1b[2J\u009b31m\u202e\u2028\u2029\x7f\r\n\tstate: forged\U000e0001z"
+	shownText   = `é日😀<&>\u001b[2J\u009b31m\u202e\u2028\u2029\u007f\r\n\tstate: forged\ue0001z`
+)
+
+// assertNoTerminalRunes accepts only the newline that ends each output line.
+func assertNoTerminalRunes(t *testing.T, output string) {
+	t.Helper()
+	for _, r := range output {
+		if r != '\n' && (unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)) {
+			t.Errorf("raw rune %U in %q", r, output)
+		}
+	}
+}
+
+func hostilePlanResult() daemon.PlanResult {
+	generation := uint64(7)
+	return daemon.PlanResult{
+		RunID: hostileText, RequestID: hostileText, State: hostileText, PlanDigest: hostileText,
+		ValidationDigest: hostileText, RepositoryID: hostileText, PortalGeneration: &generation,
+		BaseRevision: hostileText, ApprovalGrantID: hostileText, ApprovedBy: hostileText,
+		ApprovedAt: hostileText, Outcome: hostileText, Via: hostileText,
+	}
+}
+
+// planShower runs plan show against the daemon of one test.
+type planShower = func(extra ...string) result
+
+func TestPlanCommandCLIEscapesDaemonText(t *testing.T) {
+	root, config := planCLIRoot(t)
+	server := &planCLIServer{}
+	serveControlSocket(t, root, currentUID(t), server)
+	show := func(extra ...string) result {
+		args := []string{"plan", "show", string(planControllerRunID), "--config", config}
+		return runPlanInProcess(slices.Concat(args, extra)...)
+	}
+	t.Run("text", func(t *testing.T) { assertPlanEscapedText(t, server, show) })
+	t.Run("json", func(t *testing.T) { assertPlanEscapedJSON(t, server, show) })
+	t.Run("refusal", func(t *testing.T) { assertPlanEscapedRefusal(t, server, show) })
+}
+
+func assertPlanEscapedText(t *testing.T, server *planCLIServer, show planShower) {
+	t.Helper()
+	hostile := hostilePlanResult()
+	server.answer(daemon.ControlResponse{OK: true, Plan: &hostile})
+	var want strings.Builder
+	for _, name := range []string{
+		"run_id", "request_id", "state", "plan_digest", "validation_digest", "repository_id",
+		"portal_generation", "base_revision", "approval_grant_id", "approved_by", "approved_at", "outcome", "via",
+	} {
+		value := shownText
+		if name == "portal_generation" {
+			value = "7"
+		}
+		want.WriteString(name + ": " + value + "\n")
+	}
+	got := show()
+	if got != (result{stdout: want.String()}) {
+		t.Errorf("text = %+v, want %q", got, want.String())
+	}
+	assertNoTerminalRunes(t, got.stdout)
+}
+
+func assertPlanEscapedJSON(t *testing.T, server *planCLIServer, show planShower) {
+	t.Helper()
+	hostile := hostilePlanResult()
+	server.answer(daemon.ControlResponse{OK: true, Plan: &hostile})
+	got := show("-o", "json")
+	if got.code != wantOK || got.stderr != "" || strings.Count(got.stdout, "\n") != 1 {
+		t.Fatalf("json = %+v", got)
+	}
+	assertNoTerminalRunes(t, got.stdout)
+	var decoded daemon.PlanResult
+	if err := json.Unmarshal([]byte(got.stdout), &decoded); err != nil {
+		t.Fatalf("decode %q: %v", got.stdout, err)
+	}
+	if !reflect.DeepEqual(decoded, hostile) {
+		t.Errorf("decoded %+v, want %+v", decoded, hostile)
+	}
+	if !strings.Contains(got.stdout, "é日😀<&>") {
+		t.Errorf("printable runes changed in %q", got.stdout)
+	}
+}
+
+func assertPlanEscapedRefusal(t *testing.T, server *planCLIServer, show planShower) {
+	t.Helper()
+	for name, reply := range map[string]daemon.ControlResponse{
+		"message": {Reason: daemon.PlanReasonStateConflict, Message: hostileText},
+		"reason":  {Reason: hostileText},
+	} {
+		server.answer(reply)
+		got := show()
+		if got != (result{code: exitPlanRefused, stderr: shownText + "\n"}) {
+			t.Errorf("%s = %+v", name, got)
+		}
+		assertNoTerminalRunes(t, got.stderr)
+	}
+}
+
+// The frame limit counts the newline that ends the request.
+func TestPlanCommandCLIRequestFrameBound(t *testing.T) {
+	root, config := planCLIRoot(t)
+	server := &planCLIServer{}
+	serveControlSocket(t, root, currentUID(t), server)
+	full := fullPlanResult()
+	server.answer(daemon.ControlResponse{OK: true, Plan: &full})
+
+	digest := strings.Repeat("a", 64)
+	shortest, err := json.Marshal(daemon.ControlRequest{
+		Version: daemon.ControlProtocolVersion, Op: daemon.ControlOpPlanApprove, RunID: planControllerRunID,
+		PlanDigest: leaf.Digest(digest), RequestID: "r",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The longest request ID gives a frame of exactly the limit, the newline included.
+	longest := strings.Repeat("r", daemon.MaxPlanControlRequestBytes-len(shortest))
+	approve := func(requestID string) result {
+		return runPlanInProcess("plan", "approve", string(planControllerRunID), "--plan-digest", digest,
+			"--request-id", requestID, "--config", config)
+	}
+
+	if got := approve(longest); got.code != wantOK || got.stderr != "" {
+		t.Errorf("frame at the limit = %+v", got)
+	}
+	if got := approve(longest + "r"); got != (result{code: wantUsage, stderr: planApproveUsageLine}) {
+		t.Errorf("frame over the limit = %+v", got)
+	}
+	if sent := server.requests(); len(sent) != 1 || sent[0].RequestID != longest {
+		t.Errorf("daemon received %d requests, want only the frame at the limit", len(sent))
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/daemon"
@@ -184,6 +185,7 @@ func writePlanHostError(stderr io.Writer, err error) int {
 }
 
 // writePlanRefusal prints the message of a refusal, or its reason, and maps the reason to the exit status.
+// The daemon text stays on one line and cannot drive the terminal.
 func writePlanRefusal(stderr io.Writer, resp daemon.ControlResponse) int {
 	code := exitPlanRefused
 	switch resp.Reason {
@@ -196,17 +198,22 @@ func writePlanRefusal(stderr io.Writer, resp daemon.ControlResponse) int {
 	if text == "" {
 		text = resp.Reason
 	}
-	return writeLine(stderr, text, code)
+	return writeLine(stderr, escapeCompletionText(text), code)
 }
 
 // writePlanResult prints the result as one JSON line, or as one "key: value" line for each non-empty member.
+// Both forms escape the runes that a terminal can obey.
 func writePlanResult(stdout io.Writer, format string, result *daemon.PlanResult) int {
 	var encoded bytes.Buffer
 	encoder := json.NewEncoder(&encoded)
 	encoder.SetEscapeHTML(false)
 	err := encoder.Encode(result)
-	text := encoded.String()
-	if err == nil && format != configJSON {
+	var text string
+	switch {
+	case err != nil:
+	case format == configJSON:
+		text = escapePlanJSON(encoded.String())
+	default:
 		text, err = planResultLines(&encoded)
 	}
 	if err != nil {
@@ -216,6 +223,23 @@ func writePlanResult(stdout io.Writer, format string, result *daemon.PlanResult)
 		return exitFailure
 	}
 	return exitOK
+}
+
+// escapePlanJSON writes each terminal rune of one encoded line as a JSON escape. Outside a string the
+// line holds only ASCII syntax and the final newline, so the values decode unchanged.
+func escapePlanJSON(encoded string) string {
+	var out strings.Builder
+	for _, r := range strings.TrimSuffix(encoded, "\n") {
+		if !isTerminalRune(r) {
+			out.WriteRune(r)
+			continue
+		}
+		for _, unit := range utf16.AppendRune(nil, r) {
+			_, _ = fmt.Fprintf(&out, "\\u%04x", unit)
+		}
+	}
+	out.WriteByte('\n')
+	return out.String()
 }
 
 // planResultLines lists the members of one encoded result in their wire order. Every member is a scalar.
@@ -236,7 +260,7 @@ func planResultLines(encoded io.Reader) (string, error) {
 			return "", err
 		}
 		if value := token.String(); value != "" {
-			_, _ = fmt.Fprintf(&lines, "%s: %s\n", name, value)
+			_, _ = fmt.Fprintf(&lines, "%s: %s\n", name, escapeCompletionText(value))
 		}
 	}
 	return lines.String(), nil

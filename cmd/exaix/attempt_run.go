@@ -243,13 +243,19 @@ func escapeCompletionText(value string) string {
 			out.WriteString(`\r`)
 		case r == '\t':
 			out.WriteString(`\t`)
-		case unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp):
+		case isTerminalRune(r):
 			_, _ = fmt.Fprintf(&out, "\\u%04x", r)
 		default:
 			out.WriteRune(r)
 		}
 	}
 	return out.String()
+}
+
+// isTerminalRune reports a control, format, line separator or paragraph separator rune.
+// A terminal can obey such a rune instead of showing it.
+func isTerminalRune(r rune) bool {
+	return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
 }
 
 // writeAttemptTransportError reports a daemon that cannot answer. Every such failure exits 1.
