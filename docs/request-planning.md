@@ -241,9 +241,20 @@ after that line is the body.
 The daemon reads a bounded subset of YAML. The top level is a mapping with at least one key. Maps
 and sequences nest in block or flow form. A block sequence must be indented below its key. Block
 scalars use `|` or `>`, with `-`, `+` or no chomping mark and an optional indentation indicator
-from `1` to `9`. Anchors, aliases, tags, explicit keys, merge keys, duplicate keys, a second
-document, a tab in indentation, CRLF line ends in the frontmatter and malformed YAML give
-`render_failed`. Comments are not kept.
+from `1` to `9`.
+
+A plain value, a quoted value and a flow collection must each end on the line where it starts. Only
+a block scalar continues on more lines. Below the top-level mapping, maps and sequences have at most
+`64` nesting levels. Each map and each sequence has at most `10000` entries.
+
+The daemon refuses these inputs with `render_failed`:
+
+- a value that continues on a second line, or a value over one of these limits;
+- an anchor, an alias, a tag, an explicit key, a merge key or a duplicate key;
+- a second document, a tab in indentation, a CRLF line end in the frontmatter or malformed YAML.
+
+The approval stays and `plan approve` succeeds, but the view is not published. No command publishes
+it later. Comments are not kept.
 
 A quoted value is a string. A plain value reads as follows:
 
