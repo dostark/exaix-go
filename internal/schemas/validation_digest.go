@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"slices"
 	"sort"
-	"strings"
 	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -67,14 +66,11 @@ func ValidationBindingDigest(
 	return leaf.Digest(hex.EncodeToString(sum[:])), nil
 }
 
+// validateBindingAlias accepts the text portal-alias rule shared with portal submission rows.
+// Repository identifiers named "portal/<alias>" use the stricter path-safe rule in l0.RepositoryAlias.
 func validateBindingAlias(alias string) error {
-	if alias == "" || !utf8.ValidString(alias) || strings.TrimSpace(alias) != alias {
+	if _, err := leaf.ParseResourceID(alias); err != nil {
 		return invalidSchemaValue("portal alias")
-	}
-	for _, r := range alias {
-		if r < ' ' || r == 0x7f {
-			return invalidSchemaValue("portal alias")
-		}
 	}
 	return nil
 }
@@ -200,10 +196,10 @@ func encodeDenoLintCheck(lint DenoLintCheck) (any, error) {
 	if !matchesPattern(lintPolicyNamePattern, lint.Policy) {
 		return nil, invalidSchemaValue("deno lint policy")
 	}
-	include := lint.Include
-	if include == nil {
-		include = []string{}
+	if len(lint.Include) == 0 {
+		return nil, invalidSchemaValue("deno lint include")
 	}
+	include := lint.Include
 	exclude := lint.Exclude
 	if exclude == nil {
 		exclude = []string{}

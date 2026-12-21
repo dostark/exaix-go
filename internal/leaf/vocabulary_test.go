@@ -240,12 +240,13 @@ func TestDigestRejectsNonHexAndWrongLength(t *testing.T) {
 	}
 }
 
-func TestReferenceIDsRejectEmptyAndControlChars(t *testing.T) {
-	t.Parallel()
-	parsers := []struct {
-		name  string
-		parse func(string) (string, error)
-	}{
+type referenceIDParserCase struct {
+	name  string
+	parse func(string) (string, error)
+}
+
+func referenceIDParsers() []referenceIDParserCase {
+	return []referenceIDParserCase{
 		{"RunID", wrapParser(ParseRunID)},
 		{"RequestID", wrapParser(ParseRequestID)},
 		{"SpecificationID", wrapParser(ParseSpecificationID)},
@@ -264,7 +265,11 @@ func TestReferenceIDsRejectEmptyAndControlChars(t *testing.T) {
 		{"ResourceID", wrapParser(ParseResourceID)},
 		{"SubjectID", wrapParser(ParseSubjectID)},
 	}
-	for _, tc := range parsers {
+}
+
+func TestReferenceIDsRejectEmptyAndControlChars(t *testing.T) {
+	t.Parallel()
+	for _, tc := range referenceIDParsers() {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			got, err := tc.parse("id-123_abc")
@@ -278,6 +283,29 @@ func TestReferenceIDsRejectEmptyAndControlChars(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestIdentifierParsersRejectInvalidUTF8(t *testing.T) {
+	t.Parallel()
+	invalid := []string{"id-\xff", "\xff", "id-\xe2\x82", "id-\xc0\xaf"}
+	for _, tc := range referenceIDParsers() {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			for _, bad := range invalid {
+				if got, err := tc.parse(bad); err == nil {
+					t.Errorf("%s(%q): got %q, want error", tc.name, bad, got)
+				}
+			}
+		})
+	}
+	t.Run("EscalationID", func(t *testing.T) {
+		t.Parallel()
+		for _, bad := range []string{"esc-\xff", "\xff"} {
+			if got, err := ParseEscalationID(bad); err == nil {
+				t.Errorf("ParseEscalationID(%q): got %q, want error", bad, got)
+			}
+		}
+	})
 }
 
 func TestLeafImportsNoInternalPackage(t *testing.T) {

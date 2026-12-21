@@ -12,9 +12,10 @@ import (
 func TestRunStateRefusesInvalidUTF8(t *testing.T) {
 	t.Parallel()
 	invalidRunID := leaf.RunID(string([]byte{'r', 'u', 'n', '-', 0xff}))
+	wantInvalid := fmt.Sprintf("%s: invalid run ID %q", ErrInvalidFactoryEventInput, string(invalidRunID))
 	if _, err := FoldRunState(invalidRunID, nil); !errors.Is(err, ErrInvalidFactoryEventInput) ||
-		err.Error() != ErrInvalidFactoryEventInput.Error()+": run ID: invalid UTF-8" {
-		t.Fatalf("invalid UTF-8 run ID error = %v", err)
+		err.Error() != wantInvalid {
+		t.Fatalf("invalid UTF-8 run ID error = %v, want %q", err, wantInvalid)
 	}
 	other := leaf.RunID(string([]byte{'o', 't', 'h', 'e', 'r', '-', 0xff}))
 	events := []schemas.FactoryEvent{

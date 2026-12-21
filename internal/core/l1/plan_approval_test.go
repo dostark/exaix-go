@@ -155,6 +155,15 @@ func TestDecodePortalSubmissionStateStrict(t *testing.T) {
 		{name: "string peer uid", raw: replace(`"peer_uid":1000`, `"peer_uid":"1000"`)},
 		{name: "empty request id", raw: replace(`"request_id":"request-1"`, `"request_id":""`)},
 		{name: "empty trace id", raw: replace(`"trace_id":"trace-1"`, `"trace_id":""`)},
+		{
+			name: "invalid UTF-8 alias",
+			raw: strings.Replace(
+				raw, `"alias":"docs"`, "\"alias\":\"docs\xff\"", 1,
+			),
+		},
+		{name: "leading padded alias", raw: replace(`"alias":"docs"`, `"alias":" docs"`)},
+		{name: "trailing padded alias", raw: replace(`"alias":"docs"`, `"alias":"docs "`)},
+		{name: "control alias", raw: replace(`"alias":"docs"`, `"alias":"docs\n"`)},
 		{name: "null payload", raw: `null`},
 		{name: "array payload", raw: `[]`},
 	}

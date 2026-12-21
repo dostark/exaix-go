@@ -426,6 +426,17 @@ func TestRenderApprovedPlanViewIsDeterministic(t *testing.T) {
 	assertScalarField(t, doc, "approved_at", "timestamp", "2026-12-20T10:30:45.123Z")
 }
 
+func TestRenderApprovedPlanViewRejectsInvalidUTF8Subject(t *testing.T) {
+	t.Parallel()
+	input := []byte("---\nstatus: review\n---\nBODY")
+	for _, subject := range []string{"uid:\xff", "\xff", "uid:1000\xe2\x82"} {
+		got, err := RenderApprovedPlanView(input, subject, approvedTestTime())
+		if err == nil || got != nil {
+			t.Errorf("subject %q: render = %q, err = %v; want refusal", subject, got, err)
+		}
+	}
+}
+
 func renderApprovedTestInput(t *testing.T, extra string) string {
 	t.Helper()
 	input := "---\nstatus: review\napproved_by: old\napproved_at: 2026-01-01T00:00:00.000Z\n" +

@@ -627,6 +627,7 @@ func TestPlanViewStoreRejectsInvalidRequest(t *testing.T) {
 		{"empty subject", viewTestRequest, "", valid},
 		{"padded subject", viewTestRequest, " uid:1", valid},
 		{"control subject", viewTestRequest, "uid:\n1", valid},
+		{"invalid utf8 subject", viewTestRequest, leaf.SubjectID("uid:\xff"), valid},
 		{"zero time", viewTestRequest, viewTestSubject, time.Time{}},
 	}
 	for _, tt := range tests {

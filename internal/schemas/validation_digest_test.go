@@ -125,7 +125,7 @@ func testValidationBindingEmptyArrays(t *testing.T) {
 			Checks: []VerificationCheck{
 				{Kind: "deno_task", DenoTask: Set(DenoTaskCheck{Task: "fmt", Path: ".", Args: nil})},
 				{Kind: "deno_lint", DenoLint: Set(DenoLintCheck{
-					Policy: "unslop", Include: []string{}, Exclude: nil,
+					Policy: "unslop", Include: []string{"**/*.ts"}, Exclude: nil,
 				})},
 			},
 			MaxRepairAttempts: 2, CheckTimeoutMs: 300000, OutputMaxChars: 4000,
@@ -134,13 +134,76 @@ func testValidationBindingEmptyArrays(t *testing.T) {
 	preimage := "exaix.validation.v1\x00" +
 		`{"portal_alias":"manual","validation":[],"verification":{"check_timeout_ms":300000,` +
 		`"checks":[{"args":[],"kind":"deno_task","path":".","task":"fmt"},` +
-		`{"exclude":[],"include":[],"kind":"deno_lint","policy":"unslop"}],` +
+		`{"exclude":[],"include":["**/*.ts"],"kind":"deno_lint","policy":"unslop"}],` +
 		`"max_repair_attempts":2,"output_max_chars":4000},"version":1}`
-	const want = "f310bbde761dc1e6b5545aa9b742746b5111e7ac6c51e6d8333de513412b6485"
+	const want = "2c7bb7b16b9e76935a717dd272925e9d942d8890780a5f440339f37275873827"
 	assertDigestMatchesPreimage(t, "manual", preimage, want)
 	got, err := ValidationBindingDigest(manual, "manual", nil)
 	if err != nil || string(got) != want {
 		t.Fatalf("manual digest = %s, %v, want %s", got, err, want)
+	}
+}
+
+func TestValidationBindingDigestRejectsMalformedAlias(t *testing.T) {
+	t.Parallel()
+	aliases := []struct {
+		name  string
+		alias string
+	}{
+		{"invalid utf8", "docs\xff"},
+		{"leading space", " docs"},
+		{"trailing space", "docs "},
+		{"newline control", "docs\n"},
+		{"nul control", "do\x00cs"},
+		{"del control", "docs\x7f"},
+	}
+	for _, tc := range aliases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			portals := []PortalPermissions{{Alias: tc.alias}}
+			got, err := ValidationBindingDigest(portals, tc.alias, nil)
+			if err == nil || got != "" {
+				t.Fatalf("alias %q: digest = %q, err = %v; want refusal", tc.alias, got, err)
+			}
+		})
+	}
+}
+
+func TestValidationBindingDigestRejectsBothCheckKinds(t *testing.T) {
+	t.Parallel()
+	task := DenoTaskCheck{Task: "test", Path: ".", Args: []string{}}
+	lint := DenoLintCheck{Policy: "unslop", Include: []string{"**/*.ts"}, Exclude: []string{}}
+	for _, kind := range []string{"deno_task", "deno_lint"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			check := VerificationCheck{Kind: kind, DenoTask: Set(task), DenoLint: Set(lint)}
+			got, err := ValidationBindingDigest(verificationCheckPortal(check), "docs", nil)
+			if err == nil || got != "" {
+				t.Fatalf("kind %s: digest = %q, err = %v; want refusal", kind, got, err)
+			}
+		})
+	}
+}
+
+func TestValidationBindingDigestRejectsEmptyLintInclude(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		include []string
+	}{
+		{"nil include", nil},
+		{"empty include", []string{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			check := VerificationCheck{Kind: "deno_lint", DenoLint: Set(DenoLintCheck{
+				Policy: "unslop", Include: tc.include,
+			})}
+			got, err := ValidationBindingDigest(verificationCheckPortal(check), "docs", nil)
+			if err == nil || got != "" {
+				t.Fatalf("include %v: digest = %q, err = %v; want refusal", tc.include, got, err)
+			}
+		})
 	}
 }
 
@@ -316,10 +379,10 @@ func TestValidationBindingDigestRejectsUTF8ReplacementAlias(t *testing.T) {
 		{
 			name: "lint exclude",
 			invalid: VerificationCheck{Kind: "deno_lint", DenoLint: Set(DenoLintCheck{
-				Policy: "unslop", Exclude: []string{"vendor/\xff/**"},
+				Policy: "unslop", Include: []string{"**/*.ts"}, Exclude: []string{"vendor/\xff/**"},
 			})},
 			replaced: VerificationCheck{Kind: "deno_lint", DenoLint: Set(DenoLintCheck{
-				Policy: "unslop", Exclude: []string{"vendor/\ufffd/**"},
+				Policy: "unslop", Include: []string{"**/*.ts"}, Exclude: []string{"vendor/\ufffd/**"},
 			})},
 		},
 	}

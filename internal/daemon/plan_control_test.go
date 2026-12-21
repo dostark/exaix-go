@@ -226,7 +226,7 @@ func TestShowRefusesForeignPeerAndBadRequest(t *testing.T) {
 	foreign := f.showRequest()
 	foreign.Peer.UID++
 	assertRefused(t, f.controller.Show(t.Context(), foreign), daemon.PlanReasonUnauthorized, "")
-	for _, id := range []leaf.RunID{"", " ", "a\x00b"} {
+	for _, id := range []leaf.RunID{"", " ", "a\x00b", "a\xffb"} {
 		bad := f.showRequest()
 		bad.RunID = id
 		assertRefused(t, f.controller.Show(t.Context(), bad), daemon.PlanReasonBadRequest, "")

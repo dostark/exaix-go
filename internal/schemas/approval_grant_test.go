@@ -253,3 +253,64 @@ func assertApprovalGrantMalformedRefuses(t *testing.T, grant ApprovalGrant) {
 		}
 	}
 }
+
+func TestEncodeApprovalGrantRejectsInvalidUTF8(t *testing.T) {
+	t.Parallel()
+	grant := validV2Grant()
+	bad := "bad\xff"
+	for _, tc := range []struct {
+		name   string
+		change func(*ApprovalGrant)
+	}{
+		{"grant id", func(g *ApprovalGrant) { g.GrantID = leaf.GrantID(bad) }},
+		{"operation id", func(g *ApprovalGrant) { g.OperationID = leaf.OperationID(bad) }},
+		{"approval receipt id", func(g *ApprovalGrant) { g.ApprovalReceiptID = leaf.ApprovalReceiptID(bad) }},
+		{"requirement id", func(g *ApprovalGrant) { g.RequirementID = leaf.RequirementID(bad) }},
+		{"approver subject id", func(g *ApprovalGrant) { g.ApproverSubjectID = leaf.SubjectID(bad) }},
+		{"tenant id", func(g *ApprovalGrant) { g.TenantID = leaf.TenantID(bad) }},
+		{"resource id", func(g *ApprovalGrant) { g.ResourceID = leaf.ResourceID(bad) }},
+		{"policy revision", func(g *ApprovalGrant) { g.PolicyRevision = bad }},
+		{"content digest", func(g *ApprovalGrant) { g.ContentDigest = leaf.Digest(bad) }},
+		{"expires at", func(g *ApprovalGrant) { g.ExpiresAt = bad }},
+		{"plan digest", func(g *ApprovalGrant) { g.PlanDigest = leaf.Digest(bad) }},
+		{"validation digest", func(g *ApprovalGrant) { g.ValidationDigest = leaf.Digest(bad) }},
+		{"repository id", func(g *ApprovalGrant) { g.RepositoryID = leaf.ResourceID(bad) }},
+		{"base revision", func(g *ApprovalGrant) { g.BaseRevision = bad }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			changed := grant
+			tc.change(&changed)
+			got, err := EncodeApprovalGrant(changed)
+			if err == nil || got != nil {
+				t.Fatalf("encode = %q, err = %v; want refusal", got, err)
+			}
+		})
+	}
+	t.Run("raw invalid UTF-8 decode", func(t *testing.T) {
+		t.Parallel()
+		raw := strings.Replace(
+			approvalGrantV2JSON(), `"policy_revision":"rev-3"`, "\"policy_revision\":\"rev-\xff\"", 1,
+		)
+		got, err := DecodeApprovalGrant([]byte(raw), DefaultLimits())
+		if err == nil || got != (ApprovalGrant{}) {
+			t.Fatalf("decode = %+v, err = %v; want refusal", got, err)
+		}
+	})
+	t.Run("base revision bound message", func(t *testing.T) {
+		t.Parallel()
+		over := grant
+		over.BaseRevision = strings.Repeat("a", approvalBaseRevisionMaxBytes+1)
+		if _, err := EncodeApprovalGrant(over); err == nil || !strings.Contains(err.Error(), "128") {
+			t.Fatalf("encode base revision error = %v, want bound 128", err)
+		}
+		raw := strings.Replace(
+			approvalGrantV2JSON(), `"base_revision":"base-sha"`,
+			`"base_revision":"`+strings.Repeat("a", approvalBaseRevisionMaxBytes+1)+`"`, 1,
+		)
+		if _, err := DecodeApprovalGrant([]byte(raw), DefaultLimits()); err == nil ||
+			!strings.Contains(err.Error(), "128") {
+			t.Fatalf("decode base revision error = %v, want bound 128", err)
+		}
+	})
+}

@@ -2,9 +2,7 @@ package l1
 
 import (
 	"context"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
@@ -180,15 +178,8 @@ func validatePortalSubmissionState(state *PortalSubmissionState) error {
 }
 
 func validPortalStateAlias(alias string) bool {
-	if alias == "" || !utf8.ValidString(alias) || strings.TrimSpace(alias) != alias {
-		return false
-	}
-	for _, r := range alias {
-		if r < ' ' || r == 0x7f {
-			return false
-		}
-	}
-	return true
+	_, err := leaf.ParseResourceID(alias)
+	return err == nil
 }
 
 func invalidDecodedField(field string) error {

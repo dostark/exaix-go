@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // DigestHexLength is the required length of a lowercase hex SHA-256 digest.
@@ -18,7 +19,7 @@ func parseEnum[T ~string](kind, raw string, allowed ...T) (T, error) {
 }
 
 func parseRefID[T ~string](kind, raw string) (T, error) {
-	if raw == "" || strings.TrimSpace(raw) != raw {
+	if raw == "" || !utf8.ValidString(raw) || strings.TrimSpace(raw) != raw {
 		return "", fmt.Errorf("invalid %s %q", kind, raw)
 	}
 	for _, r := range raw {

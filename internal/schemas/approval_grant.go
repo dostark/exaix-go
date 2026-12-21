@@ -1,6 +1,9 @@
 package schemas
 
 import (
+	"fmt"
+	"unicode/utf8"
+
 	"github.com/dostark/exaix-go/internal/leaf"
 )
 
@@ -65,6 +68,9 @@ func (r AuthorityBindingRecord) MatchesEnvelope(raw []byte) (bool, error) {
 
 // EncodeApprovalGrant emits the canonical version 2 grant bytes.
 func EncodeApprovalGrant(grant ApprovalGrant) ([]byte, error) {
+	if err := validateApprovalGrantUTF8(grant); err != nil {
+		return nil, err
+	}
 	fields := []encodeField{
 		fieldValue(keySchemaVersion, int(approvalGrantVersion2)),
 		fieldValue(keyGrantID, string(grant.GrantID)),
@@ -93,13 +99,39 @@ func invalidSchemaValue(field string) error {
 	return &ValidationError{Issues: []Issue{{Code: IssueInvalidValue, Message: "invalid " + field}}}
 }
 
+func validateApprovalGrantUTF8(grant ApprovalGrant) error {
+	values := []string{
+		string(grant.GrantID), string(grant.OperationID), string(grant.ApprovalReceiptID),
+		string(grant.RequirementID), string(grant.ApproverSubjectID), string(grant.TenantID),
+		string(grant.ResourceID), grant.PolicyRevision, string(grant.ContentDigest),
+		grant.ExpiresAt, string(grant.PlanDigest), string(grant.ValidationDigest),
+		string(grant.RepositoryID), grant.BaseRevision,
+	}
+	for _, value := range values {
+		if !utf8.ValidString(value) {
+			return invalidSchemaValue("approval grant text")
+		}
+	}
+	return nil
+}
+
 // DecodeApprovalGrant decodes a persisted approval grant under limits.
 func DecodeApprovalGrant(raw []byte, limits Limits) (ApprovalGrant, error) {
+	if !utf8.Valid(raw) {
+		return ApprovalGrant{}, invalidSchemaValue("approval grant text")
+	}
 	val, err := decodeStructuredBytes(raw, limits)
 	if err != nil {
 		return ApprovalGrant{}, err
 	}
-	return decodeApprovalGrantValue(val, nil)
+	grant, err := decodeApprovalGrantValue(val, nil)
+	if err != nil {
+		return ApprovalGrant{}, err
+	}
+	if err := validateApprovalGrantUTF8(grant); err != nil {
+		return ApprovalGrant{}, err
+	}
+	return grant, nil
 }
 
 // DecodeAuthorityBindingRecord decodes a persisted authority binding record under limits.
@@ -206,7 +238,9 @@ func requireApprovalBaseRevision(
 		return "", append(issues, Issue{Path: p, Code: IssueTooSmall, Message: msgMustNotBeEmpty})
 	}
 	if len(v.Text) > approvalBaseRevisionMaxBytes {
-		return "", append(issues, Issue{Path: p, Code: IssueTooBig, Message: "exceeds 128 bytes"})
+		return "", append(issues, Issue{
+			Path: p, Code: IssueTooBig, Message: fmt.Sprintf("exceeds %d bytes", approvalBaseRevisionMaxBytes),
+		})
 	}
 	return v.Text, issues
 }
