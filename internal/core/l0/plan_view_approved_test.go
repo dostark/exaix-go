@@ -1282,18 +1282,26 @@ func TestParsePlanFrontmatterOrderedRecordedDivergences(t *testing.T) {
 	t.Parallel()
 	t.Run("refused bounded grammar forms", func(t *testing.T) {
 		t.Parallel()
-		for _, yamlText := range []string{
-			"key:\n- item\n",
-			"a: {p:1}\n",
-			"a: {p:[1]}\n",
-			"a: {p:{a: 1}}\n",
-			"a: \"\\q\"\n",
-			"a: \"\\x4\"\n",
-			"a: \"\\uD800\"\n",
-			"a: \"\\U00110000\"\n",
-			"a: \"\\U0000004\"\n",
-		} {
-			assertOrderedRefused(t, yamlText)
+		cases := []struct {
+			name string
+			yaml string
+		}{
+			{"indentationless block sequence", "key:\n- item\n"},
+			{"flow key attached value", "a: {p:1}\n"},
+			{"nested flow sequence", "a: {p:[1]}\n"},
+			{"nested flow mapping", "a: {p:{a: 1}}\n"},
+			{"nested empty flow map", "a: {p:{}}\n"},
+			{"unknown double quote escape", "a: \"\\q\"\n"},
+			{"short hex escape", "a: \"\\x4\"\n"},
+			{"high surrogate escape", "a: \"\\uD800\"\n"},
+			{"out of range escape", "a: \"\\U00110000\"\n"},
+			{"short unicode escape", "a: \"\\U0000004\"\n"},
+		}
+		for _, test := range cases {
+			t.Run(test.name, func(t *testing.T) {
+				t.Parallel()
+				assertOrderedRefused(t, test.yaml)
+			})
 		}
 	})
 	t.Run("recorded scalar reads", func(t *testing.T) {
@@ -1321,6 +1329,23 @@ func TestParsePlanFrontmatterOrderedRecordedDivergences(t *testing.T) {
 			{"leading zero exponent", "a: 02E2\n", "a", scalarValue("float", "200")},
 			{"trailing underscore int", "a: 1_\n", "a", scalarValue("int", "1")},
 			{"first line doc end prefix", "--- x: 1\n", "--- x", scalarValue("int", "1")},
+			{"document start prefix key", "---a: 1\n", "---a", scalarValue("int", "1")},
+			{
+				"nested sequence and map items", "c:\n  - -\n  - k: 1\n", "c",
+				seqValue(
+					seqValue(scalarValue("null", "null")),
+					mapValue(field("k", scalarValue("int", "1"))),
+				),
+			},
+			{
+				"single quoted flow key hash value", "a: {'p':#c}\n", "a",
+				mapValue(field("p", scalarValue("string", "#c"))),
+			},
+			{
+				"vertical bar root key", "|:\n  a: 1\n", "|",
+				mapValue(field("a", scalarValue("int", "1"))),
+			},
+			{"greater than root key", ">: x\n", ">", scalarValue("string", "x")},
 			{"colon token keeps hash", "a: b:# c\n", "a", scalarValue("string", "b:# c")},
 			{"comma token keeps hash", "a: b,# c\n", "a", scalarValue("string", "b,# c")},
 			{"flow comma keeps hash", "a: [x,#y]\n", "a", seqValue(
