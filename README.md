@@ -176,9 +176,19 @@ exactl plan show 11111111-1111-4111-8111-111111111111
 exactl plan approve 11111111-1111-4111-8111-111111111111 --plan-digest <plan-digest> --request-id approve-1
 ```
 
-The run ID is the `trace_id` of the request file. A repeat with the same request ID, run and digest
-returns the first result and writes nothing. With the default paths, the approved view is
-`Workspace/Active/<request-id>_plan.md`, an earlier Active view moves to
-`Workspace/Archive/<request-id>_plan_archived_<timestamp>.md`, and the source leaves
-`Workspace/Plans/`. [Request planning](docs/request-planning.md#show-and-approve-a-plan) is the full
-guide, and [tooling](docs/tooling.md#plan-commands) lists the command syntax.
+Without `--request-id`, the command generates a UUIDv4 and does not print it. A lost reply cannot
+reuse that generated ID; run `plan show` to read the recorded approval. A repeat with the same
+request ID, run and digest returns the stored first result and writes no new row, slot or view.
+The replay does not read the grant slot, and its `state` field is the stored
+`awaiting_plan_approval`; `plan show` reports the current folded state and checks the approval
+against the current configuration and validation settings.
+
+With the default paths, the approved view is `Workspace/Active/<request-id>_plan.md`, an earlier
+Active view moves to `Workspace/Archive/<request-id>_plan_archived_<timestamp>.md`, and the source
+leaves `Workspace/Plans/`. When `paths.plans` and `paths.active` name one directory, the approved
+view replaces the source under that name and the archive keeps a copy. Startup refuses unsafe
+overlaps among the Requests, Plans, Active and Archive roots. A view failure leaves the journal
+decision in place; a crash between archive and Active removal, or a FUSE or double-mount directory
+identity, can leave the view stale or duplicated. The view is never authority.
+[Request planning](docs/request-planning.md#show-and-approve-a-plan) is the full guide, and
+[tooling](docs/tooling.md#plan-commands) lists the command syntax.

@@ -97,23 +97,36 @@ changes the approved view and does not change the approved plan.
 
 ### Request IDs and retries
 
-`--request-id` names one approval. Without it, `exactl` makes a UUIDv4 and does not print it.
+`--request-id` names one approval. Without it, `exactl` makes a UUIDv4 and does not print it, so a
+lost reply cannot reuse that generated ID.
 
-- The same request ID, run and digest return the first stored result. The daemon writes nothing
-  and publishes no view.
+- The same request ID, run and digest return the stored first result. The daemon writes no new
+  row, grant slot or view.
+- The replay returns the stored result without reading or validating the grant slot. Its `state`
+  is the stored `awaiting_plan_approval`, not a new fold of the run state. `plan show` reports the
+  current state.
+- The replay lookup reads the committed `plan.approved` rows from newest to oldest and strictly
+  decodes each row until `replay_request_id` matches. A malformed row fails the lookup closed, and
+  the lookup cost grows with the number of approval rows.
 - Another request ID for an approved run, or the same request ID with another run or digest, gives
   `STATE_CONFLICT`.
 - When the reply is lost, for example with `unavailable`, run `plan show`. The approval fields
   show that the daemon recorded the approval. A generated request ID cannot be sent again.
+- The plan handler does not watch for a client disconnect. It stops at its 10-second deadline, so an
+  approval can still commit after the client stops waiting. Retry with the same request ID or run
+  `plan show` to read the stored result.
 
-After an approval, `plan show` compares the stored approval with the current portal verification
-settings. When those settings change, it gives `approval_binding_missing`.
+After an approval, `plan show` compares the stored approval with the current configuration
+generation, policy revision and portal verification settings. When any of those values change, it
+gives `approval_binding_missing`.
 
 ### Result fields
 
 Text output, the default, prints one `name: value` line for each non-empty field, in the order of
-this table. `-o json` prints the same fields as one compact JSON line. Both forms escape control,
-format and separator characters.
+this table. `-o json` prints the same fields as one compact JSON line. Text output and refusal
+messages escape a literal backslash as `\\`, a control, format or separator character up to
+U+FFFF as `\u%04x`, and one above U+FFFF as `\U%08x`. JSON output escapes each terminal character
+as a JSON UTF-16 escape and decodes to the original value.
 
 | Field | Present | Value |
 | --- | --- | --- |
@@ -151,6 +164,15 @@ copy_file
 delete_file
 patch_file
 ```
+
+### Identifier and alias rules
+
+Identifiers are non-empty, valid UTF-8 and have no leading or trailing whitespace and no control
+characters. This applies to the run ID, request ID, subject and the portal text alias used by the
+validation binding and the bound portal submission. A repository ID `portal/<alias>` uses the
+narrower alias rule: lowercase letters, digits and hyphens, starting with a letter or digit, at
+most 64 bytes. An invalid value is refused with exit `2`, `bad_request`, `invalid_request` or
+`approval_binding_missing` at the input that checks it.
 
 ### Plan refusals
 
@@ -192,12 +214,14 @@ projection. It is never authority.
 
 At start the daemon creates the Requests, Plans, Active and Archive directories and the run
 directory below `<paths.runtime>`, with or without a planning image. A symbolic link or a
-non-directory on one of these paths stops the start.
+non-directory on one of these paths stops the start. Startup also refuses unsafe overlaps among
+the four view roots: Requests may not share or contain Plans, Active or Archive, and Archive may
+not share or contain Plans or Active. Plans and Active may name one directory.
 
 One publication does these steps in order:
 
-1. Read the Plans source and render the approved frontmatter and the unchanged body. A rendered
-   view over 1 MiB is refused with `render_failed`, and nothing changes.
+1. Read the Plans source and render the approved frontmatter and the unchanged body. Rendering
+   stops with `render_failed` when the output exceeds 1 MiB, and nothing changes.
 2. Copy an existing Active view to the archive, then remove it from Active. The timestamp is the
    approval time in UTC as `2006-01-02T15:04:05.000Z`, with `:` and `.` replaced by `-`. A taken
    name gets the suffix `_1` to `_99`.
@@ -208,6 +232,12 @@ One publication does these steps in order:
 When `paths.plans` and `paths.active` name one directory, the Plans source is also the Active
 entry. Step 2 copies it to the archive and does not remove it. Step 3 renames the temporary file
 over it, so the name always holds the source or the approved view. Step 4 does nothing.
+
+A view root is identified by cleaned configured path and by device and inode (`Stat` and
+`os.SameFile`). A FUSE mount or a double mount can present one directory as two identities; a
+failure to compare the Plans and Active root identities maps to `archive_failed`. The view is not
+authority: a crash between the archive link and the Active removal can leave both entries, and
+removing the old Active entry by name can lose a same-UID replacement.
 
 A read takes one regular file of at most 1 MiB and does not block. It refuses a symbolic link, a
 directory, a FIFO, a device, a file with a second hard link and an entry that changed between the
@@ -238,14 +268,15 @@ publication leaves the source in Plans and writes no row for the view.
 The source must start with a `---` line. The frontmatter ends at the next line `---`. Every byte
 after that line is the body.
 
-The daemon reads a bounded subset of YAML. The top level is a mapping with at least one key. Maps
-and sequences nest in block or flow form. A block sequence must be indented below its key. Block
-scalars use `|` or `>`, with `-`, `+` or no chomping mark and an optional indentation indicator
-from `1` to `9`.
+The daemon reads a bounded subset of YAML. The top level is a mapping with at least one key, so an
+empty `{}` flow map is refused. Maps and sequences nest in block or flow form. A block sequence
+must be indented below its key. Block scalars use `|` or `>`, with `-`, `+` or no chomping mark and
+an optional indentation indicator from `1` to `9`.
 
 A plain value, a quoted value and a flow collection must each end on the line where it starts. Only
-a block scalar continues on more lines. Below the top-level mapping, maps and sequences have at most
-`64` nesting levels. Each map and each sequence has at most `10000` entries.
+a block scalar continues on more lines. A plain integer has at most `1024` digits; a longer token
+is refused. Below the top-level mapping, maps and sequences have at most `64` nesting levels. Each
+map and each sequence has at most `10000` entries.
 
 The daemon refuses these inputs with `render_failed`:
 

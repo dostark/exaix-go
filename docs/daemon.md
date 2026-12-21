@@ -258,12 +258,16 @@ Each line also has `v` and `op`. The decoder refuses a missing, unknown, duplica
 member with `bad_request`.
 
 - The daemon takes the UID from `SO_PEERCRED`. A user other than the daemon owner gets
-  `unauthorized` before the daemon reads the run.
+  `unauthorized` before the daemon reads the run. The request JSON carries no identity. A direct
+  in-process request that omits the peer carries UID 0 and passes only when the daemon owner UID is
+  0.
 - A request line with its newline has at most `1024` bytes. A reply has at most `4096` bytes. Each
-  exchange has a limit of 10 seconds.
+  exchange has a limit of 10 seconds. The handler does not watch for a client disconnect; it stops
+  at this limit, so an approval can still commit after the client stops waiting.
 - The operations are served only in state `ready`. An early request gets `not_ready` and a request
   during teardown gets `stopping`, each with a `daemon.control.refused` row.
-- The daemon runs one approval at a time.
+- The daemon runs one approval at a time, so grant-slot cleanup cannot remove another in-flight
+  approval's slot.
 
 A success reply carries one `plan` object with the
 [result fields](request-planning.md#result-fields). A refusal carries `reason`, and a wrong run
@@ -273,8 +277,14 @@ state also carries `message`. The reasons are `bad_request`, `not_found`, `unaut
 and `busy`. [Plan refusals](request-planning.md#plan-refusals) explains each one.
 
 `plan.approve` is idempotent by `request_id`. The daemon first looks for the committed approval of
-that ID. The same run and plan digest return the stored result and write nothing. Another run or
-digest gives `STATE_CONFLICT`.
+that ID. The lookup reads committed `plan.approved` rows newest first and strictly decodes each row
+until `replay_request_id` matches; a malformed row fails the lookup closed, and the lookup cost
+grows with the number of approval rows. The same run and plan digest return the stored result and
+write no new row, slot or view. The replay does not read or verify the grant slot, and its `state`
+is the stored `awaiting_plan_approval`. Another run or digest gives `STATE_CONFLICT`. `plan show`
+folds the current state and validates the approval against the stored grant slot and the current
+configuration generation, policy revision and validation digest. The approval leaves the run in
+`awaiting_plan_approval`.
 
 A new approval adds these rows. A refused approval adds no approval row.
 

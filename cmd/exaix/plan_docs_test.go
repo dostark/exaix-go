@@ -139,6 +139,7 @@ var (
 	planDocSentence      = regexp.MustCompile(`\.\s+|\n\n|\n[|-] `)
 	planDocSpan          = regexp.MustCompile("`([^`]*)`")
 	planDocByteMax       = regexp.MustCompile(`at most (\d+) bytes`)
+	planDocIntBound      = regexp.MustCompile("at most `?(\\d+)`? digits")
 	planDocStaleApproval = regexp.MustCompile(`(?i)\bdoes not approve\b`)
 )
 
@@ -177,10 +178,25 @@ func assertPlanDocClaims(t *testing.T, docs map[string]string) {
 			}
 		}
 	}
-	for _, name := range []string{planDocReadme, planDocCommands, planDocArchitecture, planDocFactory} {
+	for _, name := range []string{
+		planDocReadme, planDocCommands, planDocDaemon, planDocArchitecture, planDocFactory, planDocTooling,
+	} {
 		if !strings.Contains(docs[name], string(leaf.RunStateAwaitingPlanApproval)) {
 			t.Errorf("%s section does not state that the run stays awaiting_plan_approval", name)
 		}
+	}
+}
+
+// planDocFlat joins markdown whitespace so claims match across line wraps.
+func planDocFlat(text string) string {
+	return strings.Join(strings.Fields(text), " ")
+}
+
+// planDocContains requires each claim in one documentation section after normalizing whitespace.
+func planDocContains(t *testing.T, name, text, claim string) {
+	t.Helper()
+	if !strings.Contains(planDocFlat(text), planDocFlat(claim)) {
+		t.Errorf("%s section omits %q", name, claim)
 	}
 }
 
@@ -210,6 +226,59 @@ func assertPlanDocApprovalBoundary(t *testing.T, docs map[string]string) {
 			t.Errorf("classification section omits %q", claim)
 		}
 	}
+	planDocContains(t, planDocCommands, docs[planDocCommands],
+		"Without it, `exactl` makes a UUIDv4 and does not print it, so a lost reply cannot reuse that generated ID.")
+	planDocContains(t, planDocCommands, docs[planDocCommands],
+		"The replay returns the stored result without reading or validating the grant slot.")
+	planDocContains(t, planDocCommands, docs[planDocCommands],
+		"Its `state` is the stored `awaiting_plan_approval`, not a new fold of the run state.")
+	planDocContains(t, planDocCommands, docs[planDocCommands],
+		"A malformed row fails the lookup closed")
+	planDocContains(t, planDocCommands, docs[planDocCommands],
+		"The plan handler does not watch for a client disconnect.")
+	planDocContains(t, planDocCommands, docs[planDocCommands],
+		"`plan show` compares the stored approval with the current configuration generation, "+
+			"policy revision and portal verification settings.")
+	planDocContains(t, planDocDaemon, docs[planDocDaemon],
+		"A direct in-process request that omits the peer carries UID 0 and passes only when the daemon owner UID is 0.")
+	planDocContains(t, planDocDaemon, docs[planDocDaemon],
+		"The handler does not watch for a client disconnect")
+	planDocContains(t, planDocDaemon, docs[planDocDaemon],
+		"The daemon runs one approval at a time")
+	planDocContains(t, planDocDaemon, docs[planDocDaemon],
+		"The replay does not read or verify the grant slot")
+	planDocContains(t, planDocDaemon, docs[planDocDaemon],
+		"`plan show` folds the current state and validates the approval against the stored grant slot and the current "+
+			"configuration generation, policy revision and validation digest.")
+	planDocContains(t, planDocReadme, docs[planDocReadme],
+		"Without `--request-id`, the command generates a UUIDv4 and does not print it.")
+	planDocContains(t, planDocReadme, docs[planDocReadme],
+		"The replay does not read the grant slot, and its `state` field is the stored `awaiting_plan_approval`")
+	planDocContains(t, planDocReadme, docs[planDocReadme],
+		"Startup refuses unsafe overlaps among the Requests, Plans, Active and Archive roots.")
+	planDocContains(t, planDocReadme, docs[planDocReadme],
+		"a crash between archive and Active removal, or a FUSE or double-mount directory identity, "+
+			"can leave the view stale or duplicated.")
+	planDocContains(t, planDocReadme, docs[planDocReadme], "The view is never authority.")
+	planDocContains(t, planDocDaemon, docs[planDocDaemon],
+		"a malformed row fails the lookup closed")
+	planDocContains(t, planDocCommands, docs[planDocCommands],
+		"Identifiers are non-empty, valid UTF-8 and have no leading or trailing whitespace and no control characters.")
+	planDocContains(t, planDocCommands, docs[planDocCommands],
+		"A repository ID `portal/<alias>` uses the narrower alias rule: lowercase letters, digits and hyphens, "+
+			"starting with a letter or digit, at most 64 bytes.")
+	planDocContains(t, planDocCommands, docs[planDocCommands],
+		"An invalid value is refused with exit `2`, `bad_request`, `invalid_request` or "+
+			"`approval_binding_missing` at the input that checks it.")
+	planDocContains(t, planDocArchitecture, docs[planDocArchitecture],
+		"A repeated request ID returns the stored result without reading the grant slot")
+	planDocContains(t, planDocArchitecture, docs[planDocArchitecture],
+		"the handler does not watch for client disconnect")
+	planDocContains(t, planDocArchitecture, docs[planDocArchitecture],
+		"validates the stored approval against the stored grant slot and the current configuration generation, "+
+			"policy revision and validation digest")
+	planDocContains(t, planDocTooling, docs[planDocTooling],
+		"Without `--request-id`, `exactl` generates a UUIDv4 and prints nothing about it")
 }
 
 func assertPlanDocReadmeCommands(t *testing.T) {
@@ -371,8 +440,8 @@ func assertPlanDocExitTable(t *testing.T, tooling string) {
 	}
 	want := [][]string{
 		row(exitOK, "Prints the plan result"),
-		row(exitFailure, "The configuration, the workspace root, the runtime directory"+
-			" or the request ID generation failed"),
+		row(exitFailure, "The configuration, the workspace root, the runtime directory,"+
+			" the daemon socket or dial, the request ID generation or the output write failed"),
 		row(exitUsage, "Usage error", daemon.PlanReasonBadRequest),
 		row(exitPlanNotFound, daemon.PlanReasonNotFound),
 		row(exitPlanRefused, "Another refusal by the daemon"),
@@ -538,6 +607,89 @@ func assertPlanDocLimits(t *testing.T, docs map[string]string) {
 			}
 		}
 	}
+	assertPlanDocParserBounds(t, docs[planDocViews])
+	assertPlanDocAliasRules(t, docs)
+	assertPlanDocEscapingRules(t, docs[planDocCommands])
+	planDocContains(t, planDocToolingViews, docs[planDocToolingViews],
+		"When the plan and active paths name one directory, the approved view replaces the source under that name")
+	planDocContains(t, planDocToolingViews, docs[planDocToolingViews],
+		"Startup refuses unsafe overlaps among the Requests, Plans, Active and Archive roots.")
+	planDocContains(t, planDocToolingViews, docs[planDocToolingViews],
+		"A crash between the archive link and Active removal, or a FUSE or double-mount directory identity, "+
+			"can leave a stale or duplicated view; the view is never authority.")
+}
+
+// assertPlanDocParserBounds checks the documented frontmatter parser bounds against the parser.
+func assertPlanDocParserBounds(t *testing.T, views string) {
+	t.Helper()
+	planDocContains(t, planDocViews, views,
+		"The top level is a mapping with at least one key, so an empty `{}` flow map is refused.")
+	planDocContains(t, planDocViews, views,
+		"A plain integer has at most `1024` digits; a longer token is refused.")
+	digitMatch := planDocIntBound.FindStringSubmatch(planDocFlat(views))
+	if digitMatch == nil {
+		t.Fatal("approved view section states no integer digit bound")
+	}
+	digits, err := strconv.Atoi(digitMatch[1])
+	if err != nil || digits < 1 {
+		t.Fatalf("documented digit bound %q is invalid: %v", digitMatch[1], err)
+	}
+	atBound := []byte("---\nvalue: " + strings.Repeat("1", digits) + "\n---\n")
+	if _, _, parseErr := l0.ParsePlanFrontmatterOrdered(atBound); parseErr != nil {
+		t.Errorf("%d-digit integer refused: %v", digits, parseErr)
+	}
+	overBound := []byte("---\nvalue: " + strings.Repeat("1", digits+1) + "\n---\n")
+	if _, _, parseErr := l0.ParsePlanFrontmatterOrdered(overBound); parseErr == nil {
+		t.Errorf("%d-digit integer accepted, documented bound %d", digits+1, digits)
+	}
+	if _, _, parseErr := l0.ParsePlanFrontmatterOrdered([]byte("---\n{}\n---\n")); parseErr == nil {
+		t.Error("empty top-level flow map accepted")
+	}
+}
+
+// assertPlanDocAliasRules checks the documented alias and UTF-8 rules against the shared validators.
+func assertPlanDocAliasRules(t *testing.T, docs map[string]string) {
+	t.Helper()
+	aliasDocs := docs[planDocCommands] + " " + docs[planDocFactory]
+	byteMatch := planDocByteMax.FindStringSubmatch(planDocFlat(aliasDocs))
+	if byteMatch == nil {
+		t.Fatal("plan approval sections state no alias byte bound")
+	}
+	aliasBytes, err := strconv.Atoi(byteMatch[1])
+	if err != nil || aliasBytes < 1 {
+		t.Fatalf("documented alias bound %q is invalid: %v", byteMatch[1], err)
+	}
+	alias := strings.Repeat("a", aliasBytes)
+	if got, ok := l0.RepositoryAlias(leaf.ResourceID("portal/" + alias)); !ok || got != alias {
+		t.Errorf("portal alias of %d bytes refused, documented bound %d", aliasBytes, aliasBytes)
+	}
+	if _, ok := l0.RepositoryAlias(leaf.ResourceID("portal/" + alias + "a")); ok {
+		t.Errorf("portal alias of %d bytes accepted, documented bound %d", aliasBytes+1, aliasBytes)
+	}
+	for _, invalid := range []string{"", " app", "app ", "app\x00", "app\x7f", "app\xff"} {
+		if _, parseErr := leaf.ParseResourceID(invalid); parseErr == nil {
+			t.Errorf("text alias %q accepted", invalid)
+		}
+	}
+	if _, parseErr := leaf.ParseSubjectID("uid:\xff"); parseErr == nil {
+		t.Error("invalid UTF-8 subject accepted")
+	}
+}
+
+// assertPlanDocEscapingRules checks the documented text and refusal escaping.
+func assertPlanDocEscapingRules(t *testing.T, commands string) {
+	t.Helper()
+	for _, claim := range []string{
+		"Text output and refusal messages escape a literal backslash as `\\\\`",
+		"one above U+FFFF as `\\U%08x`",
+		"`\\u%04x`",
+		"JSON output escapes each terminal character as a JSON UTF-16 escape and decodes to the original value.",
+	} {
+		planDocContains(t, planDocCommands, commands, claim)
+	}
+	planDocContains(t, "attempt isolation", docPage(t, "docs/attempt-isolation.md"),
+		"Text output escapes control and format characters, a literal backslash as `\\\\`, "+
+			"a character at or below U+FFFF as `\\u%04x`, and one above U+FFFF as `\\U%08x`.")
 }
 
 // assertPlanDocTools requires the documented tool list to be exactly the names that approval accepts.
@@ -725,6 +877,19 @@ func assertPlanDocViews(
 	if _, err := os.Stat(paths["Plans source"]); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("Plans source = %v, want it removed", err)
 	}
+	for _, claim := range []string{
+		"Startup also refuses unsafe overlaps among the four view roots: Requests may not share or contain " +
+			"Plans, Active or Archive, and Archive may not share or contain Plans or Active. " +
+			"Plans and Active may name one directory.",
+		"A FUSE mount or a double mount can present one directory as two identities",
+		"a failure to compare the Plans and Active root identities maps to `archive_failed`",
+		"a crash between the archive link and the Active removal can leave both entries",
+		"removing the old Active entry by name can lose a same-UID replacement",
+		"The view is not authority",
+		"Rendering stops with `render_failed` when the output exceeds 1 MiB",
+	} {
+		planDocContains(t, planDocViews, views, claim)
+	}
 	return paths
 }
 
@@ -789,6 +954,20 @@ func assertPlanDocRecords(t *testing.T, f planFixture, docs map[string]string, a
 	commands := docs[planDocCommands]
 	assertPlanDocNames(t, "approval reply value", []string{approval.Outcome, approval.Via},
 		[]string{planDocCell(t, commands, "Field", "outcome", 2), planDocCell(t, commands, "Field", "via", 2)})
+	for _, claim := range []string{
+		"The replay path reads the committed `plan.approved` row by `replay_request_id` before any other check.",
+		"a malformed row fails the lookup closed",
+		"without reading the grant slot",
+		"Every string field must be valid UTF-8; `EncodeApprovalGrant` and `DecodeApprovalGrant` refuse " +
+			"invalid UTF-8, and the base-revision error names the 128-byte bound.",
+		"The alias follows the portal text rule: non-empty, valid UTF-8, no leading or trailing whitespace " +
+			"and no control characters. A repository ID `portal/<alias>` uses the narrower alias rule: " +
+			"lowercase letters, digits and hyphens, starting with a letter or digit, at most 64 bytes.",
+		"A `deno_lint` check requires at least one `include` glob; an empty `include` is refused. " +
+			"Empty `args` or `exclude` arrays encode as `[]`.",
+	} {
+		planDocContains(t, planDocFactory, factory, claim)
+	}
 }
 
 // planDocCell returns one cell of the row that starts with key.

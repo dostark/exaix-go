@@ -307,6 +307,13 @@ the plan, the portal submission, the configuration, the grant bytes and the plan
 the grant events `approved` and `consumed` and the `plan.approved` row. A failed transaction
 appends nothing.
 
+The replay path reads the committed `plan.approved` row by `replay_request_id` before any other
+check. The lookup scans `plan.approved` rows newest first and strictly decodes each row until the ID
+matches; a malformed row fails the lookup closed, and the scan cost grows with the number of
+approval rows. For the same run and plan digest it returns the stored result without reading the
+grant slot. Its `state` field is the stored `awaiting_plan_approval`; `plan show` folds the current
+state and validates the slot and current configuration.
+
 ### Approval grant version 2
 
 `schemas.EncodeApprovalGrant` writes compact JSON with these keys in this order:
@@ -332,8 +339,9 @@ appends nothing.
 
 `schemas.DecodeApprovalGrant` accepts version 1, which has the first eleven keys and leaves the last
 five empty, and version 2, which requires all sixteen. It refuses another version, an unknown or
-missing key, a generation that is not a positive integer and a malformed digest.
-`l0.ConsumeApprovalGrant` compares each expected scope field. A version 1 grant matches only a scope
+missing key, a generation that is not a positive integer and a malformed digest. Every string field
+must be valid UTF-8; `EncodeApprovalGrant` and `DecodeApprovalGrant` refuse invalid UTF-8, and the
+base-revision error names the 128-byte bound. `l0.ConsumeApprovalGrant` compares each expected scope field. A version 1 grant matches only a scope
 without the last five fields, so it never authorizes a version 2 scope.
 
 ### Validation binding digest
@@ -346,10 +354,14 @@ zero byte and canonical JSON. For a portal `app` without a `verification` block,
 ```
 
 Canonical JSON is compact, sorts the keys of each object and keeps array order. The alias must
-match exactly one portal permission. `verification` is `null` or the block of that portal:
-`checks` in authored order, `max_repair_attempts`, `check_timeout_ms` and `output_max_chars`. Each
-check has `kind` and either `task`, `path` and `args` (`deno_task`) or `policy`, `include` and
-`exclude` (`deno_lint`).
+match exactly one portal permission. The alias follows the portal text rule: non-empty, valid
+UTF-8, no leading or trailing whitespace and no control characters. A repository ID `portal/<alias>`
+uses the narrower alias rule: lowercase letters, digits and hyphens, starting with a letter or
+digit, at most 64 bytes. `verification` is `null` or the block of that portal: `checks` in authored
+order, `max_repair_attempts`, `check_timeout_ms` and `output_max_chars`. Each check has `kind` and
+either `task`, `path` and `args` (`deno_task`) or `policy`, `include` and `exclude` (`deno_lint`).
+A `deno_lint` check requires at least one `include` glob; an empty `include` is refused. Empty
+`args` or `exclude` arrays encode as `[]`.
 
 `validation` is a list of entries with `kind`, `digest` and `hidden`, sorted by those three values.
 The daemon passes no entry, so the list is empty. Version 1 extends only this list.

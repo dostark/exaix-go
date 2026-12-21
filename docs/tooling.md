@@ -565,13 +565,16 @@ exactl plan approve 11111111-1111-4111-8111-111111111111 --plan-digest <plan-dig
 
 The run ID comes first. Each option takes a separate value or an equals sign and may appear once.
 `-o` and `--output` select `text`, the default, or `json`. An invalid run ID, digest, request ID or
-option prints the usage line. [Request planning](request-planning.md#show-and-approve-a-plan) lists
-the output fields and refusals.
+option prints the usage line. Without `--request-id`, `exactl` generates a UUIDv4 and prints
+nothing about it; a lost reply uses `plan show`. An approval leaves the run in
+`awaiting_plan_approval` and does not start execution.
+[Request planning](request-planning.md#show-and-approve-a-plan) lists the output fields and
+refusals.
 
 | Exit | Result |
 | --- | --- |
 | 0 | Prints the plan result |
-| 1 | The configuration, the workspace root, the runtime directory or the request ID generation failed |
+| 1 | The configuration, the workspace root, the runtime directory, the daemon socket or dial, the request ID generation or the output write failed |
 | 2 | Usage error or `bad_request` |
 | 3 | `not_found` |
 | 4 | Another refusal by the daemon |
@@ -582,9 +585,12 @@ the output fields and refusals.
 `exactl plan approve` makes the daemon publish the approved view.
 The approved plan view store publishes `<request-id>_plan.md` from the Plans directory to the
 Active directory and archives a previous Active view as
-`<request-id>_plan_archived_<timestamp>.md`, with `_1` to `_99` for a taken name. It publishes
-the new view atomically, removes the Plans source last and returns a bounded reason on a
-refusal. The view is never authority. The
+`<request-id>_plan_archived_<timestamp>.md`, with `_1` to `_99` for a taken name. When the plan and
+active paths name one directory, the approved view replaces the source under that name and the
+archive keeps a copy. Startup refuses unsafe overlaps among the Requests, Plans, Active and Archive
+roots. It publishes the new view atomically, removes the Plans source last and returns a bounded
+reason on a refusal. A crash between the archive link and Active removal, or a FUSE or double-mount
+directory identity, can leave a stale or duplicated view; the view is never authority. The
 [approved plan view](request-planning.md#approved-plan-view) section owns the paths, the order,
 the read limits and the refusal reasons.
 

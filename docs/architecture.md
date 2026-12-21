@@ -66,10 +66,18 @@ round, while a reload keeps an in-flight round and run on their captured snapsho
 the run definition and the stored plan from the run directory, and compares the requested digest
 with the stored plan. It then publishes one grant slot and commits one journal transaction with the
 `approved` and `consumed` grant events and the `plan.approved` row. The journal is the authority.
+The daemon handles one approval at a time. A repeated request ID returns the stored result without
+reading the grant slot; the handler does not watch for client disconnect, so an approval can still
+commit after the client stops waiting.
 
 After the commit, the daemon publishes the approved view through scoped roots for the Plans, Active
-and Archive directories. The daemon also holds a scoped root for Requests. A failed publication
-keeps the decision and appends `plan.view.write_failed`.
+and Archive directories. The daemon also holds a scoped root for Requests. Startup refuses unsafe
+overlaps among these four roots; Plans and Active may name one directory, where the approved view
+replaces the source with a rename. A failed publication keeps the decision and appends
+`plan.view.write_failed`. A FUSE or double-mount directory identity can misclassify one directory,
+and a crash between the archive link and Active removal can leave both entries. The view is never
+authority. `plan show` folds the current state and validates the stored approval against the stored
+grant slot and the current configuration generation, policy revision and validation digest.
 
 The run stays in `awaiting_plan_approval`. This path makes no Git call and no network call, starts no
 worker container and does not start execution. The [request planning guide](request-planning.md#show-and-approve-a-plan)

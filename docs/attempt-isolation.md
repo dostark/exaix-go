@@ -183,7 +183,9 @@ provider's final audit record.
 The worker stages `completion.json`. After the daemon verifies container removal, it checks
 the asset report, the staged file and its digest against the acknowledged provider result.
 Exit 0 requires an acknowledged attempt finish. The JSON result has a `completion` object
-with `model`, `content` and `finish_reason`. Text output escapes control and format characters.
+with `model`, `content` and `finish_reason`. Text output escapes control and format characters, a
+literal backslash as `\\`, a character at or below U+FFFF as `\u%04x`, and one above U+FFFF as
+`\U%08x`.
 An invalid prompt or call site file exits 2 before contacting the daemon, with `prompt_file_invalid`
 or `call_site_file_invalid`. A provider refusal exits 1 with its
 reason in the result. A missing, changed or unexpected artifact can quarantine the attempt.
