@@ -66,15 +66,123 @@ A request admits one run through `Queued → Planning → AwaitingPlanApproval`.
 
 After a successful run, review the plan in `Workspace/Plans/`. The request-to-plan workflow
 ends at `AwaitingPlanApproval`. Moving the Markdown file cannot approve the run or start execution.
+To record an approval, [show and approve the plan](#show-and-approve-a-plan).
 
 A watched file must carry a UUID `trace_id`. The daemon uses its lowercase form as the run ID and refuses any other value with `frontmatter_invalid`. A `flow` key of any type is refused with `flow_unsupported`.
 
 The daemon reads the request once, hashes it, and publishes write-once `request` and `run` objects under `<root>/<paths.runtime>/runs/<run-id>/`. Nothing creates `runs/runs`. The plan object is `plan/plan-v1`; the rendered `Workspace/Plans/<request-id>_plan.md` is derived from it.
 
+## Show and approve a plan
+
+`exactl plan show` prints the stored plan digest and binding of one run. `exactl plan approve`
+records the approval of that exact plan and publishes the [approved view](#approved-plan-view).
+An approval does not start execution: the run stays in `awaiting_plan_approval`.
+
+The run ID is the `trace_id` of the request file in lowercase. Both commands need a running daemon
+and the same user as the daemon.
+
+```bash
+exactl plan show 11111111-1111-4111-8111-111111111111
+exactl plan show 11111111-1111-4111-8111-111111111111 -o json
+exactl plan approve 11111111-1111-4111-8111-111111111111 --plan-digest <plan-digest> --request-id approve-1 -o json
+exactl plan approve 11111111-1111-4111-8111-111111111111 --plan-digest <plan-digest> --request-id approve-1
+```
+
+1. Read the plan in `Workspace/Plans/`. `plan show` prints no plan text.
+1. Pass the `plan_digest` that `plan show` prints as `--plan-digest`. The daemon approves only when
+   it matches the stored plan object `plan/plan-v1`.
+
+The approval binds the stored plan, not the Markdown view. An edit of the view in `Workspace/Plans/`
+changes the approved view and does not change the approved plan.
+
+### Request IDs and retries
+
+`--request-id` names one approval. Without it, `exactl` makes a UUIDv4 and does not print it.
+
+- The same request ID, run and digest return the first stored result. The daemon writes nothing
+  and publishes no view.
+- Another request ID for an approved run, or the same request ID with another run or digest, gives
+  `STATE_CONFLICT`.
+- When the reply is lost, for example with `unavailable`, run `plan show`. The approval fields
+  show that the daemon recorded the approval. A generated request ID cannot be sent again.
+
+After an approval, `plan show` compares the stored approval with the current portal verification
+settings. When those settings change, it gives `approval_binding_missing`.
+
+### Result fields
+
+Text output, the default, prints one `name: value` line for each non-empty field, in the order of
+this table. `-o json` prints the same fields as one compact JSON line. Both forms escape control,
+format and separator characters.
+
+| Field | Present | Value |
+| --- | --- | --- |
+| `run_id` | always | Run ID |
+| `request_id` | always | Request ID of the run |
+| `state` | always | Run state |
+| `plan_digest` | always | SHA-256 of the stored plan |
+| `validation_digest` | portal run | [Validation binding digest](factory-model.md#validation-binding-digest) of the portal settings |
+| `repository_id` | always | `portal/<alias>` or `workspace` |
+| `portal_generation` | portal run | Portal generation of the recorded submission |
+| `base_revision` | portal run | Base commit in the run definition. The daemon does not resolve it, so a new run holds forty zeros |
+| `approval_grant_id` | after approval | [Approval grant](factory-model.md#approval-grant-version-2) ID |
+| `approved_by` | after approval | `uid:<uid>` of the daemon owner |
+| `approved_at` | after approval | Approval time in UTC |
+| `outcome` | after approval | `approved` |
+| `via` | after approval | `cli` |
+
+### What approval accepts
+
+- The run is in `awaiting_plan_approval`, and its latest state change names the stored plan.
+- The request was submitted to a portal, with `--portal` or the `portal` frontmatter key. A run
+  without a portal has the repository `workspace` and cannot be approved.
+- The daemon configuration has that portal, and the journal holds the matching submission.
+- The plan has at least one step. Each action tool, after its aliases, is one of these names:
+
+```text
+read_file
+write_file
+list_directory
+search_files
+create_directory
+search_text
+move_file
+copy_file
+delete_file
+patch_file
+```
+
+### Plan refusals
+
+A refusal prints one line on standard error and nothing on standard output. A refused approval
+appends no approval row and leaves the run state unchanged. The line is the reason. A wrong run
+state prints `Only plans with status='review' can be approved. Current status: <status>` instead,
+where the status is `pending`, `approved`, `completed` or `failed`, and exits `4`.
+
+| Reason | Exit | Meaning |
+| --- | --- | --- |
+| `bad_request` | 2 | The daemon refused the request frame |
+| `not_found` | 3 | No run definition or stored plan for the run ID |
+| `unauthorized` | 4 | The caller is not the daemon owner |
+| `STATE_CONFLICT` | 4 | Wrong run state, an approval under another request ID, a reused request ID, or a binding or configuration change during the approval |
+| `plan_digest_stale` | 4 | `--plan-digest` differs from the stored plan |
+| `unsupported_repository` | 4 | Approval of a `workspace` run or a malformed repository ID |
+| `approval_binding_missing` | 4 | The run, plan, submission, portal permission, grant or approval record is missing, malformed or different |
+| `unsupported_execution_plan` | 4 | The plan has no step |
+| `unsupported_execution_tool` | 4 | An action names a tool outside the list above |
+| `store_error` | 4 | The journal or the run directory failed |
+| `not_ready` | 4 | The daemon is not ready |
+| `stopping` | 4 | The daemon is stopping |
+| `busy` | 4 | All control connections are in use |
+| `not_running` | 5 | No daemon is running |
+| `unavailable` | 5 | The daemon did not answer, or sent an invalid reply |
+
+A command line that `exactl` refuses prints the usage line and exits `2`.
+
 ## Approved plan view
 
-The daemon has a store for the approved view of a plan. `exactl` has no approval command in this
-release, so nothing publishes this view yet. The view is a projection. It is never authority.
+`exactl plan approve` publishes the approved view after the journal commit. The view is a
+projection. It is never authority.
 
 | View | Path |
 | --- | --- |
@@ -119,6 +227,106 @@ directories for Plans and Active:
 
 With one directory for Plans and Active, a refusal always leaves the source under its name. After
 the archive step the archive also holds a copy of it.
+
+A refused publication keeps the approval, and `plan approve` still succeeds. The daemon appends a
+`plan.view.write_failed` row with `run_id`, `request_id` and `reason` and writes a log record of
+the same name. No command publishes the view again. A daemon that stops between the commit and the
+publication leaves the source in Plans and writes no row for the view.
+
+### Approved frontmatter
+
+The source must start with a `---` line. The frontmatter ends at the next line `---`. Every byte
+after that line is the body.
+
+The daemon reads a bounded subset of YAML. The top level is a mapping with at least one key. Maps
+and sequences nest in block or flow form. A block sequence must be indented below its key. Block
+scalars use `|` or `>`, with `-`, `+` or no chomping mark and an optional indentation indicator
+from `1` to `9`. Anchors, aliases, tags, explicit keys, merge keys, duplicate keys, a second
+document, a tab in indentation, CRLF line ends in the frontmatter and malformed YAML give
+`render_failed`. Comments are not kept.
+
+A quoted value is a string. A plain value reads as follows:
+
+| Plain value | Reads as |
+| --- | --- |
+| `null`, `Null`, `NULL`, `~` or nothing | null |
+| `true`, `True`, `TRUE`, `false`, `False`, `FALSE` | boolean |
+| Signed decimal, leading-zero octal, `0x` hex or `0b` binary integer, with optional `_` | integer, written in decimal |
+| Decimal, fraction or exponent number, with optional `_` | number, written in decimal from 1e-6 to below 1e21 |
+| Date or date and time | time, written in UTC as `YYYY-MM-DDTHH:MM:SS.mmmZ` |
+| Any other text, such as `yes` or `On` | string |
+
+The daemon writes the frontmatter as follows:
+
+- `status` becomes `approved`, and `approved_by` and `approved_at` are set. An existing key keeps
+  its place. A missing key is added at the end in that order. Every other key keeps its order and
+  value.
+- The output uses block style with two-space indentation. An empty map is `{}` and an empty
+  sequence is `[]`.
+- A string has single quotes when its plain form reads as another value or is not safe. A string
+  with characters that need an escape has double quotes, with `\n`, `\t` or `\uXXXX`.
+- A string with line breaks and no other such character is a `|` block: `|-` without a final line break, `|` with one, and `|+`
+  with two or more or with only line breaks. The header has the indicator `2`, as in `|2-`, when the
+  first non-empty line starts with a space.
+
+The output is the frontmatter, one empty line and the body. The body bytes do not change, so an
+empty line at its start stays. The view of a planned request therefore has two empty lines after the
+frontmatter. For example, this source:
+
+```yaml
+---
+# review note
+status: review
+request_id: request-11111111
+created_at: '2026-12-09T10:00:00.000Z'
+reviewed_on: 2026-12-09
+retries: 0x10
+budget: 1e3
+answer: yes
+flags: {dry_run: True, note: ~}
+checks:
+  - [lint, 'unit tests']
+  - name: "docs"
+    files: []
+summary: |2-
+   An indented first line.
+  A second line.
+owner: platform team
+---
+
+# Implementation Plan
+```
+
+becomes this view after an approval by the user `1000`:
+
+```yaml
+---
+status: approved
+request_id: request-11111111
+created_at: '2026-12-09T10:00:00.000Z'
+reviewed_on: 2026-12-09T00:00:00.000Z
+retries: 16
+budget: 1000
+answer: 'yes'
+flags:
+  dry_run: true
+  note: null
+checks:
+  - - lint
+    - unit tests
+  - name: docs
+    files: []
+summary: |2-
+   An indented first line.
+  A second line.
+owner: platform team
+approved_by: 'uid:1000'
+approved_at: 2026-12-09T10:05:00.000Z
+---
+
+
+# Implementation Plan
+```
 
 ## Planning image and classification
 

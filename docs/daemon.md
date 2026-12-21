@@ -161,7 +161,7 @@ The [portal broker guide](portal-broker.md) describes the broker rows.
 | `daemon.starting` | After the journal schema is ready | `instance_id`, `config_generation`, `config_source`, `profile`, `capabilities` |
 | `daemon.ready` | The control socket and the watcher are active | `instance_id`, `config_generation` |
 | `file.detected` | A stable request file; the target is its relative path | `instance_id`, `size` |
-| `daemon.control.refused` | A control request is refused for `unauthorized`, `stale_instance` or a portal readiness check | `instance_id`, `op`, `reason`, `outcome` (`denied`) |
+| `daemon.control.refused` | A control request is refused for `unauthorized`, `stale_instance` or a readiness check | `instance_id`, `op`, `reason`, `outcome` (`denied`) |
 | `daemon.start_failed` | A start fails after `daemon.starting` | `instance_id`, `config_generation`, `reason` |
 | `daemon.stopping` | The daemon begins to stop | `instance_id`, `config_generation`, `reason`; an operator stop adds `op` and `authn_method` |
 | `daemon.stopped` | The watcher and the control channel ended | `instance_id`, `config_generation`, `reason` |
@@ -245,6 +245,51 @@ wire identity claims. The broker journals a refused owner line when it is a comp
 object with one identifiable portal operation. Portal replies from the broker carry
 `trace_id`. Transport refusals before request identification keep the existing reply shape.
 
+## Plan control protocol
+
+Protocol version `1` accepts two plan operations on `daemon.sock`:
+
+| Operation | Request fields |
+| --- | --- |
+| `plan.show` | `run_id` |
+| `plan.approve` | `run_id`, `plan_digest` and `request_id` |
+
+Each line also has `v` and `op`. The decoder refuses a missing, unknown, duplicate or forbidden
+member with `bad_request`.
+
+- The daemon takes the UID from `SO_PEERCRED`. A user other than the daemon owner gets
+  `unauthorized` before the daemon reads the run.
+- A request line with its newline has at most `1024` bytes. A reply has at most `4096` bytes. Each
+  exchange has a limit of 10 seconds.
+- The operations are served only in state `ready`. An early request gets `not_ready` and a request
+  during teardown gets `stopping`, each with a `daemon.control.refused` row.
+- The daemon runs one approval at a time.
+
+A success reply carries one `plan` object with the
+[result fields](request-planning.md#result-fields). A refusal carries `reason`, and a wrong run
+state also carries `message`. The reasons are `bad_request`, `not_found`, `unauthorized`,
+`STATE_CONFLICT`, `plan_digest_stale`, `unsupported_repository`, `approval_binding_missing`,
+`unsupported_execution_plan`, `unsupported_execution_tool`, `store_error`, `not_ready`, `stopping`
+and `busy`. [Plan refusals](request-planning.md#plan-refusals) explains each one.
+
+`plan.approve` is idempotent by `request_id`. The daemon first looks for the committed approval of
+that ID. The same run and plan digest return the stored result and write nothing. Another run or
+digest gives `STATE_CONFLICT`.
+
+A new approval adds these rows. A refused approval adds no approval row.
+
+| Row | Written when |
+| --- | --- |
+| `factory.grant.state_changed` | Twice in the approval transaction: `approved`, then `consumed` |
+| `plan.approved` | Once for the run, in the same transaction. The [Factory model](factory-model.md#plan-approval-records) gives the payload |
+| `plan.view.write_failed` | The approved view was not published. The payload has `run_id`, `request_id` and `reason` |
+
+The approval appends no `factory.run.state_changed` row. The daemon writes three log records:
+`plan.approved` with `run_id`, `request_id`, `plan_digest`, `approved_by` and
+`approval_grant_id`; `plan.view.write_failed` with `run_id`, `request_id` and `reason`; and
+`plan.grant_slot_cleanup_failed` with `run_id`, `item` and `reason`. The last record reports a
+grant slot without a committed approval that was not removed. Such a slot grants nothing.
+
 ## Exit statuses
 
 | Exit | `exaix daemon` | `exactl daemon start` | `exactl daemon status` | `exactl daemon stop` |
@@ -271,9 +316,9 @@ object with one identifiable portal operation. Portal replies from the broker ca
 | `unauthorized` | Peer UID from `SO_PEERCRED` does not match the daemon owner. |
 | `bad_request` | Malformed, unknown-field, wrong-version, or oversized control line. |
 | `stale_instance` | `stop` targeted a different `instance_id` than the running instance. |
-| `not_ready` | A portal request arrived before readiness. |
+| `not_ready` | A portal, request or plan operation arrived before readiness. |
 | `unregistered_action` | The control line names an unknown portal operation. |
-| `stopping` | A portal request or second `stop` arrived during teardown. |
+| `stopping` | A portal, request or plan operation, or a second `stop`, arrived during teardown. |
 | `busy` | All 8 concurrent control connection slots are occupied. |
 | `unavailable` | Control socket accepted a connection but did not answer within the operation deadline (exit `5`). |
 | `stop_timeout` | Accepted `stop` did not release the workspace within 10 s (exit `124`). |
@@ -315,8 +360,8 @@ An interrupted run is visible in the journal as a `daemon.ready` row with no mat
 ## Security residual
 
 `SO_PEERCRED` authenticates the local peer by effective UID. Any other process running under
-the same user ID can read `status`, request `stop`, activate portals, issue portal grants and
-read granted portal files. Isolated attempt workers must run under
+the same user ID can read `status`, request `stop`, activate portals, issue portal grants,
+read granted portal files and show and approve plans. Isolated attempt workers must run under
 a separate identity or without access to the runtime directory.
 
 ## Request planning
@@ -326,8 +371,9 @@ run events. Admission writes the canonical `request` and `run` objects under
 `<runtime>/runs/<run-id>/` and commits `Queued → Planning`. The continuation loads the Blueprint
 and skills, assembles the planning prompt, runs one `exaix agent plan` container under the
 configured `[planning] image`, stores the canonical plan as `plan/plan-v1`, commits
-`Planning → AwaitingPlanApproval` and renders the plan view. Validation retries, failure and
-parking paths are documented in [request-planning.md](request-planning.md). A restart reconciles
+`Planning → AwaitingPlanApproval` and renders the plan view. The [plan control
+protocol](#plan-control-protocol) records an approval and leaves the run in that state. Validation
+retries, failure and parking paths are documented in [request-planning.md](request-planning.md). A restart reconciles
 existing files and journals `request.skipped` for a duplicate ingress. The daemon becomes ready
 without waiting for that backlog: one feeder queues the existing files as the controller takes
 them. A stop cancels the active planning attempt and waits for its cleanup and final journal row

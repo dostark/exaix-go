@@ -548,8 +548,38 @@ $ exactl factory fold snapshot.json
 
 An invalid snapshot reports `invalid_snapshot` with field paths and stable codes, or `invalid_transition` for an illegal state move. A read failure reports a `read_` code. Diagnostics hold no authored value, no host path and no error message.
 
+## Plan commands
+
+`exactl plan show` and `exactl plan approve` send one request to the running daemon. They open no
+journal.
+
+```text
+exactl plan show <run-id> [--config <path>] [-o <format>]
+exactl plan approve <run-id> --plan-digest <digest> [--request-id <id>] [--config <path>] [-o <format>]
+```
+
+```bash
+exactl plan show 11111111-1111-4111-8111-111111111111 --output=json
+exactl plan approve 11111111-1111-4111-8111-111111111111 --plan-digest <plan-digest> -o json
+```
+
+The run ID comes first. Each option takes a separate value or an equals sign and may appear once.
+`-o` and `--output` select `text`, the default, or `json`. An invalid run ID, digest, request ID or
+option prints the usage line. [Request planning](request-planning.md#show-and-approve-a-plan) lists
+the output fields and refusals.
+
+| Exit | Result |
+| --- | --- |
+| 0 | Prints the plan result |
+| 1 | The configuration, the workspace root, the runtime directory or the request ID generation failed |
+| 2 | Usage error or `bad_request` |
+| 3 | `not_found` |
+| 4 | Another refusal by the daemon |
+| 5 | `not_running` or `unavailable` |
+
 ## Plan views
 
+`exactl plan approve` makes the daemon publish the approved view.
 The approved plan view store publishes `<request-id>_plan.md` from the Plans directory to the
 Active directory and archives a previous Active view as
 `<request-id>_plan_archived_<timestamp>.md`, with `_1` to `_99` for a taken name. It publishes

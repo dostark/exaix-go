@@ -38,11 +38,12 @@ The worker never sees `daemon.sock` or `journal.db`. Its only path back to the d
 - `provider_complete` on `worker.sock` asks for one model completion. The daemon checks the task and prompt, authorizes the destination, journals the permit, reads the key and sends the request. The [provider egress guide](provider-egress.md) gives the details. When the mock provider is selected, the daemon answers the request itself: it reads no key, opens no provider connection and writes no permit. The [mock provider guide](mock-provider.md) gives the details.
 - Planning tool rounds stay inside the daemon and the broker. The daemon holds the planning conversation, appends each round's tool rows and `llm.call.started` in one acknowledged batch, and asks the broker to execute the confined read calls under the run-bound grant, one activation lease and one acknowledged permit per round. The broker's scoped root opens only regular files inside the activated portal, refuses symlinks, files with a link count above one, special files and mount crossings, and returns portal-relative results. The planner worker never sees a tool call or a tool result. Engaged rounds are admitted as `restricted`; a remote round also needs a destination ceiling that allows `restricted`.
 - `config.reload` on `daemon.sock` re-reads the startup config file. The daemon journals `config.reload.applied` with `previous_generation` and `generation`, or `config.reload.failed` with a bounded `reason` while keeping the last good config. `SIGHUP` triggers the same reload. `[tools]` policy changes apply from the next planning round; `[planning]` and `[request_analysis]` changes apply from the next run.
+- `plan.show` and `plan.approve` on `daemon.sock` read a stored plan and record its approval. Only the daemon owner can call them.
 - `stop` and `status` on `daemon.sock` need the same peer UID as every other operation.
 
 ## Residual risk
 
-The peer UID check cannot tell apart processes of the same user. Any process of the workspace owner can use `daemon.sock`, including another AI coding agent or editor extension that runs as that user. Such a process can issue portal grants, read granted files, start attempts and spend provider budget within the configured rate limits.
+The peer UID check cannot tell apart processes of the same user. Any process of the workspace owner can use `daemon.sock`, including another AI coding agent or editor extension that runs as that user. Such a process can issue portal grants, read granted files, approve plans, start attempts and spend provider budget within the configured rate limits.
 
 The attempt worker is the only process that runs untrusted code, and it gets no path to `daemon.sock`. Its container user maps to a subordinate UID of the workspace owner, not to the workspace owner, so a process that escapes the container runs as that subordinate UID with the Landlock ruleset and the Exaix seccomp allowlist; the host kernel and rootless runtime stay trusted.
 
@@ -58,3 +59,18 @@ and writes the rendered view only after the state commit. A failed view write is
 `plan.view.write_failed` and never changes the run state. Each run captures one planning config
 snapshot at the start; the planning tool session refreshes the `[tools]` round policy before each
 round, while a reload keeps an in-flight round and run on their captured snapshot.
+
+## Plan approval path
+
+`exactl plan approve` sends `plan.approve` on `daemon.sock`. The daemon checks the peer UID, reads
+the run definition and the stored plan from the run directory, and compares the requested digest
+with the stored plan. It then publishes one grant slot and commits one journal transaction with the
+`approved` and `consumed` grant events and the `plan.approved` row. The journal is the authority.
+
+After the commit, the daemon publishes the approved view through scoped roots for the Plans, Active
+and Archive directories. The daemon also holds a scoped root for Requests. A failed publication
+keeps the decision and appends `plan.view.write_failed`.
+
+The run stays in `awaiting_plan_approval`. This path makes no Git call and no network call, starts no
+worker container and does not start execution. The [request planning guide](request-planning.md#show-and-approve-a-plan)
+gives the commands, and the [Factory model](factory-model.md#plan-approval-records) gives the records.

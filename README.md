@@ -51,6 +51,8 @@ modified at build time. Both options write to standard output and exit with stat
 - `exactl attempt qualify --image <ref@sha256:...>` qualifies the local Linux OCI attempt backend (Podman preferred, Docker accepted) across all 7 containment and cleanup checks. [Attempt isolation](docs/attempt-isolation.md) lists supported profiles, checks, failure reasons and quarantine recovery.
 - `exactl attempt run --image <ref@sha256:...> [--role <name>] [--lang <go|ts>]` runs one isolated worker attempt through the running daemon. Worker runs need rootless Podman. [Attempt isolation](docs/attempt-isolation.md#running-an-attempt) lists the flags, the result categories, the worker channel, Blueprint and skill delivery, and recovery of a kept attempt directory.
 - `exactl attempt run --image <ref@sha256:...> --task complete --prompt-file <path>` gets one model completion through the daemon. The worker never holds the provider key. The [provider egress guide](docs/provider-egress.md) shows the setup, limits and refusal reasons. With `EXA_LLM_PROVIDER=mock`, the daemon answers from the built-in mock provider, with no key and no network. The [mock provider guide](docs/mock-provider.md) shows the strategies, recorded fixtures and call sites.
+- `exactl plan show <run-id> [--config <path>] [-o <format>]` prints the stored plan digest, the run state and the approval of one run through the running daemon. [Request planning](docs/request-planning.md#show-and-approve-a-plan) lists the fields and refusals.
+- `exactl plan approve <run-id> --plan-digest <digest> [--request-id <id>] [--config <path>] [-o <format>]` records the approval of that exact plan and publishes the approved view. It does not start execution. [Tooling](docs/tooling.md#plan-commands) lists the syntax and exit statuses.
 - `exaix agent probe` and `exaix agent complete` run inside the attempt container.
 
 The [runtime architecture](docs/architecture.md) shows the processes, the channels between them and the trust boundary of each channel.
@@ -162,3 +164,21 @@ refused answer also writes a `request.clarification.refused` journal row. Withou
 prints `request error: bad_request`. The [configuration guide](docs/config.md#request-quality-gate-settings) lists the gate modes
 and outcomes, and the [Factory model](docs/factory-model.md#request-intake-before-admission)
 explains how a held request differs from a parked run.
+
+### Plan approval
+
+`exactl plan show` prints the digest of a stored plan, and `exactl plan approve` approves exactly
+that digest. An approval records the decision and publishes the approved view. It does not start
+execution: the run stays in `awaiting_plan_approval`. Only a run with a portal can be approved.
+
+```bash
+exactl plan show 11111111-1111-4111-8111-111111111111
+exactl plan approve 11111111-1111-4111-8111-111111111111 --plan-digest <plan-digest> --request-id approve-1
+```
+
+The run ID is the `trace_id` of the request file. A repeat with the same request ID, run and digest
+returns the first result and writes nothing. With the default paths, the approved view is
+`Workspace/Active/<request-id>_plan.md`, an earlier Active view moves to
+`Workspace/Archive/<request-id>_plan_archived_<timestamp>.md`, and the source leaves
+`Workspace/Plans/`. [Request planning](docs/request-planning.md#show-and-approve-a-plan) is the full
+guide, and [tooling](docs/tooling.md#plan-commands) lists the command syntax.

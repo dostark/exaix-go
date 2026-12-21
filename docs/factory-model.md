@@ -27,7 +27,7 @@ flowchart LR
 | Package | Role | I/O allowed |
 | --- | --- | --- |
 | `internal/leaf` | Closed status enums, reference IDs and `ContentTrust` levels. | None |
-| `internal/schemas` | Write-once data types, strict decoders (`schema_version: 1`) and state transition tables. | None |
+| `internal/schemas` | Write-once data types, strict versioned decoders and state transition tables. | None |
 | `internal/core/l0` | Pure deterministic Factory rules: state folds, policy evaluation, effect planning, evidence verification and dispatch checks. | None |
 | `internal/core/l1` | Boundary adapters: journal encoding, content-addressed `RunDirectory`, validator views, policy activation and audited dispatch release. | Platform state only |
 
@@ -92,7 +92,7 @@ Factory state uses **two stores** and **zero mutable database tables**:
 
 ## Factory data types
 
-Write-once data types and strict decoders live in `internal/schemas`. Closed status enums and reference identifiers live in `internal/leaf`. Every decoded form requires `schema_version: 1` and rejects unknown keys.
+Write-once data types and strict decoders live in `internal/schemas`. Closed status enums and reference identifiers live in `internal/leaf`. Every decoded form requires `schema_version: 1` and rejects unknown keys. An [approval grant](#approval-grant-version-2) also has version 2.
 
 | Factory concept | Go types (`internal/schemas`, `internal/leaf`) | Transition / view helpers |
 | --- | --- | --- |
@@ -103,7 +103,7 @@ Write-once data types and strict decoders live in `internal/schemas`. Closed sta
 | Child decision binding | `schemas.ChildDecisionBinding` | `schemas.ChildDecisionBinding.Validate`, `AllowsPath` |
 | Acceptance criterion | `schemas.AcceptanceCriterion`, `schemas.ImplementerView`, `leaf.CriterionVisibility` | `schemas.ProjectImplementerView` |
 | Decision | `schemas.Decision`, `schemas.DecisionScope`, `schemas.PlanScope`, `schemas.ActionScope`, `schemas.IntegrationScope`, `schemas.DecisionApprover`, `leaf.DecisionGate`, `leaf.DecisionOutcome` | |
-| Approval grant & binding | `schemas.ApprovalGrant`, `schemas.AuthorityBindingRecord`, `schemas.ApprovalGrantTransition`, `leaf.ApprovalGrantState` | `schemas.ApprovalGrantStateTransitions` |
+| Approval grant & binding | `schemas.ApprovalGrant`, `schemas.ValidationBindingEntry`, `schemas.AuthorityBindingRecord`, `schemas.ApprovalGrantTransition`, `leaf.ApprovalGrantState` | `schemas.ApprovalGrantStateTransitions` |
 | Effect | `schemas.EffectIntent`, `schemas.EffectPrecondition`, `schemas.EffectTransition`, `leaf.EffectKind`, `leaf.EffectStatus` | `schemas.EffectStatusTransitions` |
 | Evidence | `schemas.Evidence`, `schemas.EvidenceResult`, `leaf.EvidenceCheckKind` | |
 | Escalation | `schemas.Escalation`, `schemas.RequiredDecision`, `leaf.EscalationKind` | |
@@ -202,7 +202,7 @@ The `internal/core/l1` package wraps `l0` rules and `schemas` decoders with scop
 
 `l1.RunDirectory` publishes immutable content under one run identity:
 
-- **Namespace:** objects live at `runs/<run>/objects/<digest>`; slot descriptors live at `runs/<run>/slots/<kind>/<item>` (`kind` is closed: `plan`, `summary`, `evidence`, `escalation` or `specification`) and are written last so readers see either absent or complete verified content. A specification slot uses the full lowercase content digest as its item, so each revision stays readable.
+- **Namespace:** objects live at `runs/<run>/objects/<digest>`; slot descriptors live at `runs/<run>/slots/<kind>/<item>` (`kind` is closed: `request`, `run`, `plan`, `summary`, `evidence`, `escalation`, `specification` or `grant`) and are written last so readers see either absent or complete verified content. A specification slot uses the full lowercase content digest as its item, so each revision stays readable. A grant slot item is `grant-<uuid>`. Only grant slot descriptors can be listed and removed, and a removal keeps the object.
 - `ParkForEscalation` publishes the decoded escalation at its run-scoped escalation ID before returning the park event. A retry with different bytes fails. The park and terminal rows keep the run content digest and carry the escalation content digest separately.
 - **Idempotency & integrity:** equal bytes return `unchanged`; differing bytes for an occupied slot return `conflict` (preserving both); missing/mismatched objects return `corrupt`; payloads over `MaxRunContentBytes` fail before write. Slot visibility is not journal release.
 - **Recovery (`l1.RecoverRunContent`):** holds the run writer lock and generation lease, removes only `.publish-<16-hex>` temporary files, preserves completed objects/descriptors, and reports unreferenced orphans and `IncompleteJournal` mismatches when a `RunRecoveryJournal` is supplied.
@@ -278,7 +278,7 @@ Request-level clarification is not one of the states of an admitted run:
 | --- | --- | --- | --- |
 | Held for clarification | A request revision before admission | `request.clarification.requested` row | `exactl request clarify` writes a new revision |
 | `Parked` | An admitted run | Run state and an immutable escalation | An approved escalation resumes `Planning` |
-| `AwaitingPlanApproval` | An admitted run with a stored plan | Run state | The plan gate |
+| `AwaitingPlanApproval` | An admitted run with a stored plan | Run state | `exactl plan approve` records an approval and keeps the state |
 | `outcome_unknown` | An interrupted effect of an admitted run | Effect state | Reconciliation with an independent receipt |
 
 ## Planning transitions and slots
@@ -294,3 +294,86 @@ admission transaction. `request/ingress` stays the authoritative operator text: 
 model output and never replaces it. The planner prompt keeps the original task first and places
 the enrichment after it under a heading that marks the text non-authoritative; the original wins
 on conflict. A missing or oversized enrichment leaves the prompt without an enrichment section.
+
+## Plan approval records
+
+`exactl plan approve` records one human approval of one stored plan. The run stays in
+`awaiting_plan_approval`, and the approval does not start execution. A run has at most one
+approval.
+
+The daemon first publishes the grant as the run slot `grant/grant-<uuid>`. One write transaction
+then repeats the checks of the replay ID, the earlier approval, the run state, the run definition,
+the plan, the portal submission, the configuration, the grant bytes and the plan tools. It appends
+the grant events `approved` and `consumed` and the `plan.approved` row. A failed transaction
+appends nothing.
+
+### Approval grant version 2
+
+`schemas.EncodeApprovalGrant` writes compact JSON with these keys in this order:
+
+| Grant key | Value |
+| --- | --- |
+| `schema_version` | `2` |
+| `grant_id` | `grant-<uuid>` |
+| `operation_id` | `plan.approve:<run-id>` |
+| `approval_receipt_id` | UUIDv4 |
+| `requirement_id` | UUIDv4 |
+| `approver_subject_id` | `uid:<uid>` of the daemon owner |
+| `tenant_id` | Tenant of the run requester, else `local` |
+| `resource_id` | Repository ID of the run |
+| `policy_revision` | Configuration generation, else `config-generation-unavailable` |
+| `content_digest` | Plan digest |
+| `expires_at` | Approval time plus 15 minutes, RFC 3339 |
+| `plan_digest` | SHA-256 of the stored plan |
+| `validation_digest` | [Validation binding digest](#validation-binding-digest) |
+| `repository_id` | Repository ID of the run |
+| `portal_generation` | Portal generation of the submission |
+| `base_revision` | Base commit in the run definition, at most 128 bytes |
+
+`schemas.DecodeApprovalGrant` accepts version 1, which has the first eleven keys and leaves the last
+five empty, and version 2, which requires all sixteen. It refuses another version, an unknown or
+missing key, a generation that is not a positive integer and a malformed digest.
+`l0.ConsumeApprovalGrant` compares each expected scope field. A version 1 grant matches only a scope
+without the last five fields, so it never authorizes a version 2 scope.
+
+### Validation binding digest
+
+`schemas.ValidationBindingDigest` is the lowercase SHA-256 of the text `exaix.validation.v1`, one
+zero byte and canonical JSON. For a portal `app` without a `verification` block, the JSON is:
+
+```json
+{"portal_alias":"app","validation":[],"verification":null,"version":1}
+```
+
+Canonical JSON is compact, sorts the keys of each object and keeps array order. The alias must
+match exactly one portal permission. `verification` is `null` or the block of that portal:
+`checks` in authored order, `max_repair_attempts`, `check_timeout_ms` and `output_max_chars`. Each
+check has `kind` and either `task`, `path` and `args` (`deno_task`) or `policy`, `include` and
+`exclude` (`deno_lint`).
+
+`validation` is a list of entries with `kind`, `digest` and `hidden`, sorted by those three values.
+The daemon passes no entry, so the list is empty. Version 1 extends only this list.
+
+### The plan.approved row
+
+The row has actor `system`, the run ID as trace, no target and the approval time as timestamp. The
+payload has these keys in this order:
+
+| Payload key | Value |
+| --- | --- |
+| `run_id` | Run ID |
+| `trace_id` | Run ID |
+| `replay_request_id` | `request_id` of the control request |
+| `request_id` | Request ID of the run |
+| `plan_digest` | Plan digest |
+| `validation_digest` | Validation binding digest |
+| `repository_id` | Repository ID |
+| `portal_generation` | Portal generation |
+| `base_revision` | Base revision |
+| `approval_grant_id` | Grant ID |
+| `approved_by` | `uid:<uid>` |
+| `approved_at` | UTC as `YYYY-MM-DDTHH:MM:SS.mmmZ` |
+| `outcome` | `approved` |
+| `via` | `cli` |
+
+The replay request ID and the request ID of the run are different values.
