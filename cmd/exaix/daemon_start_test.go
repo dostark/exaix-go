@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -189,6 +190,31 @@ func TestExactlDaemonStartStatusStopLifecycle(t *testing.T) {
 	if res := runExactl(t, binary, "log", "verify", "--db", journalPath); res.code != wantOK {
 		t.Fatalf("log verify: code=%d stdout=%q stderr=%q", res.code, res.stdout, res.stderr)
 	}
+}
+
+// A daemon without its plan controller answers bad_request, so not_found proves that the owner wired it.
+func TestDaemonServesPlanShow(t *testing.T) {
+	t.Parallel()
+	binary := buildBinary(t)
+	root := shortTempDir(t)
+	cfgPath := writeDaemonConfig(t, root, plainDaemonConfig)
+	stopOnCleanup(t, binary, cfgPath)
+	startDaemon(t, binary, cfgPath)
+
+	conn := dialUnixContext(t, filepath.Join(root, ".exa", "daemon.sock"))
+	defer func() { _ = conn.Close() }()
+	frame := `{"v":1,"op":"plan.show","run_id":"` + string(planControllerRunID) + `"}`
+	if _, err := fmt.Fprintln(conn, frame); err != nil {
+		t.Fatal(err)
+	}
+	var resp daemon.ControlResponse
+	if err := json.NewDecoder(conn).Decode(&resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.OK || resp.Reason != daemon.PlanReasonNotFound {
+		t.Fatalf("plan.show of an unknown run = %+v, want not_found", resp)
+	}
+	stopDaemon(t, binary, cfgPath)
 }
 
 //nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.

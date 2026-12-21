@@ -238,7 +238,7 @@ func TestOpenDaemonPlanningWiresPlanControl(t *testing.T) {
 			requireOpenViewRoots(t, planning.requests)
 			shown := planning.planControl.Show(t.Context(), unknownRun)
 			if shown.OK || shown.Reason != daemon.PlanReasonNotFound {
-				t.Errorf("show of an unknown run = %+v, want not_found over the journal and run root", shown)
+				t.Errorf("show of an unknown run = %+v, want not_found from the run root", shown)
 			}
 			foreign := unknownRun
 			foreign.Peer = daemon.PeerIdentity{UID: owner + 1}
@@ -249,6 +249,49 @@ func TestOpenDaemonPlanningWiresPlanControl(t *testing.T) {
 			requireRunRootUntilClose(t, s.root, planning)
 		})
 	}
+}
+
+// A config reload replaces the source snapshot, so the plan controller must not keep the startup config.
+func TestOpenDaemonPlanningPlanControlReadsConfigSource(t *testing.T) {
+	t.Parallel()
+	s := newPlanningSetup(t)
+	s.startup.Config.Portals = []schemas.PortalPermissions{{Alias: "app"}}
+	source := &trackingPlanningSource{snapshot: verifiedPlanningSnapshot(1000)}
+	s.config = source
+	planning, err := s.open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(planning.close)
+	seedPlanRun(t, s, planning.runs)
+	show := daemon.ControlRequest{
+		Version: daemon.ControlProtocolVersion, Op: daemon.ControlOpPlanShow, RunID: planControllerRunID,
+		Peer: daemon.PeerIdentity{UID: s.owner},
+	}
+	for _, snapshot := range []daemon.PlanningConfigSnapshot{source.snapshot, verifiedPlanningSnapshot(2000)} {
+		source.snapshot = snapshot
+		want, digestErr := schemas.ValidationBindingDigest(snapshot.Config.Portals, "app", nil)
+		if digestErr != nil {
+			t.Fatal(digestErr)
+		}
+		shown := planning.planControl.Show(t.Context(), show)
+		if !shown.OK || shown.Plan.ValidationDigest != want {
+			t.Errorf("show = %+v %+v, want validation digest %s of the current snapshot", shown, shown.Plan, want)
+		}
+	}
+}
+
+// verifiedPlanningSnapshot binds the portal to one check whose timeout sets the validation digest.
+func verifiedPlanningSnapshot(checkTimeoutMs int) daemon.PlanningConfigSnapshot {
+	verification := schemas.PortalVerification{
+		Checks: []schemas.VerificationCheck{
+			{Kind: "deno_task", DenoTask: schemas.Set(schemas.DenoTaskCheck{Task: "test", Path: "."})},
+		},
+		CheckTimeoutMs: checkTimeoutMs, OutputMaxChars: 4000,
+	}
+	return daemon.PlanningConfigSnapshot{Config: schemas.Config{
+		Portals: []schemas.PortalPermissions{{Alias: "app", Verification: schemas.Set(verification)}},
+	}}
 }
 
 // The planning journal serves the plan readers over the one store.

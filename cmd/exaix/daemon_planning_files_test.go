@@ -137,6 +137,7 @@ type planningSetup struct {
 	logger  *slog.Logger
 	seams   *daemon.AttemptSeams
 	owner   uint32
+	config  daemon.PlanningConfigSource
 }
 
 func newPlanningSetup(t *testing.T) *planningSetup {
@@ -170,7 +171,7 @@ func newPlanningSetup(t *testing.T) *planningSetup {
 func (s *planningSetup) open() (daemonPlanning, error) {
 	attempts := func(string, l1.StartupConfig, *slog.Logger) *daemon.AttemptSeams { return s.seams }
 	return openDaemonPlanningWith(
-		attempts, s.root, s.startup, l0.ProviderSelection{}, nil, s.journal, nil, &daemonPortalAdapter{}, s.owner,
+		attempts, s.root, s.startup, l0.ProviderSelection{}, s.config, s.journal, nil, &daemonPortalAdapter{}, s.owner,
 		s.logger,
 	)
 }
