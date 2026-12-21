@@ -661,26 +661,86 @@ type daemonRequestFiles struct {
 	archiveRoot  *os.Root
 }
 
+// planningOpenedRoot is one opened view root with its cleaned configured path key and directory identity.
+type planningOpenedRoot struct {
+	root *os.Root
+	key  string
+	info os.FileInfo
+}
+
+// openPlanningRoot opens one view directory below the workspace and records its cleaned key and identity.
+func openPlanningRoot(root, workspace, dir string) (planningOpenedRoot, error) {
+	opened, key, err := platform.OpenLocalDir(root, workspace, dir)
+	if err != nil {
+		return planningOpenedRoot{}, err
+	}
+	info, err := opened.Stat(".")
+	if err != nil {
+		_ = opened.Close()
+		return planningOpenedRoot{}, platform.ErrWatchPathUnsafe
+	}
+	return planningOpenedRoot{root: opened, key: key, info: info}, nil
+}
+
 func openPlanningFiles(root string, startup l1.StartupConfig) (daemonRequestFiles, error) {
 	var files daemonRequestFiles
 	paths := startup.Config.Paths
-	for _, view := range []struct {
-		target **os.Root
-		path   string
-	}{
-		{&files.requestsRoot, paths.Requests},
-		{&files.plansRoot, paths.Plans},
-		{&files.activeRoot, paths.Active},
-		{&files.archiveRoot, paths.Archive},
-	} {
-		dir, _, err := platform.OpenLocalDir(root, paths.Workspace, view.path)
-		if err != nil {
-			files.Close()
-			return daemonRequestFiles{}, err
-		}
-		*view.target = dir
+	requests, err := openPlanningRoot(root, paths.Workspace, paths.Requests)
+	if err != nil {
+		return daemonRequestFiles{}, err
+	}
+	files.requestsRoot = requests.root
+	plans, err := openPlanningRoot(root, paths.Workspace, paths.Plans)
+	if err != nil {
+		files.Close()
+		return daemonRequestFiles{}, err
+	}
+	files.plansRoot = plans.root
+	active, err := openPlanningRoot(root, paths.Workspace, paths.Active)
+	if err != nil {
+		files.Close()
+		return daemonRequestFiles{}, err
+	}
+	files.activeRoot = active.root
+	archive, err := openPlanningRoot(root, paths.Workspace, paths.Archive)
+	if err != nil {
+		files.Close()
+		return daemonRequestFiles{}, err
+	}
+	files.archiveRoot = archive.root
+	if !planningRootsAllowed(requests, plans, active, archive) {
+		files.Close()
+		return daemonRequestFiles{}, platform.ErrWatchPathUnsafe
 	}
 	return files, nil
+}
+
+// planningRootsAllowed accepts only the supported Plans/Active shared directory overlap.
+func planningRootsAllowed(requests, plans, active, archive planningOpenedRoot) bool {
+	return !planningRootsOverlap(requests, plans) &&
+		!planningRootsOverlap(requests, active) &&
+		!planningRootsOverlap(requests, archive) &&
+		!planningRootsOverlap(archive, plans) &&
+		!planningRootsOverlap(archive, active) &&
+		(!planningRootsOverlap(plans, active) || planningRootsSame(plans, active))
+}
+
+// planningRootsOverlap reports whether two roots share or nest under one path or name one directory.
+func planningRootsOverlap(first, second planningOpenedRoot) bool {
+	if planningRootsSame(first, second) {
+		return true
+	}
+	return planningPathContains(first.key, second.key) || planningPathContains(second.key, first.key)
+}
+
+// planningRootsSame reports whether two roots name one directory by key or device and inode.
+func planningRootsSame(first, second planningOpenedRoot) bool {
+	return first.key == second.key || os.SameFile(first.info, second.info)
+}
+
+// planningPathContains reports whether parent equals child or one of child's path ancestors.
+func planningPathContains(parent, child string) bool {
+	return parent == child || strings.HasPrefix(child, parent+"/")
 }
 
 // Close releases every opened root. It is safe on a zero value and on a repeated call.

@@ -253,6 +253,23 @@ func TestPlanViewStoreKeepsTheViewWhenPlansIsActive(t *testing.T) {
 	})
 }
 
+func TestPlanViewStoreReportsRootStatFailure(t *testing.T) {
+	t.Parallel()
+	f := newPlanViewFixture(t)
+	f.write(t, viewTestPlans+"/"+viewTestFile, viewTestSource)
+	f.write(t, viewTestActive+"/"+viewTestFile, viewTestOldView)
+	// Close Active before publish so the identity stat fails after the source read.
+	if err := f.files.activeRoot.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := samePlanViewDir(f.files.plansRoot, f.files.activeRoot); err == nil {
+		t.Fatal("samePlanViewDir accepted a closed Active root")
+	}
+	before := f.snapshot(t)
+	requireViewReason(t, f.publish(t.Context()), daemon.PlanViewReasonArchiveFailed)
+	f.requireUnchanged(t, before)
+}
+
 func TestPlanViewStoreRefusesHostileRoots(t *testing.T) {
 	t.Parallel()
 	for _, rel := range []string{viewTestPlans, viewTestActive, viewTestArchive} {

@@ -63,6 +63,9 @@ func (f daemonRequestFiles) publishApproved(
 	return f.removePlanSource(ctx, filename)
 }
 
+// samePlanViewDir reports whether two opened roots name one directory.
+// The os.SameFile check compares device and inode only. A FUSE or double mount
+// can expose one directory as two identities, so the view store accepts that residual.
 func samePlanViewDir(first, second *os.Root) (bool, error) {
 	firstInfo, err := first.Stat(".")
 	if err != nil {
@@ -95,8 +98,9 @@ func readPlanView(ctx context.Context, root *os.Root, filename string) ([]byte, 
 	return platform.ReadBoundedRequestFile(ctx, root, filename, schemas.MaxDocumentBytes)
 }
 
-// archiveActive copies an existing Active view to the first free archive name and, unless keep is set,
-// removes it from Active.
+// archiveActive archives an existing Active view under the first free name.
+// Unless keep is set, it removes Active by name. A crash after the link can leave
+// two links. A same-UID replacement can be lost by the name removal. The view is non-authoritative.
 func (f daemonRequestFiles) archiveActive(
 	ctx context.Context, filename string, requestID leaf.RequestID, approvedAt time.Time, keep bool,
 ) error {

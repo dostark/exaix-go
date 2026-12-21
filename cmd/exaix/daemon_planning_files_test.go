@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/platform/journalstore"
 )
 
@@ -127,6 +129,67 @@ func TestPlanningFilesPartialOpenClosesOpenedRoots(t *testing.T) {
 			requireNoOpenDescriptors(t, dir)
 		})
 	}
+}
+
+func TestPlanningFilesRefuseOverlappingRoots(t *testing.T) {
+	t.Parallel()
+	refusals := map[string]func(*l1.StartupConfig){
+		"requests equals plans":  func(s *l1.StartupConfig) { s.Config.Paths.Plans = s.Config.Paths.Requests },
+		"requests equals active": func(s *l1.StartupConfig) { s.Config.Paths.Active = s.Config.Paths.Requests },
+		"requests equals archive": func(s *l1.StartupConfig) {
+			s.Config.Paths.Archive = s.Config.Paths.Requests
+		},
+		"archive equals plans":  func(s *l1.StartupConfig) { s.Config.Paths.Archive = s.Config.Paths.Plans },
+		"archive equals active": func(s *l1.StartupConfig) { s.Config.Paths.Archive = s.Config.Paths.Active },
+		"requests contains plans": func(s *l1.StartupConfig) {
+			s.Config.Paths.Plans = filepath.Join(s.Config.Paths.Requests, "Plans")
+		},
+		"requests contains archive": func(s *l1.StartupConfig) {
+			s.Config.Paths.Archive = filepath.Join(s.Config.Paths.Requests, "Archive")
+		},
+		"plans contains active": func(s *l1.StartupConfig) {
+			s.Config.Paths.Active = filepath.Join(s.Config.Paths.Plans, "Active")
+		},
+		"plans contains archive": func(s *l1.StartupConfig) {
+			s.Config.Paths.Archive = filepath.Join(s.Config.Paths.Plans, "Archive")
+		},
+		"archive contains active": func(s *l1.StartupConfig) {
+			s.Config.Paths.Active = filepath.Join(s.Config.Paths.Archive, "Active")
+		},
+		"cleaned requests equals plans": func(s *l1.StartupConfig) {
+			s.Config.Paths.Plans = s.Config.Paths.Requests + "/."
+		},
+	}
+	for name, configure := range refusals {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			startup := planViewStartup()
+			configure(&startup)
+			files, err := openPlanningFiles(dir, startup)
+			if !errors.Is(err, platform.ErrWatchPathUnsafe) {
+				files.Close()
+				t.Fatalf("open = %v, want ErrWatchPathUnsafe", err)
+			}
+			requireNoOpenDescriptors(t, dir)
+		})
+	}
+	t.Run("plans equals active is allowed", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		startup := planViewStartup()
+		startup.Config.Paths.Active = startup.Config.Paths.Plans
+		files, err := openPlanningFiles(dir, startup)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(files.Close)
+		plans, plansErr := files.plansRoot.Stat(".")
+		active, activeErr := files.activeRoot.Stat(".")
+		if plansErr != nil || activeErr != nil || !os.SameFile(plans, active) {
+			t.Fatalf("shared roots = %v, %v, want one directory", plansErr, activeErr)
+		}
+	})
 }
 
 // planningSetup is one planning construction over a disposable workspace.
