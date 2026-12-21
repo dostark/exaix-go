@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/daemon"
+	"github.com/dostark/exaix-go/internal/leaf"
 )
 
 // Endpoint owns the authenticated local Unix socket listener on Linux.
@@ -60,6 +61,18 @@ func (c *Client) RequestSubmit(_ context.Context, _ daemon.ControlRequest) (daem
 
 // RequestClarify refuses non-Linux targets with ErrUnsupportedProfile.
 func (c *Client) RequestClarify(_ context.Context, _ daemon.ControlRequest) (daemon.ControlResponse, error) {
+	return daemon.ControlResponse{}, ErrUnsupportedProfile
+}
+
+// PlanShow refuses non-Linux targets with ErrUnsupportedProfile.
+func (c *Client) PlanShow(_ context.Context, _ leaf.RunID) (daemon.ControlResponse, error) {
+	return daemon.ControlResponse{}, ErrUnsupportedProfile
+}
+
+// PlanApprove refuses non-Linux targets with ErrUnsupportedProfile.
+func (c *Client) PlanApprove(
+	_ context.Context, _ leaf.RunID, _ leaf.Digest, _ string,
+) (daemon.ControlResponse, error) {
 	return daemon.ControlResponse{}, ErrUnsupportedProfile
 }
 

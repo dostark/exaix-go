@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"io"
 	"io/fs"
@@ -149,13 +150,13 @@ func (e *Endpoint) handleConn(ctx context.Context, conn *net.UnixConn, handler d
 			Version: daemon.ControlProtocolVersion,
 			Op:      daemon.ControlOpUnauthorized,
 		})
-		writeControlResponse(conn, resp)
+		writeControlResponse(conn, controlOpContext{Op: daemon.ControlOpUnauthorized}, resp)
 		drainRejectedRequest(conn)
 		return
 	}
 	line, ok := readControlLine(conn, maxRequestSubmitBytes)
 	if !ok {
-		writeControlBadRequest(conn)
+		writeControlBadRequest(conn, controlOpContext{})
 		return
 	}
 	req, valid := daemon.DecodeControlRequest(line)
@@ -166,27 +167,39 @@ func (e *Endpoint) handleConn(ctx context.Context, conn *net.UnixConn, handler d
 	}
 	req.Peer = peer
 	if len(line) > controlRequestLimit(req) {
-		writeControlBadRequest(conn)
+		writeControlBadRequest(conn, controlOpForRequest(req))
 		return
 	}
-	if daemon.IsPortalControlOp(req.Op) || req.Op == daemon.ControlOpRequestSubmit ||
-		req.Op == daemon.ControlOpRequestClarify {
+	keepOpen = e.serveRequest(ctx, conn, handler, req)
+}
+
+// serveRequest dispatches one request of the owner under the deadline of its operation.
+// It reports whether the connection stays open.
+func (e *Endpoint) serveRequest(
+	ctx context.Context, conn *net.UnixConn, handler daemon.Handler, req daemon.ControlRequest,
+) bool {
+	op := controlOpForRequest(req)
+	switch {
+	case daemon.IsPlanControlOp(req.Op):
+		planCtx, cancel := context.WithTimeout(ctx, daemon.PlanControlDeadline)
+		defer cancel()
+		writePlanControlResponse(planCtx, conn, op, handler.HandleControl(planCtx, req))
+	case daemon.IsPortalControlOp(req.Op) || req.Op == daemon.ControlOpRequestSubmit ||
+		req.Op == daemon.ControlOpRequestClarify:
 		portalCtx, cancel := context.WithTimeout(ctx, daemon.PortalControlDeadline)
 		defer cancel()
-		resp := handler.HandleControl(portalCtx, req)
-		writePortalControlResponse(portalCtx, conn, resp)
-		return
-	}
-	if req.Op == daemon.ControlOpAttemptRun {
+		writePortalControlResponse(portalCtx, conn, op, handler.HandleControl(portalCtx, req))
+	case req.Op == daemon.ControlOpAttemptRun:
 		serveAttemptRun(ctx, conn, handler, req)
-		return
+	default:
+		resp := handler.HandleControl(ctx, req)
+		writeControlResponse(conn, op, resp)
+		if req.Op == daemon.ControlOpStop && resp.OK {
+			e.holdStopConn(conn)
+			return true
+		}
 	}
-	resp := handler.HandleControl(ctx, req)
-	writeControlResponse(conn, resp)
-	if req.Op == daemon.ControlOpStop && resp.OK {
-		e.holdStopConn(conn)
-		keepOpen = true
-	}
+	return false
 }
 
 // serveAttemptRun applies the attempt deadline and cancels the attempt when the peer closes the connection.
@@ -220,7 +233,7 @@ func rejectOwnerControlLine(
 ) {
 	op, ok := daemon.RejectedPortalOp(line)
 	if !ok {
-		writeControlBadRequest(conn)
+		writeControlBadRequest(conn, controlOpContext{})
 		return
 	}
 	reason := daemon.ControlReasonBadRequest
@@ -230,11 +243,11 @@ func rejectOwnerControlLine(
 	portalCtx, cancel := context.WithTimeout(ctx, daemon.PortalControlDeadline)
 	defer cancel()
 	resp := handler.RejectControl(portalCtx, peer, op, reason)
-	writePortalControlResponse(portalCtx, conn, resp)
+	writePortalControlResponse(portalCtx, conn, controlOpContext{Op: op}, resp)
 }
 
-func writeControlBadRequest(conn net.Conn) {
-	writeControlResponse(conn, daemon.ControlResponse{
+func writeControlBadRequest(conn net.Conn, op controlOpContext) {
+	writeControlResponse(conn, op, daemon.ControlResponse{
 		Version: daemon.ControlProtocolVersion, Reason: daemon.ControlReasonBadRequest,
 	})
 }
@@ -265,7 +278,7 @@ func (e *Endpoint) ReleaseStopHold() {
 
 func writeBusyAndClose(conn *net.UnixConn) {
 	defer func() { _ = conn.Close() }()
-	writeControlResponseWithLimit(conn, daemon.ControlResponse{
+	writeControlResponseWithLimit(conn, controlOpContext{}, daemon.ControlResponse{
 		Version: daemon.ControlProtocolVersion,
 		OK:      false,
 		Reason:  daemon.ControlReasonBusy,
@@ -306,25 +319,42 @@ func drainRejectedRequest(conn net.Conn) {
 	_, _ = readControlLineWithDeadline(conn, maxPortalRequestBytes, deadline)
 }
 
-func writeControlResponse(conn net.Conn, resp daemon.ControlResponse) {
-	writeControlResponseWithLimit(conn, resp, time.Duration(controlMessageDeadline)*time.Second)
+func writeControlResponse(conn net.Conn, op controlOpContext, resp daemon.ControlResponse) {
+	writeControlResponseWithLimit(conn, op, resp, time.Duration(controlMessageDeadline)*time.Second)
 }
 
-func writeControlResponseWithLimit(conn net.Conn, resp daemon.ControlResponse, limit time.Duration) {
-	writeControlResponseAt(conn, resp, time.Now().Add(limit))
+func writeControlResponseWithLimit(
+	conn net.Conn, op controlOpContext, resp daemon.ControlResponse, timeout time.Duration,
+) {
+	writeControlResponseAt(conn, op, resp, time.Now().Add(timeout))
 }
 
-func writePortalControlResponse(ctx context.Context, conn net.Conn, resp daemon.ControlResponse) {
-	writeControlResponseAt(conn, resp, effectiveDeadline(ctx, daemon.PortalControlDeadline))
+func writePortalControlResponse(
+	ctx context.Context, conn net.Conn, op controlOpContext, resp daemon.ControlResponse,
+) {
+	writeControlResponseAt(conn, op, resp, effectiveDeadline(ctx, daemon.PortalControlDeadline))
 }
 
-func writeControlResponseAt(conn net.Conn, resp daemon.ControlResponse, deadline time.Time) {
-	writeControlFrameAt(conn, resp, deadline, 0)
+func writePlanControlResponse(
+	ctx context.Context, conn net.Conn, op controlOpContext, resp daemon.ControlResponse,
+) {
+	writeControlResponseAt(conn, op, resp, effectiveDeadline(ctx, daemon.PlanControlDeadline))
 }
 
+func writeControlResponseAt(
+	conn net.Conn, op controlOpContext, resp daemon.ControlResponse, deadline time.Time,
+) {
+	writeControlFrameAt(conn, resp, deadline, controlResponseLimitForOp(op))
+}
+
+// writeControlFrameAt writes one response of at most maxBytes. It writes nothing for a limit that is not
+// positive.
 func writeControlFrameAt(conn net.Conn, resp daemon.ControlResponse, deadline time.Time, maxBytes int) {
+	if maxBytes <= 0 {
+		return
+	}
 	encoded, err := daemon.EncodeControlResponse(resp)
-	if err != nil || (maxBytes > 0 && len(encoded) > maxBytes) {
+	if err != nil || len(encoded) > maxBytes {
 		return
 	}
 	if err := conn.SetWriteDeadline(deadline); err != nil {
@@ -473,6 +503,33 @@ func (c *Client) RequestClarify(ctx context.Context, req daemon.ControlRequest) 
 	return c.RequestSubmit(ctx, req)
 }
 
+// PlanShow asks the daemon for the stored plan of one run.
+func (c *Client) PlanShow(ctx context.Context, runID leaf.RunID) (daemon.ControlResponse, error) {
+	return c.planRequest(ctx, daemon.ControlRequest{Op: daemon.ControlOpPlanShow, RunID: runID})
+}
+
+// PlanApprove asks the daemon to approve the plan with this digest. The request ID makes a retry safe.
+func (c *Client) PlanApprove(
+	ctx context.Context, runID leaf.RunID, planDigest leaf.Digest, requestID string,
+) (daemon.ControlResponse, error) {
+	return c.planRequest(ctx, daemon.ControlRequest{
+		Op: daemon.ControlOpPlanApprove, RunID: runID, PlanDigest: planDigest, RequestID: requestID,
+	})
+}
+
+func (c *Client) planRequest(ctx context.Context, req daemon.ControlRequest) (daemon.ControlResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return daemon.ControlResponse{}, err
+	}
+	if c == nil || c.conn == nil {
+		return daemon.ControlResponse{}, ErrControlUnavailable
+	}
+	stopCancel := context.AfterFunc(ctx, func() { _ = c.conn.SetDeadline(time.Now()) })
+	defer stopCancel()
+	req.Version = daemon.ControlProtocolVersion
+	return c.exchangeRequest(ctx, req, daemon.PlanControlDeadline)
+}
+
 // RunAttempt sends one attempt.run request and waits for the attempt deadline.
 func (c *Client) RunAttempt(ctx context.Context, req daemon.AttemptRunRequest) (daemon.ControlResponse, error) {
 	if err := ctx.Err(); err != nil {
@@ -529,6 +586,9 @@ func decodeControlReply(req daemon.ControlRequest, line []byte) (daemon.ControlR
 		}
 		return daemon.ControlResponse{}, ErrControlUnavailable
 	}
+	if daemon.IsPlanControlOp(req.Op) {
+		return decodePlanReply(line)
+	}
 	var resp daemon.ControlResponse
 	if err := json.Unmarshal(line, &resp); err != nil || resp.Version != daemon.ControlProtocolVersion {
 		return daemon.ControlResponse{}, ErrControlUnavailable
@@ -536,14 +596,48 @@ func decodeControlReply(req daemon.ControlRequest, line []byte) (daemon.ControlR
 	return resp, nil
 }
 
+// decodePlanReply accepts only known members in the shape of a plan reply.
+func decodePlanReply(line []byte) (daemon.ControlResponse, error) {
+	var resp daemon.ControlResponse
+	if err := jsonv2.Unmarshal(line, &resp, jsonv2.RejectUnknownMembers(true)); err != nil ||
+		resp.Version != daemon.ControlProtocolVersion || !hasPlanShape(resp) {
+		return daemon.ControlResponse{}, ErrControlUnavailable
+	}
+	return resp, nil
+}
+
+// hasPlanShape requires a plan on success and a reason on refusal, with no member of another operation.
+func hasPlanShape(resp daemon.ControlResponse) bool {
+	if resp.Status != nil || resp.Result != nil || resp.Attempt != nil || resp.Round != 0 || resp.Questions != nil {
+		return false
+	}
+	if resp.OK {
+		return resp.Plan != nil && resp.Reason == "" && resp.Message == ""
+	}
+	return resp.Plan == nil && resp.Reason != ""
+}
+
+func controlOpForRequest(req daemon.ControlRequest) controlOpContext {
+	return controlOpContext{Op: req.Op, Completion: isCompletionControlRequest(req)}
+}
+
 func controlResponseLimit(req daemon.ControlRequest) int {
-	if req.Op == daemon.ControlOpPortalRead {
+	return controlResponseLimitForOp(controlOpForRequest(req))
+}
+
+func controlResponseLimitForOp(op controlOpContext) int {
+	switch {
+	case op.Completion:
+		return attempt.MaxCompletionFrameBytes
+	case daemon.IsPlanControlOp(op.Op):
+		return daemon.MaxPlanControlResponseBytes
+	case op.Op == daemon.ControlOpPortalRead:
 		return maxControlRespBytes + base64.StdEncoding.EncodedLen(leaf.MaxPortalReadBytes)
-	}
-	if req.Op == daemon.ControlOpRequestClarify {
+	case op.Op == daemon.ControlOpRequestClarify:
 		return daemon.MaxClarifyResponseBytes
+	default:
+		return maxControlRespBytes
 	}
-	return attemptResponseLimit(isCompletionControlRequest(req))
 }
 
 func isCompletionControlRequest(req daemon.ControlRequest) bool {
@@ -557,17 +651,13 @@ func controlRequestLimit(req daemon.ControlRequest) int {
 	if req.Op == daemon.ControlOpRequestClarify {
 		return daemon.MaxClarifyFrameBytes
 	}
+	if daemon.IsPlanControlOp(req.Op) {
+		return daemon.MaxPlanControlRequestBytes
+	}
 	if isCompletionControlRequest(req) || daemon.IsPortalControlOp(req.Op) {
 		return maxPortalRequestBytes
 	}
 	return maxControlLineBytes
-}
-
-func attemptResponseLimit(complete bool) int {
-	if complete {
-		return attempt.MaxCompletionFrameBytes
-	}
-	return maxControlRespBytes
 }
 
 func effectiveDeadline(ctx context.Context, limit time.Duration) time.Time {

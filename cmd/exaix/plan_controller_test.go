@@ -57,7 +57,14 @@ func seedPlanRun(t *testing.T, s *planningSetup, runs daemon.RunDirectoryFactory
 
 func publishPlanSlot(t *testing.T, runs daemon.RunDirectoryFactory, kind, item string, data []byte) {
 	t.Helper()
-	directory, err := runs(planControllerRunID)
+	publishRunSlot(t, runs, planControllerRunID, kind, item, data)
+}
+
+func publishRunSlot(
+	t *testing.T, runs daemon.RunDirectoryFactory, runID leaf.RunID, kind, item string, data []byte,
+) {
+	t.Helper()
+	directory, err := runs(runID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,20 +94,26 @@ func seedPlanJournal(t *testing.T, s *planningSetup, digest leaf.Digest) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.journal.WithWriteTx(t.Context(), func(tx l1.JournalTx) error {
+	seedPlanStates(t, s.journal, planControllerRunID, digest)
+}
+
+// seedPlanStates appends the state events that leave a run in awaiting_plan_approval with this plan.
+func seedPlanStates(t *testing.T, journal daemonPlanningJournal, runID leaf.RunID, digest leaf.Digest) {
+	t.Helper()
+	_, err := journal.WithWriteTx(t.Context(), func(tx l1.JournalTx) error {
 		events := []schemas.FactoryEvent{}
 		entries := []l1.FactoryJournalEntry{}
 		for _, state := range []leaf.RunState{leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval} {
-			event, transitionErr := l0.TransitionRunState(planControllerRunID, digest, events, state)
+			event, transitionErr := l0.TransitionRunState(runID, digest, events, state)
 			if transitionErr != nil {
 				return transitionErr
 			}
 			events = append(events, event)
 			entries = append(entries, l1.FactoryJournalEntry{Event: event, Envelope: l1.JournalEnvelope{
-				ID: "state-" + string(state), Actor: "system", Timestamp: time.Now(),
+				ID: "state-" + string(runID) + "-" + string(state), Actor: "system", Timestamp: time.Now(),
 			}})
 		}
-		return tx.AppendFactoryEvents(planControllerRunID, entries)
+		return tx.AppendFactoryEvents(runID, entries)
 	})
 	if err != nil {
 		t.Fatal(err)

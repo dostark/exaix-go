@@ -39,6 +39,12 @@ const (
 	JournalFileName = "journal.db"
 )
 
+// controlOpContext names the operation of one exchange. It selects the response size limit.
+type controlOpContext struct {
+	Op         string
+	Completion bool
+}
+
 var (
 	// ErrUnsupportedProfile reports a host platform that does not support the solo daemon profile.
 	ErrUnsupportedProfile = errors.New("unsupported_profile")

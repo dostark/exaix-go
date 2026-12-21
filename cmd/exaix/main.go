@@ -38,6 +38,8 @@ const (
 		"       " + portalGrantAckSyntax + "\n" +
 		"       " + requestCreateSyntax + "\n" +
 		"       " + requestClarifySyntax + "\n" +
+		"       " + planShowSyntax + "\n" +
+		"       " + planApproveSyntax + "\n" +
 		"       exactl config check-file <path>\n" +
 		"       " + configReloadSyntax + "\n" +
 		"       " + configGetSyntax + "\n" +
@@ -142,6 +144,9 @@ func runController(args []string, stdout, stderr io.Writer) int {
 	}
 	if isRequestClarify(args) {
 		return runRequestClarify(args[len(requestClarifyWords()):], stdout, stderr)
+	}
+	if code, handled := runPlan(args, stdout, stderr); handled {
+		return code
 	}
 	if code, handled := runPortal(args, stdout, stderr); handled {
 		return code

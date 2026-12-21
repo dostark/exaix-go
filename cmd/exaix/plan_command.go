@@ -1,0 +1,243 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"encoding/json/jsontext"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/dostark/exaix-go/internal/daemon"
+	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/platform"
+	"github.com/dostark/exaix-go/internal/platform/daemonhost"
+)
+
+const (
+	planWord          = "plan"
+	planShowWord      = "show"
+	planApproveWord   = "approve"
+	planDigestFlag    = "--plan-digest"
+	planRequestIDFlag = "--request-id"
+	planErrorPrefix   = "plan error: "
+	planInternalError = "internal_error"
+	planShowSyntax    = "exactl plan show <run-id> [--config <path>] [-o <format>]"
+	planApproveSyntax = "exactl plan approve <run-id> --plan-digest <digest> [--request-id <id>] " +
+		"[--config <path>] [-o <format>]"
+	exitPlanNotFound = 3
+	exitPlanRefused  = 4
+)
+
+type planOptions struct {
+	runID      leaf.RunID
+	digest     leaf.Digest
+	rawDigest  string
+	requestID  string
+	configPath string
+	output     string
+}
+
+// planCall sends one plan operation on a connected client.
+type planCall func(context.Context, *daemonhost.Client) (daemon.ControlResponse, error)
+
+// runPlan runs exactl plan show or approve. It reports false for any other command.
+func runPlan(args []string, stdout, stderr io.Writer) (code int, handled bool) {
+	if len(args) < 2 || args[0] != planWord {
+		return 0, false
+	}
+	switch args[1] {
+	case planShowWord:
+		return runPlanShow(args[2:], stdout, stderr), true
+	case planApproveWord:
+		return runPlanApprove(args[2:], stdout, stderr), true
+	default:
+		return 0, false
+	}
+}
+
+func runPlanShow(args []string, stdout, stderr io.Writer) int {
+	opts, valid := parsePlanOptions(args, planShowWord)
+	if !valid {
+		return writeLine(stderr, "usage: "+planShowSyntax, exitUsage)
+	}
+	return sendPlan(opts, stdout, stderr,
+		func(ctx context.Context, client *daemonhost.Client) (daemon.ControlResponse, error) {
+			return client.PlanShow(ctx, opts.runID)
+		})
+}
+
+func runPlanApprove(args []string, stdout, stderr io.Writer) int {
+	opts, valid := parsePlanOptions(args, planApproveWord)
+	if !valid {
+		return writeLine(stderr, "usage: "+planApproveSyntax, exitUsage)
+	}
+	if opts.requestID == "" {
+		generated, err := newUUIDv4()
+		if err != nil {
+			return writeLine(stderr, planErrorPrefix+planInternalError, exitFailure)
+		}
+		opts.requestID = generated
+	}
+	return sendPlan(opts, stdout, stderr,
+		func(ctx context.Context, client *daemonhost.Client) (daemon.ControlResponse, error) {
+			return client.PlanApprove(ctx, opts.runID, opts.digest, opts.requestID)
+		})
+}
+
+// parsePlanOptions reads the run ID and then each option once.
+func parsePlanOptions(args []string, verb string) (planOptions, bool) {
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		return planOptions{}, false
+	}
+	runID, err := leaf.ParseRunID(args[0])
+	if err != nil {
+		return planOptions{}, false
+	}
+	opts := planOptions{runID: runID}
+	for rest := args[1:]; len(rest) > 0; {
+		option, value, next := takeConfigOption(rest[0], rest[1:])
+		if !opts.set(verb, option, value) {
+			return planOptions{}, false
+		}
+		rest = next
+	}
+	valid := opts.valid(verb)
+	return opts, valid
+}
+
+func (o *planOptions) set(verb, option, value string) bool {
+	approve := verb == planApproveWord
+	switch {
+	case option == configPathFlag:
+		return setLogValue(&o.configPath, value)
+	case option == configOutputShort || option == configOutputLong:
+		return (value == configText || value == configJSON) && setLogValue(&o.output, value)
+	case approve && option == planDigestFlag:
+		return setLogValue(&o.rawDigest, value)
+	case approve && option == planRequestIDFlag:
+		_, err := leaf.ParseRequestID(value)
+		return err == nil && utf8.ValidString(value) && setLogValue(&o.requestID, value)
+	default:
+		return false
+	}
+}
+
+// valid checks the values that the daemon receives. A frame over the plan limit is not a valid request.
+func (o *planOptions) valid(verb string) bool {
+	req := daemon.ControlRequest{Version: daemon.ControlProtocolVersion, Op: daemon.ControlOpPlanShow, RunID: o.runID}
+	if verb == planApproveWord {
+		digest, err := leaf.ParseDigest(o.rawDigest)
+		if err != nil {
+			return false
+		}
+		o.digest = digest
+		req.Op, req.PlanDigest, req.RequestID = daemon.ControlOpPlanApprove, digest, o.requestID
+	}
+	line, err := json.Marshal(req)
+	// The line limit counts the newline.
+	return err == nil && len(line) < daemon.MaxPlanControlRequestBytes
+}
+
+// sendPlan connects to the daemon of the selected workspace, sends one plan operation and prints the answer.
+func sendPlan(opts planOptions, stdout, stderr io.Writer, call planCall) int {
+	ctx, cancel := context.WithTimeout(context.Background(), configCheckTimeout)
+	defer cancel()
+
+	startup, configDir, err := loadDaemonStartupConfig(ctx, opts.configPath, rand.Text(), nil)
+	if err != nil {
+		return writeLine(stderr, configErrorPrefix+configQueryCategory(ctx, err), exitFailure)
+	}
+	root, err := platform.ResolveWorkspaceRoot(configDir, startup.Config.System.Root)
+	if err != nil {
+		return writeLine(stderr, configErrorPrefix+configQueryCategory(ctx, err), exitFailure)
+	}
+	rtDir, err := daemonhost.OpenExistingRuntimeDir(root, startup.Config.Paths.Runtime)
+	if err != nil {
+		return writePlanHostError(stderr, err)
+	}
+	defer func() { _ = rtDir.Close() }()
+	client, err := rtDir.Dial(ctx)
+	if err != nil {
+		return writePlanHostError(stderr, err)
+	}
+	defer func() { _ = client.Close() }()
+	resp, err := call(ctx, client)
+	if err != nil {
+		return writeLine(stderr, daemonhost.ErrControlUnavailable.Error(), exitDaemonUnavailable)
+	}
+	if !resp.OK {
+		return writePlanRefusal(stderr, resp)
+	}
+	return writePlanResult(stdout, opts.output, resp.Plan)
+}
+
+func writePlanHostError(stderr io.Writer, err error) int {
+	if errors.Is(err, daemonhost.ErrNotRunning) {
+		return writeLine(stderr, daemonhost.ErrNotRunning.Error(), exitDaemonUnavailable)
+	}
+	return writeLine(stderr, daemonControlErrPrefix+daemonHostReason(err), exitFailure)
+}
+
+// writePlanRefusal prints the message of a refusal, or its reason, and maps the reason to the exit status.
+func writePlanRefusal(stderr io.Writer, resp daemon.ControlResponse) int {
+	code := exitPlanRefused
+	switch resp.Reason {
+	case daemon.PlanReasonBadRequest:
+		code = exitUsage
+	case daemon.PlanReasonNotFound:
+		code = exitPlanNotFound
+	}
+	text := resp.Message
+	if text == "" {
+		text = resp.Reason
+	}
+	return writeLine(stderr, text, code)
+}
+
+// writePlanResult prints the result as one JSON line, or as one "key: value" line for each non-empty member.
+func writePlanResult(stdout io.Writer, format string, result *daemon.PlanResult) int {
+	var encoded bytes.Buffer
+	encoder := json.NewEncoder(&encoded)
+	encoder.SetEscapeHTML(false)
+	err := encoder.Encode(result)
+	text := encoded.String()
+	if err == nil && format != configJSON {
+		text, err = planResultLines(&encoded)
+	}
+	if err != nil {
+		return exitFailure
+	}
+	if _, err = io.WriteString(stdout, text); err != nil {
+		return exitFailure
+	}
+	return exitOK
+}
+
+// planResultLines lists the members of one encoded result in their wire order. Every member is a scalar.
+func planResultLines(encoded io.Reader) (string, error) {
+	decoder := jsontext.NewDecoder(encoded)
+	if _, err := decoder.ReadToken(); err != nil {
+		return "", err
+	}
+	var lines strings.Builder
+	for decoder.PeekKind() == '"' {
+		token, err := decoder.ReadToken()
+		if err != nil {
+			return "", err
+		}
+		// A token is valid only until the next read.
+		name := token.String()
+		if token, err = decoder.ReadToken(); err != nil {
+			return "", err
+		}
+		if value := token.String(); value != "" {
+			_, _ = fmt.Fprintf(&lines, "%s: %s\n", name, value)
+		}
+	}
+	return lines.String(), nil
+}
