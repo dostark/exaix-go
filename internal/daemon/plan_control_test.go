@@ -120,6 +120,31 @@ func TestShowRefusesMismatchedApprovalRow(t *testing.T) {
 	}
 }
 
+func TestShowRefusesPolicyRevisionDrift(t *testing.T) {
+	cases := []struct{ name, before, after string }{
+		{"reloaded", planConfigGen, "config-generation-2"},
+		{"generation removed", planConfigGen, ""},
+		{"fallback appears", "", "config-generation-2"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPlanFixture(t)
+			f.config.set(func(s *daemon.PlanningConfigSnapshot) { s.Generation = tc.before })
+			f.approved()
+			rows := f.journal.rowsOf(daemon.EventPlanApproved)
+			slots := f.grantSlots()
+			f.config.set(func(s *daemon.PlanningConfigSnapshot) { s.Generation = tc.after })
+			assertRefused(t, f.show(), daemon.PlanReasonApprovalBindingMissing, "")
+			if got := f.journal.rowsOf(daemon.EventPlanApproved); !reflect.DeepEqual(got, rows) {
+				t.Errorf("approval rows = %+v, want unchanged %+v", got, rows)
+			}
+			if got := f.grantSlots(); !reflect.DeepEqual(got, slots) {
+				t.Errorf("grant slots = %v, want unchanged %v", got, slots)
+			}
+		})
+	}
+}
+
 func TestShowPortalRunRefusesMissingSubmission(t *testing.T) {
 	for name, edit := range portalBindingFaults() {
 		t.Run(name, func(t *testing.T) {

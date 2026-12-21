@@ -17,7 +17,8 @@ const (
 
 	planApprovalByRunQuery = "SELECT payload FROM activity WHERE action_type = ? AND trace_id = ? " +
 		"ORDER BY rowid DESC LIMIT 1"
-	planApprovalByRequestIDQuery = "SELECT payload FROM activity WHERE action_type = ? ORDER BY rowid DESC"
+	planApprovalByRequestIDQuery = "SELECT trace_id, payload FROM activity WHERE action_type = ? " +
+		"ORDER BY rowid DESC"
 )
 
 // PlanApprovalByRequestID returns the latest committed plan approval for one replay request ID.
@@ -30,8 +31,8 @@ func (s *Store) PlanApprovalByRequestID(
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
-		var raw string
-		if err = rows.Scan(&raw); err != nil {
+		var traceID, raw string
+		if err = rows.Scan(&traceID, &raw); err != nil {
 			return l1.PlanApprovalState{}, false, failure(ctx, err, StoreNotJournal)
 		}
 		state, decodeErr := decodePlanApprovalState(ctx, raw)
@@ -163,13 +164,13 @@ func (v *writeTx) planApprovalByRequestID(requestID string) (l1.PlanApprovalStat
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
-		var raw string
-		if err = rows.Scan(&raw); err != nil {
+		var traceID, raw string
+		if err = rows.Scan(&traceID, &raw); err != nil {
 			return l1.PlanApprovalState{}, false, failure(v.ctx, err, StoreWriteFailed)
 		}
 		state, decodeErr := decodePlanApprovalState(v.ctx, raw)
 		if decodeErr != nil {
-			v.records.refused(causeRowMismatch, v.trace())
+			v.records.refused(causeRowMismatch, traceID)
 			return l1.PlanApprovalState{}, false, decodeErr
 		}
 		if state.ReplayRequestID == requestID {

@@ -46,14 +46,15 @@ type approvalIDs struct{ grant, receipt, requirement, approved, consumed, row st
 
 // approvalAttempt is one approval from the checked plan to the committed row.
 type approvalAttempt struct {
-	command    approvalCommand
-	stored     storedPlan
-	binding    portalBinding
-	approvedAt time.Time
-	ids        approvalIDs
-	grant      schemas.ApprovalGrant
-	slot       l1.RunSlot
-	raw        []byte
+	command     approvalCommand
+	stored      storedPlan
+	binding     portalBinding
+	approvedAt  time.Time
+	ids         approvalIDs
+	grant       schemas.ApprovalGrant
+	slot        l1.RunSlot
+	raw         []byte
+	slotCreated bool
 }
 
 // Approve records one consumed approval grant for the exact stored plan and publishes the approved view.
@@ -256,6 +257,9 @@ func (c *planController) removeGrant(ctx context.Context, stored storedPlan, slo
 
 // removeNewGrant removes the slot of a refused approval, also when the request context is done.
 func (c *planController) removeNewGrant(ctx context.Context, attempt *approvalAttempt) {
+	if !attempt.slotCreated {
+		return
+	}
 	detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), planGrantCleanupLimit)
 	defer cancel()
 	c.removeGrant(detached, attempt.stored, attempt.slot)
@@ -341,7 +345,8 @@ func (a *approvalAttempt) scope() l0.ExpectedGrantScope {
 // publishGrant writes the grant slot and reads it back. A failure leaves no new slot.
 func (c *planController) publishGrant(ctx context.Context, attempt *approvalAttempt) error {
 	directory := attempt.stored.directory
-	if _, err := directory.PublishRunContent(ctx, attempt.slot, attempt.raw); err != nil {
+	result, err := directory.PublishRunContent(ctx, attempt.slot, attempt.raw)
+	if err != nil {
 		var runErr *l1.RunDirectoryError
 		// A conflict means that the slot belongs to an earlier publication.
 		if !errors.As(err, &runErr) || runErr.Category != l1.RunErrorConflict {
@@ -349,6 +354,7 @@ func (c *planController) publishGrant(ctx context.Context, attempt *approvalAtte
 		}
 		return err
 	}
+	attempt.slotCreated = result.Outcome == l1.RunPublishCreated
 	written, err := directory.ReadRunContent(ctx, attempt.slot)
 	if err == nil && !bytes.Equal(written, attempt.raw) {
 		err = &l1.RunDirectoryError{Category: l1.RunErrorCorrupt}

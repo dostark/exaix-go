@@ -156,7 +156,7 @@ func (c *planController) show(ctx context.Context, req ControlRequest) (PlanResu
 	}
 	result.ValidationDigest, result.BaseRevision = binding.validation, stored.run.Repository.BaseSHA
 	result.PortalGeneration = &binding.submission.Generation
-	err = c.showApproval(ctx, stored, &result)
+	err = c.showApproval(ctx, stored, &result, policyRevisionOf(binding.generation))
 	if err != nil {
 		return PlanResult{}, err
 	}
@@ -164,7 +164,9 @@ func (c *planController) show(ctx context.Context, req ControlRequest) (PlanResu
 }
 
 // showApproval adds the committed approval. The row and its grant must both match the shown binding.
-func (c *planController) showApproval(ctx context.Context, stored storedPlan, result *PlanResult) error {
+func (c *planController) showApproval(
+	ctx context.Context, stored storedPlan, result *PlanResult, policyRevision string,
+) error {
 	approval, found, err := c.cfg.Approvals.PlanApprovalByRun(ctx, result.RunID)
 	if err != nil || !found {
 		return err
@@ -181,7 +183,7 @@ func (c *planController) showApproval(ctx context.Context, stored storedPlan, re
 	}
 	want := approvalScope(stored.run, approvalBinding{
 		digest: result.PlanDigest, validation: result.ValidationDigest,
-		generation: approval.PortalGeneration, policyRevision: grant.PolicyRevision,
+		generation: approval.PortalGeneration, policyRevision: policyRevision,
 	})
 	if grant.GrantID != approval.ApprovalGrantID || grant.ApproverSubjectID != approval.ApprovedBy ||
 		grantScope(grant) != want {

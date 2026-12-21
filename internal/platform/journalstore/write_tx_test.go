@@ -189,6 +189,27 @@ func TestPlanApprovalByRequestID(t *testing.T) {
 	})
 }
 
+func TestPlanApprovalByRequestIDMalformedRowLogsRowTrace(t *testing.T) {
+	store, buffer := loggedStore(t, true)
+	const rowTrace = "approval-row-trace"
+	insertRawJournalRow(t, store, "bad-approval-row", rowTrace, testPlanApprovedAction, "not json")
+	buffer.Reset()
+	err := inTx(t, store, func(tx l1.JournalTx) error {
+		_, _, readErr := tx.PlanApprovalByRequestID("replay-1")
+		return readErr
+	})
+	if KindOf(err) != StoreNotJournal {
+		t.Fatalf("malformed row error = %v, kind %q; want %q", err, KindOf(err), StoreNotJournal)
+	}
+	record := findRecord(parseLogRecords(t, buffer.String()), recordAppendRefused)
+	if record == nil {
+		t.Fatalf("records = %q, want %s", buffer.String(), recordAppendRefused)
+	}
+	if record["cause"] != causeRowMismatch || record[fieldTraceID] != rowTrace {
+		t.Errorf("record = %v, want cause %s and trace %q", record, causeRowMismatch, rowTrace)
+	}
+}
+
 func assertApprovalRequestLookups(t *testing.T, read approvalRequestReader, store *Store) {
 	t.Helper()
 	got, found, err := read(t, store, "replay-1")

@@ -513,6 +513,41 @@ func TestApproveFailedTransactionCleansGrantSlotAndRetry(t *testing.T) {
 	}
 }
 
+func TestApproveFailedTransactionKeepsPreExistingGrantSlot(t *testing.T) {
+	probe := newPlanFixture(t)
+	result := probe.approved()
+	item := string(result.ApprovalGrantID)
+	slot, err := l1.NewRunSlot(l1.RunSlotGrant, item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := probe.directory().ReadRunContent(t.Context(), slot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newPlanFixture(t)
+	f.journal.events = append(f.journal.events, schemas.FactoryEvent{
+		Version: 1, Type: schemas.FactoryEventGrantStateChanged, RecordID: item,
+		ContentDigest: f.planDigest, GrantState: schemas.Set(leaf.ApprovalGrantApproved),
+	})
+	f.publish(l1.RunSlotGrant, item, raw)
+	f.journal.failCommit = errors.New("commit")
+	assertRefused(t, f.approve(), daemon.PlanReasonStoreError, "")
+	if got := f.grantSlots(); !reflect.DeepEqual(got, []string{item}) {
+		t.Errorf("slots = %v, want the pre-existing slot %s", got, item)
+	}
+	if removed := f.removals(); len(removed) != 0 {
+		t.Errorf("removals = %v, want none", removed)
+	}
+	kept, err := f.directory().ReadRunContent(t.Context(), slot)
+	if err != nil || string(kept) != string(raw) {
+		t.Errorf("slot bytes = %q, err=%v; want the pre-existing bytes", kept, err)
+	}
+	if records := f.records(daemon.RecordPlanGrantSlotCleanupFailed); len(records) != 0 {
+		t.Errorf("cleanup records = %v, want none", records)
+	}
+}
+
 func TestApproveRollbackLeavesNoReplayRow(t *testing.T) {
 	for _, action := range []string{daemon.EventPlanApproved, string(schemas.FactoryEventGrantStateChanged)} {
 		t.Run(action, func(t *testing.T) {

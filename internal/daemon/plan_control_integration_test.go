@@ -104,7 +104,7 @@ func assertPlanDispatched(t *testing.T) {
 	}
 }
 
-// The second UID is the value of a peer that no endpoint set.
+// UID 0 is the zero value of PeerIdentity, and only the endpoint establishes Peer.
 func assertPlanPeerRefused(t *testing.T) {
 	for _, uid := range []uint32{dispatchOwnerUID + 1, 0} {
 		control := &recordingPlanControl{owner: dispatchOwnerUID}
