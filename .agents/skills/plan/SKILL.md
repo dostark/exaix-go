@@ -9,7 +9,7 @@ scope: dev
 title: "Plan a Go Phase"
 description: Create a Go phase plan with TDD steps, layers, gates and conformance evidence.
 short_summary: "Create a Go phase plan with TDD steps, layers, gates and conformance evidence."
-version: "1.10.1"
+version: "1.10.2"
 topics: ["go", "workflow"]
 qwen_skill: plan
 ---
@@ -688,10 +688,15 @@ two contracts (template in parent `exaix-dev-docs/planning/README.md`):
    `depends_on` ancestors onto real declarations, implementers, and test doubles (never future
    steps or shadow types), and record: `plan`, `step`, `base_sha`, `plan_revision`,
    `plan_digest`, `overlay_digest`, `closure_steps`, `changed_declarations`,
-   `real_caller_contexts`, `expected_files`, `observed_files`, `go_version`, `GOOS/GOARCH`,
-   `CGO_ENABLED`, `commands`, `results`, `negative_control` (failing mutation proving the
-   caller breaks when the contract drifts), and `behavioral_example` (concrete refusal,
-   screening, data-preservation, or confinement check for non-compiler obligations).
+   `real_caller_contexts`, `expected_files`, `observed_files`, `implementation_line_count`,
+   `proof_ratio`, `go_version`, `GOOS/GOARCH`, `CGO_ENABLED`, `commands`, `results`,
+   `negative_control` (failing mutation proving the caller breaks when the contract drifts),
+   and `behavioral_example` (concrete refusal, screening, data-preservation, or confinement
+   check for non-compiler obligations). `overlay_digest` is the SHA-256 of sorted
+   `path:sha256(file bytes)` lines with each line newline-terminated and a trailing newline;
+   `closure_steps` is the ancestor-only step closure or the stated full committed phase span;
+   `proof_ratio` is the formal proof ratio or `N/A — <reason>` when the phase has no formal
+   proof surface.
 2. **Direction 3 — Committed test-only witness (`*_planwitness_test.go`).** Allowed only in the
    root module with first-line `//go:build planwitness` or a strict target conjunction over
    `{linux, darwin, windows, unix, amd64, arm64}`, validated via `make witness` per

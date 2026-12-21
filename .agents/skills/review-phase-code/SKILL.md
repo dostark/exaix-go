@@ -9,7 +9,7 @@ scope: dev
 title: "Review Go Phase Code"
 description: Verify a completed Go phase against its parent plan and write gaps into the plan.
 short_summary: "Verify a completed Go phase against its parent plan and write gaps into the plan."
-version: "1.2.2"
+version: "1.2.3"
 topics: ["go", "workflow"]
 qwen_skill: review-phase-code
 ---
@@ -180,6 +180,12 @@ done criteria, and add the rows the plan missed:
 | --------------------- | ------------------------------------------ | --------------------- | ----------- |
 | <observable property> | <real call path / stored value / consumer> | <the way it can fail> | ✅ / gap ID |
 
+Record independent findings before reading the delegated `#go-review-code` report; mark each
+gap `own` or `delegated` in the Post-Gap Analysis. Verify each Falsification Matrix cell the
+same way: the named test must assert the concrete adversarial input and outcome; a shared or
+generic test name that does not name the case, or an assertion that would stay green when the
+case breaks, is a gap.
+
 Use outcomes that the problem statement, executive summary, goal, interfaces or metrics
 materially imply. Go-specific adversarial cases:
 
@@ -249,13 +255,19 @@ proof of current behavior.
 **Recorded-witness freshness.** A Direction 1 scratch replay or Direction 3 witness record is
 evidence for the implementation that was committed, not for an earlier scratch draft. For every
 witness record the phase cites, compare its recorded `overlay_digest`, `expected_files` and
-`observed_files`, `changed_declarations`, `plan_revision` and `plan_digest`, implementation line
-count and proof ratio with the committed step commit (`git show <step-sha>:<path>` and `wc -l`).
-Recompute the closure overlay tar digest from the committed closure files and confirm it equals
-the record. Re-run the recorded behavioral example and negative control, or confirm their
-recorded results name the committed symbols and line count. A record from a superseded file set
-or implementation is stale: record it as an `evidence` gap and require a fresh replay on the
-committed implementation.
+`observed_files`, `changed_declarations`, `plan_revision` and `plan_digest`,
+`implementation_line_count` and `proof_ratio` with the committed closure (`git diff base..step`
+and the committed blobs). Recompute `overlay_digest` with the recorded recipe from the committed
+closure files as sorted `path:sha256(file bytes)` lines with a trailing newline and confirm it
+equals the record; `closure_steps` must match its stated ancestor or full committed phase span,
+and `proof_ratio` may be `N/A — <reason>` only when the phase has no formal proof surface.
+Re-run the recorded behavioral example and negative control, or confirm their recorded results
+name the committed symbols and line count. A record from a superseded file set or implementation
+is stale: record it as an `evidence` gap and require a fresh replay on the committed closure.
+
+**Step evidence counts.** Check each step's recorded evidence against the command output: it
+names the exact command, exit status and observed pass/fail/skip counts; a bare "passed" or
+missing count is an evidence gap.
 
 ### Phase 2a — Semantic Value Verification
 
@@ -328,6 +340,13 @@ Check every step for the Go step shape:
 Check that each action is implementable in this repository with `make check`. Check that the
 plan does not require Deno or TypeScript work here. Check that a documentation step is last when
 public interfaces, schemas, the CLI or a corpus format change.
+
+Reconcile the plan's symbol and file inventory with the committed diff: every symbol, file and
+test named in Interfaces, Key Files, Actions and the Reachability Ledger exists with the named
+role (or the plan says it was replaced); every shipped helper or test beyond the Planned Tests
+appears in the step actions or evidence; and each Ledger `Added in` names the introducing
+commit. A missing or renamed symbol, an unlisted shipped test/helper, or a misattributed Ledger
+row is a gap.
 
 ### Phase 4 — Corpus and Replay Coverage
 
@@ -409,7 +428,9 @@ the row against the real call-site.
 
 ### Phase 7 — Code Quality Review
 
-Delegate to #go-review-code. Run it on every touched Go file **in the same review pass** (before
+Read the delegated `#go-review-code` report only after the independent Phase 1b and Phases 2–6
+pass has recorded its own findings; mark each gap `own` or `delegated`. Delegate to
+#go-review-code. Run it on every touched Go file **in the same review pass** (before
 opening remediation steps) so plan-vs-code gaps and Go quality/security findings enter one
 combined remediation cycle instead of triggering a second closure pass. A finding INTRODUCED by
 this phase's implementation is a gap classified per Phase 8. Use #go-review-code's report; do not
@@ -441,10 +462,12 @@ correct implementation of the plan as written still have this gap?
 | `impl`     | No. The plan was clear and the code diverged. Quote the plan text that the code did not follow. |
 
 **Missed by.** Tag each `plan` and `evidence` gap in the Gap Summary `Missed by` column with
-the #review-phase-plan check that should have found it before implementation:
-`review-phase-plan Phase <n>` when that phase's checklist covers the case and the review
-read past it, or `no check` when no checklist item covers it. Write `—` for an `impl` gap.
-Each `no check` row is a mandatory skill patch in #self-improvement-retro.
+the process check that should have found it: `review-phase-plan Phase <n>` only when the
+approved plan text, contract or test plan already carried the defect and the review read past
+it; for a later evidence record, step note, witness freshness or closing record produced after
+approval, name the owning later check (`next-steps step 14a`, `review-phase-code Phase 2`,
+`phase-pipeline Stage 4`) instead. Use `no check` when no rule covers it. Write `—` for an
+`impl` gap. Each `no check` row is a mandatory skill patch in #self-improvement-retro.
 
 **Documented sets.** For every set of values that the code defines and a document lists
 (refusal reasons, states, record names, exit codes), derive the set from the code: the

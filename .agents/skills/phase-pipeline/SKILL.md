@@ -10,7 +10,7 @@ scope: dev
 title: "Phase Pipeline (#phase-pipeline)"
 description: Run a complete Go phase through a master orchestrator that launches a fresh subagent for every plan review, step implementation, step review, code review, remediation, closing, and optional process retrospective.
 short_summary: "Orchestrate a full Go phase through fresh subagents for cycled plan review, per-step implementation and review, cycled code review, closing, and optional process retrospective."
-version: "1.1.0"
+version: "1.1.1"
 topics: ["go", "workflow", "plan", "pipeline", "subagents"]
 qwen_skill: phase-pipeline
 ---
@@ -256,6 +256,25 @@ Run this for every numbered step, the last step included.
 7. Launch new reviewers for the next round. A rejected finding stays open until a new reviewer
    accepts the evidence or the owner accepts it.
 
+### Pre-Stage-3 witness refresh
+
+After the last numbered step passes step review and before Stage 3 code review round 1, run
+one fresh **witness refresh** subagent when the plan cites a Direction 1 witness record:
+
+1. The subagent runs a fresh Direction 1 replay on the committed closure (the exact committed
+   file set over the phase base, per the plan's Direction 1 template) and recomputes
+   `overlay_digest` with the recorded recipe (sorted `path:sha256(file bytes)` lines with a
+   trailing newline). It records `implementation_line_count`, `proof_ratio`,
+   `plan_revision`, `plan_digest`, fresh commands/results, committed negative-control symbols
+   and behavioral tests, then updates the plan witness record and every citation (Falsification
+   Matrix, gap closure row, evidence claims) in the planning tree.
+2. The subagent commits the planning-tree update and parent pointer per
+   [commit](../commit/SKILL.md) and the submodule workflow. It changes no production code or
+   tests; a replay mismatch is reported as a finding, not repaired by editing the record.
+3. If the phase uses Direction 3 committed witnesses only, one fresh subagent verifies their
+   current selection with `make witness` instead. The Stage 3 code review then starts with
+   witness evidence that matches the committed implementation.
+
 ## Stage 3 — Cycled code review
 
 **Entry.** Every numbered implementation step is committed and has passed its step review, and
@@ -273,9 +292,11 @@ latest fresh **phase code reviewer** verdict is `✅ IMPLEMENTATION COMPLETE` wi
    It is read-only: it must not edit source or plan files. It returns its verdict, findings
    with severity/file/symbol/line/evidence, and gate evidence.
 2. Launch a fresh **phase code reviewer** subagent. Tell it to read and follow
-   [review-phase-code](../review-phase-code/SKILL.md). Give it the separate Go review report
-   as the delegated Phase 7 input; it must verify each delegated finding against the code
-   itself and record every open finding as a gap. It must:
+   [review-phase-code](../review-phase-code/SKILL.md). It must complete its own Phase 1b and
+   Phases 2–6 pass and record its findings **before** reading the separate delegated Go review
+   report; it then verifies each delegated finding against the code itself, marks each gap
+   `own` or `delegated`, and records every open finding as a gap. Give it the delegated Go
+   review report after its independent findings are written. It must:
    - Derive required outcomes independently and verify the plan's claims against real Go
      code, tests, docs, and fresh gate output.
    - Write the Post-Gap Analysis, gap table with severity and origin, and any numbered
@@ -315,8 +336,9 @@ latest fresh **phase code reviewer** verdict is `✅ IMPLEMENTATION COMPLETE` wi
      and the Outcome row. A section claimed in a report but absent from the committed plan
      blocks closing.
    - Every Direction 1 or Direction 3 witness record cited in the plan matches the committed
-     step implementation: file set, `overlay_digest`, implementation line count and proof
-     ratio, and proof results. A stale record blocks closing until a fresh replay is recorded.
+     step implementation: file set, `overlay_digest` (recorded recipe),
+     `implementation_line_count`, `proof_ratio`, `closure_steps` span, and proof results. A
+     stale record blocks closing until a fresh replay is recorded.
    - The latest phase review verdict is `✅ IMPLEMENTATION COMPLETE` and the latest Go review
      verdict is `✅ Approved`.
    - No owner decision or residual obligation remains open. If a residual or missing

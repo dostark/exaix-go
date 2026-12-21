@@ -9,7 +9,7 @@ scope: dev
 title: "Next Steps"
 description: Implement a parent phase plan one Go step at a time with evidence.
 short_summary: "Implement a parent phase plan one Go step at a time with evidence."
-version: "1.4.2"
+version: "1.4.3"
 topics: ["go", "plan", "workflow", "tdd"]
 qwen_skill: next-steps
 ---
@@ -209,8 +209,10 @@ SUCCESS CRITERION VERIFICATION GATE — mandatory, before the doc update
         trivially visible.
       - Flag NOT MET if neither applies — a blocking gap. Do not commit; surface it.
   14a. Re-read the criteria AFTER implementation and annotate each with evidence (test
-       path:line or source path:line). An unannotatable criterion means the step is not
-       done.
+       path:line or source path:line). Record in the plan step evidence the exact command,
+       exit status and observed pass/fail/skip counts for each RED, GREEN and gate run; a bare
+       "passed" or cached summary is incomplete. An unannotatable criterion means the step is
+       not done.
   14b. Check the final diff for additional changes to a reader-facing contract. Apply
        [doc](../doc/SKILL.md) to each affected contract. Record the owning documentation
        and the result observed through the reader's interface before closing the step.
@@ -430,8 +432,8 @@ Workflow chain (typical):
 ## Output format
 
 1. Step selected and why.
-1. RED evidence (failing `go test` output).
-1. GREEN evidence (passing `go test` summary).
+1. RED evidence (failing `go test` command, exit status and observed failure counts).
+1. GREEN evidence (passing `go test` command, exit status and observed pass/fail/skip counts).
 1. VERIFY evidence: call-site grep, consumer trace, record assertion, and the §2K parity
    case for a port step.
 1. REFACTOR and CI gate results, including `make check`.

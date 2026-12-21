@@ -9,7 +9,7 @@ scope: dev
 title: "Review a Go Phase Plan"
 description: Find gaps in a Go phase plan before implementation starts.
 short_summary: "Find gaps in a Go phase plan before implementation starts."
-version: "1.6.2"
+version: "1.6.3"
 topics: ["go", "workflow"]
 qwen_skill: review-phase-plan
 ---
@@ -460,6 +460,13 @@ Go adds three checks:
   locks, and the frame or response limits on the path. Name each one and how the new caller
   meets it. A matching signature is not a trace. A planned test double that skips one of
   these checks hides it: that is a CLAIM-OMISSION.
+- **Comparison sources and symmetry** — for every validation or refusal branch the plan adds
+  or relies on, name the independent source of each compared side; reject a check that
+  compares a value with itself or a copy of itself (for example a stored grant field compared
+  with the same stored field instead of current config). For each encoder/decoder or
+  client/server pair, compare bounds, defaults and refusal sets symmetrically. For every
+  timeout, dial or deadline the plan relies on, name its context or deadline source and show
+  it derives from the operation contract.
 
 Configuration claims need the same trace. For every config field or block the plan says
 reaches a component, name the schema field, the constructor or factory that passes it and
@@ -536,7 +543,11 @@ Each row names the planned test that fails when the case breaks the outcome. A r
 planned test is a 🟡 Feasibility gap when the behavior is undecided and a 🟠 Testing gap when
 only the test is missing. A category that does not apply to an outcome says why in one line.
 Every named test in the matrix resolves to an existing test or a Planned Tests entry whose
-description covers that row's adversarial case. #review-phase-code Phase 1b runs the same
+description covers that row's adversarial case. Score one cell for each required outcome ×
+applicable Phase 2E category. A cell is covered only when the row quotes the Planned Tests
+sentence that names the concrete adversarial input and the asserted outcome; a shared or
+generic test name that does not name the case, or a row whose test plans no assertion for the
+case, is an uncovered cell and an 🟠 Testing gap. #review-phase-code Phase 1b runs the same
 matrix against the code.
 
 ### Phase 2F — TS Parity Audit (port phases)
@@ -555,6 +566,16 @@ source. Verify the plan's §2K inventory independently; do not trust the plan's 
    `omit` with no Requirement Cost row and user decision; a behavior with no row at all; a
    row that cites a TS module but not a behavior; an environment or process-boundary behavior
    with no planned executable test at that boundary.
+1. **Parser/serializer redesign construct matrix.** For a `redesign` that reimplements a
+   pinned parser or serializer subset (for example a bounded `@std/yaml` frontmatter parser),
+   require a construct matrix over scalars, quoting/escapes, flow keys and separators, block
+   chomping/indentation indicators, timestamps/year range, document markers,
+   duplicate/multi-document refusal and empty collections. Each construct names the pinned
+   reference result and a planned test; each difference is an explicit divergence row with a
+   named test and a [parser_cases.json](../../../port/decisions/parser_cases.json) case before
+   `READY_FOR_IMPLEMENTATION`.
+   A parity claim without this matrix is an 🟠 Testing gap; a missing recorded divergence
+   decision is 🟡 Feasibility; do not accept a divergence recorded only during implementation.
 1. **Distinguish the categories.** A TS residual that the Go port deliberately hardens is a
    recorded `redesign`, not a parity gap. A Go-only architecture gap (wiring, type, error
    kind) is handled by the Go grounding and reachability phases, not this one.
@@ -590,6 +611,10 @@ Go-specific checks:
 - Exported identifiers have doc comments; `revive` fails a missing one.
 - A loop that can be quadratic names its input bound, or the plan records the accepted cost.
 - A cross-target file uses build tags correctly and `tools/layercheck` sees it.
+- String encoding: every string entering a schema, encoder, decoder or parser boundary rejects
+  invalid UTF-8 and names a rejection test. Do not treat `encoding/json` output or `range` over
+  a string as validation: `json.Marshal` replaces invalid bytes with U+FFFD, and ranging a
+  string yields U+FFFD for invalid input.
 
 ### Phase 4 — Standards Compliance
 
@@ -613,6 +638,9 @@ gap: it loads no Go guidance.
 
 Gate evidence must be named per step: the focused `go test ./path/...` and `make check`,
 plus each of the cross-repository gates in the [commit skill](../commit/SKILL.md) whose trigger the step meets.
+When a step gives a focused `-run` regex (or other test selector), expand every Planned Test
+name in that step against the selector; an unmatched planned test is a gap or is added to the
+selector.
 
 ### Phase 4A — Step Scope & Workload Balance
 
@@ -661,7 +689,8 @@ A behavior change with no conformance or parser case is 🟠 Testing. A publishe
 edit is 🔴 Critical. `make inventory` accepts planned evidence; `make inventory-close`
 requires verified evidence. A plan that claims closure on planned evidence is 🟡. A `keep`
 behavior in the §2K inventory needs a recorded case or a Go test; a `keep` with neither is
-🟠 Testing.
+🟠 Testing. A new bounded parser/serializer redesign needs its construct matrix and
+divergence cases (Phase 2F), not only the shared parser-version cases.
 - **Live and scenario coverage:** a scenario excluded by CI tags, or classified
   `requires_driver` or `capability_unported`, does not count as coverage. Require a runnable
   Go scenario or test, or record the owner disposition in the plan.
@@ -687,6 +716,13 @@ state, apply the checklist. Findings are 🔒 and triage above 🟡.
    context, a regular-file check and an open that cannot block after that check
    (non-blocking flags or a rooted handle); the planned test covers oversized or non-regular
    input and a stat/open swap race.
+1. Authentication and authorization identity carries explicit presence: an unset peer identity
+   must be distinguishable from a legitimate zero UID or role, and the unset case fails closed
+   with a planned test. A zero-value owner UID is not authorization.
+1. Configured roots that are independently configurable must refuse overlap at startup (for
+   example Requests versus Active/Archive). Name mount-dependent `SameFile`/device-inode
+   identity limits, crash windows between archive link and Active removal, and remove-by-name
+   same-UID replacement races as accepted residuals or add recovery.
 
 ### Phase 7 — Traceability & Configurability
 
@@ -781,7 +817,7 @@ Severity weights `w`: 🔴 5, 🔒 5, 🟡 3, 🟠 2, 🔵 1.
 |                       | 8   | Reachability       | Fraction of new production symbols with a ledger row that names a wiring step and a call site.                                                                                                                        |
 | G — Grounding         | 12  | Codebase grounding | 12, minus 4 for each unresolved `EXISTS-MISMATCH` or `NOT-FOUND-EXTEND` verdict, minus 2 for each cited path that does not resolve. The minimum is 0.                                                                  |
 |                       | 8   | Requirement cost   | Fraction of new requirements, tools and dependencies with a Requirement Cost row that includes the configuration-only alternative.                                                                                    |
-| F — Falsification     | 15  | Failure modes      | Fraction of required outcomes whose Falsification Matrix rows cover every applicable Phase 2E category, each row with a named planned test. |
+| F — Falsification     | 15  | Failure modes      | Fraction of required outcome × applicable Phase 2E category cells whose Falsification Matrix row names a planned test whose Planned Tests description states the concrete adversarial input and asserted outcome; a shared or generic test name without the case covers no cell. |
 | V — Remediation state | 12  | Open gaps          | `12 − min(12, 3 × Σ w)` over the gaps that are open.                                                                                                                                                                  |
 |                       | 8   | Resolution quality | Fraction of resolved gaps whose Resolution names the changed step, decision or test, and whose change you found in the plan text. A deferred decision counts as open. An owner item counts as resolved only when the owner answered or the item names its owning phase. |
 |                       | 5   | No new gaps        | 5, minus 2 for each gap that the last remediation edits introduced. The minimum is 0.                                                                                                                                  |
@@ -899,11 +935,13 @@ is not closed.
 For every Go plan with changed cross-package or persistent boundaries:
 
 1. **Verify author witness evidence.** Confirm Direction 1 scratch replay (`base_sha`,
-   `plan_revision`, `plan_digest`, `overlay_digest`, ancestor-only `closure_steps`, matching
-   `expected_files`/`observed_files`, `negative_control`, and `behavioral_example`) or Direction 3
-   committed `*_planwitness_test.go` (`make witness` with nonempty selection per
-   [docs/tooling.md](../../../docs/tooling.md#witness-gate)). Reject empty, stale, mixed, or
-   future-declaration evidence as a blocker.
+   `plan_revision`, `plan_digest`, `overlay_digest` computed as sorted `path:sha256(file bytes)`
+   lines with a trailing newline, `closure_steps` covering the stated ancestor or full committed
+   phase span, `implementation_line_count`, `proof_ratio` or `N/A — <reason>` when no formal
+   surface exists, matching `expected_files`/`observed_files`, `negative_control`, and
+   `behavioral_example`) or Direction 3 committed `*_planwitness_test.go` (`make witness` with
+   nonempty selection per [docs/tooling.md](../../../docs/tooling.md#witness-gate)). Reject
+   empty, stale, mixed, or future-declaration evidence as a blocker.
 2. **Require independent adjudication (Direction 2) before remediation.** Every blocking finding
    enters one triage table adjudicated by an owner or second engineer (never the remediator) using
    one of six dispositions: `accept`, `correct in place`, `defer with owner`, `reject`,
