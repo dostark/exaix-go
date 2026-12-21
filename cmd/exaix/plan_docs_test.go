@@ -680,16 +680,19 @@ func assertPlanDocAliasRules(t *testing.T, docs map[string]string) {
 func assertPlanDocEscapingRules(t *testing.T, commands string) {
 	t.Helper()
 	for _, claim := range []string{
-		"Text output and refusal messages escape a literal backslash as `\\\\`",
-		"one above U+FFFF as `\\U%08x`",
-		"`\\u%04x`",
-		"JSON output escapes each terminal character as a JSON UTF-16 escape and decodes to the original value.",
+		"Text output and refusal messages escape a literal backslash as `\\\\`, newline as `\\n`, " +
+			"carriage return as `\\r` and tab as `\\t`, a control, format, line-separator or " +
+			"paragraph-separator character at or below U+FFFF as `\\u%04x`, and one above U+FFFF as " +
+			"`\\U%08x`; other characters stay unchanged.",
+		"JSON output uses JSON escapes, including short `\\n`, `\\r` and `\\t`, writes each remaining " +
+			"terminal character as a UTF-16 `\\u%04x` escape and decodes to the original value.",
 	} {
 		planDocContains(t, planDocCommands, commands, claim)
 	}
 	planDocContains(t, "attempt isolation", docPage(t, "docs/attempt-isolation.md"),
-		"Text output escapes control and format characters, a literal backslash as `\\\\`, "+
-			"a character at or below U+FFFF as `\\u%04x`, and one above U+FFFF as `\\U%08x`.")
+		"Text output escapes a literal backslash as `\\\\`, newline as `\\n`, carriage return as `\\r` "+
+			"and tab as `\\t`, a control, format, line-separator or paragraph-separator character at or "+
+			"below U+FFFF as `\\u%04x`, and one above U+FFFF as `\\U%08x`; other characters stay unchanged.")
 }
 
 // assertPlanDocTools requires the documented tool list to be exactly the names that approval accepts.

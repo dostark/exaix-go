@@ -124,9 +124,11 @@ gives `approval_binding_missing`.
 
 Text output, the default, prints one `name: value` line for each non-empty field, in the order of
 this table. `-o json` prints the same fields as one compact JSON line. Text output and refusal
-messages escape a literal backslash as `\\`, a control, format or separator character up to
-U+FFFF as `\u%04x`, and one above U+FFFF as `\U%08x`. JSON output escapes each terminal character
-as a JSON UTF-16 escape and decodes to the original value.
+messages escape a literal backslash as `\\`, newline as `\n`, carriage return as `\r` and tab as
+`\t`, a control, format, line-separator or paragraph-separator character at or below U+FFFF as
+`\u%04x`, and one above U+FFFF as `\U%08x`; other characters stay unchanged. JSON output uses JSON
+escapes, including short `\n`, `\r` and `\t`, writes each remaining terminal character as a UTF-16
+`\u%04x` escape and decodes to the original value.
 
 | Field | Present | Value |
 | --- | --- | --- |
