@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 const (
@@ -31,7 +32,45 @@ const (
 	orderedYAMLNonCharacterFFFF = '\uFFFF'
 )
 
-var errInvalidPlanViewInput = errors.New("invalid plan view input")
+var (
+	errInvalidPlanViewInput = errors.New("invalid plan view input")
+	errPlanViewTooLarge     = errors.New("plan view exceeds document bound")
+)
+
+type orderedYAMLWriter struct {
+	buf   strings.Builder
+	limit int
+}
+
+func newOrderedYAMLWriter(limit int) *orderedYAMLWriter {
+	return &orderedYAMLWriter{limit: limit}
+}
+
+func (w *orderedYAMLWriter) writeString(text string) error {
+	if len(text) > w.limit-w.buf.Len() {
+		return errPlanViewTooLarge
+	}
+	w.buf.WriteString(text)
+	return nil
+}
+
+func (w *orderedYAMLWriter) writeByte(c byte) error {
+	if w.buf.Len() >= w.limit {
+		return errPlanViewTooLarge
+	}
+	w.buf.WriteByte(c)
+	return nil
+}
+
+func (w *orderedYAMLWriter) writeSpaces(count int) error {
+	if count > w.limit-w.buf.Len() {
+		return errPlanViewTooLarge
+	}
+	for range count {
+		w.buf.WriteByte(' ')
+	}
+	return nil
+}
 
 // RenderApprovedPlanView renders an approved plan view with ordered frontmatter and exact body bytes.
 func RenderApprovedPlanView(markdown []byte, approvedBy string, approvedAt time.Time) ([]byte, error) {
@@ -43,14 +82,20 @@ func RenderApprovedPlanView(markdown []byte, approvedBy string, approvedAt time.
 		return nil, err
 	}
 	fields := approvedPlanFields(doc.Fields, approvedBy, approvedAt.UTC().Format(planSecondsLayout))
-	var out strings.Builder
-	out.WriteString(orderedYAMLEnvelopeStart)
-	if writeErr := writeOrderedYAMLMap(&out, fields, 0, false); writeErr != nil {
-		return nil, writeErr
+	out := newOrderedYAMLWriter(schemas.MaxDocumentBytes)
+	if err := out.writeString(orderedYAMLEnvelopeStart); err != nil {
+		return nil, err
 	}
-	out.WriteString("---\n\n")
-	out.WriteString(body)
-	return []byte(out.String()), nil
+	if err := writeOrderedYAMLMap(out, fields, 0, false); err != nil {
+		return nil, err
+	}
+	if err := out.writeString("---\n\n"); err != nil {
+		return nil, err
+	}
+	if err := out.writeString(body); err != nil {
+		return nil, err
+	}
+	return []byte(out.buf.String()), nil
 }
 
 func approvedPlanFields(
@@ -91,11 +136,13 @@ func approvedPlanFields(
 }
 
 func writeOrderedYAMLMap(
-	out *strings.Builder, fields []PlanFrontmatterOrderedField, indent int, firstInline bool,
+	out *orderedYAMLWriter, fields []PlanFrontmatterOrderedField, indent int, firstInline bool,
 ) error {
 	for index, field := range fields {
 		if index > 0 || !firstInline {
-			writeOrderedYAMLSpaces(out, indent)
+			if err := out.writeSpaces(indent); err != nil {
+				return err
+			}
 		}
 		if err := writeOrderedYAMLMapEntry(out, field, indent); err != nil {
 			return err
@@ -104,44 +151,71 @@ func writeOrderedYAMLMap(
 	return nil
 }
 
-func writeOrderedYAMLMapEntry(out *strings.Builder, field PlanFrontmatterOrderedField, indent int) error {
-	out.WriteString(orderedYAMLKeyText(field.Key, indent))
-	out.WriteByte(':')
-	value := field.Value
+func writeOrderedYAMLMapEntry(out *orderedYAMLWriter, field PlanFrontmatterOrderedField, indent int) error {
+	if err := out.writeString(orderedYAMLKeyText(field.Key, indent)); err != nil {
+		return err
+	}
+	if err := out.writeByte(':'); err != nil {
+		return err
+	}
+	return writeOrderedYAMLMapValue(out, field.Value, indent)
+}
+
+func writeOrderedYAMLMapValue(out *orderedYAMLWriter, value PlanFrontmatterOrderedValue, indent int) error {
 	switch {
 	case value.Kind == orderedYAMLKindMap && len(value.Fields) > 0:
-		out.WriteByte('\n')
+		if err := out.writeByte('\n'); err != nil {
+			return err
+		}
 		return writeOrderedYAMLMap(out, value.Fields, indent+orderedYAMLBaseIndent, false)
 	case value.Kind == orderedYAMLKindSequence && len(value.Items) > 0:
-		out.WriteByte('\n')
+		if err := out.writeByte('\n'); err != nil {
+			return err
+		}
 		return writeOrderedYAMLSequence(out, value.Items, indent+orderedYAMLBaseIndent, false)
 	case value.Kind == orderedYAMLKindString && orderedYAMLStringIsBlock(value.Scalar):
-		header, lines := orderedYAMLBlockHeaderAndLines(value.Scalar)
-		out.WriteByte(' ')
-		out.WriteString(header)
-		out.WriteByte('\n')
-		writeOrderedYAMLBlockContent(out, lines, indent+orderedYAMLBaseIndent)
-		return nil
+		return writeOrderedYAMLMapBlock(out, value.Scalar, indent)
 	default:
 		text, err := orderedYAMLInlineScalar(value)
 		if err != nil {
 			return err
 		}
-		out.WriteByte(' ')
-		out.WriteString(text)
-		out.WriteByte('\n')
-		return nil
+		if err := out.writeByte(' '); err != nil {
+			return err
+		}
+		if err := out.writeString(text); err != nil {
+			return err
+		}
+		return out.writeByte('\n')
 	}
 }
 
+func writeOrderedYAMLMapBlock(out *orderedYAMLWriter, value string, indent int) error {
+	header, lines := orderedYAMLBlockHeaderAndLines(value)
+	if err := out.writeByte(' '); err != nil {
+		return err
+	}
+	if err := out.writeString(header); err != nil {
+		return err
+	}
+	if err := out.writeByte('\n'); err != nil {
+		return err
+	}
+	return writeOrderedYAMLBlockContent(out, lines, indent+orderedYAMLBaseIndent)
+}
+
 func writeOrderedYAMLSequence(
-	out *strings.Builder, items []PlanFrontmatterOrderedValue, indent int, firstInline bool,
+	out *orderedYAMLWriter, items []PlanFrontmatterOrderedValue, indent int, firstInline bool,
 ) error {
 	for index, item := range items {
 		if index > 0 || !firstInline {
-			writeOrderedYAMLSpaces(out, indent)
+			if err := out.writeSpaces(indent); err != nil {
+				return err
+			}
 		}
-		out.WriteString("- ")
+		if err := out.writeString("- "); err != nil {
+			return err
+		}
 		if err := writeOrderedYAMLSequenceItem(out, item, indent); err != nil {
 			return err
 		}
@@ -149,7 +223,7 @@ func writeOrderedYAMLSequence(
 	return nil
 }
 
-func writeOrderedYAMLSequenceItem(out *strings.Builder, item PlanFrontmatterOrderedValue, indent int) error {
+func writeOrderedYAMLSequenceItem(out *orderedYAMLWriter, item PlanFrontmatterOrderedValue, indent int) error {
 	switch {
 	case item.Kind == orderedYAMLKindMap && len(item.Fields) > 0:
 		return writeOrderedYAMLMap(out, item.Fields, indent+orderedYAMLBaseIndent, true)
@@ -157,37 +231,44 @@ func writeOrderedYAMLSequenceItem(out *strings.Builder, item PlanFrontmatterOrde
 		return writeOrderedYAMLSequence(out, item.Items, indent+orderedYAMLBaseIndent, true)
 	case item.Kind == orderedYAMLKindString && orderedYAMLStringIsBlock(item.Scalar):
 		header, lines := orderedYAMLBlockHeaderAndLines(item.Scalar)
-		out.WriteString(header)
-		out.WriteByte('\n')
-		writeOrderedYAMLBlockContent(out, lines, indent+orderedYAMLBaseIndent)
-		return nil
+		if err := out.writeString(header); err != nil {
+			return err
+		}
+		if err := out.writeByte('\n'); err != nil {
+			return err
+		}
+		return writeOrderedYAMLBlockContent(out, lines, indent+orderedYAMLBaseIndent)
 	default:
 		text, err := orderedYAMLInlineScalar(item)
 		if err != nil {
 			return err
 		}
-		out.WriteString(text)
-		out.WriteByte('\n')
-		return nil
+		if err := out.writeString(text); err != nil {
+			return err
+		}
+		return out.writeByte('\n')
 	}
 }
 
-func writeOrderedYAMLBlockContent(out *strings.Builder, lines []string, indent int) {
+func writeOrderedYAMLBlockContent(out *orderedYAMLWriter, lines []string, indent int) error {
 	for _, line := range lines {
 		if line == "" {
-			out.WriteByte('\n')
+			if err := out.writeByte('\n'); err != nil {
+				return err
+			}
 			continue
 		}
-		writeOrderedYAMLSpaces(out, indent)
-		out.WriteString(line)
-		out.WriteByte('\n')
+		if err := out.writeSpaces(indent); err != nil {
+			return err
+		}
+		if err := out.writeString(line); err != nil {
+			return err
+		}
+		if err := out.writeByte('\n'); err != nil {
+			return err
+		}
 	}
-}
-
-func writeOrderedYAMLSpaces(out *strings.Builder, count int) {
-	for range count {
-		out.WriteByte(' ')
-	}
+	return nil
 }
 
 func orderedYAMLNeedsEscape(r rune) bool {

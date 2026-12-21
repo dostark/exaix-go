@@ -10,6 +10,15 @@ import (
 	"unicode/utf8"
 )
 
+const (
+	// Ordered integer digit bounds for plain scalar parsing.
+	orderedYAMLIntMaxDigits  = 1024
+	orderedYAMLIntBaseBinary = 2
+	orderedYAMLIntBaseOctal  = 8
+	orderedYAMLIntBaseDec    = 10
+	orderedYAMLIntBaseHex    = 16
+)
+
 var (
 	orderedYAMLFloatPattern = regexp.MustCompile(
 		`^(?:[+-]?[0-9][0-9_]*(?:\.[0-9_]*)?|\.[0-9_]+)(?:[eE][+-]?[0-9]+)?$`)
@@ -179,78 +188,94 @@ func orderedScalarValue(kind, scalar string) PlanFrontmatterOrderedValue {
 	return PlanFrontmatterOrderedValue{Kind: kind, Scalar: scalar}
 }
 
-func coerceOrderedPlainScalar(text string) PlanFrontmatterOrderedValue {
+func coerceOrderedPlainScalar(text string) (PlanFrontmatterOrderedValue, error) {
 	switch text {
 	case orderedYAMLNullValue, "Null", "NULL", "~":
-		return orderedNullValue()
+		return orderedNullValue(), nil
 	case orderedYAMLTrueValue, "True", "TRUE":
-		return orderedScalarValue(orderedYAMLKindBool, orderedYAMLTrueValue)
+		return orderedScalarValue(orderedYAMLKindBool, orderedYAMLTrueValue), nil
 	case orderedYAMLFalseValue, "False", "FALSE":
-		return orderedScalarValue(orderedYAMLKindBool, orderedYAMLFalseValue)
+		return orderedScalarValue(orderedYAMLKindBool, orderedYAMLFalseValue), nil
 	}
-	if canonical, ok := parseOrderedInt(text); ok {
-		return orderedScalarValue(orderedYAMLKindInt, canonical)
+	canonical, ok, err := parseOrderedInt(text)
+	if err != nil {
+		return PlanFrontmatterOrderedValue{}, err
+	}
+	if ok {
+		return orderedScalarValue(orderedYAMLKindInt, canonical), nil
 	}
 	if canonical, ok := parseOrderedFloat(text); ok {
-		return orderedScalarValue(orderedYAMLKindFloat, canonical)
+		return orderedScalarValue(orderedYAMLKindFloat, canonical), nil
 	}
 	if canonical, ok := parseOrderedTimestamp(text); ok {
-		return orderedScalarValue(orderedYAMLKindTimestamp, canonical)
+		return orderedScalarValue(orderedYAMLKindTimestamp, canonical), nil
 	}
-	return orderedScalarValue(orderedYAMLKindString, text)
+	return orderedScalarValue(orderedYAMLKindString, text), nil
 }
 
-func parseOrderedInt(raw string) (string, bool) {
-	sign := 1
-	body := raw
-	if body != "" && (body[0] == '+' || body[0] == '-') {
-		if body[0] == '-' {
-			sign = -1
-		}
-		body = body[1:]
+func parseOrderedInt(raw string) (canonical string, ok bool, err error) {
+	sign, body, valid := splitOrderedIntSign(raw)
+	if !valid {
+		return "", false, nil
 	}
-	if body == "" {
-		return "", false
+	if body == "0" {
+		return "0", true, nil
 	}
-	var base int
-	var digits string
-	switch {
-	case strings.HasPrefix(body, "0x"):
-		base = 16
-		digits = body[2:]
-	case strings.HasPrefix(body, "0b"):
-		base = 2
-		digits = body[2:]
-	case body == "0":
-		return "0", true
-	case body[0] == '0':
-		base = 8
-		digits = body[1:]
-	case body[0] >= '1' && body[0] <= '9':
-		base = 10
-		digits = body
-	default:
-		return "", false
+	base, digits, valid := orderedIntBase(body)
+	if !valid {
+		return "", false, nil
 	}
-	cleaned, ok := cleanOrderedDigits(digits, base)
-	if !ok {
-		return "", false
+	cleaned, valid, err := cleanOrderedDigits(digits, base)
+	if err != nil || !valid {
+		return "", false, err
 	}
 	value := new(big.Int)
-	if _, ok := value.SetString(cleaned, base); !ok {
-		return "", false
+	if _, parsed := value.SetString(cleaned, base); !parsed {
+		return "", false, nil
 	}
 	if sign < 0 {
 		value.Neg(value)
 	}
-	return value.String(), true
+	return value.String(), true, nil
 }
 
-func cleanOrderedDigits(digits string, base int) (string, bool) {
+func splitOrderedIntSign(raw string) (sign int, body string, ok bool) {
+	if raw == "" {
+		return 0, "", false
+	}
+	if raw[0] != '+' && raw[0] != '-' {
+		return 1, raw, true
+	}
+	if len(raw) == 1 {
+		return 0, "", false
+	}
+	if raw[0] == '-' {
+		return -1, raw[1:], true
+	}
+	return 1, raw[1:], true
+}
+
+func orderedIntBase(body string) (base int, digits string, ok bool) {
+	switch {
+	case strings.HasPrefix(body, "0x"):
+		return orderedYAMLIntBaseHex, body[2:], true
+	case strings.HasPrefix(body, "0b"):
+		return orderedYAMLIntBaseBinary, body[2:], true
+	case body[0] == '0':
+		return orderedYAMLIntBaseOctal, body[1:], true
+	case body[0] >= '1' && body[0] <= '9':
+		return orderedYAMLIntBaseDec, body, true
+	default:
+		return 0, "", false
+	}
+}
+
+func cleanOrderedDigits(digits string, base int) (cleaned string, ok bool, err error) {
 	if digits == "" {
-		return "", false
+		return "", false, nil
 	}
 	var out strings.Builder
+	digitCount := 0
 	for index := range len(digits) {
 		c := digits[index]
 		if c == '_' {
@@ -258,14 +283,18 @@ func cleanOrderedDigits(digits string, base int) (string, bool) {
 		}
 		value := orderedDigitValue(c)
 		if value < 0 || value >= base {
-			return "", false
+			return "", false, nil
+		}
+		digitCount++
+		if digitCount > orderedYAMLIntMaxDigits {
+			return "", false, errMalformedPlanFrontmatter
 		}
 		out.WriteByte(c)
 	}
 	if out.Len() == 0 {
-		return "", false
+		return "", false, nil
 	}
-	return out.String(), true
+	return out.String(), true, nil
 }
 
 func orderedDigitValue(c byte) int {
@@ -831,5 +860,5 @@ func (f *orderedYAMLFlow) parsePlainValue() (PlanFrontmatterOrderedValue, error)
 	if strings.ContainsAny(token, "[]{}") {
 		return PlanFrontmatterOrderedValue{}, errMalformedPlanFrontmatter
 	}
-	return coerceOrderedPlainScalar(token), nil
+	return coerceOrderedPlainScalar(token)
 }

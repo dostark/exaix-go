@@ -175,7 +175,7 @@ func isInvalidOrderedRootStart(text string) bool {
 func (p *orderedYAMLParser) parseTopLevelFlow(first orderedYAMLLine) (PlanFrontmatterOrdered, error) {
 	p.pos++
 	value, err := p.parseFlowText(first.text, 0)
-	if err != nil || value.Kind != orderedYAMLKindMap || p.hasRemainingLine() {
+	if err != nil || value.Kind != orderedYAMLKindMap || len(value.Fields) == 0 || p.hasRemainingLine() {
 		return PlanFrontmatterOrdered{}, errMalformedPlanFrontmatter
 	}
 	return PlanFrontmatterOrdered{Fields: value.Fields}, nil
@@ -680,5 +680,5 @@ func (p *orderedYAMLParser) parseValueText(text string, baseIndent, depth int) (
 	if err := validateOrderedPlainToken(text); err != nil {
 		return PlanFrontmatterOrderedValue{}, err
 	}
-	return coerceOrderedPlainScalar(text), nil
+	return coerceOrderedPlainScalar(text)
 }

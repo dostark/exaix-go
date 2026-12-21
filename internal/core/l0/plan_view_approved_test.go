@@ -330,6 +330,7 @@ func testOrderedCommentsAndBody(t *testing.T) {
 func TestParsePlanFrontmatterOrderedRejectsUnsupportedYAML(t *testing.T) {
 	t.Parallel()
 	oversized := "---\na: " + strings.Repeat("x", schemas.MaxDocumentBytes) + "\n---\n"
+	oversizedInteger := "---\na: " + strings.Repeat("9", 1025) + "\n---\n"
 	limits := schemas.DefaultLimits()
 	nesting := "---\na: " + strings.Repeat("[", limits.MaxNestingDepth+1) + "0" +
 		strings.Repeat("]", limits.MaxNestingDepth+1) + "\n---\n"
@@ -338,6 +339,9 @@ func TestParsePlanFrontmatterOrderedRejectsUnsupportedYAML(t *testing.T) {
 		name     string
 		markdown string
 	}{
+		{"empty top-level flow map", "---\n{}\n---\n"},
+		{"empty top-level flow map with spaces", "---\n{ }\n---\n"},
+		{"oversized integer token", oversizedInteger},
 		{"duplicate top-level key", "---\na: 1\na: 2\n---\n"},
 		{"duplicate nested key", "---\nnested:\n  a: 1\n  a: 2\n---\n"},
 		{"duplicate flow key", "---\nflow: {a: 1, a: 2}\n---\n"},
@@ -1247,6 +1251,194 @@ func TestFixPlanFrontmatterDocumentEndLineIsRefused(t *testing.T) {
 		}
 		doc, _ := parseOrderedTestDoc(t, got)
 		assertScalarField(t, doc, "... a", "int", "1")
+	})
+}
+
+func TestParsePlanFrontmatterOrderedLargeIntegerBound(t *testing.T) {
+	t.Parallel()
+	atBound := strings.Repeat("9", orderedYAMLIntMaxDigits)
+	overBound := atBound + "9"
+	t.Run("at bound accepted", func(t *testing.T) {
+		t.Parallel()
+		doc, body := parseOrderedTestDoc(t, "---\na: "+atBound+"\n---\n")
+		assertScalarField(t, doc, "a", "int", atBound)
+		if body != "" {
+			t.Errorf("body = %q, want empty", body)
+		}
+	})
+	t.Run("over bound refused", func(t *testing.T) {
+		t.Parallel()
+		doc, body, err := ParsePlanFrontmatterOrdered([]byte("---\na: " + overBound + "\n---\n"))
+		if err == nil {
+			t.Fatalf("ParsePlanFrontmatterOrdered accepted %d digits", len(overBound))
+		}
+		if len(doc.Fields) != 0 || body != "" {
+			t.Errorf("refusal returned partial result: fields=%d body=%q", len(doc.Fields), body)
+		}
+	})
+}
+
+func TestParsePlanFrontmatterOrderedRecordedDivergences(t *testing.T) {
+	t.Parallel()
+	t.Run("refused bounded grammar forms", func(t *testing.T) {
+		t.Parallel()
+		for _, yamlText := range []string{
+			"key:\n- item\n",
+			"a: {p:1}\n",
+			"a: {p:[1]}\n",
+			"a: {p:{a: 1}}\n",
+			"a: \"\\q\"\n",
+			"a: \"\\x4\"\n",
+			"a: \"\\uD800\"\n",
+			"a: \"\\U00110000\"\n",
+			"a: \"\\U0000004\"\n",
+		} {
+			assertOrderedRefused(t, yamlText)
+		}
+	})
+	t.Run("recorded scalar reads", func(t *testing.T) {
+		t.Parallel()
+		cases := []struct {
+			name string
+			yaml string
+			key  string
+			want PlanFrontmatterOrderedValue
+		}{
+			{"year above range", "a: 10000-01-02\n", "a", scalarValue("string", "10000-01-02")},
+			{"year below range", "a: -0001-01-02\n", "a", scalarValue("string", "-0001-01-02")},
+			{"year max timestamp", "a: 9999-12-31\n", "a", scalarValue("timestamp", "9999-12-31T00:00:00.000Z")},
+			{"invalid date no rollover", "a: 2026-02-30\n", "a", scalarValue("string", "2026-02-30")},
+			{"leading comma", "a: ,x\n", "a", scalarValue("string", ",x")},
+			{"leading bracket", "a: ]x\n", "a", scalarValue("string", "]x")},
+			{"leading brace", "a: }x\n", "a", scalarValue("string", "}x")},
+			{"bare dash", "a: -\n", "a", scalarValue("string", "-")},
+			{"punctuation sequence item", "a: [- a]\n", "a", seqValue(scalarValue("string", "- a"))},
+			{"tab after colon", "b: x:\ty\n", "b", scalarValue("string", "x:\ty")},
+			{"plain question", "a: ?\n", "a", scalarValue("string", "?")},
+			{"tilde key", "~: 1\n", "~", scalarValue("int", "1")},
+			{"true key", "TRUE: 1\n", "TRUE", scalarValue("int", "1")},
+			{"leading zero trailing dot", "a: 09.\n", "a", scalarValue("float", "9")},
+			{"leading zero exponent", "a: 02E2\n", "a", scalarValue("float", "200")},
+			{"trailing underscore int", "a: 1_\n", "a", scalarValue("int", "1")},
+			{"first line doc end prefix", "--- x: 1\n", "--- x", scalarValue("int", "1")},
+			{"colon token keeps hash", "a: b:# c\n", "a", scalarValue("string", "b:# c")},
+			{"comma token keeps hash", "a: b,# c\n", "a", scalarValue("string", "b,# c")},
+			{"flow comma keeps hash", "a: [x,#y]\n", "a", seqValue(
+				scalarValue("string", "x"), scalarValue("string", "#y"),
+			)},
+			{"flow colon keeps hash", "a: [x:#y]\n", "a", seqValue(scalarValue("string", "x:#y"))},
+			{"spaced comment stripped", "a: b # c\n", "a", scalarValue("string", "b")},
+		}
+		for _, test := range cases {
+			t.Run(test.name, func(t *testing.T) {
+				t.Parallel()
+				doc, _ := parseOrderedTestDoc(t, "---\n"+test.yaml+"---\n")
+				assertOrderedValue(t, test.key, findOrderedField(t, doc.Fields, test.key), test.want)
+			})
+		}
+	})
+	t.Run("recorded block scalar blank and tab lines", func(t *testing.T) {
+		t.Parallel()
+		cases := []struct {
+			name string
+			yaml string
+			want string
+		}{
+			{"same line over indented blank", "a: |\n    \n  x\n", "  \nx\n"},
+			{"same line blank before indented", "a: |\n  \n   x\n", "\nx\n"},
+			{"own line over indented blank", "a:\n  |\n    \n  x\n", "  \nx\n"},
+			{"own line blank before indented", "a:\n  |\n  \n   x\n", "\nx\n"},
+			{"same line indented tab", "a: |\n  \t\n", "\t\n"},
+			{"same line bare tab", "a: |-\n\t\n", ""},
+			{"own line indented tab", "a:\n  |\n  \t\n", "\t\n"},
+			{"own line bare tab", "a:\n  |\n\t\n", ""},
+		}
+		for _, test := range cases {
+			t.Run(test.name, func(t *testing.T) {
+				t.Parallel()
+				doc, _ := parseOrderedTestDoc(t, "---\n"+test.yaml+"---\n")
+				assertScalarField(t, doc, "a", "string", test.want)
+			})
+		}
+	})
+	t.Run("recorded escape forms", func(t *testing.T) {
+		t.Parallel()
+		cases := []struct {
+			name string
+			yaml string
+			want string
+		}{
+			{"control escapes", "a: \"\\0\\a\\b\\t\\n\\v\\f\\r\\e\"\n", "\x00\a\b\t\n\v\f\r\x1b"},
+			{"special escapes", "a: \"\\ \\\"\\/\\\\\\N\\_\\L\\P\"\n", " \"/\\\u0085\u00a0\u2028\u2029"},
+			{"hex escapes", "a: \"\\x41\\u0042\\U00000043\"\n", "ABC"},
+			{"supplemental escape", "a: \"\\U0001F600\"\n", "😀"},
+		}
+		for _, test := range cases {
+			t.Run(test.name, func(t *testing.T) {
+				t.Parallel()
+				doc, _ := parseOrderedTestDoc(t, "---\n"+test.yaml+"---\n")
+				assertScalarField(t, doc, "a", "string", test.want)
+			})
+		}
+	})
+	t.Run("raw noncharacters accepted and escaped on render", func(t *testing.T) {
+		t.Parallel()
+		markdown := "---\nstatus: review\nraw: \ufffe\uffff\nkey\ufffe: value\n---\nBODY"
+		doc, body := parseOrderedTestDoc(t, markdown)
+		assertScalarField(t, doc, "raw", "string", "\ufffe\uffff")
+		assertScalarField(t, doc, "key\ufffe", "string", "value")
+		if body != "BODY" {
+			t.Errorf("body = %q, want %q", body, "BODY")
+		}
+		rendered, err := RenderApprovedPlanView([]byte(markdown), approvedTestSubject, approvedTestTime())
+		if err != nil {
+			t.Fatalf("RenderApprovedPlanView returned error: %v", err)
+		}
+		if !strings.Contains(string(rendered), `raw: "\ufffe\uffff"`) ||
+			!strings.Contains(string(rendered), `"key\ufffe": value`) {
+			t.Errorf("rendered view does not escape noncharacters:\n%q", rendered)
+		}
+		reparsed, _ := parseOrderedTestDoc(t, string(rendered))
+		assertScalarField(t, reparsed, "raw", "string", "\ufffe\uffff")
+		assertScalarField(t, reparsed, "key\ufffe", "string", "value")
+	})
+}
+
+func TestRenderApprovedPlanViewBoundsOutput(t *testing.T) {
+	t.Parallel()
+	prefix := "---\nstatus: review\n---\n"
+	renderedPrefix, err := RenderApprovedPlanView([]byte(prefix), approvedTestSubject, approvedTestTime())
+	if err != nil {
+		t.Fatalf("RenderApprovedPlanView returned error: %v", err)
+	}
+	atLimitBody := strings.Repeat("x", schemas.MaxDocumentBytes-len(renderedPrefix))
+	t.Run("at limit accepted", func(t *testing.T) {
+		t.Parallel()
+		source := prefix + atLimitBody
+		if len(source) > schemas.MaxDocumentBytes {
+			t.Fatalf("source length %d exceeds the parser bound", len(source))
+		}
+		got, renderErr := RenderApprovedPlanView([]byte(source), approvedTestSubject, approvedTestTime())
+		if renderErr != nil {
+			t.Fatalf("RenderApprovedPlanView returned error: %v", renderErr)
+		}
+		if len(got) != schemas.MaxDocumentBytes {
+			t.Errorf("rendered length = %d, want %d", len(got), schemas.MaxDocumentBytes)
+		}
+	})
+	t.Run("over limit refused without output", func(t *testing.T) {
+		t.Parallel()
+		source := prefix + atLimitBody + "x"
+		if len(source) > schemas.MaxDocumentBytes {
+			t.Fatalf("source length %d exceeds the parser bound", len(source))
+		}
+		got, renderErr := RenderApprovedPlanView([]byte(source), approvedTestSubject, approvedTestTime())
+		if renderErr == nil || got != nil {
+			t.Errorf("RenderApprovedPlanView accepted oversized output: len=%d err=%v", len(got), renderErr)
+		}
+		if renderErr != nil && len(renderErr.Error()) > 120 {
+			t.Errorf("render error is not bounded: %d bytes", len(renderErr.Error()))
+		}
 	})
 }
 
