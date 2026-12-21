@@ -9,6 +9,7 @@ import (
 	"net"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -477,5 +478,100 @@ func assertClarifyFrameBounds(
 	if controlRequestLimit(req) != daemon.MaxClarifyFrameBytes ||
 		controlResponseLimit(req) != daemon.MaxClarifyResponseBytes {
 		t.Fatal("request.clarify frame limits not applied")
+	}
+}
+
+const (
+	planPeerRunID    = "11111111-2222-4333-8444-555555555555"
+	planPeerShow     = `{"v":1,"op":"plan.show","run_id":"` + planPeerRunID + `"}`
+	planPeerAccepted = "peer_verified"
+)
+
+// planPeerStub answers a plan request only when the endpoint set the peer from the socket credentials.
+type planPeerStub struct {
+	portalControlStub
+	mu       sync.Mutex
+	received []daemon.ControlRequest
+}
+
+func (h *planPeerStub) HandleControl(ctx context.Context, req daemon.ControlRequest) daemon.ControlResponse {
+	if !daemon.IsPlanControlOp(req.Op) {
+		return h.portalControlStub.HandleControl(ctx, req)
+	}
+	h.mu.Lock()
+	h.received = append(h.received, req)
+	h.mu.Unlock()
+	resp := daemon.ControlResponse{Version: daemon.ControlProtocolVersion}
+	if req.Peer.UID == h.uid && req.RunID == planPeerRunID {
+		resp.OK, resp.Reason = true, planPeerAccepted
+	}
+	return resp
+}
+
+func (h *planPeerStub) planRequests() []daemon.ControlRequest {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]daemon.ControlRequest(nil), h.received...)
+}
+
+func TestPlanControlPeerComesFromSocketCredentials(t *testing.T) {
+	uid, ok := EffectiveUID()
+	if !ok {
+		t.Fatal("cannot read peer UID")
+	}
+	t.Run("owner frame carries the credential UID", func(t *testing.T) {
+		stub := &planPeerStub{uid: uid}
+		resp := exchangePortalControlLine(t, serveControlTest(t, stub, false), planPeerShow)
+		if !resp.OK || resp.Reason != planPeerAccepted {
+			t.Fatalf("got %+v, want the owner peer to reach the handler", resp)
+		}
+		if got := stub.planRequests(); len(got) != 1 || got[0].Peer.UID != uid {
+			t.Fatalf("handler received %+v, want one request with peer %d", got, uid)
+		}
+	})
+	refused := []struct {
+		name, line, reason string
+		foreign            bool
+	}{
+		{
+			"a peer member in the frame", strings.TrimSuffix(planPeerShow, "}") + `,"peer":{"UID":0}}`,
+			daemon.ControlReasonBadRequest, false,
+		},
+		{
+			"a frame over the plan limit", planPeerShow + strings.Repeat(" ", daemon.MaxPlanControlRequestBytes),
+			daemon.ControlReasonBadRequest, false,
+		},
+		{"another peer", planPeerShow, daemon.ControlReasonUnauthorized, true},
+	}
+	for _, tc := range refused {
+		t.Run(tc.name+" never reaches a plan handler", func(t *testing.T) {
+			stub := &planPeerStub{uid: uid}
+			resp := exchangePortalControlLine(t, serveControlTest(t, stub, tc.foreign), tc.line)
+			if resp.OK || resp.Reason != tc.reason || len(stub.planRequests()) != 0 {
+				t.Fatalf("got %+v with %d plan requests, want %s", resp, len(stub.planRequests()), tc.reason)
+			}
+		})
+	}
+}
+
+func TestReadPeerUIDFailsClosedWithoutCredentials(t *testing.T) {
+	address := &net.UnixAddr{Name: filepath.Join(t.TempDir(), "s"), Net: unixNetwork}
+	listener, err := net.ListenUnix(unixNetwork, address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	raw, err := net.DialUnix(unixNetwork, nil, address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := readPeerUID(raw); !ok {
+		t.Fatal("open connection gave no credentials")
+	}
+	if err = raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if uid, ok := readPeerUID(raw); ok {
+		t.Fatalf("closed connection gave uid %d, want no credentials", uid)
 	}
 }

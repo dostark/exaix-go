@@ -36,8 +36,16 @@ const (
 	ControlOpAttemptRun        = "attempt.run"
 	ControlOpRequestSubmit     = "request.submit"
 	ControlOpRequestClarify    = "request.clarify"
+	ControlOpPlanShow          = "plan.show"
+	ControlOpPlanApprove       = "plan.approve"
 
 	PortalControlDeadline = 10 * time.Second
+	// PlanControlDeadline bounds one plan.show or plan.approve exchange.
+	PlanControlDeadline = 10 * time.Second
+	// MaxPlanControlRequestBytes bounds one plan request line, including its newline.
+	MaxPlanControlRequestBytes = 1024
+	// MaxPlanControlResponseBytes bounds one plan response line, including its newline.
+	MaxPlanControlResponseBytes = 4096
 
 	ControlReasonUnauthorized       = "unauthorized"
 	ControlReasonBadRequest         = "bad_request"
@@ -180,6 +188,8 @@ type controlFields struct {
 	TraceID     jsontext.Value `json:"trace_id"`
 	RequestID   jsontext.Value `json:"request_id"`
 	Answers     jsontext.Value `json:"answers"`
+	RunID       jsontext.Value `json:"run_id"`
+	PlanDigest  jsontext.Value `json:"plan_digest"`
 }
 
 // DecodeControlRequest decodes one control object using the fields allowed for its operation.
@@ -193,7 +203,7 @@ func DecodeControlRequest(line []byte) (ControlRequest, bool) {
 		len(fields.RequestName)+len(fields.Request)+len(fields.FileSHA256)+len(fields.TraceID) != 0 {
 		return ControlRequest{}, false
 	}
-	if fields.Op != ControlOpRequestClarify && len(fields.RequestID)+len(fields.Answers) != 0 {
+	if !allowsExchangeMembers(fields) || IsPlanControlOp(fields.Op) && len(line) > MaxPlanControlRequestBytes {
 		return ControlRequest{}, false
 	}
 	if fields.Op == ControlOpAttemptRun {
@@ -203,6 +213,18 @@ func DecodeControlRequest(line []byte) (ControlRequest, bool) {
 		return ControlRequest{}, false
 	}
 	return decodeControlRequestFields(fields)
+}
+
+// allowsExchangeMembers refuses the clarify and plan members on an operation that does not take them.
+func allowsExchangeMembers(fields controlFields) bool {
+	clarify := fields.Op == ControlOpRequestClarify
+	if !clarify && len(fields.Answers) != 0 {
+		return false
+	}
+	if !clarify && fields.Op != ControlOpPlanApprove && len(fields.RequestID) != 0 {
+		return false
+	}
+	return IsPlanControlOp(fields.Op) || len(fields.RunID)+len(fields.PlanDigest) == 0
 }
 
 func decodeControlRequestFields(fields controlFields) (ControlRequest, bool) {
@@ -221,6 +243,10 @@ func decodeControlRequestFields(fields controlFields) (ControlRequest, bool) {
 		return decodeRequestSubmit(fields)
 	case ControlOpRequestClarify:
 		return decodeRequestClarify(fields)
+	case ControlOpPlanShow:
+		return decodePlanShow(fields)
+	case ControlOpPlanApprove:
+		return decodePlanApprove(fields)
 	default:
 		return ControlRequest{}, false
 	}
@@ -278,6 +304,49 @@ func decodeRequestClarify(fields controlFields) (ControlRequest, bool) {
 	}
 	return req, true
 }
+
+// decodePlanShow accepts only the version, the operation and one run ID.
+func decodePlanShow(fields controlFields) (ControlRequest, bool) {
+	if len(fields.InstanceID)+len(fields.Portal)+len(fields.GrantID)+len(fields.Path)+len(fields.TTLSeconds)+
+		len(fields.PlanDigest)+len(fields.RequestID) != 0 {
+		return ControlRequest{}, false
+	}
+	runID, ok := decodePlanRunID(fields.RunID)
+	return ControlRequest{Version: fields.Version, Op: fields.Op, RunID: runID}, ok
+}
+
+// decodePlanApprove accepts only the version, the operation, one run ID, one plan digest and one request ID.
+func decodePlanApprove(fields controlFields) (ControlRequest, bool) {
+	if len(fields.InstanceID)+len(fields.Portal)+len(fields.GrantID)+len(fields.Path)+len(fields.TTLSeconds) != 0 {
+		return ControlRequest{}, false
+	}
+	runID, runOK := decodePlanRunID(fields.RunID)
+	var rawDigest, rawRequest string
+	if len(fields.PlanDigest) == 0 || jsonv2.Unmarshal(fields.PlanDigest, &rawDigest) != nil ||
+		len(fields.RequestID) == 0 || jsonv2.Unmarshal(fields.RequestID, &rawRequest) != nil {
+		return ControlRequest{}, false
+	}
+	digest, digestErr := leaf.ParseDigest(rawDigest)
+	requestID, requestErr := leaf.ParseRequestID(rawRequest)
+	if !runOK || digestErr != nil || requestErr != nil {
+		return ControlRequest{}, false
+	}
+	return ControlRequest{
+		Version: fields.Version, Op: fields.Op, RunID: runID, PlanDigest: digest, RequestID: string(requestID),
+	}, true
+}
+
+func decodePlanRunID(value jsontext.Value) (leaf.RunID, bool) {
+	var raw string
+	if len(value) == 0 || jsonv2.Unmarshal(value, &raw) != nil {
+		return "", false
+	}
+	runID, err := leaf.ParseRunID(raw)
+	return runID, err == nil
+}
+
+// IsPlanControlOp reports whether the daemon recognizes an operation as a plan command.
+func IsPlanControlOp(op string) bool { return op == ControlOpPlanShow || op == ControlOpPlanApprove }
 
 const requestFileSuffix = ".md"
 

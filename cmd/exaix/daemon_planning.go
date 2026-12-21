@@ -49,6 +49,7 @@ type daemonPlanning struct {
 	submitter    *daemonRequestSubmitter
 	requests     daemonRequestFiles
 	runs         daemon.RunDirectoryFactory
+	planControl  daemon.PlanController
 	close        func()
 }
 
@@ -154,6 +155,9 @@ type daemonPlanningJournal interface {
 	daemon.RunJournal
 	daemon.TokenSummaryReader
 	daemon.PortalBindingReader
+	l1.RunStateReader
+	l1.ApprovalReader
+	l1.PortalSubmissionReader
 	PortalSubmission(ctx context.Context, trace string) (journalstore.PortalSubmission, bool, error)
 }
 
@@ -183,20 +187,11 @@ func openDaemonPlanningWith(
 		resources.close()
 		return daemonPlanning{close: func() {}}, err
 	}
-	requests, err := openPlanningFiles(root, startup)
+	e, err := openPlanningStores(root, startup, configSource, journal, ownerUID, logger, resources)
 	if err != nil {
 		return failed(err)
 	}
-	resources.add(requests.Close)
-	runRoot, cleanup, err := openPlanningRunRoot(root, startup)
-	if err != nil {
-		return failed(err)
-	}
-	resources.add(cleanup)
-	runs := func(runID leaf.RunID) (*l1.RunDirectory, error) {
-		return l1.NewRunDirectory(string(runID), runRoot)
-	}
-	e := daemonPlanning{requests: requests, runs: runs, close: resources.close}
+	requests, runs := e.requests, e.runs
 	submitter := newDaemonRequestSubmitter(requests.requestsRoot, portal, journal, ownerUID, logger)
 	e.submitter = submitter
 	attempts := openAttempts(root, startup, logger)
@@ -272,6 +267,39 @@ func openDaemonPlanningWith(
 	e.clarifier = controller
 	e.planAttempts = planAttempts
 	return e, nil
+}
+
+// openPlanningStores opens the view roots and the run root, then builds the plan controller over them.
+// Each opened root joins resources, so the caller releases them on every path.
+func openPlanningStores(
+	root string, startup l1.StartupConfig, configSource daemon.PlanningConfigSource, journal daemonPlanningJournal,
+	ownerUID uint32, logger *slog.Logger, resources *planningResources,
+) (daemonPlanning, error) {
+	requests, err := openPlanningFiles(root, startup)
+	if err != nil {
+		return daemonPlanning{}, err
+	}
+	resources.add(requests.Close)
+	runRoot, cleanup, err := openPlanningRunRoot(root, startup)
+	if err != nil {
+		return daemonPlanning{}, err
+	}
+	resources.add(cleanup)
+	runs := func(runID leaf.RunID) (*l1.RunDirectory, error) {
+		return l1.NewRunDirectory(string(runID), runRoot)
+	}
+	if configSource == nil {
+		configSource = daemon.NewStaticPlanningConfig(startup)
+	}
+	planControl, err := daemon.NewPlanController(daemon.PlanControllerConfig{
+		Journal: journal, State: journal, Runs: runs, Approvals: journal, Submissions: journal,
+		Views: requests, Config: configSource, OwnerUID: ownerUID, Clock: time.Now, NewID: newUUIDv4,
+		Logger: logger,
+	})
+	if err != nil {
+		return daemonPlanning{}, err
+	}
+	return daemonPlanning{requests: requests, runs: runs, planControl: planControl, close: resources.close}, nil
 }
 
 const (

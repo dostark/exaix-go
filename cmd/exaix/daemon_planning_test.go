@@ -209,3 +209,53 @@ func TestOpenDaemonPlanningAcceptsCheckpointerDecorator(t *testing.T) {
 	}
 	planning.close()
 }
+
+func TestOpenDaemonPlanningWiresPlanControl(t *testing.T) {
+	t.Parallel()
+	const owner = uint32(4242)
+	unknownRun := daemon.ControlRequest{
+		Version: daemon.ControlProtocolVersion, Op: daemon.ControlOpPlanShow,
+		RunID: "11111111-1111-4111-8111-111111111111", Peer: daemon.PeerIdentity{UID: owner},
+	}
+	cases := map[string]func(*planningSetup){
+		"full wiring": func(*planningSetup) {},
+		"no image":    func(s *planningSetup) { s.startup.Config.Planning.Image = "" },
+		"no backend":  func(s *planningSetup) { s.seams = nil },
+	}
+	for name, adjust := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newPlanningSetup(t)
+			s.owner = owner
+			adjust(s)
+			planning, err := s.open()
+			if err != nil || planning.planControl == nil {
+				t.Fatalf("open = %v, plan control %v", err, planning.planControl)
+			}
+			if got := planning.planControl.OwnerUID(); got != owner {
+				t.Errorf("plan control owner = %d, want %d", got, owner)
+			}
+			requireOpenViewRoots(t, planning.requests)
+			shown := planning.planControl.Show(t.Context(), unknownRun)
+			if shown.OK || shown.Reason != daemon.PlanReasonNotFound {
+				t.Errorf("show of an unknown run = %+v, want not_found over the journal and run root", shown)
+			}
+			foreign := unknownRun
+			foreign.Peer = daemon.PeerIdentity{UID: owner + 1}
+			refused := planning.planControl.Show(t.Context(), foreign)
+			if refused.Reason != daemon.ControlReasonUnauthorized {
+				t.Errorf("show for another peer = %+v, want unauthorized", refused)
+			}
+			requireRunRootUntilClose(t, s.root, planning)
+		})
+	}
+}
+
+// The planning journal serves the plan readers over the one store.
+var (
+	_ l1.RunStateReader         = daemonPlanningJournal(nil)
+	_ l1.ApprovalReader         = daemonPlanningJournal(nil)
+	_ l1.PortalSubmissionReader = daemonPlanningJournal(nil)
+	_ daemonPlanningJournal     = (*journalstore.Store)(nil)
+	_ daemonPlanningJournal     = (*checkpointedJournal)(nil)
+)

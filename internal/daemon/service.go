@@ -151,9 +151,11 @@ type Startup struct {
 	// StopDrain runs once inside the bounded stop drain after the stop rows and before the journal closes.
 	StopDrain func(context.Context) error
 	// JournalSigning reports the journal signing posture as enabled or unavailable.
-	JournalSigning     string
-	RequestSubmit      RequestSubmitter
-	RequestClarify     RequestClarifier
+	JournalSigning string
+	RequestSubmit  RequestSubmitter
+	RequestClarify RequestClarifier
+	// PlanControl serves plan.show and plan.approve for the owner peer.
+	PlanControl        PlanController
 	Provider           ProviderBroker
 	ProviderConfigured bool
 	// PortalTools executes planning read-tool rounds through the portal broker.
@@ -661,27 +663,41 @@ func (s *service) HandleControl(ctx context.Context, req ControlRequest) Control
 			return refusal
 		}
 		return s.startup.Portal.HandlePortal(ctx, req)
-	case ControlOpRequestSubmit:
-		if refusal, refused := s.lifecycleRefusal(ctx, req.Op); refused {
-			return refusal
-		}
-		if s.startup.RequestSubmit == nil {
-			return ControlResponse{Version: ControlProtocolVersion, OK: false, Reason: ControlReasonBadRequest}
-		}
-		return s.startup.RequestSubmit.Submit(ctx, req)
-	case ControlOpRequestClarify:
-		if refusal, refused := s.lifecycleRefusal(ctx, req.Op); refused {
-			return refusal
-		}
-		if s.startup.RequestClarify == nil {
-			return ControlResponse{Version: ControlProtocolVersion, OK: false, Reason: ControlReasonBadRequest}
-		}
-		return s.startup.RequestClarify.Clarify(ctx, req)
+	case ControlOpRequestSubmit, ControlOpRequestClarify, ControlOpPlanShow, ControlOpPlanApprove:
+		return s.handleReadyOp(ctx, req)
 	case ControlOpAttemptRun:
 		return s.handleAttemptRun(ctx, req)
 	default:
 		return ControlResponse{Version: ControlProtocolVersion, OK: false, Reason: ControlReasonBadRequest}
 	}
+}
+
+// handleReadyOp serves the request and plan operations, which need a ready daemon and their service.
+func (s *service) handleReadyOp(ctx context.Context, req ControlRequest) ControlResponse {
+	if refusal, refused := s.lifecycleRefusal(ctx, req.Op); refused {
+		return refusal
+	}
+	switch {
+	case req.Op == ControlOpRequestSubmit && s.startup.RequestSubmit != nil:
+		return s.startup.RequestSubmit.Submit(ctx, req)
+	case req.Op == ControlOpRequestClarify && s.startup.RequestClarify != nil:
+		return s.startup.RequestClarify.Clarify(ctx, req)
+	case IsPlanControlOp(req.Op) && s.startup.PlanControl != nil:
+		return handlePlan(ctx, s.startup.PlanControl, req)
+	default:
+		return ControlResponse{Version: ControlProtocolVersion, Reason: ControlReasonBadRequest}
+	}
+}
+
+// handlePlan dispatches one plan operation. Only the owner peer reaches the controller.
+func handlePlan(ctx context.Context, control PlanController, req ControlRequest) ControlResponse {
+	if req.Peer.UID != control.OwnerUID() {
+		return ControlResponse{Version: ControlProtocolVersion, Reason: ControlReasonUnauthorized}
+	}
+	if req.Op == ControlOpPlanShow {
+		return control.Show(ctx, req)
+	}
+	return control.Approve(ctx, req)
 }
 
 func (s *service) handleConfigReload(ctx context.Context) ControlResponse {

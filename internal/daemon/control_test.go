@@ -368,3 +368,154 @@ func TestControlAttemptRunCannotCarryPlanningTools(t *testing.T) {
 		t.Fatalf("encoded attempt leaked planning tools: %s, %v", encoded, err)
 	}
 }
+
+const (
+	planFrameRunID   = "11111111-2222-4333-8444-555555555555"
+	planFrameDigest  = "abababababababababababababababababababababababababababababababab"
+	planFrameRequest = "approve-request-1"
+	planShowFrame    = `{"v":1,"op":"plan.show","run_id":"` + planFrameRunID + `"}`
+	planApproveFrame = `{"v":1,"op":"plan.approve","run_id":"` + planFrameRunID +
+		`","plan_digest":"` + planFrameDigest + `","request_id":"` + planFrameRequest + `"}`
+)
+
+func TestPlanControlStrictFrames(t *testing.T) {
+	t.Run("accepted frames", assertPlanFramesAccepted)
+	t.Run("refused frames", assertPlanFramesRefused)
+	t.Run("request limit counts the newline", assertPlanFrameLimit)
+	t.Run("other operations keep their limits", func(t *testing.T) {
+		long := `{"v":1,"op":"status"}` + strings.Repeat(" ", MaxPlanControlRequestBytes)
+		if _, ok := DecodeControlRequest([]byte(long)); !ok {
+			t.Error("a long status frame is refused by the plan limit")
+		}
+	})
+}
+
+func assertPlanFramesAccepted(t *testing.T) {
+	approve := ControlRequest{
+		Version: 1, Op: ControlOpPlanApprove, RunID: planFrameRunID,
+		PlanDigest: planFrameDigest, RequestID: planFrameRequest,
+	}
+	show := ControlRequest{Version: 1, Op: ControlOpPlanShow, RunID: planFrameRunID}
+	reordered := `{"request_id":"r","plan_digest":"` + planFrameDigest + `","run_id":"x","op":"plan.approve","v":1}`
+	valid := map[string]ControlRequest{
+		planShowFrame: show,
+		`{"run_id":"` + planFrameRunID + `","op":"plan.show","v":1}`: show,
+		planApproveFrame: approve,
+		reordered: {
+			Version: 1, Op: ControlOpPlanApprove, RunID: "x", PlanDigest: planFrameDigest, RequestID: "r",
+		},
+	}
+	for line, want := range valid {
+		got, ok := DecodeControlRequest([]byte(line + "\n"))
+		if !ok || !reflect.DeepEqual(got, want) {
+			t.Errorf("decode %s: got %+v, %t, want %+v", line, got, ok, want)
+		}
+		if got.Peer != (PeerIdentity{}) {
+			t.Errorf("decode %s set the peer %+v", line, got.Peer)
+		}
+	}
+}
+
+func assertPlanFramesRefused(t *testing.T) {
+	for name, line := range refusedPlanFrames(t) {
+		t.Run(name, func(t *testing.T) {
+			if req, ok := DecodeControlRequest([]byte(line + "\n")); ok {
+				t.Errorf("accepted invalid frame %s as %+v", line, req)
+			}
+		})
+	}
+}
+
+func refusedPlanFrames(t *testing.T) map[string]string {
+	t.Helper()
+	with := func(frame, member string) string { return strings.TrimSuffix(frame, "}") + "," + member + "}" }
+	replace := func(frame, from, to string) string {
+		if !strings.Contains(frame, from) {
+			t.Fatalf("frame %s lacks %s", frame, from)
+		}
+		return strings.Replace(frame, from, to, 1)
+	}
+	runMember := `"run_id":"` + planFrameRunID + `"`
+	digestMember := `"plan_digest":"` + planFrameDigest + `"`
+	requestMember := `"request_id":"` + planFrameRequest + `"`
+	return map[string]string{
+		"show missing run id":          `{"v":1,"op":"plan.show"}`,
+		"show null run id":             `{"v":1,"op":"plan.show","run_id":null}`,
+		"show empty run id":            `{"v":1,"op":"plan.show","run_id":""}`,
+		"show numeric run id":          `{"v":1,"op":"plan.show","run_id":7}`,
+		"show object run id":           `{"v":1,"op":"plan.show","run_id":{}}`,
+		"show control run id":          `{"v":1,"op":"plan.show","run_id":"a\u0001b"}`,
+		"show padded run id":           `{"v":1,"op":"plan.show","run_id":" a"}`,
+		"show duplicate run id":        with(planShowFrame, runMember),
+		"show duplicate op":            with(planShowFrame, `"op":"plan.show"`),
+		"show duplicate version":       with(planShowFrame, `"v":1`),
+		"show unknown member":          with(planShowFrame, `"extra":1`),
+		"show peer member":             with(planShowFrame, `"peer":{"UID":0}`),
+		"show request id":              with(planShowFrame, requestMember),
+		"show null request id":         with(planShowFrame, `"request_id":null`),
+		"show plan digest":             with(planShowFrame, digestMember),
+		"show answers":                 with(planShowFrame, `"answers":[]`),
+		"show instance id":             with(planShowFrame, `"instance_id":"i"`),
+		"show portal":                  with(planShowFrame, `"portal":"docs"`),
+		"show trace":                   with(planShowFrame, `"trace_id":"t"`),
+		"show attempt":                 with(planShowFrame, `"attempt":{}`),
+		"show wrong version":           replace(planShowFrame, `"v":1`, `"v":2`),
+		"show missing version":         replace(planShowFrame, `"v":1,`, ``),
+		"approve missing run id":       replace(planApproveFrame, runMember+",", ``),
+		"approve missing digest":       replace(planApproveFrame, digestMember+",", ``),
+		"approve missing request id":   replace(planApproveFrame, `,`+requestMember, ``),
+		"approve short digest":         replace(planApproveFrame, planFrameDigest, planFrameDigest[:63]),
+		"approve upper digest":         replace(planApproveFrame, planFrameDigest, strings.ToUpper(planFrameDigest)),
+		"approve digest not hex":       replace(planApproveFrame, planFrameDigest, strings.Repeat("g", 64)),
+		"approve numeric digest":       replace(planApproveFrame, `"`+planFrameDigest+`"`, `1`),
+		"approve null digest":          replace(planApproveFrame, `"`+planFrameDigest+`"`, `null`),
+		"approve empty request id":     replace(planApproveFrame, `"`+planFrameRequest+`"`, `""`),
+		"approve null request id":      replace(planApproveFrame, `"`+planFrameRequest+`"`, `null`),
+		"approve numeric request id":   replace(planApproveFrame, `"`+planFrameRequest+`"`, `5`),
+		"approve control request id":   replace(planApproveFrame, planFrameRequest, `a\nb`),
+		"approve numeric run id":       replace(planApproveFrame, `"`+planFrameRunID+`"`, `5`),
+		"approve duplicate run id":     with(planApproveFrame, runMember),
+		"approve duplicate digest":     with(planApproveFrame, digestMember),
+		"approve duplicate request id": with(planApproveFrame, requestMember),
+		"approve unknown member":       with(planApproveFrame, `"extra":1`),
+		"approve peer member":          with(planApproveFrame, `"peer":{"UID":0}`),
+		"approve answers":              with(planApproveFrame, `"answers":[]`),
+		"approve null answers":         with(planApproveFrame, `"answers":null`),
+		"approve instance id":          with(planApproveFrame, `"instance_id":"i"`),
+		"approve grant id":             with(planApproveFrame, `"grant_id":"g"`),
+		"approve path":                 with(planApproveFrame, `"path":"p"`),
+		"approve ttl":                  with(planApproveFrame, `"ttl_seconds":1`),
+		"approve request name":         with(planApproveFrame, `"request_name":"a.md"`),
+		"approve attempt":              with(planApproveFrame, `"attempt":{}`),
+		"approve oversized request id": replace(planApproveFrame, planFrameRequest, strings.Repeat("r", 1100)),
+		"show oversized run id":        replace(planShowFrame, planFrameRunID, strings.Repeat("a", 1100)),
+		"plan fields on status":        `{"v":1,"op":"status",` + runMember + `}`,
+		"digest on stop":               `{"v":1,"op":"stop","instance_id":"i",` + digestMember + `}`,
+		"run id on reload":             `{"v":1,"op":"config.reload",` + runMember + `}`,
+		"run id on portal read": `{"v":1,"op":"portal.file.read","portal":"docs","grant_id":"g","path":"p",` +
+			runMember + `}`,
+		"digest on portal activate": `{"v":1,"op":"portal.activate","portal":"docs",` + digestMember + `}`,
+		"run id on grant ack":       `{"v":1,"op":"portal.grant.ack",` + runMember + `}`,
+		"run id on clarify":         `{"v":1,"op":"request.clarify","request_id":"r",` + runMember + `}`,
+		"digest on clarify":         `{"v":1,"op":"request.clarify","request_id":"r",` + digestMember + `}`,
+		"run id on attempt run":     `{"v":1,"op":"attempt.run",` + runMember + `,"attempt":{}}`,
+		"run id on submit":          `{"v":1,"op":"request.submit",` + runMember + `}`,
+		"unknown plan operation":    `{"v":1,"op":"plan.list"}`,
+	}
+}
+
+func assertPlanFrameLimit(t *testing.T) {
+	for _, frame := range []string{planShowFrame, planApproveFrame} {
+		atLimit := frame + strings.Repeat(" ", MaxPlanControlRequestBytes-1-len(frame)) + "\n"
+		if len(atLimit) != MaxPlanControlRequestBytes {
+			t.Fatalf("test line has %d bytes", len(atLimit))
+		}
+		if _, ok := DecodeControlRequest([]byte(atLimit)); !ok {
+			t.Errorf("refused a frame at the limit: %s", frame)
+		}
+		overLimit := frame + strings.Repeat(" ", MaxPlanControlRequestBytes-len(frame)) + "\n"
+		if req, ok := DecodeControlRequest([]byte(overLimit)); ok {
+			t.Errorf("accepted a frame over the limit as %+v", req)
+		}
+	}
+}
