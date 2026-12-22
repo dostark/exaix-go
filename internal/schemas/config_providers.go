@@ -27,6 +27,9 @@ const (
 	// Provider strategy.
 	defaultMaxDailyCost = 5.0
 	maxDailyCostLimit   = 1000.0
+
+	// MaxFallbackChainLength bounds the flattened hops of one fallback chain.
+	MaxFallbackChainLength = 16
 )
 
 func defaultProviderStrategyConfig() ProviderStrategyConfig {

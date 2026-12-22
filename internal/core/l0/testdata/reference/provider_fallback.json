@@ -1,0 +1,441 @@
+{
+  "suite": "provider-fallback-v1",
+  "reference_parent": "a956e0c8a413919cd0be3099eaec83e2b100b9fc",
+  "lock_sha256": "7dfc040c77813c791a86d7c79162438668e33a7a1688ef3cb6961bf6d5dae6ef",
+  "ts_observations": [
+    {
+      "id": "chain-create-by-name",
+      "name": "balanced",
+      "provider_id": "rate-limited-mock-pattern-mock-first"
+    },
+    {
+      "id": "named-model-create-by-name",
+      "name": "first",
+      "provider_id": "rate-limited-mock-pattern-mock-first"
+    },
+    {
+      "id": "missing-name-falls-back-to-default",
+      "name": "missing-name",
+      "provider_id": "rate-limited-mock-pattern-mock-default"
+    },
+    {
+      "id": "named-model-falls-back-to-ai",
+      "name": "missing-name",
+      "provider_id": "rate-limited-mock-pattern-mock-ai"
+    }
+  ],
+  "chain_cases": [
+    {
+      "id": "after-first",
+      "chain": [
+        {
+          "provider": "openai-chat",
+          "model": "deepseek-flash"
+        },
+        {
+          "provider": "openrouter",
+          "model": "openai/gpt-4o-mini"
+        }
+      ],
+      "failed": {
+        "provider": "openai-chat",
+        "model": "deepseek-flash"
+      },
+      "restriction": "",
+      "want": [
+        {
+          "provider": "openrouter",
+          "model": "openai/gpt-4o-mini"
+        }
+      ],
+      "want_error": false
+    },
+    {
+      "id": "failed-last-empty",
+      "chain": [
+        {
+          "provider": "openrouter",
+          "model": "openai/gpt-4o-mini"
+        },
+        {
+          "provider": "mock",
+          "model": "mock-model"
+        }
+      ],
+      "failed": {
+        "provider": "mock",
+        "model": "mock-model"
+      },
+      "restriction": "",
+      "want": [],
+      "want_error": false
+    },
+    {
+      "id": "restricted-request-returns-no-hops",
+      "chain": [
+        {
+          "provider": "openrouter",
+          "model": "openai/gpt-4o-mini"
+        },
+        {
+          "provider": "mock",
+          "model": "mock-model"
+        }
+      ],
+      "failed": {
+        "provider": "openrouter",
+        "model": "openai/gpt-4o-mini"
+      },
+      "restriction": "planning_tool_round",
+      "want": null,
+      "want_error": false
+    },
+    {
+      "id": "portal-restricted-request-returns-no-hops",
+      "chain": [
+        {
+          "provider": "openrouter",
+          "model": "openai/gpt-4o-mini"
+        },
+        {
+          "provider": "mock",
+          "model": "mock-model"
+        }
+      ],
+      "failed": {
+        "provider": "openrouter",
+        "model": "openai/gpt-4o-mini"
+      },
+      "restriction": "portal_content",
+      "want": null,
+      "want_error": false
+    },
+    {
+      "id": "empty-chain",
+      "chain": [],
+      "failed": {
+        "provider": "openrouter",
+        "model": "openai/gpt-4o-mini"
+      },
+      "restriction": "",
+      "want": null,
+      "want_error": true
+    },
+    {
+      "id": "blank-provider",
+      "chain": [
+        {
+          "provider": "",
+          "model": "openai/gpt-4o-mini"
+        },
+        {
+          "provider": "openrouter",
+          "model": "openai/gpt-4o-mini"
+        }
+      ],
+      "failed": {
+        "provider": "openrouter",
+        "model": "openai/gpt-4o-mini"
+      },
+      "restriction": "",
+      "want": null,
+      "want_error": true
+    },
+    {
+      "id": "blank-model",
+      "chain": [
+        {
+          "provider": "openrouter",
+          "model": ""
+        },
+        {
+          "provider": "mock",
+          "model": "mock-model"
+        }
+      ],
+      "failed": {
+        "provider": "mock",
+        "model": "mock-model"
+      },
+      "restriction": "",
+      "want": null,
+      "want_error": true
+    },
+    {
+      "id": "unknown-provider",
+      "chain": [
+        {
+          "provider": "unknown-provider",
+          "model": "model"
+        },
+        {
+          "provider": "mock",
+          "model": "mock-model"
+        }
+      ],
+      "failed": {
+        "provider": "mock",
+        "model": "mock-model"
+      },
+      "restriction": "",
+      "want": null,
+      "want_error": true
+    },
+    {
+      "id": "duplicate-target",
+      "chain": [
+        {
+          "provider": "openrouter",
+          "model": "openai/gpt-4o-mini"
+        },
+        {
+          "provider": "openrouter",
+          "model": "openai/gpt-4o-mini"
+        }
+      ],
+      "failed": {
+        "provider": "openrouter",
+        "model": "openai/gpt-4o-mini"
+      },
+      "restriction": "",
+      "want": null,
+      "want_error": true
+    },
+    {
+      "id": "over-16-hops",
+      "chain": [
+        {
+          "provider": "mock",
+          "model": "m-0"
+        },
+        {
+          "provider": "mock",
+          "model": "m-1"
+        },
+        {
+          "provider": "mock",
+          "model": "m-2"
+        },
+        {
+          "provider": "mock",
+          "model": "m-3"
+        },
+        {
+          "provider": "mock",
+          "model": "m-4"
+        },
+        {
+          "provider": "mock",
+          "model": "m-5"
+        },
+        {
+          "provider": "mock",
+          "model": "m-6"
+        },
+        {
+          "provider": "mock",
+          "model": "m-7"
+        },
+        {
+          "provider": "mock",
+          "model": "m-8"
+        },
+        {
+          "provider": "mock",
+          "model": "m-9"
+        },
+        {
+          "provider": "mock",
+          "model": "m-10"
+        },
+        {
+          "provider": "mock",
+          "model": "m-11"
+        },
+        {
+          "provider": "mock",
+          "model": "m-12"
+        },
+        {
+          "provider": "mock",
+          "model": "m-13"
+        },
+        {
+          "provider": "mock",
+          "model": "m-14"
+        },
+        {
+          "provider": "mock",
+          "model": "m-15"
+        },
+        {
+          "provider": "mock",
+          "model": "m-16"
+        }
+      ],
+      "failed": {
+        "provider": "mock",
+        "model": "m-0"
+      },
+      "restriction": "",
+      "want": null,
+      "want_error": true
+    },
+    {
+      "id": "failed-absent",
+      "chain": [
+        {
+          "provider": "openrouter",
+          "model": "openai/gpt-4o-mini"
+        },
+        {
+          "provider": "mock",
+          "model": "mock-model"
+        }
+      ],
+      "failed": {
+        "provider": "mock",
+        "model": "other-model"
+      },
+      "restriction": "",
+      "want": null,
+      "want_error": true
+    }
+  ],
+  "named_model_expectations": [
+    {
+      "id": "default-model-activates-chain",
+      "config": {
+        "agents": {
+          "default_model": "balanced"
+        },
+        "models": {
+          "deepseek": {
+            "provider": "openai-chat",
+            "model": "deepseek-flash"
+          },
+          "openrouter": {
+            "provider": "openrouter",
+            "model": "openai/gpt-4o-mini"
+          }
+        },
+        "provider_strategy": {
+          "fallback_enabled": true,
+          "fallback_chains": {
+            "balanced": [
+              "deepseek",
+              "openrouter"
+            ]
+          }
+        }
+      },
+      "env": {},
+      "want": {
+        "active_chain": true,
+        "chain": [
+          "deepseek",
+          "openrouter"
+        ],
+        "source": "chain"
+      }
+    },
+    {
+      "id": "fallback-disabled-uses-named-model",
+      "config": {
+        "agents": {
+          "default_model": "balanced"
+        },
+        "models": {
+          "balanced": {
+            "provider": "openrouter",
+            "model": "openai/gpt-4o-mini"
+          }
+        },
+        "provider_strategy": {
+          "fallback_enabled": false,
+          "fallback_chains": {
+            "balanced": [
+              "balanced"
+            ]
+          }
+        }
+      },
+      "env": {},
+      "want": {
+        "active_chain": false,
+        "chain": [
+          "balanced"
+        ],
+        "source": "config"
+      }
+    },
+    {
+      "id": "missing-default-model-uses-default-slot",
+      "config": {
+        "agents": {
+          "default_model": "named"
+        },
+        "models": {
+          "named": {
+            "provider": "openrouter",
+            "model": "openai/gpt-4o-mini"
+          },
+          "default": {
+            "provider": "mock",
+            "model": "mock-model"
+          }
+        },
+        "provider_strategy": {
+          "fallback_enabled": true,
+          "fallback_chains": {}
+        }
+      },
+      "env": {},
+      "want": {
+        "active_chain": false,
+        "chain": [
+          "named"
+        ],
+        "source": "config"
+      }
+    },
+    {
+      "id": "env-override-keeps-single-route",
+      "config": {
+        "agents": {
+          "default_model": "balanced"
+        },
+        "models": {
+          "deepseek": {
+            "provider": "openai-chat",
+            "model": "deepseek-flash"
+          },
+          "openrouter": {
+            "provider": "openrouter",
+            "model": "openai/gpt-4o-mini"
+          }
+        },
+        "provider_strategy": {
+          "fallback_enabled": true,
+          "fallback_chains": {
+            "balanced": [
+              "deepseek",
+              "openrouter"
+            ]
+          }
+        }
+      },
+      "env": {
+        "EXA_LLM_PROVIDER": "openrouter",
+        "EXA_LLM_MODEL": "openai/gpt-4o-mini"
+      },
+      "want": {
+        "active_chain": false,
+        "chain": [
+          "openrouter"
+        ],
+        "source": "env"
+      }
+    }
+  ]
+}

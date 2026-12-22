@@ -95,6 +95,168 @@ func TestReferenceManifestMatchesTheFixtureFiles(t *testing.T) {
 	if err := verifyReferenceManifest(referenceTree); err != nil {
 		t.Fatal(err)
 	}
+	if err := verifyOpenRouterFixtureProvenance(t, referenceTree); err != nil {
+		t.Fatal(err)
+	}
+	fingerprint := referenceTreeFingerprint(t, referenceTree)
+	for range 2 {
+		if err := verifyReferenceManifest(referenceTree); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if after := referenceTreeFingerprint(t, referenceTree); after != fingerprint {
+		t.Fatal("repeated manifest verification changed the reference tree")
+	}
+	assertOpenRouterFixtureTamperRejected(t)
+}
+
+type openRouterFixtureSuite struct {
+	name  string
+	suite string
+}
+
+func openRouterFixtureSuites() []openRouterFixtureSuite {
+	return []openRouterFixtureSuite{
+		{name: "openrouter.json", suite: "openrouter-v1"},
+		{name: "openrouter_capabilities.json", suite: "openrouter-capabilities-v1"},
+		{name: "provider_circuit.json", suite: "provider-circuit-v1"},
+		{name: "provider_fallback.json", suite: "provider-fallback-v1"},
+	}
+}
+
+func verifyOpenRouterFixtureProvenance(t *testing.T, fsys fs.FS) error {
+	t.Helper()
+	raw, err := fs.ReadFile(fsys, manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest referenceManifest
+	if err = json.Unmarshal(raw, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range openRouterFixtureSuites() {
+		if _, listed := manifest.Files[entry.name]; !listed {
+			t.Fatalf("manifest does not list %s", entry.name)
+		}
+		data, readErr := fs.ReadFile(fsys, referenceFolder+"/"+entry.name)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		var header struct {
+			Suite           string `json:"suite"`
+			ReferenceParent string `json:"reference_parent"`
+			LockSHA256      string `json:"lock_sha256"`
+		}
+		if err = json.Unmarshal(data, &header); err != nil {
+			t.Fatal(err)
+		}
+		if header.Suite != entry.suite || header.ReferenceParent != pinnedParent ||
+			header.LockSHA256 != pinnedLockfile {
+			return fmt.Errorf("%s: provenance differs: %+v", entry.name, header)
+		}
+	}
+	return nil
+}
+
+func referenceTreeFingerprint(t *testing.T, fsys fs.FS) string {
+	t.Helper()
+	hash := sha256.New()
+	raw, err := fs.ReadFile(fsys, manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash.Write(raw)
+	names := make([]string, 0, len(openRouterFixtureSuites()))
+	for _, entry := range openRouterFixtureSuites() {
+		names = append(names, entry.name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		data, readErr := fs.ReadFile(fsys, referenceFolder+"/"+name)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		hash.Write([]byte(name))
+		hash.Write(data)
+	}
+	return hex.EncodeToString(hash.Sum(nil))
+}
+
+func assertOpenRouterFixtureTamperRejected(t *testing.T) {
+	t.Helper()
+	for _, entry := range openRouterFixtureSuites() {
+		t.Run("tampered "+entry.name, func(t *testing.T) {
+			tree := cloneReferenceTree(t)
+			file := tree[referenceFolder+"/"+entry.name]
+			file.Data = append(file.Data, ' ')
+			if err := verifyReferenceManifest(tree); err == nil {
+				t.Fatal("tampered fixture passed manifest verification")
+			}
+		})
+	}
+	assertOpenRouterFixtureSetTamper(t)
+	assertOpenRouterFixtureProvenanceTamper(t)
+}
+
+func assertOpenRouterFixtureSetTamper(t *testing.T) {
+	t.Helper()
+	t.Run("extra fixture file", func(t *testing.T) {
+		tree := cloneReferenceTree(t)
+		tree[referenceFolder+"/extra_openrouter.json"] = &fstest.MapFile{Data: []byte("{}")}
+		if err := verifyReferenceManifest(tree); err == nil {
+			t.Fatal("extra fixture passed manifest verification")
+		}
+	})
+	t.Run("missing openrouter fixture", func(t *testing.T) {
+		tree := cloneReferenceTree(t)
+		delete(tree, referenceFolder+"/openrouter.json")
+		if err := verifyReferenceManifest(tree); err == nil {
+			t.Fatal("missing fixture passed manifest verification")
+		}
+	})
+}
+
+func assertOpenRouterFixtureProvenanceTamper(t *testing.T) {
+	t.Helper()
+	t.Run("wrong reference parent", func(t *testing.T) {
+		tree := cloneReferenceTree(t)
+		rewriteFixtureWithDigest(t, tree, "provider_circuit.json", pinnedParent, strings.Repeat("0", 40))
+		if err := verifyOpenRouterFixtureProvenance(t, tree); err == nil {
+			t.Fatal("wrong reference parent passed provenance verification")
+		}
+	})
+	t.Run("wrong lockfile", func(t *testing.T) {
+		tree := cloneReferenceTree(t)
+		rewriteFixtureWithDigest(t, tree, "openrouter_capabilities.json", pinnedLockfile, strings.Repeat("0", 64))
+		if err := verifyOpenRouterFixtureProvenance(t, tree); err == nil {
+			t.Fatal("wrong lockfile passed provenance verification")
+		}
+	})
+}
+
+func rewriteFixtureWithDigest(t *testing.T, tree fstest.MapFS, name, from, to string) {
+	t.Helper()
+	path := referenceFolder + "/" + name
+	original := string(tree[path].Data)
+	if !strings.Contains(original, from) {
+		t.Fatalf("%s does not contain %q", name, from)
+	}
+	data := []byte(strings.Replace(original, from, to, 1))
+	tree[path].Data = data
+	var manifest referenceManifest
+	if err := json.Unmarshal(tree[manifestPath].Data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(data)
+	manifest.Files[name] = hex.EncodeToString(digest[:])
+	data, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree[manifestPath].Data = data
+	if err = verifyReferenceManifest(tree); err != nil {
+		t.Fatalf("refreshed manifest should verify: %v", err)
+	}
 }
 
 func TestReferenceManifestVerificationRejectsTampering(t *testing.T) {
@@ -153,10 +315,11 @@ func checkCompatibleReferenceTamper(t *testing.T) {
 	}
 	digest := sha256.Sum256(data)
 	manifest.Files["compatible_chat.json"] = hex.EncodeToString(digest[:])
-	tree[manifestPath].Data, err = json.Marshal(manifest)
+	data, err = json.Marshal(manifest)
 	if err != nil {
 		t.Fatal(err)
 	}
+	tree[manifestPath].Data = data
 	if err = verifyReferenceManifest(tree); err != nil {
 		t.Fatal(err)
 	}

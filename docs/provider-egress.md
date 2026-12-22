@@ -379,6 +379,20 @@ A refusal exits 1 and prints the reason in the result.
 | `response_too_large` | The response is larger than the response limit. | Lower `ai.max_tokens` or raise `max_response_bytes`. |
 | `response_invalid` | The response does not parse, holds the key, or exceeds a completion limit. | Check the endpoint and the model output size. |
 | `provider_error` | The provider answered with an HTTP `4xx` status, or every attempt got `429`. | Check the key, the provider account and its rate limit. |
+| `content_restricted_to_route` | The call carries tool-round or portal content and must not change route. | Retry only on the same route. |
+| `fallback_policy_downgrade` | A fallback hop would lower the data classification ceiling. | Raise the hop destination ceiling or use a matching route. |
+| `fallback_destination_unregistered` | A fallback hop has no registered destination entry. | Register the hop destination and add it to `allow_net`. |
+| `fallback_credential_missing` | A fallback hop has no available credential. | Set the hop credential before you start the daemon. |
+| `fallback_budget` | A fallback hop exceeds a remaining daily budget cap. | Reduce the limit or wait for the next local day. |
+| `fallback_circuit_open` | Every fallback hop has an open circuit or a cooldown. | Wait for the reset timeout or check the route health. |
+| `fallback_privacy_unenforceable` | A hop cannot enforce the required privacy pins or one upstream pin. | Set one matching `only` and `order` provider pin. |
+| `fallback_unsupported` | A fallback hop names a provider that this build does not port. | Use a ported provider target. |
+| `circuit_open` | The route circuit is open after repeated failures. | Wait for the reset timeout or fix the route. |
+| `route_cooldown` | The route is in a cooldown after a rate limit. | Wait for the cooldown to expire. |
+| `provider_auth_failed` | The provider rejected the credential. | Check the provider key and its account. |
+| `provider_billing_failed` | The provider reported insufficient credits or a spent budget. | Add credits or raise the account limit. |
+| `moderation_blocked` | The provider moderation or guardrail policy refused the request. | Change the prompt content. |
+| `unsupported_call_option` | The model capability does not support a requested call option. | Remove the option or choose another model. |
 | `calls_per_minute_exceeded` | The call window reached its limit. | Wait for the minute window to expire. |
 | `tokens_per_hour_exceeded` | The estimated input exceeds the remaining tokens in the hour window. | Shorten the prompt or wait for the hour window to expire. |
 | `budget_exceeded` | The estimate is larger than the day's remaining paid budget. | Reduce the output limit or wait for the next local day. |

@@ -1,0 +1,1322 @@
+package l0
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"math"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
+)
+
+const (
+	openRouterFixturePath = "testdata/reference/openrouter.json"
+	capabilityFixturePath = "testdata/reference/openrouter_capabilities.json"
+	openRouterSuite       = "openrouter-v1"
+	capabilitiesSuite     = "openrouter-capabilities-v1"
+	openRouterLockSHA256  = "7dfc040c77813c791a86d7c79162438668e33a7a1688ef3cb6961bf6d5dae6ef"
+)
+
+type openRouterFixture struct {
+	Suite           string                      `json:"suite"`
+	ReferenceParent string                      `json:"reference_parent"`
+	LockSHA256      string                      `json:"lock_sha256"`
+	RequestCases    []openRouterRequestCase     `json:"request_cases"`
+	ResponseCases   []openRouterResponseCase    `json:"response_cases"`
+	ErrorCases      []openRouterErrorCase       `json:"error_cases"`
+	CostCases       []openRouterCostCase        `json:"cost_cases"`
+	ToolSupport     []openRouterToolSupportCase `json:"tool_support_cases"`
+}
+
+type openRouterRequestCase struct {
+	ID         string                   `json:"id"`
+	Model      string                   `json:"model"`
+	Prompt     string                   `json:"prompt"`
+	Config     openRouterConfigFixture  `json:"config"`
+	Capability *openRouterCapabilityRef `json:"capability"`
+	Options    openRouterOptionsRef     `json:"options"`
+	Body       string                   `json:"body"`
+}
+
+type openRouterConfigFixture struct {
+	SiteName     string                    `json:"site_name"`
+	SiteURL      string                    `json:"site_url"`
+	CacheControl bool                      `json:"cache_control"`
+	Routing      *openRouterRoutingFixture `json:"routing"`
+}
+
+type openRouterRoutingFixture struct {
+	Provider       *openRouterProviderRoutingFixture `json:"provider"`
+	ZDR            *bool                             `json:"zdr"`
+	DataCollection *string                           `json:"data_collection"`
+}
+
+type openRouterProviderRoutingFixture struct {
+	Order             []string                   `json:"order"`
+	Only              []string                   `json:"only"`
+	Ignore            []string                   `json:"ignore"`
+	Sort              *string                    `json:"sort"`
+	RequireParameters *bool                      `json:"require_parameters"`
+	AllowFallbacks    *bool                      `json:"allow_fallbacks"`
+	Quantizations     []string                   `json:"quantizations"`
+	MaxPrice          *openRouterMaxPriceFixture `json:"max_price"`
+}
+
+type openRouterMaxPriceFixture struct {
+	Prompt     *float64 `json:"prompt"`
+	Completion *float64 `json:"completion"`
+	Request    *float64 `json:"request"`
+	Image      *float64 `json:"image"`
+}
+
+type openRouterCapabilityRef struct {
+	ID                  string                  `json:"id"`
+	SupportedParameters []string                `json:"supported_parameters"`
+	Reasoning           *openRouterReasoningRef `json:"reasoning"`
+	Tokenizer           string                  `json:"tokenizer"`
+}
+
+type openRouterOptionsRef struct {
+	MaxTokens          int64                    `json:"max_tokens"`
+	Temperature        *float64                 `json:"temperature"`
+	Tools              []openRouterFixtureTool  `json:"tools"`
+	ToolChoice         string                   `json:"tool_choice"`
+	ForcedToolName     string                   `json:"forced_tool_name"`
+	DisableParallel    bool                     `json:"disable_parallel"`
+	TraceID            string                   `json:"trace_id"`
+	Effort             string                   `json:"effort"`
+	Thinking           *bool                    `json:"thinking"`
+	ThinkingBudget     *int64                   `json:"thinking_budget"`
+	NativeConversation *openRouterNativeRef     `json:"native_conversation"`
+	PriorRound         *openRouterPriorRoundRef `json:"prior_round"`
+	JSONSchema         json.RawMessage          `json:"json_schema"`
+}
+
+type openRouterFixtureTool struct {
+	Name        string     `json:"name"`
+	Description string     `json:"description"`
+	InputSchema ToolSchema `json:"inputSchema"`
+}
+
+type openRouterNativeRef struct {
+	InitialPrompt    string               `json:"initialPrompt"`
+	Rounds           []openRouterRoundRef `json:"rounds"`
+	RoundInstruction string               `json:"roundInstruction"`
+}
+
+type openRouterPriorRoundRef struct {
+	Assistant openRouterAssistantRef `json:"assistant"`
+	Calls     []openRouterCallRef    `json:"calls"`
+}
+
+type openRouterRoundRef struct {
+	Assistant openRouterAssistantRef `json:"assistant"`
+	Calls     []openRouterCallRef    `json:"calls"`
+}
+
+type openRouterAssistantRef struct {
+	Provider         string            `json:"provider"`
+	AssistantContent *string           `json:"assistantContent"`
+	ReasoningContent *string           `json:"reasoningContent"`
+	ReasoningDetails []json.RawMessage `json:"reasoningDetails"`
+	ToolCalls        []json.RawMessage `json:"toolCalls"`
+}
+
+type openRouterCallRef struct {
+	ToolUseID         string          `json:"toolUseId"`
+	Index             int             `json:"index"`
+	ToolName          string          `json:"toolName"`
+	ToolInput         json.RawMessage `json:"toolInput"`
+	ToolResultContent json.RawMessage `json:"toolResultContent"`
+	ToolResultIsError bool            `json:"toolResultIsError"`
+}
+
+type openRouterResponseCase struct {
+	ID              string                `json:"id"`
+	Raw             string                `json:"raw"`
+	ConfiguredModel string                `json:"configured_model"`
+	MaxBytes        int                   `json:"max_bytes"`
+	Reference       openRouterResponseRef `json:"reference"`
+	GoError         string                `json:"go_error"`
+}
+
+type openRouterResponseRef struct {
+	TokenMap      *openRouterTokenMapRef  `json:"token_map"`
+	Content       *string                 `json:"content"`
+	StopReason    *string                 `json:"stop_reason"`
+	ToolCalls     []openRouterToolCallRef `json:"tool_calls"`
+	ParseError    bool                    `json:"parse_error"`
+	ValidateError *string                 `json:"validate_error"`
+}
+
+type openRouterToolCallRef struct {
+	ID    string          `json:"id"`
+	Name  string          `json:"name"`
+	Input json.RawMessage `json:"input"`
+}
+
+type openRouterTokenMapRef struct {
+	PromptTokens          *int64   `json:"prompt_tokens"`
+	CompletionTokens      *int64   `json:"completion_tokens"`
+	TotalTokens           *int64   `json:"total_tokens"`
+	Model                 *string  `json:"model"`
+	CostUSD               *float64 `json:"cost_usd"`
+	ReasoningTokens       *int64   `json:"reasoning_tokens"`
+	CacheReadTokens       *int64   `json:"cache_read_tokens"`
+	CacheCreationTokens   *int64   `json:"cache_creation_tokens"`
+	UpstreamInferenceCost *float64 `json:"upstream_inference_cost"`
+	CacheDiscount         *float64 `json:"cache_discount"`
+}
+
+type openRouterErrorCase struct {
+	ID        string            `json:"id"`
+	Status    int               `json:"status"`
+	Headers   map[string]string `json:"headers"`
+	Body      string            `json:"body"`
+	Reference struct {
+		Name       string `json:"name"`
+		Message    string `json:"message"`
+		Retryable  bool   `json:"retryable"`
+		RetryAfter *int64 `json:"retry_after_ms"`
+	} `json:"reference"`
+}
+
+type openRouterCostCase struct {
+	ID              string                 `json:"id"`
+	ConfiguredModel string                 `json:"configured_model"`
+	ResponseRaw     string                 `json:"response_raw"`
+	Reference       *openRouterTokenMapRef `json:"reference"`
+}
+
+type openRouterToolSupportCase struct {
+	ID        string                   `json:"id"`
+	Entry     *openRouterCapabilityRef `json:"entry"`
+	HasTools  bool                     `json:"has_tools"`
+	Reference struct {
+		ErrorName string `json:"error_name"`
+		Reason    string `json:"reason"`
+	} `json:"reference"`
+}
+
+type openRouterCapabilitiesFile struct {
+	Suite           string                        `json:"suite"`
+	ReferenceParent string                        `json:"reference_parent"`
+	LockSHA256      string                        `json:"lock_sha256"`
+	RecordedAt      string                        `json:"recorded_at"`
+	Entries         []openRouterCapabilityFixture `json:"entries"`
+}
+
+type openRouterCapabilityFixture struct {
+	ID                  string                  `json:"id"`
+	ContextLength       int                     `json:"context_length"`
+	SupportedParameters []string                `json:"supported_parameters"`
+	Reasoning           *openRouterReasoningRef `json:"reasoning"`
+	Tokenizer           string                  `json:"tokenizer"`
+	Pricing             struct {
+		PromptPerToken     string `json:"prompt_per_token"`
+		CompletionPerToken string `json:"completion_per_token"`
+	} `json:"pricing"`
+}
+
+func loadOpenRouterFixture(t *testing.T) openRouterFixture {
+	t.Helper()
+	if err := verifyReferenceManifest(referenceTree); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := fs.ReadFile(referenceTree, openRouterFixturePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture openRouterFixture
+	if err = json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	if fixture.Suite != openRouterSuite || fixture.ReferenceParent != pinnedParent ||
+		fixture.LockSHA256 != openRouterLockSHA256 {
+		t.Fatalf("unexpected openrouter provenance: %q %q %q",
+			fixture.Suite, fixture.ReferenceParent, fixture.LockSHA256)
+	}
+	if len(fixture.RequestCases) == 0 || len(fixture.ResponseCases) == 0 || len(fixture.ErrorCases) == 0 ||
+		len(fixture.CostCases) == 0 || len(fixture.ToolSupport) == 0 {
+		t.Fatal("openrouter fixture lacks required sections")
+	}
+	return fixture
+}
+
+func loadCapabilitiesFixture(t *testing.T) openRouterCapabilitiesFile {
+	t.Helper()
+	if err := verifyReferenceManifest(referenceTree); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := fs.ReadFile(referenceTree, capabilityFixturePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture openRouterCapabilitiesFile
+	if err = json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	if fixture.Suite != capabilitiesSuite || fixture.ReferenceParent != pinnedParent ||
+		fixture.LockSHA256 != openRouterLockSHA256 || len(fixture.Entries) == 0 {
+		t.Fatalf("unexpected capability provenance: %+v", fixture)
+	}
+	return fixture
+}
+
+func routingFromFixture(ref *openRouterRoutingFixture) *schemas.OpenRouterRoutingConfig {
+	if ref == nil {
+		return nil
+	}
+	out := &schemas.OpenRouterRoutingConfig{
+		ZDR:            fieldFromPtr(ref.ZDR),
+		DataCollection: fieldFromPtr(ref.DataCollection),
+	}
+	if ref.Provider != nil {
+		p := ref.Provider
+		prov := &schemas.OpenRouterProviderRouting{
+			Order: p.Order, Only: p.Only, Ignore: p.Ignore,
+			Sort: fieldFromPtr(p.Sort), RequireParameters: fieldFromPtr(p.RequireParameters),
+			AllowFallbacks: fieldFromPtr(p.AllowFallbacks), Quantizations: p.Quantizations,
+		}
+		if p.MaxPrice != nil {
+			prov.MaxPrice = &schemas.OpenRouterMaxPrice{
+				Prompt: fieldFromPtr(p.MaxPrice.Prompt), Completion: fieldFromPtr(p.MaxPrice.Completion),
+				Request: fieldFromPtr(p.MaxPrice.Request), Image: fieldFromPtr(p.MaxPrice.Image),
+			}
+		}
+		out.Provider = prov
+	}
+	return out
+}
+
+func fieldFromPtr[T any](ptr *T) schemas.Field[T] {
+	if ptr == nil {
+		return schemas.Absent[T]()
+	}
+	return schemas.Set(*ptr)
+}
+
+func capabilityFromFixture(ref *openRouterCapabilityRef) *OpenRouterCapability {
+	if ref == nil {
+		return nil
+	}
+	out := &OpenRouterCapability{
+		ID: ref.ID, SupportedParameters: ref.SupportedParameters, Tokenizer: ref.Tokenizer,
+	}
+	if ref.Reasoning != nil {
+		out.Reasoning = &OpenRouterReasoningCapability{
+			Mandatory: ref.Reasoning.Mandatory, SupportedEfforts: ref.Reasoning.SupportedEfforts,
+			DefaultEffort: ref.Reasoning.DefaultEffort, SupportsMaxTokens: ref.Reasoning.SupportsMaxTokens,
+		}
+	}
+	return out
+}
+
+func toolsFromFixture(refs []openRouterFixtureTool) []Tool {
+	if len(refs) == 0 {
+		return nil
+	}
+	out := make([]Tool, 0, len(refs))
+	for _, ref := range refs {
+		out = append(out, Tool{Name: ref.Name, Description: ref.Description, Parameters: ref.InputSchema})
+	}
+	return out
+}
+
+func assistantFromFixture(ref openRouterAssistantRef) (ProviderAssistantReplay, error) {
+	rawCalls, err := json.Marshal(ref.ToolCalls)
+	if err != nil {
+		return ProviderAssistantReplay{}, err
+	}
+	return ProviderAssistantReplay{
+		Provider: ref.Provider, AssistantContent: ref.AssistantContent,
+		ReasoningContent: ref.ReasoningContent, ReasoningDetails: ref.ReasoningDetails,
+		RawToolCalls: rawCalls,
+	}, nil
+}
+
+func callsFromFixture(refs []openRouterCallRef) []ProviderToolResultEntry {
+	if len(refs) == 0 {
+		return nil
+	}
+	out := make([]ProviderToolResultEntry, 0, len(refs))
+	for _, ref := range refs {
+		out = append(out, ProviderToolResultEntry{
+			ToolUseID: ref.ToolUseID, Index: ref.Index, ToolName: ref.ToolName,
+			ToolResultContent: ref.ToolResultContent, ToolResultIsError: ref.ToolResultIsError,
+		})
+	}
+	return out
+}
+
+func nativeConversationFromFixture(ref *openRouterNativeRef) (*NativeConversation, error) {
+	if ref == nil {
+		//nolint:nilnil // An absent conversation is a valid request.
+		return nil, nil
+	}
+	out := &NativeConversation{InitialPrompt: ref.InitialPrompt, RoundInstruction: ref.RoundInstruction}
+	for _, round := range ref.Rounds {
+		assistant, err := assistantFromFixture(round.Assistant)
+		if err != nil {
+			return nil, err
+		}
+		out.Rounds = append(out.Rounds, ProviderToolRound{
+			Assistant: assistant, Calls: callsFromFixture(round.Calls),
+		})
+	}
+	return out, nil
+}
+
+func priorRoundFromFixture(ref *openRouterPriorRoundRef) (*ProviderToolRound, error) {
+	if ref == nil {
+		//nolint:nilnil // An absent prior round is a valid request.
+		return nil, nil
+	}
+	assistant, err := assistantFromFixture(ref.Assistant)
+	if err != nil {
+		return nil, err
+	}
+	return &ProviderToolRound{Assistant: assistant, Calls: callsFromFixture(ref.Calls)}, nil
+}
+
+func requestFromFixture(t *testing.T, tc openRouterRequestCase) OpenRouterRequest {
+	t.Helper()
+	native, err := nativeConversationFromFixture(tc.Options.NativeConversation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prior, err := priorRoundFromFixture(tc.Options.PriorRound)
+	if err != nil {
+		t.Fatal(err)
+	}
+	choice := tc.Options.ToolChoice
+	if choice == "any" || choice == "tool" {
+		choice = ""
+	}
+	cfg := schemas.AIOpenRouterConfig{
+		SiteName: tc.Config.SiteName, SiteURL: tc.Config.SiteURL,
+		CacheControl: tc.Config.CacheControl, Routing: routingFromFixture(tc.Config.Routing),
+	}
+	return OpenRouterRequest{
+		Model: tc.Model, Prompt: tc.Prompt, MaxTokens: tc.Options.MaxTokens,
+		Temperature: fieldFromPtr(tc.Options.Temperature), TraceID: tc.Options.TraceID,
+		Config: cfg, Classification: leaf.DataClassificationInternal,
+		Capability: capabilityFromFixture(tc.Capability), Tools: toolsFromFixture(tc.Options.Tools),
+		ToolChoice: choice, ForcedToolName: tc.Options.ForcedToolName,
+		DisableParallel: tc.Options.DisableParallel, NativeConversation: native, PriorRound: prior,
+		JSONSchema: tc.Options.JSONSchema, Effort: tc.Options.Effort, Thinking: tc.Options.Thinking,
+		ThinkingBudget: tc.Options.ThinkingBudget,
+	}
+}
+
+func assertOpenRouterRequestMatches(t *testing.T, tc openRouterRequestCase) {
+	t.Helper()
+	req := requestFromFixture(t, tc)
+	got, err := EncodeOpenRouterRequest(req)
+	if err != nil {
+		t.Fatalf("EncodeOpenRouterRequest(%s): %v", tc.ID, err)
+	}
+	if string(got.Body) != tc.Body {
+		t.Fatalf("%s body:\n got %s\nwant %s", tc.ID, got.Body, tc.Body)
+	}
+	sum := sha256.Sum256(got.Body)
+	if got.SHA256.String() != hex.EncodeToString(sum[:]) {
+		t.Fatalf("%s digest = %s", tc.ID, got.SHA256)
+	}
+}
+
+func responseErrorFor(name string) error {
+	switch name {
+	case "response_invalid":
+		return ErrCompatibleResponseInvalid
+	case "response_too_large":
+		return ErrCompatibleResponseTooLarge
+	default:
+		return nil
+	}
+}
+
+func assertTokenMapMatches(
+	t *testing.T, id string, result OpenRouterResult, cost *ReportedCost, ref *openRouterTokenMapRef,
+) {
+	t.Helper()
+	if ref == nil {
+		if cost != nil {
+			t.Fatalf("%s: reported cost = %+v, want nil", id, cost)
+		}
+		return
+	}
+	if cost == nil {
+		t.Fatalf("%s: reported cost is nil, want %+v", id, ref)
+	}
+	assertTokenUsageMatches(t, id, result, ref)
+	assertTokenCostMatches(t, id, cost, ref)
+}
+
+func assertTokenUsageMatches(t *testing.T, id string, result OpenRouterResult, ref *openRouterTokenMapRef) {
+	t.Helper()
+	assertOptionalToken(t, id+" prompt", result.Usage.PromptTokens, ref.PromptTokens)
+	assertOptionalToken(t, id+" completion", result.Usage.CompletionTokens, ref.CompletionTokens)
+	assertOptionalToken(t, id+" total", result.Usage.TotalTokens, ref.TotalTokens)
+	if ref.Model != nil && result.Model != *ref.Model {
+		t.Fatalf("%s: model = %q, want %q", id, result.Model, *ref.Model)
+	}
+	assertOptionalTokenPointer(t, id+" cache read", result.Usage.CacheReadTokens, ref.CacheReadTokens)
+	assertOptionalTokenPointer(t, id+" cache creation", result.Usage.CacheCreationTokens, ref.CacheCreationTokens)
+	assertOptionalTokenPointer(t, id+" reasoning", result.Usage.ReasoningTokens, ref.ReasoningTokens)
+}
+
+func assertTokenCostMatches(t *testing.T, id string, cost *ReportedCost, ref *openRouterTokenMapRef) {
+	t.Helper()
+	assertOptionalFloat(t, id+" cost_usd", cost.CreditsUSD, ref.CostUSD)
+	assertOptionalFloat(t, id+" upstream", cost.UpstreamInferenceCostUSD, ref.UpstreamInferenceCost)
+	assertOptionalFloat(t, id+" cache_discount", cost.CacheDiscountUSD, ref.CacheDiscount)
+}
+
+func assertOptionalToken(t *testing.T, label string, got int64, want *int64) {
+	t.Helper()
+	if want != nil && got != *want {
+		t.Fatalf("%s = %d, want %d", label, got, *want)
+	}
+}
+
+func assertOptionalTokenPointer(t *testing.T, label string, got, want *int64) {
+	t.Helper()
+	if want != nil && got != nil && *got != *want {
+		t.Fatalf("%s = %d, want %d", label, *got, *want)
+	}
+}
+
+func assertOptionalFloat(t *testing.T, label string, got, want *float64) {
+	t.Helper()
+	if want == nil {
+		if got != nil {
+			t.Fatalf("%s = %v, want nil", label, *got)
+		}
+		return
+	}
+	if got == nil || math.Abs(*got-*want) > 1e-15 {
+		t.Fatalf("%s = %v, want %v", label, got, *want)
+	}
+}
+
+func assertResponseReference(t *testing.T, tc openRouterResponseCase, result OpenRouterResult, cost *ReportedCost) {
+	t.Helper()
+	ref := tc.Reference
+	if ref.Content != nil && result.Content != *ref.Content {
+		t.Fatalf("%s: content = %q, want %q", tc.ID, result.Content, *ref.Content)
+	}
+	if ref.StopReason != nil && result.FinishReason != *ref.StopReason {
+		t.Fatalf("%s: finish = %q, want %q", tc.ID, result.FinishReason, *ref.StopReason)
+	}
+	if len(result.ToolCalls) != len(ref.ToolCalls) {
+		t.Fatalf("%s: tool calls = %d, want %d", tc.ID, len(result.ToolCalls), len(ref.ToolCalls))
+	}
+	for index, want := range ref.ToolCalls {
+		got := result.ToolCalls[index]
+		if got.ID != want.ID || got.Name != want.Name {
+			t.Fatalf("%s: tool[%d] = %s/%s, want %s/%s", tc.ID, index, got.ID, got.Name, want.ID, want.Name)
+		}
+	}
+	assertTokenMapMatches(t, tc.ID, result, cost, ref.TokenMap)
+}
+
+func assertResponseCases(t *testing.T, fixture openRouterFixture) {
+	t.Helper()
+	for _, tc := range fixture.ResponseCases {
+		t.Run(tc.ID, func(t *testing.T) {
+			result, cost, err := DecodeOpenRouterResponse([]byte(tc.Raw), tc.MaxBytes, tc.ConfiguredModel)
+			if tc.GoError != "" {
+				want := responseErrorFor(tc.GoError)
+				if want == nil || !errors.Is(err, want) {
+					t.Fatalf("error = %v, want %v", err, want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertResponseReference(t, tc, result, cost)
+		})
+	}
+}
+
+func assertCostCases(t *testing.T, fixture openRouterFixture) {
+	t.Helper()
+	for _, tc := range fixture.CostCases {
+		t.Run(tc.ID, func(t *testing.T) {
+			result, cost, err := DecodeOpenRouterResponse(
+				[]byte(tc.ResponseRaw), OpenRouterDefaultResponseBytes, tc.ConfiguredModel)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertTokenMapMatches(t, tc.ID, result, cost, tc.Reference)
+		})
+	}
+}
+
+func assertToolSupportCases(t *testing.T, fixture openRouterFixture) {
+	t.Helper()
+	for _, tc := range fixture.ToolSupport {
+		t.Run(tc.ID, func(t *testing.T) {
+			req := OpenRouterRequest{
+				Model: "qwen/qwen3.7-flash", Prompt: "hi",
+				Classification: leaf.DataClassificationInternal,
+				Capability:     capabilityFromFixture(tc.Entry),
+			}
+			if tc.HasTools {
+				req.Tools = []Tool{{Name: "read_file", Parameters: ToolSchema{Type: "object"}}}
+			}
+			_, err := EncodeOpenRouterRequest(req)
+			if tc.Reference.Reason == string(leaf.ProviderUnsupportedCallOption) {
+				if !errors.Is(err, ErrOpenRouterToolsUnsupported) {
+					t.Fatalf("error = %v, want ErrOpenRouterToolsUnsupported", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestOpenRouterReferenceCases(t *testing.T) {
+	fixture := loadOpenRouterFixture(t)
+	for _, tc := range fixture.RequestCases {
+		t.Run("request/"+tc.ID, func(t *testing.T) { assertOpenRouterRequestMatches(t, tc) })
+	}
+	assertResponseCases(t, fixture)
+	assertCostCases(t, fixture)
+	assertToolSupportCases(t, fixture)
+}
+
+func TestOpenRouterCodecMatchesKept(t *testing.T) {
+	fixture := loadOpenRouterFixture(t)
+	for _, tc := range fixture.RequestCases {
+		t.Run(tc.ID, func(t *testing.T) {
+			assertOpenRouterRequestMatches(t, tc)
+			if strings.Contains(tc.Body, `"models"`) {
+				t.Fatalf("%s: body must never carry a models array", tc.ID)
+			}
+		})
+	}
+	if OpenRouterDefaultModel != "openai/gpt-4o-mini" || OpenRouterOrigin != "https://openrouter.ai" ||
+		OpenRouterChatPath != "/api/v1/chat/completions" ||
+		OpenRouterDefaultTimeoutMs != 60_000 ||
+		OpenRouterDefaultRetryMaxAttempts != 3 || OpenRouterDefaultRetryBackoffMs != 1000 ||
+		OpenRouterDefaultResponseBytes != leaf.OpenaiCompatibleMaxResponseBytes {
+		t.Fatal("OpenRouter defaults differ from the pinned values")
+	}
+}
+
+func TestOpenRouterNativeRefusalFinishReason(t *testing.T) {
+	cases := []struct {
+		name       string
+		native     string
+		wantFinish string
+		wantNative string
+	}{
+		{name: "native refusal", native: `"refusal"`, wantFinish: "refusal", wantNative: "refusal"},
+		{name: "absent native", native: "", wantFinish: "content_filter", wantNative: ""},
+		{name: "null native", native: `null`, wantFinish: "content_filter", wantNative: ""},
+		{name: "moderation native", native: `"moderation"`, wantFinish: "content_filter", wantNative: "moderation"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := `{"choices":[{"message":{"role":"assistant","content":null},"finish_reason":"content_filter"}]}`
+			if tc.native != "" {
+				raw = `{"choices":[{"message":{"role":"assistant","content":null},` +
+					`"finish_reason":"content_filter","native_finish_reason":` + tc.native + `}]}`
+			}
+			result, _, err := DecodeOpenRouterResponse([]byte(raw), OpenRouterDefaultResponseBytes, "vendor/model")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.NativeFinishReason != tc.wantNative || result.FinishReason != tc.wantFinish ||
+				result.Content != "" || len(result.ToolCalls) != 0 {
+				t.Fatalf("got %+v", result)
+			}
+		})
+	}
+}
+
+func TestOpenRouterToolRequestRefusedWithoutToolsSupport(t *testing.T) {
+	lacking := &OpenRouterCapability{ID: "qwen/qwen3.7-flash", SupportedParameters: []string{"response_format"}}
+	tool := []Tool{{Name: "read_file", Parameters: ToolSchema{Type: "object"}}}
+	req := OpenRouterRequest{
+		Model: "qwen/qwen3.7-flash", Prompt: "hi", Tools: tool,
+		Classification: leaf.DataClassificationInternal, Capability: lacking,
+	}
+	got, err := EncodeOpenRouterRequest(req)
+	if !errors.Is(err, ErrOpenRouterToolsUnsupported) || len(got.Body) != 0 {
+		t.Fatalf("got (%q, %v), want ErrOpenRouterToolsUnsupported with no body", got.Body, err)
+	}
+	req.Capability = &OpenRouterCapability{ID: "qwen/qwen3.7-flash", SupportedParameters: []string{"tools"}}
+	if _, err = EncodeOpenRouterRequest(req); err != nil {
+		t.Fatalf("tools-supporting capability refused: %v", err)
+	}
+	req.Capability = nil
+	if _, err = EncodeOpenRouterRequest(req); err != nil {
+		t.Fatalf("absent capability refused: %v", err)
+	}
+	req.Tools = nil
+	req.Capability = lacking
+	if _, err = EncodeOpenRouterRequest(req); err != nil {
+		t.Fatalf("no-tools request refused: %v", err)
+	}
+}
+
+func TestOpenRouterShapingRoutingAndHints(t *testing.T) {
+	if got := RequireParameters(nil, false); got != nil {
+		t.Fatalf("no feature created provider %+v", got)
+	}
+	changed := RequireParameters(nil, true)
+	if changed == nil || !changed.RequireParameters.IsSet() || !changed.RequireParameters.Value {
+		t.Fatalf("routed feature provider = %+v", changed)
+	}
+	explicit := RequireParameters(&schemas.OpenRouterProviderRouting{RequireParameters: schemas.Set(false)}, true)
+	if explicit.RequireParameters.Value {
+		t.Fatal("operator require_parameters false was overwritten")
+	}
+	hints := OpenRouterHints{
+		Temperature: new(float64), TopP: new(float64), Stop: []string{"END"}, ParallelToolCalls: new(bool),
+	}
+	capability := &OpenRouterCapability{SupportedParameters: []string{"tools", "max_tokens"}}
+	DropUnlistedHints(&hints, capability)
+	if hints.Temperature != nil || hints.TopP != nil || hints.Stop != nil || hints.ParallelToolCalls != nil {
+		t.Fatalf("unlisted hints survived: %+v", hints)
+	}
+	kept := OpenRouterHints{Temperature: new(float64), ParallelToolCalls: new(bool)}
+	DropUnlistedHints(&kept, nil)
+	if kept.Temperature == nil || kept.ParallelToolCalls == nil {
+		t.Fatalf("hints without an entry were dropped: %+v", kept)
+	}
+	listed := OpenRouterHints{Temperature: new(float64), ParallelToolCalls: new(bool)}
+	DropUnlistedHints(&listed, &OpenRouterCapability{
+		SupportedParameters: []string{"temperature", "parallel_tool_calls"},
+	})
+	if listed.Temperature == nil || listed.ParallelToolCalls == nil {
+		t.Fatalf("listed hints were dropped: %+v", listed)
+	}
+	assertOpenRouterRoutingMerge(t)
+}
+
+func assertOpenRouterRoutingMerge(t *testing.T) {
+	t.Helper()
+	routing := &schemas.OpenRouterRoutingConfig{
+		Provider: &schemas.OpenRouterProviderRouting{
+			Only: []string{"openai"}, Sort: schemas.Set("cost"), RequireParameters: schemas.Set(false),
+			Quantizations: []string{"fp8"},
+			MaxPrice:      &schemas.OpenRouterMaxPrice{Prompt: schemas.Set(1.0)},
+		},
+		ZDR: schemas.Set(true), DataCollection: schemas.Set("deny"),
+	}
+	req := OpenRouterRequest{
+		Model: "openai/gpt-4o-mini", Prompt: "route",
+		Config:         schemas.AIOpenRouterConfig{CacheControl: true, Routing: routing},
+		Classification: leaf.DataClassificationInternal,
+	}
+	got, err := EncodeOpenRouterRequest(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body struct {
+		Provider map[string]json.RawMessage `json:"provider"`
+	}
+	if err = json.Unmarshal(got.Body, &body); err != nil {
+		t.Fatal(err)
+	}
+	keys := []string{"only", "sort", "require_parameters", "quantizations", "max_price", "zdr", "data_collection"}
+	for _, key := range keys {
+		if _, ok := body.Provider[key]; !ok {
+			t.Fatalf("provider field %q missing from %s", key, got.Body)
+		}
+	}
+	req.Tools = []Tool{{Name: "read_file", Parameters: ToolSchema{Type: "object"}}}
+	got, err = EncodeOpenRouterRequest(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal(got.Body, &body); err != nil {
+		t.Fatal(err)
+	}
+	var require bool
+	if err = json.Unmarshal(body.Provider["require_parameters"], &require); err != nil || require {
+		t.Fatalf("operator require_parameters false changed: %v %v", require, err)
+	}
+}
+
+func TestOpenRouterSessionKeyRules(t *testing.T) {
+	one := strings.Repeat("a", 1)
+	maxKey := strings.Repeat("b", OpenRouterSessionMaxChars)
+	tooLong := strings.Repeat("c", OpenRouterSessionMaxChars+1)
+	if got := SessionKey(one, nil); got != one {
+		t.Fatalf("session key = %q, want %q", got, one)
+	}
+	if got := SessionKey(maxKey, &schemas.OpenRouterProviderRouting{}); got != maxKey {
+		t.Fatalf("max session key = %q, want %q", got, maxKey)
+	}
+	for name, trace := range map[string]string{"absent": "", "too long": tooLong} {
+		if got := SessionKey(trace, nil); got != "" {
+			t.Fatalf("%s trace produced session key %q", name, got)
+		}
+	}
+	if got := SessionKey(one, &schemas.OpenRouterProviderRouting{Order: []string{"OpenAI"}}); got != "" {
+		t.Fatalf("provider order produced session key %q", got)
+	}
+}
+
+func TestOpenRouterStructuredOutputRetryAndValidation(t *testing.T) {
+	strict := json.RawMessage(`{"type":"object","properties":{"files":{"type":"array",` +
+		`"items":{"type":"string"}},"count":{"type":"integer"}},"required":["files","count"],` +
+		`"additionalProperties":false}`)
+	plan := assertOpenRouterStructuredPlans(t, strict)
+	assertOpenRouterStructuredValidation(t, strict, plan)
+	assertOpenRouterStructuredRequest(t, strict)
+}
+
+func assertOpenRouterStructuredPlans(t *testing.T, strict json.RawMessage) OpenRouterStructuredPlan {
+	t.Helper()
+	plan, err := PlanOpenRouterOutput(strict)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Mode != "json_schema" || plan.Reason != "" ||
+		!strings.Contains(string(plan.ResponseFormat), `"strict":true`) {
+		t.Fatalf("strict plan = %+v", plan)
+	}
+	record := json.RawMessage(`{"type":"object","additionalProperties":{"type":"string"}}`)
+	fallbackPlan, err := PlanOpenRouterOutput(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fallbackPlan.Mode != "json_object" || fallbackPlan.Reason != "schema_not_strict_representable" ||
+		fallbackPlan.PromptInstruction == "" {
+		t.Fatalf("json_object plan = %+v", fallbackPlan)
+	}
+	prompt, err := ApplyJSONModeInstruction("list files", fallbackPlan.PromptInstruction)
+	if err != nil || !strings.HasPrefix(prompt, "list files\n\n") {
+		t.Fatalf("json mode prompt = %q, %v", prompt, err)
+	}
+	routePlan, err := PlanOpenRouterRouteFallback(strict)
+	if err != nil || routePlan.Mode != "json_object" || routePlan.Reason != "route_refused_json_schema" {
+		t.Fatalf("route fallback plan = %+v, %v", routePlan, err)
+	}
+	if _, err = PlanOpenRouterOutput(json.RawMessage(`{"type":"string","pattern":"^a"}`)); err == nil {
+		t.Fatal("unsupported schema keyword accepted")
+	}
+	return plan
+}
+
+func assertOpenRouterStructuredValidation(
+	t *testing.T, strict json.RawMessage, plan OpenRouterStructuredPlan,
+) {
+	t.Helper()
+	result, err := CompleteOpenRouterStructuredOutput(
+		OpenRouterResult{Content: `{"files":["a.txt"],"count":1}`, FinishReason: "stop"}, strict, plan)
+	if err != nil || result.Content != `{"files":["a.txt"],"count":1}` {
+		t.Fatalf("valid structured output = %+v, %v", result, err)
+	}
+	invalid := OpenRouterResult{Content: `{"files":"a.txt","count":"two"}`, FinishReason: "stop"}
+	if _, err = CompleteOpenRouterStructuredOutput(
+		invalid, strict, plan,
+	); !errors.Is(err, ErrCompatibleResponseInvalid) {
+		t.Fatalf("invalid structured output error = %v", err)
+	}
+	truncated := OpenRouterResult{Content: `{"files":["a`, FinishReason: "length"}
+	if _, err = CompleteOpenRouterStructuredOutput(
+		truncated, strict, plan,
+	); !errors.Is(err, ErrCompatibleResponseInvalid) {
+		t.Fatalf("truncated structured output error = %v", err)
+	}
+	toolResult, err := CompleteOpenRouterStructuredOutput(
+		OpenRouterResult{Content: "", FinishReason: "tool_calls", ToolCalls: []ProviderToolCall{{ID: "c1"}}},
+		strict, plan)
+	if err != nil || len(toolResult.ToolCalls) != 1 {
+		t.Fatalf("tool structured output = %+v, %v", toolResult, err)
+	}
+}
+
+func assertOpenRouterStructuredRequest(t *testing.T, strict json.RawMessage) {
+	t.Helper()
+	req := OpenRouterRequest{
+		Model: "openai/gpt-4o-mini", Prompt: "list files", JSONSchema: strict,
+		Classification: leaf.DataClassificationInternal,
+	}
+	body, err := EncodeOpenRouterRequest(req)
+	if err != nil || !strings.Contains(string(body.Body), `"response_format"`) ||
+		!strings.Contains(string(body.Body), `"require_parameters":true`) {
+		t.Fatalf("structured request body = %s, %v", body.Body, err)
+	}
+}
+
+func TestOpenRouterReasoningShaping(t *testing.T) {
+	efforts := &OpenRouterCapability{
+		Reasoning: &OpenRouterReasoningCapability{SupportedEfforts: []string{"high", "low"}},
+	}
+	budget := &OpenRouterCapability{Reasoning: &OpenRouterReasoningCapability{SupportsMaxTokens: true}}
+	mandatory := &OpenRouterCapability{Reasoning: &OpenRouterReasoningCapability{
+		Mandatory: true, SupportedEfforts: []string{"max", "high", "low"},
+	}}
+	both := &OpenRouterCapability{Reasoning: &OpenRouterReasoningCapability{
+		SupportedEfforts: []string{"high"}, SupportsMaxTokens: true,
+	}}
+	budgetValue := int64(512)
+	thinkingOff, thinkingOn := false, true
+	cases := []struct {
+		name       string
+		effort     string
+		thinking   *bool
+		budget     *int64
+		capability *OpenRouterCapability
+		want       *OpenRouterReasoningBody
+	}{
+		{"supported effort", "high", nil, nil, efforts, &OpenRouterReasoningBody{Effort: "high"}},
+		{"unsupported effort", "medium", nil, nil, efforts, nil},
+		{"supported budget", "", nil, &budgetValue, budget, &OpenRouterReasoningBody{MaxTokens: &budgetValue}},
+		{"unsupported budget", "", nil, &budgetValue, efforts, nil},
+		{"effort precedence", "high", &thinkingOff, &budgetValue, both, &OpenRouterReasoningBody{Effort: "high"}},
+		{"mandatory thinking off", "", &thinkingOff, nil, mandatory, &OpenRouterReasoningBody{Effort: "low"}},
+		{"thinking off enabled false", "", &thinkingOff, nil, efforts, &OpenRouterReasoningBody{Enabled: &thinkingOff}},
+		{"thinking on sends nothing", "", &thinkingOn, nil, budget, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assertReasoningBody(t, ReasoningFor(tc.effort, tc.thinking, tc.budget, tc.capability), tc.want)
+		})
+	}
+}
+
+func assertReasoningBody(t *testing.T, got, want *OpenRouterReasoningBody) {
+	t.Helper()
+	if got == nil || want == nil {
+		if got != want {
+			t.Fatalf("reasoning = %+v, want %+v", got, want)
+		}
+		return
+	}
+	if got.Effort != want.Effort || !equalTokenPointer(got.MaxTokens, want.MaxTokens) ||
+		!equalBoolPointer(got.Enabled, want.Enabled) {
+		t.Fatalf("reasoning = %+v, want %+v", got, want)
+	}
+}
+
+func equalTokenPointer(left, right *int64) bool {
+	if left == nil || right == nil {
+		return left == right
+	}
+	return *left == *right
+}
+
+func equalBoolPointer(left, right *bool) bool {
+	if left == nil || right == nil {
+		return left == right
+	}
+	return *left == *right
+}
+
+func TestOpenRouterCacheBreakpointsByModel(t *testing.T) {
+	cached := []string{
+		"anthropic/claude-sonnet-4", "google/gemini-2.5-flash", "deepseek/deepseek-v3.2", "qwen/qwen3-max",
+	}
+	plain := []string{
+		"qwen/qwen3.7-flash", "deepseek/deepseek-flash-latest", "openai/gpt-4o-mini", "vendor/unlisted-model",
+	}
+	for _, model := range cached {
+		part, ok := ApplyCacheControl("Stable prompt prefix", model, true).([]OpenRouterCacheControlPart)
+		if !ok || len(part) != 1 || part[0].Text != "Stable prompt prefix" ||
+			part[0].CacheControl.Type != "ephemeral" {
+			t.Fatalf("%s cache content = %#v", model, part)
+		}
+		if got := ApplyCacheControl("Stable prompt prefix", model, false); got != "Stable prompt prefix" {
+			t.Fatalf("%s disabled cache content = %#v", model, got)
+		}
+	}
+	for _, model := range plain {
+		if got := ApplyCacheControl("Stable prompt prefix", model, true); got != "Stable prompt prefix" {
+			t.Fatalf("%s unlisted cache content = %#v", model, got)
+		}
+	}
+	fixture := loadOpenRouterFixture(t)
+	byID := map[string]openRouterRequestCase{}
+	for _, tc := range fixture.RequestCases {
+		byID[tc.ID] = tc
+	}
+	cachedReq := requestFromFixture(t, byID["native-replay-cache"])
+	cachedBody, err := EncodeOpenRouterRequest(cachedReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cachedReq.Config.CacheControl = false
+	plainBody, err := EncodeOpenRouterRequest(cachedReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(cachedBody.Body), `"cache_control":{"type":"ephemeral"}`) ||
+		strings.Contains(string(plainBody.Body), `"cache_control"`) {
+		t.Fatalf("cache replay bodies differ unexpectedly: %s / %s", cachedBody.Body, plainBody.Body)
+	}
+}
+
+func TestOpenRouterResponseScreeningRejectsHostileInput(t *testing.T) {
+	assertRejected := func(name string, raw []byte) {
+		t.Helper()
+		if _, _, err := DecodeOpenRouterResponse(
+			raw, OpenRouterDefaultResponseBytes, "vendor/model",
+		); !errors.Is(err, ErrCompatibleResponseInvalid) {
+			t.Fatalf("%s: error = %v, want ErrCompatibleResponseInvalid", name, err)
+		}
+	}
+	assertRejected("invalid utf8",
+		[]byte("{\"model\":\"vendor/model\",\"choices\":[{\"message\":{\"content\":\"\xff\"}}]}"))
+	assertRejected("nul control", []byte(`{"model":"vendor/model","choices":[{"message":{"content":"a\u0000b"}}]}`))
+	assertRejected("bidi control", []byte(`{"model":"vendor/model","choices":[{"message":{"content":"a\u202eb"}}]}`))
+	assertRejected("error in 200", []byte(`{"error":{"code":402,"message":"no credits"}}`))
+	assertRejected("finish reason error",
+		[]byte(`{"model":"vendor/model","choices":[{"message":{"content":"x"},"finish_reason":"error"}]}`))
+	assertRejected("model mismatch",
+		[]byte(`{"model":"other/model","choices":[{"message":{"content":"x"},"finish_reason":"stop"}]}`))
+	cleaned := CleanOpenRouterUpstreamText("bad\x1b[31m\u202e"+strings.Repeat("A", 500), OpenRouterErrorFieldMaxChars)
+	if strings.ContainsAny(cleaned, "\x1b\u202e") || len(cleaned) > OpenRouterErrorFieldMaxChars {
+		t.Fatalf("cleaned text = %q", cleaned)
+	}
+	fixture := loadOpenRouterFixture(t)
+	for _, tc := range fixture.ErrorCases {
+		if tc.ID != "400-hostile-message-and-raw" {
+			continue
+		}
+		failure := DecodeOpenRouterError(tc.Status, 0, []byte(tc.Body))
+		if strings.Contains(failure.Message, "RAW-UPSTREAM-PAYLOAD-SENTINEL") ||
+			strings.Contains(failure.Message, "FLAGGED-USER-INPUT-SENTINEL") ||
+			strings.Contains(failure.Message, strings.Repeat("A", OpenRouterErrorFieldMaxChars+1)) {
+			t.Fatalf("hostile error message leaked or exceeded cap: %q", failure.Message)
+		}
+	}
+}
+
+type openRouterFailureExpectation struct {
+	class      OpenRouterFailureClass
+	reason     leaf.ProviderReason
+	retryable  bool
+	retryAfter time.Duration
+}
+
+func openRouterFailureExpectations() map[string]openRouterFailureExpectation {
+	const default429 = 60 * time.Second
+	return map[string]openRouterFailureExpectation{
+		"400-bad-request":               {OpenRouterFailureNotCounted, leaf.ProviderErrorReason, false, 0},
+		"401-unauthorized":              {OpenRouterFailureOpenNow, leaf.ProviderAuthFailed, false, 0},
+		"402-payment-required":          {OpenRouterFailureOpenNow, leaf.ProviderBillingFailed, false, 0},
+		"403-guardrail-reasons":         {OpenRouterFailureNotCounted, leaf.ProviderModerationBlocked, false, 0},
+		"403-guardrail-flagged-input":   {OpenRouterFailureNotCounted, leaf.ProviderModerationBlocked, false, 0},
+		"403-guardrail-patterns":        {OpenRouterFailureNotCounted, leaf.ProviderModerationBlocked, false, 0},
+		"403-billing-limit-source":      {OpenRouterFailureOpenNow, leaf.ProviderBillingFailed, false, 0},
+		"403-auth-other":                {OpenRouterFailureOpenNow, leaf.ProviderAuthFailed, false, 0},
+		"404-routing-message":           {OpenRouterFailureNotCounted, leaf.ProviderErrorReason, false, 0},
+		"404-routing-marker":            {OpenRouterFailureNotCounted, leaf.ProviderErrorReason, false, 0},
+		"404-other":                     {OpenRouterFailureNotCounted, leaf.ProviderErrorReason, false, 0},
+		"408-timeout":                   {OpenRouterFailureCountedFailure, leaf.ProviderErrorReason, true, 0},
+		"413-too-large":                 {OpenRouterFailureNotCounted, leaf.ProviderErrorReason, false, 0},
+		"429-plain-retry-after-seconds": {OpenRouterFailureCooldown, leaf.ProviderErrorReason, true, 2 * time.Second},
+		"429-plain-retry-after-capped": {
+			OpenRouterFailureCooldown, leaf.ProviderErrorReason, true, 3600 * time.Second,
+		},
+		"429-plain-retry-after-invalid": {OpenRouterFailureCooldown, leaf.ProviderErrorReason, true, default429},
+		"429-plain-absent":              {OpenRouterFailureCooldown, leaf.ProviderErrorReason, true, default429},
+		"500-server":                    {OpenRouterFailureCountedFailure, leaf.ProviderOutcomeUnknown, false, 0},
+		"502-bad-gateway":               {OpenRouterFailureCountedFailure, leaf.ProviderOutcomeUnknown, false, 0},
+		"503-routing-refusal-message":   {OpenRouterFailureNotCounted, leaf.ProviderErrorReason, true, 0},
+		"503-routing-refusal-marker":    {OpenRouterFailureNotCounted, leaf.ProviderErrorReason, true, 0},
+		"503-generic":                   {OpenRouterFailureCountedFailure, leaf.ProviderOutcomeUnknown, false, 0},
+		"504-gateway-timeout":           {OpenRouterFailureCountedFailure, leaf.ProviderOutcomeUnknown, false, 0},
+		"400-hostile-message-and-raw":   {OpenRouterFailureNotCounted, leaf.ProviderErrorReason, false, 0},
+		"400-non-json-body":             {OpenRouterFailureNotCounted, leaf.ProviderErrorReason, false, 0},
+	}
+}
+
+func TestOpenRouterErrorEnvelopeStatusMatrix(t *testing.T) {
+	expectations := openRouterFailureExpectations()
+	fixture := loadOpenRouterFixture(t)
+	if len(fixture.ErrorCases) != len(expectations) {
+		t.Fatalf("error cases = %d, expectations = %d", len(fixture.ErrorCases), len(expectations))
+	}
+	for _, tc := range fixture.ErrorCases {
+		t.Run(tc.ID, func(t *testing.T) {
+			want, ok := expectations[tc.ID]
+			if !ok {
+				t.Fatalf("no expectation for %s", tc.ID)
+			}
+			assertOpenRouterErrorCase(t, tc, want)
+		})
+	}
+	failure := DecodeOpenRouterError(400, 0, []byte(fixture.ErrorCases[0].Body))
+	if failure.Message != "HTTP 400 invalid_request: bad" {
+		t.Fatalf("message = %q", failure.Message)
+	}
+}
+
+func assertOpenRouterErrorCase(
+	t *testing.T, tc openRouterErrorCase, want openRouterFailureExpectation,
+) {
+	t.Helper()
+	got := DecodeOpenRouterError(tc.Status, fixtureRetryAfter(tc.Headers["Retry-After"]), []byte(tc.Body))
+	if got.Class != want.class || got.Reason != want.reason || got.Retryable != want.retryable ||
+		got.RetryAfter != want.retryAfter {
+		t.Fatalf("failure = %+v, want %+v", got, want)
+	}
+	if strings.Contains(got.Message, "RAW-UPSTREAM-PAYLOAD-SENTINEL") ||
+		strings.Contains(got.Message, "FLAGGED-USER-INPUT-SENTINEL") ||
+		strings.Contains(got.Message, "not-json") {
+		t.Fatalf("message leaked raw input: %q", got.Message)
+	}
+}
+
+func fixtureRetryAfter(raw string) time.Duration {
+	switch raw {
+	case "2":
+		return 2 * time.Second
+	case "999999":
+		return 999999 * time.Second
+	default:
+		return 0
+	}
+}
+
+func TestOpenRouterCapabilityTableLookupAndDigest(t *testing.T) {
+	fixture := loadCapabilitiesFixture(t)
+	table := DefaultOpenRouterCapabilities()
+	if len(fixture.Entries) == 0 {
+		t.Fatal("capability fixture is empty")
+	}
+	for _, want := range fixture.Entries {
+		got, ok := table.Lookup(want.ID)
+		if !ok {
+			t.Fatalf("%s missing from the capability table", want.ID)
+		}
+		if got.ContextLength != want.ContextLength || got.Tokenizer != want.Tokenizer ||
+			strings.Join(got.SupportedParameters, ",") != strings.Join(want.SupportedParameters, ",") {
+			t.Fatalf("%s capability = %+v, want %+v", want.ID, got, want)
+		}
+		assertCapabilityReasoning(t, want, got)
+		assertCapabilityPricing(t, want, got)
+	}
+	if _, ok := table.Lookup("nobody/no-such-model"); ok {
+		t.Fatal("unknown model found in the capability table")
+	}
+	if got := (OpenRouterCapability{Tokenizer: "GPT"}).EstimatorModel("vendor/model"); got != "gpt-4o" {
+		t.Fatalf("GPT estimator = %q", got)
+	}
+	if got := (OpenRouterCapability{Tokenizer: "Claude"}).EstimatorModel("vendor/model"); got != "claude-sonnet-4" {
+		t.Fatalf("Claude estimator = %q", got)
+	}
+	if got := (OpenRouterCapability{Tokenizer: "Gemini"}).EstimatorModel("vendor/model"); got != "gemini-2.5-flash" {
+		t.Fatalf("Gemini estimator = %q", got)
+	}
+	if got := (OpenRouterCapability{Tokenizer: "Qwen"}).EstimatorModel("vendor/model"); got != "vendor/model" {
+		t.Fatalf("unknown family estimator = %q", got)
+	}
+	tampered := cloneReferenceTree(t)
+	capabilityPath := referenceFolder + "/openrouter_capabilities.json"
+	tampered[capabilityPath].Data = append(tampered[capabilityPath].Data, ' ')
+	if err := verifyReferenceManifest(tampered); err == nil {
+		t.Fatal("tampered capability fixture passed manifest verification")
+	}
+}
+
+func assertCapabilityReasoning(t *testing.T, want openRouterCapabilityFixture, got OpenRouterCapability) {
+	t.Helper()
+	if want.Reasoning == nil {
+		if got.Reasoning != nil {
+			t.Fatalf("%s reasoning = %+v, want nil", want.ID, got.Reasoning)
+		}
+		return
+	}
+	if got.Reasoning == nil || got.Reasoning.Mandatory != want.Reasoning.Mandatory ||
+		got.Reasoning.DefaultEffort != want.Reasoning.DefaultEffort ||
+		got.Reasoning.SupportsMaxTokens != want.Reasoning.SupportsMaxTokens ||
+		strings.Join(got.Reasoning.SupportedEfforts, ",") != strings.Join(want.Reasoning.SupportedEfforts, ",") {
+		t.Fatalf("%s reasoning = %+v, want %+v", want.ID, got.Reasoning, want.Reasoning)
+	}
+}
+
+func assertCapabilityPricing(t *testing.T, want openRouterCapabilityFixture, got OpenRouterCapability) {
+	t.Helper()
+	wantInput, wantInputOK := parseCapabilityPrice(want.Pricing.PromptPerToken)
+	wantOutput, wantOutputOK := parseCapabilityPrice(want.Pricing.CompletionPerToken)
+	if (got.InputPerMtok != nil) != wantInputOK || (wantInputOK && *got.InputPerMtok != wantInput) {
+		t.Fatalf("%s input price = %v, want %v (%v)", want.ID, got.InputPerMtok, wantInput, wantInputOK)
+	}
+	if (got.OutputPerMtok != nil) != wantOutputOK || (wantOutputOK && *got.OutputPerMtok != wantOutput) {
+		t.Fatalf("%s output price = %v, want %v (%v)", want.ID, got.OutputPerMtok, wantOutput, wantOutputOK)
+	}
+}
+
+func parseCapabilityPrice(raw string) (float64, bool) {
+	if strings.TrimSpace(raw) == "" {
+		return 0, false
+	}
+	value, err := strconv.ParseFloat(raw, 64)
+	if err != nil || math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
+		return 0, false
+	}
+	return value * leaf.TokensPerMtok, true
+}
+
+func TestOpenRouterRouteNeverFetchesCatalog(t *testing.T) {
+	first := DefaultOpenRouterCapabilities()
+	second := DefaultOpenRouterCapabilities()
+	for _, model := range []string{"openai/gpt-4o-mini", "qwen/qwen3.7-flash", "nvidia/switchyard"} {
+		a, okA := first.Lookup(model)
+		b, okB := second.Lookup(model)
+		if !okA || !okB || a.ID != b.ID || a.ContextLength != b.ContextLength {
+			t.Fatalf("repeated lookup for %s = (%+v,%v) (%+v,%v)", model, a, okA, b, okB)
+		}
+	}
+	if bytes.Contains(openRouterCapabilitiesJSON, []byte("capability_lookup")) {
+		t.Fatal("embedded capability table names a lookup-failure event")
+	}
+	fixture := loadOpenRouterFixture(t)
+	req := requestFromFixture(t, fixture.RequestCases[0])
+	one, err := EncodeOpenRouterRequest(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	two, err := EncodeOpenRouterRequest(req)
+	if err != nil || !bytes.Equal(one.Body, two.Body) {
+		t.Fatalf("repeated encode differed: %v", err)
+	}
+}
+
+func TestOpenRouterPrivacyPlanForcedAndRefused(t *testing.T) {
+	pin := &schemas.OpenRouterRoutingConfig{
+		Provider: &schemas.OpenRouterProviderRouting{Only: []string{"openai"}},
+	}
+	assertOpenRouterPrivacyForced(t, pin)
+	assertOpenRouterPrivacyConflicts(t, pin)
+	assertOpenRouterPrivacyManaged(t, pin)
+}
+
+func assertOpenRouterPrivacyForced(t *testing.T, pin *schemas.OpenRouterRoutingConfig) {
+	t.Helper()
+	for _, classification := range []leaf.DataClassification{
+		leaf.DataClassificationConfidential, leaf.DataClassificationRestricted,
+	} {
+		got, err := OpenRouterPrivacyPlan(schemas.AIOpenRouterConfig{Routing: pin}, classification, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Provider == nil || !got.Provider.AllowFallbacks.IsSet() || got.Provider.AllowFallbacks.Value ||
+			!got.ZDR.IsSet() || !got.ZDR.Value || !got.DataCollection.IsSet() || got.DataCollection.Value != "deny" {
+			t.Fatalf("%s privacy plan = %+v", classification, got)
+		}
+		if len(got.Provider.Only) != 1 || got.Provider.Only[0] != "openai" {
+			t.Fatalf("%s pin = %+v", classification, got.Provider)
+		}
+	}
+}
+
+func assertOpenRouterPrivacyConflicts(t *testing.T, pin *schemas.OpenRouterRoutingConfig) {
+	t.Helper()
+	conflicts := map[string]schemas.AIOpenRouterConfig{
+		"missing pin": {Routing: &schemas.OpenRouterRoutingConfig{}},
+		"both pins": {Routing: &schemas.OpenRouterRoutingConfig{
+			Provider: &schemas.OpenRouterProviderRouting{
+				Only: []string{"a"}, Order: []string{"a"},
+			},
+		}},
+		"zdr conflict": {Routing: &schemas.OpenRouterRoutingConfig{
+			Provider: &schemas.OpenRouterProviderRouting{Only: []string{"a"}}, ZDR: schemas.Set(false),
+		}},
+		"collection conflict": {Routing: &schemas.OpenRouterRoutingConfig{
+			Provider:       &schemas.OpenRouterProviderRouting{Only: []string{"a"}},
+			DataCollection: schemas.Set("allow"),
+		}},
+		"allow fallbacks conflict": {Routing: &schemas.OpenRouterRoutingConfig{
+			Provider: &schemas.OpenRouterProviderRouting{
+				Only: []string{"a"}, AllowFallbacks: schemas.Set(true),
+			},
+		}},
+	}
+	for name, cfg := range conflicts {
+		_, err := OpenRouterPrivacyPlan(cfg, leaf.DataClassificationRestricted, false)
+		if !errors.Is(err, ErrOpenRouterPrivacyUnenforceable) {
+			t.Fatalf("%s: error = %v", name, err)
+		}
+	}
+	internal, err := OpenRouterPrivacyPlan(schemas.AIOpenRouterConfig{Routing: pin},
+		leaf.DataClassificationInternal, false)
+	if err != nil || internal.ZDR.IsSet() {
+		t.Fatalf("internal plan = %+v, %v", internal, err)
+	}
+}
+
+func assertOpenRouterPrivacyManaged(t *testing.T, _ *schemas.OpenRouterRoutingConfig) {
+	t.Helper()
+	managed := schemas.AIOpenRouterConfig{Routing: &schemas.OpenRouterRoutingConfig{
+		Provider: &schemas.OpenRouterProviderRouting{Only: []string{"openai"}, Order: []string{"openai"}},
+	}}
+	if _, err := OpenRouterPrivacyPlan(managed, leaf.DataClassificationRestricted, true); err != nil {
+		t.Fatalf("managed pin refused: %v", err)
+	}
+	managed.Routing.Provider.Ignore = []string{"other"}
+	if _, err := OpenRouterPrivacyPlan(
+		managed, leaf.DataClassificationRestricted, true,
+	); !errors.Is(err, ErrOpenRouterPrivacyUnenforceable) {
+		t.Fatalf("managed ignore error = %v", err)
+	}
+}
+
+func TestOpenRouterPricingHelpers(t *testing.T) {
+	claude := map[string]bool{
+		"claude-sonnet-4-6":           false,
+		"claude-sonnet-4-7":           true,
+		"claude-opus-4-8":             true,
+		"claude-sonnet-5":             true,
+		"anthropic/claude-sonnet-5-5": true,
+		"anthropic/claude-sonnet-4-6": false,
+		"gpt-4o":                      false,
+	}
+	for model, want := range claude {
+		if got := IsClaude47OrLater(model); got != want {
+			t.Fatalf("IsClaude47OrLater(%q) = %v, want %v", model, got, want)
+		}
+	}
+	nano, priced := EstimateOpenRouterCost("openai/gpt-4o-mini", 1000, 500)
+	if !priced || nano <= 0 {
+		t.Fatalf("default model estimate = (%d, %v)", nano, priced)
+	}
+	if _, priced = EstimateOpenRouterCost("anthropic/claude-sonnet-5", 1000, 500); priced {
+		t.Fatal("absent Claude model was priced")
+	}
+	cost, priced := PriceOpenRouterUsage("openai/gpt-4o-mini", CompatibleChatUsage{
+		PromptTokens: 1000, CompletionTokens: 500, TotalTokens: 1500,
+	})
+	if !priced || math.Abs(cost-0.00045) > 1e-12 {
+		t.Fatalf("PriceOpenRouterUsage = (%v, %v)", cost, priced)
+	}
+	if _, priced = PriceOpenRouterUsage("nvidia/switchyard", CompatibleChatUsage{
+		PromptTokens: 10, CompletionTokens: 10, TotalTokens: 20,
+	}); priced {
+		t.Fatal("unpriced model returned a price")
+	}
+	claudeCapability := OpenRouterCapability{
+		InputPerMtok: new(float64(3)), OutputPerMtok: new(float64(15)),
+	}
+	withFactor, priced := EstimateOpenRouterCostForCapability("claude-sonnet-4-7", claudeCapability, 1000, 1000)
+	if !priced {
+		t.Fatal("synthetic Claude estimate was unpriced")
+	}
+	withoutFactor, _ := EstimateOpenRouterCostForCapability("claude-sonnet-4-6", claudeCapability, 1000, 1000)
+	if withFactor <= withoutFactor {
+		t.Fatalf("Claude 4.7 factor did not raise estimate: %d <= %d", withFactor, withoutFactor)
+	}
+}
