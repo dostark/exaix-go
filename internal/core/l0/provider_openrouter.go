@@ -691,6 +691,7 @@ func EstimateOpenRouterCost(model string, tokens, maxOutput int64) (int64, bool)
 }
 
 // PriceOpenRouterUsage prices token usage from the static capability table.
+// The finite non-negative cost converts to an int64 nano-USD; otherwise it returns priced=false.
 func PriceOpenRouterUsage(model string, usage CompatibleChatUsage) (costUSD float64, priced bool) {
 	capability, ok := DefaultOpenRouterCapabilities().Lookup(model)
 	if !ok || usage.PromptTokens < 0 || usage.CompletionTokens < 0 ||
@@ -700,7 +701,7 @@ func PriceOpenRouterUsage(model string, usage CompatibleChatUsage) (costUSD floa
 	}
 	cost := (float64(usage.PromptTokens)*(*capability.InputPerMtok) +
 		float64(usage.CompletionTokens)*(*capability.OutputPerMtok)) / float64(leaf.TokensPerMtok)
-	if math.IsNaN(cost) || math.IsInf(cost, 0) || cost < 0 {
+	if !validReportedCostValue(&cost) {
 		return 0, false
 	}
 	return cost, true

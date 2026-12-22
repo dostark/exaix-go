@@ -444,12 +444,20 @@ func assertRealConfigOmittedDestinationCapAdmits(t *testing.T) {
 
 func openRouterBudgetConfig(t *testing.T, maxCostPerDay float64, maxTokens int) schemas.Config {
 	t.Helper()
+	return openRouterBudgetConfigForModel(t, "openai/gpt-4o-mini", maxCostPerDay, maxTokens)
+}
+
+func openRouterBudgetConfigForModel(
+	t *testing.T, model string, maxCostPerDay float64, maxTokens int,
+) schemas.Config {
+	t.Helper()
 	raw := fmt.Sprintf(`[system]
 root = "."
 allow_net = ["openrouter.ai"]
 
 [ai]
 provider = "openrouter"
+model = %q
 max_tokens = %d
 
 [ai_openrouter]
@@ -463,7 +471,7 @@ id = "openrouter"
 origin = "https://openrouter.ai"
 purposes = ["generation"]
 max_classification = "internal"
-`, maxTokens, maxCostPerDay)
+`, model, maxTokens, maxCostPerDay)
 	cfg, err := schemas.DecodeConfig([]byte(raw), schemas.DefaultLimits())
 	if err != nil {
 		t.Fatalf("DecodeConfig: %v", err)
@@ -574,6 +582,7 @@ func assertOneOpenRouterSettlement(
 }
 
 type openRouterExpectedUsage struct {
+	Model                    string
 	PromptTokens             int64
 	CompletionTokens         int64
 	CostUSD                  *float64
@@ -598,10 +607,10 @@ func assertOneOpenRouterUsage(
 	if err := json.Unmarshal([]byte(payloads[0]), &row); err != nil {
 		t.Fatal(err)
 	}
-	if row.Provider != "openrouter-openai/gpt-4o-mini" || row.Model != "openai/gpt-4o-mini" ||
+	if want.Model == "" || row.Provider != "openrouter-"+want.Model || row.Model != want.Model ||
 		row.CostStatus != want.CostStatus || row.CostSource != want.CostSource {
-		t.Fatalf("usage identity/source = %+v, want status %q source %q",
-			row, want.CostStatus, want.CostSource)
+		t.Fatalf("usage identity/source = %+v, want model %q status %q source %q",
+			row, want.Model, want.CostStatus, want.CostSource)
 	}
 	assertOptionalCostFloat(t, "usage cost_usd", row.CostUSD, want.CostUSD)
 	assertOptionalCostFloat(t, "usage reported_credits_usd", row.ReportedCreditsUSD, want.ReportedCreditsUSD)
@@ -666,13 +675,24 @@ func runSingleOpenRouterCostCall(
 	t *testing.T, reported *l0.ReportedCost, promptTokens, completionTokens int64,
 ) (*providerTestJournal, error) {
 	t.Helper()
+	return runSingleOpenRouterCostCallForModel(
+		t, "openai/gpt-4o-mini", reported, promptTokens, completionTokens,
+	)
+}
+
+func runSingleOpenRouterCostCallForModel(
+	t *testing.T, model string, reported *l0.ReportedCost, promptTokens, completionTokens int64,
+) (*providerTestJournal, error) {
+	t.Helper()
 	journal := &providerTestJournal{}
 	sender := &fakeProviderSender{onSend: func(
 		context.Context, broker.EgressPermit,
 	) (daemon.ProviderHTTPResult, error) {
-		return openRouterCostReply("openai/gpt-4o-mini", promptTokens, completionTokens, reported), nil
+		return openRouterCostReply(model, promptTokens, completionTokens, reported), nil
 	}}
-	provider := openRouterBudgetBroker(t, openRouterBudgetConfig(t, 10, 100), journal, sender)
+	provider := openRouterBudgetBroker(
+		t, openRouterBudgetConfigForModel(t, model, 10, 100), journal, sender,
+	)
 	_, err := provider.Complete(t.Context(), sampleAdmittedCall())
 	return journal, err
 }
@@ -801,6 +821,7 @@ func TestOpenRouterCostSourcesSettleOnce(t *testing.T) {
 		assertOneOpenRouterSettlement(t, journal, reserved, 12_300_000,
 			l0.UsageCostSourceProviderReported, "")
 		assertOneOpenRouterUsage(t, journal, openRouterExpectedUsage{
+			Model:        "openai/gpt-4o-mini",
 			PromptTokens: 1000, CompletionTokens: 500,
 			CostUSD: new(0.0123), CostSource: l0.UsageCostSourceProviderReported,
 			ReportedCreditsUSD: new(0.0123), UpstreamInferenceCostUSD: new(0.02),
@@ -822,6 +843,7 @@ func TestOpenRouterCostSourcesSettleOnce(t *testing.T) {
 		assertOneOpenRouterSettlement(t, journal, reserved, 450_000,
 			l0.UsageCostSourceEstimated, "")
 		assertOneOpenRouterUsage(t, journal, openRouterExpectedUsage{
+			Model:        "openai/gpt-4o-mini",
 			PromptTokens: 1000, CompletionTokens: 500,
 			CostUSD: new(0.00045), CostSource: l0.UsageCostSourceEstimated,
 			EstimatedUSD: reservedUSD, DeltaUSD: new(0.00045 - reservedUSD),
@@ -845,6 +867,7 @@ func TestOpenRouterCostSourcesSettleOnce(t *testing.T) {
 		assertOneOpenRouterSettlement(t, journal, reserved, reserved,
 			l0.UsageCostSourcePartial, l0.UsageCostSourcePartial)
 		assertOneOpenRouterUsage(t, journal, openRouterExpectedUsage{
+			Model:        "openai/gpt-4o-mini",
 			PromptTokens: 1000, CompletionTokens: 500,
 			CostSource: l0.UsageCostSourcePartial, CostStatus: l0.UsageCostSourcePartial,
 			ReportedCreditsUSD: new(0.0002), UpstreamInferenceCostUSD: new(0.00021),
@@ -882,6 +905,7 @@ func TestOpenRouterCostSourcesSettleOnce(t *testing.T) {
 				assertOneOpenRouterSettlement(t, journal, reserved, reserved,
 					l0.UsageCostSourceUnknown, l0.UsageCostSourceUnknown)
 				assertOneOpenRouterUsage(t, journal, openRouterExpectedUsage{
+					Model:        "openai/gpt-4o-mini",
 					PromptTokens: 1000, CompletionTokens: 500,
 					CostSource: l0.UsageCostSourceUnknown, CostStatus: l0.UsageCostSourceUnknown,
 					EstimatedUSD: reservedUSD,
@@ -902,7 +926,30 @@ func TestOpenRouterCostSourcesSettleOnce(t *testing.T) {
 		assertOneOpenRouterSettlement(t, journal, reserved, reserved,
 			l0.UsageCostSourceUnknown, l0.UsageCostSourceUnknown)
 		assertOneOpenRouterUsage(t, journal, openRouterExpectedUsage{
+			Model:        "openai/gpt-4o-mini",
 			PromptTokens: unsafeTokens, CompletionTokens: 5,
+			CostSource: l0.UsageCostSourceUnknown, CostStatus: l0.UsageCostSourceUnknown,
+			EstimatedUSD: reservedUSD,
+		})
+		assertOneOpenRouterCompleted(t, journal, reserved, nil,
+			l0.UsageCostSourceUnknown, l0.UsageCostSourceUnknown)
+	})
+
+	t.Run("estimated max-safe completion overflow fails closed as unknown", func(t *testing.T) {
+		t.Parallel()
+		const (
+			model             = "~deepseek/deepseek-flash-latest"
+			maxSafeCompletion = int64(1<<53 - 1)
+		)
+		journal, err := runSingleOpenRouterCostCallForModel(t, model, nil, 0, maxSafeCompletion)
+		assertProviderReason(t, err, leaf.ProviderPricingUnavailable)
+		reserved := openRouterReservationNUSD(t, journal)
+		reservedUSD := float64(reserved) / 1e9
+		assertOneOpenRouterSettlement(t, journal, reserved, reserved,
+			l0.UsageCostSourceUnknown, l0.UsageCostSourceUnknown)
+		assertOneOpenRouterUsage(t, journal, openRouterExpectedUsage{
+			Model:        model,
+			PromptTokens: 0, CompletionTokens: maxSafeCompletion,
 			CostSource: l0.UsageCostSourceUnknown, CostStatus: l0.UsageCostSourceUnknown,
 			EstimatedUSD: reservedUSD,
 		})
@@ -993,6 +1040,7 @@ func TestBYOKReceiptStaysPartialWithUpperBoundReservation(t *testing.T) {
 			t.Fatalf("reported-only BYOK exact settlement = %+v, want reserved only", settled)
 		}
 		assertOneOpenRouterUsage(t, journal, openRouterExpectedUsage{
+			Model:        "openai/gpt-4o-mini",
 			PromptTokens: 10, CompletionTokens: 5,
 			CostSource: l0.UsageCostSourcePartial, CostStatus: l0.UsageCostSourcePartial,
 			ReportedCreditsUSD: new(0.0002), EstimatedUSD: float64(reserved) / 1e9,

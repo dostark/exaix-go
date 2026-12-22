@@ -1775,6 +1775,17 @@ func TestOpenRouterPricingHelpers(t *testing.T) {
 	}); priced {
 		t.Fatal("unpriced model returned a price")
 	}
+	const deepSeekModel = "~deepseek/deepseek-flash-latest"
+	if _, priced = PriceOpenRouterUsage(deepSeekModel, CompatibleChatUsage{
+		CompletionTokens: maxCompatibleSafeInteger, TotalTokens: maxCompatibleSafeInteger,
+	}); priced {
+		t.Fatal("estimated cost above the nano-USD int64 bound was priced")
+	}
+	if deepSeekCost, deepSeekPriced := PriceOpenRouterUsage(deepSeekModel, CompatibleChatUsage{
+		CompletionTokens: 1_000, TotalTokens: 1_000,
+	}); !deepSeekPriced || math.Abs(deepSeekCost-0.001188) > 1e-12 {
+		t.Fatalf("deepseek usage price = (%v, %v), want 0.001188", deepSeekCost, deepSeekPriced)
+	}
 	claudeCapability := OpenRouterCapability{
 		InputPerMtok: new(float64(3)), OutputPerMtok: new(float64(15)),
 	}
@@ -2199,6 +2210,39 @@ func TestOpenRouterOverlayFallbackOnlyWithoutReportedCost(t *testing.T) {
 			t.Fatalf("unknown usage = %+v, want unknown without cost", payload)
 		}
 		openRouterCostTestFloat(t, "unknown usage estimated usd", payload.EstimatedUSD, reservedUSD)
+	})
+
+	t.Run("max-safe completion tokens above nano-USD bound resolves unknown", func(t *testing.T) {
+		t.Parallel()
+		const deepSeekModel = "~deepseek/deepseek-flash-latest"
+		tokens := strconv.FormatInt(maxCompatibleSafeInteger, 10)
+		raw := []byte(`{"model":"` + deepSeekModel + `","choices":[{"message":{"content":"ok"},` +
+			`"finish_reason":"stop"}],"usage":{"prompt_tokens":0,"completion_tokens":` + tokens +
+			`,"total_tokens":` + tokens + `}}`)
+		result, reported, err := DecodeOpenRouterResponse(raw, OpenRouterDefaultResponseBytes, deepSeekModel)
+		if err != nil {
+			t.Fatalf("DecodeOpenRouterResponse: %v", err)
+		}
+		if reported == nil || reported.CreditsUSD != nil {
+			t.Fatalf("reported cost = %+v, want absent credits", reported)
+		}
+		if _, priced := PriceOpenRouterUsage(deepSeekModel, result.Usage); priced {
+			t.Fatal("max-safe completion usage was priced above the nano-USD bound")
+		}
+		cost := ResolveOpenRouterUsageCost(deepSeekModel, result.Usage, reported, reservedNUSD)
+		if cost.CostSource != UsageCostSourceUnknown || cost.Status != UsageCostSourceUnknown ||
+			cost.CostUSD != nil || cost.DeltaUSD != nil {
+			t.Fatalf("overflow estimated cost = %+v, want unknown without cost or delta", cost)
+		}
+		openRouterCostTestFloat(t, "overflow unknown estimated usd", cost.EstimatedUSD, reservedUSD)
+		deepSeekRoute := CompatibleRoute{ProviderID: "openrouter-" + deepSeekModel, Model: deepSeekModel}
+		payload := BuildOpenRouterUsage(
+			deepSeekRoute, CompatibleChatResult{Usage: result.Usage}, cost,
+		)
+		if payload.CostUSD != nil || payload.CostSource != UsageCostSourceUnknown ||
+			payload.CostStatus != UsageCostSourceUnknown || payload.DeltaUSD != nil {
+			t.Fatalf("overflow usage = %+v, want consistent unknown without cost or delta", payload)
+		}
 	})
 }
 
