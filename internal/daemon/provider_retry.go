@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"strconv"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/broker"
@@ -17,8 +18,12 @@ const (
 	recordProviderRetry       = "provider.retry"
 	fieldProviderDelayMs      = "delay_ms"
 	fieldProviderRetryCause   = "cause"
-	retryCauseStatus429       = "status_429"
+	retryCauseStatusPrefix    = "status_"
 	httpStatusTooManyRequests = 429
+	httpStatusUnauthorized    = 401
+	httpStatusPaymentRequired = 402
+	httpStatusForbidden       = 403
+	httpStatusRequestTimeout  = 408
 	minWholeMilliseconds      = 1.0
 )
 
@@ -35,7 +40,21 @@ type providerRetrySettings struct {
 	requestTimeout time.Duration
 }
 
+// retryDecision is the single mapped status, retry and failure taxonomy of one route attempt.
+type retryDecision struct {
+	Retryable  bool
+	RetryAfter time.Duration
+	Cause      string
+	Failure    l0.OpenRouterFailure
+}
+
 func resolveProviderRetrySettings(cfg schemas.Config) providerRetrySettings {
+	return resolveProviderRetrySettingsFor(cfg, leaf.ProviderOpenAIChat)
+}
+
+func resolveProviderRetrySettingsFor(
+	cfg schemas.Config, provider leaf.ProviderType,
+) providerRetrySettings {
 	maxAttempts := floorBoundedInt(
 		cfg.AIRetry.MaxAttempts,
 		schemas.MinAIRetryMaxAttempts, schemas.MaxAIRetryMaxAttempts, schemas.DefaultAIRetryMaxAttempts,
@@ -44,7 +63,7 @@ func resolveProviderRetrySettings(cfg schemas.Config) providerRetrySettings {
 		cfg.AIRetry.BackoffBaseMs,
 		schemas.MinAIRetryBackoffBaseMs, schemas.MaxAIRetryBackoffBaseMs, schemas.DefaultAIRetryBackoffBaseMs,
 	)
-	if ovr, ok := cfg.AIRetry.Providers[string(leaf.ProviderOpenAIChat)]; ok {
+	if ovr, ok := cfg.AIRetry.Providers[string(provider)]; ok {
 		maxAttempts = floorBoundedInt(
 			ovr.MaxAttempts, schemas.MinAIRetryMaxAttempts, schemas.MaxAIRetryMaxAttempts, maxAttempts,
 		)
@@ -65,6 +84,46 @@ func resolveProviderRetrySettings(cfg schemas.Config) providerRetrySettings {
 		retryAfterCap:  time.Duration(int64(retryAfterMs)) * time.Millisecond,
 		requestTimeout: resolveProviderRequestTimeout(cfg),
 	}
+}
+
+func resolveProviderRequestTimeoutFor(
+	cfg schemas.Config, target l0.RouteTarget, provider leaf.ProviderType,
+) time.Duration {
+	if provider != leaf.ProviderOpenRouter {
+		return resolveProviderRequestTimeout(cfg)
+	}
+	if wait, ok := optionalTimeoutMillis(target.TimeoutMs); ok {
+		return wait
+	}
+	if cfg.AI != nil {
+		if wait, ok := optionalTimeoutMillis(cfg.AI.TimeoutMs); ok {
+			return wait
+		}
+	}
+	if raw, ok := cfg.AITimeout.Providers[string(leaf.ProviderOpenRouter)]; ok {
+		if wait, ok := timeoutMillisDuration(raw); ok {
+			return wait
+		}
+	}
+	return time.Duration(l0.OpenRouterDefaultTimeoutMs) * time.Millisecond
+}
+
+func optionalTimeoutMillis(field schemas.Field[float64]) (time.Duration, bool) {
+	if !field.IsSet() || field.IsNull() {
+		return 0, false
+	}
+	return timeoutMillisDuration(field.Value)
+}
+
+func timeoutMillisDuration(raw float64) (time.Duration, bool) {
+	if raw <= 0 || math.IsNaN(raw) || math.IsInf(raw, 0) {
+		return 0, false
+	}
+	floored := math.Floor(math.Min(raw, schemas.MaxAITimeoutMs))
+	if floored < minWholeMilliseconds {
+		return 0, false
+	}
+	return time.Duration(int64(floored)) * time.Millisecond, true
 }
 
 func resolveProviderRequestTimeout(cfg schemas.Config) time.Duration {
@@ -134,19 +193,96 @@ func (s providerRetrySettings) nextDelay(ordinal int, jitterSample float64, retr
 	return delay
 }
 
-// retryableSendFailure returns the Retry-After delay, the retry cause and whether the send may be retried.
-func retryableSendFailure(httpRes ProviderHTTPResult, sendErr error) (time.Duration, string, bool) {
-	return retryableFailure(httpRes.StatusCode, httpRes.RetryAfter, sendErr)
+func retryDecisionForRoute(
+	route l0.RouteKind, status int, retryAfter time.Duration, rawErrorBody []byte, sendErr error,
+) retryDecision {
+	if sendErr != nil {
+		return transportRetryDecision(retryAfter, sendErr)
+	}
+	if route == l0.RouteKindOpenRouter {
+		return openRouterStatusRetryDecision(status, retryAfter, rawErrorBody)
+	}
+	return compatibleStatusRetryDecision(status, retryAfter)
 }
 
-func retryableRoundSendFailure(httpRes ProviderRoundHTTPResult, sendErr error) (time.Duration, string, bool) {
-	return retryableFailure(httpRes.StatusCode, httpRes.RetryAfter, sendErr)
+func openRouterStatusRetryDecision(
+	status int, retryAfter time.Duration, rawErrorBody []byte,
+) retryDecision {
+	if status >= httpStatusOKMin && status < httpStatusRedirectMin {
+		return retryDecision{}
+	}
+	failure := l0.DecodeOpenRouterError(status, retryAfter, rawErrorBody)
+	decision := retryDecision{
+		Retryable: failure.Retryable, RetryAfter: failure.RetryAfter, Failure: failure,
+	}
+	if failure.Retryable {
+		decision.Cause = retryCauseStatusPrefix + strconv.Itoa(status)
+	}
+	return decision
+}
+
+func compatibleStatusRetryDecision(status int, retryAfter time.Duration) retryDecision {
+	if status >= httpStatusOKMin && status < httpStatusRedirectMin {
+		return retryDecision{}
+	}
+	wait, cause, retryable := retryableFailure(status, retryAfter, nil)
+	failure := l0.OpenRouterFailure{
+		Retryable: retryable, RetryAfter: retryAfter,
+	}
+	switch {
+	case status == httpStatusTooManyRequests:
+		failure.Class, failure.Reason = l0.OpenRouterFailureCooldown, leaf.ProviderErrorReason
+	case status == httpStatusUnauthorized:
+		failure.Class, failure.Reason = l0.OpenRouterFailureOpenNow, leaf.ProviderAuthFailed
+	case status == httpStatusPaymentRequired:
+		failure.Class, failure.Reason = l0.OpenRouterFailureOpenNow, leaf.ProviderBillingFailed
+	case status == httpStatusForbidden:
+		failure.Class, failure.Reason = l0.OpenRouterFailureOpenNow, leaf.ProviderAuthFailed
+	case status == httpStatusRequestTimeout:
+		failure.Class, failure.Reason = l0.OpenRouterFailureCountedFailure, leaf.ProviderErrorReason
+	case status >= httpStatusServerErrorMin:
+		failure.Class, failure.Reason = l0.OpenRouterFailureCountedFailure, leaf.ProviderOutcomeUnknown
+	case status >= httpStatusRedirectMin && status < httpStatusClientErrorMin:
+		failure.Class, failure.Reason = l0.OpenRouterFailureNotCounted, leaf.ProviderRedirectRefused
+	default:
+		failure.Class, failure.Reason = l0.OpenRouterFailureNotCounted, leaf.ProviderErrorReason
+	}
+	return retryDecision{Retryable: retryable, RetryAfter: wait, Cause: cause, Failure: failure}
+}
+
+func transportRetryDecision(retryAfter time.Duration, sendErr error) retryDecision {
+	failure := l0.OpenRouterFailure{RetryAfter: retryAfter}
+	retryable := false
+	cause := ""
+	if sendErr, ok := errors.AsType[*ProviderSendError](sendErr); ok {
+		switch {
+		case sendErr.WriteMayHaveBegun || sendErr.Stage == ProviderSendStagePostWrite:
+			failure.Class, failure.Reason = l0.OpenRouterFailureCountedFailure, leaf.ProviderOutcomeUnknown
+			switch sendErr.Reason {
+			case leaf.ProviderRedirectRefused, leaf.ProviderResponseTooLarge, leaf.ProviderResponseInvalid:
+				failure.Class, failure.Reason = l0.OpenRouterFailureNotCounted, sendErr.Reason
+			default:
+			}
+		case sendErr.Stage == ProviderSendStageDial:
+			failure.Class, failure.Reason = l0.OpenRouterFailureCountedFailure, leaf.ProviderErrorReason
+			retryable, cause = true, string(ProviderSendStageDial)
+		default:
+			failure.Class, failure.Reason = l0.OpenRouterFailureNotCounted, sendErr.Reason
+			if !failure.Reason.Valid() {
+				failure.Reason = leaf.ProviderErrorReason
+			}
+		}
+	} else {
+		failure.Class, failure.Reason = l0.OpenRouterFailureNotCounted, leaf.ProviderErrorReason
+	}
+	failure.Retryable = retryable
+	return retryDecision{Retryable: retryable, Cause: cause, Failure: failure}
 }
 
 func retryableFailure(statusCode int, retryAfter time.Duration, sendErr error) (time.Duration, string, bool) {
 	if sendErr == nil {
 		if statusCode == httpStatusTooManyRequests {
-			return retryAfter, retryCauseStatus429, true
+			return retryAfter, retryCauseStatusPrefix + strconv.Itoa(statusCode), true
 		}
 		return 0, "", false
 	}
@@ -210,6 +346,43 @@ func (b *providerBroker) failLaterPermitAudit(
 	_ = b.auditUnavailable(call, EventEgressAllowed)
 	_ = b.recordTerminalFailure(ctx, call, permit, run, leaf.ProviderAuditUnavailable)
 	return providerReasonErr(leaf.ProviderAuditUnavailable)
+}
+
+func openRouterAlternateRoundRequest(
+	ctx context.Context, route l0.CompatibleRoute, current *l0.OpenRouterRequest,
+	decision retryDecision, sendErr error, ordinal, maxAttempts int,
+) (retryDecision, *l0.OpenRouterRequest, bool) {
+	if route.Kind != l0.RouteKindOpenRouter || current == nil || sendErr != nil {
+		return decision, current, false
+	}
+	nextRequest, ok, err := l0.OpenRouterRetryRequest(*current, decision.Failure)
+	if err != nil {
+		return retryDecision{Failure: l0.OpenRouterFailure{
+			Class: l0.OpenRouterFailureNotCounted, Reason: leaf.ProviderResponseInvalid,
+		}}, current, false
+	}
+	if !ok || ordinal >= maxAttempts || ctx.Err() != nil {
+		return decision, current, false
+	}
+	copied := nextRequest
+	return decision, &copied, true
+}
+
+func retryableDecision(
+	ctx context.Context, decision retryDecision, ordinal, maxAttempts int,
+) bool {
+	return decision.Retryable && ordinal < maxAttempts && ctx.Err() == nil
+}
+
+func (b *providerBroker) waitForRetryDecision(
+	ctx context.Context, call AdmittedCompletion, permit broker.EgressPermit, run providerDispatch,
+	decision retryDecision, ordinal int, settings providerRetrySettings,
+) error {
+	retry := retryStep{
+		delay: settings.nextDelay(ordinal, b.cfg.Jitter(), decision.RetryAfter),
+		cause: decision.Cause,
+	}
+	return b.waitBeforeRetry(ctx, call, permit, run, retry)
 }
 
 func (b *providerBroker) waitBeforeRetry(

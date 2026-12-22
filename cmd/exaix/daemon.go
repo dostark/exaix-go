@@ -180,8 +180,8 @@ func runDaemonOwned(
 	defer func() { _ = requests.Close() }()
 	defer func() { _ = watcher.Close() }()
 
-	planning, err := openDaemonPlanning(root, startup, provider.selection, configSource, layer.planning,
-		provider.broker, portal, ownerUID, logger)
+	planning, err := openDaemonPlanning(root, startup, provider.selection, provider.routePlan,
+		configSource, layer.planning, provider.broker, portal, ownerUID, logger)
 	if err != nil {
 		return failDaemonStart(stderr, logger, instanceID, err.Error())
 	}
@@ -205,6 +205,7 @@ func runDaemonOwned(
 		Provider:           provider.broker,
 		ProviderConfigured: provider.remoteEgress(startup.Config),
 		ProviderSelection:  provider.selection,
+		RoutePlan:          provider.routePlan,
 		PlanningConfig:     configSource,
 		Attempts:           planning.attempts,
 		AttemptCoordinator: planning.coordinator,

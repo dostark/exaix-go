@@ -2591,3 +2591,602 @@ func TestOpenRouterCostScopesDoNotDoubleCount(t *testing.T) {
 		}
 	})
 }
+
+func openRouterRoutingRefusalBody() []byte {
+	return []byte(`{"error":{"code":404,"message":"No endpoints found that support the provided value.",` +
+		`"metadata":{"failed_routing_step":"Filter by Parameters"}}}`)
+}
+
+func openRouterReplayTool(name string) Tool {
+	return Tool{
+		Name: name, Description: "Read a file.",
+		Parameters: ToolSchema{
+			Type:       "object",
+			Properties: map[string]ToolParameterSchema{"path": {Type: "string"}},
+			Required:   []string{"path"},
+		},
+	}
+}
+
+func decodeOpenRouterChatBody(t *testing.T, body CompatibleChatRequest) map[string]any {
+	t.Helper()
+	var decoded map[string]any
+	if err := json.Unmarshal(body.Body, &decoded); err != nil {
+		t.Fatalf("decode body %s: %v", body.Body, err)
+	}
+	return decoded
+}
+
+func requireOpenRouterObject(t *testing.T, value any, label string) map[string]any {
+	t.Helper()
+	object, ok := value.(map[string]any)
+	if !ok {
+		t.Fatalf("%s = %#v, want object", label, value)
+	}
+	return object
+}
+
+func requireOpenRouterArray(t *testing.T, value any, label string) []any {
+	t.Helper()
+	array, ok := value.([]any)
+	if !ok {
+		t.Fatalf("%s = %#v, want array", label, value)
+	}
+	return array
+}
+
+func requireOpenRouterText(t *testing.T, value any, label string) string {
+	t.Helper()
+	text, ok := value.(string)
+	if !ok {
+		t.Fatalf("%s = %#v, want string", label, value)
+	}
+	return text
+}
+
+func openRouterReplayRound() ProviderToolRound {
+	content := "Checking the file."
+	return ProviderToolRound{
+		Assistant: ProviderAssistantReplay{
+			Provider:         string(leaf.ProviderOpenRouter),
+			AssistantContent: &content,
+			ReasoningContent: new("reasoning content must not replay"),
+			ReasoningDetails: []json.RawMessage{
+				json.RawMessage(`{"type":"reasoning.text","text":"details kept","signature":"sig-1"}`),
+			},
+			ToolCalls: []ProviderToolCall{{
+				ID: "call_1", Name: "read_file", RawArguments: `{"path":"a.txt"}`,
+			}},
+		},
+		Calls: []ProviderToolResultEntry{{
+			ToolUseID: "call_1", Index: 0, ToolName: "read_file",
+			ToolResultContent: json.RawMessage(`"BODY"`),
+		}},
+	}
+}
+
+//nolint:gocyclo // The replay test checks message order and every wire field together.
+func TestOpenRouterRoundUsesKeptReplay(t *testing.T) {
+	t.Parallel()
+	round := openRouterReplayRound()
+	req := OpenRouterRequest{
+		Model: "openai/gpt-4o-mini", Prompt: "Plan.", Classification: leaf.DataClassificationInternal,
+		Tools: []Tool{openRouterReplayTool("read_file")}, ToolChoice: "auto", DisableParallel: true,
+		NativeConversation: &NativeConversation{
+			InitialPrompt: "Plan.", Rounds: []ProviderToolRound{round}, RoundInstruction: "Continue.",
+		},
+	}
+	first, err := EncodeOpenRouterRequest(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := EncodeOpenRouterRequest(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(first.Body) != string(second.Body) || first.SHA256 != second.SHA256 {
+		t.Fatalf("identical rounds differed: %s %s / %s", first.Body, first.SHA256, second.SHA256)
+	}
+	body := string(first.Body)
+	if strings.Contains(body, "reasoning_content") || !strings.Contains(body, `"reasoning_details"`) ||
+		!strings.Contains(body, `"tool_calls"`) {
+		t.Fatalf("replay body = %s", body)
+	}
+	decoded := decodeOpenRouterChatBody(t, first)
+	messages := requireOpenRouterArray(t, decoded["messages"], "messages")
+	if len(messages) != 4 {
+		t.Fatalf("messages = %#v", decoded["messages"])
+	}
+	roles := make([]string, 0, len(messages))
+	for _, raw := range messages {
+		message := requireOpenRouterObject(t, raw, "message")
+		roles = append(roles, requireOpenRouterText(t, message["role"], "role"))
+	}
+	if strings.Join(roles, ",") != "user,assistant,tool,user" {
+		t.Fatalf("roles = %v", roles)
+	}
+	toolMessage := requireOpenRouterObject(t, messages[2], "tool message")
+	if toolMessage["tool_call_id"] != "call_1" || toolMessage["content"] != "BODY" {
+		t.Fatalf("tool message = %#v", toolMessage)
+	}
+	if _, ok := decoded["tools"]; !ok {
+		t.Fatalf("tools missing from %s", body)
+	}
+	if _, ok := decoded["tool_choice"]; !ok {
+		t.Fatalf("tool_choice missing from %s", body)
+	}
+	if parallel, ok := decoded["parallel_tool_calls"].(bool); !ok || parallel {
+		t.Fatalf("parallel_tool_calls = %#v, want false", decoded["parallel_tool_calls"])
+	}
+}
+
+//nolint:gocognit,gocyclo // The retry matrix checks forced, auto, any and several-tool requests together.
+func TestOpenRouterForcedToolChoiceAutoRetry(t *testing.T) {
+	t.Parallel()
+	single := OpenRouterRequest{
+		Model: "openai/gpt-4o-mini", Prompt: "Read.", Classification: leaf.DataClassificationInternal,
+		Tools: []Tool{openRouterReplayTool("read_file")}, ForcedToolName: "read_file",
+	}
+	initial, err := EncodeOpenRouterRequest(single)
+	if err != nil {
+		t.Fatal(err)
+	}
+	choice := decodeOpenRouterChatBody(t, initial)["tool_choice"]
+	if function, ok := choice.(map[string]any); !ok || function["type"] != "function" {
+		t.Fatalf("forced tool_choice = %#v", choice)
+	}
+	failure := DecodeOpenRouterError(404, 0, openRouterRoutingRefusalBody())
+	if failure.Retryable || failure.Class != OpenRouterFailureNotCounted {
+		t.Fatalf("routing refusal = %+v", failure)
+	}
+	next, ok, err := OpenRouterRetryRequest(single, failure)
+	if err != nil || !ok {
+		t.Fatalf("retry request = (%v, %v), want ok", ok, err)
+	}
+	autoBody, err := EncodeOpenRouterRequest(next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decodeOpenRouterChatBody(t, autoBody)["tool_choice"] != "auto" {
+		t.Fatalf("auto retry body = %s", autoBody.Body)
+	}
+	if _, again, retryErr := OpenRouterRetryRequest(next, failure); retryErr != nil || again {
+		t.Fatalf("second routing refusal retried: %v, %v", again, retryErr)
+	}
+	for _, choice := range []string{"auto", "none"} {
+		req := single
+		req.ForcedToolName = ""
+		req.ToolChoice = choice
+		if _, retried, retryErr := OpenRouterRetryRequest(req, failure); retryErr != nil || retried {
+			t.Fatalf("%s request retried: %v, %v", choice, retried, retryErr)
+		}
+	}
+	anyRequest := single
+	anyRequest.ForcedToolName = ""
+	anyRequest.ToolChoice = "any"
+	anyBody, err := EncodeOpenRouterRequest(anyRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	choice = decodeOpenRouterChatBody(t, anyBody)["tool_choice"]
+	function := requireOpenRouterObject(t, choice, "any choice")
+	if function["type"] != "function" {
+		t.Fatalf("any with one tool = %#v", choice)
+	}
+	nested := requireOpenRouterObject(t, function["function"], "function")
+	if nested["name"] != "read_file" {
+		t.Fatalf("named tool = %#v", nested["name"])
+	}
+	several := anyRequest
+	several.Tools = []Tool{openRouterReplayTool("read_file"), openRouterReplayTool("list_directory")}
+	severalBody, err := EncodeOpenRouterRequest(several)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decodeOpenRouterChatBody(t, severalBody)["tool_choice"] != "auto" {
+		t.Fatalf("any with several tools = %s", severalBody.Body)
+	}
+	if _, retried, retryErr := OpenRouterRetryRequest(several, failure); retryErr != nil || retried {
+		t.Fatalf("auto several-tool choice retried: %v, %v", retried, retryErr)
+	}
+	nonRouting := DecodeOpenRouterError(400, 0, []byte(`{"error":{"code":400,"message":"bad"}}`))
+	if _, retried, retryErr := OpenRouterRetryRequest(single, nonRouting); retryErr != nil || retried {
+		t.Fatalf("non-routing refusal retried: %v, %v", retried, retryErr)
+	}
+}
+
+//nolint:gocognit,gocyclo // The mapping test covers strict, json_object and local validation together.
+func TestOpenRouterStructuredOutputMapping(t *testing.T) {
+	t.Parallel()
+	strict := json.RawMessage(`{"type":"object","properties":{"files":{"type":"array",` +
+		`"items":{"type":"string"}},"count":{"type":"integer"}},"required":["files","count"],` +
+		`"additionalProperties":false}`)
+	record := json.RawMessage(`{"type":"object","additionalProperties":{"type":"string"}}`)
+	plan, err := PlanOpenRouterOutput(strict)
+	if err != nil || plan.Mode != "json_schema" {
+		t.Fatalf("strict plan = %+v, %v", plan, err)
+	}
+	req := OpenRouterRequest{
+		Model: "openai/gpt-4o-mini", Prompt: "List files.", Classification: leaf.DataClassificationInternal,
+		JSONSchema: strict,
+	}
+	first, err := EncodeOpenRouterRequest(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstFormat := requireTestMap(t, decodeOpenRouterChatBody(t, first), "response_format")
+	if firstFormat["type"] != "json_schema" {
+		t.Fatalf("response_format = %#v", firstFormat)
+	}
+	failure := DecodeOpenRouterError(404, 0, openRouterRoutingRefusalBody())
+	fallbackRequest, ok, err := OpenRouterRetryRequest(req, failure)
+	if err != nil || !ok {
+		t.Fatalf("structured fallback = (%v, %v)", ok, err)
+	}
+	fallbackBody, err := EncodeOpenRouterRequest(fallbackRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded := decodeOpenRouterChatBody(t, fallbackBody)
+	format := requireTestMap(t, decoded, "response_format")
+	if format["type"] != "json_object" {
+		t.Fatalf("fallback response_format = %#v", format)
+	}
+	messages := requireTestSlice(t, decoded, "messages")
+	firstMessage := requireOpenRouterObject(t, messages[0], "first message")
+	content := firstMessage["content"]
+	text, ok := content.(string)
+	if !ok || !strings.Contains(text, "JSON schema: ") || !strings.HasPrefix(text, "List files.\n\n") {
+		t.Fatalf("fallback instruction = %#v", content)
+	}
+	if _, again, retryErr := OpenRouterRetryRequest(fallbackRequest, failure); retryErr != nil || again {
+		t.Fatalf("second structured refusal retried: %v, %v", again, retryErr)
+	}
+	recordRequest := req
+	recordRequest.JSONSchema = record
+	if _, retried, retryErr := OpenRouterRetryRequest(recordRequest, failure); retryErr != nil || retried {
+		t.Fatalf("json_object plan retried: %v, %v", retried, retryErr)
+	}
+	valid, err := CompleteOpenRouterStructuredOutput(OpenRouterResult{
+		Content: `{"files":["a.txt"],"count":1}`, FinishReason: "stop",
+	}, strict, plan)
+	if err != nil || valid.Content != `{"files":["a.txt"],"count":1}` {
+		t.Fatalf("valid structured output = %+v, %v", valid, err)
+	}
+	if _, err = CompleteOpenRouterStructuredOutput(OpenRouterResult{
+		Content: `{"files":"a.txt","count":"two"}`, FinishReason: "stop",
+	}, strict, plan); !errors.Is(err, ErrCompatibleResponseInvalid) {
+		t.Fatalf("invalid structured output error = %v", err)
+	}
+	if _, err = CompleteOpenRouterStructuredOutput(OpenRouterResult{
+		Content: `{"files":["a`, FinishReason: "length",
+	}, strict, plan); !errors.Is(err, ErrCompatibleResponseInvalid) {
+		t.Fatalf("truncated structured output error = %v", err)
+	}
+}
+
+func TestRequireParametersDefaultAndOverride(t *testing.T) {
+	t.Parallel()
+	if got := RequireParameters(nil, false); got != nil {
+		t.Fatalf("unrouted requirement = %+v", got)
+	}
+	routed := RequireParameters(nil, true)
+	if routed == nil || !routed.RequireParameters.IsSet() || !routed.RequireParameters.Value {
+		t.Fatalf("routed requirement = %+v", routed)
+	}
+	explicit := RequireParameters(&schemas.OpenRouterProviderRouting{
+		Only: []string{"openai"}, RequireParameters: schemas.Set(false),
+	}, true)
+	if explicit.RequireParameters.Value || len(explicit.Only) != 1 {
+		t.Fatalf("operator false was overwritten: %+v", explicit)
+	}
+	for _, route := range []struct {
+		name  string
+		req   OpenRouterRequest
+		check string
+	}{
+		{
+			name: "tools routed",
+			req: OpenRouterRequest{
+				Model: "openai/gpt-4o-mini", Prompt: "read", Classification: leaf.DataClassificationInternal,
+				Tools: []Tool{openRouterReplayTool("read_file")},
+			},
+			check: "tools",
+		},
+		{
+			name: "schema routed",
+			req: OpenRouterRequest{
+				Model: "openai/gpt-4o-mini", Prompt: "read", Classification: leaf.DataClassificationInternal,
+				JSONSchema: json.RawMessage(`{"type":"object","additionalProperties":false}`),
+			},
+			check: "response_format",
+		},
+	} {
+		t.Run(route.name, func(t *testing.T) {
+			t.Parallel()
+			body, err := EncodeOpenRouterRequest(route.req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			provider := requireTestMap(t, decodeOpenRouterChatBody(t, body), "provider")
+			requireTestBool(t, provider, "require_parameters", true)
+		})
+	}
+	bare := OpenRouterRequest{
+		Model: "openai/gpt-4o-mini", Prompt: "hello", Classification: leaf.DataClassificationInternal,
+		Tools: []Tool{},
+	}
+	body, err := EncodeOpenRouterRequest(bare)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, present := decodeOpenRouterChatBody(t, body)["provider"]; present {
+		t.Fatalf("bare request carries provider: %s", body.Body)
+	}
+	override := OpenRouterRequest{
+		Model: "openai/gpt-4o-mini", Prompt: "hello", Classification: leaf.DataClassificationInternal,
+		Tools: []Tool{openRouterReplayTool("read_file")},
+		Config: schemas.AIOpenRouterConfig{Routing: &schemas.OpenRouterRoutingConfig{
+			Provider: &schemas.OpenRouterProviderRouting{RequireParameters: schemas.Set(false)},
+		}},
+	}
+	body, err = EncodeOpenRouterRequest(override)
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := requireTestMap(t, decodeOpenRouterChatBody(t, body), "provider")
+	requireTestBool(t, provider, "require_parameters", false)
+}
+
+func TestErrorIn200BodyIsFailure(t *testing.T) {
+	t.Parallel()
+	for name, raw := range map[string]string{
+		"billing":      `{"error":{"code":402,"message":"Credits exhausted","metadata":{"limit_source":"account"}}}`,
+		"model error":  `{"error":{"code":200,"message":"Upstream failure"}}`,
+		"nested error": `{"id":"gen-1","error":{"code":500,"message":"upstream"}}`,
+		"with choices": `{"error":{"code":402,"message":"Credits exhausted"},"choices":[{"message":` +
+			`{"content":"should not pass"},"finish_reason":"stop"}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			result, cost, err := DecodeOpenRouterResponse(
+				[]byte(raw), OpenRouterDefaultResponseBytes, "vendor/model",
+			)
+			if !errors.Is(err, ErrCompatibleResponseInvalid) || cost != nil ||
+				result.Content != "" || len(result.ToolCalls) != 0 {
+				t.Fatalf("200 error body result = (%+v, %+v, %v), want response_invalid", result, cost, err)
+			}
+		})
+	}
+}
+
+//nolint:gocognit // The replay test covers prior rounds and native conversations together.
+func TestOpenRouterCodecPreservesNativeReplay(t *testing.T) {
+	t.Parallel()
+	round := openRouterReplayRound()
+	rawCalls := json.RawMessage(`[{"id":"call_1","type":"function",` +
+		`"function":{"name":"read_file","arguments":"{\"path\":\"a.txt\"}"}}]`)
+	round.Assistant.RawToolCalls = rawCalls
+	for _, route := range []struct {
+		name string
+		req  OpenRouterRequest
+	}{
+		{
+			name: "prior round",
+			req: OpenRouterRequest{
+				Model: "openai/gpt-4o-mini", Prompt: "Plan.", Classification: leaf.DataClassificationInternal,
+				PriorRound: &round,
+			},
+		},
+		{
+			name: "native conversation",
+			req: OpenRouterRequest{
+				Model: "openai/gpt-4o-mini", Prompt: "Plan.", Classification: leaf.DataClassificationInternal,
+				NativeConversation: &NativeConversation{
+					InitialPrompt: "Plan.", Rounds: []ProviderToolRound{round},
+				},
+			},
+		},
+	} {
+		t.Run(route.name, func(t *testing.T) {
+			t.Parallel()
+			body, err := EncodeOpenRouterRequest(route.req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := string(body.Body)
+			if strings.Contains(text, "reasoning_content") {
+				t.Fatalf("reasoning_content replayed: %s", text)
+			}
+			if !strings.Contains(text, `"signature":"sig-1"`) ||
+				!strings.Contains(text, `"id":"call_1"`) ||
+				!strings.Contains(text, `a.txt`) {
+				t.Fatalf("native replay dropped fields: %s", text)
+			}
+			messages := requireTestSlice(t, decodeOpenRouterChatBody(t, body), "messages")
+			assistant := requireOpenRouterObject(t, messages[1], "assistant message")
+			if assistant["role"] != "assistant" {
+				t.Fatalf("assistant message = %#v", assistant)
+			}
+			if details, ok := assistant["reasoning_details"].([]any); !ok || len(details) != 1 {
+				t.Fatalf("reasoning_details = %#v", assistant["reasoning_details"])
+			}
+			calls, ok := assistant["tool_calls"].([]any)
+			if !ok || len(calls) != 1 {
+				t.Fatalf("tool_calls = %#v", assistant["tool_calls"])
+			}
+			firstCall := requireOpenRouterObject(t, calls[0], "tool call")
+			if firstCall["id"] != "call_1" {
+				t.Fatalf("tool call = %#v", firstCall)
+			}
+			toolMessage := requireOpenRouterObject(t, messages[2], "tool message")
+			if toolMessage["role"] != "tool" || toolMessage["tool_call_id"] != "call_1" {
+				t.Fatalf("tool message = %#v", toolMessage)
+			}
+		})
+	}
+}
+
+func TestOpenRouterDropsUnlistedHints(t *testing.T) {
+	t.Parallel()
+	capability := &OpenRouterCapability{ID: "vendor/model", SupportedParameters: []string{"tools", "max_tokens"}}
+	req := OpenRouterRequest{
+		Model: "vendor/model", Prompt: "Read.", Classification: leaf.DataClassificationInternal,
+		Temperature: schemas.Set(0.2), TopP: schemas.Set(0.9), Stop: []string{"END"},
+		Tools: []Tool{openRouterReplayTool("read_file")}, DisableParallel: true, ToolChoice: "auto",
+		Capability: capability,
+	}
+	body, err := EncodeOpenRouterRequest(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded := decodeOpenRouterChatBody(t, body)
+	for _, key := range []string{"temperature", "top_p", "stop", "parallel_tool_calls"} {
+		if _, present := decoded[key]; present {
+			t.Fatalf("unlisted hint %s survived: %s", key, body.Body)
+		}
+	}
+	listed := req
+	listed.Capability = &OpenRouterCapability{
+		ID: "vendor/model",
+		SupportedParameters: []string{
+			"tools", "max_tokens", "temperature", "top_p", "stop", "parallel_tool_calls",
+		},
+	}
+	body, err = EncodeOpenRouterRequest(listed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded = decodeOpenRouterChatBody(t, body)
+	for _, key := range []string{"temperature", "top_p", "stop", "parallel_tool_calls"} {
+		if _, present := decoded[key]; !present {
+			t.Fatalf("listed hint %s dropped: %s", key, body.Body)
+		}
+	}
+	absent := req
+	absent.Capability = nil
+	body, err = EncodeOpenRouterRequest(absent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded = decodeOpenRouterChatBody(t, body)
+	for _, key := range []string{"temperature", "top_p", "stop", "parallel_tool_calls"} {
+		if _, present := decoded[key]; !present {
+			t.Fatalf("hint %s dropped without an entry: %s", key, body.Body)
+		}
+	}
+}
+
+func TestOpenRouterRoutingFieldMerge(t *testing.T) {
+	t.Parallel()
+	routing := &schemas.OpenRouterRoutingConfig{
+		Provider: &schemas.OpenRouterProviderRouting{
+			Order: []string{"OpenAI"}, Only: []string{"openai"}, Ignore: []string{"bad"},
+			Sort: schemas.Set("cost"), RequireParameters: schemas.Set(false),
+			AllowFallbacks: schemas.Set(false), Quantizations: []string{"fp8"},
+			MaxPrice: &schemas.OpenRouterMaxPrice{Prompt: schemas.Set(1.0), Completion: schemas.Set(2.0)},
+		},
+		ZDR: schemas.Set(true), DataCollection: schemas.Set("deny"),
+	}
+	req := OpenRouterRequest{
+		Model: "openai/gpt-4o-mini", Prompt: "Route.", Classification: leaf.DataClassificationInternal,
+		Config: schemas.AIOpenRouterConfig{CacheControl: true, Routing: routing},
+	}
+	body, err := EncodeOpenRouterRequest(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(body.Body), `"models"`) {
+		t.Fatalf("body carries models: %s", body.Body)
+	}
+	decoded := decodeOpenRouterChatBody(t, body)
+	provider := requireTestMap(t, decoded, "provider")
+	for _, key := range []string{
+		"order", "only", "ignore", "sort", "require_parameters", "allow_fallbacks",
+		"quantizations", "max_price",
+	} {
+		if _, present := provider[key]; !present {
+			t.Fatalf("operator routing field %s missing: %#v", key, provider)
+		}
+	}
+	requireTestBool(t, provider, "zdr", true)
+	if provider["data_collection"] != "deny" {
+		t.Fatalf("privacy fields = %#v", provider)
+	}
+	forcedReq := req
+	forcedReq.Classification = leaf.DataClassificationRestricted
+	forcedReq.Config.Routing = &schemas.OpenRouterRoutingConfig{
+		Provider: &schemas.OpenRouterProviderRouting{
+			Only: []string{"openai"}, Sort: schemas.Set("cost"),
+		},
+	}
+	body, err = EncodeOpenRouterRequest(forcedReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded = decodeOpenRouterChatBody(t, body)
+	provider = requireTestMap(t, decoded, "provider")
+	requireTestBool(t, provider, "zdr", true)
+	requireTestBool(t, provider, "allow_fallbacks", false)
+	if provider["data_collection"] != "deny" || provider["sort"] != "cost" {
+		t.Fatalf("forced privacy merge = %#v", provider)
+	}
+	only := requireTestSlice(t, provider, "only")
+	if len(only) != 1 || only[0] != "openai" {
+		t.Fatalf("merged pin = %#v", provider["only"])
+	}
+}
+
+func TestOpenRouterCacheControlPreservesReplay(t *testing.T) {
+	t.Parallel()
+	round := openRouterReplayRound()
+	base := OpenRouterRequest{
+		Model: "anthropic/claude-sonnet-4", Prompt: "Plan.", Classification: leaf.DataClassificationInternal,
+		NativeConversation: &NativeConversation{
+			InitialPrompt: "Plan.", Rounds: []ProviderToolRound{round}, RoundInstruction: "Continue.",
+		},
+		Config: schemas.AIOpenRouterConfig{CacheControl: true},
+	}
+	enabled, err := EncodeOpenRouterRequest(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repeat, err := EncodeOpenRouterRequest(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(enabled.Body) != string(repeat.Body) {
+		t.Fatalf("repeated cached bodies differ: %s vs %s", enabled.Body, repeat.Body)
+	}
+	if count := strings.Count(string(enabled.Body), `"cache_control"`); count != 1 {
+		t.Fatalf("cache_control count = %d in %s", count, enabled.Body)
+	}
+	disabledReq := base
+	disabledReq.Config.CacheControl = false
+	disabled, err := EncodeOpenRouterRequest(disabledReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enabledMessages := requireTestSlice(t, decodeOpenRouterChatBody(t, enabled), "messages")
+	disabledMessages := requireTestSlice(t, decodeOpenRouterChatBody(t, disabled), "messages")
+	if len(enabledMessages) != len(disabledMessages) {
+		t.Fatalf("message counts differ: %d vs %d", len(enabledMessages), len(disabledMessages))
+	}
+	for index := 1; index < len(enabledMessages); index++ {
+		left, _ := json.Marshal(enabledMessages[index])
+		right, _ := json.Marshal(disabledMessages[index])
+		if string(left) != string(right) {
+			t.Fatalf("replay message %d changed with cache control: %s vs %s", index, left, right)
+		}
+	}
+	first := requireOpenRouterObject(t, enabledMessages[0], "first message")
+	firstContent := requireOpenRouterArray(t, first["content"], "first content")
+	if len(firstContent) != 1 {
+		t.Fatalf("first user content = %#v", first)
+	}
+	part := requireOpenRouterObject(t, firstContent[0], "cache part")
+	cacheControl := requireOpenRouterObject(t, part["cache_control"], "cache_control")
+	if part["type"] != "text" || part["text"] != "Plan." || cacheControl["type"] != "ephemeral" {
+		t.Fatalf("cache part = %#v", part)
+	}
+}

@@ -111,6 +111,7 @@ type PlanningToolSessionConfig struct {
 	AttemptID, TraceID string
 	Role               string
 	ProviderSelection  l0.ProviderSelection
+	RoutePlan          l0.ProviderRoutePlan
 	Binding            PortalBinding
 	Loop               l0.PlanningLoopConfig
 	PromptBudget       *l0.PromptBudget
@@ -353,16 +354,16 @@ func (s *planningToolSession) preflightNativeRound(
 	if s.cfg.PromptBudget == nil {
 		return nil, nil
 	}
-	selected := SelectedProviderConfig(snapshot.Config, s.cfg.ProviderSelection)
-	route, err := l0.ResolveCompatibleRoute(selected.AI)
+	route, err := l0.ResolveRouteForSelection(snapshot.Config, s.cfg.RoutePlan, s.cfg.ProviderSelection)
 	if err != nil {
 		return nil, &planningSessionError{text: err.Error(), reason: mapRouteError(err)}
 	}
-	body, err := l0.BuildCompatibleChatToolRequest(route, req)
+	body, err := s.preflightRoundBody(snapshot, route, req)
 	if err != nil {
 		return nil, &planningSessionError{text: err.Error(), reason: mapBuildError(err)}
 	}
-	measure, err := l0.MeasureCompatibleInput(s.cfg.Tokenizer, route.Model, req.Prompt, body.Body)
+	measureModel := measureModelForRoute(route)
+	measure, err := l0.MeasureCompatibleInput(s.cfg.Tokenizer, measureModel, req.Prompt, body.Body)
 	if err != nil {
 		return nil, &planningSessionError{text: err.Error(), reason: leaf.ProviderResponseInvalid}
 	}
@@ -371,7 +372,7 @@ func (s *planningToolSession) preflightNativeRound(
 	if measure.Tokens <= limit {
 		return nil, nil
 	}
-	sections := nativeSectionCounts(s.cfg.Tokenizer, route.Model, req, body.Body, measure.Tokens)
+	sections := nativeSectionCounts(s.cfg.Tokenizer, measureModel, req, body.Body, measure.Tokens)
 	input, err := s.newInput(EventContextBudgetExceeded, route.Model, planningBudgetExceededPayload{
 		Model: route.Model, SectionCounts: sections, Limit: limit,
 		InputTokens: measure.Tokens, TokenSource: planningTokenSource,
@@ -384,6 +385,28 @@ func (s *planningToolSession) preflightNativeRound(
 	return &input, &planningSessionError{
 		text: string(leaf.ProviderContextBudgetExceeded), reason: leaf.ProviderContextBudgetExceeded,
 	}
+}
+
+func (s *planningToolSession) preflightRoundBody(
+	snapshot PlanningConfigSnapshot, route l0.CompatibleRoute, req l0.ProviderRoundRequest,
+) (l0.CompatibleChatRequest, error) {
+	if route.Kind == l0.RouteKindOpenRouter {
+		routeID := s.cfg.ProviderSelection.RouteID
+		if routeID == (l0.RouteID{}) {
+			routeID = l0.RouteID{
+				Provider: s.cfg.ProviderSelection.Provider, Model: s.cfg.ProviderSelection.Model,
+			}
+		}
+		return buildRouteRequest(
+			snapshot.Config, s.cfg.RoutePlan, routeID, route,
+			l0.RouteRequest{
+				TraceID: s.cfg.TraceID, Classification: s.cfg.Classification,
+				Prompt: req.Prompt, Round: &req,
+			},
+			false,
+		)
+	}
+	return l0.BuildCompatibleChatToolRequest(route, req)
 }
 
 func nativeSectionCounts(
@@ -930,12 +953,22 @@ func (c *PlanContinuation) engagePlanningTools(
 func (c *PlanContinuation) remoteDestinationSkip(
 	snapshot PlanningConfigSnapshot,
 ) (leaf.PlanningToolsSkipReason, bool) {
-	selected := SelectedProviderConfig(snapshot.Config, c.cfg.ProviderSelection)
-	if selected.AI == nil || selected.AI.Provider != string(leaf.ProviderOpenAIChat) {
+	selection := c.cfg.ProviderSelection
+	if selection.Provider == leaf.ProviderMock {
 		return "", false
 	}
-	route, err := l0.ResolveCompatibleRoute(selected.AI)
+	if selection.Provider == "" {
+		ai := snapshot.Config.AI
+		if ai == nil || (ai.Provider != string(leaf.ProviderOpenAIChat) &&
+			ai.Provider != string(leaf.ProviderOpenRouter)) {
+			return "", false
+		}
+	}
+	route, err := l0.ResolveRouteForSelection(snapshot.Config, c.cfg.RoutePlan, selection)
 	if err != nil || c.cfg.RemoteCeiling == nil {
+		return skipClassificationExceedsDestination, true
+	}
+	if route.Kind != l0.RouteKindOpenRouter && route.Kind != l0.RouteKindCompatibleChat {
 		return skipClassificationExceedsDestination, true
 	}
 	ceiling, ok := c.cfg.RemoteCeiling(route)

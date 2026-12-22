@@ -234,8 +234,8 @@ func newPlanningSetup(t *testing.T) *planningSetup {
 func (s *planningSetup) open() (daemonPlanning, error) {
 	attempts := func(string, l1.StartupConfig, *slog.Logger) *daemon.AttemptSeams { return s.seams }
 	return openDaemonPlanningWith(
-		attempts, s.root, s.startup, l0.ProviderSelection{}, s.config, s.journal, nil, &daemonPortalAdapter{}, s.owner,
-		s.logger,
+		attempts, s.root, s.startup, l0.ProviderSelection{}, l0.ProviderRoutePlan{},
+		s.config, s.journal, nil, &daemonPortalAdapter{}, s.owner, s.logger,
 	)
 }
 

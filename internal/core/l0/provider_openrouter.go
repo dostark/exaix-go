@@ -84,6 +84,7 @@ const (
 	openRouterStructuredModeJSONObject     = "json_object"
 	openRouterStructuredReasonNotStrict    = "schema_not_strict_representable"
 	openRouterStructuredReasonRouteRefused = "route_refused_json_schema"
+	openRouterToolChoiceAny                = "any"
 )
 
 // OpenRouter keyword, status and model parsing constants.
@@ -734,11 +735,12 @@ const (
 
 // OpenRouterFailure is the typed failure mapped from one OpenRouter error response.
 type OpenRouterFailure struct {
-	Class      OpenRouterFailureClass
-	Reason     leaf.ProviderReason
-	Retryable  bool
-	RetryAfter time.Duration
-	Message    string
+	Class          OpenRouterFailureClass
+	Reason         leaf.ProviderReason
+	Retryable      bool
+	RetryAfter     time.Duration
+	Message        string
+	routingRefusal bool
 }
 
 // OpenRouterResult is one decoded OpenRouter response.
@@ -777,6 +779,7 @@ type OpenRouterRequest struct {
 	Effort             string
 	Thinking           *bool
 	ThinkingBudget     *int64
+	structuredPlan     *OpenRouterStructuredPlan
 }
 
 // EncodeOpenRouterRequest builds the pinned OpenRouter request body and digest.
@@ -833,6 +836,37 @@ func EncodeOpenRouterRequest(in OpenRouterRequest) (CompatibleChatRequest, error
 	}
 	digest := sha256.Sum256(body)
 	return CompatibleChatRequest{Body: body, SHA256: leaf.Digest(hex.EncodeToString(digest[:]))}, nil
+}
+
+// OpenRouterRetryRequest returns the next request variant after a routing refusal.
+// A forced tool choice retries once with auto, then a json_schema plan retries once with json_object.
+// It returns ok=false when failure is not a routing refusal or no weaker attempt remains.
+func OpenRouterRetryRequest(
+	in OpenRouterRequest, failure OpenRouterFailure,
+) (OpenRouterRequest, bool, error) {
+	if !failure.routingRefusal {
+		return in, false, nil
+	}
+	if openRouterForcedToolChoice(in) {
+		next := in
+		next.ToolChoice = planningLoopToolChoiceAuto
+		next.ForcedToolName = ""
+		return next, true, nil
+	}
+	plan, hasPlan, err := openRouterRequestPlan(in)
+	if err != nil {
+		return in, false, err
+	}
+	if !hasPlan || plan.Mode != openRouterStructuredModeJSONSchema {
+		return in, false, nil
+	}
+	fallback, err := PlanOpenRouterRouteFallback(in.JSONSchema)
+	if err != nil {
+		return in, false, err
+	}
+	next := in
+	next.structuredPlan = &fallback
+	return next, true, nil
 }
 
 type openRouterRequestWire struct {
@@ -1024,12 +1058,12 @@ func openRouterRoundMessages(round ProviderToolRound) ([]any, error) {
 func openRouterResponseFormat(
 	in OpenRouterRequest, messages []any, prompt string,
 ) (json.RawMessage, error) {
-	if len(bytes.TrimSpace(in.JSONSchema)) == 0 {
-		return nil, nil
-	}
-	plan, err := PlanOpenRouterOutput(in.JSONSchema)
+	plan, hasPlan, err := openRouterRequestPlan(in)
 	if err != nil {
 		return nil, err
+	}
+	if !hasPlan {
+		return nil, nil
 	}
 	if plan.PromptInstruction != "" {
 		effective, applyErr := ApplyJSONModeInstruction(prompt, plan.PromptInstruction)
@@ -1041,6 +1075,38 @@ func openRouterResponseFormat(
 		}
 	}
 	return plan.ResponseFormat, nil
+}
+
+func openRouterRequestPlan(
+	in OpenRouterRequest,
+) (OpenRouterStructuredPlan, bool, error) {
+	if len(bytes.TrimSpace(in.JSONSchema)) == 0 {
+		return OpenRouterStructuredPlan{}, false, nil
+	}
+	if in.structuredPlan != nil {
+		return *in.structuredPlan, true, nil
+	}
+	plan, err := PlanOpenRouterOutput(in.JSONSchema)
+	if err != nil {
+		return OpenRouterStructuredPlan{}, false, err
+	}
+	return plan, true, nil
+}
+
+func openRouterForcedToolChoice(in OpenRouterRequest) bool {
+	if len(in.Tools) == 0 {
+		return false
+	}
+	if in.ForcedToolName == "" && in.ToolChoice != openRouterToolChoiceAny {
+		return false
+	}
+	if len(in.Tools) != 1 {
+		return false
+	}
+	if in.ForcedToolName != "" {
+		return true
+	}
+	return in.ToolChoice == openRouterToolChoiceAny && in.Tools[0].Name != ""
 }
 
 func applyOpenRouterCacheControl(messages []any, model string, enabled bool) {
@@ -1106,28 +1172,45 @@ func openRouterToolChoice(in OpenRouterRequest) (json.RawMessage, error) {
 	if in.ToolChoice == planningLoopToolChoiceNone {
 		return json.RawMessage(`"none"`), nil
 	}
-	if in.ForcedToolName != "" && len(in.Tools) > 0 {
-		if len(in.Tools) == 1 {
-			raw, err := json.Marshal(openRouterNamedToolChoice{
-				Type: "function", Function: openRouterNamedToolFunction{Name: in.ForcedToolName},
-			})
-			if err != nil {
-				return nil, ErrCompatibleRequestInvalid
-			}
-			return raw, nil
-		}
-		return json.RawMessage(`"auto"`), nil
+	if raw, ok, err := openRouterForcedToolChoiceWire(in); ok || err != nil {
+		return raw, err
 	}
 	switch in.ToolChoice {
 	case "":
 		return nil, nil
-	case planningLoopToolChoiceAuto:
+	case planningLoopToolChoiceAuto, openRouterToolChoiceAny:
 		return json.RawMessage(`"auto"`), nil
-	case planningLoopToolChoiceNone:
-		return json.RawMessage(`"none"`), nil
 	default:
 		return nil, ErrCompatibleRequestInvalid
 	}
+}
+
+func openRouterForcedToolChoiceWire(
+	in OpenRouterRequest,
+) (raw json.RawMessage, ok bool, err error) {
+	if in.ForcedToolName == "" && in.ToolChoice != openRouterToolChoiceAny {
+		return nil, false, nil
+	}
+	if len(in.Tools) == 0 {
+		if in.ToolChoice == openRouterToolChoiceAny {
+			return json.RawMessage(`"auto"`), true, nil
+		}
+		return nil, false, nil
+	}
+	name := in.ForcedToolName
+	if name == "" && len(in.Tools) == 1 {
+		name = in.Tools[0].Name
+	}
+	if len(in.Tools) == 1 && name != "" {
+		encoded, marshalErr := json.Marshal(openRouterNamedToolChoice{
+			Type: "function", Function: openRouterNamedToolFunction{Name: name},
+		})
+		if marshalErr != nil {
+			return nil, true, ErrCompatibleRequestInvalid
+		}
+		return encoded, true, nil
+	}
+	return json.RawMessage(`"auto"`), true, nil
 }
 
 func openRouterRequestHints(
@@ -1656,6 +1739,7 @@ func DecodeOpenRouterError(status int, retryAfter time.Duration, raw []byte) Ope
 	}
 	return OpenRouterFailure{
 		Class: class, Reason: reason, Retryable: retryable, RetryAfter: wait, Message: message,
+		routingRefusal: status == openRouterHTTPNotFound && openRouterIsRoutingRefusal(detail),
 	}
 }
 

@@ -169,7 +169,9 @@ type Startup struct {
 	// BindingChecker reports why one portal binding no longer authorizes planning.
 	BindingChecker PortalBindingChecker
 	// ProviderSelection names the selected provider and where the selection came from. Status reports both.
-	ProviderSelection  l0.ProviderSelection
+	ProviderSelection l0.ProviderSelection
+	// RoutePlan is the immutable boot resolution of the active provider route chain.
+	RoutePlan          l0.ProviderRoutePlan
 	Attempts           *AttemptSeams
 	AttemptCoordinator *AttemptCoordinator
 	RequestController  RequestController

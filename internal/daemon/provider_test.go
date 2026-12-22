@@ -1558,3 +1558,317 @@ func TestOpenRouterAuthorizesWithSelection(t *testing.T) {
 		})
 	}
 }
+
+func openRouterMappingBroker(
+	t *testing.T, cfg schemas.Config, journal *providerTestJournal,
+	sender *fakeProviderSender, logs *logBuffer,
+) daemon.ProviderBroker {
+	t.Helper()
+	provider, err := daemon.NewProviderBroker(openRouterTestBrokerConfig(t, cfg, journal, sender, logs))
+	if err != nil {
+		t.Fatalf("NewProviderBroker: %v", err)
+	}
+	return provider
+}
+
+func openRouterModelConfig(t *testing.T, model string) schemas.Config {
+	t.Helper()
+	raw := fmt.Sprintf(`[system]
+root = "."
+allow_net = ["openrouter.ai"]
+
+[ai]
+provider = "openrouter"
+model = %q
+
+[ai_openrouter]
+api_key_env = "OPENROUTER_API_KEY"
+
+[rate_limiting]
+max_cost_per_day = 10
+
+[[security.egress.destinations]]
+id = "openrouter"
+origin = "https://openrouter.ai"
+purposes = ["generation"]
+max_classification = "restricted"
+`, model)
+	cfg, err := schemas.DecodeConfig([]byte(raw), schemas.DefaultLimits())
+	if err != nil {
+		t.Fatalf("DecodeConfig: %v", err)
+	}
+	return cfg
+}
+
+func openRouterInternalRound(includeTools bool) daemon.AdmittedRound {
+	request := l0.ProviderRoundRequest{Prompt: "plan the work"}
+	if includeTools {
+		request.Tools = []l0.Tool{{
+			Name: "read_file", Description: "Read a file.",
+			Parameters: l0.ToolSchema{
+				Type: "object", Properties: map[string]l0.ToolParameterSchema{
+					"path": {Type: "string"},
+				}, Required: []string{"path"},
+			},
+		}}
+		request.ToolChoice = "auto"
+	}
+	return daemon.AdmittedRound{
+		AttemptID: "attempt-openrouter-round", TraceID: "trace-openrouter-round",
+		Mode: attempt.WorkerModeSandboxed, Task: daemon.AttemptTaskPlan,
+		Classification: leaf.DataClassificationInternal, Request: request,
+	}
+}
+
+//nolint:gocognit,gocyclo // The mapping test asserts the status rows, retry counts and journal hygiene together.
+func TestOpenRouterErrorMappingWired(t *testing.T) {
+	t.Parallel()
+	const secretSentinel = "OPENROUTER-ERROR-SECRET-SENTINEL"
+	errorBody := func(status int, message, metadata string) string {
+		if metadata == "" {
+			return fmt.Sprintf(`{"error":{"code":%d,"message":%q}}`, status, message)
+		}
+		return fmt.Sprintf(`{"error":{"code":%d,"message":%q,"metadata":%s}}`, status, message, metadata)
+	}
+	cases := []struct {
+		name          string
+		status        int
+		body          string
+		wantReason    leaf.ProviderReason
+		wantSends     int
+		wantRetryable bool
+		wantClass     l0.OpenRouterFailureClass
+		failureRetry  bool
+	}{
+		{
+			"400", 400, errorBody(400, "bad "+secretSentinel, ""), leaf.ProviderErrorReason, 1,
+			false, l0.OpenRouterFailureNotCounted, false,
+		},
+		{
+			"401", 401, errorBody(401, "unauthorized "+secretSentinel, ""), leaf.ProviderAuthFailed, 1,
+			false, l0.OpenRouterFailureOpenNow, false,
+		},
+		{
+			"402", 402, errorBody(402, "credits "+secretSentinel, ""), leaf.ProviderBillingFailed, 1,
+			false, l0.OpenRouterFailureOpenNow, false,
+		},
+		{
+			"403 guardrail", 403, errorBody(403, "flagged "+secretSentinel, `{"reasons":["violence"]}`),
+			leaf.ProviderModerationBlocked, 1, false, l0.OpenRouterFailureNotCounted, false,
+		},
+		{
+			"403 billing", 403, errorBody(403, "budget "+secretSentinel, `{"limit_source":"key_limit"}`),
+			leaf.ProviderBillingFailed, 1, false, l0.OpenRouterFailureOpenNow, false,
+		},
+		{
+			"403 auth", 403, errorBody(403, "forbidden "+secretSentinel, ""), leaf.ProviderAuthFailed, 1,
+			false, l0.OpenRouterFailureOpenNow, false,
+		},
+		{
+			"404 routing", 404, errorBody(404, "No endpoints found "+secretSentinel, ""),
+			leaf.ProviderErrorReason, 1, false, l0.OpenRouterFailureNotCounted, false,
+		},
+		{
+			"408", 408, errorBody(408, "timeout "+secretSentinel, ""), leaf.ProviderErrorReason, 3,
+			true, l0.OpenRouterFailureCountedFailure, true,
+		},
+		{
+			"413", 413, errorBody(413, "too large "+secretSentinel, ""), leaf.ProviderErrorReason, 1,
+			false, l0.OpenRouterFailureNotCounted, false,
+		},
+		{
+			"429", 429, errorBody(429, "slow "+secretSentinel, ""), leaf.ProviderErrorReason, 3,
+			true, l0.OpenRouterFailureCooldown, true,
+		},
+		{
+			"500", 500, errorBody(500, "down "+secretSentinel, ""), leaf.ProviderOutcomeUnknown, 1,
+			false, l0.OpenRouterFailureCountedFailure, false,
+		},
+		{
+			"502", 502, errorBody(502, "gateway "+secretSentinel, ""), leaf.ProviderOutcomeUnknown, 1,
+			false, l0.OpenRouterFailureCountedFailure, false,
+		},
+		{
+			"503 routing", 503,
+			errorBody(503, "No endpoints found "+secretSentinel, `{"failed_routing_step":"Filter"}`),
+			leaf.ProviderErrorReason, 3, true, l0.OpenRouterFailureNotCounted, true,
+		},
+		{
+			"503 generic", 503, errorBody(503, "unavailable "+secretSentinel, ""), leaf.ProviderOutcomeUnknown, 1,
+			false, l0.OpenRouterFailureCountedFailure, false,
+		},
+		{
+			"504", 504, errorBody(504, "gateway timeout "+secretSentinel, ""), leaf.ProviderOutcomeUnknown, 1,
+			false, l0.OpenRouterFailureCountedFailure, false,
+		},
+	}
+	cfg := openRouterTestConfig(t, "", "allow_net = [\"openrouter.ai\"]\n")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			body := []byte(tc.body)
+			decision := daemon.RetryDecisionForRoute(l0.RouteKindOpenRouter, tc.status, 0, body, nil)
+			if decision.Class != tc.wantClass || decision.Reason != tc.wantReason ||
+				decision.FailureRetryable != tc.failureRetry {
+				t.Fatalf("decision = %+v", decision)
+			}
+			journal := &providerTestJournal{}
+			logs := &logBuffer{}
+			sender := &fakeProviderSender{onSend: func(
+				context.Context, broker.EgressPermit,
+			) (daemon.ProviderHTTPResult, error) {
+				return daemon.ProviderHTTPResult{
+					StatusCode: tc.status, RawErrorBody: body, Stage: daemon.ProviderSendStagePostWrite,
+				}, nil
+			}}
+			provider := openRouterMappingBroker(t, cfg, journal, sender, logs)
+			_, err := provider.Complete(t.Context(), sampleAdmittedCall())
+			assertProviderReason(t, err, tc.wantReason)
+			if sender.count() != tc.wantSends {
+				t.Fatalf("sends = %d, want %d", sender.count(), tc.wantSends)
+			}
+			permits := journal.ledgerRows(t, daemon.EventEgressAllowed)
+			if len(permits) != tc.wantSends {
+				t.Fatalf("permits = %d, want %d", len(permits), tc.wantSends)
+			}
+			if tc.wantRetryable != decision.Retryable {
+				t.Fatalf("retryable = %t, want %t", decision.Retryable, tc.wantRetryable)
+			}
+			assertJournalHasNoSecret(t, journal, secretSentinel)
+			if strings.Contains(logs.String(), secretSentinel) {
+				t.Fatalf("secret leaked into logs: %s", logs.String())
+			}
+		})
+	}
+	t.Run("post-write response_invalid envelope maps to response_invalid", func(t *testing.T) {
+		t.Parallel()
+		journal := &providerTestJournal{}
+		sender := &fakeProviderSender{onSendRound: func(
+			context.Context, broker.EgressPermit,
+		) (daemon.ProviderRoundHTTPResult, error) {
+			return daemon.ProviderRoundHTTPResult{}, &daemon.ProviderSendError{
+				Reason: leaf.ProviderResponseInvalid, Stage: daemon.ProviderSendStagePostWrite,
+				WriteMayHaveBegun: true,
+			}
+		}}
+		provider := openRouterMappingBroker(t, cfg, journal, sender, &logBuffer{})
+		_, err := provider.CompleteRound(t.Context(), openRouterInternalRound(false))
+		assertProviderReason(t, err, leaf.ProviderResponseInvalid)
+		if sender.count() != 1 || !slices.Contains(journal.actions(), l0.CompatibleCallFailed) {
+			t.Fatalf("sends = %d, actions = %v", sender.count(), journal.actions())
+		}
+	})
+	t.Run("native refusal finish reason is preserved", func(t *testing.T) {
+		t.Parallel()
+		journal := &providerTestJournal{}
+		sender := &fakeProviderSender{onSendRound: func(
+			context.Context, broker.EgressPermit,
+		) (daemon.ProviderRoundHTTPResult, error) {
+			return daemon.ProviderRoundHTTPResult{
+				StatusCode: providerTestStatusOK, Stage: daemon.ProviderSendStagePostWrite,
+				Result: l0.CompatibleChatToolRoundResult{
+					Model: "openai/gpt-4o-mini", FinishReason: "refusal",
+				},
+			}, nil
+		}}
+		provider := openRouterMappingBroker(t, cfg, journal, sender, &logBuffer{})
+		response, err := provider.CompleteRound(t.Context(), openRouterInternalRound(false))
+		if err != nil || response.FinishReason != "refusal" {
+			t.Fatalf("refusal response = %+v, %v", response, err)
+		}
+		if sender.count() != 1 || slices.Contains(journal.actions(), l0.CompatibleCallFailed) {
+			t.Fatalf("sends = %d, actions = %v", sender.count(), journal.actions())
+		}
+	})
+}
+
+func assertJournalHasNoSecret(t *testing.T, journal *providerTestJournal, secret string) {
+	t.Helper()
+	journal.mu.Lock()
+	defer journal.mu.Unlock()
+	for _, record := range journal.records {
+		if strings.Contains(record.Payload, secret) {
+			t.Fatalf("journal row %s leaked secret: %s", record.ActionType, record.Payload)
+		}
+	}
+}
+
+//nolint:gocognit // The tool matrix checks refusal, permitted entries and codec fallbacks together.
+func TestOpenRouterToolRequestRefusedBeforePermit(t *testing.T) {
+	t.Parallel()
+	t.Run("lacking tools capability refuses before permit", func(t *testing.T) {
+		t.Parallel()
+		cfg := openRouterModelConfig(t, "nvidia/switchyard")
+		journal := &providerTestJournal{}
+		sender := &fakeProviderSender{
+			onSendRound: func(context.Context, broker.EgressPermit) (daemon.ProviderRoundHTTPResult, error) {
+				return daemon.ProviderRoundHTTPResult{}, errors.New("unexpected send")
+			},
+		}
+		provider := openRouterMappingBroker(t, cfg, journal, sender, &logBuffer{})
+		_, err := provider.CompleteRound(t.Context(), openRouterInternalRound(true))
+		assertProviderReason(t, err, leaf.ProviderUnsupportedCallOption)
+		if sender.count() != 0 || len(journal.ledgerRows(t, daemon.EventEgressAllowed)) != 0 {
+			t.Fatalf("refused tool request sent %d requests", sender.count())
+		}
+		assertDeniedPayloadReason(t, journal, leaf.ProviderUnsupportedCallOption)
+	})
+	t.Run("tools entry and no-tools requests proceed through one permit", func(t *testing.T) {
+		t.Parallel()
+		cfg := openRouterTestConfig(t, "", "allow_net = [\"openrouter.ai\"]\n")
+		for _, includeTools := range []bool{true, false} {
+			name := "no tools"
+			if includeTools {
+				name = "tools entry with tools"
+			}
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				journal := &providerTestJournal{}
+				sender := &fakeProviderSender{onSendRound: func(
+					_ context.Context, _ broker.EgressPermit,
+				) (daemon.ProviderRoundHTTPResult, error) {
+					content := "done"
+					return daemon.ProviderRoundHTTPResult{
+						StatusCode: providerTestStatusOK, Stage: daemon.ProviderSendStagePostWrite,
+						Result: l0.CompatibleChatToolRoundResult{
+							Model: "openai/gpt-4o-mini", Content: &content,
+							FinishReason: leaf.ProviderFinishStop,
+						},
+					}, nil
+				}}
+				provider := openRouterMappingBroker(t, cfg, journal, sender, &logBuffer{})
+				_, err := provider.CompleteRound(t.Context(), openRouterInternalRound(includeTools))
+				if err != nil {
+					t.Fatalf("CompleteRound: %v", err)
+				}
+				if sender.count() != 1 || len(journal.ledgerRows(t, daemon.EventEgressAllowed)) != 1 {
+					t.Fatalf("sends = %d, permits = %d", sender.count(),
+						len(journal.ledgerRows(t, daemon.EventEgressAllowed)))
+				}
+			})
+		}
+	})
+	t.Run("absent capability and no-tools lacking entry encode normally", func(t *testing.T) {
+		t.Parallel()
+		tool := l0.Tool{Name: "read_file", Parameters: l0.ToolSchema{Type: "object"}}
+		for _, tc := range []struct {
+			name  string
+			model string
+			tools []l0.Tool
+		}{
+			{"absent capability", "vendor/absent", []l0.Tool{tool}},
+			{"no tools on lacking entry", "nvidia/switchyard", nil},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				body, err := l0.EncodeOpenRouterRequest(l0.OpenRouterRequest{
+					Model: tc.model, Prompt: "plan", Tools: tc.tools,
+					Classification: leaf.DataClassificationInternal,
+				})
+				if err != nil || len(body.Body) == 0 {
+					t.Fatalf("EncodeOpenRouterRequest = (%d bytes, %v)", len(body.Body), err)
+				}
+			})
+		}
+	})
+}

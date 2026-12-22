@@ -85,8 +85,8 @@ func suppressedSkillsFromEnvironment(lookup func(string) (string, bool)) []strin
 
 // planningConfig builds the config-derived planning continuation fields.
 func planningConfig(
-	startup l1.StartupConfig, selection l0.ProviderSelection, configSource daemon.PlanningConfigSource,
-	lookupEnv func(string) (string, bool),
+	startup l1.StartupConfig, selection l0.ProviderSelection, routePlan l0.ProviderRoutePlan,
+	configSource daemon.PlanningConfigSource, lookupEnv func(string) (string, bool),
 ) daemon.PlanContinuationConfig {
 	budgetPolicy, promptTokenizer := planningPromptSettings(startup.Config)
 	return daemon.PlanContinuationConfig{
@@ -101,6 +101,7 @@ func planningConfig(
 			Tenant: attemptSourceTenant, Read: true, Tools: planningToolCatalogNames(),
 		},
 		RouteReplay:       l0.RouteReplay(selection),
+		RoutePlan:         routePlan,
 		ProviderSelection: selection,
 		RemoteCeiling: func(route l0.CompatibleRoute) (leaf.DataClassification, bool) {
 			return planningDestinationCeiling(startup.Config, route)
@@ -168,17 +169,19 @@ type daemonPlanningJournal interface {
 //nolint:revive // The explicit dependencies keep the daemon wiring readable.
 func openDaemonPlanning(
 	root string, startup l1.StartupConfig, selection l0.ProviderSelection,
+	routePlan l0.ProviderRoutePlan,
 	configSource daemon.PlanningConfigSource, journal daemonPlanningJournal, provider daemon.ProviderBroker,
 	portal *daemonPortalAdapter, ownerUID uint32, logger *slog.Logger,
 ) (daemonPlanning, error) {
 	return openDaemonPlanningWith(openDaemonAttempts,
-		root, startup, selection, configSource, journal, provider, portal, ownerUID, logger)
+		root, startup, selection, routePlan, configSource, journal, provider, portal, ownerUID, logger)
 }
 
 //nolint:revive // The explicit dependencies keep the daemon wiring readable.
 func openDaemonPlanningWith(
 	openAttempts planningAttemptsOpener,
 	root string, startup l1.StartupConfig, selection l0.ProviderSelection,
+	routePlan l0.ProviderRoutePlan,
 	configSource daemon.PlanningConfigSource, journal daemonPlanningJournal, provider daemon.ProviderBroker,
 	portal *daemonPortalAdapter, ownerUID uint32, logger *slog.Logger,
 ) (daemonPlanning, error) {
@@ -212,7 +215,8 @@ func openDaemonPlanningWith(
 		Journal: journal, Provider: provider, PortalTools: daemonPortalTools{broker: portal.broker, uid: ownerUID},
 		MemorySearch:   memoryStore,
 		PlanningConfig: configSource, Tokenizer: promptTokenizer, BindingChecker: submitter,
-		ProviderSelection: selection, Clock: time.Now, NewID: newUUIDv4, Attempts: attempts, Logger: logger,
+		ProviderSelection: selection, RoutePlan: routePlan,
+		Clock: time.Now, NewID: newUUIDv4, Attempts: attempts, Logger: logger,
 	})
 	if err != nil {
 		return failed(err)
@@ -235,7 +239,7 @@ func openDaemonPlanningWith(
 	}
 	resources.add(func() { _ = skills.Close() })
 	planAttempts := daemonPlanAttempts{coordinator: coordinator}
-	continuationCfg := planningConfig(startup, selection, configSource, os.LookupEnv)
+	continuationCfg := planningConfig(startup, selection, routePlan, configSource, os.LookupEnv)
 	continuationCfg.Journal, continuationCfg.Provider = journal, provider
 	continuationCfg.Runs = runs
 	continuationCfg.Blueprints = agents

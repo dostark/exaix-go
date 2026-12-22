@@ -3,6 +3,9 @@ package egress_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -749,4 +752,321 @@ func testTransportParsesRetryAfter(t *testing.T) {
 			t.Fatalf("Retry-After %q = %+v, want %v", tc.header, res, tc.want)
 		}
 	}
+}
+
+func newOpenRouterTLSSender(
+	t *testing.T, handler http.Handler, logs *bytes.Buffer,
+) *egress.Sender {
+	t.Helper()
+	t.Setenv(openRouterTestKeyEnv, openRouterTestSecret)
+	boot := platform.SnapshotBootEnvironment(openRouterTestKeyEnv)
+	t.Setenv(openRouterTestKeyEnv, "mutated-after-boot")
+	srv, roots := startPublicTLS(t, openRouterTestHost, handler)
+	return openRouterTLSSenderWithServer(t, boot, srv, roots, logs)
+}
+
+func openRouterTLSSenderWithServer(
+	t *testing.T, boot platform.BootEnvironment, srv *httptest.Server, roots *x509.CertPool, logs *bytes.Buffer,
+) *egress.Sender {
+	t.Helper()
+	sender, err := egress.NewSender(egress.SenderOptions{
+		Credentials: credential.NewProfileResolver(
+			credential.NewEnvSource(boot, openRouterTestKeyEnv), nil, openRouterTestKeyEnv,
+		),
+		Logger:  slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		RootCAs: roots,
+		Resolver: testResolver(func(_ context.Context, network, host string) ([]netip.Addr, error) {
+			if network != "ip" || host != openRouterTestHost {
+				return nil, fmt.Errorf("unexpected lookup %s %s", network, host)
+			}
+			return publicAnswers(), nil
+		}),
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if network != "tcp" || addr != "8.8.8.8:443" {
+				return nil, fmt.Errorf("unexpected dial %s %s", network, addr)
+			}
+			var dialer net.Dialer
+			return dialer.DialContext(ctx, network, srv.Listener.Addr().String())
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewSender: %v", err)
+	}
+	return sender
+}
+
+func openRouterTestRouteAndConfig(t *testing.T) (l0.CompatibleRoute, l0.CompatibleChatRequest) {
+	t.Helper()
+	route, req := openRouterTestConfig(t)
+	return route, req
+}
+
+//nolint:gocognit,gocyclo // The screening matrix drives every hostile body and error path together.
+func TestOpenRouterResponseScreening(t *testing.T) {
+	route, plainReq := openRouterTestRouteAndConfig(t)
+	secret := openRouterTestSecret
+	escapedSecret := "\\u0073" + secret[1:]
+	successBody := `{"model":"openai/gpt-4o-mini","choices":[{"message":{"role":"assistant",` +
+		`"content":"hello"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,` +
+		`"completion_tokens":1,"total_tokens":2}}`
+	refusalBody := `{"model":"openai/gpt-4o-mini","choices":[{"message":{"role":"assistant",` +
+		`"content":null},"finish_reason":"content_filter","native_finish_reason":"refusal"}]}`
+	longModel := "openai/gpt-4o-mini" + strings.Repeat("A", l0.OpenRouterModelIDMaxChars+50)
+	cleanedModelBody := `{"model":"` + longModel + `","choices":[{"message":{"role":"assistant",` +
+		`"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`
+	secretBody := `{"model":"openai/gpt-4o-mini","choices":[{"message":{"role":"assistant",` +
+		`"content":"` + escapedSecret + `"},"finish_reason":"stop"}]}`
+	errorIn200 := `{"error":{"code":402,"message":"Credits exhausted","metadata":{"limit_source":"account"}},` +
+		`"choices":[{"message":{"content":"should not pass"},"finish_reason":"stop"}]}`
+	invalidUTF8Body := []byte("{\"model\":\"openai/gpt-4o-mini\",\"choices\":[{\"message\":{\"content\":\"\xff\"}," +
+		"\"finish_reason\":\"stop\"}]}")
+	cases := []struct {
+		name            string
+		body            []byte
+		wantErr         leaf.ProviderReason
+		wantContent     string
+		wantModel       string
+		wantFinish      string
+		checkCleanModel bool
+	}{
+		{
+			name: "valid text", body: []byte(successBody), wantContent: "hello",
+			wantModel: "openai/gpt-4o-mini", wantFinish: "stop",
+		},
+		{name: "invalid utf8", body: invalidUTF8Body, wantErr: leaf.ProviderResponseInvalid},
+		{name: "control text", body: []byte(`{"model":"openai/gpt-4o-mini","choices":[` +
+			`{"message":{"content":"bad\u0001"},"finish_reason":"stop"}]}`), wantErr: leaf.ProviderResponseInvalid},
+		{name: "bidi text", body: []byte(`{"model":"openai/gpt-4o-mini","choices":[` +
+			`{"message":{"content":"bad\u202e"},"finish_reason":"stop"}]}`), wantErr: leaf.ProviderResponseInvalid},
+		{
+			name: "oversized model mismatch rejected", body: []byte(cleanedModelBody),
+			wantErr: leaf.ProviderResponseInvalid,
+		},
+		{name: "model mismatch", body: []byte(`{"model":"other/model","choices":[` +
+			`{"message":{"content":"hi"},"finish_reason":"stop"}]}`), wantErr: leaf.ProviderResponseInvalid},
+		{
+			name: "stream shaped body", body: []byte("data: {\"model\":\"openai/gpt-4o-mini\"}\n\n"),
+			wantErr: leaf.ProviderResponseInvalid,
+		},
+		{
+			name: "reflected secret nested key", body: []byte(secretBody),
+			wantErr: leaf.ProviderResponseInvalid,
+		},
+		{name: "error in 200", body: []byte(errorIn200), wantErr: leaf.ProviderResponseInvalid},
+		{
+			name: "native refusal", body: []byte(refusalBody), wantFinish: "refusal",
+			wantModel: "openai/gpt-4o-mini",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			sender := newOpenRouterTLSSender(t, http.HandlerFunc(
+				func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write(tc.body)
+				},
+			), &logs)
+			permit := newOpenRouterPermit(t, route, plainReq)
+			result, err := sender.Send(t.Context(), permit)
+			if tc.wantErr != "" {
+				sendErr := assertSendReason(t, err, tc.wantErr)
+				if !sendErr.WriteMayHaveBegun {
+					t.Fatal("response refusal did not record a post-write stage")
+				}
+				if strings.Contains(logs.String(), secret) || strings.Contains(logs.String(), openRouterTestSecret) {
+					t.Fatalf("secret leaked into logs: %s", logs.String())
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Send: %v", err)
+			}
+			if result.StatusCode != http.StatusOK || result.Result.Content != tc.wantContent ||
+				result.Result.FinishReason != tc.wantFinish {
+				t.Fatalf("result = %+v", result)
+			}
+			if tc.checkCleanModel {
+				if len(result.Result.Model) > l0.OpenRouterModelIDMaxChars ||
+					result.Result.Model == "" {
+					t.Fatalf("cleaned model = %q", result.Result.Model)
+				}
+			} else if result.Result.Model != tc.wantModel {
+				t.Fatalf("model = %q, want %q", result.Result.Model, tc.wantModel)
+			}
+			if strings.Contains(logs.String(), secret) || strings.Contains(logs.String(), openRouterTestSecret) {
+				t.Fatalf("secret leaked into logs: %s", logs.String())
+			}
+		})
+	}
+	t.Run("bounded error body is never logged", func(t *testing.T) {
+		rawSentinel := "RAW-UPSTREAM-PAYLOAD-SENTINEL"
+		body := []byte(`{"error":{"code":400,"message":"` + rawSentinel + ` ` + secret + `",` +
+			`"metadata":{"raw":"` + rawSentinel + `"}}}`)
+		var logs bytes.Buffer
+		sender := newOpenRouterTLSSender(t, http.HandlerFunc(
+			func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write(body)
+			},
+		), &logs)
+		permit := newOpenRouterPermit(t, route, plainReq)
+		result, err := sender.Send(t.Context(), permit)
+		if err != nil {
+			t.Fatalf("Send error = %v", err)
+		}
+		if result.StatusCode != http.StatusBadRequest ||
+			!bytes.Equal(result.RawErrorBody, body) ||
+			len(result.RawErrorBody) > l0.OpenRouterErrorBodyMaxBytes {
+			t.Fatalf("bad error result = code %d, body %d bytes", result.StatusCode, len(result.RawErrorBody))
+		}
+		text := logs.String()
+		if strings.Contains(text, rawSentinel) || strings.Contains(text, secret) ||
+			strings.Contains(text, openRouterTestSecret) {
+			t.Fatalf("error body or secret leaked into logs: %s", text)
+		}
+	})
+}
+
+func openRouterRoundTestConfig(t *testing.T) (l0.CompatibleRoute, l0.CompatibleChatRequest) {
+	t.Helper()
+	route, _ := openRouterTestConfig(t)
+	cfg := schemas.AIOpenRouterConfig{
+		APIKeyEnv: openRouterTestKeyEnv, SiteName: openRouterTestSite,
+		SiteURL: openRouterTestSiteURL, CacheControl: true,
+	}
+	req, err := l0.EncodeOpenRouterRequest(l0.OpenRouterRequest{
+		Model: route.Model, Prompt: "read the file", MaxTokens: 50,
+		TraceID: "trace-openrouter", Config: cfg, Classification: leaf.DataClassificationInternal,
+		Tools: []l0.Tool{{
+			Name: "read_file", Description: "Read a file.",
+			Parameters: l0.ToolSchema{Type: "object", Properties: map[string]l0.ToolParameterSchema{
+				"path": {Type: "string"},
+			}, Required: []string{"path"}},
+		}},
+		ToolChoice: "auto",
+	})
+	if err != nil {
+		t.Fatalf("EncodeOpenRouterRequest: %v", err)
+	}
+	return route, req
+}
+
+//nolint:gocognit,gocyclo // The TLS matrix covers plain, tool-round, capped and oversized bodies together.
+func TestOpenRouterTLSRequestAndBoundedErrorBody(t *testing.T) {
+	route, plainReq := openRouterTestConfig(t)
+	roundRoute, roundReq := openRouterRoundTestConfig(t)
+	roundReply := `{"model":"openai/gpt-4o-mini","choices":[{"message":{"role":"assistant",` +
+		`"content":null,"tool_calls":[{"id":"call_1","type":"function",` +
+		`"function":{"name":"read_file","arguments":"{\"path\":\"a.txt\"}"}}]},` +
+		`"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}}`
+	t.Run("plain and tool round requests are byte stable", func(t *testing.T) {
+		var bodyLog [][]byte
+		var logs bytes.Buffer
+		sender := newOpenRouterTLSSender(t, http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				bodyLog = append(bodyLog, body)
+				if len(bodyLog) <= 2 {
+					_, _ = io.WriteString(w, `{"model":"openai/gpt-4o-mini","choices":[{"message":`+
+						`{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,`+
+						`"completion_tokens":1,"total_tokens":2}}`)
+					return
+				}
+				_, _ = io.WriteString(w, roundReply)
+			},
+		), &logs)
+		first, err := sender.Send(t.Context(), newOpenRouterPermit(t, route, plainReq))
+		if err != nil || first.Result.Content != "ok" {
+			t.Fatalf("first Send = %+v, %v", first, err)
+		}
+		second, err := sender.Send(t.Context(), newOpenRouterPermit(t, route, plainReq))
+		if err != nil || second.Result.Content != "ok" {
+			t.Fatalf("second Send = %+v, %v", second, err)
+		}
+		if len(bodyLog) < 2 || !bytes.Equal(bodyLog[0], plainReq.Body) ||
+			!bytes.Equal(bodyLog[0], bodyLog[1]) {
+			t.Fatalf("plain bodies = %d, equal=%t", len(bodyLog),
+				len(bodyLog) > 1 && bytes.Equal(bodyLog[0], bodyLog[1]))
+		}
+		sum := sha256.Sum256(plainReq.Body)
+		if string(plainReq.SHA256) != hex.EncodeToString(sum[:]) {
+			t.Fatalf("plain digest = %s", plainReq.SHA256)
+		}
+		round, err := sender.SendRound(t.Context(), newOpenRouterPermit(t, roundRoute, roundReq))
+		if err != nil || len(round.Result.ToolCalls) != 1 || round.Result.ToolCalls[0].ID != "call_1" {
+			t.Fatalf("SendRound = %+v, %v", round, err)
+		}
+		if len(bodyLog) != 3 || !bytes.Equal(bodyLog[2], roundReq.Body) {
+			t.Fatalf("round body mismatch: logged %d", len(bodyLog))
+		}
+		sum = sha256.Sum256(roundReq.Body)
+		if string(roundReq.SHA256) != hex.EncodeToString(sum[:]) {
+			t.Fatalf("round digest = %s", roundReq.SHA256)
+		}
+		if strings.Contains(logs.String(), openRouterTestSecret) {
+			t.Fatal("secret leaked into logs")
+		}
+	})
+	t.Run("503 routing refusal body up to the cap keeps the exact class", func(t *testing.T) {
+		const rawSentinel = "RAW-UPSTREAM-PAYLOAD-SENTINEL"
+		prefix := `{"error":{"code":503,"message":"No endpoints found that can handle the requested parameters. `
+		suffix := `","metadata":{"routing_funnel":true,"raw":"` + rawSentinel + `"}}}`
+		padding := strings.Repeat("p", l0.OpenRouterErrorBodyMaxBytes-len(prefix)-len(suffix))
+		body := []byte(prefix + padding + suffix)
+		if len(body) != l0.OpenRouterErrorBodyMaxBytes {
+			t.Fatalf("body length = %d", len(body))
+		}
+		var logs bytes.Buffer
+		sender := newOpenRouterTLSSender(t, http.HandlerFunc(
+			func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write(body)
+			},
+		), &logs)
+		result, err := sender.Send(t.Context(), newOpenRouterPermit(t, route, plainReq))
+		if err != nil {
+			t.Fatalf("Send error = %v", err)
+		}
+		if result.StatusCode != http.StatusServiceUnavailable ||
+			len(result.RawErrorBody) != l0.OpenRouterErrorBodyMaxBytes {
+			t.Fatalf("error result = code %d, body %d bytes", result.StatusCode, len(result.RawErrorBody))
+		}
+		failure := l0.DecodeOpenRouterError(503, 0, result.RawErrorBody)
+		if failure.Class != l0.OpenRouterFailureNotCounted || !failure.Retryable ||
+			failure.Reason != leaf.ProviderErrorReason ||
+			len(failure.Message) > l0.OpenRouterErrorFieldMaxChars+len("HTTP 503 ") ||
+			strings.Contains(failure.Message, rawSentinel) {
+			t.Fatalf("failure = %+v", failure)
+		}
+		if strings.Contains(logs.String(), rawSentinel) || strings.Contains(logs.String(), openRouterTestSecret) {
+			t.Fatalf("raw error body leaked into logs: %s", logs.String())
+		}
+	})
+	t.Run("oversized error body is capped", func(t *testing.T) {
+		rawSentinel := "OVERSIZE-RAW-SENTINEL"
+		body := append(
+			[]byte(`{"error":{"message":"`+rawSentinel+` `),
+			bytes.Repeat([]byte("x"), l0.OpenRouterErrorBodyMaxBytes)...,
+		)
+		body = append(body, []byte(`"}}`)...)
+		var logs bytes.Buffer
+		sender := newOpenRouterTLSSender(t, http.HandlerFunc(
+			func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write(body)
+			},
+		), &logs)
+		result, err := sender.Send(t.Context(), newOpenRouterPermit(t, route, plainReq))
+		if err != nil {
+			t.Fatalf("Send error = %v", err)
+		}
+		if len(result.RawErrorBody) != l0.OpenRouterErrorBodyMaxBytes ||
+			len(result.RawErrorBody) > l0.OpenRouterErrorBodyMaxBytes {
+			t.Fatalf("capped body = %d bytes", len(result.RawErrorBody))
+		}
+		if strings.Contains(logs.String(), rawSentinel) || strings.Contains(logs.String(), openRouterTestSecret) {
+			t.Fatalf("raw error body leaked into logs: %s", logs.String())
+		}
+	})
 }

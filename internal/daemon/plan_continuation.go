@@ -181,6 +181,7 @@ type PlanContinuationConfig struct {
 	ConfigSource      PlanningConfigSource
 	BlueprintGrant    l1.BlueprintAccessGrant
 	RouteReplay       l0.ReplayMode
+	RoutePlan         l0.ProviderRoutePlan
 	ProviderSelection l0.ProviderSelection
 	RemoteCeiling     func(route l0.CompatibleRoute) (leaf.DataClassification, bool)
 	Provider          ProviderBroker

@@ -654,7 +654,7 @@ max_classification = "internal"
 		t.Fatal("credential value appeared in daemon provider logs")
 	}
 	startup := l1.StartupConfig{Config: decoded, Generation: "planning-gen"}
-	planning := planningConfig(startup, provider.selection, nil, noEnvironment)
+	planning := planningConfig(startup, provider.selection, provider.routePlan, nil, noEnvironment)
 	if planning.ProviderSelection != provider.selection ||
 		planning.RouteReplay != l0.ReplayNativeConversation ||
 		planning.RouteReplay != l0.RouteReplay(provider.selection) {
