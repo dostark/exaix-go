@@ -20,8 +20,6 @@ const (
 
 const (
 	toolParamContent             = "content"
-	asciiPrintableMinRune        = 0x20
-	asciiDeleteRune              = 0x7f
 	readFileRequiresPath         = "read_file requires 'path' string param"
 	writeFileRequiresParams      = "write_file requires 'path' and 'content' string params"
 	createDirectoryRequiresPath  = "create_directory requires 'path' string param"
@@ -229,8 +227,8 @@ func hasStringToolParam(params ToolParams, key string) bool {
 		if param.Key != key {
 			continue
 		}
-		var value string
-		return json.Unmarshal(param.Value, &value) == nil
+		var value *string
+		return json.Unmarshal(param.Value, &value) == nil && value != nil
 	}
 	return false
 }
@@ -259,10 +257,11 @@ func planParamValueJSON(value schemas.Value) (any, error) {
 	case schemas.KindBool:
 		return value.Bool, nil
 	case schemas.KindInt, schemas.KindFloat:
-		if !json.Valid([]byte(value.Number)) {
+		number, ok := strictJSONNumberToken(value.Number)
+		if !ok {
 			return nil, &PlanParamError{Kind: value.Kind}
 		}
-		return json.RawMessage(value.Number), nil
+		return json.RawMessage(number), nil
 	case schemas.KindString, schemas.KindDatetime, schemas.KindLocalDatetime, schemas.KindDate, schemas.KindTime:
 		return value.Text, nil
 	case schemas.KindList:
@@ -290,6 +289,18 @@ func planParamValueJSON(value schemas.Value) (any, error) {
 	}
 }
 
+func strictJSONNumberToken(raw string) (json.Number, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", false
+	}
+	var number json.Number
+	if err := json.Unmarshal([]byte(trimmed), &number); err != nil || string(number) != trimmed {
+		return "", false
+	}
+	return number, true
+}
+
 // CanonicalWorkPath validates an untrusted work-relative path and returns it in canonical form.
 func CanonicalWorkPath(raw string) (string, bool) {
 	if raw == "" || len(raw) > leaf.MaxPortalPathBytes || !utf8.ValidString(raw) {
@@ -299,12 +310,16 @@ func CanonicalWorkPath(raw string) (string, bool) {
 		return "", false
 	}
 	for _, r := range raw {
-		if r < asciiPrintableMinRune || r == asciiDeleteRune {
+		if isForbiddenUnicodeRune(r) {
 			return "", false
 		}
 	}
-	for segment := range strings.SplitSeq(raw, "/") {
-		if segment == "" || segment == "." || segment == ".." || strings.EqualFold(segment, ".git") {
+	parts := strings.Split(raw, "/")
+	if len(parts) > maxTreeDepth {
+		return "", false
+	}
+	for _, segment := range parts {
+		if segment == "" || segment == "." || segment == ".." || isGitComponent(segment) {
 			return "", false
 		}
 	}

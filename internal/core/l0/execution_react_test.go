@@ -252,6 +252,11 @@ func TestParseReActResponseCoreExactErrors(t *testing.T) {
 			response:   "```toml\n[[actions]]\ntool = \"read_file\"\nparams = \"x\"\n```",
 			wantErrors: []string{paramsMessage},
 		},
+		{
+			name:       "over document limit TOML block",
+			response:   "```toml\na = \"" + strings.Repeat("x", schemas.MaxDocumentBytes) + "\"\n```",
+			wantErrors: []string{"invalid TOML action block"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -388,12 +393,43 @@ func TestBuildExecutionPromptCoreSections(t *testing.T) {
 	if minimal != wantMinimal {
 		t.Errorf("minimal prompt mismatch\n got: %q\nwant: %q", minimal, wantMinimal)
 	}
+	assertExecutionPromptRefusals(t)
+}
+
+func assertExecutionPromptRefusals(t *testing.T) {
+	t.Helper()
 	overflow, err := BuildExecutionPrompt(PromptInput{
 		SystemPrompt: strings.Repeat("x", leaf.MaxPlanningPromptBytes+1),
 		Role:         "worker", VisibleTools: []string{"read_file"},
 	})
 	if _, ok := errors.AsType[*ExecutionPromptError](err); !ok || overflow != "" {
 		t.Errorf("overflow length = %d, err = %v, want ExecutionPromptError and empty prompt", len(overflow), err)
+	}
+	invalidUTF8 := []struct {
+		name  string
+		input PromptInput
+	}{
+		{"request", PromptInput{
+			Role: "worker", Request: "bad\xffrequest", Plan: "step", Portal: "p", TraceID: "t",
+			VisibleTools: []string{"read_file"},
+		}},
+		{"plan", PromptInput{
+			Role: "worker", Request: "request", Plan: "bad\xffplan", Portal: "p", TraceID: "t",
+			VisibleTools: []string{"read_file"},
+		}},
+		{"history", PromptInput{
+			Role: "worker", Request: "request", Plan: "step", Portal: "p", TraceID: "t",
+			History:      []HistoryEntry{{Role: "thought", Content: "bad\xffhistory"}},
+			VisibleTools: []string{"read_file"},
+		}},
+	}
+	for _, tc := range invalidUTF8 {
+		got, err := BuildExecutionPrompt(tc.input)
+		promptErr, ok := errors.AsType[*ExecutionPromptError](err)
+		if got != "" || !ok || promptErr.Reason != "execution prompt is not valid UTF-8" {
+			t.Errorf("invalid UTF-8 %s: prompt = %q, err = %v, want ExecutionPromptError and empty prompt",
+				tc.name, got, err)
+		}
 	}
 }
 

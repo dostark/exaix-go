@@ -375,13 +375,22 @@ func TestCoreToolParamErrorExact(t *testing.T) {
 		{"read missing", "read_file", nil, readMsg, true},
 		{"read present", "read_file", pathParam, "", false},
 		{"read numeric path", "read_file", numericPath, readMsg, true},
+		{"read null path", "read_file", ToolParams{testToolParam("path", `null`)}, readMsg, true},
 		{"write missing", "write_file", nil, writeMsg, true},
 		{"write only path", "write_file", pathParam, writeMsg, true},
 		{"write only content", "write_file", contentParam, writeMsg, true},
+		{"write null path", "write_file", ToolParams{
+			testToolParam("path", `null`), testToolParam("content", `"text"`),
+		}, writeMsg, true},
+		{"write null content", "write_file", ToolParams{
+			testToolParam("path", `"a.txt"`), testToolParam("content", `null`),
+		}, writeMsg, true},
 		{"write present", "write_file", bothParams, "", false},
 		{"create missing", "create_directory", nil, createMsg, true},
+		{"create null path", "create_directory", ToolParams{testToolParam("path", `null`)}, createMsg, true},
 		{"create present", "create_directory", pathParam, "", false},
 		{"delete missing", "delete_file", nil, deleteMsg, true},
+		{"delete null path", "delete_file", ToolParams{testToolParam("path", `null`)}, deleteMsg, true},
 		{"delete present", "delete_file", pathParam, "", false},
 		{"list optional", "list_directory", nil, "", false},
 	}
@@ -452,14 +461,46 @@ func TestPlanParamsJSONMapsEveryKind(t *testing.T) {
 	if _, ok := errors.AsType[*PlanParamError](err); !ok {
 		t.Errorf("unknown kind error = %v, want *PlanParamError", err)
 	}
+	invalidNumbers := []struct {
+		kind schemas.ValueKind
+		text string
+	}{
+		{schemas.KindInt, `"x"`},
+		{schemas.KindInt, `"42"`},
+		{schemas.KindInt, `true`},
+		{schemas.KindInt, `null`},
+		{schemas.KindInt, `01`},
+		{schemas.KindInt, `+1`},
+		{schemas.KindInt, `12abc`},
+		{schemas.KindInt, ``},
+		{schemas.KindInt, `{}`},
+		{schemas.KindFloat, `"x"`},
+		{schemas.KindFloat, `false`},
+		{schemas.KindFloat, `null`},
+		{schemas.KindFloat, `1e`},
+		{schemas.KindFloat, `1.2.3`},
+		{schemas.KindFloat, `[1]`},
+		{schemas.KindFloat, `   `},
+	}
+	for _, tc := range invalidNumbers {
+		_, badErr := PlanParamsJSON(map[string]schemas.Value{
+			"bad": {Kind: tc.kind, Number: tc.text},
+		})
+		if _, ok := errors.AsType[*PlanParamError](badErr); !ok {
+			t.Errorf("PlanParamsJSON(%v %q) error = %v, want *PlanParamError", tc.kind, tc.text, badErr)
+		}
+	}
 }
 
 func TestCanonicalWorkPathAcceptsSafeAndRejectsUnsafe(t *testing.T) {
 	t.Parallel()
 
 	longSafe := strings.Repeat("a", leaf.MaxPortalPathBytes)
+	depthAtCap := strings.Repeat("d/", maxTreeDepth-1) + "f"
+	depthOverCap := strings.Repeat("d/", maxTreeDepth) + "f"
 	safe := []string{
 		"a.txt", "dir/sub/file.txt", "a/ b.txt", ".gitignore", "foo/.github/file", "файл.txt", longSafe,
+		depthAtCap,
 	}
 	for _, raw := range safe {
 		got, ok := CanonicalWorkPath(raw)
@@ -472,6 +513,9 @@ func TestCanonicalWorkPathAcceptsSafeAndRejectsUnsafe(t *testing.T) {
 		"..", "a/", "/", ".git/config", "a/.GIT/config", "a/.Git/file", "a/.git", "a\x00b",
 		"a\nb", "a\tb", "a\x7fb", strings.Repeat("a", leaf.MaxPortalPathBytes+1),
 		string([]byte{0xff, 'a'}),
+		"a\u0085b", "a\u009bb", "a\u202eb", "a\u2028b", "a\u2029b", "a\u200bb",
+		".git ", ".git.", "git~1", "a/.git /config", "a/.git./config", "a/git~1/config",
+		depthOverCap,
 	}
 	for _, raw := range unsafe {
 		if got, ok := CanonicalWorkPath(raw); ok {
