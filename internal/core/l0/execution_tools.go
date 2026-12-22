@@ -1,0 +1,312 @@
+package l0
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
+)
+
+const (
+	// ExecutionPathAccessDeniedMessage is the refusal text for a path outside the allowed work roots.
+	ExecutionPathAccessDeniedMessage = "Access denied: path is outside the allowed directories"
+	// ExecutionPathTraversalMessage is the refusal text for a path with traversal or unsafe segments.
+	ExecutionPathTraversalMessage = "Access denied: Path traversal detected"
+)
+
+const (
+	toolParamContent             = "content"
+	asciiPrintableMinRune        = 0x20
+	asciiDeleteRune              = 0x7f
+	readFileRequiresPath         = "read_file requires 'path' string param"
+	writeFileRequiresParams      = "write_file requires 'path' and 'content' string params"
+	createDirectoryRequiresPath  = "create_directory requires 'path' string param"
+	deleteFileRequiresPath       = "delete_file requires 'path' string param"
+	readFileExecutionDescription = "Return the full text content of a file at the given path. Use when you " +
+		"need to read or analyze file contents; for searching within files use search_text; for finding " +
+		"files by pattern use search_files. Returns file text as a string in data.content."
+	writeFileExecutionDescription = "Write or overwrite a file with the given content. Use when you need to " +
+		"create or replace a file in full; for targeted in-place edits use patch_file. Returns data.path " +
+		"(resolved absolute path) on success. Fails if path is outside allowed roots."
+	listDirectoryExecutionDescription = "List files and directories at the given path. Use when you need " +
+		"to explore a directory or verify a file exists; for pattern-matching files use search_files. " +
+		"Returns data.entries as an array of { name, isDirectory } objects."
+	createDirectoryExecutionDescription = "Create a directory and all required parent directories. Use " +
+		"when you need to ensure a path exists before writing or moving files into it. Returns data.path " +
+		"(resolved absolute path) on success. Fails if path is outside allowed roots."
+	deleteFileExecutionDescription = "Permanently remove a file at the given path. Use when you need to " +
+		"delete a file; this action is irreversible. Returns data.path on success. Fails if the file does " +
+		"not exist or the path is outside allowed roots."
+)
+
+// ErrUnsupportedExecutionTool reports a plan or call naming a tool outside the core execution offer.
+var ErrUnsupportedExecutionTool = errors.New("unsupported_execution_tool")
+
+// PlanParamError reports a plan parameter value that has no strict JSON form.
+type PlanParamError struct {
+	Kind schemas.ValueKind
+}
+
+// Error returns the unsupported value kind.
+func (e *PlanParamError) Error() string {
+	return fmt.Sprintf("unsupported plan parameter kind %q", e.Kind)
+}
+
+// CoreExecutionToolNames returns the core execution tool names in offer order.
+func CoreExecutionToolNames() []string {
+	return []string{
+		string(leaf.ToolReadFile),
+		string(leaf.ToolWriteFile),
+		string(leaf.ToolListDirectory),
+		string(leaf.ToolCreateDirectory),
+		string(leaf.ToolDeleteFile),
+	}
+}
+
+func coreExecutionToolDef(
+	name, description string,
+	properties map[string]ToolParameterSchema,
+	required []string,
+	scope leaf.ToolSideEffectScope,
+) Tool {
+	return Tool{
+		Name:        name,
+		Description: description,
+		Parameters: ToolSchema{
+			Type:       schemaTypeObject,
+			Properties: properties,
+			Required:   required,
+		},
+		SideEffectScope: new(scope),
+	}
+}
+
+// CoreExecutionTools returns the five core execution tools with pinned schemas and scopes.
+func CoreExecutionTools() []Tool {
+	return []Tool{
+		coreExecutionToolDef(
+			string(leaf.ToolReadFile),
+			readFileExecutionDescription,
+			map[string]ToolParameterSchema{
+				toolParamPath: toolParamSchema(schemaTypeString, "Path to the file to read"),
+			},
+			[]string{toolParamPath},
+			leaf.ToolSideEffectNone,
+		),
+		coreExecutionToolDef(
+			string(leaf.ToolWriteFile),
+			writeFileExecutionDescription,
+			map[string]ToolParameterSchema{
+				toolParamPath:    toolParamSchema(schemaTypeString, "Path to the file to write"),
+				toolParamContent: toolParamSchema(schemaTypeString, "Content to write to the file"),
+			},
+			[]string{toolParamPath, toolParamContent},
+			leaf.ToolSideEffectPortal,
+		),
+		coreExecutionToolDef(
+			string(leaf.ToolListDirectory),
+			listDirectoryExecutionDescription,
+			map[string]ToolParameterSchema{
+				toolParamPath: toolParamSchema(
+					schemaTypeString,
+					"Path to the directory to list (optional, defaults to the workspace root)",
+				),
+			},
+			[]string{},
+			leaf.ToolSideEffectNone,
+		),
+		coreExecutionToolDef(
+			string(leaf.ToolCreateDirectory),
+			createDirectoryExecutionDescription,
+			map[string]ToolParameterSchema{
+				toolParamPath: toolParamSchema(schemaTypeString, "Path to the directory to create"),
+			},
+			[]string{toolParamPath},
+			leaf.ToolSideEffectPortal,
+		),
+		coreExecutionToolDef(
+			string(leaf.ToolDeleteFile),
+			deleteFileExecutionDescription,
+			map[string]ToolParameterSchema{
+				toolParamPath: toolParamSchema(schemaTypeString, "Path to file to delete"),
+			},
+			[]string{toolParamPath},
+			leaf.ToolSideEffectPortal,
+		),
+	}
+}
+
+func coreExecutionToolByName(name string) (Tool, bool) {
+	canonical := CanonicalizeToolName(name)
+	for _, tool := range CoreExecutionTools() {
+		if tool.Name == canonical {
+			return tool, true
+		}
+	}
+	return Tool{}, false
+}
+
+// ValidateCoreExecutionAction reports whether an action names one of the core execution tools.
+func ValidateCoreExecutionAction(action schemas.PlanAction) error {
+	if _, ok := coreExecutionToolByName(action.Tool); !ok {
+		return ErrUnsupportedExecutionTool
+	}
+	return nil
+}
+
+// ValidateCoreExecutionPlan validates the steps and action tools of a persisted plan for the core offer.
+func ValidateCoreExecutionPlan(plan schemas.Plan) error {
+	if !plan.Steps.IsSet() || len(plan.Steps.Value) == 0 {
+		return &PlanApprovalError{Reason: PlanApprovalReasonUnsupportedExecutionPlan}
+	}
+	steps := plan.Steps.Value
+	if len(steps) > schemas.MaxPlanSteps {
+		return invalidInput("plan has more than %d steps", schemas.MaxPlanSteps)
+	}
+	for index, step := range steps {
+		if step.Step != index+1 {
+			return invalidInput("plan step %d is out of order at position %d", step.Step, index+1)
+		}
+		if !step.Actions.IsSet() {
+			continue
+		}
+		for _, action := range step.Actions.Value {
+			if err := ValidateCoreExecutionAction(action); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// CanonicalizeCoreExecutionCall canonicalizes a core tool name and its parameter aliases.
+func CanonicalizeCoreExecutionCall(name string, params ToolParams) (CanonicalizedToolCall, error) {
+	tool, ok := coreExecutionToolByName(name)
+	if !ok {
+		return CanonicalizedToolCall{}, ErrUnsupportedExecutionTool
+	}
+	accepted := make(map[string]struct{}, len(tool.Parameters.Properties))
+	for key := range tool.Parameters.Properties {
+		accepted[key] = struct{}{}
+	}
+	return CanonicalizeToolCall(name, params, accepted), nil
+}
+
+// CoreExecutionToolParamError returns the exact missing-parameter message for a core tool call.
+func CoreExecutionToolParamError(tool string, params ToolParams) (string, bool) {
+	canonical := CanonicalizeToolName(tool)
+	switch canonical {
+	case string(leaf.ToolReadFile):
+		if !hasStringToolParam(params, toolParamPath) {
+			return readFileRequiresPath, true
+		}
+	case string(leaf.ToolWriteFile):
+		if !hasStringToolParam(params, toolParamPath) || !hasStringToolParam(params, toolParamContent) {
+			return writeFileRequiresParams, true
+		}
+	case string(leaf.ToolListDirectory):
+		return "", false
+	case string(leaf.ToolCreateDirectory):
+		if !hasStringToolParam(params, toolParamPath) {
+			return createDirectoryRequiresPath, true
+		}
+	case string(leaf.ToolDeleteFile):
+		if !hasStringToolParam(params, toolParamPath) {
+			return deleteFileRequiresPath, true
+		}
+	default:
+		return "", false
+	}
+	return "", false
+}
+
+func hasStringToolParam(params ToolParams, key string) bool {
+	for _, param := range params {
+		if param.Key != key {
+			continue
+		}
+		var value string
+		return json.Unmarshal(param.Value, &value) == nil
+	}
+	return false
+}
+
+// PlanParamsJSON converts plan action parameters to strict JSON object bytes.
+func PlanParamsJSON(params map[string]schemas.Value) (json.RawMessage, error) {
+	fields := make(map[string]any, len(params))
+	for key, value := range params {
+		converted, err := planParamValueJSON(value)
+		if err != nil {
+			return nil, err
+		}
+		fields[key] = converted
+	}
+	raw, err := json.Marshal(fields)
+	if err != nil {
+		return nil, err
+	}
+	return json.RawMessage(raw), nil
+}
+
+func planParamValueJSON(value schemas.Value) (any, error) {
+	switch value.Kind {
+	case schemas.KindAbsent, schemas.KindNull:
+		return json.RawMessage(jsonNullLiteral), nil
+	case schemas.KindBool:
+		return value.Bool, nil
+	case schemas.KindInt, schemas.KindFloat:
+		if !json.Valid([]byte(value.Number)) {
+			return nil, &PlanParamError{Kind: value.Kind}
+		}
+		return json.RawMessage(value.Number), nil
+	case schemas.KindString, schemas.KindDatetime, schemas.KindLocalDatetime, schemas.KindDate, schemas.KindTime:
+		return value.Text, nil
+	case schemas.KindList:
+		items := make([]any, len(value.Items))
+		for index, item := range value.Items {
+			converted, err := planParamValueJSON(item)
+			if err != nil {
+				return nil, err
+			}
+			items[index] = converted
+		}
+		return items, nil
+	case schemas.KindMap:
+		fields := make(map[string]any, len(value.Fields))
+		for key, field := range value.Fields {
+			converted, err := planParamValueJSON(field)
+			if err != nil {
+				return nil, err
+			}
+			fields[key] = converted
+		}
+		return fields, nil
+	default:
+		return nil, &PlanParamError{Kind: value.Kind}
+	}
+}
+
+// CanonicalWorkPath validates an untrusted work-relative path and returns it in canonical form.
+func CanonicalWorkPath(raw string) (string, bool) {
+	if raw == "" || len(raw) > leaf.MaxPortalPathBytes || !utf8.ValidString(raw) {
+		return "", false
+	}
+	if strings.HasPrefix(raw, "/") || strings.Contains(raw, "\\") {
+		return "", false
+	}
+	for _, r := range raw {
+		if r < asciiPrintableMinRune || r == asciiDeleteRune {
+			return "", false
+		}
+	}
+	for segment := range strings.SplitSeq(raw, "/") {
+		if segment == "" || segment == "." || segment == ".." || strings.EqualFold(segment, ".git") {
+			return "", false
+		}
+	}
+	return raw, true
+}

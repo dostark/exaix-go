@@ -1,6 +1,8 @@
 package schemas
 
 import (
+	"unicode/utf8"
+
 	"github.com/dostark/exaix-go/internal/leaf"
 )
 
@@ -85,4 +87,53 @@ func decodeEffectIntentValue(val Value, base Path) (EffectIntent, error) {
 		return EffectIntent{}, &ValidationError{Issues: issues}
 	}
 	return out, nil
+}
+
+type effectPreconditionRecord struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+func validateEffectIntentText(intent EffectIntent) error {
+	values := []string{
+		string(intent.EffectID), string(intent.RunID), string(intent.OperationID),
+		intent.IdempotencyKey, string(intent.Kind),
+	}
+	for _, precondition := range intent.Preconditions {
+		values = append(values, precondition.Name, precondition.Value)
+	}
+	if intent.PinnedCommitDate.IsSet() {
+		values = append(values, intent.PinnedCommitDate.Value)
+	}
+	for _, value := range values {
+		if !utf8.ValidString(value) {
+			return invalidSchemaValue("effect intent text")
+		}
+	}
+	return nil
+}
+
+// EncodeEffectIntent emits the canonical bytes of one effect intent.
+func EncodeEffectIntent(intent EffectIntent) ([]byte, error) {
+	if err := validateEffectIntentText(intent); err != nil {
+		return nil, err
+	}
+	preconditions := make([]effectPreconditionRecord, len(intent.Preconditions))
+	for index, precondition := range intent.Preconditions {
+		preconditions[index] = effectPreconditionRecord(precondition)
+	}
+	fields := []encodeField{
+		fieldValue(keySchemaVersion, supportedSchemaVersion),
+		fieldValue(keyEffectID, string(intent.EffectID)),
+		fieldValue(keyRunID, string(intent.RunID)),
+		fieldValue(keyOperationID, string(intent.OperationID)),
+		fieldValue(keyIdempotencyKey, intent.IdempotencyKey),
+		fieldValue(keyKindRecord, string(intent.Kind)),
+		fieldValue(keyPreconditions, preconditions),
+		fieldOf(keyPinnedCommitDate, intent.PinnedCommitDate),
+	}
+	return encodeValidated(fields, func(raw []byte) error {
+		_, err := DecodeEffectIntent(raw, DefaultLimits())
+		return err
+	})
 }

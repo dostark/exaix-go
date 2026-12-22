@@ -45,8 +45,8 @@ const (
 	// Defaults.
 	defaultPlanRequestID = "unknown"
 
-	// Other.
-	maxPlanSteps = 50
+	// MaxPlanSteps limits the number of steps in one execution plan.
+	MaxPlanSteps = 50
 	// Plans.
 	maxPlanTitleLength = 200
 )
@@ -251,7 +251,7 @@ func decodePlanValue(val Value, base Path) (Plan, error) {
 func decodePlanSteps(kept map[string]Value, base Path, issues []Issue) (Field[[]PlanStep], []Issue) {
 	steps, next := optionalDecodedList(kept, keySteps, base, decodePlanStepValue, issues)
 	if steps.IsSet() && len(next) == len(issues) {
-		if n := len(steps.Value); n < 1 || n > maxPlanSteps {
+		if n := len(steps.Value); n < 1 || n > MaxPlanSteps {
 			next = append(
 				next, Issue{Path: base.Append(KeySeg(keySteps)), Code: IssueTooBig, Message: "must hold 1 to 50 steps"},
 			)
