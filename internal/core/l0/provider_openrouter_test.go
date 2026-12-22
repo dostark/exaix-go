@@ -2281,6 +2281,126 @@ func TestOpenRouterCostValidation(t *testing.T) {
 			t.Fatalf("empty model decode = %q, %v, want %q", result.Model, err, model)
 		}
 	})
+	t.Run("hostile finite costs above the nano-USD bound are rejected", func(t *testing.T) {
+		t.Parallel()
+		usages := []struct {
+			name  string
+			usage string
+		}{
+			{
+				name:  "cost at 1e300",
+				usage: `{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2,"cost":1e300}`,
+			},
+			{
+				name: "cost just above nano-USD limit",
+				usage: `{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2,` +
+					`"cost":9223372036.854776}`,
+			},
+			{
+				name: "upstream inference cost at 1e300",
+				usage: `{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2,` +
+					`"cost_details":{"upstream_inference_cost":1e300}}`,
+			},
+			{
+				name: "upstream inference cost just above nano-USD limit",
+				usage: `{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2,` +
+					`"cost_details":{"upstream_inference_cost":9223372036.854776}}`,
+			},
+			{
+				name: "cache discount at 1e300",
+				usage: `{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2,` +
+					`"cache_discount":1e300}`,
+			},
+			{
+				name: "cache discount just above nano-USD limit",
+				usage: `{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2,` +
+					`"cache_discount":9223372036.854776}`,
+			},
+		}
+		for _, tc := range usages {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				result, reported, err := DecodeOpenRouterResponse(
+					reply(tc.usage), OpenRouterDefaultResponseBytes, model,
+				)
+				if !errors.Is(err, ErrCompatibleResponseInvalid) {
+					t.Fatalf("error = %v, want ErrCompatibleResponseInvalid", err)
+				}
+				if result.Usage.TotalTokens != 0 || reported != nil {
+					t.Fatalf("rejected response returned result=%+v reported=%+v", result, reported)
+				}
+			})
+		}
+	})
+	t.Run("largest convertible reported cost stays valid", func(t *testing.T) {
+		t.Parallel()
+		raw := reply(`{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2,"cost":9223372036.854775,` +
+			`"cost_details":{"upstream_inference_cost":9223372036.854775},"cache_discount":9223372036.854775}`)
+		result, reported, err := DecodeOpenRouterResponse(raw, OpenRouterDefaultResponseBytes, model)
+		if err != nil {
+			t.Fatalf("DecodeOpenRouterResponse: %v", err)
+		}
+		const boundaryCost = 9223372036.854775
+		if reported == nil || reported.CreditsUSD == nil || *reported.CreditsUSD != boundaryCost {
+			t.Fatalf("reported cost = %+v, want boundary value %v", reported, boundaryCost)
+		}
+		cost := ResolveOpenRouterUsageCost(model, result.Usage, reported, 1000)
+		if cost.CostSource != UsageCostSourceProviderReported || cost.CostUSD == nil ||
+			*cost.CostUSD != boundaryCost {
+			t.Fatalf("boundary cost = %+v, want provider_reported %v", cost, boundaryCost)
+		}
+	})
+	t.Run("direct invalid reported cost resolves unknown without the static estimate", func(t *testing.T) {
+		t.Parallel()
+		const (
+			reservedNUSD = int64(75_000)
+			staticModel  = "openai/gpt-4o-mini"
+		)
+		reservedUSD := float64(reservedNUSD) / 1e9
+		usage := CompatibleChatUsage{PromptTokens: 1000, CompletionTokens: 500, TotalTokens: 1500}
+		route := CompatibleRoute{ProviderID: "openrouter-" + staticModel, Model: staticModel}
+		cases := []struct {
+			name     string
+			reported *ReportedCost
+		}{
+			{"negative credits", &ReportedCost{CreditsUSD: new(-0.1)}},
+			{"NaN credits", &ReportedCost{CreditsUSD: new(math.NaN())}},
+			{"infinite credits", &ReportedCost{CreditsUSD: new(math.Inf(1))}},
+			{"overflowing credits", &ReportedCost{CreditsUSD: new(1e300)}},
+			{"credits just above nano-USD limit", &ReportedCost{CreditsUSD: new(9223372036.854776)}},
+			{"BYOK negative credits", &ReportedCost{CreditsUSD: new(-0.1), IsBYOK: true}},
+			{"BYOK NaN credits", &ReportedCost{CreditsUSD: new(math.NaN()), IsBYOK: true}},
+			{"BYOK infinite credits", &ReportedCost{CreditsUSD: new(math.Inf(1)), IsBYOK: true}},
+			{"invalid upstream inference cost", &ReportedCost{
+				CreditsUSD: new(0.01), UpstreamInferenceCostUSD: new(math.Inf(1)),
+			}},
+			{"invalid cache discount", &ReportedCost{
+				CreditsUSD: new(0.01), CacheDiscountUSD: new(-0.01),
+			}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				cost := ResolveOpenRouterUsageCost(staticModel, usage, tc.reported, reservedNUSD)
+				if cost.CostSource != UsageCostSourceUnknown || cost.Status != UsageCostSourceUnknown ||
+					cost.CostUSD != nil || cost.DeltaUSD != nil || cost.ReportedCreditsUSD != nil ||
+					cost.UpstreamInferenceCostUSD != nil || cost.CacheDiscountUSD != nil {
+					t.Fatalf("cost = %+v, want unknown without reported or static values", cost)
+				}
+				openRouterCostTestFloat(t, "unknown estimated usd", cost.EstimatedUSD, reservedUSD)
+				payload := BuildOpenRouterUsage(
+					route, CompatibleChatResult{Usage: usage}, cost,
+				)
+				if payload.CostUSD != nil || payload.CostSource != UsageCostSourceUnknown ||
+					payload.CostStatus != UsageCostSourceUnknown || payload.DeltaUSD != nil ||
+					payload.ReportedCreditsUSD != nil || payload.UpstreamInferenceCostUSD != nil ||
+					payload.CacheDiscountUSD != nil {
+					t.Fatalf("usage payload = %+v, want consistent unknown values", payload)
+				}
+				openRouterCostTestFloat(t, "usage unknown estimated usd", payload.EstimatedUSD, reservedUSD)
+			})
+		}
+	})
 	t.Run("absent cost stays distinct from explicit zero", func(t *testing.T) {
 		t.Parallel()
 		absent := reply(`{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}`)

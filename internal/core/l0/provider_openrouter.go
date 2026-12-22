@@ -540,11 +540,17 @@ type ReportedCost struct {
 
 // ResolveOpenRouterUsageCost maps one decoded response onto the typed OpenRouter cost contract.
 // Provider-reported credits are authoritative; an own-key receipt stays partial at the reserved bound;
-// an absent report uses the recorded static estimate; an absent price remains unknown.
+// a present invalid reported value resolves unknown; an absent report uses the static estimate;
+// an absent price remains unknown.
 func ResolveOpenRouterUsageCost(
 	model string, usage CompatibleChatUsage, reported *ReportedCost, reservedNUSD int64,
 ) OpenRouterUsageCost {
 	cost := OpenRouterUsageCost{EstimatedUSD: reservedEstimateUSD(reservedNUSD)}
+	if reported != nil && !validReportedCost(reported) {
+		cost.CostSource = UsageCostSourceUnknown
+		cost.Status = UsageCostSourceUnknown
+		return cost
+	}
 	if reported != nil && reported.IsBYOK {
 		cost.CostSource = UsageCostSourcePartial
 		cost.Status = UsageCostSourcePartial
@@ -553,7 +559,7 @@ func ResolveOpenRouterUsageCost(
 		cost.CacheDiscountUSD = cloneCostFloat(reported.CacheDiscountUSD)
 		return cost
 	}
-	if reported != nil && validReportedCostValue(reported.CreditsUSD) {
+	if reported != nil && reported.CreditsUSD != nil {
 		credits := *reported.CreditsUSD
 		reportedCredits := credits
 		cost.CostUSD = &credits
@@ -576,8 +582,26 @@ func ResolveOpenRouterUsageCost(
 	return cost
 }
 
+func validReportedCost(reported *ReportedCost) bool {
+	if reported == nil {
+		return false
+	}
+	for _, value := range []*float64{
+		reported.CreditsUSD, reported.UpstreamInferenceCostUSD, reported.CacheDiscountUSD,
+	} {
+		if value != nil && !validReportedCostValue(value) {
+			return false
+		}
+	}
+	return true
+}
+
 func validReportedCostValue(value *float64) bool {
-	return value != nil && !math.IsNaN(*value) && !math.IsInf(*value, 0) && *value >= 0
+	if value == nil || math.IsNaN(*value) || math.IsInf(*value, 0) || *value < 0 {
+		return false
+	}
+	nano := math.Round(*value * nanoUSDPerUSD)
+	return !math.IsNaN(nano) && !math.IsInf(nano, 0) && nano >= 0 && nano < float64(math.MaxInt64)
 }
 
 func cloneCostFloat(value *float64) *float64 {
@@ -1555,7 +1579,7 @@ func parseOpenRouterOptionalFloat(raw json.RawMessage) (*float64, bool) {
 		return nil, true
 	}
 	var value float64
-	if json.Unmarshal(trimmed, &value) != nil || math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
+	if json.Unmarshal(trimmed, &value) != nil || !validReportedCostValue(&value) {
 		return nil, false
 	}
 	return &value, true

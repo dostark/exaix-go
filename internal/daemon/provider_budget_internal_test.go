@@ -1,0 +1,147 @@
+package daemon
+
+import (
+	"encoding/json"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/core/l1"
+)
+
+func settlementTestBroker() *providerBroker {
+	rowID := 0
+	return &providerBroker{cfg: ProviderConfig{
+		NewID: func() (string, error) {
+			rowID++
+			return fmt.Sprintf("settlement-row-%d", rowID), nil
+		},
+		Clock: func() time.Time { return time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC) },
+	}}
+}
+
+// TestSettlementClaimWritesOneSettledRow checks that one reservation yields one settlement row when settled twice.
+func TestSettlementClaimWritesOneSettledRow(t *testing.T) {
+	t.Parallel()
+	const (
+		callID   = "call-1"
+		reserved = int64(50_000)
+	)
+	owner := &providerAdmission{}
+	reservation := &providerReservation{
+		owner: owner, id: callID,
+		day:           &providerDay{date: "2026-12-08", open: map[string]int64{callID: reserved}},
+		destinationID: "openrouter", estimate: l0.Admission{EstimatedNUSD: reserved},
+	}
+	broker := settlementTestBroker()
+	call := AdmittedCompletion{AttemptID: "attempt-1", TraceID: "trace-1"}
+	run := providerDispatch{
+		route:       l0.CompatibleRoute{ProviderID: "openrouter-openai/gpt-4o-mini", Model: "openai/gpt-4o-mini"},
+		reservation: reservation,
+	}
+	costNUSD, reservedNUSD := reserved, reserved
+	settlement := callSettlement{
+		Outcome: l0.SettlementCharged, CostNUSD: &costNUSD,
+		CostStatus: l0.UsageCostSourceProviderReported, CostSource: l0.UsageCostSourceProviderReported,
+		ReservedNUSD: &reservedNUSD,
+	}
+	first, err := broker.withSettlement(
+		call, run, []l1.JournalInput{{ID: "terminal-1", ActionType: l0.CompatibleCallCompleted}}, settlement,
+	)
+	if err != nil {
+		t.Fatalf("first withSettlement: %v", err)
+	}
+	second, err := broker.withSettlement(
+		call, run, []l1.JournalInput{{ID: "terminal-2", ActionType: l0.CompatibleCallCompleted}}, settlement,
+	)
+	if err != nil {
+		t.Fatalf("second withSettlement: %v", err)
+	}
+	if len(first) != 2 {
+		t.Fatalf("first batch rows = %d, want terminal plus settlement", len(first))
+	}
+	if len(second) != 1 || second[0].ID != "terminal-2" {
+		t.Fatalf("second batch = %+v, want unchanged terminal row", second)
+	}
+	payload := settledPayloadFromBatch(t, first)
+	assertChargedSettlement(t, payload, callID, reserved)
+	if reservation.claimSettlement() {
+		t.Fatal("a settled reservation was claimed again")
+	}
+}
+
+func settledPayloadFromBatch(t *testing.T, inputs []l1.JournalInput) callSettledPayload {
+	t.Helper()
+	settled := 0
+	var payload callSettledPayload
+	for _, input := range inputs {
+		if input.ActionType != EventProviderCallSettled {
+			continue
+		}
+		settled++
+		if input.ID != "settlement-row-1" {
+			t.Fatalf("settlement row ID = %q, want settlement-row-1", input.ID)
+		}
+		if err := json.Unmarshal(input.Payload, &payload); err != nil {
+			t.Fatalf("decode settlement payload: %v", err)
+		}
+	}
+	if settled != 1 {
+		t.Fatalf("settlement rows = %d, want 1", settled)
+	}
+	return payload
+}
+
+func assertChargedSettlement(t *testing.T, payload callSettledPayload, callID string, reserved int64) {
+	t.Helper()
+	if payload.CallID != callID || payload.Outcome != l0.SettlementCharged ||
+		payload.DestinationID != "openrouter" || payload.BudgetDay != "2026-12-08" {
+		t.Fatalf("settlement identity/outcome = %+v, want charged call %q", payload, callID)
+	}
+	if payload.CostNUSD == nil || *payload.CostNUSD != reserved ||
+		payload.ReservedNUSD == nil || *payload.ReservedNUSD != reserved {
+		t.Fatalf("settlement amounts = %+v, want cost and reserved %d", payload, reserved)
+	}
+	if payload.CostStatus != l0.UsageCostSourceProviderReported ||
+		payload.CostSource != l0.UsageCostSourceProviderReported {
+		t.Fatalf("settlement source/status = %q/%q, want provider_reported",
+			payload.CostSource, payload.CostStatus)
+	}
+}
+
+// TestSettlementClaimRejectsMissingReservation checks nil or unidentified reservations and nil owners.
+func TestSettlementClaimRejectsMissingReservation(t *testing.T) {
+	t.Parallel()
+	broker := settlementTestBroker()
+	call := AdmittedCompletion{AttemptID: "attempt-1", TraceID: "trace-1"}
+	settlement := callSettlement{Outcome: l0.SettlementCharged}
+	inputs := []l1.JournalInput{{ID: "terminal-1", ActionType: l0.CompatibleCallCompleted}}
+	for name, run := range map[string]providerDispatch{
+		"nil reservation": {route: l0.CompatibleRoute{ProviderID: "openrouter-model"}},
+		"empty reservation id": {
+			route: l0.CompatibleRoute{ProviderID: "openrouter-model"},
+			reservation: &providerReservation{
+				owner: &providerAdmission{}, day: &providerDay{date: "2026-12-08"},
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, err := broker.withSettlement(call, run, inputs, settlement)
+			if err != nil {
+				t.Fatalf("withSettlement: %v", err)
+			}
+			if len(got) != len(inputs) || got[0].ID != inputs[0].ID {
+				t.Fatalf("batch = %+v, want unchanged", got)
+			}
+		})
+	}
+	var nilReservation *providerReservation
+	if nilReservation.claimSettlement() {
+		t.Fatal("nil reservation was claimed")
+	}
+	if (&providerReservation{id: "call-1"}).claimSettlement() {
+		t.Fatal("reservation without an owner was claimed")
+	}
+}

@@ -854,6 +854,44 @@ func TestOpenRouterCostSourcesSettleOnce(t *testing.T) {
 			l0.UsageCostSourcePartial, l0.UsageCostSourcePartial)
 	})
 
+	t.Run("invalid reported cost fails closed with consistent unknown rows", func(t *testing.T) {
+		t.Parallel()
+		cases := []struct {
+			name     string
+			reported *l0.ReportedCost
+		}{
+			{"overflowing credits", &l0.ReportedCost{CreditsUSD: new(1e300)}},
+			{"negative credits", &l0.ReportedCost{CreditsUSD: new(-0.01)}},
+			{"NaN credits", &l0.ReportedCost{CreditsUSD: new(math.NaN())}},
+			{"infinite credits", &l0.ReportedCost{CreditsUSD: new(math.Inf(1))}},
+			{"BYOK overflowing credits", &l0.ReportedCost{CreditsUSD: new(1e300), IsBYOK: true}},
+			{"invalid upstream inference cost", &l0.ReportedCost{
+				CreditsUSD: new(0.0123), UpstreamInferenceCostUSD: new(math.Inf(1)),
+			}},
+			{"invalid cache discount", &l0.ReportedCost{
+				CreditsUSD: new(0.0123), CacheDiscountUSD: new(-0.01),
+			}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				journal, err := runSingleOpenRouterCostCall(t, tc.reported, 1000, 500)
+				assertProviderReason(t, err, leaf.ProviderPricingUnavailable)
+				reserved := openRouterReservationNUSD(t, journal)
+				reservedUSD := float64(reserved) / 1e9
+				assertOneOpenRouterSettlement(t, journal, reserved, reserved,
+					l0.UsageCostSourceUnknown, l0.UsageCostSourceUnknown)
+				assertOneOpenRouterUsage(t, journal, openRouterExpectedUsage{
+					PromptTokens: 1000, CompletionTokens: 500,
+					CostSource: l0.UsageCostSourceUnknown, CostStatus: l0.UsageCostSourceUnknown,
+					EstimatedUSD: reservedUSD,
+				})
+				assertOneOpenRouterCompleted(t, journal, reserved, nil,
+					l0.UsageCostSourceUnknown, l0.UsageCostSourceUnknown)
+			})
+		}
+	})
+
 	t.Run("unknown source settles reserved bound defensively", func(t *testing.T) {
 		t.Parallel()
 		const unsafeTokens = int64(1<<53) + 1
