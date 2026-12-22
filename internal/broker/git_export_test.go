@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	pathpkg "path"
 	"slices"
 	"strings"
 	"testing"
@@ -25,12 +26,16 @@ type exportTestPortalGit struct {
 	formatErr     error
 	listErr       error
 	blobErr       error
+	treeOIDErr    error
 	verifyBlobs   bool
 	entries       []l0.GitTreeEntry
 	trees         map[l0.GitOID][]l0.GitTreeEntry
+	lists         map[l0.GitOID][]l0.GitTreeEntry
+	treeOIDs      map[l0.GitOID]l0.GitOID
 	blobs         map[l0.GitOID][]byte
 	readCalls     int
 	checkConfigIn int
+	treeOIDCalls  int
 }
 
 func (g *exportTestPortalGit) CheckConfig(context.Context, PortalRef) error {
@@ -60,18 +65,59 @@ func (g *exportTestPortalGit) ListTree(_ context.Context, _ PortalRef, commit l0
 	if g.listErr != nil {
 		return nil, g.listErr
 	}
-	if entries, ok := g.trees[commit]; ok {
+	if entries, ok := g.lists[commit]; ok {
 		return slices.Clone(entries), nil
 	}
-	return slices.Clone(g.entries), nil
+	return slices.Clone(g.treeEntries(commit)), nil
+}
+
+func (g *exportTestPortalGit) treeEntries(commit l0.GitOID) []l0.GitTreeEntry {
+	if entries, ok := g.trees[commit]; ok {
+		return entries
+	}
+	return g.entries
 }
 
 func (g *exportTestPortalGit) ReadRef(context.Context, PortalRef, string) (l0.GitOID, bool, error) {
 	return "", false, errors.New("unused ReadRef")
 }
 
-func (g *exportTestPortalGit) TreeOIDOfCommit(context.Context, PortalRef, l0.GitOID) (l0.GitOID, error) {
-	return "", errors.New("unused TreeOIDOfCommit")
+func (g *exportTestPortalGit) TreeOIDOfCommit(
+	_ context.Context, _ PortalRef, commit l0.GitOID,
+) (l0.GitOID, error) {
+	g.treeOIDCalls++
+	if g.treeOIDErr != nil {
+		return "", g.treeOIDErr
+	}
+	if oid, ok := g.treeOIDs[commit]; ok {
+		return oid, nil
+	}
+	return g.computeTreeOID(commit)
+}
+
+func (g *exportTestPortalGit) computeTreeOID(commit l0.GitOID) (l0.GitOID, error) {
+	format := g.format
+	if format == "" {
+		format = l0.GitObjectFormatSHA1
+	}
+	rawEntries := g.treeEntries(commit)
+	entries := make([]l0.TreeEntry, 0, len(rawEntries))
+	for _, raw := range rawEntries {
+		entry := l0.TreeEntry{Path: raw.Path, Kind: raw.Kind, Mode: raw.Mode, GitOID: raw.GitOID}
+		if raw.Kind != l0.TreeEntryKindDir {
+			data := g.blobs[raw.GitOID]
+			entry.Size = int64(len(data))
+			entry.SHA256 = exportTestDigest(data)
+			if raw.Kind == l0.TreeEntryKindSymlink {
+				entry.Target = string(data)
+			}
+			if raw.Kind == l0.TreeEntryKindFile && pathpkg.Base(raw.Path) == ".gitignore" {
+				entry.Content = append([]byte(nil), data...)
+			}
+		}
+		entries = append(entries, entry)
+	}
+	return l0.TreeObjectOID(l0.TreeManifest{ObjectFormat: format, Entries: entries})
 }
 
 func (g *exportTestPortalGit) ReadBlob(
@@ -146,6 +192,13 @@ func (s *exportTestSink) WriteEntry(
 
 func newExportBroker(t *testing.T, git PortalGit, logger *slog.Logger) *Broker {
 	t.Helper()
+	return newExportBrokerWithResolver(t, exportTestResolver{git: git}, logger)
+}
+
+func newExportBrokerWithResolver(
+	t *testing.T, resolver PortalGitResolver, logger *slog.Logger,
+) *Broker {
+	t.Helper()
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
@@ -155,7 +208,7 @@ func newExportBroker(t *testing.T, git PortalGit, logger *slog.Logger) *Broker {
 		Policy:     newReadFixture(t).policy,
 		Roots:      &portalRootProbe{},
 		Journal:    &refusalJournal{ack: l1.JournalAck{Rows: 1}},
-		Git:        exportTestResolver{git: git},
+		Git:        resolver,
 		Clock:      func() time.Time { return time.Unix(100, 0).UTC() },
 		NewID:      func() (string, error) { return "row-id", nil },
 		Logger:     logger,
@@ -432,11 +485,11 @@ func TestExportRefusesHostileTreeEntries(t *testing.T) {
 				t.Helper()
 				entries := make([]l0.GitTreeEntry, 0, 41)
 				for i := range 41 {
-					target := fmt.Sprintf("l%d", i+1)
+					target := fmt.Sprintf("l%02d", i+1)
 					if i == 40 {
 						target = "target"
 					}
-					entries = append(entries, exportTestSymlink(t, git, fmt.Sprintf("l%d", i), target))
+					entries = append(entries, exportTestSymlink(t, git, fmt.Sprintf("l%02d", i), target))
 				}
 				git.entries = entries
 			},
@@ -815,13 +868,119 @@ func assertNoExportLogSecrets(t *testing.T, log string, secrets ...string) {
 
 func checkExportInactivePortal(t *testing.T) {
 	t.Helper()
-	var log bytes.Buffer
-	logger := slog.New(slog.NewJSONHandler(&log, nil))
-	_, err := newExportBroker(t, &exportTestPortalGit{}, logger).ExportBase(
-		t.Context(), exportTestRef(), l0.GitOID(strings.Repeat("a", 40)), &exportTestSink{})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	for name, resolver := range map[string]PortalGitResolver{
+		"resolver error": exportTestResolver{err: ErrPortalGitNotActive},
+		"nil git port":   exportTestResolver{},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var log bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&log, nil))
+			_, err := newExportBrokerWithResolver(t, resolver, logger).ExportBase(
+				t.Context(), exportTestRef(), l0.GitOID(strings.Repeat("a", 40)), &exportTestSink{})
+			if !errors.Is(err, ErrPortalGitNotActive) || err.Error() != ErrPortalGitNotActive.Error() {
+				t.Fatalf("ExportBase(inactive) = %v, want %v", err, ErrPortalGitNotActive)
+			}
+			assertExportLog(t, log.String(),
+				`"level":"WARN"`, `"msg":"portal.git.export_refused"`,
+				`"reason":"portal_git_not_active"`)
+			assertNoExportLogSecrets(t, log.String(), "/private", "target", "docs", "secret")
+		})
 	}
+}
+
+func TestExportRefusesTreeOIDMismatch(t *testing.T) {
+	t.Parallel()
+	t.Run("subset tree refuses before sink writes", func(t *testing.T) {
+		t.Parallel()
+		git := &exportTestPortalGit{format: l0.GitObjectFormatSHA1}
+		base := exportTestBase(git.format)
+		first := exportTestFile(t, git, "a.txt", 0o100644, []byte("alpha\n"))
+		second := exportTestFile(t, git, "b.txt", 0o100644, []byte("beta\n"))
+		git.trees = map[l0.GitOID][]l0.GitTreeEntry{base: {first, second}}
+		git.lists = map[l0.GitOID][]l0.GitTreeEntry{base: {first}}
+		sink := &exportTestSink{}
+		exported, err := newExportBroker(t, git, nil).ExportBase(
+			t.Context(), exportTestRef(), base, sink)
+		if !errors.Is(err, ErrExportFailed) || err.Error() != ErrExportFailed.Error() {
+			t.Fatalf("ExportBase(subset tree) = %v, want %v", err, ErrExportFailed)
+		}
+		if exported.Commit != "" || exported.TreeOID != "" || exported.Entries != 0 ||
+			exported.Bytes != 0 || exported.Manifest.Entries != nil {
+			t.Fatalf("failed export returned partial result: %+v", exported)
+		}
+		if len(sink.entries) != 0 || len(sink.data) != 0 {
+			t.Fatalf("failed export wrote sink entries: %+v", sink)
+		}
+		if git.treeOIDCalls != 1 {
+			t.Fatalf("TreeOIDOfCommit calls = %d, want 1", git.treeOIDCalls)
+		}
+	})
+	t.Run("tree oid read failure refuses export", func(t *testing.T) {
+		t.Parallel()
+		git := &exportTestPortalGit{
+			format:     l0.GitObjectFormatSHA1,
+			treeOIDErr: errors.New("tree lookup failed"),
+		}
+		git.entries = []l0.GitTreeEntry{
+			exportTestFile(t, git, "a.txt", 0o100644, []byte("alpha\n")),
+		}
+		sink := &exportTestSink{}
+		_, err := newExportBroker(t, git, nil).ExportBase(
+			t.Context(), exportTestRef(), exportTestBase(git.format), sink)
+		if !errors.Is(err, ErrExportFailed) {
+			t.Fatalf("ExportBase(tree oid error) = %v, want %v", err, ErrExportFailed)
+		}
+		if len(sink.entries) != 0 {
+			t.Fatalf("failed export wrote sink entries: %+v", sink.entries)
+		}
+	})
+}
+
+func TestExportSymlinkHopBoundary(t *testing.T) {
+	t.Parallel()
+	chainEntries := func(t *testing.T, git *exportTestPortalGit, count int) []l0.GitTreeEntry {
+		t.Helper()
+		entries := make([]l0.GitTreeEntry, 0, count)
+		for index := range count {
+			target := fmt.Sprintf("l%02d", index+1)
+			if index+1 == count {
+				target = "target.txt"
+			}
+			entries = append(entries, exportTestSymlink(
+				t, git, fmt.Sprintf("l%02d", index), target))
+		}
+		return entries
+	}
+	t.Run("40 hops accepted", func(t *testing.T) {
+		t.Parallel()
+		git := &exportTestPortalGit{format: l0.GitObjectFormatSHA1}
+		git.entries = chainEntries(t, git, 40)
+		sink := &exportTestSink{}
+		exported, err := newExportBroker(t, git, nil).ExportBase(
+			t.Context(), exportTestRef(), exportTestBase(git.format), sink)
+		if err != nil {
+			t.Fatalf("ExportBase(40 hops) = %v, want nil", err)
+		}
+		if exported.Entries != 40 || len(exported.Manifest.Entries) != 40 || len(sink.entries) != 40 {
+			t.Fatalf("ExportBase(40 hops) entries=%d manifest=%d sink=%d, want 40",
+				exported.Entries, len(exported.Manifest.Entries), len(sink.entries))
+		}
+	})
+	t.Run("41 hops refused", func(t *testing.T) {
+		t.Parallel()
+		git := &exportTestPortalGit{format: l0.GitObjectFormatSHA1}
+		git.entries = chainEntries(t, git, 41)
+		sink := &exportTestSink{}
+		exported, err := newExportBroker(t, git, nil).ExportBase(
+			t.Context(), exportTestRef(), exportTestBase(git.format), sink)
+		if !errors.Is(err, ErrUnsupportedTreeEntry) {
+			t.Fatalf("ExportBase(41 hops) = %v, want %v", err, ErrUnsupportedTreeEntry)
+		}
+		if exported.Entries != 0 || len(sink.entries) != 0 {
+			t.Fatalf("failed export wrote entries: exported=%+v sink=%d", exported, len(sink.entries))
+		}
+	})
 }
 
 func assertExportLog(t *testing.T, log string, fields ...string) {

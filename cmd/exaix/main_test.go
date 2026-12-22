@@ -35,6 +35,8 @@ const (
 	sharedBinaryMode = 0o755
 	// Environment variable that carries the path of the shared test build.
 	sharedBuildEnv = "EXAIX_TEST_SHARED_BUILD"
+	// Build tag couples the shared test binary to the test trusted directory seam.
+	sharedBuildTag = "exaix_testgit"
 )
 
 // TestMain builds the command once for this package and removes the build after the tests.
@@ -53,7 +55,8 @@ func TestMain(m *testing.M) {
 // sharedBuildEnv and runs the tests.
 func runWithSharedBuild(m *testing.M, dir string) int {
 	binary := filepath.Join(dir, runtimeProgram)
-	build := exec.CommandContext(context.Background(), "go", "build", "-o", binary, ".")
+	build := exec.CommandContext(
+		context.Background(), "go", "build", "-tags", sharedBuildTag, "-o", binary, ".")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOWORK=off")
 	if out, err := build.CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "build %s: %v\n%s", runtimeProgram, err, out)
@@ -79,6 +82,7 @@ func buildBinary(t *testing.T) string {
 			t.Fatalf("place %s: %v", name, err)
 		}
 	}
+	writeTestGitWrapper(t, dir, testGitAcceptedVersion)
 	return filepath.Join(dir, runtimeProgram)
 }
 

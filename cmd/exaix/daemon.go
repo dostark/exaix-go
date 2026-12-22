@@ -106,7 +106,8 @@ func runDaemon(args []string, _, stderr io.Writer) int {
 }
 
 type daemonStartupSeam struct {
-	portalJournal func(*journalstore.Store, daemonJournalLayer) broker.Journal
+	portalJournal  func(*journalstore.Store, daemonJournalLayer) broker.Journal
+	gitTrustedDirs []string
 }
 
 func defaultDaemonStartupSeam() daemonStartupSeam {
@@ -155,7 +156,14 @@ func runDaemonOwned(
 	defer func() { _ = store.Close() }()
 
 	layer := openDaemonJournalLayer(root, ownerUID, store, logger)
-	portal, err := openDaemonPortal(startup, instanceID, seam.portalJournal(store, layer), logger, time.Now)
+	portalJournal := seam.portalJournal(store, layer)
+	var portal *daemonPortalAdapter
+	if seam.gitTrustedDirs != nil {
+		portal, err = openDaemonPortalWithGitTrustedDirs(
+			startup, instanceID, portalJournal, logger, time.Now, seam.gitTrustedDirs)
+	} else {
+		portal, err = openDaemonPortal(startup, instanceID, portalJournal, logger, time.Now)
+	}
 	if err != nil {
 		return failDaemonStart(stderr, logger, instanceID, err.Error())
 	}

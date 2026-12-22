@@ -5,6 +5,7 @@ package hostexec_test
 import (
 	"context"
 	"errors"
+	"io"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -27,6 +28,8 @@ func TestRunStreamBoundsAndCancel(t *testing.T) {
 		{"callback error kills the process group", checkStreamCallbackError},
 		{"output cap stops the process", checkStreamOutputCap},
 		{"timeout returns DeadlineExceeded", checkStreamTimeout},
+		{"blocking stdin timeout returns promptly", checkStreamBlockingStdinTimeout},
+		{"early exit with large stdin returns child exit", checkStreamEarlyExitLargeStdin},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -154,5 +157,59 @@ func checkStreamTimeout(t *testing.T) {
 	})
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err = %v, want %v", err, context.DeadlineExceeded)
+	}
+}
+
+type blockingStdin struct {
+	release chan struct{}
+}
+
+func (r blockingStdin) Read([]byte) (int, error) {
+	<-r.release
+	return 0, io.EOF
+}
+
+func checkStreamBlockingStdinTimeout(t *testing.T) {
+	t.Helper()
+	runner := newShRunner(t)
+	blocking := blockingStdin{release: make(chan struct{})}
+	type streamResult struct {
+		err error
+	}
+	done := make(chan streamResult, 1)
+	go func() {
+		_, err := runner.RunStream(context.Background(), hostexec.StreamRequest{
+			Executable: "sh", Args: []string{"-c", "sleep 30"}, MaxOutputBytes: 1024,
+			Timeout: 100 * time.Millisecond, Stdin: blocking, MaxStdinBytes: 1024,
+			OnStdout: func([]byte) error { return nil },
+		})
+		done <- streamResult{err: err}
+	}()
+	var result streamResult
+	select {
+	case result = <-done:
+	case <-time.After(2 * time.Second):
+		close(blocking.release)
+		<-done
+		t.Fatal("RunStream did not return after timeout with blocking stdin")
+	}
+	close(blocking.release)
+	if !errors.Is(result.err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want %v", result.err, context.DeadlineExceeded)
+	}
+}
+
+func checkStreamEarlyExitLargeStdin(t *testing.T) {
+	t.Helper()
+	runner := newShRunner(t)
+	input := strings.Repeat("x", 1<<20)
+	out, err := runner.RunStream(context.Background(), hostexec.StreamRequest{
+		Executable: "sh", Args: []string{"-c", "exit 0"}, MaxOutputBytes: 1024,
+		Timeout: 5 * time.Second, Stdin: strings.NewReader(input),
+		MaxStdinBytes: int64(len(input)),
+		OnStdout:      func([]byte) error { return nil },
+	})
+	if err != nil || out.ExitCode != 0 {
+		t.Fatalf("RunStream exit=%d err=%v, want exit 0 and nil error", out.ExitCode, err)
 	}
 }

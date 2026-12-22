@@ -1132,6 +1132,7 @@ func assertGrantAlertChainFailure(t *testing.T) {
 		portalJournal: func(store *journalstore.Store, _ daemonJournalLayer) broker.Journal {
 			return failingChainJournal{Store: store, err: errors.New("chain failed")}
 		},
+		gitTrustedDirs: testGitTrustedDirs(t),
 	}
 	code := runDaemonOwned(resolvedRoot, "instance", startup, configPath, logger, &stderr, seam)
 	if code != exitFailure {

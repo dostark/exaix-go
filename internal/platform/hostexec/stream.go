@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"sync"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
@@ -46,6 +47,8 @@ type streamProcess struct {
 	stderrBuf  *boundedWriter
 	runCtx     context.Context
 	cancel     context.CancelFunc
+	stdinMu    sync.Mutex
+	stdinErr   error
 }
 
 // RunStream executes one approved host process and streams callback stdout while bounding stdin and stderr.
@@ -64,9 +67,9 @@ func (r *Runner) RunStream(ctx context.Context, req StreamRequest) (l1.RawProces
 		return l1.RawProcessOutput{}, err
 	}
 	defer proc.cancel()
-	stdinDone := startStreamStdin(proc, req)
+	startStreamStdin(proc, req)
 	streamErr := streamStdout(proc.stdoutPipe, req.OnStdout, limits.stdout, proc.cancel)
-	return proc.finish(ctx, stdinDone, streamErr)
+	return proc.finish(ctx, streamErr)
 }
 
 func streamLimitsOf(req StreamRequest) (streamLimits, error) {
@@ -119,35 +122,44 @@ func startStreamProcess(
 	}, nil
 }
 
-func startStreamStdin(proc *streamProcess, req StreamRequest) <-chan error {
+func startStreamStdin(proc *streamProcess, req StreamRequest) {
 	if proc.stdinPipe == nil {
-		return nil
+		return
 	}
-	done := make(chan error, 1)
 	go func() {
 		copyErr := copyBoundedStdin(proc.stdinPipe, req.Stdin, req.MaxStdinBytes)
 		if copyErr != nil {
+			proc.recordStdinError(copyErr)
 			proc.cancel()
 		}
 		_ = proc.stdinPipe.Close()
-		done <- copyErr
 	}()
-	return done
+}
+
+func (p *streamProcess) recordStdinError(err error) {
+	p.stdinMu.Lock()
+	defer p.stdinMu.Unlock()
+	if p.stdinErr == nil {
+		p.stdinErr = err
+	}
+}
+
+func (p *streamProcess) getStdinError() error {
+	p.stdinMu.Lock()
+	defer p.stdinMu.Unlock()
+	return p.stdinErr
 }
 
 func (p *streamProcess) finish(
-	parentCtx context.Context, stdinDone <-chan error, streamErr error,
+	parentCtx context.Context, streamErr error,
 ) (l1.RawProcessOutput, error) {
 	_ = p.stdoutPipe.Close()
 	if p.stdinPipe != nil {
 		_ = p.stdinPipe.Close()
 	}
-	var stdinErr error
-	if stdinDone != nil {
-		stdinErr = <-stdinDone
-	}
 	waitErr := p.cmd.Wait()
 	raw := l1.RawProcessOutput{Stderr: p.stderrBuf.String()}
+	stdinErr := p.getStdinError()
 	if streamErr != nil {
 		raw.ExitCode = canceledExitCode
 		return raw, streamErr
@@ -237,7 +249,8 @@ func copyBoundedStdin(dst io.Writer, src io.Reader, limit int64) error {
 				return ErrStreamStdinLimit
 			}
 			if _, err := dst.Write(buf[:n]); err != nil {
-				return err
+				//nolint:nilerr // A closed child stdin pipe ends the pump without a stream failure.
+				return nil
 			}
 		}
 		if readErr != nil {

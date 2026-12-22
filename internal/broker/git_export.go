@@ -60,8 +60,9 @@ func (b *Broker) ExportBase(
 	for index := range prepared {
 		manifest.Entries[index] = prepared[index].entry
 	}
-	if _, err = l0.TreeObjectOID(manifest); err != nil {
-		return l0.BaseExport{}, b.failExport(ErrUnsupportedTreeEntry)
+	treeOID, err := b.verifyExportTreeOID(ctx, git, ref, base, manifest)
+	if err != nil {
+		return l0.BaseExport{}, err
 	}
 	for index := range prepared {
 		entry := &prepared[index]
@@ -70,14 +71,31 @@ func (b *Broker) ExportBase(
 		}
 		manifest.Entries[index] = entry.entry
 	}
-	treeOID, err := l0.TreeObjectOID(manifest)
-	if err != nil {
-		return l0.BaseExport{}, b.failExport(ErrUnsupportedTreeEntry)
+	finalTreeOID, err := l0.TreeObjectOID(manifest)
+	if err != nil || finalTreeOID != treeOID {
+		return l0.BaseExport{}, b.failExport(ErrExportFailed)
 	}
 	return l0.BaseExport{
-		Commit: base, TreeOID: treeOID, ObjectFormat: format,
+		Commit: base, TreeOID: finalTreeOID, ObjectFormat: format,
 		Manifest: manifest, Bytes: totalBytes, Entries: len(manifest.Entries),
 	}, nil
+}
+
+func (b *Broker) verifyExportTreeOID(
+	ctx context.Context, git PortalGit, ref PortalRef, base l0.GitOID, manifest l0.TreeManifest,
+) (l0.GitOID, error) {
+	treeOID, err := l0.TreeObjectOID(manifest)
+	if err != nil {
+		return "", b.failExport(ErrUnsupportedTreeEntry)
+	}
+	expectedTreeOID, err := git.TreeOIDOfCommit(ctx, ref, base)
+	if err != nil {
+		return "", b.failExport(err)
+	}
+	if treeOID != expectedTreeOID {
+		return "", b.failExport(ErrExportFailed)
+	}
+	return treeOID, nil
 }
 
 type preparedExportEntry struct {

@@ -51,6 +51,58 @@ func testGitTrustedDirs(t *testing.T) []string {
 	return []string{dir}
 }
 
+func writeTestGitBlockingWrapper(t *testing.T, dir, marker string) {
+	t.Helper()
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatalf("look up host git: %v", err)
+	}
+	resolved, err := filepath.EvalSymlinks(gitPath)
+	if err != nil {
+		t.Fatalf("resolve host git: %v", err)
+	}
+	script := fmt.Sprintf("#!/bin/sh\nif [ \"${1:-}\" = \"--version\" ]; then\n"+
+		"  printf 'git version %s\\n'\n  exit 0\nfi\n"+
+		"case \" $* \" in\n  *\" ls-tree \"*)\n    printf 'started\\n' > %q\n    sleep 30\n    ;;\nesac\n"+
+		"exec %q \"$@\"\n", testGitAcceptedVersion, marker, resolved)
+	path := filepath.Join(dir, "git")
+	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+		t.Fatalf("write blocking test git wrapper: %v", err)
+	}
+	if err := os.Chmod(path, 0o700); err != nil {
+		t.Fatalf("chmod blocking test git wrapper: %v", err)
+	}
+}
+
+func testGitOutput(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatalf("look up host git: %v", err)
+	}
+	cmd := exec.CommandContext(t.Context(), gitPath, args...)
+	cmd.Dir = dir
+	var stdout, stderr strings.Builder
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("git %v in %s: %v\nstderr=%s", args, dir, err, stderr.String())
+	}
+	return strings.TrimSuffix(stdout.String(), "\n")
+}
+
+func waitForTestMarker(t *testing.T, path string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+		//nolint:forbidigo // Polls for the blocking Git wrapper start marker.
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("marker file %s did not appear", path)
+}
+
 func runTestGit(t *testing.T, dir string, args ...string) {
 	t.Helper()
 	gitPath, err := exec.LookPath("git")

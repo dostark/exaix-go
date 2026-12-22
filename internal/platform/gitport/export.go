@@ -123,14 +123,17 @@ func (r *blobStreamReader) consume(chunk []byte) error {
 
 func (r *blobStreamReader) consumeHeader(chunk []byte) ([]byte, error) {
 	before, after, found := bytes.Cut(chunk, []byte{0})
+	part := chunk
+	if found {
+		part = before
+	}
+	if len(r.header)+len(part) > MaxCatFileHeaderBytes {
+		return nil, r.fail(errGitOperation)
+	}
+	r.header = append(r.header, part...)
 	if !found {
-		if len(r.header)+len(chunk) > MaxCatFileHeaderBytes {
-			return nil, r.fail(errGitOperation)
-		}
-		r.header = append(r.header, chunk...)
 		return nil, nil
 	}
-	r.header = append(r.header, before...)
 	if err := r.startBlob(); err != nil {
 		return nil, err
 	}

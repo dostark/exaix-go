@@ -272,17 +272,8 @@ func TestGitArgvAndEnvironmentExact(t *testing.T) {
 		t.Fatal(err)
 	}
 	fake := &fakeGitRunner{
-		run: gitArgvResponder(commit, treeOID, blobOID),
-		runStream: func(_ context.Context, req hostexec.StreamRequest) (l1.RawProcessOutput, error) {
-			_, _ = io.ReadAll(req.Stdin)
-			header := string(blobOID) + " blob 3\x00"
-			for _, chunk := range [][]byte{[]byte(header + "a"), []byte("bc\x00")} {
-				if cbErr := req.OnStdout(chunk); cbErr != nil {
-					return l1.RawProcessOutput{}, cbErr
-				}
-			}
-			return l1.RawProcessOutput{ExitCode: 0}, nil
-		},
+		run:       gitArgvResponder(commit, treeOID),
+		runStream: gitArgvStreamResponder(blobOID),
 	}
 	port := &Port{gitDir: gitDir, runner: fake}
 	checkGitPortMethods(t, port, commit, treeOID, blobOID)
@@ -295,20 +286,13 @@ func TestGitArgvAndEnvironmentExact(t *testing.T) {
 }
 
 func gitArgvResponder(
-	commit, treeOID, blobOID l0.GitOID,
+	commit, treeOID l0.GitOID,
 ) func(context.Context, l1.ProcessRequest) (l1.RawProcessOutput, error) {
 	return func(_ context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
 		command := strings.Join(req.Args, " ")
 		switch {
-		case strings.Contains(command, " config --no-includes --list --null"):
-			return l1.RawProcessOutput{ExitCode: 0, Stdout: "user.name\ntester\x00"}, nil
 		case strings.Contains(command, " rev-parse --show-object-format"):
 			return l1.RawProcessOutput{ExitCode: 0, Stdout: "sha1\n"}, nil
-		case strings.Contains(command, " ls-tree "):
-			return l1.RawProcessOutput{
-				ExitCode: 0,
-				Stdout:   "100644 blob " + string(blobOID) + "\tfile\x00",
-			}, nil
 		case strings.Contains(command, " rev-parse --verify "+string(commit)+"^{tree}"):
 			return l1.RawProcessOutput{ExitCode: 0, Stdout: string(treeOID) + "\n"}, nil
 		case strings.Contains(command, " rev-parse --verify refs/heads/main"):
@@ -319,6 +303,43 @@ func gitArgvResponder(
 			return l1.RawProcessOutput{ExitCode: 1}, nil
 		}
 	}
+}
+
+func gitArgvStreamResponder(
+	blobOID l0.GitOID,
+) func(context.Context, hostexec.StreamRequest) (l1.RawProcessOutput, error) {
+	return func(_ context.Context, req hostexec.StreamRequest) (l1.RawProcessOutput, error) {
+		command := strings.Join(req.Args, " ")
+		switch {
+		case strings.Contains(command, " config --no-includes --list --null"):
+			return streamChunkResponse(req.OnStdout, []byte("user.name\ntester\x00"))
+		case strings.Contains(command, " ls-tree "):
+			return streamChunkResponse(
+				req.OnStdout, []byte("100644 blob "+string(blobOID)+"\tfile\x00"))
+		case strings.Contains(command, " cat-file --batch -Z"):
+			_, _ = io.ReadAll(req.Stdin)
+			header := string(blobOID) + " blob 3\x00"
+			for _, chunk := range [][]byte{[]byte(header + "a"), []byte("bc\x00")} {
+				if cbErr := req.OnStdout(chunk); cbErr != nil {
+					return l1.RawProcessOutput{}, cbErr
+				}
+			}
+			return l1.RawProcessOutput{ExitCode: 0}, nil
+		default:
+			return l1.RawProcessOutput{ExitCode: 1}, nil
+		}
+	}
+}
+
+func streamChunkResponse(
+	onStdout func([]byte) error, data []byte,
+) (l1.RawProcessOutput, error) {
+	if onStdout != nil {
+		if err := onStdout(data); err != nil {
+			return l1.RawProcessOutput{}, err
+		}
+	}
+	return l1.RawProcessOutput{ExitCode: 0}, nil
 }
 
 func checkGitPortMethods(t *testing.T, port *Port, commit, treeOID, blobOID l0.GitOID) {
@@ -394,24 +415,8 @@ func checkGitRequestBounds(
 		t.Fatalf("requests = %d, stream calls = %d", len(fake.requests), len(fake.streamCalls))
 	}
 	seen := map[string]bool{}
-	for _, req := range fake.requests {
-		if req.Executable != "git" || req.Cwd != "" {
-			t.Errorf("request executable=%q cwd=%q, want git and no work cwd", req.Executable, req.Cwd)
-		}
-		if slices.Equal(req.Args, []string{"--version"}) {
-			assertHardenedRequest(t, req, req.Args)
-			continue
-		}
-		assertHardenedRequest(t, req, prefix)
-		seen[strings.Join(req.Args[len(prefix):], " ")] = true
-	}
-	for _, streamReq := range fake.streamCalls {
-		assertHardenedRequest(t, streamReq.ProcessRequest, prefix)
-		if streamReq.Stdin == nil || streamReq.MaxStdinBytes <= 0 || streamReq.OnStdout == nil {
-			t.Errorf("stream request lacks bounded stdin or callback: %+v", streamReq)
-		}
-		seen[strings.Join(streamReq.Args[len(prefix):], " ")] = true
-	}
+	checkGitRunRequests(t, fake.requests, prefix, seen)
+	checkGitStreamRequests(t, fake.streamCalls, prefix, seen)
 	for _, want := range []string{
 		"config --no-includes --list --null",
 		"rev-parse --show-object-format",
@@ -424,6 +429,40 @@ func checkGitRequestBounds(
 		if !seen[want] {
 			t.Errorf("did not observe exact git command %q in %v", want, seen)
 		}
+	}
+}
+
+func checkGitRunRequests(
+	t *testing.T, requests []l1.ProcessRequest, prefix []string, seen map[string]bool,
+) {
+	t.Helper()
+	for _, req := range requests {
+		if req.Executable != "git" || req.Cwd != "" {
+			t.Errorf("request executable=%q cwd=%q, want git and no work cwd", req.Executable, req.Cwd)
+		}
+		if slices.Equal(req.Args, []string{"--version"}) {
+			assertHardenedRequest(t, req, req.Args)
+			continue
+		}
+		assertHardenedRequest(t, req, prefix)
+		seen[strings.Join(req.Args[len(prefix):], " ")] = true
+	}
+}
+
+func checkGitStreamRequests(
+	t *testing.T, calls []hostexec.StreamRequest, prefix []string, seen map[string]bool,
+) {
+	t.Helper()
+	for _, streamReq := range calls {
+		assertHardenedRequest(t, streamReq.ProcessRequest, prefix)
+		if streamReq.OnStdout == nil {
+			t.Errorf("stream request lacks stdout callback: %+v", streamReq)
+		}
+		if strings.Contains(strings.Join(streamReq.Args, " "), " cat-file --batch -Z") &&
+			(streamReq.Stdin == nil || streamReq.MaxStdinBytes <= 0) {
+			t.Errorf("cat-file stream request lacks bounded stdin: %+v", streamReq)
+		}
+		seen[strings.Join(streamReq.Args[len(prefix):], " ")] = true
 	}
 }
 
@@ -795,6 +834,177 @@ func TestPortRejectsInvalidSetup(t *testing.T) {
 	}
 	if port, err := NewPort("/repo/.git", nil); err == nil || port != nil {
 		t.Fatalf("NewPort(nil runner) = %v, %v, want refusal", port, err)
+	}
+}
+
+func TestNewPortRejectsSymlinkedGitDir(t *testing.T) {
+	t.Parallel()
+	runner := hostGitRunner(t)
+	realGitDir := filepath.Join(t.TempDir(), "real", ".git")
+	if err := os.MkdirAll(realGitDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	symlinkRepo := t.TempDir()
+	if err := os.Symlink(realGitDir, filepath.Join(symlinkRepo, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if port, err := NewPort(filepath.Join(symlinkRepo, ".git"), runner); err == nil || port != nil {
+		t.Fatalf("NewPort(symlinked .git) = %v, %v, want refusal", port, err)
+	}
+	fileRepo := t.TempDir()
+	if err := os.WriteFile(
+		filepath.Join(fileRepo, ".git"), []byte("gitdir: /tmp/outside\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if port, err := NewPort(filepath.Join(fileRepo, ".git"), runner); err == nil || port != nil {
+		t.Fatalf("NewPort(non-directory .git) = %v, %v, want refusal", port, err)
+	}
+	missingRepo := t.TempDir()
+	if port, err := NewPort(filepath.Join(missingRepo, ".git"), runner); err == nil || port != nil {
+		t.Fatalf("NewPort(missing .git) = %v, %v, want refusal", port, err)
+	}
+}
+
+func listTreeFakeRunner(
+	t *testing.T,
+	lsTree func(context.Context, hostexec.StreamRequest) (l1.RawProcessOutput, error),
+) *fakeGitRunner {
+	t.Helper()
+	return &fakeGitRunner{
+		run: func(_ context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+			if strings.Contains(strings.Join(req.Args, " "), " rev-parse --show-object-format") {
+				return l1.RawProcessOutput{ExitCode: 0, Stdout: "sha1\n"}, nil
+			}
+			return l1.RawProcessOutput{ExitCode: 1}, nil
+		},
+		runStream: func(ctx context.Context, req hostexec.StreamRequest) (l1.RawProcessOutput, error) {
+			command := strings.Join(req.Args, " ")
+			switch {
+			case strings.Contains(command, " config --no-includes --list --null"):
+				return streamChunkResponse(req.OnStdout, []byte("user.name\ntester\x00"))
+			case strings.Contains(command, " ls-tree "):
+				return lsTree(ctx, req)
+			default:
+				return l1.RawProcessOutput{ExitCode: 1}, nil
+			}
+		},
+	}
+}
+
+func TestListTreeStreamsOverOneMiB(t *testing.T) {
+	t.Parallel()
+	t.Run("boundary aligned tree returns every entry", checkListTreeOverOneMiB)
+	t.Run("ls-tree output without trailing NUL refuses", checkListTreeTruncatedOutput)
+	t.Run("ls-tree output limit refuses", checkListTreeOutputLimit)
+}
+
+func checkListTreeOverOneMiB(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	repo := newRealRepo(t, l0.GitObjectFormatSHA1)
+	blob := gitIn(t, repo, []byte("x"), "hash-object", "-w", "--stdin")
+	const entryCount = 16385
+	var treeInput strings.Builder
+	treeInput.Grow(entryCount * 64)
+	for index := range entryCount {
+		fmt.Fprintf(&treeInput, "100644 blob %s\tf%09d\n", blob, index)
+	}
+	treeOID := gitIn(t, repo, []byte(treeInput.String()), "mktree")
+	commit := gitIn(t, repo, []byte("big tree\n"), "commit-tree", treeOID)
+	raw, err := runHardenedGit(t, nil, append(
+		HardenedGitFlags(filepath.Join(repo, ".git")),
+		"ls-tree", "-r", "-t", "-z", "--full-tree", commit)...)
+	if err != nil {
+		t.Fatalf("ls-tree: %v", err)
+	}
+	if len(raw) != entryCount*64 {
+		t.Fatalf("ls-tree output = %d bytes, want %d", len(raw), entryCount*64)
+	}
+	if len(raw) <= l1.MaxProcessOutputBytes || raw[l1.MaxProcessOutputBytes-1] != 0 {
+		t.Fatalf("ls-tree output is not boundary aligned over 1 MiB: len=%d", len(raw))
+	}
+	entries, err := realPort(t, repo).ListTree(t.Context(), l0.GitOID(commit))
+	if err != nil {
+		t.Fatalf("ListTree: %v", err)
+	}
+	if len(entries) != entryCount {
+		t.Fatalf("ListTree entries = %d, want %d", len(entries), entryCount)
+	}
+	if entries[0].Path != "f000000000" || entries[entryCount-1].Path != "f000016384" {
+		t.Fatalf("ListTree endpoints = %q and %q", entries[0].Path, entries[entryCount-1].Path)
+	}
+}
+
+func checkListTreeTruncatedOutput(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	blobOID := l0.GitOID(strings.Repeat("a", 40))
+	fake := listTreeFakeRunner(t, func(
+		_ context.Context, req hostexec.StreamRequest,
+	) (l1.RawProcessOutput, error) {
+		return streamChunkResponse(
+			req.OnStdout, []byte("100644 blob "+string(blobOID)+"\tfile"))
+	})
+	port := &Port{gitDir: "/repo/.git", runner: fake}
+	entries, err := port.ListTree(
+		t.Context(), l0.GitOID(strings.Repeat("b", 40)))
+	if err == nil || entries != nil {
+		t.Fatalf("ListTree(truncated) = %v, %v, want refusal", entries, err)
+	}
+}
+
+func checkListTreeOutputLimit(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	fake := listTreeFakeRunner(t, func(
+		_ context.Context, _ hostexec.StreamRequest,
+	) (l1.RawProcessOutput, error) {
+		return l1.RawProcessOutput{}, hostexec.ErrStreamOutputLimit
+	})
+	port := &Port{gitDir: "/repo/.git", runner: fake}
+	entries, err := port.ListTree(
+		t.Context(), l0.GitOID(strings.Repeat("b", 40)))
+	if err == nil || entries != nil {
+		t.Fatalf("ListTree(over limit) = %v, %v, want refusal", entries, err)
+	}
+}
+
+func TestReadBlobRejectsOversizedHeaderInOneChunk(t *testing.T) {
+	t.Parallel()
+	emptyOID, err := l0.BlobOID(l0.GitObjectFormatSHA1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakeGitRunner{
+		run: func(_ context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+			if strings.Contains(strings.Join(req.Args, " "), " rev-parse --show-object-format") {
+				return l1.RawProcessOutput{ExitCode: 0, Stdout: "sha1\n"}, nil
+			}
+			return l1.RawProcessOutput{ExitCode: 1}, nil
+		},
+		runStream: func(_ context.Context, req hostexec.StreamRequest) (l1.RawProcessOutput, error) {
+			command := strings.Join(req.Args, " ")
+			switch {
+			case strings.Contains(command, " config --no-includes --list --null"):
+				return streamChunkResponse(req.OnStdout, []byte("user.name\ntester\x00"))
+			case strings.Contains(command, " cat-file --batch -Z"):
+				header := strings.Repeat(" ", MaxCatFileHeaderBytes+1) +
+					string(emptyOID) + " blob 0"
+				chunk := append([]byte(header), 0, 0)
+				return streamChunkResponse(req.OnStdout, chunk)
+			default:
+				return l1.RawProcessOutput{ExitCode: 1}, nil
+			}
+		},
+	}
+	port := &Port{gitDir: "/repo/.git", runner: fake}
+	wrote := false
+	err = port.ReadBlob(t.Context(), emptyOID, 0, func([]byte) error {
+		wrote = true
+		return nil
+	})
+	if err == nil || wrote {
+		t.Fatalf("ReadBlob(oversized header) wrote=%t err=%v, want refusal", wrote, err)
 	}
 }
 

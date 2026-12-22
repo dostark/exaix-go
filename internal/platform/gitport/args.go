@@ -33,6 +33,17 @@ const (
 	gitModeFile         = 0o100644
 	gitModeExecutable   = 0o100755
 	gitModeSymlink      = 0o120000
+
+	gitTreeMaxModeDigits  = 6
+	gitTreeMaxKindBytes   = 4
+	gitTreeMaxOIDBytes    = 64
+	gitTreeMaxPathBytes   = 4096
+	gitTreeRecordOverhead = gitTreeMaxModeDigits + 1 + gitTreeMaxKindBytes + 1 +
+		gitTreeMaxOIDBytes + 1
+	maxTreeRecordBytes = gitTreeRecordOverhead + gitTreeMaxPathBytes
+	maxTreeRecordWire  = maxTreeRecordBytes + 1
+	maxTreeEntries     = l0.TreeEntryCap + 1
+	maxTreeOutputBytes = maxTreeEntries * maxTreeRecordWire
 )
 
 // HardenedGitEnvironment returns the fixed environment for every Git subprocess.

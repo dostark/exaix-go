@@ -2,11 +2,13 @@ package gitport
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/platform/hostexec"
 )
 
 const (
@@ -19,15 +21,38 @@ const (
 )
 
 // CheckConfig refuses unsafe repository configuration before any Git operation.
+// It reads the configuration through a strict bounded stream, so oversized,
+// truncated or malformed configuration cannot be truncated into an accepted prefix.
 func (p *Port) CheckConfig(ctx context.Context) error {
-	raw, err := p.run(ctx, configListArgs(p.gitDir))
-	if err != nil {
-		return err
-	}
-	if raw.ExitCode != 0 {
+	if p == nil || p.runner == nil || p.gitDir == "" {
 		return errGitOperation
 	}
-	entries, err := l0.ParseGitConfigListNull([]byte(raw.Stdout))
+	var stdout []byte
+	streamReq := hostexec.StreamRequest{
+		ProcessRequest: p.runArgs(configListArgs(p.gitDir), l1.MaxProcessOutputBytes),
+		OnStdout: func(chunk []byte) error {
+			if len(stdout)+len(chunk) > l1.MaxProcessOutputBytes {
+				return l0.ErrPortalGitConfigUnsafe
+			}
+			stdout = append(stdout, chunk...)
+			return nil
+		},
+	}
+	raw, err := p.runner.RunStream(ctx, streamReq)
+	if err != nil {
+		if errorsIsContext(err) {
+			return err
+		}
+		if errors.Is(err, hostexec.ErrStreamOutputLimit) ||
+			errors.Is(err, l0.ErrPortalGitConfigUnsafe) {
+			return l0.ErrPortalGitConfigUnsafe
+		}
+		return errGitOperation
+	}
+	if raw.ExitCode != 0 {
+		return l0.ErrPortalGitConfigUnsafe
+	}
+	entries, err := l0.ParseGitConfigListNull(stdout)
 	if err != nil {
 		return l0.ErrPortalGitConfigUnsafe
 	}

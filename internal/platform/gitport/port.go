@@ -1,8 +1,10 @@
 package gitport
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -34,8 +36,9 @@ type Port struct {
 }
 
 // NewPort creates a port for the absolute repository Git directory and runner.
+// The Git directory must be a real directory and not a symlink or other file.
 func NewPort(gitDir string, runner *hostexec.Runner) (*Port, error) {
-	if runner == nil || !validGitDir(gitDir) {
+	if runner == nil || !validGitDir(gitDir) || !realGitDir(gitDir) {
 		return nil, errInvalidPort
 	}
 	return &Port{gitDir: gitDir, runner: runner}, nil
@@ -44,6 +47,14 @@ func NewPort(gitDir string, runner *hostexec.Runner) (*Port, error) {
 func validGitDir(gitDir string) bool {
 	return gitDir != "" && filepath.IsAbs(gitDir) && filepath.Clean(gitDir) == gitDir &&
 		!strings.ContainsAny(gitDir, "\x00\r\n")
+}
+
+func realGitDir(gitDir string) bool {
+	info, err := os.Lstat(gitDir)
+	if err != nil {
+		return false
+	}
+	return info.Mode().IsDir() && info.Mode()&os.ModeSymlink == 0
 }
 
 func errorsIsContext(err error) bool {
@@ -79,14 +90,22 @@ func (p *Port) ListTree(ctx context.Context, commit l0.GitOID) ([]l0.GitTreeEntr
 	if commitErr := validateCommitOID(format, commit); commitErr != nil {
 		return nil, commitErr
 	}
-	raw, err := p.run(ctx, listTreeArgs(p.gitDir, commit))
+	parser := &treeStreamParser{format: format}
+	streamReq := hostexec.StreamRequest{
+		ProcessRequest: p.runArgs(listTreeArgs(p.gitDir, commit), maxTreeOutputBytes),
+		OnStdout:       parser.consume,
+	}
+	raw, err := p.runner.RunStream(ctx, streamReq)
 	if err != nil {
-		return nil, err
+		if errorsIsContext(err) {
+			return nil, err
+		}
+		return nil, errGitOperation
 	}
 	if raw.ExitCode != 0 {
 		return nil, errGitOperation
 	}
-	return parseTreeEntries(raw.Stdout, format)
+	return parser.finish()
 }
 
 func validateCommitOID(format l0.GitObjectFormat, commit l0.GitOID) error {
@@ -96,23 +115,52 @@ func validateCommitOID(format l0.GitObjectFormat, commit l0.GitOID) error {
 	return nil
 }
 
-func parseTreeEntries(output string, format l0.GitObjectFormat) ([]l0.GitTreeEntry, error) {
-	if output == "" {
-		return nil, nil
+type treeStreamParser struct {
+	format     l0.GitObjectFormat
+	pending    []byte
+	entries    []l0.GitTreeEntry
+	totalBytes int64
+}
+
+func (p *treeStreamParser) consume(chunk []byte) error {
+	p.totalBytes += int64(len(chunk))
+	if p.totalBytes > maxTreeOutputBytes {
+		return errGitOperation
 	}
-	if !strings.HasSuffix(output, "\x00") {
+	for len(chunk) > 0 {
+		end := bytes.IndexByte(chunk, 0)
+		if end < 0 {
+			if len(p.pending)+len(chunk) > maxTreeRecordBytes {
+				return errGitOperation
+			}
+			p.pending = append(p.pending, chunk...)
+			return nil
+		}
+		if len(p.pending)+end > maxTreeRecordBytes {
+			return errGitOperation
+		}
+		record := make([]byte, 0, len(p.pending)+end)
+		record = append(record, p.pending...)
+		record = append(record, chunk[:end]...)
+		p.pending = p.pending[:0]
+		entry, err := parseTreeEntry(string(record), p.format)
+		if err != nil {
+			return err
+		}
+		if len(p.entries) >= maxTreeEntries {
+			return errGitOperation
+		}
+		p.entries = append(p.entries, entry)
+		chunk = chunk[end+1:]
+	}
+	return nil
+}
+
+func (p *treeStreamParser) finish() ([]l0.GitTreeEntry, error) {
+	if len(p.pending) != 0 {
 		return nil, errGitOperation
 	}
-	records := strings.Split(strings.TrimSuffix(output, "\x00"), "\x00")
-	entries := make([]l0.GitTreeEntry, 0, len(records))
-	for _, record := range records {
-		entry, err := parseTreeEntry(record, format)
-		if err != nil {
-			return nil, err
-		}
-		entries = append(entries, entry)
-	}
-	return entries, nil
+	return p.entries, nil
 }
 
 func parseTreeEntry(record string, format l0.GitObjectFormat) (l0.GitTreeEntry, error) {
