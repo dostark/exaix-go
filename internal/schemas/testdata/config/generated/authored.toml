@@ -195,7 +195,7 @@ service_account_env = "VERTEX_AI_SERVICE_ACCOUNTx"
 region = "globalx"
 
 [ai_openrouter]
-api_key_env = "OPENROUTER_API_KEYx"
+api_key_env = "OPENROUTER_API_KEY_ALT"
 site_name = "Exaixx"
 site_url = "https://exaix.devx"
 cache_control = false

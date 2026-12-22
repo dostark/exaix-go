@@ -555,3 +555,32 @@ func TestAdmissionTokenRefusalLeavesPaidBudget(t *testing.T) {
 		t.Fatalf("transport received %d calls, want 1", sender.count())
 	}
 }
+
+func TestOpenRouterPaidCapRefusesUnpricedModel(t *testing.T) {
+	t.Parallel()
+	raw := "[system]\nroot = \".\"\nallow_net = [\"openrouter.ai\"]\n" +
+		"[ai]\nprovider = \"openrouter\"\nmodel = \"vendor/unpriced\"\n" +
+		"[ai_openrouter]\napi_key_env = \"OPENROUTER_API_KEY\"\n" +
+		"[rate_limiting]\nmax_cost_per_day = 10\n" +
+		"[[security.egress.destinations]]\nid = \"openrouter\"\norigin = \"https://openrouter.ai\"\n" +
+		"purposes = [\"generation\"]\nmax_classification = \"internal\"\n"
+	cfg, err := schemas.DecodeConfig([]byte(raw), schemas.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	journal, logs := &providerTestJournal{}, &logBuffer{}
+	sender := &fakeProviderSender{}
+	provider, err := daemon.NewProviderBroker(openRouterTestBrokerConfig(t, cfg, journal, sender, logs))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = provider.Complete(t.Context(), sampleAdmittedCall())
+	assertProviderReason(t, err, priceUnavailable)
+	if sender.count() != 0 {
+		t.Fatalf("unpriced model reached sender %d times", sender.count())
+	}
+	if permits := journal.ledgerRows(t, daemon.EventEgressAllowed); len(permits) != 0 {
+		t.Fatalf("unpriced model wrote permits: %+v", permits)
+	}
+	assertAdmissionRefusal(t, journal, priceUnavailable, "openrouter")
+}

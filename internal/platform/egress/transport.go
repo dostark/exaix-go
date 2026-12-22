@@ -12,10 +12,13 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l0"
@@ -184,22 +187,60 @@ func validateHTTPPermit(
 	}
 	route := permit.Route()
 	parsedOrigin, err := leaf.ParseCanonicalEgressOrigin(route.Origin)
-	if err != nil || !transportOriginAllowed(route.Profile, parsedOrigin) {
+	if err != nil {
 		return leaf.EgressOrigin{}, nil, preSendPolicyError(leaf.ProviderAddressNotAllowed)
 	}
-	if route.Endpoint != parsedOrigin.Origin+compatibleEndpointPath ||
-		permit.Origin() != parsedOrigin.Origin ||
-		permit.CredentialRef() != l0.CompatibleCredentialEnv(route.Profile) || !matchesPinnedTransportRoute(route) {
+	if refusal := validatePermitRoute(route, parsedOrigin, permit.CredentialRef()); refusal != nil {
+		return leaf.EgressOrigin{}, nil, refusal
+	}
+	if permit.Origin() != parsedOrigin.Origin {
 		return leaf.EgressOrigin{}, nil, preSendPolicyError(leaf.ProviderProfileMismatch)
 	}
 	return parsedOrigin, permit.Body(), nil
 }
 
-func transportOriginAllowed(profile schemas.CompatibleChatProfile, origin leaf.EgressOrigin) bool {
-	if profile == schemas.CompatibleProfileLocalTest {
-		return origin.Scheme == loopbackScheme && origin.Host == loopbackHost
+func validatePermitRoute(
+	route l0.CompatibleRoute, parsedOrigin leaf.EgressOrigin, credentialRef string,
+) *daemon.ProviderSendError {
+	switch route.Kind {
+	case l0.RouteKindCompatibleChat:
+		if !transportOriginAllowed(route, parsedOrigin) {
+			return preSendPolicyError(leaf.ProviderAddressNotAllowed)
+		}
+		if route.Endpoint != parsedOrigin.Origin+compatibleEndpointPath ||
+			credentialRef != l0.CompatibleCredentialEnv(route.Profile) ||
+			!matchesPinnedTransportRoute(route) {
+			return preSendPolicyError(leaf.ProviderProfileMismatch)
+		}
+		return nil
+	case l0.RouteKindOpenRouter:
+		if !transportOriginAllowed(route, parsedOrigin) {
+			return preSendPolicyError(leaf.ProviderAddressNotAllowed)
+		}
+		if credentialRef != route.KeyEnv || route.Origin != parsedOrigin.Origin ||
+			route.Endpoint != parsedOrigin.Origin+l0.OpenRouterChatPath ||
+			!matchesPinnedOpenRouterRoute(route) {
+			return preSendPolicyError(leaf.ProviderProfileMismatch)
+		}
+		return nil
+	default:
+		return preSendPolicyError(leaf.ProviderProfileMismatch)
 	}
-	return origin.Scheme == publicScheme && origin.Port == origin.DefaultPort()
+}
+
+func transportOriginAllowed(route l0.CompatibleRoute, origin leaf.EgressOrigin) bool {
+	switch route.Kind {
+	case l0.RouteKindOpenRouter:
+		return origin.Scheme == publicScheme && origin.Port == origin.DefaultPort() &&
+			origin.Origin == l0.OpenRouterOrigin
+	case l0.RouteKindCompatibleChat:
+		if route.Profile == schemas.CompatibleProfileLocalTest {
+			return origin.Scheme == loopbackScheme && origin.Host == loopbackHost
+		}
+		return origin.Scheme == publicScheme && origin.Port == origin.DefaultPort()
+	default:
+		return false
+	}
 }
 
 func matchesPinnedTransportRoute(route l0.CompatibleRoute) bool {
@@ -215,6 +256,44 @@ func matchesPinnedTransportRoute(route l0.CompatibleRoute) bool {
 	})
 	return err == nil && pinned.Endpoint == route.Endpoint && pinned.Model == route.Model &&
 		pinned.ProviderID == route.ProviderID
+}
+
+func matchesPinnedOpenRouterRoute(route l0.CompatibleRoute) bool {
+	return route.Kind == l0.RouteKindOpenRouter &&
+		route.Profile == schemas.CompatibleProfileOpenRouter &&
+		route.Model != "" && route.ProviderID == "openrouter-"+route.Model &&
+		route.Origin == l0.OpenRouterOrigin &&
+		route.Endpoint == l0.OpenRouterOrigin+l0.OpenRouterChatPath &&
+		validOpenRouterKeyEnv(route.KeyEnv) &&
+		validOpenRouterSiteField(route.OpenRouterSiteName) &&
+		validOpenRouterSiteField(route.OpenRouterSiteURL)
+}
+
+func validOpenRouterKeyEnv(value string) bool {
+	if value == "" || value[0] < 'A' || value[0] > 'Z' {
+		return false
+	}
+	for i := 1; i < len(value); i++ {
+		ch := value[i]
+		isUpper := ch >= 'A' && ch <= 'Z'
+		isDigit := ch >= '0' && ch <= '9'
+		if !isUpper && !isDigit && ch != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+func validOpenRouterSiteField(value string) bool {
+	if value == "" || !utf8.ValidString(value) {
+		return false
+	}
+	for _, r := range value {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Sender) lookupCredential(
@@ -284,7 +363,7 @@ func sendOnce[T any](
 		return zero, preSendPolicyError(leaf.ProviderCancelled)
 	}
 	route := permit.Route()
-	req, err := buildAuthorizedPOST(ctx, route.Endpoint, origin, body, secretBytes)
+	req, err := buildAuthorizedPOST(ctx, route, origin, body, secretBytes)
 	if err != nil {
 		s.logRefused(permit, leaf.ProviderProfileMismatch)
 		return zero, preSendPolicyError(leaf.ProviderProfileMismatch)
@@ -312,6 +391,7 @@ type screenedHTTPResponse struct {
 	code       int
 	retryAfter time.Duration
 	rawBody    []byte
+	errorBody  []byte
 	bodyRead   bool
 	refusal    leaf.ProviderReason
 }
@@ -325,9 +405,16 @@ func (s *Sender) readHTTPResponse(
 		return screenedHTTPResponse{code: code, refusal: leaf.ProviderRedirectRefused}
 	}
 	if code < http.StatusOK || code >= http.StatusMultipleChoices {
-		return screenedHTTPResponse{
+		response := screenedHTTPResponse{
 			code: code, retryAfter: parseRetryAfterDelta(resp.Header.Values(retryAfterHeader)),
 		}
+		if route.Kind == l0.RouteKindOpenRouter {
+			body, err := io.ReadAll(io.LimitReader(resp.Body, int64(l0.OpenRouterErrorBodyMaxBytes)))
+			if err == nil {
+				response.errorBody = body
+			}
+		}
+		return response
 	}
 	if !hasIdentityEncoding(resp.Header.Values(contentEncodingHeader)) {
 		s.logRefused(permit, leaf.ProviderResponseInvalid)
@@ -354,7 +441,7 @@ func (s *Sender) handleRoundHTTPResponse(
 	if !response.bodyRead {
 		return daemon.ProviderRoundHTTPResult{
 			StatusCode: response.code, RetryAfter: response.retryAfter,
-			Stage: daemon.ProviderSendStagePostWrite,
+			RawErrorBody: response.errorBody, Stage: daemon.ProviderSendStagePostWrite,
 		}, nil
 	}
 	return s.parseAndScreenRoundSuccess(permit, route, response.code, response.rawBody, secretBytes)
@@ -369,6 +456,9 @@ func (s *Sender) parseAndScreenRoundSuccess(
 	if reason, failed := s.screenRawResponse(permit, rawBody, secretBytes, route.MaxResponseBytes); failed {
 		return daemon.ProviderRoundHTTPResult{}, postWriteError(reason, code)
 	}
+	if route.Kind == l0.RouteKindOpenRouter {
+		return s.parseAndScreenOpenRouterRound(permit, route, code, rawBody, secretBytes)
+	}
 	parsed, err := l0.ParseCompatibleChatToolRoundResponse(rawBody, route)
 	if err != nil {
 		reason := compatibleResponseReason(err)
@@ -381,6 +471,39 @@ func (s *Sender) parseAndScreenRoundSuccess(
 	}
 	return daemon.ProviderRoundHTTPResult{
 		StatusCode: code, Result: parsed, Stage: daemon.ProviderSendStagePostWrite,
+	}, nil
+}
+
+func (s *Sender) parseAndScreenOpenRouterRound(
+	permit broker.EgressPermit,
+	route l0.CompatibleRoute,
+	code int,
+	rawBody, secretBytes []byte,
+) (daemon.ProviderRoundHTTPResult, error) {
+	decoded, reported, err := l0.DecodeOpenRouterResponse(rawBody, route.MaxResponseBytes, route.Model)
+	if err != nil {
+		reason := compatibleResponseReason(err)
+		s.logRefused(permit, reason)
+		return daemon.ProviderRoundHTTPResult{}, postWriteError(reason, code)
+	}
+	if containsReflectedSecretOpenRouter(secretBytes, decoded) {
+		s.logRefused(permit, leaf.ProviderResponseInvalid)
+		return daemon.ProviderRoundHTTPResult{}, postWriteError(leaf.ProviderResponseInvalid, code)
+	}
+	var content *string
+	if decoded.Content != "" {
+		content = &decoded.Content
+	}
+	result := l0.CompatibleChatToolRoundResult{
+		Model: decoded.Model, Content: content, FinishReason: decoded.FinishReason,
+		ReasoningContent: decoded.ReasoningContent,
+		ReasoningDetails: slices.Clone(decoded.ReasoningDetails),
+		RawToolCalls:     slices.Clone(decoded.RawToolCalls),
+		ToolCalls:        slices.Clone(decoded.ToolCalls),
+		Usage:            decoded.Usage,
+	}
+	return daemon.ProviderRoundHTTPResult{
+		StatusCode: code, Result: result, ReportedCost: reported, Stage: daemon.ProviderSendStagePostWrite,
 	}, nil
 }
 
@@ -561,9 +684,9 @@ func (s *Sender) newPinnedHTTP1Transport(
 }
 
 func buildAuthorizedPOST(
-	ctx context.Context, endpoint string, origin leaf.EgressOrigin, body, secretBytes []byte,
+	ctx context.Context, route l0.CompatibleRoute, origin leaf.EgressOrigin, body, secretBytes []byte,
 ) (*http.Request, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, route.Endpoint, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
@@ -578,6 +701,11 @@ func buildAuthorizedPOST(
 	req.Header.Set("Accept", jsonMediaType)
 	req.Header.Set("Accept-Encoding", identityEncoding)
 	req.Header.Set("Authorization", bearerPrefix+string(secretBytes))
+	if route.Kind == l0.RouteKindOpenRouter {
+		req.Header.Set("User-Agent", "")
+		req.Header.Set(l0.OpenRouterHeaderReferer, route.OpenRouterSiteURL)
+		req.Header.Set(l0.OpenRouterHeaderTitle, route.OpenRouterSiteName)
+	}
 	return req, nil
 }
 
@@ -593,9 +721,10 @@ func (s *Sender) handleHTTPResponse(
 	}
 	if !response.bodyRead {
 		return daemon.ProviderHTTPResult{
-			StatusCode: response.code,
-			RetryAfter: response.retryAfter,
-			Stage:      daemon.ProviderSendStagePostWrite,
+			StatusCode:   response.code,
+			RawErrorBody: response.errorBody,
+			RetryAfter:   response.retryAfter,
+			Stage:        daemon.ProviderSendStagePostWrite,
 		}, nil
 	}
 	return s.parseAndScreenSuccess(permit, route, response.code, response.rawBody, secretBytes)
@@ -609,6 +738,9 @@ func (s *Sender) parseAndScreenSuccess(
 ) (daemon.ProviderHTTPResult, error) {
 	if reason, failed := s.screenRawResponse(permit, rawBody, secretBytes, route.MaxResponseBytes); failed {
 		return daemon.ProviderHTTPResult{}, postWriteError(reason, code)
+	}
+	if route.Kind == l0.RouteKindOpenRouter {
+		return s.parseAndScreenOpenRouterSuccess(permit, route, code, rawBody, secretBytes)
 	}
 	parsed, err := l0.ParseCompatibleChatResponse(rawBody, route)
 	if err != nil {
@@ -625,6 +757,62 @@ func (s *Sender) parseAndScreenSuccess(
 		Result:     parsed,
 		Stage:      daemon.ProviderSendStagePostWrite,
 	}, nil
+}
+
+func (s *Sender) parseAndScreenOpenRouterSuccess(
+	permit broker.EgressPermit,
+	route l0.CompatibleRoute,
+	code int,
+	rawBody, secretBytes []byte,
+) (daemon.ProviderHTTPResult, error) {
+	decoded, reported, err := l0.DecodeOpenRouterResponse(rawBody, route.MaxResponseBytes, route.Model)
+	if err != nil {
+		reason := compatibleResponseReason(err)
+		s.logRefused(permit, reason)
+		return daemon.ProviderHTTPResult{}, postWriteError(reason, code)
+	}
+	if containsReflectedSecretOpenRouter(secretBytes, decoded) {
+		s.logRefused(permit, leaf.ProviderResponseInvalid)
+		return daemon.ProviderHTTPResult{}, postWriteError(leaf.ProviderResponseInvalid, code)
+	}
+	return daemon.ProviderHTTPResult{
+		StatusCode: code,
+		Result: l0.CompatibleChatResult{
+			Model: decoded.Model, Content: decoded.Content, FinishReason: decoded.FinishReason,
+			Usage: decoded.Usage,
+		},
+		ReportedCost: reported,
+		Stage:        daemon.ProviderSendStagePostWrite,
+	}, nil
+}
+
+func containsReflectedSecretOpenRouter(secretBytes []byte, result l0.OpenRouterResult) bool {
+	if containsReflectedSecret(secretBytes, result.Model, result.Content, result.FinishReason,
+		result.NativeFinishReason) {
+		return true
+	}
+	if result.ReasoningContent != nil && containsReflectedSecret(secretBytes, *result.ReasoningContent) {
+		return true
+	}
+	for _, detail := range result.ReasoningDetails {
+		if containsReflectedSecretJSON(secretBytes, detail) {
+			return true
+		}
+	}
+	if containsReflectedSecretJSON(secretBytes, result.RawToolCalls) {
+		return true
+	}
+	for _, call := range result.ToolCalls {
+		if containsReflectedSecret(secretBytes, call.ID, call.Name) ||
+			containsReflectedSecretJSON(secretBytes, []byte(call.RawArguments)) {
+			return true
+		}
+		encoded, err := json.Marshal(call.Input)
+		if err == nil && containsReflectedSecretJSON(secretBytes, encoded) {
+			return true
+		}
+	}
+	return false
 }
 
 func containsReflectedSecret(secretBytes []byte, values ...string) bool {

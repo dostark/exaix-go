@@ -415,6 +415,7 @@ func TestTransportPinsDeepSeekModels(t *testing.T) {
 	}
 	beforeLookups, beforeDials := network.lookups, network.dials
 	unaccepted := l0.CompatibleRoute{
+		Kind:             l0.RouteKindCompatibleChat,
 		Profile:          schemas.CompatibleProfileDeepSeek,
 		ProviderID:       "openai-chat-deepseek-v4-flash",
 		Model:            "deepseek-v4-flash",

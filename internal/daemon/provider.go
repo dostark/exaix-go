@@ -51,12 +51,23 @@ var ErrInvalidProviderConfig = errors.New("invalid_provider_config")
 
 // ProviderEgressConfigured checks the startup policy without credential lookup or network access.
 func ProviderEgressConfigured(cfg schemas.Config) bool {
-	route, err := l0.ResolveCompatibleRoute(cfg.AI)
-	return err == nil && cfg.System.HasAllowNet && broker.EgressConfigured(
-		cfg.Security.Egress, cfg.System.AllowNet, broker.EgressRequest{
-			Route: route, Purpose: leaf.EgressPurposeGeneration, Classification: leaf.DataClassificationInternal,
-		},
-	)
+	return ProviderEgressConfiguredFor(cfg, l0.ProviderRoutePlan{}, l0.ProviderSelection{})
+}
+
+// ProviderEgressConfiguredFor checks the policy for the selected route without credential use or egress.
+func ProviderEgressConfiguredFor(
+	cfg schemas.Config, plan l0.ProviderRoutePlan, selection l0.ProviderSelection,
+) bool {
+	if selection.Provider == leaf.ProviderMock {
+		return false
+	}
+	route, err := l0.ResolveRouteForSelection(cfg, plan, selection)
+	if err != nil || !cfg.System.HasAllowNet {
+		return false
+	}
+	return broker.EgressConfigured(cfg.Security.Egress, cfg.System.AllowNet, broker.EgressRequest{
+		Route: route, Purpose: leaf.EgressPurposeGeneration, Classification: leaf.DataClassificationInternal,
+	})
 }
 
 // ProviderSendStage identifies the transport boundary reached before a send completes or fails.
@@ -73,10 +84,12 @@ const (
 
 // ProviderHTTPResult carries the numeric status, parsed completion, and bounded retry metadata.
 type ProviderHTTPResult struct {
-	StatusCode int
-	Result     l0.CompatibleChatResult
-	RetryAfter time.Duration
-	Stage      ProviderSendStage
+	StatusCode   int
+	Result       l0.CompatibleChatResult
+	ReportedCost *l0.ReportedCost
+	RawErrorBody []byte
+	RetryAfter   time.Duration
+	Stage        ProviderSendStage
 }
 
 // ProviderSendError classifies an adapter refusal or failure without exposing raw wire details.
@@ -98,10 +111,12 @@ func (e *ProviderSendError) Error() string {
 
 // ProviderRoundHTTPResult carries the numeric status, parsed tool round, and bounded retry metadata.
 type ProviderRoundHTTPResult struct {
-	StatusCode int
-	Result     l0.CompatibleChatToolRoundResult
-	RetryAfter time.Duration
-	Stage      ProviderSendStage
+	StatusCode   int
+	Result       l0.CompatibleChatToolRoundResult
+	ReportedCost *l0.ReportedCost
+	RawErrorBody []byte
+	RetryAfter   time.Duration
+	Stage        ProviderSendStage
 }
 
 // ProviderSender executes one broker-authorized HTTP send.
@@ -140,7 +155,9 @@ type ProviderConfig struct {
 	// Tokenizer counts o200k_base input tokens. Nil measures every call with l0.EstimateTokens.
 	Tokenizer l0.Tokenizer
 	// Usage reads the journaled paid ledger. A capped paid call without it is refused audit_unavailable.
-	Usage UsageReader
+	Usage     UsageReader
+	RoutePlan l0.ProviderRoutePlan
+	Selection l0.ProviderSelection
 }
 
 // AdmittedRound binds one planning tool round to an admitted attempt and its pending journal rows.
@@ -205,13 +222,22 @@ func NewProviderBroker(cfg ProviderConfig) (ProviderBroker, error) {
 		cfg.Jitter = func() float64 { return 0 }
 	}
 	cfg.Config = cloneProviderConfigSnapshot(cfg.Config)
+	cfg.RoutePlan = cloneProviderConfigSnapshotRoute(cfg.RoutePlan)
 	return &providerBroker{cfg: cfg, prices: l0.PricingOverlay(), admission: newProviderAdmission(cfg)}, nil
+}
+
+func (b *providerBroker) resolveRoute(routeID l0.RouteID) (l0.CompatibleRoute, error) {
+	if routeID == (l0.RouteID{}) {
+		return l0.ResolveRouteForSelection(b.cfg.Config, b.cfg.RoutePlan, b.cfg.Selection)
+	}
+	return l0.ResolveSelectedRoute(b.cfg.Config, b.cfg.RoutePlan, routeID)
 }
 
 func cloneProviderConfigSnapshot(cfg schemas.Config) schemas.Config {
 	cfg.System.AllowNet = slices.Clone(cfg.System.AllowNet)
 	cfg.AIRetry.Providers = maps.Clone(cfg.AIRetry.Providers)
 	cfg.AITimeout.Providers = maps.Clone(cfg.AITimeout.Providers)
+	cfg.ProviderOptions = maps.Clone(cfg.ProviderOptions)
 	dests := make([]schemas.EgressDestination, len(cfg.Security.Egress.Destinations))
 	for i, dest := range cfg.Security.Egress.Destinations {
 		dest.Purposes = slices.Clone(dest.Purposes)
@@ -230,6 +256,49 @@ func cloneProviderConfigSnapshot(cfg schemas.Config) schemas.Config {
 		}
 		cfg.AI = &aiCopy
 	}
+	return cfg
+}
+
+func cloneProviderConfigSnapshotRoute(plan l0.ProviderRoutePlan) l0.ProviderRoutePlan {
+	plan.Chain = slices.Clone(plan.Chain)
+	if plan.Targets == nil {
+		return plan
+	}
+	targets := make(map[l0.RouteID]l0.RouteTarget, len(plan.Targets))
+	for id, target := range plan.Targets {
+		copied := target
+		if target.Compatible != nil {
+			compatible := *target.Compatible
+			if compatible.Headers != nil {
+				compatible.Headers = maps.Clone(compatible.Headers)
+			}
+			copied.Compatible = &compatible
+		}
+		copied.OpenRouter = cloneAIOpenRouterConfig(target.OpenRouter)
+		targets[id] = copied
+	}
+	plan.Targets = targets
+	return plan
+}
+
+func cloneAIOpenRouterConfig(cfg schemas.AIOpenRouterConfig) schemas.AIOpenRouterConfig {
+	if cfg.Routing == nil {
+		return cfg
+	}
+	routing := *cfg.Routing
+	if cfg.Routing.Provider != nil {
+		provider := *cfg.Routing.Provider
+		provider.Order = slices.Clone(cfg.Routing.Provider.Order)
+		provider.Only = slices.Clone(cfg.Routing.Provider.Only)
+		provider.Ignore = slices.Clone(cfg.Routing.Provider.Ignore)
+		provider.Quantizations = slices.Clone(cfg.Routing.Provider.Quantizations)
+		if cfg.Routing.Provider.MaxPrice != nil {
+			maxPrice := *cfg.Routing.Provider.MaxPrice
+			provider.MaxPrice = &maxPrice
+		}
+		routing.Provider = &provider
+	}
+	cfg.Routing = &routing
 	return cfg
 }
 
@@ -311,18 +380,57 @@ func (b *providerBroker) authorizeRoundOrdinal(call AdmittedRound, ordinal int) 
 		return ordinalOnePlan{denied: denied, reason: leaf.ProviderScopeDenied}, false
 	}
 	denied.Classification = classification
-	resolved, err := l0.ResolveCompatibleRoute(b.cfg.Config.AI)
+	resolved, err := b.resolveRoute(b.cfg.Selection.RouteID)
 	if err != nil {
 		return ordinalOnePlan{denied: denied, reason: mapRouteError(err)}, false
 	}
+	setDeniedRoute(&denied, resolved)
+	chatReq, buildReason := b.buildAdmittedRoundRequest(call, resolved, classification)
+	if buildReason != "" {
+		return ordinalOnePlan{denied: denied, reason: buildReason}, false
+	}
+	return b.authorizeOrdinalEgress(call.AttemptID, call.TraceID, resolved, classification, ordinal, chatReq, denied)
+}
+
+func (b *providerBroker) buildAdmittedRoundRequest(
+	call AdmittedRound, resolved l0.CompatibleRoute, classification leaf.DataClassification,
+) (l0.CompatibleChatRequest, leaf.ProviderReason) {
+	if resolved.Kind == l0.RouteKindOpenRouter {
+		chatReq, err := buildRouteRequest(
+			b.cfg.Config, b.cfg.RoutePlan, b.cfg.Selection.RouteID, resolved,
+			l0.RouteRequest{
+				TraceID: call.TraceID, Classification: classification,
+				Prompt: call.Request.Prompt, Round: &call.Request,
+			},
+			false,
+		)
+		if err != nil {
+			return l0.CompatibleChatRequest{}, mapRoundBuildError(err)
+		}
+		return chatReq, ""
+	}
+	chatReq, err := l0.BuildCompatibleChatToolRequest(resolved, call.Request)
+	if err != nil {
+		return l0.CompatibleChatRequest{}, mapRoundBuildError(err)
+	}
+	return chatReq, ""
+}
+
+func setDeniedRoute(denied *egressAuditPayload, resolved l0.CompatibleRoute) {
 	denied.Origin = resolved.Origin
 	denied.ProviderID = resolved.ProviderID
 	denied.Model = resolved.Model
 	denied.CredentialRef = resolved.KeyEnv
-	chatReq, err := l0.BuildCompatibleChatToolRequest(resolved, call.Request)
-	if err != nil {
-		return ordinalOnePlan{denied: denied, reason: mapRoundBuildError(err)}, false
-	}
+}
+
+func (b *providerBroker) authorizeOrdinalEgress(
+	attemptID, traceID string,
+	resolved l0.CompatibleRoute,
+	classification leaf.DataClassification,
+	ordinal int,
+	chatReq l0.CompatibleChatRequest,
+	denied egressAuditPayload,
+) (ordinalOnePlan, bool) {
 	size := len(chatReq.Body)
 	denied.PayloadBytes = &size
 	denied.PayloadDigest = string(chatReq.SHA256)
@@ -335,15 +443,9 @@ func (b *providerBroker) authorizeRoundOrdinal(call AdmittedRound, ordinal int) 
 		b.cfg.Config.Security.Egress,
 		allowNet,
 		broker.EgressRequest{
-			AttemptID:        call.AttemptID,
-			TraceID:          call.TraceID,
-			ConfigGeneration: b.activeConfigGeneration(),
-			Route:            resolved,
-			Purpose:          leaf.EgressPurposeGeneration,
-			Classification:   classification,
-			Ordinal:          ordinal,
-			Body:             chatReq.Body,
-			BodySHA256:       chatReq.SHA256,
+			AttemptID: attemptID, TraceID: traceID, ConfigGeneration: b.activeConfigGeneration(),
+			Route: resolved, Purpose: leaf.EgressPurposeGeneration, Classification: classification,
+			Ordinal: ordinal, Body: chatReq.Body, BodySHA256: chatReq.SHA256,
 		},
 	)
 	denied.DestinationID = decision.DestinationID
@@ -619,9 +721,34 @@ func (b *providerBroker) authorizeOrdinal(call AdmittedCompletion, ordinal int) 
 	}
 	denied.Classification = classification
 
-	resolved, err := l0.ResolveCompatibleRoute(b.cfg.Config.AI)
+	resolved, err := b.resolveRoute(b.cfg.Selection.RouteID)
 	if err != nil {
 		return ordinalOnePlan{denied: denied, reason: mapRouteError(err)}, false
+	}
+	setDeniedRoute(&denied, resolved)
+	chatReq, buildReason := b.buildAdmittedOrdinalRequest(call, &resolved, task, classification)
+	if buildReason != "" {
+		return ordinalOnePlan{denied: denied, reason: buildReason}, false
+	}
+	return b.authorizeOrdinalEgress(call.AttemptID, call.TraceID, resolved, classification, ordinal, chatReq, denied)
+}
+
+func (b *providerBroker) buildAdmittedOrdinalRequest(
+	call AdmittedCompletion, resolved *l0.CompatibleRoute, task string, classification leaf.DataClassification,
+) (l0.CompatibleChatRequest, leaf.ProviderReason) {
+	if resolved.Kind == l0.RouteKindOpenRouter {
+		chatReq, err := buildRouteRequest(
+			b.cfg.Config, b.cfg.RoutePlan, b.cfg.Selection.RouteID, *resolved,
+			l0.RouteRequest{
+				TraceID: call.TraceID, Classification: classification, Prompt: call.Prompt,
+				MaxTokens: call.MaxTokens, Temperature: call.Temperature,
+			},
+			false,
+		)
+		if err != nil {
+			return l0.CompatibleChatRequest{}, mapBuildError(err)
+		}
+		return chatReq, ""
 	}
 	if call.MaxTokens != nil {
 		resolved.MaxCompletionTokens = *call.MaxTokens
@@ -629,48 +756,11 @@ func (b *providerBroker) authorizeOrdinal(call AdmittedCompletion, ordinal int) 
 	if call.Temperature != nil {
 		resolved.Temperature = schemas.Set(*call.Temperature)
 	}
-	denied.Origin = resolved.Origin
-	denied.ProviderID = resolved.ProviderID
-	denied.Model = resolved.Model
-	denied.CredentialRef = resolved.KeyEnv
-
-	chatReq, err := buildAdmittedRequest(task, resolved, call.Prompt)
+	chatReq, err := buildAdmittedRequest(task, *resolved, call.Prompt)
 	if err != nil {
-		return ordinalOnePlan{denied: denied, reason: mapBuildError(err)}, false
+		return l0.CompatibleChatRequest{}, mapBuildError(err)
 	}
-	size := len(chatReq.Body)
-	denied.PayloadBytes = &size
-	denied.PayloadDigest = string(chatReq.SHA256)
-	denied.Ordinal = ordinal
-
-	var allowNet []string
-	if b.cfg.Config.System.HasAllowNet {
-		allowNet = b.cfg.Config.System.AllowNet
-	}
-	permit, decision := broker.AuthorizeEgress(
-		b.cfg.Config.Security.Egress,
-		allowNet,
-		broker.EgressRequest{
-			AttemptID:        call.AttemptID,
-			TraceID:          call.TraceID,
-			ConfigGeneration: b.activeConfigGeneration(),
-			Route:            resolved,
-			Purpose:          leaf.EgressPurposeGeneration,
-			Classification:   classification,
-			Ordinal:          ordinal,
-			Body:             chatReq.Body,
-			BodySHA256:       chatReq.SHA256,
-		},
-	)
-	denied.DestinationID = decision.DestinationID
-	if !decision.Allowed || !permit.Valid() {
-		reason := decision.Reason
-		if !reason.Valid() {
-			reason = leaf.ProviderScopeDenied
-		}
-		return ordinalOnePlan{denied: denied, reason: reason}, false
-	}
-	return ordinalOnePlan{permit: permit, route: resolved}, true
+	return chatReq, ""
 }
 
 func (b *providerBroker) recordDenial(
@@ -791,7 +881,7 @@ func (b *providerBroker) recordTerminalSuccess(
 ) (attempt.ProviderCompletion, error) {
 	route := run.route
 	elapsed := b.cfg.Clock().UTC().Sub(run.startedAt)
-	costPtr, costField := b.priceCompatibleResult(route.Profile, result)
+	costPtr, costField := b.priceCompatibleResult(route, result)
 	defer run.reservation.settle()
 	completedPayload := l0.BuildCompatibleCallCompleted(route, result, call.TraceID, elapsed, costPtr)
 	completedInput, err := b.newJournalInput(
@@ -841,13 +931,20 @@ func (b *providerBroker) recordTerminalSuccess(
 }
 
 func (b *providerBroker) priceCompatibleResult(
-	profile schemas.CompatibleChatProfile, result l0.CompatibleChatResult,
+	route l0.CompatibleRoute, result l0.CompatibleChatResult,
 ) (*float64, schemas.Field[float64]) {
-	price, ok := b.prices[string(profile)+":"+result.Model]
+	if route.Kind == l0.RouteKindOpenRouter {
+		cost, priced := l0.PriceOpenRouterUsage(route.Model, result.Usage)
+		if !priced {
+			return nil, schemas.Null[float64]()
+		}
+		return &cost, schemas.Set(cost)
+	}
+	price, ok := b.prices[string(route.Profile)+":"+result.Model]
 	if !ok {
 		return nil, schemas.Null[float64]()
 	}
-	cost, priced := l0.PriceCompatibleUsage(profile, result.Model, result.Usage, &price)
+	cost, priced := l0.PriceCompatibleUsage(route.Profile, result.Model, result.Usage, &price)
 	if !priced {
 		return nil, schemas.Null[float64]()
 	}
@@ -986,16 +1083,22 @@ func classifyHTTPStatus(code int) (leaf.ProviderReason, bool) {
 }
 
 func mapRouteError(err error) leaf.ProviderReason {
-	if errors.Is(err, l0.ErrCompatibleProfileUnsupported) {
+	switch {
+	case errors.Is(err, l0.ErrCompatibleProfileUnsupported), errors.Is(err, l0.ErrProviderUnsupported):
 		return leaf.ProviderProfileUnsupported
+	default:
+		return leaf.ProviderProfileMismatch
 	}
-	return leaf.ProviderProfileMismatch
 }
 
 func mapBuildError(err error) leaf.ProviderReason {
 	switch {
 	case errors.Is(err, l0.ErrCompatibleProfileUnsupported):
 		return leaf.ProviderProfileUnsupported
+	case errors.Is(err, l0.ErrOpenRouterPrivacyUnenforceable):
+		return leaf.ProviderFallbackPrivacyUnenforceable
+	case errors.Is(err, l0.ErrOpenRouterToolsUnsupported):
+		return leaf.ProviderUnsupportedCallOption
 	case errors.Is(err, l0.ErrCompatiblePromptInvalid):
 		return leaf.ProviderScopeDenied
 	default:
@@ -1027,4 +1130,60 @@ func buildAdmittedRequest(task string, route l0.CompatibleRoute, prompt string) 
 	default:
 		return l0.BuildCompatibleChatRequest(route, prompt)
 	}
+}
+
+// buildRouteRequest builds the pinned OpenRouter request from the shared route plan and request payload.
+func buildRouteRequest(
+	cfg schemas.Config,
+	plan l0.ProviderRoutePlan,
+	routeID l0.RouteID,
+	route l0.CompatibleRoute,
+	req l0.RouteRequest,
+	managedHop bool,
+) (l0.CompatibleChatRequest, error) {
+	var openRouterCfg schemas.AIOpenRouterConfig
+	var err error
+	if target, ok := plan.Targets[routeID]; ok {
+		openRouterCfg = target.OpenRouter
+	} else {
+		openRouterCfg, err = schemas.OpenRouterConfigFrom(cfg)
+		if err != nil {
+			return l0.CompatibleChatRequest{}, err
+		}
+	}
+	classification := req.Classification
+	if classification == "" {
+		classification = leaf.DataClassificationInternal
+	}
+	var capability *l0.OpenRouterCapability
+	if recorded, ok := l0.DefaultOpenRouterCapabilities().Lookup(route.Model); ok {
+		capability = &recorded
+	}
+	maxTokens := route.MaxCompletionTokens
+	if req.MaxTokens != nil {
+		maxTokens = *req.MaxTokens
+	}
+	temperature := route.Temperature
+	if req.Temperature != nil {
+		temperature = schemas.Set(*req.Temperature)
+	}
+	in := l0.OpenRouterRequest{
+		Model: route.Model, Prompt: req.Prompt, MaxTokens: maxTokens, Temperature: temperature,
+		TraceID: req.TraceID, Config: openRouterCfg, Classification: classification,
+		Capability: capability, ManagedHop: managedHop,
+	}
+	if req.Round != nil {
+		round := req.Round
+		in.Tools = round.Tools
+		in.ToolChoice = round.ToolChoice
+		in.ForcedToolName = round.ForcedToolName
+		in.DisableParallel = round.DisableParallel
+		in.NativeConversation = round.NativeConversation
+		in.PriorRound = round.PriorRound
+		in.JSONSchema = round.JSONSchema
+		in.Effort = round.Effort
+		in.Thinking = round.Thinking
+		in.ThinkingBudget = round.ThinkingBudget
+	}
+	return l0.EncodeOpenRouterRequest(in)
 }

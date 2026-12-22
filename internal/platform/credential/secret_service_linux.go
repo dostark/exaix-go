@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -55,25 +56,28 @@ type dbusSecretValue struct {
 }
 
 type keychainSource struct {
-	boot    platform.BootEnvironment
-	uid     uint32
-	timeout time.Duration
+	boot       platform.BootEnvironment
+	uid        uint32
+	timeout    time.Duration
+	extraNames []string
 }
 
 var _ KeychainSource = keychainSource{}
 
 // NewKeychainSource builds a bounded Linux Secret Service reader over a boot session-bus snapshot.
-func NewKeychainSource(boot platform.BootEnvironment, uid uint32) KeychainSource {
-	return newKeychainSourceWithTimeout(boot, uid, DefaultCredentialLookupTimeout)
+func NewKeychainSource(boot platform.BootEnvironment, uid uint32, extraKeyNames ...string) KeychainSource {
+	return newKeychainSourceWithTimeout(boot, uid, DefaultCredentialLookupTimeout, extraKeyNames...)
 }
 
 func newKeychainSourceWithTimeout(
-	boot platform.BootEnvironment, uid uint32, timeout time.Duration,
+	boot platform.BootEnvironment, uid uint32, timeout time.Duration, extraKeyNames ...string,
 ) KeychainSource {
 	if timeout <= 0 {
 		timeout = DefaultCredentialLookupTimeout
 	}
-	return keychainSource{boot: boot, uid: uid, timeout: timeout}
+	return keychainSource{
+		boot: boot, uid: uid, timeout: timeout, extraNames: validExtraCredentialNames(extraKeyNames),
+	}
 }
 
 func (s keychainSource) Lookup(ctx context.Context, name string) (LookupResult, error) {
@@ -81,7 +85,7 @@ func (s keychainSource) Lookup(ctx context.Context, name string) (LookupResult, 
 	if err := ctx.Err(); err != nil {
 		return res, err
 	}
-	if !ValidKeychainCredentialName(name) {
+	if !ValidKeychainCredentialName(name) && !slices.Contains(s.extraNames, name) {
 		return res, ErrUnavailable
 	}
 	socketPath, ok := parseUnixSessionBusPath(s.boot)

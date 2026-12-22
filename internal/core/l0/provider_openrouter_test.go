@@ -1787,3 +1787,293 @@ func TestOpenRouterPricingHelpers(t *testing.T) {
 		t.Fatalf("Claude 4.7 factor did not raise estimate: %d <= %d", withFactor, withoutFactor)
 	}
 }
+
+func decodeTestConfig(t *testing.T, raw string) schemas.Config {
+	t.Helper()
+	cfg, err := schemas.DecodeConfig([]byte(raw), schemas.DefaultLimits())
+	if err != nil {
+		t.Fatalf("DecodeConfig: %v", err)
+	}
+	return cfg
+}
+
+//nolint:gocyclo // The test checks route resolution, base URL variants and the compatible override refusal.
+func TestResolveOpenRouterRoutePinsOriginAndPath(t *testing.T) {
+	t.Parallel()
+	cfg := decodeTestConfig(t, "[system]\nroot=\"/w\"\n[ai]\nprovider=\"openrouter\"\n"+
+		"[ai_openrouter]\napi_key_env=\"MY_OPENROUTER_KEY\"\nsite_name=\"Exaix Test\"\n"+
+		"site_url=\"https://example.test\"\n")
+	route, err := ResolveOpenRouterRoute(cfg, ProviderSelection{Provider: leaf.ProviderOpenRouter})
+	if err != nil {
+		t.Fatalf("ResolveOpenRouterRoute: %v", err)
+	}
+	if route.Kind != RouteKindOpenRouter || route.Profile != schemas.CompatibleProfileOpenRouter ||
+		route.Origin != OpenRouterOrigin || route.Endpoint != OpenRouterOrigin+OpenRouterChatPath ||
+		route.ProviderID != "openrouter-"+OpenRouterDefaultModel || route.Model != OpenRouterDefaultModel ||
+		route.KeyEnv != "MY_OPENROUTER_KEY" || route.OpenRouterSiteName != "Exaix Test" ||
+		route.OpenRouterSiteURL != "https://example.test" ||
+		route.MaxResponseBytes != OpenRouterDefaultResponseBytes {
+		t.Fatalf("resolved route = %+v", route)
+	}
+	for name, baseURL := range map[string]string{
+		"http origin":      "http://openrouter.ai",
+		"lookalike origin": "https://openrouter.ai.evil",
+		"altered path":     "https://openrouter.ai/api/v1/other",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			raw := "[system]\nroot=\"/w\"\n[ai]\nprovider=\"openrouter\"\nbase_url=\"" + baseURL + "\"\n"
+			bad := decodeTestConfig(t, raw)
+			got, err := ResolveOpenRouterRoute(bad, ProviderSelection{Provider: leaf.ProviderOpenRouter})
+			if !errors.Is(err, ErrCompatibleProfileMismatch) || got != (CompatibleRoute{}) {
+				t.Fatalf("base URL %q route = %+v, %v; want ErrCompatibleProfileMismatch", baseURL, got, err)
+			}
+		})
+	}
+	t.Run("compatible override rejected", func(t *testing.T) {
+		t.Parallel()
+		bad := decodeTestConfig(t, "[system]\nroot=\"/w\"\n[ai]\nprovider=\"openrouter\"\n"+
+			"[ai.compatible]\nprofile=\"openai\"\n")
+		got, err := ResolveOpenRouterRoute(bad, ProviderSelection{Provider: leaf.ProviderOpenRouter})
+		if !errors.Is(err, ErrCompatibleProfileMismatch) || got != (CompatibleRoute{}) {
+			t.Fatalf("compatible override route = %+v, %v", got, err)
+		}
+	})
+}
+
+//nolint:gocyclo // The test checks every pinned default, route plan target, selection and resolved route field.
+func TestOpenRouterRouteDefaults(t *testing.T) {
+	t.Parallel()
+	if OpenRouterDefaultModel != "openai/gpt-4o-mini" || OpenRouterOrigin != "https://openrouter.ai" ||
+		OpenRouterChatPath != "/api/v1/chat/completions" || OpenRouterDefaultTimeoutMs != 60_000 ||
+		OpenRouterDefaultRetryMaxAttempts != 3 || OpenRouterDefaultRetryBackoffMs != 1_000 ||
+		OpenRouterDefaultSiteName != "Exaix" || OpenRouterDefaultSiteURL != "https://exaix.dev" ||
+		OpenRouterDefaultResponseBytes != 8<<20 {
+		t.Fatal("OpenRouter defaults differ from the pinned values")
+	}
+	cfg := decodeTestConfig(t, "[system]\nroot=\"/w\"\n[ai]\nprovider=\"openrouter\"\n")
+	plan, err := ResolveProviderRoutePlan(cfg, SelectionEnv{})
+	if err != nil {
+		t.Fatalf("ResolveProviderRoutePlan: %v", err)
+	}
+	wantRouteID := RouteID{Provider: leaf.ProviderOpenRouter, Model: OpenRouterDefaultModel}
+	if len(plan.Chain) != 1 || plan.Chain[0] != wantRouteID || plan.ActiveChain ||
+		plan.Source != SelectionSourceConfig {
+		t.Fatalf("route plan = %+v", plan)
+	}
+	target, ok := plan.Targets[wantRouteID]
+	if !ok || target.Provider != leaf.ProviderOpenRouter || target.Model != OpenRouterDefaultModel ||
+		target.OpenRouter.APIKeyEnv != "OPENROUTER_API_KEY" || target.OpenRouter.SiteName != "Exaix" ||
+		target.OpenRouter.SiteURL != "https://exaix.dev" || !target.OpenRouter.CacheControl {
+		t.Fatalf("route target = %+v, present=%t", target, ok)
+	}
+	selection := PrimarySelection(plan, cfg.AI, SelectionEnv{})
+	if selection.Provider != leaf.ProviderOpenRouter || selection.Model != OpenRouterDefaultModel ||
+		selection.ID != "openrouter-"+OpenRouterDefaultModel || selection.RouteID != wantRouteID ||
+		selection.Source != SelectionSourceConfig || selection.FellBack {
+		t.Fatalf("primary selection = %+v", selection)
+	}
+	route, err := ResolveRouteForSelection(cfg, plan, selection)
+	if err != nil {
+		t.Fatalf("ResolveRouteForSelection: %v", err)
+	}
+	if route.ProviderID != "openrouter-"+OpenRouterDefaultModel || route.Model != OpenRouterDefaultModel ||
+		route.Origin != OpenRouterOrigin || route.Endpoint != OpenRouterOrigin+OpenRouterChatPath ||
+		route.KeyEnv != "OPENROUTER_API_KEY" || route.OpenRouterSiteName != OpenRouterDefaultSiteName ||
+		route.OpenRouterSiteURL != OpenRouterDefaultSiteURL ||
+		route.MaxResponseBytes != OpenRouterDefaultResponseBytes {
+		t.Fatalf("default route = %+v", route)
+	}
+}
+
+func decodeOpenRouterTestBody(t *testing.T, raw []byte) map[string]any {
+	t.Helper()
+	var body map[string]any
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+func requireTestMap(t *testing.T, parent map[string]any, key string) map[string]any {
+	t.Helper()
+	value, ok := parent[key].(map[string]any)
+	if !ok {
+		t.Fatalf("%s = %#v, want object", key, parent[key])
+	}
+	return value
+}
+
+func requireTestSlice(t *testing.T, parent map[string]any, key string) []any {
+	t.Helper()
+	value, ok := parent[key].([]any)
+	if !ok {
+		t.Fatalf("%s = %#v, want array", key, parent[key])
+	}
+	return value
+}
+
+func requireTestBool(t *testing.T, parent map[string]any, key string, want bool) {
+	t.Helper()
+	value, ok := parent[key].(bool)
+	if !ok || value != want {
+		t.Fatalf("%s = %#v, want %t", key, parent[key], want)
+	}
+}
+
+func assertForcedPrivacyProvider(t *testing.T, provider map[string]any) {
+	t.Helper()
+	requireTestBool(t, provider, "zdr", true)
+	if provider["data_collection"] != "deny" {
+		t.Fatalf("data_collection = %#v, want deny", provider["data_collection"])
+	}
+	requireTestBool(t, provider, "allow_fallbacks", false)
+}
+
+func TestNoModelsArrayAndPrivacyForced(t *testing.T) {
+	t.Parallel()
+	for _, classification := range []leaf.DataClassification{
+		leaf.DataClassificationConfidential, leaf.DataClassificationRestricted,
+	} {
+		t.Run(string(classification), func(t *testing.T) {
+			t.Parallel()
+			req := OpenRouterRequest{
+				Model: OpenRouterDefaultModel, Prompt: "hello", MaxTokens: 100, TraceID: "trace-1",
+				Config: schemas.AIOpenRouterConfig{
+					CacheControl: true,
+					Routing: &schemas.OpenRouterRoutingConfig{
+						Provider: &schemas.OpenRouterProviderRouting{Only: []string{"openai"}},
+					},
+				},
+				Classification: classification,
+			}
+			got, err := EncodeOpenRouterRequest(req)
+			if err != nil {
+				t.Fatalf("EncodeOpenRouterRequest: %v", err)
+			}
+			body := decodeOpenRouterTestBody(t, got.Body)
+			if _, hasModels := body["models"]; hasModels || strings.Contains(string(got.Body), `"models"`) {
+				t.Fatalf("OpenRouter body carries models: %s", got.Body)
+			}
+			provider := requireTestMap(t, body, "provider")
+			assertForcedPrivacyProvider(t, provider)
+			only := requireTestSlice(t, provider, "only")
+			if len(only) != 1 || only[0] != "openai" {
+				t.Fatalf("provider.only = %#v", only)
+			}
+		})
+	}
+}
+
+//nolint:gocognit // The test checks the privacy forcing and refusal matrix through the codec.
+func TestOpenRouterPrivacyForcedAtConfidentialAndRestricted(t *testing.T) {
+	t.Parallel()
+	for _, classification := range []leaf.DataClassification{
+		leaf.DataClassificationConfidential, leaf.DataClassificationRestricted,
+	} {
+		for name, pin := range map[string]*schemas.OpenRouterProviderRouting{
+			"only pin":  {Only: []string{"openai"}},
+			"order pin": {Order: []string{"openai"}},
+		} {
+			t.Run(string(classification)+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				req := OpenRouterRequest{
+					Model: OpenRouterDefaultModel, Prompt: "hello", MaxTokens: 10,
+					Config: schemas.AIOpenRouterConfig{
+						Routing: &schemas.OpenRouterRoutingConfig{Provider: pin},
+					},
+					Classification: classification,
+				}
+				got, err := EncodeOpenRouterRequest(req)
+				if err != nil {
+					t.Fatalf("EncodeOpenRouterRequest: %v", err)
+				}
+				provider := requireTestMap(t, decodeOpenRouterTestBody(t, got.Body), "provider")
+				assertForcedPrivacyProvider(t, provider)
+				_, hasOnly := provider["only"]
+				_, hasOrder := provider["order"]
+				if hasOnly == hasOrder {
+					t.Fatalf("provider pin must be only XOR order: %#v", provider)
+				}
+			})
+		}
+		t.Run(string(classification)+"/refusals", func(t *testing.T) {
+			t.Parallel()
+			refusals := map[string]*schemas.OpenRouterRoutingConfig{
+				"missing pin": {},
+				"both pins": {
+					Provider: &schemas.OpenRouterProviderRouting{Only: []string{"a"}, Order: []string{"a"}},
+				},
+				"zdr conflict": {
+					Provider: &schemas.OpenRouterProviderRouting{Only: []string{"a"}}, ZDR: schemas.Set(false),
+				},
+				"collection conflict": {
+					Provider:       &schemas.OpenRouterProviderRouting{Only: []string{"a"}},
+					DataCollection: schemas.Set("allow"),
+				},
+				"allow fallbacks conflict": {
+					Provider: &schemas.OpenRouterProviderRouting{
+						Only: []string{"a"}, AllowFallbacks: schemas.Set(true),
+					},
+				},
+				"blank pin": {Provider: &schemas.OpenRouterProviderRouting{Only: []string{"  "}}},
+			}
+			for name, routing := range refusals {
+				got, err := EncodeOpenRouterRequest(OpenRouterRequest{
+					Model: OpenRouterDefaultModel, Prompt: "hello", MaxTokens: 10,
+					Config: schemas.AIOpenRouterConfig{Routing: routing}, Classification: classification,
+				})
+				if !errors.Is(err, ErrOpenRouterPrivacyUnenforceable) || len(got.Body) != 0 {
+					t.Fatalf("%s: got (%q, %v), want privacy refusal", name, got.Body, err)
+				}
+			}
+		})
+	}
+	t.Run("internal keeps operator routing", func(t *testing.T) {
+		t.Parallel()
+		operator := &schemas.OpenRouterProviderRouting{Only: []string{"openai"}, Sort: schemas.Set("latency")}
+		got, err := EncodeOpenRouterRequest(OpenRouterRequest{
+			Model: OpenRouterDefaultModel, Prompt: "hello", MaxTokens: 10,
+			Config:         schemesAIOpenRouterWithRouting(operator),
+			Classification: leaf.DataClassificationInternal,
+		})
+		if err != nil {
+			t.Fatalf("EncodeOpenRouterRequest: %v", err)
+		}
+		provider := requireTestMap(t, decodeOpenRouterTestBody(t, got.Body), "provider")
+		for _, field := range []string{"zdr", "data_collection", "allow_fallbacks"} {
+			if _, present := provider[field]; present {
+				t.Fatalf("internal route got forced %s: %#v", field, provider)
+			}
+		}
+		only := requireTestSlice(t, provider, "only")
+		if len(only) != 1 || only[0] != "openai" {
+			t.Fatalf("internal operator routing changed: %#v", provider)
+		}
+	})
+}
+
+func schemesAIOpenRouterWithRouting(provider *schemas.OpenRouterProviderRouting) schemas.AIOpenRouterConfig {
+	return schemas.AIOpenRouterConfig{Routing: &schemas.OpenRouterRoutingConfig{Provider: provider}}
+}
+
+func TestOpenRouterPricingEstimateAndUnknownModel(t *testing.T) {
+	t.Parallel()
+	nano, priced := EstimateOpenRouterCost("openai/gpt-4o-mini", 1000, 500)
+	if !priced || nano != 450_000 {
+		t.Fatalf("EstimateOpenRouterCost = (%d, %t), want 450000 nano-USD", nano, priced)
+	}
+	for _, model := range []string{
+		"vendor/unknown", "anthropic/claude-sonnet-5", "claude-sonnet-4-7", "nvidia/switchyard",
+	} {
+		value, ok := EstimateOpenRouterCost(model, 1000, 500)
+		if ok || value != 0 {
+			t.Fatalf("EstimateOpenRouterCost(%q) = (%d, %t), want unpriced", model, value, ok)
+		}
+	}
+	if _, ok := PriceOpenRouterUsage("vendor/unknown", CompatibleChatUsage{
+		PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15,
+	}); ok {
+		t.Fatal("unknown model returned a price")
+	}
+}

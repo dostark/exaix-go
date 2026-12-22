@@ -128,7 +128,8 @@ func replayCompatibleRoute(test compatibleRouteCase) error {
 		}
 	case "":
 		want := CompatibleRoute{
-			Profile: cfg.AI.Compatible.Profile.Value, Endpoint: expected.Endpoint, Origin: expected.Origin,
+			Kind: RouteKindCompatibleChat, Profile: cfg.AI.Compatible.Profile.Value,
+			Endpoint: expected.Endpoint, Origin: expected.Origin,
 			Model: expected.Model, ProviderID: expected.ProviderID, KeyEnv: expected.KeyEnv,
 			MaxResponseBytes: expected.MaxResponseBytes,
 		}

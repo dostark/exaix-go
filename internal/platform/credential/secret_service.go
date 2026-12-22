@@ -2,6 +2,7 @@ package credential
 
 import (
 	"context"
+	"slices"
 	"time"
 )
 
@@ -17,12 +18,13 @@ const (
 type profileResolver struct {
 	localOnly   Source
 	remoteChain Source
+	extraNames  []string
 }
 
 // ValidKeychainCredentialName reports whether name is eligible for OS keychain lookup.
 func ValidKeychainCredentialName(name string) bool {
 	switch name {
-	case EnvDeepSeekAPIKey, EnvOpenAIAPIKey:
+	case EnvDeepSeekAPIKey, EnvOpenAIAPIKey, EnvOpenRouterAPIKey:
 		return true
 	default:
 		return false
@@ -30,10 +32,12 @@ func ValidKeychainCredentialName(name string) bool {
 }
 
 // NewProfileResolver keeps local-test environment-only while falling through to remoteFallback for remote profiles.
-func NewProfileResolver(env, remoteFallback Source) Source {
+func NewProfileResolver(env, remoteFallback Source, extraKeyNames ...string) Source {
+	extraNames := validExtraCredentialNames(extraKeyNames)
 	return profileResolver{
 		localOnly:   NewResolver(env),
-		remoteChain: NewResolver(env, remoteFallback),
+		remoteChain: NewResolverWithExtraNames(extraNames, env, remoteFallback),
+		extraNames:  extraNames,
 	}
 }
 
@@ -44,7 +48,7 @@ func (r profileResolver) Lookup(ctx context.Context, name string) (LookupResult,
 	if name == EnvCompatTestAPIKey {
 		return r.localOnly.Lookup(ctx, name)
 	}
-	if ValidKeychainCredentialName(name) {
+	if ValidKeychainCredentialName(name) || slices.Contains(r.extraNames, name) {
 		return r.remoteChain.Lookup(ctx, name)
 	}
 	return LookupResult{Source: SourceNone}, ErrUnavailable

@@ -17,12 +17,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/platform/credential"
+	"github.com/dostark/exaix-go/internal/platform/egress"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
@@ -434,5 +436,228 @@ func assertCredentialRecords(t *testing.T, records []credentialRecord, want []st
 	if len(records) != 1 || records[0].Level != wantRecord.Level || records[0].Msg != wantRecord.Msg ||
 		!slices.Equal(records[0].Variables, wantRecord.Variables) {
 		t.Fatalf("records = %+v, want [%+v]", records, wantRecord)
+	}
+}
+
+func TestWarnEnvironmentCredentialsIncludesConfiguredOpenRouterKeyEnv(t *testing.T) {
+	const envValue = "synthetic-openrouter-env-value"
+	cases := map[string]struct {
+		deepseek, openai, openrouter, configured string
+		want                                     []string
+	}{
+		"configured only": {
+			openrouter: envValue, configured: "MY_OPENROUTER_KEY",
+			want: []string{"MY_OPENROUTER_KEY"},
+		},
+		"default openrouter": {
+			openrouter: envValue, configured: credential.EnvOpenRouterAPIKey,
+			want: []string{credential.EnvOpenRouterAPIKey},
+		},
+		"deepseek openai and configured": {
+			deepseek: envValue, openai: envValue, openrouter: envValue, configured: "MY_OPENROUTER_KEY",
+			want: []string{credential.EnvDeepSeekAPIKey, credential.EnvOpenAIAPIKey, "MY_OPENROUTER_KEY"},
+		},
+		"absent": {configured: "MY_OPENROUTER_KEY"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(credential.EnvDeepSeekAPIKey, tc.deepseek)
+			t.Setenv(credential.EnvOpenAIAPIKey, tc.openai)
+			t.Setenv(tc.configured, tc.openrouter)
+			boot := platform.SnapshotBootEnvironment(
+				credential.EnvDeepSeekAPIKey, credential.EnvOpenAIAPIKey, tc.configured,
+			)
+			var logs bytes.Buffer
+			warnEnvironmentCredentials(boot, slog.New(slog.NewJSONHandler(&logs, nil)), tc.configured)
+			if strings.Contains(logs.String(), envValue) {
+				t.Fatalf("warning names the credential value: %s", logs.String())
+			}
+			assertCredentialRecords(t, decodeCredentialRecords(t, logs.String()), tc.want)
+		})
+	}
+}
+
+func openTestProvider(
+	t *testing.T, rawConfig string, senderOpts egress.SenderOptions,
+) (daemonProvider, *bytes.Buffer) {
+	t.Helper()
+	decoded, err := schemas.DecodeConfig([]byte(rawConfig), schemas.DefaultLimits())
+	if err != nil {
+		t.Fatalf("DecodeConfig: %v", err)
+	}
+	journal := newBudgetJournal(t)
+	logs := &bytes.Buffer{}
+	startup := l1.StartupConfig{Config: decoded, Generation: "provider-test-gen"}
+	provider, err := openDaemonProviderWithEgress(
+		startup, journal.dir, 0, journal.store,
+		slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})), journal.clock,
+		senderOpts,
+	)
+	if err != nil {
+		t.Fatalf("openDaemonProviderWithEgress: %v", err)
+	}
+	return provider, logs
+}
+
+func completeTestProviderCall(t *testing.T, provider daemonProvider) error {
+	t.Helper()
+	traceID, err := newUUIDv4()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = provider.broker.Complete(t.Context(), daemon.AdmittedCompletion{
+		AttemptID: "attempt-provider-test", TraceID: traceID, Mode: attempt.WorkerModeSandboxed,
+		Prompt: "summarize fixture",
+	})
+	return err
+}
+
+func TestBootSnapshotIncludesConfiguredOpenRouterKeyEnv(t *testing.T) {
+	const apiKeyEnv = "MY_OPENROUTER_KEY"
+	config := openRouterConfigFromSpec(openRouterConfigSpec{
+		APIKeyEnv: apiKeyEnv, AllowNet: true, Registered: true,
+	})
+	t.Run("captures configured variable", func(t *testing.T) {
+		unsetSelectionEnv(t)
+		t.Setenv(apiKeyEnv, pricingTestSecret)
+		ps := startPinnedPricingTLS(t, "openrouter.ai", pricingCompletionJSON("openai/gpt-4o-mini", 10, 5, 0))
+		provider, logs := openTestProvider(t, config, ps.senderOpts)
+		t.Setenv(apiKeyEnv, "changed-after-daemon-boot")
+		if err := completeTestProviderCall(t, provider); err != nil {
+			t.Fatalf("Complete with snapshotted key = %v", err)
+		}
+		if ps.hits.Load() != 1 || strings.Contains(logs.String(), pricingTestSecret) {
+			t.Fatalf("hits=%d secret in logs=%t", ps.hits.Load(), strings.Contains(logs.String(), pricingTestSecret))
+		}
+	})
+	t.Run("unrelated variable is not captured", func(t *testing.T) {
+		unsetSelectionEnv(t)
+		t.Setenv(apiKeyEnv, "")
+		t.Setenv(credential.EnvOpenRouterAPIKey, pricingTestSecret)
+		t.Setenv(credential.EnvDBusSessionBusAddress, "")
+		ps := startPinnedPricingTLS(t, "openrouter.ai", pricingCompletionJSON("openai/gpt-4o-mini", 10, 5, 0))
+		provider, logs := openTestProvider(t, config, ps.senderOpts)
+		err := completeTestProviderCall(t, provider)
+		if budgetReason(err) != leaf.ProviderCredentialUnavailable {
+			t.Fatalf("unrelated key error = %v, want credential_unavailable", err)
+		}
+		if ps.hits.Load() != 0 || strings.Contains(logs.String(), pricingTestSecret) {
+			t.Fatalf("hits=%d secret in logs=%t", ps.hits.Load(), strings.Contains(logs.String(), pricingTestSecret))
+		}
+	})
+	t.Run("key set after boot is not captured", func(t *testing.T) {
+		unsetSelectionEnv(t)
+		t.Setenv(apiKeyEnv, "")
+		t.Setenv(credential.EnvDBusSessionBusAddress, "")
+		ps := startPinnedPricingTLS(t, "openrouter.ai", pricingCompletionJSON("openai/gpt-4o-mini", 10, 5, 0))
+		provider, logs := openTestProvider(t, config, ps.senderOpts)
+		t.Setenv(apiKeyEnv, pricingTestSecret)
+		err := completeTestProviderCall(t, provider)
+		if budgetReason(err) != leaf.ProviderCredentialUnavailable {
+			t.Fatalf("post-boot key error = %v, want credential_unavailable", err)
+		}
+		if ps.hits.Load() != 0 || strings.Contains(logs.String(), pricingTestSecret) {
+			t.Fatalf("hits=%d secret in logs=%t", ps.hits.Load(), strings.Contains(logs.String(), pricingTestSecret))
+		}
+	})
+}
+
+//nolint:gocognit,gocyclo // The boot test checks config, plan, selection, send and planning wiring.
+func TestBootNamedModelSelectionWithoutAI(t *testing.T) {
+	unsetSelectionEnv(t)
+	t.Setenv(credential.EnvDeepSeekAPIKey, pricingTestSecret)
+	t.Setenv(credential.EnvDBusSessionBusAddress, "")
+	raw := `[system]
+root = "."
+allow_net = ["api.deepseek.com"]
+
+[agents]
+default_model = "balanced"
+
+[models.deepseek]
+provider = "openai-chat"
+
+[models.deepseek.compatible]
+profile = "deepseek"
+
+[models.openrouter]
+provider = "openrouter"
+model = "openai/gpt-4o-mini"
+
+[provider_strategy]
+fallback_enabled = true
+
+[provider_strategy.fallback_chains]
+balanced = ["deepseek", "openrouter"]
+
+[[security.egress.destinations]]
+id = "deepseek"
+origin = "https://api.deepseek.com"
+purposes = ["generation"]
+max_classification = "internal"
+`
+	decoded, err := schemas.DecodeConfig([]byte(raw), schemas.DefaultLimits())
+	if err != nil {
+		t.Fatalf("DecodeConfig: %v", err)
+	}
+	env := l0.NewSelectionEnv(noEnvironment)
+	plan, err := l0.ResolveProviderRoutePlan(decoded, env)
+	if err != nil {
+		t.Fatalf("ResolveProviderRoutePlan: %v", err)
+	}
+	wantChain := []l0.RouteID{
+		{Provider: leaf.ProviderOpenAIChat, Model: "deepseek-flash"},
+		{Provider: leaf.ProviderOpenRouter, Model: "openai/gpt-4o-mini"},
+	}
+	if !slices.Equal(plan.Chain, wantChain) || !plan.ActiveChain || plan.Name != "balanced" {
+		t.Fatalf("route plan = %+v, want chain %+v", plan, wantChain)
+	}
+	openRouterTarget := plan.Targets[wantChain[1]]
+	if openRouterTarget.OpenRouter.APIKeyEnv != "OPENROUTER_API_KEY" ||
+		openRouterTarget.OpenRouter.SiteName != "Exaix" {
+		t.Fatalf("openrouter chain target = %+v", openRouterTarget)
+	}
+	selection := l0.PrimarySelection(plan, decoded.AI, env)
+	if selection.Provider != leaf.ProviderOpenAIChat || selection.Model != "deepseek-flash" ||
+		selection.ID != "openai-chat-deepseek-flash" || selection.RouteID != wantChain[0] ||
+		selection.FellBack {
+		t.Fatalf("primary selection = %+v", selection)
+	}
+	ps := startDeepSeekPricingTLS(t, pricingCompletionJSON("deepseek-flash", 10, 5, 0))
+	provider, logs := openTestProvider(t, raw, ps.senderOpts)
+	if provider.selection != selection {
+		t.Fatalf("provider selection = %+v, want %+v", provider.selection, selection)
+	}
+	if !slices.EqualFunc(provider.routePlan.Chain, plan.Chain, func(a, b l0.RouteID) bool { return a == b }) ||
+		provider.routePlan.Name != plan.Name || !provider.routePlan.ActiveChain {
+		t.Fatalf("provider route plan = %+v, want %+v", provider.routePlan, plan)
+	}
+	if !provider.remoteEgress(decoded) {
+		t.Fatal("remoteEgress = false for the named-model route")
+	}
+	traceID, err := newUUIDv4()
+	if err != nil {
+		t.Fatal(err)
+	}
+	completion, err := provider.broker.Complete(t.Context(), daemon.AdmittedCompletion{
+		AttemptID: "attempt-named-chain", TraceID: traceID, Mode: attempt.WorkerModeSandboxed,
+		Prompt: "plan the named model", Task: daemon.AttemptTaskPlan,
+		Classification: leaf.DataClassificationInternal,
+	})
+	if err != nil || completion.Content != "priced ok" || ps.hits.Load() != 1 {
+		t.Fatalf("named model completion = %+v, %v, hits=%d", completion, err, ps.hits.Load())
+	}
+	if ps.lastReqModel.Load() != "deepseek-flash" {
+		t.Fatalf("primary request model = %v, want deepseek-flash", ps.lastReqModel.Load())
+	}
+	if strings.Contains(logs.String(), pricingTestSecret) {
+		t.Fatal("credential value appeared in daemon provider logs")
+	}
+	startup := l1.StartupConfig{Config: decoded, Generation: "planning-gen"}
+	planning := planningConfig(startup, provider.selection, nil, noEnvironment)
+	if planning.ProviderSelection != provider.selection ||
+		planning.RouteReplay != l0.ReplayNativeConversation ||
+		planning.RouteReplay != l0.RouteReplay(provider.selection) {
+		t.Fatalf("planning config selection/replay = %+v / %q", planning.ProviderSelection, planning.RouteReplay)
 	}
 }

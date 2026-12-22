@@ -13,7 +13,7 @@ type unavailableKeychainSource struct{}
 var _ KeychainSource = unavailableKeychainSource{}
 
 // NewKeychainSource returns an unavailable keychain source on non-Linux targets.
-func NewKeychainSource(_ platform.BootEnvironment, _ uint32) KeychainSource {
+func NewKeychainSource(_ platform.BootEnvironment, _ uint32, _ ...string) KeychainSource {
 	return unavailableKeychainSource{}
 }
 

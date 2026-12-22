@@ -795,3 +795,588 @@ func TestAdmittedCompletionOptionsOverrideRoute(t *testing.T) {
 		}
 	})
 }
+
+func openRouterTestConfig(t *testing.T, routing, systemExtra string) schemas.Config {
+	t.Helper()
+	raw := "[system]\nroot = \".\"\n" + systemExtra +
+		"[ai]\nprovider = \"openrouter\"\n[ai_openrouter]\napi_key_env = \"OPENROUTER_API_KEY\"\n" +
+		routing +
+		"[[security.egress.destinations]]\nid = \"openrouter\"\norigin = \"https://openrouter.ai\"\n" +
+		"purposes = [\"generation\"]\nmax_classification = \"restricted\"\n"
+	cfg, err := schemas.DecodeConfig([]byte(raw), schemas.DefaultLimits())
+	if err != nil {
+		t.Fatalf("DecodeConfig: %v", err)
+	}
+	return cfg
+}
+
+func openRouterTestBrokerConfig(
+	t *testing.T, cfg schemas.Config, journal *providerTestJournal, sender *fakeProviderSender, logs *logBuffer,
+) daemon.ProviderConfig {
+	t.Helper()
+	base := validProviderConfig(journal, sender, logs)
+	base.Config = cfg
+	base.Usage = journal
+	env := l0.NewSelectionEnv(func(string) (string, bool) { return "", false })
+	plan, err := l0.ResolveProviderRoutePlan(cfg, env)
+	if err != nil {
+		t.Fatalf("ResolveProviderRoutePlan: %v", err)
+	}
+	base.RoutePlan = plan
+	base.Selection = l0.PrimarySelection(plan, cfg.AI, env)
+	return base
+}
+
+func assertDeniedPayloadReason(t *testing.T, journal *providerTestJournal, want leaf.ProviderReason) {
+	t.Helper()
+	row := journal.recordFor(t, daemon.EventEgressDenied)
+	var payload struct {
+		Reason         leaf.ProviderReason     `json:"reason"`
+		Classification leaf.DataClassification `json:"classification"`
+		Ordinal        int                     `json:"ordinal"`
+	}
+	if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Reason != want || payload.Ordinal != 0 {
+		t.Fatalf("denied payload = %+v, want reason %s and no permit ordinal", payload, want)
+	}
+}
+
+//nolint:gocognit // The test checks direct privacy refusals and confidential admission in one matrix.
+func TestOpenRouterPrivacyRefusalSendsNothing(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		routing string
+		system  string
+		class   leaf.DataClassification
+		want    leaf.ProviderReason
+	}{
+		"restricted missing pin": {
+			class: leaf.DataClassificationRestricted, want: leaf.ProviderFallbackPrivacyUnenforceable,
+		},
+		"restricted conflicting pin": {
+			routing: "[ai_openrouter.routing.provider]\nonly = [\"openrouter\"]\nallow_fallbacks = true\n",
+			class:   leaf.DataClassificationRestricted, want: leaf.ProviderFallbackPrivacyUnenforceable,
+		},
+		"confidential refused before route resolution": {
+			system: "allow_net = [\"openrouter.ai\"]\n[ai]\nprovider = \"openrouter\"\n",
+			class:  leaf.DataClassificationConfidential, want: leaf.ProviderScopeDenied,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var cfg schemas.Config
+			if name == "confidential refused before route resolution" {
+				raw := "[system]\nroot = \".\"\nallow_net = [\"openrouter.ai\"]\n" +
+					"[ai]\nprovider = \"openrouter\"\nbase_url = \"https://openrouter.ai.evil\"\n" +
+					"[[security.egress.destinations]]\nid = \"openrouter\"\norigin = \"https://openrouter.ai\"\n" +
+					"purposes = [\"generation\"]\nmax_classification = \"restricted\"\n"
+				decoded, err := schemas.DecodeConfig([]byte(raw), schemas.DefaultLimits())
+				if err != nil {
+					t.Fatal(err)
+				}
+				cfg = decoded
+			} else {
+				cfg = openRouterTestConfig(t, tc.routing, tc.system)
+			}
+			journal, logs := &providerTestJournal{}, &logBuffer{}
+			sender := &fakeProviderSender{}
+			providerBroker, brokerErr := daemon.NewProviderBroker(
+				openRouterTestBrokerConfig(t, cfg, journal, sender, logs),
+			)
+			if brokerErr != nil {
+				t.Fatal(brokerErr)
+			}
+			call := sampleAdmittedCall()
+			call.Classification = tc.class
+			_, completeErr := providerBroker.Complete(t.Context(), call)
+			assertProviderReason(t, completeErr, tc.want)
+			if sender.count() != 0 {
+				t.Fatalf("refused request reached sender %d times", sender.count())
+			}
+			if permits := journal.ledgerRows(t, daemon.EventEgressAllowed); len(permits) != 0 {
+				t.Fatalf("refused request wrote permits: %+v", permits)
+			}
+			assertDeniedPayloadReason(t, journal, tc.want)
+		})
+	}
+}
+
+func openRouterContractRoute(model string) l0.CompatibleRoute {
+	return l0.CompatibleRoute{
+		Kind: l0.RouteKindOpenRouter, Profile: schemas.CompatibleProfileOpenRouter,
+		ProviderID: "openrouter-" + model, Model: model,
+		Endpoint: l0.OpenRouterOrigin + l0.OpenRouterChatPath, Origin: l0.OpenRouterOrigin,
+		KeyEnv: "OPENROUTER_API_KEY", MaxResponseBytes: l0.OpenRouterDefaultResponseBytes,
+		MaxCompletionTokens: 77, Temperature: schemas.Set(0.3),
+		OpenRouterSiteName: "Exaix", OpenRouterSiteURL: "https://exaix.dev",
+	}
+}
+
+func openRouterContractPlan(
+	model string, routing *schemas.OpenRouterRoutingConfig,
+) (l0.RouteID, l0.ProviderRoutePlan, l0.CompatibleRoute) {
+	routeID := l0.RouteID{Provider: leaf.ProviderOpenRouter, Model: model}
+	route := openRouterContractRoute(model)
+	openRouterCfg := schemas.AIOpenRouterConfig{
+		APIKeyEnv: "OPENROUTER_API_KEY", SiteName: "Exaix", SiteURL: "https://exaix.dev",
+		CacheControl: true, Routing: routing,
+	}
+	plan := l0.ProviderRoutePlan{
+		Chain: []l0.RouteID{routeID},
+		Targets: map[l0.RouteID]l0.RouteTarget{routeID: {
+			Provider: leaf.ProviderOpenRouter, Model: model, OpenRouter: openRouterCfg,
+		}},
+	}
+	return routeID, plan, route
+}
+
+func decodeOpenRouterRequestBody(t *testing.T, body []byte) map[string]any {
+	t.Helper()
+	var decoded map[string]any
+	if err := json.Unmarshal(body, &decoded); err != nil {
+		t.Fatalf("decode request body %s: %v", body, err)
+	}
+	return decoded
+}
+
+func contractTestMap(t *testing.T, parent map[string]any, key string) map[string]any {
+	t.Helper()
+	value, ok := parent[key].(map[string]any)
+	if !ok {
+		t.Fatalf("%s = %#v, want object", key, parent[key])
+	}
+	return value
+}
+
+func contractTestSlice(t *testing.T, parent map[string]any, key string) []any {
+	t.Helper()
+	value, ok := parent[key].([]any)
+	if !ok {
+		t.Fatalf("%s = %#v, want array", key, parent[key])
+	}
+	return value
+}
+
+func contractTestBool(t *testing.T, parent map[string]any, key string, want bool) {
+	t.Helper()
+	value, ok := parent[key].(bool)
+	if !ok || value != want {
+		t.Fatalf("%s = %#v, want %t", key, parent[key], want)
+	}
+}
+
+func assertContractForcedProvider(t *testing.T, provider map[string]any) {
+	t.Helper()
+	contractTestBool(t, provider, "zdr", true)
+	if provider["data_collection"] != "deny" {
+		t.Fatalf("data_collection = %#v, want deny", provider["data_collection"])
+	}
+	contractTestBool(t, provider, "allow_fallbacks", false)
+}
+
+//nolint:gocognit,gocyclo // The contract test covers every builder input and refusal path in one flow.
+func TestBuildRouteRequestContract(t *testing.T) {
+	t.Parallel()
+	routeID, plan, route := openRouterContractPlan(
+		"upstage/solar-mini4",
+		&schemas.OpenRouterRoutingConfig{Provider: &schemas.OpenRouterProviderRouting{Only: []string{"target-a"}}},
+	)
+	cfg := openRouterTestConfig(t,
+		"[ai_openrouter.routing.provider]\nonly = [\"cfg-a\"]\n", "")
+	req := l0.RouteRequest{
+		TraceID: "trace-contract", Classification: leaf.DataClassificationRestricted,
+		Prompt: "hello openrouter",
+	}
+	got, err := daemon.BuildRouteRequest(cfg, plan, routeID, route, req, false)
+	if err != nil {
+		t.Fatalf("BuildRouteRequest: %v", err)
+	}
+	body := decodeOpenRouterRequestBody(t, got.Body)
+	if body["model"] != route.Model || body["max_tokens"] != float64(77) ||
+		body["temperature"] != 0.3 {
+		t.Fatalf("body model/tokens/temperature = %v %v %v", body["model"], body["max_tokens"], body["temperature"])
+	}
+	provider := contractTestMap(t, body, "provider")
+	assertContractForcedProvider(t, provider)
+	only := contractTestSlice(t, provider, "only")
+	if len(only) != 1 || only[0] != "target-a" {
+		t.Fatalf("route plan target config was not used: %#v", provider)
+	}
+	if _, hasOrder := provider["order"]; hasOrder {
+		t.Fatalf("direct plan has unexpected order pin: %#v", provider)
+	}
+
+	t.Run("zero plan falls back to config and overrides", func(t *testing.T) {
+		t.Parallel()
+		zeroID := l0.RouteID{}
+		overrideMax := int64(123)
+		overrideTemp := 0.7
+		overrideReq := l0.RouteRequest{
+			TraceID: "trace-contract", Classification: leaf.DataClassificationRestricted,
+			Prompt: "hello openrouter", MaxTokens: &overrideMax, Temperature: &overrideTemp,
+		}
+		bodyBytes, err := daemon.BuildRouteRequest(cfg, l0.ProviderRoutePlan{}, zeroID, route, overrideReq, false)
+		if err != nil {
+			t.Fatalf("zero plan BuildRouteRequest: %v", err)
+		}
+		decoded := decodeOpenRouterRequestBody(t, bodyBytes.Body)
+		if decoded["max_tokens"] != float64(123) || decoded["temperature"] != 0.7 {
+			t.Fatalf("override values = %v %v", decoded["max_tokens"], decoded["temperature"])
+		}
+		cfgProvider := contractTestMap(t, decoded, "provider")
+		cfgOnly := contractTestSlice(t, cfgProvider, "only")
+		if len(cfgOnly) != 1 || cfgOnly[0] != "cfg-a" {
+			t.Fatalf("cfg fallback routing = %#v", cfgProvider)
+		}
+	})
+
+	t.Run("round shaping fields", func(t *testing.T) {
+		t.Parallel()
+		schema := json.RawMessage(`{"type":"object","properties":{"ok":{"type":"boolean"}},` +
+			`"required":["ok"],"additionalProperties":false}`)
+		roundReq := l0.RouteRequest{
+			TraceID: "trace-contract", Classification: leaf.DataClassificationRestricted,
+			Prompt: "hello openrouter",
+			Round: &l0.ProviderRoundRequest{
+				Prompt: "hello openrouter", ToolChoice: "auto", ForcedToolName: "read_file",
+				DisableParallel: true, Effort: "high", JSONSchema: schema,
+				Tools: []l0.Tool{{
+					Name: "read_file", Description: "read a file",
+					Parameters: l0.ToolSchema{Type: "object", Properties: map[string]l0.ToolParameterSchema{
+						"path": {Type: "string"},
+					}, Required: []string{"path"}},
+				}},
+			},
+		}
+		bodyBytes, err := daemon.BuildRouteRequest(cfg, plan, routeID, route, roundReq, false)
+		if err != nil {
+			t.Fatalf("round BuildRouteRequest: %v", err)
+		}
+		decoded := decodeOpenRouterRequestBody(t, bodyBytes.Body)
+		tools := contractTestSlice(t, decoded, "tools")
+		if len(tools) != 1 {
+			t.Fatalf("tools = %#v", tools)
+		}
+		choice := contractTestMap(t, decoded, "tool_choice")
+		if choice["type"] != "function" {
+			t.Fatalf("tool_choice = %#v", choice)
+		}
+		function := contractTestMap(t, choice, "function")
+		if function["name"] != "read_file" {
+			t.Fatalf("forced tool choice = %#v", choice)
+		}
+		contractTestBool(t, decoded, "parallel_tool_calls", false)
+		_ = contractTestMap(t, decoded, "response_format")
+		reasoning := contractTestMap(t, decoded, "reasoning")
+		if reasoning["effort"] != "high" {
+			t.Fatalf("reasoning = %#v", reasoning)
+		}
+	})
+
+	t.Run("round replay and thinking fields", func(t *testing.T) {
+		t.Parallel()
+		nativeReq := l0.RouteRequest{
+			TraceID: "trace-contract", Classification: leaf.DataClassificationRestricted,
+			Prompt: "hello openrouter",
+			Round: &l0.ProviderRoundRequest{
+				Prompt: "hello openrouter",
+				NativeConversation: &l0.NativeConversation{
+					InitialPrompt: "hello openrouter", RoundInstruction: "continue",
+				},
+			},
+		}
+		bodyBytes, err := daemon.BuildRouteRequest(cfg, plan, routeID, route, nativeReq, false)
+		if err != nil {
+			t.Fatalf("native BuildRouteRequest: %v", err)
+		}
+		decoded := decodeOpenRouterRequestBody(t, bodyBytes.Body)
+		messages := contractTestSlice(t, decoded, "messages")
+		if len(messages) != 2 {
+			t.Fatalf("native messages = %#v", messages)
+		}
+		priorContent := "done"
+		priorReq := l0.RouteRequest{
+			TraceID: "trace-contract", Classification: leaf.DataClassificationRestricted,
+			Prompt: "hello openrouter",
+			Round: &l0.ProviderRoundRequest{
+				Prompt: "hello openrouter",
+				PriorRound: &l0.ProviderToolRound{Assistant: l0.ProviderAssistantReplay{
+					Provider: string(leaf.ProviderOpenRouter), AssistantContent: &priorContent,
+				}},
+			},
+		}
+		bodyBytes, err = daemon.BuildRouteRequest(cfg, plan, routeID, route, priorReq, false)
+		if err != nil {
+			t.Fatalf("prior BuildRouteRequest: %v", err)
+		}
+		decoded = decodeOpenRouterRequestBody(t, bodyBytes.Body)
+		messages = contractTestSlice(t, decoded, "messages")
+		if len(messages) != 2 {
+			t.Fatalf("prior messages = %#v", messages)
+		}
+		assistant, ok := messages[1].(map[string]any)
+		if !ok || assistant["role"] != "assistant" || assistant["content"] != "done" {
+			t.Fatalf("prior assistant = %#v", messages[1])
+		}
+
+		thinking := false
+		thinkingReq := l0.RouteRequest{
+			TraceID: "trace-contract", Classification: leaf.DataClassificationRestricted,
+			Prompt: "hello openrouter",
+			Round:  &l0.ProviderRoundRequest{Prompt: "hello openrouter", Thinking: &thinking},
+		}
+		bodyBytes, err = daemon.BuildRouteRequest(cfg, plan, routeID, route, thinkingReq, false)
+		if err != nil {
+			t.Fatalf("thinking BuildRouteRequest: %v", err)
+		}
+		decoded = decodeOpenRouterRequestBody(t, bodyBytes.Body)
+		reasoning := contractTestMap(t, decoded, "reasoning")
+		contractTestBool(t, reasoning, "enabled", false)
+
+		budgetModel := "qwen/qwen3.7-flash"
+		budgetID, budgetPlan, budgetRoute := openRouterContractPlan(
+			budgetModel,
+			&schemas.OpenRouterRoutingConfig{Provider: &schemas.OpenRouterProviderRouting{Only: []string{"target-a"}}},
+		)
+		budget := int64(321)
+		budgetReq := l0.RouteRequest{
+			TraceID: "trace-contract", Classification: leaf.DataClassificationRestricted,
+			Prompt: "hello openrouter",
+			Round:  &l0.ProviderRoundRequest{Prompt: "hello openrouter", ThinkingBudget: &budget},
+		}
+		bodyBytes, err = daemon.BuildRouteRequest(cfg, budgetPlan, budgetID, budgetRoute, budgetReq, false)
+		if err != nil {
+			t.Fatalf("budget BuildRouteRequest: %v", err)
+		}
+		decoded = decodeOpenRouterRequestBody(t, bodyBytes.Body)
+		reasoning = contractTestMap(t, decoded, "reasoning")
+		if reasoning["max_tokens"] != float64(321) {
+			t.Fatalf("budget reasoning = %#v", reasoning)
+		}
+	})
+
+	t.Run("managed and direct privacy pins", func(t *testing.T) {
+		t.Parallel()
+		managedRouting := &schemas.OpenRouterRoutingConfig{Provider: &schemas.OpenRouterProviderRouting{
+			Only: []string{"provider-a"}, Order: []string{"provider-a"},
+		}}
+		managedID, managedPlan, managedRoute := openRouterContractPlan("upstage/solar-mini4", managedRouting)
+		managedReq := l0.RouteRequest{
+			TraceID: "trace-contract", Classification: leaf.DataClassificationRestricted,
+			Prompt: "hello openrouter",
+		}
+		bodyBytes, err := daemon.BuildRouteRequest(cfg, managedPlan, managedID, managedRoute, managedReq, true)
+		if err != nil {
+			t.Fatalf("managed BuildRouteRequest: %v", err)
+		}
+		decoded := decodeOpenRouterRequestBody(t, bodyBytes.Body)
+		provider := contractTestMap(t, decoded, "provider")
+		only := contractTestSlice(t, provider, "only")
+		order := contractTestSlice(t, provider, "order")
+		if len(only) != 1 || only[0] != "provider-a" || len(order) != 1 || order[0] != "provider-a" {
+			t.Fatalf("managed pins = %#v", provider)
+		}
+		_, err = daemon.BuildRouteRequest(cfg, managedPlan, managedID, managedRoute, managedReq, false)
+		if !errors.Is(err, l0.ErrOpenRouterPrivacyUnenforceable) {
+			t.Fatalf("managed pins on direct call = %v, want privacy refusal", err)
+		}
+		_, err = daemon.BuildRouteRequest(cfg, plan, routeID, route, managedReq, true)
+		if !errors.Is(err, l0.ErrOpenRouterPrivacyUnenforceable) {
+			t.Fatalf("direct pin on managed hop = %v, want privacy refusal", err)
+		}
+	})
+
+	t.Run("empty classification defaults internal", func(t *testing.T) {
+		t.Parallel()
+		plainID, plainPlan, plainRoute := openRouterContractPlan("upstage/solar-mini4", nil)
+		plainReq := l0.RouteRequest{TraceID: "trace-contract", Prompt: "hello openrouter"}
+		bodyBytes, err := daemon.BuildRouteRequest(cfg, plainPlan, plainID, plainRoute, plainReq, false)
+		if err != nil {
+			t.Fatalf("internal default BuildRouteRequest: %v", err)
+		}
+		decoded := decodeOpenRouterRequestBody(t, bodyBytes.Body)
+		if decoded["model"] != plainRoute.Model {
+			t.Fatalf("internal default model = %v", decoded["model"])
+		}
+		if providerValue, ok := decoded["provider"].(map[string]any); ok {
+			if _, hasZDR := providerValue["zdr"]; hasZDR {
+				t.Fatalf("internal default forced zdr: %#v", providerValue)
+			}
+		}
+	})
+
+	t.Run("refusals return unchanged", func(t *testing.T) {
+		t.Parallel()
+		toolID, toolPlan, toolRoute := openRouterContractPlan("nvidia/switchyard", nil)
+		_, err := daemon.BuildRouteRequest(cfg, toolPlan, toolID, toolRoute, l0.RouteRequest{
+			TraceID: "trace-contract", Classification: leaf.DataClassificationRestricted,
+			Prompt: "hello openrouter",
+			Round: &l0.ProviderRoundRequest{Tools: []l0.Tool{{
+				Name: "read_file", Parameters: l0.ToolSchema{Type: "object"},
+			}}},
+		}, false)
+		if !errors.Is(err, l0.ErrOpenRouterToolsUnsupported) {
+			t.Fatalf("tool refusal = %v, want ErrOpenRouterToolsUnsupported", err)
+		}
+		body, err := daemon.BuildRouteRequest(cfg, plan, routeID, route, l0.RouteRequest{
+			TraceID: "trace-contract", Classification: leaf.DataClassificationRestricted,
+			Prompt: "hello openrouter",
+		}, false)
+		if err != nil || len(body.Body) == 0 {
+			t.Fatalf("valid direct request = (%d bytes, %v)", len(body.Body), err)
+		}
+		badCfg := schemas.Config{ProviderOptions: map[string]schemas.Value{
+			"openrouter": {Kind: schemas.KindString, Text: "bad"},
+		}}
+		_, err = daemon.BuildRouteRequest(badCfg, l0.ProviderRoutePlan{}, l0.RouteID{}, route, l0.RouteRequest{
+			TraceID: "trace-contract", Prompt: "hello openrouter",
+		}, false)
+		if err == nil || errors.Is(err, l0.ErrOpenRouterPrivacyUnenforceable) {
+			t.Fatalf("decode error = %v, want unchanged config decode error", err)
+		}
+	})
+}
+
+func openRouterAuthorizeConfig(t *testing.T, profile, host string) string {
+	t.Helper()
+	if profile == "local-test" {
+		return "[system]\nroot = \".\"\nallow_net = [\"127.0.0.1:43210\"]\n[ai]\nprovider = \"openai-chat\"\n" +
+			"[ai.compatible]\nprofile = \"local-test\"\nendpoint = \"http://127.0.0.1:43210/v1/chat/completions\"\n" +
+			"allow_insecure_loopback = true\n" +
+			"[[security.egress.destinations]]\nid = \"fixture\"\norigin = \"http://127.0.0.1:43210\"\n" +
+			"purposes = [\"generation\"]\nmax_classification = \"internal\"\n"
+	}
+	if profile == "openrouter" {
+		return "[system]\nroot = \".\"\nallow_net = [\"openrouter.ai\"]\n[ai]\nprovider = \"openrouter\"\n" +
+			"[ai_openrouter]\napi_key_env = \"OPENROUTER_API_KEY\"\n" +
+			"[[security.egress.destinations]]\nid = \"openrouter\"\norigin = \"https://openrouter.ai\"\n" +
+			"purposes = [\"generation\"]\nmax_classification = \"internal\"\n"
+	}
+	return "[system]\nroot = \".\"\nallow_net = [\"" + host + "\"]\n[ai]\nprovider = \"openai-chat\"\n" +
+		"[ai.compatible]\nprofile = \"" + profile + "\"\n" +
+		"[[security.egress.destinations]]\nid = \"" + profile + "\"\norigin = \"https://" + host + "\"\n" +
+		"purposes = [\"generation\"]\nmax_classification = \"internal\"\n"
+}
+
+//nolint:gocognit,gocyclo // The test covers every decoded route profile, broker identity and concurrent permits.
+func TestOpenRouterAuthorizesWithSelection(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		profile        string
+		host           string
+		keyEnv         string
+		wantProviderID string
+		paid           bool
+	}{
+		"local-test": {
+			profile: "local-test", keyEnv: "EXA_COMPAT_TEST_API_KEY",
+			wantProviderID: "openai-chat-compat-fixture-v1",
+		},
+		"deepseek": {
+			profile: "deepseek", host: "api.deepseek.com", keyEnv: "DEEPSEEK_API_KEY",
+			wantProviderID: "openai-chat-deepseek-flash", paid: true,
+		},
+		"openai-chat": {
+			profile: "openai", host: "api.openai.com", keyEnv: "OPENAI_API_KEY",
+			wantProviderID: "openai-chat-gpt-6-luna", paid: true,
+		},
+		"openrouter": {
+			profile: "openrouter", host: "openrouter.ai", keyEnv: "OPENROUTER_API_KEY",
+			wantProviderID: "openrouter-openai/gpt-4o-mini", paid: true,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			raw := openRouterAuthorizeConfig(t, tc.profile, tc.host)
+			cfg, err := schemas.DecodeConfig([]byte(raw), schemas.DefaultLimits())
+			if err != nil {
+				t.Fatal(err)
+			}
+			journal := &providerTestJournal{}
+			sender := &fakeProviderSender{onSend: func(
+				context.Context, broker.EgressPermit,
+			) (daemon.ProviderHTTPResult, error) {
+				return daemon.ProviderHTTPResult{}, &daemon.ProviderSendError{
+					Reason: leaf.ProviderCredentialMissing, Stage: daemon.ProviderSendStagePolicy,
+				}
+			}}
+			base := openRouterTestBrokerConfig(t, cfg, journal, sender, &logBuffer{})
+			provider, err := daemon.NewProviderBroker(base)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = provider.Complete(t.Context(), sampleAdmittedCall())
+			assertProviderReason(t, err, leaf.ProviderCredentialMissing)
+			if sender.count() != 1 {
+				t.Fatalf("sender calls = %d, want 1", sender.count())
+			}
+			permit := sender.permits[0]
+			if !permit.Valid() || permit.Ordinal() != 1 || permit.CredentialRef() != tc.keyEnv ||
+				permit.Route().ProviderID != tc.wantProviderID || permit.Route().Kind == "" {
+				t.Fatalf("permit = %+v, route=%+v", permit, permit.Route())
+			}
+			if tc.paid {
+				permits := journal.ledgerRows(t, daemon.EventEgressAllowed)
+				if len(permits) != 1 || permits[0].Billing != l0.PaidBilling ||
+					permits[0].Ordinal != 1 || permits[0].EstimateNUSD == nil {
+					t.Fatalf("paid permit row = %+v", permits)
+				}
+			}
+			if tc.profile == "openrouter" {
+				secondJournal := &providerTestJournal{}
+				secondSender := &fakeProviderSender{}
+				secondCfg := openRouterTestBrokerConfig(t, cfg, secondJournal, secondSender, &logBuffer{})
+				second, err := daemon.NewProviderBroker(secondCfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = second.Complete(t.Context(), otherwiseSameCall())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if secondSender.permits[0].Route().ProviderID != tc.wantProviderID ||
+					secondSender.permits[0].Route().Endpoint != l0.OpenRouterOrigin+l0.OpenRouterChatPath {
+					t.Fatalf("new broker route = %+v", secondSender.permits[0].Route())
+				}
+			}
+			if tc.profile == "openrouter" {
+				concurrentJournal := &providerTestJournal{}
+				concurrentSender := &fakeProviderSender{onSend: func(
+					context.Context, broker.EgressPermit,
+				) (daemon.ProviderHTTPResult, error) {
+					return daemon.ProviderHTTPResult{}, &daemon.ProviderSendError{
+						Reason: leaf.ProviderCredentialMissing, Stage: daemon.ProviderSendStagePolicy,
+					}
+				}}
+				concurrentCfg := openRouterTestBrokerConfig(
+					t, cfg, concurrentJournal, concurrentSender, &logBuffer{},
+				)
+				concurrent, err := daemon.NewProviderBroker(concurrentCfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var wg sync.WaitGroup
+				for i := range 2 {
+					call := sampleAdmittedCall()
+					call.AttemptID = fmt.Sprintf("attempt-%d", i)
+					call.TraceID = fmt.Sprintf("trace-%d", i)
+					wg.Go(func() {
+						_, _ = concurrent.Complete(t.Context(), call)
+					})
+				}
+				wg.Wait()
+				concurrentSender.mu.Lock()
+				permits := slices.Clone(concurrentSender.permits)
+				concurrentSender.mu.Unlock()
+				if len(permits) != 2 || permits[0].AttemptID() == permits[1].AttemptID() ||
+					permits[0].TraceID() == permits[1].TraceID() {
+					t.Fatalf("concurrent permits = %+v", permits)
+				}
+			}
+		})
+	}
+}

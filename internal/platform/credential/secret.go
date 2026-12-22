@@ -20,6 +20,8 @@ const (
 	EnvDeepSeekAPIKey = "DEEPSEEK_API_KEY" //nolint:gosec // Fixed credential identifier.
 	// EnvOpenAIAPIKey is the OpenAI provider credential variable and keychain name.
 	EnvOpenAIAPIKey = "OPENAI_API_KEY" //nolint:gosec // Fixed credential identifier.
+	// EnvOpenRouterAPIKey is the default OpenRouter provider credential variable and keychain name.
+	EnvOpenRouterAPIKey = "OPENROUTER_API_KEY" //nolint:gosec // Fixed credential identifier.
 
 	redactedText     = "[REDACTED]"
 	redactedJSONText = `"[REDACTED]"`
@@ -143,7 +145,7 @@ func (Secret) MarshalJSON() ([]byte, error) { return []byte(redactedJSONText), n
 // ValidCredentialName reports whether name is one of the fixed provider credential names.
 func ValidCredentialName(name string) bool {
 	switch name {
-	case EnvCompatTestAPIKey, EnvDeepSeekAPIKey, EnvOpenAIAPIKey:
+	case EnvCompatTestAPIKey, EnvDeepSeekAPIKey, EnvOpenAIAPIKey, EnvOpenRouterAPIKey:
 		return true
 	default:
 		return false

@@ -46,7 +46,8 @@ type admissionTarget struct {
 }
 
 func (t admissionTarget) paid() bool {
-	return t.profile == schemas.CompatibleProfileDeepSeek || t.profile == schemas.CompatibleProfileOpenAI
+	return t.profile == schemas.CompatibleProfileDeepSeek || t.profile == schemas.CompatibleProfileOpenAI ||
+		t.profile == schemas.CompatibleProfileOpenRouter
 }
 
 type providerReservation struct {
@@ -244,6 +245,9 @@ func (b *providerBroker) estimatePaidCost(
 ) (int64, bool) {
 	if maxOutput == 0 {
 		maxOutput = leaf.TokenEstimationMaxTokens
+	}
+	if target.profile == schemas.CompatibleProfileOpenRouter {
+		return l0.EstimateOpenRouterCost(target.model, tokens, maxOutput)
 	}
 	price := b.prices[string(target.profile)+":"+target.model]
 	usage := l0.CompatibleChatUsage{PromptTokens: tokens, CompletionTokens: maxOutput}

@@ -52,7 +52,7 @@ func registeredProviders() []leaf.ProviderType {
 
 // portedProviders returns the registered providers that Go implements.
 func portedProviders() []leaf.ProviderType {
-	return []leaf.ProviderType{leaf.ProviderMock, leaf.ProviderOpenAIChat}
+	return []leaf.ProviderType{leaf.ProviderMock, leaf.ProviderOpenAIChat, leaf.ProviderOpenRouter}
 }
 
 // SelectionEnv holds the boot environment values that select the provider. Absent differs from empty.
@@ -100,6 +100,7 @@ type ProviderSelection struct {
 	Source   string
 	FellBack bool
 	Mock     MockSettings
+	RouteID  RouteID
 }
 
 // ResolveProviderSelection applies the kept selection order and refuses what Go cannot run.
@@ -165,6 +166,12 @@ func selectedModel(ai *schemas.AiConfig, env SelectionEnv, provider leaf.Provide
 	var compatible *schemas.CompatibleChatOverride
 	if ai != nil {
 		compatible = ai.Compatible
+	}
+	if provider == leaf.ProviderOpenRouter {
+		if compatible != nil {
+			return "", ErrCompatibleProfileMismatch
+		}
+		return firstModel(env.Model, configModel(ai), OpenRouterDefaultModel), nil
 	}
 	if provider != leaf.ProviderOpenAIChat {
 		if compatible != nil {
