@@ -121,6 +121,7 @@ var ErrStagingInspection = errors.New("staging_inspection_failed")
 var (
 	errStagingHelperUnavailable = errors.New("staging_helper_unavailable")
 	errStagingUnshareFailed     = errors.New("staging_unshare_failed")
+	errAttemptReclaimFailed     = errors.New("attempt_reclaim_failed")
 )
 
 // DiscoverTrustedBinaries resolves podman and docker binaries from trustedDirs.
@@ -345,6 +346,24 @@ func ReclaimStagingArgv(chownPath, stagingDir string) ([]string, error) {
 	return []string{stagingUnshareArg, chownPath, "-R", "-h", "-P", stagingReclaimOwner, stagingDir}, nil
 }
 
+// HandOverWorkArgv returns the exact argv after the trusted Podman executable for work hand-over.
+func HandOverWorkArgv(chownPath, workDir string) ([]string, error) {
+	if !cleanAbsPath(workDir) || !cleanAbsPath(chownPath) {
+		return nil, ErrMountRefused
+	}
+	return []string{
+		stagingUnshareArg, chownPath, "-R", "-h", "-P", stagingHandOverOwner, workDir,
+	}, nil
+}
+
+// ReclaimWorkArgv returns the exact argv after the trusted Podman executable for work reclaim.
+func ReclaimWorkArgv(chownPath, workDir string) ([]string, error) {
+	if !cleanAbsPath(workDir) || !cleanAbsPath(chownPath) {
+		return nil, ErrMountRefused
+	}
+	return []string{stagingUnshareArg, chownPath, "-R", "-h", "-P", stagingReclaimOwner, workDir}, nil
+}
+
 // InspectStagingOwnershipArgv returns the read-only inspection argv after the trusted Podman executable.
 func InspectStagingOwnershipArgv(findPath, stagingDir string) ([]string, error) {
 	if !cleanAbsPath(stagingDir) || !cleanAbsPath(findPath) {
@@ -423,9 +442,36 @@ func (a *Adapter) ReclaimStaging(ctx context.Context, stagingDir string) error {
 	})
 }
 
+// HandOverWork gives the execute-step work tree to the worker container UID through trusted Podman unshare.
+func (a *Adapter) HandOverWork(ctx context.Context, workDir string) error {
+	return a.runStagingUnshare(ctx, func(chownPath string) ([]string, error) {
+		return HandOverWorkArgv(chownPath, workDir)
+	})
+}
+
+// ReclaimWork returns the execute-step work tree to the daemon user through trusted Podman unshare.
+func (a *Adapter) ReclaimWork(ctx context.Context, workDir string) error {
+	return a.runStagingUnshare(ctx, func(chownPath string) ([]string, error) {
+		return ReclaimWorkArgv(chownPath, workDir)
+	})
+}
+
 // InspectStagingOwnership reads staging ownership through trusted Podman unshare without a host-side walk.
 func (a *Adapter) InspectStagingOwnership(
 	ctx context.Context, stagingDir string,
+) (attempt.StagingOwnershipReport, error) {
+	return a.inspectOwnership(ctx, stagingDir)
+}
+
+// InspectWorkOwnership reads execute-step work ownership through trusted Podman unshare.
+func (a *Adapter) InspectWorkOwnership(
+	ctx context.Context, workDir string,
+) (attempt.StagingOwnershipReport, error) {
+	return a.inspectOwnership(ctx, workDir)
+}
+
+func (a *Adapter) inspectOwnership(
+	ctx context.Context, dir string,
 ) (attempt.StagingOwnershipReport, error) {
 	backend, _, err := a.activeConfig()
 	if err != nil {
@@ -435,7 +481,7 @@ func (a *Adapter) InspectStagingOwnership(
 	if !ok {
 		return attempt.StagingOwnershipReport{}, ErrStagingInspection
 	}
-	args, err := InspectStagingOwnershipArgv(findPath, stagingDir)
+	args, err := InspectStagingOwnershipArgv(findPath, dir)
 	if err != nil {
 		return attempt.StagingOwnershipReport{}, err
 	}
@@ -456,6 +502,34 @@ func (a *Adapter) InspectStagingOwnership(
 		return attempt.StagingOwnershipReport{}, uidErr
 	}
 	return ParseStagingOwnershipOutput([]byte(raw.Stdout), hostUID)
+}
+
+// ReclaimAttempt removes one stale attempt container with trusted Podman and verifies its removal.
+func (a *Adapter) ReclaimAttempt(ctx context.Context, attemptID string) error {
+	if err := attempt.ValidateUUIDv4(attemptID); err != nil {
+		return err
+	}
+	backend, _, err := a.activeConfig()
+	if err != nil {
+		return err
+	}
+	cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), attempt.DefaultCleanupTimeout)
+	defer cancel()
+	raw, runErr := a.runner.Run(cleanCtx, l1.ProcessRequest{
+		Executable:     string(backend),
+		Args:           []string{"rm", "--force", "--ignore", containerNamePref + attemptID},
+		Environment:    a.hostEnvCopy(),
+		MaxOutputBytes: l1.MaxProcessOutputBytes,
+		Timeout:        attempt.DefaultCleanupTimeout,
+	})
+	if runErr != nil || raw.ExitCode != 0 {
+		return errAttemptReclaimFailed
+	}
+	removed, verifyErr := a.VerifyRemoved(cleanCtx, attemptID)
+	if verifyErr != nil || !removed {
+		return errAttemptReclaimFailed
+	}
+	return nil
 }
 
 func stagingHostUID() (uint32, error) {

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -57,6 +58,7 @@ type AttemptWorkspace struct {
 	executable string
 	agentSHA   leaf.Digest
 	attemptID  string
+	work       bool
 	root       *os.Root
 	logger     *slog.Logger
 }
@@ -72,6 +74,7 @@ func PrepareAttemptWorkspace(
 type completionWorkspace struct {
 	executable string
 	timeout    time.Duration
+	work       bool
 }
 
 // PrepareCompletionWorkspace stages the prompt and the bounded worker timeout.
@@ -101,6 +104,35 @@ func PreparePlanningWorkspace(
 
 func validPlanningFiles(files map[string][]byte) bool {
 	return len(files) == 1 && leaf.ValidPlanningPrompt(string(files[attempt.CompletionPromptPath]))
+}
+
+// PrepareExecuteWorkspace prepares one execute-step attempt workspace with the owned /work directory.
+func PrepareExecuteWorkspace(
+	attemptID, token string, files map[string][]byte, executable string, timeout time.Duration,
+) (*AttemptWorkspace, error) {
+	if !filepath.IsAbs(executable) || timeout < attempt.MinAttemptTimeout || timeout > attempt.MaxAttemptTimeout {
+		return nil, ErrAttemptWorkspace
+	}
+	if err := validateExecutionFiles(files); err != nil {
+		return nil, err
+	}
+	return prepareAttemptWorkspace(attemptID, token, files, attempt.DefaultAssetPolicy(),
+		completionWorkspace{executable: executable, timeout: timeout, work: true})
+}
+
+func validateExecutionFiles(files map[string][]byte) error {
+	task, hasTask := files[attempt.ExecutionTaskPath]
+	prompt, hasPrompt := files[attempt.ExecutionPromptPath]
+	if len(files) != 2 || !hasTask || !hasPrompt {
+		return ErrAttemptWorkspace
+	}
+	if _, err := attempt.DecodeExecutionTask(task); err != nil {
+		return err
+	}
+	if len(prompt) == 0 || len(prompt) > attempt.MaxExecutionPromptBytes || !utf8.Valid(prompt) {
+		return ErrAttemptWorkspace
+	}
+	return nil
 }
 
 // validCompletionFiles accepts the prompt and an optional valid call site, and no other file.
@@ -144,7 +176,7 @@ func prepareAttemptWorkspace(
 	if err != nil {
 		return nil, ErrAttemptWorkspace
 	}
-	ws, err := openAttemptDir(created, attemptID, executable)
+	ws, err := openAttemptDir(created, attemptID, executable, completion.work)
 	if err != nil {
 		_ = os.RemoveAll(created)
 		return nil, err
@@ -185,7 +217,7 @@ func resolvedExecutable() (string, error) {
 	return resolved, nil
 }
 
-func openAttemptDir(created, attemptID, executable string) (*AttemptWorkspace, error) {
+func openAttemptDir(created, attemptID, executable string, work bool) (*AttemptWorkspace, error) {
 	dir, err := filepath.EvalSymlinks(created)
 	if err != nil || slices.Contains(strings.Split(dir, string(filepath.Separator)), ".exa") {
 		return nil, ErrAttemptWorkspace
@@ -202,19 +234,34 @@ func openAttemptDir(created, attemptID, executable string) (*AttemptWorkspace, e
 		return nil, ErrAttemptWorkspace
 	}
 	return &AttemptWorkspace{
-		dir: dir, executable: executable, attemptID: attemptID, root: root, logger: slog.New(slog.DiscardHandler),
+		dir: dir, executable: executable, attemptID: attemptID, work: work, root: root,
+		logger: slog.New(slog.DiscardHandler),
 	}, nil
 }
 
-func (ws *AttemptWorkspace) stage(rels []string, files map[string][]byte, token string, timeout time.Duration) error {
-	for _, dir := range []struct {
+func stageDirectories(work bool) []struct {
+	name string
+	mode fs.FileMode
+} {
+	dirs := []struct {
 		name string
 		mode fs.FileMode
 	}{
 		{assetsDirName, attemptDirMode},
 		{stagingDirName, stagingDirMode},
 		{ipcDirName, attemptDirMode},
-	} {
+	}
+	if work {
+		dirs = append(dirs, struct {
+			name string
+			mode fs.FileMode
+		}{workDirName, stagingDirMode})
+	}
+	return dirs
+}
+
+func (ws *AttemptWorkspace) stage(rels []string, files map[string][]byte, token string, timeout time.Duration) error {
+	for _, dir := range stageDirectories(ws.work) {
 		if err := ws.mkdirOwner(dir.name, dir.mode); err != nil {
 			return err
 		}
@@ -331,14 +378,64 @@ func (ws *AttemptWorkspace) SeccompProfile() string {
 	return filepath.Join(ws.dir, SeccompProfileName)
 }
 
-// Mounts returns the four Sandboxed bind mounts: assets, staging, worker.sock and the resolved executable.
+// Mounts returns the four Sandboxed bind mounts and the execute-step work mount.
 func (ws *AttemptWorkspace) Mounts() []attempt.MountSpec {
-	return []attempt.MountSpec{
+	mounts := []attempt.MountSpec{
 		{Source: filepath.Join(ws.dir, assetsDirName), Target: attempt.ContainerAssetsDir, ReadOnly: true},
 		{Source: ws.StagingDir(), Target: attempt.ContainerStagingDir},
 		{Source: filepath.Join(ws.dir, ipcDirName, workerSocketName), Target: attempt.ContainerWorkerSocket},
 		{Source: ws.executable, Target: attempt.ContainerExecutable, ReadOnly: true},
 	}
+	if ws.work {
+		mounts = append(mounts, attempt.MountSpec{Source: ws.WorkDir(), Target: attempt.ContainerWorkDir})
+	}
+	return mounts
+}
+
+// WorkDir returns the host path of the execute-step work mount, or an empty string for other tasks.
+func (ws *AttemptWorkspace) WorkDir() string {
+	if !ws.work {
+		return ""
+	}
+	return filepath.Join(ws.dir, workDirName)
+}
+
+// Work returns a rooted handle over the execute-step work directory.
+func (ws *AttemptWorkspace) Work() *os.Root {
+	if ws == nil || !ws.work {
+		return nil
+	}
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	if ws.root == nil {
+		return nil
+	}
+	root, err := ws.root.OpenRoot(workDirName)
+	if err != nil {
+		return nil
+	}
+	return root
+}
+
+// RemoveToken removes token.env through the open root without closing the workspace.
+func (ws *AttemptWorkspace) RemoveToken() error {
+	if ws == nil {
+		return nil
+	}
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	if ws.root == nil {
+		return nil
+	}
+	if err := ws.root.Remove(tokenEnvName); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// WorkOwnershipReclaimable reports whether an ownership report found no daemon-owned work entries.
+func WorkOwnershipReclaimable(report attempt.StagingOwnershipReport) bool {
+	return report.DaemonOwned == 0
 }
 
 // EnvFile returns the host path of token.env.

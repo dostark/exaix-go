@@ -11,6 +11,6 @@ func completionAgentPaths() agentCompletePaths {
 		staging:        attempt.ContainerStagingDir,
 		mountinfo:      agentMountInfoPath,
 		netdev:         agentNetDevPath,
-		expectedMounts: agentExpectedMounts(),
+		expectedMounts: agentExpectedMountsForWork(attempt.ContainerAssetsDir, ""),
 	}
 }

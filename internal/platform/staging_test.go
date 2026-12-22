@@ -4,6 +4,7 @@ package platform_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -16,9 +17,12 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/platform"
+	"github.com/dostark/exaix-go/internal/platform/oci"
 )
 
 const (
@@ -440,6 +444,339 @@ func testCompletionArtifactRefusals(t *testing.T, name string, data []byte, dige
 				t.Fatalf("accepted invalid artifact: %+v, %v", got, err)
 			}
 		})
+	}
+}
+
+func stagingResolvedTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func executionTestExecutable(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(stagingResolvedTempDir(t), "exaix")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func executionTestTask() attempt.ExecutionTask {
+	return attempt.ExecutionTask{
+		SchemaVersion: 1, RunID: "run-stage", RequestID: "req-stage", Step: 1, Title: "Write file",
+		Prompt: attempt.ExecutionPrompt{
+			Role: "coder", Capabilities: []string{"write_file"}, Request: "write", Plan: "step",
+			Portal: "portal", TraceID: "trace",
+		},
+		Actions: []attempt.ExecutionAction{{
+			Tool: "write_file", Params: []byte(`{"path":"a.txt","content":"x"}`),
+		}},
+		AllowedTools: []string{
+			"read_file", "write_file", "list_directory", "create_directory", "delete_file",
+		},
+		MaxIterations: 10, MaxToolCalls: attempt.DefaultExecutionMaxToolCalls,
+		MaxFileBytes: attempt.DefaultExecutionMaxFileBytes, ToolResultHistoryMaxChars: 4000,
+		Temperature: 0.1, MaxTokens: 8192,
+	}
+}
+
+func executionTestFiles(t *testing.T) map[string][]byte {
+	t.Helper()
+	raw, err := attempt.EncodeExecutionTask(executionTestTask())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return map[string][]byte{
+		attempt.ExecutionTaskPath:   raw,
+		attempt.ExecutionPromptPath: []byte("execute the step"),
+	}
+}
+
+func TestExecuteStepWorkspaceHasFiveMounts(t *testing.T) {
+	ws, err := platform.PrepareExecuteWorkspace(
+		stagingAttemptID, stagingToken, executionTestFiles(t), executionTestExecutable(t), 30*time.Second,
+	)
+	if err != nil {
+		t.Fatalf("PrepareExecuteWorkspace: %v", err)
+	}
+	t.Cleanup(func() { _, _ = ws.Release(false) })
+	root := workspaceRoot(ws)
+	if ws.WorkDir() != filepath.Join(root, "work") {
+		t.Fatalf("WorkDir() = %q, want %q", ws.WorkDir(), filepath.Join(root, "work"))
+	}
+	wantMode(t, ws.WorkDir(), modeOwnerDir)
+	workRoot := ws.Work()
+	if workRoot == nil {
+		t.Fatal("Work() = nil")
+	}
+	if info, statErr := workRoot.Lstat("."); statErr != nil || !info.IsDir() {
+		t.Fatalf("Work() root = %+v, %v", info, statErr)
+	}
+	_ = workRoot.Close()
+	mounts := ws.Mounts()
+	if len(mounts) != 5 {
+		t.Fatalf("Mounts() = %+v, want five mounts", mounts)
+	}
+	wantTargets := []string{
+		attempt.ContainerAssetsDir, attempt.ContainerStagingDir,
+		attempt.ContainerWorkerSocket, attempt.ContainerExecutable, attempt.ContainerWorkDir,
+	}
+	for index, mount := range mounts {
+		if mount.Target != wantTargets[index] {
+			t.Fatalf("mount %d = %+v, want target %q", index, mount, wantTargets[index])
+		}
+	}
+	workMount := mounts[4]
+	if workMount.Source != ws.WorkDir() || workMount.ReadOnly {
+		t.Fatalf("work mount = %+v, want RW source WorkDir()", workMount)
+	}
+	other := prepareWorkspace(t, stagingAssets())
+	if len(other.Mounts()) != 4 {
+		t.Fatalf("non-execute Mounts() = %+v, want four", other.Mounts())
+	}
+	if _, statErr := os.Lstat(filepath.Join(workspaceRoot(other), "work")); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("non-execute workspace has work dir: %v", statErr)
+	}
+}
+
+func TestExecuteStepWorkspaceAssetValidation(t *testing.T) {
+	executable := executionTestExecutable(t)
+	valid := executionTestFiles(t)
+	invalidTask := map[string][]byte{}
+	for key, value := range valid {
+		invalidTask[key] = append([]byte(nil), value...)
+	}
+	invalidTask[attempt.ExecutionTaskPath] = []byte(`{"schema_version":2}`)
+	extra := map[string][]byte{}
+	for key, value := range valid {
+		extra[key] = append([]byte(nil), value...)
+	}
+	extra["task/extra.txt"] = []byte("extra")
+	missingPrompt := map[string][]byte{attempt.ExecutionTaskPath: valid[attempt.ExecutionTaskPath]}
+	missingTask := map[string][]byte{attempt.ExecutionPromptPath: valid[attempt.ExecutionPromptPath]}
+	invalidPrompt := map[string][]byte{}
+	for key, value := range valid {
+		invalidPrompt[key] = append([]byte(nil), value...)
+	}
+	invalidPrompt[attempt.ExecutionPromptPath] = []byte("bad\xff")
+	emptyPrompt := map[string][]byte{}
+	for key, value := range valid {
+		emptyPrompt[key] = append([]byte(nil), value...)
+	}
+	emptyPrompt[attempt.ExecutionPromptPath] = []byte{}
+	overPrompt := map[string][]byte{}
+	for key, value := range valid {
+		overPrompt[key] = append([]byte(nil), value...)
+	}
+	overPrompt[attempt.ExecutionPromptPath] = []byte(strings.Repeat("a", attempt.MaxExecutionPromptBytes+1))
+	bothInvalid := map[string][]byte{}
+	for key, value := range invalidTask {
+		bothInvalid[key] = append([]byte(nil), value...)
+	}
+	bothInvalid[attempt.ExecutionPromptPath] = []byte("bad\xff")
+
+	cases := map[string]struct {
+		files map[string][]byte
+		want  error
+	}{
+		"extra asset":        {extra, platform.ErrAttemptWorkspace},
+		"missing prompt":     {missingPrompt, platform.ErrAttemptWorkspace},
+		"missing task":       {missingTask, platform.ErrAttemptWorkspace},
+		"invalid task":       {invalidTask, attempt.ErrInvalidExecutionTask},
+		"invalid prompt":     {invalidPrompt, platform.ErrAttemptWorkspace},
+		"empty prompt":       {emptyPrompt, platform.ErrAttemptWorkspace},
+		"oversized prompt":   {overPrompt, platform.ErrAttemptWorkspace},
+		"task checked first": {bothInvalid, attempt.ErrInvalidExecutionTask},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := platform.PrepareExecuteWorkspace(
+				stagingAttemptID, stagingToken, tc.files, executable, 30*time.Second,
+			)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("error = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func prepareResultWorkspace(t *testing.T) (ws *platform.AttemptWorkspace, digest string) {
+	t.Helper()
+	var err error
+	ws, err = platform.PrepareExecuteWorkspace(
+		stagingAttemptID, stagingToken, executionTestFiles(t), executionTestExecutable(t), 30*time.Second,
+	)
+	if err != nil {
+		t.Fatalf("PrepareExecuteWorkspace: %v", err)
+	}
+	t.Cleanup(func() { _, _ = ws.Release(false) })
+	if writeErr := os.WriteFile(filepath.Join(ws.WorkDir(), "a.txt"), []byte("hello"), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	result := attempt.StepResult{
+		SchemaVersion: 1, Answer: "done", Iterations: 1, ToolCalls: 0,
+		Files: []string{"a.txt"}, Outcome: "completed",
+	}
+	encoded, err := attempt.EncodeStepResult(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(encoded)
+	digest = hex.EncodeToString(sum[:])
+	stagingPath := filepath.Join(mountSource(t, ws, attempt.ContainerStagingDir),
+		attempt.StepResultFilename)
+	if err = os.WriteFile(stagingPath, encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return ws, digest
+}
+
+func TestRemoveTokenKeepsWorkReadable(t *testing.T) {
+	ws, digest := prepareResultWorkspace(t)
+	assertTokenRemovedWorkReadable(t, ws, digest)
+	assertExecuteReleaseKeepsWork(t, ws)
+}
+
+func assertTokenRemovedWorkReadable(t *testing.T, ws *platform.AttemptWorkspace, digest string) {
+	t.Helper()
+	if err := ws.RemoveToken(); err != nil {
+		t.Fatalf("RemoveToken: %v", err)
+	}
+	if _, statErr := os.Lstat(ws.EnvFile()); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("token.env still exists: %v", statErr)
+	}
+	workRoot := ws.Work()
+	if workRoot == nil {
+		t.Fatal("Work() = nil after RemoveToken")
+	}
+	data, readErr := workRoot.ReadFile("a.txt")
+	_ = workRoot.Close()
+	if readErr != nil || string(data) != "hello" {
+		t.Fatalf("work read = %q, %v", data, readErr)
+	}
+	got, err := ws.OpenStepResult(t.Context(), cleanProof(t), digest)
+	if err != nil || got.Answer != "done" || got.Outcome != "completed" {
+		t.Fatalf("OpenStepResult = %+v, %v", got, err)
+	}
+	_, err = ws.OpenStepResult(t.Context(), attempt.RemovalProof{}, digest)
+	if !errors.Is(err, attempt.ErrRemovalUnverified) {
+		t.Fatalf("missing proof error = %v, want ErrRemovalUnverified", err)
+	}
+	if err = ws.RemoveToken(); err != nil {
+		t.Fatalf("second RemoveToken: %v", err)
+	}
+}
+
+func assertExecuteReleaseKeepsWork(t *testing.T, ws *platform.AttemptWorkspace) {
+	t.Helper()
+	kept, err := ws.Release(true)
+	if err != nil || kept != workspaceRoot(ws) {
+		t.Fatalf("Release(true) = %q, %v", kept, err)
+	}
+	t.Cleanup(func() { removeKeptTree(t, kept) })
+	if _, statErr := os.Lstat(filepath.Join(kept, "token.env")); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("kept token.env: %v", statErr)
+	}
+	if _, statErr := os.Stat(filepath.Join(kept, "work", "a.txt")); statErr != nil {
+		t.Fatalf("kept work file: %v", statErr)
+	}
+	if _, statErr := os.Stat(filepath.Join(kept, "staging", attempt.StepResultFilename)); statErr != nil {
+		t.Fatalf("kept step result: %v", statErr)
+	}
+}
+
+type workOwnershipRunner struct {
+	calls []l1.ProcessRequest
+	fail  bool
+}
+
+func (r *workOwnershipRunner) Run(_ context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+	r.calls = append(r.calls, req)
+	if len(req.Args) > 0 && req.Args[0] == "info" {
+		return l1.RawProcessOutput{ExitCode: 0, Stdout: `{"version":{"Version":"5.2.0"},` +
+			`"host":{"os":"linux","arch":"amd64","kernel":"6.8.0","cgroupVersion":"v2",` +
+			`"security":{"rootless":true,"seccompEnabled":true,"apparmorEnabled":true}}}`}, nil
+	}
+	if r.fail {
+		return l1.RawProcessOutput{ExitCode: 1}, nil
+	}
+	if len(req.Args) > 3 && req.Args[0] == "unshare" && req.Args[3] == "-xdev" {
+		return l1.RawProcessOutput{ExitCode: 0, Stdout: "65532\x00f\x00worker.txt\x00"}, nil
+	}
+	return l1.RawProcessOutput{ExitCode: 0}, nil
+}
+
+func (r *workOwnershipRunner) RunUntilReady(
+	ctx context.Context, req l1.ProcessRequest, _ string, _ func(),
+) (l1.RawProcessOutput, error) {
+	return r.Run(ctx, req)
+}
+
+func TestWorkOwnershipInspectionAndReclaim(t *testing.T) {
+	assertOwnershipReportRules(t)
+	ctx := t.Context()
+	ws, err := platform.PrepareExecuteWorkspace(
+		stagingAttemptID, stagingToken, executionTestFiles(t), executionTestExecutable(t), 30*time.Second,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = ws.Release(false) })
+	runner := &workOwnershipRunner{}
+	adapter, err := oci.NewAdapter(runner, attempt.BackendPodman)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = adapter.Attest(ctx, attempt.BackendPodman); err != nil {
+		t.Fatal(err)
+	}
+	assertWorkAdapterCalls(ctx, t, adapter, runner, ws)
+	if _, err = ws.Release(false); err != nil {
+		t.Fatalf("Release(false): %v", err)
+	}
+	if _, statErr := os.Lstat(workspaceRoot(ws)); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("work tree remained after release: %v", statErr)
+	}
+}
+
+func assertOwnershipReportRules(t *testing.T) {
+	t.Helper()
+	daemonOwned := attempt.StagingOwnershipReport{HostUID: 1000, Entries: 1, DaemonOwned: 1}
+	if platform.WorkOwnershipReclaimable(daemonOwned) {
+		t.Fatal("daemon-owned work report accepted for reclaim")
+	}
+	report, err := oci.ParseStagingOwnershipOutput([]byte("0\x00f\x00daemon-owned\x00"), 1000)
+	if err != nil || platform.WorkOwnershipReclaimable(report) {
+		t.Fatalf("daemon-owned report = %+v, %v, want refused", report, err)
+	}
+	workerReport, err := oci.ParseStagingOwnershipOutput([]byte("65532\x00f\x00worker.txt\x00"), 1000)
+	if err != nil || !platform.WorkOwnershipReclaimable(workerReport) {
+		t.Fatalf("worker report = %+v, %v, want reclaimable", workerReport, err)
+	}
+}
+
+func assertWorkAdapterCalls(
+	ctx context.Context, t *testing.T, adapter *oci.Adapter, runner *workOwnershipRunner,
+	ws *platform.AttemptWorkspace,
+) {
+	t.Helper()
+	if err := adapter.HandOverWork(ctx, ws.WorkDir()); err != nil {
+		t.Fatalf("HandOverWork: %v", err)
+	}
+	inspected, err := adapter.InspectWorkOwnership(ctx, ws.WorkDir())
+	if err != nil || !platform.WorkOwnershipReclaimable(inspected) {
+		t.Fatalf("InspectWorkOwnership = %+v, %v", inspected, err)
+	}
+	if err = adapter.ReclaimWork(ctx, ws.WorkDir()); err != nil {
+		t.Fatalf("ReclaimWork: %v", err)
+	}
+	runner.fail = true
+	if err = adapter.ReclaimWork(ctx, ws.WorkDir()); err == nil {
+		t.Fatal("ReclaimWork failure succeeded")
 	}
 }
 

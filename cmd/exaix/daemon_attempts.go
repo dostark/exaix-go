@@ -170,6 +170,24 @@ func (r *daemonWorkerRuntime) ReclaimStaging(ctx context.Context, stagingDir str
 	return r.adapter.ReclaimStaging(ctx, stagingDir)
 }
 
+func (r *daemonWorkerRuntime) HandOverWork(ctx context.Context, workDir string) error {
+	return r.adapter.HandOverWork(ctx, workDir)
+}
+
+func (r *daemonWorkerRuntime) InspectWorkOwnership(
+	ctx context.Context, workDir string,
+) (attempt.StagingOwnershipReport, error) {
+	return r.adapter.InspectWorkOwnership(ctx, workDir)
+}
+
+func (r *daemonWorkerRuntime) ReclaimWork(ctx context.Context, workDir string) error {
+	return r.adapter.ReclaimWork(ctx, workDir)
+}
+
+func (r *daemonWorkerRuntime) ReclaimAttempt(ctx context.Context, attemptID string) error {
+	return r.adapter.ReclaimAttempt(ctx, attemptID)
+}
+
 // daemonAttemptAssets loads one Blueprint by role and the selected skills from the Blueprints directory.
 type daemonAttemptAssets struct {
 	blueprintsDir string
