@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
+	"io"
 	"maps"
 	"math"
 	"reflect"
@@ -99,6 +100,17 @@ const (
 	openRouterKeywordName                 = "name"
 	openRouterKeywordTitle                = "title"
 	openRouterKeywordDescription          = "description"
+	openRouterKeywordEnum                 = "enum"
+	openRouterKeywordConst                = "const"
+	openRouterKeywordMinimum              = "minimum"
+	openRouterKeywordMaximum              = "maximum"
+	openRouterKeywordExclusiveMinimum     = "exclusiveMinimum"
+	openRouterKeywordExclusiveMaximum     = "exclusiveMaximum"
+	openRouterKeywordMultipleOf           = "multipleOf"
+	openRouterKeywordMinLength            = "minLength"
+	openRouterKeywordMaxLength            = "maxLength"
+	openRouterKeywordMinItems             = "minItems"
+	openRouterKeywordMaxItems             = "maxItems"
 	openRouterTextPartType                = "text"
 	openRouterHTTPBadRequest              = 400
 	openRouterHTTPUnauthorized            = 401
@@ -402,6 +414,9 @@ func OpenRouterPrivacyPlan(
 		return schemas.OpenRouterRoutingConfig{}, ErrOpenRouterPrivacyUnenforceable
 	}
 	out := cloneOpenRouterRouting(cfg.Routing)
+	if openRouterProviderPinsBlank(out.Provider) {
+		return schemas.OpenRouterRoutingConfig{}, ErrOpenRouterPrivacyUnenforceable
+	}
 	highPrivacy := classification == leaf.DataClassificationConfidential ||
 		classification == leaf.DataClassificationRestricted
 	if !highPrivacy && !managedHop {
@@ -424,6 +439,20 @@ func OpenRouterPrivacyPlan(
 	return out, nil
 }
 
+func openRouterProviderPinsBlank(provider *schemas.OpenRouterProviderRouting) bool {
+	if provider == nil {
+		return false
+	}
+	for _, values := range [][]string{provider.Order, provider.Only, provider.Ignore} {
+		for _, value := range values {
+			if strings.TrimSpace(value) == "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func forceOpenRouterPrivacyProvider(
 	provider *schemas.OpenRouterProviderRouting, highPrivacy, managedHop bool,
 ) error {
@@ -435,6 +464,7 @@ func forceOpenRouterPrivacyProvider(
 	}
 	if managedHop {
 		if len(provider.Only) != 1 || len(provider.Order) != 1 ||
+			strings.TrimSpace(provider.Only[0]) == "" || strings.TrimSpace(provider.Order[0]) == "" ||
 			provider.Only[0] != provider.Order[0] || len(provider.Ignore) > 0 {
 			return ErrOpenRouterPrivacyUnenforceable
 		}
@@ -635,6 +665,8 @@ type OpenRouterRequest struct {
 	Prompt             string
 	MaxTokens          int64
 	Temperature        schemas.Field[float64]
+	TopP               schemas.Field[float64]
+	Stop               []string
 	TraceID            string
 	Config             schemas.AIOpenRouterConfig
 	Classification     leaf.DataClassification
@@ -671,6 +703,10 @@ func EncodeOpenRouterRequest(in OpenRouterRequest) (CompatibleChatRequest, error
 	if err != nil {
 		return CompatibleChatRequest{}, err
 	}
+	topP, err := openRouterTopP(in.TopP)
+	if err != nil {
+		return CompatibleChatRequest{}, err
+	}
 	messages, err := openRouterMessages(in)
 	if err != nil {
 		return CompatibleChatRequest{}, err
@@ -686,7 +722,7 @@ func EncodeOpenRouterRequest(in OpenRouterRequest) (CompatibleChatRequest, error
 		return CompatibleChatRequest{}, err
 	}
 	reasoning := ReasoningFor(in.Effort, in.Thinking, in.ThinkingBudget, in.Capability)
-	hints := openRouterRequestHints(in, temperature, len(tools) > 0)
+	hints := openRouterRequestHints(in, temperature, topP, len(tools) > 0)
 	DropUnlistedHints(&hints, in.Capability)
 	provider := openRouterProviderRouting(routing, len(tools) > 0 || len(responseFormat) > 0 || reasoning != nil)
 	wire := openRouterRequestWire{
@@ -772,6 +808,18 @@ type openRouterToolMessageWire struct {
 func openRouterTemperature(value schemas.Field[float64]) (*float64, error) {
 	if value.IsAbsent() {
 		//nolint:nilnil // An absent temperature omits the field.
+		return nil, nil
+	}
+	if value.IsNull() || !finiteCompatibleTemperature(value.Value) {
+		return nil, ErrCompatibleProfileMismatch
+	}
+	out := value.Value
+	return &out, nil
+}
+
+func openRouterTopP(value schemas.Field[float64]) (*float64, error) {
+	if value.IsAbsent() {
+		//nolint:nilnil // An absent top_p omits the field.
 		return nil, nil
 	}
 	if value.IsNull() || !finiteCompatibleTemperature(value.Value) {
@@ -987,8 +1035,10 @@ func openRouterToolChoice(in OpenRouterRequest) (json.RawMessage, error) {
 	}
 }
 
-func openRouterRequestHints(in OpenRouterRequest, temperature *float64, hasTools bool) OpenRouterHints {
-	hints := OpenRouterHints{Temperature: temperature}
+func openRouterRequestHints(
+	in OpenRouterRequest, temperature, topP *float64, hasTools bool,
+) OpenRouterHints {
+	hints := OpenRouterHints{Temperature: temperature, TopP: topP, Stop: in.Stop}
 	if hasTools && in.DisableParallel && in.ToolChoice != planningLoopToolChoiceNone {
 		parallel := false
 		hints.ParallelToolCalls = &parallel
@@ -1130,11 +1180,11 @@ func decodeOpenRouterChoice(
 func parseOpenRouterFinishReasons(choice openRouterChoiceWire) (finish, native string, ok bool) {
 	var parsed bool
 	finish, parsed = parseOpenRouterNullableString(choice.FinishReason)
-	if !parsed || finish == "error" {
+	if !parsed || finish == "error" || openRouterHasStrictControl(finish) {
 		return "", "", false
 	}
 	native, parsed = parseOpenRouterNullableString(choice.NativeFinishReason)
-	if !parsed {
+	if !parsed || openRouterHasStrictControl(native) {
 		return "", "", false
 	}
 	if native == OpenRouterNativeFinishRefusal {
@@ -1196,11 +1246,43 @@ func openRouterHasForbiddenControl(text string) bool {
 		if r == '\n' || r == '\r' || r == '\t' {
 			continue
 		}
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+		if openRouterRuneIsForbiddenControl(r) {
 			return true
 		}
 	}
 	return false
+}
+
+func openRouterHasStrictControl(text string) bool {
+	for _, r := range text {
+		if openRouterRuneIsForbiddenControl(r) {
+			return true
+		}
+	}
+	return false
+}
+
+func openRouterRuneIsForbiddenControl(r rune) bool {
+	return unicode.Is(unicode.Cc, r) || unicode.Is(unicode.Cf, r)
+}
+
+func openRouterJSONHasForbiddenControl(raw []byte) bool {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return false
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	for {
+		token, err := decoder.Token()
+		if errors.Is(err, io.EOF) {
+			return false
+		}
+		if err != nil {
+			return true
+		}
+		if text, ok := token.(string); ok && openRouterHasForbiddenControl(text) {
+			return true
+		}
+	}
 }
 
 func openRouterRawPresent(raw json.RawMessage) bool {
@@ -1659,11 +1741,12 @@ func openRouterErrorOrigin(detail *openRouterErrorDetail) string {
 func isOpenRouterSupportedSchemaKeyword(key string) bool {
 	switch key {
 	case openRouterKeywordType, openRouterKeywordProperties, openRouterKeywordRequired,
-		openRouterKeywordAdditionalProperties, openRouterKeywordItems, "enum", "const",
-		openRouterKeywordAnyOf, openRouterKeywordDefs, openRouterKeywordRef,
-		openRouterKeywordTitle, openRouterKeywordDescription, "minimum", "maximum",
-		"exclusiveMinimum", "exclusiveMaximum", "multipleOf", "minLength", "maxLength",
-		"minItems", "maxItems":
+		openRouterKeywordAdditionalProperties, openRouterKeywordItems, openRouterKeywordEnum,
+		openRouterKeywordConst, openRouterKeywordAnyOf, openRouterKeywordDefs, openRouterKeywordRef,
+		openRouterKeywordTitle, openRouterKeywordDescription, openRouterKeywordMinimum,
+		openRouterKeywordMaximum, openRouterKeywordExclusiveMinimum, openRouterKeywordExclusiveMaximum,
+		openRouterKeywordMultipleOf, openRouterKeywordMinLength, openRouterKeywordMaxLength,
+		openRouterKeywordMinItems, openRouterKeywordMaxItems:
 		return true
 	default:
 		return false
@@ -1677,7 +1760,16 @@ func PlanOpenRouterOutput(schema json.RawMessage) (OpenRouterStructuredPlan, err
 		return OpenRouterStructuredPlan{}, err
 	}
 	if isOpenRouterStrictRepresentable(value) {
-		strict := toOpenRouterStrictSchema(value)
+		strict := toOpenRouterStrictSchema(value, value)
+		if strictObject, ok := strict.(map[string]any); ok {
+			if defs, hasDefs := value[openRouterKeywordDefs].(map[string]any); hasDefs {
+				strictDefs := make(map[string]any, len(defs))
+				for name, definition := range defs {
+					strictDefs[name] = toOpenRouterStrictSchema(definition, value)
+				}
+				strictObject[openRouterKeywordDefs] = strictDefs
+			}
+		}
 		format, err := json.Marshal(map[string]any{
 			openRouterKeywordType: openRouterStructuredModeJSONSchema,
 			"json_schema": map[string]any{
@@ -1733,15 +1825,34 @@ func CompleteOpenRouterStructuredOutput(
 		return OpenRouterResult{}, err
 	}
 	decoded, ok := decodeOpenRouterStructuredContent(result.Content)
-	if !ok || !validateOpenRouterSchemaValue(decoded, root, root) {
+	if !ok {
 		return OpenRouterResult{}, ErrCompatibleResponseInvalid
 	}
-	var compact bytes.Buffer
-	if err := json.Compact(&compact, []byte(result.Content)); err != nil {
+	normalized := stripOpenRouterIntroducedNulls(decoded, root)
+	if !validateOpenRouterSchemaValue(normalized, root, root) {
 		return OpenRouterResult{}, ErrCompatibleResponseInvalid
 	}
-	result.Content = compact.String()
+	content, err := encodeOpenRouterStructuredContent(result.Content, decoded, normalized)
+	if err != nil {
+		return OpenRouterResult{}, err
+	}
+	result.Content = content
 	return result, nil
+}
+
+func encodeOpenRouterStructuredContent(original string, decoded, normalized any) (string, error) {
+	if reflect.DeepEqual(decoded, normalized) {
+		var compact bytes.Buffer
+		if err := json.Compact(&compact, []byte(original)); err != nil {
+			return "", ErrCompatibleResponseInvalid
+		}
+		return compact.String(), nil
+	}
+	encoded, err := json.Marshal(normalized)
+	if err != nil {
+		return "", ErrCompatibleResponseInvalid
+	}
+	return string(encoded), nil
 }
 
 func decodeOpenRouterStructuredContent(content string) (any, bool) {
@@ -1770,7 +1881,7 @@ func parseOpenRouterSchema(schema json.RawMessage) (map[string]any, error) {
 	if !ok {
 		return nil, ErrCompatibleResponseInvalid
 	}
-	defs, _ := root[openRouterKeywordDefs].(map[string]any)
+	defs, _ := openRouterSchemaDefs(root)
 	if err := assertOpenRouterSchemaNode(root, defs, map[string]bool{}, 0); err != nil {
 		return nil, err
 	}
@@ -1780,6 +1891,11 @@ func parseOpenRouterSchema(schema json.RawMessage) (map[string]any, error) {
 		}
 	}
 	return root, nil
+}
+
+func openRouterSchemaDefs(schema map[string]any) (map[string]any, bool) {
+	defs, ok := schema[openRouterKeywordDefs].(map[string]any)
+	return defs, ok
 }
 
 func assertOpenRouterSchemaNode(
@@ -1804,6 +1920,9 @@ func assertOpenRouterSchemaNode(
 		}
 		return assertOpenRouterSchemaRef(refText, defs, visiting, depth)
 	}
+	if err := assertOpenRouterSchemaRequiredAndDefs(object); err != nil {
+		return err
+	}
 	if err := assertOpenRouterSchemaProperties(object, defs, visiting, depth); err != nil {
 		return err
 	}
@@ -1811,6 +1930,20 @@ func assertOpenRouterSchemaNode(
 		return err
 	}
 	return assertOpenRouterSchemaAnyOf(object, defs, visiting, depth)
+}
+
+func assertOpenRouterSchemaRequiredAndDefs(object map[string]any) error {
+	if required, exists := object[openRouterKeywordRequired]; exists {
+		if _, isArray := required.([]any); !isArray {
+			return ErrCompatibleResponseInvalid
+		}
+	}
+	if defs, exists := object[openRouterKeywordDefs]; exists {
+		if _, isObject := defs.(map[string]any); !isObject {
+			return ErrCompatibleResponseInvalid
+		}
+	}
+	return nil
 }
 
 func assertOpenRouterSchemaProperties(
@@ -1872,8 +2005,8 @@ func assertOpenRouterSchemaAnyOf(
 func assertOpenRouterSchemaRef(
 	ref string, defs map[string]any, visiting map[string]bool, depth int,
 ) error {
-	name, ok := strings.CutPrefix(ref, "#/$defs/")
-	if !ok || name == "" || strings.Contains(name, "/") || visiting[name] {
+	name, ok := openRouterLocalRefName(ref)
+	if !ok || visiting[name] {
 		return ErrCompatibleResponseInvalid
 	}
 	target, ok := defs[name]
@@ -1886,53 +2019,92 @@ func assertOpenRouterSchemaRef(
 	return err
 }
 
-func isOpenRouterStrictRepresentable(node any) bool {
-	object, ok := node.(map[string]any)
-	if !ok {
+func openRouterLocalRefName(ref string) (string, bool) {
+	name, ok := strings.CutPrefix(ref, "#/$defs/")
+	if !ok || name == "" || strings.Contains(name, "/") {
+		return "", false
+	}
+	return name, true
+}
+
+type openRouterStrictChecker struct {
+	defs map[string]any
+	seen map[string]bool
+}
+
+func isOpenRouterStrictRepresentable(schema map[string]any) bool {
+	defs, _ := openRouterSchemaDefs(schema)
+	checker := openRouterStrictChecker{defs: defs, seen: make(map[string]bool, len(defs))}
+	if !checker.checkNode(schema) {
 		return false
 	}
+	for name := range defs {
+		if !checker.checkDefinition(name) {
+			return false
+		}
+	}
+	return true
+}
+
+func (c *openRouterStrictChecker) checkDefinition(name string) bool {
+	if c.seen[name] {
+		return true
+	}
+	definition, exists := c.defs[name]
+	if !exists {
+		return false
+	}
+	c.seen[name] = true
+	return c.checkNode(definition)
+}
+
+func (c *openRouterStrictChecker) checkNode(node any) bool {
+	object, ok := node.(map[string]any)
+	if !ok {
+		return true
+	}
 	if ref, ok := object[openRouterKeywordRef].(string); ok {
-		return ref != ""
+		name, local := openRouterLocalRefName(ref)
+		return local && c.checkDefinition(name)
 	}
 	if _, isObject := object[openRouterKeywordAdditionalProperties].(map[string]any); isObject {
 		return false
 	}
-	if !openRouterSchemaPropertiesStrict(object) {
-		return false
-	}
-	if items, ok := object[openRouterKeywordItems]; ok && !isOpenRouterStrictRepresentable(items) {
-		return false
-	}
-	return openRouterSchemaBranchesStrict(object)
+	return c.checkProperties(object) && c.checkItems(object) && c.checkAnyOf(object)
 }
 
-func openRouterSchemaPropertiesStrict(object map[string]any) bool {
+func (c *openRouterStrictChecker) checkProperties(object map[string]any) bool {
 	properties, ok := object[openRouterKeywordProperties].(map[string]any)
 	if !ok {
 		return true
 	}
 	for _, prop := range properties {
-		if !isOpenRouterStrictRepresentable(prop) {
+		if !c.checkNode(prop) {
 			return false
 		}
 	}
 	return true
 }
 
-func openRouterSchemaBranchesStrict(object map[string]any) bool {
-	anyOf, ok := object[openRouterKeywordAnyOf].([]any)
+func (c *openRouterStrictChecker) checkItems(object map[string]any) bool {
+	items, ok := object[openRouterKeywordItems]
+	return !ok || c.checkNode(items)
+}
+
+func (c *openRouterStrictChecker) checkAnyOf(object map[string]any) bool {
+	branches, ok := object[openRouterKeywordAnyOf].([]any)
 	if !ok {
 		return true
 	}
-	for _, branch := range anyOf {
-		if !isOpenRouterStrictRepresentable(branch) {
+	for _, branch := range branches {
+		if !c.checkNode(branch) {
 			return false
 		}
 	}
 	return true
 }
 
-func toOpenRouterStrictSchema(node any) any {
+func toOpenRouterStrictSchema(node any, root map[string]any) any {
 	object, ok := node.(map[string]any)
 	if !ok {
 		return node
@@ -1940,21 +2112,21 @@ func toOpenRouterStrictSchema(node any) any {
 	out := make(map[string]any, len(object))
 	maps.Copy(out, object)
 	if properties, ok := object[openRouterKeywordProperties].(map[string]any); ok {
-		strictProps, requiredList := strictOpenRouterProperties(object, properties)
+		strictProps, requiredList := strictOpenRouterProperties(object, properties, root)
 		out[openRouterKeywordProperties] = strictProps
 		out[openRouterKeywordRequired] = requiredList
 	}
-	if _, isBool := object[openRouterKeywordAdditionalProperties].(bool); isBool ||
-		object[openRouterKeywordType] == "object" {
+	typeName, _ := object[openRouterKeywordType].(string)
+	if _, isBool := object[openRouterKeywordAdditionalProperties].(bool); isBool || typeName == "object" {
 		out[openRouterKeywordAdditionalProperties] = false
 	}
 	if items, ok := object[openRouterKeywordItems]; ok {
-		out[openRouterKeywordItems] = toOpenRouterStrictSchema(items)
+		out[openRouterKeywordItems] = toOpenRouterStrictSchema(items, root)
 	}
 	if branches, ok := object[openRouterKeywordAnyOf].([]any); ok {
 		strictBranches := make([]any, 0, len(branches))
 		for _, branch := range branches {
-			strictBranches = append(strictBranches, toOpenRouterStrictSchema(branch))
+			strictBranches = append(strictBranches, toOpenRouterStrictSchema(branch, root))
 		}
 		out[openRouterKeywordAnyOf] = strictBranches
 	}
@@ -1962,13 +2134,13 @@ func toOpenRouterStrictSchema(node any) any {
 }
 
 func strictOpenRouterProperties(
-	object, properties map[string]any,
+	object, properties, root map[string]any,
 ) (strictProps map[string]any, requiredList []string) {
 	required := openRouterSchemaRequiredSet(object[openRouterKeywordRequired])
 	strictProps = make(map[string]any, len(properties))
 	for key, prop := range properties {
-		strictProp := toOpenRouterStrictSchema(prop)
-		if required[key] || openRouterSchemaAcceptsNull(prop) {
+		strictProp := toOpenRouterStrictSchema(prop, root)
+		if required[key] || validateOpenRouterSchemaValue(nil, prop, root) {
 			strictProps[key] = strictProp
 		} else {
 			strictProps[key] = map[string]any{
@@ -1996,20 +2168,94 @@ func openRouterSchemaRequiredSet(raw any) map[string]bool {
 	return set
 }
 
-func openRouterSchemaAcceptsNull(node any) bool {
+type openRouterNullStripper struct {
+	root map[string]any
+	defs map[string]any
+}
+
+func stripOpenRouterIntroducedNulls(data any, originalSchema map[string]any) any {
+	defs, _ := openRouterSchemaDefs(originalSchema)
+	stripper := openRouterNullStripper{root: originalSchema, defs: defs}
+	return stripper.strip(data, originalSchema)
+}
+
+func (s openRouterNullStripper) strip(value, node any) any {
 	object, ok := node.(map[string]any)
 	if !ok {
-		return false
+		return value
 	}
-	if object[openRouterKeywordType] == openRouterJSONNull {
-		return true
+	if ref, ok := object[openRouterKeywordRef].(string); ok {
+		return s.stripRef(value, ref)
 	}
-	if types, isTypes := object[openRouterKeywordType].([]any); isTypes &&
-		slices.Contains(types, any(openRouterJSONNull)) {
-		return true
+	if branches, ok := object[openRouterKeywordAnyOf].([]any); ok {
+		return s.stripAnyOf(value, object, branches)
 	}
-	branches, ok := object[openRouterKeywordAnyOf].([]any)
-	return ok && slices.ContainsFunc(branches, openRouterSchemaAcceptsNull)
+	if items, ok := object[openRouterKeywordItems]; ok {
+		return s.stripItems(value, items)
+	}
+	if properties, ok := object[openRouterKeywordProperties].(map[string]any); ok {
+		return s.stripObject(value, properties, object[openRouterKeywordRequired])
+	}
+	return value
+}
+
+func (s openRouterNullStripper) stripRef(value any, ref string) any {
+	name, local := openRouterLocalRefName(ref)
+	if !local {
+		return value
+	}
+	target, exists := s.defs[name]
+	if !exists {
+		return value
+	}
+	return s.strip(value, target)
+}
+
+func (s openRouterNullStripper) stripAnyOf(value any, node map[string]any, branches []any) any {
+	if validateOpenRouterSchemaValue(value, node, s.root) {
+		return value
+	}
+	for _, branch := range branches {
+		normalized := s.strip(value, branch)
+		if validateOpenRouterSchemaValue(normalized, node, s.root) {
+			return normalized
+		}
+	}
+	return value
+}
+
+func (s openRouterNullStripper) stripItems(value, items any) any {
+	arrayValue, ok := value.([]any)
+	if !ok {
+		return value
+	}
+	out := make([]any, len(arrayValue))
+	for index, item := range arrayValue {
+		out[index] = s.strip(item, items)
+	}
+	return out
+}
+
+func (s openRouterNullStripper) stripObject(value any, properties map[string]any, rawRequired any) any {
+	objectValue, ok := value.(map[string]any)
+	if !ok {
+		return value
+	}
+	required := openRouterSchemaRequiredSet(rawRequired)
+	out := make(map[string]any, len(objectValue))
+	for key, fieldValue := range objectValue {
+		propSchema, known := properties[key]
+		optional := known && !required[key]
+		if fieldValue == nil && optional && !validateOpenRouterSchemaValue(nil, propSchema, s.root) {
+			continue
+		}
+		if known {
+			out[key] = s.strip(fieldValue, propSchema)
+		} else {
+			out[key] = fieldValue
+		}
+	}
+	return out
 }
 
 func sliceSort(values []string) {
@@ -2029,10 +2275,11 @@ func validateOpenRouterSchemaValue(value, schema, root any) bool {
 		definition, found := lookupOpenRouterSchemaRef(ref, root)
 		return found && validateOpenRouterSchemaValue(value, definition, root)
 	}
-	if branches, ok := object[openRouterKeywordAnyOf].([]any); ok {
-		return slices.ContainsFunc(branches, func(branch any) bool {
+	if branches, ok := object[openRouterKeywordAnyOf].([]any); ok &&
+		!slices.ContainsFunc(branches, func(branch any) bool {
 			return validateOpenRouterSchemaValue(value, branch, root)
-		})
+		}) {
+		return false
 	}
 	return validateOpenRouterSchemaTypedValue(value, object, root)
 }
@@ -2049,23 +2296,108 @@ func validateOpenRouterSchemaTypedValue(value any, object map[string]any, root a
 		return validateOpenRouterSchemaArray(typed, object, root)
 	case string:
 		return validateOpenRouterSchemaString(typed, object)
+	case json.Number, float64:
+		return validateOpenRouterSchemaNumber(value, object)
 	default:
 		return true
 	}
 }
 
-func validateOpenRouterSchemaEnumConst(value any, object map[string]any) bool {
-	if enum, ok := object["enum"].([]any); ok && !openRouterSchemaInList(value, enum) {
+func validateOpenRouterSchemaNumber(value any, object map[string]any) bool {
+	number, ok := openRouterSchemaNumberValue(value)
+	if !ok {
 		return false
 	}
-	if expected, ok := object["const"]; ok && !reflect.DeepEqual(value, expected) {
+	return openRouterSchemaMinimumHolds(number, object) &&
+		openRouterSchemaMaximumHolds(number, object) &&
+		openRouterSchemaNumberMultipleOf(number, object)
+}
+
+func openRouterSchemaMinimumHolds(number float64, object map[string]any) bool {
+	if bound, ok := openRouterSchemaBound(object, openRouterKeywordMinimum); ok && number < bound {
+		return false
+	}
+	if bound, ok := openRouterSchemaBound(object, openRouterKeywordExclusiveMinimum); ok {
+		return number > bound
+	}
+	if flag, ok := object[openRouterKeywordExclusiveMinimum].(bool); ok && flag {
+		if bound, hasBound := openRouterSchemaBound(object, openRouterKeywordMinimum); hasBound {
+			return number > bound
+		}
+	}
+	return true
+}
+
+func openRouterSchemaMaximumHolds(number float64, object map[string]any) bool {
+	if bound, ok := openRouterSchemaBound(object, openRouterKeywordMaximum); ok && number > bound {
+		return false
+	}
+	if bound, ok := openRouterSchemaBound(object, openRouterKeywordExclusiveMaximum); ok {
+		return number < bound
+	}
+	if flag, ok := object[openRouterKeywordExclusiveMaximum].(bool); ok && flag {
+		if bound, hasBound := openRouterSchemaBound(object, openRouterKeywordMaximum); hasBound {
+			return number < bound
+		}
+	}
+	return true
+}
+
+func openRouterSchemaNumberMultipleOf(number float64, object map[string]any) bool {
+	step, ok := openRouterSchemaBound(object, openRouterKeywordMultipleOf)
+	return !ok || openRouterFloatMultipleOf(number, step)
+}
+
+func openRouterSchemaNumberValue(value any) (float64, bool) {
+	var number float64
+	switch typed := value.(type) {
+	case json.Number:
+		parsed, err := strconv.ParseFloat(typed.String(), 64)
+		if err != nil {
+			return 0, false
+		}
+		number = parsed
+	case float64:
+		number = typed
+	default:
+		return 0, false
+	}
+	if math.IsNaN(number) || math.IsInf(number, 0) {
+		return 0, false
+	}
+	return number, true
+}
+
+func openRouterSchemaBound(object map[string]any, key string) (float64, bool) {
+	bound, ok := object[key].(float64)
+	if !ok || math.IsNaN(bound) || math.IsInf(bound, 0) {
+		return 0, false
+	}
+	return bound, true
+}
+
+func openRouterFloatMultipleOf(value, step float64) bool {
+	if step == 0 {
+		return false
+	}
+	ratio := value / step
+	rounded := math.Round(ratio)
+	tolerance := math.Nextafter(1, math.Inf(1)) - 1
+	return math.Abs(ratio-rounded) < tolerance*math.Max(math.Abs(ratio), 1)
+}
+
+func validateOpenRouterSchemaEnumConst(value any, object map[string]any) bool {
+	if enum, ok := object[openRouterKeywordEnum].([]any); ok && !openRouterSchemaInList(value, enum) {
+		return false
+	}
+	if expected, ok := object[openRouterKeywordConst]; ok && !reflect.DeepEqual(value, expected) {
 		return false
 	}
 	return true
 }
 
 func lookupOpenRouterSchemaRef(ref string, root any) (any, bool) {
-	name, ok := strings.CutPrefix(ref, "#/$defs/")
+	name, ok := openRouterLocalRefName(ref)
 	if !ok {
 		return nil, false
 	}
@@ -2073,7 +2405,7 @@ func lookupOpenRouterSchemaRef(ref string, root any) (any, bool) {
 	if !ok {
 		return nil, false
 	}
-	defs, ok := rootObject[openRouterKeywordDefs].(map[string]any)
+	defs, ok := openRouterSchemaDefs(rootObject)
 	if !ok {
 		return nil, false
 	}
@@ -2114,9 +2446,8 @@ func openRouterSchemaTypeMatches(value any, name string) bool {
 	case openRouterJSONNull:
 		return value == nil
 	case "number":
-		_, isNumber := value.(json.Number)
-		_, isFloat := value.(float64)
-		return isNumber || isFloat
+		_, ok := openRouterSchemaNumberValue(value)
+		return ok
 	case "integer":
 		number, ok := value.(json.Number)
 		if !ok || strings.ContainsAny(number.String(), ".eE") {
@@ -2185,6 +2516,14 @@ func validateOpenRouterSchemaObjectField(
 }
 
 func validateOpenRouterSchemaArray(array []any, schema map[string]any, root any) bool {
+	if minItems, ok := openRouterSchemaBound(schema, openRouterKeywordMinItems); ok &&
+		float64(len(array)) < minItems {
+		return false
+	}
+	if maxItems, ok := openRouterSchemaBound(schema, openRouterKeywordMaxItems); ok &&
+		float64(len(array)) > maxItems {
+		return false
+	}
 	items, ok := schema[openRouterKeywordItems]
 	if !ok {
 		return true
@@ -2198,10 +2537,12 @@ func validateOpenRouterSchemaArray(array []any, schema map[string]any, root any)
 }
 
 func validateOpenRouterSchemaString(text string, schema map[string]any) bool {
-	if minLength, ok := schema["minLength"].(float64); ok && float64(len([]rune(text))) < minLength {
+	if minLength, ok := schema[openRouterKeywordMinLength].(float64); ok &&
+		float64(len([]rune(text))) < minLength {
 		return false
 	}
-	if maxLength, ok := schema["maxLength"].(float64); ok && float64(len([]rune(text))) > maxLength {
+	if maxLength, ok := schema[openRouterKeywordMaxLength].(float64); ok &&
+		float64(len([]rune(text))) > maxLength {
 		return false
 	}
 	return true

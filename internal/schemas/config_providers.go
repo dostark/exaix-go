@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/dostark/exaix-go/internal/leaf"
 )
@@ -20,6 +21,7 @@ const (
 	defaultOpenRouterKeyEnv   = "OPENROUTER_API_KEY"
 	defaultOpenRouterSiteName = "Exaix"
 	defaultOpenRouterSiteURL  = "https://exaix.dev"
+	msgProviderPinBlank       = "provider pin must not be blank"
 
 	// OpenRouter.
 	maxOpenRouterModels = 3
@@ -303,9 +305,9 @@ func decodeOpenRouterProviderRouting(val Value, base Path) (OpenRouterProviderRo
 		return OpenRouterProviderRouting{}, issues
 	}
 	var out OpenRouterProviderRouting
-	out.Order, issues = optionalStringSlice(kept, "order", base, issues)
-	out.Only, issues = optionalStringSlice(kept, "only", base, issues)
-	out.Ignore, issues = optionalStringSlice(kept, "ignore", base, issues)
+	out.Order, issues = decodeOpenRouterProviderPinList(kept, "order", base, issues)
+	out.Only, issues = decodeOpenRouterProviderPinList(kept, "only", base, issues)
+	out.Ignore, issues = decodeOpenRouterProviderPinList(kept, "ignore", base, issues)
 	out.Sort, issues = optionalEnumField(kept, "sort", parseOpenRouterSort, base, issues)
 	out.RequireParameters, issues = optionalBoolField(kept, "require_parameters", base, issues)
 	out.AllowFallbacks, issues = optionalBoolField(kept, "allow_fallbacks", base, issues)
@@ -318,6 +320,35 @@ func decodeOpenRouterProviderRouting(val Value, base Path) (OpenRouterProviderRo
 		mp, mpIssues := decodeOpenRouterMaxPrice(mpv, base.Append(KeySeg(keyMaxPrice)))
 		issues = append(issues, mpIssues...)
 		out.MaxPrice = &mp
+	}
+	return out, issues
+}
+
+func decodeOpenRouterProviderPinList(
+	fields map[string]Value, key string, base Path, issues []Issue,
+) ([]string, []Issue) {
+	v, ok := fields[key]
+	if !ok {
+		return nil, issues
+	}
+	path := base.Append(KeySeg(key))
+	if v.Kind != KindList {
+		return nil, append(issues, Issue{Path: path, Code: IssueInvalidType, Message: "expected string array"})
+	}
+	out := make([]string, 0, len(v.Items))
+	for index, item := range v.Items {
+		if item.Kind != KindString {
+			issues = append(issues, Issue{
+				Path: path.Append(IndexSeg(index)), Code: IssueInvalidType, Message: msgExpectedString,
+			})
+			continue
+		}
+		if strings.TrimSpace(item.Text) == "" {
+			issues = append(issues, Issue{
+				Path: path.Append(IndexSeg(index)), Code: IssueInvalidString, Message: msgProviderPinBlank,
+			})
+		}
+		out = append(out, item.Text)
 	}
 	return out, issues
 }

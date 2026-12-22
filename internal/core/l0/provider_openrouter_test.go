@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io/fs"
 	"math"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -87,6 +88,8 @@ type openRouterCapabilityRef struct {
 type openRouterOptionsRef struct {
 	MaxTokens          int64                    `json:"max_tokens"`
 	Temperature        *float64                 `json:"temperature"`
+	TopP               *float64                 `json:"top_p"`
+	Stop               []string                 `json:"stop"`
 	Tools              []openRouterFixtureTool  `json:"tools"`
 	ToolChoice         string                   `json:"tool_choice"`
 	ForcedToolName     string                   `json:"forced_tool_name"`
@@ -407,7 +410,8 @@ func requestFromFixture(t *testing.T, tc openRouterRequestCase) OpenRouterReques
 	}
 	return OpenRouterRequest{
 		Model: tc.Model, Prompt: tc.Prompt, MaxTokens: tc.Options.MaxTokens,
-		Temperature: fieldFromPtr(tc.Options.Temperature), TraceID: tc.Options.TraceID,
+		Temperature: fieldFromPtr(tc.Options.Temperature), TopP: fieldFromPtr(tc.Options.TopP),
+		Stop: tc.Options.Stop, TraceID: tc.Options.TraceID,
 		Config: cfg, Classification: leaf.DataClassificationInternal,
 		Capability: capabilityFromFixture(tc.Capability), Tools: toolsFromFixture(tc.Options.Tools),
 		ToolChoice: choice, ForcedToolName: tc.Options.ForcedToolName,
@@ -525,8 +529,30 @@ func assertResponseReference(t *testing.T, tc openRouterResponseCase, result Ope
 		if got.ID != want.ID || got.Name != want.Name {
 			t.Fatalf("%s: tool[%d] = %s/%s, want %s/%s", tc.ID, index, got.ID, got.Name, want.ID, want.Name)
 		}
+		if !openRouterToolInputMatches(got.Input, want.Input) {
+			raw, err := json.Marshal(got.Input)
+			if err != nil {
+				t.Fatalf("%s: tool[%d] input marshal: %v", tc.ID, index, err)
+			}
+			t.Fatalf("%s: tool[%d] input = %s, want %s", tc.ID, index, raw, want.Input)
+		}
 	}
 	assertTokenMapMatches(t, tc.ID, result, cost, ref.TokenMap)
+}
+
+func openRouterToolInputMatches(got ToolParams, want json.RawMessage) bool {
+	if len(bytes.TrimSpace(want)) == 0 {
+		return true
+	}
+	gotJSON, err := json.Marshal(got)
+	if err != nil {
+		return false
+	}
+	var gotValue, wantValue any
+	if json.Unmarshal(gotJSON, &gotValue) != nil || json.Unmarshal(want, &wantValue) != nil {
+		return false
+	}
+	return reflect.DeepEqual(gotValue, wantValue)
 }
 
 func assertResponseCases(t *testing.T, fixture openRouterFixture) {
@@ -782,6 +808,242 @@ func TestOpenRouterStructuredOutputRetryAndValidation(t *testing.T) {
 	plan := assertOpenRouterStructuredPlans(t, strict)
 	assertOpenRouterStructuredValidation(t, strict, plan)
 	assertOpenRouterStructuredRequest(t, strict)
+	assertOpenRouterStructuredOptionalNulls(t)
+	assertOpenRouterStructuredDefsStrict(t)
+	assertOpenRouterStructuredConstraints(t)
+	assertOpenRouterStructuredSchemaRejections(t)
+}
+
+func assertOpenRouterStructuredOptionalNulls(t *testing.T) {
+	t.Helper()
+	assertOpenRouterOptionalNullStrips(t)
+	assertOpenRouterLegalNullPreserves(t)
+}
+
+func assertOpenRouterOptionalNullStrips(t *testing.T) {
+	t.Helper()
+	schema := json.RawMessage(`{"type":"object","properties":{"a":{"type":"string"},` +
+		`"b":{"type":"string"},"c":{"anyOf":[{"type":"string"},{"type":"null"}]}},` +
+		`"required":["a","c"]}`)
+	plan, err := PlanOpenRouterOutput(schema)
+	if err != nil || plan.Mode != "json_schema" {
+		t.Fatalf("optional-null schema plan = %+v, %v", plan, err)
+	}
+	result, err := CompleteOpenRouterStructuredOutput(OpenRouterResult{
+		Content: `{"a":"x","b":null,"c":null}`, FinishReason: "stop",
+	}, schema, plan)
+	if err != nil {
+		t.Fatalf("optional-null reply refused: %v", err)
+	}
+	var got map[string]any
+	if err = json.Unmarshal([]byte(result.Content), &got); err != nil {
+		t.Fatalf("normalized content = %q: %v", result.Content, err)
+	}
+	if _, hasB := got["b"]; hasB {
+		t.Fatalf("introduced optional null was not stripped: %s", result.Content)
+	}
+	if _, hasC := got["c"]; !hasC || got["c"] != nil || got["a"] != "x" {
+		t.Fatalf("legal fields changed: %s", result.Content)
+	}
+}
+
+func assertOpenRouterLegalNullPreserves(t *testing.T) {
+	t.Helper()
+	legal := json.RawMessage(`{"type":"object","properties":{"enumValue":{"enum":["x",null]},` +
+		`"constValue":{"const":null},"unionValue":{"type":["string","null"]},` +
+		`"nested":{"$ref":"#/$defs/Nullable"},"choice":{"anyOf":[{"type":"null"},{"type":"string"}]}},` +
+		`"$defs":{"Nullable":{"type":"object","properties":{"value":{"enum":["y",null]}}}}}`)
+	legalPlan, err := PlanOpenRouterOutput(legal)
+	if err != nil || legalPlan.Mode != "json_schema" {
+		t.Fatalf("legal-null schema plan = %+v, %v", legalPlan, err)
+	}
+	legalResult, err := CompleteOpenRouterStructuredOutput(OpenRouterResult{
+		Content: `{"enumValue":null,"constValue":null,"unionValue":null,` +
+			`"nested":{"value":null},"choice":null}`,
+		FinishReason: "stop",
+	}, legal, legalPlan)
+	if err != nil {
+		t.Fatalf("legal null reply refused: %v", err)
+	}
+	var legalGot map[string]any
+	if err = json.Unmarshal([]byte(legalResult.Content), &legalGot); err != nil {
+		t.Fatalf("legal normalized content = %q: %v", legalResult.Content, err)
+	}
+	for _, key := range []string{"enumValue", "constValue", "unionValue", "choice"} {
+		if value, present := legalGot[key]; !present || value != nil {
+			t.Fatalf("legal null %s changed: %s", key, legalResult.Content)
+		}
+	}
+}
+
+func openRouterDefsTestSchema() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{"child":{"$ref":"#/$defs/Child"},` +
+		`"choice":{"anyOf":[{"type":"object","properties":{"kind":{"const":"a"},"note":{"type":"string"}},` +
+		`"required":["kind"]},{"type":"object","properties":{"kind":{"const":"b"},"count":{"type":"number"}},` +
+		`"required":["kind"]}]}},"required":["child","choice"],"$defs":{"Child":{"type":"object",` +
+		`"properties":{"title":{"type":"string"},"optional":{"type":"string"}},"required":["title"]}}}`)
+}
+
+func assertOpenRouterStructuredDefsStrict(t *testing.T) {
+	t.Helper()
+	schema := openRouterDefsTestSchema()
+	plan, err := PlanOpenRouterOutput(schema)
+	if err != nil || plan.Mode != "json_schema" {
+		t.Fatalf("defs schema plan = %+v, %v", plan, err)
+	}
+	assertOpenRouterDefsStrictSchema(t, plan)
+	assertOpenRouterDefsStripsNulls(t, schema, plan)
+	assertOpenRouterDefsNonStrictPlan(t)
+}
+
+func assertOpenRouterDefsStrictSchema(t *testing.T, plan OpenRouterStructuredPlan) {
+	t.Helper()
+	strict := openRouterStrictSchema(t, plan)
+	defs, ok := strict["$defs"].(map[string]any)
+	if !ok {
+		t.Fatalf("strict schema lost $defs: %v", strict)
+	}
+	child, ok := defs["Child"].(map[string]any)
+	if !ok {
+		t.Fatalf("strict schema lost Child: %v", defs)
+	}
+	if allowed, isBool := child["additionalProperties"].(bool); !isBool || allowed {
+		t.Fatalf("strict $defs Child did not close additionalProperties: %v", child)
+	}
+	required, ok := child["required"].([]any)
+	if !ok || len(required) != 2 || !slicesContainAny(required, "title") || !slicesContainAny(required, "optional") {
+		t.Fatalf("strict $defs Child required = %v", child["required"])
+	}
+	props, ok := child["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("strict $defs Child lacks properties: %v", child)
+	}
+	optional, _ := props["optional"].(map[string]any)
+	if _, wrapped := optional["anyOf"]; !wrapped {
+		t.Fatalf("strict $defs optional property was not made nullable: %v", props)
+	}
+}
+
+func assertOpenRouterDefsStripsNulls(t *testing.T, schema json.RawMessage, plan OpenRouterStructuredPlan) {
+	t.Helper()
+	result, err := CompleteOpenRouterStructuredOutput(OpenRouterResult{
+		Content:      `{"child":{"title":"t","optional":null},"choice":{"kind":"a","note":null}}`,
+		FinishReason: "stop",
+	}, schema, plan)
+	if err != nil {
+		t.Fatalf("refs/anyOf optional-null reply refused: %v", err)
+	}
+	var got struct {
+		Child  map[string]any `json:"child"`
+		Choice map[string]any `json:"choice"`
+	}
+	if err = json.Unmarshal([]byte(result.Content), &got); err != nil {
+		t.Fatalf("refs normalized content = %q: %v", result.Content, err)
+	}
+	if _, present := got.Child["optional"]; present {
+		t.Fatalf("optional child null was not stripped: %s", result.Content)
+	}
+	if _, present := got.Choice["note"]; present {
+		t.Fatalf("optional anyOf branch null was not stripped: %s", result.Content)
+	}
+}
+
+func assertOpenRouterDefsNonStrictPlan(t *testing.T) {
+	t.Helper()
+	for _, raw := range []string{
+		`{"type":"object","properties":{"value":{"type":"string"}},"required":["value"],` +
+			`"$defs":{"Record":{"type":"object","additionalProperties":{"type":"string"}}}}`,
+		`{"$ref":"#/$defs/Record","$defs":{"Record":{"type":"object",` +
+			`"additionalProperties":{"type":"string"}}}}`,
+	} {
+		nestedPlan, err := PlanOpenRouterOutput(json.RawMessage(raw))
+		if err != nil || nestedPlan.Mode != "json_object" ||
+			nestedPlan.Reason != "schema_not_strict_representable" {
+			t.Fatalf("non-strict $defs schema plan = %+v, %v", nestedPlan, err)
+		}
+	}
+}
+
+func slicesContainAny(values []any, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
+
+func openRouterStrictSchema(t *testing.T, plan OpenRouterStructuredPlan) map[string]any {
+	t.Helper()
+	var format struct {
+		Type       string `json:"type"`
+		JSONSchema struct {
+			Strict bool           `json:"strict"`
+			Schema map[string]any `json:"schema"`
+		} `json:"json_schema"`
+	}
+	if err := json.Unmarshal(plan.ResponseFormat, &format); err != nil {
+		t.Fatalf("response format = %s: %v", plan.ResponseFormat, err)
+	}
+	if format.Type != "json_schema" || !format.JSONSchema.Strict || format.JSONSchema.Schema == nil {
+		t.Fatalf("response format is not strict json_schema: %s", plan.ResponseFormat)
+	}
+	return format.JSONSchema.Schema
+}
+
+func assertOpenRouterStructuredConstraints(t *testing.T) {
+	t.Helper()
+	schema := json.RawMessage(`{"type":"object","properties":{` +
+		`"min":{"type":"number","minimum":0},"max":{"type":"number","maximum":10},` +
+		`"exMin":{"type":"number","exclusiveMinimum":0},"exMax":{"type":"number","exclusiveMaximum":10},` +
+		`"mult":{"type":"number","multipleOf":0.1},` +
+		`"steps":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":2}},` +
+		`"required":["min","max","exMin","exMax","mult","steps"]}`)
+	plan, err := PlanOpenRouterOutput(schema)
+	if err != nil || plan.Mode != "json_schema" {
+		t.Fatalf("constraint schema plan = %+v, %v", plan, err)
+	}
+	valid := `{"min":0,"max":10,"exMin":0.1,"exMax":9.9,"mult":0.3,"steps":["a"]}`
+	if _, err := CompleteOpenRouterStructuredOutput(OpenRouterResult{
+		Content: valid, FinishReason: "stop",
+	}, schema, plan); err != nil {
+		t.Fatalf("valid constrained content %s refused: %v", valid, err)
+	}
+	invalid := map[string]string{
+		"minimum":           `{"min":-0.1,"max":10,"exMin":0.1,"exMax":9.9,"mult":0.3,"steps":["a"]}`,
+		"maximum":           `{"min":0,"max":10.1,"exMin":0.1,"exMax":9.9,"mult":0.3,"steps":["a"]}`,
+		"exclusive minimum": `{"min":0,"max":10,"exMin":0,"exMax":9.9,"mult":0.3,"steps":["a"]}`,
+		"exclusive maximum": `{"min":0,"max":10,"exMin":0.1,"exMax":10,"mult":0.3,"steps":["a"]}`,
+		"multiple of":       `{"min":0,"max":10,"exMin":0.1,"exMax":9.9,"mult":2.33,"steps":["a"]}`,
+		"empty steps":       `{"min":0,"max":10,"exMin":0.1,"exMax":9.9,"mult":0.3,"steps":[]}`,
+		"too many steps":    `{"min":0,"max":10,"exMin":0.1,"exMax":9.9,"mult":0.3,"steps":["a","b","c"]}`,
+	}
+	for name, content := range invalid {
+		t.Run(name, func(t *testing.T) {
+			if _, err := CompleteOpenRouterStructuredOutput(OpenRouterResult{
+				Content: content, FinishReason: "stop",
+			}, schema, plan); !errors.Is(err, ErrCompatibleResponseInvalid) {
+				t.Fatalf("invalid constrained content %s error = %v", content, err)
+			}
+		})
+	}
+}
+
+func assertOpenRouterStructuredSchemaRejections(t *testing.T) {
+	t.Helper()
+	cases := map[string]string{
+		"malformed required":       `{"type":"object","properties":{"a":{"type":"string"}},"required":"a"}`,
+		"malformed nested require": `{"type":"object","properties":{"a":{"type":"object","required":1}}}`,
+		"malformed defs":           `{"type":"object","$defs":[]}`,
+		"malformed nested defs":    `{"type":"object","properties":{"a":{"type":"object","$defs":"none"}}}`,
+	}
+	for name, raw := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := PlanOpenRouterOutput(json.RawMessage(raw)); !errors.Is(err, ErrCompatibleResponseInvalid) {
+				t.Fatalf("PlanOpenRouterOutput(%s) error = %v", name, err)
+			}
+		})
+	}
 }
 
 func assertOpenRouterStructuredPlans(t *testing.T, strict json.RawMessage) OpenRouterStructuredPlan {
@@ -968,7 +1230,7 @@ func TestOpenRouterCacheBreakpointsByModel(t *testing.T) {
 }
 
 func TestOpenRouterResponseScreeningRejectsHostileInput(t *testing.T) {
-	assertRejected := func(name string, raw []byte) {
+	assertRejected := func(t *testing.T, name string, raw []byte) {
 		t.Helper()
 		if _, _, err := DecodeOpenRouterResponse(
 			raw, OpenRouterDefaultResponseBytes, "vendor/model",
@@ -976,29 +1238,121 @@ func TestOpenRouterResponseScreeningRejectsHostileInput(t *testing.T) {
 			t.Fatalf("%s: error = %v, want ErrCompatibleResponseInvalid", name, err)
 		}
 	}
-	assertRejected("invalid utf8",
+	assertRejected(t, "invalid utf8",
 		[]byte("{\"model\":\"vendor/model\",\"choices\":[{\"message\":{\"content\":\"\xff\"}}]}"))
-	assertRejected("nul control", []byte(`{"model":"vendor/model","choices":[{"message":{"content":"a\u0000b"}}]}`))
-	assertRejected("bidi control", []byte(`{"model":"vendor/model","choices":[{"message":{"content":"a\u202eb"}}]}`))
-	assertRejected("error in 200", []byte(`{"error":{"code":402,"message":"no credits"}}`))
-	assertRejected("finish reason error",
+	for _, tc := range openRouterHostileFieldCases() {
+		t.Run(tc.name, func(t *testing.T) { assertRejected(t, tc.name, []byte(tc.raw)) })
+	}
+	assertRejected(t, "error in 200", []byte(`{"error":{"code":402,"message":"no credits"}}`))
+	assertRejected(t, "finish reason error",
 		[]byte(`{"model":"vendor/model","choices":[{"message":{"content":"x"},"finish_reason":"error"}]}`))
-	assertRejected("model mismatch",
+	assertRejected(t, "model mismatch",
 		[]byte(`{"model":"other/model","choices":[{"message":{"content":"x"},"finish_reason":"stop"}]}`))
 	cleaned := CleanOpenRouterUpstreamText("bad\x1b[31m\u202e"+strings.Repeat("A", 500), OpenRouterErrorFieldMaxChars)
 	if strings.ContainsAny(cleaned, "\x1b\u202e") || len(cleaned) > OpenRouterErrorFieldMaxChars {
 		t.Fatalf("cleaned text = %q", cleaned)
 	}
 	fixture := loadOpenRouterFixture(t)
-	for _, tc := range fixture.ErrorCases {
-		if tc.ID != "400-hostile-message-and-raw" {
+	assertOpenRouterScreeningFixtureResponses(t, fixture)
+	assertOpenRouterScreeningFixtureErrors(t, fixture)
+}
+
+func openRouterHostileFieldCases() []struct {
+	name string
+	raw  string
+} {
+	return []struct {
+		name string
+		raw  string
+	}{
+		{"content nul control", `{"model":"vendor/model","choices":[{"message":{"content":"a\u0000b"}}]}`},
+		{"content bidi control", `{"model":"vendor/model","choices":[{"message":{"content":"a\u202eb"}}]}`},
+		{"reasoning content bidi", `{"model":"vendor/model","choices":[{"message":{"content":"ok",` +
+			`"reasoning_content":"a\u202eb"},"finish_reason":"stop"}]}`},
+		{"finish reason control", `{"model":"vendor/model","choices":[{"message":{"content":"ok"},` +
+			`"finish_reason":"stop\u001b[31m"}]}`},
+		{"native finish reason bidi", `{"model":"vendor/model","choices":[{"message":{"content":"ok"},` +
+			`"finish_reason":"stop","native_finish_reason":"moderation\u202e"}]}`},
+		{"tool call id control", `{"model":"vendor/model","choices":[{"message":{"content":"ok",` +
+			`"tool_calls":[{"id":"call\u0000_1","type":"function",` +
+			`"function":{"name":"read_file","arguments":"{\"path\":\"a.txt\"}"}}]},` +
+			`"finish_reason":"tool_calls"}]}`},
+		{"tool call name bidi", `{"model":"vendor/model","choices":[{"message":{"content":"ok",` +
+			`"tool_calls":[{"id":"call_1","type":"function",` +
+			`"function":{"name":"read\u202e_file","arguments":"{\"path\":\"a.txt\"}"}}]},` +
+			`"finish_reason":"tool_calls"}]}`},
+		{"tool call arguments control", `{"model":"vendor/model","choices":[{"message":{"content":"ok",` +
+			`"tool_calls":[{"id":"call_1","type":"function",` +
+			`"function":{"name":"read_file","arguments":"{\"path\":\"a\\u001b[31m.txt\"}"}}]},` +
+			`"finish_reason":"tool_calls"}]}`},
+		{"tool call input key bidi", `{"model":"vendor/model","choices":[{"message":{"content":"ok",` +
+			`"tool_calls":[{"id":"call_1","type":"function",` +
+			`"function":{"name":"read_file","arguments":"{\"pa\\u202eth\":\"a.txt\"}"}}]},` +
+			`"finish_reason":"tool_calls"}]}`},
+		{"raw tool call extra control", `{"model":"vendor/model","choices":[{"message":{"content":"ok",` +
+			`"tool_calls":[{"id":"call_1","type":"function","audit":"notice\u001b[31m",` +
+			`"function":{"name":"read_file","arguments":"{\"path\":\"a.txt\"}"}}]},` +
+			`"finish_reason":"tool_calls"}]}`},
+		{"reasoning details control", `{"model":"vendor/model","choices":[{"message":{"content":"ok",` +
+			`"reasoning_details":[{"type":"reasoning.text","text":"think\u001b[31m"}]},` +
+			`"finish_reason":"stop"}]}`},
+		{"reasoning details key bidi", `{"model":"vendor/model","choices":[{"message":{"content":"ok",` +
+			`"reasoning_details":[{"type":"reasoning.text","text":"think","sig\u202e":"x"}]},` +
+			`"finish_reason":"stop"}]}`},
+	}
+}
+
+func assertOpenRouterScreeningFixtureResponses(t *testing.T, fixture openRouterFixture) {
+	t.Helper()
+	for _, tc := range fixture.ResponseCases {
+		if tc.ID != "reflected-secret-response" {
 			continue
 		}
-		failure := DecodeOpenRouterError(tc.Status, 0, []byte(tc.Body))
-		if strings.Contains(failure.Message, "RAW-UPSTREAM-PAYLOAD-SENTINEL") ||
-			strings.Contains(failure.Message, "FLAGGED-USER-INPUT-SENTINEL") ||
-			strings.Contains(failure.Message, strings.Repeat("A", OpenRouterErrorFieldMaxChars+1)) {
-			t.Fatalf("hostile error message leaked or exceeded cap: %q", failure.Message)
+		result, _, err := DecodeOpenRouterResponse([]byte(tc.Raw), tc.MaxBytes, tc.ConfiguredModel)
+		if err != nil {
+			t.Fatalf("reflected-secret response should decode for transport screening: %v", err)
+		}
+		assertOpenRouterReflectedSecretDecoded(t, result)
+	}
+}
+
+func assertOpenRouterScreeningFixtureErrors(t *testing.T, fixture openRouterFixture) {
+	t.Helper()
+	for _, tc := range fixture.ErrorCases {
+		switch tc.ID {
+		case "400-hostile-message-and-raw":
+			failure := DecodeOpenRouterError(tc.Status, 0, []byte(tc.Body))
+			if strings.Contains(failure.Message, "RAW-UPSTREAM-PAYLOAD-SENTINEL") ||
+				strings.Contains(failure.Message, "FLAGGED-USER-INPUT-SENTINEL") ||
+				strings.Contains(failure.Message, strings.Repeat("A", OpenRouterErrorFieldMaxChars+1)) {
+				t.Fatalf("hostile error message leaked or exceeded cap: %q", failure.Message)
+			}
+		case "400-reflected-secret-message":
+			failure := DecodeOpenRouterError(tc.Status, 0, []byte(tc.Body))
+			if !strings.Contains(failure.Message, openRouterReflectedSecretSentinel) {
+				t.Fatalf("reflected-secret error message was dropped: %q", failure.Message)
+			}
+		}
+	}
+}
+
+const openRouterReflectedSecretSentinel = "REFLECTED-SECRET-SENTINEL-272"
+
+func assertOpenRouterReflectedSecretDecoded(t *testing.T, result OpenRouterResult) {
+	t.Helper()
+	input, err := json.Marshal(result.ToolCalls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ReasoningContent == nil || len(result.ReasoningDetails) == 0 || len(result.ToolCalls) == 0 {
+		t.Fatalf("reflected-secret response fields are missing: %+v", result)
+	}
+	for _, field := range []string{
+		result.Model, result.Content, *result.ReasoningContent,
+		string(result.ReasoningDetails[0]), string(input),
+	} {
+		if !strings.Contains(field, openRouterReflectedSecretSentinel) {
+			t.Fatalf("reflected secret missing from decoded field %q", field)
 		}
 	}
 }
@@ -1039,6 +1393,7 @@ func openRouterFailureExpectations() map[string]openRouterFailureExpectation {
 		"503-generic":                   {OpenRouterFailureCountedFailure, leaf.ProviderOutcomeUnknown, false, 0},
 		"504-gateway-timeout":           {OpenRouterFailureCountedFailure, leaf.ProviderOutcomeUnknown, false, 0},
 		"400-hostile-message-and-raw":   {OpenRouterFailureNotCounted, leaf.ProviderErrorReason, false, 0},
+		"400-reflected-secret-message":  {OpenRouterFailureNotCounted, leaf.ProviderErrorReason, false, 0},
 		"400-non-json-body":             {OpenRouterFailureNotCounted, leaf.ProviderErrorReason, false, 0},
 	}
 }
@@ -1245,6 +1600,20 @@ func assertOpenRouterPrivacyConflicts(t *testing.T, pin *schemas.OpenRouterRouti
 				Only: []string{"a"}, AllowFallbacks: schemas.Set(true),
 			},
 		}},
+		"blank only": {Routing: &schemas.OpenRouterRoutingConfig{
+			Provider: &schemas.OpenRouterProviderRouting{Only: []string{"  "}},
+		}},
+		"blank order": {Routing: &schemas.OpenRouterRoutingConfig{
+			Provider: &schemas.OpenRouterProviderRouting{Order: []string{""}},
+		}},
+		"blank only entry": {Routing: &schemas.OpenRouterRoutingConfig{
+			Provider: &schemas.OpenRouterProviderRouting{Only: []string{"openai", "\t"}},
+		}},
+		"blank ignore": {Routing: &schemas.OpenRouterRoutingConfig{
+			Provider: &schemas.OpenRouterProviderRouting{
+				Only: []string{"openai"}, Ignore: []string{"  "},
+			},
+		}},
 	}
 	for name, cfg := range conflicts {
 		_, err := OpenRouterPrivacyPlan(cfg, leaf.DataClassificationRestricted, false)
@@ -1272,6 +1641,20 @@ func assertOpenRouterPrivacyManaged(t *testing.T, _ *schemas.OpenRouterRoutingCo
 		managed, leaf.DataClassificationRestricted, true,
 	); !errors.Is(err, ErrOpenRouterPrivacyUnenforceable) {
 		t.Fatalf("managed ignore error = %v", err)
+	}
+	blankManaged := map[string]*schemas.OpenRouterProviderRouting{
+		"blank singleton":  {Only: []string{" "}, Order: []string{" "}},
+		"blank order":      {Only: []string{"openai"}, Order: []string{""}},
+		"whitespace order": {Only: []string{"openai"}, Order: []string{" openai "}},
+		"multi only":       {Only: []string{"openai", "other"}, Order: []string{"openai"}},
+	}
+	for name, provider := range blankManaged {
+		cfg := schemas.AIOpenRouterConfig{Routing: &schemas.OpenRouterRoutingConfig{Provider: provider}}
+		if _, err := OpenRouterPrivacyPlan(
+			cfg, leaf.DataClassificationRestricted, true,
+		); !errors.Is(err, ErrOpenRouterPrivacyUnenforceable) {
+			t.Fatalf("managed %s error = %v", name, err)
+		}
 	}
 }
 

@@ -596,6 +596,32 @@ func TestConfigAuditHitlValidation(t *testing.T) {
 	})
 }
 
+func TestOpenRouterProviderRoutingPinsRejectBlankValues(t *testing.T) {
+	t.Parallel()
+	cfg := mustDecodeConfig(t, []byte("[system]\nroot=\"/w\"\n"+
+		"[ai_openrouter.routing.provider]\norder=[\"OpenAI\"]\nonly=[\"openai\"]\nignore=[\"other\"]\n"))
+	if _, ok := cfg.ProviderOptions[string(leaf.ProviderOpenRouter)]; !ok {
+		t.Fatalf("missing openrouter provider options")
+	}
+	cases := []struct {
+		name string
+		line string
+		path string
+	}{
+		{"blank order", `order=[""]`, "ai_openrouter.routing.provider.order[0]"},
+		{"whitespace order", `order=["   "]`, "ai_openrouter.routing.provider.order[0]"},
+		{"second blank only entry", `only=["openai", "\t"]`, "ai_openrouter.routing.provider.only[1]"},
+		{"blank ignore", `ignore=[" "]`, "ai_openrouter.routing.provider.ignore[0]"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			raw := "[system]\nroot=\"/w\"\n[ai_openrouter.routing.provider]\n" + tc.line + "\n"
+			assertValidationIssueAt(t, "config.ConfigSchema", raw, tc.path, IssueInvalidString)
+		})
+	}
+}
+
 func assertAllConfigsRejected(t *testing.T, inputs []string) {
 	t.Helper()
 	for _, raw := range inputs {
