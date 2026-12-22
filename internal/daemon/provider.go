@@ -589,7 +589,7 @@ func (b *providerBroker) finishRoundSend(
 		Model: httpRes.Result.Model, FinishReason: httpRes.Result.FinishReason, Usage: httpRes.Result.Usage,
 	}
 	_, err := b.recordTerminalSuccess(
-		ctx, completion, permit, run, compat, attempt.ProviderCompletion{},
+		ctx, completion, permit, run, compat, httpRes.ReportedCost, attempt.ProviderCompletion{},
 	)
 	if err != nil {
 		return l0.ProviderRoundResponse{}, err
@@ -855,7 +855,9 @@ func (b *providerBroker) finishSend(
 	if _, err := encodeTaskReply(call.Task, completion); err != nil {
 		return b.recordDispatchFailure(ctx, call, permit, run, leaf.ProviderResponseInvalid)
 	}
-	return b.recordTerminalSuccess(ctx, call, permit, run, httpRes.Result, completion)
+	return b.recordTerminalSuccess(
+		ctx, call, permit, run, httpRes.Result, httpRes.ReportedCost, completion,
+	)
 }
 
 func (b *providerBroker) recordDispatchFailure(
@@ -877,13 +879,35 @@ func (b *providerBroker) recordTerminalSuccess(
 	permit broker.EgressPermit,
 	run providerDispatch,
 	result l0.CompatibleChatResult,
+	reportedCost *l0.ReportedCost,
 	completion attempt.ProviderCompletion,
 ) (attempt.ProviderCompletion, error) {
 	route := run.route
 	elapsed := b.cfg.Clock().UTC().Sub(run.startedAt)
-	costPtr, costField := b.priceCompatibleResult(route, result)
+	reservedNUSD := run.reservation.estimate.EstimatedNUSD
+	var costPtr *float64
+	var costField schemas.Field[float64]
+	var usagePayload l0.CompatibleUsagePayload
+	var settlement callSettlement
+	if route.Kind == l0.RouteKindOpenRouter {
+		usageCost := l0.ResolveOpenRouterUsageCost(route.Model, result.Usage, reportedCost, reservedNUSD)
+		costPtr = usageCost.CostUSD
+		costField = openRouterCostField(costPtr)
+		usagePayload = l0.BuildOpenRouterUsage(route, result, usageCost)
+		settlement = openRouterSuccessSettlement(usageCost, reservedNUSD)
+	} else {
+		costPtr, costField = b.priceCompatibleResult(route, result)
+		usagePayload = l0.BuildCompatibleUsage(route, result, costPtr)
+		settlement = successSettlement(costPtr, reservedNUSD, "", "")
+	}
 	defer run.reservation.settle()
 	completedPayload := l0.BuildCompatibleCallCompleted(route, result, call.TraceID, elapsed, costPtr)
+	if route.Kind == l0.RouteKindOpenRouter {
+		reserved := reservedNUSD
+		completedPayload.CostStatus = settlement.CostStatus
+		completedPayload.CostSource = settlement.CostSource
+		completedPayload.ReservedNUSD = &reserved
+	}
 	completedInput, err := b.newJournalInput(
 		call.TraceID, route.ProviderID, l0.CompatibleCallCompleted, completedPayload,
 	)
@@ -896,14 +920,14 @@ func (b *providerBroker) recordTerminalSuccess(
 	completedInput.CacheReadTokens = result.Usage.CacheReadTokens
 	completedInput.CacheCreationTokens = result.Usage.CacheCreationTokens
 
-	usagePayload := l0.BuildCompatibleUsage(route, result, costPtr)
 	usageInput, err := b.newJournalInput(call.TraceID, route.ProviderID, l0.CompatibleUsageRecorded, usagePayload)
 	if err != nil {
 		return attempt.ProviderCompletion{}, b.auditUnavailable(call, l0.CompatibleUsageRecorded)
 	}
 
-	outcome, costNUSD := successSettlement(costPtr)
-	inputs, err := b.withSettlement(call, run, []l1.JournalInput{completedInput, usageInput}, outcome, costNUSD)
+	inputs, err := b.withSettlement(
+		call, run, []l1.JournalInput{completedInput, usageInput}, settlement,
+	)
 	if err != nil {
 		return attempt.ProviderCompletion{}, b.auditUnavailable(call, EventProviderCallSettled)
 	}
@@ -924,22 +948,36 @@ func (b *providerBroker) recordTerminalSuccess(
 		fieldProviderDest, permit.DestinationID(),
 		fieldProviderOutcome, providerOutcomeCompleted,
 	)
-	if costPtr == nil && run.reservation.capped {
+	unknownPrice := costPtr == nil &&
+		(route.Kind != l0.RouteKindOpenRouter || settlement.CostSource == l0.UsageCostSourceUnknown)
+	if unknownPrice && run.reservation.capped {
 		return attempt.ProviderCompletion{}, providerReasonErr(leaf.ProviderPricingUnavailable)
 	}
 	return completion, nil
 }
 
+func openRouterCostField(cost *float64) schemas.Field[float64] {
+	if cost == nil {
+		return schemas.Null[float64]()
+	}
+	return schemas.Set(*cost)
+}
+
+func openRouterSuccessSettlement(cost l0.OpenRouterUsageCost, reservedNUSD int64) callSettlement {
+	if cost.CostSource == l0.UsageCostSourcePartial {
+		reserved := reservedNUSD
+		return callSettlement{
+			Outcome: l0.SettlementCharged, CostNUSD: &reserved,
+			CostStatus: l0.UsageCostSourcePartial, CostSource: l0.UsageCostSourcePartial,
+			ReservedNUSD: &reserved,
+		}
+	}
+	return successSettlement(cost.CostUSD, reservedNUSD, cost.CostSource, cost.Status)
+}
+
 func (b *providerBroker) priceCompatibleResult(
 	route l0.CompatibleRoute, result l0.CompatibleChatResult,
 ) (*float64, schemas.Field[float64]) {
-	if route.Kind == l0.RouteKindOpenRouter {
-		cost, priced := l0.PriceOpenRouterUsage(route.Model, result.Usage)
-		if !priced {
-			return nil, schemas.Null[float64]()
-		}
-		return &cost, schemas.Set(cost)
-	}
 	price, ok := b.prices[string(route.Profile)+":"+result.Model]
 	if !ok {
 		return nil, schemas.Null[float64]()
@@ -968,8 +1006,8 @@ func (b *providerBroker) recordTerminalFailure(
 	if err != nil {
 		return b.auditUnavailable(call, l0.CompatibleCallFailed)
 	}
-	outcome, costNUSD := failureSettlement(reason)
-	inputs, err := b.withSettlement(call, run, []l1.JournalInput{failedInput}, outcome, costNUSD)
+	settlement := failureSettlement(reason)
+	inputs, err := b.withSettlement(call, run, []l1.JournalInput{failedInput}, settlement)
 	if err != nil {
 		return b.auditUnavailable(call, EventProviderCallSettled)
 	}

@@ -128,9 +128,9 @@ const (
 
 // UsageCostSource names how a settled call obtained its cost.
 const (
-	UsageCostSourceProviderReported = "provider_reported"
+	UsageCostSourceProviderReported = string(CostSourceProviderReported)
 	UsageCostSourcePartial          = "partial"
-	UsageCostSourceEstimated        = "estimated"
+	UsageCostSourceEstimated        = string(CostSourceEstimated)
 	UsageCostSourceUnknown          = "unknown"
 )
 
@@ -538,6 +538,75 @@ type ReportedCost struct {
 	ReasoningTokens          *int64
 }
 
+// ResolveOpenRouterUsageCost maps one decoded response onto the typed OpenRouter cost contract.
+// Provider-reported credits are authoritative; an own-key receipt stays partial at the reserved bound;
+// an absent report uses the recorded static estimate; an absent price remains unknown.
+func ResolveOpenRouterUsageCost(
+	model string, usage CompatibleChatUsage, reported *ReportedCost, reservedNUSD int64,
+) OpenRouterUsageCost {
+	cost := OpenRouterUsageCost{EstimatedUSD: reservedEstimateUSD(reservedNUSD)}
+	if reported != nil && reported.IsBYOK {
+		cost.CostSource = UsageCostSourcePartial
+		cost.Status = UsageCostSourcePartial
+		cost.ReportedCreditsUSD = cloneCostFloat(reported.CreditsUSD)
+		cost.UpstreamInferenceCostUSD = cloneCostFloat(reported.UpstreamInferenceCostUSD)
+		cost.CacheDiscountUSD = cloneCostFloat(reported.CacheDiscountUSD)
+		return cost
+	}
+	if reported != nil && validReportedCostValue(reported.CreditsUSD) {
+		credits := *reported.CreditsUSD
+		reportedCredits := credits
+		cost.CostUSD = &credits
+		cost.CostSource = UsageCostSourceProviderReported
+		cost.ReportedCreditsUSD = &reportedCredits
+		cost.UpstreamInferenceCostUSD = cloneCostFloat(reported.UpstreamInferenceCostUSD)
+		cost.CacheDiscountUSD = cloneCostFloat(reported.CacheDiscountUSD)
+		cost.DeltaUSD = costEstimateDelta(credits, cost.EstimatedUSD)
+		return cost
+	}
+	if staticCost, priced := PriceOpenRouterUsage(model, usage); priced {
+		costUSD := staticCost
+		cost.CostUSD = &costUSD
+		cost.CostSource = UsageCostSourceEstimated
+		cost.DeltaUSD = costEstimateDelta(costUSD, cost.EstimatedUSD)
+		return cost
+	}
+	cost.CostSource = UsageCostSourceUnknown
+	cost.Status = UsageCostSourceUnknown
+	return cost
+}
+
+func validReportedCostValue(value *float64) bool {
+	return value != nil && !math.IsNaN(*value) && !math.IsInf(*value, 0) && *value >= 0
+}
+
+func cloneCostFloat(value *float64) *float64 {
+	if !validReportedCostValue(value) {
+		return nil
+	}
+	copied := *value
+	return &copied
+}
+
+func reservedEstimateUSD(reservedNUSD int64) *float64 {
+	if reservedNUSD < 0 {
+		return nil
+	}
+	value := float64(reservedNUSD) / float64(nanoUSDPerUSD)
+	return &value
+}
+
+func costEstimateDelta(cost float64, estimated *float64) *float64 {
+	if estimated == nil {
+		return nil
+	}
+	delta := cost - *estimated
+	if math.IsNaN(delta) || math.IsInf(delta, 0) {
+		return nil
+	}
+	return &delta
+}
+
 // IsClaude47OrLater reports whether model is a Claude 4.7 or later model identifier.
 func IsClaude47OrLater(model string) bool {
 	trimmed := strings.TrimPrefix(model, "anthropic/")
@@ -601,6 +670,7 @@ func EstimateOpenRouterCost(model string, tokens, maxOutput int64) (int64, bool)
 func PriceOpenRouterUsage(model string, usage CompatibleChatUsage) (costUSD float64, priced bool) {
 	capability, ok := DefaultOpenRouterCapabilities().Lookup(model)
 	if !ok || usage.PromptTokens < 0 || usage.CompletionTokens < 0 ||
+		usage.PromptTokens > maxCompatibleSafeInteger || usage.CompletionTokens > maxCompatibleSafeInteger ||
 		!validOpenRouterRate(capability.InputPerMtok) || !validOpenRouterRate(capability.OutputPerMtok) {
 		return 0, false
 	}
@@ -1512,11 +1582,17 @@ func parseOpenRouterUpstreamCost(raw json.RawMessage) (*float64, bool) {
 	if json.Unmarshal(trimmed, &details) != nil {
 		return nil, false
 	}
-	rawCost, ok := details["upstream_inference_cost"]
-	if !ok {
-		return nil, true
+	var upstream *float64
+	for key, rawValue := range details {
+		value, ok := parseOpenRouterOptionalFloat(rawValue)
+		if !ok {
+			return nil, false
+		}
+		if key == "upstream_inference_cost" {
+			upstream = value
+		}
 	}
-	return parseOpenRouterOptionalFloat(rawCost)
+	return upstream, true
 }
 
 // --- Error decoding ---

@@ -393,3 +393,312 @@ func assertPayloadCostFields(t *testing.T, label, payloadText string, wantCost *
 		t.Fatalf("%s payload = %s, want cost_usd %v without cost_status", label, payloadText, *wantCost)
 	}
 }
+
+const pricingOpenRouterHost = "openrouter.ai"
+
+func pricingOpenRouterConfig(maxCostPerDay float64, maxTokens int) string {
+	return fmt.Sprintf(`[system]
+root = "."
+allow_net = [%q]
+
+[ai]
+provider = "openrouter"
+max_tokens = %d
+
+[ai_openrouter]
+api_key_env = "OPENROUTER_API_KEY"
+
+[rate_limiting]
+max_cost_per_day = %g
+
+[[security.egress.destinations]]
+id = "openrouter"
+origin = "https://openrouter.ai"
+purposes = ["generation"]
+max_classification = "internal"
+`, pricingOpenRouterHost, maxTokens, maxCostPerDay)
+}
+
+func pricingOpenRouterReply(
+	t *testing.T, model string, promptTokens, completionTokens int64, credits float64, byok bool,
+) string {
+	t.Helper()
+	usage := map[string]any{
+		"prompt_tokens": promptTokens, "completion_tokens": completionTokens,
+		"total_tokens": promptTokens + completionTokens,
+		"cost":         credits, "is_byok": byok,
+	}
+	if byok {
+		usage["cost_details"] = map[string]any{"upstream_inference_cost": 0.00021}
+		usage["cache_discount"] = 0.00003
+	}
+	raw, err := json.Marshal(map[string]any{
+		"model": model,
+		"choices": []any{map[string]any{
+			"message":       map[string]any{"role": "assistant", "content": "priced ok"},
+			"finish_reason": "stop",
+		}},
+		"usage": usage,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func runPricedOpenRouterCalls(
+	t *testing.T, rawConfig string, senderOpts egress.SenderOptions, calls int,
+) ([]journalstore.ActivityRow, []error) {
+	t.Helper()
+	decoded, err := schemas.DecodeConfig([]byte(rawConfig), schemas.DefaultLimits())
+	if err != nil {
+		t.Fatalf("DecodeConfig: %v", err)
+	}
+	dir := t.TempDir()
+	journalPath := filepath.Join(dir, "journal.db")
+	store, err := journalstore.Open(journalPath, journalstore.Options{Create: true})
+	if err != nil {
+		t.Fatalf("journalstore.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err = store.EnsureSchema(t.Context()); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
+	}
+	startup := l1.StartupConfig{Config: decoded, Generation: "openrouter-pricing-gen-1"}
+	provider, err := openDaemonProviderWithEgress(
+		startup, dir, 0, store, slog.New(slog.DiscardHandler), time.Now, senderOpts,
+	)
+	if err != nil {
+		t.Fatalf("openDaemonProviderWithEgress: %v", err)
+	}
+	if !provider.remoteEgress(decoded) {
+		t.Fatal("remoteEgress = false, want true for OpenRouter route")
+	}
+	errs := make([]error, calls)
+	for index := range calls {
+		traceID, traceErr := newUUIDv4()
+		if traceErr != nil {
+			t.Fatal(traceErr)
+		}
+		_, errs[index] = provider.broker.Complete(t.Context(), daemon.AdmittedCompletion{
+			AttemptID: fmt.Sprintf("openrouter-pricing-%d", index+1), TraceID: traceID,
+			Mode: attempt.WorkerModeSandboxed, Prompt: pricingPromptText,
+		})
+	}
+	queryStore, err := journalstore.OpenQuery(t.Context(), journalPath, journalstore.QueryOptions{})
+	if err != nil {
+		t.Fatalf("OpenQuery: %v", err)
+	}
+	defer func() { _ = queryStore.Close() }()
+	rows, err := queryStore.List(
+		t.Context(), journalstore.ActivityFilter{Limit: journalstore.DefaultListLimit},
+		journalstore.ListOptions{},
+	)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	return rows, errs
+}
+
+func rowsWithAction(rows []journalstore.ActivityRow, action string) []journalstore.ActivityRow {
+	var matched []journalstore.ActivityRow
+	for _, row := range rows {
+		if row.ActionType == action {
+			matched = append(matched, row)
+		}
+	}
+	return matched
+}
+
+type pricedOpenRouterCompletedPayload struct {
+	CostUSD      *float64 `json:"cost_usd"`
+	CostStatus   string   `json:"cost_status"`
+	CostSource   string   `json:"cost_source"`
+	ReservedNUSD *int64   `json:"reserved_nusd"`
+}
+
+type pricedOpenRouterUsagePayload struct {
+	CostUSD                  *float64 `json:"cost_usd"`
+	CostStatus               string   `json:"cost_status"`
+	CostSource               string   `json:"cost_source"`
+	ReportedCreditsUSD       *float64 `json:"reported_credits_usd"`
+	UpstreamInferenceCostUSD *float64 `json:"upstream_inference_cost_usd"`
+	CacheDiscountUSD         *float64 `json:"cache_discount_usd"`
+	EstimatedUSD             *float64 `json:"estimated_usd"`
+	DeltaUSD                 *float64 `json:"delta_usd"`
+}
+
+type pricedOpenRouterSettledPayload struct {
+	CallID       string `json:"call_id"`
+	Outcome      string `json:"outcome"`
+	CostNUSD     *int64 `json:"cost_nusd"`
+	CostStatus   string `json:"cost_status"`
+	CostSource   string `json:"cost_source"`
+	ReservedNUSD *int64 `json:"reserved_nusd"`
+}
+
+func decodePricedPayload[T any](t *testing.T, payload string) T {
+	t.Helper()
+	var decoded T
+	if err := json.Unmarshal([]byte(payload), &decoded); err != nil {
+		t.Fatalf("payload JSON: %v", err)
+	}
+	return decoded
+}
+
+func pricedPayloadFloat(t *testing.T, label string, got, want *float64) {
+	t.Helper()
+	if want == nil {
+		if got != nil {
+			t.Fatalf("%s = %v, want nil", label, *got)
+		}
+		return
+	}
+	if got == nil || math.Abs(*got-*want) > 1e-12 {
+		t.Fatalf("%s = %v, want %v", label, got, *want)
+	}
+}
+
+func assertCostRowsHideSecret(t *testing.T, rows []journalstore.ActivityRow) {
+	t.Helper()
+	for _, row := range rows {
+		if strings.Contains(row.Payload, pricingTestSecret) {
+			t.Fatalf("secret appeared in %s payload", row.ActionType)
+		}
+	}
+}
+
+//nolint:gocognit,gocyclo // The built path checks vendor reported and own-key partial settlement together.
+func TestOpenRouterReportedCostJournaledAndCapped(t *testing.T) {
+	const model = "openai/gpt-4o-mini"
+	t.Run("vendor reported cost journaled and capped", func(t *testing.T) {
+		unsetSelectionEnv(t)
+		t.Setenv(credential.EnvOpenRouterAPIKey, pricingTestSecret)
+		ps := startPinnedPricingTLS(
+			t, pricingOpenRouterHost, pricingOpenRouterReply(t, model, 10, 5, 0.0123, false),
+		)
+		rows, errs := runPricedOpenRouterCalls(t, pricingOpenRouterConfig(0.0124, 100), ps.senderOpts, 3)
+		if errs[0] != nil || errs[1] != nil {
+			t.Fatalf("first two calls = %v, %v, want admitted", errs[0], errs[1])
+		}
+		if got := budgetReason(errs[2]); got != leaf.ProviderBudgetExceeded {
+			t.Fatalf("third call reason = %q, want %s", got, leaf.ProviderBudgetExceeded)
+		}
+		if ps.hits.Load() != 2 {
+			t.Fatalf("TLS server hits = %d, want 2", ps.hits.Load())
+		}
+		assertCostRowsHideSecret(t, rows)
+		settled := rowsWithAction(rows, daemon.EventProviderCallSettled)
+		if len(settled) != 2 {
+			t.Fatalf("settlement rows = %d, want 2", len(settled))
+		}
+		for index, row := range settled {
+			payload := decodePricedPayload[pricedOpenRouterSettledPayload](t, row.Payload)
+			if payload.CallID == "" || payload.Outcome != l0.SettlementCharged ||
+				payload.CostNUSD == nil || *payload.CostNUSD != 12_300_000 ||
+				payload.CostSource != l0.UsageCostSourceProviderReported ||
+				payload.ReservedNUSD == nil || *payload.ReservedNUSD <= 0 {
+				t.Fatalf("settlement %d = %+v, want reported charge 12300000", index, payload)
+			}
+		}
+		usageRows := rowsWithAction(rows, l0.CompatibleUsageRecorded)
+		if len(usageRows) != 2 {
+			t.Fatalf("usage rows = %d, want 2", len(usageRows))
+		}
+		for index, row := range usageRows {
+			payload := decodePricedPayload[pricedOpenRouterUsagePayload](t, row.Payload)
+			if payload.CostSource != l0.UsageCostSourceProviderReported || payload.CostStatus != "" {
+				t.Fatalf("usage %d source/status = %q/%q", index, payload.CostSource, payload.CostStatus)
+			}
+			pricedPayloadFloat(t, "usage cost_usd", payload.CostUSD, new(0.0123))
+			pricedPayloadFloat(t, "usage reported_credits_usd", payload.ReportedCreditsUSD, new(0.0123))
+			if payload.EstimatedUSD == nil || *payload.EstimatedUSD <= 0 {
+				t.Fatalf("usage %d estimated_usd = %v, want reserved estimate", index, payload.EstimatedUSD)
+			}
+			pricedPayloadFloat(t, "usage delta_usd", payload.DeltaUSD, new(0.0123-*payload.EstimatedUSD))
+		}
+		completedRows := rowsWithAction(rows, l0.CompatibleCallCompleted)
+		if len(completedRows) != 2 {
+			t.Fatalf("completed rows = %d, want 2", len(completedRows))
+		}
+		for index, row := range completedRows {
+			payload := decodePricedPayload[pricedOpenRouterCompletedPayload](t, row.Payload)
+			if payload.CostSource != l0.UsageCostSourceProviderReported ||
+				payload.ReservedNUSD == nil || *payload.ReservedNUSD <= 0 {
+				t.Fatalf("completed %d = %+v, want provider_reported with reserved bound", index, payload)
+			}
+			pricedPayloadFloat(t, "completed cost_usd", payload.CostUSD, new(0.0123))
+		}
+	})
+
+	t.Run("own-key partial settlement journaled and capped", func(t *testing.T) {
+		unsetSelectionEnv(t)
+		t.Setenv(credential.EnvOpenRouterAPIKey, pricingTestSecret)
+		ps := startPinnedPricingTLS(
+			t, pricingOpenRouterHost, pricingOpenRouterReply(t, model, 10, 5, 0.0002, true),
+		)
+		rows, errs := runPricedOpenRouterCalls(t, pricingOpenRouterConfig(0.01, 6000), ps.senderOpts, 3)
+		if errs[0] != nil || errs[1] != nil {
+			t.Fatalf("first two calls = %v, %v, want admitted", errs[0], errs[1])
+		}
+		if got := budgetReason(errs[2]); got != leaf.ProviderBudgetExceeded {
+			t.Fatalf("third call reason = %q, want %s", got, leaf.ProviderBudgetExceeded)
+		}
+		if ps.hits.Load() != 2 {
+			t.Fatalf("TLS server hits = %d, want 2", ps.hits.Load())
+		}
+		assertCostRowsHideSecret(t, rows)
+		settled := rowsWithAction(rows, daemon.EventProviderCallSettled)
+		if len(settled) != 2 {
+			t.Fatalf("settlement rows = %d, want 2", len(settled))
+		}
+		for index, row := range settled {
+			payload := decodePricedPayload[pricedOpenRouterSettledPayload](t, row.Payload)
+			if payload.Outcome != l0.SettlementCharged || payload.CostNUSD == nil ||
+				payload.ReservedNUSD == nil || *payload.CostNUSD != *payload.ReservedNUSD ||
+				payload.CostSource != l0.UsageCostSourcePartial ||
+				payload.CostStatus != l0.UsageCostSourcePartial {
+				t.Fatalf("own-key settlement %d = %+v, want reserved partial charge", index, payload)
+			}
+			if *payload.CostNUSD == 200_000 {
+				t.Fatalf("own-key settlement %d used exact reported credits", index)
+			}
+		}
+		usageRows := rowsWithAction(rows, l0.CompatibleUsageRecorded)
+		if len(usageRows) != 2 {
+			t.Fatalf("usage rows = %d, want 2", len(usageRows))
+		}
+		for index, row := range usageRows {
+			payload := decodePricedPayload[pricedOpenRouterUsagePayload](t, row.Payload)
+			if payload.CostUSD != nil || payload.CostSource != l0.UsageCostSourcePartial ||
+				payload.CostStatus != l0.UsageCostSourcePartial {
+				t.Fatalf("own-key usage %d = %+v, want partial without cost_usd", index, payload)
+			}
+			pricedPayloadFloat(t, "own-key reported_credits_usd", payload.ReportedCreditsUSD, new(0.0002))
+			pricedPayloadFloat(t, "own-key upstream_inference_cost_usd", payload.UpstreamInferenceCostUSD, new(0.00021))
+			pricedPayloadFloat(t, "own-key cache_discount_usd", payload.CacheDiscountUSD, new(0.00003))
+			if payload.EstimatedUSD == nil || *payload.EstimatedUSD <= 0 {
+				t.Fatalf("own-key usage %d estimated_usd = %v, want reserved estimate", index, payload.EstimatedUSD)
+			}
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(row.Payload), &fields); err != nil {
+				t.Fatal(err)
+			}
+			if _, present := fields["cost_usd"]; present {
+				t.Fatalf("own-key usage %d payload contains cost_usd: %s", index, row.Payload)
+			}
+		}
+		completedRows := rowsWithAction(rows, l0.CompatibleCallCompleted)
+		if len(completedRows) != 2 {
+			t.Fatalf("completed rows = %d, want 2", len(completedRows))
+		}
+		for index, row := range completedRows {
+			payload := decodePricedPayload[pricedOpenRouterCompletedPayload](t, row.Payload)
+			if payload.CostUSD != nil || payload.CostSource != l0.UsageCostSourcePartial ||
+				payload.CostStatus != l0.UsageCostSourcePartial ||
+				payload.ReservedNUSD == nil || *payload.ReservedNUSD <= 0 {
+				t.Fatalf("own-key completed %d = %+v, want partial with reserved bound", index, payload)
+			}
+		}
+	})
+}

@@ -201,7 +201,7 @@ func assertAdmissionLog(t *testing.T, logs *logBuffer) {
 func TestAdmissionRefusalJournaledBeforeSend(t *testing.T) {
 	t.Run("call limit before measurement", testCallLimitBeforeMeasurement)
 	t.Run("tokens limit before mock reply", testTokenLimitBeforeMockReply)
-	t.Run("unknown price prevents the next send", testUnknownPriceRefusal)
+	t.Run("unknown price refuses and charges the reserved bound", testUnknownPriceRefusal)
 	t.Run("disabled limits admit paid calls", testDisabledAdmission)
 }
 
@@ -267,18 +267,28 @@ func testUnknownPriceRefusal(t *testing.T) {
 	now := cfg.Clock()
 	cfg.Clock = func() time.Time { return now }
 	provider := admittedProvider(t, cfg)
-	_, err := provider.Complete(t.Context(), sampleAdmittedCall())
-	assertProviderReason(t, err, priceUnavailable)
-	_, err = provider.Complete(t.Context(), otherwiseSameCall())
-	assertProviderReason(t, err, priceUnavailable)
-	assertAdmissionJournal(t, journal, priceUnavailable)
-	if sender.count() != 1 {
-		t.Fatalf("unknown usage did not block the next send: %d calls", sender.count())
+	for _, call := range []daemon.AdmittedCompletion{sampleAdmittedCall(), otherwiseSameCall()} {
+		_, err := provider.Complete(t.Context(), call)
+		assertProviderReason(t, err, priceUnavailable)
+	}
+	if sender.count() != 2 {
+		t.Fatalf("unknown price sends = %d, want 2 within the cap", sender.count())
+	}
+	settled := journal.ledgerRows(t, daemon.EventProviderCallSettled)
+	if len(settled) != 2 {
+		t.Fatalf("settlement rows = %d, want 2", len(settled))
+	}
+	for index, row := range settled {
+		if row.Outcome != l0.SettlementCharged || row.CostStatus != "unknown" ||
+			row.CostSource != l0.UsageCostSourceUnknown || row.CostNUSD == nil ||
+			row.ReservedNUSD == nil || *row.CostNUSD != *row.ReservedNUSD {
+			t.Fatalf("unknown price settlement %d = %+v, want charged reserved bound", index, row)
+		}
 	}
 	now = now.AddDate(0, 0, 1)
 	sender.onSend = admissionSender("deepseek-flash").onSend
-	if _, err = provider.Complete(t.Context(), otherwiseSameCall()); err != nil {
-		t.Fatalf("the prior day's unknown price blocked the next day: %v", err)
+	if _, err := provider.Complete(t.Context(), otherwiseSameCall()); err != nil {
+		t.Fatalf("the prior day's reserved charge blocked the next day: %v", err)
 	}
 }
 

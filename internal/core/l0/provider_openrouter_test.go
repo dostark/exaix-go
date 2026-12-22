@@ -2077,3 +2077,353 @@ func TestOpenRouterPricingEstimateAndUnknownModel(t *testing.T) {
 		t.Fatal("unknown model returned a price")
 	}
 }
+
+func openRouterCostTestFloat(t *testing.T, label string, got *float64, want float64) {
+	t.Helper()
+	if got == nil {
+		t.Fatalf("%s = nil, want %v", label, want)
+	}
+	if math.Abs(*got-want) > 1e-12 {
+		t.Fatalf("%s = %v, want %v", label, *got, want)
+	}
+}
+
+//nolint:gocognit,gocyclo // The overlay matrix checks reported, estimated and unknown cost paths together.
+func TestOpenRouterOverlayFallbackOnlyWithoutReportedCost(t *testing.T) {
+	t.Parallel()
+	const (
+		staticModel  = "openai/gpt-4o-mini"
+		reservedNUSD = int64(62_701)
+		staticCost   = 0.00045
+		reportedCost = 0.0123
+	)
+	reservedUSD := float64(reservedNUSD) / 1e9
+	route := CompatibleRoute{ProviderID: "openrouter-" + staticModel, Model: staticModel}
+
+	t.Run("absent cost uses static estimate", func(t *testing.T) {
+		t.Parallel()
+		raw := []byte(`{"model":"` + staticModel + `","choices":[{"message":{"content":"ok"},` +
+			`"finish_reason":"stop"}],"usage":{"prompt_tokens":1000,"completion_tokens":500,"total_tokens":1500}}`)
+		result, reported, err := DecodeOpenRouterResponse(raw, OpenRouterDefaultResponseBytes, staticModel)
+		if err != nil {
+			t.Fatalf("DecodeOpenRouterResponse: %v", err)
+		}
+		if reported == nil || reported.CreditsUSD != nil {
+			t.Fatalf("reported cost = %+v, want absent credits", reported)
+		}
+		cost := ResolveOpenRouterUsageCost(staticModel, result.Usage, reported, reservedNUSD)
+		if cost.CostSource != UsageCostSourceEstimated || cost.Status != "" {
+			t.Fatalf("cost source/status = %q/%q, want estimated/empty", cost.CostSource, cost.Status)
+		}
+		openRouterCostTestFloat(t, "resolved cost usd", cost.CostUSD, staticCost)
+		openRouterCostTestFloat(t, "resolved estimated usd", cost.EstimatedUSD, reservedUSD)
+		openRouterCostTestFloat(t, "resolved delta usd", cost.DeltaUSD, staticCost-reservedUSD)
+		payload := BuildOpenRouterUsage(route, CompatibleChatResult{Usage: result.Usage}, cost)
+		if payload.Provider != route.ProviderID || payload.Model != staticModel ||
+			payload.CostSource != UsageCostSourceEstimated || payload.CostStatus != "" {
+			t.Fatalf("usage payload = %+v, want estimated static cost", payload)
+		}
+		openRouterCostTestFloat(t, "usage cost usd", payload.CostUSD, staticCost)
+		openRouterCostTestFloat(t, "usage estimated usd", payload.EstimatedUSD, reservedUSD)
+		openRouterCostTestFloat(t, "usage delta usd", payload.DeltaUSD, staticCost-reservedUSD)
+		if payload.ReportedCreditsUSD != nil || payload.UpstreamInferenceCostUSD != nil ||
+			payload.CacheDiscountUSD != nil {
+			t.Fatalf("estimated usage carries reported fields: %+v", payload)
+		}
+	})
+
+	t.Run("present cost never adds static estimate", func(t *testing.T) {
+		t.Parallel()
+		raw := []byte(`{"model":"` + staticModel + `","choices":[{"message":{"content":"ok"},` +
+			`"finish_reason":"stop"}],"usage":{"prompt_tokens":1000,"completion_tokens":500,` +
+			`"total_tokens":1500,"cost":0.0123}}`)
+		result, reported, err := DecodeOpenRouterResponse(raw, OpenRouterDefaultResponseBytes, staticModel)
+		if err != nil {
+			t.Fatalf("DecodeOpenRouterResponse: %v", err)
+		}
+		cost := ResolveOpenRouterUsageCost(staticModel, result.Usage, reported, reservedNUSD)
+		if cost.CostSource != UsageCostSourceProviderReported || cost.Status != "" {
+			t.Fatalf("cost source/status = %q/%q, want provider_reported/empty", cost.CostSource, cost.Status)
+		}
+		openRouterCostTestFloat(t, "reported cost usd", cost.CostUSD, reportedCost)
+		openRouterCostTestFloat(t, "reported estimated usd", cost.EstimatedUSD, reservedUSD)
+		openRouterCostTestFloat(t, "reported delta usd", cost.DeltaUSD, reportedCost-reservedUSD)
+		payload := BuildOpenRouterUsage(route, CompatibleChatResult{Usage: result.Usage}, cost)
+		if payload.CostSource != UsageCostSourceProviderReported {
+			t.Fatalf("usage cost source = %q, want provider_reported", payload.CostSource)
+		}
+		openRouterCostTestFloat(t, "usage reported cost usd", payload.CostUSD, reportedCost)
+		if payload.CostUSD != nil && math.Abs(*payload.CostUSD-(reportedCost+staticCost)) < 1e-9 {
+			t.Fatalf("reported usage added the static estimate: %v", *payload.CostUSD)
+		}
+		openRouterCostTestFloat(t, "usage reported credits", payload.ReportedCreditsUSD, reportedCost)
+		openRouterCostTestFloat(t, "usage estimated usd", payload.EstimatedUSD, reservedUSD)
+		openRouterCostTestFloat(t, "usage delta usd", payload.DeltaUSD, reportedCost-reservedUSD)
+	})
+
+	t.Run("malformed cost after valid estimate is rejected", func(t *testing.T) {
+		t.Parallel()
+		raw := []byte(`{"model":"` + staticModel + `","choices":[{"message":{"content":"ok"},` +
+			`"finish_reason":"stop"}],"usage":{"prompt_tokens":1000,"completion_tokens":500,` +
+			`"total_tokens":1500,"cost":"0.0123"}}`)
+		result, reported, err := DecodeOpenRouterResponse(raw, OpenRouterDefaultResponseBytes, staticModel)
+		if !errors.Is(err, ErrCompatibleResponseInvalid) {
+			t.Fatalf("error = %v, want ErrCompatibleResponseInvalid", err)
+		}
+		if reported != nil || result.Usage.TotalTokens != 0 || result.Content != "" {
+			t.Fatalf("malformed cost returned result=%+v reported=%+v", result, reported)
+		}
+	})
+
+	t.Run("absent cost and absent price yields unknown", func(t *testing.T) {
+		t.Parallel()
+		const unknownModel = "vendor/model"
+		raw := []byte(`{"model":"` + unknownModel + `","choices":[{"message":{"content":"ok"},` +
+			`"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":200,"total_tokens":300}}`)
+		result, reported, err := DecodeOpenRouterResponse(raw, OpenRouterDefaultResponseBytes, unknownModel)
+		if err != nil {
+			t.Fatalf("DecodeOpenRouterResponse: %v", err)
+		}
+		cost := ResolveOpenRouterUsageCost(unknownModel, result.Usage, reported, reservedNUSD)
+		if cost.CostSource != UsageCostSourceUnknown || cost.Status != UsageCostSourceUnknown ||
+			cost.CostUSD != nil || cost.DeltaUSD != nil {
+			t.Fatalf("unknown cost = %+v, want nil cost and delta", cost)
+		}
+		openRouterCostTestFloat(t, "unknown estimated usd", cost.EstimatedUSD, reservedUSD)
+		payload := BuildOpenRouterUsage(
+			CompatibleRoute{ProviderID: "openrouter-" + unknownModel, Model: unknownModel},
+			CompatibleChatResult{Usage: result.Usage}, cost,
+		)
+		if payload.CostUSD != nil || payload.CostSource != UsageCostSourceUnknown ||
+			payload.CostStatus != UsageCostSourceUnknown || payload.DeltaUSD != nil {
+			t.Fatalf("unknown usage = %+v, want unknown without cost", payload)
+		}
+		openRouterCostTestFloat(t, "unknown usage estimated usd", payload.EstimatedUSD, reservedUSD)
+	})
+}
+
+//nolint:gocognit,gocyclo // The validation matrix checks malformed cost inputs and boundary values together.
+func TestOpenRouterCostValidation(t *testing.T) {
+	t.Parallel()
+	const model = "vendor/model"
+	reply := func(usage string) []byte {
+		return []byte(`{"model":"` + model + `","choices":[{"message":{"content":"ok"},` +
+			`"finish_reason":"stop"}],"usage":` + usage + `}`)
+	}
+	validCost := func(cost string) []byte {
+		return reply(`{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2,"cost":` + cost + `}`)
+	}
+	cases := []struct {
+		name    string
+		raw     []byte
+		wantErr bool
+	}{
+		{name: "zero cost is valid", raw: validCost("0")},
+		{name: "negative cost rejected", raw: validCost("-0.1"), wantErr: true},
+		{name: "nan cost rejected", raw: validCost("NaN"), wantErr: true},
+		{name: "infinity cost rejected", raw: validCost("1e309"), wantErr: true},
+		{name: "string cost rejected", raw: validCost(`"0.1"`), wantErr: true},
+		{name: "object cost rejected", raw: validCost(`{"usd":0.1}`), wantErr: true},
+		{name: "array cost rejected", raw: validCost(`[0.1]`), wantErr: true},
+		{
+			name: "missing total computes sum",
+			raw:  reply(`{"prompt_tokens":100,"completion_tokens":200}`),
+		},
+		{
+			name:    "mismatched total rejected",
+			raw:     reply(`{"prompt_tokens":1,"completion_tokens":1,"total_tokens":999}`),
+			wantErr: true,
+		},
+		{
+			name:    "invalid is_byok rejected",
+			raw:     reply(`{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2,"is_byok":"yes"}`),
+			wantErr: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			result, reported, err := DecodeOpenRouterResponse(tc.raw, OpenRouterDefaultResponseBytes, model)
+			if tc.wantErr {
+				if !errors.Is(err, ErrCompatibleResponseInvalid) {
+					t.Fatalf("error = %v, want ErrCompatibleResponseInvalid", err)
+				}
+				if result.Usage.TotalTokens != 0 || reported != nil {
+					t.Fatalf("rejected response returned result=%+v reported=%+v", result, reported)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("DecodeOpenRouterResponse: %v", err)
+			}
+			if tc.name == "zero cost is valid" {
+				if reported == nil || reported.CreditsUSD == nil || *reported.CreditsUSD != 0 {
+					t.Fatalf("zero cost = %+v, want explicit zero", reported)
+				}
+				cost := ResolveOpenRouterUsageCost(model, result.Usage, reported, 1000)
+				if cost.CostSource != UsageCostSourceProviderReported || cost.CostUSD == nil || *cost.CostUSD != 0 {
+					t.Fatalf("zero resolved cost = %+v, want provider_reported zero", cost)
+				}
+				zero := 0.0
+				openRouterCostTestFloat(t, "zero delta", cost.DeltaUSD, zero-0.000001)
+			}
+			if tc.name == "missing total computes sum" && result.Usage.TotalTokens != 300 {
+				t.Fatalf("total = %d, want 300", result.Usage.TotalTokens)
+			}
+		})
+	}
+	t.Run("empty response model maps to configured model", func(t *testing.T) {
+		t.Parallel()
+		raw := []byte(`{"model":"","choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],` +
+			`"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
+		result, _, err := DecodeOpenRouterResponse(raw, OpenRouterDefaultResponseBytes, model)
+		if err != nil || result.Model != model {
+			t.Fatalf("empty model decode = %q, %v, want %q", result.Model, err, model)
+		}
+	})
+	t.Run("absent cost stays distinct from explicit zero", func(t *testing.T) {
+		t.Parallel()
+		absent := reply(`{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}`)
+		zero := validCost("0")
+		_, absentReported, err := DecodeOpenRouterResponse(absent, OpenRouterDefaultResponseBytes, model)
+		if err != nil || absentReported == nil || absentReported.CreditsUSD != nil {
+			t.Fatalf("absent cost = %+v, %v, want nil credits", absentReported, err)
+		}
+		result, zeroReported, err := DecodeOpenRouterResponse(zero, OpenRouterDefaultResponseBytes, model)
+		if err != nil || zeroReported == nil || zeroReported.CreditsUSD == nil || *zeroReported.CreditsUSD != 0 {
+			t.Fatalf("zero cost = %+v, %v, want pointer zero", zeroReported, err)
+		}
+		usage := CompatibleChatUsage{PromptTokens: 1, CompletionTokens: 1, TotalTokens: 2}
+		absentCost := ResolveOpenRouterUsageCost(model, usage, absentReported, 1000)
+		zeroCost := ResolveOpenRouterUsageCost(model, result.Usage, zeroReported, 1000)
+		if absentCost.CostSource == zeroCost.CostSource || absentCost.CostUSD != nil || zeroCost.CostUSD == nil {
+			t.Fatalf("absent=%+v zero=%+v, want distinct cost sources", absentCost, zeroCost)
+		}
+	})
+}
+
+//nolint:gocognit,gocyclo // The cost scope matrix checks vendor, own-key and malformed field cases together.
+func TestOpenRouterCostScopesDoNotDoubleCount(t *testing.T) {
+	t.Parallel()
+	const model = "vendor/model"
+	const reservedNUSD = int64(50_000)
+	reservedUSD := float64(reservedNUSD) / 1e9
+	route := CompatibleRoute{ProviderID: "openrouter-" + model, Model: model}
+	reply := func(usage string) []byte {
+		return []byte(`{"model":"` + model + `","choices":[{"message":{"content":"ok"},` +
+			`"finish_reason":"stop"}],"usage":` + usage + `}`)
+	}
+
+	t.Run("vendor spend does not double count", func(t *testing.T) {
+		t.Parallel()
+		raw := reply(`{"prompt_tokens":100,"completion_tokens":50,"total_tokens":150,"cost":0.0123,` +
+			`"is_byok":false,"cost_details":{"upstream_inference_cost":0.02},"cache_discount":0.001}`)
+		result, reported, err := DecodeOpenRouterResponse(raw, OpenRouterDefaultResponseBytes, model)
+		if err != nil {
+			t.Fatalf("DecodeOpenRouterResponse: %v", err)
+		}
+		openRouterCostTestFloat(t, "reported credits", reported.CreditsUSD, 0.0123)
+		openRouterCostTestFloat(t, "reported upstream", reported.UpstreamInferenceCostUSD, 0.02)
+		openRouterCostTestFloat(t, "reported cache discount", reported.CacheDiscountUSD, 0.001)
+		cost := ResolveOpenRouterUsageCost(model, result.Usage, reported, reservedNUSD)
+		if cost.CostSource != UsageCostSourceProviderReported || cost.Status != "" {
+			t.Fatalf("cost = %+v, want provider_reported", cost)
+		}
+		openRouterCostTestFloat(t, "vendor cost usd", cost.CostUSD, 0.0123)
+		openRouterCostTestFloat(t, "vendor reported credits", cost.ReportedCreditsUSD, 0.0123)
+		openRouterCostTestFloat(t, "vendor upstream", cost.UpstreamInferenceCostUSD, 0.02)
+		openRouterCostTestFloat(t, "vendor cache discount", cost.CacheDiscountUSD, 0.001)
+		openRouterCostTestFloat(t, "vendor estimated", cost.EstimatedUSD, reservedUSD)
+		payload := BuildOpenRouterUsage(route, CompatibleChatResult{Usage: result.Usage}, cost)
+		openRouterCostTestFloat(t, "payload cost", payload.CostUSD, 0.0123)
+		openRouterCostTestFloat(t, "payload reported credits", payload.ReportedCreditsUSD, 0.0123)
+		if payload.CostSource != UsageCostSourceProviderReported || payload.CostStatus != "" {
+			t.Fatalf("vendor payload source/status = %q/%q", payload.CostSource, payload.CostStatus)
+		}
+	})
+
+	t.Run("own-key is partial without exact cost", func(t *testing.T) {
+		t.Parallel()
+		raw := reply(`{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"cost":0.0002,` +
+			`"is_byok":true,"cost_details":{"upstream_inference_cost":0.00021},"cache_discount":0.00003}`)
+		result, reported, err := DecodeOpenRouterResponse(raw, OpenRouterDefaultResponseBytes, model)
+		if err != nil {
+			t.Fatalf("DecodeOpenRouterResponse: %v", err)
+		}
+		if !reported.IsBYOK {
+			t.Fatal("reported cost did not preserve is_byok")
+		}
+		cost := ResolveOpenRouterUsageCost(model, result.Usage, reported, reservedNUSD)
+		if cost.CostSource != UsageCostSourcePartial || cost.Status != UsageCostSourcePartial ||
+			cost.CostUSD != nil || cost.DeltaUSD != nil {
+			t.Fatalf("own-key cost = %+v, want partial without cost or delta", cost)
+		}
+		openRouterCostTestFloat(t, "own-key reported credits", cost.ReportedCreditsUSD, 0.0002)
+		openRouterCostTestFloat(t, "own-key upstream", cost.UpstreamInferenceCostUSD, 0.00021)
+		openRouterCostTestFloat(t, "own-key cache discount", cost.CacheDiscountUSD, 0.00003)
+		openRouterCostTestFloat(t, "own-key estimated", cost.EstimatedUSD, reservedUSD)
+		payload := BuildOpenRouterUsage(route, CompatibleChatResult{Usage: result.Usage}, cost)
+		if payload.CostUSD != nil || payload.CostSource != UsageCostSourcePartial ||
+			payload.CostStatus != UsageCostSourcePartial || payload.DeltaUSD != nil {
+			t.Fatalf("own-key payload = %+v, want partial without cost", payload)
+		}
+		openRouterCostTestFloat(t, "own-key payload credits", payload.ReportedCreditsUSD, 0.0002)
+		openRouterCostTestFloat(t, "own-key payload upstream", payload.UpstreamInferenceCostUSD, 0.00021)
+		openRouterCostTestFloat(t, "own-key payload cache discount", payload.CacheDiscountUSD, 0.00003)
+	})
+
+	t.Run("missing upstream and cache values stay absent", func(t *testing.T) {
+		t.Parallel()
+		raw := reply(`{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"cost":0.0005}`)
+		result, reported, err := DecodeOpenRouterResponse(raw, OpenRouterDefaultResponseBytes, model)
+		if err != nil {
+			t.Fatalf("DecodeOpenRouterResponse: %v", err)
+		}
+		if reported.UpstreamInferenceCostUSD != nil || reported.CacheDiscountUSD != nil {
+			t.Fatalf("missing reported values = %+v, want nil", reported)
+		}
+		cost := ResolveOpenRouterUsageCost(model, result.Usage, reported, reservedNUSD)
+		openRouterCostTestFloat(t, "missing upstream cost usd", cost.CostUSD, 0.0005)
+		if cost.UpstreamInferenceCostUSD != nil || cost.CacheDiscountUSD != nil ||
+			cost.CostSource != UsageCostSourceProviderReported {
+			t.Fatalf("missing upstream cost = %+v", cost)
+		}
+	})
+
+	t.Run("zero cost stays zero", func(t *testing.T) {
+		t.Parallel()
+		raw := reply(`{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"cost":0}`)
+		result, reported, err := DecodeOpenRouterResponse(raw, OpenRouterDefaultResponseBytes, model)
+		if err != nil {
+			t.Fatalf("DecodeOpenRouterResponse: %v", err)
+		}
+		cost := ResolveOpenRouterUsageCost(model, result.Usage, reported, reservedNUSD)
+		if cost.CostSource != UsageCostSourceProviderReported || cost.CostUSD == nil || *cost.CostUSD != 0 {
+			t.Fatalf("zero cost = %+v, want provider_reported zero", cost)
+		}
+		openRouterCostTestFloat(t, "zero delta", cost.DeltaUSD, -reservedUSD)
+	})
+
+	t.Run("malformed scoped cost fields are rejected", func(t *testing.T) {
+		t.Parallel()
+		usages := []string{
+			`{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2,` +
+				`"cost_details":{"upstream_inference_cost":-0.1}}`,
+			`{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2,` +
+				`"cost_details":{"upstream_inference_cost":"0.1"}}`,
+			`{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2,` +
+				`"cost_details":{"upstream_inference_prompt_cost":1e309}}`,
+			`{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2,"cost_details":[]}`,
+			`{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2,"cache_discount":-0.0001}`,
+			`{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2,"cache_discount":"0.1"}`,
+			`{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2,"cost":-0.1}`,
+		}
+		for _, usage := range usages {
+			if _, _, err := DecodeOpenRouterResponse(
+				reply(usage), OpenRouterDefaultResponseBytes, model,
+			); !errors.Is(err, ErrCompatibleResponseInvalid) {
+				t.Fatalf("usage %s error = %v, want ErrCompatibleResponseInvalid", usage, err)
+			}
+		}
+	})
+}

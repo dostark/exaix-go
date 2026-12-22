@@ -44,6 +44,8 @@ type CompatibleCallCompletedPayload struct {
 	CostStatus          string   `json:"cost_status,omitempty"`
 	Model               string   `json:"model"`
 	TraceID             string   `json:"trace_id"`
+	CostSource          string   `json:"cost_source,omitempty"`
+	ReservedNUSD        *int64   `json:"reserved_nusd,omitempty"`
 }
 
 // BuildCompatibleCallCompleted reports usage under the pinned route model, with a verified cost or unknown status.
@@ -72,13 +74,19 @@ func BuildCompatibleCallCompleted(
 
 // CompatibleUsagePayload carries usage by provider and pinned model, with a verified cost or unknown status.
 type CompatibleUsagePayload struct {
-	Provider     string   `json:"provider"`
-	Model        string   `json:"model"`
-	InputTokens  int64    `json:"input_tokens"`
-	OutputTokens int64    `json:"output_tokens"`
-	TotalTokens  int64    `json:"total_tokens"`
-	CostUSD      *float64 `json:"cost_usd,omitempty"`
-	CostStatus   string   `json:"cost_status,omitempty"`
+	Provider                 string   `json:"provider"`
+	Model                    string   `json:"model"`
+	InputTokens              int64    `json:"input_tokens"`
+	OutputTokens             int64    `json:"output_tokens"`
+	TotalTokens              int64    `json:"total_tokens"`
+	CostUSD                  *float64 `json:"cost_usd,omitempty"`
+	CostStatus               string   `json:"cost_status,omitempty"`
+	CostSource               string   `json:"cost_source,omitempty"`
+	ReportedCreditsUSD       *float64 `json:"reported_credits_usd,omitempty"`
+	UpstreamInferenceCostUSD *float64 `json:"upstream_inference_cost_usd,omitempty"`
+	CacheDiscountUSD         *float64 `json:"cache_discount_usd,omitempty"`
+	EstimatedUSD             *float64 `json:"estimated_usd,omitempty"`
+	DeltaUSD                 *float64 `json:"delta_usd,omitempty"`
 }
 
 // BuildCompatibleUsage projects validated usage with a verified cost or an unknown cost status.
@@ -96,6 +104,34 @@ func BuildCompatibleUsage(
 		payload.CostStatus = compatibleUnknownCost
 	}
 	return payload
+}
+
+// BuildOpenRouterUsage projects validated OpenRouter usage and its typed cost onto the llm.usage payload.
+func BuildOpenRouterUsage(
+	route CompatibleRoute, result CompatibleChatResult, cost OpenRouterUsageCost,
+) CompatibleUsagePayload {
+	payload := CompatibleUsagePayload{
+		Provider: route.ProviderID, Model: route.Model, InputTokens: result.Usage.PromptTokens,
+		OutputTokens: result.Usage.CompletionTokens, TotalTokens: result.Usage.TotalTokens,
+		CostUSD: cloneCostUSD(cost.CostUSD), CostStatus: cost.Status, CostSource: cost.CostSource,
+		ReportedCreditsUSD:       cloneCostUSD(cost.ReportedCreditsUSD),
+		UpstreamInferenceCostUSD: cloneCostUSD(cost.UpstreamInferenceCostUSD),
+		CacheDiscountUSD:         cloneCostUSD(cost.CacheDiscountUSD),
+		EstimatedUSD:             cloneCostUSD(cost.EstimatedUSD),
+		DeltaUSD:                 cloneCostUSD(cost.DeltaUSD),
+	}
+	if payload.CostUSD == nil && payload.CostStatus == "" {
+		payload.CostStatus = compatibleUnknownCost
+	}
+	return payload
+}
+
+func cloneCostUSD(value *float64) *float64 {
+	if value == nil {
+		return nil
+	}
+	copied := *value
+	return &copied
 }
 
 // CompatibleCallFailedPayload reports a bounded reason in place of remote error text.

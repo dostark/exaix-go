@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"math"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -41,6 +42,8 @@ type ledgerRow struct {
 	Outcome       string  `json:"outcome"`
 	CostNUSD      *int64  `json:"cost_nusd"`
 	CostStatus    string  `json:"cost_status"`
+	CostSource    string  `json:"cost_source"`
+	ReservedNUSD  *int64  `json:"reserved_nusd"`
 	CostUSD       float64 `json:"cost_usd"`
 }
 
@@ -199,10 +202,11 @@ func assertOneReservation(t *testing.T, journal *providerTestJournal) string {
 }
 
 type settlementCase struct {
-	name    string
-	sender  *fakeProviderSender
-	reason  leaf.ProviderReason
-	outcome string
+	name            string
+	sender          *fakeProviderSender
+	reason          leaf.ProviderReason
+	outcome         string
+	chargedReserved bool
 }
 
 // TestSettlementOutcomes checks the settlement row of each terminal result and an unresolved reservation.
@@ -233,7 +237,7 @@ func TestSettlementOutcomes(t *testing.T) {
 		},
 		{
 			name: "unpriced success", sender: sequenceSender(reply("deepseek-flash-2026-12")),
-			reason: leaf.ProviderPricingUnavailable, outcome: l0.SettlementUnknown,
+			reason: leaf.ProviderPricingUnavailable, outcome: l0.SettlementCharged, chargedReserved: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) { assertSettlement(t, tc) })
@@ -241,6 +245,7 @@ func TestSettlementOutcomes(t *testing.T) {
 	t.Run("refused terminal append", testRefusedTerminalAppend)
 }
 
+//nolint:gocyclo // The settlement assertion checks released, unknown and reserved charge rows together.
 func assertSettlement(t *testing.T, tc settlementCase) {
 	t.Helper()
 	journal := &providerTestJournal{}
@@ -255,6 +260,14 @@ func assertSettlement(t *testing.T, tc settlementCase) {
 	}
 	if tc.outcome == l0.SettlementUnknown && (settled[0].CostStatus != "unknown" || settled[0].CostNUSD != nil) {
 		t.Fatalf("unknown settlement = %+v, want cost_status unknown and no cost", settled[0])
+	}
+	if tc.chargedReserved {
+		if settled[0].CostStatus != "unknown" || settled[0].CostSource != l0.UsageCostSourceUnknown ||
+			settled[0].CostNUSD == nil || *settled[0].CostNUSD != *permits[0].EstimateNUSD ||
+			settled[0].ReservedNUSD == nil || *settled[0].ReservedNUSD != *permits[0].EstimateNUSD {
+			t.Fatalf("reserved charge settlement = %+v, want unknown at permit estimate %d",
+				settled[0], *permits[0].EstimateNUSD)
+		}
 	}
 	if tc.outcome == l0.SettlementReleased && (settled[0].CostNUSD == nil || *settled[0].CostNUSD != 0) {
 		t.Fatalf("released settlement = %+v, want cost 0", settled[0])
@@ -427,4 +440,524 @@ func assertRealConfigOmittedDestinationCapAdmits(t *testing.T) {
 	if sender.count() != 1 {
 		t.Fatalf("transport sends = %d, want 1", sender.count())
 	}
+}
+
+func openRouterBudgetConfig(t *testing.T, maxCostPerDay float64, maxTokens int) schemas.Config {
+	t.Helper()
+	raw := fmt.Sprintf(`[system]
+root = "."
+allow_net = ["openrouter.ai"]
+
+[ai]
+provider = "openrouter"
+max_tokens = %d
+
+[ai_openrouter]
+api_key_env = "OPENROUTER_API_KEY"
+
+[rate_limiting]
+max_cost_per_day = %g
+
+[[security.egress.destinations]]
+id = "openrouter"
+origin = "https://openrouter.ai"
+purposes = ["generation"]
+max_classification = "internal"
+`, maxTokens, maxCostPerDay)
+	cfg, err := schemas.DecodeConfig([]byte(raw), schemas.DefaultLimits())
+	if err != nil {
+		t.Fatalf("DecodeConfig: %v", err)
+	}
+	return cfg
+}
+
+func openRouterBudgetBroker(
+	t *testing.T, cfg schemas.Config, journal *providerTestJournal, sender *fakeProviderSender,
+) daemon.ProviderBroker {
+	t.Helper()
+	brokerCfg := openRouterTestBrokerConfig(t, cfg, journal, sender, &logBuffer{})
+	brokerCfg.Clock = func() time.Time { return time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC) }
+	provider, err := daemon.NewProviderBroker(brokerCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return provider
+}
+
+func openRouterCostReply(
+	model string, promptTokens, completionTokens int64, reported *l0.ReportedCost,
+) daemon.ProviderHTTPResult {
+	return daemon.ProviderHTTPResult{
+		StatusCode: providerTestStatusOK,
+		Result: l0.CompatibleChatResult{
+			Model: model, Content: "verified completion", FinishReason: leaf.ProviderFinishStop,
+			Usage: l0.CompatibleChatUsage{
+				PromptTokens: promptTokens, CompletionTokens: completionTokens,
+				TotalTokens: promptTokens + completionTokens,
+			},
+		},
+		ReportedCost: reported,
+	}
+}
+
+type openRouterCostSettledRow struct {
+	CallID       string `json:"call_id"`
+	Outcome      string `json:"outcome"`
+	CostNUSD     *int64 `json:"cost_nusd"`
+	CostStatus   string `json:"cost_status"`
+	CostSource   string `json:"cost_source"`
+	ReservedNUSD *int64 `json:"reserved_nusd"`
+}
+
+type openRouterCostCompletedRow struct {
+	CostUSD      *float64 `json:"cost_usd"`
+	CostStatus   string   `json:"cost_status"`
+	CostSource   string   `json:"cost_source"`
+	ReservedNUSD *int64   `json:"reserved_nusd"`
+}
+
+type openRouterCostUsageRow struct {
+	Provider                 string   `json:"provider"`
+	Model                    string   `json:"model"`
+	CostUSD                  *float64 `json:"cost_usd"`
+	CostStatus               string   `json:"cost_status"`
+	CostSource               string   `json:"cost_source"`
+	ReportedCreditsUSD       *float64 `json:"reported_credits_usd"`
+	UpstreamInferenceCostUSD *float64 `json:"upstream_inference_cost_usd"`
+	CacheDiscountUSD         *float64 `json:"cache_discount_usd"`
+	EstimatedUSD             *float64 `json:"estimated_usd"`
+	DeltaUSD                 *float64 `json:"delta_usd"`
+}
+
+func journalPayloadsFor(t *testing.T, journal *providerTestJournal, action string) []string {
+	t.Helper()
+	journal.mu.Lock()
+	defer journal.mu.Unlock()
+	var payloads []string
+	for _, rec := range journal.records {
+		if rec.ActionType == action {
+			payloads = append(payloads, rec.Payload)
+		}
+	}
+	return payloads
+}
+
+func openRouterReservationNUSD(t *testing.T, journal *providerTestJournal) int64 {
+	t.Helper()
+	permits := journal.ledgerRows(t, daemon.EventEgressAllowed)
+	if len(permits) == 0 || permits[0].EstimateNUSD == nil || *permits[0].EstimateNUSD <= 0 {
+		t.Fatalf("paid permit reservation = %+v, want positive estimate", permits)
+	}
+	return *permits[0].EstimateNUSD
+}
+
+func assertOneOpenRouterSettlement(
+	t *testing.T, journal *providerTestJournal, reservedNUSD, wantCostNUSD int64,
+	wantSource, wantStatus string,
+) {
+	t.Helper()
+	payloads := journalPayloadsFor(t, journal, daemon.EventProviderCallSettled)
+	if len(payloads) != 1 {
+		t.Fatalf("provider.call.settled rows = %d, want 1", len(payloads))
+	}
+	var row openRouterCostSettledRow
+	if err := json.Unmarshal([]byte(payloads[0]), &row); err != nil {
+		t.Fatal(err)
+	}
+	if row.CallID == "" || row.Outcome != l0.SettlementCharged ||
+		row.CostNUSD == nil || *row.CostNUSD != wantCostNUSD ||
+		row.CostSource != wantSource || row.CostStatus != wantStatus ||
+		row.ReservedNUSD == nil || *row.ReservedNUSD != reservedNUSD {
+		t.Fatalf("settlement = %+v, want charged cost %d source %q status %q reserved %d",
+			row, wantCostNUSD, wantSource, wantStatus, reservedNUSD)
+	}
+}
+
+type openRouterExpectedUsage struct {
+	PromptTokens             int64
+	CompletionTokens         int64
+	CostUSD                  *float64
+	CostStatus               string
+	CostSource               string
+	ReportedCreditsUSD       *float64
+	UpstreamInferenceCostUSD *float64
+	CacheDiscountUSD         *float64
+	EstimatedUSD             float64
+	DeltaUSD                 *float64
+}
+
+func assertOneOpenRouterUsage(
+	t *testing.T, journal *providerTestJournal, want openRouterExpectedUsage,
+) {
+	t.Helper()
+	payloads := journalPayloadsFor(t, journal, l0.CompatibleUsageRecorded)
+	if len(payloads) != 1 {
+		t.Fatalf("llm.usage rows = %d, want 1", len(payloads))
+	}
+	var row openRouterCostUsageRow
+	if err := json.Unmarshal([]byte(payloads[0]), &row); err != nil {
+		t.Fatal(err)
+	}
+	if row.Provider != "openrouter-openai/gpt-4o-mini" || row.Model != "openai/gpt-4o-mini" ||
+		row.CostStatus != want.CostStatus || row.CostSource != want.CostSource {
+		t.Fatalf("usage identity/source = %+v, want status %q source %q",
+			row, want.CostStatus, want.CostSource)
+	}
+	assertOptionalCostFloat(t, "usage cost_usd", row.CostUSD, want.CostUSD)
+	assertOptionalCostFloat(t, "usage reported_credits_usd", row.ReportedCreditsUSD, want.ReportedCreditsUSD)
+	assertOptionalCostFloat(t, "usage upstream_inference_cost_usd",
+		row.UpstreamInferenceCostUSD, want.UpstreamInferenceCostUSD)
+	assertOptionalCostFloat(t, "usage cache_discount_usd", row.CacheDiscountUSD, want.CacheDiscountUSD)
+	assertOptionalCostFloat(t, "usage delta_usd", row.DeltaUSD, want.DeltaUSD)
+	if row.EstimatedUSD == nil || math.Abs(*row.EstimatedUSD-want.EstimatedUSD) > 1e-12 {
+		t.Fatalf("usage estimated_usd = %v, want %v", row.EstimatedUSD, want.EstimatedUSD)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(payloads[0]), &fields); err != nil {
+		t.Fatal(err)
+	}
+	if want.CostUSD == nil {
+		if _, present := fields["cost_usd"]; present {
+			t.Fatalf("usage payload contains cost_usd for absent cost: %s", payloads[0])
+		}
+	}
+	if want.DeltaUSD == nil {
+		if _, present := fields["delta_usd"]; present {
+			t.Fatalf("usage payload contains delta_usd for absent delta: %s", payloads[0])
+		}
+	}
+}
+
+func assertOptionalCostFloat(t *testing.T, label string, got, want *float64) {
+	t.Helper()
+	if want == nil {
+		if got != nil {
+			t.Fatalf("%s = %v, want nil", label, *got)
+		}
+		return
+	}
+	if got == nil || math.Abs(*got-*want) > 1e-12 {
+		t.Fatalf("%s = %v, want %v", label, got, *want)
+	}
+}
+
+func assertOneOpenRouterCompleted(
+	t *testing.T, journal *providerTestJournal, reservedNUSD int64,
+	wantCostUSD *float64, wantSource, wantStatus string,
+) {
+	t.Helper()
+	payloads := journalPayloadsFor(t, journal, l0.CompatibleCallCompleted)
+	if len(payloads) != 1 {
+		t.Fatalf("llm.call.completed rows = %d, want 1", len(payloads))
+	}
+	var row openRouterCostCompletedRow
+	if err := json.Unmarshal([]byte(payloads[0]), &row); err != nil {
+		t.Fatal(err)
+	}
+	if row.CostSource != wantSource || row.CostStatus != wantStatus ||
+		row.ReservedNUSD == nil || *row.ReservedNUSD != reservedNUSD {
+		t.Fatalf("completed = %+v, want source %q status %q reserved %d",
+			row, wantSource, wantStatus, reservedNUSD)
+	}
+	assertOptionalCostFloat(t, "completed cost_usd", row.CostUSD, wantCostUSD)
+}
+
+func runSingleOpenRouterCostCall(
+	t *testing.T, reported *l0.ReportedCost, promptTokens, completionTokens int64,
+) (*providerTestJournal, error) {
+	t.Helper()
+	journal := &providerTestJournal{}
+	sender := &fakeProviderSender{onSend: func(
+		context.Context, broker.EgressPermit,
+	) (daemon.ProviderHTTPResult, error) {
+		return openRouterCostReply("openai/gpt-4o-mini", promptTokens, completionTokens, reported), nil
+	}}
+	provider := openRouterBudgetBroker(t, openRouterBudgetConfig(t, 10, 100), journal, sender)
+	_, err := provider.Complete(t.Context(), sampleAdmittedCall())
+	return journal, err
+}
+
+func thirdAdmittedCall() daemon.AdmittedCompletion {
+	call := otherwiseSameCall()
+	call.AttemptID += "-third"
+	call.TraceID += "-third"
+	return call
+}
+
+//nolint:gocognit,gocyclo // The reported cost test checks charging, ledgers and cap refusal together.
+func TestReportedCostCountsAgainstCap(t *testing.T) {
+	t.Parallel()
+	const (
+		reportedCredits = 0.0123
+		reportedNUSD    = int64(12_300_000)
+	)
+	reply := func() daemon.ProviderHTTPResult {
+		return openRouterCostReply(
+			"openai/gpt-4o-mini", 10, 5, &l0.ReportedCost{CreditsUSD: new(reportedCredits)},
+		)
+	}
+
+	t.Run("charges reported cost updates ledgers and caps next calls", func(t *testing.T) {
+		t.Parallel()
+		journal := &providerTestJournal{}
+		sender := &fakeProviderSender{onSend: func(
+			context.Context, broker.EgressPermit,
+		) (daemon.ProviderHTTPResult, error) {
+			return reply(), nil
+		}}
+		provider := openRouterBudgetBroker(t, openRouterBudgetConfig(t, 0.0124, 100), journal, sender)
+		if _, err := provider.Complete(t.Context(), sampleAdmittedCall()); err != nil {
+			t.Fatalf("first Complete: %v", err)
+		}
+		if _, err := provider.Complete(t.Context(), otherwiseSameCall()); err != nil {
+			t.Fatalf("second Complete within remaining cap: %v", err)
+		}
+		_, err := provider.Complete(t.Context(), thirdAdmittedCall())
+		assertProviderReason(t, err, leaf.ProviderBudgetExceeded)
+		if sender.count() != 2 {
+			t.Fatalf("sender calls = %d, want 2", sender.count())
+		}
+		settled := decodeOpenRouterRows[openRouterCostSettledRow](
+			t, journal, daemon.EventProviderCallSettled,
+		)
+		if len(settled) != 2 {
+			t.Fatalf("settlement rows = %d, want 2", len(settled))
+		}
+		for index, row := range settled {
+			if row.Outcome != l0.SettlementCharged || row.CostNUSD == nil ||
+				*row.CostNUSD != reportedNUSD || row.CostSource != l0.UsageCostSourceProviderReported ||
+				row.ReservedNUSD == nil || *row.ReservedNUSD <= 0 || row.CallID == "" {
+				t.Fatalf("settlement %d = %+v, want reported charge %d", index, row, reportedNUSD)
+			}
+		}
+		usageRows, err := journal.DailyUsage(t.Context(), budgetDay, time.Time{}, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if usageRows.ChargedNUSD != 2*reportedNUSD ||
+			usageRows.ByDestination["openrouter"].ChargedNUSD != 2*reportedNUSD {
+			t.Fatalf("daily usage = %+v, want global and destination charged %d",
+				usageRows, 2*reportedNUSD)
+		}
+		if !strings.Contains(journal.recordFor(t, daemon.EventProviderAdmissionRefused).Payload,
+			`"reason":"budget_exceeded"`) {
+			t.Fatalf("missing budget refusal row: %s",
+				journal.recordFor(t, daemon.EventProviderAdmissionRefused).Payload)
+		}
+	})
+
+	t.Run("remaining cap below reservation refuses before send", func(t *testing.T) {
+		t.Parallel()
+		journal := &providerTestJournal{}
+		sender := &fakeProviderSender{onSend: func(
+			context.Context, broker.EgressPermit,
+		) (daemon.ProviderHTTPResult, error) {
+			return reply(), nil
+		}}
+		provider := openRouterBudgetBroker(t, openRouterBudgetConfig(t, 0.01232, 100), journal, sender)
+		if _, err := provider.Complete(t.Context(), sampleAdmittedCall()); err != nil {
+			t.Fatalf("first Complete: %v", err)
+		}
+		_, err := provider.Complete(t.Context(), otherwiseSameCall())
+		assertProviderReason(t, err, leaf.ProviderBudgetExceeded)
+		if sender.count() != 1 {
+			t.Fatalf("sender calls = %d, want 1", sender.count())
+		}
+		if settled := decodeOpenRouterRows[openRouterCostSettledRow](
+			t, journal, daemon.EventProviderCallSettled,
+		); len(settled) != 1 {
+			t.Fatalf("settlement rows = %d, want 1", len(settled))
+		}
+	})
+}
+
+func decodeOpenRouterRows[T any](t *testing.T, journal *providerTestJournal, action string) []T {
+	t.Helper()
+	payloads := journalPayloadsFor(t, journal, action)
+	rows := make([]T, 0, len(payloads))
+	for _, payload := range payloads {
+		var row T
+		if err := json.Unmarshal([]byte(payload), &row); err != nil {
+			t.Fatal(err)
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+func TestOpenRouterCostSourcesSettleOnce(t *testing.T) {
+	t.Parallel()
+	t.Run("reported through vendor key", func(t *testing.T) {
+		t.Parallel()
+		reported := &l0.ReportedCost{
+			CreditsUSD: new(0.0123), UpstreamInferenceCostUSD: new(0.02), CacheDiscountUSD: new(0.001),
+		}
+		journal, err := runSingleOpenRouterCostCall(t, reported, 1000, 500)
+		if err != nil {
+			t.Fatalf("Complete: %v", err)
+		}
+		reserved := openRouterReservationNUSD(t, journal)
+		reservedUSD := float64(reserved) / 1e9
+		assertOneOpenRouterSettlement(t, journal, reserved, 12_300_000,
+			l0.UsageCostSourceProviderReported, "")
+		assertOneOpenRouterUsage(t, journal, openRouterExpectedUsage{
+			PromptTokens: 1000, CompletionTokens: 500,
+			CostUSD: new(0.0123), CostSource: l0.UsageCostSourceProviderReported,
+			ReportedCreditsUSD: new(0.0123), UpstreamInferenceCostUSD: new(0.02),
+			CacheDiscountUSD: new(0.001), EstimatedUSD: reservedUSD,
+			DeltaUSD: new(0.0123 - reservedUSD),
+		})
+		assertOneOpenRouterCompleted(t, journal, reserved, new(0.0123),
+			l0.UsageCostSourceProviderReported, "")
+	})
+
+	t.Run("estimated without reported cost", func(t *testing.T) {
+		t.Parallel()
+		journal, err := runSingleOpenRouterCostCall(t, nil, 1000, 500)
+		if err != nil {
+			t.Fatalf("Complete: %v", err)
+		}
+		reserved := openRouterReservationNUSD(t, journal)
+		reservedUSD := float64(reserved) / 1e9
+		assertOneOpenRouterSettlement(t, journal, reserved, 450_000,
+			l0.UsageCostSourceEstimated, "")
+		assertOneOpenRouterUsage(t, journal, openRouterExpectedUsage{
+			PromptTokens: 1000, CompletionTokens: 500,
+			CostUSD: new(0.00045), CostSource: l0.UsageCostSourceEstimated,
+			EstimatedUSD: reservedUSD, DeltaUSD: new(0.00045 - reservedUSD),
+		})
+		assertOneOpenRouterCompleted(t, journal, reserved, new(0.00045),
+			l0.UsageCostSourceEstimated, "")
+	})
+
+	t.Run("own-key same model stays partial", func(t *testing.T) {
+		t.Parallel()
+		reported := &l0.ReportedCost{
+			CreditsUSD: new(0.0002), IsBYOK: true,
+			UpstreamInferenceCostUSD: new(0.00021), CacheDiscountUSD: new(0.00003),
+		}
+		journal, err := runSingleOpenRouterCostCall(t, reported, 1000, 500)
+		if err != nil {
+			t.Fatalf("Complete: %v", err)
+		}
+		reserved := openRouterReservationNUSD(t, journal)
+		reservedUSD := float64(reserved) / 1e9
+		assertOneOpenRouterSettlement(t, journal, reserved, reserved,
+			l0.UsageCostSourcePartial, l0.UsageCostSourcePartial)
+		assertOneOpenRouterUsage(t, journal, openRouterExpectedUsage{
+			PromptTokens: 1000, CompletionTokens: 500,
+			CostSource: l0.UsageCostSourcePartial, CostStatus: l0.UsageCostSourcePartial,
+			ReportedCreditsUSD: new(0.0002), UpstreamInferenceCostUSD: new(0.00021),
+			CacheDiscountUSD: new(0.00003), EstimatedUSD: reservedUSD,
+		})
+		assertOneOpenRouterCompleted(t, journal, reserved, nil,
+			l0.UsageCostSourcePartial, l0.UsageCostSourcePartial)
+	})
+
+	t.Run("unknown source settles reserved bound defensively", func(t *testing.T) {
+		t.Parallel()
+		const unsafeTokens = int64(1<<53) + 1
+		journal, err := runSingleOpenRouterCostCall(t, nil, unsafeTokens, 5)
+		assertProviderReason(t, err, leaf.ProviderPricingUnavailable)
+		reserved := openRouterReservationNUSD(t, journal)
+		reservedUSD := float64(reserved) / 1e9
+		assertOneOpenRouterSettlement(t, journal, reserved, reserved,
+			l0.UsageCostSourceUnknown, l0.UsageCostSourceUnknown)
+		assertOneOpenRouterUsage(t, journal, openRouterExpectedUsage{
+			PromptTokens: unsafeTokens, CompletionTokens: 5,
+			CostSource: l0.UsageCostSourceUnknown, CostStatus: l0.UsageCostSourceUnknown,
+			EstimatedUSD: reservedUSD,
+		})
+		assertOneOpenRouterCompleted(t, journal, reserved, nil,
+			l0.UsageCostSourceUnknown, l0.UsageCostSourceUnknown)
+	})
+}
+
+//nolint:gocognit,gocyclo // The BYOK test checks two-call upper-bound charging and reported-only settlement together.
+func TestBYOKReceiptStaysPartialWithUpperBoundReservation(t *testing.T) {
+	t.Parallel()
+	t.Run("two own-key calls reserve and settle at upper bound", func(t *testing.T) {
+		t.Parallel()
+		journal := &providerTestJournal{}
+		reported := &l0.ReportedCost{
+			CreditsUSD: new(0.0002), IsBYOK: true,
+			UpstreamInferenceCostUSD: new(0.00021), CacheDiscountUSD: new(0.00003),
+		}
+		sender := &fakeProviderSender{onSend: func(
+			context.Context, broker.EgressPermit,
+		) (daemon.ProviderHTTPResult, error) {
+			return openRouterCostReply("openai/gpt-4o-mini", 10, 5, reported), nil
+		}}
+		provider := openRouterBudgetBroker(t, openRouterBudgetConfig(t, 0.01, 6000), journal, sender)
+		if _, err := provider.Complete(t.Context(), sampleAdmittedCall()); err != nil {
+			t.Fatalf("first Complete: %v", err)
+		}
+		if _, err := provider.Complete(t.Context(), otherwiseSameCall()); err != nil {
+			t.Fatalf("second Complete: %v", err)
+		}
+		_, err := provider.Complete(t.Context(), thirdAdmittedCall())
+		assertProviderReason(t, err, leaf.ProviderBudgetExceeded)
+		if sender.count() != 2 {
+			t.Fatalf("sender calls = %d, want 2", sender.count())
+		}
+		reserved := openRouterReservationNUSD(t, journal)
+		settled := decodeOpenRouterRows[openRouterCostSettledRow](t, journal, daemon.EventProviderCallSettled)
+		if len(settled) != 2 {
+			t.Fatalf("settlement rows = %d, want 2", len(settled))
+		}
+		for index, row := range settled {
+			if row.Outcome != l0.SettlementCharged || row.CostNUSD == nil ||
+				*row.CostNUSD != reserved || row.CostSource != l0.UsageCostSourcePartial ||
+				row.CostStatus != l0.UsageCostSourcePartial || row.ReservedNUSD == nil ||
+				*row.ReservedNUSD != reserved {
+				t.Fatalf("own-key settlement %d = %+v, want reserved %d partial", index, row, reserved)
+			}
+		}
+		usageRows := decodeOpenRouterRows[openRouterCostUsageRow](t, journal, l0.CompatibleUsageRecorded)
+		if len(usageRows) != 2 {
+			t.Fatalf("usage rows = %d, want 2", len(usageRows))
+		}
+		for index, row := range usageRows {
+			if row.CostUSD != nil || row.CostSource != l0.UsageCostSourcePartial ||
+				row.CostStatus != l0.UsageCostSourcePartial {
+				t.Fatalf("own-key usage %d = %+v, want partial without cost_usd", index, row)
+			}
+			assertOptionalCostFloat(t, "own-key reported credits", row.ReportedCreditsUSD, new(0.0002))
+			assertOptionalCostFloat(t, "own-key upstream", row.UpstreamInferenceCostUSD, new(0.00021))
+			assertOptionalCostFloat(t, "own-key cache discount", row.CacheDiscountUSD, new(0.00003))
+		}
+		usage, err := journal.DailyUsage(t.Context(), budgetDay, time.Time{}, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if usage.ChargedNUSD != 2*reserved ||
+			usage.ByDestination["openrouter"].ChargedNUSD != 2*reserved {
+			t.Fatalf("daily usage = %+v, want two upper bounds %d", usage, 2*reserved)
+		}
+		if reserved == 200_000 {
+			t.Fatalf("unexpected reservation equals reported credits charge %d", reserved)
+		}
+	})
+
+	t.Run("reported credits only still stay partial", func(t *testing.T) {
+		t.Parallel()
+		reported := &l0.ReportedCost{CreditsUSD: new(0.0002), IsBYOK: true}
+		journal, err := runSingleOpenRouterCostCall(t, reported, 10, 5)
+		if err != nil {
+			t.Fatalf("Complete: %v", err)
+		}
+		reserved := openRouterReservationNUSD(t, journal)
+		assertOneOpenRouterSettlement(t, journal, reserved, reserved,
+			l0.UsageCostSourcePartial, l0.UsageCostSourcePartial)
+		if settled := decodeOpenRouterRows[openRouterCostSettledRow](
+			t, journal, daemon.EventProviderCallSettled,
+		); len(settled) != 1 || settled[0].CostNUSD == nil || *settled[0].CostNUSD == 200_000 {
+			t.Fatalf("reported-only BYOK exact settlement = %+v, want reserved only", settled)
+		}
+		assertOneOpenRouterUsage(t, journal, openRouterExpectedUsage{
+			PromptTokens: 10, CompletionTokens: 5,
+			CostSource: l0.UsageCostSourcePartial, CostStatus: l0.UsageCostSourcePartial,
+			ReportedCreditsUSD: new(0.0002), EstimatedUSD: float64(reserved) / 1e9,
+		})
+	})
 }

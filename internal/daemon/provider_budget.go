@@ -23,6 +23,14 @@ type UsageReader interface {
 	DailyUsage(ctx context.Context, day string, from, to time.Time) (l0.DailyUsage, error)
 }
 
+type callSettlement struct {
+	Outcome      string
+	CostNUSD     *int64
+	CostStatus   string
+	CostSource   string
+	ReservedNUSD *int64
+}
+
 type callSettledPayload struct {
 	CallID        string `json:"call_id"`
 	BudgetDay     string `json:"budget_day"`
@@ -30,6 +38,8 @@ type callSettledPayload struct {
 	Outcome       string `json:"outcome"`
 	CostNUSD      *int64 `json:"cost_nusd,omitempty"`
 	CostStatus    string `json:"cost_status,omitempty"`
+	CostSource    string `json:"cost_source,omitempty"`
+	ReservedNUSD  *int64 `json:"reserved_nusd,omitempty"`
 }
 
 // localDay returns the local date of now and the bounds of that day as UTC instants.
@@ -43,39 +53,64 @@ func localDay(now time.Time) (day string, from, to time.Time) {
 
 // failureSettlement returns the ledger outcome of a terminal failure.
 // Only an uncertain answer can have generated output. Every other failure generated nothing.
-func failureSettlement(reason leaf.ProviderReason) (outcome string, costNUSD *int64) {
+func failureSettlement(reason leaf.ProviderReason) callSettlement {
 	switch reason {
 	case leaf.ProviderOutcomeUnknown, leaf.ProviderResponseInvalid, leaf.ProviderResponseTooLarge:
-		return l0.SettlementUnknown, nil
+		return callSettlement{Outcome: l0.SettlementUnknown, CostStatus: costStatusUnknown}
 	default:
-		return l0.SettlementReleased, new(int64(0))
+		zero := int64(0)
+		return callSettlement{Outcome: l0.SettlementReleased, CostNUSD: &zero}
 	}
 }
 
-// successSettlement charges a priced reply in nano-USD. An unpriced reply is unknown.
-func successSettlement(cost *float64) (outcome string, costNUSD *int64) {
+// successSettlement charges a priced reply at its cost and retains the reserved bound otherwise.
+func successSettlement(cost *float64, reservedNUSD int64, source, status string) callSettlement {
+	reserved := reservedNUSD
 	if cost != nil {
 		if amount, ok := toNanoUSD(*cost, math.Round); ok {
-			return l0.SettlementCharged, &amount
+			return callSettlement{
+				Outcome: l0.SettlementCharged, CostNUSD: &amount,
+				CostStatus: status, CostSource: source, ReservedNUSD: &reserved,
+			}
 		}
 	}
-	return l0.SettlementUnknown, nil
+	return callSettlement{
+		Outcome: l0.SettlementCharged, CostNUSD: &reserved,
+		CostStatus: costStatusUnknown, CostSource: l0.UsageCostSourceUnknown,
+		ReservedNUSD: &reserved,
+	}
+}
+
+// claimSettlement keeps one settlement row per paid reservation identity.
+func (r *providerReservation) claimSettlement() bool {
+	if r == nil || r.owner == nil {
+		return false
+	}
+	r.owner.mu.Lock()
+	defer r.owner.mu.Unlock()
+	if r.settled {
+		return false
+	}
+	r.settled = true
+	return true
 }
 
 // withSettlement appends the settlement row of a paid reservation to a terminal batch.
-// A call without a reservation returns the batch unchanged.
+// A call without a reservation or an already settled reservation returns the batch unchanged.
 func (b *providerBroker) withSettlement(
-	call AdmittedCompletion, run providerDispatch, inputs []l1.JournalInput, outcome string, cost *int64,
+	call AdmittedCompletion, run providerDispatch, inputs []l1.JournalInput, settlement callSettlement,
 ) ([]l1.JournalInput, error) {
 	reservation := run.reservation
-	if reservation == nil || reservation.id == "" {
+	if reservation == nil || reservation.id == "" || !reservation.claimSettlement() {
 		return inputs, nil
 	}
 	payload := callSettledPayload{
 		CallID: reservation.id, BudgetDay: reservation.day.date,
-		DestinationID: reservation.destinationID, Outcome: outcome, CostNUSD: cost,
+		DestinationID: reservation.destinationID, Outcome: settlement.Outcome,
+		CostNUSD: settlement.CostNUSD, CostStatus: settlement.CostStatus,
+		CostSource: settlement.CostSource, ReservedNUSD: settlement.ReservedNUSD,
 	}
-	if cost == nil {
+	if payload.CostStatus == "" && settlement.CostNUSD == nil {
 		payload.CostStatus = costStatusUnknown
 	}
 	input, err := b.newJournalInput(call.TraceID, run.route.ProviderID, EventProviderCallSettled, payload)

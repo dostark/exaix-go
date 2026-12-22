@@ -56,6 +56,7 @@ type providerReservation struct {
 	day           *providerDay
 	id            string
 	capped        bool
+	settled       bool
 	destinationID string
 }
 
