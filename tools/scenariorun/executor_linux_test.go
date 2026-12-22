@@ -22,7 +22,7 @@ func buildPrograms(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	bin := filepath.Join(dir, runtimeProgramName)
-	build := exec.CommandContext(t.Context(), "go", "build", "-o", bin, commandPackage)
+	build := exec.CommandContext(t.Context(), "go", "build", "-tags", "exaix_testgit", "-o", bin, commandPackage)
 	build.Env = append(os.Environ(), "GOWORK=off", "CGO_ENABLED=0")
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build %s: %v\n%s", commandPackage, err, output)
@@ -30,6 +30,7 @@ func buildPrograms(t *testing.T) string {
 	if err := os.Link(bin, filepath.Join(dir, controllerProgramName)); err != nil {
 		t.Fatal(err)
 	}
+	writeTestGitStub(t, dir)
 	return bin
 }
 
