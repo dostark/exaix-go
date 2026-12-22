@@ -4,42 +4,101 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/broker/readtools"
+	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform"
+	"github.com/dostark/exaix-go/internal/platform/gitport"
+	"github.com/dostark/exaix-go/internal/platform/hostexec"
+	"github.com/dostark/exaix-go/internal/platform/trustedbin"
 )
 
+const portalGitVersionTimeout = 10 * time.Second
+
+type portalGitKey struct {
+	alias        string
+	generation   uint64
+	repositoryID leaf.ResourceID
+}
+
 type daemonPortalAdapter struct {
-	broker *broker.Broker
-	roots  *platform.ScopedRoots
+	broker      *broker.Broker
+	portalRoots *daemonPortalRoots
 }
 
 func openDaemonPortal(
 	startup l1.StartupConfig, instanceID string, journal broker.Journal, logger *slog.Logger, clock func() time.Time,
 ) (*daemonPortalAdapter, error) {
+	return openDaemonPortalWithGitTrustedDirs(
+		startup, instanceID, journal, logger, clock, daemonGitTrustedDirs())
+}
+
+func openDaemonPortalWithGitTrustedDirs(
+	startup l1.StartupConfig, instanceID string, journal broker.Journal, logger *slog.Logger,
+	clock func() time.Time, gitTrustedDirs []string,
+) (*daemonPortalAdapter, error) {
 	policy, err := l1.LoadTrustedPolicy(broker.SoloPortalPolicy(), instanceID, logger)
 	if err != nil {
 		return nil, err
 	}
-	roots := platform.NewScopedRoots()
+	resolvedGit, ok := trustedbin.Resolve("git", gitTrustedDirs)
+	if !ok {
+		return nil, broker.ErrInvalidConfig
+	}
+	gitRunner, err := hostexec.NewRunner(
+		l1.ProcessPolicy{Approved: []string{"git"}},
+		map[string]string{"git": resolvedGit},
+	)
+	if err != nil {
+		return nil, broker.ErrInvalidConfig
+	}
+	if len(startup.Config.Portals) > 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), portalGitVersionTimeout)
+		version, versionErr := gitport.ReadVersion(ctx, gitRunner)
+		cancel()
+		if versionErr != nil {
+			return nil, versionErr
+		}
+		if checkErr := gitport.CheckVersion(version); checkErr != nil {
+			return nil, checkErr
+		}
+	}
+	portalRoots := &daemonPortalRoots{
+		roots: platform.NewScopedRoots(), tenant: string(policy.Tenant()),
+		gitRunner: gitRunner, active: map[portalGitKey]string{},
+	}
 	service, err := broker.New(broker.Config{
 		InstanceID: instanceID, Portals: startup.Config.Portals, Policy: policy,
-		Roots:   daemonPortalRoots{roots: roots, tenant: string(policy.Tenant())},
-		Journal: journal, Clock: clock, NewID: newUUIDv4, Logger: logger,
+		Roots: portalRoots, Git: portalRoots, Journal: journal, Clock: clock,
+		NewID: newUUIDv4, Logger: logger,
 	})
 	if err != nil {
-		_ = roots.Close()
+		_ = portalRoots.Close()
 		return nil, err
 	}
-	return &daemonPortalAdapter{broker: service, roots: roots}, nil
+	return &daemonPortalAdapter{broker: service, portalRoots: portalRoots}, nil
 }
 
-func (a *daemonPortalAdapter) Close() error { return a.roots.Close() }
+func (a *daemonPortalAdapter) Close() error {
+	if a == nil || a.portalRoots == nil {
+		return nil
+	}
+	return a.portalRoots.Close()
+}
+
+func (a *daemonPortalAdapter) Git(ref broker.PortalRef) (broker.PortalGit, error) {
+	if a == nil || a.portalRoots == nil {
+		return nil, broker.ErrPortalGitNotActive
+	}
+	return a.portalRoots.Git(ref)
+}
 
 func (a *daemonPortalAdapter) GrantAlerts() int { return a.broker.GrantAlerts() }
 
@@ -111,25 +170,128 @@ func portalControlReply(op string, reply broker.Reply) daemon.ControlResponse {
 }
 
 type daemonPortalRoots struct {
-	roots  *platform.ScopedRoots
-	tenant string
+	roots     *platform.ScopedRoots
+	tenant    string
+	gitRunner *hostexec.Runner
+	mu        sync.Mutex
+	active    map[portalGitKey]string
 }
 
 const portalRootPrefix = "portal/"
 
-func (r daemonPortalRoots) Activate(alias string, generation uint64, target string) error {
+func (r *daemonPortalRoots) Activate(
+	alias string, generation uint64, repositoryID leaf.ResourceID, target string,
+) error {
 	resource := portalRootPrefix + alias
-	return r.roots.Activate(platform.RootGrant{
+	if err := r.roots.Activate(platform.RootGrant{
 		Tenant: r.tenant, Resource: resource, RootID: resource, Generation: generation,
 		Operations: []platform.Operation{platform.OperationRead, platform.OperationList},
-	}, target)
+	}, target); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	if r.active == nil {
+		r.active = map[portalGitKey]string{}
+	}
+	for key := range r.active {
+		if key.alias == alias {
+			delete(r.active, key)
+		}
+	}
+	r.active[portalGitKey{alias: alias, generation: generation, repositoryID: repositoryID}] = target
+	r.mu.Unlock()
+	return nil
 }
 
-func (r daemonPortalRoots) Deactivate(alias string) error {
+func (r *daemonPortalRoots) Deactivate(alias string) error {
+	r.mu.Lock()
+	for key := range r.active {
+		if key.alias == alias {
+			delete(r.active, key)
+		}
+	}
+	r.mu.Unlock()
+	if r.roots == nil {
+		return nil
+	}
 	return r.roots.Revoke(r.tenant, portalRootPrefix+alias)
 }
 
-func (r daemonPortalRoots) Reader(alias string, generation uint64) (broker.PortalReader, error) {
+func (r *daemonPortalRoots) Close() error {
+	r.mu.Lock()
+	r.active = map[portalGitKey]string{}
+	r.mu.Unlock()
+	if r.roots == nil {
+		return nil
+	}
+	return r.roots.Close()
+}
+
+func (r *daemonPortalRoots) Git(ref broker.PortalRef) (broker.PortalGit, error) {
+	if r == nil {
+		return nil, broker.ErrPortalGitNotActive
+	}
+	r.mu.Lock()
+	target, ok := r.active[portalGitKey{
+		alias: ref.Alias, generation: ref.Generation, repositoryID: ref.RepositoryID,
+	}]
+	runner := r.gitRunner
+	r.mu.Unlock()
+	if !ok || runner == nil {
+		return nil, broker.ErrPortalGitNotActive
+	}
+	port, err := gitport.NewPort(filepath.Join(target, ".git"), runner)
+	if err != nil {
+		return nil, err
+	}
+	return portalGitPort{port: port}, nil
+}
+
+type portalGitPort struct {
+	port *gitport.Port
+}
+
+func (p portalGitPort) ObjectFormat(
+	ctx context.Context, _ broker.PortalRef,
+) (l0.GitObjectFormat, error) {
+	return p.port.ObjectFormat(ctx)
+}
+
+func (p portalGitPort) CheckConfig(ctx context.Context, _ broker.PortalRef) error {
+	return p.port.CheckConfig(ctx)
+}
+
+func (p portalGitPort) ResolveBase(
+	ctx context.Context, _ broker.PortalRef, baseRef string,
+) (l0.GitObjectFormat, l0.GitOID, error) {
+	return p.port.ResolveBase(ctx, baseRef)
+}
+
+func (p portalGitPort) ListTree(
+	ctx context.Context, _ broker.PortalRef, commit l0.GitOID,
+) ([]l0.GitTreeEntry, error) {
+	return p.port.ListTree(ctx, commit)
+}
+
+func (p portalGitPort) ReadBlob(
+	ctx context.Context, _ broker.PortalRef, oid l0.GitOID, size int64, write func([]byte) error,
+) error {
+	return p.port.ReadBlob(ctx, oid, size, write)
+}
+
+func (p portalGitPort) ReadRef(
+	ctx context.Context, _ broker.PortalRef, name string,
+) (l0.GitOID, bool, error) {
+	return p.port.ReadRef(ctx, name)
+}
+
+func (p portalGitPort) TreeOIDOfCommit(
+	ctx context.Context, _ broker.PortalRef, commit l0.GitOID,
+) (l0.GitOID, error) {
+	return p.port.TreeOIDOfCommit(ctx, commit)
+}
+
+func (r *daemonPortalRoots) Reader(alias string, generation uint64) (broker.PortalReader, error) {
 	reader, err := r.roots.Reader(platform.AccessRequest{
 		Tenant: r.tenant, Resource: portalRootPrefix + alias, Generation: generation,
 	})
@@ -139,7 +301,7 @@ func (r daemonPortalRoots) Reader(alias string, generation uint64) (broker.Porta
 	return daemonPortalReader{reader: reader}, nil
 }
 
-func (r daemonPortalRoots) Lister(alias string, generation uint64) (broker.PortalLister, error) {
+func (r *daemonPortalRoots) Lister(alias string, generation uint64) (broker.PortalLister, error) {
 	lister, err := r.roots.Lister(platform.AccessRequest{
 		Tenant: r.tenant, Resource: portalRootPrefix + alias, Generation: generation,
 	})

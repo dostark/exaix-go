@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/broker/readtools"
+	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
 )
 
@@ -191,5 +194,67 @@ func assertToolPathDenied(t *testing.T, f *toolBrokerFixture, path, id string) {
 	if err != nil || len(results) != 1 || results[0].Success || results[0].Error == nil ||
 		*results[0].Error != readtools.PathDeniedMessage {
 		t.Fatalf("read tool %s = %v, %v, want path denied", path, results, err)
+	}
+}
+
+func TestPortalGitResolvesActiveGeneration(t *testing.T) {
+	t.Parallel()
+	repo := newTestGitRepo(t)
+	f := newToolBrokerFixture(t, repo, nil)
+	f.portalRoots.gitRunner = newTestGitRunner(t, testGitTrustedDirs(t))
+	ref := broker.PortalRef{Alias: "docs", Generation: f.generation, RepositoryID: "portal/docs"}
+	git, err := f.portalRoots.Git(ref)
+	if err != nil {
+		t.Fatalf("Git(active ref): %v", err)
+	}
+	format, err := git.ObjectFormat(t.Context(), ref)
+	if err != nil || format != "sha1" {
+		t.Fatalf("ObjectFormat = %q, %v, want sha1", format, err)
+	}
+	commit, found, err := git.ReadRef(t.Context(), ref, "HEAD")
+	if err != nil || !found || commit == "" {
+		t.Fatalf("ReadRef(HEAD) = %q, %t, %v", commit, found, err)
+	}
+	refusals := map[string]broker.PortalRef{
+		"stale generation": {Alias: "docs", Generation: f.generation + 1, RepositoryID: "portal/docs"},
+		"wrong repository": {Alias: "docs", Generation: f.generation, RepositoryID: "portal/other"},
+		"mismatched alias": {Alias: "other", Generation: f.generation, RepositoryID: "portal/docs"},
+	}
+	for name, bad := range refusals {
+		_, gitErr := f.portalRoots.Git(bad)
+		if !errors.Is(gitErr, broker.ErrPortalGitNotActive) || gitErr.Error() != "portal_git_not_active" {
+			t.Fatalf("Git(%s) = %v, want %v", name, gitErr, broker.ErrPortalGitNotActive)
+		}
+		if strings.Contains(gitErr.Error(), repo) {
+			t.Fatalf("Git refusal leaked the target path: %v", gitErr)
+		}
+	}
+	if reply := f.broker.Deactivate(t.Context(), 42, "docs"); reply.Reason != "" {
+		t.Fatalf("Deactivate = %+v", reply)
+	}
+	if _, gitErr := f.portalRoots.Git(ref); !errors.Is(gitErr, broker.ErrPortalGitNotActive) {
+		t.Fatalf("Git(deactivated) = %v, want %v", gitErr, broker.ErrPortalGitNotActive)
+	}
+}
+
+func TestDaemonStartRefusesOldGit(t *testing.T) {
+	t.Parallel()
+	binary := buildFakeOCIBinary(t)
+	writeTestGitWrapper(t, filepath.Dir(binary), testGitOldVersion)
+	root := shortTempDir(t)
+	target := filepath.Join(root, "target")
+	if err := os.MkdirAll(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	config := writeDaemonConfig(t, root, fmt.Sprintf(
+		"[system]\nroot = \".\"\n[[portals]]\nalias = \"docs\"\ntarget_path = %q\n", target))
+	got := runExaix(t, binary, "daemon", "--config", config)
+	if got.code != exitFailure || got.stdout != "" ||
+		!strings.Contains(got.stderr, "daemon error: git_version_unsupported") {
+		t.Fatalf("daemon start with old git = %+v, want exit 1 and git_version_unsupported", got)
+	}
+	journalPath := filepath.Join(root, ".exa", "journal.db")
+	if rows, exists := journalHasAction(t, journalPath, daemon.EventDaemonReady); exists && rows != 0 {
+		t.Fatalf("daemon.ready rows = %d, want none", rows)
 	}
 }

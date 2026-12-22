@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -170,5 +171,24 @@ func buildFakeOCIPrograms(t *testing.T) (bin, image string) {
 			t.Fatal(err)
 		}
 	}
+	writeTestGitStub(t, dir)
 	return filepath.Join(dir, runtimeProgramName), testImage
+}
+
+// writeTestGitStub stages a Git wrapper that reports an accepted version and delegates real Git.
+func writeTestGitStub(t *testing.T, dir string) {
+	t.Helper()
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatalf("look up host git: %v", err)
+	}
+	resolved, err := filepath.EvalSymlinks(gitPath)
+	if err != nil {
+		t.Fatalf("resolve host git: %v", err)
+	}
+	script := fmt.Sprintf("#!/bin/sh\nif [ \"${1:-}\" = \"--version\" ]; then\n"+
+		"  printf 'git version 2.44.4\\n'\n  exit 0\nfi\nexec %q \"$@\"\n", resolved)
+	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), fakeOCIDirMode); err != nil {
+		t.Fatalf("write test git wrapper: %v", err)
+	}
 }

@@ -65,7 +65,8 @@ func (b *Broker) Activate(ctx context.Context, uid uint32, alias string) Reply {
 
 	b.generation++
 	generation := b.generation
-	if err := b.cfg.Roots.Activate(alias, generation, entry.TargetPath); err != nil {
+	repositoryID := leaf.ResourceID(portalResourcePrefix + alias)
+	if err := b.cfg.Roots.Activate(alias, generation, repositoryID, entry.TargetPath); err != nil {
 		b.discardActivation(alias)
 		return b.appendDenial(ctx, audit, EventRequestDenied, payload, ReasonActivationFailed)
 	}

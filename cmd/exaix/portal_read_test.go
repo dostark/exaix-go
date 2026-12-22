@@ -58,7 +58,7 @@ func startPortalDaemon(t *testing.T) livePortalDaemon {
 
 func startPortalDaemonWithConfig(t *testing.T, configBody func(target string) string) livePortalDaemon {
 	t.Helper()
-	binary, root := buildBinary(t), shortTempDir(t)
+	binary, root := buildFakeOCIBinary(t), shortTempDir(t)
 	target := filepath.Join(root, "docs")
 	mkdirChmod(t, target, 0o700)
 	if err := os.WriteFile(filepath.Join(target, portalReadFile), []byte(portalTestContent), 0o600); err != nil {
@@ -415,7 +415,8 @@ func TestPortalReadDeniedAfterExpiry(t *testing.T) {
 	startup := l1.StartupConfig{Config: schemas.Config{
 		Portals: []schemas.PortalPermissions{{Alias: portalReadAlias, TargetPath: root}},
 	}}
-	portal, err := openDaemonPortal(startup, "instance", store, nil, func() time.Time { return now })
+	portal, err := openDaemonPortalWithGitTrustedDirs(startup, "instance", store, nil,
+		func() time.Time { return now }, testGitTrustedDirs(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -632,7 +633,7 @@ func TestPortalRevokeAndDeactivateRejectMalformedArgs(t *testing.T) {
 
 func TestMilestone4StandaloneSecurityAcceptance(t *testing.T) {
 	t.Parallel()
-	binary := buildBinary(t)
+	binary := buildFakeOCIBinary(t)
 	assertStandaloneBuild(t, binary)
 
 	root := shortTempDir(t)

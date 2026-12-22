@@ -83,12 +83,13 @@ func (j *toolBrokerJournal) permitCount() int {
 }
 
 type toolBrokerFixture struct {
-	broker     *broker.Broker
-	roots      *platform.ScopedRoots
-	journal    *toolBrokerJournal
-	target     string
-	grantID    leaf.GrantID
-	generation uint64
+	broker      *broker.Broker
+	roots       *platform.ScopedRoots
+	portalRoots *daemonPortalRoots
+	journal     *toolBrokerJournal
+	target      string
+	grantID     leaf.GrantID
+	generation  uint64
 }
 
 func newToolBrokerFixture(
@@ -107,7 +108,10 @@ func newToolBrokerFixture(
 	roots := platform.NewScopedRoots()
 	t.Cleanup(func() { _ = roots.Close() })
 	journal := &toolBrokerJournal{}
-	var rootsAdapter broker.PortalRoots = daemonPortalRoots{roots: roots, tenant: string(policy.Tenant())}
+	portalRoots := &daemonPortalRoots{
+		roots: roots, tenant: string(policy.Tenant()), active: map[portalGitKey]string{},
+	}
+	var rootsAdapter broker.PortalRoots = portalRoots
 	if wrap != nil {
 		rootsAdapter = wrap(rootsAdapter)
 	}
@@ -118,6 +122,7 @@ func newToolBrokerFixture(
 		Portals:    []schemas.PortalPermissions{{Alias: "docs", TargetPath: target}},
 		Policy:     policy,
 		Roots:      rootsAdapter,
+		Git:        portalRoots,
 		Journal:    journal,
 		Clock:      func() time.Time { return time.Unix(100, 0).UTC() },
 		NewID: func() (string, error) {
@@ -140,7 +145,7 @@ func newToolBrokerFixture(
 		t.Fatalf("issue grant: %+v", grant)
 	}
 	return &toolBrokerFixture{
-		broker: b, roots: roots, journal: journal, target: target,
+		broker: b, roots: roots, portalRoots: portalRoots, journal: journal, target: target,
 		grantID: grant.GrantID, generation: active.Generation,
 	}
 }

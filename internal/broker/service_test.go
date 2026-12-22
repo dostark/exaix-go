@@ -124,6 +124,7 @@ func refusalBroker(t *testing.T, journal *refusalJournal, log *bytes.Buffer) *Br
 		Portals:    []schemas.PortalPermissions{{Alias: "docs", TargetPath: "/private/target"}},
 		Policy:     newReadFixture(t).policy,
 		Roots:      &portalRootProbe{},
+		Git:        stubPortalGitResolver{},
 		Journal:    journal,
 		Clock:      func() time.Time { return time.Unix(100, 0) },
 		NewID: func() (string, error) {
@@ -161,6 +162,12 @@ func assertRefusalRedacted(t *testing.T, log string, payload []byte) {
 	}
 }
 
+type stubPortalGitResolver struct{}
+
+func (stubPortalGitResolver) Git(PortalRef) (PortalGit, error) {
+	return nil, ErrPortalGitNotActive
+}
+
 type portalRootProbe struct {
 	active    map[string]uint64
 	held      bool
@@ -173,7 +180,7 @@ type portalRootProbe struct {
 	toolHold  int
 }
 
-func (p *portalRootProbe) Activate(alias string, generation uint64, _ string) error {
+func (p *portalRootProbe) Activate(alias string, generation uint64, _ leaf.ResourceID, _ string) error {
 	if p.active == nil {
 		p.active = make(map[string]uint64)
 	}
@@ -333,7 +340,8 @@ func newManagementFixture(t *testing.T, portals []schemas.PortalPermissions) *ma
 	}
 	var err error
 	f.broker, err = New(Config{
-		InstanceID: "inst-1", Portals: portals, Roots: f.roots, Journal: f.journal, Policy: newReadFixture(t).policy,
+		InstanceID: "inst-1", Portals: portals, Roots: f.roots, Git: stubPortalGitResolver{},
+		Journal: f.journal, Policy: newReadFixture(t).policy,
 		Clock: func() time.Time { return f.now },
 		NewID: func() (string, error) {
 			seqMu.Lock()

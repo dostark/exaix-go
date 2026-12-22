@@ -142,6 +142,7 @@ func newGrantAlertFixture(t *testing.T, journal *grantAlertJournal) *grantAlertF
 		}},
 		Policy:  policy,
 		Roots:   &portalRootProbe{},
+		Git:     stubPortalGitResolver{},
 		Journal: journal,
 		Clock:   func() time.Time { return f.now },
 		NewID: func() (string, error) {

@@ -289,7 +289,8 @@ func openBindingTestPortal(t *testing.T, clock func() time.Time) *daemonPortalAd
 	startup := l1.StartupConfig{Config: schemas.Config{
 		Portals: []schemas.PortalPermissions{{Alias: "docs", TargetPath: root}},
 	}}
-	portal, err := openDaemonPortal(startup, "instance", store, nil, clock)
+	portal, err := openDaemonPortalWithGitTrustedDirs(startup, "instance", store, nil, clock,
+		testGitTrustedDirs(t))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,59 @@
+package broker
+
+import (
+	"context"
+	"errors"
+
+	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/leaf"
+)
+
+// RecordExportRefused is the warning log record of a refused base export.
+const RecordExportRefused = "portal.git.export_refused"
+
+// PortalRef names one opaque active portal generation and repository binding.
+type PortalRef struct {
+	Alias        string
+	Generation   uint64
+	RepositoryID leaf.ResourceID
+}
+
+// PortalGitResolver returns the Git port bound to an active portal reference.
+type PortalGitResolver interface {
+	Git(ref PortalRef) (PortalGit, error)
+}
+
+// PortalGit is the read-only Git plumbing contract over one repository.
+type PortalGit interface {
+	ObjectFormat(ctx context.Context, ref PortalRef) (l0.GitObjectFormat, error)
+	CheckConfig(ctx context.Context, ref PortalRef) error
+	ResolveBase(ctx context.Context, ref PortalRef, baseRef string) (l0.GitObjectFormat, l0.GitOID, error)
+	ListTree(ctx context.Context, ref PortalRef, commit l0.GitOID) ([]l0.GitTreeEntry, error)
+	ReadBlob(ctx context.Context, ref PortalRef, oid l0.GitOID, size int64, write func([]byte) error) error
+	ReadRef(ctx context.Context, ref PortalRef, name string) (l0.GitOID, bool, error)
+	TreeOIDOfCommit(ctx context.Context, ref PortalRef, commit l0.GitOID) (l0.GitOID, error)
+}
+
+// BaseTreeSink receives every exported tree entry and its streamed bytes.
+type BaseTreeSink interface {
+	WriteEntry(ctx context.Context, entry l0.TreeEntry, content func(func([]byte) error) error) error
+}
+
+// BlobStream reads one blob from a portal repository.
+type BlobStream interface {
+	ReadBlob(ctx context.Context, ref PortalRef, oid l0.GitOID, size int64, write func([]byte) error) error
+}
+
+// Export refusal reasons.
+var (
+	// ErrUnsupportedTreeEntry reports an entry outside the exported tree contract.
+	ErrUnsupportedTreeEntry = errors.New("unsupported_tree_entry")
+	// ErrTreeEntryLimit reports too many entries or over-cap .gitignore content.
+	ErrTreeEntryLimit = errors.New("tree_entry_limit")
+	// ErrTreeBytesExceeded reports total tree bytes over the cap.
+	ErrTreeBytesExceeded = errors.New("tree_bytes_exceeded")
+	// ErrExportFailed reports a Git, sink or malformed tree export failure.
+	ErrExportFailed = errors.New("export_failed")
+	// ErrPortalGitNotActive reports a portal reference without an active generation binding.
+	ErrPortalGitNotActive = errors.New("portal_git_not_active")
+)

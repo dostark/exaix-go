@@ -35,7 +35,7 @@ type PortalReader interface {
 
 // PortalRoots manages activated portal roots through the composition adapter.
 type PortalRoots interface {
-	Activate(alias string, generation uint64, target string) error
+	Activate(alias string, generation uint64, repositoryID leaf.ResourceID, target string) error
 	Deactivate(alias string) error
 	Reader(alias string, generation uint64) (PortalReader, error)
 	Lister(alias string, generation uint64) (PortalLister, error)
@@ -48,6 +48,7 @@ type Config struct {
 	Portals    []schemas.PortalPermissions
 	Policy     l1.ActivatedPolicy
 	Roots      PortalRoots
+	Git        PortalGitResolver
 	Journal    Journal
 	Clock      func() time.Time
 	NewID      func() (string, error)
@@ -83,7 +84,8 @@ var ErrInvalidConfig = errors.New("invalid_broker_config")
 
 // New binds a broker to one daemon instance and the compiled Solo policy.
 func New(cfg Config) (*Broker, error) {
-	if cfg.InstanceID == "" || cfg.Roots == nil || cfg.Journal == nil || cfg.Clock == nil || cfg.NewID == nil ||
+	if cfg.InstanceID == "" || cfg.Roots == nil || cfg.Git == nil || cfg.Journal == nil ||
+		cfg.Clock == nil || cfg.NewID == nil ||
 		cfg.Policy.Tenant() != soloTenant || cfg.Policy.Revision() != string(soloPolicyRev) ||
 		cfg.Policy.Source() != l1.PolicySourceInstallation {
 		return nil, ErrInvalidConfig

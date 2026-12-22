@@ -1,0 +1,838 @@
+package gitport
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dostark/exaix-go/internal/broker"
+	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/platform/hostexec"
+	"github.com/dostark/exaix-go/internal/schemas"
+)
+
+func hostGitPath(t *testing.T) string {
+	t.Helper()
+	path, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatalf("look up git: %v", err)
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatalf("resolve git: %v", err)
+	}
+	return resolved
+}
+
+func hostGitRunner(t *testing.T) *hostexec.Runner {
+	t.Helper()
+	runner, err := hostexec.NewRunner(
+		l1.ProcessPolicy{Approved: []string{"git"}},
+		map[string]string{"git": hostGitPath(t)},
+	)
+	if err != nil {
+		t.Fatalf("new runner: %v", err)
+	}
+	return runner
+}
+
+func gitIn(t *testing.T, dir string, stdin []byte, args ...string) string {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), hostGitPath(t), args...)
+	cmd.Dir = dir
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("git %v in %s: %v\nstderr=%s", args, dir, err, stderr.String())
+	}
+	return strings.TrimSuffix(stdout.String(), "\n")
+}
+
+func newRealRepo(t *testing.T, format l0.GitObjectFormat) string {
+	t.Helper()
+	dir := t.TempDir()
+	args := []string{"init", "-q"}
+	if format == l0.GitObjectFormatSHA256 {
+		args = append(args, "--object-format=sha256")
+	}
+	gitIn(t, dir, nil, args...)
+	gitIn(t, dir, nil, "config", "user.name", "Exaix Test")
+	gitIn(t, dir, nil, "config", "user.email", "exaix@example.invalid")
+	return dir
+}
+
+func writeRepoFile(t *testing.T, dir, relative, content string, mode os.FileMode) {
+	t.Helper()
+	path := filepath.Join(dir, filepath.FromSlash(relative))
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeRepoSymlink(t *testing.T, dir, relative, target string) {
+	t.Helper()
+	path := filepath.Join(dir, filepath.FromSlash(relative))
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func commitRepo(t *testing.T, dir, message string) string {
+	t.Helper()
+	gitIn(t, dir, nil, "add", "-A")
+	gitIn(t, dir, nil, "commit", "-q", "-m", message)
+	return gitIn(t, dir, nil, "rev-parse", "HEAD")
+}
+
+func realPort(t *testing.T, dir string) *Port {
+	t.Helper()
+	port, err := NewPort(filepath.Join(dir, ".git"), hostGitRunner(t))
+	if err != nil {
+		t.Fatalf("NewPort: %v", err)
+	}
+	return port
+}
+
+func digestOf(content []byte) leaf.Digest {
+	sum := sha256.Sum256(content)
+	return leaf.Digest(hex.EncodeToString(sum[:]))
+}
+
+type portPortalGit struct{ port *Port }
+
+func (g portPortalGit) ObjectFormat(ctx context.Context, _ broker.PortalRef) (l0.GitObjectFormat, error) {
+	return g.port.ObjectFormat(ctx)
+}
+
+func (g portPortalGit) CheckConfig(ctx context.Context, _ broker.PortalRef) error {
+	return g.port.CheckConfig(ctx)
+}
+
+func (g portPortalGit) ResolveBase(ctx context.Context, _ broker.PortalRef, baseRef string) (
+	l0.GitObjectFormat, l0.GitOID, error,
+) {
+	return g.port.ResolveBase(ctx, baseRef)
+}
+
+func (g portPortalGit) ListTree(ctx context.Context, _ broker.PortalRef, commit l0.GitOID) (
+	[]l0.GitTreeEntry, error,
+) {
+	return g.port.ListTree(ctx, commit)
+}
+
+func (g portPortalGit) ReadBlob(
+	ctx context.Context, _ broker.PortalRef, oid l0.GitOID, size int64, write func([]byte) error,
+) error {
+	return g.port.ReadBlob(ctx, oid, size, write)
+}
+
+func (g portPortalGit) ReadRef(ctx context.Context, _ broker.PortalRef, name string) (
+	l0.GitOID, bool, error,
+) {
+	return g.port.ReadRef(ctx, name)
+}
+
+func (g portPortalGit) TreeOIDOfCommit(ctx context.Context, _ broker.PortalRef, commit l0.GitOID) (
+	l0.GitOID, error,
+) {
+	return g.port.TreeOIDOfCommit(ctx, commit)
+}
+
+type exportTestJournal struct{}
+
+func (exportTestJournal) Append(context.Context, l1.JournalActivity, string) (l1.AuditReceipt, error) {
+	return l1.AuditReceipt{}, errors.New("unexpected audit append")
+}
+
+func (exportTestJournal) AppendInputs(_ context.Context, inputs []l1.JournalInput) (l1.JournalAck, error) {
+	return l1.JournalAck{Rows: len(inputs)}, nil
+}
+
+func (exportTestJournal) ChainRows(context.Context) ([]l1.JournalChainRow, error) { return nil, nil }
+
+type exportTestRoots struct{}
+
+func (exportTestRoots) Activate(string, uint64, leaf.ResourceID, string) error { return nil }
+func (exportTestRoots) Deactivate(string) error                                { return nil }
+func (exportTestRoots) Reader(string, uint64) (broker.PortalReader, error) {
+	return nil, errors.New("unused")
+}
+
+func (exportTestRoots) Lister(string, uint64) (broker.PortalLister, error) {
+	return nil, errors.New("unused")
+}
+
+type fixedPortalGitResolver struct{ git broker.PortalGit }
+
+func (r fixedPortalGitResolver) Git(broker.PortalRef) (broker.PortalGit, error) {
+	return r.git, nil
+}
+
+func newExportBroker(t *testing.T, port *Port) *broker.Broker {
+	t.Helper()
+	policy, err := l1.LoadTrustedPolicy(broker.SoloPortalPolicy(), "gitport-test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := broker.New(broker.Config{
+		InstanceID: "gitport-test",
+		Portals:    []schemas.PortalPermissions{{Alias: "docs", TargetPath: "/private/target"}},
+		Policy:     policy,
+		Roots:      exportTestRoots{},
+		Journal:    exportTestJournal{},
+		Git:        fixedPortalGitResolver{git: portPortalGit{port: port}},
+		Clock:      func() time.Time { return time.Unix(100, 0).UTC() },
+		NewID:      func() (string, error) { return "row-id", nil },
+		Logger:     slog.New(slog.DiscardHandler),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+type sinkRecord struct {
+	entry   l0.TreeEntry
+	content []byte
+}
+
+type recordingSink struct {
+	records []sinkRecord
+}
+
+func (s *recordingSink) WriteEntry(
+	_ context.Context, entry l0.TreeEntry, content func(func([]byte) error) error,
+) error {
+	var data []byte
+	if content != nil {
+		if err := content(func(chunk []byte) error {
+			data = append(data, chunk...)
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	s.records = append(s.records, sinkRecord{entry: entry, content: data})
+	return nil
+}
+
+func exportRef() broker.PortalRef {
+	return broker.PortalRef{Alias: "docs", Generation: 7, RepositoryID: "portal/docs"}
+}
+
+func runHardenedGit(t *testing.T, stdin []byte, args ...string) (string, error) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), hostGitPath(t), args...)
+	cmd.Env = make([]string, 0, 8)
+	for _, entry := range HardenedGitEnvironment() {
+		cmd.Env = append(cmd.Env, entry.Key+"="+entry.Value)
+	}
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("git failed: %s", stderr.String())
+	}
+	return stdout.String(), nil
+}
+
+func TestGitArgvAndEnvironmentExact(t *testing.T) {
+	t.Parallel()
+	gitDir := "/trusted/repo/.git"
+	commit := l0.GitOID(strings.Repeat("1", 40))
+	treeOID := l0.GitOID(strings.Repeat("2", 40))
+	blobOID, err := l0.BlobOID(l0.GitObjectFormatSHA1, []byte("abc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakeGitRunner{
+		run: gitArgvResponder(commit, treeOID, blobOID),
+		runStream: func(_ context.Context, req hostexec.StreamRequest) (l1.RawProcessOutput, error) {
+			_, _ = io.ReadAll(req.Stdin)
+			header := string(blobOID) + " blob 3\x00"
+			for _, chunk := range [][]byte{[]byte(header + "a"), []byte("bc\x00")} {
+				if cbErr := req.OnStdout(chunk); cbErr != nil {
+					return l1.RawProcessOutput{}, cbErr
+				}
+			}
+			return l1.RawProcessOutput{ExitCode: 0}, nil
+		},
+	}
+	port := &Port{gitDir: gitDir, runner: fake}
+	checkGitPortMethods(t, port, commit, treeOID, blobOID)
+	checkGitRequestBounds(t, fake, gitDir, commit)
+
+	t.Run("old git refuses", func(t *testing.T) {
+		t.Parallel()
+		checkOldGitVersionRefused(t)
+	})
+}
+
+func gitArgvResponder(
+	commit, treeOID, blobOID l0.GitOID,
+) func(context.Context, l1.ProcessRequest) (l1.RawProcessOutput, error) {
+	return func(_ context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+		command := strings.Join(req.Args, " ")
+		switch {
+		case strings.Contains(command, " config --no-includes --list --null"):
+			return l1.RawProcessOutput{ExitCode: 0, Stdout: "user.name\ntester\x00"}, nil
+		case strings.Contains(command, " rev-parse --show-object-format"):
+			return l1.RawProcessOutput{ExitCode: 0, Stdout: "sha1\n"}, nil
+		case strings.Contains(command, " ls-tree "):
+			return l1.RawProcessOutput{
+				ExitCode: 0,
+				Stdout:   "100644 blob " + string(blobOID) + "\tfile\x00",
+			}, nil
+		case strings.Contains(command, " rev-parse --verify "+string(commit)+"^{tree}"):
+			return l1.RawProcessOutput{ExitCode: 0, Stdout: string(treeOID) + "\n"}, nil
+		case strings.Contains(command, " rev-parse --verify refs/heads/main"):
+			return l1.RawProcessOutput{ExitCode: 0, Stdout: string(commit) + "\n"}, nil
+		case slices.Equal(req.Args, []string{"--version"}):
+			return l1.RawProcessOutput{ExitCode: 0, Stdout: "git version 2.44.4\n"}, nil
+		default:
+			return l1.RawProcessOutput{ExitCode: 1}, nil
+		}
+	}
+}
+
+func checkGitPortMethods(t *testing.T, port *Port, commit, treeOID, blobOID l0.GitOID) {
+	t.Helper()
+	checkGitPortRefs(t, port, commit, treeOID, blobOID)
+	checkGitPortReads(t, port, commit, blobOID)
+	checkGitVersionRead(t, port)
+}
+
+func checkGitPortRefs(
+	t *testing.T, port *Port, commit, treeOID, blobOID l0.GitOID,
+) {
+	t.Helper()
+	ctx := t.Context()
+	if cfgErr := port.CheckConfig(ctx); cfgErr != nil {
+		t.Fatalf("CheckConfig: %v", cfgErr)
+	}
+	if format, formatErr := port.ObjectFormat(ctx); formatErr != nil ||
+		format != l0.GitObjectFormatSHA1 {
+		t.Fatalf("ObjectFormat = %q, %v", format, formatErr)
+	}
+	entries, listErr := port.ListTree(ctx, commit)
+	if listErr != nil || len(entries) != 1 || entries[0].Path != "file" ||
+		entries[0].GitOID != blobOID {
+		t.Fatalf("ListTree = %+v, %v", entries, listErr)
+	}
+	if oid, found, refErr := port.ReadRef(ctx, "refs/heads/main"); refErr != nil || !found ||
+		oid != commit {
+		t.Fatalf("ReadRef = %q, %t, %v", oid, found, refErr)
+	}
+	if gotTree, treeErr := port.TreeOIDOfCommit(ctx, commit); treeErr != nil ||
+		gotTree != treeOID {
+		t.Fatalf("TreeOIDOfCommit = %q, %v", gotTree, treeErr)
+	}
+}
+
+func checkGitPortReads(
+	t *testing.T, port *Port, commit, blobOID l0.GitOID,
+) {
+	t.Helper()
+	ctx := t.Context()
+	if format, base, err := port.ResolveBase(ctx, "refs/heads/main"); err != nil ||
+		format != l0.GitObjectFormatSHA1 || base != commit {
+		t.Fatalf("ResolveBase = %q, %q, %v", format, base, err)
+	}
+	var blob []byte
+	if blobErr := port.ReadBlob(ctx, blobOID, int64(len("abc")), func(chunk []byte) error {
+		blob = append(blob, chunk...)
+		return nil
+	}); blobErr != nil || string(blob) != "abc" {
+		t.Fatalf("ReadBlob = %q, %v", blob, blobErr)
+	}
+}
+
+func checkGitVersionRead(t *testing.T, port *Port) {
+	t.Helper()
+	ctx := t.Context()
+	version, versionErr := ReadVersion(ctx, port.runner)
+	if versionErr != nil || version.Major != 2 || version.Minor != 44 || version.Patch != 4 {
+		t.Fatalf("ReadVersion = %+v, %v", version, versionErr)
+	}
+	if checkErr := CheckVersion(version); checkErr != nil {
+		t.Fatalf("CheckVersion(2.44.4) = %v", checkErr)
+	}
+}
+
+func checkGitRequestBounds(
+	t *testing.T, fake *fakeGitRunner, gitDir string, commit l0.GitOID,
+) {
+	t.Helper()
+	prefix := HardenedGitFlags(gitDir)
+	if len(fake.requests) == 0 || len(fake.streamCalls) == 0 {
+		t.Fatalf("requests = %d, stream calls = %d", len(fake.requests), len(fake.streamCalls))
+	}
+	seen := map[string]bool{}
+	for _, req := range fake.requests {
+		if req.Executable != "git" || req.Cwd != "" {
+			t.Errorf("request executable=%q cwd=%q, want git and no work cwd", req.Executable, req.Cwd)
+		}
+		if slices.Equal(req.Args, []string{"--version"}) {
+			assertHardenedRequest(t, req, req.Args)
+			continue
+		}
+		assertHardenedRequest(t, req, prefix)
+		seen[strings.Join(req.Args[len(prefix):], " ")] = true
+	}
+	for _, streamReq := range fake.streamCalls {
+		assertHardenedRequest(t, streamReq.ProcessRequest, prefix)
+		if streamReq.Stdin == nil || streamReq.MaxStdinBytes <= 0 || streamReq.OnStdout == nil {
+			t.Errorf("stream request lacks bounded stdin or callback: %+v", streamReq)
+		}
+		seen[strings.Join(streamReq.Args[len(prefix):], " ")] = true
+	}
+	for _, want := range []string{
+		"config --no-includes --list --null",
+		"rev-parse --show-object-format",
+		"ls-tree -r -t -z --full-tree " + string(commit),
+		"cat-file --batch -Z",
+		"rev-parse --verify " + string(commit) + "^{tree}",
+		"rev-parse --verify refs/heads/main",
+		"rev-parse --verify refs/heads/main^{commit}",
+	} {
+		if !seen[want] {
+			t.Errorf("did not observe exact git command %q in %v", want, seen)
+		}
+	}
+}
+
+func assertHardenedRequest(t *testing.T, req l1.ProcessRequest, wantPrefix []string) {
+	t.Helper()
+	if len(req.Args) < len(wantPrefix) || !slices.Equal(req.Args[:len(wantPrefix)], wantPrefix) {
+		t.Errorf("args prefix = %v, want %v in %v", req.Args[:min(len(req.Args), len(wantPrefix))],
+			wantPrefix, req.Args)
+	}
+	for _, arg := range req.Args {
+		if strings.Contains(arg, "no-lazy-fetch") {
+			t.Errorf("args contain forbidden --no-lazy-fetch: %v", req.Args)
+		}
+	}
+	if !slices.Equal(req.Environment, HardenedGitEnvironment()) {
+		t.Errorf("environment = %+v, want %+v", req.Environment, HardenedGitEnvironment())
+	}
+	if req.MaxOutputBytes <= 0 || req.Timeout <= 0 {
+		t.Errorf("unbounded request: max_output=%d timeout=%v", req.MaxOutputBytes, req.Timeout)
+	}
+}
+
+func checkOldGitVersionRefused(t *testing.T) {
+	t.Helper()
+	old := &fakeGitRunner{run: func(context.Context, l1.ProcessRequest) (l1.RawProcessOutput, error) {
+		return l1.RawProcessOutput{ExitCode: 0, Stdout: "git version 2.43.6\n"}, nil
+	}}
+	version, err := ReadVersion(context.Background(), old)
+	if err != nil {
+		t.Fatalf("ReadVersion old: %v", err)
+	}
+	if err := CheckVersion(version); !errors.Is(err, ErrGitVersionUnsupported) {
+		t.Fatalf("CheckVersion(old) = %v, want %v", err, ErrGitVersionUnsupported)
+	}
+}
+
+func TestExportsBothObjectFormats(t *testing.T) {
+	t.Parallel()
+	for _, format := range []l0.GitObjectFormat{l0.GitObjectFormatSHA1, l0.GitObjectFormatSHA256} {
+		t.Run(string(format), func(t *testing.T) {
+			t.Parallel()
+			checkExportBothFormats(t, format)
+		})
+	}
+}
+
+func checkExportBothFormats(t *testing.T, format l0.GitObjectFormat) {
+	t.Helper()
+	repo := newRealRepo(t, format)
+	const gitignoreContent = "build/\n!build/keep.txt\n"
+	const helloContent = "hello\n"
+	const scriptContent = "#!/bin/sh\necho hi\n"
+	const linkTarget = "hello.txt"
+	writeRepoFile(t, repo, "hello.txt", helloContent, 0o644)
+	writeRepoFile(t, repo, "bin/run.sh", scriptContent, 0o755)
+	writeRepoFile(t, repo, ".gitignore", gitignoreContent, 0o644)
+	writeRepoSymlink(t, repo, "link", linkTarget)
+	commit := commitRepo(t, repo, "base")
+	writeRepoFile(t, repo, "untracked.txt", "not exported", 0o644)
+
+	port := realPort(t, repo)
+	sink := &recordingSink{}
+	exported, err := newExportBroker(t, port).ExportBase(
+		t.Context(), exportRef(), l0.GitOID(commit), sink)
+	if err != nil {
+		t.Fatalf("ExportBase: %v", err)
+	}
+	wantTree := gitIn(t, repo, nil, "rev-parse", commit+"^{tree}")
+	if exported.Commit != l0.GitOID(commit) || exported.ObjectFormat != format ||
+		string(exported.TreeOID) != wantTree {
+		t.Fatalf("export header = %+v, want commit %s tree %s", exported, commit, wantTree)
+	}
+	computed, err := l0.TreeObjectOID(exported.Manifest)
+	if err != nil || computed != exported.TreeOID {
+		t.Fatalf("TreeObjectOID = %q, %v, want %q", computed, err, exported.TreeOID)
+	}
+	wantPaths := []string{".gitignore", "bin", "bin/run.sh", "hello.txt", "link"}
+	if exported.Entries != len(wantPaths) || len(exported.Manifest.Entries) != len(wantPaths) {
+		t.Fatalf("Entries = %d, manifest=%d, want %d", exported.Entries,
+			len(exported.Manifest.Entries), len(wantPaths))
+	}
+	gotPaths := make([]string, 0, len(exported.Manifest.Entries))
+	for _, entry := range exported.Manifest.Entries {
+		gotPaths = append(gotPaths, entry.Path)
+	}
+	if !slices.Equal(gotPaths, wantPaths) {
+		t.Fatalf("paths = %v, want %v", gotPaths, wantPaths)
+	}
+	wantContent := map[string]string{
+		".gitignore": gitignoreContent, "bin/run.sh": scriptContent,
+		"hello.txt": helloContent, "link": linkTarget,
+	}
+	entries := map[string]l0.TreeEntry{}
+	for _, entry := range exported.Manifest.Entries {
+		entries[entry.Path] = entry
+	}
+	checkExportEntries(t, format, entries, wantContent)
+	if bin := entries["bin"]; bin.Kind != l0.TreeEntryKindDir || bin.Mode != 0o040000 {
+		t.Fatalf("bin entry = %+v", bin)
+	}
+	checkExportSink(t, sink, wantContent)
+}
+
+func checkExportEntries(
+	t *testing.T, format l0.GitObjectFormat, entries map[string]l0.TreeEntry, wantContent map[string]string,
+) {
+	t.Helper()
+	var wantBytes int64
+	for path, content := range wantContent {
+		wantBytes += int64(len(content))
+		entry := entries[path]
+		if entry.Size != int64(len(content)) || entry.SHA256 != digestOf([]byte(content)) {
+			t.Errorf("%s metadata = %+v, want size %d and matching sha256", path, entry, len(content))
+		}
+		blob, blobErr := l0.BlobOID(format, []byte(content))
+		if blobErr != nil || entry.GitOID != blob {
+			t.Errorf("%s GitOID = %q, %v, want %q", path, entry.GitOID, blobErr, blob)
+		}
+		if path == "link" && entry.Target != content {
+			t.Errorf("link Target = %q, want %q", entry.Target, content)
+		}
+	}
+	gitignore := entries[".gitignore"]
+	if string(gitignore.Content) != wantContent[".gitignore"] {
+		t.Errorf(".gitignore Content = %q", gitignore.Content)
+	}
+	for path, entry := range entries {
+		if path != ".gitignore" && entry.Content != nil {
+			t.Errorf("%s Content = %q, want nil", path, entry.Content)
+		}
+	}
+}
+
+func checkExportSink(t *testing.T, sink *recordingSink, wantContent map[string]string) {
+	t.Helper()
+	sinkContent := map[string]string{}
+	for _, record := range sink.records {
+		sinkContent[record.entry.Path] = string(record.content)
+	}
+	if len(sink.records) != 5 {
+		t.Fatalf("sink entries = %d, want 5", len(sink.records))
+	}
+	for path, content := range wantContent {
+		if sinkContent[path] != content {
+			t.Errorf("sink %s = %q, want %q", path, sinkContent[path], content)
+		}
+	}
+	if sinkContent["bin"] != "" {
+		t.Errorf("sink directory content = %q, want empty", sinkContent["bin"])
+	}
+	if _, found := sinkContent["untracked.txt"]; found {
+		t.Fatal("export included an untracked file")
+	}
+}
+
+func TestExportIgnoresExportAttributes(t *testing.T) {
+	t.Parallel()
+	repo := newRealRepo(t, l0.GitObjectFormatSHA1)
+	const kept = "$Format:%H$ unchanged\n"
+	writeRepoFile(t, repo, ".gitattributes", "kept.txt export-ignore\nexported.txt export-ignore\n"+
+		"kept.txt export-subst\n", 0o644)
+	writeRepoFile(t, repo, "kept.txt", kept, 0o644)
+	writeRepoFile(t, repo, "exported.txt", "still exported\n", 0o644)
+	commit := commitRepo(t, repo, "attributes")
+	port := realPort(t, repo)
+	sink := &recordingSink{}
+	exported, err := newExportBroker(t, port).ExportBase(
+		t.Context(), exportRef(), l0.GitOID(commit), sink)
+	if err != nil {
+		t.Fatalf("ExportBase: %v", err)
+	}
+	contents := map[string]string{}
+	for _, entry := range exported.Manifest.Entries {
+		if entry.Path == "kept.txt" || entry.Path == "exported.txt" {
+			contents[entry.Path] = string(entry.Content)
+		}
+	}
+	for _, record := range sink.records {
+		if record.entry.Path == "kept.txt" || record.entry.Path == "exported.txt" {
+			contents[record.entry.Path] = string(record.content)
+		}
+	}
+	if contents["kept.txt"] != kept || contents["exported.txt"] != "still exported\n" {
+		t.Fatalf("exported content = %q", contents)
+	}
+}
+
+func TestTreeOIDsMatchRealGitBothFormats(t *testing.T) {
+	t.Parallel()
+	for _, format := range []l0.GitObjectFormat{l0.GitObjectFormatSHA1, l0.GitObjectFormatSHA256} {
+		t.Run(string(format), func(t *testing.T) {
+			t.Parallel()
+			checkTreeOIDVectors(t, format)
+		})
+	}
+}
+
+func checkTreeOIDVectors(t *testing.T, format l0.GitObjectFormat) {
+	t.Helper()
+	repo := newRealRepo(t, format)
+	contentA, contentB := "alpha\n", "beta\n"
+	blobA := gitIn(t, repo, []byte(contentA), "hash-object", "-w", "--stdin")
+	blobB := gitIn(t, repo, []byte(contentB), "hash-object", "-w", "--stdin")
+	gotBlobA, errA := l0.BlobOID(format, []byte(contentA))
+	gotBlobB, errB := l0.BlobOID(format, []byte(contentB))
+	if errA != nil || string(gotBlobA) != blobA || errB != nil || string(gotBlobB) != blobB {
+		t.Fatalf("BlobOID = %q,%v %q,%v, want %q %q", gotBlobA, errA, gotBlobB, errB, blobA, blobB)
+	}
+	subTree := gitIn(t, repo, []byte("100644 blob "+blobB+"\tb.txt\n"), "mktree")
+	rootTree := gitIn(t, repo, []byte("100644 blob "+blobA+"\ta.txt\n040000 tree "+subTree+"\tsub\n"),
+		"mktree")
+	manifest := l0.TreeManifest{ObjectFormat: format, Entries: []l0.TreeEntry{
+		{
+			Path: "a.txt", Kind: l0.TreeEntryKindFile, Mode: 0o100644, Size: int64(len(contentA)),
+			GitOID: gotBlobA, SHA256: digestOf([]byte(contentA)),
+		},
+		{
+			Path: "sub/b.txt", Kind: l0.TreeEntryKindFile, Mode: 0o100644, Size: int64(len(contentB)),
+			GitOID: gotBlobB, SHA256: digestOf([]byte(contentB)),
+		},
+	}}
+	gotTree, err := l0.TreeObjectOID(manifest)
+	if err != nil || string(gotTree) != rootTree {
+		t.Fatalf("TreeObjectOID = %q, %v, want %q", gotTree, err, rootTree)
+	}
+}
+
+func TestTreeOIDOfCommitBothFormats(t *testing.T) {
+	t.Parallel()
+	for _, format := range []l0.GitObjectFormat{l0.GitObjectFormatSHA1, l0.GitObjectFormatSHA256} {
+		t.Run(string(format), func(t *testing.T) {
+			t.Parallel()
+			checkTreeOIDOfCommit(t, format)
+		})
+	}
+}
+
+func checkTreeOIDOfCommit(t *testing.T, format l0.GitObjectFormat) {
+	t.Helper()
+	repo := newRealRepo(t, format)
+	writeRepoFile(t, repo, "f.txt", "tree walk\n", 0o644)
+	commit := commitRepo(t, repo, "commit")
+	port := realPort(t, repo)
+	got, err := port.TreeOIDOfCommit(t.Context(), l0.GitOID(commit))
+	if err != nil {
+		t.Fatalf("TreeOIDOfCommit: %v", err)
+	}
+	if want := gitIn(t, repo, nil, "rev-parse", commit+"^{tree}"); string(got) != want {
+		t.Fatalf("TreeOIDOfCommit = %q, want %q", got, want)
+	}
+	missing := l0.GitOID(strings.Repeat("a", len(commit)))
+	if _, err := port.TreeOIDOfCommit(t.Context(), missing); err == nil {
+		t.Fatal("TreeOIDOfCommit accepted a missing commit")
+	}
+}
+
+func TestResolveBaseRejectsOptionLikeRef(t *testing.T) {
+	t.Parallel()
+	repo := newRealRepo(t, l0.GitObjectFormatSHA1)
+	writeRepoFile(t, repo, "f.txt", "base\n", 0o644)
+	commit := commitRepo(t, repo, "base")
+	gitDir := filepath.Join(repo, ".git")
+	counting := &fakeGitRunner{run: func(context.Context, l1.ProcessRequest) (l1.RawProcessOutput, error) {
+		t.Errorf("invalid base ref reached git")
+		return l1.RawProcessOutput{ExitCode: 1}, nil
+	}}
+	invalidPort := &Port{gitDir: gitDir, runner: counting}
+	for _, baseRef := range []string{
+		"", "-x", "..", "a..b", "a\x01b", "a\u2028b", "a\\b", strings.Repeat("a", MaxBaseRefBytes+1),
+	} {
+		if _, _, err := invalidPort.ResolveBase(t.Context(), baseRef); !errors.Is(err, ErrBaseRefInvalid) {
+			t.Fatalf("ResolveBase(%q) = %v, want %v", baseRef, err, ErrBaseRefInvalid)
+		}
+	}
+	if len(counting.requests) != 0 {
+		t.Fatalf("invalid base refs started %d git commands", len(counting.requests))
+	}
+
+	port := realPort(t, repo)
+	format, resolved, err := port.ResolveBase(t.Context(), "HEAD")
+	if err != nil || format != l0.GitObjectFormatSHA1 || string(resolved) != commit {
+		t.Fatalf("ResolveBase(HEAD) = %q, %q, %v, want sha1 and %q", format, resolved, err, commit)
+	}
+	if _, _, err := port.ResolveBase(t.Context(), "refs/heads/missing"); err == nil {
+		t.Fatal("ResolveBase accepted an unknown ref")
+	}
+	longRef := strings.Repeat("a", MaxBaseRefBytes)
+	if _, _, err := port.ResolveBase(t.Context(), longRef); err == nil ||
+		errors.Is(err, ErrBaseRefInvalid) {
+		t.Fatalf("ResolveBase(1024-byte ref) = %v, want a resolution error after validation", err)
+	}
+}
+
+func TestMissingObjectsFailWithoutNetwork(t *testing.T) {
+	t.Parallel()
+	repo := newRealRepo(t, l0.GitObjectFormatSHA1)
+	writeRepoFile(t, repo, "f.txt", "base\n", 0o644)
+	commitRepo(t, repo, "base")
+	gitDir := filepath.Join(repo, ".git")
+	missing := strings.Repeat("1", 40)
+
+	stdout, err := runHardenedGit(t, []byte(missing+"\x00"),
+		append(HardenedGitFlags(gitDir), "cat-file", "--batch", "-Z")...)
+	if err != nil {
+		t.Fatalf("cat-file --batch missing: %v", err)
+	}
+	if !strings.Contains(stdout, missing+" missing\x00") {
+		t.Fatalf("cat-file --batch missing output = %q, want missing marker", stdout)
+	}
+	if _, err := runHardenedGit(t, nil,
+		append(HardenedGitFlags(gitDir), "cat-file", "-e", missing)...); err == nil {
+		t.Fatal("cat-file -e accepted a missing object")
+	}
+	treeInput := []byte("100644 blob " + missing + "\tbroken\n")
+	if _, err := runHardenedGit(t, treeInput,
+		append(HardenedGitFlags(gitDir), "mktree")...); err == nil {
+		t.Fatal("mktree accepted a missing object")
+	}
+	treeOID := gitIn(t, repo, treeInput, "mktree", "--missing")
+	commit := gitIn(t, repo, []byte("missing blob\n"), "commit-tree", treeOID)
+	port := realPort(t, repo)
+	sink := &recordingSink{}
+	exported, exportErr := newExportBroker(t, port).ExportBase(
+		t.Context(), exportRef(), l0.GitOID(commit), sink)
+	if !errors.Is(exportErr, broker.ErrExportFailed) {
+		t.Fatalf("ExportBase(missing blob) = %+v, %v, want %v", exported, exportErr, broker.ErrExportFailed)
+	}
+	if exported.Commit != "" || exported.TreeOID != "" || exported.Entries != 0 || exported.Bytes != 0 {
+		t.Fatalf("failed export returned partial header: %+v", exported)
+	}
+}
+
+func TestExportBaseOmitsGitAndUntracked(t *testing.T) {
+	t.Parallel()
+	repo := newRealRepo(t, l0.GitObjectFormatSHA1)
+	writeRepoFile(t, repo, "tracked.txt", "base\n", 0o644)
+	base := commitRepo(t, repo, "base")
+	writeRepoFile(t, repo, ".env", "secret\n", 0o600)
+	_ = commitRepo(t, repo, "head includes env")
+	writeRepoFile(t, repo, "untracked.env", "untracked\n", 0o600)
+	port := realPort(t, repo)
+	sink := &recordingSink{}
+	exported, err := newExportBroker(t, port).ExportBase(
+		t.Context(), exportRef(), l0.GitOID(base), sink)
+	if err != nil {
+		t.Fatalf("ExportBase: %v", err)
+	}
+	for _, entry := range exported.Manifest.Entries {
+		if strings.Contains(entry.Path, ".git") || entry.Path == ".env" ||
+			entry.Path == "untracked.env" {
+			t.Fatalf("export contained forbidden entry %q", entry.Path)
+		}
+	}
+	for _, record := range sink.records {
+		if record.entry.Path == ".env" || record.entry.Path == "untracked.env" ||
+			strings.Contains(record.entry.Path, ".git") {
+			t.Fatalf("sink received forbidden entry %q", record.entry.Path)
+		}
+	}
+	if len(exported.Manifest.Entries) != 1 || exported.Manifest.Entries[0].Path != "tracked.txt" {
+		t.Fatalf("entries = %+v, want only tracked.txt", exported.Manifest.Entries)
+	}
+}
+
+func TestPortRejectsInvalidSetup(t *testing.T) {
+	t.Parallel()
+	if port, err := NewPort("relative/.git", hostGitRunner(t)); err == nil || port != nil {
+		t.Fatalf("NewPort(relative) = %v, %v, want refusal", port, err)
+	}
+	if port, err := NewPort("/repo/.git", nil); err == nil || port != nil {
+		t.Fatalf("NewPort(nil runner) = %v, %v, want refusal", port, err)
+	}
+}
+
+func TestExportPopulatesGitIgnoreContent(t *testing.T) {
+	t.Parallel()
+	repo := newRealRepo(t, l0.GitObjectFormatSHA1)
+	const ignore = "build/\n!build/keep.txt\n"
+	writeRepoFile(t, repo, ".gitignore", ignore, 0o644)
+	writeRepoFile(t, repo, "src/a.txt", "alpha\n", 0o644)
+	commit := commitRepo(t, repo, "base")
+	port := realPort(t, repo)
+	sink := &recordingSink{}
+	exported, err := newExportBroker(t, port).ExportBase(
+		t.Context(), exportRef(), l0.GitOID(commit), sink)
+	if err != nil {
+		t.Fatalf("ExportBase: %v", err)
+	}
+	var ignored l0.TreeEntry
+	for _, entry := range exported.Manifest.Entries {
+		if entry.Path == ".gitignore" {
+			ignored = entry
+		} else if entry.Content != nil {
+			t.Fatalf("%s Content = %q, want nil", entry.Path, entry.Content)
+		}
+	}
+	if string(ignored.Content) != ignore || ignored.Size != int64(len(ignore)) ||
+		ignored.SHA256 != digestOf([]byte(ignore)) {
+		t.Fatalf(".gitignore entry = %+v, want exact content metadata", ignored)
+	}
+	blob, blobErr := l0.BlobOID(l0.GitObjectFormatSHA1, []byte(ignore))
+	if blobErr != nil || ignored.GitOID != blob {
+		t.Fatalf(".gitignore GitOID = %q, %v, want %q", ignored.GitOID, blobErr, blob)
+	}
+	matcher, err := l0.NewGitIgnoreMatcher(exported.Manifest)
+	if err != nil {
+		t.Fatalf("NewGitIgnoreMatcher: %v", err)
+	}
+	if !matcher.Match("build/out.txt", false) || matcher.Match("src/a.txt", false) {
+		t.Fatal("exported .gitignore content does not drive the matcher")
+	}
+}

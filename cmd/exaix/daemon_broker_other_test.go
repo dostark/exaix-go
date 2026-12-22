@@ -18,7 +18,7 @@ type errorPortalRoots struct {
 	active map[string]uint64
 }
 
-func (r *errorPortalRoots) Activate(alias string, generation uint64, _ string) error {
+func (r *errorPortalRoots) Activate(alias string, generation uint64, _ leaf.ResourceID, _ string) error {
 	if r.active == nil {
 		r.active = make(map[string]uint64)
 	}

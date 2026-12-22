@@ -18,6 +18,7 @@ import (
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/platform"
+	"github.com/dostark/exaix-go/internal/platform/trustedbin"
 )
 
 const (
@@ -134,63 +135,12 @@ func DiscoverTrustedBinaries(trustedDirs []string) map[string]string {
 }
 
 // ResolveTrustedBinary resolves an approved OCI or staging helper inside trustedDirs.
+// It delegates to trustedbin.Resolve and never accepts a name outside its fixed allowlist.
 func ResolveTrustedBinary(name string, trustedDirs []string) (string, bool) {
 	if !isTrustedHelperName(name) {
 		return "", false
 	}
-	resolvedRoots := resolveTrustedRoots(trustedDirs)
-	for _, dir := range trustedDirs {
-		if dir == "" || !filepath.IsAbs(dir) {
-			continue
-		}
-		candidate := filepath.Join(dir, name)
-		resolved, err := filepath.EvalSymlinks(candidate)
-		if err != nil {
-			continue
-		}
-		if !isSafeExecutable(resolved) {
-			continue
-		}
-		if isUnderAnyRoot(resolved, resolvedRoots) {
-			return resolved, true
-		}
-	}
-	return "", false
-}
-
-func resolveTrustedRoots(dirs []string) []string {
-	roots := make([]string, 0, len(dirs))
-	for _, dir := range dirs {
-		if dir == "" || !filepath.IsAbs(dir) {
-			continue
-		}
-		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-			roots = append(roots, filepath.Clean(resolved))
-		}
-		roots = append(roots, filepath.Clean(dir))
-	}
-	return roots
-}
-
-func isSafeExecutable(path string) bool {
-	info, err := os.Stat(path)
-	if err != nil {
-		return false
-	}
-	mode := info.Mode()
-	return mode.IsRegular() && mode&executablePermMask != 0 && mode&writablePermMask == 0
-}
-
-func isUnderAnyRoot(target string, roots []string) bool {
-	cleanTarget := filepath.Clean(target)
-	for _, root := range roots {
-		rel, err := filepath.Rel(root, cleanTarget)
-		if err == nil && rel != "." && rel != ".." &&
-			!strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
-			return true
-		}
-	}
-	return false
+	return trustedbin.Resolve(name, trustedDirs)
 }
 
 // ValidateSocketURI validates a local unix:// socket URI for DOCKER_HOST or CONTAINER_HOST.
