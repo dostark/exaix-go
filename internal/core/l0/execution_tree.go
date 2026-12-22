@@ -63,12 +63,16 @@ const (
 	TreeBytesCap int64 = 1 << 31
 	// GitIgnoreBytesCap is the maximum tracked .gitignore content size.
 	GitIgnoreBytesCap = 256 << 10
+	// GitIgnoreTotalBytesCap is the maximum total tracked .gitignore content bytes.
+	GitIgnoreTotalBytesCap = 1 << 20
 	// GitIgnoreFileLineCap is the maximum lines in one tracked .gitignore file.
 	GitIgnoreFileLineCap = 4096
 	// GitIgnoreFilePatternCap is the maximum compiled patterns in one .gitignore file.
 	GitIgnoreFilePatternCap = 4096
 	// GitIgnorePatternCap is the maximum compiled patterns across all base .gitignore files.
 	GitIgnorePatternCap = 10_000
+	// SymlinkResolutionStepCap is the maximum aggregate symlink component steps per manifest.
+	SymlinkResolutionStepCap = 1_000_000
 
 	gitOIDSHA1HexLength   = 40
 	gitOIDSHA256HexLength = 64
@@ -444,6 +448,7 @@ func validateManifestEntries(manifest TreeManifest) (manifestEntryIndex, error) 
 		symlinks:     make(map[string]string),
 	}
 	var totalBytes int64
+	var totalGitIgnoreBytes int64
 	var previousPath string
 	for i, entry := range manifest.Entries {
 		if validateErr := checkTreeOrder(previousPath, i, entry.Path); validateErr != nil {
@@ -460,6 +465,11 @@ func validateManifestEntries(manifest TreeManifest) (manifestEntryIndex, error) 
 			return manifestEntryIndex{}, fmt.Errorf("tree manifest exceeds %d bytes", TreeBytesCap)
 		}
 		totalBytes += entry.Size
+		gitIgnoreBytes, validateErr := addGitIgnoreBytes(entry, totalGitIgnoreBytes)
+		if validateErr != nil {
+			return manifestEntryIndex{}, validateErr
+		}
+		totalGitIgnoreBytes = gitIgnoreBytes
 		collectRequiredDirs(entry.Path, index.requiredDirs)
 		if entry.Kind != TreeEntryKindDir {
 			index.filePaths[entry.Path] = struct{}{}
@@ -469,6 +479,17 @@ func validateManifestEntries(manifest TreeManifest) (manifestEntryIndex, error) 
 		}
 	}
 	return index, nil
+}
+
+func addGitIgnoreBytes(entry TreeEntry, total int64) (int64, error) {
+	if entry.Kind != TreeEntryKindFile || pathpkg.Base(entry.Path) != gitIgnoreFileName {
+		return total, nil
+	}
+	contentBytes := int64(len(entry.Content))
+	if contentBytes > int64(GitIgnoreTotalBytesCap)-total {
+		return 0, fmt.Errorf("tree manifest .gitignore content exceeds %d bytes", GitIgnoreTotalBytesCap)
+	}
+	return total + contentBytes, nil
 }
 
 func checkTreeOrder(previousPath string, index int, path string) error {
@@ -659,99 +680,161 @@ func validateSymlinkTargetText(path, target string) error {
 	return nil
 }
 
+type symlinkResolution struct {
+	finalStack []string
+	chainLen   int
+	members    []string
+	cost       int
+}
+
+type symlinkResolver struct {
+	symlinks   map[string]string
+	cache      map[string]symlinkResolution
+	inProgress map[string]struct{}
+}
+
+type symlinkResolveState struct {
+	origin  string
+	stack   []string
+	visited map[string]struct{}
+	members []string
+	hops    int
+	cost    int
+}
+
 func validateSymlinkChains(manifest TreeManifest, symlinks map[string]string) error {
 	if len(symlinks) == 0 {
 		return nil
 	}
+	resolver := symlinkResolver{
+		symlinks:   symlinks,
+		cache:      make(map[string]symlinkResolution, len(symlinks)),
+		inProgress: make(map[string]struct{}),
+	}
+	totalSteps := 0
 	for _, entry := range manifest.Entries {
 		if entry.Kind != TreeEntryKindSymlink {
 			continue
 		}
-		if err := resolveSymlinkTarget(entry.Path, symlinks); err != nil {
+		resolution, err := resolver.resolve(entry.Path, entry.Path)
+		if err != nil {
+			return err
+		}
+		if resolution.cost > SymlinkResolutionStepCap-totalSteps {
+			return fmt.Errorf("symlink resolution exceeds %d component steps", SymlinkResolutionStepCap)
+		}
+		totalSteps += resolution.cost
+	}
+	return nil
+}
+
+func (r *symlinkResolver) resolve(path, origin string) (symlinkResolution, error) {
+	if cached, ok := r.cache[path]; ok {
+		return cached, nil
+	}
+	if _, cycling := r.inProgress[path]; cycling {
+		return symlinkResolution{}, fmt.Errorf("symlink %q has a symlink cycle", origin)
+	}
+	r.inProgress[path] = struct{}{}
+	defer delete(r.inProgress, path)
+	parts := strings.Split(path, "/")
+	state := symlinkResolveState{
+		origin:  origin,
+		stack:   append([]string(nil), parts[:len(parts)-1]...),
+		visited: map[string]struct{}{path: {}},
+		members: []string{path},
+		hops:    1,
+	}
+	if err := r.resolveTarget(path, &state); err != nil {
+		return symlinkResolution{}, err
+	}
+	resolution := symlinkResolution{
+		finalStack: state.stack,
+		chainLen:   state.hops,
+		members:    state.members,
+		cost:       state.cost,
+	}
+	r.cache[path] = resolution
+	return resolution, nil
+}
+
+func (r *symlinkResolver) resolveTarget(path string, state *symlinkResolveState) error {
+	for part := range strings.SplitSeq(r.symlinks[path], "/") {
+		state.cost++
+		if err := r.resolvePart(part, state); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func resolveSymlinkTarget(origin string, symlinks map[string]string) error {
-	parts := strings.Split(origin, "/")
-	resolver := symlinkResolver{
-		origin:   origin,
-		symlinks: symlinks,
-		visited:  map[string]struct{}{origin: {}},
-		hops:     1,
-		stack:    append([]string(nil), parts[:len(parts)-1]...),
-		pending:  strings.Split(symlinks[origin], "/"),
-	}
-	for len(resolver.pending) > 0 {
-		if err := resolver.step(); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-type symlinkResolver struct {
-	origin   string
-	symlinks map[string]string
-	visited  map[string]struct{}
-	hops     int
-	stack    []string
-	pending  []string
-}
-
-func (r *symlinkResolver) step() error {
-	part := r.pending[0]
-	r.pending = r.pending[1:]
+func (r *symlinkResolver) resolvePart(part string, state *symlinkResolveState) error {
 	switch part {
 	case "", ".":
 		return nil
 	case "..":
-		return r.leaveParent()
+		return state.leaveParent()
 	default:
-		return r.enter(part)
+		return r.enter(part, state)
 	}
 }
 
-func (r *symlinkResolver) leaveParent() error {
-	if len(r.stack) == 0 {
-		return fmt.Errorf("symlink %q escapes the tree", r.origin)
+func (s *symlinkResolveState) leaveParent() error {
+	if len(s.stack) == 0 {
+		return fmt.Errorf("symlink %q escapes the tree", s.origin)
 	}
-	r.stack = r.stack[:len(r.stack)-1]
+	s.stack = s.stack[:len(s.stack)-1]
 	return nil
 }
 
-func (r *symlinkResolver) enter(part string) error {
+func (r *symlinkResolver) enter(part string, state *symlinkResolveState) error {
 	if isGitComponent(part) {
-		return fmt.Errorf("symlink %q targets a .git component", r.origin)
+		return fmt.Errorf("symlink %q targets a .git component", state.origin)
 	}
-	r.stack = append(r.stack, part)
-	if len(r.stack) > maxTreeDepth {
-		return fmt.Errorf("symlink %q resolves beyond depth %d", r.origin, maxTreeDepth)
+	state.stack = append(state.stack, part)
+	if len(state.stack) > maxTreeDepth {
+		return fmt.Errorf("symlink %q resolves beyond depth %d", state.origin, maxTreeDepth)
 	}
-	candidate := strings.Join(r.stack, "/")
+	candidate := strings.Join(state.stack, "/")
 	if len(candidate) > maxTreePathBytes {
-		return fmt.Errorf("symlink %q resolves to an overlong path", r.origin)
+		return fmt.Errorf("symlink %q resolves to an overlong path", state.origin)
 	}
-	nextTarget, ok := r.symlinks[candidate]
-	if !ok {
+	if _, ok := r.symlinks[candidate]; !ok {
 		return nil
 	}
-	return r.expand(candidate, nextTarget)
+	return r.followSymlink(candidate, state)
 }
 
-func (r *symlinkResolver) expand(candidate, nextTarget string) error {
-	if _, seen := r.visited[candidate]; seen {
-		return fmt.Errorf("symlink %q has a symlink cycle", r.origin)
+func (r *symlinkResolver) followSymlink(candidate string, state *symlinkResolveState) error {
+	if _, seen := state.visited[candidate]; seen {
+		return fmt.Errorf("symlink %q has a symlink cycle", state.origin)
 	}
-	r.hops++
-	if r.hops > maxSymlinkHops {
-		return fmt.Errorf("symlink %q exceeds %d symlink hops", r.origin, maxSymlinkHops)
+	child, err := r.resolve(candidate, state.origin)
+	if err != nil {
+		return err
 	}
-	r.visited[candidate] = struct{}{}
-	r.stack = r.stack[:len(r.stack)-1]
-	r.pending = append(strings.Split(nextTarget, "/"), r.pending...)
+	if err := state.mergeResolution(child); err != nil {
+		return err
+	}
+	state.stack = slices.Clone(child.finalStack)
+	state.cost += child.cost
+	return nil
+}
+
+func (s *symlinkResolveState) mergeResolution(child symlinkResolution) error {
+	for _, member := range child.members {
+		if _, seen := s.visited[member]; seen {
+			return fmt.Errorf("symlink %q has a symlink cycle", s.origin)
+		}
+	}
+	s.hops += child.chainLen
+	if s.hops > maxSymlinkHops {
+		return fmt.Errorf("symlink %q exceeds %d symlink hops", s.origin, maxSymlinkHops)
+	}
+	for _, member := range child.members {
+		s.visited[member] = struct{}{}
+	}
+	s.members = append(s.members, child.members...)
 	return nil
 }
 

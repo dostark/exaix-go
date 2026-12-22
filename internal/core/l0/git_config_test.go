@@ -96,6 +96,11 @@ func TestParseGitConfigListNullRejectsMalformedKeys(t *testing.T) {
 		"section.\xff\nv\x00",
 		"9section.name\nv\x00",
 		"section.9name\nv\x00",
+		"section.sub\x01sec.name\nv\x00",
+		"section.sub\u0085sec.name\nv\x00",
+		"section.sub\u202esec.name\nv\x00",
+		"section.sub\u2028sec.name\nv\x00",
+		"section.sub\u2029sec.name\nv\x00",
 	}
 	for _, data := range malformed {
 		if _, err := ParseGitConfigListNull([]byte(data)); err == nil {

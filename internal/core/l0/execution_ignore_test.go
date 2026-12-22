@@ -1,9 +1,11 @@
 package l0
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func testIgnoreEntry(t *testing.T, path, content string) TreeEntry {
@@ -189,6 +191,17 @@ func TestGitIgnoreWildcardBranches(t *testing.T) {
 		{"caret negated class miss", "file[^0-9].txt", "file5.txt", false, false},
 		{"malformed class literal", "literal[abc.txt", "literal[abc.txt", false, true},
 		{"malformed class no wildcard", "literal[abc.txt", "literala.txt", false, false},
+		{"range excludes slash literal", "/a[.-0]b", "a/b", false, false},
+		{"range matches dot", "/a[.-0]b", "a.b", false, true},
+		{"range matches zero", "/a[.-0]b", "a0b", false, true},
+		{"range rejects hyphen", "/a[.-0]b", "a-b", false, false},
+		{"posix digit class matches digit", "file[[:digit:]].txt", "file5.txt", false, true},
+		{"posix digit class rejects letter", "file[[:digit:]].txt", "filex.txt", false, false},
+		{"trailing hyphen range matches prefix", "[a--]", "a", false, true},
+		{"trailing hyphen range rejects hyphen", "[a--]", "-", false, false},
+		{"trailing hyphen range rejects other", "[a--]", "b", false, false},
+		{"positive class matches listed letter", "x[a/]y", "xay", false, true},
+		{"positive class excludes slash", "x[a/]y", "x/y", false, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -254,6 +267,74 @@ func TestGitIgnoreBounds(t *testing.T) {
 				t.Error("over-bound ignore input accepted")
 			}
 		})
+	}
+}
+
+func TestGitIgnoreTotalBytesCap(t *testing.T) {
+	t.Parallel()
+	perFile := strings.Repeat("#", 256<<10)
+	manifest := func(over bool) TreeManifest {
+		t.Helper()
+		files := map[string]string{
+			".gitignore":   perFile,
+			"a/.gitignore": perFile,
+			"b/.gitignore": perFile,
+			"c/.gitignore": perFile,
+		}
+		if over {
+			files["d/.gitignore"] = "#"
+		}
+		entries := make([]TreeEntry, 0, len(files))
+		for path, content := range files {
+			entries = append(entries, testIgnoreEntry(t, path, content))
+		}
+		return testManifest(GitObjectFormatSHA1, entries...)
+	}
+	atCap := manifest(false)
+	if _, err := TreeObjectOID(atCap); err != nil {
+		t.Errorf("manifest with 1 MiB total .gitignore bytes refused: %v", err)
+	}
+	if _, err := NewGitIgnoreMatcher(atCap); err != nil {
+		t.Errorf("NewGitIgnoreMatcher with 1 MiB total .gitignore bytes refused: %v", err)
+	}
+	overCap := manifest(true)
+	if _, err := TreeObjectOID(overCap); err == nil {
+		t.Error("manifest with .gitignore bytes over 1 MiB accepted")
+	}
+	if _, err := NewGitIgnoreMatcher(overCap); err == nil {
+		t.Error("NewGitIgnoreMatcher accepted .gitignore bytes over 1 MiB")
+	}
+}
+
+func TestGitIgnoreMatchWorstCasePerformance(t *testing.T) {
+	t.Parallel()
+	files := make(map[string]string)
+	root := strings.Builder{}
+	for i := range 100 {
+		fmt.Fprintf(&root, "*.root%d\n", i)
+	}
+	files[".gitignore"] = root.String()
+	for dir := range 100 {
+		content := strings.Builder{}
+		for i := range 99 {
+			fmt.Fprintf(&content, "*.tmp%d\n", i)
+		}
+		files[fmt.Sprintf("d%03d/.gitignore", dir)] = content.String()
+	}
+	matcher := testIgnoreMatcher(t, files)
+	pathPrefix := "shared/" + strings.Repeat("s/", 62)
+	paths := make([]string, 200)
+	for i := range paths {
+		paths[i] = fmt.Sprintf("%sleaf%03d.txt", pathPrefix, i)
+	}
+	start := time.Now()
+	for _, path := range paths {
+		if matcher.Match(path, false) {
+			t.Fatalf("Match(%q, false) = true, want false", path)
+		}
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("worst-case ignore matching took %v, want at most 1s", elapsed)
 	}
 }
 

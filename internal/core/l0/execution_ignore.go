@@ -1,12 +1,15 @@
 package l0
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	pathpkg "path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -15,11 +18,32 @@ const (
 	gitIgnoreDoubleStar  = "**"
 	gitIgnoreSegmentGlob = "[^/]*"
 	gitIgnoreCharGlob    = "[^/]"
+
+	gitIgnoreClassNeverMatch = `[^\x{0}-\x{10FFFF}]`
+	gitIgnoreRuneNUL         = 0x00
+	gitIgnoreRuneTab         = 0x09
+	gitIgnoreRuneCarriage    = 0x0d
+	gitIgnoreRuneUnitSep     = 0x1f
+	gitIgnoreRuneSpace       = 0x20
+	gitIgnoreRuneTilde       = 0x7e
+	gitIgnoreRuneDelete      = 0x7f
 )
 
 // GitIgnoreMatcher matches paths against the tracked base .gitignore files.
 type GitIgnoreMatcher struct {
-	patterns []gitIgnorePattern
+	index         map[gitIgnoreIndexKey][]gitIgnoreIndexedPattern
+	ancestorCache sync.Map
+}
+
+type gitIgnoreIndexKey struct {
+	baseDir  string
+	anchored bool
+	dirOnly  bool
+}
+
+type gitIgnoreIndexedPattern struct {
+	order   int
+	pattern gitIgnorePattern
 }
 
 type gitIgnorePattern struct {
@@ -46,18 +70,26 @@ func NewGitIgnoreMatcher(base TreeManifest) (*GitIgnoreMatcher, error) {
 	if err != nil {
 		return nil, err
 	}
-	patterns := make([]gitIgnorePattern, 0)
+	index := make(map[gitIgnoreIndexKey][]gitIgnoreIndexedPattern)
+	order := 0
 	for _, file := range files {
-		parsed, err := parseIgnoreFile(file)
-		if err != nil {
-			return nil, err
+		parsed, parseErr := parseIgnoreFile(file)
+		if parseErr != nil {
+			return nil, parseErr
 		}
-		if len(patterns)+len(parsed) > GitIgnorePatternCap {
+		if order+len(parsed) > GitIgnorePatternCap {
 			return nil, fmt.Errorf("gitignore patterns exceed %d", GitIgnorePatternCap)
 		}
-		patterns = append(patterns, parsed...)
+		for i := range parsed {
+			pattern := parsed[i]
+			key := gitIgnoreIndexKey{
+				baseDir: pattern.baseDir, anchored: pattern.anchored, dirOnly: pattern.dirOnly,
+			}
+			index[key] = append(index[key], gitIgnoreIndexedPattern{order: order, pattern: pattern})
+			order++
+		}
 	}
-	return &GitIgnoreMatcher{patterns: patterns}, nil
+	return &GitIgnoreMatcher{index: index}, nil
 }
 
 func collectIgnoreFiles(base TreeManifest) ([]ignoreFile, error) {
@@ -270,6 +302,21 @@ func writeGitIgnoreClass(out *strings.Builder, pattern string, index int) int {
 	return next
 }
 
+type gitIgnoreClassRange struct {
+	low  rune
+	high rune
+}
+
+type gitIgnoreClassParser struct {
+	pattern  string
+	index    int
+	ranges   []gitIgnoreClassRange
+	previous rune
+	hasPrev  bool
+	first    bool
+	never    bool
+}
+
 func parseGitIgnoreClass(pattern string, start int) (class string, next int, ok bool) {
 	index := start + 1
 	if index >= len(pattern) {
@@ -280,51 +327,234 @@ func parseGitIgnoreClass(pattern string, start int) (class string, next int, ok 
 		negated = true
 		index++
 	}
-	content, closing, found := scanGitIgnoreClass(pattern, index)
-	if !found || content.Len() == 0 {
+	if index >= len(pattern) {
 		return "", 0, false
 	}
-	if negated {
-		return "[^" + content.String() + "/]", closing + 1, true
+	parser := gitIgnoreClassParser{pattern: pattern, index: index, first: true}
+	end, valid := parser.parse()
+	if !valid {
+		return "", 0, false
 	}
-	return "[" + content.String() + "]", closing + 1, true
+	if parser.never {
+		return gitIgnoreClassNeverMatch, end + 1, true
+	}
+	return renderGitIgnoreClass(parser.ranges, negated), end + 1, true
 }
 
-func scanGitIgnoreClass(pattern string, start int) (strings.Builder, int, bool) {
-	var content strings.Builder
-	for index := start; index < len(pattern); index++ {
-		c := pattern[index]
-		if c == '\\' {
-			if index+1 >= len(pattern) {
-				return content, 0, false
+func (p *gitIgnoreClassParser) parse() (int, bool) {
+	for p.index < len(p.pattern) {
+		if p.pattern[p.index] == ']' && !p.first {
+			return p.index, true
+		}
+		if !p.parseElement() {
+			return 0, false
+		}
+		p.first = false
+	}
+	return 0, false
+}
+
+func (p *gitIgnoreClassParser) parseElement() bool {
+	c := p.pattern[p.index]
+	if c == '\\' {
+		return p.parseEscapedLiteral()
+	}
+	if c == '-' && p.hasPrev && p.index+1 < len(p.pattern) && p.pattern[p.index+1] != ']' {
+		return p.parseRange()
+	}
+	if c == '[' && p.index+1 < len(p.pattern) && p.pattern[p.index+1] == ':' {
+		return p.parsePosixClass()
+	}
+	r, size := utf8.DecodeRuneInString(p.pattern[p.index:])
+	p.addLiteral(r)
+	p.index += size
+	return true
+}
+
+func (p *gitIgnoreClassParser) parseEscapedLiteral() bool {
+	if p.index+1 >= len(p.pattern) {
+		return false
+	}
+	r, size := utf8.DecodeRuneInString(p.pattern[p.index+1:])
+	p.addLiteral(r)
+	p.index += 1 + size
+	return true
+}
+
+func (p *gitIgnoreClassParser) addLiteral(r rune) {
+	p.ranges = append(p.ranges, gitIgnoreClassRange{low: r, high: r})
+	p.previous = r
+	p.hasPrev = true
+}
+
+func (p *gitIgnoreClassParser) parseRange() bool {
+	start := p.previous
+	p.index++
+	end, next, ok := decodeGitIgnoreClassChar(p.pattern, p.index)
+	if !ok {
+		return false
+	}
+	p.index = next
+	if end >= start {
+		p.ranges = append(p.ranges, gitIgnoreClassRange{low: start, high: end})
+	}
+	p.hasPrev = false
+	p.previous = 0
+	return true
+}
+
+func decodeGitIgnoreClassChar(pattern string, index int) (value rune, next int, ok bool) {
+	if pattern[index] == '\\' {
+		index++
+		if index >= len(pattern) {
+			return 0, 0, false
+		}
+	}
+	value, size := utf8.DecodeRuneInString(pattern[index:])
+	return value, index + size, true
+}
+
+func (p *gitIgnoreClassParser) parsePosixClass() bool {
+	start := p.index
+	rest := p.pattern[start+2:]
+	closeOffset := strings.IndexByte(rest, ']')
+	if closeOffset < 0 {
+		return false
+	}
+	inner := rest[:closeOffset]
+	if !strings.HasSuffix(inner, ":") {
+		p.index = start + 1
+		p.addLiteral('[')
+		return true
+	}
+	p.index = start + 2 + closeOffset + 1
+	p.hasPrev = false
+	p.previous = 0
+	name := strings.TrimSuffix(inner, ":")
+	ranges, ok := gitIgnorePosixClassRanges(name)
+	if !ok {
+		p.never = true
+		return true
+	}
+	p.ranges = append(p.ranges, ranges...)
+	return true
+}
+
+func gitIgnorePosixClassRanges(name string) ([]gitIgnoreClassRange, bool) {
+	switch name {
+	case "alnum":
+		return []gitIgnoreClassRange{{'0', '9'}, {'A', 'Z'}, {'a', 'z'}}, true
+	case "alpha":
+		return []gitIgnoreClassRange{{'A', 'Z'}, {'a', 'z'}}, true
+	case "blank":
+		return []gitIgnoreClassRange{{gitIgnoreRuneTab, gitIgnoreRuneTab}, {' ', ' '}}, true
+	case "cntrl":
+		return []gitIgnoreClassRange{
+			{gitIgnoreRuneNUL, gitIgnoreRuneUnitSep}, {gitIgnoreRuneDelete, gitIgnoreRuneDelete},
+		}, true
+	case "digit":
+		return []gitIgnoreClassRange{{'0', '9'}}, true
+	case "graph":
+		return []gitIgnoreClassRange{{'!', gitIgnoreRuneTilde}}, true
+	case "lower":
+		return []gitIgnoreClassRange{{'a', 'z'}}, true
+	case "print":
+		return []gitIgnoreClassRange{{gitIgnoreRuneSpace, gitIgnoreRuneTilde}}, true
+	case "punct":
+		return []gitIgnoreClassRange{{'!', '/'}, {':', '@'}, {'[', '`'}, {'{', gitIgnoreRuneTilde}}, true
+	case "space":
+		return []gitIgnoreClassRange{
+			{gitIgnoreRuneTab, gitIgnoreRuneCarriage}, {gitIgnoreRuneSpace, gitIgnoreRuneSpace},
+		}, true
+	case "upper":
+		return []gitIgnoreClassRange{{'A', 'Z'}}, true
+	case "xdigit":
+		return []gitIgnoreClassRange{{'0', '9'}, {'A', 'F'}, {'a', 'f'}}, true
+	default:
+		return nil, false
+	}
+}
+
+func renderGitIgnoreClass(ranges []gitIgnoreClassRange, negated bool) string {
+	normalized := normalizeGitIgnoreClassRanges(ranges, negated)
+	if !negated && len(normalized) == 0 {
+		return gitIgnoreClassNeverMatch
+	}
+	var out strings.Builder
+	if negated {
+		out.WriteString("[^")
+	} else {
+		out.WriteByte('[')
+	}
+	for _, span := range normalized {
+		writeGitIgnoreRange(&out, span)
+	}
+	out.WriteByte(']')
+	return out.String()
+}
+
+func normalizeGitIgnoreClassRanges(ranges []gitIgnoreClassRange, negated bool) []gitIgnoreClassRange {
+	normalized := make([]gitIgnoreClassRange, 0, len(ranges)+1)
+	for _, span := range ranges {
+		normalized = appendNormalizedRange(normalized, span, negated)
+	}
+	if negated {
+		normalized = append(normalized, gitIgnoreClassRange{low: '/', high: '/'})
+	}
+	slices.SortFunc(normalized, func(left, right gitIgnoreClassRange) int {
+		if order := cmp.Compare(left.low, right.low); order != 0 {
+			return order
+		}
+		return cmp.Compare(left.high, right.high)
+	})
+	return mergeGitIgnoreRanges(normalized)
+}
+
+func appendNormalizedRange(
+	out []gitIgnoreClassRange, span gitIgnoreClassRange, includeSlash bool,
+) []gitIgnoreClassRange {
+	if span.high < span.low {
+		return out
+	}
+	if includeSlash || span.high < '/' || span.low > '/' {
+		return append(out, span)
+	}
+	if span.low < '/' {
+		out = append(out, gitIgnoreClassRange{low: span.low, high: '/' - 1})
+	}
+	if span.high > '/' {
+		out = append(out, gitIgnoreClassRange{low: '/' + 1, high: span.high})
+	}
+	return out
+}
+
+func mergeGitIgnoreRanges(ranges []gitIgnoreClassRange) []gitIgnoreClassRange {
+	if len(ranges) == 0 {
+		return nil
+	}
+	merged := make([]gitIgnoreClassRange, 0, len(ranges))
+	current := ranges[0]
+	for _, next := range ranges[1:] {
+		if next.low <= current.high+1 {
+			if next.high > current.high {
+				current.high = next.high
 			}
-			index++
-			writeClassLiteral(&content, pattern[index])
 			continue
 		}
-		if c == ']' {
-			if index == start {
-				content.WriteString(`\]`)
-				continue
-			}
-			return content, index, true
-		}
-		if c == '[' {
-			content.WriteByte('\\')
-		}
-		content.WriteByte(c)
+		merged = append(merged, current)
+		current = next
 	}
-	return content, 0, false
+	return append(merged, current)
 }
 
-func writeClassLiteral(content *strings.Builder, c byte) {
-	switch c {
-	case '\\', ']', '-', '^', '[':
-		content.WriteByte('\\')
-		content.WriteByte(c)
-	default:
-		content.WriteByte(c)
+func writeGitIgnoreRange(out *strings.Builder, span gitIgnoreClassRange) {
+	out.WriteString(`\x{`)
+	out.WriteString(strconv.FormatInt(int64(span.low), 16))
+	if span.high != span.low {
+		out.WriteString(`}-\x{`)
+		out.WriteString(strconv.FormatInt(int64(span.high), 16))
 	}
+	out.WriteByte('}')
 }
 
 // Match reports whether a repository-relative path is ignored.
@@ -335,21 +565,60 @@ func (m *GitIgnoreMatcher) Match(path string, isDir bool) bool {
 	segments := strings.Split(path, "/")
 	for i := 1; i < len(segments); i++ {
 		prefix := strings.Join(segments[:i], "/")
-		if m.matchOne(prefix, true) {
+		if m.ancestorIgnored(prefix) {
 			return true
 		}
 	}
 	return m.matchOne(path, isDir)
 }
 
-func (m *GitIgnoreMatcher) matchOne(path string, isDir bool) bool {
-	ignored := false
-	for i := range m.patterns {
-		if m.patterns[i].matches(path, isDir) {
-			ignored = !m.patterns[i].negated
+func (m *GitIgnoreMatcher) ancestorIgnored(prefix string) bool {
+	if cached, ok := m.ancestorCache.Load(prefix); ok {
+		if ignored, valid := cached.(bool); valid {
+			return ignored
 		}
 	}
+	ignored := m.matchOne(prefix, true)
+	m.ancestorCache.Store(prefix, ignored)
 	return ignored
+}
+
+func (m *GitIgnoreMatcher) matchOne(path string, isDir bool) bool {
+	matched := false
+	negated := false
+	bestOrder := 0
+	check := func(patterns []gitIgnoreIndexedPattern) {
+		for _, entry := range patterns {
+			if matched && entry.order <= bestOrder {
+				continue
+			}
+			if !entry.pattern.matches(path, isDir) {
+				continue
+			}
+			matched = true
+			bestOrder = entry.order
+			negated = entry.pattern.negated
+		}
+	}
+	visit := func(baseDir string) {
+		check(m.index[gitIgnoreIndexKey{baseDir: baseDir}])
+		check(m.index[gitIgnoreIndexKey{baseDir: baseDir, anchored: true}])
+		if isDir {
+			check(m.index[gitIgnoreIndexKey{baseDir: baseDir, dirOnly: true}])
+			check(m.index[gitIgnoreIndexKey{baseDir: baseDir, anchored: true, dirOnly: true}])
+		}
+	}
+	visitGitIgnoreBaseDirs(path, visit)
+	return matched && !negated
+}
+
+func visitGitIgnoreBaseDirs(path string, visit func(string)) {
+	visit("")
+	for i := range len(path) {
+		if path[i] == '/' {
+			visit(path[:i])
+		}
+	}
 }
 
 func (p *gitIgnorePattern) matches(path string, isDir bool) bool {

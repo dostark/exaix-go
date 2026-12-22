@@ -686,6 +686,32 @@ func TestManifestResolvesSymlinkChains(t *testing.T) {
 	}
 }
 
+func TestManifestRefusesSymlinkResolutionStepsOverCap(t *testing.T) {
+	t.Parallel()
+	format := GitObjectFormatSHA1
+	chainLen := maxSymlinkHops - 1
+	originCount := 400
+	entries := make([]TreeEntry, 0, chainLen+originCount)
+	expensive := strings.Repeat("d/../", 40)
+	for i := range chainLen {
+		target := "target.txt"
+		if i+1 < chainLen {
+			target = fmt.Sprintf("s%02d", i+1)
+		}
+		entries = append(entries, testSymlinkEntry(
+			t, format, fmt.Sprintf("s%02d", i), expensive+target,
+		))
+	}
+	for i := range originCount {
+		entries = append(entries, testSymlinkEntry(
+			t, format, fmt.Sprintf("o%04d", i), "s00",
+		))
+	}
+	if _, err := TreeObjectOID(testManifest(format, entries...)); err == nil {
+		t.Error("manifest over the symlink resolution step cap accepted")
+	}
+}
+
 func TestDiffTreesReportsEveryChangeKind(t *testing.T) {
 	t.Parallel()
 	for _, vector := range testTreeVectors() {
