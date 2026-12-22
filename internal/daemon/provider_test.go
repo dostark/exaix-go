@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -792,6 +793,183 @@ func TestAdmittedCompletionOptionsOverrideRoute(t *testing.T) {
 		got := sender.permits[0]
 		if string(got.Body()) != string(want.Body) || got.BodySHA256() != want.SHA256 {
 			t.Fatalf("nil options body = %s, want %s", got.Body(), want.Body)
+		}
+	})
+}
+
+func openRouterMaxTokensConfig(t *testing.T, maxTokens int) schemas.Config {
+	t.Helper()
+	raw := fmt.Sprintf(`[system]
+root = "."
+allow_net = ["openrouter.ai"]
+
+[ai]
+provider = "openrouter"
+max_tokens = %d
+
+[ai_openrouter]
+api_key_env = "OPENROUTER_API_KEY"
+
+[rate_limiting]
+max_cost_per_day = 10
+
+[[security.egress.destinations]]
+id = "openrouter"
+origin = "https://openrouter.ai"
+purposes = ["generation"]
+max_classification = "internal"
+`, maxTokens)
+	cfg, err := schemas.DecodeConfig([]byte(raw), schemas.DefaultLimits())
+	if err != nil {
+		t.Fatalf("DecodeConfig: %v", err)
+	}
+	return cfg
+}
+
+//nolint:gocognit,gocyclo // The reservation matrix checks body bytes, ledger estimates and refusal cases in one flow.
+func TestOpenRouterReservationUsesOverriddenMaxTokens(t *testing.T) {
+	t.Parallel()
+	const (
+		model            = "openai/gpt-4o-mini"
+		routeMaxTokens   = 100
+		routeEstimate    = int64(62701)
+		overrideEstimate = int64(902701)
+		zeroEstimate     = int64(1202701)
+	)
+	describeEstimate := func(estimate *int64) any {
+		if estimate == nil {
+			return nil
+		}
+		return *estimate
+	}
+	runCall := func(t *testing.T, maxTokens *int64) ([]byte, *int64, int, error) {
+		t.Helper()
+		journal := &providerTestJournal{}
+		sender := &fakeProviderSender{onSend: func(
+			context.Context, broker.EgressPermit,
+		) (daemon.ProviderHTTPResult, error) {
+			return admissionReply(model), nil
+		}}
+		cfg := openRouterTestBrokerConfig(
+			t, openRouterMaxTokensConfig(t, routeMaxTokens), journal, sender, &logBuffer{},
+		)
+		provider, err := daemon.NewProviderBroker(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		call := sampleAdmittedCall()
+		call.MaxTokens = maxTokens
+		_, err = provider.Complete(t.Context(), call)
+		var body []byte
+		if sender.count() > 0 {
+			body = sender.permits[0].Body()
+		}
+		permits := journal.ledgerRows(t, daemon.EventEgressAllowed)
+		if len(permits) > 1 {
+			t.Fatalf("egress permits = %d, want at most 1", len(permits))
+		}
+		var estimate *int64
+		if len(permits) == 1 {
+			estimate = permits[0].EstimateNUSD
+		}
+		return body, estimate, sender.count(), err
+	}
+
+	t.Run("route default max_tokens", func(t *testing.T) {
+		t.Parallel()
+		body, estimate, sends, err := runCall(t, nil)
+		if err != nil {
+			t.Fatalf("Complete: %v", err)
+		}
+		if sends != 1 {
+			t.Fatalf("sends = %d, want 1", sends)
+		}
+		wire := decodeOpenRouterRequestBody(t, body)
+		if wire["max_tokens"] != float64(routeMaxTokens) {
+			t.Fatalf("body max_tokens = %v, want %d", wire["max_tokens"], routeMaxTokens)
+		}
+		if estimate == nil || *estimate != routeEstimate {
+			t.Fatalf("reservation = %v, want %d", describeEstimate(estimate), routeEstimate)
+		}
+	})
+
+	t.Run("override 1500 matches body and reservation", func(t *testing.T) {
+		t.Parallel()
+		override := int64(1500)
+		body, estimate, sends, err := runCall(t, &override)
+		if err != nil {
+			t.Fatalf("Complete: %v", err)
+		}
+		if sends != 1 {
+			t.Fatalf("sends = %d, want 1", sends)
+		}
+		wire := decodeOpenRouterRequestBody(t, body)
+		if wire["max_tokens"] != float64(override) {
+			t.Fatalf("body max_tokens = %v, want %d", wire["max_tokens"], override)
+		}
+		if estimate == nil || *estimate != overrideEstimate {
+			t.Fatalf("reservation = %v, want %d", describeEstimate(estimate), overrideEstimate)
+		}
+	})
+
+	t.Run("zero pointer cannot reuse the route reservation", func(t *testing.T) {
+		t.Parallel()
+		zero := int64(0)
+		body, estimate, sends, err := runCall(t, &zero)
+		if err != nil {
+			if estimate != nil || sends != 0 {
+				t.Fatalf("zero refusal left reservation %v or sends %d", describeEstimate(estimate), sends)
+			}
+			return
+		}
+		if sends != 1 {
+			t.Fatalf("sends = %d, want 1", sends)
+		}
+		wire := decodeOpenRouterRequestBody(t, body)
+		if _, present := wire["max_tokens"]; present {
+			t.Fatalf("zero override sent max_tokens: %s", body)
+		}
+		if estimate == nil || *estimate != zeroEstimate || *estimate == routeEstimate {
+			t.Fatalf("zero reservation = %v, want %d", describeEstimate(estimate), zeroEstimate)
+		}
+	})
+
+	t.Run("negative override refuses before permit", func(t *testing.T) {
+		t.Parallel()
+		negative := int64(-1)
+		_, estimate, sends, err := runCall(t, &negative)
+		if err == nil {
+			t.Fatal("negative override was admitted")
+		}
+		assertProviderReason(t, err, leaf.ProviderProfileMismatch)
+		if estimate != nil || sends != 0 {
+			t.Fatalf("negative override left reservation %v or sends %d", describeEstimate(estimate), sends)
+		}
+	})
+
+	t.Run("very large override refuses before permit", func(t *testing.T) {
+		t.Parallel()
+		cases := map[string]struct {
+			maxTokens int64
+			want      leaf.ProviderReason
+		}{
+			"unpriced overflow": {maxTokens: math.MaxInt64, want: leaf.ProviderPricingUnavailable},
+			"over daily cap":    {maxTokens: 1_000_000_000_000, want: leaf.ProviderBudgetExceeded},
+		}
+		for name, tc := range cases {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				maxTokens := tc.maxTokens
+				_, estimate, sends, err := runCall(t, &maxTokens)
+				if err == nil {
+					t.Fatal("very large override was admitted")
+				}
+				assertProviderReason(t, err, tc.want)
+				if estimate != nil || sends != 0 {
+					t.Fatalf("very large override left reservation %v or sends %d",
+						describeEstimate(estimate), sends)
+				}
+			})
 		}
 	})
 }

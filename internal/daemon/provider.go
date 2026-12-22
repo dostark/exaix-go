@@ -736,6 +736,12 @@ func (b *providerBroker) authorizeOrdinal(call AdmittedCompletion, ordinal int) 
 func (b *providerBroker) buildAdmittedOrdinalRequest(
 	call AdmittedCompletion, resolved *l0.CompatibleRoute, task string, classification leaf.DataClassification,
 ) (l0.CompatibleChatRequest, leaf.ProviderReason) {
+	if call.MaxTokens != nil {
+		resolved.MaxCompletionTokens = *call.MaxTokens
+	}
+	if call.Temperature != nil {
+		resolved.Temperature = schemas.Set(*call.Temperature)
+	}
 	if resolved.Kind == l0.RouteKindOpenRouter {
 		chatReq, err := buildRouteRequest(
 			b.cfg.Config, b.cfg.RoutePlan, b.cfg.Selection.RouteID, *resolved,
@@ -749,12 +755,6 @@ func (b *providerBroker) buildAdmittedOrdinalRequest(
 			return l0.CompatibleChatRequest{}, mapBuildError(err)
 		}
 		return chatReq, ""
-	}
-	if call.MaxTokens != nil {
-		resolved.MaxCompletionTokens = *call.MaxTokens
-	}
-	if call.Temperature != nil {
-		resolved.Temperature = schemas.Set(*call.Temperature)
 	}
 	chatReq, err := buildAdmittedRequest(task, *resolved, call.Prompt)
 	if err != nil {

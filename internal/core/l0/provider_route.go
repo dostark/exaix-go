@@ -510,71 +510,7 @@ func routeTargetForProvider(
 }
 
 func routeModelsDerived(cfg schemas.Config) bool {
-	if cfg.AI != nil {
-		return routeModelsDerivedFromAI(cfg)
-	}
-	return routeModelsDefaultShape(cfg)
-}
-
-func routeModelsDerivedFromAI(cfg schemas.Config) bool {
-	slots := routeModelSlotEntries(cfg)
-	if !slots.ok || slots.entry != slots.fast || slots.entry.Provider != cfg.AI.Provider ||
-		slots.entry.Model != aiDerivedModel(cfg.AI) {
-		return false
-	}
-	return slots.local.Provider == string(leaf.ProviderOllama) && slots.local.Model == defaultLocalModel
-}
-
-func routeModelsDefaultShape(cfg schemas.Config) bool {
-	slots := routeModelSlotEntries(cfg)
-	if !slots.ok || slots.entry != slots.fast || slots.entry.Provider != string(leaf.ProviderGoogle) ||
-		slots.entry.Model != defaultGoogleModel {
-		return false
-	}
-	return slots.local.Provider == string(leaf.ProviderOllama) && slots.local.Model == defaultLocalModel
-}
-
-type routeModelSlots struct {
-	entry schemas.NamedModelConfig
-	fast  schemas.NamedModelConfig
-	local schemas.NamedModelConfig
-	ok    bool
-}
-
-const routeModelSlotCount = 3
-
-func routeModelSlotEntries(cfg schemas.Config) routeModelSlots {
-	if len(cfg.Models) != routeModelSlotCount {
-		return routeModelSlots{}
-	}
-	entry, hasEntry := cfg.Models[defaultRouteModel]
-	fast, hasFast := cfg.Models["fast"]
-	local, hasLocal := cfg.Models["local"]
-	if !hasEntry || !hasFast || !hasLocal {
-		return routeModelSlots{}
-	}
-	return routeModelSlots{entry: entry, fast: fast, local: local, ok: true}
-}
-
-const (
-	defaultGoogleModel = "gemini-3.8-flash"
-	defaultLocalModel  = "llama3.2"
-)
-
-func aiDerivedModel(ai *schemas.AiConfig) string {
-	if ai.Model.IsSet() {
-		return ai.Model.Value
-	}
-	switch ai.Provider {
-	case string(leaf.ProviderOpenAIChat):
-		return ""
-	case string(leaf.ProviderMock):
-		return leaf.DefaultMockModel
-	case string(leaf.ProviderOllama):
-		return defaultLocalModel
-	default:
-		return defaultGoogleModel
-	}
+	return schemas.ModelsDerivedFromConfig(cfg)
 }
 
 // PrimarySelection projects the primary route plan entry into the comparable boot selection.
