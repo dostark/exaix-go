@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -332,6 +333,13 @@ func TestPortalGitDeactivateFencesInFlight(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "ls-tree-started")
 	writeTestGitBlockingWrapper(t, trustedDir, marker)
 	f.portalRoots.gitRunner = newTestGitRunner(t, []string{trustedDir})
+	endEntered := make(chan struct{})
+	releaseEnd := make(chan struct{})
+	var once sync.Once
+	f.portalRoots.endOpHook = func() {
+		once.Do(func() { close(endEntered) })
+		<-releaseEnd
+	}
 	ref := broker.PortalRef{Alias: "docs", Generation: f.generation, RepositoryID: "portal/docs"}
 	git, err := f.portalRoots.Git(ref)
 	if err != nil {
@@ -343,22 +351,30 @@ func TestPortalGitDeactivateFencesInFlight(t *testing.T) {
 		result <- listErr
 	}()
 	waitForTestMarker(t, marker)
-	start := time.Now()
-	reply := f.broker.Deactivate(t.Context(), 42, "docs")
-	elapsed := time.Since(start)
+	deactivateDone := make(chan broker.Reply, 1)
+	go func() {
+		deactivateDone <- f.broker.Deactivate(t.Context(), 42, "docs")
+	}()
+	select {
+	case <-endEntered:
+	case <-time.After(5 * time.Second):
+		close(releaseEnd)
+		t.Fatal("in-flight Git operation did not reach endGitOp after Deactivate")
+	}
+	select {
+	case reply := <-deactivateDone:
+		close(releaseEnd)
+		t.Fatalf("Deactivate returned before the in-flight Git operation finished: %+v", reply)
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(releaseEnd)
+	reply := <-deactivateDone
 	if reply.Reason != "" {
 		t.Fatalf("Deactivate = %+v", reply)
 	}
-	if elapsed > 3*time.Second {
-		t.Fatalf("Deactivate waited %v, want prompt cancellation", elapsed)
-	}
-	select {
-	case listErr := <-result:
-		if !errors.Is(listErr, broker.ErrPortalGitNotActive) {
-			t.Fatalf("in-flight ListTree = %v, want %v", listErr, broker.ErrPortalGitNotActive)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("in-flight Git operation was not fenced before Deactivate returned")
+	listErr := <-result
+	if !errors.Is(listErr, broker.ErrPortalGitNotActive) {
+		t.Fatalf("in-flight ListTree = %v, want %v", listErr, broker.ErrPortalGitNotActive)
 	}
 }
 

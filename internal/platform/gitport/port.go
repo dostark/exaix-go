@@ -24,6 +24,8 @@ var (
 	errInvalidPort  = errors.New("invalid_git_port")
 )
 
+const gitRefAbsentExitCode = 1
+
 type gitRunner interface {
 	Run(context.Context, l1.ProcessRequest) (l1.RawProcessOutput, error)
 	RunStream(context.Context, hostexec.StreamRequest) (l1.RawProcessOutput, error)
@@ -260,8 +262,11 @@ func (p *Port) ReadRef(ctx context.Context, name string) (l0.GitOID, bool, error
 	if err != nil {
 		return "", false, err
 	}
-	if raw.ExitCode != 0 {
+	if raw.ExitCode == gitRefAbsentExitCode && raw.Stdout == "" {
 		return "", false, nil
+	}
+	if raw.ExitCode != 0 {
+		return "", false, errGitOperation
 	}
 	oid, err := parseNonZeroOID(format, strings.TrimSpace(raw.Stdout))
 	if err != nil {

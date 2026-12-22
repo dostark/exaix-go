@@ -25,6 +25,7 @@ const (
 	gitTreeKind         = "tree"
 	gitRevParseCommand  = "rev-parse"
 	gitVerifyFlag       = "--verify"
+	gitQuietFlag        = "--quiet"
 	gitVersionFlag      = "--version"
 	catFileTrailerBytes = 2
 	gitBlobHeaderFields = 3
@@ -111,7 +112,7 @@ func resolveCommitArgs(gitDir, name string) []string {
 }
 
 func resolveRefArgs(gitDir, name string) []string {
-	return []string{"--git-dir=" + gitDir, gitRevParseCommand, gitVerifyFlag, name}
+	return []string{"--git-dir=" + gitDir, gitRevParseCommand, gitVerifyFlag, gitQuietFlag, name}
 }
 
 func showObjectFormatArgs(gitDir string) []string {

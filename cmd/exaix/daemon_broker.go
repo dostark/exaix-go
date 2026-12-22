@@ -180,6 +180,7 @@ type daemonPortalRoots struct {
 	mu        sync.Mutex
 	active    map[portalGitKey]string
 	ops       map[portalGitKey]map[*portalGitOp]struct{}
+	endOpHook func()
 }
 
 const portalRootPrefix = "portal/"
@@ -337,6 +338,9 @@ func (r *daemonPortalRoots) endGitOp(op *portalGitOp) {
 	}
 	r.mu.Unlock()
 	op.cancel()
+	if r.endOpHook != nil {
+		r.endOpHook()
+	}
 	close(op.done)
 }
 

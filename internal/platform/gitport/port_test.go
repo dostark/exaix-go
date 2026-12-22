@@ -295,7 +295,9 @@ func gitArgvResponder(
 			return l1.RawProcessOutput{ExitCode: 0, Stdout: "sha1\n"}, nil
 		case strings.Contains(command, " rev-parse --verify "+string(commit)+"^{tree}"):
 			return l1.RawProcessOutput{ExitCode: 0, Stdout: string(treeOID) + "\n"}, nil
-		case strings.Contains(command, " rev-parse --verify refs/heads/main"):
+		case strings.Contains(command, " rev-parse --verify --quiet refs/heads/main"):
+			return l1.RawProcessOutput{ExitCode: 0, Stdout: string(commit) + "\n"}, nil
+		case strings.Contains(command, " rev-parse --verify refs/heads/main^{commit}"):
 			return l1.RawProcessOutput{ExitCode: 0, Stdout: string(commit) + "\n"}, nil
 		case slices.Equal(req.Args, []string{"--version"}):
 			return l1.RawProcessOutput{ExitCode: 0, Stdout: "git version 2.44.4\n"}, nil
@@ -423,7 +425,7 @@ func checkGitRequestBounds(
 		"ls-tree -r -t -z --full-tree " + string(commit),
 		"cat-file --batch -Z",
 		"rev-parse --verify " + string(commit) + "^{tree}",
-		"rev-parse --verify refs/heads/main",
+		"rev-parse --verify --quiet refs/heads/main",
 		"rev-parse --verify refs/heads/main^{commit}",
 	} {
 		if !seen[want] {
@@ -716,6 +718,60 @@ func checkTreeOIDOfCommit(t *testing.T, format l0.GitObjectFormat) {
 	missing := l0.GitOID(strings.Repeat("a", len(commit)))
 	if _, err := port.TreeOIDOfCommit(t.Context(), missing); err == nil {
 		t.Fatal("TreeOIDOfCommit accepted a missing commit")
+	}
+}
+
+func TestFixGitportReadRefDistinguishesAbsentFromFailure(t *testing.T) {
+	t.Parallel()
+	gitDir := "/trusted/repo/.git"
+	commit := l0.GitOID(strings.Repeat("1", 40))
+	cases := []struct {
+		name      string
+		exitCode  int
+		stdout    string
+		wantOID   l0.GitOID
+		wantFound bool
+		wantErr   bool
+	}{
+		{"present ref", 0, string(commit) + "\n", commit, true, false},
+		{"absent ref", 1, "", "", false, false},
+		{"repository read failure", 128, "", "", false, true},
+		{"absent exit with output", 1, string(commit) + "\n", "", false, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fake := &fakeGitRunner{run: func(_ context.Context, req l1.ProcessRequest) (
+				l1.RawProcessOutput, error,
+			) {
+				command := strings.Join(req.Args, " ")
+				switch {
+				case strings.Contains(command, " rev-parse --show-object-format"):
+					return l1.RawProcessOutput{ExitCode: 0, Stdout: "sha1\n"}, nil
+				case strings.Contains(command, " rev-parse --verify --quiet refs/heads/main"):
+					return l1.RawProcessOutput{ExitCode: tc.exitCode, Stdout: tc.stdout}, nil
+				default:
+					return l1.RawProcessOutput{ExitCode: 1}, nil
+				}
+			}}
+			port := &Port{gitDir: gitDir, runner: fake}
+			oid, found, err := port.ReadRef(t.Context(), "refs/heads/main")
+			if (err != nil) != tc.wantErr || found != tc.wantFound || oid != tc.wantOID {
+				t.Fatalf("ReadRef = %q, %t, %v; want %q, %t, error=%t",
+					oid, found, err, tc.wantOID, tc.wantFound, tc.wantErr)
+			}
+		})
+	}
+	repo := newRealRepo(t, l0.GitObjectFormatSHA1)
+	writeRepoFile(t, repo, "f.txt", "base\n", 0o644)
+	head := commitRepo(t, repo, "base")
+	port := realPort(t, repo)
+	if oid, found, err := port.ReadRef(t.Context(), "HEAD"); err != nil || !found ||
+		string(oid) != head {
+		t.Fatalf("ReadRef(HEAD) = %q, %t, %v, want %q", oid, found, err, head)
+	}
+	if oid, found, err := port.ReadRef(t.Context(), "refs/heads/missing"); err != nil || found || oid != "" {
+		t.Fatalf("ReadRef(missing) = %q, %t, %v, want absent with nil error", oid, found, err)
 	}
 }
 

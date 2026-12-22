@@ -62,7 +62,7 @@ func (r *Runner) RunStream(ctx context.Context, req StreamRequest) (l1.RawProces
 	if err != nil {
 		return l1.RawProcessOutput{}, err
 	}
-	proc, err := startStreamProcess(ctx, execPath, req, limits)
+	proc, err := startStreamProcess(ctx, execPath, req, limits, defaultStreamPipeOpeners())
 	if err != nil {
 		return l1.RawProcessOutput{}, err
 	}
@@ -83,8 +83,21 @@ func streamLimitsOf(req StreamRequest) (streamLimits, error) {
 	return streamLimits{stdout: stdout, stderr: effectiveOutputLimit(req.MaxOutputBytes)}, nil
 }
 
+type streamPipeOpeners struct {
+	stdout func(*exec.Cmd) (io.ReadCloser, error)
+	stdin  func(*exec.Cmd) (io.WriteCloser, error)
+}
+
+func defaultStreamPipeOpeners() streamPipeOpeners {
+	return streamPipeOpeners{
+		stdout: func(cmd *exec.Cmd) (io.ReadCloser, error) { return cmd.StdoutPipe() },
+		stdin:  func(cmd *exec.Cmd) (io.WriteCloser, error) { return cmd.StdinPipe() },
+	}
+}
+
 func startStreamProcess(
 	ctx context.Context, execPath string, req StreamRequest, limits streamLimits,
+	openers streamPipeOpeners,
 ) (*streamProcess, error) {
 	runCtx, cancel := streamContext(ctx, req.Timeout)
 	// #nosec G204 -- Executable is allowlisted by l1.ProcessPolicy and resolved to an absolute path.
@@ -97,7 +110,7 @@ func startStreamProcess(
 	if req.Cwd != "" && req.Cwd != "." {
 		cmd.Dir = req.Cwd
 	}
-	stdoutPipe, err := cmd.StdoutPipe()
+	stdoutPipe, err := openers.stdout(cmd)
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("open host stdout: %w", err)
@@ -106,13 +119,18 @@ func startStreamProcess(
 	cmd.Stderr = stderrBuf
 	var stdinPipe io.WriteCloser
 	if req.Stdin != nil {
-		stdinPipe, err = cmd.StdinPipe()
+		stdinPipe, err = openers.stdin(cmd)
 		if err != nil {
+			_ = stdoutPipe.Close()
 			cancel()
 			return nil, fmt.Errorf("open host stdin: %w", err)
 		}
 	}
 	if err := cmd.Start(); err != nil {
+		_ = stdoutPipe.Close()
+		if stdinPipe != nil {
+			_ = stdinPipe.Close()
+		}
 		cancel()
 		return nil, fmt.Errorf("start host process: %w", err)
 	}
