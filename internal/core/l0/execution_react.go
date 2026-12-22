@@ -242,7 +242,11 @@ func parseReactActionParams(
 }
 
 // SanitizeUserInput strips prompt-injection phrases, neutralizes code fences and caps the rune length.
+// Invalid UTF-8 input is returned unchanged so a caller can refuse it.
 func SanitizeUserInput(input string) string {
+	if !utf8.ValidString(input) {
+		return input
+	}
 	out := reactHeadingInjectionPattern.ReplaceAllString(input, sanitizedMarker)
 	out = strings.ReplaceAll(out, codeFence, "~~~")
 	out = reactPreviousInstructionsPattern.ReplaceAllString(out, sanitizedMarker)
@@ -257,8 +261,31 @@ func SanitizeUserInput(input string) string {
 	return out
 }
 
+func promptInputValidUTF8(in PromptInput) bool {
+	if !utf8.ValidString(in.SystemPrompt) || !utf8.ValidString(in.Role) ||
+		!utf8.ValidString(in.Capabilities) || !utf8.ValidString(in.Request) ||
+		!utf8.ValidString(in.Plan) || !utf8.ValidString(in.Portal) ||
+		!utf8.ValidString(in.TraceID) {
+		return false
+	}
+	for _, entry := range in.History {
+		if !utf8.ValidString(entry.Role) || !utf8.ValidString(entry.Content) {
+			return false
+		}
+	}
+	for _, tool := range in.VisibleTools {
+		if !utf8.ValidString(tool) {
+			return false
+		}
+	}
+	return true
+}
+
 // BuildExecutionPrompt builds the core text-mode execution prompt for one model turn.
 func BuildExecutionPrompt(in PromptInput) (string, error) {
+	if !promptInputValidUTF8(in) {
+		return "", &ExecutionPromptError{Reason: "execution prompt is not valid UTF-8"}
+	}
 	prompt := buildExecutionPromptHead(in) + buildExecutionInstructions(in)
 	if !utf8.ValidString(prompt) {
 		return "", &ExecutionPromptError{Reason: "execution prompt is not valid UTF-8"}
@@ -314,10 +341,14 @@ func buildExecutionInstructions(in PromptInput) string {
 }
 
 // FormatToolResultHistoryLine formats one tool result history entry and caps it to maxChars runes.
+// A non-positive maxChars uses leaf.ReactToolResultHistoryMax. Invalid UTF-8 input is returned unchanged.
 func FormatToolResultHistoryLine(tool, result string, maxChars int) string {
 	line := "Tool " + tool + " result: " + result
-	if maxChars <= 0 {
+	if !utf8.ValidString(line) {
 		return line
+	}
+	if maxChars <= 0 {
+		maxChars = leaf.ReactToolResultHistoryMax
 	}
 	runes := []rune(line)
 	if len(runes) <= maxChars {

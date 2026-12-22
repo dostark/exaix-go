@@ -365,6 +365,15 @@ func TestCoreToolParamErrorExact(t *testing.T) {
 	contentParam := ToolParams{testToolParam("content", `"text"`)}
 	bothParams := append(append(ToolParams{}, pathParam...), contentParam...)
 	numericPath := ToolParams{testToolParam("path", `42`)}
+	var validThenNull, nullThenValid ToolParams
+	for raw, target := range map[string]*ToolParams{
+		`{"path":"a.txt","path":null}`: &validThenNull,
+		`{"path":null,"path":"a.txt"}`: &nullThenValid,
+	} {
+		if err := json.Unmarshal([]byte(raw), target); err != nil {
+			t.Fatalf("unmarshal duplicate params %s: %v", raw, err)
+		}
+	}
 	tests := []struct {
 		name    string
 		tool    string
@@ -376,6 +385,8 @@ func TestCoreToolParamErrorExact(t *testing.T) {
 		{"read present", "read_file", pathParam, "", false},
 		{"read numeric path", "read_file", numericPath, readMsg, true},
 		{"read null path", "read_file", ToolParams{testToolParam("path", `null`)}, readMsg, true},
+		{"read duplicate string then null", "read_file", validThenNull, readMsg, true},
+		{"read duplicate null then string", "read_file", nullThenValid, readMsg, true},
 		{"write missing", "write_file", nil, writeMsg, true},
 		{"write only path", "write_file", pathParam, writeMsg, true},
 		{"write only content", "write_file", contentParam, writeMsg, true},

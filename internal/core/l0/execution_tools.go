@@ -223,14 +223,18 @@ func CoreExecutionToolParamError(tool string, params ToolParams) (string, bool) 
 }
 
 func hasStringToolParam(params ToolParams, key string) bool {
+	found := false
 	for _, param := range params {
 		if param.Key != key {
 			continue
 		}
+		found = true
 		var value *string
-		return json.Unmarshal(param.Value, &value) == nil && value != nil
+		if json.Unmarshal(param.Value, &value) != nil || value == nil {
+			return false
+		}
 	}
-	return false
+	return found
 }
 
 // PlanParamsJSON converts plan action parameters to strict JSON object bytes.
