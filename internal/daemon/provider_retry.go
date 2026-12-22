@@ -212,8 +212,14 @@ func openRouterStatusRetryDecision(
 		return retryDecision{}
 	}
 	failure := l0.DecodeOpenRouterError(status, retryAfter, rawErrorBody)
+	retryDelay := retryAfter
+	if status != httpStatusTooManyRequests || retryDelay <= 0 {
+		retryDelay = 0
+	} else if maxWait := time.Duration(l0.OpenRouterRetryAfterMaxMs) * time.Millisecond; retryDelay > maxWait {
+		retryDelay = maxWait
+	}
 	decision := retryDecision{
-		Retryable: failure.Retryable, RetryAfter: failure.RetryAfter, Failure: failure,
+		Retryable: failure.Retryable, RetryAfter: retryDelay, Failure: failure,
 	}
 	if failure.Retryable {
 		decision.Cause = retryCauseStatusPrefix + strconv.Itoa(status)
@@ -254,26 +260,32 @@ func transportRetryDecision(retryAfter time.Duration, sendErr error) retryDecisi
 	failure := l0.OpenRouterFailure{RetryAfter: retryAfter}
 	retryable := false
 	cause := ""
-	if sendErr, ok := errors.AsType[*ProviderSendError](sendErr); ok {
+	sendFailure, ok := errors.AsType[*ProviderSendError](sendErr)
+	if ok {
 		switch {
-		case sendErr.WriteMayHaveBegun || sendErr.Stage == ProviderSendStagePostWrite:
+		case sendFailure.WriteMayHaveBegun || sendFailure.Stage == ProviderSendStagePostWrite:
 			failure.Class, failure.Reason = l0.OpenRouterFailureCountedFailure, leaf.ProviderOutcomeUnknown
-			switch sendErr.Reason {
+			switch sendFailure.Reason {
 			case leaf.ProviderRedirectRefused, leaf.ProviderResponseTooLarge, leaf.ProviderResponseInvalid:
-				failure.Class, failure.Reason = l0.OpenRouterFailureNotCounted, sendErr.Reason
+				failure.Class, failure.Reason = l0.OpenRouterFailureNotCounted, sendFailure.Reason
 			default:
 			}
-		case sendErr.Stage == ProviderSendStageDial:
+		case sendFailure.Reason == leaf.ProviderCancelled:
+			failure.Class, failure.Reason = l0.OpenRouterFailureNotCounted, leaf.ProviderCancelled
+		case sendFailure.Stage == ProviderSendStageDial:
 			failure.Class, failure.Reason = l0.OpenRouterFailureCountedFailure, leaf.ProviderErrorReason
 			retryable, cause = true, string(ProviderSendStageDial)
 		default:
-			failure.Class, failure.Reason = l0.OpenRouterFailureNotCounted, sendErr.Reason
+			failure.Class, failure.Reason = l0.OpenRouterFailureNotCounted, sendFailure.Reason
 			if !failure.Reason.Valid() {
 				failure.Reason = leaf.ProviderErrorReason
 			}
 		}
 	} else {
 		failure.Class, failure.Reason = l0.OpenRouterFailureNotCounted, leaf.ProviderErrorReason
+		if errors.Is(sendErr, context.Canceled) {
+			failure.Reason = leaf.ProviderCancelled
+		}
 	}
 	failure.Retryable = retryable
 	return retryDecision{Retryable: retryable, Cause: cause, Failure: failure}

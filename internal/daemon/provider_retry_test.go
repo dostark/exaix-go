@@ -824,3 +824,169 @@ func TestOpenRouterRetryAndTimeoutOverrides(t *testing.T) {
 		t.Fatalf("compatible success decision = %+v", compatibleSuccess)
 	}
 }
+
+func TestRetryDecisionCancelledBeforeSend(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		sendErr error
+	}{
+		{"dial provider cancelled", &daemon.ProviderSendError{
+			Reason: leaf.ProviderCancelled, Stage: daemon.ProviderSendStageDial,
+		}},
+		{"bare cancellation", context.Canceled},
+	}
+	for _, tc := range cases {
+		for _, route := range []l0.RouteKind{l0.RouteKindOpenRouter, l0.RouteKindCompatibleChat} {
+			t.Run(tc.name+"/"+string(route), func(t *testing.T) {
+				t.Parallel()
+				decision := daemon.RetryDecisionForRoute(route, 0, 0, nil, tc.sendErr)
+				if decision.Retryable || decision.FailureRetryable ||
+					decision.Class != l0.OpenRouterFailureNotCounted ||
+					decision.Reason != leaf.ProviderCancelled || decision.Cause != "" {
+					t.Fatalf("cancelled decision = %+v", decision)
+				}
+			})
+		}
+	}
+}
+
+//nolint:gocognit // The cancellation matrix checks both routes, send paths and error forms together.
+func TestProviderCancelledBeforeSendRecordsCancelled(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		sendErr error
+	}{
+		{"dial provider cancelled", &daemon.ProviderSendError{
+			Reason: leaf.ProviderCancelled, Stage: daemon.ProviderSendStageDial,
+		}},
+		{"bare cancellation", context.Canceled},
+	}
+	for _, tc := range cases {
+		for _, round := range []bool{false, true} {
+			name := tc.name + "/completion"
+			if round {
+				name = tc.name + "/round"
+			}
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				journal := &providerTestJournal{}
+				sender := &fakeProviderSender{}
+				if round {
+					sender.onSendRound = func(
+						context.Context, broker.EgressPermit,
+					) (daemon.ProviderRoundHTTPResult, error) {
+						cancel()
+						return daemon.ProviderRoundHTTPResult{}, tc.sendErr
+					}
+				} else {
+					sender.onSend = func(
+						context.Context, broker.EgressPermit,
+					) (daemon.ProviderHTTPResult, error) {
+						cancel()
+						return daemon.ProviderHTTPResult{}, tc.sendErr
+					}
+				}
+				cfg := openRouterTestBrokerConfig(
+					t, openRouterTestConfig(t, "", "allow_net = [\"openrouter.ai\"]\n"),
+					journal, sender, &logBuffer{},
+				)
+				provider, err := daemon.NewProviderBroker(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if round {
+					_, err = provider.CompleteRound(ctx, openRouterInternalRound(false))
+				} else {
+					_, err = provider.Complete(ctx, sampleAdmittedCall())
+				}
+				assertProviderReason(t, err, leaf.ProviderCancelled)
+				if sender.count() != 1 || len(journal.ledgerRows(t, daemon.EventEgressAllowed)) != 1 {
+					t.Fatalf("sends = %d, permits = %d, want 1 and 1", sender.count(),
+						len(journal.ledgerRows(t, daemon.EventEgressAllowed)))
+				}
+				failed := journal.recordFor(t, l0.CompatibleCallFailed)
+				if !strings.Contains(failed.Payload, `"error":"cancelled"`) {
+					t.Fatalf("failed payload = %s, want cancelled", failed.Payload)
+				}
+			})
+		}
+	}
+}
+
+//nolint:gocognit // The retry-delay matrix checks decisions and broker waits together.
+func TestOpenRouterPlain429RetryDelay(t *testing.T) {
+	t.Parallel()
+	body := openRouterErrorBody(429, "slow down", "")
+	cases := []struct {
+		name              string
+		retryAfter        time.Duration
+		wantDecisionAfter time.Duration
+		wantFailureAfter  time.Duration
+		wantDelay         time.Duration
+	}{
+		{
+			name: "absent retry-after uses default backoff", retryAfter: 0,
+			wantDecisionAfter: 0, wantFailureAfter: l0.CircuitDefaultPlain429Cooldown,
+			wantDelay: l0.OpenRouterDefaultRetryBackoffMs * time.Millisecond,
+		},
+		{
+			name: "invalid retry-after uses default backoff", retryAfter: -time.Second,
+			wantDecisionAfter: 0, wantFailureAfter: l0.CircuitDefaultPlain429Cooldown,
+			wantDelay: l0.OpenRouterDefaultRetryBackoffMs * time.Millisecond,
+		},
+		{
+			name: "valid retry-after sets retry delay", retryAfter: 5 * time.Second,
+			wantDecisionAfter: 5 * time.Second, wantFailureAfter: 5 * time.Second,
+			wantDelay: 5 * time.Second,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			decision := daemon.RetryDecisionForRoute(l0.RouteKindOpenRouter, 429, tc.retryAfter, body, nil)
+			if !decision.Retryable || decision.Cause != "status_429" ||
+				decision.RetryAfter != tc.wantDecisionAfter ||
+				decision.FailureRetryAfter != tc.wantFailureAfter {
+				t.Fatalf("decision = %+v", decision)
+			}
+			journal := &providerTestJournal{}
+			waits := &recordedWait{}
+			sent := 0
+			sender := &fakeProviderSender{onSend: func(
+				_ context.Context, _ broker.EgressPermit,
+			) (daemon.ProviderHTTPResult, error) {
+				sent++
+				if sent == 1 {
+					return daemon.ProviderHTTPResult{
+						StatusCode: 429, RetryAfter: tc.retryAfter, RawErrorBody: body,
+						Stage: daemon.ProviderSendStagePostWrite,
+					}, nil
+				}
+				return successHTTPResult(), nil
+			}}
+			cfg := openRouterTestBrokerConfig(
+				t, openRouterTestConfig(t, "", "allow_net = [\"openrouter.ai\"]\n"),
+				journal, sender, &logBuffer{},
+			)
+			cfg.Wait = waits.wait
+			cfg.Jitter = func() float64 { return 0 }
+			provider, err := daemon.NewProviderBroker(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = provider.Complete(context.Background(), sampleAdmittedCall()); err != nil {
+				t.Fatalf("Complete: %v", err)
+			}
+			if sender.count() != 2 || !slices.Equal(allowedOrdinals(t, journal), []int{1, 2}) {
+				t.Fatalf("sends = %d, ordinals = %v", sender.count(), allowedOrdinals(t, journal))
+			}
+			if got := waits.list(); !slices.Equal(got, []time.Duration{tc.wantDelay}) {
+				t.Fatalf("retry delays = %v, want [%s]", got, tc.wantDelay)
+			}
+		})
+	}
+}

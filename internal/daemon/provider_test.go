@@ -1782,6 +1782,202 @@ func TestOpenRouterErrorMappingWired(t *testing.T) {
 	})
 }
 
+//nolint:gocognit,gocyclo // The retry matrix checks the first and second routing refusal in one flow.
+func TestOpenRouterForcedToolChoiceBrokerRetry(t *testing.T) {
+	t.Parallel()
+	cfg := openRouterTestConfig(t, "", "allow_net = [\"openrouter.ai\"]\n")
+	refusalBody := openRouterErrorBody(404, "No endpoints found.", "")
+	forcedRound := func() daemon.AdmittedRound {
+		round := openRouterInternalRound(true)
+		round.Request.ToolChoice = ""
+		round.Request.ForcedToolName = "read_file"
+		return round
+	}
+	successRound := func() daemon.ProviderRoundHTTPResult {
+		content := "done"
+		return daemon.ProviderRoundHTTPResult{
+			StatusCode: providerTestStatusOK, Stage: daemon.ProviderSendStagePostWrite,
+			Result: l0.CompatibleChatToolRoundResult{
+				Model: "openai/gpt-4o-mini", Content: &content, FinishReason: leaf.ProviderFinishStop,
+			},
+		}
+	}
+	t.Run("first refusal retries once with auto", func(t *testing.T) {
+		t.Parallel()
+		journal := &providerTestJournal{}
+		var bodies [][]byte
+		sender := &fakeProviderSender{onSendRound: func(
+			_ context.Context, permit broker.EgressPermit,
+		) (daemon.ProviderRoundHTTPResult, error) {
+			bodies = append(bodies, slices.Clone(permit.Body()))
+			if permit.Ordinal() == 1 {
+				return daemon.ProviderRoundHTTPResult{
+					StatusCode: 404, RawErrorBody: refusalBody, Stage: daemon.ProviderSendStagePostWrite,
+				}, nil
+			}
+			return successRound(), nil
+		}}
+		provider := openRouterMappingBroker(t, cfg, journal, sender, &logBuffer{})
+		response, err := provider.CompleteRound(t.Context(), forcedRound())
+		if err != nil || response.Content != "done" {
+			t.Fatalf("CompleteRound = %+v, %v", response, err)
+		}
+		if sender.count() != 2 || len(journal.ledgerRows(t, daemon.EventEgressAllowed)) != 2 ||
+			!slices.Equal(allowedOrdinals(t, journal), []int{1, 2}) {
+			t.Fatalf("sends = %d, ordinals = %v", sender.count(), allowedOrdinals(t, journal))
+		}
+		if len(bodies) != 2 {
+			t.Fatalf("bodies = %d, want 2", len(bodies))
+		}
+		first := decodeOpenRouterRequestBody(t, bodies[0])
+		choice := contractTestMap(t, first, "tool_choice")
+		if choice["type"] != "function" {
+			t.Fatalf("first tool_choice = %#v", choice)
+		}
+		if contractTestMap(t, choice, "function")["name"] != "read_file" {
+			t.Fatalf("first tool_choice = %#v", choice)
+		}
+		second := decodeOpenRouterRequestBody(t, bodies[1])
+		if second["tool_choice"] != "auto" {
+			t.Fatalf("second tool_choice = %#v, want auto", second["tool_choice"])
+		}
+		if tools := contractTestSlice(t, second, "tools"); len(tools) != 1 {
+			t.Fatalf("second tools = %#v, want one", tools)
+		}
+	})
+	t.Run("second refusal propagates after two sends", func(t *testing.T) {
+		t.Parallel()
+		journal := &providerTestJournal{}
+		sender := &fakeProviderSender{onSendRound: func(
+			context.Context, broker.EgressPermit,
+		) (daemon.ProviderRoundHTTPResult, error) {
+			return daemon.ProviderRoundHTTPResult{
+				StatusCode: 404, RawErrorBody: refusalBody, Stage: daemon.ProviderSendStagePostWrite,
+			}, nil
+		}}
+		provider := openRouterMappingBroker(t, cfg, journal, sender, &logBuffer{})
+		_, err := provider.CompleteRound(t.Context(), forcedRound())
+		assertProviderReason(t, err, leaf.ProviderErrorReason)
+		if sender.count() != 2 || len(journal.ledgerRows(t, daemon.EventEgressAllowed)) != 2 ||
+			!slices.Equal(allowedOrdinals(t, journal), []int{1, 2}) {
+			t.Fatalf("sends = %d, ordinals = %v", sender.count(), allowedOrdinals(t, journal))
+		}
+		if !slices.Contains(journal.actions(), l0.CompatibleCallFailed) {
+			t.Fatalf("actions = %v, want failed call", journal.actions())
+		}
+	})
+}
+
+//nolint:gocognit,gocyclo // The structured matrix checks refusal retry, propagation and validation together.
+func TestOpenRouterStructuredRoundRetryAndValidation(t *testing.T) {
+	t.Parallel()
+	cfg := openRouterTestConfig(t, "", "allow_net = [\"openrouter.ai\"]\n")
+	schema := json.RawMessage(`{"type":"object","properties":{"files":{"type":"array",` +
+		`"items":{"type":"string"}},"count":{"type":"integer"}},"required":["files","count"],` +
+		`"additionalProperties":false}`)
+	refusalBody := openRouterErrorBody(404, "No endpoints found.", "")
+	structuredRound := func() daemon.AdmittedRound {
+		round := openRouterInternalRound(false)
+		round.Request.JSONSchema = schema
+		return round
+	}
+	okReply := func(content string) daemon.ProviderRoundHTTPResult {
+		return daemon.ProviderRoundHTTPResult{
+			StatusCode: providerTestStatusOK, Stage: daemon.ProviderSendStagePostWrite,
+			Result: l0.CompatibleChatToolRoundResult{
+				Model: "openai/gpt-4o-mini", Content: &content, FinishReason: leaf.ProviderFinishStop,
+			},
+		}
+	}
+	t.Run("json schema refusal retries with json object and validates", func(t *testing.T) {
+		t.Parallel()
+		journal := &providerTestJournal{}
+		var bodies [][]byte
+		sender := &fakeProviderSender{onSendRound: func(
+			_ context.Context, permit broker.EgressPermit,
+		) (daemon.ProviderRoundHTTPResult, error) {
+			bodies = append(bodies, slices.Clone(permit.Body()))
+			if permit.Ordinal() == 1 {
+				return daemon.ProviderRoundHTTPResult{
+					StatusCode: 404, RawErrorBody: refusalBody, Stage: daemon.ProviderSendStagePostWrite,
+				}, nil
+			}
+			return okReply(`{"files":["a.txt"],"count":1}`), nil
+		}}
+		provider := openRouterMappingBroker(t, cfg, journal, sender, &logBuffer{})
+		response, err := provider.CompleteRound(t.Context(), structuredRound())
+		if err != nil || response.Content != `{"files":["a.txt"],"count":1}` {
+			t.Fatalf("CompleteRound = %+v, %v", response, err)
+		}
+		if sender.count() != 2 || len(journal.ledgerRows(t, daemon.EventEgressAllowed)) != 2 ||
+			!slices.Equal(allowedOrdinals(t, journal), []int{1, 2}) {
+			t.Fatalf("sends = %d, ordinals = %v", sender.count(), allowedOrdinals(t, journal))
+		}
+		if len(bodies) != 2 {
+			t.Fatalf("bodies = %d, want 2", len(bodies))
+		}
+		first := decodeOpenRouterRequestBody(t, bodies[0])
+		if contractTestMap(t, first, "response_format")["type"] != "json_schema" {
+			t.Fatalf("first response_format = %#v", first["response_format"])
+		}
+		second := decodeOpenRouterRequestBody(t, bodies[1])
+		if contractTestMap(t, second, "response_format")["type"] != "json_object" {
+			t.Fatalf("second response_format = %#v", second["response_format"])
+		}
+		messages := contractTestSlice(t, second, "messages")
+		firstMessage, ok := messages[0].(map[string]any)
+		if !ok {
+			t.Fatalf("first message = %#v, want object", messages[0])
+		}
+		text, ok := firstMessage["content"].(string)
+		if !ok || !strings.HasPrefix(text, "plan the work\n\n") ||
+			!strings.Contains(text, "JSON schema: ") {
+			t.Fatalf("second prompt = %#v", firstMessage["content"])
+		}
+	})
+	t.Run("second refusal propagates after two sends", func(t *testing.T) {
+		t.Parallel()
+		journal := &providerTestJournal{}
+		sender := &fakeProviderSender{onSendRound: func(
+			context.Context, broker.EgressPermit,
+		) (daemon.ProviderRoundHTTPResult, error) {
+			return daemon.ProviderRoundHTTPResult{
+				StatusCode: 404, RawErrorBody: refusalBody, Stage: daemon.ProviderSendStagePostWrite,
+			}, nil
+		}}
+		provider := openRouterMappingBroker(t, cfg, journal, sender, &logBuffer{})
+		_, err := provider.CompleteRound(t.Context(), structuredRound())
+		assertProviderReason(t, err, leaf.ProviderErrorReason)
+		if sender.count() != 2 || len(journal.ledgerRows(t, daemon.EventEgressAllowed)) != 2 ||
+			!slices.Equal(allowedOrdinals(t, journal), []int{1, 2}) {
+			t.Fatalf("sends = %d, ordinals = %v", sender.count(), allowedOrdinals(t, journal))
+		}
+		if !slices.Contains(journal.actions(), l0.CompatibleCallFailed) {
+			t.Fatalf("actions = %v, want failed call", journal.actions())
+		}
+	})
+	t.Run("invalid structured reply fails response_invalid", func(t *testing.T) {
+		t.Parallel()
+		journal := &providerTestJournal{}
+		sender := &fakeProviderSender{onSendRound: func(
+			context.Context, broker.EgressPermit,
+		) (daemon.ProviderRoundHTTPResult, error) {
+			return okReply(`{"files":"a.txt","count":"two"}`), nil
+		}}
+		provider := openRouterMappingBroker(t, cfg, journal, sender, &logBuffer{})
+		_, err := provider.CompleteRound(t.Context(), structuredRound())
+		assertProviderReason(t, err, leaf.ProviderResponseInvalid)
+		if sender.count() != 1 || len(journal.ledgerRows(t, daemon.EventEgressAllowed)) != 1 {
+			t.Fatalf("sends = %d, permits = %d, want 1 and 1", sender.count(),
+				len(journal.ledgerRows(t, daemon.EventEgressAllowed)))
+		}
+		failed := journal.recordFor(t, l0.CompatibleCallFailed)
+		if !strings.Contains(failed.Payload, `"error":"response_invalid"`) {
+			t.Fatalf("failed payload = %s, want response_invalid", failed.Payload)
+		}
+	})
+}
+
 func assertJournalHasNoSecret(t *testing.T, journal *providerTestJournal, secret string) {
 	t.Helper()
 	journal.mu.Lock()
