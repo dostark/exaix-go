@@ -2390,8 +2390,53 @@ func validateOpenRouterSchemaEnumConst(value any, object map[string]any) bool {
 	if enum, ok := object[openRouterKeywordEnum].([]any); ok && !openRouterSchemaInList(value, enum) {
 		return false
 	}
-	if expected, ok := object[openRouterKeywordConst]; ok && !reflect.DeepEqual(value, expected) {
+	if expected, ok := object[openRouterKeywordConst]; ok && !openRouterSchemaValuesEqual(value, expected) {
 		return false
+	}
+	return true
+}
+
+func openRouterSchemaValuesEqual(left, right any) bool {
+	switch typed := left.(type) {
+	case json.Number, float64:
+		leftNumber, ok := openRouterSchemaNumberValue(left)
+		if !ok {
+			return false
+		}
+		rightNumber, ok := openRouterSchemaNumberValue(right)
+		return ok && leftNumber == rightNumber
+	case map[string]any:
+		return openRouterSchemaObjectsEqual(typed, right)
+	case []any:
+		return openRouterSchemaArraysEqual(typed, right)
+	default:
+		return reflect.DeepEqual(left, right)
+	}
+}
+
+func openRouterSchemaObjectsEqual(left map[string]any, right any) bool {
+	rightObject, ok := right.(map[string]any)
+	if !ok || len(left) != len(rightObject) {
+		return false
+	}
+	for key, leftValue := range left {
+		rightValue, exists := rightObject[key]
+		if !exists || !openRouterSchemaValuesEqual(leftValue, rightValue) {
+			return false
+		}
+	}
+	return true
+}
+
+func openRouterSchemaArraysEqual(left []any, right any) bool {
+	rightArray, ok := right.([]any)
+	if !ok || len(left) != len(rightArray) {
+		return false
+	}
+	for index, leftValue := range left {
+		if !openRouterSchemaValuesEqual(leftValue, rightArray[index]) {
+			return false
+		}
 	}
 	return true
 }
@@ -2462,7 +2507,7 @@ func openRouterSchemaTypeMatches(value any, name string) bool {
 
 func openRouterSchemaInList(value any, list []any) bool {
 	for _, item := range list {
-		if reflect.DeepEqual(value, item) {
+		if openRouterSchemaValuesEqual(value, item) {
 			return true
 		}
 	}

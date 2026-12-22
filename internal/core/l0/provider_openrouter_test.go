@@ -811,6 +811,7 @@ func TestOpenRouterStructuredOutputRetryAndValidation(t *testing.T) {
 	assertOpenRouterStructuredOptionalNulls(t)
 	assertOpenRouterStructuredDefsStrict(t)
 	assertOpenRouterStructuredConstraints(t)
+	assertOpenRouterStructuredNumericEnumConst(t)
 	assertOpenRouterStructuredSchemaRejections(t)
 }
 
@@ -1024,6 +1025,89 @@ func assertOpenRouterStructuredConstraints(t *testing.T) {
 				Content: content, FinishReason: "stop",
 			}, schema, plan); !errors.Is(err, ErrCompatibleResponseInvalid) {
 				t.Fatalf("invalid constrained content %s error = %v", content, err)
+			}
+		})
+	}
+}
+
+func assertOpenRouterStructuredNumericEnumConst(t *testing.T) {
+	t.Helper()
+	schema := json.RawMessage(`{"type":"object","properties":{` +
+		`"enumNumber":{"enum":[1,2]},"constNumber":{"const":3},` +
+		`"zero":{"enum":[0]},"negative":{"const":-2},"fraction":{"enum":[1.5,2.5]},` +
+		`"nestedEnum":{"enum":[{"a":[1,{"b":2}]}]},"nestedConst":{"const":[0,-1.5,{"k":4}]},` +
+		`"label":{"enum":["one","two"]},"flag":{"const":true}},` +
+		`"required":["enumNumber","constNumber","zero","negative","fraction",` +
+		`"nestedEnum","nestedConst","label","flag"]}`)
+	plan, err := PlanOpenRouterOutput(schema)
+	if err != nil || plan.Mode != "json_schema" {
+		t.Fatalf("numeric enum/const schema plan = %+v, %v", plan, err)
+	}
+	valid := map[string]string{
+		"values": `{"enumNumber":1,"constNumber":3,"zero":0,"negative":-2,` +
+			`"fraction":1.5,"nestedEnum":{"a":[1,{"b":2}]},` +
+			`"nestedConst":[0,-1.5,{"k":4}],"label":"one","flag":true}`,
+		"numeric lexical forms": `{"enumNumber":2.0,"constNumber":3.0,"zero":0e0,` +
+			`"negative":-2.0,"fraction":1.50,"nestedEnum":{"a":[1.0,{"b":2.0}]},` +
+			`"nestedConst":[0.0,-1.5,{"k":4.0}],"label":"two","flag":true}`,
+	}
+	for name, content := range valid {
+		t.Run("valid "+name, func(t *testing.T) {
+			result, err := CompleteOpenRouterStructuredOutput(OpenRouterResult{
+				Content: content, FinishReason: "stop",
+			}, schema, plan)
+			if err != nil {
+				t.Fatalf("valid numeric enum/const content %s refused: %v", content, err)
+			}
+			if result.Content != content {
+				t.Fatalf("normalized content = %q, want %q", result.Content, content)
+			}
+		})
+	}
+	invalid := map[string]string{
+		"enum mismatch": `{"enumNumber":3,"constNumber":3,"zero":0,"negative":-2,` +
+			`"fraction":1.5,"nestedEnum":{"a":[1,{"b":2}]},"nestedConst":[0,-1.5,{"k":4}],` +
+			`"label":"one","flag":true}`,
+		"const mismatch": `{"enumNumber":1,"constNumber":4,"zero":0,"negative":-2,` +
+			`"fraction":1.5,"nestedEnum":{"a":[1,{"b":2}]},"nestedConst":[0,-1.5,{"k":4}],` +
+			`"label":"one","flag":true}`,
+		"zero mismatch": `{"enumNumber":1,"constNumber":3,"zero":1,"negative":-2,` +
+			`"fraction":1.5,"nestedEnum":{"a":[1,{"b":2}]},"nestedConst":[0,-1.5,{"k":4}],` +
+			`"label":"one","flag":true}`,
+		"negative mismatch": `{"enumNumber":1,"constNumber":3,"zero":0,"negative":2,` +
+			`"fraction":1.5,"nestedEnum":{"a":[1,{"b":2}]},"nestedConst":[0,-1.5,{"k":4}],` +
+			`"label":"one","flag":true}`,
+		"fraction mismatch": `{"enumNumber":1,"constNumber":3,"zero":0,"negative":-2,` +
+			`"fraction":1.6,"nestedEnum":{"a":[1,{"b":2}]},"nestedConst":[0,-1.5,{"k":4}],` +
+			`"label":"one","flag":true}`,
+		"nested enum mismatch": `{"enumNumber":1,"constNumber":3,"zero":0,"negative":-2,` +
+			`"fraction":1.5,"nestedEnum":{"a":[1,{"b":3}]},"nestedConst":[0,-1.5,{"k":4}],` +
+			`"label":"one","flag":true}`,
+		"nested const mismatch": `{"enumNumber":1,"constNumber":3,"zero":0,"negative":-2,` +
+			`"fraction":1.5,"nestedEnum":{"a":[1,{"b":2}]},"nestedConst":[0,-1.5,{"k":5}],` +
+			`"label":"one","flag":true}`,
+		"numeric enum as string": `{"enumNumber":"1","constNumber":3,"zero":0,"negative":-2,` +
+			`"fraction":1.5,"nestedEnum":{"a":[1,{"b":2}]},"nestedConst":[0,-1.5,{"k":4}],` +
+			`"label":"one","flag":true}`,
+		"numeric const as string": `{"enumNumber":1,"constNumber":"3","zero":0,"negative":-2,` +
+			`"fraction":1.5,"nestedEnum":{"a":[1,{"b":2}]},"nestedConst":[0,-1.5,{"k":4}],` +
+			`"label":"one","flag":true}`,
+		"nested number as string": `{"enumNumber":1,"constNumber":3,"zero":0,"negative":-2,` +
+			`"fraction":1.5,"nestedEnum":{"a":[1,{"b":2}]},"nestedConst":[0,-1.5,{"k":"4"}],` +
+			`"label":"one","flag":true}`,
+		"string enum mismatch": `{"enumNumber":1,"constNumber":3,"zero":0,"negative":-2,` +
+			`"fraction":1.5,"nestedEnum":{"a":[1,{"b":2}]},"nestedConst":[0,-1.5,{"k":4}],` +
+			`"label":"three","flag":true}`,
+		"boolean const mismatch": `{"enumNumber":1,"constNumber":3,"zero":0,"negative":-2,` +
+			`"fraction":1.5,"nestedEnum":{"a":[1,{"b":2}]},"nestedConst":[0,-1.5,{"k":4}],` +
+			`"label":"one","flag":false}`,
+	}
+	for name, content := range invalid {
+		t.Run("invalid "+name, func(t *testing.T) {
+			if _, err := CompleteOpenRouterStructuredOutput(OpenRouterResult{
+				Content: content, FinishReason: "stop",
+			}, schema, plan); !errors.Is(err, ErrCompatibleResponseInvalid) {
+				t.Fatalf("invalid numeric enum/const content %s error = %v", content, err)
 			}
 		})
 	}
