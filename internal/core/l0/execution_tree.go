@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	pathpkg "path"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -59,10 +61,22 @@ const (
 	TreeEntryCap = 50_000
 	// TreeBytesCap is the maximum total file bytes in one tree manifest.
 	TreeBytesCap int64 = 1 << 31
+	// GitIgnoreBytesCap is the maximum tracked .gitignore content size.
+	GitIgnoreBytesCap = 256 << 10
+	// GitIgnoreFileLineCap is the maximum lines in one tracked .gitignore file.
+	GitIgnoreFileLineCap = 4096
+	// GitIgnoreFilePatternCap is the maximum compiled patterns in one .gitignore file.
+	GitIgnoreFilePatternCap = 4096
+	// GitIgnorePatternCap is the maximum compiled patterns across all base .gitignore files.
+	GitIgnorePatternCap = 10_000
 
 	gitOIDSHA1HexLength   = 40
 	gitOIDSHA256HexLength = 64
 	maxPathComponentBytes = 4096
+	maxTreePathBytes      = 4096
+	maxTreeDepth          = 64
+	maxSymlinkTargetBytes = 4096
+	maxSymlinkHops        = 40
 
 	treeModeFile       uint32 = 0o100644
 	treeModeExecutable uint32 = 0o100755
@@ -407,41 +421,54 @@ func validateTreeManifest(manifest TreeManifest) error {
 	if len(manifest.Entries) > TreeEntryCap {
 		return fmt.Errorf("tree manifest has %d entries, over %d", len(manifest.Entries), TreeEntryCap)
 	}
-	requiredDirs, filePaths, err := validateManifestEntries(manifest)
+	index, err := validateManifestEntries(manifest)
 	if err != nil {
 		return err
 	}
-	return checkImplicitConflicts(requiredDirs, filePaths)
+	if err := checkImplicitConflicts(index.requiredDirs, index.filePaths); err != nil {
+		return err
+	}
+	return validateSymlinkChains(manifest, index.symlinks)
 }
 
-func validateManifestEntries(
-	manifest TreeManifest,
-) (requiredDirs, filePaths map[string]struct{}, err error) {
-	requiredDirs = make(map[string]struct{})
-	filePaths = make(map[string]struct{})
+type manifestEntryIndex struct {
+	requiredDirs map[string]struct{}
+	filePaths    map[string]struct{}
+	symlinks     map[string]string
+}
+
+func validateManifestEntries(manifest TreeManifest) (manifestEntryIndex, error) {
+	index := manifestEntryIndex{
+		requiredDirs: make(map[string]struct{}),
+		filePaths:    make(map[string]struct{}),
+		symlinks:     make(map[string]string),
+	}
 	var totalBytes int64
 	var previousPath string
 	for i, entry := range manifest.Entries {
 		if validateErr := checkTreeOrder(previousPath, i, entry.Path); validateErr != nil {
-			return nil, nil, validateErr
+			return manifestEntryIndex{}, validateErr
 		}
 		previousPath = entry.Path
 		if validateErr := validateTreePath(entry.Path); validateErr != nil {
-			return nil, nil, validateErr
+			return manifestEntryIndex{}, validateErr
 		}
 		if validateErr := validateTreeEntry(manifest.ObjectFormat, entry); validateErr != nil {
-			return nil, nil, validateErr
+			return manifestEntryIndex{}, validateErr
 		}
 		if entry.Size > TreeBytesCap-totalBytes {
-			return nil, nil, fmt.Errorf("tree manifest exceeds %d bytes", TreeBytesCap)
+			return manifestEntryIndex{}, fmt.Errorf("tree manifest exceeds %d bytes", TreeBytesCap)
 		}
 		totalBytes += entry.Size
-		collectRequiredDirs(entry.Path, requiredDirs)
+		collectRequiredDirs(entry.Path, index.requiredDirs)
 		if entry.Kind != TreeEntryKindDir {
-			filePaths[entry.Path] = struct{}{}
+			index.filePaths[entry.Path] = struct{}{}
+		}
+		if entry.Kind == TreeEntryKindSymlink {
+			index.symlinks[entry.Path] = entry.Target
 		}
 	}
-	return requiredDirs, filePaths, nil
+	return index, nil
 }
 
 func checkTreeOrder(previousPath string, index int, path string) error {
@@ -477,6 +504,9 @@ func validateTreeEntry(format GitObjectFormat, entry TreeEntry) error {
 		if err := validateFileEntry(entry); err != nil {
 			return err
 		}
+		if err := validateFileContent(format, entry); err != nil {
+			return err
+		}
 	case TreeEntryKindSymlink:
 		if err := validateSymlinkEntry(entry); err != nil {
 			return err
@@ -491,7 +521,8 @@ func validateDirectoryEntry(entry TreeEntry) error {
 	if entry.Mode != treeModeDir {
 		return fmt.Errorf("directory %q has mode %o", entry.Path, entry.Mode)
 	}
-	if entry.GitOID != "" || entry.SHA256 != "" || entry.Target != "" || entry.Size != 0 {
+	if entry.GitOID != "" || entry.SHA256 != "" || entry.Target != "" || entry.Size != 0 ||
+		entry.Content != nil {
 		return fmt.Errorf("directory %q must not carry content fields", entry.Path)
 	}
 	return nil
@@ -507,11 +538,35 @@ func validateFileEntry(entry TreeEntry) error {
 	return nil
 }
 
+func validateFileContent(format GitObjectFormat, entry TreeEntry) error {
+	if pathpkg.Base(entry.Path) != gitIgnoreFileName {
+		if entry.Content != nil {
+			return fmt.Errorf("file %q must not carry content", entry.Path)
+		}
+		return nil
+	}
+	if len(entry.Content) > GitIgnoreBytesCap {
+		return fmt.Errorf("gitignore %q content exceeds %d bytes", entry.Path, GitIgnoreBytesCap)
+	}
+	if int64(len(entry.Content)) != entry.Size {
+		return fmt.Errorf("gitignore %q content length %d does not match size %d",
+			entry.Path, len(entry.Content), entry.Size)
+	}
+	oid, err := BlobOID(format, entry.Content)
+	if err != nil || oid != entry.GitOID {
+		return fmt.Errorf("gitignore %q content does not match its Git OID", entry.Path)
+	}
+	return nil
+}
+
 func validateSymlinkEntry(entry TreeEntry) error {
 	if entry.Mode != treeModeSymlink {
 		return fmt.Errorf("symlink %q has mode %o", entry.Path, entry.Mode)
 	}
-	return validateSymlinkTarget(entry.Path, entry.Target)
+	if entry.Content != nil {
+		return fmt.Errorf("symlink %q must not carry content", entry.Path)
+	}
+	return validateSymlinkTargetText(entry.Path, entry.Target)
 }
 
 func validateBlobEntry(format GitObjectFormat, entry TreeEntry) error {
@@ -520,7 +575,7 @@ func validateBlobEntry(format GitObjectFormat, entry TreeEntry) error {
 		return fmt.Errorf("tree entry %q has an invalid Git OID", entry.Path)
 	}
 	if entry.SHA256 == "" {
-		return nil
+		return fmt.Errorf("tree entry %q has no SHA-256 digest", entry.Path)
 	}
 	if _, err := leaf.ParseDigest(string(entry.SHA256)); err != nil {
 		return fmt.Errorf("tree entry %q has an invalid SHA-256 digest", entry.Path)
@@ -531,6 +586,12 @@ func validateBlobEntry(format GitObjectFormat, entry TreeEntry) error {
 func validateTreePath(path string) error {
 	if path == "" || !utf8.ValidString(path) {
 		return errors.New("tree path must be non-empty UTF-8")
+	}
+	if len(path) > maxTreePathBytes {
+		return fmt.Errorf("tree path exceeds %d bytes", maxTreePathBytes)
+	}
+	if strings.Count(path, "/")+1 > maxTreeDepth {
+		return fmt.Errorf("tree path %q exceeds depth %d", path, maxTreeDepth)
 	}
 	if err := validateTreePathShape(path); err != nil {
 		return err
@@ -551,11 +612,15 @@ func validateTreePathShape(path string) error {
 		return fmt.Errorf("tree path %q has a forbidden character", path)
 	}
 	for _, r := range path {
-		if r < ' ' || r == '\x7f' {
-			return fmt.Errorf("tree path %q has a control character", path)
+		if isForbiddenUnicodeRune(r) {
+			return fmt.Errorf("tree path %q has a forbidden character", path)
 		}
 	}
 	return nil
+}
+
+func isForbiddenUnicodeRune(r rune) bool {
+	return unicode.In(r, unicode.Cc, unicode.Cf) || r == '\u2028' || r == '\u2029'
 }
 
 func validateTreePathPart(path, part string) error {
@@ -576,52 +641,118 @@ func isGitComponent(part string) bool {
 	return trimmed == ".git" || trimmed == "git~1"
 }
 
-func validateSymlinkTarget(path, target string) error {
-	if err := validateSymlinkTargetText(path, target); err != nil {
-		return err
+func validateSymlinkTargetText(path, target string) error {
+	if target == "" || !utf8.ValidString(target) {
+		return fmt.Errorf("symlink %q has an invalid target", path)
 	}
-	stack := strings.Split(path, "/")
-	stack = stack[:len(stack)-1]
-	for part := range strings.SplitSeq(target, "/") {
-		var err error
-		stack, err = applySymlinkTargetPart(path, stack, part)
-		if err != nil {
+	if len(target) > maxSymlinkTargetBytes {
+		return fmt.Errorf("symlink %q target exceeds %d bytes", path, maxSymlinkTargetBytes)
+	}
+	if strings.HasPrefix(target, "/") || strings.ContainsAny(target, "\\\x00") {
+		return fmt.Errorf("symlink %q has an unsafe target", path)
+	}
+	for _, r := range target {
+		if isForbiddenUnicodeRune(r) {
+			return fmt.Errorf("symlink %q has a forbidden character in its target", path)
+		}
+	}
+	return nil
+}
+
+func validateSymlinkChains(manifest TreeManifest, symlinks map[string]string) error {
+	if len(symlinks) == 0 {
+		return nil
+	}
+	for _, entry := range manifest.Entries {
+		if entry.Kind != TreeEntryKindSymlink {
+			continue
+		}
+		if err := resolveSymlinkTarget(entry.Path, symlinks); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func validateSymlinkTargetText(path, target string) error {
-	if target == "" || !utf8.ValidString(target) {
-		return fmt.Errorf("symlink %q has an invalid target", path)
+func resolveSymlinkTarget(origin string, symlinks map[string]string) error {
+	parts := strings.Split(origin, "/")
+	resolver := symlinkResolver{
+		origin:   origin,
+		symlinks: symlinks,
+		visited:  map[string]struct{}{origin: {}},
+		hops:     1,
+		stack:    append([]string(nil), parts[:len(parts)-1]...),
+		pending:  strings.Split(symlinks[origin], "/"),
 	}
-	if strings.HasPrefix(target, "/") || strings.ContainsAny(target, "\\\x00") {
-		return fmt.Errorf("symlink %q has an unsafe target", path)
-	}
-	for _, r := range target {
-		if r < ' ' || r == '\x7f' {
-			return fmt.Errorf("symlink %q has a control character in its target", path)
+	for len(resolver.pending) > 0 {
+		if err := resolver.step(); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func applySymlinkTargetPart(path string, stack []string, part string) ([]string, error) {
+type symlinkResolver struct {
+	origin   string
+	symlinks map[string]string
+	visited  map[string]struct{}
+	hops     int
+	stack    []string
+	pending  []string
+}
+
+func (r *symlinkResolver) step() error {
+	part := r.pending[0]
+	r.pending = r.pending[1:]
 	switch part {
 	case "", ".":
-		return stack, nil
+		return nil
 	case "..":
-		if len(stack) == 0 {
-			return nil, fmt.Errorf("symlink %q escapes the tree", path)
-		}
-		return stack[:len(stack)-1], nil
+		return r.leaveParent()
 	default:
-		if isGitComponent(part) {
-			return nil, fmt.Errorf("symlink %q targets a .git component", path)
-		}
-		return append(stack, part), nil
+		return r.enter(part)
 	}
+}
+
+func (r *symlinkResolver) leaveParent() error {
+	if len(r.stack) == 0 {
+		return fmt.Errorf("symlink %q escapes the tree", r.origin)
+	}
+	r.stack = r.stack[:len(r.stack)-1]
+	return nil
+}
+
+func (r *symlinkResolver) enter(part string) error {
+	if isGitComponent(part) {
+		return fmt.Errorf("symlink %q targets a .git component", r.origin)
+	}
+	r.stack = append(r.stack, part)
+	if len(r.stack) > maxTreeDepth {
+		return fmt.Errorf("symlink %q resolves beyond depth %d", r.origin, maxTreeDepth)
+	}
+	candidate := strings.Join(r.stack, "/")
+	if len(candidate) > maxTreePathBytes {
+		return fmt.Errorf("symlink %q resolves to an overlong path", r.origin)
+	}
+	nextTarget, ok := r.symlinks[candidate]
+	if !ok {
+		return nil
+	}
+	return r.expand(candidate, nextTarget)
+}
+
+func (r *symlinkResolver) expand(candidate, nextTarget string) error {
+	if _, seen := r.visited[candidate]; seen {
+		return fmt.Errorf("symlink %q has a symlink cycle", r.origin)
+	}
+	r.hops++
+	if r.hops > maxSymlinkHops {
+		return fmt.Errorf("symlink %q exceeds %d symlink hops", r.origin, maxSymlinkHops)
+	}
+	r.visited[candidate] = struct{}{}
+	r.stack = r.stack[:len(r.stack)-1]
+	r.pending = append(strings.Split(nextTarget, "/"), r.pending...)
+	return nil
 }
 
 func collectRequiredDirs(path string, dirs map[string]struct{}) {

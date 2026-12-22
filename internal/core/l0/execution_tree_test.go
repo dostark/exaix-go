@@ -1,9 +1,14 @@
 package l0
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/dostark/exaix-go/internal/leaf"
 )
 
 const (
@@ -50,17 +55,40 @@ func testTreeVectors() []treeVector {
 	}
 }
 
-func testFileEntry(
-	t *testing.T, format GitObjectFormat, path string, mode uint32, content string,
+func testContentDigest(content []byte) leaf.Digest {
+	sum := sha256.Sum256(content)
+	return leaf.Digest(hex.EncodeToString(sum[:]))
+}
+
+func testFileEntryContent(
+	t *testing.T, format GitObjectFormat, path string, mode uint32, content []byte,
 ) TreeEntry {
 	t.Helper()
-	oid, err := BlobOID(format, []byte(content))
+	oid, err := BlobOID(format, content)
 	if err != nil {
 		t.Fatalf("BlobOID(%q): %v", content, err)
 	}
 	return TreeEntry{
 		Path: path, Kind: TreeEntryKindFile, Mode: mode, Size: int64(len(content)), GitOID: oid,
+		SHA256: testContentDigest(content),
 	}
+}
+
+func testFileEntry(
+	t *testing.T, format GitObjectFormat, path string, mode uint32, content string,
+) TreeEntry {
+	t.Helper()
+	return testFileEntryContent(t, format, path, mode, []byte(content))
+}
+
+func testGitIgnoreEntry(t *testing.T, path string, content []byte) TreeEntry {
+	t.Helper()
+	entry := testFileEntryContent(t, GitObjectFormatSHA1, path, 0o100644, content)
+	entry.Content = append([]byte(nil), content...)
+	if content != nil && len(content) == 0 {
+		entry.Content = []byte{}
+	}
+	return entry
 }
 
 func testSymlinkEntry(
@@ -73,7 +101,7 @@ func testSymlinkEntry(
 	}
 	return TreeEntry{
 		Path: path, Kind: TreeEntryKindSymlink, Mode: 0o120000, Size: int64(len(target)),
-		GitOID: oid, Target: target,
+		GitOID: oid, SHA256: testContentDigest([]byte(target)), Target: target,
 	}
 }
 
@@ -273,12 +301,16 @@ func assertTreeDirectoryRefusals(t *testing.T) {
 
 func TestManifestRefusesEntries(t *testing.T) {
 	t.Parallel()
+	validDigest := leaf.Digest(testSHA256OID)
 	file := func(path string) TreeEntry {
-		return TreeEntry{Path: path, Kind: TreeEntryKindFile, Mode: 0o100644, GitOID: testSHA1OID}
+		return TreeEntry{
+			Path: path, Kind: TreeEntryKindFile, Mode: 0o100644, GitOID: testSHA1OID, SHA256: validDigest,
+		}
 	}
 	symlink := func(path, target string) TreeEntry {
 		return TreeEntry{
-			Path: path, Kind: TreeEntryKindSymlink, Mode: 0o120000, GitOID: testSHA1OID, Target: target,
+			Path: path, Kind: TreeEntryKindSymlink, Mode: 0o120000, GitOID: testSHA1OID,
+			SHA256: validDigest, Target: target,
 		}
 	}
 	cases := []struct {
@@ -290,6 +322,7 @@ func TestManifestRefusesEntries(t *testing.T) {
 			"sha1 with sha256 OID",
 			TreeManifest{ObjectFormat: GitObjectFormatSHA1, Entries: []TreeEntry{{
 				Path: "a", Kind: TreeEntryKindFile, Mode: 0o100644, GitOID: testSHA256OID,
+				SHA256: validDigest,
 			}}},
 		},
 		{
@@ -300,19 +333,21 @@ func TestManifestRefusesEntries(t *testing.T) {
 			"uppercase OID",
 			TreeManifest{ObjectFormat: GitObjectFormatSHA1, Entries: []TreeEntry{{
 				Path: "a", Kind: TreeEntryKindFile, Mode: 0o100644,
-				GitOID: GitOID(strings.ToUpper("abcdef" + testSHA1OID[6:])),
+				GitOID: GitOID(strings.ToUpper("abcdef" + testSHA1OID[6:])), SHA256: validDigest,
 			}}},
 		},
 		{
 			"invalid OID character",
 			TreeManifest{ObjectFormat: GitObjectFormatSHA1, Entries: []TreeEntry{{
-				Path: "a", Kind: TreeEntryKindFile, Mode: 0o100644, GitOID: GitOID(strings.Repeat("g", 40)),
+				Path: "a", Kind: TreeEntryKindFile, Mode: 0o100644,
+				GitOID: GitOID(strings.Repeat("g", 40)), SHA256: validDigest,
 			}}},
 		},
 		{
 			"zero OID",
 			TreeManifest{ObjectFormat: GitObjectFormatSHA1, Entries: []TreeEntry{{
-				Path: "a", Kind: TreeEntryKindFile, Mode: 0o100644, GitOID: ZeroGitOID(GitObjectFormatSHA1),
+				Path: "a", Kind: TreeEntryKindFile, Mode: 0o100644,
+				GitOID: ZeroGitOID(GitObjectFormatSHA1), SHA256: validDigest,
 			}}},
 		},
 		{"duplicate path", testManifest(GitObjectFormatSHA1, file("a"), file("a"))},
@@ -323,43 +358,52 @@ func TestManifestRefusesEntries(t *testing.T) {
 		{
 			"wrong file mode",
 			TreeManifest{ObjectFormat: GitObjectFormatSHA1, Entries: []TreeEntry{{
-				Path: "a", Kind: TreeEntryKindFile, Mode: 0o100664, GitOID: testSHA1OID,
+				Path: "a", Kind: TreeEntryKindFile, Mode: 0o100664, GitOID: testSHA1OID, SHA256: validDigest,
 			}}},
 		},
 		{
 			"gitlink mode",
 			TreeManifest{ObjectFormat: GitObjectFormatSHA1, Entries: []TreeEntry{{
-				Path: "sub", Kind: TreeEntryKindFile, Mode: 0o160000, GitOID: testSHA1OID,
+				Path: "sub", Kind: TreeEntryKindFile, Mode: 0o160000, GitOID: testSHA1OID, SHA256: validDigest,
 			}}},
 		},
 		{
 			"file kind with symlink mode",
 			TreeManifest{ObjectFormat: GitObjectFormatSHA1, Entries: []TreeEntry{{
-				Path: "a", Kind: TreeEntryKindFile, Mode: 0o120000, GitOID: testSHA1OID,
+				Path: "a", Kind: TreeEntryKindFile, Mode: 0o120000, GitOID: testSHA1OID, SHA256: validDigest,
 			}}},
 		},
 		{
 			"symlink kind with file mode",
 			TreeManifest{ObjectFormat: GitObjectFormatSHA1, Entries: []TreeEntry{{
-				Path: "a", Kind: TreeEntryKindSymlink, Mode: 0o100644, GitOID: testSHA1OID, Target: "b",
+				Path: "a", Kind: TreeEntryKindSymlink, Mode: 0o100644, GitOID: testSHA1OID,
+				SHA256: validDigest, Target: "b",
 			}}},
 		},
 		{
 			"unknown kind",
 			TreeManifest{ObjectFormat: GitObjectFormatSHA1, Entries: []TreeEntry{{
-				Path: "a", Kind: "fifo", Mode: 0o100644, GitOID: testSHA1OID,
+				Path: "a", Kind: "fifo", Mode: 0o100644, GitOID: testSHA1OID, SHA256: validDigest,
 			}}},
 		},
 		{
 			"file carries target",
 			TreeManifest{ObjectFormat: GitObjectFormatSHA1, Entries: []TreeEntry{{
-				Path: "a", Kind: TreeEntryKindFile, Mode: 0o100644, GitOID: testSHA1OID, Target: "b",
+				Path: "a", Kind: TreeEntryKindFile, Mode: 0o100644, GitOID: testSHA1OID, SHA256: validDigest,
+				Target: "b",
 			}}},
 		},
 		{
 			"negative size",
 			TreeManifest{ObjectFormat: GitObjectFormatSHA1, Entries: []TreeEntry{{
 				Path: "a", Kind: TreeEntryKindFile, Mode: 0o100644, Size: -1, GitOID: testSHA1OID,
+				SHA256: validDigest,
+			}}},
+		},
+		{
+			"missing SHA-256 digest",
+			TreeManifest{ObjectFormat: GitObjectFormatSHA1, Entries: []TreeEntry{{
+				Path: "a", Kind: TreeEntryKindFile, Mode: 0o100644, GitOID: testSHA1OID,
 			}}},
 		},
 		{
@@ -395,7 +439,8 @@ func TestManifestRefusesEntries(t *testing.T) {
 		{
 			"over byte cap",
 			TreeManifest{ObjectFormat: GitObjectFormatSHA1, Entries: []TreeEntry{{
-				Path: "a", Kind: TreeEntryKindFile, Mode: 0o100644, Size: TreeBytesCap + 1, GitOID: testSHA1OID,
+				Path: "a", Kind: TreeEntryKindFile, Mode: 0o100644, Size: TreeBytesCap + 1,
+				GitOID: testSHA1OID, SHA256: validDigest,
 			}}},
 		},
 		{
@@ -403,11 +448,11 @@ func TestManifestRefusesEntries(t *testing.T) {
 			TreeManifest{ObjectFormat: GitObjectFormatSHA1, Entries: []TreeEntry{
 				{
 					Path: "a", Kind: TreeEntryKindFile, Mode: 0o100644,
-					Size: TreeBytesCap, GitOID: testSHA1OID,
+					Size: TreeBytesCap, GitOID: testSHA1OID, SHA256: validDigest,
 				},
 				{
 					Path: "b", Kind: TreeEntryKindFile, Mode: 0o100644,
-					Size: 1, GitOID: testSHA1OID,
+					Size: 1, GitOID: testSHA1OID, SHA256: validDigest,
 				},
 			}},
 		},
@@ -426,7 +471,8 @@ func TestManifestRefusesEntries(t *testing.T) {
 		{
 			ObjectFormat: GitObjectFormatSHA1,
 			Entries: []TreeEntry{{
-				Path: "a", Kind: TreeEntryKindFile, Mode: 0o100644, Size: TreeBytesCap, GitOID: testSHA1OID,
+				Path: "a", Kind: TreeEntryKindFile, Mode: 0o100644, Size: TreeBytesCap,
+				GitOID: testSHA1OID, SHA256: validDigest,
 			}},
 		},
 	}
@@ -442,7 +488,7 @@ func makeTestEntries(count int) []TreeEntry {
 	for i := range entries {
 		entries[i] = TreeEntry{
 			Path: "f" + strings.Repeat("0", 5-len(itoa(i))), Kind: TreeEntryKindFile, Mode: 0o100644,
-			GitOID: testSHA1OID,
+			GitOID: testSHA1OID, SHA256: leaf.Digest(testSHA256OID),
 		}
 	}
 	return entries
@@ -459,6 +505,185 @@ func itoa(value int) string {
 	}
 	slices.Reverse(digits)
 	return string(digits)
+}
+
+func TestTreeEntryContentValidation(t *testing.T) {
+	t.Parallel()
+	format := GitObjectFormatSHA1
+	valid := []TreeManifest{
+		testManifest(format, testGitIgnoreEntry(t, ".gitignore", []byte("*.log\n"))),
+		testManifest(format, testGitIgnoreEntry(t, "docs/.gitignore", []byte("!keep.tmp\n"))),
+		testManifest(format, testGitIgnoreEntry(t, ".gitignore", nil)),
+	}
+	for _, manifest := range valid {
+		if _, err := TreeObjectOID(manifest); err != nil {
+			t.Errorf("valid .gitignore content manifest refused: %v", err)
+		}
+	}
+	content := []byte("*.log\n")
+	nonIgnore := testFileEntryContent(t, format, "readme.md", 0o100644, content)
+	nonIgnore.Content = append([]byte(nil), content...)
+	lengthMismatch := testGitIgnoreEntry(t, ".gitignore", content)
+	lengthMismatch.Size++
+	oidMismatch := testGitIgnoreEntry(t, ".gitignore", content)
+	oidMismatch.GitOID = testSHA1OID
+	overCap := testGitIgnoreEntry(t, ".gitignore", []byte(strings.Repeat("a", (256<<10)+1)))
+	symlink := testSymlinkEntry(t, format, "link", "b")
+	symlink.Content = []byte("b")
+	cases := []struct {
+		name     string
+		manifest TreeManifest
+	}{
+		{"non-gitignore file carries content", testManifest(format, nonIgnore)},
+		{"directory carries content", testManifest(format, TreeEntry{
+			Path: "dir", Kind: TreeEntryKindDir, Mode: 0o040000, Content: []byte("x"),
+		})},
+		{"symlink carries content", testManifest(format, symlink)},
+		{"content length mismatch", testManifest(format, lengthMismatch)},
+		{"content OID mismatch", testManifest(format, oidMismatch)},
+		{"content over 256 KiB", testManifest(format, overCap)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := TreeObjectOID(tc.manifest); err == nil {
+				t.Error("invalid TreeEntry.Content accepted")
+			}
+		})
+	}
+}
+
+func TestManifestRejectsUnsafeUnicode(t *testing.T) {
+	t.Parallel()
+	format := GitObjectFormatSHA1
+	for _, tc := range []struct{ name, value string }{
+		{"NEL", "\u0085"},
+		{"right-to-left override", "\u202e"},
+		{"line separator", "\u2028"},
+		{"paragraph separator", "\u2029"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path := "a" + tc.value + "b"
+			if _, err := TreeObjectOID(testManifest(
+				format, testFileEntry(t, format, path, 0o100644, "x"),
+			)); err == nil {
+				t.Errorf("tree path with U+%04X accepted", []rune(tc.value)[0])
+			}
+			target := "docs" + tc.value + "x"
+			if _, err := TreeObjectOID(testManifest(
+				format, testSymlinkEntry(t, format, "link", target),
+			)); err == nil {
+				t.Errorf("symlink target with U+%04X accepted", []rune(tc.value)[0])
+			}
+		})
+	}
+}
+
+func TestManifestEnforcesPathAndTargetBounds(t *testing.T) {
+	t.Parallel()
+	format := GitObjectFormatSHA1
+	parts := make([]string, 64)
+	for i := range parts {
+		parts[i] = "a"
+	}
+	prefix := strings.Join(parts, "/")
+	parts[63] = "a" + strings.Repeat("b", 4096-len(prefix))
+	path4096 := strings.Join(parts, "/")
+	if len(path4096) != 4096 {
+		t.Fatalf("test path length = %d, want 4096", len(path4096))
+	}
+	if _, err := TreeObjectOID(testManifest(
+		format, testFileEntry(t, format, path4096, 0o100644, "x"),
+	)); err != nil {
+		t.Errorf("path at 4096 bytes and depth 64 refused: %v", err)
+	}
+	path4097 := path4096 + "b"
+	if _, err := TreeObjectOID(testManifest(
+		format, testFileEntry(t, format, path4097, 0o100644, "x"),
+	)); err == nil {
+		t.Error("path of 4097 bytes accepted")
+	}
+	depth65 := strings.TrimSuffix(strings.Repeat("a/", 65), "/")
+	if _, err := TreeObjectOID(testManifest(
+		format, testFileEntry(t, format, depth65, 0o100644, "x"),
+	)); err == nil {
+		t.Error("path of depth 65 accepted")
+	}
+	target4096 := strings.Repeat("a", 4096)
+	if _, err := TreeObjectOID(testManifest(
+		format, testSymlinkEntry(t, format, "link", target4096),
+	)); err != nil {
+		t.Errorf("symlink target at 4096 bytes refused: %v", err)
+	}
+	target4097 := target4096 + "a"
+	if _, err := TreeObjectOID(testManifest(
+		format, testSymlinkEntry(t, format, "link", target4097),
+	)); err == nil {
+		t.Error("symlink target of 4097 bytes accepted")
+	}
+}
+
+func TestManifestResolvesSymlinkChains(t *testing.T) {
+	t.Parallel()
+	format := GitObjectFormatSHA1
+	makeChain := func(count int) []TreeEntry {
+		entries := make([]TreeEntry, 0, count)
+		for i := range count {
+			target := "target.txt"
+			if i+1 < count {
+				target = fmt.Sprintf("s%02d", i+1)
+			}
+			entries = append(entries, testSymlinkEntry(t, format, fmt.Sprintf("s%02d", i), target))
+		}
+		return entries
+	}
+	accepted := []struct {
+		name    string
+		entries []TreeEntry
+	}{
+		{"valid parent link", []TreeEntry{testSymlinkEntry(t, format, "a/link", "../docs/readme.md")}},
+		{"valid chain", []TreeEntry{
+			testSymlinkEntry(t, format, "a/b/link2", "../docs/readme.md"),
+			testSymlinkEntry(t, format, "a/link", "b/link2"),
+		}},
+		{"chain at 40 hops", makeChain(40)},
+	}
+	for _, tc := range accepted {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := TreeObjectOID(testManifest(format, tc.entries...)); err != nil {
+				t.Errorf("valid symlink chain refused: %v", err)
+			}
+		})
+	}
+	refused := []struct {
+		name    string
+		entries []TreeEntry
+	}{
+		{"two-node cycle", []TreeEntry{
+			testSymlinkEntry(t, format, "a", "b"),
+			testSymlinkEntry(t, format, "b", "a"),
+		}},
+		{"self cycle", []TreeEntry{testSymlinkEntry(t, format, "a", "a")}},
+		{"escape chain", []TreeEntry{
+			testSymlinkEntry(t, format, "link", "sub/link2"),
+			testSymlinkEntry(t, format, "sub/link2", "../../outside"),
+		}},
+		{"git chain", []TreeEntry{
+			testSymlinkEntry(t, format, "a/b", "../.git/config"),
+			testSymlinkEntry(t, format, "a/link", "b"),
+		}},
+		{"chain over 40 hops", makeChain(41)},
+	}
+	for _, tc := range refused {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := TreeObjectOID(testManifest(format, tc.entries...)); err == nil {
+				t.Error("invalid symlink chain accepted")
+			}
+		})
+	}
 }
 
 func TestDiffTreesReportsEveryChangeKind(t *testing.T) {

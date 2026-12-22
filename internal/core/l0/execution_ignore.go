@@ -2,6 +2,7 @@ package l0
 
 import (
 	"errors"
+	"fmt"
 	pathpkg "path"
 	"regexp"
 	"slices"
@@ -51,6 +52,9 @@ func NewGitIgnoreMatcher(base TreeManifest) (*GitIgnoreMatcher, error) {
 		if err != nil {
 			return nil, err
 		}
+		if len(patterns)+len(parsed) > GitIgnorePatternCap {
+			return nil, fmt.Errorf("gitignore patterns exceed %d", GitIgnorePatternCap)
+		}
 		patterns = append(patterns, parsed...)
 	}
 	return &GitIgnoreMatcher{patterns: patterns}, nil
@@ -87,15 +91,29 @@ func compareIgnoreFiles(left, right ignoreFile) int {
 }
 
 func parseIgnoreFile(file ignoreFile) ([]gitIgnorePattern, error) {
+	text := string(file.content)
+	lineCount := strings.Count(text, "\n")
+	if text != "" && text[len(text)-1] != '\n' {
+		lineCount++
+	}
+	if lineCount > GitIgnoreFileLineCap {
+		return nil, fmt.Errorf("gitignore %q has %d lines, over %d",
+			file.baseDir, lineCount, GitIgnoreFileLineCap)
+	}
 	patterns := make([]gitIgnorePattern, 0)
-	for line := range strings.SplitSeq(string(file.content), "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		pattern, ok, err := parseGitIgnoreLine(file.baseDir, line)
 		if err != nil {
 			return nil, err
 		}
-		if ok {
-			patterns = append(patterns, pattern)
+		if !ok {
+			continue
 		}
+		if len(patterns) >= GitIgnoreFilePatternCap {
+			return nil, fmt.Errorf("gitignore %q patterns exceed %d",
+				file.baseDir, GitIgnoreFilePatternCap)
+		}
+		patterns = append(patterns, pattern)
 	}
 	return patterns, nil
 }
@@ -146,10 +164,7 @@ func stripIgnorePrefix(line string) (string, bool) {
 func compileIgnorePattern(
 	baseDir, line string, negated, dirOnly, anchored bool,
 ) (gitIgnorePattern, bool, error) {
-	expression := "^" + compileGitIgnoreGlob(line)
-	if !anchored {
-		expression += "$"
-	}
+	expression := "^" + compileGitIgnoreGlob(line) + "$"
 	compiled, err := regexp.Compile(expression)
 	if err != nil {
 		return gitIgnorePattern{}, false, err
@@ -317,6 +332,17 @@ func (m *GitIgnoreMatcher) Match(path string, isDir bool) bool {
 	if m == nil || path == "" || !utf8.ValidString(path) {
 		return false
 	}
+	segments := strings.Split(path, "/")
+	for i := 1; i < len(segments); i++ {
+		prefix := strings.Join(segments[:i], "/")
+		if m.matchOne(prefix, true) {
+			return true
+		}
+	}
+	return m.matchOne(path, isDir)
+}
+
+func (m *GitIgnoreMatcher) matchOne(path string, isDir bool) bool {
 	ignored := false
 	for i := range m.patterns {
 		if m.patterns[i].matches(path, isDir) {
@@ -344,35 +370,37 @@ func (p *gitIgnorePattern) matches(path string, isDir bool) bool {
 }
 
 func matchAnchoredPath(matcher *regexp.Regexp, relative string, dirOnly, isDir bool) bool {
-	location := matcher.FindStringIndex(relative)
-	if len(location) == 0 || location[0] != 0 {
+	if dirOnly && !isDir {
 		return false
 	}
-	end := location[1]
-	if end == len(relative) {
-		return !dirOnly || isDir
-	}
-	return end > 0 && relative[end] == '/'
+	return matcher.MatchString(relative)
 }
 
 func matchSegment(matcher *regexp.Regexp, relative string, dirOnly, isDir bool) bool {
-	segments := strings.Split(relative, "/")
-	for i, segment := range segments {
-		if !matcher.MatchString(segment) {
-			continue
-		}
-		if i < len(segments)-1 || !dirOnly || isDir {
-			return true
-		}
+	if dirOnly && !isDir {
+		return false
 	}
-	return false
+	base := relative
+	if _, after, found := strings.CutLast(relative, "/"); found {
+		base = after
+	}
+	if base == "" {
+		return false
+	}
+	return matcher.MatchString(base)
 }
 
 // FilterIgnoredNew removes new paths ignored by the tracked base .gitignore files.
-func FilterIgnoredNew(base, after TreeManifest, changes []TreeChange) (kept []TreeChange, dropped []string) {
+// It fails closed on malformed manifests or tracked .gitignore content.
+func FilterIgnoredNew(
+	base, after TreeManifest, changes []TreeChange,
+) (kept []TreeChange, dropped []string, err error) {
 	matcher, err := NewGitIgnoreMatcher(base)
-	if err != nil || validateTreeManifest(after) != nil {
-		return slices.Clone(changes), nil
+	if err != nil {
+		return nil, nil, fmt.Errorf("base ignore rules: %w", err)
+	}
+	if err := validateTreeManifest(after); err != nil {
+		return nil, nil, fmt.Errorf("after tree: %w", err)
 	}
 	basePaths := make(map[string]struct{}, len(base.Entries))
 	for _, entry := range base.Entries {
@@ -403,5 +431,5 @@ func FilterIgnoredNew(base, after TreeManifest, changes []TreeChange) (kept []Tr
 		kept = append(kept, change)
 	}
 	slices.Sort(dropped)
-	return kept, dropped
+	return kept, dropped, nil
 }

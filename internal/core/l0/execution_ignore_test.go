@@ -2,14 +2,26 @@ package l0
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
 func testIgnoreEntry(t *testing.T, path, content string) TreeEntry {
 	t.Helper()
-	entry := testFileEntry(t, GitObjectFormatSHA1, path, 0o100644, content)
-	entry.Content = []byte(content)
-	return entry
+	return testGitIgnoreEntry(t, path, []byte(content))
+}
+
+func testIgnoreMatcher(t *testing.T, files map[string]string) *GitIgnoreMatcher {
+	t.Helper()
+	entries := make([]TreeEntry, 0, len(files))
+	for path, content := range files {
+		entries = append(entries, testIgnoreEntry(t, path, content))
+	}
+	matcher, err := NewGitIgnoreMatcher(testManifest(GitObjectFormatSHA1, entries...))
+	if err != nil {
+		t.Fatalf("NewGitIgnoreMatcher: %v", err)
+	}
+	return matcher
 }
 
 func TestGitIgnoreSemantics(t *testing.T) {
@@ -78,14 +90,170 @@ file[0-9].txt
 			t.Errorf("Match(%q, %t) = %t, want %t", tc.path, tc.isDir, got, tc.want)
 		}
 	}
-	if _, err := NewGitIgnoreMatcher(TreeManifest{
-		ObjectFormat: GitObjectFormatSHA1,
-		Entries: []TreeEntry{{
-			Path: ".gitignore", Kind: TreeEntryKindFile, Mode: 0o100644, GitOID: testSHA1OID,
-			Content: []byte{0xff},
-		}},
-	}); err == nil {
+	invalid := testGitIgnoreEntry(t, ".gitignore", []byte{0xff})
+	if _, err := NewGitIgnoreMatcher(testManifest(GitObjectFormatSHA1, invalid)); err == nil {
 		t.Error("NewGitIgnoreMatcher accepted invalid UTF-8 content")
+	}
+}
+
+func TestGitIgnoreIgnoredAncestorSemantics(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name  string
+		files map[string]string
+		path  string
+		isDir bool
+		want  bool
+	}{
+		{
+			"file negation under ignored parent",
+			map[string]string{".gitignore": "build/\n!build/keep.txt\n"},
+			"build/keep.txt", false, true,
+		},
+		{
+			"parent directory stays ignored",
+			map[string]string{".gitignore": "build/\n!build/keep.txt\n"},
+			"build", true, true,
+		},
+		{
+			"nested negation under ignored parent",
+			map[string]string{
+				".gitignore":       "build/\n!build/sub/keep.txt\n",
+				"build/.gitignore": "!keep.txt\n",
+			},
+			"build/sub/keep.txt", false, true,
+		},
+		{
+			"nested gitignore negation under ignored parent",
+			map[string]string{
+				".gitignore":       "build/\n",
+				"build/.gitignore": "!keep.txt\n",
+			},
+			"build/keep.txt", false, true,
+		},
+		{
+			"reinclude after unignoring parent",
+			map[string]string{".gitignore": "build/\n!build/\n!build/keep.txt\n"},
+			"build/keep.txt", false, false,
+		},
+		{
+			"other file after unignoring parent",
+			map[string]string{".gitignore": "build/\n!build/\n!build/keep.txt\n"},
+			"build/other.txt", false, false,
+		},
+		{
+			"trailing double star directory pattern",
+			map[string]string{".gitignore": "a/**/\n"},
+			"a/dir/file", false, true,
+		},
+		{
+			"trailing double star matches directory",
+			map[string]string{".gitignore": "a/**/\n"},
+			"a/dir", true, true,
+		},
+		{
+			"trailing double star ignores only directories",
+			map[string]string{".gitignore": "a/**/\n"},
+			"a/file", false, false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			matcher := testIgnoreMatcher(t, tc.files)
+			if got := matcher.Match(tc.path, tc.isDir); got != tc.want {
+				t.Errorf("Match(%q, %t) = %t, want %t", tc.path, tc.isDir, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestGitIgnoreWildcardBranches(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		pattern string
+		path    string
+		isDir   bool
+		want    bool
+	}{
+		{"question mark matches one character", "file?.txt", "file1.txt", false, true},
+		{"question mark does not match two", "file?.txt", "file12.txt", false, false},
+		{"leading double star root", "**/cache", "cache", false, true},
+		{"leading double star nested", "**/cache", "a/b/cache", false, true},
+		{"leading double star prefix", "**/cache", "a/cache/entry", false, true},
+		{"leading double star miss", "**/cache", "a/cache2", false, false},
+		{"bang negated class match", "file[!0-9].txt", "filea.txt", false, true},
+		{"bang negated class miss", "file[!0-9].txt", "file5.txt", false, false},
+		{"caret negated class match", "file[^0-9].txt", "filea.txt", false, true},
+		{"caret negated class miss", "file[^0-9].txt", "file5.txt", false, false},
+		{"malformed class literal", "literal[abc.txt", "literal[abc.txt", false, true},
+		{"malformed class no wildcard", "literal[abc.txt", "literala.txt", false, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			matcher := testIgnoreMatcher(t, map[string]string{".gitignore": tc.pattern + "\n"})
+			if got := matcher.Match(tc.path, tc.isDir); got != tc.want {
+				t.Errorf("Match(%q, %t) = %t, want %t", tc.path, tc.isDir, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestGitIgnoreBounds(t *testing.T) {
+	t.Parallel()
+	filesMatcher := func(t *testing.T, files map[string]string) (*GitIgnoreMatcher, error) {
+		t.Helper()
+		entries := make([]TreeEntry, 0, len(files))
+		for path, content := range files {
+			entries = append(entries, testIgnoreEntry(t, path, content))
+		}
+		return NewGitIgnoreMatcher(testManifest(GitObjectFormatSHA1, entries...))
+	}
+	accepted := []struct {
+		name  string
+		files map[string]string
+	}{
+		{"4096 comment lines", map[string]string{".gitignore": strings.Repeat("#\n", 4096)}},
+		{"4096 patterns", map[string]string{".gitignore": strings.Repeat("*.tmp\n", 4096)}},
+		{"10000 total patterns", map[string]string{
+			".gitignore":   strings.Repeat("*.tmp\n", 4096),
+			"a/.gitignore": strings.Repeat("*.tmp\n", 4096),
+			"b/.gitignore": strings.Repeat("*.tmp\n", 10000-4096-4096),
+		}},
+	}
+	for _, tc := range accepted {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := filesMatcher(t, tc.files); err != nil {
+				t.Errorf("within-bound ignore input refused: %v", err)
+			}
+		})
+	}
+	refused := []struct {
+		name  string
+		files map[string]string
+	}{
+		{"4097 comment lines", map[string]string{".gitignore": strings.Repeat("#\n", 4097)}},
+		{"4097 patterns", map[string]string{".gitignore": strings.Repeat("*.tmp\n", 4097)}},
+		{"10001 total patterns", map[string]string{
+			".gitignore":   strings.Repeat("*.tmp\n", 4096),
+			"a/.gitignore": strings.Repeat("*.tmp\n", 4096),
+			"b/.gitignore": strings.Repeat("*.tmp\n", 10001-4096-4096),
+		}},
+		{"content over 256 KiB", map[string]string{
+			".gitignore": strings.Repeat("a", (256<<10)+1),
+		}},
+		{"invalid UTF-8", map[string]string{".gitignore": string([]byte{0xff})}},
+	}
+	for _, tc := range refused {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := filesMatcher(t, tc.files); err == nil {
+				t.Error("over-bound ignore input accepted")
+			}
+		})
 	}
 }
 
@@ -117,7 +285,10 @@ func TestFilterIgnoredNewDropsOnlyUntracked(t *testing.T) {
 		{Path: "docs/note.tmp", Op: TreeChangeCreate, Mode: 0o100644},
 		{Path: "src/new.go", Op: TreeChangeCreate, Mode: 0o100644},
 	}
-	kept, dropped := FilterIgnoredNew(base, after, changes)
+	kept, dropped, err := FilterIgnoredNew(base, after, changes)
+	if err != nil {
+		t.Fatalf("FilterIgnoredNew: %v", err)
+	}
 	wantKept := []TreeChange{
 		{Path: "app.log", Op: TreeChangeModify, Mode: 0o100644, OldMode: 0o100644},
 		{Path: "docs/.gitignore", Op: TreeChangeCreate, Mode: 0o100644},
@@ -130,5 +301,50 @@ func TestFilterIgnoredNewDropsOnlyUntracked(t *testing.T) {
 	}
 	if !slices.Equal(dropped, wantDropped) {
 		t.Errorf("dropped = %+v, want %+v", dropped, wantDropped)
+	}
+}
+
+func TestFilterIgnoredNewRefusesInvalidInput(t *testing.T) {
+	t.Parallel()
+	changes := []TreeChange{{Path: "new.log", Op: TreeChangeCreate, Mode: 0o100644}}
+	validAfter := testManifest(
+		GitObjectFormatSHA1,
+		testFileEntry(t, GitObjectFormatSHA1, "new.log", 0o100644, "log\n"),
+	)
+	invalidBase := testManifest(
+		GitObjectFormatSHA1,
+		testGitIgnoreEntry(t, ".gitignore", []byte{0xff}),
+	)
+	base := testManifest(
+		GitObjectFormatSHA1,
+		testGitIgnoreEntry(t, ".gitignore", []byte("*.log\n")),
+	)
+	invalidAfter := TreeManifest{
+		ObjectFormat: GitObjectFormatSHA1,
+		Entries: []TreeEntry{
+			testFileEntry(t, GitObjectFormatSHA1, "b", 0o100644, "b"),
+			testFileEntry(t, GitObjectFormatSHA1, "a", 0o100644, "a"),
+		},
+	}
+	cases := []struct {
+		name  string
+		base  TreeManifest
+		after TreeManifest
+	}{
+		{"invalid UTF-8 gitignore", invalidBase, validAfter},
+		{"invalid after manifest", base, invalidAfter},
+		{"invalid base manifest", TreeManifest{ObjectFormat: "md5"}, validAfter},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			kept, dropped, err := FilterIgnoredNew(tc.base, tc.after, changes)
+			if err == nil {
+				t.Error("FilterIgnoredNew accepted invalid input")
+			}
+			if kept != nil || dropped != nil {
+				t.Errorf("FilterIgnoredNew returned partial results on error: kept=%+v dropped=%+v", kept, dropped)
+			}
+		})
 	}
 }
