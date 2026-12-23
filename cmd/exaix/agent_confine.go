@@ -204,6 +204,7 @@ func (p agentCompletePaths) resolvedExpectedMounts() []string {
 	}
 	return agentExpectedMountsForWork(p.assets, p.work)
 }
+
 func agentConfinementReason(failure agentConfinementFailure, probe bool) string {
 	switch failure {
 	case agentConfinementMounts:
