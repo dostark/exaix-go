@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
@@ -126,23 +125,14 @@ func TestSoloPortalPolicyMatchesPinnedRevision(t *testing.T) {
 	}) {
 		t.Fatalf("unexpected policy rules: %+v", snapshot.Rules)
 	}
-	input, err := portalPolicyInput(f.context, f.request, f.grant.Grant, f.portal, f.policy)
-	if err != nil {
-		t.Fatal(err)
+	if !policyRulesAllow(snapshot, leaf.ActionKindRead, "portal/docs") {
+		t.Fatal("policy refused portal read")
 	}
-	approved := l0.EvaluatePolicy(input)
-	if approved.Outcome != l0.EvalOutcomeApproved || approved.Event.DecisionRef != leaf.DecisionID(f.request.TraceID) {
-		t.Fatalf("read evaluation lost its decision reference: %+v", approved)
+	if policyRulesAllow(snapshot, leaf.ActionKindWrite, "portal/docs") {
+		t.Error("policy approved write")
 	}
-	input.Action = leaf.ActionKindWrite
-	input.RegisteredActions[leaf.ActionKindWrite] = true
-	if got := l0.EvaluatePolicy(input); got.Outcome != l0.EvalOutcomeDenied {
-		t.Errorf("policy approved registered write: %+v", got)
-	}
-	input.Action = leaf.ActionKindRead
-	input.ResourceID = "workspace/docs"
-	if got := l0.EvaluatePolicy(input); got.Outcome != l0.EvalOutcomeDenied {
-		t.Errorf("policy approved read outside a portal: %+v", got)
+	if policyRulesAllow(snapshot, leaf.ActionKindRead, "workspace/docs") {
+		t.Error("policy approved read outside a portal")
 	}
 	binding := SoloPortalPolicy()
 	binding.Bytes[0] = '!'

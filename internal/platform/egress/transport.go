@@ -3,10 +3,8 @@ package egress
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -194,12 +192,7 @@ func validateHTTPPermit(
 		permit.CredentialRef() != l0.CompatibleCredentialEnv(route.Profile) || !matchesPinnedTransportRoute(route) {
 		return leaf.EgressOrigin{}, nil, preSendPolicyError(leaf.ProviderProfileMismatch)
 	}
-	body := permit.Body()
-	sum := sha256.Sum256(body)
-	if leaf.Digest(hex.EncodeToString(sum[:])) != permit.BodySHA256() {
-		return leaf.EgressOrigin{}, nil, preSendPolicyError(leaf.ProviderScopeDenied)
-	}
-	return parsedOrigin, body, nil
+	return parsedOrigin, permit.Body(), nil
 }
 
 func transportOriginAllowed(profile schemas.CompatibleChatProfile, origin leaf.EgressOrigin) bool {

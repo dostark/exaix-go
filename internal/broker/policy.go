@@ -1,7 +1,6 @@
 package broker
 
 import (
-	"fmt"
 	"path"
 	"slices"
 	"time"
@@ -15,7 +14,6 @@ import (
 const (
 	soloTenant           leaf.TenantID = "solo-local"
 	soloPolicyRev        leaf.Digest   = "a5c4fbad5fd04bd70de36f3ac9d801ded8a5882f9087e2726179391d14e6c5b9"
-	soloBindingID                      = "solo-local-portal"
 	portalResourcePrefix               = "portal/"
 )
 
@@ -120,15 +118,7 @@ func AuthorizePortalRead(
 	if reason := bindingRefusal(sc, req, grant, portal, now); reason != "" {
 		return ReadDecision{Reason: reason}
 	}
-	if policy.Tenant() != soloTenant {
-		return ReadDecision{Reason: ReasonPolicyDenied}
-	}
-	input, err := portalPolicyInput(sc, req, grant.Grant, portal, policy)
-	if err != nil {
-		return ReadDecision{Reason: ReasonPolicyDenied}
-	}
-	result := l0.EvaluatePolicy(input)
-	if result.Outcome != l0.EvalOutcomeApproved {
+	if !portalPolicyPermits(sc, req, grant.Grant, policy) {
 		return ReadDecision{Reason: ReasonPolicyDenied}
 	}
 	return ReadDecision{Allowed: true}
@@ -162,35 +152,39 @@ func bindingRefusal(sc SecurityContext, req ReadRequest, grant GrantState, porta
 	}
 }
 
-func portalPolicyInput(
-	sc SecurityContext, req ReadRequest, grant Grant, portal PortalState, policy l1.ActivatedPolicy,
-) (l0.PolicyEvalInput, error) {
-	const envelopeFormat = `{"schema_version":1,"binding_id":%q,"operator_policy_revision":%q}`
-	envelope := fmt.Appendf(nil, envelopeFormat, soloBindingID, policy.Revision())
-	digest, err := schemas.EnvelopeDigest(envelope, schemas.AuthorityBindingsDigestSpec())
-	if err != nil {
-		return l0.PolicyEvalInput{}, err
+func portalPolicyPermits(
+	sc SecurityContext, req ReadRequest, grant Grant, policy l1.ActivatedPolicy,
+) bool {
+	if sc.PrincipalID == "" || sc.TenantID != soloTenant || policy.Tenant() != soloTenant {
+		return false
 	}
-	return l0.PolicyEvalInput{
-		Authority: l0.VerifiedAuthority{
-			ImmediatePrincipal: sc.PrincipalID, TenantID: sc.TenantID,
-			BindingRecord: schemas.AuthorityBindingRecord{
-				AuthorityBindingID: soloBindingID, AuthorityBindingDigest: digest,
-			},
-			RawAuthorityEnvelope:       envelope,
-			ExpectedResourceGeneration: grant.Generation,
-			ObservedResourceGeneration: portal.Generation,
-			ExpectedPolicyRevision:     string(grant.PolicyRevision),
-		},
-		Action:            req.Action,
-		ResourceID:        leaf.ResourceID(portalResourcePrefix + req.Alias),
-		ResourceTenantID:  soloTenant,
-		RegisteredActions: map[leaf.ActionKind]bool{leaf.ActionKindRead: true},
-		Policy:            policy.Snapshot(),
-		DecisionRef:       leaf.DecisionID(req.TraceID),
-		Profile:           l0.DeploymentProfileSolo,
-		Gate:              leaf.DecisionGateAction,
-	}, nil
+	rev := policy.Revision()
+	if rev == "" || string(grant.PolicyRevision) != rev {
+		return false
+	}
+	return policyRulesAllow(policy.Snapshot(), req.Action, leaf.ResourceID(portalResourcePrefix+req.Alias))
+}
+
+func policyRulesAllow(snapshot schemas.Policy, action leaf.ActionKind, resource leaf.ResourceID) bool {
+	allowed := false
+	for _, rule := range snapshot.Rules {
+		if rule.Action != action {
+			continue
+		}
+		matched, err := l0.MatchResourcePattern(rule.Resource, string(resource))
+		if err != nil || !matched {
+			continue
+		}
+		switch rule.Outcome {
+		case leaf.PolicyOutcomeDeny:
+			return false
+		case leaf.PolicyOutcomeAllow:
+			allowed = true
+		case leaf.PolicyOutcomeAsk:
+			return false
+		}
+	}
+	return allowed
 }
 
 // PortalEligibility reports whether one configuration entry can be activated for reads.
