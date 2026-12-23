@@ -63,7 +63,7 @@ func NewPlanner(logger *slog.Logger, store Store) *Planner {
 
 - A setting belongs in configuration that the caller passes in. Do not add an environment
   variable for a setting.
-- Read the environment only at the edge: `cmd/`, `runtime/` and `tools/`. Layer 0 imports no
+- Read the environment only at the edge: `cmd/` and `tools/`. Layer 0 imports no
   `os`, and `tools/layercheck` enforces that.
 - A variable that the runtime reads uses the `EXA_` prefix, such as `EXA_LLM_PROVIDER`. A
   test-only variable starts with `EXA_TEST_`. A variable of a Go tool starts with

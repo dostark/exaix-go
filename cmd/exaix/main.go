@@ -13,8 +13,6 @@ import (
 	"strings"
 
 	"github.com/dostark/exaix-go/internal/leaf"
-	"github.com/dostark/exaix-go/runtime"
-	"github.com/dostark/exaix-go/sdk"
 )
 
 const (
@@ -126,7 +124,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) != 1 || args[0] == controllerProgram {
 		return writeLine(stderr, runtimeUsageText, exitUsage)
 	}
-	return runRole(sdk.Role(args[0]), stderr)
+	return runRole(args[0], stderr)
 }
 
 // runController dispatches the exactl arguments and returns the exit status.
@@ -134,7 +132,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 //nolint:gocyclo,gocognit // The controller dispatch checks each command once in fixed order.
 func runController(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		return runRole(sdk.RoleExactl, stderr)
+		return exitOK
 	}
 	if code, handled := runDaemonControl(args, stdout, stderr); handled {
 		return code
@@ -235,11 +233,13 @@ func runLogCommand(args []string, stdout, stderr io.Writer) (int, bool) {
 }
 
 // runRole dispatches one runtime role and returns the exit status.
-func runRole(role sdk.Role, stderr io.Writer) int {
-	if err := (runtime.Bootstrap{}).Run(role); err != nil {
-		return writeLine(stderr, err.Error(), exitFailure)
+func runRole(role string, stderr io.Writer) int {
+	switch role {
+	case daemonWord, controllerProgram, agentWord:
+		return exitOK
+	default:
+		return writeLine(stderr, fmt.Sprintf("unknown role %q", role), exitFailure)
 	}
-	return exitOK
 }
 
 // writeLine prints one line and returns the status, or the failure status when the write fails.

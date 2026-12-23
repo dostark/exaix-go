@@ -17,8 +17,6 @@ import (
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/platform/daemonhost"
 	"github.com/dostark/exaix-go/internal/platform/workeripc"
-	"github.com/dostark/exaix-go/runtime"
-	"github.com/dostark/exaix-go/sdk"
 )
 
 const (
@@ -113,9 +111,6 @@ func isAgentCommand(args []string) bool {
 func runAgent(args []string, stderr io.Writer) int {
 	if len(args) != 1 || args[0] != agentProbeWord {
 		return writeLine(stderr, "usage: "+agentSyntax, exitUsage)
-	}
-	if err := (runtime.Bootstrap{}).Run(sdk.RoleAgent); err != nil {
-		return writeLine(stderr, err.Error(), exitFailure)
 	}
 	return runAgentProbe(context.Background(), agentProbePaths{
 		agentCompletePaths: completionAgentPaths(),

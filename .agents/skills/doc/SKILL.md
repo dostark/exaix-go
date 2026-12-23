@@ -154,11 +154,9 @@ Do not restate a fact in all three places. Name the owner and link to it.
 
 - **Go API.** Put caller obligations on the declaration. For a usage example with a
   visible result, write an external-package Go example with expected output and run it.
-  See [ExampleBootstrap_Run](../../../runtime/example_test.go).
 - **Command or input format.** Test a default by invoking the command with the option
   omitted. Test a format constraint by passing accepted and rejected fixtures to its
-  decoder. After an inventory flag change, run `make docs-update`, inspect the table,
-  and run `make docs-check`. Run `go run ./tools/agentsdoc` after renaming a heading.
+  decoder. Run `go run ./tools/agentsdoc` after renaming a heading.
 - **Factory or security behavior.** Exercise the rule for a policy decision. For a claim
   about stopping and resuming work, exercise the controller and inspect the operator's
   view. Use synthetic data to check both permitted and denied views.

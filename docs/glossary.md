@@ -23,9 +23,7 @@ not restate it.
 | Platform seam | The `internal/platform` package. It is an internal seam that an edition module must not import. | [internal/platform/platform.go](../internal/platform/platform.go) |
 | Layer checker | `tools/layercheck`. It enforces the cgo boundary and the Layer 0 I/O ban. | [layout.md](layout.md#layer-checker) |
 | Native addon | The `cmd/exaix_native` tree. It is the only tree that may contain `import "C"`. It shares the host privileges and carries plain data only. | [layout.md](layout.md) |
-| SDK | The public `sdk/` package. It holds the contracts that other modules import. | [README.md](../README.md#layout) |
-| Runtime | The public `runtime/` package. It holds bootstrap and capability composition. | [README.md](../README.md#layout) |
-| Role | The entry-point identity that the bootstrap dispatches, for example `sdk.RoleExactl`. Do not confuse it with an Agent Role. | [README.md](../README.md#layout) |
+| Role | The entry-point identity that `cmd/exaix` dispatches (`daemon`, `exactl`, `agent`). Do not confuse it with an Agent Role. | [README.md](../README.md#layout) |
 | Edition | A product variant that composition builds from selected modules. | [factory-model.md](factory-model.md#factory-concepts) |
 | Gate | A check that must pass before a change lands. `make check` runs all gates. | [tooling.md](tooling.md#targets) |
 

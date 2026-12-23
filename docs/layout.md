@@ -31,8 +31,8 @@ organization, the module with its import graph, and not a workspace of separate 
   says what a package may import, and `depguard` and `tools/layercheck` enforce it. A split by
   product or component would give no such rule to enforce.
 - **`internal/` is the boundary.** Code outside the module cannot import an `internal/`
-  package, so the directory does what a package boundary does elsewhere. Only `sdk/` and
-  `runtime/` are public, because editions import them.
+  package, so the directory enforces the module boundary directly. Public extension packages
+  will be added only when an external edition consumes them.
 - **Commands live in `cmd/`.** An application is a `main` package under `cmd/`, for example
   `cmd/exaix` and `cmd/exaix_native`.
 - **Few packages, placed with their consumers.** A service lives in the package that it

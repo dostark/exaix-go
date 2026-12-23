@@ -7,10 +7,9 @@ defines how these parts fit together. The [glossary](docs/glossary.md) fixes the
 
 ## Status
 
-The module provides the public `sdk/` and `runtime/` packages, the `exaix` and `exactl` programs,
-the `internal/platform` seam, the separate `editionstub/` module and the engineering gates:
-the pinned linter, the layer checker, the vulnerability scanner and the commit-message
-validator.
+The module provides the `exaix` and `exactl` programs, the `internal/platform` seam,
+and the engineering gates: the pinned linter, the layer checker, the vulnerability scanner,
+and the commit-message validator.
 
 ## Commands
 
@@ -37,7 +36,7 @@ modified at build time. Both options write to standard output and exit with stat
 - `exactl config check-file <path>` checks one configuration file.
 - `exactl config get <key>` prints the effective value of any registered setting. Pattern keys such as `paths.*` and `models.*.model` resolve one concrete dotted segment.
 - `exactl config set <key> <value>` and `exactl config unset <key>` write one override to `<root>/.exa/config.db` and ask a running daemon to reload. They store swap class `hot` and parse the value as JSON, JavaScript Number, boolean or text; a JSON string list stores as JSON array text. A stored override takes precedence over the startup file.
-- `exactl config history guardrail.screen_timeout_ms`, `exactl config rollback <key> <id>` and `exactl config compact [--recover]` inspect history, append a rollback row and compact or recover the override table. Rollback keeps the target row's swap class; `set`, `unset` and `rollback` append a `_checksum` row, and daemon startup or reload seeds a missing checksum baseline. Startup and reload skip unset override rows.
+- `exactl config history guardrail.screen_timeout_ms`, `exactl config rollback <key> <id>` and `exactl config compact [--recover]` inspect history, append a rollback row and compact or recover the override table. Rollback keeps the target row's swap class; startup and reload skip unset override rows.
 - `exactl config lock add|remove|list` and `exactl config block add|remove|list` lock keys and block patterns against config writes.
 - `exactl memory search <query>` ranks Memory entries from the derived FTS5 index and `exactl memory rebuild-index` rebuilds it from the canonical Memory files. `exactl memory project|execution|global` shows the canonical views and `exactl memory delete <id>` writes a durable tombstone. See [memory](docs/memory.md) for ranking fields, provenance, deletion, rebuild rules and the `search_memory` planning tool.
 - `exactl cost report` prints the LLM cost table from journal `llm.usage` and `provider.call.settled` rows with trace, portal, model and grouping filters. See [configuration](docs/config.md#cost-report) for fields, unknown rules and grouping.
@@ -53,15 +52,9 @@ modified at build time. Both options write to standard output and exit with stat
 - `exactl attempt run --image <ref@sha256:...> --task complete --prompt-file <path>` gets one model completion through the daemon. The worker never holds the provider key. The [provider egress guide](docs/provider-egress.md) shows the setup, limits and refusal reasons. With `EXA_LLM_PROVIDER=mock`, the daemon answers from the built-in mock provider, with no key and no network. The [mock provider guide](docs/mock-provider.md) shows the strategies, recorded fixtures and call sites.
 - `exactl plan show <run-id> [--config <path>] [-o <format>]` prints the stored plan digest, the run state and the approval of one run through the running daemon. [Request planning](docs/request-planning.md#show-and-approve-a-plan) lists the fields and refusals.
 - `exactl plan approve <run-id> --plan-digest <digest> [--request-id <id>] [--config <path>] [-o <format>]` records the approval of that exact plan and publishes the approved view. It does not start execution. [Tooling](docs/tooling.md#plan-commands) lists the syntax and exit statuses.
-- `exaix agent probe` and `exaix agent complete` run inside the attempt container.
+- `exaix agent probe` runs inside the attempt container.
 
 The [runtime architecture](docs/architecture.md) shows the processes, the channels between them and the trust boundary of each channel.
-
-## Go API
-
-From the module root, read the role dispatch contract with `go doc ./runtime Bootstrap.Run`.
-The [caller example](runtime/example_test.go) shows how to check for an accepted role and
-handle an unknown one. Run it with `go test -v -run '^ExampleBootstrap_Run$' ./runtime`.
 
 ## Environment setup
 
@@ -88,8 +81,7 @@ Every gate needs the pinned Go toolchain. The steps below are verified on Linux 
 
 1. Check the install in a new shell: `go version` must print `go1.27.5 linux/amd64`.
 1. Run `make check`. The first run downloads the modules, the pinned `golangci-lint` and the
-   `govulncheck` database, so it needs network access. A clean run ends with
-   `edition stub ok`.
+   `govulncheck` database, so it needs network access.
 1. Run `make hooks` once. It installs the pre-commit and commit-msg hooks.
 
 `make check` stops with `Unstaged tracked changes are present` when the worktree has
@@ -98,16 +90,13 @@ unstaged edits. Stage or revert them first.
 ## Layout
 
 - `cmd/` — edition entry points, including the reserved `cmd/exaix_native` addon.
-- `sdk/` — public contracts.
-- `runtime/` — bootstrap and capability composition.
 - `internal/leaf` — leaf layer with no internal imports.
 - `internal/schemas` — schema layer that imports only leaf.
 - `internal/core/l0` — Layer 0 with no Layer 1 or platform I/O imports.
 - `internal/core/l1` — Layer 1 boundary.
 - `internal/platform` — the platform seam.
-- `tools/` — the linter bootstrap, the layer checker, the compatibility replay, the
-  inventory checker, the package comment checker, the parser case replay, the commit-message
-  validator and the [scenario runner](docs/scenario-runner.md).
+- `tools/` — the linter bootstrap, the layer checker, the documentation checker, the
+  commit-message validator, the gate runner, and the [scenario runner](docs/scenario-runner.md).
 - `docs/` — [runtime architecture](docs/architecture.md), [layout](docs/layout.md), [tooling](docs/tooling.md), [daemon](docs/daemon.md), [configuration](docs/config.md),
   [attempt isolation](docs/attempt-isolation.md), [provider egress](docs/provider-egress.md), [mock provider](docs/mock-provider.md), [scenario runner](docs/scenario-runner.md), [style](docs/style.md), [dependencies](docs/dependencies.md), the
   [Factory model](docs/factory-model.md) and the [glossary](docs/glossary.md).
