@@ -304,8 +304,11 @@ Reachability Ledger closure, end-to-end cutover behavior, security boundaries sp
 multiple steps, and carried `🔵` triage rather than re-auditing step-reviewed local style.
 
 1. Launch a fresh **Go code reviewer** subagent. Tell it to read and follow
-   [go-review-code](../go-review-code/SKILL.md) on the full phase diff from the base commit.
-   Give it the `🔵` findings from the step reviews.
+   [go-review-code](../go-review-code/SKILL.md) on the full phase diff from the base commit,
+   including the [attack-overengineering](../attack-overengineering/SKILL.md) Mode 2 pass over
+   `git diff <base>..HEAD` (checking for mid-phase WIP scaffolding, single-implementation
+   interfaces, unused config-bag fields, and what can be deleted or inlined without touching
+   the Never-Cut List). Give it the `🔵` findings from the step reviews.
    It is read-only: it must not edit source or plan files. It returns its verdict, findings
    with severity/file/symbol/line/evidence, and gate evidence.
 2. Launch a fresh **phase code reviewer** subagent. Tell it to read and follow
@@ -376,8 +379,10 @@ multiple steps, and carried `🔵` triage rather than re-auditing step-reviewed 
    checker. Run `agentsdoc` when Go documentation changed. Fix failures in the plan before
    committing, or stop and report a blocker.
 5. Commit planning-tree changes and the parent pointer per [commit](../commit/SKILL.md) and
-   the submodule workflow. Do not push or merge. Return the closing commits, validator
-   results, final plan version/status, registry version, and any remaining owner actions.
+   the submodule workflow. Do not push or merge. Run `make audit-bloat` (read-only) in
+   `exaix-go` to include the 4-metric health snapshot in the closing report. Return the
+   closing commits, validator results, bloat snapshot, final plan version/status, registry
+   version, and any remaining owner actions.
 
 ## Stage 5 — Optional self-improvement retrospective
 

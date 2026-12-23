@@ -948,6 +948,10 @@ pass on it. An unqualified profile refuses publication before I/O.
 
 Retired on 2026-12-23 alongside `tools/inventory` and `port/inventory/`. Layer 1 behavior is proven directly by Go tests under `internal/core/l1/`.
 
+## Periodic bloat audit (`make audit-bloat`)
+
+`make audit-bloat` is a manual-only, read-only health check (never wired into `make check` or git hooks). It reports Go production vs. test LOC, exported interface counts (`l1`, `daemon`, total), the largest `Config`/`Startup` structs by field count, and unreachable-function counts via `deadcode` when installed. Run it at phase closing or every 3–5 merged phases alongside `#attack-overengineering`.
+
 ## Formal-layer gate
 
 Retired on 2026-12-23 (the Dafny `internal/verified/` tree, `tools/formalgate`, and the verify workflow were removed). The seven Layer 0 rule sets (`reachability`, `decision`, `lifecycle`, `policy`, `dispatch`, `tooloffer`, `confinement`) are implemented directly in pure Go under `internal/core/l0/` with table and fuzz tests (`internal/core/l0/invariants_fuzz_test.go`).

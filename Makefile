@@ -17,7 +17,7 @@ STEP_BASE ?=
 CHECK_KEY = { git write-tree && $(GO) version && git ls-files -o --exclude-standard && \
   git ls-files -o --exclude-standard | git hash-object --stdin-paths; } | git hash-object --stdin
 
-.PHONY: check check-step check-cached ci build-all check-index fmt agentsdoc layercheck vet tidy lint lint-version vuln test build hooks scenarios
+.PHONY: check check-step check-cached ci build-all check-index fmt agentsdoc layercheck vet tidy lint lint-version vuln test build hooks scenarios audit-bloat
 
 # STEP_STATIC_TARGETS are the static gates shared by check-step and check.
 STEP_STATIC_TARGETS := check-index fmt agentsdoc layercheck vet tidy lint
@@ -132,3 +132,25 @@ hooks:
 	chmod +x "$(HOOKS)/pre-commit"; \
 	printf '#!/bin/sh\nset -eu\nroot="$$(git rev-parse --show-toplevel)"\ncd "$$root"\ncount="$$(git diff --cached --name-only | wc -l | tr -d " ")"\nexec %s run ./tools/commitmsg -files "$$count" "$$1"\n' "$(GO)" > "$(HOOKS)/commit-msg"; \
 	chmod +x "$(HOOKS)/commit-msg"
+
+# audit-bloat prints lightweight overengineering health signals (manual-only; never in check or hooks).
+audit-bloat:
+	@set -eu; \
+	prod_loc="$$(find cmd internal tools -name '*.go' -not -name '*_test.go' -print0 | xargs -0 cat | wc -l)"; \
+	test_loc="$$(find cmd internal tools -name '*_test.go' -print0 | xargs -0 cat | wc -l)"; \
+	l1_ifaces="$$(grep -rn '^type [A-Z][A-Za-z0-9_]* interface' internal/core/l1 --include='*.go' --exclude='*_test.go' | wc -l)"; \
+	daemon_ifaces="$$(grep -rn '^type [A-Z][A-Za-z0-9_]* interface' internal/daemon --include='*.go' --exclude='*_test.go' | wc -l)"; \
+	all_ifaces="$$(grep -rn '^type [A-Z][A-Za-z0-9_]* interface' cmd internal --include='*.go' --exclude='*_test.go' | wc -l)"; \
+	printf 'Go LOC: prod=%s test=%s\n' "$$prod_loc" "$$test_loc"; \
+	printf 'Exported interfaces: total=%s (l1=%s daemon=%s)\n' "$$all_ifaces" "$$l1_ifaces" "$$daemon_ifaces"; \
+	printf 'Largest Config/Startup structs (field count):\n'; \
+	awk '/^type ([A-Z][A-Za-z0-9_]*(Config|Startup)|Startup) struct \{$$/{name=$$2; file=FILENAME; n=0; in_s=1; next} \
+	  in_s && /^\}$$/{printf "  %3d  %s (%s)\n", n, name, file; in_s=0; next} \
+	  in_s && /^[[:space:]]+[A-Za-z_]/ && !/^[[:space:]]*\/\//{n++}' \
+	  $$(find cmd internal -name '*.go' -not -name '*_test.go' | sort) | sort -rn | head -n 8; \
+	if command -v deadcode >/dev/null 2>&1; then \
+	  dead_n="$$(GOWORK=off deadcode ./cmd/... 2>/dev/null | wc -l)"; \
+	  printf 'Unreachable functions (deadcode ./cmd/...): %s\n' "$$dead_n"; \
+	else \
+	  printf 'Unreachable functions: install deadcode or run `GOWORK=off go run golang.org/x/tools/cmd/deadcode@latest ./cmd/...`\n'; \
+	fi

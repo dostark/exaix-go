@@ -25,11 +25,13 @@ Key points
 - Every new code path needs a named test. A green package test is not proof of a runtime
   caller.
 - Run a Minimalist Diff Critic pass per [attack-overengineering](../attack-overengineering/SKILL.md):
-  inspect `git diff --stat` for out-of-scope touched files and disproportionate LOC; flag
-  overengineering (`🟡 Major` / `🔵 Minor`: single-implementation interfaces, pass-through
-  adapter bloat, dead exports, re-implemented stdlib/git behavior, custom RPC/DDL framing,
-  brittle prose-grep tests) with an actionable refusal naming the exact cheaper rung on the
-  7-Rung Decision Ladder. Never recommend cutting any Never-Cut List guard.
+  inspect `git diff --stat` for out-of-scope touched files and disproportionate LOC; ask
+  explicitly *"What in this diff can be deleted or inlined without touching the Never-Cut
+  List?"*; flag overengineering (`🟡 Major` / `🔵 Minor`: single-implementation interfaces,
+  pass-through adapter bloat, dead exports, re-implemented stdlib/git behavior, custom
+  RPC/DDL framing, brittle prose-grep tests) with an actionable refusal naming the exact
+  cheaper rung on the 7-Rung Decision Ladder. Never recommend cutting any Never-Cut List
+  guard.
 - Run a Destructive-Change ("Delete") check: flag unrequested SQL `DELETE`/`DROP`,
   `os.RemoveAll`, or file deletions outside declared scope as `🔴 Critical` or `🔒 Security`.
 - Every exported identifier has a doc comment. Every new package sits in its reserved tree
@@ -102,8 +104,7 @@ and actionable, never vague.
    description or the commit message.
 3. Identify the reserved tree and the affected packages. The reserved trees are
    `internal/leaf`, `internal/schemas`, `internal/core/l0`, `internal/core/l1` and
-   `cmd/exaix_native`. Supporting trees are `internal/platform`, `sdk/`, `runtime/` and
-   `tools/`.
+   `cmd/exaix_native`. Supporting trees are `internal/platform` and `tools/`.
 4. Identify the reference evidence: the frozen conformance suite, the parser decision case,
    the inventory entry or the spec test.
 
