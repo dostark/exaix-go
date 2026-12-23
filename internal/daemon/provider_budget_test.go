@@ -61,7 +61,7 @@ func (j *providerTestJournal) DailyUsage(_ context.Context, day string, _, _ tim
 		}
 		switch rec.ActionType {
 		case daemon.EventEgressAllowed:
-			if _, seen := destinations[row.CallID]; !seen && row.Ordinal == 1 &&
+			if _, seen := destinations[row.CallID]; !seen &&
 				row.Billing == l0.PaidBilling && row.BudgetDay == day && row.CallID != "" {
 				reserved = append(reserved, row.CallID)
 				destinations[row.CallID] = row.DestinationID

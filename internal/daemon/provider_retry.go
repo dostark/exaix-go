@@ -335,7 +335,7 @@ func (b *providerBroker) commitLaterPermit(
 	permit broker.EgressPermit,
 	run providerDispatch,
 ) error {
-	permitInput, err := b.buildPermitInput(call, permit, run)
+	permitInput, err := b.buildPermitInput(call, permit, run, false)
 	if err != nil {
 		return b.failLaterPermitAudit(ctx, call, permit, run)
 	}

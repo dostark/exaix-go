@@ -17,13 +17,15 @@ const (
 	// The permit range is wider than the day, so a permit stamped after midnight counts on its reservation day.
 	usageStampSlack = 24 * time.Hour
 	// The query reads each paid reservation of a budget day and its settlement rows.
+	// A reservation is the first paid permit of its call ID, at any global permit ordinal.
 	// The timestamp ranges use idx_activity_time.
 	dailyUsageQuery = `WITH reserved AS (
-	SELECT DISTINCT json_extract(payload, '$.call_id') AS call_id,
-		json_extract(payload, '$.destination_id') AS destination_id FROM activity
+	SELECT json_extract(payload, '$.call_id') AS call_id,
+		min(json_extract(payload, '$.destination_id')) AS destination_id FROM activity
 	WHERE timestamp >= ? AND timestamp < ? AND action_type = ?
-		AND json_extract(payload, '$.ordinal') = 1 AND json_extract(payload, '$.billing') = ?
+		AND json_extract(payload, '$.billing') = ?
 		AND json_extract(payload, '$.budget_day') = ? AND json_type(payload, '$.call_id') = 'text'
+	GROUP BY call_id
 ), settled AS (
 	SELECT json_extract(payload, '$.call_id') AS call_id, json_extract(payload, '$.outcome') AS outcome,
 		json_extract(payload, '$.cost_nusd') AS cost FROM activity
@@ -42,7 +44,8 @@ type usageSettlement struct {
 }
 
 // DailyUsage reads the paid ledger of one budget day. The from and to instants bound the local day in UTC.
-// A reservation is an ordinal-1 paid permit of that budget day. A reservation without a settlement is unresolved.
+// A reservation is the first paid permit of each call ID at any global permit ordinal.
+// A reservation without a settlement is unresolved.
 // A charged settlement without a valid cost, a duplicate settlement and an unknown outcome count as unknown calls.
 func (s *Store) DailyUsage(ctx context.Context, day string, from, to time.Time) (l0.DailyUsage, error) {
 	rows, err := s.db.QueryContext(ctx, dailyUsageQuery,

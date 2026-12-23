@@ -40,12 +40,13 @@ type fallbackAttemptedPayload struct {
 }
 
 type fallbackSkippedPayload struct {
-	AttemptID string              `json:"attempt_id"`
-	TraceID   string              `json:"trace_id"`
-	From      string              `json:"from"`
-	To        string              `json:"to"`
-	Reason    leaf.ProviderReason `json:"reason"`
-	HopIndex  int                 `json:"hop_index"`
+	AttemptID   string                `json:"attempt_id"`
+	TraceID     string                `json:"trace_id"`
+	From        string                `json:"from"`
+	To          string                `json:"to"`
+	Reason      leaf.ProviderReason   `json:"reason"`
+	HopIndex    int                   `json:"hop_index"`
+	Restriction leaf.RouteRestriction `json:"restriction,omitempty"`
 }
 
 // RouteAdmission carries one admitted fallback hop and its bound permit and reservation.
@@ -406,6 +407,7 @@ func (b *providerBroker) recordFallbackSkipped(
 	payload := fallbackSkippedPayload{
 		AttemptID: req.AttemptID, TraceID: req.TraceID,
 		From: from.Key(), To: to.Key(), Reason: reason, HopIndex: hopIndex,
+		Restriction: req.Restriction,
 	}
 	if err := b.appendFallbackRow(ctx, req, to, EventProviderFallbackSkipped, payload); err != nil {
 		return err
@@ -471,7 +473,7 @@ func (b *providerBroker) logFallback(
 func (b *providerBroker) commitFallbackPermit(
 	ctx context.Context, call AdmittedCompletion, permit broker.EgressPermit, run providerDispatch,
 ) error {
-	permitInput, err := b.buildPermitInput(call, permit, run)
+	permitInput, err := b.buildPermitInput(call, permit, run, true)
 	if err != nil {
 		return b.auditUnavailable(call, EventEgressAllowed)
 	}

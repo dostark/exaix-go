@@ -120,14 +120,18 @@ func (b *providerBroker) withSettlement(
 	return append(inputs, input), nil
 }
 
-// reservationFields adds the paid reservation to a permit payload. Ordinal 1 carries the reservation.
-// A later ordinal carries only the call ID.
-func reservationFields(payload *egressAuditPayload, reservation *providerReservation, profile string) {
+// reservationFields adds the paid reservation to the first permit of its reservation.
+// The first permit is independent of the global permit ordinal. A later permit of the same
+// reservation carries only the call ID.
+func reservationFields(
+	payload *egressAuditPayload, reservation *providerReservation, profile string,
+	firstReservationPermit bool,
+) {
 	if reservation == nil || reservation.id == "" {
 		return
 	}
 	payload.CallID = reservation.id
-	if payload.Ordinal != initialPermitOrdinal {
+	if !firstReservationPermit {
 		return
 	}
 	estimate := reservation.estimate.EstimatedNUSD

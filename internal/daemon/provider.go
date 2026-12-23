@@ -370,7 +370,7 @@ func (b *providerBroker) CompleteRound(
 		return l0.ProviderRoundResponse{}, providerReasonErr(leaf.ProviderScopeDenied)
 	}
 	if call.Restriction == leaf.RouteRestrictionNone {
-		call.Restriction = leaf.RouteRestrictionPlanningToolRound
+		call.Restriction = toolRoundRouteRestriction(call.Restriction)
 	}
 	completion := roundCompletion(call)
 	plan, allowed := b.authorizeRoundOrdinal(call, initialPermitOrdinal)
@@ -605,7 +605,7 @@ func (b *providerBroker) commitInitialRoundPermit(
 	ctx context.Context, call AdmittedRound, completion AdmittedCompletion,
 	permit broker.EgressPermit, run providerDispatch,
 ) error {
-	permitInput, err := b.buildPermitInput(completion, permit, run)
+	permitInput, err := b.buildPermitInput(completion, permit, run, true)
 	if err != nil {
 		return b.auditUnavailable(completion, EventEgressAllowed)
 	}
@@ -1051,7 +1051,7 @@ func (b *providerBroker) commitInitialPermit(
 	ctx context.Context, call AdmittedCompletion, permit broker.EgressPermit, run providerDispatch,
 ) error {
 	route := run.route
-	permitInput, err := b.buildPermitInput(call, permit, run)
+	permitInput, err := b.buildPermitInput(call, permit, run, true)
 	if err != nil {
 		return b.auditUnavailable(call, EventEgressAllowed)
 	}
@@ -1069,6 +1069,7 @@ func (b *providerBroker) commitInitialPermit(
 
 func (b *providerBroker) buildPermitInput(
 	call AdmittedCompletion, permit broker.EgressPermit, run providerDispatch,
+	firstReservationPermit bool,
 ) (l1.JournalInput, error) {
 	size := permit.BodyLen()
 	route := run.route
@@ -1087,7 +1088,7 @@ func (b *providerBroker) buildPermitInput(
 		Ordinal:          permit.Ordinal(),
 		Outcome:          egressOutcomeAllowed,
 	}
-	reservationFields(&payload, run.reservation, string(route.Profile))
+	reservationFields(&payload, run.reservation, string(route.Profile), firstReservationPermit)
 	return b.newJournalInput(call.TraceID, call.AttemptID, EventEgressAllowed, payload)
 }
 

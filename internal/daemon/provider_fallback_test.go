@@ -201,13 +201,14 @@ func fallbackCall(attemptNumber int) daemon.AdmittedCompletion {
 }
 
 type fallbackRow struct {
-	AttemptID string              `json:"attempt_id"`
-	TraceID   string              `json:"trace_id"`
-	From      string              `json:"from"`
-	To        string              `json:"to"`
-	Reason    leaf.ProviderReason `json:"reason"`
-	HopIndex  int                 `json:"hop_index"`
-	Ordinal   int                 `json:"ordinal"`
+	AttemptID   string                `json:"attempt_id"`
+	TraceID     string                `json:"trace_id"`
+	From        string                `json:"from"`
+	To          string                `json:"to"`
+	Reason      leaf.ProviderReason   `json:"reason"`
+	HopIndex    int                   `json:"hop_index"`
+	Ordinal     int                   `json:"ordinal"`
+	Restriction leaf.RouteRestriction `json:"restriction"`
 }
 
 func readFallbackRows(t *testing.T, journal *providerTestJournal, event string) []fallbackRow {
@@ -545,7 +546,91 @@ max_classification = "restricted"
 	})
 }
 
-//nolint:gocognit // The tool round test checks CompleteRound and the empty-final completion together.
+func mixedSkipConfigRaw() string {
+	return `[system]
+root = "."
+allow_net = ["api.deepseek.com", "api.openai.com"]
+
+[agents]
+default_model = "balanced"
+
+[models.primary]
+provider = "openai-chat"
+max_tokens = 50000
+
+[models.primary.compatible]
+profile = "deepseek"
+
+[models.secondary]
+provider = "openai-chat"
+model = "gpt-6-luna"
+max_tokens = 50000
+
+[models.secondary.compatible]
+profile = "openai"
+
+[provider_strategy]
+fallback_enabled = true
+
+[provider_strategy.fallback_chains]
+balanced = ["primary", "openai", "secondary"]
+
+[ai_retry]
+max_attempts = 3
+[ai_retry.providers.openai-chat]
+max_attempts = 1
+backoff_base_ms = 100
+
+[rate_limiting]
+max_cost_per_day = 1000
+
+[[security.egress.destinations]]
+id = "deepseek"
+origin = "https://api.deepseek.com"
+purposes = ["generation"]
+max_classification = "restricted"
+
+[[security.egress.destinations]]
+id = "openai"
+origin = "https://api.openai.com"
+purposes = ["generation"]
+max_classification = "internal"
+`
+}
+
+func TestFallbackReturnsFirstSkipReasonForAllSkippedCandidates(t *testing.T) {
+	t.Parallel()
+	cfg := decodeFallbackConfig(t, mixedSkipConfigRaw())
+	sender := &fakeProviderSender{onSend: func(
+		_ context.Context, _ broker.EgressPermit,
+	) (daemon.ProviderHTTPResult, error) {
+		return daemon.ProviderHTTPResult{}, preSendDialError()
+	}}
+	h := newFallbackHarness(t, cfg, sender)
+	call := fallbackCall(1)
+	call.Classification = leaf.DataClassificationRestricted
+	_, err := h.broker.Complete(t.Context(), call)
+	assertProviderReason(t, err, leaf.ProviderFallbackUnsupported)
+	if sender.count() != 1 || !slices.Equal(allowedOrdinals(t, h.journal), []int{1}) {
+		t.Fatalf("all-skipped chain sends=%d ordinals=%v",
+			sender.count(), allowedOrdinals(t, h.journal))
+	}
+	if len(readFallbackRows(t, h.journal, daemon.EventProviderFallbackAttempted)) != 0 {
+		t.Fatal("all-skipped chain wrote an attempted row")
+	}
+	skipped := readFallbackRows(t, h.journal, daemon.EventProviderFallbackSkipped)
+	if len(skipped) != 2 ||
+		skipped[0].Reason != leaf.ProviderFallbackUnsupported || skipped[0].HopIndex != 1 ||
+		skipped[1].Reason != leaf.ProviderFallbackPolicyDowngrade || skipped[1].HopIndex != 2 ||
+		skipped[0].From != "openai-chat-deepseek-flash" ||
+		skipped[1].From != "openai-chat-deepseek-flash" ||
+		skipped[0].To != "openai-openai-model" ||
+		skipped[1].To != "openai-chat-gpt-6-luna" {
+		t.Fatalf("all-skipped rows = %+v", skipped)
+	}
+}
+
+//nolint:gocognit,gocyclo // The tool round test checks CompleteRound and the empty-final completion together.
 func TestToolRoundsNeverFallBack(t *testing.T) {
 	t.Parallel()
 	cfg := defaultDeepSeekOpenRouterConfig(t)
@@ -565,7 +650,8 @@ func TestToolRoundsNeverFallBack(t *testing.T) {
 		t.Fatalf("tool round fallback sends=%d ordinals=%v", sender.count(), allowedOrdinals(t, h.journal))
 	}
 	skipped := readFallbackRows(t, h.journal, daemon.EventProviderFallbackSkipped)
-	if len(skipped) != 1 || skipped[0].Reason != leaf.ProviderContentRestrictedToRoute {
+	if len(skipped) != 1 || skipped[0].Reason != leaf.ProviderContentRestrictedToRoute ||
+		skipped[0].Restriction != leaf.RouteRestrictionPlanningToolRound {
 		t.Fatalf("tool round skipped rows = %+v", skipped)
 	}
 
@@ -621,7 +707,8 @@ func TestToolRoundsNeverFallBack(t *testing.T) {
 			t.Fatalf("empty-final fallback sent %d requests", providerSender.count())
 		}
 		rows := readFallbackRows(t, journal, daemon.EventProviderFallbackSkipped)
-		if len(rows) != 1 || rows[0].Reason != leaf.ProviderContentRestrictedToRoute {
+		if len(rows) != 1 || rows[0].Reason != leaf.ProviderContentRestrictedToRoute ||
+			rows[0].Restriction != leaf.RouteRestrictionPlanningToolRound {
 			t.Fatalf("empty-final skipped rows = %+v", rows)
 		}
 	})
@@ -646,8 +733,32 @@ func TestCompleteRoundForcesPlanningToolRoundRestriction(t *testing.T) {
 		t.Fatalf("forced restriction sends=%d ordinals=%v", sender.count(), allowedOrdinals(t, h.journal))
 	}
 	skipped := readFallbackRows(t, h.journal, daemon.EventProviderFallbackSkipped)
-	if len(skipped) != 1 || skipped[0].Reason != leaf.ProviderContentRestrictedToRoute {
+	if len(skipped) != 1 || skipped[0].Reason != leaf.ProviderContentRestrictedToRoute ||
+		skipped[0].Restriction != leaf.RouteRestrictionPlanningToolRound {
 		t.Fatalf("forced restriction skipped rows = %+v", skipped)
+	}
+
+	portalSender := &fakeProviderSender{onSendRound: func(
+		_ context.Context, _ broker.EgressPermit,
+	) (daemon.ProviderRoundHTTPResult, error) {
+		return daemon.ProviderRoundHTTPResult{}, preSendDialError()
+	}}
+	portalHarness := newFallbackHarness(t, cfg, portalSender)
+	_, err = portalHarness.broker.CompleteRound(t.Context(), daemon.AdmittedRound{
+		AttemptID: "round-portal", TraceID: "round-portal-trace", Mode: attempt.WorkerModeSandboxed,
+		Task: daemon.AttemptTaskPlan, Classification: leaf.DataClassificationInternal,
+		Restriction: leaf.RouteRestrictionPortalContent,
+		Request:     l0.ProviderRoundRequest{Prompt: "plan the work"},
+	})
+	assertProviderReason(t, err, leaf.ProviderErrorReason)
+	if portalSender.count() != 1 || !slices.Equal(allowedOrdinals(t, portalHarness.journal), []int{1}) {
+		t.Fatalf("portal round restriction sends=%d ordinals=%v",
+			portalSender.count(), allowedOrdinals(t, portalHarness.journal))
+	}
+	portalSkipped := readFallbackRows(t, portalHarness.journal, daemon.EventProviderFallbackSkipped)
+	if len(portalSkipped) != 1 || portalSkipped[0].Reason != leaf.ProviderContentRestrictedToRoute ||
+		portalSkipped[0].Restriction != leaf.RouteRestrictionPortalContent {
+		t.Fatalf("portal round skipped rows = %+v", portalSkipped)
 	}
 
 	unknown := &fakeProviderSender{}
@@ -666,15 +777,17 @@ func TestCompleteRoundForcesPlanningToolRoundRestriction(t *testing.T) {
 
 // attemptRestrictedRunner runs PlanAttemptSpec calls through a provider broker.
 type attemptRestrictedRunner struct {
-	broker   daemon.ProviderBroker
-	journal  *providerTestJournal
-	attempts int
+	broker       daemon.ProviderBroker
+	journal      *providerTestJournal
+	attempts     int
+	restrictions []leaf.RouteRestriction
 }
 
 func (r *attemptRestrictedRunner) RunPlanAttempt(
 	ctx context.Context, spec daemon.PlanAttemptSpec,
 ) (daemon.PlanAttemptResult, error) {
 	r.attempts++
+	r.restrictions = append(r.restrictions, spec.RouteRestriction)
 	_, err := r.broker.Complete(ctx, daemon.AdmittedCompletion{
 		AttemptID: fmt.Sprintf("plan-attempt-%d", r.attempts),
 		TraceID:   spec.TraceID, Mode: attempt.WorkerModeSandboxed, Prompt: spec.Prompt,
@@ -693,6 +806,7 @@ func (r *attemptRestrictedRunner) RunPlanAttempt(
 	return completedReply(validPlanReply), nil
 }
 
+//nolint:gocyclo // The portal and plain carrier assertions share one harness.
 func TestPortalContentNeverFallsBack(t *testing.T) {
 	t.Parallel()
 	portal := &flippingPortal{}
@@ -726,8 +840,12 @@ func TestPortalContentNeverFallsBack(t *testing.T) {
 		t.Fatalf("portal attempt fallback attempts=%d sends=%d ordinals=%v",
 			runner.attempts, sender.count(), allowedOrdinals(t, providerJournal))
 	}
+	if !slices.Equal(runner.restrictions, []leaf.RouteRestriction{leaf.RouteRestrictionPortalContent}) {
+		t.Fatalf("portal attempt restrictions = %q, want portal_content", runner.restrictions)
+	}
 	skipped := readFallbackRows(t, providerJournal, daemon.EventProviderFallbackSkipped)
-	if len(skipped) != 1 || skipped[0].Reason != leaf.ProviderContentRestrictedToRoute {
+	if len(skipped) != 1 || skipped[0].Reason != leaf.ProviderContentRestrictedToRoute ||
+		skipped[0].Restriction != leaf.RouteRestrictionPortalContent {
 		t.Fatalf("portal skipped rows = %+v", skipped)
 	}
 
@@ -740,6 +858,9 @@ func TestPortalContentNeverFallsBack(t *testing.T) {
 	}
 	if plainRunner.attempts != 1 || sender.count() != 3 {
 		t.Fatalf("plain attempt fallback attempts=%d sends=%d", plainRunner.attempts, sender.count())
+	}
+	if !slices.Equal(plainRunner.restrictions, []leaf.RouteRestriction{leaf.RouteRestrictionNone}) {
+		t.Fatalf("plain attempt restrictions = %q, want none", plainRunner.restrictions)
 	}
 	if got := lastRunState(t, plain.journal); got != leaf.RunStateAwaitingPlanApproval {
 		t.Fatalf("plain fallback run state = %q", got)

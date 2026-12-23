@@ -1,18 +1,25 @@
 package journalstore
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 	_ "time/tzdata" // The local-day cases need a zone with a daylight saving change on every host.
 
+	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 // usageDay is 2026-03-29 in Europe/Berlin, a 23-hour day. Clocks move from 02:00 to 03:00.
@@ -272,4 +279,377 @@ func assertHistoricalUsage(t *testing.T, got l0.DailyUsage) {
 	if dest := got.ForDestination("openai"); dest.ChargedNUSD != 85 {
 		t.Fatalf("ForDestination(openai) = %+v, want historical 85", dest)
 	}
+}
+
+const fallbackLedgerDay = "2026-12-22"
+
+type fallbackLedgerPermit struct {
+	Ordinal       int    `json:"ordinal"`
+	CallID        string `json:"call_id"`
+	Billing       string `json:"billing"`
+	Profile       string `json:"profile"`
+	EstimateNUSD  *int64 `json:"estimate_nusd"`
+	BudgetDay     string `json:"budget_day"`
+	DestinationID string `json:"destination_id"`
+}
+
+type fallbackLedgerSettlement struct {
+	CallID       string `json:"call_id"`
+	BudgetDay    string `json:"budget_day"`
+	Outcome      string `json:"outcome"`
+	CostNUSD     *int64 `json:"cost_nusd"`
+	CostStatus   string `json:"cost_status"`
+	CostSource   string `json:"cost_source"`
+	ReservedNUSD *int64 `json:"reserved_nusd"`
+}
+
+type fallbackLedgerSender struct {
+	mu    sync.Mutex
+	calls int
+	send  func(permit broker.EgressPermit) (daemon.ProviderHTTPResult, error)
+}
+
+func (s *fallbackLedgerSender) Send(
+	_ context.Context, permit broker.EgressPermit,
+) (daemon.ProviderHTTPResult, error) {
+	s.mu.Lock()
+	s.calls++
+	s.mu.Unlock()
+	return s.send(permit)
+}
+
+func (s *fallbackLedgerSender) SendRound(
+	context.Context, broker.EgressPermit,
+) (daemon.ProviderRoundHTTPResult, error) {
+	return daemon.ProviderRoundHTTPResult{}, errors.New("unexpected round send")
+}
+
+func (s *fallbackLedgerSender) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.calls
+}
+
+func fallbackLedgerConfigRaw(maxCostPerDay float64) string {
+	return fmt.Sprintf(`[system]
+root = "."
+allow_net = ["openrouter.ai"]
+
+[agents]
+default_model = "balanced"
+
+[models.primary]
+provider = "openrouter"
+model = "openai/gpt-4o-mini"
+max_tokens = 20000
+
+[models.secondary]
+provider = "openrouter"
+model = "~deepseek/deepseek-flash-latest"
+max_tokens = 1000
+
+[ai_openrouter]
+api_key_env = "OPENROUTER_API_KEY"
+
+[provider_strategy]
+fallback_enabled = true
+
+[provider_strategy.fallback_chains]
+balanced = ["primary", "secondary"]
+
+[ai_retry]
+max_attempts = 3
+[ai_retry.providers.openrouter]
+max_attempts = 1
+backoff_base_ms = 100
+
+[rate_limiting]
+max_cost_per_day = %g
+
+[[security.egress.destinations]]
+id = "openrouter"
+origin = "https://openrouter.ai"
+purposes = ["generation"]
+max_classification = "restricted"
+`, maxCostPerDay)
+}
+
+func fallbackLedgerConfig(t *testing.T, maxCostPerDay float64) schemas.Config {
+	t.Helper()
+	cfg, err := schemas.DecodeConfig(
+		[]byte(fallbackLedgerConfigRaw(maxCostPerDay)), schemas.DefaultLimits(),
+	)
+	if err != nil {
+		t.Fatalf("DecodeConfig: %v", err)
+	}
+	return cfg
+}
+
+func openFallbackLedgerBroker(
+	t *testing.T, path string, create bool, cfg schemas.Config,
+	sender daemon.ProviderSender, nextID *int,
+) (*Store, daemon.ProviderBroker) {
+	t.Helper()
+	opts := Options{JournalMode: leaf.SqliteJournalWAL}
+	if create {
+		opts.Create = true
+	}
+	store, err := Open(path, opts)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if create {
+		if err = store.EnsureSchema(t.Context()); err != nil {
+			t.Fatalf("EnsureSchema: %v", err)
+		}
+	}
+	env := l0.NewSelectionEnv(func(string) (string, bool) { return "", false })
+	plan, err := l0.ResolveProviderRoutePlan(cfg, env)
+	if err != nil {
+		t.Fatalf("ResolveProviderRoutePlan: %v", err)
+	}
+	selection := l0.PrimarySelection(plan, cfg.AI, env)
+	provider, err := daemon.NewProviderBroker(daemon.ProviderConfig{
+		Config: cfg, ConfigGeneration: "cfg-fallback-ledger",
+		Sender: sender, Journal: store, Usage: store,
+		Clock: func() time.Time { return time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC) },
+		NewID: func() (string, error) {
+			*nextID++
+			return fmt.Sprintf("fallback-ledger-row-%d", *nextID), nil
+		},
+		Logger: slog.New(slog.DiscardHandler), RoutePlan: plan, Selection: selection,
+	})
+	if err != nil {
+		t.Fatalf("NewProviderBroker: %v", err)
+	}
+	return store, provider
+}
+
+func fallbackLedgerCall(name string) daemon.AdmittedCompletion {
+	return daemon.AdmittedCompletion{
+		AttemptID: "fallback-ledger-attempt-" + name,
+		TraceID:   "fallback-ledger-trace-" + name,
+		Mode:      attempt.WorkerModeSandboxed,
+		Prompt:    "summarize fixture",
+	}
+}
+
+func fallbackLedgerDayBounds() (day string, from, to time.Time) {
+	day = fallbackLedgerDay
+	from = time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+	to = from.Add(24 * time.Hour)
+	return day, from, to
+}
+
+func fallbackLedgerJournalRows(
+	t *testing.T, store *Store,
+) ([]fallbackLedgerPermit, []fallbackLedgerSettlement) {
+	t.Helper()
+	rows, err := store.ChainRows(t.Context())
+	if err != nil {
+		t.Fatalf("ChainRows: %v", err)
+	}
+	var permits []fallbackLedgerPermit
+	var settled []fallbackLedgerSettlement
+	for _, row := range rows {
+		switch row.ActionType {
+		case daemon.EventEgressAllowed:
+			var permit fallbackLedgerPermit
+			if err = json.Unmarshal([]byte(row.Payload), &permit); err != nil {
+				t.Fatalf("decode permit: %v", err)
+			}
+			permits = append(permits, permit)
+		case daemon.EventProviderCallSettled:
+			var settlement fallbackLedgerSettlement
+			if err = json.Unmarshal([]byte(row.Payload), &settlement); err != nil {
+				t.Fatalf("decode settlement: %v", err)
+			}
+			settled = append(settled, settlement)
+		}
+	}
+	return permits, settled
+}
+
+//nolint:gocyclo // The paid reservation assertion checks each payload field explicitly.
+func assertFallbackPaidPermits(
+	t *testing.T, permits []fallbackLedgerPermit, day string,
+) string {
+	t.Helper()
+	if len(permits) != 2 {
+		t.Fatalf("permits = %+v, want primary and fallback permits", permits)
+	}
+	fallback := permits[1]
+	if fallback.Ordinal != 2 || fallback.CallID == "" ||
+		fallback.Billing != l0.PaidBilling ||
+		fallback.Profile != string(schemas.CompatibleProfileOpenRouter) ||
+		fallback.DestinationID != "openrouter" || fallback.BudgetDay != day ||
+		fallback.EstimateNUSD == nil || *fallback.EstimateNUSD <= 0 {
+		t.Fatalf("fallback permit = %+v, want a paid reservation at ordinal 2", fallback)
+	}
+	primary := permits[0]
+	if primary.Ordinal != 1 || primary.CallID == "" || primary.CallID == fallback.CallID ||
+		primary.Billing != l0.PaidBilling || primary.BudgetDay != day ||
+		primary.EstimateNUSD == nil || *primary.EstimateNUSD <= 0 {
+		t.Fatalf("primary permit = %+v, want a paid ordinal-1 reservation", primary)
+	}
+	return fallback.CallID
+}
+
+func fallbackLedgerSettlementFor(
+	t *testing.T, settled []fallbackLedgerSettlement, callID string,
+) fallbackLedgerSettlement {
+	t.Helper()
+	for _, row := range settled {
+		if row.CallID == callID {
+			return row
+		}
+	}
+	t.Fatalf("no settlement for call %q in %+v", callID, settled)
+	return fallbackLedgerSettlement{}
+}
+
+func assertFallbackLedgerUsage(
+	t *testing.T, usage l0.DailyUsage, chargedNUSD, unknownCalls int64,
+) {
+	t.Helper()
+	if usage.ChargedNUSD != chargedNUSD ||
+		usage.ByDestination["openrouter"].ChargedNUSD != chargedNUSD ||
+		usage.UnknownCalls != unknownCalls ||
+		usage.ByDestination["openrouter"].UnknownCalls != unknownCalls ||
+		len(usage.Unresolved) != 0 || len(usage.ByDestination["openrouter"].Unresolved) != 0 {
+		t.Fatalf("DailyUsage = %+v, want charged %d and %d unknown for openrouter",
+			usage, chargedNUSD, unknownCalls)
+	}
+}
+
+// TestDailyUsageCountsFallbackHopPaidReservations drives the real broker through a dispatched
+// fallback hop and checks the SQLite fold for charged, released and unknown outcomes and restart.
+//
+//nolint:gocognit,gocyclo // The regression test drives the real broker across three paid outcomes and restart.
+func TestDailyUsageCountsFallbackHopPaidReservations(t *testing.T) {
+	t.Run("charged fallback hop counts and caps across restart", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "journal.db")
+		cfg := fallbackLedgerConfig(t, 0.0125)
+		nextID := 0
+		sender := &fallbackLedgerSender{}
+		sender.send = func(permit broker.EgressPermit) (daemon.ProviderHTTPResult, error) {
+			if permit.Route().Model == "openai/gpt-4o-mini" {
+				return daemon.ProviderHTTPResult{}, &daemon.ProviderSendError{
+					Reason: leaf.ProviderErrorReason, Stage: daemon.ProviderSendStageDial,
+				}
+			}
+			return daemon.ProviderHTTPResult{
+				StatusCode: 200, Stage: daemon.ProviderSendStagePostWrite,
+				Result: l0.CompatibleChatResult{
+					Model: permit.Route().Model, Content: "fallback ok", FinishReason: leaf.ProviderFinishStop,
+					Usage: l0.CompatibleChatUsage{PromptTokens: 100, CompletionTokens: 500, TotalTokens: 600},
+				},
+			}, nil
+		}
+		store, provider := openFallbackLedgerBroker(t, path, true, cfg, sender, &nextID)
+		if _, err := provider.Complete(t.Context(), fallbackLedgerCall("charged")); err != nil {
+			t.Fatalf("Complete: %v", err)
+		}
+		permits, settled := fallbackLedgerJournalRows(t, store)
+		fallbackCallID := assertFallbackPaidPermits(t, permits, fallbackLedgerDay)
+		fallbackSettlement := fallbackLedgerSettlementFor(t, settled, fallbackCallID)
+		if fallbackSettlement.BudgetDay != fallbackLedgerDay ||
+			fallbackSettlement.Outcome != l0.SettlementCharged ||
+			fallbackSettlement.CostNUSD == nil || *fallbackSettlement.CostNUSD <= 0 {
+			t.Fatalf("fallback settlement = %+v, want a charged cost", fallbackSettlement)
+		}
+		charged := *fallbackSettlement.CostNUSD
+		day, from, to := fallbackLedgerDayBounds()
+		usage, err := store.DailyUsage(t.Context(), day, from, to)
+		if err != nil {
+			t.Fatalf("DailyUsage: %v", err)
+		}
+		assertFallbackLedgerUsage(t, usage, charged, 0)
+		if err = store.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		restartedStore, restarted := openFallbackLedgerBroker(t, path, false, cfg, sender, &nextID)
+		t.Cleanup(func() { _ = restartedStore.Close() })
+		after, err := restartedStore.DailyUsage(t.Context(), day, from, to)
+		if err != nil {
+			t.Fatalf("DailyUsage after restart: %v", err)
+		}
+		assertFallbackLedgerUsage(t, after, charged, 0)
+		callsBefore := sender.count()
+		_, err = restarted.Complete(t.Context(), fallbackLedgerCall("charged-restart"))
+		var providerErr *attempt.ProviderError
+		if !errors.As(err, &providerErr) || providerErr.Reason() != leaf.ProviderBudgetExceeded {
+			t.Fatalf("restart Complete = %v, want budget_exceeded", err)
+		}
+		if sender.count() != callsBefore {
+			t.Fatalf("capped call sent %d extra requests", sender.count()-callsBefore)
+		}
+	})
+
+	t.Run("released fallback hop stays zero and resolved", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "journal.db")
+		cfg := fallbackLedgerConfig(t, 1000)
+		nextID := 0
+		sender := &fallbackLedgerSender{}
+		sender.send = func(broker.EgressPermit) (daemon.ProviderHTTPResult, error) {
+			return daemon.ProviderHTTPResult{}, &daemon.ProviderSendError{
+				Reason: leaf.ProviderErrorReason, Stage: daemon.ProviderSendStageDial,
+			}
+		}
+		store, provider := openFallbackLedgerBroker(t, path, true, cfg, sender, &nextID)
+		t.Cleanup(func() { _ = store.Close() })
+		_, err := provider.Complete(t.Context(), fallbackLedgerCall("released"))
+		var providerErr *attempt.ProviderError
+		if !errors.As(err, &providerErr) || providerErr.Reason() != leaf.ProviderErrorReason {
+			t.Fatalf("Complete = %v, want provider_error", err)
+		}
+		permits, settled := fallbackLedgerJournalRows(t, store)
+		fallbackCallID := assertFallbackPaidPermits(t, permits, fallbackLedgerDay)
+		fallbackSettlement := fallbackLedgerSettlementFor(t, settled, fallbackCallID)
+		if fallbackSettlement.Outcome != l0.SettlementReleased ||
+			fallbackSettlement.CostNUSD == nil || *fallbackSettlement.CostNUSD != 0 {
+			t.Fatalf("fallback settlement = %+v, want released cost 0", fallbackSettlement)
+		}
+		day, from, to := fallbackLedgerDayBounds()
+		usage, err := store.DailyUsage(t.Context(), day, from, to)
+		if err != nil {
+			t.Fatalf("DailyUsage: %v", err)
+		}
+		assertFallbackLedgerUsage(t, usage, 0, 0)
+	})
+
+	t.Run("unknown fallback outcome counts as unknown", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "journal.db")
+		cfg := fallbackLedgerConfig(t, 1000)
+		nextID := 0
+		sender := &fallbackLedgerSender{}
+		sender.send = func(permit broker.EgressPermit) (daemon.ProviderHTTPResult, error) {
+			if permit.Route().Model == "openai/gpt-4o-mini" {
+				return daemon.ProviderHTTPResult{}, &daemon.ProviderSendError{
+					Reason: leaf.ProviderErrorReason, Stage: daemon.ProviderSendStageDial,
+				}
+			}
+			return daemon.ProviderHTTPResult{StatusCode: 500, Stage: daemon.ProviderSendStagePostWrite}, nil
+		}
+		store, provider := openFallbackLedgerBroker(t, path, true, cfg, sender, &nextID)
+		t.Cleanup(func() { _ = store.Close() })
+		_, err := provider.Complete(t.Context(), fallbackLedgerCall("unknown"))
+		var providerErr *attempt.ProviderError
+		if !errors.As(err, &providerErr) || providerErr.Reason() != leaf.ProviderOutcomeUnknown {
+			t.Fatalf("Complete = %v, want outcome_unknown", err)
+		}
+		permits, settled := fallbackLedgerJournalRows(t, store)
+		fallbackCallID := assertFallbackPaidPermits(t, permits, fallbackLedgerDay)
+		fallbackSettlement := fallbackLedgerSettlementFor(t, settled, fallbackCallID)
+		if fallbackSettlement.Outcome != l0.SettlementUnknown ||
+			fallbackSettlement.CostStatus != "unknown" {
+			t.Fatalf("fallback settlement = %+v, want unknown outcome status unknown", fallbackSettlement)
+		}
+		day, from, to := fallbackLedgerDayBounds()
+		usage, err := store.DailyUsage(t.Context(), day, from, to)
+		if err != nil {
+			t.Fatalf("DailyUsage: %v", err)
+		}
+		assertFallbackLedgerUsage(t, usage, 0, 1)
+	})
 }
