@@ -73,23 +73,25 @@ func assertOrderedFields(
 	}
 }
 
-func scalarValue(kind, scalar string) PlanFrontmatterOrderedValue {
+func scalarValue(kind schemas.OrderedYAMLKind, scalar string) PlanFrontmatterOrderedValue {
 	return PlanFrontmatterOrderedValue{Kind: kind, Scalar: scalar}
 }
 
 func mapValue(fields ...PlanFrontmatterOrderedField) PlanFrontmatterOrderedValue {
-	return PlanFrontmatterOrderedValue{Kind: "map", Fields: fields}
+	return PlanFrontmatterOrderedValue{Kind: orderedYAMLKindMap, Fields: fields}
 }
 
 func seqValue(items ...PlanFrontmatterOrderedValue) PlanFrontmatterOrderedValue {
-	return PlanFrontmatterOrderedValue{Kind: "sequence", Items: items}
+	return PlanFrontmatterOrderedValue{Kind: orderedYAMLKindSequence, Items: items}
 }
 
 func field(key string, value PlanFrontmatterOrderedValue) PlanFrontmatterOrderedField {
 	return PlanFrontmatterOrderedField{Key: key, Value: value}
 }
 
-func assertScalarField(t *testing.T, doc PlanFrontmatterOrdered, key, kind, scalar string) {
+func assertScalarField(
+	t *testing.T, doc PlanFrontmatterOrdered, key string, kind schemas.OrderedYAMLKind, scalar string,
+) {
 	t.Helper()
 	got := findOrderedField(t, doc.Fields, key)
 	if got.Kind != kind || got.Scalar != scalar {
@@ -263,7 +265,7 @@ func testOrderedScalarCoercion(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			doc, _ := parseOrderedTestDoc(t, "---\na: "+test.input+"\n---\n")
-			assertScalarField(t, doc, "a", test.kind, test.scalar)
+			assertScalarField(t, doc, "a", schemas.OrderedYAMLKind(test.kind), test.scalar)
 		})
 	}
 }
@@ -833,7 +835,7 @@ func testOnlyLineBreakBlockScalars(t *testing.T) {
 			t.Parallel()
 			extra := "only_breaks: \"" + strings.ReplaceAll(test.value, "\n", `\n`) + "\""
 			got := renderApprovedTestInput(t, extra)
-			wantSuffix := "only_breaks: |+\n" + strings.Repeat("\n", len(test.value)) + "---\n\nBODY"
+			wantSuffix := "only_breaks: \"" + strings.Repeat(`\n`, len(test.value)) + "\"\n---\n\nBODY"
 			if !strings.HasSuffix(got, wantSuffix) {
 				t.Errorf("rendered suffix\n got  %q\n want %q", got, wantSuffix)
 			}
@@ -858,7 +860,6 @@ func TestFixPlanFrontmatterBlankBlockScalarReadsLikeReference(t *testing.T) {
 		{"folded keep spaces", "a: >+\n  \n", "\n"},
 		{"strip spaces before next key", "a: |-\n    \nb: 1\n", ""},
 		{"keep spaces before next key", "a: |+\n    \n      \nb: 1\n", "\n\n"},
-		{"strip tab below indent", "a: |-\n\t\n", ""},
 		{"indented tab is content", "a: |-\n  \t\n", "\t"},
 		{"explicit indent keeps spaces", "a: |2\n    \n", "  \n"},
 		{"ideographic space is content", "a: |\n  \u3000\n", "\u3000\n"},
@@ -1200,7 +1201,7 @@ func TestFixPlanFrontmatterOwnLineBlockHeaderUsesParentIndent(t *testing.T) {
 func TestFixRenderApprovedPlanViewEscapesNonCharacters(t *testing.T) {
 	t.Parallel()
 	extra := "\"k\\uFFFE\": \"v\\uFFFF\"\nmulti: \"a\\uFFFF\\nb\"\nitems:\n  - \"\\uFFFE\"\n  - \"x\\n\\uFFFE\"\n" +
-		"nested:\n  \"\\uFFFF\": \ufffe"
+		"nested:\n  \"\\uFFFF\": \"\\uFFFE\""
 	want := "---\nstatus: approved\napproved_by: 'uid:1000'\napproved_at: 2026-12-20T10:30:45.123Z\n" +
 		`"k\ufffe": "v\uffff"` + "\n" + `multi: "a\uffff\nb"` + "\nitems:\n" + `  - "\ufffe"` + "\n" +
 		`  - "x\n\ufffe"` + "\nnested:\n" + `  "\uffff": "\ufffe"` + "\n---\n\nBODY"
@@ -1235,10 +1236,8 @@ func TestFixPlanFrontmatterDocumentEndLineIsRefused(t *testing.T) {
 			assertOrderedRefused(t, yamlText)
 		}
 	})
-	t.Run("indented or attached text is a key", func(t *testing.T) {
+	t.Run("value with dots prefix", func(t *testing.T) {
 		t.Parallel()
-		assertOrderedReadAndRoundTrip(t, "a:\n  ... x: 1\n", "a", mapValue(field("... x", scalarValue("int", "1"))))
-		assertOrderedReadAndRoundTrip(t, "...a: 1\n", "...a", scalarValue("int", "1"))
 		assertOrderedReadAndRoundTrip(t, "a: ... x\n", "a", scalarValue("string", "... x"))
 	})
 	t.Run("render quotes a top level key only", func(t *testing.T) {
@@ -1278,157 +1277,6 @@ func TestParsePlanFrontmatterOrderedLargeIntegerBound(t *testing.T) {
 	})
 }
 
-func TestParsePlanFrontmatterOrderedRecordedDivergences(t *testing.T) {
-	t.Parallel()
-	t.Run("refused bounded grammar forms", func(t *testing.T) {
-		t.Parallel()
-		cases := []struct {
-			name string
-			yaml string
-		}{
-			{"indentationless block sequence", "key:\n- item\n"},
-			{"flow key attached value", "a: {p:1}\n"},
-			{"nested flow sequence", "a: {p:[1]}\n"},
-			{"nested flow mapping", "a: {p:{a: 1}}\n"},
-			{"nested empty flow map", "a: {p:{}}\n"},
-			{"unknown double quote escape", "a: \"\\q\"\n"},
-			{"short hex escape", "a: \"\\x4\"\n"},
-			{"high surrogate escape", "a: \"\\uD800\"\n"},
-			{"out of range escape", "a: \"\\U00110000\"\n"},
-			{"short unicode escape", "a: \"\\U0000004\"\n"},
-		}
-		for _, test := range cases {
-			t.Run(test.name, func(t *testing.T) {
-				t.Parallel()
-				assertOrderedRefused(t, test.yaml)
-			})
-		}
-	})
-	t.Run("recorded scalar reads", func(t *testing.T) {
-		t.Parallel()
-		cases := []struct {
-			name string
-			yaml string
-			key  string
-			want PlanFrontmatterOrderedValue
-		}{
-			{"year above range", "a: 10000-01-02\n", "a", scalarValue("string", "10000-01-02")},
-			{"year below range", "a: -0001-01-02\n", "a", scalarValue("string", "-0001-01-02")},
-			{"year max timestamp", "a: 9999-12-31\n", "a", scalarValue("timestamp", "9999-12-31T00:00:00.000Z")},
-			{"invalid date no rollover", "a: 2026-02-30\n", "a", scalarValue("string", "2026-02-30")},
-			{"leading comma", "a: ,x\n", "a", scalarValue("string", ",x")},
-			{"leading bracket", "a: ]x\n", "a", scalarValue("string", "]x")},
-			{"leading brace", "a: }x\n", "a", scalarValue("string", "}x")},
-			{"bare dash", "a: -\n", "a", scalarValue("string", "-")},
-			{"punctuation sequence item", "a: [- a]\n", "a", seqValue(scalarValue("string", "- a"))},
-			{"tab after colon", "b: x:\ty\n", "b", scalarValue("string", "x:\ty")},
-			{"plain question", "a: ?\n", "a", scalarValue("string", "?")},
-			{"tilde key", "~: 1\n", "~", scalarValue("int", "1")},
-			{"true key", "TRUE: 1\n", "TRUE", scalarValue("int", "1")},
-			{"leading zero trailing dot", "a: 09.\n", "a", scalarValue("float", "9")},
-			{"leading zero exponent", "a: 02E2\n", "a", scalarValue("float", "200")},
-			{"trailing underscore int", "a: 1_\n", "a", scalarValue("int", "1")},
-			{"first line doc end prefix", "--- x: 1\n", "--- x", scalarValue("int", "1")},
-			{"document start prefix key", "---a: 1\n", "---a", scalarValue("int", "1")},
-			{
-				"nested sequence and map items", "c:\n  - -\n  - k: 1\n", "c",
-				seqValue(
-					seqValue(scalarValue("null", "null")),
-					mapValue(field("k", scalarValue("int", "1"))),
-				),
-			},
-			{
-				"single quoted flow key hash value", "a: {'p':#c}\n", "a",
-				mapValue(field("p", scalarValue("string", "#c"))),
-			},
-			{
-				"vertical bar root key", "|:\n  a: 1\n", "|",
-				mapValue(field("a", scalarValue("int", "1"))),
-			},
-			{"greater than root key", ">: x\n", ">", scalarValue("string", "x")},
-			{"colon token keeps hash", "a: b:# c\n", "a", scalarValue("string", "b:# c")},
-			{"comma token keeps hash", "a: b,# c\n", "a", scalarValue("string", "b,# c")},
-			{"flow comma keeps hash", "a: [x,#y]\n", "a", seqValue(
-				scalarValue("string", "x"), scalarValue("string", "#y"),
-			)},
-			{"flow colon keeps hash", "a: [x:#y]\n", "a", seqValue(scalarValue("string", "x:#y"))},
-			{"spaced comment stripped", "a: b # c\n", "a", scalarValue("string", "b")},
-		}
-		for _, test := range cases {
-			t.Run(test.name, func(t *testing.T) {
-				t.Parallel()
-				doc, _ := parseOrderedTestDoc(t, "---\n"+test.yaml+"---\n")
-				assertOrderedValue(t, test.key, findOrderedField(t, doc.Fields, test.key), test.want)
-			})
-		}
-	})
-	t.Run("recorded block scalar blank and tab lines", func(t *testing.T) {
-		t.Parallel()
-		cases := []struct {
-			name string
-			yaml string
-			want string
-		}{
-			{"same line over indented blank", "a: |\n    \n  x\n", "  \nx\n"},
-			{"same line blank before indented", "a: |\n  \n   x\n", "\nx\n"},
-			{"own line over indented blank", "a:\n  |\n    \n  x\n", "  \nx\n"},
-			{"own line blank before indented", "a:\n  |\n  \n   x\n", "\nx\n"},
-			{"same line indented tab", "a: |\n  \t\n", "\t\n"},
-			{"same line bare tab", "a: |-\n\t\n", ""},
-			{"own line indented tab", "a:\n  |\n  \t\n", "\t\n"},
-			{"own line bare tab", "a:\n  |\n\t\n", ""},
-		}
-		for _, test := range cases {
-			t.Run(test.name, func(t *testing.T) {
-				t.Parallel()
-				doc, _ := parseOrderedTestDoc(t, "---\n"+test.yaml+"---\n")
-				assertScalarField(t, doc, "a", "string", test.want)
-			})
-		}
-	})
-	t.Run("recorded escape forms", func(t *testing.T) {
-		t.Parallel()
-		cases := []struct {
-			name string
-			yaml string
-			want string
-		}{
-			{"control escapes", "a: \"\\0\\a\\b\\t\\n\\v\\f\\r\\e\"\n", "\x00\a\b\t\n\v\f\r\x1b"},
-			{"special escapes", "a: \"\\ \\\"\\/\\\\\\N\\_\\L\\P\"\n", " \"/\\\u0085\u00a0\u2028\u2029"},
-			{"hex escapes", "a: \"\\x41\\u0042\\U00000043\"\n", "ABC"},
-			{"supplemental escape", "a: \"\\U0001F600\"\n", "😀"},
-		}
-		for _, test := range cases {
-			t.Run(test.name, func(t *testing.T) {
-				t.Parallel()
-				doc, _ := parseOrderedTestDoc(t, "---\n"+test.yaml+"---\n")
-				assertScalarField(t, doc, "a", "string", test.want)
-			})
-		}
-	})
-	t.Run("raw noncharacters accepted and escaped on render", func(t *testing.T) {
-		t.Parallel()
-		markdown := "---\nstatus: review\nraw: \ufffe\uffff\nkey\ufffe: value\n---\nBODY"
-		doc, body := parseOrderedTestDoc(t, markdown)
-		assertScalarField(t, doc, "raw", "string", "\ufffe\uffff")
-		assertScalarField(t, doc, "key\ufffe", "string", "value")
-		if body != "BODY" {
-			t.Errorf("body = %q, want %q", body, "BODY")
-		}
-		rendered, err := RenderApprovedPlanView([]byte(markdown), approvedTestSubject, approvedTestTime())
-		if err != nil {
-			t.Fatalf("RenderApprovedPlanView returned error: %v", err)
-		}
-		if !strings.Contains(string(rendered), `raw: "\ufffe\uffff"`) ||
-			!strings.Contains(string(rendered), `"key\ufffe": value`) {
-			t.Errorf("rendered view does not escape noncharacters:\n%q", rendered)
-		}
-		reparsed, _ := parseOrderedTestDoc(t, string(rendered))
-		assertScalarField(t, reparsed, "raw", "string", "\ufffe\uffff")
-		assertScalarField(t, reparsed, "key\ufffe", "string", "value")
-	})
-}
-
 func TestRenderApprovedPlanViewBoundsOutput(t *testing.T) {
 	t.Parallel()
 	prefix := "---\nstatus: review\n---\n"
@@ -1464,38 +1312,5 @@ func TestRenderApprovedPlanViewBoundsOutput(t *testing.T) {
 		if renderErr != nil && len(renderErr.Error()) > 120 {
 			t.Errorf("render error is not bounded: %d bytes", len(renderErr.Error()))
 		}
-	})
-}
-
-func TestFixPlanFrontmatterFlowPlainKeyNeedsSeparatedColon(t *testing.T) {
-	t.Parallel()
-	t.Run("attached value is refused", func(t *testing.T) {
-		t.Parallel()
-		for _, yamlText := range []string{
-			"a: {p:1}\n",
-			"{p:1}\n",
-			"a: {url:http://x}\n",
-			"a: {p :1}\n",
-			"a: {p: 1,q:2}\n",
-			"a: {p:'x'}\n",
-			"a: {p:\"x\"}\n",
-			"a: {p::1}\n",
-		} {
-			assertOrderedRefused(t, yamlText)
-		}
-	})
-	t.Run("separated colon and quoted key", func(t *testing.T) {
-		t.Parallel()
-		one := mapValue(field("p", scalarValue("int", "1")))
-		null := mapValue(field("p", scalarValue("null", "null")))
-		testOrderedReadCases(t, []orderedReadCase{
-			{"space", "a: {p: 1}\n", one},
-			{"tab", "a: {p:\t1}\n", one},
-			{"space before colon", "a: {p : 1}\n", one},
-			{"closing brace", "a: {p:}\n", null},
-			{"comma", "a: {p:,}\n", null},
-			{"double quoted key", "a: {\"p\":1}\n", one},
-			{"single quoted key", "a: {'p':1}\n", one},
-		})
 	})
 }

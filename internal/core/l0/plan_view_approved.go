@@ -18,6 +18,22 @@ const (
 	// PlanArchiveMaxCollision bounds the collision suffix of an archived active plan view.
 	PlanArchiveMaxCollision = 99
 
+	orderedYAMLKindNull             = schemas.OrderedYAMLKindNull
+	orderedYAMLKindBool             = schemas.OrderedYAMLKindBool
+	orderedYAMLKindInt              = schemas.OrderedYAMLKindInt
+	orderedYAMLKindFloat            = schemas.OrderedYAMLKindFloat
+	orderedYAMLKindString           = schemas.OrderedYAMLKindString
+	orderedYAMLKindTimestamp        = schemas.OrderedYAMLKindTimestamp
+	orderedYAMLKindMap              = schemas.OrderedYAMLKindMap
+	orderedYAMLKindSequence         = schemas.OrderedYAMLKindSequence
+	orderedYAMLNullValue            = "null"
+	orderedYAMLEnvelopeStart        = "---\n"
+	orderedYAMLClosingMarker        = "\n---"
+	orderedYAMLDocEndMarker         = "..."
+	orderedYAMLBaseIndent           = 2
+	orderedYAMLKeepChompMinNewlines = 2
+	orderedYAMLIntMaxDigits         = schemas.OrderedYAMLIntMaxDigits
+
 	planApprovedStatusKey   = "status"
 	planApprovedByKey       = "approved_by"
 	planApprovedAtKey       = "approved_at"
@@ -33,9 +49,63 @@ const (
 )
 
 var (
-	errInvalidPlanViewInput = errors.New("invalid plan view input")
-	errPlanViewTooLarge     = errors.New("plan view exceeds document bound")
+	errInvalidPlanViewInput     = errors.New("invalid plan view input")
+	errPlanViewTooLarge         = errors.New("plan view exceeds document bound")
+	errMalformedPlanFrontmatter = errors.New("malformed plan frontmatter")
 )
+
+// PlanFrontmatterOrdered holds the ordered fields of one plan view frontmatter.
+type PlanFrontmatterOrdered = schemas.OrderedYAMLDoc
+
+// PlanFrontmatterOrderedField holds one ordered mapping key and its value.
+type PlanFrontmatterOrderedField = schemas.OrderedYAMLField
+
+// PlanFrontmatterOrderedValue holds one typed YAML value from the ordered frontmatter.
+type PlanFrontmatterOrderedValue = schemas.OrderedYAMLValue
+
+func orderedScalarValue(kind schemas.OrderedYAMLKind, scalar string) PlanFrontmatterOrderedValue {
+	return PlanFrontmatterOrderedValue{Kind: kind, Scalar: scalar}
+}
+
+func startsOrderedDocEnd(text string) bool {
+	if !strings.HasPrefix(text, orderedYAMLDocEndMarker) {
+		return false
+	}
+	return len(text) == len(orderedYAMLDocEndMarker) ||
+		text[len(orderedYAMLDocEndMarker)] == ' ' || text[len(orderedYAMLDocEndMarker)] == '\t'
+}
+
+// ParsePlanFrontmatterOrdered parses bounded ordered YAML frontmatter and returns the exact body.
+func ParsePlanFrontmatterOrdered(markdown []byte) (doc PlanFrontmatterOrdered, body string, err error) {
+	limits := schemas.DefaultLimits()
+	if len(markdown) > limits.MaxDocumentBytes || !utf8.Valid(markdown) {
+		return PlanFrontmatterOrdered{}, "", errMalformedPlanFrontmatter
+	}
+	text := string(markdown)
+	if !strings.HasPrefix(text, orderedYAMLEnvelopeStart) {
+		return PlanFrontmatterOrdered{}, "", errMalformedPlanFrontmatter
+	}
+	rest := text[len(orderedYAMLEnvelopeStart):]
+	marker := strings.Index(rest, orderedYAMLClosingMarker)
+	if marker < 0 {
+		return PlanFrontmatterOrdered{}, "", errMalformedPlanFrontmatter
+	}
+	after := marker + len(orderedYAMLClosingMarker)
+	bodyText := ""
+	switch {
+	case after == len(rest):
+	case rest[after] == '\n':
+		bodyText = rest[after+1:]
+	default:
+		return PlanFrontmatterOrdered{}, "", errMalformedPlanFrontmatter
+	}
+	yamlText := rest[:marker+1]
+	doc, err = schemas.DecodeOrderedYAML([]byte(yamlText), limits)
+	if err != nil {
+		return PlanFrontmatterOrdered{}, "", errMalformedPlanFrontmatter
+	}
+	return doc, bodyText, nil
+}
 
 type orderedYAMLWriter struct {
 	buf   strings.Builder
@@ -323,7 +393,7 @@ func orderedYAMLInlineScalar(value PlanFrontmatterOrderedValue) (string, error) 
 }
 
 func orderedYAMLStringIsBlock(value string) bool {
-	if !strings.Contains(value, "\n") {
+	if !strings.Contains(value, "\n") || strings.Trim(value, "\n") == "" {
 		return false
 	}
 	for _, r := range value {
