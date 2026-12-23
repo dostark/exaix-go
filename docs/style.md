@@ -74,8 +74,11 @@ func NewPlanner(logger *slog.Logger, store Store) *Planner {
 
 - Build and validate every workspace path in one package. No caller joins workspace segments
   by hand, and no caller opens a path from a request without validation.
-- The first package that opens a workspace path owns this validation. No Go package owns it
-  yet.
+- `internal/platform` owns workspace path authority through `ResolveWorkspaceRoot` and
+  `ScopedRoot`.
+- Callers read resolved `config.paths.*` fields directly without inline fallback defaults.
+  Shipped configs do not restate `[paths]` defaults, and tests override only the paths under
+  test.
 - Path authority is a security control. See the
   [Factory and security contract](factory-model.md#security-and-the-factory-lifecycle).
 
@@ -117,9 +120,10 @@ func NewPlanner(logger *slog.Logger, store Store) *Planner {
   exception, with its reason, in `setAllowances` in `internal/schemas`.
 - `TestConstantsFollowLayoutRules` and `TestUntypedConstantSetsAreTypes` in `internal/schemas`
   enforce the placement rule and the set rule. Grouping inside a block is a review rule.
-- A user-tunable default is a named constant in the package that owns it. Never write it
-  inline at the call site. Go has no configuration registry yet, so a tunable default has no
-  registration step.
+- A user-tunable default is a named constant registered in `internal/core/l1`
+  (`config_registry.go` and `config_admin_settings.go`). Never write it inline at the call
+  site, and keep schema and admin bounds in one source rather than duplicating `MIN`/`MAX`
+  constants.
 
 ## Complexity and size
 
@@ -180,6 +184,10 @@ enforces them. `godot`, `dupword` and `misspell` check the surface form of Go co
   the literal.
 - A name in the journal contract never changes its value. Compatibility replay proves the
   match. See [factory-model.md](factory-model.md).
+- Multi-phase lifecycle events (`started`, `completed`, `failed`, `cancelled`) carry the
+  operation's `traceID` on every event envelope, not only inside the payload.
+- Streamed or iterated operations emit exactly one terminal event on every exit path,
+  including error and context cancellation.
 
 ## Commands
 
@@ -188,3 +196,42 @@ enforces them. `godot`, `dupword` and `misspell` check the surface form of Go co
   format and the layer labels are in [tooling.md](tooling.md#package-comments).
 - Document every flag, argument and variable of a command in [tooling.md](tooling.md) in the
   same commit that adds it.
+- Every `exactl` command follows `exactl <noun> [<sub-noun>] <verb>` with no duplicate
+  command paths.
+- One meaning per short flag across all `exactl` commands: `-o --output`, `-q --quiet`,
+  `-y --yes`, `-n --limit`, `-s --status`, `-r --reason`, `-m --model`, `-f --follow`,
+  `-P --pack`, `-i --instructions`, `-k --keywords` and `-v --verbose`. Any other option uses
+  a long flag only. `cmd/exaix/command_tree_contract_test.go` enforces the path and short-flag
+  rules.
+- Write structured command output to `stdout` only; write progress notices and errors to
+  `stderr`.
+- Destructive commands confirm before changing state and fail with the usage exit code under
+  `--no-input` or non-interactive streams.
+
+## Tools and replay
+
+- Canonical tool names use `<verb>_<object>` in `snake_case` from `leaf.ToolNameVerbs()`,
+  `git_<verb>` for git tools and `exaix_<verb>_<object>` for MCP-only control-plane tools.
+- Native Exaix tool names match strictly with no case folding, whitespace trimming or silent
+  compatibility aliases. Retired names are rejected in runtime calls and permission/approval
+  rules (`l0.IsRejectedNativeToolName`).
+- Operations present in both `leaf.ToolName` and `leaf.McpToolName` share one canonical name
+  and appear in `leaf.SharedToolOperations()`. General-purpose aliases in `leaf.ToolAliases()`
+  never shadow a canonical name. `internal/core/l0/tool_naming_contract_test.go` enforces
+  these invariants.
+- **Native tool-round replay:** store assistant artifacts of a tool round in their original
+  order as one unit without rebuilding them from canonical calls; keep per-call provider
+  signatures (such as Gemini `thoughtSignature`) attached to their call; dispatch calls in
+  model-returned order; enforce caps before a call runs and emit a refused result in its
+  original position.
+
+## Runtime invariants
+
+- **Skill folders:** read `<name>/SKILL.md`, optional `exaix.yaml` and `references/` through
+  the skill schema and loader; take resource limits from `skills.*` config with no inline
+  literals; parse and render each skill once so budgets, pins and usage rows measure the same
+  text; change status only through lifecycle transitions (content edits return approved skills
+  to draft); never write skill bodies or host paths into journal events or CLI errors.
+- **Filesystem watching:** coalesce or debounce duplicate events, make handlers idempotent
+  against content or state, and isolate per-event errors so one failure never terminates the
+  watch loop (`internal/platform/dir_watch.go`).
