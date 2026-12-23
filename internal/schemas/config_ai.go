@@ -7,6 +7,10 @@ import (
 )
 
 const (
+	keyStrategy = "strategy"
+)
+
+const (
 	keyFixturesDir  = "fixtures_dir"
 	keyErrorMessage = "error_message"
 	keyMock         = "mock"

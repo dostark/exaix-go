@@ -27,8 +27,6 @@ const (
 
 const (
 	keyRequestAnalysis = "request_analysis"
-
-	keyThreshold = "threshold"
 )
 
 const (
@@ -53,12 +51,6 @@ const (
 )
 
 const (
-	defaultMCPAgentRole = "system"
-
-	keyInclusion = "inclusion"
-)
-
-const (
 	// Config keys.
 	keyCheckKind           = "check_kind"
 	keyDecisionID          = "decision_id"
@@ -72,14 +64,12 @@ const (
 	keyOperationID         = "operation_id"
 	keyOperations          = "operations"
 	keyActionKind          = "action"
-	keyText                = "text"
 	keyRequestIDMem        = "request_id"
 	keySchemaVersion       = "schema_version"
 	keyDigest              = "digest"
 	keyEscalationID        = "escalation_id"
 	keyRunID               = "run_id"
 	keyParentRunID         = "parent_run_id"
-	keyParentRequestID     = "parent_request_id"
 	keyRecordID            = "record_id"
 	// The reachability key pattern names a repo-relative Go path and a Go symbol.
 	reachabilityKeyPattern = `^[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*\.go:` +
@@ -94,24 +84,16 @@ const (
 	keyRequester             = "requester"
 	keySpecificationID       = "specification_id"
 	keyPhaseID               = "phase_id"
-	keyRequestDependsOn      = "depends_on"
 	keySummary               = "summary"
-	keyExamples2             = "examples"
-	keyConfidenceMem         = "confidence"
-	keyCategoryMem           = "category"
-	keyAction                = "action"
-	keyMode2                 = "mode"
 	keyContentSHA256         = "content_sha256"
 	keyRootKind              = "root_kind"
 	keyPortal                = "portal"
 	keyConfidence            = "confidence"
-	keyRequired              = "required"
 	keySkills                = "skills"
 	keyTools                 = "tools"
 	keyAgents                = "agents"
 	keySessionDelegate       = "session_delegate"
 	keySteps                 = "steps"
-	keyCategory              = "category"
 	keyOnFail                = "onFail"
 	keyMaxRetries            = "maxRetries"
 	keyIncludeRequestCrit    = "includeRequestCriteria"
@@ -121,15 +103,11 @@ const (
 	keyScope                 = "scope"
 	keyIncludes              = "includes"
 	keyExcludes              = "excludes"
-	keyDecisions             = "decisions"
 	keyConstraints           = "constraints"
-	keyFields                = "fields"
-	keyBinding               = "binding"
 	keyTraceID               = "trace_id"
 	keyCreatedAt             = "created_at"
 	keySourcePath            = "source_path"
 	keyTags                  = "tags"
-	keyWeight                = "weight"
 	keyDescription           = "description"
 	keyContext               = "context"
 	keyTitle                 = "title"
@@ -150,14 +128,11 @@ const (
 	keyPriority              = "priority"
 	keyOutputContract        = "output_contract"
 	keyPermittedTools        = "permitted_tools"
-	keyTimeout               = "timeout"
-	keyParams                = "params"
 	keyIssues                = "issues"
 	keyDurationMs            = "durationMs"
 	keyType                  = "type"
 	keySeverity              = "severity"
 	keyMode                  = "mode"
-	keyStrategy              = "strategy"
 	keyName                  = "name"
 	keyProfile               = "profile"
 	keyEndpoint              = "endpoint"
@@ -211,7 +186,6 @@ const (
 	keyCreated               = "created"
 	keyProject               = "project"
 	keySource                = "source"
-	keyPaths                 = "paths"
 	keyDelayMs               = "delay_ms"
 	keyPolicyRevision        = "policy_revision"
 	keyVerification          = "verification"
@@ -269,7 +243,6 @@ const (
 	defaultAITemperatureMin = 0.0
 
 	// Flow.
-	defaultFlowMaxGateEvals = 10
 
 	// Portal verification.
 	maxVerificationRepairs = 5

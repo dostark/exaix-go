@@ -1,6 +1,10 @@
 package schemas
 
 const (
+	keyCategory = "category"
+)
+
+const (
 	// Config keys.
 	keyLocation        = "location"
 	keyPurpose         = "purpose"

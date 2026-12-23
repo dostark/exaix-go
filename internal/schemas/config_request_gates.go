@@ -8,6 +8,10 @@ import (
 )
 
 const (
+	keyThreshold = "threshold"
+)
+
+const (
 	keyCostTargetTokensPerRequest = "cost_target_tokens_per_request"
 	keyAutoEnrich                 = "auto_enrich"
 	keyBlockUnactionable          = "block_unactionable"

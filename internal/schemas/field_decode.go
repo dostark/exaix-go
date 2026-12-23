@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 )
 
 // optionalDecoded decodes an optional nested value with decode. A present value that fails
@@ -263,8 +262,6 @@ func boolDefault(fields map[string]Value, key string, fallback bool, base Path, 
 	return ApplyDefault(field, fallback), next
 }
 
-func itoa(n int) string { return strconv.Itoa(n) }
-
 // optionalUUID reads an optional UUID string.
 func optionalUUID(fields map[string]Value, key string, base Path, issues []Issue) (Field[string], []Issue) {
 	v, ok := fields[key]
@@ -289,11 +286,6 @@ func requireNumberMap(fields map[string]Value, key string, base Path, issues []I
 		out[name] = n
 	}
 	return out, issues
-}
-
-// oneOf builds a parser for a closed set of plain strings.
-func oneOf(label string, values ...string) func(string) (string, error) {
-	return func(raw string) (string, error) { return parseLocalEnum(label, raw, values...) }
 }
 
 // errAllowDefault rejects an allow outcome as a default: no rule means no grant.

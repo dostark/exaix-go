@@ -6,6 +6,11 @@ import (
 )
 
 const (
+	defaultMCPAgentRole = "system"
+	keyPaths            = "paths"
+)
+
+const (
 	keySystem = "system"
 	keyMCP    = "mcp"
 )

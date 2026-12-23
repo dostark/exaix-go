@@ -5,6 +5,13 @@ import (
 )
 
 const (
+	keyCategoryMem   = "category"
+	keyConfidenceMem = "confidence"
+	keyDecisions     = "decisions"
+	keyExamples2     = "examples"
+)
+
+const (
 	// Config keys.
 	keyOverview        = "overview"
 	keyReferences2     = "references"

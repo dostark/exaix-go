@@ -5,6 +5,11 @@ import (
 )
 
 const (
+	keyParentRequestID  = "parent_request_id"
+	keyRequestDependsOn = "depends_on"
+)
+
+const (
 	// Config keys.
 	keyObjective       = "objective"
 	keyIngress         = "ingress"
@@ -82,6 +87,20 @@ func decodeFactoryRequestValue(val Value, base Path) (FactoryRequest, error) {
 	out.Trust = leaf.ContentTrustUntrusted
 	if len(issues) > 0 {
 		return FactoryRequest{}, &ValidationError{Issues: issues}
+	}
+	return out, nil
+}
+
+func decodeSpecificationScope(val Value, base Path) (RequestScope, error) {
+	kept, issues := decodeObjectKeys(val, []string{keyIncludes, keyExcludes}, UnknownKeysStrict, base)
+	if val.Kind != KindMap {
+		return RequestScope{}, &ValidationError{Issues: issues}
+	}
+	var out RequestScope
+	out.Includes, issues = requireStringSlice(kept, keyIncludes, base, issues)
+	out.Excludes, issues = requireStringSlice(kept, keyExcludes, base, issues)
+	if len(issues) > 0 {
+		return RequestScope{}, &ValidationError{Issues: issues}
 	}
 	return out, nil
 }

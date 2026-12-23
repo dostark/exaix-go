@@ -5,6 +5,10 @@ import (
 )
 
 const (
+	keyText = "text"
+)
+
+const (
 	// Config keys.
 	keyCriterionID = "criterion_id"
 	keyVisibility  = "visibility"

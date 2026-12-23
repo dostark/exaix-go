@@ -13,9 +13,6 @@ const (
 	shapeString shapeKind = iota
 	shapeNumber
 	shapeInt
-	shapeBool
-	shapePercent
-	shapeNonEmpty
 	shapeMap
 	shapeEnum
 	shapeList
@@ -43,12 +40,6 @@ type shapeField struct {
 func stringShape() shape { return shape{kind: shapeString} }
 
 func numberShape() shape { return shape{kind: shapeNumber} }
-
-func boolShape() shape { return shape{kind: shapeBool} }
-
-func percentShape() shape { return shape{kind: shapePercent} }
-
-func nonEmptyStringShape() shape { return shape{kind: shapeNonEmpty} }
 
 func mapShape(item shape) shape { return shape{kind: shapeMap, item: &item} }
 
@@ -104,15 +95,6 @@ func validateScalarShape(val Value, p Path, s shape) []Issue {
 	case shapeInt:
 		_, issues := parseIntBounded(val, p, minInt(0))
 		return issues
-	case shapeBool:
-		if val.Kind != KindBool {
-			return []Issue{{Path: p, Code: IssueInvalidType, Message: msgExpectedBool}}
-		}
-	case shapePercent:
-		_, issues := parseFloatBounded(val, p, rangeFloat(0, percentMax))
-		return issues
-	case shapeNonEmpty:
-		return nonEmptyIssues(val, p)
 	case shapeEnum:
 		if val.Kind != KindString || !slices.Contains(s.enum, val.Text) {
 			return []Issue{{Path: p, Code: IssueInvalidValue, Message: "expected one of " + strings.Join(s.enum, ", ")}}
@@ -190,7 +172,7 @@ func normalizeShape(val Value, s shape) Value {
 				return normalizeShape(val, option)
 			}
 		}
-	case shapeString, shapeNumber, shapeInt, shapeBool, shapePercent, shapeNonEmpty, shapeEnum:
+	case shapeString, shapeNumber, shapeInt, shapeEnum:
 		return val
 	}
 	return val
@@ -231,13 +213,6 @@ func extraFields(fields map[string]Value, known []string) map[string]Value {
 		}
 	}
 	return extra
-}
-
-const percentMax = 100
-
-func nonEmptyIssues(val Value, p Path) []Issue {
-	_, issues := nonEmptyString(val, p, nil)
-	return issues
 }
 
 func validateMapShape(val Value, p Path, s shape) []Issue {

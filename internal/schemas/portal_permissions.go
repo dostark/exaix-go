@@ -5,6 +5,11 @@ import (
 )
 
 const (
+	keyAction = "action"
+	keyMode2  = "mode"
+)
+
+const (
 	// Config keys.
 	keyPortalDefaultBranch = "default_branch"
 	keyAlias               = "alias"

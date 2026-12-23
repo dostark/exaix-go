@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -11,6 +12,7 @@ import (
 
 const (
 	confinementDeniedMessage = "Access denied: path is outside the request portal"
+	prefixSearchDivisor      = 2
 
 	confinedParamFileAlias    = "file_path"
 	confinedParamFilePath     = "filePath"
@@ -202,4 +204,27 @@ func safeTokenCount(tok Tokenizer, text string) int {
 		}
 	}
 	return EstimateTokens(text)
+}
+
+// tokenBoundedPrefix returns the longest prefix, in UTF-16 code units, that the estimate keeps within maxTokens.
+func tokenBoundedPrefix(content string, maxTokens int, estimate func(string) (int, error)) (string, error) {
+	if content == "" || maxTokens <= 0 {
+		return "", nil
+	}
+	units := utf16.Encode([]rune(content))
+	low, high, best := 1, len(units), ""
+	for low <= high {
+		length := (low + high) / prefixSearchDivisor
+		candidate := string(utf16.Decode(units[:length]))
+		tokens, err := estimate(candidate)
+		if err != nil {
+			return "", err
+		}
+		if tokens <= maxTokens {
+			best, low = candidate, length+1
+		} else {
+			high = length - 1
+		}
+	}
+	return best, nil
 }

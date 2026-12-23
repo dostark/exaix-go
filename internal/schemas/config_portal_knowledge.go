@@ -5,6 +5,10 @@ import (
 )
 
 const (
+	keyInclusion = "inclusion"
+)
+
+const (
 	// Names that the repository repeats elsewhere as bare literals.
 	portalIgnoreCoverage           = "coverage"
 	portalIgnoreVendor             = "vendor"

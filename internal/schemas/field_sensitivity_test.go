@@ -585,7 +585,6 @@ type realFileKind struct {
 
 func realFileKinds() []realFileKind {
 	return []realFileKind{
-		{name: "flow", schema: "flow.FlowSchema", dir: "flows", pattern: "*.flow.yaml", opt: flowSensitivity()},
 		{
 			name: "blueprint", schema: "blueprint.BlueprintFrontmatterSchema", dir: "blueprints",
 			pattern: "*.md", front: true,
@@ -606,35 +605,6 @@ func realFileKinds() []realFileKind {
 		{
 			name: "plan frontmatter", schema: "plan_schema.PlanFrontmatterSchema", dir: "plans", pattern: "*.md",
 			front: true, opt: planSensitivity(),
-		},
-	}
-}
-
-func flowSensitivity() sensitivity {
-	criterion := func(member string) string { return "steps.*.evaluate.criteria.*.criterion." + member }
-	return sensitivity{
-		Alternatives: map[string][]any{
-			"steps.*.execution_mode": texts(leaf.FlowStepExecutionDeclared, leaf.FlowStepExecutionDynamic),
-			"steps.*.delegateCycle.review.onFail": texts(leaf.FlowGateOnFailRetry, leaf.FlowGateOnFailHalt,
-				leaf.FlowGateOnFailContinueWithWarning),
-			"steps.*.voting.strategy": texts(leaf.VotingStrategyMajority, leaf.VotingStrategyWeighted,
-				leaf.VotingStrategyLLMJudge),
-			"steps.*.parallel.mergeMode": texts(ParallelMergeAll, ParallelMergeOrdered, ParallelMergeConcat,
-				ParallelMergeManual),
-			"steps.*.namespace.writes.*.mode": texts(NamespaceWriteReplace, NamespaceWriteAppend),
-		},
-		Dropped: map[string]string{"steps.*.tools.*": "the pinned schema strips the legacy tools key"},
-		Fixed: map[string]string{
-			"steps.*.id":   "other steps and the output name the step by its id",
-			"steps.*.type": "the other step members depend on the type",
-		},
-		SegmentRenames: map[string]string{
-			"steps.*.evaluate.criteria.*":             "steps.*.evaluate.criteria.*.text",
-			"steps.*.delegateCycle.review.criteria.*": "steps.*.delegateCycle.review.criteria.*.text",
-			"steps.*.evaluate.criteria.*.name":        criterion("name"),
-			"steps.*.evaluate.criteria.*.description": criterion("description"),
-			"steps.*.evaluate.criteria.*.required":    criterion("required"),
-			"steps.*.evaluate.criteria.*.weight":      criterion("weight"),
 		},
 	}
 }

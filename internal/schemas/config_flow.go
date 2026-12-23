@@ -1,6 +1,10 @@
 package schemas
 
 const (
+	defaultFlowMaxGateEvals = 10
+)
+
+const (
 	// Flow.
 	minFlowGateEvals     = 2
 	maxFlowGateEvals     = 100

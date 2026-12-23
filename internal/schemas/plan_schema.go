@@ -8,6 +8,11 @@ import (
 )
 
 const (
+	keyParams  = "params"
+	keyTimeout = "timeout"
+)
+
+const (
 	// Config keys.
 	keyRequestID           = "request_id"
 	keyUpdatedAt           = "updated_at"

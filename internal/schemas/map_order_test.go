@@ -27,10 +27,6 @@ func TestMapValidationIssueOrder(t *testing.T) {
 	kept := func(key, raw string) map[string]Value { return map[string]Value{key: orderValue(t, raw)} }
 	root := Path{}
 	cases := map[string]func() []Issue{
-		"consensus weights": func() []Issue {
-			_, issues := decodeConsensusWeights(kept("weights", `{"c":"x","a":"x","b":"x"}`), root, nil)
-			return issues
-		},
 		"number map": func() []Issue {
 			_, issues := requireNumberMap(kept("m", `{"c":"x","a":"x","b":"x"}`), "m", root, nil)
 			return issues
@@ -86,10 +82,6 @@ func TestMapValidationIssueOrder(t *testing.T) {
 		},
 		"task type map": func() []Issue {
 			_, issues := decodeTaskTypeMap(orderValue(t, `{"c":"x","a":"x","b":"x"}`), root, nil)
-			return issues
-		},
-		"count map": func() []Issue {
-			_, issues := decodeCountMap(kept("m", `{"c":"x","a":"x","b":"x"}`), "m", root, nil)
 			return issues
 		},
 		"shape map": func() []Issue {

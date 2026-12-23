@@ -1,6 +1,10 @@
 package schemas
 
 const (
+	keyWeight = "weight"
+)
+
+const (
 	// Config keys.
 	keyKeywords  = "keywords"
 	keyTaskTypes = "task_types"

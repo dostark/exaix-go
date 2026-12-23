@@ -5,6 +5,10 @@ import (
 )
 
 const (
+	keyRequired = "required"
+)
+
+const (
 	// Config keys.
 	keyRevisionID      = "revision_id"
 	keyMatchSource     = "match_source"

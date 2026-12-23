@@ -55,15 +55,9 @@ func TestNestedReportUnknownKeyModes(t *testing.T) {
 
 func reportSection(t *testing.T, decoded any, section string) Field[Value] {
 	t.Helper()
-	switch doc := decoded.(type) {
-	case Plan:
+	if doc, ok := decoded.(Plan); ok {
 		return map[string]Field[Value]{
 			"analysis": doc.Analysis, "security": doc.Security, "qa": doc.QA, "performance": doc.Performance,
-		}[section]
-	case PortalKnowledge:
-		return map[string]Field[Value]{
-			"astDiagnostics": doc.AstDiagnostics, "testInfo": doc.TestInfo, "licenses": doc.Licenses,
-			"vulnerabilities": doc.Vulnerabilities, "gitHistory": doc.GitHistory,
 		}[section]
 	}
 	t.Fatalf("unexpected decoded type %T", decoded)

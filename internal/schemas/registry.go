@@ -1,17 +1,21 @@
 package schemas
 
+import (
+	"maps"
+	"sync"
+)
+
 // Decoder parses raw bytes under limits into a typed schema value.
 type Decoder func(raw []byte, limits Limits) (any, error)
 
-// Decoders builds and returns the registry of implemented schema decoders.
-func Decoders() map[string]Decoder {
+//nolint:gochecknoglobals // Immutable decoder registry initialized once.
+var cachedDecoders = sync.OnceValue(func() map[string]Decoder {
 	registry := make(map[string]Decoder)
 	registerEnumDecoders(registry)
 	registerProvingDecoders(registry)
 	registerAIConfigDecoders(registry)
 	registerBindingDecoders(registry)
 	registerConfigDecoders(registry)
-	registerVotingDecoders(registry)
 	registerSkillFolderDecoders(registry)
 	registerSkillPinDecoders(registry)
 	registerRuntimeSkillDecoders(registry)
@@ -20,19 +24,16 @@ func Decoders() map[string]Decoder {
 	registerRequestQualityDecoders(registry)
 	registerRequestAnalysisDecoders(registry)
 	registerPlanSchemaDecoders(registry)
-	registerFactoryDecoders(registry)
+	registerFactoryRequestDecoders(registry)
+	registerChildDecisionDecoders(registry)
 	registerBlueprintDecoders(registry)
-	registerFlowNamespaceDecoders(registry)
-	registerFlowGateDecoders(registry)
-	registerFlowDecoders(registry)
-	registerMCPDecoders(registry)
 	registerPortalVerificationDecoders(registry)
 	registerPortalPermissionsDecoders(registry)
 	registerMemoryBankDecoders(registry)
-	registerPortalKnowledgeDecoders(registry)
-	registerAciDocDecoders(registry)
-	registerDogfoodContextDecoders(registry)
-	registerMilestoneEventDecoders(registry)
-	registerStreamingEventDecoders(registry)
 	return registry
+})
+
+// Decoders returns a copy of the cached registry of implemented schema decoders.
+func Decoders() map[string]Decoder {
+	return maps.Clone(cachedDecoders())
 }

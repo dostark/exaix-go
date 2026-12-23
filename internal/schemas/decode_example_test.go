@@ -23,22 +23,20 @@ func TestDecodeRealFileThroughTheExportedAPI(t *testing.T) {
 		t.Fatalf("decoded config root does not match the sample: %+v", cfg.System)
 	}
 
-	flowBytes, err := os.ReadFile(filepath.Join("testdata", "authored", "flows", "feature-development.flow.yaml"))
+	sidecarBytes, err := os.ReadFile(filepath.Join("testdata", "authored", "skills", "code-review", "exaix.yaml"))
 	if err != nil {
-		t.Fatalf("read real flow: %v", err)
+		t.Fatalf("read real skill sidecar: %v", err)
 	}
-	flowDecoder, ok := schemas.Decoders()["flow.FlowSchema"]
+	sidecarDecoder, ok := schemas.Decoders()["skill_folder.SkillSidecarSchema"]
 	if !ok {
-		t.Fatal("flow.FlowSchema is not registered in schemas.Decoders()")
+		t.Fatal("skill_folder.SkillSidecarSchema is not registered in schemas.Decoders()")
 	}
-	decodedFlow, err := flowDecoder(flowBytes, schemas.DefaultLimits())
+	decodedSidecar, err := sidecarDecoder(sidecarBytes, schemas.DefaultLimits())
 	if err != nil {
-		t.Fatalf("decode real flow: %v", err)
+		t.Fatalf("decode real skill sidecar: %v", err)
 	}
-	flow, ok := decodedFlow.(schemas.Flow)
-	if !ok || flow.ID != "feature-development" || flow.Name != "Feature Development Flow" ||
-		len(flow.Steps) == 0 || flow.Steps[0].ID != "analyze-requirements" {
-		t.Fatalf("decoded flow = %#v", decodedFlow)
+	if _, ok := decodedSidecar.(schemas.SkillSidecar); !ok {
+		t.Fatalf("decoded sidecar = %#v", decodedSidecar)
 	}
 
 	envBytes, err := os.ReadFile(filepath.Join("testdata", "envelope", "canonical.json"))

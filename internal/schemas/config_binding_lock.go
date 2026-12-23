@@ -7,6 +7,11 @@ import (
 )
 
 const (
+	keyBinding = "binding"
+	keyFields  = "fields"
+)
+
+const (
 	keyStepID = "step_id"
 	// Config keys.
 	keySchema            = "schema"
