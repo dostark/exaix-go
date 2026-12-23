@@ -19,8 +19,8 @@ import (
 )
 
 const (
-	testGitAcceptedVersion = "2.44.4"
-	testGitOldVersion      = "2.43.6"
+	testGitAcceptedVersion = "2.43.0"
+	testGitOldVersion      = "2.29.9"
 )
 
 func writeTestGitWrapper(t *testing.T, dir, version string) {

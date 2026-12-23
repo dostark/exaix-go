@@ -1,4 +1,4 @@
-//go:build !exaix_fakeoci && !exaix_testgit
+//go:build !exaix_fakeoci
 
 package main
 

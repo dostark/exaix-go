@@ -9,37 +9,19 @@ import (
 
 func TestOldGitRefused(t *testing.T) {
 	t.Parallel()
-	floors := []struct {
-		minor int
-		floor int
-	}{
-		{43, 7},
-		{44, 4},
-		{45, 4},
-		{46, 4},
-		{47, 3},
-		{48, 2},
-		{49, 1},
-		{50, 1},
-	}
-	for _, tc := range floors {
-		t.Run(fmt.Sprintf("minor_%d", tc.minor), func(t *testing.T) {
-			t.Parallel()
-			checkVersionFloor(t, tc.minor, tc.floor)
-		})
-	}
+	t.Run("minor below floor refuses", func(t *testing.T) {
+		t.Parallel()
+		requireVersionCheck(t, "git version 2.29.9\n", false)
+		requireVersionCheck(t, "git version 2.30.0\n", true)
+	})
+	t.Run("ubuntu 24.04 git 2.43.0 accepted", func(t *testing.T) {
+		t.Parallel()
+		requireVersionCheck(t, "git version 2.43.0\n", true)
+	})
 	t.Run("major below two refuses", func(t *testing.T) {
 		t.Parallel()
 		requireVersionCheck(t, "git version 1.99.0", false)
 	})
-}
-
-func checkVersionFloor(t *testing.T, minor, floor int) {
-	t.Helper()
-	if floor > 0 {
-		requireVersionCheck(t, fmt.Sprintf("git version 2.%d.%d\n", minor, floor-1), false)
-	}
-	requireVersionCheck(t, fmt.Sprintf("git version 2.%d.%d\n", minor, floor), true)
 }
 
 func TestGitVersionFloorParsesKeptReleases(t *testing.T) {
@@ -49,17 +31,15 @@ func TestGitVersionFloorParsesKeptReleases(t *testing.T) {
 		accept  bool
 		wantErr bool
 	}{
-		{"git version 2.43.6\n", false, false},
-		{"git version 2.43.7\n", true, false},
+		{"git version 2.29.9\n", false, false},
+		{"git version 2.30.0\n", true, false},
+		{"git version 2.43.0\n", true, false},
 		{"git version 2.43.8\n", true, false},
-		{"git version 2.44.0\n", false, false},
-		{"git version 2.44.4\n", true, false},
-		{"git version 2.50.0\n", false, false},
-		{"git version 2.50.1\n", true, false},
+		{"git version 2.44.0\n", true, false},
+		{"git version 2.50.0\n", true, false},
 		{"git version 2.51.0\n", true, false},
 		{"git version 3.0.0\n", true, false},
 		{"git version 1.99.0\n", false, false},
-		{"git version 2.42.9\n", false, false},
 		{"git version 2.099.0\n", false, true},
 		{"", false, true},
 		{"git version\n", false, true},

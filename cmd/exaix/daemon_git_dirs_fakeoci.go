@@ -2,5 +2,9 @@
 
 package main
 
-// daemonGitTrustedDirs trusts the test binary directory for the fake-OCI Git bridge.
-func daemonGitTrustedDirs() []string { return attemptTrustedDirs() }
+import "github.com/dostark/exaix-go/internal/platform/oci"
+
+// daemonGitTrustedDirs prefers the test binary directory (for old-git tests) and falls back to host system dirs.
+func daemonGitTrustedDirs() []string {
+	return append(attemptTrustedDirs(), oci.DefaultTrustedDirs()...)
+}

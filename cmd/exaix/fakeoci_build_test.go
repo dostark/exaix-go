@@ -8,8 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
-	"strings"
 	"testing"
 )
 
@@ -47,9 +45,6 @@ func buildTaggedPrograms(t *testing.T, tags, cgo string) string {
 		if err := linkOrCopy(build, filepath.Join(dir, name)); err != nil {
 			t.Fatalf("place %s: %v", name, err)
 		}
-	}
-	if slices.Contains(strings.Split(tags, ","), fakeOCITag) {
-		writeTestGitWrapper(t, dir, testGitAcceptedVersion)
 	}
 	return filepath.Join(dir, runtimeProgram)
 }

@@ -10,28 +10,11 @@ import (
 )
 
 const (
-	versionPrefix     = "git version "
-	versionPartCount  = 3
-	maxVersionNumber  = 1_000_000
-	supportedMajor    = 2
-	minor43           = 43
-	minor44           = 44
-	minor45           = 45
-	minor46           = 46
-	minor47           = 47
-	minor48           = 48
-	minor49           = 49
-	minor50           = 50
-	minimumMinor      = minor43
-	futureMinorFloor  = minor50
-	minor43PatchFloor = 7
-	minor44PatchFloor = 4
-	minor45PatchFloor = 4
-	minor46PatchFloor = 4
-	minor47PatchFloor = 3
-	minor48PatchFloor = 2
-	minor49PatchFloor = 1
-	minor50PatchFloor = 1
+	versionPrefix    = "git version "
+	versionPartCount = 3
+	maxVersionNumber = 1_000_000
+	supportedMajor   = 2
+	minimumMinor     = 30
 )
 
 // ErrGitVersionUnsupported reports an old, missing or malformed host Git version.
@@ -84,7 +67,7 @@ func parseVersionNumber(raw string) (int, bool) {
 	return value, true
 }
 
-// CheckVersion enforces the accepted host Git release floor.
+// CheckVersion enforces the minimum supported host Git version (2.30.0+).
 func CheckVersion(version Version) error {
 	if version.Major > supportedMajor {
 		return nil
@@ -92,40 +75,7 @@ func CheckVersion(version Version) error {
 	if version.Major != supportedMajor || version.Minor < minimumMinor {
 		return ErrGitVersionUnsupported
 	}
-	if version.Minor > futureMinorFloor {
-		return nil
-	}
-	floor, ok := gitVersionFloor(version.Minor)
-	if !ok {
-		return ErrGitVersionUnsupported
-	}
-	if version.Patch < floor {
-		return ErrGitVersionUnsupported
-	}
 	return nil
-}
-
-func gitVersionFloor(minor int) (int, bool) {
-	switch minor {
-	case minor43:
-		return minor43PatchFloor, true
-	case minor44:
-		return minor44PatchFloor, true
-	case minor45:
-		return minor45PatchFloor, true
-	case minor46:
-		return minor46PatchFloor, true
-	case minor47:
-		return minor47PatchFloor, true
-	case minor48:
-		return minor48PatchFloor, true
-	case minor49:
-		return minor49PatchFloor, true
-	case minor50:
-		return minor50PatchFloor, true
-	default:
-		return 0, false
-	}
 }
 
 // ReadVersion runs `git --version` with the hardened environment and parses its output.

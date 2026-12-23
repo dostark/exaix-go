@@ -490,7 +490,7 @@ func assertHardenedRequest(t *testing.T, req l1.ProcessRequest, wantPrefix []str
 func checkOldGitVersionRefused(t *testing.T) {
 	t.Helper()
 	old := &fakeGitRunner{run: func(context.Context, l1.ProcessRequest) (l1.RawProcessOutput, error) {
-		return l1.RawProcessOutput{ExitCode: 0, Stdout: "git version 2.43.6\n"}, nil
+		return l1.RawProcessOutput{ExitCode: 0, Stdout: "git version 2.29.9\n"}, nil
 	}}
 	version, err := ReadVersion(context.Background(), old)
 	if err != nil {
