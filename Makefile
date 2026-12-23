@@ -88,16 +88,21 @@ VERIFY_RESOURCE_LIMIT ?= 4000000
 # CHECK_STAMP holds the key of the last tree that passed check. The key covers the index tree,
 # the Go version and the untracked files, so any change to them runs check again.
 CHECK_STAMP := $(shell git rev-parse --path-format=absolute --git-path exaix-check-pass 2>/dev/null)
+CHECK_STEP_STAMP := $(shell git rev-parse --path-format=absolute --git-path exaix-check-step-pass 2>/dev/null)
+STEP_BASE ?=
 CHECK_KEY = { git write-tree && $(GO) version && git ls-files -o --exclude-standard && \
   git ls-files -o --exclude-standard | git hash-object --stdin-paths; } | git hash-object --stdin
 
-.PHONY: docs-update check check-cached ci build-all check-index fmt agentsdoc docs-check pkgdoc layercheck witness conformance sqlitequal inventory inventory-close parsers vet tidy lint lint-version vuln test build stub hooks scenarios formalgate formalgate-version verify
+.PHONY: docs-update check check-step check-cached ci build-all check-index fmt agentsdoc docs-check pkgdoc layercheck witness conformance sqlitequal inventory inventory-close parsers vet tidy lint lint-version vuln test build stub hooks scenarios formalgate formalgate-version verify
 
-# CHECK_TARGETS is the step gate list. tools/gaterun runs it in order and prints each target's duration.
-CHECK_TARGETS := check-index fmt agentsdoc layercheck docs-check pkgdoc conformance inventory inventory-close parsers vet tidy lint test build stub
+# STEP_STATIC_TARGETS are the static gates shared by check-step and check.
+STEP_STATIC_TARGETS := check-index fmt agentsdoc layercheck docs-check pkgdoc conformance inventory inventory-close parsers vet tidy lint
 ifneq ($(strip $(WITNESS_FILES)),)
-CHECK_TARGETS += witness
+STEP_STATIC_TARGETS += witness
 endif
+
+# CHECK_TARGETS is the full gate list. tools/gaterun runs it in order and prints each target's duration.
+CHECK_TARGETS := $(STEP_STATIC_TARGETS) test build stub
 
 # The stamp is written on its own recipe line: make runs a line that names $(MAKE) even under -n,
 # and a dry run must never record a pass.
@@ -106,14 +111,25 @@ check:
 	@set -eu; \
 	if [ -n "$(CHECK_STAMP)" ]; then key="$$($(CHECK_KEY))"; printf '%s\n' "$$key" > "$(CHECK_STAMP)"; fi
 
-# check-cached skips check when the stamp matches the current key. The pre-commit hook calls it.
-# Otherwise tools/gaterun runs check, or only the document gates and the tests that read the
-# staged documents when every staged path is a document.
+# check-step runs the static gates, affected internal package tests, and go build ./... when all
+# changed paths sit under internal/ outside verified components; otherwise it runs full make check.
+check-step:
+	@GOWORK=off $(GO) run ./tools/gaterun step -make "$(MAKE)" -go "$(GO)" -base "$(STEP_BASE)" $(STEP_STATIC_TARGETS)
+	@set -eu; \
+	if [ -n "$(CHECK_STEP_STAMP)" ]; then key="$$($(CHECK_KEY))"; printf '%s\n' "$$key" > "$(CHECK_STEP_STAMP)"; fi
+
+# check-cached skips check when the full stamp matches, or when the step stamp matches on an
+# internal-only staged tree. The pre-commit hook calls it.
 check-cached:
 	@set -eu; \
 	if [ -n "$(CHECK_STAMP)" ] && [ -s "$(CHECK_STAMP)" ] && git diff --quiet && \
 	  key="$$($(CHECK_KEY))" && [ "$$key" = "$$(cat "$(CHECK_STAMP)")" ]; then \
 	  echo "make check passed on this tree. Skipping the rerun."; \
+	  GOWORK=off $(GO) run ./tools/gaterun verify-staged -make "$(MAKE)"; \
+	elif [ -n "$(CHECK_STEP_STAMP)" ] && [ -s "$(CHECK_STEP_STAMP)" ] && git diff --quiet && \
+	  key="$$($(CHECK_KEY))" && [ "$$key" = "$$(cat "$(CHECK_STEP_STAMP)")" ] && \
+	  GOWORK=off $(GO) run ./tools/gaterun step-eligible >/dev/null 2>&1; then \
+	  echo "make check-step passed on this internal-only tree. Skipping the rerun."; \
 	  GOWORK=off $(GO) run ./tools/gaterun verify-staged -make "$(MAKE)"; \
 	else \
 	  GOWORK=off $(GO) run ./tools/gaterun precommit -make "$(MAKE)" -go "$(GO)"; \
@@ -131,6 +147,7 @@ build-all:
 check-index:
 	@set -eu; \
 	if [ -n "$(CHECK_STAMP)" ]; then : > "$(CHECK_STAMP)"; fi; \
+	if [ -n "$(CHECK_STEP_STAMP)" ]; then : > "$(CHECK_STEP_STAMP)"; fi; \
 	if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then \
 	  git diff --quiet || { echo "Unstaged tracked changes are present. Stage or revert them before check."; exit 1; }; \
 	fi

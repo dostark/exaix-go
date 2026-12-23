@@ -343,15 +343,18 @@ func externalSchemaSelfImport(module module, directory, filename, packageName, i
 func importDiagnostics(
 	module module, goos, relativeDir, relativeFile, importPath string, isWitness bool,
 ) []diagnostic {
-	var items []diagnostic
+	items := testutilImportDiagnostics(module, relativeDir, relativeFile, importPath)
 	internal := isUnderImport(importPath, module.path+"/internal")
+	testutilImport := isUnderImport(importPath, module.path+"/internal/testutil")
+	isTestFile := strings.HasSuffix(relativeFile, "_test.go")
 	switch {
 	case isUnderPath(relativeDir, "internal/leaf") && internal:
 		items = append(items, diagnostic{
 			relativeFile, "leaf", "leaf packages import no internal package: " + importPath,
 		})
 	case isUnderPath(relativeDir, "internal/schemas") && internal &&
-		!isUnderImport(importPath, module.path+"/internal/leaf"):
+		!isUnderImport(importPath, module.path+"/internal/leaf") &&
+		(!isTestFile || !testutilImport):
 		items = append(items, diagnostic{
 			relativeFile, "schemas", "schemas may import only internal/leaf: " + importPath,
 		})
@@ -371,6 +374,26 @@ func importDiagnostics(
 	}
 	items = append(items, runtimeBoundaryDiagnostics(goos, relativeDir, relativeFile, importPath, isWitness)...)
 	return append(items, verifiedImportDiagnostics(module, relativeDir, relativeFile, importPath)...)
+}
+
+func testutilImportDiagnostics(module module, relativeDir, relativeFile, importPath string) []diagnostic {
+	internal := isUnderImport(importPath, module.path+"/internal")
+	testutilImport := isUnderImport(importPath, module.path+"/internal/testutil")
+	isTestFile := strings.HasSuffix(relativeFile, "_test.go")
+	if isUnderPath(relativeDir, "internal/testutil") {
+		if isIO(importPath) || (internal && (!isTestFile || !testutilImport)) {
+			return []diagnostic{{
+				relativeFile, "testutil", "internal/testutil imports only non-I/O stdlib packages: " + importPath,
+			}}
+		}
+		return nil
+	}
+	if testutilImport && !isTestFile {
+		return []diagnostic{{
+			relativeFile, "testutil-production", "production code must not import internal/testutil: " + importPath,
+		}}
+	}
+	return nil
 }
 
 func runtimeBoundaryDiagnostics(goos, relativeDir, relativeFile, importPath string, isWitness bool) []diagnostic {

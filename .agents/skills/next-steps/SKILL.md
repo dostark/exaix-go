@@ -32,9 +32,10 @@ Key points
   plan's per-step `**Status:**` markers, before writing code. Trusting stale chat
   re-implements committed work or drafts against a changed design.
 
-- Use focused, file-scoped `go test ./path/...` during RED, GREEN and fixes. Run the full
-  `make check` once at the step's commit boundary. The pre-commit hook then skips the rerun
-  on the same tree.
+- Use focused, file-scoped `go test ./path/...` during RED, GREEN and fixes. Run
+  `make check-step` once at the commit boundary for `internal/`-only steps, or full
+  `make check` for `cmd/`, cutover, and multi-tree steps. The pre-commit hook then skips
+  the rerun on the same tree.
 
 - **Tests must RUN and pass before a step is complete.** A `_test.go` file that was only
   written and compiled does not count. Go caches passing results: use `-count=1` when you
@@ -84,11 +85,13 @@ Validation policy
        `go test ./...` or `make test` before it. That duplicate costs one full suite.
        Run each of the cross-repository gates in the [commit skill](../commit/SKILL.md) whose trigger the step meets
        before the commit.
-   0c. The pre-commit hook runs `make check-cached`, so `make check` is the commit gate, not
-       the inner loop. During RED, GREEN and fixes use focused tests. Before the step's commit,
-       stage all changes and run `make check` once. The hook then skips the rerun on the same
-       tree. Follow the gate order in the commit skill. `make hooks` installs the pre-commit and
-       commit-msg hooks once per clone.
+   0c. The pre-commit hook runs `make check-cached`, so `make check-step` (for
+       `internal/`-only steps) or `make check` (for `cmd/`, cutover, or multi-tree steps)
+       is the commit gate, not the inner loop. During RED, GREEN and fixes use focused
+       tests. Before the step's commit, stage all changes and run `make check-step` or
+       `make check` once. The hook then skips the rerun on the same tree. Follow the gate
+       order in the commit skill. `make hooks` installs the pre-commit and commit-msg hooks
+       once per clone.
        `make check` starts with `check-index`, which
        refuses to run while unstaged tracked changes exist: a staged snapshot must not hide
        a worktree fix.
@@ -111,12 +114,14 @@ RED phase
       Confirm what will be built.
       If the step changes a reader-facing contract, apply [doc](../doc/SKILL.md) before
       writing the test. Use this rule even when an older manifest omits the skill.
-   1a. **Verify the previous step first.** Do not trust status markers alone. Re-read its
-       Success Criteria and confirm each is ✅ and verifiable by a passing test or a
-       production grep (re-run if needed), or is a tracked gap. A previous-step gap
-       contaminates everything above it. Determine "which step am I on" from
-       `git log --oneline` in the parent, the planning tree and this repository, plus the
-       plan's `**Status:**` markers — not chat memory.
+   1a. **Verify the previous step first.** When Step N-1 passed Stage 2 step review in the
+       current pipeline, run the parent boundary script from the parent checkout:
+       `deno run -A scripts/check_step_boundary.ts --plan <plan> --step <N-1> --check-clean`.
+       Otherwise re-read Step N-1 Success Criteria and confirm each is ✅ and verifiable by
+       a passing test or a production grep (re-run if needed), or is a tracked gap. A
+       previous-step gap contaminates everything above it. Determine "which step am I on"
+       from `git log --oneline` in the parent, the planning tree and this repository, plus
+       the plan's `**Status:**` markers — not chat memory.
    1b. **TS parity.** Read the plan's §2K row for this step and the frozen TS source at the
        commit named in Sources. A `keep` row names the recorded case or test that replays
        the TS output; that test is part of the step's RED/GREEN set. A `redesign` or `omit`
@@ -237,8 +242,11 @@ REFACTOR + CI gates
       `CGO_ENABLED=0`, after the host build. `make build`, which `make check` runs, builds
       `linux/amd64` only. `make stub` when `editionstub` changes and
       must print `edition stub ok`.
-  22. Stage every change, then run `make check` once. It runs `check-index`, so an unstaged
-      tracked change fails it by design. Fix that first, not the gate.
+  22. Stage every change, then run `make check-step` (for `internal/`-only steps) or
+      `make check` (for `cmd/`, cutover, or multi-tree steps) once. Both start with
+      `check-index`, so an unstaged tracked change fails by design. Fix that first, not the
+      gate. Keep step evidence in the plan concise (commands, counts, commit SHAs); put
+      detailed mutation transcripts in the commit body or pipeline record.
   22a. Execute every test the step implements before marking anything done. A scenario or
        fixture test that was only parsed but never run does not satisfy this gate. If the
        environment cannot run it, either DEFER the criterion (`- ⚠️ deferred <text> →

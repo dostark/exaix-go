@@ -31,11 +31,13 @@ The orchestrator does not implement code, edit the plan, review code, or commit 
   context, checks reports and artifacts, tracks cycles, and escalates to the owner. It does
   not author code, edit plan text, review its own subagents' work, or commit repository
   changes. Read-only `git status`, `git log`, and file reads are allowed for state checks.
-- **Every implementation step verifies the previous step first.** Before editing Step N, the
-  fresh implementer subagent must verify Step N-1 against its committed Success Criteria,
-  tests, and Reachability Ledger evidence, as `next-steps` step 1a requires. If verification
-  fails, the subagent must not edit Step N; the orchestrator repairs the previous step with a
-  fresh subagent and relaunches a fresh Step N subagent.
+- **Every implementation step verifies the previous step boundary first.** When Step N-1
+  just passed Step Review with a clean worktree, run the parent
+  `scripts/check_step_boundary.ts --plan <plan> --step <N-1> --check-clean` script to
+  verify the boundary mechanically instead of re-running prose verification. Fall back to
+  manual verification only if Step N-1 was not reviewed in this session or the script fails.
+  If verification fails, the subagent must not edit Step N; the orchestrator repairs the
+  previous step with a fresh subagent and relaunches a fresh Step N subagent.
 - **Review every step before the next step starts.** A fresh read-only reviewer checks each
   step commit, so that a defect does not stay under later steps. This review does not replace
   Stage 3.
@@ -182,14 +184,14 @@ Determine the ordered numbered steps from the plan. Do not skip, merge, or reord
    [go-tdd-workflow](../go-tdd-workflow/SKILL.md), and any step skill or portal skill named
    by the plan or step-manifest.
 2. Require the subagent to verify Step `N-1` before it edits Step `N`:
-   - Read Step `N-1` Success Criteria, planned tests, Reachability Ledger rows, and the
-     previous commit history.
-   - Confirm every criterion and test is marked done with a staged or committed path, every
-     ledger row is `✅` or explicitly deferred with a live row, and no `- [ ]` remains in
-     Step `N-1`.
-   - Re-run the focused tests or production greps named by Step `N-1`.
-   - Report `previous_step: PASSED` with the commands and evidence, or
-     `previous_step: FAILED` with the failing criterion, test, or commit.
+   - When Step `N-1` passed Stage 2 Step Review cleanly, run the parent boundary script:
+     `deno run -A scripts/check_step_boundary.ts --plan <plan> --step <N-1> --check-clean`
+     (from the parent checkout) and confirm it exits 0.
+   - If Step `N-1` was not reviewed in this pipeline session or the script reports a failure,
+     perform full manual verification of Step `N-1` Success Criteria, planned tests, and
+     Reachability Ledger rows before proceeding.
+   - Report `previous_step: PASSED` with the command and output, or `previous_step: FAILED`
+     with the failing criterion, test, or commit.
    - For Step 1, verify the plan is ready, the base commit is the expected clean base, and
      the worktree is clean instead of verifying Step 0.
 3. If the subagent reports `previous_step: FAILED`, it must stop without editing Step `N`.
@@ -200,8 +202,10 @@ Determine the ordered numbered steps from the plan. Do not skip, merge, or reord
    through RED → GREEN → VERIFY → REFACTOR → CI → DOC. It must:
    - Mark every met Success Criterion and Planned Test `✅` with the required parent
      repository path, keep every Reachability Ledger row current, and leave no `- [ ]` in
-     Step `N`.
-   - Run focused tests, the owning gates, and `make check` once at the step boundary.
+     Step `N`. Keep step evidence concise (commands, counts, commit SHAs); put detailed
+     mutation transcripts in commit messages or the pipeline record.
+   - Run focused tests, the owning gates, and `make check-step` (for `internal/`-only steps)
+     or `make check` (for `cmd/`, cutover, or multi-tree steps) once at the step boundary.
    - Stage every file and commit the plan step through the parent
      `commit_plan_step.ts` orchestrator with the required `plan:` field from
      [commit](../commit/SKILL.md) and the parent checkout. Check the branch before and after
@@ -227,8 +231,8 @@ Run this for every numbered step, the last step included.
    [review-phase-code](../review-phase-code/SKILL.md) to the Step `N` plan text.
    - A Reachability Ledger row that is `⏳` and names a later step is not a finding.
    - Missing work that a later step owns is not a finding.
-   - Use the implementer's `make check` result as gate evidence. Run only the focused tests
-     and checks that a finding needs.
+   - Use the implementer's `make check-step` or `make check` result as gate evidence. Run
+     only the focused tests and checks that a finding needs.
 2. Launch a fresh **step security reviewer** subagent when Step `N` touches external input, a
    path, a subprocess, the network, a download, cgo or a secret, or when the step reviewer
    reports three or more `🔒` findings. Tell it to read and follow
@@ -242,7 +246,8 @@ Run this for every numbered step, the last step included.
    the owner.
 6. For blocking findings, launch one fresh **step review repair** subagent. Tell it to read
    and follow [fix-bug](../fix-bug/SKILL.md). It must verify each finding against the code
-   before it edits, change only what the findings need, and run `make check`.
+   before it edits, change only what the findings need, and run `make check-step` (for
+   `internal/`-only repairs) or `make check` (when files outside `internal/` change).
    - For a behavior defect, write the failing test first. For a missing test, show that the
      new test fails when the behavior is broken.
    - Commit in `exaix-go`, then commit the gitlink in the parent, per
@@ -281,10 +286,18 @@ one fresh **witness refresh** subagent when the plan cites a Direction 1 witness
 the worktree is clean.
 
 **Stop condition.** The latest fresh **Go code reviewer** verdict is `✅ Approved` with no
-open findings (or an explicitly owner-accepted disposition recorded in the plan), and the
-latest fresh **phase code reviewer** verdict is `✅ IMPLEMENTATION COMPLETE` with zero open
-`🔴`, `🔒`, `🟡`, `🟠`, or `🔵` gaps, all Reachability Ledger rows `✅`, all Success Metrics
-`- [x]`, and an Outcome row in `## Planning Quality`.
+open blocking findings (`🔴`, `🔒`, `🟡`, `🟠`), and the latest fresh **phase code reviewer**
+verdict is `✅ IMPLEMENTATION COMPLETE` with zero open `🔴`, `🔒`, `🟡`, or `🟠` gaps, all
+Reachability Ledger rows `✅`, all Success Metrics `- [x]`, and an Outcome row in
+`## Planning Quality`. Open `🔵` plan-text drift items (renamed private helpers, step-number
+attribution, or prose wording with no runtime or test defect) do not block Stage 3 and are
+reconciled in one doc-sync pass during Stage 4 closing instead of creating numbered Stage 3
+remediation steps.
+
+**Scope focus (de-duplication with Stage 2).** Because Stage 2 already reviewed each step's
+local implementation and security diff, Stage 3 focuses on cross-step integration,
+Reachability Ledger closure, end-to-end cutover behavior, security boundaries spanning
+multiple steps, and carried `🔵` triage rather than re-auditing step-reviewed local style.
 
 1. Launch a fresh **Go code reviewer** subagent. Tell it to read and follow
    [go-review-code](../go-review-code/SKILL.md) on the full phase diff from the base commit.
@@ -345,6 +358,8 @@ latest fresh **phase code reviewer** verdict is `✅ IMPLEMENTATION COMPLETE` wi
      precondition exists, stop without closing and report it so the orchestrator returns to
      Stage 3.
 3. Apply the closing document state:
+   - Reconcile any carried `🔵` plan-text drift items (renamed private helpers, step-number
+     attribution, wording mismatches) in the plan document in this pass.
    - Add `## Delivered Summary` immediately after the planning-time Executive Summary if it
      is missing. Keep it short and plain-English.
    - Set frontmatter `status: COMPLETED` and the prose `**Status**:` header in the same

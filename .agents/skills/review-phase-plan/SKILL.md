@@ -86,9 +86,12 @@ Key points
 
 - **Trivial gaps (typos, wrong paths, formatting, a clarifying sentence) and mechanical
   contract fixes are fixed IN-PLACE — no gap entry.** A mechanical contract fix adds a missing
-  field, enum value or parameter whose name, type and producer the plan already fixes; trace
-  it to existing code first. Only non-trivial gaps get full entries. Append an "In-Place
-  Fixes" subsection afterward.
+  field, enum value, step ordering, or parameter whose name, type and producer the plan
+  already fixes; trace it to existing code first. During a re-review, when at most two
+  non-security mechanical wiring or ordering fixes remain with no design ambiguity, apply
+  them in-place with diff evidence instead of opening a new gap that drops `V` below its
+  floor and halts the pipeline. Only non-trivial or security-boundary gaps get full entries.
+  Append an "In-Place Fixes" subsection afterward.
 
 - **A first review reads every step; a re-review reads the remediation diff** (Review
   scope), plus the unchanged text of each authority, persistence or scope boundary that the

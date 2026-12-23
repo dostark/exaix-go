@@ -58,8 +58,11 @@ The layer contract is in [docs/layout.md](docs/layout.md). The Factory classific
 
 ## Gates
 
-`make check` is the step gate, `GOFLAGS=-count=1 make check RACE=1` closes a phase and `make ci` is
-the CI list. The [gate tiers](docs/tooling.md#gate-tiers) table in `docs/tooling.md` is the only copy of
+`make check-step` is the fast step gate for `internal/`-only steps (static gates, affected
+`internal/` tests, and `go build ./...`; falls back to `make check` for `cmd/`, `tools/`,
+`editionstub/`, `internal/verified/`, or module changes). `make check` is the full step and
+cutover gate, `GOFLAGS=-count=1 make check RACE=1` closes a phase, and `make ci` is the CI list.
+The [gate tiers](docs/tooling.md#gate-tiers) table in `docs/tooling.md` is the only copy of
 what each tier runs. The [commit skill](.agents/skills/commit/SKILL.md) lists the parent gates that read
 this repository's files.
 
@@ -103,11 +106,13 @@ parent-side action.
 ## Documentation
 
 At the start of an implementation task, identify what changes for a caller, contributor or
-operator. If the task adds or changes a contract they rely on, apply the
-[doc skill](.agents/skills/doc/SKILL.md) before writing its behavior test. Check the final
-diff for changes to that contract. Include the owning documentation and the observed test
-result in the same change. A private refactor that preserves the contract needs only its
-usual regression checks.
+operator. For a multi-step phase plan, user-facing `docs/` and `README.md` updates land in the
+plan's final documentation step so intermediate steps stay focused; steps that add a `make`
+target, tool flag, linter rule or layer tree still update `docs/tooling.md` or `docs/layout.md`
+in the same commit. Outside a multi-step phase plan, apply the
+[doc skill](.agents/skills/doc/SKILL.md) before writing the behavior test and include the owning
+documentation and observed test result in the same change. A private refactor that preserves the
+contract needs only its usual regression checks.
 
 Write `README.md` and `docs/` as production documentation: name no development phase,
 decision number, TypeScript implementation or parent repository there. Write the result

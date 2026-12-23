@@ -43,6 +43,7 @@ func layers() []layerRule {
 		{"internal/broker", "broker"},
 		{"internal/daemon", "daemon"},
 		{"internal/platform", "platform"},
+		{"internal/testutil", "test utility"},
 		{"sdk", "public"},
 		{"runtime", "public"},
 		{"cmd", "command"},

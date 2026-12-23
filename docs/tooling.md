@@ -258,6 +258,7 @@ the directory:
 | `internal/broker` | `broker` |
 | `internal/daemon` | `daemon` |
 | `internal/platform` | `platform` |
+| `internal/testutil` | `test utility` |
 | `sdk`, `runtime` | `public` |
 | `cmd/...` | `command` |
 
@@ -1194,8 +1195,9 @@ verified release.
 | Tier | When | Command | Adds to the tier above |
 | --- | --- | --- | --- |
 | Focused | RED, GREEN and fixes | `go test -run '<Test>' ./<package>` | — |
-| Witness | automatic in `make check` and `make ci` when witness files exist; explicit anytime | `make witness` | `layercheck -tags planwitness`, tagged `go build`, host and four-target foreign compile-only test binaries in a temp directory, host `vet`, and host `lint` |
-| Step | once per plan step, before its commit; the pre-commit hook runs it as `make check-cached` | `make check` | index, format, agent docs, layers, inventory reference, conformance, vet, tidy, lint, the host tests, the `linux/amd64` build and the edition stub |
+| Witness | automatic in `make check-step`, `make check` and `make ci` when witness files exist; explicit anytime | `make witness` | `layercheck -tags planwitness`, tagged `go build`, host and four-target foreign compile-only test binaries in a temp directory, host `vet`, and host `lint` |
+| Step (internal) | once per `internal/`-only plan step or repair round, before its commit | `make check-step` | index, format, agent docs, layers, inventory reference, conformance, parsers, vet, tidy, lint, tests of every changed `internal/` package plus its transitive `internal/` importers, and `go build ./...`; falls back to `make check` for `cmd/`, `tools/`, `editionstub/`, `internal/verified/`, or module changes |
+| Step (full) | `cmd/` steps, cutover steps, or whenever a step changes files outside `internal/` | `make check` | full host test suite including `cmd/exaix` built-binary tests, `linux/amd64` release build, and the edition stub |
 | Close | once, to close a phase or before a merge | `GOFLAGS=-count=1 make check RACE=1` | the race detector; `-count=1` makes every test run fresh instead of reusing a cached pass |
 | CI | every pull request | `make ci` | the vulnerability scan and every release target (`make build-all`) |
 
@@ -1214,10 +1216,13 @@ shorter list in the pre-commit hook; the [gate runner](#gate-runner) section des
 it runs each target in order, prints its duration and stops at the first failure with
 `gate <target>: failed (<duration>)`.
 
-The pre-commit hook calls `go run ./tools/gaterun precommit` through `make check-cached` when the
-check stamp does not match. It reads the staged paths with `git diff --cached --name-only --no-renames`.
-When every staged path is a document, it runs `check-index`, `agentsdoc` and `docs-check`, then
-the tests that read a staged document. Otherwise it runs `make check`.
+The pre-commit hook calls `go run ./tools/gaterun precommit` through `make check-cached` when neither
+stamp matches. `make check` writes the full check stamp; `make check-step` writes the step stamp,
+which `make check-cached` accepts only when `gaterun step-eligible` confirms every staged path is
+under `internal/` outside `internal/verified/` and verified adapters. Otherwise `precommit` reads the
+staged paths with `git diff --cached --name-only --no-renames`. When every staged path is a document,
+it runs `check-index`, `agentsdoc` and `docs-check`, then the tests that read a staged document.
+Otherwise it runs `make check`.
 
 A document here is `README.md`, `AGENTS.md`, or a `.md` file under `docs/` or `.agents/`. A `.md`
 file under `testdata/`, a fixture or a package `README.md` is test input, so staging one runs the

@@ -46,7 +46,11 @@ Unified helpers (prefer over bespoke setup):
   - t.Chdir(dir)                  — temporary working directory, restored automatically
   - httptest.NewServer(handler)   — real HTTP boundary without a remote service
   - exec.CommandContext(ctx, ...) — child process with a bounded lifetime
-  - testing.F                     — fuzz target with a fixed seed corpus
+  - testing.F                     — fuzz target with a fixed seed corpus; run `-fuzztime=5s`
+                                    on any new parser, decoder, cost converter or terminal formatter
+  - internal/testutil/hostile     — reusable hostile strings (`Cc`/`Cf`/bidi/UTF-8/blank/paths),
+                                    numeric bounds (`NaN`/`±Inf`/nano-USD overflow/`MaxSafeJSInt`),
+                                    and reflected-secret corpora (importable by `_test.go` outside `leaf`)
   - fieldSensitivityViolations    — decoder property check in `internal/schemas`: change each authored leaf and
                                     require the decoded field of the same name to change alone. Add a decoder
                                     to `factorySubjects` or `realFileKinds` instead of writing literals.

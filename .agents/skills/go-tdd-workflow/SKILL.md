@@ -75,8 +75,10 @@ RED
          go test ./internal/core/l0/...
          go test -run 'TestReaderRejectsTraversal' ./internal/schemas
      Never skip this step. A test that was only written is not RED evidence.
-  7. Canary a test added to already-working code: break the production behavior, confirm
-     the assertion fails, restore it.
+  7. Canary a test added to already-working code or a named security negative control:
+     break the production guard, confirm the assertion fails, restore it. Bound manual
+     mutation canaries to the step's named security/invariant guards (typically 3–5) and
+     newly added regression tests rather than hand-mutating dozens of lines.
 
 GREEN
   8. Write the minimum implementation in the reserved tree.
@@ -95,11 +97,26 @@ REFACTOR
       - Split a function above complexity 15.
       - Keep the package in its layer and the imports inside the contract.
   12. Run the focused test again. Still green.
+  12a. **Pre-review self-check (before CI/review):**
+       1. Hostile strings: feed `internal/testutil/hostile` corpora (invalid UTF-8, `Cc`/`Cf`
+          controls, bidi, non-characters, non-ASCII whitespace, blank values, path traversal)
+          through every decoded or rendered field.
+       2. Numeric bounds: verify `0`, negative, `NaN`, `±Inf`, `MaxInt64`, `MaxSafeJSInt`,
+          and nano-USD overflow on *both* parsed inputs and derived estimates/math.
+       3. Failure classification: keep cancellation, pre-send policy refusal, pre-send dial
+          failure, and post-write uncertainty distinct.
+       4. Config defaults vs. explicit authoring: verify an explicit authored value that
+          happens to match a default is not misclassified as omitted/derived.
+       5. Distinct timers and limits: keep separate durations (such as retry backoff vs.
+          circuit cooldown) in separate fields and tests.
+       6. Fuzz smoke run: for any new parser, decoder, cost converter, or terminal formatter,
+          add a `Fuzz*` target seeded with `internal/testutil/hostile` and run
+          `go test -fuzz=<Target> -fuzztime=5s ./<pkg>` before review.
 
 CI
   13. make fmt            → gofmt and goimports report nothing
   14. go vet ./...        → or `make vet`, both modules
-  15. make layercheck     → leaf, schemas, l0, cgo and walk rules pass
+  15. make layercheck     → leaf, schemas, l0, testutil, cgo and walk rules pass
   16. make lint           → pinned golangci-lint and formatter diff
   17. make test           → CGO_ENABLED=1 go test ./...; skip it when step 22 follows,
                             because make check runs the same suite. RACE=1 adds -race
@@ -108,8 +125,11 @@ CI
   20. make inventory      → when a ported area or its classification changed
   21. make build          → host build plus linux/amd64; make build-all adds the other
                             release targets when a platform file or build tag changes
-  22. make check          → the step tier of the [gate tiers](../../../docs/tooling.md#gate-tiers) table, plus the cross-repository
-                            gates of the commit skill whose trigger the change meets
+  22. make check-step / make check → `make check-step` for `internal/`-only steps, or
+                            `make check` for `cmd/`, cutover, and multi-tree steps (see
+                            [gate tiers](../../../docs/tooling.md#gate-tiers)), plus the
+                            cross-repository gates of the commit skill whose trigger the
+                            change meets
 
 Coverage (only when the user explicitly requests measurement)
   24. Run `go test -cover ./...` for the focused packages and record the delta. Do not add

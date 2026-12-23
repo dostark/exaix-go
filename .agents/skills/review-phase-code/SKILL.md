@@ -38,6 +38,13 @@ Key points
   `⚠️ deferred` needs a live Reachability Ledger row.
 - Supplied documents are context. Use them, do not ignore them.
 - Classify gaps by severity and write them INTO the parent plan (appended), not only in chat.
+- Reserve numbered remediation steps for real defects (`🔴`, `🔒`, `🟡`, `🟠`). Record `🔵`
+  plan-text drift (renamed unexported helpers, step-number attribution, or prose mismatches
+  where runtime code and tests are sound) as closing doc-sync notes for Stage 4 instead of
+  opening numbered code remediation steps.
+- When Stage 2 already ran per-step code and security reviews, focus Stage 3 on cross-step
+  integration, Reachability Ledger closure, cutover evidence, and security boundaries across
+  steps rather than re-checking step-local style.
 - New remediation steps use the Go step shape, numbered after the last existing step. A
   documentation step is last when interfaces, schemas, the CLI or a corpus format change.
 - Bump the plan version and set Status to "🚧 Gap Remediation In Progress".

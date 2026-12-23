@@ -21,6 +21,7 @@ The reserved trees are:
 | `internal/platform/credential` | Reads provider keys from the startup environment and the Linux Secret Service. It is the only package that may import `github.com/godbus/dbus/v5`. |
 | `internal/platform/tokenizer` | Counts `o200k_base` input tokens with an embedded vocabulary. It is the only package that may import `github.com/tiktoken-go/tokenizer`. |
 | `internal/platform/workerconfine` | Applies the worker Landlock ruleset. It is the only package that may import `github.com/landlock-lsm/go-landlock`. |
+| `internal/testutil`    | Shared test-only helpers and hostile input corpora. Imports non-I/O standard library packages only and may be imported only by `_test.go` files outside `internal/leaf`. |
 | `cmd/exaix_native`     | The only package tree that may contain `import "C"`.                                        |
 
 ## Why this layout

@@ -41,8 +41,12 @@ Key points
 - An owner action (branch protection, hosted scan, owner decision) is marked owner-gated, not
   written as an agent step.
 - New remediation steps continue after the last step, use the same `target_branch`, and carry a
-  valid `step-manifest`. A documentation step is final when interfaces, schemas, the CLI or a
-  corpus format change.
+  valid `step-manifest`. If closing a dependency gap makes a pending step depend on a higher
+  pending step number, renumber the pending steps immediately so execution order stays
+  strictly topological (`depends_on` always `< step`). A documentation step is final when
+  interfaces, schemas, the CLI or a corpus format change.
+- Collapse prior remediation records into a brief index when a phase goes through multiple
+  cycles so the active plan remains concise for downstream subagents.
 - After remediation: re-run the planned Go tests and the gates the steps name, bump the
   document version and update the Status line.
 - Self-verify before finalizing (Phase 2A). Check every claim the remediation adds or changes

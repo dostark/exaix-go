@@ -46,7 +46,26 @@ Key points
   number). Refer to it in prose, not as a Markdown link, because this checker cannot
   resolve a parent path.
 
-- Keep 8–10 implementation steps max. Split larger features into two sequential phases.
+- Keep 6–8 implementation steps max (1–2 related capabilities per phase). Split larger
+  multi-subsystem features into sequential phases before drafting steps.
+
+- **Phase 0: Decisions & Boundary Grounding (before writing steps).** Survey existing Go
+  boundary gates (admission, egress, credentials, schemas) and the frozen TS §2K deltas
+  (`redesign`/`omit`) first. Resolve contradictions against existing gates and batch every
+  owner decision before drafting step actions or a Falsification Matrix.
+
+- **Specify contracts and invariants, not unexported internal helper layout.** Pin public
+  and cross-layer contracts, State × Trigger matrices, exact reason/event/config
+  vocabularies, security invariants, and acceptance tests. Do not prescribe unexported
+  helper signatures or step-to-step internal plumbing in prose; let the Go compiler and
+  step tests own internal factoring.
+
+- **Keep pending step numbers strictly topological.** When splitting or re-ordering
+  pending steps, renumber them so `depends_on` never references a higher step number.
+
+- **Keep the active plan lean.** Record concise commit SHAs, test names, and gate pass
+  lines in the plan; keep verbose RED/GREEN/canary transcripts in commit messages or
+  pipeline records so the plan stays short and readable for fresh subagents.
 
 - Balance step workload (§2I) during drafting. Split overloaded steps into bounded
   checkpoints with separate Success Criteria and Planned Tests. Do not merge work to meet

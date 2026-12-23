@@ -28,7 +28,10 @@ Key points
 - Do not duplicate the layer or tooling rules. One document owns each fact and the others
   link to it.
 - A behavior change with a user-visible command, flag, environment variable or output
-  format updates its document in the same commit.
+  format updates its document in the same commit, except inside a multi-step phase plan
+  where user-facing `docs/` and `README.md` updates are consolidated in the final
+  documentation step. A step that adds a `make` target, tool flag, linter rule or layer
+  tree always updates `docs/tooling.md` or `docs/layout.md` in the same commit.
 
 Canonical prompt (short):
 "Identify the reader and the question they need answered about {component/feature}.

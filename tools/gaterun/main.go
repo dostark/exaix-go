@@ -25,6 +25,11 @@ const (
 	exitUsage              = 2
 	durationPrecision      = 100 * time.Millisecond
 	markdownSuffix         = ".md"
+	goWorkOffEnv           = "GOWORK=off"
+	cgoEnabledEnv          = "CGO_ENABLED=1"
+	cgoDisabledEnv         = "CGO_ENABLED=0"
+	makeCheckTarget        = "check"
+	makeNoPrintDirFlag     = "--no-print-directory"
 	verifiedDirPrefix      = "internal/verified/"
 	adapterReachability    = "internal/core/l0/reachability.go"
 	adapterDecision        = "internal/core/l0/decision.go"
@@ -36,7 +41,8 @@ const (
 )
 
 var errUsage = errors.New("usage: gaterun run [-make <make>] <target>... | " +
-	"gaterun precommit [-make <make>] [-go <go>] | gaterun verify-staged [-make <make>]")
+	"gaterun precommit [-make <make>] [-go <go>] | gaterun verify-staged [-make <make>] | " +
+	"gaterun step [-make <make>] [-go <go>] [-base <ref>] <static-target>... | gaterun step-eligible")
 
 // step is one gate: the name the report prints and the function that runs it.
 type step struct {
@@ -61,6 +67,7 @@ func dispatch(args []string) error {
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	makeCommand := flags.String("make", "make", "the make command that runs a gate target")
 	goCommand := flags.String("go", "go", "the go command that runs the selected tests")
+	baseRef := flags.String("base", "", "optional git base revision for step change detection")
 	if err := flags.Parse(args[1:]); err != nil {
 		return errUsage
 	}
@@ -80,6 +87,16 @@ func dispatch(args []string) error {
 			return errUsage
 		}
 		return verifyStaged(*makeCommand)
+	case "step":
+		if flags.NArg() == 0 {
+			return errUsage
+		}
+		return runStepGate(*makeCommand, *goCommand, *baseRef, flags.Args())
+	case "step-eligible":
+		if flags.NArg() != 0 {
+			return errUsage
+		}
+		return checkStepEligible()
 	default:
 		return errUsage
 	}
@@ -116,11 +133,15 @@ func precommit(makeCommand, goCommand string) error {
 		return err
 	}
 	if !docsOnly(paths) {
-		if runErr := run(nil, makeCommand, "--no-print-directory", "check"); runErr != nil {
+		if runErr := run(nil, makeCommand, makeNoPrintDirFlag, makeCheckTarget); runErr != nil {
 			return runErr
 		}
 		return verifyStaged(makeCommand)
 	}
+	return runDocOnlyGate(makeCommand, goCommand, paths)
+}
+
+func runDocOnlyGate(makeCommand, goCommand string, paths []string) error {
 	selected, err := selectDocTests(".", paths)
 	if err != nil {
 		return err
@@ -128,7 +149,7 @@ func precommit(makeCommand, goCommand string) error {
 	fmt.Printf("gaterun: only documents are staged; running the document gates and the tests of %d packages\n",
 		len(selected))
 	steps := makeSteps(makeCommand, docGates())
-	testEnv := []string{"GOWORK=off", "CGO_ENABLED=1"}
+	testEnv := []string{goWorkOffEnv, cgoEnabledEnv}
 	for _, args := range testCommands(selected) {
 		steps = append(steps, step{
 			name: goCommand + " " + strings.Join(args, " "),
