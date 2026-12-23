@@ -180,7 +180,6 @@ type AssetDigest struct {
 type WorkerReport struct {
 	Assets               []AssetDigest `json:"assets"`
 	AssetsReadOnly       bool          `json:"assets_read_only"`
-	LandlockABI          int           `json:"landlock_abi,omitempty"`
 	SeccompProfileSHA256 string        `json:"seccomp_profile_sha256,omitempty"`
 }
 

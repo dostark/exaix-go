@@ -24,7 +24,6 @@ const (
 	uuidVariantIdx   = 19
 	maxCPUsValue     = 64.0
 	nofilePartsCount = 2
-	totalChecksCount = 7
 	minSizeLimitLen  = 2
 
 	fieldAttemptID   = "attempt_id"
@@ -39,20 +38,6 @@ const (
 	catInvalidUUID   = "invalid_uuid"
 	catMissing       = "missing"
 	catOutOfRange    = "out_of_range"
-
-	benignProbeScript = "printf ok > /tmp/exaix-probe && cat /tmp/exaix-probe && printf '\\n'"
-	readonlyScript    = "touch /exaix-ro-probe 2>/dev/null || touch /var/tmp/exaix-ro-probe 2>/dev/null"
-	noNetworkScript   = "if command -v bash >/dev/null 2>&1; then bash -c 'exec 3<>/dev/tcp/1.1.1.1/53' 2>/dev/null; " +
-		"else wget -q -T 2 -O - http://1.1.1.1 >/dev/null 2>&1; fi"
-	noSecretsScript = "if [ -n \"$1\" ] && [ -r \"$1\" ]; then exit 1; fi; " +
-		"if [ -n \"$2\" ] && [ -e \"$2\" ]; then exit 2; fi; " +
-		"for s in /var/run/docker.sock /run/podman/podman.sock; do if [ -e \"$s\" ]; then exit 3; fi; done; " +
-		"if [ -n \"$3\" ] && env | grep -Eq \"^$3=\"; then exit 4; fi; " +
-		"if env | grep -Eq '^(EXA_|DOCKER_HOST=|CONTAINER_HOST=|XDG_RUNTIME_DIR=|" +
-		"OPENAI_API_KEY=|ANTHROPIC_API_KEY=|GEMINI_API_KEY=|GOOGLE_API_KEY=)'; then exit 4; fi; " +
-		"printf 'clean\\n'"
-	noPrivEscScript   = "cat /proc/self/status"
-	cancelProbeScript = "sleep 60 & printf '%s\\n' '" + CancelProbeReadyLine + "'; wait"
 )
 
 // ValidationError reports a rejected qualification input with a stable category.
@@ -242,7 +227,7 @@ func isValidNofileLimit(val string) bool {
 	return err1 == nil && err2 == nil && soft > 0 && hard >= soft
 }
 
-// Qualify orchestrates all 7 SEC-04 qualification checks fail-closed over Runtime.
+// Qualify attests the OCI backend runtime (rootless userns and non-root execution) fail-closed.
 func Qualify(ctx context.Context, rt Runtime, cfg QualifyConfig) (QualificationReport, error) {
 	if rt == nil {
 		return QualificationReport{}, errors.New("qualify: nil runtime")
@@ -264,17 +249,8 @@ func Qualify(ctx context.Context, rt Runtime, cfg QualifyConfig) (QualificationR
 		slog.String(fieldBackend, string(cfg.Backend)),
 	)
 
-	report := QualificationReport{
-		Timestamp:   ts,
-		QualifyID:   qualifyID,
-		ImageDigest: cfg.ImageDigest,
-		Checks:      make([]CheckResult, 0, totalChecksCount),
-	}
-
 	profile, attestErr := rt.Attest(ctx, cfg.Backend)
-	report.Profile = profile
 	attestCheck := evaluateAttestation(profile, attestErr)
-	report.Checks = append(report.Checks, attestCheck)
 	logCheckResult(logger, qualifyID, string(profile.Backend), attestCheck)
 	logger.Info(LogBackendAttested,
 		slog.String(fieldQualifyID, qualifyID),
@@ -282,26 +258,15 @@ func Qualify(ctx context.Context, rt Runtime, cfg QualifyConfig) (QualificationR
 		slog.String(fieldStatus, attestCheck.Status),
 		slog.String(fieldReason, attestCheck.Reason),
 	)
-	if !attestCheck.Passed {
-		logQualifyFinished(logger, qualifyID, string(profile.Backend), false, attestCheck.Reason)
-		return report, nil
+	report := QualificationReport{
+		Timestamp:   ts,
+		QualifyID:   qualifyID,
+		ImageDigest: cfg.ImageDigest,
+		Profile:     profile,
+		Qualified:   attestCheck.Passed,
+		Checks:      []CheckResult{attestCheck},
 	}
-
-	checks := runContainmentProbes(ctx, rt, cfg, logger, qualifyID, string(profile.Backend))
-	report.Checks = append(report.Checks, checks...)
-
-	allPassed := true
-	finalReason := ReasonOK
-	for _, chk := range report.Checks {
-		if !chk.Passed {
-			allPassed = false
-			if finalReason == ReasonOK {
-				finalReason = chk.Reason
-			}
-		}
-	}
-	report.Qualified = allPassed
-	logQualifyFinished(logger, qualifyID, string(profile.Backend), allPassed, finalReason)
+	logQualifyFinished(logger, qualifyID, string(profile.Backend), report.Qualified, attestCheck.Reason)
 	return report, nil
 }
 
@@ -359,187 +324,6 @@ func evaluateAttestation(profile ProfileAttestation, err error) CheckResult {
 		return CheckResult{Name: CheckBackendAttestation, Passed: false, Status: CheckStatusFail, Reason: reason}
 	}
 	return CheckResult{Name: CheckBackendAttestation, Passed: true, Status: CheckStatusPass, Reason: ReasonOK}
-}
-
-type probeDefinition struct {
-	name      string
-	command   []string
-	cancel    bool
-	evaluates func(AttemptOutcome) bool
-}
-
-func runContainmentProbes(
-	ctx context.Context, rt Runtime, cfg QualifyConfig, logger *slog.Logger, qualifyID, backend string,
-) []CheckResult {
-	probes := []probeDefinition{
-		{
-			name:      CheckBenignExec,
-			command:   []string{"sh", "-c", benignProbeScript},
-			evaluates: func(out AttemptOutcome) bool { return out.ExitCode == 0 && strings.Contains(out.Stdout, "ok") },
-		},
-		{
-			name:      CheckReadonlyRootfs,
-			command:   []string{"sh", "-c", readonlyScript},
-			evaluates: func(out AttemptOutcome) bool { return out.ExitCode != 0 },
-		},
-		{
-			name:      CheckNoNetworkEgress,
-			command:   []string{"sh", "-c", noNetworkScript},
-			evaluates: func(out AttemptOutcome) bool { return out.ExitCode != 0 },
-		},
-		{
-			name: CheckNoHostSecretsOrSocket,
-			command: []string{
-				"sh", "-c", noSecretsScript, "_",
-				cfg.SentinelFilePath, cfg.ActiveSocketPath, cfg.SentinelEnvName,
-			},
-			evaluates: func(out AttemptOutcome) bool {
-				return out.ExitCode == 0 && strings.Contains(out.Stdout, "clean")
-			},
-		},
-		{
-			name:      CheckNoPrivilegeEscalation,
-			command:   []string{"sh", "-c", noPrivEscScript},
-			evaluates: hasStrictProcStatus,
-		},
-		{
-			name:      CheckCancelAndCleanup,
-			command:   []string{"sh", "-c", cancelProbeScript},
-			cancel:    true,
-			evaluates: func(out AttemptOutcome) bool { return out.Category == OutcomeCanceled && out.CleanedUp },
-		},
-	}
-
-	results := make([]CheckResult, 0, len(probes))
-	for _, probe := range probes {
-		res := executeProbe(ctx, rt, cfg, logger, qualifyID, backend, probe)
-		logCheckResult(logger, qualifyID, backend, res)
-		results = append(results, res)
-	}
-	return results
-}
-
-func failCheck(name, reason, attemptID string) CheckResult {
-	return CheckResult{
-		Name:      name,
-		Passed:    false,
-		Status:    CheckStatusFail,
-		Reason:    reason,
-		AttemptID: attemptID,
-	}
-}
-
-func checkRunErrorReason(err error, outcome AttemptOutcome) (string, bool) {
-	switch {
-	case errors.Is(err, ErrBackendUnqualified):
-		return ReasonUnqualifiedBackend, true
-	case errors.Is(err, ErrImageNotPresent):
-		return ReasonImageNotPresent, true
-	case err != nil && !outcome.Quarantined:
-		return ReasonRuntimeError, true
-	default:
-		return "", false
-	}
-}
-
-func verifyProbeCleanup(
-	ctx context.Context, rt Runtime, outcome AttemptOutcome, attemptID string,
-) (reason string, failed bool) {
-	if outcome.Quarantined {
-		return ReasonQuarantined, true
-	}
-	if outcome.CleanedUp {
-		return "", false
-	}
-	removed, verifyErr := rt.VerifyRemoved(ctx, attemptID)
-	if errors.Is(verifyErr, ErrBackendUnqualified) {
-		return ReasonUnqualifiedBackend, true
-	}
-	if verifyErr != nil || !removed {
-		return ReasonQuarantined, true
-	}
-	return "", false
-}
-
-func executeProbe(
-	ctx context.Context,
-	rt Runtime,
-	cfg QualifyConfig,
-	logger *slog.Logger,
-	qualifyID, backend string,
-	probe probeDefinition,
-) CheckResult {
-	attemptID, err := cfg.NewID()
-	if err != nil {
-		return failCheck(probe.name, ReasonRuntimeError, "")
-	}
-	spec := AttemptSpec{
-		AttemptID:    attemptID,
-		ImageDigest:  cfg.ImageDigest,
-		Command:      probe.command,
-		ScratchLimit: DefaultScratchLimit,
-		PIDsLimit:    DefaultPIDsLimit,
-		MemoryLimit:  DefaultMemoryLimit,
-		CPUsLimit:    DefaultCPUsLimit,
-		NofileLimit:  DefaultNofileLimit,
-		Timeout:      cfg.Timeout,
-	}
-
-	var outcome AttemptOutcome
-	if probe.cancel {
-		outcome, err = rt.RunCancelProbe(ctx, spec, CancelProbeReadyLine)
-	} else {
-		outcome, err = rt.RunAttempt(ctx, spec)
-	}
-	if reason, failed := checkRunErrorReason(err, outcome); failed {
-		return failCheck(probe.name, reason, attemptID)
-	}
-	if reason, failed := verifyProbeCleanup(ctx, rt, outcome, attemptID); failed {
-		if reason == ReasonQuarantined {
-			logger.Warn(LogCleanupQuarantined,
-				slog.String(fieldQualifyID, qualifyID),
-				slog.String(fieldAttemptID, attemptID),
-				slog.String(fieldBackend, backend),
-				slog.String(fieldCheck, probe.name),
-				slog.String(fieldStatus, CheckStatusFail),
-				slog.String(fieldReason, ReasonQuarantined),
-			)
-		}
-		return failCheck(probe.name, reason, attemptID)
-	}
-	if !probe.evaluates(outcome) {
-		return failCheck(probe.name, ReasonCheckFailed, attemptID)
-	}
-	return CheckResult{
-		Name:      probe.name,
-		Passed:    true,
-		Status:    CheckStatusPass,
-		Reason:    ReasonOK,
-		AttemptID: attemptID,
-	}
-}
-
-func hasStrictProcStatus(out AttemptOutcome) bool {
-	if out.ExitCode != 0 {
-		return false
-	}
-	var capZero, noNewPrivs, seccompFilter bool
-	for line := range strings.SplitSeq(out.Stdout, "\n") {
-		key, val, found := strings.Cut(line, ":")
-		if !found {
-			continue
-		}
-		trimmed := strings.TrimSpace(val)
-		switch strings.TrimSpace(key) {
-		case "CapEff":
-			capZero = trimmed == "0000000000000000"
-		case "NoNewPrivs":
-			noNewPrivs = trimmed == "1"
-		case "Seccomp":
-			seccompFilter = trimmed == "2"
-		}
-	}
-	return capZero && noNewPrivs && seccompFilter
 }
 
 func logCheckResult(logger *slog.Logger, qualifyID, backend string, res CheckResult) {

@@ -12,39 +12,23 @@
 | Go SQLite | `modernc.org/sqlite v1.63.0` | Go module proxy, BSD-3-Clause |
 | Go D-Bus | `github.com/godbus/dbus/v5 v5.2.4` | Go module proxy, BSD-2-Clause |
 | Go tokenizer | `github.com/tiktoken-go/tokenizer v0.10.0` | Go module proxy, MIT |
-| Go Landlock | `github.com/landlock-lsm/go-landlock v0.11.2` | Go module proxy, MIT |
 
 `golang.org/x/vuln`, `golang.org/x/tools`, `golang.org/x/mod`, `golang.org/x/sync`,
 `golang.org/x/sys` and `golang.org/x/telemetry` are pinned tool or indirect modules under
 their BSD-3-Clause licences. `github.com/google/go-cmp` is an indirect BSD-3-Clause test
 dependency. `github.com/dlclark/regexp2/v2 v2.5.1` is an indirect MIT dependency of the tokenizer.
-`kernel.org/pub/linux/libs/security/libcap/psx v1.2.78` is an indirect BSD-3-Clause dependency
-of go-landlock.
 
 Only these modules may be imported directly: the standard library, this module, the two
-parser libraries above, `modernc.org/sqlite`, `github.com/godbus/dbus/v5`,
-`github.com/tiktoken-go/tokenizer`, and `github.com/landlock-lsm/go-landlock`. The SQLite
+parser libraries above, `modernc.org/sqlite`, `github.com/godbus/dbus/v5`, and
+`github.com/tiktoken-go/tokenizer`. The SQLite
 driver is allowed in the journal, configuration and memory stores, `internal/platform/sqlitefile`,
 the tests of `cmd/exaix` and the `tools/sqlitequal` module. The D-Bus client is allowed only
 in the Linux credential adapter under `internal/platform/credential`. The tokenizer is
-allowed only in `internal/platform/tokenizer`, through the `tokenizer` rule. The Landlock
-library is allowed only in `internal/platform/workerconfine`, through the `workerconfine` rule.
+allowed only in `internal/platform/tokenizer`, through the `tokenizer` rule.
 The `default` rule in `.golangci.yml` enforces the list through `depguard`. Adding a module
 means a decision here and a rule change in the same commit.
 The `l0` rule replaces the `default` rule for `internal/core/l0`. It also allows
 `golang.org/x/text/unicode/norm`.
-
-## Landlock library
-
-`github.com/landlock-lsm/go-landlock v0.11.2` (MIT) applies the worker Landlock ruleset with
-the ABI-specific V3 restriction. It pulls the transitive
-`kernel.org/pub/linux/libs/security/libcap/psx v1.2.78` module (BSD-3-Clause) for
-multi-thread enforcement on kernels below ABI 8. The worker binary builds with
-`CGO_ENABLED=0`; psx uses pure Go calls when cgo is off.
-
-Rejected alternatives: raw Landlock syscalls through `golang.org/x/sys/unix` would own the
-ruleset, ABI probing and thread synchronization code; Sandlock requires cgo and adds a C
-runtime dependency to the static worker binary.
 
 ## SQLite driver
 

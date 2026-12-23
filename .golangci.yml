@@ -284,7 +284,6 @@ linters:
             - "!**/internal/platform/credential/*_linux_test.go"
             - "!**/internal/platform/credential/*_live_test.go"
             - "!**/internal/platform/tokenizer/**"
-            - "!**/internal/platform/workerconfine/**"
             - "!**/internal/platform/journalstore/**"
             - "!**/internal/platform/configstore/**"
             - "!**/internal/platform/memorystore/**"
@@ -313,14 +312,6 @@ linters:
             - $gostd
             - github.com/dostark/exaix-go
             - github.com/tiktoken-go/tokenizer
-        workerconfine:
-          list-mode: strict
-          files:
-            - "**/internal/platform/workerconfine/**"
-          allow:
-            - $gostd
-            - github.com/dostark/exaix-go
-            - github.com/landlock-lsm/go-landlock
         sqlite-store:
           list-mode: strict
           files:

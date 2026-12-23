@@ -8,18 +8,15 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/platform"
-	"github.com/dostark/exaix-go/internal/platform/workerconfine"
 )
 
 const (
 	agentNetDevPath        = "/proc/net/dev"
-	agentHostnamePath      = "/etc/hostname"
 	agentLoopbackInterface = "lo"
 	agentNetDevHeaderLines = 2
 )
@@ -35,7 +32,6 @@ const (
 	agentConfinementOK agentConfinementFailure = iota
 	agentConfinementMounts
 	agentConfinementNetwork
-	agentConfinementLandlock
 )
 
 // mountVerification binds a parsed mountinfo snapshot to the expected mount set.
@@ -184,50 +180,16 @@ func (p agentCompletePaths) prepareAndConfine() (agentCompletePaths, agentConfin
 	if len(expected) == 0 {
 		expected = agentExpectedMounts()
 	}
-	if p.confine == nil {
-		return p, agentConfinementLandlock
-	}
-	var (
-		appliedABI int
-		applyErr   error
-	)
-	inputs, err := prepareWorkerIsolation(mountinfo, netdev, expected, func() error {
-		paths, pathErr := p.landlockPaths()
-		if pathErr != nil {
-			applyErr = pathErr
-			return pathErr
-		}
-		appliedABI, applyErr = p.confine(paths, workerconfine.MinLandlockABI)
-		return applyErr
-	})
+	inputs, err := prepareWorkerIsolation(mountinfo, netdev, expected, nil)
 	if err != nil {
-		switch {
-		case applyErr != nil:
-			return p, agentConfinementLandlock
-		case errors.Is(err, ErrStaleMountVerification):
+		if errors.Is(err, ErrStaleMountVerification) {
 			return p, agentConfinementMounts
-		default:
-			return p, agentConfinementNetwork
 		}
+		return p, agentConfinementNetwork
 	}
 	p.mounts = inputs.Mounts
 	p.interfaces = inputs.Interfaces
-	p.landlockABI = appliedABI
 	return p, agentConfinementOK
-}
-
-func (p agentCompletePaths) landlockPaths() (workerconfine.Paths, error) {
-	executable := p.executable
-	if executable == "" {
-		executable = attempt.ContainerExecutable
-	}
-	if !filepath.IsAbs(executable) {
-		return workerconfine.Paths{}, errors.New("worker executable path is not absolute")
-	}
-	return workerconfine.Paths{
-		ReadOnly:  []string{p.assets, executable},
-		ReadWrite: []string{p.staging, attempt.ContainerScratchDir},
-	}, nil
 }
 
 func agentConfinementReason(failure agentConfinementFailure, probe bool) string {
@@ -239,8 +201,6 @@ func agentConfinementReason(failure agentConfinementFailure, probe bool) string 
 		return agentProbeAssetsInvalid
 	case agentConfinementNetwork:
 		return agentProbeNetworkReachable
-	case agentConfinementLandlock:
-		return agentProbeLandlockUnavailable
 	default:
 		return ""
 	}

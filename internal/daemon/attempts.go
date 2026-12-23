@@ -273,7 +273,6 @@ type attemptFinishedPayload struct {
 	StagedFiles          int         `json:"staged_files"`
 	StagedBytes          int64       `json:"staged_bytes"`
 	IPCDenied            int         `json:"ipc_denied"`
-	LandlockABI          int         `json:"landlock_abi"`
 	SeccompProfileSHA256 leaf.Digest `json:"seccomp_profile_sha256"`
 }
 
@@ -654,7 +653,6 @@ func (c *AttemptCoordinator) judge(
 	journalErr := c.appendRow(cleanupCtx, run, EventAttemptFinished, attemptFinishedPayload{
 		AttemptID: run.attemptID, Category: category, ExitCode: outcome.ExitCode,
 		StagedFiles: resp.StagedFiles, StagedBytes: resp.StagedBytes, IPCDenied: run.ipcDenied,
-		LandlockABI:          reportLandlockABI(result.report),
 		SeccompProfileSHA256: reportSeccompProfile(result.report),
 	})
 	c.release(run, ws)
@@ -708,14 +706,6 @@ func reportSeccompProfile(report *attempt.WorkerReport) leaf.Digest {
 		return ""
 	}
 	return leaf.Digest(report.SeccompProfileSHA256)
-}
-
-// reportLandlockABI returns the reported worker Landlock ABI, or zero when no report exists.
-func reportLandlockABI(report *attempt.WorkerReport) int {
-	if report == nil {
-		return 0
-	}
-	return report.LandlockABI
 }
 
 // assetsMatch requires a report whose digests equal the staged files one for one, with read-only assets.

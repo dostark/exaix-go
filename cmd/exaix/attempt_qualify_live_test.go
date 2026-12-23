@@ -17,7 +17,6 @@ func TestLiveAttemptQualifyRealOCI(t *testing.T) {
 	if image == "" {
 		return
 	}
-	t.Setenv(sentinelEnvName, "live-host-sentinel-secret")
 	binary := buildBinary(t)
 	assertStandaloneBuild(t, binary)
 
@@ -35,8 +34,8 @@ func TestLiveAttemptQualifyRealOCI(t *testing.T) {
 	if !report.Qualified {
 		t.Fatalf("report.Qualified = false, want true; report = %+v", report)
 	}
-	if len(report.Checks) != 7 {
-		t.Fatalf("len(Checks) = %d, want 7", len(report.Checks))
+	if len(report.Checks) != 1 {
+		t.Fatalf("len(Checks) = %d, want 1", len(report.Checks))
 	}
 	for _, chk := range report.Checks {
 		if !chk.Passed || chk.Status != attempt.CheckStatusPass {

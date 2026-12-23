@@ -2,10 +2,7 @@
 
 package main
 
-import (
-	"github.com/dostark/exaix-go/internal/attempt"
-	"github.com/dostark/exaix-go/internal/platform/workerconfine"
-)
+import "github.com/dostark/exaix-go/internal/attempt"
 
 func completionAgentPaths() agentCompletePaths {
 	return agentCompletePaths{
@@ -15,6 +12,5 @@ func completionAgentPaths() agentCompletePaths {
 		mountinfo:      agentMountInfoPath,
 		netdev:         agentNetDevPath,
 		expectedMounts: agentExpectedMounts(),
-		confine:        workerconfine.Apply,
 	}
 }

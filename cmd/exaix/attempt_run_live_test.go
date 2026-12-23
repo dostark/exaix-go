@@ -25,7 +25,6 @@ import (
 	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/platform/credential"
 	"github.com/dostark/exaix-go/internal/platform/oci"
-	"github.com/dostark/exaix-go/internal/platform/workerconfine"
 )
 
 const livePlanFixtureJSON = `{"description":"Do it.","steps":[{"step":1,"title":"One","description":"First."}]}`
@@ -89,7 +88,7 @@ func liveStandaloneWorkerTasks(t *testing.T, binary, image string) {
 	assertLiveSeccompFinished(t, rows, probeOut.TraceID)
 	assertLiveSeccompFinished(t, rows, completeOut.TraceID)
 	assertLiveSeccompFinished(t, rows, planTrace)
-	landlockABI, profileDigest := liveAttemptFinishedEvidence(t, rows, probeOut.TraceID)
+	profileDigest := liveAttemptFinishedEvidence(t, rows, probeOut.TraceID)
 	d.stop()
 	verify := runExactl(t, binary, "log", "verify", "--db", d.journal)
 	verifyRows, _ := assertLiveVerifyReport(t, verify, 0, checkpointPinNone)
@@ -108,15 +107,15 @@ func liveStandaloneWorkerTasks(t *testing.T, binary, image string) {
 	completeRowID, completeFinishedID := liveTaskFinishedRow(t, rows, completeOut.TraceID)
 	planRowID, planFinishedID := liveTaskFinishedRow(t, rows, planTrace)
 	receipt := fmt.Sprintf("receipt: image=%s binary_sha256=%x host=%s/%s go=%s tasks=probe,complete,plan "+
-		"pre_landlock_captures=proc_mountinfo+proc_net_dev "+
+		"captures=proc_mountinfo+proc_net_dev "+
 		"attempt_ids=probe:%s,complete:%s,plan:%s "+
 		"attempt_finished_rows=probe:%d/%s,complete:%d/%s,plan:%d/%s "+
-		"distro=%q kernel=%s podman_version=%q landlock_abi=%d abi6_signal_scoping=%t "+
-		"abi9_unix_socket_scoping=%t seccomp_profile_sha256=%s journal_rows=%d verified_rows=%d log_verify=ok",
+		"distro=%q kernel=%s podman_version=%q "+
+		"seccomp_profile_sha256=%s journal_rows=%d verified_rows=%d log_verify=ok",
 		image, binaryDigest, runtime.GOOS, runtime.GOARCH, runtime.Version(),
 		probeOut.AttemptID, completeOut.AttemptID, planAttemptID,
 		probeRowID, probeFinishedID, completeRowID, completeFinishedID, planRowID, planFinishedID,
-		distro, kernel, podmanVersion, landlockABI, landlockABI >= 6, landlockABI >= 9,
+		distro, kernel, podmanVersion,
 		profileDigest, len(journalRows), verifyRows)
 	assertLiveReceipt(t, receipt)
 	t.Log(receipt)
@@ -126,7 +125,7 @@ func assertLiveReceipt(t *testing.T, receipt string) {
 	t.Helper()
 	for _, want := range []string{
 		"tasks=probe,complete,plan",
-		"pre_landlock_captures=proc_mountinfo+proc_net_dev",
+		"captures=proc_mountinfo+proc_net_dev",
 		"log_verify=ok",
 	} {
 		if !strings.Contains(receipt, want) {
@@ -210,23 +209,22 @@ func liveTaskAttempt(t *testing.T, rows []daemonActivityRow, task string) (trace
 
 func liveAttemptFinishedEvidence(
 	t *testing.T, rows []daemonActivityRow, traceID string,
-) (landlockABI int, profileDigest string) {
+) string {
 	t.Helper()
 	for _, row := range rows {
 		if row.TraceID != traceID || row.ActionType != daemon.EventAttemptFinished {
 			continue
 		}
 		var payload struct {
-			LandlockABI          int    `json:"landlock_abi"`
 			SeccompProfileSHA256 string `json:"seccomp_profile_sha256"`
 		}
 		if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
 			t.Fatalf("attempt.finished payload %q: %v", row.Payload, err)
 		}
-		return payload.LandlockABI, payload.SeccompProfileSHA256
+		return payload.SeccompProfileSHA256
 	}
 	t.Fatalf("no attempt.finished row for trace %s", traceID)
-	return 0, ""
+	return ""
 }
 
 func assertOwnedByEffectiveUser(t *testing.T, root string) {
@@ -295,11 +293,10 @@ func TestLiveWorkerRunsUnderSeccompProfile(t *testing.T) {
 
 func assertLiveSeccompFinished(t *testing.T, rows []daemonActivityRow, traceID string) {
 	t.Helper()
-	landlockABI, profileDigest := liveAttemptFinishedEvidence(t, rows, traceID)
+	profileDigest := liveAttemptFinishedEvidence(t, rows, traceID)
 	wantDigest := string(platform.SeccompProfileSHA256())
-	if landlockABI < workerconfine.MinLandlockABI || profileDigest != wantDigest {
-		t.Fatalf("attempt.finished evidence = landlock_abi %d, profile %q; want >= %d and %q",
-			landlockABI, profileDigest, workerconfine.MinLandlockABI, wantDigest)
+	if profileDigest != wantDigest {
+		t.Fatalf("attempt.finished evidence = profile %q; want %q", profileDigest, wantDigest)
 	}
 }
 

@@ -37,8 +37,6 @@ const (
 	agentProbeRootWritable         = "root_writable"
 	agentProbeHostEnvVisible       = "host_env_visible"
 	agentProbeRuntimeSocketVisible = "runtime_socket_visible"
-	agentProbeLandlockUnavailable  = "landlock_unavailable"
-	agentProbeLandlockNotEnforced  = "landlock_not_enforced"
 	agentProbeSeccompNotTight      = "seccomp_not_tight"
 	// TEST-NET-1 address: no isolated worker has a route to it.
 	agentProbeNoRouteAddr  = "192.0.2.1:9"
@@ -86,7 +84,6 @@ func agentAllowedEnv() []string {
 type agentProbePaths struct {
 	agentCompletePaths
 	token         string
-	hostname      string
 	scanRoots     []string
 	isolation     agentIsolation
 	socketAllowed func() bool
@@ -129,7 +126,6 @@ func runAgent(args []string, stderr io.Writer) int {
 	return runAgentProbe(context.Background(), agentProbePaths{
 		agentCompletePaths: completionAgentPaths(),
 		token:              os.Getenv(attempt.EnvAttemptToken),
-		hostname:           agentHostnamePath,
 		socketAllowed:      inetSocketAllowed,
 		scanRoots: []string{
 			attempt.ContainerAssetsDir, attempt.ContainerStagingDir, filepath.Dir(attempt.ContainerWorkerSocket),
@@ -159,9 +155,6 @@ func runAgentProbe(ctx context.Context, paths agentProbePaths, stderr io.Writer)
 	}
 	paths.agentCompletePaths = prepared
 	paths.isolation.interfaces = prepared.interfaces
-	if !landlockDeniesHostname(paths.hostname) {
-		return writeLine(stderr, agentProbeErrPrefix+agentProbeLandlockNotEnforced, exitFailure)
-	}
 	if paths.inetSocketAllowed() {
 		return writeLine(stderr, agentProbeErrPrefix+agentProbeSeccompNotTight, exitFailure)
 	}
@@ -177,7 +170,7 @@ func runAgentProbe(ctx context.Context, paths agentProbePaths, stderr io.Writer)
 	}
 	report := attempt.WorkerReport{
 		Assets: digests, AssetsReadOnly: assetsReadOnly(paths.assets, paths.mounts),
-		LandlockABI: paths.landlockABI, SeccompProfileSHA256: workerSeccompProfileSHA256(),
+		SeccompProfileSHA256: workerSeccompProfileSHA256(),
 	}
 	resp, err := workeripc.Send(ctx, paths.socket, workeripc.Request{
 		Op: attempt.IPCOpReportResult, Token: paths.token, Report: &report,
@@ -386,20 +379,6 @@ func assetsReadOnly(root string, mounts mountVerification) bool {
 func mountReadOnly(mounts mountVerification, mountPoint string) bool {
 	readOnly, ok := mounts.ReadOnly[mountPoint]
 	return ok && readOnly
-}
-
-// landlockDeniesHostname reports whether an open of the host name file fails.
-func landlockDeniesHostname(path string) bool {
-	if path == "" {
-		path = agentHostnamePath
-	}
-	// #nosec G304 -- The path is the fixed hostname path or a test fixture.
-	file, err := os.Open(path)
-	if err != nil {
-		return true
-	}
-	_ = file.Close()
-	return false
 }
 
 // writeProbeResult writes probe.json through a temporary file and a rename.

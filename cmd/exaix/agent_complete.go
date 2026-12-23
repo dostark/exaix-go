@@ -11,7 +11,6 @@ import (
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/platform"
-	"github.com/dostark/exaix-go/internal/platform/workerconfine"
 	"github.com/dostark/exaix-go/internal/platform/workeripc"
 )
 
@@ -29,9 +28,6 @@ type agentCompletePaths struct {
 	expectedMounts          []string
 	mounts                  mountVerification
 	interfaces              []string
-	landlockABI             int
-	executable              string
-	confine                 func(workerconfine.Paths, int) (int, error)
 }
 
 func runAgentComplete(ctx context.Context, paths agentCompletePaths, stderr io.Writer) int {
@@ -73,7 +69,7 @@ func completeAndStage(ctx context.Context, paths agentCompletePaths, token strin
 		return agentProbeAssetsInvalid
 	}
 	report := attempt.WorkerReport{
-		Assets: digests, AssetsReadOnly: true, LandlockABI: paths.landlockABI,
+		Assets: digests, AssetsReadOnly: true,
 		SeccompProfileSHA256: workerSeccompProfileSHA256(),
 	}
 	resp, err := workeripc.Send(ctx, paths.socket, workeripc.Request{

@@ -20,7 +20,6 @@ import (
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/attempt"
-	"github.com/dostark/exaix-go/internal/platform/workerconfine"
 	"github.com/dostark/exaix-go/internal/platform/workeripc"
 )
 
@@ -64,10 +63,6 @@ func writeNetDev(t *testing.T, names ...string) string {
 	return path
 }
 
-func noopLandlockApply(workerconfine.Paths, int) (int, error) {
-	return workerconfine.MinLandlockABI, nil
-}
-
 func testAgentCompletePaths(t *testing.T, assets, staging, socket string) agentCompletePaths {
 	t.Helper()
 	return agentCompletePaths{
@@ -77,7 +72,6 @@ func testAgentCompletePaths(t *testing.T, assets, staging, socket string) agentC
 		mountinfo:      writeMountInfo(t, probeMountLine(rootMountPoint, "ro"), probeMountLine(assets, "ro")),
 		netdev:         writeNetDev(t, agentLoopbackInterface),
 		expectedMounts: []string{rootMountPoint, assets},
-		confine:        noopLandlockApply,
 	}
 }
 
@@ -171,13 +165,11 @@ func newProbeFixture(t *testing.T) probeFixture {
 		mountinfo:      writeMountInfo(t, probeMountLine(rootMountPoint, "ro"), probeMountLine(assets, "ro")),
 		netdev:         writeNetDev(t, agentLoopbackInterface),
 		expectedMounts: []string{rootMountPoint, assets},
-		confine:        noopLandlockApply,
 	}
 	return probeFixture{
 		paths: agentProbePaths{
 			agentCompletePaths: complete,
 			token:              probeTestToken,
-			hostname:           filepath.Join(root, "absent-hostname"),
 			socketAllowed:      func() bool { return false },
 			scanRoots:          []string{assets, staging, ipc},
 			isolation:          isolatedFixture(t),
@@ -238,10 +230,8 @@ func TestAgentProbeReportsAssetDigests(t *testing.T) {
 		t.Fatalf("handler saw pings=%d refused=%v reports=%d", h.pings, h.refused, len(h.reports))
 	}
 	report := h.reports[0]
-	if !report.AssetsReadOnly || len(report.Assets) != len(fx.files) ||
-		report.LandlockABI != workerconfine.MinLandlockABI {
-		t.Fatalf("report = %+v, want read-only assets, %d digests and ABI %d", report, len(fx.files),
-			workerconfine.MinLandlockABI)
+	if !report.AssetsReadOnly || len(report.Assets) != len(fx.files) {
+		t.Fatalf("report = %+v, want read-only assets and %d digests", report, len(fx.files))
 	}
 	for _, digest := range report.Assets {
 		sum := sha256.Sum256(fx.files[digest.Path])
@@ -466,36 +456,6 @@ func TestAgentProbeRequiresWorkerIsolation(t *testing.T) {
 	}
 }
 
-func TestAgentProbeFailsWhenLandlockNotEnforced(t *testing.T) {
-	t.Parallel()
-	fx := newProbeFixture(t)
-	hostname := filepath.Join(t.TempDir(), "hostname")
-	if err := os.WriteFile(hostname, []byte("worker\n"), probeOwnerMode); err != nil {
-		t.Fatal(err)
-	}
-	fx.paths.hostname = hostname
-	var stderr bytes.Buffer
-	code := runAgentProbe(t.Context(), fx.paths, &stderr)
-	if code != exitFailure || stderr.String() != agentProbeErrPrefix+agentProbeLandlockNotEnforced+"\n" ||
-		len(fx.handler.reports) != 0 {
-		t.Fatalf("probe exit = %d, stderr %q, reports %d, want landlock_not_enforced",
-			code, stderr.String(), len(fx.handler.reports))
-	}
-}
-
-func TestAgentProbeFailsWhenLandlockUnavailable(t *testing.T) {
-	t.Parallel()
-	fx := newProbeFixture(t)
-	fx.paths.confine = func(workerconfine.Paths, int) (int, error) { return 0, workerconfine.ErrUnsupported }
-	var stderr bytes.Buffer
-	code := runAgentProbe(t.Context(), fx.paths, &stderr)
-	if code != exitFailure || stderr.String() != agentProbeErrPrefix+agentProbeLandlockUnavailable+"\n" ||
-		len(fx.handler.reports) != 0 {
-		t.Fatalf("probe exit = %d, stderr %q, reports %d, want landlock_unavailable",
-			code, stderr.String(), len(fx.handler.reports))
-	}
-}
-
 func TestMountAndNetworkCaptureReadsRealProc(t *testing.T) {
 	t.Parallel()
 	mounts, err := captureMountVerification(agentMountInfoPath, []string{rootMountPoint})
@@ -526,7 +486,7 @@ func TestMountAndNetworkCaptureReadsRealProc(t *testing.T) {
 	}
 }
 
-func TestMountVerificationBeforeLandlock(t *testing.T) {
+func TestMountVerificationRefusesStaleMountSet(t *testing.T) {
 	t.Parallel()
 	base := t.TempDir()
 	assets := filepath.Join(base, "assets")
@@ -549,20 +509,9 @@ func TestMountVerificationBeforeLandlock(t *testing.T) {
 	fx.paths.mountinfo = mountinfo
 	fx.paths.netdev = netdev
 	fx.paths.expectedMounts = expected
-	applied := false
-	fx.paths.confine = func(workerconfine.Paths, int) (int, error) {
-		applied = true
-		if err := os.Remove(mountinfo); err != nil {
-			return 0, err
-		}
-		if err := os.Remove(netdev); err != nil {
-			return 0, err
-		}
-		return workerconfine.MinLandlockABI, nil
-	}
 	var stderr bytes.Buffer
-	if code := runAgentProbe(t.Context(), fx.paths, &stderr); code != exitOK || !applied {
-		t.Fatalf("probe after capture = %d, stderr %q, applied=%v; want success", code, stderr.String(), applied)
+	if code := runAgentProbe(t.Context(), fx.paths, &stderr); code != exitOK {
+		t.Fatalf("probe after capture = %d, stderr %q; want success", code, stderr.String())
 	}
 
 	stale := newProbeFixture(t)
@@ -570,15 +519,9 @@ func TestMountVerificationBeforeLandlock(t *testing.T) {
 		t, probeMountLine(rootMountPoint, "ro"), probeMountLine(stale.paths.assets, "ro"),
 	)
 	stale.paths.expectedMounts = []string{rootMountPoint, stale.paths.assets, attempt.ContainerStagingDir}
-	staleApplied := false
-	stale.paths.confine = func(workerconfine.Paths, int) (int, error) {
-		staleApplied = true
-		return workerconfine.MinLandlockABI, nil
-	}
 	stderr.Reset()
-	if code := runAgentProbe(t.Context(), stale.paths, &stderr); code != exitFailure || staleApplied {
-		t.Fatalf("stale probe = %d, stderr %q, applied=%v; want refusal before Landlock",
-			code, stderr.String(), staleApplied)
+	if code := runAgentProbe(t.Context(), stale.paths, &stderr); code != exitFailure {
+		t.Fatalf("stale probe = %d, stderr %q; want refusal", code, stderr.String())
 	}
 }
 
@@ -586,7 +529,6 @@ func TestNetworkIsolationProbeWithoutNetlink(t *testing.T) {
 	t.Parallel()
 	assertNetDevParsing(t)
 	assertNetDevRefusals(t)
-	assertNetDevCapturedBeforeApply(t)
 }
 
 func assertNetDevParsing(t *testing.T) {
@@ -642,33 +584,14 @@ func assertNetDevRefusals(t *testing.T) {
 			t.Parallel()
 			fx := newProbeFixture(t)
 			fx.paths.netdev = netdev(t)
-			applied := false
-			fx.paths.confine = func(workerconfine.Paths, int) (int, error) {
-				applied = true
-				return workerconfine.MinLandlockABI, nil
-			}
 			var stderr bytes.Buffer
 			code := runAgentProbe(t.Context(), fx.paths, &stderr)
-			if code != exitFailure || applied ||
+			if code != exitFailure ||
 				stderr.String() != agentProbeErrPrefix+agentProbeNetworkReachable+"\n" {
-				t.Fatalf("probe = %d, stderr %q, applied=%v; want network_reachable before Landlock",
-					code, stderr.String(), applied)
+				t.Fatalf("probe = %d, stderr %q; want network_reachable",
+					code, stderr.String())
 			}
 		})
-	}
-}
-
-func assertNetDevCapturedBeforeApply(t *testing.T) {
-	t.Helper()
-	fx := newProbeFixture(t)
-	netdev := writeNetDev(t, agentLoopbackInterface)
-	fx.paths.netdev = netdev
-	fx.paths.confine = func(workerconfine.Paths, int) (int, error) {
-		return workerconfine.MinLandlockABI, os.Remove(netdev)
-	}
-	var stderr bytes.Buffer
-	if code := runAgentProbe(t.Context(), fx.paths, &stderr); code != exitOK {
-		t.Fatalf("probe with captured netdev = %d, stderr %q; want success", code, stderr.String())
 	}
 }
 

@@ -6,10 +6,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/url"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,8 +27,6 @@ const (
 	attemptQualifyErrPrefix = "attempt qualify error: "
 	outputFormatText        = "text"
 	outputFormatJSON        = "json"
-	sentinelEnvName         = "EXA_QUALIFY_HOST_SENTINEL"
-	sentinelFilePattern     = "exaix-qualify-sentinel-*"
 	jsonIndentSpaces        = "  "
 	minTimeoutSec           = 5
 	maxTimeoutSec           = 300
@@ -51,12 +47,10 @@ type attemptQualifyOptions struct {
 }
 
 type attemptQualifyDeps struct {
-	ctx              context.Context
-	now              func() time.Time
-	newID            func() (string, error)
-	logger           *slog.Logger
-	sentinelFilePath string
-	activeSocketPath string
+	ctx    context.Context
+	now    func() time.Time
+	newID  func() (string, error)
+	logger *slog.Logger
 }
 
 func attemptQualifyWords() []string { return []string{attemptWord, "qualify"} }
@@ -94,24 +88,10 @@ func runAttemptQualifyWithDirs(args []string, stdout, stderr io.Writer, trustedD
 	}
 	adapter.SetHostEnv(hostEnv)
 
-	sentinelPath, cleanup, sentinelErr := createHostSentinelFile()
-	if sentinelErr != nil {
-		return writeFailedQualification(stdout, stderr, opts, attempt.ReasonRuntimeError)
-	}
-	defer cleanup()
-
-	restoreEnv, envSetErr := setHostSentinelEnv()
-	if envSetErr != nil {
-		return writeFailedQualification(stdout, stderr, opts, attempt.ReasonRuntimeError)
-	}
-	defer restoreEnv()
-
 	deps := attemptQualifyDeps{
-		now:              time.Now,
-		newID:            newUUID,
-		logger:           slog.New(slog.DiscardHandler),
-		sentinelFilePath: sentinelPath,
-		activeSocketPath: discoverActiveSocketPath(boot),
+		now:    time.Now,
+		newID:  newUUID,
+		logger: slog.New(slog.DiscardHandler),
 	}
 	return runAttemptQualifyWithRuntime(args, stdout, stderr, adapter, deps)
 }
@@ -143,15 +123,12 @@ func runAttemptQualifyWithRuntime(
 		defer stop()
 	}
 	report, err := attempt.Qualify(ctx, rt, attempt.QualifyConfig{
-		Backend:          opts.backend,
-		ImageDigest:      opts.image,
-		Timeout:          opts.timeout,
-		Now:              nowFn,
-		NewID:            newIDFn,
-		Logger:           logger,
-		SentinelFilePath: deps.sentinelFilePath,
-		SentinelEnvName:  sentinelEnvName,
-		ActiveSocketPath: deps.activeSocketPath,
+		Backend:     opts.backend,
+		ImageDigest: opts.image,
+		Timeout:     opts.timeout,
+		Now:         nowFn,
+		NewID:       newIDFn,
+		Logger:      logger,
 	})
 	if err != nil {
 		return writeFailedQualification(stdout, stderr, opts, attempt.ReasonRuntimeError)
@@ -321,64 +298,7 @@ func applyQualifyOption(opts *attemptQualifyOptions, flag, val string) bool {
 	}
 }
 
-func createHostSentinelFile() (sentinelPath string, cleanup func(), err error) {
-	f, err := os.CreateTemp("", sentinelFilePattern)
-	if err != nil {
-		return "", nil, err
-	}
-	sentinelPath = f.Name()
-	cleanup = func() { _ = os.Remove(sentinelPath) }
-	token, idErr := newUUID()
-	if idErr != nil {
-		_ = f.Close()
-		cleanup()
-		return "", nil, idErr
-	}
-	if _, writeErr := f.WriteString("exaix-sentinel-" + token + "\n"); writeErr != nil {
-		_ = f.Close()
-		cleanup()
-		return "", nil, writeErr
-	}
-	if closeErr := f.Close(); closeErr != nil {
-		cleanup()
-		return "", nil, closeErr
-	}
-	return sentinelPath, cleanup, nil
-}
-
-func setHostSentinelEnv() (restore func(), err error) {
-	token, err := newUUID()
-	if err != nil {
-		return nil, err
-	}
-	prevVal, hadPrev := os.LookupEnv(sentinelEnvName)
-	if setErr := os.Setenv(sentinelEnvName, "exaix-sentinel-"+token); setErr != nil {
-		return nil, setErr
-	}
-	return func() {
-		if hadPrev {
-			_ = os.Setenv(sentinelEnvName, prevVal)
-			return
-		}
-		_ = os.Unsetenv(sentinelEnvName)
-	}, nil
-}
-
-// ociBootEnvironment snapshots the host variables that the OCI CLI and the socket discovery read.
+// ociBootEnvironment snapshots the host variables that the OCI CLI reads.
 func ociBootEnvironment() platform.BootEnvironment {
 	return platform.SnapshotBootEnvironment("HOME", "XDG_RUNTIME_DIR", "DOCKER_HOST", "CONTAINER_HOST")
-}
-
-func discoverActiveSocketPath(boot platform.BootEnvironment) string {
-	for _, key := range []string{"CONTAINER_HOST", "DOCKER_HOST"} {
-		if raw, ok := boot.Lookup(key); ok && raw != "" {
-			if parsed, err := url.Parse(raw); err == nil && parsed.Scheme == "unix" && filepath.IsAbs(parsed.Path) {
-				return parsed.Path
-			}
-		}
-	}
-	if xdg, ok := boot.Lookup("XDG_RUNTIME_DIR"); ok && filepath.IsAbs(xdg) {
-		return filepath.Join(xdg, "podman", "podman.sock")
-	}
-	return ""
 }

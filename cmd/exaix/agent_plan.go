@@ -54,7 +54,7 @@ func planAndStage(ctx context.Context, paths agentCompletePaths, token string) s
 		return agentProbeAssetsInvalid
 	}
 	report := attempt.WorkerReport{
-		Assets: digests, AssetsReadOnly: true, LandlockABI: paths.landlockABI,
+		Assets: digests, AssetsReadOnly: true,
 		SeccompProfileSHA256: workerSeccompProfileSHA256(),
 	}
 	resp, err := workeripc.Send(ctx, paths.socket, workeripc.Request{

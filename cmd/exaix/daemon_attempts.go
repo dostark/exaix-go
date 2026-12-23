@@ -99,9 +99,7 @@ func openDaemonAttemptSeams(
 	adapter.SetHostEnv(hostEnv)
 	adapter.SetLogger(logger)
 	return &daemon.AttemptSeams{
-		Runtime: &daemonWorkerRuntime{
-			adapter: adapter, logger: logger, activeSocket: discoverActiveSocketPath(boot),
-		},
+		Runtime:    &daemonWorkerRuntime{adapter: adapter, logger: logger},
 		Assets:     daemonAttemptAssets{blueprintsDir: workspacePath(root, startup.Config.Paths.Blueprints)},
 		Workspaces: daemonAttemptWorkspaces{logger: logger, executable: executable},
 		Channels:   daemonAttemptChannels{logger: logger},
@@ -128,32 +126,23 @@ func newAttemptToken() (string, error) {
 
 // daemonWorkerRuntime adapts the OCI adapter and qualification to the coordinator runtime seam.
 type daemonWorkerRuntime struct {
-	adapter      *oci.Adapter
-	logger       *slog.Logger
-	activeSocket string
+	adapter *oci.Adapter
+	logger  *slog.Logger
 }
 
 func (r *daemonWorkerRuntime) Attest(ctx context.Context) (attempt.ProfileAttestation, error) {
 	return r.adapter.Attest(ctx, attempt.BackendAuto)
 }
 
-// Qualify runs the qualification probes with a fresh host sentinel file.
-// It sets no sentinel environment variable, because the daemon must not change its process environment.
+// Qualify attests the OCI backend for the requested image digest.
 func (r *daemonWorkerRuntime) Qualify(ctx context.Context, imageDigest string) (attempt.QualificationReport, error) {
-	sentinel, cleanup, err := createHostSentinelFile()
-	if err != nil {
-		return attempt.QualificationReport{}, err
-	}
-	defer cleanup()
 	return attempt.Qualify(ctx, r.adapter, attempt.QualifyConfig{
-		Backend:          attempt.BackendAuto,
-		ImageDigest:      imageDigest,
-		Timeout:          attempt.DefaultQualifyTimeout,
-		Now:              time.Now,
-		NewID:            newUUIDv4,
-		Logger:           r.logger,
-		SentinelFilePath: sentinel,
-		ActiveSocketPath: r.activeSocket,
+		Backend:     attempt.BackendAuto,
+		ImageDigest: imageDigest,
+		Timeout:     attempt.DefaultQualifyTimeout,
+		Now:         time.Now,
+		NewID:       newUUIDv4,
+		Logger:      r.logger,
 	})
 }
 

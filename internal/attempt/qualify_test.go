@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -156,45 +155,17 @@ func assertQualifyPasses(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Qualify() unexpected err: %v", err)
 	}
-	if !report.Qualified || len(report.Checks) != 7 {
+	if !report.Qualified || len(report.Checks) != 1 {
 		t.Fatalf("Qualified = %v, len(Checks) = %d; checks = %+v", report.Qualified, len(report.Checks), report.Checks)
 	}
-	for _, chk := range report.Checks {
-		if !chk.Passed {
-			t.Errorf("check %q failed: %+v", chk.Name, chk)
-		}
+	if !report.Checks[0].Passed || report.Checks[0].Name != attempt.CheckBackendAttestation {
+		t.Errorf("check failed: %+v", report.Checks[0])
 	}
 }
 
-func assertQualifyQuarantined(t *testing.T, verifyFn func(string) (bool, error)) {
-	t.Helper()
-	rt := &fakeRuntime{
-		attest: qualifiedProfile(),
-		runOutcome: func(_ attempt.AttemptSpec) (attempt.AttemptOutcome, error) {
-			return attempt.AttemptOutcome{
-				ExitCode: 0, Stdout: "ok\n", Category: attempt.OutcomeOK, CleanedUp: false,
-			}, nil
-		},
-		verifyRemoved: verifyFn,
-	}
-	report, err := attempt.Qualify(context.Background(), rt, baseConfig())
-	if err != nil {
-		t.Fatalf("Qualify() unexpected err: %v", err)
-	}
-	if report.Qualified {
-		t.Fatalf("Qualified = true, want false on quarantined cleanup")
-	}
-	for _, chk := range report.Checks {
-		if chk.Reason == attempt.ReasonQuarantined {
-			return
-		}
-	}
-	t.Fatalf("expected quarantined reason in checks, got %+v", report.Checks)
-}
-
-func TestQualifyOrchestratesAllSevenChecks(t *testing.T) {
+func TestQualifyAttestsBackendFailClosed(t *testing.T) {
 	t.Parallel()
-	t.Run("all seven checks pass", func(t *testing.T) {
+	t.Run("qualified backend passes", func(t *testing.T) {
 		t.Parallel()
 		assertQualifyPasses(t)
 	})
@@ -209,13 +180,14 @@ func TestQualifyOrchestratesAllSevenChecks(t *testing.T) {
 			t.Fatalf("err=%v qualified=%v seen=%d", err, report.Qualified, rt.seenChecks)
 		}
 	})
-	t.Run("unverified removal marks quarantined", func(t *testing.T) {
+	t.Run("attest error fails closed", func(t *testing.T) {
 		t.Parallel()
-		assertQualifyQuarantined(t, func(string) (bool, error) { return false, nil })
-	})
-	t.Run("verify removed error marks quarantined", func(t *testing.T) {
-		t.Parallel()
-		assertQualifyQuarantined(t, func(string) (bool, error) { return false, errors.New("daemon lost") })
+		rt := &fakeRuntime{attestErr: errors.New("podman missing")}
+		report, err := attempt.Qualify(context.Background(), rt, baseConfig())
+		if err != nil || report.Qualified || len(report.Checks) != 1 ||
+			report.Checks[0].Reason != attempt.ReasonUnqualifiedBackend {
+			t.Fatalf("err=%v report=%+v", err, report)
+		}
 	})
 }
 
@@ -228,13 +200,6 @@ func TestQualifyEmitsRedactedSlogRecords(t *testing.T) {
 	cfg.ActiveSocketPath = "/run/user/1000/secret-sock"
 
 	rt := passingRuntime()
-	origRun := rt.runOutcome
-	rt.runOutcome = func(spec attempt.AttemptSpec) (attempt.AttemptOutcome, error) {
-		out, err := origRun(spec)
-		out.CleanedUp = false
-		return out, err
-	}
-	rt.verifyRemoved = func(string) (bool, error) { return false, nil }
 	if _, err := attempt.Qualify(context.Background(), rt, cfg); err != nil {
 		t.Fatalf("Qualify: %v", err)
 	}
@@ -260,103 +225,12 @@ func TestQualifyEmitsRedactedSlogRecords(t *testing.T) {
 		attempt.LogQualifyStarted,
 		attempt.LogBackendAttested,
 		attempt.LogCheckFinished,
-		attempt.LogCleanupQuarantined,
 		attempt.LogQualifyFinished,
 	} {
 		if !seenMsgs[want] {
 			t.Errorf("missing slog record %q in %v", want, seenMsgs)
 		}
 	}
-}
-
-func TestCheck5ProbeUsesPositionalArgs(t *testing.T) {
-	t.Parallel()
-	hostileSentinel := "/tmp/dir with space/'; touch /pwned; '"
-	hostileSocket := "/run/$(id)/docker.sock"
-	cfg := baseConfig()
-	cfg.SentinelFilePath = hostileSentinel
-	cfg.ActiveSocketPath = hostileSocket
-
-	var captured [][]string
-	rt := passingRuntime()
-	origRun := rt.runOutcome
-	rt.runOutcome = func(spec attempt.AttemptSpec) (attempt.AttemptOutcome, error) {
-		captured = append(captured, slices.Clone(spec.Command))
-		return origRun(spec)
-	}
-	if _, err := attempt.Qualify(context.Background(), rt, cfg); err != nil {
-		t.Fatalf("Qualify: %v", err)
-	}
-	if len(captured) < 4 {
-		t.Fatalf("expected at least 4 RunAttempt probes, got %d", len(captured))
-	}
-	cmd := captured[3] // check 5 (4th RunAttempt call)
-	if len(cmd) < 7 || cmd[0] != "sh" || cmd[1] != "-c" || cmd[3] != "_" {
-		t.Fatalf("unexpected Check 5 command shape: %q", cmd)
-	}
-	if strings.Contains(cmd[2], hostileSentinel) || strings.Contains(cmd[2], hostileSocket) {
-		t.Fatalf("Check 5 shell script interpolated host path: %q", cmd[2])
-	}
-	if cmd[4] != hostileSentinel || cmd[5] != hostileSocket || cmd[6] != cfg.SentinelEnvName {
-		t.Fatalf("Check 5 positional args = %q, want [%q %q %q]",
-			cmd[4:], hostileSentinel, hostileSocket, cfg.SentinelEnvName)
-	}
-	providerKeys := []string{
-		"OPENAI_API_KEY=", "ANTHROPIC_API_KEY=", "GEMINI_API_KEY=", "GOOGLE_API_KEY=",
-	}
-	for _, providerKey := range providerKeys {
-		if !strings.Contains(cmd[2], providerKey) {
-			t.Errorf("Check 5 script missing provider key check %q", providerKey)
-		}
-	}
-}
-
-func assertAllProbesFailWithReason(t *testing.T, rt *fakeRuntime, wantReason string) {
-	t.Helper()
-	report, err := attempt.Qualify(context.Background(), rt, baseConfig())
-	if err != nil {
-		t.Fatalf("Qualify: %v", err)
-	}
-	if report.Qualified {
-		t.Fatalf("Qualified = true, want false")
-	}
-	for _, chk := range report.Checks[1:] {
-		if chk.Passed || chk.Reason != wantReason {
-			t.Errorf("check %q = {Passed:%v Reason:%q}, want Passed=false Reason=%q",
-				chk.Name, chk.Passed, chk.Reason, wantReason)
-		}
-	}
-}
-
-func TestQualifyMapsImageNotPresentAndPreRunError(t *testing.T) {
-	t.Parallel()
-	t.Run("ErrImageNotPresent fails all probes with image_not_present and never vacuously passes", func(t *testing.T) {
-		t.Parallel()
-		rt := &fakeRuntime{
-			attest: qualifiedProfile(),
-			runOutcome: func(_ attempt.AttemptSpec) (attempt.AttemptOutcome, error) {
-				return attempt.AttemptOutcome{ExitCode: 125, CleanedUp: true}, attempt.ErrImageNotPresent
-			},
-			cancelOutcome: func(_ attempt.AttemptSpec, _ string) (attempt.AttemptOutcome, error) {
-				return attempt.AttemptOutcome{ExitCode: 125, CleanedUp: true}, attempt.ErrImageNotPresent
-			},
-		}
-		assertAllProbesFailWithReason(t, rt, attempt.ReasonImageNotPresent)
-	})
-
-	t.Run("pre-run error reports runtime_error not quarantined", func(t *testing.T) {
-		t.Parallel()
-		rt := &fakeRuntime{
-			attest: qualifiedProfile(),
-			runOutcome: func(_ attempt.AttemptSpec) (attempt.AttemptOutcome, error) {
-				return attempt.AttemptOutcome{}, errors.New("pre-run validation error")
-			},
-			cancelOutcome: func(_ attempt.AttemptSpec, _ string) (attempt.AttemptOutcome, error) {
-				return attempt.AttemptOutcome{}, errors.New("pre-run validation error")
-			},
-		}
-		assertAllProbesFailWithReason(t, rt, attempt.ReasonRuntimeError)
-	})
 }
 
 func TestValidateUUIDv4AndAttemptSpec(t *testing.T) {
@@ -421,30 +295,7 @@ func TestValidateUUIDv4AndAttemptSpec(t *testing.T) {
 	}
 }
 
-func assertProcStatusRejected(t *testing.T, name, stdout string) {
-	t.Helper()
-	rt := passingRuntime()
-	call := 0
-	origRun := rt.runOutcome
-	rt.runOutcome = func(spec attempt.AttemptSpec) (attempt.AttemptOutcome, error) {
-		call++
-		if call == 5 {
-			return attempt.AttemptOutcome{
-				ExitCode: 0, Stdout: stdout, Category: attempt.OutcomeOK, CleanedUp: true,
-			}, nil
-		}
-		return origRun(spec)
-	}
-	rep, err := attempt.Qualify(context.Background(), rt, baseConfig())
-	if err != nil {
-		t.Fatalf("Qualify: %v", err)
-	}
-	if rep.Qualified {
-		t.Fatalf("Qualified = true for %s, want false", name)
-	}
-}
-
-func TestQualifyRejectsInvalidConfigAndStrictProcStatusNegatives(t *testing.T) {
+func TestQualifyRejectsInvalidConfig(t *testing.T) {
 	t.Parallel()
 	if _, err := attempt.Qualify(context.Background(), nil, baseConfig()); err == nil {
 		t.Fatal("Qualify(nil runtime) succeeded, want error")
@@ -467,21 +318,6 @@ func TestQualifyRejectsInvalidConfigAndStrictProcStatusNegatives(t *testing.T) {
 			if _, err := attempt.Qualify(context.Background(), passingRuntime(), cfg); err == nil {
 				t.Fatalf("Qualify(%s) succeeded, want error", tc.name)
 			}
-		})
-	}
-
-	procCases := []struct {
-		name   string
-		stdout string
-	}{
-		{name: "non-zero CapEff", stdout: "CapEff:\t0000000000000001\nNoNewPrivs:\t1\nSeccomp:\t2\n"},
-		{name: "NoNewPrivs zero", stdout: "CapEff:\t0000000000000000\nNoNewPrivs:\t0\nSeccomp:\t2\n"},
-		{name: "Seccomp zero", stdout: "CapEff:\t0000000000000000\nNoNewPrivs:\t1\nSeccomp:\t0\n"},
-	}
-	for _, tc := range procCases {
-		t.Run("proc/"+tc.name, func(t *testing.T) {
-			t.Parallel()
-			assertProcStatusRejected(t, tc.name, tc.stdout)
 		})
 	}
 }
