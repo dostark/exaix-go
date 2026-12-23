@@ -13,12 +13,6 @@ import (
 	"github.com/dostark/exaix-go/internal/leaf"
 )
 
-const (
-	minExecutionMaxTokens   = 100
-	maxExecutionMaxTokens   = 100000
-	maxExecutionTemperature = 2.0
-)
-
 // ExecuteStepSpec binds one execute-step attempt to its approved step and task.
 type ExecuteStepSpec struct {
 	RunID  leaf.RunID
@@ -43,11 +37,11 @@ type executeStepJudgement struct {
 func (h *attemptHandler) ExecutionTurn(
 	ctx context.Context, call l0.ProviderRoundRequest, parseErrors []attempt.ParseErrorEntry,
 ) (l0.ProviderRoundResponse, error) {
-	maxIterations, err := h.executionTurnReady(ctx)
+	task, err := h.executionTurnReady(ctx)
 	if err != nil {
 		return l0.ProviderRoundResponse{}, err
 	}
-	if claimErr := h.claimExecutionTurn(call, parseErrors, maxIterations); claimErr != nil {
+	if claimErr := h.claimExecutionTurn(call, parseErrors, task); claimErr != nil {
 		return l0.ProviderRoundResponse{}, claimErr
 	}
 	if journalErr := h.journalParseErrors(ctx, parseErrors); journalErr != nil {
@@ -66,31 +60,31 @@ func (h *attemptHandler) ExecutionTurn(
 	return response, nil
 }
 
-func (h *attemptHandler) executionTurnReady(ctx context.Context) (int, error) {
+func (h *attemptHandler) executionTurnReady(ctx context.Context) (attempt.ExecutionTask, error) {
 	if h == nil || h.run == nil || h.coordinator == nil ||
 		h.run.req.Task != AttemptTaskExecuteStep || h.run.req.ExecuteStep == nil {
-		return 0, providerReasonErr(leaf.ProviderScopeDenied)
+		return attempt.ExecutionTask{}, providerReasonErr(leaf.ProviderScopeDenied)
 	}
 	if ctx.Err() != nil {
-		return 0, providerReasonErr(leaf.ProviderCancelled)
+		return attempt.ExecutionTask{}, providerReasonErr(leaf.ProviderCancelled)
 	}
 	if h.coordinator.startup.Provider == nil {
-		return 0, providerReasonErr(leaf.ProviderScopeDenied)
+		return attempt.ExecutionTask{}, providerReasonErr(leaf.ProviderScopeDenied)
 	}
-	maxIterations := h.run.req.ExecuteStep.Task.MaxIterations
-	if maxIterations < 1 {
-		return 0, providerReasonErr(leaf.ProviderScopeDenied)
+	task := h.run.req.ExecuteStep.Task
+	if task.MaxIterations < 1 {
+		return attempt.ExecutionTask{}, providerReasonErr(leaf.ProviderScopeDenied)
 	}
-	return maxIterations, nil
+	return task, nil
 }
 
 func (h *attemptHandler) claimExecutionTurn(
-	call l0.ProviderRoundRequest, parseErrors []attempt.ParseErrorEntry, maxIterations int,
+	call l0.ProviderRoundRequest, parseErrors []attempt.ParseErrorEntry, task attempt.ExecutionTask,
 ) error {
-	if !validExecutionCall(call, maxIterations) {
+	if !validExecutionCall(call, task) {
 		return providerReasonErr(leaf.ProviderScopeDenied)
 	}
-	if err := validateExecutionParseErrors(parseErrors, maxIterations); err != nil {
+	if err := validateExecutionParseErrors(parseErrors, task.MaxIterations); err != nil {
 		return providerReasonErr(leaf.ProviderScopeDenied)
 	}
 	h.mu.Lock()
@@ -127,25 +121,25 @@ func (h *attemptHandler) recordRoundRefusal(err error) error {
 	return providerReasonErr(reason)
 }
 
-func validExecutionCall(call l0.ProviderRoundRequest, maxIterations int) bool {
-	if !leaf.ValidPlanningPrompt(call.Prompt) || call.CallIndex < 1 || call.CallIndex > maxIterations {
+func validExecutionCall(call l0.ProviderRoundRequest, task attempt.ExecutionTask) bool {
+	if !leaf.ValidPlanningPrompt(call.Prompt) || call.CallIndex < 1 || call.CallIndex > task.MaxIterations {
 		return false
 	}
 	if len(call.Tools) != 0 || call.ToolChoice != "" || call.DisableParallel ||
 		call.NativeConversation != nil || call.PriorRound != nil {
 		return false
 	}
-	return validExecutionOverrides(call)
+	return validExecutionOverrides(call, task)
 }
 
-func validExecutionOverrides(call l0.ProviderRoundRequest) bool {
-	if call.MaxTokens != nil &&
-		(*call.MaxTokens < minExecutionMaxTokens || *call.MaxTokens > maxExecutionMaxTokens) {
+func validExecutionOverrides(call l0.ProviderRoundRequest, task attempt.ExecutionTask) bool {
+	if call.MaxTokens == nil || *call.MaxTokens != int64(task.MaxTokens) ||
+		*call.MaxTokens < minExecutionMaxTokens || *call.MaxTokens > maxExecutionMaxTokens {
 		return false
 	}
-	if call.Temperature != nil &&
-		(math.IsNaN(*call.Temperature) || math.IsInf(*call.Temperature, 0) ||
-			*call.Temperature < 0 || *call.Temperature > maxExecutionTemperature) {
+	if call.Temperature == nil || *call.Temperature != task.Temperature ||
+		math.IsNaN(*call.Temperature) || math.IsInf(*call.Temperature, 0) ||
+		*call.Temperature < 0 || *call.Temperature > maxExecutionTemperature {
 		return false
 	}
 	return true

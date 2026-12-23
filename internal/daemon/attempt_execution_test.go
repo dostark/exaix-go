@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
 	"strings"
 	"sync"
 	"testing"
@@ -137,6 +138,15 @@ func executionTestTask(maxIterations int) attempt.ExecutionTask {
 	}
 }
 
+func executionTestRoundCall() l0.ProviderRoundRequest {
+	task := executionTestTask(10)
+	maxTokens := int64(task.MaxTokens)
+	temperature := task.Temperature
+	return l0.ProviderRoundRequest{
+		Prompt: "execution prompt", CallIndex: 1, MaxTokens: &maxTokens, Temperature: &temperature,
+	}
+}
+
 func newExecutionTestHandler(
 	t *testing.T, journal *executionTestJournal, provider ProviderBroker, maxIterations int,
 ) *attemptHandler {
@@ -176,7 +186,7 @@ func assertExecutionProviderReason(t *testing.T, err error, want leaf.ProviderRe
 
 //nolint:gocyclo,gocognit // The rejection table checks every refusal before journaling or provider dispatch.
 func TestExecutionTurnRejectsBadIndexAndUnauthenticatedWorker(t *testing.T) {
-	call := l0.ProviderRoundRequest{Prompt: "execution prompt", CallIndex: 1}
+	call := executionTestRoundCall()
 	t.Run("wrong task", func(t *testing.T) {
 		journal := &executionTestJournal{}
 		provider := &executionTestProvider{}
@@ -265,6 +275,55 @@ func TestExecutionTurnRejectsBadIndexAndUnauthenticatedWorker(t *testing.T) {
 			t.Fatalf("provider calls = %d, want 2", provider.count())
 		}
 	})
+	t.Run("mismatched provider options", func(t *testing.T) {
+		task := executionTestTask(10)
+		matchingTokens := int64(task.MaxTokens)
+		matchingTemperature := task.Temperature
+		largeTokens := int64(maxExecutionMaxTokens)
+		lowTokens := int64(minExecutionMaxTokens)
+		highTemperature := maxExecutionTemperature
+		lowTemperature := 0.0
+		cases := map[string]l0.ProviderRoundRequest{
+			"max tokens above task": {
+				Prompt: call.Prompt, CallIndex: 1,
+				MaxTokens: &largeTokens, Temperature: &matchingTemperature,
+			},
+			"max tokens below task": {
+				Prompt: call.Prompt, CallIndex: 1,
+				MaxTokens: &lowTokens, Temperature: &matchingTemperature,
+			},
+			"temperature above task": {
+				Prompt: call.Prompt, CallIndex: 1,
+				MaxTokens: &matchingTokens, Temperature: &highTemperature,
+			},
+			"temperature below task": {
+				Prompt: call.Prompt, CallIndex: 1,
+				MaxTokens: &matchingTokens, Temperature: &lowTemperature,
+			},
+			"missing max tokens": {
+				Prompt: call.Prompt, CallIndex: 1, Temperature: &matchingTemperature,
+			},
+			"missing temperature": {
+				Prompt: call.Prompt, CallIndex: 1, MaxTokens: &matchingTokens,
+			},
+			"missing both options": {Prompt: call.Prompt, CallIndex: 1},
+		}
+		for name, bad := range cases {
+			t.Run(name, func(t *testing.T) {
+				journal := &executionTestJournal{}
+				provider := &executionTestProvider{}
+				handler := newExecutionTestHandler(t, journal, provider, 10)
+				parseErrors := []attempt.ParseErrorEntry{
+					{Iteration: 1, Error: "invalid TOML action block"},
+				}
+				_, err := handler.ExecutionTurn(t.Context(), bad, parseErrors)
+				assertExecutionProviderReason(t, err, leaf.ProviderScopeDenied)
+				if provider.count() != 0 || len(journal.rows) != 0 {
+					t.Fatalf("provider calls = %d, journal rows = %d", provider.count(), len(journal.rows))
+				}
+			})
+		}
+	})
 	t.Run("malformed parse errors", func(t *testing.T) {
 		many := make([]attempt.ParseErrorEntry, attempt.MaxReportedParseErrors+1)
 		for index := range many {
@@ -318,7 +377,7 @@ func TestExecutionTurnJournalsParseErrors(t *testing.T) {
 			Model: "fixture", Content: "done", FinishReason: leaf.ProviderFinishStop,
 		}, nil
 	}
-	call := l0.ProviderRoundRequest{Prompt: "execution prompt", CallIndex: 1}
+	call := executionTestRoundCall()
 	response, err := handler.ExecutionTurn(t.Context(), call, parseErrors)
 	if err != nil || response.Content != "done" {
 		t.Fatalf("ExecutionTurn = %+v, %v", response, err)
@@ -344,7 +403,10 @@ func TestExecutionTurnJournalsParseErrors(t *testing.T) {
 	if admitted.AttemptID != "attempt-1" || admitted.TraceID != "trace-1" ||
 		admitted.Mode != attempt.WorkerModeSandboxed || admitted.Task != AttemptTaskExecuteStep ||
 		admitted.Classification != leaf.DataClassificationInternal || admitted.Request.Prompt != call.Prompt ||
-		admitted.Request.CallIndex != call.CallIndex {
+		admitted.Request.CallIndex != call.CallIndex ||
+		admitted.Request.MaxTokens == nil || *admitted.Request.MaxTokens != leaf.ReactDefaultMaxTokens ||
+		admitted.Request.Temperature == nil ||
+		*admitted.Request.Temperature != leaf.ReactDefaultTemperature {
 		t.Fatalf("admitted round = %+v", admitted)
 	}
 }
@@ -680,4 +742,105 @@ func TestProviderRoundCarriesCoreOptions(t *testing.T) {
 	if string(built.Body) != string(want.Body) || built.SHA256 != want.SHA256 {
 		t.Fatalf("buildAdmittedRequest body = %s, want %s", built.Body, want.Body)
 	}
+
+	t.Run("override above route max tokens refuses", func(t *testing.T) {
+		const routeMaxTokens = 4096
+		routeJournal := &executionTestJournal{}
+		cfg := executionTestProviderConfig(routeJournal, executionTestSender{})
+		cfg.Config.AI.MaxTokens = schemas.Set(float64(routeMaxTokens))
+		routeProvider, brokerErr := NewProviderBroker(cfg)
+		if brokerErr != nil {
+			t.Fatal(brokerErr)
+		}
+		impl, ok := routeProvider.(*providerBroker)
+		if !ok {
+			t.Fatalf("provider type = %T", routeProvider)
+		}
+		above := call
+		aboveTokens := int64(routeMaxTokens + 1)
+		above.Request.MaxTokens = &aboveTokens
+		plan, allowed := impl.authorizeRoundOrdinal(above, 1)
+		if allowed || plan.reason != leaf.ProviderScopeDenied {
+			t.Fatalf("override above route max allowed: %+v", plan)
+		}
+		atLimit := call
+		limitTokens := int64(routeMaxTokens)
+		atLimit.Request.MaxTokens = &limitTokens
+		if _, allowed := impl.authorizeRoundOrdinal(atLimit, 1); !allowed {
+			t.Fatal("override equal to route max was refused")
+		}
+	})
+
+	t.Run("override above route temperature refuses", func(t *testing.T) {
+		routeJournal := &executionTestJournal{}
+		cfg := executionTestProviderConfig(routeJournal, executionTestSender{})
+		cfg.Config.AI.Temperature = schemas.Set(0.05)
+		routeProvider, brokerErr := NewProviderBroker(cfg)
+		if brokerErr != nil {
+			t.Fatal(brokerErr)
+		}
+		impl, ok := routeProvider.(*providerBroker)
+		if !ok {
+			t.Fatalf("provider type = %T", routeProvider)
+		}
+		plan, allowed := impl.authorizeRoundOrdinal(call, 1)
+		if allowed || plan.reason != leaf.ProviderScopeDenied {
+			t.Fatalf("override above route temperature allowed: %+v", plan)
+		}
+	})
+
+	t.Run("invalid overrides refuse", func(t *testing.T) {
+		nan := math.NaN()
+		positiveInf := math.Inf(1)
+		negativeInf := math.Inf(-1)
+		negativeTemp := -0.1
+		highTemp := maxExecutionTemperature + 0.1
+		zeroTokens := int64(0)
+		lowTokens := int64(minExecutionMaxTokens - 1)
+		highTokens := int64(maxExecutionMaxTokens + 1)
+		cases := map[string]l0.ProviderRoundRequest{
+			"temperature nan": {
+				Prompt: call.Request.Prompt, CallIndex: 1,
+				MaxTokens: call.Request.MaxTokens, Temperature: &nan,
+			},
+			"temperature positive infinity": {
+				Prompt: call.Request.Prompt, CallIndex: 1,
+				MaxTokens: call.Request.MaxTokens, Temperature: &positiveInf,
+			},
+			"temperature negative infinity": {
+				Prompt: call.Request.Prompt, CallIndex: 1,
+				MaxTokens: call.Request.MaxTokens, Temperature: &negativeInf,
+			},
+			"temperature negative": {
+				Prompt: call.Request.Prompt, CallIndex: 1,
+				MaxTokens: call.Request.MaxTokens, Temperature: &negativeTemp,
+			},
+			"temperature above max": {
+				Prompt: call.Request.Prompt, CallIndex: 1,
+				MaxTokens: call.Request.MaxTokens, Temperature: &highTemp,
+			},
+			"max tokens zero": {
+				Prompt: call.Request.Prompt, CallIndex: 1,
+				MaxTokens: &zeroTokens, Temperature: call.Request.Temperature,
+			},
+			"max tokens below min": {
+				Prompt: call.Request.Prompt, CallIndex: 1,
+				MaxTokens: &lowTokens, Temperature: call.Request.Temperature,
+			},
+			"max tokens above max": {
+				Prompt: call.Request.Prompt, CallIndex: 1,
+				MaxTokens: &highTokens, Temperature: call.Request.Temperature,
+			},
+		}
+		for name, request := range cases {
+			t.Run(name, func(t *testing.T) {
+				bad := call
+				bad.Request = request
+				plan, allowed := brokerImpl.authorizeRoundOrdinal(bad, 1)
+				if allowed || plan.reason != leaf.ProviderScopeDenied {
+					t.Fatalf("invalid override allowed: %+v", plan)
+				}
+			})
+		}
+	})
 }

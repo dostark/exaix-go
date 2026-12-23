@@ -604,8 +604,11 @@ func TestProviderRefusalEndsAttempt(t *testing.T) {
 		report := execTestReport(t, task, prompt, resultDigest)
 		var turnErr error
 		harness.scriptChannels.script = func(ctx context.Context, handler daemon.WorkerHandler) {
+			maxTokens := int64(task.MaxTokens)
+			temperature := task.Temperature
 			_, turnErr = handler.ExecutionTurn(ctx, l0.ProviderRoundRequest{
 				Prompt: "execution prompt", CallIndex: 1,
+				MaxTokens: &maxTokens, Temperature: &temperature,
 			}, nil)
 			_ = handler.ReportResult(ctx, report)
 		}

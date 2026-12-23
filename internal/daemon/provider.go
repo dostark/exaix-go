@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"math"
 	"slices"
 	"time"
 
@@ -315,16 +316,14 @@ func (b *providerBroker) authorizeRoundOrdinal(call AdmittedRound, ordinal int) 
 	if err != nil {
 		return ordinalOnePlan{denied: denied, reason: mapRouteError(err)}, false
 	}
-	if call.Request.MaxTokens != nil {
-		resolved.MaxCompletionTokens = *call.Request.MaxTokens
-	}
-	if call.Request.Temperature != nil {
-		resolved.Temperature = schemas.Set(*call.Request.Temperature)
-	}
 	denied.Origin = resolved.Origin
 	denied.ProviderID = resolved.ProviderID
 	denied.Model = resolved.Model
 	denied.CredentialRef = resolved.KeyEnv
+	resolved, overridesOK := applyRoundOverrides(resolved, call.Request)
+	if !overridesOK {
+		return ordinalOnePlan{denied: denied, reason: leaf.ProviderScopeDenied}, false
+	}
 	chatReq, err := l0.BuildCompatibleChatToolRequest(resolved, call.Request)
 	if err != nil {
 		return ordinalOnePlan{denied: denied, reason: mapRoundBuildError(err)}, false
@@ -361,6 +360,29 @@ func (b *providerBroker) authorizeRoundOrdinal(call AdmittedRound, ordinal int) 
 		return ordinalOnePlan{denied: denied, reason: reason}, false
 	}
 	return ordinalOnePlan{permit: permit, route: resolved}, true
+}
+
+func applyRoundOverrides(
+	route l0.CompatibleRoute, request l0.ProviderRoundRequest,
+) (l0.CompatibleRoute, bool) {
+	if request.MaxTokens != nil {
+		maxTokens := *request.MaxTokens
+		if maxTokens < minExecutionMaxTokens || maxTokens > maxExecutionMaxTokens ||
+			(route.MaxCompletionTokens > 0 && maxTokens > route.MaxCompletionTokens) {
+			return route, false
+		}
+		route.MaxCompletionTokens = maxTokens
+	}
+	if request.Temperature != nil {
+		temperature := *request.Temperature
+		if math.IsNaN(temperature) || math.IsInf(temperature, 0) ||
+			temperature < 0 || temperature > maxExecutionTemperature ||
+			(route.Temperature.IsSet() && temperature > route.Temperature.Value) {
+			return route, false
+		}
+		route.Temperature = schemas.Set(temperature)
+	}
+	return route, true
 }
 
 func mapRoundBuildError(err error) leaf.ProviderReason {
