@@ -935,21 +935,7 @@ against the executed evidence.
 
 ## Strict core-l1 replay
 
-`make conformance` discovers the older suites and then replays the published `core-l1`
-generation through the strict path. The path requires every seeded case ID, rejects an
-unported subject or an unapproved `go` override, and fails when the selected generation
-is absent or its case digests do not match the manifest.
-
-`go run ./tools/conformance --receipt testdata/conformance/core-l1` writes one JSON
-receipt after a successful replay. It names the selected generation, the pinned parent
-and lockfile, and every executed case with its digest and `observed_keys`. The keys
-include the result and any non-empty before or after tree matched in replay. The
-command writes a receipt only after all 35 required `core-l1` cases pass.
-
-The parent publishes a generation with `deno run -A scripts/go_port/conformance/publish_core_l1.ts`.
-The locked flow writes the generation first and the selector last, so an interrupted
-publication leaves the earlier selector and generation intact. A published generation is
-never rewritten.
+Retired on 2026-12-23 alongside `tools/conformance` and the legacy parent conformance publishers. Layer 1 behavior and journal-chain fixtures are verified directly by Go tests under `internal/core/l1/`.
 
 ## Run content recovery and host profiles
 
