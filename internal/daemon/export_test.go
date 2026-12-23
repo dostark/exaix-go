@@ -73,3 +73,30 @@ func RetryDecisionForRoute(
 func MeasureModelForRoute(route l0.CompatibleRoute) string {
 	return measureModelForRoute(route)
 }
+
+// CircuitRegistryProbe exposes the in-memory breaker registry to external daemon tests.
+type CircuitRegistryProbe struct {
+	registry *circuitRegistry
+}
+
+// NewCircuitRegistryProbe builds a breaker registry with the supplied clock.
+func NewCircuitRegistryProbe(clock func() time.Time) *CircuitRegistryProbe {
+	return &CircuitRegistryProbe{registry: newCircuitRegistry(clock)}
+}
+
+// Allow asks the breaker registry for one route key decision at now.
+func (p *CircuitRegistryProbe) Allow(
+	destinationID, providerID, model string, now time.Time,
+) (l0.CircuitDecision, l0.CircuitTransition) {
+	key := circuitKey{DestinationID: destinationID, ProviderID: providerID, Model: model}
+	return p.registry.Allow(key, now)
+}
+
+// Record applies one result to a route key in the breaker registry at now.
+func (p *CircuitRegistryProbe) Record(
+	destinationID, providerID, model string,
+	result l0.CircuitResult, cause leaf.ProviderReason, now time.Time, cooldown time.Duration,
+) l0.CircuitTransition {
+	key := circuitKey{DestinationID: destinationID, ProviderID: providerID, Model: model}
+	return p.registry.Record(key, result, cause, now, cooldown)
+}
