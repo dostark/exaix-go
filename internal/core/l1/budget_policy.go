@@ -10,13 +10,6 @@ const (
 	defaultLocalBudgetEnforcement = true
 )
 
-// BudgetOverrideReader reads one persisted configuration override.
-// Stage 4 supplies the store; this phase exercises the reader with a fake.
-type BudgetOverrideReader interface {
-	// GetInt returns the override value and whether the key is present.
-	GetInt(key string) (int, bool)
-}
-
 // EffectiveBudgetPolicy is the resolved prompt-budget policy of one startup.
 type EffectiveBudgetPolicy struct {
 	// Cloud reports whether enforcement applies to cloud providers.
@@ -25,13 +18,13 @@ type EffectiveBudgetPolicy struct {
 	Local bool
 	// Enabled is the authored enforcement switch. It stays absent when the file omits it.
 	Enabled schemas.Field[bool]
-	// CostTargetTokens is the authored cost target. The override wins over the file.
+	// CostTargetTokens is the authored cost target.
 	CostTargetTokens schemas.Field[int]
 }
 
-// ResolveEffectiveBudgetPolicy combines the file, the legacy section and the override reader.
-// The override wins over [budget], which wins over the legacy camelCase field.
-func ResolveEffectiveBudgetPolicy(config schemas.Config, overrides BudgetOverrideReader) EffectiveBudgetPolicy {
+// ResolveEffectiveBudgetPolicy combines the [budget] section and the legacy camelCase section.
+// Persisted config.db overrides are merged into schemas.Config before resolution.
+func ResolveEffectiveBudgetPolicy(config schemas.Config) EffectiveBudgetPolicy {
 	policy := EffectiveBudgetPolicy{Cloud: defaultCloudBudgetEnforcement, Local: defaultLocalBudgetEnforcement}
 	if config.BudgetEnforcement != nil {
 		policy.Cloud = config.BudgetEnforcement.Cloud
@@ -41,11 +34,6 @@ func ResolveEffectiveBudgetPolicy(config schemas.Config, overrides BudgetOverrid
 	}
 	if config.Budget != nil && config.Budget.CostTargetTokensPerRequest.IsSet() {
 		policy.CostTargetTokens = config.Budget.CostTargetTokensPerRequest
-	}
-	if overrides != nil {
-		if value, found := overrides.GetInt(BudgetCostTargetKey); found {
-			policy.CostTargetTokens = schemas.Set(value)
-		}
 	}
 	return policy
 }

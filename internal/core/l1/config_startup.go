@@ -65,52 +65,6 @@ func (s StartupConfigSelection) Select() (string, ConfigSourceCategory) {
 	return filepath.Join(s.StartupDir, DefaultConfigFileName), ConfigSourceDefaultFile
 }
 
-// ConfigLoadedRecord is the redacted success record of one startup activation.
-type ConfigLoadedRecord struct {
-	TraceID    string
-	Source     ConfigSourceCategory
-	Generation string
-}
-
-// ConfigLoadFailedRecord is the redacted failure record of one startup activation.
-type ConfigLoadFailedRecord struct {
-	TraceID    string
-	Source     ConfigSourceCategory
-	Generation string
-	Category   string
-}
-
-// ConfigLifecycle receives the redacted startup records.
-type ConfigLifecycle interface {
-	// ConfigLoaded records a successful activation.
-	ConfigLoaded(ConfigLoadedRecord)
-	// ConfigLoadFailed records a rejected activation.
-	ConfigLoadFailed(ConfigLoadFailedRecord)
-}
-
-// SlogConfigLifecycle writes the startup records to a logger.
-type SlogConfigLifecycle struct {
-	Logger *slog.Logger
-}
-
-// ConfigLoaded records a successful activation at info level.
-func (l SlogConfigLifecycle) ConfigLoaded(record ConfigLoadedRecord) {
-	if l.Logger == nil {
-		return
-	}
-	l.Logger.Info(configLoadedEvent,
-		logFieldTraceID, record.TraceID, logFieldSource, string(record.Source), logFieldGeneration, record.Generation)
-}
-
-// ConfigLoadFailed records a rejected activation at warning level.
-func (l SlogConfigLifecycle) ConfigLoadFailed(record ConfigLoadFailedRecord) {
-	if l.Logger == nil {
-		return
-	}
-	l.Logger.Warn(configLoadFailedEvent, logFieldTraceID, record.TraceID, logFieldSource, string(record.Source),
-		logFieldGeneration, record.Generation, logFieldCategory, record.Category)
-}
-
 // StartupConfig is the typed result of startup activation.
 type StartupConfig struct {
 	Config     schemas.Config
@@ -118,28 +72,36 @@ type StartupConfig struct {
 	Source     ConfigSourceCategory
 }
 
-// ActivateStartupConfig loads one startup file and records the redacted outcome.
-// The generation is the checksum of the accepted bytes. A rejected file records no value or path.
+// ActivateStartupConfig loads one startup file and logs the redacted outcome.
+// The generation is the checksum of the accepted bytes. A rejected file logs no value or path.
 func ActivateStartupConfig(
 	ctx context.Context, reader ConfigFileReader, name string, source ConfigSourceCategory,
-	traceID string, lifecycle ConfigLifecycle,
+	traceID string, logger *slog.Logger,
 ) (StartupConfig, error) {
 	result, err := decodeStartupConfig(ctx, reader, name)
 	if err == nil {
 		result.Source = source
 	}
-	if lifecycle == nil {
-		return result, err
-	}
+	logConfigOutcome(logger, traceID, source, result.Generation, err)
 	if err != nil {
-		lifecycle.ConfigLoadFailed(ConfigLoadFailedRecord{
-			TraceID: traceID, Source: source, Generation: configGenerationNone,
-			Category: ConfigFailureCategory(err),
-		})
 		return StartupConfig{}, err
 	}
-	lifecycle.ConfigLoaded(ConfigLoadedRecord{TraceID: traceID, Source: source, Generation: result.Generation})
 	return result, nil
+}
+
+func logConfigOutcome(
+	logger *slog.Logger, traceID string, source ConfigSourceCategory, generation string, err error,
+) {
+	if logger == nil {
+		return
+	}
+	if err != nil {
+		logger.Warn(configLoadFailedEvent, logFieldTraceID, traceID, logFieldSource, string(source),
+			logFieldGeneration, configGenerationNone, logFieldCategory, ConfigFailureCategory(err))
+		return
+	}
+	logger.Info(configLoadedEvent,
+		logFieldTraceID, traceID, logFieldSource, string(source), logFieldGeneration, generation)
 }
 
 func resolveStartupPath(startupDir, selected string) string {

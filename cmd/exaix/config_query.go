@@ -144,7 +144,7 @@ func loadConfigQueryStartup(ctx context.Context, explicit string) (l1.StartupCon
 	}
 	defer func() { _ = reader.Close() }()
 	startup, err := l1.ActivateStartupConfig(
-		ctx, reader, filepath.Base(path), source, rand.Text(), l1.SlogConfigLifecycle{},
+		ctx, reader, filepath.Base(path), source, rand.Text(), nil,
 	)
 	if err != nil {
 		return l1.StartupConfig{}, "", err

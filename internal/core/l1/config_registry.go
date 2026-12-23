@@ -2,11 +2,13 @@ package l1
 
 import (
 	"encoding/json"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -205,6 +207,27 @@ type ConfigRegistry struct {
 // NewConfigRegistry returns an empty registry.
 func NewConfigRegistry() *ConfigRegistry {
 	return &ConfigRegistry{definitions: map[string]ConfigDefinition{}}
+}
+
+func (r *ConfigRegistry) clone() *ConfigRegistry {
+	return &ConfigRegistry{
+		definitions: maps.Clone(r.definitions),
+		order:       slices.Clone(r.order),
+	}
+}
+
+//nolint:gochecknoglobals // Immutable admin config registry initialized once.
+var cachedAdminConfigRegistry = sync.OnceValue(func() *ConfigRegistry {
+	registry := NewConfigRegistry()
+	if err := RegisterAdminConfigSettings(registry); err != nil {
+		panic("admin config settings: " + err.Error())
+	}
+	return registry
+})
+
+// NewAdminConfigRegistry returns a copy of the cached registry holding the kept configurable() settings.
+func NewAdminConfigRegistry() *ConfigRegistry {
+	return cachedAdminConfigRegistry().clone()
 }
 
 // ConfigKeyNotFoundError reports an unregistered configuration key.

@@ -87,71 +87,21 @@ type PolicyActivationError struct {
 // Error returns the category and no policy bytes or source path.
 func (e *PolicyActivationError) Error() string { return "policy activation rejected: " + e.Category }
 
-// PolicyActivatedRecord is the redacted success record of one activation.
-type PolicyActivatedRecord struct {
-	TraceID    string
-	Tenant     leaf.TenantID
-	Source     PolicySourceCategory
-	Generation uint64
-	Revision   string
-}
-
-// PolicyActivationRejectedRecord is the redacted failure record of one activation.
-type PolicyActivationRejectedRecord struct {
-	TraceID    string
-	Tenant     leaf.TenantID
-	Generation uint64
-	Category   string
-}
-
-// PolicyLifecycle receives the redacted activation records.
-type PolicyLifecycle interface {
-	// PolicyActivated records a successful activation.
-	PolicyActivated(PolicyActivatedRecord)
-	// PolicyActivationRejected records a rejected activation.
-	PolicyActivationRejected(PolicyActivationRejectedRecord)
-}
-
-// SlogPolicyLifecycle writes the activation records to a logger.
-type SlogPolicyLifecycle struct {
-	Logger *slog.Logger
-}
-
-// PolicyActivated records a successful activation at info level.
-func (l SlogPolicyLifecycle) PolicyActivated(record PolicyActivatedRecord) {
-	if l.Logger == nil {
-		return
-	}
-	l.Logger.Info(policyActivatedEvent, logFieldTraceID, record.TraceID, logFieldTenant, string(record.Tenant),
-		logFieldSource, string(record.Source), logFieldGeneration, record.Generation, logFieldRevision, record.Revision)
-}
-
-// PolicyActivationRejected records a rejected activation at warning level.
-func (l SlogPolicyLifecycle) PolicyActivationRejected(record PolicyActivationRejectedRecord) {
-	if l.Logger == nil {
-		return
-	}
-	l.Logger.Warn(policyActivationRejectedEvent, logFieldTraceID, record.TraceID, logFieldTenant, string(record.Tenant),
-		logFieldGeneration, record.Generation, logFieldCategory, record.Category)
-}
-
-// LoadTrustedPolicy validates one trusted source and activates its snapshot.
+// LoadTrustedPolicy validates one trusted source, activates its snapshot, and logs the redacted outcome.
 // It rejects a missing source, an untrusted origin, a tenant mismatch, malformed input and a wrong revision.
 func LoadTrustedPolicy(
-	binding TrustedPolicyBinding, traceID string, lifecycle PolicyLifecycle,
+	binding TrustedPolicyBinding, traceID string, logger *slog.Logger,
 ) (ActivatedPolicy, error) {
 	activated, err := activatePolicy(binding)
-	if lifecycle != nil {
+	if logger != nil {
 		if err != nil {
-			lifecycle.PolicyActivationRejected(PolicyActivationRejectedRecord{
-				TraceID: traceID, Tenant: binding.Tenant, Generation: binding.Generation, Category: errorCategory(err),
-			})
+			logger.Warn(policyActivationRejectedEvent, logFieldTraceID, traceID, logFieldTenant, string(binding.Tenant),
+				logFieldGeneration, binding.Generation, logFieldCategory, errorCategory(err))
 			return ActivatedPolicy{}, err
 		}
-		lifecycle.PolicyActivated(PolicyActivatedRecord{
-			TraceID: traceID, Tenant: binding.Tenant, Source: binding.Scope,
-			Generation: binding.Generation, Revision: activated.Revision(),
-		})
+		logger.Info(policyActivatedEvent, logFieldTraceID, traceID, logFieldTenant, string(binding.Tenant),
+			logFieldSource, string(binding.Scope), logFieldGeneration, binding.Generation,
+			logFieldRevision, activated.Revision())
 	}
 	return activated, err
 }

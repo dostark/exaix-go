@@ -638,9 +638,8 @@ func skillBody(raw []byte) string {
 
 // planningPromptSettings resolves the prompt-budget policy of the startup config and the planning tokenizer.
 // A config without [budget_enforcement] keeps the kept defaults: enforcement on for cloud and local models.
-// The persisted override store is not wired in this phase, so the override reader is nil.
 func planningPromptSettings(cfg schemas.Config) (l0.PromptBudgetPolicy, l0.Tokenizer) {
-	effective := l1.ResolveEffectiveBudgetPolicy(cfg, nil)
+	effective := l1.ResolveEffectiveBudgetPolicy(cfg)
 	policy := l0.PromptBudgetPolicy{Cloud: effective.Cloud, Local: effective.Local}
 	if effective.Enabled.IsSet() {
 		enabled := effective.Enabled.Value

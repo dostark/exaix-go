@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"slices"
 	"sort"
@@ -21,23 +22,16 @@ import (
 //nolint:revive // The explicit inputs keep the startup load call sites readable.
 func LoadStartupConfigWithOverrides(
 	ctx context.Context, reader ConfigFileReader, name string, source ConfigSourceCategory,
-	traceID string, lifecycle ConfigLifecycle, registry *ConfigRegistry, overrides []ConfigOverride,
+	traceID string, logger *slog.Logger, registry *ConfigRegistry, overrides []ConfigOverride,
 ) (StartupConfig, error) {
 	result, err := loadStartupConfigWithOverrides(ctx, reader, name, registry, overrides)
 	if err == nil {
 		result.Source = source
 	}
-	if lifecycle == nil {
-		return result, err
-	}
+	logConfigOutcome(logger, traceID, source, result.Generation, err)
 	if err != nil {
-		lifecycle.ConfigLoadFailed(ConfigLoadFailedRecord{
-			TraceID: traceID, Source: source, Generation: configGenerationNone,
-			Category: ConfigFailureCategory(err),
-		})
 		return StartupConfig{}, err
 	}
-	lifecycle.ConfigLoaded(ConfigLoadedRecord{TraceID: traceID, Source: source, Generation: result.Generation})
 	return result, nil
 }
 

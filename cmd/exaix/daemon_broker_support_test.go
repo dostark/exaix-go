@@ -99,7 +99,7 @@ func newToolBrokerFixture(
 	t.Helper()
 	logger := slog.New(slog.DiscardHandler)
 	policy, err := l1.LoadTrustedPolicy(
-		broker.SoloPortalPolicy(), "instance-tools", l1.SlogPolicyLifecycle{Logger: logger},
+		broker.SoloPortalPolicy(), "instance-tools", logger,
 	)
 	if err != nil {
 		t.Fatal(err)

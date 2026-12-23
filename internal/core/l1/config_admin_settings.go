@@ -2794,12 +2794,3 @@ func RegisterAdminConfigSettings(registry *ConfigRegistry) error {
 	}
 	return nil
 }
-
-// NewAdminConfigRegistry returns a registry that holds the kept configurable() settings.
-func NewAdminConfigRegistry() *ConfigRegistry {
-	registry := NewConfigRegistry()
-	if err := RegisterAdminConfigSettings(registry); err != nil {
-		panic("admin config settings: " + err.Error())
-	}
-	return registry
-}

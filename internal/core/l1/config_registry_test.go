@@ -286,110 +286,84 @@ func checkStartupSelection(
 	}
 }
 
-type recordingLifecycle struct {
-	loaded []l1.ConfigLoadedRecord
-	failed []l1.ConfigLoadFailedRecord
-}
-
-func (r *recordingLifecycle) ConfigLoaded(record l1.ConfigLoadedRecord) {
-	r.loaded = append(r.loaded, record)
-}
-
-func (r *recordingLifecycle) ConfigLoadFailed(record l1.ConfigLoadFailedRecord) {
-	r.failed = append(r.failed, record)
+func decodeSlogLines(t *testing.T, raw []byte) []map[string]any {
+	t.Helper()
+	lines := bytes.Split(bytes.TrimSpace(raw), []byte("\n"))
+	records := make([]map[string]any, 0, len(lines))
+	for _, line := range lines {
+		if len(line) == 0 {
+			continue
+		}
+		var record map[string]any
+		if err := json.Unmarshal(line, &record); err != nil {
+			t.Fatal(err)
+		}
+		records = append(records, record)
+	}
+	return records
 }
 
 func TestConfigStartupRecordsAreCorrelatedAndRedacted(t *testing.T) {
 	const traceID = "trace-9"
 	input := referenceInput(t, "config-explicit-root")
-	lifecycle := &recordingLifecycle{}
+	var loadedBuf bytes.Buffer
 	reader := fakeReader{name: inputName, data: input}
 	startup, err := l1.ActivateStartupConfig(
-		t.Context(), reader, inputName, l1.ConfigSourceExplicitFile, traceID, lifecycle,
+		t.Context(), reader, inputName, l1.ConfigSourceExplicitFile, traceID,
+		slog.New(slog.NewJSONHandler(&loadedBuf, nil)),
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkTypedStartupRecord(t, startup, lifecycle, input, traceID)
+	checkTypedStartupRecord(t, startup, loadedBuf.Bytes(), input, traceID)
 
-	failed := &recordingLifecycle{}
+	var failedBuf bytes.Buffer
 	invalid := referenceInput(t, "config-invalid-field")
 	invalidReader := fakeReader{name: inputName, data: invalid}
 	if _, err := l1.ActivateStartupConfig(
-		t.Context(), invalidReader, inputName, l1.ConfigSourceDefaultFile, traceID, failed,
+		t.Context(), invalidReader, inputName, l1.ConfigSourceDefaultFile, traceID,
+		slog.New(slog.NewJSONHandler(&failedBuf, nil)),
 	); err == nil {
 		t.Fatal("an invalid file was accepted")
 	}
-	if len(failed.failed) != 1 || len(failed.loaded) != 0 {
-		t.Fatalf("got %+v, want one failure record", failed)
+	records := decodeSlogLines(t, failedBuf.Bytes())
+	if len(records) != 1 {
+		t.Fatalf("got %d records, want one failure record", len(records))
 	}
-	record := failed.failed[0]
-	if record.TraceID != traceID || record.Category != "invalid_value" || record.Generation != "unavailable" {
-		t.Errorf("got %+v, want the trace, category and no generation", record)
+	record := records[0]
+	if record["msg"] != "config.load_failed" || record["level"] != "WARN" ||
+		record["trace_id"] != traceID || record["category"] != "invalid_value" ||
+		record["generation"] != "unavailable" || record["source"] != string(l1.ConfigSourceDefaultFile) {
+		t.Errorf("got %v, want correlated redacted failure record", record)
 	}
-	if bytes.Contains([]byte(record.Category), []byte("verbose")) {
-		t.Errorf("the category %q carries the authored value", record.Category)
+	if bytes.Contains(failedBuf.Bytes(), []byte("verbose")) || bytes.Contains(failedBuf.Bytes(), []byte("workspace")) {
+		t.Errorf("the log carries an authored value: %s", failedBuf.String())
 	}
 }
 
 func checkTypedStartupRecord(
-	t *testing.T, startup l1.StartupConfig, lifecycle *recordingLifecycle, input []byte, traceID string,
+	t *testing.T, startup l1.StartupConfig, logBytes, input []byte, traceID string,
 ) {
 	t.Helper()
 	if startup.Config.System.Root == "" || startup.Source != l1.ConfigSourceExplicitFile {
 		t.Fatalf("typed startup result does not retain root and source: %+v", startup)
 	}
-
-	if len(lifecycle.loaded) != 1 || len(lifecycle.failed) != 0 {
-		t.Fatalf("got %+v, want one success record", lifecycle)
+	records := decodeSlogLines(t, logBytes)
+	if len(records) != 1 {
+		t.Fatalf("got %d records, want one success record", len(records))
 	}
-	loaded := lifecycle.loaded[0]
+	loaded := records[0]
 	digest := sha256.Sum256(input)
-	if loaded.TraceID != traceID || loaded.Source != l1.ConfigSourceExplicitFile {
-		t.Errorf("got %+v, want the trace and source", loaded)
+	wantGen := hex.EncodeToString(digest[:])
+	if loaded["msg"] != "config.loaded" || loaded["level"] != "INFO" ||
+		loaded["trace_id"] != traceID || loaded["source"] != string(l1.ConfigSourceExplicitFile) ||
+		loaded["generation"] != wantGen {
+		t.Errorf("got %v, want correlated config.loaded record", loaded)
 	}
-	if loaded.Generation != hex.EncodeToString(digest[:]) || len(loaded.Generation) != 64 {
-		t.Errorf("generation %q, want the file checksum", loaded.Generation)
-	}
-
-	if startup.Generation != loaded.Generation {
+	if startup.Generation != wantGen || len(startup.Generation) != 64 {
 		t.Fatal("typed startup result differs from the recorded generation")
 	}
-}
-
-func TestSlogConfigLifecycleNamesAndLevels(t *testing.T) {
-	var buffer bytes.Buffer
-	logger := slog.New(slog.NewJSONHandler(&buffer, nil))
-	lifecycle := l1.SlogConfigLifecycle{Logger: logger}
-	lifecycle.ConfigLoaded(l1.ConfigLoadedRecord{
-		TraceID: "trace-9", Source: l1.ConfigSourceDefaultFile, Generation: "abc",
-	})
-	lifecycle.ConfigLoadFailed(l1.ConfigLoadFailedRecord{
-		TraceID: "trace-9", Source: l1.ConfigSourceDefaultFile, Generation: "unavailable", Category: "invalid_value",
-	})
-	lines := bytes.Split(bytes.TrimSpace(buffer.Bytes()), []byte("\n"))
-	if len(lines) != 2 {
-		t.Fatalf("got %d records, want two", len(lines))
-	}
-	want := []struct{ message, level string }{
-		{"config.loaded", "INFO"},
-		{"config.load_failed", "WARN"},
-	}
-	for index, expected := range want {
-		var record map[string]any
-		if err := json.Unmarshal(lines[index], &record); err != nil {
-			t.Fatal(err)
-		}
-		if record["msg"] != expected.message || record["level"] != expected.level {
-			t.Errorf("got %v, want %s at %s", record, expected.message, expected.level)
-		}
-		for _, key := range []string{"trace_id", "source", "generation"} {
-			if _, found := record[key]; !found {
-				t.Errorf("%s lacks %q", expected.message, key)
-			}
-		}
-	}
-	if bytes.Contains(buffer.Bytes(), []byte("workspace")) {
+	if bytes.Contains(logBytes, []byte("workspace")) {
 		t.Error("a record carries an authored value")
 	}
 }
@@ -420,13 +394,6 @@ func TestBootEnvironmentModes(t *testing.T) {
 	}
 }
 
-type fakeBudgetOverrides struct {
-	value int
-	found bool
-}
-
-func (f fakeBudgetOverrides) GetInt(string) (int, bool) { return f.value, f.found }
-
 func TestResolveEffectiveBudgetPolicyPrecedence(t *testing.T) {
 	legacy := &schemas.BudgetPolicy{
 		Cloud: false, Local: true, Enabled: schemas.Set(true), CostTargetTokens: schemas.Set(1000),
@@ -435,24 +402,17 @@ func TestResolveEffectiveBudgetPolicyPrecedence(t *testing.T) {
 	tests := []struct {
 		name      string
 		config    schemas.Config
-		overrides l1.BudgetOverrideReader
 		want      int
 		wantSet   bool
 		wantCloud bool
 	}{
-		{"defaults", schemas.Config{}, nil, 0, false, true},
-		{"legacy", schemas.Config{BudgetEnforcement: legacy}, nil, 1000, true, false},
-		{"budget wins over legacy", schemas.Config{BudgetEnforcement: legacy, Budget: budget}, nil, 2000, true, false},
-		{
-			"override wins",
-			schemas.Config{BudgetEnforcement: legacy, Budget: budget},
-			fakeBudgetOverrides{value: 3000, found: true},
-			3000, true, false,
-		},
+		{"defaults", schemas.Config{}, 0, false, true},
+		{"legacy", schemas.Config{BudgetEnforcement: legacy}, 1000, true, false},
+		{"budget wins over legacy", schemas.Config{BudgetEnforcement: legacy, Budget: budget}, 2000, true, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			policy := l1.ResolveEffectiveBudgetPolicy(tt.config, tt.overrides)
+			policy := l1.ResolveEffectiveBudgetPolicy(tt.config)
 			if policy.Cloud != tt.wantCloud || !policy.Local {
 				t.Errorf("got cloud=%v local=%v", policy.Cloud, policy.Local)
 			}

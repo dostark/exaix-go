@@ -47,7 +47,7 @@ func loadDaemonStartupConfigAtPath(
 	}
 	defer func() { _ = reader.Close() }()
 	return l1.ActivateStartupConfig(
-		ctx, reader, filepath.Base(path), source, traceID, l1.SlogConfigLifecycle{Logger: logger},
+		ctx, reader, filepath.Base(path), source, traceID, logger,
 	)
 }
 
@@ -119,7 +119,7 @@ func loadDaemonStartupConfigWithOverrides(
 	}
 	defer func() { _ = reader.Close() }()
 	return l1.LoadStartupConfigWithOverrides(
-		ctx, reader, filepath.Base(path), source, traceID, l1.SlogConfigLifecycle{Logger: logger},
+		ctx, reader, filepath.Base(path), source, traceID, logger,
 		l1.NewAdminConfigRegistry(), overrides,
 	)
 }

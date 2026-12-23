@@ -22,7 +22,7 @@ type daemonPortalAdapter struct {
 func openDaemonPortal(
 	startup l1.StartupConfig, instanceID string, journal broker.Journal, logger *slog.Logger, clock func() time.Time,
 ) (*daemonPortalAdapter, error) {
-	policy, err := l1.LoadTrustedPolicy(broker.SoloPortalPolicy(), instanceID, l1.SlogPolicyLifecycle{Logger: logger})
+	policy, err := l1.LoadTrustedPolicy(broker.SoloPortalPolicy(), instanceID, logger)
 	if err != nil {
 		return nil, err
 	}

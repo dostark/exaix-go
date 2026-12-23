@@ -338,19 +338,6 @@ func reorderPolicyKeys(t *testing.T, raw []byte) []byte {
 	return buffer.Bytes()
 }
 
-type recordingPolicyLifecycle struct {
-	activated []l1.PolicyActivatedRecord
-	rejected  []l1.PolicyActivationRejectedRecord
-}
-
-func (r *recordingPolicyLifecycle) PolicyActivated(record l1.PolicyActivatedRecord) {
-	r.activated = append(r.activated, record)
-}
-
-func (r *recordingPolicyLifecycle) PolicyActivationRejected(record l1.PolicyActivationRejectedRecord) {
-	r.rejected = append(r.rejected, record)
-}
-
 func TestPolicyActivationRecordsAreCorrelatedAndRedacted(t *testing.T) {
 	policy, raw := trustedPolicyFixture(t, policyRules(), []string{"lint"})
 	const traceID = "trace-policy"
@@ -368,74 +355,43 @@ func checkActivationRecord(
 	t *testing.T, binding l1.TrustedPolicyBinding, policy schemas.Policy, traceID string,
 ) {
 	t.Helper()
-	lifecycle := &recordingPolicyLifecycle{}
-	if _, err := l1.LoadTrustedPolicy(binding, traceID, lifecycle); err != nil {
+	var buffer bytes.Buffer
+	if _, err := l1.LoadTrustedPolicy(binding, traceID, slog.New(slog.NewJSONHandler(&buffer, nil))); err != nil {
 		t.Fatal(err)
 	}
-	if len(lifecycle.activated) != 1 || len(lifecycle.rejected) != 0 {
-		t.Fatalf("got %+v, want one activation record", lifecycle)
+	records := decodeSlogLines(t, buffer.Bytes())
+	if len(records) != 1 {
+		t.Fatalf("got %d records, want one activation record", len(records))
 	}
-	activated := lifecycle.activated[0]
-	if activated.TraceID != traceID || activated.Tenant != "tenant-1" ||
-		activated.Source != l1.PolicySourceInstallation || activated.Generation != 7 ||
-		activated.Revision != string(policy.Digest) {
-		t.Errorf("got %+v, want the correlated activation", activated)
+	activated := records[0]
+	if activated["msg"] != "policy.activated" || activated["level"] != "INFO" ||
+		activated["trace_id"] != traceID || activated["tenant"] != "tenant-1" ||
+		activated["source"] != string(l1.PolicySourceInstallation) ||
+		activated["generation"] != float64(7) || activated["revision"] != string(policy.Digest) {
+		t.Errorf("got %v, want the correlated activation", activated)
+	}
+	if bytes.Contains(buffer.Bytes(), []byte("repo/")) {
+		t.Error("the activation log carries policy content")
 	}
 }
 
 func checkRejectionRecord(t *testing.T, binding l1.TrustedPolicyBinding, traceID string) {
 	t.Helper()
-	lifecycle := &recordingPolicyLifecycle{}
-	if _, err := l1.LoadTrustedPolicy(binding, traceID, lifecycle); err == nil {
+	var buffer bytes.Buffer
+	if _, err := l1.LoadTrustedPolicy(binding, traceID, slog.New(slog.NewJSONHandler(&buffer, nil))); err == nil {
 		t.Fatal("a wrong revision was accepted")
 	}
-	if len(lifecycle.rejected) != 1 || len(lifecycle.activated) != 0 {
-		t.Fatalf("got %+v, want one rejection record", lifecycle)
+	records := decodeSlogLines(t, buffer.Bytes())
+	if len(records) != 1 {
+		t.Fatalf("got %d records, want one rejection record", len(records))
 	}
-	rejected := lifecycle.rejected[0]
-	if rejected.TraceID != traceID || rejected.Tenant != "tenant-1" ||
-		rejected.Category != l1.PolicyRejectedRevisionMismatch || rejected.Generation != 7 {
-		t.Errorf("got %+v, want the correlated rejection", rejected)
-	}
-	if bytes.Contains([]byte(rejected.Category), []byte("repo/")) {
-		t.Error("the rejection carries policy content")
-	}
-}
-
-func TestSlogPolicyLifecycleNamesAndLevels(t *testing.T) {
-	var buffer bytes.Buffer
-	lifecycle := l1.SlogPolicyLifecycle{Logger: slog.New(slog.NewJSONHandler(&buffer, nil))}
-	lifecycle.PolicyActivated(l1.PolicyActivatedRecord{
-		TraceID: "trace-policy", Tenant: "tenant-1", Source: l1.PolicySourceInstallation,
-		Generation: 7, Revision: policyTestDigest,
-	})
-	lifecycle.PolicyActivationRejected(l1.PolicyActivationRejectedRecord{
-		TraceID: "trace-policy", Tenant: "tenant-1", Generation: 7, Category: l1.PolicyRejectedRevisionMismatch,
-	})
-	lines := bytes.Split(bytes.TrimSpace(buffer.Bytes()), []byte("\n"))
-	if len(lines) != 2 {
-		t.Fatalf("got %d records, want two", len(lines))
-	}
-	want := []struct{ message, level string }{
-		{"policy.activated", "INFO"},
-		{"policy.activation_rejected", "WARN"},
-	}
-	for index, expected := range want {
-		var record map[string]any
-		if err := json.Unmarshal(lines[index], &record); err != nil {
-			t.Fatal(err)
-		}
-		if record["msg"] != expected.message || record["level"] != expected.level {
-			t.Errorf("got %v, want %s at %s", record, expected.message, expected.level)
-		}
-		if _, found := record["tenant"]; !found {
-			t.Errorf("%s lacks the tenant", expected.message)
-		}
-		if record["trace_id"] != "trace-policy" {
-			t.Errorf("%s trace_id = %v; want trace-policy", expected.message, record["trace_id"])
-		}
+	rejected := records[0]
+	if rejected["msg"] != "policy.activation_rejected" || rejected["level"] != "WARN" ||
+		rejected["trace_id"] != traceID || rejected["tenant"] != "tenant-1" ||
+		rejected["category"] != l1.PolicyRejectedRevisionMismatch || rejected["generation"] != float64(7) {
+		t.Errorf("got %v, want the correlated rejection", rejected)
 	}
 	if bytes.Contains(buffer.Bytes(), []byte("repo/")) {
-		t.Error("a record carries policy content")
+		t.Error("the rejection carries policy content")
 	}
 }
