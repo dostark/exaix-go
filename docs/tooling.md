@@ -950,7 +950,7 @@ Retired on 2026-12-23 alongside `tools/inventory` and `port/inventory/`. Layer 1
 
 ## Periodic bloat audit (`make audit-bloat`)
 
-`make audit-bloat` is a manual-only, read-only health check (never wired into `make check` or git hooks). It reports Go production vs. test LOC, exported interface counts (`l1`, `daemon`, total), the largest `Config`/`Startup` structs by field count, and unreachable-function counts via `deadcode` when installed. Run it at phase closing or every 3–5 merged phases alongside `#attack-overengineering`.
+`make audit-bloat` is a manual-only, read-only overengineering and design-drag health check (never wired into `make check` or git hooks). It reports Go production vs. test LOC, exported interface counts (`l1`, `daemon`, total), legacy JS/TS port-emulation markers in production Go, the top 10 largest production `.go` files (excluding generated files), the largest `Config`/`Startup` structs by field count, and unreachable-function counts via `deadcode` when installed. Run it at phase closing or every 3–5 merged phases alongside `#attack-overengineering`.
 
 ## Formal-layer gate
 

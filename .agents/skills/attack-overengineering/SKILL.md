@@ -114,6 +114,25 @@ If any answer fails, do not build it — or delete it.
 | 8 | **Custom SQL lexers for DDL token-pinning & self-referential `_checksum` rows** (including on disposable FTS caches) | Fragile schema checks and custom recovery code with no real tamper defense | `CREATE TABLE IF NOT EXISTS` + `PRAGMA user_version`; delete and rebuild disposable caches on mismatch |
 | 9 | **Re-implementing external tools or brittle prose-grep tests** (custom Git tree hashing, `.gitignore` wildmatch compilers, unused JSON Schema validators, exact-version Git shims, Markdown substring-grep tests) | Thousands of lines duplicating mature tools and tests that break on wording edits | Delegate to hardened `git` or stdlib; enforce minimum-capability checks cleanly; test real CLI/runtime behavior instead of Markdown prose |
 
+## Structural & Design-Drag Lens (Combine With Overengineering Audits)
+
+Overengineering ("too much machinery") and poor design ("wrong shape for real code") are
+evaluated together in one sweep under the same Never-Cut List. Flag these 5 structural
+maintenance-drag smells alongside the 9 overengineering anti-patterns above:
+
+| # | Design-Drag Smell | Signal | Preferred Fix |
+| --- | --- | --- | --- |
+| 1 | **God file** | `> 600` prod LOC mixing 3+ distinct responsibilities (e.g., wire structs, protocol framing, prompt templates, business rules, audit formatting) | Split along natural domain responsibilities with clear file boundaries |
+| 2 | **God dependency struct** | `> 12` injected fields on a `Startup` / `*Config` struct | Group cohesive collaborator clusters into small value structs (e.g., `ExecutionRuntime`) and delete unused fields |
+| 3 | **Hand-rolled parser duplicating an existing `go.mod` dependency** | Custom YAML/TOML/JSON parser or serializer duplicating `github.com/goccy/go-yaml`, `pelletier/go-toml/v2`, or `encoding/json` | Delegate to the existing dependency (e.g., `yaml.MapSlice` / AST for ordered YAML) under the package's layer boundary |
+| 4 | **Bug-preserving or runtime-alien port cargo-culting** | Pinning known reference bugs (e.g., URL-stripping comment regex), JS UTF-16 code-unit slicing in Go, or hardcoded TypeScript paths (`src/shared/schemas/`) in Go core logic | Fix the defect with a TDD regression test and write idiomatic UTF-8 Go |
+| 5 | **High-churn fragile coupling** | Files requiring synchronized multi-file edits across unrelated layers on every feature step | Consolidate shared structs and remove pass-through adapter layers |
+
+**Prioritization rule:** Rank combined findings by `(Change Frequency × Pain) ÷ Blast Radius`.
+Refactor a poorly designed module only when it causes real defects, slows active/upcoming
+phases, or can be deleted cleanly without regressing behavior; leave untouched stable code
+alone. Run `make audit-bloat` (manual-only) to gather the quantitative signals first.
+
 ## Mode 1 — Attacking Overengineering in a Plan or Specification
 
 1. Read the full plan or Specification, its Decision Ledger, and the existing Go code it

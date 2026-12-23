@@ -133,7 +133,7 @@ hooks:
 	printf '#!/bin/sh\nset -eu\nroot="$$(git rev-parse --show-toplevel)"\ncd "$$root"\ncount="$$(git diff --cached --name-only | wc -l | tr -d " ")"\nexec %s run ./tools/commitmsg -files "$$count" "$$1"\n' "$(GO)" > "$(HOOKS)/commit-msg"; \
 	chmod +x "$(HOOKS)/commit-msg"
 
-# audit-bloat prints lightweight overengineering health signals (manual-only; never in check or hooks).
+# audit-bloat prints lightweight overengineering & design-drag health signals (manual-only; never in check or hooks).
 audit-bloat:
 	@set -eu; \
 	prod_loc="$$(find cmd internal tools -name '*.go' -not -name '*_test.go' -print0 | xargs -0 cat | wc -l)"; \
@@ -141,8 +141,13 @@ audit-bloat:
 	l1_ifaces="$$(grep -rn '^type [A-Z][A-Za-z0-9_]* interface' internal/core/l1 --include='*.go' --exclude='*_test.go' | wc -l)"; \
 	daemon_ifaces="$$(grep -rn '^type [A-Z][A-Za-z0-9_]* interface' internal/daemon --include='*.go' --exclude='*_test.go' | wc -l)"; \
 	all_ifaces="$$(grep -rn '^type [A-Z][A-Za-z0-9_]* interface' cmd internal --include='*.go' --exclude='*_test.go' | wc -l)"; \
+	port_smells="$$(grep -rnE 'unicode/utf16|@std/yaml|src/shared/schemas/|@exaix/schemas/' cmd internal --include='*.go' --exclude='*_test.go' | wc -l || true)"; \
 	printf 'Go LOC: prod=%s test=%s\n' "$$prod_loc" "$$test_loc"; \
 	printf 'Exported interfaces: total=%s (l1=%s daemon=%s)\n' "$$all_ifaces" "$$l1_ifaces" "$$daemon_ifaces"; \
+	printf 'Legacy JS/TS port-emulation markers in prod Go: %s\n' "$$port_smells"; \
+	printf 'Largest prod Go files (LOC, excl. generated *_gen.go & config_admin_settings.go):\n'; \
+	find cmd internal -name '*.go' -not -name '*_test.go' -not -name '*_gen.go' -not -name 'config_admin_settings.go' -exec wc -l {} + | \
+	  grep -v ' total$$' | sort -rn | head -n 10 | awk '{printf "  %4d  %s\n", $$1, $$2}'; \
 	printf 'Largest Config/Startup structs (field count):\n'; \
 	awk '/^type ([A-Z][A-Za-z0-9_]*(Config|Startup)|Startup) struct \{$$/{name=$$2; file=FILENAME; n=0; in_s=1; next} \
 	  in_s && /^\}$$/{printf "  %3d  %s (%s)\n", n, name, file; in_s=0; next} \
