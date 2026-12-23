@@ -218,7 +218,7 @@ func testProviderSustainedRejectionCapsAttempts(t *testing.T) {
 	want := []string{
 		daemon.EventEgressAllowed, l0.CompatibleCallStarted,
 		daemon.EventEgressAllowed, daemon.EventEgressAllowed,
-		daemon.EventProviderCircuitCooldown, l0.CompatibleCallFailed,
+		l0.CompatibleCallFailed, daemon.EventProviderCircuitCooldown,
 	}
 	if !slices.Equal(journal.actions(), want) {
 		t.Fatalf("sustained 429 actions = %v, want %v", journal.actions(), want)

@@ -66,16 +66,17 @@ func (u *circuitToggleUsage) DailyUsage(
 }
 
 type circuitHarness struct {
-	t        *testing.T
-	kind     l0.RouteKind
-	clock    *circuitFakeClock
-	usage    *circuitToggleUsage
-	journal  *providerTestJournal
-	logs     *logBuffer
-	sender   *fakeProviderSender
-	broker   daemon.ProviderBroker
-	model    string
-	attempts int
+	t         *testing.T
+	kind      l0.RouteKind
+	clock     *circuitFakeClock
+	usage     *circuitToggleUsage
+	journal   *providerTestJournal
+	logs      *logBuffer
+	sender    *fakeProviderSender
+	broker    daemon.ProviderBroker
+	model     string
+	attempts  int
+	failNewID *atomic.Bool
 }
 
 func newCircuitHarness(t *testing.T, kind l0.RouteKind) *circuitHarness {
@@ -92,6 +93,14 @@ func newCircuitHarnessWithClock(
 	sender := &fakeProviderSender{}
 	usage := &circuitToggleUsage{journal: journal}
 	cfg := circuitBrokerConfig(t, kind, journal, usage, sender, logs, clock)
+	var failNewID atomic.Bool
+	originalNewID := cfg.NewID
+	cfg.NewID = func() (string, error) {
+		if failNewID.Load() {
+			return "", errors.New("new row id unavailable")
+		}
+		return originalNewID()
+	}
 	providerInstance, err := daemon.NewProviderBroker(cfg)
 	if err != nil {
 		t.Fatalf("NewProviderBroker: %v", err)
@@ -99,6 +108,7 @@ func newCircuitHarnessWithClock(
 	return &circuitHarness{
 		t: t, kind: kind, clock: clock, usage: usage, journal: journal, logs: logs,
 		sender: sender, broker: providerInstance, model: cfg.RoutePlan.Chain[0].Model,
+		failNewID: &failNewID,
 	}
 }
 

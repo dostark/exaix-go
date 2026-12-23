@@ -275,6 +275,95 @@ func TestCircuitOneInFlightProbe(t *testing.T) {
 	}
 }
 
+//nolint:gocyclo // The half-open cooldown matrix checks denial, expiry and probe ownership together.
+func TestCircuitHalfOpenCooldownMatrix(t *testing.T) {
+	c := NewCircuit(DefaultCircuitLimits(), circuitAt(0))
+	recordCircuitFailures(c, 0)
+	decision, transition := c.Allow(circuitAt(60_000))
+	if decision != CircuitDecisionAllowedHalfOpenProbe || !transition.Changed ||
+		transition.FromState != leaf.CircuitStateOpen ||
+		transition.State != leaf.CircuitStateHalfOpen {
+		t.Fatalf("half-open claim = %s %+v", decision, transition)
+	}
+	recorded := c.Record(CircuitResultCooldown, leaf.ProviderErrorReason, circuitAt(60_000), 0)
+	cooldownEnd := circuitAt(60_000 + CircuitDefaultPlain429Cooldown.Milliseconds())
+	if recorded.State != leaf.CircuitStateHalfOpen ||
+		recorded.FromState != leaf.CircuitStateHalfOpen || recorded.Changed ||
+		!recorded.OpenUntil.Equal(cooldownEnd) ||
+		recorded.FailureCount != CircuitDefaultFailureThreshold {
+		t.Fatalf("half-open cooldown record = %+v, want half-open open_until=%v", recorded, cooldownEnd)
+	}
+	deniedDecision, deniedTransition := c.Allow(circuitAt(
+		60_000 + CircuitDefaultPlain429Cooldown.Milliseconds() - 1,
+	))
+	if deniedDecision != CircuitDecisionDeniedCooldown || deniedTransition.Changed ||
+		deniedTransition.State != leaf.CircuitStateHalfOpen ||
+		!deniedTransition.OpenUntil.Equal(cooldownEnd) {
+		t.Fatalf("Allow during half-open cooldown = %s %+v", deniedDecision, deniedTransition)
+	}
+	grantDecision, grantTransition := c.Allow(cooldownEnd)
+	if grantDecision != CircuitDecisionAllowedHalfOpenProbe || grantTransition.Changed ||
+		grantTransition.State != leaf.CircuitStateHalfOpen ||
+		grantTransition.FromState != leaf.CircuitStateHalfOpen {
+		t.Fatalf("Allow after half-open cooldown = %s %+v", grantDecision, grantTransition)
+	}
+	if second, _ := c.Allow(cooldownEnd); second != CircuitDecisionDeniedProbeInFlight {
+		t.Fatalf("second probe after cooldown = %s, want denied_probe_in_flight", second)
+	}
+}
+
+//nolint:gocognit,gocyclo // The token test checks stale closed and probe outcomes across half-open and cooldown.
+func TestCircuitTokenDiscardsStaleOutcome(t *testing.T) {
+	c := NewCircuit(DefaultCircuitLimits(), circuitAt(0))
+	decision, _, staleClosed := c.AllowTicket(circuitAt(0))
+	if decision != CircuitDecisionAllowedClosed {
+		t.Fatalf("initial AllowTicket = %s", decision)
+	}
+	recordCircuitFailures(c, 0)
+	decision, transition, probe := c.AllowTicket(circuitAt(60_000))
+	if decision != CircuitDecisionAllowedHalfOpenProbe || !transition.Changed {
+		t.Fatalf("half-open claim = %s %+v", decision, transition)
+	}
+	stale, applied := c.RecordToken(staleClosed, CircuitResultSuccess, "", circuitAt(60_000), 0)
+	if applied || stale.State != leaf.CircuitStateHalfOpen ||
+		stale.FailureCount != CircuitDefaultFailureThreshold {
+		t.Fatalf("stale pre-open success = %+v applied=%v, want ignored", stale, applied)
+	}
+	if decision, _ = c.Allow(circuitAt(60_000)); decision != CircuitDecisionDeniedProbeInFlight {
+		t.Fatalf("stale success released the half-open probe: %s", decision)
+	}
+	firstProbe, applied := c.RecordToken(probe, CircuitResultSuccess, "", circuitAt(60_000), 0)
+	if !applied || firstProbe.State != leaf.CircuitStateHalfOpen {
+		t.Fatalf("probe success = %+v applied=%v", firstProbe, applied)
+	}
+	if _, applied = c.RecordToken(probe, CircuitResultSuccess, "", circuitAt(60_001), 0); applied {
+		t.Fatal("reused probe token applied a second success")
+	}
+	decision, transition = c.Allow(circuitAt(60_001))
+	if decision != CircuitDecisionAllowedHalfOpenProbe || transition.Changed {
+		t.Fatalf("next probe grant = %s %+v", decision, transition)
+	}
+
+	cooldown := NewCircuit(DefaultCircuitLimits(), circuitAt(0))
+	_, _, staleSuccess := cooldown.AllowTicket(circuitAt(0))
+	_, _, coolingAttempt := cooldown.AllowTicket(circuitAt(0))
+	recorded, applied := cooldown.RecordToken(
+		coolingAttempt, CircuitResultCooldown, leaf.ProviderErrorReason,
+		circuitAt(1000), 2*time.Second,
+	)
+	if !applied || !recorded.OpenUntil.Equal(circuitAt(3000)) {
+		t.Fatalf("cooldown record = %+v applied=%v, want open until 3000", recorded, applied)
+	}
+	stale, applied = cooldown.RecordToken(staleSuccess, CircuitResultSuccess, "", circuitAt(2000), 0)
+	if applied || stale.State != leaf.CircuitStateClosed {
+		t.Fatalf("stale success during cooldown = %+v applied=%v", stale, applied)
+	}
+	decision, transition = cooldown.Allow(circuitAt(2000))
+	if decision != CircuitDecisionDeniedCooldown || !transition.OpenUntil.Equal(circuitAt(3000)) {
+		t.Fatalf("Allow during cooldown = %s %+v, want denied_cooldown until 3000", decision, transition)
+	}
+}
+
 func TestCircuitDefaultsAreNamedConstants(t *testing.T) {
 	limits := DefaultCircuitLimits()
 	if CircuitDefaultFailureThreshold != 5 || CircuitDefaultHalfOpenSuccessThreshold != 2 ||

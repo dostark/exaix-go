@@ -66,6 +66,13 @@ const (
 	CircuitResultProbeReleased  CircuitResult = "probe_released"
 )
 
+// CircuitToken binds one admitted attempt to the circuit epoch and half-open probe
+// that granted it. A result recorded with a stale token changes no state.
+type CircuitToken struct {
+	generation uint64
+	probe      uint64
+}
+
 // CircuitTransition describes the circuit state after an Allow or Record call.
 type CircuitTransition struct {
 	FromState    leaf.CircuitState
@@ -86,27 +93,48 @@ type Circuit struct {
 	probeInFlight bool
 	openUntil     time.Time
 	cooldownUntil time.Time
+	generation    uint64
+	probeSeq      uint64
 }
 
 // NewCircuit starts a closed circuit with the supplied limits.
 func NewCircuit(limits CircuitLimits, _ time.Time) *Circuit {
-	return &Circuit{limits: limits, state: leaf.CircuitStateClosed}
+	return &Circuit{limits: limits, state: leaf.CircuitStateClosed, generation: 1}
 }
 
 // Allow decides whether a call may proceed at now and claims the single half-open probe.
 func (c *Circuit) Allow(now time.Time) (CircuitDecision, CircuitTransition) {
+	decision, transition, _ := c.AllowTicket(now)
+	return decision, transition
+}
+
+// AllowTicket decides whether a call may proceed at now and returns the token that
+// binds the attempt outcome to this admission epoch and probe owner.
+func (c *Circuit) AllowTicket(now time.Time) (CircuitDecision, CircuitTransition, CircuitToken) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	var decision CircuitDecision
+	var transition CircuitTransition
 	switch c.state {
 	case leaf.CircuitStateClosed:
-		return c.allowClosed(now)
+		decision, transition = c.allowClosed(now)
 	case leaf.CircuitStateOpen:
-		return c.allowOpen(now)
+		decision, transition = c.allowOpen(now)
 	case leaf.CircuitStateHalfOpen:
-		return c.allowHalfOpen(now)
+		decision, transition = c.allowHalfOpen(now)
 	default:
-		return CircuitDecisionDeniedOpen, c.transition(c.state, c.state, false, "", now)
+		decision, transition = CircuitDecisionDeniedOpen, c.transition(c.state, c.state, false, "", now)
 	}
+	var token CircuitToken
+	switch decision {
+	case CircuitDecisionAllowedClosed:
+		token = CircuitToken{generation: c.generation}
+	case CircuitDecisionAllowedHalfOpenProbe:
+		token = CircuitToken{generation: c.generation, probe: c.probeSeq}
+	case CircuitDecisionDeniedOpen, CircuitDecisionDeniedCooldown, CircuitDecisionDeniedProbeInFlight:
+		token = CircuitToken{}
+	}
+	return decision, transition, token
 }
 
 func (c *Circuit) allowClosed(now time.Time) (CircuitDecision, CircuitTransition) {
@@ -125,19 +153,27 @@ func (c *Circuit) allowOpen(now time.Time) (CircuitDecision, CircuitTransition) 
 		return CircuitDecisionDeniedOpen, transition
 	}
 	c.state = leaf.CircuitStateHalfOpen
+	c.generation++
 	c.successCount = 0
 	c.probeInFlight = true
+	c.probeSeq++
 	c.openUntil = time.Time{}
 	transition := c.transition(leaf.CircuitStateOpen, leaf.CircuitStateHalfOpen, true, "", now)
 	return CircuitDecisionAllowedHalfOpenProbe, transition
 }
 
 func (c *Circuit) allowHalfOpen(now time.Time) (CircuitDecision, CircuitTransition) {
+	if !c.cooldownUntil.IsZero() && now.Before(c.cooldownUntil) {
+		transition := c.transition(leaf.CircuitStateHalfOpen, leaf.CircuitStateHalfOpen, false, "", now)
+		transition.OpenUntil = c.cooldownUntil
+		return CircuitDecisionDeniedCooldown, transition
+	}
 	if c.probeInFlight {
 		return CircuitDecisionDeniedProbeInFlight,
 			c.transition(leaf.CircuitStateHalfOpen, leaf.CircuitStateHalfOpen, false, "", now)
 	}
 	c.probeInFlight = true
+	c.probeSeq++
 	return CircuitDecisionAllowedHalfOpenProbe,
 		c.transition(leaf.CircuitStateHalfOpen, leaf.CircuitStateHalfOpen, false, "", now)
 }
@@ -148,6 +184,37 @@ func (c *Circuit) Record(
 ) CircuitTransition {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.recordLocked(result, cause, now, cooldown)
+}
+
+// RecordToken applies a call outcome only when token still belongs to the current
+// circuit epoch and probe owner. The boolean reports whether the outcome applied.
+func (c *Circuit) RecordToken(
+	token CircuitToken, result CircuitResult, cause leaf.ProviderReason,
+	now time.Time, cooldown time.Duration,
+) (CircuitTransition, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.ticketValid(token) {
+		return c.transition(c.state, c.state, false, "", now), false
+	}
+	return c.recordLocked(result, cause, now, cooldown), true
+}
+
+func (c *Circuit) ticketValid(token CircuitToken) bool {
+	if token.generation != c.generation {
+		return false
+	}
+	if token.probe != 0 {
+		return c.state == leaf.CircuitStateHalfOpen && c.probeInFlight &&
+			token.probe == c.probeSeq
+	}
+	return c.state == leaf.CircuitStateClosed
+}
+
+func (c *Circuit) recordLocked(
+	result CircuitResult, cause leaf.ProviderReason, now time.Time, cooldown time.Duration,
+) CircuitTransition {
 	from := c.state
 	switch result {
 	case CircuitResultSuccess:
@@ -172,9 +239,11 @@ func (c *Circuit) recordSuccess() {
 		c.successCount++
 		if c.successCount >= c.limits.HalfOpenSuccessThreshold {
 			c.state = leaf.CircuitStateClosed
+			c.generation++
 			c.failureCount = 0
 			c.successCount = 0
 			c.openUntil = time.Time{}
+			c.cooldownUntil = time.Time{}
 		}
 		return
 	}
@@ -188,12 +257,14 @@ func (c *Circuit) recordCountedFailure(now time.Time) {
 	c.failureCount++
 	if c.state == leaf.CircuitStateHalfOpen {
 		c.state = leaf.CircuitStateOpen
+		c.generation++
 		c.successCount = 0
 		c.openUntil = now.Add(c.limits.ResetTimeout)
 		return
 	}
 	if c.state == leaf.CircuitStateClosed && c.failureCount >= c.limits.FailureThreshold {
 		c.state = leaf.CircuitStateOpen
+		c.generation++
 		c.openUntil = now.Add(c.limits.ResetTimeout)
 	}
 }
@@ -203,6 +274,7 @@ func (c *Circuit) recordOpenAtOnce(now time.Time) {
 	c.failureCount++
 	c.successCount = 0
 	c.state = leaf.CircuitStateOpen
+	c.generation++
 	c.openUntil = now.Add(c.limits.OpenAtOnceCooldown)
 }
 
@@ -215,6 +287,7 @@ func (c *Circuit) recordCooldown(now time.Time, cooldown time.Duration) {
 		}
 	}
 	c.cooldownUntil = now.Add(cooldown)
+	c.generation++
 }
 
 func (c *Circuit) transition(
@@ -226,7 +299,8 @@ func (c *Circuit) transition(
 	if state == leaf.CircuitStateOpen {
 		transition.OpenUntil = c.openUntil
 	}
-	if state == leaf.CircuitStateClosed && !c.cooldownUntil.IsZero() && now.Before(c.cooldownUntil) {
+	if (state == leaf.CircuitStateClosed || state == leaf.CircuitStateHalfOpen) &&
+		!c.cooldownUntil.IsZero() && now.Before(c.cooldownUntil) {
 		transition.OpenUntil = c.cooldownUntil
 	}
 	return transition

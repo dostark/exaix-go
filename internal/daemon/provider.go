@@ -690,39 +690,39 @@ func (b *providerBroker) finishRoundSend(
 	httpRes ProviderRoundHTTPResult, decision retryDecision,
 ) (l0.ProviderRoundResponse, error) {
 	if decision.Failure.Reason != "" {
+		terminalErr := b.recordDispatchFailure(ctx, completion, permit, run, decision.Failure.Reason)
 		if circuitErr := b.recordCircuitDecision(ctx, completion, run, decision); circuitErr != nil {
 			return l0.ProviderRoundResponse{}, circuitErr
 		}
-		_, err := b.recordDispatchFailure(ctx, completion, permit, run, decision.Failure.Reason)
-		return l0.ProviderRoundResponse{}, err
+		return l0.ProviderRoundResponse{}, terminalErr
 	}
 	result := httpRes.Result
 	if run.route.Kind == l0.RouteKindOpenRouter && len(bytes.TrimSpace(call.Request.JSONSchema)) > 0 {
 		validated, err := validateOpenRouterRoundOutput(call.Request.JSONSchema, result)
 		if err != nil {
+			terminalErr := b.recordDispatchFailure(
+				ctx, completion, permit, run, leaf.ProviderResponseInvalid,
+			)
 			if circuitErr := b.recordCircuitOutcome(
 				ctx, completion, run, l0.CircuitResultNotCounted, leaf.ProviderResponseInvalid, 0,
 			); circuitErr != nil {
 				return l0.ProviderRoundResponse{}, circuitErr
 			}
-			_, recordErr := b.recordDispatchFailure(
-				ctx, completion, permit, run, leaf.ProviderResponseInvalid,
-			)
-			return l0.ProviderRoundResponse{}, recordErr
+			return l0.ProviderRoundResponse{}, terminalErr
 		}
 		result = validated
 	}
 	compat := l0.CompatibleChatResult{
 		Model: result.Model, FinishReason: result.FinishReason, Usage: result.Usage,
 	}
+	_, terminalErr := b.recordTerminalSuccess(
+		ctx, completion, permit, run, compat, httpRes.ReportedCost, attempt.ProviderCompletion{},
+	)
 	if circuitErr := b.recordCircuitDecision(ctx, completion, run, decision); circuitErr != nil {
 		return l0.ProviderRoundResponse{}, circuitErr
 	}
-	_, err := b.recordTerminalSuccess(
-		ctx, completion, permit, run, compat, httpRes.ReportedCost, attempt.ProviderCompletion{},
-	)
-	if err != nil {
-		return l0.ProviderRoundResponse{}, err
+	if terminalErr != nil {
+		return l0.ProviderRoundResponse{}, terminalErr
 	}
 	return providerRoundResponse(result), nil
 }
@@ -1021,10 +1021,11 @@ func (b *providerBroker) finishSend(
 	decision retryDecision,
 ) (attempt.ProviderCompletion, error) {
 	if decision.Failure.Reason != "" {
+		terminalErr := b.recordDispatchFailure(ctx, call, permit, run, decision.Failure.Reason)
 		if circuitErr := b.recordCircuitDecision(ctx, call, run, decision); circuitErr != nil {
 			return attempt.ProviderCompletion{}, circuitErr
 		}
-		return b.recordDispatchFailure(ctx, call, permit, run, decision.Failure.Reason)
+		return attempt.ProviderCompletion{}, terminalErr
 	}
 	completion := attempt.ProviderCompletion{
 		Model:        httpRes.Result.Model,
@@ -1032,32 +1033,37 @@ func (b *providerBroker) finishSend(
 		FinishReason: httpRes.Result.FinishReason,
 	}
 	if _, err := encodeTaskReply(call.Task, completion); err != nil {
+		terminalErr := b.recordDispatchFailure(ctx, call, permit, run, leaf.ProviderResponseInvalid)
 		if circuitErr := b.recordCircuitOutcome(
 			ctx, call, run, l0.CircuitResultNotCounted, leaf.ProviderResponseInvalid, 0,
 		); circuitErr != nil {
 			return attempt.ProviderCompletion{}, circuitErr
 		}
-		return b.recordDispatchFailure(ctx, call, permit, run, leaf.ProviderResponseInvalid)
+		return attempt.ProviderCompletion{}, terminalErr
 	}
+	result, terminalErr := b.recordTerminalSuccess(
+		ctx, call, permit, run, httpRes.Result, httpRes.ReportedCost, completion,
+	)
 	if circuitErr := b.recordCircuitDecision(ctx, call, run, decision); circuitErr != nil {
 		return attempt.ProviderCompletion{}, circuitErr
 	}
-	return b.recordTerminalSuccess(
-		ctx, call, permit, run, httpRes.Result, httpRes.ReportedCost, completion,
-	)
+	if terminalErr != nil {
+		return attempt.ProviderCompletion{}, terminalErr
+	}
+	return result, nil
 }
 
 func (b *providerBroker) recordDispatchFailure(
 	ctx context.Context, call AdmittedCompletion, permit broker.EgressPermit, run providerDispatch,
 	reason leaf.ProviderReason,
-) (attempt.ProviderCompletion, error) {
+) error {
 	err := b.recordTerminalFailure(ctx, call, permit, run, reason)
 	if slices.Contains([]leaf.ProviderReason{
 		leaf.ProviderOutcomeUnknown, leaf.ProviderResponseInvalid, leaf.ProviderResponseTooLarge,
 	}, reason) {
 		run.reservation.settle()
 	}
-	return attempt.ProviderCompletion{}, err
+	return err
 }
 
 func (b *providerBroker) recordTerminalSuccess(

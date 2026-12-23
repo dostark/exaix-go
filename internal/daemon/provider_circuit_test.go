@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1117,6 +1118,474 @@ func runCircuitClosedNotCountedScenario(t *testing.T, kind l0.RouteKind) {
 	assertCircuitRow(t, opened, leaf.CircuitStateClosed, leaf.CircuitStateOpen,
 		leaf.ProviderErrorReason, l0.CircuitDefaultFailureThreshold,
 		circuitEpoch().Add(l0.CircuitDefaultResetTimeout))
+}
+
+//nolint:gocognit // The half-open cooldown integration checks row, denial, permit and close together.
+func TestCircuitHalfOpenCooldownRefusesUntilExpiry(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []l0.RouteKind{l0.RouteKindCompatibleChat, l0.RouteKindOpenRouter} {
+		t.Run(string(kind), func(t *testing.T) {
+			t.Parallel()
+			h := newCircuitHarness(t, kind)
+			h.openWithPreDial(t)
+			h.clock.Advance(l0.CircuitDefaultResetTimeout)
+			assertProviderReason(t, h.sendStatus(429, nil, 2*time.Second), leaf.ProviderErrorReason)
+			cooldownAt := circuitEpoch().Add(l0.CircuitDefaultResetTimeout)
+			cooldown := h.circuitRow(t, daemon.EventProviderCircuitCooldown)
+			assertCircuitRow(t, cooldown, leaf.CircuitStateHalfOpen, leaf.CircuitStateHalfOpen,
+				leaf.ProviderErrorReason, l0.CircuitDefaultFailureThreshold,
+				cooldownAt.Add(2*time.Second))
+			if cooldown.RetryAfterMs != 2000 {
+				t.Fatalf("cooldown retry_after_ms = %d, want 2000", cooldown.RetryAfterMs)
+			}
+			h.assertCircuitRowCount(t, daemon.EventProviderCircuitHalfOpened, 1)
+			sends := h.sender.count()
+			allowed := h.allowedCount()
+			h.clock.Advance(time.Second)
+			assertProviderReason(t, h.sendSuccess(), leaf.ProviderRouteCooldown)
+			if h.sender.count() != sends || h.allowedCount() != allowed {
+				t.Fatalf("half-open cooldown sent %d permits and %d requests, want %d and %d",
+					h.allowedCount(), h.sender.count(), allowed, sends)
+			}
+			denied := h.deniedReasons(t)
+			if !slices.Equal(denied, []leaf.ProviderReason{leaf.ProviderRouteCooldown}) {
+				t.Fatalf("denied reasons = %v, want route_cooldown", denied)
+			}
+			h.assertCircuitRowCount(t, daemon.EventProviderCircuitClosed, 0)
+			h.clock.Advance(time.Second)
+			if err := h.sendSuccess(); err != nil {
+				t.Fatalf("probe after cooldown: %v", err)
+			}
+			h.assertCircuitRowCount(t, daemon.EventProviderCircuitHalfOpened, 1)
+			h.assertCircuitRowCount(t, daemon.EventProviderCircuitClosed, 0)
+			if err := h.sendSuccess(); err != nil {
+				t.Fatalf("closing probe after cooldown: %v", err)
+			}
+			h.assertCircuitRowCount(t, daemon.EventProviderCircuitClosed, 1)
+		})
+	}
+}
+
+//nolint:gocognit // The stale outcome test coordinates the blocked call, probe and denial paths.
+func TestCircuitStalePreOpenOutcomeDoesNotReleaseHalfOpenProbe(t *testing.T) {
+	t.Parallel()
+	lateResults := []struct {
+		name string
+		make func(model string) daemon.ProviderHTTPResult
+		want leaf.ProviderReason
+	}{
+		{
+			name: "late success",
+			make: circuitSuccessResult,
+		},
+		{
+			name: "late not counted",
+			make: func(string) daemon.ProviderHTTPResult {
+				return daemon.ProviderHTTPResult{
+					StatusCode: 400, Stage: daemon.ProviderSendStagePostWrite,
+				}
+			},
+			want: leaf.ProviderErrorReason,
+		},
+	}
+	for _, kind := range []l0.RouteKind{l0.RouteKindCompatibleChat, l0.RouteKindOpenRouter} {
+		for _, tc := range lateResults {
+			t.Run(string(kind)+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				h := newCircuitHarness(t, kind)
+				started := make(chan struct{})
+				release := make(chan struct{})
+				var once sync.Once
+				h.sender.onSend = func(ctx context.Context, _ broker.EgressPermit) (daemon.ProviderHTTPResult, error) {
+					once.Do(func() { close(started) })
+					select {
+					case <-release:
+						return tc.make(h.model), nil
+					case <-ctx.Done():
+						return daemon.ProviderHTTPResult{}, ctx.Err()
+					}
+				}
+				lateCall := h.nextCall()
+				lateDone := make(chan error, 1)
+				go func() {
+					_, err := h.broker.Complete(t.Context(), lateCall)
+					lateDone <- err
+				}()
+				awaitCircuitSignal(t, "pre-open call did not reach sender", started)
+				h.openWithPreDial(t)
+				h.clock.Advance(l0.CircuitDefaultResetTimeout)
+				probeStarted := make(chan struct{})
+				probeRelease := make(chan struct{})
+				var probeOnce sync.Once
+				var senderCalls atomic.Int64
+				h.sender.onSend = func(ctx context.Context, _ broker.EgressPermit) (daemon.ProviderHTTPResult, error) {
+					if senderCalls.Add(1) == 1 {
+						probeOnce.Do(func() { close(probeStarted) })
+						select {
+						case <-probeRelease:
+							return circuitSuccessResult(h.model), nil
+						case <-ctx.Done():
+							return daemon.ProviderHTTPResult{}, ctx.Err()
+						}
+					}
+					return circuitSuccessResult(h.model), nil
+				}
+				probeCall := h.nextCall()
+				probeDone := make(chan error, 1)
+				go func() {
+					_, err := h.broker.Complete(t.Context(), probeCall)
+					probeDone <- err
+				}()
+				awaitCircuitSignal(t, "half-open probe did not reach sender", probeStarted)
+				close(release)
+				err := awaitCircuitProbe(t, lateDone)
+				if tc.want == "" {
+					if err != nil {
+						t.Fatalf("late success error = %v", err)
+					}
+				} else {
+					assertProviderReason(t, err, tc.want)
+				}
+				beforeSends := h.sender.count()
+				beforeAllowed := h.allowedCount()
+				assertProviderReason(t, h.sendSuccess(), leaf.ProviderCircuitOpen)
+				if h.sender.count() != beforeSends || h.allowedCount() != beforeAllowed {
+					t.Fatalf("stale outcome released probe: sends %d->%d, allowed %d->%d",
+						beforeSends, h.sender.count(), beforeAllowed, h.allowedCount())
+				}
+				denied := h.deniedReasons(t)
+				if !slices.Equal(denied, []leaf.ProviderReason{leaf.ProviderCircuitOpen}) {
+					t.Fatalf("denied reasons = %v, want circuit_open", denied)
+				}
+				close(probeRelease)
+				if err = awaitCircuitProbe(t, probeDone); err != nil {
+					t.Fatalf("probe call error = %v", err)
+				}
+				h.assertCircuitRowCount(t, daemon.EventProviderCircuitHalfOpened, 1)
+				h.assertCircuitRowCount(t, daemon.EventProviderCircuitClosed, 0)
+				if err = h.sendSuccess(); err != nil {
+					t.Fatalf("closing success = %v", err)
+				}
+				h.assertCircuitRowCount(t, daemon.EventProviderCircuitClosed, 1)
+			})
+		}
+	}
+}
+
+//nolint:gocognit // The stale cooldown test coordinates the blocked call, 429 and denial paths.
+func TestCircuitStaleSuccessDoesNotClearCooldown(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []l0.RouteKind{l0.RouteKindCompatibleChat, l0.RouteKindOpenRouter} {
+		t.Run(string(kind), func(t *testing.T) {
+			t.Parallel()
+			h := newCircuitHarness(t, kind)
+			started := make(chan struct{})
+			release := make(chan struct{})
+			var once sync.Once
+			h.sender.onSend = func(ctx context.Context, _ broker.EgressPermit) (daemon.ProviderHTTPResult, error) {
+				once.Do(func() { close(started) })
+				select {
+				case <-release:
+					return circuitSuccessResult(h.model), nil
+				case <-ctx.Done():
+					return daemon.ProviderHTTPResult{}, ctx.Err()
+				}
+			}
+			inflight := h.nextCall()
+			done := make(chan error, 1)
+			go func() {
+				_, err := h.broker.Complete(t.Context(), inflight)
+				done <- err
+			}()
+			awaitCircuitSignal(t, "pre-cooldown call did not reach sender", started)
+			assertProviderReason(t, h.sendStatus(429, nil, 2*time.Second), leaf.ProviderErrorReason)
+			cooldown := h.circuitRow(t, daemon.EventProviderCircuitCooldown)
+			assertCircuitRow(t, cooldown, leaf.CircuitStateClosed, leaf.CircuitStateClosed,
+				leaf.ProviderErrorReason, 0, circuitEpoch().Add(2*time.Second))
+			close(release)
+			if err := awaitCircuitProbe(t, done); err != nil {
+				t.Fatalf("stale success error = %v", err)
+			}
+			sends := h.sender.count()
+			allowed := h.allowedCount()
+			h.clock.Advance(time.Second)
+			assertProviderReason(t, h.sendSuccess(), leaf.ProviderRouteCooldown)
+			if h.sender.count() != sends || h.allowedCount() != allowed {
+				t.Fatalf("stale success cleared cooldown: sends=%d allowed=%d, want %d/%d",
+					h.sender.count(), h.allowedCount(), sends, allowed)
+			}
+			denied := h.deniedReasons(t)
+			if !slices.Equal(denied, []leaf.ProviderReason{leaf.ProviderRouteCooldown}) {
+				t.Fatalf("denied reasons = %v, want route_cooldown", denied)
+			}
+			h.clock.Advance(time.Second)
+			if err := h.sendSuccess(); err != nil {
+				t.Fatalf("call after cooldown = %v", err)
+			}
+		})
+	}
+}
+
+func TestCircuitCooldownPreservesFailureCount(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []l0.RouteKind{l0.RouteKindCompatibleChat, l0.RouteKindOpenRouter} {
+		t.Run(string(kind), func(t *testing.T) {
+			t.Parallel()
+			h := newCircuitHarness(t, kind)
+			for range 2 {
+				assertProviderReason(t, h.sendPreDialFailure(), leaf.ProviderErrorReason)
+			}
+			h.assertNoCircuitRows(t)
+			assertProviderReason(t, h.sendStatus(429, nil, 2*time.Second), leaf.ProviderErrorReason)
+			cooldown := h.circuitRow(t, daemon.EventProviderCircuitCooldown)
+			assertCircuitRow(t, cooldown, leaf.CircuitStateClosed, leaf.CircuitStateClosed,
+				leaf.ProviderErrorReason, 2, circuitEpoch().Add(2*time.Second))
+			h.clock.Advance(2 * time.Second)
+			for range 2 {
+				assertProviderReason(t, h.sendPreDialFailure(), leaf.ProviderErrorReason)
+			}
+			h.assertCircuitRowCount(t, daemon.EventProviderCircuitOpened, 0)
+			assertProviderReason(t, h.sendPreDialFailure(), leaf.ProviderErrorReason)
+			opened := h.circuitRow(t, daemon.EventProviderCircuitOpened)
+			assertCircuitRow(t, opened, leaf.CircuitStateClosed, leaf.CircuitStateOpen,
+				leaf.ProviderErrorReason, l0.CircuitDefaultFailureThreshold,
+				circuitEpoch().Add(2*time.Second).Add(l0.CircuitDefaultResetTimeout))
+		})
+	}
+}
+
+func TestCircuitRowAppendFailureKeepsTerminalAccounting(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []l0.RouteKind{l0.RouteKindCompatibleChat, l0.RouteKindOpenRouter} {
+		t.Run(string(kind)+"/completed", func(t *testing.T) {
+			t.Parallel()
+			assertCircuitRowFailureKeepsCompleted(t, kind)
+		})
+		t.Run(string(kind)+"/outcome unknown", func(t *testing.T) {
+			t.Parallel()
+			assertCircuitRowFailureKeepsUnknownOutcome(t, kind)
+		})
+	}
+}
+
+func assertCircuitRowFailureKeepsCompleted(t *testing.T, kind l0.RouteKind) {
+	t.Helper()
+	h := newCircuitHarness(t, kind)
+	h.openWithPreDial(t)
+	h.clock.Advance(l0.CircuitDefaultResetTimeout)
+	if err := h.sendSuccess(); err != nil {
+		t.Fatalf("first half-open success: %v", err)
+	}
+	intercepted := false
+	h.journal.intercept = func(_ int, inputs []l1.JournalInput, ack l1.JournalAck) (l1.JournalAck, error) {
+		for _, input := range inputs {
+			if input.ActionType == daemon.EventProviderCircuitClosed {
+				intercepted = true
+				return l1.JournalAck{}, errJournalDown
+			}
+		}
+		return ack, nil
+	}
+	completedBefore := countAction(h.journal.actions(), l0.CompatibleCallCompleted)
+	usageBefore := countAction(h.journal.actions(), l0.CompatibleUsageRecorded)
+	settledBefore := len(h.journal.ledgerRows(t, daemon.EventProviderCallSettled))
+	assertProviderReason(t, h.sendSuccess(), leaf.ProviderAuditUnavailable)
+	if !intercepted {
+		t.Fatal("circuit closed append was not intercepted")
+	}
+	actions := h.journal.actions()
+	if countAction(actions, l0.CompatibleCallCompleted) != completedBefore+1 ||
+		countAction(actions, l0.CompatibleUsageRecorded) != usageBefore+1 {
+		t.Fatalf("terminal rows missing after circuit append failure: %v", actions)
+	}
+	settled := h.journal.ledgerRows(t, daemon.EventProviderCallSettled)
+	if len(settled) != settledBefore+1 {
+		t.Fatalf("settlement rows = %d, want %d", len(settled), settledBefore+1)
+	}
+	permits := h.journal.ledgerRows(t, daemon.EventEgressAllowed)
+	last := settled[len(settled)-1]
+	if last.CallID == "" || last.CallID != permits[len(permits)-1].CallID ||
+		last.Outcome != l0.SettlementCharged || last.CostNUSD == nil {
+		t.Fatalf("settlement = %+v, want charged settlement for the sent call", last)
+	}
+}
+
+func assertCircuitRowFailureKeepsUnknownOutcome(t *testing.T, kind l0.RouteKind) {
+	t.Helper()
+	h := newCircuitHarness(t, kind)
+	for range l0.CircuitDefaultFailureThreshold - 1 {
+		assertProviderReason(t, h.sendPreDialFailure(), leaf.ProviderErrorReason)
+	}
+	intercepted := false
+	h.journal.intercept = func(_ int, inputs []l1.JournalInput, ack l1.JournalAck) (l1.JournalAck, error) {
+		for _, input := range inputs {
+			if input.ActionType == daemon.EventProviderCircuitOpened {
+				intercepted = true
+				return l1.JournalAck{}, errJournalDown
+			}
+		}
+		return ack, nil
+	}
+	failedBefore := countAction(h.journal.actions(), l0.CompatibleCallFailed)
+	settledBefore := len(h.journal.ledgerRows(t, daemon.EventProviderCallSettled))
+	err := h.sendStatus(500, openRouterErrorBody(500, "down", ""), 0)
+	assertProviderReason(t, err, leaf.ProviderAuditUnavailable)
+	if !intercepted {
+		t.Fatal("circuit opened append was not intercepted")
+	}
+	actions := h.journal.actions()
+	if countAction(actions, l0.CompatibleCallFailed) != failedBefore+1 {
+		t.Fatalf("terminal failure row missing after circuit append failure: %v", actions)
+	}
+	settled := h.journal.ledgerRows(t, daemon.EventProviderCallSettled)
+	if len(settled) != settledBefore+1 {
+		t.Fatalf("settlement rows = %d, want %d", len(settled), settledBefore+1)
+	}
+	permits := h.journal.ledgerRows(t, daemon.EventEgressAllowed)
+	last := settled[len(settled)-1]
+	if last.CallID == "" || last.CallID != permits[len(permits)-1].CallID ||
+		last.Outcome == l0.SettlementReleased || last.Outcome == "" {
+		t.Fatalf("settlement = %+v, want retained charge for outcome_unknown", last)
+	}
+}
+
+func TestCircuitRowAppendFailureKeepsRoundTerminalAccounting(t *testing.T) {
+	t.Parallel()
+	h := newCircuitHarness(t, l0.RouteKindOpenRouter)
+	h.openWithPreDial(t)
+	h.clock.Advance(l0.CircuitDefaultResetTimeout)
+	h.sender.onSendRound = func(
+		context.Context, broker.EgressPermit,
+	) (daemon.ProviderRoundHTTPResult, error) {
+		content := "verified round"
+		return daemon.ProviderRoundHTTPResult{
+			StatusCode: providerTestStatusOK, Stage: daemon.ProviderSendStagePostWrite,
+			Result: l0.CompatibleChatToolRoundResult{
+				Model: h.model, Content: &content, FinishReason: leaf.ProviderFinishStop,
+				Usage: l0.CompatibleChatUsage{PromptTokens: 11, CompletionTokens: 7, TotalTokens: 18},
+			},
+		}, nil
+	}
+	roundCall := func(attemptID, traceID string) daemon.AdmittedRound {
+		round := openRouterInternalRound(false)
+		round.AttemptID = attemptID
+		round.TraceID = traceID
+		return round
+	}
+	if _, err := h.broker.CompleteRound(t.Context(), roundCall("round-1", "round-trace-1")); err != nil {
+		t.Fatalf("first half-open round success: %v", err)
+	}
+	intercepted := false
+	h.journal.intercept = func(_ int, inputs []l1.JournalInput, ack l1.JournalAck) (l1.JournalAck, error) {
+		for _, input := range inputs {
+			if input.ActionType == daemon.EventProviderCircuitClosed {
+				intercepted = true
+				return l1.JournalAck{}, errJournalDown
+			}
+		}
+		return ack, nil
+	}
+	completedBefore := countAction(h.journal.actions(), l0.CompatibleCallCompleted)
+	usageBefore := countAction(h.journal.actions(), l0.CompatibleUsageRecorded)
+	settledBefore := len(h.journal.ledgerRows(t, daemon.EventProviderCallSettled))
+	_, err := h.broker.CompleteRound(t.Context(), roundCall("round-2", "round-trace-2"))
+	assertProviderReason(t, err, leaf.ProviderAuditUnavailable)
+	if !intercepted {
+		t.Fatal("round circuit closed append was not intercepted")
+	}
+	actions := h.journal.actions()
+	if countAction(actions, l0.CompatibleCallCompleted) != completedBefore+1 ||
+		countAction(actions, l0.CompatibleUsageRecorded) != usageBefore+1 {
+		t.Fatalf("round terminal rows missing after circuit append failure: %v", actions)
+	}
+	settled := h.journal.ledgerRows(t, daemon.EventProviderCallSettled)
+	if len(settled) != settledBefore+1 {
+		t.Fatalf("round settlement rows = %d, want %d", len(settled), settledBefore+1)
+	}
+	last := settled[len(settled)-1]
+	permits := h.journal.ledgerRows(t, daemon.EventEgressAllowed)
+	if last.CallID == "" || last.CallID != permits[len(permits)-1].CallID ||
+		last.Outcome != l0.SettlementCharged || last.CostNUSD == nil {
+		t.Fatalf("round settlement = %+v, want charged settlement for the sent round", last)
+	}
+}
+
+//nolint:gocognit // The journal failure tests check three failure modes and probe release together.
+func TestCircuitHalfOpenRowJournalFailureReleasesProbe(t *testing.T) {
+	t.Parallel()
+	failures := []struct {
+		name     string
+		arm      func(h *circuitHarness)
+		wantRows int
+	}{
+		{
+			name: "new journal input error",
+			arm: func(h *circuitHarness) {
+				h.failNewID.Store(true)
+			},
+		},
+		{
+			name: "append error",
+			arm: func(h *circuitHarness) {
+				h.journal.intercept = func(
+					_ int, inputs []l1.JournalInput, ack l1.JournalAck,
+				) (l1.JournalAck, error) {
+					for _, input := range inputs {
+						if input.ActionType == daemon.EventProviderCircuitHalfOpened {
+							return l1.JournalAck{}, errJournalDown
+						}
+					}
+					return ack, nil
+				}
+			},
+		},
+		{
+			name: "bad ack",
+			arm: func(h *circuitHarness) {
+				h.journal.intercept = func(
+					_ int, inputs []l1.JournalInput, ack l1.JournalAck,
+				) (l1.JournalAck, error) {
+					for _, input := range inputs {
+						if input.ActionType == daemon.EventProviderCircuitHalfOpened {
+							ack.Rows = 2
+						}
+					}
+					return ack, nil
+				}
+			},
+			wantRows: 1,
+		},
+	}
+	for _, kind := range []l0.RouteKind{l0.RouteKindCompatibleChat, l0.RouteKindOpenRouter} {
+		for _, failure := range failures {
+			t.Run(string(kind)+"/"+failure.name, func(t *testing.T) {
+				t.Parallel()
+				h := newCircuitHarness(t, kind)
+				h.openWithPreDial(t)
+				h.clock.Advance(l0.CircuitDefaultResetTimeout)
+				failure.arm(h)
+				assertProviderReason(t, h.sendSuccess(), leaf.ProviderAuditUnavailable)
+				if h.sender.count() != l0.CircuitDefaultFailureThreshold ||
+					h.allowedCount() != l0.CircuitDefaultFailureThreshold {
+					t.Fatalf("failed half-open claim sent %d requests and %d permits, want %d and %d",
+						h.sender.count(), h.allowedCount(),
+						l0.CircuitDefaultFailureThreshold, l0.CircuitDefaultFailureThreshold)
+				}
+				h.assertCircuitRowCount(t, daemon.EventProviderCircuitHalfOpened, failure.wantRows)
+				h.failNewID.Store(false)
+				h.journal.intercept = nil
+				if err := h.sendSuccess(); err != nil {
+					t.Fatalf("probe after released claim: %v", err)
+				}
+				h.assertCircuitRowCount(t, daemon.EventProviderCircuitHalfOpened, failure.wantRows)
+				h.assertCircuitRowCount(t, daemon.EventProviderCircuitClosed, 0)
+				if err := h.sendSuccess(); err != nil {
+					t.Fatalf("closing success: %v", err)
+				}
+				h.assertCircuitRowCount(t, daemon.EventProviderCircuitClosed, 1)
+			})
+		}
+	}
 }
 
 func runCircuitClosedCooldownScenario(t *testing.T, kind l0.RouteKind) {

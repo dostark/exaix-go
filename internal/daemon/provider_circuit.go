@@ -67,9 +67,17 @@ func (r *circuitRegistry) entry(key circuitKey, now time.Time) *l0.Circuit {
 
 // Allow decides one route attempt at now and returns the circuit transition.
 func (r *circuitRegistry) Allow(key circuitKey, now time.Time) (l0.CircuitDecision, l0.CircuitTransition) {
+	decision, transition, _ := r.AllowTicket(key, now)
+	return decision, transition
+}
+
+// AllowTicket decides one route attempt at now and returns the attempt token.
+func (r *circuitRegistry) AllowTicket(
+	key circuitKey, now time.Time,
+) (l0.CircuitDecision, l0.CircuitTransition, l0.CircuitToken) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.entry(key, now).Allow(now)
+	return r.entry(key, now).AllowTicket(now)
 }
 
 // Record applies one attempt outcome to a route circuit at now.
@@ -82,10 +90,21 @@ func (r *circuitRegistry) Record(
 	return r.entry(key, now).Record(result, cause, now, cooldown)
 }
 
+// RecordTicket applies one attempt outcome only when its token matches the route circuit.
+func (r *circuitRegistry) RecordTicket(
+	key circuitKey, token l0.CircuitToken, result l0.CircuitResult, cause leaf.ProviderReason,
+	now time.Time, cooldown time.Duration,
+) (l0.CircuitTransition, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.entry(key, now).RecordToken(token, result, cause, now, cooldown)
+}
+
 type circuitAttempt struct {
 	key           circuitKey
 	active        bool
 	probe         bool
+	token         l0.CircuitToken
 	retryAfterCap time.Duration
 }
 
@@ -112,19 +131,21 @@ func (b *providerBroker) enterCircuit(
 		Model:         plan.route.Model,
 	}
 	now := b.circuits.now()
-	decision, transition := b.circuits.Allow(key, now)
+	decision, transition, token := b.circuits.AllowTicket(key, now)
 	switch decision {
 	case l0.CircuitDecisionAllowedClosed:
-		return circuitAttempt{key: key, active: true}, nil
+		return circuitAttempt{key: key, active: true, token: token}, nil
 	case l0.CircuitDecisionAllowedHalfOpenProbe:
-		attempt := circuitAttempt{key: key, active: true, probe: true}
+		attempt := circuitAttempt{key: key, active: true, probe: true, token: token}
 		if !transition.Changed {
 			return attempt, nil
 		}
 		if err := b.appendCircuitTransition(
 			ctx, call, key, EventProviderCircuitHalfOpened, transition, 0,
 		); err != nil {
-			b.circuits.Record(key, l0.CircuitResultProbeReleased, leaf.ProviderAuditUnavailable, now, 0)
+			b.circuits.RecordTicket(
+				key, token, l0.CircuitResultProbeReleased, leaf.ProviderAuditUnavailable, now, 0,
+			)
 			return circuitAttempt{}, err
 		}
 		return attempt, nil
@@ -172,7 +193,7 @@ func (b *providerBroker) abortCircuit(
 	if !cause.Valid() {
 		cause = leaf.ProviderErrorReason
 	}
-	b.circuits.Record(circuit.key, result, cause, b.circuits.now(), 0)
+	b.circuits.RecordTicket(circuit.key, circuit.token, result, cause, b.circuits.now(), 0)
 }
 
 func (b *providerBroker) recordCircuitDecision(
@@ -189,7 +210,12 @@ func (b *providerBroker) recordCircuitOutcome(
 	if !run.circuit.active {
 		return nil
 	}
-	transition := b.circuits.Record(run.circuit.key, result, cause, b.circuits.now(), cooldown)
+	transition, applied := b.circuits.RecordTicket(
+		run.circuit.key, run.circuit.token, result, cause, b.circuits.now(), cooldown,
+	)
+	if !applied {
+		return nil
+	}
 	event := circuitEventFor(result, transition)
 	if event == "" {
 		return nil
