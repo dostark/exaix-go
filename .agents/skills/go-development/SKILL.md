@@ -9,7 +9,7 @@ scope: dev
 title: "Go Development"
 description: Develop Go packages in exaix-go under the layer, gate and plan conventions.
 short_summary: "Develop Go packages in exaix-go under the layer, gate and plan conventions."
-version: "1.2.0"
+version: "1.2.1"
 topics: ["go", "development", "layers", "gates"]
 qwen_skill: go-development
 ---
@@ -31,11 +31,14 @@ Key points
 - `make check-step` (for `internal/`-only and `internal/` + docs steps) or `make check` (for
   `cmd/`, `tools/`, verified, or cutover steps) is the definition of done. A green focused
   test alone is not done.
-- Simplicity first ([attack-overengineering](../attack-overengineering/SKILL.md)): do not
-  invent single-implementation interfaces, logger wrappers, micro-packages (<100 LOC with one
-  caller), 3-layer identical struct copies, dynamic string-keyed decoder registries, custom
-  Unix-socket RPC framing (use `net/http`), custom SQL DDL lexers (use `PRAGMA user_version`),
-  or re-implemented Git/wildmatch/JSON-Schema logic. Keep real security boundaries intact.
+- Simplicity first ([attack-overengineering](../attack-overengineering/SKILL.md)): walk the
+  7-Rung Decision Ladder in order (write nothing → reuse project → Go stdlib → platform/tool
+  → declared dep → inline concrete code → new abstraction last) and stop at the first rung
+  that works. Do not invent single-implementation interfaces, logger wrappers, micro-packages
+  (<100 LOC with one caller), 3-layer identical struct copies, dynamic string-keyed decoder
+  registries, custom Unix-socket RPC framing (use `net/http`), custom SQL DDL lexers (use
+  `PRAGMA user_version`), or re-implemented Git/wildmatch/JSON-Schema logic. Obey the
+  Never-Cut List: fewer lines, never less care.
 - Question→Action Loop: ask questions → investigate the Go source → the owner decides →
   implement.
 - Refinement loop: if you cannot state observable success criteria, you are not ready to

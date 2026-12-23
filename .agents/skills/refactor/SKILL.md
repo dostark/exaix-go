@@ -11,7 +11,7 @@ scope: dev
 title: "Refactor Go Code (#refactor)"
 description: Refactor Go code for clarity, testability or maintainability without changing behavior.
 short_summary: "Refactor Go with small interfaces, constructor injection, named constants and zero behavior change."
-version: "1.1.0"
+version: "1.1.1"
 topics: ["go", "refactoring", "code-quality", "maintenance", "layers"]
 qwen_skill: refactor
 ---
@@ -26,9 +26,10 @@ Key points
   or a singleton from inside a method.
 - Extract numeric and string literals to named constants. Use one constant per concept.
 - Keep imports inside the layer table. A refactor must not introduce a forbidden edge.
-- Depth and locality first: a wrapper that only forwards calls is not an improvement. When
-  the goal is removing unnecessary abstractions, dead layers, or ceremony, apply
-  [attack-overengineering](../attack-overengineering/SKILL.md).
+- Depth and locality first: a wrapper that only forwards calls is not an improvement. Walk
+  the 7-Rung Decision Ladder and obey the Never-Cut List ("fewer lines, never less care")
+  in [attack-overengineering](../attack-overengineering/SKILL.md) when trimming abstractions,
+  dead layers, or ceremony so real security and crash-safety guards stay intact.
 - Material interface change? Compare the current design and two feasible alternatives.
 - No Deno or TypeScript source in this repository.
 

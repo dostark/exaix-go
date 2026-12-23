@@ -9,7 +9,7 @@ scope: dev
 title: "Review Go Phase Code"
 description: Verify a completed Go phase against its parent plan and write gaps into the plan.
 short_summary: "Verify a completed Go phase against its parent plan and write gaps into the plan."
-version: "1.2.3"
+version: "1.2.4"
 topics: ["go", "workflow"]
 qwen_skill: review-phase-code
 ---
@@ -25,9 +25,12 @@ Key points
 - Read the plan, then every Go file it references.
 - Run the close tier of the [gate tiers](../../../docs/tooling.md#gate-tiers) table, the step's focused `go test`, `make layercheck`, and `make vuln` (plus `make conformance`, `make inventory`, `make inventory-close`, or `make parsers` only when the phase changed those surfaces). Name what each
   command proves. A green `make check` does not prove a specific runtime criterion.
-- Flag overengineering ([attack-overengineering](../attack-overengineering/SKILL.md)) when an
-  implementation adds unwired dead code, single-implementation interfaces, redundant
-  struct-copying glue, or speculative abstractions beyond what the plan's real outcomes need.
+- Run a Minimalist Diff Critic and Destructive-Change check ([attack-overengineering](../attack-overengineering/SKILL.md)):
+  inspect `git diff --stat` for out-of-scope files and disproportionate LOC; flag unwired dead
+  code, single-implementation interfaces, redundant struct-copying glue, or speculative
+  abstractions with an actionable refusal naming the exact cheaper rung on the 7-Rung Decision
+  Ladder, and flag unrequested SQL `DELETE`/`DROP`, `os.RemoveAll`, or out-of-scope file
+  deletions. Obey the Never-Cut List when recommending trims.
 - Runtime-claiming outcomes that cross the process environment, daemon startup, worker/OCI
   boundary, provider call or reload need an executed built-binary or integration test on the
   final tree. An in-memory config, scripted loader or fake lookup is not evidence for the

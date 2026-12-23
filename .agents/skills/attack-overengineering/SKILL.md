@@ -11,7 +11,7 @@ scope: dev
 title: "Attack Overengineering (#attack-overengineering)"
 description: Audit and simplify Go plans, specifications, or code to remove unnecessary abstractions, ceremony, and duplicate machinery while preserving real security and product guarantees.
 short_summary: "Identify and eliminate overengineering in Go plans and code without weakening real security or product boundaries."
-version: "1.0.0"
+version: "1.1.0"
 topics: ["go", "architecture", "simplification", "review", "planning"]
 qwen_skill: attack-overengineering
 ---
@@ -19,27 +19,69 @@ qwen_skill: attack-overengineering
 ```text
 Key points
 
+- Proportional code: "Write the least code that does the job completely: fewer lines,
+  never less care." Walk the 7-Rung Decision Ladder in order and stop at the first rung
+  that works.
 - Separate EARNED complexity (real security boundaries and product functionality) from
   ACCIDENTAL overengineering (ceremony, speculative seams, duplicate tooling, and
   re-implemented standard behavior).
-- Never weaken real security controls: daemon-only credential custody, DNS-pinned SSRF
-  and egress leak protection, OCI sandboxing for actual untrusted code/command execution,
-  os.Root path containment, atomic writes, flock single-instance locks, SO_PEERCRED UID
-  checks, signed journal hash chains, and bounded fail-closed decoders.
+- Obey the Never-Cut List below strictly: never weaken security boundaries, crash-safety
+  guards, input validation, or explicit acceptance criteria to shrink LOC.
 - Attack everything else that adds lines of code, build latency, or indirection without a
   proportional, active product consumer.
+- When rejecting bloat in a review or plan audit, issue an actionable refusal that names
+  the exact cheaper ladder rung to use instead of vague "too complex" feedback.
 - Works in two modes:
   1. Plan mode (before coding): strip overengineering from Specifications and phase plans
      while keeping step manifests, dependencies, and real acceptance criteria intact.
-  2. Code mode (existing Go packages): measure LOC and production callers first, remove
-     dead abstractions and pass-through glue, and verify zero behavior regression.
+  2. Code mode (existing Go packages): inspect `git diff --stat`, measure LOC and real
+     production callers first, catch unrequested destructive changes, remove dead
+     abstractions and pass-through glue, and verify zero behavior regression.
 - Do not add a new interface, subpackage, custom protocol, custom lexer, formal proof, or
-  checker tool unless it passes the four-question Simplicity Gate below.
+  checker tool unless it passes both the 7-Rung Decision Ladder and the Simplicity Gate.
 
 Canonical prompt (short):
 "Run #attack-overengineering on <plan or package>. Separate earned security/product
 complexity from unnecessary abstractions, ceremony, and dead code, then simplify cleanly."
 ```
+
+## 7-Rung Decision Ladder (Stop at the First Rung That Works)
+
+Before writing new Go code or adding a plan step, walk these rungs strictly in order and
+**stop at the first rung that completely satisfies the requirement**:
+
+1. **Write nothing:** If the requirement is unstated, speculative, or only for a future
+   edition/phase, leave it out.
+2. **Reuse existing project code:** Use an existing helper or contract in `internal/core`,
+   `internal/platform`, or `internal/schemas` rather than writing a parallel copy.
+3. **Use the Go standard library:** Prefer `net/http`, `os.Root`, `log/slog`, `slices`,
+   `maps`, `errors`, `io.LimitReader`, and `go test -fuzz`.
+4. **Let the platform or external tool do it:** Delegate to SQLite (`UNIQUE`/`CHECK`
+   constraints, `PRAGMA user_version`, `BEGIN IMMEDIATE`), hardened host `git` plumbing,
+   Podman default seccomp + `--network=none`, or `.golangci.yml` (`depguard`/`forbidigo`).
+5. **Use an already-declared dependency:** Reuse a pinned module already in `go.mod`
+   before proposing a new one.
+6. **Write one inline function or concrete type:** Keep the implementation direct with no
+   single-implementation interface, wrapper type, or micro-package.
+7. **Write a new abstraction or package last:** Only after a second active production
+   consumer or genuine OS/network/trust boundary proves the need.
+
+## Never-Cut List (Fewer Lines, Never Less Care)
+
+Never delete, bypass, or weaken any item on this list while simplifying plans or trimming
+code:
+
+- **Security boundaries:** daemon-only credential custody, DNS-pinned SSRF/egress checks
+  and CIDR caps, OCI container isolation (`--network=none`, non-root) for untrusted
+  code/command execution, `os.Root` path containment, `SO_PEERCRED` peer-UID checks,
+  hardened host `git` plumbing (`D47`), and F12 immutable protected-path enforcement.
+- **Crash-safety and data-loss guards:** atomic temp-file + rename writes, `flock`
+  single-instance locks, SQLite `BEGIN IMMEDIATE` single-use decision transactions,
+  compare-and-swap Git ref updates, and Ed25519 signed journal hash chains.
+- **Input and resource bounds:** bounded fail-closed decoders, `io.LimitReader` /
+  `http.MaxBytesReader` caps, explicit timeouts, and context propagation.
+- **Explicit requirements and error handling:** every explicit acceptance criterion, error
+  wrapping (`%w`), and negative/security test asserting a real guard.
 
 ## Simplicity Gate (Ask Before Adding)
 
@@ -93,12 +135,16 @@ If any answer fails, do not build it — or delete it.
 
 ## Mode 2 — Attacking Overengineering in Go Code
 
-1. Measure before editing: count production vs. test LOC and grep for real production
-   callers (excluding `_test.go` and `tools/inventory`).
-2. Identify high-leverage deletions or consolidations (dead exported symbols, single-impl
-   interfaces, pass-through adapters, duplicate helpers, redundant checks).
-3. Apply TDD-safe simplification in small, verifiable batches:
-   - Preserve all real security and behavior tests (never weaken security assertions).
+1. Inspect diff scope and measure before editing: run `git diff --stat` to check touched
+   files against declared scope, count production vs. test LOC, and grep for real
+   production callers (excluding `_test.go` and `tools/inventory`).
+2. Check for unrequested destructive changes ("Delete check"): flag unexpected SQL
+   `DELETE`/`DROP`, `os.RemoveAll`, or file deletions outside declared scope.
+3. Identify high-leverage deletions or consolidations (dead exported symbols, single-impl
+   interfaces, pass-through adapters, duplicate helpers, redundant checks) and name the
+   exact cheaper rung on the 7-Rung Decision Ladder.
+4. Apply TDD-safe simplification in small, verifiable batches:
+   - Obey the Never-Cut List (never weaken security, crash-safety, or error assertions).
    - Delete dead code and collapse pass-through layers cleanly.
    - Run focused `go test -count=1 ./<packages>`, `make check-step` (or `make check` when
      touching `cmd/`, `tools/`, or `Makefile`), and `go run ./tools/agentsdoc`.

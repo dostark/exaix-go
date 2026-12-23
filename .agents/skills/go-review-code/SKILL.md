@@ -8,7 +8,7 @@ scope: dev
 title: "Go Code Review"
 description: Review Go changes for correctness, layers, tests, security and conventions.
 short_summary: "Review Go changes for correctness, layers, tests and conventions."
-version: "1.2.0"
+version: "1.2.1"
 topics: ["go", "review", "security", "layers"]
 qwen_skill: go-review-code
 ---
@@ -24,11 +24,14 @@ Key points
   cgo or a secret.
 - Every new code path needs a named test. A green package test is not proof of a runtime
   caller.
-- Flag overengineering as `🟡 Major` or `🔵 Minor` per
-  [attack-overengineering](../attack-overengineering/SKILL.md): single-implementation
-  interfaces, pass-through adapter bloat, dead exported symbols with zero production callers,
-  re-implemented stdlib/git behavior, custom RPC/DDL framing, or brittle Markdown
-  substring-grep tests.
+- Run a Minimalist Diff Critic pass per [attack-overengineering](../attack-overengineering/SKILL.md):
+  inspect `git diff --stat` for out-of-scope touched files and disproportionate LOC; flag
+  overengineering (`🟡 Major` / `🔵 Minor`: single-implementation interfaces, pass-through
+  adapter bloat, dead exports, re-implemented stdlib/git behavior, custom RPC/DDL framing,
+  brittle prose-grep tests) with an actionable refusal naming the exact cheaper rung on the
+  7-Rung Decision Ladder. Never recommend cutting any Never-Cut List guard.
+- Run a Destructive-Change ("Delete") check: flag unrequested SQL `DELETE`/`DROP`,
+  `os.RemoveAll`, or file deletions outside declared scope as `🔴 Critical` or `🔒 Security`.
 - Every exported identifier has a doc comment. Every new package sits in its reserved tree
   and passes `make layercheck`.
 - Findings are categorised, actionable items — never vague suggestions.
@@ -196,6 +199,13 @@ the package:
 14. **Gate evidence.** A ported area names its conformance suite and verified digest; a
     parser change names its decision case; an inventory change passes `make inventory` and
     `make inventory-close`. Missing evidence is 🟠 Testing.
+15. **Proportional diff and ladder check.** Inspect `git diff --stat` against the step's
+    declared scope. Flag out-of-scope edits, single-caller sprawl, or speculative wrappers
+    with the exact cheaper rung on the 7-Rung Decision Ladder (`attack-overengineering`).
+    Never suggest removing any Never-Cut List guard.
+16. **Destructive-change ("Delete") check.** Flag unrequested SQL `DELETE`/`DROP`
+    statements, `os.RemoveAll` calls, or file deletions outside declared scope as
+    🔴 Critical or 🔒 Security.
 
 ### Phase 5 — Go Idiomacy & Type Safety
 

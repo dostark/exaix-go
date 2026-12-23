@@ -9,7 +9,7 @@ scope: dev
 title: "Plan a Go Phase"
 description: Create a Go phase plan with TDD steps, layers, gates and conformance evidence.
 short_summary: "Create a Go phase plan with TDD steps, layers, gates and conformance evidence."
-version: "1.10.2"
+version: "1.10.3"
 topics: ["go", "workflow"]
 qwen_skill: plan
 ---
@@ -54,8 +54,11 @@ Key points
   (`redesign`/`omit`) first. Resolve contradictions against existing gates and batch every
   owner decision before drafting step actions or a Falsification Matrix.
 
-- **Simplicity & Anti-Overengineering Gate (#attack-overengineering):** Run the four-question
-  Simplicity Gate before locking any step. Do not add Dafny formal components for simple
+- **Simplicity & Anti-Overengineering Gate (#attack-overengineering):** Walk the 7-Rung
+  Decision Ladder in order (write nothing → reuse project → Go stdlib → platform/tool →
+  declared dep → inline concrete code → new abstraction last) and run the four-question
+  Simplicity Gate before locking any step; stop at the first rung that works while keeping
+  every Never-Cut List guard intact. Do not add Dafny formal components for simple
   branching rules, single-implementation interfaces, micro-packages, custom Unix-socket RPC
   framing (prefer `net/http` over Unix sockets), custom SQL DDL lexers (prefer `PRAGMA
   user_version`), custom Git/wildmatch/JSON-Schema reimplementations, echo-chamber containers
