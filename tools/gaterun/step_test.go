@@ -44,13 +44,6 @@ func TestSplitFastStepPaths(t *testing.T) {
 		},
 		{name: "nothing changed", paths: nil, wantOK: false},
 		{name: "docs only uses doc gate not fast step", paths: []string{"docs/tooling.md"}, wantOK: false},
-		{name: "verified component", paths: []string{"internal/verified/policy/dafny/policy.dfy"}, wantOK: false},
-		{name: "verified adapter", paths: []string{"internal/core/l0/policy.go"}, wantOK: false},
-		{
-			name:   "internal plus verified adapter falls back to full check",
-			paths:  []string{"internal/broker/policy.go", "internal/core/l0/policy.go"},
-			wantOK: false,
-		},
 		{name: "cmd change", paths: []string{"internal/daemon/provider.go", "cmd/exaix/main.go"}, wantOK: false},
 		{name: "tools change", paths: []string{"tools/gaterun/main.go"}, wantOK: false},
 		{name: "go mod change", paths: []string{"internal/leaf/a.go", "go.mod"}, wantOK: false},

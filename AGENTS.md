@@ -61,7 +61,7 @@ The layer contract is in [docs/layout.md](docs/layout.md). The Factory classific
 
 `make check-step` is the fast step gate for `internal/`-only steps (static gates, affected
 `internal/` tests, and `go build ./...`; falls back to `make check` for `cmd/`, `tools/`,
-`editionstub/`, `internal/verified/`, or module changes). `make check` is the full step and
+or module changes). `make check` is the full step and
 cutover gate, `GOFLAGS=-count=1 make check RACE=1` closes a phase, and `make ci` is the CI list.
 The [gate tiers](docs/tooling.md#gate-tiers) table in `docs/tooling.md` is the only copy of
 what each tier runs. The [commit skill](.agents/skills/commit/SKILL.md) lists the parent gates that read

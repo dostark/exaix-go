@@ -3,12 +3,8 @@ package l0
 import (
 	"math"
 
-	_dafny "github.com/dafny-lang/DafnyRuntimeGo/v4/dafny"
-
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
-	"github.com/dostark/exaix-go/internal/verified/dispatch/DispatchImpl"
-	"github.com/dostark/exaix-go/internal/verified/dispatch/DispatchModel"
 )
 
 // DispatchPurpose is the work classification supplied by the host for one operation.
@@ -37,8 +33,6 @@ const (
 	BudgetScopeRun           = "run"
 	BudgetScopeRepo          = "repo"
 	BudgetScopeDaily         = "daily"
-	dispatchPlanStepRunID    = "plan-step-run"
-	dispatchPlanStepRepoID   = "plan-step-repo"
 	causeDispatchInvalidUTF8 = "dispatch input contains invalid UTF-8"
 )
 
@@ -141,43 +135,26 @@ func invalidAmount(value float64) bool {
 	return math.IsNaN(value) || math.IsInf(value, 0) || value < 0
 }
 
-func dispatchScopeBudget(
-	spend float64, limit *float64, estimate float64, estimateInvalid bool,
-) (DispatchModel.Amount, DispatchModel.OptionalCap) {
-	zero := DispatchModel.Companion_Amount_.Create_Valid_(_dafny.IntOfInt64(0))
-	noCap := DispatchModel.Companion_OptionalCap_.Create_NoCap_()
+func budgetOverCap(spend float64, limit *float64, estimate float64) bool {
 	if limit == nil {
-		return zero, noCap
+		return false
 	}
-	if invalidAmount(*limit) {
-		return zero, DispatchModel.Companion_OptionalCap_.Create_Cap_(_dafny.IntOfInt64(-1))
+	if invalidAmount(*limit) || invalidAmount(spend) || invalidAmount(estimate) {
+		return true
 	}
-	capZero := DispatchModel.Companion_OptionalCap_.Create_Cap_(_dafny.IntOfInt64(0))
-	if invalidAmount(spend) {
-		return DispatchModel.Companion_Amount_.Create_Invalid_(), capZero
-	}
-	if estimateInvalid || spend+estimate > *limit {
-		return DispatchModel.Companion_Amount_.Create_Valid_(_dafny.IntOfInt64(1)), capZero
-	}
-	return zero, capZero
+	return spend+estimate > *limit
 }
 
-func dispatchBudgetModel(budget DispatchBudget) DispatchModel.Budget {
-	estimateInvalid := invalidAmount(budget.EstimatedNextCallUSD)
-	estimate := DispatchModel.Companion_Amount_.Create_Valid_(_dafny.IntOfInt64(0))
-	if estimateInvalid {
-		estimate = DispatchModel.Companion_Amount_.Create_Invalid_()
+func blockedBudgetScope(budget DispatchBudget) string {
+	switch {
+	case budgetOverCap(budget.RunSpendUSD, budget.RunCapUSD, budget.EstimatedNextCallUSD):
+		return BudgetScopeRun
+	case budgetOverCap(budget.RepoSpendUSD, budget.RepoCapUSD, budget.EstimatedNextCallUSD):
+		return BudgetScopeRepo
+	case budgetOverCap(budget.DailySpendUSD, budget.DailyCapUSD, budget.EstimatedNextCallUSD):
+		return BudgetScopeDaily
 	}
-	runSpend, runCap := dispatchScopeBudget(budget.RunSpendUSD, budget.RunCapUSD,
-		budget.EstimatedNextCallUSD, estimateInvalid)
-	repoSpend, repoCap := dispatchScopeBudget(budget.RepoSpendUSD, budget.RepoCapUSD,
-		budget.EstimatedNextCallUSD, estimateInvalid)
-	dailySpend, dailyCap := dispatchScopeBudget(budget.DailySpendUSD, budget.DailyCapUSD,
-		budget.EstimatedNextCallUSD, estimateInvalid)
-	return DispatchModel.Companion_Budget_.Create_Budget_(
-		runSpend, runCap, repoSpend, repoCap, dailySpend, dailyCap, estimate,
-		_dafny.IntOfInt64(int64(budget.RunningSlots)), _dafny.IntOfInt64(int64(budget.MaxSlots)),
-	)
+	return ""
 }
 
 func dispatchWorkDenial(request DispatchRequest) string {
@@ -196,286 +173,83 @@ func dispatchWorkDenial(request DispatchRequest) string {
 	return ""
 }
 
-// EvaluateDispatch decides whether a trigger may start a run through the verified dispatch core. The policy and
-// authority come first, so a denial blocks at once. Then a child run needs its own approvals (F9). Then the budget.
-// A free slot allows the dispatch and a full queue defers it. A budget block is a typed state and never only a log
-// line.
+func checkDispatchUTF8(request DispatchRequest) error {
+	pairs := [][2]string{
+		{"dispatch run ID", string(request.Run.RunID)},
+		{"dispatch repository ID", string(request.Run.Repository.ID)},
+	}
+	if request.Decision != nil {
+		pairs = append(pairs, [2]string{"decision run ID", string(request.Decision.RunID)})
+		if request.Decision.Scope.Integration.IsSet() {
+			pairs = append(pairs, [2]string{
+				"decision repository ID",
+				string(request.Decision.Scope.Integration.Value.RepositoryID),
+			})
+		}
+	}
+	if request.Grant != nil {
+		pairs = append(pairs,
+			[2]string{"grant run ID", string(request.Grant.RunID)},
+			[2]string{"grant resource ID", string(request.Grant.Grant.ResourceID)},
+		)
+	}
+	for _, pair := range pairs {
+		if err := checkUTF8(pair[0], pair[1]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// EvaluateDispatch decides whether a trigger may start a run. The policy and authority come first, so a denial
+// blocks at once. Then a child run needs its own approvals (F9). Then the budget. A free slot allows the
+// dispatch and a full queue defers it. A budget block is a typed state and never only a log line.
 //
 // F9 checks only the Decision and the Grant that the request supplies for a child run. It does not compare them with
 // Policy.Approver or Policy.DecisionRef. The host broker derives both from the decision of the child run itself.
 func EvaluateDispatch(request DispatchRequest) DispatchDecision {
 	policy := EvaluatePolicy(request.Policy)
-	policyEval := dispatchPolicyEval(policy.Outcome)
 	if policy.Outcome != EvalOutcomeApproved {
 		return DispatchDecision{Status: DispatchBlockedPolicy, Security: policy.Event}
 	}
-	parentSet := request.Run.ParentRunID.IsSet()
-	childCause := ""
-	if parentSet {
-		childCause = childDispatchDenial(request)
-	}
-	strings, err := dispatchModelStringsFor(request, childCause)
-	if err != nil {
+	if err := checkDispatchUTF8(request); err != nil {
 		return DispatchDecision{
 			Status:   DispatchBlockedPolicy,
 			Security: evalResult(request.Policy, EvalOutcomeDenied, causeDispatchInvalidUTF8).Event,
 		}
 	}
-	purpose, deliverable := dispatchModelPurpose(request)
-	decisionRef, grantRef := dispatchModelRefs(request, childCause, strings)
-	modelRequest := DispatchModel.Companion_Request_.Create_Request_(
-		DispatchModel.Companion_Run_.Create_Run_(
-			strings.runID, strings.repoID, deliverable, parentSet,
-			request.ChildClass != "" || request.ChildStep != nil,
-		),
-		purpose,
-		policyEval,
-		decisionRef,
-		grantRef,
-		dispatchBudgetModel(request.Budget),
-	)
-	result := DispatchImpl.Companion_Default___.Evaluate(modelRequest)
-	return decodeDispatchResult(result, request, policy, childCause)
-}
-
-func dispatchPolicyEval(outcome EvalOutcome) DispatchModel.PolicyEval {
-	switch outcome {
-	case EvalOutcomeApproved:
-		return DispatchModel.Companion_PolicyEval_.Create_PApproved_()
-	case EvalOutcomeApprovalRequired:
-		return DispatchModel.Companion_PolicyEval_.Create_PApprovalRequired_()
-	default:
-		return DispatchModel.Companion_PolicyEval_.Create_PDenied_()
-	}
-}
-
-type dispatchModelText struct {
-	runID          _dafny.Sequence
-	repoID         _dafny.Sequence
-	decisionRun    _dafny.Sequence
-	decisionRepo   _dafny.Sequence
-	grantRun       _dafny.Sequence
-	grantResource  _dafny.Sequence
-	empty          _dafny.Sequence
-	mismatch       _dafny.Sequence
-	integrationSet bool
-}
-
-func dispatchModelStringsFor(request DispatchRequest, childCause string) (dispatchModelText, error) {
-	var out dispatchModelText
-	var err error
-	out.empty, err = dafnyText("empty dispatch identifier", "")
-	if err != nil {
-		return out, err
-	}
-	out.runID, out.repoID, err = dispatchRunStrings(request, childCause)
-	if err != nil {
-		return out, err
-	}
-	decisionText, err := dispatchDecisionStrings(request.Decision, out.empty)
-	if err != nil {
-		return out, err
-	}
-	out.decisionRun, out.decisionRepo, out.integrationSet =
-		decisionText.runID, decisionText.repoID, decisionText.integrationSet
-	out.grantRun, out.grantResource, err = dispatchGrantStrings(request.Grant, out.empty)
-	if err != nil {
-		return out, err
-	}
-	out.mismatch, err = dafnyText("forced child mismatch", string(request.Run.RunID)+"!")
-	if err != nil {
-		return out, err
-	}
-	return out, nil
-}
-
-func dispatchRunStrings(
-	request DispatchRequest, childCause string,
-) (runID, repoID _dafny.Sequence, err error) {
-	runID, err = dafnyText("dispatch run ID", string(request.Run.RunID))
-	if err != nil {
-		return nil, nil, err
-	}
-	repoID, err = dafnyText("dispatch repository ID", string(request.Run.Repository.ID))
-	if err != nil {
-		return nil, nil, err
-	}
-	if childCause != "" || !request.Run.ParentRunID.IsSet() || request.ChildClass != ChildDispatchPlanStep {
-		return runID, repoID, nil
-	}
-	if request.Run.RunID == "" {
-		runID, err = dafnyText("plan-step run ID", dispatchPlanStepRunID)
-		if err != nil {
-			return nil, nil, err
-		}
-	}
-	if request.Run.Repository.ID == "" {
-		repoID, err = dafnyText("plan-step repository ID", dispatchPlanStepRepoID)
-		if err != nil {
-			return nil, nil, err
-		}
-	}
-	return runID, repoID, nil
-}
-
-type dispatchDecisionText struct {
-	runID          _dafny.Sequence
-	repoID         _dafny.Sequence
-	integrationSet bool
-}
-
-func dispatchDecisionStrings(
-	decision *schemas.Decision, empty _dafny.Sequence,
-) (result dispatchDecisionText, err error) {
-	result = dispatchDecisionText{runID: empty, repoID: empty}
-	if decision == nil {
-		return result, nil
-	}
-	result.runID, err = dafnyText("decision run ID", string(decision.RunID))
-	if err != nil {
-		return dispatchDecisionText{}, err
-	}
-	if scope := decision.Scope.Integration; scope.IsSet() {
-		result.integrationSet = true
-		result.repoID, err = dafnyText("decision repository ID", string(scope.Value.RepositoryID))
-		if err != nil {
-			return dispatchDecisionText{}, err
-		}
-	}
-	return result, nil
-}
-
-func dispatchGrantStrings(
-	grant *GrantClaim, empty _dafny.Sequence,
-) (runID, resourceID _dafny.Sequence, err error) {
-	if grant == nil {
-		return empty, empty, nil
-	}
-	runID, err = dafnyText("grant run ID", string(grant.RunID))
-	if err != nil {
-		return nil, nil, err
-	}
-	resourceID, err = dafnyText("grant resource ID", string(grant.Grant.ResourceID))
-	if err != nil {
-		return nil, nil, err
-	}
-	return runID, resourceID, nil
-}
-
-func dispatchModelPurpose(request DispatchRequest) (DispatchModel.Purpose, DispatchModel.Deliverable) {
-	deliverable := DispatchModel.Companion_Deliverable_.Create_InvalidDeliverable_()
-	if kind, err := leaf.ParseDeliverableKind(string(request.Run.Deliverable)); err == nil {
-		if kind == leaf.DeliverableCodeChange {
-			deliverable = DispatchModel.Companion_Deliverable_.Create_CodeChange_()
-		} else {
-			deliverable = DispatchModel.Companion_Deliverable_.Create_OtherDeliverable_()
-		}
-	}
-	switch request.Purpose {
-	case DispatchPurposeImplementer:
-		return DispatchModel.Companion_Purpose_.Create_Implementer_(), deliverable
-	case DispatchPurposeOtherWork:
-		return DispatchModel.Companion_Purpose_.Create_OtherWork_(), deliverable
-	default:
-		return DispatchModel.Companion_Purpose_.Create_OtherWork_(),
-			DispatchModel.Companion_Deliverable_.Create_InvalidDeliverable_()
-	}
-}
-
-func dispatchModelDecisionRef(decision *schemas.Decision, strings dispatchModelText) DispatchModel.DecisionRef {
-	if decision == nil {
-		return DispatchModel.Companion_DecisionRef_.Create_NoDecision_()
-	}
-	return DispatchModel.Companion_DecisionRef_.Create_Decision_(
-		strings.decisionRun, strings.decisionRepo, strings.integrationSet,
-	)
-}
-
-func dispatchModelGrantRef(grant *GrantClaim, strings dispatchModelText) DispatchModel.GrantRef {
-	if grant == nil {
-		return DispatchModel.Companion_GrantRef_.Create_NoGrant_()
-	}
-	return DispatchModel.Companion_GrantRef_.Create_Grant_(strings.grantRun, strings.grantResource)
-}
-
-func dispatchModelRefs(
-	request DispatchRequest, childCause string, strings dispatchModelText,
-) (DispatchModel.DecisionRef, DispatchModel.GrantRef) {
-	parentSet := request.Run.ParentRunID.IsSet()
-	if parentSet && childCause != "" {
-		return DispatchModel.Companion_DecisionRef_.Create_Decision_(
-			strings.mismatch, strings.empty, false,
-		), DispatchModel.Companion_GrantRef_.Create_NoGrant_()
-	}
-	if parentSet && request.ChildClass == ChildDispatchPlanStep {
-		return DispatchModel.Companion_DecisionRef_.Create_NoDecision_(),
-			DispatchModel.Companion_GrantRef_.Create_NoGrant_()
-	}
-	return dispatchModelDecisionRef(request.Decision, strings), dispatchModelGrantRef(request.Grant, strings)
-}
-
-func dispatchScopeName(scope DispatchModel.BudgetScope) string {
-	switch {
-	case scope.Is_RunScope():
-		return BudgetScopeRun
-	case scope.Is_RepoScope():
-		return BudgetScopeRepo
-	case scope.Is_DailyScope():
-		return BudgetScopeDaily
-	}
-	return ""
-}
-
-func decodeDispatchResult(
-	result DispatchModel.DispatchStatus, request DispatchRequest, policy PolicyEvalResult, childCause string,
-) DispatchDecision {
-	switch {
-	case result.Is_Allowed():
-		return DispatchDecision{Status: DispatchAllowed, Security: policy.Event}
-	case result.Is_Queued():
-		return DispatchDecision{Status: DispatchQueued, Security: policy.Event}
-	case result.Is_BlockedPolicy():
-		if policy.Outcome != EvalOutcomeApproved {
-			return DispatchDecision{Status: DispatchBlockedPolicy, Security: policy.Event}
-		}
-		cause := dispatchWorkDenial(request)
-		if cause == "" {
-			cause = causePolicyInvalid
-		}
+	if cause := dispatchWorkDenial(request); cause != "" {
 		return DispatchDecision{
 			Status:   DispatchBlockedPolicy,
 			Security: evalResult(request.Policy, EvalOutcomeDenied, cause).Event,
 		}
-	case result.Is_BlockedGrant():
-		cause := childCause
-		if !request.Run.ParentRunID.IsSet() {
-			cause = "root run carries a child classification"
-		}
-		if cause == "" {
-			cause = causePolicyInvalid
-		}
+	}
+	if !request.Run.ParentRunID.IsSet() && (request.ChildClass != "" || request.ChildStep != nil) {
 		return DispatchDecision{
 			Status:   DispatchBlockedGrant,
-			Security: evalResult(request.Policy, EvalOutcomeDenied, cause).Event,
+			Security: evalResult(request.Policy, EvalOutcomeDenied, "root run carries a child classification").Event,
 		}
-	case result.Is_BlockedBudget():
-		scope := dispatchScopeName(result.Dtor_scope())
-		if scope == "" {
+	}
+	if request.Run.ParentRunID.IsSet() {
+		if cause := childDispatchDenial(request); cause != "" {
 			return DispatchDecision{
-				Status:   DispatchBlockedPolicy,
-				Security: evalResult(request.Policy, EvalOutcomeDenied, causePolicyInvalid).Event,
+				Status:   DispatchBlockedGrant,
+				Security: evalResult(request.Policy, EvalOutcomeDenied, cause).Event,
 			}
 		}
+	}
+	if scope := blockedBudgetScope(request.Budget); scope != "" {
 		cause := "dispatch would exceed the " + scope + " budget"
 		return DispatchDecision{
-			Status: DispatchBlockedBudget, BlockedScope: scope,
-			Security: evalResult(request.Policy, EvalOutcomeApprovalRequired, cause).Event,
+			Status:       DispatchBlockedBudget,
+			BlockedScope: scope,
+			Security:     evalResult(request.Policy, EvalOutcomeApprovalRequired, cause).Event,
 		}
 	}
-	return DispatchDecision{
-		Status:   DispatchBlockedPolicy,
-		Security: evalResult(request.Policy, EvalOutcomeDenied, causePolicyInvalid).Event,
+	if request.Budget.RunningSlots >= request.Budget.MaxSlots {
+		return DispatchDecision{Status: DispatchQueued, Security: policy.Event}
 	}
+	return DispatchDecision{Status: DispatchAllowed, Security: policy.Event}
 }
 
 // childDispatchDenial classifies a child dispatch and checks its own approvals.

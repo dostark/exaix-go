@@ -46,13 +46,13 @@ type goListPackage struct {
 	} `json:"Module"`
 }
 
-// splitFastStepPaths separates paths into non-verified internal paths and document paths.
+// splitFastStepPaths separates paths into internal paths and document paths.
 // It returns ok=true only when every path sits in one of those buckets and at least one
 // internal path is present.
 func splitFastStepPaths(paths []string) (internalPaths, docPaths []string, ok bool) {
 	for _, p := range paths {
 		switch {
-		case strings.HasPrefix(p, internalDirPrefix) && !isVerifiedPath(p):
+		case strings.HasPrefix(p, internalDirPrefix):
 			internalPaths = append(internalPaths, p)
 		case isDocument(p):
 			docPaths = append(docPaths, p)
@@ -111,10 +111,7 @@ func runFastStepForPaths(makeCommand, goCommand string, staticTargets, paths []s
 	filtered := filterFastStepStaticTargets(staticTargets)
 	fmt.Printf("gaterun: fast step; running %d static gates (parallel), scoped lint, %d affected packages\n",
 		len(filtered), len(affected))
-	if err := executeFastStep(makeCommand, goCommand, filtered, affected, docSteps); err != nil {
-		return err
-	}
-	return verifyStaged(makeCommand)
+	return executeFastStep(makeCommand, goCommand, filtered, affected, docSteps)
 }
 
 func fastStepDocSteps(goCommand string, docPaths []string) ([]step, error) {
@@ -129,10 +126,7 @@ func fastStepDocSteps(goCommand string, docPaths []string) ([]step, error) {
 }
 
 func runFullCheckAndVerify(makeCommand string) error {
-	if runErr := run(nil, makeCommand, makeNoPrintDirFlag, makeCheckTarget); runErr != nil {
-		return runErr
-	}
-	return verifyStaged(makeCommand)
+	return run(nil, makeCommand, makeNoPrintDirFlag, makeCheckTarget)
 }
 
 func executeFastStep(makeCommand, goCommand string, staticTargets, affected []string, docSteps []step) error {

@@ -8,7 +8,6 @@ tool (
 )
 
 require (
-	github.com/dafny-lang/DafnyRuntimeGo/v4 v4.11.0
 	github.com/goccy/go-yaml v1.19.2
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/landlock-lsm/go-landlock v0.11.2

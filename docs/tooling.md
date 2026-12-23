@@ -964,167 +964,7 @@ Retired on 2026-12-23 alongside `tools/inventory` and `port/inventory/`. Layer 1
 
 ## Formal-layer gate
 
-`tools/formalgate` is a digest-verifying wrapper around the pinned third-party `provright`
-`v0.3.0` (`v0.3.0`, Apache-2.0) tool. It verifies release assets from
-`https://github.com/dostark/provright/releases/download/v0.3.0`, caches them, and forwards
-commands to the verified binaries. The repository does not build `FormalGateFacts.dll` from
-source and does not require .NET 8. The plugin is the prebuilt DLL archive locked in
-[tools/formalgate/lock.json](../tools/formalgate/lock.json).
-
-`make verify DAFNY=<path>` checks every component under `internal/verified/` with the pinned
-Dafny 4.11.0 binary and pinned `goimports`. The current components are
-`internal/verified/lifecycle`, `internal/verified/reachability`, `internal/verified/decision`,
-`internal/verified/policy`, `internal/verified/dispatch`, `internal/verified/tooloffer`, and
-`internal/verified/confinement`.
-The pre-commit hook runs `make verify` when a staged path is under `internal/verified/` or is
-`internal/core/l0/reachability.go`, `internal/core/l0/decision.go`,
-`internal/core/l0/run_state.go`, `internal/core/l0/policy.go`,
-`internal/core/l0/dispatch.go`, `internal/core/l0/planning_tools.go`, or
-`internal/core/l0/tool_confinement.go`. The [verify workflow](../.github/workflows/verify.yml) runs
-the same target on `push` and `pull_request`; it verifies the pinned Dafny archive and uses
-the unpacked `dafny` binary without a .NET setup step.
-
-`make formalgate-version` runs `go run ./tools/formalgate version`. `make formalgate
-DAFNY=<path>` runs `go run ./tools/formalgate corpus -dafny "$(DAFNY)"` against the verified
-portable corpus archive. Both commands report failures on standard error and by exit code.
-
-`make verify` uses these Make variables:
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `DAFNY` | empty | Path to the pinned Dafny 4.11.0 binary; an empty value fails with `Set DAFNY to the pinned Dafny 4.11.0 binary.` |
-| `VERIFY_TOOLS_DIR` | `$(CURDIR)/.build/bin` | Folder that holds the pinned `goimports` built from the `go.mod` tool block. |
-| `VERIFY_RESOURCE_LIMIT` | `4000000` | Dafny resource limit passed to every component check. Contradictory-assumption warnings need headroom above the profile default on reachability. |
-| `VERIFY_COMPONENTS` | empty | Optional space-separated component names to verify after unconditional layout and lock checks. An unknown or malformed name fails closed. |
-
-Before it runs Dafny, `make verify` checks the layout of `internal/verified/`. The allowed
-entries are a component folder `<comp>/` that holds `dafny/`, and the top-level files
-`<comp>.lock.json` and optional `<comp>.approved.json`, each with a matching `<comp>/`; any other
-entry fails. With no component it prints `make verify: no components` and exits 0. A component
-without its lock file fails before the toolchain starts. It builds pinned `goimports`, then
-runs one wrapper check per component:
-
-```bash
-go run ./tools/formalgate check \
-  -dafny "$DAFNY" \
-  -lock internal/verified/<comp>.lock.json \
-  [-approved internal/verified/<comp>.approved.json] \
-  -go-module-name github.com/dostark/exaix-go/internal/verified/<comp> \
-  -resource-limit "$(VERIFY_RESOURCE_LIMIT)" \
-  internal/verified/<comp>/dafny
-```
-
-The component's `lock.json` and approved list sit outside the component folder because the
-`generated` rule compares every file beside `dafny/` with a fresh translation. The pre-commit
-hook runs `make verify` scoped with `VERIFY_COMPONENTS` to only the staged component(s) or
-adapter(s) for any staged path under `internal/verified/` or for
-`internal/core/l0/reachability.go`, `internal/core/l0/decision.go`,
-`internal/core/l0/run_state.go`, `internal/core/l0/policy.go`,
-`internal/core/l0/dispatch.go`, `internal/core/l0/planning_tools.go`, or
-`internal/core/l0/tool_confinement.go`, including when the
-`make check` stamp matches, falling back to all components on ambiguous entries directly under
-`internal/verified/`. A missing `DAFNY` fails that hook. The
-[verify workflow](../.github/workflows/verify.yml) runs the same target on `push` and
-`pull_request` for changes to `internal/verified/**`,
-`internal/core/l0/reachability.go`, `internal/core/l0/decision.go`,
-`internal/core/l0/run_state.go`, `internal/core/l0/policy.go`,
-`internal/core/l0/dispatch.go`, `internal/core/l0/planning_tools.go`,
-`internal/core/l0/tool_confinement.go`, `tools/formalgate/**`, `Makefile`, `go.mod`,
-`go.sum` and the workflow file.
-
-The pinned Dafny 4.11.0 Linux x86_64 archive is `dafny-4.11.0-x64-ubuntu-22.04.zip` with SHA-256
-`a46a9ff7cdd720f7955854c78e95df13f4cfe6b80691b05f8654fe19e8267179`. Download and verify it with:
-
-```bash
-curl -fsSL -o dafny-4.11.0-x64-ubuntu-22.04.zip \
-  https://github.com/dafny-lang/dafny/releases/download/v4.11.0/dafny-4.11.0-x64-ubuntu-22.04.zip
-echo "a46a9ff7cdd720f7955854c78e95df13f4cfe6b80691b05f8654fe19e8267179  dafny-4.11.0-x64-ubuntu-22.04.zip" | sha256sum -c -
-unzip -q dafny-4.11.0-x64-ubuntu-22.04.zip
-```
-
-### Wrapper subcommands
-
-The wrapper accepts these forms:
-
-```bash
-go run ./tools/formalgate version
-go run ./tools/formalgate check [-dafny <path>] [-lock <file>] [-approved <file>] \
-  [-go-module-name <name>] [-resource-limit <n>] <dafny-folder>
-go run ./tools/formalgate digest [-dafny <path>] <dafny-folder>
-go run ./tools/formalgate corpus [-dafny <path>] [-parallel <n>] [-json]
-```
-
-`version` verifies the cached or downloaded CLI binaries, plugin DLL, and retained corpus
-archive, checks that `profile.dafny_version` equals `lock.dafny_version`, runs the verified
-`provright version`, confirms its reported versions match the lock, and prints
-`provright 0.3.0` and `dafny 4.11.0`. `check` and `digest` require profile/lock Dafny version
-equality, verify that `dafny --version` starts with the locked version or
-`<locked-version>+`, ensure the verified CLI and plugin assets, and run the verified reference
-gate with the absolute repository `profile.json` and cached plugin DLL. `check` forwards
-`-lock`, `-approved`, `-go-module-name` and `-resource-limit` when supplied and refuses a
-wrapper `-plugin` override. `digest` forwards only `-profile`, `-plugin`, `-dafny` and the
-folder. `corpus` verifies Dafny and assets, re-extracts the retained corpus archive into a fresh
-temporary directory, runs the verified `provright-corpus` binary with the profile's profiles,
-absolute profile/plugin/Dafny paths, placeholders `{lock}`, `{approved}` and `{dafny_dir}`, and
-any forwarded `-parallel` or `-json` flag, then removes the temporary corpus tree and returns
-the child exit code.
-
-The wrapper uses `EXAIX_GO_FORMALGATE_CACHE` when set; otherwise it uses
-`os.UserCacheDir()/exaix-go/formalgate`. Managed entries are keyed by archive digest prefix
-under `<base>/<version>/<archive-sha256[:16]>/`:
-
-- CLI entry: retained `archive.tar.gz`, verified `bin/provright` and `bin/provright-corpus`
-  (mode `0755`).
-- Plugin entry: retained `archive.tar.gz`, verified `plugin/FormalGateFacts.dll`.
-- Corpus entry: only retained `corpus.tar.gz`; no extracted corpus tree is persisted.
-
-The wrapper rejects a symlinked cache base, a symlinked managed path, or a cache base whose
-canonical path differs from its clean path. Installs use a unique sibling staging directory,
-verify the archive and every extracted binary/DLL digest, then rename completed entries into
-place and remove failed staging. Reuse re-hashes retained archives, binaries and the DLL.
-Extraction rejects absolute paths, empty or `..` segments, duplicate entries, symlinks, hard
-links, devices, FIFOs and other non-regular entries. All wrapper errors fail closed with a
-non-zero exit code.
-
-### Lock, profile and cache contracts
-
-[tools/formalgate/lock.json](../tools/formalgate/lock.json) pins `version`, `tag`,
-`dafny_version`, `source_date_epoch`, `base_url`, host assets (`archive`, `sha256`, `binaries`
-with `provright` and `provright-corpus` digests), `plugin` (`archive`, `sha256`, `dll`,
-`dll_sha256`)
-and `corpus` (`archive`, `sha256`). Supported hosts are exactly `linux/amd64`, `linux/arm64`,
-`darwin/amd64` and `darwin/arm64`; a missing host asset fails closed. `checksums.json` is the
-release manifest that supplies those fields before `base_url` is added.
-
-[tools/formalgate/profile.json](../tools/formalgate/profile.json) selects the reference gate
-policy: `schema_version: 1`, `profiles`, `warn_contradictory: true`, `resource_limit`, target
-backend, module suffixes, and the witness/contracted-impl requirements. The wrapper and both
-strict decoders reject duplicate JSON keys, unknown fields, trailing data, missing required
-fields, invalid enums or hosts, blank or duplicate suffixes, and a profile/lock Dafny version
-mismatch. The reference gate runs the four profiles (`core-soundness`,
-`lock-canonicalization`, `subset-pure`, `codegen-go`) and the prebuilt plugin under Dafny
-4.11.0; the wrapper forwards the profile and verified plugin to that gate.
-
-The reference gate `provright` reads `case.json` manifests, canonical token lock fixtures and
-`approved.json` lists in the portable corpus. The model copy `<component>.dfy` holds the model
-module `<C>Model`; the abstract module `<C>Contracts` includes only the model and imports only
-`<C>Model`; optional `<C>Impl` refines the abstract module. The gate runs `dafny resolve` with
-`FormalGateFacts.dll`, then checks the allowed subset, folder, include, import, token, abstract
-body, witness, canonical lock, verifier report, audit findings, approvals and refining
-translation rules. The plugin attaches canonical resolved parameter types and binder
-characteristics after resolution, and the canonical lock is the SHA-256 of each file's
-length-prefixed token stream. `provright-corpus` runs selected manifest cases with exact
-argv templates, profile subset filtering, `--skip-live`, parallel isolation and the
-documented JSON summary; it never invokes a shell.
-
-The reference gate records Dafny-version-specific snapshots outside the portable corpus and
-runs live conformance against pinned Dafny 4.11.0. The wrapper keeps `checksums.json`,
-`source_date_epoch: 1704067200`, and the release receipt fields consistent when the lock is
-updated. The verified release receipt records `version`, `tag`, `tag_commit`, `release_url`,
-`dafny_version`, `source_date_epoch`, `checksums_asset`, `checksums_sha256`,
-`sha256sums_asset`, `sha256sums_sha256`, `assets`, `plugin` and `corpus` copied from the
-verified release.
-
+Retired on 2026-12-23 (the Dafny `internal/verified/` tree, `tools/formalgate`, and the verify workflow were removed). The seven Layer 0 rule sets (`reachability`, `decision`, `lifecycle`, `policy`, `dispatch`, `tooloffer`, `confinement`) are implemented directly in pure Go under `internal/core/l0/` with table and fuzz tests (`internal/core/l0/invariants_fuzz_test.go`).
 
 ## Gate tiers
 
@@ -1132,7 +972,7 @@ verified release.
 | --- | --- | --- | --- |
 | Focused | RED, GREEN and fixes | `go test -run '<Test>' ./<package>` | — |
 | Witness | automatic in `make check-step`, `make check` and `make ci` when witness files exist; explicit anytime | `make witness` | `layercheck -tags planwitness`, tagged `go build`, host and four-target foreign compile-only test binaries in a temp directory, host `vet`, and host `lint` |
-| Step (internal) | once per `internal/`-only (or `internal/` + docs) plan step or repair round, before its commit | `make check-step` | index, parallel static gates (format, agent docs, layers, inventory classify, conformance, parsers, vet, magicvalues, plus `inventory-close` when `leaf`/`schemas`/`l0`/`l1`/`configstore` change), scoped `golangci-lint` and tests on every changed `internal/` package plus its transitive `internal/` importers, doc-reading tests for any changed docs, and `go build ./...`; falls back to `make check` for `cmd/`, `tools/`, `editionstub/`, `internal/verified/`, or module changes |
+| Step (internal) | once per `internal/`-only (or `internal/` + docs) plan step or repair round, before its commit | `make check-step` | index, parallel static gates (format, agent docs, layers, vet), scoped `golangci-lint` and tests on every changed `internal/` package plus its transitive `internal/` importers, doc-reading tests for any changed docs, and `go build ./...`; falls back to `make check` for `cmd/`, `tools/`, or module changes |
 | Step (full) | `cmd/` steps, cutover steps, or whenever a step changes files outside `internal/` | `make check` | full host test suite including `cmd/exaix` built-binary tests, `linux/amd64` release build, and the edition stub |
 | Close | once, to close a phase or before a merge | `GOFLAGS=-count=1 make check RACE=1` | the race detector; `-count=1` makes every test run fresh instead of reusing a cached pass |
 | CI | every pull request | `make ci` | the vulnerability scan and every release target (`make build-all`) |
@@ -1155,7 +995,7 @@ it runs each target in order, prints its duration and stops at the first failure
 The pre-commit hook calls `go run ./tools/gaterun precommit` through `make check-cached` when neither
 stamp matches. `make check` writes the full check stamp; `make check-step` writes the step stamp,
 which `make check-cached` accepts when `gaterun step-eligible` confirms every staged path is
-under `internal/` (outside `internal/verified/` and verified adapters) plus optional docs. When
+under `internal/` plus optional docs. When
 neither stamp matches, `precommit` reads the staged paths with `git diff --cached --name-only --no-renames`:
 when every staged path is a document, it runs `check-index`, `agentsdoc`, `docs-check`, and the tests
 that read a staged document; when every staged path is under `internal/` (outside verified paths) plus
@@ -1218,8 +1058,6 @@ make hooks        # install the pre-commit and commit-msg hooks through the Git 
 make pkgdoc       # check the purpose and boundary of every package comment
 make witness      # check root-module *_planwitness_test.go files under -tags planwitness
 make scenarios    # run the standalone scenario pack end to end
-make formalgate DAFNY=<path> # run the formal-layer gate fixtures with real Dafny
-make verify DAFNY=<path> # check every internal/verified component with pinned Dafny and goimports
 ```
 
 ### Witness gate
@@ -1308,16 +1146,3 @@ A new target that compiles an internal package belongs after `layercheck`.
 3. Compute the archive and extracted-binary SHA-256 for each host.
 4. Update [tools/lint/lock.json](../tools/lint/lock.json) and run `make lint-version` on each supported host.
 5. Run `make check`.
-
-### provright pin
-
-1. Confirm the `provright` release CI is green and download all published assets from the
-   release URL.
-2. Verify `(cd <download-dir> && sha256sum -c SHA256SUMS)` and
-   `go run ./cmd/releasebundle -verify <download-dir>` in a `provright` checkout.
-3. Copy the release `checksums.json` fields into [tools/formalgate/lock.json](../tools/formalgate/lock.json)
-   and add the release `base_url`; keep `source_date_epoch` at `1704067200` for `v0.3.0`.
-4. Record the verified release receipt with the tag commit, release URL,
-   checksums/SHA256SUMS digests and copied asset, plugin and corpus fields.
-5. Run `make formalgate-version`, `make formalgate DAFNY=<path>`,
-   `make verify DAFNY=<path>`, and `make check` on every supported host.

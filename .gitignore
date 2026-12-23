@@ -18,7 +18,5 @@ node_modules/
 /conformance
 /parsers
 
-# Built formal-gate plugin
+# Build artifacts
 /.build/
-/tools/formalgate/plugin/obj/
-/tools/formalgate/plugin/bin/

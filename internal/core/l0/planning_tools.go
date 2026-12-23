@@ -5,12 +5,8 @@ import (
 	"math"
 	"slices"
 
-	_dafny "github.com/dafny-lang/DafnyRuntimeGo/v4/dafny"
-
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
-	"github.com/dostark/exaix-go/internal/verified/tooloffer/ToolOfferImpl"
-	"github.com/dostark/exaix-go/internal/verified/tooloffer/ToolOfferModel"
 )
 
 const (
@@ -481,43 +477,13 @@ func toStringSet(items []string) map[string]struct{} {
 	return set
 }
 
-func dafnyStringSet[T ~string](field string, values []T) (_dafny.Set, error) {
-	converted := make([]any, 0, len(values))
+func allUTF8[T ~string](field string, values []T) bool {
 	for _, value := range values {
-		text, err := dafnyText(field, string(value))
-		if err != nil {
-			return _dafny.SetOf(), err
+		if err := checkUTF8(field, string(value)); err != nil {
+			return false
 		}
-		converted = append(converted, text)
 	}
-	return _dafny.SetOf(converted...), nil
-}
-
-func dafnySetMembers(set _dafny.Set) ([]string, bool) {
-	members := make([]string, 0, int(set.Cardinality().Uint32()))
-	for iter := _dafny.Iterate(set.Elements()); ; {
-		value, ok := iter()
-		if !ok {
-			break
-		}
-		text, ok := value.(_dafny.Sequence)
-		if !ok {
-			return nil, false
-		}
-		members = append(members, text.VerbatimString(false))
-	}
-	return members, true
-}
-
-func dafnyOptStringSet[T ~string](field string, values []T) (ToolOfferModel.OptStringSet, error) {
-	if values == nil {
-		return ToolOfferModel.Companion_OptStringSet_.Create_NoSet_(), nil
-	}
-	set, err := dafnyStringSet(field, values)
-	if err != nil {
-		return ToolOfferModel.OptStringSet{}, err
-	}
-	return ToolOfferModel.Companion_OptStringSet_.Create_SomeSet_(set), nil
+	return true
 }
 
 func validPortalOperation(op leaf.PortalOperation) bool {
@@ -544,41 +510,19 @@ func orderedSkillToolUnion(matchedSkillTools [][]string) []string {
 	return union
 }
 
-func dedupInOrder(items []string) []string {
-	seen := make(map[string]struct{}, len(items))
-	unique := make([]string, 0, len(items))
-	for _, item := range items {
-		if _, ok := seen[item]; ok {
-			continue
-		}
-		seen[item] = struct{}{}
-		unique = append(unique, item)
-	}
-	return unique
-}
-
 // ResolveEffectiveSkillTools unions declared tools across matched skills and narrows them to permitted.
 func ResolveEffectiveSkillTools(matchedSkillTools [][]string, permitted []string, permittedDeclared bool) []string {
 	union := orderedSkillToolUnion(matchedSkillTools)
-	unionSet, err := dafnyStringSet("skill tool", union)
-	if err != nil {
+	if !allUTF8("skill tool", union) {
 		return nil
 	}
-	accessSet := unionSet
-	if permittedDeclared {
-		accessSet, err = dafnyStringSet("permitted tool", permitted)
-		if err != nil {
-			return nil
-		}
+	if !permittedDeclared {
+		return union
 	}
-	result := ToolOfferImpl.Companion_Default___.ResolveOffer(
-		unionSet, accessSet, _dafny.SetOf(), unionSet,
-	)
-	offered, ok := dafnySetMembers(result.Dtor_offered())
-	if !ok {
+	if !allUTF8("permitted tool", permitted) {
 		return nil
 	}
-	allowed := toStringSet(offered)
+	allowed := toStringSet(permitted)
 	filtered := make([]string, 0, len(union))
 	for _, tool := range union {
 		if _, ok := allowed[tool]; ok {
@@ -611,51 +555,43 @@ func hasAnySkillTools(matchedSkillTools [][]string) bool {
 	return slices.ContainsFunc(matchedSkillTools, func(list []string) bool { return len(list) > 0 })
 }
 
+func resolveSkillToolSet(matchedSkillTools [][]string) (map[string]struct{}, bool) {
+	if !hasAnySkillTools(matchedSkillTools) {
+		return nil, true
+	}
+	skillUnion := orderedSkillToolUnion(matchedSkillTools)
+	if !allUTF8("skill tool", skillUnion) {
+		return nil, false
+	}
+	return toStringSet(skillUnion), true
+}
+
 // ResolvePlanningToolOffer narrows the planning catalog by role access, skill tools, and ported tools.
 func ResolvePlanningToolOffer(access []string, matchedSkillTools [][]string, ported []string) PlanningToolOffer {
 	catalog := PlanningToolCatalog()
-	catalogNames := make([]string, 0, len(catalog))
-	for _, tool := range catalog {
-		catalogNames = append(catalogNames, tool.Name)
-	}
 	granted := filterCatalogAccess(catalog, access)
-	catalogSet, err := dafnyStringSet("catalog tool", catalogNames)
-	if err != nil {
+	if !allUTF8("catalog access", granted) || !allUTF8("ported tool", ported) {
 		return PlanningToolOffer{}
 	}
-	accessSet, err := dafnyStringSet("catalog access", granted)
-	if err != nil {
-		return PlanningToolOffer{}
-	}
-	skillSet := _dafny.SetOf()
-	if hasAnySkillTools(matchedSkillTools) {
-		skillSet, err = dafnyStringSet("skill tool", orderedSkillToolUnion(matchedSkillTools))
-		if err != nil {
-			return PlanningToolOffer{}
-		}
-	}
-	portedSet, err := dafnyStringSet("ported tool", dedupInOrder(ported))
-	if err != nil {
-		return PlanningToolOffer{}
-	}
-	result := ToolOfferImpl.Companion_Default___.ResolveOffer(catalogSet, accessSet, skillSet, portedSet)
-	offered, ok := dafnySetMembers(result.Dtor_offered())
+	skillSet, ok := resolveSkillToolSet(matchedSkillTools)
 	if !ok {
 		return PlanningToolOffer{}
 	}
-	unported, ok := dafnySetMembers(result.Dtor_unported())
-	if !ok {
-		return PlanningToolOffer{}
-	}
-	offeredSet := toStringSet(offered)
-	unportedSet := toStringSet(unported)
+	accessSet := toStringSet(granted)
+	portedSet := toStringSet(ported)
 	var offer PlanningToolOffer
 	for _, tool := range catalog {
-		if _, ok := offeredSet[tool.Name]; ok {
-			offer.Offered = append(offer.Offered, tool)
+		if _, allowed := accessSet[tool.Name]; !allowed {
 			continue
 		}
-		if _, ok := unportedSet[tool.Name]; ok {
+		if len(skillSet) > 0 {
+			if _, matched := skillSet[tool.Name]; !matched {
+				continue
+			}
+		}
+		if _, ready := portedSet[tool.Name]; ready {
+			offer.Offered = append(offer.Offered, tool)
+		} else {
 			offer.Unported = append(offer.Unported, tool.Name)
 		}
 	}
@@ -681,20 +617,18 @@ func matchingPortals(
 	return matched, true
 }
 
-func dafnyPortal(portal schemas.PortalPermissions) (ToolOfferModel.Portal, error) {
-	alias, err := dafnyText("portal alias", portal.Alias)
-	if err != nil {
-		return ToolOfferModel.Portal{}, err
+func portalRoleAllowed(portal schemas.PortalPermissions, agentRole string) bool {
+	if portal.AgentsAllowed == nil {
+		return true
 	}
-	agents, err := dafnyOptStringSet("portal agents", portal.AgentsAllowed)
-	if err != nil {
-		return ToolOfferModel.Portal{}, err
+	return slices.Contains(portal.AgentsAllowed, "*") || slices.Contains(portal.AgentsAllowed, agentRole)
+}
+
+func portalOperationPermitted(portal schemas.PortalPermissions, op leaf.PortalOperation) bool {
+	if portal.Operations == nil {
+		return validPortalOperation(op)
 	}
-	operations, err := dafnyOptStringSet("portal operations", portal.Operations)
-	if err != nil {
-		return ToolOfferModel.Portal{}, err
-	}
-	return ToolOfferModel.Companion_Portal_.Create_Portal_(alias, agents, operations), nil
+	return slices.Contains(portal.Operations, op)
 }
 
 // CheckPortalOperationAllowed reports whether agentRole may perform op on alias.
@@ -703,34 +637,20 @@ func CheckPortalOperationAllowed(
 	alias, agentRole string,
 	op leaf.PortalOperation,
 ) bool {
-	if !validPortalOperation(op) {
+	if !validPortalOperation(op) ||
+		checkUTF8("portal alias", alias) != nil ||
+		checkUTF8("agent role", agentRole) != nil {
 		return false
 	}
 	matched, ok := matchingPortals(portals, alias)
 	if !ok || len(matched) == 0 {
 		return false
 	}
-	encoded := make([]any, 0, len(matched))
 	for _, portal := range matched {
-		value, err := dafnyPortal(portal)
-		if err != nil {
+		if !allUTF8("portal agents", portal.AgentsAllowed) || !allUTF8("portal operations", portal.Operations) {
 			return false
 		}
-		encoded = append(encoded, value)
 	}
-	aliasSeq, err := dafnyText("portal alias", alias)
-	if err != nil {
-		return false
-	}
-	roleSeq, err := dafnyText("agent role", agentRole)
-	if err != nil {
-		return false
-	}
-	opSeq, err := dafnyText("portal operation", string(op))
-	if err != nil {
-		return false
-	}
-	return ToolOfferImpl.Companion_Default___.CheckPortalOperation(
-		_dafny.SeqOf(encoded...), aliasSeq, roleSeq, opSeq,
-	)
+	last := matched[len(matched)-1]
+	return portalRoleAllowed(last, agentRole) && portalOperationPermitted(last, op)
 }

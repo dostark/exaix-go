@@ -6,11 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	_dafny "github.com/dafny-lang/DafnyRuntimeGo/v4/dafny"
-
 	"github.com/dostark/exaix-go/internal/leaf"
-	"github.com/dostark/exaix-go/internal/verified/confinement/ConfinementImpl"
-	"github.com/dostark/exaix-go/internal/verified/confinement/ConfinementModel"
 )
 
 const (
@@ -71,114 +67,59 @@ func isConfinedParam(key string) bool {
 }
 
 func confinePortalPath(value, portalAlias string) (string, bool) {
-	expectedAlias, err := dafnyText("confinement portal alias", portalAlias)
-	if err != nil {
+	if !utf8.ValidString(portalAlias) || !utf8.ValidString(value) {
 		return "", false
 	}
-	absolute := strings.HasPrefix(value, "/")
-	if !absolute && strings.HasPrefix(value, "@") {
+	if strings.HasPrefix(value, "/") {
+		return "", false
+	}
+	relative := value
+	if strings.HasPrefix(value, "@") {
 		alias, rest, hasSlash := strings.Cut(value[1:], "/")
-		aliasSeq, err := dafnyText("confinement path alias", alias)
-		if err != nil {
+		if alias != portalAlias {
 			return "", false
 		}
 		if !hasSlash {
 			rest = ""
 		}
-		return confineVerifiedPath(
-			absolute,
-			ConfinementModel.Companion_OptAlias_.Create_SomeAlias_(aliasSeq),
-			expectedAlias,
-			rest,
-		)
+		relative = rest
 	}
-	if absolute {
-		return confineVerifiedPath(
-			true, ConfinementModel.Companion_OptAlias_.Create_NoAlias_(), expectedAlias, value,
-		)
-	}
-	return normalizeConfinementPath(value, expectedAlias)
+	return normalizeConfinementRelative(relative)
 }
 
-func normalizeConfinementPath(value string, expectedAlias _dafny.Sequence) (string, bool) {
-	return confineVerifiedPath(
-		false,
-		ConfinementModel.Companion_OptAlias_.Create_NoAlias_(),
-		expectedAlias,
-		value,
-	)
-}
-
-func confineVerifiedPath(
-	absolute bool,
-	pathAlias ConfinementModel.OptAlias,
-	expectedAlias _dafny.Sequence,
-	relative string,
-) (string, bool) {
-	segments, ok := dafnyConfinementSegments(relative)
-	if !ok {
-		return "", false
-	}
-	input := ConfinementModel.Companion_Input_.Create_Input_(absolute, pathAlias, segments)
-	result := ConfinementImpl.Companion_Default___.ConfinePath(input, expectedAlias)
-	if result.Is_Denied() {
-		return "", false
-	}
-	if !result.Is_Relative() {
-		return "", false
-	}
-	return decodeConfinementPath(result.Dtor_path())
-}
-
-func dafnyConfinementSegments(value string) (_dafny.Sequence, bool) {
+func normalizeConfinementRelative(value string) (string, bool) {
 	cleaned := strings.ReplaceAll(value, "\x00", "")
 	cleaned = strings.ReplaceAll(cleaned, "\\", "/")
 	for strings.Contains(cleaned, "//") {
 		cleaned = strings.ReplaceAll(cleaned, "//", "/")
 	}
 	parts := strings.Split(cleaned, "/")
-	segments := make([]any, 0, len(parts))
+	kept := make([]string, 0, len(parts))
 	for _, part := range parts {
-		segment, ok := dafnyConfinementSegment(part)
-		if !ok {
-			return nil, false
-		}
-		segments = append(segments, segment)
-	}
-	return _dafny.SeqOf(segments...), true
-}
-
-func dafnyConfinementSegment(segment string) (ConfinementModel.Segment, bool) {
-	switch {
-	case segment == "":
-		return ConfinementModel.Companion_Segment_.Create_Empty_(), true
-	case segment == ".":
-		return ConfinementModel.Companion_Segment_.Create_Dot_(), true
-	case strings.Contains(segment, ".."):
-		return ConfinementModel.Companion_Segment_.Create_DotDot_(), true
-	default:
-		text, err := dafnyText("confinement segment", segment)
-		if err != nil {
-			return ConfinementModel.Segment{}, false
-		}
-		return ConfinementModel.Companion_Segment_.Create_Name_(text), true
-	}
-}
-
-func decodeConfinementPath(path _dafny.Sequence) (string, bool) {
-	parts := make([]string, 0, int(path.Cardinality()))
-	for iter := _dafny.Iterate(path.Elements()); ; {
-		value, ok := iter()
-		if !ok {
-			break
-		}
-		text, ok := value.(_dafny.Sequence)
-		if !ok {
+		if strings.Contains(part, "..") {
 			return "", false
 		}
-		parts = append(parts, text.VerbatimString(false))
+		if part == "." {
+			continue
+		}
+		kept = append(kept, part)
 	}
-	return strings.Join(parts, "/"), true
+	if len(kept) > 0 && kept[0] == "" {
+		if len(kept) == 1 {
+			return "", true
+		}
+		return "", false
+	}
+	acc := make([]string, 0, len(kept))
+	for _, seg := range kept {
+		if seg != "" {
+			acc = append(acc, seg)
+		}
+	}
+	if len(kept) > 0 && kept[len(kept)-1] == "" && len(acc) > 0 {
+		acc = append(acc, "")
+	}
+	return strings.Join(acc, "/"), true
 }
 
 func escapesSearchRoot(tool string, params ToolParams) bool {

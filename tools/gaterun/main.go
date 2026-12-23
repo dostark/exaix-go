@@ -15,44 +15,24 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"slices"
 	"strings"
 	"time"
 )
 
 const (
-	exitFailure            = 1
-	exitUsage              = 2
-	durationPrecision      = 100 * time.Millisecond
-	markdownSuffix         = ".md"
-	goWorkOffEnv           = "GOWORK=off"
-	cgoEnabledEnv          = "CGO_ENABLED=1"
-	cgoDisabledEnv         = "CGO_ENABLED=0"
-	makeCheckTarget        = "check"
-	makeVerifyTarget       = "verify"
-	makeNoPrintDirFlag     = "--no-print-directory"
-	verifyComponentsArg    = "VERIFY_COMPONENTS="
-	verifiedDirPrefix      = "internal/verified/"
-	lockFileSuffix         = ".lock.json"
-	approvedFileSuffix     = ".approved.json"
-	adapterReachability    = "internal/core/l0/reachability.go"
-	adapterDecision        = "internal/core/l0/decision.go"
-	adapterRunState        = "internal/core/l0/run_state.go"
-	adapterPolicy          = "internal/core/l0/policy.go"
-	adapterDispatch        = "internal/core/l0/dispatch.go"
-	adapterPlanningTools   = "internal/core/l0/planning_tools.go"
-	adapterToolConfinement = "internal/core/l0/tool_confinement.go"
-	componentReachability  = "reachability"
-	componentDecision      = "decision"
-	componentLifecycle     = "lifecycle"
-	componentPolicy        = "policy"
-	componentDispatch      = "dispatch"
-	componentTooloffer     = "tooloffer"
-	componentConfinement   = "confinement"
+	exitFailure        = 1
+	exitUsage          = 2
+	durationPrecision  = 100 * time.Millisecond
+	markdownSuffix     = ".md"
+	goWorkOffEnv       = "GOWORK=off"
+	cgoEnabledEnv      = "CGO_ENABLED=1"
+	cgoDisabledEnv     = "CGO_ENABLED=0"
+	makeCheckTarget    = "check"
+	makeNoPrintDirFlag = "--no-print-directory"
 )
 
 var errUsage = errors.New("usage: gaterun run [-make <make>] <target>... | " +
-	"gaterun precommit [-make <make>] [-go <go>] [<static-target>...] | gaterun verify-staged [-make <make>] | " +
+	"gaterun precommit [-make <make>] [-go <go>] [<static-target>...] | " +
 	"gaterun step [-make <make>] [-go <go>] [-base <ref>] <static-target>... | gaterun step-eligible")
 
 // step is one gate: the name the report prints and the function that runs it.
@@ -90,11 +70,6 @@ func dispatch(args []string) error {
 		return runSteps(makeSteps(*makeCommand, flags.Args()), time.Now, os.Stdout)
 	case "precommit":
 		return precommit(*makeCommand, *goCommand, flags.Args())
-	case "verify-staged":
-		if flags.NArg() != 0 {
-			return errUsage
-		}
-		return verifyStaged(*makeCommand)
 	case "step":
 		if flags.NArg() == 0 {
 			return errUsage
@@ -108,98 +83,6 @@ func dispatch(args []string) error {
 	default:
 		return errUsage
 	}
-}
-
-func adapterComponent(path string) (string, bool) {
-	switch path {
-	case adapterReachability:
-		return componentReachability, true
-	case adapterDecision:
-		return componentDecision, true
-	case adapterRunState:
-		return componentLifecycle, true
-	case adapterPolicy:
-		return componentPolicy, true
-	case adapterDispatch:
-		return componentDispatch, true
-	case adapterPlanningTools:
-		return componentTooloffer, true
-	case adapterToolConfinement:
-		return componentConfinement, true
-	default:
-		return "", false
-	}
-}
-
-func isVerifiedPath(path string) bool {
-	if strings.HasPrefix(path, verifiedDirPrefix) {
-		return true
-	}
-	_, ok := adapterComponent(path)
-	return ok
-}
-
-func verifiedComponentForPath(path string) (string, bool) {
-	if comp, ok := adapterComponent(path); ok {
-		return comp, true
-	}
-	rest, ok := strings.CutPrefix(path, verifiedDirPrefix)
-	if !ok || rest == "" {
-		return "", false
-	}
-	if comp, _, hasSlash := strings.Cut(rest, "/"); hasSlash {
-		if comp != "" && !strings.HasPrefix(comp, ".") {
-			return comp, true
-		}
-		return "", false
-	}
-	for _, suffix := range []string{lockFileSuffix, approvedFileSuffix} {
-		if comp, found := strings.CutSuffix(rest, suffix); found && comp != "" && !strings.HasPrefix(comp, ".") {
-			return comp, true
-		}
-	}
-	return "", false
-}
-
-// verifiedComponentsForPaths returns the sorted verified component names touched by paths, or
-// full=true when a staged path under internal/verified/ cannot be mapped cleanly to a component.
-func verifiedComponentsForPaths(paths []string) ([]string, bool) {
-	seen := make(map[string]struct{})
-	for _, path := range paths {
-		if !isVerifiedPath(path) {
-			continue
-		}
-		comp, ok := verifiedComponentForPath(path)
-		if !ok {
-			return nil, true
-		}
-		seen[comp] = struct{}{}
-	}
-	if len(seen) == 0 {
-		return nil, false
-	}
-	components := make([]string, 0, len(seen))
-	for comp := range seen {
-		components = append(components, comp)
-	}
-	slices.Sort(components)
-	return components, false
-}
-
-func verifyStaged(makeCommand string) error {
-	paths, err := stagedPaths()
-	if err != nil {
-		return err
-	}
-	components, full := verifiedComponentsForPaths(paths)
-	if !full && len(components) == 0 {
-		return nil
-	}
-	if full {
-		return run(nil, makeCommand, makeNoPrintDirFlag, makeVerifyTarget)
-	}
-	return run(nil, makeCommand, makeNoPrintDirFlag, makeVerifyTarget,
-		verifyComponentsArg+strings.Join(components, " "))
 }
 
 // docGates are the make targets that check documents without running the Go suite.
@@ -246,10 +129,7 @@ func runDocOnlyGate(makeCommand, goCommand string, paths []string) error {
 	fmt.Printf("gaterun: only documents are staged; running the document gates and the tests of %d packages\n",
 		len(selected))
 	steps := append(makeSteps(makeCommand, docGates()), docTestSteps(goCommand, selected)...)
-	if err := runSteps(steps, time.Now, os.Stdout); err != nil {
-		return err
-	}
-	return verifyStaged(makeCommand)
+	return runSteps(steps, time.Now, os.Stdout)
 }
 
 // docsOnly reports whether every staged path is a document that no build or test consumes as

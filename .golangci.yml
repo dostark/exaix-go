@@ -123,59 +123,10 @@ linters:
           list-mode: strict
           files:
             - "**/internal/core/l0/**"
-            - "!**/internal/core/l0/reachability.go"
-            - "!**/internal/core/l0/decision.go"
-            - "!**/internal/core/l0/run_state.go"
-            - "!**/internal/core/l0/policy.go"
-            - "!**/internal/core/l0/dispatch.go"
-            - "!**/internal/core/l0/planning_tools.go"
-            - "!**/internal/core/l0/tool_confinement.go"
-            - "!**/internal/core/l0/verified_generated_test.go"
           allow:
             - $gostd
             - github.com/dostark/exaix-go
             - golang.org/x/text/unicode/norm
-          deny:
-            - pkg: os$
-              desc: "Layer 0 must not import I/O packages."
-            - pkg: os/
-              desc: "Layer 0 must not import I/O packages."
-            - pkg: net$
-              desc: "Layer 0 must not import I/O packages."
-            - pkg: net/
-              desc: "Layer 0 must not import I/O packages."
-            - pkg: syscall
-              desc: "Layer 0 must not import I/O packages."
-            - pkg: io/ioutil
-              desc: "Layer 0 must not import I/O packages."
-            - pkg: github.com/dostark/exaix-go/internal/core/l1
-              desc: "Layer 0 must not import Layer 1."
-            - pkg: github.com/dostark/exaix-go/internal/platform
-              desc: "Layer 0 must not import the platform."
-        verified:
-          list-mode: strict
-          files:
-            - "**/internal/verified/**"
-          allow:
-            - $gostd
-            - github.com/dafny-lang/DafnyRuntimeGo/v4
-            - github.com/dostark/exaix-go/internal/verified
-        verified-adapter:
-          list-mode: strict
-          files:
-            - "**/internal/core/l0/reachability.go"
-            - "**/internal/core/l0/decision.go"
-            - "**/internal/core/l0/run_state.go"
-            - "**/internal/core/l0/policy.go"
-            - "**/internal/core/l0/dispatch.go"
-            - "**/internal/core/l0/planning_tools.go"
-            - "**/internal/core/l0/tool_confinement.go"
-            - "**/internal/core/l0/verified_generated_test.go"
-          allow:
-            - $gostd
-            - github.com/dostark/exaix-go
-            - golang.org/x/text/unicode/norm
-            - github.com/dafny-lang/DafnyRuntimeGo/v4
           deny:
             - pkg: os$
               desc: "Layer 0 must not import I/O packages."
@@ -329,7 +280,6 @@ linters:
           files:
             - $all
             - "!**/internal/core/l0/**"
-            - "!**/internal/verified/**"
             - "!**/internal/platform/credential/*_linux.go"
             - "!**/internal/platform/credential/*_linux_test.go"
             - "!**/internal/platform/credential/*_live_test.go"
@@ -524,36 +474,6 @@ linters:
         linters:
           - forbidigo
         text: Layer 1 takes the clock
-      - path: ^internal/verified/
-        linters:
-          - godoclint
-          - revive
-          - gocritic
-          - modernize
-          - lll
-          - gochecknoglobals
-          - godot
-          - goconst
-          - mnd
-          - gocognit
-          - gocyclo
-          - nestif
-          - funlen
-          - dupl
-          - forcetypeassert
-          - unconvert
-      - path: ^internal/verified/
-        linters:
-          - errcheck
-        source: '\.\('
-      - path: ^internal/verified/
-        linters:
-          - staticcheck
-        text: "^(ST|QF|S1021)"
-      - path: ^internal/verified/
-        linters:
-          - unused
-        text: "dummy"
 
 formatters:
   enable:
@@ -568,6 +488,3 @@ formatters:
     goimports:
       local-prefixes:
         - github.com/dostark/exaix-go
-  exclusions:
-    paths:
-      - ^internal/verified/

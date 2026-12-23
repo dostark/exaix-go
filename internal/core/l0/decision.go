@@ -6,12 +6,8 @@ import (
 	"slices"
 	"time"
 
-	_dafny "github.com/dafny-lang/DafnyRuntimeGo/v4/dafny"
-
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
-	"github.com/dostark/exaix-go/internal/verified/decision/DecisionImpl"
-	"github.com/dostark/exaix-go/internal/verified/decision/DecisionModel"
 )
 
 // Errors of the decision and approval grant folds.
@@ -51,180 +47,155 @@ func matchesVerifiedHuman(approver, person schemas.DecisionApprover) bool {
 	return person.TenantID.IsSet() && err == nil
 }
 
-func dafnyGate(gate leaf.DecisionGate) (DecisionModel.Gate, bool) {
+func validDecisionGate(gate leaf.DecisionGate) bool {
 	switch gate {
-	case leaf.DecisionGatePlan:
-		return DecisionModel.Companion_Gate_.Create_GatePlan_(), true
-	case leaf.DecisionGateAction:
-		return DecisionModel.Companion_Gate_.Create_GateAction_(), true
-	case leaf.DecisionGateIntegration:
-		return DecisionModel.Companion_Gate_.Create_GateIntegration_(), true
+	case leaf.DecisionGatePlan, leaf.DecisionGateAction, leaf.DecisionGateIntegration:
+		return true
 	}
-	return DecisionModel.Gate{}, false
+	return false
 }
 
-func dafnyDigestSet(field string, digests []leaf.Digest) (_dafny.Set, error) {
-	converted := make([]any, 0, len(digests))
-	for _, digest := range digests {
-		text, err := dafnyText(field, string(digest))
-		if err != nil {
-			return _dafny.SetOf(), err
+func sameDigestSet(a, b []leaf.Digest) bool {
+	setA := make(map[leaf.Digest]struct{}, len(a))
+	for _, d := range a {
+		setA[d] = struct{}{}
+	}
+	setB := make(map[leaf.Digest]struct{}, len(b))
+	for _, d := range b {
+		setB[d] = struct{}{}
+	}
+	if len(setA) != len(setB) {
+		return false
+	}
+	for d := range setA {
+		if _, ok := setB[d]; !ok {
+			return false
 		}
-		converted = append(converted, text)
 	}
-	return _dafny.SetOf(converted...), nil
+	return true
 }
 
-func dafnyPlanScope(scope schemas.PlanScope) (DecisionModel.PlanScope, error) {
-	planDigest, err := dafnyText("plan digest", string(scope.PlanDigest))
-	if err != nil {
-		return DecisionModel.PlanScope{}, err
+func checkPlanScopeUTF8(scope schemas.PlanScope) error {
+	if err := checkUTF8("plan digest", string(scope.PlanDigest)); err != nil {
+		return err
 	}
-	criteria, err := dafnyDigestSet("criteria digest", scope.CriteriaDigests)
-	if err != nil {
-		return DecisionModel.PlanScope{}, err
+	for _, d := range scope.CriteriaDigests {
+		if err := checkUTF8("criteria digest", string(d)); err != nil {
+			return err
+		}
 	}
-	holdouts, err := dafnyDigestSet("holdout digest", scope.HoldoutDigests)
-	if err != nil {
-		return DecisionModel.PlanScope{}, err
+	for _, d := range scope.HoldoutDigests {
+		if err := checkUTF8("holdout digest", string(d)); err != nil {
+			return err
+		}
 	}
-	return DecisionModel.Companion_PlanScope_.Create_PlanScope_(
-		planDigest, criteria, holdouts, scope.ValidateHoldoutDigests() == nil,
-	), nil
+	return nil
 }
 
-func dafnyActionScope(scope schemas.ActionScope) (DecisionModel.ActionScope, error) {
-	action, err := dafnyText("action", string(scope.Action))
-	if err != nil {
-		return DecisionModel.ActionScope{}, err
+func checkActionScopeUTF8(scope schemas.ActionScope) error {
+	for _, pair := range [][2]string{
+		{"action", string(scope.Action)},
+		{"resource ID", string(scope.ResourceID)},
+		{"operation ID", string(scope.OperationID)},
+		{"arguments digest", string(scope.ArgumentsDigest)},
+	} {
+		if err := checkUTF8(pair[0], pair[1]); err != nil {
+			return err
+		}
 	}
-	resourceID, err := dafnyText("resource ID", string(scope.ResourceID))
-	if err != nil {
-		return DecisionModel.ActionScope{}, err
-	}
-	operationID, err := dafnyText("operation ID", string(scope.OperationID))
-	if err != nil {
-		return DecisionModel.ActionScope{}, err
-	}
-	argumentsDigest, err := dafnyText("arguments digest", string(scope.ArgumentsDigest))
-	if err != nil {
-		return DecisionModel.ActionScope{}, err
-	}
-	return DecisionModel.Companion_ActionScope_.Create_ActionScope_(
-		action, resourceID, operationID, argumentsDigest,
-	), nil
+	return nil
 }
 
-func dafnyIntegrationScope(scope schemas.IntegrationScope) (DecisionModel.IntegrationScope, error) {
-	repositoryID, err := dafnyText("repository ID", string(scope.RepositoryID))
-	if err != nil {
-		return DecisionModel.IntegrationScope{}, err
+func checkIntegrationScopeUTF8(scope schemas.IntegrationScope) error {
+	for _, pair := range [][2]string{
+		{"repository ID", string(scope.RepositoryID)},
+		{"target ref", scope.TargetRef},
+		{"base revision", scope.BaseRevision},
+		{"candidate tree", scope.CandidateTree},
+	} {
+		if err := checkUTF8(pair[0], pair[1]); err != nil {
+			return err
+		}
 	}
-	targetRef, err := dafnyText("target ref", scope.TargetRef)
-	if err != nil {
-		return DecisionModel.IntegrationScope{}, err
-	}
-	baseRevision, err := dafnyText("base revision", scope.BaseRevision)
-	if err != nil {
-		return DecisionModel.IntegrationScope{}, err
-	}
-	candidateTree, err := dafnyText("candidate tree", scope.CandidateTree)
-	if err != nil {
-		return DecisionModel.IntegrationScope{}, err
-	}
-	return DecisionModel.Companion_IntegrationScope_.Create_IntegrationScope_(
-		repositoryID, targetRef, baseRevision, candidateTree,
-	), nil
+	return nil
 }
 
-func dafnyDecisionScope(decision schemas.Decision) (DecisionModel.DecisionScope, error) {
+func checkDecisionScopeMatches(decision schemas.Decision, expected ExpectedDecisionScope) (bool, error) {
+	if err := checkDecisionScopeUTF8(decision); err != nil {
+		return false, err
+	}
+	return matchExpectedDecisionScope(decision, expected)
+}
+
+func checkDecisionScopeUTF8(decision schemas.Decision) error {
 	switch decision.Gate {
 	case leaf.DecisionGatePlan:
-		scope := schemas.PlanScope{}
-		present := decision.Scope.Plan.IsSet()
-		if present {
-			scope = decision.Scope.Plan.Value
+		if decision.Scope.Plan.IsSet() {
+			return checkPlanScopeUTF8(decision.Scope.Plan.Value)
 		}
-		encoded, err := dafnyPlanScope(scope)
-		if err != nil {
-			return DecisionModel.DecisionScope{}, err
-		}
-		return DecisionModel.Companion_DecisionScope_.Create_DecisionScope_(
-			present, encoded, DecisionModel.ActionScope{}, DecisionModel.IntegrationScope{},
-		), nil
 	case leaf.DecisionGateAction:
-		scope := schemas.ActionScope{}
-		present := decision.Scope.Action.IsSet()
-		if present {
-			scope = decision.Scope.Action.Value
+		if decision.Scope.Action.IsSet() {
+			return checkActionScopeUTF8(decision.Scope.Action.Value)
 		}
-		encoded, err := dafnyActionScope(scope)
-		if err != nil {
-			return DecisionModel.DecisionScope{}, err
-		}
-		return DecisionModel.Companion_DecisionScope_.Create_DecisionScope_(
-			present, DecisionModel.PlanScope{}, encoded, DecisionModel.IntegrationScope{},
-		), nil
 	case leaf.DecisionGateIntegration:
-		scope := schemas.IntegrationScope{}
-		present := decision.Scope.Integration.IsSet()
-		if present {
-			scope = decision.Scope.Integration.Value
+		if decision.Scope.Integration.IsSet() {
+			return checkIntegrationScopeUTF8(decision.Scope.Integration.Value)
 		}
-		encoded, err := dafnyIntegrationScope(scope)
-		if err != nil {
-			return DecisionModel.DecisionScope{}, err
-		}
-		return DecisionModel.Companion_DecisionScope_.Create_DecisionScope_(
-			present, DecisionModel.PlanScope{}, DecisionModel.ActionScope{}, encoded,
-		), nil
 	}
-	return DecisionModel.DecisionScope{}, ErrDecisionScopeMismatch
+	return nil
 }
 
-func dafnyExpectedScope(expected ExpectedDecisionScope) (DecisionModel.DecisionScope, error) {
+func matchExpectedDecisionScope(decision schemas.Decision, expected ExpectedDecisionScope) (bool, error) {
 	switch expected.Gate {
 	case leaf.DecisionGatePlan:
-		present := expected.Plan != nil
-		scope := schemas.PlanScope{}
-		if present {
-			scope = *expected.Plan
-		}
-		encoded, err := dafnyPlanScope(scope)
-		if err != nil {
-			return DecisionModel.DecisionScope{}, err
-		}
-		return DecisionModel.Companion_DecisionScope_.Create_DecisionScope_(
-			present, encoded, DecisionModel.ActionScope{}, DecisionModel.IntegrationScope{},
-		), nil
+		return matchPlanDecisionScope(decision, expected)
 	case leaf.DecisionGateAction:
-		present := expected.Action != nil
-		scope := schemas.ActionScope{}
-		if present {
-			scope = *expected.Action
-		}
-		encoded, err := dafnyActionScope(scope)
-		if err != nil {
-			return DecisionModel.DecisionScope{}, err
-		}
-		return DecisionModel.Companion_DecisionScope_.Create_DecisionScope_(
-			present, DecisionModel.PlanScope{}, encoded, DecisionModel.IntegrationScope{},
-		), nil
+		return matchActionDecisionScope(decision, expected)
 	case leaf.DecisionGateIntegration:
-		present := expected.Integration != nil
-		scope := schemas.IntegrationScope{}
-		if present {
-			scope = *expected.Integration
-		}
-		encoded, err := dafnyIntegrationScope(scope)
-		if err != nil {
-			return DecisionModel.DecisionScope{}, err
-		}
-		return DecisionModel.Companion_DecisionScope_.Create_DecisionScope_(
-			present, DecisionModel.PlanScope{}, DecisionModel.ActionScope{}, encoded,
-		), nil
+		return matchIntegrationDecisionScope(decision, expected)
+	default:
+		return false, nil
 	}
-	return DecisionModel.DecisionScope{}, ErrDecisionScopeMismatch
+}
+
+func matchPlanDecisionScope(decision schemas.Decision, expected ExpectedDecisionScope) (bool, error) {
+	if expected.Plan != nil {
+		if err := checkPlanScopeUTF8(*expected.Plan); err != nil {
+			return false, err
+		}
+	}
+	if decision.Gate != expected.Gate || !decision.Scope.Plan.IsSet() || expected.Plan == nil {
+		return false, nil
+	}
+	ds, es := decision.Scope.Plan.Value, *expected.Plan
+	return ds.PlanDigest == es.PlanDigest &&
+		sameDigestSet(ds.CriteriaDigests, es.CriteriaDigests) &&
+		sameDigestSet(ds.HoldoutDigests, es.HoldoutDigests) &&
+		ds.ValidateHoldoutDigests() == nil && es.ValidateHoldoutDigests() == nil, nil
+}
+
+func matchActionDecisionScope(decision schemas.Decision, expected ExpectedDecisionScope) (bool, error) {
+	if expected.Action != nil {
+		if err := checkActionScopeUTF8(*expected.Action); err != nil {
+			return false, err
+		}
+	}
+	if decision.Gate != expected.Gate || !decision.Scope.Action.IsSet() || expected.Action == nil {
+		return false, nil
+	}
+	return decision.Scope.Action.Value == *expected.Action, nil
+}
+
+func matchIntegrationDecisionScope(decision schemas.Decision, expected ExpectedDecisionScope) (bool, error) {
+	if expected.Integration != nil {
+		if err := checkIntegrationScopeUTF8(*expected.Integration); err != nil {
+			return false, err
+		}
+	}
+	if decision.Gate != expected.Gate || !decision.Scope.Integration.IsSet() || expected.Integration == nil {
+		return false, nil
+	}
+	return decision.Scope.Integration.Value == *expected.Integration, nil
 }
 
 func wasDecisionConsumed(id leaf.DecisionID, events []schemas.FactoryEvent) bool {
@@ -260,54 +231,33 @@ func consumeDecision(
 	if _, err := leaf.ParseDigest(string(contentDigest)); err != nil {
 		return schemas.FactoryEvent{}, invalidInput("content digest: %v", err)
 	}
-	decisionID, err := dafnyText("decision ID", string(decision.DecisionID))
-	if err != nil {
-		return schemas.FactoryEvent{}, err
+	for _, pair := range [][2]string{
+		{"decision ID", string(decision.DecisionID)},
+		{"decision run ID", string(decision.RunID)},
+		{"expected run ID", string(expected.RunID)},
+	} {
+		if err := checkUTF8(pair[0], pair[1]); err != nil {
+			return schemas.FactoryEvent{}, err
+		}
 	}
-	decisionRun, err := dafnyText("decision run ID", string(decision.RunID))
-	if err != nil {
-		return schemas.FactoryEvent{}, err
-	}
-	expectedRun, err := dafnyText("expected run ID", string(expected.RunID))
-	if err != nil {
-		return schemas.FactoryEvent{}, err
-	}
-	decisionGate, ok := dafnyGate(decision.Gate)
-	if !ok {
+	if !validDecisionGate(decision.Gate) || !validDecisionGate(expected.Gate) {
 		return schemas.FactoryEvent{}, ErrDecisionScopeMismatch
 	}
-	expectedGate, ok := dafnyGate(expected.Gate)
-	if !ok {
+	scopeOK, err := checkDecisionScopeMatches(decision, expected)
+	if err != nil {
+		return schemas.FactoryEvent{}, err
+	}
+	if expected.RunID == "" || decision.RunID != expected.RunID ||
+		decision.Gate != expected.Gate || !scopeOK {
 		return schemas.FactoryEvent{}, ErrDecisionScopeMismatch
 	}
-	decisionScope, err := dafnyDecisionScope(decision)
-	if err != nil {
-		return schemas.FactoryEvent{}, err
-	}
-	expectedScope, err := dafnyExpectedScope(expected)
-	if err != nil {
-		return schemas.FactoryEvent{}, err
-	}
-	result := DecisionImpl.Companion_Default___.Consume(
-		wasDecisionConsumed(decision.DecisionID, priorEvents),
-		decisionID,
-		decisionRun,
-		expectedRun,
-		decisionGate,
-		expectedGate,
-		decisionScope,
-		expectedScope,
-	)
-	if result.Is_ConsumeAllowed() {
-		return schemas.FactoryEvent{
-			Version: 1, Type: schemas.FactoryEventDecisionConsumed, RecordID: string(decision.DecisionID),
-			ContentDigest: contentDigest,
-		}, nil
-	}
-	if result.Is_AlreadyConsumed() {
+	if wasDecisionConsumed(decision.DecisionID, priorEvents) {
 		return schemas.FactoryEvent{}, ErrDecisionAlreadyConsumed
 	}
-	return schemas.FactoryEvent{}, ErrDecisionScopeMismatch
+	return schemas.FactoryEvent{
+		Version: 1, Type: schemas.FactoryEventDecisionConsumed, RecordID: string(decision.DecisionID),
+		ContentDigest: contentDigest,
+	}, nil
 }
 
 // ExpectedGrantScope is what the caller needs an approval grant to bind.
@@ -324,60 +274,16 @@ type ExpectedGrantScope struct {
 	BaseRevision     string
 }
 
-func dafnyGrantState(state leaf.ApprovalGrantState) (DecisionModel.GrantState, bool) {
-	switch state {
+func isLegalGrantMove(from, to leaf.ApprovalGrantState) bool {
+	switch from {
 	case leaf.ApprovalGrantPending:
-		return DecisionModel.Companion_GrantState_.Create_GrantPending_(), true
+		return to == leaf.ApprovalGrantApproved || to == leaf.ApprovalGrantRevoked || to == leaf.ApprovalGrantExpired
 	case leaf.ApprovalGrantApproved:
-		return DecisionModel.Companion_GrantState_.Create_GrantApproved_(), true
-	case leaf.ApprovalGrantConsumed:
-		return DecisionModel.Companion_GrantState_.Create_GrantConsumed_(), true
-	case leaf.ApprovalGrantRevoked:
-		return DecisionModel.Companion_GrantState_.Create_GrantRevoked_(), true
-	case leaf.ApprovalGrantExpired:
-		return DecisionModel.Companion_GrantState_.Create_GrantExpired_(), true
+		return to == leaf.ApprovalGrantConsumed || to == leaf.ApprovalGrantRevoked || to == leaf.ApprovalGrantExpired
+	case leaf.ApprovalGrantConsumed, leaf.ApprovalGrantRevoked, leaf.ApprovalGrantExpired:
+		return false
 	}
-	return DecisionModel.GrantState{}, false
-}
-
-func leafGrantState(state DecisionModel.GrantState) (leaf.ApprovalGrantState, bool) {
-	switch {
-	case state.Is_GrantPending():
-		return leaf.ApprovalGrantPending, true
-	case state.Is_GrantApproved():
-		return leaf.ApprovalGrantApproved, true
-	case state.Is_GrantConsumed():
-		return leaf.ApprovalGrantConsumed, true
-	case state.Is_GrantRevoked():
-		return leaf.ApprovalGrantRevoked, true
-	case state.Is_GrantExpired():
-		return leaf.ApprovalGrantExpired, true
-	}
-	return "", false
-}
-
-func encodeGrantEvents(
-	grantID leaf.GrantID, priorEvents []schemas.FactoryEvent,
-) (events []any, rawValues []string) {
-	events = make([]any, 0, len(priorEvents))
-	rawValues = make([]string, 0, len(priorEvents))
-	for _, event := range priorEvents {
-		if event.Type != schemas.FactoryEventGrantStateChanged || event.RecordID != string(grantID) {
-			continue
-		}
-		if !event.GrantState.IsSet() {
-			events = append(events, DecisionModel.Companion_GrantEvent_.Create_GrantUnset_())
-			rawValues = append(rawValues, "")
-			continue
-		}
-		rawValues = append(rawValues, string(event.GrantState.Value))
-		if state, ok := dafnyGrantState(event.GrantState.Value); ok {
-			events = append(events, DecisionModel.Companion_GrantEvent_.Create_GrantStateValue_(state))
-		} else {
-			events = append(events, DecisionModel.Companion_GrantEvent_.Create_GrantUnknown_())
-		}
-	}
-	return events, rawValues
+	return false
 }
 
 // FoldApprovalGrant returns the state of a grant after its state changed events, starting from pending.
@@ -395,30 +301,24 @@ func FoldApprovalGrant(
 	if err != nil {
 		return "", invalidInput("grant expiry: %v", err)
 	}
-	events, rawValues := encodeGrantEvents(grant.GrantID, priorEvents)
-	result := DecisionImpl.Companion_Default___.FoldGrant(_dafny.SeqOf(events...), !now.Before(expiresAt))
-	if result.Is_GrantFoldOk() {
-		state, ok := leafGrantState(result.Dtor_state())
-		if !ok {
-			return "", invalidInput("unexpected grant state representation")
+	state := leaf.ApprovalGrantPending
+	for _, event := range priorEvents {
+		if event.Type != schemas.FactoryEventGrantStateChanged || event.RecordID != string(grant.GrantID) {
+			continue
 		}
-		return state, nil
+		if !event.GrantState.IsSet() {
+			return "", invalidInput("grant event of %q has no state", grant.GrantID)
+		}
+		next := event.GrantState.Value
+		if !isLegalGrantMove(state, next) {
+			return "", fmt.Errorf("%w: %q to %q", ErrIllegalGrantTransition, state, next)
+		}
+		state = next
 	}
-	if result.Is_GrantMissingState() {
-		return "", invalidInput("grant event of %q has no state", grant.GrantID)
+	if !now.Before(expiresAt) && (state == leaf.ApprovalGrantPending || state == leaf.ApprovalGrantApproved) {
+		return leaf.ApprovalGrantExpired, nil
 	}
-	if !result.Is_GrantIllegalMove() {
-		return "", invalidInput("unexpected grant fold result")
-	}
-	index := result.Dtor_index().Int()
-	if index < 0 || index >= len(rawValues) {
-		return "", invalidInput("grant event index is out of range")
-	}
-	fromState, ok := leafGrantState(result.Dtor_fromState())
-	if !ok {
-		return "", invalidInput("unexpected grant state representation")
-	}
-	return "", fmt.Errorf("%w: %q to %q", ErrIllegalGrantTransition, fromState, rawValues[index])
+	return state, nil
 }
 
 func validateGrantScope(grant schemas.ApprovalGrant, expected ExpectedGrantScope) error {
@@ -455,13 +355,10 @@ func validateExtendedExpectedScope(expected ExpectedGrantScope) error {
 	if _, err := leaf.ParseResourceID(string(expected.RepositoryID)); err != nil {
 		return invalidInput("expected repository ID: %v", err)
 	}
-	if _, err := dafnyText("expected repository ID", string(expected.RepositoryID)); err != nil {
+	if err := checkUTF8("expected repository ID", string(expected.RepositoryID)); err != nil {
 		return err
 	}
-	if _, err := dafnyText("expected base revision", expected.BaseRevision); err != nil {
-		return err
-	}
-	return nil
+	return checkUTF8("expected base revision", expected.BaseRevision)
 }
 
 func legacyExpectedGrantScope(expected ExpectedGrantScope) bool {
@@ -508,51 +405,22 @@ func checkExtendedGrantScope(grant schemas.ApprovalGrant, expected ExpectedGrant
 	return nil
 }
 
-func dafnyGrantScope(
+func checkGrantScopeUTF8(
 	operationID leaf.OperationID, tenantID leaf.TenantID, resourceID leaf.ResourceID,
 	policyRevision string, contentDigest leaf.Digest,
-) (DecisionModel.GrantScope, error) {
-	operation, err := dafnyText("operation ID", string(operationID))
-	if err != nil {
-		return DecisionModel.GrantScope{}, err
+) error {
+	for _, pair := range [][2]string{
+		{"operation ID", string(operationID)},
+		{"tenant ID", string(tenantID)},
+		{"resource ID", string(resourceID)},
+		{"policy revision", policyRevision},
+		{"content digest", string(contentDigest)},
+	} {
+		if err := checkUTF8(pair[0], pair[1]); err != nil {
+			return err
+		}
 	}
-	tenant, err := dafnyText("tenant ID", string(tenantID))
-	if err != nil {
-		return DecisionModel.GrantScope{}, err
-	}
-	resource, err := dafnyText("resource ID", string(resourceID))
-	if err != nil {
-		return DecisionModel.GrantScope{}, err
-	}
-	revision, err := dafnyText("policy revision", policyRevision)
-	if err != nil {
-		return DecisionModel.GrantScope{}, err
-	}
-	digest, err := dafnyText("content digest", string(contentDigest))
-	if err != nil {
-		return DecisionModel.GrantScope{}, err
-	}
-	return DecisionModel.Companion_GrantScope_.Create_GrantScope_(
-		operation, tenant, resource, revision, digest,
-	), nil
-}
-
-func grantCheckError(result DecisionModel.GrantCheckResult) error {
-	switch {
-	case result.Is_CheckUsable():
-		return nil
-	case result.Is_CheckNotApproved():
-		return ErrGrantNotApproved
-	case result.Is_CheckConsumed():
-		return ErrGrantConsumed
-	case result.Is_CheckRevoked():
-		return ErrGrantRevoked
-	case result.Is_CheckExpired():
-		return ErrGrantExpired
-	case result.Is_CheckScopeMismatch():
-		return ErrGrantScopeMismatch
-	}
-	return invalidInput("unexpected grant check result")
+	return nil
 }
 
 // checkGrantUsable checks that a grant is approved, unexpired, unrevoked and unconsumed, and that it binds the
@@ -567,26 +435,33 @@ func checkGrantUsable(
 	if err != nil {
 		return err
 	}
-	grantScope, err := dafnyGrantScope(
+	if err := checkGrantScopeUTF8(
 		grant.OperationID, grant.TenantID, grant.ResourceID, grant.PolicyRevision, grant.ContentDigest,
-	)
-	if err != nil {
+	); err != nil {
 		return err
 	}
-	expectedScope, err := dafnyGrantScope(
-		expected.OperationID, expected.TenantID, expected.ResourceID,
-		expected.PolicyRevision, expected.ContentDigest,
-	)
-	if err != nil {
+	if err := checkGrantScopeUTF8(
+		expected.OperationID, expected.TenantID, expected.ResourceID, expected.PolicyRevision, expected.ContentDigest,
+	); err != nil {
 		return err
 	}
-	stateValue, ok := dafnyGrantState(state)
-	if !ok {
+	switch state {
+	case leaf.ApprovalGrantPending:
+		return ErrGrantNotApproved
+	case leaf.ApprovalGrantConsumed:
+		return ErrGrantConsumed
+	case leaf.ApprovalGrantRevoked:
+		return ErrGrantRevoked
+	case leaf.ApprovalGrantExpired:
+		return ErrGrantExpired
+	case leaf.ApprovalGrantApproved:
+	default:
 		return invalidInput("unexpected grant state representation")
 	}
-	check := DecisionImpl.Companion_Default___.CheckGrant(stateValue, grantScope, expectedScope)
-	if err := grantCheckError(check); err != nil {
-		return err
+	if grant.OperationID != expected.OperationID || grant.TenantID != expected.TenantID ||
+		grant.ResourceID != expected.ResourceID || grant.PolicyRevision != expected.PolicyRevision ||
+		grant.ContentDigest != expected.ContentDigest {
+		return ErrGrantScopeMismatch
 	}
 	return checkExtendedGrantScope(grant, expected)
 }

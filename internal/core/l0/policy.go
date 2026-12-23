@@ -5,12 +5,8 @@ import (
 	"slices"
 	"strings"
 
-	_dafny "github.com/dafny-lang/DafnyRuntimeGo/v4/dafny"
-
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
-	"github.com/dostark/exaix-go/internal/verified/policy/PolicyImpl"
-	"github.com/dostark/exaix-go/internal/verified/policy/PolicyModel"
 )
 
 // DeploymentProfile names how much a deployment shares between people.
@@ -150,15 +146,6 @@ func isPrivilegedAction(action leaf.ActionKind) bool {
 	return false
 }
 
-type policyFacts struct {
-	authorityCause   string
-	ruleCause        string
-	matchedAsk       bool
-	matchedAllow     bool
-	defaultDenyCause string
-	baseAsk          bool
-}
-
 func policyAuthorityComplete(in PolicyEvalInput) bool {
 	return in.Authority.ImmediatePrincipal != "" &&
 		in.Authority.TenantID != "" &&
@@ -181,198 +168,74 @@ func policyDelegationSatisfied(in PolicyEvalInput) bool {
 		slices.Contains(in.Authority.DelegatedResources, in.ResourceID)
 }
 
-// dafnyPolicyAuthority computes the authority facts in the existing check order and returns the first denial cause.
-func dafnyPolicyAuthority(in PolicyEvalInput) (authority PolicyModel.Authority, cause string) {
+func policyAuthorityCause(in PolicyEvalInput) string {
 	matched, err := in.Authority.BindingRecord.MatchesEnvelope(in.Authority.RawAuthorityEnvelope)
-	bindingMatches := err == nil && matched
-	complete := policyAuthorityComplete(in)
-	sameTenant := in.Authority.TenantID == in.ResourceTenantID
-	freshGeneration := in.Authority.ObservedResourceGeneration == in.Authority.ExpectedResourceGeneration
-	revisionMatches := policyRevisionMatches(in)
-	delegated := policyDelegationSatisfied(in)
 	switch {
-	case !bindingMatches:
-		cause = causeBindingMismatch
-	case !complete:
-		cause = causeIncomplete
-	case !sameTenant:
-		cause = causeCrossTenant
-	case !freshGeneration:
-		cause = causeStaleGeneration
-	case !revisionMatches:
-		cause = causePolicyRevision
-	case !delegated:
-		cause = causeOutsideDelegation
+	case err != nil || !matched:
+		return causeBindingMismatch
+	case !policyAuthorityComplete(in):
+		return causeIncomplete
+	case in.Authority.TenantID != in.ResourceTenantID:
+		return causeCrossTenant
+	case in.Authority.ObservedResourceGeneration != in.Authority.ExpectedResourceGeneration:
+		return causeStaleGeneration
+	case !policyRevisionMatches(in):
+		return causePolicyRevision
+	case !policyDelegationSatisfied(in):
+		return causeOutsideDelegation
 	}
-	authority = PolicyModel.Companion_Authority_.Create_Authority_(
-		bindingMatches, complete, sameTenant, freshGeneration, revisionMatches, delegated,
-	)
-	return authority, cause
+	return ""
 }
 
-type policyRuleEffect struct {
-	cause        string
-	matchedAsk   bool
-	matchedAllow bool
-}
-
-func dafnyPolicyRuleFacts(in PolicyEvalInput, rule schemas.PolicyRule) (PolicyModel.Rule, policyRuleEffect) {
-	denyOutcome := PolicyModel.Companion_Outcome_.Create_DenyRule_()
-	if rule.Action != in.Action {
-		return PolicyModel.Companion_Rule_.Create_Rule_(false, false, false, denyOutcome), policyRuleEffect{}
-	}
-	matched, err := MatchResourcePattern(rule.Resource, string(in.ResourceID))
-	if err != nil {
-		return PolicyModel.Companion_Rule_.Create_Rule_(true, true, false, denyOutcome),
-			policyRuleEffect{cause: causePatternInvalid}
-	}
-	if !matched {
-		return PolicyModel.Companion_Rule_.Create_Rule_(true, false, false, denyOutcome), policyRuleEffect{}
-	}
-	switch rule.Outcome {
-	case leaf.PolicyOutcomeDeny:
-		return PolicyModel.Companion_Rule_.Create_Rule_(true, false, true, denyOutcome),
-			policyRuleEffect{cause: causePolicyDeny}
-	case leaf.PolicyOutcomeAsk:
-		return PolicyModel.Companion_Rule_.Create_Rule_(
-			true, false, true, PolicyModel.Companion_Outcome_.Create_AskRule_(),
-		), policyRuleEffect{matchedAsk: true}
-	case leaf.PolicyOutcomeAllow:
-		return PolicyModel.Companion_Rule_.Create_Rule_(
-			true, false, true, PolicyModel.Companion_Outcome_.Create_AllowRule_(),
-		), policyRuleEffect{matchedAllow: true}
-	default:
-		return PolicyModel.Companion_Rule_.Create_Rule_(true, true, true, denyOutcome),
-			policyRuleEffect{cause: causePolicyInvalid}
-	}
-}
-
-// dafnyPolicyRules maps ordered rule facts to the closed model outcome type and records the first immediate cause.
-func dafnyPolicyRules(in PolicyEvalInput) ([]any, policyFacts) {
-	rules := make([]any, 0, len(in.Policy.Rules))
-	var facts policyFacts
+func scanPolicyRules(in PolicyEvalInput) (denyCause string, baseAsk bool) {
+	var matchedAsk, matchedAllow bool
 	for _, rule := range in.Policy.Rules {
-		modelRule, effect := dafnyPolicyRuleFacts(in, rule)
-		rules = append(rules, modelRule)
-		if facts.ruleCause == "" && effect.cause != "" {
-			facts.ruleCause = effect.cause
+		if rule.Action != in.Action {
+			continue
 		}
-		facts.matchedAsk = facts.matchedAsk || effect.matchedAsk
-		facts.matchedAllow = facts.matchedAllow || effect.matchedAllow
-	}
-	return rules, facts
-}
-
-func dafnyPolicyDefault(outcome leaf.PolicyOutcome) PolicyModel.Outcome {
-	switch outcome {
-	case leaf.PolicyOutcomeDeny:
-		return PolicyModel.Companion_Outcome_.Create_DenyRule_()
-	case leaf.PolicyOutcomeAsk:
-		return PolicyModel.Companion_Outcome_.Create_AskRule_()
-	case leaf.PolicyOutcomeAllow:
-		return PolicyModel.Companion_Outcome_.Create_AllowRule_()
-	default:
-		return PolicyModel.Companion_Outcome_.Create_DenyRule_()
-	}
-}
-
-func dafnyPolicyGate(gate leaf.DecisionGate) PolicyModel.Gate {
-	switch gate {
-	case leaf.DecisionGatePlan:
-		return PolicyModel.Companion_Gate_.Create_PlanGate_()
-	case leaf.DecisionGateAction:
-		return PolicyModel.Companion_Gate_.Create_ActionGate_()
-	case leaf.DecisionGateIntegration:
-		return PolicyModel.Companion_Gate_.Create_IntegrationGate_()
-	default:
-		return PolicyModel.Companion_Gate_.Create_UnknownGate_()
-	}
-}
-
-func dafnyPolicyProfile(profile DeploymentProfile) PolicyModel.Profile {
-	switch profile {
-	case DeploymentProfileSolo:
-		return PolicyModel.Companion_Profile_.Create_Solo_()
-	case DeploymentProfileShared:
-		return PolicyModel.Companion_Profile_.Create_Shared_()
-	case DeploymentProfileRegulated:
-		return PolicyModel.Companion_Profile_.Create_Regulated_()
-	default:
-		return PolicyModel.Companion_Profile_.Create_UnknownProfile_()
-	}
-}
-
-func dafnyPolicyApprover(in PolicyEvalInput) (PolicyModel.Approver, error) {
-	if !in.Approver.IsSet() {
-		return PolicyModel.Companion_Approver_.Create_Approver_(
-			PolicyModel.Companion_ApproverKind_.Create_NoApprover_(), _dafny.UnicodeSeqOfUtf8Bytes(""),
-		), nil
-	}
-	subject, err := dafnyText("approver subject", string(in.Approver.Value.SubjectID))
-	if err != nil {
-		return PolicyModel.Approver{}, err
-	}
-	kind := PolicyModel.Companion_ApproverKind_.Create_PolicyApprover_()
-	if in.Approver.Value.Kind == schemas.ApproverKindPerson {
-		kind = PolicyModel.Companion_ApproverKind_.Create_Person_()
-	}
-	return PolicyModel.Companion_Approver_.Create_Approver_(kind, subject), nil
-}
-
-// policyModelInput builds the model input and the concrete facts used to select the existing cause strings.
-func policyModelInput(in PolicyEvalInput) (PolicyModel.Input, policyFacts, error) {
-	requester, err := dafnyText("run requester", string(in.RunRequester))
-	if err != nil {
-		return PolicyModel.Input{}, policyFacts{}, err
-	}
-	approver, err := dafnyPolicyApprover(in)
-	if err != nil {
-		return PolicyModel.Input{}, policyFacts{}, err
-	}
-	authority, authorityCause := dafnyPolicyAuthority(in)
-	rules, facts := dafnyPolicyRules(in)
-	facts.authorityCause = authorityCause
-	defaultOutcome := dafnyPolicyDefault(in.Policy.DefaultOutcome)
-	if facts.ruleCause == "" && !facts.matchedAsk && !facts.matchedAllow {
-		switch in.Policy.DefaultOutcome {
+		matched, err := MatchResourcePattern(rule.Resource, string(in.ResourceID))
+		if err != nil {
+			return causePatternInvalid, false
+		}
+		if !matched {
+			continue
+		}
+		switch rule.Outcome {
 		case leaf.PolicyOutcomeDeny:
-			facts.defaultDenyCause = causePolicyDefaultDeny
-		case leaf.PolicyOutcomeAllow:
-			facts.defaultDenyCause = causePolicyDefaultAllow
+			return causePolicyDeny, false
 		case leaf.PolicyOutcomeAsk:
+			matchedAsk = true
+		case leaf.PolicyOutcomeAllow:
+			matchedAllow = true
 		default:
-			facts.defaultDenyCause = causePolicyInvalid
+			return causePolicyInvalid, false
 		}
 	}
-	if facts.ruleCause == "" {
-		if facts.matchedAsk || (!facts.matchedAllow && in.Policy.DefaultOutcome == leaf.PolicyOutcomeAsk) {
-			facts.baseAsk = true
-		}
+	if matchedAsk {
+		return "", true
 	}
-	input := PolicyModel.Companion_Input_.Create_Input_(
-		authority,
-		PolicyModel.Companion_Policy_.Create_Policy_(_dafny.SeqOf(rules...), defaultOutcome),
-		dafnyPolicyGate(in.Gate),
-		dafnyPolicyProfile(in.Profile),
-		isPrivilegedAction(in.Action),
-		in.PlanAutoApproveOptIn,
-		in.CriticReviewPassed,
-		requester,
-		approver,
-	)
-	return input, facts, nil
+	if matchedAllow {
+		return "", false
+	}
+	switch in.Policy.DefaultOutcome {
+	case leaf.PolicyOutcomeAsk:
+		return "", true
+	case leaf.PolicyOutcomeDeny:
+		return causePolicyDefaultDeny, false
+	case leaf.PolicyOutcomeAllow:
+		return causePolicyDefaultAllow, false
+	default:
+		return causePolicyInvalid, false
+	}
 }
 
-func policyDeniedCause(in PolicyEvalInput, facts policyFacts) string {
-	if facts.authorityCause != "" {
-		return facts.authorityCause
-	}
-	if facts.ruleCause != "" {
-		return facts.ruleCause
-	}
-	if facts.defaultDenyCause != "" {
-		return facts.defaultDenyCause
-	}
+func hasHumanApprover(in PolicyEvalInput) bool {
+	return in.Approver.IsSet() &&
+		in.Approver.Value.Kind == schemas.ApproverKindPerson &&
+		in.Approver.Value.SubjectID != ""
+}
+
+func policyGateAndProfileValid(in PolicyEvalInput) string {
 	switch in.Gate {
 	case leaf.DecisionGatePlan, leaf.DecisionGateAction, leaf.DecisionGateIntegration:
 	default:
@@ -383,37 +246,7 @@ func policyDeniedCause(in PolicyEvalInput, facts policyFacts) string {
 	default:
 		return causeUnknownProfile
 	}
-	return causePolicyInvalid
-}
-
-func policyApprovalRequiredCause(in PolicyEvalInput, facts policyFacts) string {
-	privileged := isPrivilegedAction(in.Action)
-	if in.Gate == leaf.DecisionGateIntegration {
-		return causeIntegrationHuman
-	}
-	if in.Gate == leaf.DecisionGatePlan &&
-		(privileged || !in.PlanAutoApproveOptIn || !in.CriticReviewPassed) {
-		return causePlanNeedsHuman
-	}
-	if facts.baseAsk {
-		return causeAskNeedsHuman
-	}
-	if privileged && in.Profile != DeploymentProfileSolo {
-		return causePrivilegedHuman
-	}
-	return causePolicyInvalid
-}
-
-func policyResultCause(in PolicyEvalInput, facts policyFacts, outcome EvalOutcome) string {
-	switch outcome {
-	case EvalOutcomeDenied:
-		return policyDeniedCause(in, facts)
-	case EvalOutcomeApprovalRequired:
-		return policyApprovalRequiredCause(in, facts)
-	case EvalOutcomeApproved:
-		return causeApproved
-	}
-	return causePolicyInvalid
+	return ""
 }
 
 func securityOutcomeOf(outcome EvalOutcome) schemas.SecurityOutcome {
@@ -452,24 +285,54 @@ func evalResult(in PolicyEvalInput, outcome EvalOutcome, cause string) PolicyEva
 	}
 }
 
-// EvaluatePolicy decides whether an action may run through the verified policy core. Stage 1 is the terminal
-// authority denial. Stage 2 applies the policy rules of every namespace. Stage 3 applies the gate and deployment
+// EvaluatePolicy decides whether an action may run. Stage 1 is the terminal authority denial.
+// Stage 2 applies the policy rules of every namespace. Stage 3 applies the gate and deployment
 // profile rules. Every path returns a security event, and a failed check never falls through to a permit.
 func EvaluatePolicy(in PolicyEvalInput) PolicyEvalResult {
-	input, facts, err := policyModelInput(in)
-	if err != nil {
+	if err := checkUTF8("run requester", string(in.RunRequester)); err != nil {
 		return evalResult(in, EvalOutcomeDenied, causePolicyInvalidUTF8)
 	}
-	result := PolicyImpl.Companion_Default___.Decide(input)
-	outcome := EvalOutcomeDenied
-	switch {
-	case result.Is_Approved():
-		outcome = EvalOutcomeApproved
-	case result.Is_ApprovalRequired():
-		outcome = EvalOutcomeApprovalRequired
-	case result.Is_Denied():
-	default:
-		return evalResult(in, EvalOutcomeDenied, causePolicyInvalid)
+	if in.Approver.IsSet() {
+		if err := checkUTF8("approver subject", string(in.Approver.Value.SubjectID)); err != nil {
+			return evalResult(in, EvalOutcomeDenied, causePolicyInvalidUTF8)
+		}
 	}
-	return evalResult(in, outcome, policyResultCause(in, facts, outcome))
+	if cause := policyAuthorityCause(in); cause != "" {
+		return evalResult(in, EvalOutcomeDenied, cause)
+	}
+	denyCause, baseAsk := scanPolicyRules(in)
+	if denyCause != "" {
+		return evalResult(in, EvalOutcomeDenied, denyCause)
+	}
+	if cause := policyGateAndProfileValid(in); cause != "" {
+		return evalResult(in, EvalOutcomeDenied, cause)
+	}
+	return evaluatePolicyGate(in, baseAsk)
+}
+
+func requireHumanApproval(in PolicyEvalInput, human bool, cause string) PolicyEvalResult {
+	if human {
+		return evalResult(in, EvalOutcomeApproved, causeApproved)
+	}
+	return evalResult(in, EvalOutcomeApprovalRequired, cause)
+}
+
+func evaluatePolicyGate(in PolicyEvalInput, baseAsk bool) PolicyEvalResult {
+	privileged := isPrivilegedAction(in.Action)
+	human := hasHumanApprover(in)
+	if in.Gate == leaf.DecisionGateIntegration {
+		distinctHuman := human && in.RunRequester != "" && in.Approver.Value.SubjectID != in.RunRequester
+		return requireHumanApproval(in, distinctHuman, causeIntegrationHuman)
+	}
+	if in.Gate == leaf.DecisionGatePlan &&
+		(privileged || !in.PlanAutoApproveOptIn || !in.CriticReviewPassed) {
+		return requireHumanApproval(in, human, causePlanNeedsHuman)
+	}
+	if baseAsk {
+		return requireHumanApproval(in, human, causeAskNeedsHuman)
+	}
+	if privileged && in.Profile != DeploymentProfileSolo {
+		return requireHumanApproval(in, human, causePrivilegedHuman)
+	}
+	return evalResult(in, EvalOutcomeApproved, causeApproved)
 }

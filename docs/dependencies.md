@@ -13,7 +13,6 @@
 | Go D-Bus | `github.com/godbus/dbus/v5 v5.2.4` | Go module proxy, BSD-2-Clause |
 | Go tokenizer | `github.com/tiktoken-go/tokenizer v0.10.0` | Go module proxy, MIT |
 | Go Landlock | `github.com/landlock-lsm/go-landlock v0.11.2` | Go module proxy, MIT |
-| Go Dafny runtime | `github.com/dafny-lang/DafnyRuntimeGo/v4 v4.11.0` | Go module proxy, MIT |
 
 `golang.org/x/vuln`, `golang.org/x/tools`, `golang.org/x/mod`, `golang.org/x/sync`,
 `golang.org/x/sys` and `golang.org/x/telemetry` are pinned tool or indirect modules under
@@ -24,8 +23,7 @@ of go-landlock.
 
 Only these modules may be imported directly: the standard library, this module, the two
 parser libraries above, `modernc.org/sqlite`, `github.com/godbus/dbus/v5`,
-`github.com/tiktoken-go/tokenizer`, `github.com/landlock-lsm/go-landlock` and
-`github.com/dafny-lang/DafnyRuntimeGo/v4`. The SQLite
+`github.com/tiktoken-go/tokenizer`, and `github.com/landlock-lsm/go-landlock`. The SQLite
 driver is allowed in the journal, configuration and memory stores, `internal/platform/sqlitefile`,
 the tests of `cmd/exaix` and the `tools/sqlitequal` module. The D-Bus client is allowed only
 in the Linux credential adapter under `internal/platform/credential`. The tokenizer is
@@ -34,23 +32,7 @@ library is allowed only in `internal/platform/workerconfine`, through the `worke
 The `default` rule in `.golangci.yml` enforces the list through `depguard`. Adding a module
 means a decision here and a rule change in the same commit.
 The `l0` rule replaces the `default` rule for `internal/core/l0`. It also allows
-`golang.org/x/text/unicode/norm`. The `verified` rule allows the Dafny runtime only under
-`internal/verified/`, and the `verified-adapter` rule allows it only in the allowlisted
-layer 0 adapters and the generated-code test.
-
-## Dafny runtime
-
-`github.com/dafny-lang/DafnyRuntimeGo/v4 v4.11.0` (MIT) is the runtime that the generated Go
-of `internal/verified/` imports. It ships with the pinned Dafny 4.11.0 verifier, so generated
-code keeps the compiler's sequence and datatype representations without a wrapper. The module
-reports zero vulnerabilities under `govulncheck`. The `verified` and `verified-adapter` rules
-in `.golangci.yml` limit its imports to `internal/verified/` and the allowlisted layer 0
-adapters.
-
-Rejected alternatives: copying the runtime into `internal/verified/` would add a large
-generated tree outside the formal gate; hand-written adapters for each datatype would
-reintroduce a conversion layer and risk drift from generated code; another runtime version
-would not match the Go output of the pinned Dafny 4.11.0 compiler.
+`golang.org/x/text/unicode/norm`.
 
 ## Landlock library
 
@@ -63,25 +45,6 @@ multi-thread enforcement on kernels below ABI 8. The worker binary builds with
 Rejected alternatives: raw Landlock syscalls through `golang.org/x/sys/unix` would own the
 ruleset, ABI probing and thread synchronization code; Sandlock requires cgo and adds a C
 runtime dependency to the static worker binary.
-
-## Third-party formal gate
-
-`provright v0.3.0` (`v0.3.0`, Apache-2.0) is the pinned third-party Dafny gate and escape
-corpus from <https://github.com/dostark/provright/releases/tag/v0.3.0>. Release downloads
-come from `https://github.com/dostark/provright/releases/download/v0.3.0` and are pinned in
-[tools/formalgate/lock.json](../tools/formalgate/lock.json). The lock records
-`source_date_epoch: 1704067200`, the four host archives for `linux/amd64`, `linux/arm64`,
-`darwin/amd64` and `darwin/arm64`, the extracted `provright` and `provright-corpus` binary
-digests, the prebuilt `FormalGateFacts.dll` archive and DLL digest, and the portable corpus
-archive digest. `checksums.json` from the release supplies these fields; the wrapper re-hashes
-retained archives, binaries and the DLL on reuse. The prebuilt plugin removes the .NET 8 SDK
-and inline C# build from the repository gates.
-
-Rejected alternatives: adding a `go.mod` `tool` entry with inline C# source would keep the
-.NET build and plugin source inside this repository; keeping the inline prototype gate and
-118-case fixture tree would duplicate the upstream corpus and prevent independent versioned
-consumption. The verified release receipt records `version`, `tag`, `tag_commit`, the release
-URL, and the checksums, assets, plugin and corpus fields used by the lock.
 
 ## SQLite driver
 
