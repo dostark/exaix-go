@@ -315,6 +315,12 @@ func (b *providerBroker) authorizeRoundOrdinal(call AdmittedRound, ordinal int) 
 	if err != nil {
 		return ordinalOnePlan{denied: denied, reason: mapRouteError(err)}, false
 	}
+	if call.Request.MaxTokens != nil {
+		resolved.MaxCompletionTokens = *call.Request.MaxTokens
+	}
+	if call.Request.Temperature != nil {
+		resolved.Temperature = schemas.Set(*call.Request.Temperature)
+	}
 	denied.Origin = resolved.Origin
 	denied.ProviderID = resolved.ProviderID
 	denied.Model = resolved.Model
@@ -1013,7 +1019,8 @@ func providerReasonErr(reason leaf.ProviderReason) error {
 
 func validAdmittedPrompt(task, prompt string) bool {
 	switch task {
-	case AttemptTaskPlan, AttemptTaskQualityAssessment, AttemptTaskEnrichment, AttemptTaskRequestAnalysis:
+	case AttemptTaskPlan, AttemptTaskQualityAssessment, AttemptTaskEnrichment, AttemptTaskRequestAnalysis,
+		AttemptTaskExecuteStep:
 		return leaf.ValidPlanningPrompt(prompt)
 	default:
 		return leaf.ValidCompletionPrompt(prompt)
@@ -1022,7 +1029,8 @@ func validAdmittedPrompt(task, prompt string) bool {
 
 func buildAdmittedRequest(task string, route l0.CompatibleRoute, prompt string) (l0.CompatibleChatRequest, error) {
 	switch task {
-	case AttemptTaskPlan, AttemptTaskQualityAssessment, AttemptTaskEnrichment, AttemptTaskRequestAnalysis:
+	case AttemptTaskPlan, AttemptTaskQualityAssessment, AttemptTaskEnrichment, AttemptTaskRequestAnalysis,
+		AttemptTaskExecuteStep:
 		return l0.BuildCompatiblePlanningRequest(route, prompt)
 	default:
 		return l0.BuildCompatibleChatRequest(route, prompt)

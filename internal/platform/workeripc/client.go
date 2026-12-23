@@ -24,7 +24,11 @@ func Send(ctx context.Context, socketPath string, req Request) (Response, error)
 		return Response{}, errors.Join(ErrExchange, err)
 	}
 	line = append(line, '\n')
-	if len(line) > MaxLineBytes {
+	limitBytes := MaxLineBytes
+	if req.Op == attempt.IPCOpExecutionComplete {
+		limitBytes = MaxExecutionRequestBytes
+	}
+	if len(line) > limitBytes {
 		return Response{}, ErrExchange
 	}
 	dialCtx, cancel := context.WithTimeout(ctx, IODeadline)
@@ -48,15 +52,7 @@ func Send(ctx context.Context, socketPath string, req Request) (Response, error)
 }
 
 func readResponse(ctx context.Context, conn net.Conn, op string, ioLimit time.Time) (Response, error) {
-	limit := ioLimit
-	longRead := op == attempt.IPCOpProviderComplete || op == attempt.IPCOpPlanComplete
-	if longRead {
-		limit = time.Now().Add(attempt.MaxAttemptTimeout)
-	}
-	limitBytes := MaxLineBytes
-	if op == attempt.IPCOpPlanComplete {
-		limitBytes = attempt.MaxPlanningFrameBytes
-	}
+	limit, limitBytes := responseReadLimits(op, ioLimit)
 	if deadline, ok := ctx.Deadline(); ok && deadline.Before(limit) {
 		limit = deadline
 	}
@@ -67,7 +63,7 @@ func readResponse(ctx context.Context, conn net.Conn, op string, ioLimit time.Ti
 	if err != nil {
 		return Response{}, errors.Join(ErrExchange, err)
 	}
-	if longRead {
+	if isLongReadOp(op) {
 		resp, handled := decodeLongResponse(op, raw)
 		if !handled {
 			return Response{}, ErrExchange
@@ -80,4 +76,26 @@ func readResponse(ctx context.Context, conn net.Conn, op string, ioLimit time.Ti
 		return Response{}, ErrExchange
 	}
 	return resp, nil
+}
+
+func isLongReadOp(op string) bool {
+	switch op {
+	case attempt.IPCOpProviderComplete, attempt.IPCOpPlanComplete, attempt.IPCOpExecutionComplete:
+		return true
+	default:
+		return false
+	}
+}
+
+func responseReadLimits(op string, ioLimit time.Time) (limit time.Time, limitBytes int) {
+	switch op {
+	case attempt.IPCOpProviderComplete:
+		return time.Now().Add(attempt.MaxAttemptTimeout), MaxLineBytes
+	case attempt.IPCOpPlanComplete:
+		return time.Now().Add(attempt.MaxAttemptTimeout), attempt.MaxPlanningFrameBytes
+	case attempt.IPCOpExecutionComplete:
+		return time.Now().Add(attempt.MaxAttemptTimeout), MaxExecutionResponseBytes
+	default:
+		return ioLimit, MaxLineBytes
+	}
 }

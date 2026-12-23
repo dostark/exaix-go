@@ -122,6 +122,8 @@ type ProviderRoundRequest struct {
 	NativeConversation *NativeConversation
 	PriorRound         *ProviderToolRound
 	CallIndex          int
+	MaxTokens          *int64
+	Temperature        *float64
 }
 
 // ProviderRoundResponse is one provider reply with its usage and exact replay fields.

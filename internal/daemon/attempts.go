@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/leaf"
 )
 
@@ -51,6 +52,8 @@ const (
 	AttemptTaskComplete = "complete"
 	// AttemptTaskPlan names the controller-internal planning attempt.
 	AttemptTaskPlan = "plan"
+	// AttemptTaskExecuteStep names the worker task that executes one approved plan step.
+	AttemptTaskExecuteStep = attempt.AttemptTaskExecuteStep
 	// AttemptTaskQualityAssessment names the controller-internal request quality assessment.
 	AttemptTaskQualityAssessment = "quality_assessment"
 	// AttemptTaskEnrichment names the controller-internal request enrichment.
@@ -93,6 +96,14 @@ const (
 	AttemptReasonAssetMismatch = "asset_mismatch"
 	// AttemptReasonCompletionMismatch quarantines a missing or changed completion artifact.
 	AttemptReasonCompletionMismatch = "completion_mismatch"
+	// AttemptReasonStepResultMismatch quarantines a missing or changed execute-step result artifact.
+	AttemptReasonStepResultMismatch = "step_result_mismatch"
+	// AttemptReasonAttemptFailed fails an execute-step attempt whose report is invalid or missing.
+	AttemptReasonAttemptFailed = "attempt_failed"
+	// AttemptReasonAttemptTimeout fails an execute-step attempt that timed out.
+	AttemptReasonAttemptTimeout = "attempt_timeout"
+	// AttemptReasonAttemptCancelled cancels an execute-step attempt stopped by cancellation.
+	AttemptReasonAttemptCancelled = "attempt_cancelled"
 
 	attemptTarget       = "attempt"
 	fieldAttemptID      = "attempt_id"
@@ -182,6 +193,8 @@ type WorkerHandler interface {
 	ReportResult(ctx context.Context, r attempt.WorkerReport) error
 	Complete(ctx context.Context, prompt string, site *attempt.CallSite) (attempt.ProviderCompletion, error)
 	Plan(ctx context.Context, promptSHA256 string) (attempt.ProviderCompletion, error)
+	ExecutionTurn(ctx context.Context, call l0.ProviderRoundRequest,
+		parseErrors []attempt.ParseErrorEntry) (l0.ProviderRoundResponse, error)
 	Refused(ctx context.Context, r attempt.IPCRefusal)
 }
 
@@ -209,6 +222,10 @@ type AttemptRunRequest struct {
 	TraceID string `json:"-"`
 	// PlanningTools enables the daemon-driven planning tool session for an internal plan attempt.
 	PlanningTools *PlanningToolsSpec `json:"-"`
+	// RunID, Step and ExecuteStep bind an internal execute-step attempt to one approved plan step.
+	RunID       leaf.RunID       `json:"-"`
+	Step        int              `json:"-"`
+	ExecuteStep *ExecuteStepSpec `json:"-"`
 }
 
 // EffectiveTimeout returns the attempt timeout, or attempt.DefaultAttemptTimeout when TimeoutMS is zero.
@@ -386,6 +403,19 @@ func (c *AttemptCoordinator) Run(ctx context.Context, req AttemptRunRequest) Att
 }
 
 func (c *AttemptCoordinator) resolveAttemptAssets(ctx context.Context, req AttemptRunRequest) (AttemptAssets, error) {
+	if req.Task == AttemptTaskExecuteStep {
+		if req.ExecuteStep == nil {
+			return AttemptAssets{}, attempt.ErrInvalidExecutionTask
+		}
+		task, err := attempt.EncodeExecutionTask(req.ExecuteStep.Task)
+		if err != nil {
+			return AttemptAssets{}, err
+		}
+		return AttemptAssets{Files: map[string][]byte{
+			attempt.ExecutionTaskPath:   task,
+			attempt.ExecutionPromptPath: []byte(req.ExecuteStep.Prompt),
+		}}, nil
+	}
 	return c.seams.Assets.Resolve(ctx, req.Role, req.Lang)
 }
 
@@ -508,9 +538,40 @@ func validAttemptRequest(req *AttemptRunRequest) bool {
 		return validPlanRequest(req)
 	case AttemptTaskProbe:
 		return validProbeRequest(req)
+	case AttemptTaskExecuteStep:
+		return validExecuteStepRequest(req)
 	default:
 		return false
 	}
+}
+
+func validExecuteStepRequest(req *AttemptRunRequest) bool {
+	if !validExecuteStepFields(req) {
+		return false
+	}
+	if req.Classification != "" && req.Classification != leaf.DataClassificationInternal {
+		return false
+	}
+	if _, err := leaf.ParseRunID(string(req.RunID)); err != nil || req.Step < 1 || req.ExecuteStep == nil {
+		return false
+	}
+	return validExecuteStepSpec(req.RunID, req.Step, *req.ExecuteStep)
+}
+
+func validExecuteStepFields(req *AttemptRunRequest) bool {
+	return req.Role == "" && req.Lang == "" && req.Prompt == nil && req.CallSite == nil &&
+		req.PlanningTools == nil
+}
+
+func validExecuteStepSpec(runID leaf.RunID, step int, spec ExecuteStepSpec) bool {
+	if spec.RunID != runID || spec.Step != step || spec.Task.RunID != runID || spec.Task.Step != step {
+		return false
+	}
+	if !leaf.ValidPlanningPrompt(spec.Prompt) {
+		return false
+	}
+	_, err := attempt.EncodeExecutionTask(spec.Task)
+	return err == nil
 }
 
 func validCompleteRequest(req *AttemptRunRequest) bool {
@@ -627,7 +688,8 @@ func (c *AttemptCoordinator) launch(ctx context.Context, run *attemptRun) Attemp
 	}
 	run.attemptID = attemptID
 	identity := AttemptIdentity{AttemptID: attemptID, TraceID: run.traceID, Token: token, Task: run.req.Task}
-	if run.req.Task == AttemptTaskComplete || run.req.Task == AttemptTaskPlan {
+	if run.req.Task == AttemptTaskComplete || run.req.Task == AttemptTaskPlan ||
+		run.req.Task == AttemptTaskExecuteStep {
 		identity.CompletionTimeout = run.req.EffectiveTimeout()
 	}
 	ws, err := c.seams.Workspaces.Prepare(ctx, identity, run.assets)
@@ -700,6 +762,7 @@ func (c *AttemptCoordinator) runWorker(
 		Mounts:         ws.Mounts(),
 		EnvFile:        ws.EnvFile(),
 		SeccompProfile: ws.SeccompProfile(),
+		Task:           run.req.Task,
 	})
 	cancelRun()
 	<-served
@@ -731,14 +794,16 @@ func (c *AttemptCoordinator) judge(
 		return c.quarantine(cleanupCtx, run, ws, AttemptReasonStagingViolation, staging.Violations)
 	}
 	category, reason := finishedCategory(ctx, outcome, runErr)
+	if run.req.Task == AttemptTaskExecuteStep {
+		return c.judgeExecuteStep(cleanupCtx, run, ws, staging, executeStepJudgement{
+			outcome: outcome, category: category, reason: reason, result: result,
+		})
+	}
 	if category == AttemptCategoryCompleted && !assetsMatch(run.assets.Files, result.report) {
 		return c.quarantine(cleanupCtx, run, ws, AttemptReasonAssetMismatch, nil)
 	}
 	resp := run.response(category, reason)
-	if run.req.Task == AttemptTaskComplete && !checkCompletionResult(cleanupCtx, ws, proof, staging, result, &resp) {
-		return c.quarantine(cleanupCtx, run, ws, AttemptReasonCompletionMismatch, nil)
-	}
-	if run.req.Task == AttemptTaskPlan && !checkPlanReplyResult(cleanupCtx, ws, proof, staging, result, &resp) {
+	if !checkTaskReply(cleanupCtx, run, ws, proof, staging, result, &resp) {
 		return c.quarantine(cleanupCtx, run, ws, AttemptReasonCompletionMismatch, nil)
 	}
 	for _, entry := range staging.Entries {
@@ -747,6 +812,55 @@ func (c *AttemptCoordinator) judge(
 	}
 	journalErr := c.appendRow(cleanupCtx, run, EventAttemptFinished, attemptFinishedPayload{
 		AttemptID: run.attemptID, Category: category, ExitCode: outcome.ExitCode,
+		StagedFiles: resp.StagedFiles, StagedBytes: resp.StagedBytes, IPCDenied: run.ipcDenied,
+		SeccompProfileSHA256: reportSeccompProfile(result.report),
+	})
+	c.release(run, ws)
+	if journalErr != nil {
+		return run.response(AttemptCategoryFailed, AttemptReasonJournalUnavailable)
+	}
+	return resp
+}
+
+func checkTaskReply(
+	ctx context.Context, run *attemptRun, ws AttemptWorkspace, proof attempt.RemovalProof,
+	staging attempt.StagingReport, result workerResult, resp *AttemptRunResponse,
+) bool {
+	switch run.req.Task {
+	case AttemptTaskComplete:
+		return checkCompletionResult(ctx, ws, proof, staging, result, resp)
+	case AttemptTaskPlan:
+		return checkPlanReplyResult(ctx, ws, proof, staging, result, resp)
+	default:
+		return true
+	}
+}
+
+func (c *AttemptCoordinator) judgeExecuteStep(
+	ctx context.Context, run *attemptRun, ws AttemptWorkspace, staging attempt.StagingReport,
+	judgement executeStepJudgement,
+) AttemptRunResponse {
+	result := judgement.result
+	category, reason, reportValid := executeStepCategory(run, judgement.category, judgement.reason, result)
+	if category == AttemptCategoryCompleted && reportValid && !assetsMatch(run.assets.Files, result.report) {
+		return c.quarantine(ctx, run, ws, AttemptReasonAssetMismatch, nil)
+	}
+	if reportValid {
+		if !checkExecuteStepResult(staging, *result.report, category) {
+			return c.quarantine(ctx, run, ws, AttemptReasonStepResultMismatch, nil)
+		}
+		if err := c.journalTerminalParseErrors(ctx, run, result.report.ParseErrors); err != nil {
+			c.release(run, ws)
+			return run.response(AttemptCategoryFailed, AttemptReasonJournalUnavailable)
+		}
+	}
+	resp := run.response(category, reason)
+	for _, entry := range staging.Entries {
+		resp.StagedFiles++
+		resp.StagedBytes += entry.Size
+	}
+	journalErr := c.appendRow(ctx, run, EventAttemptFinished, attemptFinishedPayload{
+		AttemptID: run.attemptID, Category: category, ExitCode: judgement.outcome.ExitCode,
 		StagedFiles: resp.StagedFiles, StagedBytes: resp.StagedBytes, IPCDenied: run.ipcDenied,
 		SeccompProfileSHA256: reportSeccompProfile(result.report),
 	})
@@ -873,11 +987,17 @@ type attemptHandler struct {
 	completionDigest string
 	providerRefusal  leaf.ProviderReason
 	denied           int
+	executionCall    int
 }
 
 func (h *attemptHandler) Ping(context.Context) error { return nil }
 
 func (h *attemptHandler) ReportResult(_ context.Context, r attempt.WorkerReport) error {
+	if h.run != nil && h.run.req.Task == AttemptTaskExecuteStep {
+		if err := validateExecuteStepReport(r, executeStepMaxIterations(h.run.req)); err != nil {
+			return err
+		}
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.report != nil {

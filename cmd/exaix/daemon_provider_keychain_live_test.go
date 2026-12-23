@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform"
@@ -55,6 +56,12 @@ func (h liveAttemptCompletionHandler) ReportResult(context.Context, attempt.Work
 
 func (h liveAttemptCompletionHandler) Plan(context.Context, string) (attempt.ProviderCompletion, error) {
 	return attempt.ProviderCompletion{}, attempt.ErrInvalidCompletion
+}
+
+func (h liveAttemptCompletionHandler) ExecutionTurn(
+	context.Context, l0.ProviderRoundRequest, []attempt.ParseErrorEntry,
+) (l0.ProviderRoundResponse, error) {
+	return l0.ProviderRoundResponse{}, attempt.ErrInvalidCompletion
 }
 
 func (h liveAttemptCompletionHandler) Complete(
@@ -327,7 +334,7 @@ max_classification = "internal"
 		t.Fatal(err)
 	}
 	const workerToken = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	dir := shortTempDirWithMode(t, 0o711)
+	dir := shortTempDirSocket(t)
 	ch, err := workeripc.NewChannel(workeripc.ChannelConfig{
 		Dir: dir, AttemptID: "attempt-live-keychain", Token: workerToken,
 	})

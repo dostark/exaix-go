@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform/workeripc"
 )
 
@@ -39,11 +41,12 @@ const (
 )
 
 type recordingHandler struct {
-	mu        sync.Mutex
-	pings     int
-	reports   []attempt.WorkerReport
-	refusals  []attempt.IPCRefusal
-	reportErr error
+	mu         sync.Mutex
+	pings      int
+	reports    []attempt.WorkerReport
+	refusals   []attempt.IPCRefusal
+	executions int
+	reportErr  error
 }
 
 func (h *recordingHandler) Ping(context.Context) error {
@@ -59,6 +62,23 @@ func (h *recordingHandler) Complete(context.Context, string, *attempt.CallSite) 
 
 func (h *recordingHandler) Plan(context.Context, string) (attempt.ProviderCompletion, error) {
 	return attempt.ProviderCompletion{}, attempt.ErrInvalidCompletion
+}
+
+func (h *recordingHandler) ExecutionTurn(
+	_ context.Context, _ l0.ProviderRoundRequest, _ []attempt.ParseErrorEntry,
+) (l0.ProviderRoundResponse, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.executions++
+	return l0.ProviderRoundResponse{
+		Model: "fixture", Content: "execution reply", FinishReason: leaf.ProviderFinishStop,
+	}, nil
+}
+
+func (h *recordingHandler) executionSnapshot() (int, []attempt.IPCRefusal) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.executions, append([]attempt.IPCRefusal(nil), h.refusals...)
 }
 
 func (h *recordingHandler) ReportResult(_ context.Context, r attempt.WorkerReport) error {

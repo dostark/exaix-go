@@ -37,10 +37,10 @@ func shortTempDir(t *testing.T) string {
 	return dir
 }
 
-func shortTempDirWithMode(t *testing.T, mode os.FileMode) string {
+func shortTempDirSocket(t *testing.T) string {
 	t.Helper()
 	dir := shortTempDir(t)
-	if err := os.Chmod(dir, mode); err != nil {
+	if err := os.Chmod(dir, 0o711); err != nil {
 		t.Fatal(err)
 	}
 	return dir

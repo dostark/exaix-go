@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/platform/workeripc"
 )
 
@@ -77,6 +78,12 @@ func (h *probeHandler) Complete(context.Context, string, *attempt.CallSite) (att
 
 func (h *probeHandler) Plan(context.Context, string) (attempt.ProviderCompletion, error) {
 	return attempt.ProviderCompletion{}, attempt.ErrInvalidCompletion
+}
+
+func (h *probeHandler) ExecutionTurn(
+	context.Context, l0.ProviderRoundRequest, []attempt.ParseErrorEntry,
+) (l0.ProviderRoundResponse, error) {
+	return l0.ProviderRoundResponse{}, attempt.ErrInvalidCompletion
 }
 
 func (h *probeHandler) Ping(context.Context) error {
