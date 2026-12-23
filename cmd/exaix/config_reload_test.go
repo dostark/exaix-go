@@ -131,7 +131,6 @@ func configRowsWithAction(t *testing.T, d planDaemon, action string) []daemonAct
 	return rows
 }
 
-//nolint:gocyclo // The signal test runs the in-flight block, SIGHUP and next request in one flow.
 func TestConfigReloadSignalAppliesFromNextRound(t *testing.T) {
 	t.Setenv(l0.EnvLLMProvider, string(leaf.ProviderMock))
 	d := startToolsSliceDaemonWith(t, false, map[string]string{"README.md": "alpha\n"},
@@ -140,29 +139,19 @@ func TestConfigReloadSignalAppliesFromNextRound(t *testing.T) {
 		}})
 	defer d.stop()
 
-	binaryDir := filepath.Dir(d.binary)
-	realAgent := filepath.Join(binaryDir, "real-plan-agent")
-	if err := os.WriteFile(realAgent, []byte(fakePlanAgent), fakeOCIDirMode); err != nil {
-		t.Fatal(err)
-	}
-	gate := filepath.Join(binaryDir, "ga-gate")
-	if err := syscall.Mkfifo(gate, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	wrapper := "#!/bin/sh\nset -eu\ndir=$(dirname \"$0\")\nread _ < \"$dir/ga-gate\"\n" +
-		"exec \"$dir/real-plan-agent\" \"$@\"\n"
-	agentPath := filepath.Join(binaryDir, "run-plan-agent")
-	if err := os.WriteFile(agentPath, []byte(wrapper), fakeOCIDirMode); err != nil {
-		t.Fatal(err)
-	}
-
 	firstTrace := "11111111-1111-4111-8111-111111111111"
 	cursor := journalHeadRowID(t, d.journal)
 	first := createPortalRequest(t, d, "docs", firstTrace, toolsSliceBody)
 	if first.code != wantOK {
 		t.Fatalf("first portal request = %+v", first)
 	}
-	waitForConfigEventSince(t, d, daemon.EventAttemptStarted, cursor)
+	waitForConfigEventSince(t, d, daemon.EventRequestPlanned, cursor)
+
+	firstTraceRows := traceRows(t, d, firstTrace)
+	if traceHasAction(firstTraceRows, daemon.EventPlanningToolLoopCompleted) ||
+		traceHasAction(firstTraceRows, "dynamic_tool_call") {
+		t.Fatalf("initial run used tools before reload:\n%+v", firstTraceRows)
+	}
 
 	before := configFileGeneration(t, d.config)
 	reloaded := strings.Replace(mustReadFile(t, d.config), "tools_enabled = false", "tools_enabled = true", 1)
@@ -174,27 +163,6 @@ func TestConfigReloadSignalAppliesFromNextRound(t *testing.T) {
 	waitForConfigEventSince(t, d, daemon.EventConfigReloadApplied, cursor)
 	if after := configFileGeneration(t, d.config); after == before {
 		t.Fatal("config file bytes did not change")
-	}
-
-	writer, err := os.OpenFile(gate, os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := writer.WriteString("\n"); err != nil {
-		t.Fatal(err)
-	}
-	if err := writer.Close(); err != nil {
-		t.Fatal(err)
-	}
-	waitForConfigEventSince(t, d, daemon.EventRequestPlanned, cursor)
-
-	firstTraceRows := traceRows(t, d, firstTrace)
-	if traceHasAction(firstTraceRows, daemon.EventPlanningToolLoopCompleted) ||
-		traceHasAction(firstTraceRows, "dynamic_tool_call") {
-		t.Fatalf("in-flight run changed its snapshot:\n%+v", firstTraceRows)
-	}
-	if err := os.WriteFile(agentPath, []byte(fakePlanAgent), fakeOCIDirMode); err != nil {
-		t.Fatal(err)
 	}
 
 	secondTrace := "22222222-2222-4222-8222-222222222222"

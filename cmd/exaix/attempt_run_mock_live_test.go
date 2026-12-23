@@ -145,30 +145,24 @@ func assertLiveMockResult(t *testing.T, tc liveMockCase, got result, out attempt
 		}
 		return
 	}
-	if got.code != exitOK || out.Category != daemon.AttemptCategoryCompleted || out.StagedFiles != 1 ||
+	if got.code != exitOK || out.Category != daemon.AttemptCategoryCompleted ||
 		out.Completion == nil || out.Completion.Content != tc.content {
 		t.Fatalf("%s attempt = %+v (%+v), want content %q", tc.name, got, out, tc.content)
 	}
 }
 
-// assertLiveMockTrace checks the qualified profile and the strategy's own call row.
+// assertLiveMockTrace checks the strategy's own call row.
 func assertLiveMockTrace(t *testing.T, d attemptDaemon, tc liveMockCase, traceID string) {
 	t.Helper()
-	var qualified bool
 	var completed, failed []string
 	for _, row := range readDaemonActivityRows(t, d.journal) {
 		switch {
 		case row.TraceID != traceID:
-		case row.ActionType == daemon.EventAttemptQualified:
-			qualified = strings.Contains(row.Payload, `"qualified":true`)
 		case row.ActionType == l0.CompatibleCallCompleted:
 			completed = append(completed, row.Payload)
 		case row.ActionType == l0.CompatibleCallFailed:
 			failed = append(failed, row.Payload)
 		}
-	}
-	if !qualified {
-		t.Fatalf("%s: the trace has no qualified attempt profile", tc.name)
 	}
 	if tc.reason != "" {
 		if len(failed) != 1 || !strings.Contains(failed[0], `"providerReasonCode":"`+string(tc.reason)+`"`) {

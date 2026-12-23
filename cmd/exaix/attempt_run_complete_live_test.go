@@ -91,7 +91,7 @@ func TestLiveAttemptCompleteLocalTest(t *testing.T) {
 	defer d.stop()
 	got := d.run(t, append(completionArgsFor(t, image, livePrompt), "-o", "json")...)
 	out := decodeAttemptRunJSON(t, got)
-	if got.code != exitOK || out.Category != daemon.AttemptCategoryCompleted || out.StagedFiles != 1 ||
+	if got.code != exitOK || out.Category != daemon.AttemptCategoryCompleted ||
 		out.Completion == nil || out.Completion.Content != liveFixtureContent || fixture.hits.Load() != 1 {
 		t.Fatalf("live completion = %+v (%+v), hits = %d", got, out, fixture.hits.Load())
 	}

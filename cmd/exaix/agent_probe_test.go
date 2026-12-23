@@ -63,18 +63,6 @@ func writeNetDev(t *testing.T, names ...string) string {
 	return path
 }
 
-func testAgentCompletePaths(t *testing.T, assets, staging, socket string) agentCompletePaths {
-	t.Helper()
-	return agentCompletePaths{
-		socket:         socket,
-		assets:         assets,
-		staging:        staging,
-		mountinfo:      writeMountInfo(t, probeMountLine(rootMountPoint, "ro"), probeMountLine(assets, "ro")),
-		netdev:         writeNetDev(t, agentLoopbackInterface),
-		expectedMounts: []string{rootMountPoint, assets},
-	}
-}
-
 // probeHandler records what the worker channel accepted and refused.
 type probeHandler struct {
 	mu      sync.Mutex

@@ -41,7 +41,15 @@ type mountVerification struct {
 	ReadOnly        map[string]bool
 }
 
-// workerInputs holds the mount and network observations captured before Landlock.
+type agentCompletePaths struct {
+	socket, assets, staging string
+	mountinfo, netdev       string
+	expectedMounts          []string
+	mounts                  mountVerification
+	interfaces              []string
+}
+
+// workerInputs holds the mount and network observations captured before task input.
 type workerInputs struct {
 	Mounts     mountVerification
 	Interfaces []string

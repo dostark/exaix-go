@@ -3,7 +3,6 @@
 package main
 
 import (
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -213,7 +212,7 @@ func TestAttemptRunCompleteLocalTest(t *testing.T) {
 	defer d.stop()
 	got := d.run(t, append(completionArgs(t, "question"), "-o", "json")...)
 	out := decodeAttemptRunJSON(t, got)
-	if got.code != exitOK || out.Category != daemon.AttemptCategoryCompleted || out.StagedFiles != 1 ||
+	if got.code != exitOK || out.Category != daemon.AttemptCategoryCompleted ||
 		out.Completion == nil || out.Completion.Content != "fixture completion" || fixture.hits.Load() != 1 {
 		t.Fatalf("completion = %+v, hits = %d", got, fixture.hits.Load())
 	}
@@ -268,10 +267,6 @@ func assertCompletionJournal(t *testing.T, d attemptDaemon, trace string) {
 // assertCompletionJournalWithout checks the completion trace rows and that no payload holds key.
 func assertCompletionJournalWithout(t *testing.T, d attemptDaemon, trace, key string) {
 	t.Helper()
-	agent, err := os.ReadFile(d.binary)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var actions []string
 	for _, row := range readDaemonActivityRows(t, d.journal) {
 		if row.TraceID != trace {
@@ -280,16 +275,10 @@ func assertCompletionJournalWithout(t *testing.T, d attemptDaemon, trace, key st
 		if strings.Contains(row.Payload, key) {
 			t.Fatal("provider credential in journal")
 		}
-		if row.ActionType == daemon.EventAttemptStarted {
-			want := fmt.Sprintf(`"agent_sha256":"%x"`, sha256.Sum256(agent))
-			if !strings.Contains(row.Payload, want) {
-				t.Fatalf("attempt.started lacks the mounted agent digest: %s", row.Payload)
-			}
-		}
 		actions = append(actions, row.ActionType)
 	}
 	want := []string{
-		daemon.EventAttemptQualified, daemon.EventAttemptStarted, daemon.EventEgressAllowed,
+		daemon.EventAttemptStarted, daemon.EventEgressAllowed,
 		l0.CompatibleCallStarted, l0.CompatibleCallCompleted, l0.CompatibleUsageRecorded, daemon.EventAttemptFinished,
 	}
 	if !slices.Equal(actions, want) {
@@ -323,29 +312,6 @@ func TestAttemptRunCompleteEscapesOutput(t *testing.T) {
 	out := decodeAttemptRunJSON(t, got)
 	if got.code != exitOK || out.Completion == nil || out.Completion.Content != content {
 		t.Fatalf("JSON output = %+v", got)
-	}
-}
-
-func TestAttemptRunCompleteQuarantinesInvalidResult(t *testing.T) {
-	fixture := newProviderFixture(t, "compat-fixture-v1", "fixture completion")
-	d := startCompletionDaemon(t, fixture, true)
-	defer d.stop()
-	mode := filepath.Join(filepath.Dir(d.binary), "complete-artifact-mode")
-	for _, value := range []string{"missing", "changed", "extra", "extra-dir", "link"} {
-		t.Run(value, func(t *testing.T) {
-			if err := os.WriteFile(mode, []byte(value), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			got := d.run(t, append(completionArgs(t, "question"), "-o", "json")...)
-			out := decodeAttemptRunJSON(t, got)
-			if out.KeptDir != "" {
-				defer removeKeptAttempt(t, out.KeptDir)
-			}
-			if got.code != exitFailure || out.Category != daemon.AttemptCategoryQuarantined ||
-				out.Completion != nil || out.KeptDir == "" {
-				t.Fatalf("invalid result was not quarantined: %+v", got)
-			}
-		})
 	}
 }
 

@@ -371,6 +371,9 @@ func (c *AttemptCoordinator) Run(ctx context.Context, req AttemptRunRequest) Att
 		c.completionActive.Store(true)
 		defer c.completionActive.Store(false)
 	}
+	if req.Task == AttemptTaskPlan || req.Task == AttemptTaskComplete {
+		return c.runDirectProviderTask(ctx, run)
+	}
 	if reason, ok := c.admit(ctx, run); !ok {
 		return c.refuse(ctx, run, reason)
 	}
@@ -383,23 +386,115 @@ func (c *AttemptCoordinator) Run(ctx context.Context, req AttemptRunRequest) Att
 }
 
 func (c *AttemptCoordinator) resolveAttemptAssets(ctx context.Context, req AttemptRunRequest) (AttemptAssets, error) {
-	if req.Task == AttemptTaskPlan {
-		return AttemptAssets{Files: map[string][]byte{
-			attempt.CompletionPromptPath: []byte(*req.Prompt),
-		}}, nil
-	}
-	if req.Task == AttemptTaskComplete {
-		files := map[string][]byte{attempt.CompletionPromptPath: []byte(*req.Prompt)}
-		if req.CallSite != nil {
-			site, err := attempt.EncodeCallSite(*req.CallSite)
-			if err != nil {
-				return AttemptAssets{}, err
-			}
-			files[attempt.CompletionCallSitePath] = site
-		}
-		return AttemptAssets{Files: files}, nil
-	}
 	return c.seams.Assets.Resolve(ctx, req.Role, req.Lang)
+}
+
+// runDirectProviderTask runs daemon-side plan and complete tasks directly without spawning an OCI container.
+func (c *AttemptCoordinator) runDirectProviderTask(ctx context.Context, run *attemptRun) AttemptRunResponse {
+	attemptID, err := c.startup.NewID()
+	if err != nil {
+		return c.refuse(ctx, run, AttemptReasonIsolationUnavailable)
+	}
+	run.attemptID = attemptID
+	if err := c.appendRow(ctx, run, EventAttemptStarted, c.startedPayload(run, "")); err != nil {
+		return run.response(AttemptCategoryFailed, AttemptReasonJournalUnavailable)
+	}
+	runCtx, cancelRun := context.WithTimeout(ctx, run.req.EffectiveTimeout())
+	defer cancelRun()
+	completion, callErr := c.executeDirectProviderCall(runCtx, run)
+	category, reason, reply := classifyDirectProviderOutcome(ctx, runCtx, run.req.Task, completion, callErr)
+	resp := run.response(category, reason)
+	resp.Completion = reply
+	cleanupCtx := context.WithoutCancel(ctx)
+	if journalErr := c.appendRow(cleanupCtx, run, EventAttemptFinished, attemptFinishedPayload{
+		AttemptID: run.attemptID, Category: category, ExitCode: directExitCode(category),
+	}); journalErr != nil {
+		return run.response(AttemptCategoryFailed, AttemptReasonJournalUnavailable)
+	}
+	return resp
+}
+
+func (c *AttemptCoordinator) executeDirectProviderCall(
+	ctx context.Context, run *attemptRun,
+) (attempt.ProviderCompletion, error) {
+	if c.startup.Provider == nil {
+		return attempt.ProviderCompletion{}, providerReasonErr(leaf.ProviderScopeDenied)
+	}
+	if run.req.Task == AttemptTaskComplete {
+		return c.startup.Provider.Complete(ctx, AdmittedCompletion{
+			AttemptID: run.attemptID, TraceID: run.traceID, Mode: attempt.WorkerModeSandboxed,
+			Prompt: *run.req.Prompt, CallSite: run.req.CallSite,
+			Task: AttemptTaskComplete, Classification: leaf.DataClassificationInternal,
+		})
+	}
+	if run.req.PlanningTools != nil {
+		return c.executeDirectPlanTools(ctx, run)
+	}
+	return c.startup.Provider.Complete(ctx, AdmittedCompletion{
+		AttemptID: run.attemptID, TraceID: run.traceID, Mode: attempt.WorkerModeSandboxed,
+		Prompt: *run.req.Prompt, Task: AttemptTaskPlan, Classification: run.req.Classification,
+	})
+}
+
+func (c *AttemptCoordinator) executeDirectPlanTools(
+	ctx context.Context, run *attemptRun,
+) (attempt.ProviderCompletion, error) {
+	spec := run.req.PlanningTools
+	startup := c.startup
+	session, err := NewPlanningToolSession(PlanningToolSessionConfig{
+		AttemptID: run.attemptID, TraceID: run.traceID, Role: run.req.Role,
+		ProviderSelection: startup.ProviderSelection,
+		Binding:           spec.Binding, Loop: spec.Loop, PromptBudget: spec.PromptBudget,
+		Classification: run.req.Classification,
+		ConfigSource:   startup.PlanningConfig, BindingChecker: startup.BindingChecker,
+		Tokenizer: startup.Tokenizer, Provider: startup.Provider, Portal: startup.PortalTools,
+		MemorySearch: startup.MemorySearch,
+		Journal:      startup.Journal, Clock: startup.Clock, NewID: startup.NewID, Logger: startup.Logger,
+	})
+	if err != nil {
+		return attempt.ProviderCompletion{}, providerReasonErr(leaf.ProviderScopeDenied)
+	}
+	resp, err := session.Run(ctx, run.attemptID)
+	if err != nil {
+		return attempt.ProviderCompletion{}, err
+	}
+	return attempt.ProviderCompletion{
+		Model: resp.Model, Content: resp.Content, FinishReason: resp.FinishReason,
+	}, nil
+}
+
+func classifyDirectProviderOutcome(
+	parentCtx, runCtx context.Context, task string, completion attempt.ProviderCompletion, callErr error,
+) (category, reason string, reply *attempt.ProviderCompletion) {
+	if callErr != nil {
+		if parentCtx.Err() != nil {
+			return AttemptCategoryCancelled, "", nil
+		}
+		if runCtx.Err() != nil {
+			return AttemptCategoryFailed, attempt.OutcomeTimedOut, nil
+		}
+		if refusal, ok := errors.AsType[*attempt.ProviderError](callErr); ok {
+			return AttemptCategoryFailed, string(refusal.Reason()), nil
+		}
+		return AttemptCategoryFailed, string(leaf.ProviderErrorReason), nil
+	}
+	if _, err := encodeTaskReply(task, completion); err != nil {
+		return AttemptCategoryFailed, string(leaf.ProviderResponseInvalid), nil
+	}
+	if parentCtx.Err() != nil {
+		return AttemptCategoryCancelled, "", nil
+	}
+	if runCtx.Err() != nil {
+		return AttemptCategoryFailed, attempt.OutcomeTimedOut, nil
+	}
+	return AttemptCategoryCompleted, "", &completion
+}
+
+func directExitCode(category string) int {
+	if category == AttemptCategoryCompleted {
+		return 0
+	}
+	return 1
 }
 
 func validAttemptRequest(req *AttemptRunRequest) bool {

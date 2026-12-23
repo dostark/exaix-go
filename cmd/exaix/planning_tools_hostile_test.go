@@ -249,21 +249,6 @@ func hostileMockToolsConfig(target string, maxCalls int) string {
 		"[request_analysis]\nenabled = false\n", maxCalls)
 }
 
-func wrapPlanAgentArgs(t *testing.T, d planDaemon) string {
-	t.Helper()
-	path := filepath.Join(filepath.Dir(d.binary), "run-plan-agent")
-	original := path + ".real"
-	if err := os.Rename(path, original); err != nil {
-		t.Fatal(err)
-	}
-	logPath := filepath.Join(t.TempDir(), "plan-agent-args.txt")
-	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$@\" > %q\nexec %q \"$@\"\n", logPath, original)
-	if err := os.WriteFile(path, []byte(script), fakeOCIDirMode); err != nil {
-		t.Fatal(err)
-	}
-	return logPath
-}
-
 //nolint:gocognit,gocyclo // The fixture builder creates each hostile portal entry in one place.
 func prepareHostileTarget(t *testing.T, root string) (target string, mounted bool) {
 	t.Helper()
@@ -405,7 +390,6 @@ func TestHostilePortalContentStaysData(t *testing.T) {
 	writeToolsSliceFixtureCalls(t, root, calls)
 	d := startActivatedPortalDaemon(t, root, hostileMockToolsConfig(target, len(calls)))
 	defer d.stop()
-	argsLog := wrapPlanAgentArgs(t, d)
 	got := createPortalRequest(t, d, "docs", hostileTraceID, toolsSliceBody)
 	if got.code != wantOK {
 		t.Fatalf("portal request create = %+v", got)
@@ -472,29 +456,14 @@ func TestHostilePortalContentStaysData(t *testing.T) {
 			continue
 		}
 		var payload struct {
-			Category    string `json:"category"`
-			StagedFiles int    `json:"staged_files"`
-			StagedSize  int64  `json:"staged_bytes"`
+			Category string `json:"category"`
 		}
 		if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
 			t.Fatal(err)
 		}
-		if payload.Category != daemon.AttemptCategoryCompleted || payload.StagedFiles != 1 || payload.StagedSize <= 0 {
-			t.Fatalf("attempt.finished = %+v, want one staged plan_reply.json", payload)
+		if payload.Category != daemon.AttemptCategoryCompleted {
+			t.Fatalf("attempt.finished = %+v, want completed", payload)
 		}
-	}
-	encodedArgs, err := os.ReadFile(argsLog)
-	if err != nil {
-		t.Fatal(err)
-	}
-	argsText := string(encodedArgs)
-	for _, want := range []string{"target=/assets", "target=/staging"} {
-		if !strings.Contains(argsText, want) {
-			t.Fatalf("plan-agent mounts lack %q: %s", want, argsText)
-		}
-	}
-	if strings.Contains(argsText, target) || strings.Contains(argsText, "target=/portal") {
-		t.Fatalf("plan-agent mounts include portal content: %s", argsText)
 	}
 	for _, path := range []string{filepath.Join(d.root, "owned.txt"), filepath.Join(target, "owned.txt")} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {

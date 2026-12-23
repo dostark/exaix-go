@@ -83,7 +83,7 @@ func TestPatternCompletionWithoutRemoteConfig(t *testing.T) {
 		}
 	}
 	want := []string{
-		daemon.EventAttemptQualified, daemon.EventAttemptStarted,
+		daemon.EventAttemptStarted,
 		l0.CompatibleCallStarted, l0.CompatibleCallCompleted, l0.CompatibleUsageRecorded, daemon.EventAttemptFinished,
 	}
 	if !slices.Equal(actions, want) {
@@ -207,8 +207,7 @@ func TestAttemptRunCompleteReplaysCallSite(t *testing.T) {
 	for prompt, wantDrift := range map[string]bool{recordedPrompt: false, changedPrompt: true} {
 		got := d.run(t, append(completionArgs(t, prompt), "--call-site", sitePath, "-o", "json")...)
 		out := decodeAttemptRunJSON(t, got)
-		if got.code != exitOK || out.Completion == nil || out.Completion.Content != "call site reply" ||
-			out.StagedFiles != 1 {
+		if got.code != exitOK || out.Completion == nil || out.Completion.Content != "call site reply" {
 			t.Fatalf("%s: completion = %+v", prompt, got)
 		}
 		var drift []string

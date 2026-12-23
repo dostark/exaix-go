@@ -147,7 +147,7 @@ func TestDaemonProviderRemotePolicy(t *testing.T) {
 		}
 	}
 	want := []string{
-		daemon.EventAttemptQualified, daemon.EventAttemptStarted, daemon.EventEgressAllowed,
+		daemon.EventAttemptStarted, daemon.EventEgressAllowed,
 		l0.CompatibleCallStarted, l0.CompatibleCallFailed, daemon.EventProviderCallSettled,
 		daemon.EventAttemptFinished,
 	}
