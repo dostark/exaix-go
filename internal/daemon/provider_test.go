@@ -1962,7 +1962,7 @@ func TestOpenRouterStructuredRoundRetryAndValidation(t *testing.T) {
 		sender := &fakeProviderSender{onSendRound: func(
 			context.Context, broker.EgressPermit,
 		) (daemon.ProviderRoundHTTPResult, error) {
-			return okReply(`{"files":"a.txt","count":"two"}`), nil
+			return okReply(`{"files":["a`), nil
 		}}
 		provider := openRouterMappingBroker(t, cfg, journal, sender, &logBuffer{})
 		_, err := provider.CompleteRound(t.Context(), structuredRound())

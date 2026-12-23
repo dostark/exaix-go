@@ -46,7 +46,11 @@ func TestRouteReplayOpenRouterEligibility(t *testing.T) {
 		{name: "default model lists tools", model: "openai/gpt-4o-mini", wantReplay: ReplayNativeConversation},
 		{name: "qwen lists tools", model: "qwen/qwen3.7-flash", wantReplay: ReplayNativeConversation},
 		{name: "no tools capability", model: "nvidia/switchyard", wantReplay: ""},
-		{name: "unknown model", model: "nobody/no-such-model", wantReplay: ""},
+		{
+			name:       "unknown model defaults to native tools",
+			model:      "nobody/no-such-model",
+			wantReplay: ReplayNativeConversation,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

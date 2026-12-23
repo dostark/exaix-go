@@ -10,10 +10,11 @@ func RouteReplay(selection ProviderSelection) ReplayMode {
 	case leaf.ProviderOpenAIChat:
 		return ReplayNativeConversation
 	case leaf.ProviderOpenRouter:
-		if capability, ok := DefaultOpenRouterCapabilities().Lookup(selection.Model); ok && capability.SupportsTools() {
-			return ReplayNativeConversation
+		capability, ok := DefaultOpenRouterCapabilities().Lookup(selection.Model)
+		if ok && !capability.SupportsTools() {
+			return ""
 		}
-		return ""
+		return ReplayNativeConversation
 	default:
 		return ""
 	}

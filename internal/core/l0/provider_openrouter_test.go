@@ -805,382 +805,40 @@ func TestOpenRouterStructuredOutputRetryAndValidation(t *testing.T) {
 	strict := json.RawMessage(`{"type":"object","properties":{"files":{"type":"array",` +
 		`"items":{"type":"string"}},"count":{"type":"integer"}},"required":["files","count"],` +
 		`"additionalProperties":false}`)
-	plan := assertOpenRouterStructuredPlans(t, strict)
-	assertOpenRouterStructuredValidation(t, strict, plan)
-	assertOpenRouterStructuredRequest(t, strict)
-	assertOpenRouterStructuredOptionalNulls(t)
-	assertOpenRouterStructuredDefsStrict(t)
-	assertOpenRouterStructuredConstraints(t)
-	assertOpenRouterStructuredNumericEnumConst(t)
-	assertOpenRouterStructuredSchemaRejections(t)
+	plan := assertOpenRouterSimplePlans(t, strict)
+	assertOpenRouterSimpleCompletion(t, strict, plan)
+	assertOpenRouterSimpleRequest(t, strict)
 }
 
-func assertOpenRouterStructuredOptionalNulls(t *testing.T) {
-	t.Helper()
-	assertOpenRouterOptionalNullStrips(t)
-	assertOpenRouterLegalNullPreserves(t)
-}
-
-func assertOpenRouterOptionalNullStrips(t *testing.T) {
-	t.Helper()
-	schema := json.RawMessage(`{"type":"object","properties":{"a":{"type":"string"},` +
-		`"b":{"type":"string"},"c":{"anyOf":[{"type":"string"},{"type":"null"}]}},` +
-		`"required":["a","c"]}`)
-	plan, err := PlanOpenRouterOutput(schema)
-	if err != nil || plan.Mode != "json_schema" {
-		t.Fatalf("optional-null schema plan = %+v, %v", plan, err)
-	}
-	result, err := CompleteOpenRouterStructuredOutput(OpenRouterResult{
-		Content: `{"a":"x","b":null,"c":null}`, FinishReason: "stop",
-	}, schema, plan)
-	if err != nil {
-		t.Fatalf("optional-null reply refused: %v", err)
-	}
-	var got map[string]any
-	if err = json.Unmarshal([]byte(result.Content), &got); err != nil {
-		t.Fatalf("normalized content = %q: %v", result.Content, err)
-	}
-	if _, hasB := got["b"]; hasB {
-		t.Fatalf("introduced optional null was not stripped: %s", result.Content)
-	}
-	if _, hasC := got["c"]; !hasC || got["c"] != nil || got["a"] != "x" {
-		t.Fatalf("legal fields changed: %s", result.Content)
-	}
-}
-
-func assertOpenRouterLegalNullPreserves(t *testing.T) {
-	t.Helper()
-	legal := json.RawMessage(`{"type":"object","properties":{"enumValue":{"enum":["x",null]},` +
-		`"constValue":{"const":null},"unionValue":{"type":["string","null"]},` +
-		`"nested":{"$ref":"#/$defs/Nullable"},"choice":{"anyOf":[{"type":"null"},{"type":"string"}]}},` +
-		`"$defs":{"Nullable":{"type":"object","properties":{"value":{"enum":["y",null]}}}}}`)
-	legalPlan, err := PlanOpenRouterOutput(legal)
-	if err != nil || legalPlan.Mode != "json_schema" {
-		t.Fatalf("legal-null schema plan = %+v, %v", legalPlan, err)
-	}
-	legalResult, err := CompleteOpenRouterStructuredOutput(OpenRouterResult{
-		Content: `{"enumValue":null,"constValue":null,"unionValue":null,` +
-			`"nested":{"value":null},"choice":null}`,
-		FinishReason: "stop",
-	}, legal, legalPlan)
-	if err != nil {
-		t.Fatalf("legal null reply refused: %v", err)
-	}
-	var legalGot map[string]any
-	if err = json.Unmarshal([]byte(legalResult.Content), &legalGot); err != nil {
-		t.Fatalf("legal normalized content = %q: %v", legalResult.Content, err)
-	}
-	for _, key := range []string{"enumValue", "constValue", "unionValue", "choice"} {
-		if value, present := legalGot[key]; !present || value != nil {
-			t.Fatalf("legal null %s changed: %s", key, legalResult.Content)
-		}
-	}
-}
-
-func openRouterDefsTestSchema() json.RawMessage {
-	return json.RawMessage(`{"type":"object","properties":{"child":{"$ref":"#/$defs/Child"},` +
-		`"choice":{"anyOf":[{"type":"object","properties":{"kind":{"const":"a"},"note":{"type":"string"}},` +
-		`"required":["kind"]},{"type":"object","properties":{"kind":{"const":"b"},"count":{"type":"number"}},` +
-		`"required":["kind"]}]}},"required":["child","choice"],"$defs":{"Child":{"type":"object",` +
-		`"properties":{"title":{"type":"string"},"optional":{"type":"string"}},"required":["title"]}}}`)
-}
-
-func assertOpenRouterStructuredDefsStrict(t *testing.T) {
-	t.Helper()
-	schema := openRouterDefsTestSchema()
-	plan, err := PlanOpenRouterOutput(schema)
-	if err != nil || plan.Mode != "json_schema" {
-		t.Fatalf("defs schema plan = %+v, %v", plan, err)
-	}
-	assertOpenRouterDefsStrictSchema(t, plan)
-	assertOpenRouterDefsStripsNulls(t, schema, plan)
-	assertOpenRouterDefsNonStrictPlan(t)
-}
-
-func assertOpenRouterDefsStrictSchema(t *testing.T, plan OpenRouterStructuredPlan) {
-	t.Helper()
-	strict := openRouterStrictSchema(t, plan)
-	defs, ok := strict["$defs"].(map[string]any)
-	if !ok {
-		t.Fatalf("strict schema lost $defs: %v", strict)
-	}
-	child, ok := defs["Child"].(map[string]any)
-	if !ok {
-		t.Fatalf("strict schema lost Child: %v", defs)
-	}
-	if allowed, isBool := child["additionalProperties"].(bool); !isBool || allowed {
-		t.Fatalf("strict $defs Child did not close additionalProperties: %v", child)
-	}
-	required, ok := child["required"].([]any)
-	if !ok || len(required) != 2 || !slicesContainAny(required, "title") || !slicesContainAny(required, "optional") {
-		t.Fatalf("strict $defs Child required = %v", child["required"])
-	}
-	props, ok := child["properties"].(map[string]any)
-	if !ok {
-		t.Fatalf("strict $defs Child lacks properties: %v", child)
-	}
-	optional, _ := props["optional"].(map[string]any)
-	if _, wrapped := optional["anyOf"]; !wrapped {
-		t.Fatalf("strict $defs optional property was not made nullable: %v", props)
-	}
-}
-
-func assertOpenRouterDefsStripsNulls(t *testing.T, schema json.RawMessage, plan OpenRouterStructuredPlan) {
-	t.Helper()
-	result, err := CompleteOpenRouterStructuredOutput(OpenRouterResult{
-		Content:      `{"child":{"title":"t","optional":null},"choice":{"kind":"a","note":null}}`,
-		FinishReason: "stop",
-	}, schema, plan)
-	if err != nil {
-		t.Fatalf("refs/anyOf optional-null reply refused: %v", err)
-	}
-	var got struct {
-		Child  map[string]any `json:"child"`
-		Choice map[string]any `json:"choice"`
-	}
-	if err = json.Unmarshal([]byte(result.Content), &got); err != nil {
-		t.Fatalf("refs normalized content = %q: %v", result.Content, err)
-	}
-	if _, present := got.Child["optional"]; present {
-		t.Fatalf("optional child null was not stripped: %s", result.Content)
-	}
-	if _, present := got.Choice["note"]; present {
-		t.Fatalf("optional anyOf branch null was not stripped: %s", result.Content)
-	}
-}
-
-func assertOpenRouterDefsNonStrictPlan(t *testing.T) {
-	t.Helper()
-	for _, raw := range []string{
-		`{"type":"object","properties":{"value":{"type":"string"}},"required":["value"],` +
-			`"$defs":{"Record":{"type":"object","additionalProperties":{"type":"string"}}}}`,
-		`{"$ref":"#/$defs/Record","$defs":{"Record":{"type":"object",` +
-			`"additionalProperties":{"type":"string"}}}}`,
-	} {
-		nestedPlan, err := PlanOpenRouterOutput(json.RawMessage(raw))
-		if err != nil || nestedPlan.Mode != "json_object" ||
-			nestedPlan.Reason != "schema_not_strict_representable" {
-			t.Fatalf("non-strict $defs schema plan = %+v, %v", nestedPlan, err)
-		}
-	}
-}
-
-func slicesContainAny(values []any, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
-}
-
-func openRouterStrictSchema(t *testing.T, plan OpenRouterStructuredPlan) map[string]any {
-	t.Helper()
-	var format struct {
-		Type       string `json:"type"`
-		JSONSchema struct {
-			Strict bool           `json:"strict"`
-			Schema map[string]any `json:"schema"`
-		} `json:"json_schema"`
-	}
-	if err := json.Unmarshal(plan.ResponseFormat, &format); err != nil {
-		t.Fatalf("response format = %s: %v", plan.ResponseFormat, err)
-	}
-	if format.Type != "json_schema" || !format.JSONSchema.Strict || format.JSONSchema.Schema == nil {
-		t.Fatalf("response format is not strict json_schema: %s", plan.ResponseFormat)
-	}
-	return format.JSONSchema.Schema
-}
-
-func assertOpenRouterStructuredConstraints(t *testing.T) {
-	t.Helper()
-	schema := json.RawMessage(`{"type":"object","properties":{` +
-		`"min":{"type":"number","minimum":0},"max":{"type":"number","maximum":10},` +
-		`"exMin":{"type":"number","exclusiveMinimum":0},"exMax":{"type":"number","exclusiveMaximum":10},` +
-		`"mult":{"type":"number","multipleOf":0.1},` +
-		`"steps":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":2}},` +
-		`"required":["min","max","exMin","exMax","mult","steps"]}`)
-	plan, err := PlanOpenRouterOutput(schema)
-	if err != nil || plan.Mode != "json_schema" {
-		t.Fatalf("constraint schema plan = %+v, %v", plan, err)
-	}
-	valid := `{"min":0,"max":10,"exMin":0.1,"exMax":9.9,"mult":0.3,"steps":["a"]}`
-	if _, err := CompleteOpenRouterStructuredOutput(OpenRouterResult{
-		Content: valid, FinishReason: "stop",
-	}, schema, plan); err != nil {
-		t.Fatalf("valid constrained content %s refused: %v", valid, err)
-	}
-	invalid := map[string]string{
-		"minimum":           `{"min":-0.1,"max":10,"exMin":0.1,"exMax":9.9,"mult":0.3,"steps":["a"]}`,
-		"maximum":           `{"min":0,"max":10.1,"exMin":0.1,"exMax":9.9,"mult":0.3,"steps":["a"]}`,
-		"exclusive minimum": `{"min":0,"max":10,"exMin":0,"exMax":9.9,"mult":0.3,"steps":["a"]}`,
-		"exclusive maximum": `{"min":0,"max":10,"exMin":0.1,"exMax":10,"mult":0.3,"steps":["a"]}`,
-		"multiple of":       `{"min":0,"max":10,"exMin":0.1,"exMax":9.9,"mult":2.33,"steps":["a"]}`,
-		"empty steps":       `{"min":0,"max":10,"exMin":0.1,"exMax":9.9,"mult":0.3,"steps":[]}`,
-		"too many steps":    `{"min":0,"max":10,"exMin":0.1,"exMax":9.9,"mult":0.3,"steps":["a","b","c"]}`,
-	}
-	for name, content := range invalid {
-		t.Run(name, func(t *testing.T) {
-			if _, err := CompleteOpenRouterStructuredOutput(OpenRouterResult{
-				Content: content, FinishReason: "stop",
-			}, schema, plan); !errors.Is(err, ErrCompatibleResponseInvalid) {
-				t.Fatalf("invalid constrained content %s error = %v", content, err)
-			}
-		})
-	}
-}
-
-func assertOpenRouterStructuredNumericEnumConst(t *testing.T) {
-	t.Helper()
-	schema := json.RawMessage(`{"type":"object","properties":{` +
-		`"enumNumber":{"enum":[1,2]},"constNumber":{"const":3},` +
-		`"zero":{"enum":[0]},"negative":{"const":-2},"fraction":{"enum":[1.5,2.5]},` +
-		`"nestedEnum":{"enum":[{"a":[1,{"b":2}]}]},"nestedConst":{"const":[0,-1.5,{"k":4}]},` +
-		`"label":{"enum":["one","two"]},"flag":{"const":true}},` +
-		`"required":["enumNumber","constNumber","zero","negative","fraction",` +
-		`"nestedEnum","nestedConst","label","flag"]}`)
-	plan, err := PlanOpenRouterOutput(schema)
-	if err != nil || plan.Mode != "json_schema" {
-		t.Fatalf("numeric enum/const schema plan = %+v, %v", plan, err)
-	}
-	valid := map[string]string{
-		"values": `{"enumNumber":1,"constNumber":3,"zero":0,"negative":-2,` +
-			`"fraction":1.5,"nestedEnum":{"a":[1,{"b":2}]},` +
-			`"nestedConst":[0,-1.5,{"k":4}],"label":"one","flag":true}`,
-		"numeric lexical forms": `{"enumNumber":2.0,"constNumber":3.0,"zero":0e0,` +
-			`"negative":-2.0,"fraction":1.50,"nestedEnum":{"a":[1.0,{"b":2.0}]},` +
-			`"nestedConst":[0.0,-1.5,{"k":4.0}],"label":"two","flag":true}`,
-	}
-	for name, content := range valid {
-		t.Run("valid "+name, func(t *testing.T) {
-			result, err := CompleteOpenRouterStructuredOutput(OpenRouterResult{
-				Content: content, FinishReason: "stop",
-			}, schema, plan)
-			if err != nil {
-				t.Fatalf("valid numeric enum/const content %s refused: %v", content, err)
-			}
-			if result.Content != content {
-				t.Fatalf("normalized content = %q, want %q", result.Content, content)
-			}
-		})
-	}
-	invalid := map[string]string{
-		"enum mismatch": `{"enumNumber":3,"constNumber":3,"zero":0,"negative":-2,` +
-			`"fraction":1.5,"nestedEnum":{"a":[1,{"b":2}]},"nestedConst":[0,-1.5,{"k":4}],` +
-			`"label":"one","flag":true}`,
-		"const mismatch": `{"enumNumber":1,"constNumber":4,"zero":0,"negative":-2,` +
-			`"fraction":1.5,"nestedEnum":{"a":[1,{"b":2}]},"nestedConst":[0,-1.5,{"k":4}],` +
-			`"label":"one","flag":true}`,
-		"zero mismatch": `{"enumNumber":1,"constNumber":3,"zero":1,"negative":-2,` +
-			`"fraction":1.5,"nestedEnum":{"a":[1,{"b":2}]},"nestedConst":[0,-1.5,{"k":4}],` +
-			`"label":"one","flag":true}`,
-		"negative mismatch": `{"enumNumber":1,"constNumber":3,"zero":0,"negative":2,` +
-			`"fraction":1.5,"nestedEnum":{"a":[1,{"b":2}]},"nestedConst":[0,-1.5,{"k":4}],` +
-			`"label":"one","flag":true}`,
-		"fraction mismatch": `{"enumNumber":1,"constNumber":3,"zero":0,"negative":-2,` +
-			`"fraction":1.6,"nestedEnum":{"a":[1,{"b":2}]},"nestedConst":[0,-1.5,{"k":4}],` +
-			`"label":"one","flag":true}`,
-		"nested enum mismatch": `{"enumNumber":1,"constNumber":3,"zero":0,"negative":-2,` +
-			`"fraction":1.5,"nestedEnum":{"a":[1,{"b":3}]},"nestedConst":[0,-1.5,{"k":4}],` +
-			`"label":"one","flag":true}`,
-		"nested const mismatch": `{"enumNumber":1,"constNumber":3,"zero":0,"negative":-2,` +
-			`"fraction":1.5,"nestedEnum":{"a":[1,{"b":2}]},"nestedConst":[0,-1.5,{"k":5}],` +
-			`"label":"one","flag":true}`,
-		"numeric enum as string": `{"enumNumber":"1","constNumber":3,"zero":0,"negative":-2,` +
-			`"fraction":1.5,"nestedEnum":{"a":[1,{"b":2}]},"nestedConst":[0,-1.5,{"k":4}],` +
-			`"label":"one","flag":true}`,
-		"numeric const as string": `{"enumNumber":1,"constNumber":"3","zero":0,"negative":-2,` +
-			`"fraction":1.5,"nestedEnum":{"a":[1,{"b":2}]},"nestedConst":[0,-1.5,{"k":4}],` +
-			`"label":"one","flag":true}`,
-		"nested number as string": `{"enumNumber":1,"constNumber":3,"zero":0,"negative":-2,` +
-			`"fraction":1.5,"nestedEnum":{"a":[1,{"b":2}]},"nestedConst":[0,-1.5,{"k":"4"}],` +
-			`"label":"one","flag":true}`,
-		"string enum mismatch": `{"enumNumber":1,"constNumber":3,"zero":0,"negative":-2,` +
-			`"fraction":1.5,"nestedEnum":{"a":[1,{"b":2}]},"nestedConst":[0,-1.5,{"k":4}],` +
-			`"label":"three","flag":true}`,
-		"boolean const mismatch": `{"enumNumber":1,"constNumber":3,"zero":0,"negative":-2,` +
-			`"fraction":1.5,"nestedEnum":{"a":[1,{"b":2}]},"nestedConst":[0,-1.5,{"k":4}],` +
-			`"label":"one","flag":false}`,
-	}
-	for name, content := range invalid {
-		t.Run("invalid "+name, func(t *testing.T) {
-			if _, err := CompleteOpenRouterStructuredOutput(OpenRouterResult{
-				Content: content, FinishReason: "stop",
-			}, schema, plan); !errors.Is(err, ErrCompatibleResponseInvalid) {
-				t.Fatalf("invalid numeric enum/const content %s error = %v", content, err)
-			}
-		})
-	}
-}
-
-func assertOpenRouterStructuredSchemaRejections(t *testing.T) {
-	t.Helper()
-	cases := map[string]string{
-		"malformed required":       `{"type":"object","properties":{"a":{"type":"string"}},"required":"a"}`,
-		"malformed nested require": `{"type":"object","properties":{"a":{"type":"object","required":1}}}`,
-		"malformed defs":           `{"type":"object","$defs":[]}`,
-		"malformed nested defs":    `{"type":"object","properties":{"a":{"type":"object","$defs":"none"}}}`,
-	}
-	for name, raw := range cases {
-		t.Run(name, func(t *testing.T) {
-			if _, err := PlanOpenRouterOutput(json.RawMessage(raw)); !errors.Is(err, ErrCompatibleResponseInvalid) {
-				t.Fatalf("PlanOpenRouterOutput(%s) error = %v", name, err)
-			}
-		})
-	}
-}
-
-func assertOpenRouterStructuredPlans(t *testing.T, strict json.RawMessage) OpenRouterStructuredPlan {
+func assertOpenRouterSimplePlans(t *testing.T, strict json.RawMessage) OpenRouterStructuredPlan {
 	t.Helper()
 	plan, err := PlanOpenRouterOutput(strict)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if plan.Mode != "json_schema" || plan.Reason != "" ||
-		!strings.Contains(string(plan.ResponseFormat), `"strict":true`) {
-		t.Fatalf("strict plan = %+v", plan)
-	}
-	record := json.RawMessage(`{"type":"object","additionalProperties":{"type":"string"}}`)
-	fallbackPlan, err := PlanOpenRouterOutput(record)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fallbackPlan.Mode != "json_object" || fallbackPlan.Reason != "schema_not_strict_representable" ||
-		fallbackPlan.PromptInstruction == "" {
-		t.Fatalf("json_object plan = %+v", fallbackPlan)
-	}
-	prompt, err := ApplyJSONModeInstruction("list files", fallbackPlan.PromptInstruction)
-	if err != nil || !strings.HasPrefix(prompt, "list files\n\n") {
-		t.Fatalf("json mode prompt = %q, %v", prompt, err)
+	if err != nil || plan.Mode != "json_schema" || !strings.Contains(string(plan.ResponseFormat), `"strict":true`) {
+		t.Fatalf("strict plan = %+v, %v", plan, err)
 	}
 	routePlan, err := PlanOpenRouterRouteFallback(strict)
 	if err != nil || routePlan.Mode != "json_object" || routePlan.Reason != "route_refused_json_schema" {
 		t.Fatalf("route fallback plan = %+v, %v", routePlan, err)
 	}
-	if _, err = PlanOpenRouterOutput(json.RawMessage(`{"type":"string","pattern":"^a"}`)); err == nil {
-		t.Fatal("unsupported schema keyword accepted")
+	prompt, err := ApplyJSONModeInstruction("list files", routePlan.PromptInstruction)
+	if err != nil || !strings.HasPrefix(prompt, "list files\n\n") {
+		t.Fatalf("json mode prompt = %q, %v", prompt, err)
+	}
+	if _, err = PlanOpenRouterOutput(json.RawMessage(`[]`)); !errors.Is(err, ErrCompatibleResponseInvalid) {
+		t.Fatalf("non-object schema error = %v", err)
 	}
 	return plan
 }
 
-func assertOpenRouterStructuredValidation(
-	t *testing.T, strict json.RawMessage, plan OpenRouterStructuredPlan,
-) {
+func assertOpenRouterSimpleCompletion(t *testing.T, strict json.RawMessage, plan OpenRouterStructuredPlan) {
 	t.Helper()
 	result, err := CompleteOpenRouterStructuredOutput(
-		OpenRouterResult{Content: `{"files":["a.txt"],"count":1}`, FinishReason: "stop"}, strict, plan)
+		OpenRouterResult{Content: `{ "files" : ["a.txt"], "count" : 1 }`, FinishReason: "stop"}, strict, plan)
 	if err != nil || result.Content != `{"files":["a.txt"],"count":1}` {
 		t.Fatalf("valid structured output = %+v, %v", result, err)
 	}
-	invalid := OpenRouterResult{Content: `{"files":"a.txt","count":"two"}`, FinishReason: "stop"}
 	if _, err = CompleteOpenRouterStructuredOutput(
-		invalid, strict, plan,
-	); !errors.Is(err, ErrCompatibleResponseInvalid) {
-		t.Fatalf("invalid structured output error = %v", err)
-	}
-	truncated := OpenRouterResult{Content: `{"files":["a`, FinishReason: "length"}
-	if _, err = CompleteOpenRouterStructuredOutput(
-		truncated, strict, plan,
+		OpenRouterResult{Content: `{"files":["a`, FinishReason: "length"}, strict, plan,
 	); !errors.Is(err, ErrCompatibleResponseInvalid) {
 		t.Fatalf("truncated structured output error = %v", err)
 	}
@@ -1192,7 +850,7 @@ func assertOpenRouterStructuredValidation(
 	}
 }
 
-func assertOpenRouterStructuredRequest(t *testing.T, strict json.RawMessage) {
+func assertOpenRouterSimpleRequest(t *testing.T, strict json.RawMessage) {
 	t.Helper()
 	req := OpenRouterRequest{
 		Model: "openai/gpt-4o-mini", Prompt: "list files", JSONSchema: strict,
@@ -2795,13 +2453,12 @@ func TestOpenRouterForcedToolChoiceAutoRetry(t *testing.T) {
 	}
 }
 
-//nolint:gocognit,gocyclo // The mapping test covers strict, json_object and local validation together.
+//nolint:gocyclo // The mapping test covers strict, json_object and local validation together.
 func TestOpenRouterStructuredOutputMapping(t *testing.T) {
 	t.Parallel()
 	strict := json.RawMessage(`{"type":"object","properties":{"files":{"type":"array",` +
 		`"items":{"type":"string"}},"count":{"type":"integer"}},"required":["files","count"],` +
 		`"additionalProperties":false}`)
-	record := json.RawMessage(`{"type":"object","additionalProperties":{"type":"string"}}`)
 	plan, err := PlanOpenRouterOutput(strict)
 	if err != nil || plan.Mode != "json_schema" {
 		t.Fatalf("strict plan = %+v, %v", plan, err)
@@ -2842,21 +2499,11 @@ func TestOpenRouterStructuredOutputMapping(t *testing.T) {
 	if _, again, retryErr := OpenRouterRetryRequest(fallbackRequest, failure); retryErr != nil || again {
 		t.Fatalf("second structured refusal retried: %v, %v", again, retryErr)
 	}
-	recordRequest := req
-	recordRequest.JSONSchema = record
-	if _, retried, retryErr := OpenRouterRetryRequest(recordRequest, failure); retryErr != nil || retried {
-		t.Fatalf("json_object plan retried: %v, %v", retried, retryErr)
-	}
 	valid, err := CompleteOpenRouterStructuredOutput(OpenRouterResult{
 		Content: `{"files":["a.txt"],"count":1}`, FinishReason: "stop",
 	}, strict, plan)
 	if err != nil || valid.Content != `{"files":["a.txt"],"count":1}` {
 		t.Fatalf("valid structured output = %+v, %v", valid, err)
-	}
-	if _, err = CompleteOpenRouterStructuredOutput(OpenRouterResult{
-		Content: `{"files":"a.txt","count":"two"}`, FinishReason: "stop",
-	}, strict, plan); !errors.Is(err, ErrCompatibleResponseInvalid) {
-		t.Fatalf("invalid structured output error = %v", err)
 	}
 	if _, err = CompleteOpenRouterStructuredOutput(OpenRouterResult{
 		Content: `{"files":["a`, FinishReason: "length",
