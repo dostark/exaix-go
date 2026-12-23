@@ -858,6 +858,45 @@ func TestMemoryStoreRefusesUppercaseTrigger(t *testing.T) {
 	}
 }
 
+func TestMemoryStoreRebuildsOnUserVersionMismatch(t *testing.T) {
+	root := t.TempDir()
+	dbPath := filepath.Join(t.TempDir(), "memory.db")
+	store, err := Open(t.Context(), root, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var version int
+	if err = store.db.QueryRowContext(t.Context(), "PRAGMA main.user_version").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if version != memorySchemaVersion {
+		t.Fatalf("user_version = %d, want %d", version, memorySchemaVersion)
+	}
+	_ = store.Close()
+
+	db, err := sql.Open(driverName, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ExecContext(t.Context(), "PRAGMA main.user_version = 99"); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	_ = db.Close()
+
+	reopened, err := Open(t.Context(), root, dbPath)
+	if err != nil {
+		t.Fatalf("reopen on user_version mismatch: %v", err)
+	}
+	defer func() { _ = reopened.Close() }()
+	if err = reopened.db.QueryRowContext(t.Context(), "PRAGMA main.user_version").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if version != memorySchemaVersion {
+		t.Fatalf("rebuilt user_version = %d, want %d", version, memorySchemaVersion)
+	}
+}
+
 func TestMemoryStoreSecureDeleteConfigured(t *testing.T) {
 	store := openFixtureStore(t)
 	var secureDelete int

@@ -166,7 +166,10 @@ func (c *channel) handleConn(ctx context.Context, conn *net.UnixConn, handler Ha
 			c.refuse(ctx, conn, handler, refusal(req.Op, attempt.IPCReasonBadRequest))
 			return
 		}
-		c.serveCompletion(ctx, conn, handler, *req.Prompt, req.CallSite)
+		c.serveLongOp(ctx, conn, handler, attempt.IPCOpProviderComplete, MaxLineBytes, IODeadline,
+			func(callCtx context.Context) (attempt.ProviderCompletion, error) {
+				return handler.Complete(callCtx, *req.Prompt, req.CallSite)
+			})
 		return
 	}
 	if req.Op == attempt.IPCOpPlanComplete {
@@ -174,7 +177,11 @@ func (c *channel) handleConn(ctx context.Context, conn *net.UnixConn, handler Ha
 			c.refuse(ctx, conn, handler, refusal(req.Op, attempt.IPCReasonBadRequest))
 			return
 		}
-		c.servePlan(ctx, conn, handler, req.PromptSHA256)
+		c.serveLongOp(ctx, conn, handler, attempt.IPCOpPlanComplete,
+			attempt.MaxPlanningFrameBytes, attempt.MaxAttemptTimeout,
+			func(callCtx context.Context) (attempt.ProviderCompletion, error) {
+				return handler.Plan(callCtx, req.PromptSHA256)
+			})
 		return
 	}
 	if err := dispatch(ctx, handler, req); err != nil {
@@ -184,8 +191,9 @@ func (c *channel) handleConn(ctx context.Context, conn *net.UnixConn, handler Ha
 	writeResponse(conn, Response{Version: ProtocolVersion, OK: true}, IODeadline)
 }
 
-func (c *channel) serveCompletion(
-	ctx context.Context, conn net.Conn, handler Handler, prompt string, site *attempt.CallSite,
+func (c *channel) serveLongOp(
+	ctx context.Context, conn net.Conn, handler Handler, op string,
+	maxBytes int, writeLimit time.Duration, call func(context.Context) (attempt.ProviderCompletion, error),
 ) {
 	if err := conn.SetReadDeadline(time.Time{}); err != nil {
 		return
@@ -200,7 +208,7 @@ func (c *channel) serveCompletion(
 			cancel()
 		}
 	}()
-	result, err := handler.Complete(callCtx, prompt, site)
+	result, err := call(callCtx)
 	if deadlineErr := conn.SetReadDeadline(time.Now()); deadlineErr != nil {
 		_ = conn.Close()
 	}
@@ -214,60 +222,19 @@ func (c *channel) serveCompletion(
 			reason = refused.Reason()
 		}
 		if reason == leaf.ProviderScopeDenied {
-			c.refuse(ctx, conn, handler, refusal(attempt.IPCOpProviderComplete, string(reason)))
+			c.refuse(ctx, conn, handler, refusal(op, string(reason)))
 			return
 		}
-		writeResponse(conn, Response{Version: ProtocolVersion, Error: string(reason)}, IODeadline)
+		writeResponseLimit(conn, Response{Version: ProtocolVersion, Error: string(reason)}, maxBytes, writeLimit)
 		return
 	}
-	writeResponse(conn, Response{Version: ProtocolVersion, OK: true, Completion: &result}, IODeadline)
+	writeResponseLimit(conn, Response{Version: ProtocolVersion, OK: true, Completion: &result}, maxBytes, writeLimit)
 }
 
 func (c *channel) refuse(ctx context.Context, conn net.Conn, handler Handler, r attempt.IPCRefusal) {
 	handler.Refused(ctx, r)
 	c.logger.Warn(RecordDenied, fieldAttemptID, c.attemptID, fieldOp, r.Op, fieldReason, r.Reason)
 	writeResponse(conn, Response{Version: ProtocolVersion, Error: r.Reason}, IODeadline)
-}
-
-func (c *channel) servePlan(
-	ctx context.Context, conn net.Conn, handler Handler, digest string,
-) {
-	if err := conn.SetReadDeadline(time.Time{}); err != nil {
-		return
-	}
-	callCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	watched := make(chan struct{})
-	go func() {
-		defer close(watched)
-		var extra [1]byte
-		if _, err := conn.Read(extra[:]); !errors.Is(err, os.ErrDeadlineExceeded) {
-			cancel()
-		}
-	}()
-	result, err := handler.Plan(callCtx, digest)
-	if deadlineErr := conn.SetReadDeadline(time.Now()); deadlineErr != nil {
-		_ = conn.Close()
-	}
-	<-watched
-	if callCtx.Err() != nil {
-		return
-	}
-	if err != nil {
-		reason := leaf.ProviderErrorReason
-		if refused, ok := errors.AsType[*attempt.ProviderError](err); ok {
-			reason = refused.Reason()
-		}
-		if reason == leaf.ProviderScopeDenied {
-			c.refuse(ctx, conn, handler, refusal(attempt.IPCOpPlanComplete, string(reason)))
-			return
-		}
-		writeResponseLimit(conn, Response{Version: ProtocolVersion, Error: string(reason)},
-			attempt.MaxPlanningFrameBytes, attempt.MaxAttemptTimeout)
-		return
-	}
-	writeResponseLimit(conn, Response{Version: ProtocolVersion, OK: true, Completion: &result},
-		attempt.MaxPlanningFrameBytes, attempt.MaxAttemptTimeout)
 }
 
 // readLine reports whether any byte arrived, so an idle connection closes without a refusal.

@@ -22,12 +22,7 @@ var (
 	ErrSchemaRefused = errors.New("memory schema refused")
 )
 
-const (
-	walSuffix          = "-wal"
-	sharedMemorySuffix = "-shm"
-	rollbackSuffix     = "-journal"
-	runtimeDirMode     = 0o700
-)
+const runtimeDirMode = 0o700
 
 func openMemoryRoot(memoryRoot string) (*os.Root, error) {
 	if strings.TrimSpace(memoryRoot) == "" {
@@ -66,38 +61,16 @@ func admitDBPath(dbPath string) (string, error) {
 		return "", err
 	}
 	dir := filepath.Dir(absolute)
-	if err := ensureDBDir(dir); err != nil {
-		return "", err
+	if err := sqlitefile.EnsureDir(dir, runtimeDirMode); err != nil {
+		return "", fmt.Errorf("%w: %w", ErrPathRefused, err)
 	}
 	if err := sqlitefile.CheckDir(dir); err != nil {
 		return "", fmt.Errorf("%w: %w", ErrPathRefused, err)
 	}
-	if err := sqlitefile.CheckPath(absolute, true); err != nil {
+	if err := sqlitefile.CheckDatabasePaths(absolute, true); err != nil {
 		return "", fmt.Errorf("%w: %w", ErrPathRefused, err)
 	}
-	for _, suffix := range []string{walSuffix, sharedMemorySuffix, rollbackSuffix} {
-		if err := sqlitefile.CheckPath(absolute+suffix, true); err != nil {
-			return "", fmt.Errorf("%w: %w", ErrPathRefused, err)
-		}
-	}
 	return absolute, nil
-}
-
-func ensureDBDir(dir string) error {
-	info, err := os.Lstat(dir)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		if mkdirErr := os.Mkdir(dir, runtimeDirMode); mkdirErr != nil {
-			return fmt.Errorf("%w: %w", ErrPathRefused, mkdirErr)
-		}
-		return nil
-	case err != nil:
-		return fmt.Errorf("%w: %w", ErrPathRefused, err)
-	case info.Mode()&os.ModeSymlink != 0 || !info.IsDir():
-		return fmt.Errorf("%w: database directory", ErrPathRefused)
-	default:
-		return nil
-	}
 }
 
 func checkComponents(root *os.Root, rel string, wantDir bool) error {

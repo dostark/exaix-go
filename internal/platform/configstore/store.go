@@ -14,11 +14,8 @@ import (
 )
 
 const (
-	runtimeDirectory   = ".exa"
-	databaseFile       = "config.db"
-	walSuffix          = "-wal"
-	sharedMemorySuffix = "-shm"
-	rollbackSuffix     = "-journal"
+	runtimeDirectory = ".exa"
+	databaseFile     = "config.db"
 
 	sqlitePermission   = 3
 	sqliteBusy         = 5
@@ -109,13 +106,8 @@ func admittedPath(root string) (string, error) {
 		return "", err
 	}
 	path := filepath.Join(dir, databaseFile)
-	if err := sqlitefile.CheckPath(path, false); err != nil {
+	if err := sqlitefile.CheckDatabasePaths(path, false); err != nil {
 		return "", err
-	}
-	for _, suffix := range []string{walSuffix, sharedMemorySuffix, rollbackSuffix} {
-		if err := sqlitefile.CheckPath(path+suffix, true); err != nil {
-			return "", err
-		}
 	}
 	return path, nil
 }

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -138,41 +137,14 @@ func admittedWritePath(root string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := ensureRuntimeDir(dir); err != nil {
+	if err := sqlitefile.EnsureDir(dir, runtimeDirMode); err != nil {
 		return "", err
 	}
 	path := filepath.Join(dir, databaseFile)
-	if err := sqlitefile.CheckPath(path, true); err != nil {
+	if err := sqlitefile.CheckDatabasePaths(path, true); err != nil {
 		return "", err
 	}
-	for _, suffix := range []string{walSuffix, sharedMemorySuffix, rollbackSuffix} {
-		if err := sqlitefile.CheckPath(path+suffix, true); err != nil {
-			return "", err
-		}
-	}
 	return path, nil
-}
-
-func ensureRuntimeDir(dir string) error {
-	info, err := os.Lstat(dir)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		if mkdirErr := os.Mkdir(dir, runtimeDirMode); mkdirErr != nil {
-			if errors.Is(mkdirErr, os.ErrExist) {
-				return ensureRuntimeDir(dir)
-			}
-			return &Error{Kind: OpenFailed, cause: mkdirErr}
-		}
-		return nil
-	case err != nil:
-		return &Error{Kind: OpenFailed, cause: err}
-	case info.Mode()&os.ModeSymlink != 0:
-		return &Error{Kind: Symlink}
-	case !info.IsDir():
-		return &Error{Kind: NotRegular}
-	default:
-		return nil
-	}
 }
 
 // ensureWriteJournalMode switches the store to WAL once without failing a concurrent opener.

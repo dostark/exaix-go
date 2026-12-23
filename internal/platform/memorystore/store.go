@@ -41,7 +41,8 @@ const (
 )
 
 const (
-	entriesTableBody = `memory_entries (
+	memorySchemaVersion = 1
+	entriesTableBody    = `memory_entries (
 		rowid INTEGER PRIMARY KEY,
 		id TEXT NOT NULL UNIQUE,
 		kind TEXT NOT NULL,
@@ -162,6 +163,18 @@ func prepareSchema(ctx context.Context, db *sql.DB) error {
 	if err != nil {
 		return err
 	}
+	if present {
+		var version int
+		if versionErr := db.QueryRowContext(ctx, "PRAGMA main.user_version").Scan(&version); versionErr != nil {
+			return versionErr
+		}
+		if version != 0 && version != memorySchemaVersion {
+			if rebuildErr := rebuildSchema(ctx, db); rebuildErr != nil {
+				return rebuildErr
+			}
+			present = false
+		}
+	}
 	if !present {
 		if schemaErr := ensureSchema(ctx, db); schemaErr != nil {
 			return schemaErr
@@ -172,6 +185,23 @@ func prepareSchema(ctx context.Context, db *sql.DB) error {
 	}
 	_, err = db.ExecContext(ctx, enableSecureDeleteSQL)
 	return err
+}
+
+func rebuildSchema(ctx context.Context, db *sql.DB) error {
+	if err := refuseMemoryTriggers(ctx, db); err != nil {
+		return err
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, stmt := range []string{`DROP TABLE IF EXISTS memory_fts`, `DROP TABLE IF EXISTS memory_entries`} {
+		if _, err = tx.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func schemaPresent(ctx context.Context, db *sql.DB) (bool, error) {
@@ -188,7 +218,9 @@ func ensureSchema(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	for _, statement := range []string{createEntriesSQL, createFTSSQL} {
+	for _, statement := range []string{
+		createEntriesSQL, createFTSSQL, fmt.Sprintf("PRAGMA main.user_version = %d", memorySchemaVersion),
+	} {
 		if _, err = tx.ExecContext(ctx, statement); err != nil {
 			return err
 		}

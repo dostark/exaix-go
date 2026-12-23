@@ -183,29 +183,40 @@ func decodeCallSite(req *Request, raw jsontext.Value) bool {
 }
 
 func decodeLongResponse(op string, line []byte) (Response, bool) {
-	if op == attempt.IPCOpProviderComplete {
+	switch op {
+	case attempt.IPCOpProviderComplete:
 		return decodeCompletionResponse(line)
-	}
-	if op == attempt.IPCOpPlanComplete {
+	case attempt.IPCOpPlanComplete:
 		return decodePlanResponse(line)
+	default:
+		return Response{}, false
 	}
-	return Response{}, false
 }
 
 func decodeCompletionResponse(line []byte) (Response, bool) {
+	return decodeLongOpResponse(line, MaxLineBytes, attempt.DecodeCompletion)
+}
+
+func decodePlanResponse(line []byte) (Response, bool) {
+	return decodeLongOpResponse(line, attempt.MaxPlanningFrameBytes, attempt.DecodePlanReply)
+}
+
+func decodeLongOpResponse(
+	line []byte, maxBytes int, decodePayload func([]byte) (attempt.ProviderCompletion, error),
+) (Response, bool) {
 	var wire struct {
 		Version    int            `json:"v"`
 		OK         *bool          `json:"ok"`
 		Error      jsontext.Value `json:"error"`
 		Completion jsontext.Value `json:"completion"`
 	}
-	if len(line) > MaxLineBytes || jsonv2.Unmarshal(line, &wire, jsonv2.RejectUnknownMembers(true)) != nil ||
+	if len(line) > maxBytes || jsonv2.Unmarshal(line, &wire, jsonv2.RejectUnknownMembers(true)) != nil ||
 		wire.Version != ProtocolVersion || wire.OK == nil {
 		return Response{}, false
 	}
 	resp := Response{Version: wire.Version, OK: *wire.OK}
 	if resp.OK {
-		result, err := attempt.DecodeCompletion(wire.Completion)
+		result, err := decodePayload(wire.Completion)
 		if len(wire.Error) != 0 || err != nil {
 			return Response{}, false
 		}
@@ -245,36 +256,4 @@ func validSHA256Hex(value string) bool {
 	}
 	raw, err := hex.DecodeString(value)
 	return err == nil && len(raw) == 32
-}
-
-func decodePlanResponse(line []byte) (Response, bool) {
-	var wire struct {
-		Version    int            `json:"v"`
-		OK         *bool          `json:"ok"`
-		Error      jsontext.Value `json:"error"`
-		Completion jsontext.Value `json:"completion"`
-	}
-	if len(line) > attempt.MaxPlanningFrameBytes ||
-		jsonv2.Unmarshal(line, &wire, jsonv2.RejectUnknownMembers(true)) != nil ||
-		wire.Version != ProtocolVersion || wire.OK == nil {
-		return Response{}, false
-	}
-	resp := Response{Version: wire.Version, OK: *wire.OK}
-	if resp.OK {
-		result, err := attempt.DecodePlanReply(wire.Completion)
-		if len(wire.Error) != 0 || err != nil {
-			return Response{}, false
-		}
-		resp.Completion = &result
-		return resp, true
-	}
-	if len(wire.Completion) != 0 || jsonv2.Unmarshal(wire.Error, &resp.Error) != nil {
-		return Response{}, false
-	}
-	switch resp.Error {
-	case attempt.IPCReasonBadRequest, attempt.IPCReasonUnauthorized:
-		return resp, true
-	default:
-		return resp, leaf.ProviderReason(resp.Error).Valid()
-	}
 }
