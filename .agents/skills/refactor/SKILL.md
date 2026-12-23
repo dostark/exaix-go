@@ -26,7 +26,9 @@ Key points
   or a singleton from inside a method.
 - Extract numeric and string literals to named constants. Use one constant per concept.
 - Keep imports inside the layer table. A refactor must not introduce a forbidden edge.
-- Depth and locality first: a wrapper that only forwards calls is not an improvement.
+- Depth and locality first: a wrapper that only forwards calls is not an improvement. When
+  the goal is removing unnecessary abstractions, dead layers, or ceremony, apply
+  [attack-overengineering](../attack-overengineering/SKILL.md).
 - Material interface change? Compare the current design and two feasible alternatives.
 - No Deno or TypeScript source in this repository.
 

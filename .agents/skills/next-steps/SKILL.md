@@ -37,6 +37,9 @@ Key points
   `make check` for `cmd/`, cutover, and multi-tree steps. The pre-commit hook then skips
   the rerun on the same tree.
 
+- Keep implementations minimal ([attack-overengineering](../attack-overengineering/SKILL.md)):
+  do not add speculative interfaces, dead exported symbols, custom RPC/SQL/Git
+  reimplementations, or extra wrapper structs beyond what the current step consumes.
 - **Tests must RUN and pass before a step is complete.** A `_test.go` file that was only
   written and compiled does not count. Go caches passing results: use `-count=1` when you
   need proof of a fresh run.

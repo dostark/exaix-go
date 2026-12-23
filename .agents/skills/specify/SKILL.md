@@ -19,8 +19,9 @@ Key points
 - A Specification is the pre-plan. It says what and why, never how.
 
 - It can be written phases ahead, so it names no Go symbol, signature, line, test name or step.
-  Code drifts before the phase starts. #plan names code at phase start. The Dafny models of
-  formal components are its only code.
+  Code drifts before the phase starts. #plan names code at phase start. Do not mandate new
+  Dafny formal components, speculative SDK/multi-tenant seams, or custom governance tooling
+  for simple branching logic; apply #attack-overengineering before locking requirements.
 
 - The Specification lives in the private parent planning tree. Do not write it inside
   exaix-go.
@@ -46,6 +47,7 @@ Workflow chain: #specify → #plan (at phase start) → #review-phase-plan → #
 ## See also
 
 - [plan](../plan/SKILL.md) — writes each phase plan from the Specification
+- [attack-overengineering](../attack-overengineering/SKILL.md) — keeps requirements free of speculative ceremony and unnecessary machinery
 - [review-phase-plan](../review-phase-plan/SKILL.md) — reviews the plan, and the
   Specification for design only
 - [docs/factory-model.md](../../../docs/factory-model.md) — keep, redesign, omit, move

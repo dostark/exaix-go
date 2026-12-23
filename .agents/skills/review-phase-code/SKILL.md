@@ -23,9 +23,11 @@ Key points
 - A documented limitation, deferral or workaround is NOT resolved because it is tracked. It
   stays a gap when it prevents a required outcome.
 - Read the plan, then every Go file it references.
-- Run the close tier of the [gate tiers](../../../docs/tooling.md#gate-tiers) table, the step's focused `go test`, `make layercheck`, `make conformance`,
-  `make inventory`, `make inventory-close`, `make parsers` and `make vuln`. Name what each
+- Run the close tier of the [gate tiers](../../../docs/tooling.md#gate-tiers) table, the step's focused `go test`, `make layercheck`, and `make vuln` (plus `make conformance`, `make inventory`, `make inventory-close`, or `make parsers` only when the phase changed those surfaces). Name what each
   command proves. A green `make check` does not prove a specific runtime criterion.
+- Flag overengineering ([attack-overengineering](../attack-overengineering/SKILL.md)) when an
+  implementation adds unwired dead code, single-implementation interfaces, redundant
+  struct-copying glue, or speculative abstractions beyond what the plan's real outcomes need.
 - Runtime-claiming outcomes that cross the process environment, daemon startup, worker/OCI
   boundary, provider call or reload need an executed built-binary or integration test on the
   final tree. An in-memory config, scripted loader or fake lookup is not evidence for the

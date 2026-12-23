@@ -24,6 +24,11 @@ Key points
   cgo or a secret.
 - Every new code path needs a named test. A green package test is not proof of a runtime
   caller.
+- Flag overengineering as `🟡 Major` or `🔵 Minor` per
+  [attack-overengineering](../attack-overengineering/SKILL.md): single-implementation
+  interfaces, pass-through adapter bloat, dead exported symbols with zero production callers,
+  re-implemented stdlib/git behavior, custom RPC/DDL framing, or brittle Markdown
+  substring-grep tests.
 - Every exported identifier has a doc comment. Every new package sits in its reserved tree
   and passes `make layercheck`.
 - Findings are categorised, actionable items — never vague suggestions.
@@ -65,6 +70,7 @@ Do / Don't
 - ❌ Accept a gate bypass, a raised threshold or a `//nolint` with no rule and reason.
 
 Related: [fix-bug](../fix-bug/SKILL.md) (implement a Critical fix);
+[attack-overengineering](../attack-overengineering/SKILL.md) (remove unnecessary abstractions);
 [audit-security](../audit-security/SKILL.md) (3+ security findings);
 [commit](../commit/SKILL.md); [review-phase-code](../review-phase-code/SKILL.md) (plan-level).
 

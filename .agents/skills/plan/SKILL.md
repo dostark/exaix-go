@@ -54,6 +54,15 @@ Key points
   (`redesign`/`omit`) first. Resolve contradictions against existing gates and batch every
   owner decision before drafting step actions or a Falsification Matrix.
 
+- **Simplicity & Anti-Overengineering Gate (#attack-overengineering):** Run the four-question
+  Simplicity Gate before locking any step. Do not add Dafny formal components for simple
+  branching rules, single-implementation interfaces, micro-packages, custom Unix-socket RPC
+  framing (prefer `net/http` over Unix sockets), custom SQL DDL lexers (prefer `PRAGMA
+  user_version`), custom Git/wildmatch/JSON-Schema reimplementations, echo-chamber containers
+  for trusted daemon calls, bulk-ported unused TS symbols, `planwitness`/inventory ceremony,
+  brittle Markdown substring-grep tests, or premature SDK/Team scaffolding before a real
+  caller ships.
+
 - **Specify contracts and invariants, not unexported internal helper layout.** Pin public
   and cross-layer contracts, State × Trigger matrices, exact reason/event/config
   vocabularies, security invariants, and acceptance tests. Do not prescribe unexported

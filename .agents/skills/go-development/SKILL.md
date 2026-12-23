@@ -28,7 +28,14 @@ Key points
   never `panic` on an expected failure.
 - Named constants: an unexplained literal fails `mnd`. Timeouts are typed `time.Duration`
   constants.
-- `make check` is the definition of done. A green focused test alone is not done.
+- `make check-step` (for `internal/`-only and `internal/` + docs steps) or `make check` (for
+  `cmd/`, `tools/`, verified, or cutover steps) is the definition of done. A green focused
+  test alone is not done.
+- Simplicity first ([attack-overengineering](../attack-overengineering/SKILL.md)): do not
+  invent single-implementation interfaces, logger wrappers, micro-packages (<100 LOC with one
+  caller), 3-layer identical struct copies, dynamic string-keyed decoder registries, custom
+  Unix-socket RPC framing (use `net/http`), custom SQL DDL lexers (use `PRAGMA user_version`),
+  or re-implemented Git/wildmatch/JSON-Schema logic. Keep real security boundaries intact.
 - Question→Action Loop: ask questions → investigate the Go source → the owner decides →
   implement.
 - Refinement loop: if you cannot state observable success criteria, you are not ready to
@@ -66,8 +73,10 @@ Package ownership, layout, and authoring
   LAYOUT — organise by intent, not history:
   - One responsibility per package. A package that needs "and" in its description is two
     packages.
-  - Interface-first: declare the interface at the consumer, keep it as small as the
-    consumer needs, and return concrete types from constructors.
+  - Interface-first only when a second real implementation or test-isolation boundary exists:
+    declare the interface at the consumer, keep it minimal, and return concrete types from
+    constructors. Do not wrap `*slog.Logger` or single-implementation helpers in synthetic
+    observer interfaces.
   - Package documentation goes in `doc.go` when no file is the obvious home. Every exported
     identifier has a doc comment that starts with its name.
   - Split a mixed-responsibility file during extraction instead of copying its ambiguity

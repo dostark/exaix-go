@@ -58,6 +58,10 @@ The orchestrator does not implement code, edit the plan, review code, or commit 
   only after the answer is recorded.
 - **No push, pull request, merge, or `main` commit.** The pipeline ends with the closing
   commit on the phase branch and a report for the owner.
+- **Keep scope free of overengineering.** Plan reviews apply
+  [attack-overengineering](../attack-overengineering/SKILL.md) before coding starts. Do not
+  open extra remediation cycles for speculative abstractions, single-implementation wrappers,
+  brittle Markdown substring-grep tests, or dead inventory bookkeeping.
 - **Optional retrospective only for major process problems.** Run `self-improvement` only
   when the trigger in Stage 5 is met or the owner requests it. Do not run it for ordinary
   phase-domain implementation findings.

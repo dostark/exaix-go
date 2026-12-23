@@ -41,6 +41,7 @@ Read this file and the task skill before editing code. The skill chain mirrors t
 - [Remediate code gaps](.agents/skills/remediate-code-gaps/SKILL.md)
 - [Fix a bug](.agents/skills/fix-bug/SKILL.md)
 - [Refactor](.agents/skills/refactor/SKILL.md)
+- [Attack overengineering](.agents/skills/attack-overengineering/SKILL.md)
 - [Explore](.agents/skills/explore/SKILL.md)
 - [Security audit](.agents/skills/audit-security/SKILL.md)
 - [Conformance corpus](.agents/skills/conformance-corpus/SKILL.md)

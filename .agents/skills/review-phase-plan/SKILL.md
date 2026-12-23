@@ -31,10 +31,19 @@ Key points
   into the named package. A package that compiles and passes its own tests can still have
   no importer. `go build ./...` proves syntax and types, never reachability.
 
-- **The edition stub is a runtime, not a tier label.** Before accepting an edition claim,
-  read the `stub` target in the Makefile, `editionstub/`, the build tags and the
-  `cmd/exaix_native` boundary. Run `make stub` and require `edition stub ok`. A tier map
-  proves eligibility; a built and executed stub proves a runtime exists.
+- **The edition stub is a runtime, not a tier label.** Only when a plan claims edition-seam
+  or public `sdk/`/`runtime/` changes, verify `editionstub/` and `make stub`. Do not require
+  premature nested SDK modules or multi-module edition scaffolding ahead of real consumers.
+
+- **Mandatory Overengineering Check (#attack-overengineering):** Reject unnecessary
+  abstractions and ceremony BEFORE coding starts. Flag as `🟡 Feasibility` any step that
+  introduces Dafny for simple branching logic, single-implementation interfaces or logger
+  wrappers, custom Unix-socket framing instead of `net/http`, custom SQL DDL lexers instead
+  of `PRAGMA user_version`, re-implemented Git/wildmatch/JSON-Schema logic, echo-chamber
+  containers for trusted daemon work, redundant inner Landlock/qualification layers, dead
+  bulk-ported TS vocabulary, `planwitness`/inventory row-closing theater, brittle Markdown
+  substring-grep tests, or premature SDK/Team scaffolding. Keep real security boundaries
+  intact.
 
 - Classify gaps by severity and write them INTO the plan (appended), plus amendments.
 

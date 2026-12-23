@@ -36,6 +36,7 @@ func requiredSkills() []string {
 		"remediate-code-gaps",
 		"fix-bug",
 		"refactor",
+		"attack-overengineering",
 		"explore",
 		"audit-security",
 		"conformance-corpus",
