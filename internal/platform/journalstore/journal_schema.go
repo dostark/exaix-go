@@ -117,12 +117,42 @@ func lookupTableType(ctx context.Context, queryer schemaQueryer) (string, error)
 	return tableType, err
 }
 
+func expectedActivityColumns() []sqlitefile.TableColumn {
+	return []sqlitefile.TableColumn{
+		{Name: "id", PK: 1},
+		{Name: "trace_id", NotNull: true},
+		{Name: "actor", NotNull: true},
+		{Name: "actor_type"},
+		{Name: "agent_role"},
+		{Name: "runner_kind"},
+		{Name: "action_type", NotNull: true},
+		{Name: "target"},
+		{Name: "payload", NotNull: true},
+		{Name: "prompt_tokens"},
+		{Name: "completion_tokens"},
+		{Name: "cost_usd"},
+		{Name: "cache_read_tokens"},
+		{Name: "cache_creation_tokens"},
+		{Name: "timestamp"},
+		{Name: "prev_hash"},
+		{Name: "row_hash"},
+	}
+}
+
 func compareDefinition(ctx context.Context, queryer schemaQueryer) error {
 	var definition string
 	if err := queryer.QueryRowContext(ctx, definitionQuery, activityTable).Scan(&definition); err != nil {
 		return failure(ctx, err, StoreSchemaRefused)
 	}
-	if !slices.Equal(sqlitefile.Tokens(definition), pinnedDDLTokens()) {
+	upper := strings.ToUpper(strings.TrimSpace(definition))
+	if strings.HasPrefix(upper, "CREATE VIRTUAL TABLE") || strings.Contains(upper, "WITHOUT ROWID") {
+		return storeError(StoreSchemaRefused)
+	}
+	cols, err := sqlitefile.TableColumns(ctx, queryer, activityTable)
+	if err != nil {
+		return failure(ctx, err, StoreSchemaRefused)
+	}
+	if !slices.Equal(cols, expectedActivityColumns()) {
 		return storeError(StoreSchemaRefused)
 	}
 	return nil

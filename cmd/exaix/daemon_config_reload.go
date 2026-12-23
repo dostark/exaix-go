@@ -15,32 +15,18 @@ import (
 	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/platform/configstore"
 	"github.com/dostark/exaix-go/internal/platform/daemonhost"
-	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 const (
-	configReloadWord           = "reload"
-	configReloadSyntax         = "exactl config reload [--config <path>] [-o <text|json>]"
-	configReloadStatus         = "applied"
-	configIntegrityVerified    = "config.integrity_verified"
-	configIntegrityMismatch    = "config.integrity_mismatch"
-	configIntegrityTarget      = "_checksum"
-	configIntegrityJournalFail = "config.integrity.journal_failed"
-	configIntegrityVerifyFail  = "config.integrity.verify_failed"
-	configIntegrityReason      = "journal_append_failed"
-	configLogReasonField       = "reason"
+	configReloadWord   = "reload"
+	configReloadSyntax = "exactl config reload [--config <path>] [-o <text|json>]"
+	configReloadStatus = "applied"
 )
 
 type configReloadOutput struct {
 	Event      string `json:"event"`
 	Status     string `json:"status"`
 	Generation string `json:"generation,omitempty"`
-}
-
-type configIntegrityPayload struct {
-	Checksum string `json:"checksum,omitempty"`
-	Stored   string `json:"stored,omitempty"`
-	Computed string `json:"computed,omitempty"`
 }
 
 func configReloadWords() []string { return []string{configWord, configReloadWord} }
@@ -83,7 +69,6 @@ func openReloadablePlanningConfig(
 			if loadErr != nil {
 				return l1.StartupConfig{}, loadErr
 			}
-			verifyAndJournalConfigIntegrity(reloadCtx, root, store, logger)
 			return loaded, nil
 		},
 		store, time.Now, newUUIDv4, logger,
@@ -117,82 +102,6 @@ func readConfigOverrides(ctx context.Context, root string) ([]l1.ConfigOverride,
 
 func configStoreAbsent(err error) bool {
 	return configstore.KindOf(err) == configstore.NotFound
-}
-
-// verifyAndJournalConfigIntegrity seeds the checksum baseline and journals the integrity result.
-func verifyAndJournalConfigIntegrity(ctx context.Context, root string, journal daemon.Journal, logger *slog.Logger) {
-	result, ok := verifyAndSeedConfigIntegrity(ctx, root, logger)
-	if !ok || journal == nil {
-		return
-	}
-	action := configIntegrityVerified
-	payload := configIntegrityPayload{Checksum: result.Computed}
-	if !result.OK {
-		action = configIntegrityMismatch
-		stored := ""
-		if result.Stored != nil {
-			stored = *result.Stored
-		}
-		payload = configIntegrityPayload{Stored: stored, Computed: result.Computed}
-		if logger != nil {
-			logger.Warn(configIntegrityMismatch, "target", configIntegrityTarget)
-		}
-	}
-	if journalErr := appendIntegrityJournal(ctx, journal, action, payload); journalErr != nil && logger != nil {
-		logger.Error(configIntegrityJournalFail, configLogReasonField, configIntegrityReason)
-	}
-}
-
-func verifyAndSeedConfigIntegrity(
-	ctx context.Context, root string, logger *slog.Logger,
-) (configstore.IntegrityResult, bool) {
-	reader, err := configstore.OpenRead(ctx, root)
-	if err != nil {
-		if !configStoreAbsent(err) && logger != nil {
-			logger.Warn(configIntegrityVerifyFail, configLogReasonField, string(configstore.KindOf(err)))
-		}
-		return configstore.IntegrityResult{}, false
-	}
-	_ = reader.Close()
-	writer, err := configstore.OpenWrite(ctx, root)
-	if err != nil {
-		if !configStoreAbsent(err) && logger != nil {
-			logger.Warn(configIntegrityVerifyFail, configLogReasonField, string(configstore.KindOf(err)))
-		}
-		return configstore.IntegrityResult{}, false
-	}
-	defer func() { _ = writer.Close() }()
-	result, err := writer.VerifyIntegrity(ctx)
-	if err != nil {
-		if logger != nil {
-			logger.Warn(configIntegrityVerifyFail, configLogReasonField, string(configstore.KindOf(err)))
-		}
-		return configstore.IntegrityResult{}, false
-	}
-	return result, true
-}
-
-func appendIntegrityJournal(
-	ctx context.Context, journal daemon.Journal, action string, event configIntegrityPayload,
-) error {
-	id, err := newUUIDv4()
-	if err != nil {
-		return err
-	}
-	trace, err := newUUIDv4()
-	if err != nil {
-		return err
-	}
-	payload, err := l1.MarshalJournalPayload(event)
-	if err != nil {
-		return err
-	}
-	target := configIntegrityTarget
-	_, err = journal.AppendInputs(ctx, []l1.JournalInput{{
-		ID: id, TraceID: trace, Actor: configJournalActor, ActionType: action,
-		Target: &target, Payload: payload, CostUSD: schemas.Absent[float64](), Timestamp: time.Now().UTC(),
-	}})
-	return err
 }
 
 // loadDaemonStartupConfigWithOverrides loads the startup file and overlays the config.db overrides.

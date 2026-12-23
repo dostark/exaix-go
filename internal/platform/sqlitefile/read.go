@@ -101,3 +101,60 @@ func BusyTimeoutMs(value float64) int64 {
 		return max(int64(math.Round(value)), 1)
 	}
 }
+
+// Queryer is the query surface shared by *sql.DB, *sql.Conn, and *sql.Tx.
+type Queryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// TableColumn describes one column reported by SQLite PRAGMA main.table_info.
+type TableColumn struct {
+	Name    string
+	NotNull bool
+	PK      int
+}
+
+// TableColumns returns the declared columns of a main-schema table in pragma order.
+// Column names are ASCII-lowercased so SQLite case-insensitivity matches without Unicode folding.
+func TableColumns(ctx context.Context, q Queryer, table string) ([]TableColumn, error) {
+	rows, err := q.QueryContext(ctx, "PRAGMA main.table_info('"+table+"')")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var cols []TableColumn
+	for rows.Next() {
+		var cid int
+		var name, colType string
+		var notNull, pk int
+		var dflt sql.NullString
+		if scanErr := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); scanErr != nil {
+			return nil, scanErr
+		}
+		cols = append(cols, TableColumn{Name: asciiLower(name), NotNull: notNull != 0, PK: pk})
+	}
+	return cols, rows.Err()
+}
+
+// TableColumnNames returns the ASCII-lowercased column names of a main-schema table.
+func TableColumnNames(ctx context.Context, q Queryer, table string) ([]string, error) {
+	cols, err := TableColumns(ctx, q, table)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, len(cols))
+	for i, c := range cols {
+		names[i] = c.Name
+	}
+	return names, nil
+}
+
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
+}

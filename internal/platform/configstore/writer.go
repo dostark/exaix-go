@@ -455,9 +455,6 @@ func (w *Writer) writeTx(
 	if err != nil {
 		return OverrideRow{}, classify(ctx, err, OpenFailed)
 	}
-	if err = persistChecksumTx(ctx, tx); err != nil {
-		return OverrideRow{}, classify(ctx, err, OpenFailed)
-	}
 	return row, nil
 }
 

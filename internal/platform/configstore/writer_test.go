@@ -2,9 +2,7 @@ package configstore
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"log/slog"
 	"os"
@@ -149,7 +147,7 @@ func TestSetRateLimitAndHardLimit(t *testing.T) {
 	var logs bytes.Buffer
 	writer.logger = slog.New(slog.NewJSONHandler(&logs, nil))
 	writer.hardLimit = 8
-	writer.warnThreshold = 2
+	writer.warnThreshold = 1
 	writer.debounceMax = 2
 	for index := range 2 {
 		if _, err := setNumber(t, writer, "2500", WriteOptions{}); err != nil {
@@ -163,7 +161,7 @@ func TestSetRateLimitAndHardLimit(t *testing.T) {
 	if !strings.Contains(logs.String(), "config.override.threshold") {
 		t.Fatalf("warn threshold log missing: %s", logs.String())
 	}
-	writer.hardLimit = 5
+	writer.hardLimit = 3
 	writer.warnThreshold = 100
 	writer.debounceMax = 100
 	mustSetNumber(t, writer, "2500", WriteOptions{})
@@ -304,20 +302,6 @@ func readEffectiveOverrides(t *testing.T, root string) []OverrideRow {
 	return rows
 }
 
-func verifyIntegrity(t *testing.T, root string) IntegrityResult {
-	t.Helper()
-	store, err := OpenRead(t.Context(), root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = store.Close() }()
-	result, err := store.VerifyIntegrity(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return result
-}
-
 func TestRollbackAddsHistoryRow(t *testing.T) {
 	root := t.TempDir()
 	writer := openWriter(t, root)
@@ -327,12 +311,12 @@ func TestRollbackAddsHistoryRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if row.ID != 5 || row.Value == nil || *row.Value != "2500" ||
+	if row.ID != 3 || row.Value == nil || *row.Value != "2500" ||
 		row.Source != "rollback" || row.SwapClass != "hot" {
 		t.Fatalf("rollback row = %+v", row)
 	}
 	history := historyRows(t, root)
-	if len(history) != 3 || history[0].ID != 5 || history[1].ID != 3 || history[2].ID != 1 {
+	if len(history) != 3 || history[0].ID != 3 || history[1].ID != 2 || history[2].ID != 1 {
 		t.Fatalf("history ids = %+v", history)
 	}
 	if history[0].Source != "rollback" || history[0].SwapClass != "hot" {
@@ -385,9 +369,6 @@ func TestCompactRecoversCorruptOverrides(t *testing.T) {
 	if len(rows) != 1 || rows[0].Value == nil || *rows[0].Value != "3000" {
 		t.Fatalf("recovered overrides = %+v", rows)
 	}
-	if result := verifyIntegrity(t, root); !result.OK {
-		t.Fatalf("integrity after recovery = %+v", result)
-	}
 	badRoot := t.TempDir()
 	exaDir := filepath.Join(badRoot, runtimeDirectory)
 	if err = os.Mkdir(exaDir, runtimeDirMode); err != nil {
@@ -424,9 +405,6 @@ func assertRecoveredOverrides(t *testing.T, root string) {
 	if rows[1].Key != testTextKey || rows[1].Value == nil || *rows[1].Value != "dev" {
 		t.Fatalf("recovered profile = %+v", rows[1])
 	}
-	if result := verifyIntegrity(t, root); !result.OK {
-		t.Fatalf("integrity after recovery = %+v", result)
-	}
 }
 
 func TestConfigCompactRecoveryIsAtomic(t *testing.T) {
@@ -439,10 +417,10 @@ func TestConfigCompactRecoveryIsAtomic(t *testing.T) {
 		t.Fatal(err)
 	}
 	removed, err := writer.Compact(t.Context(), leaf.ActorTypeUser)
-	if err != nil || removed != 3 {
-		t.Fatalf("compact = %d, %v, want 3 removed", removed, err)
+	if err != nil || removed != 1 {
+		t.Fatalf("compact = %d, %v, want 1 removed", removed, err)
 	}
-	assertSingleHistoryRow(t, root, 3, "3000")
+	assertSingleHistoryRow(t, root, 2, "3000")
 	insertInvalidValueRow(t, root, testGuardrailKey)
 	before := rawOverrideIDs(t, root)
 	writer.recoverBeforeCommit = func() error { return errRecoveryInterrupted }
@@ -458,27 +436,6 @@ func TestConfigCompactRecoveryIsAtomic(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertRecoveredOverrides(t, root)
-}
-
-func TestIntegrityChecksumAfterWrite(t *testing.T) {
-	root := t.TempDir()
-	writer := openWriter(t, root)
-	mustSetNumber(t, writer, "2500", WriteOptions{})
-	if _, err := writer.Unset(t.Context(), testTextKey, leaf.ActorTypeUser, WriteOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	digest := sha256.Sum256([]byte(testGuardrailKey + "||2500"))
-	want := hex.EncodeToString(digest[:])
-	result := verifyIntegrity(t, root)
-	if !result.OK || result.Stored == nil || *result.Stored != want || result.Computed != want {
-		t.Fatalf("integrity after write = %+v, want %q", result, want)
-	}
-	value := "9999"
-	insertRawRow(t, root, testGuardrailKey, &value)
-	tampered := verifyIntegrity(t, root)
-	if tampered.OK || tampered.Stored == nil || *tampered.Stored != want || tampered.Computed == want {
-		t.Fatalf("tampered integrity = %+v", tampered)
-	}
 }
 
 func TestConfigHistoryLimit(t *testing.T) {
@@ -665,96 +622,6 @@ func TestBlockListUniquePattern(t *testing.T) {
 	}
 }
 
-func checksumHistoryRows(t *testing.T, root string, limit int) []OverrideRow {
-	t.Helper()
-	store, err := OpenRead(t.Context(), root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = store.Close() }()
-	rows, err := store.History(t.Context(), configChecksumKey, limit)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return rows
-}
-
-func TestVerifyIntegritySeedsMissingChecksum(t *testing.T) {
-	root := t.TempDir()
-	writer := openWriter(t, root)
-	value := "2500"
-	insertRawRow(t, root, testGuardrailKey, &value)
-	digest := sha256.Sum256([]byte(testGuardrailKey + "||" + value))
-	want := hex.EncodeToString(digest[:])
-	assertSeededIntegrity(t, writer, want)
-	assertChecksumHistory(t, root, want)
-	assertSecondIntegrity(t, writer, root, want)
-	tamperedValue := "3000"
-	insertRawRow(t, root, testGuardrailKey, &tamperedValue)
-	assertTamperedIntegrity(t, writer, want)
-}
-
-func assertSeededIntegrity(t *testing.T, writer *Writer, want string) {
-	t.Helper()
-	result, err := writer.VerifyIntegrity(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !result.OK || result.Stored == nil || *result.Stored != want || result.Computed != want {
-		t.Fatalf("seeded integrity = %+v, want %q", result, want)
-	}
-}
-
-func assertChecksumHistory(t *testing.T, root, want string) {
-	t.Helper()
-	rows := checksumHistoryRows(t, root, 10)
-	if len(rows) != 1 || rows[0].Source != configSourceIntegrity || rows[0].SwapClass != configSwapHot ||
-		rows[0].Value == nil || *rows[0].Value != want {
-		t.Fatalf("checksum rows = %+v, want one seeded row", rows)
-	}
-}
-
-func assertSecondIntegrity(t *testing.T, writer *Writer, root, want string) {
-	t.Helper()
-	again, err := writer.VerifyIntegrity(t.Context())
-	if err != nil || !again.OK || again.Stored == nil || *again.Stored != want {
-		t.Fatalf("second integrity = %+v, %v", again, err)
-	}
-	if rows := checksumHistoryRows(t, root, 10); len(rows) != 1 {
-		t.Fatalf("second verification added checksum rows: %+v", rows)
-	}
-}
-
-func assertTamperedIntegrity(t *testing.T, writer *Writer, want string) {
-	t.Helper()
-	mismatch, err := writer.VerifyIntegrity(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if mismatch.OK || mismatch.Stored == nil || *mismatch.Stored != want || mismatch.Computed == want {
-		t.Fatalf("tampered integrity = %+v, want mismatch against %q", mismatch, want)
-	}
-}
-
-func TestVerifyIntegrityRefusesMissingChecksumOnRead(t *testing.T) {
-	root := t.TempDir()
-	writer := openWriter(t, root)
-	value := "2500"
-	insertRawRow(t, root, testGuardrailKey, &value)
-	if err := writer.Close(); err != nil {
-		t.Fatal(err)
-	}
-	digest := sha256.Sum256([]byte(testGuardrailKey + "||" + value))
-	want := hex.EncodeToString(digest[:])
-	result := verifyIntegrity(t, root)
-	if result.OK || result.Stored != nil || result.Computed != want {
-		t.Fatalf("read integrity = %+v, want missing baseline with computed %q", result, want)
-	}
-	if rows := checksumHistoryRows(t, root, 10); len(rows) != 0 {
-		t.Fatalf("read verification wrote checksum rows: %+v", rows)
-	}
-}
-
 func TestSetWritesKeptHotSwapClass(t *testing.T) {
 	root := t.TempDir()
 	writer := openWriter(t, root)
@@ -821,7 +688,7 @@ func TestWriterLimitsUsePackageFields(t *testing.T) {
 	writer := openWriter(t, root)
 	var logs bytes.Buffer
 	writer.logger = slog.New(slog.NewJSONHandler(&logs, nil))
-	writer.hardLimit = 4
+	writer.hardLimit = 2
 	writer.warnThreshold = 1
 	writer.debounceMax = 100
 	mustSetNumber(t, writer, "2500", WriteOptions{})
@@ -914,71 +781,4 @@ func assertOverridesInvalidKey(t *testing.T, insert func(*testing.T, string)) {
 		t.Fatalf("invalid key error = %v, want invalid_row", err)
 	}
 	_ = writer.Close()
-}
-
-func TestVerifyIntegrityRejectsMalformedRows(t *testing.T) {
-	tests := []struct {
-		name  string
-		setup func(*testing.T, string)
-	}{
-		{"blob checksum", setupBlobChecksum},
-		{"blob checksum key", setupBlobChecksumKey},
-		{"blob override key", setupBlobOverrideKey},
-		{"blob override value", setupBlobOverrideValue},
-	}
-	for _, item := range tests {
-		t.Run(item.name, func(t *testing.T) {
-			root := t.TempDir()
-			writer := openWriter(t, root)
-			value := "2500"
-			insertRawRow(t, root, testGuardrailKey, &value)
-			item.setup(t, root)
-			_, err := writer.VerifyIntegrity(t.Context())
-			if KindOf(err) != InvalidRow {
-				t.Fatalf("verify error = %v, kind = %s, want %s", err, KindOf(err), InvalidRow)
-			}
-		})
-	}
-}
-
-func setupBlobChecksum(t *testing.T, root string) {
-	t.Helper()
-	digest := sha256.Sum256([]byte(testGuardrailKey + "||2500"))
-	checksum := hex.EncodeToString(digest[:])
-	execRawConfig(t, root,
-		"INSERT INTO config_overrides (key, value, source, swap_class) VALUES (?, CAST(? AS BLOB), ?, ?)",
-		configChecksumKey, checksum, configSourceIntegrity, configSwapHot)
-}
-
-func setupBlobChecksumKey(t *testing.T, root string) {
-	t.Helper()
-	execRawConfig(t, root,
-		"INSERT INTO config_overrides (key, value, source, swap_class) VALUES (CAST(? AS BLOB), ?, ?, ?)",
-		configChecksumKey, "abc", configSourceIntegrity, configSwapHot)
-}
-
-func setupBlobOverrideKey(t *testing.T, root string) {
-	t.Helper()
-	execRawConfig(t, root,
-		"INSERT INTO config_overrides (key, value, source, swap_class) VALUES (CAST(? AS BLOB), ?, ?, ?)",
-		"ai.provider", "openai", configSourceCLI, configSwapHot)
-}
-
-func setupBlobOverrideValue(t *testing.T, root string) {
-	t.Helper()
-	execRawConfig(t, root,
-		"INSERT INTO config_overrides (key, value, source, swap_class) VALUES (?, CAST(? AS BLOB), ?, ?)",
-		testTextKey, "dev", configSourceCLI, configSwapHot)
-}
-
-func execRawConfig(t *testing.T, root, query string, args ...any) {
-	t.Helper()
-	db, err := sql.Open(driverName, filepath.Join(root, runtimeDirectory, databaseFile))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = db.Close() }()
-	if _, err = db.ExecContext(t.Context(), query, args...); err != nil {
-		t.Fatal(err)
-	}
 }

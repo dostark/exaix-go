@@ -165,9 +165,6 @@ func runDaemonOwned(
 		return failDaemonStart(stderr, logger, instanceID, daemonJournalReason(err))
 	}
 
-	verifyCtx, verifyCancel := context.WithTimeout(context.Background(), configCheckTimeout)
-	verifyAndJournalConfigIntegrity(verifyCtx, root, layer.service, logger)
-	verifyCancel()
 	configSource := openReloadablePlanningConfig(startup, configPath, root, layer.service, logger)
 	provider, err := openDaemonProviderWithSource(
 		startup, root, ownerUID, layer.provider, logger, time.Now, configSource, egress.SenderOptions{},

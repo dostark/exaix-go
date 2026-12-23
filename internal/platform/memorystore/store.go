@@ -204,11 +204,22 @@ func admitSchema(ctx context.Context, db *sql.DB) error {
 	if encoding != "UTF-8" {
 		return fmt.Errorf("%w: encoding", ErrSchemaRefused)
 	}
-	for _, table := range []struct{ name, ddl string }{
-		{name: "memory_entries", ddl: pinnedEntriesDDL},
-		{name: "memory_fts", ddl: pinnedFTSDDL},
+	for _, table := range []struct {
+		name    string
+		virtual bool
+		columns []string
+	}{
+		{
+			name: "memory_entries",
+			columns: []string{
+				"rowid", "id", "kind", "portal", "title", "body", "tags", "trust",
+				"trace_id", "run_id", "principal", "source", "created_at", "expires_at",
+				"status", "deleted_at", "delete_reason",
+			},
+		},
+		{name: "memory_fts", virtual: true, columns: []string{"title", "body", "tags"}},
 	} {
-		if err := admitMemoryTable(ctx, db, table.name, table.ddl); err != nil {
+		if err := admitMemoryTable(ctx, db, table.name, table.virtual, table.columns); err != nil {
 			return err
 		}
 	}
@@ -218,7 +229,7 @@ func admitSchema(ctx context.Context, db *sql.DB) error {
 	return admitMemoryIndexes(ctx, db)
 }
 
-func admitMemoryTable(ctx context.Context, db *sql.DB, name, ddl string) error {
+func admitMemoryTable(ctx context.Context, db *sql.DB, name string, virtual bool, expectedCols []string) error {
 	const query = `SELECT type, sql FROM main.sqlite_schema
 		WHERE name = ? COLLATE NOCASE AND type IN ('table', 'view')`
 	var kind string
@@ -230,8 +241,18 @@ func admitMemoryTable(ctx context.Context, db *sql.DB, name, ddl string) error {
 	if err != nil {
 		return err
 	}
-	if kind != "table" || !definition.Valid ||
-		!slices.Equal(sqlitefile.Tokens(definition.String), sqlitefile.Tokens(ddl)) {
+	if kind != "table" || !definition.Valid {
+		return fmt.Errorf("%w: %s", ErrSchemaRefused, name)
+	}
+	isVirtual := strings.HasPrefix(strings.ToUpper(strings.TrimSpace(definition.String)), "CREATE VIRTUAL TABLE")
+	if isVirtual != virtual {
+		return fmt.Errorf("%w: %s", ErrSchemaRefused, name)
+	}
+	cols, err := sqlitefile.TableColumnNames(ctx, db, name)
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(cols, expectedCols) {
 		return fmt.Errorf("%w: %s", ErrSchemaRefused, name)
 	}
 	return nil

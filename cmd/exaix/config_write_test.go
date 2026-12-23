@@ -283,7 +283,7 @@ func assertHistoryAfterCompact(t *testing.T, stdout string) {
 	if err := json.Unmarshal([]byte(stdout), &rows); err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 1 || rows[0].ID != 5 || rows[0].Value == nil || *rows[0].Value != "2500" {
+	if len(rows) != 1 || rows[0].ID != 3 || rows[0].Value == nil || *rows[0].Value != "2500" {
 		t.Fatalf("history after compact = %+v", rows)
 	}
 }
@@ -309,7 +309,7 @@ func TestConfigRollbackAndCompact(t *testing.T) {
 	if compacted.code != wantOK {
 		t.Fatalf("compact = %+v", compacted)
 	}
-	assertCompactOutput(t, compacted.stdout, 4)
+	assertCompactOutput(t, compacted.stdout, 2)
 	history := runConfigAt(t, binary, dir, explicit, "history", key, "-o", "json")
 	if history.code != wantOK {
 		t.Fatalf("history = %+v", history)

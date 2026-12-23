@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/dostark/exaix-go/internal/platform/sqlitefile"
 )
@@ -36,25 +37,28 @@ const pinnedLockedKeysDDL = `CREATE TABLE config_locked_keys (
 
 const pinnedOverridesIndex = `CREATE INDEX IF NOT EXISTS idx_config_overrides_key ON config_overrides(key, id)`
 
-// pinnedTable names one admitted configuration table and its pinned DDL.
+// pinnedTable names one admitted configuration table and its expected columns.
 type pinnedTable struct {
 	name    string
-	ddl     string
+	columns []string
 	allowed []string
 }
 
-// pinnedTables lists the three admitted configuration tables and their unique autoindexes.
+// pinnedTables lists the three admitted configuration tables, expected columns, and unique autoindexes.
 func pinnedTables() []pinnedTable {
 	return []pinnedTable{
-		{name: "config_overrides", ddl: pinnedOverridesDDL},
+		{
+			name:    "config_overrides",
+			columns: []string{"id", "key", "value", "source", "swap_class", "created_at"},
+		},
 		{
 			name:    "config_mcp_blocklist",
-			ddl:     pinnedBlocklistDDL,
+			columns: []string{"id", "agent_role", "key_pattern", "created_at", "reason"},
 			allowed: []string{"sqlite_autoindex_config_mcp_blocklist_1"},
 		},
 		{
 			name:    "config_locked_keys",
-			ddl:     pinnedLockedKeysDDL,
+			columns: []string{"key", "locked_at", "locked_by", "reason"},
 			allowed: []string{"sqlite_autoindex_config_locked_keys_1"},
 		},
 	}
@@ -130,7 +134,14 @@ func admitTable(ctx context.Context, conn *sql.Conn, table pinnedTable) error {
 		return err
 	}
 	if kind != "table" || !definition.Valid ||
-		!slices.Equal(sqlitefile.Tokens(definition.String), sqlitefile.Tokens(table.ddl)) {
+		strings.HasPrefix(strings.ToUpper(strings.TrimSpace(definition.String)), "CREATE VIRTUAL TABLE") {
+		return &Error{Kind: SchemaRefused}
+	}
+	cols, err := sqlitefile.TableColumnNames(ctx, conn, table.name)
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(cols, table.columns) {
 		return &Error{Kind: SchemaRefused}
 	}
 	return nil

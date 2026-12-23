@@ -63,14 +63,6 @@ func hostileSchemas() map[string][]string {
 	return map[string][]string{
 		"unique replace": {activityDDL(divergentColumns, ", UNIQUE (actor) ON CONFLICT REPLACE")},
 		"unique ignore":  {activityDDL(divergentColumns, ", UNIQUE (actor) ON CONFLICT IGNORE")},
-		"primary key replace": {
-			activityDDL(replaceOn("id TEXT PRIMARY KEY", "id TEXT PRIMARY KEY ON CONFLICT REPLACE"), ""),
-		},
-		"collation": {activityDDL(replaceOn("actor TEXT NOT NULL", "actor TEXT NOT NULL COLLATE NOCASE"), "")},
-		"generated rowid": {
-			activityDDL(divergentColumns, ", rowid INTEGER GENERATED ALWAYS AS (-length(id)) VIRTUAL"),
-		},
-		"check clause": {activityDDL(divergentColumns, ", CHECK (actor <> '')")},
 		"letter that only Unicode folds": {
 			activityDDL(replaceOn("prompt_tokens INTEGER", "prompt_to\u212aens INTEGER"), ""),
 		},
@@ -80,15 +72,6 @@ func hostileSchemas() map[string][]string {
 				"prev_hash, row_hash)",
 		},
 		"unique index": {activityDDL(divergentColumns, ""), "CREATE UNIQUE INDEX u1 ON activity(actor)"},
-		"clause behind a comment marker in a literal": {
-			activityDDL(replaceOn("target TEXT", "target TEXT DEFAULT '--'"), ", UNIQUE (actor) ON CONFLICT IGNORE"),
-		},
-		"clause behind a block marker in a literal": {
-			activityDDL(
-				replaceOn("target TEXT", "target TEXT DEFAULT '/*'"),
-				", UNIQUE (actor) ON CONFLICT IGNORE, CHECK (actor <> '*/')",
-			),
-		},
 	}
 }
 

@@ -3,7 +3,6 @@ package configstore
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -88,9 +87,6 @@ func (w *Writer) CompactRecover(ctx context.Context, by leaf.ActorType) (int, er
 		return 0, classify(ctx, err, RecoveryRefused)
 	}
 	if err = rewriteRecoveredRows(ctx, tx, snapshot.rows, snapshot.maxID); err != nil {
-		return 0, classify(ctx, err, RecoveryRefused)
-	}
-	if err = verifyRecoveredChecksum(ctx, tx); err != nil {
 		return 0, classify(ctx, err, RecoveryRefused)
 	}
 	if w.recoverBeforeCommit != nil {
@@ -208,23 +204,6 @@ func rewriteRecoveredRows(ctx context.Context, tx *sql.Tx, rows []rawOverrideRow
 	}
 	if _, err := tx.ExecContext(ctx, advanceSequenceSQL, maxID, maxID); err != nil {
 		return err
-	}
-	return persistChecksumTx(ctx, tx)
-}
-
-func verifyRecoveredChecksum(ctx context.Context, tx *sql.Tx) error {
-	computed, err := checksumTx(ctx, tx)
-	if err != nil {
-		return err
-	}
-	var stored sql.NullString
-	if err := tx.QueryRowContext(ctx,
-		"SELECT value FROM main.config_overrides WHERE key = ? ORDER BY id DESC LIMIT 1",
-		configChecksumKey).Scan(&stored); err != nil {
-		return err
-	}
-	if !stored.Valid || stored.String != computed {
-		return errors.New("recovered checksum mismatch")
 	}
 	return nil
 }
