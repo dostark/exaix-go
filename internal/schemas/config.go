@@ -6,6 +6,11 @@ import (
 )
 
 const (
+	keySystem = "system"
+	keyMCP    = "mcp"
+)
+
+const (
 	keyRateLimiting = "rate_limiting"
 
 	keyTokenizer = "tokenizer"

@@ -72,6 +72,13 @@ func withTotal(ctx *SkillsContext, total int64) *SkillsContext {
 	return ctx
 }
 
+func equalOptional(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
 func TestSkillBodySplitAndStripMatchReference(t *testing.T) {
 	ref := loadPrompts(t)
 	if SkillExamplesHeading != "## Examples" {

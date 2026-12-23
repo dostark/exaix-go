@@ -36,15 +36,8 @@ type adminRegistryFixture struct {
 
 func loadAdminRegistryFixture(t *testing.T) adminRegistryFixture {
 	t.Helper()
-	matches, err := filepath.Glob("../../../testdata/conformance/admin/generations/*/cases/registry-settings.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(matches) != 1 {
-		t.Fatalf("registry fixture matches = %v, want one", matches)
-	}
 	// #nosec G304 -- The test reads the frozen fixture from its fixed repository path.
-	data, err := os.ReadFile(matches[0])
+	data, err := os.ReadFile(filepath.Join("testdata", "registry-settings.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5,6 +5,10 @@ import (
 )
 
 const (
+	keyData = "data"
+)
+
+const (
 	// Config keys.
 	keyLimit       = "limit"
 	keyContentList = "content"

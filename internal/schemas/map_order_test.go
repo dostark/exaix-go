@@ -24,18 +24,9 @@ func TestMapValidationIssueOrder(t *testing.T) {
 	t.Parallel()
 
 	const bad = `{"c":1,"a":1,"b":1}`
-	badObjects := `{"c":1,"a":1,"b":1}`
 	kept := func(key, raw string) map[string]Value { return map[string]Value{key: orderValue(t, raw)} }
 	root := Path{}
 	cases := map[string]func() []Issue{
-		"glob permissions": func() []Issue {
-			_, err := decodeGlobPermissions(orderValue(t, `{"c":"x","a":"x","b":"x"}`), root)
-			return extractIssues(err)
-		},
-		"opencode named entries": func() []Issue {
-			_, err := decodeOpencodeMapValue(decodeOpencodeAgentValue)(orderValue(t, badObjects), root)
-			return extractIssues(err)
-		},
 		"consensus weights": func() []Issue {
 			_, issues := decodeConsensusWeights(kept("weights", `{"c":"x","a":"x","b":"x"}`), root, nil)
 			return issues

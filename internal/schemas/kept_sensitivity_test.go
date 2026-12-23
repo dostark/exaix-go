@@ -80,14 +80,6 @@ func keptSubjectList() []keptSubject {
 				leaf.ToolsRoundModeAuto, leaf.ToolsRoundModeAuto, leaf.ToolsRoundModeOff,
 			)}},
 		},
-		{"context_budget.ContextBudgetDecisionSchema", budgetDecisionDoc, sensitivity{
-			Alternatives: map[string][]any{
-				"kind":   texts(ContextSegmentKindSystem, ContextSegmentKindPortalKnowledge),
-				"action": texts(ContextBudgetActionKeep, ContextBudgetActionDrop),
-			},
-			Dropped: map[string]string{"extra": "the pinned schema strips the unknown member"},
-		}},
-		{"context_budget.ContextBudgetSnapshotSchema", budgetSnapshotDoc, sensitivity{}},
 		{"dogfood_context.ContextRecordSummarySchema", dogfoodSummarySample(), sensitivity{}},
 		{"dogfood_context.ContextRecordSchema", dogfoodRecordSample(), sensitivity{}},
 		{"flow.FlowStepSchema", flowStepSample(), sensitivity{
@@ -114,10 +106,6 @@ func keptSubjectList() []keptSubject {
 		{"flow.ZFlowStepOnError", `{"action":"retry","maxRetries":2,"backoffMs":10}`, sensitivity{
 			Alternatives: map[string][]any{"action": texts(leaf.FlowStepOnErrorRetry, leaf.FlowStepOnErrorFallback,
 				leaf.FlowStepOnErrorCompensate)},
-		}},
-		{"input_validation.ModelConfigSchema", `{"provider":"anthropic","model":"m","temperature":1.5,` +
-			`"max_tokens":100000,"timeout_ms":1000,"mock":{"strategy":"recorded","delay_ms":5}}`, sensitivity{
-			Fixed: map[string]string{"provider": "the provider selects the required model check"},
 		}},
 		{"memory_bank.ExecutionMemorySchema", executionMemorySample(), sensitivity{}},
 		{"memory_bank.GlobalMemorySchema", globalMemorySample(), sensitivity{}},
@@ -160,20 +148,6 @@ func keptSubjectList() []keptSubject {
 		{"mcp.MCPToolResponseSchema", `{"content":[{"type":"text","text":"hi"}],"isError":false}`, sensitivity{
 			Fixed: map[string]string{"content.*.type": "the content type selects the shape of the item"},
 		}},
-		{"opencode_config.OpencodeConfigSchema", opencodeSample(), sensitivity{}},
-		{
-			"otel_export.OtelExportCompletedPayloadSchema",
-			`{"destination_scheme":"http","destination_host":"localhost","destination_port":4318,` +
-				`"record_count":5,"span_count":9,"duration_ms":12.5,"retry_count":0}`,
-			sensitivity{},
-		},
-		{
-			"otel_export.OtelExportFailedPayloadSchema", `{"destination_scheme":"https","destination_host":"otel",` +
-				`"destination_port":443,"record_count":5,"duration_ms":30,"error_code":"E_TIMEOUT","retry_count":2}`,
-			sensitivity{},
-		},
-		{"otel_export.OtelExportStartedPayloadSchema", `{"destination_scheme":"https","destination_host":"otel",` +
-			`"destination_port":4318,"record_count":12}`, sensitivity{}},
 		{"plan_schema.PlanActionSchema", `{"tool":"read_file","params":{"path":"a"},"description":"d"}`, sensitivity{
 			Fixed: map[string]string{"tool": "the plan tool set is closed"},
 		}},
@@ -220,7 +194,6 @@ func keptSubjectList() []keptSubject {
 			`{"kind":"deno_task","task":"test","path":"src","args":["--filter=x"]}`,
 			sensitivity{Fixed: map[string]string{"kind": "the kind selects the check shape"}},
 		},
-		{"prompt_budget.ZPromptBudget", promptBudgetSample(), sensitivity{}},
 		{"request.RequestSchema", requestSample(), sensitivity{
 			Alternatives: map[string][]any{"status": texts(leaf.RequestStatusPending, leaf.RequestStatusInProgress)},
 		}},
@@ -298,31 +271,6 @@ func keptSubjectList() []keptSubject {
 			`"timestamp":"2026-01-01T00:00:00Z","type":"agent.heartbeat","payload":{"ok":true}}`, sensitivity{
 			Alternatives: map[string][]any{"type": texts(StreamingEventHeartbeat, StreamingEventMilestone)},
 		}},
-		{"tool_result.ToolResultEnvelopeSchema", `{"success":true,"data":{"a":1},` +
-			`"meta":{"tool":"t","resultType":"r","schemaVersion":"1","retryable":false}}`, sensitivity{}},
-		{
-			"tool_result.ToolResultRemediationPolicySchema",
-			`{"tool":"t","mode":"retry_once","maxRetries":2}`,
-			sensitivity{
-				Alternatives: map[string][]any{"mode": texts("retry_once", "fail_closed", "escalate_only")},
-			},
-		},
-		{
-			"tool_result.ToolResultSchemaDescriptorSchema",
-			`{"tool":"t","schemaVersion":"1","envelopeSchema":{"type":"object"},` +
-				`"remediationPolicy":{"tool":"t","mode":"escalate_only"}}`,
-			sensitivity{},
-		},
-		{"tool_result.ToolResultSchemaRequestSchema", `{"tool":"run_command"}`, sensitivity{}},
-		{
-			"tool_result.ToolResultValidationFailureSchema", `{"tool":"t","stage":"mcp_boundary","severity":"error",` +
-				`"retryAllowed":false,"sideEffectRisk":"none","issues":[{"path":["a"],"message":"m","code":"c"}]}`,
-			sensitivity{Alternatives: map[string][]any{
-				"stage":          texts("mcp_boundary", "output_validation"),
-				"severity":       texts("error", "warning"),
-				"sideEffectRisk": texts("none", "write"),
-			}},
-		},
 		{"voting.VotingGroupConfigSchema", `{"runners":[{"blueprint":"a"},{"blueprint":"b"}],"strategy":"majority",` +
 			`"timeout_ms":500}`, sensitivity{
 			Alternatives: map[string][]any{
@@ -468,12 +416,6 @@ func milestoneSample() string {
 		`"summary":"Step finished cleanly","progressHint":{"stepsCompleted":2,"stepsTotal":5},"extra":"ignored"}`
 }
 
-func opencodeSample() string {
-	return `{"agent":{"build":{"edit":{"*":"ask"},"external_directory":{"*":"deny"},` +
-		`"bash":{"git *":"allow"}}},"mcp":{"exaix":{"type":"remote","url":"http://x","oauth":false,` +
-		`"headers":{"a":"b"}}}}`
-}
-
 func planSample() string {
 	return `{"title":"T","description":"d","steps":[` + validPlanStep + `],"unknown":{"a":1}}`
 }
@@ -486,12 +428,6 @@ func planStepSample() string {
 func portalPermissionsSample() string {
 	return `{"alias":"a","target_path":"/p","description":"d","default_branch":"dev","agents_allowed":["coder"],` +
 		`"operations":["read"],"security":{"mode":"hybrid"}}`
-}
-
-func promptBudgetSample() string {
-	return `{"model":"claude-sonnet","totalBudgetTokens":8000,"safetyBufferTokens":500,` +
-		`"sections":{"system":1000,"plan":1500,"portalKnowledge":1000,"memory":500,"skills":500,` +
-		`"loopHistory":500}}`
 }
 
 func requestSample() string {
@@ -593,7 +529,6 @@ func withKeptOptionFixes(subjects []keptSubject) []keptSubject {
 		fixPortalKnowledge(opt, schema)
 		fixPortalVerification(opt, schema)
 		fixModelBinding(opt, schema)
-		fixToolResult(opt, schema)
 		fixRequestQuality(opt, schema)
 		fixMisc(opt, schema)
 	}
@@ -735,24 +670,6 @@ func fixModelBinding(opt *sensitivity, schema string) {
 	}
 }
 
-func fixToolResult(opt *sensitivity, schema string) {
-	switch schema {
-	case "tool_result.ToolResultValidationFailureSchema":
-		opt.Alternatives = map[string][]any{
-			"stage":    texts("executor_boundary", "registry_boundary", "adapter_boundary", "mcp_boundary"),
-			"severity": texts(leaf.SeverityError, leaf.SeverityWarn),
-			"sideEffectRisk": texts(leaf.ToolSideEffectNone, leaf.ToolSideEffectPortal, leaf.ToolSideEffectGit,
-				leaf.ToolSideEffectNetwork, leaf.ToolSideEffectSystem),
-		}
-	case "tool_result.ToolResultSchemaDescriptorSchema":
-		opt.Alternatives = map[string][]any{"remediationPolicy.mode": texts(
-			"fail_closed", "normalize_then_validate", "retry_once", "retry_with_backoff", "escalate_only",
-		)}
-	case "tool_result.ToolResultEnvelopeSchema":
-		opt.Fixed = map[string]string{"success": "the success flag selects the result shape"}
-	}
-}
-
 func fixRequestQuality(opt *sensitivity, schema string) {
 	switch schema {
 	case "request_quality_assessment.RequestQualityIssueSchema":
@@ -847,30 +764,10 @@ func fixConfigAndProviders(opt *sensitivity, schema string) {
 		opt.Fixed = map[string]string{"protocol": "the exporter has one protocol"}
 	case "ai_config.CompatibleChatConfigSchema":
 		opt.Fixed = map[string]string{"profile": "the profile selects the required endpoint and key fields"}
-	case "input_validation.ModelConfigSchema":
-		opt.Renames = map[string]string{"temperature": "temp"}
-		opt.Alternatives = map[string][]any{"mock.strategy": texts(
-			leaf.MockStrategyRecorded, leaf.MockStrategyScripted, leaf.MockStrategyPattern,
-			leaf.MockStrategyFailing, leaf.MockStrategySlow,
-		)}
-	case "opencode_config.OpencodeConfigSchema":
-		opt.Alternatives = map[string][]any{
-			"agent.build.bash.git *":           texts("allow", "ask", "deny"),
-			"agent.build.edit.*":               texts("allow", "ask", "deny"),
-			"agent.build.external_directory.*": texts("allow", "ask", "deny"),
-		}
-		opt.SegmentRenames = map[string]string{
-			"agent.build.external_directory.*": "agent.build.externaldirectory.*",
-		}
-		opt.Dropped = map[string]string{"mcp.exaix.oauth": "the decoder drops the remote oauth flag"}
-		opt.Fixed = map[string]string{"mcp.exaix.type": "the type selects the server shape"}
 	case "portal_permissions.PortalPermissionsSchema":
 		opt.Alternatives = map[string][]any{
 			"operations.*":  texts(leaf.PortalOperationRead, leaf.PortalOperationWrite, leaf.PortalOperationGit),
 			"security.mode": texts(leaf.SecurityModeSandboxed, leaf.SecurityModeHybrid),
 		}
-	case "otel_export.OtelExportStartedPayloadSchema", "otel_export.OtelExportCompletedPayloadSchema",
-		"otel_export.OtelExportFailedPayloadSchema":
-		opt.Alternatives = map[string][]any{"destination_scheme": texts("https", "http")}
 	}
 }

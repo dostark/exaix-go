@@ -7,6 +7,12 @@ import (
 )
 
 const (
+	keyFixturesDir  = "fixtures_dir"
+	keyErrorMessage = "error_message"
+	keyMock         = "mock"
+)
+
+const (
 	compatibleSelfHostedProfile = CompatibleChatProfile("self-hosted")
 	defaultMockStrategy         = leaf.MockStrategyRecorded
 	defaultAIProvider           = string(leaf.ProviderMock)

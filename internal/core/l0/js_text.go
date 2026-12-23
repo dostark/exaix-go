@@ -59,11 +59,6 @@ func jsIgnoreCaseASCII(value string) string {
 	}, value)
 }
 
-// jsTrimStart removes the leading characters that JavaScript String.prototype.trimStart removes.
-func jsTrimStart(value string) string {
-	return strings.TrimLeftFunc(value, isJSWhitespace)
-}
-
 // jsNumberString formats a number like the JavaScript Number to string conversion.
 func jsNumberString(value float64) string {
 	const (

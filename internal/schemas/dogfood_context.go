@@ -1,6 +1,12 @@
 package schemas
 
 const (
+	keyStepIDCamel    = "stepId"
+	keySections       = "sections"
+	keySchemaVersion2 = "schemaVersion"
+)
+
+const (
 	// Config keys.
 	keyRecordIDCamel         = "recordId"
 	keyExecutionTraceID      = "executionTraceId"

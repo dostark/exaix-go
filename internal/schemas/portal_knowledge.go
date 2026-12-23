@@ -5,6 +5,10 @@ import (
 )
 
 const (
+	keyMessage = "message"
+)
+
+const (
 	// Config keys.
 	keyRole              = "role"
 	keyLineCount         = "lineCount"

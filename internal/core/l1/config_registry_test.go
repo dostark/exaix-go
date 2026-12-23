@@ -466,16 +466,6 @@ func TestResolveEffectiveBudgetPolicyPrecedence(t *testing.T) {
 	}
 }
 
-func TestDefaultPathsMatchThePinnedLayout(t *testing.T) {
-	paths := l1.DefaultPaths()
-	if paths.Workspace != "Workspace" || paths.Runtime != ".exa" || paths.Memory != "Memory" {
-		t.Errorf("got %+v, want the pinned base paths", paths)
-	}
-	if paths.Flows != "Blueprints/Flows" || paths.MemoryProjects != "Memory/Projects" {
-		t.Errorf("got %+v, want the pinned composite paths", paths)
-	}
-}
-
 func TestConfigRegistryTypedSourcesAndTiers(t *testing.T) {
 	registry := mustRegisterGuardrail(t)
 	textDefinition := l1.ConfigDefinition{

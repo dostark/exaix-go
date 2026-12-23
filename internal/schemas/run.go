@@ -5,6 +5,10 @@ import (
 )
 
 const (
+	keyAgent = "agent"
+)
+
+const (
 	// Config keys.
 	keyChildRunIDs     = "child_run_ids"
 	keyBlueprintRun    = "blueprint"

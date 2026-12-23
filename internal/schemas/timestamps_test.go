@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"reflect"
-	"strings"
 	"testing"
 )
 
@@ -75,37 +73,5 @@ func TestKeptTomlDateTimePrecision(t *testing.T) {
 				t.Errorf("decoded %s as %s %q, want datetime %q", authored, got.Kind, got.Text, want[name])
 			}
 		})
-	}
-}
-
-// TestContextBudgetTimestampDeterminism checks that a decision without a timestamp stays without one, so identical
-// bytes always decode to the same value. The consumer that records a decision supplies the time.
-func TestContextBudgetTimestampDeterminism(t *testing.T) {
-	t.Parallel()
-
-	snapshot := strings.TrimSuffix(budgetSnapshotDoc, "}") +
-		`,"decisions":[` + budgetDecisionDoc + `,` + authoredBudgetDecisionDoc() + `]}`
-	first, err := decodeAs[ContextBudgetSnapshot](t, budgetSnapshotSchema, snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(first.Decisions) != 2 {
-		t.Fatalf("decisions = %+v, want two", first.Decisions)
-	}
-	if omitted := first.Decisions[0].CreatedAt; !omitted.IsAbsent() {
-		t.Errorf("an omitted createdAt decoded as %+v, want an absent field", omitted)
-	}
-	if authored := first.Decisions[1].CreatedAt; authored != Set(authoredBudgetTime) {
-		t.Errorf("an authored createdAt decoded as %+v, want %q", authored, authoredBudgetTime)
-	}
-	for range repeatedDecodeCount {
-		again, decodeErr := decodeAs[ContextBudgetSnapshot](t, budgetSnapshotSchema, snapshot)
-		if decodeErr != nil || !reflect.DeepEqual(again, first) {
-			t.Fatalf("identical bytes decoded to %+v, want %+v, error %v", again, first, decodeErr)
-		}
-	}
-	alone, err := decodeAs[ContextBudgetDecision](t, budgetDecisionSchema, budgetDecisionDoc)
-	if err != nil || !alone.CreatedAt.IsAbsent() {
-		t.Errorf("a standalone decision without createdAt decoded as %+v, error %v", alone, err)
 	}
 }

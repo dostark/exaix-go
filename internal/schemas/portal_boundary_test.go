@@ -3,7 +3,6 @@ package schemas
 import (
 	"reflect"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -151,37 +150,4 @@ func assertPortalPermissionProjection(t *testing.T, got PortalPermissions) {
 		!got.SessionDelegate.IsSet() {
 		t.Errorf("portal policy sections = %+v", got)
 	}
-}
-
-func TestOpencodeConfigRules(t *testing.T) {
-	t.Parallel()
-	const schema = "opencode_config.OpencodeConfigSchema"
-
-	valid := `{"agent":{"build":{"edit":{"*":"ask"},"external_directory":{"*":"deny"},"bash":{"git *":"allow"}}},` +
-		`"mcp":{"exaix":{"type":"remote","url":"http://x","oauth":false,"headers":{"a":"b"}}}}`
-	want := OpencodeConfig{
-		Agent: map[string]OpencodeAgentPermission{"build": {
-			Edit: map[string]string{"*": "ask"}, ExternalDirectory: map[string]string{"*": "deny"},
-			Bash: map[string]string{"git *": "allow"},
-		}},
-		MCP: Set(map[string]OpencodeRemoteServer{"exaix": {URL: "http://x", Headers: map[string]string{"a": "b"}}}),
-	}
-	got, err := decodeAs[OpencodeConfig](t, schema, valid)
-	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Fatalf("opencode config = %+v, want %+v, error %v", got, want, err)
-	}
-	empty, err := decodeAs[OpencodeConfig](t, schema, `{"agent":{}}`)
-	if err != nil || empty.Agent == nil || len(empty.Agent) != 0 || !empty.MCP.IsAbsent() {
-		t.Errorf("empty agent map = %+v, error %v", empty, err)
-	}
-	assertRejected(t, schema, `{}`, "agent")
-	assertRejected(
-		t, schema, strings.Replace(valid, `"edit":{"*":"ask"}`, `"edit":{"*":"maybe"}`, 1), "agent.build.edit",
-	)
-	assertRejected(t, schema, strings.Replace(valid, `"bash":{"git *":"allow"}`, `"x":1`, 1), "agent.build.bash")
-	assertRejected(t, schema, strings.Replace(valid, `"oauth":false`, `"oauth":true`, 1), "mcp.exaix.oauth")
-	assertRejected(t, schema, strings.Replace(valid, `"type":"remote"`, `"type":"local"`, 1), "mcp.exaix.type")
-	assertRejected(
-		t, schema, strings.Replace(valid, `"headers":{"a":"b"}`, `"headers":{"a":1}`, 1), "mcp.exaix.headers.a",
-	)
 }

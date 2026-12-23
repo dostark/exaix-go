@@ -72,7 +72,6 @@ const (
 	keyOperationID         = "operation_id"
 	keyOperations          = "operations"
 	keyActionKind          = "action"
-	keyAgent               = "agent"
 	keyText                = "text"
 	keyRequestIDMem        = "request_id"
 	keySchemaVersion       = "schema_version"
@@ -88,11 +87,7 @@ const (
 	keyContentDigest         = "content_digest"
 	keyEventVersion          = "version"
 	keyTraceIDCamel          = "traceId"
-	keyStepIDCamel           = "stepId"
 	keyTimestampCamel        = "timestamp"
-	keySections              = "sections"
-	keySystem                = "system"
-	keySchemaVersion2        = "schemaVersion"
 	keyOutcome               = "outcome"
 	keySubject               = "subject"
 	keyDeliverable           = "deliverable"
@@ -104,7 +99,6 @@ const (
 	keyExamples2             = "examples"
 	keyConfidenceMem         = "confidence"
 	keyCategoryMem           = "category"
-	keyMCP                   = "mcp"
 	keyAction                = "action"
 	keyMode2                 = "mode"
 	keyContentSHA256         = "content_sha256"
@@ -214,16 +208,11 @@ const (
 	keyFormat                = "format"
 	keyFrom                  = "from"
 	keyMergeMode             = "mergeMode"
-	keyData                  = "data"
 	keyCreated               = "created"
 	keyProject               = "project"
 	keySource                = "source"
-	keyMessage               = "message"
 	keyPaths                 = "paths"
-	keyFixturesDir           = "fixtures_dir"
-	keyErrorMessage          = "error_message"
 	keyDelayMs               = "delay_ms"
-	keyMock                  = "mock"
 	keyPolicyRevision        = "policy_revision"
 	keyVerification          = "verification"
 	keyPlanDigest            = "plan_digest"
@@ -291,7 +280,6 @@ const (
 
 	// Other.
 	// Blueprints.
-	maxBlueprintNameLength = 100
 )
 
 // Constants shared by two or more files in this package. See docs/style.md.

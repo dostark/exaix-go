@@ -5,6 +5,10 @@ import (
 )
 
 const (
+	maxBlueprintNameLength = 100
+)
+
+const (
 	// Config keys.
 
 	// Defaults.

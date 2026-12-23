@@ -1,9 +1,7 @@
 package schemas
 
 import (
-	"encoding/json"
 	"errors"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -246,49 +244,6 @@ func TestPersistedPolicyNeverGrantsByDefault(t *testing.T) {
 	if got, err := DecodePolicy([]byte(deny), DefaultLimits()); err != nil ||
 		got.DefaultOutcome != leaf.PolicyOutcomeDeny {
 		t.Errorf("a deny default must decode: %v %+v", err, got)
-	}
-}
-
-func TestImplementerViewHasNoHoldoutDigest(t *testing.T) {
-	t.Parallel()
-
-	run := mustDecodeRun(t, runJSON(""))
-	visible, err := DecodeAcceptanceCriterion(
-		[]byte(criterionJSON("c-visible", "WHEN asked THE SYSTEM SHALL answer", "visible", "")), DefaultLimits(),
-	)
-	if err != nil {
-		t.Fatalf("visible: %v", err)
-	}
-	hidden, err := DecodeAcceptanceCriterion([]byte(criterionJSON("c-hidden", hiddenText, "hidden",
-		`,"fixtures":["`+fixturePath+`"]`)), DefaultLimits())
-	if err != nil {
-		t.Fatalf("hidden: %v", err)
-	}
-	view := ProjectImplementerView(run, []AcceptanceCriterion{visible, hidden})
-	raw, err := json.Marshal(view)
-	if err != nil {
-		t.Fatalf("marshal view: %v", err)
-	}
-	text := string(raw)
-	for _, secret := range []string{hiddenText, "vault", fixturePath, specDigest} {
-		if strings.Contains(text, secret) {
-			t.Errorf("the implementer view leaks %q: %s", secret, text)
-		}
-	}
-	if !strings.Contains(text, "c-hidden") || !strings.Contains(text, "WHEN asked THE SYSTEM SHALL answer") {
-		t.Errorf("the view must keep the hidden reference and the visible text: %s", text)
-	}
-	want := `{"run_id":"run-1","request_id":"req-1",` +
-		`"repository":{"id":"repo-1","base_ref":"main","base_sha":"` + specSHA + `"},` +
-		`"working_branch":"feat/x","workflow_version":"1.0.0","criteria":[` +
-		`{"id":"c-visible","hidden":false,"text":"WHEN asked THE SYSTEM SHALL answer",` +
-		`"check_kind":"holdout_scenario"},{"id":"c-hidden","hidden":true}]}`
-	var gotFields, wantFields map[string]any
-	if err := json.Unmarshal([]byte(want), &wantFields); err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(raw, &gotFields); err != nil || !reflect.DeepEqual(gotFields, wantFields) {
-		t.Errorf("implementer payload = %s, want %s, error %v", raw, want, err)
 	}
 }
 

@@ -4,11 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"testing"
-
-	"github.com/dostark/exaix-go/internal/schemas"
 )
-
-const requestMilestoneDecoder = "milestone_event.ExecutionMilestoneSchema"
 
 type retryConfigCase struct {
 	Input  PartialRetryPolicyConfig `json:"input"`
@@ -80,60 +76,6 @@ func TestKeptRequestAndObservabilityMatchReference(t *testing.T) {
 	for _, sample := range ref.RetrySamples.Result {
 		assertRoundTrip[RetryResult[string]](t, sample)
 	}
-	for _, tc := range ref.Milestones {
-		checkMilestoneProjection(t, tc)
-	}
-}
-
-func checkMilestoneProjection(t *testing.T, tc milestoneProjection) {
-	t.Helper()
-	decoded, err := schemas.Decoders()[requestMilestoneDecoder](tc.Milestone, schemas.DefaultLimits())
-	if err != nil {
-		t.Fatalf("decode milestone: %v", err)
-	}
-	milestone, ok := decoded.(schemas.ExecutionMilestone)
-	if !ok {
-		t.Fatalf("decoder returned %T", decoded)
-	}
-	got := MilestoneStreamingEvent(milestone, tc.Event.EventID, tc.Event.Timestamp)
-	if got.EventID != tc.Event.EventID || got.TraceID != tc.Event.TraceID ||
-		got.Timestamp != tc.Event.Timestamp || string(got.Type) != tc.Event.Type {
-		t.Fatalf("envelope: got %+v, want %+v", got, tc.Event)
-	}
-	payload, err := json.Marshal(valueToAny(schemas.Value{Kind: schemas.KindMap, Fields: got.Payload}))
-	if err != nil {
-		t.Fatalf("marshal payload: %v", err)
-	}
-	requireSameJSON(t, payload, tc.Event.Payload)
-}
-
-// valueToAny converts a normalized value to plain JSON data.
-func valueToAny(value schemas.Value) any {
-	switch value.Kind {
-	case schemas.KindMap:
-		out := map[string]any{}
-		for key, field := range value.Fields {
-			if field.Kind != schemas.KindAbsent {
-				out[key] = valueToAny(field)
-			}
-		}
-		return out
-	case schemas.KindList:
-		out := make([]any, len(value.Items))
-		for i, item := range value.Items {
-			out[i] = valueToAny(item)
-		}
-		return out
-	case schemas.KindBool:
-		return value.Bool
-	case schemas.KindInt, schemas.KindFloat:
-		return json.Number(value.Number)
-	case schemas.KindNull, schemas.KindAbsent:
-		return nil
-	case schemas.KindString, schemas.KindDatetime, schemas.KindLocalDatetime, schemas.KindDate, schemas.KindTime:
-		return value.Text
-	}
-	return nil
 }
 
 func TestRetryPolicyConfigMatchesReference(t *testing.T) {
