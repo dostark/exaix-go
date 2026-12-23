@@ -255,25 +255,50 @@ func executeCoreReadFile(
 func executeCoreListDirectory(
 	ctx context.Context, executor *coreToolExecutor, id string, canonical coreToolCall,
 ) l0.ToolResult {
-	raw, present := coreToolStringParamPresent(canonical.Params, coreToolPathParam)
-	if present {
-		if raw == "" || raw == coreToolListRoot {
-			raw = coreToolListRoot
-		} else {
-			path, ok := l0.CanonicalWorkPath(raw)
-			if !ok {
-				return coreToolFailure(l0.ExecutionPathTraversalMessage)
-			}
-			raw = path
-		}
+	raw, present, valid := coreToolListPathParam(canonical.Params)
+	if !valid {
+		return coreToolFailure(l0.ExecutionPathAccessDeniedMessage)
 	}
 	input := canonical.Params
 	if present {
-		input = replaceCoreToolParam(canonical.Params, coreToolPathParam, raw)
+		var path string
+		switch raw {
+		case "", coreToolListRoot:
+			path = coreToolListRoot
+		default:
+			canonicalPath, ok := l0.CanonicalWorkPath(raw)
+			if !ok {
+				return coreToolFailure(l0.ExecutionPathTraversalMessage)
+			}
+			path = canonicalPath
+		}
+		input = replaceCoreToolParam(canonical.Params, coreToolPathParam, path)
 	}
 	return coreRunReadTool(ctx, executor.fsys, l0.ProviderToolCall{
 		ID: id, Name: canonical.Tool, Input: input,
 	})
+}
+
+func coreToolListPathParam(params l0.ToolParams) (value string, present, valid bool) {
+	found := false
+	for _, param := range params {
+		if param.Key != coreToolPathParam {
+			continue
+		}
+		if found {
+			return "", false, false
+		}
+		found = true
+		var parsed *string
+		if json.Unmarshal(param.Value, &parsed) != nil || parsed == nil {
+			return "", false, false
+		}
+		value = *parsed
+	}
+	if !found {
+		return "", false, true
+	}
+	return value, true, true
 }
 
 func coreRunReadTool(ctx context.Context, fsys readtools.FS, call l0.ProviderToolCall) l0.ToolResult {

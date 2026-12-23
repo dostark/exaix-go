@@ -202,63 +202,95 @@ func assertInsideSymlinkAllowed(t *testing.T) {
 	requireEqual(t, "symlink oid", link.GitOID, mustBlobOID(t, l0.GitObjectFormatSHA1, "target.txt"))
 }
 
-func hostileWorkPlants() map[string]func(t *testing.T, dir string) {
-	return map[string]func(t *testing.T, dir string){
-		"fifo": func(t *testing.T, dir string) {
-			t.Helper()
-			treeNoError(t, syscall.Mkfifo(filepath.Join(dir, "pipe"), 0o600))
+type hostileWorkPlant struct {
+	plant func(*testing.T, string)
+	want  error
+}
+
+func hostileWorkPlants() map[string]hostileWorkPlant {
+	return map[string]hostileWorkPlant{
+		"fifo": {
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+				treeNoError(t, syscall.Mkfifo(filepath.Join(dir, "pipe"), 0o600))
+			},
+			want: ErrSpecialFileRefused,
 		},
-		"socket": func(t *testing.T, dir string) {
-			t.Helper()
-			var config net.ListenConfig
-			listener, err := config.Listen(t.Context(), "unix", filepath.Join(dir, "sock"))
-			treeNoError(t, err)
-			if unixListener, ok := listener.(*net.UnixListener); ok {
-				unixListener.SetUnlinkOnClose(false)
-			}
-			t.Cleanup(func() { _ = listener.Close() })
+		"socket": {
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+				var config net.ListenConfig
+				listener, err := config.Listen(t.Context(), "unix", filepath.Join(dir, "sock"))
+				treeNoError(t, err)
+				if unixListener, ok := listener.(*net.UnixListener); ok {
+					unixListener.SetUnlinkOnClose(false)
+				}
+				t.Cleanup(func() { _ = listener.Close() })
+			},
+			want: ErrSpecialFileRefused,
 		},
-		"hard link": func(t *testing.T, dir string) {
-			t.Helper()
-			treeNoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x"), walkFileMode))
-			treeNoError(t, os.Link(filepath.Join(dir, "a.txt"), filepath.Join(dir, "b.txt")))
+		"hard link": {
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+				treeNoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x"), walkFileMode))
+				treeNoError(t, os.Link(filepath.Join(dir, "a.txt"), filepath.Join(dir, "b.txt")))
+			},
+			want: ErrHardLinkRefused,
 		},
-		"setuid file": func(t *testing.T, dir string) {
-			t.Helper()
-			path := filepath.Join(dir, "setuid")
-			treeNoError(t, os.WriteFile(path, []byte("x"), walkFileMode))
-			treeNoError(t, os.Chmod(path, os.ModeSetuid|0o755))
+		"setuid file": {
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+				path := filepath.Join(dir, "setuid")
+				treeNoError(t, os.WriteFile(path, []byte("x"), walkFileMode))
+				treeNoError(t, os.Chmod(path, os.ModeSetuid|0o755))
+			},
+			want: ErrSpecialFileRefused,
 		},
-		"setgid file": func(t *testing.T, dir string) {
-			t.Helper()
-			path := filepath.Join(dir, "setgid")
-			treeNoError(t, os.WriteFile(path, []byte("x"), walkFileMode))
-			treeNoError(t, os.Chmod(path, os.ModeSetgid|0o755))
+		"setgid file": {
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+				path := filepath.Join(dir, "setgid")
+				treeNoError(t, os.WriteFile(path, []byte("x"), walkFileMode))
+				treeNoError(t, os.Chmod(path, os.ModeSetgid|0o755))
+			},
+			want: ErrSpecialFileRefused,
 		},
-		"sticky dir": func(t *testing.T, dir string) {
-			t.Helper()
-			path := filepath.Join(dir, "sticky")
-			treeNoError(t, os.Mkdir(path, walkDirMode))
-			treeNoError(t, os.Chmod(path, fs.ModeSticky|0o755))
+		"sticky dir": {
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+				path := filepath.Join(dir, "sticky")
+				treeNoError(t, os.Mkdir(path, walkDirMode))
+				treeNoError(t, os.Chmod(path, fs.ModeSticky|0o755))
+			},
+			want: ErrSpecialFileRefused,
 		},
-		"escape symlink": func(t *testing.T, dir string) {
-			t.Helper()
-			treeNoError(t, os.Symlink("../outside.txt", filepath.Join(dir, "link")))
+		"escape symlink": {
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+				treeNoError(t, os.Symlink("../outside.txt", filepath.Join(dir, "link")))
+			},
+			want: ErrUnsupportedTreeEntry,
 		},
-		"absolute symlink": func(t *testing.T, dir string) {
-			t.Helper()
-			treeNoError(t, os.Symlink("/etc/passwd", filepath.Join(dir, "link")))
+		"absolute symlink": {
+			plant: func(t *testing.T, dir string) {
+				t.Helper()
+				treeNoError(t, os.Symlink("/etc/passwd", filepath.Join(dir, "link")))
+			},
+			want: ErrUnsupportedTreeEntry,
 		},
 	}
 }
 
-func assertHostileWorkEntryRefused(t *testing.T, name string, plant func(*testing.T, string)) {
+func assertHostileWorkEntryRefused(t *testing.T, name string, plant hostileWorkPlant) {
 	t.Helper()
 	dir := walkResolvedTempDir(t)
-	plant(t, dir)
+	plant.plant(t, dir)
 	_, err := WalkWorkTree(t.Context(), walkOpenRoot(t, dir), l0.GitObjectFormatSHA1)
 	if err == nil {
 		t.Fatalf("WalkWorkTree accepted %s", name)
+	}
+	if !errors.Is(err, plant.want) {
+		t.Fatalf("WalkWorkTree(%s) error = %v, want %v", name, err, plant.want)
 	}
 	if strings.Contains(err.Error(), dir) {
 		t.Fatalf("error leaks host path: %q", err.Error())
@@ -440,7 +472,9 @@ func assertOpenTreeFileRejectsChanged(
 	t.Helper()
 	treeNoError(t, os.WriteFile(path, []byte("world"), walkFileMode))
 	_, err := ws.OpenTreeFile(t.Context(), proof, entry)
-	requireEqual(t, "changed file refused", err == nil, false)
+	if !errors.Is(err, ErrWorkTreeChanged) {
+		t.Fatalf("changed file error = %v, want ErrWorkTreeChanged", err)
+	}
 }
 
 func assertOpenTreeFileRejectsHostile(t *testing.T, fixture openTreeFileFixture) {
@@ -450,21 +484,29 @@ func assertOpenTreeFileRejectsHostile(t *testing.T, fixture openTreeFileFixture)
 	treeNoError(t, os.WriteFile(outside, []byte("secret"), walkFileMode))
 	treeNoError(t, os.Symlink(outside, fixture.path))
 	_, err := fixture.ws.OpenTreeFile(t.Context(), fixture.proof, fixture.entry)
-	requireEqual(t, "symlink escape refused", err == nil, false)
+	if !errors.Is(err, ErrUnsupportedTreeEntry) {
+		t.Fatalf("symlink escape error = %v, want ErrUnsupportedTreeEntry", err)
+	}
 	treeNoError(t, os.Remove(fixture.path))
 	treeNoError(t, syscall.Mkfifo(fixture.path, 0o600))
 	_, err = fixture.ws.OpenTreeFile(t.Context(), fixture.proof, fixture.entry)
-	requireEqual(t, "fifo refused", err == nil, false)
+	if !errors.Is(err, ErrSpecialFileRefused) {
+		t.Fatalf("fifo error = %v, want ErrSpecialFileRefused", err)
+	}
 	treeNoError(t, os.Remove(fixture.path))
 	base := filepath.Join(fixture.work, "base.txt")
 	treeNoError(t, os.WriteFile(base, []byte("x"), walkFileMode))
 	treeNoError(t, os.Link(base, fixture.path))
 	_, err = fixture.ws.OpenTreeFile(t.Context(), fixture.proof, fixture.entry)
-	requireEqual(t, "hardlink refused", errors.Is(err, ErrHardLinkRefused), true)
+	if !errors.Is(err, ErrHardLinkRefused) {
+		t.Fatalf("hardlink error = %v, want ErrHardLinkRefused", err)
+	}
 	escape := fixture.entry
 	escape.Path = "../escape"
 	_, err = fixture.ws.OpenTreeFile(t.Context(), fixture.proof, escape)
-	requireEqual(t, "traversal refused", err == nil, false)
+	if !errors.Is(err, ErrUnsupportedTreeEntry) {
+		t.Fatalf("traversal error = %v, want ErrUnsupportedTreeEntry", err)
+	}
 }
 
 func TestWriteWorkTreeEntryKeepsModesAndSymlinks(t *testing.T) {
@@ -555,8 +597,8 @@ func TestUnpackRefusesHostileEntries(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := walkResolvedTempDir(t)
 			root := walkOpenRoot(t, dir)
-			if err := walkWriteEntry(t, root, entry, []byte("x")); err == nil {
-				t.Fatalf("WriteWorkTreeEntry accepted %s", name)
+			if err := walkWriteEntry(t, root, entry, []byte("x")); !errors.Is(err, ErrUnsupportedTreeEntry) {
+				t.Fatalf("WriteWorkTreeEntry(%s) error = %v, want ErrUnsupportedTreeEntry", name, err)
 			}
 			entries, err := os.ReadDir(dir)
 			if err != nil || len(entries) != 0 {

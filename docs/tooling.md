@@ -1094,9 +1094,9 @@ gate or a docs-only precommit run writes no stamp, so retries always rerun until
 
 **Release isolation and source scanners.** `make build`, `make build-all` and `make stub` run a
 preflight before creating temporary build outputs: they reject any `GOFLAGS` `-tags` or `--tags`
-token equal to `planwitness` with `release build refuses GOFLAGS tag planwitness` (preserving
-unrelated flags such as `-buildvcs=false`), run `tools/layercheck`, and verify that release file
-selection contains no witness files. `tools/magicvalues`, `tools/pkgdoc` and `tools/inventory`
+token equal to `planwitness`, `exaix_testgit` or `exaix_fakeoci` with
+`release build refuses GOFLAGS tag <tag>` (preserving unrelated flags such as `-buildvcs=false`),
+run `tools/layercheck`, and verify that release file selection contains no witness files. `tools/magicvalues`, `tools/pkgdoc` and `tools/inventory`
 ignore `*_planwitness_test.go` and planwitness-constrained files without any tag flag, so
 witness code never supplies repeated-literal findings, duplicate package comments, kept
 declarations or ordinary test evidence while production and platform checks stay active.

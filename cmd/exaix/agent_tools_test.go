@@ -327,4 +327,76 @@ func TestCoreToolPathDenialsMatchPinnedRegistry(t *testing.T) {
 	if got := toolFailureText(t, missing); got != "read_file requires 'path' string param" {
 		t.Fatalf("missing param error = %q", got)
 	}
+	assertCoreListDirectoryRefusals(t, root, dir)
+}
+
+func assertCoreListDirectoryRefusals(t *testing.T, root *os.Root, dir string) {
+	t.Helper()
+	setupCoreListDirectoryFixture(t, dir)
+	refusals := []struct {
+		name   string
+		params string
+		want   string
+	}{
+		{"number path", `{"path":123}`, l0.ExecutionPathAccessDeniedMessage},
+		{"array path", `{"path":[]}`, l0.ExecutionPathAccessDeniedMessage},
+		{"object path", `{"path":{}}`, l0.ExecutionPathAccessDeniedMessage},
+		{"boolean path", `{"path":true}`, l0.ExecutionPathAccessDeniedMessage},
+		{"null path", `{"path":null}`, l0.ExecutionPathAccessDeniedMessage},
+		{"duplicate path valid then null", `{"path":"sub","path":null}`, l0.ExecutionPathAccessDeniedMessage},
+		{"duplicate path null then valid", `{"path":null,"path":"sub"}`, l0.ExecutionPathAccessDeniedMessage},
+		{"duplicate path valid then valid", `{"path":"sub","path":"sub"}`, l0.ExecutionPathAccessDeniedMessage},
+		{"traversal path", `{"path":"../escape"}`, l0.ExecutionPathTraversalMessage},
+		{"absolute path", `{"path":"/etc"}`, l0.ExecutionPathTraversalMessage},
+		{"symlink path", `{"path":"escape-dir"}`, l0.ExecutionPathAccessDeniedMessage},
+		{"non-directory target", `{"path":"plain.txt"}`, l0.ExecutionPathAccessDeniedMessage},
+	}
+	for _, tc := range refusals {
+		t.Run("list_directory "+tc.name, func(t *testing.T) {
+			result := runTool(t, root, toolCallJSON(t, "list_directory", tc.params))
+			if got := toolFailureText(t, result); got != tc.want {
+				t.Fatalf("list_directory %s error = %q, want %q", tc.params, got, tc.want)
+			}
+			if len(result.Data) != 0 {
+				t.Fatalf("list_directory %s returned data %q", tc.params, result.Data)
+			}
+		})
+	}
+	assertCoreListDirectoryDefaults(t, root)
+}
+
+func setupCoreListDirectoryFixture(t *testing.T, dir string) {
+	t.Helper()
+	outsideDir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Mkdir(filepath.Join(outsideDir, "secret"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink(outsideDir, filepath.Join(dir, "escape-dir")); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Mkdir(filepath.Join(dir, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, "sub", "item.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, "plain.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertCoreListDirectoryDefaults(t *testing.T, root *os.Root) {
+	t.Helper()
+	for _, params := range []string{`{}`, `{"path":""}`, `{"path":"."}`} {
+		t.Run("list_directory defaults for "+params, func(t *testing.T) {
+			result := runTool(t, root, toolCallJSON(t, "list_directory", params))
+			requireToolSuccess(t, result)
+			if !strings.Contains(string(result.Data), `"entries":[`) {
+				t.Fatalf("list_directory %s data = %q, want entries", params, result.Data)
+			}
+		})
+	}
 }
