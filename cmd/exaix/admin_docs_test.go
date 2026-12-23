@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -55,13 +54,11 @@ func assertAdminDocsContent(t *testing.T) {
 	configDoc := readAdminDoc(t, filepath.Join("..", "..", "docs", "config.md"))
 	memoryDoc := readAdminDoc(t, filepath.Join("..", "..", "docs", "memory.md"))
 	toolingDoc := readAdminDoc(t, filepath.Join("..", "..", "docs", "tooling.md"))
-	inventoryDoc := readAdminDoc(t, filepath.Join("..", "..", "port", "inventory", "README.md"))
 	readme := readAdminDoc(t, filepath.Join("..", "..", "README.md"))
 	assertDocContains(t, "docs/config.md", configDoc, documentedConfigExamples())
 	assertDocContains(t, "docs/memory.md", memoryDoc, documentedMemoryExamples())
 	assertDocContains(t, "docs/tooling.md", toolingDoc, documentedToolingExamples())
 	assertDocContains(t, "README.md", readme, documentedReadmeExamples())
-	assertInventoryRowsDocumented(t, inventoryDoc)
 }
 
 func documentedConfigExamples() []string {
@@ -139,35 +136,6 @@ func assertDocContains(t *testing.T, name, doc string, values []string) {
 	for _, value := range values {
 		if !strings.Contains(doc, value) {
 			t.Errorf("%s omits %q", name, value)
-		}
-	}
-}
-
-func assertInventoryRowsDocumented(t *testing.T, inventoryDoc string) {
-	t.Helper()
-	path := filepath.Join("..", "..", "port", "inventory", "storage_tables.json")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var inventory struct {
-		Entries []struct {
-			Database string `json:"database"`
-			Table    string `json:"table"`
-			Class    string `json:"class"`
-		} `json:"entries"`
-	}
-	if err = json.Unmarshal(data, &inventory); err != nil {
-		t.Fatal(err)
-	}
-	if len(inventory.Entries) == 0 {
-		t.Fatal("storage_tables.json has no rows")
-	}
-	for _, entry := range inventory.Entries {
-		for _, value := range []string{entry.Database, entry.Table, entry.Class} {
-			if !strings.Contains(inventoryDoc, "`"+value+"`") {
-				t.Errorf("port/inventory/README.md omits storage row value %q", value)
-			}
 		}
 	}
 }

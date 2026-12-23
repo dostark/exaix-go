@@ -207,74 +207,18 @@ requires verified evidence for every entry. A kept domain event value or table n
 non-test code under `internal/` or `cmd/`. A version 2 keep entry binds its decoder to the
 frozen identity: the module stem and the exported symbol. A decoder that another identity
 owns fails closure. The schemas evidence index names the test or property check for every
-entry; closure rejects a missing row, an unknown identity, a test name that no Go test
-defines, a non-field row whose positive test does not name its decoder, and an index of the
-wrong version or area. The harness manifest in
-[harness_schemas.json](../internal/schemas/testdata/sensitivity/harness_schemas.json) lists the
-typed and real-file subjects; closure requires the field-sensitivity rows to match it and each
-row to name the harness test for its kind. The format and the two modes
-are documented in [port/inventory/README.md](../port/inventory/README.md).
-
-Run `make docs-update` after a flag change. It replaces the table between the markers.
-`make docs-check` displays the difference if the table is stale and leaves the guide intact.
-Both commands read the flag declarations without loading inventory data.
-
-<!-- BEGIN inventory flags -->
-| Flag | Default | Purpose |
-| --- | --- | --- |
-| `-core-l1-assertions` | <code></code> | core-l1 assertion results from go test -json |
-| `-core-l1-evidence` | [port/inventory/core_l1_evidence.json](../port/inventory/core_l1_evidence.json) | core-l1 executed evidence |
-| `-core-l1-manifest` | <code></code> | core-l1 selector for the published manifest |
-| `-evidence` | [port/inventory/schema_evidence.json](../port/inventory/schema_evidence.json) | schemas behavior evidence |
-| `-exports` | [port/inventory/reference_exports.json](../port/inventory/reference_exports.json) | frozen export list |
-| `-harness` | [internal/schemas/testdata/sensitivity/harness_schemas.json](../internal/schemas/testdata/sensitivity/harness_schemas.json) | schemas property-test subjects |
-| `-inventory` | [port/inventory/example.json](../port/inventory/example.json) | inventory JSON |
-| `-mode` | `classify` | classify, close, docs-check, or docs-update |
-| `-phases` | [port/inventory/phases.json](../port/inventory/phases.json) | known phase list |
-| `-replay` | [port/inventory/replay.json](../port/inventory/replay.json) | replay receipt |
-| `-replay-receipt` | <code></code> | core-l1 strict replay receipt |
-| `-results` | [port/inventory/specs.json](../port/inventory/specs.json) | spec results |
-| `-storage-schema` | [internal/platform/journalstore/testdata/reference/storage_schema.json](../internal/platform/journalstore/testdata/reference/storage_schema.json) | recorded storage schema |
-| `-suites` | [port/inventory/suites.json](../port/inventory/suites.json) | known suite list |
-| `-tests` | [internal/schemas](../internal/schemas) | Go test directory for the evidence names |
-<!-- END inventory flags -->
+entry; closure is retired alongside `tools/inventory` and `port/inventory/` (2026-12-23). Standard Go `*_test.go` suites now own schema and behavior verification directly.
 
 ## Package comments
 
-`make pkgdoc` runs `tools/pkgdoc` over both modules. Every package has exactly one package
-comment, and that comment has two parts. The first sentence states the purpose. It starts with
-`Package <name>`, or `Command <directory>` for a `main` package, and has at least five words.
-A later paragraph starts with `Boundary: <layer>.` and adds a sentence of at least four words
-that says what the package may import or must not do. The layer label must match the tree of
-the directory:
-
-| Directory | Layer label |
-| --- | --- |
-| `internal/leaf` | `leaf` |
-| `internal/schemas` | `schemas` |
-| `internal/core/l0` | `layer 0` |
-| `internal/core/l1` | `layer 1` |
-| `internal/attempt` | `attempt` |
-| `internal/broker` | `broker` |
-| `internal/daemon` | `daemon` |
-| `internal/platform` | `platform` |
-| `internal/testutil` | `test utility` |
-| `sdk`, `runtime` | `public` |
-| `cmd/...` | `command` |
+Package and exported comments are enforced by `godoclint` and `revive` inside `make lint` (`.golangci.yml`). `tools/pkgdoc` and `tools/magicvalues` were retired on 2026-12-23 because `.golangci.yml` already enforces comment, `mnd`, and `goconst` rules.
 
 See the [daemon guide](daemon.md) for foreground daemon startup, authenticated `status`/`stop`, refusal reasons and recovery.
 
 The [pure-service layer rules](layout.md#layer-checker) apply to production and test files.
-`tools/layercheck/registry_test.go` checks the package-comment, import and clock registrations.
+`tools/layercheck/registry_test.go` checks the import and clock registrations.
 Use an injected time or `context.WithTimeout` in tests. The linter forbids `time.Sleep` across
 `cmd/` and `internal/` unless a `//nolint:forbidigo` directive states a reason.
-| `tools/...` | `tool` |
-| `editionstub` | `edition stub` |
-
-A directory with no row in this table fails the check. Add the row to the table in
-`tools/pkgdoc` and to this guide in the same change that adds the tree. The check proves that
-a package states a purpose and the right layer. It cannot prove that the boundary sentence is
-true: `make layercheck` and `make lint` enforce the import rules themselves.
 
 ## Agent procedures
 
@@ -1016,18 +960,7 @@ pass on it. An unqualified profile refuses publication before I/O.
 
 ## Layer 1 inventory evidence
 
-`make inventory-close` runs the strict `core-l1` replay into a private temporary
-file. It also runs the Go assertion tests and passes their results to the close command.
-The close command checks the replay receipt against the manifest selected by
-`-core-l1-manifest`. It reads
-[port/inventory/core_l1_evidence.json](../port/inventory/core_l1_evidence.json) and
-checks that each keep row names the classified Go target and a passing assertion test
-that exercises the target. Rows with pinned observations also name the exact replay
-case and digest. Startup registry rules use named Go spec tests. A redesign row names
-its replacement and a passing Go spec test.
-
-The close rejects a stale generation, a partial or substituted receipt, an unrelated
-case or assertion, a wrong owner, a missing handoff and a missing row.
+Retired on 2026-12-23 alongside `tools/inventory` and `port/inventory/`. Layer 1 behavior is proven directly by Go tests under `internal/core/l1/`.
 
 ## Formal-layer gate
 

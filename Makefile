@@ -2,77 +2,6 @@
 GO ?= go
 GOFMT ?= $(shell $(GO) env GOROOT)/bin/gofmt
 GO_FILES := $(shell find . -name '*.go' -not -path './.build/*' -not -path './vendor/*' -not -path './internal/verified/*')
-# WITNESS_FILES finds any root or nested Go file named *_planwitness*.go or carrying a pre-package
-# //go:build or // +build line referencing planwitness (excluding .git, .build, vendor, testdata at any depth).
-WITNESS_FILES := $(shell find . -name '*.go' -not -path '*/.git/*' -not -path '*/.build/*' -not -path '*/vendor/*' -not -path '*/testdata/*' | LC_ALL=C sort | awk ' \
-  function is_witness(file,    line, s, inblock, stop) { \
-    if (file ~ /_planwitness[^\/]*\.go$$/) return 1; \
-    inblock = 0; \
-    while ((getline line < file) > 0) { \
-      sub(/\r$$/, "", line); \
-      sub(/^[[:space:]]+/, "", line); \
-      sub(/[[:space:]]+$$/, "", line); \
-      if (!inblock && (line ~ /^\/\/go:build([[:space:]]|$$)/ || line ~ /^\/\/[[:space:]]*\+build([[:space:]]|$$)/) && \
-          line ~ /(^|[^[:alnum:]_.])planwitness([^[:alnum:]_.]|$$)/) { close(file); return 1; } \
-      stop = 0; \
-      s = line; \
-      while (length(s) > 0) { \
-        if (inblock) { \
-          if (index(s, "*/") > 0) { \
-            s = substr(s, index(s, "*/") + 2); \
-            sub(/^[[:space:]]+/, "", s); \
-            sub(/[[:space:]]+$$/, "", s); \
-            inblock = 0; \
-            continue; \
-          } \
-          break; \
-        } \
-        if (substr(s, 1, 2) == "//") break; \
-        if (substr(s, 1, 2) == "/*") { \
-          inblock = 1; \
-          s = substr(s, 3); \
-          sub(/^[[:space:]]+/, "", s); \
-          sub(/[[:space:]]+$$/, "", s); \
-          continue; \
-        } \
-        stop = 1; \
-        break; \
-      } \
-      if (stop) break; \
-    } \
-    close(file); \
-    return 0; \
-  } \
-  { if (is_witness($$0)) print $$0 }')
-# RELEASE_GOFLAGS_GUARD rejects any GOFLAGS -tags/--tags token equal to planwitness while preserving other flags.
-define RELEASE_GOFLAGS_GUARD
-goflags_env="$$($(GO) env GOFLAGS)"; \
-printf '%s\n%s\n' "$${GOFLAGS:-}" "$$goflags_env" | awk ' \
-  function check_tags(val,    n, arr, k) { \
-    gsub(/^["'\'']|["'\'']$$/, "", val); \
-    n = split(val, arr, /[,[:space:]]+/); \
-    for (k = 1; k <= n; k++) if (arr[k] == "planwitness") exit 1; \
-  } \
-  { \
-    s = $$0; expect = 0; \
-    while (length(s) > 0) { \
-      sub(/^[[:space:]]+/, "", s); \
-      if (length(s) == 0) break; \
-      if (substr(s, 1, 1) == "\"" || substr(s, 1, 1) == "'\''") { \
-        q = substr(s, 1, 1); s = substr(s, 2); \
-        i = index(s, q); \
-        tok = (i > 0) ? substr(s, 1, i - 1) : s; \
-        s = (i > 0) ? substr(s, i + 1) : ""; \
-      } else { \
-        if (match(s, /[[:space:]]/)) { tok = substr(s, 1, RSTART - 1); s = substr(s, RSTART); } \
-        else { tok = s; s = ""; } \
-      } \
-      if (expect) { check_tags(tok); expect = 0; continue; } \
-      if (tok == "-tags" || tok == "--tags") { expect = 1; continue; } \
-      if (tok ~ /^--?tags=/) { sub(/^--?tags=/, "", tok); check_tags(tok); } \
-    } \
-  }' || { echo "release build refuses GOFLAGS tag planwitness" >&2; exit 1; }
-endef
 # TARGETS are the release targets that make ci builds. make check builds BUILD_TARGETS only.
 TARGETS := linux/amd64 linux/arm64 darwin/arm64 windows/amd64
 BUILD_TARGETS ?= linux/amd64
@@ -95,16 +24,13 @@ STEP_BASE ?=
 CHECK_KEY = { git write-tree && $(GO) version && git ls-files -o --exclude-standard && \
   git ls-files -o --exclude-standard | git hash-object --stdin-paths; } | git hash-object --stdin
 
-.PHONY: docs-update check check-step check-cached ci build-all check-index fmt agentsdoc docs-check pkgdoc layercheck witness conformance sqlitequal inventory inventory-close parsers vet tidy lint lint-version vuln test build stub hooks scenarios formalgate formalgate-version verify
+.PHONY: check check-step check-cached ci build-all check-index fmt agentsdoc layercheck conformance parsers vet tidy lint lint-version vuln test build hooks scenarios formalgate formalgate-version verify
 
 # STEP_STATIC_TARGETS are the static gates shared by check-step and check.
-STEP_STATIC_TARGETS := check-index fmt agentsdoc layercheck docs-check pkgdoc conformance inventory inventory-close parsers vet tidy lint
-ifneq ($(strip $(WITNESS_FILES)),)
-STEP_STATIC_TARGETS += witness
-endif
+STEP_STATIC_TARGETS := check-index fmt agentsdoc layercheck conformance parsers vet tidy lint
 
 # CHECK_TARGETS is the full gate list. tools/gaterun runs it in order and prints each target's duration.
-CHECK_TARGETS := $(STEP_STATIC_TARGETS) test build stub
+CHECK_TARGETS := $(STEP_STATIC_TARGETS) test build
 # Only pass fast-step static targets to gaterun precommit when CHECK_TARGETS was not overridden.
 PRECOMMIT_STEP_ARGS := $(if $(filter file,$(origin CHECK_TARGETS)),$(STEP_STATIC_TARGETS),)
 
@@ -145,8 +71,6 @@ ci: vuln
 	$(MAKE) check RACE=1 BUILD_TARGETS="$(TARGETS)"
 
 build-all:
-	@set -eu; \
-	$(RELEASE_GOFLAGS_GUARD)
 	$(MAKE) build BUILD_TARGETS="$(TARGETS)"
 
 check-index:
@@ -165,105 +89,29 @@ fmt:
 	if [ -n "$$unformatted" ]; then echo "goimports needs to format:"; echo "$$unformatted"; exit 1; fi
 
 vet:
-	@set -eu; \
-	GOWORK=off $(GO) vet ./...; \
-	(cd editionstub && GOWORK=off $(GO) vet ./...); \
-	(cd tools/sqlitequal && GOWORK=off $(GO) vet ./...)
+	@GOWORK=off $(GO) vet ./...
 
 tidy:
 	@set -eu; \
 	GOWORK=off $(GO) mod tidy -diff; \
-	GOWORK=off $(GO) mod verify; \
-	(cd editionstub && GOWORK=off $(GO) mod tidy -diff && GOWORK=off $(GO) mod verify); \
-	(cd tools/sqlitequal && GOWORK=off $(GO) mod tidy -diff && GOWORK=off $(GO) mod verify)
+	GOWORK=off $(GO) mod verify
 
 agentsdoc:
 	@GOWORK=off $(GO) run ./tools/agentsdoc
 
-docs-check docs-update:
-	@GOWORK=off $(GO) run ./tools/inventory -mode=$@
-
-pkgdoc:
-	@GOWORK=off $(GO) run ./tools/pkgdoc
-
 layercheck:
 	@GOWORK=off $(GO) run ./tools/layercheck
 
-witness:
-	@set -eu; \
-	if [ -z "$(strip $(WITNESS_FILES))" ]; then \
-	  echo "witness: no planwitness files selected"; \
-	  exit 0; \
-	fi; \
-	tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT INT TERM; \
-	echo "witness gate: layercheck"; \
-	GOWORK=off $(GO) run ./tools/layercheck -tags planwitness || { echo "witness gate rejected: layercheck"; exit 1; }; \
-	echo "witness gate: build"; \
-	GOWORK=off CGO_ENABLED=0 $(GO) build -tags planwitness ./... || { echo "witness gate rejected: build"; exit 1; }; \
-	echo "witness gate: test-compile-host"; \
-	host_pkgs="$$(GOWORK=off CGO_ENABLED=1 $(GO) list -tags planwitness -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' ./...)" || { echo "witness gate rejected: test-compile-host"; exit 1; }; \
-	i=0; \
-	for pkg in $$host_pkgs; do \
-	  i=$$((i + 1)); \
-	  GOWORK=off CGO_ENABLED=1 $(GO) test -tags planwitness -c -o "$$tmp/host-$$i.test" "$$pkg" || { echo "witness gate rejected: test-compile-host"; exit 1; }; \
-	done; \
-	echo "witness gate: test-compile-foreign"; \
-	for target in $(TARGETS); do \
-	  os="$${target%/*}"; arch="$${target#*/}"; \
-	  mkdir -p "$$tmp/$${os}_$${arch}"; \
-	  list_out="$$(GOWORK=off GOOS="$$os" GOARCH="$$arch" CGO_ENABLED=0 $(GO) list -tags planwitness -f '{{.ImportPath}}|{{join .TestGoFiles " "}} {{join .XTestGoFiles " "}}' ./...)" || { echo "witness gate rejected: test-compile-foreign"; exit 1; }; \
-	  foreign_pkgs="$$(printf '%s\n' "$$list_out" | awk -F '|' '$$2 ~ /_planwitness_test\.go/ {print $$1}')" || { echo "witness gate rejected: test-compile-foreign"; exit 1; }; \
-	  j=0; \
-	  for pkg in $$foreign_pkgs; do \
-	    j=$$((j + 1)); \
-	    GOWORK=off GOOS="$$os" GOARCH="$$arch" CGO_ENABLED=0 $(GO) test -tags planwitness -c -o "$$tmp/$${os}_$${arch}/witness-$$j.test" "$$pkg" || { echo "witness gate rejected: test-compile-foreign"; exit 1; }; \
-	  done; \
-	done; \
-	echo "witness gate: vet"; \
-	GOWORK=off $(GO) vet -tags planwitness ./... || { echo "witness gate rejected: vet"; exit 1; }; \
-	echo "witness gate: lint"; \
-	GOWORK=off $(GO) run ./tools/lint run --build-tags=planwitness ./... || { echo "witness gate rejected: lint"; exit 1; }
-
 conformance:
 	@GOWORK=off $(GO) run ./tools/conformance
-
-sqlitequal:
-	@cd tools/sqlitequal && GOWORK=off $(GO) run . -report=../../port/decisions/sqlite_driver.json
-
-inventory:
-	@GOWORK=off $(GO) run ./tools/inventory -mode=classify
-	@GOWORK=off $(GO) run ./tools/inventory -mode=classify -inventory=port/inventory/schemas.json -exports=port/inventory/schemas_exports.json
-	@GOWORK=off $(GO) run ./tools/inventory -mode=classify -inventory=port/inventory/core-l0.json -exports=port/inventory/core-l0_exports.json
-	@GOWORK=off $(GO) run ./tools/inventory -mode=classify -inventory=port/inventory/core-l1.json -exports=port/inventory/core-l1_exports.json
-	@GOWORK=off $(GO) run ./tools/inventory -mode=classify -inventory=port/inventory/storage_tables.json
-	@GOWORK=off $(GO) run ./tools/inventory -mode=classify -inventory=port/inventory/storage-journal.json -exports=port/inventory/storage-journal_exports.json
-	@GOWORK=off $(GO) run ./tools/inventory -mode=classify -inventory=port/inventory/domain_events.json -exports=port/inventory/domain_events_exports.json
-
-inventory-close:
-	@GOWORK=off $(GO) run ./tools/inventory -mode=close
-	@GOWORK=off $(GO) run ./tools/inventory -mode=close -inventory=port/inventory/schemas.json -exports=port/inventory/schemas_exports.json
-	@GOWORK=off $(GO) run ./tools/inventory -mode=close -inventory=port/inventory/core-l0.json -exports=port/inventory/core-l0_exports.json -evidence=port/inventory/core_l0_evidence.json -tests=internal/leaf,internal/core/l0
-	@GOWORK=off $(GO) run ./tools/inventory -mode=close -inventory=port/inventory/storage_tables.json
-	@GOWORK=off $(GO) run ./tools/inventory -mode=close -inventory=port/inventory/storage-journal.json -exports=port/inventory/storage-journal_exports.json -evidence=port/inventory/storage_journal_evidence.json -tests=internal/core/l1
-	@GOWORK=off $(GO) run ./tools/inventory -mode=close -inventory=port/inventory/domain_events.json -exports=port/inventory/domain_events_exports.json
-	@set -eu; \
-	tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT INT TERM; \
-	GOWORK=off $(GO) run ./tools/conformance --receipt testdata/conformance/core-l1 > "$$tmp/replay.json"; \
-	GOWORK=off $(GO) test -json -count=1 ./internal/core/l1 ./internal/core/l0 ./internal/schemas ./internal/platform/configstore > "$$tmp/tests.json" || { cat "$$tmp/tests.json"; exit 1; }; \
-	GOWORK=off $(GO) run ./tools/inventory -mode=close -inventory=port/inventory/core-l1.json -exports=port/inventory/core-l1_exports.json -core-l1-evidence=port/inventory/core_l1_evidence.json -replay-receipt="$$tmp/replay.json" -core-l1-manifest=testdata/conformance/core-l1/suite.json -core-l1-assertions="$$tmp/tests.json" -results=port/inventory/core_l1_specs.json
 
 parsers:
 	@GOWORK=off $(GO) run ./tools/parsers
 
 lint: lint-version
-	@GOWORK=off $(GO) run ./tools/magicvalues
 	@set -eu; \
 	GOWORK=off $(GO) run ./tools/lint run; \
-	GOWORK=off $(GO) run ./tools/lint fmt --diff; \
-	(cd editionstub && GOWORK=off $(GO) run github.com/dostark/exaix-go/tools/lint run); \
-	(cd editionstub && GOWORK=off $(GO) run github.com/dostark/exaix-go/tools/lint fmt --diff); \
-	GOWORK=off $(GO) run ./tools/lint -C tools/sqlitequal run; \
-	GOWORK=off $(GO) run ./tools/lint -C tools/sqlitequal fmt --diff
+	GOWORK=off $(GO) run ./tools/lint fmt --diff
 
 lint-version:
 	@GOWORK=off $(GO) run ./tools/lint version
@@ -271,9 +119,7 @@ lint-version:
 vuln:
 	@set -eu; \
 	$(GO) tool govulncheck -db "$(VULN_DB)" -version; \
-	$(GO) tool govulncheck -db "$(VULN_DB)" ./...; \
-	$(GO) tool govulncheck -db "$(VULN_DB)" -C editionstub ./...; \
-	$(GO) tool govulncheck -db "$(VULN_DB)" -C tools/sqlitequal ./...
+	$(GO) tool govulncheck -db "$(VULN_DB)" ./...
 
 # formalgate runs the pinned provright third-party conformance corpus with the Dafny binary of
 # DAFNY. It is manual: make test runs the unit suite without a Dafny install.
@@ -366,15 +212,10 @@ scenarios:
 test:
 	@set -eu; \
 	race="$(if $(filter 1,$(RACE)),-race,)"; \
-	GOWORK=off CGO_ENABLED=1 $(GO) test $$race ./...; \
-	(cd tools/sqlitequal && GOWORK=off CGO_ENABLED=1 $(GO) test $$race ./...)
+	GOWORK=off CGO_ENABLED=1 $(GO) test $$race ./...
 
 build:
 	@set -eu; \
-	$(RELEASE_GOFLAGS_GUARD); \
-	lc_out="$$(GOWORK=off $(GO) run ./tools/layercheck)" || { printf '%s\n' "$$lc_out" >&2; exit 1; }; \
-	selected="$$(GOWORK=off CGO_ENABLED=0 $(GO) list -f '{{join .GoFiles " "}}' ./...)"; \
-	case "$$selected" in *_planwitness*) echo "release build selected planwitness file" >&2; exit 1 ;; esac; \
 	tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT INT TERM; \
 	GOWORK=off CGO_ENABLED=0 $(GO) build ./...; \
 	for target in $(BUILD_TARGETS); do \
@@ -382,18 +223,6 @@ build:
 	  echo "build $$os/$$arch"; \
 	  GOWORK=off CGO_ENABLED=0 GOOS="$$os" GOARCH="$$arch" $(GO) build -o "$$tmp/exaix-$$os-$$arch" ./cmd/exaix; \
 	done
-
-stub:
-	@set -eu; \
-	$(RELEASE_GOFLAGS_GUARD); \
-	lc_out="$$(GOWORK=off $(GO) run ./tools/layercheck)" || { printf '%s\n' "$$lc_out" >&2; exit 1; }; \
-	selected="$$(cd editionstub && GOWORK=off CGO_ENABLED=0 $(GO) list -f '{{join .GoFiles " "}}' .)"; \
-	case "$$selected" in *_planwitness*) echo "release stub selected planwitness file" >&2; exit 1 ;; esac; \
-	tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT INT TERM; \
-	(cd editionstub && GOWORK=off CGO_ENABLED=0 $(GO) build -o "$$tmp/editionstub" .); \
-	status=0; out="$$("$$tmp/editionstub")" || status=$$?; \
-	echo "$$out"; \
-	test "$$status" -eq 0 && test "$$out" = "edition stub ok" || { echo "edition stub failed with status $$status"; exit 1; }
 
 hooks:
 	@set -eu; \

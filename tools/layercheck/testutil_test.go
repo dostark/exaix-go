@@ -7,7 +7,7 @@ func TestTestutilLayerBoundaries(t *testing.T) {
 	hostilePkg := testModulePath + "/internal/testutil/hostile"
 
 	t.Run("production file importing internal/testutil is rejected", func(t *testing.T) {
-		got := importDiagnostics(mod, goosLinux, "internal/daemon", "internal/daemon/provider.go", hostilePkg, false)
+		got := importDiagnostics(mod, goosLinux, "internal/daemon", "internal/daemon/provider.go", hostilePkg)
 		want := diagnostic{
 			file:   "internal/daemon/provider.go",
 			rule:   "testutil-production",
@@ -20,7 +20,7 @@ func TestTestutilLayerBoundaries(t *testing.T) {
 
 	t.Run("schemas test file importing internal/testutil is allowed", func(t *testing.T) {
 		got := importDiagnostics(
-			mod, goosLinux, "internal/schemas", "internal/schemas/config_test.go", hostilePkg, false,
+			mod, goosLinux, "internal/schemas", "internal/schemas/config_test.go", hostilePkg,
 		)
 		if len(got) != 0 {
 			t.Fatalf("unexpected diagnostics for schemas test import: %v", got)
@@ -29,7 +29,7 @@ func TestTestutilLayerBoundaries(t *testing.T) {
 
 	t.Run("testutil importing internal package or os is rejected", func(t *testing.T) {
 		gotOS := importDiagnostics(
-			mod, goosLinux, "internal/testutil/hostile", "internal/testutil/hostile/bad.go", "os", false,
+			mod, goosLinux, "internal/testutil/hostile", "internal/testutil/hostile/bad.go", "os",
 		)
 		if !hasDiagnostic(gotOS, diagnostic{
 			file:   "internal/testutil/hostile/bad.go",
@@ -40,7 +40,7 @@ func TestTestutilLayerBoundaries(t *testing.T) {
 		}
 		leafPkg := testModulePath + "/internal/leaf"
 		gotInt := importDiagnostics(
-			mod, goosLinux, "internal/testutil/hostile", "internal/testutil/hostile/bad.go", leafPkg, false,
+			mod, goosLinux, "internal/testutil/hostile", "internal/testutil/hostile/bad.go", leafPkg,
 		)
 		if !hasDiagnostic(gotInt, diagnostic{
 			file:   "internal/testutil/hostile/bad.go",

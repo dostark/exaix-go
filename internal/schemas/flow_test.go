@@ -461,40 +461,6 @@ func frontmatterOf(t *testing.T, path string) string {
 	return block
 }
 
-func TestStep8DecodersRegistered(t *testing.T) {
-	t.Parallel()
-
-	raw, err := os.ReadFile(filepath.Join("..", "..", "port", "inventory", "schemas.json"))
-	if err != nil {
-		t.Fatalf("read inventory: %v", err)
-	}
-	var inv struct {
-		Entries []struct {
-			Step     int `json:"step"`
-			Evidence struct {
-				Decoder string `json:"decoder"`
-			} `json:"evidence"`
-		} `json:"entries"`
-	}
-	if err := json.Unmarshal(raw, &inv); err != nil {
-		t.Fatalf("parse inventory: %v", err)
-	}
-	decoders := Decoders()
-	checked := 0
-	for _, entry := range inv.Entries {
-		if entry.Step != 8 {
-			continue
-		}
-		checked++
-		if _, ok := decoders[entry.Evidence.Decoder]; !ok {
-			t.Errorf("Step 8 decoder %q is not registered in Decoders()", entry.Evidence.Decoder)
-		}
-	}
-	if checked == 0 {
-		t.Fatal("inventory contains zero Step 8 entries")
-	}
-}
-
 // TestFlowStepInputKeepsTheAuthoredStepReference checks the camel-case members of a step input, which the real flow
 // files author and the decoder once dropped.
 func TestFlowStepInputKeepsTheAuthoredStepReference(t *testing.T) {

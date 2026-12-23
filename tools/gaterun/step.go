@@ -18,18 +18,17 @@ import (
 )
 
 const (
-	internalDirPrefix    = "internal/"
-	raceEnvName          = "RACE"
-	raceEnabledValue     = "1"
-	goTestSubcommand     = "test"
-	goBuildSubcommand    = "build"
-	goListSubcommand     = "list"
-	goRunSubcommand      = "run"
-	checkIndexTarget     = "check-index"
-	inventoryCloseTarget = "inventory-close"
-	tidyTarget           = "tidy"
-	lintTarget           = "lint"
-	parallelGateWorkers  = 4
+	internalDirPrefix   = "internal/"
+	raceEnvName         = "RACE"
+	raceEnabledValue    = "1"
+	goTestSubcommand    = "test"
+	goBuildSubcommand   = "build"
+	goListSubcommand    = "list"
+	goRunSubcommand     = "run"
+	checkIndexTarget    = "check-index"
+	tidyTarget          = "tidy"
+	lintTarget          = "lint"
+	parallelGateWorkers = 4
 )
 
 var errStepNotEligible = errors.New("staged paths require full check")
@@ -67,35 +66,12 @@ func splitFastStepPaths(paths []string) (internalPaths, docPaths []string, ok bo
 	return internalPaths, docPaths, true
 }
 
-// stepNeedsInventoryClose reports whether any changed path touches a package checked by inventory-close.
-func stepNeedsInventoryClose(paths []string) bool {
-	prefixes := []string{
-		"internal/core/l0/",
-		"internal/core/l1/",
-		"internal/schemas/",
-		"internal/leaf/",
-		"internal/platform/configstore/",
-	}
-	for _, p := range paths {
-		for _, prefix := range prefixes {
-			if strings.HasPrefix(p, prefix) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// filterFastStepStaticTargets drops tidy, full multi-module lint, and unrelated inventory-close from
-// internal-only step runs; scoped lint on affected packages runs separately.
-func filterFastStepStaticTargets(targets, paths []string) []string {
-	needInvClose := stepNeedsInventoryClose(paths)
+// filterFastStepStaticTargets drops tidy and full lint from internal-only step runs; scoped lint
+// on affected packages runs separately.
+func filterFastStepStaticTargets(targets []string) []string {
 	filtered := make([]string, 0, len(targets))
 	for _, target := range targets {
 		if target == tidyTarget || target == lintTarget {
-			continue
-		}
-		if target == inventoryCloseTarget && !needInvClose {
 			continue
 		}
 		filtered = append(filtered, target)
@@ -132,7 +108,7 @@ func runFastStepForPaths(makeCommand, goCommand string, staticTargets, paths []s
 	if err != nil {
 		return err
 	}
-	filtered := filterFastStepStaticTargets(staticTargets, internalPaths)
+	filtered := filterFastStepStaticTargets(staticTargets)
 	fmt.Printf("gaterun: fast step; running %d static gates (parallel), scoped lint, %d affected packages\n",
 		len(filtered), len(affected))
 	if err := executeFastStep(makeCommand, goCommand, filtered, affected, docSteps); err != nil {

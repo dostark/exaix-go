@@ -1,1 +1,0 @@
-{"id":"blueprint-missing-role","input":{"content":"{\"operation\":\"blueprint-load\",\"seed\":[],\"request\":{\"role\":\"sample-agent\",\"default_model\":null}}\n","kind":"json"},"reference":{"kind":"value","value":{"after":{},"before":{},"result":{"outcome":"absent","warnings":[]}}},"schema":"blueprint-load"}

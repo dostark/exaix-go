@@ -204,7 +204,7 @@ func verifyStaged(makeCommand string) error {
 
 // docGates are the make targets that check documents without running the Go suite.
 func docGates() []string {
-	return []string{"check-index", "agentsdoc", "docs-check"}
+	return []string{"check-index", "agentsdoc"}
 }
 
 // precommit runs the document gate when only documents are staged, the fast step gate when only

@@ -67,7 +67,7 @@ organized by file, one file per domain.
 - **One extra module.** The portal knowledge functions normalize text with
   `golang.org/x/text/unicode/norm`. [Dependencies](dependencies.md) records the decision.
 - **Service interfaces do not live here.** An interface appears in the package of its first
-  consumer. [The Layer 0 inventory](../port/inventory/core-l0.json) lists each moved export with its target stage.
+  consumer.
 
 ## Verified Layer 0 components
 

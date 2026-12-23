@@ -325,8 +325,6 @@ If the change introduces or modifies:
   or [docs/tooling.md](../../../docs/tooling.md) in the same commit.
 - A dependency or a parser behavior → [docs/dependencies.md](../../../docs/dependencies.md)
   and, for a parser, [port/decisions/parser_cases.json](../../../port/decisions/parser_cases.json).
-- A ported area → the Factory classification and inventory evidence under `port/inventory`
-  ([port/inventory/README.md](../../../port/inventory/README.md)).
 - A user-facing command behavior → the owning Go guide or command help.
 - A new pattern or convention → [docs/style.md](../../../docs/style.md).
 - A phase step → the parent plan records the step evidence and the commit message passes

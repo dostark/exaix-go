@@ -1,7 +1,6 @@
 package schemas
 
 import (
-	"encoding/json"
 	"errors"
 	"maps"
 	"os"
@@ -180,39 +179,6 @@ func setIfSet[T any](dst map[string]any, key string, f Field[T]) {
 func setIfPresent(dst map[string]any, key, value string) {
 	if value != "" {
 		dst[key] = value
-	}
-}
-
-func TestStep7DecodersRegistered(t *testing.T) {
-	t.Parallel()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "port", "inventory", "schemas.json"))
-	if err != nil {
-		t.Fatalf("read inventory: %v", err)
-	}
-	var inv struct {
-		Entries []struct {
-			Step     int `json:"step"`
-			Evidence struct {
-				Decoder string `json:"decoder"`
-			} `json:"evidence"`
-		} `json:"entries"`
-	}
-	if err := json.Unmarshal(raw, &inv); err != nil {
-		t.Fatalf("parse inventory: %v", err)
-	}
-	decoders := Decoders()
-	checked := 0
-	for _, entry := range inv.Entries {
-		if entry.Step != 7 {
-			continue
-		}
-		checked++
-		if _, ok := decoders[entry.Evidence.Decoder]; !ok {
-			t.Errorf("Step 7 decoder %q is not registered in Decoders()", entry.Evidence.Decoder)
-		}
-	}
-	if checked == 0 {
-		t.Fatal("inventory contains zero Step 7 entries")
 	}
 }
 

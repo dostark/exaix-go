@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -210,96 +211,6 @@ func TestRunStepsStopsAtFirstFailure(t *testing.T) {
 	}
 }
 
-func TestGaterunDocSelectionSkipsPlanwitnessTests(t *testing.T) {
-	root := t.TempDir()
-	writeFile(t, root, "go.mod", "module example.test\n\ngo 1.27\n")
-	writeFile(t, root, "cmd/app/ordinary_test.go", `package main
-
-import "testing"
-
-func TestOrdinaryGuide(t *testing.T) { _ = "docs/guide.md" }
-`)
-	writeFile(t, root, "cmd/app/reader_planwitness_test.go", `//go:build planwitness
-
-package main
-
-import "testing"
-
-func TestWitnessGuide(t *testing.T) { _ = "docs/guide.md" }
-`)
-	writeFile(t, root, "tools/onlywitness/only_planwitness_test.go", `//go:build planwitness
-
-package onlywitness
-
-import "testing"
-
-func TestOnlyWitnessGuide(t *testing.T) { _ = "docs/guide.md" }
-`)
-	writeFile(t, root, "tools/tagged/custom_test.go", `// header comment
-//go:build planwitness
-
-package tagged
-
-import "testing"
-
-func TestLineTwoWitnessGuide(t *testing.T) { _ = "docs/guide.md" }
-`)
-	writeFile(t, root, "tools/copyright/copyright_test.go", `/* Copyright */
-//go:build planwitness
-
-package copyright
-
-import "testing"
-
-func TestCopyrightWitnessGuide(t *testing.T) { _ = "docs/guide.md" }
-`)
-	writeFile(t, root, "tools/leading/leading_test.go", ` //go:build planwitness
-
-package leading
-
-import "testing"
-
-func TestLeadingWitnessGuide(t *testing.T) { _ = "docs/guide.md" }
-`)
-	writeFile(t, root, "tools/chained/chained_test.go", `/* a */ /* b
-*/
-//go:build planwitness
-
-package chained
-
-import "testing"
-
-func TestChainedWitnessGuide(t *testing.T) { _ = "docs/guide.md" }
-`)
-	writeFile(t, root, "cmd/app/commented_test.go", `/*
-//go:build planwitness
-*/
-
-package main
-
-import "testing"
-
-func TestCommentedGuide(t *testing.T) { _ = "docs/guide.md" }
-`)
-	got, err := selectDocTests(root, []string{"docs/guide.md"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []packageTests{
-		{Module: ".", Dir: "./cmd/app", Tests: []string{"TestCommentedGuide", "TestOrdinaryGuide"}},
-	}
-	if !slices.EqualFunc(got, want, equalPackageTests) {
-		t.Fatalf("selectDocTests = %+v, want %+v", got, want)
-	}
-	cmds := testCommands(got)
-	for _, cmd := range cmds {
-		joined := strings.Join(cmd, " ")
-		if strings.Contains(joined, "Witness") {
-			t.Fatalf("generated command selected witness test without tag: %s", joined)
-		}
-	}
-}
-
 func TestVerifiedPathsSelectVerify(t *testing.T) {
 	tests := []struct {
 		path string
@@ -372,6 +283,28 @@ func TestVerifiedComponentsForPaths(t *testing.T) {
 			}
 		})
 	}
+}
+
+func copyRepoFile(t *testing.T, src, dst string) {
+	t.Helper()
+	data, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func runMakeCmd(t *testing.T, dir string, args ...string) (string, error) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "make", args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	return string(out), err
 }
 
 func verifyTargetFixture(t *testing.T, files map[string]string) string {

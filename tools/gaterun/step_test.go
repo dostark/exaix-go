@@ -131,52 +131,17 @@ func TestAffectedInternalPackages(t *testing.T) {
 	})
 }
 
-func TestStepInventoryCloseNeeded(t *testing.T) {
-	cases := []struct {
-		name  string
-		paths []string
-		want  bool
-	}{
-		{"daemon only skips inventory-close", []string{"internal/daemon/provider.go"}, false},
-		{"broker only skips inventory-close", []string{"internal/broker/egress.go"}, false},
-		{"testutil only skips inventory-close", []string{"internal/testutil/hostile/hostile.go"}, false},
-		{"l0 needs inventory-close", []string{"internal/core/l0/provider.go"}, true},
-		{"l1 needs inventory-close", []string{"internal/core/l1/approval.go"}, true},
-		{"schemas needs inventory-close", []string{"internal/schemas/config.go"}, true},
-		{"leaf needs inventory-close", []string{"internal/leaf/provider.go"}, true},
-		{"configstore needs inventory-close", []string{"internal/platform/configstore/store.go"}, true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := stepNeedsInventoryClose(tc.paths); got != tc.want {
-				t.Fatalf("stepNeedsInventoryClose(%v) = %v, want %v", tc.paths, got, tc.want)
-			}
-		})
-	}
-}
-
 func TestFilterFastStepStaticTargets(t *testing.T) {
 	all := []string{
-		"check-index", "fmt", "agentsdoc", "layercheck", "docs-check", "pkgdoc",
-		"conformance", "inventory", "inventory-close", "parsers", "vet", "tidy", "lint",
+		"check-index", "fmt", "agentsdoc", "layercheck",
+		"conformance", "parsers", "vet", "tidy", "lint",
 	}
 
-	t.Run("daemon-only drops tidy, lint, and inventory-close", func(t *testing.T) {
-		got := filterFastStepStaticTargets(all, []string{"internal/daemon/provider.go"})
+	t.Run("drops tidy and full lint", func(t *testing.T) {
+		got := filterFastStepStaticTargets(all)
 		want := []string{
-			"check-index", "fmt", "agentsdoc", "layercheck", "docs-check", "pkgdoc",
-			"conformance", "inventory", "parsers", "vet",
-		}
-		if !slices.Equal(got, want) {
-			t.Fatalf("filterFastStepStaticTargets = %v, want %v", got, want)
-		}
-	})
-
-	t.Run("l0 change keeps inventory-close and drops tidy and full lint", func(t *testing.T) {
-		got := filterFastStepStaticTargets(all, []string{"internal/core/l0/provider.go"})
-		want := []string{
-			"check-index", "fmt", "agentsdoc", "layercheck", "docs-check", "pkgdoc",
-			"conformance", "inventory", "inventory-close", "parsers", "vet",
+			"check-index", "fmt", "agentsdoc", "layercheck",
+			"conformance", "parsers", "vet",
 		}
 		if !slices.Equal(got, want) {
 			t.Fatalf("filterFastStepStaticTargets = %v, want %v", got, want)

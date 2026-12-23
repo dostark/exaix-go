@@ -2,9 +2,6 @@ package schemas
 
 import (
 	"encoding/json"
-	"maps"
-	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -876,41 +873,4 @@ func fixConfigAndProviders(opt *sensitivity, schema string) {
 		"otel_export.OtelExportFailedPayloadSchema":
 		opt.Alternatives = map[string][]any{"destination_scheme": texts("https", "http")}
 	}
-}
-
-type harnessManifest struct {
-	Typed     []string `json:"typed"`
-	RealFiles []string `json:"real_files"`
-}
-
-// TestKeptHarnessManifestMatchesSubjects keeps the harness manifest in step with the subjects that the tests run.
-// The manifest is the only artifact that tools/inventory reads; it never reads this package's test source.
-func TestKeptHarnessManifestMatchesSubjects(t *testing.T) {
-	t.Parallel()
-
-	manifest := readHarnessManifest(t)
-	typed := map[string]bool{}
-	for _, subject := range keptSubjects() {
-		typed[subject.schema] = true
-	}
-	realFiles := map[string]bool{}
-	for _, kind := range realFileKinds() {
-		realFiles[kind.schema] = true
-	}
-	if got := slices.Sorted(maps.Keys(typed)); !slices.Equal(got, manifest.Typed) {
-		t.Errorf("typed manifest = %v, want %v", manifest.Typed, got)
-	}
-	if got := slices.Sorted(maps.Keys(realFiles)); !slices.Equal(got, manifest.RealFiles) {
-		t.Errorf("real-file manifest = %v, want %v", manifest.RealFiles, got)
-	}
-}
-
-func readHarnessManifest(t *testing.T) harnessManifest {
-	t.Helper()
-	var manifest harnessManifest
-	raw := readFile(t, filepath.Join("testdata", "sensitivity", "harness_schemas.json"))
-	if err := json.Unmarshal([]byte(raw), &manifest); err != nil {
-		t.Fatal(err)
-	}
-	return manifest
 }

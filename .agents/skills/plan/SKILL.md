@@ -611,7 +611,6 @@ The final step updates the applicable documents in this repository:
 - [dependencies](../../../docs/dependencies.md) for a new module, version, licence or parser decision.
 - [style](../../../docs/style.md) for a new local convention.
 - [factory model](../../../docs/factory-model.md) for a class or Factory-concept change.
-- [inventory README](../../../port/inventory/README.md) for an inventory format or mode change.
 - `AGENTS.md` for the skill chain, gates or layout summary.
 - `README.md` for a user-visible command or entry point.
 

@@ -3,30 +3,25 @@ package main
 import (
 	"fmt"
 	"go/ast"
-	"go/build/constraint"
 	"go/parser"
 	"go/token"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
-	"unicode"
 )
 
 const (
-	testFileSuffix   = "_test.go"
-	testPrefix       = "Test"
-	testMain         = "TestMain"
-	rootModule       = "."
-	goModFile        = "go.mod"
-	testDataDir      = "testdata"
-	vendorDir        = "vendor"
-	witnessMarker    = "_planwitness"
-	planwitnessIdent = "planwitness"
+	testFileSuffix = "_test.go"
+	testPrefix     = "Test"
+	testMain       = "TestMain"
+	rootModule     = "."
+	goModFile      = "go.mod"
+	testDataDir    = "testdata"
+	vendorDir      = "vendor"
 )
 
 // packageTests names the tests of one package that read a staged document.
@@ -106,10 +101,6 @@ func collectTestFile(root, current string, entry fs.DirEntry, walkErr error, byD
 	if !strings.HasSuffix(current, testFileSuffix) {
 		return nil
 	}
-	skip, err := isPlanwitnessFile(current)
-	if err != nil || skip {
-		return err
-	}
 	dir := filepath.Dir(current)
 	byDir[dir] = append(byDir[dir], current)
 	return nil
@@ -155,13 +146,6 @@ func parsePackage(files, names []string) (decls map[string]*declaration, tests [
 	fset := token.NewFileSet()
 	decls = map[string]*declaration{}
 	for _, file := range files {
-		skip, skipErr := isPlanwitnessFile(file)
-		if skipErr != nil {
-			return nil, nil, skipErr
-		}
-		if skip {
-			continue
-		}
 		fileTests, parseErr := parsePackageFile(fset, file, names, decls)
 		if parseErr != nil {
 			return nil, nil, parseErr
@@ -290,63 +274,4 @@ func testCommands(selected []packageTests) [][]string {
 		commands = append(commands, append(args, pkg.Dir))
 	}
 	return commands
-}
-
-func isPlanwitnessFile(filePath string) (bool, error) {
-	if strings.Contains(filepath.Base(filePath), witnessMarker) {
-		return true, nil
-	}
-	// #nosec G304 -- filePath comes from walking the repository tree.
-	data, err := os.ReadFile(filePath)
-	if err != nil {
-		return false, err
-	}
-	inBlock := false
-	for raw := range strings.SplitSeq(string(data), "\n") {
-		line := strings.TrimSpace(strings.TrimSuffix(raw, "\r"))
-		if !inBlock && (constraint.IsGoBuild(line) || constraint.IsPlusBuild(line)) &&
-			hasPlanwitnessToken(line) {
-			return true, nil
-		}
-		var stop bool
-		inBlock, stop = advancePrePackageComment(line, inBlock)
-		if stop {
-			return false, nil
-		}
-	}
-	return false, nil
-}
-
-func advancePrePackageComment(line string, inBlock bool) (nextInBlock, stop bool) {
-	for line != "" {
-		if inBlock {
-			if index := strings.Index(line, "*/"); index >= 0 {
-				inBlock = false
-				line = strings.TrimSpace(line[index+2:])
-				continue
-			}
-			return true, false
-		}
-		if strings.HasPrefix(line, "//") {
-			return false, false
-		}
-		if strings.HasPrefix(line, "/*") {
-			inBlock = true
-			line = strings.TrimSpace(line[2:])
-			continue
-		}
-		return false, true
-	}
-	return inBlock, false
-}
-
-func hasPlanwitnessToken(line string) bool {
-	text := line
-	if expr, err := constraint.Parse(line); err == nil {
-		text = expr.String()
-	}
-	tokens := strings.FieldsFunc(text, func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' && r != '.'
-	})
-	return slices.Contains(tokens, planwitnessIdent)
 }

@@ -27,7 +27,6 @@ not restate it.
 | Runtime | The public `runtime/` package. It holds bootstrap and capability composition. | [README.md](../README.md#layout) |
 | Role | The entry-point identity that the bootstrap dispatches, for example `sdk.RoleExactl`. Do not confuse it with an Agent Role. | [README.md](../README.md#layout) |
 | Edition | A product variant that composition builds from selected modules. | [factory-model.md](factory-model.md#factory-concepts) |
-| Edition stub | The `editionstub/` module. It proves that a separate module can import the public surface and run the bootstrap. | [editionstub/main.go](../editionstub/main.go) |
 | Gate | A check that must pass before a change lands. `make check` runs all gates. | [tooling.md](tooling.md#targets) |
 
 ## Factory

@@ -7,7 +7,6 @@ import (
 	"go/parser"
 	"go/token"
 	"maps"
-	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -246,38 +245,4 @@ func TestMCPConfigAndResponseDecoders(t *testing.T) {
 	assertRejected(t, "mcp.MCPToolResponseSchema", `{"content":[{"type":"text"}]}`, "content[0].text")
 	assertRejected(t, "mcp.MCPToolResponseSchema", `{"content":[{"type":"exaix_structured_data"}]}`, "content[0].data")
 	assertRejected(t, "mcp.MCPToolResponseSchema", `{}`, "content")
-}
-
-func TestStep9DecodersRegistered(t *testing.T) {
-	t.Parallel()
-
-	raw, err := os.ReadFile(filepath.Join("..", "..", "port", "inventory", "schemas.json"))
-	if err != nil {
-		t.Fatalf("read inventory: %v", err)
-	}
-	var inv struct {
-		Entries []struct {
-			Step     int `json:"step"`
-			Evidence struct {
-				Decoder string `json:"decoder"`
-			} `json:"evidence"`
-		} `json:"entries"`
-	}
-	if err := json.Unmarshal(raw, &inv); err != nil {
-		t.Fatalf("parse inventory: %v", err)
-	}
-	decoders := Decoders()
-	checked := 0
-	for _, entry := range inv.Entries {
-		if entry.Step != 9 {
-			continue
-		}
-		checked++
-		if _, ok := decoders[entry.Evidence.Decoder]; !ok {
-			t.Errorf("Step 9 decoder %q is not registered in Decoders()", entry.Evidence.Decoder)
-		}
-	}
-	if checked == 0 {
-		t.Fatal("inventory contains zero Step 9 entries")
-	}
 }

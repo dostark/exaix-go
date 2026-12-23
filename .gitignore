@@ -14,8 +14,9 @@ Workspace/
 node_modules/
 .deno/
 
-# Built edition stub binary
-/editionstub/exaix-go-editionstub
+# Built root tool binaries (prevent accidental commits)
+/conformance
+/parsers
 
 # Built formal-gate plugin
 /.build/
