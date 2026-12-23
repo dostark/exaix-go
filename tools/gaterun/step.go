@@ -13,16 +13,23 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
 const (
-	internalDirPrefix = "internal/"
-	raceEnvName       = "RACE"
-	raceEnabledValue  = "1"
-	goTestSubcommand  = "test"
-	goBuildSubcommand = "build"
-	goListSubcommand  = "list"
+	internalDirPrefix    = "internal/"
+	raceEnvName          = "RACE"
+	raceEnabledValue     = "1"
+	goTestSubcommand     = "test"
+	goBuildSubcommand    = "build"
+	goListSubcommand     = "list"
+	goRunSubcommand      = "run"
+	checkIndexTarget     = "check-index"
+	inventoryCloseTarget = "inventory-close"
+	tidyTarget           = "tidy"
+	lintTarget           = "lint"
+	parallelGateWorkers  = 4
 )
 
 var errStepNotEligible = errors.New("staged paths require full check")
@@ -54,6 +61,42 @@ func stepInternalOnly(paths []string) bool {
 	return true
 }
 
+// stepNeedsInventoryClose reports whether any changed path touches a package checked by inventory-close.
+func stepNeedsInventoryClose(paths []string) bool {
+	prefixes := []string{
+		"internal/core/l0/",
+		"internal/core/l1/",
+		"internal/schemas/",
+		"internal/leaf/",
+		"internal/platform/configstore/",
+	}
+	for _, p := range paths {
+		for _, prefix := range prefixes {
+			if strings.HasPrefix(p, prefix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// filterFastStepStaticTargets drops tidy, full multi-module lint, and unrelated inventory-close from
+// internal-only step runs; scoped lint on affected packages runs separately.
+func filterFastStepStaticTargets(targets, paths []string) []string {
+	needInvClose := stepNeedsInventoryClose(paths)
+	filtered := make([]string, 0, len(targets))
+	for _, target := range targets {
+		if target == tidyTarget || target == lintTarget {
+			continue
+		}
+		if target == inventoryCloseTarget && !needInvClose {
+			continue
+		}
+		filtered = append(filtered, target)
+	}
+	return filtered
+}
+
 // runStepGate runs the fast step-level gate for docs-only or internal-only changes, and falls back
 // to the full make check for cmd/, tools/, verified adapters, module files, or empty change sets.
 func runStepGate(makeCommand, goCommand, baseRef string, staticTargets []string) error {
@@ -65,48 +108,145 @@ func runStepGate(makeCommand, goCommand, baseRef string, staticTargets []string)
 		return runDocOnlyGate(makeCommand, goCommand, paths)
 	}
 	if !stepInternalOnly(paths) {
-		if runErr := run(nil, makeCommand, makeNoPrintDirFlag, makeCheckTarget); runErr != nil {
-			return runErr
-		}
-		return verifyStaged(makeCommand)
+		return runFullCheckAndVerify(makeCommand)
 	}
 	affected, err := selectAffectedInternalPackages(".", goCommand, paths)
 	if err != nil {
 		return err
 	}
 	if len(affected) == 0 {
-		if runErr := run(nil, makeCommand, makeNoPrintDirFlag, makeCheckTarget); runErr != nil {
-			return runErr
-		}
-		return verifyStaged(makeCommand)
+		return runFullCheckAndVerify(makeCommand)
 	}
-	fmt.Printf("gaterun: internal-only step; running %d static gates, %d affected packages, and go build ./...\n",
-		len(staticTargets), len(affected))
-	steps := buildFastStepList(makeCommand, goCommand, staticTargets, affected)
-	if err := runSteps(steps, time.Now, os.Stdout); err != nil {
+	filtered := filterFastStepStaticTargets(staticTargets, paths)
+	fmt.Printf("gaterun: internal-only step; running %d static gates (parallel), scoped lint, %d affected packages\n",
+		len(filtered), len(affected))
+	if err := executeFastStep(makeCommand, goCommand, filtered, affected); err != nil {
 		return err
 	}
 	return verifyStaged(makeCommand)
 }
 
-func buildFastStepList(makeCommand, goCommand string, staticTargets, affected []string) []step {
-	steps := makeSteps(makeCommand, staticTargets)
+func runFullCheckAndVerify(makeCommand string) error {
+	if runErr := run(nil, makeCommand, makeNoPrintDirFlag, makeCheckTarget); runErr != nil {
+		return runErr
+	}
+	return verifyStaged(makeCommand)
+}
+
+func executeFastStep(makeCommand, goCommand string, staticTargets, affected []string) error {
+	begin := time.Now()
+	parallelTargets := staticTargets
+	if len(staticTargets) > 0 && staticTargets[0] == checkIndexTarget {
+		if err := runSteps(makeSteps(makeCommand, staticTargets[:1]), time.Now, os.Stdout); err != nil {
+			return err
+		}
+		parallelTargets = staticTargets[1:]
+	}
+	parallelSteps := append(makeSteps(makeCommand, parallelTargets), scopedLintSteps(goCommand, affected)...)
+	if err := runParallelSteps(parallelSteps, parallelGateWorkers, time.Now, os.Stdout); err != nil {
+		return err
+	}
+	tail := buildFastTailSteps(goCommand, affected)
+	if err := runSteps(tail, time.Now, os.Stdout); err != nil {
+		return err
+	}
+	return report(os.Stdout, "fast-step total: ok in %s\n", time.Since(begin).Round(durationPrecision))
+}
+
+func scopedLintSteps(goCommand string, affected []string) []step {
+	baseEnv := []string{goWorkOffEnv}
+	lintRunArgs := append([]string{goRunSubcommand, "./tools/lint", "run"}, affected...)
+	lintFmtArgs := append([]string{goRunSubcommand, "./tools/lint", "fmt", "--diff"}, affected...)
+	return []step{
+		{
+			name: "magicvalues",
+			run:  func() error { return run(baseEnv, goCommand, goRunSubcommand, "./tools/magicvalues") },
+		},
+		{
+			name: "lint-affected",
+			run: func() error {
+				if err := run(baseEnv, goCommand, lintRunArgs...); err != nil {
+					return err
+				}
+				return run(baseEnv, goCommand, lintFmtArgs...)
+			},
+		},
+	}
+}
+
+func buildFastTailSteps(goCommand string, affected []string) []step {
 	testArgs := []string{goTestSubcommand}
 	if os.Getenv(raceEnvName) == raceEnabledValue {
 		testArgs = append(testArgs, "-race")
 	}
 	testArgs = append(testArgs, affected...)
 	testEnv := []string{goWorkOffEnv, cgoEnabledEnv}
-	steps = append(steps, step{
-		name: "test-affected",
-		run:  func() error { return run(testEnv, goCommand, testArgs...) },
-	})
 	buildEnv := []string{goWorkOffEnv, cgoDisabledEnv}
-	steps = append(steps, step{
-		name: "build-compile",
-		run:  func() error { return run(buildEnv, goCommand, goBuildSubcommand, "./...") },
-	})
-	return steps
+	return []step{
+		{
+			name: "test-affected",
+			run:  func() error { return run(testEnv, goCommand, testArgs...) },
+		},
+		{
+			name: "build-compile",
+			run:  func() error { return run(buildEnv, goCommand, goBuildSubcommand, "./...") },
+		},
+	}
+}
+
+type parallelResult struct {
+	name    string
+	elapsed time.Duration
+	err     error
+}
+
+// runParallelSteps executes independent read-only steps with bounded concurrency and reports results
+// in deterministic order once the batch finishes.
+func runParallelSteps(steps []step, workers int, now func() time.Time, out io.Writer) error {
+	if len(steps) == 0 {
+		return nil
+	}
+	begin := now()
+	results := make([]parallelResult, len(steps))
+	sem := make(chan struct{}, workers)
+	var wg sync.WaitGroup
+	for idx, current := range steps {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(i int, s step) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			start := now()
+			err := s.run()
+			results[i] = parallelResult{
+				name:    s.name,
+				elapsed: now().Sub(start).Round(durationPrecision),
+				err:     err,
+			}
+		}(idx, current)
+	}
+	wg.Wait()
+	return reportParallelResults(results, now().Sub(begin).Round(durationPrecision), out)
+}
+
+func reportParallelResults(results []parallelResult, wall time.Duration, out io.Writer) error {
+	var firstErr error
+	for _, res := range results {
+		if res.err != nil {
+			_ = report(out, "gate %s: failed (%s)\n", res.name, res.elapsed)
+			if firstErr == nil {
+				firstErr = fmt.Errorf("gate %s: %w", res.name, res.err)
+			}
+			continue
+		}
+		if err := report(out, "gate %s: ok (%s)\n", res.name, res.elapsed); err != nil {
+			return err
+		}
+	}
+	if firstErr != nil {
+		return firstErr
+	}
+	return report(out, "parallel gates: ok, %d in %s\n", len(results), wall)
 }
 
 func checkStepEligible() error {
