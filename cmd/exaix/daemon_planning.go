@@ -380,7 +380,7 @@ func planAttemptRequest(spec daemon.PlanAttemptSpec) daemon.AttemptRunRequest {
 		Image: spec.Image, Task: daemon.AttemptTaskPlan, Role: spec.Role,
 		Lang: attempt.AttemptLanguage(spec.Lang), Prompt: &prompt,
 		Classification: spec.Classification, TraceID: spec.TraceID,
-		PlanningTools: spec.PlanningTools,
+		PlanningTools: spec.PlanningTools, RouteRestriction: spec.RouteRestriction,
 	}
 	if spec.PlanningTools != nil {
 		req.TimeoutMS = attempt.MaxAttemptTimeout.Milliseconds()

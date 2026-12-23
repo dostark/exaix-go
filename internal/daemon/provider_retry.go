@@ -317,7 +317,7 @@ func (b *providerBroker) prepareRetryOrdinal(
 			ctx, call, current, run, leaf.ProviderCancelled,
 		)
 	}
-	nextPlan, ok := b.authorizeOrdinal(call, ordinal)
+	nextPlan, ok := b.authorizeOrdinalForRoute(call, ordinal, run.routeID)
 	if !ok {
 		return broker.EgressPermit{}, b.recordTerminalFailure(
 			ctx, call, current, run, nextPlan.reason,
@@ -388,10 +388,10 @@ func retryableDecision(
 
 func (b *providerBroker) waitForRetryDecision(
 	ctx context.Context, call AdmittedCompletion, permit broker.EgressPermit, run providerDispatch,
-	decision retryDecision, ordinal int, settings providerRetrySettings,
+	decision retryDecision, attempt int, settings providerRetrySettings,
 ) error {
 	retry := retryStep{
-		delay: settings.nextDelay(ordinal, b.cfg.Jitter(), decision.RetryAfter),
+		delay: settings.nextDelay(attempt, b.cfg.Jitter(), decision.RetryAfter),
 		cause: decision.Cause,
 	}
 	return b.waitBeforeRetry(ctx, call, permit, run, retry)

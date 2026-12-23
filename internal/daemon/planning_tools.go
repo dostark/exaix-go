@@ -116,6 +116,7 @@ type PlanningToolSessionConfig struct {
 	Loop               l0.PlanningLoopConfig
 	PromptBudget       *l0.PromptBudget
 	Classification     leaf.DataClassification
+	RouteRestriction   leaf.RouteRestriction
 	ConfigSource       PlanningConfigSource
 	BindingChecker     PortalBindingChecker
 	Tokenizer          l0.Tokenizer
@@ -322,6 +323,7 @@ func (s *planningToolSession) emptyFinalFallback(
 	completion, err := s.cfg.Provider.Complete(ctx, AdmittedCompletion{
 		AttemptID: attemptID, TraceID: s.cfg.TraceID, Mode: attempt.WorkerModeSandboxed,
 		Prompt: s.cfg.Loop.BasePrompt, Task: AttemptTaskPlan, Classification: s.cfg.Classification,
+		Restriction: toolRoundRouteRestriction(s.cfg.RouteRestriction),
 	})
 	if err != nil {
 		return planningStepResult{}, sessionFailureFromError(ctx, err)
@@ -341,11 +343,20 @@ func (s *planningToolSession) completeRound(
 		AttemptID: attemptID, TraceID: s.cfg.TraceID, Mode: attempt.WorkerModeSandboxed,
 		Task: AttemptTaskPlan, Classification: s.cfg.Classification,
 		PendingInputs: pending, Request: req,
+		Restriction: toolRoundRouteRestriction(s.cfg.RouteRestriction),
 	})
 	if err != nil {
 		return l0.ProviderRoundResponse{}, sessionFailureFromError(ctx, err)
 	}
 	return resp, nil
+}
+
+// toolRoundRouteRestriction keeps a portal carrier and pins a plain tool round to its route.
+func toolRoundRouteRestriction(restriction leaf.RouteRestriction) leaf.RouteRestriction {
+	if restriction == leaf.RouteRestrictionNone {
+		return leaf.RouteRestrictionPlanningToolRound
+	}
+	return restriction
 }
 
 func (s *planningToolSession) preflightNativeRound(

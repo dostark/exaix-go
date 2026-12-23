@@ -209,6 +209,8 @@ type AttemptRunRequest struct {
 	TraceID string `json:"-"`
 	// PlanningTools enables the daemon-driven planning tool session for an internal plan attempt.
 	PlanningTools *PlanningToolsSpec `json:"-"`
+	// RouteRestriction pins content-bound attempts to their selected route. The control wire never sets it.
+	RouteRestriction leaf.RouteRestriction `json:"-"`
 }
 
 // EffectiveTimeout returns the attempt timeout, or attempt.DefaultAttemptTimeout when TimeoutMS is zero.
@@ -498,7 +500,8 @@ func directExitCode(category string) int {
 }
 
 func validAttemptRequest(req *AttemptRunRequest) bool {
-	if attempt.ValidateImageDigest(req.Image) != nil || !ValidAttemptTimeoutMS(req.TimeoutMS) {
+	if attempt.ValidateImageDigest(req.Image) != nil || !ValidAttemptTimeoutMS(req.TimeoutMS) ||
+		!req.RouteRestriction.Valid() {
 		return false
 	}
 	switch req.Task {

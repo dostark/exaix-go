@@ -43,6 +43,7 @@ func (h *attemptHandler) Plan(ctx context.Context, promptSHA256 string) (attempt
 	return h.providerCall(ctx, AdmittedCompletion{
 		AttemptID: h.run.attemptID, TraceID: h.run.traceID, Mode: attempt.WorkerModeSandboxed,
 		Prompt: *h.run.req.Prompt, Task: AttemptTaskPlan, Classification: h.run.req.Classification,
+		Restriction: h.run.req.RouteRestriction,
 	})
 }
 
@@ -53,8 +54,8 @@ func (h *attemptHandler) planTools(ctx context.Context) (attempt.ProviderComplet
 		AttemptID: h.run.attemptID, TraceID: h.run.traceID, Role: h.run.req.Role,
 		ProviderSelection: startup.ProviderSelection, RoutePlan: startup.RoutePlan,
 		Binding: spec.Binding, Loop: spec.Loop, PromptBudget: spec.PromptBudget,
-		Classification: h.run.req.Classification,
-		ConfigSource:   startup.PlanningConfig, BindingChecker: startup.BindingChecker,
+		Classification: h.run.req.Classification, RouteRestriction: h.run.req.RouteRestriction,
+		ConfigSource: startup.PlanningConfig, BindingChecker: startup.BindingChecker,
 		Tokenizer: startup.Tokenizer, Provider: startup.Provider, Portal: startup.PortalTools,
 		MemorySearch: startup.MemorySearch,
 		Journal:      startup.Journal, Clock: startup.Clock, NewID: startup.NewID, Logger: startup.Logger,

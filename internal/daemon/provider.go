@@ -139,6 +139,7 @@ type AdmittedCompletion struct {
 	Classification leaf.DataClassification
 	MaxTokens      *int64
 	Temperature    *float64
+	Restriction    leaf.RouteRestriction
 }
 
 // ProviderConfig supplies the trusted configuration and dependencies of a provider broker.
@@ -172,6 +173,7 @@ type AdmittedRound struct {
 	CallSite       *attempt.CallSite
 	PendingInputs  []l1.JournalInput
 	Request        l0.ProviderRoundRequest
+	Restriction    leaf.RouteRestriction
 }
 
 // ProviderBroker authorizes, journals, and executes bounded provider completions and tool rounds.
@@ -331,11 +333,25 @@ type ordinalOnePlan struct {
 }
 
 type providerDispatch struct {
-	route       l0.CompatibleRoute
-	startedAt   time.Time
-	reservation *providerReservation
-	decision    *retryDecision
-	circuit     circuitAttempt
+	route             l0.CompatibleRoute
+	routeID           l0.RouteID
+	startedAt         time.Time
+	reservation       *providerReservation
+	decision          *retryDecision
+	circuit           circuitAttempt
+	budget            *logicalAttemptBudget
+	ordinals          *attemptOrdinalCounter
+	openRouterRequest *l0.OpenRouterRequest
+}
+
+type completionAttemptResult struct {
+	completion attempt.ProviderCompletion
+	eligible   bool
+}
+
+type roundAttemptResult struct {
+	response l0.ProviderRoundResponse
+	eligible bool
 }
 
 // CompleteRound authorizes and executes one admitted remote planning tool round.
@@ -350,6 +366,12 @@ func (b *providerBroker) CompleteRound(
 	if call.AttemptID == "" || call.TraceID == "" {
 		return l0.ProviderRoundResponse{}, providerReasonErr(leaf.ProviderScopeDenied)
 	}
+	if !call.Restriction.Valid() {
+		return l0.ProviderRoundResponse{}, providerReasonErr(leaf.ProviderScopeDenied)
+	}
+	if call.Restriction == leaf.RouteRestrictionNone {
+		call.Restriction = leaf.RouteRestrictionPlanningToolRound
+	}
 	completion := roundCompletion(call)
 	plan, allowed := b.authorizeRoundOrdinal(call, initialPermitOrdinal)
 	if !allowed {
@@ -358,7 +380,18 @@ func (b *providerBroker) CompleteRound(
 	if ctx.Err() != nil {
 		return l0.ProviderRoundResponse{}, providerReasonErr(leaf.ProviderCancelled)
 	}
-	return b.dispatchAdmittedRound(ctx, call, completion, plan)
+	req := roundRouteRequest(call)
+	chain := slices.Clone(b.cfg.RoutePlan.Chain)
+	failedRoute := routeIDForRoute(plan.route)
+	budget := &logicalAttemptBudget{
+		remaining: logicalAttemptLimit(b.cfg.Config, b.cfg.RoutePlan, plan.route),
+	}
+	ordinals := &attemptOrdinalCounter{next: initialPermitOrdinal + 1}
+	result, err := b.dispatchAdmittedRound(ctx, call, completion, plan, budget, ordinals)
+	if err == nil {
+		return result.response, nil
+	}
+	return b.finishRoundFallback(ctx, req, chain, failedRoute, err)
 }
 
 func roundCompletion(call AdmittedRound) AdmittedCompletion {
@@ -386,11 +419,11 @@ func (b *providerBroker) activeConfigGeneration() string {
 }
 
 func (b *providerBroker) authorizeRoundOrdinal(call AdmittedRound, ordinal int) (ordinalOnePlan, bool) {
-	return b.authorizeRoundOrdinalAttempt(call, ordinal, nil)
+	return b.authorizeRoundOrdinalAttempt(call, ordinal, nil, b.cfg.Selection.RouteID)
 }
 
 func (b *providerBroker) authorizeRoundOrdinalAttempt(
-	call AdmittedRound, ordinal int, openRouterAttempt *l0.OpenRouterRequest,
+	call AdmittedRound, ordinal int, openRouterAttempt *l0.OpenRouterRequest, routeID l0.RouteID,
 ) (ordinalOnePlan, bool) {
 	denied := egressAuditPayload{
 		AttemptID: call.AttemptID, ConfigGeneration: b.activeConfigGeneration(),
@@ -409,13 +442,13 @@ func (b *providerBroker) authorizeRoundOrdinalAttempt(
 		return ordinalOnePlan{denied: denied, reason: leaf.ProviderScopeDenied}, false
 	}
 	denied.Classification = classification
-	resolved, err := b.resolveRoute(b.cfg.Selection.RouteID)
+	resolved, err := b.resolveRoute(routeID)
 	if err != nil {
 		return ordinalOnePlan{denied: denied, reason: mapRouteError(err)}, false
 	}
 	setDeniedRoute(&denied, resolved)
 	chatReq, openRouterReq, buildReason := b.buildAdmittedRoundRequest(
-		call, resolved, classification, openRouterAttempt,
+		call, resolved, classification, openRouterAttempt, routeID,
 	)
 	if buildReason != "" {
 		return ordinalOnePlan{denied: denied, reason: buildReason}, false
@@ -431,11 +464,11 @@ func (b *providerBroker) authorizeRoundOrdinalAttempt(
 
 func (b *providerBroker) buildAdmittedRoundRequest(
 	call AdmittedRound, resolved l0.CompatibleRoute, classification leaf.DataClassification,
-	openRouterAttempt *l0.OpenRouterRequest,
+	openRouterAttempt *l0.OpenRouterRequest, routeID l0.RouteID,
 ) (l0.CompatibleChatRequest, *l0.OpenRouterRequest, leaf.ProviderReason) {
 	if resolved.Kind == l0.RouteKindOpenRouter {
 		return b.buildAdmittedOpenRouterRoundRequest(
-			call, resolved, classification, openRouterAttempt,
+			call, resolved, classification, openRouterAttempt, routeID,
 		)
 	}
 	chatReq, err := l0.BuildCompatibleChatToolRequest(resolved, call.Request)
@@ -447,9 +480,9 @@ func (b *providerBroker) buildAdmittedRoundRequest(
 
 func (b *providerBroker) buildAdmittedOpenRouterRoundRequest(
 	call AdmittedRound, resolved l0.CompatibleRoute, classification leaf.DataClassification,
-	openRouterAttempt *l0.OpenRouterRequest,
+	openRouterAttempt *l0.OpenRouterRequest, routeID l0.RouteID,
 ) (l0.CompatibleChatRequest, *l0.OpenRouterRequest, leaf.ProviderReason) {
-	in, err := b.openRouterRoundInput(call, resolved, classification, openRouterAttempt)
+	in, err := b.openRouterRoundInput(call, resolved, classification, openRouterAttempt, routeID)
 	if err != nil {
 		return l0.CompatibleChatRequest{}, nil, mapRoundBuildError(err)
 	}
@@ -462,13 +495,13 @@ func (b *providerBroker) buildAdmittedOpenRouterRoundRequest(
 
 func (b *providerBroker) openRouterRoundInput(
 	call AdmittedRound, resolved l0.CompatibleRoute, classification leaf.DataClassification,
-	openRouterAttempt *l0.OpenRouterRequest,
+	openRouterAttempt *l0.OpenRouterRequest, routeID l0.RouteID,
 ) (l0.OpenRouterRequest, error) {
 	if openRouterAttempt != nil {
 		return *openRouterAttempt, nil
 	}
 	return buildOpenRouterRequest(
-		b.cfg.Config, b.cfg.RoutePlan, b.cfg.Selection.RouteID, resolved,
+		b.cfg.Config, b.cfg.RoutePlan, routeID, resolved,
 		l0.RouteRequest{
 			TraceID: call.TraceID, Classification: classification,
 			Prompt: call.Request.Prompt, Round: &call.Request,
@@ -533,10 +566,11 @@ func mapRoundBuildError(err error) leaf.ProviderReason {
 
 func (b *providerBroker) dispatchAdmittedRound(
 	ctx context.Context, call AdmittedRound, completion AdmittedCompletion, plan ordinalOnePlan,
-) (l0.ProviderRoundResponse, error) {
+	budget *logicalAttemptBudget, ordinals *attemptOrdinalCounter,
+) (roundAttemptResult, error) {
 	circuit, err := b.enterCircuit(ctx, completion, plan)
 	if err != nil {
-		return l0.ProviderRoundResponse{}, err
+		return roundAttemptResult{}, err
 	}
 	target := admissionTarget{
 		provider: plan.route.ProviderID, model: plan.route.Model, profile: plan.route.Profile,
@@ -544,25 +578,27 @@ func (b *providerBroker) dispatchAdmittedRound(
 	}
 	if err = b.checkCallLimit(ctx, completion, target); err != nil {
 		b.abortCircuit(circuit, providerReasonOf(err))
-		return l0.ProviderRoundResponse{}, err
+		return roundAttemptResult{}, err
 	}
 	measure := b.measureRemoteInput(measureModelForRoute(plan.route), call.Request.Prompt, plan.permit.Body())
 	b.logInputMeasure(ctx, completion, plan.route.ProviderID, plan.route.Model, measure)
 	reservation, err := b.admit(ctx, completion, target, measure.Tokens, plan.route.MaxCompletionTokens)
 	if err != nil {
 		b.abortCircuit(circuit, providerReasonOf(err))
-		return l0.ProviderRoundResponse{}, err
+		return roundAttemptResult{}, err
 	}
 	defer reservation.release()
 	run := providerDispatch{
-		route: plan.route, startedAt: b.cfg.Clock().UTC(), reservation: reservation,
+		route: plan.route, routeID: b.cfg.Selection.RouteID,
+		startedAt: b.cfg.Clock().UTC(), reservation: reservation,
 		decision: &retryDecision{}, circuit: circuit,
+		budget: budget, ordinals: ordinals, openRouterRequest: plan.openRouterRequest,
 	}
 	if err := b.commitInitialRoundPermit(ctx, call, completion, plan.permit, run); err != nil {
 		b.abortCircuit(circuit, providerReasonOf(err))
-		return l0.ProviderRoundResponse{}, err
+		return roundAttemptResult{}, err
 	}
-	return b.executeRoundWithRetries(ctx, call, completion, plan.permit, run, plan.openRouterRequest)
+	return b.executeRoundWithRetries(ctx, call, completion, plan.permit, run)
 }
 
 func (b *providerBroker) commitInitialRoundPermit(
@@ -588,100 +624,107 @@ func (b *providerBroker) commitInitialRoundPermit(
 	return nil
 }
 
+//nolint:gocognit,gocyclo // The round retry state machine keeps alternate retries and the shared budget together.
 func (b *providerBroker) executeRoundWithRetries(
 	ctx context.Context, call AdmittedRound, completion AdmittedCompletion,
-	permit broker.EgressPermit, run providerDispatch, openRouterRequest *l0.OpenRouterRequest,
-) (l0.ProviderRoundResponse, error) {
+	permit broker.EgressPermit, run providerDispatch,
+) (roundAttemptResult, error) {
 	provider := providerTypeForRoute(run.route)
 	settings := resolveProviderRetrySettingsFor(b.cfg.Config, provider)
 	settings.requestTimeout = resolveProviderRequestTimeoutFor(
-		b.cfg.Config, b.routeTarget(b.cfg.Selection.RouteID), provider,
+		b.cfg.Config, b.routeTarget(run.routeID), provider,
 	)
 	run.circuit.retryAfterCap = settings.retryAfterCap
 	current := permit
 	var currentRequest *l0.OpenRouterRequest
-	if openRouterRequest != nil {
-		copied := *openRouterRequest
+	if run.openRouterRequest != nil {
+		copied := *run.openRouterRequest
 		currentRequest = &copied
 	}
-	for ordinal := initialPermitOrdinal; ; ordinal++ {
-		nextPermit, permitErr := b.roundAttemptPermit(
-			ctx, call, completion, current, run, ordinal, currentRequest,
-		)
-		if permitErr != nil {
-			b.abortCircuit(run.circuit, providerReasonOf(permitErr))
-			return l0.ProviderRoundResponse{}, permitErr
-		}
-		current = nextPermit
+	attempts := 0
+	for {
 		if ctx.Err() != nil {
 			b.abortCircuit(run.circuit, leaf.ProviderCancelled)
-			return l0.ProviderRoundResponse{}, b.recordTerminalFailure(
+			return roundAttemptResult{}, b.recordTerminalFailure(
 				ctx, completion, current, run, leaf.ProviderCancelled,
 			)
+		}
+		if !run.budget.take() {
+			return roundAttemptResult{}, providerReasonErr(leaf.ProviderErrorReason)
 		}
 		sendCtx, sendCancel := context.WithTimeout(ctx, settings.requestTimeout)
 		httpRes, sendErr := b.cfg.Sender.SendRound(sendCtx, current)
 		sendCancel()
+		attempts++
 		decision := retryDecisionForRoute(
 			run.route.Kind, httpRes.StatusCode, httpRes.RetryAfter, httpRes.RawErrorBody, sendErr,
 		)
 		nextDecision, nextRequest, alternate := openRouterAlternateRoundRequest(
-			ctx, run.route, currentRequest, decision, sendErr, ordinal, settings.maxAttempts,
+			ctx, run.route, currentRequest, decision, sendErr, attempts, settings.maxAttempts,
 		)
 		decision, currentRequest = nextDecision, nextRequest
-		if alternate {
+		if alternate && run.budget.available() {
+			nextPermit, permitErr := b.prepareRoundRetryOrdinal(
+				ctx, call, completion, current, run, run.ordinals.take(), currentRequest,
+			)
+			if permitErr != nil {
+				b.abortCircuit(run.circuit, providerReasonOf(permitErr))
+				return roundAttemptResult{}, permitErr
+			}
+			current = nextPermit
 			continue
 		}
-		if retryableDecision(ctx, decision, ordinal, settings.maxAttempts) {
+		if retryableDecision(ctx, decision, attempts, settings.maxAttempts) && run.budget.available() {
 			if err := b.waitForRetryDecision(
-				ctx, completion, current, run, decision, ordinal, settings,
+				ctx, completion, current, run, decision, attempts, settings,
 			); err != nil {
 				b.abortCircuit(run.circuit, providerReasonOf(err))
-				return l0.ProviderRoundResponse{}, err
+				return roundAttemptResult{}, err
 			}
+			nextPermit, permitErr := b.prepareRoundRetryOrdinal(
+				ctx, call, completion, current, run, run.ordinals.take(), currentRequest,
+			)
+			if permitErr != nil {
+				b.abortCircuit(run.circuit, providerReasonOf(permitErr))
+				return roundAttemptResult{}, permitErr
+			}
+			current = nextPermit
 			continue
 		}
 		if run.decision != nil {
 			*run.decision = decision
 		}
-		return b.finishRoundSend(ctx, call, completion, current, run, httpRes, decision)
+		eligible := fallbackEligible(decision, sendErr)
+		result, err := b.finishRoundSend(ctx, call, completion, current, run, httpRes, decision)
+		if err == nil {
+			return roundAttemptResult{response: result}, nil
+		}
+		eligible = eligible && decision.Failure.Reason != "" &&
+			providerReasonOf(err) == decision.Failure.Reason
+		return roundAttemptResult{response: result, eligible: eligible}, err
 	}
-}
-
-func (b *providerBroker) roundAttemptPermit(
-	ctx context.Context, call AdmittedRound, completion AdmittedCompletion,
-	current broker.EgressPermit, run providerDispatch, ordinal int,
-	openRouterAttempt *l0.OpenRouterRequest,
-) (broker.EgressPermit, error) {
-	if ordinal == initialPermitOrdinal {
-		return current, nil
-	}
-	nextPermit, _, err := b.prepareRoundRetryOrdinal(
-		ctx, call, completion, current, run, ordinal, openRouterAttempt,
-	)
-	return nextPermit, err
 }
 
 func (b *providerBroker) prepareRoundRetryOrdinal(
 	ctx context.Context, call AdmittedRound, completion AdmittedCompletion,
 	current broker.EgressPermit, run providerDispatch, ordinal int,
 	openRouterAttempt *l0.OpenRouterRequest,
-) (broker.EgressPermit, *l0.OpenRouterRequest, error) {
+) (broker.EgressPermit, error) {
 	if ctx.Err() != nil {
-		return broker.EgressPermit{}, nil, b.recordTerminalFailure(
+		return broker.EgressPermit{}, b.recordTerminalFailure(
 			ctx, completion, current, run, leaf.ProviderCancelled,
 		)
 	}
-	nextPlan, ok := b.authorizeRoundOrdinalAttempt(call, ordinal, openRouterAttempt)
+	nextPlan, ok := b.authorizeRoundOrdinalAttempt(call, ordinal, openRouterAttempt, run.routeID)
 	if !ok {
-		return broker.EgressPermit{}, nil, b.recordTerminalFailure(
+		return broker.EgressPermit{}, b.recordTerminalFailure(
 			ctx, completion, current, run, nextPlan.reason,
 		)
 	}
 	if err := b.commitLaterPermit(ctx, completion, nextPlan.permit, run); err != nil {
-		return broker.EgressPermit{}, nil, err
+		return broker.EgressPermit{}, err
 	}
-	return nextPlan.permit, nextPlan.openRouterRequest, nil
+	return nextPlan.permit, nil
 }
 
 func (b *providerBroker) finishRoundSend(
@@ -782,6 +825,9 @@ func (b *providerBroker) Complete(
 	if call.AttemptID == "" || call.TraceID == "" {
 		return attempt.ProviderCompletion{}, providerReasonErr(leaf.ProviderScopeDenied)
 	}
+	if !call.Restriction.Valid() {
+		return attempt.ProviderCompletion{}, providerReasonErr(leaf.ProviderScopeDenied)
+	}
 	plan, allowed := b.authorizeOrdinalOne(call)
 	if !allowed {
 		return attempt.ProviderCompletion{}, b.recordDenial(ctx, call, plan.denied, plan.reason)
@@ -789,15 +835,30 @@ func (b *providerBroker) Complete(
 	if ctx.Err() != nil {
 		return attempt.ProviderCompletion{}, providerReasonErr(leaf.ProviderCancelled)
 	}
-	return b.dispatchAdmittedCall(ctx, call, plan)
+	req := completionRouteRequest(call)
+	chain := slices.Clone(b.cfg.RoutePlan.Chain)
+	failedRoute := routeIDForRoute(plan.route)
+	budget := &logicalAttemptBudget{
+		remaining: logicalAttemptLimit(b.cfg.Config, b.cfg.RoutePlan, plan.route),
+	}
+	ordinals := &attemptOrdinalCounter{next: initialPermitOrdinal + 1}
+	result, err := b.dispatchAdmittedCall(ctx, call, plan, budget, ordinals)
+	if err == nil {
+		return result.completion, nil
+	}
+	state := &fallbackCallState{
+		call: call, req: req, chain: chain, budget: budget, ordinals: ordinals,
+	}
+	return b.finishCompletionFallback(ctx, state, failedRoute, err, result.eligible)
 }
 
 func (b *providerBroker) dispatchAdmittedCall(
 	ctx context.Context, call AdmittedCompletion, plan ordinalOnePlan,
-) (attempt.ProviderCompletion, error) {
+	budget *logicalAttemptBudget, ordinals *attemptOrdinalCounter,
+) (completionAttemptResult, error) {
 	circuit, err := b.enterCircuit(ctx, call, plan)
 	if err != nil {
-		return attempt.ProviderCompletion{}, err
+		return completionAttemptResult{}, err
 	}
 	target := admissionTarget{
 		provider: plan.route.ProviderID, model: plan.route.Model, profile: plan.route.Profile,
@@ -805,75 +866,86 @@ func (b *providerBroker) dispatchAdmittedCall(
 	}
 	if err = b.checkCallLimit(ctx, call, target); err != nil {
 		b.abortCircuit(circuit, providerReasonOf(err))
-		return attempt.ProviderCompletion{}, err
+		return completionAttemptResult{}, err
 	}
 	measure := b.measureRemoteInput(measureModelForRoute(plan.route), call.Prompt, plan.permit.Body())
 	b.logInputMeasure(ctx, call, plan.route.ProviderID, plan.route.Model, measure)
 	reservation, err := b.admit(ctx, call, target, measure.Tokens, plan.route.MaxCompletionTokens)
 	if err != nil {
 		b.abortCircuit(circuit, providerReasonOf(err))
-		return attempt.ProviderCompletion{}, err
+		return completionAttemptResult{}, err
 	}
 	defer reservation.release()
 	run := providerDispatch{
-		route: plan.route, startedAt: b.cfg.Clock().UTC(), reservation: reservation,
-		decision: &retryDecision{}, circuit: circuit,
+		route: plan.route, routeID: b.cfg.Selection.RouteID,
+		startedAt: b.cfg.Clock().UTC(), reservation: reservation,
+		decision: &retryDecision{}, circuit: circuit, budget: budget, ordinals: ordinals,
 	}
 	if err := b.commitInitialPermit(ctx, call, plan.permit, run); err != nil {
 		b.abortCircuit(circuit, providerReasonOf(err))
-		return attempt.ProviderCompletion{}, err
+		return completionAttemptResult{}, err
 	}
 	return b.executeWithRetries(ctx, call, plan.permit, run)
 }
 
+//nolint:gocognit // The completion retry loop keeps the shared attempt budget and terminal mapping together.
 func (b *providerBroker) executeWithRetries(
 	ctx context.Context,
 	call AdmittedCompletion,
 	permit broker.EgressPermit,
 	run providerDispatch,
-) (attempt.ProviderCompletion, error) {
+) (completionAttemptResult, error) {
 	provider := providerTypeForRoute(run.route)
 	settings := resolveProviderRetrySettingsFor(b.cfg.Config, provider)
 	settings.requestTimeout = resolveProviderRequestTimeoutFor(
-		b.cfg.Config, b.routeTarget(b.cfg.Selection.RouteID), provider,
+		b.cfg.Config, b.routeTarget(run.routeID), provider,
 	)
 	run.circuit.retryAfterCap = settings.retryAfterCap
 	current := permit
-	for ordinal := initialPermitOrdinal; ; ordinal++ {
-		if ordinal > initialPermitOrdinal {
-			nextPermit, err := b.prepareRetryOrdinal(ctx, call, current, run, ordinal)
-			if err != nil {
-				b.abortCircuit(run.circuit, providerReasonOf(err))
-				return attempt.ProviderCompletion{}, err
-			}
-			current = nextPermit
-		}
+	attempts := 0
+	for {
 		if ctx.Err() != nil {
 			b.abortCircuit(run.circuit, leaf.ProviderCancelled)
-			return attempt.ProviderCompletion{}, b.recordTerminalFailure(
+			return completionAttemptResult{}, b.recordTerminalFailure(
 				ctx, call, current, run, leaf.ProviderCancelled,
 			)
+		}
+		if !run.budget.take() {
+			return completionAttemptResult{}, providerReasonErr(leaf.ProviderErrorReason)
 		}
 		sendCtx, sendCancel := context.WithTimeout(ctx, settings.requestTimeout)
 		httpRes, sendErr := b.cfg.Sender.Send(sendCtx, current)
 		sendCancel()
-
+		attempts++
 		decision := retryDecisionForRoute(
 			run.route.Kind, httpRes.StatusCode, httpRes.RetryAfter, httpRes.RawErrorBody, sendErr,
 		)
-		if retryableDecision(ctx, decision, ordinal, settings.maxAttempts) {
+		if retryableDecision(ctx, decision, attempts, settings.maxAttempts) && run.budget.available() {
 			if err := b.waitForRetryDecision(
-				ctx, call, current, run, decision, ordinal, settings,
+				ctx, call, current, run, decision, attempts, settings,
 			); err != nil {
 				b.abortCircuit(run.circuit, providerReasonOf(err))
-				return attempt.ProviderCompletion{}, err
+				return completionAttemptResult{}, err
 			}
+			nextPermit, err := b.prepareRetryOrdinal(ctx, call, current, run, run.ordinals.take())
+			if err != nil {
+				b.abortCircuit(run.circuit, providerReasonOf(err))
+				return completionAttemptResult{}, err
+			}
+			current = nextPermit
 			continue
 		}
 		if run.decision != nil {
 			*run.decision = decision
 		}
-		return b.finishSend(ctx, call, current, run, httpRes, decision)
+		eligible := fallbackEligible(decision, sendErr)
+		result, err := b.finishSend(ctx, call, current, run, httpRes, decision)
+		if err == nil {
+			return completionAttemptResult{completion: result}, nil
+		}
+		eligible = eligible && decision.Failure.Reason != "" &&
+			providerReasonOf(err) == decision.Failure.Reason
+		return completionAttemptResult{completion: result, eligible: eligible}, err
 	}
 }
 
@@ -882,6 +954,12 @@ func (b *providerBroker) authorizeOrdinalOne(call AdmittedCompletion) (ordinalOn
 }
 
 func (b *providerBroker) authorizeOrdinal(call AdmittedCompletion, ordinal int) (ordinalOnePlan, bool) {
+	return b.authorizeOrdinalForRoute(call, ordinal, b.cfg.Selection.RouteID)
+}
+
+func (b *providerBroker) authorizeOrdinalForRoute(
+	call AdmittedCompletion, ordinal int, routeID l0.RouteID,
+) (ordinalOnePlan, bool) {
 	denied := egressAuditPayload{
 		AttemptID:        call.AttemptID,
 		ConfigGeneration: b.activeConfigGeneration(),
@@ -901,12 +979,12 @@ func (b *providerBroker) authorizeOrdinal(call AdmittedCompletion, ordinal int) 
 	}
 	denied.Classification = classification
 
-	resolved, err := b.resolveRoute(b.cfg.Selection.RouteID)
+	resolved, err := b.resolveRoute(routeID)
 	if err != nil {
 		return ordinalOnePlan{denied: denied, reason: mapRouteError(err)}, false
 	}
 	setDeniedRoute(&denied, resolved)
-	chatReq, buildReason := b.buildAdmittedOrdinalRequest(call, &resolved, task, classification)
+	chatReq, buildReason := b.buildAdmittedOrdinalRequest(call, &resolved, task, classification, routeID)
 	if buildReason != "" {
 		return ordinalOnePlan{denied: denied, reason: buildReason}, false
 	}
@@ -914,7 +992,8 @@ func (b *providerBroker) authorizeOrdinal(call AdmittedCompletion, ordinal int) 
 }
 
 func (b *providerBroker) buildAdmittedOrdinalRequest(
-	call AdmittedCompletion, resolved *l0.CompatibleRoute, task string, classification leaf.DataClassification,
+	call AdmittedCompletion, resolved *l0.CompatibleRoute, task string,
+	classification leaf.DataClassification, routeID l0.RouteID,
 ) (l0.CompatibleChatRequest, leaf.ProviderReason) {
 	if call.MaxTokens != nil {
 		resolved.MaxCompletionTokens = *call.MaxTokens
@@ -924,7 +1003,7 @@ func (b *providerBroker) buildAdmittedOrdinalRequest(
 	}
 	if resolved.Kind == l0.RouteKindOpenRouter {
 		chatReq, err := buildRouteRequest(
-			b.cfg.Config, b.cfg.RoutePlan, b.cfg.Selection.RouteID, *resolved,
+			b.cfg.Config, b.cfg.RoutePlan, routeID, *resolved,
 			l0.RouteRequest{
 				TraceID: call.TraceID, Classification: classification, Prompt: call.Prompt,
 				MaxTokens: call.MaxTokens, Temperature: call.Temperature,

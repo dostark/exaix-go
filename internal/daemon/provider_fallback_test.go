@@ -1,0 +1,1249 @@
+package daemon_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/broker"
+	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/daemon"
+	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
+)
+
+type fallbackHarness struct {
+	t       *testing.T
+	broker  daemon.ProviderBroker
+	journal *providerTestJournal
+	sender  *fakeProviderSender
+	logs    *logBuffer
+	clock   *circuitFakeClock
+}
+
+func decodeFallbackConfig(t *testing.T, raw string) schemas.Config {
+	t.Helper()
+	cfg, err := schemas.DecodeConfig([]byte(raw), schemas.DefaultLimits())
+	if err != nil {
+		t.Fatalf("DecodeConfig: %v", err)
+	}
+	return cfg
+}
+
+func fallbackBrokerConfig(
+	t *testing.T, cfg schemas.Config, journal *providerTestJournal,
+	sender *fakeProviderSender, logs *logBuffer, clock *circuitFakeClock,
+) daemon.ProviderConfig {
+	t.Helper()
+	base := validProviderConfig(journal, sender, logs)
+	base.Config = cfg
+	base.Usage = journal
+	base.Clock = clock.Now
+	base.Wait = (&recordedWait{}).wait
+	base.Jitter = func() float64 { return 0 }
+	env := l0.NewSelectionEnv(func(string) (string, bool) { return "", false })
+	plan, err := l0.ResolveProviderRoutePlan(cfg, env)
+	if err != nil {
+		t.Fatalf("ResolveProviderRoutePlan: %v", err)
+	}
+	base.RoutePlan = plan
+	base.Selection = l0.PrimarySelection(plan, cfg.AI, env)
+	return base
+}
+
+func newFallbackHarness(
+	t *testing.T, cfg schemas.Config, sender *fakeProviderSender,
+) *fallbackHarness {
+	t.Helper()
+	journal, logs := &providerTestJournal{}, &logBuffer{}
+	clock := newCircuitFakeClock(circuitEpoch())
+	brokerInstance, err := daemon.NewProviderBroker(
+		fallbackBrokerConfig(t, cfg, journal, sender, logs, clock),
+	)
+	if err != nil {
+		t.Fatalf("NewProviderBroker: %v", err)
+	}
+	return &fallbackHarness{
+		t: t, broker: brokerInstance, journal: journal, sender: sender, logs: logs, clock: clock,
+	}
+}
+
+func deepSeekOpenRouterConfigRaw(attempts int, retryExtra string) string {
+	return fmt.Sprintf(`[system]
+root = "."
+allow_net = ["api.deepseek.com", "openrouter.ai"]
+
+[agents]
+default_model = "balanced"
+
+[models.deepseek]
+provider = "openai-chat"
+max_tokens = 50000
+
+[models.deepseek.compatible]
+profile = "deepseek"
+
+[models.openrouter]
+provider = "openrouter"
+model = "openai/gpt-4o-mini"
+max_tokens = 50000
+
+[ai_openrouter]
+api_key_env = "OPENROUTER_API_KEY"
+
+[provider_strategy]
+fallback_enabled = true
+
+[provider_strategy.fallback_chains]
+balanced = ["deepseek", "openrouter"]
+
+[ai_retry]
+max_attempts = %d
+retry_after_max_ms = 3000
+%s
+
+[rate_limiting]
+max_cost_per_day = 1000
+
+[[security.egress.destinations]]
+id = "deepseek"
+origin = "https://api.deepseek.com"
+purposes = ["generation"]
+max_classification = "restricted"
+
+[[security.egress.destinations]]
+id = "openrouter"
+origin = "https://openrouter.ai"
+purposes = ["generation"]
+max_classification = "restricted"
+`, attempts, retryExtra)
+}
+
+func defaultDeepSeekOpenRouterConfig(t *testing.T) schemas.Config {
+	t.Helper()
+	return decodeFallbackConfig(t, deepSeekOpenRouterConfigRaw(3,
+		"[ai_retry.providers.openai-chat]\nmax_attempts = 1\nbackoff_base_ms = 100\n"))
+}
+
+func openRouterTwoHopConfigRaw(attempts int, retryExtra string) string {
+	return fmt.Sprintf(`[system]
+root = "."
+allow_net = ["openrouter.ai"]
+
+[agents]
+default_model = "balanced"
+
+[models.primary]
+provider = "openrouter"
+model = "openai/gpt-4o-mini"
+max_tokens = 1000
+
+[models.secondary]
+provider = "openrouter"
+model = "~deepseek/deepseek-flash-latest"
+max_tokens = 1000
+
+[ai_openrouter]
+api_key_env = "OPENROUTER_API_KEY"
+
+[provider_strategy]
+fallback_enabled = true
+
+[provider_strategy.fallback_chains]
+balanced = ["primary", "secondary"]
+
+[ai_retry]
+max_attempts = %d
+retry_after_max_ms = 3000
+%s
+
+[rate_limiting]
+max_cost_per_day = 1000
+
+[[security.egress.destinations]]
+id = "openrouter"
+origin = "https://openrouter.ai"
+purposes = ["generation"]
+max_classification = "restricted"
+`, attempts, retryExtra)
+}
+
+func successHTTPForPermit(permit broker.EgressPermit, content string) daemon.ProviderHTTPResult {
+	return daemon.ProviderHTTPResult{
+		StatusCode: providerTestStatusOK, Stage: daemon.ProviderSendStagePostWrite,
+		Result: l0.CompatibleChatResult{
+			Model: permit.Route().Model, Content: content, FinishReason: leaf.ProviderFinishStop,
+			Usage: l0.CompatibleChatUsage{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15},
+		},
+	}
+}
+
+func preSendDialError() error {
+	return &daemon.ProviderSendError{
+		Reason: leaf.ProviderErrorReason, Stage: daemon.ProviderSendStageDial,
+	}
+}
+
+func fallbackCall(attemptNumber int) daemon.AdmittedCompletion {
+	return daemon.AdmittedCompletion{
+		AttemptID: fmt.Sprintf("fallback-attempt-%d", attemptNumber),
+		TraceID:   fmt.Sprintf("fallback-trace-%d", attemptNumber),
+		Mode:      attempt.WorkerModeSandboxed,
+		Prompt:    "summarize fixture",
+	}
+}
+
+type fallbackRow struct {
+	AttemptID string              `json:"attempt_id"`
+	TraceID   string              `json:"trace_id"`
+	From      string              `json:"from"`
+	To        string              `json:"to"`
+	Reason    leaf.ProviderReason `json:"reason"`
+	HopIndex  int                 `json:"hop_index"`
+	Ordinal   int                 `json:"ordinal"`
+}
+
+func readFallbackRows(t *testing.T, journal *providerTestJournal, event string) []fallbackRow {
+	t.Helper()
+	journal.mu.Lock()
+	records := append([]l1.JournalActivity(nil), journal.records...)
+	journal.mu.Unlock()
+	var rows []fallbackRow
+	for _, rec := range records {
+		if rec.ActionType != event {
+			continue
+		}
+		var row fallbackRow
+		if err := json.Unmarshal([]byte(rec.Payload), &row); err != nil {
+			t.Fatalf("decode %s payload: %v", event, err)
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+func fallbackLogRecords(t *testing.T, logs *logBuffer) []map[string]any {
+	t.Helper()
+	var records []map[string]any
+	for line := range strings.SplitSeq(strings.TrimSpace(logs.String()), "\n") {
+		if line == "" {
+			continue
+		}
+		var record map[string]any
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatalf("decode log line %q: %v", line, err)
+		}
+		if record["msg"] == "provider.fallback" {
+			records = append(records, record)
+		}
+	}
+	return records
+}
+
+func TestFallbackChainOrderFromDefaultModel(t *testing.T) {
+	t.Parallel()
+	cfg := defaultDeepSeekOpenRouterConfig(t)
+	var order []string
+	sender := &fakeProviderSender{onSend: func(
+		_ context.Context, permit broker.EgressPermit,
+	) (daemon.ProviderHTTPResult, error) {
+		model := permit.Route().Model
+		order = append(order, model)
+		if model == "deepseek-flash" {
+			return daemon.ProviderHTTPResult{}, preSendDialError()
+		}
+		return successHTTPForPermit(permit, "fallback ok"), nil
+	}}
+	h := newFallbackHarness(t, cfg, sender)
+	result, err := h.broker.Complete(t.Context(), fallbackCall(1))
+	if err != nil || result.Content != "fallback ok" {
+		t.Fatalf("Complete = %+v, %v", result, err)
+	}
+	if !slices.Equal(order, []string{"deepseek-flash", "openai/gpt-4o-mini"}) {
+		t.Fatalf("send order = %v, want primary then openrouter", order)
+	}
+	if sender.count() != 2 || !slices.Equal(allowedOrdinals(t, h.journal), []int{1, 2}) {
+		t.Fatalf("sends = %d ordinals = %v", sender.count(), allowedOrdinals(t, h.journal))
+	}
+	attempted := readFallbackRows(t, h.journal, daemon.EventProviderFallbackAttempted)
+	if len(attempted) != 1 || attempted[0].From != "openai-chat-deepseek-flash" ||
+		attempted[0].To != "openrouter-openai/gpt-4o-mini" ||
+		attempted[0].Reason != leaf.ProviderErrorReason ||
+		attempted[0].HopIndex != 1 || attempted[0].Ordinal != 2 {
+		t.Fatalf("attempted rows = %+v", attempted)
+	}
+}
+
+func downgradeConfigRaw(candidateCeiling string) string {
+	return fmt.Sprintf(`[system]
+root = "."
+allow_net = ["api.deepseek.com", "api.openai.com"]
+
+[agents]
+default_model = "balanced"
+
+[models.primary]
+provider = "openai-chat"
+max_tokens = 50000
+
+[models.primary.compatible]
+profile = "deepseek"
+
+[models.secondary]
+provider = "openai-chat"
+model = "gpt-6-luna"
+max_tokens = 50000
+
+[models.secondary.compatible]
+profile = "openai"
+
+[provider_strategy]
+fallback_enabled = true
+
+[provider_strategy.fallback_chains]
+balanced = ["primary", "secondary"]
+
+[ai_retry]
+max_attempts = 3
+[ai_retry.providers.openai-chat]
+max_attempts = 1
+backoff_base_ms = 100
+
+[rate_limiting]
+max_cost_per_day = 1000
+
+[[security.egress.destinations]]
+id = "deepseek"
+origin = "https://api.deepseek.com"
+purposes = ["generation"]
+max_classification = "restricted"
+
+[[security.egress.destinations]]
+id = "openai"
+origin = "https://api.openai.com"
+purposes = ["generation"]
+max_classification = %q
+`, candidateCeiling)
+}
+
+//nolint:gocognit // The downgrade test checks the skipped and equal ceiling hops together.
+func TestFallbackSkipsDowngrade(t *testing.T) {
+	t.Parallel()
+
+	t.Run("lower ceiling skips with policy downgrade", func(t *testing.T) {
+		t.Parallel()
+		cfg := decodeFallbackConfig(t, downgradeConfigRaw("internal"))
+		sender := &fakeProviderSender{onSend: func(
+			_ context.Context, permit broker.EgressPermit,
+		) (daemon.ProviderHTTPResult, error) {
+			if permit.Route().Model == "deepseek-flash" {
+				return daemon.ProviderHTTPResult{}, preSendDialError()
+			}
+			return successHTTPForPermit(permit, "unexpected"), nil
+		}}
+		h := newFallbackHarness(t, cfg, sender)
+		call := fallbackCall(1)
+		call.Classification = leaf.DataClassificationRestricted
+		_, err := h.broker.Complete(t.Context(), call)
+		assertProviderReason(t, err, leaf.ProviderFallbackPolicyDowngrade)
+		if sender.count() != 1 || !slices.Equal(allowedOrdinals(t, h.journal), []int{1}) {
+			t.Fatalf("lower ceiling hop sent %d requests with ordinals %v",
+				sender.count(), allowedOrdinals(t, h.journal))
+		}
+		skipped := readFallbackRows(t, h.journal, daemon.EventProviderFallbackSkipped)
+		if len(skipped) != 1 || skipped[0].Reason != leaf.ProviderFallbackPolicyDowngrade ||
+			skipped[0].To != "openai-chat-gpt-6-luna" || skipped[0].HopIndex != 1 {
+			t.Fatalf("skipped rows = %+v", skipped)
+		}
+	})
+
+	t.Run("equal ceiling dispatches", func(t *testing.T) {
+		t.Parallel()
+		cfg := decodeFallbackConfig(t, downgradeConfigRaw("restricted"))
+		sender := &fakeProviderSender{onSend: func(
+			_ context.Context, permit broker.EgressPermit,
+		) (daemon.ProviderHTTPResult, error) {
+			if permit.Route().Model == "deepseek-flash" {
+				return daemon.ProviderHTTPResult{}, preSendDialError()
+			}
+			return successHTTPForPermit(permit, "equal ceiling ok"), nil
+		}}
+		h := newFallbackHarness(t, cfg, sender)
+		call := fallbackCall(1)
+		call.Classification = leaf.DataClassificationRestricted
+		result, err := h.broker.Complete(t.Context(), call)
+		if err != nil || result.Content != "equal ceiling ok" || sender.count() != 2 {
+			t.Fatalf("equal ceiling result = %+v, %v, sends=%d", result, err, sender.count())
+		}
+		if len(readFallbackRows(t, h.journal, daemon.EventProviderFallbackSkipped)) != 0 {
+			t.Fatal("equal ceiling hop wrote a skipped row")
+		}
+	})
+}
+
+func unsupportedTargetConfigRaw(target string) string {
+	return fmt.Sprintf(`[system]
+root = "."
+allow_net = ["api.deepseek.com"]
+
+[ai]
+provider = "openai-chat"
+model = "deepseek-flash"
+max_tokens = 50000
+
+[ai.compatible]
+profile = "deepseek"
+
+[agents]
+default_model = "balanced"
+
+[provider_strategy]
+fallback_enabled = true
+
+[provider_strategy.fallback_chains]
+balanced = ["default", %q]
+
+[ai_retry]
+max_attempts = 3
+[ai_retry.providers.openai-chat]
+max_attempts = 1
+backoff_base_ms = 100
+
+[rate_limiting]
+max_cost_per_day = 1000
+
+[[security.egress.destinations]]
+id = "deepseek"
+origin = "https://api.deepseek.com"
+purposes = ["generation"]
+max_classification = "restricted"
+`, target)
+}
+
+//nolint:gocognit,gocyclo // The skip matrix checks every unported target, the unregistered destination and default.
+func TestFallbackSkipsUnsupportedAndUnregisteredHops(t *testing.T) {
+	t.Parallel()
+
+	for _, target := range []string{"anthropic", "google", "ollama", "vertex-ai", "openai"} {
+		t.Run("unsupported "+target, func(t *testing.T) {
+			t.Parallel()
+			cfg := decodeFallbackConfig(t, unsupportedTargetConfigRaw(target))
+			sender := &fakeProviderSender{onSend: func(
+				_ context.Context, _ broker.EgressPermit,
+			) (daemon.ProviderHTTPResult, error) {
+				return daemon.ProviderHTTPResult{}, preSendDialError()
+			}}
+			h := newFallbackHarness(t, cfg, sender)
+			_, err := h.broker.Complete(t.Context(), fallbackCall(1))
+			assertProviderReason(t, err, leaf.ProviderFallbackUnsupported)
+			if sender.count() != 1 || len(allowedOrdinals(t, h.journal)) != 1 {
+				t.Fatalf("unsupported hop sent %d requests", sender.count())
+			}
+			skipped := readFallbackRows(t, h.journal, daemon.EventProviderFallbackSkipped)
+			if len(skipped) != 1 || skipped[0].Reason != leaf.ProviderFallbackUnsupported ||
+				!strings.HasPrefix(skipped[0].To, target+"-") {
+				t.Fatalf("skipped rows = %+v", skipped)
+			}
+		})
+	}
+
+	t.Run("missing destination skips unregistered", func(t *testing.T) {
+		t.Parallel()
+		cfg := decodeFallbackConfig(t, downgradeConfigRaw("restricted"))
+		cfg.Security.Egress.Destinations = cfg.Security.Egress.Destinations[:1]
+		sender := &fakeProviderSender{onSend: func(
+			_ context.Context, _ broker.EgressPermit,
+		) (daemon.ProviderHTTPResult, error) {
+			return daemon.ProviderHTTPResult{}, preSendDialError()
+		}}
+		h := newFallbackHarness(t, cfg, sender)
+		_, err := h.broker.Complete(t.Context(), fallbackCall(1))
+		assertProviderReason(t, err, leaf.ProviderFallbackDestinationUnregistered)
+		if sender.count() != 1 || len(allowedOrdinals(t, h.journal)) != 1 {
+			t.Fatalf("unregistered hop sent %d requests", sender.count())
+		}
+		skipped := readFallbackRows(t, h.journal, daemon.EventProviderFallbackSkipped)
+		if len(skipped) != 1 || skipped[0].Reason != leaf.ProviderFallbackDestinationUnregistered {
+			t.Fatalf("skipped rows = %+v", skipped)
+		}
+	})
+
+	t.Run("built-in default resolves configured route", func(t *testing.T) {
+		t.Parallel()
+		cfg := decodeFallbackConfig(t, `[system]
+root = "."
+allow_net = ["api.deepseek.com", "api.openai.com"]
+
+[agents]
+default_model = "balanced"
+
+[models.primary]
+provider = "openai-chat"
+max_tokens = 50000
+
+[models.primary.compatible]
+profile = "deepseek"
+
+[models.default]
+provider = "openai-chat"
+model = "gpt-6-luna"
+max_tokens = 50000
+
+[models.default.compatible]
+profile = "openai"
+
+[provider_strategy]
+fallback_enabled = true
+
+[provider_strategy.fallback_chains]
+balanced = ["primary", "default"]
+
+[ai_retry]
+max_attempts = 3
+[ai_retry.providers.openai-chat]
+max_attempts = 1
+backoff_base_ms = 100
+
+[rate_limiting]
+max_cost_per_day = 1000
+
+[[security.egress.destinations]]
+id = "deepseek"
+origin = "https://api.deepseek.com"
+purposes = ["generation"]
+max_classification = "restricted"
+
+[[security.egress.destinations]]
+id = "openai"
+origin = "https://api.openai.com"
+purposes = ["generation"]
+max_classification = "restricted"
+`)
+		sender := &fakeProviderSender{onSend: func(
+			_ context.Context, permit broker.EgressPermit,
+		) (daemon.ProviderHTTPResult, error) {
+			if permit.Route().Model == "deepseek-flash" {
+				return daemon.ProviderHTTPResult{}, preSendDialError()
+			}
+			return successHTTPForPermit(permit, "default route ok"), nil
+		}}
+		h := newFallbackHarness(t, cfg, sender)
+		result, err := h.broker.Complete(t.Context(), fallbackCall(1))
+		if err != nil || result.Content != "default route ok" || sender.count() != 2 {
+			t.Fatalf("default hop result = %+v, %v, sends=%d", result, err, sender.count())
+		}
+		if sender.permits[1].Route().Model != "gpt-6-luna" {
+			t.Fatalf("default hop model = %s, want gpt-6-luna", sender.permits[1].Route().Model)
+		}
+	})
+}
+
+//nolint:gocognit // The tool round test checks CompleteRound and the empty-final completion together.
+func TestToolRoundsNeverFallBack(t *testing.T) {
+	t.Parallel()
+	cfg := defaultDeepSeekOpenRouterConfig(t)
+	sender := &fakeProviderSender{onSendRound: func(
+		_ context.Context, _ broker.EgressPermit,
+	) (daemon.ProviderRoundHTTPResult, error) {
+		return daemon.ProviderRoundHTTPResult{}, preSendDialError()
+	}}
+	h := newFallbackHarness(t, cfg, sender)
+	_, err := h.broker.CompleteRound(t.Context(), daemon.AdmittedRound{
+		AttemptID: "round-attempt", TraceID: "round-trace", Mode: attempt.WorkerModeSandboxed,
+		Task: daemon.AttemptTaskPlan, Classification: leaf.DataClassificationInternal,
+		Request: l0.ProviderRoundRequest{Prompt: "plan the work"},
+	})
+	assertProviderReason(t, err, leaf.ProviderErrorReason)
+	if sender.count() != 1 || !slices.Equal(allowedOrdinals(t, h.journal), []int{1}) {
+		t.Fatalf("tool round fallback sends=%d ordinals=%v", sender.count(), allowedOrdinals(t, h.journal))
+	}
+	skipped := readFallbackRows(t, h.journal, daemon.EventProviderFallbackSkipped)
+	if len(skipped) != 1 || skipped[0].Reason != leaf.ProviderContentRestrictedToRoute {
+		t.Fatalf("tool round skipped rows = %+v", skipped)
+	}
+
+	t.Run("empty final completion stays restricted", func(t *testing.T) {
+		t.Parallel()
+		journal, logs := &providerTestJournal{}, &logBuffer{}
+		providerSender := &fakeProviderSender{onSend: func(
+			_ context.Context, _ broker.EgressPermit,
+		) (daemon.ProviderHTTPResult, error) {
+			return daemon.ProviderHTTPResult{}, preSendDialError()
+		}}
+		clock := newCircuitFakeClock(circuitEpoch())
+		brokerInstance, brokerErr := daemon.NewProviderBroker(
+			fallbackBrokerConfig(t, cfg, journal, providerSender, logs, clock),
+		)
+		if brokerErr != nil {
+			t.Fatal(brokerErr)
+		}
+		wrapper := &emptyFinalFallbackProvider{
+			completion: brokerInstance,
+			replies: []l0.ProviderRoundResponse{
+				{Model: "mock:test", FinishReason: leaf.ProviderFinishStop},
+				{Model: "mock:test", FinishReason: leaf.ProviderFinishStop},
+			},
+		}
+		sessionJournal := &toolsTestJournal{}
+		nextID := 0
+		loop := testLoopConfig(t)
+		session, sessionErr := daemon.NewPlanningToolSession(daemon.PlanningToolSessionConfig{
+			AttemptID: "attempt-empty", TraceID: toolsTestTraceID, Role: "coder",
+			Binding: daemon.PortalBinding{Alias: "docs", Generation: 1, GrantID: "grant-1"},
+			Loop:    loop, Classification: leaf.DataClassificationRestricted,
+			ConfigSource:   testConfigSource([]schemas.PortalPermissions{{Alias: "docs"}}),
+			BindingChecker: &sequenceBindingChecker{}, Provider: wrapper,
+			Portal: &fakePortalReader{}, Journal: sessionJournal,
+			Clock: func() time.Time { return time.Unix(10, 0).UTC() },
+			NewID: func() (string, error) {
+				nextID++
+				return fmt.Sprintf("row-%d", nextID), nil
+			},
+		})
+		if sessionErr != nil {
+			t.Fatal(sessionErr)
+		}
+		if _, runErr := session.Run(t.Context(), "attempt-empty"); runErr == nil {
+			t.Fatal("empty-final session succeeded despite primary failure")
+		}
+		if len(wrapper.completeCalls) != 1 ||
+			wrapper.completeCalls[0].Restriction != leaf.RouteRestrictionPlanningToolRound {
+			t.Fatalf("empty-final completion = %+v", wrapper.completeCalls)
+		}
+		if providerSender.count() != 1 || len(allowedOrdinals(t, journal)) != 1 {
+			t.Fatalf("empty-final fallback sent %d requests", providerSender.count())
+		}
+		rows := readFallbackRows(t, journal, daemon.EventProviderFallbackSkipped)
+		if len(rows) != 1 || rows[0].Reason != leaf.ProviderContentRestrictedToRoute {
+			t.Fatalf("empty-final skipped rows = %+v", rows)
+		}
+	})
+}
+
+func TestCompleteRoundForcesPlanningToolRoundRestriction(t *testing.T) {
+	t.Parallel()
+	cfg := defaultDeepSeekOpenRouterConfig(t)
+	sender := &fakeProviderSender{onSendRound: func(
+		_ context.Context, _ broker.EgressPermit,
+	) (daemon.ProviderRoundHTTPResult, error) {
+		return daemon.ProviderRoundHTTPResult{}, preSendDialError()
+	}}
+	h := newFallbackHarness(t, cfg, sender)
+	_, err := h.broker.CompleteRound(t.Context(), daemon.AdmittedRound{
+		AttemptID: "round-zero", TraceID: "round-zero-trace", Mode: attempt.WorkerModeSandboxed,
+		Task: daemon.AttemptTaskPlan, Classification: leaf.DataClassificationInternal,
+		Request: l0.ProviderRoundRequest{Prompt: "plan the work"},
+	})
+	assertProviderReason(t, err, leaf.ProviderErrorReason)
+	if sender.count() != 1 || !slices.Equal(allowedOrdinals(t, h.journal), []int{1}) {
+		t.Fatalf("forced restriction sends=%d ordinals=%v", sender.count(), allowedOrdinals(t, h.journal))
+	}
+	skipped := readFallbackRows(t, h.journal, daemon.EventProviderFallbackSkipped)
+	if len(skipped) != 1 || skipped[0].Reason != leaf.ProviderContentRestrictedToRoute {
+		t.Fatalf("forced restriction skipped rows = %+v", skipped)
+	}
+
+	unknown := &fakeProviderSender{}
+	unknownHarness := newFallbackHarness(t, cfg, unknown)
+	_, err = unknownHarness.broker.CompleteRound(t.Context(), daemon.AdmittedRound{
+		AttemptID: "round-unknown", TraceID: "round-unknown-trace", Mode: attempt.WorkerModeSandboxed,
+		Task: daemon.AttemptTaskPlan, Classification: leaf.DataClassificationInternal,
+		Restriction: leaf.RouteRestriction("unknown"),
+		Request:     l0.ProviderRoundRequest{Prompt: "plan the work"},
+	})
+	assertProviderReason(t, err, leaf.ProviderScopeDenied)
+	if unknown.count() != 0 || len(allowedOrdinals(t, unknownHarness.journal)) != 0 {
+		t.Fatalf("unknown restriction sent %d requests", unknown.count())
+	}
+}
+
+// attemptRestrictedRunner runs PlanAttemptSpec calls through a provider broker.
+type attemptRestrictedRunner struct {
+	broker   daemon.ProviderBroker
+	journal  *providerTestJournal
+	attempts int
+}
+
+func (r *attemptRestrictedRunner) RunPlanAttempt(
+	ctx context.Context, spec daemon.PlanAttemptSpec,
+) (daemon.PlanAttemptResult, error) {
+	r.attempts++
+	_, err := r.broker.Complete(ctx, daemon.AdmittedCompletion{
+		AttemptID: fmt.Sprintf("plan-attempt-%d", r.attempts),
+		TraceID:   spec.TraceID, Mode: attempt.WorkerModeSandboxed, Prompt: spec.Prompt,
+		Task: daemon.AttemptTaskPlan, Classification: spec.Classification,
+		Restriction: spec.RouteRestriction,
+	})
+	if err != nil {
+		reason := string(leaf.ProviderErrorReason)
+		if providerErr, ok := errors.AsType[*attempt.ProviderError](err); ok {
+			reason = string(providerErr.Reason())
+		}
+		return daemon.PlanAttemptResult{
+			Category: daemon.AttemptCategoryFailed, Reason: reason,
+		}, nil
+	}
+	return completedReply(validPlanReply), nil
+}
+
+func TestPortalContentNeverFallsBack(t *testing.T) {
+	t.Parallel()
+	portal := &flippingPortal{}
+	cfg := defaultDeepSeekOpenRouterConfig(t)
+	sender := &fakeProviderSender{onSend: func(
+		_ context.Context, permit broker.EgressPermit,
+	) (daemon.ProviderHTTPResult, error) {
+		if permit.Route().Model == "deepseek-flash" {
+			return daemon.ProviderHTTPResult{}, preSendDialError()
+		}
+		return successHTTPForPermit(permit, "fallback plan"), nil
+	}}
+	providerJournal := &providerTestJournal{}
+	logs := &logBuffer{}
+	clock := newCircuitFakeClock(circuitEpoch())
+	providerInstance, err := daemon.NewProviderBroker(
+		fallbackBrokerConfig(t, cfg, providerJournal, sender, logs, clock),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := &attemptRestrictedRunner{broker: providerInstance, journal: providerJournal}
+	h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+		cfg.Bindings, cfg.BindingChecker, cfg.PortalContext = portal, portal, portal
+		cfg.Attempts = runner
+	})
+	if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
+		t.Fatal(err)
+	}
+	if runner.attempts != 1 || sender.count() != 1 || !slices.Equal(allowedOrdinals(t, providerJournal), []int{1}) {
+		t.Fatalf("portal attempt fallback attempts=%d sends=%d ordinals=%v",
+			runner.attempts, sender.count(), allowedOrdinals(t, providerJournal))
+	}
+	skipped := readFallbackRows(t, providerJournal, daemon.EventProviderFallbackSkipped)
+	if len(skipped) != 1 || skipped[0].Reason != leaf.ProviderContentRestrictedToRoute {
+		t.Fatalf("portal skipped rows = %+v", skipped)
+	}
+
+	plainRunner := &attemptRestrictedRunner{broker: providerInstance, journal: providerJournal}
+	plain := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+		cfg.Attempts = plainRunner
+	})
+	if plainErr := plain.cont.ContinueAdmitted(t.Context(), retryAdmitted(t)); plainErr != nil {
+		t.Fatal(plainErr)
+	}
+	if plainRunner.attempts != 1 || sender.count() != 3 {
+		t.Fatalf("plain attempt fallback attempts=%d sends=%d", plainRunner.attempts, sender.count())
+	}
+	if got := lastRunState(t, plain.journal); got != leaf.RunStateAwaitingPlanApproval {
+		t.Fatalf("plain fallback run state = %q", got)
+	}
+}
+
+func TestNoFallbackAfterUnknownOutcome(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		sendErr error
+		want    leaf.ProviderReason
+	}{
+		{
+			name: "outcome_unknown",
+			sendErr: &daemon.ProviderSendError{
+				Reason: leaf.ProviderOutcomeUnknown, Stage: daemon.ProviderSendStagePostWrite,
+				WriteMayHaveBegun: true,
+			},
+			want: leaf.ProviderOutcomeUnknown,
+		},
+		{
+			name: "response_invalid",
+			sendErr: &daemon.ProviderSendError{
+				Reason: leaf.ProviderResponseInvalid, Stage: daemon.ProviderSendStagePostWrite,
+				WriteMayHaveBegun: true,
+			},
+			want: leaf.ProviderResponseInvalid,
+		},
+		{
+			name: "response_too_large",
+			sendErr: &daemon.ProviderSendError{
+				Reason: leaf.ProviderResponseTooLarge, Stage: daemon.ProviderSendStagePostWrite,
+				WriteMayHaveBegun: true,
+			},
+			want: leaf.ProviderResponseTooLarge,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := defaultDeepSeekOpenRouterConfig(t)
+			sender := &fakeProviderSender{onSend: func(
+				_ context.Context, _ broker.EgressPermit,
+			) (daemon.ProviderHTTPResult, error) {
+				return daemon.ProviderHTTPResult{}, tc.sendErr
+			}}
+			h := newFallbackHarness(t, cfg, sender)
+			_, err := h.broker.Complete(t.Context(), fallbackCall(1))
+			assertProviderReason(t, err, tc.want)
+			if sender.count() != 1 || !slices.Equal(allowedOrdinals(t, h.journal), []int{1}) {
+				t.Fatalf("failure sent %d requests ordinals=%v", sender.count(), allowedOrdinals(t, h.journal))
+			}
+			if len(readFallbackRows(t, h.journal, daemon.EventProviderFallbackAttempted)) != 0 {
+				t.Fatal("unknown outcome dispatched a fallback hop")
+			}
+		})
+	}
+}
+
+//nolint:gocognit,gocyclo // The taxonomy matrix checks every non-fallback status and the three fallback cases together.
+func TestNoFallbackAfterOpenAtOnceOr408(t *testing.T) {
+	t.Parallel()
+	routingBody := []byte(`{"error":{"message":"no endpoints found","metadata":{"failed_routing_step":"router"}}}`)
+	guardrailBody := []byte(`{"error":{"message":"blocked","metadata":{"reasons":["policy"]}}}`)
+	billingBody := []byte(`{"error":{"message":"credits","metadata":{"limit_source":"credits"}}}`)
+	noFallback := []struct {
+		name   string
+		status int
+		body   []byte
+		want   leaf.ProviderReason
+		sends  int
+	}{
+		{name: "401", status: 401, want: leaf.ProviderAuthFailed, sends: 1},
+		{name: "402", status: 402, want: leaf.ProviderBillingFailed, sends: 1},
+		{name: "auth 403", status: 403, want: leaf.ProviderAuthFailed, sends: 1},
+		{name: "billing 403", status: 403, body: billingBody, want: leaf.ProviderBillingFailed, sends: 1},
+		{
+			name: "moderation 403", status: 403, body: guardrailBody,
+			want: leaf.ProviderModerationBlocked, sends: 1,
+		},
+		{name: "408 after retries", status: 408, want: leaf.ProviderErrorReason, sends: 2},
+		{name: "500", status: 500, want: leaf.ProviderOutcomeUnknown, sends: 1},
+		{name: "502", status: 502, want: leaf.ProviderOutcomeUnknown, sends: 1},
+		{name: "503 generic", status: 503, want: leaf.ProviderOutcomeUnknown, sends: 1},
+		{
+			name: "moderation", status: 403, body: guardrailBody,
+			want: leaf.ProviderModerationBlocked, sends: 1,
+		},
+	}
+	retryExtra := "[ai_retry.providers.openrouter]\nmax_attempts = 2\nbackoff_base_ms = 100\n"
+	for _, tc := range noFallback {
+		t.Run("no fallback "+tc.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := decodeFallbackConfig(t, openRouterTwoHopConfigRaw(3, retryExtra))
+			sender := &fakeProviderSender{onSend: func(
+				_ context.Context, permit broker.EgressPermit,
+			) (daemon.ProviderHTTPResult, error) {
+				if permit.Route().Model != "openai/gpt-4o-mini" {
+					return successHTTPForPermit(permit, "unexpected fallback"), nil
+				}
+				return daemon.ProviderHTTPResult{
+					StatusCode: tc.status, RawErrorBody: tc.body, Stage: daemon.ProviderSendStagePostWrite,
+				}, nil
+			}}
+			h := newFallbackHarness(t, cfg, sender)
+			_, err := h.broker.Complete(t.Context(), fallbackCall(1))
+			assertProviderReason(t, err, tc.want)
+			if sender.count() != tc.sends {
+				t.Fatalf("sends = %d, want %d", sender.count(), tc.sends)
+			}
+			if len(readFallbackRows(t, h.journal, daemon.EventProviderFallbackAttempted)) != 0 {
+				t.Fatalf("non-fallback failure dispatched a hop")
+			}
+		})
+	}
+
+	t.Run("pre-send dial falls back and counts", func(t *testing.T) {
+		t.Parallel()
+		cfg := defaultDeepSeekOpenRouterConfig(t)
+		sender := &fakeProviderSender{onSend: func(
+			_ context.Context, permit broker.EgressPermit,
+		) (daemon.ProviderHTTPResult, error) {
+			if permit.Route().Model == "deepseek-flash" {
+				return daemon.ProviderHTTPResult{}, preSendDialError()
+			}
+			return successHTTPForPermit(permit, "fallback ok"), nil
+		}}
+		h := newFallbackHarness(t, cfg, sender)
+		for call := 1; call <= l0.CircuitDefaultFailureThreshold; call++ {
+			if _, err := h.broker.Complete(t.Context(), fallbackCall(call)); err != nil {
+				t.Fatalf("call %d: %v", call, err)
+			}
+		}
+		if sender.count() != l0.CircuitDefaultFailureThreshold*2 {
+			t.Fatalf("dial sends = %d", sender.count())
+		}
+		opened := h.journal.circuitRows(t)
+		if len(opened) != 1 || opened[0].FailureCount != l0.CircuitDefaultFailureThreshold ||
+			opened[0].Cause != leaf.ProviderErrorReason {
+			t.Fatalf("dial circuit rows = %+v", opened)
+		}
+		if len(readFallbackRows(t, h.journal, daemon.EventProviderFallbackAttempted)) !=
+			l0.CircuitDefaultFailureThreshold {
+			t.Fatal("dial fallback attempts missing")
+		}
+	})
+
+	t.Run("429 after retries falls back with cooldown", func(t *testing.T) {
+		t.Parallel()
+		cfg := decodeFallbackConfig(t, openRouterTwoHopConfigRaw(3, retryExtra))
+		sender := &fakeProviderSender{onSend: func(
+			_ context.Context, permit broker.EgressPermit,
+		) (daemon.ProviderHTTPResult, error) {
+			if permit.Route().Model == "openai/gpt-4o-mini" {
+				return daemon.ProviderHTTPResult{
+					StatusCode: 429, RetryAfter: time.Second, Stage: daemon.ProviderSendStagePostWrite,
+				}, nil
+			}
+			return successHTTPForPermit(permit, "429 fallback ok"), nil
+		}}
+		h := newFallbackHarness(t, cfg, sender)
+		result, err := h.broker.Complete(t.Context(), fallbackCall(1))
+		if err != nil || result.Content != "429 fallback ok" || sender.count() != 3 {
+			t.Fatalf("429 fallback = %+v, %v, sends=%d", result, err, sender.count())
+		}
+		rows := h.journal.circuitRows(t)
+		if len(rows) != 1 || rows[0].RetryAfterMs != 1000 {
+			t.Fatalf("429 circuit rows = %+v", rows)
+		}
+	})
+
+	t.Run("503 routing refusal falls back without counting", func(t *testing.T) {
+		t.Parallel()
+		cfg := decodeFallbackConfig(t, openRouterTwoHopConfigRaw(3, retryExtra))
+		sender := &fakeProviderSender{onSend: func(
+			_ context.Context, permit broker.EgressPermit,
+		) (daemon.ProviderHTTPResult, error) {
+			if permit.Route().Model == "openai/gpt-4o-mini" {
+				return daemon.ProviderHTTPResult{
+					StatusCode: 503, RawErrorBody: routingBody,
+					Stage: daemon.ProviderSendStagePostWrite,
+				}, nil
+			}
+			return successHTTPForPermit(permit, "503 fallback ok"), nil
+		}}
+		h := newFallbackHarness(t, cfg, sender)
+		result, err := h.broker.Complete(t.Context(), fallbackCall(1))
+		if err != nil || result.Content != "503 fallback ok" || sender.count() != 3 {
+			t.Fatalf("503 routing fallback = %+v, %v, sends=%d", result, err, sender.count())
+		}
+		if rows := h.journal.circuitRows(t); len(rows) != 0 {
+			t.Fatalf("503 routing refusal changed circuit rows: %+v", rows)
+		}
+	})
+}
+
+func TestFallbackPlanErrorReturnsOriginalFailure(t *testing.T) {
+	t.Parallel()
+	baseConfig := defaultDeepSeekOpenRouterConfig(t)
+	primary := l0.RouteID{Provider: leaf.ProviderOpenAIChat, Model: "deepseek-flash"}
+	openRouter := l0.RouteID{Provider: leaf.ProviderOpenRouter, Model: "openai/gpt-4o-mini"}
+	cases := map[string][]l0.RouteID{
+		"duplicate target": {primary, openRouter, openRouter},
+		"blank target":     {primary, {Provider: leaf.ProviderMock, Model: ""}},
+		"unknown provider": {primary, {Provider: "unknown-provider", Model: "model"}},
+		"failed absent":    {openRouter, {Provider: leaf.ProviderMock, Model: "mock-model"}},
+	}
+	for name, chain := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, planErr := l0.PlanFallback(chain, primary, l0.RouteRequest{})
+			if !errors.Is(planErr, l0.ErrFallbackChainInvalid) {
+				t.Fatalf("PlanFallback error = %v, want ErrFallbackChainInvalid", planErr)
+			}
+			journal, logs := &providerTestJournal{}, &logBuffer{}
+			clock := newCircuitFakeClock(circuitEpoch())
+			sender := &fakeProviderSender{onSend: func(
+				_ context.Context, _ broker.EgressPermit,
+			) (daemon.ProviderHTTPResult, error) {
+				return daemon.ProviderHTTPResult{}, preSendDialError()
+			}}
+			brokerCfg := fallbackBrokerConfig(t, baseConfig, journal, sender, logs, clock)
+			brokerCfg.RoutePlan.Chain = slices.Clone(chain)
+			providerInstance, err := daemon.NewProviderBroker(brokerCfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = providerInstance.Complete(t.Context(), fallbackCall(1))
+			assertProviderReason(t, err, leaf.ProviderErrorReason)
+			if sender.count() != 1 || !slices.Equal(allowedOrdinals(t, journal), []int{1}) {
+				t.Fatalf("invalid chain sent %d requests ordinals=%v",
+					sender.count(), allowedOrdinals(t, journal))
+			}
+		})
+	}
+}
+
+func TestFallbackNeverResendsAfterDeliveredOutput(t *testing.T) {
+	t.Parallel()
+
+	t.Run("successful result sends once", func(t *testing.T) {
+		t.Parallel()
+		cfg := defaultDeepSeekOpenRouterConfig(t)
+		sender := &fakeProviderSender{onSend: func(
+			_ context.Context, permit broker.EgressPermit,
+		) (daemon.ProviderHTTPResult, error) {
+			return successHTTPForPermit(permit, "delivered ok"), nil
+		}}
+		h := newFallbackHarness(t, cfg, sender)
+		result, err := h.broker.Complete(t.Context(), fallbackCall(1))
+		if err != nil || result.Content != "delivered ok" {
+			t.Fatalf("Complete = %+v, %v", result, err)
+		}
+		if sender.count() != 1 || !slices.Equal(allowedOrdinals(t, h.journal), []int{1}) {
+			t.Fatalf("delivered result sent %d requests", sender.count())
+		}
+		if len(readFallbackRows(t, h.journal, daemon.EventProviderFallbackAttempted)) != 0 {
+			t.Fatal("delivered result dispatched a fallback hop")
+		}
+	})
+
+	t.Run("partial result does not fall back", func(t *testing.T) {
+		t.Parallel()
+		cfg := defaultDeepSeekOpenRouterConfig(t)
+		sender := &fakeProviderSender{onSend: func(
+			_ context.Context, permit broker.EgressPermit,
+		) (daemon.ProviderHTTPResult, error) {
+			result := successHTTPForPermit(permit, "")
+			return result, nil
+		}}
+		h := newFallbackHarness(t, cfg, sender)
+		_, err := h.broker.Complete(t.Context(), fallbackCall(1))
+		assertProviderReason(t, err, leaf.ProviderResponseInvalid)
+		if sender.count() != 1 {
+			t.Fatalf("partial result sent %d requests", sender.count())
+		}
+	})
+}
+
+//nolint:gocognit // The budget test checks dial, 429 and hop-boundary exhaustion together.
+func TestFallbackAttemptBudgetShared(t *testing.T) {
+	t.Parallel()
+
+	t.Run("dial retries and hop stay within max attempts", func(t *testing.T) {
+		t.Parallel()
+		cfg := decodeFallbackConfig(t, deepSeekOpenRouterConfigRaw(3,
+			"[ai_retry.providers.openai-chat]\nmax_attempts = 2\nbackoff_base_ms = 100\n"+
+				"[ai_retry.providers.openrouter]\nmax_attempts = 2\nbackoff_base_ms = 100\n"))
+		sender := &fakeProviderSender{onSend: func(
+			_ context.Context, _ broker.EgressPermit,
+		) (daemon.ProviderHTTPResult, error) {
+			return daemon.ProviderHTTPResult{}, preSendDialError()
+		}}
+		h := newFallbackHarness(t, cfg, sender)
+		_, err := h.broker.Complete(t.Context(), fallbackCall(1))
+		assertProviderReason(t, err, leaf.ProviderErrorReason)
+		if sender.count() != 3 || !slices.Equal(allowedOrdinals(t, h.journal), []int{1, 2, 3}) {
+			t.Fatalf("shared budget sends=%d ordinals=%v",
+				sender.count(), allowedOrdinals(t, h.journal))
+		}
+	})
+
+	t.Run("429 retries and hop stay within max attempts", func(t *testing.T) {
+		t.Parallel()
+		cfg := decodeFallbackConfig(t, deepSeekOpenRouterConfigRaw(3,
+			"[ai_retry.providers.openai-chat]\nmax_attempts = 2\nbackoff_base_ms = 100\n"+
+				"[ai_retry.providers.openrouter]\nmax_attempts = 2\nbackoff_base_ms = 100\n"))
+		sender := &fakeProviderSender{onSend: func(
+			_ context.Context, permit broker.EgressPermit,
+		) (daemon.ProviderHTTPResult, error) {
+			if permit.Route().Model == "deepseek-flash" {
+				return daemon.ProviderHTTPResult{
+					StatusCode: 429, Stage: daemon.ProviderSendStagePostWrite,
+				}, nil
+			}
+			return successHTTPForPermit(permit, "429 budget ok"), nil
+		}}
+		h := newFallbackHarness(t, cfg, sender)
+		result, err := h.broker.Complete(t.Context(), fallbackCall(1))
+		if err != nil || result.Content != "429 budget ok" || sender.count() != 3 {
+			t.Fatalf("429 shared budget = %+v, %v, sends=%d", result, err, sender.count())
+		}
+		if !slices.Equal(allowedOrdinals(t, h.journal), []int{1, 2, 3}) {
+			t.Fatalf("429 shared budget ordinals = %v", allowedOrdinals(t, h.journal))
+		}
+	})
+
+	t.Run("budget exhaustion stops at hop boundary", func(t *testing.T) {
+		t.Parallel()
+		cfg := decodeFallbackConfig(t, deepSeekOpenRouterConfigRaw(2,
+			"[ai_retry.providers.openai-chat]\nmax_attempts = 2\nbackoff_base_ms = 100\n"))
+		sender := &fakeProviderSender{onSend: func(
+			_ context.Context, _ broker.EgressPermit,
+		) (daemon.ProviderHTTPResult, error) {
+			return daemon.ProviderHTTPResult{}, preSendDialError()
+		}}
+		h := newFallbackHarness(t, cfg, sender)
+		_, err := h.broker.Complete(t.Context(), fallbackCall(1))
+		assertProviderReason(t, err, leaf.ProviderErrorReason)
+		if sender.count() != 2 || !slices.Equal(allowedOrdinals(t, h.journal), []int{1, 2}) {
+			t.Fatalf("hop boundary sends=%d ordinals=%v",
+				sender.count(), allowedOrdinals(t, h.journal))
+		}
+		if len(readFallbackRows(t, h.journal, daemon.EventProviderFallbackAttempted)) != 0 {
+			t.Fatal("exhausted budget dispatched a hop")
+		}
+	})
+}
+
+//nolint:gocognit,gocyclo // The journal test checks attempted and skipped rows, logs and secret exclusion together.
+func TestFallbackJournalAndLogRecords(t *testing.T) {
+	t.Parallel()
+	cfg := defaultDeepSeekOpenRouterConfig(t)
+	sender := &fakeProviderSender{onSend: func(
+		_ context.Context, permit broker.EgressPermit,
+	) (daemon.ProviderHTTPResult, error) {
+		if permit.Route().Model == "deepseek-flash" {
+			return daemon.ProviderHTTPResult{}, preSendDialError()
+		}
+		return successHTTPForPermit(permit, "journal ok"), nil
+	}}
+	h := newFallbackHarness(t, cfg, sender)
+	h.logs.mu.Lock()
+	h.logs.buf.Reset()
+	h.logs.mu.Unlock()
+	if _, err := h.broker.Complete(t.Context(), fallbackCall(7)); err != nil {
+		t.Fatal(err)
+	}
+	attempted := readFallbackRows(t, h.journal, daemon.EventProviderFallbackAttempted)
+	if len(attempted) != 1 || attempted[0].AttemptID != "fallback-attempt-7" ||
+		attempted[0].TraceID != "fallback-trace-7" ||
+		attempted[0].From != "openai-chat-deepseek-flash" ||
+		attempted[0].To != "openrouter-openai/gpt-4o-mini" ||
+		attempted[0].Reason != leaf.ProviderErrorReason || attempted[0].HopIndex != 1 ||
+		attempted[0].Ordinal != 2 {
+		t.Fatalf("attempted rows = %+v", attempted)
+	}
+	records := fallbackLogRecords(t, h.logs)
+	if len(records) == 0 {
+		t.Fatal("missing provider.fallback log")
+	}
+	foundAttempted := false
+	for _, record := range records {
+		if record["outcome"] != "attempted" {
+			continue
+		}
+		foundAttempted = true
+		if record["attempt_id"] != "fallback-attempt-7" || record["trace_id"] != "fallback-trace-7" ||
+			record["from"] != "openai-chat-deepseek-flash" ||
+			record["to"] != "openrouter-openai/gpt-4o-mini" ||
+			record["reason"] != string(leaf.ProviderErrorReason) || record["hop_index"] != float64(1) {
+			t.Fatalf("provider.fallback attempted log = %+v", record)
+		}
+	}
+	if !foundAttempted {
+		t.Fatalf("missing attempted provider.fallback log in %+v", records)
+	}
+	if strings.Contains(h.logs.String(), "summarize fixture") ||
+		strings.Contains(h.logs.String(), "OPENROUTER_API_KEY") {
+		t.Fatalf("fallback logs leaked prompt or key: %s", h.logs.String())
+	}
+
+	unsupportedCfg := decodeFallbackConfig(t, unsupportedTargetConfigRaw("openai"))
+	unsupportedSender := &fakeProviderSender{onSend: func(
+		_ context.Context, _ broker.EgressPermit,
+	) (daemon.ProviderHTTPResult, error) {
+		return daemon.ProviderHTTPResult{}, preSendDialError()
+	}}
+	unsupported := newFallbackHarness(t, unsupportedCfg, unsupportedSender)
+	unsupported.logs.mu.Lock()
+	unsupported.logs.buf.Reset()
+	unsupported.logs.mu.Unlock()
+	_, err := unsupported.broker.Complete(t.Context(), fallbackCall(8))
+	assertProviderReason(t, err, leaf.ProviderFallbackUnsupported)
+	skipped := readFallbackRows(t, unsupported.journal, daemon.EventProviderFallbackSkipped)
+	if len(skipped) != 1 || skipped[0].AttemptID != "fallback-attempt-8" ||
+		skipped[0].TraceID != "fallback-trace-8" ||
+		skipped[0].From != "openai-chat-deepseek-flash" ||
+		!strings.HasPrefix(skipped[0].To, "openai-") ||
+		skipped[0].Reason != leaf.ProviderFallbackUnsupported || skipped[0].HopIndex != 1 {
+		t.Fatalf("skipped rows = %+v", skipped)
+	}
+	records = fallbackLogRecords(t, unsupported.logs)
+	foundSkipped := false
+	for _, record := range records {
+		if record["outcome"] != "skipped" {
+			continue
+		}
+		foundSkipped = true
+		if record["attempt_id"] != "fallback-attempt-8" || record["trace_id"] != "fallback-trace-8" ||
+			record["reason"] != string(leaf.ProviderFallbackUnsupported) ||
+			record["hop_index"] != float64(1) {
+			t.Fatalf("provider.fallback skipped log = %+v", record)
+		}
+	}
+	if !foundSkipped {
+		t.Fatalf("missing skipped provider.fallback log in %+v", records)
+	}
+
+	t.Run("skipped hop does not burn the permit ordinal", func(t *testing.T) {
+		t.Parallel()
+		mixedCfg := decodeFallbackConfig(t, `[system]
+root = "."
+allow_net = ["api.deepseek.com", "openrouter.ai"]
+
+[models.primary]
+provider = "openai-chat"
+max_tokens = 50000
+
+[models.primary.compatible]
+profile = "deepseek"
+
+[agents]
+default_model = "balanced"
+
+[provider_strategy]
+fallback_enabled = true
+
+[provider_strategy.fallback_chains]
+balanced = ["primary", "openai", "openrouter"]
+
+[ai_retry]
+max_attempts = 3
+[ai_retry.providers.openai-chat]
+max_attempts = 1
+backoff_base_ms = 100
+
+[rate_limiting]
+max_cost_per_day = 1000
+
+[[security.egress.destinations]]
+id = "deepseek"
+origin = "https://api.deepseek.com"
+purposes = ["generation"]
+max_classification = "restricted"
+
+[[security.egress.destinations]]
+id = "openrouter"
+origin = "https://openrouter.ai"
+purposes = ["generation"]
+max_classification = "restricted"
+`)
+		mixedSender := &fakeProviderSender{onSend: func(
+			_ context.Context, permit broker.EgressPermit,
+		) (daemon.ProviderHTTPResult, error) {
+			if permit.Route().Model == "deepseek-flash" {
+				return daemon.ProviderHTTPResult{}, preSendDialError()
+			}
+			return successHTTPForPermit(permit, "mixed ok"), nil
+		}}
+		mixed := newFallbackHarness(t, mixedCfg, mixedSender)
+		result, runErr := mixed.broker.Complete(t.Context(), fallbackCall(9))
+		if runErr != nil || result.Content != "mixed ok" {
+			t.Fatalf("mixed fallback = %+v, %v", result, runErr)
+		}
+		if mixedSender.count() != 2 || !slices.Equal(allowedOrdinals(t, mixed.journal), []int{1, 2}) {
+			t.Fatalf("mixed route sends=%d ordinals=%v",
+				mixedSender.count(), allowedOrdinals(t, mixed.journal))
+		}
+		attempted := readFallbackRows(t, mixed.journal, daemon.EventProviderFallbackAttempted)
+		if len(attempted) != 1 || attempted[0].Ordinal != 2 || attempted[0].HopIndex != 2 ||
+			attempted[0].To != "openrouter-openai/gpt-4o-mini" {
+			t.Fatalf("mixed attempted rows = %+v", attempted)
+		}
+	})
+}

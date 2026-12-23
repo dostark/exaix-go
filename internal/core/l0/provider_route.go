@@ -404,13 +404,14 @@ func resolveLeafRouteTarget(cfg schemas.Config, name string) (resolvedRouteTarge
 		}
 		id := RouteID{Provider: leaf.ProviderMock, Model: leaf.DefaultMockModel}
 		return resolvedRouteTarget{id: id, target: RouteTarget{Provider: leaf.ProviderMock, Model: id.Model}}, nil
+	case string(leaf.ProviderAnthropic), string(leaf.ProviderGoogle), string(leaf.ProviderOllama),
+		string(leaf.ProviderVertex), string(leaf.ProviderOpenAI):
+		provider := leaf.ProviderType(name)
+		model := string(provider) + "-model"
+		id := RouteID{Provider: provider, Model: model}
+		return resolvedRouteTarget{id: id, target: RouteTarget{Provider: provider, Model: model}}, nil
 	default:
-		provider, err := leaf.ParseProviderType(name)
-		if err != nil {
-			return resolvedRouteTarget{}, ErrFallbackChainInvalid
-		}
-		id := RouteID{Provider: provider}
-		return resolvedRouteTarget{id: id, target: RouteTarget{Provider: provider}}, nil
+		return resolvedRouteTarget{}, ErrFallbackChainInvalid
 	}
 }
 
@@ -431,6 +432,9 @@ func routeTargetFromNamedModel(
 	}
 	switch provider {
 	case leaf.ProviderOpenAI, leaf.ProviderAnthropic, leaf.ProviderGoogle, leaf.ProviderOllama, leaf.ProviderVertex:
+		if entry.Model == "" {
+			return RouteID{}, RouteTarget{}, ErrProviderUnsupported
+		}
 		return RouteID{Provider: provider, Model: entry.Model}, target, nil
 	case leaf.ProviderOpenRouter:
 		if entry.Compatible != nil {

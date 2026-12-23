@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/attempt"
@@ -81,6 +82,43 @@ func TestEngagedPlanAttemptUsesMaxTimeout(t *testing.T) {
 	if request.TimeoutMS != attempt.MaxAttemptTimeout.Milliseconds() ||
 		request.PlanningTools != tools || request.Classification != leaf.DataClassificationRestricted {
 		t.Fatalf("engaged request = %+v", request)
+	}
+}
+
+func TestPlanAttemptRequestCopiesPortalRestriction(t *testing.T) {
+	t.Parallel()
+	prompt := "plan the portal work"
+	image := "image@sha256:" + strings.Repeat("1", 64)
+	spec := daemon.PlanAttemptSpec{
+		RunID: "run-1", TraceID: "trace-1", Role: "coder", Image: image,
+		Prompt: prompt, Classification: leaf.DataClassificationInternal,
+		RouteRestriction: leaf.RouteRestrictionPortalContent,
+	}
+	request := planAttemptRequest(spec)
+	if request.RouteRestriction != leaf.RouteRestrictionPortalContent {
+		t.Fatalf("route restriction = %q, want portal_content", request.RouteRestriction)
+	}
+	empty := planAttemptRequest(daemon.PlanAttemptSpec{
+		RunID: "run-2", TraceID: "trace-2", Role: "coder", Image: image,
+		Prompt: prompt, Classification: leaf.DataClassificationInternal,
+	})
+	if empty.RouteRestriction != leaf.RouteRestrictionNone {
+		t.Fatalf("empty route restriction = %q, want none", empty.RouteRestriction)
+	}
+
+	invalid := spec
+	invalid.RouteRestriction = leaf.RouteRestriction("unknown")
+	request = planAttemptRequest(invalid)
+	setup := newPlanningSetup(t)
+	planning, err := setup.open()
+	if err != nil {
+		t.Fatalf("openDaemonPlanning: %v", err)
+	}
+	t.Cleanup(planning.close)
+	response := planning.coordinator.Run(t.Context(), request)
+	if response.Category != daemon.AttemptCategoryRefused ||
+		response.Reason != daemon.AttemptReasonBadRequest {
+		t.Fatalf("unknown restriction response = %+v, want refused bad_request", response)
 	}
 }
 
