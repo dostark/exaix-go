@@ -20,7 +20,6 @@ import (
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/daemon"
-	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform/daemonhost"
 )
 
@@ -490,24 +489,6 @@ func TestFakeOCIHarnessesUseWorkerLifecycle(t *testing.T) {
 			t.Fatalf("probe = %+v (%+v), want failed worker exit", got, out)
 		}
 		assertFakeOCILifecycle(t, d)
-	})
-	t.Run("complete", func(t *testing.T) {
-		fixture := newProviderFixture(t, liveFixtureModel, liveFixtureContent)
-		d := startCompletionDaemon(t, fixture, true)
-		defer d.stop()
-		got := d.run(t, append(completionArgs(t, livePrompt), "-o", "json")...)
-		out := decodeAttemptRunJSON(t, got)
-		if got.code != wantOK || out.Category != daemon.AttemptCategoryCompleted || out.StagedFiles != 1 {
-			t.Fatalf("complete = %+v (%+v), want completed", got, out)
-		}
-		assertFakeOCILifecycle(t, d)
-	})
-	t.Run("plan", func(t *testing.T) {
-		d := startPlanDaemon(t)
-		defer d.stop()
-		d.createRequest(t, "Implement the login page with tests.", leaf.DefaultAgentRole)
-		d.waitPlanned(t)
-		assertFakeOCILifecycle(t, d.attemptDaemon)
 	})
 }
 

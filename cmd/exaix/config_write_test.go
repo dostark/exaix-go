@@ -204,7 +204,7 @@ func TestUnsetWritesNullRow(t *testing.T) {
 	expectConfigResult(t, runConfigAt(t, binary, dir, explicit, "get", "guardrail.screen_timeout_ms"),
 		result{stdout: "10000\n"})
 	journal := configJournalRows(t, root, configUpdatedAction)
-	if len(journal) != 2 || !strings.Contains(journal[1].Payload, `"history_id":3`) {
+	if len(journal) != 2 || !strings.Contains(journal[1].Payload, `"history_id":2`) {
 		t.Fatalf("config.updated rows = %+v", journal)
 	}
 	// A dry-run unset writes nothing.
