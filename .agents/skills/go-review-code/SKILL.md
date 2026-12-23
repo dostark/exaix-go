@@ -72,7 +72,11 @@ Do / Don't
 - ❌ Skip security checks, even for a "small" change.
 - ❌ Suggest an out-of-scope refactor unless it blocks correctness.
 - ❌ Use this skill for plan-level gap analysis — use review-phase-code.
-- ❌ Accept a gate bypass, a raised threshold or a `//nolint` with no rule and reason.
+- ❌ Accept a gate bypass, a raised threshold, a `//nolint:depguard` or `//nolint:forbidigo`
+  security-boundary suppression, or any `//nolint` with no rule and reason.
+- ❌ Accept decorative comment banners (`// ====`), calendar-dated/phase-history comments in
+  durable code, `phase_NNN_*_test.go` filenames, or low-signal test assertions that hide the
+  failing value or restate exported constants/sentinels as raw literals.
 
 Related: [fix-bug](../fix-bug/SKILL.md) (implement a Critical fix);
 [attack-overengineering](../attack-overengineering/SKILL.md) (remove unnecessary abstractions);

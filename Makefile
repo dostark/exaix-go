@@ -142,9 +142,11 @@ audit-bloat:
 	daemon_ifaces="$$(grep -rn '^type [A-Z][A-Za-z0-9_]* interface' internal/daemon --include='*.go' --exclude='*_test.go' | wc -l)"; \
 	all_ifaces="$$(grep -rn '^type [A-Z][A-Za-z0-9_]* interface' cmd internal --include='*.go' --exclude='*_test.go' | wc -l)"; \
 	port_smells="$$(grep -rnE 'unicode/utf16|@std/yaml|src/shared/schemas/|@exaix/schemas/' cmd internal --include='*.go' --exclude='*_test.go' | wc -l || true)"; \
+	ephemeral_tests="$$(find cmd internal tools -name '*phase*_test.go' | wc -l)"; \
+	banner_comments="$$(grep -rnE '^[[:space:]]*//[[:space:]]*[=\-_~*─━═]{4,}' cmd internal --include='*.go' --exclude='*_test.go' | wc -l || true)"; \
 	printf 'Go LOC: prod=%s test=%s\n' "$$prod_loc" "$$test_loc"; \
 	printf 'Exported interfaces: total=%s (l1=%s daemon=%s)\n' "$$all_ifaces" "$$l1_ifaces" "$$daemon_ifaces"; \
-	printf 'Legacy JS/TS port-emulation markers in prod Go: %s\n' "$$port_smells"; \
+	printf 'Slop signals: port_markers=%s ephemeral_test_files=%s decorative_banners=%s\n' "$$port_smells" "$$ephemeral_tests" "$$banner_comments"; \
 	printf 'Largest prod Go files (LOC, excl. generated *_gen.go & config_admin_settings.go):\n'; \
 	find cmd internal -name '*.go' -not -name '*_test.go' -not -name '*_gen.go' -not -name 'config_admin_settings.go' -exec wc -l {} + | \
 	  grep -v ' total$$' | sort -rn | head -n 10 | awk '{printf "  %4d  %s\n", $$1, $$2}'; \

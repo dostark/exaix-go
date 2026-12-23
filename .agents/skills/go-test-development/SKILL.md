@@ -118,6 +118,16 @@ Assertion sensitivity — a test that cannot fail is worse than no test
 
   ASSERTION CHOICE — prefer useful failure output without changing the test's meaning.
   - Use `t.Fatalf("got %v, want %v", got, want)` or `t.Errorf` with the case name.
+  - Never wrap a substring or membership check in a bare boolean failure that hides the
+    actual value; always print `got` and `want`.
+  - Do not repeat an identical function call across adjacent assertions; capture the result
+    once and assert its fields.
+  - Reference exported sentinel errors (`errors.Is`) and constants rather than restating
+    their string literals in tests.
+  - Move multi-line structured fixtures (JSON/YAML/TOML/Markdown > ~15 lines) into
+    `testdata/` instead of inlining giant string literals.
+  - Name test files after the behavior or source file under test, never after a phase
+    number (e.g., never `phase_287_*_test.go`).
   - Use `errors.Is(err, ErrX)` for a sentinel and `errors.As(err, &typed)` for a typed
     error. Do not compare error strings when the category is the contract.
   - Compare a struct field by field when a failure should name the field. A whole-struct

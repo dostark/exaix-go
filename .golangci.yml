@@ -35,10 +35,12 @@ linters:
     - gocyclo
     - godoclint
     - godot
+    - godox
     - gomoddirectives
     - gosec
     - govet
     - ineffassign
+    - interfacebloat
     - intrange
     - lll
     - makezero
@@ -55,6 +57,7 @@ linters:
     - prealloc
     - predeclared
     - reassign
+    - recvcheck
     - revive
     - sloglint
     - staticcheck
@@ -372,6 +375,13 @@ linters:
     godot:
       scope: declarations
       capital: true
+    godox:
+      keywords:
+        - TODO
+        - FIXME
+        - BUG
+    interfacebloat:
+      max: 10
     gomoddirectives:
       replace-local: true
     govet:
