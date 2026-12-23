@@ -29,8 +29,12 @@ const (
 	cgoEnabledEnv          = "CGO_ENABLED=1"
 	cgoDisabledEnv         = "CGO_ENABLED=0"
 	makeCheckTarget        = "check"
+	makeVerifyTarget       = "verify"
 	makeNoPrintDirFlag     = "--no-print-directory"
+	verifyComponentsArg    = "VERIFY_COMPONENTS="
 	verifiedDirPrefix      = "internal/verified/"
+	lockFileSuffix         = ".lock.json"
+	approvedFileSuffix     = ".approved.json"
 	adapterReachability    = "internal/core/l0/reachability.go"
 	adapterDecision        = "internal/core/l0/decision.go"
 	adapterRunState        = "internal/core/l0/run_state.go"
@@ -38,6 +42,13 @@ const (
 	adapterDispatch        = "internal/core/l0/dispatch.go"
 	adapterPlanningTools   = "internal/core/l0/planning_tools.go"
 	adapterToolConfinement = "internal/core/l0/tool_confinement.go"
+	componentReachability  = "reachability"
+	componentDecision      = "decision"
+	componentLifecycle     = "lifecycle"
+	componentPolicy        = "policy"
+	componentDispatch      = "dispatch"
+	componentTooloffer     = "tooloffer"
+	componentConfinement   = "confinement"
 )
 
 var errUsage = errors.New("usage: gaterun run [-make <make>] <target>... | " +
@@ -102,11 +113,80 @@ func dispatch(args []string) error {
 	}
 }
 
+func adapterComponent(path string) (string, bool) {
+	switch path {
+	case adapterReachability:
+		return componentReachability, true
+	case adapterDecision:
+		return componentDecision, true
+	case adapterRunState:
+		return componentLifecycle, true
+	case adapterPolicy:
+		return componentPolicy, true
+	case adapterDispatch:
+		return componentDispatch, true
+	case adapterPlanningTools:
+		return componentTooloffer, true
+	case adapterToolConfinement:
+		return componentConfinement, true
+	default:
+		return "", false
+	}
+}
+
 func isVerifiedPath(path string) bool {
-	return strings.HasPrefix(path, verifiedDirPrefix) ||
-		path == adapterReachability || path == adapterDecision ||
-		path == adapterRunState || path == adapterPolicy || path == adapterDispatch ||
-		path == adapterPlanningTools || path == adapterToolConfinement
+	if strings.HasPrefix(path, verifiedDirPrefix) {
+		return true
+	}
+	_, ok := adapterComponent(path)
+	return ok
+}
+
+func verifiedComponentForPath(path string) (string, bool) {
+	if comp, ok := adapterComponent(path); ok {
+		return comp, true
+	}
+	rest, ok := strings.CutPrefix(path, verifiedDirPrefix)
+	if !ok || rest == "" {
+		return "", false
+	}
+	if comp, _, hasSlash := strings.Cut(rest, "/"); hasSlash {
+		if comp != "" && !strings.HasPrefix(comp, ".") {
+			return comp, true
+		}
+		return "", false
+	}
+	for _, suffix := range []string{lockFileSuffix, approvedFileSuffix} {
+		if comp, found := strings.CutSuffix(rest, suffix); found && comp != "" && !strings.HasPrefix(comp, ".") {
+			return comp, true
+		}
+	}
+	return "", false
+}
+
+// verifiedComponentsForPaths returns the sorted verified component names touched by paths, or
+// full=true when a staged path under internal/verified/ cannot be mapped cleanly to a component.
+func verifiedComponentsForPaths(paths []string) ([]string, bool) {
+	seen := make(map[string]struct{})
+	for _, path := range paths {
+		if !isVerifiedPath(path) {
+			continue
+		}
+		comp, ok := verifiedComponentForPath(path)
+		if !ok {
+			return nil, true
+		}
+		seen[comp] = struct{}{}
+	}
+	if len(seen) == 0 {
+		return nil, false
+	}
+	components := make([]string, 0, len(seen))
+	for comp := range seen {
+		components = append(components, comp)
+	}
+	slices.Sort(components)
+	return components, false
 }
 
 func verifyStaged(makeCommand string) error {
@@ -114,10 +194,15 @@ func verifyStaged(makeCommand string) error {
 	if err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(paths, isVerifiedPath) {
+	components, full := verifiedComponentsForPaths(paths)
+	if !full && len(components) == 0 {
 		return nil
 	}
-	return run(nil, makeCommand, "--no-print-directory", "verify")
+	if full {
+		return run(nil, makeCommand, makeNoPrintDirFlag, makeVerifyTarget)
+	}
+	return run(nil, makeCommand, makeNoPrintDirFlag, makeVerifyTarget,
+		verifyComponentsArg+strings.Join(components, " "))
 }
 
 // docGates are the make targets that check documents without running the Go suite.

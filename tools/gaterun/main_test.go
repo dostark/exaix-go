@@ -329,6 +329,51 @@ func TestVerifiedPathsSelectVerify(t *testing.T) {
 	}
 }
 
+func TestVerifiedComponentsForPaths(t *testing.T) {
+	cases := []struct {
+		name     string
+		paths    []string
+		want     []string
+		wantFull bool
+	}{
+		{"no verified paths", []string{"internal/daemon/provider.go", "docs/tooling.md"}, nil, false},
+		{"single adapter policy", []string{"internal/core/l0/policy.go"}, []string{"policy"}, false},
+		{"run_state maps to lifecycle", []string{"internal/core/l0/run_state.go"}, []string{"lifecycle"}, false},
+		{"single dafny file and lock", []string{
+			"internal/verified/tooloffer/dafny/tooloffer.dfy",
+			"internal/verified/tooloffer.lock.json",
+		}, []string{"tooloffer"}, false},
+		{"two components sorted deduplicated", []string{
+			"internal/core/l0/tool_confinement.go",
+			"internal/core/l0/decision.go",
+			"internal/verified/decision.approved.json",
+		}, []string{"confinement", "decision"}, false},
+		{"stray file directly under internal/verified falls back to full verify", []string{
+			"internal/verified/stray.go",
+		}, nil, true},
+		{"dot-prefixed component folder falls back to full verify", []string{
+			"internal/verified/.hidden/dafny/x.dfy",
+		}, nil, true},
+		{"dot-prefixed lock file falls back to full verify", []string{
+			"internal/verified/.lock.json",
+		}, nil, true},
+		{"remaining adapters map to their components", []string{
+			"internal/core/l0/reachability.go",
+			"internal/core/l0/dispatch.go",
+			"internal/core/l0/planning_tools.go",
+		}, []string{"dispatch", "reachability", "tooloffer"}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, full := verifiedComponentsForPaths(tc.paths)
+			if full != tc.wantFull || !slices.Equal(got, tc.want) {
+				t.Fatalf("verifiedComponentsForPaths(%v) = (%v, %v), want (%v, %v)",
+					tc.paths, got, full, tc.want, tc.wantFull)
+			}
+		})
+	}
+}
+
 func verifyTargetFixture(t *testing.T, files map[string]string) string {
 	t.Helper()
 	repo, err := filepath.Abs("../..")
@@ -420,4 +465,46 @@ func TestVerifyTargetFailsClosed(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestVerifyTargetComponentsFilter(t *testing.T) {
+	const fakeDafny = "/nonexistent/dafny"
+	t.Run("unknown component fails closed with zero components", func(t *testing.T) {
+		dir := verifyTargetFixture(t, nil)
+		out, err := runMakeCmd(t, dir, "verify", "DAFNY="+fakeDafny, "VERIFY_COMPONENTS=missing")
+		if err == nil || !strings.Contains(out, "make verify: unknown component missing") {
+			t.Fatalf("VERIFY_COMPONENTS=missing with zero components = (%v, %q)", err, out)
+		}
+	})
+	t.Run("unknown component fails closed with existing component", func(t *testing.T) {
+		dir := verifyTargetFixture(t, map[string]string{
+			"internal/verified/reachability/dafny/reachability.dfy": "module ReachabilityModel {}\n",
+			"internal/verified/reachability.lock.json":              "{}\n",
+		})
+		out, err := runMakeCmd(t, dir, "verify", "DAFNY="+fakeDafny, "VERIFY_COMPONENTS=missing")
+		if err == nil || !strings.Contains(out, "make verify: unknown component missing") {
+			t.Fatalf("VERIFY_COMPONENTS=missing = (%v, %q)", err, out)
+		}
+	})
+	t.Run("path traversal component fails closed", func(t *testing.T) {
+		dir := verifyTargetFixture(t, map[string]string{
+			"internal/verified/reachability/dafny/reachability.dfy": "module ReachabilityModel {}\n",
+			"internal/verified/reachability.lock.json":              "{}\n",
+		})
+		out, err := runMakeCmd(t, dir, "verify", "DAFNY="+fakeDafny, "VERIFY_COMPONENTS=../escape")
+		if err == nil || !strings.Contains(out, "make verify: unknown component ../escape") {
+			t.Fatalf("VERIFY_COMPONENTS=../escape = (%v, %q)", err, out)
+		}
+	})
+	t.Run("layout check still fails closed when VERIFY_COMPONENTS selects a valid component", func(t *testing.T) {
+		dir := verifyTargetFixture(t, map[string]string{
+			"internal/verified/reachability/dafny/reachability.dfy": "module ReachabilityModel {}\n",
+			"internal/verified/reachability.lock.json":              "{}\n",
+			"internal/verified/stray.go":                            "package verified\n",
+		})
+		out, err := runMakeCmd(t, dir, "verify", "DAFNY="+fakeDafny, "VERIFY_COMPONENTS=reachability")
+		if err == nil || !strings.Contains(out, "make verify: layout:") || !strings.Contains(out, "stray.go") {
+			t.Fatalf("scoped verify with layout error = (%v, %q)", err, out)
+		}
+	})
 }

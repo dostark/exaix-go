@@ -1062,6 +1062,7 @@ portable corpus archive. Both commands report failures on standard error and by 
 | `DAFNY` | empty | Path to the pinned Dafny 4.11.0 binary; an empty value fails with `Set DAFNY to the pinned Dafny 4.11.0 binary.` |
 | `VERIFY_TOOLS_DIR` | `$(CURDIR)/.build/bin` | Folder that holds the pinned `goimports` built from the `go.mod` tool block. |
 | `VERIFY_RESOURCE_LIMIT` | `4000000` | Dafny resource limit passed to every component check. Contradictory-assumption warnings need headroom above the profile default on reachability. |
+| `VERIFY_COMPONENTS` | empty | Optional space-separated component names to verify after unconditional layout and lock checks. An unknown or malformed name fails closed. |
 
 Before it runs Dafny, `make verify` checks the layout of `internal/verified/`. The allowed
 entries are a component folder `<comp>/` that holds `dafny/`, and the top-level files
@@ -1082,12 +1083,14 @@ go run ./tools/formalgate check \
 
 The component's `lock.json` and approved list sit outside the component folder because the
 `generated` rule compares every file beside `dafny/` with a fresh translation. The pre-commit
-hook runs `make verify` for any staged path under `internal/verified/` or for
+hook runs `make verify` scoped with `VERIFY_COMPONENTS` to only the staged component(s) or
+adapter(s) for any staged path under `internal/verified/` or for
 `internal/core/l0/reachability.go`, `internal/core/l0/decision.go`,
 `internal/core/l0/run_state.go`, `internal/core/l0/policy.go`,
 `internal/core/l0/dispatch.go`, `internal/core/l0/planning_tools.go`, or
 `internal/core/l0/tool_confinement.go`, including when the
-`make check` stamp matches. A missing `DAFNY` fails that hook. The
+`make check` stamp matches, falling back to all components on ambiguous entries directly under
+`internal/verified/`. A missing `DAFNY` fails that hook. The
 [verify workflow](../.github/workflows/verify.yml) runs the same target on `push` and
 `pull_request` for changes to `internal/verified/**`,
 `internal/core/l0/reachability.go`, `internal/core/l0/decision.go`,

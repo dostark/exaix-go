@@ -85,6 +85,8 @@ DAFNY ?=
 VERIFY_TOOLS_DIR := $(CURDIR)/.build/bin
 # Contradictory-assumption checking needs headroom on the largest verified component.
 VERIFY_RESOURCE_LIMIT ?= 4000000
+# VERIFY_COMPONENTS optionally narrows make verify to a space-separated list of component names.
+VERIFY_COMPONENTS ?=
 # CHECK_STAMP holds the key of the last tree that passed check. The key covers the index tree,
 # the Go version and the untracked files, so any change to them runs check again.
 CHECK_STAMP := $(shell git rev-parse --path-format=absolute --git-path exaix-check-pass 2>/dev/null)
@@ -313,15 +315,32 @@ verify:
 	  [ -d "$$dafny" ] || continue; \
 	  components="$$components $$dafny"; \
 	done; \
-	if [ -z "$$components" ]; then echo "make verify: no components"; exit 0; fi; \
+	if [ -z "$$components" ]; then \
+	  if [ -n "$(strip $(VERIFY_COMPONENTS))" ]; then \
+	    echo "make verify: unknown component $(firstword $(VERIFY_COMPONENTS))" >&2; exit 1; \
+	  fi; \
+	  echo "make verify: no components"; exit 0; \
+	fi; \
 	for dafny in $$components; do \
 	  comp="$$(basename "$$(dirname "$$dafny")")"; \
 	  lock="internal/verified/$$comp.lock.json"; \
 	  [ -f "$$lock" ] || { echo "make verify: $$lock is missing" >&2; exit 1; }; \
 	done; \
+	selected="$$components"; \
+	if [ -n "$(strip $(VERIFY_COMPONENTS))" ]; then \
+	  selected=""; \
+	  for comp in $(VERIFY_COMPONENTS); do \
+	    case "$$comp" in \
+	      ""|*/*|.*) echo "make verify: unknown component $$comp" >&2; exit 1 ;; \
+	    esac; \
+	    dafny="internal/verified/$$comp/dafny"; \
+	    [ -d "$$dafny" ] || { echo "make verify: unknown component $$comp" >&2; exit 1; }; \
+	    selected="$$selected $$dafny"; \
+	  done; \
+	fi; \
 	mkdir -p $(VERIFY_TOOLS_DIR); \
 	GOWORK=off $(GO) build -o $(VERIFY_TOOLS_DIR)/goimports golang.org/x/tools/cmd/goimports; \
-	for dafny in internal/verified/*/dafny; do \
+	for dafny in $$selected; do \
 	  [ -d "$$dafny" ] || continue; \
 	  comp="$$(basename "$$(dirname "$$dafny")")"; \
 	  approved=""; \
