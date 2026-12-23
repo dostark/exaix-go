@@ -15,9 +15,7 @@ var (
 	trailingCommaArrayPattern  = regexp.MustCompile(`,([` + jsSpaceClass + `]*\])`)
 	unquotedKeyPattern         = regexp.MustCompile(
 		`(\{|,)[` + jsSpaceClass + `]*([a-zA-Z_][a-zA-Z0-9_]*)[` + jsSpaceClass + `]*:`)
-	lineCommentPattern  = regexp.MustCompile(`//[^\n]*`)
-	blockCommentPattern = regexp.MustCompile(`/\*[\s\S]*?\*/`)
-	keyColonPattern     = regexp.MustCompile(`^[` + jsSpaceClass + `]*:`)
+	keyColonPattern = regexp.MustCompile(`^[` + jsSpaceClass + `]*:`)
 )
 
 // RepairResult is a repaired JSON text and the names of the repairs that changed it.
@@ -45,8 +43,16 @@ func repairRules() []repairRule {
 		rule("trailing_comma_array", trailingCommaArrayPattern, "${1}"),
 		{name: "single_quotes", applies: hasSingleQuotedKey, repair: quoteSingleQuotedKeys},
 		rule("unquoted_keys", unquotedKeyPattern, `${1}"${2}":`),
-		rule("line_comments", lineCommentPattern, ""),
-		rule("block_comments", blockCommentPattern, ""),
+		{
+			name:    "line_comments",
+			applies: func(input string) bool { return strings.Contains(input, "//") },
+			repair:  stripLineComments,
+		},
+		{
+			name:    "block_comments",
+			applies: func(input string) bool { return strings.Contains(input, "/*") },
+			repair:  stripBlockComments,
+		},
 		{
 			name:    "escaped_quotes",
 			applies: func(input string) bool { return strings.Contains(input, `\'`) },
@@ -95,6 +101,65 @@ func quoteSingleQuotedKeys(input string) string {
 	}
 	out.WriteString(input[last:])
 	return out.String()
+}
+
+// stripLineComments removes // comments outside double-quoted JSON strings.
+func stripLineComments(input string) string {
+	return stripCommentsOutsideStrings(input, false)
+}
+
+// stripBlockComments removes /* ... */ comments outside double-quoted JSON strings.
+func stripBlockComments(input string) string {
+	return stripCommentsOutsideStrings(input, true)
+}
+
+func stripCommentsOutsideStrings(input string, block bool) string {
+	var out strings.Builder
+	out.Grow(len(input))
+	for i := 0; i < len(input); {
+		if input[i] == '"' {
+			end := scanJSONStringEnd(input, i)
+			out.WriteString(input[i:end])
+			i = end
+			continue
+		}
+		if skip := commentSpanLen(input[i:], block); skip > 0 {
+			i += skip
+			continue
+		}
+		out.WriteByte(input[i])
+		i++
+	}
+	return out.String()
+}
+
+// scanJSONStringEnd returns the exclusive index after the JSON string starting at start.
+func scanJSONStringEnd(input string, start int) int {
+	for i := start + 1; i < len(input); i++ {
+		if input[i] == '\\' {
+			i++
+			continue
+		}
+		if input[i] == '"' {
+			return i + 1
+		}
+	}
+	return len(input)
+}
+
+func commentSpanLen(rest string, block bool) int {
+	if !block && strings.HasPrefix(rest, "//") {
+		if nl := strings.IndexByte(rest, '\n'); nl >= 0 {
+			return nl
+		}
+		return len(rest)
+	}
+	if block && strings.HasPrefix(rest, "/*") {
+		if end := strings.Index(rest[len("/*"):], "*/"); end >= 0 {
+			return end + len("/*") + len("*/")
+		}
+	}
+	return 0
 }
 
 // escapeNewlinesInStrings escapes a newline inside a JSON string with a scan that tracks the string context.
