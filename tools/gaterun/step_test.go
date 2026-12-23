@@ -9,29 +9,61 @@ import (
 	"time"
 )
 
-func TestStepInternalOnly(t *testing.T) {
+func TestSplitFastStepPaths(t *testing.T) {
 	cases := []struct {
-		name  string
-		paths []string
-		want  bool
+		name         string
+		paths        []string
+		wantInternal []string
+		wantDocs     []string
+		wantOK       bool
 	}{
-		{"single l0 source", []string{"internal/core/l0/provider.go"}, true},
-		{"multiple internal packages", []string{"internal/leaf/a.go", "internal/daemon/b_test.go"}, true},
-		{"internal testdata fixture", []string{"internal/core/l0/testdata/reference/openrouter.json"}, true},
-		{"nothing changed", nil, false},
-		{"verified component", []string{"internal/verified/policy/dafny/policy.dfy"}, false},
-		{"verified adapter", []string{"internal/core/l0/policy.go"}, false},
-		{"cmd change", []string{"internal/daemon/provider.go", "cmd/exaix/main.go"}, false},
-		{"tools change", []string{"tools/gaterun/main.go"}, false},
-		{"go mod change", []string{"internal/leaf/a.go", "go.mod"}, false},
-		{"makefile change", []string{"Makefile"}, false},
-		{"docs only", []string{"docs/tooling.md"}, false},
-		{"mixed internal and doc", []string{"internal/leaf/a.go", "docs/tooling.md"}, false},
+		{
+			name:         "single l0 source",
+			paths:        []string{"internal/core/l0/provider.go"},
+			wantInternal: []string{"internal/core/l0/provider.go"},
+			wantOK:       true,
+		},
+		{
+			name:         "multiple internal packages",
+			paths:        []string{"internal/leaf/a.go", "internal/daemon/b_test.go"},
+			wantInternal: []string{"internal/leaf/a.go", "internal/daemon/b_test.go"},
+			wantOK:       true,
+		},
+		{
+			name:         "internal testdata fixture",
+			paths:        []string{"internal/core/l0/testdata/reference/openrouter.json"},
+			wantInternal: []string{"internal/core/l0/testdata/reference/openrouter.json"},
+			wantOK:       true,
+		},
+		{
+			name:         "internal plus guide doc",
+			paths:        []string{"internal/broker/policy.go", "docs/tooling.md", "AGENTS.md"},
+			wantInternal: []string{"internal/broker/policy.go"},
+			wantDocs:     []string{"docs/tooling.md", "AGENTS.md"},
+			wantOK:       true,
+		},
+		{name: "nothing changed", paths: nil, wantOK: false},
+		{name: "docs only uses doc gate not fast step", paths: []string{"docs/tooling.md"}, wantOK: false},
+		{name: "verified component", paths: []string{"internal/verified/policy/dafny/policy.dfy"}, wantOK: false},
+		{name: "verified adapter", paths: []string{"internal/core/l0/policy.go"}, wantOK: false},
+		{
+			name:   "internal plus verified adapter falls back to full check",
+			paths:  []string{"internal/broker/policy.go", "internal/core/l0/policy.go"},
+			wantOK: false,
+		},
+		{name: "cmd change", paths: []string{"internal/daemon/provider.go", "cmd/exaix/main.go"}, wantOK: false},
+		{name: "tools change", paths: []string{"tools/gaterun/main.go"}, wantOK: false},
+		{name: "go mod change", paths: []string{"internal/leaf/a.go", "go.mod"}, wantOK: false},
+		{name: "makefile change", paths: []string{"internal/broker/policy.go", "Makefile"}, wantOK: false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := stepInternalOnly(tc.paths); got != tc.want {
-				t.Fatalf("stepInternalOnly(%v) = %v, want %v", tc.paths, got, tc.want)
+			gotInternal, gotDocs, gotOK := splitFastStepPaths(tc.paths)
+			sameInternal := slices.Equal(gotInternal, tc.wantInternal)
+			sameDocs := slices.Equal(gotDocs, tc.wantDocs)
+			if gotOK != tc.wantOK || !sameInternal || !sameDocs {
+				t.Fatalf("splitFastStepPaths(%v) = (%v, %v, %v), want (%v, %v, %v)",
+					tc.paths, gotInternal, gotDocs, gotOK, tc.wantInternal, tc.wantDocs, tc.wantOK)
 			}
 		})
 	}

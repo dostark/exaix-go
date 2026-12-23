@@ -47,18 +47,24 @@ type goListPackage struct {
 	} `json:"Module"`
 }
 
-// stepInternalOnly reports whether paths is non-empty and every path sits under internal/ outside
-// verified components and adapters, so a fast step gate can skip unrelated cmd/exaix binary tests.
-func stepInternalOnly(paths []string) bool {
-	if len(paths) == 0 {
-		return false
-	}
+// splitFastStepPaths separates paths into non-verified internal paths and document paths.
+// It returns ok=true only when every path sits in one of those buckets and at least one
+// internal path is present.
+func splitFastStepPaths(paths []string) (internalPaths, docPaths []string, ok bool) {
 	for _, p := range paths {
-		if !strings.HasPrefix(p, internalDirPrefix) || isVerifiedPath(p) {
-			return false
+		switch {
+		case strings.HasPrefix(p, internalDirPrefix) && !isVerifiedPath(p):
+			internalPaths = append(internalPaths, p)
+		case isDocument(p):
+			docPaths = append(docPaths, p)
+		default:
+			return nil, nil, false
 		}
 	}
-	return true
+	if len(internalPaths) == 0 {
+		return nil, nil, false
+	}
+	return internalPaths, docPaths, true
 }
 
 // stepNeedsInventoryClose reports whether any changed path touches a package checked by inventory-close.
@@ -97,8 +103,8 @@ func filterFastStepStaticTargets(targets, paths []string) []string {
 	return filtered
 }
 
-// runStepGate runs the fast step-level gate for docs-only or internal-only changes, and falls back
-// to the full make check for cmd/, tools/, verified adapters, module files, or empty change sets.
+// runStepGate runs the fast step-level gate for docs-only or internal-plus-docs changes, and falls
+// back to the full make check for cmd/, tools/, verified adapters, module files, or empty change sets.
 func runStepGate(makeCommand, goCommand, baseRef string, staticTargets []string) error {
 	paths, err := stepPaths(baseRef)
 	if err != nil {
@@ -107,23 +113,43 @@ func runStepGate(makeCommand, goCommand, baseRef string, staticTargets []string)
 	if docsOnly(paths) {
 		return runDocOnlyGate(makeCommand, goCommand, paths)
 	}
-	if !stepInternalOnly(paths) {
+	return runFastStepForPaths(makeCommand, goCommand, staticTargets, paths)
+}
+
+func runFastStepForPaths(makeCommand, goCommand string, staticTargets, paths []string) error {
+	internalPaths, docPaths, ok := splitFastStepPaths(paths)
+	if !ok {
 		return runFullCheckAndVerify(makeCommand)
 	}
-	affected, err := selectAffectedInternalPackages(".", goCommand, paths)
+	affected, err := selectAffectedInternalPackages(".", goCommand, internalPaths)
 	if err != nil {
 		return err
 	}
 	if len(affected) == 0 {
 		return runFullCheckAndVerify(makeCommand)
 	}
-	filtered := filterFastStepStaticTargets(staticTargets, paths)
-	fmt.Printf("gaterun: internal-only step; running %d static gates (parallel), scoped lint, %d affected packages\n",
+	docSteps, err := fastStepDocSteps(goCommand, docPaths)
+	if err != nil {
+		return err
+	}
+	filtered := filterFastStepStaticTargets(staticTargets, internalPaths)
+	fmt.Printf("gaterun: fast step; running %d static gates (parallel), scoped lint, %d affected packages\n",
 		len(filtered), len(affected))
-	if err := executeFastStep(makeCommand, goCommand, filtered, affected); err != nil {
+	if err := executeFastStep(makeCommand, goCommand, filtered, affected, docSteps); err != nil {
 		return err
 	}
 	return verifyStaged(makeCommand)
+}
+
+func fastStepDocSteps(goCommand string, docPaths []string) ([]step, error) {
+	if len(docPaths) == 0 {
+		return nil, nil
+	}
+	selected, err := selectDocTests(".", docPaths)
+	if err != nil {
+		return nil, err
+	}
+	return docTestSteps(goCommand, selected), nil
 }
 
 func runFullCheckAndVerify(makeCommand string) error {
@@ -133,7 +159,7 @@ func runFullCheckAndVerify(makeCommand string) error {
 	return verifyStaged(makeCommand)
 }
 
-func executeFastStep(makeCommand, goCommand string, staticTargets, affected []string) error {
+func executeFastStep(makeCommand, goCommand string, staticTargets, affected []string, docSteps []step) error {
 	begin := time.Now()
 	parallelTargets := staticTargets
 	if len(staticTargets) > 0 && staticTargets[0] == checkIndexTarget {
@@ -146,7 +172,7 @@ func executeFastStep(makeCommand, goCommand string, staticTargets, affected []st
 	if err := runParallelSteps(parallelSteps, parallelGateWorkers, time.Now, os.Stdout); err != nil {
 		return err
 	}
-	tail := buildFastTailSteps(goCommand, affected)
+	tail := append(buildFastTailSteps(goCommand, affected), docSteps...)
 	if err := runSteps(tail, time.Now, os.Stdout); err != nil {
 		return err
 	}
@@ -254,7 +280,7 @@ func checkStepEligible() error {
 	if err != nil {
 		return err
 	}
-	if !stepInternalOnly(paths) {
+	if _, _, ok := splitFastStepPaths(paths); !ok {
 		return errStepNotEligible
 	}
 	return nil

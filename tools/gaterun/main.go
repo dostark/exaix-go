@@ -52,7 +52,7 @@ const (
 )
 
 var errUsage = errors.New("usage: gaterun run [-make <make>] <target>... | " +
-	"gaterun precommit [-make <make>] [-go <go>] | gaterun verify-staged [-make <make>] | " +
+	"gaterun precommit [-make <make>] [-go <go>] [<static-target>...] | gaterun verify-staged [-make <make>] | " +
 	"gaterun step [-make <make>] [-go <go>] [-base <ref>] <static-target>... | gaterun step-eligible")
 
 // step is one gate: the name the report prints and the function that runs it.
@@ -89,10 +89,7 @@ func dispatch(args []string) error {
 		}
 		return runSteps(makeSteps(*makeCommand, flags.Args()), time.Now, os.Stdout)
 	case "precommit":
-		if flags.NArg() != 0 {
-			return errUsage
-		}
-		return precommit(*makeCommand, *goCommand)
+		return precommit(*makeCommand, *goCommand, flags.Args())
 	case "verify-staged":
 		if flags.NArg() != 0 {
 			return errUsage
@@ -210,20 +207,35 @@ func docGates() []string {
 	return []string{"check-index", "agentsdoc", "docs-check"}
 }
 
-// precommit runs the full check, or the document gates and the reading tests when only documents
-// are staged. It never writes the check stamp, so a later commit of code runs the full list.
-func precommit(makeCommand, goCommand string) error {
+// precommit runs the document gate when only documents are staged, the fast step gate when only
+// non-verified internal packages (and optional documents) are staged, or the full check otherwise.
+// It never writes the check stamp, so a later commit of code runs the appropriate gate list.
+func precommit(makeCommand, goCommand string, stepStaticTargets []string) error {
 	paths, err := stagedPaths()
 	if err != nil {
 		return err
 	}
-	if !docsOnly(paths) {
-		if runErr := run(nil, makeCommand, makeNoPrintDirFlag, makeCheckTarget); runErr != nil {
-			return runErr
-		}
-		return verifyStaged(makeCommand)
+	if docsOnly(paths) {
+		return runDocOnlyGate(makeCommand, goCommand, paths)
 	}
-	return runDocOnlyGate(makeCommand, goCommand, paths)
+	if len(stepStaticTargets) > 0 {
+		if _, _, ok := splitFastStepPaths(paths); ok {
+			return runFastStepForPaths(makeCommand, goCommand, stepStaticTargets, paths)
+		}
+	}
+	return runFullCheckAndVerify(makeCommand)
+}
+
+func docTestSteps(goCommand string, selected []packageTests) []step {
+	testEnv := []string{goWorkOffEnv, cgoEnabledEnv}
+	steps := make([]step, 0, len(selected))
+	for _, args := range testCommands(selected) {
+		steps = append(steps, step{
+			name: goCommand + " " + strings.Join(args, " "),
+			run:  func() error { return run(testEnv, goCommand, args...) },
+		})
+	}
+	return steps
 }
 
 func runDocOnlyGate(makeCommand, goCommand string, paths []string) error {
@@ -233,14 +245,7 @@ func runDocOnlyGate(makeCommand, goCommand string, paths []string) error {
 	}
 	fmt.Printf("gaterun: only documents are staged; running the document gates and the tests of %d packages\n",
 		len(selected))
-	steps := makeSteps(makeCommand, docGates())
-	testEnv := []string{goWorkOffEnv, cgoEnabledEnv}
-	for _, args := range testCommands(selected) {
-		steps = append(steps, step{
-			name: goCommand + " " + strings.Join(args, " "),
-			run:  func() error { return run(testEnv, goCommand, args...) },
-		})
-	}
+	steps := append(makeSteps(makeCommand, docGates()), docTestSteps(goCommand, selected)...)
 	if err := runSteps(steps, time.Now, os.Stdout); err != nil {
 		return err
 	}

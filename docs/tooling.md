@@ -1199,7 +1199,7 @@ verified release.
 | --- | --- | --- | --- |
 | Focused | RED, GREEN and fixes | `go test -run '<Test>' ./<package>` | — |
 | Witness | automatic in `make check-step`, `make check` and `make ci` when witness files exist; explicit anytime | `make witness` | `layercheck -tags planwitness`, tagged `go build`, host and four-target foreign compile-only test binaries in a temp directory, host `vet`, and host `lint` |
-| Step (internal) | once per `internal/`-only plan step or repair round, before its commit | `make check-step` | index, parallel static gates (format, agent docs, layers, inventory classify, conformance, parsers, vet, magicvalues, plus `inventory-close` when `leaf`/`schemas`/`l0`/`l1`/`configstore` change), scoped `golangci-lint` and tests on every changed `internal/` package plus its transitive `internal/` importers, and `go build ./...`; falls back to `make check` for `cmd/`, `tools/`, `editionstub/`, `internal/verified/`, or module changes |
+| Step (internal) | once per `internal/`-only (or `internal/` + docs) plan step or repair round, before its commit | `make check-step` | index, parallel static gates (format, agent docs, layers, inventory classify, conformance, parsers, vet, magicvalues, plus `inventory-close` when `leaf`/`schemas`/`l0`/`l1`/`configstore` change), scoped `golangci-lint` and tests on every changed `internal/` package plus its transitive `internal/` importers, doc-reading tests for any changed docs, and `go build ./...`; falls back to `make check` for `cmd/`, `tools/`, `editionstub/`, `internal/verified/`, or module changes |
 | Step (full) | `cmd/` steps, cutover steps, or whenever a step changes files outside `internal/` | `make check` | full host test suite including `cmd/exaix` built-binary tests, `linux/amd64` release build, and the edition stub |
 | Close | once, to close a phase or before a merge | `GOFLAGS=-count=1 make check RACE=1` | the race detector; `-count=1` makes every test run fresh instead of reusing a cached pass |
 | CI | every pull request | `make ci` | the vulnerability scan and every release target (`make build-all`) |
@@ -1221,11 +1221,13 @@ it runs each target in order, prints its duration and stops at the first failure
 
 The pre-commit hook calls `go run ./tools/gaterun precommit` through `make check-cached` when neither
 stamp matches. `make check` writes the full check stamp; `make check-step` writes the step stamp,
-which `make check-cached` accepts only when `gaterun step-eligible` confirms every staged path is
-under `internal/` outside `internal/verified/` and verified adapters. Otherwise `precommit` reads the
-staged paths with `git diff --cached --name-only --no-renames`. When every staged path is a document,
-it runs `check-index`, `agentsdoc` and `docs-check`, then the tests that read a staged document.
-Otherwise it runs `make check`.
+which `make check-cached` accepts when `gaterun step-eligible` confirms every staged path is
+under `internal/` (outside `internal/verified/` and verified adapters) plus optional docs. When
+neither stamp matches, `precommit` reads the staged paths with `git diff --cached --name-only --no-renames`:
+when every staged path is a document, it runs `check-index`, `agentsdoc`, `docs-check`, and the tests
+that read a staged document; when every staged path is under `internal/` (outside verified paths) plus
+optional documents, it runs the same fast step path as `make check-step` without triggering unrelated
+`cmd/exaix` or `tools/layercheck` test suites; otherwise it runs `make check`.
 
 A document here is `README.md`, `AGENTS.md`, or a `.md` file under `docs/` or `.agents/`. A `.md`
 file under `testdata/`, a fixture or a package `README.md` is test input, so staging one runs the

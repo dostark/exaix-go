@@ -85,7 +85,9 @@ Plan-step commits (phase-plan implementation)
 
 Required validation before commit
 
-- `make check` is the step gate. The [gate tiers](../../../docs/tooling.md#gate-tiers) table lists what each tier runs.
+- `make check-step` is the step gate for `internal/`-only (and `internal/` + docs) steps;
+  `make check` is the step gate for `cmd/`, `tools/`, verified, cutover, or multi-tree steps.
+  The [gate tiers](../../../docs/tooling.md#gate-tiers) table lists what each tier runs.
 - Cross-repository gates: parent gates also read this repository's files. Run each one
   whose trigger applies from the parent checkout before the commit, not at the merge:
 
@@ -108,7 +110,7 @@ Required validation before commit
   1. Focused tests for the touched packages.
   2. `go run ./tools/lint run <touched packages>`.
   3. Stage every change in all three trees.
-  4. `make check`, once.
+  4. `make check-step` (for `internal/`-only or `internal/` + docs steps) or `make check` (for `cmd/`, `tools/`, verified, or cutover steps), once.
   5. `commit_plan_step.ts`, or `git commit` for a direct commit.
 - The pre-commit hook runs `make check-cached`. It skips the rerun when `make check` passed
   on the same index tree, Go version and untracked files. An edit after step 4 makes the hook

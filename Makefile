@@ -105,6 +105,8 @@ endif
 
 # CHECK_TARGETS is the full gate list. tools/gaterun runs it in order and prints each target's duration.
 CHECK_TARGETS := $(STEP_STATIC_TARGETS) test build stub
+# Only pass fast-step static targets to gaterun precommit when CHECK_TARGETS was not overridden.
+PRECOMMIT_STEP_ARGS := $(if $(filter file,$(origin CHECK_TARGETS)),$(STEP_STATIC_TARGETS),)
 
 # The stamp is written on its own recipe line: make runs a line that names $(MAKE) even under -n,
 # and a dry run must never record a pass.
@@ -114,14 +116,15 @@ check:
 	if [ -n "$(CHECK_STAMP)" ]; then key="$$($(CHECK_KEY))"; printf '%s\n' "$$key" > "$(CHECK_STAMP)"; fi
 
 # check-step runs the static gates, affected internal package tests, and go build ./... when all
-# changed paths sit under internal/ outside verified components; otherwise it runs full make check.
+# changed paths sit under internal/ (outside verified components) plus optional docs; otherwise it
+# runs full make check.
 check-step:
 	@GOWORK=off $(GO) run ./tools/gaterun step -make "$(MAKE)" -go "$(GO)" -base "$(STEP_BASE)" $(STEP_STATIC_TARGETS)
 	@set -eu; \
 	if [ -n "$(CHECK_STEP_STAMP)" ]; then key="$$($(CHECK_KEY))"; printf '%s\n' "$$key" > "$(CHECK_STEP_STAMP)"; fi
 
 # check-cached skips check when the full stamp matches, or when the step stamp matches on an
-# internal-only staged tree. The pre-commit hook calls it.
+# internal-plus-docs staged tree. The pre-commit hook calls it.
 check-cached:
 	@set -eu; \
 	if [ -n "$(CHECK_STAMP)" ] && [ -s "$(CHECK_STAMP)" ] && git diff --quiet && \
@@ -134,7 +137,7 @@ check-cached:
 	  echo "make check-step passed on this internal-only tree. Skipping the rerun."; \
 	  GOWORK=off $(GO) run ./tools/gaterun verify-staged -make "$(MAKE)"; \
 	else \
-	  GOWORK=off $(GO) run ./tools/gaterun precommit -make "$(MAKE)" -go "$(GO)"; \
+	  GOWORK=off $(GO) run ./tools/gaterun precommit -make "$(MAKE)" -go "$(GO)" $(PRECOMMIT_STEP_ARGS); \
 	fi
 
 # ci adds the vulnerability scan, the race detector and the release targets to the check list.
