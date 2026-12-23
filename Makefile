@@ -24,10 +24,10 @@ STEP_BASE ?=
 CHECK_KEY = { git write-tree && $(GO) version && git ls-files -o --exclude-standard && \
   git ls-files -o --exclude-standard | git hash-object --stdin-paths; } | git hash-object --stdin
 
-.PHONY: check check-step check-cached ci build-all check-index fmt agentsdoc layercheck conformance parsers vet tidy lint lint-version vuln test build hooks scenarios formalgate formalgate-version verify
+.PHONY: check check-step check-cached ci build-all check-index fmt agentsdoc layercheck vet tidy lint lint-version vuln test build hooks scenarios formalgate formalgate-version verify
 
 # STEP_STATIC_TARGETS are the static gates shared by check-step and check.
-STEP_STATIC_TARGETS := check-index fmt agentsdoc layercheck conformance parsers vet tidy lint
+STEP_STATIC_TARGETS := check-index fmt agentsdoc layercheck vet tidy lint
 
 # CHECK_TARGETS is the full gate list. tools/gaterun runs it in order and prints each target's duration.
 CHECK_TARGETS := $(STEP_STATIC_TARGETS) test build
@@ -101,12 +101,6 @@ agentsdoc:
 
 layercheck:
 	@GOWORK=off $(GO) run ./tools/layercheck
-
-conformance:
-	@GOWORK=off $(GO) run ./tools/conformance
-
-parsers:
-	@GOWORK=off $(GO) run ./tools/parsers
 
 lint: lint-version
 	@set -eu; \

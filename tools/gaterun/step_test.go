@@ -133,15 +133,13 @@ func TestAffectedInternalPackages(t *testing.T) {
 
 func TestFilterFastStepStaticTargets(t *testing.T) {
 	all := []string{
-		"check-index", "fmt", "agentsdoc", "layercheck",
-		"conformance", "parsers", "vet", "tidy", "lint",
+		"check-index", "fmt", "agentsdoc", "layercheck", "vet", "tidy", "lint",
 	}
 
 	t.Run("drops tidy and full lint", func(t *testing.T) {
 		got := filterFastStepStaticTargets(all)
 		want := []string{
-			"check-index", "fmt", "agentsdoc", "layercheck",
-			"conformance", "parsers", "vet",
+			"check-index", "fmt", "agentsdoc", "layercheck", "vet",
 		}
 		if !slices.Equal(got, want) {
 			t.Fatalf("filterFastStepStaticTargets = %v, want %v", got, want)
